@@ -7,17 +7,53 @@ import json
 import os
 import re
 import shutil
+import struct
 import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Final
 
+_PNG_SIGNATURE: Final[bytes] = b"\x89PNG\r\n\x1a\n"
+_PNG_IHDR_HEADER_LEN: Final[int] = 24
+_PNG_IHDR_DATA_LEN: Final[int] = 13
+_MAX_PNG_DIMENSION: Final[int] = 0x7FFFFFFF
 _REPO_ROOT_ANCHOR: Final[Path] = Path(__file__).resolve().parents[1]
-DEFAULT_WIKI_DIR = (
-    "thumbs-up-kanban.wiki"
-    if Path("thumbs-up-kanban.wiki").is_dir()
-    else str(_REPO_ROOT_ANCHOR / "thumbs-up-kanban.wiki")
-)
+
+
+def git_common_repo_root(repo_root: Path) -> Path | None:
+    """Resolve parent checkout root when running inside a linked git worktree."""
+    dot_git = repo_root / ".git"
+    if not dot_git.is_file():
+        return None
+    try:
+        raw = dot_git.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not raw.startswith("gitdir:"):
+        return None
+    gitdir_str = raw.removeprefix("gitdir:").strip()
+    gitdir_path = (repo_root / gitdir_str).resolve()
+    if gitdir_path.parent.name == "worktrees" and gitdir_path.parents[1].name == ".git":
+        return gitdir_path.parents[2]
+    return None
+
+
+def detect_default_wiki_dir(repo_root: Path) -> str:
+    """Auto-detect thumbs-up-kanban.wiki across CWD, repo root, and parent git worktree root."""
+    if Path("thumbs-up-kanban.wiki").is_dir():
+        return "thumbs-up-kanban.wiki"
+    local_candidate = repo_root / "thumbs-up-kanban.wiki"
+    if local_candidate.is_dir():
+        return str(local_candidate)
+    common_root = git_common_repo_root(repo_root)
+    if common_root is not None:
+        common_wiki = common_root / "thumbs-up-kanban.wiki"
+        if common_wiki.is_dir():
+            return str(common_wiki)
+    return str(local_candidate)
+
+
+DEFAULT_WIKI_DIR = detect_default_wiki_dir(_REPO_ROOT_ANCHOR)
 _WIKI_SLUG_ALIAS_PAIRS: Final[tuple[tuple[str, str], ...]] = (
     # Legacy short aliases (chain through legacy slugs to new user-first slugs)
     ("custom-fields", "guide-custom-fields"),
@@ -611,6 +647,55 @@ def build_configuration_reference() -> dict[str, list[dict[str, str]]]:
                     "Fail-closed air-gap mode blocking cloud AI calls and external webhooks."
                 ),
             },
+            {
+                "key": "KB_MCP_MODE",
+                "type": "enum (in_process, internal_hmac)",
+                "default": "in_process (standalone) / internal_hmac (compose)",
+                "description": (
+                    "MCP transport auth mode; internal_hmac signs app_net calls with role-bound "
+                    "HMAC and verifies OAuth JWTs via public JWKS without holding MASTER_KEK."
+                ),
+            },
+            {
+                "key": "KANBAN_SANDBOX_ADDR",
+                "type": "string (host:port or unix:/path)",
+                "default": "script-sandbox:9050 (compose)",
+                "description": (
+                    "Remote Tier B sandbox IPC endpoint for RemoteSandboxTierBRunner over "
+                    "isolated sandbox_net (fails closed with 503 SANDBOX_UNAVAILABLE)."
+                ),
+            },
+            {
+                "key": "KANBAN_DB_PASSWORD_FILE",
+                "type": "string (secret file path)",
+                "default": "/run/secrets/kanban_db_password (compose)",
+                "description": (
+                    "Docker secret file supplying kanban_app PostgreSQL password via "
+                    "database/dsn.py."
+                ),
+            },
+            {
+                "key": "KANBAN_MIGRATOR_PASSWORD_FILE",
+                "type": "string (secret file path)",
+                "default": "/run/secrets/kanban_migrator_password (compose)",
+                "description": (
+                    "Docker secret file supplying kanban_migrator DDL password for migrations."
+                ),
+            },
+            {
+                "key": "KANBAN_MASTER_KEK_FILE",
+                "type": "string (secret file path)",
+                "default": "/run/secrets/kanban_master_kek (compose)",
+                "description": (
+                    "Docker secret file supplying root MASTER_KEK without cleartext env vars."
+                ),
+            },
+            {
+                "key": "KANBAN_VALKEY_PASSWORD_FILE",
+                "type": "string (secret file path)",
+                "default": "/run/secrets/kanban_valkey_password (compose)",
+                "description": ("Docker secret file supplying Valkey 8 ACL password on data_net."),
+            },
         ],
         "docker_volumes": [
             {
@@ -939,6 +1024,44 @@ def sync_wiki_images(wiki_path: Path, public_dir: Path) -> int:
     return copied
 
 
+def parse_png_dimensions(png_path: Path) -> dict[str, int] | None:
+    """Parse width and height from a PNG file's 24-byte signature + IHDR chunk using stdlib."""
+    try:
+        with png_path.open("rb") as fh:
+            header = fh.read(_PNG_IHDR_HEADER_LEN)
+    except OSError:
+        return None
+
+    if len(header) < _PNG_IHDR_HEADER_LEN or not header.startswith(_PNG_SIGNATURE):
+        return None
+
+    chunk_len, chunk_type, width, height = struct.unpack(">I4sII", header[8:_PNG_IHDR_HEADER_LEN])
+    if (
+        chunk_len != _PNG_IHDR_DATA_LEN
+        or chunk_type != b"IHDR"
+        or width <= 0
+        or height <= 0
+        or width > _MAX_PNG_DIMENSION
+        or height > _MAX_PNG_DIMENSION
+    ):
+        return None
+    return {"width": width, "height": height}
+
+
+def collect_image_dimensions(docs_images_dir: Path) -> dict[str, dict[str, int]]:
+    """Scan docs-images/*.png headers and return deterministic filename -> {width, height} map."""
+    if not docs_images_dir.is_dir():
+        return {}
+    dimensions: dict[str, dict[str, int]] = {}
+    for img_path in sorted(docs_images_dir.iterdir(), key=lambda p: p.name):
+        if not img_path.is_file() or img_path.suffix.lower() != ".png":
+            continue
+        parsed = parse_png_dimensions(img_path)
+        if parsed is not None:
+            dimensions[img_path.name] = parsed
+    return dimensions
+
+
 def _build_slug_alias_map() -> dict[str, str]:
     """Build normalized lowercase alias -> target slug mapping."""
     return {k.lower().strip(): v.lower().strip() for k, v in _WIKI_SLUG_ALIAS_PAIRS}
@@ -1100,6 +1223,7 @@ def generate_manifest_ts(
     chapters: list[dict[str, Any]],
     slug_aliases: dict[str, str],
     sidebar_categories: list[dict[str, Any]] | None = None,
+    image_dimensions: dict[str, dict[str, int]] | None = None,
 ) -> str:
     """Format and generate the TypeScript bundle string."""
     slug_to_chapter = {ch["slug"]: ch for ch in chapters}
@@ -1154,6 +1278,10 @@ def generate_manifest_ts(
     dumped_categories = json.dumps(categories_list, indent=2)
     dumped_config = json.dumps(config_refs, indent=2)
     dumped_aliases = json.dumps(slug_aliases, indent=2)
+    dumped_image_dimensions = json.dumps(image_dimensions or {}, indent=2)
+    img_dim_decl = (
+        "export const IMAGE_DIMENSIONS: Record<string, { width: number; height: number }>"
+    )
 
     ts_code = f"""// Copyright 2026 Kanban Platform Contributors
 // Apache-2.0 License. See LICENSE for details.
@@ -1194,6 +1322,8 @@ export const WIKI_CATEGORIES: WikiCategory[] = {dumped_categories};
 export const CONFIG_REFERENCES: Record<string, ConfigReferenceItem[]> = {dumped_config};
 
 export const SLUG_ALIASES: Record<string, string> = {dumped_aliases};
+
+{img_dim_decl} = {dumped_image_dimensions};
 
 export const CHAPTER_BY_SLUG: Record<string, WikiChapter> = Object.fromEntries(
   WIKI_CHAPTERS.map((ch) => [ch.slug, ch]),
@@ -1244,17 +1374,19 @@ def _check_raw_cli_text(raw_path: str, *, label: str) -> None:
 def _resolve_allowed_cli_path(raw_path: str, *, label: str) -> Path:
     _check_raw_cli_text(raw_path, label=label)
     real_target = os.path.realpath(raw_path)
-    repo_dir = os.path.realpath(_REPO_ROOT_ANCHOR)
-    if real_target == repo_dir or real_target.startswith(repo_dir + os.sep):
-        return Path(real_target)
-    cwd_dir = os.path.realpath(Path.cwd())
-    if real_target == cwd_dir or real_target.startswith(cwd_dir + os.sep):
-        return Path(real_target)
-    tmp_dir = os.path.realpath(tempfile.gettempdir())
-    if real_target != tmp_dir and not real_target.startswith(tmp_dir + os.sep):
-        msg = f"{label} escapes allowed roots: {raw_path}"
-        raise ValueError(msg)
-    return Path(real_target)
+    allowed_roots = [
+        os.path.realpath(_REPO_ROOT_ANCHOR),
+        os.path.realpath(Path.cwd()),
+        os.path.realpath(tempfile.gettempdir()),
+    ]
+    common_root = git_common_repo_root(_REPO_ROOT_ANCHOR)
+    if common_root is not None:
+        allowed_roots.append(os.path.realpath(common_root))
+    for root_dir in allowed_roots:
+        if real_target == root_dir or real_target.startswith(root_dir + os.sep):
+            return Path(real_target)
+    msg = f"{label} escapes allowed roots: {raw_path}"
+    raise ValueError(msg)
 
 
 def sync_wiki(
@@ -1281,9 +1413,15 @@ def sync_wiki(
     slug_aliases = dict(_WIKI_SLUG_ALIAS_PAIRS)
 
     copied_images = sync_wiki_images(wiki_path, public_path)
+    image_dimensions = collect_image_dimensions(public_path / "docs-images")
 
     chapters = load_chapters_from_wiki(wiki_path, file_to_cat, categories_spec)
-    ts_code = generate_manifest_ts(chapters, slug_aliases, categories_spec)
+    ts_code = generate_manifest_ts(
+        chapters,
+        slug_aliases,
+        categories_spec,
+        image_dimensions=image_dimensions,
+    )
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(ts_code, encoding="utf-8")

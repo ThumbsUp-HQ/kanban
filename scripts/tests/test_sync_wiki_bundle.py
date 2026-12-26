@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import struct
 import sys
 from pathlib import Path
 
@@ -446,3 +447,115 @@ def test_sync_wiki_end_to_end_and_cli_main(
     assert "Successfully synchronized" in captured.out
     assert out_ts.is_file()
     assert (pub_dir / "docs-images" / "test.webp").is_file()
+
+
+def _make_png_header(
+    width: int,
+    height: int,
+    *,
+    signature: bytes = b"\x89PNG\r\n\x1a\n",
+    chunk_len: int = 13,
+    chunk_type: bytes = b"IHDR",
+) -> bytes:
+    """Build a synthetic 24+ byte PNG header for unit testing parse_png_dimensions."""
+    ihdr = struct.pack(">I4sII", chunk_len, chunk_type, width, height)
+    return signature + ihdr + b"\x08\x06\x00\x00\x00"
+
+
+def test_parse_png_dimensions_and_collect_image_dimensions(tmp_path: Path) -> None:
+    """Verify pure-stdlib PNG IHDR parser handles valid, malformed, non-PNG, and missing files."""
+    docs_images = tmp_path / "docs-images"
+    docs_images.mkdir()
+
+    valid_a = docs_images / "01-board.png"
+    valid_a.write_bytes(_make_png_header(1440, 900))
+
+    valid_b = docs_images / "02-mobile.PNG"
+    valid_b.write_bytes(_make_png_header(390, 844))
+
+    bad_magic = docs_images / "03-not-png.png"
+    bad_magic.write_bytes(_make_png_header(800, 600, signature=b"GIF89a\x00\x00"))
+
+    truncated = docs_images / "04-truncated.png"
+    truncated.write_bytes(b"\x89PNG\r\n\x1a\nshort")
+
+    non_ihdr = docs_images / "05-non-ihdr.png"
+    non_ihdr.write_bytes(_make_png_header(640, 480, chunk_type=b"tEXt"))
+
+    bad_len = docs_images / "06-bad-len.png"
+    bad_len.write_bytes(_make_png_header(640, 480, chunk_len=12))
+
+    zero_dim = docs_images / "07-zero-dim.png"
+    zero_dim.write_bytes(_make_png_header(0, 480))
+
+    non_png_ext = docs_images / "diagram.svg"
+    non_png_ext.write_text("<svg viewBox='0 0 100 100'/>", encoding="utf-8")
+
+    (docs_images / "subdir.png").mkdir()
+
+    assert sync_wiki_bundle.parse_png_dimensions(valid_a) == {"width": 1440, "height": 900}
+    assert sync_wiki_bundle.parse_png_dimensions(bad_magic) is None
+    assert sync_wiki_bundle.parse_png_dimensions(truncated) is None
+    assert sync_wiki_bundle.parse_png_dimensions(non_ihdr) is None
+    assert sync_wiki_bundle.parse_png_dimensions(bad_len) is None
+    assert sync_wiki_bundle.parse_png_dimensions(zero_dim) is None
+    assert sync_wiki_bundle.parse_png_dimensions(tmp_path / "missing.png") is None
+    assert sync_wiki_bundle.collect_image_dimensions(tmp_path / "no-such-dir") == {}
+
+    collected = sync_wiki_bundle.collect_image_dimensions(docs_images)
+    assert collected == {
+        "01-board.png": {"width": 1440, "height": 900},
+        "02-mobile.PNG": {"width": 390, "height": 844},
+    }
+
+    # End-to-end sync_wiki emits IMAGE_DIMENSIONS in generated wikiManifest.ts
+    wiki_dir = tmp_path / "wiki_img"
+    (wiki_dir / "images").mkdir(parents=True)
+    (wiki_dir / "images" / "hero.png").write_bytes(_make_png_header(1280, 720))
+    (wiki_dir / "images" / "corrupt.png").write_bytes(b"not-a-png")
+    (wiki_dir / "Home.md").write_text("# Home\n\n![Hero](images/hero.png)\n", encoding="utf-8")
+
+    out_ts = tmp_path / "wikiManifest.ts"
+    pub_dir = tmp_path / "public_img"
+    sync_wiki_bundle.sync_wiki(str(wiki_dir), str(out_ts), str(pub_dir))
+
+    ts_text = out_ts.read_text(encoding="utf-8")
+    dim_match = re.search(
+        r"export const IMAGE_DIMENSIONS: "
+        r"Record<string, \{ width: number; height: number \}> = (\{.*?\});",
+        ts_text,
+        re.DOTALL,
+    )
+    assert dim_match is not None
+    parsed_dims = json.loads(dim_match.group(1))
+    assert parsed_dims == {"hero.png": {"width": 1280, "height": 720}}
+
+
+def test_live_public_docs_images_have_positive_dimensions() -> None:
+    """Assert live kanban/web/public/docs-images/*.png parse cleanly with positive dimensions."""
+    repo_root = Path(__file__).resolve().parents[2]
+    public_images = repo_root / "kanban" / "web" / "public" / "docs-images"
+    dims = sync_wiki_bundle.collect_image_dimensions(public_images)
+    png_files = sorted(p.name for p in public_images.glob("*.png") if p.is_file())
+    assert len(png_files) >= 70
+    assert sorted(dims.keys()) == png_files
+    for name, entry in dims.items():
+        assert entry["width"] > 0, f"Non-positive width for {name}: {entry}"
+        assert entry["height"] > 0, f"Non-positive height for {name}: {entry}"
+
+
+def test_worktree_git_common_repo_root_detection(tmp_path: Path) -> None:
+    """Verify _git_common_repo_root and _detect_default_wiki_dir resolve linked git worktrees."""
+    main_repo = tmp_path / "main_repo"
+    worktree_gitdir = main_repo / ".git" / "worktrees" / "wt-docs"
+    worktree_gitdir.mkdir(parents=True)
+    main_wiki = main_repo / "thumbs-up-kanban.wiki"
+    main_wiki.mkdir()
+
+    wt_dir = tmp_path / "worktrees" / "wt-docs"
+    wt_dir.mkdir(parents=True)
+    (wt_dir / ".git").write_text(f"gitdir: {worktree_gitdir}\n", encoding="utf-8")
+
+    assert sync_wiki_bundle.git_common_repo_root(wt_dir) == main_repo.resolve()
+    assert sync_wiki_bundle.detect_default_wiki_dir(wt_dir) == str(main_wiki.resolve())
+    assert sync_wiki_bundle.git_common_repo_root(tmp_path) is None

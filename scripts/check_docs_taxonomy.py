@@ -12,18 +12,26 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from scripts.sync_wiki_bundle import _WIKI_SLUG_ALIAS_PAIRS, build_config_chapter
+    from scripts.sync_wiki_bundle import (
+        _WIKI_SLUG_ALIAS_PAIRS,
+        build_config_chapter,
+        detect_default_wiki_dir,
+    )
 else:
     try:
-        from scripts.sync_wiki_bundle import _WIKI_SLUG_ALIAS_PAIRS, build_config_chapter
+        from scripts.sync_wiki_bundle import (
+            _WIKI_SLUG_ALIAS_PAIRS,
+            build_config_chapter,
+            detect_default_wiki_dir,
+        )
     except ModuleNotFoundError:  # pragma: no cover - direct script execution fallback
-        from sync_wiki_bundle import _WIKI_SLUG_ALIAS_PAIRS, build_config_chapter
+        from sync_wiki_bundle import (
+            _WIKI_SLUG_ALIAS_PAIRS,
+            build_config_chapter,
+            detect_default_wiki_dir,
+        )
 
-DEFAULT_WIKI_DIR = (
-    "thumbs-up-kanban.wiki"
-    if Path("thumbs-up-kanban.wiki").is_dir()
-    else str(Path(__file__).resolve().parents[1] / "thumbs-up-kanban.wiki")
-)
+DEFAULT_WIKI_DIR = detect_default_wiki_dir(Path(__file__).resolve().parents[1])
 DEFAULT_MANIFEST_PATH = "kanban/web/src/features/docs-center/wikiManifest.ts"
 DEFAULT_WEB_SRC_DIR = "kanban/web/src"
 DEFAULT_PROBLEMS_PATH = "kanban/api/problems.py"
@@ -425,13 +433,46 @@ def build_wiki_chapter_anchors_map(
     return _apply_transitive_slug_aliases(chapter_anchors, effective_aliases)
 
 
+def _strip_code_from_markdown(content: str) -> str:
+    """Strip fenced code blocks and inline code spans before scanning Markdown links."""
+    out_lines: list[str] = []
+    in_code_block = False
+    fence_char: str | None = None
+    fence_len = 0
+    for line in content.splitlines():
+        trimmed = line.strip()
+        if in_code_block:
+            close_match = re.match(r"^(`{3,}|~{3,})\s*$", trimmed)
+            if (
+                close_match
+                and fence_char is not None
+                and close_match.group(1).startswith(fence_char)
+                and len(close_match.group(1)) >= fence_len
+            ):
+                in_code_block = False
+                fence_char = None
+                fence_len = 0
+            continue
+        open_match = re.match(r"^(`{3,}|~{3,})(.*)$", trimmed)
+        if open_match:
+            marker = open_match.group(1)
+            info = open_match.group(2).strip()
+            if not marker.startswith("`") or "`" not in info:
+                in_code_block = True
+                fence_char = "~" if marker.startswith("~") else "`"
+                fence_len = len(marker)
+                continue
+        out_lines.append(re.sub(r"(`+)([^`]*?)\1", "", line))
+    return "\n".join(out_lines)
+
+
 def check_internal_wiki_links(wiki_dir: Path, chapter_anchors: dict[str, set[str]]) -> list[str]:
     """Verify all internal markdown links and #anchors in wiki files resolve cleanly."""
     violations: list[str] = []
     link_pattern = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 
     for md_file in sorted(wiki_dir.glob("*.md")):
-        content = md_file.read_text(encoding="utf-8")
+        content = _strip_code_from_markdown(md_file.read_text(encoding="utf-8"))
         current_slug = md_file.stem.lower()
 
         for text, raw_link in link_pattern.findall(content):

@@ -1,0 +1,9 @@
+# KAN-909 External Wiki Sync Proof
+
+- External Wiki Repository: /home/adamoutler/kanban/thumbs-up-kanban.wiki
+- Base Wiki Commit: 2f0692a923835b25596d7ffca818c579785466f6
+- Remote Push Status: Pending post-merge wiki commit & push by merge-ci (per Wave B worktree protocol; complete git-apply-ready diff attached at docs/qa/KAN-909/wiki-diff.patch, including git add -N Configuration-Value-Reference.md).
+- Sync Command: uv run python -m scripts.sync_wiki_bundle (32 chapters, 184 images, IMAGE_DIMENSIONS map emitted)
+- Taxonomy & Sync Gate: uv run python -m scripts.check_docs_taxonomy -> EXIT 0 (0 violations across manifest + external wiki directory)
+- docs/FEATURE_COMPARISON.md SHA-256: d9fbf5a72311bfcdf0d02983d6c55603841b82e3906c3081f4ff88a8f6cc972e
+- thumbs-up-kanban.wiki/Feature-Comparison.md SHA-256: d9fbf5a72311bfcdf0d02983d6c55603841b82e3906c3081f4ff88a8f6cc972e (100% byte-identical)

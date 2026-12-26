@@ -303,7 +303,11 @@ def test_kan_563_config_env_vars_and_manifest_sync() -> None:
     assert "KANBAN_REPO_MIRROR_DIR" in manifest_text
     assert "KANBAN_OLLAMA_NUM_CTX" in manifest_text
     assert "4-Step" in manifest_text
-    assert "600,000" in manifest_text or "600000" in manifest_text
+    assert "3,600,000" in manifest_text or "3600000" in manifest_text
+    assert (
+        "export const IMAGE_DIMENSIONS: Record<string, { width: number; height: number }> ="
+        in manifest_text
+    )
     assert "repo_view_image" in manifest_text
     assert "provider-num-ctx-input" in manifest_text
     assert "agent_interceptor" in manifest_text

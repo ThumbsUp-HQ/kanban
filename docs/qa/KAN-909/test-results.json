@@ -1,0 +1,508 @@
+{
+  "config": {
+    "argv": [
+      "/usr/bin/node",
+      "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/node_modules/.pnpm/@playwright+test@1.65.0/node_modules/@playwright/test/cli.js",
+      "test",
+      "e2e/docs/docs-parity-kan909.spec.ts",
+      "--project=desktop",
+      "--project=tablet-portrait",
+      "--project=mobile"
+    ],
+    "configFile": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/playwright.config.ts",
+    "rootDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": true,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 6
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 6
+        },
+        "id": "desktop",
+        "name": "desktop",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.spec.ts"
+        ],
+        "timeout": 15000
+      },
+      {
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 6
+        },
+        "id": "tablet",
+        "name": "tablet",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.spec.ts"
+        ],
+        "timeout": 15000
+      },
+      {
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 6
+        },
+        "id": "mobile",
+        "name": "mobile",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.spec.ts"
+        ],
+        "timeout": 15000
+      },
+      {
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 6
+        },
+        "id": "mobile-landscape",
+        "name": "mobile-landscape",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.spec.ts"
+        ],
+        "timeout": 15000
+      },
+      {
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 6
+        },
+        "id": "tablet-portrait",
+        "name": "tablet-portrait",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.spec.ts"
+        ],
+        "timeout": 15000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 6
+        },
+        "name": "desktop",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "snapshotDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "testIgnore": [],
+        "testMatch": "**/*.spec.ts",
+        "timeout": 15000,
+        "use": {
+          "baseURL": "http://127.0.0.1:4199",
+          "reducedMotion": "reduce",
+          "colorScheme": "light",
+          "locale": "en-US",
+          "timezoneId": "UTC",
+          "trace": "retain-on-failure",
+          "serviceWorkers": "block",
+          "browserName": "chromium",
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "deviceScaleFactor": 1
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": "desktop"
+      },
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 6
+        },
+        "name": "mobile",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "snapshotDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "testIgnore": [],
+        "testMatch": "**/*.spec.ts",
+        "timeout": 15000,
+        "use": {
+          "baseURL": "http://127.0.0.1:4199",
+          "reducedMotion": "reduce",
+          "colorScheme": "light",
+          "locale": "en-US",
+          "timezoneId": "UTC",
+          "trace": "retain-on-failure",
+          "serviceWorkers": "block",
+          "browserName": "chromium",
+          "viewport": {
+            "width": 390,
+            "height": 844
+          },
+          "deviceScaleFactor": 3,
+          "isMobile": true,
+          "hasTouch": true
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": "mobile"
+      },
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 6
+        },
+        "name": "tablet-portrait",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "snapshotDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "testIgnore": [],
+        "testMatch": "**/*.spec.ts",
+        "timeout": 15000,
+        "use": {
+          "baseURL": "http://127.0.0.1:4199",
+          "reducedMotion": "reduce",
+          "colorScheme": "light",
+          "locale": "en-US",
+          "timezoneId": "UTC",
+          "trace": "retain-on-failure",
+          "serviceWorkers": "block",
+          "browserName": "chromium",
+          "viewport": {
+            "width": 768,
+            "height": 1024
+          },
+          "deviceScaleFactor": 2,
+          "hasTouch": true
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": "tablet-portrait"
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "test-results/e2e.json"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.65.0",
+    "workers": 10,
+    "webServer": {
+      "command": "pnpm build && pnpm preview --host 127.0.0.1 --port 4199 --strictPort",
+      "url": "http://127.0.0.1:4199",
+      "reuseExistingServer": false,
+      "timeout": 120000,
+      "env": {
+        "VITE_ENABLE_STORY": "1"
+      }
+    }
+  },
+  "suites": [
+    {
+      "title": "docs/docs-parity-kan909.spec.ts",
+      "file": "docs/docs-parity-kan909.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [],
+      "suites": [
+        {
+          "title": "Docs Center: KAN-909 24-tool MCP & Configuration Reference sync",
+          "file": "docs/docs-parity-kan909.spec.ts",
+          "line": 67,
+          "column": 6,
+          "specs": [
+            {
+              "title": "renders 24-tool MCP reference with Mermaid SVG in light and dark themes",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 15000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "desktop",
+                  "projectName": "desktop",
+                  "results": [
+                    {
+                      "workerIndex": 0,
+                      "parallelIndex": 0,
+                      "status": "passed",
+                      "duration": 2477,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-26T19:30:19.437Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "01-mcp-tools-24-surface1-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-desktop/attachments/01-mcp-tools-24-surface1-light-f424d1c2ec8c770ee8d6255797065d13928cd146.png"
+                        },
+                        {
+                          "name": "02-mcp-tools-24-surface1-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-desktop/attachments/02-mcp-tools-24-surface1-dark-58a38726871003a050b89e8e126c8aaa86dda827.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 15000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "mobile",
+                  "projectName": "mobile",
+                  "results": [
+                    {
+                      "workerIndex": 2,
+                      "parallelIndex": 2,
+                      "status": "passed",
+                      "duration": 2496,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-26T19:30:19.458Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "01-mcp-tools-24-surface1-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-mobile/attachments/01-mcp-tools-24-surface1-light-36d93ed75e3279b7f75c4416e4dced1deb20ed35.png"
+                        },
+                        {
+                          "name": "02-mcp-tools-24-surface1-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-mobile/attachments/02-mcp-tools-24-surface1-dark-2fd68536c0973de15b0ee4aa47316ca03d2d82f1.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 15000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "tablet-portrait",
+                  "projectName": "tablet-portrait",
+                  "results": [
+                    {
+                      "workerIndex": 4,
+                      "parallelIndex": 4,
+                      "status": "passed",
+                      "duration": 2558,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-26T19:30:19.497Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "01-mcp-tools-24-surface1-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-tablet-portrait/attachments/01-mcp-tools-24-surface1-light-7a1afe057e008d44856e147ff381b5f679030f97.png"
+                        },
+                        {
+                          "name": "02-mcp-tools-24-surface1-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-tablet-portrait/attachments/02-mcp-tools-24-surface1-dark-8782953bf602cc903ede4a432fa23afac7bd2b75.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "a3e00a9ae3118fa8a1eb-644831d0e755655a7d47",
+              "file": "docs/docs-parity-kan909.spec.ts",
+              "line": 68,
+              "column": 3
+            },
+            {
+              "title": "renders Configuration-Value-Reference with *_FILE DSNs in light and dark themes",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 15000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "desktop",
+                  "projectName": "desktop",
+                  "results": [
+                    {
+                      "workerIndex": 1,
+                      "parallelIndex": 1,
+                      "status": "passed",
+                      "duration": 1546,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-26T19:30:19.500Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "03-config-reference-secret-files-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-desktop/attachments/03-config-reference-secret-files-light-eb4dbc98b3d6cbd58e2e9bde9e70ce7c5be62f41.png"
+                        },
+                        {
+                          "name": "04-config-reference-secret-files-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-desktop/attachments/04-config-reference-secret-files-dark-a8e9ea332b73c8f4a16bb837e7e22cda0d8b3651.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 15000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "mobile",
+                  "projectName": "mobile",
+                  "results": [
+                    {
+                      "workerIndex": 3,
+                      "parallelIndex": 3,
+                      "status": "passed",
+                      "duration": 1858,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-26T19:30:19.527Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "03-config-reference-secret-files-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-mobile/attachments/03-config-reference-secret-files-light-b2609158bc210abb691114414d69467dd9003893.png"
+                        },
+                        {
+                          "name": "04-config-reference-secret-files-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-mobile/attachments/04-config-reference-secret-files-dark-149a2acb947dac6a6e94c20f05a57c7620c64c32.png"
+                        },
+                        {
+                          "name": "05-config-reference-cols-3-4-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-mobile/attachments/05-config-reference-cols-3-4-dark-af3ce6521f4f06b55c643196b5ed58a8aba9501b.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 15000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "tablet-portrait",
+                  "projectName": "tablet-portrait",
+                  "results": [
+                    {
+                      "workerIndex": 5,
+                      "parallelIndex": 5,
+                      "status": "passed",
+                      "duration": 1814,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-26T19:30:19.438Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "03-config-reference-secret-files-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-tablet-portrait/attachments/03-config-reference-secret-files-light-f138530b0c02b66a08c125af57155b755cf428bf.png"
+                        },
+                        {
+                          "name": "04-config-reference-secret-files-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-tablet-portrait/attachments/04-config-reference-secret-files-dark-c7c5db8de389eb134b5895a201e04a92191e6e6f.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "a3e00a9ae3118fa8a1eb-3e1380425053aeca2f03",
+              "file": "docs/docs-parity-kan909.spec.ts",
+              "line": 112,
+              "column": 3
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-26T19:29:40.483Z",
+    "duration": 41755.366,
+    "expected": 6,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}
