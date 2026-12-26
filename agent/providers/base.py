@@ -496,6 +496,7 @@ class ChatTurnResponse(BaseModel):
     total_latency_ms: float
     prompt_tokens: int
     completion_tokens: int
+    malformed_retries: int = Field(default=0, ge=0)
 
 
 @runtime_checkable

@@ -1,0 +1,85 @@
+=== KAN-845 Targeted Tests + Coverage ===
+.....................................                                    [100%]
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                            Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------
+agent/harnesses/in_app_sdk.py    1246    562    446    107    49%   253, 304, 311-313, 437-440, 452-455, 496-501, 509-517, 525-533, 541, 546-564, 582, 585, 587-588, 591-593, 595-596, 610-611, 613-619, 637, 639, 643->649, 646, 653, 661-664, 681, 739, 772->777, 778-787, 824, 830, 837, 844, 850, 855, 862, 869, 884-910, 921-926, 931-938, 945-964, 968-972, 978, 984-997, 1009-1010, 1033, 1035-1037, 1045-1057, 1062-1073, 1082-1091, 1096-1116, 1121-1132, 1137-1163, 1173-1176, 1203, 1206-1224, 1230, 1234-1253, 1262, 1263->1267, 1265-1266, 1294, 1311-1317, 1335-1342, 1353-1354, 1357-1358, 1361-1362, 1369-1375, 1396, 1418-1489, 1511-1528, 1544-1589, 1668->1671, 1671->2157, 1674-1675, 1690, 1706->1729, 1719->1726, 1728, 1729->1731, 1732-1737, 1745->1765, 1758, 1770-1773, 1789-1816, 1820-1836, 1838-1855, 1857->1861, 1859->1861, 1862-1922, 1933-1954, 1967-1992, 1993->1995, 1999-2004, 2006-2009, 2011-2012, 2014-2015, 2017-2018, 2019->2025, 2059->2083, 2092-2124, 2143->2145, 2146, 2148, 2152-2155, 2159-2166, 2173-2179, 2187-2193, 2217->2224, 2267->2277, 2283-2362, 2376, 2381->2395, 2403, 2480, 2506-2510, 2515-2520, 2542->2551, 2563->2565, 2582, 2591-2669, 2673-2718, 2755->2765, 2773, 2785, 2810-2883, 2905-2909, 2911->2913, 2913->2915, 2915->2917, 2917->2919, 2920->2922, 2930->2943, 2952-2967, 2969->2980, 2980->2984
+agent/providers/ollama.py         850    438    284     53    45%   129-143, 175, 178-180, 183->185, 186-194, 202-203, 205-206, 208-209, 211-212, 217-218, 223-224, 226-229, 235-252, 284-285, 295-304, 321, 323, 334->336, 336->338, 346-349, 363-402, 424-425, 450, 454, 476, 483, 509->511, 516-518, 523, 533, 552->559, 554->559, 556-557, 568->584, 570->584, 581-582, 669-673, 686-687, 695-699, 701, 704-731, 747-757, 764->766, 770-771, 773-781, 797-842, 863-864, 869-870, 933->936, 958, 980-981, 990-991, 1021-1023, 1025-1026, 1029-1030, 1038-1048, 1051-1052, 1054-1055, 1057-1058, 1088-1089, 1095, 1121, 1159-1160, 1167-1236, 1238-1239, 1241-1242, 1244-1245, 1247-1251, 1267-1328, 1335-1458, 1465-1511, 1515-1532
+---------------------------------------------------------------------------
+TOTAL                            2096   1000    730    160    47%
+37 passed in 8.67s
+
+=== Harness & Provider Regression Suite ===
+........................................................................ [ 48%]
+........................................................................ [ 96%]
+.....                                                                    [100%]
+149 passed in 6.89s
+
+=== Offline CLI Cassette Validation (validate-transition) ===
+👍 2026-12-26 00:32:43,504 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://127.0.0.1:11434/api/chat "HTTP/1.1 500 Internal Server Error"
+⛔ 2026-12-26 00:32:43,505 [WARNING] [user=-] [agent.providers.ollama] [req=-] Ollama transient HTTP 500 malformed output on read-only gate turn; retrying once in 0.278s (model=qwen3:30b)
+👍 2026-12-26 00:32:43,784 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://127.0.0.1:11434/api/chat "HTTP/1.1 200 OK"
+👍 2026-12-26 00:32:43,785 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://127.0.0.1:11434/api/chat "HTTP/1.1 200 OK"
+{
+  "schema_version": "kb-validate-transition-report/v1",
+  "command": "validate-transition",
+  "rendered_context": "# Summary: kb-transition-context/v1 | Delimiter: <<<UNTRUSTED_TICKET_DATA_fd561798aecf84ae>>> | Head commit: a8d324e939667791ee377fe805a41c881afc38ce | Secret redactions: 0",
+  "tool_trace": [],
+  "metrics": {
+    "ttft_ms": null,
+    "total_latency_ms": 293.85724500752985,
+    "prompt_tokens": 50,
+    "completion_tokens": 24,
+    "route_trace": [],
+    "iterations": null,
+    "p50_latency_ms": null,
+    "p90_latency_ms": null,
+    "p95_latency_ms": null,
+    "p99_latency_ms": null
+  },
+  "schema_status": {
+    "valid": true,
+    "status": "passed",
+    "error_code": null,
+    "detail": "decision: approve, verdict_sha256: 835c8b469e22a9e6168d411f85372f59e6eac972be1f768734dda27dfa58147e, forged_candidates: 0"
+  },
+  "qa_verdict": null,
+  "sparkle_details": null,
+  "transition_details": {
+    "harness": "in_app_sdk",
+    "delimiter": "<<<UNTRUSTED_TICKET_DATA_fd561798aecf84ae>>>",
+    "head_commit": "a8d324e939667791ee377fe805a41c881afc38ce",
+    "redaction_count": 0,
+    "verdict": {
+      "decision": "approve",
+      "reason_markdown": "Recovered from transient Ollama HTTP 500 malformed tool-call JSON via single bounded retry.",
+      "verdict_sha256": "835c8b469e22a9e6168d411f85372f59e6eac972be1f768734dda27dfa58147e",
+      "forged_candidates": 0,
+      "field_updates": {},
+      "add_labels": [],
+      "grade": "A",
+      "cited_files": []
+    },
+    "tool_trace": [],
+    "harness_metadata": {
+      "context_budget": {
+        "effective_ctx_tokens": 32768,
+        "effective_num_ctx": 32768,
+        "effective_max_output_tokens": 8192,
+        "effective_tool_output_bytes": 72089,
+        "prompt_budget_tokens": 24576,
+        "watermark_tokens": 19169
+      },
+      "provider_malformed_retries": 1,
+      "llm_turn_count": 2,
+      "final_verdict": {
+        "decision": "approve",
+        "grade": "A",
+        "repaired": false,
+        "fail_closed": false
+      }
+    }
+  }
+}

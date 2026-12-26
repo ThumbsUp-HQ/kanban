@@ -255,18 +255,25 @@ def _parse_embeddings_data(embeddings_raw: object) -> list[list[float]]:
 _HTTP_INTERNAL_ERROR = 500
 _RETRYABLE_STATUSES: frozenset[int] = frozenset({502, 503, 504})
 _RETRY_BACKOFFS_S: tuple[float, ...] = (0.2, 0.5)
+_MAX_GATE_MALFORMED_500_RETRIES: Final[int] = 1
+_MALFORMED_500_BACKOFF_S: Final[float] = 0.25
+_MAX_SCRUB_WINDOW_CHARS: Final[int] = _MAX_ERROR_BODY_CHARS * 16
 _PARSER_ERROR_MARKERS: tuple[str, ...] = (
     "xml syntax error",
     "unexpected eof",
     "error parsing tool call",
     "unmarshal",
     "invalid character",
+    "expected '{' in tool call",
+    "expected '{'",
+    "failed to parse tool",
+    "malformed tool",
 )
 
 
 def _safe_body(response: httpx.Response) -> str:
-    """Return a truncated, secret-scrubbed error body."""
-    return scrub_text(response.text[:_MAX_ERROR_BODY_CHARS])
+    """Return a truncated, secret-scrubbed error body (scrubbing bounded window first)."""
+    return scrub_text(response.text[:_MAX_SCRUB_WINDOW_CHARS])[:_MAX_ERROR_BODY_CHARS]
 
 
 def _parse_tool_calls(raw: object, allowed: frozenset[str]) -> tuple[ChatToolCall, ...]:
@@ -734,7 +741,7 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
     ) -> int | None:
         if response.status_code != _HTTP_INTERNAL_ERROR:
             return None
-        body = _safe_body(response)
+        body = self._scrub_body(response)
         if not is_oom_error_body(body):
             return None
         active_ctx = payload.get("options", {}).get("num_ctx") or current_ctx
@@ -750,13 +757,13 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
         return next_ctx
 
     def _scrub_body(self, response: httpx.Response) -> str:
-        body = _safe_body(response)
+        raw = response.text[:_MAX_SCRUB_WINDOW_CHARS]
         settings = getattr(self, "_settings", None)
         if settings is not None and settings.api_key is not None:
             secret = settings.api_key.get_secret_value()
             if secret:
-                body = body.replace(secret, "[REDACTED]")
-        return body
+                raw = raw.replace(secret, "[REDACTED]")
+        return scrub_text(raw)[:_MAX_ERROR_BODY_CHARS]
 
     def _handle_error_response(self, response: httpx.Response) -> None:
         if _HTTP_REDIRECT_MIN <= response.status_code < _HTTP_REDIRECT_MAX:
@@ -953,8 +960,12 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
             payload["think"] = False
 
         allowed = frozenset(t.name for t in req.tools)
+        is_read_only_gate = (
+            task_kind == "agent_gate" and req.metadata.get("read_only_gate") is not False
+        ) or (req.metadata.get("read_only_gate") is True)
         t0 = time.perf_counter()
         deadline_s = req.ttft_deadline_ms / 1000.0 if req.ttft_deadline_ms is not None else None
+        malformed_500_retries = 0
         try:
             budget = req.max_output_tokens
             retried_length = False
@@ -979,7 +990,32 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
                     effective_num_ctx = stepped_ctx
                     continue
                 latency_ms = (time.perf_counter() - t0) * 1000.0
-                self._handle_error_response(response)
+                try:
+                    self._handle_error_response(response)
+                except ProviderProtocolError as err:
+                    if (
+                        response.status_code == _HTTP_INTERNAL_ERROR
+                        and err.code == "MALFORMED_PROVIDER_OUTPUT"
+                        and is_read_only_gate
+                        and malformed_500_retries < _MAX_GATE_MALFORMED_500_RETRIES
+                    ):
+                        jittered_delay = _MALFORMED_500_BACKOFF_S * (
+                            0.75 + random.random() * 0.5  # noqa: S311
+                        )
+                        if deadline_s is not None and (deadline_s - (time.perf_counter() - t0)) <= (
+                            jittered_delay + 0.5
+                        ):
+                            raise
+                        logger.warning(
+                            "Ollama transient HTTP 500 malformed output on read-only gate turn; "
+                            "retrying once in %.3fs (model=%s)",
+                            jittered_delay,
+                            req.model,
+                        )
+                        await asyncio.sleep(jittered_delay)
+                        malformed_500_retries += 1
+                        continue
+                    raise
                 try:
                     data = response.json()
                 except Exception as err:
@@ -1039,6 +1075,7 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
             total_latency_ms=latency_ms,
             prompt_tokens=int(data.get("prompt_eval_count", 0)),
             completion_tokens=int(data.get("eval_count", 0)),
+            malformed_retries=malformed_500_retries,
         )
 
     async def probe_tool_call(  # noqa: C901, PLR0912, PLR0915
@@ -1112,7 +1149,8 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
                         if response.status_code >= _HTTP_REDIRECT_MIN:
                             await response.aread()
                             if response.status_code == _HTTP_BAD_REQUEST:
-                                body_lower = _safe_body(response).lower()
+                                scrubbed_body = self._scrub_body(response)
+                                body_lower = scrubbed_body.lower()
                                 if (
                                     "think" in payload
                                     and "think" in body_lower
@@ -1123,7 +1161,7 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
                                 if "tool" in body_lower or "does not support" in body_lower:
                                     msg = (
                                         f"Ollama model '{req.model}' does not support tool "
-                                        f"calling: {_safe_body(response)}"
+                                        f"calling: {scrubbed_body}"
                                     )
                                     raise ProviderPolicyError(msg, code="TOOL_CALLING_UNSUPPORTED")
                             self._handle_error_response(response)

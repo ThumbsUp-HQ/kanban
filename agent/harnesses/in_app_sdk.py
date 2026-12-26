@@ -459,6 +459,22 @@ _MAX_VERDICT_LABELS: Final[int] = 10
 _MAX_CONSECUTIVE_DUPLICATE_TURNS: Final[int] = 2
 _MALFORMED_RETRY_MIN_REMAINING_MS: Final[int] = 10_000
 _VERDICT_REPAIR_MIN_REMAINING_MS: Final[int] = 5_000
+_READ_ONLY_REPO_ACCESS_MODES: Final[frozenset[str]] = frozenset(
+    {"none", "read-only", "bare_git_tools", "ro_vfs_mount", "ro_snapshot"}
+)
+
+
+def _record_provider_malformed_retries(collector: Any, resp: object) -> None:  # noqa: ANN401
+    """Accumulate provider malformed_retries telemetry into collector.harness_metadata."""
+    if collector is None:
+        return
+    retries = getattr(resp, "malformed_retries", 0)
+    if isinstance(retries, int) and not isinstance(retries, bool) and retries > 0:
+        prev = collector.harness_metadata.get("provider_malformed_retries", 0)
+        base = prev if isinstance(prev, int) and not isinstance(prev, bool) else 0
+        collector.harness_metadata["provider_malformed_retries"] = base + retries
+
+
 _RE_VERDICT_LABEL: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9:_-]{0,63}$")
 _VERDICT_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(
     {
@@ -1598,6 +1614,7 @@ class InAppSdkHarness:
         started_at_s: float | None = None,
         is_rc_agent: bool | None = None,
         think: bool | None = None,
+        read_only_gate: bool = True,
     ) -> tuple[StrictVerdictSchema, str, int, int]:
         """Bounded multi-turn loop; returns (verdict, raw_json, prompt_toks, completion_toks)."""
         effective_is_rc = (
@@ -1609,6 +1626,8 @@ class InAppSdkHarness:
             StrictRcVerdictSchema if effective_is_rc else StrictVerdictSchema
         )
         metadata: dict[str, Any] = {"agent_slug": agent_slug, "transition_to": "Done"}
+        if read_only_gate:
+            metadata["read_only_gate"] = True
         messages: list[ChatMessage] = [
             ChatMessage(role="system", content=system_prompt),
             ChatMessage(role="user", content=user_message),
@@ -1705,7 +1724,10 @@ class InAppSdkHarness:
                                 metadata={"synthetic": "malformed_provider_retry"},
                             )
                         continue
-                    break
+                    if not retried_malformed:
+                        break
+                if collector is not None:
+                    collector.harness_metadata["llm_turn_count"] = llm_turn_count
                 raise
             except ProviderTimeout:
                 elapsed_after_ms = (time.perf_counter() - t_loop_start) * 1000.0
@@ -1718,6 +1740,7 @@ class InAppSdkHarness:
             p_tok += resp.prompt_tokens
             c_tok += resp.completion_tokens
             last_measured_prompt_tokens = resp.prompt_tokens or last_measured_prompt_tokens
+            _record_provider_malformed_retries(collector, resp)
             calls = resp.message.tool_calls
             if collector is not None:
                 collector.add_tokens(resp.prompt_tokens, resp.completion_tokens)
@@ -2239,6 +2262,7 @@ class InAppSdkHarness:
             llm_turn_count += 1
             p_tok += final.prompt_tokens
             c_tok += final.completion_tokens
+            _record_provider_malformed_retries(collector, final)
             raw = final.raw_content or final.message.content
             if collector is not None:
                 collector.add_tokens(final.prompt_tokens, final.completion_tokens)
@@ -2298,6 +2322,7 @@ class InAppSdkHarness:
                     llm_turn_count += 1
                     p_tok += repair_resp.prompt_tokens
                     c_tok += repair_resp.completion_tokens
+                    _record_provider_malformed_retries(collector, repair_resp)
                     repair_raw = repair_resp.raw_content or repair_resp.message.content
                     if collector is not None:
                         collector.add_tokens(
@@ -2572,8 +2597,11 @@ class InAppSdkHarness:
                     preloop_ms = (time.perf_counter() - preloop_t0) * 1000.0
                     if not proof_res.valid:
                         if reservation is not None and budget_enforcer is not None:
-                            await budget_enforcer.settle(reservation, 0, session=self.session)
+                            active_reservation = reservation
                             reservation = None
+                            await budget_enforcer.settle(
+                                active_reservation, 0, session=self.session
+                            )
                         preloop_trace = ToolCallTrace(
                             tool_name="pre_loop_proof_verify",
                             args_redacted={
@@ -2774,6 +2802,9 @@ class InAppSdkHarness:
                         started_at_s=t_start,
                         is_rc_agent=is_rc_agent,
                         think=effective_think,
+                        read_only_gate=(
+                            repo_access_mode.strip().lower() in _READ_ONLY_REPO_ACCESS_MODES
+                        ),
                     )
             else:
                 req = StructuredRequest(
@@ -2858,8 +2889,11 @@ class InAppSdkHarness:
 
             actual_tokens = p_tok + c_tok
             if reservation is not None and budget_enforcer is not None:
-                await budget_enforcer.settle(reservation, actual_tokens, session=self.session)
-                reservation = None  # Settled cleanly
+                active_reservation = reservation
+                reservation = None  # Cleared atomically before await
+                await budget_enforcer.settle(
+                    active_reservation, actual_tokens, session=self.session
+                )
 
             # Ensure verdict conforms to canonical kb-transition-verdict/v1 with verified nonce
             raw_dict = json.loads(raw_json_s) if raw_json_s else {}
@@ -2925,8 +2959,11 @@ class InAppSdkHarness:
                     duration_ms=round((time.perf_counter() - t_start) * 1000.0),
                 )
             if reservation is not None and budget_enforcer is not None:
-                await asyncio.shield(budget_enforcer.release(reservation, session=self.session))
+                active_reservation = reservation
                 reservation = None
+                await asyncio.shield(
+                    budget_enforcer.release(active_reservation, session=self.session)
+                )
             raise
         except Exception as exc:
             if ctx.transcript_collector is not None:
@@ -2941,8 +2978,9 @@ class InAppSdkHarness:
                     duration_ms=round((time.perf_counter() - t_start) * 1000.0),
                 )
             if reservation is not None and budget_enforcer is not None:
-                await budget_enforcer.release(reservation, session=self.session)
+                active_reservation = reservation
                 reservation = None
+                await budget_enforcer.release(active_reservation, session=self.session)
             raise
         else:
             return verdict_bytes
