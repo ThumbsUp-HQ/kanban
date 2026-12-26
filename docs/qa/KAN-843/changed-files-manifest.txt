@@ -6,7 +6,7 @@ bb76a79d9ad9ea4a522356edc50e7ae7a8f012ef81c9296482a2fd94a63092e6  database/migra
 016f349414a13848afb9766dd934a3a7c9f11ce58255ff26ebdf587eb36e94d2  docs/qa/KAN-843/api-specialist-review.md
 cb33083ab2b88a9513a3d168e343f2386e3cc14026970f793f8ff65b0dd2dd57  docs/qa/KAN-843/build-check.txt
 c7137a7feaec20775122cbca442431ee8d6734f096c7e52552c45bffc3ed8f2c  docs/qa/KAN-843/git-diff.patch
-2b7101d2ba075231149f1ea13c22f319ffac433c83902f57d9c2b0279f54c02c  docs/qa/KAN-843/message-to-reality-checker.md
+cda4acc11c80d183be8e7f298c30c760ccc4ffe4f9020d38c416dcf01ac80b5f  docs/qa/KAN-843/message-to-reality-checker.md
 6d282a4ab0c6febca970019562ae98ce5ef9b02b75961ceb776b41645e8a88e9  docs/qa/KAN-843/sample-search-output.yaml
 4d42efb515c663271deb1774f2d3df7a936bcf20e2ce89984e04e54f0cbe849d  docs/qa/KAN-843/screenshots/project-settings-fixture-1024x768.png
 98e064e8f9c2b1cc50af55d1d6f442e51a4853cd29896c8ea81f9b3db00667d0  docs/qa/KAN-843/screenshots/project-settings-fixture-1440x900-dark.png
@@ -26,4 +26,4 @@ b755b0087102fda5ec9f9cf23fcc27f536636c072ac9948257616507d89c6ad8  kanban/web/e2e
 56e8b7ab2bb6b788931cd7f50a0496875638bd0d39274dfb8003e9bd4b16be07  kanban/web/src/features/settings/ProjectSettingsPage.tsx
 64f287596e075296cd04007dcfce8d7d19769f6abbb7be24d175b5bcaf266df5  kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
 26e9c02cb12cf867829f8fc7303fddd0d55bb42337ddb1799aa25001dd8e163d  mcp/surfaces/agent/search_tickets.py
-73d25f00b29fcac1050fc167d5ca98679c7526f43ca7bd4d2ef294952c8acb39  mcp/tests/agent/test_search_tickets.py
+81c52e620a8b8afd8d2dc142ec1946db2754851cad66bcf6a35e228daa3bf949  mcp/tests/agent/test_search_tickets.py

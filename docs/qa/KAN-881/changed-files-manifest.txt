@@ -1,7 +1,9 @@
+ce7cf123bf0478d69ab97107510812f0e205bc84474510966464e55ced271899  docs/qa/KAN-881/api-specialist-review.md
 79567e31b16627c7ff018b25583a9b1459dd59f7a958f5f621159d324b44c0b8  docs/qa/KAN-881/build-check.txt
 1ebe56606b6ed5cb7ccaf025e6ff254b2abc248c1188d816fde24b1fddb8486a  docs/qa/KAN-881/git-diff.patch
 575be01a6e1a0be4450b5ec820d8cacd0b29486b17d43d58d575d96f0181aabe  docs/qa/KAN-881/message-to-reality-checker.md
 a42a9eacdc2e7769087d785b79a275e88bb4a5505575b3b7715c6598f4fa6dd4  docs/qa/KAN-881/schema-and-receipt-budget.yaml
+6049c64690cf76657c4ef018623c0746cd752c74e8b45db0854934dad2b4dcc8  docs/qa/KAN-881/ui-specialist-review.md
 a6591120f4a59c2cf902f188240261809d5bd5b6978920acbe4ea20a77f26e8c  docs/qa/KAN-881/unit-test-results.txt
 cfb1be260be059a742d4f1105c111a42609f89554099e0df47d1dc7feaeffd38  kanban/api/v1/issue_workflow.py
 1d97e45f494f0aeb309604789b0f80ec0d48f594f7da214a8871a0d501c0a7ec  kanban/issues/proof.py
