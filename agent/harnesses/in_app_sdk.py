@@ -81,6 +81,7 @@ __all__ = [
     "FINAL_VERDICT_RESERVE_MS",
     "HARDENED_GATE_PREAMBLE",
     "HARDENED_RC_GATE_PREAMBLE",
+    "MAX_FINAL_VERDICT_RESERVE_MS",
     "MAX_IMAGES_PER_RUN",
     "MAX_IMAGES_PER_TURN",
     "MAX_TOOL_CALLS_LIMIT",
@@ -125,8 +126,11 @@ MAX_TOTAL_IMAGE_BYTES: Final[int] = 16 * 1024 * 1024
 DEFAULT_ESTIMATE_TOKENS: Final[int] = 1024
 DEFAULT_STRUCTURED_MAX_OUTPUT_TOKENS: Final[int] = 8192
 FINAL_VERDICT_RESERVE_MS: Final[int] = 90_000
+MAX_FINAL_VERDICT_RESERVE_MS: Final[int] = 300_000
 _RESERVE_SCALE_BASE_CUTOFF_MS: Final[int] = 300_000
-_MAX_TTFT_DEADLINE_MS: Final[int] = 600_000
+_RESERVE_SCALE_MIN_CUTOFF_MS: Final[int] = 60_000
+_RESERVE_MIN_MS_AT_60S: Final[int] = 18_000
+_MAX_TTFT_DEADLINE_MS: Final[int] = 3_600_000
 _MAX_RAW_PROOF_BLOB_BYTES: Final[int] = 1_048_576
 _LINE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^\s*\d+ \| (.*)$")
 CODE_TOOL_LOOP_LIMIT_EXCEEDED: Final[str] = "TOOL_LOOP_LIMIT_EXCEEDED"
@@ -973,10 +977,13 @@ def _check_loop_limits(turns: int, max_turns: int, calls: int, max_calls: int) -
 
 
 def compute_final_verdict_reserve_ms(cutoff_ms: int) -> int:
-    """Return 30% proportional deadline reserve ms for FINAL VERDICT TURN (>=90s at >=300s)."""
+    """Return 30% deadline reserve ms bounded to [18s, 300s] for >=60s cutoffs."""
     if cutoff_ms <= 0:
         return 0
-    return max(1, (cutoff_ms * FINAL_VERDICT_RESERVE_MS) // _RESERVE_SCALE_BASE_CUTOFF_MS)
+    scaled = (cutoff_ms * FINAL_VERDICT_RESERVE_MS) // _RESERVE_SCALE_BASE_CUTOFF_MS
+    if cutoff_ms < _RESERVE_SCALE_MIN_CUTOFF_MS:
+        return max(1, scaled)
+    return min(MAX_FINAL_VERDICT_RESERVE_MS, max(_RESERVE_MIN_MS_AT_60S, scaled))
 
 
 def _strip_line_prefixes(text: str) -> str:
@@ -2816,7 +2823,7 @@ class InAppSdkHarness:
                     num_ctx=effective_num_ctx,
                     think=effective_think,
                     metadata={"agent_slug": agent_slug, "transition_to": "Done"},
-                    ttft_deadline_ms=cutoff_ms,
+                    ttft_deadline_ms=max(1, min(_MAX_TTFT_DEADLINE_MS, cutoff_ms)),
                 )
                 try:
                     resp = await cast("LLMProvider", provider).generate_structured(req)

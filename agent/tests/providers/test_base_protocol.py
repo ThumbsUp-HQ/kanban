@@ -210,16 +210,18 @@ def test_completion_request_dto() -> None:
         CompletionRequest(model="m", prompt="p", max_output_tokens=0)
 
     with pytest.raises(ValidationError):
-        CompletionRequest(model="m", prompt="p", ttft_deadline_ms=600001)
+        CompletionRequest(model="m", prompt="p", ttft_deadline_ms=3600001)
 
     with pytest.raises(ValidationError):
         CompletionRequest(model="m", prompt="p", ttft_deadline_ms=0)
 
-    # Valid deadline bounds up to 600000 ms
+    # Valid deadline bounds up to 3600000 ms (60m)
     valid_c_120k = CompletionRequest(model="m", prompt="p", ttft_deadline_ms=120000)
     assert valid_c_120k.ttft_deadline_ms == 120000
     valid_c_600k = CompletionRequest(model="m", prompt="p", ttft_deadline_ms=600000)
     assert valid_c_600k.ttft_deadline_ms == 600000
+    valid_c_3600k = CompletionRequest(model="m", prompt="p", ttft_deadline_ms=3600000)
+    assert valid_c_3600k.ttft_deadline_ms == 3600000
 
 
 def test_stream_chunk_and_tool_call_step() -> None:
@@ -260,7 +262,7 @@ def test_structured_request_and_response() -> None:
     assert req.response_model is DummyOutput
     assert req.temperature == 0.0
 
-    # StructuredRequest boundary validations (120000, 600000 valid; 600001, 0 rejected)
+    # StructuredRequest boundary validations (120000, 600000, 3600000 valid; 3600001, 0 rejected)
     req_120k = StructuredRequest(
         model="nemotron-3-super:latest",
         prompt="Evaluate gate",
@@ -277,12 +279,20 @@ def test_structured_request_and_response() -> None:
     )
     assert req_600k.ttft_deadline_ms == 600000
 
+    req_3600k = StructuredRequest(
+        model="nemotron-3-super:latest",
+        prompt="Evaluate gate",
+        response_model=DummyOutput,
+        ttft_deadline_ms=3600000,
+    )
+    assert req_3600k.ttft_deadline_ms == 3600000
+
     with pytest.raises(ValidationError):
         StructuredRequest(
             model="nemotron-3-super:latest",
             prompt="Evaluate gate",
             response_model=DummyOutput,
-            ttft_deadline_ms=600001,
+            ttft_deadline_ms=3600001,
         )
 
     with pytest.raises(ValidationError):

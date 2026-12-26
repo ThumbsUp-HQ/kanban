@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, StrictInt
 from agent.harnesses.context_compressor import compute_context_budgets
 from agent.providers.base import (
     MAX_CONTEXT_TOKENS_UPPER,
+    MAX_PROVIDER_TIMEOUT_S,
     MAX_TOOL_CALLS_PER_TURN,
     MAX_WIRE_TOOL_CALLS_PER_TURN,
     MIN_CONTEXT_TOKENS_LOWER,
@@ -37,6 +38,7 @@ from agent.providers.base import (
     StructuredRequest,
     StructuredResponse,
     TaskKind,
+    TimeoutSeconds,
     ToolCallingProvider,
     ToolCallRequest,
     ToolProbeResult,
@@ -278,7 +280,9 @@ class OpenAISettings(BaseModel):
     ] = "openai"
     model_allowlist: tuple[str, ...] = Field(min_length=1)
     organization: str | None = None
-    timeout_s: float = Field(default=30.0, ge=1.0, le=600.0)
+    timeout_s: TimeoutSeconds = Field(
+        default=30.0, ge=1.0, le=MAX_PROVIDER_TIMEOUT_S, allow_inf_nan=False
+    )
     max_context_tokens: StrictInt | None = Field(
         default=None, ge=MIN_CONTEXT_TOKENS_LOWER, le=MAX_CONTEXT_TOKENS_UPPER
     )

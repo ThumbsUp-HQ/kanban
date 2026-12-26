@@ -444,20 +444,27 @@ class GateWorker:
         event_dict: dict[str, Any] = event if isinstance(event, dict) else {}
         raw_timeout = (
             event_dict.get("timeout_ms")
+            or payload.get("timeout_ms")
+            or getattr(event, "timeout_ms", None)
             or getattr(agent_def, "timeout_ms", None)
             or (agent_def.get("timeout_ms") if isinstance(agent_def, dict) else None)
             or 60_000
         )
-        try:
-            timeout_ms = resolve_effective_gate_timeout_ms(
-                hook_timeout_ms=int(raw_timeout),
-                project_default_timeout_ms=None,
-                agent_timeout_ms=None,
-            )
-        except (TypeError, ValueError):
+        if isinstance(raw_timeout, bool):
             timeout_ms = resolve_effective_gate_timeout_ms(
                 hook_timeout_ms=None, project_default_timeout_ms=None, agent_timeout_ms=None
             )
+        else:
+            try:
+                timeout_ms = resolve_effective_gate_timeout_ms(
+                    hook_timeout_ms=int(raw_timeout),
+                    project_default_timeout_ms=None,
+                    agent_timeout_ms=None,
+                )
+            except (TypeError, ValueError):
+                timeout_ms = resolve_effective_gate_timeout_ms(
+                    hook_timeout_ms=None, project_default_timeout_ms=None, agent_timeout_ms=None
+                )
 
         effective_agent_def = _attach_verification_proof(agent_def, execution, issue, payload)
 
