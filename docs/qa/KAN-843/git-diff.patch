@@ -1,0 +1,2437 @@
+diff --git a/database/migrations/sql/p6_67_project_benchmark_fixture_flag.down.sql b/database/migrations/sql/p6_67_project_benchmark_fixture_flag.down.sql
+new file mode 100644
+index 00000000..3086736b
+--- /dev/null
++++ b/database/migrations/sql/p6_67_project_benchmark_fixture_flag.down.sql
+@@ -0,0 +1,5 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++ALTER TABLE public.projects
++    DROP COLUMN IF EXISTS is_benchmark_fixture;
+diff --git a/database/migrations/sql/p6_67_project_benchmark_fixture_flag.up.sql b/database/migrations/sql/p6_67_project_benchmark_fixture_flag.up.sql
+new file mode 100644
+index 00000000..4736ba59
+--- /dev/null
++++ b/database/migrations/sql/p6_67_project_benchmark_fixture_flag.up.sql
+@@ -0,0 +1,5 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++ALTER TABLE public.projects
++    ADD COLUMN IF NOT EXISTS is_benchmark_fixture BOOLEAN NOT NULL DEFAULT false;
+diff --git a/database/migrations/versions/p6_67_project_benchmark_fixture_flag.py b/database/migrations/versions/p6_67_project_benchmark_fixture_flag.py
+new file mode 100644
+index 00000000..72ee5214
+--- /dev/null
++++ b/database/migrations/versions/p6_67_project_benchmark_fixture_flag.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Add is_benchmark_fixture to projects.
++
++Revision ID: p6_67_project_benchmark_fixture_flag
++Revises: p6_66_ephemeral_mcp_token_ttl_3600s
++Create Date: 2026-12-26 05:52:42.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_67_project_benchmark_fixture_flag"
++down_revision: str | None = "p6_66_ephemeral_mcp_token_ttl_3600s"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_67_project_benchmark_fixture_flag migration."""
++    execute_sql_file("p6_67_project_benchmark_fixture_flag.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_67_project_benchmark_fixture_flag migration."""
++    execute_sql_file("p6_67_project_benchmark_fixture_flag.down.sql")
+diff --git a/database/models/projects.py b/database/models/projects.py
+index d3ef2356..d3c91ed2 100644
+--- a/database/models/projects.py
++++ b/database/models/projects.py
+@@ -108,6 +108,9 @@ class Project(Base):
+     skip_loaded_sequence_numbers: Mapped[bool] = mapped_column(
+         Boolean, nullable=False, server_default=text("false")
+     )
++    is_benchmark_fixture: Mapped[bool] = mapped_column(
++        Boolean, nullable=False, server_default=text("false")
++    )
+     auto_archive_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+     default_gate_timeout_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+     icon_type: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'letters'"))
+diff --git a/database/tests/migrations/test_p6_67_project_benchmark_fixture_flag_migration.py b/database/tests/migrations/test_p6_67_project_benchmark_fixture_flag_migration.py
+new file mode 100644
+index 00000000..d69de7bd
+--- /dev/null
++++ b/database/tests/migrations/test_p6_67_project_benchmark_fixture_flag_migration.py
+@@ -0,0 +1,92 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle test for p6_67_project_benchmark_fixture_flag."""
++
++from __future__ import annotations
++
++import uuid
++
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_67_project_benchmark_fixture_flag_migration_lifecycle() -> None:
++    """Verify p6_67 adds is_benchmark_fixture NOT NULL DEFAULT false and reverts cleanly."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_67_project_benchmark_fixture_flag")
++        assert prev_rev == "p6_66_ephemeral_mcp_token_ttl_3600s"
++
++        # 1. Upgrade to p6_67_project_benchmark_fixture_flag
++        await harness.upgrade("p6_67_project_benchmark_fixture_flag")
++
++        has_col = await harness.fetchval(
++            "SELECT EXISTS ("
++            "  SELECT 1 FROM information_schema.columns "
++            "  WHERE table_schema = 'public' AND table_name = 'projects' "
++            "    AND column_name = 'is_benchmark_fixture' AND is_nullable = 'NO'"
++            ")"
++        )
++        assert has_col is True
++
++        ws_id = uuid.uuid4()
++        user_id = uuid.uuid4()
++        proj_id = uuid.uuid4()
++        await harness.execute(
++            "INSERT INTO public.workspaces (id, slug, name) VALUES ($1, $2, 'P667 WS')",
++            ws_id,
++            f"p667-{ws_id.hex[:6]}",
++        )
++        await harness.execute(
++            "INSERT INTO public.principals "
++            "(id, workspace_id, principal_type, status, display_name) "
++            "VALUES ($1, $2, 'USER', 'ACTIVE', 'P667 User')",
++            user_id,
++            ws_id,
++        )
++        proj_key = f"P6{proj_id.hex[:4].upper()}"
++        await harness.execute(
++            "INSERT INTO public.objects "
++            "(id, workspace_id, object_type, project_id, canonical_key, "
++            "display_title, created_by_id) "
++            "VALUES ($1, $2, 'project'::public.object_kind, NULL, $3, 'P667 Proj', $4)",
++            proj_id,
++            ws_id,
++            proj_key,
++            user_id,
++        )
++        await harness.execute(
++            "INSERT INTO public.projects (id, workspace_id, identifier, name) "
++            "VALUES ($1, $2, $3, 'P667 Proj')",
++            proj_id,
++            ws_id,
++            proj_key,
++        )
++        default_flag = await harness.fetchval(
++            "SELECT is_benchmark_fixture FROM public.projects WHERE id = $1",
++            proj_id,
++        )
++        assert default_flag is False
++
++        # 2. Downgrade to previous revision removes column
++        await harness.downgrade(prev_rev)
++        col_after_down = await harness.fetchval(
++            "SELECT EXISTS ("
++            "  SELECT 1 FROM information_schema.columns "
++            "  WHERE table_schema = 'public' AND table_name = 'projects' "
++            "    AND column_name = 'is_benchmark_fixture'"
++            ")"
++        )
++        assert col_after_down is False
++
++        # 3. Re-upgrade back to head restores column with default false
++        await harness.upgrade("p6_67_project_benchmark_fixture_flag")
++        col_after_reup = await harness.fetchval(
++            "SELECT EXISTS ("
++            "  SELECT 1 FROM information_schema.columns "
++            "  WHERE table_schema = 'public' AND table_name = 'projects' "
++            "    AND column_name = 'is_benchmark_fixture'"
++            ")"
++        )
++        assert col_after_reup is True
+diff --git a/database/tests/test_p1_17_models.py b/database/tests/test_p1_17_models.py
+index ea596627..d5979176 100644
+--- a/database/tests/test_p1_17_models.py
++++ b/database/tests/test_p1_17_models.py
+@@ -175,6 +175,33 @@ async def _setup_test_project_spine(
+     )
+     db_session.add(project)
+     await db_session.flush()
++    await db_session.refresh(project)
++    assert project.is_benchmark_fixture is False
++
++    fx_id = uuid.uuid4()
++    fx_obj = ObjectRecord(
++        id=fx_id,
++        object_type=ObjectKind.PROJECT,
++        workspace_id=ws_id,
++        canonical_key="FX",
++        display_title="Fixture Project",
++        created_by_id=u_id,
++    )
++    db_session.add(fx_obj)
++    await db_session.flush()
++    fx_project = Project(
++        id=fx_id,
++        object_type=ObjectKind.PROJECT,
++        workspace_id=ws_id,
++        identifier="FX",
++        name="Fixture Project",
++        is_benchmark_fixture=True,
++    )
++    db_session.add(fx_project)
++    await db_session.flush()
++    fetched_fx = await db_session.get(Project, fx_id)
++    assert fetched_fx is not None
++    assert fetched_fx.is_benchmark_fixture is True
+ 
+     state_res = await db_session.execute(
+         select(WorkflowState).where(
+diff --git a/kanban/api/v1/schemas/projects.py b/kanban/api/v1/schemas/projects.py
+index 7954ef23..aafeeb44 100644
+--- a/kanban/api/v1/schemas/projects.py
++++ b/kanban/api/v1/schemas/projects.py
+@@ -51,6 +51,12 @@ class ProjectCreate(BaseModel):
+             "(defaults to workspace setting if omitted)"
+         ),
+     )
++    is_benchmark_fixture: bool = Field(
++        default=False,
++        description=(
++            "Whether this project is a benchmark fixture excluded from unscoped search by default"
++        ),
++    )
+     auto_archive_days: AutoArchiveDays | None = Field(
+         default=None, description="Number of days after completion before auto-archiving issues"
+     )
+@@ -95,6 +101,9 @@ class ProjectPatch(BaseModel):
+     skip_loaded_sequence_numbers: bool | None = Field(
+         default=None, description="Updated skip loaded sequence numbers toggle"
+     )
++    is_benchmark_fixture: bool | None = Field(
++        default=None, description="Updated benchmark fixture exclusion toggle"
++    )
+     auto_archive_days: AutoArchiveDays | None = Field(
+         default=None, description="Updated auto-archive retention threshold in days"
+     )
+@@ -157,6 +166,10 @@ class ProjectResponse(BaseModel):
+     skip_loaded_sequence_numbers: bool = Field(
+         description="Whether culturally loaded sequence numbers are skipped"
+     )
++    is_benchmark_fixture: bool = Field(
++        default=False,
++        description="Whether this project is marked as a benchmark fixture",
++    )
+     default_module_ids: list[uuid.UUID] = Field(
+         description="Module UUIDs assigned by default to newly created issues"
+     )
+@@ -277,6 +290,10 @@ class ProjectAutocompleteItem(BaseModel):
+         default=True,
+         description="Effective modules feature state for quick navigation filtering",
+     )
++    is_benchmark_fixture: bool = Field(
++        default=False,
++        description="Whether this project is marked as a benchmark fixture",
++    )
+     feature_overrides: dict[str, bool] = Field(
+         default_factory=dict,
+         description="Explicit per-project feature overrides (absent keys inherit workspace)",
+diff --git a/kanban/api/v1/schemas/search.py b/kanban/api/v1/schemas/search.py
+index 79e3d734..4f2501dd 100644
+--- a/kanban/api/v1/schemas/search.py
++++ b/kanban/api/v1/schemas/search.py
+@@ -80,6 +80,7 @@ class IssueSearchRequest(BaseModel):
+     filters: FilterSpec | None = None
+     state_groups: list[StateGroupName] | Literal["open"] | None = None
+     include_closed: bool | None = None
++    include_fixtures: bool = False
+     mode: SearchMode = "lexical"
+     limit: int = Field(default=20, ge=1, le=50)
+     cursor: str | None = None
+@@ -92,6 +93,8 @@ class IssueSearchResponse(BaseModel):
+ 
+     total: int
+     executed_mode: Literal["lexical", "hybrid"] = "lexical"
++    projects_matched: dict[str, int] | None = None
++    scope_hint: str | None = None
+     items: list[IssueSearchItem]
+     next_cursor: str | None = None
+ 
+diff --git a/kanban/api/v1/search.py b/kanban/api/v1/search.py
+index b69a700a..4e001cca 100644
+--- a/kanban/api/v1/search.py
++++ b/kanban/api/v1/search.py
+@@ -74,9 +74,13 @@ async def search_issues(
+ ) -> IssueSearchResponse:
+     """Execute issue-scoped search composed with FilterSpec DSL predicates."""
+     ws_scope = body.workspace or request.headers.get("x-kb-scope-workspace")
+-    effective_body = body
++    proj_scope = body.project or request.headers.get("x-kb-scope-project")
++    updates: dict[str, str] = {}
+     if ws_scope and not body.workspace:
+-        effective_body = body.model_copy(update={"workspace": ws_scope})
++        updates["workspace"] = ws_scope
++    if proj_scope and not body.project:
++        updates["project"] = proj_scope
++    effective_body = body.model_copy(update=updates) if updates else body
+     async with timing_floor(floor_ms=25.0):
+         return await svc.search_issues(
+             session=session,
+diff --git a/kanban/projects/blueprint_service.py b/kanban/projects/blueprint_service.py
+index 2bf432cb..6fda69b2 100644
+--- a/kanban/projects/blueprint_service.py
++++ b/kanban/projects/blueprint_service.py
+@@ -150,6 +150,7 @@ class ProjectBlueprint(BaseModel):
+     priorities: list[BlueprintPriority] = Field(default_factory=list, max_length=MAX_PRIORITIES)
+     labels: list[BlueprintLabel] = Field(default_factory=list, max_length=MAX_LABELS)
+     modules_enabled: bool = False
++    is_benchmark_fixture: bool = False
+     feature_overrides: ProjectFeatureOverridesPatch | None = None
+     modules: list[BlueprintModule] = Field(default_factory=list, max_length=MAX_MODULES)
+     default_modules: list[str] = Field(default_factory=list)
+@@ -279,6 +280,9 @@ async def compute_plan(  # noqa: C901, PLR0912, PLR0915
+         if blueprint.modules_enabled:
+             changes["modules_enabled"] = {"from": False, "to": True}
+ 
++        if blueprint.is_benchmark_fixture:
++            changes["is_benchmark_fixture"] = {"from": False, "to": True}
++
+         if blueprint.feature_overrides is not None:
+             bp_ov = apply_project_overrides_patch({}, blueprint.feature_overrides)
+             if bp_ov:
+@@ -329,6 +333,12 @@ async def compute_plan(  # noqa: C901, PLR0912, PLR0915
+             "to": blueprint.modules_enabled,
+         }
+ 
++    if blueprint.is_benchmark_fixture != project.is_benchmark_fixture:
++        changes["is_benchmark_fixture"] = {
++            "from": project.is_benchmark_fixture,
++            "to": blueprint.is_benchmark_fixture,
++        }
++
+     if blueprint.feature_overrides is not None:
+         curr_ov = normalize_project_overrides(project.feature_overrides_json)
+         next_ov = apply_project_overrides_patch(curr_ov, blueprint.feature_overrides)
+@@ -603,6 +613,7 @@ async def apply_blueprint(  # noqa: C901, PLR0912, PLR0915
+                 name=blueprint.name,
+                 description_markdown=blueprint.description_markdown,
+                 modules_enabled=init_mod,
++                is_benchmark_fixture=blueprint.is_benchmark_fixture,
+                 feature_overrides_json=init_ov,
+                 auto_archive_days=blueprint.auto_archive_days,
+             )
+@@ -636,6 +647,7 @@ async def apply_blueprint(  # noqa: C901, PLR0912, PLR0915
+                 curr_ov = normalize_project_overrides(project.feature_overrides_json)
+                 curr_ov["modules"] = blueprint.modules_enabled
+                 project.feature_overrides_json = curr_ov
++            project.is_benchmark_fixture = blueprint.is_benchmark_fixture
+             project.auto_archive_days = blueprint.auto_archive_days
+             await session.flush()
+ 
+@@ -990,6 +1002,7 @@ async def get_blueprint(
+         priorities=blueprint_priorities,
+         labels=blueprint_labels,
+         modules_enabled=project.modules_enabled,
++        is_benchmark_fixture=bool(getattr(project, "is_benchmark_fixture", False)),
+         feature_overrides=ProjectFeatureOverridesPatch(**ov_dict) if ov_dict else None,
+         modules=blueprint_modules,
+         default_modules=default_modules,
+diff --git a/kanban/services/projects.py b/kanban/services/projects.py
+index fa60a1a7..c2283f05 100644
+--- a/kanban/services/projects.py
++++ b/kanban/services/projects.py
+@@ -257,6 +257,7 @@ async def serialize_project(
+         feature_overrides=overrides,
+         effective_features=effective_features,
+         skip_loaded_sequence_numbers=project.skip_loaded_sequence_numbers,
++        is_benchmark_fixture=bool(getattr(project, "is_benchmark_fixture", False)),
+         default_module_ids=await _default_module_ids(session, project.id),
+         auto_archive_days=project.auto_archive_days,
+         default_gate_timeout_ms=project.default_gate_timeout_ms,
+@@ -357,6 +358,7 @@ async def create_project(
+                     modules_enabled=initial_modules_enabled,
+                     feature_overrides_json=overrides,
+                     skip_loaded_sequence_numbers=skip_seq,
++                    is_benchmark_fixture=body.is_benchmark_fixture,
+                     auto_archive_days=body.auto_archive_days,
+                     default_gate_timeout_ms=body.default_gate_timeout_ms,
+                     icon_type=icon_type,
+@@ -484,6 +486,7 @@ async def autocomplete_projects(
+             Project.name,
+             Project.modules_enabled,
+             Project.feature_overrides_json,
++            Project.is_benchmark_fixture,
+             Project.icon_type,
+             Project.icon_emoji,
+             Project.icon_sha256,
+@@ -555,6 +558,7 @@ async def autocomplete_projects(
+                 ),
+                 is_project_admin=bool(row.is_project_admin) and can_admin_scope,
+                 modules_enabled=row_effective.modules,
++                is_benchmark_fixture=bool(row.is_benchmark_fixture),
+                 feature_overrides=row_overrides,
+                 effective_features=row_effective,
+             )
+@@ -649,6 +653,17 @@ async def update_project(  # noqa: C901, PLR0912, PLR0915
+         }
+         project.skip_loaded_sequence_numbers = body.skip_loaded_sequence_numbers
+ 
++    if (
++        "is_benchmark_fixture" in fields
++        and body.is_benchmark_fixture is not None
++        and body.is_benchmark_fixture != project.is_benchmark_fixture
++    ):
++        changes["is_benchmark_fixture"] = {
++            "old": project.is_benchmark_fixture,
++            "new": body.is_benchmark_fixture,
++        }
++        project.is_benchmark_fixture = body.is_benchmark_fixture
++
+     if "auto_archive_days" in fields and body.auto_archive_days != project.auto_archive_days:
+         changes["auto_archive_days"] = {
+             "old": project.auto_archive_days,
+diff --git a/kanban/services/search.py b/kanban/services/search.py
+index 502b62d5..02698f47 100644
+--- a/kanban/services/search.py
++++ b/kanban/services/search.py
+@@ -24,6 +24,7 @@ from sqlalchemy import (
+     Select,
+     String,
+     and_,
++    any_,
+     case,
+     cast,
+     func,
+@@ -37,6 +38,7 @@ from sqlalchemy import (
+ 
+ from database.models import (
+     Doc,
++    EffectiveResourceAccess,
+     Issue,
+     IssueAssignee,
+     ObjectRecord,
+@@ -48,7 +50,7 @@ from database.models import (
+     WorkflowState,
+     Workspace,
+ )
+-from kanban.api.problems import ProblemException
++from kanban.api.problems import ProblemException, not_found
+ from kanban.api.v1.schemas.search import (
+     IssueSearchItem,
+     IssueSearchRequest,
+@@ -59,6 +61,7 @@ from kanban.api.v1.schemas.search import (
+     SearchItem,
+     SearchResponse,
+ )
++from kanban.security.permissions import Capability, parse_token_scope_mask
+ from kanban.services.projects import get_project_or_404
+ from kanban.services.query_engine import resolve_cursor_hmac_key
+ from kanban.services.snippets import build_anchored_snippet
+@@ -77,6 +80,7 @@ if TYPE_CHECKING:
+     from collections.abc import Sequence
+ 
+     from sqlalchemy.ext.asyncio import AsyncSession
++    from sqlalchemy.orm import InstrumentedAttribute
+ 
+     from kanban.api.deps import PrincipalContext
+     from kanban.api.v1.schemas.views import FilterSpec
+@@ -173,10 +177,16 @@ def validate_limit(limit: int) -> int:
+     return limit
+ 
+ 
+-def _compute_query_hash(query: str, kinds: list[str], project_ref: str | None) -> str:
++def _compute_query_hash(
++    query: str,
++    kinds: list[str],
++    project_ref: str | None,
++    *,
++    include_fixtures: bool = False,
++) -> str:
+     """Compute query hash for binding cursors to search parameters."""
+     normalized_kinds = ",".join(sorted(kinds))
+-    payload = f"{query}|{normalized_kinds}|{project_ref or ''}"
++    payload = f"{query}|{normalized_kinds}|{project_ref or ''}|fix={int(bool(include_fixtures))}"
+     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+ 
+ 
+@@ -1192,6 +1202,224 @@ async def search_unified(  # noqa: PLR0913, PLR0917
+     )
+ 
+ 
++_MAX_FLOW_PROJECTS_MATCHED: Final[int] = 4
++_TOP_PROJECTS_MATCHED: Final[int] = 3
++
++
++def _caller_has_view_scope(caller: PrincipalContext) -> bool:
++    """Return True if token_scopes and credential_boundary capability_mask include VIEW."""
++    if Capability.VIEW not in parse_token_scope_mask(caller.token_scopes):
++        return False
++    boundary = caller.credential_boundary
++    if boundary is not None:
++        cap_mask = getattr(boundary, "capability_mask", None)
++        if cap_mask is not None and (int(cap_mask) & int(Capability.VIEW)) == 0:
++            return False
++    return True
++
++
++def _caller_allows_workspace(caller: PrincipalContext, workspace_id: uuid.UUID) -> bool:
++    """Return True if credential_boundary allows the active workspace."""
++    boundary = caller.credential_boundary
++    if boundary is not None:
++        allows_ws = getattr(boundary, "allows_workspace", None)
++        if callable(allows_ws) and not allows_ws(workspace_id):
++            return False
++    return True
++
++
++def _parse_boundary_allowlists(
++    boundary: object,
++) -> tuple[set[uuid.UUID], frozenset[str], bool]:
++    """Extract normalized UUID/key project allowlists and empty-project-scope flag."""
++    raw_ids = getattr(boundary, "project_allowlist", None) or getattr(
++        boundary, "allowed_project_ids", None
++    )
++    norm_ids = {p if isinstance(p, uuid.UUID) else uuid.UUID(str(p)) for p in (raw_ids or ())}
++    raw_keys = getattr(boundary, "project_key_allowlist", None) or getattr(
++        boundary, "allowed_project_keys", None
++    )
++    norm_keys = frozenset(str(k).strip().upper() for k in (raw_keys or ()) if str(k).strip())
++    fail_closed = getattr(boundary, "scope_tier", None) == "project" and not (norm_ids or norm_keys)
++    return norm_ids, norm_keys, fail_closed
++
++
++def _extract_boundary_project_constraints(
++    caller: PrincipalContext,
++) -> tuple[bool, frozenset[uuid.UUID] | None, frozenset[str] | None]:
++    """Return (deny_all, allowed_project_ids, allowed_project_keys) for caller."""
++    pinned_ids: set[uuid.UUID] | None = None
++    for fixed_id in (caller.ephemeral_project_id, caller.scoped_project_id):
++        if fixed_id is not None:
++            pinned_ids = {fixed_id} if pinned_ids is None else (pinned_ids & {fixed_id})
++
++    pinned_keys: frozenset[str] | None = None
++    if caller.credential_boundary is not None:
++        norm_ids, norm_keys, fail_closed = _parse_boundary_allowlists(caller.credential_boundary)
++        if fail_closed:
++            return True, frozenset(), None
++        if norm_ids:
++            pinned_ids = norm_ids if pinned_ids is None else (pinned_ids & norm_ids)
++        if norm_keys:
++            pinned_keys = norm_keys
++
++    if pinned_ids is not None and not pinned_ids:
++        return True, frozenset(), None
++    return False, (frozenset(pinned_ids) if pinned_ids is not None else None), pinned_keys
++
++
++def _is_project_allowed_by_caller(
++    caller: PrincipalContext,
++    project_id: uuid.UUID,
++    project_identifier: str | None,
++) -> bool:
++    """Enforce ephemeral_project_id, scoped_project_id, and CredentialBoundary on a project."""
++    deny_all, pinned_ids, pinned_keys = _extract_boundary_project_constraints(caller)
++    if deny_all:
++        return False
++    if pinned_ids is not None and project_id not in pinned_ids:
++        return False
++    if pinned_keys is not None and (
++        not project_identifier or project_identifier.strip().upper() not in pinned_keys
++    ):
++        return False
++    boundary = caller.credential_boundary
++    if boundary is not None:
++        has_id_allowlist = bool(
++            getattr(boundary, "project_allowlist", None)
++            or getattr(boundary, "allowed_project_ids", None)
++        )
++        if has_id_allowlist or getattr(boundary, "scope_tier", None) != "project":
++            allows_proj = getattr(boundary, "allows_project", None)
++            if callable(allows_proj) and not allows_proj(project_id):
++                return False
++        if project_identifier:
++            allows_key = getattr(boundary, "allows_project_key", None)
++            if callable(allows_key) and not allows_key(project_identifier):
++                return False
++    return True
++
++
++def _era_view_predicate(
++    object_id_col: ColumnElement[uuid.UUID] | InstrumentedAttribute[uuid.UUID],
++    workspace_id: uuid.UUID,
++    principal_id: uuid.UUID,
++) -> ColumnElement[bool]:
++    """Enforce ERA BIT_OR explicit-DENY VIEW check for principal_id."""
++    pset = func.app_effective_principal_set_for(principal_id)
++    allow_ok = func.coalesce(func.bit_or(EffectiveResourceAccess.allow_mask), 0).op("&")(1) == 1
++    deny_clear = func.coalesce(func.bit_or(EffectiveResourceAccess.deny_mask), 0).op("&")(1) == 0
++    subq = (
++        select(and_(allow_ok, deny_clear))
++        .where(
++            EffectiveResourceAccess.object_id == object_id_col,
++            EffectiveResourceAccess.workspace_id == workspace_id,
++            EffectiveResourceAccess.principal_id == any_(pset),
++        )
++        .scalar_subquery()
++    )
++    return func.coalesce(subq, False).is_(True)
++
++
++def _caller_era_predicates(
++    object_id_col: ColumnElement[uuid.UUID] | InstrumentedAttribute[uuid.UUID],
++    workspace_id: uuid.UUID,
++    caller: PrincipalContext,
++) -> list[ColumnElement[bool]]:
++    """Build ERA BIT_OR explicit-DENY predicates for human and optional OBO agent."""
++    preds: list[ColumnElement[bool]] = [
++        _era_view_predicate(object_id_col, workspace_id, caller.principal_id)
++    ]
++    if caller.agent_principal_id is not None:
++        preds.append(_era_view_predicate(object_id_col, workspace_id, caller.agent_principal_id))
++    return preds
++
++
++def _format_projects_matched(raw_counts: dict[str, int]) -> dict[str, int]:
++    """Format project counts capped to <= 4 keys (top 3 + _other) for single-line flow YAML."""
++    if not raw_counts:
++        return {}
++    sorted_items = sorted(raw_counts.items(), key=lambda kv: (-kv[1], kv[0]))
++    if len(sorted_items) <= _MAX_FLOW_PROJECTS_MATCHED:
++        return dict(sorted_items)
++    capped = dict(sorted_items[:_TOP_PROJECTS_MATCHED])
++    capped["_other"] = sum(cnt for _, cnt in sorted_items[_TOP_PROJECTS_MATCHED:])
++    return capped
++
++
++def _build_scope_hint(
++    *,
++    accessible_total: int,
++    excluded_fixture_count: int,
++    include_fixtures: bool,
++) -> str | None:
++    """Build single-line ASCII scope_hint for unscoped multi-project or fixture-excluded calls."""
++    if accessible_total <= 1 and excluded_fixture_count == 0:
++        return None
++    active_count = max(0, accessible_total - excluded_fixture_count)
++    if excluded_fixture_count > 0:
++        fix_word = "fixture" if excluded_fixture_count == 1 else "fixtures"
++        if active_count == 0:
++            return (
++                f"Unscoped search ({excluded_fixture_count} {fix_word} excluded); "
++                "pass project='<KEY>' or include_fixtures=true."
++            )
++        proj_word = "project" if active_count == 1 else "projects"
++        return (
++            f"Unscoped search across {active_count} active {proj_word} "
++            f"({excluded_fixture_count} {fix_word} excluded); "
++            "pass project='<KEY>' to scope or include_fixtures=true."
++        )
++    if include_fixtures:
++        return (
++            f"Unscoped search across {accessible_total} projects (including fixtures); "
++            "pass project='<KEY>' to narrow scope."
++        )
++    return (
++        f"Unscoped search across {accessible_total} projects; pass project='<KEY>' to narrow scope."
++    )
++
++
++async def _list_accessible_projects_for_caller(
++    session: AsyncSession,
++    caller: PrincipalContext,
++    active_ws_id: uuid.UUID,
++    *,
++    workspace_ref: str | None = None,
++) -> list[tuple[uuid.UUID, str, bool]]:
++    """List projects visible under RLS + ERA explicit-DENY + CredentialBoundary."""
++    if not _caller_has_view_scope(caller) or not _caller_allows_workspace(caller, active_ws_id):
++        return []
++    deny_all, pinned_ids, pinned_keys = _extract_boundary_project_constraints(caller)
++    if deny_all:
++        return []
++
++    stmt = (
++        select(Project.id, Project.identifier, Project.is_benchmark_fixture)
++        .join(ObjectRecord, Project.id == ObjectRecord.id)
++        .outerjoin(Workspace, Project.workspace_id == Workspace.id)
++        .where(
++            Project.workspace_id == active_ws_id,
++            ObjectRecord.deleted_at.is_(None),
++            ObjectRecord.archived_at.is_(None),
++            *_caller_era_predicates(Project.id, active_ws_id, caller),
++        )
++    )
++    if workspace_ref:
++        stmt = stmt.where(Workspace.slug == workspace_ref)
++    if pinned_ids is not None:
++        stmt = stmt.where(Project.id.in_(pinned_ids))
++    if pinned_keys is not None:
++        stmt = stmt.where(func.upper(Project.identifier).in_(pinned_keys))
++
++    rows = (await session.execute(stmt)).all()
++    return [
++        (r.id, str(r.identifier), bool(r.is_benchmark_fixture))
++        for r in rows
++        if _is_project_allowed_by_caller(caller, r.id, str(r.identifier))
++    ]
++
++
+ async def _resolve_issue_search_scope(
+     session: AsyncSession,
+     caller: PrincipalContext,
+@@ -1204,6 +1432,21 @@ async def _resolve_issue_search_scope(
+     proj: Project | None = None
+     if project_ref:
+         proj = await get_project_or_404(session, caller, project_ref)
++        ws_id = await _resolve_active_workspace_id(session, caller)
++        if not _caller_has_view_scope(caller) or not _caller_allows_workspace(caller, ws_id):
++            not_found()
++        if not _is_project_allowed_by_caller(caller, proj.id, proj.identifier):
++            not_found()
++        era_ok = (
++            await session.execute(
++                select(literal(1)).where(
++                    *_caller_era_predicates(Project.id, ws_id, caller),
++                    Project.id == proj.id,
++                )
++            )
++        ).scalar_one_or_none()
++        if era_ok is None:
++            not_found()
+         project_id = proj.id
+ 
+     extra_predicates: list[Any] = []
+@@ -1237,8 +1480,13 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
+         clean_query = validate_query(request.query)
+     valid_limit = validate_limit(request.limit)
+ 
++    active_ws_id = await _resolve_active_workspace_id(session, caller)
+     project_id, extra_predicates, resolved_proj_identifier = await _resolve_issue_search_scope(
+-        session, caller, request.project, request.filters, request.workspace
++        session,
++        caller,
++        request.project,
++        request.filters,
++        request.workspace,
+     )
+ 
+     target_state_groups, use_board_triage_sort = _resolve_issue_state_group_policy(
+@@ -1251,7 +1499,12 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
+     if use_board_triage_sort or target_state_groups is not None:
+         groups_sig = ",".join(sorted(target_state_groups)) if target_state_groups else "all"
+         q_hash_scope = f"{q_hash_scope}|triage={int(use_board_triage_sort)}|sg={groups_sig}"
+-    q_hash = _compute_query_hash(clean_query, ["issue"], q_hash_scope or None)
++    q_hash = _compute_query_hash(
++        clean_query,
++        ["issue"],
++        q_hash_scope or None,
++        include_fixtures=request.include_fixtures,
++    )
+ 
+     cursor_score: float | None = None
+     cursor_id: uuid.UUID | None = None
+@@ -1264,6 +1517,47 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
+ 
+     key_match_tuple = _extract_key_match_tuple(clean_query)
+ 
++    # 3-layer anti-enumeration guard: RLS + ERA explicit-DENY + CredentialBoundary
++    deny_all, pinned_ids, pinned_keys = _extract_boundary_project_constraints(caller)
++    if (
++        not _caller_has_view_scope(caller)
++        or not _caller_allows_workspace(caller, active_ws_id)
++        or deny_all
++    ):
++        return IssueSearchResponse(total=0, executed_mode="lexical", items=[], next_cursor=None)
++
++    extra_predicates.extend(_caller_era_predicates(Issue.id, active_ws_id, caller))
++    extra_predicates.extend(_caller_era_predicates(Project.id, active_ws_id, caller))
++    if pinned_ids is not None:
++        extra_predicates.append(Project.id.in_(pinned_ids))
++    if pinned_keys is not None:
++        extra_predicates.append(func.upper(Project.identifier).in_(pinned_keys))
++
++    exclude_fixtures = (
++        request.project is None and not request.include_fixtures and key_match_tuple is None
++    )
++    if exclude_fixtures:
++        extra_predicates.append(Project.is_benchmark_fixture.is_(False))
++
++    accessible_projects: list[tuple[uuid.UUID, str, bool]] = []
++    excluded_fixture_count = 0
++    emit_scope_metadata = False
++    scope_hint: str | None = None
++    if request.project is None:
++        accessible_projects = await _list_accessible_projects_for_caller(
++            session, caller, active_ws_id, workspace_ref=request.workspace
++        )
++        excluded_fixture_count = (
++            sum(1 for _, _, is_fix in accessible_projects if is_fix) if exclude_fixtures else 0
++        )
++        emit_scope_metadata = len(accessible_projects) > 1 or excluded_fixture_count > 0
++        if emit_scope_metadata:
++            scope_hint = _build_scope_hint(
++                accessible_total=len(accessible_projects),
++                excluded_fixture_count=excluded_fixture_count,
++                include_fixtures=request.include_fixtures,
++            )
++
+     issue_query = _build_issue_query(
+         clean_query,
+         project_id,
+@@ -1319,6 +1613,17 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
+                     filter_stmt = filter_stmt.where(Issue.project_id == project_id)
+                 allowed_ids = set((await session.execute(filter_stmt)).scalars().all())
+                 filtered_cands = [c for c in filtered_cands if c.id in allowed_ids]
++
++            hybrid_projects_matched: dict[str, int] | None = None
++            if emit_scope_metadata:
++                raw_hybrid_counts: dict[str, int] = {}
++                for cand in filtered_cands:
++                    if cand.project_identifier:
++                        raw_hybrid_counts[cand.project_identifier] = (
++                            raw_hybrid_counts.get(cand.project_identifier, 0) + 1
++                        )
++                hybrid_projects_matched = _format_projects_matched(raw_hybrid_counts)
++
+             if cursor_score is not None and cursor_id is not None:
+                 filtered_cands = [
+                     c
+@@ -1385,12 +1690,27 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
+             return IssueSearchResponse(
+                 total=total_count,
+                 executed_mode="hybrid",
++                projects_matched=hybrid_projects_matched,
++                scope_hint=scope_hint,
+                 items=hybrid_items,
+                 next_cursor=next_cursor,
+             )
+ 
+-    count_stmt = select(func.count()).select_from(issue_query)
+-    total_count = (await session.execute(count_stmt)).scalar() or 0
++    projects_matched: dict[str, int] | None = None
++    if emit_scope_metadata:
++        proj_count_stmt = select(
++            issue_query.c.project_identifier,
++            func.count().label("cnt"),
++        ).group_by(issue_query.c.project_identifier)
++        proj_count_rows = (await session.execute(proj_count_stmt)).all()
++        raw_counts = {
++            str(r.project_identifier): int(r.cnt) for r in proj_count_rows if r.project_identifier
++        }
++        projects_matched = _format_projects_matched(raw_counts)
++        total_count = sum(raw_counts.values())
++    else:
++        count_stmt = select(func.count()).select_from(issue_query)
++        total_count = (await session.execute(count_stmt)).scalar() or 0
+ 
+     paged_stmt = select(issue_query)
+     if use_board_triage_sort:
+@@ -1533,6 +1853,8 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
+     return IssueSearchResponse(
+         total=total_count,
+         executed_mode="lexical",
++        projects_matched=projects_matched,
++        scope_hint=scope_hint,
+         items=items,
+         next_cursor=next_cursor,
+     )
+diff --git a/kanban/tests/api/test_search.py b/kanban/tests/api/test_search.py
+index 37494884..8501bc50 100644
+--- a/kanban/tests/api/test_search.py
++++ b/kanban/tests/api/test_search.py
+@@ -882,3 +882,372 @@ async def test_case_6_coverage_and_edge_cases(  # noqa: PLR0915
+     assert d_u_p2["total"] == 25
+     assert len(d_u_p2["items"]) == 5
+     assert d_u_p2["next_cursor"] is None
++
++
++async def test_kan843_fixture_exclusion_scope_hint_era_deny_and_cursor_binding(  # noqa: PLR0915
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """KAN-843: Fixture exclusion, projects_matched/scope_hint, 3-layer guard, cursor binding."""
++    from unittest.mock import patch  # noqa: PLC0415
++
++    from kanban.api.deps import PrincipalContext  # noqa: PLC0415
++    from kanban.security.boundary import CredentialBoundary  # noqa: PLC0415
++
++    admin = await make_user("admin843", workspace_role="WORKSPACE_ADMIN")
++    member = await make_user("member843")
++    ws_id = api_env.workspace_id
++
++    proj_alpha = await make_project(
++        "ALP", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"}
++    )
++    proj_beta = await make_project(
++        "BET", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"}
++    )
++    proj_gamma = await make_project(
++        "GAM", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"}
++    )
++    proj_delta = await make_project(
++        "DEL", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"}
++    )
++    proj_eps = await make_project(
++        "EPS", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"}
++    )
++    proj_fix = await make_project(
++        "FXL", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"}
++    )
++    proj_sec = await make_project("SEC843", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++
++    await api_env.seed.execute(
++        text("UPDATE projects SET is_benchmark_fixture = true WHERE id = :p"),
++        {"p": proj_fix},
++    )
++
++    async def _first_state_pri(pid: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
++        st = (
++            await api_env.seed.execute(
++                text("SELECT id FROM workflow_states WHERE project_id = :p LIMIT 1"), {"p": pid}
++            )
++        ).scalar_one()
++        pr = (
++            await api_env.seed.execute(
++                text("SELECT id FROM project_priorities WHERE project_id = :p LIMIT 1"), {"p": pid}
++            )
++        ).scalar_one()
++        return st, pr
++
++    # Seed issues across 5 active projects (ALP:4, BET:3, GAM:2, DEL:1, EPS:1) + FXL:2 + SEC843:1
++    for p_id, ident, count in (
++        (proj_alpha, "ALP", 4),
++        (proj_beta, "BET", 3),
++        (proj_gamma, "GAM", 2),
++        (proj_delta, "DEL", 1),
++        (proj_eps, "EPS", 1),
++        (proj_fix, "FXL", 2),
++        (proj_sec, "SEC843", 1),
++    ):
++        st, pr = await _first_state_pri(p_id)
++        for seq in range(1, count + 1):
++            await _seed_test_issue(
++                api_env.seed,
++                ws_id,
++                p_id,
++                ident,
++                seq,
++                f"ScopeGuard token target {ident} {seq}",
++                f"Body for ScopeGuard {ident}-{seq}.",
++                admin.id,
++                st,
++                pr,
++                f"a000{seq:03d}",
++            )
++
++    await rebuild_era(api_env.seed, ws_id)
++    await api_env.seed.commit()
++
++    client_member = as_principal(member)
++
++    # 1. Unscoped search excludes FXL and SEC843, caps projects_matched to top 3 + _other
++    r_unscoped = await client_member.post(
++        "/api/v1/search/issues",
++        json={"query": "ScopeGuard", "limit": 2},
++    )
++    assert r_unscoped.status_code == 200
++    d_unscoped = r_unscoped.json()
++    assert d_unscoped["total"] == 11
++    assert d_unscoped["projects_matched"] == {"ALP": 4, "BET": 3, "GAM": 2, "_other": 2}
++    assert "FXL" not in d_unscoped["projects_matched"]
++    assert "SEC843" not in d_unscoped["projects_matched"]
++    assert d_unscoped["scope_hint"] is not None
++    assert "1 fixture excluded" in d_unscoped["scope_hint"]
++    assert "SEC843" not in d_unscoped["scope_hint"]
++    assert "\n" not in d_unscoped["scope_hint"]
++    cursor_fix_false = d_unscoped["next_cursor"]
++    assert cursor_fix_false is not None
++
++    # 2. Cursor HMAC binding rejects reusing cursor across include_fixtures=False -> True
++    r_tamper = await client_member.post(
++        "/api/v1/search/issues",
++        json={
++            "query": "ScopeGuard",
++            "limit": 2,
++            "include_fixtures": True,
++            "cursor": cursor_fix_false,
++        },
++    )
++    assert r_tamper.status_code == 422
++    assert r_tamper.json()["code"] == "INVALID_CURSOR"
++
++    # Also verify board-scan (empty query) cursor binding across include_fixtures
++    r_scan_p1 = await client_member.post(
++        "/api/v1/search/issues",
++        json={"query": "", "limit": 2},
++    )
++    assert r_scan_p1.status_code == 200
++    scan_cur = r_scan_p1.json()["next_cursor"]
++    assert scan_cur is not None
++    r_scan_tamper = await client_member.post(
++        "/api/v1/search/issues",
++        json={"query": "", "limit": 2, "include_fixtures": True, "cursor": scan_cur},
++    )
++    assert r_scan_tamper.status_code == 422
++    assert r_scan_tamper.json()["code"] == "INVALID_CURSOR"
++
++    # 3. Exact issue key resolves fixture issue even when include_fixtures=False & project=None
++    r_key = await client_member.post(
++        "/api/v1/search/issues",
++        json={"query": "FXL-1"},
++    )
++    assert r_key.status_code == 200
++    assert r_key.json()["total"] >= 1
++    assert r_key.json()["items"][0]["key"] == "FXL-1"
++    assert r_key.json()["items"][0]["score"] == 100.0
++
++    # 4. Explicit project omits projects_matched and scope_hint
++    r_scoped = await client_member.post(
++        "/api/v1/search/issues",
++        json={"query": "ScopeGuard", "project": "FXL"},
++    )
++    assert r_scoped.status_code == 200
++    d_scoped = r_scoped.json()
++    assert d_scoped["total"] == 2
++    assert d_scoped["projects_matched"] is None
++    assert d_scoped["scope_hint"] is None
++
++    # 5. include_fixtures=True includes FXL in total and projects_matched
++    r_inc = await client_member.post(
++        "/api/v1/search/issues",
++        json={"query": "ScopeGuard", "include_fixtures": True},
++    )
++    assert r_inc.status_code == 200
++    d_inc = r_inc.json()
++    assert d_inc["total"] == 13
++    assert d_inc["projects_matched"] == {"ALP": 4, "BET": 3, "FXL": 2, "_other": 4}
++
++    # 6. 3-Layer Anti-Enumeration: CredentialBoundary & ephemeral_project_id & ERA explicit DENY
++    # 6a. ERA explicit-DENY on BET via Group B while Group A allows
++    from kanban.tests.security.helpers import create_group  # noqa: PLC0415
++
++    grp_allow = await create_group(api_env.seed, ws_id, "AllowGrp843")
++    grp_deny = await create_group(api_env.seed, ws_id, "DenyGrp843")
++    for gid in (grp_allow, grp_deny):
++        await api_env.seed.execute(
++            text(
++                "INSERT INTO principal_group_edges (member_id, group_id, workspace_id) "
++                "VALUES (:m, :g, :ws)"
++            ),
++            {"m": member.id, "g": gid, "ws": ws_id},
++        )
++    await api_env.seed.execute(
++        text(
++            "INSERT INTO effective_resource_access "
++            "(object_id, principal_id, workspace_id, allow_mask, deny_mask) "
++            "VALUES (:oid, :ga, :ws, 1, 0), (:oid, :gd, :ws, 0, 1) "
++            "ON CONFLICT (object_id, principal_id) DO UPDATE "
++            "SET allow_mask = EXCLUDED.allow_mask, deny_mask = EXCLUDED.deny_mask"
++        ),
++        {"oid": proj_beta, "ga": grp_allow, "gd": grp_deny, "ws": ws_id},
++    )
++    await api_env.seed.commit()
++
++    r_after_deny = await client_member.post(
++        "/api/v1/search/issues",
++        json={"query": "ScopeGuard"},
++    )
++    assert r_after_deny.status_code == 200
++    d_after_deny = r_after_deny.json()
++    assert d_after_deny["total"] == 8
++    assert "BET" not in d_after_deny["projects_matched"]
++
++    # 6b. HTTP + kanban_app FORCE RLS with CredentialBoundary, ephemeral_project_id & hybrid mode
++    restricted_boundary = CredentialBoundary(
++        scope_tier="project",
++        surface="agent",
++        workspace_allowlist=frozenset({ws_id}),
++        project_allowlist=frozenset({proj_alpha}),
++        capability_mask=1,
++    )
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=member.id,
++        workspace_id=ws_id,
++        token_scopes=("agent:read",),
++        credential_boundary=restricted_boundary,
++    )
++    r_bound = await api_env.client.post(
++        "/api/v1/search/issues",
++        json={"query": "ScopeGuard", "include_fixtures": True},
++    )
++    assert r_bound.status_code == 200
++    d_bound = r_bound.json()
++    assert d_bound["total"] == 4
++    assert {it["project_identifier"] for it in d_bound["items"]} == {"ALP"}
++    assert d_bound["projects_matched"] is None
++    assert d_bound["scope_hint"] is None
++
++    # Ephemeral project confinement
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=member.id,
++        workspace_id=ws_id,
++        token_scopes=("agent:read",),
++        ephemeral_project_id=proj_alpha,
++    )
++    r_eph = await api_env.client.post(
++        "/api/v1/search/issues",
++        json={"query": "ScopeGuard", "include_fixtures": True},
++    )
++    assert r_eph.status_code == 200
++    d_eph = r_eph.json()
++    assert d_eph["total"] == 4
++    assert {it["project_identifier"] for it in d_eph["items"]} == {"ALP"}
++    assert d_eph["projects_matched"] is None
++    assert d_eph["scope_hint"] is None
++
++    # Hybrid mode enforces fixture exclusion and CredentialBoundary
++    fx_issue_id = (
++        await api_env.seed.execute(
++            text(
++                "SELECT i.id FROM issues i JOIN projects p ON p.id = i.project_id "
++                "WHERE p.id = :p LIMIT 1"
++            ),
++            {"p": proj_fix},
++        )
++    ).scalar_one()
++    alp_issue_id = (
++        await api_env.seed.execute(
++            text(
++                "SELECT i.id FROM issues i JOIN projects p ON p.id = i.project_id "
++                "WHERE p.id = :p LIMIT 1"
++            ),
++            {"p": proj_alpha},
++        )
++    ).scalar_one()
++    fake_vec = [0.1] * 384
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=member.id,
++        workspace_id=ws_id,
++        token_scopes=("agent:read",),
++    )
++    with (
++        patch(
++            "kanban.services.search._get_query_embedding",
++            return_value=fake_vec,
++        ),
++        patch(
++            "kanban.services.search._query_vector_candidates",
++            return_value=[
++                (alp_issue_id, "issue", 0, fake_vec, 0.9),
++                (fx_issue_id, "issue", 0, fake_vec, 0.95),
++            ],
++        ),
++    ):
++        r_hyb = await api_env.client.post(
++            "/api/v1/search/issues",
++            json={"query": "ScopeGuard", "mode": "hybrid"},
++        )
++        assert r_hyb.status_code == 200
++        d_hyb = r_hyb.json()
++        assert d_hyb["executed_mode"] == "hybrid"
++        assert all(it["project_identifier"] != "FXL" for it in d_hyb["items"])
++        assert "FXL" not in (d_hyb["projects_matched"] or {})
++        assert d_hyb["scope_hint"] is not None
++
++    # 7. Additional boundary, scope header, and scope_hint branch coverage
++    # 7a. X-KB-Scope-Project header pins project and omits projects_matched / scope_hint
++    r_hdr_scope = await api_env.client.post(
++        "/api/v1/search/issues",
++        json={"query": "ScopeGuard"},
++        headers={"X-KB-Scope-Project": "ALP"},
++    )
++    assert r_hdr_scope.status_code == 200
++    d_hdr = r_hdr_scope.json()
++    assert d_hdr["total"] == 4
++    assert d_hdr["projects_matched"] is None
++    assert d_hdr["scope_hint"] is None
++
++    # 7b. CredentialBoundary with project_key_allowlist only (and fixture-only active_count==0 hint)
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=member.id,
++        workspace_id=ws_id,
++        token_scopes=("agent:read",),
++        credential_boundary=CredentialBoundary(
++            scope_tier="workspace",
++            surface="agent",
++            workspace_allowlist=frozenset({ws_id}),
++            project_key_allowlist=frozenset({"FXL"}),
++            capability_mask=1,
++        ),
++    )
++    r_fix_only = await api_env.client.post(
++        "/api/v1/search/issues",
++        json={"query": "ScopeGuard"},
++    )
++    assert r_fix_only.status_code == 200
++    d_fix_only = r_fix_only.json()
++    assert d_fix_only["total"] == 0
++    assert "1 fixture excluded" in (d_fix_only["scope_hint"] or "")
++
++    # 7c. Empty project-scoped CredentialBoundary fails closed (0 items) & 404 on explicit project
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=member.id,
++        workspace_id=ws_id,
++        token_scopes=("agent:read",),
++        credential_boundary=CredentialBoundary(
++            scope_tier="project",
++            surface="agent",
++            workspace_allowlist=frozenset({ws_id}),
++            capability_mask=1,
++        ),
++    )
++    r_empty_bound = await api_env.client.post(
++        "/api/v1/search/issues",
++        json={"query": "ScopeGuard"},
++    )
++    assert r_empty_bound.status_code == 200
++    assert r_empty_bound.json()["total"] == 0
++
++    r_denied_proj = await api_env.client.post(
++        "/api/v1/search/issues",
++        json={"query": "ScopeGuard", "project": "ALP"},
++    )
++    assert r_denied_proj.status_code == 404
++
++    # 7d. Zero VIEW capability mask fails closed cleanly
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=member.id,
++        workspace_id=ws_id,
++        token_scopes=("agent:read",),
++        credential_boundary=CredentialBoundary(
++            scope_tier="workspace",
++            surface="agent",
++            workspace_allowlist=frozenset({ws_id}),
++            capability_mask=0,
++        ),
++    )
++    r_no_view = await api_env.client.post(
++        "/api/v1/search/issues",
++        json={"query": "ScopeGuard"},
++    )
++    assert r_no_view.status_code == 200
++    assert r_no_view.json()["total"] == 0
+diff --git a/kanban/web/e2e/kan843-project-benchmark-fixture.spec.ts b/kanban/web/e2e/kan843-project-benchmark-fixture.spec.ts
+new file mode 100644
+index 00000000..f81d1bb6
+--- /dev/null
++++ b/kanban/web/e2e/kan843-project-benchmark-fixture.spec.ts
+@@ -0,0 +1,195 @@
++/**
++ * Playwright E2E & Visual Proof Suite for KAN-843:
++ * ProjectSettingsPage General tab is_benchmark_fixture toggle across
++ * 1440x900 (light/dark), 1024x768, and 390x844 viewports.
++ */
++
++import { mkdirSync } from 'node:fs';
++import { resolve } from 'node:path';
++import { test, expect } from '@playwright/test';
++import { mockApi, loadFixture, type MockHandlers } from './support/mockApi';
++
++const REPO_ROOT = resolve(import.meta.dirname, '../../..');
++const SCREENSHOTS_DIR = resolve(REPO_ROOT, 'docs/qa/KAN-843/screenshots');
++
++function buildHandlers(): MockHandlers {
++  const projectKan = loadFixture<Record<string, unknown>>('project-kan');
++  const issuesKan = loadFixture('issues-kan');
++  const meAdam = loadFixture<Record<string, unknown>>('me-adam');
++
++  const currentMe = {
++    ...meAdam,
++    is_server_admin: true,
++    is_workspace_admin: true,
++    is_project_admin: true,
++    workspace_role: 'WORKSPACE_ADMIN',
++  };
++
++  let projectState: Record<string, unknown> = {
++    ...projectKan,
++    id: 'proj-kan-1',
++    identifier: 'KAN',
++    name: 'Kanban Core',
++    description_markdown: 'Agent-first project board.',
++    modules_enabled: true,
++    skip_loaded_sequence_numbers: false,
++    is_benchmark_fixture: false,
++    is_project_admin: true,
++    capabilities: ['ADMIN', 'EDIT', 'VIEW'],
++  };
++
++  return {
++    'GET /api/v1/system/status': { json: loadFixture('system-status-standalone') },
++    'GET /api/v1/setup/status': {
++      json: { initialized: true, is_initialized: true, requires_setup: false },
++    },
++    'GET /api/v1/users/me': { json: currentMe },
++    'GET /api/v1/users/me/preferences': { json: {} },
++    'GET /api/v1/auth/me': { json: currentMe },
++    'GET /api/v1/me': { json: currentMe },
++    'GET /api/v1/auth/session': {
++      json: {
++        authenticated: true,
++        aal_level: 2,
++        user: currentMe,
++        csrf_token: 'csrf-token-kan-843',
++      },
++    },
++    'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
++    'GET /api/v1/workspaces': {
++      json: [
++        {
++          id: 'ws-general',
++          name: 'General',
++          slug: 'general',
++          is_current: true,
++          role: 'WORKSPACE_ADMIN',
++          icon_type: 'letters',
++          icon_emoji: null,
++          icon_url: null,
++        },
++      ],
++    },
++    'GET /api/v1/admin/principals': { json: [] },
++    'GET /api/v1/projects': () => ({ json: { items: [projectState] } }),
++    'GET /api/v1/projects/:key': () => ({ json: projectState }),
++    'PATCH /api/v1/projects/:key': (req) => {
++      const body = (req.body ?? {}) as Record<string, unknown>;
++      projectState = {
++        ...projectState,
++        ...body,
++      };
++      return { json: projectState };
++    },
++    'GET /api/v1/projects/:key/issues': { json: issuesKan },
++    'GET /api/v1/projects/:key/states': {
++      json: [
++        {
++          id: 'state-backlog',
++          name: 'Backlog',
++          group: 'backlog',
++          color_hex: '#64748b',
++          sort_order: 1,
++          is_default: true,
++        },
++      ],
++    },
++    'GET /api/v1/projects/:key/views': { json: [] },
++    'GET /api/v1/projects/:key/cycles': { json: { items: [] } },
++    'GET /api/v1/projects/:key/modules': { json: [] },
++    'GET /api/v1/projects/:key/priorities': { json: [] },
++    'GET /api/v1/projects/:key/labels': { json: [] },
++    'GET /api/v1/projects/:key/custom-fields': { json: [] },
++    'GET /api/v1/projects/:key/members': { json: [] },
++    'GET /api/v1/projects/:key/public-shares': { json: { items: [], active_count: 0 } },
++    'GET /api/v1/projects/:key/trash': { json: { items: [] } },
++    'GET /api/v1/projects/:key/trash-items': { json: { items: [] } },
++    'GET /api/v1/projects/:key/workflows': { json: [] },
++    'GET /api/v1/workspaces/:ref/ai-providers': { json: [] },
++    'GET /api/v1/workspaces/:ref/agent-definitions': { json: [] },
++    'GET /api/v1/objects/:id/access': { json: loadFixture('access-project-kan') },
++    'GET /api/v1/issues': { json: issuesKan },
++    'GET /api/v1/search': { json: { items: [] } },
++  };
++}
++
++test.describe('KAN-843: Project Benchmark Fixture Settings UI & Multi-Viewport Proofs', () => {
++  test('renders accessible fixture toggle and captures light/dark/tablet/mobile screenshots', async ({
++    page,
++  }, testInfo) => {
++    if (testInfo.project.name !== 'desktop') {
++      test.skip();
++    }
++    test.setTimeout(90000);
++    mkdirSync(SCREENSHOTS_DIR, { recursive: true });
++
++    const recorder = await mockApi(page, buildHandlers());
++
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await page.goto('/projects/KAN/settings?tab=general');
++    await page.waitForLoadState('networkidle');
++
++    const checkbox = page.getByTestId('project-benchmark-fixture-checkbox');
++    await expect(checkbox).toBeVisible();
++    await expect(checkbox).toHaveAttribute('id', 'project-benchmark-fixture');
++    await expect(checkbox).toHaveAttribute('aria-describedby', 'project-benchmark-fixture-desc');
++    await expect(checkbox).not.toBeChecked();
++
++    await checkbox.click();
++    await expect(checkbox).toBeChecked();
++
++    await page.getByTestId('save-general-btn').click();
++    await expect(page.getByText('Project settings saved successfully.')).toBeVisible();
++
++    const patchCall = recorder.calls.find(
++      (c) => c.method === 'PATCH' && c.path === '/api/v1/projects/KAN',
++    );
++    expect(patchCall).toBeDefined();
++    expect((patchCall?.body as Record<string, unknown> | undefined)?.is_benchmark_fixture).toBe(
++      true,
++    );
++
++    const fixtureCard = page.locator('.kb-general-fixture-card');
++    await fixtureCard.scrollIntoViewIfNeeded();
++    await checkbox.focus();
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'project-settings-fixture-1440x900-light.png'),
++      fullPage: true,
++    });
++
++    await page.evaluate(() => {
++      document.documentElement.setAttribute('data-theme', 'dark');
++    });
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'project-settings-fixture-1440x900-dark.png'),
++      fullPage: true,
++    });
++    await page.evaluate(() => {
++      document.documentElement.removeAttribute('data-theme');
++    });
++
++    await page.setViewportSize({ width: 1024, height: 768 });
++    await fixtureCard.scrollIntoViewIfNeeded();
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'project-settings-fixture-1024x768.png'),
++      fullPage: true,
++    });
++
++    await page.setViewportSize({ width: 390, height: 844 });
++    await fixtureCard.scrollIntoViewIfNeeded();
++    const labelBox = await page.locator('label[for="project-benchmark-fixture"]').boundingBox();
++    expect(labelBox).not.toBeNull();
++    expect(labelBox?.height ?? 0).toBeGreaterThanOrEqual(44);
++    expect(labelBox?.width ?? 0).toBeGreaterThanOrEqual(44);
++    const hasOverflow = await page.evaluate(
++      () => document.documentElement.scrollWidth > window.innerWidth,
++    );
++    expect(hasOverflow).toBe(false);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'project-settings-fixture-390x844.png'),
++      fullPage: true,
++    });
++  });
++});
+diff --git a/kanban/web/openapi.json b/kanban/web/openapi.json
+index e86dbfaf..a048f4f5 100644
+--- a/kanban/web/openapi.json
++++ b/kanban/web/openapi.json
+@@ -1097,7 +1097,7 @@
+           },
+           "timeout_ms": {
+             "default": 60000,
+-            "maximum": 600000.0,
++            "maximum": 3600000.0,
+             "minimum": 1000.0,
+             "title": "Timeout Ms",
+             "type": "integer"
+@@ -1236,7 +1236,7 @@
+           "timeout_ms": {
+             "anyOf": [
+               {
+-                "maximum": 600000.0,
++                "maximum": 3600000.0,
+                 "minimum": 1000.0,
+                 "type": "integer"
+               },
+@@ -6194,7 +6194,7 @@
+           "timeout_ms": {
+             "anyOf": [
+               {
+-                "maximum": 600000.0,
++                "maximum": 3600000.0,
+                 "minimum": 1000.0,
+                 "type": "integer"
+               },
+@@ -6202,7 +6202,7 @@
+                 "type": "null"
+               }
+             ],
+-            "description": "Optional timeout in ms (1000..600000)",
++            "description": "Optional timeout in ms (1000..3600000)",
+             "title": "Timeout Ms"
+           },
+           "to_state_name": {
+@@ -6548,7 +6548,7 @@
+           "timeout_ms": {
+             "anyOf": [
+               {
+-                "maximum": 600000.0,
++                "maximum": 3600000.0,
+                 "minimum": 1000.0,
+                 "type": "integer"
+               },
+@@ -10427,6 +10427,11 @@
+             ],
+             "title": "Include Closed"
+           },
++          "include_fixtures": {
++            "default": false,
++            "title": "Include Fixtures",
++            "type": "boolean"
++          },
+           "limit": {
+             "default": 20,
+             "maximum": 50.0,
+@@ -10530,6 +10535,31 @@
+             ],
+             "title": "Next Cursor"
+           },
++          "projects_matched": {
++            "anyOf": [
++              {
++                "additionalProperties": {
++                  "type": "integer"
++                },
++                "type": "object"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Projects Matched"
++          },
++          "scope_hint": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Scope Hint"
++          },
+           "total": {
+             "title": "Total",
+             "type": "integer"
+@@ -16745,6 +16775,12 @@
+             "title": "Identifier",
+             "type": "string"
+           },
++          "is_benchmark_fixture": {
++            "default": false,
++            "description": "Whether this project is marked as a benchmark fixture",
++            "title": "Is Benchmark Fixture",
++            "type": "boolean"
++          },
+           "is_project_admin": {
+             "default": false,
+             "description": "Whether the caller holds ADMIN capability on this project",
+@@ -16854,6 +16890,11 @@
+             "title": "Identifier",
+             "type": "string"
+           },
++          "is_benchmark_fixture": {
++            "default": false,
++            "title": "Is Benchmark Fixture",
++            "type": "boolean"
++          },
+           "labels": {
+             "items": {
+               "$ref": "#/components/schemas/BlueprintLabel"
+@@ -16943,7 +16984,7 @@
+           "default_gate_timeout_ms": {
+             "anyOf": [
+               {
+-                "maximum": 600000.0,
++                "maximum": 3600000.0,
+                 "minimum": 1000.0,
+                 "type": "integer"
+               },
+@@ -16951,7 +16992,7 @@
+                 "type": "null"
+               }
+             ],
+-            "description": "Default workflow transition gate timeout in milliseconds (1000..600000)",
++            "description": "Default workflow transition gate timeout in milliseconds (1000..3600000)",
+             "title": "Default Gate Timeout Ms"
+           },
+           "description_markdown": {
+@@ -17005,6 +17046,12 @@
+             "title": "Identifier",
+             "type": "string"
+           },
++          "is_benchmark_fixture": {
++            "default": false,
++            "description": "Whether this project is a benchmark fixture excluded from unscoped search by default",
++            "title": "Is Benchmark Fixture",
++            "type": "boolean"
++          },
+           "modules_enabled": {
+             "default": false,
+             "description": "Whether sub-project modules feature is enabled",
+@@ -17478,7 +17525,7 @@
+           "default_gate_timeout_ms": {
+             "anyOf": [
+               {
+-                "maximum": 600000.0,
++                "maximum": 3600000.0,
+                 "minimum": 1000.0,
+                 "type": "integer"
+               },
+@@ -17486,7 +17533,7 @@
+                 "type": "null"
+               }
+             ],
+-            "description": "Updated default workflow gate timeout in milliseconds (1000..600000, or null)",
++            "description": "Updated default workflow gate timeout in milliseconds (1000..3600000, or null)",
+             "title": "Default Gate Timeout Ms"
+           },
+           "description_markdown": {
+@@ -17552,6 +17599,18 @@
+             "description": "Immutable identifier (rejects with 422 if client attempts mutation)",
+             "title": "Identifier"
+           },
++          "is_benchmark_fixture": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Updated benchmark fixture exclusion toggle",
++            "title": "Is Benchmark Fixture"
++          },
+           "modules_enabled": {
+             "anyOf": [
+               {
+@@ -17706,6 +17765,12 @@
+             "title": "Identifier",
+             "type": "string"
+           },
++          "is_benchmark_fixture": {
++            "default": false,
++            "description": "Whether this project is marked as a benchmark fixture",
++            "title": "Is Benchmark Fixture",
++            "type": "boolean"
++          },
+           "is_project_admin": {
+             "default": false,
+             "description": "Whether the caller is an administrator of this project",
+@@ -27894,7 +27959,7 @@
+           "timeout_ms": {
+             "anyOf": [
+               {
+-                "maximum": 600000.0,
++                "maximum": 3600000.0,
+                 "minimum": 1000.0,
+                 "type": "integer"
+               },
+@@ -27902,7 +27967,7 @@
+                 "type": "null"
+               }
+             ],
+-            "description": "Optional timeout in milliseconds (1000..600000)",
++            "description": "Optional timeout in milliseconds (1000..3600000)",
+             "title": "Timeout Ms"
+           },
+           "to_state": {
+@@ -28359,7 +28424,7 @@
+           "timeout_ms": {
+             "anyOf": [
+               {
+-                "maximum": 600000.0,
++                "maximum": 3600000.0,
+                 "minimum": 1000.0,
+                 "type": "integer"
+               },
+@@ -29614,9 +29679,9 @@
+   },
+   "info": {
+     "title": "\ud83d\udc4dkanban API",
+-    "version": "0.2.3340",
+-    "x-build-commit": "c4992f408cb2",
+-    "x-openapi-bundle-hash": "fa0be889c4f035b3cc26d2e02c218b23da7a4b2c084c85eadc9e07dba5fd4fd4"
++    "version": "0.2.3370",
++    "x-build-commit": "28fe8d525e65",
++    "x-openapi-bundle-hash": "67e549f1ecbdd5f64b522d489f53d8684359eca95462382535a3402a1adcb83c"
+   },
+   "openapi": "3.1.0",
+   "paths": {
+diff --git a/kanban/web/src/api/schema.gen.ts b/kanban/web/src/api/schema.gen.ts
+index ae655cf1..3658b134 100644
+--- a/kanban/web/src/api/schema.gen.ts
++++ b/kanban/web/src/api/schema.gen.ts
+@@ -10095,7 +10095,7 @@ export interface components {
+             sort_rank: number;
+             /**
+              * Timeout Ms
+-             * @description Optional timeout in ms (1000..600000)
++             * @description Optional timeout in ms (1000..3600000)
+              */
+             timeout_ms?: number | null;
+             /**
+@@ -12004,6 +12004,11 @@ export interface components {
+             filters?: components["schemas"]["FilterSpec"] | null;
+             /** Include Closed */
+             include_closed?: boolean | null;
++            /**
++             * Include Fixtures
++             * @default false
++             */
++            include_fixtures: boolean;
+             /**
+              * Limit
+              * @default 20
+@@ -12042,6 +12047,12 @@ export interface components {
+             items: components["schemas"]["IssueSearchItem"][];
+             /** Next Cursor */
+             next_cursor?: string | null;
++            /** Projects Matched */
++            projects_matched?: {
++                [key: string]: number;
++            } | null;
++            /** Scope Hint */
++            scope_hint?: string | null;
+             /** Total */
+             total: number;
+         };
+@@ -14804,6 +14815,12 @@ export interface components {
+              * @description Project uppercase identifier slug (e.g. KAN)
+              */
+             identifier: string;
++            /**
++             * Is Benchmark Fixture
++             * @description Whether this project is marked as a benchmark fixture
++             * @default false
++             */
++            is_benchmark_fixture: boolean;
+             /**
+              * Is Project Admin
+              * @description Whether the caller holds ADMIN capability on this project
+@@ -14866,6 +14883,11 @@ export interface components {
+             feature_overrides?: components["schemas"]["ProjectFeatureOverridesPatch"] | null;
+             /** Identifier */
+             identifier: string;
++            /**
++             * Is Benchmark Fixture
++             * @default false
++             */
++            is_benchmark_fixture: boolean;
+             /** Labels */
+             labels?: components["schemas"]["BlueprintLabel"][];
+             /** Modules */
+@@ -14904,7 +14926,7 @@ export interface components {
+             auto_archive_days?: number | null;
+             /**
+              * Default Gate Timeout Ms
+-             * @description Default workflow transition gate timeout in milliseconds (1000..600000)
++             * @description Default workflow transition gate timeout in milliseconds (1000..3600000)
+              */
+             default_gate_timeout_ms?: number | null;
+             /**
+@@ -14930,6 +14952,12 @@ export interface components {
+              * @description Unique uppercase project identifier slug (2 to 10 chars, e.g. KAN)
+              */
+             identifier: string;
++            /**
++             * Is Benchmark Fixture
++             * @description Whether this project is a benchmark fixture excluded from unscoped search by default
++             * @default false
++             */
++            is_benchmark_fixture: boolean;
+             /**
+              * Modules Enabled
+              * @description Whether sub-project modules feature is enabled
+@@ -15189,7 +15217,7 @@ export interface components {
+             auto_archive_days?: number | null;
+             /**
+              * Default Gate Timeout Ms
+-             * @description Updated default workflow gate timeout in milliseconds (1000..600000, or null)
++             * @description Updated default workflow gate timeout in milliseconds (1000..3600000, or null)
+              */
+             default_gate_timeout_ms?: number | null;
+             /**
+@@ -15214,6 +15242,11 @@ export interface components {
+              * @description Immutable identifier (rejects with 422 if client attempts mutation)
+              */
+             identifier?: string | null;
++            /**
++             * Is Benchmark Fixture
++             * @description Updated benchmark fixture exclusion toggle
++             */
++            is_benchmark_fixture?: boolean | null;
+             /**
+              * Modules Enabled
+              * @description Updated modules feature enablement toggle
+@@ -15299,6 +15332,12 @@ export interface components {
+              * @description Project uppercase identifier slug (e.g. KAN)
+              */
+             identifier: string;
++            /**
++             * Is Benchmark Fixture
++             * @description Whether this project is marked as a benchmark fixture
++             * @default false
++             */
++            is_benchmark_fixture: boolean;
+             /**
+              * Is Project Admin
+              * @description Whether the caller is an administrator of this project
+@@ -19711,7 +19750,7 @@ export interface components {
+             name: string;
+             /**
+              * Timeout Ms
+-             * @description Optional timeout in milliseconds (1000..600000)
++             * @description Optional timeout in milliseconds (1000..3600000)
+              */
+             timeout_ms?: number | null;
+             /**
+diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.css b/kanban/web/src/features/settings/ProjectSettingsPage.css
+index a6a8f14d..9d87a8f2 100644
+--- a/kanban/web/src/features/settings/ProjectSettingsPage.css
++++ b/kanban/web/src/features/settings/ProjectSettingsPage.css
+@@ -1848,4 +1848,43 @@
+   color: var(--fg-secondary);
+ }
+ 
++.kb-fixture-checkbox-label {
++  min-height: 44px;
++  min-width: 44px;
++  padding: 0.25rem 0.375rem;
++  border-radius: 6px;
++}
++
++.kb-fixture-checkbox {
++  width: 1.125rem;
++  height: 1.125rem;
++  flex-shrink: 0;
++  accent-color: var(--brand-primary, #2563eb);
++  cursor: pointer;
++}
++
++.kb-fixture-checkbox:focus-visible {
++  outline: 2px solid var(--focus-ring, #2563eb);
++  outline-offset: 3px;
++}
++
++@media (pointer: coarse), (max-width: 767px) {
++  .kb-fixture-checkbox-label {
++    min-height: 44px;
++    min-width: 44px;
++    padding: 0.5rem 0.375rem;
++  }
++
++  .kb-fixture-checkbox {
++    min-width: 24px;
++    min-height: 24px;
++    padding: 10px;
++  }
++}
++
++.kb-fixture-help-text {
++  margin-top: 0.25rem;
++  padding-left: 1.85rem;
++}
++
+ 
+diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.tsx b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+index d572c43a..bda90ecc 100644
+--- a/kanban/web/src/features/settings/ProjectSettingsPage.tsx
++++ b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+@@ -87,6 +87,7 @@ export interface ProjectDetail {
+   feature_overrides?: Record<string, boolean> | null;
+   effective_features?: Partial<ProjectEffectiveFeatures> | null;
+   skip_loaded_sequence_numbers?: boolean;
++  is_benchmark_fixture?: boolean;
+   default_module_ids?: string[];
+   auto_archive_days?: number | null;
+   default_gate_timeout_ms?: number | null;
+@@ -464,6 +465,7 @@ export function ProjectSettingsPage(): JSX.Element {
+   const [description, setDescription] = useState<string>('');
+   const [modulesEnabled, setModulesEnabled] = useState<boolean>(true);
+   const [skipLoadedSeq, setSkipLoadedSeq] = useState<boolean>(false);
++  const [isBenchmarkFixture, setIsBenchmarkFixture] = useState<boolean>(false);
+   const [defaultModuleIds, setDefaultModuleIds] = useState<string[]>([]);
+   const [autoArchiveDays, setAutoArchiveDays] = useState<string>('');
+   const [defaultGateTimeoutMs, setDefaultGateTimeoutMs] = useState<string>('');
+@@ -591,6 +593,7 @@ export function ProjectSettingsPage(): JSX.Element {
+             normalizeProjectOverrides(projRes.feature_overrides),
+           );
+           setSkipLoadedSeq(projRes.skip_loaded_sequence_numbers ?? false);
++          setIsBenchmarkFixture(projRes.is_benchmark_fixture ?? false);
+           setDefaultModuleIds(projRes.default_module_ids ?? []);
+           setAutoArchiveDays(
+             projRes.auto_archive_days !== null && projRes.auto_archive_days !== undefined
+@@ -866,6 +869,7 @@ export function ProjectSettingsPage(): JSX.Element {
+           description_markdown: description,
+           modules_enabled: modulesEnabled,
+           skip_loaded_sequence_numbers: skipLoadedSeq,
++          is_benchmark_fixture: isBenchmarkFixture,
+           auto_archive_days: autoArchiveDays ? parseInt(autoArchiveDays, 10) : null,
+           default_gate_timeout_ms: parsedTimeout,
+         };
+@@ -2317,6 +2321,34 @@ export function ProjectSettingsPage(): JSX.Element {
+               )}
+             </div>
+ 
++            <div className="kb-settings-card kb-general-fixture-card">
++              <div className="kb-form-group kb-form-group-checkbox">
++                <div className="kb-settings-label-row">
++                  <label
++                    className="kb-checkbox-label kb-fixture-checkbox-label"
++                    htmlFor="project-benchmark-fixture"
++                  >
++                    <input
++                      type="checkbox"
++                      id="project-benchmark-fixture"
++                      className="kb-fixture-checkbox"
++                      data-testid="project-benchmark-fixture-checkbox"
++                      aria-describedby="project-benchmark-fixture-desc"
++                      checked={isBenchmarkFixture}
++                      onChange={(e) => { setIsBenchmarkFixture(e.target.checked); }}
++                    />
++                    <span>Benchmark / Test Fixture Project</span>
++                  </label>
++                </div>
++                <p
++                  id="project-benchmark-fixture-desc"
++                  className="kb-settings-subtitle kb-fixture-help-text"
++                >
++                  Exclude this project from unscoped agent search results by default unless include_fixtures is true or an exact issue key (e.g. KEY-1) is queried.
++                </p>
++              </div>
++            </div>
++
+             {/* Advanced Project Options (KB-ADVANCED-DISCLOSURE-03, KAN-369) */}
+             <AdvancedSection
+               title="Advanced Project Options"
+diff --git a/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx b/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
+index 4dadd26e..ce2f8598 100644
+--- a/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
+@@ -282,6 +282,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+       description_markdown: 'Updated markdown description',
+       modules_enabled: true,
+       skip_loaded_sequence_numbers: false,
++      is_benchmark_fixture: false,
+       auto_archive_days: 30,
+       default_gate_timeout_ms: null,
+     });
+@@ -3558,6 +3559,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+       description_markdown: 'Core project',
+       modules_enabled: false,
+       skip_loaded_sequence_numbers: true,
++      is_benchmark_fixture: false,
+       auto_archive_days: null,
+       default_gate_timeout_ms: null,
+     });
+@@ -5228,5 +5230,83 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+       fireEvent.keyDown(scopeSelect, { key: 'Escape' });
+       expect(screen.queryByTestId('pref-scope-help-popover')).toBeNull();
+     });
++
++    it('renders accessible is_benchmark_fixture checkbox in General tab and persists toggle on save', async () => {
++      let patchedBody: Record<string, unknown> | null = null;
++
++      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (method, path, options) => {
++        await Promise.resolve();
++        const url: string = path;
++        const m = method.toUpperCase();
++        if (
++          (url === '/api/v1/projects/KAN' || url.endsWith('/api/v1/projects/KAN')) &&
++          m === 'GET'
++        ) {
++          return {
++            id: 'p-1',
++            identifier: 'KAN',
++            name: 'Kanban Platform',
++            description_markdown: 'Primary project',
++            modules_enabled: true,
++            skip_loaded_sequence_numbers: false,
++            is_benchmark_fixture: false,
++            is_project_admin: true,
++          };
++        }
++        if (url.includes('/api/v1/projects/KAN') && m === 'PATCH') {
++          patchedBody = JSON.parse(String((options as { body?: string }).body)) as Record<
++            string,
++            unknown
++          >;
++          return {
++            id: 'p-1',
++            identifier: 'KAN',
++            name: patchedBody.name,
++            description_markdown: patchedBody.description_markdown,
++            modules_enabled: patchedBody.modules_enabled,
++            skip_loaded_sequence_numbers: patchedBody.skip_loaded_sequence_numbers,
++            is_benchmark_fixture: patchedBody.is_benchmark_fixture,
++            auto_archive_days: patchedBody.auto_archive_days,
++            default_gate_timeout_ms: patchedBody.default_gate_timeout_ms,
++            is_project_admin: true,
++          };
++        }
++        return [];
++      });
++
++      renderComponent('KAN');
++
++      const checkbox = await screen.findByTestId<HTMLInputElement>(
++        'project-benchmark-fixture-checkbox',
++      );
++      expect(checkbox.id).toBe('project-benchmark-fixture');
++      expect(checkbox.checked).toBe(false);
++      expect(checkbox.getAttribute('aria-describedby')).toBe('project-benchmark-fixture-desc');
++      expect(checkbox.getAttribute('style')).toBeNull();
++
++      const descEl = document.getElementById('project-benchmark-fixture-desc');
++      expect(descEl).not.toBeNull();
++
++      const labelEl = document.querySelector('label[for="project-benchmark-fixture"]');
++      expect(labelEl).not.toBeNull();
++
++      fireEvent.click(checkbox);
++      expect(checkbox.checked).toBe(true);
++
++      fireEvent.click(screen.getByTestId('save-general-btn'));
++      await waitFor(() => {
++        expect(screen.getByText('Project settings saved successfully.')).toBeDefined();
++      });
++
++      expect(patchedBody).toEqual({
++        name: 'Kanban Platform',
++        description_markdown: 'Primary project',
++        modules_enabled: true,
++        skip_loaded_sequence_numbers: false,
++        is_benchmark_fixture: true,
++        auto_archive_days: null,
++        default_gate_timeout_ms: null,
++      });
++    });
+   });
+ });
+diff --git a/mcp/surfaces/agent/search_tickets.py b/mcp/surfaces/agent/search_tickets.py
+index abed697b..8fc04744 100644
+--- a/mcp/surfaces/agent/search_tickets.py
++++ b/mcp/surfaces/agent/search_tickets.py
+@@ -48,6 +48,7 @@ SEARCH_TICKETS_SCHEMA: Final[dict[str, Any]] = {
+             "description": "Stages or 'open'",
+         },
+         "include_closed": {"type": "boolean"},
++        "include_fixtures": {"type": "boolean"},
+         "assignees": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+         "cycle": {"type": "string"},
+         "modules": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+@@ -179,6 +180,11 @@ def _validate_collections_and_flags(arguments: dict[str, Any]) -> None:
+         msg = "include_closed must be a boolean"
+         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+ 
++    include_fixtures = arguments.get("include_fixtures")
++    if include_fixtures is not None and not isinstance(include_fixtures, bool):
++        msg = "include_fixtures must be a boolean"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
++
+     _validate_state_groups(arguments.get("state_groups"))
+ 
+ 
+@@ -265,10 +271,29 @@ async def _compose_search_filters(
+     return filters
+ 
+ 
++def _attach_scope_metadata(
++    out: dict[str, Any],
++    res: dict[str, Any],
++    *,
++    project_scoped: bool,
++) -> None:
++    """Attach projects_matched and scope_hint when search is unscoped."""
++    if project_scoped:
++        return
++    raw_pm = res.get("projects_matched")
++    if isinstance(raw_pm, dict) and raw_pm:
++        out["projects_matched"] = raw_pm
++    raw_hint = res.get("scope_hint")
++    if isinstance(raw_hint, str) and raw_hint.strip():
++        out["scope_hint"] = raw_hint.strip()
++
++
+ async def _execute_search_request(
+     ctx: McpRequestContext,
+     payload: dict[str, Any],
+     lod: str,
++    *,
++    project_scoped: bool = False,
+ ) -> dict[str, Any]:
+     """Invoke search API endpoint and project items to specified LOD."""
+     if ctx.client is None:
+@@ -313,8 +338,9 @@ async def _execute_search_request(
+         "mode": executed_mode,
+         "executed_mode": executed_mode,
+         "total": total,
+-        "items": projected_items,
+     }
++    _attach_scope_metadata(out, res, project_scoped=project_scoped)
++    out["items"] = projected_items
+     if next_cursor:
+         out["next_cursor"] = next_cursor
+     if tier == Lod.SUMMARY:
+@@ -322,6 +348,54 @@ async def _execute_search_request(
+     return out
+ 
+ 
++def _resolve_effective_project_arg(
++    ctx: McpRequestContext,
++    arguments: dict[str, Any],
++) -> tuple[str | None, bool]:
++    """Resolve effective project reference from arguments or pinned connection_scope."""
++    conn_scope = getattr(ctx, "connection_scope", None)
++    pinned_scope_proj: str | None = None
++    if conn_scope is not None and getattr(conn_scope, "is_project", False):
++        raw_pinned = getattr(conn_scope, "project_key", None) or getattr(
++            conn_scope, "project_id", None
++        )
++        if isinstance(raw_pinned, str) and raw_pinned.strip():
++            pinned_scope_proj = raw_pinned.strip()
++
++    raw_project = arguments.get("project")
++    effective_project = (
++        raw_project.strip()
++        if isinstance(raw_project, str) and raw_project.strip()
++        else pinned_scope_proj
++    )
++    return effective_project, effective_project is not None
++
++
++def _build_search_payload(
++    arguments: dict[str, Any],
++    project_key: str | None,
++    filters: dict[str, Any],
++) -> dict[str, Any]:
++    """Assemble POST /api/v1/search/issues payload from validated tool arguments."""
++    payload: dict[str, Any] = {
++        "query": arguments.get("query", ""),
++        "limit": arguments.get("limit", 20),
++        "mode": arguments.get("mode", "lexical"),
++    }
++    if arguments.get("workspace"):
++        payload["workspace"] = arguments["workspace"]
++    if project_key:
++        payload["project"] = project_key
++    if filters:
++        payload["filters"] = filters
++    for opt_key in ("state_groups", "include_closed", "include_fixtures"):
++        if arguments.get(opt_key) is not None:
++            payload[opt_key] = arguments[opt_key]
++    if arguments.get("cursor"):
++        payload["cursor"] = arguments["cursor"]
++    return payload
++
++
+ async def search_tickets(arguments: dict[str, Any]) -> dict[str, Any]:
+     """Execute search_tickets tool under caller permissions."""
+     _validate_search_arguments(arguments)
+@@ -347,7 +421,8 @@ async def search_tickets(arguments: dict[str, Any]) -> dict[str, Any]:
+         mcp_session_id=ctx.session_id,
+     )
+ 
+-    proj_found, project_key = await _resolve_project_key(resolver, arguments.get("project"))
++    effective_project, project_scoped = _resolve_effective_project_arg(ctx, arguments)
++    proj_found, project_key = await _resolve_project_key(resolver, effective_project)
+     if not proj_found:
+         return {
+             "mode": "lexical",
+@@ -357,29 +432,6 @@ async def search_tickets(arguments: dict[str, Any]) -> dict[str, Any]:
+         }
+ 
+     filters = await _compose_search_filters(resolver, arguments, project_key)
+-
+-    limit = arguments.get("limit", 20)
+-    cursor = arguments.get("cursor")
+-    query = arguments.get("query", "")
++    payload = _build_search_payload(arguments, project_key, filters)
+     lod = arguments.get("lod", "low")
+-    mode = arguments.get("mode", "lexical")
+-
+-    payload: dict[str, Any] = {
+-        "query": query,
+-        "limit": limit,
+-        "mode": mode,
+-    }
+-    if arguments.get("workspace"):
+-        payload["workspace"] = arguments["workspace"]
+-    if project_key:
+-        payload["project"] = project_key
+-    if filters:
+-        payload["filters"] = filters
+-    if arguments.get("state_groups") is not None:
+-        payload["state_groups"] = arguments["state_groups"]
+-    if arguments.get("include_closed") is not None:
+-        payload["include_closed"] = arguments["include_closed"]
+-    if cursor:
+-        payload["cursor"] = cursor
+-
+-    return await _execute_search_request(ctx, payload, lod)
++    return await _execute_search_request(ctx, payload, lod, project_scoped=project_scoped)
+diff --git a/mcp/tests/admin/test_architect_project.py b/mcp/tests/admin/test_architect_project.py
+index 1dab253c..f2226d74 100644
+--- a/mcp/tests/admin/test_architect_project.py
++++ b/mcp/tests/admin/test_architect_project.py
+@@ -509,3 +509,48 @@ async def test_architect_project_direct_unit_branches() -> None:  # noqa: PLR091
+     assert e3.code == McpErrorCode.VALIDATION_FAILED
+ 
+     set_current_mcp_context(None)
++
++
++@pytest.mark.asyncio
++async def test_architect_project_is_benchmark_fixture_roundtrip(admin_env: AdminTestEnv) -> None:
++    """KAN-843: Verify architect_project plan/apply/get supports is_benchmark_fixture."""
++    bp = {
++        "identifier": "FXP",
++        "name": "Fixture Blueprint Project",
++        "is_benchmark_fixture": True,
++        "states": [
++            {"name": "In Progress", "group": "started", "color": "#3B82F6"},
++            {"name": "Done", "group": "completed", "color": "#10B981"},
++            {"name": "Cancelled", "group": "cancelled", "color": "#EF4444"},
++        ],
++    }
++    plan_res = await _call_architect_project(
++        admin_env,
++        {"action": "plan", "blueprint": bp},
++        subject_token=admin_env.token_server_admin_full,
++        scopes="admin:write",
++        aal_level=2,
++    )
++    assert not plan_res["result"].get("isError")
++    plan_out = yaml.safe_load(plan_res["result"]["content"][0]["text"])
++    assert plan_out["changes"]["is_benchmark_fixture"] == {"from": False, "to": True}
++
++    apply_res = await _call_architect_project(
++        admin_env,
++        {"action": "apply", "blueprint": bp, "plan_sha256": plan_out["plan_sha256"]},
++        subject_token=admin_env.token_server_admin_full,
++        scopes="admin:write",
++        aal_level=2,
++    )
++    assert not apply_res["result"].get("isError")
++
++    get_res = await _call_architect_project(
++        admin_env,
++        {"action": "get", "project": "FXP"},
++        subject_token=admin_env.token_server_admin_full,
++        scopes="admin:read",
++        aal_level=2,
++    )
++    assert not get_res["result"].get("isError")
++    retrieved = yaml.safe_load(get_res["result"]["content"][0]["text"])
++    assert retrieved["is_benchmark_fixture"] is True
+diff --git a/mcp/tests/agent/test_search_tickets.py b/mcp/tests/agent/test_search_tickets.py
+index 6106e75c..4e620ec8 100644
+--- a/mcp/tests/agent/test_search_tickets.py
++++ b/mcp/tests/agent/test_search_tickets.py
+@@ -915,3 +915,195 @@ async def test_kan608_search_tickets_validation_and_standard_preview_cap() -> No
+     )
+     with pytest.raises(ProblemException):
+         _decode_board_scan_cursor(bad_sig, "qhash1")
++
++
++@pytest.mark.asyncio
++async def test_kan843_mcp_search_tickets_scope_guard_and_fixture_exclusion(  # noqa: PLR0915
++    agent_test_env: AgentTestEnv,
++) -> None:
++    """KAN-843: Verify projects_matched single-line flow YAML, scope_hint, and fixture guard."""
++    from mcp.scoping import ConnectionScope, ScopeMode  # noqa: PLC0415
++
++    env = agent_test_env
++    session = env.seed_session
++    ws_id = env.workspace_id
++
++    # Seed 3 additional active projects (P3, P4, P5 -> 5 total with KAN, PUB) + 1 fixture project
++    for ident, is_fix in (("P3", False), ("P4", False), ("P5", False), ("FXB", True)):
++        pid = await create_project(
++            session,
++            ws_id,
++            identifier=ident,
++            name=f"Project {ident}",
++            created_by_id=env.admin_user.id,
++        )
++        await add_role_binding(
++            session,
++            ws_id,
++            env.adam_user.id,
++            role="MEMBER",
++            scope_type="project",
++            project_id=pid,
++        )
++        if is_fix:
++            await session.execute(
++                text("UPDATE projects SET is_benchmark_fixture = true WHERE id = :p"),
++                {"p": pid},
++            )
++        st_id = (
++            await session.execute(
++                text("SELECT id FROM workflow_states WHERE project_id = :p LIMIT 1"), {"p": pid}
++            )
++        ).scalar_one()
++        pri_id = (
++            await session.execute(
++                text("SELECT id FROM project_priorities WHERE project_id = :p LIMIT 1"), {"p": pid}
++            )
++        ).scalar_one()
++        for seq in range(1, 3):
++            await _seed_issue(
++                session,
++                ws_id,
++                pid,
++                ident,
++                seq,
++                f"McpScopeTarget {ident} issue {seq}",
++                f"Details for McpScopeTarget {ident}-{seq}.",
++                env.admin_user.id,
++                st_id,
++                pri_id,
++                f"0|z{seq:05d}:",
++            )
++    await rebuild_era(session, ws_id)
++    await session.commit()
++
++    # 1. Unscoped board scan (no project, no query) excludes FXB & SEC, emits single-line flow YAML
++    res_unscoped = await _call_search_tickets(
++        env,
++        {"limit": 5},
++        subject_token=env.token_adam,
++    )
++    assert res_unscoped["isError"] is False
++    raw_yaml = res_unscoped["content"][0]["text"]
++    parsed_unscoped = yaml.safe_load(raw_yaml)
++
++    # Adam has KAN(20), PUB(10), P3(2), P4(2), P5(2) = 36 active issues; FXB(2) excluded, SEC hidden
++    assert parsed_unscoped["total"] == 36
++    assert parsed_unscoped["projects_matched"] == {"KAN": 20, "PUB": 10, "P3": 2, "_other": 4}
++    assert "FXB" not in parsed_unscoped["projects_matched"]
++    assert "SEC" not in parsed_unscoped["projects_matched"]
++    assert "1 fixture excluded" in parsed_unscoped["scope_hint"]
++    assert "\n" not in parsed_unscoped["scope_hint"]
++
++    # Verify single-line flow rendering for projects_matched and scope_hint immediately above items
++    yaml_lines = raw_yaml.splitlines()
++    pm_lines = [ln for ln in yaml_lines if ln.startswith("projects_matched:")]
++    assert len(pm_lines) == 1
++    assert "{" in pm_lines[0]
++    assert "}" in pm_lines[0]
++    hint_idx = next(i for i, ln in enumerate(yaml_lines) if ln.startswith("scope_hint:"))
++    items_idx = next(i for i, ln in enumerate(yaml_lines) if ln.startswith("items:"))
++    assert hint_idx + 1 == items_idx
++
++    # 2. Reusing next_cursor with include_fixtures=True fails closed with 422 / INVALID_CURSOR
++    cur = parsed_unscoped["next_cursor"]
++    res_tamper = await _call_search_tickets(
++        env,
++        {"limit": 5, "include_fixtures": True, "cursor": cur},
++        subject_token=env.token_adam,
++    )
++    assert res_tamper["isError"] is True
++    err_tamper = yaml.safe_load(res_tamper["content"][0]["text"])
++    assert err_tamper["error"]["code"] == "VALIDATION_FAILED"
++    assert "Cursor was issued for a different query" in err_tamper["error"]["message"]
++
++    # 3. Exact issue key resolves fixture issue FXB-1 even with include_fixtures=False
++    res_key = await _call_search_tickets(
++        env,
++        {"query": "FXB-1"},
++        subject_token=env.token_adam,
++    )
++    assert res_key["isError"] is False
++    parsed_key = yaml.safe_load(res_key["content"][0]["text"])
++    assert parsed_key["total"] >= 1
++    assert parsed_key["items"][0]["key"] == "FXB-1"
++
++    # 4. include_fixtures=True includes FXB
++    res_inc = await _call_search_tickets(
++        env,
++        {"query": "McpScopeTarget", "include_fixtures": True},
++        subject_token=env.token_adam,
++    )
++    assert res_inc["isError"] is False
++    parsed_inc = yaml.safe_load(res_inc["content"][0]["text"])
++    assert parsed_inc["total"] == 8
++    assert parsed_inc["projects_matched"] == {"FXB": 2, "P3": 2, "P4": 2, "P5": 2}
++
++    # 5. Explicit project omits BOTH projects_matched and scope_hint
++    res_proj = await _call_search_tickets(
++        env,
++        {"project": "KAN", "limit": 5},
++        subject_token=env.token_adam,
++    )
++    assert res_proj["isError"] is False
++    parsed_proj = yaml.safe_load(res_proj["content"][0]["text"])
++    assert "projects_matched" not in parsed_proj
++    assert "scope_hint" not in parsed_proj
++
++    # 6. Pinned connection_scope omits projects_matched and scope_hint
++    pinned_ctx = McpRequestContext(
++        surface=Surface.AGENT,
++        client=env.internal_client,
++        subject_token=env.token_adam,
++        connection_scope=ConnectionScope(
++            mode=ScopeMode.PROJECT,
++            workspace_slug="engineering-ws",
++            project_key="KAN",
++        ),
++    )
++    tok = set_current_mcp_context(pinned_ctx)
++    try:
++        pinned_res = await search_tickets({"limit": 5})
++    finally:
++        reset_current_mcp_context(tok)
++    assert "projects_matched" not in pinned_res
++    assert "scope_hint" not in pinned_res
++    assert all(it["key"].startswith("KAN-") for it in pinned_res["items"])
++
++    # 6b. Project-scoped CredentialBoundary token restricted to KAN never leaks PUB/FXB/SEC
++    from kanban.api.deps import PrincipalContext  # noqa: PLC0415
++    from kanban.security.boundary import CredentialBoundary  # noqa: PLC0415
++
++    fastapi_app = env.internal_client._client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++    token_kan_boundary = "kb_agt_kan_bound_" + "k" * 24
++    fastapi_app.state.principal_resolver.token_map[token_kan_boundary] = PrincipalContext(
++        principal_id=env.adam_user.id,
++        workspace_id=ws_id,
++        token_scopes=("agent:read",),
++        credential_boundary=CredentialBoundary(
++            scope_tier="project",
++            surface="agent",
++            workspace_allowlist=frozenset({ws_id}),
++            project_allowlist=frozenset({env.proj_kan_id}),
++            capability_mask=1,
++        ),
++    )
++    res_kan_bound = await _call_search_tickets(
++        env,
++        {"include_fixtures": True},
++        subject_token=token_kan_boundary,
++    )
++    assert res_kan_bound["isError"] is False
++    raw_bound_yaml = res_kan_bound["content"][0]["text"]
++    parsed_bound = yaml.safe_load(raw_bound_yaml)
++    assert parsed_bound["total"] == 20
++    assert all(it["key"].startswith("KAN-") for it in parsed_bound["items"])
++    assert "projects_matched" not in parsed_bound
++    assert "scope_hint" not in parsed_bound
++    for forbidden_slug in ("PUB", "FXB", "SEC", "P3", "P4", "P5"):
++        assert forbidden_slug not in raw_bound_yaml
++
++    # 7. Invalid include_fixtures type fails validation
++    with pytest.raises(KbMcpError) as exc_inc:
++        _validate_search_arguments({"include_fixtures": "yes"})
++    assert exc_inc.value.code == McpErrorCode.VALIDATION_FAILED

@@ -915,3 +915,195 @@ async def test_kan608_search_tickets_validation_and_standard_preview_cap() -> No
     )
     with pytest.raises(ProblemException):
         _decode_board_scan_cursor(bad_sig, "qhash1")
+
+
+@pytest.mark.asyncio
+async def test_kan843_mcp_search_tickets_scope_guard_and_fixture_exclusion(  # noqa: PLR0915
+    agent_test_env: AgentTestEnv,
+) -> None:
+    """KAN-843: Verify projects_matched single-line flow YAML, scope_hint, and fixture guard."""
+    from mcp.scoping import ConnectionScope, ScopeMode  # noqa: PLC0415
+
+    env = agent_test_env
+    session = env.seed_session
+    ws_id = env.workspace_id
+
+    # Seed 3 additional active projects (P3, P4, P5 -> 5 total with KAN, PUB) + 1 fixture project
+    for ident, is_fix in (("P3", False), ("P4", False), ("P5", False), ("FXB", True)):
+        pid = await create_project(
+            session,
+            ws_id,
+            identifier=ident,
+            name=f"Project {ident}",
+            created_by_id=env.admin_user.id,
+        )
+        await add_role_binding(
+            session,
+            ws_id,
+            env.adam_user.id,
+            role="MEMBER",
+            scope_type="project",
+            project_id=pid,
+        )
+        if is_fix:
+            await session.execute(
+                text("UPDATE projects SET is_benchmark_fixture = true WHERE id = :p"),
+                {"p": pid},
+            )
+        st_id = (
+            await session.execute(
+                text("SELECT id FROM workflow_states WHERE project_id = :p LIMIT 1"), {"p": pid}
+            )
+        ).scalar_one()
+        pri_id = (
+            await session.execute(
+                text("SELECT id FROM project_priorities WHERE project_id = :p LIMIT 1"), {"p": pid}
+            )
+        ).scalar_one()
+        for seq in range(1, 3):
+            await _seed_issue(
+                session,
+                ws_id,
+                pid,
+                ident,
+                seq,
+                f"McpScopeTarget {ident} issue {seq}",
+                f"Details for McpScopeTarget {ident}-{seq}.",
+                env.admin_user.id,
+                st_id,
+                pri_id,
+                f"0|z{seq:05d}:",
+            )
+    await rebuild_era(session, ws_id)
+    await session.commit()
+
+    # 1. Unscoped board scan (no project, no query) excludes FXB & SEC, emits single-line flow YAML
+    res_unscoped = await _call_search_tickets(
+        env,
+        {"limit": 5},
+        subject_token=env.token_adam,
+    )
+    assert res_unscoped["isError"] is False
+    raw_yaml = res_unscoped["content"][0]["text"]
+    parsed_unscoped = yaml.safe_load(raw_yaml)
+
+    # Adam has KAN(20), PUB(10), P3(2), P4(2), P5(2) = 36 active issues; FXB(2) excluded, SEC hidden
+    assert parsed_unscoped["total"] == 36
+    assert parsed_unscoped["projects_matched"] == {"KAN": 20, "PUB": 10, "P3": 2, "_other": 4}
+    assert "FXB" not in parsed_unscoped["projects_matched"]
+    assert "SEC" not in parsed_unscoped["projects_matched"]
+    assert "1 fixture excluded" in parsed_unscoped["scope_hint"]
+    assert "\n" not in parsed_unscoped["scope_hint"]
+
+    # Verify single-line flow rendering for projects_matched and scope_hint immediately above items
+    yaml_lines = raw_yaml.splitlines()
+    pm_lines = [ln for ln in yaml_lines if ln.startswith("projects_matched:")]
+    assert len(pm_lines) == 1
+    assert "{" in pm_lines[0]
+    assert "}" in pm_lines[0]
+    hint_idx = next(i for i, ln in enumerate(yaml_lines) if ln.startswith("scope_hint:"))
+    items_idx = next(i for i, ln in enumerate(yaml_lines) if ln.startswith("items:"))
+    assert hint_idx + 1 == items_idx
+
+    # 2. Reusing next_cursor with include_fixtures=True fails closed with 422 / INVALID_CURSOR
+    cur = parsed_unscoped["next_cursor"]
+    res_tamper = await _call_search_tickets(
+        env,
+        {"limit": 5, "include_fixtures": True, "cursor": cur},
+        subject_token=env.token_adam,
+    )
+    assert res_tamper["isError"] is True
+    err_tamper = yaml.safe_load(res_tamper["content"][0]["text"])
+    assert err_tamper["error"]["code"] == "VALIDATION_FAILED"
+    assert "Cursor was issued for a different query" in err_tamper["error"]["message"]
+
+    # 3. Exact issue key resolves fixture issue FXB-1 even with include_fixtures=False
+    res_key = await _call_search_tickets(
+        env,
+        {"query": "FXB-1"},
+        subject_token=env.token_adam,
+    )
+    assert res_key["isError"] is False
+    parsed_key = yaml.safe_load(res_key["content"][0]["text"])
+    assert parsed_key["total"] >= 1
+    assert parsed_key["items"][0]["key"] == "FXB-1"
+
+    # 4. include_fixtures=True includes FXB
+    res_inc = await _call_search_tickets(
+        env,
+        {"query": "McpScopeTarget", "include_fixtures": True},
+        subject_token=env.token_adam,
+    )
+    assert res_inc["isError"] is False
+    parsed_inc = yaml.safe_load(res_inc["content"][0]["text"])
+    assert parsed_inc["total"] == 8
+    assert parsed_inc["projects_matched"] == {"FXB": 2, "P3": 2, "P4": 2, "P5": 2}
+
+    # 5. Explicit project omits BOTH projects_matched and scope_hint
+    res_proj = await _call_search_tickets(
+        env,
+        {"project": "KAN", "limit": 5},
+        subject_token=env.token_adam,
+    )
+    assert res_proj["isError"] is False
+    parsed_proj = yaml.safe_load(res_proj["content"][0]["text"])
+    assert "projects_matched" not in parsed_proj
+    assert "scope_hint" not in parsed_proj
+
+    # 6. Pinned connection_scope omits projects_matched and scope_hint
+    pinned_ctx = McpRequestContext(
+        surface=Surface.AGENT,
+        client=env.internal_client,
+        subject_token=env.token_adam,
+        connection_scope=ConnectionScope(
+            mode=ScopeMode.PROJECT,
+            workspace_slug="engineering-ws",
+            project_key="KAN",
+        ),
+    )
+    tok = set_current_mcp_context(pinned_ctx)
+    try:
+        pinned_res = await search_tickets({"limit": 5})
+    finally:
+        reset_current_mcp_context(tok)
+    assert "projects_matched" not in pinned_res
+    assert "scope_hint" not in pinned_res
+    assert all(it["key"].startswith("KAN-") for it in pinned_res["items"])
+
+    # 6b. Project-scoped CredentialBoundary token restricted to KAN never leaks PUB/FXB/SEC
+    from kanban.api.deps import PrincipalContext  # noqa: PLC0415
+    from kanban.security.boundary import CredentialBoundary  # noqa: PLC0415
+
+    fastapi_app = env.internal_client._client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
+    token_kan_boundary = "kb_agt_kan_bound_" + "k" * 24
+    fastapi_app.state.principal_resolver.token_map[token_kan_boundary] = PrincipalContext(
+        principal_id=env.adam_user.id,
+        workspace_id=ws_id,
+        token_scopes=("agent:read",),
+        credential_boundary=CredentialBoundary(
+            scope_tier="project",
+            surface="agent",
+            workspace_allowlist=frozenset({ws_id}),
+            project_allowlist=frozenset({env.proj_kan_id}),
+            capability_mask=1,
+        ),
+    )
+    res_kan_bound = await _call_search_tickets(
+        env,
+        {"include_fixtures": True},
+        subject_token=token_kan_boundary,
+    )
+    assert res_kan_bound["isError"] is False
+    raw_bound_yaml = res_kan_bound["content"][0]["text"]
+    parsed_bound = yaml.safe_load(raw_bound_yaml)
+    assert parsed_bound["total"] == 20
+    assert all(it["key"].startswith("KAN-") for it in parsed_bound["items"])
+    assert "projects_matched" not in parsed_bound
+    assert "scope_hint" not in parsed_bound
+    for forbidden_slug in ("PUB", "FXB", "SEC", "P3", "P4", "P5"):
+        assert forbidden_slug not in raw_bound_yaml
+
+    # 7. Invalid include_fixtures type fails validation
+    with pytest.raises(KbMcpError) as exc_inc:
+        _validate_search_arguments({"include_fixtures": "yes"})
+    assert exc_inc.value.code == McpErrorCode.VALIDATION_FAILED

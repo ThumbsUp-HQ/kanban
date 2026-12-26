@@ -882,3 +882,372 @@ async def test_case_6_coverage_and_edge_cases(  # noqa: PLR0915
     assert d_u_p2["total"] == 25
     assert len(d_u_p2["items"]) == 5
     assert d_u_p2["next_cursor"] is None
+
+
+async def test_kan843_fixture_exclusion_scope_hint_era_deny_and_cursor_binding(  # noqa: PLR0915
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """KAN-843: Fixture exclusion, projects_matched/scope_hint, 3-layer guard, cursor binding."""
+    from unittest.mock import patch  # noqa: PLC0415
+
+    from kanban.api.deps import PrincipalContext  # noqa: PLC0415
+    from kanban.security.boundary import CredentialBoundary  # noqa: PLC0415
+
+    admin = await make_user("admin843", workspace_role="WORKSPACE_ADMIN")
+    member = await make_user("member843")
+    ws_id = api_env.workspace_id
+
+    proj_alpha = await make_project(
+        "ALP", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"}
+    )
+    proj_beta = await make_project(
+        "BET", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"}
+    )
+    proj_gamma = await make_project(
+        "GAM", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"}
+    )
+    proj_delta = await make_project(
+        "DEL", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"}
+    )
+    proj_eps = await make_project(
+        "EPS", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"}
+    )
+    proj_fix = await make_project(
+        "FXL", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"}
+    )
+    proj_sec = await make_project("SEC843", created_by=admin, roles={admin: "PROJECT_ADMIN"})
+
+    await api_env.seed.execute(
+        text("UPDATE projects SET is_benchmark_fixture = true WHERE id = :p"),
+        {"p": proj_fix},
+    )
+
+    async def _first_state_pri(pid: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
+        st = (
+            await api_env.seed.execute(
+                text("SELECT id FROM workflow_states WHERE project_id = :p LIMIT 1"), {"p": pid}
+            )
+        ).scalar_one()
+        pr = (
+            await api_env.seed.execute(
+                text("SELECT id FROM project_priorities WHERE project_id = :p LIMIT 1"), {"p": pid}
+            )
+        ).scalar_one()
+        return st, pr
+
+    # Seed issues across 5 active projects (ALP:4, BET:3, GAM:2, DEL:1, EPS:1) + FXL:2 + SEC843:1
+    for p_id, ident, count in (
+        (proj_alpha, "ALP", 4),
+        (proj_beta, "BET", 3),
+        (proj_gamma, "GAM", 2),
+        (proj_delta, "DEL", 1),
+        (proj_eps, "EPS", 1),
+        (proj_fix, "FXL", 2),
+        (proj_sec, "SEC843", 1),
+    ):
+        st, pr = await _first_state_pri(p_id)
+        for seq in range(1, count + 1):
+            await _seed_test_issue(
+                api_env.seed,
+                ws_id,
+                p_id,
+                ident,
+                seq,
+                f"ScopeGuard token target {ident} {seq}",
+                f"Body for ScopeGuard {ident}-{seq}.",
+                admin.id,
+                st,
+                pr,
+                f"a000{seq:03d}",
+            )
+
+    await rebuild_era(api_env.seed, ws_id)
+    await api_env.seed.commit()
+
+    client_member = as_principal(member)
+
+    # 1. Unscoped search excludes FXL and SEC843, caps projects_matched to top 3 + _other
+    r_unscoped = await client_member.post(
+        "/api/v1/search/issues",
+        json={"query": "ScopeGuard", "limit": 2},
+    )
+    assert r_unscoped.status_code == 200
+    d_unscoped = r_unscoped.json()
+    assert d_unscoped["total"] == 11
+    assert d_unscoped["projects_matched"] == {"ALP": 4, "BET": 3, "GAM": 2, "_other": 2}
+    assert "FXL" not in d_unscoped["projects_matched"]
+    assert "SEC843" not in d_unscoped["projects_matched"]
+    assert d_unscoped["scope_hint"] is not None
+    assert "1 fixture excluded" in d_unscoped["scope_hint"]
+    assert "SEC843" not in d_unscoped["scope_hint"]
+    assert "\n" not in d_unscoped["scope_hint"]
+    cursor_fix_false = d_unscoped["next_cursor"]
+    assert cursor_fix_false is not None
+
+    # 2. Cursor HMAC binding rejects reusing cursor across include_fixtures=False -> True
+    r_tamper = await client_member.post(
+        "/api/v1/search/issues",
+        json={
+            "query": "ScopeGuard",
+            "limit": 2,
+            "include_fixtures": True,
+            "cursor": cursor_fix_false,
+        },
+    )
+    assert r_tamper.status_code == 422
+    assert r_tamper.json()["code"] == "INVALID_CURSOR"
+
+    # Also verify board-scan (empty query) cursor binding across include_fixtures
+    r_scan_p1 = await client_member.post(
+        "/api/v1/search/issues",
+        json={"query": "", "limit": 2},
+    )
+    assert r_scan_p1.status_code == 200
+    scan_cur = r_scan_p1.json()["next_cursor"]
+    assert scan_cur is not None
+    r_scan_tamper = await client_member.post(
+        "/api/v1/search/issues",
+        json={"query": "", "limit": 2, "include_fixtures": True, "cursor": scan_cur},
+    )
+    assert r_scan_tamper.status_code == 422
+    assert r_scan_tamper.json()["code"] == "INVALID_CURSOR"
+
+    # 3. Exact issue key resolves fixture issue even when include_fixtures=False & project=None
+    r_key = await client_member.post(
+        "/api/v1/search/issues",
+        json={"query": "FXL-1"},
+    )
+    assert r_key.status_code == 200
+    assert r_key.json()["total"] >= 1
+    assert r_key.json()["items"][0]["key"] == "FXL-1"
+    assert r_key.json()["items"][0]["score"] == 100.0
+
+    # 4. Explicit project omits projects_matched and scope_hint
+    r_scoped = await client_member.post(
+        "/api/v1/search/issues",
+        json={"query": "ScopeGuard", "project": "FXL"},
+    )
+    assert r_scoped.status_code == 200
+    d_scoped = r_scoped.json()
+    assert d_scoped["total"] == 2
+    assert d_scoped["projects_matched"] is None
+    assert d_scoped["scope_hint"] is None
+
+    # 5. include_fixtures=True includes FXL in total and projects_matched
+    r_inc = await client_member.post(
+        "/api/v1/search/issues",
+        json={"query": "ScopeGuard", "include_fixtures": True},
+    )
+    assert r_inc.status_code == 200
+    d_inc = r_inc.json()
+    assert d_inc["total"] == 13
+    assert d_inc["projects_matched"] == {"ALP": 4, "BET": 3, "FXL": 2, "_other": 4}
+
+    # 6. 3-Layer Anti-Enumeration: CredentialBoundary & ephemeral_project_id & ERA explicit DENY
+    # 6a. ERA explicit-DENY on BET via Group B while Group A allows
+    from kanban.tests.security.helpers import create_group  # noqa: PLC0415
+
+    grp_allow = await create_group(api_env.seed, ws_id, "AllowGrp843")
+    grp_deny = await create_group(api_env.seed, ws_id, "DenyGrp843")
+    for gid in (grp_allow, grp_deny):
+        await api_env.seed.execute(
+            text(
+                "INSERT INTO principal_group_edges (member_id, group_id, workspace_id) "
+                "VALUES (:m, :g, :ws)"
+            ),
+            {"m": member.id, "g": gid, "ws": ws_id},
+        )
+    await api_env.seed.execute(
+        text(
+            "INSERT INTO effective_resource_access "
+            "(object_id, principal_id, workspace_id, allow_mask, deny_mask) "
+            "VALUES (:oid, :ga, :ws, 1, 0), (:oid, :gd, :ws, 0, 1) "
+            "ON CONFLICT (object_id, principal_id) DO UPDATE "
+            "SET allow_mask = EXCLUDED.allow_mask, deny_mask = EXCLUDED.deny_mask"
+        ),
+        {"oid": proj_beta, "ga": grp_allow, "gd": grp_deny, "ws": ws_id},
+    )
+    await api_env.seed.commit()
+
+    r_after_deny = await client_member.post(
+        "/api/v1/search/issues",
+        json={"query": "ScopeGuard"},
+    )
+    assert r_after_deny.status_code == 200
+    d_after_deny = r_after_deny.json()
+    assert d_after_deny["total"] == 8
+    assert "BET" not in d_after_deny["projects_matched"]
+
+    # 6b. HTTP + kanban_app FORCE RLS with CredentialBoundary, ephemeral_project_id & hybrid mode
+    restricted_boundary = CredentialBoundary(
+        scope_tier="project",
+        surface="agent",
+        workspace_allowlist=frozenset({ws_id}),
+        project_allowlist=frozenset({proj_alpha}),
+        capability_mask=1,
+    )
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=member.id,
+        workspace_id=ws_id,
+        token_scopes=("agent:read",),
+        credential_boundary=restricted_boundary,
+    )
+    r_bound = await api_env.client.post(
+        "/api/v1/search/issues",
+        json={"query": "ScopeGuard", "include_fixtures": True},
+    )
+    assert r_bound.status_code == 200
+    d_bound = r_bound.json()
+    assert d_bound["total"] == 4
+    assert {it["project_identifier"] for it in d_bound["items"]} == {"ALP"}
+    assert d_bound["projects_matched"] is None
+    assert d_bound["scope_hint"] is None
+
+    # Ephemeral project confinement
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=member.id,
+        workspace_id=ws_id,
+        token_scopes=("agent:read",),
+        ephemeral_project_id=proj_alpha,
+    )
+    r_eph = await api_env.client.post(
+        "/api/v1/search/issues",
+        json={"query": "ScopeGuard", "include_fixtures": True},
+    )
+    assert r_eph.status_code == 200
+    d_eph = r_eph.json()
+    assert d_eph["total"] == 4
+    assert {it["project_identifier"] for it in d_eph["items"]} == {"ALP"}
+    assert d_eph["projects_matched"] is None
+    assert d_eph["scope_hint"] is None
+
+    # Hybrid mode enforces fixture exclusion and CredentialBoundary
+    fx_issue_id = (
+        await api_env.seed.execute(
+            text(
+                "SELECT i.id FROM issues i JOIN projects p ON p.id = i.project_id "
+                "WHERE p.id = :p LIMIT 1"
+            ),
+            {"p": proj_fix},
+        )
+    ).scalar_one()
+    alp_issue_id = (
+        await api_env.seed.execute(
+            text(
+                "SELECT i.id FROM issues i JOIN projects p ON p.id = i.project_id "
+                "WHERE p.id = :p LIMIT 1"
+            ),
+            {"p": proj_alpha},
+        )
+    ).scalar_one()
+    fake_vec = [0.1] * 384
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=member.id,
+        workspace_id=ws_id,
+        token_scopes=("agent:read",),
+    )
+    with (
+        patch(
+            "kanban.services.search._get_query_embedding",
+            return_value=fake_vec,
+        ),
+        patch(
+            "kanban.services.search._query_vector_candidates",
+            return_value=[
+                (alp_issue_id, "issue", 0, fake_vec, 0.9),
+                (fx_issue_id, "issue", 0, fake_vec, 0.95),
+            ],
+        ),
+    ):
+        r_hyb = await api_env.client.post(
+            "/api/v1/search/issues",
+            json={"query": "ScopeGuard", "mode": "hybrid"},
+        )
+        assert r_hyb.status_code == 200
+        d_hyb = r_hyb.json()
+        assert d_hyb["executed_mode"] == "hybrid"
+        assert all(it["project_identifier"] != "FXL" for it in d_hyb["items"])
+        assert "FXL" not in (d_hyb["projects_matched"] or {})
+        assert d_hyb["scope_hint"] is not None
+
+    # 7. Additional boundary, scope header, and scope_hint branch coverage
+    # 7a. X-KB-Scope-Project header pins project and omits projects_matched / scope_hint
+    r_hdr_scope = await api_env.client.post(
+        "/api/v1/search/issues",
+        json={"query": "ScopeGuard"},
+        headers={"X-KB-Scope-Project": "ALP"},
+    )
+    assert r_hdr_scope.status_code == 200
+    d_hdr = r_hdr_scope.json()
+    assert d_hdr["total"] == 4
+    assert d_hdr["projects_matched"] is None
+    assert d_hdr["scope_hint"] is None
+
+    # 7b. CredentialBoundary with project_key_allowlist only (and fixture-only active_count==0 hint)
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=member.id,
+        workspace_id=ws_id,
+        token_scopes=("agent:read",),
+        credential_boundary=CredentialBoundary(
+            scope_tier="workspace",
+            surface="agent",
+            workspace_allowlist=frozenset({ws_id}),
+            project_key_allowlist=frozenset({"FXL"}),
+            capability_mask=1,
+        ),
+    )
+    r_fix_only = await api_env.client.post(
+        "/api/v1/search/issues",
+        json={"query": "ScopeGuard"},
+    )
+    assert r_fix_only.status_code == 200
+    d_fix_only = r_fix_only.json()
+    assert d_fix_only["total"] == 0
+    assert "1 fixture excluded" in (d_fix_only["scope_hint"] or "")
+
+    # 7c. Empty project-scoped CredentialBoundary fails closed (0 items) & 404 on explicit project
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=member.id,
+        workspace_id=ws_id,
+        token_scopes=("agent:read",),
+        credential_boundary=CredentialBoundary(
+            scope_tier="project",
+            surface="agent",
+            workspace_allowlist=frozenset({ws_id}),
+            capability_mask=1,
+        ),
+    )
+    r_empty_bound = await api_env.client.post(
+        "/api/v1/search/issues",
+        json={"query": "ScopeGuard"},
+    )
+    assert r_empty_bound.status_code == 200
+    assert r_empty_bound.json()["total"] == 0
+
+    r_denied_proj = await api_env.client.post(
+        "/api/v1/search/issues",
+        json={"query": "ScopeGuard", "project": "ALP"},
+    )
+    assert r_denied_proj.status_code == 404
+
+    # 7d. Zero VIEW capability mask fails closed cleanly
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=member.id,
+        workspace_id=ws_id,
+        token_scopes=("agent:read",),
+        credential_boundary=CredentialBoundary(
+            scope_tier="workspace",
+            surface="agent",
+            workspace_allowlist=frozenset({ws_id}),
+            capability_mask=0,
+        ),
+    )
+    r_no_view = await api_env.client.post(
+        "/api/v1/search/issues",
+        json={"query": "ScopeGuard"},
+    )
+    assert r_no_view.status_code == 200
+    assert r_no_view.json()["total"] == 0

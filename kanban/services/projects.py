@@ -257,6 +257,7 @@ async def serialize_project(
         feature_overrides=overrides,
         effective_features=effective_features,
         skip_loaded_sequence_numbers=project.skip_loaded_sequence_numbers,
+        is_benchmark_fixture=bool(getattr(project, "is_benchmark_fixture", False)),
         default_module_ids=await _default_module_ids(session, project.id),
         auto_archive_days=project.auto_archive_days,
         default_gate_timeout_ms=project.default_gate_timeout_ms,
@@ -357,6 +358,7 @@ async def create_project(
                     modules_enabled=initial_modules_enabled,
                     feature_overrides_json=overrides,
                     skip_loaded_sequence_numbers=skip_seq,
+                    is_benchmark_fixture=body.is_benchmark_fixture,
                     auto_archive_days=body.auto_archive_days,
                     default_gate_timeout_ms=body.default_gate_timeout_ms,
                     icon_type=icon_type,
@@ -484,6 +486,7 @@ async def autocomplete_projects(
             Project.name,
             Project.modules_enabled,
             Project.feature_overrides_json,
+            Project.is_benchmark_fixture,
             Project.icon_type,
             Project.icon_emoji,
             Project.icon_sha256,
@@ -555,6 +558,7 @@ async def autocomplete_projects(
                 ),
                 is_project_admin=bool(row.is_project_admin) and can_admin_scope,
                 modules_enabled=row_effective.modules,
+                is_benchmark_fixture=bool(row.is_benchmark_fixture),
                 feature_overrides=row_overrides,
                 effective_features=row_effective,
             )
@@ -648,6 +652,17 @@ async def update_project(  # noqa: C901, PLR0912, PLR0915
             "new": body.skip_loaded_sequence_numbers,
         }
         project.skip_loaded_sequence_numbers = body.skip_loaded_sequence_numbers
+
+    if (
+        "is_benchmark_fixture" in fields
+        and body.is_benchmark_fixture is not None
+        and body.is_benchmark_fixture != project.is_benchmark_fixture
+    ):
+        changes["is_benchmark_fixture"] = {
+            "old": project.is_benchmark_fixture,
+            "new": body.is_benchmark_fixture,
+        }
+        project.is_benchmark_fixture = body.is_benchmark_fixture
 
     if "auto_archive_days" in fields and body.auto_archive_days != project.auto_archive_days:
         changes["auto_archive_days"] = {

@@ -74,9 +74,13 @@ async def search_issues(
 ) -> IssueSearchResponse:
     """Execute issue-scoped search composed with FilterSpec DSL predicates."""
     ws_scope = body.workspace or request.headers.get("x-kb-scope-workspace")
-    effective_body = body
+    proj_scope = body.project or request.headers.get("x-kb-scope-project")
+    updates: dict[str, str] = {}
     if ws_scope and not body.workspace:
-        effective_body = body.model_copy(update={"workspace": ws_scope})
+        updates["workspace"] = ws_scope
+    if proj_scope and not body.project:
+        updates["project"] = proj_scope
+    effective_body = body.model_copy(update=updates) if updates else body
     async with timing_floor(floor_ms=25.0):
         return await svc.search_issues(
             session=session,

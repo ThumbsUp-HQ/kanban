@@ -1,0 +1,27 @@
+mode: lexical
+executed_mode: lexical
+total: 36
+projects_matched: {KAN: 20, PUB: 10, P3: 2, _other: 4}
+scope_hint: Unscoped search across 5 active projects (1 fixture excluded); pass project='<KEY>' to scope or include_fixtures=true.
+items:
+- key: KAN-142
+  issue_key: KAN-142
+  sequence_number: 142
+  summary: Harden Multi-Card OIDC & LDAPS Auth Studio
+  state: In Progress
+  stage: started
+  priority: urgent
+  assignees: ['@adam']
+  workspace: engineering-ws
+  match_reason: Lexical match
+- key: PUB-1
+  issue_key: PUB-1
+  sequence_number: 1
+  summary: PUB Issue 1 for public backlog
+  state: Todo
+  stage: unstarted
+  priority: medium
+  workspace: engineering-ws
+  match_reason: Lexical match
+next_cursor: eyJrIjpbMSwtMSwyLCIwfGEwMDAwMTpcbiIsMV0sImkiOiIwMTIzNDU2Nzg5YWIiLCJxIjoiYTFiMmMzZDQiLCJzIjoiYWJjZGVmIn0
+next: 'Inspect one ticket at a time via read_ticket(identifier=''<key>'') in order: started -> unstarted -> backlog.'

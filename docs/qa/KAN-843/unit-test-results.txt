@@ -1,0 +1,105 @@
+=== PYTEST + COVERAGE ===
+........................................................................ [ 87%]
+..........                                                               [100%]
+82 passed in 83.92s (0:01:23)
+Name                                   Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------------
+database/models/projects.py              117      1      0      0    99%   129
+kanban/api/v1/schemas/projects.py        110      0      2      0   100%
+kanban/api/v1/schemas/search.py           94      0      0      0   100%
+kanban/api/v1/search.py                   32      1      4      1    94%   80
+kanban/projects/blueprint_service.py     438     26    190     27    90%   93, 171, 175->187, 220, 241-242, 258, 271->274, 287-289, 309-313, 331, 337, 343-346, 373->362, 425->427, 455->443, 474->476, 476->478, 479, 502->504, 504->506, 506->508, 528->530, 530->532, 637-642, 700->699, 760, 869->868, 934->936, 936->919
+kanban/services/projects.py              300     32     92      7    88%   322-329, 386, 614-631, 661-665, 678-682, 692-698, 712-717
+kanban/services/search.py                815     29    326     35    94%   596->599, 660->663, 664, 669-671, 689-690, 733-734, 876, 895->893, 1020->1027, 1033->1040, 1145, 1159-1160, 1212, 1227, 1267, 1279, 1281, 1285, 1292->1296, 1295, 1296->1300, 1334, 1358, 1392, 1395, 1437, 1439, 1449, 1596->1617, 1621->1620, 1628, 1654->1649, 1794->1791, 1875, 1915->1960, 1918
+mcp/surfaces/agent/search_tickets.py     237      1    122      2    99%   362->365, 386
+----------------------------------------------------------------------------------
+TOTAL                                   2143     90    736     72    94%
+
+=== VITEST (ProjectSettingsPage) ===
+
+> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-843-7c39dc95/kanban/web
+> vitest run ProjectSettingsPage
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-843-7c39dc95/kanban/web
+
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > covers all remaining corner cases, null fallbacks, and boundary conditions
+Each child in a list should have a unique "key" prop.
+
+Check the render method of `div`. It was passed a child from RoleLabelPicker. See https://react.dev/link/warning-keys for more information.
+
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated
+DOMPurify: USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR. Do not use these options together.
+
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated
+DOMPurify: USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR. Do not use these options together.
+
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated
+DOMPurify: USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR. Do not use these options together.
+DOMPurify: USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR. Do not use these options together.
+
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated
+An update to EntityIconPicker inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to EntityIconPicker inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectSettingsPage inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/settings/__tests__/ProjectSettingsPage.test.tsx (58 tests) 7646ms
+   ✓ ProjectSettingsPage (KANBA-202) (58)
+     ✓ renders project settings page tabs and switches between them 337ms
+     ✓ manages workflow states: list, add with WIP limits, soft > hard validation, reorder up/down, delete 301ms
+     ✓ handles error states on workflow states, priorities, labels, and trash restore 316ms
+     ✓ covers fallback error messages when error object has no message property 416ms
+     ✓ supports inline row edit for workflow states and labels (KAN-29 Problem 1) 332ms
+     ✓ supports full workflow state editing UI, live StateBadge preview, and cache invalidation (KAN-43 Problem 1) 305ms
+     ✓ supports inline priority editing, saving, and cache invalidation (KAN-43 Problem 1) 310ms
+     ✓ KAN-601: 3-Group In-Place IA, Roles Subtitle, AI Onboarding & Embedded Studios (4)
+       ✓ covers custom-fields CSRF cookie sync, icon mutation guards & reset rethrow, standalone cache fallbacks, and priority/state/danger branches 498ms
+     ✓ KAN-860: 14-Tab Help Popovers, HelpDrawer Deep-Links, and Keyboard Accessibility (4)
+       ✓ 14-Tab ? Coverage Matrix: renders non-nested FieldHelpHints across all 14 tabs + Public Share modal and enforces mobile CSS label wrapping 506ms
+       ✓ In-App HelpDrawer Deep-Link Integration: clicking StudioDocLink and More info -> opens real HelpDrawer to exact #header anchors 579ms
+
+ Test Files  1 passed (1)
+      Tests  58 passed (58)
+   Start at  01:07:28
+   Duration  9.60s (tests 81%, import 7%, environment 7%, transform 5%)
+
+
+=== PLAYWRIGHT E2E (kan843-project-benchmark-fixture) ===
+[WebServer] [plugin builtin:vite-reporter] 
+[WebServer] (!) Some chunks are larger than 500 kB after minification. Consider:
+[WebServer] - Using dynamic import() to code-split the application
+[WebServer] - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+[WebServer] - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+
+Running 1 test using 1 worker
+
+  ✓  1 [desktop] › e2e/kan843-project-benchmark-fixture.spec.ts:117:3 › KAN-843: Project Benchmark Fixture Settings UI & Multi-Viewport Proofs › renders accessible fixture toggle and captures light/dark/tablet/mobile screenshots (2.1s)
+
+  1 passed (38.8s)

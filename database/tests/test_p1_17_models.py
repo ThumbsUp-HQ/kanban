@@ -175,6 +175,33 @@ async def _setup_test_project_spine(
     )
     db_session.add(project)
     await db_session.flush()
+    await db_session.refresh(project)
+    assert project.is_benchmark_fixture is False
+
+    fx_id = uuid.uuid4()
+    fx_obj = ObjectRecord(
+        id=fx_id,
+        object_type=ObjectKind.PROJECT,
+        workspace_id=ws_id,
+        canonical_key="FX",
+        display_title="Fixture Project",
+        created_by_id=u_id,
+    )
+    db_session.add(fx_obj)
+    await db_session.flush()
+    fx_project = Project(
+        id=fx_id,
+        object_type=ObjectKind.PROJECT,
+        workspace_id=ws_id,
+        identifier="FX",
+        name="Fixture Project",
+        is_benchmark_fixture=True,
+    )
+    db_session.add(fx_project)
+    await db_session.flush()
+    fetched_fx = await db_session.get(Project, fx_id)
+    assert fetched_fx is not None
+    assert fetched_fx.is_benchmark_fixture is True
 
     state_res = await db_session.execute(
         select(WorkflowState).where(

@@ -80,6 +80,7 @@ class IssueSearchRequest(BaseModel):
     filters: FilterSpec | None = None
     state_groups: list[StateGroupName] | Literal["open"] | None = None
     include_closed: bool | None = None
+    include_fixtures: bool = False
     mode: SearchMode = "lexical"
     limit: int = Field(default=20, ge=1, le=50)
     cursor: str | None = None
@@ -92,6 +93,8 @@ class IssueSearchResponse(BaseModel):
 
     total: int
     executed_mode: Literal["lexical", "hybrid"] = "lexical"
+    projects_matched: dict[str, int] | None = None
+    scope_hint: str | None = None
     items: list[IssueSearchItem]
     next_cursor: str | None = None
 

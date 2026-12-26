@@ -48,6 +48,7 @@ SEARCH_TICKETS_SCHEMA: Final[dict[str, Any]] = {
             "description": "Stages or 'open'",
         },
         "include_closed": {"type": "boolean"},
+        "include_fixtures": {"type": "boolean"},
         "assignees": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
         "cycle": {"type": "string"},
         "modules": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
@@ -179,6 +180,11 @@ def _validate_collections_and_flags(arguments: dict[str, Any]) -> None:
         msg = "include_closed must be a boolean"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
+    include_fixtures = arguments.get("include_fixtures")
+    if include_fixtures is not None and not isinstance(include_fixtures, bool):
+        msg = "include_fixtures must be a boolean"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+
     _validate_state_groups(arguments.get("state_groups"))
 
 
@@ -265,10 +271,29 @@ async def _compose_search_filters(
     return filters
 
 
+def _attach_scope_metadata(
+    out: dict[str, Any],
+    res: dict[str, Any],
+    *,
+    project_scoped: bool,
+) -> None:
+    """Attach projects_matched and scope_hint when search is unscoped."""
+    if project_scoped:
+        return
+    raw_pm = res.get("projects_matched")
+    if isinstance(raw_pm, dict) and raw_pm:
+        out["projects_matched"] = raw_pm
+    raw_hint = res.get("scope_hint")
+    if isinstance(raw_hint, str) and raw_hint.strip():
+        out["scope_hint"] = raw_hint.strip()
+
+
 async def _execute_search_request(
     ctx: McpRequestContext,
     payload: dict[str, Any],
     lod: str,
+    *,
+    project_scoped: bool = False,
 ) -> dict[str, Any]:
     """Invoke search API endpoint and project items to specified LOD."""
     if ctx.client is None:
@@ -313,13 +338,62 @@ async def _execute_search_request(
         "mode": executed_mode,
         "executed_mode": executed_mode,
         "total": total,
-        "items": projected_items,
     }
+    _attach_scope_metadata(out, res, project_scoped=project_scoped)
+    out["items"] = projected_items
     if next_cursor:
         out["next_cursor"] = next_cursor
     if tier == Lod.SUMMARY:
         out["next"] = _NEXT_READ_TICKET_HINT
     return out
+
+
+def _resolve_effective_project_arg(
+    ctx: McpRequestContext,
+    arguments: dict[str, Any],
+) -> tuple[str | None, bool]:
+    """Resolve effective project reference from arguments or pinned connection_scope."""
+    conn_scope = getattr(ctx, "connection_scope", None)
+    pinned_scope_proj: str | None = None
+    if conn_scope is not None and getattr(conn_scope, "is_project", False):
+        raw_pinned = getattr(conn_scope, "project_key", None) or getattr(
+            conn_scope, "project_id", None
+        )
+        if isinstance(raw_pinned, str) and raw_pinned.strip():
+            pinned_scope_proj = raw_pinned.strip()
+
+    raw_project = arguments.get("project")
+    effective_project = (
+        raw_project.strip()
+        if isinstance(raw_project, str) and raw_project.strip()
+        else pinned_scope_proj
+    )
+    return effective_project, effective_project is not None
+
+
+def _build_search_payload(
+    arguments: dict[str, Any],
+    project_key: str | None,
+    filters: dict[str, Any],
+) -> dict[str, Any]:
+    """Assemble POST /api/v1/search/issues payload from validated tool arguments."""
+    payload: dict[str, Any] = {
+        "query": arguments.get("query", ""),
+        "limit": arguments.get("limit", 20),
+        "mode": arguments.get("mode", "lexical"),
+    }
+    if arguments.get("workspace"):
+        payload["workspace"] = arguments["workspace"]
+    if project_key:
+        payload["project"] = project_key
+    if filters:
+        payload["filters"] = filters
+    for opt_key in ("state_groups", "include_closed", "include_fixtures"):
+        if arguments.get(opt_key) is not None:
+            payload[opt_key] = arguments[opt_key]
+    if arguments.get("cursor"):
+        payload["cursor"] = arguments["cursor"]
+    return payload
 
 
 async def search_tickets(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -347,7 +421,8 @@ async def search_tickets(arguments: dict[str, Any]) -> dict[str, Any]:
         mcp_session_id=ctx.session_id,
     )
 
-    proj_found, project_key = await _resolve_project_key(resolver, arguments.get("project"))
+    effective_project, project_scoped = _resolve_effective_project_arg(ctx, arguments)
+    proj_found, project_key = await _resolve_project_key(resolver, effective_project)
     if not proj_found:
         return {
             "mode": "lexical",
@@ -357,29 +432,6 @@ async def search_tickets(arguments: dict[str, Any]) -> dict[str, Any]:
         }
 
     filters = await _compose_search_filters(resolver, arguments, project_key)
-
-    limit = arguments.get("limit", 20)
-    cursor = arguments.get("cursor")
-    query = arguments.get("query", "")
+    payload = _build_search_payload(arguments, project_key, filters)
     lod = arguments.get("lod", "low")
-    mode = arguments.get("mode", "lexical")
-
-    payload: dict[str, Any] = {
-        "query": query,
-        "limit": limit,
-        "mode": mode,
-    }
-    if arguments.get("workspace"):
-        payload["workspace"] = arguments["workspace"]
-    if project_key:
-        payload["project"] = project_key
-    if filters:
-        payload["filters"] = filters
-    if arguments.get("state_groups") is not None:
-        payload["state_groups"] = arguments["state_groups"]
-    if arguments.get("include_closed") is not None:
-        payload["include_closed"] = arguments["include_closed"]
-    if cursor:
-        payload["cursor"] = cursor
-
-    return await _execute_search_request(ctx, payload, lod)
+    return await _execute_search_request(ctx, payload, lod, project_scoped=project_scoped)
