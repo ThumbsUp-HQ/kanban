@@ -1,0 +1,68 @@
+# KAN-880: Before / After 50-Ticket Search YAML & Schema JSON Byte Benchmark
+# Compares pre-KAN-880 17-param schema + lod="low" output (142cbe51) vs KAN-880 3-param DSL + stripped rows
+
+byte_metrics:
+  search_tickets_schema_json:
+    before_bytes: 1111
+    after_bytes: 445
+    reduction_pct: 59.95
+    threshold_pct: 50.0
+    status: PASS
+  search_50_tickets_yaml:
+    before_lod_low_bytes: 12961
+    after_stripped_yaml_bytes: 5806
+    reduction_pct: 55.20
+    threshold_pct: 50.0
+    status: PASS
+  combined_schema_plus_50_tickets:
+    before_bytes: 14072
+    after_bytes: 6251
+    reduction_pct: 55.58
+    threshold_pct: 50.0
+    status: PASS
+
+schema_comparison:
+  before_properties:
+    - query
+    - workspace
+    - project
+    - states
+    - state_groups
+    - include_closed
+    - include_fixtures
+    - assignees
+    - cycle
+    - modules
+    - labels
+    - blocked
+    - gate_status
+    - mode
+    - lod
+    - limit
+    - cursor
+  after_properties:
+    - query
+    - limit
+    - cursor
+
+sample_before_lod_low_wire_yaml: |
+  mode: lexical
+  executed_mode: lexical
+  total: 50
+  items:
+  - key: KAN-1
+    summary: Harden OIDC & RBAC gate check 1
+    state: Todo
+    priority: high
+    assignees: [@adam]
+    parent: KAN-100
+    children:
+    - {key: KAN-101, summary: Subtask check, state: Todo}
+    gate: {status: pending}
+    match_reason: Lexical match
+  next: Inspect one ticket at a time via read_ticket(identifier='<key>') in order: started -> unstarted -> backlog.
+
+sample_after_stripped_wire_yaml: |
+  total: 50
+  items:
+  - {key: KAN-1, summary: Harden OIDC & RBAC gate check 1, state: Todo, priority: high, assignees: ['@adam']}

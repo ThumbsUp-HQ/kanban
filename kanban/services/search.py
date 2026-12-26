@@ -177,16 +177,31 @@ def validate_limit(limit: int) -> int:
     return limit
 
 
+def _serialize_filters_for_hash(filters: FilterSpec | None) -> str:
+    """Return canonical deterministic JSON string for FilterSpec cursor binding."""
+    if filters is None:
+        return ""
+    raw_dump = filters.model_dump(mode="json", exclude_defaults=True)
+    if not raw_dump:
+        return ""
+    return json.dumps(raw_dump, sort_keys=True, separators=(",", ":"))
+
+
 def _compute_query_hash(
     query: str,
     kinds: list[str],
     project_ref: str | None,
     *,
     include_fixtures: bool = False,
+    filters: FilterSpec | None = None,
 ) -> str:
     """Compute query hash for binding cursors to search parameters."""
     normalized_kinds = ",".join(sorted(kinds))
-    payload = f"{query}|{normalized_kinds}|{project_ref or ''}|fix={int(bool(include_fixtures))}"
+    flt_sig = _serialize_filters_for_hash(filters)
+    payload = (
+        f"{query}|{normalized_kinds}|{project_ref or ''}"
+        f"|fix={int(bool(include_fixtures))}|flt={flt_sig}"
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
@@ -371,7 +386,9 @@ def _resolve_issue_state_group_policy(
     clean_query: str,
 ) -> tuple[list[str] | None, bool]:
     """Determine effective state_group filter and whether to use board-triage ordering."""
-    has_explicit_states = bool(request.filters and request.filters.state_ids)
+    has_explicit_states = bool(
+        request.filters and (request.filters.state_ids or request.filters.state_names)
+    )
     has_filter_groups = bool(request.filters and request.filters.state_groups)
 
     target_groups: list[str] | None = None
@@ -1495,7 +1512,10 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
     if target_state_groups is not None:
         extra_predicates.append(WorkflowState.state_group.in_(target_state_groups))
 
-    q_hash_scope = request.project or ""
+    q_hash_scope = (
+        f"{request.project or ''}|ws={request.workspace or ''}"
+        f"|ic={request.include_closed}|mode={request.mode}"
+    )
     if use_board_triage_sort or target_state_groups is not None:
         groups_sig = ",".join(sorted(target_state_groups)) if target_state_groups else "all"
         q_hash_scope = f"{q_hash_scope}|triage={int(use_board_triage_sort)}|sg={groups_sig}"
@@ -1504,6 +1524,7 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
         ["issue"],
         q_hash_scope or None,
         include_fixtures=request.include_fixtures,
+        filters=request.filters,
     )
 
     cursor_score: float | None = None

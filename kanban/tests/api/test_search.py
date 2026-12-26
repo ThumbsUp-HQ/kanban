@@ -1251,3 +1251,173 @@ async def test_kan843_fixture_exclusion_scope_hint_era_deny_and_cursor_binding( 
     )
     assert r_no_view.status_code == 200
     assert r_no_view.json()["total"] == 0
+
+
+async def test_kan880_cross_project_filter_spec_and_cursor_binding(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """KAN-880: Cross-project FilterSpec (priority/state/label) and cursor HMAC binding."""
+    admin = await make_user("admin880", workspace_role="WORKSPACE_ADMIN")
+    proj_a = await make_project("XA", created_by=admin, roles={admin: "PROJECT_ADMIN"})
+    proj_b = await make_project("XB", created_by=admin, roles={admin: "PROJECT_ADMIN"})
+    client = as_principal(admin)
+    ws_id = api_env.workspace_id
+
+    async def _get_state(pid: uuid.UUID, name: str) -> uuid.UUID:
+        row_id = (
+            await api_env.seed.execute(
+                text("SELECT id FROM workflow_states WHERE project_id = :p AND name = :n"),
+                {"p": pid, "n": name},
+            )
+        ).scalar_one()
+        return uuid.UUID(str(row_id))
+
+    async def _get_pri(pid: uuid.UUID, slug: str) -> uuid.UUID:
+        row_id = (
+            await api_env.seed.execute(
+                text("SELECT id FROM project_priorities WHERE project_id = :p AND slug = :s"),
+                {"p": pid, "s": slug},
+            )
+        ).scalar_one()
+        return uuid.UUID(str(row_id))
+
+    # Seed labels in both projects
+    lbl_a = uuid.uuid4()
+    lbl_b = uuid.uuid4()
+    for lid, pid, name in ((lbl_a, proj_a, "Bug"), (lbl_b, proj_b, "bug")):
+        await api_env.seed.execute(
+            text(
+                "INSERT INTO project_labels (id, workspace_id, project_id, name, color_hex) "
+                "VALUES (:id, :ws, :p, :n, '#EF4444')"
+            ),
+            {"id": lid, "ws": ws_id, "p": pid, "n": name},
+        )
+
+    xa_todo = await _get_state(proj_a, "Todo")
+    xa_prog = await _get_state(proj_a, "In Progress")
+    xb_todo = await _get_state(proj_b, "Todo")
+    xb_done = await _get_state(proj_b, "Done")
+    xa_urg = await _get_pri(proj_a, "urgent")
+    xa_low = await _get_pri(proj_a, "low")
+    xb_urg = await _get_pri(proj_b, "urgent")
+    xb_high = await _get_pri(proj_b, "high")
+
+    iss_xa1 = await _seed_test_issue(
+        api_env.seed,
+        ws_id,
+        proj_a,
+        "XA",
+        1,
+        "XA urgent todo bug",
+        "Body 1",
+        admin.id,
+        xa_todo,
+        xa_urg,
+        "a001",
+    )
+    await _seed_test_issue(
+        api_env.seed,
+        ws_id,
+        proj_a,
+        "XA",
+        2,
+        "XA low inprog",
+        "Body 2",
+        admin.id,
+        xa_prog,
+        xa_low,
+        "a002",
+    )
+    iss_xb1 = await _seed_test_issue(
+        api_env.seed,
+        ws_id,
+        proj_b,
+        "XB",
+        1,
+        "XB urgent todo bug",
+        "Body 3",
+        admin.id,
+        xb_todo,
+        xb_urg,
+        "a003",
+    )
+    await _seed_test_issue(
+        api_env.seed,
+        ws_id,
+        proj_b,
+        "XB",
+        2,
+        "XB high done",
+        "Body 4",
+        admin.id,
+        xb_done,
+        xb_high,
+        "a004",
+    )
+    for iss_id, lbl_id in ((iss_xa1, lbl_a), (iss_xb1, lbl_b)):
+        await api_env.seed.execute(
+            text(
+                "INSERT INTO issue_labels (issue_id, label_id, workspace_id) VALUES (:i, :l, :ws)"
+            ),
+            {"i": iss_id, "l": lbl_id, "ws": ws_id},
+        )
+    await rebuild_era(api_env.seed, ws_id)
+    await api_env.seed.commit()
+
+    # 1. Cross-project priority_slugs + case-insensitive state_names + label_names
+    r_cross = await client.post(
+        "/api/v1/search/issues",
+        json={
+            "filters": {
+                "priority_slugs": ["URGENT"],
+                "state_names": ["todo"],
+                "label_names": ["BUG"],
+            },
+        },
+    )
+    assert r_cross.status_code == 200
+    d_cross = r_cross.json()
+    assert d_cross["total"] == 2
+    assert {it["key"] for it in d_cross["items"]} == {"XA-1", "XB-1"}
+
+    # 2. Cross-project exclude_state_names + explicit completed state_names
+    r_excl = await client.post(
+        "/api/v1/search/issues",
+        json={"filters": {"exclude_state_names": ["todo"]}},
+    )
+    assert r_excl.status_code == 200
+    assert {it["key"] for it in r_excl.json()["items"]} == {"XA-2"}
+
+    r_done = await client.post(
+        "/api/v1/search/issues",
+        json={"filters": {"state_names": ["done"]}},
+    )
+    assert r_done.status_code == 200
+    assert {it["key"] for it in r_done.json()["items"]} == {"XB-2"}
+
+    # 3. Cross-project state_groups
+    r_sg = await client.post(
+        "/api/v1/search/issues",
+        json={"filters": {"state_groups": ["completed"]}},
+    )
+    assert r_sg.status_code == 200
+    assert {it["key"] for it in r_sg.json()["items"]} == {"XB-2"}
+
+    # 4. Cursor HMAC binding rejects tampered FilterSpec
+    r_p1 = await client.post(
+        "/api/v1/search/issues",
+        json={"limit": 1, "filters": {"priority_slugs": ["urgent"]}},
+    )
+    assert r_p1.status_code == 200
+    cur = r_p1.json()["next_cursor"]
+    assert cur is not None
+
+    r_tamper = await client.post(
+        "/api/v1/search/issues",
+        json={"limit": 1, "cursor": cur, "filters": {"priority_slugs": ["low"]}},
+    )
+    assert r_tamper.status_code == 422
+    assert r_tamper.json()["code"] == "INVALID_CURSOR"

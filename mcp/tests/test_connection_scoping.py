@@ -1142,3 +1142,71 @@ async def test_path_pinned_tool_argument_no_project_collision() -> None:
     args_create = {"title": "New issue"}
     enforce_connection_scope_on_tool_call("create_ticket", args_create, scope)
     assert args_create["project"] == "KANBA"
+
+
+@pytest.mark.asyncio
+async def test_search_tickets_dsl_scoping_bypass_guard_and_collision_prefixing() -> None:
+    """KAN-880: DSL project:/parent: scope guards, docs.search exemption, and ws/KEY collision."""
+    from mcp.scoping import CredentialBoundary, enforce_credential_boundary_on_tool_call  # noqa: PLC0415
+    from mcp.surfaces.agent.search_tickets import _project_stripped_rows  # noqa: PLC0415
+
+    scope = ConnectionScope(ScopeMode.PROJECT, workspace_slug="kanban", project_key="KANBA")
+
+    # 1. Foreign project: or p: or parent: inside search_tickets query -> CONNECTION_SCOPE_VIOLATION
+    for bad_q in ("project:FOREIGN", "p:ws-other/FOREIGN", "parent:FOREIGN-9", "workspace:other"):
+        with pytest.raises(KbMcpError) as exc_sc:
+            enforce_connection_scope_on_tool_call("search_tickets", {"query": bad_q}, scope)
+        assert exc_sc.value.code == McpErrorCode.CONNECTION_SCOPE_VIOLATION
+
+    # Matching project: and parent: succeed without injecting 'project' into args
+    ok_args = {"query": "project:KANBA parent:KANBA-1 auth"}
+    enforce_connection_scope_on_tool_call("search_tickets", ok_args, scope)
+    assert "project" not in ok_args
+
+    # 2. CredentialBoundary blocks foreign project: / parent: in search_tickets DSL
+    boundary = CredentialBoundary(
+        scope_tier="project",
+        surface="agent",
+        project_key_allowlist=frozenset({"KANBA"}),
+    )
+    for bad_q in ("project:FOREIGN", "parent:FOREIGN-1"):
+        with pytest.raises(KbMcpError) as exc_kb:
+            enforce_credential_boundary_on_tool_call("search_tickets", {"query": bad_q}, boundary)
+        assert exc_kb.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
+    enforce_credential_boundary_on_tool_call(
+        "search_tickets", {"query": "project:KANBA parent:KANBA-2"}, boundary
+    )
+
+    # 3. docs.search(query=...) is NEVER misparsed as search_tickets DSL
+    docs_args = {"query": "project:FOREIGN parent:OTHER-1"}
+    enforce_connection_scope_on_tool_call("search", docs_args, scope)
+    enforce_credential_boundary_on_tool_call("search", docs_args, boundary)
+
+    # 4. Multi-workspace key collision prefixes ws/KEY-N ONLY on colliding keys
+    rows = _project_stripped_rows(
+        [
+            {
+                "key": "API-1",
+                "workspace": "ws-prod",
+                "summary": "Prod API",
+                "state": "Todo",
+                "priority": "high",
+            },
+            {
+                "key": "API-1",
+                "workspace": "ws-stage",
+                "summary": "Stage API",
+                "state": "Todo",
+                "priority": "low",
+            },
+            {
+                "key": "KANBA-4",
+                "workspace": "kanban",
+                "summary": "Unique",
+                "state": "Done",
+                "priority": "none",
+            },
+        ]
+    )
+    assert [r["key"] for r in rows] == ["ws-prod/API-1", "ws-stage/API-1", "KANBA-4"]
+    assert all("workspace" not in r for r in rows)

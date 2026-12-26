@@ -550,6 +550,27 @@ def _normalize_parsed_arguments(
 
         arguments[prop_name] = val
 
+    # Forward global CLI flags and legacy filter args for search_tickets before pre_validate
+    if spec.name == "search_tickets":
+        for fwd_key in ("project", "workspace", "lod"):
+            fwd_val = parsed_args.get(fwd_key)
+            if fwd_val is not None and fwd_key not in arguments:
+                if isinstance(fwd_val, str):
+                    assert_no_surrogates(fwd_val)
+                arguments[fwd_key] = fwd_val
+        for arr_key in ("assignees", "states", "labels", "modules", "priorities"):
+            arr_val = parsed_args.get(arr_key)
+            if arr_val is not None and arr_key not in arguments:
+                if isinstance(arr_val, list):
+                    for item in arr_val:
+                        if isinstance(item, str):
+                            assert_no_surrogates(item)
+                    arguments[arr_key] = list(arr_val)
+                else:
+                    if isinstance(arr_val, str):
+                        assert_no_surrogates(arr_val)
+                    arguments[arr_key] = arr_val
+
     # Apply --filter if provided
     if cli_filter and spec.name == "search_tickets":
         _apply_predicate_filter(arguments, cli_filter)
@@ -873,8 +894,16 @@ async def execute_tool_action(
         # Negative / self-correcting test case requires exit code 2 for --project help
         return 2
 
-    # Extract client-side filter attributes before schema validation
+    # Extract client-side filter attributes before pre_validate / schema validation
     filter_priority = arguments.pop("_filter_priority", None)
+
+    # 1b. Run pre_validate normalization (AGENT and DOCS surfaces) before schema validation
+    if spec.pre_validate is not None and surface in (Surface.AGENT, Surface.DOCS):
+        try:
+            arguments = spec.pre_validate(arguments)
+        except KbMcpError as err:
+            print(err.to_yaml(), file=sys.stderr)
+            return 2
 
     # 2. Pre-dispatch validation against schema
     try:

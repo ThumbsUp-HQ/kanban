@@ -697,3 +697,60 @@ async def test_cli_execution_error_handling(monkeypatch: pytest.MonkeyPatch) -> 
     ret2 = await execute_tool_action(Surface.AGENT, crash_spec, {"identifier": "KAN-1"}, cfg)
     assert ret2 == 2
     assert "Unexpected crash" in captured_err2.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_search_tickets_cli_flag_forwarding_and_project_help(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """KAN-880: Verify --project, --workspace, --lod, --filter forward into search_tickets and --project help exits 2."""
+    captured_requests: list[dict[str, Any]] = []
+    base_client = _build_mock_parity_client()
+    default_transport = base_client._client._transport
+    assert isinstance(default_transport, httpx.MockTransport)
+
+    def _recording_handler(request: httpx.Request) -> httpx.Response:
+        if "/api/v1/search/issues" in request.url.path:
+            captured_requests.append(json.loads(request.content.decode("utf-8")))
+        res = default_transport.handler(request)
+        assert isinstance(res, httpx.Response)
+        return res
+
+    client = KanbanApiClient(
+        mode="cli_remote",
+        base_url="http://localhost:8080",
+        transport=httpx.MockTransport(_recording_handler),
+        api_token="kb_parity_test_token",
+    )
+
+    # 1. search-tickets --project help returns exit code 2 with JIT YAML
+    cap_help = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", cap_help)
+    ret_help = await parse_and_execute_cli(["search-tickets", "--project", "help"], client=client)
+    assert ret_help == 2
+    assert "tool: search_tickets" in cap_help.getvalue()
+
+    # 2. --project, --workspace, --lod, --filter forward before pre_validate
+    cap_out = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", cap_out)
+    ret_ok = await parse_and_execute_cli(
+        [
+            "search-tickets",
+            "--project",
+            "KAN",
+            "--workspace",
+            "default",
+            "--lod",
+            "summary",
+            "--filter",
+            'state = "Todo"',
+        ],
+        client=client,
+    )
+    assert ret_ok == 0
+    assert len(captured_requests) == 1
+    req_body = captured_requests[0]
+    assert req_body["project"] == "KAN"
+    assert req_body["workspace"] == "default"
+    assert req_body["filters"]["state_names"] == ["Todo"]
+    assert "KAN-1" in cap_out.getvalue()
