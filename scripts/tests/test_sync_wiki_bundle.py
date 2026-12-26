@@ -137,6 +137,141 @@ def test_sync_wiki_images_and_load_chapters(tmp_path: Path) -> None:
     assert slug_map["configuration-value-reference"]["order"] == len(chapters)
 
 
+def test_sidebar_ordering_and_config_slot(tmp_path: Path) -> None:
+    """Verify _Sidebar.md reading-journey ordering, unlisted sorting, and config-ref slot."""
+    wiki_dir = tmp_path / "wiki"
+    wiki_dir.mkdir()
+    (wiki_dir / "Home.md").write_text("# Welcome\n\nHome body.\n", encoding="utf-8")
+    (wiki_dir / "Zebra-First.md").write_text("# Zebra First\n\nBody.\n", encoding="utf-8")
+    (wiki_dir / "Alpha-Second.md").write_text("# Alpha Second\n\nBody.\n", encoding="utf-8")
+    (wiki_dir / "Unlisted-One.md").write_text("# Unlisted One\n\nBody.\n", encoding="utf-8")
+    (wiki_dir / "Unlisted-Two.md").write_text("# Unlisted Two\n\nBody.\n", encoding="utf-8")
+
+    sidebar_categories = [
+        {
+            "name": "Stage 1",
+            "chapters": [
+                {"title": "Zebra", "file": "Zebra-First"},
+                {"title": "Home Duplicate", "file": "Home"},
+                {"title": "Missing Chapter", "file": "Does-Not-Exist"},
+            ],
+        },
+        {
+            "name": "Stage 2",
+            "chapters": [
+                {"title": "Env Reference", "file": "configuration-value-reference"},
+                {"title": "Alpha", "file": "Alpha-Second"},
+                {"title": "Alpha Duplicate", "file": "Alpha-Second"},
+            ],
+        },
+    ]
+
+    chapters = sync_wiki_bundle.load_chapters_from_wiki(
+        wiki_dir,
+        {"zebra-first": "Stage 1", "alpha-second": "Stage 2"},
+        sidebar_categories,
+    )
+    assert [c["slug"] for c in chapters] == [
+        "home",
+        "zebra-first",
+        "configuration-value-reference",
+        "alpha-second",
+        "unlisted-one",
+        "unlisted-two",
+    ]
+    assert [c["order"] for c in chapters] == [1, 2, 3, 4, 5, 6]
+
+
+def test_taxonomy_alias_resolution_and_bounded_cycles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify CHAPTER_TAXONOMY lookup via _WIKI_SLUG_ALIAS_PAIRS and 8-hop cycle safety."""
+    alias_map = {
+        "auth": "multi-card-authentication-studio",
+        "multi-card-authentication-studio": "sso-ldap-passkeys-and-2fa",
+        "cyc-a": "cyc-b",
+        "cyc-b": "cyc-a",
+        "h0": "h1",
+        "h1": "h2",
+        "h2": "h3",
+        "h3": "h4",
+        "h4": "h5",
+        "h5": "h6",
+        "h6": "h7",
+        "h7": "h8",
+        "h8": "h9",
+    }
+    monkeypatch.setattr(
+        sync_wiki_bundle,
+        "_WIKI_SLUG_ALIAS_PAIRS",
+        tuple(alias_map.items()),
+    )
+
+    resolved_sso = sync_wiki_bundle.resolve_slug_alias(
+        "auth", alias_map, {"sso-ldap-passkeys-and-2fa"}
+    )
+    assert resolved_sso == "sso-ldap-passkeys-and-2fa"
+    assert sync_wiki_bundle.resolve_slug_alias("cyc-a", alias_map, {"home"}) == "cyc-b"
+    assert sync_wiki_bundle.resolve_slug_alias("h1", alias_map, {"h9"}) == "h9"
+    assert sync_wiki_bundle.resolve_slug_alias("h0", alias_map, {"h9"}) == "h8"
+
+    wiki_dir = tmp_path / "wiki"
+    wiki_dir.mkdir()
+    (wiki_dir / "Home.md").write_text("# Home\n\nBody.\n", encoding="utf-8")
+    (wiki_dir / "SSO-LDAP-Passkeys-and-2FA.md").write_text(
+        "# Single Sign-On and Passkeys\n\nBody.\n", encoding="utf-8"
+    )
+    sidebar = [
+        {"name": "Stage 4", "chapters": [{"title": "SSO", "file": "auth"}]},
+    ]
+    chapters = sync_wiki_bundle.load_chapters_from_wiki(
+        wiki_dir, {"sso-ldap-passkeys-and-2fa": "Stage 4"}, sidebar
+    )
+    slug_map = {c["slug"]: c for c in chapters}
+    sso = slug_map["sso-ldap-passkeys-and-2fa"]
+    assert sso["category"] == "guide"
+    assert sso["track"] == "Step-by-Step Guides"
+    assert sso["subtrack"] == "Authentication & Identity"
+    assert sso["audience"] == "Security & Identity Administrators"
+    assert sso["order"] == 2
+
+    # Forward alias lookup when a file keeps an alias slug that forwards to CHAPTER_TAXONOMY
+    monkeypatch.setattr(
+        sync_wiki_bundle,
+        "_WIKI_SLUG_ALIAS_PAIRS",
+        (("custom-alias", "guide-custom-fields"),),
+    )
+    fwd_wiki = tmp_path / "fwd_wiki"
+    fwd_wiki.mkdir()
+    (fwd_wiki / "Custom-Alias.md").write_text("# Custom Fields Alias\n\nBody.\n", encoding="utf-8")
+    fwd_chapters = sync_wiki_bundle.load_chapters_from_wiki(fwd_wiki, {})
+    assert fwd_chapters[0]["slug"] == "custom-alias"
+    assert fwd_chapters[0]["category"] == "guide"
+    assert fwd_chapters[0]["subtrack"] == "Custom Fields"
+
+
+def test_path_safety_and_missing_images_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify CLI path validation guards and sync_wiki_images missing fallback handling."""
+    with pytest.raises(ValueError, match="Invalid --wiki-dir"):
+        sync_wiki_bundle.sync_wiki("bad\x00path", str(tmp_path / "out.ts"))
+
+    with pytest.raises(ValueError, match="escapes allowed roots"):
+        sync_wiki_bundle.sync_wiki(str(tmp_path), "/etc/passwd")
+
+    monkeypatch.setattr(sync_wiki_bundle, "_REPO_ROOT_ANCHOR", tmp_path / "no_repo")
+    assert sync_wiki_bundle.sync_wiki_images(tmp_path / "no_images", tmp_path / "pub") == 0
+
+    # sync_wiki without _Sidebar.md works cleanly
+    no_sidebar_wiki = tmp_path / "no_sidebar_wiki"
+    no_sidebar_wiki.mkdir()
+    (no_sidebar_wiki / "Home.md").write_text("# Home\n\nBody.\n", encoding="utf-8")
+    out_ts = tmp_path / "out.ts"
+    sync_wiki_bundle.sync_wiki(str(no_sidebar_wiki), str(out_ts), str(tmp_path / "pub2"))
+    assert out_ts.is_file()
+
+
 def test_generate_manifest_ts_category_merging() -> None:
     """Verify generate_manifest_ts handles both Track 2 append and new track creation."""
     chapters = [
@@ -181,6 +316,8 @@ def test_generate_manifest_ts_category_merging() -> None:
     assert "export const WIKI_CHAPTERS: WikiChapter[]" in ts_track2
     assert '"extra-ref"' in ts_track2
     assert '"docs-home": "home"' in ts_track2
+    assert "const maxHops = 8;" in ts_track2
+    assert "visited.has(nextSlug)" in ts_track2
 
     ts_no_sidebar = sync_wiki_bundle.generate_manifest_ts(chapters, {}, None)
     assert '"Overview"' in ts_no_sidebar

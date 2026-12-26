@@ -567,7 +567,9 @@ export function DocsCenterPage(): JSX.Element {
                   data-testid="docs-prev-chapter"
                 >
                   <span className="kb-docs-pager-label">&larr; Previous Chapter</span>
-                  <span className="kb-docs-pager-title">{prevChapter.title}</span>
+                  <span className="kb-docs-pager-title">
+                    {stripCategoryPrefix(prevChapter.title)}
+                  </span>
                 </Link>
               ) : (
                 <div />
@@ -580,7 +582,9 @@ export function DocsCenterPage(): JSX.Element {
                   data-testid="docs-next-chapter"
                 >
                   <span className="kb-docs-pager-label">Next Chapter &rarr;</span>
-                  <span className="kb-docs-pager-title">{nextChapter.title}</span>
+                  <span className="kb-docs-pager-title">
+                    {stripCategoryPrefix(nextChapter.title)}
+                  </span>
                 </Link>
               ) : (
                 <div />

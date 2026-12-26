@@ -9,7 +9,15 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from scripts.sync_wiki_bundle import _WIKI_SLUG_ALIAS_PAIRS
+else:
+    try:
+        from scripts.sync_wiki_bundle import _WIKI_SLUG_ALIAS_PAIRS
+    except ModuleNotFoundError:  # pragma: no cover - direct script execution fallback
+        from sync_wiki_bundle import _WIKI_SLUG_ALIAS_PAIRS
 
 DEFAULT_WIKI_DIR = (
     "thumbs-up-kanban.wiki"
@@ -20,10 +28,15 @@ DEFAULT_MANIFEST_PATH = "kanban/web/src/features/docs-center/wikiManifest.ts"
 DEFAULT_WEB_SRC_DIR = "kanban/web/src"
 DEFAULT_PROBLEMS_PATH = "kanban/api/problems.py"
 
+MAX_ALIAS_HOPS = 8
 FORBIDDEN_DASHES = {"\u2014": "U+2014 (em-dash)", "\u2013": "U+2013 (en-dash)"}
 VALID_CATEGORIES = {"guide", "informational", "architectural"}
 VALID_PREFIXES = ("# [Guide] ", "# [Informational] ", "# [Architectural] ")
 VALID_TITLE_PREFIXES = ("[Guide] ", "[Informational] ", "[Architectural] ")
+TITLE_PREFIX_PATTERN = re.compile(
+    r"^\[(Guide|Informational|Architectural)\](?:\s+|$)",
+    re.IGNORECASE,
+)
 EXEMPT_WIKI_FILES = {"Home.md", "_Sidebar.md", "_Footer.md"}
 
 # Internal docs-center files that build chapter/section navigation routes dynamically,
@@ -187,6 +200,42 @@ def load_manifest_data(
     return chapters, slug_aliases, violations
 
 
+def resolve_alias_slug(
+    slug: str,
+    slug_aliases: dict[str, str],
+    known_slugs: set[str] | dict[str, Any],
+    *,
+    max_hops: int = MAX_ALIAS_HOPS,
+) -> str:
+    """Resolve a chapter slug through up to max_hops transitive aliases with cycle detection."""
+    current = slug.lower().strip()
+    visited = {current}
+    for _ in range(max_hops):
+        if current in known_slugs:
+            return current
+        next_slug = slug_aliases.get(current, "").lower().strip()
+        if not next_slug or next_slug in visited:
+            return current
+        visited.add(next_slug)
+        current = next_slug
+    return current
+
+
+def _apply_transitive_slug_aliases(
+    chapter_anchors: dict[str, set[str]],
+    slug_aliases: dict[str, str],
+) -> dict[str, set[str]]:
+    """Populate chapter_anchors for every alias resolving within MAX_ALIAS_HOPS hops."""
+    canonical_slugs = set(chapter_anchors)
+    for alias in slug_aliases:
+        if alias in canonical_slugs:
+            continue
+        resolved = resolve_alias_slug(alias, slug_aliases, canonical_slugs)
+        if resolved in canonical_slugs:
+            chapter_anchors[alias] = chapter_anchors[resolved]
+    return chapter_anchors
+
+
 def build_manifest_chapter_anchors_map(manifest_path: Path) -> dict[str, set[str]]:
     """Build strict chapter slug -> exact DocMarkdownViewer heading IDs map from wikiManifest.ts."""
     chapters, slug_aliases, _ = load_manifest_data(manifest_path)
@@ -197,15 +246,15 @@ def build_manifest_chapter_anchors_map(manifest_path: Path) -> dict[str, set[str
             continue
         chapter_anchors[slug] = extract_renderer_anchors(str(ch.get("content", "")))
 
-    for alias, target in slug_aliases.items():
-        if target in chapter_anchors and alias not in chapter_anchors:
-            chapter_anchors[alias] = chapter_anchors[target]
-
-    return chapter_anchors
+    return _apply_transitive_slug_aliases(chapter_anchors, slug_aliases)
 
 
-def check_wiki_chapters_taxonomy(wiki_dir: Path) -> list[str]:
-    """Assert wiki chapter H1 starts with [Guide], [Informational], or [Architectural]."""
+def check_wiki_chapters_taxonomy(
+    wiki_dir: Path,
+    *,
+    forbid_title_prefixes: bool = False,
+) -> list[str]:
+    """Assert every wiki chapter has a non-empty H1 and optionally forbid bracketed prefixes."""
     violations: list[str] = []
     md_files = sorted(wiki_dir.glob("*.md"))
     if not md_files:
@@ -213,7 +262,7 @@ def check_wiki_chapters_taxonomy(wiki_dir: Path) -> list[str]:
         return violations
 
     for md_file in md_files:
-        if md_file.name in EXEMPT_WIKI_FILES:
+        if md_file.name in {"_Sidebar.md", "_Footer.md"}:
             continue
 
         content = md_file.read_text(encoding="utf-8")
@@ -223,13 +272,20 @@ def check_wiki_chapters_taxonomy(wiki_dir: Path) -> list[str]:
                 h1_line = line.strip()
                 break
 
-        if not h1_line:
-            violations.append(f"{md_file.name}: Missing H1 title heading (# ...)")
-        elif not any(h1_line.startswith(prefix) for prefix in VALID_PREFIXES):
-            violations.append(
-                f"{md_file.name}: H1 title must start with '# [Guide] ', '# [Informational] ', "
-                f"or '# [Architectural] '. Found: '{h1_line}'"
-            )
+        h1_title = h1_line[2:].strip() if h1_line.startswith("# ") else ""
+        if not h1_line or not h1_title:
+            violations.append(f"{md_file.name}: Missing H1 title heading (# <Title>)")
+            continue
+
+        if forbid_title_prefixes:
+            if TITLE_PREFIX_PATTERN.match(h1_title):
+                violations.append(
+                    f"{md_file.name}: H1 title must not start with bracketed prefix "
+                    "'[Guide]', '[Informational]', or '[Architectural]'. "
+                    f"Found: '{h1_line}'"
+                )
+        elif not TITLE_PREFIX_PATTERN.sub("", h1_title).strip():
+            violations.append(f"{md_file.name}: Missing H1 title heading (# <Title>)")
 
     return violations
 
@@ -255,31 +311,36 @@ def _validate_manifest_sections(
     return violations
 
 
-def _validate_manifest_chapter(ch: dict[str, Any]) -> list[str]:
+def _validate_manifest_chapter(
+    ch: dict[str, Any],
+    *,
+    forbid_title_prefixes: bool = False,
+) -> list[str]:
     """Validate metadata fields, title classification, and section anchor parity for one chapter."""
     violations: list[str] = []
     slug = str(ch.get("slug", ""))
-    title = str(ch.get("title", ""))
+    title = str(ch.get("title", "")).strip()
     category = str(ch.get("category", ""))
 
-    if slug == "home":
-        if not category or category not in VALID_CATEGORIES:
-            violations.append(
-                f"Chapter '{slug}': category must be one of {VALID_CATEGORIES}. Found: '{category}'"
-            )
-        required_fields: tuple[str, ...] = ("track", "audience")
-    else:
-        if not any(title.startswith(prefix) for prefix in VALID_TITLE_PREFIXES):
-            violations.append(
-                f"Chapter '{slug}': Title must start with '[Guide] ', '[Informational] ', "
-                f"or '[Architectural] '. Found: '{title}'"
-            )
-        if category not in VALID_CATEGORIES:
-            violations.append(
-                f"Chapter '{slug}': Invalid category '{category}'. "
-                f"Must be one of {VALID_CATEGORIES}"
-            )
-        required_fields = ("track", "subtrack", "audience")
+    if not title or (
+        not forbid_title_prefixes and not TITLE_PREFIX_PATTERN.sub("", title).strip()
+    ):
+        violations.append(f"Chapter '{slug}': Missing non-empty title")
+    elif forbid_title_prefixes and TITLE_PREFIX_PATTERN.match(title):
+        violations.append(
+            f"Chapter '{slug}': Title must not start with '[Guide]', '[Informational]', "
+            f"or '[Architectural]'. Found: '{title}'"
+        )
+
+    if category not in VALID_CATEGORIES:
+        violations.append(
+            f"Chapter '{slug}': Invalid category '{category}'; "
+            f"category must be one of {VALID_CATEGORIES}"
+        )
+
+    required_fields: tuple[str, ...] = (
+        ("track", "audience") if slug == "home" else ("track", "subtrack", "audience")
+    )
 
     violations.extend(
         f"Chapter '{slug}': Missing required '{field_name}' metadata"
@@ -293,14 +354,20 @@ def _validate_manifest_chapter(ch: dict[str, Any]) -> list[str]:
     return violations
 
 
-def check_manifest_taxonomy(manifest_path: Path) -> list[str]:
+def check_manifest_taxonomy(
+    manifest_path: Path,
+    *,
+    forbid_title_prefixes: bool = False,
+) -> list[str]:
     """Assert every WIKI_CHAPTERS entry has valid classification title, metadata, and sections."""
     chapters, _, violations = load_manifest_data(manifest_path)
     if violations:
         return violations
 
     for ch in chapters:
-        violations.extend(_validate_manifest_chapter(ch))
+        violations.extend(
+            _validate_manifest_chapter(ch, forbid_title_prefixes=forbid_title_prefixes)
+        )
 
     return violations
 
@@ -335,14 +402,23 @@ def check_wiki_manifest_sync(wiki_dir: Path, manifest_path: Path) -> list[str]:
     return violations
 
 
-def build_wiki_chapter_anchors_map(wiki_dir: Path) -> dict[str, set[str]]:
+def build_wiki_chapter_anchors_map(
+    wiki_dir: Path,
+    slug_aliases: dict[str, str] | None = None,
+) -> dict[str, set[str]]:
     """Build a map of lowercase chapter slug -> set of lowercase anchor IDs from wiki .md files."""
     chapter_anchors: dict[str, set[str]] = {}
     for md_file in wiki_dir.glob("*.md"):
         slug = md_file.stem.lower()
         file_content = md_file.read_text(encoding="utf-8")
         chapter_anchors[slug] = extract_wiki_anchors(file_content)
-    return chapter_anchors
+
+    effective_aliases = (
+        {k.lower().strip(): v.lower().strip() for k, v in _WIKI_SLUG_ALIAS_PAIRS}
+        if slug_aliases is None
+        else {k.lower().strip(): v.lower().strip() for k, v in slug_aliases.items()}
+    )
+    return _apply_transitive_slug_aliases(chapter_anchors, effective_aliases)
 
 
 def check_internal_wiki_links(wiki_dir: Path, chapter_anchors: dict[str, set[str]]) -> list[str]:
@@ -663,12 +739,16 @@ def run_taxonomy_audit(
     manifest_path: Path,
     web_src_dir: Path,
     problems_path: Path | None = None,
+    *,
+    forbid_title_prefixes: bool = False,
 ) -> tuple[int, list[str]]:
     """Run hermetic manifest + code #header-anchor audit and optional wiki sync checks."""
     all_violations: list[str] = []
 
     # 1. Manifest taxonomy, metadata, and section ID parity (always runs hermetically)
-    all_violations.extend(check_manifest_taxonomy(manifest_path))
+    all_violations.extend(
+        check_manifest_taxonomy(manifest_path, forbid_title_prefixes=forbid_title_prefixes)
+    )
 
     # 2. Strict renderer anchor map directly from committed wikiManifest.ts
     manifest_anchors = build_manifest_chapter_anchors_map(manifest_path)
@@ -680,7 +760,9 @@ def run_taxonomy_audit(
 
     # 4. Optional wiki directory taxonomy, internal link, and manifest sync checks
     if wiki_dir is not None and wiki_dir.is_dir():
-        all_violations.extend(check_wiki_chapters_taxonomy(wiki_dir))
+        all_violations.extend(
+            check_wiki_chapters_taxonomy(wiki_dir, forbid_title_prefixes=forbid_title_prefixes)
+        )
         all_violations.extend(check_wiki_manifest_sync(wiki_dir, manifest_path))
         wiki_anchors = build_wiki_chapter_anchors_map(wiki_dir)
         all_violations.extend(check_internal_wiki_links(wiki_dir, wiki_anchors))
@@ -720,6 +802,12 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_PROBLEMS_PATH,
         help=f"Path to backend problems catalog (default: {DEFAULT_PROBLEMS_PATH})",
     )
+    parser.add_argument(
+        "--forbid-title-prefixes",
+        action="store_true",
+        default=False,
+        help="Reject bracketed [Guide]/[Informational]/[Architectural] H1 and title prefixes.",
+    )
 
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
 
@@ -755,6 +843,7 @@ def main(argv: list[str] | None = None) -> int:
         manifest_path,
         web_src_path,
         problems_path=problems_path,
+        forbid_title_prefixes=args.forbid_title_prefixes,
     )
 
     if count == 0:

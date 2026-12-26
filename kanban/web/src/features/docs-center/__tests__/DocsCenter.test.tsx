@@ -34,6 +34,7 @@ import {
   getConfigReference,
   WIKI_CHAPTERS,
   CHAPTER_BY_SLUG,
+  SLUG_ALIASES,
 } from '../docsService';
 import {
   DocMarkdownViewer,
@@ -145,6 +146,58 @@ describe('DocsCenter & Help System (KAN-16)', () => {
       expect(resolveChapterSlug('ai')).toBe('multi-provider-ai-engine-and-runners');
       expect(resolveChapterSlug('standalone')).toBe('production-promotion-and-backup-runbook');
       expect(resolveChapterSlug('non-existent-slug')).toBe('non-existent-slug');
+    });
+
+    it('resolves multi-hop transitive SLUG_ALIASES up to 8 hops and guards against cycles', () => {
+      const addedKeys = [
+        'alias-stage-1',
+        'alias-stage-2',
+        'hop-0',
+        'hop-1',
+        'hop-2',
+        'hop-3',
+        'hop-4',
+        'hop-5',
+        'hop-6',
+        'hop-7',
+        'hop-8',
+        'cycle-a',
+        'cycle-b',
+      ];
+      SLUG_ALIASES['alias-stage-1'] = 'alias-stage-2';
+      SLUG_ALIASES['alias-stage-2'] = 'home';
+      SLUG_ALIASES['hop-0'] = 'hop-1';
+      SLUG_ALIASES['hop-1'] = 'hop-2';
+      SLUG_ALIASES['hop-2'] = 'hop-3';
+      SLUG_ALIASES['hop-3'] = 'hop-4';
+      SLUG_ALIASES['hop-4'] = 'hop-5';
+      SLUG_ALIASES['hop-5'] = 'hop-6';
+      SLUG_ALIASES['hop-6'] = 'hop-7';
+      SLUG_ALIASES['hop-7'] = 'hop-8';
+      SLUG_ALIASES['hop-8'] = 'home';
+      SLUG_ALIASES['cycle-a'] = 'cycle-b';
+      SLUG_ALIASES['cycle-b'] = 'cycle-a';
+
+      try {
+        expect(resolveChapterSlug('alias-stage-1')).toBe('home');
+        expect(getChapter('alias-stage-1')?.slug).toBe('home');
+        expect(parseDocHref('/docs/alias-stage-1#setup')).toEqual({
+          slug: 'home',
+          anchor: 'setup',
+        });
+
+        // 8 hops resolves to home; 9 hops stops at hop-8
+        expect(resolveChapterSlug('hop-1')).toBe('home');
+        expect(resolveChapterSlug('hop-0')).toBe('hop-8');
+
+        // Cycles terminate cleanly and prototype keys are ignored
+        expect(resolveChapterSlug('cycle-a')).toBe('cycle-b');
+        expect(resolveChapterSlug('constructor')).toBe('constructor');
+      } finally {
+        for (const key of addedKeys) {
+          Reflect.deleteProperty(SLUG_ALIASES, key);
+        }
+      }
     });
 
     it('fetches chapter metadata, all chapters, and categories', () => {
@@ -720,6 +773,58 @@ Here is **bold text**, *italic text*, \`inline code\`, and a [TOC Anchor](#my-an
           fireEvent.click(prevBtn);
         });
       }
+    });
+
+    it('strips bracketed category prefixes from prev and next chapter pagination controls', () => {
+      const targetChapter = WIKI_CHAPTERS[1];
+      const prevChapter = WIKI_CHAPTERS[0];
+      const nextChapter = WIKI_CHAPTERS[2];
+      if (!targetChapter || !prevChapter || !nextChapter) {
+        throw new Error('Expected at least 3 chapters in WIKI_CHAPTERS');
+      }
+      const origPrevTitle = prevChapter.title;
+      const origNextTitle = nextChapter.title;
+      prevChapter.title = '[Informational] Clean Previous Title';
+      nextChapter.title = '[Guide] Clean Next Title';
+
+      try {
+        render(
+          <MemoryRouter initialEntries={[`/docs/${targetChapter.slug}`]}>
+            <Routes>
+              <Route path="/docs/:slug" element={<DocsCenterPage />} />
+            </Routes>
+          </MemoryRouter>,
+        );
+
+        const prevBtn = screen.getByTestId('docs-prev-chapter');
+        const nextBtn = screen.getByTestId('docs-next-chapter');
+        expect(prevBtn.querySelector('.kb-docs-pager-title')?.textContent).toBe(
+          'Clean Previous Title',
+        );
+        expect(prevBtn.textContent).not.toContain('[Informational]');
+        expect(nextBtn.querySelector('.kb-docs-pager-title')?.textContent).toBe(
+          'Clean Next Title',
+        );
+        expect(nextBtn.textContent).not.toContain('[Guide]');
+      } finally {
+        prevChapter.title = origPrevTitle;
+        nextChapter.title = origNextTitle;
+      }
+    });
+
+    it('ignores nonexistent hash anchors without throwing when scrolling in DocsCenterPage', async () => {
+      render(
+        <MemoryRouter initialEntries={['/docs/home#nonexistent-missing-anchor-id']}>
+          <Routes>
+            <Route path="/docs/:slug" element={<DocsCenterPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 70));
+      });
+      expect(screen.getByTestId('docs-main-content')).toBeDefined();
     });
 
     it('renders first chapter without prev button', () => {

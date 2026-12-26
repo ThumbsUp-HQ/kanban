@@ -25,6 +25,7 @@ from scripts.check_docs_taxonomy import (
     extract_renderer_anchors,
     extract_wiki_anchors,
     main,
+    resolve_alias_slug,
     run_taxonomy_audit,
     slugify_anchor,
     slugify_gfm_anchor,
@@ -108,8 +109,9 @@ Some paragraph content.
 class TestCheckWikiChaptersTaxonomy:
     """Tests for chapter title taxonomy enforcement."""
 
-    def test_valid_wiki_directory(self, tmp_path: Path) -> None:
-        """Assert clean validation of properly classified chapter titles."""
+    def test_valid_wiki_directory_accepts_unprefixed_and_legacy(self, tmp_path: Path) -> None:
+        """Assert validation accepts both clean unprefixed and legacy prefixed H1 headings."""
+        (tmp_path / "Clean-Guide.md").write_text("# Getting Started\nContent", encoding="utf-8")
         (tmp_path / "Guide-Test.md").write_text("# [Guide] Test Guide\nContent", encoding="utf-8")
         (tmp_path / "Info-Test.md").write_text(
             "# [Informational] Test Info\nContent", encoding="utf-8"
@@ -129,21 +131,32 @@ class TestCheckWikiChaptersTaxonomy:
         assert len(violations) == 1
         assert "No markdown files found" in violations[0]
 
-    def test_missing_h1_reports_violation(self, tmp_path: Path) -> None:
-        """Assert file without an H1 heading is flagged."""
+    def test_missing_or_empty_h1_reports_violation(self, tmp_path: Path) -> None:
+        """Assert file without a non-empty H1 heading is flagged."""
         (tmp_path / "Missing-H1.md").write_text(
             "Just some text without an H1 heading.", encoding="utf-8"
         )
+        (tmp_path / "Empty-H1.md").write_text("#   \nBody", encoding="utf-8")
+        (tmp_path / "Prefix-Only.md").write_text("# [Guide]   \nBody", encoding="utf-8")
         violations = check_wiki_chapters_taxonomy(tmp_path)
-        assert len(violations) == 1
-        assert "Missing H1 title heading" in violations[0]
+        assert len(violations) == 3
+        assert all("Missing H1 title heading" in v for v in violations)
 
-    def test_invalid_h1_prefix_reports_violation(self, tmp_path: Path) -> None:
-        """Assert unclassified H1 heading is flagged."""
-        (tmp_path / "Unprefixed.md").write_text("# Unprefixed Heading\nContent", encoding="utf-8")
-        violations = check_wiki_chapters_taxonomy(tmp_path)
-        assert len(violations) == 1
-        assert "H1 title must start with" in violations[0]
+    def test_forbid_title_prefixes_rejects_bracketed_h1_headings(self, tmp_path: Path) -> None:
+        """Assert forbid_title_prefixes=True rejects [Guide]/[Informational]/[Architectural]."""
+        (tmp_path / "Clean.md").write_text("# Clean Heading\nContent", encoding="utf-8")
+        (tmp_path / "Prefixed-Guide.md").write_text("# [Guide] Legacy\nContent", encoding="utf-8")
+        (tmp_path / "Prefixed-Info.md").write_text(
+            "# [Informational] Legacy\nContent", encoding="utf-8"
+        )
+        (tmp_path / "Prefixed-Arch.md").write_text(
+            "# [Architectural] Legacy\nContent", encoding="utf-8"
+        )
+
+        assert not check_wiki_chapters_taxonomy(tmp_path, forbid_title_prefixes=False)
+        violations = check_wiki_chapters_taxonomy(tmp_path, forbid_title_prefixes=True)
+        assert len(violations) == 3
+        assert all("must not start with bracketed prefix" in v for v in violations)
 
 
 class TestCheckManifestTaxonomy:
@@ -174,7 +187,7 @@ class TestCheckManifestTaxonomy:
         assert "Failed to parse WIKI_CHAPTERS JSON" in violations[0]
 
     def test_manifest_valid_and_invalid_entries(self, tmp_path: Path) -> None:
-        """Assert validation of valid and invalid manifest entries."""
+        """Assert decoupled validation of clean/legacy titles, categories, and forbid flag."""
         valid_json = """[
   {
     "slug": "home",
@@ -185,6 +198,14 @@ class TestCheckManifestTaxonomy:
     "audience": "All Users"
   },
   {
+    "slug": "clean-guide",
+    "title": "Getting Started",
+    "category": "guide",
+    "track": "Stage 1",
+    "subtrack": "Onboarding",
+    "audience": "Evaluators"
+  },
+  {
     "slug": "good-guide",
     "title": "[Guide] Proper Title",
     "category": "guide",
@@ -193,8 +214,8 @@ class TestCheckManifestTaxonomy:
     "audience": "Developers"
   },
   {
-    "slug": "bad-title",
-    "title": "No Prefix Title",
+    "slug": "bad-entry",
+    "title": "",
     "category": "invalid-cat",
     "track": "",
     "subtrack": "",
@@ -206,11 +227,19 @@ class TestCheckManifestTaxonomy:
             f"export const WIKI_CHAPTERS: WikiChapter[] = {valid_json};", encoding="utf-8"
         )
         violations = check_manifest_taxonomy(manifest)
-        assert any("Title must start with" in v for v in violations)
+        assert any("Missing non-empty title" in v for v in violations)
         assert any("Invalid category" in v for v in violations)
         assert any("Missing required 'track'" in v for v in violations)
         assert any("Missing required 'subtrack'" in v for v in violations)
         assert any("Missing required 'audience'" in v for v in violations)
+        assert not any("clean-guide" in v for v in violations)
+        assert not any("good-guide" in v for v in violations)
+
+        strict_violations = check_manifest_taxonomy(manifest, forbid_title_prefixes=True)
+        assert any(
+            "good-guide" in v and "Title must not start with" in v for v in strict_violations
+        )
+        assert not any("clean-guide" in v for v in strict_violations)
 
     def test_manifest_invalid_home_metadata(self, tmp_path: Path) -> None:
         """Assert invalid Home chapter metadata is reported."""
@@ -385,6 +414,69 @@ class TestInternalAndCodeLinks:
         assert "sec" in anchors["alpha"]
         assert "sec" in anchors["a"]
 
+    def test_transitive_slug_aliases_bounded_and_cycle_safe(self, tmp_path: Path) -> None:
+        """Assert multi-hop aliases (<= 8 hops) and cycle guards work in manifest and wiki."""
+        aliases = {
+            "auth": "multi-card-authentication-studio",
+            "multi-card-authentication-studio": "sso-ldap-passkeys-and-2fa",
+            "hop1": "hop2",
+            "hop2": "hop3",
+            "hop3": "hop4",
+            "hop4": "hop5",
+            "hop5": "hop6",
+            "hop6": "hop7",
+            "hop7": "hop8",
+            "hop8": "sso-ldap-passkeys-and-2fa",
+            "hop0": "hop1",
+            "cyc-a": "cyc-b",
+            "cyc-b": "cyc-a",
+        }
+        assert (
+            resolve_alias_slug("auth", aliases, {"sso-ldap-passkeys-and-2fa"})
+            == "sso-ldap-passkeys-and-2fa"
+        )
+        assert (
+            resolve_alias_slug("hop1", aliases, {"sso-ldap-passkeys-and-2fa"})
+            == "sso-ldap-passkeys-and-2fa"
+        )
+        # 9 hops from hop0 -> sso-ldap-passkeys-and-2fa stops at hop 8 (hop8)
+        assert resolve_alias_slug("hop0", aliases, {"sso-ldap-passkeys-and-2fa"}) == "hop8"
+        assert resolve_alias_slug("cyc-a", aliases, {"sso-ldap-passkeys-and-2fa"}) == "cyc-b"
+
+        manifest = tmp_path / "wikiManifest.ts"
+        manifest.write_text(
+            "export const WIKI_CHAPTERS: WikiChapter[] = [\n"
+            '  {"slug": "sso-ldap-passkeys-and-2fa", "title": "SSO", "category": "guide", '
+            '"track": "Stage 4", "subtrack": "Identity", "audience": "Admins", '
+            '"sections": [{"id": "passkey-setup", "title": "Passkey Setup", "level": 2}], '
+            '"content": "# SSO\\n## Passkey Setup\\nBody\\n"}\n'
+            "];\n"
+            "export const SLUG_ALIASES: Record<string, string> = "
+            + str(aliases).replace("'", '"')
+            + ";\n",
+            encoding="utf-8",
+        )
+        manifest_anchors = build_manifest_chapter_anchors_map(manifest)
+        assert "passkey-setup" in manifest_anchors["auth"]
+        assert "passkey-setup" in manifest_anchors["multi-card-authentication-studio"]
+        assert "passkey-setup" in manifest_anchors["hop1"]
+        assert "hop0" not in manifest_anchors
+        assert "cyc-a" not in manifest_anchors
+
+        wiki_dir = tmp_path / "wiki"
+        wiki_dir.mkdir()
+        (wiki_dir / "SSO-LDAP-Passkeys-and-2FA.md").write_text(
+            "# SSO\n## Passkey Setup\n[Self](auth#passkey-setup)\n", encoding="utf-8"
+        )
+        wiki_anchors = build_wiki_chapter_anchors_map(wiki_dir, slug_aliases=aliases)
+        assert "passkey-setup" in wiki_anchors["auth"]
+        assert "passkey-setup" in wiki_anchors["hop1"]
+        assert "hop0" not in wiki_anchors
+        assert check_internal_wiki_links(wiki_dir, wiki_anchors) == []
+
+        default_wiki_anchors = build_wiki_chapter_anchors_map(wiki_dir)
+        assert isinstance(default_wiki_anchors, dict)
+
     def test_web_src_nonexistent_directory(self, tmp_path: Path) -> None:
         """Assert nonexistent web source directory yields zero violations."""
         violations = check_web_src_doc_links(tmp_path / "nonexistent", {})
@@ -491,10 +583,8 @@ class TestAuditIntegrationAndCLI:
         assert main(["--manifest-file", str(tmp_path / "missing_manifest.ts")]) == 1
 
     def test_main_cli_failure_reports_nonzero(self, tmp_path: Path) -> None:
-        """Assert CLI main returns exit code 1 when violations are found."""
-        (tmp_path / "Invalid.md").write_text(
-            "# Invalid Title Without Label\nContent", encoding="utf-8"
-        )
+        """Assert CLI main exits 1 on violations or --forbid-title-prefixes failures."""
+        (tmp_path / "MissingH1.md").write_text("No H1 heading here\nContent", encoding="utf-8")
         manifest = tmp_path / "manifest.ts"
         manifest.write_text("export const WIKI_CHAPTERS: WikiChapter[] = [];", encoding="utf-8")
 
@@ -509,6 +599,50 @@ class TestAuditIntegrationAndCLI:
             ]
         )
         assert code == 1
+
+        prefixed_dir = tmp_path / "prefixed"
+        prefixed_dir.mkdir()
+        (prefixed_dir / "Legacy.md").write_text("# [Guide] Legacy\nBody\n", encoding="utf-8")
+        prefixed_manifest = tmp_path / "prefixed_manifest.ts"
+        prefixed_manifest.write_text(
+            "export const WIKI_CHAPTERS: WikiChapter[] = [\n"
+            '  {"slug": "legacy", "title": "[Guide] Legacy", "category": "guide", '
+            '"track": "T", "subtrack": "S", "audience": "A", '
+            '"sections": [], "content": "# [Guide] Legacy\\nBody\\n"}\n'
+            "];\n",
+            encoding="utf-8",
+        )
+        assert (
+            main(
+                [
+                    "--wiki-dir",
+                    str(prefixed_dir),
+                    "--manifest-file",
+                    str(prefixed_manifest),
+                    "--web-src",
+                    str(prefixed_dir),
+                    "--problems-file",
+                    "",
+                ]
+            )
+            == 0
+        )
+        assert (
+            main(
+                [
+                    "--wiki-dir",
+                    str(prefixed_dir),
+                    "--manifest-file",
+                    str(prefixed_manifest),
+                    "--web-src",
+                    str(prefixed_dir),
+                    "--problems-file",
+                    "",
+                    "--forbid-title-prefixes",
+                ]
+            )
+            == 1
+        )
 
     def test_feature_comparison_matrix_sync_and_gfm_columns(self) -> None:
         """Assert Feature Comparison has 9 columns (with OpenAI Symphony) and stays in sync."""

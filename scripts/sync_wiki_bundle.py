@@ -57,6 +57,7 @@ _WIKI_SLUG_ALIAS_PAIRS: Final[tuple[tuple[str, str], ...]] = (
 )
 DEFAULT_OUT_FILE = "kanban/web/src/features/docs-center/wikiManifest.ts"
 DEFAULT_PUBLIC_DIR = "kanban/web/public"
+MAX_ALIAS_HOPS: Final[int] = 8
 
 CHAPTER_TAXONOMY: dict[str, dict[str, str]] = {
     "home": {
@@ -343,7 +344,7 @@ def parse_sidebar(sidebar_content: str) -> tuple[list[dict[str, Any]], dict[str,
         if item_match and current_category:
             title = item_match.group(1).strip()
             target = item_match.group(2).strip()
-            target_slug = target.replace(".md", "")
+            target_slug = target.split("#", 1)[0].removesuffix(".md")
             current_category["chapters"].append({"title": title, "file": target_slug})
             file_to_category[target_slug.lower()] = current_category["name"]
 
@@ -624,39 +625,144 @@ def sync_wiki_images(wiki_path: Path, public_dir: Path) -> int:
     return copied
 
 
-def load_chapters_from_wiki(wiki_path: Path, file_to_cat: dict[str, str]) -> list[dict[str, Any]]:
-    """Scan and parse markdown files from the wiki directory."""
-    chapters: list[dict[str, Any]] = []
-    all_files = [f for f in sorted(wiki_path.glob("*.md")) if not f.stem.startswith("_")]
-    home_files = [f for f in all_files if f.stem.lower() == "home"]
-    other_files = [f for f in all_files if f.stem.lower() != "home"]
-    md_files = home_files + other_files
-    order_idx = 1
+def _build_slug_alias_map() -> dict[str, str]:
+    """Build normalized lowercase alias -> target slug mapping."""
+    return {k.lower().strip(): v.lower().strip() for k, v in _WIKI_SLUG_ALIAS_PAIRS}
 
-    for md_file in md_files:
+
+def resolve_slug_alias(
+    slug: str,
+    slug_aliases: dict[str, str],
+    known_slugs: set[str] | dict[str, Any],
+    *,
+    max_hops: int = MAX_ALIAS_HOPS,
+) -> str:
+    """Resolve a slug through up to max_hops transitive aliases with cycle detection."""
+    current = slug.lower().strip()
+    visited = {current}
+    for _ in range(max_hops):
+        if current in known_slugs:
+            return current
+        next_slug = slug_aliases.get(current, "").lower().strip()
+        if not next_slug or next_slug in visited:
+            return current
+        visited.add(next_slug)
+        current = next_slug
+    return current
+
+
+def _resolve_chapter_taxonomy(
+    slug: str,
+    title: str,
+    file_to_cat: dict[str, str],
+    alias_map: dict[str, str],
+) -> dict[str, str]:
+    """Resolve chapter taxonomy directly or via renamed-slug aliases in _WIKI_SLUG_ALIAS_PAIRS."""
+    if slug in CHAPTER_TAXONOMY:
+        return CHAPTER_TAXONOMY[slug]
+
+    forward_target = resolve_slug_alias(slug, alias_map, CHAPTER_TAXONOMY)
+    if forward_target in CHAPTER_TAXONOMY:
+        return CHAPTER_TAXONOMY[forward_target]
+
+    for candidate_slug, taxonomy in CHAPTER_TAXONOMY.items():
+        if resolve_slug_alias(candidate_slug, alias_map, {slug}) == slug:
+            return taxonomy
+
+    return {
+        "category": (
+            "guide"
+            if title.startswith("[Guide]")
+            else ("architectural" if title.startswith("[Architectural]") else "informational")
+        ),
+        "track": file_to_cat.get(slug, "Feature & Field Reference"),
+        "subtrack": "General",
+        "audience": "Developers & Operators",
+    }
+
+
+def _append_sidebar_target(
+    raw_target: str,
+    files_by_slug: dict[str, Path],
+    alias_map: dict[str, str],
+    ordered_slots: list[str],
+    seen_slots: set[str],
+) -> None:
+    """Resolve and append a single _Sidebar.md chapter target if not already scheduled."""
+    if not raw_target or raw_target in seen_slots:
+        return
+    if raw_target == "configuration-value-reference" or raw_target in files_by_slug:
+        ordered_slots.append(raw_target)
+        seen_slots.add(raw_target)
+        return
+    resolved_target = resolve_slug_alias(raw_target, alias_map, files_by_slug)
+    if resolved_target in files_by_slug and resolved_target not in seen_slots:
+        ordered_slots.append(resolved_target)
+        seen_slots.add(resolved_target)
+
+
+def _collect_sidebar_ordered_slugs(
+    files_by_slug: dict[str, Path],
+    sidebar_categories: list[dict[str, Any]] | None,
+    alias_map: dict[str, str],
+) -> list[str]:
+    """Compute chapter order: home first, _Sidebar.md sequence, unlisted sorted, config ref."""
+    ordered_slots: list[str] = []
+    seen_slots: set[str] = set()
+
+    if "home" in files_by_slug:
+        ordered_slots.append("home")
+        seen_slots.add("home")
+
+    for cat in sidebar_categories or ():
+        for ch in cat.get("chapters", []):
+            _append_sidebar_target(
+                str(ch.get("file", "")).lower().strip(),
+                files_by_slug,
+                alias_map,
+                ordered_slots,
+                seen_slots,
+            )
+
+    for slug in sorted(files_by_slug):
+        if slug not in seen_slots:
+            ordered_slots.append(slug)
+            seen_slots.add(slug)
+
+    if "configuration-value-reference" not in seen_slots:
+        ordered_slots.append("configuration-value-reference")
+
+    return ordered_slots
+
+
+def load_chapters_from_wiki(
+    wiki_path: Path,
+    file_to_cat: dict[str, str],
+    sidebar_categories: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Scan and parse markdown files from the wiki directory in reading-journey order."""
+    files_by_slug = {
+        md_file.stem.lower(): md_file
+        for md_file in sorted(wiki_path.glob("*.md"))
+        if not md_file.stem.startswith("_")
+    }
+    alias_map = _build_slug_alias_map()
+    ordered_slots = _collect_sidebar_ordered_slugs(files_by_slug, sidebar_categories, alias_map)
+
+    chapters: list[dict[str, Any]] = []
+    for order_idx, slug in enumerate(ordered_slots, start=1):
+        if slug == "configuration-value-reference" and slug not in files_by_slug:
+            chapters.append(build_config_chapter(order_idx))
+            continue
+
+        md_file = files_by_slug[slug]
         name = md_file.stem
         raw_content = md_file.read_text(encoding="utf-8")
         clean_content = sanitize_dashes(raw_content)
 
-        slug = name.lower()
         sections, extracted_title, summary = extract_sections_and_summary(clean_content)
         title = extracted_title or name.replace("-", " ")
-
-        taxonomy = CHAPTER_TAXONOMY.get(
-            slug,
-            {
-                "category": (
-                    "guide"
-                    if title.startswith("[Guide]")
-                    else (
-                        "architectural" if title.startswith("[Architectural]") else "informational"
-                    )
-                ),
-                "track": file_to_cat.get(slug, "Feature & Field Reference"),
-                "subtrack": "General",
-                "audience": "Developers & Operators",
-            },
-        )
+        taxonomy = _resolve_chapter_taxonomy(slug, title, file_to_cat, alias_map)
 
         chapters.append(
             {
@@ -672,9 +778,7 @@ def load_chapters_from_wiki(wiki_path: Path, file_to_cat: dict[str, str]) -> lis
                 "content": clean_content,
             }
         )
-        order_idx += 1
 
-    chapters.append(build_config_chapter(order_idx))
     return chapters
 
 
@@ -786,14 +890,27 @@ export function resolveChapterSlug(slugOrAlias: string): string {{
   while (normalized.startsWith('#')) {{
     normalized = normalized.slice(1);
   }}
-  if (CHAPTER_BY_SLUG[normalized]) {{
-    return normalized;
+  const maxHops = {MAX_ALIAS_HOPS};
+  const visited = new Set<string>([normalized]);
+  let current = normalized;
+  for (let hop = 0; hop < maxHops; hop += 1) {{
+    if (Object.prototype.hasOwnProperty.call(CHAPTER_BY_SLUG, current)) {{
+      return current;
+    }}
+    const rawNext = Object.prototype.hasOwnProperty.call(SLUG_ALIASES, current)
+      ? SLUG_ALIASES[current]
+      : undefined;
+    if (!rawNext) {{
+      return current;
+    }}
+    const nextSlug = rawNext.toLowerCase().trim();
+    if (!nextSlug || visited.has(nextSlug)) {{
+      return current;
+    }}
+    visited.add(nextSlug);
+    current = nextSlug;
   }}
-  const aliased = SLUG_ALIASES[normalized];
-  if (aliased) {{
-    return aliased;
-  }}
-  return normalized;
+  return current;
 }}
 
 export function getChapter(slugOrAlias: string): WikiChapter | undefined {{
@@ -851,7 +968,7 @@ def sync_wiki(
 
     copied_images = sync_wiki_images(wiki_path, public_path)
 
-    chapters = load_chapters_from_wiki(wiki_path, file_to_cat)
+    chapters = load_chapters_from_wiki(wiki_path, file_to_cat, categories_spec)
     ts_code = generate_manifest_ts(chapters, slug_aliases, categories_spec)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
