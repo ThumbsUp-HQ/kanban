@@ -210,18 +210,21 @@ def test_feature_comparison_markdown_parity() -> None:
     """Verify 1:1 parity between docs/FEATURE_COMPARISON.md and wiki Feature-Comparison.md."""
     assert DOCS_FC_PATH.exists(), f"Missing {DOCS_FC_PATH}"
     docs_lines = DOCS_FC_PATH.read_text(encoding="utf-8").splitlines()
-    assert docs_lines[0] == "# Feature Comparison"
+    assert docs_lines[0] == "# Comparing 👍kanban against the others"
 
     if WIKI_FC_PATH.exists():
         wiki_lines = WIKI_FC_PATH.read_text(encoding="utf-8").splitlines()
-        assert wiki_lines[0] == "# [Informational] Feature Comparison Matrix (50 Features)"
+        assert wiki_lines[0] == "# Comparing 👍kanban against the others"
         # All lines from line 2 onwards must match with 100% identical content
         assert docs_lines[1:] == wiki_lines[1:], (
             "Parity mismatch between docs and wiki Feature-Comparison"
         )
     else:
         manifest_text = WIKI_MANIFEST_PATH.read_text(encoding="utf-8")
-        assert "[Informational] Feature Comparison Matrix (50 Features)" in manifest_text
+        assert (
+            "Comparing 👍kanban against the others" in manifest_text
+            or "Comparing \\ud83d\\udc4dkanban against the others" in manifest_text
+        )
 
 
 def test_feature_comparison_tables_and_shipped_status() -> None:
@@ -427,7 +430,10 @@ def test_wiki_manifest_synchronization() -> None:
     """Assert wikiManifest.ts contains synchronized feature comparison content."""
     assert WIKI_MANIFEST_PATH.exists()
     manifest_text = WIKI_MANIFEST_PATH.read_text(encoding="utf-8")
-    assert "Feature Comparison Matrix" in manifest_text
+    assert (
+        "Comparing 👍kanban against the others" in manifest_text
+        or "Comparing \\ud83d\\udc4dkanban against the others" in manifest_text
+    )
     assert "Atomic Agent Lease & Fencing" in manifest_text
     assert "Inline Editor AI Autocomplete" in manifest_text
     assert "Skeptic's FAQ & Methodology Notes" in manifest_text

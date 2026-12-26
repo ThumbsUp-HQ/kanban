@@ -1,19 +1,18 @@
 # 👍kanban
 
-**The Apache-2.0, Zero-Trust Kanban Built for Humans and Coding Agents**
-
-*Enterprise boards, hierarchical docs, and stickies backed by PostgreSQL `FORCE RLS`, 25 low-token MCP tools across 3 isolated surfaces, and zero SaaS AI paywalls.*
+**Open-source project boards, nested docs, and AI agent workflows without SaaS paywalls.**
+Run an Apache-2.0 engineering workspace with Google/OIDC SSO, Passkeys, database-enforced privacy, and low-token coding agent tools locally in one Docker command.
 
 [![Release](https://img.shields.io/github/v/release/ThumbsUp-HQ/kanban?include_prereleases&sort=semver&style=flat-square&label=Release&labelColor=111827&color=2563eb)](https://github.com/ThumbsUp-HQ/kanban/releases)
 [![Docker Hub](https://img.shields.io/docker/pulls/adamoutler/thumbs-up-kanban?style=flat-square&label=Docker%20Hub&labelColor=111827&color=0ea5e9)](https://hub.docker.com/r/adamoutler/thumbs-up-kanban)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2563eb?style=flat-square&labelColor=111827)](./LICENSE)
+[![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
+[![Combined Coverage (>=95% Gate)](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=coverage)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
+<br/>
 [![Python 3.12+ | FastAPI](https://img.shields.io/badge/Python-3.12%2B%20%7C%20FastAPI-009688?style=flat-square&labelColor=111827)](./pyproject.toml)
 [![PostgreSQL 16 | FORCE RLS](https://img.shields.io/badge/PostgreSQL%2016-FORCE%20RLS-336791?style=flat-square&labelColor=111827)](./docs/SECURITY.md)
-[![MCP 2025-06-18 | 3 Surfaces | 25 Tools](https://img.shields.io/badge/MCP%202025--06--18-3%20Surfaces%20%7C%2025%20Tools-6f42c1?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture)
-<br/>
-[![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
+[![MCP 2025-06-18 | 3 Surfaces | 25 Tools](https://img.shields.io/badge/MCP%202025--06--18-3%20Surfaces%20%7C%2025%20Tools-6f42c1?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/wiki/Connecting-Coding-Agents-via-MCP)
 [![Dash CI: 12-Job Verified Logs](https://img.shields.io/badge/Dash%20CI-12--Job%20Verified%20Logs-16a34a?style=flat-square&labelColor=111827)](https://dash.hackedyour.info)
-[![Combined Coverage (>=95% Gate)](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=coverage)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
 [![STRIDE & FORCE RLS Security Gate](https://img.shields.io/badge/Security%20Gate-STRIDE%20%26%20FORCE%20RLS-15803d?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
 [![<20ms RLS SLA Perf Budgets](https://img.shields.io/badge/Perf%20Budgets-%3C20ms%20RLS%20SLA-0f766e?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
 <br/>
@@ -29,24 +28,12 @@
 [![Zero Copyleft Supply-Chain Gate](https://img.shields.io/badge/Supply%20Chain-Zero%20Copyleft%20Gate-15803d?style=flat-square&labelColor=111827)](./scripts/license_gate.py)
 [![SHA-384 Frontend SRI & Zero-Telemetry CSP](https://img.shields.io/badge/Browser%20Hardening-SHA--384%20SRI%20%26%20CSP-0f766e?style=flat-square&labelColor=111827)](./docs/SECURITY.md)
 
-Most issue trackers bolt AI onto a per-seat SaaS paywall and wrap 70 to 120+ REST endpoints into a context-burning MCP server. **👍kanban** (`thumbs-up-kanban`) flips the stack: **Security is Priority #0**, **Agent-First Ergonomics are Priority #1**, and **Breathable UI is Priority #2**. Run a full 5-view engineering workspace (`Board`, `List`, `Table`, `Calendar`, `Timeline`), `ltree` Docs, and Project Stickies in one `Apache-2.0` container with embedded PostgreSQL 16 + `pgvector`, Multi-Card OIDC/LDAPS/Passkeys, and native `OpenAI`, `Gemini`, `Ollama`, `Codex`, `Claude Code`, and `Antigravity` workflow gates.
-
 > **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
 
-[Getting Started](#getting-started) | [Quick Start (60s)](#quick-start-in-60-seconds) | [Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) | [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) | [CI/CD Status](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions) | [Full Start Guide (Wiki)](#full-start-guide-and-documentation) | [Feature Comparison](#features-comparison) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Architecture](#system-architecture) | [Engineering & CI/CD](#how-we-engineer-and-certify-every-commit) | [Local Dev & CLI](#local-development-and-cli-validation)
+[Getting Started](#getting-started) | [Quick Start (60s)](#quick-start-in-60-seconds) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Import Jira/Linear/GitHub](#1-click-switching-from-jira-linear-github-issues-and-plane) | [Compare Trackers](#compare-kanban-against-other-trackers) | [Documentation Map](#documentation-map) | [Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) | [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) | [CI/CD Status](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions) | [Architecture](#system-architecture) | [Engineering & CI/CD](#how-we-engineer-and-certify-every-commit) | [Local Dev & CLI](#local-development-and-cli-validation)
 
-![👍kanban 2D swimlane board showing State columns, Priority lanes (Urgent and High), and active filter chips](kanban/web/public/docs-images/29-filter-and-2d-swimlanes.png)
-*2D swimlane board (`State` x `Priority`) with active `Urgent` and `High` filter chips across `Backlog`, `Todo`, `In Progress`, and `In Review`.*
-
----
-
-## Why You Need 👍kanban
-
-- **Zero SaaS AI or SSO Paywalls:** Multi-Card `OIDC`, `LDAPS`, `WebAuthn` Passkeys, immutable audit logs, custom fields, and BYOK/local AI ship free in the `Apache-2.0` core.
-- **No More MCP Context Collapse:** Instead of dumping 30,000 to 60,000+ schema tokens of raw REST wrappers into an LLM window, **25 intent-driven MCP tools** across **3 isolated surfaces** return compact YAML with `summary`, `standard`, and `full` detail tiers (LOD, `>=78%` token reduction vs JSON).
-- **Authorization Enforced in PostgreSQL, Not Just Middleware:** Every tenant table enforces `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), fails closed without bound session context, normalizes `404` responses to a 25ms timing floor, and exposes effective readers via the `🛡️` Access Inspector pill.
-- **Boards, Docs, and Stickies in One Graph:** Issues, `ltree` Docs, and 6-color Project Stickies share one unified PostgreSQL cross-entity object graph (Universal Object Graph) storing canonical UTF-8 Markdown only, with 1-click ACL-preserving Sticky-to-Doc promotion (`💡📄`) and an automated 6-class Link Auditor.
-- **Safe, Non-Blocking Agent Execution:** Run `agy -p`, `codex exec -s read-only -`, `gemini-cli`, or `claude-code` over read-only repository mounts via direct stdin-pipe CLI runners (zero-shell `execve`), or hold workflow transitions on provisional async gates (`⏳🤖` -> `✅🤖` / `🛑🤖`) without locking human work.
+![👍kanban Board view showing Backlog, Todo, In Progress, and In Review columns with priority pills, assignee badges, and 5 project views](kanban/web/public/docs-images/06-board-view.png)
+*Platform Core Kanban board with one-click switching across `Issues`, `Board`, `Table`, `Calendar`, and `Timeline`, column WIP counters, `States: Actionable (4)` filtering, and `Ctrl+K` global search.*
 
 ---
 
@@ -70,21 +57,13 @@ the password and MCP token tabs.
 - **What your agent never touches:** Global home/system directories (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`), your master password, MFA passkeys/TOTP secrets, or plaintext MCP tokens after minting.
 - **Where you take over:** Complete the 2-tab human custody handover in your browser: Tab 1 rotates your initial password / MFA (`/settings/profile?onboarding=password#change-password`) and Tab 2 mints your scoped MCP key (`/settings/mcp?scope=project&onboarding=token`).
 
-### Point Your Agent at This Page
-
-Prefer to point your coding agent directly at this README instead? Copy and paste this prompt:
-
-```text
-Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose from Docker Hub, Option 2 direct GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token to build the /setup?token=... claim URL, and walk me through completing the setup wizard and connecting my coding agent via /llms.txt.
-```
-
 ### Quick Start in 60 Seconds
 
-Choose one of three validated single-container installation tracks below. All three tracks start the same container name (`thumbs-up-kanban`) bound to loopback `127.0.0.1:8080` with persistent PostgreSQL 16 + `pgvector` storage in `kanban_data:/var/lib/kanban/data`, ephemeral runtime state in `/run/kanban` (`tmpfs`), and a shared first-boot claim flow.
+Prefer to boot Docker yourself? Pick Docker Compose (recommended) or `docker run` below. All three tracks bind strictly to `127.0.0.1:8080` with persistent PostgreSQL 16 + `pgvector` storage in `kanban_data:/var/lib/kanban/data`.
 
-#### Option 1: Docker Compose from Docker Hub (Recommended Premier Path)
+#### Option 1: Docker Compose from Docker Hub (Recommended)
 
-Save the following standalone `compose.yaml` into an **empty directory** (or use [`deploy/standalone/compose.yaml`](./deploy/standalone/compose.yaml) from a cloned repository) and run `docker compose up -d --wait`:
+Save this `compose.yaml` into an **empty directory** and run `docker compose up -d --wait`:
 
 ```yaml
 services:
@@ -119,18 +98,16 @@ volumes:
 ```
 
 ```bash
-# In an empty directory containing the standalone compose.yaml above:
+# In an empty directory containing compose.yaml:
 docker compose up -d --wait
 
-# Or from a cloned repository root, always target deploy/standalone/compose.yaml:
+# From a cloned repository root, always pass -f deploy/standalone/compose.yaml:
 docker compose -f deploy/standalone/compose.yaml up -d --wait
 ```
 
-> **Warning (Cloned Repo Root `docker-compose.yml`):** Do **not** run bare `docker compose up -d` in the cloned repository root. The root `docker-compose.yml` defines the 9-service, 5-network production stack (requiring `deploy/secrets/` and Caddy TLS). Always pass `-f deploy/standalone/compose.yaml` when running from the repository checkout.
+> **Cloned Repo Warning:** Never run bare `docker compose up -d` in the cloned repository root. The root `docker-compose.yml` defines the 9-service multi-container stack. Pin an immutable tag like `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `KB_IMAGE=adamoutler/thumbs-up-kanban:0.1.0`) for deterministic production upgrades, and leave `KB_WEBAUTHN_RP_ID` unset so WebAuthn auto-derives cleanly from `KB_PUBLIC_ORIGIN`.
 
-> **Pinning a Stable Release Tag:** For production or deterministic upgrades, pin an immutable SemVer release tag `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `KB_IMAGE=adamoutler/thumbs-up-kanban:0.1.0` or `vX.Y.Z` release tags) published alongside CycloneDX 1.5 SBOM and SHA-256 checksums on [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) and [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags). Notice `KB_WEBAUTHN_RP_ID` is intentionally omitted so `effective_rp_id` auto-derives from `KB_PUBLIC_ORIGIN` without startup `ValueError` mismatches.
-
-Prefer plain `docker run` from Docker Hub without Compose? Run:
+Prefer plain `docker run` from Docker Hub?
 
 ```bash
 docker run -d \
@@ -149,185 +126,130 @@ docker run -d \
   adamoutler/thumbs-up-kanban:latest
 ```
 
-#### Option 2: Build and Run Directly from GitHub (`docker run`, Zero Clone Required)
-
-Build the `standalone` image directly from GitHub without cloning locally. Pass the `.git` repository URL (`https://github.com/ThumbsUp-HQ/kanban.git#main`), because `docker build` requires a Git remote URL rather than a GitHub archive tarball URL:
+#### Option 2: Build and Run Directly from GitHub (Zero Clone Required)
 
 ```bash
 docker build --target standalone -t thumbs-up-kanban:github https://github.com/ThumbsUp-HQ/kanban.git#main
-
 docker run -d \
-  --name thumbs-up-kanban \
-  --restart unless-stopped \
-  --stop-timeout 15 \
-  -p 127.0.0.1:8080:8080 \
-  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
-  -v kanban_data:/var/lib/kanban/data \
-  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
-  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
-  --health-interval=30s \
-  --health-timeout=5s \
-  --health-retries=3 \
-  --health-start-period=45s \
+  --name thumbs-up-kanban --restart unless-stopped --stop-timeout 15 \
+  -p 127.0.0.1:8080:8080 -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
+  -v kanban_data:/var/lib/kanban/data --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
   thumbs-up-kanban:github
 ```
 
-#### Option 3: Build and Run from Local Source (`docker run` with Git Provenance)
-
-From a local `git clone`, embed commit SHA, commit count, and UTC build timestamp into the `standalone` image:
+#### Option 3: Build and Run from Local Source (with Git Provenance)
 
 ```bash
-docker build \
-  --target standalone \
+docker build --target standalone \
   --build-arg KB_GIT_COMMIT="$(git rev-parse --short=12 HEAD)" \
   --build-arg KB_GIT_COMMIT_COUNT="$(git rev-list --count HEAD)" \
   --build-arg KB_BUILD_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   -t thumbs-up-kanban:local .
-
 docker run -d \
-  --name thumbs-up-kanban \
-  --restart unless-stopped \
-  --stop-timeout 15 \
-  -p 127.0.0.1:8080:8080 \
-  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
-  -v kanban_data:/var/lib/kanban/data \
-  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
-  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
-  --health-interval=30s \
-  --health-timeout=5s \
-  --health-retries=3 \
-  --health-start-period=45s \
+  --name thumbs-up-kanban --restart unless-stopped --stop-timeout 15 \
+  -p 127.0.0.1:8080:8080 -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
+  -v kanban_data:/var/lib/kanban/data --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
   thumbs-up-kanban:local
 ```
 
 ### First-Boot Claim Flow (Zero Default Passwords)
 
-👍kanban refuses to ship default `admin/admin` credentials and intentionally redacts the setup token (`[REDACTED:SETUP_TOKEN]`) from `docker logs` stdout.
+👍kanban ships zero default `admin/admin` passwords and redacts setup tokens (`[REDACTED:SETUP_TOKEN]`) from `docker logs`.
 
-1. **Wait for healthy startup** (embedded Unix-socket PostgreSQL 16 initializes automatically and Uvicorn drops to UID `65532` on port `8080`):
-   ```bash
-   docker logs -f thumbs-up-kanban
-   ```
-2. **Print the single-use 256-bit setup URL** (`kb_setup_*`, 60-minute TTL, mode `0600`) with newline-safe `printf`:
+1. **Print your single-use setup link** once healthy:
    ```bash
    printf 'http://localhost:8080/setup?token=%s\n' "$(docker exec thumbs-up-kanban cat /run/kanban/setup_token)"
    ```
-   (If you set a custom `KB_PUBLIC_ORIGIN`, replace `http://localhost:8080` with that exact origin.)
-3. **Open the full `/setup?token=<TOKEN>` URL in your browser** (never navigate to bare `/setup` without `?token=...`, which displays an invalid link screen; the page strips `?token=` from browser history immediately after loading):
-   - **`http://localhost:8080`:** Both **Passkeys (WebAuthn)** and **Authenticator App (TOTP)** are supported.
-   - **`http://127.0.0.1:8080` or `http://<LAN_IP>:8080`:** Select **Authenticator App (TOTP)** in Step 2. W3C WebAuthn forbids non-localhost plain HTTP origins and raw IP `rp.id` values (`127.0.0.1` or LAN IPs), and the wizard automatically selects TOTP on plain non-localhost HTTP. Set `KB_PUBLIC_ORIGIN=http://<LAN_IP>:8080` and leave `KB_WEBAUTHN_RP_ID` unset so `effective_rp_id` derives cleanly.
-   - **HTTPS FQDN Reverse Proxy:** Set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_TRUSTED_PROXIES=<PROXY_CIDR>` (empty `""` / disabled by default; for example `127.0.0.1/32` or your proxy CIDR). Both Passkeys and TOTP work cleanly.
-4. **Complete all 3 wizard steps:**
-   - Step 1: Create the initial `SERVER_ADMIN` account (14+ character password minimum) and first workspace/project.
-   - Step 2: Enroll mandatory MFA (WebAuthn Passkey or Authenticator App / TOTP).
-   - Step 3: Store your 10 one-time recovery codes before entering the workspace.
-
-> **Deployment Accuracy Note:** `adamoutler/thumbs-up-kanban:latest` runs this repository's `Dockerfile` `standalone` stage on port `8080` with persistent state (`STOR-01..08` under `KB_DATA_DIR=/var/lib/kanban/data/*`: PostgreSQL `pgdata`, `0600` CSPRNG keyring, `attachments_data`, `git_mirrors_data`, `backups_data`, and `imports_data`, with zero `/tmp` production defaults) stored in `/var/lib/kanban/data`. Omitting `-v kanban_data:/var/lib/kanban/data` triggers an ephemeral storage warning in logs and the UI header. Repository Forgejo CI publishes `adamoutler/thumbs-up-kanban:latest` and SemVer tags `adamoutler/thumbs-up-kanban:<X.Y.Z>`. Standalone is the turnkey single-container runtime today; for hardened 5-network production topology and encrypted `KBBAK1` promotion (with `MASTER_KEK`/`KB_AUTH_PEPPER` carryover on DB restore), see the [Full Start Guide on the Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
+2. **Open the full `/setup?token=<TOKEN>` link in your browser** (never navigate to bare `/setup` without `?token=...`):
+   - **On `http://localhost:8080` or HTTPS (`https://kanban.example.com`):** Both **Passkey (WebAuthn)** and **Authenticator App (TOTP)** work. For HTTPS proxies, set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_TRUSTED_PROXIES=<PROXY_CIDR>` (disabled by default).
+   - **On `http://127.0.0.1:8080` or a LAN IP:** Select **Authenticator App (TOTP)** in Step 2 (browsers restrict WebAuthn Passkeys on raw IP origins).
+3. **Complete the 3-step wizard:** Create your admin account (14+ char password) and initial project, enroll 2FA, and save your 10 one-time recovery codes. Read the full walkthrough in [Getting Started with 👍kanban](https://github.com/ThumbsUp-HQ/kanban/wiki/Getting-Started).
 
 ### Connect Your Agent via /llms.txt on Your Deployment
 
-Every running `👍kanban` deployment serves machine-readable agent instructions at **`<your-deployment-origin>/llms.txt`** (for example `http://localhost:8080/llms.txt` or `https://kanban.example.com/llms.txt`), alongside `/llms-full.txt` and `/llms-skills/*.md`. Inside the web UI, you can also copy the canonical onboarding prompt and manage scoped keys under **Settings -> MCP Access** and **About -> Agent Instructions (`/llms.txt`)**.
-
-Point your coding agent at your live deployment's `/llms.txt` so it discovers `/mcp/agent`, `/mcp/docs`, and `/mcp/admin`, runs the 3-axis onboarding interview (Execution Mode, Model/Quota Strategy, and QA Rigor), and configures `.agents/skills/` and `AGENTS.md` strictly in your local project folder:
+Every running 👍kanban deployment serves live machine-readable instructions at **`<your-origin>/llms.txt`** (plus `/llms-full.txt` and `/llms-skills/*.md`), or copy the onboarding prompt and mint keys inside **Settings -> MCP Access** and **About -> Agent Instructions (`/llms.txt`)**:
 
 ```text
 Read http://localhost:8080/llms.txt, learn 👍kanban's ticket workflow and MCP endpoints (/mcp/agent, /mcp/docs, /mcp/admin), interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), Model/Quota Strategy (Quota-Sipping, Hybrid, or Unconstrained), and QA Rigor, and save my preferences strictly to the local project folder (.agents/skills/ and AGENTS.md) - do NOT modify global home/system directories (~/.claude, ~/.codex, ~/.gemini, ~/.agents) unless I explicitly request global installation.
 ```
 
----
+### Point Your Agent at This Page
 
-## Full Start Guide and Documentation
+Prefer to have your coding agent deploy Docker for you directly from this README?
 
-Read the complete installation, authentication, MCP integration, and production operations manual in the **[👍kanban Project Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki)**.
-
-| Guide | What It Covers |
-| :--- | :--- |
-| **[Wiki Home & Onboarding](https://github.com/ThumbsUp-HQ/kanban/wiki/Home)** | Full start guide, UI tour, keyboard shortcuts, and architectural entry points |
-| **[System Topology & Multi-Container Architecture](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture)** | 5-network production isolation (`edge_net`, `app_net`, `data_net`, `sandbox_net`, `egress_llm_net`), Caddy TLS 1.3, and `Valkey 8` |
-| **[Three-Surface MCP Server](https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture) & [Tools Reference](https://github.com/ThumbsUp-HQ/kanban/wiki/MCP-Tools-Reference)** | `/mcp/agent`, `/mcp/docs`, `/mcp/admin`, OAuth 2.1 + PKCE `S256`, compact detail-tier YAML (LOD), and explicit `CredentialBoundary` key scoping |
-| **[Zero-Trust Security](https://github.com/ThumbsUp-HQ/kanban/wiki/Zero-Trust-Security-and-Access-Visibility) & [Multi-Card Auth Studio](https://github.com/ThumbsUp-HQ/kanban/wiki/Multi-Card-Authentication-Studio)** | PostgreSQL `FORCE RLS`, OIDC/OAuth2/LDAPS/Passkeys, multi-factor admin step-up gates (AAL2), and `🛡️` Access Inspector |
-| **[Scripted Workflows & Transition Helpers](https://github.com/ThumbsUp-HQ/kanban/wiki/Scripted-Workflows-and-Transition-Helpers)** | Wasmtime validators, `nsjail` sandboxes, and `:ro` async agent transition gates |
-| **[Production Promotion & Backup](https://github.com/ThumbsUp-HQ/kanban/wiki/Production-Promotion-and-Backup-Runbook) & [Migration Runbook](https://github.com/ThumbsUp-HQ/kanban/wiki/Migration-and-Cutover-Runbook)** | `kanban-ctl` AES-256-GCM `.kbbak` archives, standalone promotion, and importers |
-
----
-
-## Features Comparison
-
-Every Kanban board looks identical until you inspect who controls the auth cards, who pays the metered AI credit tax, and what happens when an autonomous agent opens 100 JSON tools.
-
-**Legend:** `✅` Included in core | `🆓🔌` Free external add-on / separate server | `⚠️` Partial / capped / local-only / conditional | `💰` Paid per-seat tier | `💸` Extra product or metered usage credits | `❌` Not supported
-
-| Capability | 👍kanban | Jira (Cloud) | Linear | Plane | GitHub Projects | Vibe Kanban |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **License & Self-Hosting** | ✅ Apache-2.0 (Self-hosted) | ❌ Proprietary SaaS (1) | ❌ Cloud-only SaaS | ⚠️ AGPLv3 CE / Commercial | ⚠️ Proprietary (2) | ✅ Apache-2.0 (Local-first) (3) |
-| **1-Command Standalone + Prod Stack** | ✅ Standalone PG16 (5-net Compose preview) (4) | ❌ Cloud-only | ❌ Cloud-only | ⚠️ Multi-container only | ❌ SaaS / GHES VM | ⚠️ Local CLI (+ remote Compose) |
-| **OIDC, LDAPS & Passkey Auth** | ✅ Core (Multi-Card Studio) | 💸 Paid (Atlassian Guard) | 💰 SAML SSO Enterprise (Passkeys core) | 💰 Paid Commercial tiers | 💰 Org SSO Enterprise (Passkeys core) | ❌ Single-user local |
-| **Database Tenant Isolation (Row-Level Security)** | ✅ Postgres `FORCE RLS` + 🛡️ Pill | ❌ App-layer RBAC | ❌ App-layer only | ❌ App-layer RBAC | ❌ Org/Repo ACLs | ❌ Local SQLite |
-| **Immutable Audit Ledger** | ✅ Core (SHA-256 hash-chained) | 💰 Paid (Guard adds org logs) | 💰 Enterprise only | 💰 Paid Commercial tiers | 💰 Enterprise only | ❌ None |
-| **MCP Server Architecture** | ✅ 3 Intent Surfaces (25 tools) | 🆓🔌 Rovo MCP (5) | ✅ Remote SaaS MCP | 🆓🔌 External (`~30` tools) | 🆓🔌 External (52 default) (6) | ✅ Built-in (`--mcp`) |
-| **Token-Efficient Detail Tiers & 2-Stage Delete** | ✅ Core (`>=78%` cut, blast-hash) | ❌ JSON / single-step | ❌ JSON / single-step | ❌ JSON / single-step | ❌ JSON / single-step | ❌ JSON / local |
-| **AI Providers & Air-Gap Mode** | ✅ BYOK (OpenAI/Gemini) + Ollama | 💰 Paid tiers + 💸 Rovo credits (5) | 💰 Business+ AI ($16+/seat) | 💰 Air-gap Enterprise only | ⚠️ Copilot Free cap / Paid ($10-$39+) | ✅ Local agent CLIs |
-| **Async Read-Only Repo Transition Gates** | ✅ Core (`⏳🤖` hold + snap-back) | ❌ Paid automation rules | ❌ Webhooks / Business agents | ❌ Paid workflows / webhooks | 💸 Actions / Rulesets | ⚠️ RW git worktree runner |
-| **Inline Editor AI Autocomplete** | ✅ Core (`<20ms` ctx + BYOK/local LLM) (8) | 💸 Rovo prompt/chat assist | 💰 Triage/drafting AI (no FIM) | 💰 Plane AI prompt/chat assist | 💸 Paid Copilot IDE/Issues | ❌ None (IDE/CLI agents) |
-| **Canonical Markdown & Paste-Jacking Guard** | ✅ Core (100% MD + hidden-DOM pruner) | ❌ ADF JSON | ⚠️ Markdown (no pruner) | ❌ HTML/JSON | ⚠️ Markdown (no pruner) | ⚠️ Local Markdown |
-| **Views & Knowledge Lifecycle** | ✅ 5 Views + 2D Swimlanes + Stickies->Docs | ⚠️ Split Confluence/Whiteboards (<=10 free) | ⚠️ List/Board/Roadmap + Docs (250 free cap) | ⚠️ 5 Views + Pages (CE, adv. paid) (7) | ⚠️ 3 Views (no Calendar/Hard WIP) | ⚠️ Board via self-hosted remote (3) |
-| **Admin Sandboxed Scripts & Link Auditor** | ✅ Core (Wasm/nsjail + 6-class auditor) | 💸 Paid Marketplace apps | ❌ None | ❌ None | ❌ None | ❌ None |
-
-> **Notes:** (1) Jira Data Center ended new sales on March 30, 2026 and reaches End of Life on March 28, 2029. (2) Self-hosted GitHub Enterprise Server requires Enterprise licensing ($21/user/mo). (3) Following Bloop's April 10, 2026 shutdown notice and May 2026 hosted cloud wind-down, Vibe Kanban (`v0.1.44`/`v0.1.47`) removed local Kanban boards from standalone `npx vibe-kanban` unless linked via `VK_SHARED_API_BASE` to a self-hosted `crates/remote` stack. (4) Standalone PG16 is the turnkey runtime today; `docker-compose.yml` defines the 5-network topology while its `mcp-server`/`agent-runtime` placeholder services and `script-sandbox` worker remain preview stubs. (5) Atlassian Rovo is bundled into paid Cloud tiers (excluded on Free) with pooled monthly Rovo credits and `$0.01/credit` overage billing on enriched Teamwork Graph/MCP calls. (6) `github-mcp-server` exposes 52 tools (~30.3k tokens) by default across 5 core toolsets, with `projects` disabled unless manually enabled. (7) Plane CE includes all 5 core views (`List`, `Board`, `Calendar`, `Gantt`, `Spreadsheet`) and basic Pages, while Published Views, custom Work Item Types, and advanced Wiki capabilities are gated behind commercial tiers. (8) Inline Editor AI Autocomplete performs `<20ms` server-side permission-filtered context retrieval (`app_rls_reader`) followed by provider-dependent streaming generation (`1,500ms` cloud / `3,000ms` local Ollama default timeouts); Atlassian Rovo, Plane AI, Linear AI, and GitHub Copilot provide prompt/chat or IDE-based AI generation rather than built-in BYOK web editor ghost-text completion.
->
-> Looking for the full 50-feature matrix (including OpenAI Symphony, Businessmap, Codebeamer, methodology notes, and intentional non-goals)? Read [`docs/FEATURE_COMPARISON.md`](./docs/FEATURE_COMPARISON.md) or the [Wiki Feature Comparison Matrix](https://github.com/ThumbsUp-HQ/kanban/wiki/Feature-Comparison).
+```text
+Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose from Docker Hub, Option 2 direct GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token to build the /setup?token=... claim URL, and walk me through completing the setup wizard and connecting my coding agent via /llms.txt.
+```
 
 ---
 
 ## Why Teams Switch to 👍kanban
 
-### Priority #0: Zero-Trust Security and Transparent Access
-- **PostgreSQL 16 `FORCE ROW LEVEL SECURITY`:** All tenant tables enforce `FORCE RLS` under `kanban_app` (`NOBYPASSRLS`). Zero-context queries fail closed returning `0` rows, and unreadable resources return byte-identical RFC 7807 `404` responses behind a 25ms timing floor.
-- **Ubiquitous `🛡️` Effective Access Inspector:** Every Project, Issue, Sticky, Doc, Page, and View surfaces who can access it (`Users`, synced `Groups`, active `Agents`, `Inherited Scope`, and explicit `DENY` overrides) with an inline agent kill switch.
-- **Multi-Card Auth Studio + Hardware MFA Step-Up (AAL2) Admin Enforcement:** Enable and order simultaneous `OIDC` (PKCE `S256`), `OAuth2` (with manual claim mapping for non-OIDC providers), `LDAPS/StartTLS`, `WebAuthn` Passkeys (`rp.name = "👍kanban"`), `TOTP`, and `Local Admin` (`Argon2id` + HMAC pepper) cards with `LOCKOUT_PREVENTED` safeguards and mandatory `require_admin_aal2` step-up verification on `/api/v1/admin/*`.
-- **Hostile Input and Media Sanitization:** Rejects UTF-16 lone surrogates (`INVALID_UTF8_SURROGATE`), strips hidden-DOM paste-jacking elements (`display:none`, `opacity:0`, zero-width/BiDi/Plane-14 characters), sanitizes HTML/SVG with `nh3` + `DOMPurify`, renders Mermaid inside a Web Worker, proxies external images via Dual-Auth SSRF-guarded `/api/v1/media-proxy` (signed `sig`/`exp` or authenticated session, `<= 3` DNS-pinned redirects, `KANBAN_MEDIA_PROXY_ALLOWED_HOSTS`, `<MediaViewport>` fallback), and enforces `default-src 'none'; script-src 'self'; require-trusted-types-for 'script'`.
-- **Tamper-Evident SHA-256 Activity Ledger:** `activity_records` and `activity_chain_heads` record edits, ACL changes, creator overrides, workflow verdicts, and link purges in an append-only hash chain.
+### 1. Fast Boards, 5 Views, and Stickies-to-Docs
+Switch the same backlog across **Board**, **List**, **Table** (inline editing), **Calendar**, and **Timeline** (`BLOCKS` arrows). Slice busy sprints into 2D swimlanes, expand any ticket to fullscreen without losing your place, add calculated custom fields, jot rough notes on color-coded **Stickies**, and promote mature notes into nested **Docs** with live Mermaid diagrams and permissions copied automatically.
 
-| Multi-Card Authentication Studio | `🛡️` Effective Access Inspector |
+| 2D Priority Swimlanes & Filters | Fullscreen Ticket & Custom Fields | 1-Click Sticky-to-Doc Promotion |
+| :---: | :---: | :---: |
+| ![2D swimlane board grouped by State and Priority with Urgent and High filters](kanban/web/public/docs-images/29-filter-and-2d-swimlanes.png) | ![Fullscreen work item view with Activity tabs, comment composer, and Custom Fields rail](kanban/web/public/docs-images/39-fullscreen-issue-view.png) | ![Promote Sticky to Document modal preserving explicit ACL grants with Markdown and Mermaid preview](kanban/web/public/docs-images/40-ai-sticky-doc-promotion-modal.png) |
+
+### 2. Coding Agents Without Token Bloat or Per-Seat AI Fees
+Typical MCP wrappers dump 50 to 120+ raw REST endpoints (30,000+ schema tokens) into your coding agent. 👍kanban splits **25 intent-driven tools** across **3 isolated surfaces** (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), returning compact YAML (`>=78%` fewer tokens than raw JSON) with `summary`, `standard`, and `full` detail tiers. Bring your own OpenAI or Gemini key or run 100% offline with Ollama, and attach background read-only Git QA gates that check unfinished tickets and bounce incomplete work back to `In Progress` before `Done`.
+
+| 1-Click MCP Snippets for Every Agent | Automated Read-Only "Done" QA Gate |
 | :---: | :---: |
-| ![Multi-Card Sign-in with WebAuthn Passkeys, OIDC, and Local Admin](kanban/web/public/docs-images/02-multi-card-login.png) | ![Effective Access Inspector showing Users, Groups, Agents, and explicit DENY overrides](kanban/web/public/docs-images/17-access-visibility-inspector.png) |
+| ![MCP Access Key & Config Snippet modal showing Claude Code, Cursor, Gemini CLI, Antigravity, OpenAI Codex, and OAuth 2.1 tabs](kanban/web/public/docs-images/58-mcp-client-snippets-mint.png) | ![Workflow Transition Gate Approved comment in Done ticket via local Ollama Reality-Checker agent](kanban/web/public/docs-images/66-qa-gate-positive-approved-done.png) |
+
+### 3. Enterprise SSO, Passkeys, and Database-Enforced Privacy Free
+Most trackers charge per-seat taxes for Google/OIDC SSO, Active Directory/LDAP, audit logs, and role permissions. 👍kanban ships all of them free in Apache-2.0, backed by database-enforced row permissions (`FORCE ROW LEVEL SECURITY`), a tamper-evident SHA-256 audit ledger, and the live `🛡️` Access Inspector showing exactly which people, groups, and agents can see any project, ticket, or doc.
+
+| Multi-Card SSO, LDAPS & Passkeys | Live `🛡️` Access Inspector |
+| :---: | :---: |
+| ![Kanban Workspace Sign-in showing Passkey, Google Workspace OIDC, Corporate Active Directory LDAPS, and Local Admin](kanban/web/public/docs-images/02-multi-card-login.png) | ![Effective Access Inspector showing direct Users, Groups, active Agents with Kill Switch, and explicit DENY overrides](kanban/web/public/docs-images/17-access-visibility-inspector.png) |
 
 ---
 
-### Priority #1: Agent-First Architecture and 25-Tool Isolated MCP
-- **25 Intent-Driven Tools Across 3 Isolated Surfaces:** Streamable HTTP JSON-RPC 2.0 (`MCP-Protocol-Version: 2025-06-18`) separates blast radius cleanly:
-  - `/mcp/agent` (**10 tools**): `search_tickets`, `read_ticket`, `create_ticket`, `update_ticket`, `begin_work`, `transition_ticket`, `complete_work`, `add_comment`, `link_objects`, `update_workpad` (schema budget `<= 2,450` tokens).
-  - `/mcp/docs` (**3 consolidated tools**): `search`, `create`, `update` with surgical diff-patching and `if_match` ETag concurrency protection (schema budget `<= 1,350` tokens).
-  - `/mcp/admin` (**12 tools**): governance, auth cards, workflow hooks, custom fields, link auditor, and 2-stage `destructive_lifecycle` (`request_delete` -> `execute_delete` with 5-minute token, confirmation phrase, and SHA-256 blast hash).
-- **Compact Response Detail Tiers (LOD) & Explicit Key-Scoping:** `InlineSafeDumper` strips nulls and empty containers while `lod=summary|standard|full` lets agents request only the fields they need (`93.91%` reduction in `mcp/bench/token_benchmark.py` vs raw REST JSON). Explicit `CredentialBoundary` key-scoping (`project`, `workspace`, `global`) combined with PostgreSQL `FORCE RLS` strictly enforces tenant and project boundaries at the database row level without stateful taint overhead.
-  ```yaml
-  key: KAN-1
-  issue_key: KAN-1
-  sequence_number: 1
-  summary: Realistic REST Issue 1 - Database indexing and cache performance tuning
-  state: Todo
-  priority: high
-  assignees: ['@engineer1']
-  ```
-- **BYOK Providers, Air-Gap Guard, and Read-Only CLI Runners:** Native adapters support **OpenAI** (ZDR `store=False`), **Gemini** (Vertex / paid AI Studio), and local **Ollama** (CIDR-pinned SSRF protection + fail-closed `AirGapGuard`), alongside direct stdin-pipe CLI runners (zero-shell `execve`: `agy -p`, `codex exec -s read-only -`, `gemini-cli`, `claude-code`) and outbound TLS 1.3 mTLS `kanban-agent-runner` workers.
-- **Inline Editor AI Autocomplete (Sparkle `✨`) & Hybrid Search:** ProseMirror caret completion pairs an `18ms` `READ ONLY` `app_rls_reader` context query with outbound secret scrubbing, a 6-row right-click accept matrix, and provider-aware generation budgets (`1,500ms` cloud default, `3,000ms` local Ollama default with `think: false` and `num_ctx: 4096`). Search (`kanban/services/search.py`) combines lexical (`tsvector` + `pg_trgm`) and hybrid (`bge-small-en-v1.5` 384-d ONNX + `pgvector` RRF + 2-hop synaptic spreading) retrieval; supply `model_int8.onnx` and `tokenizer.json` at runtime via `KANBAN_EMBED_MODEL_DIR` (weights are not bundled in the repository or container image), or fall back automatically to `FixtureEmbedder` / lexical search.
-- **Provisional Async Agent Transition Gates:** Transitions stay non-blocking (`⏳🤖` -> `✅🤖` / `🛑🤖`), running Wasmtime validators (`Tier A`) or read-only agent forensic checks (`Tier B`) with automatic snap-back and rework comments on veto.
+## 1-Click Switching from Jira, Linear, GitHub Issues, and Plane
 
-| Personal MCP Keys & OAuth Apps | Wasm & `:ro` CLI Workflow Gates | Approved `✅🤖` Transition Audit |
-| :---: | :---: | :---: |
-| ![Personal MCP Keys and Connected OAuth Apps studio](kanban/web/public/docs-images/13-mcp-access-studio.png) | ![Scripted Workflows & Transition Helpers showing Wasm validators and codex :ro CLI agent gate](kanban/web/public/docs-images/15-workflow-transition-studio.png) | ![Workflow Transition Gate Approved audit entry via local Ollama agent](kanban/web/public/docs-images/66-qa-gate-positive-approved-done.png) |
+Move your backlog without losing formatting, history, or PR links:
+- **Zero-risk dry-run preview:** Inspect exact counts for tickets to create, update, or skip before committing a single row.
+- **Clean Markdown conversion:** Jira Atlassian Document Format (ADF) and HTML descriptions convert automatically into portable UTF-8 Markdown while streaming attachments safely.
+- **Permanent old-key redirects:** Historical keys (`JIRA-101`, `ENG-42`, `GH-88`) stay clickable forever via automatic HTTP 308 browser redirects and `X-Kanban-Canonical-Key` API headers.
+
+![Migration Import Studio showing Plane, Jira, GitHub Issues, and Linear tabs with file upload dropzone](kanban/web/public/docs-images/slice4-imports-multi-source-tabs.png)
+
+Read the full step-by-step recipes in **[Importing from Jira, Linear, GitHub Issues, and Plane](https://github.com/ThumbsUp-HQ/kanban/wiki/Importing-from-Jira-Linear-GitHub-and-Plane)**.
 
 ---
 
-### Priority #2: Breathable Workspace, Stickies, and Unified Object Graph
-- **5 Native Views + 2D Swimlanes:** Switch smoothly across `Board` (sub-16ms drag-and-drop with Base-62 fractional ranks, card flip/reverse-flip peek, and `44x44px` touch reorder pills), `List`, `Table` (inline editing), `Calendar`, and `Timeline` (with `BLOCKS` dependency arrows), paired with 2D `Group By x Sub-Group By` swimlanes, soft/hard WIP limits, custom workflow state emojis (e.g. `💡 Crazy_Ideas`), 10-tab Project Settings, custom workspace/project icons (`General` `👍` default), in-place combobox switchers, and `Cmd/Ctrl+K`, `Shift+W`, `Shift+P`, `?` navigation hotkeys.
-- **17-Feature Split Drawer & Zero-Remount Fullscreen:** Inspect and edit tickets inside a `960px` peek drawer (`640px` prose + `320px` properties rail) that expands to fullscreen without remounting editor state, featuring 21-emoji `<EmojiHint>` hover elaboration, hybrid assignees + free-text `🏷️` tags, audited creator overrides (`🔄`), and blast-radius soft delete.
-- **Hierarchical `ltree` Docs & Smart Sticky Promotion:** Draft fast notes on 6-color Project Stickies; when complexity grows, click `Promote to Doc` (`💡📄`) to synthesize structured Markdown and copy `resource_acl_entries` verbatim into `ltree` Docs with `PageVersion` history.
-- **Unified Cross-Entity Object Graph (Universal Object Graph) & 6-Class Link Auditor:** All 9 entity kinds (`ObjectKind`) and 13 typed cross-entity links (`object_links`, `ON DELETE RESTRICT`) are continuously audited for missing targets, cross-workspace leakage, disallowed kind pairs, self-links, and unauthorized targets.
+## Compare 👍kanban Against Other Trackers
 
-| Fullscreen Issue View & Custom Fields | AI Sticky-to-Doc Smart Promotion | `ltree` Docs & Rendered Mermaid |
-| :---: | :---: | :---: |
-| ![Fullscreen work item view with Activity tabs, safe Markdown composer, and admin-defined Custom Fields rail](kanban/web/public/docs-images/39-fullscreen-issue-view.png) | ![AI Sticky-to-Doc smart promotion preview modal with ACL provenance summary](kanban/web/public/docs-images/40-ai-sticky-doc-promotion-modal.png) | ![Hierarchical ltree Docs view with rendered Mermaid architecture diagram and Outline/History rail](kanban/web/public/docs-images/11-docs-hierarchy-view.png) |
+**Legend:** `✅` Included in core | `🆓🔌` Free add-on / separate server | `⚠️` Partial / capped / local-only | `💰` Paid per-seat tier | `💸` Extra product or metered credits | `❌` Not supported
+
+| Capability | 👍kanban | Jira (Cloud) | Linear | Plane | GitHub Projects | Vibe Kanban |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **License & Self-Hosting** | ✅ Apache-2.0 | ❌ SaaS only | ❌ SaaS only | ⚠️ AGPLv3 CE / Paid | ⚠️ Proprietary | ✅ Apache-2.0 |
+| **OIDC, LDAPS & Passkeys** | ✅ Free in core | 💸 Guard add-on | 💰 Enterprise SSO | 💰 Paid tiers | 💰 Enterprise SSO | ❌ Local single-user |
+| **DB Tenant Isolation & Audit Log** | ✅ Postgres RLS + SHA-256 | 💰 Guard audit logs | 💰 Enterprise only | 💰 Paid tiers | 💰 Enterprise only | ❌ Local SQLite |
+| **Low-Token Agent MCP** | ✅ 25 tools / 3 surfaces | 🆓🔌 Rovo MCP | ✅ Remote MCP | 🆓🔌 External (`~30`) | 🆓🔌 52 tools default | ✅ Built-in `--mcp` |
+| **BYOK + Air-Gap Local AI** | ✅ OpenAI/Gemini + Ollama | 💰 + 💸 Rovo credits | 💰 Business+ AI | 💰 Air-gap Enterprise | ⚠️ Copilot capped/paid | ✅ Local agent CLIs |
+| **Read-Only "Done" QA Gates** | ✅ Built-in (`⏳🤖` hold) | ❌ Paid rules | ❌ Webhooks | ❌ Paid workflows | 💸 Actions / Rulesets | ⚠️ RW worktrees |
+| **5 Views + Stickies-to-Docs** | ✅ 5 Views + Stickies->Docs | ⚠️ Split Confluence | ⚠️ 250-doc free cap | ⚠️ Adv. Wiki paid | ⚠️ 3 Views | ⚠️ Remote only |
+
+> See all 50 capabilities (plus OpenAI Symphony, Businessmap, Codebeamer, and honest non-goals) in **[Comparing 👍kanban against the others](https://github.com/ThumbsUp-HQ/kanban/wiki/Feature-Comparison)** or [`docs/FEATURE_COMPARISON.md`](./docs/FEATURE_COMPARISON.md).
+
+---
+
+## Documentation Map
+
+Browse the full **[👍kanban Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/Home)** organized by task:
+
+| Stage | Guides |
+| :--- | :--- |
+| **1. Start & Switch** | [Welcome Home](https://github.com/ThumbsUp-HQ/kanban/wiki/Home) · [Getting Started](https://github.com/ThumbsUp-HQ/kanban/wiki/Getting-Started) · [Import Jira, Linear, GitHub & Plane](https://github.com/ThumbsUp-HQ/kanban/wiki/Importing-from-Jira-Linear-GitHub-and-Plane) · [Feature Comparison](https://github.com/ThumbsUp-HQ/kanban/wiki/Feature-Comparison) |
+| **2. Boards, Sprints & Docs** | [Boards, 5 Views & Swimlanes](https://github.com/ThumbsUp-HQ/kanban/wiki/Boards-Views-and-Swimlanes) · [Tickets & Activity](https://github.com/ThumbsUp-HQ/kanban/wiki/Tickets-Subtasks-and-Activity) · [Cycles & Modules](https://github.com/ThumbsUp-HQ/kanban/wiki/Cycles-Sprints-and-Modules) · [Stickies & Docs](https://github.com/ThumbsUp-HQ/kanban/wiki/Sticky-Notes-and-Project-Docs) · [Markdown & AI Autocomplete](https://github.com/ThumbsUp-HQ/kanban/wiki/Markdown-Editor-Diagrams-and-AI-Autocomplete) · [Custom Fields](https://github.com/ThumbsUp-HQ/kanban/wiki/Custom-Fields-and-Calculated-Metrics) · [Analytics & Forecasting](https://github.com/ThumbsUp-HQ/kanban/wiki/Delivery-Analytics-and-Forecasting) · [Shortcuts](https://github.com/ThumbsUp-HQ/kanban/wiki/Keyboard-Shortcuts-and-Command-Palette) |
+| **3. AI & Coding Agents** | [Connect Coding Agents via MCP](https://github.com/ThumbsUp-HQ/kanban/wiki/Connecting-Coding-Agents-via-MCP) · [AI Agents & Runners](https://github.com/ThumbsUp-HQ/kanban/wiki/Using-AI-Agents-and-Runners) · [Workflows & QA Gates](https://github.com/ThumbsUp-HQ/kanban/wiki/Automating-Workflows-and-QA-Gates) · [MCP Tools & Commands](https://github.com/ThumbsUp-HQ/kanban/wiki/MCP-Tools-and-Commands) |
+| **4. Self-Hosting, SSO & Admin** | [Self-Hosting & Backups](https://github.com/ThumbsUp-HQ/kanban/wiki/Self-Hosting-Docker-and-Backups) · [SSO, LDAP, Passkeys & 2FA](https://github.com/ThumbsUp-HQ/kanban/wiki/SSO-LDAP-Passkeys-and-2FA) · [Roles & Guest Access](https://github.com/ThumbsUp-HQ/kanban/wiki/Roles-Permissions-and-Guest-Access) · [Settings Guide](https://github.com/ThumbsUp-HQ/kanban/wiki/Workspace-Project-and-Admin-Settings) · [Health & Troubleshooting](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Health-and-Troubleshooting) |
+| **5. Security, API & Internals** | [REST API & OpenAPI](https://github.com/ThumbsUp-HQ/kanban/wiki/REST-API-and-OpenAPI-Guide) · [Postgres Row-Level Security](https://github.com/ThumbsUp-HQ/kanban/wiki/Database-Row-Level-Security-and-Access-Model) · [STRIDE Threat Model](https://github.com/ThumbsUp-HQ/kanban/wiki/Security-Architecture-and-Threat-Model) · [Workload OIDC](https://github.com/ThumbsUp-HQ/kanban/wiki/Workload-OIDC-and-Service-Authentication) · [Agent Leases & Secret Scan](https://github.com/ThumbsUp-HQ/kanban/wiki/How-Agent-Leases-and-Secret-Scanning-Work) · [5-Network Topology](https://github.com/ThumbsUp-HQ/kanban/wiki/Multi-Container-and-5-Network-Architecture) · [Object Graph & Link Auditor](https://github.com/ThumbsUp-HQ/kanban/wiki/Object-Graph-and-Link-Auditing-Architecture) · [Realtime & WebSockets](https://github.com/ThumbsUp-HQ/kanban/wiki/Real-Time-Updates-and-WebSockets) · [Markdown & Media Security](https://github.com/ThumbsUp-HQ/kanban/wiki/Markdown-Sanitization-and-Media-Security) · [Sandboxed Scripts & JSON Limits](https://github.com/ThumbsUp-HQ/kanban/wiki/Sandboxed-Custom-Scripts-and-JSON-Limits) |
 
 ---
 

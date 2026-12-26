@@ -1,6 +1,6 @@
 # 👍kanban (`thumbs-up-kanban`)
 
-**The Apache-2.0, Zero-Trust Kanban Built for Humans and Coding Agents**
+**Open-source project boards, nested docs, and AI agent workflows without SaaS paywalls.**
 
 [![Release](https://img.shields.io/github/v/release/ThumbsUp-HQ/kanban?include_prereleases&sort=semver&style=flat-square&label=Release&labelColor=111827&color=2563eb)](https://github.com/ThumbsUp-HQ/kanban/releases)
 [![Sonar Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban)
@@ -8,7 +8,7 @@
 [![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2563eb?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/blob/main/LICENSE)
 
-Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed by PostgreSQL 16 + `pgvector` with `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), a 25-tool 3-surface MCP server (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), Multi-Card Auth + Passkey step-up MFA (AAL2), and Clean-Room Agent Transition Gates. Zero SaaS AI or SSO paywalls.
+Self-hosted Kanban boards, nested project docs, sticky notes, and AI agent workflows backed by embedded PostgreSQL 16 + `pgvector`. Includes Google/OIDC SSO, Active Directory (LDAPS), hardware Passkeys, database-enforced row privacy, tamper-evident audit logs, 25 low-token MCP tools across 3 isolated surfaces (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), and read-only Git QA gates under Apache-2.0 with zero SaaS AI or SSO paywalls.
 
 > **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
 
@@ -19,7 +19,9 @@ Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed
 - **Dash CI Verified Logs:** <https://dash.hackedyour.info>
 - **SonarQube Cloud Certification:** <https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban>
 - **Documentation Wiki:** <https://github.com/ThumbsUp-HQ/kanban/wiki>
-- **MCP & Agent Onboarding:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture>
+- **Getting Started Guide:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Getting-Started>
+- **Importing from Jira, Linear, GitHub & Plane:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Importing-from-Jira-Linear-GitHub-and-Plane>
+- **Connect Coding Agents via MCP:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Connecting-Coding-Agents-via-MCP>
 - **Issue Tracker:** <https://github.com/ThumbsUp-HQ/kanban/issues>
 - **Security Policy:** <https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/SECURITY.md>
 - **Feature Comparison:** <https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/FEATURE_COMPARISON.md>
@@ -27,11 +29,11 @@ Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed
 
 ---
 
-## Platform Overview
+## Why Teams Run 👍kanban
 
-- **Zero-Trust Security (Priority #0):** PostgreSQL 16 `FORCE RLS` (`NOBYPASSRLS`) enforces tenant isolation at the database row level, failing closed on missing context. Includes Multi-Card Authentication (`OIDC` PKCE `S256`, `OAuth2`, `LDAPS/StartTLS`, `WebAuthn` Passkeys, `TOTP`, Local Admin), mandatory multi-factor step-up verification (`AAL2`) on `/api/v1/admin/*`, SHA-256 hash-chained `activity_records`, and the `🛡️` Effective Access Inspector.
-- **Agent-First MCP & Clean-Room Gates (Priority #1):** Three isolated Streamable HTTP MCP surfaces (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`) support Bearer API keys and OAuth 2.1 (`PKCE S256`) with compact response detail-tier YAML (`summary`, `standard`, `full`). Non-blocking workflow transition gates (`⏳🤖` -> `✅🤖` / `🛑🤖`) run Wasmtime validators or read-only agent checks (`OpenAI`, `Gemini`, `Ollama`, `agy -p`, `codex exec -s read-only -`, `gemini-cli`, `claude-code`).
-- **Breathable Workspace (Priority #2):** Five native views (`Board`, `List`, `Table`, `Calendar`, `Timeline`), 2D swimlanes, `17`-feature issue drawer with zero-remount fullscreen, 6-color Project Stickies with 1-click ACL-preserving Doc promotion (`💡📄`), and canonical UTF-8 Markdown with paste-jacking sanitization.
+- **Boards, 5 Views & Stickies-to-Docs:** Switch any backlog across Board, List, inline Table, Calendar, and dependency Timeline. Capture rough notes on color-coded Stickies and promote them into nested Markdown Docs with permissions copied automatically.
+- **Coding Agents Without Token Bloat or AI Taxes:** Connect Claude Code, Cursor, Gemini CLI, Antigravity, or Codex over `/mcp/agent` (10 focused tools), `/mcp/docs` (3 tools), and `/mcp/admin` (12 tools) using compact YAML (`summary`, `standard`, `full`) instead of 100-endpoint JSON wrappers. Bring your own OpenAI or Gemini key or run 100% offline Ollama, and verify work automatically with read-only Git QA gates (`⏳🤖` -> `✅🤖` / `🛑🤖`).
+- **Enterprise SSO, Passkeys & Database Privacy Included Free:** Google/OIDC SSO, Active Directory (LDAPS), Passkeys, TOTP, admin step-up MFA, immutable SHA-256 audit logs, and PostgreSQL row-level isolation with the live `🛡️` Access Inspector all ship in core Apache-2.0.
 
 ---
 
@@ -57,7 +59,7 @@ the password and MCP token tabs.
 
 ### Point Your Agent at This Page
 
-Using **Claude Code**, **OpenAI Codex**, **Gemini CLI / Antigravity**, or **Cursor**? You can also copy this prompt to have your coding agent read the [👍kanban repository README](https://github.com/ThumbsUp-HQ/kanban), deploy 👍kanban, and guide you through first-boot setup:
+Using **Claude Code**, **OpenAI Codex**, **Gemini CLI / Antigravity**, or **Cursor**? Copy this prompt to have your coding agent read the [👍kanban repository README](https://github.com/ThumbsUp-HQ/kanban), deploy 👍kanban, and walk you through setup:
 
 ```text
 Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose from Docker Hub, Option 2 direct GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token to build the /setup?token=... claim URL, and walk me through completing the setup wizard and connecting my coding agent via /llms.txt.
@@ -65,9 +67,9 @@ Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally
 
 ### Connect Your Agent via /llms.txt on Your Deployment
 
-Every running `👍kanban` deployment serves machine-readable agent instructions at **`<your-deployment-origin>/llms.txt`** (for example `http://localhost:8080/llms.txt` or `https://kanban.example.com/llms.txt`), alongside `/llms-full.txt` and `/llms-skills/*.md`. Inside the web UI, you can also copy the canonical onboarding prompt and manage scoped keys under **Settings -> MCP Access** and **About -> Agent Instructions (`/llms.txt`)**.
+Every running `👍kanban` deployment serves machine-readable agent instructions at **`<your-deployment-origin>/llms.txt`** (for example `http://localhost:8080/llms.txt` or `https://kanban.example.com/llms.txt`), alongside `/llms-full.txt` and `/llms-skills/*.md`. Inside the web UI, copy the canonical prompt and manage keys under **Settings -> MCP Access** and **About -> Agent Instructions (`/llms.txt`)**.
 
-Point your coding agent at your live deployment's `/llms.txt` so it discovers `/mcp/agent`, `/mcp/docs`, and `/mcp/admin`, runs the 3-axis onboarding interview (Execution Mode, Model/Quota Strategy, and QA Rigor), and configures `.agents/skills/` and `AGENTS.md` strictly in your local project folder:
+Point your coding agent at your live deployment's `/llms.txt` so it discovers `/mcp/agent`, `/mcp/docs`, and `/mcp/admin`, runs the onboarding interview, and saves `.agents/skills/` and `AGENTS.md` strictly inside your project folder:
 
 ```text
 Read http://localhost:8080/llms.txt, learn 👍kanban's ticket workflow and MCP endpoints (/mcp/agent, /mcp/docs, /mcp/admin), interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), Model/Quota Strategy (Quota-Sipping, Hybrid, or Unconstrained), and QA Rigor, and save my preferences strictly to the local project folder (.agents/skills/ and AGENTS.md) - do NOT modify global home/system directories (~/.claude, ~/.codex, ~/.gemini, ~/.agents) unless I explicitly request global installation.
@@ -115,11 +117,11 @@ volumes:
 # In an empty directory containing compose.yaml:
 docker compose up -d --wait
 
-# Or from a cloned repo root, pass -f deploy/standalone/compose.yaml (do NOT run bare docker compose up -d on the 5-network root docker-compose.yml):
+# Or from a cloned repo root, pass -f deploy/standalone/compose.yaml (never run bare docker compose up -d on the root 5-network docker-compose.yml):
 docker compose -f deploy/standalone/compose.yaml up -d --wait
 ```
 
-> Pin an immutable SemVer release tag such as `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `KB_IMAGE=adamoutler/thumbs-up-kanban:0.1.0` or `vX.Y.Z` release tags) from [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) or [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags) for deterministic production upgrades. Omit `KB_WEBAUTHN_RP_ID` unless intentionally pinning a parent domain, so `effective_rp_id` auto-derives from `KB_PUBLIC_ORIGIN` without startup `ValueError` mismatches.
+> Pin an immutable SemVer release tag such as `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `KB_IMAGE=adamoutler/thumbs-up-kanban:0.1.0`) from [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) or [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags) for deterministic production upgrades. Leave `KB_WEBAUTHN_RP_ID` unset unless pinning a parent domain so WebAuthn auto-derives cleanly from `KB_PUBLIC_ORIGIN`.
 
 ---
 
@@ -147,8 +149,6 @@ docker run -d \
 ```
 
 ### Option 2: Build and Run Directly from GitHub (Zero Clone Required)
-
-Pass the `.git` URL (`docker build` requires `.git` rather than a GitHub archive tarball):
 
 ```bash
 docker build --target standalone -t thumbs-up-kanban:github https://github.com/ThumbsUp-HQ/kanban.git#main
@@ -195,45 +195,41 @@ docker run -d \
 
 ### Multi-Container 5-Network Production Topology
 
-For hardened production deployments with external PostgreSQL 16 + `pgvector`, Valkey 8, Caddy TLS 1.3, and isolated internal networks (`edge_net`, `app_net`, `data_net`, `sandbox_net`, `egress_llm_net`), use the reference [`deploy/compose/docker-compose.yml`](https://github.com/ThumbsUp-HQ/kanban/blob/main/deploy/compose/docker-compose.yml) and the [System Topology Guide](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
+For hardened production deployments with external PostgreSQL 16 + `pgvector`, Valkey 8, Caddy TLS 1.3, and 5 isolated networks (`edge_net`, `app_net`, `data_net`, `sandbox_net`, `egress_llm_net`), use [`deploy/compose/docker-compose.yml`](https://github.com/ThumbsUp-HQ/kanban/blob/main/deploy/compose/docker-compose.yml) and the [Multi-Container Architecture Guide](https://github.com/ThumbsUp-HQ/kanban/wiki/Multi-Container-and-5-Network-Architecture).
 
-Canonical `STOR-01..07` named volumes in the multi-container stack:
-- `pgdata`: External PostgreSQL 16 + `pgvector` data directory.
+Named persistent volumes in the multi-container stack:
+- `pgdata`: External PostgreSQL 16 + `pgvector` cluster.
 - `valkeydata`: Valkey 8 cache and rate-limit state.
 - `attachments_data`: Content-addressed attachments and entity icons (`/var/lib/kanban/data/attachments`).
-- `git_mirrors_data`: Shared bare git mirrors (`/var/lib/kanban/data/git-mirrors`) mounted across API and agent workers.
+- `git_mirrors_data`: Shared bare git mirrors (`/var/lib/kanban/data/git-mirrors`).
 - `backups_data`: Encrypted `.kbbak` archives (`/var/lib/kanban/data/backups`).
-- `imports_data`: External migration bundles (`/var/lib/kanban/data/imports`).
+- `imports_data`: Staged import bundles (`/var/lib/kanban/data/imports`).
 
 ---
 
 ## First-Boot Admin Claim (Zero Default Passwords)
 
-`👍kanban` never ships default `admin/admin` passwords and intentionally redacts setup tokens (`[REDACTED:SETUP_TOKEN]`) from `docker logs` stdout.
+`👍kanban` never ships default `admin/admin` passwords and redacts setup tokens (`[REDACTED:SETUP_TOKEN]`) from `docker logs` stdout.
 
-1. **Wait for healthy startup** (embedded PostgreSQL 16 initializes automatically and Uvicorn drops privileges to UID `65532` on port `8080`):
+1. **Wait for healthy startup** (embedded PostgreSQL 16 initializes automatically on port `8080`):
    ```bash
    docker logs -f thumbs-up-kanban
    ```
-2. **Print the single-use 256-bit setup URL** (`kb_setup_*`, 60-minute TTL, mode `0600`) with newline-safe `printf`:
+2. **Print the single-use setup URL** (`kb_setup_*`, 60-minute TTL, mode `0600`):
    ```bash
    printf 'http://localhost:8080/setup?token=%s\n' "$(docker exec thumbs-up-kanban cat /run/kanban/setup_token)"
    ```
-   (If you configured a custom `KB_PUBLIC_ORIGIN`, replace `http://localhost:8080` with that exact origin.)
-3. **Open the full `/setup?token=<TOKEN>` URL in your browser** (never open bare `/setup` without `?token=...`; the page immediately strips `?token=` from browser history after loading):
+3. **Open the full `/setup?token=<TOKEN>` URL in your browser** (never open bare `/setup` without `?token=...`):
    - **`http://localhost:8080`:** Supports both **Passkey (WebAuthn)** and **Authenticator App (TOTP)**.
-   - **`http://127.0.0.1:8080` or `http://<LAN_IP>:8080`:** Select **Authenticator App (TOTP)** (W3C WebAuthn forbids non-localhost plain HTTP and raw IP `rp.id` values; set `KB_PUBLIC_ORIGIN=http://<LAN_IP>:8080` and omit `KB_WEBAUTHN_RP_ID`).
-   - **HTTPS FQDN Reverse Proxy:** Set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_TRUSTED_PROXIES=<PROXY_CIDR>` (empty `""` / disabled by default). Both Passkeys and TOTP are supported.
-4. **Complete all 3 wizard steps:**
-   - Create the initial `SERVER_ADMIN` account (14+ character password minimum) and first workspace/project.
-   - Enroll mandatory MFA (WebAuthn Passkey or Authenticator App / TOTP).
-   - Store your 10 one-time recovery codes before continuing to the workspace.
+   - **`http://127.0.0.1:8080` or `http://<LAN_IP>:8080`:** Select **Authenticator App (TOTP)** (browsers forbid WebAuthn Passkeys on non-localhost HTTP and raw IP origins; set `KB_PUBLIC_ORIGIN=http://<LAN_IP>:8080` and omit `KB_WEBAUTHN_RP_ID`).
+   - **HTTPS Reverse Proxy:** Set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_TRUSTED_PROXIES=<PROXY_CIDR>` (empty `""` / disabled by default). Both Passkeys and TOTP work.
+4. **Complete all 3 wizard steps:** Create your initial admin account (14+ char password) and workspace/project, enroll 2FA, and save your 10 one-time recovery codes.
 
 ---
 
 ## Supported Tags, Targets, and Ports
 
-| Tag / Target | Base / Role | Default Port | Notes |
+| Tag / Target | Role | Default Port | Notes |
 | :--- | :--- | :--- | :--- |
 | `latest` (`standalone`) | All-in-one FastAPI + React SPA + embedded PG16 + `pgvector` | `8080` | Turnkey single-container deployment |
 | `runtime-slim` | FastAPI + React SPA (`USER 65532:65532`, read-only friendly) | `8000` | Multi-container Compose with external PG16 + Valkey |
@@ -244,19 +240,17 @@ Canonical `STOR-01..07` named volumes in the multi-container stack:
 
 ## Persistent Volume Layout & Encrypted Backups
 
-In `standalone` mode, mount `-v kanban_data:/var/lib/kanban/data` to persist all stateful data (`STOR-01..07`):
+Mount `-v kanban_data:/var/lib/kanban/data` in `standalone` mode to persist all platform state:
 
-- `/var/lib/kanban/data/pgdata` - Embedded PostgreSQL 16 + `pgvector` cluster (`0700`, `postgres:postgres`)
-- `/var/lib/kanban/data/attachments` - Content-addressed blobs (`sha256/aa/bb/<64hex>`) and entity icons
-- `/var/lib/kanban/data/git-mirrors` - Bare git mirrors for read-only agent gates
-- `/var/lib/kanban/data/backups` - Scheduled and on-demand encrypted `.kbbak` archives
+- `/var/lib/kanban/data/pgdata` - Embedded PostgreSQL 16 + `pgvector` cluster
+- `/var/lib/kanban/data/attachments` - Content-addressed attachments and entity icons
+- `/var/lib/kanban/data/git-mirrors` - Bare git mirrors for read-only agent QA gates
+- `/var/lib/kanban/data/backups` - Scheduled and on-demand AES-256-GCM `.kbbak` backups
 - `/var/lib/kanban/data/imports` - Staged import bundles
-- `/var/lib/kanban/data/secrets/keyring.json` - Auto-generated `0600` CSPRNG `MASTER_KEK` and `KB_AUTH_PEPPER` keyring
-- `/run/kanban` - Ephemeral runtime tmpfs (`setup_token`, `standalone_status.json`; never stateful blobs)
+- `/var/lib/kanban/data/secrets/keyring.json` - Auto-generated `0600` cryptographic keyring (`MASTER_KEK`, `KB_AUTH_PEPPER`)
+- `/run/kanban` - Ephemeral runtime tmpfs (`setup_token`, runtime status)
 
-### Encrypted `.kbbak` Backup & Promotion
-
-`kanban-ctl` exports and restores AES-256-GCM encrypted `.kbbak` (`KBBAK1`) archives bundling PostgreSQL state, `attachments/`, and root cryptographic keys (`MASTER_KEK` and `KB_AUTH_PEPPER`) so standalone instances promote cleanly to multi-container production without invalidating encrypted provider secrets or auth tokens. See the [Production Promotion & Backup Runbook](https://github.com/ThumbsUp-HQ/kanban/wiki/Production-Promotion-and-Backup-Runbook).
+AES-256-GCM `.kbbak` archives bundle database state, `attachments/`, and root keys together so standalone instances upgrade cleanly to multi-container production without breaking encrypted provider keys or tokens. See [Self-Hosting with Docker, HTTPS Reverse Proxy, and Encrypted Backups](https://github.com/ThumbsUp-HQ/kanban/wiki/Self-Hosting-Docker-and-Backups).
 
 ---
 
@@ -269,9 +263,9 @@ In `standalone` mode, mount `-v kanban_data:/var/lib/kanban/data` to persist all
 | `KB_WEBAUTHN_RP_NAME` | `👍kanban` | Human-readable WebAuthn Relying Party display name |
 | `KB_TRUSTED_PROXIES` | `""` (empty / disabled) | Trusted reverse-proxy CIDRs allowed to supply `X-Forwarded-*` headers |
 | `KB_BLOCK_CLEARTEXT_HTTP` | `false` | Reject non-loopback cleartext HTTP requests when `true` |
-| `KB_DATA_DIR` | `/var/lib/kanban/data` | Root directory for persistent platform state (`STOR-01`) |
-| `KB_BACKUP_DIR` | `/var/lib/kanban/data/backups` | Encrypted `.kbbak` backup archive directory (`STOR-04`) |
-| `KB_AIR_GAP_MODE` | `false` | Fail-closed server-side egress block for cloud LLMs, external media proxy fetches, non-local Git mirrors, and outbound webhooks when `true` |
+| `KB_DATA_DIR` | `/var/lib/kanban/data` | Root directory for persistent platform state |
+| `KB_BACKUP_DIR` | `/var/lib/kanban/data/backups` | Encrypted `.kbbak` backup archive directory |
+| `KB_AIR_GAP_MODE` | `false` | Fail-closed server-side egress block for cloud LLMs, external media proxy fetches, non-local Git mirrors, and outbound webhooks |
 | `KB_LOG_LEVEL` | `info` | Application log verbosity (`debug`, `info`, `warning`, `error`) |
 
 ---
@@ -284,10 +278,10 @@ In `standalone` mode, mount `-v kanban_data:/var/lib/kanban/data` to persist all
 - **Dash CI Verified Logs:** <https://dash.hackedyour.info>
 - **SonarQube Cloud:** <https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban>
 - **GitHub Repository:** <https://github.com/ThumbsUp-HQ/kanban>
-- **Full Wiki & Runbooks:** <https://github.com/ThumbsUp-HQ/kanban/wiki>
-- **MCP Server Architecture & `/llms.txt`:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture> ([`llms_txt.py`](https://github.com/ThumbsUp-HQ/kanban/blob/main/kanban/ops/llms_txt.py))
-- **Multi-Card Auth Studio:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Multi-Card-Authentication-Studio>
+- **Full Wiki & Guides:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Home>
+- **MCP Onboarding & `/llms.txt`:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Connecting-Coding-Agents-via-MCP> ([`llms_txt.py`](https://github.com/ThumbsUp-HQ/kanban/blob/main/kanban/ops/llms_txt.py))
+- **SSO, LDAP & Passkeys Guide:** <https://github.com/ThumbsUp-HQ/kanban/wiki/SSO-LDAP-Passkeys-and-2FA>
 - **Issue Tracker:** <https://github.com/ThumbsUp-HQ/kanban/issues>
-- **Security Policy & Reporting (`security@hackedyour.info`):** <https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/SECURITY.md>
+- **Security Policy (`security@hackedyour.info`):** <https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/SECURITY.md>
 - **Feature Comparison Matrix:** <https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/FEATURE_COMPARISON.md>
 - **Apache-2.0 License:** <https://github.com/ThumbsUp-HQ/kanban/blob/main/LICENSE>
