@@ -1323,3 +1323,84 @@ async def test_kan880_search_tickets_resolver_edge_branches() -> None:
     assert payload["state_groups"] == ["started", "unstarted", "backlog"]
     assert payload["workspace"] == "ws"
     assert payload["project"] == "KAN"
+
+
+@pytest.mark.asyncio
+async def test_kan880_50_item_wire_bytes_under_8500(agent_test_env: AgentTestEnv) -> None:
+    """KAN-880: 50-item search_tickets(limit=50) wire YAML stays under 8500 bytes and stripped."""
+    env = agent_test_env
+    session = env.seed_session
+    ws_id = env.workspace_id
+
+    proj_50 = await create_project(
+        session,
+        ws_id,
+        identifier="W50",
+        name="Fifty Item Benchmark Board",
+        created_by_id=env.admin_user.id,
+    )
+    await add_role_binding(
+        session,
+        ws_id,
+        env.adam_user.id,
+        role="MEMBER",
+        scope_type="project",
+        project_id=proj_50,
+    )
+    todo_state = (
+        await session.execute(
+            text("SELECT id FROM workflow_states WHERE project_id = :p AND name = 'Todo'"),
+            {"p": proj_50},
+        )
+    ).scalar_one()
+    high_pri = (
+        await session.execute(
+            text("SELECT id FROM project_priorities WHERE project_id = :p AND slug = 'high'"),
+            {"p": proj_50},
+        )
+    ).scalar_one()
+
+    for idx in range(1, 51):
+        iss_id = await _seed_issue(
+            session,
+            ws_id,
+            proj_50,
+            "W50",
+            idx,
+            f"Harden OIDC & RBAC gate check {idx}",
+            f"Detailed markdown body {idx}",
+            env.admin_user.id,
+            todo_state,
+            high_pri,
+            f"w{idx:04d}",
+        )
+        await session.execute(
+            text("INSERT INTO issue_assignees (issue_id, principal_id) VALUES (:i, :u)"),
+            {"i": iss_id, "u": env.adam_user.id},
+        )
+
+    await rebuild_era(session, ws_id)
+    await session.commit()
+
+    res_50 = await _call_search_tickets(
+        env,
+        {"query": "project:W50", "limit": 50},
+        subject_token=env.token_adam,
+    )
+    assert res_50["isError"] is False
+    raw_yaml = res_50["content"][0]["text"]
+    assert len(raw_yaml.encode("utf-8")) < 8500
+    parsed_50 = yaml.safe_load(raw_yaml)
+    assert parsed_50["total"] == 50
+    assert len(parsed_50["items"]) == 50
+    _assert_stripped_response(parsed_50)
+
+    res_zero = await _call_search_tickets(
+        env,
+        {"query": "project:W50 unmatchable_kan880_token", "limit": 50},
+        subject_token=env.token_adam,
+    )
+    assert res_zero["isError"] is False
+    parsed_zero = yaml.safe_load(res_zero["content"][0]["text"])
+    assert parsed_zero["total"] == 0
+    assert parsed_zero.get("items", []) == []

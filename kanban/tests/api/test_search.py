@@ -1286,8 +1286,13 @@ async def test_kan880_cross_project_filter_spec_and_cursor_binding(
 
     # Seed labels in both projects
     lbl_a = uuid.uuid4()
+    lbl_a2 = uuid.uuid4()
     lbl_b = uuid.uuid4()
-    for lid, pid, name in ((lbl_a, proj_a, "Bug"), (lbl_b, proj_b, "bug")):
+    for lid, pid, name in (
+        (lbl_a, proj_a, "Bug"),
+        (lbl_a2, proj_a, "Security"),
+        (lbl_b, proj_b, "bug"),
+    ):
         await api_env.seed.execute(
             text(
                 "INSERT INTO project_labels (id, workspace_id, project_id, name, color_hex) "
@@ -1357,7 +1362,7 @@ async def test_kan880_cross_project_filter_spec_and_cursor_binding(
         xb_high,
         "a004",
     )
-    for iss_id, lbl_id in ((iss_xa1, lbl_a), (iss_xb1, lbl_b)):
+    for iss_id, lbl_id in ((iss_xa1, lbl_a), (iss_xa1, lbl_a2), (iss_xb1, lbl_b)):
         await api_env.seed.execute(
             text(
                 "INSERT INTO issue_labels (issue_id, label_id, workspace_id) VALUES (:i, :l, :ws)"
@@ -1366,7 +1371,11 @@ async def test_kan880_cross_project_filter_spec_and_cursor_binding(
         )
     await rebuild_era(api_env.seed, ws_id)
     await api_env.seed.commit()
+    await _assert_kan880_cross_project_queries(client)
 
+
+async def _assert_kan880_cross_project_queries(client: httpx.AsyncClient) -> None:
+    """Assert cross-project priority/state/label filters and cursor HMAC tampering."""
     # 1. Cross-project priority_slugs + case-insensitive state_names + label_names
     r_cross = await client.post(
         "/api/v1/search/issues",
@@ -1382,6 +1391,23 @@ async def test_kan880_cross_project_filter_spec_and_cursor_binding(
     d_cross = r_cross.json()
     assert d_cross["total"] == 2
     assert {it["key"] for it in d_cross["items"]} == {"XA-1", "XB-1"}
+
+    # 1b. Cross-project label_match="all" vs "any"
+    r_lbl_all = await client.post(
+        "/api/v1/search/issues",
+        json={"filters": {"label_names": ["bug", "security"], "label_match": "all"}},
+    )
+    assert r_lbl_all.status_code == 200
+    assert r_lbl_all.json()["total"] == 1
+    assert [it["key"] for it in r_lbl_all.json()["items"]] == ["XA-1"]
+
+    r_lbl_any = await client.post(
+        "/api/v1/search/issues",
+        json={"filters": {"label_names": ["bug", "security"], "label_match": "any"}},
+    )
+    assert r_lbl_any.status_code == 200
+    assert r_lbl_any.json()["total"] == 2
+    assert {it["key"] for it in r_lbl_any.json()["items"]} == {"XA-1", "XB-1"}
 
     # 2. Cross-project exclude_state_names + explicit completed state_names
     r_excl = await client.post(

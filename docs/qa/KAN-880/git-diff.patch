@@ -334,10 +334,10 @@ index e4950ee9..302c875a 100644
      predicates.extend(_compile_dates_predicates(filters))
      predicates.extend(_compile_blocked_predicate(filters))
 diff --git a/kanban/tests/api/test_search.py b/kanban/tests/api/test_search.py
-index 8501bc50..9219b5bc 100644
+index 8501bc50..4a9e9121 100644
 --- a/kanban/tests/api/test_search.py
 +++ b/kanban/tests/api/test_search.py
-@@ -1251,3 +1251,173 @@ async def test_kan843_fixture_exclusion_scope_hint_era_deny_and_cursor_binding(
+@@ -1251,3 +1251,199 @@ async def test_kan843_fixture_exclusion_scope_hint_era_deny_and_cursor_binding(
      )
      assert r_no_view.status_code == 200
      assert r_no_view.json()["total"] == 0
@@ -376,8 +376,13 @@ index 8501bc50..9219b5bc 100644
 +
 +    # Seed labels in both projects
 +    lbl_a = uuid.uuid4()
++    lbl_a2 = uuid.uuid4()
 +    lbl_b = uuid.uuid4()
-+    for lid, pid, name in ((lbl_a, proj_a, "Bug"), (lbl_b, proj_b, "bug")):
++    for lid, pid, name in (
++        (lbl_a, proj_a, "Bug"),
++        (lbl_a2, proj_a, "Security"),
++        (lbl_b, proj_b, "bug"),
++    ):
 +        await api_env.seed.execute(
 +            text(
 +                "INSERT INTO project_labels (id, workspace_id, project_id, name, color_hex) "
@@ -447,7 +452,7 @@ index 8501bc50..9219b5bc 100644
 +        xb_high,
 +        "a004",
 +    )
-+    for iss_id, lbl_id in ((iss_xa1, lbl_a), (iss_xb1, lbl_b)):
++    for iss_id, lbl_id in ((iss_xa1, lbl_a), (iss_xa1, lbl_a2), (iss_xb1, lbl_b)):
 +        await api_env.seed.execute(
 +            text(
 +                "INSERT INTO issue_labels (issue_id, label_id, workspace_id) VALUES (:i, :l, :ws)"
@@ -456,7 +461,11 @@ index 8501bc50..9219b5bc 100644
 +        )
 +    await rebuild_era(api_env.seed, ws_id)
 +    await api_env.seed.commit()
++    await _assert_kan880_cross_project_queries(client)
 +
++
++async def _assert_kan880_cross_project_queries(client: httpx.AsyncClient) -> None:
++    """Assert cross-project priority/state/label filters and cursor HMAC tampering."""
 +    # 1. Cross-project priority_slugs + case-insensitive state_names + label_names
 +    r_cross = await client.post(
 +        "/api/v1/search/issues",
@@ -472,6 +481,23 @@ index 8501bc50..9219b5bc 100644
 +    d_cross = r_cross.json()
 +    assert d_cross["total"] == 2
 +    assert {it["key"] for it in d_cross["items"]} == {"XA-1", "XB-1"}
++
++    # 1b. Cross-project label_match="all" vs "any"
++    r_lbl_all = await client.post(
++        "/api/v1/search/issues",
++        json={"filters": {"label_names": ["bug", "security"], "label_match": "all"}},
++    )
++    assert r_lbl_all.status_code == 200
++    assert r_lbl_all.json()["total"] == 1
++    assert [it["key"] for it in r_lbl_all.json()["items"]] == ["XA-1"]
++
++    r_lbl_any = await client.post(
++        "/api/v1/search/issues",
++        json={"filters": {"label_names": ["bug", "security"], "label_match": "any"}},
++    )
++    assert r_lbl_any.status_code == 200
++    assert r_lbl_any.json()["total"] == 2
++    assert {it["key"] for it in r_lbl_any.json()["items"]} == {"XA-1", "XB-1"}
 +
 +    # 2. Cross-project exclude_state_names + explicit completed state_names
 +    r_excl = await client.post(
@@ -2273,7 +2299,7 @@ index 8fc04744..d7bc7da5 100644
 +    payload = _build_search_payload(norm_args, ast, pinned_project, resolved_project_key, filters)
 +    return await _execute_search_request(ctx, payload, project_scoped=project_scoped)
 diff --git a/mcp/tests/agent/test_search_tickets.py b/mcp/tests/agent/test_search_tickets.py
-index 25774f2a..75ccd76a 100644
+index 25774f2a..c8adccf0 100644
 --- a/mcp/tests/agent/test_search_tickets.py
 +++ b/mcp/tests/agent/test_search_tickets.py
 @@ -1,6 +1,6 @@
@@ -3249,7 +3275,7 @@ index 25774f2a..75ccd76a 100644
          subject_token=token_kan_boundary,
      )
      assert res_kan_bound["isError"] is False
-@@ -1101,7 +962,364 @@ async def test_kan843_mcp_search_tickets_scope_guard_and_fixture_exclusion(  # n
+@@ -1101,7 +962,445 @@ async def test_kan843_mcp_search_tickets_scope_guard_and_fixture_exclusion(  # n
      for forbidden_slug in ("PUB", "FXB", "SEC", "P3", "P4", "P5"):
          assert forbidden_slug not in raw_bound_yaml
  
@@ -3618,6 +3644,87 @@ index 25774f2a..75ccd76a 100644
 +    assert payload["state_groups"] == ["started", "unstarted", "backlog"]
 +    assert payload["workspace"] == "ws"
 +    assert payload["project"] == "KAN"
++
++
++@pytest.mark.asyncio
++async def test_kan880_50_item_wire_bytes_under_8500(agent_test_env: AgentTestEnv) -> None:
++    """KAN-880: 50-item search_tickets(limit=50) wire YAML stays under 8500 bytes and stripped."""
++    env = agent_test_env
++    session = env.seed_session
++    ws_id = env.workspace_id
++
++    proj_50 = await create_project(
++        session,
++        ws_id,
++        identifier="W50",
++        name="Fifty Item Benchmark Board",
++        created_by_id=env.admin_user.id,
++    )
++    await add_role_binding(
++        session,
++        ws_id,
++        env.adam_user.id,
++        role="MEMBER",
++        scope_type="project",
++        project_id=proj_50,
++    )
++    todo_state = (
++        await session.execute(
++            text("SELECT id FROM workflow_states WHERE project_id = :p AND name = 'Todo'"),
++            {"p": proj_50},
++        )
++    ).scalar_one()
++    high_pri = (
++        await session.execute(
++            text("SELECT id FROM project_priorities WHERE project_id = :p AND slug = 'high'"),
++            {"p": proj_50},
++        )
++    ).scalar_one()
++
++    for idx in range(1, 51):
++        iss_id = await _seed_issue(
++            session,
++            ws_id,
++            proj_50,
++            "W50",
++            idx,
++            f"Harden OIDC & RBAC gate check {idx}",
++            f"Detailed markdown body {idx}",
++            env.admin_user.id,
++            todo_state,
++            high_pri,
++            f"w{idx:04d}",
++        )
++        await session.execute(
++            text("INSERT INTO issue_assignees (issue_id, principal_id) VALUES (:i, :u)"),
++            {"i": iss_id, "u": env.adam_user.id},
++        )
++
++    await rebuild_era(session, ws_id)
++    await session.commit()
++
++    res_50 = await _call_search_tickets(
++        env,
++        {"query": "project:W50", "limit": 50},
++        subject_token=env.token_adam,
++    )
++    assert res_50["isError"] is False
++    raw_yaml = res_50["content"][0]["text"]
++    assert len(raw_yaml.encode("utf-8")) < 8500
++    parsed_50 = yaml.safe_load(raw_yaml)
++    assert parsed_50["total"] == 50
++    assert len(parsed_50["items"]) == 50
++    _assert_stripped_response(parsed_50)
++
++    res_zero = await _call_search_tickets(
++        env,
++        {"query": "project:W50 unmatchable_kan880_token", "limit": 50},
++        subject_token=env.token_adam,
++    )
++    assert res_zero["isError"] is False
++    parsed_zero = yaml.safe_load(res_zero["content"][0]["text"])
++    assert parsed_zero["total"] == 0
++    assert parsed_zero.get("items", []) == []
 diff --git a/mcp/tests/cli/test_kanban_cli_parity.py b/mcp/tests/cli/test_kanban_cli_parity.py
 index 832dbe5e..b48eb842 100644
 --- a/mcp/tests/cli/test_kanban_cli_parity.py

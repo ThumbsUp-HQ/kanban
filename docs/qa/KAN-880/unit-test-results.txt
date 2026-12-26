@@ -1,4 +1,4 @@
-=== 1. uv run pytest -W error mcp/tests/ -q ===
+=== 1. uv run coverage run -m pytest -W error mcp/tests/ -q ===
 ........................................................................ [ 11%]
 ........................................................................ [ 22%]
 ........................................................................ [ 33%]
@@ -8,30 +8,31 @@
 ........................................................................ [ 77%]
 ........................................................................ [ 88%]
 ........................................................................ [ 99%]
-...                                                                      [100%]
-651 passed in 99.00s (0:01:39)
+....                                                                     [100%]
+652 passed in 192.71s (0:03:12)
 
-=== 2. uv run pytest -W error kanban/tests/api/test_search.py -q ===
-........                                                                 [100%]
-8 passed in 7.54s
+=== 2. uv run coverage run -a -m pytest -W error kanban/tests/api/test_search.py kanban/tests/api/test_views.py kanban/tests/services/test_query_engine.py -q ===
+....................                                                     [100%]
+20 passed in 28.08s
 
 === 3. uv run pytest -W error kanban/tests/test_feature_comparison_parity.py -k "not test_feature_comparison_markdown_parity" -q ===
 .........                                                                [100%]
-9 passed, 1 deselected in 2.19s
+9 passed, 1 deselected in 2.24s
 
-=== 4. uv run pytest -W error agent/tests/tools/test_mcp_read_tools.py agent/tests/providers/test_ollama_schema_and_retry.py agent/tests/providers/test_schema_utils.py -q ===
-...............................................                          [100%]
-47 passed in 2.27s
+=== 4. uv run coverage run -a -m pytest -W error agent/tests/tools/test_mcp_read_tools.py agent/tests/tools/test_repo_view_image.py agent/tests/providers/test_ollama_schema_and_retry.py agent/tests/providers/test_schema_utils.py -q ===
+........................................................                 [100%]
+56 passed in 8.86s
 
-=== 5. coverage run & report across KAN-880 target modules ===
-..................................................                       [100%]
-50 passed in 37.92s
+=== 5. coverage report across KAN-880 target modules ===
 Name                                   Stmts   Miss Branch BrPart  Cover   Missing
 ----------------------------------------------------------------------------------
-kanban/api/v1/schemas/views.py           261     43     50      7    75%   36-45, 96, 110, 119, 182, 194->209, 196, 200-207, 223-230, 281-289, 323-333, 424-433, 452-457
-kanban/services/view_dsl.py              175     64     86     23    60%   76, 83->exit, 85, 92, 117, 152, 166-167, 192-204, 205->208, 209, 217, 231-240, 256, 281-307, 314-331, 336, 341-342, 350, 352, 354, 356, 364-383, 393, 396-398
+agent/tools/schemas.py                    75      3      6      0    94%   56-58
+kanban/api/v1/schemas/views.py           261     21     50     17    86%   36-45, 96, 110, 182, 196, 200, 224, 283, 324, 327, 424->433, 426, 428, 430, 432, 452->457, 454, 456
+kanban/services/view_dsl.py              175      8     86      3    96%   203-204, 205->208, 305-306, 328-329, 330->333, 341-342, 397->403
+mcp/cli/schema_cli.py                    579     16    288     17    96%   417, 439->421, 441->421, 444->446, 520->526, 527->526, 558->560, 566->565, 570-572, 652->644, 659->665, 675-677, 689->683, 904-906, 985, 1051, 1112-1118, 1138
 mcp/query_dsl.py                         493      8    262      9    98%   212-213, 246, 265, 390->380, 465->exit, 475-476, 670, 760, 769->767
+mcp/scoping.py                           334      8    184      8    97%   220, 408, 492, 576-577, 647, 683, 728->730, 795
 mcp/surfaces/agent/__init__.py            26      0      0      0   100%
 mcp/surfaces/agent/search_tickets.py     244      2    124      5    98%   256->254, 258, 270->273, 292, 343->345
 ----------------------------------------------------------------------------------
-TOTAL                                   1199    117    522     44    88%
+TOTAL                                   2187     66   1000     59    96%
