@@ -22,7 +22,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
 
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from kanban.security.ratelimit.base import RateLimiter, RateLimitPolicy
 from mcp.auth import (
@@ -42,7 +42,7 @@ from mcp.registry import Surface, ToolSpec
 from mcp.yaml_out import dump_yaml
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import AsyncIterator, Callable
 
     from starlette.requests import Request
 
@@ -54,6 +54,7 @@ if TYPE_CHECKING:
 __all__ = [
     "ADMIN_ACTION_REQUIRED_SCOPES",
     "DEFAULT_MAX_SESSIONS_PER_PRINCIPAL",
+    "DEFAULT_SESSION_IDLE_EVICT_GRACE_S",
     "KANBAN_VALIDATION_PING_SPEC",
     "MCP_INITIALIZE_RATE_LIMIT",
     "PROTOCOL_VERSION",
@@ -214,6 +215,7 @@ def _check_admin_action_scope(
 
 
 DEFAULT_MAX_SESSIONS_PER_PRINCIPAL: Final[int] = 32
+DEFAULT_SESSION_IDLE_EVICT_GRACE_S: Final[float] = 10.0
 MCP_INITIALIZE_RATE_LIMIT: Final[RateLimitPolicy] = RateLimitPolicy(
     name="mcp_initialize_rate_limit",
     limit=30,
@@ -224,6 +226,22 @@ MCP_INITIALIZE_RATE_LIMIT: Final[RateLimitPolicy] = RateLimitPolicy(
 
 class SessionQuotaExceededError(Exception):
     """Raised when an authenticated principal or client IP exceeds session quota."""
+
+    def __init__(
+        self,
+        message: str = "Active MCP session quota exceeded for caller",
+        *,
+        limit: int = DEFAULT_MAX_SESSIONS_PER_PRINCIPAL,
+        in_flight_count: int = 0,
+        recent_grace_count: int = 0,
+        retry_after_seconds: int = 60,
+    ) -> None:
+        """Initialize quota error with caller-safe diagnostic counters."""
+        super().__init__(message)
+        self.limit: Final[int] = int(limit)
+        self.in_flight_count: Final[int] = int(in_flight_count)
+        self.recent_grace_count: Final[int] = int(recent_grace_count)
+        self.retry_after_seconds: Final[int] = max(1, int(retry_after_seconds))
 
 
 PROTOCOL_VERSION: Final[str] = "2025-06-18"
@@ -417,10 +435,12 @@ class InMemorySessionStore:
         stateless_max_age_s: float | None = None,
         max_sessions_per_principal: int = DEFAULT_MAX_SESSIONS_PER_PRINCIPAL,
         max_tombstones: int | None = None,
+        min_idle_evict_grace_s: float = DEFAULT_SESSION_IDLE_EVICT_GRACE_S,
     ) -> None:
         """Initialize session store with eviction constraints and HMAC signing key."""
         self._max_sessions: Final[int] = max_sessions
         self._max_sessions_per_principal: Final[int] = max_sessions_per_principal
+        self._min_idle_evict_grace_s: Final[float] = max(0.0, float(min_idle_evict_grace_s))
         self._idle_ttl_s: Final[float] = max(0.0, ttl_s if ttl_s is not None else idle_ttl_s)
         self._stateless_max_age_s: Final[float] = (
             self._idle_ttl_s
@@ -441,10 +461,30 @@ class InMemorySessionStore:
         self._lock: Final[threading.RLock] = threading.RLock()
         self._sessions: OrderedDict[str, Session] = OrderedDict()
         self._principal_sessions: dict[str, OrderedDict[str, None]] = {}
+        self._in_flight: dict[str, int] = {}
         self._terminated: dict[bytes, float] = {}
         self._terminated_heap: list[tuple[float, bool, bytes]] = []
         self._stateless_revocation_cutoff_iat: float | None = None
         self._local_evicted: OrderedDict[str, float] = OrderedDict()
+
+    def acquire_in_flight(self, session_id: str) -> None:
+        """Increment the active in-flight RPC reference count for session_id."""
+        with self._lock:
+            self._in_flight[session_id] = self._in_flight.get(session_id, 0) + 1
+
+    def release_in_flight(self, session_id: str) -> None:
+        """Decrement the active in-flight RPC reference count, removing zeroed entries."""
+        with self._lock:
+            current = self._in_flight.get(session_id, 0)
+            if current <= 1:
+                self._in_flight.pop(session_id, None)
+            else:
+                self._in_flight[session_id] = current - 1
+
+    def get_in_flight_count(self, session_id: str) -> int:
+        """Return the current active in-flight RPC count for session_id."""
+        with self._lock:
+            return self._in_flight.get(session_id, 0)
 
     def _mint_session_id(
         self,
@@ -515,7 +555,11 @@ class InMemorySessionStore:
         return payload if isinstance(payload, dict) and payload.get("v") == 1 else None
 
     def _verify_stateless_session(  # noqa: PLR0911
-        self, session_id: str, now: float
+        self,
+        session_id: str,
+        now: float,
+        *,
+        principal_key: str | None = None,
     ) -> Session | None:
         payload = self._decode_stateless_payload(session_id)
         if payload is None:
@@ -546,6 +590,9 @@ class InMemorySessionStore:
             fp_bytes = self._decode_stateless_b64_bytes(payload.get("f"))
         except (ValueError, TypeError):
             return None
+        resolved_principal_key = principal_key or (
+            f"token:{tok_bytes.hex()}" if tok_bytes else None
+        )
         return Session(
             session_id=session_id,
             surface=surface,
@@ -554,6 +601,7 @@ class InMemorySessionStore:
             token_sha256=tok_bytes,
             scope_fingerprint=fp_bytes,
             protocol_version=proto_raw,
+            principal_key=resolved_principal_key,
         )
 
     @staticmethod
@@ -611,11 +659,20 @@ class InMemorySessionStore:
             self._terminated[digest] = expires_at
             heapq.heappush(self._terminated_heap, (expires_at, is_stateless, digest))
 
-    def _record_bounded(self, store: OrderedDict[str, float], key: str, value: float) -> None:
-        if len(store) >= self._max_sessions:
-            store.popitem(last=False)
-        store[key] = value
-        store.move_to_end(key)
+    def _record_local_evicted(self, session_id: str, now: float) -> None:
+        """Record a locally evicted session ID, pruning expired entries and bounding size."""
+        cutoff = now - self._stateless_max_age_s
+        while self._local_evicted:
+            oldest_sid, oldest_ts = next(iter(self._local_evicted.items()))
+            if oldest_ts < cutoff:
+                self._local_evicted.pop(oldest_sid, None)
+            else:
+                break
+        max_local_evicted = max(self._max_sessions * 4, 65_536)
+        self._local_evicted.pop(session_id, None)
+        while len(self._local_evicted) >= max_local_evicted:
+            self._local_evicted.popitem(last=False)
+        self._local_evicted[session_id] = now
 
     def _drop_principal_index(self, session_id: str, session: Session | None) -> None:
         """Remove session_id from per-principal tracking index if tracked."""
@@ -638,10 +695,110 @@ class InMemorySessionStore:
                 bucket.pop(sid, None)
             elif (now - sess.last_seen_s) > self._idle_ttl_s:
                 self._sessions.pop(sid, None)
-                self._record_bounded(self._local_evicted, sid, now)
+                self._record_local_evicted(sid, now)
                 bucket.pop(sid, None)
         if not bucket:
             self._principal_sessions.pop(principal_key, None)
+
+    def _ensure_principal_capacity(self, principal_key: str, now: float) -> None:
+        """Ensure principal_key is below quota, evicting its oldest idle slot if eligible."""
+        self._prune_expired_principal_sessions(principal_key, now)
+        active_for_principal = self._principal_sessions.get(principal_key)
+        if (
+            active_for_principal is None
+            or len(active_for_principal) < self._max_sessions_per_principal
+        ):
+            return
+
+        candidates: list[tuple[float, int, str]] = []
+        in_flight_count = 0
+        recent_grace_count = 0
+        oldest_non_inflight_age_s: float | None = None
+
+        for order_idx, sid in enumerate(active_for_principal):
+            sess = self._sessions.get(sid)
+            if sess is None:
+                continue
+            age_s = max(0.0, now - sess.last_seen_s)
+            if self._in_flight.get(sid, 0) > 0:
+                in_flight_count += 1
+                continue
+            if age_s < self._min_idle_evict_grace_s:
+                recent_grace_count += 1
+                if oldest_non_inflight_age_s is None or age_s > oldest_non_inflight_age_s:
+                    oldest_non_inflight_age_s = age_s
+                continue
+            candidates.append((sess.last_seen_s, order_idx, sid))
+
+        if candidates:
+            candidates.sort()
+            _, _, evict_sid = candidates[0]
+            self._sessions.pop(evict_sid, None)
+            active_for_principal.pop(evict_sid, None)
+            if not active_for_principal:
+                self._principal_sessions.pop(principal_key, None)
+            self._record_local_evicted(evict_sid, now)
+            return
+
+        retry_after_seconds = (
+            60
+            if oldest_non_inflight_age_s is None
+            else max(1, math.ceil(self._min_idle_evict_grace_s - oldest_non_inflight_age_s))
+        )
+        msg = (
+            "Active MCP session quota exceeded for caller "
+            f"(limit={self._max_sessions_per_principal}, "
+            f"in_flight={in_flight_count}, "
+            f"recent_grace={recent_grace_count}, "
+            f"retry_after_seconds={retry_after_seconds})"
+        )
+        raise SessionQuotaExceededError(
+            msg,
+            limit=self._max_sessions_per_principal,
+            in_flight_count=in_flight_count,
+            recent_grace_count=recent_grace_count,
+            retry_after_seconds=retry_after_seconds,
+        )
+
+    def _store_session(self, session: Session, now: float) -> None:
+        """Insert session into global and per-principal LRU indexes, enforcing global cap."""
+        if len(self._sessions) >= self._max_sessions:
+            evicted_id, evicted_sess = self._sessions.popitem(last=False)
+            self._drop_principal_index(evicted_id, evicted_sess)
+            self._record_local_evicted(evicted_id, now)
+
+        self._sessions[session.session_id] = session
+        if session.principal_key is not None:
+            self._principal_sessions.setdefault(session.principal_key, OrderedDict())[
+                session.session_id
+            ] = None
+
+    def _move_principal_to_end(self, session: Session) -> None:
+        """Mark session as most recently used in its per-principal LRU bucket."""
+        if session.principal_key is None:
+            return
+        bucket = self._principal_sessions.get(session.principal_key)
+        if bucket is not None and session.session_id in bucket:
+            bucket.move_to_end(session.session_id)
+
+    def _recover_stateless_session(
+        self,
+        session_id: str,
+        now: float,
+        *,
+        principal_key: str | None = None,
+    ) -> Session | None:
+        """Verify stateless session token, enforce principal quota, and register locally."""
+        recovered = self._verify_stateless_session(session_id, now, principal_key=principal_key)
+        if recovered is None:
+            return None
+        if recovered.principal_key is not None:
+            try:
+                self._ensure_principal_capacity(recovered.principal_key, now)
+            except SessionQuotaExceededError:
+                return None
+        self._store_session(recovered, now)
+        return recovered
 
     def create_session(
         self,
@@ -656,17 +813,7 @@ class InMemorySessionStore:
         with self._lock:
             now = self._time_provider()
             if principal_key is not None:
-                self._prune_expired_principal_sessions(principal_key, now)
-                active_for_principal = self._principal_sessions.get(principal_key)
-                if (
-                    active_for_principal is not None
-                    and len(active_for_principal) >= self._max_sessions_per_principal
-                ):
-                    msg = (
-                        "Active MCP session quota exceeded for caller "
-                        f"(limit={self._max_sessions_per_principal})"
-                    )
-                    raise SessionQuotaExceededError(msg)
+                self._ensure_principal_capacity(principal_key, now)
 
             session_id = self._mint_session_id(
                 surface=surface,
@@ -685,16 +832,7 @@ class InMemorySessionStore:
                 protocol_version=protocol_version,
                 principal_key=principal_key,
             )
-
-            # LRU eviction: if full, evict oldest session (first in OrderedDict)
-            if len(self._sessions) >= self._max_sessions:
-                evicted_id, evicted_sess = self._sessions.popitem(last=False)
-                self._drop_principal_index(evicted_id, evicted_sess)
-                self._record_bounded(self._local_evicted, evicted_id, now)
-
-            self._sessions[session_id] = session
-            if principal_key is not None:
-                self._principal_sessions.setdefault(principal_key, OrderedDict())[session_id] = None
+            self._store_session(session, now)
             return session
 
     def peek_session(self, session_id: str) -> Session | None:
@@ -712,7 +850,12 @@ class InMemorySessionStore:
 
             return self._verify_stateless_session(session_id, now)
 
-    def get_session(self, session_id: str) -> Session | None:
+    def get_session(
+        self,
+        session_id: str,
+        *,
+        principal_key: str | None = None,
+    ) -> Session | None:
         """Retrieve session if valid and not expired; recovers stateless HMAC sessions."""
         with self._lock:
             now = self._time_provider()
@@ -721,25 +864,16 @@ class InMemorySessionStore:
 
             session = self._sessions.get(session_id)
             if session is None:
-                recovered = self._verify_stateless_session(session_id, now)
-                if recovered is None:
-                    return None
-                if len(self._sessions) >= self._max_sessions:
-                    evicted_id, evicted_sess = self._sessions.popitem(last=False)
-                    self._drop_principal_index(evicted_id, evicted_sess)
-                    self._record_bounded(self._local_evicted, evicted_id, now)
-                self._sessions[session_id] = recovered
-                return recovered
+                return self._recover_stateless_session(session_id, now, principal_key=principal_key)
 
             if (now - session.last_seen_s) > self._idle_ttl_s:
-                # Expired
                 self._sessions.pop(session_id, None)
                 self._drop_principal_index(session_id, session)
-                self._record_bounded(self._local_evicted, session_id, now)
+                self._record_local_evicted(session_id, now)
                 return None
 
-            # Move to end (most recently used)
             self._sessions.move_to_end(session_id)
+            self._move_principal_to_end(session)
             return session
 
     def touch_session(self, session_id: str) -> None:
@@ -751,6 +885,7 @@ class InMemorySessionStore:
                 refreshed = replace(session, last_seen_s=now)
                 self._sessions[session_id] = refreshed
                 self._sessions.move_to_end(session_id)
+                self._move_principal_to_end(refreshed)
 
     def delete_session(self, session_id: str) -> bool:
         """Terminate and remove a session from storage, recording a DELETE tombstone."""
@@ -762,7 +897,7 @@ class InMemorySessionStore:
             self._drop_principal_index(session_id, popped)
             if popped is not None:
                 if (now - popped.last_seen_s) > self._idle_ttl_s:
-                    self._record_bounded(self._local_evicted, session_id, now)
+                    self._record_local_evicted(session_id, now)
                     return False
                 is_stateless = session_id.startswith(self._TOKEN_PREFIX)
                 expires_at = (
@@ -1059,9 +1194,10 @@ class McpProtocolHandler:
                 Response("Session not found or expired; please re-initialize", status_code=404),
             )
 
+        subject_token, current_token_sha256 = self._extract_subject_token_and_sha256(request)
         session = (
             self.session_store.peek_session(session_id)
-            if (not mutate_store and isinstance(self.session_store, InMemorySessionStore))
+            if isinstance(self.session_store, InMemorySessionStore)
             else self.session_store.get_session(session_id)
         )
         if session is None:
@@ -1080,8 +1216,6 @@ class McpProtocolHandler:
                 None,
                 Response("Session bound to different surface", status_code=404),
             )
-
-        subject_token, current_token_sha256 = self._extract_subject_token_and_sha256(request)
 
         conn_scope = getattr(request.state, "connection_scope", None)
         if conn_scope is None:
@@ -1136,6 +1270,18 @@ class McpProtocolHandler:
                 None,
                 Response("Session bound to different scope or expired", status_code=404),
             )
+
+        if mutate_store and isinstance(self.session_store, InMemorySessionStore):
+            principal_key = self._resolve_initialize_principal_key(request, current_token_sha256)
+            activated = self.session_store.get_session(session_id, principal_key=principal_key)
+            if activated is None:
+                return (
+                    None,
+                    None,
+                    None,
+                    None,
+                    Response("Session not found or expired; please re-initialize", status_code=404),
+                )
 
         return session_id, subject_token, current_token_sha256, conn_scope, None
 
@@ -1242,7 +1388,7 @@ class McpProtocolHandler:
             if rl_err is not None:
                 return rl_err
 
-        return await self._dispatch_method(
+        return await self._dispatch_with_in_flight(
             method,
             req_id,
             params,
@@ -1254,6 +1400,75 @@ class McpProtocolHandler:
             aal_level=aal_level,
             token_kind=token_kind,
         )
+
+    async def _dispatch_with_in_flight(  # noqa: PLR0913
+        self,
+        method: str,
+        req_id: object,
+        params: object,
+        *,
+        session_id: str,
+        subject_token: str | None,
+        caller_scopes: frozenset[str] | None,
+        auth_context: McpAuthContext,
+        connection_scope: ConnectionScope,
+        aal_level: int,
+        token_kind: str | None,
+    ) -> Response:
+        """Dispatch an RPC while tracking active in-flight leases on InMemorySessionStore."""
+        if not isinstance(self.session_store, InMemorySessionStore):
+            return await self._dispatch_method(
+                method,
+                req_id,
+                params,
+                session_id=session_id,
+                subject_token=subject_token,
+                caller_scopes=caller_scopes,
+                auth_context=auth_context,
+                connection_scope=connection_scope,
+                aal_level=aal_level,
+                token_kind=token_kind,
+            )
+
+        store = self.session_store
+        store.acquire_in_flight(session_id)
+        handed_off_to_stream = False
+        try:
+            resp = await self._dispatch_method(
+                method,
+                req_id,
+                params,
+                session_id=session_id,
+                subject_token=subject_token,
+                caller_scopes=caller_scopes,
+                auth_context=auth_context,
+                connection_scope=connection_scope,
+                aal_level=aal_level,
+                token_kind=token_kind,
+            )
+            if isinstance(resp, StreamingResponse):
+                orig_iterator = resp.body_iterator
+
+                async def _tracked_body_iterator() -> AsyncIterator[str | bytes | memoryview]:
+                    try:
+                        async for chunk in orig_iterator:
+                            yield chunk
+                    finally:
+                        try:
+                            aclose = getattr(orig_iterator, "aclose", None)
+                            if callable(aclose):
+                                close_res = aclose()
+                                if inspect.isawaitable(close_res):
+                                    await close_res
+                        finally:
+                            store.release_in_flight(session_id)
+
+                resp.body_iterator = _tracked_body_iterator()
+                handed_off_to_stream = True
+        finally:
+            if not handed_off_to_stream:
+                store.release_in_flight(session_id)
+        return resp
 
     def _handle_delete_session(self, request: Request) -> Response:
         """Verify surface, token, and scope binding before terminating an MCP session."""
@@ -1435,9 +1650,13 @@ class McpProtocolHandler:
                     "status": 429,
                     "detail": str(exc),
                     "code": "SESSION_QUOTA_EXCEEDED",
+                    "limit": exc.limit,
+                    "in_flight_count": exc.in_flight_count,
+                    "recent_grace_count": exc.recent_grace_count,
+                    "retry_after_seconds": exc.retry_after_seconds,
                 },
                 status_code=429,
-                headers={"Retry-After": "60"},
+                headers={"Retry-After": str(exc.retry_after_seconds)},
             )
         result = self._build_initialize_result(
             negotiated_proto=negotiated_proto,

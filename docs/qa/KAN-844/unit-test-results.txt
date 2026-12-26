@@ -1,0 +1,56 @@
+$ KB_TEST_SKIP_PG_CHECK=1 uv run coverage run -m pytest -W error mcp/tests/test_session_quota_idle_lru.py mcp/tests/test_sec_mcp_005.py mcp/tests/test_sec_mcp_011.py mcp/tests/test_protocol.py -v
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-844-ef547b7f/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-844-ef547b7f
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 31 items
+
+mcp/tests/test_session_quota_idle_lru.py::test_suite_1_positive_idle_lru_eviction_and_non_resurrection PASSED [  3%]
+mcp/tests/test_session_quota_idle_lru.py::test_suite_1_principal_lru_ordering_and_local_evicted_pruning PASSED [  6%]
+mcp/tests/test_session_quota_idle_lru.py::test_suite_2_negative_grace_429_and_diagnostics PASSED [  9%]
+mcp/tests/test_session_quota_idle_lru.py::test_suite_2_negative_in_flight_protection PASSED [ 12%]
+mcp/tests/test_session_quota_idle_lru.py::test_suite_2_negative_streaming_response_lease_hold PASSED [ 16%]
+mcp/tests/test_session_quota_idle_lru.py::test_suite_2_rate_limit_enforced_before_session_creation PASSED [ 19%]
+mcp/tests/test_session_quota_idle_lru.py::test_suite_3_cross_principal_isolation_and_zero_cutoff_advancement PASSED [ 22%]
+mcp/tests/test_session_quota_idle_lru.py::test_suite_3_exception_and_cancellation_in_flight_cleanup PASSED [ 25%]
+mcp/tests/test_session_quota_idle_lru.py::test_suite_3_custom_session_store_safety PASSED [ 29%]
+mcp/tests/test_session_quota_idle_lru.py::test_suite_3_stateless_recovery_quota_enforcement PASSED [ 32%]
+mcp/tests/test_sec_mcp_005.py::test_case_1_authorized_happy_path_non_regression PASSED [ 35%]
+mcp/tests/test_sec_mcp_005.py::test_case_2_exploit_bypass_closure_sec_mcp_005 PASSED [ 38%]
+mcp/tests/test_sec_mcp_005.py::test_case_3_environment_and_mode_compatibility_parity PASSED [ 41%]
+mcp/tests/test_sec_mcp_005.py::test_case_4_resource_concurrency_and_boundary_limits PASSED [ 45%]
+mcp/tests/test_sec_mcp_011.py::test_case_1_authorized_happy_path_non_regression PASSED [ 48%]
+mcp/tests/test_sec_mcp_011.py::test_case_2_sec_mcp_011_exploit_closure PASSED [ 51%]
+mcp/tests/test_sec_mcp_011.py::test_case_3_environment_and_mode_compatibility_parity PASSED [ 54%]
+mcp/tests/test_sec_mcp_011.py::test_case_4_resource_concurrency_and_boundary_limits PASSED [ 58%]
+mcp/tests/test_protocol.py::test_case_1_positive_initialize_and_tools_list PASSED [ 61%]
+mcp/tests/test_protocol.py::test_case_3_protocol_negatives PASSED        [ 64%]
+mcp/tests/test_protocol.py::test_disallowed_origin_rejection PASSED      [ 67%]
+mcp/tests/test_protocol.py::test_case_4_session_store_capacity_and_idle_ttl PASSED [ 70%]
+mcp/tests/test_protocol.py::test_case_6_transcript_redaction_unit PASSED [ 74%]
+mcp/tests/test_protocol.py::test_protocol_additional_edge_cases PASSED   [ 77%]
+mcp/tests/test_protocol.py::test_method_not_allowed_and_tool_result_types PASSED [ 80%]
+mcp/tests/test_protocol.py::test_protocol_helper_branches PASSED         [ 83%]
+mcp/tests/test_protocol.py::test_protocol_advanced_dispatch_branches PASSED [ 87%]
+mcp/tests/test_protocol.py::test_protocol_schema_validation_special_branches PASSED [ 90%]
+mcp/tests/test_protocol.py::test_protocol_initialize_and_admin_scope_branches PASSED [ 93%]
+mcp/tests/test_protocol.py::test_case_13_protocol_coverage_exhaustion PASSED [ 96%]
+mcp/tests/test_protocol.py::test_mcp_protocol_version_negotiation_and_http_methods PASSED [100%]
+
+============================== 31 passed in 3.63s ==============================
+
+$ uv run coverage report -m --include="mcp/protocol.py,mcp/tests/test_session_quota_idle_lru.py"
+Name                                       Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------------------
+mcp/protocol.py                             1023     87    466     44    90%   199, 330->329, 375, 482, 542, 549, 616->613, 652->642, 658->exit, 682->exit, 684->exit, 695, 721, 781->exit, 917, 921-927, 965, 1086, 1118, 1151, 1226-1227, 1332-1336, 1352->1368, 1366-1367, 1389, 1459->1464, 1461->1464, 1729-1736, 1755->1792, 1781-1783, 1847-1963, 1994, 2014-2015, 2040-2041, 2160->2285, 2172, 2304, 2361-2378, 2408-2409, 2449, 2460, 2464->2463, 2492->2488, 2495, 2533->exit, 2550->2557, 2556, 2559, 2597, 2606, 2613->2615, 2627->2534, 2653-2655
+mcp/tests/test_session_quota_idle_lru.py     405      5     36      4    98%   99-100, 146->148, 660, 730, 747
+--------------------------------------------------------------------------------------
+TOTAL                                       1428     92    502     48    92%
+
+$ KB_TEST_SKIP_PG_CHECK=1 uv run pytest -W error mcp/tests/test_session_quota_idle_lru.py mcp/tests/test_sec_mcp_005.py mcp/tests/test_sec_mcp_011.py mcp/tests/test_protocol.py mcp/tests/test_kan586_stateless_and_catalog.py mcp/tests/test_app.py mcp/tests/test_mcp_rate_limits.py mcp/tests/test_connection_scoping.py mcp/tests/test_registry_isolation.py mcp/tests/test_validation_canary_token.py -q
+........................................................................ [ 97%]
+..                                                                       [100%]
+74 passed in 1.45s
