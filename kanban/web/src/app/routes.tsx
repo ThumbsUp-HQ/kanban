@@ -98,6 +98,15 @@ import { McpAccessStudio } from '../features/settings/McpAccessStudio';
 import { OAuthClientGovernanceStudio } from '../features/oauth/OAuthClientGovernanceStudio';
 import { PlaneImportStudio } from '../features/admin-imports/PlaneImportStudio';
 import { PersonalSettingsPage } from '../features/settings/PersonalSettingsPage';
+import {
+  fetchUserPreferences,
+  type AgentOnboardingPrefs,
+} from '../features/settings/personalSettingsApi';
+import {
+  ONBOARDING_LEVEL_META,
+  countLevelOverrides,
+  resolveEffectiveCastConfig,
+} from '../features/settings/agentOnboardingPrompt';
 import { AboutPage } from '../features/about/AboutPage';
 import { DefaultWorkflowHooksStudio } from '../features/workflows/DefaultWorkflowHooksStudio';
 import { StandaloneStatusPanel } from '../features/standalone/StandaloneStatusPanel';
@@ -369,6 +378,7 @@ export function ProjectIssuesRoute({
  */
 function WorkspaceHomeInner({
   currentUser,
+  onboardingPrefs = null,
   monitorFactory = monitorForElements,
 }: {
   currentUser: {
@@ -376,6 +386,7 @@ function WorkspaceHomeInner({
     is_server_admin?: boolean;
     is_workspace_admin?: boolean;
   } | null;
+  onboardingPrefs?: Partial<AgentOnboardingPrefs> | null | undefined;
   monitorFactory?: typeof monitorForElements | undefined;
 }): JSX.Element {
   useSessionGuard();
@@ -384,6 +395,16 @@ function WorkspaceHomeInner({
   const { features: wsFeatures } = useCurrentWorkspaceFeatures();
   const [projects, setProjects] = useState<WorkspaceHomeProject[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
+  const [onboardingStripDismissed, setOnboardingStripDismissed] = useState<boolean>(() => {
+    try {
+      return (
+        typeof window !== 'undefined' &&
+        window.localStorage.getItem('kb_workspace_onboarding_strip_dismissed') === '1'
+      );
+    } catch {
+      return false;
+    }
+  });
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{
     projectKey: string;
@@ -613,6 +634,25 @@ function WorkspaceHomeInner({
         p.is_project_admin,
     );
   const primaryKey = displayProjects[0]?.identifier ?? '';
+  const effectiveCast = resolveEffectiveCastConfig(onboardingPrefs);
+  const activeLevelMeta =
+    ONBOARDING_LEVEL_META.find((item) => item.level === effectiveCast.level) ??
+    ONBOARDING_LEVEL_META[3];
+  const overrideCount = countLevelOverrides(effectiveCast);
+  const configureOnboardingTo = primaryKey
+    ? `/projects/${encodeURIComponent(primaryKey)}/settings?tab=ai-agents`
+    : '/settings/profile';
+
+  const handleDismissOnboardingStrip = (): void => {
+    setOnboardingStripDismissed(true);
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('kb_workspace_onboarding_strip_dismissed', '1');
+      }
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  };
 
   return (
     <section
@@ -659,6 +699,46 @@ function WorkspaceHomeInner({
           )}
         </div>
       </div>
+
+      {!onboardingStripDismissed && (
+        <div
+          role="region"
+          aria-label="Agent Automation Level"
+          data-testid="workspace-home-onboarding-strip"
+          className="kb-workspace-onboarding-strip"
+        >
+          <div className="kb-workspace-onboarding-strip__info">
+            <span
+              className="kb-workspace-onboarding-strip__pill"
+              data-testid="workspace-home-onboarding-level-pill"
+            >
+              {activeLevelMeta?.shortName ?? 'Level 4'}: {activeLevelMeta?.label ?? 'Full Software Factory'}
+              {overrideCount > 0 ? ` (${String(overrideCount)} custom)` : ''}
+            </span>
+            <span className="kb-workspace-onboarding-strip__hint">
+              Tell your agent &quot;point me at the llms.txt at anytime to reconfigure&quot;.
+            </span>
+          </div>
+          <div className="kb-workspace-onboarding-strip__actions">
+            <Link
+              to={configureOnboardingTo}
+              className="kb-workspace-onboarding-strip__link"
+              data-testid="workspace-home-configure-onboarding-link"
+            >
+              Configure Automation Level -&gt;
+            </Link>
+            <button
+              type="button"
+              className="kb-workspace-onboarding-strip__dismiss"
+              data-testid="dismiss-workspace-onboarding-strip-btn"
+              onClick={handleDismissOnboardingStrip}
+              aria-label="Dismiss agent automation level banner"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {reorderError && (
         <div
@@ -750,7 +830,25 @@ function WorkspaceHomeWithQuery({
     staleTime: 60000,
   });
 
-  return <WorkspaceHomeInner currentUser={currentUser ?? null} monitorFactory={monitorFactory} />;
+  const { data: userPrefsData } = useQuery({
+    queryKey: ['userPreferences'],
+    queryFn: async () => {
+      try {
+        return await fetchUserPreferences();
+      } catch {
+        return null;
+      }
+    },
+    staleTime: 60000,
+  });
+
+  return (
+    <WorkspaceHomeInner
+      currentUser={currentUser ?? null}
+      onboardingPrefs={userPrefsData?.agent_onboarding_prefs ?? null}
+      monitorFactory={monitorFactory}
+    />
+  );
 }
 
 export function WorkspaceHomeView({
@@ -760,7 +858,13 @@ export function WorkspaceHomeView({
 } = {}): JSX.Element {
   const client = useContext(QueryClientContext);
   if (!client) {
-    return <WorkspaceHomeInner currentUser={null} monitorFactory={monitorFactory} />;
+    return (
+      <WorkspaceHomeInner
+        currentUser={null}
+        onboardingPrefs={null}
+        monitorFactory={monitorFactory}
+      />
+    );
   }
   return <WorkspaceHomeWithQuery monitorFactory={monitorFactory} />;
 }

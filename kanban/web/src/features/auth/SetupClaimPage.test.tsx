@@ -4,6 +4,7 @@ import React from 'react';
 import { SetupClaimPage } from './SetupClaimPage';
 import * as authApi from './authApi';
 import type { EnrollmentSuccessResponse } from './authApi';
+import * as personalSettingsApi from '../settings/personalSettingsApi';
 
 describe('SetupClaimPage (KB-P3-35)', () => {
   const validToken43 = 'kb_setup_' + 'A'.repeat(43);
@@ -39,7 +40,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     // 3. 43 chars -> accepted and renders form
     render(<SetupClaimPage initialToken={validToken43} />);
     expect(screen.getByLabelText(/Server Administrator Username/i)).toBeDefined();
-    expect(screen.getByText('Step 1 of 3')).toBeDefined();
+    expect(screen.getByText('Step 1 of 4')).toBeDefined();
   });
 
   it('volatile secret: history.replaceState called with /setup and token cleared after claim (Mandatory Test Case 4)', async () => {
@@ -81,7 +82,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
         }),
       );
       // Advances to Step 2
-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      expect(screen.getByText('Step 2 of 4')).toBeDefined();
     });
   });
 
@@ -136,7 +137,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      expect(screen.getByText('Step 2 of 4')).toBeDefined();
     });
 
     // Step 2: Switch to Authenticator App tab
@@ -162,7 +163,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
         code: '654321',
       });
       // Step 3 reached
-      expect(screen.getByText('Step 3 of 3')).toBeDefined();
+      expect(screen.getByText('Step 3 of 4')).toBeDefined();
       expect(screen.getByText('Emergency Recovery Codes')).toBeDefined();
     });
 
@@ -171,8 +172,8 @@ describe('SetupClaimPage (KB-P3-35)', () => {
       expect(screen.getByText(code)).toBeDefined();
     }
 
-    // "Continue to workspace" button disabled until checkbox is checked
-    const continueBtn = screen.getByRole('button', { name: /Continue to workspace/i });
+    // "Continue to Agent Setup" button disabled until checkbox is checked
+    const continueBtn = screen.getByRole('button', { name: /Continue to Agent Setup/i });
     expect(continueBtn.hasAttribute('disabled')).toBe(true);
 
     const checkbox = screen.getByRole('checkbox', {
@@ -181,9 +182,16 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     fireEvent.click(checkbox);
     expect(continueBtn.hasAttribute('disabled')).toBe(false);
 
-    // Click Continue
+    // Click Continue -> advances to Step 4 and clears recovery codes
     fireEvent.click(continueBtn);
-    expect(onNavigate).toHaveBeenCalledWith('/');
+    expect(screen.getByText('Step 4 of 4')).toBeDefined();
+    expect(screen.queryByText(mockCodes[0] ?? 'REC-0001')).toBeNull();
+
+    // Step 4: Save Level & Continue to Workspace
+    fireEvent.click(screen.getByTestId('setup-save-onboarding-level-btn'));
+    await waitFor(() => {
+      expect(onNavigate).toHaveBeenCalledWith('/');
+    });
   });
 
   it('validates password mismatch and length errors in Step 1', () => {
@@ -307,7 +315,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      expect(screen.getByText('Step 2 of 4')).toBeDefined();
     });
 
     // Step 2: Register passkey
@@ -315,7 +323,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     fireEvent.click(regBtn);
 
     await waitFor(() => {
-      expect(screen.getByText('Step 3 of 3')).toBeDefined();
+      expect(screen.getByText('Step 3 of 4')).toBeDefined();
       expect(window.localStorage.getItem('kb_passkey_preferred')).toBe('1');
     });
 
@@ -343,10 +351,15 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     });
     fireEvent.click(checkbox);
 
-    const continueBtn = screen.getByRole('button', { name: /Continue to workspace/i });
+    const continueBtn = screen.getByRole('button', { name: /Continue to Agent Setup/i });
     fireEvent.click(continueBtn);
 
-    expect(assignSpy).toHaveBeenCalledWith('/');
+    expect(screen.getByText('Step 4 of 4')).toBeDefined();
+    fireEvent.click(screen.getByTestId('setup-save-onboarding-level-btn'));
+
+    await waitFor(() => {
+      expect(assignSpy).toHaveBeenCalledWith('/');
+    });
   });
 
   it('handles Passkey registration failure in Step 2', async () => {
@@ -373,7 +386,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      expect(screen.getByText('Step 2 of 4')).toBeDefined();
     });
 
     // Step 2: Register passkey -> fails
@@ -421,7 +434,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      expect(screen.getByText('Step 2 of 4')).toBeDefined();
     });
 
     // Step 2: Click Authenticator tab
@@ -518,7 +531,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      expect(screen.getByText('Step 2 of 4')).toBeDefined();
     });
 
     fireEvent.click(screen.getByRole('button', { name: /Register a passkey/i }));
@@ -551,7 +564,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      expect(screen.getByText('Step 2 of 4')).toBeDefined();
     });
 
     fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
@@ -580,7 +593,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      expect(screen.getByText('Step 2 of 4')).toBeDefined();
     });
 
     // Clicking Passkey tab displays unsupported message when WebAuthn is unavailable
@@ -619,7 +632,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      expect(screen.getByText('Step 2 of 4')).toBeDefined();
     });
 
     fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
@@ -673,7 +686,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
           email: 'admin@kanban.local',
         }),
       );
-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      expect(screen.getByText('Step 2 of 4')).toBeDefined();
     });
   });
 
@@ -763,7 +776,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     submitForm(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      expect(screen.getByText('Step 2 of 4')).toBeDefined();
     });
 
     fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
@@ -781,7 +794,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     submitForm(screen.getByRole('button', { name: /Verify & Continue/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('Step 3 of 3')).toBeDefined();
+      expect(screen.getByText('Step 3 of 4')).toBeDefined();
     });
 
     // Step 3 actions
@@ -789,7 +802,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Download \.txt/i }));
 
     // Checkbox gating finish button
-    const finishBtn = screen.getByRole('button', { name: /Continue to workspace/i });
+    const finishBtn = screen.getByRole('button', { name: /Continue to Agent Setup/i });
     expect(finishBtn.getAttribute('disabled')).not.toBeNull();
 
     const checkbox = screen.getByRole('checkbox');
@@ -797,7 +810,11 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     expect(finishBtn.getAttribute('disabled')).toBeNull();
 
     fireEvent.click(finishBtn);
-    expect(onNavigateMock).toHaveBeenCalledWith('/');
+    expect(screen.getByText('Step 4 of 4')).toBeDefined();
+    fireEvent.click(screen.getByTestId('setup-skip-onboarding-level-btn'));
+    await waitFor(() => {
+      expect(onNavigateMock).toHaveBeenCalledWith('/');
+    });
   });
 
   it('covers unsupported webauthn and isPlainHttp branches for totp auto-fallback', async () => {
@@ -807,7 +824,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
 
     const { unmount } = render(<SetupClaimPage initialToken={validToken43} />);
     await waitFor(() => {
-      expect(screen.getByText('Step 1 of 3')).toBeDefined();
+      expect(screen.getByText('Step 1 of 4')).toBeDefined();
     });
     unmount();
     (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential = origPKC;
@@ -826,7 +843,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
 
     render(<SetupClaimPage initialToken={validToken43} />);
     await waitFor(() => {
-      expect(screen.getByText('Step 1 of 3')).toBeDefined();
+      expect(screen.getByText('Step 1 of 4')).toBeDefined();
     });
 
     Object.defineProperty(window, 'location', {
@@ -845,7 +862,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     render(<SetupClaimPage />);
 
     await waitFor(() => {
-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      expect(screen.getByText('Step 2 of 4')).toBeDefined();
     });
   });
 
@@ -859,7 +876,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     const { unmount } = render(<SetupClaimPage initialToken={validToken43} />);
 
     await waitFor(() => {
-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      expect(screen.getByText('Step 2 of 4')).toBeDefined();
     });
     unmount();
 
@@ -957,7 +974,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     render(<SetupClaimPage />);
 
     await waitFor(() => {
-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      expect(screen.getByText('Step 2 of 4')).toBeDefined();
     });
 
     const totpTab = screen.getByRole('tab', { name: /Authenticator App/i });
@@ -1053,7 +1070,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
             password: 'ValidBreakGlassMaster14!',
           }),
         );
-        expect(screen.getByText('Step 2 of 3')).toBeDefined();
+        expect(screen.getByText('Step 2 of 4')).toBeDefined();
       });
     });
 
@@ -1092,7 +1109,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
             password: 'ValidBreakGlassMaster14!',
           }),
         );
-        expect(screen.getByText('Step 2 of 3')).toBeDefined();
+        expect(screen.getByText('Step 2 of 4')).toBeDefined();
       });
     });
   });
@@ -1183,7 +1200,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
       fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
 
       await waitFor(() => {
-        expect(screen.getByText('Step 2 of 3')).toBeDefined();
+        expect(screen.getByText('Step 2 of 4')).toBeDefined();
         expect(enrollTotpSpy).toHaveBeenCalledWith({ enrollment_id: 'enr-http-totp' });
         expect(screen.getByText('JBSW Y3DP EHPK 3PXP')).toBeDefined();
       });
@@ -1228,7 +1245,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
       fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
 
       await waitFor(() => {
-        expect(screen.getByText('Step 2 of 3')).toBeDefined();
+        expect(screen.getByText('Step 2 of 4')).toBeDefined();
       });
 
       fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
@@ -1243,7 +1260,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
       fireEvent.click(screen.getByRole('button', { name: /Verify & Continue/i }));
 
       await waitFor(() => {
-        expect(screen.getByText('Step 3 of 3')).toBeDefined();
+        expect(screen.getByText('Step 3 of 4')).toBeDefined();
       });
 
       fireEvent.click(screen.getByRole('button', { name: /Copy all/i }));
@@ -1334,7 +1351,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
       fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
 
       await waitFor(() => {
-        expect(screen.getByText('Step 2 of 3')).toBeDefined();
+        expect(screen.getByText('Step 2 of 4')).toBeDefined();
       });
 
       fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
@@ -1347,15 +1364,19 @@ describe('SetupClaimPage (KB-P3-35)', () => {
       fireEvent.click(screen.getByRole('button', { name: /Verify & Continue/i }));
 
       await waitFor(() => {
-        expect(screen.getByText('Step 3 of 3')).toBeDefined();
+        expect(screen.getByText('Step 3 of 4')).toBeDefined();
       });
 
       fireEvent.click(
         screen.getByRole('checkbox', { name: /I stored these recovery codes somewhere safe/i }),
       );
-      fireEvent.click(screen.getByRole('button', { name: /Continue to workspace/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Continue to Agent Setup/i }));
+      expect(screen.getByText('Step 4 of 4')).toBeDefined();
+      fireEvent.click(screen.getByTestId('setup-save-onboarding-level-btn'));
 
-      expect(onNavigate).toHaveBeenCalledWith(nextTarget);
+      await waitFor(() => {
+        expect(onNavigate).toHaveBeenCalledWith(nextTarget);
+      });
       expect(postedMessages.length).toBeGreaterThanOrEqual(1);
       expect(postedMessages[0]).toEqual({
         channel: 'kb_auth',
@@ -1375,6 +1396,151 @@ describe('SetupClaimPage (KB-P3-35)', () => {
         writable: true,
         configurable: true,
         value: originalLocation,
+      });
+    });
+
+    it('Step 4 widens auth-panel, passes Step 1 projectKey, persists selected level, and supports Skip fallback', async () => {
+      const updatePrefsSpy = vi
+        .spyOn(personalSettingsApi, 'updateUserPreferences')
+        .mockResolvedValue({
+          principal_id: 'u-1',
+          workspace_id: 'w-1',
+          agent_onboarding_prefs: {
+            scope: 'local_only',
+            execution_mode: 'teamwork',
+            model_strategy: 'quota_sipping_flash',
+            qa_rigor: 'standard',
+            custom_notes: '',
+            level: 'level_3_plan_exec',
+          },
+        });
+      vi.spyOn(personalSettingsApi, 'fetchUserPreferences').mockResolvedValue({
+        principal_id: 'u-1',
+        workspace_id: 'w-1',
+        agent_onboarding_prefs: {
+          scope: 'local_only',
+          execution_mode: 'swarm',
+          model_strategy: 'quota_sipping_flash',
+          qa_rigor: 'strict_forensic',
+          custom_notes: '',
+          level: 'level_4_factory',
+        },
+      });
+      vi.spyOn(authApi, 'submitSetupClaim').mockResolvedValue({
+        status: 'enrollment_required',
+        enrollment_id: 'enr-step4-1',
+      });
+      vi.spyOn(authApi, 'enrollTotp').mockResolvedValue({
+        secret_base32: 'JBSWY3DPEHPK3PXP',
+        otpauth_uri: 'otpauth://totp/Kanban:admin?secret=JBSWY3DPEHPK3PXP',
+      });
+      vi.spyOn(authApi, 'verifyTotpEnrollment').mockResolvedValue({
+        status: 'enrolled',
+        recovery_codes: ['REC-AAAA-1111', 'REC-BBBB-2222'],
+      });
+
+      const onNavigate = vi.fn();
+      const { container, unmount } = render(
+        <SetupClaimPage initialToken={validToken43} onNavigate={onNavigate} />,
+      );
+
+      // Panel is narrow (no .auth-panel--onboarding-levels) on Step 1
+      expect(container.querySelector('.auth-panel--onboarding-levels')).toBeNull();
+
+      fireEvent.change(screen.getByLabelText(/^Master Password/i, { selector: 'input' }), {
+        target: { value: 'VerySecurePassword12345!' },
+      });
+      fireEvent.change(screen.getByLabelText(/^Confirm Password/i), {
+        target: { value: 'VerySecurePassword12345!' },
+      });
+      fireEvent.change(screen.getByTestId('setup-project-key'), {
+        target: { value: 'ops' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Step 2 of 4')).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
+      await waitFor(() => {
+        expect(screen.getByLabelText(/Verify 6-digit Code/i)).toBeDefined();
+      });
+      fireEvent.change(screen.getByLabelText(/Verify 6-digit Code/i), {
+        target: { value: '654321' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Verify & Continue/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Step 3 of 4')).toBeDefined();
+      });
+      expect(container.querySelector('.auth-panel--onboarding-levels')).toBeNull();
+
+      fireEvent.click(
+        screen.getByRole('checkbox', { name: /I stored these recovery codes somewhere safe/i }),
+      );
+      fireEvent.click(screen.getByTestId('setup-step3-continue-btn'));
+
+      // Step 4 reached: codes cleared, panel widened, configurator mounted with OPS projectKey
+      expect(screen.getByText('Step 4 of 4')).toBeDefined();
+      expect(screen.queryByText('REC-AAAA-1111')).toBeNull();
+      expect(container.querySelector('.auth-panel--onboarding-levels')).not.toBeNull();
+      expect(screen.getByTestId('agent-onboarding-prompt-preview').textContent).toContain('OPS');
+
+      // Select Level 3 and save
+      fireEvent.click(screen.getByTestId('level-card-level_3_plan_exec'));
+      fireEvent.click(screen.getByTestId('setup-save-onboarding-level-btn'));
+
+      await waitFor(() => {
+        expect(updatePrefsSpy).toHaveBeenCalledWith({
+          agent_onboarding_prefs: expect.objectContaining({
+            level: 'level_3_plan_exec',
+            execution_topology: 'teamwork',
+          }) as unknown,
+        });
+        expect(onNavigate).toHaveBeenCalledWith('/');
+      });
+
+      // Now test Skip CTA with updateUserPreferences rejection fallback
+      unmount();
+      updatePrefsSpy.mockRejectedValueOnce(new Error('network down'));
+      const onNavigateSkip = vi.fn();
+      render(<SetupClaimPage initialToken={validToken43} onNavigate={onNavigateSkip} />);
+      fireEvent.change(screen.getByLabelText(/^Master Password/i, { selector: 'input' }), {
+        target: { value: 'VerySecurePassword12345!' },
+      });
+      fireEvent.change(screen.getByLabelText(/^Confirm Password/i), {
+        target: { value: 'VerySecurePassword12345!' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+      await waitFor(() => {
+        expect(screen.getByText('Step 2 of 4')).toBeDefined();
+      });
+      fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
+      await waitFor(() => {
+        expect(screen.getByLabelText(/Verify 6-digit Code/i)).toBeDefined();
+      });
+      fireEvent.change(screen.getByLabelText(/Verify 6-digit Code/i), {
+        target: { value: '654321' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Verify & Continue/i }));
+      await waitFor(() => {
+        expect(screen.getByText('Step 3 of 4')).toBeDefined();
+      });
+      fireEvent.click(
+        screen.getByRole('checkbox', { name: /I stored these recovery codes somewhere safe/i }),
+      );
+      fireEvent.click(screen.getByTestId('setup-step3-continue-btn'));
+      fireEvent.click(screen.getByTestId('setup-skip-onboarding-level-btn'));
+
+      await waitFor(() => {
+        expect(updatePrefsSpy).toHaveBeenCalledWith({
+          agent_onboarding_prefs: expect.objectContaining({
+            level: 'level_1_manual',
+            enable_closing_gates: false,
+          }) as unknown,
+        });
+        expect(onNavigateSkip).toHaveBeenCalledWith('/');
       });
     });
   });

@@ -20,6 +20,15 @@ import {
 import { copyToClipboard } from '../../utils/clipboard';
 import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
 import { AgentQuickSetupCard } from '../../components/onboarding/AgentQuickSetupCard';
+import {
+  AgentOnboardingPromptCard,
+  type AgentOnboardingConfigSnapshot,
+} from '../settings/AgentOnboardingPromptCard';
+import {
+  updateUserPreferences,
+  type AgentOnboardingPrefs,
+} from '../settings/personalSettingsApi';
+import { LEVEL_DEFAULTS } from '../settings/agentOnboardingPrompt';
 import { resolveSafeNext } from './authApi';
 import { emitAuthStateChanged } from './authBroadcast';
 import './auth.css';
@@ -69,7 +78,7 @@ export function SetupClaimPage({
   );
 
   // Step 1: Claim form
-  const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
+  const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(1);
   const [username, setUsername] = useState('admin');
   const [displayName, setDisplayName] = useState('Server Administrator');
   const [email, setEmail] = useState('');
@@ -105,6 +114,17 @@ export function SetupClaimPage({
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [confirmedSaved, setConfirmedSaved] = useState(false);
   const [copiedCodes, setCopiedCodes] = useState(false);
+
+  // Step 4: Agent Onboarding Level
+  const [onboardingSnapshot, setOnboardingSnapshot] =
+    useState<AgentOnboardingConfigSnapshot | null>(null);
+
+  const handleOnboardingConfigChange = useCallback(
+    (snapshot: AgentOnboardingConfigSnapshot) => {
+      setOnboardingSnapshot(snapshot);
+    },
+    [],
+  );
 
   const [error, setError] = useState<FormattedError | null>(null);
   const alertRef = useRef<HTMLDivElement | null>(null);
@@ -389,9 +409,15 @@ export function SetupClaimPage({
     URL.revokeObjectURL(url);
   };
 
-  // Step 3: Finish and navigate to workspace
-  const handleFinishSetup = () => {
-    // Clear codes from memory
+  // Step 3 -> Step 4: Clear recovery codes from memory immediately upon leaving Step 3
+  const handleAdvanceToOnboardingStep = (): void => {
+    setRecoveryCodes([]);
+    setError(null);
+    setCurrentStep(4);
+  };
+
+  // Step 4: Finish and navigate to workspace
+  const finishSetupNavigation = (): void => {
     setRecoveryCodes([]);
     emitAuthStateChanged();
     const target = safeNextRef.current;
@@ -400,6 +426,67 @@ export function SetupClaimPage({
     } else {
       window.location.assign(target);
     }
+  };
+
+  const handleSaveOnboardingAndContinue = async (): Promise<void> => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    setError(null);
+    const factoryDefaults = LEVEL_DEFAULTS.level_4_factory;
+    const prefsToSave: AgentOnboardingPrefs = onboardingSnapshot?.prefs ?? {
+      scope: factoryDefaults.persistence_scope,
+      execution_mode: factoryDefaults.execution_topology,
+      model_strategy: 'quota_sipping_flash',
+      qa_rigor: 'strict_forensic',
+      custom_notes: '',
+      level: 'level_4_factory',
+      install_ticket_skill: factoryDefaults.install_ticket_skill,
+      install_manager_skill: factoryDefaults.install_manager_skill,
+      planning_subagents: factoryDefaults.planning_subagents,
+      enable_closing_gates: factoryDefaults.enable_closing_gates,
+      execution_topology: factoryDefaults.execution_topology,
+      persistence_scope: factoryDefaults.persistence_scope,
+    };
+    try {
+      await updateUserPreferences({
+        agent_onboarding_prefs: prefsToSave,
+      });
+    } catch {
+      // Gracefully fall back to finish navigation if preferences API fails/unmocked so setup never deadlocks
+    } finally {
+      setIsSubmitting(false);
+    }
+    finishSetupNavigation();
+  };
+
+  const handleSkipOnboardingAndContinue = async (): Promise<void> => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    setError(null);
+    const level1Defaults = LEVEL_DEFAULTS.level_1_manual;
+    try {
+      await updateUserPreferences({
+        agent_onboarding_prefs: {
+          scope: level1Defaults.persistence_scope,
+          execution_mode: level1Defaults.execution_topology,
+          model_strategy: 'quota_sipping_flash',
+          qa_rigor: 'standard',
+          custom_notes: '',
+          level: 'level_1_manual',
+          install_ticket_skill: level1Defaults.install_ticket_skill,
+          install_manager_skill: level1Defaults.install_manager_skill,
+          planning_subagents: level1Defaults.planning_subagents,
+          enable_closing_gates: level1Defaults.enable_closing_gates,
+          execution_topology: level1Defaults.execution_topology,
+          persistence_scope: level1Defaults.persistence_scope,
+        },
+      });
+    } catch {
+      // Gracefully fall back to finish navigation if updateUserPreferences fails/unmocked so setup never deadlocks
+    } finally {
+      setIsSubmitting(false);
+    }
+    finishSetupNavigation();
   };
 
   // Format base32 in 4-character chunks
@@ -418,7 +505,9 @@ export function SetupClaimPage({
       <a href="#main" className="kb-skip-link">
         Skip to content
       </a>
-      <div className="auth-panel">
+      <div
+        className={`auth-panel${tokenValid && currentStep === 4 ? ' auth-panel--onboarding-levels' : ''}`}
+      >
         <header className="auth-header">
           <div className="auth-header-title-row">
             <EmojiHint
@@ -432,7 +521,7 @@ export function SetupClaimPage({
           </div>
           {tokenValid ? (
             <div className="auth-step-pill" aria-current="step">
-              Step {currentStep} of 3
+              Step {currentStep} of 4
             </div>
           ) : null}
         </header>
@@ -802,7 +891,7 @@ export function SetupClaimPage({
               </div>
             )}
           </div>
-        ) : (
+        ) : currentStep === 3 ? (
           <div className="auth-form">
             <div className="auth-header-title-row">
               <h2 className="auth-title auth-title-step">
@@ -848,11 +937,51 @@ export function SetupClaimPage({
             <button
               type="button"
               className="auth-submit-btn"
+              data-testid="setup-step3-continue-btn"
               disabled={!confirmedSaved}
-              onClick={handleFinishSetup}
+              onClick={handleAdvanceToOnboardingStep}
             >
-              Continue to workspace
+              Continue to Agent Setup
             </button>
+          </div>
+        ) : (
+          <div className="auth-form" data-testid="setup-onboarding-step">
+            <h2 className="auth-title auth-title-step">
+              Agent Automation Level
+            </h2>
+            <p className="auth-subtitle auth-subtitle-step">
+              Choose how autonomous coding agents interact with your starter project. You can change
+              this later from project or personal settings.
+            </p>
+
+            <AgentOnboardingPromptCard
+              projectKey={projectKey.trim().toUpperCase()}
+              hideSaveButton
+              compact
+              onConfigChange={handleOnboardingConfigChange}
+            />
+
+            <div className="auth-onboarding-step-actions">
+              <button
+                type="button"
+                className="auth-submit-btn"
+                data-testid="setup-save-onboarding-level-btn"
+                disabled={isSubmitting}
+                aria-busy={isSubmitting}
+                onClick={() => { void handleSaveOnboardingAndContinue(); }}
+              >
+                {isSubmitting ? 'Saving...' : 'Save Level & Continue to Workspace'}
+              </button>
+              <button
+                type="button"
+                className="auth-secondary-btn"
+                data-testid="setup-skip-onboarding-level-btn"
+                disabled={isSubmitting}
+                onClick={() => { void handleSkipOnboardingAndContinue(); }}
+              >
+                Skip for now (Start in Level 1 Manual)
+              </button>
+            </div>
           </div>
         )}
       </div>
