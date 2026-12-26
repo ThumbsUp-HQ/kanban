@@ -18,6 +18,7 @@ from kanban.ops.llms_txt import (
     LlmsSkillsCatalogResponse,
     get_llms_skills_catalog,
     parse_onboarding_cast_config,
+    resolve_validated_llms_origin,
 )
 from kanban.ops.sbom import (
     PLATFORM_LICENSE_SPDX,
@@ -434,10 +435,10 @@ def get_platform_summary_alias() -> PlatformSummaryResponse:
 def get_system_skills_endpoint(request: Request) -> LlmsSkillsCatalogResponse:
     """Retrieve recommended LLM skills catalog and agent onboarding prompt."""
     cast_config = parse_onboarding_cast_config(request)
-    origin = str(request.base_url).rstrip("/")
     app_state = getattr(request.app, "state", None)
     settings = getattr(app_state, "settings", None) if app_state is not None else None
     key_material = getattr(app_state, "key_material", None) if app_state is not None else None
+    origin = resolve_validated_llms_origin(request, settings=settings)
     try:
         return get_llms_skills_catalog(
             origin=origin,

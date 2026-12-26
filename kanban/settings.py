@@ -213,6 +213,22 @@ class Settings(BaseSettings):
             "trusted_proxies",
         ),
     )
+    expose_openapi_docs: bool | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "KB_EXPOSE_OPENAPI_DOCS",
+            "KANBAN_EXPOSE_OPENAPI_DOCS",
+            "expose_openapi_docs",
+        ),
+    )
+    allow_insecure_http_cookies: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "KB_ALLOW_INSECURE_HTTP_COOKIES",
+            "KANBAN_ALLOW_INSECURE_HTTP_COOKIES",
+            "allow_insecure_http_cookies",
+        ),
+    )
     enable_issue_export: bool = Field(
         default=True,
         validation_alias=AliasChoices(
@@ -548,6 +564,13 @@ class Settings(BaseSettings):
             acl_url = _database_dsn_module().resolve_valkey_url_from_acl_file()
             if acl_url is not None:
                 object.__setattr__(self, "valkey_url", acl_url)
+        return self
+
+    @model_validator(mode="after")
+    def _resolve_openapi_docs_default(self) -> Self:
+        """Disable public OpenAPI and interactive docs by default in production mode."""
+        if self.expose_openapi_docs is None:
+            object.__setattr__(self, "expose_openapi_docs", self.deployment_mode != "production")
         return self
 
     @model_validator(mode="after")

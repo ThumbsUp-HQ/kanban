@@ -20,6 +20,7 @@ from starlette.responses import JSONResponse, Response
 from kanban.api.problems import Problem
 from kanban.api.request_id import get_log_user, get_request_id
 from kanban.auth.sessions.cookies import (
+    allow_insecure_http_cookies,
     build_clear_cookie_header,
     build_clear_fallback_cookie_header,
     extract_session_cookie,
@@ -126,11 +127,11 @@ def validate_csrf_token(token: str, session_id: uuid.UUID, session_hmac_key: byt
 
 
 def extract_csrf_cookie(request: Request) -> str | None:
-    """Extract __Host-kb_csrf (or plain-HTTP kb_csrf fallback) cookie from request."""
+    """Extract __Host-kb_csrf (or opted-in/loopback plain-HTTP kb_csrf fallback) cookie."""
     host_cookie = request.cookies.get(CSRF_COOKIE_NAME)
     if host_cookie:
         return host_cookie
-    if not is_plain_http(request):
+    if not allow_insecure_http_cookies(request):
         return None
     fallback_cookie = request.cookies.get(FALLBACK_CSRF_COOKIE_NAME)
     header_token = request.headers.get(CSRF_HEADER_NAME)
@@ -435,7 +436,7 @@ class CsrfMiddleware(BaseHTTPMiddleware):
             response.raw_headers.append(
                 (b"set-cookie", build_clear_cookie_header().encode("latin-1"))
             )
-            if is_plain_http(request):
+            if allow_insecure_http_cookies(request):
                 response.raw_headers.append(
                     (b"set-cookie", build_clear_fallback_cookie_header().encode("latin-1"))
                 )
@@ -477,7 +478,7 @@ class CsrfMiddleware(BaseHTTPMiddleware):
         if request is not None and is_dead_session:
             # Clear stale session cookies (Max-Age=0) and reissue valid pre-session CSRF cookie
             resp.raw_headers.append((b"set-cookie", build_clear_cookie_header().encode("latin-1")))
-            if is_plain_http(request):
+            if allow_insecure_http_cookies(request):
                 resp.raw_headers.append(
                     (b"set-cookie", build_clear_fallback_cookie_header().encode("latin-1"))
                 )
@@ -485,7 +486,7 @@ class CsrfMiddleware(BaseHTTPMiddleware):
             resp.raw_headers.append(
                 (b"set-cookie", build_set_csrf_cookie_header(fresh_csrf).encode("latin-1"))
             )
-            if is_plain_http(request):
+            if allow_insecure_http_cookies(request):
                 resp.raw_headers.append(
                     (
                         b"set-cookie",

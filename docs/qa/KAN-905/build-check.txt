@@ -1,0 +1,39 @@
+$ uv run ruff check kanban tests
+All checks passed!
+EXIT=0
+$ uv run ruff format --check kanban tests
+1010 files already formatted
+EXIT=0
+$ uv run mypy kanban agent tests/deploy/test_sec_infra_001.py tests/deploy/test_sec_infra_004.py
+Success: no issues found in 1162 source files
+EXIT=0
+$ uv run lint-imports
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1692 files, 7710 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (106 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+EXIT=0
+$ uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-sec-api-a6238feb/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0
+$ uv run python scripts/ci/secret_scan_gate.py --full-history
+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+EXIT=0

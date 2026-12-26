@@ -45,9 +45,9 @@ from kanban.auth.oidc.discovery import (
 )
 from kanban.auth.oidc.tokens import build_private_key_jwt, validate_id_token
 from kanban.auth.sessions.cookies import (
+    allow_insecure_http_cookies,
     attach_session_and_csrf_cookies,
     extract_session_cookie,
-    is_plain_http,
     is_trusted_proxy_peer,
     resolve_configured_public_origin,
 )
@@ -210,8 +210,8 @@ def _is_safe_unconfigured_host(host_authority: str, request: Request) -> bool:
 
 
 def _should_emit_fallback_oidc_cookie(request: Request | None) -> bool:
-    """Return True only when request is verified plain HTTP outside ASGI test hosts."""
-    if request is None or not is_plain_http(request):
+    """Return True only when request permits fallback HTTP cookies outside ASGI test hosts."""
+    if request is None or not allow_insecure_http_cookies(request):
         return False
     host_name = (request.headers.get("host") or "").split(":")[0].lower()
     return host_name not in ("testserver", "test")

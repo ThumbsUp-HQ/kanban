@@ -8,6 +8,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import ipaddress
 import os
 import secrets
 from collections.abc import Mapping
@@ -23,6 +24,7 @@ from kanban.security.client_ip import (
     _parse_trusted_networks,
 )
 from kanban.security.headers import (
+    _extract_host,
     _extract_rightmost_forwarded_proto,
     _extract_rightmost_proto,
 )
@@ -34,6 +36,7 @@ __all__ = [
     "MAX_COOKIE_LEN",
     "SESSION_COOKIE_NAME",
     "TOKEN_BYTES_LEN",
+    "allow_insecure_http_cookies",
     "attach_session_and_csrf_cookies",
     "build_clear_cookie_header",
     "build_clear_fallback_cookie_header",
@@ -269,11 +272,109 @@ def _get_direct_scheme(request: object) -> str:
     return ""
 
 
+_LOOPBACK_AND_TEST_COOKIE_HOSTS: Final[frozenset[str]] = frozenset(
+    {"localhost", "127.0.0.1", "[::1]", "::1", "test", "testserver"}
+)
+_TRUTHY_COOKIE_OPT_IN: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
+_FALSY_COOKIE_OPT_OUT: Final[frozenset[str]] = frozenset({"0", "false", "no", "off"})
+
+
+def _check_settings_cookie_flag(settings_obj: object | None) -> bool | None:
+    """Inspect explicit allow_insecure_http_cookies flag on a Settings instance."""
+    if settings_obj is None:
+        return None
+    flag = getattr(settings_obj, "allow_insecure_http_cookies", None)
+    if flag is True:
+        return True
+    fields_set: object = getattr(settings_obj, "model_fields_set", ())
+    if isinstance(fields_set, (set, frozenset, tuple, list)) and (
+        "allow_insecure_http_cookies" in fields_set and flag is False
+    ):
+        return False
+    return None
+
+
+def _resolve_insecure_cookie_opt_in(request: object | None) -> bool | None:
+    """Return explicit True/False opt-in/out for non-Secure HTTP cookies, or None if unset."""
+    for env_key in ("KB_ALLOW_INSECURE_HTTP_COOKIES", "KANBAN_ALLOW_INSECURE_HTTP_COOKIES"):
+        raw_env = os.environ.get(env_key)
+        if raw_env is not None and raw_env.strip():
+            norm = raw_env.strip().lower()
+            if norm in _TRUTHY_COOKIE_OPT_IN:
+                return True
+            if norm in _FALSY_COOKIE_OPT_OUT:
+                return False
+            return False
+
+    state = _get_app_state(request)
+    return _check_settings_cookie_flag(
+        getattr(state, "settings", None) if state is not None else None
+    )
+
+
+def _is_loopback_or_testclient_peer(request: object) -> bool:
+    """Return True only when ASGI scope carries an explicit loopback IP or 'testclient' peer."""
+    scope = getattr(request, "scope", None)
+    if not isinstance(scope, Mapping):
+        return False
+    client = scope.get("client")
+    if not isinstance(client, (tuple, list)) or not client:
+        return False
+    peer_host = str(client[0]).strip()
+    if not peer_host:
+        return False
+    if peer_host == "testclient":
+        return True
+    try:
+        return ipaddress.ip_address(peer_host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+def _is_verified_loopback_or_test_request(request: object) -> bool:
+    """Return True only when explicit peer IP and Host belong to local loopback or ASGI test."""
+    if not _is_loopback_or_testclient_peer(request):
+        return False
+
+    headers = _coerce_headers(getattr(request, "headers", None))
+    raw_host = headers.get("host") if headers is not None else None
+    if raw_host is not None and raw_host.strip():
+        return _extract_host(raw_host) in _LOOPBACK_AND_TEST_COOKIE_HOSTS
+
+    url = None
+    try:
+        url = getattr(request, "url", None)
+    except KeyError:
+        url = None
+    url_host = getattr(url, "hostname", None) if url is not None else None
+    if isinstance(url_host, str) and url_host.strip():
+        return url_host.strip().lower() in _LOOPBACK_AND_TEST_COOKIE_HOSTS
+    return False
+
+
+def allow_insecure_http_cookies(request: object | None = None) -> bool:
+    """Return True only when non-Secure fallback cookies are explicitly opted in or on loopback.
+
+    Fails closed by default whenever request is None, HTTPS is active (direct, trusted proxy,
+    or configured https:// public_origin), or the request arrives on a non-loopback host/peer
+    without explicit KB_ALLOW_INSECURE_HTTP_COOKIES=1 opt-in.
+    """
+    if request is None:
+        opt_in = _resolve_insecure_cookie_opt_in(None)
+        return bool(opt_in is True and not _is_https_public_origin(None))
+    if not is_plain_http(request):
+        return False
+    opt_in = _resolve_insecure_cookie_opt_in(request)
+    if opt_in is True:
+        return True
+    if opt_in is False:
+        return False
+    return _is_verified_loopback_or_test_request(request)
+
+
 def _allow_fallback_cookie(request: object | None) -> bool:
     """Return True only when request/config permits non-Host kb_session fallback."""
-    if request is not None:
-        return is_plain_http(request)
-    return not _is_https_public_origin(None)
+    return allow_insecure_http_cookies(request)
 
 
 def extract_session_cookie(
@@ -448,7 +549,7 @@ def attach_session_and_csrf_cookies(
     if token_csrf:
         _add(build_set_csrf_cookie_header(token_csrf))
 
-    if is_plain_http(request):
+    if allow_insecure_http_cookies(request):
         fb_sess_hdr = build_set_fallback_cookie_header(
             cookie_val, expires_at=expires_at, persistent=is_persist
         )

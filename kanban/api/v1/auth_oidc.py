@@ -23,7 +23,7 @@ from kanban.auth.oidc.flow import (
     FALLBACK_BROWSER_BINDING_COOKIE_NAME,
     OidcFlow,
 )
-from kanban.auth.sessions.cookies import is_plain_http
+from kanban.auth.sessions.cookies import allow_insecure_http_cookies
 from kanban.logging import sanitize_log_arg
 from kanban.security.keys import load_key_material
 
@@ -161,7 +161,7 @@ async def oidc_callback(  # noqa: PLR0913, PLR0917
     bind_request_log_user(request, f"oidc:{slug}")
     browser_binding = request.cookies.get(BROWSER_BINDING_COOKIE_NAME) or (
         request.cookies.get(FALLBACK_BROWSER_BINDING_COOKIE_NAME)
-        if is_plain_http(request)
+        if allow_insecure_http_cookies(request)
         else None
     )
     try:

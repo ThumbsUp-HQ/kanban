@@ -122,8 +122,21 @@ def test_websocket_close_4401(test_settings: Settings) -> None:
 
 @pytest.mark.asyncio
 async def test_openapi_and_docs_routing(test_settings: Settings) -> None:
-    """Test OpenAPI schema, docs at /api/docs & /api/redoc, and SPA at /docs."""
-    app = create_app(test_settings)
+    """Test OpenAPI schema (gated in production, 200 when enabled), docs, and SPA at /docs."""
+    default_prod_app = create_app(test_settings)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=default_prod_app), base_url="http://localhost"
+    ) as prod_client:
+        assert (await prod_client.get("/api/openapi.json")).status_code == 404
+        assert (await prod_client.get("/api/docs")).status_code == 404
+        assert (await prod_client.get("/api/redoc")).status_code == 404
+
+    docs_enabled_settings = Settings(
+        web_dist=test_settings.web_dist,
+        deployment_mode="production",
+        expose_openapi_docs=True,
+    )
+    app = create_app(docs_enabled_settings)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
         openapi_resp = await client.get("/api/openapi.json")

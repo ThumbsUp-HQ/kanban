@@ -86,14 +86,35 @@ class PrecompressedSPAStaticApp:
         self.dist_dir = dist_dir
         self._etag_cache: dict[tuple[Path, str], tuple[int, int, str]] = {}
 
-    def _is_safe_path(self, unquoted_path: str) -> bool:
-        """Verify path does not contain null bytes, backslashes, traversal, or dot segments."""
-        segments = [seg for seg in unquoted_path.split("/") if seg]
-        return not (
-            "\x00" in unquoted_path
-            or "\\" in unquoted_path
-            or any(seg == ".." or seg.startswith(".") for seg in segments)
-        )
+    _FORBIDDEN_ENCODED_TRAVERSAL: Final[tuple[str, ...]] = ("%2e", "%2f", "%5c", "%00")
+
+    def _is_safe_path(self, unquoted_path: str, raw_path: str = "") -> bool:
+        """Verify path lacks null bytes, backslashes, encoded traversal, or dot segments."""
+        candidates = [unquoted_path]
+        if raw_path and raw_path != unquoted_path:
+            candidates.append(raw_path)
+
+        seeds = list(candidates)
+        for seed in seeds:
+            cur = seed
+            if any(tok in cur.lower() for tok in self._FORBIDDEN_ENCODED_TRAVERSAL):
+                return False
+            for _ in range(4):
+                nxt = urllib.parse.unquote(cur)
+                if nxt == cur:
+                    break
+                if any(tok in nxt.lower() for tok in self._FORBIDDEN_ENCODED_TRAVERSAL):
+                    return False
+                candidates.append(nxt)
+                cur = nxt
+
+        for candidate in candidates:
+            if "\x00" in candidate or "\\" in candidate:
+                return False
+            segments = [seg for seg in candidate.split("/") if seg]
+            if any(seg == ".." or seg.startswith(".") for seg in segments):
+                return False
+        return True
 
     def _resolve_file(self, unquoted_path: str, raw_path: str) -> tuple[Path | None, bool]:
         """Resolve requested file safely within dist_dir or resolve SPA fallback index.html."""
@@ -132,6 +153,7 @@ class PrecompressedSPAStaticApp:
             "/llms-skills",
             "/llms-setup.txt",
             "/llms-setup",
+            "/robots.txt",
         )
         is_oauth_device_spa = (
             raw_path == "/oauth/device"
@@ -537,7 +559,7 @@ class PrecompressedSPAStaticApp:
         raw_path = scope.get("path", "/")
         unquoted_path = urllib.parse.unquote(raw_path)
 
-        if not self._is_safe_path(unquoted_path):
+        if not self._is_safe_path(unquoted_path, raw_path=raw_path):
             await self._send_404(send)
             return
 

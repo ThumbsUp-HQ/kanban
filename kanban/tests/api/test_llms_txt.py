@@ -74,7 +74,14 @@ def _load_docs_tool_names() -> tuple[str, ...]:
 def app() -> FastAPI:
     """Create test FastAPI application instance with all routes mounted."""
     settings = Settings()
-    return create_app(settings)
+    application = create_app(settings)
+    application.state.key_material = KeyMaterial(
+        master_kek=b"\x19" * 32,
+        auth_pepper=b"\x29" * 32,
+        session_hmac_key=b"\x39" * 32,
+        master_kek_kid="kek-test-llms",
+    )
+    return application
 
 
 @pytest.mark.asyncio
@@ -177,10 +184,18 @@ async def test_llms_txt_positive_get_and_head(app: FastAPI) -> None:  # noqa: PL
         # Verify /llms-full.txt reference
         assert "/llms-full.txt" in body_text
 
-        # Verify KAN-563 gate wiring map and error vs veto semantics
-        assert "/docs/automating-workflows-and-qa-gates" in body_text
+        # Verify KAN-563 / KAN-905 gate wiring map, llmstxt.org Markdown links, and error semantics
+        assert (
+            "[Automating Workflows and QA Gates](/docs/automating-workflows-and-qa-gates)"
+            in body_text
+        )
+        assert "[First-Boot Setup Guide](/llms-setup.txt)" in body_text
+        assert "[Official Agent Skills Index](/llms-skills)" in body_text
+        assert "[Getting Started Documentation](/docs/getting-started)" in body_text
+        assert "[Feature Comparison Matrix](/docs/feature-comparison)" in body_text
         assert "24 low-token MCP tools" in body_text
-        assert "600000" in body_text
+        assert "3600000" in body_text
+        assert "300000" in body_text
         assert "num_ctx" in body_text
         assert "GATE_REJECTED" in body_text
         assert "REWORK_LOOP_LIMIT_EXCEEDED" in body_text
@@ -479,7 +494,13 @@ def test_byte_limit_exceeded_guards(monkeypatch: pytest.MonkeyPatch) -> None:
 
         monkeypatch.setattr("kanban.ops.llms_txt.MAX_LLMS_TXT_BYTES", 10)
         with pytest.raises(RuntimeError, match="exceeds 10 bytes"):
-            get_llms_skills_index_content()
+            get_llms_skills_index_content(
+                key_material=KeyMaterial(
+                    master_kek=b"\x19" * 32,
+                    auth_pepper=b"\x29" * 32,
+                    session_hmac_key=b"\x39" * 32,
+                )
+            )
     finally:
         get_llms_txt_content.cache_clear()
         get_llms_full_txt_content.cache_clear()

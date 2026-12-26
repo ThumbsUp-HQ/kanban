@@ -121,7 +121,10 @@ async def test_inner_app_headers_replaced_never_duplicated() -> None:
         resp = await client.get("/custom")
         assert resp.status_code == 200
         assert resp.headers.get("x-frame-options") == "DENY"
-        assert resp.headers.get("content-security-policy") == "default-src 'self'"
+        assert (
+            resp.headers.get("content-security-policy")
+            == "default-src 'self'; frame-ancestors 'none'"
+        )
 
 
 @pytest.mark.asyncio

@@ -64,6 +64,24 @@
 		}
 	}
 
+	handle /robots.txt {
+		reverse_proxy kanban-api:8000 {
+			import strip_internal_headers
+		}
+	}
+
+	handle /openapi.json {
+		reverse_proxy kanban-api:8000 {
+			import strip_internal_headers
+		}
+	}
+
+	handle /.env {
+		reverse_proxy kanban-api:8000 {
+			import strip_internal_headers
+		}
+	}
+
 	handle /oauth/* {
 		reverse_proxy kanban-api:8000 {
 			import strip_internal_headers
@@ -92,10 +110,16 @@
 
 	@mcp path /mcp /mcp/*
 	handle @mcp {
+		header X-Robots-Tag "noindex, nofollow"
 		reverse_proxy mcp-server:8000 {
 			flush_interval -1
 			import strip_internal_headers
 		}
+	}
+
+	@dot_or_encoded_traversal path_regexp (?i)(/\.|%2e|%2f|%5c|%00)
+	handle @dot_or_encoded_traversal {
+		respond 404
 	}
 
 	# Static SPA when web_dist is populated; otherwise fall through to kanban-api so an
@@ -139,6 +163,7 @@
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "no-referrer"
 		X-Frame-Options "DENY"
+		X-Robots-Tag "noindex, nofollow"
 		-Server
 	}
 

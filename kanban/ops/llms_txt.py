@@ -15,6 +15,7 @@ import hashlib
 import os
 import secrets
 import stat
+import sys
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping
@@ -33,6 +34,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from kanban.agents.reality_checker_persona import CANONICAL_REALITY_CHECKER_SUBAGENT_MD
 from kanban.api.problems import ProblemException
+from kanban.auth.sessions.cookies import is_trusted_proxy_peer
+from kanban.origin_utils import normalize_public_origin
 from kanban.security.keys import KeyMaterial, KeyMaterialError, derive_subkey, load_key_material
 from kanban.storage_contracts import resolve_keyring_path
 
@@ -80,6 +83,7 @@ __all__ = [
     "mount_llms_routes",
     "parse_onboarding_cast_config",
     "resolve_skill_signing_public_metadata",
+    "resolve_validated_llms_origin",
     "sign_skill_asset",
     "verify_skill_signature",
 ]
@@ -423,10 +427,24 @@ def _b64url_encode(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
+_MAX_B64_PADDING_CHARS: Final[int] = 2
+
+
 def _b64url_decode(encoded: str) -> bytes:
-    """Decode an unpadded or padded URL-safe base64 ASCII string."""
-    padding = "=" * (-len(encoded) % 4)
-    return base64.urlsafe_b64decode(encoded + padding)
+    """Decode an unpadded or padded URL-safe base64 ASCII string strictly."""
+    if not encoded or any(ch.isspace() for ch in encoded) or _has_control_or_surrogate(encoded):
+        msg = "Invalid base64url encoding"
+        raise ValueError(msg)
+    stripped = encoded.rstrip("=")
+    if (
+        "=" in stripped
+        or (len(encoded) - len(stripped)) > _MAX_B64_PADDING_CHARS
+        or len(stripped) % 4 == 1
+    ):
+        msg = "Invalid base64url padding"
+        raise ValueError(msg)
+    padding = "=" * (-len(stripped) % 4)
+    return base64.b64decode(stripped + padding, altchars=b"-_", validate=True)
 
 
 def build_skill_signing_frame(slug: str, body: str | bytes) -> bytes:
@@ -444,25 +462,13 @@ def build_skill_signing_frame(slug: str, body: str | bytes) -> bytes:
 
 def _is_production_fail_closed(settings: Settings | None) -> bool:
     """Return True when missing MASTER_KEK must fail closed instead of using test fallback."""
-    if not os.environ.get("PYTEST_CURRENT_TEST"):
-        mode = (
-            getattr(settings, "deployment_mode", None)
-            or os.environ.get("KB_DEPLOYMENT_MODE")
-            or os.environ.get("KANBAN_DEPLOYMENT_MODE")
-            or "production"
-        )
-        return str(mode).strip().lower() in _FAIL_CLOSED_DEPLOYMENT_MODES
-
-    # Inside pytest: fail closed when production/standalone modes are explicitly requested.
-    if settings is not None:
-        fields_set: set[str] = getattr(settings, "model_fields_set", set())
-        if "deployment_mode" in fields_set:
-            mode_val = str(getattr(settings, "deployment_mode", "")).strip().lower()
-            if mode_val in _FAIL_CLOSED_DEPLOYMENT_MODES:
-                return True
-
-    env_mode = os.environ.get("KB_DEPLOYMENT_MODE") or os.environ.get("KANBAN_DEPLOYMENT_MODE")
-    return bool(env_mode and env_mode.strip().lower() in _FAIL_CLOSED_DEPLOYMENT_MODES)
+    mode = (
+        getattr(settings, "deployment_mode", None)
+        or os.environ.get("KB_DEPLOYMENT_MODE")
+        or os.environ.get("KANBAN_DEPLOYMENT_MODE")
+        or "production"
+    )
+    return str(mode).strip().lower() in _FAIL_CLOSED_DEPLOYMENT_MODES
 
 
 def _kek_fingerprint(raw: bytes) -> str:
@@ -478,6 +484,24 @@ def _safe_path_exists(path: Path) -> bool:
         return False
 
 
+_MAX_SECRET_KEY_FILE_BYTES: Final[int] = 4096
+_SECRET_KEY_FILE_DEFAULTS: Final[tuple[tuple[str, str], ...]] = (
+    ("KANBAN_MASTER_KEK_FILE", "/run/secrets/master_kek"),
+    ("KANBAN_AUTH_PEPPER_FILE", "/run/secrets/auth_pepper"),
+    ("KANBAN_SESSION_HMAC_KEY_FILE", "/run/secrets/session_hmac_key"),
+)
+
+
+def _is_valid_stat_uid(st: os.stat_result) -> bool:
+    """Verify file UID matches current effective UID or root (UID 0 only when running as root)."""
+    if sys.platform == "win32" or not hasattr(os, "geteuid"):
+        return True
+    euid = os.geteuid()
+    if euid == 0:
+        return st.st_uid == 0
+    return st.st_uid in (euid, 0)
+
+
 def _stat_keyring_descriptor(target_path: Path) -> tuple[str, str] | None:
     """Return a stat-only keyring descriptor if path is a safe non-symlink 0600/0400 file."""
     try:
@@ -486,13 +510,38 @@ def _stat_keyring_descriptor(target_path: Path) -> tuple[str, str] | None:
         return None
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
         return None
-    if bool(st.st_mode & 0o177):
+    if bool(st.st_mode & 0o177) or not _is_valid_stat_uid(st):
         return None
     resolved = str(target_path.resolve())
     return (
         "file",
         f"{resolved}|{st.st_dev}:{st.st_ino}:{st.st_mtime_ns}:{st.st_size}:{st.st_mode}",
     )
+
+
+def _stat_secret_file_descriptor(target_path: Path) -> str | None:
+    """Return stat fingerprint for a secret key file without reading secret bytes."""
+    try:
+        st = target_path.lstat()
+    except OSError:
+        return None
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        return None
+    if (
+        bool(st.st_mode & 0o133)
+        or st.st_size > _MAX_SECRET_KEY_FILE_BYTES
+        or not _is_valid_stat_uid(st)
+    ):
+        return None
+    resolved = str(target_path.resolve())
+    return f"{resolved}|{st.st_dev}:{st.st_ino}:{st.st_mtime_ns}:{st.st_size}:{st.st_mode}"
+
+
+def _has_env_secret_file_source() -> bool:
+    """Return True when *_FILE secret pointers or /run/secrets/master_kek are present."""
+    if any(os.environ.get(env_name, "").strip() for env_name, _ in _SECRET_KEY_FILE_DEFAULTS):
+        return True
+    return _safe_path_exists(Path("/run/secrets/master_kek"))
 
 
 def _resolve_env_kek_descriptor() -> tuple[str, str] | None:
@@ -511,6 +560,19 @@ def _resolve_env_kek_descriptor() -> tuple[str, str] | None:
             kid = os.environ.get("KANBAN_MASTER_KEK_KID", "kek-v1")
             payload = f"{env_master}|{env_pepper}|{env_session}|{kid}".encode()
             return ("env", _kek_fingerprint(payload))
+
+    if _has_env_secret_file_source():
+        file_descs: list[str] = []
+        for env_name, default_path in _SECRET_KEY_FILE_DEFAULTS:
+            raw_ptr = os.environ.get(env_name, "").strip()
+            desc = _stat_secret_file_descriptor(Path(raw_ptr or default_path))
+            if desc is None:
+                return None
+            file_descs.append(desc)
+        kid = os.environ.get("KANBAN_MASTER_KEK_KID", "kek-v1")
+        joined = "|".join([*file_descs, kid]).encode()
+        return ("secret_files", _kek_fingerprint(joined))
+
     return None
 
 
@@ -528,6 +590,7 @@ def _resolve_source_descriptor(
         or os.environ.get("KB_KEYRING_PATH")
         or os.environ.get("KANBAN_MASTER_KEK")
         or os.environ.get("KB_MASTER_KEK_B64")
+        or _has_env_secret_file_source()
     ):
         return _resolve_env_kek_descriptor()
 
@@ -558,6 +621,7 @@ def _resolve_signing_root_kek(
         or os.environ.get("KB_KEYRING_PATH")
         or os.environ.get("KANBAN_MASTER_KEK")
         or os.environ.get("KB_MASTER_KEK_B64")
+        or _has_env_secret_file_source()
     )
     if has_env_source:
         return load_key_material().master_kek
@@ -1006,6 +1070,14 @@ _LLMS_TXT_TEMPLATE: Final[str] = """# 👍kanban - Agent-First, Security-First K
 
 > Open-source (Apache-2.0), Security-First (Priority #0), Agent-First (Priority #1) Kanban, Ticketing, and Knowledge Platform. Embedded PostgreSQL 16 with FORCE RLS, 24 low-token MCP tools across 3 isolated surfaces, canonical Markdown only, and zero SaaS AI paywalls.
 
+## Key Links
+
+- [First-Boot Setup Guide](/llms-setup.txt): Progressive local container bootstrap instructions.
+- [Official Agent Skills Index](/llms-skills): Ed25519-signed skill catalog and verification metadata.
+- [Getting Started Documentation](/docs/getting-started): Operator and developer quickstart guide.
+- [Feature Comparison Matrix](/docs/feature-comparison): Technical architecture and zero-telemetry comparison.
+- [Source Repository](https://github.com/ThumbsUp-HQ/kanban): Apache-2.0 open-source repository.
+
 ## Humans
 
 If you are a human developer configuring your workspace, either:
@@ -1041,8 +1113,8 @@ search_tickets(query="project:KEY") [started -> unstarted -> backlog] -> read_ti
 - Transition -> Clean-Room Agent Gate -> Done. When a transition agent is attached, the server runs it in a clean room and returns {passed, comment} synchronously.
 - The gate records its review comment on the ticket. Do not write self-attestation boilerplate.
 - complete_work accepts one identifier or a batch list; each ticket gets its own {passed, comment}.
-- Gate Wiring Map (4 Steps -> /docs/automating-workflows-and-qa-gates):
-  1. AI Provider (/admin/ai): probe models, timeout_ms up to 600000 ms, Ollama num_ctx 2048..262144 (default 65536).
+- Gate Wiring Map (4 Steps -> [Automating Workflows and QA Gates](/docs/automating-workflows-and-qa-gates)):
+  1. AI Provider (/admin/ai): probe models, timeout_ms up to 3600000 ms (60m ceiling + 5m / 300000 ms final verdict reserve), Ollama num_ctx 2048..262144 (default 65536).
   2. Git Binding (/projects/<KEY>/settings/workflows): bind :ro bare mirror under STOR-03 (git_mirrors_data) + refresh.
   3. Agent Definition (/admin/agents): select repo_access_mode + read tools (including repo_view_image for raster screenshots), run :validate.
   4. Workflow Hook: attach * Any State -> Done agent_interceptor (fail_closed); inspect ✅🤖 / ⏳🤖 / 🛑🤖 Gate Transaction Transcripts in the 🤖 Gates tab.
@@ -1084,11 +1156,11 @@ Before writing any agent skills or changing project configs, you MUST complete:
 ### 4. Recommended Skills Catalog
 
 Install the official 👍kanban skills:
-- Workflow Setup: /llms-skills/kanban-workflow-setup.md
-- Ticket Authoring: /llms-skills/kanban-ticket.md
-- Agent Manager: /llms-skills/kanban-agent-manager.md
-- Reality-Checker QA Gate: /llms-skills/reality-checker.md
-- Full Bundle: /llms-full.txt
+- [Workflow Setup](/llms-skills/kanban-workflow-setup.md)
+- [Ticket Authoring](/llms-skills/kanban-ticket.md)
+- [Agent Manager](/llms-skills/kanban-agent-manager.md)
+- [Reality-Checker QA Gate](/llms-skills/reality-checker.md)
+- [Full Bundle](/llms-full.txt)
 """
 
 
@@ -1600,6 +1672,32 @@ def get_llms_setup_stage_content(
     return content
 
 
+def _render_key_links_section(qs: str, *, compact: bool = False) -> str:
+    """Render llmstxt.org-compatible Markdown link directory for /llms.txt."""
+    if compact:
+        return "\n".join(
+            [
+                "## Key Links",
+                "",
+                f"- [First-Boot Setup](/llms-setup.txt{qs}): Container bootstrap.",
+                f"- [Skills Index](/llms-skills{qs}): Signed skill catalog.",
+                "- [Getting Started](/docs/getting-started): Operator quickstart.",
+                "- [Feature Comparison](/docs/feature-comparison): Capability matrix.",
+            ]
+        )
+    return "\n".join(
+        [
+            "## Key Links",
+            "",
+            f"- [First-Boot Setup Guide](/llms-setup.txt{qs}): Progressive local container bootstrap instructions.",
+            f"- [Official Agent Skills Index](/llms-skills{qs}): Ed25519-signed skill catalog and verification metadata.",
+            "- [Getting Started Documentation](/docs/getting-started): Operator and developer quickstart guide.",
+            "- [Feature Comparison Matrix](/docs/feature-comparison): Technical architecture and zero-telemetry comparison.",
+            "- [Source Repository](https://github.com/ThumbsUp-HQ/kanban): Apache-2.0 open-source repository.",
+        ]
+    )
+
+
 def _build_llms_txt_level_1(cfg: OnboardingCastConfig, qs: str) -> str:
     """Build compact <=2048-byte MCP-only /llms.txt for level_1_manual."""
     assets = get_skill_assets(cfg)
@@ -1614,7 +1712,7 @@ def _build_llms_txt_level_1(cfg: OnboardingCastConfig, qs: str) -> str:
         )
     else:
         skill_bullets = "\n".join(
-            f"- {slug}: `/llms-skills/{slug}.md{qs}`" for slug in sorted(assets.keys())
+            f"- [{slug}](/llms-skills/{slug}.md{qs})" for slug in sorted(assets.keys())
         )
         guardrail = (
             "### 2. Cast Override Skills\n\n"
@@ -1627,6 +1725,8 @@ def _build_llms_txt_level_1(cfg: OnboardingCastConfig, qs: str) -> str:
             "# 👍kanban - Level 1 Manual MCP-Only Map",
             "",
             "> Open-source (Apache-2.0), Security-First, Agent-First Kanban. Direct MCP tool map with zero repo skills.",
+            "",
+            _render_key_links_section(qs, compact=True),
             "",
             "### 0. First-Time Local Setup & Dial-Down Rule",
             "",
@@ -1671,9 +1771,11 @@ def _render_skills_catalog_section(cfg: OnboardingCastConfig, qs: str) -> str:
     else:
         lines.append("Install the official 👍kanban skills:")
         lines.extend(
-            f"- {label_map[slug]}: /llms-skills/{slug}.md{qs}" for slug in ordered if slug in assets
+            f"- [{label_map[slug]}](/llms-skills/{slug}.md{qs})"
+            for slug in ordered
+            if slug in assets
         )
-    lines.append(f"- Full Bundle: /llms-full.txt{qs}")
+    lines.append(f"- [Full Bundle](/llms-full.txt{qs})")
     return "\n".join(lines)
 
 
@@ -1741,6 +1843,8 @@ def _build_llms_txt_level_2_or_3(cfg: OnboardingCastConfig, qs: str) -> str:
             "# 👍kanban - Agent-First, Security-First Kanban Platform",
             "",
             "> Open-source (Apache-2.0), Security-First (Priority #0), Agent-First (Priority #1) Kanban, Ticketing, and Knowledge Platform.",
+            "",
+            _render_key_links_section(qs),
             "",
             "## Humans",
             "",
@@ -1842,6 +1946,8 @@ def _build_llms_txt_level_4(cfg: OnboardingCastConfig, qs: str) -> str:
             "",
             "> Open-source (Apache-2.0), Security-First (Priority #0), Agent-First (Priority #1) Kanban, Ticketing, and Knowledge Platform.",
             "",
+            _render_key_links_section(qs),
+            "",
             "## Humans",
             "",
             "If you are a human developer configuring your workspace, either:",
@@ -1938,14 +2044,109 @@ def get_llms_full_txt_content(cast_config: OnboardingCastConfig | None = None) -
     return full_content
 
 
+_DEFAULT_UNCONFIGURED_ORIGIN: Final[str] = "https://kanban.example.com"
+_STANDALONE_DEFAULT_ORIGIN: Final[str] = "http://localhost:8080"
+_ASGI_SYNTHETIC_HOSTS: Final[frozenset[str]] = frozenset({"test", "testserver"})
+_LOCAL_LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset({"localhost", "127.0.0.1", "[::1]"})
+
+
+def _collect_settings_origin_candidates(settings: Settings | None) -> list[str]:
+    """Extract raw public origin strings from Settings and OriginPolicySnapshot."""
+    if settings is None:
+        return []
+    from kanban.auth.origin_policy import get_origin_policy_snapshot  # noqa: PLC0415
+    from kanban.settings import Settings as ConcreteSettings  # noqa: PLC0415
+
+    candidates: list[str] = []
+    raw_pub = getattr(settings, "public_origin", None)
+    if isinstance(raw_pub, str) and raw_pub.strip():
+        candidates.append(raw_pub.strip().rstrip("/"))
+    else:
+        raw_base = getattr(settings, "public_base_url", None)
+        if isinstance(raw_base, str) and raw_base.strip():
+            cand = raw_base.strip().rstrip("/")
+            if cand != "https://kanban.example" and "hackedyour.info" not in cand.lower():
+                candidates.append(cand)
+
+    settings_obj: object = settings
+    if isinstance(settings_obj, ConcreteSettings):
+        extras: object = get_origin_policy_snapshot(settings_obj).active_extra_origins
+    else:
+        extras = getattr(settings_obj, "extra_public_origins", ())
+    if isinstance(extras, (tuple, list, set, frozenset)):
+        candidates.extend(
+            item.strip().rstrip("/") for item in extras if isinstance(item, str) and item.strip()
+        )
+    return candidates
+
+
+def _collect_allowlisted_llms_origins(
+    settings: Settings | None = None,
+) -> list[tuple[str, str, int | None, str]]:
+    """Collect validated configured public origins without exposing fallback internal domains."""
+    raw_candidates: list[str] = []
+    for env_key in ("KB_PUBLIC_ORIGIN", "KANBAN_PUBLIC_ORIGIN"):
+        env_val = os.environ.get(env_key, "").strip()
+        if env_val:
+            raw_candidates.append(env_val.rstrip("/"))
+            break
+
+    raw_candidates.extend(_collect_settings_origin_candidates(settings))
+
+    normalized: list[tuple[str, str, int | None, str]] = []
+    seen: set[str] = set()
+    for cand in raw_candidates:
+        try:
+            scheme, host, port, canonical = normalize_public_origin(cand, field_name="origin")
+        except ValueError:
+            continue
+        if canonical not in seen:
+            seen.add(canonical)
+            normalized.append((scheme, host, port, canonical))
+    return normalized
+
+
+def _validate_and_canonicalize_catalog_origin(
+    origin: str,
+    *,
+    settings: Settings | None = None,
+) -> str:
+    """Strictly validate catalog origin and reject non-allowlisted hosts when configured."""
+    cleaned = origin.strip().rstrip("/")
+    try:
+        _scheme, _host, _port, canonical = normalize_public_origin(cleaned, field_name="origin")
+    except ValueError as err:
+        raise ProblemException(
+            code="BAD_REQUEST",
+            status=400,
+            title="Bad Request",
+            detail="Invalid onboarding origin.",
+        ) from err
+
+    allowlisted = _collect_allowlisted_llms_origins(settings)
+    if (
+        allowlisted
+        and canonical != _DEFAULT_UNCONFIGURED_ORIGIN
+        and canonical not in {entry[3] for entry in allowlisted}
+    ):
+        raise ProblemException(
+            code="BAD_REQUEST",
+            status=400,
+            title="Bad Request",
+            detail="Origin is not in configured public origins.",
+        )
+    return canonical
+
+
 def get_llms_skills_catalog(
-    origin: str = "https://kanban.example.com",
+    origin: str = _DEFAULT_UNCONFIGURED_ORIGIN,
     *,
     settings: Settings | None = None,
     key_material: KeyMaterial | None = None,
     cast_config: OnboardingCastConfig | None = None,
 ) -> LlmsSkillsCatalogResponse:
     """Construct public metadata catalog response for /api/v1/system/skills."""
+    clean_origin = _validate_and_canonicalize_catalog_origin(origin, settings=settings)
     cfg = cast_config or OnboardingCastConfig()
     qs = build_cast_query_string(cfg)
     catalog_key_id, catalog_public_key = resolve_skill_signing_public_metadata(
@@ -1975,7 +2176,6 @@ def get_llms_skills_catalog(
                 signature_ed25519=sig.signature_ed25519,
             )
         )
-    clean_origin = origin.rstrip("/")
     if qs:
         onboarding_prompt = (
             f"Read {clean_origin}/llms.txt{qs}, apply onboarding profile {cfg.level} "
@@ -2066,15 +2266,105 @@ def get_llms_skills_index_content(
 
 
 def _check_host_header(request: Request) -> None:
-    """Reject hostile or malformed Host headers containing control characters."""
-    host = request.headers.get("host")
-    if host and any(c in host for c in ("\r", "\n", "\x00")):
+    """Reject hostile, duplicate, or syntactically invalid Host headers."""
+    host_values = request.headers.getlist("host")
+    if len(host_values) > 1:
         raise ProblemException(
             code="BAD_REQUEST",
             status=400,
             title="Bad Request",
-            detail="Host header contains invalid characters",
+            detail="Duplicate Host headers are not permitted.",
         )
+    host = host_values[0] if host_values else None
+    if host is not None:
+        if not host.strip() or _has_control_or_surrogate(host):
+            raise ProblemException(
+                code="BAD_REQUEST",
+                status=400,
+                title="Bad Request",
+                detail="Host header contains invalid characters.",
+            )
+        try:
+            normalize_public_origin(f"http://{host.strip()}", field_name="host")
+        except ValueError as err:
+            raise ProblemException(
+                code="BAD_REQUEST",
+                status=400,
+                title="Bad Request",
+                detail="Host header is malformed.",
+            ) from err
+
+
+def _select_effective_llms_authority(request: Request) -> tuple[str | None, str | None]:
+    """Return (effective_authority, raw_xfh) honoring X-Forwarded-Host only for trusted proxies."""
+    raw_host = request.headers.get("host")
+    raw_xfh = request.headers.get("x-forwarded-host")
+    if raw_xfh is not None and is_trusted_proxy_peer(request):
+        parts = [p.strip() for p in raw_xfh.split(",") if p.strip()]
+        if parts:
+            return parts[-1], raw_xfh
+    return raw_host, raw_xfh
+
+
+def resolve_validated_llms_origin(
+    request: Request,
+    *,
+    settings: Settings | None = None,
+) -> str:
+    """Resolve canonical onboarding origin strictly from allowlist without trusting Host."""
+    _check_host_header(request)
+    eff_authority, raw_xfh = _select_effective_llms_authority(request)
+
+    allowlisted = _collect_allowlisted_llms_origins(settings)
+    if eff_authority is None or not eff_authority.strip():
+        if allowlisted:
+            return allowlisted[0][3]
+        mode = getattr(settings, "deployment_mode", None)
+        return _STANDALONE_DEFAULT_ORIGIN if mode == "standalone" else _DEFAULT_UNCONFIGURED_ORIGIN
+
+    if _has_control_or_surrogate(eff_authority):
+        raise ProblemException(
+            code="BAD_REQUEST",
+            status=400,
+            title="Bad Request",
+            detail="Host header contains invalid characters.",
+        )
+    try:
+        _s, req_host, req_port, _c = normalize_public_origin(
+            f"http://{eff_authority.strip()}",
+            field_name="host",
+        )
+    except ValueError as err:
+        raise ProblemException(
+            code="BAD_REQUEST",
+            status=400,
+            title="Bad Request",
+            detail="Host header is malformed.",
+        ) from err
+
+    if allowlisted:
+        for _scheme, allow_host, allow_port, canonical_origin in allowlisted:
+            if req_host == allow_host and (allow_port == req_port or req_port is None):
+                return canonical_origin
+        if req_host in _ASGI_SYNTHETIC_HOSTS and raw_xfh is None:
+            return allowlisted[0][3]
+        raise ProblemException(
+            code="BAD_REQUEST",
+            status=400,
+            title="Bad Request",
+            detail="Host header does not match configured public origin.",
+        )
+
+    if req_host not in (_ASGI_SYNTHETIC_HOSTS | _LOCAL_LOOPBACK_HOSTS):
+        raise ProblemException(
+            code="BAD_REQUEST",
+            status=400,
+            title="Bad Request",
+            detail="Untrusted Host header; configure KB_PUBLIC_ORIGIN.",
+        )
+
+    mode = getattr(settings, "deployment_mode", None)
+    return _STANDALONE_DEFAULT_ORIGIN if mode == "standalone" else _DEFAULT_UNCONFIGURED_ORIGIN
 
 
 def _serve_cached_text(
@@ -2142,7 +2432,7 @@ def _mount_setup_routes(router: APIRouter) -> None:
                 code="NOT_FOUND",
                 status=404,
                 title="Not Found",
-                detail=f"Setup stage '{stage_slug}' not found",
+                detail="Requested setup stage not found.",
             )
         cast_config = parse_onboarding_cast_config(request)
         return _serve_cached_text(
@@ -2159,6 +2449,7 @@ def _mount_skills_routes(router: APIRouter) -> None:
     async def llms_skills_index_endpoint(request: Request) -> Response:
         cast_config = parse_onboarding_cast_config(request)
         settings, key_material = _extract_app_signing_context(request)
+        resolve_validated_llms_origin(request, settings=settings)
         try:
             index_content, key_id = get_llms_skills_index_content(
                 settings=settings,
@@ -2192,7 +2483,7 @@ def _mount_skills_routes(router: APIRouter) -> None:
                 code="NOT_FOUND",
                 status=404,
                 title="Not Found",
-                detail=f"Skill '{skill_slug}' not found",
+                detail="Requested skill asset not found.",
             )
         cast_config = parse_onboarding_cast_config(request)
         assets = get_skill_assets(cast_config)
@@ -2201,7 +2492,7 @@ def _mount_skills_routes(router: APIRouter) -> None:
                 code="NOT_FOUND",
                 status=404,
                 title="Not Found",
-                detail=f"Skill '{skill_slug}' is not enabled for this onboarding profile",
+                detail="Requested skill asset is not enabled for this onboarding profile.",
             )
         asset = assets[clean_slug]
         settings, key_material = _extract_app_signing_context(request)

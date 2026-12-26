@@ -40,10 +40,10 @@ from kanban.auth.mfa.policy import (
 from kanban.auth.sessions.cookies import (
     FALLBACK_SESSION_COOKIE_NAME,
     SESSION_COOKIE_NAME,
+    allow_insecure_http_cookies,
     attach_session_and_csrf_cookies,
     build_clear_fallback_cookie_header,
     extract_session_cookie,
-    is_plain_http,
 )
 from kanban.auth.sessions.csrf import (
     FALLBACK_CSRF_COOKIE_NAME,
@@ -512,7 +512,7 @@ async def switch_workspace_endpoint(
                 or request.cookies.get(SESSION_COOKIE_NAME)
                 or (
                     request.cookies.get(FALLBACK_SESSION_COOKIE_NAME)
-                    if is_plain_http(request)
+                    if allow_insecure_http_cookies(request)
                     else None
                 )
             )
@@ -550,7 +550,7 @@ async def switch_workspace_endpoint(
                 issued.csrf_token,
                 persistent=issued.is_persistent,
             )
-            if not is_plain_http(request):
+            if not allow_insecure_http_cookies(request):
                 if FALLBACK_SESSION_COOKIE_NAME in request.cookies:
                     response.raw_headers.append(
                         (b"set-cookie", build_clear_fallback_cookie_header().encode("latin-1"))

@@ -1005,7 +1005,9 @@ def test_sec_auth_019_cookie_and_origin_helper_edge_branches(
     assert _is_safe_unconfigured_host("localhost", _make_request(app=none_hosts_app)) is True
     assert _should_emit_fallback_oidc_cookie(None) is False
     assert (
-        _should_emit_fallback_oidc_cookie(_make_request(scheme="http", host="localhost:8080"))
+        _should_emit_fallback_oidc_cookie(
+            _make_request(scheme="http", host="localhost:8080", client=("127.0.0.1", 51234))
+        )
         is True
     )
     assert (
@@ -1078,7 +1080,7 @@ def test_sec_auth_019_cookie_header_formatter_edge_branches() -> None:
     hdr_resp = SimpleNamespace(headers=Headers().mutablecopy())
     attach_session_and_csrf_cookies(
         hdr_resp,
-        _make_request(scheme="http", host="localhost:8080"),
+        _make_request(scheme="http", host="localhost:8080", client=("127.0.0.1", 51234)),
         SimpleNamespace(cookie_val="v.s", is_persistent=True, absolute_expires_at=None),
         csrf_token=None,
     )

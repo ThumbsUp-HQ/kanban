@@ -233,11 +233,16 @@ class SessionCookieResolver:
         boundary = getattr(
             intro, "credential_boundary", None
         ) or CredentialBoundary.from_introspection(intro)
+        raw_intro_aal = getattr(intro, "aal_level", None)
+        if isinstance(raw_intro_aal, int) and not isinstance(raw_intro_aal, bool):
+            resolved_key_aal = 2 if raw_intro_aal >= 2 else 1  # noqa: PLR2004
+        else:
+            resolved_key_aal = 2 if getattr(boundary, "has_aal2_provenance", False) else 1
         ctx = PrincipalContext(
             principal_id=intro.principal_id,
             workspace_id=ws_id,
             token_scopes=tuple(intro.scopes or ()),
-            aal_level=2 if intro.surface == "admin" else 1,
+            aal_level=resolved_key_aal,
             agent_principal_id=intro.agent_principal_id,
             ephemeral_project_id=None,
             read_only=False,

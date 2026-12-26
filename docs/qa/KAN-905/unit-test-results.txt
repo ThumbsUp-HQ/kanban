@@ -1,0 +1,48 @@
+$ KB_TEST_PGHOST=/tmp/kb-pgsock-b-sec-api uv run coverage run --branch -m pytest kanban/tests/security/test_audit_sec_api_hardening.py kanban/tests/test_feature_comparison_parity.py -k 'not test_feature_comparison_markdown_parity' tests/deploy/test_sec_infra_001.py tests/deploy/test_caddyfile.py tests/deploy/test_sec_infra_003.py tests/deploy/test_sec_infra_004.py kanban/tests/security/test_caddy_and_trusted_proxies.py kanban/tests/util/test_security_txt.py kanban/tests/test_web_static.py kanban/tests/auth/test_cookies.py kanban/tests/security/test_mcp_keys.py kanban/tests/api/test_sec_auth_019.py -W error
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-sec-api-a6238feb
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 236 items / 1 deselected / 235 selected
+
+kanban/tests/security/test_audit_sec_api_hardening.py .............      [  5%]
+kanban/tests/test_feature_comparison_parity.py .........                 [  9%]
+tests/deploy/test_sec_infra_001.py ........................              [ 19%]
+tests/deploy/test_caddyfile.py .......                                   [ 22%]
+tests/deploy/test_sec_infra_003.py ..................................... [ 38%]
+..................................                                       [ 52%]
+tests/deploy/test_sec_infra_004.py ....                                  [ 54%]
+kanban/tests/security/test_caddy_and_trusted_proxies.py ................ [ 61%]
+...                                                                      [ 62%]
+kanban/tests/util/test_security_txt.py ................................. [ 76%]
+...............                                                          [ 82%]
+kanban/tests/test_web_static.py ........                                 [ 86%]
+kanban/tests/auth/test_cookies.py .......                                [ 89%]
+kanban/tests/security/test_mcp_keys.py .........                         [ 93%]
+kanban/tests/api/test_sec_auth_019.py ................                   [100%]
+
+================= 235 passed, 1 deselected in 60.99s (0:01:00) =================
+EXIT=0
+$ uv run coverage report -m --include=kanban/security/headers.py,kanban/auth/sessions/cookies.py,kanban/api/internal/mcp_introspect.py,kanban/web_static.py,kanban/api/v1/system.py,kanban/ops/llms_txt.py,kanban/security/mcp_keys.py,kanban/app.py,kanban/settings.py,kanban/auth/sessions/resolver.py,kanban/auth/sessions/csrf.py,kanban/auth/oidc/flow.py,kanban/api/v1/auth_oidc.py,kanban/api/v1/auth_session.py,kanban/api/v1/workspaces.py
+Name                                    Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------------
+kanban/api/internal/mcp_introspect.py     135      4     32      4    95%   128-129, 214, 238, 243->249
+kanban/api/v1/auth_oidc.py                 87     33     18      3    54%   64-65, 74-87, 114-146, 180-188, 203, 205-209
+kanban/api/v1/auth_session.py             202    103     70     10    42%   64-93, 101-138, 146-147, 160-162, 166->exit, 171, 181-207, 218->224, 221->224, 236-237, 242-258, 340-368, 377-391, 400, 413, 426, 443, 458-460, 465->480
+kanban/api/v1/system.py                   139     20      4      0    83%   315-316, 336-346, 387-397, 412, 423
+kanban/api/v1/workspaces.py               453    307    146      7    26%   149-153, 159-163, 186, 194-199, 204-212, 222-224, 248-258, 263-264, 280-317, 326-352, 371-417, 444-458, 461, 470, 487, 496, 529-530, 554->558, 559, 564, 578-620, 630-661, 704-794, 823-835, 850-867, 882-899, 908-948, 963-969, 985-1084, 1093-1119, 1129-1159, 1172-1199, 1223-1270, 1299-1326, 1350-1367
+kanban/app.py                             661    307    148     10    49%   159, 227, 236, 245, 254, 263-295, 300-347, 356-371, 376-388, 395-452, 457-470, 474-495, 504-513, 519-525, 530-551, 556-570, 575-588, 602-603, 641-648, 659-710, 726-727, 754-759, 773->791, 787-789, 799-810, 825, 829, 842->exit, 846-847, 857-878, 890-894, 923->926, 992, 1049-1050, 1087-1090, 1095
+kanban/auth/oidc/flow.py                  590    140    208     42    73%   238, 250-266, 367, 372, 377, 382, 387, 400->403, 427->429, 448->460, 458, 478-488, 494-519, 531, 538, 546, 562, 646, 660->663, 700, 708, 726-727, 737-738, 763->766, 767, 786, 799-800, 810, 821->836, 871, 880-892, 904-906, 921, 931-932, 935, 941-957, 969-970, 981, 988, 1014, 1036, 1043, 1058-1060, 1079, 1088-1091, 1094, 1100-1105, 1117-1118, 1127, 1129, 1146-1177, 1197, 1208-1230, 1247->1276, 1248->1250, 1266->1268
+kanban/auth/sessions/cookies.py           327      4    152      3    99%   148->154, 319, 347-348, 351
+kanban/auth/sessions/csrf.py              267     81    106     23    62%   104, 108, 117-118, 121, 140, 169-170, 180-181, 192-194, 205->209, 207-208, 210-211, 220-224, 234-236, 244-256, 261-286, 322, 326, 332, 341-345, 350->357, 354->357, 360, 374, 378-390, 398, 415, 424, 436-440, 480-490
+kanban/auth/sessions/resolver.py          124     32     46     15    66%   49-78, 81-84, 119, 134, 147, 150, 153, 156, 161->164, 195->199, 197->199, 200, 208, 223, 240, 275-288
+kanban/ops/llms_txt.py                    812    203    276     51    70%   190, 193, 197->196, 223-235, 245-258, 270-295, 299-300, 311, 328-329, 498, 501, 511-516, 526-527, 529, 551, 555-562, 576, 652->657, 656, 660, 675->680, 748, 765-766, 1179, 1195, 1207, 1217, 1228-1240, 1349, 1368, 1376, 1504-1505, 1513-1526, 1531-1638, 1647-1672, 1714-1717, 1768, 1809, 1819, 1923-1943, 2016-2020, 2022-2023, 2030-2044, 2056, 2066->2071, 2069, 2075, 2076->2080, 2091-2092, 2101-2102, 2103->2098, 2180, 2212-2265, 2304->2306, 2321, 2326, 2337-2338, 2350, 2386->2389, 2391, 2394-2396, 2418-2419, 2437-2438, 2466-2469, 2491, 2509->2511, 2530-2531, 2539-2540
+kanban/security/headers.py                353     80    150     32    75%   86-89, 98-99, 102-103, 108-109, 112-113, 117-118, 122-124, 127-128, 131-132, 149->153, 152, 160, 161->165, 163->162, 181->183, 184-187, 268-270, 284-285, 287-294, 296-297, 304, 313, 316, 323, 328, 345, 361, 380->383, 411, 453-482, 499, 547-555, 604->606, 606->609, 617-618, 631-655, 671-703
+kanban/security/mcp_keys.py               753    354    428     58    49%   140-145, 150-157, 200, 202, 218, 220, 222, 228, 230, 232, 234, 242, 246, 248, 250, 317, 379, 389-390, 397, 415, 424, 432, 438->452, 440, 448-449, 454, 463, 474-489, 498->610, 500, 509, 516->558, 518-520, 527-531, 540->558, 546, 559-568, 575-585, 591->610, 602, 614-615, 624, 635-650, 666->669, 687, 727->748, 770-772, 774->790, 812->815, 831, 851-852, 874-933, 936-937, 940-959, 963-1367, 1388-1398, 1432-1455, 1473, 1487->1492, 1490, 1539, 1594->1593, 1600->1602, 1691-1807
+kanban/settings.py                        275     70    114     24    68%   323-324, 383, 385-395, 399, 407, 410, 425-429, 431-432, 444-456, 473-474, 476-477, 479-480, 486-489, 495-508, 513-517, 522-526, 542, 557-562, 563->567, 566, 572->574, 579->581, 581->583, 583->585, 585->587, 602, 609
+kanban/web_static.py                      289     41    102      7    87%   102->98, 193, 195-197, 206-207, 211->213, 338-365, 372-373, 440-456, 474-476, 480, 498-500, 504-505
+-----------------------------------------------------------------------------------
+TOTAL                                    5467   1779   2000    289    63%
+EXIT=0
