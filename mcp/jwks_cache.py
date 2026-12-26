@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections import OrderedDict
 from typing import TYPE_CHECKING, Any, Final
@@ -60,6 +61,14 @@ def _validated_kid(kid: object) -> str | None:
     return kid
 
 
+def _validate_finite_seconds(value: object, *, label: str) -> float:
+    """Validate a finite numeric duration in seconds (rejecting bool/NaN/inf)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        msg = f"{label} must be a finite number"
+        raise ValueError(msg)
+    return float(value)
+
+
 class JwksKeyCache:
     """Async, lock-guarded JWKS public key cache with TTL and refresh cooldown."""
 
@@ -73,14 +82,15 @@ class JwksKeyCache:
         time_provider: Callable[[], float] = time.monotonic,
     ) -> None:
         """Initialize cache with an async JWKS document fetcher."""
+        ttl_val = _validate_finite_seconds(ttl_s, label="ttl_s")
+        cooldown_val = _validate_finite_seconds(refresh_cooldown_s, label="refresh_cooldown_s")
         self._fetcher: Final[Callable[[], Awaitable[object]]] = fetcher
-        self._ttl_s: Final[float] = max(ttl_s, 1.0)
+        self._ttl_s: Final[float] = max(ttl_val, 1.0)
         self._max_keys: Final[int] = max(1, min(max_keys, MAX_CACHED_KEYS))
-        self._cooldown_s: Final[float] = max(refresh_cooldown_s, REFRESH_COOLDOWN_S)
+        self._cooldown_s: Final[float] = max(cooldown_val, REFRESH_COOLDOWN_S)
         self._now: Final[Callable[[], float]] = time_provider
         self._keys: dict[str, ECKey] = {}
         self._fetched_at: float | None = None
-        self._last_attempt_at: float | None = None
         self._last_unknown_refresh_at: float | None = None
         self._last_error_at: float | None = None
         self._negative_kids: OrderedDict[str, float] = OrderedDict()
@@ -157,7 +167,6 @@ class JwksKeyCache:
 
     async def _refresh_and_lookup(self, kid: str, now: float) -> ECKey | None:
         """Fetch JWKS under lock, ingest safely, and return matching key or None."""
-        self._last_attempt_at = now
         try:
             document = await self._fetcher()
         except Exception:  # noqa: BLE001  # any fetch failure must fail closed

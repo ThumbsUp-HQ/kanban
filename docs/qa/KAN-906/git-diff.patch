@@ -1,5 +1,5 @@
 diff --git a/database/dsn.py b/database/dsn.py
-index 66d70065..f3c26ccc 100644
+index 66d70065..b9814df9 100644
 --- a/database/dsn.py
 +++ b/database/dsn.py
 @@ -7,4 +7,7 @@ from __future__ import annotations
@@ -21,7 +21,7 @@ index 66d70065..f3c26ccc 100644
 +    r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
 +)
  _TRUE_VALUES: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
-@@ -45,5 +56,45 @@ class SecretFileError(RuntimeError):
+@@ -45,5 +56,47 @@ class SecretFileError(RuntimeError):
  
 -def _read_bounded_regular_file(path: str | Path, *, label: str, max_bytes: int) -> bytes:
 -    """Open without following symlinks and read at most ``max_bytes`` from a regular file."""
@@ -32,8 +32,10 @@ index 66d70065..f3c26ccc 100644
 +    if not stat.S_ISDIR(dir_st.st_mode):
 +        msg = f"{label}: secret file parent is not a directory"
 +        raise SecretFileError(msg)
-+    if bool(dir_st.st_mode & 0o002) and not bool(dir_st.st_mode & 0o1000):
-+        msg = f"{label}: secret file parent directory is world-writable"
++    if (bool(dir_st.st_mode & 0o002) or bool(dir_st.st_mode & 0o020)) and not bool(
++        dir_st.st_mode & 0o1000
++    ):
++        msg = f"{label}: secret file parent directory is group- or world-writable"
 +        raise SecretFileError(msg)
 +
 +
@@ -70,7 +72,7 @@ index 66d70065..f3c26ccc 100644
 +    abs_target = target_path if target_path.is_absolute() else Path.cwd() / target_path
 +    dir_flags = (
          os.O_RDONLY
-@@ -53,17 +104,57 @@ def _read_bounded_regular_file(path: str | Path, *, label: str, max_bytes: int)
+@@ -53,17 +106,57 @@ def _read_bounded_regular_file(path: str | Path, *, label: str, max_bytes: int)
      )
 +    if abs_target == abs_target.parent or not abs_target.name:
 +        try:
@@ -139,7 +141,7 @@ index 66d70065..f3c26ccc 100644
 -            raise SecretFileError(msg)
 +        _validate_secret_stat(st, label=label, max_bytes=max_bytes)
          chunks: list[bytes] = []
-@@ -114,3 +205,6 @@ def read_secret_file(
+@@ -114,3 +207,6 @@ def read_secret_file(
          raise SecretFileError(msg)
 -    if single_line and ("\n" in value or "\r" in value or "\x00" in value):
 +    if "\x00" in value:
@@ -147,7 +149,7 @@ index 66d70065..f3c26ccc 100644
 +        raise SecretFileError(msg)
 +    if single_line and ("\n" in value or "\r" in value):
          msg = f"{label}: secret file must contain a single line"
-@@ -120,2 +214,10 @@ def read_secret_file(
+@@ -120,2 +216,10 @@ def read_secret_file(
  
 +def _reject_control_chars(value: str, *, label: str) -> str:
 +    """Reject ASCII and C1 control characters in DSN components."""
@@ -158,21 +160,21 @@ index 66d70065..f3c26ccc 100644
 +
 +
  def resolve_socket_dir(*, allow_test_env: bool = True) -> str:
-@@ -124,3 +226,5 @@ def resolve_socket_dir(*, allow_test_env: bool = True) -> str:
+@@ -124,3 +228,5 @@ def resolve_socket_dir(*, allow_test_env: bool = True) -> str:
          for env_key in ("KB_TEST_PGHOST", "PGHOST"):
 -            override = os.environ.get(env_key, "").strip()
 +            raw_override = os.environ.get(env_key, "")
 +            _reject_control_chars(raw_override, label=env_key)
 +            override = raw_override.strip()
              if override:
-@@ -133,3 +237,5 @@ def resolve_socket_dir(*, allow_test_env: bool = True) -> str:
+@@ -133,3 +239,5 @@ def resolve_socket_dir(*, allow_test_env: bool = True) -> str:
      for env_key in ("KB_RUN_DIR", "KANBAN_RUN_DIR"):
 -        run_dir = os.environ.get(env_key, "").strip()
 +        raw_run_dir = os.environ.get(env_key, "")
 +        _reject_control_chars(raw_run_dir, label=env_key)
 +        run_dir = raw_run_dir.strip()
          if run_dir:
-@@ -148,2 +254,7 @@ def build_asyncpg_socket_dsn(
+@@ -148,2 +256,7 @@ def build_asyncpg_socket_dsn(
      """Build a parameterized asyncpg Unix-socket PostgreSQL DSN via SQLAlchemy URL.create."""
 +    _reject_control_chars(database, label="database")
 +    _reject_control_chars(username, label="username")
@@ -180,7 +182,7 @@ index 66d70065..f3c26ccc 100644
 +    if password is not None:
 +        _reject_control_chars(password, label="password")
      url = URL.create(
-@@ -167,2 +278,15 @@ def build_asyncpg_tcp_dsn(
+@@ -167,2 +280,15 @@ def build_asyncpg_tcp_dsn(
      """Build a parameterized asyncpg TCP PostgreSQL DSN via SQLAlchemy URL.create."""
 +    _reject_control_chars(database, label="database")
 +    _reject_control_chars(username, label="username")
@@ -196,14 +198,14 @@ index 66d70065..f3c26ccc 100644
 +        msg = f"port must be an integer between 1 and {_MAX_TCP_PORT}"
 +        raise ValueError(msg)
      url = URL.create(
-@@ -188,3 +312,5 @@ def resolve_cli_database_dsn(
+@@ -188,3 +314,5 @@ def resolve_cli_database_dsn(
      for env_key in env_keys:
 -        explicit = os.environ.get(env_key, "").strip()
 +        raw_explicit = os.environ.get(env_key, "")
 +        _reject_control_chars(raw_explicit, label=env_key)
 +        explicit = raw_explicit.strip()
          if explicit:
-@@ -217,4 +343,5 @@ def resolve_cli_database_dsn(
+@@ -217,4 +345,5 @@ def resolve_cli_database_dsn(
  def _is_control(ch: str) -> bool:
 -    """Return True for ASCII control characters and DEL."""
 -    return ord(ch) < _ASCII_CONTROL_LIMIT or ord(ch) == _ASCII_DEL
@@ -211,7 +213,7 @@ index 66d70065..f3c26ccc 100644
 +    cp = ord(ch)
 +    return cp < _ASCII_CONTROL_LIMIT or cp == _ASCII_DEL or _C1_CONTROL_MIN <= cp <= _C1_CONTROL_MAX
  
-@@ -256,7 +383,13 @@ def resolve_tcp_dsn_from_password_file(  # noqa: PLR0913
+@@ -256,7 +385,13 @@ def resolve_tcp_dsn_from_password_file(  # noqa: PLR0913
      """
 -    host = os.environ.get(host_env, "").strip()
 +    raw_host = _reject_control_chars(os.environ.get(host_env, ""), label=host_env)
@@ -220,7 +222,7 @@ index 66d70065..f3c26ccc 100644
          return None
 -    username = os.environ.get(user_env, "").strip() or default_user
 -    database = os.environ.get(db_env, "").strip() or default_db
-+    if any(ch in host or ch.isspace() for ch in "/@?#\\"):
++    if any(ch in "/@?#\\" or ch.isspace() for ch in host):
 +        msg = f"{host_env} contains forbidden characters"
 +        raise ValueError(msg)
 +    raw_user = _reject_control_chars(os.environ.get(user_env, ""), label=user_env)
@@ -228,17 +230,17 @@ index 66d70065..f3c26ccc 100644
 +    raw_db = _reject_control_chars(os.environ.get(db_env, ""), label=db_env)
 +    database = raw_db.strip() or default_db
      port = _parse_port(os.environ.get(port_env, ""), label=port_env, default=5432)
-@@ -268,2 +401,3 @@ def resolve_tcp_dsn_from_password_file(  # noqa: PLR0913
+@@ -268,2 +403,3 @@ def resolve_tcp_dsn_from_password_file(  # noqa: PLR0913
              password = read_secret_file(pw_file, label=pw_file_key)
 +            _reject_control_chars(password, label=pw_file_key)
              break
-@@ -271,3 +405,4 @@ def resolve_tcp_dsn_from_password_file(  # noqa: PLR0913
+@@ -271,3 +407,4 @@ def resolve_tcp_dsn_from_password_file(  # noqa: PLR0913
          for pw_key in fallback_password_envs:
 -            candidate = os.environ.get(pw_key, "").strip()
 +            raw_candidate = _reject_control_chars(os.environ.get(pw_key, ""), label=pw_key)
 +            candidate = raw_candidate.strip()
              if candidate:
-@@ -319,2 +454,46 @@ def _parse_valkey_credentials(content: str, *, label: str) -> tuple[str, str]:
+@@ -319,2 +456,46 @@ def _parse_valkey_credentials(content: str, *, label: str) -> tuple[str, str]:
  
 +def _validate_ipv6_host(host: str, *, bracketed: bool) -> str:
 +    """Validate an IPv6 literal (raw or bracketed) and return canonical '[addr]'."""
@@ -285,7 +287,7 @@ index 66d70065..f3c26ccc 100644
 +
 +
  def resolve_valkey_url_from_acl_file(
-@@ -337,8 +516,3 @@ def resolve_valkey_url_from_acl_file(
+@@ -337,8 +518,3 @@ def resolve_valkey_url_from_acl_file(
  
 -    host = os.environ.get("KANBAN_VALKEY_HOST", "").strip() or "valkey"
 -    if any(ch in host for ch in "/@?#\\ ") or any(_is_control(ch) for ch in host):
@@ -305,10 +307,10 @@ index 7c0b193b..e246beca 100644
      return str(path)
 diff --git a/database/tests/test_dsn_hardening.py b/database/tests/test_dsn_hardening.py
 new file mode 100644
-index 00000000..c7cacd58
+index 00000000..15cbbbd5
 --- /dev/null
 +++ b/database/tests/test_dsn_hardening.py
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,237 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Hardening regression tests for database.dsn secret permissions and DSN validation."""
@@ -518,6 +520,11 @@ index 00000000..c7cacd58
 +    with pytest.raises(ValueError, match="KANBAN_DB_HOST"):
 +        resolve_tcp_dsn_from_password_file(default_user="u", password_file_envs=())
 +
++    for bad_host in ("pg evil", "pg\u00a0evil", "pg@evil", "pg?x", "pg#x", "pg\\evil"):
++        monkeypatch.setenv("KANBAN_DB_HOST", bad_host)
++        with pytest.raises(ValueError, match="KANBAN_DB_HOST"):
++            resolve_tcp_dsn_from_password_file(default_user="u", password_file_envs=())
++
 +    monkeypatch.setenv("KANBAN_DB_HOST", "pg")
 +    monkeypatch.setenv("KANBAN_DB_PASSWORD", "pw\x85bad")
 +    with pytest.raises(ValueError, match="control"):
@@ -526,16 +533,31 @@ index 00000000..c7cacd58
 +            password_file_envs=(),
 +            fallback_password_envs=("KANBAN_DB_PASSWORD",),
 +        )
++
++
++def test_read_secret_file_rejects_group_writable_parent_dir(tmp_path: Path) -> None:
++    """Secret files under non-sticky group-writable directories (0770) fail closed."""
++    gw_dir = tmp_path / "gw_dir"
++    gw_dir.mkdir()
++    secret_path = gw_dir / "sec"
++    secret_path.write_text("my-secret\n", encoding="utf-8")
++    secret_path.chmod(0o600)
++    gw_dir.chmod(0o770)
++    try:
++        with pytest.raises(SecretFileError, match="group- or world-writable"):
++            read_secret_file(secret_path, label="SEC_FILE")
++    finally:
++        gw_dir.chmod(0o700)
 diff --git a/kanban/issues/proof.py b/kanban/issues/proof.py
-index 93de6208..30c8c0e3 100644
+index 93de6208..ee1298a6 100644
 --- a/kanban/issues/proof.py
 +++ b/kanban/issues/proof.py
 @@ -47,2 +47,13 @@ _ARTIFACT_PAT: Final[re.Pattern[str]] = re.compile(ARTIFACT_PATH_REGEX)
  _REPORT_PAT: Final[re.Pattern[str]] = re.compile(REPORT_PATH_REGEX)
 +_TICKET_KEY_PAT: Final[re.Pattern[str]] = re.compile(r"\A[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}\Z")
 +_STRUCTURED_GRADE_RE: Final[re.Pattern[str]] = re.compile(
-+    r"(?:(?i:grade|overall\s+quality\s+rating|rating)\*{0,2}\s*[:=]\s*\*{0,2}\s*([A-F][+-]?)\b"
-+    r"|^\s*[-*]?\s*\*{0,2}(?i:grade)\*{0,2}\s+([A-F][+-]?)\b)",
++    r"(?:(?i:grade|overall\s+quality\s+rating|rating)\*{0,2}\s*[:=]\s*\*{0,2}\s*([A-F][+-]?)(?![A-Za-z0-9+-])"
++    r"|^\s*[-*]?\s*\*{0,2}(?i:grade)\*{0,2}\s+([A-F][+-]?)(?![A-Za-z0-9+-]))",
 +    re.MULTILINE,
 +)
 +_STRUCTURED_READY_RE: Final[re.Pattern[str]] = re.compile(
@@ -704,7 +726,22 @@ index 93de6208..30c8c0e3 100644
 +            hydrated["reality_checker"], clean_key
 +        )
  
-@@ -371,3 +421,16 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
+@@ -335,2 +385,14 @@ def validate_proof_ticket_key(proof: VerificationProof, expected_ticket_key: str
+ 
++def _normalize_h2_heading(h2_text: str) -> str:
++    """Strip leading decorative symbols, emojis, and whitespace from an H2 heading."""
++    idx = 0
++    while idx < len(h2_text):
++        cat = unicodedata.category(h2_text[idx])
++        if cat[0] in ("S", "C", "Z") or h2_text[idx].isspace():
++            idx += 1
++            continue
++        break
++    return h2_text[idx:].strip()
++
++
+ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
+@@ -371,3 +433,16 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
      for raw_line in lines:
 -        line = unicodedata.normalize("NFKC", raw_line)
 +        line = "".join(
@@ -722,7 +759,7 @@ index 93de6208..30c8c0e3 100644
 +                in_code_block = None
 +            continue
  
-@@ -382,2 +445,8 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
+@@ -382,2 +457,8 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
  
 +        # Start of fenced code block before any HTML comment on this line
 +        lstrip_line = line.lstrip()
@@ -731,7 +768,7 @@ index 93de6208..30c8c0e3 100644
 +            continue
 +
          # Strip intra-line HTML comments
-@@ -397,13 +466,5 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
+@@ -397,13 +478,5 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
  
 -        # Handle fenced code blocks
 +        # Fenced code block following an inline HTML comment on the same line
@@ -747,7 +784,16 @@ index 93de6208..30c8c0e3 100644
 -        if in_code_block is not None:
 +            in_code_block = stripped[:3]
              continue
-@@ -458,3 +519,13 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
+@@ -420,6 +493,6 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
+         if stripped.startswith("## "):
+-            h2_text = stripped[3:].strip()
++            h2_norm = _normalize_h2_heading(stripped[3:].strip())
+             matched_name: str | None = None
+             for c_name in canonical_h2_order:
+-                if c_name in h2_text:
++                if h2_norm == c_name:
+                     matched_name = c_name
+@@ -458,3 +531,15 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
  
 -    contradiction_markers: Final[list[str]] = ["NEEDS WORK", "NEEDS_WORK", "FAILED"]
 +    contradiction_markers: Final[list[str]] = [
@@ -760,13 +806,18 @@ index 93de6208..30c8c0e3 100644
 +        "NOTREADY",
 +        "REJECT",
 +        "REJECTED",
++        "HOLD",
++        "BLOCKED",
 +    ]
      for marker in contradiction_markers:
-@@ -468,5 +539,12 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
- 
--    has_ready_keyword = bool(re.search(r"\bREADY\b", combined_check))
--    has_grade_a = bool(re.search(r"\bA\b", cert_body) or "A-" in cert_body or "A+" in cert_body)
--    claims_ready = has_ready_keyword and has_grade_a
+@@ -467,6 +552,18 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
+             raise ValueError(msg)
++    if re.search(r"\bFAIL(?!-)\b", combined_check, re.IGNORECASE):
++        msg = (
++            "Contradiction marker 'FAIL' found in certification or deployment readiness assessment"
++        )
++        raise ValueError(msg)
++
 +    grades_found = [m.group(1) or m.group(2) for m in _STRUCTURED_GRADE_RE.finditer(combined_check)]
 +    non_passing_grades = [g for g in grades_found if g not in PASSING_PROOF_GRADES]
 +    has_passing_grade = any(g in PASSING_PROOF_GRADES for g in grades_found)
@@ -775,7 +826,10 @@ index 93de6208..30c8c0e3 100644
 +    if has_ready_status and non_passing_grades:
 +        msg = f"Contradictory grade '{non_passing_grades[0]}' cannot accompany READY certification"
 +        raise ValueError(msg)
-+
+ 
+-    has_ready_keyword = bool(re.search(r"\bREADY\b", combined_check))
+-    has_grade_a = bool(re.search(r"\bA\b", cert_body) or "A-" in cert_body or "A+" in cert_body)
+-    claims_ready = has_ready_keyword and has_grade_a
 +    claims_ready = has_ready_status and has_passing_grade and not non_passing_grades
      if require_ready and not claims_ready:
 diff --git a/kanban/sandbox/remote_client.py b/kanban/sandbox/remote_client.py
@@ -945,10 +999,10 @@ index 64cf0395..61841655 100644
  
 diff --git a/kanban/tests/issues/test_proof_hardening.py b/kanban/tests/issues/test_proof_hardening.py
 new file mode 100644
-index 00000000..a5da7d05
+index 00000000..4eec17d4
 --- /dev/null
 +++ b/kanban/tests/issues/test_proof_hardening.py
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,310 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Hardening regression tests for proof report and hydration validation (KAN-906)."""
@@ -1203,6 +1257,62 @@ index 00000000..a5da7d05
 +    )
 +    assert res_rep_fail.valid is False
 +    assert res_rep_fail.report_error is not None
++
++
++def test_validate_reality_checker_report_strict_h2_grades_and_markers() -> None:
++    """Reject NOT-prefixed H2s, Grade B-/A-OK, FAIL/HOLD/BLOCKED; allow fail-closed/emojis."""
++    # Grade B- and A-OK cannot pass require_ready=True
++    for bad_grade_line in ("- Grade: B-", "- Grade: A-OK"):
++        rep = _make_report(f"- Verdict: READY\n{bad_grade_line}", "- Status: READY")
++        with pytest.raises(ValueError, match=r"Grade A|READY"):
++            validate_reality_checker_report(rep, require_ready=True)
++
++    # "## NOT Complete System Evidence" must not match "Complete System Evidence"
++    spoofed_h2 = _make_report("- Verdict: READY\n- Grade: A", "- Status: READY").replace(
++        "## Complete System Evidence", "## NOT Complete System Evidence"
++    )
++    with pytest.raises(ValueError, match="Missing required canonical section"):
++        validate_reality_checker_report(spoofed_h2, require_ready=True)
++
++    # FAIL, HOLD, BLOCKED contradiction markers rejected in certification/readiness sections
++    for bad_marker in ("- Verdict: FAIL", "- Status: HOLD", "- Status: BLOCKED"):
++        rep_fail = _make_report(f"- Verdict: READY\n- Grade: A\n{bad_marker}", "- Status: READY")
++        with pytest.raises(ValueError, match="Contradiction marker"):
++            validate_reality_checker_report(rep_fail, require_ready=True)
++
++    # Decorative emojis on H2s + benign "fail-closed" / "0 failures" prose remain valid
++    good_emoji_rep = (
++        "# Integration Agent Reality-Based Report\n\n"
++        "## 🔍 Reality Check Validation\n- Checked.\n\n"
++        "## Complete System Evidence\n- Evidence.\n\n"
++        "## Integration Testing Results\n- 0 failures.\n\n"
++        "## Comprehensive Issue Assessment\n- Reviewed.\n\n"
++        "## 🎯 Realistic Quality Certification\n"
++        "- Verdict: READY\n- Grade: A\n- fail-closed checks active; 0 failures.\n\n"
++        "## 🔄 Deployment Readiness Assessment\n- Status: READY\n"
++    )
++    validate_reality_checker_report(good_emoji_rep, require_ready=True)
++
++    # Empty report and symbol-only H2 fail closed
++    with pytest.raises(ValueError, match="empty"):
++        validate_reality_checker_report("   ")
++    symbol_only_h2 = good_emoji_rep.replace("## 🎯 Realistic Quality Certification", "## 🎯")
++    with pytest.raises(ValueError, match="Missing required canonical section"):
++        validate_reality_checker_report(symbol_only_h2, require_ready=True)
++
++
++def test_hydrate_verification_proof_edge_type_and_path_errors() -> None:
++    """Cover non-string keys, surrogates, leading slashes, and non-dict reality_checker."""
++    with pytest.raises(TypeError, match="canonical_ticket_key"):
++        hydrate_verification_proof({"artifacts": ["a.txt"]}, 123)  # type: ignore[arg-type]
++    with pytest.raises(TypeError, match="Artifact path must be a string"):
++        hydrate_verification_proof({"artifacts": [42]}, "KAN-1")
++    with pytest.raises(TypeError, match="reality_checker must be a dictionary"):
++        hydrate_verification_proof({"artifacts": ["a.txt"], "reality_checker": "bad"}, "KAN-1")
++    with pytest.raises(ValueError, match="surrogate"):
++        hydrate_verification_proof({"artifacts": ["bad\ud800.txt"]}, "KAN-1")
++    with pytest.raises(ValueError, match="start or end with '/'"):
++        hydrate_verification_proof({"artifacts": ["/etc/passwd"]}, "KAN-1")
 diff --git a/kanban/tests/realtime/test_outbox_relay_privileges.py b/kanban/tests/realtime/test_outbox_relay_privileges.py
 index 67179038..df25df77 100644
 --- a/kanban/tests/realtime/test_outbox_relay_privileges.py
@@ -1244,14 +1354,16 @@ index 47ff073e..1b182329 100644
 +    pw_file.chmod(0o600)
      monkeypatch.setenv("KANBAN_DB_HOST", "pg-internal")
 diff --git a/mcp/jwks_cache.py b/mcp/jwks_cache.py
-index 81d2ce1d..13590511 100644
+index 81d2ce1d..d5d93efb 100644
 --- a/mcp/jwks_cache.py
 +++ b/mcp/jwks_cache.py
-@@ -22,2 +22,3 @@ import logging
+@@ -21,3 +21,5 @@ import asyncio
+ import logging
++import math
  import time
 +from collections import OrderedDict
  from typing import TYPE_CHECKING, Any, Final
-@@ -47,2 +48,14 @@ JWKS_TTL_S: Final[float] = 300.0
+@@ -47,2 +49,22 @@ JWKS_TTL_S: Final[float] = 300.0
  REFRESH_COOLDOWN_S: Final[float] = 10.0
 +_MAX_NEGATIVE_KIDS: Final[int] = 256
 +_ASCII_CTRL_MAX: Final[int] = 0x20
@@ -1265,21 +1377,35 @@ index 81d2ce1d..13590511 100644
 +    if any(ord(ch) < _ASCII_CTRL_MAX or ord(ch) == _ASCII_DEL for ch in kid):
 +        return None
 +    return kid
++
++
++def _validate_finite_seconds(value: object, *, label: str) -> float:
++    """Validate a finite numeric duration in seconds (rejecting bool/NaN/inf)."""
++    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
++        msg = f"{label} must be a finite number"
++        raise ValueError(msg)
++    return float(value)
  
-@@ -63,4 +76,4 @@ class JwksKeyCache:
+@@ -62,6 +84,8 @@ class JwksKeyCache:
+         """Initialize cache with an async JWKS document fetcher."""
++        ttl_val = _validate_finite_seconds(ttl_s, label="ttl_s")
++        cooldown_val = _validate_finite_seconds(refresh_cooldown_s, label="refresh_cooldown_s")
          self._fetcher: Final[Callable[[], Awaitable[object]]] = fetcher
 -        self._ttl_s: Final[float] = ttl_s
 -        self._max_keys: Final[int] = min(max_keys, MAX_CACHED_KEYS)
-+        self._ttl_s: Final[float] = max(ttl_s, 1.0)
+-        self._cooldown_s: Final[float] = max(refresh_cooldown_s, REFRESH_COOLDOWN_S)
++        self._ttl_s: Final[float] = max(ttl_val, 1.0)
 +        self._max_keys: Final[int] = max(1, min(max_keys, MAX_CACHED_KEYS))
-         self._cooldown_s: Final[float] = max(refresh_cooldown_s, REFRESH_COOLDOWN_S)
-@@ -70,2 +83,5 @@ class JwksKeyCache:
-         self._last_attempt_at: float | None = None
++        self._cooldown_s: Final[float] = max(cooldown_val, REFRESH_COOLDOWN_S)
+         self._now: Final[Callable[[], float]] = time_provider
+@@ -69,3 +93,5 @@ class JwksKeyCache:
+         self._fetched_at: float | None = None
+-        self._last_attempt_at: float | None = None
 +        self._last_unknown_refresh_at: float | None = None
 +        self._last_error_at: float | None = None
 +        self._negative_kids: OrderedDict[str, float] = OrderedDict()
          self._lock: Final[asyncio.Lock] = asyncio.Lock()
-@@ -77,15 +93,50 @@ class JwksKeyCache:
+@@ -77,15 +103,50 @@ class JwksKeyCache:
  
 -    def _cooldown_active(self, now: float) -> bool:
 -        return self._last_attempt_at is not None and now - self._last_attempt_at < self._cooldown_s
@@ -1331,15 +1457,15 @@ index 81d2ce1d..13590511 100644
 -            if not isinstance(kid, str) or not kid or len(kid) > MAX_JWT_KID_LENGTH:
 +            kid = _validated_kid(entry.get("kid") if isinstance(entry, dict) else None)
 +            if kid is None:
-                 continue
++                continue
 +            if kid in seen_kids:
 +                duplicate_kids.add(kid)
 +                fresh.pop(kid, None)
 +                _logger.warning("Duplicate kid %r rejected from JWKS payload", kid)
-+                continue
+                 continue
 +            seen_kids.add(kid)
              try:
-@@ -94,4 +145,34 @@ class JwksKeyCache:
+@@ -94,4 +155,33 @@ class JwksKeyCache:
                  continue
 +        if not fresh:
 +            _logger.warning("Refusing empty or invalid JWKS payload; preserving cached keys")
@@ -1356,7 +1482,6 @@ index 81d2ce1d..13590511 100644
 +
 +    async def _refresh_and_lookup(self, kid: str, now: float) -> ECKey | None:
 +        """Fetch JWKS under lock, ingest safely, and return matching key or None."""
-+        self._last_attempt_at = now
 +        try:
 +            document = await self._fetcher()
 +        except Exception:  # noqa: BLE001  # any fetch failure must fail closed
@@ -1375,7 +1500,7 @@ index 81d2ce1d..13590511 100644
 +            self._record_negative_kid(kid, after_now)
 +        return result
  
-@@ -99,16 +180,16 @@ class JwksKeyCache:
+@@ -99,16 +189,16 @@ class JwksKeyCache:
          """Return the cached/refreshed public key for ``kid`` or ``None`` (fail closed)."""
 +        clean_kid = _validated_kid(kid)
 +        if clean_kid is None:
@@ -1558,7 +1683,7 @@ index 93146163..f956b574 100644
 +            combined = f"{eff_ws}/{eff_proj}"
          tokens.append(f"project:{_format_dsl_atom(combined)}")
 diff --git a/mcp/scoping.py b/mcp/scoping.py
-index 5037921d..1e7ca1d0 100644
+index 5037921d..07b93406 100644
 --- a/mcp/scoping.py
 +++ b/mcp/scoping.py
 @@ -154,19 +154,59 @@ def _validate_boundary_workspace(
@@ -1734,7 +1859,7 @@ index 5037921d..1e7ca1d0 100644
 +            continue
 +        ident = node.get(ident_key)
          items = ident if isinstance(ident, (list, tuple)) else (ident,)
-@@ -730,2 +802,35 @@ def _extract_project_targets(
+@@ -730,2 +802,38 @@ def _extract_project_targets(
              _append_issue_project_prefix(item, targets)
 +    links = node.get("links")
 +    if isinstance(links, (list, tuple)):
@@ -1747,8 +1872,11 @@ index 5037921d..1e7ca1d0 100644
 +    children: object, targets: list[str], *, depth: int = 0
 +) -> None:
 +    """Collect project references and issue-key prefixes from nested children[] payloads."""
-+    if not isinstance(children, (list, tuple)) or depth > _MAX_CHILDREN_EXTRACT_DEPTH:
++    if not isinstance(children, (list, tuple)):
 +        return
++    if depth > _MAX_CHILDREN_EXTRACT_DEPTH:
++        msg = f"Nested children depth exceeds maximum of {_MAX_CHILDREN_EXTRACT_DEPTH}"
++        raise KbMcpError(McpErrorCode.KEY_SCOPE_VIOLATION, msg)
 +    for child in children:
 +        if not isinstance(child, dict):
 +            continue
@@ -1770,7 +1898,7 @@ index 5037921d..1e7ca1d0 100644
 +            targets.append(t_val)
 +    _extract_children_project_targets(arguments.get("children"), targets)
      if tool_name == "search_tickets":
-@@ -739,2 +844,16 @@ def _extract_project_targets(
+@@ -739,2 +847,16 @@ def _extract_project_targets(
  
 +def _extract_ws_targets(arguments: dict[str, Any], *, tool_name: str | None = None) -> list[str]:
 +    """Collect explicit workspace arguments and search_tickets DSL workspace qualifiers."""
@@ -1787,7 +1915,7 @@ index 5037921d..1e7ca1d0 100644
 +
 +
  def _check_boundary_allowlists(
-@@ -747,20 +866,18 @@ def _check_boundary_allowlists(
+@@ -747,20 +869,18 @@ def _check_boundary_allowlists(
      if ws_allow:
 -        raw_ws = arguments.get("workspace") or arguments.get("workspace_id")
 -        if not raw_ws and tool_name == "search_tickets":
@@ -2136,10 +2264,10 @@ index 78c25359..f271ecaf 100644
                      continue
 diff --git a/mcp/tests/test_audit_sec_mcp_hardening.py b/mcp/tests/test_audit_sec_mcp_hardening.py
 new file mode 100644
-index 00000000..2d07395f
+index 00000000..ee96e675
 --- /dev/null
 +++ b/mcp/tests/test_audit_sec_mcp_hardening.py
-@@ -0,0 +1,744 @@
+@@ -0,0 +1,773 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Hardening regression tests for MCP scoping, Query DSL, CAS update, JWKS, and sandbox client."""
@@ -2884,3 +3012,32 @@ index 00000000..2d07395f
 +    ):
 +        with pytest.raises(ValueError, match="timeout"):
 +            RemoteSandboxTierBRunner("127.0.0.1:9", **bad_kw)
++
++
++def test_scoping_rejects_excessive_children_nesting_fail_closed() -> None:
++    """Deeply nested children[] payloads fail closed rather than silently skipping."""
++    proj_uuid = uuid.uuid4()
++    boundary = CredentialBoundary(
++        scope_tier="project",
++        project_allowlist=frozenset({proj_uuid}),
++    )
++    node: dict[str, Any] = {"project_id": str(proj_uuid)}
++    for _ in range(18):
++        node = {"project_id": str(proj_uuid), "children": [node]}
++    with pytest.raises(KbMcpError, match="Nested children depth") as exc_info:
++        enforce_credential_boundary_on_tool_call("create_ticket", node, boundary)
++    assert exc_info.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
++
++
++@pytest.mark.asyncio
++async def test_jwks_cache_rejects_non_finite_ttl_and_cooldown() -> None:
++    """JwksKeyCache constructor rejects NaN, +/-inf, and bool ttl_s/refresh_cooldown_s."""
++
++    async def _noop() -> object:
++        return {"keys": []}
++
++    for bad_val in (float("nan"), float("inf"), float("-inf"), True):
++        with pytest.raises(ValueError, match="ttl_s"):
++            JwksKeyCache(_noop, ttl_s=bad_val)  # type: ignore[arg-type]
++        with pytest.raises(ValueError, match="refresh_cooldown_s"):
++            JwksKeyCache(_noop, refresh_cooldown_s=bad_val)  # type: ignore[arg-type]

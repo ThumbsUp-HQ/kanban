@@ -742,3 +742,32 @@ async def test_remote_sandbox_unix_socket_lstat_mode_owner_and_timeout_bounds() 
     ):
         with pytest.raises(ValueError, match="timeout"):
             RemoteSandboxTierBRunner("127.0.0.1:9", **bad_kw)
+
+
+def test_scoping_rejects_excessive_children_nesting_fail_closed() -> None:
+    """Deeply nested children[] payloads fail closed rather than silently skipping."""
+    proj_uuid = uuid.uuid4()
+    boundary = CredentialBoundary(
+        scope_tier="project",
+        project_allowlist=frozenset({proj_uuid}),
+    )
+    node: dict[str, Any] = {"project_id": str(proj_uuid)}
+    for _ in range(18):
+        node = {"project_id": str(proj_uuid), "children": [node]}
+    with pytest.raises(KbMcpError, match="Nested children depth") as exc_info:
+        enforce_credential_boundary_on_tool_call("create_ticket", node, boundary)
+    assert exc_info.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
+
+
+@pytest.mark.asyncio
+async def test_jwks_cache_rejects_non_finite_ttl_and_cooldown() -> None:
+    """JwksKeyCache constructor rejects NaN, +/-inf, and bool ttl_s/refresh_cooldown_s."""
+
+    async def _noop() -> object:
+        return {"keys": []}
+
+    for bad_val in (float("nan"), float("inf"), float("-inf"), True):
+        with pytest.raises(ValueError, match="ttl_s"):
+            JwksKeyCache(_noop, ttl_s=bad_val)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="refresh_cooldown_s"):
+            JwksKeyCache(_noop, refresh_cooldown_s=bad_val)  # type: ignore[arg-type]

@@ -252,3 +252,59 @@ async def test_verify_committed_proof_failure_branches() -> None:
     )
     assert res_rep_fail.valid is False
     assert res_rep_fail.report_error is not None
+
+
+def test_validate_reality_checker_report_strict_h2_grades_and_markers() -> None:
+    """Reject NOT-prefixed H2s, Grade B-/A-OK, FAIL/HOLD/BLOCKED; allow fail-closed/emojis."""
+    # Grade B- and A-OK cannot pass require_ready=True
+    for bad_grade_line in ("- Grade: B-", "- Grade: A-OK"):
+        rep = _make_report(f"- Verdict: READY\n{bad_grade_line}", "- Status: READY")
+        with pytest.raises(ValueError, match=r"Grade A|READY"):
+            validate_reality_checker_report(rep, require_ready=True)
+
+    # "## NOT Complete System Evidence" must not match "Complete System Evidence"
+    spoofed_h2 = _make_report("- Verdict: READY\n- Grade: A", "- Status: READY").replace(
+        "## Complete System Evidence", "## NOT Complete System Evidence"
+    )
+    with pytest.raises(ValueError, match="Missing required canonical section"):
+        validate_reality_checker_report(spoofed_h2, require_ready=True)
+
+    # FAIL, HOLD, BLOCKED contradiction markers rejected in certification/readiness sections
+    for bad_marker in ("- Verdict: FAIL", "- Status: HOLD", "- Status: BLOCKED"):
+        rep_fail = _make_report(f"- Verdict: READY\n- Grade: A\n{bad_marker}", "- Status: READY")
+        with pytest.raises(ValueError, match="Contradiction marker"):
+            validate_reality_checker_report(rep_fail, require_ready=True)
+
+    # Decorative emojis on H2s + benign "fail-closed" / "0 failures" prose remain valid
+    good_emoji_rep = (
+        "# Integration Agent Reality-Based Report\n\n"
+        "## 🔍 Reality Check Validation\n- Checked.\n\n"
+        "## Complete System Evidence\n- Evidence.\n\n"
+        "## Integration Testing Results\n- 0 failures.\n\n"
+        "## Comprehensive Issue Assessment\n- Reviewed.\n\n"
+        "## 🎯 Realistic Quality Certification\n"
+        "- Verdict: READY\n- Grade: A\n- fail-closed checks active; 0 failures.\n\n"
+        "## 🔄 Deployment Readiness Assessment\n- Status: READY\n"
+    )
+    validate_reality_checker_report(good_emoji_rep, require_ready=True)
+
+    # Empty report and symbol-only H2 fail closed
+    with pytest.raises(ValueError, match="empty"):
+        validate_reality_checker_report("   ")
+    symbol_only_h2 = good_emoji_rep.replace("## 🎯 Realistic Quality Certification", "## 🎯")
+    with pytest.raises(ValueError, match="Missing required canonical section"):
+        validate_reality_checker_report(symbol_only_h2, require_ready=True)
+
+
+def test_hydrate_verification_proof_edge_type_and_path_errors() -> None:
+    """Cover non-string keys, surrogates, leading slashes, and non-dict reality_checker."""
+    with pytest.raises(TypeError, match="canonical_ticket_key"):
+        hydrate_verification_proof({"artifacts": ["a.txt"]}, 123)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="Artifact path must be a string"):
+        hydrate_verification_proof({"artifacts": [42]}, "KAN-1")
+    with pytest.raises(TypeError, match="reality_checker must be a dictionary"):
+        hydrate_verification_proof({"artifacts": ["a.txt"], "reality_checker": "bad"}, "KAN-1")
+    with pytest.raises(ValueError, match="surrogate"):
+        hydrate_verification_proof({"artifacts": ["bad\ud800.txt"]}, "KAN-1")
+    with pytest.raises(ValueError, match="start or end with '/'"):
+        hydrate_verification_proof({"artifacts": ["/etc/passwd"]}, "KAN-1")

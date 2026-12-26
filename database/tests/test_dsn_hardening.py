@@ -207,6 +207,11 @@ def test_dsn_builders_and_resolvers_reject_control_chars(
     with pytest.raises(ValueError, match="KANBAN_DB_HOST"):
         resolve_tcp_dsn_from_password_file(default_user="u", password_file_envs=())
 
+    for bad_host in ("pg evil", "pg\u00a0evil", "pg@evil", "pg?x", "pg#x", "pg\\evil"):
+        monkeypatch.setenv("KANBAN_DB_HOST", bad_host)
+        with pytest.raises(ValueError, match="KANBAN_DB_HOST"):
+            resolve_tcp_dsn_from_password_file(default_user="u", password_file_envs=())
+
     monkeypatch.setenv("KANBAN_DB_HOST", "pg")
     monkeypatch.setenv("KANBAN_DB_PASSWORD", "pw\x85bad")
     with pytest.raises(ValueError, match="control"):
@@ -215,3 +220,18 @@ def test_dsn_builders_and_resolvers_reject_control_chars(
             password_file_envs=(),
             fallback_password_envs=("KANBAN_DB_PASSWORD",),
         )
+
+
+def test_read_secret_file_rejects_group_writable_parent_dir(tmp_path: Path) -> None:
+    """Secret files under non-sticky group-writable directories (0770) fail closed."""
+    gw_dir = tmp_path / "gw_dir"
+    gw_dir.mkdir()
+    secret_path = gw_dir / "sec"
+    secret_path.write_text("my-secret\n", encoding="utf-8")
+    secret_path.chmod(0o600)
+    gw_dir.chmod(0o770)
+    try:
+        with pytest.raises(SecretFileError, match="group- or world-writable"):
+            read_secret_file(secret_path, label="SEC_FILE")
+    finally:
+        gw_dir.chmod(0o700)

@@ -811,8 +811,11 @@ def _extract_children_project_targets(
     children: object, targets: list[str], *, depth: int = 0
 ) -> None:
     """Collect project references and issue-key prefixes from nested children[] payloads."""
-    if not isinstance(children, (list, tuple)) or depth > _MAX_CHILDREN_EXTRACT_DEPTH:
+    if not isinstance(children, (list, tuple)):
         return
+    if depth > _MAX_CHILDREN_EXTRACT_DEPTH:
+        msg = f"Nested children depth exceeds maximum of {_MAX_CHILDREN_EXTRACT_DEPTH}"
+        raise KbMcpError(McpErrorCode.KEY_SCOPE_VIOLATION, msg)
     for child in children:
         if not isinstance(child, dict):
             continue

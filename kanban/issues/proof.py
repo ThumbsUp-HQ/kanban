@@ -47,8 +47,8 @@ _ARTIFACT_PAT: Final[re.Pattern[str]] = re.compile(ARTIFACT_PATH_REGEX)
 _REPORT_PAT: Final[re.Pattern[str]] = re.compile(REPORT_PATH_REGEX)
 _TICKET_KEY_PAT: Final[re.Pattern[str]] = re.compile(r"\A[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}\Z")
 _STRUCTURED_GRADE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:(?i:grade|overall\s+quality\s+rating|rating)\*{0,2}\s*[:=]\s*\*{0,2}\s*([A-F][+-]?)\b"
-    r"|^\s*[-*]?\s*\*{0,2}(?i:grade)\*{0,2}\s+([A-F][+-]?)\b)",
+    r"(?:(?i:grade|overall\s+quality\s+rating|rating)\*{0,2}\s*[:=]\s*\*{0,2}\s*([A-F][+-]?)(?![A-Za-z0-9+-])"
+    r"|^\s*[-*]?\s*\*{0,2}(?i:grade)\*{0,2}\s+([A-F][+-]?)(?![A-Za-z0-9+-]))",
     re.MULTILINE,
 )
 _STRUCTURED_READY_RE: Final[re.Pattern[str]] = re.compile(
@@ -383,6 +383,18 @@ def validate_proof_ticket_key(proof: VerificationProof, expected_ticket_key: str
             raise ValueError(msg)
 
 
+def _normalize_h2_heading(h2_text: str) -> str:
+    """Strip leading decorative symbols, emojis, and whitespace from an H2 heading."""
+    idx = 0
+    while idx < len(h2_text):
+        cat = unicodedata.category(h2_text[idx])
+        if cat[0] in ("S", "C", "Z") or h2_text[idx].isspace():
+            idx += 1
+            continue
+        break
+    return h2_text[idx:].strip()
+
+
 def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
     markdown: str,
     *,
@@ -479,10 +491,10 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
 
         # Check H2 headers
         if stripped.startswith("## "):
-            h2_text = stripped[3:].strip()
+            h2_norm = _normalize_h2_heading(stripped[3:].strip())
             matched_name: str | None = None
             for c_name in canonical_h2_order:
-                if c_name in h2_text:
+                if h2_norm == c_name:
                     matched_name = c_name
                     break
             if matched_name is not None:
@@ -527,6 +539,8 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
         "NOTREADY",
         "REJECT",
         "REJECTED",
+        "HOLD",
+        "BLOCKED",
     ]
     for marker in contradiction_markers:
         pat = rf"\b{re.escape(marker)}\b"
@@ -536,6 +550,11 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
                 "readiness assessment"
             )
             raise ValueError(msg)
+    if re.search(r"\bFAIL(?!-)\b", combined_check, re.IGNORECASE):
+        msg = (
+            "Contradiction marker 'FAIL' found in certification or deployment readiness assessment"
+        )
+        raise ValueError(msg)
 
     grades_found = [m.group(1) or m.group(2) for m in _STRUCTURED_GRADE_RE.finditer(combined_check)]
     non_passing_grades = [g for g in grades_found if g not in PASSING_PROOF_GRADES]

@@ -60,8 +60,10 @@ def _validate_secret_dir_fd(dir_fd: int, *, label: str) -> None:
     if not stat.S_ISDIR(dir_st.st_mode):
         msg = f"{label}: secret file parent is not a directory"
         raise SecretFileError(msg)
-    if bool(dir_st.st_mode & 0o002) and not bool(dir_st.st_mode & 0o1000):
-        msg = f"{label}: secret file parent directory is world-writable"
+    if (bool(dir_st.st_mode & 0o002) or bool(dir_st.st_mode & 0o020)) and not bool(
+        dir_st.st_mode & 0o1000
+    ):
+        msg = f"{label}: secret file parent directory is group- or world-writable"
         raise SecretFileError(msg)
 
 
@@ -385,7 +387,7 @@ def resolve_tcp_dsn_from_password_file(  # noqa: PLR0913
     host = raw_host.strip()
     if not host:
         return None
-    if any(ch in host or ch.isspace() for ch in "/@?#\\"):
+    if any(ch in "/@?#\\" or ch.isspace() for ch in host):
         msg = f"{host_env} contains forbidden characters"
         raise ValueError(msg)
     raw_user = _reject_control_chars(os.environ.get(user_env, ""), label=user_env)

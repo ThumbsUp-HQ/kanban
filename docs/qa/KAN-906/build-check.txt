@@ -3,7 +3,7 @@ All checks passed!
 === ruff format --check ===
 15 files already formatted
 === mypy ===
-Success: no issues found in 11 source files
+Success: no issues found in 8 source files
 === lint-imports ===
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
