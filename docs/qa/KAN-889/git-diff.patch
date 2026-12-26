@@ -1,0 +1,2244 @@
+diff --git a/kanban/achievements/evaluator.py b/kanban/achievements/evaluator.py
+index f86bda06..412da66b 100644
+--- a/kanban/achievements/evaluator.py
++++ b/kanban/achievements/evaluator.py
+@@ -31,6 +31,7 @@ from database.models import (
+     Principal,
+     ProjectRepoBinding,
+     UserPreference,
++    WorkflowHookInvocation,
+     WorkflowState,
+     WorkflowTransitionExecution,
+     WorkflowTransitionHook,
+@@ -46,6 +47,7 @@ from kanban.achievements.rules import (
+     evaluate_boop_sliding_window,
+     is_crazy_ideas_state,
+     is_dash_or_external_url,
++    is_valid_gate_approved_payload,
+     make_dedup_key,
+     should_silence_toast,
+ )
+@@ -334,44 +336,96 @@ def _resolve_actor_channel(session: AsyncSession) -> ActorChannel:
+     return "human"
+ 
+ 
+-async def _resolve_target_principal_and_channel(
++_GATE_ATTRIBUTION_EVENT_TYPES: frozenset[str] = frozenset(
++    {
++        ActivityEventType.GATE_APPROVED.value,
++        ActivityEventType.GATE_REJECTED.value,
++        ActivityEventType.GATE_ABORTED_STALE.value,
++        ActivityEventType.GATE_TIMED_OUT.value,
++        ActivityEventType.SYNC_HOOK_REJECTED.value,
++    }
++)
++_DEGRADED_HOOK_INVOCATION_STATUSES: frozenset[str] = frozenset(
++    {"error", "timed_out", "rejected", "skipped"}
++)
++_PASSED_HOOK_INVOCATION_STATUSES: frozenset[str] = frozenset({"allowed", "mutated"})
++
++
++async def _resolve_gate_execution_actor_channel(
+     session: AsyncSession,
+     *,
+-    event_type: str,
+-    actor_principal_id: uuid.UUID | None,
++    exec_uuid: uuid.UUID,
++    workspace_id: uuid.UUID,
+     payload: Mapping[str, Any],
+-) -> tuple[uuid.UUID, ActorChannel] | None:
+-    principal_ctx = session.info.get("principal_context")
+-    if _is_non_attributable_principal_ctx(principal_ctx):
+-        return None
++) -> ActorChannel:
++    """Resolve consistent actor_channel for gate approvals, rejections, and timeouts."""
++    payload_ch = payload.get("actor_channel")
++    if payload_ch in ("human", "agent_delegated"):
++        return cast("ActorChannel", payload_ch)
+ 
+-    actor_channel = _resolve_actor_channel(session)
+-    if actor_principal_id is None or actor_principal_id == uuid.UUID(int=0):
+-        return None
++    inv_outputs = (
++        (
++            await session.execute(
++                select(WorkflowHookInvocation.output_json)
++                .where(
++                    WorkflowHookInvocation.execution_id == exec_uuid,
++                    WorkflowHookInvocation.workspace_id == workspace_id,
++                )
++                .order_by(WorkflowHookInvocation.started_at.asc())
++            )
++        )
++        .scalars()
++        .all()
++    )
++    for out in inv_outputs:
++        if isinstance(out, dict):
++            ch = out.get("actor_channel")
++            if ch in ("human", "agent_delegated"):
++                return cast("ActorChannel", ch)
+ 
+-    p_type = (
+-        await session.execute(
+-            select(Principal.principal_type).where(Principal.id == actor_principal_id)
++    pending_payloads = (
++        (
++            await session.execute(
++                select(ActivityRecord.payload)
++                .where(
++                    ActivityRecord.workspace_id == workspace_id,
++                    ActivityRecord.event_type == ActivityEventType.GATE_PENDING.value,
++                )
++                .order_by(ActivityRecord.recorded_at.desc())
++                .limit(20)
++            )
+         )
+-    ).scalar_one_or_none()
++        .scalars()
++        .all()
++    )
++    exec_str = str(exec_uuid)
++    for p in pending_payloads:
++        if isinstance(p, dict) and str(p.get("execution_id") or "") == exec_str:
++            ch = p.get("actor_channel")
++            if ch in ("human", "agent_delegated"):
++                return cast("ActorChannel", ch)
+ 
+-    if p_type == "USER":
+-        return actor_principal_id, actor_channel
++    return _resolve_actor_channel(session)
+ 
+-    if event_type in (
+-        ActivityEventType.GATE_APPROVED.value,
+-        ActivityEventType.GATE_REJECTED.value,
+-        ActivityEventType.GATE_ABORTED_STALE.value,
+-        ActivityEventType.GATE_TIMED_OUT.value,
+-    ):
++
++async def _resolve_target_principal_and_channel(
++    session: AsyncSession,
++    *,
++    event_type: str,
++    workspace_id: uuid.UUID,
++    actor_principal_id: uuid.UUID | None,
++    payload: Mapping[str, Any],
++) -> tuple[uuid.UUID, ActorChannel] | None:
++    if event_type in _GATE_ATTRIBUTION_EVENT_TYPES:
+         exec_id_raw = payload.get("execution_id")
+-        if exec_id_raw:
++        if exec_id_raw and not isinstance(exec_id_raw, bool):
+             with contextlib.suppress(ValueError, TypeError):
+                 exec_uuid = uuid.UUID(str(exec_id_raw))
+                 invoker_id = (
+                     await session.execute(
+                         select(WorkflowTransitionExecution.invoking_principal_id).where(
+-                            WorkflowTransitionExecution.id == exec_uuid
++                            WorkflowTransitionExecution.id == exec_uuid,
++                            WorkflowTransitionExecution.workspace_id == workspace_id,
+                         )
+                     )
+                 ).scalar_one_or_none()
+@@ -382,11 +436,104 @@ async def _resolve_target_principal_and_channel(
+                         )
+                     ).scalar_one_or_none()
+                     if inv_type == "USER":
+-                        return invoker_id, actor_channel
++                        gate_channel = await _resolve_gate_execution_actor_channel(
++                            session,
++                            exec_uuid=exec_uuid,
++                            workspace_id=workspace_id,
++                            payload=payload,
++                        )
++                        return invoker_id, gate_channel
++
++    principal_ctx = session.info.get("principal_context")
++    if _is_non_attributable_principal_ctx(principal_ctx):
++        return None
++
++    payload_ch = payload.get("actor_channel")
++    is_gate_event = event_type in _GATE_ATTRIBUTION_EVENT_TYPES
++    actor_channel: ActorChannel = (
++        cast("ActorChannel", payload_ch)
++        if (is_gate_event and payload_ch in ("human", "agent_delegated"))
++        else _resolve_actor_channel(session)
++    )
++    if actor_principal_id is None or actor_principal_id == uuid.UUID(int=0):
++        return None
++
++    p_type = (
++        await session.execute(
++            select(Principal.principal_type).where(Principal.id == actor_principal_id)
++        )
++    ).scalar_one_or_none()
++
++    if p_type == "USER":
++        return actor_principal_id, actor_channel
+ 
+     return None
+ 
+ 
++async def _verify_real_gate_execution_pass(
++    session: AsyncSession,
++    *,
++    workspace_id: uuid.UUID,
++    payload: Mapping[str, Any],
++) -> bool:
++    """Verify execution and >=1 enabled non-degraded hook invocation in workspace_id."""
++    if not is_valid_gate_approved_payload(payload):
++        return False
++
++    try:
++        exec_uuid = uuid.UUID(str(payload["execution_id"]))
++    except (ValueError, TypeError, AttributeError):
++        return False
++
++    exec_row = (
++        await session.execute(
++            select(
++                WorkflowTransitionExecution.status,
++                WorkflowTransitionExecution.verdict_json,
++            ).where(
++                WorkflowTransitionExecution.id == exec_uuid,
++                WorkflowTransitionExecution.workspace_id == workspace_id,
++            )
++        )
++    ).first()
++    if exec_row is None or exec_row[0] != "approved":
++        return False
++
++    verdict = exec_row[1] if isinstance(exec_row[1], dict) else {}
++    if (
++        verdict.get("fail_open_warn")
++        or verdict.get("gate_bypassed")
++        or verdict.get("gate_evaluated") is False
++    ):
++        return False
++
++    inv_rows = (
++        await session.execute(
++            select(
++                WorkflowHookInvocation.status,
++                WorkflowTransitionHook.is_enabled,
++            )
++            .outerjoin(
++                WorkflowTransitionHook,
++                WorkflowTransitionHook.id == WorkflowHookInvocation.hook_id,
++            )
++            .where(
++                WorkflowHookInvocation.execution_id == exec_uuid,
++                WorkflowHookInvocation.workspace_id == workspace_id,
++            )
++        )
++    ).all()
++    if not inv_rows or any(
++        str(status) in _DEGRADED_HOOK_INVOCATION_STATUSES for status, _ in inv_rows
++    ):
++        return False
++
++    return any(
++        is_enabled is True and str(status) in _PASSED_HOOK_INVOCATION_STATUSES
++        for status, is_enabled in inv_rows
++    )
++
++
+ async def _evaluate_issue_created_extras(
+     session: AsyncSession,
+     ctx: _EvalContext,
+@@ -776,6 +923,15 @@ async def handle_activity_event(
+     activity_id = getattr(envelope, "activity_id", None)
+     tx_ref = str(activity_id) if activity_id is not None else None
+ 
++    if (
++        session.info.get("_in_ephemeral_agent_scope")
++        and ev_type == ActivityEventType.GATE_APPROVED.value
++    ):
++        deferred = session.info.setdefault("_deferred_gate_envelopes", [])
++        if isinstance(deferred, list):
++            deferred.append((handle_activity_event, envelope))
++        return
++
+     async with session.begin_nested():
+         if activity_id is not None:
+             eval_key = make_dedup_key("activity_eval", str(activity_id))
+@@ -792,6 +948,7 @@ async def handle_activity_event(
+         resolved = await _resolve_target_principal_and_channel(
+             session,
+             event_type=ev_type,
++            workspace_id=envelope.workspace_id,
+             actor_principal_id=envelope.actor_principal_id,
+             payload=payload,
+         )
+@@ -818,6 +975,24 @@ async def handle_activity_event(
+             activity_id=activity_id,
+             payload=payload,
+         )
++        if any(
++            s.metric_key == "quality.zero_defect_streak" and s.streak_mode == "increment"
++            for s in signals
++        ):
++            verified_gate = await _verify_real_gate_execution_pass(
++                session,
++                workspace_id=ctx.workspace_id,
++                payload=payload,
++            )
++            if not verified_gate:
++                signals = [
++                    s
++                    for s in signals
++                    if not (
++                        s.metric_key == "quality.zero_defect_streak"
++                        and s.streak_mode == "increment"
++                    )
++                ]
+         signals.extend(await _collect_conditional_signals(session, ctx, signals))
+ 
+         if signals:
+diff --git a/kanban/achievements/rules.py b/kanban/achievements/rules.py
+index bf670777..0713df42 100644
+--- a/kanban/achievements/rules.py
++++ b/kanban/achievements/rules.py
+@@ -6,6 +6,7 @@ from __future__ import annotations
+ 
+ import hashlib
+ import re
++import uuid
+ from dataclasses import dataclass
+ from datetime import UTC, datetime, timedelta
+ from typing import TYPE_CHECKING, Any, Final
+@@ -14,7 +15,6 @@ from kanban.achievements.schemas import ActorChannel, DefinitionChannel, MetricS
+ from kanban.services.activity import ActivityEventType
+ 
+ if TYPE_CHECKING:
+-    import uuid
+     from collections.abc import Mapping, Sequence
+ 
+ EDIT_COALESCE_SECONDS: Final[int] = 120
+@@ -425,6 +425,20 @@ def is_bulk_import_activity(event_type: str, payload: Mapping[str, Any]) -> bool
+     return action in _BULK_IMPORT_MARKER_VALUES or source in _BULK_IMPORT_MARKER_VALUES
+ 
+ 
++def is_valid_gate_approved_payload(payload: Mapping[str, Any]) -> bool:
++    """Return True only when a GATE_APPROVED payload represents a real, non-warned gate pass."""
++    exec_id_raw = payload.get("execution_id")
++    if not exec_id_raw or isinstance(exec_id_raw, bool):
++        return False
++    try:
++        uuid.UUID(str(exec_id_raw))
++    except (ValueError, TypeError, AttributeError):
++        return False
++    if payload.get("fail_open_warn") or payload.get("gate_bypassed"):
++        return False
++    return payload.get("gate_evaluated") is not False
++
++
+ def evaluate_boop_sliding_window(
+     timestamps: Sequence[datetime],
+     now: datetime,
+@@ -597,19 +611,22 @@ def derive_simple_signals_for_activity(  # noqa: C901, PLR0912, PLR0913
+         )
+ 
+     if event_type == ActivityEventType.GATE_APPROVED.value:
+-        signals.append(
+-            MetricSignalSpec(
+-                metric_key="quality.zero_defect_streak",
+-                actor_channel=actor_channel,
+-                delta=1,
+-                streak_mode="increment",
+-                transaction_ref=tx_ref,
+-                metadata={"event_type": event_type},
++        if is_valid_gate_approved_payload(payload):
++            signals.append(
++                MetricSignalSpec(
++                    metric_key="quality.zero_defect_streak",
++                    actor_channel=actor_channel,
++                    delta=1,
++                    streak_mode="increment",
++                    transaction_ref=tx_ref,
++                    metadata={"event_type": event_type},
++                )
+             )
+-        )
+     elif event_type in (
+         ActivityEventType.GATE_REJECTED.value,
+         ActivityEventType.GATE_ABORTED_STALE.value,
++        ActivityEventType.GATE_TIMED_OUT.value,
++        ActivityEventType.SYNC_HOOK_REJECTED.value,
+     ):
+         signals.append(
+             MetricSignalSpec(
+diff --git a/kanban/api/v1/achievements.py b/kanban/api/v1/achievements.py
+index 54942c19..45872fa3 100644
+--- a/kanban/api/v1/achievements.py
++++ b/kanban/api/v1/achievements.py
+@@ -106,6 +106,7 @@ class AchievementsSummary(BaseModel):
+     treat_score: int
+     human_actions_total: int
+     agent_delegated_total: int
++    current_zero_defect_streak: int = 0
+     best_zero_defect_streak: int
+     achievement_toast_mode: AchievementToastMode
+     pinned_achievement_ids: list[str] = Field(default_factory=list)
+@@ -209,9 +210,9 @@ def _compute_series_counter(
+         cur_streak = max(h_cur, a_cur)
+         best_streak = max(h_best, a_best)
+ 
+-    current_value = (
+-        max(raw_val, best_streak) if metric_key == "quality.zero_defect_streak" else raw_val
+-    )
++    # Streak series: use best_streak because apply_metric_signal increments value monotonically
++    # and never resets value on streak_mode='reset'.
++    current_value = best_streak if metric_key == "quality.zero_defect_streak" else raw_val
+     return current_value, cur_streak, best_streak
+ 
+ 
+@@ -315,7 +316,7 @@ async def _load_counter_stats(
+     session: AsyncSession,
+     workspace_id: uuid.UUID,
+     principal_id: uuid.UUID,
+-) -> tuple[dict[tuple[str, str], tuple[int, int, int]], int, int, int]:
++) -> tuple[dict[tuple[str, str], tuple[int, int, int]], int, int, int, int]:
+     """Load per-metric counters and aggregate human, agent, and streak totals."""
+     counters_res = await session.execute(
+         text(
+@@ -328,6 +329,7 @@ async def _load_counter_stats(
+     counter_map: dict[tuple[str, str], tuple[int, int, int]] = {}
+     human_actions_total = 0
+     agent_delegated_total = 0
++    current_zero_defect_streak = 0
+     best_zero_defect_streak = 0
+ 
+     for row in counters_res.mappings().all():
+@@ -342,9 +344,16 @@ async def _load_counter_stats(
+         elif channel == "agent_delegated":
+             agent_delegated_total += val
+         if m_key == "quality.zero_defect_streak":
++            current_zero_defect_streak = max(current_zero_defect_streak, cur_streak)
+             best_zero_defect_streak = max(best_zero_defect_streak, best_streak)
+ 
+-    return counter_map, human_actions_total, agent_delegated_total, best_zero_defect_streak
++    return (
++        counter_map,
++        human_actions_total,
++        agent_delegated_total,
++        current_zero_defect_streak,
++        best_zero_defect_streak,
++    )
+ 
+ 
+ @router.get(
+@@ -386,7 +395,7 @@ async def get_my_achievements(
+         for row in unlocked_res.mappings().all()
+     }
+ 
+-    counter_map, human_total, agent_total, best_streak = await _load_counter_stats(
++    counter_map, human_total, agent_total, current_streak, best_streak = await _load_counter_stats(
+         session, principal.workspace_id, principal.principal_id
+     )
+ 
+@@ -453,6 +462,7 @@ async def get_my_achievements(
+             treat_score=treat_score,
+             human_actions_total=human_total,
+             agent_delegated_total=agent_total,
++            current_zero_defect_streak=current_streak,
+             best_zero_defect_streak=best_streak,
+             achievement_toast_mode=toast_mode,
+             pinned_achievement_ids=pinned_ids,
+diff --git a/kanban/tests/achievements/test_achievements_api.py b/kanban/tests/achievements/test_achievements_api.py
+index 4afa8525..c84eecea 100644
+--- a/kanban/tests/achievements/test_achievements_api.py
++++ b/kanban/tests/achievements/test_achievements_api.py
+@@ -642,6 +642,7 @@ async def test_get_my_achievements_full_payload(
+     assert summary["treat_score"] == 530
+     assert summary["human_actions_total"] == 1075
+     assert summary["agent_delegated_total"] == 32
++    assert summary["current_zero_defect_streak"] == 4
+     assert summary["best_zero_defect_streak"] == 12
+     assert summary["achievement_toast_mode"] == "rare_plus"
+     assert summary["pinned_achievement_ids"] == [pinned_id]
+@@ -1004,8 +1005,16 @@ async def test_achievements_helper_edge_cases() -> None:
+     )
+     assert series_zero.progress_pct == 0.0
+ 
+-    # Series counter lookup for single channel
++    # Series counter lookup for single channel and streak inflation guard (KAN-889)
+     assert _compute_series_counter("m", "human", {("m", "human"): (9, 1, 2)}) == (9, 1, 2)
++    assert _compute_series_counter(
++        "quality.zero_defect_streak",
++        "all",
++        {
++            ("quality.zero_defect_streak", "human"): (5, 2, 3),
++            ("quality.zero_defect_streak", "agent_delegated"): (0, 0, 0),
++        },
++    ) == (3, 2, 3)
+ 
+     # update_user_preferences when session_factory is None rejects non-empty pins
+     mock_app = type("MockApp", (), {"state": type("MockState", (), {"session_factory": None})()})()
+diff --git a/kanban/tests/achievements/test_metric_evaluator.py b/kanban/tests/achievements/test_metric_evaluator.py
+index 86b18833..be587cb2 100644
+--- a/kanban/tests/achievements/test_metric_evaluator.py
++++ b/kanban/tests/achievements/test_metric_evaluator.py
+@@ -24,6 +24,8 @@ from database.models import (
+     UserAchievement,
+     UserMetricCounter,
+     UserPreference,
++    WorkflowHookInvocation,
++    WorkflowTransitionExecution,
+     WorkflowTransitionHook,
+ )
+ from database.models.base import LinkKind, ObjectKind
+@@ -76,6 +78,7 @@ from kanban.tests.security.helpers import (
+     create_user,
+     create_workspace,
+ )
++from kanban.workflows.manifest import compute_hook_manifest_sha256
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Iterator
+@@ -155,6 +158,93 @@ async def _seed_workflow_state(
+     return uuid.UUID(str(res.scalar_one()))
+ 
+ 
++async def _seed_verified_gate_execution(
++    session: AsyncSession,
++    ws_id: uuid.UUID,
++    project_id: uuid.UUID,
++    issue_id: uuid.UUID,
++    invoker_id: uuid.UUID,
++    *,
++    from_state_id: uuid.UUID,
++    to_state_id: uuid.UUID,
++) -> uuid.UUID:
++    """Seed an approved WorkflowTransitionExecution with an enabled allowed hook invocation."""
++    agent_pid = await create_agent(session, ws_id, display_name="Test Gate Agent")
++    agent_def_id = uuid.uuid4()
++    await session.execute(
++        text(
++            "INSERT INTO agent_definitions "
++            "(id, workspace_id, project_id, principal_id, slug, display_name, "
++            " harness_kind, provider_kind, model_id) "
++            "VALUES (:id, :ws, :proj, :pid, :slug, 'Test Gate Agent', "
++            " 'in_app_sdk', 'fixture', 'fixture-model')"
++        ),
++        {
++            "id": agent_def_id,
++            "ws": ws_id,
++            "proj": project_id,
++            "pid": agent_pid,
++            "slug": f"test-gate-agent-{agent_def_id.hex[:8]}",
++        },
++    )
++    hook_id = uuid.uuid4()
++    manifest = compute_hook_manifest_sha256(
++        hook_kind="agent_interceptor",
++        wasm_module_sha256=None,
++        agent_definition_id=agent_def_id,
++        allowed_mutable_fields=[],
++        failure_policy="fail_closed",
++        from_state_id=from_state_id,
++        to_state_id=to_state_id,
++    )
++    hook = WorkflowTransitionHook(
++        id=hook_id,
++        workspace_id=ws_id,
++        project_id=project_id,
++        name=f"gate-hook-{hook_id.hex[:8]}",
++        from_state_id=from_state_id,
++        to_state_id=to_state_id,
++        hook_kind="agent_interceptor",
++        sort_rank="a",
++        is_enabled=True,
++        agent_definition_id=agent_def_id,
++        allowed_mutable_fields=[],
++        failure_policy="fail_closed",
++        manifest_sha256=manifest,
++    )
++    session.add(hook)
++    await session.flush()
++
++    exec_id = uuid.uuid4()
++    execution = WorkflowTransitionExecution(
++        id=exec_id,
++        workspace_id=ws_id,
++        project_id=project_id,
++        issue_id=issue_id,
++        invoking_principal_id=invoker_id,
++        from_state_id=from_state_id,
++        to_state_id=to_state_id,
++        status="approved",
++        issue_body_sha256_snapshot=b"\x00" * 32,
++        verdict_json={"decision": "approve", "gate_evaluated": True, "fail_open_warn": False},
++    )
++    session.add(execution)
++    await session.flush()
++
++    inv = WorkflowHookInvocation(
++        id=uuid.uuid4(),
++        workspace_id=ws_id,
++        execution_id=exec_id,
++        hook_id=hook_id,
++        hook_kind="agent_interceptor",
++        status="allowed",
++        duration_us=1000,
++    )
++    session.add(inv)
++    await session.flush()
++    return exec_id
++
++
+ async def _seed_issue(
+     session: AsyncSession,
+     ws_id: uuid.UUID,
+@@ -490,24 +580,14 @@ async def test_zero_defect_streak_reset_snapback_and_agent_invoker(
+         ),
+         {"id": agent_pid, "ws": ws},
+     )
+-    exec_id = uuid.uuid4()
+-    await db_session.execute(
+-        text(
+-            "INSERT INTO workflow_transition_executions "
+-            "(id, workspace_id, project_id, issue_id, invoking_principal_id, "
+-            " from_state_id, to_state_id, status, issue_body_sha256_snapshot) "
+-            "VALUES (:id, :ws, :proj, :iss, :invoker, :f_st, :t_st, 'pending_async', :snap)"
+-        ),
+-        {
+-            "id": exec_id,
+-            "ws": ws,
+-            "proj": proj,
+-            "iss": issue_id,
+-            "invoker": human,
+-            "f_st": todo_st,
+-            "t_st": done_st,
+-            "snap": b"\x00" * 32,
+-        },
++    exec_id = await _seed_verified_gate_execution(
++        db_session,
++        ws,
++        proj,
++        issue_id,
++        human,
++        from_state_id=todo_st,
++        to_state_id=done_st,
+     )
+ 
+     await _seed_definition(
+@@ -577,7 +657,7 @@ async def test_zero_defect_streak_reset_snapback_and_agent_invoker(
+             object_id=issue_id,
+             actor_principal_id=human,
+             event_type=ActivityEventType.GATE_APPROVED,
+-            payload={},
++            payload={"execution_id": str(exec_id)},
+         )
+ 
+     await db_session.refresh(cnt)
+@@ -1688,6 +1768,24 @@ async def test_bulk_import_exclusion_hostile_paste_focus_mute_and_mixed_streak(
+     assert any(p.get("slug") == "paste-foiled" and p.get("silent") is True for p in paste_outbox)
+ 
+     # 3. Mixed-channel zero-defect streak reset resets BOTH human and agent_delegated rows
++    done_st = (
++        await db_session.execute(
++            text(
++                "SELECT id FROM workflow_states "
++                "WHERE project_id = :p AND state_group = 'completed' LIMIT 1"
++            ),
++            {"p": proj},
++        )
++    ).scalar_one()
++    verified_exec_id = await _seed_verified_gate_execution(
++        db_session,
++        ws,
++        proj,
++        issue_id,
++        user,
++        from_state_id=backlog_st,
++        to_state_id=done_st,
++    )
+     await handle_activity_event(
+         db_session,
+         ActivityEnvelope(
+@@ -1697,7 +1795,7 @@ async def test_bulk_import_exclusion_hostile_paste_focus_mute_and_mixed_streak(
+             actor_principal_id=user,
+             event_type=ActivityEventType.GATE_APPROVED,
+             category=ActivityCategory.AGENT_GATE,
+-            payload={},
++            payload={"execution_id": str(verified_exec_id), "actor_channel": "human"},
+         ),
+     )
+     db_session.info["actor_channel"] = "agent_delegated"
+@@ -1711,7 +1809,11 @@ async def test_bulk_import_exclusion_hostile_paste_focus_mute_and_mixed_streak(
+                 actor_principal_id=user,
+                 event_type=ActivityEventType.GATE_APPROVED,
+                 category=ActivityCategory.AGENT_GATE,
+-                payload={"agent_principal_id": str(bot)},
++                payload={
++                    "execution_id": str(verified_exec_id),
++                    "agent_principal_id": str(bot),
++                    "actor_channel": "agent_delegated",
++                },
+             ),
+         )
+     finally:
+@@ -1725,7 +1827,7 @@ async def test_bulk_import_exclusion_hostile_paste_focus_mute_and_mixed_streak(
+             actor_principal_id=user,
+             event_type=ActivityEventType.GATE_REJECTED,
+             category=ActivityCategory.AGENT_GATE,
+-            payload={},
++            payload={"execution_id": str(verified_exec_id)},
+         ),
+     )
+     streak_rows = (
+@@ -1751,7 +1853,7 @@ async def test_bulk_import_exclusion_hostile_paste_focus_mute_and_mixed_streak(
+             actor_principal_id=user,
+             event_type=ActivityEventType.GATE_APPROVED,
+             category=ActivityCategory.AGENT_GATE,
+-            payload={},
++            payload={"execution_id": str(verified_exec_id)},
+         ),
+     )
+     await handle_activity_event(
+@@ -1763,7 +1865,7 @@ async def test_bulk_import_exclusion_hostile_paste_focus_mute_and_mixed_streak(
+             actor_principal_id=user,
+             event_type=ActivityEventType.GATE_ABORTED_STALE,
+             category=ActivityCategory.AGENT_GATE,
+-            payload={},
++            payload={"execution_id": str(verified_exec_id)},
+         ),
+     )
+     stale_rows = (
+@@ -1910,7 +2012,19 @@ async def test_streak_unlocks_at_threshold_one_and_resets_to_zero_on_rejection(
+     todo_st = await _seed_workflow_state(
+         db_session, ws, proj, name="Todo", state_group="unstarted", sort_order=1
+     )
++    done_st = await _seed_workflow_state(
++        db_session, ws, proj, name="Done", state_group="completed", sort_order=2
++    )
+     issue_id = await _seed_issue(db_session, ws, proj, todo_st, human, title="Gate Streak 1")
++    exec_id = await _seed_verified_gate_execution(
++        db_session,
++        ws,
++        proj,
++        issue_id,
++        human,
++        from_state_id=todo_st,
++        to_state_id=done_st,
++    )
+ 
+     for tier, (slug, threshold, rarity) in enumerate(
+         (
+@@ -1938,7 +2052,7 @@ async def test_streak_unlocks_at_threshold_one_and_resets_to_zero_on_rejection(
+         object_id=issue_id,
+         actor_principal_id=human,
+         event_type=ActivityEventType.GATE_APPROVED,
+-        payload={},
++        payload={"execution_id": str(exec_id)},
+     )
+ 
+     cnt = (
+diff --git a/kanban/tests/achievements/test_zero_defect_streak_gate_guard.py b/kanban/tests/achievements/test_zero_defect_streak_gate_guard.py
+new file mode 100644
+index 00000000..c9603dc5
+--- /dev/null
++++ b/kanban/tests/achievements/test_zero_defect_streak_gate_guard.py
+@@ -0,0 +1,928 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression & security tests for KAN-889 zero-defect streak gate guard."""
++
++from __future__ import annotations
++
++import hashlib
++import uuid
++from typing import TYPE_CHECKING, Any
++
++import pytest
++from fastapi import FastAPI
++from sqlalchemy import select
++
++from database.models import (
++    UserMetricCounter,
++    WorkflowHookInvocation,
++    WorkflowTransitionExecution,
++    WorkflowTransitionHook,
++)
++from database.seeds.achievement_catalog import seed_achievement_definitions
++from database.session import RLSContext
++from kanban.achievements.evaluator import (
++    clear_achievement_listener,
++    handle_activity_event,
++    register_achievement_listener,
++)
++from kanban.achievements.rules import (
++    derive_simple_signals_for_activity,
++    is_valid_gate_approved_payload,
++)
++from kanban.api.deps import PrincipalContext
++from kanban.api.v1.achievements import router as achievements_router
++from kanban.services.activity import (
++    ActivityCategory,
++    ActivityEnvelope,
++    ActivityEventType,
++    clear_activity_listeners,
++    record_activity,
++)
++from kanban.tests.workflows.test_async_gate import (
++    _get_states,
++    create_agent_definition,
++    create_agent_hook,
++)
++from kanban.workflows.async_gate import GateCoordinator
++from kanban.workflows.gate_types import GateDecision
++from kanban.workflows.manifest import compute_hook_manifest_sha256
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable, Iterator
++
++    import httpx
++    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++@pytest.fixture(autouse=True)
++def _clean_achievement_listeners() -> Iterator[None]:
++    clear_activity_listeners()
++    clear_achievement_listener()
++    register_achievement_listener()
++    yield
++    clear_achievement_listener()
++    clear_activity_listeners()
++
++
++def _mount_achievements_route(client: httpx.AsyncClient) -> None:
++    transport = getattr(client, "_transport", None)
++    app = getattr(transport, "app", None)
++    if not isinstance(app, FastAPI):
++        return
++    route_paths = {getattr(route, "path", "") for route in app.routes}
++    if "/api/v1/users/me/achievements" not in route_paths:
++        before_len = len(app.router.routes)
++        app.include_router(achievements_router, prefix="/api/v1")
++        added = app.router.routes[before_len:]
++        del app.router.routes[before_len:]
++        app.router.routes[0:0] = added
++
++
++def test_rules_gate_approved_payload_guard_and_resets() -> None:
++    """Reject missing/invalid/warned/bypassed GATE_APPROVED payloads; emit resets on failures."""
++    ws_id = uuid.uuid4()
++    pid = uuid.uuid4()
++    oid = uuid.uuid4()
++    act_id = uuid.uuid4()
++
++    invalid_payloads: tuple[dict[str, Any], ...] = (
++        {},
++        {"execution_id": None},
++        {"execution_id": True},
++        {"execution_id": "not-a-uuid"},
++        {"execution_id": str(uuid.uuid4()), "fail_open_warn": True},
++        {"execution_id": str(uuid.uuid4()), "fail_open_warn": "GATE_TIMEOUT"},
++        {"execution_id": str(uuid.uuid4()), "gate_bypassed": True},
++        {"execution_id": str(uuid.uuid4()), "gate_evaluated": False},
++    )
++    for bad in invalid_payloads:
++        assert is_valid_gate_approved_payload(bad) is False
++        sigs = derive_simple_signals_for_activity(
++            ActivityEventType.GATE_APPROVED.value,
++            workspace_id=ws_id,
++            principal_id=pid,
++            actor_channel="human",
++            object_id=oid,
++            activity_id=act_id,
++            payload=bad,
++        )
++        assert not any(s.metric_key == "quality.zero_defect_streak" for s in sigs)
++
++    valid_payload = {
++        "execution_id": str(uuid.uuid4()),
++        "gate_evaluated": True,
++        "fail_open_warn": False,
++        "gate_bypassed": False,
++    }
++    assert is_valid_gate_approved_payload(valid_payload) is True
++    inc_sigs = derive_simple_signals_for_activity(
++        ActivityEventType.GATE_APPROVED.value,
++        workspace_id=ws_id,
++        principal_id=pid,
++        actor_channel="human",
++        object_id=oid,
++        activity_id=act_id,
++        payload=valid_payload,
++    )
++    streak_inc = [s for s in inc_sigs if s.metric_key == "quality.zero_defect_streak"]
++    assert len(streak_inc) == 1
++    assert streak_inc[0].streak_mode == "increment"
++    assert streak_inc[0].delta == 1
++
++    for reset_event in (
++        ActivityEventType.GATE_REJECTED.value,
++        ActivityEventType.GATE_ABORTED_STALE.value,
++        ActivityEventType.GATE_TIMED_OUT.value,
++        ActivityEventType.SYNC_HOOK_REJECTED.value,
++    ):
++        reset_sigs = derive_simple_signals_for_activity(
++            reset_event,
++            workspace_id=ws_id,
++            principal_id=pid,
++            actor_channel="human",
++            object_id=oid,
++            activity_id=act_id,
++            payload={},
++        )
++        streak_resets = [s for s in reset_sigs if s.metric_key == "quality.zero_defect_streak"]
++        assert len(streak_resets) == 1
++        assert streak_resets[0].streak_mode == "reset"
++        assert streak_resets[0].delta == 0
++
++
++async def _find_latest_exec_and_inv(
++    session: AsyncSession, issue_id: uuid.UUID
++) -> tuple[WorkflowTransitionExecution, WorkflowHookInvocation]:
++    ex = (
++        await session.execute(
++            select(WorkflowTransitionExecution)
++            .where(WorkflowTransitionExecution.issue_id == issue_id)
++            .order_by(WorkflowTransitionExecution.created_at.desc())
++            .limit(1)
++        )
++    ).scalar_one()
++    inv = (
++        await session.execute(
++            select(WorkflowHookInvocation)
++            .where(WorkflowHookInvocation.execution_id == ex.id)
++            .order_by(WorkflowHookInvocation.started_at.desc())
++            .limit(1)
++        )
++    ).scalar_one()
++    return ex, inv
++
++
++async def _exercise_zero_hook_transitions(
++    client: httpx.AsyncClient,
++    todo_id: uuid.UUID,
++    in_prog_id: uuid.UUID,
++    done_id: uuid.UUID,
++) -> list[uuid.UUID]:
++    """Run transition_ticket, complete_work, PATCH, and move with 0 hooks."""
++    keys: list[str] = []
++    issue_ids: list[uuid.UUID] = []
++    for idx in range(4):
++        cr = await client.post(
++            "/api/v1/projects/GZG/issues",
++            json={
++                "summary": f"Zero Hook {idx}",
++                "description_markdown": "Body",
++                "state_id": str(todo_id),
++            },
++        )
++        assert cr.status_code == 201, cr.text
++        keys.append(cr.json()["key"])
++        issue_ids.append(uuid.UUID(cr.json()["id"]))
++
++    assert (
++        await client.post(f"/api/v1/issues/{keys[0]}/transition", json={"to_state": "In Progress"})
++    ).status_code == 200
++    assert (
++        await client.post(
++            f"/api/v1/issues/{keys[1]}/complete-work",
++            json={
++                "summary_markdown": (
++                    "# Integration Agent Reality-Based Report\n\n"
++                    "## Reality Check Validation\n- Verified deliverables.\n\n"
++                    "## Complete System Evidence\n- All checks passed.\n\n"
++                    "## Integration Testing Results\n- Suites passing.\n\n"
++                    "## Comprehensive Issue Assessment\n- Resolved cleanly.\n\n"
++                    "## Realistic Quality Certification\n- Verdict: READY\n- Grade: A\n\n"
++                    "## Deployment Readiness Assessment\n- Ready for deployment.\n"
++                ),
++                "verification_proof": {
++                    "qa_dir": "docs/qa/GZG-2/",
++                    "artifacts": ["docs/qa/GZG-2/unit-test-results.txt"],
++                    "ci_run_url": "https://dash.hackedyour.info/runs/1",
++                    "reality_checker": {
++                        "verdict": "READY",
++                        "grade": "A",
++                        "report_path": "docs/qa/GZG-2/reality-checker-report.md",
++                    },
++                },
++            },
++        )
++    ).status_code == 200
++    assert (
++        await client.patch(f"/api/v1/issues/{keys[2]}", json={"state_id": str(in_prog_id)})
++    ).status_code == 200
++    assert (
++        await client.post(f"/api/v1/issues/{keys[3]}/move", json={"target_state_id": str(done_id)})
++    ).status_code == 200
++    return issue_ids
++
++
++async def _seed_disabled_hook_execution(  # noqa: PLR0913
++    session: AsyncSession,
++    *,
++    ws_id: uuid.UUID,
++    proj_id: uuid.UUID,
++    issue_id: uuid.UUID,
++    invoker_id: uuid.UUID,
++    agent_def_id: uuid.UUID,
++    todo_id: uuid.UUID,
++    in_prog_id: uuid.UUID,
++) -> uuid.UUID:
++    """Create an approved execution backed only by a disabled WorkflowTransitionHook."""
++    disabled_hook = WorkflowTransitionHook(
++        id=uuid.uuid4(),
++        workspace_id=ws_id,
++        project_id=proj_id,
++        name="disabled_gate",
++        from_state_id=todo_id,
++        to_state_id=in_prog_id,
++        hook_kind="agent_interceptor",
++        sort_rank="a",
++        is_enabled=False,
++        agent_definition_id=agent_def_id,
++        allowed_mutable_fields=[],
++        failure_policy="fail_closed",
++        manifest_sha256=compute_hook_manifest_sha256(
++            hook_kind="agent_interceptor",
++            wasm_module_sha256=None,
++            agent_definition_id=agent_def_id,
++            allowed_mutable_fields=[],
++            failure_policy="fail_closed",
++            from_state_id=todo_id,
++            to_state_id=in_prog_id,
++        ),
++    )
++    session.add(disabled_hook)
++    await session.flush()
++
++    disabled_exec = WorkflowTransitionExecution(
++        id=uuid.uuid4(),
++        workspace_id=ws_id,
++        project_id=proj_id,
++        issue_id=issue_id,
++        invoking_principal_id=invoker_id,
++        from_state_id=todo_id,
++        to_state_id=in_prog_id,
++        status="approved",
++        issue_body_sha256_snapshot=b"\x00" * 32,
++        verdict_json={"decision": "approve"},
++    )
++    session.add(disabled_exec)
++    await session.flush()
++    session.add(
++        WorkflowHookInvocation(
++            id=uuid.uuid4(),
++            workspace_id=ws_id,
++            execution_id=disabled_exec.id,
++            hook_id=disabled_hook.id,
++            hook_kind="agent_interceptor",
++            status="allowed",
++            duration_us=100,
++        )
++    )
++    await session.flush()
++    return disabled_exec.id
++
++
++async def test_zero_hook_transitions_and_forged_gate_events_never_increment_streak(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Zero-hook transitions, disabled hooks, and forged/fail_open_warn gates emit zero streak."""
++    admin = await make_user("guard_zero_admin", workspace_role="WORKSPACE_ADMIN")
++    proj_id = await make_project("GZG", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    await seed_achievement_definitions(api_env.seed)
++    await api_env.seed.commit()
++    client = as_principal(admin)
++    _mount_achievements_route(client)
++    states = await _get_states(api_env.seed, proj_id)
++    todo_id, in_prog_id, done_id = states["Todo"], states["In Progress"], states["Done"]
++
++    issue_ids = await _exercise_zero_hook_transitions(client, todo_id, in_prog_id, done_id)
++
++    await record_activity(
++        api_env.seed,
++        workspace_id=api_env.workspace_id,
++        object_id=issue_ids[0],
++        actor_principal_id=admin.id,
++        event_type=ActivityEventType.GATE_APPROVED,
++        payload={"execution_id": str(uuid.uuid4()), "gate_evaluated": True},
++    )
++
++    agent_def, _ = await create_agent_definition(
++        api_env.seed, api_env.workspace_id, proj_id, slug="disabled-hook-bot"
++    )
++    disabled_exec_id = await _seed_disabled_hook_execution(
++        api_env.seed,
++        ws_id=api_env.workspace_id,
++        proj_id=proj_id,
++        issue_id=issue_ids[0],
++        invoker_id=admin.id,
++        agent_def_id=agent_def.id,
++        todo_id=todo_id,
++        in_prog_id=in_prog_id,
++    )
++    await record_activity(
++        api_env.seed,
++        workspace_id=api_env.workspace_id,
++        object_id=issue_ids[0],
++        actor_principal_id=admin.id,
++        event_type=ActivityEventType.GATE_APPROVED,
++        payload={"execution_id": str(disabled_exec_id)},
++    )
++
++    fail_open_hook = await create_agent_hook(
++        api_env.seed,
++        api_env.workspace_id,
++        proj_id,
++        agent_def.id,
++        from_state_id=todo_id,
++        to_state_id=in_prog_id,
++        name="fail_open_gate",
++        allowed_mutable_fields=["description_markdown"],
++        failure_policy="fail_open_warn",
++    )
++
++    for suffix in ("mut-warn", "timeout-warn"):
++        cr = await client.post(
++            "/api/v1/projects/GZG/issues",
++            json={
++                "summary": f"Warn {suffix}",
++                "description_markdown": "Body",
++                "state_id": str(todo_id),
++            },
++        )
++        assert cr.status_code == 201
++        disp = await client.post(
++            f"/api/v1/issues/{cr.json()['key']}/transitions",
++            json={"to_state": "In Progress"},
++        )
++        assert disp.status_code == 202
++        ex, inv = await _find_latest_exec_and_inv(api_env.seed, uuid.UUID(cr.json()["id"]))
++        if suffix == "mut-warn":
++            res_ex = await GateCoordinator.record_decision(
++                api_env.seed,
++                ex.id,
++                inv.hook_id,
++                GateDecision(
++                    decision="approve",
++                    reason_markdown="Forbidden field under fail_open_warn",
++                    verdict_sha256=hashlib.sha256(b"warn-mut").digest(),
++                    field_updates={"forbidden_field": "bad"},
++                    latency_ms=25,
++                ),
++            )
++            assert res_ex.status == "approved"
++            assert (res_ex.verdict_json or {}).get("fail_open_warn")
++            assert (res_ex.verdict_json or {}).get("gate_evaluated") is False
++        else:
++            res_ex = await GateCoordinator.record_failure(
++                api_env.seed,
++                ex.id,
++                fail_open_hook.id,
++                "GATE_TIMEOUT",
++                detail="Timed out under fail_open_warn",
++            )
++            assert res_ex.status == "approved"
++            assert (res_ex.verdict_json or {}).get("fail_open_warn") == "GATE_TIMEOUT"
++            assert (res_ex.verdict_json or {}).get("gate_evaluated") is False
++        await api_env.seed.commit()
++
++    ach_data = (await client.get("/api/v1/users/me/achievements")).json()
++    assert ach_data["summary"]["current_zero_defect_streak"] == 0
++    assert ach_data["summary"]["best_zero_defect_streak"] == 0
++    streak_series = next(
++        s for s in ach_data["series_progress"] if s["series_slug"] == "belly_up_bliss_streak"
++    )
++    assert streak_series["current_value"] == 0
++    assert streak_series["current_streak"] == 0
++    assert streak_series["best_streak"] == 0
++
++
++async def _approve_gate_clean(
++    session: AsyncSession,
++    exec_id: uuid.UUID,
++    hook_id: uuid.UUID,
++    label: str,
++) -> WorkflowTransitionExecution:
++    ex_done = await GateCoordinator.record_decision(
++        session,
++        exec_id,
++        hook_id,
++        GateDecision(
++            decision="approve",
++            reason_markdown=label,
++            grade="A",
++            verdict_sha256=hashlib.sha256(label.encode()).digest(),
++            latency_ms=25,
++        ),
++    )
++    assert ex_done.status == "approved"
++    assert (ex_done.verdict_json or {}).get("gate_evaluated") is True
++    assert (ex_done.verdict_json or {}).get("fail_open_warn") is False
++    await session.commit()
++    return ex_done
++
++
++async def test_real_gate_lifecycle_3_approve_reject_1_approve_timeout_2_approve_no_inflation(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """3 real approvals -> reject -> 1 approve -> timeout -> 2 approvals (value=3, cur=2)."""
++    admin = await make_user("streak_life_admin", workspace_role="WORKSPACE_ADMIN")
++    proj_id = await make_project("SLF", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    await seed_achievement_definitions(api_env.seed)
++    await api_env.seed.commit()
++    client = as_principal(admin)
++    _mount_achievements_route(client)
++    states = await _get_states(api_env.seed, proj_id)
++    todo_id = states["Todo"]
++    in_prog_id = states["In Progress"]
++
++    agent_def, _ = await create_agent_definition(
++        api_env.seed, api_env.workspace_id, proj_id, slug="real-qa-gate-bot"
++    )
++    await create_agent_hook(
++        api_env.seed,
++        api_env.workspace_id,
++        proj_id,
++        agent_def.id,
++        from_state_id=todo_id,
++        to_state_id=in_prog_id,
++        name="real_qa_gate",
++        failure_policy="fail_closed",
++    )
++
++    async def _dispatch_to_in_progress(idx: int) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
++        cr = await client.post(
++            "/api/v1/projects/SLF/issues",
++            json={
++                "summary": f"Real Gate Issue {idx}",
++                "description_markdown": "Body",
++                "state_id": str(todo_id),
++            },
++        )
++        assert cr.status_code == 201, cr.text
++        ikey = cr.json()["key"]
++        iid = uuid.UUID(cr.json()["id"])
++        disp = await client.post(
++            f"/api/v1/issues/{ikey}/transitions",
++            json={"to_state": "In Progress"},
++        )
++        assert disp.status_code == 202, disp.text
++        ex, inv = await _find_latest_exec_and_inv(api_env.seed, iid)
++        return ex.id, inv.hook_id, iid
++
++    # 3 real GATE_APPROVED passes -> current=3, best=3
++    for i in range(3):
++        ex_id, hk_id, _ = await _dispatch_to_in_progress(i)
++        await _approve_gate_clean(api_env.seed, ex_id, hk_id, f"Clean pass {i}")
++
++    mid_res = await client.get("/api/v1/users/me/achievements")
++    assert mid_res.json()["summary"]["current_zero_defect_streak"] == 3
++    assert mid_res.json()["summary"]["best_zero_defect_streak"] == 3
++
++    # 1 GATE_REJECTED -> current=0, best=3
++    ex_rej_id, hk_rej_id, _ = await _dispatch_to_in_progress(10)
++    await GateCoordinator.record_decision(
++        api_env.seed,
++        ex_rej_id,
++        hk_rej_id,
++        GateDecision(
++            decision="reject",
++            reason_markdown="Needs rework",
++            grade="C",
++            verdict_sha256=hashlib.sha256(b"reject-10").digest(),
++            latency_ms=25,
++        ),
++    )
++    await api_env.seed.commit()
++    assert (await client.get("/api/v1/users/me/achievements")).json()["summary"][
++        "current_zero_defect_streak"
++    ] == 0
++
++    # 1 real approve -> current=1, best=3
++    ex_mid_id, hk_mid_id, _ = await _dispatch_to_in_progress(11)
++    await _approve_gate_clean(api_env.seed, ex_mid_id, hk_mid_id, "Recovered pass")
++    assert (await client.get("/api/v1/users/me/achievements")).json()["summary"][
++        "current_zero_defect_streak"
++    ] == 1
++
++    # 1 GATE_TIMED_OUT -> current=0, best=3
++    ex_to_id, hk_to_id, _ = await _dispatch_to_in_progress(12)
++    await GateCoordinator.record_failure(
++        api_env.seed, ex_to_id, hk_to_id, "GATE_TIMEOUT", detail="Timed out on purpose"
++    )
++    await api_env.seed.commit()
++    assert (await client.get("/api/v1/users/me/achievements")).json()["summary"][
++        "current_zero_defect_streak"
++    ] == 0
++
++    # 2 more real GATE_APPROVED passes -> current=2, best=3, belly-up-bliss-streak.current_value==3
++    for i in (20, 21):
++        ex_id, hk_id, _ = await _dispatch_to_in_progress(i)
++        await _approve_gate_clean(api_env.seed, ex_id, hk_id, f"Post-timeout pass {i}")
++
++    final_res = await client.get("/api/v1/users/me/achievements")
++    assert final_res.status_code == 200
++    final_data = final_res.json()
++    assert final_data["summary"]["current_zero_defect_streak"] == 2
++    assert final_data["summary"]["best_zero_defect_streak"] == 3
++    streak_series = next(
++        s for s in final_data["series_progress"] if s["series_slug"] == "belly_up_bliss_streak"
++    )
++    assert streak_series["current_streak"] == 2
++    assert streak_series["best_streak"] == 3
++    assert streak_series["current_value"] == 3
++
++
++async def test_channel_attribution_consistency_across_gate_worker_runner_and_sync_reject(
++    api_env: ApiEnv,
++    pg_worker_db: AsyncEngine,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Delegated transitions approved/rejected/timed-out in background worker use identical row."""
++    from database.session import RLSSessionFactory  # noqa: PLC0415
++
++    alice = await make_user("chan_alice", workspace_role="WORKSPACE_ADMIN")
++    admin_runner = await make_user("chan_runner_admin", workspace_role="WORKSPACE_ADMIN")
++    proj_id = await make_project(
++        "CHA",
++        created_by=alice,
++        roles={alice: "PROJECT_ADMIN", admin_runner: "PROJECT_ADMIN"},
++    )
++    states = await _get_states(api_env.seed, proj_id)
++    todo_id = states["Todo"]
++    in_prog_id = states["In Progress"]
++
++    agent_def, _ = await create_agent_definition(
++        api_env.seed, api_env.workspace_id, proj_id, slug="runner-chan-bot"
++    )
++    await create_agent_hook(
++        api_env.seed,
++        api_env.workspace_id,
++        proj_id,
++        agent_def.id,
++        from_state_id=todo_id,
++        to_state_id=in_prog_id,
++        name="runner_chan_gate",
++        failure_policy="fail_closed",
++    )
++
++    await api_env.seed.commit()
++
++    alice_session_client = as_principal(alice)
++    _mount_achievements_route(alice_session_client)
++
++    def _use_alice_delegated() -> httpx.AsyncClient:
++        api_env.resolver.principal = PrincipalContext(
++            principal_id=alice.id,
++            workspace_id=alice.workspace_id,
++            token_scopes=("agent:read", "agent:write"),
++            aal_level=1,
++            token_kind="api_key",  # noqa: S106
++            owner_kind="personal_user",
++            is_mcp_credential=True,
++        )
++        return api_env.client
++
++    async def _create_and_dispatch_delegated(idx: int) -> tuple[uuid.UUID, uuid.UUID]:
++        alice_delegated_client = _use_alice_delegated()
++        cr = await alice_delegated_client.post(
++            "/api/v1/projects/CHA/issues",
++            json={
++                "summary": f"Delegated Gate {idx}",
++                "description_markdown": f"Delegated transition {idx}",
++                "state_id": str(todo_id),
++            },
++        )
++        assert cr.status_code == 201, cr.text
++        ikey = cr.json()["key"]
++        iid = uuid.UUID(cr.json()["id"])
++        disp = await alice_delegated_client.post(
++            f"/api/v1/issues/{ikey}/transitions",
++            json={"to_state": "In Progress"},
++        )
++        assert disp.status_code == 202, disp.text
++        ex, inv = await _find_latest_exec_and_inv(api_env.seed, iid)
++        return ex.id, inv.hook_id
++
++    factory = RLSSessionFactory(pg_worker_db)
++    runner_ctx = RLSContext(
++        principal_id=admin_runner.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++        aal_level=2,
++    )
++
++    # 1. Background GateWorkerRunner-style session approves (no session.info["actor_channel"])
++    ex1_id, hk1_id = await _create_and_dispatch_delegated(1)
++    async with factory.session(runner_ctx) as bg_session:
++        await GateCoordinator.record_decision(
++            bg_session,
++            ex1_id,
++            hk1_id,
++            GateDecision(
++                decision="approve",
++                reason_markdown="Delegated gate pass 1",
++                grade="A",
++                verdict_sha256=hashlib.sha256(b"del-pass-1").digest(),
++                latency_ms=18,
++            ),
++        )
++        await bg_session.commit()
++
++    rows_after_1 = (
++        await api_env.seed.execute(
++            select(
++                UserMetricCounter.actor_channel,
++                UserMetricCounter.current_streak,
++                UserMetricCounter.best_streak,
++            ).where(
++                UserMetricCounter.workspace_id == api_env.workspace_id,
++                UserMetricCounter.principal_id == alice.id,
++                UserMetricCounter.metric_key == "quality.zero_defect_streak",
++            )
++        )
++    ).all()
++    assert {(str(ch), int(cur), int(best)) for ch, cur, best in rows_after_1} == {
++        ("agent_delegated", 1, 1)
++    }
++
++    # 2. Background GateWorkerRunner-style session times out -> resets exact agent_delegated row!
++    ex2_id, hk2_id = await _create_and_dispatch_delegated(2)
++    async with factory.session(runner_ctx) as bg_session:
++        await GateCoordinator.record_failure(
++            bg_session,
++            ex2_id,
++            hk2_id,
++            "GATE_TIMEOUT",
++            detail="Background runner timeout",
++        )
++        await bg_session.commit()
++
++    rows_after_to = (
++        await api_env.seed.execute(
++            select(
++                UserMetricCounter.actor_channel,
++                UserMetricCounter.current_streak,
++                UserMetricCounter.best_streak,
++            ).where(
++                UserMetricCounter.workspace_id == api_env.workspace_id,
++                UserMetricCounter.principal_id == alice.id,
++                UserMetricCounter.metric_key == "quality.zero_defect_streak",
++            )
++        )
++    ).all()
++    assert {(str(ch), int(cur), int(best)) for ch, cur, best in rows_after_to} == {
++        ("agent_delegated", 0, 1)
++    }
++
++    # 3. Approve again, then SYNC_HOOK_REJECTED resets current_streak back to 0
++    ex3_id, hk3_id = await _create_and_dispatch_delegated(3)
++    async with factory.session(runner_ctx) as bg_session:
++        await GateCoordinator.record_decision(
++            bg_session,
++            ex3_id,
++            hk3_id,
++            GateDecision(
++                decision="approve",
++                reason_markdown="Delegated gate pass 2",
++                grade="A",
++                verdict_sha256=hashlib.sha256(b"del-pass-2").digest(),
++                latency_ms=15,
++            ),
++        )
++        await bg_session.commit()
++
++    await handle_activity_event(
++        api_env.seed,
++        ActivityEnvelope(
++            activity_id=uuid.uuid4(),
++            workspace_id=api_env.workspace_id,
++            object_id=None,
++            actor_principal_id=alice.id,
++            event_type=ActivityEventType.SYNC_HOOK_REJECTED,
++            category=ActivityCategory.AGENT_GATE,
++            payload={"execution_id": str(ex3_id)},
++        ),
++    )
++    await api_env.seed.commit()
++
++    alice_ach = (await as_principal(alice).get("/api/v1/users/me/achievements")).json()
++    assert alice_ach["summary"]["current_zero_defect_streak"] == 0
++    assert alice_ach["summary"]["best_zero_defect_streak"] == 1
++
++
++async def test_evaluator_db_guard_branches_and_pending_activity_channel_fallback(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Reject pending_async/degraded invocations and resolve channel from GATE_PENDING activity."""
++    user = await make_user("guard_branch_user", workspace_role="WORKSPACE_ADMIN")
++    proj_id = await make_project("GBB", created_by=user, roles={user: "PROJECT_ADMIN"})
++    client = as_principal(user)
++    _mount_achievements_route(client)
++    states = await _get_states(api_env.seed, proj_id)
++    todo_id, in_prog_id = states["Todo"], states["In Progress"]
++
++    cr = await client.post(
++        "/api/v1/projects/GBB/issues",
++        json={"summary": "Branch guard issue", "state_id": str(todo_id)},
++    )
++    assert cr.status_code == 201
++    issue_id = uuid.UUID(cr.json()["id"])
++
++    agent_def, _ = await create_agent_definition(
++        api_env.seed, api_env.workspace_id, proj_id, slug="branch-guard-bot"
++    )
++    hook = await create_agent_hook(
++        api_env.seed,
++        api_env.workspace_id,
++        proj_id,
++        agent_def.id,
++        from_state_id=todo_id,
++        to_state_id=in_prog_id,
++        name="branch_guard_gate",
++        failure_policy="fail_closed",
++    )
++
++    # 1. Execution with status='pending_async' -> rejected by DB guard
++    pending_exec = WorkflowTransitionExecution(
++        id=uuid.uuid4(),
++        workspace_id=api_env.workspace_id,
++        project_id=proj_id,
++        issue_id=issue_id,
++        invoking_principal_id=user.id,
++        from_state_id=todo_id,
++        to_state_id=in_prog_id,
++        status="pending_async",
++        issue_body_sha256_snapshot=b"\x00" * 32,
++    )
++    api_env.seed.add(pending_exec)
++    await api_env.seed.flush()
++    await handle_activity_event(
++        api_env.seed,
++        ActivityEnvelope(
++            activity_id=uuid.uuid4(),
++            workspace_id=api_env.workspace_id,
++            object_id=issue_id,
++            actor_principal_id=user.id,
++            event_type=ActivityEventType.GATE_APPROVED,
++            category=ActivityCategory.AGENT_GATE,
++            payload={"execution_id": str(pending_exec.id)},
++        ),
++    )
++
++    # 2. Execution status='approved' with one 'allowed' + one 'error' invocation -> rejected
++    hook_err = await create_agent_hook(
++        api_env.seed,
++        api_env.workspace_id,
++        proj_id,
++        agent_def.id,
++        from_state_id=todo_id,
++        to_state_id=in_prog_id,
++        name="branch_guard_err_gate",
++        sort_rank="b",
++        failure_policy="fail_closed",
++    )
++    degraded_exec = WorkflowTransitionExecution(
++        id=uuid.uuid4(),
++        workspace_id=api_env.workspace_id,
++        project_id=proj_id,
++        issue_id=issue_id,
++        invoking_principal_id=user.id,
++        from_state_id=todo_id,
++        to_state_id=in_prog_id,
++        status="approved",
++        issue_body_sha256_snapshot=b"\x00" * 32,
++        verdict_json={"decision": "approve", "gate_evaluated": True},
++    )
++    api_env.seed.add(degraded_exec)
++    await api_env.seed.flush()
++    api_env.seed.add_all(
++        [
++            WorkflowHookInvocation(
++                id=uuid.uuid4(),
++                workspace_id=api_env.workspace_id,
++                execution_id=degraded_exec.id,
++                hook_id=hook.id,
++                hook_kind="agent_interceptor",
++                status="allowed",
++                duration_us=10,
++            ),
++            WorkflowHookInvocation(
++                id=uuid.uuid4(),
++                workspace_id=api_env.workspace_id,
++                execution_id=degraded_exec.id,
++                hook_id=hook_err.id,
++                hook_kind="agent_interceptor",
++                status="error",
++                duration_us=10,
++            ),
++        ]
++    )
++    await api_env.seed.flush()
++    await handle_activity_event(
++        api_env.seed,
++        ActivityEnvelope(
++            activity_id=uuid.uuid4(),
++            workspace_id=api_env.workspace_id,
++            object_id=issue_id,
++            actor_principal_id=user.id,
++            event_type=ActivityEventType.GATE_APPROVED,
++            category=ActivityCategory.AGENT_GATE,
++            payload={"execution_id": str(degraded_exec.id)},
++        ),
++    )
++
++    # 3. Channel fallback via GATE_PENDING activity when invocation output_json lacks actor_channel
++    clean_exec = WorkflowTransitionExecution(
++        id=uuid.uuid4(),
++        workspace_id=api_env.workspace_id,
++        project_id=proj_id,
++        issue_id=issue_id,
++        invoking_principal_id=user.id,
++        from_state_id=todo_id,
++        to_state_id=in_prog_id,
++        status="approved",
++        issue_body_sha256_snapshot=b"\x00" * 32,
++        verdict_json={"decision": "approve"},
++    )
++    api_env.seed.add(clean_exec)
++    await api_env.seed.flush()
++    api_env.seed.add(
++        WorkflowHookInvocation(
++            id=uuid.uuid4(),
++            workspace_id=api_env.workspace_id,
++            execution_id=clean_exec.id,
++            hook_id=hook.id,
++            hook_kind="agent_interceptor",
++            status="mutated",
++            output_json={},
++            duration_us=10,
++        )
++    )
++    await record_activity(
++        api_env.seed,
++        workspace_id=api_env.workspace_id,
++        object_id=issue_id,
++        actor_principal_id=user.id,
++        event_type=ActivityEventType.GATE_PENDING,
++        payload={"execution_id": str(clean_exec.id), "actor_channel": "agent_delegated"},
++    )
++    await handle_activity_event(
++        api_env.seed,
++        ActivityEnvelope(
++            activity_id=uuid.uuid4(),
++            workspace_id=api_env.workspace_id,
++            object_id=issue_id,
++            actor_principal_id=user.id,
++            event_type=ActivityEventType.GATE_APPROVED,
++            category=ActivityCategory.AGENT_GATE,
++            payload={"execution_id": str(clean_exec.id)},
++        ),
++    )
++    await api_env.seed.commit()
++
++    cnt = (
++        await api_env.seed.execute(
++            select(
++                UserMetricCounter.actor_channel,
++                UserMetricCounter.current_streak,
++                UserMetricCounter.best_streak,
++            ).where(
++                UserMetricCounter.workspace_id == api_env.workspace_id,
++                UserMetricCounter.principal_id == user.id,
++                UserMetricCounter.metric_key == "quality.zero_defect_streak",
++            )
++        )
++    ).all()
++    assert {(str(ch), int(cur), int(best)) for ch, cur, best in cnt} == {("agent_delegated", 1, 1)}
+diff --git a/kanban/web/src/features/achievements/TrophyCard.tsx b/kanban/web/src/features/achievements/TrophyCard.tsx
+index 6e6c6370..6aec0ac0 100644
+--- a/kanban/web/src/features/achievements/TrophyCard.tsx
++++ b/kanban/web/src/features/achievements/TrophyCard.tsx
+@@ -205,7 +205,11 @@ function SeriesTrophyCard({
+           {activeTier.unlocked
+             ? formatUnlockDate(activeTier.unlocked_at)
+             : `Target: ${activeTier.threshold_value.toLocaleString()}`}
+-          {series.best_streak > 0 ? ` | Best streak: ${String(series.best_streak)}` : ''}
++          {series.metric_key === 'quality.zero_defect_streak'
++            ? ` | Active: ${series.current_streak.toLocaleString()} | Best: ${series.best_streak.toLocaleString()}`
++            : series.best_streak > 0
++              ? ` | Best streak: ${String(series.best_streak)}`
++              : ''}
+         </span>
+         <button
+           type="button"
+diff --git a/kanban/web/src/features/achievements/TrophyYard.css b/kanban/web/src/features/achievements/TrophyYard.css
+index 7289ec0b..5045e5cb 100644
+--- a/kanban/web/src/features/achievements/TrophyYard.css
++++ b/kanban/web/src/features/achievements/TrophyYard.css
+@@ -192,6 +192,13 @@
+   color: var(--fg-secondary);
+ }
+ 
++.kb-trainer-stat-sublabel {
++  font-size: 0.72rem;
++  font-weight: 500;
++  font-variant-numeric: tabular-nums;
++  color: var(--fg-secondary);
++}
++
+ /* Toast Mode & Pinned Showcase Row */
+ .kb-trainer-controls-grid {
+   display: grid;
+diff --git a/kanban/web/src/features/achievements/TrophyYardPanel.tsx b/kanban/web/src/features/achievements/TrophyYardPanel.tsx
+index 08a17bd3..8a56109c 100644
+--- a/kanban/web/src/features/achievements/TrophyYardPanel.tsx
++++ b/kanban/web/src/features/achievements/TrophyYardPanel.tsx
+@@ -363,10 +363,16 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
+             <span className="kb-trainer-stat-label">Agent-Delegated</span>
+           </div>
+           <div className="kb-trainer-stat-pill">
+-            <span className="kb-trainer-stat-value" data-testid="trainer-best-streak">
+-              {summary.best_zero_defect_streak.toLocaleString()}
++            <span className="kb-trainer-stat-value" data-testid="trainer-current-streak">
++              {(summary.current_zero_defect_streak ?? 0).toLocaleString()}
+             </span>
+             <span className="kb-trainer-stat-label">Zero-Defect Streak</span>
++            <span className="kb-trainer-stat-sublabel">
++              Best:{' '}
++              <span data-testid="trainer-best-streak">
++                {summary.best_zero_defect_streak.toLocaleString()}
++              </span>
++            </span>
+           </div>
+         </div>
+ 
+diff --git a/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx b/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
+index 49342085..ee6dc1e4 100644
+--- a/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
++++ b/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
+@@ -209,6 +209,7 @@ function makeResponse(
+       treat_score: 395,
+       human_actions_total: 120,
+       agent_delegated_total: 42,
++      current_zero_defect_streak: 2,
+       best_zero_defect_streak: 14,
+       achievement_toast_mode: 'all',
+       pinned_achievement_ids: ['tier-sniff-2', 'single-first-thrill'],
+@@ -323,6 +324,7 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+     expect(screen.getByTestId('trainer-treat-score').textContent).toBe('395');
+     expect(screen.getByTestId('trainer-human-actions').textContent).toBe('120');
+     expect(screen.getByTestId('trainer-agent-actions').textContent).toBe('42');
++    expect(screen.getByTestId('trainer-current-streak').textContent).toBe('2');
+     expect(screen.getByTestId('trainer-best-streak').textContent).toBe('14');
+ 
+     // 3 pinned showcase slots: 2 filled (with colored rarity borders), 1 empty
+@@ -841,4 +843,82 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+     expect(screen.queryByTestId('trophy-yard-pref-error')).toBeNull();
+   });
++
++  it('renders active vs best streak KPI tile and unlocked belly-up-bliss-streak card parity (KAN-889)', async () => {
++    const tier1 = SERIES_STREAK_LOCKED.tiers[0];
++    const tier2 = SERIES_STREAK_LOCKED.tiers[1];
++    if (!tier1 || !tier2) {
++      throw new Error('Expected streak tiers');
++    }
++    const unlockedStreakSeries: achApi.SeriesProgressItem = {
++      ...SERIES_STREAK_LOCKED,
++      current_value: 3,
++      current_streak: 2,
++      best_streak: 3,
++      highest_unlocked_tier: 1,
++      next_threshold: 10,
++      progress_pct: 30.0,
++      tiers: [
++        {
++          ...tier1,
++          unlocked: true,
++          unlocked_at: '2026-12-25T12:00:00Z',
++        },
++        tier2,
++      ],
++    };
++
++    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue({
++      ...makeResponse({
++        current_zero_defect_streak: 2,
++        best_zero_defect_streak: 3,
++      }),
++      series_progress: [SERIES_1, unlockedStreakSeries],
++    });
++
++    const { container } = render(
++      <QueryClientProvider client={queryClient}>
++        <TrophyYardPanel />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('series-card-belly-up-bliss-streak')).toBeDefined();
++    });
++
++    expect(screen.getByTestId('trainer-current-streak').textContent).toBe('2');
++    expect(screen.getByTestId('trainer-best-streak').textContent).toBe('3');
++    const streakCard = screen.getByTestId('series-card-belly-up-bliss-streak');
++    expect(streakCard.textContent).toContain('3 / 10');
++    expect(streakCard.textContent).toContain('7 more (30%)');
++    expect(streakCard.textContent).toContain('Active: 2 | Best: 3');
++    expect(container.querySelectorAll('[style]').length).toBe(0);
++
++    // Fallback when current_zero_defect_streak is omitted by older server payloads
++    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++    const legacyResp = makeResponse({ best_zero_defect_streak: 5 });
++    const legacySummary: achApi.AchievementsSummary = {
++      total_unlocked: legacyResp.summary.total_unlocked,
++      total_available: legacyResp.summary.total_available,
++      treat_score: legacyResp.summary.treat_score,
++      human_actions_total: legacyResp.summary.human_actions_total,
++      agent_delegated_total: legacyResp.summary.agent_delegated_total,
++      best_zero_defect_streak: legacyResp.summary.best_zero_defect_streak,
++      achievement_toast_mode: legacyResp.summary.achievement_toast_mode,
++      pinned_achievement_ids: legacyResp.summary.pinned_achievement_ids,
++    };
++    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue({
++      ...legacyResp,
++      summary: legacySummary,
++    });
++    render(
++      <QueryClientProvider client={qc2}>
++        <TrophyYardPanel />
++      </QueryClientProvider>,
++    );
++    await waitFor(() => {
++      const vals = screen.getAllByTestId('trainer-current-streak').map((el) => el.textContent);
++      expect(vals).toContain('0');
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/achievements/achievementsApi.ts b/kanban/web/src/features/achievements/achievementsApi.ts
+index 6917ed31..825a195e 100644
+--- a/kanban/web/src/features/achievements/achievementsApi.ts
++++ b/kanban/web/src/features/achievements/achievementsApi.ts
+@@ -53,6 +53,7 @@ export interface AchievementsSummary {
+   treat_score: number;
+   human_actions_total: number;
+   agent_delegated_total: number;
++  current_zero_defect_streak?: number;
+   best_zero_defect_streak: number;
+   achievement_toast_mode: AchievementToastMode;
+   pinned_achievement_ids: string[];
+diff --git a/kanban/workflows/async_gate.py b/kanban/workflows/async_gate.py
+index b851407d..d1a45216 100644
+--- a/kanban/workflows/async_gate.py
++++ b/kanban/workflows/async_gate.py
+@@ -279,7 +279,7 @@ async def _apply_or_revoke_ephemeral_acl(  # noqa: PLR0913
+ 
+ 
+ @contextlib.asynccontextmanager
+-async def _ephemeral_agent_write_scope(
++async def _ephemeral_agent_write_scope(  # noqa: C901, PLR0912
+     session: AsyncSession,
+     *,
+     workspace_id: uuid.UUID,
+@@ -300,40 +300,60 @@ async def _ephemeral_agent_write_scope(
+             session, workspace_id, issue_id, actor_id
+         )
+ 
+-    if not needs_ephemeral_acl:
+-        if switch_needed:
+-            await _set_app_principal(session, str(actor_id))
+-        try:
+-            yield
+-        finally:
+-            if switch_needed:
+-                await _set_app_principal(session, saved_p or "")
+-        return
++    prev_in_scope = session.info.get("_in_ephemeral_agent_scope")
++    if switch_needed:
++        session.info["_in_ephemeral_agent_scope"] = True
+ 
+-    async with session.begin_nested():
+-        await _apply_or_revoke_ephemeral_acl(
+-            session,
+-            workspace_id=workspace_id,
+-            issue_id=issue_id,
+-            author_id=actor_id,
+-            prev_acl_id=prev_acl_id,
+-            prev_acl_mask=prev_acl_mask,
+-            revoke=False,
+-        )
+-        if switch_needed:
+-            await _set_app_principal(session, str(actor_id))
+-        yield
++    completed_ok = False
++    try:
++        if not needs_ephemeral_acl:
++            if switch_needed:
++                await _set_app_principal(session, str(actor_id))
++            try:
++                yield
++                completed_ok = True
++            finally:
++                if switch_needed:
++                    await _set_app_principal(session, saved_p or "")
++        else:
++            async with session.begin_nested():
++                await _apply_or_revoke_ephemeral_acl(
++                    session,
++                    workspace_id=workspace_id,
++                    issue_id=issue_id,
++                    author_id=actor_id,
++                    prev_acl_id=prev_acl_id,
++                    prev_acl_mask=prev_acl_mask,
++                    revoke=False,
++                )
++                if switch_needed:
++                    await _set_app_principal(session, str(actor_id))
++                try:
++                    yield
++                    completed_ok = True
++                finally:
++                    if switch_needed:
++                        await _set_app_principal(session, saved_p or "")
++                await _apply_or_revoke_ephemeral_acl(
++                    session,
++                    workspace_id=workspace_id,
++                    issue_id=issue_id,
++                    author_id=actor_id,
++                    prev_acl_id=prev_acl_id,
++                    prev_acl_mask=prev_acl_mask,
++                    revoke=True,
++                )
++    finally:
+         if switch_needed:
+-            await _set_app_principal(session, saved_p or "")
+-        await _apply_or_revoke_ephemeral_acl(
+-            session,
+-            workspace_id=workspace_id,
+-            issue_id=issue_id,
+-            author_id=actor_id,
+-            prev_acl_id=prev_acl_id,
+-            prev_acl_mask=prev_acl_mask,
+-            revoke=True,
+-        )
++            if prev_in_scope is None:
++                session.info.pop("_in_ephemeral_agent_scope", None)
++            else:
++                session.info["_in_ephemeral_agent_scope"] = prev_in_scope
++        deferred = session.info.pop("_deferred_gate_envelopes", [])
++
++    if completed_ok and deferred:
++        for fn, env in deferred:
++            await fn(session, env)
+ 
+ 
+ async def _post_agent_gate_comment(  # noqa: PLR0913
+@@ -463,13 +483,14 @@ async def _find_next_agent_hooks(
+     return [h for h in all_agent_hooks if (h.sort_rank, str(h.id)) > current_key]
+ 
+ 
+-async def _open_next_agent_invocation(
++async def _open_next_agent_invocation(  # noqa: PLR0913
+     session: AsyncSession,
+     *,
+     execution: WorkflowTransitionExecution,
+     issue: Issue,
+     next_hook: WorkflowTransitionHook,
+     now: dt.datetime,
++    actor_channel: str | None = None,
+ ) -> WorkflowTransitionExecution:
+     """Verify next agent hook manifest and dispatch its running invocation."""
+     if not _is_valid_hook_manifest(next_hook):
+@@ -494,6 +515,10 @@ async def _open_next_agent_invocation(
+     )
+     next_deadline = now + dt.timedelta(milliseconds=next_timeout)
+ 
++    out_payload: dict[str, Any] = {"deadline_at": next_deadline.isoformat()}
++    if actor_channel in ("human", "agent_delegated"):
++        out_payload["actor_channel"] = actor_channel
++
+     next_inv = WorkflowHookInvocation(
+         id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
+         workspace_id=execution.workspace_id,
+@@ -503,7 +528,7 @@ async def _open_next_agent_invocation(
+         status="running",
+         started_at=now,
+         deadline_at=next_deadline,
+-        output_json={"deadline_at": next_deadline.isoformat()},
++        output_json=out_payload,
+     )
+     session.add(next_inv)
+     await session.flush()
+@@ -535,7 +560,7 @@ class AgentGateDispatcher:
+         caller: PrincipalContext,
+     ) -> TransitionOutcome:
+         """Dispatch async agent gate hold, returning HTTP 202 TransitionOutcome."""
+-        del caller
++        caller_channel = caller.actor_channel
+         now = dt.datetime.now(dt.UTC)
+ 
+         # 1. Lock issue
+@@ -600,7 +625,10 @@ class AgentGateDispatcher:
+             status="running",
+             started_at=now,
+             deadline_at=deadline_at,
+-            output_json={"deadline_at": deadline_at.isoformat()},
++            output_json={
++                "deadline_at": deadline_at.isoformat(),
++                "actor_channel": caller_channel,
++            },
+         )
+         session.add(inv)
+         await session.flush()
+@@ -663,6 +691,7 @@ class AgentGateDispatcher:
+                 "harness_label": harness_label,
+                 "agent_slug": agent_slug,
+                 "execution_id": str(execution.id),
++                "actor_channel": caller_channel,
+                 "tool_call_count": 0,
+                 "has_transcript": False,
+                 "transcript_url": build_transcript_api_url(issue.id, execution.id),
+@@ -766,6 +795,40 @@ class GateCoordinator:
+             detail=detail,
+         )
+ 
++    @classmethod
++    async def _resolve_execution_actor_channel(
++        cls,
++        session: AsyncSession,
++        execution_id: uuid.UUID,
++        invocation: WorkflowHookInvocation | None = None,
++        inv_rows: Sequence[WorkflowHookInvocation] = (),
++    ) -> str:
++        """Resolve the original invoking actor_channel ('human' or 'agent_delegated')."""
++        candidates: list[object] = []
++        if invocation is not None:
++            candidates.append(invocation.output_json)
++        candidates.extend(row.output_json for row in inv_rows)
++        if not candidates:
++            rows = (
++                await session.execute(
++                    select(WorkflowHookInvocation.output_json)
++                    .where(WorkflowHookInvocation.execution_id == execution_id)
++                    .order_by(WorkflowHookInvocation.started_at.asc())
++                )
++            ).scalars()
++            candidates.extend(rows)
++
++        for out in candidates:
++            if isinstance(out, dict):
++                ch = out.get("actor_channel")
++                if ch in ("human", "agent_delegated"):
++                    return str(ch)
++
++        raw_sess_ch = session.info.get("actor_channel")
++        if raw_sess_ch in ("human", "agent_delegated"):
++            return str(raw_sess_ch)
++        return "human"
++
+     @classmethod
+     async def record_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
+         cls,
+@@ -871,11 +934,13 @@ class GateCoordinator:
+         harness_label = compute_harness_label(agent_def)
+ 
+         # 3. Validate decision.field_updates against hook.allowed_mutable_fields
++        fail_open_warn_code: str | None = None
+         if decision.field_updates:
+             try:
+                 validate_field_updates(hook.allowed_mutable_fields, dict(decision.field_updates))
+             except ProblemException:
+                 if hook.failure_policy == "fail_open_warn":
++                    fail_open_warn_code = "HOOK_MUTATION_NOT_ALLOWED"
+                     inv_actor = (
+                         agent_def.principal_id if agent_def else execution.invoking_principal_id
+                     )
+@@ -892,7 +957,13 @@ class GateCoordinator:
+                             object_id=issue.id,
+                             actor_principal_id=inv_actor,
+                             event_type=ActivityEventType.HOOK_FAIL_OPEN_WARN,
+-                            payload={"hook_name": hook.name, "error": "HOOK_MUTATION_NOT_ALLOWED"},
++                            payload={
++                                "hook_name": hook.name,
++                                "error": "HOOK_MUTATION_NOT_ALLOWED",
++                                "execution_id": str(execution.id),
++                                "gate_evaluated": False,
++                                "fail_open_warn": True,
++                            },
+                         )
+                     decision = GateDecision(
+                         decision=decision.decision,
+@@ -902,12 +973,18 @@ class GateCoordinator:
+                         add_links=decision.add_links,
+                         verdict_sha256=decision.verdict_sha256,
+                         latency_ms=decision.latency_ms,
++                        cited_files=decision.cited_files,
++                        grade=decision.grade,
+                     )
+                 else:
+                     return await cls.record_failure(
+                         session, execution.id, hook.id, "HOOK_MUTATION_NOT_ALLOWED"
+                     )
+ 
++        invoker_channel = await cls._resolve_execution_actor_channel(
++            session, execution.id, invocation=invocation
++        )
++
+         # 4. Handle REJECT verdict
+         if decision.decision == "reject":
+             max_rework = getattr(hook, "max_rework_attempts", 3) or 3
+@@ -997,6 +1074,7 @@ class GateCoordinator:
+                         "latency_ms": decision.latency_ms,
+                         "reason_preview": reason_preview,
+                         "execution_id": str(execution.id),
++                        "actor_channel": invoker_channel,
+                         "tool_call_count": tool_call_count,
+                         "has_transcript": has_transcript,
+                         "transcript_url": build_transcript_api_url(issue.id, execution.id),
+@@ -1047,6 +1125,8 @@ class GateCoordinator:
+                 "decision": "approve",
+                 "field_updates": dict(decision.field_updates),
+                 "verdict_sha256": verdict_hex,
++                "actor_channel": invoker_channel,
++                **({"fail_open_warn": fail_open_warn_code} if fail_open_warn_code else {}),
+             }
+             await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
+ 
+@@ -1056,6 +1136,7 @@ class GateCoordinator:
+                 issue=issue,
+                 next_hook=next_hooks[0],
+                 now=now,
++                actor_channel=invoker_channel,
+             )
+ 
+         # 6. Last agent hook approved: check composite TOCTOU invariants
+@@ -1107,6 +1188,7 @@ class GateCoordinator:
+                         "hook_name": hook.name,
+                         "reason": "STALE_SNAPSHOT",
+                         "execution_id": str(execution.id),
++                        "actor_channel": invoker_channel,
+                         "tool_call_count": tool_call_count,
+                         "has_transcript": has_transcript,
+                         "transcript_url": build_transcript_api_url(issue.id, execution.id),
+@@ -1153,6 +1235,8 @@ class GateCoordinator:
+             "reason": bounded_reason,
+             "reason_preview": reason_preview,
+             "grade": decision.grade,
++            "actor_channel": invoker_channel,
++            **({"fail_open_warn": fail_open_warn_code} if fail_open_warn_code else {}),
+         }
+ 
+         # Apply accumulated field updates across all hook invocations
+@@ -1162,6 +1246,14 @@ class GateCoordinator:
+             .order_by(WorkflowHookInvocation.started_at)
+         )
+         inv_rows = (await session.execute(inv_list_stmt)).scalars().all()
++        has_prior_fail_open_warn = any(
++            bool((r.output_json or {}).get("fail_open_warn")) for r in inv_rows
++        )
++        has_fail_open_warn = fail_open_warn_code is not None or has_prior_fail_open_warn
++        has_degraded_hook = any(
++            r.status in ("error", "timed_out", "rejected", "skipped") for r in inv_rows
++        )
++        is_clean_gate_pass = not has_fail_open_warn and not has_degraded_hook
+         accumulated_updates: dict[str, Any] = {}
+         for r in inv_rows:
+             if r.output_json and isinstance(r.output_json.get("field_updates"), dict):
+@@ -1235,6 +1327,9 @@ class GateCoordinator:
+             "reason": bounded_reason,
+             "reason_preview": reason_preview,
+             "grade": decision.grade,
++            "gate_evaluated": is_clean_gate_pass,
++            "fail_open_warn": fail_open_warn_code or has_prior_fail_open_warn,
++            "gate_bypassed": False,
+         }
+         execution.completed_at = now
+ 
+@@ -1299,6 +1394,10 @@ class GateCoordinator:
+                     "verdict_sha256": verdict_hex,
+                     "latency_ms": decision.latency_ms,
+                     "execution_id": str(execution.id),
++                    "actor_channel": invoker_channel,
++                    "gate_evaluated": is_clean_gate_pass,
++                    "fail_open_warn": has_fail_open_warn,
++                    "gate_bypassed": False,
+                     "tool_call_count": tool_call_count,
+                     "has_transcript": has_transcript,
+                     "transcript_url": build_transcript_api_url(issue.id, execution.id),
+@@ -1466,6 +1565,9 @@ class GateCoordinator:
+         harness_label = compute_harness_label(agent_def)
+ 
+         is_timeout = effective_code in {"TIMED_OUT", "GATE_TIMEOUT"}
++        invoker_channel = await cls._resolve_execution_actor_channel(
++            session, execution.id, invocation=invocation
++        )
+ 
+         # Check failure_policy: fail_open_warn vs fail_closed (completed state MUST fail closed)
+         is_completed_target = to_state is not None and to_state.state_group == "completed"
+@@ -1477,6 +1579,12 @@ class GateCoordinator:
+             inv_status = "timed_out" if is_timeout else "error"
+             invocation.status = inv_status
+             invocation.error_code = effective_code
++            invocation.output_json = {
++                **(invocation.output_json or {}),
++                "fail_open_warn": effective_code,
++                "gate_evaluated": False,
++                "actor_channel": invoker_channel,
++            }
+             invocation.completed_at = now
+ 
+             tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
+@@ -1502,6 +1610,9 @@ class GateCoordinator:
+                         "hook_name": hook.name,
+                         "error": effective_code,
+                         "execution_id": str(execution.id),
++                        "actor_channel": invoker_channel,
++                        "gate_evaluated": False,
++                        "fail_open_warn": True,
+                         "tool_call_count": tool_call_count,
+                         "has_transcript": has_transcript,
+                         "transcript_url": build_transcript_api_url(issue.id, execution.id),
+@@ -1519,6 +1630,7 @@ class GateCoordinator:
+                     issue=issue,
+                     next_hook=next_hooks[0],
+                     now=now,
++                    actor_channel=invoker_channel,
+                 )
+ 
+             # Last hook with fail_open_warn -> check composite TOCTOU and commit
+@@ -1544,7 +1656,12 @@ class GateCoordinator:
+             issue.state_id = execution.to_state_id
+             issue.pending_transition_exec_id = None
+             execution.status = "approved"
+-            execution.verdict_json = {"decision": "approve", "fail_open_warn": effective_code}
++            execution.verdict_json = {
++                "decision": "approve",
++                "fail_open_warn": effective_code,
++                "gate_evaluated": False,
++                "gate_bypassed": False,
++            }
+             execution.completed_at = now
+             await session.flush()
+             await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
+@@ -1640,6 +1757,7 @@ class GateCoordinator:
+                     "harness_label": harness_label,
+                     "error": effective_code,
+                     "execution_id": str(execution.id),
++                    "actor_channel": invoker_channel,
+                     "tool_call_count": tool_call_count,
+                     "has_transcript": has_transcript,
+                     "transcript_url": build_transcript_api_url(issue.id, execution.id),

@@ -192,6 +192,13 @@
   color: var(--fg-secondary);
 }
 
+.kb-trainer-stat-sublabel {
+  font-size: 0.72rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-secondary);
+}
+
 /* Toast Mode & Pinned Showcase Row */
 .kb-trainer-controls-grid {
   display: grid;

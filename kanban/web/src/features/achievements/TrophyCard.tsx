@@ -205,7 +205,11 @@ function SeriesTrophyCard({
           {activeTier.unlocked
             ? formatUnlockDate(activeTier.unlocked_at)
             : `Target: ${activeTier.threshold_value.toLocaleString()}`}
-          {series.best_streak > 0 ? ` | Best streak: ${String(series.best_streak)}` : ''}
+          {series.metric_key === 'quality.zero_defect_streak'
+            ? ` | Active: ${series.current_streak.toLocaleString()} | Best: ${series.best_streak.toLocaleString()}`
+            : series.best_streak > 0
+              ? ` | Best streak: ${String(series.best_streak)}`
+              : ''}
         </span>
         <button
           type="button"

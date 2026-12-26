@@ -209,6 +209,7 @@ function makeResponse(
       treat_score: 395,
       human_actions_total: 120,
       agent_delegated_total: 42,
+      current_zero_defect_streak: 2,
       best_zero_defect_streak: 14,
       achievement_toast_mode: 'all',
       pinned_achievement_ids: ['tier-sniff-2', 'single-first-thrill'],
@@ -323,6 +324,7 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
     expect(screen.getByTestId('trainer-treat-score').textContent).toBe('395');
     expect(screen.getByTestId('trainer-human-actions').textContent).toBe('120');
     expect(screen.getByTestId('trainer-agent-actions').textContent).toBe('42');
+    expect(screen.getByTestId('trainer-current-streak').textContent).toBe('2');
     expect(screen.getByTestId('trainer-best-streak').textContent).toBe('14');
 
     // 3 pinned showcase slots: 2 filled (with colored rarity borders), 1 empty
@@ -840,5 +842,83 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByTestId('trophy-yard-pref-error')).toBeNull();
+  });
+
+  it('renders active vs best streak KPI tile and unlocked belly-up-bliss-streak card parity (KAN-889)', async () => {
+    const tier1 = SERIES_STREAK_LOCKED.tiers[0];
+    const tier2 = SERIES_STREAK_LOCKED.tiers[1];
+    if (!tier1 || !tier2) {
+      throw new Error('Expected streak tiers');
+    }
+    const unlockedStreakSeries: achApi.SeriesProgressItem = {
+      ...SERIES_STREAK_LOCKED,
+      current_value: 3,
+      current_streak: 2,
+      best_streak: 3,
+      highest_unlocked_tier: 1,
+      next_threshold: 10,
+      progress_pct: 30.0,
+      tiers: [
+        {
+          ...tier1,
+          unlocked: true,
+          unlocked_at: '2026-12-25T12:00:00Z',
+        },
+        tier2,
+      ],
+    };
+
+    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue({
+      ...makeResponse({
+        current_zero_defect_streak: 2,
+        best_zero_defect_streak: 3,
+      }),
+      series_progress: [SERIES_1, unlockedStreakSeries],
+    });
+
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <TrophyYardPanel />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('series-card-belly-up-bliss-streak')).toBeDefined();
+    });
+
+    expect(screen.getByTestId('trainer-current-streak').textContent).toBe('2');
+    expect(screen.getByTestId('trainer-best-streak').textContent).toBe('3');
+    const streakCard = screen.getByTestId('series-card-belly-up-bliss-streak');
+    expect(streakCard.textContent).toContain('3 / 10');
+    expect(streakCard.textContent).toContain('7 more (30%)');
+    expect(streakCard.textContent).toContain('Active: 2 | Best: 3');
+    expect(container.querySelectorAll('[style]').length).toBe(0);
+
+    // Fallback when current_zero_defect_streak is omitted by older server payloads
+    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const legacyResp = makeResponse({ best_zero_defect_streak: 5 });
+    const legacySummary: achApi.AchievementsSummary = {
+      total_unlocked: legacyResp.summary.total_unlocked,
+      total_available: legacyResp.summary.total_available,
+      treat_score: legacyResp.summary.treat_score,
+      human_actions_total: legacyResp.summary.human_actions_total,
+      agent_delegated_total: legacyResp.summary.agent_delegated_total,
+      best_zero_defect_streak: legacyResp.summary.best_zero_defect_streak,
+      achievement_toast_mode: legacyResp.summary.achievement_toast_mode,
+      pinned_achievement_ids: legacyResp.summary.pinned_achievement_ids,
+    };
+    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue({
+      ...legacyResp,
+      summary: legacySummary,
+    });
+    render(
+      <QueryClientProvider client={qc2}>
+        <TrophyYardPanel />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => {
+      const vals = screen.getAllByTestId('trainer-current-streak').map((el) => el.textContent);
+      expect(vals).toContain('0');
+    });
   });
 });

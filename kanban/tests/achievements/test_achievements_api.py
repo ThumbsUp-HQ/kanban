@@ -642,6 +642,7 @@ async def test_get_my_achievements_full_payload(
     assert summary["treat_score"] == 530
     assert summary["human_actions_total"] == 1075
     assert summary["agent_delegated_total"] == 32
+    assert summary["current_zero_defect_streak"] == 4
     assert summary["best_zero_defect_streak"] == 12
     assert summary["achievement_toast_mode"] == "rare_plus"
     assert summary["pinned_achievement_ids"] == [pinned_id]
@@ -1004,8 +1005,16 @@ async def test_achievements_helper_edge_cases() -> None:
     )
     assert series_zero.progress_pct == 0.0
 
-    # Series counter lookup for single channel
+    # Series counter lookup for single channel and streak inflation guard (KAN-889)
     assert _compute_series_counter("m", "human", {("m", "human"): (9, 1, 2)}) == (9, 1, 2)
+    assert _compute_series_counter(
+        "quality.zero_defect_streak",
+        "all",
+        {
+            ("quality.zero_defect_streak", "human"): (5, 2, 3),
+            ("quality.zero_defect_streak", "agent_delegated"): (0, 0, 0),
+        },
+    ) == (3, 2, 3)
 
     # update_user_preferences when session_factory is None rejects non-empty pins
     mock_app = type("MockApp", (), {"state": type("MockState", (), {"session_factory": None})()})()

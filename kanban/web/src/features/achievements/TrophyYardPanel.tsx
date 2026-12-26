@@ -363,10 +363,16 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
             <span className="kb-trainer-stat-label">Agent-Delegated</span>
           </div>
           <div className="kb-trainer-stat-pill">
-            <span className="kb-trainer-stat-value" data-testid="trainer-best-streak">
-              {summary.best_zero_defect_streak.toLocaleString()}
+            <span className="kb-trainer-stat-value" data-testid="trainer-current-streak">
+              {(summary.current_zero_defect_streak ?? 0).toLocaleString()}
             </span>
             <span className="kb-trainer-stat-label">Zero-Defect Streak</span>
+            <span className="kb-trainer-stat-sublabel">
+              Best:{' '}
+              <span data-testid="trainer-best-streak">
+                {summary.best_zero_defect_streak.toLocaleString()}
+              </span>
+            </span>
           </div>
         </div>
 

@@ -24,6 +24,8 @@ from database.models import (
     UserAchievement,
     UserMetricCounter,
     UserPreference,
+    WorkflowHookInvocation,
+    WorkflowTransitionExecution,
     WorkflowTransitionHook,
 )
 from database.models.base import LinkKind, ObjectKind
@@ -76,6 +78,7 @@ from kanban.tests.security.helpers import (
     create_user,
     create_workspace,
 )
+from kanban.workflows.manifest import compute_hook_manifest_sha256
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -153,6 +156,93 @@ async def _seed_workflow_state(
         {"ws": ws_id, "proj": project_id, "name": name, "grp": state_group, "ord": sort_order},
     )
     return uuid.UUID(str(res.scalar_one()))
+
+
+async def _seed_verified_gate_execution(
+    session: AsyncSession,
+    ws_id: uuid.UUID,
+    project_id: uuid.UUID,
+    issue_id: uuid.UUID,
+    invoker_id: uuid.UUID,
+    *,
+    from_state_id: uuid.UUID,
+    to_state_id: uuid.UUID,
+) -> uuid.UUID:
+    """Seed an approved WorkflowTransitionExecution with an enabled allowed hook invocation."""
+    agent_pid = await create_agent(session, ws_id, display_name="Test Gate Agent")
+    agent_def_id = uuid.uuid4()
+    await session.execute(
+        text(
+            "INSERT INTO agent_definitions "
+            "(id, workspace_id, project_id, principal_id, slug, display_name, "
+            " harness_kind, provider_kind, model_id) "
+            "VALUES (:id, :ws, :proj, :pid, :slug, 'Test Gate Agent', "
+            " 'in_app_sdk', 'fixture', 'fixture-model')"
+        ),
+        {
+            "id": agent_def_id,
+            "ws": ws_id,
+            "proj": project_id,
+            "pid": agent_pid,
+            "slug": f"test-gate-agent-{agent_def_id.hex[:8]}",
+        },
+    )
+    hook_id = uuid.uuid4()
+    manifest = compute_hook_manifest_sha256(
+        hook_kind="agent_interceptor",
+        wasm_module_sha256=None,
+        agent_definition_id=agent_def_id,
+        allowed_mutable_fields=[],
+        failure_policy="fail_closed",
+        from_state_id=from_state_id,
+        to_state_id=to_state_id,
+    )
+    hook = WorkflowTransitionHook(
+        id=hook_id,
+        workspace_id=ws_id,
+        project_id=project_id,
+        name=f"gate-hook-{hook_id.hex[:8]}",
+        from_state_id=from_state_id,
+        to_state_id=to_state_id,
+        hook_kind="agent_interceptor",
+        sort_rank="a",
+        is_enabled=True,
+        agent_definition_id=agent_def_id,
+        allowed_mutable_fields=[],
+        failure_policy="fail_closed",
+        manifest_sha256=manifest,
+    )
+    session.add(hook)
+    await session.flush()
+
+    exec_id = uuid.uuid4()
+    execution = WorkflowTransitionExecution(
+        id=exec_id,
+        workspace_id=ws_id,
+        project_id=project_id,
+        issue_id=issue_id,
+        invoking_principal_id=invoker_id,
+        from_state_id=from_state_id,
+        to_state_id=to_state_id,
+        status="approved",
+        issue_body_sha256_snapshot=b"\x00" * 32,
+        verdict_json={"decision": "approve", "gate_evaluated": True, "fail_open_warn": False},
+    )
+    session.add(execution)
+    await session.flush()
+
+    inv = WorkflowHookInvocation(
+        id=uuid.uuid4(),
+        workspace_id=ws_id,
+        execution_id=exec_id,
+        hook_id=hook_id,
+        hook_kind="agent_interceptor",
+        status="allowed",
+        duration_us=1000,
+    )
+    session.add(inv)
+    await session.flush()
+    return exec_id
 
 
 async def _seed_issue(
@@ -490,24 +580,14 @@ async def test_zero_defect_streak_reset_snapback_and_agent_invoker(
         ),
         {"id": agent_pid, "ws": ws},
     )
-    exec_id = uuid.uuid4()
-    await db_session.execute(
-        text(
-            "INSERT INTO workflow_transition_executions "
-            "(id, workspace_id, project_id, issue_id, invoking_principal_id, "
-            " from_state_id, to_state_id, status, issue_body_sha256_snapshot) "
-            "VALUES (:id, :ws, :proj, :iss, :invoker, :f_st, :t_st, 'pending_async', :snap)"
-        ),
-        {
-            "id": exec_id,
-            "ws": ws,
-            "proj": proj,
-            "iss": issue_id,
-            "invoker": human,
-            "f_st": todo_st,
-            "t_st": done_st,
-            "snap": b"\x00" * 32,
-        },
+    exec_id = await _seed_verified_gate_execution(
+        db_session,
+        ws,
+        proj,
+        issue_id,
+        human,
+        from_state_id=todo_st,
+        to_state_id=done_st,
     )
 
     await _seed_definition(
@@ -577,7 +657,7 @@ async def test_zero_defect_streak_reset_snapback_and_agent_invoker(
             object_id=issue_id,
             actor_principal_id=human,
             event_type=ActivityEventType.GATE_APPROVED,
-            payload={},
+            payload={"execution_id": str(exec_id)},
         )
 
     await db_session.refresh(cnt)
@@ -1688,6 +1768,24 @@ async def test_bulk_import_exclusion_hostile_paste_focus_mute_and_mixed_streak(
     assert any(p.get("slug") == "paste-foiled" and p.get("silent") is True for p in paste_outbox)
 
     # 3. Mixed-channel zero-defect streak reset resets BOTH human and agent_delegated rows
+    done_st = (
+        await db_session.execute(
+            text(
+                "SELECT id FROM workflow_states "
+                "WHERE project_id = :p AND state_group = 'completed' LIMIT 1"
+            ),
+            {"p": proj},
+        )
+    ).scalar_one()
+    verified_exec_id = await _seed_verified_gate_execution(
+        db_session,
+        ws,
+        proj,
+        issue_id,
+        user,
+        from_state_id=backlog_st,
+        to_state_id=done_st,
+    )
     await handle_activity_event(
         db_session,
         ActivityEnvelope(
@@ -1697,7 +1795,7 @@ async def test_bulk_import_exclusion_hostile_paste_focus_mute_and_mixed_streak(
             actor_principal_id=user,
             event_type=ActivityEventType.GATE_APPROVED,
             category=ActivityCategory.AGENT_GATE,
-            payload={},
+            payload={"execution_id": str(verified_exec_id), "actor_channel": "human"},
         ),
     )
     db_session.info["actor_channel"] = "agent_delegated"
@@ -1711,7 +1809,11 @@ async def test_bulk_import_exclusion_hostile_paste_focus_mute_and_mixed_streak(
                 actor_principal_id=user,
                 event_type=ActivityEventType.GATE_APPROVED,
                 category=ActivityCategory.AGENT_GATE,
-                payload={"agent_principal_id": str(bot)},
+                payload={
+                    "execution_id": str(verified_exec_id),
+                    "agent_principal_id": str(bot),
+                    "actor_channel": "agent_delegated",
+                },
             ),
         )
     finally:
@@ -1725,7 +1827,7 @@ async def test_bulk_import_exclusion_hostile_paste_focus_mute_and_mixed_streak(
             actor_principal_id=user,
             event_type=ActivityEventType.GATE_REJECTED,
             category=ActivityCategory.AGENT_GATE,
-            payload={},
+            payload={"execution_id": str(verified_exec_id)},
         ),
     )
     streak_rows = (
@@ -1751,7 +1853,7 @@ async def test_bulk_import_exclusion_hostile_paste_focus_mute_and_mixed_streak(
             actor_principal_id=user,
             event_type=ActivityEventType.GATE_APPROVED,
             category=ActivityCategory.AGENT_GATE,
-            payload={},
+            payload={"execution_id": str(verified_exec_id)},
         ),
     )
     await handle_activity_event(
@@ -1763,7 +1865,7 @@ async def test_bulk_import_exclusion_hostile_paste_focus_mute_and_mixed_streak(
             actor_principal_id=user,
             event_type=ActivityEventType.GATE_ABORTED_STALE,
             category=ActivityCategory.AGENT_GATE,
-            payload={},
+            payload={"execution_id": str(verified_exec_id)},
         ),
     )
     stale_rows = (
@@ -1910,7 +2012,19 @@ async def test_streak_unlocks_at_threshold_one_and_resets_to_zero_on_rejection(
     todo_st = await _seed_workflow_state(
         db_session, ws, proj, name="Todo", state_group="unstarted", sort_order=1
     )
+    done_st = await _seed_workflow_state(
+        db_session, ws, proj, name="Done", state_group="completed", sort_order=2
+    )
     issue_id = await _seed_issue(db_session, ws, proj, todo_st, human, title="Gate Streak 1")
+    exec_id = await _seed_verified_gate_execution(
+        db_session,
+        ws,
+        proj,
+        issue_id,
+        human,
+        from_state_id=todo_st,
+        to_state_id=done_st,
+    )
 
     for tier, (slug, threshold, rarity) in enumerate(
         (
@@ -1938,7 +2052,7 @@ async def test_streak_unlocks_at_threshold_one_and_resets_to_zero_on_rejection(
         object_id=issue_id,
         actor_principal_id=human,
         event_type=ActivityEventType.GATE_APPROVED,
-        payload={},
+        payload={"execution_id": str(exec_id)},
     )
 
     cnt = (

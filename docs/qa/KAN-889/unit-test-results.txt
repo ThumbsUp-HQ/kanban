@@ -1,0 +1,32 @@
+=== Backend Pytest (achievements + async_gate + sec_sndbx_004) with Coverage (exit=0) ===
+..................................................................       [100%]
+66 passed in 54.87s
+Name                               Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------
+kanban/achievements/evaluator.py     474     15    200     23    94%   106, 180, 329->332, 403->402, 405->402, 438->447, 481, 485-486, 508, 609, 628, 632, 799->820, 806->820, 915, 931->933, 936->948, 1157, 1236->1239, 1322-1324, 1374->1376, 1376->1378, 1378->exit, 1390->exit, 1395
+kanban/achievements/rules.py         140      0     56      0   100%
+kanban/api/v1/achievements.py        238      1     60      3    99%   344->346, 424->427, 452
+kanban/workflows/async_gate.py       665     61    200     38    87%   85->83, 108-111, 329->331, 335->337, 351, 400, 422-452, 497, 519->522, 589, 745->747, 748->756, 808->810, 812-819, 822->821, 829, 853, 888, 912, 993, 1028->1050, 1259->1258, 1262, 1266-1272, 1298-1299, 1316->1320, 1484-1485, 1531, 1548-1549, 1702, 1710->1733, 1818->1821, 1841->1846, 1850->1853, 1915->1906, 1946, 1964, 1985, 2007->1943, 2082-2092, 2116-2146
+------------------------------------------------------------------------------
+TOTAL                               1517     77    516     64    92%
+
+=== Frontend Vitest (TrophyYardPanel) with V8 Coverage (exit=0) ===
+RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-889-24f6e110/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/achievements/__tests__/TrophyYardPanel.test.tsx (14 tests) 1644ms
+
+ Test Files  1 passed (1)
+      Tests  14 passed (14)
+   Start at  01:05:36
+   Duration  3.00s (tests 61%, environment 25%, import 10%, transform 3%, worker 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   98.98 |    95.63 |    98.5 |   99.44 |                   
+ TrophyCard.tsx    |   97.82 |    95.23 |     100 |     100 | ...23,230,256,318 
+ ...yYardPanel.tsx |   99.32 |    96.03 |      98 |   99.24 | 165               
+ ...evementsApi.ts |     100 |      100 |     100 |     100 |                   
+-------------------|---------|----------|---------|---------|-------------------
