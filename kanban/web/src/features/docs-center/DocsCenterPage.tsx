@@ -9,7 +9,7 @@ import React, {
   type ChangeEvent,
 } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
-import { DocMarkdownViewer } from './DocMarkdownViewer';
+import { DocMarkdownViewer, renderWithBrandNoWrap } from './DocMarkdownViewer';
 import {
   CHAPTER_BY_SLUG,
   getChapter,
@@ -80,11 +80,38 @@ export function DocsCenterPage(): JSX.Element {
 
   const activeAnchor = location.hash.replace(/^#+/, '') || null;
 
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
   const mobileChaptersBtnRef = useRef<HTMLButtonElement | null>(null);
   const mobileChaptersDrawerRef = useRef<HTMLElement | null>(null);
   const wasMobileChaptersOpenRef = useRef<boolean>(false);
+
+  // Dynamically measure sticky docs header height so anchor scroll-margin-top clears it at all widths/zooms
+  useEffect(() => {
+    const pageEl = pageRef.current;
+    const headerEl = headerRef.current;
+    if (!pageEl || !headerEl) return;
+    const updateHeaderHeight = (): void => {
+      const h = Math.ceil(headerEl.getBoundingClientRect().height);
+      if (h > 0) {
+        pageEl.style.setProperty('--docs-header-h', `${String(h + 16)}px`);
+      }
+    };
+    updateHeaderHeight();
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(updateHeaderHeight);
+      ro.observe(headerEl);
+      return () => {
+        ro.disconnect();
+      };
+    }
+    window.addEventListener('resize', updateHeaderHeight);
+    return () => {
+      window.removeEventListener('resize', updateHeaderHeight);
+    };
+  }, []);
 
   useFocusTrap(isMobileChaptersOpen, mobileChaptersDrawerRef, {
     autoFocus: true,
@@ -349,7 +376,7 @@ export function DocsCenterPage(): JSX.Element {
   };
 
   return (
-    <div className="kb-docs-page" data-testid="docs-center-page">
+    <div ref={pageRef} className="kb-docs-page" data-testid="docs-center-page">
       {/* Skip to Content Link (A11y) */}
       <a
         href="#main"
@@ -360,7 +387,7 @@ export function DocsCenterPage(): JSX.Element {
       </a>
 
       {/* Top Header */}
-      <header className="kb-docs-header">
+      <header ref={headerRef} className="kb-docs-header">
         <span className="sr-only">Kanban Documentation Center</span>
         <div className="kb-docs-header-row-1">
           <div className="kb-docs-header-left">
@@ -453,8 +480,9 @@ export function DocsCenterPage(): JSX.Element {
                     }}
                   >
                     <div className="kb-docs-search-item-title">
-                      {res.title}
-                      {res.matchedSection && ` > ${res.matchedSection.title}`}
+                      {renderWithBrandNoWrap(res.title, `search-title-${String(idx)}`)}
+                      {res.matchedSection &&
+                        ` > ${res.matchedSection.title}`}
                     </div>
                     <div className="kb-docs-search-item-cat">
                       <span className={`kb-docs-badge-pill kb-badge-${res.category.toLowerCase()}`}>
@@ -548,7 +576,9 @@ export function DocsCenterPage(): JSX.Element {
                               setIsMobileChaptersOpen(false);
                             }}
                           >
-                            <span className="kb-docs-nav-link-text">{stripCategoryPrefix(ch.title)}</span>
+                            <span className="kb-docs-nav-link-text">
+                              {renderWithBrandNoWrap(stripCategoryPrefix(ch.title), `drawer-${ch.slug}`)}
+                            </span>
                             {/* v8 ignore start */}
                             <span
                               className={`kb-docs-badge-pill kb-badge-${ch.category ?? 'informational'}`}
@@ -595,7 +625,9 @@ export function DocsCenterPage(): JSX.Element {
                           className={`kb-docs-nav-link ${isActive ? 'active' : ''}`}
                           aria-current={isActive ? 'page' : undefined}
                         >
-                          <span className="kb-docs-nav-link-text">{stripCategoryPrefix(ch.title)}</span>
+                          <span className="kb-docs-nav-link-text">
+                            {renderWithBrandNoWrap(stripCategoryPrefix(ch.title), `sidebar-${ch.slug}`)}
+                          </span>
                           {/* v8 ignore start */}
                           <span
                             className={`kb-docs-badge-pill kb-badge-${ch.category ?? 'informational'}`}
@@ -663,7 +695,7 @@ export function DocsCenterPage(): JSX.Element {
                 >
                   <span className="kb-docs-pager-label">&larr; Previous Chapter</span>
                   <span className="kb-docs-pager-title">
-                    {stripCategoryPrefix(prevChapter.title)}
+                    {renderWithBrandNoWrap(stripCategoryPrefix(prevChapter.title), `prev-${prevChapter.slug}`)}
                   </span>
                 </Link>
               ) : (
@@ -678,7 +710,7 @@ export function DocsCenterPage(): JSX.Element {
                 >
                   <span className="kb-docs-pager-label">Next Chapter &rarr;</span>
                   <span className="kb-docs-pager-title">
-                    {stripCategoryPrefix(nextChapter.title)}
+                    {renderWithBrandNoWrap(stripCategoryPrefix(nextChapter.title), `next-${nextChapter.slug}`)}
                   </span>
                 </Link>
               ) : (
@@ -717,7 +749,7 @@ export function DocsCenterPage(): JSX.Element {
                       scrollToAnchor(sec.id);
                     }}
                   >
-                    {sec.title.replace(/`/g, '')}
+                    {renderWithBrandNoWrap(sec.title.replace(/`/g, ''), `toc-${String(secIdx)}`)}
                   </a>
                 </li>
               ))}

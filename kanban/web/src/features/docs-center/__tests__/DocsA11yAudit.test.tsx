@@ -238,11 +238,11 @@ describe('KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Reme
     }
   });
 
-  it('adds scope="col", focusable region wrapper, and focusable status tooltips on docs tables', () => {
+  it('adds scope="col", focusable region wrapper, single status legend tab stop, and zero per-cell tab-stop bloat on docs tables', () => {
     const tableMd = [
-      '| Capability | 👍kanban | Fit |',
-      '| :--- | :---: | :--- |',
-      '| Multi-Card SSO | ✅ | 🔗 Companion |',
+      '| Capability | 👍kanban | Fit | Extra |',
+      '| :--- | :---: | :--- | :--- |',
+      '| Multi-Card SSO | ✅ | 🔗 Companion | Includes notes |',
     ].join('\n');
 
     const { container } = render(<DocMarkdownViewer content={tableMd} />);
@@ -253,25 +253,60 @@ describe('KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Reme
     expect(region?.getAttribute('aria-label')).toContain('Table: Capability');
 
     const ths = container.querySelectorAll('th.kb-doc-th');
-    expect(ths.length).toBe(3);
+    expect(ths.length).toBe(4);
     ths.forEach((th) => {
       expect(th.getAttribute('scope')).toBe('col');
     });
 
+    // Status tokens must NOT inflate tab order with tabindex="0"
     const tokens = container.querySelectorAll<HTMLElement>('.kb-doc-status-token');
     expect(tokens.length).toBe(2);
     tokens.forEach((tok) => {
-      expect(tok.getAttribute('tabindex')).toBe('0');
-      expect(tok.getAttribute('data-tooltip')).toBeTruthy();
+      expect(tok.getAttribute('tabindex')).toBeNull();
+      expect(tok.getAttribute('title')).toBeTruthy();
     });
+    expect(tokens[0]?.getAttribute('role')).toBe('img');
+    expect(tokens[0]?.getAttribute('aria-label')).toContain('Included:');
 
-    const firstToken = tokens[0];
-    if (firstToken) {
-      firstToken.focus();
-      expect(document.activeElement).toBe(firstToken);
-      fireEvent.keyDown(firstToken, { key: 'Escape' });
-      expect(document.activeElement).not.toBe(firstToken);
-    }
+    // Single accessible collapsible legend above comparison table
+    const legend = container.querySelector<HTMLDetailsElement>('.kb-doc-status-legend');
+    expect(legend).not.toBeNull();
+    const summary = legend?.querySelector('summary');
+    expect(summary?.textContent).toContain('Status symbol legend');
+    expect(legend?.querySelectorAll('dt').length).toBe(2);
+
+    // Wide table mobile scroll cue exists outside table
+    const scrollCue = container.querySelector('.kb-doc-table-scroll-cue');
+    expect(scrollCue?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('recursively renders inline code inside bold, italic, and links and keeps 👍kanban non-breaking', () => {
+    const md = [
+      '# Welcome to 👍kanban',
+      '',
+      '- **Port `8080` free on loopback** (`127.0.0.1:8080`)',
+      '- *Check `auth.css` hover*',
+      '- See [`kanban/security/headers.py`](https://example.com/headers)',
+    ].join('\n');
+
+    const { container } = render(<DocMarkdownViewer content={md} />);
+
+    // Zero raw backticks anywhere in rendered text
+    expect(container.textContent).not.toContain('`');
+    expect(container.querySelector('strong code')?.textContent).toBe('8080');
+    expect(container.querySelector('em code')?.textContent).toBe('auth.css');
+    expect(container.querySelector('a code')?.textContent).toBe('kanban/security/headers.py');
+
+    // Brand token wrapped in nowrap span with intact textContent
+    const brandSpan = container.querySelector('.kb-brand-nowrap');
+    expect(brandSpan?.textContent).toBe('👍kanban');
+  });
+
+  it('wraps H2/H3 heading text separately from anchor link for flex layout preventing orphaned #', () => {
+    const { container } = render(<DocMarkdownViewer content={'## Very Long Mobile Heading Title'} />);
+    const h2 = container.querySelector('h2.kb-doc-h2');
+    expect(h2?.querySelector('.kb-doc-heading-text')?.textContent).toBe('Very Long Mobile Heading Title');
+    expect(h2?.querySelector('a.kb-doc-anchor-link')?.textContent).toBe('#');
   });
 
   it('removes contradicting aria-label and nested role="button" on Mermaid mobile triggers and labels Mermaid textarea', async () => {
@@ -501,6 +536,6 @@ describe('KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Reme
     expect(docMdCss).toMatch(/\.kb-doc-inline-code\s*\{[^}]*white-space:\s*nowrap;/);
     expect(docMdCss).toMatch(/\.kb-doc-anchor-link\s*\{[^}]*min-width:\s*24px;/);
     expect(docMdCss).not.toMatch(/\.kb-doc-anchor-link\s*\{[^}]*opacity:\s*0\.6/);
-    expect(docMdCss).toContain('scroll-margin-top: 11.5rem;');
+    expect(docMdCss).toContain('scroll-margin-top: var(--docs-header-h, 12.5rem);');
   });
 });

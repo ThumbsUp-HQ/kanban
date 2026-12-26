@@ -76,23 +76,13 @@ export function DocsMobileDiagramTrigger({
     <div
       className={`docs-mobile-diagram-trigger-wrap ${className}`.trim()}
       data-testid={testId}
-      onClick={onExpand}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onExpand();
-        }
-      }}
     >
       {children}
       <button
         type="button"
         className="docs-mobile-diagram-tap-hint"
         data-testid={`${testId}-hint`}
-        onClick={(e) => {
-          e.stopPropagation();
-          onExpand();
-        }}
+        onClick={onExpand}
       >
         <span className="docs-mobile-diagram-tap-icon" aria-hidden="true">
           ⤢

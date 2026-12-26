@@ -255,6 +255,11 @@
   padding-right: var(--space-3, 12px);
   background-color: var(--bg-surface, #ffffff);
   box-sizing: border-box;
+  transition: background-color 120ms ease;
+}
+
+.auth-disclosure-header:has(.auth-disclosure-trigger:hover) {
+  background-color: var(--bg-canvas, #f8fafc);
 }
 
 .auth-disclosure-trigger {
@@ -265,15 +270,12 @@
   padding: var(--space-3, 12px) var(--space-4, 16px);
   background: none;
   border: none;
+  border-radius: var(--radius-md, 6px);
   font-size: var(--text-body, 0.9375rem);
   font-weight: 500;
   color: var(--fg-primary, #0f172a);
   cursor: pointer;
   text-align: left;
-}
-
-.auth-disclosure-trigger:hover {
-  background-color: var(--bg-canvas, #f8fafc);
 }
 
 .auth-disclosure-trigger:focus-visible {

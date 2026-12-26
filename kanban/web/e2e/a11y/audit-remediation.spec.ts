@@ -138,10 +138,11 @@ test.describe('KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation', () => {
       const overflow = await scanHorizontalOverflow(page);
       expect(overflow.overflows, overflow.offendingElements.join('; ')).toBe(false);
 
-      // Collapse Local Admin disclosure (if expanded) and scroll to top for crisp visual framing
+      // Collapse Local Admin disclosure (if expanded), reset mouse hover, and scroll to top
       if ((await localDisclosure.count()) > 0) {
         await localDisclosure.click();
       }
+      await page.mouse.move(0, 0);
       await page.evaluate(() => {
         window.scrollTo({ top: 0, behavior: 'auto' });
       });
@@ -153,12 +154,13 @@ test.describe('KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation', () => {
           {
             selector: '.auth-card-list .auth-card-button',
             label: 'AuthCardButton WCAG 2.5.3 sr-only prefix',
-            badgeOffset: { dx: 0, dy: -12 },
+            badgeOffset: { dx: 0, dy: -22 },
           },
           {
             selector: '#login-title',
             label: `Login surface (${theme} theme, AA contrast)`,
             badgeAnchor: 'right',
+            badgeOffset: { dx: 8, dy: 0 },
           },
         ],
       });
@@ -206,7 +208,36 @@ test.describe('KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation', () => {
         expect(imgMetrics.naturalWidth).toBeGreaterThan(0);
       }
 
-      // Scroll back to top for clean visual framing
+      // Dynamic --docs-header-h ResizeObserver CSS variable and recursive inline code check
+      const docsEnhancements = await page.evaluate(() => {
+        const pageEl = document.querySelector('[data-testid="docs-center-page"]');
+        const headerVar = pageEl ? getComputedStyle(pageEl).getPropertyValue('--docs-header-h').trim() : '';
+        const strongTexts = Array.from(document.querySelectorAll('.kb-doc-viewer strong')).map(
+          (el) => el.textContent,
+        );
+        const linkTexts = Array.from(document.querySelectorAll('.kb-doc-viewer a')).map(
+          (el) => el.textContent,
+        );
+        const rawBacktickInStrongOrLink = [...strongTexts, ...linkTexts].some((t) => t.includes('`'));
+        const brandSpans = document.querySelectorAll('.kb-brand-nowrap').length;
+        return { headerVar, rawBacktickInStrongOrLink, brandSpans };
+      });
+      expect(docsEnhancements.headerVar).toMatch(/^\d+px$/);
+      expect(docsEnhancements.rawBacktickInStrongOrLink).toBe(false);
+      expect(docsEnhancements.brandSpans).toBeGreaterThan(0);
+
+      // Verify Mermaid expand pill does not overlap bottom zoom controls (when rendered)
+      const mermaidHint = page.locator('.docs-mobile-diagram-tap-hint').first();
+      if ((await mermaidHint.count()) > 0 && (await mermaidHint.isVisible())) {
+        const hintBox = await mermaidHint.boundingBox();
+        const controlsBox = await page.locator('.media-viewport__controls').first().boundingBox();
+        if (hintBox && controlsBox) {
+          expect(hintBox.y + hintBox.height).toBeLessThanOrEqual(controlsBox.y);
+        }
+      }
+
+      // Scroll back to top and reset hover for clean visual framing
+      await page.mouse.move(0, 0);
       await page.evaluate(() => {
         window.scrollTo({ top: 0, behavior: 'auto' });
       });
@@ -230,12 +261,14 @@ test.describe('KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation', () => {
           {
             selector: 'a.kb-docs-logo',
             label: 'Docs logo without conflicting aria-label',
-            badgeAnchor: 'right',
+            badgeAnchor: 'left',
+            badgeOffset: { dx: 0, dy: 28 },
           },
           {
             selector: '[data-testid="docs-search-input"]',
             label: 'ARIA 1.2 combobox with visible focus ring',
-            badgeOffset: { dx: -26, dy: 6 },
+            badgeAnchor: 'left',
+            badgeOffset: { dx: 0, dy: 38 },
           },
           {
             selector: 'h1.kb-doc-h1',
@@ -265,11 +298,21 @@ test.describe('KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation', () => {
       await expect(firstTh).toHaveAttribute('scope', 'col');
 
       const firstStatusToken = firstTableRegion.locator('.kb-doc-status-token').first();
-      await expect(firstStatusToken).toHaveAttribute('tabindex', '0');
+      await expect(firstStatusToken).not.toHaveAttribute('tabindex', '0');
       const tokenBox = await firstStatusToken.boundingBox();
       expect(tokenBox?.width ?? 0).toBeGreaterThanOrEqual(24);
       expect(tokenBox?.height ?? 0).toBeGreaterThanOrEqual(24);
 
+      // Single collapsible Status Symbol Legend above comparison table
+      const statusLegend = page.locator('.kb-doc-status-legend').first();
+      await expect(statusLegend).toBeVisible();
+      await expect(statusLegend.locator('summary')).toContainText('Status symbol legend');
+
+      // Column 1 sticky positioning check
+      const col1Sticky = await firstTh.evaluate((el) => getComputedStyle(el).position);
+      expect(col1Sticky).toBe('sticky');
+
+      await page.mouse.move(0, 0);
       expect(await scanLandmarksAndHeadings(page)).toEqual([]);
       expect(await scanAccessibleNamesAndAria(page)).toEqual([]);
       expect(
@@ -286,13 +329,15 @@ test.describe('KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation', () => {
         name: `${idxPrefix}-docs-feature-comparison-${theme}`,
         annotations: [
           {
-            selector: '.kb-doc-table-container',
-            label: `Focusable table region with scope=col (${theme})`,
+            selector: '.kb-doc-status-legend',
+            label: 'Single-tab-stop Status Symbol Legend',
+            badgeAnchor: 'right',
+            badgeOffset: { dx: 8, dy: 0 },
           },
           {
-            selector: '.kb-doc-status-token',
-            label: 'Stabilized >=28px status token with keyboard tooltip',
-            badgeAnchor: 'right',
+            selector: '.kb-doc-table-container',
+            label: `Sticky col-1 table region (${theme})`,
+            badgeOffset: { dx: 0, dy: -22 },
           },
         ],
       });

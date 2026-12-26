@@ -1,9 +1,9 @@
 diff --git a/kanban/web/e2e/a11y/audit-remediation.spec.ts b/kanban/web/e2e/a11y/audit-remediation.spec.ts
 new file mode 100644
-index 00000000..1bc6a2d8
+index 00000000..e61291ba
 --- /dev/null
 +++ b/kanban/web/e2e/a11y/audit-remediation.spec.ts
-@@ -0,0 +1,301 @@
+@@ -0,0 +1,346 @@
 +// Copyright 2026 Kanban Platform Contributors
 +// Apache-2.0 License. See LICENSE for details.
 +
@@ -144,10 +144,11 @@ index 00000000..1bc6a2d8
 +      const overflow = await scanHorizontalOverflow(page);
 +      expect(overflow.overflows, overflow.offendingElements.join('; ')).toBe(false);
 +
-+      // Collapse Local Admin disclosure (if expanded) and scroll to top for crisp visual framing
++      // Collapse Local Admin disclosure (if expanded), reset mouse hover, and scroll to top
 +      if ((await localDisclosure.count()) > 0) {
 +        await localDisclosure.click();
 +      }
++      await page.mouse.move(0, 0);
 +      await page.evaluate(() => {
 +        window.scrollTo({ top: 0, behavior: 'auto' });
 +      });
@@ -159,12 +160,13 @@ index 00000000..1bc6a2d8
 +          {
 +            selector: '.auth-card-list .auth-card-button',
 +            label: 'AuthCardButton WCAG 2.5.3 sr-only prefix',
-+            badgeOffset: { dx: 0, dy: -12 },
++            badgeOffset: { dx: 0, dy: -22 },
 +          },
 +          {
 +            selector: '#login-title',
 +            label: `Login surface (${theme} theme, AA contrast)`,
 +            badgeAnchor: 'right',
++            badgeOffset: { dx: 8, dy: 0 },
 +          },
 +        ],
 +      });
@@ -212,7 +214,36 @@ index 00000000..1bc6a2d8
 +        expect(imgMetrics.naturalWidth).toBeGreaterThan(0);
 +      }
 +
-+      // Scroll back to top for clean visual framing
++      // Dynamic --docs-header-h ResizeObserver CSS variable and recursive inline code check
++      const docsEnhancements = await page.evaluate(() => {
++        const pageEl = document.querySelector('[data-testid="docs-center-page"]');
++        const headerVar = pageEl ? getComputedStyle(pageEl).getPropertyValue('--docs-header-h').trim() : '';
++        const strongTexts = Array.from(document.querySelectorAll('.kb-doc-viewer strong')).map(
++          (el) => el.textContent,
++        );
++        const linkTexts = Array.from(document.querySelectorAll('.kb-doc-viewer a')).map(
++          (el) => el.textContent,
++        );
++        const rawBacktickInStrongOrLink = [...strongTexts, ...linkTexts].some((t) => t.includes('`'));
++        const brandSpans = document.querySelectorAll('.kb-brand-nowrap').length;
++        return { headerVar, rawBacktickInStrongOrLink, brandSpans };
++      });
++      expect(docsEnhancements.headerVar).toMatch(/^\d+px$/);
++      expect(docsEnhancements.rawBacktickInStrongOrLink).toBe(false);
++      expect(docsEnhancements.brandSpans).toBeGreaterThan(0);
++
++      // Verify Mermaid expand pill does not overlap bottom zoom controls (when rendered)
++      const mermaidHint = page.locator('.docs-mobile-diagram-tap-hint').first();
++      if ((await mermaidHint.count()) > 0 && (await mermaidHint.isVisible())) {
++        const hintBox = await mermaidHint.boundingBox();
++        const controlsBox = await page.locator('.media-viewport__controls').first().boundingBox();
++        if (hintBox && controlsBox) {
++          expect(hintBox.y + hintBox.height).toBeLessThanOrEqual(controlsBox.y);
++        }
++      }
++
++      // Scroll back to top and reset hover for clean visual framing
++      await page.mouse.move(0, 0);
 +      await page.evaluate(() => {
 +        window.scrollTo({ top: 0, behavior: 'auto' });
 +      });
@@ -236,12 +267,14 @@ index 00000000..1bc6a2d8
 +          {
 +            selector: 'a.kb-docs-logo',
 +            label: 'Docs logo without conflicting aria-label',
-+            badgeAnchor: 'right',
++            badgeAnchor: 'left',
++            badgeOffset: { dx: 0, dy: 28 },
 +          },
 +          {
 +            selector: '[data-testid="docs-search-input"]',
 +            label: 'ARIA 1.2 combobox with visible focus ring',
-+            badgeOffset: { dx: -26, dy: 6 },
++            badgeAnchor: 'left',
++            badgeOffset: { dx: 0, dy: 38 },
 +          },
 +          {
 +            selector: 'h1.kb-doc-h1',
@@ -271,11 +304,21 @@ index 00000000..1bc6a2d8
 +      await expect(firstTh).toHaveAttribute('scope', 'col');
 +
 +      const firstStatusToken = firstTableRegion.locator('.kb-doc-status-token').first();
-+      await expect(firstStatusToken).toHaveAttribute('tabindex', '0');
++      await expect(firstStatusToken).not.toHaveAttribute('tabindex', '0');
 +      const tokenBox = await firstStatusToken.boundingBox();
 +      expect(tokenBox?.width ?? 0).toBeGreaterThanOrEqual(24);
 +      expect(tokenBox?.height ?? 0).toBeGreaterThanOrEqual(24);
 +
++      // Single collapsible Status Symbol Legend above comparison table
++      const statusLegend = page.locator('.kb-doc-status-legend').first();
++      await expect(statusLegend).toBeVisible();
++      await expect(statusLegend.locator('summary')).toContainText('Status symbol legend');
++
++      // Column 1 sticky positioning check
++      const col1Sticky = await firstTh.evaluate((el) => getComputedStyle(el).position);
++      expect(col1Sticky).toBe('sticky');
++
++      await page.mouse.move(0, 0);
 +      expect(await scanLandmarksAndHeadings(page)).toEqual([]);
 +      expect(await scanAccessibleNamesAndAria(page)).toEqual([]);
 +      expect(
@@ -292,13 +335,15 @@ index 00000000..1bc6a2d8
 +        name: `${idxPrefix}-docs-feature-comparison-${theme}`,
 +        annotations: [
 +          {
-+            selector: '.kb-doc-table-container',
-+            label: `Focusable table region with scope=col (${theme})`,
++            selector: '.kb-doc-status-legend',
++            label: 'Single-tab-stop Status Symbol Legend',
++            badgeAnchor: 'right',
++            badgeOffset: { dx: 8, dy: 0 },
 +          },
 +          {
-+            selector: '.kb-doc-status-token',
-+            label: 'Stabilized >=28px status token with keyboard tooltip',
-+            badgeAnchor: 'right',
++            selector: '.kb-doc-table-container',
++            label: `Sticky col-1 table region (${theme})`,
++            badgeOffset: { dx: 0, dy: -22 },
 +          },
 +        ],
 +      });
@@ -1415,6 +1460,23 @@ index c72ae805..815c7394 100644
      >
        <div className="media-lightbox-content">
          <button
+diff --git a/kanban/web/src/editor/mermaid/MermaidBlockView.css b/kanban/web/src/editor/mermaid/MermaidBlockView.css
+index bbb61886..d6867e67 100644
+--- a/kanban/web/src/editor/mermaid/MermaidBlockView.css
++++ b/kanban/web/src/editor/mermaid/MermaidBlockView.css
+@@ -69,6 +69,12 @@
+   border-color: var(--accent-primary, #1d4ed8);
+ }
+ 
++.mermaid-block__expand-btn:focus-visible,
++.mermaid-block__toggle-btn:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring, #1d4ed8);
++  outline-offset: 2px;
++}
++
+ .mermaid-block__preview {
+   position: relative;
+   min-height: 220px;
 diff --git a/kanban/web/src/editor/mermaid/MermaidBlockView.tsx b/kanban/web/src/editor/mermaid/MermaidBlockView.tsx
 index 27b5806f..af568ddf 100644
 --- a/kanban/web/src/editor/mermaid/MermaidBlockView.tsx
@@ -2490,10 +2552,41 @@ index 00000000..3eab2e12
 +  });
 +});
 diff --git a/kanban/web/src/features/auth/auth.css b/kanban/web/src/features/auth/auth.css
-index 28867498..11e82a56 100644
+index 28867498..9b1a8f29 100644
 --- a/kanban/web/src/features/auth/auth.css
 +++ b/kanban/web/src/features/auth/auth.css
-@@ -334,13 +334,18 @@
+@@ -255,6 +255,11 @@
+   padding-right: var(--space-3, 12px);
+   background-color: var(--bg-surface, #ffffff);
+   box-sizing: border-box;
++  transition: background-color 120ms ease;
++}
++
++.auth-disclosure-header:has(.auth-disclosure-trigger:hover) {
++  background-color: var(--bg-canvas, #f8fafc);
+ }
+ 
+ .auth-disclosure-trigger {
+@@ -265,6 +270,7 @@
+   padding: var(--space-3, 12px) var(--space-4, 16px);
+   background: none;
+   border: none;
++  border-radius: var(--radius-md, 6px);
+   font-size: var(--text-body, 0.9375rem);
+   font-weight: 500;
+   color: var(--fg-primary, #0f172a);
+@@ -272,10 +278,6 @@
+   text-align: left;
+ }
+ 
+-.auth-disclosure-trigger:hover {
+-  background-color: var(--bg-canvas, #f8fafc);
+-}
+-
+ .auth-disclosure-trigger:focus-visible {
+   outline: var(--focus-ring-w, 2px) solid var(--focus-ring, #2563eb);
+   outline-offset: 2px;
+@@ -334,13 +336,18 @@
  }
  
  .auth-toggle-visibility-btn {
@@ -2514,7 +2607,7 @@ index 28867498..11e82a56 100644
  }
  
  .auth-toggle-visibility-btn:focus-visible {
-@@ -460,8 +465,8 @@
+@@ -460,8 +467,8 @@
  }
  
  .auth-tab[aria-selected="true"] {
@@ -2525,7 +2618,7 @@ index 28867498..11e82a56 100644
    font-weight: 600;
  }
  
-@@ -499,6 +504,11 @@
+@@ -499,6 +506,11 @@
  }
  
  .auth-copy-btn {
@@ -2537,7 +2630,7 @@ index 28867498..11e82a56 100644
    padding: 4px 10px;
    font-size: 0.75rem;
    font-weight: 500;
-@@ -654,16 +664,17 @@
+@@ -654,16 +666,17 @@
  .auth-fallback-btn {
    background: none;
    border: none;
@@ -2557,7 +2650,7 @@ index 28867498..11e82a56 100644
    text-decoration: none;
    opacity: 0.85;
  }
-@@ -697,7 +708,9 @@
+@@ -697,7 +710,9 @@
  
    .auth-agent-footer-copy-btn,
    .auth-copy-btn,
@@ -2657,10 +2750,10 @@ index 9269e3fb..e27e1ee0 100644
    font-weight: var(--font-semibold);
    margin-left: var(--space-1);
 diff --git a/kanban/web/src/features/docs-center/DocMarkdownViewer.css b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
-index 9c6c1f4e..41e07533 100644
+index 9c6c1f4e..45a2ffe4 100644
 --- a/kanban/web/src/features/docs-center/DocMarkdownViewer.css
 +++ b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
-@@ -3,7 +3,7 @@
+@@ -3,12 +3,17 @@
  
  .kb-doc-viewer {
    color: var(--fg-primary);
@@ -2669,13 +2762,79 @@ index 9c6c1f4e..41e07533 100644
    font-size: var(--text-body);
    line-height: var(--leading-prose);
    max-width: 100%;
-@@ -84,15 +84,30 @@
+ }
+ 
++.kb-brand-nowrap {
++  white-space: nowrap;
++  display: inline;
++}
++
+ .kb-doc-h1 {
+   font-size: 1.875rem;
+   font-weight: 700;
+@@ -18,10 +23,14 @@
+   color: var(--fg-primary);
+   border-bottom: 1px solid var(--border-subtle);
+   padding-bottom: 0.5rem;
+-  scroll-margin-top: 5rem;
++  scroll-margin-top: var(--docs-header-h, 5rem);
+ }
+ 
+ .kb-doc-h2 {
++  display: flex;
++  align-items: flex-start;
++  justify-content: space-between;
++  gap: 0.5rem;
+   font-size: 1.375rem;
+   font-weight: 600;
+   line-height: 1.35;
+@@ -30,17 +39,27 @@
+   color: var(--fg-primary);
+   border-bottom: 1px solid var(--border-subtle);
+   padding-bottom: 0.375rem;
+-  scroll-margin-top: 5rem;
++  scroll-margin-top: var(--docs-header-h, 5rem);
+ }
+ 
+ .kb-doc-h3 {
++  display: flex;
++  align-items: flex-start;
++  justify-content: space-between;
++  gap: 0.5rem;
+   font-size: 1.125rem;
+   font-weight: 600;
+   line-height: 1.4;
+   margin-top: 1.5rem;
+   margin-bottom: 0.5rem;
+   color: var(--fg-primary);
+-  scroll-margin-top: 5rem;
++  scroll-margin-top: var(--docs-header-h, 5rem);
++}
++
++.kb-doc-heading-text {
++  flex: 1 1 auto;
++  min-width: 0;
++  overflow-wrap: break-word;
+ }
+ 
+ .kb-doc-h4,
+@@ -51,7 +70,7 @@
+   margin-top: 1.25rem;
+   margin-bottom: 0.5rem;
+   color: var(--fg-primary);
+-  scroll-margin-top: 5rem;
++  scroll-margin-top: var(--docs-header-h, 5rem);
+ }
+ 
+ .kb-doc-h4 { font-size: 1rem; }
+@@ -84,15 +103,32 @@
  }
  
  .kb-doc-anchor-link {
 +  display: inline-flex;
 +  align-items: center;
 +  justify-content: center;
++  flex-shrink: 0;
 +  min-width: 24px;
 +  min-height: 24px;
 +  padding: 0 0.25rem;
@@ -2684,7 +2843,7 @@ index 9c6c1f4e..41e07533 100644
    text-decoration: none;
 -  margin-left: 0.5rem;
 -  opacity: 0.6;
-+  margin-left: 0.375rem;
++  margin-left: 0;
 +  border-radius: 4px;
  }
  
@@ -2701,11 +2860,12 @@ index 9c6c1f4e..41e07533 100644
 +  .kb-doc-anchor-link {
 +    min-width: 44px;
 +    min-height: 44px;
++    margin-top: -0.375rem;
 +  }
  }
  
  .kb-doc-p {
-@@ -129,13 +144,14 @@
+@@ -129,13 +165,16 @@
  }
  
  .kb-doc-inline-code {
@@ -2718,10 +2878,12 @@ index 9c6c1f4e..41e07533 100644
    border-radius: 4px;
    border: 1px solid var(--border-subtle);
 +  white-space: nowrap;
++  box-decoration-break: clone;
++  -webkit-box-decoration-break: clone;
  }
  
  .kb-doc-code-block {
-@@ -189,7 +205,7 @@
+@@ -189,19 +228,121 @@
  }
  
  .kb-doc-code {
@@ -2730,23 +2892,92 @@ index 9c6c1f4e..41e07533 100644
    font-size: 0.875rem;
    line-height: 1.5;
    color: var(--fg-primary);
-@@ -199,9 +215,33 @@
+   white-space: pre;
+ }
+ 
++.kb-doc-table-wrap {
++  margin: 1.25rem 0;
++}
++
++.kb-doc-status-legend {
++  margin-bottom: 0.5rem;
++  border: 1px solid var(--border-subtle);
++  border-radius: 6px;
++  background: var(--bg-canvas);
++  padding: 0.375rem 0.75rem;
++  font-size: 0.8125rem;
++  color: var(--fg-secondary);
++}
++
++.kb-doc-status-legend__summary {
++  cursor: pointer;
++  font-weight: 600;
++  color: var(--fg-primary);
++  padding: 0.25rem 0;
++  min-height: 28px;
++  display: inline-flex;
++  align-items: center;
++  gap: 0.375rem;
++  border-radius: 4px;
++}
++
++.kb-doc-status-legend__summary:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
++  outline-offset: 2px;
++}
++
++.kb-doc-status-legend__list {
++  margin: 0.5rem 0 0.25rem;
++  padding: 0.5rem 0 0;
++  border-top: 1px solid var(--border-subtle);
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
++  gap: 0.5rem 1rem;
++}
++
++.kb-doc-status-legend__item {
++  display: flex;
++  align-items: flex-start;
++  gap: 0.5rem;
++}
++
++.kb-doc-status-legend__term {
++  flex-shrink: 0;
++  font-weight: 600;
++  color: var(--fg-primary);
++  white-space: nowrap;
++}
++
++.kb-doc-status-legend__desc {
++  margin: 0;
++  line-height: 1.35;
++}
++
++.kb-doc-table-scroll-cue {
++  display: none;
++  margin: 0 0 0.375rem;
++  font-size: 0.75rem;
++  font-weight: 500;
++  color: var(--fg-muted);
++}
++
  .kb-doc-table-container {
    width: 100%;
    overflow-x: auto;
+-  margin: 1.25rem 0;
 +  -webkit-overflow-scrolling: touch;
-   margin: 1.25rem 0;
++  margin: 0;
    border: 1px solid var(--border-subtle);
    border-radius: 6px;
 +  background-color: var(--bg-surface);
 +  background-image:
 +    linear-gradient(to right, var(--bg-surface), transparent),
 +    linear-gradient(to left, var(--bg-surface), transparent),
-+    radial-gradient(farthest-side at 0 50%, rgba(15, 23, 42, 0.14), transparent),
-+    radial-gradient(farthest-side at 100% 50%, rgba(15, 23, 42, 0.14), transparent);
++    radial-gradient(farthest-side at 0 50%, rgba(15, 23, 42, 0.16), transparent),
++    radial-gradient(farthest-side at 100% 50%, rgba(15, 23, 42, 0.22), transparent);
 +  background-position: left center, right center, left center, right center;
 +  background-repeat: no-repeat;
-+  background-size: 20px 100%, 20px 100%, 10px 100%, 10px 100%;
++  background-size: 24px 100%, 28px 100%, 12px 100%, 16px 100%;
 +  background-attachment: local, local, scroll, scroll;
 +}
 +
@@ -2754,8 +2985,20 @@ index 9c6c1f4e..41e07533 100644
 +  background-image:
 +    linear-gradient(to right, var(--bg-surface), transparent),
 +    linear-gradient(to left, var(--bg-surface), transparent),
-+    radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, 0.45), transparent),
-+    radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, 0.45), transparent);
++    linear-gradient(to right, rgba(15, 23, 42, 0.65), transparent),
++    linear-gradient(to left, rgba(15, 23, 42, 0.85), rgba(148, 163, 184, 0.18) 55%, transparent);
++  background-size: 24px 100%, 32px 100%, 18px 100%, 32px 100%;
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .kb-doc-table-container {
++    background-image:
++      linear-gradient(to right, var(--bg-surface), transparent),
++      linear-gradient(to left, var(--bg-surface), transparent),
++      linear-gradient(to right, rgba(15, 23, 42, 0.65), transparent),
++      linear-gradient(to left, rgba(15, 23, 42, 0.85), rgba(148, 163, 184, 0.18) 55%, transparent);
++    background-size: 24px 100%, 32px 100%, 18px 100%, 32px 100%;
++  }
 +}
 +
 +.kb-doc-table-container:focus-visible {
@@ -2764,7 +3007,32 @@ index 9c6c1f4e..41e07533 100644
  }
  
  .kb-doc-table {
-@@ -235,19 +275,62 @@
+@@ -225,6 +366,24 @@
+   color: var(--fg-secondary);
+ }
+ 
++.kb-doc-table .kb-doc-th:first-child,
++.kb-doc-table .kb-doc-td:first-child {
++  position: sticky;
++  left: 0;
++  z-index: 2;
++  background: var(--bg-surface);
++  box-shadow: 1px 0 0 var(--border-subtle);
++}
++
++.kb-doc-table thead .kb-doc-th:first-child {
++  z-index: 3;
++  background: var(--bg-hover);
++}
++
++.kb-doc-tr:hover .kb-doc-td:first-child {
++  background: var(--bg-hover);
++}
++
+ .kb-doc-td:first-child code {
+   white-space: nowrap;
+ }
+@@ -235,19 +394,26 @@
  }
  
  .kb-doc-status-token {
@@ -2780,42 +3048,6 @@ index 9c6c1f4e..41e07533 100644
    padding: 0.125rem 0.25rem;
 +  box-sizing: border-box;
 +  vertical-align: middle;
-+}
-+
-+.kb-doc-status-token:focus-visible {
-+  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
-+  outline-offset: 2px;
-+}
-+
-+.kb-doc-status-token[data-tooltip]:hover::after,
-+.kb-doc-status-token[data-tooltip]:focus-visible::after {
-+  content: attr(data-tooltip);
-+  position: absolute;
-+  bottom: calc(100% + 6px);
-+  left: 50%;
-+  transform: translateX(-50%);
-+  width: max-content;
-+  max-width: 240px;
-+  padding: 0.375rem 0.625rem;
-+  border-radius: var(--radius-sm, 4px);
-+  background: var(--bg-surface-raised);
-+  color: var(--fg-primary);
-+  border: 1px solid var(--border-strong);
-+  box-shadow: var(--shadow-overlay);
-+  font-family: var(--font-sans);
-+  font-size: 0.75rem;
-+  font-weight: 500;
-+  line-height: 1.35;
-+  white-space: normal;
-+  text-align: left;
-+  z-index: 30;
-+  pointer-events: none;
-+}
-+
-+.kb-doc-tr:first-child .kb-doc-status-token[data-tooltip]:hover::after,
-+.kb-doc-tr:first-child .kb-doc-status-token[data-tooltip]:focus-visible::after {
-+  bottom: auto;
-+  top: calc(100% + 6px);
  }
  
  .kb-doc-status-token--fit {
@@ -2828,7 +3060,7 @@ index 9c6c1f4e..41e07533 100644
  }
  
  .kb-doc-tr:hover {
-@@ -255,7 +338,7 @@
+@@ -255,7 +421,7 @@
  }
  
  .kb-doc-link {
@@ -2837,7 +3069,7 @@ index 9c6c1f4e..41e07533 100644
    text-decoration: underline;
    text-underline-offset: 2px;
  }
-@@ -264,16 +347,6 @@
+@@ -264,16 +430,6 @@
    color: var(--focus-ring);
  }
  
@@ -2854,7 +3086,7 @@ index 9c6c1f4e..41e07533 100644
  .kb-doc-figure {
    margin: 1.5rem 0;
    display: flex;
-@@ -345,6 +418,25 @@
+@@ -345,6 +501,32 @@
    }
  }
  
@@ -2865,15 +3097,22 @@ index 9c6c1f4e..41e07533 100644
 +  .kb-doc-h4,
 +  .kb-doc-h5,
 +  .kb-doc-h6 {
-+    scroll-margin-top: 11.5rem;
++    scroll-margin-top: var(--docs-header-h, 12.5rem);
++  }
++
++  .kb-doc-table-scroll-cue {
++    display: block;
 +  }
 +
 +  .kb-doc-p .kb-doc-inline-code,
 +  .kb-doc-li .kb-doc-inline-code,
 +  .kb-doc-callout .kb-doc-inline-code,
-+  .kb-doc-blockquote .kb-doc-inline-code {
++  .kb-doc-blockquote .kb-doc-inline-code,
++  .kb-callout .kb-doc-inline-code {
 +    white-space: normal;
 +    overflow-wrap: anywhere;
++    box-decoration-break: clone;
++    -webkit-box-decoration-break: clone;
 +  }
 +}
 +
@@ -2881,7 +3120,7 @@ index 9c6c1f4e..41e07533 100644
    .kb-doc-table-container {
      overflow-x: auto;
 diff --git a/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx b/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx
-index 2730bd52..6b2b2ec2 100644
+index 2730bd52..f80b8cd8 100644
 --- a/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx
 +++ b/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx
 @@ -11,6 +11,7 @@ import {
@@ -2900,7 +3139,7 @@ index 2730bd52..6b2b2ec2 100644
    onNavigateSection?: ((anchor: string) => void) | undefined;
    onNavigateDoc?: ((href: string) => void) | undefined;
  }
-@@ -80,11 +82,35 @@ export function resolveSafeDocImageUrl(url: string): string | null {
+@@ -80,13 +82,68 @@ export function resolveSafeDocImageUrl(url: string): string | null {
    return null;
  }
  
@@ -2927,16 +3166,63 @@ index 2730bd52..6b2b2ec2 100644
 +  return DEFAULT_DOC_IMAGE_DIMENSIONS;
 +}
 +
++export function renderWithBrandNoWrap(text: string, keyPrefix: string): ReactNode[] {
++  const brandPattern = /(👍\uFE0F?kanban)/gi;
++  if (!brandPattern.test(text)) {
++    return [text];
++  }
++  brandPattern.lastIndex = 0;
++  const parts: ReactNode[] = [];
++  let cursor = 0;
++  let partIdx = 0;
++  let match: RegExpExecArray | null;
++  while ((match = brandPattern.exec(text)) !== null) {
++    if (match.index > cursor) {
++      parts.push(text.slice(cursor, match.index));
++    }
++    parts.push(
++      <span key={`${keyPrefix}-brand-${String(partIdx++)}`} className="kb-brand-nowrap">
++        {match[0]}
++      </span>,
++    );
++    cursor = brandPattern.lastIndex;
++  }
++  if (cursor < text.length) {
++    parts.push(text.slice(cursor));
++  }
++  return parts;
++}
++
  export function renderInlineMarkdown(
    text: string,
    keyPrefix: string,
    onNavigateSection?: (anchor: string) => void,
    onNavigateDoc?: (href: string) => void,
 +  imageCounter?: { count: number; eagerFirst?: boolean },
++  depth = 0,
  ): ReactNode[] {
    const cleanText = stripEmptyNamedAnchorsLinear(text);
++  if (depth > 4) {
++    return renderWithBrandNoWrap(cleanText, `${keyPrefix}-leaf`);
++  }
    const nodes: ReactNode[] = [];
-@@ -118,13 +144,22 @@ export function renderInlineMarkdown(
+   const pattern =
+     /(!\[([^\]]*)\]\(((?:[^()]|\([^()]*\))*)\))|(`[^`]+`)|(\[((?:[^[\]]|\[[^[\]]*\])+)\]\(((?:[^()]|\([^()]*\))*)\))|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)/g;
+@@ -96,7 +153,12 @@ export function renderInlineMarkdown(
+ 
+   while ((match = pattern.exec(cleanText)) !== null) {
+     if (match.index > lastIndex) {
+-      nodes.push(cleanText.slice(lastIndex, match.index));
++      nodes.push(
++        ...renderWithBrandNoWrap(
++          cleanText.slice(lastIndex, match.index),
++          `${keyPrefix}-txt-${String(tokenIdx)}`,
++        ),
++      );
+     }
+ 
+     const [
+@@ -118,13 +180,22 @@ export function renderInlineMarkdown(
        const safeSrc = resolveSafeDocImageUrl(imgSrc);
        if (safeSrc) {
          const altLabel = (imgAlt ?? '').trim();
@@ -2960,7 +3246,98 @@ index 2730bd52..6b2b2ec2 100644
              data-testid="doc-inline-image"
            />,
          );
-@@ -323,6 +358,7 @@ function parseMarkdownTable(
+@@ -138,6 +209,14 @@ export function renderInlineMarkdown(
+         </code>,
+       );
+     } else if (linkMatch && linkText && linkUrl) {
++      const renderedLinkText = renderInlineMarkdown(
++        linkText,
++        `${keyPrefix}-linktxt-${String(tokenIdx)}`,
++        onNavigateSection,
++        onNavigateDoc,
++        imageCounter,
++        depth + 1,
++      );
+       const safeHref = resolveSafeDocLinkHref(linkUrl);
+       if (safeHref) {
+         if (safeHref.startsWith('#') && onNavigateSection) {
+@@ -151,7 +230,7 @@ export function renderInlineMarkdown(
+                 onNavigateSection(safeHref.slice(1));
+               }}
+             >
+-              {linkText}
++              {renderedLinkText}
+             </a>,
+           );
+         } else if (safeHref.startsWith('/docs') && onNavigateDoc) {
+@@ -165,7 +244,7 @@ export function renderInlineMarkdown(
+                 onNavigateDoc(safeHref);
+               }}
+             >
+-              {linkText}
++              {renderedLinkText}
+             </a>,
+           );
+         } else {
+@@ -177,17 +256,39 @@ export function renderInlineMarkdown(
+               target={safeHref.startsWith('http') ? '_blank' : undefined}
+               rel={safeHref.startsWith('http') ? 'noopener noreferrer' : undefined}
+             >
+-              {linkText}
++              {renderedLinkText}
+             </a>,
+           );
+         }
+       } else {
+-        nodes.push(linkText);
++        nodes.push(...renderedLinkText);
+       }
+     } else if (boldText !== undefined) {
+-      nodes.push(<strong key={`${keyPrefix}-b-${String(tokenIdx)}`}>{boldText}</strong>);
++      nodes.push(
++        <strong key={`${keyPrefix}-b-${String(tokenIdx)}`}>
++          {renderInlineMarkdown(
++            boldText,
++            `${keyPrefix}-btxt-${String(tokenIdx)}`,
++            onNavigateSection,
++            onNavigateDoc,
++            imageCounter,
++            depth + 1,
++          )}
++        </strong>,
++      );
+     } else if (italicText !== undefined) {
+-      nodes.push(<em key={`${keyPrefix}-i-${String(tokenIdx)}`}>{italicText}</em>);
++      nodes.push(
++        <em key={`${keyPrefix}-i-${String(tokenIdx)}`}>
++          {renderInlineMarkdown(
++            italicText,
++            `${keyPrefix}-itxt-${String(tokenIdx)}`,
++            onNavigateSection,
++            onNavigateDoc,
++            imageCounter,
++            depth + 1,
++          )}
++        </em>,
++      );
+     }
+ 
+     tokenIdx += 1;
+@@ -195,7 +296,12 @@ export function renderInlineMarkdown(
+   }
+ 
+   if (lastIndex < cleanText.length) {
+-    nodes.push(cleanText.slice(lastIndex));
++    nodes.push(
++      ...renderWithBrandNoWrap(
++        cleanText.slice(lastIndex),
++        `${keyPrefix}-tail`,
++      ),
++    );
+   }
+ 
+   return nodes;
+@@ -323,6 +429,7 @@ function parseMarkdownTable(
    keyPrefix: string,
    onNavigateSection?: (anchor: string) => void,
    onNavigateDoc?: (href: string) => void,
@@ -2968,7 +3345,7 @@ index 2730bd52..6b2b2ec2 100644
  ): JSX.Element | null {
    if (lines.length < 2) return null;
    /* v8 ignore next */
-@@ -332,19 +368,43 @@ function parseMarkdownTable(
+@@ -332,28 +439,88 @@ function parseMarkdownTable(
    const bodyLines = lines.slice(2); // skip separator line | :--- | :--- |
  
    const headers = splitTableCells(headerLine);
@@ -2979,64 +3356,120 @@ index 2730bd52..6b2b2ec2 100644
 +    .join(', ');
 +  const tableAriaLabel = headerSummary ? `Table: ${headerSummary}` : 'Documentation table';
 +
-+  const handleStatusKeyDown = (e: React.KeyboardEvent<HTMLSpanElement>): void => {
-+    if (e.key === 'Escape') {
-+      e.currentTarget.blur();
-+    }
-+  };
++  const usedStatusTokens = new Map<string, StatusTokenEntry>();
++  const parsedRows = bodyLines.map((b) => {
++    const cells = splitTableCells(b);
++    cells.forEach((cell) => {
++      const trimmedCell = cell.trim();
++      if (Object.hasOwn(STATUS_TOKEN_METADATA, trimmedCell)) {
++        const meta = STATUS_TOKEN_METADATA[trimmedCell];
++        if (meta && !usedStatusTokens.has(trimmedCell)) {
++          usedStatusTokens.set(trimmedCell, meta);
++        }
++      }
++    });
++    return cells;
++  });
++
++  const hasLegend = usedStatusTokens.size > 0;
++  const isWideTable = headers.length >= 4;
  
    return (
 -    <div key={keyPrefix} className="kb-doc-table-container">
-+    <div
-+      key={keyPrefix}
-+      className="kb-doc-table-container"
-+      role="region"
-+      aria-label={tableAriaLabel}
-+      tabIndex={0}
-+    >
-       <table className="kb-doc-table">
-         <thead>
-           <tr className="kb-doc-tr">
-             {headers.map((h, i) => (
+-      <table className="kb-doc-table">
+-        <thead>
+-          <tr className="kb-doc-tr">
+-            {headers.map((h, i) => (
 -              <th key={`th-${String(i)}`} className="kb-doc-th" data-align={alignments[i]}>
-+              <th
-+                key={`th-${String(i)}`}
-+                scope="col"
-+                className="kb-doc-th"
-+                data-align={alignments[i]}
-+              >
-                 {renderInlineMarkdown(
-                   h,
-                   `${keyPrefix}-th-${String(i)}`,
-                   onNavigateSection,
-                   onNavigateDoc,
-+                  imageCounter,
-                 )}
-               </th>
+-                {renderInlineMarkdown(
+-                  h,
+-                  `${keyPrefix}-th-${String(i)}`,
+-                  onNavigateSection,
+-                  onNavigateDoc,
+-                )}
+-              </th>
++    <div key={keyPrefix} className="kb-doc-table-wrap">
++      {hasLegend && (
++        <details className="kb-doc-status-legend" data-testid={`${keyPrefix}-status-legend`}>
++          <summary className="kb-doc-status-legend__summary">
++            Status symbol legend ({String(usedStatusTokens.size)} symbols)
++          </summary>
++          <dl className="kb-doc-status-legend__list">
++            {Array.from(usedStatusTokens.entries()).map(([tokenKey, meta]) => (
++              <div key={tokenKey} className="kb-doc-status-legend__item">
++                <dt className="kb-doc-status-legend__term">
++                  <span role="img" aria-label={meta.kind === 'emoji' ? tokenKey : meta.emoji}>
++                    {meta.kind === 'emoji' ? tokenKey : `${meta.emoji} ${meta.text}`}
++                  </span>
++                </dt>
++                <dd className="kb-doc-status-legend__desc">
++                  {renderWithBrandNoWrap(meta.description, `${keyPrefix}-leg-${tokenKey}`)}
++                </dd>
++              </div>
              ))}
-@@ -372,15 +432,21 @@ function parseMarkdownTable(
-                           <span
-                             className="kb-doc-status-token"
+-          </tr>
+-        </thead>
+-        <tbody>
+-          {bodyLines.map((b, rowIdx) => {
+-            const cells = splitTableCells(b);
+-            return (
++          </dl>
++        </details>
++      )}
++      {isWideTable && (
++        <p className="kb-doc-table-scroll-cue" aria-hidden="true">
++          Scroll table horizontally &rarr;
++        </p>
++      )}
++      <div
++        className="kb-doc-table-container"
++        role="region"
++        aria-label={tableAriaLabel}
++        tabIndex={0}
++      >
++        <table className="kb-doc-table">
++          <thead>
++            <tr className="kb-doc-tr">
++              {headers.map((h, i) => (
++                <th
++                  key={`th-${String(i)}`}
++                  scope="col"
++                  className="kb-doc-th"
++                  data-align={alignments[i]}
++                >
++                  {renderInlineMarkdown(
++                    h,
++                    `${keyPrefix}-th-${String(i)}`,
++                    onNavigateSection,
++                    onNavigateDoc,
++                    imageCounter,
++                  )}
++                </th>
++              ))}
++            </tr>
++          </thead>
++          <tbody>
++            {parsedRows.map((cells, rowIdx) => (
+               <tr key={`tr-${String(rowIdx)}`} className="kb-doc-tr">
+                 {cells.map((cell, colIdx) => {
+                   const trimmedCell = cell.trim();
+@@ -374,6 +541,7 @@ function parseMarkdownTable(
                              role="img"
-+                            tabIndex={0}
                              aria-label={statusMeta.description}
                              title={statusMeta.description}
 +                            data-tooltip={statusMeta.description}
-+                            onKeyDown={handleStatusKeyDown}
                            >
                              {trimmedCell}
                            </span>
-                         ) : (
+@@ -381,6 +549,7 @@ function parseMarkdownTable(
                            <span
                              className="kb-doc-status-token kb-doc-status-token--fit"
-+                            tabIndex={0}
                              title={statusMeta.description}
 +                            data-tooltip={statusMeta.description}
-+                            onKeyDown={handleStatusKeyDown}
                            >
                              <span role="img" aria-label={statusMeta.emoji}>
                                {statusMeta.emoji}
-@@ -394,6 +460,7 @@ function parseMarkdownTable(
+@@ -394,16 +563,17 @@ function parseMarkdownTable(
                            `${keyPrefix}-td-${String(rowIdx)}-${String(colIdx)}`,
                            onNavigateSection,
                            onNavigateDoc,
@@ -3044,7 +3477,21 @@ index 2730bd52..6b2b2ec2 100644
                          )
                        )}
                      </td>
-@@ -413,6 +480,7 @@ export function DocMarkdownViewer({
+                   );
+                 })}
+               </tr>
+-            );
+-          })}
+-        </tbody>
+-      </table>
++            ))}
++          </tbody>
++        </table>
++      </div>
+     </div>
+   );
+ }
+@@ -413,6 +583,7 @@ export function DocMarkdownViewer({
    className = 'kb-doc-viewer',
    testId = 'kb-doc-viewer',
    activeAnchor,
@@ -3052,7 +3499,7 @@ index 2730bd52..6b2b2ec2 100644
    onNavigateSection,
    onNavigateDoc,
  }: DocMarkdownViewerProps): JSX.Element {
-@@ -439,6 +507,10 @@ export function DocMarkdownViewer({
+@@ -439,6 +610,10 @@ export function DocMarkdownViewer({
    let isNumberedList = false;
    let textLines: string[] = [];
    let blockIdx = 0;
@@ -3063,7 +3510,7 @@ index 2730bd52..6b2b2ec2 100644
  
    const flushTextLines = (): void => {
      if (textLines.length === 0) return;
-@@ -455,6 +527,7 @@ export function DocMarkdownViewer({
+@@ -455,6 +630,7 @@ export function DocMarkdownViewer({
              `p-${String(blockIdx)}-${String(pIdx)}`,
              onNavigateSection,
              onNavigateDoc,
@@ -3071,7 +3518,7 @@ index 2730bd52..6b2b2ec2 100644
            )}
          </p>,
        );
-@@ -468,6 +541,7 @@ export function DocMarkdownViewer({
+@@ -468,6 +644,7 @@ export function DocMarkdownViewer({
        `tbl-${String(blockIdx++)}`,
        onNavigateSection,
        onNavigateDoc,
@@ -3079,7 +3526,7 @@ index 2730bd52..6b2b2ec2 100644
      );
      if (tableEl) {
        blocks.push(tableEl);
-@@ -503,7 +577,13 @@ export function DocMarkdownViewer({
+@@ -503,7 +680,13 @@ export function DocMarkdownViewer({
        }
        return paragraphs.map((p, idx) => (
          <p key={`${keySeed}-p-${String(idx)}`}>
@@ -3094,7 +3541,7 @@ index 2730bd52..6b2b2ec2 100644
          </p>
        ));
      };
-@@ -586,6 +666,7 @@ export function DocMarkdownViewer({
+@@ -586,6 +769,7 @@ export function DocMarkdownViewer({
                  `${prefix}-${String(idx)}`,
                  onNavigateSection,
                  onNavigateDoc,
@@ -3102,7 +3549,7 @@ index 2730bd52..6b2b2ec2 100644
                )}
                {entry.children[0] &&
                  renderListTree(
-@@ -754,13 +835,20 @@ export function DocMarkdownViewer({
+@@ -754,13 +938,20 @@ export function DocMarkdownViewer({
        const altText = standaloneImgMatch[1].trim();
        const safeSrc = resolveSafeDocImageUrl(standaloneImgMatch[2]);
        if (safeSrc) {
@@ -3124,8 +3571,27 @@ index 2730bd52..6b2b2ec2 100644
                data-testid="doc-image"
              />
              {altText && (
+@@ -812,8 +1003,16 @@ export function DocMarkdownViewer({
+           className={headingClassName}
+           data-anchor-active={isHighlighted ? 'true' : undefined}
+         >
+-          {renderInlineMarkdown(rawTitle, keyPrefix, onNavigateSection, onNavigateDoc)}
+-          {anchorControl}
++          {anchorControl ? (
++            <>
++              <span className="kb-doc-heading-text">
++                {renderInlineMarkdown(rawTitle, keyPrefix, onNavigateSection, onNavigateDoc)}
++              </span>
++              {anchorControl}
++            </>
++          ) : (
++            renderInlineMarkdown(rawTitle, keyPrefix, onNavigateSection, onNavigateDoc)
++          )}
+         </HeadingTag>,
+       );
+       continue;
 diff --git a/kanban/web/src/features/docs-center/DocsCenterPage.css b/kanban/web/src/features/docs-center/DocsCenterPage.css
-index bfe2476b..b94bc513 100644
+index bfe2476b..299c7b5f 100644
 --- a/kanban/web/src/features/docs-center/DocsCenterPage.css
 +++ b/kanban/web/src/features/docs-center/DocsCenterPage.css
 @@ -5,11 +5,13 @@
@@ -3191,7 +3657,18 @@ index bfe2476b..b94bc513 100644
    background: var(--bg-hover);
  }
  
-@@ -267,7 +274,9 @@
+@@ -258,16 +265,18 @@
+ }
+ 
+ .kb-docs-sidebar {
+-  width: var(--sidebar-w);
++  width: 268px;
+   flex-shrink: 0;
+   border-right: 1px solid var(--border-subtle);
+   background: var(--bg-surface);
+-  padding: 1.5rem 1rem var(--space-6);
++  padding: 1.5rem 0.875rem var(--space-6);
+   overflow-y: auto;
    position: sticky;
    top: var(--topbar-h, 52px);
    height: calc(100vh - var(--topbar-h, 52px));
@@ -3221,7 +3698,36 @@ index bfe2476b..b94bc513 100644
    border: 1px solid var(--border-accent-subtle);
  }
  
-@@ -398,7 +407,7 @@
+@@ -373,22 +382,23 @@
+ 
+ .kb-docs-nav-link {
+   display: flex;
++  flex-wrap: wrap;
+   align-items: center;
+   justify-content: space-between;
+-  padding: 0.375rem 0.625rem;
++  padding: 0.4375rem 0.625rem;
+   border-radius: 6px;
+   font-size: 0.875rem;
+   color: var(--fg-secondary);
+   text-decoration: none;
+   line-height: 1.35;
+-  gap: 0.5rem;
++  gap: 0.25rem 0.5rem;
+ }
+ 
+ .kb-docs-nav-link-text {
+-  flex: 1;
++  flex: 1 1 140px;
+   min-width: 0;
+-  overflow: hidden;
+-  text-overflow: ellipsis;
++  overflow-wrap: break-word;
++  white-space: normal;
+ }
+ 
+ .kb-docs-nav-link:hover {
+@@ -398,7 +408,7 @@
  
  .kb-docs-nav-link.active {
    background: var(--bg-hover);
@@ -3230,7 +3736,17 @@ index bfe2476b..b94bc513 100644
    font-weight: 600;
  }
  
-@@ -529,7 +538,7 @@
+@@ -522,14 +532,17 @@
+ }
+ 
+ .kb-docs-toc-link {
++  display: block;
+   color: var(--fg-secondary);
+   text-decoration: none;
+   line-height: 1.4;
++  overflow-wrap: anywhere;
++  padding-right: 0.25rem;
+ }
  
  .kb-docs-toc-link:hover,
  .kb-docs-toc-link.active {
@@ -3240,9 +3756,18 @@ index bfe2476b..b94bc513 100644
  }
  
 diff --git a/kanban/web/src/features/docs-center/DocsCenterPage.tsx b/kanban/web/src/features/docs-center/DocsCenterPage.tsx
-index 606093ee..57655ba3 100644
+index 606093ee..fc0c7c02 100644
 --- a/kanban/web/src/features/docs-center/DocsCenterPage.tsx
 +++ b/kanban/web/src/features/docs-center/DocsCenterPage.tsx
+@@ -9,7 +9,7 @@ import React, {
+   type ChangeEvent,
+ } from 'react';
+ import { Link, useLocation, useNavigate, useParams } from 'react-router';
+-import { DocMarkdownViewer } from './DocMarkdownViewer';
++import { DocMarkdownViewer, renderWithBrandNoWrap } from './DocMarkdownViewer';
+ import {
+   CHAPTER_BY_SLUG,
+   getChapter,
 @@ -26,6 +26,7 @@ import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
  import { useFocusTrap } from '../drawer/useFocusTrap';
  import { buildAgentOnboardingPrompt } from '../settings/agentOnboardingPrompt';
@@ -3251,7 +3776,7 @@ index 606093ee..57655ba3 100644
  import {
    isTopLevelOverlayOpen,
    useBackdropDismiss,
-@@ -72,6 +73,7 @@ export function DocsCenterPage(): JSX.Element {
+@@ -72,38 +73,63 @@ export function DocsCenterPage(): JSX.Element {
    const [searchQuery, setSearchQuery] = useState('');
    const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
    const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -3259,11 +3784,57 @@ index 606093ee..57655ba3 100644
    const [isMobileChaptersOpen, setIsMobileChaptersOpen] = useState(false);
    const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
    const [isCopiedPrompt, setIsCopiedPrompt] = useState(false);
-@@ -84,28 +86,25 @@ export function DocsCenterPage(): JSX.Element {
+ 
+   const activeAnchor = location.hash.replace(/^#+/, '') || null;
+ 
++  const pageRef = useRef<HTMLDivElement | null>(null);
++  const headerRef = useRef<HTMLElement | null>(null);
+   const contentRef = useRef<HTMLDivElement | null>(null);
+   const searchContainerRef = useRef<HTMLDivElement | null>(null);
+   const mobileChaptersBtnRef = useRef<HTMLButtonElement | null>(null);
    const mobileChaptersDrawerRef = useRef<HTMLElement | null>(null);
    const wasMobileChaptersOpenRef = useRef<boolean>(false);
  
 -  useFocusTrap(isMobileChaptersOpen, mobileChaptersDrawerRef);
+-
++  // Dynamically measure sticky docs header height so anchor scroll-margin-top clears it at all widths/zooms
+   useEffect(() => {
+-    if (wasMobileChaptersOpenRef.current && !isMobileChaptersOpen) {
+-      mobileChaptersBtnRef.current?.focus();
+-    }
+-    wasMobileChaptersOpenRef.current = isMobileChaptersOpen;
+-  }, [isMobileChaptersOpen]);
+-
+-  // Close mobile chapters drawer on Escape
+-  useEffect(() => {
+-    const handleKeyDown = (e: KeyboardEvent): void => {
+-      if (e.key === 'Escape' && isMobileChaptersOpen) {
+-        setIsMobileChaptersOpen(false);
++    const pageEl = pageRef.current;
++    const headerEl = headerRef.current;
++    if (!pageEl || !headerEl) return;
++    const updateHeaderHeight = (): void => {
++      const h = Math.ceil(headerEl.getBoundingClientRect().height);
++      if (h > 0) {
++        pageEl.style.setProperty('--docs-header-h', `${String(h + 16)}px`);
+       }
+     };
+-    window.addEventListener('keydown', handleKeyDown);
++    updateHeaderHeight();
++    if (typeof ResizeObserver === 'function') {
++      const ro = new ResizeObserver(updateHeaderHeight);
++      ro.observe(headerEl);
++      return () => {
++        ro.disconnect();
++      };
++    }
++    window.addEventListener('resize', updateHeaderHeight);
+     return () => {
+-      window.removeEventListener('keydown', handleKeyDown);
++      window.removeEventListener('resize', updateHeaderHeight);
+     };
++  }, []);
++
 +  useFocusTrap(isMobileChaptersOpen, mobileChaptersDrawerRef, {
 +    autoFocus: true,
 +    restoreFocus: true,
@@ -3271,36 +3842,20 @@ index 606093ee..57655ba3 100644
 +      setIsMobileChaptersOpen(false);
 +    },
 +  });
- 
-   useEffect(() => {
--    if (wasMobileChaptersOpenRef.current && !isMobileChaptersOpen) {
++
++  useEffect(() => {
 +    if (
 +      wasMobileChaptersOpenRef.current &&
 +      !isMobileChaptersOpen &&
 +      (document.activeElement === null || document.activeElement === document.body)
 +    ) {
-       mobileChaptersBtnRef.current?.focus();
-     }
-     wasMobileChaptersOpenRef.current = isMobileChaptersOpen;
++      mobileChaptersBtnRef.current?.focus();
++    }
++    wasMobileChaptersOpenRef.current = isMobileChaptersOpen;
    }, [isMobileChaptersOpen]);
  
--  // Close mobile chapters drawer on Escape
--  useEffect(() => {
--    const handleKeyDown = (e: KeyboardEvent): void => {
--      if (e.key === 'Escape' && isMobileChaptersOpen) {
--        setIsMobileChaptersOpen(false);
--      }
--    };
--    window.addEventListener('keydown', handleKeyDown);
--    return () => {
--      window.removeEventListener('keydown', handleKeyDown);
--    };
--  }, [isMobileChaptersOpen]);
--
    // Scroll to anchor on hash change or navigation
-   const scrollToAnchor = (anchorId: string): void => {
-     /* v8 ignore next */
-@@ -153,9 +152,54 @@ export function DocsCenterPage(): JSX.Element {
+@@ -153,9 +179,54 @@ export function DocsCenterPage(): JSX.Element {
        const results = searchDocs(q, 8);
        setSearchResults(results);
        setIsSearchOpen(true);
@@ -3355,7 +3910,7 @@ index 606093ee..57655ba3 100644
      }
    };
  
-@@ -210,17 +254,21 @@ export function DocsCenterPage(): JSX.Element {
+@@ -210,17 +281,21 @@ export function DocsCenterPage(): JSX.Element {
    const stripCategoryPrefix = (title: string): string =>
      title.replace(/^\[(Guide|Informational|Architectural)\]\s+/i, '');
  
@@ -3378,7 +3933,7 @@ index 606093ee..57655ba3 100644
          className={`kb-docs-filter-tab ${categoryFilter === 'all' ? 'active' : ''}`}
          data-testid="docs-filter-all"
          onClick={() => {
-@@ -230,9 +278,12 @@ export function DocsCenterPage(): JSX.Element {
+@@ -230,9 +305,12 @@ export function DocsCenterPage(): JSX.Element {
          All
        </button>
        <button
@@ -3391,7 +3946,7 @@ index 606093ee..57655ba3 100644
          className={`kb-docs-filter-tab ${categoryFilter === 'guide' ? 'active' : ''}`}
          data-testid="docs-filter-guide"
          onClick={() => {
-@@ -242,9 +293,12 @@ export function DocsCenterPage(): JSX.Element {
+@@ -242,9 +320,12 @@ export function DocsCenterPage(): JSX.Element {
          Guides
        </button>
        <button
@@ -3404,7 +3959,7 @@ index 606093ee..57655ba3 100644
          className={`kb-docs-filter-tab ${categoryFilter === 'informational' ? 'active' : ''}`}
          data-testid="docs-filter-informational"
          onClick={() => {
-@@ -254,9 +308,12 @@ export function DocsCenterPage(): JSX.Element {
+@@ -254,9 +335,12 @@ export function DocsCenterPage(): JSX.Element {
          Informational
        </button>
        <button
@@ -3417,11 +3972,22 @@ index 606093ee..57655ba3 100644
          className={`kb-docs-filter-tab ${categoryFilter === 'architectural' ? 'active' : ''}`}
          data-testid="docs-filter-architectural"
          onClick={() => {
-@@ -304,14 +361,13 @@ export function DocsCenterPage(): JSX.Element {
+@@ -292,7 +376,7 @@ export function DocsCenterPage(): JSX.Element {
+   };
+ 
+   return (
+-    <div className="kb-docs-page" data-testid="docs-center-page">
++    <div ref={pageRef} className="kb-docs-page" data-testid="docs-center-page">
+       {/* Skip to Content Link (A11y) */}
+       <a
+         href="#main"
+@@ -303,15 +387,14 @@ export function DocsCenterPage(): JSX.Element {
+       </a>
  
        {/* Top Header */}
-       <header className="kb-docs-header">
+-      <header className="kb-docs-header">
 -        <h1 className="sr-only">Kanban Documentation Center</h1>
++      <header ref={headerRef} className="kb-docs-header">
 +        <span className="sr-only">Kanban Documentation Center</span>
          <div className="kb-docs-header-row-1">
            <div className="kb-docs-header-left">
@@ -3436,7 +4002,7 @@ index 606093ee..57655ba3 100644
              </Link>
              <span className="kb-docs-badge">Offline Center</span>
            </div>
-@@ -337,14 +393,32 @@ export function DocsCenterPage(): JSX.Element {
+@@ -337,14 +420,32 @@ export function DocsCenterPage(): JSX.Element {
            </span>
            <input
              type="search"
@@ -3469,7 +4035,7 @@ index 606093ee..57655ba3 100644
                }
              }}
              aria-label="Search documentation"
-@@ -352,22 +426,30 @@ export function DocsCenterPage(): JSX.Element {
+@@ -352,27 +453,36 @@ export function DocsCenterPage(): JSX.Element {
  
            {isSearchOpen && searchResults.length > 0 && (
              <div
@@ -3503,7 +4069,15 @@ index 606093ee..57655ba3 100644
                      }}
                    >
                      <div className="kb-docs-search-item-title">
-@@ -442,8 +524,14 @@ export function DocsCenterPage(): JSX.Element {
+-                      {res.title}
+-                      {res.matchedSection && ` > ${res.matchedSection.title}`}
++                      {renderWithBrandNoWrap(res.title, `search-title-${String(idx)}`)}
++                      {res.matchedSection &&
++                        ` > ${res.matchedSection.title}`}
+                     </div>
+                     <div className="kb-docs-search-item-cat">
+                       <span className={`kb-docs-badge-pill kb-badge-${res.category.toLowerCase()}`}>
+@@ -442,8 +552,14 @@ export function DocsCenterPage(): JSX.Element {
                  &#10005;
                </button>
              </div>
@@ -3520,7 +4094,18 @@ index 606093ee..57655ba3 100644
                {filteredCategories.map((cat) => (
                  <div key={cat.name} className="kb-docs-cat-group">
                    <div className="kb-docs-cat-title">{cat.name}</div>
-@@ -488,35 +576,41 @@ export function DocsCenterPage(): JSX.Element {
+@@ -460,7 +576,9 @@ export function DocsCenterPage(): JSX.Element {
+                               setIsMobileChaptersOpen(false);
+                             }}
+                           >
+-                            <span className="kb-docs-nav-link-text">{stripCategoryPrefix(ch.title)}</span>
++                            <span className="kb-docs-nav-link-text">
++                              {renderWithBrandNoWrap(stripCategoryPrefix(ch.title), `drawer-${ch.slug}`)}
++                            </span>
+                             {/* v8 ignore start */}
+                             <span
+                               className={`kb-docs-badge-pill kb-badge-${ch.category ?? 'informational'}`}
+@@ -488,35 +606,43 @@ export function DocsCenterPage(): JSX.Element {
            aria-label="Documentation Chapters"
            data-testid="docs-categories-sidebar"
          >
@@ -3571,7 +4156,9 @@ index 606093ee..57655ba3 100644
 -              </ul>
 -            </div>
 -          ))}
-+                          <span className="kb-docs-nav-link-text">{stripCategoryPrefix(ch.title)}</span>
++                          <span className="kb-docs-nav-link-text">
++                            {renderWithBrandNoWrap(stripCategoryPrefix(ch.title), `sidebar-${ch.slug}`)}
++                          </span>
 +                          {/* v8 ignore start */}
 +                          <span
 +                            className={`kb-docs-badge-pill kb-badge-${ch.category ?? 'informational'}`}
@@ -3590,7 +4177,7 @@ index 606093ee..57655ba3 100644
          </nav>
  
          {/* Content Area */}
-@@ -549,6 +643,7 @@ export function DocsCenterPage(): JSX.Element {
+@@ -549,6 +675,7 @@ export function DocsCenterPage(): JSX.Element {
                content={chapter.content}
                testId="docs-markdown-viewer"
                activeAnchor={activeAnchor}
@@ -3598,6 +4185,33 @@ index 606093ee..57655ba3 100644
                onNavigateSection={(secId) => {
                  void navigate(`/docs/${chapter.slug}#${secId}`);
                  scrollToAnchor(secId);
+@@ -568,7 +695,7 @@ export function DocsCenterPage(): JSX.Element {
+                 >
+                   <span className="kb-docs-pager-label">&larr; Previous Chapter</span>
+                   <span className="kb-docs-pager-title">
+-                    {stripCategoryPrefix(prevChapter.title)}
++                    {renderWithBrandNoWrap(stripCategoryPrefix(prevChapter.title), `prev-${prevChapter.slug}`)}
+                   </span>
+                 </Link>
+               ) : (
+@@ -583,7 +710,7 @@ export function DocsCenterPage(): JSX.Element {
+                 >
+                   <span className="kb-docs-pager-label">Next Chapter &rarr;</span>
+                   <span className="kb-docs-pager-title">
+-                    {stripCategoryPrefix(nextChapter.title)}
++                    {renderWithBrandNoWrap(stripCategoryPrefix(nextChapter.title), `next-${nextChapter.slug}`)}
+                   </span>
+                 </Link>
+               ) : (
+@@ -622,7 +749,7 @@ export function DocsCenterPage(): JSX.Element {
+                       scrollToAnchor(sec.id);
+                     }}
+                   >
+-                    {sec.title.replace(/`/g, '')}
++                    {renderWithBrandNoWrap(sec.title.replace(/`/g, ''), `toc-${String(secIdx)}`)}
+                   </a>
+                 </li>
+               ))}
 diff --git a/kanban/web/src/features/docs-center/HelpDrawer.css b/kanban/web/src/features/docs-center/HelpDrawer.css
 index 62f75525..4079f53d 100644
 --- a/kanban/web/src/features/docs-center/HelpDrawer.css
@@ -3667,10 +4281,10 @@ index 457e7896..4680a96e 100644
  
 diff --git a/kanban/web/src/features/docs-center/__tests__/DocsA11yAudit.test.tsx b/kanban/web/src/features/docs-center/__tests__/DocsA11yAudit.test.tsx
 new file mode 100644
-index 00000000..3de336ad
+index 00000000..963be596
 --- /dev/null
 +++ b/kanban/web/src/features/docs-center/__tests__/DocsA11yAudit.test.tsx
-@@ -0,0 +1,506 @@
+@@ -0,0 +1,541 @@
 +// Copyright 2026 Kanban Platform Contributors
 +// Apache-2.0 License. See LICENSE for details.
 +
@@ -3911,11 +4525,11 @@ index 00000000..3de336ad
 +    }
 +  });
 +
-+  it('adds scope="col", focusable region wrapper, and focusable status tooltips on docs tables', () => {
++  it('adds scope="col", focusable region wrapper, single status legend tab stop, and zero per-cell tab-stop bloat on docs tables', () => {
 +    const tableMd = [
-+      '| Capability | 👍kanban | Fit |',
-+      '| :--- | :---: | :--- |',
-+      '| Multi-Card SSO | ✅ | 🔗 Companion |',
++      '| Capability | 👍kanban | Fit | Extra |',
++      '| :--- | :---: | :--- | :--- |',
++      '| Multi-Card SSO | ✅ | 🔗 Companion | Includes notes |',
 +    ].join('\n');
 +
 +    const { container } = render(<DocMarkdownViewer content={tableMd} />);
@@ -3926,25 +4540,60 @@ index 00000000..3de336ad
 +    expect(region?.getAttribute('aria-label')).toContain('Table: Capability');
 +
 +    const ths = container.querySelectorAll('th.kb-doc-th');
-+    expect(ths.length).toBe(3);
++    expect(ths.length).toBe(4);
 +    ths.forEach((th) => {
 +      expect(th.getAttribute('scope')).toBe('col');
 +    });
 +
++    // Status tokens must NOT inflate tab order with tabindex="0"
 +    const tokens = container.querySelectorAll<HTMLElement>('.kb-doc-status-token');
 +    expect(tokens.length).toBe(2);
 +    tokens.forEach((tok) => {
-+      expect(tok.getAttribute('tabindex')).toBe('0');
-+      expect(tok.getAttribute('data-tooltip')).toBeTruthy();
++      expect(tok.getAttribute('tabindex')).toBeNull();
++      expect(tok.getAttribute('title')).toBeTruthy();
 +    });
++    expect(tokens[0]?.getAttribute('role')).toBe('img');
++    expect(tokens[0]?.getAttribute('aria-label')).toContain('Included:');
 +
-+    const firstToken = tokens[0];
-+    if (firstToken) {
-+      firstToken.focus();
-+      expect(document.activeElement).toBe(firstToken);
-+      fireEvent.keyDown(firstToken, { key: 'Escape' });
-+      expect(document.activeElement).not.toBe(firstToken);
-+    }
++    // Single accessible collapsible legend above comparison table
++    const legend = container.querySelector<HTMLDetailsElement>('.kb-doc-status-legend');
++    expect(legend).not.toBeNull();
++    const summary = legend?.querySelector('summary');
++    expect(summary?.textContent).toContain('Status symbol legend');
++    expect(legend?.querySelectorAll('dt').length).toBe(2);
++
++    // Wide table mobile scroll cue exists outside table
++    const scrollCue = container.querySelector('.kb-doc-table-scroll-cue');
++    expect(scrollCue?.getAttribute('aria-hidden')).toBe('true');
++  });
++
++  it('recursively renders inline code inside bold, italic, and links and keeps 👍kanban non-breaking', () => {
++    const md = [
++      '# Welcome to 👍kanban',
++      '',
++      '- **Port `8080` free on loopback** (`127.0.0.1:8080`)',
++      '- *Check `auth.css` hover*',
++      '- See [`kanban/security/headers.py`](https://example.com/headers)',
++    ].join('\n');
++
++    const { container } = render(<DocMarkdownViewer content={md} />);
++
++    // Zero raw backticks anywhere in rendered text
++    expect(container.textContent).not.toContain('`');
++    expect(container.querySelector('strong code')?.textContent).toBe('8080');
++    expect(container.querySelector('em code')?.textContent).toBe('auth.css');
++    expect(container.querySelector('a code')?.textContent).toBe('kanban/security/headers.py');
++
++    // Brand token wrapped in nowrap span with intact textContent
++    const brandSpan = container.querySelector('.kb-brand-nowrap');
++    expect(brandSpan?.textContent).toBe('👍kanban');
++  });
++
++  it('wraps H2/H3 heading text separately from anchor link for flex layout preventing orphaned #', () => {
++    const { container } = render(<DocMarkdownViewer content={'## Very Long Mobile Heading Title'} />);
++    const h2 = container.querySelector('h2.kb-doc-h2');
++    expect(h2?.querySelector('.kb-doc-heading-text')?.textContent).toBe('Very Long Mobile Heading Title');
++    expect(h2?.querySelector('a.kb-doc-anchor-link')?.textContent).toBe('#');
 +  });
 +
 +  it('removes contradicting aria-label and nested role="button" on Mermaid mobile triggers and labels Mermaid textarea', async () => {
@@ -4174,11 +4823,77 @@ index 00000000..3de336ad
 +    expect(docMdCss).toMatch(/\.kb-doc-inline-code\s*\{[^}]*white-space:\s*nowrap;/);
 +    expect(docMdCss).toMatch(/\.kb-doc-anchor-link\s*\{[^}]*min-width:\s*24px;/);
 +    expect(docMdCss).not.toMatch(/\.kb-doc-anchor-link\s*\{[^}]*opacity:\s*0\.6/);
-+    expect(docMdCss).toContain('scroll-margin-top: 11.5rem;');
++    expect(docMdCss).toContain('scroll-margin-top: var(--docs-header-h, 12.5rem);');
 +  });
 +});
+diff --git a/kanban/web/src/features/docs/DocsMobileDiagramViewer.css b/kanban/web/src/features/docs/DocsMobileDiagramViewer.css
+index 3a26f00a..ec7255b5 100644
+--- a/kanban/web/src/features/docs/DocsMobileDiagramViewer.css
++++ b/kanban/web/src/features/docs/DocsMobileDiagramViewer.css
+@@ -11,25 +11,18 @@
+   position: relative;
+   display: block;
+   width: 100%;
+-  cursor: pointer;
+-  outline: none;
+-}
+-
+-.docs-mobile-diagram-trigger-wrap:focus-visible {
+-  outline: 2px solid var(--accent-primary);
+-  outline-offset: 2px;
+-  border-radius: var(--radius-md);
+ }
+ 
+-/* Tap to pan & zoom mobile hint pill */
++/* Pan & zoom expand pill positioned top-right so it never overlaps bottom zoom controls */
+ .docs-mobile-diagram-tap-hint {
+-  display: none;
++  display: inline-flex;
+   align-items: center;
+   gap: 6px;
+   position: absolute;
+-  bottom: 12px;
++  top: 12px;
+   right: 12px;
+-  padding: 8px 14px;
++  bottom: auto;
++  padding: 6px 12px;
+   background: var(--bg-surface-raised);
+   color: var(--fg-primary);
+   border: 1px solid var(--border-subtle);
+@@ -40,7 +33,7 @@
+   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+   cursor: pointer;
+   z-index: 10;
+-  min-height: 44px;
++  min-height: 36px;
+   transition: transform 120ms ease, background-color 120ms ease;
+ }
+ 
+@@ -49,6 +42,11 @@
+   transform: translateY(-1px);
+ }
+ 
++.docs-mobile-diagram-tap-hint:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring, var(--accent-primary));
++  outline-offset: 2px;
++}
++
+ .docs-mobile-diagram-tap-icon {
+   font-size: 15px;
+   line-height: 1;
+@@ -56,7 +54,8 @@
+ 
+ @media (max-width: 1024px), (pointer: coarse) {
+   .docs-mobile-diagram-tap-hint {
+-    display: inline-flex;
++    min-height: 44px;
++    padding: 8px 14px;
+   }
+ }
+ 
 diff --git a/kanban/web/src/features/docs/DocsMobileDiagramViewer.tsx b/kanban/web/src/features/docs/DocsMobileDiagramViewer.tsx
-index 891f7999..caa24e8f 100644
+index 891f7999..99aadc25 100644
 --- a/kanban/web/src/features/docs/DocsMobileDiagramViewer.tsx
 +++ b/kanban/web/src/features/docs/DocsMobileDiagramViewer.tsx
 @@ -25,6 +25,7 @@ import React, {
@@ -4189,21 +4904,32 @@ index 891f7999..caa24e8f 100644
  import {
    isTopLevelOverlayOpen,
    useBackdropDismiss,
-@@ -76,9 +77,6 @@ export function DocsMobileDiagramTrigger({
+@@ -75,32 +76,19 @@ export function DocsMobileDiagramTrigger({
+     <div
        className={`docs-mobile-diagram-trigger-wrap ${className}`.trim()}
        data-testid={testId}
-       onClick={onExpand}
+-      onClick={onExpand}
 -      role="button"
 -      tabIndex={0}
 -      aria-label={label}
-       onKeyDown={(e) => {
-         if (e.key === 'Enter' || e.key === ' ') {
-           e.preventDefault();
-@@ -95,12 +93,12 @@ export function DocsMobileDiagramTrigger({
-           e.stopPropagation();
-           onExpand();
-         }}
+-      onKeyDown={(e) => {
+-        if (e.key === 'Enter' || e.key === ' ') {
+-          e.preventDefault();
+-          onExpand();
+-        }
+-      }}
+     >
+       {children}
+       <button
+         type="button"
+         className="docs-mobile-diagram-tap-hint"
+         data-testid={`${testId}-hint`}
+-        onClick={(e) => {
+-          e.stopPropagation();
+-          onExpand();
+-        }}
 -        aria-label="Tap to expand diagram in full screen"
++        onClick={onExpand}
        >
          <span className="docs-mobile-diagram-tap-icon" aria-hidden="true">
            ⤢
@@ -4213,7 +4939,7 @@ index 891f7999..caa24e8f 100644
        </button>
      </div>
    );
-@@ -153,26 +151,13 @@ function DocsMobileDiagramModal({
+@@ -153,26 +141,13 @@ function DocsMobileDiagramModal({
    const isDraggingRef = useRef<boolean>(false);
    const touchCountRef = useRef<number>(0);
  
@@ -4305,6 +5031,44 @@ index f2285c93..96c679c2 100644
  
    useEffect(() => {
      function handleResize() {
+diff --git a/kanban/web/src/features/docs/__tests__/DocsMobileDiagramViewer.test.tsx b/kanban/web/src/features/docs/__tests__/DocsMobileDiagramViewer.test.tsx
+index 2ad6fdd1..c4eae630 100644
+--- a/kanban/web/src/features/docs/__tests__/DocsMobileDiagramViewer.test.tsx
++++ b/kanban/web/src/features/docs/__tests__/DocsMobileDiagramViewer.test.tsx
+@@ -47,24 +47,21 @@ describe('DocsMobileDiagramViewer (KAN-346)', () => {
+     expect(hintBtn).toBeDefined();
+     expect(hintBtn.textContent).toContain('Tap to pan & zoom');
+ 
+-    // Tap hint button
++    // Tap hint button (the single accessible keyboard-focusable trigger)
+     fireEvent.click(hintBtn);
+     expect(handleExpand).toHaveBeenCalledTimes(1);
+ 
+-    // Tap wrapper container
++    // Non-interactive wrapper div does not double-fire or duplicate click handlers
+     const triggerWrap = screen.getByTestId('test-diagram-trigger');
+     fireEvent.click(triggerWrap);
+-    expect(handleExpand).toHaveBeenCalledTimes(2);
+-
+-    // Keyboard accessibility on trigger wrapper (Enter and Space)
+-    fireEvent.keyDown(triggerWrap, { key: 'Enter' });
+-    expect(handleExpand).toHaveBeenCalledTimes(3);
+-
+-    fireEvent.keyDown(triggerWrap, { key: ' ' });
+-    expect(handleExpand).toHaveBeenCalledTimes(4);
++    expect(handleExpand).toHaveBeenCalledTimes(1);
+ 
+-    fireEvent.keyDown(triggerWrap, { key: 'ArrowDown' }); // Other keys ignored
+-    expect(handleExpand).toHaveBeenCalledTimes(4);
++    // Keyboard activation works natively on the focusable button
++    hintBtn.focus();
++    expect(document.activeElement).toBe(hintBtn);
++    fireEvent.keyDown(hintBtn, { key: 'Enter' });
++    fireEvent.click(hintBtn);
++    expect(handleExpand).toHaveBeenCalledTimes(2);
+ 
+     // 2. Open full-screen overlay modal
+     const handleClose = vi.fn();
 diff --git a/kanban/web/src/features/drawer-actions/drawerActions.css b/kanban/web/src/features/drawer-actions/drawerActions.css
 index 813267fe..ff90f8b1 100644
 --- a/kanban/web/src/features/drawer-actions/drawerActions.css

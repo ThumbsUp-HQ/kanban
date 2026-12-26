@@ -69,6 +69,12 @@
   border-color: var(--accent-primary, #1d4ed8);
 }
 
+.mermaid-block__expand-btn:focus-visible,
+.mermaid-block__toggle-btn:focus-visible {
+  outline: var(--focus-ring-w, 2px) solid var(--focus-ring, #1d4ed8);
+  outline-offset: 2px;
+}
+
 .mermaid-block__preview {
   position: relative;
   min-height: 220px;
