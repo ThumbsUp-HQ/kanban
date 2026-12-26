@@ -50,3 +50,8 @@ EXIT=0
 
 Note: Host uv is 0.5.4 (does not support --no-annotate); CI image deploy/ci/Dockerfile.ci-base pins uv 0.13.7 which supports --no-annotate. Live make license exited 2 in this isolated worktree because kanban/web/node_modules is not installed (no pnpm install run).
 Note: Dash CI status not queried (no DASH_TOKEN present in worker environment).
+
+$ make -C /home/adamoutler/kanban license
+uv run python -m scripts.license_gate
+SUMMARY python=120 node=1 violations=0
+EXIT=0
