@@ -24,6 +24,7 @@ from database.models import (
     ResourceAclEntry,
     Sticky,
 )
+from kanban.api.deps import PrincipalContext, resolve_active_workspace_id
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.v1.schemas.stickies import (
     PromotedDocSummary,
@@ -36,11 +37,18 @@ from kanban.api.v1.schemas.stickies import (
 from kanban.attachments.reference_guard import guard_and_bind_attachment_references
 from kanban.attachments.service import reparent_attachment
 from kanban.content.normalize import is_hostile_paste, normalize_inspect, normalize_to_markdown
-from kanban.security.access_manifest import build_access_manifest
+from kanban.security.access_manifest import (
+    AccessManifest,
+    HydratedManifestBatch,
+    assemble_access_manifest_for_object,
+    build_access_manifest,
+    hydrate_access_manifest_batch,
+)
 from kanban.security.permissions import (
     Capability,
     capabilities_to_names,
     evaluate_capabilities,
+    parse_token_scope_mask,
     require_capability,
 )
 from kanban.security.push_protection import PushProtectionMode, enforce_secret_push_protection
@@ -52,11 +60,12 @@ from kanban.services.projects import get_project_or_404
 from kanban.services.sticky_heuristic import evaluate_sticky_promotion
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
+    from sqlalchemy.engine import Row
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from kanban.api.deps import PrincipalContext
+    from database.models import Principal
 
 __all__ = [
     "create_sticky",
@@ -75,6 +84,8 @@ _MAX_TITLE_LENGTH: Final[int] = 120
 _CURSOR_PARTS_COUNT: Final[int] = 2
 _MIN_PAGE_LIMIT: Final[int] = 1
 _MAX_PAGE_LIMIT: Final[int] = 100
+_DEFAULT_PROJECT_STICKIES_LIMIT: Final[int] = 200
+_MAX_PROJECT_STICKIES: Final[int] = 500
 
 _ZERO_WIDTH_CHARS: Final[re.Pattern[str]] = re.compile(r"[\u200b-\u200f\ufeff]")
 _SLUG_NON_ALPHANUM: Final[re.Pattern[str]] = re.compile(r"[^\w-]")
@@ -279,30 +290,21 @@ async def _resolve_promoted_doc_summary(
     return PromotedDocSummary(restricted=True)
 
 
-async def _build_sticky_response(
-    session: AsyncSession,
-    caller: PrincipalContext,
+def _assemble_sticky_response(
     sticky: Sticky,
     obj_rec: ObjectRecord,
+    *,
+    manifest: AccessManifest,
+    caps: Capability,
+    promoted_to_doc: PromotedDocSummary | None,
 ) -> tuple[StickyResponse, str]:
-    """Construct a full StickyResponse with access manifest, capabilities and doc summary."""
+    """Assemble StickyResponse and ETag from pre-resolved manifest, capabilities, and doc."""
     etag = _format_etag(sticky.body_sha256)
-    manifest = await build_access_manifest(session, caller, sticky.id)
-    caps = await evaluate_capabilities(session, caller, sticky.id)
     assessment = evaluate_sticky_promotion(
         sticky.body_markdown,
         sticky.promotion_snoozed_at_length,
         sticky.promoted_to_doc_id,
     )
-
-    promoted_to_doc: PromotedDocSummary | None = None
-    is_promoted_stub = sticky.promoted_to_doc_id is not None
-
-    if is_promoted_stub and sticky.promoted_to_doc_id is not None:
-        promoted_to_doc = await _resolve_promoted_doc_summary(
-            session, caller, sticky.promoted_to_doc_id
-        )
-
     body_md = scrub_text(sticky.body_markdown) if sticky.body_markdown else sticky.body_markdown
     resp = StickyResponse(
         id=sticky.id,
@@ -315,7 +317,7 @@ async def _build_sticky_response(
         promotion_recommended=assessment.recommended,
         promotion_snoozed_at_length=sticky.promotion_snoozed_at_length,
         promoted_to_doc_id=sticky.promoted_to_doc_id,
-        is_promoted_stub=is_promoted_stub,
+        is_promoted_stub=sticky.promoted_to_doc_id is not None,
         promoted_to_doc=promoted_to_doc,
         triggers=assessment.triggers,
         etag=etag,
@@ -325,6 +327,287 @@ async def _build_sticky_response(
         updated_at=obj_rec.updated_at,
     )
     return resp, etag
+
+
+async def _build_sticky_response(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    sticky: Sticky,
+    obj_rec: ObjectRecord,
+) -> tuple[StickyResponse, str]:
+    """Construct a full StickyResponse with access manifest, capabilities and doc summary."""
+    manifest = await build_access_manifest(session, caller, sticky.id)
+    caps = await evaluate_capabilities(session, caller, sticky.id)
+    promoted_to_doc: PromotedDocSummary | None = None
+    if sticky.promoted_to_doc_id is not None:
+        promoted_to_doc = await _resolve_promoted_doc_summary(
+            session, caller, sticky.promoted_to_doc_id
+        )
+    return _assemble_sticky_response(
+        sticky,
+        obj_rec,
+        manifest=manifest,
+        caps=caps,
+        promoted_to_doc=promoted_to_doc,
+    )
+
+
+def _boundary_allows_workspace(caller: PrincipalContext, active_ws_id: uuid.UUID) -> bool:
+    """Return True unless caller has a workspace-restricted CredentialBoundary excluding active."""
+    boundary = caller.credential_boundary
+    if boundary is None:
+        return True
+    ws_allowlist = getattr(boundary, "workspace_allowlist", None)
+    allows_ws_fn = getattr(boundary, "allows_workspace", None)
+    return not (ws_allowlist and callable(allows_ws_fn) and not allows_ws_fn(active_ws_id))
+
+
+def _passes_scope_confinement(
+    caller: PrincipalContext,
+    project_id: uuid.UUID | None,
+) -> bool:
+    """Enforce ephemeral project confinement and credential boundary project allowlists."""
+    if caller.ephemeral_project_id is not None and project_id != caller.ephemeral_project_id:
+        return False
+    boundary = caller.credential_boundary
+    if boundary is None:
+        return True
+    allows_project_fn = getattr(boundary, "allows_project", None)
+    is_project_scoped = (
+        getattr(boundary, "scope_tier", None) == "project"
+        or bool(getattr(boundary, "project_allowlist", None))
+        or bool(getattr(boundary, "allowed_project_ids", None))
+    )
+    if project_id is None and is_project_scoped:
+        return False
+    return not (
+        project_id is not None
+        and callable(allows_project_fn)
+        and not allows_project_fn(project_id)
+    )
+
+
+async def _is_batch_principal_active(
+    session: AsyncSession,
+    principal_id: uuid.UUID,
+    active_ws_id: uuid.UUID,
+    principals_by_id: Mapping[uuid.UUID, Principal],
+) -> bool:
+    """Check whether principal_id is ACTIVE in active_ws_id using batch cache with SQL fallback."""
+    princ = principals_by_id.get(principal_id)
+    if princ is not None:
+        if princ.status != "ACTIVE":
+            return False
+        if princ.workspace_id == active_ws_id:
+            return True
+    return bool(
+        await session.scalar(
+            text("SELECT public.app_is_active_principal_in_workspace(:pid, :ws_id)"),
+            {"pid": principal_id, "ws_id": active_ws_id},
+        )
+    )
+
+
+def _batch_evaluate_sticky_capabilities(  # noqa: PLR0913
+    caller: PrincipalContext,
+    sticky: Sticky,
+    batch: HydratedManifestBatch,
+    *,
+    human_all_pids: set[uuid.UUID],
+    agent_all_pids: set[uuid.UUID],
+    effective_token_mask: Capability,
+) -> Capability:
+    """Evaluate caller capabilities for one sticky from hydrated ERA, closure, and boundary."""
+    if effective_token_mask == Capability.NONE:
+        return Capability.NONE
+    if not _passes_scope_confinement(caller, sticky.project_id):
+        return Capability.NONE
+
+    human_allow = 0
+    human_deny = 0
+    agent_allow = 0
+    agent_deny = 0
+    for era_row in batch.raw_era_by_object.get(sticky.id, ()):
+        if era_row.principal_id in human_all_pids:
+            human_allow |= era_row.allow_mask
+            human_deny |= era_row.deny_mask
+        if era_row.principal_id in agent_all_pids:
+            agent_allow |= era_row.allow_mask
+            agent_deny |= era_row.deny_mask
+
+    human_mask = Capability((human_allow & (~human_deny)) & int(Capability.ALL))
+    if caller.agent_principal_id is None:
+        base_caps = Capability(human_mask & effective_token_mask)
+    else:
+        agent_mask = Capability((agent_allow & (~agent_deny)) & int(Capability.ALL))
+        base_caps = Capability(human_mask & agent_mask & effective_token_mask)
+
+    if caller.credential_boundary is not None:
+        return Capability(base_caps & caller.credential_boundary.capability_mask)
+    return base_caps
+
+
+async def _batch_resolve_promoted_doc_summaries(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    promoted_doc_ids: Sequence[uuid.UUID],
+) -> dict[uuid.UUID, PromotedDocSummary]:
+    """Batch-fetch readable promoted Docs and their root Pages in 2 total SQL queries."""
+    if not promoted_doc_ids:
+        return {}
+
+    doc_rows = (
+        await session.execute(
+            select(Doc, ObjectRecord.canonical_key)
+            .join(ObjectRecord, ObjectRecord.id == Doc.id)
+            .where(
+                Doc.id.in_(promoted_doc_ids),
+                ObjectRecord.deleted_at.is_(None),
+            )
+        )
+    ).all()
+    docs_by_id: dict[uuid.UUID, tuple[Doc, str | None]] = {
+        doc_entity.id: (doc_entity, doc_ckey)
+        for doc_entity, doc_ckey in doc_rows
+        if _passes_scope_confinement(caller, doc_entity.project_id)
+    }
+
+    readable_doc_ids = list(docs_by_id.keys())
+    root_pages_by_doc_id: dict[uuid.UUID, tuple[uuid.UUID, str | None]] = {}
+    if readable_doc_ids:
+        page_rows = (
+            await session.execute(
+                select(Page.doc_id, Page.id, ObjectRecord.canonical_key)
+                .join(ObjectRecord, ObjectRecord.id == Page.id)
+                .where(
+                    Page.doc_id.in_(readable_doc_ids),
+                    ObjectRecord.deleted_at.is_(None),
+                )
+                .order_by(
+                    Page.doc_id.asc(),
+                    Page.parent_page_id.is_(None).desc(),
+                    Page.sort_rank.collate("C").asc(),
+                    Page.id.asc(),
+                )
+            )
+        ).all()
+        for p_doc_id, p_id, p_ckey in page_rows:
+            if p_doc_id not in root_pages_by_doc_id:
+                root_pages_by_doc_id[p_doc_id] = (p_id, p_ckey)
+
+    summaries: dict[uuid.UUID, PromotedDocSummary] = {}
+    for doc_id in promoted_doc_ids:
+        doc_entry = docs_by_id.get(doc_id)
+        if doc_entry is None:
+            summaries[doc_id] = PromotedDocSummary(restricted=True)
+            continue
+        doc_entity, doc_ckey = doc_entry
+        page_entry = root_pages_by_doc_id.get(doc_id)
+        summaries[doc_id] = PromotedDocSummary(
+            id=doc_entity.id,
+            canonical_key=doc_ckey,
+            title=doc_entity.title,
+            restricted=False,
+            root_page_id=page_entry[0] if page_entry else None,
+            root_page_canonical_key=page_entry[1] if page_entry else None,
+        )
+    return summaries
+
+
+async def _build_sticky_responses_batch(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    rows: Sequence[Row[tuple[Sticky, ObjectRecord]] | tuple[Sticky, ObjectRecord]],
+) -> list[StickyResponse]:
+    """Batch-hydrate AccessManifests, capabilities, and promoted Docs for sticky listings."""
+    if not rows:
+        return []
+
+    active_ws_id = resolve_active_workspace_id(session, caller)
+    token_mask = parse_token_scope_mask(caller.token_scopes)
+    if token_mask == Capability.NONE or not _boundary_allows_workspace(caller, active_ws_id):
+        return []
+
+    sticky_ids = [sticky.id for sticky, _ in rows]
+    promoted_doc_ids = list(
+        dict.fromkeys(
+            sticky.promoted_to_doc_id
+            for sticky, _ in rows
+            if sticky.promoted_to_doc_id is not None
+        )
+    )
+    batch = await hydrate_access_manifest_batch(
+        session,
+        caller,
+        sticky_ids,
+        extra_scope_ids=promoted_doc_ids,
+    )
+
+    human_active = await _is_batch_principal_active(
+        session, caller.principal_id, active_ws_id, batch.principals_by_id
+    )
+    agent_active = (
+        await _is_batch_principal_active(
+            session, caller.agent_principal_id, active_ws_id, batch.principals_by_id
+        )
+        if human_active and caller.agent_principal_id is not None
+        else human_active
+    )
+    if not (human_active and agent_active):
+        return []
+
+    human_all_pids = {caller.principal_id} | batch.ancestors_by_member.get(
+        caller.principal_id, set()
+    )
+    agent_all_pids = (
+        {caller.agent_principal_id}
+        | batch.ancestors_by_member.get(caller.agent_principal_id, set())
+        if caller.agent_principal_id is not None
+        else set()
+    )
+
+    visible_rows: list[tuple[Sticky, ObjectRecord, Capability]] = []
+    for sticky, obj_rec in rows:
+        caps = _batch_evaluate_sticky_capabilities(
+            caller,
+            sticky,
+            batch,
+            human_all_pids=human_all_pids,
+            agent_all_pids=agent_all_pids,
+            effective_token_mask=token_mask,
+        )
+        if Capability.VIEW in caps:
+            visible_rows.append((sticky, obj_rec, caps))
+
+    if not visible_rows:
+        return []
+
+    visible_doc_ids = list(
+        dict.fromkeys(
+            sticky.promoted_to_doc_id
+            for sticky, _, _ in visible_rows
+            if sticky.promoted_to_doc_id is not None
+        )
+    )
+    doc_summaries = await _batch_resolve_promoted_doc_summaries(session, caller, visible_doc_ids)
+
+    results: list[StickyResponse] = []
+    for sticky, obj_rec, caps in visible_rows:
+        manifest = assemble_access_manifest_for_object(sticky.id, caller, caps, batch)
+        promoted_to_doc = (
+            doc_summaries[sticky.promoted_to_doc_id]
+            if sticky.promoted_to_doc_id is not None
+            else None
+        )
+        resp, _ = _assemble_sticky_response(
+            sticky,
+            obj_rec,
+            manifest=manifest,
+            caps=caps,
+            promoted_to_doc=promoted_to_doc,
+        )
+        results.append(resp)
+    return results
 
 
 async def ensure_sticky_feature_enabled(
@@ -463,8 +746,17 @@ async def list_project_stickies(
     project_ref: str,
     *,
     include_promoted: bool = True,
+    limit: int = _DEFAULT_PROJECT_STICKIES_LIMIT,
 ) -> list[StickyResponse]:
     """List stickies for a project ordered by sort_rank COLLATE 'C'."""
+    if limit < _MIN_PAGE_LIMIT or limit > _MAX_PROJECT_STICKIES:
+        raise ProblemException(
+            code="INVALID_LIMIT",
+            status=422,
+            title="Invalid Limit",
+            detail=f"Limit must be between {_MIN_PAGE_LIMIT} and {_MAX_PROJECT_STICKIES}",
+        )
+
     project = await get_project_or_404(session, caller, project_ref)
     await require_capability(session, caller, project.id, Capability.VIEW)
     await require_project_feature(session, project, "project_stickies", label="Project stickies")
@@ -481,16 +773,9 @@ async def list_project_stickies(
     if not include_promoted:
         stmt = stmt.where(Sticky.promoted_to_doc_id.is_(None))
 
-    stmt = stmt.order_by(Sticky.sort_rank.collate("C").asc(), Sticky.id.asc())
+    stmt = stmt.order_by(Sticky.sort_rank.collate("C").asc(), Sticky.id.asc()).limit(limit)
     rows = (await session.execute(stmt)).all()
-
-    results: list[StickyResponse] = []
-    for sticky, obj_rec in rows:
-        caps = await evaluate_capabilities(session, caller, sticky.id)
-        if Capability.VIEW in caps:
-            resp, _ = await _build_sticky_response(session, caller, sticky, obj_rec)
-            results.append(resp)
-    return results
+    return await _build_sticky_responses_batch(session, caller, rows)
 
 
 async def list_workspace_stickies(
@@ -538,13 +823,7 @@ async def list_workspace_stickies(
 
     has_more = len(rows) > limit
     target_rows = rows[:limit]
-
-    items: list[StickyResponse] = []
-    for sticky, obj_rec in target_rows:
-        caps = await evaluate_capabilities(session, caller, sticky.id)
-        if Capability.VIEW in caps:
-            resp, _ = await _build_sticky_response(session, caller, sticky, obj_rec)
-            items.append(resp)
+    items = await _build_sticky_responses_batch(session, caller, target_rows)
 
     next_cursor = None
     if has_more and target_rows:
