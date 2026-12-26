@@ -1,0 +1,43 @@
+All checks passed!
+9 files already formatted
+Success: no issues found in 9 source files
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1657 files, 7484 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (94 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-892-7c47a684/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+OK: All 132 migrations valid. Single head: p6_66_ephemeral_mcp_token_ttl_3600s
+👍 === 1. RENDERED CONTEXT ===
+👍 Catalog: kb-lemma-report/v1 | spec_tree_sha256: 94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4
+Lemmas Evaluated: 32/32 PROVEN | Canaries Killed: 23/23 | DRT: 512 samples (0 mismatches)
+Fixture: (none) (0 chains, 0 violations)
+Receipt: kb-lemma-receipt/v1 | sha256=1084a76167b244ddbaf827c26fe67340c05f944ab94c7eeb1f96e8545a95736c | verdict=PROVEN
+SMT-LIB2 Export: (none)
+👍
+👍 === 2. TOOL TRACE ===
+👍 Calls: 2; Tools: lemma_dag.prove_all, lemma_drt.run_suite
+👍
+👍 === 3. LATENCY & TOKENS ===
+👍 TTFT: N/A | Total: 52.1ms | Tokens: 0 in, 0 out
+👍
+👍 === 4. SCHEMA & POLICY STATUS ===
+👍 Valid: true (valid: true) | Status: PROVEN
+👍 Detail: 32/32 lemmas proven; 23/23 canaries killed; 0 AMEP chains verified

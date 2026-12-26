@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import datetime as dt
 import logging
+import math
 import os
 import time
 import uuid
@@ -31,6 +32,16 @@ from database.models.workflow import (
     WorkflowTransitionHook,
 )
 from database.session import RLSContext, RLSSessionFactory
+from kanban.security.ephemeral_mcp_tokens import (
+    ALLOWED_EPHEMERAL_TOOLS as _EPH_ALLOWED_TOOLS,
+)
+from kanban.security.ephemeral_mcp_tokens import (
+    MAX_ALLOWED_EPHEMERAL_TOOLS,
+    MAX_EPHEMERAL_TTL_SECONDS,
+    mint_ephemeral_token,
+    renew_ephemeral_token,
+    revoke_ephemeral_tokens_by_execution,
+)
 from kanban.security.lemmas.attenuation import (
     ALLOWED_EPHEMERAL_TOOLS,
     MAX_DELEGATION_DEPTH,
@@ -73,6 +84,7 @@ __all__ = [
     "GateRunner",
     "GateWorkerRunner",
     "attest_gate_dispatch_attenuation",
+    "resolve_ephemeral_gate_ttl_seconds",
     "start_gate_worker",
 ]
 
@@ -123,6 +135,19 @@ class GateAttenuationViolationError(RuntimeError):
         self.failed_lemma = failed_lemma
         self.detail = detail
         self.receipt = receipt
+
+
+def resolve_ephemeral_gate_ttl_seconds(timeout_ms: float | None) -> int:
+    """Compute ephemeral gate token TTL in seconds aligned with timeout_ms up to 3600s."""
+    if timeout_ms is None or isinstance(timeout_ms, bool):
+        return MAX_EPHEMERAL_TTL_SECONDS
+    try:
+        numeric_ms = float(timeout_ms)
+    except (TypeError, ValueError):
+        return MAX_EPHEMERAL_TTL_SECONDS
+    if not math.isfinite(numeric_ms) or numeric_ms <= 0:
+        return 1
+    return min(MAX_EPHEMERAL_TTL_SECONDS, max(1, math.ceil(numeric_ms / 1000.0)))
 
 
 def _extract_attr_or_key(source: object, key: str) -> object:
@@ -698,6 +723,7 @@ class GateWorkerRunner:
         )
         self._active_invocations: set[uuid.UUID] = set()
         self._execution_contexts: dict[uuid.UUID, dict[str, Any]] = {}
+        self._active_ephemeral_tokens: dict[uuid.UUID, str] = {}
 
     @property
     def active_invocations(self) -> frozenset[uuid.UUID]:
@@ -755,6 +781,93 @@ class GateWorkerRunner:
             token_scopes=("session",),
             aal_level=2,
         )
+
+    async def _mint_execution_ephemeral_token(self, item: dict[str, Any]) -> str | None:
+        """Mint an execution-bound ephemeral MCP token aligned to timeout_ms up to 3600s."""
+        if self.session_factory is None:
+            return None
+        ws_id = item.get("workspace_id")
+        exec_id = item.get("execution_id")
+        inv_pid = item.get("invoking_principal_id")
+        agent_pid = item.get("agent_principal_id")
+        proj_id = item.get("project_id")
+        if not (
+            isinstance(ws_id, uuid.UUID)
+            and isinstance(exec_id, uuid.UUID)
+            and isinstance(inv_pid, uuid.UUID)
+            and isinstance(agent_pid, uuid.UUID)
+            and isinstance(proj_id, uuid.UUID)
+        ):
+            return None
+
+        ttl_seconds = resolve_ephemeral_gate_ttl_seconds(item.get("timeout_ms"))
+        raw_tools = item.get("allowed_tools")
+        allowed_tools: list[str] | None = None
+        if isinstance(raw_tools, (list, tuple, set, frozenset)):
+            filtered = [str(t) for t in raw_tools if str(t) in _EPH_ALLOWED_TOOLS]
+            if filtered:
+                allowed_tools = filtered[:MAX_ALLOWED_EPHEMERAL_TOOLS]
+
+        admin_ctx = self._build_admin_ctx(exec_id)
+        async with self.session_factory.session(admin_ctx) as session:
+            _record, token = await mint_ephemeral_token(
+                session,
+                workspace_id=ws_id,
+                execution_id=exec_id,
+                invoking_principal_id=inv_pid,
+                agent_principal_id=agent_pid,
+                project_id=proj_id,
+                allowed_tools=allowed_tools,
+                ttl_seconds=ttl_seconds,
+            )
+            if hasattr(session, "commit"):
+                await session.commit()
+        return token
+
+    async def _renew_execution_ephemeral_token(
+        self,
+        execution_id: uuid.UUID,
+        token: str,
+        timeout_ms: float | None,
+    ) -> None:
+        """Renew active execution ephemeral token without resetting calls_used."""
+        if self.session_factory is None:
+            return
+        ttl_seconds = resolve_ephemeral_gate_ttl_seconds(timeout_ms)
+        admin_ctx = self._build_admin_ctx(execution_id)
+        async with self.session_factory.session(admin_ctx) as session:
+            await renew_ephemeral_token(
+                session,
+                token=token,
+                ttl_seconds=ttl_seconds,
+            )
+            if hasattr(session, "commit"):
+                await session.commit()
+
+    async def _revoke_execution_ephemeral_tokens(self, execution_id: uuid.UUID) -> int:
+        """Immediately revoke all ephemeral MCP tokens bound to execution_id."""
+        if self.session_factory is None:
+            return 0
+        admin_ctx = self._build_admin_ctx(execution_id)
+        async with self.session_factory.session(admin_ctx) as session:
+            revoked = await revoke_ephemeral_tokens_by_execution(
+                session,
+                execution_id=execution_id,
+            )
+            if hasattr(session, "commit"):
+                await session.commit()
+            return revoked
+
+    async def _revoke_execution_ephemeral_tokens_safe(self, execution_id: uuid.UUID) -> None:
+        """Best-effort shield-safe ephemeral token revocation for finally cleanup."""
+        try:
+            await self._revoke_execution_ephemeral_tokens(execution_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Error revoking ephemeral tokens for execution %s: %s",
+                execution_id,
+                scrub_text(str(exc)),
+            )
 
     async def record_decision(
         self, execution_id: object, hook_id: object, decision: object
@@ -1252,14 +1365,32 @@ class GateWorkerRunner:
             for inv in raw_candidates:
                 agent_pid = None
                 agent_def_id = None
+                invoking_pid = None
+                project_id = None
+                allowed_tools: list[str] | None = None
                 hook = None
                 project = None
                 agent_def = None
+                execution_row = None
                 provider_timeout_ms = None
                 if hasattr(session, "get"):
                     try:
+                        execution_row = await session.get(
+                            WorkflowTransitionExecution, inv.execution_id
+                        )
+                        if execution_row is not None:
+                            raw_inv_pid = getattr(execution_row, "invoking_principal_id", None)
+                            if isinstance(raw_inv_pid, uuid.UUID):
+                                invoking_pid = raw_inv_pid
+                            raw_exec_proj = getattr(execution_row, "project_id", None)
+                            if isinstance(raw_exec_proj, uuid.UUID):
+                                project_id = raw_exec_proj
                         hook = await session.get(WorkflowTransitionHook, inv.hook_id)
                         if hook:
+                            if project_id is None and isinstance(
+                                getattr(hook, "project_id", None), uuid.UUID
+                            ):
+                                project_id = hook.project_id
                             if hook.project_id is not None:
                                 project = await session.get(Project, hook.project_id)
                             if hook.agent_definition_id is not None:
@@ -1268,7 +1399,12 @@ class GateWorkerRunner:
                                     AgentDefinition, hook.agent_definition_id
                                 )
                                 if agent_def:
-                                    agent_pid = agent_def.principal_id
+                                    raw_agent_pid = getattr(agent_def, "principal_id", None)
+                                    if isinstance(raw_agent_pid, uuid.UUID):
+                                        agent_pid = raw_agent_pid
+                                    raw_mcp_tools = getattr(agent_def, "mcp_allowed_tools", None)
+                                    if isinstance(raw_mcp_tools, (list, tuple, set, frozenset)):
+                                        allowed_tools = [str(t) for t in raw_mcp_tools]
                                     if agent_def.provider_kind:
                                         prov_stmt = (
                                             select(AIProviderConfig)
@@ -1317,9 +1453,12 @@ class GateWorkerRunner:
                     "execution_id": inv.execution_id,
                     "hook_id": inv.hook_id,
                     "workspace_id": getattr(inv, "workspace_id", bound_ws),
+                    "project_id": project_id,
+                    "invoking_principal_id": invoking_pid,
                     "agent_definition_id": agent_def_id,
                     "agent_principal_id": agent_pid,
                     "admin_principal_id": bound_pid,
+                    "allowed_tools": allowed_tools,
                     "deadline_at": deadline,
                     "started_at": getattr(inv, "started_at", now),
                     "timeout_ms": timeout_ms,
@@ -1383,13 +1522,22 @@ class GateWorkerRunner:
                 "timeout_ms": item.get("timeout_ms"),
             }
             heartbeat_task: asyncio.Task[None] | None = None
+            minted_token: str | None = None
             try:
+                minted_token = await self._mint_execution_ephemeral_token(item)
+                if minted_token is not None:
+                    event["ephemeral_token"] = minted_token
+                    self._active_ephemeral_tokens[exec_id] = minted_token
+
                 heartbeat_task = asyncio.create_task(
                     self._heartbeat_lease(
                         invocation_id=inv_id,
                         workspace_id=item["workspace_id"],
                         admin_principal_id=item["admin_principal_id"],
                         deadline_at=item.get("deadline_at"),
+                        execution_id=exec_id,
+                        ephemeral_token=minted_token,
+                        timeout_ms=item.get("timeout_ms"),
                     )
                 )
 
@@ -1431,19 +1579,27 @@ class GateWorkerRunner:
                     heartbeat_task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await heartbeat_task
+                if minted_token is not None:
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await asyncio.shield(self._revoke_execution_ephemeral_tokens_safe(exec_id))
+                self._active_ephemeral_tokens.pop(exec_id, None)
                 self._active_invocations.discard(inv_id)
                 self._execution_contexts.pop(exec_id, None)
 
         return handled
 
-    async def _heartbeat_lease(
+    async def _heartbeat_lease(  # noqa: PLR0913
         self,
         invocation_id: uuid.UUID,
         workspace_id: uuid.UUID,
         admin_principal_id: uuid.UUID,
         deadline_at: dt.datetime | None = None,
+        *,
+        execution_id: uuid.UUID | None = None,
+        ephemeral_token: str | None = None,
+        timeout_ms: float | None = None,
     ) -> None:
-        """Periodically renew worker claim lease on workflow_hook_invocations."""
+        """Periodically renew worker claim lease and active ephemeral token."""
         while True:
             await asyncio.sleep(self.heartbeat_interval_s)
             if invocation_id not in self._active_invocations:
@@ -1483,6 +1639,12 @@ class GateWorkerRunner:
                         )
                         if hasattr(session, "commit"):
                             await session.commit()
+                if ephemeral_token is not None and execution_id is not None:
+                    await self._renew_execution_ephemeral_token(
+                        execution_id,
+                        ephemeral_token,
+                        timeout_ms,
+                    )
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Lease heartbeat iteration failed for %s: %s", invocation_id, exc)
 

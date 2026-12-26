@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import secrets
 import time
 from dataclasses import replace
@@ -44,12 +45,13 @@ __all__ = [
     "generate_ephemeral_mcp_token",
     "introspect_and_consume_ephemeral_token",
     "mint_ephemeral_token",
+    "renew_ephemeral_token",
     "revoke_ephemeral_tokens_by_execution",
     "verify_ephemeral_delegation_chain",
 ]
 
 EPHEMERAL_TOKEN_PREFIX: Final[str] = "kb_agt_eph_"  # noqa: S105
-MAX_EPHEMERAL_TTL_SECONDS: Final[int] = 120
+MAX_EPHEMERAL_TTL_SECONDS: Final[int] = 3600
 MAX_EPHEMERAL_CALLS: Final[int] = 25
 MAX_ALLOWED_EPHEMERAL_TOOLS: Final[int] = 4
 
@@ -89,9 +91,9 @@ async def _verify_active_execution_binding(  # noqa: PLR0913
     invoking_principal_id: uuid.UUID,
     agent_principal_id: uuid.UUID,
     project_id: uuid.UUID,
-) -> None:
-    """Verify execution_id is active and bound to a hook whose agent_definition owns agent."""
-    execution = await session.get(WorkflowTransitionExecution, execution_id)
+) -> datetime | None:
+    """Verify execution_id is active and bound to hook; return active invocation deadline_at."""
+    execution = await session.get(WorkflowTransitionExecution, execution_id, populate_existing=True)
     if execution is None:
         raise ProblemException(
             code="INVALID_EXECUTION",
@@ -128,7 +130,27 @@ async def _verify_active_execution_binding(  # noqa: PLR0913
 
     hook_binding_stmt = text(
         """
-        SELECT 1
+        SELECT
+            (
+                SELECT whi.deadline_at
+                FROM workflow_hook_invocations whi
+                WHERE whi.execution_id = :exec_id
+                  AND whi.hook_id = wth.id
+                  AND whi.workspace_id = :ws_id
+                  AND whi.status = 'running'
+                ORDER BY whi.started_at DESC
+                LIMIT 1
+            ) AS inv_deadline_at,
+            (
+                SELECT whi.output_json->>'deadline_at'
+                FROM workflow_hook_invocations whi
+                WHERE whi.execution_id = :exec_id
+                  AND whi.hook_id = wth.id
+                  AND whi.workspace_id = :ws_id
+                  AND whi.status = 'running'
+                ORDER BY whi.started_at DESC
+                LIMIT 1
+            ) AS inv_output_deadline_at
         FROM workflow_transition_hooks wth
         JOIN agent_definitions ad ON ad.id = wth.agent_definition_id
         WHERE wth.workspace_id = :ws_id
@@ -150,6 +172,16 @@ async def _verify_active_execution_binding(  # noqa: PLR0913
                     AND whi.status = 'running'
               )
           )
+        ORDER BY (
+            EXISTS (
+                SELECT 1
+                FROM workflow_hook_invocations whi
+                WHERE whi.execution_id = :exec_id
+                  AND whi.hook_id = wth.id
+                  AND whi.workspace_id = :ws_id
+                  AND whi.status = 'running'
+            )
+        ) DESC
         LIMIT 1
         """
     )
@@ -176,6 +208,20 @@ async def _verify_active_execution_binding(  # noqa: PLR0913
                 "agent_definition_id owns agent_principal_id."
             ),
         )
+
+    raw_deadline, raw_output_deadline = bound_hook[0], bound_hook[1]
+    execution_deadline: datetime | None = None
+    if isinstance(raw_deadline, datetime):
+        execution_deadline = (
+            raw_deadline if raw_deadline.tzinfo is not None else raw_deadline.replace(tzinfo=UTC)
+        )
+    elif isinstance(raw_output_deadline, str) and raw_output_deadline.strip():
+        with contextlib.suppress(ValueError):
+            parsed_dl = datetime.fromisoformat(raw_output_deadline.strip())
+            execution_deadline = (
+                parsed_dl if parsed_dl.tzinfo is not None else parsed_dl.replace(tzinfo=UTC)
+            )
+    return execution_deadline
 
 
 def _expiry_to_mono_ns(expires_at: datetime, now_utc: datetime, now_ns: int) -> int:
@@ -204,12 +250,24 @@ def verify_ephemeral_delegation_chain(  # noqa: PLR0913
     parent_active: bool = True,
     execution_active: bool = True,
     parent_step: DelegationStep | None = None,
+    execution_deadline: datetime | None = None,
+    issued_at_utc: datetime | None = None,
     now_utc: datetime | None = None,
 ) -> None:
     """Validate an ephemeral token delegation chain via AMEP I1..I6 (raises on violation)."""
     eff_now_utc = datetime.now(UTC) if now_utc is None else now_utc
     now_ns = time.monotonic_ns()
     exp_ns = _expiry_to_mono_ns(expires_at, eff_now_utc, now_ns)
+    eff_issued_ns = (
+        _expiry_to_mono_ns(issued_at_utc, eff_now_utc, now_ns)
+        if issued_at_utc is not None
+        else now_ns
+    )
+    exec_deadline_ns = (
+        _expiry_to_mono_ns(execution_deadline, eff_now_utc, now_ns)
+        if execution_deadline is not None
+        else None
+    )
     remaining = max_calls - calls_used
     if parent_step is not None:
         root_step = (
@@ -217,7 +275,20 @@ def verify_ephemeral_delegation_chain(  # noqa: PLR0913
             if (parent_active and execution_active)
             else replace(parent_step, active=False)
         )
+        if exec_deadline_ns is not None:
+            capped_parent_exp = (
+                min(root_step.expires_at_mono_ns, exec_deadline_ns)
+                if root_step.expires_at_mono_ns is not None
+                else exec_deadline_ns
+            )
+            root_step = replace(root_step, expires_at_mono_ns=capped_parent_exp)
     else:
+        default_root_exp = max(exp_ns, now_ns + MAX_EPHEMERAL_TTL_SECONDS * 1_000_000_000)
+        root_exp_ns = (
+            min(default_root_exp, exec_deadline_ns)
+            if exec_deadline_ns is not None
+            else default_root_exp
+        )
         root_step = DelegationStep(
             step_kind="workflow_execution",
             credential_id=execution_id,
@@ -229,7 +300,7 @@ def verify_ephemeral_delegation_chain(  # noqa: PLR0913
             capability_mask=int(Capability.VIEW),
             allowed_tools=ALLOWED_EPHEMERAL_TOOLS,
             remaining_calls=MAX_EPHEMERAL_CALLS,
-            expires_at_mono_ns=max(exp_ns, now_ns + MAX_EPHEMERAL_TTL_SECONDS * 1_000_000_000),
+            expires_at_mono_ns=root_exp_ns,
             depth=0,
             max_depth=MAX_DELEGATION_DEPTH,
             active=parent_active and execution_active,
@@ -246,7 +317,7 @@ def verify_ephemeral_delegation_chain(  # noqa: PLR0913
         capability_mask=int(Capability.VIEW),
         allowed_tools=frozenset(allowed_tools),
         remaining_calls=remaining,
-        issued_at_mono_ns=now_ns,
+        issued_at_mono_ns=eff_issued_ns,
         expires_at_mono_ns=exp_ns,
         depth=root_step.depth + 1,
         max_depth=root_step.max_depth,
@@ -290,8 +361,11 @@ def _enforce_ephemeral_attenuation_or_raise(  # noqa: PLR0913
     expires_at: datetime,
     parent_step: DelegationStep | None,
     now_utc: datetime,
+    calls_used: int = 0,
+    execution_deadline: datetime | None = None,
+    issued_at_utc: datetime | None = None,
 ) -> None:
-    """Validate mint-time AMEP I1..I6 chain and translate failures to RFC 7807 exceptions."""
+    """Validate mint/renew AMEP I1..I6 chain and translate failures to RFC 7807 exceptions."""
     try:
         verify_ephemeral_delegation_chain(
             token_fingerprint=fingerprint_token_12(token),
@@ -302,9 +376,11 @@ def _enforce_ephemeral_attenuation_or_raise(  # noqa: PLR0913
             project_id=project_id,
             allowed_tools=allowed_tools,
             max_calls=max_calls,
-            calls_used=0,
+            calls_used=calls_used,
             expires_at=expires_at,
             parent_step=parent_step,
+            execution_deadline=execution_deadline,
+            issued_at_utc=issued_at_utc,
             now_utc=now_utc,
         )
     except DelegationRevokedError as exc:
@@ -326,7 +402,7 @@ def _enforce_ephemeral_attenuation_or_raise(  # noqa: PLR0913
         ) from exc
 
 
-async def mint_ephemeral_token(  # noqa: PLR0913
+async def mint_ephemeral_token(  # noqa: C901, PLR0913
     session: AsyncSession,
     *,
     workspace_id: uuid.UUID,
@@ -341,9 +417,16 @@ async def mint_ephemeral_token(  # noqa: PLR0913
 ) -> tuple[McpEphemeralToken, str]:
     """Mint a short-lived ephemeral read-only MCP token bound to execution and triple intersection.
 
-    Enforces TTL <= 120s, max_calls <= 25, 4-tool read-only subset, and active principals.
+    Enforces TTL <= 3600s capped by execution_deadline and parent credential,
+    max_calls <= 25, 4-tool read-only subset, and active principals.
     """
-    if ttl_seconds <= 0 or ttl_seconds > MAX_EPHEMERAL_TTL_SECONDS:
+    raw_ttl: object = ttl_seconds
+    if (
+        isinstance(raw_ttl, bool)
+        or not isinstance(raw_ttl, int)
+        or raw_ttl <= 0
+        or raw_ttl > MAX_EPHEMERAL_TTL_SECONDS
+    ):
         raise ProblemException(
             code="INVALID_EXPIRATION",
             status=422,
@@ -351,7 +434,13 @@ async def mint_ephemeral_token(  # noqa: PLR0913
             detail=f"Ephemeral TTL must be between 1 and {MAX_EPHEMERAL_TTL_SECONDS} seconds.",
         )
 
-    if max_calls < 1 or max_calls > MAX_EPHEMERAL_CALLS:
+    raw_max_calls: object = max_calls
+    if (
+        isinstance(raw_max_calls, bool)
+        or not isinstance(raw_max_calls, int)
+        or raw_max_calls < 1
+        or raw_max_calls > MAX_EPHEMERAL_CALLS
+    ):
         raise ProblemException(
             code="INVALID_CALL_BUDGET",
             status=422,
@@ -404,7 +493,7 @@ async def mint_ephemeral_token(  # noqa: PLR0913
         )
 
     # Validate agent principal
-    agent_principal = await session.get(Principal, agent_principal_id)
+    agent_principal = await session.get(Principal, agent_principal_id, populate_existing=True)
     if (
         agent_principal is None
         or agent_principal.workspace_id != workspace_id
@@ -419,7 +508,7 @@ async def mint_ephemeral_token(  # noqa: PLR0913
         )
 
     # Validate invoking principal
-    invoking_principal = await session.get(Principal, invoking_principal_id)
+    invoking_principal = await session.get(Principal, invoking_principal_id, populate_existing=True)
     if (
         invoking_principal is None
         or invoking_principal.workspace_id != workspace_id
@@ -443,7 +532,7 @@ async def mint_ephemeral_token(  # noqa: PLR0913
         )
 
     # Validate active workflow transition execution and hook-to-agent binding (KAN-63 / Action 3)
-    await _verify_active_execution_binding(
+    execution_deadline = await _verify_active_execution_binding(
         session,
         workspace_id=workspace_id,
         execution_id=execution_id,
@@ -454,7 +543,17 @@ async def mint_ephemeral_token(  # noqa: PLR0913
 
     token, token_sha256 = generate_ephemeral_mcp_token()
     now = datetime.now(UTC)
-    expires_at = now + timedelta(seconds=ttl_seconds)
+    max_ttl_deadline = now + timedelta(seconds=MAX_EPHEMERAL_TTL_SECONDS)
+    expires_at = min(now + timedelta(seconds=ttl_seconds), max_ttl_deadline)
+    if execution_deadline is not None:
+        if execution_deadline <= now:
+            raise ProblemException(
+                code="INVALID_EXPIRATION",
+                status=422,
+                title="Invalid Expiration",
+                detail="Bound execution deadline has already expired.",
+            )
+        expires_at = min(expires_at, execution_deadline)
 
     _enforce_ephemeral_attenuation_or_raise(
         token=token,
@@ -467,6 +566,8 @@ async def mint_ephemeral_token(  # noqa: PLR0913
         max_calls=max_calls,
         expires_at=expires_at,
         parent_step=parent_step,
+        execution_deadline=execution_deadline,
+        issued_at_utc=now,
         now_utc=now,
     )
 
@@ -557,6 +658,183 @@ async def _are_principals_active(
         await session.execute(select(Principal.status).where(Principal.id == agent_principal_id))
     ).scalar_one_or_none()
     return invoker_status == "ACTIVE" and agent_status == "ACTIVE"
+
+
+async def renew_ephemeral_token(
+    session: AsyncSession,
+    *,
+    token: str,
+    ttl_seconds: int = 120,
+    parent_step: DelegationStep | None = None,
+) -> McpEphemeralToken:
+    """Renew an active ephemeral MCP token without resetting calls_used.
+
+    Re-verifies active execution status ('running_sync'/'pending_async'), active invoking
+    and agent principals (AMEP_I6), non-revoked/non-expired token row, and caps
+    expires_at <= min(execution_deadline, created_at + 3600s).
+    """
+    raw_ttl: object = ttl_seconds
+    if (
+        isinstance(raw_ttl, bool)
+        or not isinstance(raw_ttl, int)
+        or raw_ttl <= 0
+        or raw_ttl > MAX_EPHEMERAL_TTL_SECONDS
+    ):
+        raise ProblemException(
+            code="INVALID_EXPIRATION",
+            status=422,
+            title="Invalid Expiration",
+            detail=f"Ephemeral TTL must be between 1 and {MAX_EPHEMERAL_TTL_SECONDS} seconds.",
+        )
+
+    raw_token: object = token
+    if not isinstance(raw_token, str) or not raw_token:
+        raise ProblemException(
+            code="TOKEN_EXPIRED_OR_REVOKED",
+            status=401,
+            title="Token Expired or Revoked",
+            detail="Ephemeral token must be a non-empty string.",
+        )
+
+    digest = hash_mcp_api_key(token)
+    now = datetime.now(UTC)
+
+    stmt = text(
+        "SELECT id, workspace_id, execution_id, invoking_principal_id, "
+        "agent_principal_id, project_id, allowed_tools, max_calls, calls_used, "
+        "expires_at, revoked_at "
+        "FROM introspect_ephemeral_mcp_token(:digest)"
+    )
+    row = (await session.execute(stmt, {"digest": digest})).first()
+    if row is None:
+        raise ProblemException(
+            code="TOKEN_EXPIRED_OR_REVOKED",
+            status=401,
+            title="Token Expired or Revoked",
+            detail="Ephemeral token was not found.",
+        )
+
+    (
+        token_id,
+        workspace_id,
+        execution_id,
+        invoking_principal_id,
+        agent_principal_id,
+        project_id,
+        _allowed_tools,
+        _max_calls,
+        _calls_used,
+        cur_expires_at,
+        revoked_at,
+    ) = row
+    cur_exp_utc = (
+        cur_expires_at if cur_expires_at.tzinfo is not None else cur_expires_at.replace(tzinfo=UTC)
+    )
+    if revoked_at is not None or cur_exp_utc <= now:
+        raise ProblemException(
+            code="TOKEN_EXPIRED_OR_REVOKED",
+            status=401,
+            title="Token Expired or Revoked",
+            detail="Ephemeral token is revoked or already expired.",
+        )
+
+    await _bind_ephemeral_principal_workspace(session, workspace_id, invoking_principal_id)
+
+    agent_principal = await session.get(Principal, agent_principal_id, populate_existing=True)
+    invoking_principal = await session.get(Principal, invoking_principal_id, populate_existing=True)
+    if (
+        agent_principal is None
+        or agent_principal.workspace_id != workspace_id
+        or agent_principal.status != "ACTIVE"
+        or agent_principal.principal_type != "AGENT"
+        or invoking_principal is None
+        or invoking_principal.workspace_id != workspace_id
+        or invoking_principal.status != "ACTIVE"
+    ):
+        raise ProblemException(
+            code="DELEGATION_CHAIN_REVOKED",
+            status=401,
+            title="Delegation Chain Revoked",
+            detail="Invoking or agent principal is no longer active.",
+        )
+
+    execution_deadline = await _verify_active_execution_binding(
+        session,
+        workspace_id=workspace_id,
+        execution_id=execution_id,
+        invoking_principal_id=invoking_principal_id,
+        agent_principal_id=agent_principal_id,
+        project_id=project_id,
+    )
+    if execution_deadline is not None and execution_deadline <= now:
+        raise ProblemException(
+            code="INVALID_EXPIRATION",
+            status=422,
+            title="Invalid Expiration",
+            detail="Bound execution deadline has already expired.",
+        )
+
+    record = (
+        await session.execute(
+            select(McpEphemeralToken)
+            .where(McpEphemeralToken.id == token_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if record is None or record.revoked_at is not None:
+        raise ProblemException(
+            code="TOKEN_EXPIRED_OR_REVOKED",
+            status=401,
+            title="Token Expired or Revoked",
+            detail="Ephemeral token is revoked or unavailable.",
+        )
+    rec_exp_utc = (
+        record.expires_at
+        if record.expires_at.tzinfo is not None
+        else record.expires_at.replace(tzinfo=UTC)
+    )
+    if rec_exp_utc <= now:
+        raise ProblemException(
+            code="TOKEN_EXPIRED_OR_REVOKED",
+            status=401,
+            title="Token Expired or Revoked",
+            detail="Ephemeral token has already expired.",
+        )
+
+    created_at_utc = (
+        record.created_at
+        if record.created_at.tzinfo is not None
+        else record.created_at.replace(tzinfo=UTC)
+    )
+    ceiling = created_at_utc + timedelta(seconds=MAX_EPHEMERAL_TTL_SECONDS)
+    if execution_deadline is not None:
+        ceiling = min(ceiling, execution_deadline)
+
+    requested_expiry = now + timedelta(seconds=ttl_seconds)
+    new_expires_at = min(max(rec_exp_utc, requested_expiry), ceiling)
+
+    _enforce_ephemeral_attenuation_or_raise(
+        token=token,
+        workspace_id=workspace_id,
+        execution_id=execution_id,
+        invoking_principal_id=invoking_principal_id,
+        agent_principal_id=agent_principal_id,
+        project_id=project_id,
+        allowed_tools=list(record.allowed_tools),
+        max_calls=record.max_calls,
+        calls_used=record.calls_used,
+        expires_at=new_expires_at,
+        parent_step=parent_step,
+        execution_deadline=execution_deadline,
+        issued_at_utc=created_at_utc,
+        now_utc=now,
+    )
+
+    record.expires_at = new_expires_at
+    await session.flush()
+    await session.refresh(record)
+    return record
 
 
 async def revoke_ephemeral_tokens_by_execution(

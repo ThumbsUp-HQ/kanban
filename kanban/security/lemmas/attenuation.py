@@ -42,7 +42,7 @@ __all__ = [
 
 MAX_DELEGATION_DEPTH: Final[int] = 4
 MAX_EPHEMERAL_CALLS: Final[int] = 25
-MAX_EPHEMERAL_TTL_NS: Final[int] = 120_000_000_000
+MAX_EPHEMERAL_TTL_NS: Final[int] = 3_600_000_000_000
 MAX_EPHEMERAL_TOOLS: Final[int] = 4
 _MAX_CAPABILITY_MASK: Final[int] = 0xFF
 _FINGERPRINT_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{12}$")
@@ -246,7 +246,7 @@ def _validate_ephemeral_step(step: DelegationStep, idx: int, now_ns: int) -> Non
     if (step.expires_at_mono_ns - ttl_base) > MAX_EPHEMERAL_TTL_NS:
         _raise_att(
             "AMEP_I5",
-            "Ephemeral token TTL exceeds maximum 120 seconds.",
+            "Ephemeral token TTL exceeds maximum 3600 seconds.",
             step_index=idx,
         )
 

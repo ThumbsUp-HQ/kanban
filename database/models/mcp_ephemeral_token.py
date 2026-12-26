@@ -48,7 +48,7 @@ class McpEphemeralToken(Base):
             name="mcp_ephemeral_tokens_calls_used_check",
         ),
         CheckConstraint(
-            "expires_at > created_at AND expires_at <= created_at + interval '120 seconds'",
+            "expires_at > created_at AND expires_at <= created_at + interval '3600 seconds'",
             name="mcp_ephemeral_tokens_ttl_check",
         ),
     )
