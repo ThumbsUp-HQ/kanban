@@ -41,6 +41,7 @@ from kanban.security.scrubber import scrub_text
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.issue_keys import resolve_issue_ref
 from kanban.services.mentions import extract_mentions, resolve_mentions
+from kanban.services.principals import format_principal_handle
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -211,7 +212,7 @@ async def _resolve_authors(
                 )
                 continue
 
-        handle = f"@{ckey.lstrip('@')}" if ckey else f"@{p.display_name.lower().replace(' ', '')}"
+        handle = format_principal_handle(canonical_key=ckey, display_name=p.display_name)
         result[p.id] = AuthorSummary(id=p.id, handle=handle, display_name=p.display_name)
     return result
 

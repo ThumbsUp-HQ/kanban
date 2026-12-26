@@ -1,9 +1,16 @@
- kanban/issues/tree_service.py     | 106 ++++-----
- kanban/resolve/service.py         |  77 ++-----
- kanban/services/assignees.py      | 117 +++-------
- mcp/help.py                       | 449 +++++++++++++++++++++++++++++++++-----
- mcp/resolver.py                   |  42 +++-
- mcp/surfaces/agent/read_ticket.py |  55 ++++-
- mcp/tests/test_lod_help.py        | 206 ++++++++++++++++-
- mcp/tests/test_resolver.py        |  80 ++++++-
- 8 files changed, 838 insertions(+), 294 deletions(-)
+50c1d567efcf7cac1cb6d4fc63253e20da5fe4b9600273f0a925333a47d78146  docs/qa/KAN-878/build-check.txt
+0c8fc31fc9c801ff0a431336abb1056b79769cf49b03bb2cc248649672cf834d  docs/qa/KAN-878/git-diff.patch
+45f25ff9d6a465f5292dc5ec85aa5b66b7f340c354dc2164e7bebdc395fd176c  docs/qa/KAN-878/help-and-principal-samples.yaml
+24637102138a848bb8e4e9455614ff815975bc595ee521c2e97299a12bc34a31  docs/qa/KAN-878/message-to-reality-checker.md
+594df1e08f2b0aeaceb0ddd2b85b4235485ffd28fd9aa20117b7b5d4f6dab525  docs/qa/KAN-878/unit-test-results.txt
+7e194fa326a504acb1029754da4d0e2ca07bde56ce502a83e2726e58033281ed  kanban/issues/tree_service.py
+25616ae6434ea70dfbcfbae1ed0b7cef437be345e33c781c828a975d606f7c77  kanban/resolve/service.py
+7c9817629953bb09c2c0b70328a1528af32502158283b3fd3283892becd7dfa1  kanban/services/assignees.py
+eca48d91746ec286917091259118ac628bdb5ba8316f4b0e2ec6ed7ebaed9bf1  kanban/services/comments.py
+189afd7b0c90a40e7eab27e2cff4cfabc1f3e43ceebff90d6e812c584f6f8380  kanban/services/principals.py
+af1e0e68835dae4a722b2f58c59f98a5790282af0f2e44a966119bbd7a43528c  kanban/tests/resolve/test_principal_resolution.py
+660fb68d2c284bf84658bd66837c8a15cda3e43ffad1cd2f5b6dd60e18e29b6c  mcp/help.py
+d7394bf6684e79f0e4c9038ee71d25b361cfa21816094ed979d8634c13162514  mcp/resolver.py
+7da6c2ac6b2a0cf5f7a50949a9ea6ff5b79d42944aae149d661bb922d6e710df  mcp/surfaces/agent/read_ticket.py
+a4477054e0d006645c7fd98a05f6eec76af2838908b10c59a4a14f7cf28f40ec  mcp/tests/test_lod_help.py
+ff61357f5a17acd75fc14709841fbea833264dd7157e8eeadbeb6c86d85bfa92  mcp/tests/test_resolver.py

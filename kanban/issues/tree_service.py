@@ -659,6 +659,7 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                 project.workspace_id,
                 a_str,
                 caller_principal_id=caller.principal_id,
+                project_id=project.id,
             )
             found_user_id = resolved.id if resolved is not None else None
 

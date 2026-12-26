@@ -110,7 +110,10 @@ def _format_canonical_handle(raw: str) -> str:
     if _UUID_RE.match(stripped):
         return stripped.lower()
     if "@" in stripped:
-        return stripped
+        local = stripped.split("@", 1)[0].lower().replace(" ", "")
+        if local and not _UUID_RE.match(local):
+            return f"@{local}"
+        return ""
     return f"@{stripped}"
 
 

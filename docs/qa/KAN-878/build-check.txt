@@ -16,7 +16,7 @@ Success: no issues found in 1092 source files
 Contracts
 ---------
 
-Analyzed 1677 files, 7604 dependencies.
+Analyzed 1677 files, 7606 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)

@@ -9,7 +9,7 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from database.models.principals import Principal, User
 from database.models.spine import ObjectRecord
@@ -74,6 +74,16 @@ def format_principal_handle(
         if compact and not _is_uuid_str(compact) and "@" not in compact:
             return f"@{compact}"
 
+    # Fallback when canonical_key or display_name is an email (e.g. alice@acme.test)
+    for candidate in (canonical_key, display_name):
+        if candidate is None:
+            continue
+        stripped_cand = str(candidate).strip().lstrip("@")
+        if "@" in stripped_cand:
+            local = stripped_cand.split("@", 1)[0].lower().replace(" ", "")
+            if local and not _is_uuid_str(local):
+                return f"@{local}"
+
     return ""
 
 
@@ -129,12 +139,34 @@ def _disambiguate_email_prefix(
     return []
 
 
+async def _filter_rows_by_project_view(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    rows: list[Any],
+) -> list[Any]:
+    """Filter candidate rows through filter_principals_with_object_view."""
+    if not rows:
+        return []
+    candidate_ids = [r[0].id for r in rows]
+    eligible_res = await session.execute(
+        text(
+            "SELECT pid FROM filter_principals_with_object_view("
+            "  :project_id, CAST(:candidate_ids AS uuid[])"
+            ") AS pid"
+        ),
+        {"project_id": project_id, "candidate_ids": candidate_ids},
+    )
+    eligible_ids = set(eligible_res.scalars().all())
+    return [r for r in rows if r[0].id in eligible_ids]
+
+
 async def resolve_workspace_principal(  # noqa: PLR0911
     session: AsyncSession,
     workspace_id: uuid.UUID | None,
     raw_ref: str | uuid.UUID,
     *,
     caller_principal_id: uuid.UUID | None = None,
+    project_id: uuid.UUID | None = None,
 ) -> list[ResolvedPrincipal]:
     """Resolve an active USER or AGENT principal using 6-tier precedence.
 
@@ -215,7 +247,10 @@ async def resolve_workspace_principal(  # noqa: PLR0911
             base_stmt.where(func.split_part(func.lower(User.email), "@", 1) == clean)
         )
     ).all()
-    return _disambiguate_email_prefix(raw_ref, list(rows))
+    row_list = list(rows)
+    if project_id is not None and row_list:
+        row_list = await _filter_rows_by_project_view(session, project_id, row_list)
+    return _disambiguate_email_prefix(raw_ref, row_list)
 
 
 async def resolve_single_workspace_principal(
@@ -224,6 +259,7 @@ async def resolve_single_workspace_principal(
     raw_ref: str | uuid.UUID,
     *,
     caller_principal_id: uuid.UUID | None = None,
+    project_id: uuid.UUID | None = None,
 ) -> ResolvedPrincipal | None:
     """Resolve a single active principal or return None; raises 409 on ambiguity."""
     matches = await resolve_workspace_principal(
@@ -231,6 +267,7 @@ async def resolve_single_workspace_principal(
         workspace_id,
         raw_ref,
         caller_principal_id=caller_principal_id,
+        project_id=project_id,
     )
     if not matches:
         return None

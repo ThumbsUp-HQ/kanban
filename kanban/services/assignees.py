@@ -76,6 +76,7 @@ async def _add_principal_assignee(
         issue.workspace_id,
         principal_val,
         caller_principal_id=caller.principal_id,
+        project_id=issue.project_id,
     )
     if resolved is None:
         _assignee_not_eligible()

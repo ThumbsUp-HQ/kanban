@@ -32,6 +32,7 @@ from kanban.services.principals import (
     resolve_single_workspace_principal,
     resolve_workspace_principal,
 )
+from kanban.tests.security.helpers import add_role_binding, rebuild_era
 
 if TYPE_CHECKING:
     from kanban.tests.api.conftest import ApiEnv
@@ -47,6 +48,10 @@ def test_format_principal_handle_canonical_symmetry() -> None:
     assert format_principal_handle(canonical_key=str(uid), display_name=None) == ""
     assert (
         format_principal_handle(canonical_key="alice@example.com", display_name="Alice") == "@alice"
+    )
+    assert (
+        format_principal_handle(canonical_key="alice@example.com", display_name="alice@example.com")
+        == "@alice"
     )
     assert format_principal_handle(canonical_key=None, display_name=None) == ""
 
@@ -300,6 +305,47 @@ async def test_global_token_assignees_and_tree_service_workspace_scoping(
         )
     assert exc_missing.value.status == 422
     assert exc_missing.value.code == "ASSIGNEE_NOT_ELIGIBLE"
+
+    # Tier 6 project VIEW eligibility filtering: 2 users share prefix, only 1 has project VIEW -> selects that 1!
+    elig_user = await make_user("elig-shared")
+    inelig_user = await make_user("inelig-shared")
+    await db.execute(
+        text("UPDATE users SET email = 'dupproj@acme.test' WHERE id = :id"),
+        {"id": elig_user.id},
+    )
+    await db.execute(
+        text("UPDATE users SET email = 'dupproj@beta.test' WHERE id = :id"),
+        {"id": inelig_user.id},
+    )
+    await add_role_binding(
+        db,
+        api_env.workspace_id,
+        elig_user.id,
+        role="MEMBER",
+        scope_type="project",
+        project_id=proj_id,
+    )
+    await rebuild_era(db, api_env.workspace_id)
+    await db.flush()
+
+    resolved_elig = await resolve_single_workspace_principal(
+        db, api_env.workspace_id, "dupproj", project_id=proj_id
+    )
+    assert resolved_elig is not None
+    assert resolved_elig.id == elig_user.id
+
+    # 0 eligible on project -> None (422 ASSIGNEE_NOT_ELIGIBLE in assignees.py)
+    await db.execute(
+        text("UPDATE users SET email = 'noelig@acme.test' WHERE id = :id"),
+        {"id": outsider.id},
+    )
+    await db.flush()
+    assert (
+        await resolve_single_workspace_principal(
+            db, api_env.workspace_id, "noelig", project_id=proj_id
+        )
+        is None
+    )
 
 
 async def _async_val(val: Any) -> Any:

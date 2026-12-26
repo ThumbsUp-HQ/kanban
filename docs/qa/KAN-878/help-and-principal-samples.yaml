@@ -25,9 +25,7 @@ help_overview_small_workspace:
       name: Proj 0
       states: [Backlog, Done]
       labels: [bug]
-      cycles:
-        - name: Cycle 1
-          status: active
+      cycles: [Cycle 1]
     - key: P1
       name: Proj 1
       states: [Backlog, Done]
@@ -57,9 +55,7 @@ help_specific_project:
   project: KAN
   states: [Todo, In Progress]
   priorities: [urgent, high, medium, low, none]
-  cycles:
-    - name: Cycle 4
-      status: active
+  cycles: [Cycle 4]
   params:
     project: KAN
     summary: str

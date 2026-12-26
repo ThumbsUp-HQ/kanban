@@ -205,14 +205,16 @@ def _extract_names(items: list[Any]) -> list[str]:
     return out
 
 
-def _extract_cycles(items: list[Any], *, active_only: bool = False) -> list[Any]:
-    out: list[Any] = []
+def _extract_cycles(items: list[Any], *, active_only: bool = False) -> list[str]:
+    out: list[str] = []
     for item in items:
         if isinstance(item, dict):
             status = str(item.get("status") or "").lower()
             if active_only and status and status != "active":
                 continue
-            out.append(item)
+            name = item.get("name") or item.get("key") or item.get("slug")
+            if name:
+                out.append(str(name))
         elif isinstance(item, str) and item:
             out.append(item)
     return out
@@ -245,6 +247,13 @@ async def _safe_request(  # noqa: PLR0913
         _logger.debug("JIT help upstream failure on %s: %s", path, exc)
         return None, True
     return res, False
+
+
+def _cycles_feature_enabled(meta: dict[str, Any]) -> bool:
+    eff_features = meta.get("effective_features")
+    if isinstance(eff_features, dict) and eff_features.get("cycles") is False:
+        return False
+    return meta.get("cycles_enabled") is not False
 
 
 async def _fetch_project_detail(
@@ -297,6 +306,7 @@ async def _fetch_project_detail(
 
     meta: dict[str, Any] = dict(meta_raw) if isinstance(meta_raw, dict) else {}
     modules_enabled = meta.get("modules_enabled", True)
+    cycles_enabled = _cycles_feature_enabled(meta)
 
     states_raw = _extract_list(responses[1][0])
     priorities_raw = _extract_list(responses[2][0])
@@ -315,10 +325,10 @@ async def _fetch_project_detail(
     labels = _extract_names(labels_raw) or (
         list(meta["labels"]) if isinstance(meta.get("labels"), list) else []
     )
-    cycles = _extract_cycles(cycles_raw) or (
+    cycles: list[Any] = _extract_cycles(cycles_raw) or (
         list(meta["cycles"]) if isinstance(meta.get("cycles"), list) else []
     )
-    modules = _extract_cycles(modules_raw) or (
+    modules: list[Any] = _extract_cycles(modules_raw) or (
         list(meta["modules"]) if isinstance(meta.get("modules"), list) else []
     )
 
@@ -328,7 +338,7 @@ async def _fetch_project_detail(
         doc["priorities"] = priorities
     if labels:
         doc["labels"] = labels
-    if cycles:
+    if cycles_enabled is not False and cycles:
         doc["cycles"] = cycles
     if modules_enabled is not False and modules:
         doc["modules"] = modules

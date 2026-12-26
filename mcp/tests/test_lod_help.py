@@ -849,7 +849,7 @@ async def test_build_help_workspace_overview_and_caching() -> None:
     assert len(h_small["projects"]) == 2
     assert h_small["projects"][0]["states"] == ["Backlog", "Done"]
     assert h_small["projects"][0]["labels"] == ["bug"]
-    assert len(h_small["projects"][0]["cycles"]) == 1
+    assert h_small["projects"][0]["cycles"] == ["Cycle 1"]
     assert "labels" not in h_small["projects"][1]
     assert h_small["priorities"] == ["urgent", "high", "medium"]
 
@@ -898,9 +898,16 @@ async def test_build_help_specific_project_multi_endpoint_and_no_error_cache() -
     """Verify specific project fetches sub-endpoints concurrently and never caches errors."""
 
     class MultiEndpointClient:
-        def __init__(self, *, fail_states: bool = False, modules_enabled: bool = True) -> None:
+        def __init__(
+            self,
+            *,
+            fail_states: bool = False,
+            modules_enabled: bool = True,
+            cycles_enabled: bool = True,
+        ) -> None:
             self.fail_states = fail_states
             self.modules_enabled = modules_enabled
+            self.cycles_enabled = cycles_enabled
             self.calls: list[str] = []
 
         async def request(
@@ -918,7 +925,11 @@ async def test_build_help_specific_project_multi_endpoint_and_no_error_cache() -
                 raise KbMcpError(McpErrorCode.UPSTREAM_ERROR, "500 Internal Error")
             routes: dict[str, Any] = {
                 "/api/v1/resolve": {"key": "KAN"},
-                "/api/v1/projects/KAN": {"key": "KAN", "modules_enabled": self.modules_enabled},
+                "/api/v1/projects/KAN": {
+                    "key": "KAN",
+                    "modules_enabled": self.modules_enabled,
+                    "effective_features": {"cycles": self.cycles_enabled},
+                },
                 "/api/v1/projects/KAN/states": [{"name": "Todo"}, {"name": "In Progress"}],
                 "/api/v1/projects/KAN/priorities": [{"name": "urgent"}, {"name": "low"}],
                 "/api/v1/projects/KAN/labels": [],
@@ -954,8 +965,22 @@ async def test_build_help_specific_project_multi_endpoint_and_no_error_cache() -
     assert h_ok["priorities"] == ["urgent", "low"]
     assert "labels" not in h_ok  # Empty array stripped
     assert "modules" not in h_ok  # modules_enabled=False
-    assert len(h_ok["cycles"]) == 1
+    assert h_ok["cycles"] == ["Cycle 4"]
     assert cache.get(cache.make_key("ws1", "KAN", "tok-ok")) is not None
+
+    # cycles_enabled=False omits cycles
+    no_cycles_client = MultiEndpointClient(
+        fail_states=False, modules_enabled=False, cycles_enabled=False
+    )
+    h_no_cycles = await build_help(
+        "create_ticket",
+        project="KAN",
+        client=no_cycles_client,  # type: ignore[arg-type]
+        subject_token="tok-nocyc",  # noqa: S106
+        workspace_scope="ws1",
+        cache=cache,
+    )
+    assert "cycles" not in h_no_cycles
 
 
 def test_read_ticket_canonical_handle_formatting() -> None:
@@ -970,3 +995,4 @@ def test_read_ticket_canonical_handle_formatting() -> None:
     assert _format_comment_author({"id": uid}) == uid
     assert _format_comment_author(uid) == uid
     assert _format_comment_author("@@bob") == "@bob"
+    assert _format_comment_author("alice@acme.test") == "@alice"
