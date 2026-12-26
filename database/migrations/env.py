@@ -11,6 +11,8 @@ from sqlalchemy import pool, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+from database.dsn import resolve_tcp_dsn_from_password_file
+
 MIGRATOR_ROLE_PATTERN = re.compile(r"^[a-z_][a-z0-9_-]{0,62}$")
 
 config = getattr(context, "config", None)
@@ -103,9 +105,15 @@ def do_run_migrations(connection: Connection) -> None:
 
 async def run_async_migrations() -> None:
     """Run migrations asynchronously using an async engine."""
-    dsn = os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
+    dsn = os.environ.get("KANBAN_MIGRATOR_DATABASE_URL") or resolve_tcp_dsn_from_password_file(
+        default_user="kanban_migrator",
+        password_file_envs=("KANBAN_MIGRATOR_PASSWORD_FILE", "KANBAN_DB_PASSWORD_FILE"),
+    )
     if not dsn:
-        msg = "KANBAN_MIGRATOR_DATABASE_URL is required"
+        msg = (
+            "KANBAN_MIGRATOR_DATABASE_URL is required "
+            "(or KANBAN_DB_HOST with KANBAN_MIGRATOR_PASSWORD_FILE)"
+        )
         raise RuntimeError(msg)
     if config is None:
         msg = "Alembic config is not initialized"

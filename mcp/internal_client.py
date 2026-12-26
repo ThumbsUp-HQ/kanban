@@ -29,7 +29,13 @@ __all__ = [
     "encode_path_segment",
 ]
 
-_ALLOWED_INTERNAL_PATHS: Final[frozenset[str]] = frozenset({"/internal/v1/mcp/introspect"})
+_ALLOWED_INTERNAL_PATHS: Final[frozenset[str]] = frozenset(
+    {"/internal/v1/mcp/introspect", "/api/v1/internal/mcp/introspect"}
+)
+JWKS_PATH: Final[str] = "/oauth/jwks.json"
+MAX_JWKS_RESPONSE_BYTES: Final[int] = 65_536
+INTERNAL_HMAC_INTROSPECT_PATH: Final[str] = "/api/v1/internal/mcp/introspect"
+STANDALONE_INTROSPECT_PATH: Final[str] = "/internal/v1/mcp/introspect"
 _INTERNAL_SERVICE_PATH_RE: Final[re.Pattern[str]] = re.compile(
     r"^/(?:api/v[0-9]+/)?internal(?:/|$)",
     re.IGNORECASE,
@@ -164,6 +170,8 @@ class KanbanApiClient:
                 base_url="http://localhost",
                 timeout=timeout,
             )
+        elif active_mode == "internal_hmac":
+            self._client = self._build_internal_hmac_client(settings, transport, timeout)
         elif active_mode == "cli_remote":
             raw_base_url = (
                 base_url
@@ -267,6 +275,92 @@ class KanbanApiClient:
         self._csrf_token: str | None = None
         self._close_tasks: set[asyncio.Task[None]] = set()
 
+    @property
+    def introspect_path(self) -> str:
+        """Return the allowlisted internal introspection path for the active transport mode."""
+        if self.mode == "internal_hmac":
+            return INTERNAL_HMAC_INTROSPECT_PATH
+        return STANDALONE_INTROSPECT_PATH
+
+    @staticmethod
+    def _build_internal_hmac_client(
+        settings: McpSettings | Any,  # noqa: ANN401
+        transport: httpx.AsyncBaseTransport | None,
+        timeout: httpx.Timeout,
+    ) -> httpx.AsyncClient:
+        """Build the app_net-only HMAC client (http:// permitted, redirects never followed).
+
+        Raises:
+            ValueError: If the base URL has no scheme/host, an unsupported scheme, or userinfo.
+
+        """
+        raw_base_url = (
+            getattr(settings, "kanban_api_base_url", None) if settings else None
+        ) or "http://kanban-api:8000"
+        parsed = urllib.parse.urlparse(raw_base_url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            msg = (
+                f"Unsupported base URL in internal_hmac mode: '{raw_base_url}' "
+                "(expected http:// or https:// with a host)"
+            )
+            raise ValueError(msg)
+        if parsed.username is not None or parsed.password is not None:
+            msg = "Credentials embedded in the kanban-api base URL are forbidden"
+            raise ValueError(msg)
+        if transport is not None:
+            return httpx.AsyncClient(
+                transport=transport,
+                base_url=raw_base_url,
+                timeout=timeout,
+                follow_redirects=False,
+            )
+        verify: str | bool = (
+            str(settings.internal_ca_path)
+            if parsed.scheme == "https" and getattr(settings, "internal_ca_path", None)
+            else True
+        )
+        return httpx.AsyncClient(
+            verify=verify,
+            base_url=raw_base_url,
+            timeout=timeout,
+            follow_redirects=False,
+            trust_env=False,
+        )
+
+    async def fetch_jwks(self) -> object:
+        """GET the public OAuth JWKS document from kanban-api (bounded, no redirects).
+
+        Raises:
+            KbMcpError: On transport failure, non-200 status, oversize body, or bad JSON.
+
+        """
+        try:
+            resp = await self._client.send(
+                self._client.build_request("GET", JWKS_PATH), stream=True, follow_redirects=False
+            )
+        except httpx.TransportError as exc:
+            msg = f"Upstream communication failure: {exc}"
+            raise KbMcpError(McpErrorCode.UPSTREAM_UNAVAILABLE, msg) from exc
+        try:
+            if resp.status_code != httpx.codes.OK:
+                msg = f"JWKS endpoint returned HTTP {resp.status_code}"
+                raise KbMcpError(McpErrorCode.UPSTREAM_ERROR, msg)
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in resp.aiter_bytes():
+                total += len(chunk)
+                if total > MAX_JWKS_RESPONSE_BYTES:
+                    msg = "JWKS response exceeds size limit"
+                    raise KbMcpError(McpErrorCode.UPSTREAM_ERROR, msg)
+                chunks.append(chunk)
+        finally:
+            await resp.aclose()
+        try:
+            return json.loads(b"".join(chunks).decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            msg = "JWKS response is not valid JSON"
+            raise KbMcpError(McpErrorCode.UPSTREAM_ERROR, msg) from exc
+
     async def aclose(self) -> None:
         """Close the underlying HTTP client session and connections."""
         await self._client.aclose()
@@ -303,7 +397,7 @@ class KanbanApiClient:
         unsafe_methods = ("POST", "PUT", "PATCH", "DELETE")
         if (
             method.upper() not in unsafe_methods
-            or path.startswith("/internal/")
+            or _is_internal_service_path(path)
             or "X-CSRF-Token" in req_headers
         ):
             return
@@ -552,7 +646,10 @@ class KanbanApiClient:
                 ),
             )
             self._verify_built_request(req, path, allow_internal=allow_internal)
-            if self.mode == "standalone_inprocess" and "x-kb-internal-auth" not in req.headers:
+            if (
+                self.mode in ("standalone_inprocess", "internal_hmac")
+                and "x-kb-internal-auth" not in req.headers
+            ):
                 req.headers["X-KB-Internal-Auth"] = create_internal_service_auth_header(
                     principal="mcp-gateway",
                     method=req.method,

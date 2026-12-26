@@ -98,16 +98,26 @@
 		}
 	}
 
+	# Static SPA when web_dist is populated; otherwise fall through to kanban-api so an
+	# empty named volume never turns the root into a Caddy 404 trap.
 	handle {
 		root * /srv/www
-		try_files {path} /index.html
-		file_server {
-			precompressed br gzip
+		@has_static file /index.html
+		handle @has_static {
+			try_files {path} /index.html
+			file_server {
+				precompressed br gzip
+			}
+			@assets path /assets/*
+			header @assets Cache-Control "public, max-age=31536000, immutable"
+			@html path / /index.html
+			header @html Cache-Control "no-cache"
 		}
-		@assets path /assets/*
-		header @assets Cache-Control "public, max-age=31536000, immutable"
-		@html path / /index.html
-		header @html Cache-Control "no-cache"
+		handle {
+			reverse_proxy kanban-api:8000 {
+				import strip_internal_headers
+			}
+		}
 	}
 }
 

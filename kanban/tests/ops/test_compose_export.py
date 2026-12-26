@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import stat
 from typing import TYPE_CHECKING
 
@@ -79,7 +80,7 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
     assert set(services["reverse-proxy"]["networks"]) == {"edge_net", "app_net"}
 
     assert "kanban-api" in services
-    assert set(services["kanban-api"]["networks"]) == {"app_net", "data_net"}
+    assert set(services["kanban-api"]["networks"]) == {"app_net", "data_net", "sandbox_net"}
 
     # CRITICAL: mcp-server must strictly NOT be on data_net
     assert "mcp-server" in services
@@ -139,11 +140,32 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
     assert "Content-Security-Policy" in caddy_content
     assert "reverse_proxy kanban-api:8000" in caddy_content
     assert "reverse_proxy mcp-server:8000" in caddy_content
-    assert "@internal_routes path /internal/* /api/v1/internal/*" in caddy_content
-    assert "respond @internal_routes 404" in caddy_content
+    assert "@internal_routes path_regexp" in caddy_content
+    assert "@internal_routes_norm path_regexp" in caddy_content
+    assert re.search(r"handle\s+@internal_routes\s*\{\s*respond\s+404\s*\}", caddy_content)
+    assert re.search(r"handle\s+@internal_routes_norm\s*\{\s*respond\s+404\s*\}", caddy_content)
+    assert not re.search(r"^\s*respond\s+@internal_routes\s+404", caddy_content, re.MULTILINE)
+    # Empty web_dist volume must fall back to kanban-api instead of a Caddy 404 trap.
+    assert "@has_static file /index.html" in caddy_content
+    assert "handle /llms* {" in caddy_content
+    static_tail = caddy_content[caddy_content.index("@has_static file /index.html") :]
+    assert "reverse_proxy kanban-api:8000" in static_tail.split(":8444")[0]
     assert "header_up -X-KB-Service-Principal" in caddy_content
     assert "header_up -X-KB-Internal-Auth" in caddy_content
     assert "header_up -X-KB-Internal-Signature" in caddy_content
+
+    # 2b. Scoped mcp-gateway HKDF subkey (never the root MASTER_KEK) is mounted as a secret
+    mcp_key_path = out_dir / "secrets" / "mcp_gateway_key.txt"
+    assert mcp_key_path.is_file()
+    assert stat.S_IMODE(mcp_key_path.stat().st_mode) == 0o600
+    mcp_key_text = mcp_key_path.read_text(encoding="utf-8").strip()
+    assert mcp_key_text
+    assert mcp_key_text != master_kek
+    assert mcp_key_text != auth_pepper
+    assert "mcp_gateway_key" in compose_data["secrets"]
+    assert services["mcp-server"]["environment"]["KB_MCP_MODE"] == "internal_hmac"
+    assert services["kanban-api"]["environment"]["KANBAN_SANDBOX_ADDR"] == "script-sandbox:8765"
+    assert services["script-sandbox"]["environment"]["KANBAN_SANDBOX_TCP_ADDR"] == "0.0.0.0:8765"
 
     # 3. Verify .env.production permissions and secret carryover / rotation
     assert summary.env_path.is_file()

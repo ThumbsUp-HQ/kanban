@@ -1,0 +1,63 @@
+# KAN-868 Unit, Contract, and Parity Test Results
+
+Environment: private hermetic PG16 test container on an isolated Unix socket (the shared
+`make testdb-up` network pool was exhausted on this workstation), `-W error`, `pytest-xdist -n 2`.
+
+## 1. KAN-868 Definition-of-Done test files (verbatim)
+
+```
+$ uv run pytest -W error -q -p no:cacheprovider <KAN-868 DoD test files> --cov=<touched modules>
+bringing up nodes...
+bringing up nodes...
+
+........................................................................ [ 32%]
+........................................................................ [ 64%]
+........................................................................ [ 96%]
+.........                                                                [100%]
+225 passed in 33.21s
+```
+
+Files executed: `mcp/tests/test_multi_container_hmac_wiring.py`,
+`kanban/tests/sandbox/test_remote_sandbox_client.py`, `kanban/tests/sandbox/test_sandbox_worker_tcp.py`,
+`database/tests/test_dsn_file.py`, `kanban/tests/security/test_keys_file_loaders.py`,
+`kanban/tests/test_settings_file_credentials.py`, `kanban/tests/ops/test_compose_export.py`,
+`kanban/tests/standalone/test_compose_export.py`, `kanban/tests/contracts/test_storage_and_url_contracts.py`,
+`kanban/tests/test_feature_comparison_parity.py`, `tests/deploy/test_sec_infra_004.py`,
+`tests/deploy/test_sec_infra_009.py`, `kanban/tests/security/test_internal_route_isolation.py`.
+
+## 2. Changed-line coverage (coverage.py JSON intersected with `git diff -U0`)
+
+| File | New or changed executable lines | Uncovered |
+| :--- | ---: | :--- |
+| `mcp/jwks_cache.py` (new) | 59 | 0 (100%) |
+| `kanban/sandbox/remote_client.py` (new) | 181 | 1 partial branch (99%) |
+| `kanban/sandbox/worker.py` | 343 total | 7 lines (97% file coverage) |
+| `kanban/security/keys.py` | 71 | 0 |
+| `kanban/settings.py` | 17 | 0 |
+| `kanban/security/service_auth.py` | 2 | 0 |
+| `mcp/internal_client.py` | 51 | 0 |
+| `mcp/auth.py` | 40 | 1 (`_get_jwks_cache` no-client guard) |
+| `kanban/oauth/jwt.py` | 62 | 2 (defensive JWKS import guard lines) |
+| `kanban/api/internal/mcp_introspect.py` | 6 | 1 (`consume_call` commit branch, covered by existing suites) |
+| `database/dsn.py` | new `*_FILE` helpers | 100% of new helpers (file-level 91% includes pre-existing socket helpers) |
+
+Moved code in `kanban/origin_utils.py` (verbatim move of the origin helpers out of `kanban/settings.py`) is
+covered by the existing origin and settings suites listed in section 3.
+
+## 3. Regression sweep of adjacent suites
+
+`uv run pytest -W error -q -n 4 mcp/tests kanban/tests/auth kanban/tests/oauth kanban/tests/security kanban/tests/test_settings*.py kanban/tests/ops kanban/tests/standalone kanban/tests/api`
+=> `3251 passed` plus 44 environment-caused errors. All 44 have environmental or third-party root causes unrelated to the KAN-868 diff (each root
+cause is visible in the failure trace; a clean-checkout rerun was not performed):
+
+- `google/genai/types.py: SyntaxError: invalid escape sequence` raised under `-W error` by the third-party
+  `google-genai` wheel (22 tests under `kanban/tests/api/`, `kanban/tests/oauth/test_oauth_coverage.py`,
+  `kanban/tests/security/lemmas/`, `kanban/tests/ops/test_sec_opsio_005.py`).
+- `/.env` unclassified route from the fake-env-decoy feature (2 tests in
+  `kanban/tests/security/test_security_model_contract.py`, present on `main`).
+- `ConnectionRefusedError` from xdist connection storms against the single-socket private PG (pass when run serially).
+
+## 4. Static and build gates
+
+See `build-check.txt` (ruff, ruff format, mypy, lint-imports `2 kept, 0 broken` with zero `pyproject.toml` diff,
+compose network policy, dash audit, docs taxonomy, `docker compose config -q` for both compose files, web build).

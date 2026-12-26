@@ -30,6 +30,7 @@ from mcp.auth import (
     SCOPE_REQUIREMENTS,
     McpAuthContext,
     hash_mcp_api_key,
+    resolve_introspect_path,
 )
 from mcp.context import (
     McpRequestContext,
@@ -1869,7 +1870,7 @@ class McpProtocolHandler:
             try:
                 raw_res = await self.internal_client.internal_request(
                     "POST",
-                    "/internal/v1/mcp/introspect",
+                    resolve_introspect_path(self.internal_client),
                     json_data={
                         "token": auth_context.token,
                         "surface": self.surface.value,
@@ -2212,7 +2213,7 @@ class McpProtocolHandler:
                 try:
                     res_data = await self.internal_client.internal_request(
                         "POST",
-                        "/internal/v1/mcp/introspect",
+                        resolve_introspect_path(self.internal_client),
                         json_data={
                             "token": auth_context.token,
                             "surface": self.surface.value,

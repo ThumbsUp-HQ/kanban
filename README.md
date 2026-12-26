@@ -248,6 +248,8 @@ flowchart LR
     WebAPI -->|"Tier A / Tier B"| Sandbox["Wasmtime & nsjail (:ro Repo Mounts)"]
 ```
 
+In the 5-network multi-container Compose stack (`docker-compose.yml`), `mcp-server` runs out-of-process on `app_net` only, signs internal calls with a role-bound HMAC subkey, and verifies OAuth tokens against the public JWKS without ever holding `MASTER_KEK`; `kanban-api` reaches the isolated `script-sandbox` over an `internal: true` network and fails closed with `503` when it is unreachable; database, keyring, and Valkey credentials load from Docker secret files; and the Caddy edge returns `404` for `/api/v1/internal/*`.
+
 | Package | Responsibility | Key Invariants |
 | :--- | :--- | :--- |
 | **`database/`** | 101 SQLAlchemy 2.0 models, 131 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |

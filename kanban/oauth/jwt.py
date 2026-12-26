@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import time
 import uuid
 from typing import TYPE_CHECKING, Any, Final
@@ -23,6 +25,13 @@ if TYPE_CHECKING:
 ACCESS_TOKEN_TTL_SECONDS: Final[int] = 900
 P256_ORDER: Final[int] = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 _ALLOWED_MCP_SURFACES: Final[frozenset[str]] = frozenset({"agent", "docs", "admin"})
+
+# Zero-MASTER_KEK verification limits (mcp-server JWKS mode).
+MAX_JWKS_VERIFY_TOKEN_BYTES: Final[int] = 8192
+MAX_JWT_KID_LENGTH: Final[int] = 128
+_JWT_SEGMENT_COUNT: Final[int] = 3
+_FORBIDDEN_JWT_KEY_SOURCE_HEADERS: Final[frozenset[str]] = frozenset({"jku", "x5u", "x5c", "jwk"})
+_JWK_REQUIRED_FIELDS: Final[tuple[str, ...]] = ("kty", "crv", "x", "y")
 
 
 class OAuthTokenError(Exception):
@@ -50,6 +59,76 @@ def _get_signing_eckey() -> tuple[ECKey, str]:
     kid = f"oauth-{km.master_kek_kid}"
     key = ECKey.import_key(pem)
     return key, kid
+
+
+def peek_unverified_jwt_kid(token: str) -> str:
+    """Return the ``kid`` of an ES256 JWT header WITHOUT trusting or verifying the token.
+
+    Fails closed (OAuthTokenError) on oversize tokens (> 8192 bytes), malformed structure,
+    ``alg != "ES256"``, a missing/oversized ``kid``, or any attacker-controlled key source
+    header (``jku``, ``x5u``, ``x5c``, embedded ``jwk``), none of which are ever honored.
+    """
+    if len(token.encode("utf-8", errors="replace")) > (MAX_JWKS_VERIFY_TOKEN_BYTES):
+        msg = "Token exceeds maximum permitted size"
+        raise OAuthTokenError(msg, code="invalid_token")
+    segments = token.split(".")
+    if len(segments) != _JWT_SEGMENT_COUNT:
+        msg = "Malformed JWT structure"
+        raise OAuthTokenError(msg, code="invalid_token")
+    try:
+        header_raw = base64.urlsafe_b64decode(segments[0] + "=" * (-len(segments[0]) % 4))
+        header = json.loads(header_raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as err:
+        msg = "Malformed JWT header"
+        raise OAuthTokenError(msg, code="invalid_token") from err
+    if not isinstance(header, dict):
+        msg = "Malformed JWT header"
+        raise OAuthTokenError(msg, code="invalid_token")
+    if header.get("alg") != "ES256":
+        msg = "Forbidden algorithm, ES256 required"
+        raise OAuthTokenError(msg, code="invalid_token")
+    if _FORBIDDEN_JWT_KEY_SOURCE_HEADERS.intersection(header):
+        msg = "Untrusted key source headers are forbidden"
+        raise OAuthTokenError(msg, code="invalid_token")
+    kid = header.get("kid")
+    if (
+        not isinstance(kid, str)
+        or not kid
+        or len(kid) > MAX_JWT_KID_LENGTH
+        or not kid.isprintable()
+    ):
+        msg = "Token header missing valid kid"
+        raise OAuthTokenError(msg, code="invalid_token")
+    return kid
+
+
+def import_public_jwks_key(jwk: object) -> ECKey:
+    """Validate one remote JWKS entry and import it as a public-only P-256 ES256 key.
+
+    Rejects anything that is not ``kty == "EC"``, ``crv == "P-256"``, ``alg`` ES256 (when
+    present), ``use`` sig (when present), or that carries private material (``d``).
+    """
+    if not isinstance(jwk, dict):
+        msg = "JWKS entry must be an object"
+        raise OAuthTokenError(msg, code="invalid_token")
+    if "d" in jwk:
+        msg = "JWKS entry contains private key material"
+        raise OAuthTokenError(msg, code="invalid_token")
+    if jwk.get("kty") != "EC" or jwk.get("crv") != "P-256":
+        msg = "JWKS entry must be an EC P-256 key"
+        raise OAuthTokenError(msg, code="invalid_token")
+    if jwk.get("alg", "ES256") != "ES256" or jwk.get("use", "sig") != "sig":
+        msg = "JWKS entry is not an ES256 signature key"
+        raise OAuthTokenError(msg, code="invalid_token")
+    if not all(isinstance(jwk.get(f), str) and jwk.get(f) for f in _JWK_REQUIRED_FIELDS):
+        msg = "JWKS entry is missing required EC fields"
+        raise OAuthTokenError(msg, code="invalid_token")
+    clean = {f: jwk[f] for f in _JWK_REQUIRED_FIELDS}
+    try:
+        return ECKey.import_key(clean)
+    except (joserfc_errors.JoseError, ValueError, TypeError) as err:
+        msg = "JWKS entry could not be imported"
+        raise OAuthTokenError(msg, code="invalid_token") from err
 
 
 def get_jwks() -> dict[str, Any]:
@@ -222,11 +301,21 @@ def verify_access_token(  # noqa: PLR0913
     require_issuer: bool = False,
     require_audience: bool = False,
     expected_audiences: Sequence[str] | None = None,
+    verification_key: ECKey | None = None,
 ) -> dict[str, Any]:
-    """Verify an ES256 JWT access token and return validated claims dict."""
+    """Verify an ES256 JWT access token and return validated claims dict.
+
+    When ``verification_key`` is supplied (a public key resolved from the kanban-api JWKS
+    endpoint by ``kid``), MASTER_KEK is never loaded and the 8192-byte token cap plus
+    ``kid``/``alg`` header hardening are enforced before signature verification.
+    """
     current_time = time.time() if now is None else now
-    key, _ = _get_signing_eckey()
-    pub_key = ECKey.import_key(key.as_dict(private=False))
+    if verification_key is not None:
+        peek_unverified_jwt_kid(token)
+        pub_key = ECKey.import_key(verification_key.as_dict(private=False))
+    else:
+        key, _ = _get_signing_eckey()
+        pub_key = ECKey.import_key(key.as_dict(private=False))
 
     try:
         token_obj = jwt.decode(token, pub_key)

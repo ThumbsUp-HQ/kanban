@@ -1,0 +1,73 @@
+$ uv run ruff check .
+All checks passed!
+exit_code=0
+
+$ uv run ruff format --check .
+4708 files already formatted
+exit_code=0
+
+$ uv run mypy
+Success: no issues found in 1917 source files
+exit_code=0
+
+$ uv run lint-imports
+
+
+
+---------
+Contracts
+---------
+
+Analyzed 1684 files, 7631 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (102 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+exit_code=0
+
+$ uv run python -m scripts.check_compose_networks
+PASS: Docker Compose network isolation and hardening policies verified.
+exit_code=0
+
+$ uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-868-5eb7afcb/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+exit_code=0
+
+$ uv run python -m scripts.check_docs_taxonomy
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-868-5eb7afcb/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-868-5eb7afcb/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+exit_code=0
+
+$ docker compose -f docker-compose.yml --profile sandbox config -q
+(no output: configuration valid)
+exit_code=0
+
+$ docker compose -f deploy/compose/docker-compose.yml config -q
+(no output: configuration valid)
+exit_code=0
+
+$ pnpm --dir kanban/web run build
+
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-868-5eb7afcb/kanban/web
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 834 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             0.52 kB │ gzip:   0.32 kB
+dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
+dist/assets/index-roP5P8Jr.css            920.97 kB │ gzip: 129.07 kB
+dist/assets/index-B6EoggGx.js           3,634.24 kB │ gzip: 997.70 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1.37s
+exit_code=0
+

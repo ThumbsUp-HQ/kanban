@@ -42,9 +42,7 @@ SHIPPED_FEATURES: Final[list[str]] = [
     "Native CFD, Lead & Aging WIP",
 ]
 
-EXPECTED_KANBAN_STATUS_OVERRIDES: Final[dict[str, str]] = {
-    "On-Prem Multi-Container": "❌",
-}
+EXPECTED_KANBAN_STATUS_OVERRIDES: Final[dict[str, str]] = {}
 
 VALID_LEGEND_TOKENS: Final[frozenset[str]] = frozenset({"✅", "⚠️", "🔐", "🆓🔌", "💰", "💸", "❌"})
 FOSS_ZERO_PAYWALL_COLUMNS: Final[dict[int, str]] = {
@@ -335,7 +333,7 @@ def test_feature_comparison_hygiene_negative_cases() -> None:
         "| Feature | 👍kanban | Jira | Plane | GitHub | "
         "Vibe Kanban | OpenAI Symphony | Businessmap | Codebeamer |\n"
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
-        "| On-Prem Multi-Container | ✅ | ❌ | ✅ | 💰 | 🎯✅ | ❌ | ❌ | 💰 |\n"
+        "| On-Prem Multi-Container | ❌ | ❌ | ✅ | 💰 | 🎯✅ | ❌ | ❌ | 💰 |\n"
         "| Single-Container Run | 🔐 | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |\n"
         "| Valid Partial Row | ✅ | ⚠️ | 🔐 | ⚠️ | ⚠️ | ⚠️ | ⚠️ | ⚠️ |\n"
         "| FOSS Paywall Breach | 💸 | ❌ | ❌ | ❌ | 🔐 | 💰 | ❌ | ❌ |\n"
@@ -347,7 +345,7 @@ def test_feature_comparison_hygiene_negative_cases() -> None:
     )
     table_violations = validate_feature_comparison_tables(bad_table)
     assert any("invalid legend token '🎯✅'" in v for v in table_violations)
-    assert any("On-Prem Multi-Container" in v and "expected '❌'" in v for v in table_violations)
+    assert any("On-Prem Multi-Container" in v and "expected '✅'" in v for v in table_violations)
     assert any("Single-Container Run" in v and "expected '✅'" in v for v in table_violations)
     assert not any("Valid Partial Row" in v for v in table_violations)
     assert any("FOSS Paywall Breach" in v and "👍kanban" in v for v in table_violations)

@@ -37,6 +37,12 @@ CADDY_IMAGE: Final[str] = (
 )
 
 CSP_VALUE: Final[str] = build_csp_policy()
+# Normalized-path guard: collapses duplicate slashes, dot segments and %2e/%2f encodings so
+# /internal and /api/v1/internal can never reach kanban-api through the public listener.
+INTERNAL_ROUTES_NORM_REGEX: Final[str] = (
+    r"(?i)(^/+(api/+(v[0-9]+/+)?)*internal($|/|%2f)"
+    r"|/(\.|%2e){1,2}/+((api|v[0-9]+)/+)*internal($|/|%2f))"
+)
 DEFAULT_EGRESS_ALLOWLIST: Final[str] = (
     "api.openai.com,generativelanguage.googleapis.com,api.anthropic.com"
 )
@@ -150,6 +156,8 @@ def _get_compose_template() -> str:
       KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
       KB_TRUSTED_PROXIES: "${{KB_TRUSTED_PROXIES:-172.28.0.10/32,127.0.0.1/32}}"
       KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
+      # Remote script sandbox over the private internal sandbox_net (zero local fallback).
+      KANBAN_SANDBOX_ADDR: "script-sandbox:8765"
       KB_DATA_DIR: "/var/lib/kanban/data"
       KANBAN_ATTACHMENT_DIR: "/var/lib/kanban/data/attachments"
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
@@ -167,6 +175,7 @@ def _get_compose_template() -> str:
     networks:
       - app_net
       - data_net
+      - sandbox_net
     depends_on:
       postgres:
         condition: service_healthy
@@ -215,6 +224,10 @@ def _get_compose_template() -> str:
     environment:
       KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
       KB_TRUSTED_PROXIES: "${{KB_TRUSTED_PROXIES:-172.28.0.10/32,127.0.0.1/32}}"
+      # Stateless gateway: calls kanban-api with scoped internal HMAC (mcp-gateway subkey only).
+      KB_MCP_MODE: "internal_hmac"
+      KB_MCP_KANBAN_API_BASE_URL: "http://kanban-api:8000"
+      KANBAN_SERVICE_KEY_FILE: "/run/secrets/mcp_gateway_key"
     command:
       - "uvicorn"
       - "mcp.app:create_mcp_app"
@@ -226,6 +239,10 @@ def _get_compose_template() -> str:
       - "--no-proxy-headers"
     networks:
       - app_net
+    depends_on:
+      - kanban-api
+    secrets:
+      - mcp_gateway_key
 
   agent-runtime:
     image: kanban:runtime-slim
@@ -277,6 +294,8 @@ def _get_compose_template() -> str:
       - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700
     environment:
       KANBAN_SANDBOX_SOCK: "/run/kanban/sandbox/worker.sock"
+      # TCP listener is reachable only on the internal sandbox_net (no published ports).
+      KANBAN_SANDBOX_TCP_ADDR: "0.0.0.0:8765"
     command: ["run"]
     healthcheck:
       test: ["CMD", "python", "-m", "kanban.sandbox.worker", "--healthcheck", "--require-socket"]
@@ -401,6 +420,8 @@ secrets:
     file: ./secrets/kanban_relay_password.txt
   agent_runtime_key:
     file: ./secrets/agent_runtime_key.txt
+  mcp_gateway_key:
+    file: ./secrets/mcp_gateway_key.txt
   valkey_acl:
     file: ./secrets/valkey_acl.txt
 
@@ -447,8 +468,28 @@ def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) -> 
 		-Server
 	}}
 
-	@internal_routes path /internal/* /api/v1/internal/*
-	respond @internal_routes 404
+	@internal_routes path_regexp (?i)^/(api/(v[0-9]+/)?)?internal($|/|%2f)
+	handle @internal_routes {{
+		respond 404
+	}}
+
+	@internal_routes_norm path_regexp {INTERNAL_ROUTES_NORM_REGEX}
+	handle @internal_routes_norm {{
+		respond 404
+	}}
+
+	handle /llms* {{
+		reverse_proxy kanban-api:8000 {{
+			header_up -X-Client-Cert-Pem
+			header_up -X-Client-Cert-Der-B64
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
+			header_up -X-KB-Service-Principal
+			header_up -X-KB-Internal-Auth
+			header_up -X-KB-Internal-Timestamp
+			header_up -X-KB-Internal-Signature
+		}}
+	}}
 
 	handle /.well-known/* {{
 		reverse_proxy kanban-api:8000 {{
@@ -532,16 +573,33 @@ def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) -> 
 		}}
 	}}
 
+	# Static SPA when web_dist is populated; otherwise fall through to kanban-api so an
+	# empty named volume never turns the root into a Caddy 404 trap.
 	handle {{
 		root * /srv/www
-		try_files {{path}} /index.html
-		file_server {{
-			precompressed br gzip
+		@has_static file /index.html
+		handle @has_static {{
+			try_files {{path}} /index.html
+			file_server {{
+				precompressed br gzip
+			}}
+			@assets path /assets/*
+			header @assets Cache-Control "public, max-age=31536000, immutable"
+			@html path / /index.html
+			header @html Cache-Control "no-cache"
 		}}
-		@assets path /assets/*
-		header @assets Cache-Control "public, max-age=31536000, immutable"
-		@html path / /index.html
-		header @html Cache-Control "no-cache"
+		handle {{
+			reverse_proxy kanban-api:8000 {{
+				header_up -X-Client-Cert-Pem
+				header_up -X-Client-Cert-Der-B64
+				header_up -X-Client-Cert-CN
+				header_up -X-SSL-Client-Cert
+				header_up -X-KB-Service-Principal
+				header_up -X-KB-Internal-Auth
+				header_up -X-KB-Internal-Timestamp
+				header_up -X-KB-Internal-Signature
+			}}
+		}}
 	}}
 }}
 """
@@ -650,6 +708,10 @@ psql -v ON_ERROR_STOP=1 --username "${POSTGRES_USER}" --dbname "${POSTGRES_DB}" 
   -v app_pw="${APP_PW}" \\
   -v migrator_pw="${MIGRATOR_PW}" \\
   -v relay_pw="${RELAY_PW}" <<'EOSQL'
+-- Keep role passwords out of the server log and force SCRAM verifiers.
+SET log_statement = 'none';
+SET password_encryption = 'scram-sha-256';
+
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE EXTENSION IF NOT EXISTS ltree;
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -731,6 +793,11 @@ def export_production_bundle(
         .decode("ascii")
         .rstrip("=")
     )
+    mcp_gateway_key_b64 = (
+        base64.urlsafe_b64encode(derive_subkey(master_kek_bytes, "internal-service-v2/mcp-gateway"))
+        .decode("ascii")
+        .rstrip("=")
+    )
 
     if out_dir.is_symlink():
         msg = f"Refusing to write bundle to symlinked directory: {out_dir}"
@@ -757,6 +824,7 @@ def export_production_bundle(
         secrets_dir / "kanban_relay_password.txt",
         secrets_dir / "agent_runtime_key.txt",
         secrets_dir / "valkey_acl.txt",
+        secrets_dir / "mcp_gateway_key.txt",
     )
     _assert_no_symlink_targets(
         (
@@ -826,15 +894,24 @@ def export_production_bundle(
     _write_env_file_atomic(relay_env_path, relay_env_content)
 
     # Scoped secret files (0600) mounted into dedicated containers via Docker Compose secrets
-    _write_env_file_atomic(secret_paths[0], f"{fresh_pg_password}\n")
-    _write_env_file_atomic(secret_paths[1], f"{fresh_app_password}\n")
-    _write_env_file_atomic(secret_paths[2], f"{fresh_migrator_password}\n")
-    _write_env_file_atomic(secret_paths[3], f"{fresh_relay_password}\n")
-    _write_env_file_atomic(secret_paths[4], f"{agent_service_key_b64}\n")
-    _write_env_file_atomic(
-        secret_paths[5],
-        f"user default on >{fresh_valkey_password} ~* &* +@all\n",
-    )
+    for secret_path, secret_value in zip(
+        secret_paths,
+        (
+            fresh_pg_password,
+            fresh_app_password,
+            fresh_migrator_password,
+            fresh_relay_password,
+            agent_service_key_b64,
+            None,
+            mcp_gateway_key_b64,
+        ),
+        strict=True,
+    ):
+        if secret_value is None:
+            payload = f"user default on >{fresh_valkey_password} ~* &* +@all\n"
+        else:
+            payload = f"{secret_value}\n"
+        _write_env_file_atomic(secret_path, payload)
 
     return ComposeExportSummary(
         out_dir=out_dir,

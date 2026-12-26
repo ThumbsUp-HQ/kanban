@@ -4,18 +4,28 @@
 
 from __future__ import annotations
 
-import ipaddress
+import importlib
 import json
 import os
 import re
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Final, Literal, Self
-from urllib.parse import urlparse, urlsplit
+from typing import TYPE_CHECKING, Annotated, Final, Literal, Self
+from urllib.parse import urlparse
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+from kanban.origin_utils import (
+    normalize_public_origin,
+    parse_extra_public_origins_env,
+    parse_extra_public_origins_raw,
+    reject_control_or_surrogate_chars,
+)
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 __all__ = [
     "MAX_TRASH_RETENTION_DAYS",
@@ -24,168 +34,24 @@ __all__ = [
     "is_air_gap_env_enabled",
     "normalize_public_origin",
     "parse_extra_public_origins_env",
+    "reject_control_or_surrogate_chars",
     "resolve_air_gap_mode",
 ]
 
 MAX_TRASH_RETENTION_DAYS: Final[int] = 365
 MAX_SECURITY_CONTACT_LENGTH: Final[int] = 256
-_ASCII_CONTROL_LIMIT: Final[int] = 0x20
-_ASCII_DEL: Final[int] = 0x7F
-_UTF16_SURROGATE_START: Final[int] = 0xD800
-_UTF16_SURROGATE_END: Final[int] = 0xDFFF
-_MAX_TCP_PORT: Final[int] = 65535
-_FORBIDDEN_ORIGIN_CHARS: Final[frozenset[str]] = frozenset(
-    {";", '"', "'", "*", "@", "\\", "?", "#"}
-)
 _SECURITY_EXPIRES_RE: Final[re.Pattern[str]] = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 
-def reject_control_or_surrogate_chars(value: str, field_name: str) -> None:
-    """Reject ASCII control characters, DEL, and UTF-16 surrogates in config strings."""
-    for ch in value:
-        code = ord(ch)
-        if (
-            code < _ASCII_CONTROL_LIMIT
-            or code == _ASCII_DEL
-            or _UTF16_SURROGATE_START <= code <= _UTF16_SURROGATE_END
-        ):
-            msg = f"{field_name} contains forbidden control character or UTF-16 surrogate"
-            raise ValueError(msg)
+def _database_dsn_module() -> ModuleType:
+    """Load the dependency-free ``database.dsn`` helper lazily (layering rationale below).
 
-
-def _normalize_origin_host(raw_host: str, field_name: str) -> str:
-    """Normalize IPv4, IPv6, or IDNA DNS hostname for canonical origin matching."""
-    host = raw_host.strip()
-    if not host:
-        msg = f"{field_name} is missing a hostname"
-        raise ValueError(msg)
-    try:
-        ip_obj = ipaddress.ip_address(host)
-    except ValueError:
-        pass
-    else:
-        return f"[{ip_obj.compressed}]" if ip_obj.version == 6 else ip_obj.compressed  # noqa: PLR2004
-    try:
-        ascii_host = host.encode("idna").decode("ascii").lower()
-    except UnicodeError as exc:
-        msg = f"{field_name} contains invalid IDNA hostname: {raw_host!r}"
-        raise ValueError(msg) from exc
-    if (
-        not ascii_host
-        or ascii_host.startswith(".")
-        or ascii_host.endswith(".")
-        or ".." in ascii_host
-    ):
-        msg = f"{field_name} contains invalid hostname: {raw_host!r}"
-        raise ValueError(msg)
-    return ascii_host
-
-
-def normalize_public_origin(
-    raw: str,
-    *,
-    field_name: str = "extra_public_origins",
-) -> tuple[str, str, int | None, str]:
-    """Validate and canonicalize a public origin into (scheme, host, explicit_port, origin)."""
-    candidate = raw.strip()
-    if not candidate:
-        msg = f"{field_name} contains an empty origin"
-        raise ValueError(msg)
-    reject_control_or_surrogate_chars(candidate, field_name)
-    if any(ch.isspace() or ch in _FORBIDDEN_ORIGIN_CHARS for ch in candidate):
-        msg = f"{field_name} contains forbidden whitespace or punctuation: {candidate!r}"
-        raise ValueError(msg)
-
-    parsed = urlsplit(candidate)
-    scheme = parsed.scheme.lower()
-    if scheme not in ("http", "https"):
-        msg = f"{field_name} must use http:// or https:// scheme: {candidate!r}"
-        raise ValueError(msg)
-    if parsed.username is not None or parsed.password is not None:
-        msg = f"{field_name} must not contain userinfo: {candidate!r}"
-        raise ValueError(msg)
-    if parsed.path or parsed.query or parsed.fragment:
-        msg = f"{field_name} must be a bare origin with no path, query, or fragment: {candidate!r}"
-        raise ValueError(msg)
-    try:
-        port = parsed.port
-    except ValueError as exc:
-        msg = f"{field_name} contains invalid port: {candidate!r}"
-        raise ValueError(msg) from exc
-    if port is not None and not (1 <= port <= _MAX_TCP_PORT):
-        msg = f"{field_name} port out of range (1..65535): {port}"
-        raise ValueError(msg)
-    if not parsed.hostname:
-        msg = f"{field_name} is missing a hostname: {candidate!r}"
-        raise ValueError(msg)
-
-    norm_host = _normalize_origin_host(parsed.hostname, field_name)
-    default_port = 443 if scheme == "https" else 80
-    explicit_port = None if port in (None, default_port) else port
-    authority = f"{norm_host}:{explicit_port}" if explicit_port is not None else norm_host
-    return scheme, norm_host, explicit_port, f"{scheme}://{authority}"
-
-
-def parse_extra_public_origins_raw(
-    value: object,
-    *,
-    field_name: str = "extra_public_origins",
-) -> tuple[str, ...]:
-    """Parse comma-separated, JSON-array, or iterable extra public origins into canonical tuple."""
-    if value is None:
-        return ()
-    raw_items: list[str]
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return ()
-        if text.startswith("["):
-            try:
-                decoded = json.loads(text)
-            except json.JSONDecodeError as exc:
-                msg = f"{field_name} JSON array is malformed"
-                raise ValueError(msg) from exc
-            if not isinstance(decoded, list):
-                msg = f"{field_name} JSON value must be a list of origin strings"
-                raise ValueError(msg)
-            raw_items = [str(item) for item in decoded]
-        else:
-            raw_items = [part.strip() for part in text.split(",") if part.strip()]
-    elif isinstance(value, (list, tuple, set, frozenset)):
-        raw_items = [str(item) for item in value]
-    else:
-        msg = f"{field_name} must be a comma-separated string, JSON list, or sequence"
-        raise TypeError(msg)
-
-    deduped: list[str] = []
-    seen: set[str] = set()
-    for item in raw_items:
-        _, _, _, canonical = normalize_public_origin(item, field_name=field_name)
-        if canonical not in seen:
-            seen.add(canonical)
-            deduped.append(canonical)
-    return tuple(deduped)
-
-
-def parse_extra_public_origins_env(settings: object | None = None) -> tuple[str, ...]:
-    """Resolve canonical extra public origins from env vars or a Settings-like object."""
-    for env_key in ("KB_EXTRA_PUBLIC_ORIGINS", "KANBAN_EXTRA_PUBLIC_ORIGINS"):
-        raw = os.environ.get(env_key)
-        if raw is not None and raw.strip():
-            try:
-                return parse_extra_public_origins_raw(raw, field_name=env_key)
-            except ValueError:
-                return ()
-    if settings is not None:
-        extra = getattr(settings, "extra_public_origins", None)
-        if isinstance(extra, tuple):
-            return extra
-        if isinstance(extra, (list, set, frozenset, str)) and extra:
-            try:
-                return parse_extra_public_origins_raw(extra)
-            except ValueError:
-                return ()
-    return ()
+    ``mcp`` reaches this module transitively (``mcp.auth -> kanban.security.client_ip ->
+    kanban.settings``) and must stay statically unable to reach the ``database`` package, so
+    the ``*_FILE`` secret DSN helper is resolved at validation time through ``importlib``
+    (the same pattern ``kanban.app`` uses for ``mcp.app``) instead of a module-level import.
+    """
+    return importlib.import_module("database.dsn")
 
 
 class Settings(BaseSettings):
@@ -298,6 +164,7 @@ class Settings(BaseSettings):
     )
     database_url: str | None = Field(
         default=None,
+        repr=False,
         validation_alias=AliasChoices(
             "KANBAN_DATABASE_URL",
             "KB_DATABASE_URL",
@@ -306,6 +173,7 @@ class Settings(BaseSettings):
     )
     valkey_url: str | None = Field(
         default=None,
+        repr=False,
         validation_alias=AliasChoices(
             "VALKEY_URL",
             "KANBAN_VALKEY_URL",
@@ -658,6 +526,29 @@ class Settings(BaseSettings):
             return self.webauthn_rp_id.strip().lower()
         parsed = urlparse(self.effective_origin)
         return (parsed.hostname or "").lower()
+
+    @model_validator(mode="after")
+    def _resolve_file_backed_credentials(self) -> Self:
+        """Assemble database_url / valkey_url from *_FILE secret pointers when unset.
+
+        Explicit URLs always win. Otherwise KANBAN_DB_HOST plus KANBAN_DB_PASSWORD_FILE yields
+        a TCP asyncpg DSN (user default kanban_app) and KANBAN_VALKEY_ACL_FILE yields a redis
+        URL. Failures surface as SecretFileError messages that never contain secret material.
+        """
+        if "database_url" not in self.model_fields_set and (
+            os.environ.get("KANBAN_DB_PASSWORD_FILE", "").strip()
+        ):
+            file_dsn = _database_dsn_module().resolve_tcp_dsn_from_password_file(
+                default_user="kanban_app",
+                password_file_envs=("KANBAN_DB_PASSWORD_FILE",),
+            )
+            if file_dsn is not None:
+                object.__setattr__(self, "database_url", file_dsn)
+        if "valkey_url" not in self.model_fields_set:
+            acl_url = _database_dsn_module().resolve_valkey_url_from_acl_file()
+            if acl_url is not None:
+                object.__setattr__(self, "valkey_url", acl_url)
+        return self
 
     @model_validator(mode="after")
     def _derive_storage_paths(self) -> Self:

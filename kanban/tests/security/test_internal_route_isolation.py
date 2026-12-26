@@ -356,7 +356,6 @@ async def test_case_2_negative_public_route_removal_and_spoofed_headers_rejected
             "/api/v1/internal/v1/mcp/ephemeral-tokens",
             f"/api/v1/internal/v1/mcp/ephemeral-tokens/by-execution/{exec_id}/revoke",
             "/api/v1/internal/v1/mcp/introspect",
-            "/api/v1/internal/mcp/introspect",
             "/internal/v1/mcp/ephemeral-tokens",
             f"/internal/v1/mcp/ephemeral-tokens/by-execution/{exec_id}/revoke",
             "/internal/v1/mcp/introspect",
@@ -364,6 +363,13 @@ async def test_case_2_negative_public_route_removal_and_spoofed_headers_rejected
         ):
             res_pub = await pub_client.post(path, json={"token": "x"}, headers=spoof_headers)
             assert res_pub.status_code == 404, f"Expected 404 on public app for {path}"
+
+        # Multi-container (internal_hmac) mount: reachable on app_net, but never without a valid
+        # role-bound HMAC (spoofed identity headers are rejected; Caddy 404s it externally).
+        res_hmac = await pub_client.post(
+            "/api/v1/internal/mcp/introspect", json={"token": "x"}, headers=spoof_headers
+        )
+        assert res_hmac.status_code == 401
 
     # Verify internal_app rejects raw spoofed headers with 401 AUTHENTICATION_REQUIRED
     int_transport = httpx.ASGITransport(app=internal_app)

@@ -86,7 +86,8 @@
       "mem_limit": "536870912",
       "networks": {
         "app_net": null,
-        "data_net": null
+        "data_net": null,
+        "sandbox_net": null
       },
       "pids_limit": 200,
       "read_only": true,
