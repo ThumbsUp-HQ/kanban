@@ -584,7 +584,7 @@ describe('AttachHookDialog (KB-P5-24)', () => {
     });
   });
 
-  it('supports setting per-hook timeout override up to 600,000 ms with quick presets (KAN-437)', async () => {
+  it('supports setting per-hook timeout override up to 3,600,000 ms with quick presets (KAN-437)', async () => {
     const handleSave = vi.fn().mockResolvedValue(undefined);
 
     render(
@@ -608,10 +608,13 @@ describe('AttachHookDialog (KB-P5-24)', () => {
     const advancedToggle = screen.getByRole('button', { name: /Advanced Hook Settings/i });
     fireEvent.click(advancedToggle);
 
-    // Verify per-hook timeout input is present
+    // Verify per-hook timeout input and 60m hint text are present (no stale 10m/600,000 hint)
     const timeoutInput = screen.getByTestId<HTMLInputElement>('hook-timeout-input');
     expect(timeoutInput).toBeDefined();
     expect(timeoutInput.value).toBe('');
+    expect(screen.getByText(/Override transition gate execution deadline up to 60 minutes \(3,600,000 ms\)\./)).toBeDefined();
+    expect(screen.queryByText(/10 minutes/)).toBeNull();
+    expect(screen.queryByText(/(?<!3,)600,000/)).toBeNull();
 
     // Click 60m preset (3600000 ms)
     fireEvent.click(screen.getByTestId('hook-timeout-preset-60m'));

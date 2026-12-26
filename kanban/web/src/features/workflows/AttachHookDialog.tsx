@@ -625,7 +625,7 @@ function AttachHookDialogInner({
                     </button>
                   </div>
                   <span className="workflow-form-hint">
-                    Override transition gate execution deadline up to 10 minutes (600,000 ms).
+                    Override transition gate execution deadline up to 60 minutes (3,600,000 ms).
                   </span>
                 </div>
               )}

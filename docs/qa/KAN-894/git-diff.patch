@@ -118,10 +118,10 @@ index 3b35b801..b98b4b6c 100644
      });
  
 diff --git a/kanban/web/src/features/admin-agents/agentStudio.css b/kanban/web/src/features/admin-agents/agentStudio.css
-index 422d8307..0ced9526 100644
+index 422d8307..c695065b 100644
 --- a/kanban/web/src/features/admin-agents/agentStudio.css
 +++ b/kanban/web/src/features/admin-agents/agentStudio.css
-@@ -699,3 +699,17 @@
+@@ -699,3 +699,21 @@
    }
  }
  
@@ -133,6 +133,10 @@ index 422d8307..0ced9526 100644
 +}
 +
 +@media (max-width: 767px), (pointer: coarse) {
++  #agent-timeout-input {
++    min-height: var(--tap-min, 44px);
++  }
++
 +  .kb-timeout-presets-row .kb-btn {
 +    min-height: var(--tap-min, 44px);
 +    min-width: var(--tap-min, 44px);
@@ -327,10 +331,10 @@ index 539a5d87..ecd7635a 100644
                  num_ctx: 16384,
                  max_context_tokens: 16384,
 diff --git a/kanban/web/src/features/admin-ai/aiStudio.css b/kanban/web/src/features/admin-ai/aiStudio.css
-index 7c1dd7ec..7418d802 100644
+index 7c1dd7ec..20ca80b1 100644
 --- a/kanban/web/src/features/admin-ai/aiStudio.css
 +++ b/kanban/web/src/features/admin-ai/aiStudio.css
-@@ -1210,3 +1210,17 @@
+@@ -1210,3 +1210,21 @@
    }
  }
  
@@ -342,6 +346,10 @@ index 7c1dd7ec..7418d802 100644
 +}
 +
 +@media (max-width: 767px), (pointer: coarse) {
++  #provider-timeout-ms-input {
++    min-height: var(--tap-min, 44px);
++  }
++
 +  .kb-timeout-presets-row .kb-btn {
 +    min-height: var(--tap-min, 44px);
 +    min-width: var(--tap-min, 44px);
@@ -389,10 +397,10 @@ index 4fc1698d..aa99857a 100644
    {
      "slug": "system-health-and-troubleshooting",
 diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.css b/kanban/web/src/features/settings/ProjectSettingsPage.css
-index 9d87a8f2..e5ceeefd 100644
+index 9d87a8f2..febb0177 100644
 --- a/kanban/web/src/features/settings/ProjectSettingsPage.css
 +++ b/kanban/web/src/features/settings/ProjectSettingsPage.css
-@@ -556,10 +556,18 @@
+@@ -556,10 +556,22 @@
  
  .kb-gate-timeout-presets-row {
    display: flex;
@@ -402,6 +410,10 @@ index 9d87a8f2..e5ceeefd 100644
  }
  
 +@media (max-width: 767px), (pointer: coarse) {
++  .kb-gate-timeout-input {
++    min-height: var(--tap-min, 44px);
++  }
++
 +  .kb-gate-timeout-presets-row .kb-btn,
 +  .kb-gate-timeout-input-row .kb-btn {
 +    min-height: var(--tap-min, 44px);
@@ -593,14 +605,18 @@ index ce2f8598..a146735f 100644
      });
  
 diff --git a/kanban/web/src/features/workflows/AttachHookDialog.css b/kanban/web/src/features/workflows/AttachHookDialog.css
-index e58212dd..763f2000 100644
+index e58212dd..3eb20437 100644
 --- a/kanban/web/src/features/workflows/AttachHookDialog.css
 +++ b/kanban/web/src/features/workflows/AttachHookDialog.css
-@@ -43,6 +43,14 @@
+@@ -43,6 +43,18 @@
    flex-wrap: wrap;
  }
  
 +@media (max-width: 767px), (pointer: coarse) {
++  .workflow-timeout-input-control {
++    min-height: var(--tap-min, 44px);
++  }
++
 +  .workflow-timeout-presets-row .workflow-btn,
 +  .workflow-timeout-input-row .workflow-btn {
 +    min-height: var(--tap-min, 44px);
@@ -612,7 +628,7 @@ index e58212dd..763f2000 100644
    .workflow-dialog {
      max-height: calc(100dvh - 32px);
 diff --git a/kanban/web/src/features/workflows/AttachHookDialog.tsx b/kanban/web/src/features/workflows/AttachHookDialog.tsx
-index 6cc1aa35..d86dd75b 100644
+index 6cc1aa35..db5669a7 100644
 --- a/kanban/web/src/features/workflows/AttachHookDialog.tsx
 +++ b/kanban/web/src/features/workflows/AttachHookDialog.tsx
 @@ -139,8 +139,8 @@ function AttachHookDialogInner({
@@ -658,7 +674,7 @@ index 6cc1aa35..d86dd75b 100644
                            } else {
                              setError(null);
                            }
-@@ -564,42 +564,64 @@ function AttachHookDialogInner({
+@@ -564,46 +564,68 @@ function AttachHookDialogInner({
                          setTimeoutMs(60000);
                          setError(null);
                        }}
@@ -734,6 +750,11 @@ index 6cc1aa35..d86dd75b 100644
                      </button>
                    </div>
                    <span className="workflow-form-hint">
+-                    Override transition gate execution deadline up to 10 minutes (600,000 ms).
++                    Override transition gate execution deadline up to 60 minutes (3,600,000 ms).
+                   </span>
+                 </div>
+               )}
 diff --git a/kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx b/kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
 index 8d35079b..6c22d7f5 100644
 --- a/kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
@@ -952,12 +973,30 @@ index 49633fa9..db98f25c 100644
              <button
                type="button"
 diff --git a/kanban/web/src/features/workflows/__tests__/AttachHookDialog.test.tsx b/kanban/web/src/features/workflows/__tests__/AttachHookDialog.test.tsx
-index 50d0ecff..ef60af53 100644
+index 50d0ecff..49187b73 100644
 --- a/kanban/web/src/features/workflows/__tests__/AttachHookDialog.test.tsx
 +++ b/kanban/web/src/features/workflows/__tests__/AttachHookDialog.test.tsx
-@@ -613,21 +613,21 @@ describe('AttachHookDialog (KB-P5-24)', () => {
+@@ -584,7 +584,7 @@ describe('AttachHookDialog (KB-P5-24)', () => {
+     });
+   });
+ 
+-  it('supports setting per-hook timeout override up to 600,000 ms with quick presets (KAN-437)', async () => {
++  it('supports setting per-hook timeout override up to 3,600,000 ms with quick presets (KAN-437)', async () => {
+     const handleSave = vi.fn().mockResolvedValue(undefined);
+ 
+     render(
+@@ -608,26 +608,29 @@ describe('AttachHookDialog (KB-P5-24)', () => {
+     const advancedToggle = screen.getByRole('button', { name: /Advanced Hook Settings/i });
+     fireEvent.click(advancedToggle);
+ 
+-    // Verify per-hook timeout input is present
++    // Verify per-hook timeout input and 60m hint text are present (no stale 10m/600,000 hint)
+     const timeoutInput = screen.getByTestId<HTMLInputElement>('hook-timeout-input');
      expect(timeoutInput).toBeDefined();
      expect(timeoutInput.value).toBe('');
++    expect(screen.getByText(/Override transition gate execution deadline up to 60 minutes \(3,600,000 ms\)\./)).toBeDefined();
++    expect(screen.queryByText(/10 minutes/)).toBeNull();
++    expect(screen.queryByText(/(?<!3,)600,000/)).toBeNull();
  
 -    // Click 10m preset (600000 ms)
 -    fireEvent.click(screen.getByTestId('hook-timeout-preset-10m'));
@@ -986,7 +1025,7 @@ index 50d0ecff..ef60af53 100644
  
      fireEvent.click(screen.getByRole('button', { name: 'Attach Hook' }));
  
-@@ -636,13 +636,13 @@ describe('AttachHookDialog (KB-P5-24)', () => {
+@@ -636,13 +639,13 @@ describe('AttachHookDialog (KB-P5-24)', () => {
          expect.objectContaining({
            name: 'long-eval-hook',
            hook_kind: 'agent_interceptor',
@@ -1002,7 +1041,7 @@ index 50d0ecff..ef60af53 100644
      const handleSave = vi.fn().mockResolvedValue(undefined);
  
      render(
-@@ -673,21 +673,27 @@ describe('AttachHookDialog (KB-P5-24)', () => {
+@@ -673,21 +676,27 @@ describe('AttachHookDialog (KB-P5-24)', () => {
      fireEvent.submit(screen.getByRole('button', { name: 'Attach Hook' }));
  
      expect(handleSave).not.toHaveBeenCalled();
@@ -1136,10 +1175,10 @@ index e22de695..4716d78b 100644
        expect(input.value).toBe('');
        fireEvent.change(input, { target: { value: '120000' } });
 diff --git a/kanban/web/src/features/workflows/workflows.css b/kanban/web/src/features/workflows/workflows.css
-index f1773c4b..1e02a82b 100644
+index f1773c4b..3fcb01fa 100644
 --- a/kanban/web/src/features/workflows/workflows.css
 +++ b/kanban/web/src/features/workflows/workflows.css
-@@ -767,6 +767,21 @@
+@@ -767,6 +767,26 @@
    flex-wrap: wrap;
  }
  
@@ -1151,6 +1190,11 @@ index f1773c4b..1e02a82b 100644
 +}
 +
 +@media (max-width: 767px), (pointer: coarse) {
++  .workflow-timeout-input,
++  #template-timeout-input {
++    min-height: var(--tap-min, 44px);
++  }
++
 +  .workflow-project-timeout-controls .workflow-btn,
 +  .workflow-timeout-presets-row .workflow-btn {
 +    min-height: var(--tap-min, 44px);

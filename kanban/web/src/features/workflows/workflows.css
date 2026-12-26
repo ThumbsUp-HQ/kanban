@@ -775,6 +775,11 @@
 }
 
 @media (max-width: 767px), (pointer: coarse) {
+  .workflow-timeout-input,
+  #template-timeout-input {
+    min-height: var(--tap-min, 44px);
+  }
+
   .workflow-project-timeout-controls .workflow-btn,
   .workflow-timeout-presets-row .workflow-btn {
     min-height: var(--tap-min, 44px);

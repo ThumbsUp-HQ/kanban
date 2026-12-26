@@ -561,6 +561,10 @@
 }
 
 @media (max-width: 767px), (pointer: coarse) {
+  .kb-gate-timeout-input {
+    min-height: var(--tap-min, 44px);
+  }
+
   .kb-gate-timeout-presets-row .kb-btn,
   .kb-gate-timeout-input-row .kb-btn {
     min-height: var(--tap-min, 44px);

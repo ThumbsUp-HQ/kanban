@@ -5,13 +5,13 @@
 
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-894-8dfa7670/kanban/web
 
- ✓ src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx (25 tests) 1260ms
- ✓ src/features/workflows/__tests__/AttachHookDialog.test.tsx (19 tests) 1675ms
+ ✓ src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx (25 tests) 1553ms
+ ✓ src/features/workflows/__tests__/AttachHookDialog.test.tsx (19 tests) 2061ms
    ✓ AttachHookDialog (KB-P5-24) (19)
-     ✓ switches hook_kind between sync_validator, sync_mutator, and agent_interceptor showing/hiding selectors (Mandatory Test Case 3) 369ms
- ✓ src/features/workflows/__tests__/DefaultWorkflowHooksStudio.test.tsx (15 tests) 807ms
- ✓ src/features/workflows/__tests__/WorkflowStudioPage.test.tsx (19 tests) 1396ms
- ✓ src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx (66 tests) 2828ms
+     ✓ switches hook_kind between sync_validator, sync_mutator, and agent_interceptor showing/hiding selectors (Mandatory Test Case 3) 454ms
+ ✓ src/features/workflows/__tests__/DefaultWorkflowHooksStudio.test.tsx (15 tests) 915ms
+ ✓ src/features/workflows/__tests__/WorkflowStudioPage.test.tsx (19 tests) 1521ms
+ ✓ src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx (66 tests) 3549ms
 stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > covers all remaining corner cases, null fallbacks, and boundary conditions
 Each child in a list should have a unique "key" prop.
 
@@ -59,18 +59,22 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
- ✓ src/features/settings/__tests__/ProjectSettingsPage.test.tsx (58 tests) 6862ms
+ ✓ src/features/settings/__tests__/ProjectSettingsPage.test.tsx (58 tests) 8181ms
    ✓ ProjectSettingsPage (KANBA-202) (58)
-     ✓ renders project settings page tabs and switches between them 409ms
-     ✓ manages workflow states: list, add with WIP limits, soft > hard validation, reorder up/down, delete 306ms
-     ✓ handles error states on workflow states, priorities, labels, and trash restore 348ms
-     ✓ supports inline row edit for workflow states and labels (KAN-29 Problem 1) 313ms
+     ✓ renders project settings page tabs and switches between them 557ms
+     ✓ manages workflow states: list, add with WIP limits, soft > hard validation, reorder up/down, delete 304ms
+     ✓ covers fallback error messages when error object has no message property 382ms
+     ✓ supports inline priority editing, saving, and cache invalidation (KAN-43 Problem 1) 307ms
+     ✓ Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) (3)
+       ✓ supports custom state emojis, WIP 0/Unlimited normalization, auto sort_order +10, labeled cells, and repo bindings card (KAN-582) 306ms
+     ✓ KAN-601: 3-Group In-Place IA, Roles Subtitle, AI Onboarding & Embedded Studios (4)
+       ✓ covers custom-fields CSRF cookie sync, icon mutation guards & reset rethrow, standalone cache fallbacks, and priority/state/danger branches 303ms
      ✓ KAN-860: 14-Tab Help Popovers, HelpDrawer Deep-Links, and Keyboard Accessibility (4)
-       ✓ 14-Tab ? Coverage Matrix: renders non-nested FieldHelpHints across all 14 tabs + Public Share modal and enforces mobile CSS label wrapping 447ms
-       ✓ In-App HelpDrawer Deep-Link Integration: clicking StudioDocLink and More info -> opens real HelpDrawer to exact #header anchors 478ms
+       ✓ 14-Tab ? Coverage Matrix: renders non-nested FieldHelpHints across all 14 tabs + Public Share modal and enforces mobile CSS label wrapping 548ms
+       ✓ In-App HelpDrawer Deep-Link Integration: clicking StudioDocLink and More info -> opens real HelpDrawer to exact #header anchors 491ms
 
  Test Files  6 passed (6)
       Tests  202 passed (202)
-   Start at  02:00:48
-   Duration  9.13s (tests 61%, environment 19%, import 14%, transform 5%)
+   Start at  02:12:40
+   Duration  10.77s (tests 63%, environment 18%, import 13%, transform 6%)
 

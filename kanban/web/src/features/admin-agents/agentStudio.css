@@ -707,6 +707,10 @@
 }
 
 @media (max-width: 767px), (pointer: coarse) {
+  #agent-timeout-input {
+    min-height: var(--tap-min, 44px);
+  }
+
   .kb-timeout-presets-row .kb-btn {
     min-height: var(--tap-min, 44px);
     min-width: var(--tap-min, 44px);

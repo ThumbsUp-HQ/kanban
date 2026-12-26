@@ -1,11 +1,14 @@
+=== pnpm --dir kanban/web typecheck ===
 
 > @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-894-8dfa7670/kanban/web
 > tsc -b --noEmit
 
+=== pnpm --dir kanban/web lint ===
 
 > @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-894-8dfa7670/kanban/web
 > eslint . --max-warnings 0
 
+=== pnpm --dir kanban/web build ===
 
 > @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-894-8dfa7670/kanban/web
 > tsc -b && vite build
@@ -17,12 +20,17 @@ rendering chunks...
 computing gzip size...
 dist/index.html                             0.52 kB │ gzip:   0.31 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
-dist/assets/index-FU_FzlGb.css            921.96 kB │ gzip: 129.15 kB
-dist/assets/index-OSsDgj9x.js           3,638.75 kB │ gzip: 998.33 kB
+dist/assets/index-Dul7PCgR.css            922.27 kB │ gzip: 129.20 kB
+dist/assets/index-DdzYEDdh.js           3,638.76 kB │ gzip: 998.32 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.41s
+✓ built in 1.35s
+=== uv run python -m scripts.check_docs_taxonomy ===
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-894-8dfa7670/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-894-8dfa7670/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+=== uv run python -m scripts.check_no_dashes --all ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-894-8dfa7670/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)

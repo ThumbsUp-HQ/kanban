@@ -1,19 +1,38 @@
- M kanban/web/src/features/admin-agents/AgentDefinitionEditorDrawer.tsx
- M kanban/web/src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx
+A	docs/qa/KAN-894/build-check.txt
+A	docs/qa/KAN-894/changed-files-manifest.txt
+A	docs/qa/KAN-894/git-diff.patch
+A	docs/qa/KAN-894/message-to-reality-checker.md
+A	docs/qa/KAN-894/screenshots/workflow-studio-desktop-dark.png
+A	docs/qa/KAN-894/screenshots/workflow-studio-desktop-light.png
+A	docs/qa/KAN-894/screenshots/workflow-studio-mobile.png
+A	docs/qa/KAN-894/unit-test-results.txt
+A	docs/qa/KAN-894/wiki-diff.patch
+M	kanban/web/src/features/admin-agents/AgentDefinitionEditorDrawer.tsx
+M	kanban/web/src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx
+M	kanban/web/src/features/admin-agents/agentStudio.css
+M	kanban/web/src/features/admin-ai/AiProviderEditorDrawer.tsx
+M	kanban/web/src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx
+M	kanban/web/src/features/admin-ai/aiStudio.css
+M	kanban/web/src/features/docs-center/wikiManifest.ts
+M	kanban/web/src/features/settings/ProjectSettingsPage.css
+M	kanban/web/src/features/settings/ProjectSettingsPage.tsx
+M	kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
+M	kanban/web/src/features/workflows/AttachHookDialog.css
+M	kanban/web/src/features/workflows/AttachHookDialog.tsx
+M	kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
+M	kanban/web/src/features/workflows/WorkflowStudioPage.tsx
+M	kanban/web/src/features/workflows/__tests__/AttachHookDialog.test.tsx
+M	kanban/web/src/features/workflows/__tests__/DefaultWorkflowHooksStudio.test.tsx
+M	kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
+M	kanban/web/src/features/workflows/workflows.css
+ M docs/qa/KAN-894/build-check.txt
+ M docs/qa/KAN-894/changed-files-manifest.txt
+ M docs/qa/KAN-894/git-diff.patch
+ M docs/qa/KAN-894/unit-test-results.txt
  M kanban/web/src/features/admin-agents/agentStudio.css
- M kanban/web/src/features/admin-ai/AiProviderEditorDrawer.tsx
- M kanban/web/src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx
  M kanban/web/src/features/admin-ai/aiStudio.css
- M kanban/web/src/features/docs-center/wikiManifest.ts
  M kanban/web/src/features/settings/ProjectSettingsPage.css
- M kanban/web/src/features/settings/ProjectSettingsPage.tsx
- M kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
  M kanban/web/src/features/workflows/AttachHookDialog.css
  M kanban/web/src/features/workflows/AttachHookDialog.tsx
- M kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
- M kanban/web/src/features/workflows/WorkflowStudioPage.tsx
  M kanban/web/src/features/workflows/__tests__/AttachHookDialog.test.tsx
- M kanban/web/src/features/workflows/__tests__/DefaultWorkflowHooksStudio.test.tsx
- M kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
  M kanban/web/src/features/workflows/workflows.css
-?? docs/qa/KAN-894/
