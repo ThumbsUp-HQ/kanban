@@ -435,6 +435,11 @@ def test_wiki_manifest_synchronization() -> None:
     assert "Atomic Agent Lease & Fencing" in manifest_text
     assert "Inline Editor AI Autocomplete" in manifest_text
     assert "Skeptic's FAQ & Methodology Notes" in manifest_text
+    # Hermetic guard (no external wiki repo): the bundled manifest must carry the promoted row.
+    assert (
+        "| On-Prem Multi-Container | \\u2705 |" in manifest_text
+        or "| On-Prem Multi-Container | ✅ |" in manifest_text
+    )
 
 
 def test_privacy_pledge_callout_present() -> None:
