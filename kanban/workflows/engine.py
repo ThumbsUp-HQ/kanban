@@ -385,8 +385,14 @@ class TransitionEngine:
 
         if if_match is not None:
             raw_etag = if_match.strip()
-            if raw_etag.startswith("W/"):
-                raw_etag = raw_etag[2:].strip()
+            if raw_etag.startswith(("W/", "w/")):
+                raise ProblemException(
+                    code="PRECONDITION_FAILED",
+                    status=412,
+                    title="Precondition Failed",
+                    detail="Weak ETags are not permitted in If-Match headers",
+                    current_etag=current_etag,
+                )
             client_hex = raw_etag.strip('"')
             if client_hex.lower() not in (current_etag_hex.lower(), current_sha256_hex.lower()):
                 raise ProblemException(

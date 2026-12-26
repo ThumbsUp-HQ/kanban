@@ -1251,12 +1251,21 @@ async def test_transition_if_match_and_etag(
     assert resp_mismatch.status_code == 412
     assert resp_mismatch.json()["code"] == "PRECONDITION_FAILED"
 
-    # 2. Matching header with weak prefix -> 200
+    # 2. Weak W/ prefix on matching ETag -> 412 PRECONDITION_FAILED (RFC 9110 Section 13.1.1)
     desc_sha = hashlib.sha256(b"Original description").hexdigest()
-    resp_match = await client.post(
+    resp_weak = await client.post(
         f"/api/v1/issues/{key}/transitions",
         json={"to_state": "In Progress"},
         headers={"if-match": f'W/"{desc_sha}"'},
+    )
+    assert resp_weak.status_code == 412
+    assert resp_weak.json()["code"] == "PRECONDITION_FAILED"
+
+    # 3. Matching strong header -> 200
+    resp_match = await client.post(
+        f"/api/v1/issues/{key}/transitions",
+        json={"to_state": "In Progress"},
+        headers={"if-match": f'"{desc_sha}"'},
     )
     assert resp_match.status_code == 200
 

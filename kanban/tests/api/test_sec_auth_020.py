@@ -535,7 +535,7 @@ async def test_mode_parity_pending_vs_websudo_and_fallback_branches(
     assert res_nosid.json()["csrf_token"] == ""
     assert "X-KB-AAL2-Expires-At" not in res_nosid.headers
 
-    # 3c. Exercise _get_kek_provider fallback and _record_verify_activity error resilience
+    # 3c. Exercise _get_kek_provider fail-closed guard and _record_verify_activity resilience
     bare_app = FastAPI()
     req = Request(
         {
@@ -550,8 +550,8 @@ async def test_mode_parity_pending_vs_websudo_and_fallback_branches(
         "kanban.security.keys.load_key_material",
         MagicMock(side_effect=KeyMaterialError("no keyring")),
     )
-    kek_fallback = _get_kek_provider(req)
-    assert kek_fallback is bare_app.state.kek_provider
+    with pytest.raises(KeyMaterialError, match="no keyring"):
+        _get_kek_provider(req)
 
     monkeypatch.setattr(
         "kanban.api.v1.auth_mfa.record_activity",
