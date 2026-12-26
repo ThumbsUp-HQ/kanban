@@ -7,11 +7,11 @@
 
 | Requirement | Implementation / Evidence | Verification Command & Result |
 | --- | --- | --- |
-| Primary-source telemetry research for all 8 platforms | `docs/qa/KAN-886/telemetry-research-citations.md` | Verified `2026-12-26` against official docs/repos |
-| Section 6 row 7 (`Telemetry & Usage Data Collection`) + routing row | `docs/FEATURE_COMPARISON.md` (`❌` for 👍kanban; zero `🔐`/`💰` on Apache-2.0 cols; `six`->`seven`, `6`->`7`) | `uv run pytest -W error kanban/tests/test_feature_comparison_parity.py` (pass) |
+| Primary-source telemetry research for all 8 platforms + Linear note | `docs/qa/KAN-886/telemetry-research-citations.md` | Verified `2026-12-26` against official docs/repos |
+| Section 6 row 7 (`Telemetry & Usage Data Collection`), routing row, & competitor telemetry nuances bullet | `docs/FEATURE_COMPARISON.md` (`❌` for 👍kanban; zero `🔐`/`💰` on Apache-2.0 cols; `six`->`seven`, `6`->`7`) | `uv run pytest -W error kanban/tests/test_feature_comparison_parity.py -v` (pass) |
 | 1:1 Wiki parity (`docs_lines[1:] == wiki_lines[1:]`) | `/home/adamoutler/kanban/thumbs-up-kanban.wiki/Feature-Comparison.md` | Verified identical lines `2..EOF` & `test_wiki_bundle_sync.py` (8 passed) |
-| Sync `wikiManifest.ts` (`feature-comparison` entry only) | `kanban/web/src/features/docs-center/wikiManifest.ts` (`1 file changed, 1 insertion(+), 1 deletion(-)`) | `pnpm --dir kanban/web typecheck && build` (pass) |
+| Sync `wikiManifest.ts` (`feature-comparison` entry only) | `kanban/web/src/features/docs-center/wikiManifest.ts` (`1 file changed, 1 insertion(+), 1 deletion(-)`) | `test_wiki_manifest_synchronization()` + `pnpm --dir kanban/web typecheck && build` (pass) |
 | Update `README.md` Honest Scope & Intentional Non-Goals | `README.md` L386 (privacy pledge & `connect-src 'self' wss:` intact) | `test_readme_trust_badges.py` & `test_privacy_pledge_callout_present` (pass) |
-| Parity & taxonomy test updates (`len(section6_rows) == 7`) | `kanban/tests/test_feature_comparison_parity.py`, `kanban/tests/docs/test_check_docs_taxonomy.py` | 44 passed in `unit-test-results.txt` |
-| Hygiene: zero `KAN-\d+`, `../`, internal hosts, Unicode dashes | `scripts/check_docs_taxonomy.py`, `scripts/check_no_dashes.py` | 0 violations (`build-check.txt`) |
+| Parity & taxonomy test updates (`len(section6_rows) == 7` & manifest assertion) | `kanban/tests/test_feature_comparison_parity.py`, `kanban/tests/docs/test_check_docs_taxonomy.py` | 52 passed in `unit-test-results.txt` |
+| Hygiene & full check: zero `KAN-\d+`, `../`, internal hosts, Unicode dashes | `scripts/check_docs_taxonomy.py`, `make check`, `scripts/check_no_dashes.py` | 0 violations (`build-check.txt`) |
 | Secret scan gate | `python3 scripts/ci/secret_scan_gate.py --staged` | Pass before commit |
