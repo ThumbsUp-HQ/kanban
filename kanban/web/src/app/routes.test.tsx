@@ -688,7 +688,7 @@ describe('IssuesWorkspaceRoute', () => {
     // KAN-463: StudioDocLink in ProjectCyclesView header
     const docLink = screen.getByTestId('cycles-doc-link');
     expect(docLink).toBeDefined();
-    expect(docLink.getAttribute('href')).toBe('/docs/architecture-delta-and-missing-features#planning-dimensions-cycles-and-modules');
+    expect(docLink.getAttribute('href')).toBe('/docs/cycles-sprints-and-modules#cycles-vs-modules-in-30-seconds');
     expect(docLink.textContent).toContain('Cycles & Workflows Guide ->');
   });
 

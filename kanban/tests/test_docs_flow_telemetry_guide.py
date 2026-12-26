@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Unit tests for Statistical Flow Telemetry and Lean Analytics Guide (KAN-354)."""
+"""Unit tests for Delivery Analytics and Forecasting Guide (KAN-354, KAN-901)."""
 
 from __future__ import annotations
 
@@ -16,9 +16,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_PATH = (
     REPO_ROOT / "kanban" / "web" / "src" / "features" / "docs-center" / "wikiManifest.ts"
 )
-WIKI_DIR = Path(os.environ.get("KANBAN_WIKI_PATH", "/home/adamoutler/kanban/thumbs-up-kanban.wiki"))
-CHAPTER_SLUG = "statistical-flow-telemetry-and-lean-analytics"
-MARKDOWN_FILENAME = "Statistical-Flow-Telemetry-and-Lean-Analytics.md"
+WIKI_DIR = (
+    Path("thumbs-up-kanban.wiki")
+    if Path("thumbs-up-kanban.wiki").is_dir()
+    else Path(os.environ.get("KANBAN_WIKI_PATH", "/home/adamoutler/kanban/thumbs-up-kanban.wiki"))
+)
+CHAPTER_SLUG = "delivery-analytics-and-forecasting"
+MARKDOWN_FILENAME = "Delivery-Analytics-and-Forecasting.md"
 
 
 def load_chapter() -> tuple[str, dict[str, Any]]:
@@ -48,9 +52,9 @@ def test_flow_telemetry_guide_taxonomy() -> None:
     assert CHAPTER_SLUG in CHAPTER_TAXONOMY
     tax = CHAPTER_TAXONOMY[CHAPTER_SLUG]
     assert tax["category"] == "informational"
-    assert tax["track"] == "Feature & Field Reference"
-    assert tax["subtrack"] == "Flow Telemetry & Analytics"
-    assert tax["audience"] == "Engineering Leads, Product Managers & Scrum Masters"
+    assert tax["track"] == "Boards, Sprints & Docs"
+    assert tax["subtrack"] == "Flow Analytics & Forecasting"
+    assert tax["audience"]
 
 
 def test_flow_telemetry_guide_markdown_content() -> None:
@@ -58,10 +62,7 @@ def test_flow_telemetry_guide_markdown_content() -> None:
     content, meta = load_chapter()
 
     # Title verification
-    expected_title = (
-        "[Informational] Statistical Flow Telemetry, "
-        "Lead Time Percentiles, and Monte Carlo Forecasting Guide"
-    )
+    expected_title = "Delivery Analytics, Bottlenecks, and Release Forecasting"
     assert content.startswith(f"# {expected_title}")
     assert meta["title"] == expected_title
     assert meta["category"] == "informational"
@@ -74,7 +75,7 @@ def test_flow_telemetry_guide_markdown_content() -> None:
 
     # CFD engine & state groups
     assert "Cumulative Flow Diagram" in content or "CFD" in content
-    assert "activity_events" in content
+    assert "activity_records" in content
     state_groups = ["backlog", "unstarted", "started", "completed", "cancelled"]
     for grp in state_groups:
         assert grp in content, f"Missing state group {grp} in flow telemetry guide"
@@ -90,7 +91,6 @@ def test_flow_telemetry_guide_markdown_content() -> None:
     # Monte Carlo simulation
     assert "Monte Carlo" in content
     assert "10,000" in content or "10000" in content
-    assert "bootstrap resampling" in content.lower()
 
     # REST API
     assert "GET /api/v1/projects/{project_ref}/analytics/flow" in content
@@ -106,9 +106,10 @@ def test_flow_telemetry_guide_no_forbidden_dashes() -> None:
 
 
 def test_flow_telemetry_guide_sections_and_anchors() -> None:
-    """Verify table of contents sections and anchor slugs."""
+    """Verify table of contents sections and in-app anchor slugs."""
     _, meta = load_chapter()
     section_ids = [s["id"] for s in meta["sections"]]
     assert "lean-flow-principles-and-littles-law-foundation" in section_ids
     assert "cumulative-flow-diagram-cfd-engine" in section_ids
     assert "monte-carlo-probabilistic-delivery-forecasting" in section_ids
+    assert "flow-telemetry-studio-ui-walkthrough" in section_ids

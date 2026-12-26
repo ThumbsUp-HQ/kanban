@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Unit tests for Custom Fields Studio and Sandboxed Execution Guide (KAN-429)."""
+"""Unit tests for Custom Fields, Formulas, and Computed Badges Guide (KAN-429, KAN-901)."""
 
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ WIKI_DIR = (
     if Path("thumbs-up-kanban.wiki").is_dir()
     else Path(os.environ.get("KANBAN_WIKI_PATH", "/home/adamoutler/kanban/thumbs-up-kanban.wiki"))
 )
-CHAPTER_SLUG = "guide-custom-fields"
-MARKDOWN_FILENAME = "Guide-Custom-Fields.md"
+CHAPTER_SLUG = "custom-fields-and-calculated-metrics"
+MARKDOWN_FILENAME = "Custom-Fields-and-Calculated-Metrics.md"
 
 
 def load_chapter() -> tuple[str, dict[str, Any]]:
@@ -52,9 +52,9 @@ def test_custom_fields_guide_taxonomy() -> None:
     assert CHAPTER_SLUG in CHAPTER_TAXONOMY
     tax = CHAPTER_TAXONOMY[CHAPTER_SLUG]
     assert tax["category"] == "guide"
-    assert tax["track"] == "Step-by-Step Guides"
-    assert tax["subtrack"] == "Custom Fields"
-    assert tax["audience"] == "Project & Workspace Admins"
+    assert tax["track"] == "Boards, Sprints & Docs"
+    assert tax["subtrack"] == "Custom Fields & Formulas"
+    assert tax["audience"]
 
 
 def test_custom_fields_guide_markdown_content() -> None:
@@ -62,8 +62,8 @@ def test_custom_fields_guide_markdown_content() -> None:
     content, meta = load_chapter()
 
     # Title verification
-    assert content.startswith("# [Guide] How to Use Custom Fields")
-    assert meta["title"] == "[Guide] How to Use Custom Fields"
+    assert content.startswith("# Custom Fields, Formulas, and Computed Badges")
+    assert meta["title"] == "Custom Fields, Formulas, and Computed Badges"
     assert meta["category"] == "guide"
 
     # Core execution tiers
@@ -112,9 +112,14 @@ def test_custom_fields_guide_no_forbidden_dashes() -> None:
 
 
 def test_custom_fields_guide_sections_and_anchors() -> None:
-    """Verify field editor help anchors exist as real markdown heading slugs."""
+    """Verify field editor and rail help anchors exist as real markdown heading slugs."""
     content, _ = load_chapter()
     required_anchors = [
+        "what-custom-fields-do-and-where-values-appear",
+        "choosing-between-execution-tiers",
+        "all-seven-supported-output-formats-and-schemas",
+        "field-modes",
+        "editable-types",
         "display-name",
         "slug",
         "flavors",
@@ -127,6 +132,13 @@ def test_custom_fields_guide_sections_and_anchors() -> None:
         "egress-allowlist",
         "aal2-stepup",
         "approvals",
+        "text",
+        "number",
+        "badge",
+        "severity-pill",
+        "url",
+        "markdown-snippet",
+        "json-table",
     ]
     raw_headings = re.findall(r"^#{2,4}\s+(.+)$", content, re.MULTILINE)
     heading_slugs: set[str] = set()

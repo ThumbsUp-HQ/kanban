@@ -1220,7 +1220,7 @@ function ProjectCyclesViewInner({
             📊 View Flow Analytics Studio &rarr;
           </Link>
           <StudioDocLink
-            href="/docs/architecture-delta-and-missing-features#planning-dimensions-cycles-and-modules"
+            href="/docs/cycles-sprints-and-modules#cycles-vs-modules-in-30-seconds"
             label="Cycles & Workflows Guide ->"
             testId="cycles-doc-link"
           />
@@ -1257,7 +1257,7 @@ function ProjectCyclesViewInner({
                   summary="Optional start date for the sprint cycle. Format: YYYY-MM-DD."
                   defaultValue="Optional"
                   example="YYYY-MM-DD"
-                  docHref="/docs/architecture-delta-and-missing-features#planning-dimensions-cycles-and-modules"
+                  docHref="/docs/cycles-sprints-and-modules#cycles-vs-modules-in-30-seconds"
                   testId="cycle-start-date-help-hint"
                 />
               </div>
@@ -1279,7 +1279,7 @@ function ProjectCyclesViewInner({
                   summary="Optional end date for the sprint cycle. Format: YYYY-MM-DD."
                   defaultValue="Optional"
                   example="YYYY-MM-DD"
-                  docHref="/docs/architecture-delta-and-missing-features#planning-dimensions-cycles-and-modules"
+                  docHref="/docs/cycles-sprints-and-modules#cycles-vs-modules-in-30-seconds"
                   testId="cycle-end-date-help-hint"
                 />
               </div>
