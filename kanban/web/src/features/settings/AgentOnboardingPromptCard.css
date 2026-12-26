@@ -654,8 +654,13 @@
   }
 }
 
+[data-theme="dark"] .kb-level-card {
+  background: var(--surface-overlay, #1e232e);
+  color: var(--fg-primary, #f9fafb);
+}
+
 [data-theme="dark"] .kb-level-card--selected {
-  background: var(--bg-surface-raised, #1f232b);
+  background: rgba(37, 99, 235, 0.22);
 }
 
 [data-theme="dark"] .kb-comparison-col--active {
@@ -678,8 +683,13 @@
 }
 
 @media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .kb-level-card {
+    background: var(--surface-overlay, #1e232e);
+    color: var(--fg-primary, #f9fafb);
+  }
+
   :root:not([data-theme="light"]) .kb-level-card--selected {
-    background: var(--bg-surface-raised, #1f232b);
+    background: rgba(37, 99, 235, 0.22);
   }
 
   :root:not([data-theme="light"]) .kb-comparison-col--active {

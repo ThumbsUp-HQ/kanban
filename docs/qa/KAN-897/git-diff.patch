@@ -1165,14 +1165,24 @@ index c9226bc4..9cd6bb0f 100644
        </div>
      </main>
 diff --git a/kanban/web/src/features/auth/auth.css b/kanban/web/src/features/auth/auth.css
-index 55e20438..6b6c4465 100644
+index 55e20438..28867498 100644
 --- a/kanban/web/src/features/auth/auth.css
 +++ b/kanban/web/src/features/auth/auth.css
-@@ -25,6 +25,72 @@
+@@ -14,7 +14,7 @@
    box-sizing: border-box;
  }
  
-+.auth-panel.auth-panel--onboarding-levels {
+-.auth-panel {
++.auth-container > .auth-panel {
+   width: 100%;
+   max-width: 560px;
+   background-color: var(--bg-surface, #ffffff);
+@@ -25,6 +25,73 @@
+   box-sizing: border-box;
+ }
+ 
++.auth-container > .auth-panel.auth-panel--onboarding-levels {
++  width: 100%;
 +  max-width: 960px;
 +}
 +
@@ -1241,3 +1251,37 @@ index 55e20438..6b6c4465 100644
  .auth-header {
    margin-bottom: var(--section-gap, 32px);
  }
+diff --git a/kanban/web/src/features/settings/AgentOnboardingPromptCard.css b/kanban/web/src/features/settings/AgentOnboardingPromptCard.css
+index 72eecea3..23044a2d 100644
+--- a/kanban/web/src/features/settings/AgentOnboardingPromptCard.css
++++ b/kanban/web/src/features/settings/AgentOnboardingPromptCard.css
+@@ -654,8 +654,13 @@
+   }
+ }
+ 
++[data-theme="dark"] .kb-level-card {
++  background: var(--surface-overlay, #1e232e);
++  color: var(--fg-primary, #f9fafb);
++}
++
+ [data-theme="dark"] .kb-level-card--selected {
+-  background: var(--bg-surface-raised, #1f232b);
++  background: rgba(37, 99, 235, 0.22);
+ }
+ 
+ [data-theme="dark"] .kb-comparison-col--active {
+@@ -678,8 +683,13 @@
+ }
+ 
+ @media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .kb-level-card {
++    background: var(--surface-overlay, #1e232e);
++    color: var(--fg-primary, #f9fafb);
++  }
++
+   :root:not([data-theme="light"]) .kb-level-card--selected {
+-    background: var(--bg-surface-raised, #1f232b);
++    background: rgba(37, 99, 235, 0.22);
+   }
+ 
+   :root:not([data-theme="light"]) .kb-comparison-col--active {

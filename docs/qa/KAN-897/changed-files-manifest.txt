@@ -7,6 +7,7 @@ kanban/web/src/components/onboarding/AgentQuickSetupCard.tsx
 kanban/web/src/features/auth/SetupClaimPage.test.tsx
 kanban/web/src/features/auth/SetupClaimPage.tsx
 kanban/web/src/features/auth/auth.css
+kanban/web/src/features/settings/AgentOnboardingPromptCard.css
 docs/qa/KAN-897/build-check.txt
 docs/qa/KAN-897/changed-files-manifest.txt
 docs/qa/KAN-897/git-diff.patch
@@ -14,6 +15,7 @@ docs/qa/KAN-897/message-to-reality-checker.md
 docs/qa/KAN-897/screenshots/setup-step4-desktop-dark.png
 docs/qa/KAN-897/screenshots/setup-step4-desktop-light.png
 docs/qa/KAN-897/screenshots/setup-step4-mobile.png
+docs/qa/KAN-897/screenshots/workspace-home-strip-desktop-dark.png
 docs/qa/KAN-897/screenshots/workspace-home-strip-desktop.png
 docs/qa/KAN-897/screenshots/workspace-home-strip-mobile.png
 docs/qa/KAN-897/unit-test-results.txt
@@ -22,5 +24,6 @@ docs/qa/KAN-897/screenshots:
 setup-step4-desktop-dark.png
 setup-step4-desktop-light.png
 setup-step4-mobile.png
+workspace-home-strip-desktop-dark.png
 workspace-home-strip-desktop.png
 workspace-home-strip-mobile.png

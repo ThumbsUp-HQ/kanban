@@ -14,7 +14,7 @@
   box-sizing: border-box;
 }
 
-.auth-panel {
+.auth-container > .auth-panel {
   width: 100%;
   max-width: 560px;
   background-color: var(--bg-surface, #ffffff);
@@ -25,7 +25,8 @@
   box-sizing: border-box;
 }
 
-.auth-panel.auth-panel--onboarding-levels {
+.auth-container > .auth-panel.auth-panel--onboarding-levels {
+  width: 100%;
   max-width: 960px;
 }
 
