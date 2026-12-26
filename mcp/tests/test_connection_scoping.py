@@ -388,12 +388,11 @@ async def test_case_1_positive_global_meatloaf_bot_flow() -> None:
     yaml_text = result_data["content"][0]["text"]
     parsed_yaml = yaml.safe_load(yaml_text)
 
-    # Verify YAML contains both workspaces
+    # Verify YAML contains both keys without workspace field
     items = parsed_yaml.get("items", [])
     assert len(items) == 2
-    ws_keys = {(it.get("workspace"), it.get("key")) for it in items}
-    assert ("kanban", "KANBA-4") in ws_keys
-    assert ("general", "NETALERTXN-12") in ws_keys
+    assert {it.get("key") for it in items} == {"KANBA-4", "NETALERTXN-12"}
+    assert all("workspace" not in it for it in items)
 
     # 3. read_ticket("NETALERTXN-12") without workspace
     read_resp = await client.post(
@@ -411,7 +410,7 @@ async def test_case_1_positive_global_meatloaf_bot_flow() -> None:
     assert read_data["isError"] is False
     read_yaml = yaml.safe_load(read_data["content"][0]["text"])
     assert read_yaml["key"] == "NETALERTXN-12"
-    assert read_yaml["workspace"] == "general"
+    assert "workspace" not in read_yaml
 
 
 @pytest.mark.asyncio
@@ -464,17 +463,33 @@ async def test_case_2_positive_ambiguous_global_key_disambiguation() -> None:
     ws_set = {c.get("workspace") for c in candidates}
     assert ws_set == {"ws-prod", "ws-stage"}
 
-    # 2. Disambiguated resolution: read_ticket("API-1", workspace="ws-prod")
+    # 2. Disambiguated resolution via X-Workspace-Slug header
+    scoped_headers = {**headers, "X-Workspace-Slug": "ws-prod"}
+    scoped_init = await client.post(
+        "/mcp/agent",
+        headers=scoped_headers,
+        json={
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "test-client", "version": "1.0"},
+            },
+        },
+    )
+    scoped_session_id = scoped_init.headers.get("mcp-session-id")
     scoped_resp = await client.post(
         "/mcp/agent",
-        headers=session_headers,
+        headers={**scoped_headers, "mcp-session-id": scoped_session_id},
         json={
             "jsonrpc": "2.0",
             "id": 3,
             "method": "tools/call",
             "params": {
                 "name": "read_ticket",
-                "arguments": {"identifier": "API-1", "workspace": "ws-prod"},
+                "arguments": {"identifier": "API-1"},
             },
         },
     )
@@ -483,7 +498,7 @@ async def test_case_2_positive_ambiguous_global_key_disambiguation() -> None:
     assert scoped_data["isError"] is False
     scoped_yaml = yaml.safe_load(scoped_data["content"][0]["text"])
     assert scoped_yaml["key"] == "API-1"
-    assert scoped_yaml["workspace"] == "ws-prod"
+    assert "workspace" not in scoped_yaml
 
 
 @pytest.mark.asyncio

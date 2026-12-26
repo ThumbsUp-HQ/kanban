@@ -17,7 +17,7 @@ def test_token_benchmark_reduction_threshold() -> None:
     assert raw_tokens > 0
     assert yaml_tokens > 0
     assert yaml_tokens < raw_tokens
-    assert reduction_pct >= 78.0
+    assert reduction_pct >= 85.0
 
     # Also test with default None path
     r_def, y_def, _red_def = run_benchmark()

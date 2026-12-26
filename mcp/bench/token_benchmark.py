@@ -17,7 +17,7 @@ __all__ = [
     "run_benchmark",
 ]
 
-_MIN_TOKEN_REDUCTION_PCT = 78.0
+_MIN_TOKEN_REDUCTION_PCT = 85.0
 
 
 def count_tokens(text: str) -> int:

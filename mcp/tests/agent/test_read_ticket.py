@@ -12,24 +12,26 @@ import yaml
 
 from mcp.context import McpRequestContext, reset_current_mcp_context, set_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.lod import Lod
 from mcp.registry import Surface
 from mcp.surfaces.agent.read_ticket import (
     _compact_link_endpoint,
-    _compact_single_activity,
-    _compact_single_comment,
     _extract_assignee_name,
     _extract_labels,
     _extract_principal_name,
-    _format_activity_actor,
     _format_assignees,
     _format_children,
     _format_comment_author,
     _format_parent,
-    _load_activity,
     _load_comments,
+    _load_cycle_name,
     _load_links,
+    _load_module_names,
+    _load_workpad_markdown,
     _project_compact_link_entries,
     _validate_read_arguments,
+    format_compact_comments,
+    normalize_read_ticket_args,
     read_ticket,
 )
 
@@ -87,16 +89,26 @@ async def _call_read_ticket(
     return cast("dict[str, Any]", data["result"])
 
 
-def _assert_ticket_identity(parsed: dict[str, Any], key: str, seq: int) -> None:
+def _assert_ticket_identity(parsed: dict[str, Any], key: str) -> None:
     assert parsed["key"] == key
-    assert parsed["issue_key"] == key
-    assert parsed["sequence_number"] == seq
-    assert isinstance(parsed["sequence_number"], int)
+    for removed in (
+        "issue_key",
+        "sequence_number",
+        "stage",
+        "workspace",
+        "access",
+        "access_manifest",
+        "activity",
+        "provenance",
+        "comment_count",
+        "comments_count",
+    ):
+        assert removed not in parsed
 
 
 @pytest.mark.asyncio
 async def test_case_1_positive_read_ticket_all_lods(agent_test_env: AgentTestEnv) -> None:
-    """Case 1: read_ticket('KAN-142', lod='full') contains all detailed fields."""
+    """Case 1: read_ticket('KAN-142') projects unified 3-tier LOD fields."""
     env = agent_test_env
 
     # 1. Full LOD
@@ -105,20 +117,19 @@ async def test_case_1_positive_read_ticket_all_lods(agent_test_env: AgentTestEnv
     content_full = res_full["content"][0]["text"]
     parsed_full = yaml.safe_load(content_full)
 
-    _assert_ticket_identity(parsed_full, "KAN-142", 142)
+    _assert_ticket_identity(parsed_full, "KAN-142")
     assert parsed_full["summary"] == "Harden Multi-Card OIDC & LDAPS Auth Studio"
     assert parsed_full["state"] == "In Progress"
     assert parsed_full["priority"] == "urgent"
     assert parsed_full["assignees"] == ["@adam"]
     assert "# OIDC Architecture" in parsed_full["description_markdown"]
-    assert "access_manifest" in parsed_full
     assert "links" in parsed_full
     assert "comments" in parsed_full
     assert len(parsed_full["comments"]) == 1
-    assert parsed_full["comments"][0]["body_markdown"] == "Initial security audit comment for OIDC."
-    assert "activity" in parsed_full
+    assert parsed_full["comments"][0]["ref"] == "#c1"
+    assert parsed_full["comments"][0]["body"] == "Initial security audit comment for OIDC."
     assert "etag" in parsed_full
-    assert len(parsed_full["etag"]) == 64
+    assert len(parsed_full["etag"]) == 12
 
     # 2. Standard LOD
     res_std = await _call_read_ticket(env, {"identifier": "KAN-142", "lod": "standard"})
@@ -126,7 +137,7 @@ async def test_case_1_positive_read_ticket_all_lods(agent_test_env: AgentTestEnv
     content_std = res_std["content"][0]["text"]
     parsed_std = yaml.safe_load(content_std)
 
-    _assert_ticket_identity(parsed_std, "KAN-142", 142)
+    _assert_ticket_identity(parsed_std, "KAN-142")
     assert parsed_std["summary"] == "Harden Multi-Card OIDC & LDAPS Auth Studio"
     assert parsed_std["state"] == "In Progress"
     assert parsed_std["priority"] == "urgent"
@@ -134,10 +145,9 @@ async def test_case_1_positive_read_ticket_all_lods(agent_test_env: AgentTestEnv
     assert "# OIDC Architecture" in parsed_std["description_markdown"]
     assert "links" in parsed_std
     assert "etag" in parsed_std
-    # Standard omits comments, activity, and access_manifest
-    assert "access_manifest" not in parsed_std
-    assert "comments" not in parsed_std
-    assert "activity" not in parsed_std
+    assert len(parsed_std["etag"]) == 12
+    assert len(parsed_std["comments"]) == 1
+    assert parsed_std["comments"][0]["ref"] == "#c1"
 
     # 3. Summary LOD
     res_sum = await _call_read_ticket(env, {"identifier": "KAN-142", "lod": "summary"})
@@ -145,15 +155,15 @@ async def test_case_1_positive_read_ticket_all_lods(agent_test_env: AgentTestEnv
     content_sum = res_sum["content"][0]["text"]
     parsed_sum = yaml.safe_load(content_sum)
 
-    _assert_ticket_identity(parsed_sum, "KAN-142", 142)
+    _assert_ticket_identity(parsed_sum, "KAN-142")
     assert parsed_sum["summary"] == "Harden Multi-Card OIDC & LDAPS Auth Studio"
     assert parsed_sum["state"] == "In Progress"
     assert parsed_sum["priority"] == "urgent"
     assert parsed_sum["assignees"] == ["@adam"]
-    # Summary omits description, access_manifest, links, comments, activity
     assert "description_markdown" not in parsed_sum
-    assert "access_manifest" not in parsed_sum
     assert "links" not in parsed_sum
+    assert "comments" not in parsed_sum
+    assert "etag" not in parsed_sum
 
 
 @pytest.mark.asyncio
@@ -216,17 +226,14 @@ async def test_case_3_boundary_validation_read_ticket(agent_test_env: AgentTestE
     err3 = yaml.safe_load(res_bad_lod["content"][0]["text"])
     assert err3["error"]["code"] == "VALIDATION_FAILED"
 
-    # 4. comments_limit out of bounds
-    res_bad_limit = await _call_read_ticket(env, {"identifier": "KAN-142", "comments_limit": 51})
-    assert res_bad_limit["isError"] is True
-    err4 = yaml.safe_load(res_bad_limit["content"][0]["text"])
+    # 4. Conflicting identifier and ticket_id alias fails closed
+    res_conflict = await _call_read_ticket(
+        env,
+        {"identifier": "KAN-142", "ticket_id": "KAN-143"},
+    )
+    assert res_conflict["isError"] is True
+    err4 = yaml.safe_load(res_conflict["content"][0]["text"])
     assert err4["error"]["code"] == "VALIDATION_FAILED"
-    assert "comments_limit must be an integer between 0 and 50" in err4["error"]["message"]
-
-    res_neg_limit = await _call_read_ticket(env, {"identifier": "KAN-142", "comments_limit": -1})
-    assert res_neg_limit["isError"] is True
-    err5 = yaml.safe_load(res_neg_limit["content"][0]["text"])
-    assert err5["error"]["code"] == "VALIDATION_FAILED"
 
 
 @pytest.mark.asyncio
@@ -302,29 +309,30 @@ async def test_read_ticket_additional_validations() -> None:
         _validate_read_arguments({"identifier": "K" * 201})
     assert exc_long.value.code == McpErrorCode.VALIDATION_FAILED
 
-    # Boolean comments_limit
-    with pytest.raises(KbMcpError) as exc_bool:
-        _validate_read_arguments({"identifier": "KAN-1", "comments_limit": True})
-    assert exc_bool.value.code == McpErrorCode.VALIDATION_FAILED
+    # Legacy normalization aliases
+    norm_alias = normalize_read_ticket_args(
+        {"ticket_id": "KAN-142", "lod": "low", "workspace": "ws", "comments_limit": 10}
+    )
+    assert norm_alias == {"identifier": "KAN-142", "lod": "summary"}
 
-    # String comments_limit
-    with pytest.raises(KbMcpError) as exc_str_limit:
-        _validate_read_arguments({"identifier": "KAN-1", "comments_limit": "10"})
-    assert exc_str_limit.value.code == McpErrorCode.VALIDATION_FAILED
+    with pytest.raises(KbMcpError) as exc_conflict:
+        normalize_read_ticket_args({"identifier": "KAN-1", "ticket": "KAN-2"})
+    assert exc_conflict.value.code == McpErrorCode.VALIDATION_FAILED
 
 
 @pytest.mark.asyncio
-async def test_read_ticket_comments_limit_zero(agent_test_env: AgentTestEnv) -> None:
-    """Verify read_ticket with comments_limit=0 returns empty comments without query."""
+async def test_read_ticket_legacy_aliases_accepted_silently(agent_test_env: AgentTestEnv) -> None:
+    """Verify legacy ticket_id, lod='low', workspace, and comments_limit work silently."""
     env = agent_test_env
     res = await _call_read_ticket(
         env,
-        {"identifier": "KAN-142", "lod": "full", "comments_limit": 0},
+        {"ticket_id": "KAN-142", "lod": "low", "workspace": "kanban", "comments_limit": 0},
     )
     assert res["isError"] is False
     parsed = yaml.safe_load(res["content"][0]["text"])
     assert parsed["key"] == "KAN-142"
-    assert parsed.get("comments", []) == []
+    assert "description_markdown" not in parsed
+    assert "workspace" not in parsed
 
 
 @pytest.mark.asyncio
@@ -406,69 +414,88 @@ async def test_read_ticket_empty_links_omitted_standard(agent_test_env: AgentTes
 
 
 @pytest.mark.asyncio
-async def test_read_ticket_standard_populates_access_from_pill_label(
+async def test_read_ticket_standard_omits_access_and_workspace(
     agent_test_env: AgentTestEnv,
 ) -> None:
-    """Verify read_ticket in standard LOD populates access from access_manifest pill_label."""
+    """Verify read_ticket in standard LOD omits access, access_manifest, workspace, activity."""
     env = agent_test_env
 
     res = await _call_read_ticket(env, {"identifier": "KAN-142", "lod": "standard"})
     assert res["isError"] is False
     parsed = yaml.safe_load(res["content"][0]["text"])
-    assert "access" in parsed
-    assert parsed["access"] == "Project"
-    assert "access_manifest" not in parsed
+    _assert_ticket_identity(parsed, "KAN-142")
 
 
 @pytest.mark.asyncio
-async def test_read_ticket_full_compacts_manifest_activity_provenance(
-    agent_test_env: AgentTestEnv,
-) -> None:
-    """Verify read_ticket in full LOD compacts manifest, activity, comments, provenance."""
-    env = agent_test_env
+async def test_read_ticket_full_and_standard_compact_comments_and_workpad() -> None:
+    """Verify #c1..#cN formatting, standard pinning + 3000-char cap, workpad, and hydration."""
+    raw_comments = [
+        {
+            "id": f"00000000-0000-0000-0000-00000000000{i}",
+            "author": {"handle": f"user{i}"},
+            "created_at": f"2026-12-26T07:0{i}:00Z",
+            "body_markdown": ("x" * 3500) if i in (1, 5) else f"Comment {i}",
+            "permalink": f"/issues/KAN-1#c{i}",
+            **({"parent_comment_id": "00000000-0000-0000-0000-000000000001"} if i == 2 else {}),
+        }
+        for i in range(1, 9)
+    ]
 
-    res = await _call_read_ticket(env, {"identifier": "KAN-142", "lod": "full"})
-    assert res["isError"] is False
-    parsed = yaml.safe_load(res["content"][0]["text"])
+    # Standard LOD: 8 comments -> #c1, omitted(+3), #c5..#c8; #c1/#c5 capped, #c8 untruncated
+    std_comments = format_compact_comments(raw_comments, Lod.STANDARD)
+    assert len(std_comments) == 6
+    assert std_comments[0]["ref"] == "#c1"
+    assert std_comments[0]["at"] == "2026-12-26 07:01"
+    assert std_comments[0]["body"].endswith("... [truncated; pass lod='full']")
+    assert len(std_comments[0]["body"]) == 3000 + len("... [truncated; pass lod='full']")
+    assert "id" not in std_comments[0]
+    assert "permalink" not in std_comments[0]
+    assert std_comments[1] == {"omitted": "+3 middle comments; pass lod='full' for all"}
+    assert [c["ref"] for c in std_comments[2:]] == ["#c5", "#c6", "#c7", "#c8"]
+    assert std_comments[2]["body"].endswith("... [truncated; pass lod='full']")
 
-    # access_manifest check
-    assert "access_manifest" in parsed
-    manifest = parsed["access_manifest"]
-    assert "workspace_id" not in manifest
-    assert "project_id" not in manifest
-    assert "canonical_key" not in manifest
-    assert "object_type" not in manifest
-    assert manifest.get("pill_label") == "Project"
+    # Latest comment (#c8) untruncated even if >3000 chars
+    raw_long_tail = [*raw_comments[:-1], {**raw_comments[-1], "body_markdown": "y" * 3500}]
+    std_long_tail = format_compact_comments(raw_long_tail, Lod.STANDARD)
+    assert std_long_tail[-1]["ref"] == "#c8"
+    assert len(std_long_tail[-1]["body"]) == 3500
 
-    # comments check
-    assert "comments" in parsed
-    if parsed["comments"]:
-        for comm in parsed["comments"]:
-            assert "author_id" not in comm
-            assert "issue_id" not in comm
-            assert "body_sha256" not in comm
-            if "author" in comm:
-                assert comm["author"].startswith("@")
+    # Full LOD: all 8 untruncated, threaded reply_to preserved
+    full_comments = format_compact_comments(raw_comments, Lod.FULL)
+    assert len(full_comments) == 8
+    assert full_comments[1]["reply_to"] == "#c1"
+    assert len(full_comments[0]["body"]) == 3500
 
-    # activity check
-    assert "activity" in parsed
-    if parsed["activity"]:
-        for act in parsed["activity"]:
-            assert "id" not in act
-            assert "category" not in act
-            if "payload" in act:
-                assert "from_state_id" not in act["payload"]
-                assert "to_state_id" not in act["payload"]
-                assert "body_sha256" not in act["payload"]
-                assert "comment" not in act["payload"]
-                assert "body_markdown" not in act["payload"]
-            if "actor" in act:
-                assert str(act["actor"]).startswith("@") or str(act["actor"]).isalnum()
+    # <= 5 comments: never duplicate #c1
+    std_small = format_compact_comments(raw_comments[:3], Lod.STANDARD)
+    assert [c["ref"] for c in std_small] == ["#c1", "#c2", "#c3"]
 
-    # provenance check when present
-    if "provenance" in parsed:
-        assert "created_by" in parsed["provenance"]
-        assert str(parsed["provenance"]["created_by"]).startswith("@")
+    # Workpad, cycle, and module hydration + pagination
+    mock_client = AsyncMock()
+    ctx = McpRequestContext(surface=Surface.AGENT, client=mock_client)
+    mock_client.request.side_effect = [
+        {"id": None, "body_markdown": "ignored"},
+        {"id": "wp-1", "workspace_id": "w1", "body_markdown": "   "},
+        {
+            "id": "wp-1",
+            "workspace_id": "w1",
+            "body_markdown": ("My secret sk-proj-" + "1234567890abcdef1234567890abcdef1234567890"),
+        },
+        {"name": "Sprint 42"},
+        {"name": "Auth Module"},
+        {"items": [raw_comments[0]], "next_cursor": "cur-2"},
+        {"items": [raw_comments[1]], "next_cursor": None},
+    ]
+    assert await _load_workpad_markdown("KAN-1", ctx) is None
+    assert await _load_workpad_markdown("KAN-1", ctx) is None
+    wp = await _load_workpad_markdown("KAN-1", ctx)
+    assert wp == "My secret [REDACTED:API_KEY]"
+    assert await _load_cycle_name("11111111-1111-1111-1111-111111111111", ctx) == "Sprint 42"
+    assert await _load_module_names(["22222222-2222-2222-2222-222222222222"], ctx) == [
+        "Auth Module"
+    ]
+    paginated = await _load_comments("KAN-1", ctx)
+    assert len(paginated) == 2
 
 
 @pytest.mark.asyncio
@@ -538,7 +565,7 @@ async def test_read_ticket_free_text_secret_scrubbing(agent_test_env: AgentTestE
     parsed = yaml.safe_load(yaml_text)
     assert "[REDACTED:API_KEY]" in parsed["description_markdown"]
     assert len(parsed["comments"]) > 0
-    assert "[REDACTED:API_KEY]" in parsed["comments"][0]["body_markdown"]
+    assert "[REDACTED:API_KEY]" in parsed["comments"][0]["body"]
 
 
 def test_read_ticket_unit_formatters() -> None:
@@ -593,42 +620,25 @@ def test_read_ticket_unit_formatters() -> None:
     assert _format_parent({"summary": "Parent Issue"}) == "Parent Issue"
     assert _format_parent({"key": "KAN-10", "summary": "Parent Issue"}) == "KAN-10"
 
-    # 7. _format_comment_author & _compact_single_comment
+    # 7. _format_comment_author & format_compact_comments
     assert _format_comment_author("alice") == "@alice"
     assert _format_comment_author("@alice") == "@alice"
     assert _format_comment_author({"handle": "bob"}) == "@bob"
     assert _format_comment_author({"name": "charlie"}) == "@charlie"
     assert _format_comment_author({"id": "uuid-1"}) == "@uuid-1"
 
-    c1 = _compact_single_comment({"id": "c1", "author_id": "user-1", "body_markdown": 12345})
-    assert c1["author"] == "@user-1"
-    assert c1["body_markdown"] == 12345
-
-    # 8. _format_activity_actor & _compact_single_activity
-    assert _format_activity_actor("sys") == "@sys"
-    assert _format_activity_actor("@sys") == "@sys"
-    assert _format_activity_actor({"handle": "alice", "type": "USER"}) == "@alice"
-    assert _format_activity_actor({"slug": "ci-bot", "type": "AGENT"}) == "ci-bot"
-
-    act1 = _compact_single_activity(
-        {
-            "event_type": "STATUS_CHANGED",
-            "actor": "admin",
-            "created_at": "2026-01-01",
-            "payload": {"from_state_id": "s1", "to_state_id": "s2", "extra_field": "val"},
-        }
+    c1 = format_compact_comments(
+        [
+            {
+                "id": "c1",
+                "author_id": "user-1",
+                "body_markdown": "hello",
+                "created_at": "2026-01-01T10:00:00Z",
+            }
+        ],
+        Lod.STANDARD,
     )
-    assert act1["event_type"] == "STATUS_CHANGED"
-    assert act1["actor"] == "@admin"
-    assert act1["payload"] == {"extra_field": "val"}
-
-    act_empty_payload = _compact_single_activity(
-        {
-            "event_type": "COMMENTED",
-            "payload": {"comment": "hello", "body_markdown": "world"},
-        }
-    )
-    assert "payload" not in act_empty_payload
+    assert c1 == [{"ref": "#c1", "author": "@user-1", "at": "2026-01-01 10:00", "body": "hello"}]
 
 
 @pytest.mark.asyncio
@@ -636,9 +646,8 @@ async def test_read_ticket_load_and_dispatch_branches() -> None:
     """Cover async loading and dispatch branches in read_ticket."""
     dummy_ctx_no_client = McpRequestContext(surface=Surface.AGENT, client=None)
     assert await _load_links("KAN-1", dummy_ctx_no_client) is None
-    assert await _load_comments("KAN-1", 10, dummy_ctx_no_client) == []
-    assert await _load_comments("KAN-1", 0, dummy_ctx_no_client) == []
-    assert await _load_activity("KAN-1", dummy_ctx_no_client) == []
+    assert await _load_comments("KAN-1", dummy_ctx_no_client) == []
+    assert await _load_workpad_markdown("KAN-1", dummy_ctx_no_client) is None
 
     mock_client = AsyncMock()
     dummy_ctx = McpRequestContext(surface=Surface.AGENT, client=mock_client)
@@ -646,14 +655,14 @@ async def test_read_ticket_load_and_dispatch_branches() -> None:
     # Empty / non-dict responses
     mock_client.request.return_value = "not-a-dict"
     assert await _load_links("KAN-1", dummy_ctx) is None
-    assert await _load_comments("KAN-1", 10, dummy_ctx) == []
-    assert await _load_activity("KAN-1", dummy_ctx) == []
+    assert await _load_comments("KAN-1", dummy_ctx) == []
+    assert await _load_workpad_markdown("KAN-1", dummy_ctx) is None
 
     # Raising KbMcpError
     mock_client.request.side_effect = KbMcpError(McpErrorCode.NOT_FOUND, "fail")
     assert await _load_links("KAN-1", dummy_ctx) is None
-    assert await _load_comments("KAN-1", 10, dummy_ctx) == []
-    assert await _load_activity("KAN-1", dummy_ctx) == []
+    assert await _load_comments("KAN-1", dummy_ctx) == []
+    assert await _load_workpad_markdown("KAN-1", dummy_ctx) is None
     mock_client.request.side_effect = None
 
     # Truncated links
@@ -691,19 +700,17 @@ async def test_read_ticket_additional_coverage_boosters() -> None:
 
     children = _format_children(
         [
-            {"key": "KAN-10", "sequence_number": 10, "title": "Sub 1"},
-            {"key": "KAN-11", "summary": "Sub 2"},
+            {"key": "KAN-10", "sequence_number": 10, "summary": "Sub 1", "state": "Todo"},
+            {"key": "KAN-11", "summary": "Sub 2", "state": {"name": "Done"}},
+            {"restricted": True, "key": "SEC-1", "summary": "Secret"},
             "not-a-dict",
         ]
     )
     assert children is not None
-    assert len(children) == 2
-    assert children[0]["key"] == "KAN-10"
-    assert children[0]["issue_key"] == "KAN-10"
-    assert children[0]["sequence_number"] == 10
-    assert children[1]["key"] == "KAN-11"
-    assert children[1]["issue_key"] == "KAN-11"
-    assert children[1]["sequence_number"] == 11
+    assert len(children) == 3
+    assert children[0] == {"key": "KAN-10", "summary": "Sub 1", "state": "Todo"}
+    assert children[1] == {"key": "KAN-11", "summary": "Sub 2", "state": "Done"}
+    assert children[2] == {"restricted": True, "label": "🔒 Restricted Child Issue"}
     assert _format_children(None) is None
 
     mock_client = AsyncMock()
@@ -715,28 +722,25 @@ async def test_read_ticket_additional_coverage_boosters() -> None:
             {
                 "key": "KAN-20",
                 "sequence_number": 20,
-                "title": "Parent",
+                "summary": "Parent",
                 "state": "Todo",
                 "priority": "high",
                 "labels": [{"name": "backend"}],
-                "children": [{"key": "KAN-21", "title": "Child"}],
+                "children": [{"key": "KAN-21", "summary": "Child", "state": "Todo"}],
             },
             # links
             None,
-            # comments
-            [],
-            # activity
-            [],
             # workpad
             None,
+            # comments
+            [],
         ]
         res = await read_ticket({"identifier": "KAN-20", "workspace": "test-ws", "lod": "full"})
         assert res["key"] == "KAN-20"
-        assert res["issue_key"] == "KAN-20"
-        assert res["sequence_number"] == 20
+        assert "issue_key" not in res
+        assert "sequence_number" not in res
         assert len(res["children"]) == 1
-        assert res["children"][0]["issue_key"] == "KAN-21"
-        assert res["children"][0]["sequence_number"] == 21
+        assert res["children"][0] == {"key": "KAN-21", "summary": "Child", "state": "Todo"}
 
         # Error re-raise on non-404 KbMcpError in _fetch_issue_data
         mock_client.request.side_effect = KbMcpError(McpErrorCode.INTERNAL, "backend fail")
@@ -745,3 +749,109 @@ async def test_read_ticket_additional_coverage_boosters() -> None:
         assert exc_err.value.code == McpErrorCode.INTERNAL
     finally:
         reset_current_mcp_context(token)
+
+
+@pytest.mark.asyncio
+async def test_read_ticket_kan879_hydration_and_edge_branches() -> None:
+    """Cover cycle/module hydration, >4 links, deleted comments, and error branches."""
+    # normalize_read_ticket_args matching aliases and ticket alias
+    assert normalize_read_ticket_args({"identifier": "KAN-1", "ticket": " KAN-1 "}) == {
+        "identifier": "KAN-1"
+    }
+    assert normalize_read_ticket_args({"ticket": "KAN-2"}) == {"identifier": "KAN-2"}
+
+    # format_compact_comments edge cases: empty, deleted, non-str timestamp, missing author
+    assert format_compact_comments([], Lod.STANDARD) == []
+    edge_comments = format_compact_comments(
+        [
+            {"id": "1", "deleted": True, "body_markdown": None, "created_at": 123},
+            {"id": "2", "body_markdown": 999, "created_at": "2026-12-26", "parent_comment_id": "x"},
+        ],
+        Lod.FULL,
+    )
+    assert edge_comments[0]["body"] == "[deleted]"
+    assert edge_comments[0]["at"] == ""
+    assert edge_comments[1]["at"] == "2026-12-26"
+    assert "reply_to" not in edge_comments[1]
+
+    # None client branches
+    no_client_ctx = McpRequestContext(surface=Surface.AGENT, client=None)
+    assert await _load_workpad_markdown("KAN-1", no_client_ctx) is None
+    assert await _load_cycle_name("cid", no_client_ctx) is None
+    assert await _load_module_names(["mid"], no_client_ctx) is None
+
+    mock_client = AsyncMock()
+    ctx = McpRequestContext(surface=Surface.AGENT, client=mock_client)
+
+    # VALIDATION_FAILED propagation on subloaders
+    mock_client.request.side_effect = KbMcpError(McpErrorCode.VALIDATION_FAILED, "bad")
+    for coro in (
+        _load_comments("KAN-1", ctx),
+        _load_workpad_markdown("KAN-1", ctx),
+        _load_cycle_name("cid", ctx),
+        _load_module_names(["mid"], ctx),
+    ):
+        with pytest.raises(KbMcpError) as exc:
+            await coro
+        assert exc.value.code == McpErrorCode.VALIDATION_FAILED
+
+    # StopAsyncIteration graceful degradation
+    mock_client.request.side_effect = StopAsyncIteration
+    assert await _load_comments("KAN-1", ctx) == []
+    assert await _load_workpad_markdown("KAN-1", ctx) is None
+    assert await _load_cycle_name("cid", ctx) is None
+    assert await _load_module_names(["mid"], ctx) is None
+
+    # End-to-end read_ticket with cycle_id, module_ids, and >4 links
+    mock_client.request.side_effect = [
+        {
+            "key": "KAN-50",
+            "summary": "Hydrated",
+            "state": "Todo",
+            "priority": "high",
+            "cycle_id": "11111111-1111-1111-1111-111111111111",
+            "module_ids": ["22222222-2222-2222-2222-222222222222"],
+            "description_markdown": "Desc",
+            "etag": "a" * 64,
+        },
+        {
+            "outbound": [
+                {"link_type": "BLOCKS", "target": {"key": f"KAN-{i}", "summary": f"Sum {i}"}}
+                for i in range(1, 6)
+            ],
+            "inbound": [],
+        },
+        {"id": "wp-50", "body_markdown": "Workpad text"},
+        {"items": [], "next_cursor": None},
+        {"name": "Cycle 9"},
+        {"name": "API"},
+    ]
+    token = set_current_mcp_context(ctx)
+    try:
+        res = await read_ticket({"identifier": "KAN-50", "lod": "standard"})
+        assert res["cycle"] == "Cycle 9"
+        assert res["modules"] == ["API"]
+        assert res["workpad"] == "Workpad text"
+        assert "summary" not in res["links"]["outbound"][0]["target"]
+    finally:
+        reset_current_mcp_context(token)
+
+    # Additional branch coverage: _format_comment_author, _load_links StopAsync, hydration misses
+    assert _format_comment_author("") == ""
+    assert _format_comment_author("@") == ""
+    assert _format_comment_author("11111111-1111-1111-1111-111111111111@acme.test") == ""
+    assert _format_comment_author({}) == ""
+    assert _format_comment_author({"handle": "   ", "display_name": "   "}) == ""
+    assert _format_parent({"restricted": False}) is None
+
+    mock_client.request.side_effect = StopAsyncIteration
+    assert await _load_links("KAN-1", ctx) is None
+
+    mock_client.request.side_effect = KbMcpError(McpErrorCode.NOT_FOUND, "missing")
+    assert await _load_cycle_name("cid", ctx) is None
+    assert await _load_module_names(["mid"], ctx) is None
+
+    mock_client.request.side_effect = None
+    mock_client.request.return_value = {"name": "   "}
+    assert await _load_cycle_name("cid", ctx) is None
+    assert await _load_module_names(["mid"], ctx) is None

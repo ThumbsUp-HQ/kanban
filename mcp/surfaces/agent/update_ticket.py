@@ -25,7 +25,8 @@ __all__ = [
 
 _MAX_SUMMARY_LEN: Final[int] = 500
 _MAX_DESCRIPTION_BYTES: Final[int] = 1048576
-_ETAG_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
+_FULL_SHA256_LEN: Final[int] = 64
+_ETAG_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{12,64}$")
 
 UPDATE_TICKET_SCHEMA: Final[dict[str, Any]] = {
     "type": "object",
@@ -35,7 +36,7 @@ UPDATE_TICKET_SCHEMA: Final[dict[str, Any]] = {
         },
         "if_match": {
             "type": "string",
-            "pattern": "^[0-9a-f]{64}$",
+            "pattern": "^[0-9a-f]{12,64}$",
             "description": "ETag for description_markdown",
         },
         "summary": {
@@ -197,7 +198,7 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
         raise KbMcpError(
             McpErrorCode.VALIDATION_FAILED,
             "if_match header is required when description_markdown is present",
-            hint="provide 64-character SHA-256 hex ETag",
+            hint="provide 12- to 64-character hex ETag from read_ticket",
         )
 
     if "fencing_token" in arguments and arguments["fencing_token"] is not None:
@@ -266,7 +267,9 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
     issue_key = str(curr_issue.get("key", identifier))
     encoded_issue_key = encode_path_segment(issue_key, field_name="identifier", allow_slash=False)
     current_desc = str(curr_issue.get("description_markdown") or "")
-    current_sha = str(curr_issue.get("description_sha256") or "")
+    current_sha = str(curr_issue.get("etag") or curr_issue.get("description_sha256") or "").strip(
+        '"'
+    )
 
     changed_fields: list[str] = []
     patch_body: dict[str, Any] = {}
@@ -415,7 +418,15 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
     # 12. Send PATCH request if there are issue field changes
     patch_headers: dict[str, str] = {}
     if if_match is not None:
-        patch_headers["If-Match"] = f'"{if_match.strip()}"'
+        clean_if_match = if_match.strip()
+        if (
+            current_sha
+            and len(clean_if_match) < _FULL_SHA256_LEN
+            and current_sha.lower().startswith(clean_if_match.lower())
+        ):
+            patch_headers["If-Match"] = f'"{current_sha}"'
+        else:
+            patch_headers["If-Match"] = f'"{clean_if_match}"'
     if "fencing_token" in arguments and arguments["fencing_token"] is not None:
         patch_headers["X-Fencing-Token"] = str(arguments["fencing_token"])
 

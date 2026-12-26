@@ -14,7 +14,11 @@ from mcp.surfaces.agent.complete_work import (
 )
 from mcp.surfaces.agent.create_ticket import CREATE_TICKET_SCHEMA, create_ticket
 from mcp.surfaces.agent.link_objects import LINK_OBJECTS_SCHEMA, link_objects
-from mcp.surfaces.agent.read_ticket import READ_TICKET_SCHEMA, read_ticket
+from mcp.surfaces.agent.read_ticket import (
+    READ_TICKET_SCHEMA,
+    normalize_read_ticket_args,
+    read_ticket,
+)
 from mcp.surfaces.agent.search_tickets import SEARCH_TICKETS_SCHEMA, search_tickets
 from mcp.surfaces.agent.transition_ticket import (
     TRANSITION_TICKET_SCHEMA,
@@ -67,6 +71,7 @@ def create_agent_registry() -> ToolRegistry:
             input_schema=READ_TICKET_SCHEMA,
             surface=Surface.AGENT,
             handler=read_ticket,
+            pre_validate=normalize_read_ticket_args,
         )
     )
     registry.register(

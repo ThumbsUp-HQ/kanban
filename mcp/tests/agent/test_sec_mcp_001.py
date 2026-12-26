@@ -143,7 +143,9 @@ async def test_case_1_positive_authorized_workflows_non_regression() -> None:
             ),
             "/api/v1/issues/KAN-42/comments": httpx.Response(200, json={"items": []}),
             "/api/v1/issues/KAN-42/activity": httpx.Response(200, json={"items": []}),
-            "/api/v1/issues/KAN-42/workpad": httpx.Response(200, json={"body_markdown": "pad"}),
+            "/api/v1/issues/KAN-42/workpad": httpx.Response(
+                200, json={"id": "wp-42", "body_markdown": "pad"}
+            ),
             "/api/v1/resolve": httpx.Response(200, json={"key": "KAN"}),
             "/api/v1/projects/KAN": httpx.Response(
                 200,
@@ -189,7 +191,7 @@ async def test_case_1_positive_authorized_workflows_non_regression() -> None:
 
         read_res = await read_ticket({"identifier": "KAN-42", "lod": "full"})
         assert read_res["key"] == "KAN-42"
-        assert read_res["workpad"] == {"body_markdown": "pad"}
+        assert read_res["workpad"] == "pad"
 
         help_res = await build_help("create_ticket", project="KAN", client=client)
         assert help_res["project"] == "KAN"
@@ -1161,7 +1163,6 @@ async def test_case_8b_read_ticket_subloaders_and_help_propagation() -> None:
     for sub_path in (
         "/api/v1/objects/KAN-99/links",
         "/api/v1/issues/KAN-99/comments",
-        "/api/v1/issues/KAN-99/activity",
         "/api/v1/issues/KAN-99/workpad",
     ):
         resp_map: dict[str, httpx.Response] = {
@@ -1215,10 +1216,10 @@ async def test_case_8b_read_ticket_subloaders_and_help_propagation() -> None:
     try:
         deg_res = await read_ticket({"identifier": "KAN-99", "lod": "full"})
         assert deg_res["key"] == "KAN-99"
-        assert deg_res["links"] is None
-        assert deg_res["comments"] == []
-        assert deg_res["activity"] == []
-        assert deg_res["workpad"] is None
+        assert "links" not in deg_res
+        assert "comments" not in deg_res
+        assert "activity" not in deg_res
+        assert "workpad" not in deg_res
     finally:
         reset_current_mcp_context(deg_tok)
         await degrade_client.aclose()

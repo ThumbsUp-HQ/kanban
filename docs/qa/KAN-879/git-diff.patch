@@ -1,0 +1,2415 @@
+diff --git a/mcp/bench/token_benchmark.py b/mcp/bench/token_benchmark.py
+index 47f5b3b8..f77efe8f 100644
+--- a/mcp/bench/token_benchmark.py
++++ b/mcp/bench/token_benchmark.py
+@@ -17,7 +17,7 @@ __all__ = [
+     "run_benchmark",
+ ]
+ 
+-_MIN_TOKEN_REDUCTION_PCT = 78.0
++_MIN_TOKEN_REDUCTION_PCT = 85.0
+ 
+ 
+ def count_tokens(text: str) -> int:
+diff --git a/mcp/lod.py b/mcp/lod.py
+index a1ea00e7..77aa22cb 100644
+--- a/mcp/lod.py
++++ b/mcp/lod.py
+@@ -3,12 +3,14 @@
+ 
+ from __future__ import annotations
+ 
++import re
+ from enum import StrEnum
+ from typing import Any, Final
+ 
+ from mcp.errors import KbMcpError, McpErrorCode
+ 
+ __all__ = [
++    "SHORT_ETAG_LEN",
+     "Lod",
+     "_compact_access_manifest",
+     "extract_issue_sequence",
+@@ -18,8 +20,26 @@ __all__ = [
+     "project_issue",
+     "project_project",
+     "project_sticky",
++    "short_etag",
+ ]
+ 
++SHORT_ETAG_LEN: Final[int] = 12
++_LINK_SUMMARY_THRESHOLD: Final[int] = 4
++_STANDARD_COMMENT_WINDOW_MAX: Final[int] = 5
++_UUID_RE: Final[re.Pattern[str]] = re.compile(
++    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
++)
++
++
++def short_etag(raw_etag_or_sha: str | None) -> str:
++    """Return the 12-char lowercase hex prefix of an ETag/SHA-256, or '' when empty."""
++    if not raw_etag_or_sha:
++        return ""
++    cleaned = str(raw_etag_or_sha).strip().strip('"').lower()
++    if not cleaned:
++        return ""
++    return cleaned[:SHORT_ETAG_LEN]
++
+ 
+ class Lod(StrEnum):
+     """Level of detail for projected MCP entity responses."""
+@@ -52,38 +72,29 @@ def parse_lod(value: str | Lod | None) -> Lod:
+ 
+ _SUMMARY_ISSUE_KEYS: Final[tuple[str, ...]] = (
+     "key",
+-    "issue_key",
+-    "sequence_number",
+     "summary",
+     "state",
+-    "stage",
+     "priority",
+-    "assignees",
+ )
+ 
+ _STANDARD_ISSUE_KEYS: Final[tuple[str, ...]] = (
+     *_SUMMARY_ISSUE_KEYS,
+-    "description_markdown",
++    "etag",
+     "labels",
+     "cycle",
+     "modules",
+-    "parent",
+     "start_date",
+     "due_date",
+     "links",
+-    "etag",
+-    "access",
++    "description_markdown",
++    "workpad",
++    "comments",
+ )
+ 
+ _FULL_ISSUE_KEYS: Final[tuple[str, ...]] = (
+     *_STANDARD_ISSUE_KEYS,
+-    "access_manifest",
+     "custom_fields",
+-    "comments",
+-    "activity",
+-    "gate_verdicts",
+-    "provenance",
+-    "workpad",
++    "latest_gate_verdict",
+ )
+ 
+ 
+@@ -116,29 +127,45 @@ def extract_issue_sequence(raw: dict[str, Any] | None = None, key: str | None =
+ 
+ 
+ def _project_child_issue(child: dict[str, Any]) -> dict[str, Any]:
+-    """Project a nested child issue with typed key, issue_key, sequence_number."""
++    """Project a nested child issue with key, summary, state (or RESTRICTED sentinel)."""
++    if child.get("restricted") is True:
++        return {
++            "restricted": True,
++            "label": str(child.get("label") or "🔒 Restricted Child Issue"),
++        }
+     c_key = str(child.get("key") or child.get("issue_key") or "")
+-    c_seq = extract_issue_sequence(child, c_key)
+-    res: dict[str, Any] = {
+-        "key": c_key,
+-        "issue_key": c_key,
+-        "sequence_number": c_seq,
+-    }
+-    for field in ("summary", "state", "priority", "parent"):
+-        if field in child:
+-            res[field] = str(child[field]) if child[field] is not None else ""
++    res: dict[str, Any] = {"key": c_key}
++    if "summary" in child:
++        res["summary"] = str(child["summary"]) if child["summary"] is not None else ""
++    if "state" in child:
++        state_val = child["state"]
++        if isinstance(state_val, dict):
++            res["state"] = str(state_val.get("name") or "")
++        else:
++            res["state"] = str(state_val) if state_val is not None else ""
+     return res
+ 
+ 
++def _project_parent_ref(parent: object) -> object:
++    """Project parent ref as key string or RESTRICTED sentinel without leaking restricted info."""
++    if parent is None or parent == "":
++        return None
++    if isinstance(parent, dict):
++        if parent.get("restricted") is True:
++            return {
++                "restricted": True,
++                "label": str(parent.get("label") or "🔒 Restricted Parent Issue"),
++            }
++        return parent.get("key") or parent.get("summary") or None
++    return parent
++
++
+ def _normalize_issue_data(raw: dict[str, Any]) -> dict[str, Any]:
+-    """Ensure key, issue_key, and sequence_number are populated if key/issue_key exists."""
++    """Ensure key is populated if key/issue_key exists."""
+     if "key" not in raw and "issue_key" not in raw:
+         return raw
+     data = dict(raw)
+-    key_val = str(data.get("key") or data.get("issue_key") or "")
+-    data["key"] = key_val
+-    data["issue_key"] = key_val
+-    data["sequence_number"] = extract_issue_sequence(data, key_val)
++    data["key"] = str(data.get("key") or data.get("issue_key") or "")
+     return data
+ 
+ 
+@@ -152,39 +179,179 @@ def _is_gate_pending(gate: object) -> bool:
+     return False
+ 
+ 
++def _sanitize_link_endpoint(endpoint: object, *, include_summary: bool) -> object:
++    if not isinstance(endpoint, dict):
++        return endpoint
++    if endpoint.get("restricted") is True:
++        return {
++            "restricted": True,
++            "label": str(endpoint.get("label") or "🔒 Restricted Object"),
++        }
++    compact: dict[str, Any] = {}
++    if "key" in endpoint:
++        compact["key"] = endpoint["key"]
++    if include_summary and endpoint.get("summary"):
++        compact["summary"] = endpoint["summary"]
++    return compact or endpoint
++
++
++def _project_link_side(
++    items: list[object],
++    endpoint_key: str,
++    *,
++    include_summary: bool,
++) -> list[dict[str, Any]]:
++    projected: list[dict[str, Any]] = []
++    for item in items:
++        if not isinstance(item, dict):
++            continue
++        entry: dict[str, Any] = {"link_type": item.get("link_type")}
++        if endpoint_key in item:
++            entry[endpoint_key] = _sanitize_link_endpoint(
++                item[endpoint_key], include_summary=include_summary
++            )
++        projected.append(entry)
++    return projected
++
++
++def _project_links_field(links_raw: object) -> dict[str, Any] | None:
++    """Project links preserving RESTRICTED masking and omitting summary when >4 total links."""
++    if not isinstance(links_raw, dict):
++        return None
++    raw_out = links_raw.get("outbound")
++    raw_in = links_raw.get("inbound")
++    outbound: list[object] = raw_out if isinstance(raw_out, list) else []
++    inbound: list[object] = raw_in if isinstance(raw_in, list) else []
++    total = len(outbound) + len(inbound)
++    if total == 0:
++        return None
++    include_summary = total <= _LINK_SUMMARY_THRESHOLD
++    projected: dict[str, Any] = {}
++    if outbound:
++        out_items = _project_link_side(outbound, "target", include_summary=include_summary)
++        if out_items:
++            projected["outbound"] = out_items
++    if inbound:
++        in_items = _project_link_side(inbound, "source", include_summary=include_summary)
++        if in_items:
++            projected["inbound"] = in_items
++    if links_raw.get("truncated") is True:
++        projected["truncated"] = True
++    return projected or None
++
++
++def _hydrate_cycle_name(cycle_val: object) -> str | None:
++    """Return cycle name string, never emitting a raw UUID."""
++    if isinstance(cycle_val, dict):
++        name = cycle_val.get("name")
++        if isinstance(name, str) and name.strip() and not _UUID_RE.match(name.strip()):
++            return name.strip()
++        return None
++    if isinstance(cycle_val, str) and cycle_val.strip() and not _UUID_RE.match(cycle_val.strip()):
++        return cycle_val.strip()
++    return None
++
++
++def _hydrate_module_names(modules_val: object) -> list[str] | None:
++    """Return list of module name strings, never emitting raw UUIDs."""
++    if not isinstance(modules_val, list):
++        return None
++    names: list[str] = []
++    for item in modules_val:
++        if isinstance(item, dict):
++            name = item.get("name")
++            if isinstance(name, str) and name.strip() and not _UUID_RE.match(name.strip()):
++                names.append(name.strip())
++        elif isinstance(item, str) and item.strip() and not _UUID_RE.match(item.strip()):
++            names.append(item.strip())
++    return names or None
++
++
+ def _project_issue_summary(raw: dict[str, Any]) -> dict[str, Any]:
+     raw_norm = _normalize_issue_data(raw)
+     result: dict[str, Any] = {}
+     for k in _SUMMARY_ISSUE_KEYS:
+-        if k in raw_norm and (k != "stage" or raw_norm[k] is not None):
++        if k in raw_norm and raw_norm[k] is not None:
+             result[k] = raw_norm[k]
+-    if raw_norm.get("workspace"):
+-        result["workspace"] = raw_norm["workspace"]
+-    gate = raw_norm.get("gate")
+-    if _is_gate_pending(gate):
+-        result["gate"] = gate
+-    if "children" in raw_norm and isinstance(raw_norm["children"], list):
++    assignees = raw_norm.get("assignees")
++    if isinstance(assignees, list) and assignees:
++        result["assignees"] = assignees
++    parent = _project_parent_ref(raw_norm.get("parent"))
++    if parent is not None:
++        result["parent"] = parent
++    if isinstance(raw_norm.get("children"), list) and raw_norm["children"]:
+         result["children"] = [
+             _project_child_issue(c) if isinstance(c, dict) else c for c in raw_norm["children"]
+         ]
++    gate = raw_norm.get("gate")
++    if _is_gate_pending(gate):
++        result["gate"] = gate
+     return result
+ 
+ 
++def _project_standard_comments(comments: object) -> list[Any] | None:
++    if not isinstance(comments, list) or not comments:
++        return None
++    if len(comments) > _STANDARD_COMMENT_WINDOW_MAX and not any(
++        isinstance(c, dict) and "omitted" in c for c in comments
++    ):
++        return [
++            comments[0],
++            {
++                "omitted": (
++                    f"+{len(comments) - _STANDARD_COMMENT_WINDOW_MAX} "
++                    "middle comments; pass lod='full' for all"
++                )
++            },
++            *comments[-4:],
++        ]
++    return comments
++
++
++def _populate_standard_metadata(raw_norm: dict[str, Any], result: dict[str, Any]) -> None:
++    etag_val = short_etag(
++        str(raw_norm.get("etag") or raw_norm.get("description_sha256") or "") or None
++    )
++    if etag_val:
++        result["etag"] = etag_val
++
++    labels = raw_norm.get("labels")
++    if isinstance(labels, list) and labels:
++        result["labels"] = labels
++
++    cycle_name = _hydrate_cycle_name(raw_norm.get("cycle"))
++    if cycle_name:
++        result["cycle"] = cycle_name
++
++    module_names = _hydrate_module_names(raw_norm.get("modules"))
++    if module_names:
++        result["modules"] = module_names
++
++    for date_key in ("start_date", "due_date"):
++        if raw_norm.get(date_key) not in (None, ""):
++            result[date_key] = raw_norm[date_key]
++
++
+ def _project_issue_standard(raw: dict[str, Any]) -> dict[str, Any]:
+     raw_norm = _normalize_issue_data(raw)
+-    result: dict[str, Any] = {}
+-    for k in _STANDARD_ISSUE_KEYS:
+-        if k in raw_norm and (k != "stage" or raw_norm[k] is not None):
+-            result[k] = raw_norm[k]
+-    if raw_norm.get("workspace"):
+-        result["workspace"] = raw_norm["workspace"]
+-    gate = raw_norm.get("gate")
+-    if _is_gate_pending(gate):
+-        result["gate"] = gate
+-    if "children" in raw_norm and isinstance(raw_norm["children"], list):
+-        result["children"] = [
+-            _project_child_issue(c) if isinstance(c, dict) else c for c in raw_norm["children"]
+-        ]
++    result = _project_issue_summary(raw_norm)
++    _populate_standard_metadata(raw_norm, result)
++
++    links = _project_links_field(raw_norm.get("links"))
++    if links is not None:
++        result["links"] = links
++
++    if "description_markdown" in raw_norm and raw_norm["description_markdown"] is not None:
++        result["description_markdown"] = raw_norm["description_markdown"]
++
++    workpad = raw_norm.get("workpad")
++    if isinstance(workpad, str) and workpad.strip():
++        result["workpad"] = workpad
++
++    projected_comments = _project_standard_comments(raw_norm.get("comments"))
++    if projected_comments is not None:
++        result["comments"] = projected_comments
++
+     return result
+ 
+ 
+@@ -318,41 +485,17 @@ def _extract_provenance(raw: dict[str, Any]) -> dict[str, Any] | None:
+     return result or None
+ 
+ 
+-def _project_issue_full_field(k: str, raw: dict[str, Any], result: dict[str, Any]) -> None:
+-    """Project a single field for full LOD issue."""
+-    if k in ("comments", "activity"):
+-        items = raw.get(k)
+-        if isinstance(items, list):
+-            result[k] = items[-50:]
+-        elif k in raw:
+-            result[k] = raw[k]
+-    elif k == "access_manifest":
+-        manifest = raw.get("access_manifest")
+-        if manifest is not None:
+-            compact_m = _compact_access_manifest(manifest)
+-            if compact_m is not None:
+-                result["access_manifest"] = compact_m
+-    elif k == "provenance":
+-        prov = _extract_provenance(raw)
+-        if prov is not None:
+-            result["provenance"] = prov
+-    elif k in raw and (k != "stage" or raw[k] is not None):
+-        result[k] = raw[k]
+-
+-
+ def _project_issue_full(raw: dict[str, Any]) -> dict[str, Any]:
+     raw_norm = _normalize_issue_data(raw)
+-    result: dict[str, Any] = {}
+-    for k in _FULL_ISSUE_KEYS:
+-        _project_issue_full_field(k, raw_norm, result)
+-
+-    gate = raw_norm.get("gate")
+-    if gate is not None:
+-        result["gate"] = gate
+-    if "children" in raw_norm and isinstance(raw_norm["children"], list):
+-        result["children"] = [
+-            _project_child_issue(c) if isinstance(c, dict) else c for c in raw_norm["children"]
+-        ]
++    result = _project_issue_standard(raw_norm)
++    comments = raw_norm.get("comments")
++    if isinstance(comments, list) and comments:
++        result["comments"] = comments
++    custom_fields = raw_norm.get("custom_fields")
++    if isinstance(custom_fields, dict) and custom_fields:
++        result["custom_fields"] = custom_fields
++    if raw_norm.get("latest_gate_verdict") is not None:
++        result["latest_gate_verdict"] = raw_norm["latest_gate_verdict"]
+     return result
+ 
+ 
+diff --git a/mcp/surfaces/agent/__init__.py b/mcp/surfaces/agent/__init__.py
+index fddeb71c..df184590 100644
+--- a/mcp/surfaces/agent/__init__.py
++++ b/mcp/surfaces/agent/__init__.py
+@@ -14,7 +14,11 @@ from mcp.surfaces.agent.complete_work import (
+ )
+ from mcp.surfaces.agent.create_ticket import CREATE_TICKET_SCHEMA, create_ticket
+ from mcp.surfaces.agent.link_objects import LINK_OBJECTS_SCHEMA, link_objects
+-from mcp.surfaces.agent.read_ticket import READ_TICKET_SCHEMA, read_ticket
++from mcp.surfaces.agent.read_ticket import (
++    READ_TICKET_SCHEMA,
++    normalize_read_ticket_args,
++    read_ticket,
++)
+ from mcp.surfaces.agent.search_tickets import SEARCH_TICKETS_SCHEMA, search_tickets
+ from mcp.surfaces.agent.transition_ticket import (
+     TRANSITION_TICKET_SCHEMA,
+@@ -67,6 +71,7 @@ def create_agent_registry() -> ToolRegistry:
+             input_schema=READ_TICKET_SCHEMA,
+             surface=Surface.AGENT,
+             handler=read_ticket,
++            pre_validate=normalize_read_ticket_args,
+         )
+     )
+     registry.register(
+diff --git a/mcp/surfaces/agent/read_ticket.py b/mcp/surfaces/agent/read_ticket.py
+index eb40d393..5bca7c24 100644
+--- a/mcp/surfaces/agent/read_ticket.py
++++ b/mcp/surfaces/agent/read_ticket.py
+@@ -4,6 +4,7 @@
+ 
+ from __future__ import annotations
+ 
++import asyncio
+ import re
+ from typing import TYPE_CHECKING, Any, Final
+ 
+@@ -12,7 +13,7 @@ from mcp.context import get_current_mcp_context
+ from mcp.errors import KbMcpError, McpErrorCode
+ from mcp.help import build_help
+ from mcp.internal_client import encode_path_segment
+-from mcp.lod import Lod, _compact_access_manifest, extract_issue_sequence, parse_lod, project_issue
++from mcp.lod import Lod, parse_lod, project_issue, short_etag
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Sequence
+@@ -21,11 +22,19 @@ if TYPE_CHECKING:
+ 
+ __all__ = [
+     "READ_TICKET_SCHEMA",
++    "format_compact_comments",
++    "normalize_read_ticket_args",
+     "read_ticket",
+ ]
+ 
+-_MAX_COMMENTS_LIMIT: Final[int] = 50
+ _MAX_IDENTIFIER_LEN: Final[int] = 200
++_COMMENTS_PAGE_LIMIT: Final[int] = 100
++_MAX_COMMENT_PAGES: Final[int] = 25
++_LINK_SUMMARY_THRESHOLD: Final[int] = 4
++_COMMENT_AT_LEN: Final[int] = 16
++_STANDARD_COMMENT_WINDOW_MAX: Final[int] = 5
++_STANDARD_COMMENT_MAX_CHARS: Final[int] = 3000
++_STANDARD_COMMENT_TRUNC_SUFFIX: Final[str] = "... [truncated; pass lod='full']"
+ 
+ READ_TICKET_SCHEMA: Final[dict[str, Any]] = {
+     "type": "object",
+@@ -34,23 +43,12 @@ READ_TICKET_SCHEMA: Final[dict[str, Any]] = {
+             "type": "string",
+             "description": "Issue ref",
+         },
+-        "workspace": {
+-            "type": "string",
+-            "description": "Workspace",
+-        },
+         "lod": {
+             "type": "string",
+-            "enum": ["low", "summary", "standard", "full"],
++            "enum": ["summary", "standard", "full"],
+             "default": "standard",
+             "description": "LOD tier",
+         },
+-        "comments_limit": {
+-            "type": "integer",
+-            "minimum": 0,
+-            "maximum": 50,
+-            "default": 20,
+-            "description": "Max comments",
+-        },
+     },
+     "required": ["identifier"],
+     "additionalProperties": False,
+@@ -59,6 +57,41 @@ READ_TICKET_SCHEMA: Final[dict[str, Any]] = {
+ _ALLOWED_KEYS: Final[frozenset[str]] = frozenset(READ_TICKET_SCHEMA["properties"].keys())
+ 
+ 
++def _norm_identifier_value(val: object) -> object:
++    return val.strip() if isinstance(val, str) else val
++
++
++def normalize_read_ticket_args(arguments: dict[str, Any]) -> dict[str, Any]:
++    """Normalize legacy read_ticket aliases (ticket_id/ticket, lod='low', legacy keys)."""
++    args = dict(arguments)
++
++    present_ids: list[tuple[str, object]] = [
++        (k, args[k])
++        for k in ("identifier", "ticket_id", "ticket")
++        if k in args and args[k] is not None
++    ]
++    if len(present_ids) > 1:
++        first_val = _norm_identifier_value(present_ids[0][1])
++        for other_key, other_val in present_ids[1:]:
++            if _norm_identifier_value(other_val) != first_val:
++                msg = f"Conflicting values provided for 'identifier' and '{other_key}'"
++                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
++
++    if ("identifier" not in args or args["identifier"] is None) and present_ids:
++        args["identifier"] = present_ids[0][1]
++
++    args.pop("ticket_id", None)
++    args.pop("ticket", None)
++    args.pop("workspace", None)
++    args.pop("comments_limit", None)
++
++    lod_val = args.get("lod")
++    if isinstance(lod_val, str) and lod_val.strip().lower() == "low":
++        args["lod"] = "summary"
++
++    return args
++
++
+ def _validate_read_arguments(arguments: dict[str, Any]) -> None:
+     """Strictly validate read_ticket arguments against schema constraints."""
+     for key in arguments:
+@@ -79,18 +112,8 @@ def _validate_read_arguments(arguments: dict[str, Any]) -> None:
+         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+ 
+     lod = arguments.get("lod")
+-    if lod is not None and lod not in ("low", "summary", "standard", "full"):
+-        msg = f"Invalid lod '{lod}'. Expected 'low', 'summary', 'standard', or 'full'"
+-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-
+-    comments_limit = arguments.get("comments_limit")
+-    if comments_limit is not None and (
+-        not isinstance(comments_limit, int)
+-        or isinstance(comments_limit, bool)
+-        or comments_limit < 0
+-        or comments_limit > _MAX_COMMENTS_LIMIT
+-    ):
+-        msg = f"comments_limit must be an integer between 0 and {_MAX_COMMENTS_LIMIT}"
++    if lod is not None and lod not in ("summary", "standard", "full"):
++        msg = f"Invalid lod '{lod}'. Expected 'summary', 'standard', or 'full'"
+         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+ 
+ 
+@@ -170,7 +193,7 @@ def _format_parent(raw_parent: object) -> object:
+     return raw_parent
+ 
+ 
+-def _compact_link_endpoint(endpoint: object) -> object:
++def _compact_link_endpoint(endpoint: object, *, include_summary: bool = True) -> object:
+     if not isinstance(endpoint, dict):
+         return endpoint
+     if endpoint.get("restricted"):
+@@ -178,7 +201,7 @@ def _compact_link_endpoint(endpoint: object) -> object:
+     compact: dict[str, Any] = {}
+     if "key" in endpoint:
+         compact["key"] = endpoint["key"]
+-    if endpoint.get("summary"):
++    if include_summary and endpoint.get("summary"):
+         compact["summary"] = endpoint["summary"]
+     return compact or endpoint
+ 
+@@ -186,6 +209,8 @@ def _compact_link_endpoint(endpoint: object) -> object:
+ def _project_compact_link_entries(
+     raw_links: list[object],
+     endpoint_key: str,
++    *,
++    include_summary: bool = True,
+ ) -> list[dict[str, Any]]:
+     """Project compact link entries for outbound or inbound lists."""
+     compact_entries: list[dict[str, Any]] = []
+@@ -194,7 +219,9 @@ def _project_compact_link_entries(
+             continue
+         entry: dict[str, Any] = {"link_type": item.get("link_type")}
+         if endpoint_key in item:
+-            entry[endpoint_key] = _compact_link_endpoint(item[endpoint_key])
++            entry[endpoint_key] = _compact_link_endpoint(
++                item[endpoint_key], include_summary=include_summary
++            )
+         compact_entries.append(entry)
+     return compact_entries
+ 
+@@ -206,17 +233,23 @@ def _project_links_payload(links_res: dict[str, Any]) -> dict[str, Any] | None:
+     outbound_list = raw_outbound if isinstance(raw_outbound, list) else []
+     inbound_list = raw_inbound if isinstance(raw_inbound, list) else []
+ 
+-    if not outbound_list and not inbound_list:
++    total_links = len(outbound_list) + len(inbound_list)
++    if total_links == 0:
+         return None
++    include_summary = total_links <= _LINK_SUMMARY_THRESHOLD
+ 
+     projected: dict[str, Any] = {}
+     if outbound_list:
+-        compact_out = _project_compact_link_entries(outbound_list, "target")
++        compact_out = _project_compact_link_entries(
++            outbound_list, "target", include_summary=include_summary
++        )
+         if compact_out:
+             projected["outbound"] = compact_out
+ 
+     if inbound_list:
+-        compact_in = _project_compact_link_entries(inbound_list, "source")
++        compact_in = _project_compact_link_entries(
++            inbound_list, "source", include_summary=include_summary
++        )
+         if compact_in:
+             projected["inbound"] = compact_in
+ 
+@@ -271,125 +304,213 @@ def _format_comment_author(author: object) -> str:
+     return _format_canonical_handle(s)
+ 
+ 
+-def _compact_single_comment(item: dict[str, Any]) -> dict[str, Any]:
+-    """Compact a single comment entry, omitting author_id, issue_id, body_sha256."""
+-    entry: dict[str, Any] = {}
+-    if "id" in item:
+-        entry["id"] = item["id"]
++def _format_comment_at(raw_ts: object) -> str:
++    """Format comment ISO timestamp as 'YYYY-MM-DD HH:MM'."""
++    if not isinstance(raw_ts, str):
++        return ""
++    cleaned = raw_ts.strip()
++    if len(cleaned) >= _COMMENT_AT_LEN and "T" in cleaned:
++        return cleaned[:_COMMENT_AT_LEN].replace("T", " ")
++    return cleaned[:_COMMENT_AT_LEN]
++
++
++def _flatten_comment_items(raw_items: list[dict[str, Any]]) -> list[dict[str, Any]]:
++    """Flatten top-level comments and their nested replies in chronological order."""
++    flat: list[dict[str, Any]] = []
++    for item in raw_items:
++        flat.append(item)
++        replies = item.get("replies")
++        if isinstance(replies, list):
++            flat.extend(reply for reply in replies if isinstance(reply, dict))
++    return flat
++
++
++def _build_compact_comment_entry(
++    idx: int,
++    item: dict[str, Any],
++    id_to_ref: dict[str, str],
++) -> dict[str, Any]:
++    ref = f"#c{idx}"
++    raw_id = item.get("id")
++    if raw_id is not None:
++        id_to_ref[str(raw_id)] = ref
++
+     if "author" in item:
+-        entry["author"] = _format_comment_author(item["author"])
++        author = _format_comment_author(item["author"])
+     elif "author_id" in item:
+-        entry["author"] = _format_comment_author(item["author_id"])
+-    if "body_markdown" in item:
+-        bm = item["body_markdown"]
+-        entry["body_markdown"] = scrub_text(bm) if isinstance(bm, str) else bm
+-    if "created_at" in item:
+-        entry["created_at"] = item["created_at"]
+-    if "permalink" in item:
+-        entry["permalink"] = item["permalink"]
++        author = _format_comment_author(item["author_id"])
++    else:
++        author = ""
++
++    raw_body = item.get("body_markdown")
++    if raw_body is None and item.get("deleted") is True:
++        body = "[deleted]"
++    elif isinstance(raw_body, str):
++        body = scrub_text(raw_body)
++    else:
++        body = ""
++
++    entry: dict[str, Any] = {
++        "ref": ref,
++        "author": author,
++        "at": _format_comment_at(item.get("created_at")),
++        "body": body,
++    }
++    parent_cid = item.get("parent_comment_id")
++    if parent_cid is not None:
++        parent_ref = id_to_ref.get(str(parent_cid))
++        if parent_ref:
++            entry["reply_to"] = parent_ref
+     return entry
+ 
+ 
+-async def _load_comments(
+-    issue_key: str, comments_limit: int, ctx: McpRequestContext
++def format_compact_comments(
++    raw_items: list[dict[str, Any]],
++    tier: Lod,
+ ) -> list[dict[str, Any]]:
+-    """Load comments for an issue up to limit, compacting author handle and omitting UUIDs."""
+-    if comments_limit <= 0 or ctx.client is None:
++    """Format chronological comments as #c1..#cN, pinning #c1 + latest 4 at standard LOD."""
++    flat_items = _flatten_comment_items(raw_items)
++    if not flat_items:
+         return []
++
++    id_to_ref: dict[str, str] = {}
++    entries = [
++        _build_compact_comment_entry(idx, item, id_to_ref)
++        for idx, item in enumerate(flat_items, start=1)
++    ]
++
++    if tier == Lod.FULL:
++        return entries
++
++    total = len(entries)
++    if total <= _STANDARD_COMMENT_WINDOW_MAX:
++        window: list[dict[str, Any]] = list(entries)
++    else:
++        omitted_count = total - _STANDARD_COMMENT_WINDOW_MAX
++        window = [
++            entries[0],
++            {"omitted": f"+{omitted_count} middle comments; pass lod='full' for all"},
++            *entries[-4:],
++        ]
++
++    # Cap older comment bodies in standard window at 3,000 chars; keep latest (-1) untruncated.
++    for i in range(len(window) - 1):
++        item = window[i]
++        if "omitted" in item:
++            continue
++        body_str = item.get("body", "")
++        if isinstance(body_str, str) and len(body_str) > _STANDARD_COMMENT_MAX_CHARS:
++            window[i] = {
++                **item,
++                "body": body_str[:_STANDARD_COMMENT_MAX_CHARS] + _STANDARD_COMMENT_TRUNC_SUFFIX,
++            }
++
++    return window
++
++
++async def _load_comments(issue_key: str, ctx: McpRequestContext) -> list[dict[str, Any]]:
++    """Paginate chronological comments so #c1 and the true tail are always available."""
++    if ctx.client is None:
++        return []
++    encoded_key = encode_path_segment(issue_key, field_name="identifier")
++    all_items: list[dict[str, Any]] = []
++    cursor: str | None = None
++    seen_cursors: set[str] = set()
++
++    for _ in range(_MAX_COMMENT_PAGES):
++        params: dict[str, Any] = {"limit": _COMMENTS_PAGE_LIMIT}
++        if cursor is not None:
++            params["cursor"] = cursor
++        try:
++            comm_res = await ctx.client.request(
++                "GET",
++                f"/api/v1/issues/{encoded_key}/comments",
++                params=params,
++                subject_token=ctx.subject_token,
++                mcp_session_id=ctx.session_id,
++            )
++        except KbMcpError as exc:
++            if exc.code == McpErrorCode.VALIDATION_FAILED:
++                raise
++            return all_items
++        except StopAsyncIteration:
++            return all_items
++
++        if not isinstance(comm_res, dict):
++            break
++        raw_items = comm_res.get("items", [])
++        if isinstance(raw_items, list):
++            all_items.extend(it for it in raw_items if isinstance(it, dict))
++
++        next_cursor = comm_res.get("next_cursor")
++        if not isinstance(next_cursor, str) or not next_cursor or next_cursor in seen_cursors:
++            break
++        seen_cursors.add(next_cursor)
++        cursor = next_cursor
++
++    return all_items
++
++
++async def _load_workpad_markdown(issue_key: str, ctx: McpRequestContext) -> str | None:
++    """Load and scrub plain-text agent workpad markdown, returning None if empty or missing."""
++    if ctx.client is None:
++        return None
+     try:
+         encoded_key = encode_path_segment(issue_key, field_name="identifier")
+-        comm_res = await ctx.client.request(
++        res = await ctx.client.request(
+             "GET",
+-            f"/api/v1/issues/{encoded_key}/comments",
+-            params={"limit": comments_limit},
++            f"/api/v1/issues/{encoded_key}/workpad",
+             subject_token=ctx.subject_token,
+             mcp_session_id=ctx.session_id,
+         )
+     except KbMcpError as exc:
+         if exc.code == McpErrorCode.VALIDATION_FAILED:
+             raise
+-        return []
++        return None
++    except StopAsyncIteration:
++        return None
++    if not isinstance(res, dict) or res.get("id") is None:
++        return None
++    body = res.get("body_markdown")
++    if not isinstance(body, str) or not body.strip():
++        return None
++    return scrub_text(body)
+ 
+-    if not isinstance(comm_res, dict):
+-        return []
+-    raw_items = comm_res.get("items", [])
+-    if not isinstance(raw_items, list):
+-        return []
+-    return [_compact_single_comment(it) for it in raw_items if isinstance(it, dict)]
+-
+-
+-def _format_activity_actor(actor: object) -> str:
+-    """Format activity actor as @handle or agent slug."""
+-    if isinstance(actor, dict):
+-        h = (
+-            actor.get("handle")
+-            or actor.get("agent_slug")
+-            or actor.get("slug")
+-            or actor.get("name")
+-            or ""
+-        )
+-        s = str(h).strip()
+-        return s if s.startswith("@") else (f"@{s}" if actor.get("type") == "USER" else s)
+-    s = str(actor or "").strip()
+-    return s if s.startswith("@") else f"@{s}"
+-
+-
+-def _compact_single_activity(item: dict[str, Any]) -> dict[str, Any]:
+-    """Compact a single activity entry, omitting state IDs, sha256, and comments."""
+-    act_entry: dict[str, Any] = {}
+-    if "event_type" in item:
+-        act_entry["event_type"] = item["event_type"]
+-    if "actor" in item:
+-        act_entry["actor"] = _format_activity_actor(item["actor"])
+-    if "created_at" in item:
+-        act_entry["created_at"] = item["created_at"]
+-    if "payload" in item and isinstance(item["payload"], dict):
+-        raw_payload = dict(item["payload"])
+-        raw_payload.pop("from_state_id", None)
+-        raw_payload.pop("to_state_id", None)
+-        raw_payload.pop("body_sha256", None)
+-        raw_payload.pop("comment", None)
+-        raw_payload.pop("body_markdown", None)
+-        if raw_payload:
+-            act_entry["payload"] = raw_payload
+-    return act_entry
+-
+-
+-async def _load_activity(issue_key: str, ctx: McpRequestContext) -> list[dict[str, Any]]:
+-    """Load activity history for an issue, compacting actor and omitting internal IDs."""
+-    if ctx.client is None:
+-        return []
++
++async def _load_cycle_name(cycle_id: object, ctx: McpRequestContext) -> str | None:
++    """Hydrate cycle name from cycle_id UUID; return None on failure or missing."""
++    if not cycle_id or ctx.client is None:
++        return None
+     try:
+-        encoded_key = encode_path_segment(issue_key, field_name="identifier")
+-        act_res = await ctx.client.request(
++        encoded_cid = encode_path_segment(str(cycle_id), field_name="cycle_id")
++        res = await ctx.client.request(
+             "GET",
+-            f"/api/v1/issues/{encoded_key}/activity",
+-            params={"limit": 50},
++            f"/api/v1/cycles/{encoded_cid}",
+             subject_token=ctx.subject_token,
+             mcp_session_id=ctx.session_id,
+         )
+     except KbMcpError as exc:
+         if exc.code == McpErrorCode.VALIDATION_FAILED:
+             raise
+-        return []
+-
+-    if not isinstance(act_res, dict):
+-        return []
+-    raw_items = act_res.get("items", [])
+-    if not isinstance(raw_items, list):
+-        return []
+-    return [_compact_single_activity(it) for it in raw_items if isinstance(it, dict)]
++        return None
++    except StopAsyncIteration:
++        return None
++    if isinstance(res, dict):
++        name = res.get("name")
++        if isinstance(name, str) and name.strip():
++            return name.strip()
++    return None
+ 
+ 
+-async def _load_workpad(issue_key: str, ctx: McpRequestContext) -> dict[str, Any] | None:
+-    """Load agent workpad slot for issue, returning None if empty or not found."""
+-    if ctx.client is None:
++async def _load_single_module_name(module_id: object, ctx: McpRequestContext) -> str | None:
++    """Hydrate a single module name from module_id UUID."""
++    if not module_id or ctx.client is None:
+         return None
+     try:
+-        encoded_key = encode_path_segment(issue_key, field_name="identifier")
++        encoded_mid = encode_path_segment(str(module_id), field_name="module_id")
+         res = await ctx.client.request(
+             "GET",
+-            f"/api/v1/issues/{encoded_key}/workpad",
++            f"/api/v1/modules/{encoded_mid}",
+             subject_token=ctx.subject_token,
+             mcp_session_id=ctx.session_id,
+         )
+@@ -399,9 +520,20 @@ async def _load_workpad(issue_key: str, ctx: McpRequestContext) -> dict[str, Any
+         return None
+     except StopAsyncIteration:
+         return None
+-    if not isinstance(res, dict):
++    if isinstance(res, dict):
++        name = res.get("name")
++        if isinstance(name, str) and name.strip():
++            return name.strip()
++    return None
++
++
++async def _load_module_names(module_ids: object, ctx: McpRequestContext) -> list[str] | None:
++    """Hydrate module names concurrently from module_ids UUIDs."""
++    if not isinstance(module_ids, list) or not module_ids or ctx.client is None:
+         return None
+-    return res
++    names = await asyncio.gather(*(_load_single_module_name(mid, ctx) for mid in module_ids))
++    filtered = [n for n in names if n]
++    return filtered or None
+ 
+ 
+ def _extract_labels(raw_labels: object) -> list[str]:
+@@ -419,19 +551,32 @@ def _extract_labels(raw_labels: object) -> list[str]:
+ 
+ 
+ def _format_children(raw_children: object) -> list[dict[str, Any]] | None:
+-    if not isinstance(raw_children, list):
++    if not isinstance(raw_children, list) or not raw_children:
+         return None
+-    return [
+-        {
+-            "key": str(c.get("key", "")),
+-            "issue_key": str(c.get("issue_key") or c.get("key", "")),
+-            "sequence_number": extract_issue_sequence(c, str(c.get("key", ""))),
+-            "summary": str(c.get("summary", "")),
+-            **({"parent": str(c["parent"])} if "parent" in c else {}),
+-        }
+-        for c in raw_children
+-        if isinstance(c, dict)
+-    ]
++    formatted: list[dict[str, Any]] = []
++    for c in raw_children:
++        if not isinstance(c, dict):
++            continue
++        if c.get("restricted") is True:
++            formatted.append(
++                {
++                    "restricted": True,
++                    "label": str(c.get("label") or "🔒 Restricted Child Issue"),
++                }
++            )
++            continue
++        state_val = c.get("state")
++        state_str = (
++            str(state_val.get("name", "")) if isinstance(state_val, dict) else str(state_val or "")
++        )
++        formatted.append(
++            {
++                "key": str(c.get("key") or c.get("issue_key") or ""),
++                "summary": str(c.get("summary", "")),
++                "state": state_str,
++            }
++        )
++    return formatted or None
+ 
+ 
+ async def _fetch_issue_data(
+@@ -495,13 +640,13 @@ async def _fetch_issue_data(
+ 
+ 
+ async def read_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
+-    """Execute read_ticket tool loading issue details, links, comments, and activity."""
++    """Execute read_ticket tool loading issue details, links, workpad, and comments."""
++    arguments = normalize_read_ticket_args(arguments)
+     _validate_read_arguments(arguments)
+ 
+     identifier = arguments["identifier"].strip()
+     lod = arguments.get("lod", "standard")
+     tier = parse_lod(lod)
+-    comments_limit = arguments.get("comments_limit", 20)
+ 
+     ctx = get_current_mcp_context()
+     if ctx is None or ctx.client is None:
+@@ -516,61 +661,62 @@ async def read_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
+             mcp_session_id=ctx.session_id,
+         )
+ 
+-    req_params: dict[str, Any] = {}
+-    if arguments.get("workspace"):
+-        req_params["workspace"] = arguments["workspace"]
+-
+     safe_identifier = identifier.replace('"', '\\"')
+-    issue_data = await _fetch_issue_data(ctx, identifier, req_params, safe_identifier)
++    issue_data = await _fetch_issue_data(ctx, identifier, {}, safe_identifier)
+ 
+     issue_key = str(issue_data.get("key", identifier))
+-    seq_num = extract_issue_sequence(issue_data, issue_key)
+     state_val = issue_data.get("state")
+     state_str = (
+         str(state_val.get("name", "")) if isinstance(state_val, dict) else str(state_val or "")
+     )
+-    stage_str = (
+-        str(state_val.get("state_group") or state_val.get("group") or "")
+-        if isinstance(state_val, dict)
+-        else str(issue_data.get("stage") or "")
+-    ) or None
+-
+     pri_val = issue_data.get("priority")
+     pri_str = str(pri_val.get("slug", "")) if isinstance(pri_val, dict) else str(pri_val or "")
+ 
+     links: dict[str, Any] | None = None
++    workpad: str | None = None
++    comments: list[dict[str, Any]] | None = None
++    cycle_name: object = issue_data.get("cycle")
++    module_names: object = issue_data.get("modules")
++
+     if tier in (Lod.STANDARD, Lod.FULL):
+-        links = await _load_links(issue_key, ctx)
+ 
+-    comments: list[Any] | None = None
+-    activity: list[Any] | None = None
+-    workpad: dict[str, Any] | None = None
+-    if tier == Lod.FULL:
+-        comments = await _load_comments(issue_key, comments_limit, ctx)
+-        activity = await _load_activity(issue_key, ctx)
+-        workpad = await _load_workpad(issue_key, ctx)
++        async def _noop_none() -> None:
++            return None
+ 
+-    labels_list = _extract_labels(issue_data.get("labels"))
++        cycle_coro = (
++            _load_cycle_name(issue_data.get("cycle_id"), ctx)
++            if not cycle_name and issue_data.get("cycle_id")
++            else _noop_none()
++        )
++        modules_coro = (
++            _load_module_names(issue_data.get("module_ids"), ctx)
++            if not module_names and issue_data.get("module_ids")
++            else _noop_none()
++        )
++        links, workpad, raw_comments, loaded_cycle, loaded_modules = await asyncio.gather(
++            _load_links(issue_key, ctx),
++            _load_workpad_markdown(issue_key, ctx),
++            _load_comments(issue_key, ctx),
++            cycle_coro,
++            modules_coro,
++        )
++        if not cycle_name and loaded_cycle:
++            cycle_name = loaded_cycle
++        if not module_names and loaded_modules:
++            module_names = loaded_modules
++        compact_comments = format_compact_comments(raw_comments, tier)
++        comments = compact_comments or None
+ 
++    labels_list = _extract_labels(issue_data.get("labels"))
+     etag_raw = issue_data.get("etag") or issue_data.get("description_sha256") or ""
+-    etag = str(etag_raw).strip('"')
+-
+-    access_val = issue_data.get("access")
+-    access_manifest_raw = issue_data.get("access_manifest")
+-    if not access_val and isinstance(access_manifest_raw, dict):
+-        access_val = access_manifest_raw.get("pill_label")
+-
+-    compact_manifest = _compact_access_manifest(access_manifest_raw)
++    etag = short_etag(str(etag_raw))
+     children_list = _format_children(issue_data.get("children"))
++    gate_val = issue_data.get("gate") or issue_data.get("pending_gate")
+ 
+     normalized_issue: dict[str, Any] = {
+         "key": issue_key,
+-        "issue_key": issue_key,
+-        "sequence_number": seq_num,
+-        "workspace": issue_data.get("workspace"),
+         "summary": issue_data.get("summary", ""),
+         "state": state_str,
+-        "stage": stage_str,
+         "priority": pri_str,
+         "assignees": _format_assignees(issue_data.get("assignees", [])),
+         "description_markdown": (
+@@ -579,19 +725,18 @@ async def read_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
+             else ""
+         ),
+         "labels": labels_list,
+-        "cycle": issue_data.get("cycle_id"),
+-        "modules": issue_data.get("module_ids"),
++        "cycle": cycle_name,
++        "modules": module_names,
+         "parent": _format_parent(issue_data.get("parent")),
+         "start_date": issue_data.get("start_date"),
+         "due_date": issue_data.get("due_date"),
+         "links": links,
+         "etag": etag,
+-        "access": access_val,
+-        "access_manifest": compact_manifest,
+         "comments": comments,
+-        "activity": activity,
+-        "provenance": issue_data.get("provenance"),
+         "workpad": workpad,
++        "gate": gate_val,
++        "custom_fields": issue_data.get("custom_fields"),
++        "latest_gate_verdict": issue_data.get("latest_gate_verdict"),
+     }
+     if children_list is not None:
+         normalized_issue["children"] = children_list
+diff --git a/mcp/surfaces/agent/update_ticket.py b/mcp/surfaces/agent/update_ticket.py
+index 36901899..409886f1 100644
+--- a/mcp/surfaces/agent/update_ticket.py
++++ b/mcp/surfaces/agent/update_ticket.py
+@@ -25,7 +25,8 @@ __all__ = [
+ 
+ _MAX_SUMMARY_LEN: Final[int] = 500
+ _MAX_DESCRIPTION_BYTES: Final[int] = 1048576
+-_ETAG_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
++_FULL_SHA256_LEN: Final[int] = 64
++_ETAG_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{12,64}$")
+ 
+ UPDATE_TICKET_SCHEMA: Final[dict[str, Any]] = {
+     "type": "object",
+@@ -35,7 +36,7 @@ UPDATE_TICKET_SCHEMA: Final[dict[str, Any]] = {
+         },
+         "if_match": {
+             "type": "string",
+-            "pattern": "^[0-9a-f]{64}$",
++            "pattern": "^[0-9a-f]{12,64}$",
+             "description": "ETag for description_markdown",
+         },
+         "summary": {
+@@ -197,7 +198,7 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
+         raise KbMcpError(
+             McpErrorCode.VALIDATION_FAILED,
+             "if_match header is required when description_markdown is present",
+-            hint="provide 64-character SHA-256 hex ETag",
++            hint="provide 12- to 64-character hex ETag from read_ticket",
+         )
+ 
+     if "fencing_token" in arguments and arguments["fencing_token"] is not None:
+@@ -266,7 +267,9 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
+     issue_key = str(curr_issue.get("key", identifier))
+     encoded_issue_key = encode_path_segment(issue_key, field_name="identifier", allow_slash=False)
+     current_desc = str(curr_issue.get("description_markdown") or "")
+-    current_sha = str(curr_issue.get("description_sha256") or "")
++    current_sha = str(curr_issue.get("etag") or curr_issue.get("description_sha256") or "").strip(
++        '"'
++    )
+ 
+     changed_fields: list[str] = []
+     patch_body: dict[str, Any] = {}
+@@ -415,7 +418,15 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
+     # 12. Send PATCH request if there are issue field changes
+     patch_headers: dict[str, str] = {}
+     if if_match is not None:
+-        patch_headers["If-Match"] = f'"{if_match.strip()}"'
++        clean_if_match = if_match.strip()
++        if (
++            current_sha
++            and len(clean_if_match) < _FULL_SHA256_LEN
++            and current_sha.lower().startswith(clean_if_match.lower())
++        ):
++            patch_headers["If-Match"] = f'"{current_sha}"'
++        else:
++            patch_headers["If-Match"] = f'"{clean_if_match}"'
+     if "fencing_token" in arguments and arguments["fencing_token"] is not None:
+         patch_headers["X-Fencing-Token"] = str(arguments["fencing_token"])
+ 
+diff --git a/mcp/tests/agent/test_read_ticket.py b/mcp/tests/agent/test_read_ticket.py
+index 7c912571..ea7017dd 100644
+--- a/mcp/tests/agent/test_read_ticket.py
++++ b/mcp/tests/agent/test_read_ticket.py
+@@ -12,24 +12,26 @@ import yaml
+ 
+ from mcp.context import McpRequestContext, reset_current_mcp_context, set_current_mcp_context
+ from mcp.errors import KbMcpError, McpErrorCode
++from mcp.lod import Lod
+ from mcp.registry import Surface
+ from mcp.surfaces.agent.read_ticket import (
+     _compact_link_endpoint,
+-    _compact_single_activity,
+-    _compact_single_comment,
+     _extract_assignee_name,
+     _extract_labels,
+     _extract_principal_name,
+-    _format_activity_actor,
+     _format_assignees,
+     _format_children,
+     _format_comment_author,
+     _format_parent,
+-    _load_activity,
+     _load_comments,
++    _load_cycle_name,
+     _load_links,
++    _load_module_names,
++    _load_workpad_markdown,
+     _project_compact_link_entries,
+     _validate_read_arguments,
++    format_compact_comments,
++    normalize_read_ticket_args,
+     read_ticket,
+ )
+ 
+@@ -87,16 +89,26 @@ async def _call_read_ticket(
+     return cast("dict[str, Any]", data["result"])
+ 
+ 
+-def _assert_ticket_identity(parsed: dict[str, Any], key: str, seq: int) -> None:
++def _assert_ticket_identity(parsed: dict[str, Any], key: str) -> None:
+     assert parsed["key"] == key
+-    assert parsed["issue_key"] == key
+-    assert parsed["sequence_number"] == seq
+-    assert isinstance(parsed["sequence_number"], int)
++    for removed in (
++        "issue_key",
++        "sequence_number",
++        "stage",
++        "workspace",
++        "access",
++        "access_manifest",
++        "activity",
++        "provenance",
++        "comment_count",
++        "comments_count",
++    ):
++        assert removed not in parsed
+ 
+ 
+ @pytest.mark.asyncio
+ async def test_case_1_positive_read_ticket_all_lods(agent_test_env: AgentTestEnv) -> None:
+-    """Case 1: read_ticket('KAN-142', lod='full') contains all detailed fields."""
++    """Case 1: read_ticket('KAN-142') projects unified 3-tier LOD fields."""
+     env = agent_test_env
+ 
+     # 1. Full LOD
+@@ -105,20 +117,19 @@ async def test_case_1_positive_read_ticket_all_lods(agent_test_env: AgentTestEnv
+     content_full = res_full["content"][0]["text"]
+     parsed_full = yaml.safe_load(content_full)
+ 
+-    _assert_ticket_identity(parsed_full, "KAN-142", 142)
++    _assert_ticket_identity(parsed_full, "KAN-142")
+     assert parsed_full["summary"] == "Harden Multi-Card OIDC & LDAPS Auth Studio"
+     assert parsed_full["state"] == "In Progress"
+     assert parsed_full["priority"] == "urgent"
+     assert parsed_full["assignees"] == ["@adam"]
+     assert "# OIDC Architecture" in parsed_full["description_markdown"]
+-    assert "access_manifest" in parsed_full
+     assert "links" in parsed_full
+     assert "comments" in parsed_full
+     assert len(parsed_full["comments"]) == 1
+-    assert parsed_full["comments"][0]["body_markdown"] == "Initial security audit comment for OIDC."
+-    assert "activity" in parsed_full
++    assert parsed_full["comments"][0]["ref"] == "#c1"
++    assert parsed_full["comments"][0]["body"] == "Initial security audit comment for OIDC."
+     assert "etag" in parsed_full
+-    assert len(parsed_full["etag"]) == 64
++    assert len(parsed_full["etag"]) == 12
+ 
+     # 2. Standard LOD
+     res_std = await _call_read_ticket(env, {"identifier": "KAN-142", "lod": "standard"})
+@@ -126,7 +137,7 @@ async def test_case_1_positive_read_ticket_all_lods(agent_test_env: AgentTestEnv
+     content_std = res_std["content"][0]["text"]
+     parsed_std = yaml.safe_load(content_std)
+ 
+-    _assert_ticket_identity(parsed_std, "KAN-142", 142)
++    _assert_ticket_identity(parsed_std, "KAN-142")
+     assert parsed_std["summary"] == "Harden Multi-Card OIDC & LDAPS Auth Studio"
+     assert parsed_std["state"] == "In Progress"
+     assert parsed_std["priority"] == "urgent"
+@@ -134,10 +145,9 @@ async def test_case_1_positive_read_ticket_all_lods(agent_test_env: AgentTestEnv
+     assert "# OIDC Architecture" in parsed_std["description_markdown"]
+     assert "links" in parsed_std
+     assert "etag" in parsed_std
+-    # Standard omits comments, activity, and access_manifest
+-    assert "access_manifest" not in parsed_std
+-    assert "comments" not in parsed_std
+-    assert "activity" not in parsed_std
++    assert len(parsed_std["etag"]) == 12
++    assert len(parsed_std["comments"]) == 1
++    assert parsed_std["comments"][0]["ref"] == "#c1"
+ 
+     # 3. Summary LOD
+     res_sum = await _call_read_ticket(env, {"identifier": "KAN-142", "lod": "summary"})
+@@ -145,15 +155,15 @@ async def test_case_1_positive_read_ticket_all_lods(agent_test_env: AgentTestEnv
+     content_sum = res_sum["content"][0]["text"]
+     parsed_sum = yaml.safe_load(content_sum)
+ 
+-    _assert_ticket_identity(parsed_sum, "KAN-142", 142)
++    _assert_ticket_identity(parsed_sum, "KAN-142")
+     assert parsed_sum["summary"] == "Harden Multi-Card OIDC & LDAPS Auth Studio"
+     assert parsed_sum["state"] == "In Progress"
+     assert parsed_sum["priority"] == "urgent"
+     assert parsed_sum["assignees"] == ["@adam"]
+-    # Summary omits description, access_manifest, links, comments, activity
+     assert "description_markdown" not in parsed_sum
+-    assert "access_manifest" not in parsed_sum
+     assert "links" not in parsed_sum
++    assert "comments" not in parsed_sum
++    assert "etag" not in parsed_sum
+ 
+ 
+ @pytest.mark.asyncio
+@@ -216,17 +226,14 @@ async def test_case_3_boundary_validation_read_ticket(agent_test_env: AgentTestE
+     err3 = yaml.safe_load(res_bad_lod["content"][0]["text"])
+     assert err3["error"]["code"] == "VALIDATION_FAILED"
+ 
+-    # 4. comments_limit out of bounds
+-    res_bad_limit = await _call_read_ticket(env, {"identifier": "KAN-142", "comments_limit": 51})
+-    assert res_bad_limit["isError"] is True
+-    err4 = yaml.safe_load(res_bad_limit["content"][0]["text"])
++    # 4. Conflicting identifier and ticket_id alias fails closed
++    res_conflict = await _call_read_ticket(
++        env,
++        {"identifier": "KAN-142", "ticket_id": "KAN-143"},
++    )
++    assert res_conflict["isError"] is True
++    err4 = yaml.safe_load(res_conflict["content"][0]["text"])
+     assert err4["error"]["code"] == "VALIDATION_FAILED"
+-    assert "comments_limit must be an integer between 0 and 50" in err4["error"]["message"]
+-
+-    res_neg_limit = await _call_read_ticket(env, {"identifier": "KAN-142", "comments_limit": -1})
+-    assert res_neg_limit["isError"] is True
+-    err5 = yaml.safe_load(res_neg_limit["content"][0]["text"])
+-    assert err5["error"]["code"] == "VALIDATION_FAILED"
+ 
+ 
+ @pytest.mark.asyncio
+@@ -302,29 +309,30 @@ async def test_read_ticket_additional_validations() -> None:
+         _validate_read_arguments({"identifier": "K" * 201})
+     assert exc_long.value.code == McpErrorCode.VALIDATION_FAILED
+ 
+-    # Boolean comments_limit
+-    with pytest.raises(KbMcpError) as exc_bool:
+-        _validate_read_arguments({"identifier": "KAN-1", "comments_limit": True})
+-    assert exc_bool.value.code == McpErrorCode.VALIDATION_FAILED
++    # Legacy normalization aliases
++    norm_alias = normalize_read_ticket_args(
++        {"ticket_id": "KAN-142", "lod": "low", "workspace": "ws", "comments_limit": 10}
++    )
++    assert norm_alias == {"identifier": "KAN-142", "lod": "summary"}
+ 
+-    # String comments_limit
+-    with pytest.raises(KbMcpError) as exc_str_limit:
+-        _validate_read_arguments({"identifier": "KAN-1", "comments_limit": "10"})
+-    assert exc_str_limit.value.code == McpErrorCode.VALIDATION_FAILED
++    with pytest.raises(KbMcpError) as exc_conflict:
++        normalize_read_ticket_args({"identifier": "KAN-1", "ticket": "KAN-2"})
++    assert exc_conflict.value.code == McpErrorCode.VALIDATION_FAILED
+ 
+ 
+ @pytest.mark.asyncio
+-async def test_read_ticket_comments_limit_zero(agent_test_env: AgentTestEnv) -> None:
+-    """Verify read_ticket with comments_limit=0 returns empty comments without query."""
++async def test_read_ticket_legacy_aliases_accepted_silently(agent_test_env: AgentTestEnv) -> None:
++    """Verify legacy ticket_id, lod='low', workspace, and comments_limit work silently."""
+     env = agent_test_env
+     res = await _call_read_ticket(
+         env,
+-        {"identifier": "KAN-142", "lod": "full", "comments_limit": 0},
++        {"ticket_id": "KAN-142", "lod": "low", "workspace": "kanban", "comments_limit": 0},
+     )
+     assert res["isError"] is False
+     parsed = yaml.safe_load(res["content"][0]["text"])
+     assert parsed["key"] == "KAN-142"
+-    assert parsed.get("comments", []) == []
++    assert "description_markdown" not in parsed
++    assert "workspace" not in parsed
+ 
+ 
+ @pytest.mark.asyncio
+@@ -406,69 +414,88 @@ async def test_read_ticket_empty_links_omitted_standard(agent_test_env: AgentTes
+ 
+ 
+ @pytest.mark.asyncio
+-async def test_read_ticket_standard_populates_access_from_pill_label(
++async def test_read_ticket_standard_omits_access_and_workspace(
+     agent_test_env: AgentTestEnv,
+ ) -> None:
+-    """Verify read_ticket in standard LOD populates access from access_manifest pill_label."""
++    """Verify read_ticket in standard LOD omits access, access_manifest, workspace, activity."""
+     env = agent_test_env
+ 
+     res = await _call_read_ticket(env, {"identifier": "KAN-142", "lod": "standard"})
+     assert res["isError"] is False
+     parsed = yaml.safe_load(res["content"][0]["text"])
+-    assert "access" in parsed
+-    assert parsed["access"] == "Project"
+-    assert "access_manifest" not in parsed
++    _assert_ticket_identity(parsed, "KAN-142")
+ 
+ 
+ @pytest.mark.asyncio
+-async def test_read_ticket_full_compacts_manifest_activity_provenance(
+-    agent_test_env: AgentTestEnv,
+-) -> None:
+-    """Verify read_ticket in full LOD compacts manifest, activity, comments, provenance."""
+-    env = agent_test_env
+-
+-    res = await _call_read_ticket(env, {"identifier": "KAN-142", "lod": "full"})
+-    assert res["isError"] is False
+-    parsed = yaml.safe_load(res["content"][0]["text"])
++async def test_read_ticket_full_and_standard_compact_comments_and_workpad() -> None:
++    """Verify #c1..#cN formatting, standard pinning + 3000-char cap, workpad, and hydration."""
++    raw_comments = [
++        {
++            "id": f"00000000-0000-0000-0000-00000000000{i}",
++            "author": {"handle": f"user{i}"},
++            "created_at": f"2026-12-26T07:0{i}:00Z",
++            "body_markdown": ("x" * 3500) if i in (1, 5) else f"Comment {i}",
++            "permalink": f"/issues/KAN-1#c{i}",
++            **({"parent_comment_id": "00000000-0000-0000-0000-000000000001"} if i == 2 else {}),
++        }
++        for i in range(1, 9)
++    ]
+ 
+-    # access_manifest check
+-    assert "access_manifest" in parsed
+-    manifest = parsed["access_manifest"]
+-    assert "workspace_id" not in manifest
+-    assert "project_id" not in manifest
+-    assert "canonical_key" not in manifest
+-    assert "object_type" not in manifest
+-    assert manifest.get("pill_label") == "Project"
+-
+-    # comments check
+-    assert "comments" in parsed
+-    if parsed["comments"]:
+-        for comm in parsed["comments"]:
+-            assert "author_id" not in comm
+-            assert "issue_id" not in comm
+-            assert "body_sha256" not in comm
+-            if "author" in comm:
+-                assert comm["author"].startswith("@")
+-
+-    # activity check
+-    assert "activity" in parsed
+-    if parsed["activity"]:
+-        for act in parsed["activity"]:
+-            assert "id" not in act
+-            assert "category" not in act
+-            if "payload" in act:
+-                assert "from_state_id" not in act["payload"]
+-                assert "to_state_id" not in act["payload"]
+-                assert "body_sha256" not in act["payload"]
+-                assert "comment" not in act["payload"]
+-                assert "body_markdown" not in act["payload"]
+-            if "actor" in act:
+-                assert str(act["actor"]).startswith("@") or str(act["actor"]).isalnum()
+-
+-    # provenance check when present
+-    if "provenance" in parsed:
+-        assert "created_by" in parsed["provenance"]
+-        assert str(parsed["provenance"]["created_by"]).startswith("@")
++    # Standard LOD: 8 comments -> #c1, omitted(+3), #c5..#c8; #c1/#c5 capped, #c8 untruncated
++    std_comments = format_compact_comments(raw_comments, Lod.STANDARD)
++    assert len(std_comments) == 6
++    assert std_comments[0]["ref"] == "#c1"
++    assert std_comments[0]["at"] == "2026-12-26 07:01"
++    assert std_comments[0]["body"].endswith("... [truncated; pass lod='full']")
++    assert len(std_comments[0]["body"]) == 3000 + len("... [truncated; pass lod='full']")
++    assert "id" not in std_comments[0]
++    assert "permalink" not in std_comments[0]
++    assert std_comments[1] == {"omitted": "+3 middle comments; pass lod='full' for all"}
++    assert [c["ref"] for c in std_comments[2:]] == ["#c5", "#c6", "#c7", "#c8"]
++    assert std_comments[2]["body"].endswith("... [truncated; pass lod='full']")
++
++    # Latest comment (#c8) untruncated even if >3000 chars
++    raw_long_tail = [*raw_comments[:-1], {**raw_comments[-1], "body_markdown": "y" * 3500}]
++    std_long_tail = format_compact_comments(raw_long_tail, Lod.STANDARD)
++    assert std_long_tail[-1]["ref"] == "#c8"
++    assert len(std_long_tail[-1]["body"]) == 3500
++
++    # Full LOD: all 8 untruncated, threaded reply_to preserved
++    full_comments = format_compact_comments(raw_comments, Lod.FULL)
++    assert len(full_comments) == 8
++    assert full_comments[1]["reply_to"] == "#c1"
++    assert len(full_comments[0]["body"]) == 3500
++
++    # <= 5 comments: never duplicate #c1
++    std_small = format_compact_comments(raw_comments[:3], Lod.STANDARD)
++    assert [c["ref"] for c in std_small] == ["#c1", "#c2", "#c3"]
++
++    # Workpad, cycle, and module hydration + pagination
++    mock_client = AsyncMock()
++    ctx = McpRequestContext(surface=Surface.AGENT, client=mock_client)
++    mock_client.request.side_effect = [
++        {"id": None, "body_markdown": "ignored"},
++        {"id": "wp-1", "workspace_id": "w1", "body_markdown": "   "},
++        {
++            "id": "wp-1",
++            "workspace_id": "w1",
++            "body_markdown": ("My secret sk-proj-" + "1234567890abcdef1234567890abcdef1234567890"),
++        },
++        {"name": "Sprint 42"},
++        {"name": "Auth Module"},
++        {"items": [raw_comments[0]], "next_cursor": "cur-2"},
++        {"items": [raw_comments[1]], "next_cursor": None},
++    ]
++    assert await _load_workpad_markdown("KAN-1", ctx) is None
++    assert await _load_workpad_markdown("KAN-1", ctx) is None
++    wp = await _load_workpad_markdown("KAN-1", ctx)
++    assert wp == "My secret [REDACTED:API_KEY]"
++    assert await _load_cycle_name("11111111-1111-1111-1111-111111111111", ctx) == "Sprint 42"
++    assert await _load_module_names(["22222222-2222-2222-2222-222222222222"], ctx) == [
++        "Auth Module"
++    ]
++    paginated = await _load_comments("KAN-1", ctx)
++    assert len(paginated) == 2
+ 
+ 
+ @pytest.mark.asyncio
+@@ -538,7 +565,7 @@ async def test_read_ticket_free_text_secret_scrubbing(agent_test_env: AgentTestE
+     parsed = yaml.safe_load(yaml_text)
+     assert "[REDACTED:API_KEY]" in parsed["description_markdown"]
+     assert len(parsed["comments"]) > 0
+-    assert "[REDACTED:API_KEY]" in parsed["comments"][0]["body_markdown"]
++    assert "[REDACTED:API_KEY]" in parsed["comments"][0]["body"]
+ 
+ 
+ def test_read_ticket_unit_formatters() -> None:
+@@ -593,42 +620,25 @@ def test_read_ticket_unit_formatters() -> None:
+     assert _format_parent({"summary": "Parent Issue"}) == "Parent Issue"
+     assert _format_parent({"key": "KAN-10", "summary": "Parent Issue"}) == "KAN-10"
+ 
+-    # 7. _format_comment_author & _compact_single_comment
++    # 7. _format_comment_author & format_compact_comments
+     assert _format_comment_author("alice") == "@alice"
+     assert _format_comment_author("@alice") == "@alice"
+     assert _format_comment_author({"handle": "bob"}) == "@bob"
+     assert _format_comment_author({"name": "charlie"}) == "@charlie"
+     assert _format_comment_author({"id": "uuid-1"}) == "@uuid-1"
+ 
+-    c1 = _compact_single_comment({"id": "c1", "author_id": "user-1", "body_markdown": 12345})
+-    assert c1["author"] == "@user-1"
+-    assert c1["body_markdown"] == 12345
+-
+-    # 8. _format_activity_actor & _compact_single_activity
+-    assert _format_activity_actor("sys") == "@sys"
+-    assert _format_activity_actor("@sys") == "@sys"
+-    assert _format_activity_actor({"handle": "alice", "type": "USER"}) == "@alice"
+-    assert _format_activity_actor({"slug": "ci-bot", "type": "AGENT"}) == "ci-bot"
+-
+-    act1 = _compact_single_activity(
+-        {
+-            "event_type": "STATUS_CHANGED",
+-            "actor": "admin",
+-            "created_at": "2026-01-01",
+-            "payload": {"from_state_id": "s1", "to_state_id": "s2", "extra_field": "val"},
+-        }
+-    )
+-    assert act1["event_type"] == "STATUS_CHANGED"
+-    assert act1["actor"] == "@admin"
+-    assert act1["payload"] == {"extra_field": "val"}
+-
+-    act_empty_payload = _compact_single_activity(
+-        {
+-            "event_type": "COMMENTED",
+-            "payload": {"comment": "hello", "body_markdown": "world"},
+-        }
++    c1 = format_compact_comments(
++        [
++            {
++                "id": "c1",
++                "author_id": "user-1",
++                "body_markdown": "hello",
++                "created_at": "2026-01-01T10:00:00Z",
++            }
++        ],
++        Lod.STANDARD,
+     )
+-    assert "payload" not in act_empty_payload
++    assert c1 == [{"ref": "#c1", "author": "@user-1", "at": "2026-01-01 10:00", "body": "hello"}]
+ 
+ 
+ @pytest.mark.asyncio
+@@ -636,9 +646,8 @@ async def test_read_ticket_load_and_dispatch_branches() -> None:
+     """Cover async loading and dispatch branches in read_ticket."""
+     dummy_ctx_no_client = McpRequestContext(surface=Surface.AGENT, client=None)
+     assert await _load_links("KAN-1", dummy_ctx_no_client) is None
+-    assert await _load_comments("KAN-1", 10, dummy_ctx_no_client) == []
+-    assert await _load_comments("KAN-1", 0, dummy_ctx_no_client) == []
+-    assert await _load_activity("KAN-1", dummy_ctx_no_client) == []
++    assert await _load_comments("KAN-1", dummy_ctx_no_client) == []
++    assert await _load_workpad_markdown("KAN-1", dummy_ctx_no_client) is None
+ 
+     mock_client = AsyncMock()
+     dummy_ctx = McpRequestContext(surface=Surface.AGENT, client=mock_client)
+@@ -646,14 +655,14 @@ async def test_read_ticket_load_and_dispatch_branches() -> None:
+     # Empty / non-dict responses
+     mock_client.request.return_value = "not-a-dict"
+     assert await _load_links("KAN-1", dummy_ctx) is None
+-    assert await _load_comments("KAN-1", 10, dummy_ctx) == []
+-    assert await _load_activity("KAN-1", dummy_ctx) == []
++    assert await _load_comments("KAN-1", dummy_ctx) == []
++    assert await _load_workpad_markdown("KAN-1", dummy_ctx) is None
+ 
+     # Raising KbMcpError
+     mock_client.request.side_effect = KbMcpError(McpErrorCode.NOT_FOUND, "fail")
+     assert await _load_links("KAN-1", dummy_ctx) is None
+-    assert await _load_comments("KAN-1", 10, dummy_ctx) == []
+-    assert await _load_activity("KAN-1", dummy_ctx) == []
++    assert await _load_comments("KAN-1", dummy_ctx) == []
++    assert await _load_workpad_markdown("KAN-1", dummy_ctx) is None
+     mock_client.request.side_effect = None
+ 
+     # Truncated links
+@@ -691,19 +700,17 @@ async def test_read_ticket_additional_coverage_boosters() -> None:
+ 
+     children = _format_children(
+         [
+-            {"key": "KAN-10", "sequence_number": 10, "title": "Sub 1"},
+-            {"key": "KAN-11", "summary": "Sub 2"},
++            {"key": "KAN-10", "sequence_number": 10, "summary": "Sub 1", "state": "Todo"},
++            {"key": "KAN-11", "summary": "Sub 2", "state": {"name": "Done"}},
++            {"restricted": True, "key": "SEC-1", "summary": "Secret"},
+             "not-a-dict",
+         ]
+     )
+     assert children is not None
+-    assert len(children) == 2
+-    assert children[0]["key"] == "KAN-10"
+-    assert children[0]["issue_key"] == "KAN-10"
+-    assert children[0]["sequence_number"] == 10
+-    assert children[1]["key"] == "KAN-11"
+-    assert children[1]["issue_key"] == "KAN-11"
+-    assert children[1]["sequence_number"] == 11
++    assert len(children) == 3
++    assert children[0] == {"key": "KAN-10", "summary": "Sub 1", "state": "Todo"}
++    assert children[1] == {"key": "KAN-11", "summary": "Sub 2", "state": "Done"}
++    assert children[2] == {"restricted": True, "label": "🔒 Restricted Child Issue"}
+     assert _format_children(None) is None
+ 
+     mock_client = AsyncMock()
+@@ -715,28 +722,25 @@ async def test_read_ticket_additional_coverage_boosters() -> None:
+             {
+                 "key": "KAN-20",
+                 "sequence_number": 20,
+-                "title": "Parent",
++                "summary": "Parent",
+                 "state": "Todo",
+                 "priority": "high",
+                 "labels": [{"name": "backend"}],
+-                "children": [{"key": "KAN-21", "title": "Child"}],
++                "children": [{"key": "KAN-21", "summary": "Child", "state": "Todo"}],
+             },
+             # links
+             None,
+-            # comments
+-            [],
+-            # activity
+-            [],
+             # workpad
+             None,
++            # comments
++            [],
+         ]
+         res = await read_ticket({"identifier": "KAN-20", "workspace": "test-ws", "lod": "full"})
+         assert res["key"] == "KAN-20"
+-        assert res["issue_key"] == "KAN-20"
+-        assert res["sequence_number"] == 20
++        assert "issue_key" not in res
++        assert "sequence_number" not in res
+         assert len(res["children"]) == 1
+-        assert res["children"][0]["issue_key"] == "KAN-21"
+-        assert res["children"][0]["sequence_number"] == 21
++        assert res["children"][0] == {"key": "KAN-21", "summary": "Child", "state": "Todo"}
+ 
+         # Error re-raise on non-404 KbMcpError in _fetch_issue_data
+         mock_client.request.side_effect = KbMcpError(McpErrorCode.INTERNAL, "backend fail")
+@@ -745,3 +749,109 @@ async def test_read_ticket_additional_coverage_boosters() -> None:
+         assert exc_err.value.code == McpErrorCode.INTERNAL
+     finally:
+         reset_current_mcp_context(token)
++
++
++@pytest.mark.asyncio
++async def test_read_ticket_kan879_hydration_and_edge_branches() -> None:
++    """Cover cycle/module hydration, >4 links, deleted comments, and error branches."""
++    # normalize_read_ticket_args matching aliases and ticket alias
++    assert normalize_read_ticket_args({"identifier": "KAN-1", "ticket": " KAN-1 "}) == {
++        "identifier": "KAN-1"
++    }
++    assert normalize_read_ticket_args({"ticket": "KAN-2"}) == {"identifier": "KAN-2"}
++
++    # format_compact_comments edge cases: empty, deleted, non-str timestamp, missing author
++    assert format_compact_comments([], Lod.STANDARD) == []
++    edge_comments = format_compact_comments(
++        [
++            {"id": "1", "deleted": True, "body_markdown": None, "created_at": 123},
++            {"id": "2", "body_markdown": 999, "created_at": "2026-12-26", "parent_comment_id": "x"},
++        ],
++        Lod.FULL,
++    )
++    assert edge_comments[0]["body"] == "[deleted]"
++    assert edge_comments[0]["at"] == ""
++    assert edge_comments[1]["at"] == "2026-12-26"
++    assert "reply_to" not in edge_comments[1]
++
++    # None client branches
++    no_client_ctx = McpRequestContext(surface=Surface.AGENT, client=None)
++    assert await _load_workpad_markdown("KAN-1", no_client_ctx) is None
++    assert await _load_cycle_name("cid", no_client_ctx) is None
++    assert await _load_module_names(["mid"], no_client_ctx) is None
++
++    mock_client = AsyncMock()
++    ctx = McpRequestContext(surface=Surface.AGENT, client=mock_client)
++
++    # VALIDATION_FAILED propagation on subloaders
++    mock_client.request.side_effect = KbMcpError(McpErrorCode.VALIDATION_FAILED, "bad")
++    for coro in (
++        _load_comments("KAN-1", ctx),
++        _load_workpad_markdown("KAN-1", ctx),
++        _load_cycle_name("cid", ctx),
++        _load_module_names(["mid"], ctx),
++    ):
++        with pytest.raises(KbMcpError) as exc:
++            await coro
++        assert exc.value.code == McpErrorCode.VALIDATION_FAILED
++
++    # StopAsyncIteration graceful degradation
++    mock_client.request.side_effect = StopAsyncIteration
++    assert await _load_comments("KAN-1", ctx) == []
++    assert await _load_workpad_markdown("KAN-1", ctx) is None
++    assert await _load_cycle_name("cid", ctx) is None
++    assert await _load_module_names(["mid"], ctx) is None
++
++    # End-to-end read_ticket with cycle_id, module_ids, and >4 links
++    mock_client.request.side_effect = [
++        {
++            "key": "KAN-50",
++            "summary": "Hydrated",
++            "state": "Todo",
++            "priority": "high",
++            "cycle_id": "11111111-1111-1111-1111-111111111111",
++            "module_ids": ["22222222-2222-2222-2222-222222222222"],
++            "description_markdown": "Desc",
++            "etag": "a" * 64,
++        },
++        {
++            "outbound": [
++                {"link_type": "BLOCKS", "target": {"key": f"KAN-{i}", "summary": f"Sum {i}"}}
++                for i in range(1, 6)
++            ],
++            "inbound": [],
++        },
++        {"id": "wp-50", "body_markdown": "Workpad text"},
++        {"items": [], "next_cursor": None},
++        {"name": "Cycle 9"},
++        {"name": "API"},
++    ]
++    token = set_current_mcp_context(ctx)
++    try:
++        res = await read_ticket({"identifier": "KAN-50", "lod": "standard"})
++        assert res["cycle"] == "Cycle 9"
++        assert res["modules"] == ["API"]
++        assert res["workpad"] == "Workpad text"
++        assert "summary" not in res["links"]["outbound"][0]["target"]
++    finally:
++        reset_current_mcp_context(token)
++
++    # Additional branch coverage: _format_comment_author, _load_links StopAsync, hydration misses
++    assert _format_comment_author("") == ""
++    assert _format_comment_author("@") == ""
++    assert _format_comment_author("11111111-1111-1111-1111-111111111111@acme.test") == ""
++    assert _format_comment_author({}) == ""
++    assert _format_comment_author({"handle": "   ", "display_name": "   "}) == ""
++    assert _format_parent({"restricted": False}) is None
++
++    mock_client.request.side_effect = StopAsyncIteration
++    assert await _load_links("KAN-1", ctx) is None
++
++    mock_client.request.side_effect = KbMcpError(McpErrorCode.NOT_FOUND, "missing")
++    assert await _load_cycle_name("cid", ctx) is None
++    assert await _load_module_names(["mid"], ctx) is None
++
++    mock_client.request.side_effect = None
++    mock_client.request.return_value = {"name": "   "}
++    assert await _load_cycle_name("cid", ctx) is None
++    assert await _load_module_names(["mid"], ctx) is None
+diff --git a/mcp/tests/agent/test_search_tickets.py b/mcp/tests/agent/test_search_tickets.py
+index 4e620ec8..25774f2a 100644
+--- a/mcp/tests/agent/test_search_tickets.py
++++ b/mcp/tests/agent/test_search_tickets.py
+@@ -131,9 +131,8 @@ async def test_case_1_positive_search_tickets(agent_test_env: AgentTestEnv) -> N
+     assert len(parsed["items"]) == 1
+     item = parsed["items"][0]
+     assert item["key"] == "KAN-142"
+-    assert item["issue_key"] == "KAN-142"
+-    assert item["sequence_number"] == 142
+-    assert isinstance(item["sequence_number"], int)
++    assert "issue_key" not in item
++    assert "sequence_number" not in item
+     assert item["summary"] == "Harden Multi-Card OIDC & LDAPS Auth Studio"
+     assert item["state"] == "In Progress"
+     assert item["priority"] == "urgent"
+@@ -256,8 +255,8 @@ async def test_case_4_lod_hybrid_mode_and_gate_status(agent_test_env: AgentTestE
+     parsed_sum = yaml.safe_load(res_sum["content"][0]["text"])
+     for it in parsed_sum["items"]:
+         assert "description_markdown" not in it
+-        assert it["issue_key"] == it["key"]
+-        assert isinstance(it["sequence_number"], int)
++        assert "issue_key" not in it
++        assert "sequence_number" not in it
+ 
+     # 2. standard LOD contains description_markdown
+     res_std = await _call_search_tickets(
+@@ -268,9 +267,8 @@ async def test_case_4_lod_hybrid_mode_and_gate_status(agent_test_env: AgentTestE
+     parsed_std = yaml.safe_load(res_std["content"][0]["text"])
+     assert len(parsed_std["items"]) == 2
+     kan_142_item = next(it for it in parsed_std["items"] if it["key"] == "KAN-142")
+-    assert kan_142_item["issue_key"] == "KAN-142"
+-    assert kan_142_item["sequence_number"] == 142
+-    assert isinstance(kan_142_item["sequence_number"], int)
++    assert "issue_key" not in kan_142_item
++    assert "sequence_number" not in kan_142_item
+     assert "description_markdown" in kan_142_item
+     assert "# OIDC Architecture" in kan_142_item["description_markdown"]
+ 
+@@ -452,8 +450,8 @@ async def test_search_tickets_helper_and_request_coverage() -> None:
+     assert exec_res["total"] == 1
+     assert exec_res["next_cursor"] == "cur-123"
+     assert exec_res["items"][0]["key"] == "KAN-1"
+-    assert exec_res["items"][0]["issue_key"] == "KAN-1"
+-    assert exec_res["items"][0]["sequence_number"] == 1
++    assert "issue_key" not in exec_res["items"][0]
++    assert "sequence_number" not in exec_res["items"][0]
+     assert exec_res["items"][0]["match_reason"] == "exact_title"
+ 
+     # 4. _resolve_project_key with project_ref=None and NOT_FOUND
+@@ -669,16 +667,16 @@ async def test_kan608_custom_states_board_scan_ordering_and_next_hint(
+         "CUSTOM-4",  # Queued (unstarted, medium, board_rank 0|a00005:)
+         "CUSTOM-3",  # Icebox (backlog)
+     ]
+-    stages = [it["stage"] for it in parsed["items"]]
+-    assert stages == [
+-        "started",
+-        "started",
+-        "started",
+-        "started",
+-        "unstarted",
+-        "unstarted",
+-        "unstarted",
+-        "backlog",
++    states = [it["state"] for it in parsed["items"]]
++    assert states == [
++        "Active Review",
++        "In Progress",
++        "In Progress",
++        "Crazy_Ideas",
++        "Queued",
++        "Queued",
++        "Queued",
++        "Icebox",
+     ]
+     for it in parsed["items"]:
+         assert "description_markdown" not in it
+@@ -754,7 +752,7 @@ async def test_kan608_state_groups_filters_and_read_ticket_low(
+     )
+     parsed_comp = yaml.safe_load(res_comp["content"][0]["text"])
+     assert [it["key"] for it in parsed_comp["items"]] == ["CUSTOM-1"]
+-    assert parsed_comp["items"][0]["stage"] == "completed"
++    assert parsed_comp["items"][0]["state"] == "Shipped"
+ 
+     # 3. state_groups="open" returns open actionable stages only
+     res_open = await _call_search_tickets(
+@@ -818,7 +816,7 @@ async def test_kan608_state_groups_filters_and_read_ticket_low(
+     rt_parsed = yaml.safe_load(rt_result["content"][0]["text"])
+     assert rt_parsed["key"] == "CUSTOM-10"
+     assert rt_parsed["state"] == "Active Review"
+-    assert rt_parsed["stage"] == "started"
++    assert "stage" not in rt_parsed
+     assert "description_markdown" not in rt_parsed
+ 
+ 
+diff --git a/mcp/tests/agent/test_sec_mcp_001.py b/mcp/tests/agent/test_sec_mcp_001.py
+index e05ad6e2..e814e6ff 100644
+--- a/mcp/tests/agent/test_sec_mcp_001.py
++++ b/mcp/tests/agent/test_sec_mcp_001.py
+@@ -143,7 +143,9 @@ async def test_case_1_positive_authorized_workflows_non_regression() -> None:
+             ),
+             "/api/v1/issues/KAN-42/comments": httpx.Response(200, json={"items": []}),
+             "/api/v1/issues/KAN-42/activity": httpx.Response(200, json={"items": []}),
+-            "/api/v1/issues/KAN-42/workpad": httpx.Response(200, json={"body_markdown": "pad"}),
++            "/api/v1/issues/KAN-42/workpad": httpx.Response(
++                200, json={"id": "wp-42", "body_markdown": "pad"}
++            ),
+             "/api/v1/resolve": httpx.Response(200, json={"key": "KAN"}),
+             "/api/v1/projects/KAN": httpx.Response(
+                 200,
+@@ -189,7 +191,7 @@ async def test_case_1_positive_authorized_workflows_non_regression() -> None:
+ 
+         read_res = await read_ticket({"identifier": "KAN-42", "lod": "full"})
+         assert read_res["key"] == "KAN-42"
+-        assert read_res["workpad"] == {"body_markdown": "pad"}
++        assert read_res["workpad"] == "pad"
+ 
+         help_res = await build_help("create_ticket", project="KAN", client=client)
+         assert help_res["project"] == "KAN"
+@@ -1161,7 +1163,6 @@ async def test_case_8b_read_ticket_subloaders_and_help_propagation() -> None:
+     for sub_path in (
+         "/api/v1/objects/KAN-99/links",
+         "/api/v1/issues/KAN-99/comments",
+-        "/api/v1/issues/KAN-99/activity",
+         "/api/v1/issues/KAN-99/workpad",
+     ):
+         resp_map: dict[str, httpx.Response] = {
+@@ -1215,10 +1216,10 @@ async def test_case_8b_read_ticket_subloaders_and_help_propagation() -> None:
+     try:
+         deg_res = await read_ticket({"identifier": "KAN-99", "lod": "full"})
+         assert deg_res["key"] == "KAN-99"
+-        assert deg_res["links"] is None
+-        assert deg_res["comments"] == []
+-        assert deg_res["activity"] == []
+-        assert deg_res["workpad"] is None
++        assert "links" not in deg_res
++        assert "comments" not in deg_res
++        assert "activity" not in deg_res
++        assert "workpad" not in deg_res
+     finally:
+         reset_current_mcp_context(deg_tok)
+         await degrade_client.aclose()
+diff --git a/mcp/tests/agent/test_update_ticket.py b/mcp/tests/agent/test_update_ticket.py
+index 71b504e5..095e06f6 100644
+--- a/mcp/tests/agent/test_update_ticket.py
++++ b/mcp/tests/agent/test_update_ticket.py
+@@ -163,7 +163,8 @@ async def test_case_1_positive_append(agent_test_env: AgentTestEnv) -> None:
+     )
+     expected_desc = f"{old_desc}\n\n{append_text}"
+     assert ticket_after["description_markdown"] == expected_desc
+-    assert ticket_after["etag"] == new_etag
++    assert new_etag.startswith(ticket_after["etag"])
++    assert len(ticket_after["etag"]) == 12
+ 
+ 
+ @pytest.mark.asyncio
+@@ -257,7 +258,9 @@ async def test_case_3_boundary_validations(agent_test_env: AgentTestEnv) -> None
+     assert res_missing_etag["isError"] is True
+     err_no_etag = yaml.safe_load(res_missing_etag["content"][0]["text"])
+     assert err_no_etag["error"]["code"] == "VALIDATION_FAILED"
+-    assert "provide 64-character SHA-256 hex ETag" in str(err_no_etag["error"]["hint"])
++    assert "provide 12- to 64-character hex ETag from read_ticket" in str(
++        err_no_etag["error"]["hint"]
++    )
+ 
+     # 4. due_date < start_date rejected
+     res_dates = await _call_update_ticket(
+diff --git a/mcp/tests/test_connection_scoping.py b/mcp/tests/test_connection_scoping.py
+index 6ff9397c..9d40681a 100644
+--- a/mcp/tests/test_connection_scoping.py
++++ b/mcp/tests/test_connection_scoping.py
+@@ -388,12 +388,11 @@ async def test_case_1_positive_global_meatloaf_bot_flow() -> None:
+     yaml_text = result_data["content"][0]["text"]
+     parsed_yaml = yaml.safe_load(yaml_text)
+ 
+-    # Verify YAML contains both workspaces
++    # Verify YAML contains both keys without workspace field
+     items = parsed_yaml.get("items", [])
+     assert len(items) == 2
+-    ws_keys = {(it.get("workspace"), it.get("key")) for it in items}
+-    assert ("kanban", "KANBA-4") in ws_keys
+-    assert ("general", "NETALERTXN-12") in ws_keys
++    assert {it.get("key") for it in items} == {"KANBA-4", "NETALERTXN-12"}
++    assert all("workspace" not in it for it in items)
+ 
+     # 3. read_ticket("NETALERTXN-12") without workspace
+     read_resp = await client.post(
+@@ -411,7 +410,7 @@ async def test_case_1_positive_global_meatloaf_bot_flow() -> None:
+     assert read_data["isError"] is False
+     read_yaml = yaml.safe_load(read_data["content"][0]["text"])
+     assert read_yaml["key"] == "NETALERTXN-12"
+-    assert read_yaml["workspace"] == "general"
++    assert "workspace" not in read_yaml
+ 
+ 
+ @pytest.mark.asyncio
+@@ -464,17 +463,33 @@ async def test_case_2_positive_ambiguous_global_key_disambiguation() -> None:
+     ws_set = {c.get("workspace") for c in candidates}
+     assert ws_set == {"ws-prod", "ws-stage"}
+ 
+-    # 2. Disambiguated resolution: read_ticket("API-1", workspace="ws-prod")
++    # 2. Disambiguated resolution via X-Workspace-Slug header
++    scoped_headers = {**headers, "X-Workspace-Slug": "ws-prod"}
++    scoped_init = await client.post(
++        "/mcp/agent",
++        headers=scoped_headers,
++        json={
++            "jsonrpc": "2.0",
++            "id": 10,
++            "method": "initialize",
++            "params": {
++                "protocolVersion": "2025-06-18",
++                "capabilities": {},
++                "clientInfo": {"name": "test-client", "version": "1.0"},
++            },
++        },
++    )
++    scoped_session_id = scoped_init.headers.get("mcp-session-id")
+     scoped_resp = await client.post(
+         "/mcp/agent",
+-        headers=session_headers,
++        headers={**scoped_headers, "mcp-session-id": scoped_session_id},
+         json={
+             "jsonrpc": "2.0",
+             "id": 3,
+             "method": "tools/call",
+             "params": {
+                 "name": "read_ticket",
+-                "arguments": {"identifier": "API-1", "workspace": "ws-prod"},
++                "arguments": {"identifier": "API-1"},
+             },
+         },
+     )
+@@ -483,7 +498,7 @@ async def test_case_2_positive_ambiguous_global_key_disambiguation() -> None:
+     assert scoped_data["isError"] is False
+     scoped_yaml = yaml.safe_load(scoped_data["content"][0]["text"])
+     assert scoped_yaml["key"] == "API-1"
+-    assert scoped_yaml["workspace"] == "ws-prod"
++    assert "workspace" not in scoped_yaml
+ 
+ 
+ @pytest.mark.asyncio
+diff --git a/mcp/tests/test_lod_help.py b/mcp/tests/test_lod_help.py
+index db37ed18..364c7eb8 100644
+--- a/mcp/tests/test_lod_help.py
++++ b/mcp/tests/test_lod_help.py
+@@ -17,11 +17,17 @@ from mcp.lod import (
+     _compact_access_manifest,
+     _extract_provenance,
+     _format_provenance_handle,
++    _hydrate_cycle_name,
++    _hydrate_module_names,
++    _project_child_issue,
++    _project_links_field,
++    _project_parent_ref,
+     extract_issue_sequence,
+     parse_lod,
+     project_doc,
+     project_entity,
+     project_issue,
++    short_etag,
+ )
+ from mcp.registry import Surface, ToolRegistry, ToolSpec, create_placeholder_tool
+ from mcp.settings import McpSettings
+@@ -65,25 +71,23 @@ def test_issue_summary_projection_keys() -> None:
+     summary = project_issue(raw_issue, Lod.SUMMARY)
+     assert set(summary.keys()) == {
+         "key",
+-        "issue_key",
+-        "sequence_number",
+         "summary",
+         "state",
+         "priority",
+         "assignees",
+     }
+     assert summary["key"] == "KAN-142"
+-    assert summary["issue_key"] == "KAN-142"
+-    assert summary["sequence_number"] == 142
+-    assert isinstance(summary["sequence_number"], int)
++    assert "issue_key" not in summary
++    assert "sequence_number" not in summary
+     assert "description_markdown" not in summary
+     assert "access_manifest" not in summary
+     assert "gate" not in summary  # Gate omitted because not pending
+ 
+-    # Verify canonical stage is preserved on summary/low when provided
+-    raw_with_stage = {**raw_issue, "stage": "started"}
++    # Verify stage and workspace are stripped on summary/low
++    raw_with_stage = {**raw_issue, "stage": "started", "workspace": "ws-1"}
+     summary_low = project_issue(raw_with_stage, "low")
+-    assert summary_low["stage"] == "started"
++    assert "stage" not in summary_low
++    assert "workspace" not in summary_low
+     assert "description_markdown" not in summary_low
+ 
+ 
+@@ -124,14 +128,15 @@ def test_issue_standard_and_full_projections() -> None:
+         "parent": "KAN-100",
+         "start_date": "2026-11-01",
+         "due_date": "2026-11-15",
+-        "links": [["relates_to", "KAN-99"]],
+-        "etag": '"abc123etag"',
++        "links": {"outbound": [{"link_type": "RELATES_TO", "target": {"key": "KAN-99"}}]},
++        "etag": '"ABCDEF1234567890abcdef1234567890abcdef1234567890abcdef1234567890"',
+         "access": "Project + 2",
+         "access_manifest": {"users": ["@adam"], "inherited_scope": "workspace"},
+         "custom_fields": {"complexity": "high"},
+-        "comments": [{"id": i} for i in range(70)],
++        "latest_gate_verdict": {"verdict": "READY"},
++        "comments": [{"ref": f"#c{i}", "body": f"c{i}"} for i in range(1, 11)],
+         "activity": [{"seq": i} for i in range(60)],
+-        "gate_verdicts": [{"verdict": "pass"}],
++        "workpad": "Active workpad notes",
+         "created_by": "@adam",
+         "original_created_by": "@creator",
+         "creator_modified_by": None,
+@@ -139,32 +144,36 @@ def test_issue_standard_and_full_projections() -> None:
+ 
+     standard = project_issue(raw_issue, Lod.STANDARD)
+     assert standard["key"] == "KAN-142"
+-    assert standard["issue_key"] == "KAN-142"
+-    assert standard["sequence_number"] == 142
+-    assert isinstance(standard["sequence_number"], int)
++    assert "issue_key" not in standard
++    assert "sequence_number" not in standard
++    assert standard["etag"] == "abcdef123456"
+     assert "description_markdown" in standard
+     assert "labels" in standard
+-    assert "access" in standard
++    assert standard["cycle"] == "Cycle 4"
++    assert standard["modules"] == ["Backend"]
++    assert standard["workpad"] == "Active workpad notes"
++    assert len(standard["comments"]) == 6  # #c1 + omitted + latest 4
++    assert "access" not in standard
+     assert "access_manifest" not in standard
+     assert "custom_fields" not in standard
++    assert "activity" not in standard
++    assert "provenance" not in standard
+ 
+     full = project_issue(raw_issue, Lod.FULL)
+     assert full["key"] == "KAN-142"
+-    assert full["issue_key"] == "KAN-142"
+-    assert full["sequence_number"] == 142
+-    assert isinstance(full["sequence_number"], int)
+-    assert "access_manifest" in full
++    assert "issue_key" not in full
++    assert "sequence_number" not in full
++    assert full["etag"] == "abcdef123456"
++    assert "access_manifest" not in full
++    assert "activity" not in full
++    assert "provenance" not in full
+     assert "custom_fields" in full
+-    assert len(full["comments"]) == 50  # Latest 50
+-    assert len(full["activity"]) == 50  # Latest 50
+-    assert full["provenance"] == {
+-        "created_by": "@adam",
+-        "original_created_by": "@creator",
+-    }
++    assert full["latest_gate_verdict"] == {"verdict": "READY"}
++    assert len(full["comments"]) == 10  # All comments untruncated
+ 
+ 
+ def test_provenance_overridden_boundary_cases() -> None:
+-    """Verify provenance overridden boundary cases for compact serialization."""
++    """Verify provenance helper and that project_issue omits provenance."""
+     raw_overridden_true = {
+         "key": "KAN-1",
+         "summary": "Overridden creator",
+@@ -174,12 +183,12 @@ def test_provenance_overridden_boundary_cases() -> None:
+             "overridden": True,
+         },
+     }
+-    full_true = project_issue(raw_overridden_true, Lod.FULL)
+-    assert full_true["provenance"] == {
++    assert _extract_provenance(raw_overridden_true) == {
+         "created_by": "@adam",
+         "original_created_by": "@bob",
+         "overridden": True,
+     }
++    assert "provenance" not in project_issue(raw_overridden_true, Lod.FULL)
+ 
+     raw_overridden_false = {
+         "key": "KAN-2",
+@@ -190,12 +199,10 @@ def test_provenance_overridden_boundary_cases() -> None:
+             "overridden": False,
+         },
+     }
+-    full_false = project_issue(raw_overridden_false, Lod.FULL)
+-    assert full_false["provenance"] == {
+-        "created_by": "@carol",
+-    }
+-    assert "original_created_by" not in full_false["provenance"]
+-    assert "overridden" not in full_false["provenance"]
++    prov_false = _extract_provenance(raw_overridden_false)
++    assert prov_false == {"created_by": "@carol"}
++    assert "original_created_by" not in prov_false
++    assert "overridden" not in prov_false
+ 
+ 
+ def test_compact_access_manifest_unit() -> None:
+@@ -298,11 +305,8 @@ def test_doc_sticky_project_entity_projections() -> None:
+     issue_proj = project_entity("issue", {"key": "KAN-1", "summary": "One"}, Lod.SUMMARY)
+     assert issue_proj == {
+         "key": "KAN-1",
+-        "issue_key": "KAN-1",
+-        "sequence_number": 1,
+         "summary": "One",
+     }
+-    assert isinstance(issue_proj["sequence_number"], int)
+ 
+ 
+ def test_issue_projections_edge_cases() -> None:
+@@ -314,22 +318,22 @@ def test_issue_projections_edge_cases() -> None:
+     )
+     assert std_gate["gate"] == "pending"
+ 
+-    # Full with non-list comments/activity and explicit provenance dict
++    # Full omits activity, provenance, and non-pending gate; preserves latest_gate_verdict
+     full_issue = project_issue(
+         {
+             "key": "KAN-3",
+             "summary": "Three",
+-            "comments": "no-comments-list",
+-            "activity": "no-activity-list",
++            "activity": [{"seq": 1}],
+             "provenance": {"source": "import"},
+             "gate": "approved",
++            "latest_gate_verdict": {"verdict": "READY"},
+         },
+         Lod.FULL,
+     )
+-    assert full_issue["comments"] == "no-comments-list"
+-    assert full_issue["activity"] == "no-activity-list"
+-    assert full_issue["provenance"] == {"source": "import"}
+-    assert full_issue["gate"] == "approved"
++    assert "activity" not in full_issue
++    assert "provenance" not in full_issue
++    assert "gate" not in full_issue
++    assert full_issue["latest_gate_verdict"] == {"verdict": "READY"}
+ 
+     # Full with no provenance keys at all
+     full_no_prov = project_issue(
+@@ -699,23 +703,20 @@ def test_extract_issue_sequence_and_child_framing() -> None:
+     for tier in (Lod.SUMMARY, Lod.STANDARD, Lod.FULL):
+         projected = project_issue(parent_with_children, tier)
+         assert projected["key"] == "KAN-100"
+-        assert projected["issue_key"] == "KAN-100"
+-        assert projected["sequence_number"] == 100
+-        assert isinstance(projected["sequence_number"], int)
++        assert "issue_key" not in projected
++        assert "sequence_number" not in projected
+ 
+         children = projected.get("children", [])
+         assert len(children) == 2
+         assert children[0]["key"] == "KAN-101"
+-        assert children[0]["issue_key"] == "KAN-101"
+-        assert children[0]["sequence_number"] == 101
+-        assert isinstance(children[0]["sequence_number"], int)
+-        assert children[0]["parent"] == "KAN-100"
++        assert "issue_key" not in children[0]
++        assert "sequence_number" not in children[0]
++        assert "parent" not in children[0]
+ 
+         assert children[1]["key"] == "KAN-102"
+-        assert children[1]["issue_key"] == "KAN-102"
+-        assert children[1]["sequence_number"] == 102
+-        assert isinstance(children[1]["sequence_number"], int)
+-        assert children[1]["parent"] == "KAN-100"
++        assert "issue_key" not in children[1]
++        assert "sequence_number" not in children[1]
++        assert "parent" not in children[1]
+ 
+ 
+ def test_lod_coverage_boosters() -> None:
+@@ -996,3 +997,114 @@ def test_read_ticket_canonical_handle_formatting() -> None:
+     assert _format_comment_author(uid) == uid
+     assert _format_comment_author("@@bob") == "@bob"
+     assert _format_comment_author("alice@acme.test") == "@alice"
++
++
++def test_lod_kan879_projection_and_security_branches() -> None:
++    """Cover short_etag, restricted masking, >4 links, and cycle/module UUID suppression."""
++    assert short_etag(None) == ""
++    assert short_etag("   ") == ""
++    assert short_etag('"AABBCCDD1122334455"') == "aabbccdd1122"
++
++    assert _project_child_issue(
++        {"restricted": True, "id": "u1", "key": "SEC-1", "summary": "Secret"}
++    ) == {"restricted": True, "label": "🔒 Restricted Child Issue"}
++    assert _project_child_issue({"key": "KAN-2", "state": {"name": "Done"}}) == {
++        "key": "KAN-2",
++        "state": "Done",
++    }
++
++    assert _project_parent_ref("") is None
++    assert _project_parent_ref({"restricted": True, "key": "SEC-1"}) == {
++        "restricted": True,
++        "label": "🔒 Restricted Parent Issue",
++    }
++    assert _project_parent_ref({"key": "KAN-10"}) == "KAN-10"
++
++    assert _project_links_field("not-dict") is None
++    assert _project_links_field({"outbound": [], "inbound": []}) is None
++    many_links = {
++        "outbound": [
++            "bad-item",
++            *[
++                {"link_type": "BLOCKS", "target": {"key": f"KAN-{i}", "summary": f"S{i}"}}
++                for i in range(1, 5)
++            ],
++        ],
++        "inbound": [
++            "bad-item",
++            {"link_type": "RELATES_TO", "source": {"restricted": True, "key": "SEC-9"}},
++            {"link_type": "RELATES_TO", "source": "raw-src"},
++        ],
++        "truncated": True,
++    }
++    proj_links = _project_links_field(many_links)
++    assert proj_links is not None
++    assert proj_links["truncated"] is True
++    assert "summary" not in proj_links["outbound"][0]["target"]
++    assert proj_links["inbound"][0]["source"] == {
++        "restricted": True,
++        "label": "🔒 Restricted Object",
++    }
++
++    uid = "11111111-1111-1111-1111-111111111111"
++    assert _hydrate_cycle_name(uid) is None
++    assert _hydrate_cycle_name({"name": "Sprint 5"}) == "Sprint 5"
++    assert _hydrate_cycle_name({"name": uid}) is None
++    assert _hydrate_module_names("bad") is None
++    assert _hydrate_module_names([uid, {"name": "Core"}, {"name": uid}]) == ["Core"]
++    assert _project_links_field({"outbound": "bad", "inbound": "bad"}) is None
++    assert _project_links_field({"outbound": [{"link_type": "BLOCKS"}]}) == {
++        "outbound": [{"link_type": "BLOCKS"}]
++    }
++    assert _project_links_field({"inbound": [{"link_type": "BLOCKS"}]}) == {
++        "inbound": [{"link_type": "BLOCKS"}]
++    }
++    assert _project_parent_ref({"restricted": False}) is None
++    assert _project_child_issue({"key": "KAN-3", "summary": None, "state": None}) == {
++        "key": "KAN-3",
++        "summary": "",
++        "state": "",
++    }
++    std_dates = project_issue(
++        {
++            "key": "KAN-4",
++            "summary": "Dates",
++            "start_date": "2026-12-01",
++            "due_date": "2026-12-31",
++            "workpad": "   ",
++        },
++        Lod.STANDARD,
++    )
++    assert std_dates["start_date"] == "2026-12-01"
++    assert std_dates["due_date"] == "2026-12-31"
++    assert "workpad" not in std_dates
++
++    # Cover remaining _compact_access_manifest and _extract_provenance branches
++    assert _compact_access_manifest("not-a-dict") == "not-a-dict"
++    assert _compact_access_manifest(
++        {
++            "explicit_grant_count": 2,
++            "redacted_count": 1,
++            "inherited_scope": "workspace",
++            "users": [
++                "not-dict",
++                {"handle": "alice", "grant_source": "direct", "capabilities": ["read"]},
++                {},
++            ],
++            "caller_capabilities": ["read"],
++            "scope": "project",
++        }
++    ) == {
++        "explicit_grant_count": 2,
++        "redacted_count": 1,
++        "inherited_scope": "workspace",
++        "users": [{"handle": "@alice", "grant_source": "direct", "capabilities": ["read"]}],
++        "caller_capabilities": ["read"],
++        "scope": "project",
++    }
++    assert _extract_provenance({"provenance": None}) is None
++    assert _extract_provenance({"provenance": {}}) is None
++    assert (
++        _extract_provenance({"provenance": {"created_by": "   ", "creator_modified_by": "   "}})
++        is None
++    )
+diff --git a/mcp/tests/test_token_benchmark.py b/mcp/tests/test_token_benchmark.py
+index b601dbc3..26438950 100644
+--- a/mcp/tests/test_token_benchmark.py
++++ b/mcp/tests/test_token_benchmark.py
+@@ -17,7 +17,7 @@ def test_token_benchmark_reduction_threshold() -> None:
+     assert raw_tokens > 0
+     assert yaml_tokens > 0
+     assert yaml_tokens < raw_tokens
+-    assert reduction_pct >= 78.0
++    assert reduction_pct >= 85.0
+ 
+     # Also test with default None path
+     r_def, y_def, _red_def = run_benchmark()

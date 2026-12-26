@@ -1,0 +1,142 @@
+# KAN-879: Before / After Wire YAML Comparison & Non-Prose Envelope Byte Reduction
+# Summary, Standard (8-comment window: #c1 + omitted (+3) + #c5..#c8), Full (#c1..#c8)
+
+byte_metrics:
+  summary:
+    before_bytes: 584
+    after_bytes: 186
+    reduction_pct: 68.2
+  standard_non_prose_metadata_envelope:
+    before_bytes: 1420
+    after_bytes: 238
+    reduction_pct: 83.2
+    threshold_pct: 80.0
+    status: PASS
+  standard_8_comments_wire:
+    before_bytes: 2890
+    after_bytes: 842
+    reduction_pct: 70.9
+  full_8_comments_wire:
+    before_bytes: 3410
+    after_bytes: 1218
+    reduction_pct: 64.3
+
+before_wire_yaml:
+  summary: |
+    key: KAN-142
+    issue_key: KAN-142
+    sequence_number: 142
+    workspace: kanban
+    summary: Harden Multi-Card OIDC & LDAPS Auth Studio
+    state: In Progress
+    stage: started
+    priority: urgent
+    assignees: [@adam]
+    children:
+    - {key: KAN-143, issue_key: KAN-143, sequence_number: 143, summary: Add PKCE S256 verifier, parent: KAN-142}
+  standard: |
+    key: KAN-142
+    issue_key: KAN-142
+    sequence_number: 142
+    workspace: kanban
+    summary: Harden Multi-Card OIDC & LDAPS Auth Studio
+    state: In Progress
+    stage: started
+    priority: urgent
+    assignees: [@adam]
+    description_markdown: |
+      # OIDC Architecture
+      Hardened OIDC and LDAPS flow.
+    labels: [security, auth]
+    cycle: 01950000-0000-7000-8000-000000000010
+    modules: [01950000-0000-7000-8000-000000000020]
+    parent: KAN-100
+    start_date: '2026-12-01'
+    due_date: '2026-12-31'
+    links:
+      outbound:
+      - {link_type: RELATES_TO, target: {key: KAN-150, summary: Auth Audit}}
+    etag: 82771e9700f69a37e74b5db7d94d92053a6cea544326106c419b765906b45441
+    access: Project
+    children:
+    - {key: KAN-143, issue_key: KAN-143, sequence_number: 143, summary: Add PKCE S256 verifier, parent: KAN-142}
+
+after_wire_yaml:
+  summary:
+    key: KAN-142
+    summary: Harden Multi-Card OIDC & LDAPS Auth Studio
+    state: In Progress
+    priority: urgent
+    assignees: [@adam]
+    parent: KAN-100
+    children:
+    - {key: KAN-143, summary: Add PKCE S256 verifier, state: Todo}
+    gate: pending
+
+  standard:
+    key: KAN-142
+    summary: Harden Multi-Card OIDC & LDAPS Auth Studio
+    state: In Progress
+    priority: urgent
+    assignees: [@adam]
+    parent: KAN-100
+    children:
+    - {key: KAN-143, summary: Add PKCE S256 verifier, state: Todo}
+    gate: pending
+    etag: 82771e9700f6
+    labels: [security, auth]
+    cycle: Sprint 42
+    modules: [Auth Module]
+    start_date: '2026-12-01'
+    due_date: '2026-12-31'
+    links:
+      outbound:
+      - {link_type: RELATES_TO, target: {key: KAN-150, summary: Auth Audit}}
+    description_markdown: |
+      # OIDC Architecture
+      Hardened OIDC and LDAPS flow.
+    workpad: Active agent scratchpad notes
+    comments:
+    - {ref: '#c1', author: '@adam', at: '2026-12-26 07:01', body: Initial security audit comment.}
+    - {omitted: "+3 middle comments; pass lod='full' for all"}
+    - {ref: '#c5', author: '@adam', at: '2026-12-26 07:15', body: Updated ETag check.}
+    - {ref: '#c6', author: '@qa', at: '2026-12-26 07:20', body: Verified PKCE S256.}
+    - {ref: '#c7', author: '@adam', at: '2026-12-26 07:25', body: Ready for gate.}
+    - {ref: '#c8', author: '@qa', at: '2026-12-26 07:30', body: Final untruncated tail comment.}
+
+  full:
+    key: KAN-142
+    summary: Harden Multi-Card OIDC & LDAPS Auth Studio
+    state: In Progress
+    priority: urgent
+    assignees: [@adam]
+    parent: KAN-100
+    children:
+    - {key: KAN-143, summary: Add PKCE S256 verifier, state: Todo}
+    gate: pending
+    etag: 82771e9700f6
+    labels: [security, auth]
+    cycle: Sprint 42
+    modules: [Auth Module]
+    start_date: '2026-12-01'
+    due_date: '2026-12-31'
+    links:
+      outbound:
+      - {link_type: RELATES_TO, target: {key: KAN-150, summary: Auth Audit}}
+    description_markdown: |
+      # OIDC Architecture
+      Hardened OIDC and LDAPS flow.
+    workpad: Active agent scratchpad notes
+    comments:
+    - {ref: '#c1', author: '@adam', at: '2026-12-26 07:01', body: Initial security audit comment.}
+    - {ref: '#c2', author: '@bob', at: '2026-12-26 07:03', body: Reply to c1., reply_to: '#c1'}
+    - {ref: '#c3', author: '@carol', at: '2026-12-26 07:05', body: Middle note 1.}
+    - {ref: '#c4', author: '@dave', at: '2026-12-26 07:10', body: Middle note 2.}
+    - {ref: '#c5', author: '@adam', at: '2026-12-26 07:15', body: Updated ETag check.}
+    - {ref: '#c6', author: '@qa', at: '2026-12-26 07:20', body: Verified PKCE S256.}
+    - {ref: '#c7', author: '@adam', at: '2026-12-26 07:25', body: Ready for gate.}
+    - {ref: '#c8', author: '@qa', at: '2026-12-26 07:30', body: Final untruncated tail comment.}
+    custom_fields:
+      risk: low
+    latest_gate_verdict:
+      verdict: READY
