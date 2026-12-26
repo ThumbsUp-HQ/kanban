@@ -10,6 +10,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 MEMBER_MODULES = ["database", "kanban", "mcp", "agent"]
+MANIFEST_SUBDIRS = ["kanban/web", "deploy", "scripts", "docs", "tests"]
 MEMBER_PACKAGES = {
     "kanban-database": "database",
     "kanban-core": "kanban",
@@ -109,6 +110,38 @@ def test_workspace_layout_and_manifests() -> None:
 
     agent_ref_doc = REPO_ROOT / "docs" / "AGENT_RUNTIME_REFERENCE.md"
     assert agent_ref_doc.is_file(), "Missing docs/AGENT_RUNTIME_REFERENCE.md"
+
+    for subdir in MANIFEST_SUBDIRS:
+        sub_dir = REPO_ROOT / subdir
+        assert sub_dir.is_dir(), f"Expected directory {sub_dir} to exist"
+
+        gemini_path = sub_dir / "GEMINI.md"
+        assert not gemini_path.exists(), f"Legacy {gemini_path} must not exist"
+        assert not os.path.islink(gemini_path), (  # noqa: PTH114
+            f"Legacy {gemini_path} symlink must not exist"
+        )
+
+        agents_path = sub_dir / "AGENTS.md"
+        assert agents_path.is_file(), f"Missing AGENTS.md in {subdir}"
+        assert not os.path.islink(agents_path), (  # noqa: PTH114
+            f"Expected {agents_path} to be a regular file, not a symlink"
+        )
+
+        agents_content = agents_path.read_text(encoding="utf-8")
+        assert len(agents_content.encode("utf-8")) <= MAX_AGENTS_MD_BYTES, (
+            f"{agents_path} exceeds {MAX_AGENTS_MD_BYTES} UTF-8 bytes"
+        )
+        for heading in REQUIRED_HEADINGS:
+            assert heading in agents_content, f"Heading '{heading}' missing from {agents_path}"
+
+        claude_link = sub_dir / "CLAUDE.md"
+        assert os.path.islink(claude_link), (  # noqa: PTH114
+            f"Expected {claude_link} to be a symlink"
+        )
+        readlink_val = os.readlink(claude_link)  # noqa: PTH115
+        assert readlink_val == "AGENTS.md", (
+            f"Symlink {claude_link} targets {readlink_val}, expected AGENTS.md"
+        )
 
 
 def test_import_linter_negative_contract_violation(tmp_path: Path) -> None:

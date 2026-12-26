@@ -261,6 +261,11 @@ def test_repo_instructions_have_no_stale_call_mcp_tool_or_forbidden_dashes() -> 
         REPO_ROOT / "database" / "AGENTS.md",
         REPO_ROOT / "kanban" / "AGENTS.md",
         REPO_ROOT / "mcp" / "AGENTS.md",
+        REPO_ROOT / "kanban" / "web" / "AGENTS.md",
+        REPO_ROOT / "deploy" / "AGENTS.md",
+        REPO_ROOT / "scripts" / "AGENTS.md",
+        REPO_ROOT / "docs" / "AGENTS.md",
+        REPO_ROOT / "tests" / "AGENTS.md",
         REPO_ROOT / "docs" / "AGENT_RUNTIME_REFERENCE.md",
         REPO_ROOT / ".agents" / "skills" / "kanban-agent-manager" / "SKILL.md",
     ]

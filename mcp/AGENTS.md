@@ -1,16 +1,19 @@
 # MCP Module Manifest (`kanban-mcp`)
 
 ## Responsibility
-Three-surface Model Context Protocol server exposing isolated mounts `/mcp/agent`, `/mcp/docs`, and `/mcp/admin` adhering to the Streamable HTTP JSON-RPC 2.0 specification (`MCP-Protocol-Version: 2025-06-18`). Provides surface registry isolation, streamable JSON-RPC handling, and an authenticated internal HTTP/2 mTLS client (`KanbanApiClient`) connecting the MCP server to `kanban-api`. Holds zero direct PostgreSQL credentials, forbids importing `database/`, and interacts exclusively with `kanban-api` over internal HTTP/2 mTLS or in-process ASGI transport.
+Three-surface Model Context Protocol server exposing isolated mounts `/mcp/agent`, `/mcp/docs`, and `/mcp/admin` adhering to the Streamable HTTP JSON-RPC 2.0 specification (`MCP-Protocol-Version: 2025-06-18`). Exposes `24` total tools across 3 isolated surfaces: `9` on `/mcp/agent` (`search_tickets`, `read_ticket`, `create_ticket`, `update_ticket`, `begin_work`, `transition_ticket`, `complete_work`, `add_comment`, `link_objects`; `update_workpad` is retired from `/mcp/agent` and retained only in `mcp/auth.py`, `kanban.security.lemmas.primitives`, and hidden `mcp/cli/schema_cli.py` shims), `3` on `/mcp/docs` (`search`, `create`, `update`), and `12` on `/mcp/admin` (`ADMIN_TOOL_NAMES`). Enforces a `<= 1,350`-token `tools/list` schema budget (`< 4,800` bytes on `/mcp/agent`). Provides surface registry isolation, streamable JSON-RPC handling, and an authenticated internal HTTP/2 client (`KanbanApiClient`) connecting `mcp-server` to `kanban-api` over mTLS, `internal_hmac`, or `standalone_inprocess` transport. Holds zero direct PostgreSQL credentials, forbids importing `database/`, and interacts exclusively with `kanban-api`.
 
 ## Topology & Submodules
 - `mcp/app.py`: Starlette application factory `create_mcp_app` mounting the 3 isolated surfaces and wiring registry/protocol handlers.
 - `mcp/protocol.py`: Streamable HTTP JSON-RPC 2.0 protocol engine, session lifecycle store (`InMemorySessionStore`), 1 MiB body limiting, DNS rebinding origin checks, and batch rejection.
 - `mcp/registry.py`: Surface enum (`AGENT`, `DOCS`, `ADMIN`), `ToolSpec`, and immutable `ToolRegistry` enforcing cross-surface isolation and freeze semantics.
-- `mcp/internal_client.py`: Internal authenticated HTTP/2 client (`KanbanApiClient`) with mTLS certificate authentication, RFC 7807 problem details mapping to typed MCP errors, and 8 MiB response limits.
+- `mcp/internal_client.py`: Internal authenticated HTTP/2 client (`KanbanApiClient`) supporting `mtls`, `internal_hmac` (`_build_internal_hmac_client`), and `standalone_inprocess` modes, RFC 7807 problem details mapping to typed MCP errors, and 8 MiB response limits.
+- `mcp/jwks_cache.py`: `JwksKeyCache` zero-`MASTER_KEK` ES256 P-256 public key cache (`MAX_CACHED_KEYS=16`, `JWKS_TTL_S=300.0`, `REFRESH_COOLDOWN_S=10.0`) used in `internal_hmac` mode.
+- `mcp/query_dsl.py`: Bounded O(N) 3-parameter `search_tickets` Query DSL parser (`query`, `limit <= 50`, `cursor`; `MAX_QUERY_LEN=500`, `MAX_TOKENS=32`, `MAX_ARRAY_ITEMS=20`, `MAX_STATE_GROUPS=5`, `MAX_LIMIT=50`, `MAX_CURSOR_LEN=200`).
+- `mcp/scoping.py`: Project/workspace scoping enforcement across both `identifiers[]` batch arguments and Query DSL qualifiers (`project:`, `p:`, `parent:`).
 - `mcp/errors.py`: Canonical `McpErrorCode` string enum (including `DELEGATION_ATTENUATION_VIOLATION` and `LEMMA_PROOF_FAILED`) and `KbMcpError` with inline YAML serialization.
 - `mcp/surfaces/admin/manage_access_policies.py`: Consolidated object ACL (`inspect` with compact `proof_receipt` projection, `grant`, `revoke`) and formal security lemma management (`lemma_status`, `verify_lemmas` requiring `admin:write` + AAL2 `kb_adm_*` provenance, and `inspect_proof_receipts`) preserving the frozen 12-tool `/mcp/admin` catalog.
-- `mcp/settings.py`: Pydantic settings loading runtime configuration, mTLS certificates, origin allowlists, and timeouts.
+- `mcp/settings.py`: Pydantic settings loading `mode` (`"mtls"`, `"internal_hmac"`, `"standalone_inprocess"`), mTLS certificates, origin allowlists, and timeouts.
 
 ## Depends On
 - `kanban` (`kanban-core` package for shared models and in-process ASGI wiring).
@@ -58,7 +61,7 @@ Three-surface Model Context Protocol server exposing isolated mounts `/mcp/agent
 
 ## Low-Context Workflow Tools (KAN-537)
 
-- `complete_work` accepts `identifier` (single) or `identifiers` (batch, max 25, deduped, mutually exclusive). `summary` (alias of `summary_markdown`) and `verification_proof` are optional: the server defaults the summary to "Completed via MCP" and always runs its workflow gate. A supplied proof is validated and accepts grades A, A- and A+. Batch calls return `{status: batch, completed, failed, results[]}`; each ticket is isolated so one failure never aborts the rest.
+- `complete_work` accepts `identifier` as `string | string[]` (max 25, deduped, with `identifiers` normalized via `apply_alias`). `summary` (alias of `summary_markdown`) and `verification_proof` are optional: the server defaults the summary to "Completed via MCP" and always runs its workflow gate. A supplied proof is validated and accepts grades A, A- and A+. Batch calls return `{status: batch, completed, failed, results[]}`; each ticket is isolated so one failure never aborts the rest. Both `complete_work` and `transition_ticket` wait up to `45s` (`_GATE_WAIT_TIMEOUT_MS = 45000`, `_GATE_HTTP_TIMEOUT_S = 52.0`) for async workflow gates.
 - `transition_ticket(KEY, "Done")`: when the target is in the completed group the server answers USE_COMPLETE_WORK and the tool re-routes through the same `complete_work` gate. There is no gate bypass.
 - `begin_work` picks the started state via `_pick_started_state`: default state, then exact "In Progress", then the first non-idea state (Crazy_Ideas, Ideas are skipped), then lowest sort order.
 

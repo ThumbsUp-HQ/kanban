@@ -1,0 +1,401 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index 1f40df69..ee495e00 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -17,10 +17,10 @@ This repository implements **`👍kanban`** (`thumbs-up-kanban`), an open-source
+ - **Authoritative Specifications:** [`docs/ARCHITECTURE_AND_PRODUCT_SPEC.md`](./docs/ARCHITECTURE_AND_PRODUCT_SPEC.md) and [`docs/PROMOTION_AND_BACKUP.md`](./docs/PROMOTION_AND_BACKUP.md)
+ - **Local-Only Operational & Deployment Tooling (`TOOLS.md`):** Environment-specific, sensitive, or workstation-local tooling (such as on-demand deployment triggers, repository mirror helpers, and local host scripts) is intentionally kept separate from version control in a gitignored [`./TOOLS.md`](./TOOLS.md) file (and `/.local/`). When `./TOOLS.md` is present locally, consult it for operational commands, while strictly obeying the **Protected Pre-Production `👍kanban` Instance** policy above (never trigger deployments against `k.hackedyour.info` / `192.168.1.101` unless explicitly requested by the user).
+ - **Top-Level Module Topology:**
+-  - `kanban/` - Web UI & HTTP/WebSocket application server (Enterprise multi-layout board & 17-feature ticket screen competing globally against Jira and Vibe Kanban, breathable whitespace + semantic emojis with hover elaboration, Multi-Card OAuth/LDAP/Local authentication, blinking cursor Sparkle completion + right-click accept, auto-detected & auto-converted canonical Markdown with Mermaid/Pictures/SVG rendering, Project Stickies with smart Doc promotion, and standalone `docker run` + multi-container deployment modes).
+-  - `database/` - PostgreSQL Universal Object Graph (`Issues`, `Stickies`, `Docs`, `Users`, `Projects`, `Cycles`, `Modules`, `Views`, `Pages`) storing canonical UTF-8 Markdown only, typed `object_links`, Invalid Object Link Auditor & Purger, Row-Level Security (`FORCE RLS`), and immutable Activity & Audit Ledger.
+-  - `mcp/` - Multi-surface Model Context Protocol server (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`) with OAuth 2.0 + PKCE (`S256`) + scoped API keys, `EntityResolver` human-readable keys, LOD tiers (`summary`, `standard`, `full`), compact `InlineSafeDumper` YAML output, and refined 12-tool intent-based Admin catalog with 2-stage destructive confirmation.
+-  - `agent/` - Native multi-provider LLM & autonomous agent runtime (`openai`, `ollama`, `gemini`, plus zero-shell CLI pipe harnesses `agy -p` / `codex exec -s read-only -` and outbound mTLS remote read-only repo runners) powering scripted workflow transition helpers, permission-filtered inline cursor completions, sticky-to-doc synthesis, and semantic search.
++  - `kanban/` - Web UI & HTTP/WebSocket application server (`kanban/web/AGENTS.md` for the React 19 SPA; Enterprise multi-layout board & 17-feature ticket screen, breathable whitespace + semantic emojis with hover elaboration, Multi-Card OAuth/LDAP/Local authentication, blinking cursor Sparkle completion, auto-detected canonical Markdown with Mermaid/Pictures/SVG rendering, Project Stickies with smart Doc promotion, `RemoteSandboxTierBRunner`, `origin_utils.py`, opt-in `/.env` decoy `fake_env_decoy`, and standalone `docker run` + multi-container deployment modes).
++  - `database/` - PostgreSQL Universal Object Graph (`Issues`, `Stickies`, `Docs`, `Users`, `Projects`, `Cycles`, `Modules`, `Views`, `Pages`) storing canonical UTF-8 Markdown only, typed `object_links`, Invalid Object Link Auditor & Purger, Row-Level Security (`FORCE RLS`), immutable Activity & Audit Ledger, `p6_68` migration head, and `database/dsn.py` `*_FILE` secret-pointer helpers.
++  - `mcp/` - Multi-surface Model Context Protocol server (`24` tools: `9` `/mcp/agent`, `3` `/mcp/docs`, `12` `/mcp/admin`; `<= 1,350`-token schema budget) with OAuth 2.0 + PKCE (`S256`), `internal_hmac` + JWKS zero-`MASTER_KEK` mode, 3-param `search_tickets` Query DSL, `EntityResolver` human-readable keys, LOD tiers (`summary`, `standard`, `full`), compact `InlineSafeDumper` YAML output, and 2-stage destructive confirmation.
++  - `agent/` - Native multi-provider LLM & autonomous agent runtime (`openai`, `ollama`, `gemini`, plus zero-shell CLI pipe harnesses `agy -p` / `codex exec -s read-only -` and outbound mTLS remote read-only repo runners) powering `60m` gate timeout ceiling with `5m` verdict reserve, 4-level `/llms.txt` onboarding casting, scripted workflow transition helpers, permission-filtered inline cursor completions, sticky-to-doc synthesis, and semantic search.
+ 
+ ---
+ 
+diff --git a/agent/AGENTS.md b/agent/AGENTS.md
+index 38a6fc45..44cb112f 100644
+--- a/agent/AGENTS.md
++++ b/agent/AGENTS.md
+@@ -37,7 +37,8 @@ Top-level platform orchestration and workflow triggers (highest layer in workspa
+ - **Gate Runner Attenuation Witness & Transcript Proof Receipt (`agent/gates/runner.py`, `agent/gates/worker.py`):** Before launching any transition-gate harness execution, `attest_gate_dispatch_attenuation` verifies the 3-hop delegation chain (`workflow_execution` -> project `connection_scope` -> `kb_agt_eph_*` read-only `<= 4`-tool `VIEW` `ephemeral_token`) via `verify_attenuation_chain`, mints `LemmaWitness[AttenuatedDelegationProven]`, fails closed (`DELEGATION_ATTENUATION_VIOLATION` / `DELEGATION_CHAIN_REVOKED`) prior to harness invocation if ephemeral claims violate `AMEP I1..I6`, and attaches a scrubbed `kb-lemma-receipt/v1` `proof_receipt` (`THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION`, `0` raw token bytes, preserved across `TranscriptCollector` metadata truncation) onto `harness_metadata`.
+ - **Provider Adapters & Resilience:** `OllamaProvider`, `GeminiProvider` (`vertex` / `ai_studio_paid` only), `OpenAIProvider` (`store=False`), `ProviderRouter`, `CircuitBreaker`, `AirGapGuard`, and `BudgetEnforcer` (`ai_token_ledgers`).
+ - **Hardware-Aware Context Sizing (`KAN-619`):** `resolve_context_profile` probes active server slots, model native limits, capabilities, and Open WebUI `/ollama/api/*` or `llama.cpp` `/props` with a 300s TTL cache (`kanban/ai_config/model_capabilities.py`), rescues 4k Ollama floors to 32k, caps cold >128k Ollama models to 131,072 with automatic HTTP 500 OOM step-down `(131072 -> 65536 -> 32768 -> 16384)`, never emits `options.num_ctx` on vLLM/LM Studio/llama.cpp/LiteLLM/Cloud OpenAI/Gemini, and enforces task eligibility (`MODEL_INELIGIBLE_FOR_TASK`).
+-- **Transition Harnesses & Lazy Watermark Compression:** `InAppSdkHarness` (`agent/harnesses/in_app_sdk.py`), `cli_pipe` (`agy -p`, `codex exec -s read-only -`), and `remote_runner` (TLS 1.3 mTLS WSS), scaling output ceilings via `compute_context_budgets` (`4096` at 16k, `8192` at 32k-64k, `16384` at >=96k), preserving turns verbatim below the `78%` `watermark_tokens` threshold (`agent/harnesses/context_compressor.py`) before compressing oldest tool turns and evicting prior images, non-throwing wire tool deserialization (`build_wire_tool_call`), and 3-stage verdict extraction + fail-closed sealing.
++- **Transition Harnesses & Lazy Watermark Compression:** `InAppSdkHarness` (`agent/harnesses/in_app_sdk.py`), `cli_pipe` (`agy -p`, `codex exec -s read-only -`), and `remote_runner` (TLS 1.3 mTLS WSS), supporting `60m` (`3_600_000` ms) gate timeout ceilings with proportional `compute_final_verdict_reserve_ms` capped at `5m` (`FINAL_VERDICT_RESERVE_MS = 300_000`, `KAN-893`), scaling output ceilings via `compute_context_budgets` (`4096` at 16k, `8192` at 32k-64k, `16384` at >=96k), preserving turns verbatim below the `78%` `watermark_tokens` threshold (`agent/harnesses/context_compressor.py`) before compressing oldest tool turns and evicting prior images, non-throwing wire tool deserialization (`build_wire_tool_call`), and 3-stage verdict extraction + fail-closed sealing.
++- **Tool Schemas & Onboarding Casting Tests:** `agent/tools/schemas.py` (`MCP_READ_TOOL_DEFINITIONS` carrying `search_tickets` Query DSL hints and `ConfigDict(extra="forbid", strict=True)` via `validate_tool_args`) and `agent/tests/test_onboarding_casting_behavior.py` (`KAN-895`) offline `FixtureLLMProvider` behavioral suite verifying `/llms.txt` 4-level onboarding casting.
+ - See [`docs/AGENT_RUNTIME_REFERENCE.md`](../docs/AGENT_RUNTIME_REFERENCE.md) for full wire tables, error codes, and subcommand flags.
+ 
+ ## Formal Security Lemmas & Trusted Computing Base (TCB) Grounding Boundary
+diff --git a/database/AGENTS.md b/database/AGENTS.md
+index afa8231a..ee712992 100644
+--- a/database/AGENTS.md
++++ b/database/AGENTS.md
+@@ -18,8 +18,9 @@ None. This is the foundational leaf module in the workspace dependency hierarchy
+ - **Protected Pre-Production Database Boundary (`test kanban` / `inferrence1` / `192.168.1.101` / `k.hackedyour.info`):** Never run destructive database tests, schema resets (`dropdb`, `TRUNCATE`, `downgrade`), or unprompted mutations against the live `👍kanban` instance on `inferrence1` / `192.168.1.101` / `k.hackedyour.info`. That deployment is actively used by the user via human interfaces to validate project progression and will transition into production. Only interact with its database when explicitly asked by the user (e.g., diagnosing catastrophic database problems, login issues, or troubleshooting live examples), or via non-destructive application-level validation (creating an isolated test workspace/project/ticket/list/view/cycle/module/doc/sticky). All automated migration and RLS test suites must run strictly against local ephemeral test containers (`make testdb-up` / `SAVEPOINT` fixtures).
+ 
+ ## Outbound Contracts
+-- database.models: 101 typed SQLAlchemy 2.0 DeclarativeBase models matching the Universal Object Graph (spine, principals, projects, issues, knowledge, activity, outbox, embeddings, auth, ratelimit, sessions, agent_definitions, attachments, local_admin_credentials, oidc_auth_requests, comment_reactions, totp_factors, recovery_codes, mcp_api_keys, ldap_group_mappings, notifications, webauthn_credentials, webauthn_challenges, custom_field_definitions, custom_field_values, issue_custom_field_values, custom_field_approvals, user_identities, identity_link_intents, setup_claim_tokens, oauth_clients, oauth_grants, oauth_authorization_codes, oauth_refresh_tokens, oauth_revoked_jtis, oauth_device_codes, import_entity_mappings, ai_provider_configs, ai_token_ledgers), custom LtreeType, and 5 PostgreSQL StrEnums.
+-- database.migrations: Alembic migrations including p6_31_oauth_grant_resource_and_pkce_enforce adding scope_tier/resource to oauth_grants and pkce_enforce to oauth_clients, p6_30_workflow_state_emoji adding custom emoji override column and check constraint to workflow_states, p6_29_editable_custom_fields adding field_kind and issue_custom_field_values with FORCE ROW LEVEL SECURITY, p6_16_oauth_confidential_clients updating oauth_clients with confidential client secret hash/prefix and check constraints, p5_12_custom_field_approvals with FORCE ROW LEVEL SECURITY and custom_field_manifest_tamper_revoke trigger on custom_field_definitions, p5_05a_ai_providers_and_ledgers with envelope-encrypted ai_provider_configs and atomic ai_token_ledgers, and p4_16_oauth_device_codes.
++- database.models: 101 typed SQLAlchemy 2.0 DeclarativeBase models matching the Universal Object Graph (spine, principals, projects, issues, knowledge, activity, outbox, embeddings, auth, ratelimit, sessions, agent_definitions, attachments, local_admin_credentials, oidc_auth_requests, comment_reactions, totp_factors, recovery_codes, mcp_api_keys, ldap_group_mappings, notifications, webauthn_credentials, webauthn_challenges, custom_field_definitions, custom_field_values, issue_custom_field_values, custom_field_approvals, user_identities, identity_link_intents, setup_claim_tokens, oauth_clients, oauth_grants, oauth_authorization_codes, oauth_refresh_tokens, oauth_revoked_jtis, oauth_device_codes, import_entity_mappings, ai_provider_configs, ai_token_ledgers, system_settings, project_public_shares, issue_leases, issue_workpads, approved_wasm_modules, workload_identity_policies, workload_jti_replays, workspace_settings, report_templates, achievement_definitions), custom LtreeType, and 5 PostgreSQL StrEnums.
++- database.migrations: Alembic migrations through current head `p6_68_fake_env_decoy_settings` (adding `fake_env_decoy_enabled` and `fake_env_decoy_salt` on `system_settings`), `p6_67_project_benchmark_fixture_flag` (`projects.is_benchmark_fixture`), `p6_66_ephemeral_mcp_token_ttl_3600s`, `p6_65_raise_gate_timeout_ceiling_60m` (`timeout_ms` CHECK ceiling `3600000` ms / 60m and default `1800000` ms / 30m for `agency-reality-checker-done-gate`), plus earlier revisions (`p6_31`..`p4_16`).
++- database.dsn: Centralized PostgreSQL and Valkey DSN builders with `*_FILE` secret-pointer resolution (`resolve_cli_database_dsn`, `resolve_tcp_dsn_from_password_file`, `resolve_valkey_url_from_acl_file`, `read_secret_file` enforcing `O_NOFOLLOW` and `MAX_SECRET_FILE_BYTES=4096`).
+ - database.session: RLSContext, bind_rls_context, bind_rls_context_sync, next_rls_tx_epoch, RLSSessionFactory, create_rls_engine, monotonic `rls_tx_epoch` lifecycle tracking across top-level checkout and nested `SAVEPOINT` rollback rotation (`_after_nested_begin`, `_after_soft_rollback`, `_after_transaction_end` with dict-keyed `_rls_ended_sp_snaps` matching SQLAlchemy 2.x event ordering), and fail-closed security exceptions (RLSContextError, UnboundRLSSessionError, RLSRoleViolationError).
+ - database.rls.catalog_inspector: Read-only PostgreSQL RLS governance inspector (`inspect_rls_catalog`, `RlsCatalogSnapshot`, `RlsTableSnapshot`, `RlsPolicyEntry`, `RlsRoleSnapshot`, `SecurityDefinerFuncSnapshot`, `RlsExposedViewSnapshot`, `is_pinned_safe_search_path`, `EXPECTED_RLS_GUCS`, `EXEMPT_RLS_TABLES`) excluding `kb_harness` and maintaining zero `kanban`/`mcp`/`agent` imports, paired with migration `p6_57_restrictive_rls_and_secdef_hardening` enforcing `AS RESTRICTIVE` workspace guards and `SECURITY DEFINER` `PUBLIC` revocation. Consumed by `kanban.security.lemmas.rls_prover` (catalog-only under runtime `kanban_app` in Admin REST `/api/v1/admin/security/lemmas*`, and role-aware with `SAVEPOINT` equivalence probes under `kanban_migrator`/superuser in `kanban-ctl lemmas verify --include-rls`). Unencrypted hash-chained `activity_records` events (`LEMMA_VERIFICATION_EXECUTED`, `LEMMA_POLICY_DENIED`, `LEMMA_WITNESS_VIOLATION`) store scrubbed `kb-lemma-receipt/v1` payloads (`<= 4,096` UTF-8 bytes) with zero schema changes.
+ - Attachment ownership & manifest conservation (`p6_60_attachment_owner_and_manifest_conservation`, `p6_61_cas_refcount_include_user_avatars`, `p6_62_attachments_rls_view_bit_symmetry`, `p6_63_access_manifest_role_bindings_rpc`, `p6_64_harden_manifest_role_bindings_rpc`, `database/models/attachments.py`): composite FK `(owner_object_id, owner_object_type) REFERENCES objects(id, object_type) ON DELETE RESTRICT`, `attachments.issue_id ON DELETE RESTRICT`, 3-tier historical backfill (`issue_id`, `attachment_references` including soft-deleted objects, and legacy `(project_id, 'project')`), non-recursive `app_attachment_owner_has_capability`, `VIEW`-bit symmetry (`5`/`3`) across `attachments_insert_rls` and uploader `attachments_delete_rls` (`p6_62`), capability-gated per-scope guest-safe `list_objects_manifest_role_bindings` RPC (`p6_63`, hardened in `p6_64` with per-workspace/per-project guest arrays and explicit non-guest role-label allowlist), `app_filter_unreferenced_storage_keys` cross-tenant CAS ref-count filter (extended in `p6_61` to also preserve `user_preferences.avatar_storage_key`), `public-share:%` `VIEW`-only clamping in `rebuild_effective_access_for_workspace`, and `ACTIVE`-only filtering in `list_objects_effective_access`.
+diff --git a/deploy/AGENTS.md b/deploy/AGENTS.md
+new file mode 100644
+index 00000000..45d94b25
+--- /dev/null
++++ b/deploy/AGENTS.md
+@@ -0,0 +1,31 @@
++# Deployment & Infrastructure Manifest (`deploy`)
++
++## Responsibility
++Production container, reverse proxy, network-isolation, and standalone runtime configuration for `👍kanban`:
++- Multi-container production Compose topology (`deploy/compose/docker-compose.yml`, `deploy/compose/init-db-roles.sh`) enforcing 5 isolated Docker networks (`edge_net`, `app_net`, `data_net`, `sandbox_net`, `egress_llm_net`).
++- Caddy reverse proxy TLS/HSTS termination and runner mTLS CA routing (`deploy/caddy/Caddyfile`, `deploy/caddy/runner-ca.d/`).
++- Standalone all-in-one container runtime (`deploy/standalone/entrypoint.py`, `keyring.py`, `pg_config.py`, `storage_probe.py`, `compose.yaml`) managing PostgreSQL/Valkey bootstrap, persistent `/var/lib/kanban/data` storage checks (`STOR-01`..`STOR-08`), and mode `0600` keyring generation (`MASTER_KEK`, `KB_AUTH_PEPPER`, `SESSION_HMAC_KEY`).
++- Tier B sandbox seccomp-BPF policy (`deploy/seccomp/sandbox-profile.json`), remote runner Compose example (`deploy/runner/docker-compose.runner.example.yml`), CI base image (`deploy/ci/Dockerfile.ci-base`), and DockerHub documentation (`deploy/dockerhub/README.md`).
++
++## Depends On
++- `kanban`, `database`, `mcp`, `agent` application entrypoints and `kanban/storage_contracts.py` (`STOR-01`..`STOR-08`, `CRYP-01`..`CRYP-04`).
++
++## Depended On By
++- Container builds, `scripts/check_compose_networks.py`, `kanban/tests/contracts/test_storage_and_url_contracts.py`, and `tests/deploy/`.
++
++## Inbound Contracts
++- Environment configuration (`KB_DATA_DIR`, `KB_RUNNER_STATE_DIR`, `KB_PUBLIC_ORIGIN`, `DATABASE_URL_FILE`, `VALKEY_URL_FILE`) and mounted secrets (`0700` directory / `0600` files under `deploy/secrets/`).
++- TLS ingress via Caddy on `edge_net` forwarding to `kanban-api` and `mcp-server` on `app_net`.
++
++## Outbound Contracts
++- Isolated 5-network Compose wiring: `kanban-api` never shares `egress_llm_net` with untrusted sandbox containers, `mcp-server` never mounts `data_net` or PostgreSQL credentials, and persistent named volumes (`attachments_data`, shared `git_mirrors_data`, `backups_data`, `imports_data`) avoid `/tmp` defaults.
++- Hardened PostgreSQL role separation (`kanban_migrator` vs non-superuser `kanban_app` with `FORCE ROW LEVEL SECURITY` and `app_rls_reader`).
++
++## Performance Budgets
++- Standalone cold boot and storage persistence audit (`storage_probe.py`) completes within container healthcheck startup grace window.
++- Caddy TLS termination and static proxy overhead < 5ms.
++
++## Failure Modes
++- Ephemeral `/tmp`, `tmpfs`, or anonymous volume mounts for stateful data trigger `EPHEMERAL_STORAGE_WARNING` or fail `storage_probe.py`.
++- Network topology drift across Compose files fails `scripts/check_compose_networks.py`.
++- Missing or overly permissive secret/keyring file modes (`!= 0600`) fail closed at container startup.
+diff --git a/deploy/CLAUDE.md b/deploy/CLAUDE.md
+new file mode 120000
+index 00000000..47dc3e3d
+--- /dev/null
++++ b/deploy/CLAUDE.md
+@@ -0,0 +1 @@
++AGENTS.md
+\ No newline at end of file
+diff --git a/docs/AGENTS.md b/docs/AGENTS.md
+new file mode 100644
+index 00000000..682fb5df
+--- /dev/null
++++ b/docs/AGENTS.md
+@@ -0,0 +1,29 @@
++# Documentation & QA Evidence Manifest (`docs`)
++
++## Responsibility
++Authoritative architectural, security, design-language, operational, and QA evidence repository for `👍kanban`:
++- Core specifications: `ARCHITECTURE_AND_PRODUCT_SPEC.md`, `ARCHITECTURE_DELTA.md`, `SECURITY.md`, `DESIGN_LANGUAGE.md`, `AGENT_RUNTIME_REFERENCE.md`, `PROMOTION_AND_BACKUP.md`, `CI.md`, `CUTOVER.md`, `ENGINEERING_AND_RELEASE_PROCESS.md`, `GATELAB_EVALUATION.md`, `MCP_TOOLS_EVALUATION.md`, `FEATURE_COMPARISON.md`, and `USER_TASKS.md`.
++- Structured subdirectories: `docs/adr/` (Architecture Decision Records), `docs/concepts/`, `docs/tickets/`, `docs/workouts/`, and `docs/qa/<TICKET_ID>/` (immutable passive Verification Proof packets for `reality-checker`).
++
++## Depends On
++- `kanban`, `database`, `mcp`, `agent`, `deploy`, and `scripts` implementations that specs describe and reference.
++
++## Depended On By
++- `scripts/check_docs_taxonomy.py`, `scripts/check_no_dashes.py`, `scripts/tests/test_custom_agent_manifests.py`, `kanban/tests/contracts/test_storage_and_url_contracts.py`, and `reality-checker` QA gates.
++
++## Inbound Contracts
++- Plain ASCII hyphens only in instruction/reference docs (`AGENT_RUNTIME_REFERENCE.md` and `AGENTS.md` files forbid `\u2014`/`\u2013` and legacy MCP wrapper tool names).
++- Every `docs/qa/<TICKET_ID>/` packet provides raw `unit-test-results.txt`, `build-check.txt`, `git-diff.patch`, `api-specialist-review.md`, `ui-specialist-review.md`, `message-to-reality-checker.md`, and `changed-files-manifest.txt` (`sha256sum` computed last).
++
++## Outbound Contracts
++- `PROMOTION_AND_BACKUP.md` Section 6 freezes cascading storage/URI/crypto contracts tested by `test_storage_and_url_contracts.py`.
++- `DESIGN_LANGUAGE.md` defines the canonical 4-tier surface hierarchy and strict CSP rules for `kanban/web/`.
++
++## Performance Budgets
++- `check_docs_taxonomy.py` and `check_no_dashes.py` validate `docs/` in < 2s.
++- QA evidence packets remain concise (`message-to-reality-checker.md` <= 6-row table) to minimize gate context overhead.
++
++## Failure Modes
++- Unicode dashes (`\u2014`/`\u2013`) or legacy MCP wrapper tool references in `AGENT_RUNTIME_REFERENCE.md` fail `test_custom_agent_manifests.py`.
++- Drift in `PROMOTION_AND_BACKUP.md` Section 6 contract markers fails `test_storage_and_url_contracts.py`.
++- Missing or stale `sha256sum` entries in `docs/qa/<TICKET_ID>/changed-files-manifest.txt` trigger `NEEDS_WORK` in `reality-checker`.
+diff --git a/docs/CLAUDE.md b/docs/CLAUDE.md
+new file mode 120000
+index 00000000..47dc3e3d
+--- /dev/null
++++ b/docs/CLAUDE.md
+@@ -0,0 +1 @@
++AGENTS.md
+\ No newline at end of file
+diff --git a/kanban/AGENTS.md b/kanban/AGENTS.md
+index bb99cbfa..45a0e342 100644
+--- a/kanban/AGENTS.md
++++ b/kanban/AGENTS.md
+@@ -6,10 +6,15 @@ Core web application, static asset server, and API service layer for the Kanban
+ - Configuration management (`kanban.settings.Settings`) with `KB_` environment prefix and unified cascading storage path resolution (`kanban.storage_contracts`, `STOR-01`..`STOR-08`) under `KB_DATA_DIR=/var/lib/kanban/data/{attachments,git-mirrors,backups,imports,secrets}` accepting singular/plural legacy aliases (`KANBAN_ATTACHMENT_DIR`, `KANBAN_ATTACHMENTS_DIR`, `KB_ATTACHMENT_DIR`, `KANBAN_REPO_MIRROR_DIR`, `KANBAN_GIT_MIRRORS_DIR`, `KB_BACKUP_DIR`, `KANBAN_IMPORTS_DIR`, `KANBAN_KEYRING_FILE`, `KB_KEYRING_PATH`) with zero `/tmp` production defaults.
+ - Startup ephemeral storage detector (`kanban.ops.storage_audit.audit_storage_persistence`, `run_startup_storage_audit`) auditing stateful storage contracts against `/tmp`, `tmpfs`, `overlay`, and anonymous Docker volumes during `lifespan` startup (`EPHEMERAL_STORAGE_WARNING [<CONTRACT_ID>]`) and surfacing `ephemeral_storage_warnings` exclusively to `SERVER_ADMIN` principals on `GET /api/v1/system/status`.
+ - Persisted URI & cryptographic derivation contracts (`URI-01`..`URI-04`, `CRYP-01`..`CRYP-04` in `kanban.storage_contracts`): canonical `attachment://att_<uuid>` emission (with backward-compatible resolution of legacy `attachment://<uuid>` and `/api/v1/attachments/<uuid>`), content-addressed `sha256/aa/bb/<64hex>` blobs, `?v=<sha12>` entity icon/avatar routes, stable WebAuthn `rp_id`, and frozen HKDF-SHA256 `purpose` + AES-256-GCM `AAD` KAT vectors across `MASTER_KEK`, `KB_AUTH_PEPPER`, and `SESSION_HMAC_KEY`.
+-- Static SPA and UI design system: follows the canonical 4-tier surface hierarchy, typography tokens, `<Callout>` / `<ExampleSnippet>` primitives, and strict CSP zero-inline-style rules documented in [`docs/DESIGN_LANGUAGE.md`](../docs/DESIGN_LANGUAGE.md).
+-- Hardened static file delivery (`kanban.web_static.PrecompressedSPAStaticApp`) with Brotli/Gzip content negotiation, SPA fallback, dot-prefixed segment rejection (`/.git/config`, `/%2egit/config` return strict 404), 50 MiB file limits, 64 KiB streaming, path traversal prevention, and strong ETags.
++- Static SPA and UI design system: React 19 + Vite 8 + TypeScript 5.9 SPA documented in [`kanban/web/AGENTS.md`](./web/AGENTS.md) (`SetupClaimPage` Step 4 onboarding level, `WorkspaceHomeView` dismissible onboarding strip), following the canonical 4-tier surface hierarchy, typography tokens, `<Callout>` / `<ExampleSnippet>` primitives, and strict CSP zero-inline-style rules in [`docs/DESIGN_LANGUAGE.md`](../docs/DESIGN_LANGUAGE.md).
++- Hardened static file delivery (`kanban.web_static.PrecompressedSPAStaticApp`) with Brotli/Gzip content negotiation, SPA fallback, dot-prefixed segment rejection (`/.git/config`, `/%2egit/config` return strict 404), static-only `robots.txt` serving when present in `dist/` (no dynamic `/robots.txt` route), 50 MiB file limits, 64 KiB streaming, path traversal prevention, and strong ETags.
+ - Optional synthetic `/.env` scanner decoy (`kanban.ops.fake_env_decoy.generate_fake_env_payload`, `GET`/`HEAD /.env` in `kanban.app`): disabled by default (`public.system_settings.fake_env_decoy_enabled = false`), toggled exclusively by an interactive AAL2 `SERVER_ADMIN` session via `/api/v1/admin/system-settings` (never exposing `fake_env_decoy_salt`), populated non-blockingly at startup via daemon thread `fake-env-generator`, enforcing per-IP sliding-window rate limiting (`429` + `Retry-After`), scrubbed request-ID warning logging, zero env/fs/keyring imports, and RFC 5737 TEST-NET + RFC 2606 `.invalid` endpoints.
+-- Security headers middleware (`kanban.security.headers.SecurityHeadersMiddleware`) enforcing Section 5.4 Content-Security-Policy, anti-framing, nosniff, permissions policy, and standalone cleartext host protection.
++- Security headers middleware (`kanban.security.headers.SecurityHeadersMiddleware`) enforcing Section 5.4 Content-Security-Policy, conditional `Strict-Transport-Security` (`hsts_max_age`), anti-framing, nosniff, permissions policy, standalone cleartext host protection, and `X-Robots-Tag` (`noindex, nofollow, noarchive` on public shares).
++- Pure-stdlib origin validation (`kanban.origin_utils`: `normalize_public_origin`, `reject_control_or_surrogate_chars`, `parse_extra_public_origins_env`) shared with `mcp` without importing `database`.
++- Remote sandbox client (`kanban.sandbox.remote_client.RemoteSandboxTierBRunner`, `KAN-868`) forwarding Tier B jobs over `KANBAN_SANDBOX_ADDR` (`host:port` or `unix:/path`) with 4-byte length-prefixed JSON frames (`MAX_REQUEST_FRAME_BYTES=262_144`, `MAX_RESPONSE_FRAME_BYTES=131_072`, fail-closed `SandboxUnavailableError`).
++- Internal MCP introspection endpoint (`kanban.api.internal.mcp_introspect`: `/internal/mcp/introspect`, `verify_internal_service_auth`, `McpIntrospectResponse`) for `mcp-server`.
++- Agent onboarding & signed skill casting (`kanban.ops.llms_txt`: `/llms.txt`, `/llms-full.txt`, 4-level `OnboardingCastConfig`, Ed25519 skill signing via `CRYP-01` `"llms-skills-ed25519-v1"`).
++- Verification proof hydration (`kanban.issues.proof`: `VerificationProof`, `hydrate_verification_proof`, `PASSING_PROOF_GRADES`, `verify_committed_verification_proof`).
+ - Outbound secret scrubber (`kanban.security.scrubber`) preventing sensitive credential egress.
+ - Pure ASGI Request-ID middleware (`kanban.api.request_id.RequestIdMiddleware`) validating inbound `^[A-Za-z0-9-]{8,64}$` identifiers or generating 32-hex UUIDv4 tokens, with logging filter injection.
+ - Canonical RFC 7807 problem details model (`kanban.api.problems.Problem`, `ProblemException`, `not_found`, and non-leaking exception handlers for 422, Starlette HTTP, and 500 errors).
+diff --git a/kanban/web/AGENTS.md b/kanban/web/AGENTS.md
+new file mode 100644
+index 00000000..295ae215
+--- /dev/null
++++ b/kanban/web/AGENTS.md
+@@ -0,0 +1,35 @@
++# Web Frontend Module Manifest (`@kanban/web`)
++
++## Responsibility
++React 19.3 + TypeScript 5.9 + Vite 8.3 single-page application (`kanban/web/src/`, `kanban/web/e2e/`) served by `kanban.web_static.PrecompressedSPAStaticApp`. Implements:
++- Multi-layout project boards, issue/ticket detail surfaces, Knowledge Docs/Stickies, Admin Studio, and `WorkspaceHomeView` (`kanban/web/src/app/routes.tsx`) with dismissible onboarding strip (`workspace-home-onboarding-strip`, `kb_workspace_onboarding_strip_dismissed`).
++- `SetupClaimPage` (`kanban/web/src/features/auth/SetupClaimPage.tsx`) including Step 4 Agent Onboarding Level selection, WebAuthn/Passkeys, TOTP, and Multi-Card OAuth/LDAP login flows.
++- Canonical Markdown editing and rendering pipeline using ProseMirror (`prosemirror-*`), `unified`/`remark-parse`/`remark-stringify`/`remark-gfm`, `hast-util-*`, `beautiful-mermaid`, and `dompurify` (`trusted-types` policy `dompurify` / `kanban-sanitizer`).
++- Generated OpenAPI TypeScript client contracts (`kanban/web/openapi.json`, `src/api/schema.gen.ts`, `npm run gen:api` / `npm run check:api` via `openapi-typescript`).
++- Strict CSP zero-inline-style compliance and 4-tier surface hierarchy documented in [`docs/DESIGN_LANGUAGE.md`](../../docs/DESIGN_LANGUAGE.md).
++
++## Depends On
++- `kanban` (`kanban-core` HTTP `/api/v1/*`, `/ws`, `/sse`, and `/openapi.json` contracts).
++
++## Depended On By
++- `kanban.web_static.PrecompressedSPAStaticApp` (serves built `dist/` assets with Brotli/Gzip precompression).
++- End-to-end Playwright suites (`kanban/web/e2e/`) and QA screenshot capture scripts.
++
++## Inbound Contracts
++- Browser navigation, keyboard shortcuts, and drag-and-drop (`@atlaskit/pragmatic-drag-and-drop`) interactions.
++- Same-origin `__Host-kb_session` cookie and CSRF token headers enforced by `kanban-core`.
++- `npm run typecheck` (`tsc -b --noEmit`), `npm run lint` (`eslint . --max-warnings 0`), `npm run test:unit` (`vitest run`), and `npm run e2e` (`playwright test`).
++
++## Outbound Contracts
++- Typed REST calls to `/api/v1/*` matching `openapi.json` (`npm run check:api` verifies zero drift between `openapi.json` and `src/api/schema.gen.ts`).
++- Pre-compressed static bundle (`kanban/web/dist/`) free of inline `<script>` or `style=""` attributes (enforced by Section 5.4 CSP `style-src 'self'` and `require-trusted-types-for 'script'`).
++
++## Performance Budgets
++- Zero ESLint warnings (`--max-warnings 0`) and zero TypeScript errors (`tsc -b --noEmit`).
++- Virtualized large lists (`@tanstack/react-virtual`) and bounded query caching (`@tanstack/react-query`).
++- Pre-compressed `.br` and `.gz` static assets delivered in <= 5ms by `PrecompressedSPAStaticApp`.
++
++## Failure Modes
++- `npm run check:api` fails if backend OpenAPI schema changes are not regenerated into `src/api/schema.gen.ts`.
++- Any inline style or unescaped DOM sink fails CSP `style-src 'self'` / `require-trusted-types-for 'script'` at runtime.
++- Uncaught API RFC 7807 `application/problem+json` errors surface structured error banners without exposing raw tokens.
+diff --git a/kanban/web/CLAUDE.md b/kanban/web/CLAUDE.md
+new file mode 120000
+index 00000000..47dc3e3d
+--- /dev/null
++++ b/kanban/web/CLAUDE.md
+@@ -0,0 +1 @@
++AGENTS.md
+\ No newline at end of file
+diff --git a/mcp/AGENTS.md b/mcp/AGENTS.md
+index bfabad7f..77d474c2 100644
+--- a/mcp/AGENTS.md
++++ b/mcp/AGENTS.md
+@@ -1,16 +1,19 @@
+ # MCP Module Manifest (`kanban-mcp`)
+ 
+ ## Responsibility
+-Three-surface Model Context Protocol server exposing isolated mounts `/mcp/agent`, `/mcp/docs`, and `/mcp/admin` adhering to the Streamable HTTP JSON-RPC 2.0 specification (`MCP-Protocol-Version: 2025-06-18`). Provides surface registry isolation, streamable JSON-RPC handling, and an authenticated internal HTTP/2 mTLS client (`KanbanApiClient`) connecting the MCP server to `kanban-api`. Holds zero direct PostgreSQL credentials, forbids importing `database/`, and interacts exclusively with `kanban-api` over internal HTTP/2 mTLS or in-process ASGI transport.
++Three-surface Model Context Protocol server exposing isolated mounts `/mcp/agent`, `/mcp/docs`, and `/mcp/admin` adhering to the Streamable HTTP JSON-RPC 2.0 specification (`MCP-Protocol-Version: 2025-06-18`). Exposes `24` total tools across 3 isolated surfaces: `9` on `/mcp/agent` (`search_tickets`, `read_ticket`, `create_ticket`, `update_ticket`, `begin_work`, `transition_ticket`, `complete_work`, `add_comment`, `link_objects`; `update_workpad` is retired from `/mcp/agent` and retained only in `mcp/auth.py`, `kanban.security.lemmas.primitives`, and hidden `mcp/cli/schema_cli.py` shims), `3` on `/mcp/docs` (`search`, `create`, `update`), and `12` on `/mcp/admin` (`ADMIN_TOOL_NAMES`). Enforces a `<= 1,350`-token `tools/list` schema budget (`< 4,800` bytes on `/mcp/agent`). Provides surface registry isolation, streamable JSON-RPC handling, and an authenticated internal HTTP/2 client (`KanbanApiClient`) connecting `mcp-server` to `kanban-api` over mTLS, `internal_hmac`, or `standalone_inprocess` transport. Holds zero direct PostgreSQL credentials, forbids importing `database/`, and interacts exclusively with `kanban-api`.
+ 
+ ## Topology & Submodules
+ - `mcp/app.py`: Starlette application factory `create_mcp_app` mounting the 3 isolated surfaces and wiring registry/protocol handlers.
+ - `mcp/protocol.py`: Streamable HTTP JSON-RPC 2.0 protocol engine, session lifecycle store (`InMemorySessionStore`), 1 MiB body limiting, DNS rebinding origin checks, and batch rejection.
+ - `mcp/registry.py`: Surface enum (`AGENT`, `DOCS`, `ADMIN`), `ToolSpec`, and immutable `ToolRegistry` enforcing cross-surface isolation and freeze semantics.
+-- `mcp/internal_client.py`: Internal authenticated HTTP/2 client (`KanbanApiClient`) with mTLS certificate authentication, RFC 7807 problem details mapping to typed MCP errors, and 8 MiB response limits.
++- `mcp/internal_client.py`: Internal authenticated HTTP/2 client (`KanbanApiClient`) supporting `mtls`, `internal_hmac` (`_build_internal_hmac_client`), and `standalone_inprocess` modes, RFC 7807 problem details mapping to typed MCP errors, and 8 MiB response limits.
++- `mcp/jwks_cache.py`: `JwksKeyCache` zero-`MASTER_KEK` ES256 P-256 public key cache (`MAX_CACHED_KEYS=16`, `JWKS_TTL_S=300.0`, `REFRESH_COOLDOWN_S=10.0`) used in `internal_hmac` mode.
++- `mcp/query_dsl.py`: Bounded O(N) 3-parameter `search_tickets` Query DSL parser (`query`, `limit <= 50`, `cursor`; `MAX_QUERY_LEN=500`, `MAX_TOKENS=32`, `MAX_ARRAY_ITEMS=20`, `MAX_STATE_GROUPS=5`, `MAX_LIMIT=50`, `MAX_CURSOR_LEN=200`).
++- `mcp/scoping.py`: Project/workspace scoping enforcement across both `identifiers[]` batch arguments and Query DSL qualifiers (`project:`, `p:`, `parent:`).
+ - `mcp/errors.py`: Canonical `McpErrorCode` string enum (including `DELEGATION_ATTENUATION_VIOLATION` and `LEMMA_PROOF_FAILED`) and `KbMcpError` with inline YAML serialization.
+ - `mcp/surfaces/admin/manage_access_policies.py`: Consolidated object ACL (`inspect` with compact `proof_receipt` projection, `grant`, `revoke`) and formal security lemma management (`lemma_status`, `verify_lemmas` requiring `admin:write` + AAL2 `kb_adm_*` provenance, and `inspect_proof_receipts`) preserving the frozen 12-tool `/mcp/admin` catalog.
+-- `mcp/settings.py`: Pydantic settings loading runtime configuration, mTLS certificates, origin allowlists, and timeouts.
++- `mcp/settings.py`: Pydantic settings loading `mode` (`"mtls"`, `"internal_hmac"`, `"standalone_inprocess"`), mTLS certificates, origin allowlists, and timeouts.
+ 
+ ## Depends On
+ - `kanban` (`kanban-core` package for shared models and in-process ASGI wiring).
+@@ -58,7 +61,7 @@ Three-surface Model Context Protocol server exposing isolated mounts `/mcp/agent
+ 
+ ## Low-Context Workflow Tools (KAN-537)
+ 
+-- `complete_work` accepts `identifier` (single) or `identifiers` (batch, max 25, deduped, mutually exclusive). `summary` (alias of `summary_markdown`) and `verification_proof` are optional: the server defaults the summary to "Completed via MCP" and always runs its workflow gate. A supplied proof is validated and accepts grades A, A- and A+. Batch calls return `{status: batch, completed, failed, results[]}`; each ticket is isolated so one failure never aborts the rest.
++- `complete_work` accepts `identifier` as `string | string[]` (max 25, deduped, with `identifiers` normalized via `apply_alias`). `summary` (alias of `summary_markdown`) and `verification_proof` are optional: the server defaults the summary to "Completed via MCP" and always runs its workflow gate. A supplied proof is validated and accepts grades A, A- and A+. Batch calls return `{status: batch, completed, failed, results[]}`; each ticket is isolated so one failure never aborts the rest. Both `complete_work` and `transition_ticket` wait up to `45s` (`_GATE_WAIT_TIMEOUT_MS = 45000`, `_GATE_HTTP_TIMEOUT_S = 52.0`) for async workflow gates.
+ - `transition_ticket(KEY, "Done")`: when the target is in the completed group the server answers USE_COMPLETE_WORK and the tool re-routes through the same `complete_work` gate. There is no gate bypass.
+ - `begin_work` picks the started state via `_pick_started_state`: default state, then exact "In Progress", then the first non-idea state (Crazy_Ideas, Ideas are skipped), then lowest sort order.
+ 
+diff --git a/scripts/AGENTS.md b/scripts/AGENTS.md
+new file mode 100644
+index 00000000..a86f62fc
+--- /dev/null
++++ b/scripts/AGENTS.md
+@@ -0,0 +1,32 @@
++# Scripts & CI Gates Manifest (`scripts`)
++
++## Responsibility
++CI/CD execution wrappers, `flock`-serialized Docker runners, security/policy gates, test database lifecycle helpers, and release automation:
++- CI container & Dash helpers (`scripts/ci/with_ci_base.sh`, `upload_dash_log.sh`, `local_parallel_gate.py`, `run_and_log.sh`, `audit_ci_cutover.py`, `cold_boot_smoke_gate.sh`, `verify_github_security_policy.sh`).
++- Security & static analysis gates (`scripts/ci/secret_scan_gate.py`, `run_trivy_gate.py`, `run_sonar_scan.py`, `sign_with_cosign.py`, `forgejo_pre_receive_secret_gate.sh`).
++- Repository policy checkers (`scripts/license_gate.py`, `scripts/perf_budget_gate.py`, `scripts/check_no_dashes.py`, `scripts/check_compose_networks.py`, `scripts/check_docs_taxonomy.py`).
++- Local hermetic test database lifecycle (`scripts/testdb_up.sh`, `scripts/testdb_down.sh`) and release tagging/publishing (`scripts/release/compute_release_tags.py`, `publish_github_release.py`).
++
++## Depends On
++- Root `pyproject.toml`, `uv.lock`, `deploy/compose/`, `deploy/ci/Dockerfile.ci-base`, and `docs/` taxonomy/policy rules.
++
++## Depended On By
++- Forgejo/GitHub Actions CI workflows, local pre-push verification (`local_parallel_gate.py`), and `scripts/tests/` unit suites.
++
++## Inbound Contracts
++- Invoked via `uv run python ...` or `bash scripts/...` with repository-relative paths and zero hardcoded secrets.
++- `scripts/check_no_dashes.py --all` scans tracked instruction/doc surfaces for forbidden Unicode dashes (`\u2014`, `\u2013`).
++- `scripts/ci/secret_scan_gate.py --staged` scans staged files for leaked credentials.
++
++## Outbound Contracts
++- Deterministic exit codes (`0` pass, non-zero fail-closed on license, secret, dash, network, Trivy, Sonar, or perf-budget violations).
++- Serialized `flock` locks inside `with_ci_base.sh` preventing concurrent Docker build/test resource contention.
++
++## Performance Budgets
++- Policy checkers (`check_no_dashes.py`, `secret_scan_gate.py`, `license_gate.py`, `check_compose_networks.py`) complete in < 5s locally.
++- `local_parallel_gate.py` batches lint/type/unit checks for fast developer feedback.
++
++## Failure Modes
++- Any `GPL`/`AGPL`/`LGPL`/`SSPL` runtime dependency fails `license_gate.py`.
++- Any Unicode em-dash (`\u2014`) or en-dash (`\u2013`) in guarded instruction files fails `check_no_dashes.py`.
++- Any leaked credential pattern or high/critical unwaived CVE fails `secret_scan_gate.py` or `run_trivy_gate.py`.
+diff --git a/scripts/CLAUDE.md b/scripts/CLAUDE.md
+new file mode 120000
+index 00000000..47dc3e3d
+--- /dev/null
++++ b/scripts/CLAUDE.md
+@@ -0,0 +1 @@
++AGENTS.md
+\ No newline at end of file
+diff --git a/scripts/tests/test_custom_agent_manifests.py b/scripts/tests/test_custom_agent_manifests.py
+index f6460591..d0d7a6e0 100644
+--- a/scripts/tests/test_custom_agent_manifests.py
++++ b/scripts/tests/test_custom_agent_manifests.py
+@@ -261,6 +261,11 @@ def test_repo_instructions_have_no_stale_call_mcp_tool_or_forbidden_dashes() ->
+         REPO_ROOT / "database" / "AGENTS.md",
+         REPO_ROOT / "kanban" / "AGENTS.md",
+         REPO_ROOT / "mcp" / "AGENTS.md",
++        REPO_ROOT / "kanban" / "web" / "AGENTS.md",
++        REPO_ROOT / "deploy" / "AGENTS.md",
++        REPO_ROOT / "scripts" / "AGENTS.md",
++        REPO_ROOT / "docs" / "AGENTS.md",
++        REPO_ROOT / "tests" / "AGENTS.md",
+         REPO_ROOT / "docs" / "AGENT_RUNTIME_REFERENCE.md",
+         REPO_ROOT / ".agents" / "skills" / "kanban-agent-manager" / "SKILL.md",
+     ]
+diff --git a/tests/AGENTS.md b/tests/AGENTS.md
+new file mode 100644
+index 00000000..76d52f48
+--- /dev/null
++++ b/tests/AGENTS.md
+@@ -0,0 +1,29 @@
++# Cross-Module Test Suite Manifest (`tests`)
++
++## Responsibility
++Workspace-wide verification suites spanning module boundaries, deployment topologies, security invariants, performance budgets, and workflow orchestration:
++- `tests/test_workspace_layout.py`: enforces `MAX_AGENTS_MD_BYTES = 24_000` UTF-8 cap, 7 `REQUIRED_HEADINGS`, `CLAUDE.md -> AGENTS.md` relative symlinks, absence of legacy `GEMINI.md`, `lint-imports` layer boundaries, `uv.lock` workspace sources, Python `>=3.12,<3.13`, and `LICENSE`/`NOTICE` compliance.
++- Sub-suites: `tests/integration/`, `tests/mcp/`, `tests/agent/`, `tests/deploy/`, `tests/perf/`, `tests/security/`, `tests/unit/`, `tests/workflows/`, and `tests/fixtures/`.
++
++## Depends On
++- `database`, `kanban`, `mcp`, `agent`, `deploy`, and `scripts` packages and manifests.
++
++## Depended On By
++- Local pre-commit/pre-push checks and CI/CD pipelines (`uv run pytest ... -W error`).
++
++## Inbound Contracts
++- Hermetic local execution against `SAVEPOINT`-isolated PostgreSQL fixtures (`make testdb-up`) or offline mocks (`FixtureLLMProvider`, `tmp_path`), never mutating `k.hackedyour.info` / `192.168.1.101`.
++- Non-top-level `conftest.py` files must not declare `pytest_plugins` (Pytest 9.2+ rule).
++
++## Outbound Contracts
++- Strict warning-free execution (`-W error`) with >= 95% unit test coverage across workspace packages.
++- Machine-verifiable layout and boundary assertions blocking undocumented module drift or reverse imports.
++
++## Performance Budgets
++- `test_workspace_layout.py` completes in < 2s.
++- Unit and security contract tests run in parallel with sub-millisecond `SAVEPOINT` rollbacks.
++
++## Failure Modes
++- Any `AGENTS.md` exceeding `24,000` UTF-8 bytes, missing a required heading, or lacking `CLAUDE.md -> AGENTS.md` fails `test_workspace_layout.py`.
++- Reverse dependency imports (e.g., `database` -> `kanban` or `mcp` -> `database`) fail `lint-imports`.
++- Any deprecation or runtime warning fails `-W error` test runs.
+diff --git a/tests/CLAUDE.md b/tests/CLAUDE.md
+new file mode 120000
+index 00000000..47dc3e3d
+--- /dev/null
++++ b/tests/CLAUDE.md
+@@ -0,0 +1 @@
++AGENTS.md
+\ No newline at end of file
+diff --git a/tests/test_workspace_layout.py b/tests/test_workspace_layout.py
+index c6b430f0..cbe455af 100644
+--- a/tests/test_workspace_layout.py
++++ b/tests/test_workspace_layout.py
+@@ -10,6 +10,7 @@ from pathlib import Path
+ REPO_ROOT = Path(__file__).resolve().parent.parent
+ 
+ MEMBER_MODULES = ["database", "kanban", "mcp", "agent"]
++MANIFEST_SUBDIRS = ["kanban/web", "deploy", "scripts", "docs", "tests"]
+ MEMBER_PACKAGES = {
+     "kanban-database": "database",
+     "kanban-core": "kanban",
+@@ -110,6 +111,38 @@ def test_workspace_layout_and_manifests() -> None:
+     agent_ref_doc = REPO_ROOT / "docs" / "AGENT_RUNTIME_REFERENCE.md"
+     assert agent_ref_doc.is_file(), "Missing docs/AGENT_RUNTIME_REFERENCE.md"
+ 
++    for subdir in MANIFEST_SUBDIRS:
++        sub_dir = REPO_ROOT / subdir
++        assert sub_dir.is_dir(), f"Expected directory {sub_dir} to exist"
++
++        gemini_path = sub_dir / "GEMINI.md"
++        assert not gemini_path.exists(), f"Legacy {gemini_path} must not exist"
++        assert not os.path.islink(gemini_path), (  # noqa: PTH114
++            f"Legacy {gemini_path} symlink must not exist"
++        )
++
++        agents_path = sub_dir / "AGENTS.md"
++        assert agents_path.is_file(), f"Missing AGENTS.md in {subdir}"
++        assert not os.path.islink(agents_path), (  # noqa: PTH114
++            f"Expected {agents_path} to be a regular file, not a symlink"
++        )
++
++        agents_content = agents_path.read_text(encoding="utf-8")
++        assert len(agents_content.encode("utf-8")) <= MAX_AGENTS_MD_BYTES, (
++            f"{agents_path} exceeds {MAX_AGENTS_MD_BYTES} UTF-8 bytes"
++        )
++        for heading in REQUIRED_HEADINGS:
++            assert heading in agents_content, f"Heading '{heading}' missing from {agents_path}"
++
++        claude_link = sub_dir / "CLAUDE.md"
++        assert os.path.islink(claude_link), (  # noqa: PTH114
++            f"Expected {claude_link} to be a symlink"
++        )
++        readlink_val = os.readlink(claude_link)  # noqa: PTH115
++        assert readlink_val == "AGENTS.md", (
++            f"Symlink {claude_link} targets {readlink_val}, expected AGENTS.md"
++        )
++
+ 
+ def test_import_linter_negative_contract_violation(tmp_path: Path) -> None:
+     """Test Case 3: Negative/security test asserting reverse imports fail lint-imports."""
