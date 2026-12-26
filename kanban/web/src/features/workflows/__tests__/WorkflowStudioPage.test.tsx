@@ -555,7 +555,7 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
 
     it('supports configuring and saving project default gate timeout with presets (KAN-437)', async () => {
       vi.spyOn(api, 'fetchWorkflowHooks').mockResolvedValue([]);
-      const fetchSpy = vi.spyOn(client, 'apiFetch').mockResolvedValue({ default_gate_timeout_ms: 600000 });
+      const fetchSpy = vi.spyOn(client, 'apiFetch').mockResolvedValue({ default_gate_timeout_ms: 3600000 });
 
       renderPage();
 
@@ -567,10 +567,14 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
       const currentBadge = screen.getByTestId('project-timeout-current-badge');
       expect(currentBadge.textContent).toBe('Agent Default');
 
-      // Click 10m preset (600,000 ms)
-      fireEvent.click(screen.getByTestId('project-timeout-preset-10m'));
-      expect(input.value).toBe('600000');
-      expect(currentBadge.textContent).toBe('600000 ms');
+      // Click 30m and 60m presets, then save 60m (3,600,000 ms)
+      fireEvent.click(screen.getByTestId('project-timeout-preset-30m'));
+      expect(input.value).toBe('1800000');
+      expect(currentBadge.textContent).toBe('1800000 ms');
+
+      fireEvent.click(screen.getByTestId('project-timeout-preset-60m'));
+      expect(input.value).toBe('3600000');
+      expect(currentBadge.textContent).toBe('3600000 ms');
 
       // Click Save
       fireEvent.click(screen.getByTestId('save-project-gate-timeout-btn'));
@@ -580,14 +584,14 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
           'PATCH',
           '/api/v1/projects/KAN',
           expect.objectContaining({
-            body: JSON.stringify({ default_gate_timeout_ms: 600000 }),
+            body: JSON.stringify({ default_gate_timeout_ms: 3600000 }),
           }),
         );
-        expect(screen.getByTestId('project-timeout-success').textContent).toContain('600000 ms');
+        expect(screen.getByTestId('project-timeout-success').textContent).toContain('3600000 ms');
       });
     });
 
-    it('validates client-side [1000, 600000] range and rejects out-of-range project timeout with alert (KAN-437)', async () => {
+    it('validates client-side [1000, 3600000] range and rejects out-of-range project timeout with alert (KAN-437)', async () => {
       vi.spyOn(api, 'fetchWorkflowHooks').mockResolvedValue([]);
       const fetchSpy = vi.spyOn(client, 'apiFetch').mockResolvedValue({});
 
@@ -604,22 +608,28 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
       fireEvent.click(screen.getByTestId('save-project-gate-timeout-btn'));
 
       expect(fetchSpy).not.toHaveBeenCalledWith('PATCH', '/api/v1/projects/KAN', expect.anything());
-      expect(screen.getByTestId('project-timeout-error').textContent).toContain('1,000 and 600,000 ms');
+      expect(screen.getByTestId('project-timeout-error').textContent).toContain('1,000 and 3,600,000 ms');
 
-      // Enter value above 600000
-      fireEvent.change(input, { target: { value: '700000' } });
+      // Enter value above 3600000
+      fireEvent.change(input, { target: { value: '3700000' } });
       fireEvent.click(screen.getByTestId('save-project-gate-timeout-btn'));
 
       expect(fetchSpy).not.toHaveBeenCalledWith('PATCH', '/api/v1/projects/KAN', expect.anything());
-      expect(screen.getByTestId('project-timeout-error').textContent).toContain('1,000 and 600,000 ms');
+      expect(screen.getByTestId('project-timeout-error').textContent).toContain('1,000 and 3,600,000 ms');
 
-      // Exercise 60s, 3m, 5m, Inherit presets and empty input clear
-      fireEvent.click(screen.getByTestId('project-timeout-preset-60s'));
+      // Exercise 1m, 5m, 10m, 20m, 30m, 60m, Inherit presets and empty input clear
+      fireEvent.click(screen.getByTestId('project-timeout-preset-1m'));
       expect(input.value).toBe('60000');
-      fireEvent.click(screen.getByTestId('project-timeout-preset-3m'));
-      expect(input.value).toBe('180000');
       fireEvent.click(screen.getByTestId('project-timeout-preset-5m'));
       expect(input.value).toBe('300000');
+      fireEvent.click(screen.getByTestId('project-timeout-preset-10m'));
+      expect(input.value).toBe('600000');
+      fireEvent.click(screen.getByTestId('project-timeout-preset-20m'));
+      expect(input.value).toBe('1200000');
+      fireEvent.click(screen.getByTestId('project-timeout-preset-30m'));
+      expect(input.value).toBe('1800000');
+      fireEvent.click(screen.getByTestId('project-timeout-preset-60m'));
+      expect(input.value).toBe('3600000');
       fireEvent.click(screen.getByTestId('project-timeout-preset-clear'));
       expect(input.value).toBe('');
       fireEvent.change(input, { target: { value: '120000' } });

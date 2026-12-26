@@ -43,6 +43,14 @@
   flex-wrap: wrap;
 }
 
+@media (max-width: 767px), (pointer: coarse) {
+  .workflow-timeout-presets-row .workflow-btn,
+  .workflow-timeout-input-row .workflow-btn {
+    min-height: var(--tap-min, 44px);
+    min-width: var(--tap-min, 44px);
+  }
+}
+
 @media (max-width: 640px) {
   .workflow-dialog {
     max-height: calc(100dvh - 32px);

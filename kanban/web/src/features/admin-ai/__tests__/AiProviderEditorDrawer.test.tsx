@@ -147,7 +147,7 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
     const timeoutInput = screen.getByTestId<HTMLInputElement>('provider-timeout-ms-input');
     expect(timeoutInput.value).toBe('45000');
     expect(timeoutInput.min).toBe('1000');
-    expect(timeoutInput.max).toBe('600000');
+    expect(timeoutInput.max).toBe('3600000');
     expect(timeoutInput.step).toBe('1000');
 
     // Change timeout to 15000
@@ -837,7 +837,7 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
       // 1. Timeout ms fallback
       const timeoutInput = screen.getByTestId<HTMLInputElement>('provider-timeout-ms-input');
       fireEvent.change(timeoutInput, { target: { value: '' } });
-      expect(timeoutInput.value).toBe('30000');
+      expect(timeoutInput.value).toBe('1800000');
 
       // 2. Temperature fallback
       const tempInput = screen.getByTestId<HTMLInputElement>('provider-temperature-input');
@@ -2196,16 +2196,16 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         fireEvent.submit(screen.getByTestId('save-provider-btn'));
 
         await waitFor(() => {
-          expect(screen.getByText(/Cutoff timeout must be between 1,000 and 600,000 ms/i)).toBeDefined();
+          expect(screen.getByText(/Cutoff timeout must be between 1,000 and 3,600,000 ms/i)).toBeDefined();
         });
 
         fireEvent.change(screen.getByTestId('provider-timeout-ms-input'), {
-          target: { value: '700000' },
+          target: { value: '3700000' },
         });
         fireEvent.submit(screen.getByTestId('save-provider-btn'));
 
         await waitFor(() => {
-          expect(screen.getByText(/Cutoff timeout must be between 1,000 and 600,000 ms/i)).toBeDefined();
+          expect(screen.getByText(/Cutoff timeout must be between 1,000 and 3,600,000 ms/i)).toBeDefined();
         });
       });
     });
@@ -2364,7 +2364,7 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
           expect(createSpy).toHaveBeenCalledWith(
             expect.objectContaining({
               provider_kind: 'openai',
-              settings: { timeout_ms: 30000 },
+              settings: { timeout_ms: 1800000 },
             }),
           );
         });
@@ -2456,7 +2456,7 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
           expect(updateSpy).toHaveBeenCalledWith(
             'prov-local-1',
             expect.objectContaining({
-              settings: { timeout_ms: 30000 },
+              settings: { timeout_ms: 1800000 },
             }),
           );
         });
@@ -2525,7 +2525,7 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
             'prov-local-1',
             expect.objectContaining({
               settings: {
-                timeout_ms: 30000,
+                timeout_ms: 1800000,
                 max_tokens: 8192,
                 num_ctx: 16384,
                 max_context_tokens: 16384,

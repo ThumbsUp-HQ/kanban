@@ -762,13 +762,13 @@ describe('AgentDefinitionEditorDrawer Model Quick-Picker (KAN-60 / KB-AI-STUDIO-
       fireEvent.change(screen.getByTestId('agent-timeout-input'), { target: { value: '500' } });
       fireEvent.submit(screen.getByTestId('save-agent-btn'));
       await waitFor(() => {
-        expect(screen.getByTestId('agent-editor-error').textContent).toContain('Timeout must be between 1,000 and 600,000 ms');
+        expect(screen.getByTestId('agent-editor-error').textContent).toContain('Timeout must be between 1,000 and 3,600,000 ms');
       });
 
-      fireEvent.change(screen.getByTestId('agent-timeout-input'), { target: { value: '700000' } });
+      fireEvent.change(screen.getByTestId('agent-timeout-input'), { target: { value: '3700000' } });
       fireEvent.submit(screen.getByTestId('save-agent-btn'));
       await waitFor(() => {
-        expect(screen.getByTestId('agent-editor-error').textContent).toContain('Timeout must be between 1,000 and 600,000 ms');
+        expect(screen.getByTestId('agent-editor-error').textContent).toContain('Timeout must be between 1,000 and 3,600,000 ms');
       });
     });
 

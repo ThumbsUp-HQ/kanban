@@ -238,8 +238,8 @@ function AgentDefinitionEditorContent({
       return;
     }
 
-    if (Number.isNaN(timeoutMs) || timeoutMs < 1000 || timeoutMs > 600000) {
-      setError('Timeout must be between 1,000 and 600,000 ms (up to 10 minutes).');
+    if (Number.isNaN(timeoutMs) || timeoutMs < 1000 || timeoutMs > 3600000) {
+      setError('Timeout must be between 1,000 and 3,600,000 ms (up to 60 minutes).');
       return;
     }
 
@@ -555,13 +555,13 @@ function AgentDefinitionEditorContent({
           <div className="kb-form-group">
             <div className="kb-form-label-row">
               <label htmlFor="agent-timeout-input" className="kb-form-label">
-                Timeout (milliseconds, 1000 to 600000)
+                Timeout (milliseconds, 1000 to 3600000)
               </label>
               <FieldHelpHint
                 title="Agent Timeout"
                 summary="Execution deadline in milliseconds before aborting agent harness invocation."
                 defaultValue="60000 ms (60 seconds)"
-                validValues={['1000 to 600000 ms (up to 10 minutes)']}
+                validValues={['1000 to 3600000 ms (up to 60 minutes)']}
                 docHref="/docs/multi-provider-ai-engine-and-runners#choosing-a-cutoff-timeout"
                 testId="agent-timeout-help"
               />
@@ -570,7 +570,7 @@ function AgentDefinitionEditorContent({
               id="agent-timeout-input"
               type="number"
               min="1000"
-              max="600000"
+              max="3600000"
               step="1000"
               className="kb-form-input"
               value={timeoutMs}
@@ -580,6 +580,57 @@ function AgentDefinitionEditorContent({
               }}
               data-testid="agent-timeout-input"
             />
+            <div className="kb-timeout-presets-row">
+              <button
+                type="button"
+                className="kb-btn kb-btn-secondary kb-btn-xs"
+                onClick={() => { setTimeoutMs(60000); }}
+                data-testid="agent-timeout-preset-1m"
+              >
+                1m
+              </button>
+              <button
+                type="button"
+                className="kb-btn kb-btn-secondary kb-btn-xs"
+                onClick={() => { setTimeoutMs(300000); }}
+                data-testid="agent-timeout-preset-5m"
+              >
+                5m
+              </button>
+              <button
+                type="button"
+                className="kb-btn kb-btn-secondary kb-btn-xs"
+                onClick={() => { setTimeoutMs(600000); }}
+                data-testid="agent-timeout-preset-10m"
+              >
+                10m
+              </button>
+              <button
+                type="button"
+                className="kb-btn kb-btn-secondary kb-btn-xs"
+                onClick={() => { setTimeoutMs(1200000); }}
+                data-testid="agent-timeout-preset-20m"
+              >
+                20m
+              </button>
+              <button
+                type="button"
+                className="kb-btn kb-btn-secondary kb-btn-xs"
+                onClick={() => { setTimeoutMs(1800000); }}
+                data-testid="agent-timeout-preset-30m"
+              >
+                30m
+              </button>
+              <button
+                type="button"
+                className="kb-btn kb-btn-secondary kb-btn-xs"
+                onClick={() => { setTimeoutMs(3600000); }}
+                data-testid="agent-timeout-preset-60m"
+              >
+                60m
+              </button>
+            </div>
+            <span className="kb-form-hint">Max 60 minutes (3,600,000 ms).</span>
           </div>
 
           <div className="kb-form-group">

@@ -185,8 +185,8 @@ export function DefaultWorkflowHooksStudio({
 
     const timeoutValue = formTimeoutMs === '' ? null : formTimeoutMs;
     if (timeoutValue !== null) {
-      if (Number.isNaN(timeoutValue) || timeoutValue < 1000 || timeoutValue > 600000) {
-        setErrorMessage('Timeout must be between 1000 and 600000 ms (1s to 10m).');
+      if (Number.isNaN(timeoutValue) || timeoutValue < 1000 || timeoutValue > 3600000) {
+        setErrorMessage('Timeout must be between 1000 and 3600000 ms (1s to 60m). Max 60 minutes (3,600,000 ms).');
         setIsSubmitting(false);
         return;
       }
@@ -759,13 +759,72 @@ export function DefaultWorkflowHooksStudio({
                       data-testid="template-timeout-input"
                       type="number"
                       min={1000}
-                      max={600000}
+                      max={3600000}
                       step={1000}
                       className="workflow-form-control default-hook-form-control"
                       placeholder="60000"
                       value={formTimeoutMs}
                       onChange={(e) => { setFormTimeoutMs(e.target.value === '' ? '' : Number(e.target.value)); }}
                     />
+                    <div className="workflow-timeout-presets-row">
+                      <button
+                        type="button"
+                        className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+                        onClick={() => { setFormTimeoutMs(60000); }}
+                        data-testid="template-timeout-preset-1m"
+                      >
+                        1m
+                      </button>
+                      <button
+                        type="button"
+                        className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+                        onClick={() => { setFormTimeoutMs(300000); }}
+                        data-testid="template-timeout-preset-5m"
+                      >
+                        5m
+                      </button>
+                      <button
+                        type="button"
+                        className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+                        onClick={() => { setFormTimeoutMs(600000); }}
+                        data-testid="template-timeout-preset-10m"
+                      >
+                        10m
+                      </button>
+                      <button
+                        type="button"
+                        className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+                        onClick={() => { setFormTimeoutMs(1200000); }}
+                        data-testid="template-timeout-preset-20m"
+                      >
+                        20m
+                      </button>
+                      <button
+                        type="button"
+                        className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+                        onClick={() => { setFormTimeoutMs(1800000); }}
+                        data-testid="template-timeout-preset-30m"
+                      >
+                        30m
+                      </button>
+                      <button
+                        type="button"
+                        className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+                        onClick={() => { setFormTimeoutMs(3600000); }}
+                        data-testid="template-timeout-preset-60m"
+                      >
+                        60m
+                      </button>
+                      <button
+                        type="button"
+                        className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+                        onClick={() => { setFormTimeoutMs(''); }}
+                        data-testid="template-timeout-preset-inherit"
+                      >
+                        Inherit
+                      </button>
+                    </div>
+                    <span className="default-hook-form-hint">Max 60 minutes (3,600,000 ms).</span>
                   </div>
                   <div>
                     <label

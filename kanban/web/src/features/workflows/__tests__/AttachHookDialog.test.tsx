@@ -613,21 +613,21 @@ describe('AttachHookDialog (KB-P5-24)', () => {
     expect(timeoutInput).toBeDefined();
     expect(timeoutInput.value).toBe('');
 
-    // Click 10m preset (600000 ms)
-    fireEvent.click(screen.getByTestId('hook-timeout-preset-10m'));
-    expect(timeoutInput.value).toBe('600000');
+    // Click 60m preset (3600000 ms)
+    fireEvent.click(screen.getByTestId('hook-timeout-preset-60m'));
+    expect(timeoutInput.value).toBe('3600000');
 
-    // Click 3m preset (180000 ms)
-    fireEvent.click(screen.getByTestId('hook-timeout-preset-3m'));
-    expect(timeoutInput.value).toBe('180000');
+    // Click 30m preset (1800000 ms)
+    fireEvent.click(screen.getByTestId('hook-timeout-preset-30m'));
+    expect(timeoutInput.value).toBe('1800000');
 
     // Click Inherit clear button
     fireEvent.click(screen.getByTestId('hook-timeout-preset-inherit'));
     expect(timeoutInput.value).toBe('');
 
-    // Manually enter 600000 ms
-    fireEvent.change(timeoutInput, { target: { value: '600000' } });
-    expect(timeoutInput.value).toBe('600000');
+    // Manually enter 3600000 ms
+    fireEvent.change(timeoutInput, { target: { value: '3600000' } });
+    expect(timeoutInput.value).toBe('3600000');
 
     fireEvent.click(screen.getByRole('button', { name: 'Attach Hook' }));
 
@@ -636,13 +636,13 @@ describe('AttachHookDialog (KB-P5-24)', () => {
         expect.objectContaining({
           name: 'long-eval-hook',
           hook_kind: 'agent_interceptor',
-          timeout_ms: 600000,
+          timeout_ms: 3600000,
         }),
       );
     });
   });
 
-  it('validates client-side [1000, 600000] range and increments activeOverridesCount on hook timeout (KAN-437)', () => {
+  it('validates client-side [1000, 3600000] range and increments activeOverridesCount on hook timeout (KAN-437)', () => {
     const handleSave = vi.fn().mockResolvedValue(undefined);
 
     render(
@@ -673,21 +673,27 @@ describe('AttachHookDialog (KB-P5-24)', () => {
     fireEvent.submit(screen.getByRole('button', { name: 'Attach Hook' }));
 
     expect(handleSave).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert').textContent).toContain('1,000 and 600,000 ms');
+    expect(screen.getByRole('alert').textContent).toContain('1,000 and 3,600,000 ms');
 
     // Clear input by typing empty string
     fireEvent.change(timeoutInput, { target: { value: '' } });
     expect(timeoutInput.value).toBe('');
 
-    // Set valid timeout 600000 ms and check active overrides count pill
-    fireEvent.click(screen.getByTestId('hook-timeout-preset-10m'));
+    // Set valid timeout 3600000 ms and check active overrides count pill
+    fireEvent.click(screen.getByTestId('hook-timeout-preset-60m'));
     expect(screen.getByText(/1 custom setting active|2 custom settings active/i)).toBeDefined();
 
-    // Exercise remaining presets (60s and 5m) for full coverage
-    fireEvent.click(screen.getByTestId('hook-timeout-preset-60s'));
+    // Exercise remaining presets (1m, 5m, 10m, 20m, 30m) for full coverage
+    fireEvent.click(screen.getByTestId('hook-timeout-preset-1m'));
     expect(timeoutInput.value).toBe('60000');
     fireEvent.click(screen.getByTestId('hook-timeout-preset-5m'));
     expect(timeoutInput.value).toBe('300000');
+    fireEvent.click(screen.getByTestId('hook-timeout-preset-10m'));
+    expect(timeoutInput.value).toBe('600000');
+    fireEvent.click(screen.getByTestId('hook-timeout-preset-20m'));
+    expect(timeoutInput.value).toBe('1200000');
+    fireEvent.click(screen.getByTestId('hook-timeout-preset-30m'));
+    expect(timeoutInput.value).toBe('1800000');
   });
 
   it('renders FieldHelpHint for From State, To State, and Hook Name as adjacent siblings (KAN-509)', async () => {

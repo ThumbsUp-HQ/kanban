@@ -3977,13 +3977,9 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       const timeoutInput = await screen.findByTestId('project-default-gate-timeout-input');
       expect(timeoutInput).toBeDefined();
 
-      // Test preset button: 60s
-      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-60s'));
+      // Test preset button: 1m
+      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-1m'));
       expect((timeoutInput as HTMLInputElement).value).toBe('60000');
-
-      // Test preset button: 3m
-      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-3m'));
-      expect((timeoutInput as HTMLInputElement).value).toBe('180000');
 
       // Test preset button: 5m
       fireEvent.click(screen.getByTestId('project-gate-timeout-preset-5m'));
@@ -3993,25 +3989,37 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       fireEvent.click(screen.getByTestId('project-gate-timeout-preset-10m'));
       expect((timeoutInput as HTMLInputElement).value).toBe('600000');
 
+      // Test preset button: 20m
+      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-20m'));
+      expect((timeoutInput as HTMLInputElement).value).toBe('1200000');
+
+      // Test preset button: 30m
+      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-30m'));
+      expect((timeoutInput as HTMLInputElement).value).toBe('1800000');
+
+      // Test preset button: 60m
+      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-60m'));
+      expect((timeoutInput as HTMLInputElement).value).toBe('3600000');
+
       // Test clear/inherit button
       fireEvent.click(screen.getByTestId('project-gate-timeout-clear-btn'));
       expect((timeoutInput as HTMLInputElement).value).toBe('');
 
       // Test invalid timeout < 1000 triggers inline error and blocks save in handleSaveGeneral
       fireEvent.change(timeoutInput, { target: { value: '500' } });
-      expect(await screen.findByText('Default gate timeout must be between 1,000 and 600,000 ms (up to 10 minutes).')).toBeDefined();
+      expect(await screen.findByText('Default gate timeout must be between 1,000 and 3,600,000 ms (up to 60 minutes).')).toBeDefined();
       fireEvent.click(screen.getByTestId('save-general-btn'));
       expect(patchPayload).toBeNull();
 
       // Test clearing invalid input via onChange clears the error (hits line 1725)
       fireEvent.change(timeoutInput, { target: { value: '' } });
       await waitFor(() => {
-        expect(screen.queryByText('Default gate timeout must be between 1,000 and 600,000 ms (up to 10 minutes).')).toBeNull();
+        expect(screen.queryByText('Default gate timeout must be between 1,000 and 3,600,000 ms (up to 60 minutes).')).toBeNull();
       });
 
-      // Test invalid timeout > 600000
-      fireEvent.change(timeoutInput, { target: { value: '700000' } });
-      expect(await screen.findByText('Default gate timeout must be between 1,000 and 600,000 ms (up to 10 minutes).')).toBeDefined();
+      // Test invalid timeout > 3600000
+      fireEvent.change(timeoutInput, { target: { value: '3700000' } });
+      expect(await screen.findByText('Default gate timeout must be between 1,000 and 3,600,000 ms (up to 60 minutes).')).toBeDefined();
       fireEvent.click(screen.getByTestId('save-general-btn'));
       expect(patchPayload).toBeNull();
 
@@ -4603,12 +4611,14 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       const generalForm = timeoutInput.closest('form');
       if (generalForm) fireEvent.submit(generalForm);
       expect(
-        await screen.findByText('Default gate timeout must be between 1,000 and 600,000 ms (up to 10 minutes).'),
+        await screen.findByText('Default gate timeout must be between 1,000 and 3,600,000 ms (up to 60 minutes).'),
       ).toBeDefined();
-      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-60s'));
-      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-3m'));
+      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-1m'));
       fireEvent.click(screen.getByTestId('project-gate-timeout-preset-5m'));
       fireEvent.click(screen.getByTestId('project-gate-timeout-preset-10m'));
+      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-20m'));
+      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-30m'));
+      fireEvent.click(screen.getByTestId('project-gate-timeout-preset-60m'));
       fireEvent.click(screen.getByTestId('project-gate-timeout-clear-btn'));
     });
 
