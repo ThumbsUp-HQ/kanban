@@ -111,13 +111,29 @@ test.describe('Docs Center: Section 6 Telemetry & Usage Data Collection non-goal
 
     if (testInfo.project.name === 'mobile') {
       await sec6Table.evaluate((el) => {
-        const col4 = el.querySelector('th:nth-child(4), td:nth-child(4)');
-        if (col4) {
-          el.scrollLeft = Math.max(0, (col4 as HTMLElement).offsetLeft - 8);
+        const rowEl = el.querySelector('tbody tr:last-child') ?? el.querySelector('tr:last-child');
+        const sticky = rowEl?.querySelector('td:first-child')?.getBoundingClientRect();
+        const col4 = rowEl?.querySelector('td:nth-child(4)')?.getBoundingClientRect();
+        if (sticky && col4) {
+          const delta = col4.left - sticky.right - 4;
+          el.scrollTo({ left: Math.max(0, el.scrollLeft + delta), behavior: 'instant' });
         } else {
-          el.scrollLeft = Math.round(el.scrollWidth * 0.35);
+          el.scrollTo({ left: Math.round(el.scrollWidth * 0.35), behavior: 'instant' });
         }
       });
+      const col6Rect = await sec6Table.evaluate((el) => {
+        const rowEl = el.querySelector('tbody tr:last-child') ?? el.querySelector('tr:last-child');
+        const sticky = rowEl?.querySelector('td:first-child')?.getBoundingClientRect();
+        const col4 = rowEl?.querySelector('td:nth-child(4)')?.getBoundingClientRect();
+        const col6 = rowEl?.querySelector('td:nth-child(6)')?.getBoundingClientRect();
+        return {
+          scrollLeft: el.scrollLeft,
+          stickyRight: sticky?.right ?? 0,
+          col4Left: col4?.left ?? 0,
+          col6Left: col6?.left ?? 0,
+        };
+      });
+      expect(col6Rect.col6Left, JSON.stringify(col6Rect)).toBeGreaterThanOrEqual(col6Rect.stickyRight - 1);
       await annotatedScreenshot(page, testInfo, {
         name: '02-sec6-telemetry-cols-4-6-light',
         annotations: [
@@ -131,15 +147,34 @@ test.describe('Docs Center: Section 6 Telemetry & Usage Data Collection non-goal
       });
 
       await sec6Table.evaluate((el) => {
-        el.scrollLeft = el.scrollWidth;
+        const rowEl = el.querySelector('tbody tr:last-child') ?? el.querySelector('tr:last-child');
+        const sticky = rowEl?.querySelector('td:first-child')?.getBoundingClientRect();
+        const col7 = rowEl?.querySelector('td:nth-child(7)')?.getBoundingClientRect();
+        if (sticky && col7) {
+          const delta = col7.left - sticky.right - 4;
+          el.scrollTo({ left: Math.max(0, el.scrollLeft + delta), behavior: 'instant' });
+        } else {
+          el.scrollTo({ left: el.scrollWidth, behavior: 'instant' });
+        }
       });
+      const col7Rect = await sec6Table.evaluate((el) => {
+        const rowEl = el.querySelector('tbody tr:last-child') ?? el.querySelector('tr:last-child');
+        const sticky = rowEl?.querySelector('td:first-child')?.getBoundingClientRect();
+        const col7 = rowEl?.querySelector('td:nth-child(7)')?.getBoundingClientRect();
+        return {
+          scrollLeft: el.scrollLeft,
+          stickyRight: sticky?.right ?? 0,
+          col7Left: col7?.left ?? 0,
+        };
+      });
+      expect(col7Rect.col7Left, JSON.stringify(col7Rect)).toBeGreaterThanOrEqual(col7Rect.stickyRight - 1);
       await annotatedScreenshot(page, testInfo, {
         name: '02-sec6-telemetry-cols-7-9-light',
         annotations: [
           {
             selector: `${TELEMETRY_ROW_SELECTOR} td:nth-child(7)`,
-            label: 'Cols 7-9: Symphony, Businessmap, Codebeamer',
-            note: 'OpenAI Symphony ❌ (symmetric with 👍kanban)',
+            label: 'Cols 7-8: OpenAI Symphony ❌ & Businessmap ✅',
+            note: 'OpenAI Symphony matches 👍kanban ❌ (Col 9 sits right of 390px)',
             badgeOffset: { dx: 0, dy: -26 },
           },
         ],
@@ -166,15 +201,50 @@ test.describe('Docs Center: Section 6 Telemetry & Usage Data Collection non-goal
         has: page.locator(ROUTING_ROW_SELECTOR),
       }).first();
       await routingTable.evaluate((el) => {
-        el.scrollLeft = el.scrollWidth;
+        const rows = Array.from(el.querySelectorAll('tbody tr'));
+        const targetRow = rows.find((tr) =>
+          /Telemetry|Observability|OpenTelemetry/i.test(tr.textContent),
+        );
+        const col4 = targetRow?.querySelector('td:nth-child(4)')?.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        if (col4) {
+          const delta = col4.left - box.left - 8;
+          el.scrollTo({ left: Math.max(0, el.scrollLeft + delta), behavior: 'instant' });
+        } else {
+          el.scrollTo({ left: el.scrollWidth, behavior: 'instant' });
+        }
       });
+      const col4Check = await routingTable.evaluate((el) => {
+        const rows = Array.from(el.querySelectorAll('tbody tr'));
+        const targetRow = rows.find((tr) =>
+          /Telemetry|Observability|OpenTelemetry/i.test(tr.textContent),
+        );
+        const col4El = targetRow?.querySelector('td:nth-child(4)');
+        const col4 = col4El?.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        const text = col4El?.textContent ?? '';
+        return {
+          inFrame: Boolean(col4 && col4.left >= box.left - 1 && col4.right <= box.right + 16),
+          hasConnectSrc: text.includes("connect-src 'self' wss://<authority>"),
+          hasPublicOrigin: text.includes('KB_PUBLIC_ORIGIN'),
+          hasAirGap: text.includes('KB_AIR_GAP_MODE=true'),
+          col4Left: col4?.left ?? -1,
+          col4Right: col4?.right ?? -1,
+          boxLeft: box.left,
+          boxRight: box.right,
+        };
+      });
+      expect(col4Check.inFrame, JSON.stringify(col4Check)).toBe(true);
+      expect(col4Check.hasConnectSrc, JSON.stringify(col4Check)).toBe(true);
+      expect(col4Check.hasPublicOrigin, JSON.stringify(col4Check)).toBe(true);
+      expect(col4Check.hasAirGap, JSON.stringify(col4Check)).toBe(true);
       await annotatedScreenshot(page, testInfo, {
         name: '03-sec6-routing-row-7-cols-3-4-light',
         annotations: [
           {
             selector: `${ROUTING_ROW_SELECTOR} td:nth-child(4)`,
-            label: 'Routing Cols 3-4: Pairing Guidance',
-            note: 'connect-src wss://<authority> & KB_AIR_GAP_MODE',
+            label: 'Routing Col 4: Pairing Guidance',
+            note: "connect-src 'self' wss://<authority>, KB_PUBLIC_ORIGIN, KB_AIR_GAP_MODE=true",
             badgeOffset: { dx: 0, dy: -26 },
           },
         ],
@@ -190,7 +260,10 @@ test.describe('Docs Center: Section 6 Telemetry & Usage Data Collection non-goal
         {
           selector: FAQ_BULLET_SELECTOR,
           label: 'FAQ Competitor Telemetry Bullet',
-          note: 'Verified 2026-12-26 symmetric rubric (Symphony ❌)',
+          note:
+            testInfo.project.name === 'mobile'
+              ? 'Verified 2026-12-26 rubric (Jira, Plane, GitHub in frame)'
+              : 'Verified 2026-12-26 symmetric rubric',
           badgeOffset: { dx: 6, dy: -26 },
         },
       ],

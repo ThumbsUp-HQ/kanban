@@ -102,7 +102,7 @@ test.describe('Docs Center: KAN-909 24-tool MCP & Configuration Reference sync',
         {
           selector: SURFACE_1_SELECTOR,
           label: '/mcp/agent (9 Tools, 24 Total, Dark)',
-          note: 'Mermaid SVG rendered cleanly; zero update_workpad heading',
+          note: 'Surface 1 /mcp/agent (9 tools); zero update_workpad heading',
           badgeOffset: { dx: 4, dy: -24 },
         },
       ],
@@ -121,6 +121,16 @@ test.describe('Docs Center: KAN-909 24-tool MCP & Configuration Reference sync',
     const row = page.locator(CONFIG_ROW_SELECTOR).first();
     await expect(row).toBeVisible();
     await scrollWithHeaderClearance(page, CONFIG_ROW_SELECTOR);
+
+    if (testInfo.project.name === 'desktop') {
+      const cfgContainer = page.locator('.kb-doc-table-container').filter({
+        has: page.locator(CONFIG_ROW_SELECTOR),
+      }).first();
+      const fitsDesktop = await cfgContainer.evaluate(
+        (el) => el.scrollWidth <= el.clientWidth + 1,
+      );
+      expect(fitsDesktop).toBe(true);
+    }
 
     await annotatedScreenshot(page, testInfo, {
       name: '03-config-reference-secret-files-light',

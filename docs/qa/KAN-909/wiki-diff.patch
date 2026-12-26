@@ -1,3 +1,9 @@
+commit ffad214fa93bc54a1514e842167241cecfa4a979
+Author: Adam Outler <adamoutler@gmail.com>
+Date:   Sat Dec 26 14:47:22 2026 -0500
+
+    docs(wiki): sync KAN-909 parity, Configuration-Value-Reference & KAN-886 telemetry rubric
+
 diff --git a/Automating-Workflows-and-QA-Gates.md b/Automating-Workflows-and-QA-Gates.md
 index 706f1c2..e3a72ba 100644
 --- a/Automating-Workflows-and-QA-Gates.md

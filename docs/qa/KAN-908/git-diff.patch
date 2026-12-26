@@ -1,6 +1,6 @@
 diff --git a/kanban/web/e2e/a11y/audit-remediation.spec.ts b/kanban/web/e2e/a11y/audit-remediation.spec.ts
 new file mode 100644
-index 00000000..eaa2886e
+index 000000000..eaa2886ee
 --- /dev/null
 +++ b/kanban/web/e2e/a11y/audit-remediation.spec.ts
 @@ -0,0 +1,357 @@
@@ -362,7 +362,7 @@ index 00000000..eaa2886e
 +  }
 +});
 diff --git a/kanban/web/e2e/qa/kan-313-tab-title-screenshots.spec.ts b/kanban/web/e2e/qa/kan-313-tab-title-screenshots.spec.ts
-index 466fcd9c..0fb60b0d 100644
+index 466fcd9cc..0fb60b0d5 100644
 --- a/kanban/web/e2e/qa/kan-313-tab-title-screenshots.spec.ts
 +++ b/kanban/web/e2e/qa/kan-313-tab-title-screenshots.spec.ts
 @@ -173,8 +173,8 @@ test.describe('KAN-313 Visual Proofs: Browser Tab Title & DOM Verification Acros
@@ -399,7 +399,7 @@ index 466fcd9c..0fb60b0d 100644
      await page.screenshot({
        path: resolve(SCREENSHOT_DIR, '04-mobile-portrait-docs-center-title.png'),
 diff --git a/kanban/web/e2e/sample/harness.spec.ts b/kanban/web/e2e/sample/harness.spec.ts
-index 67c348d2..51d2d886 100644
+index 67c348d25..51d2d8866 100644
 --- a/kanban/web/e2e/sample/harness.spec.ts
 +++ b/kanban/web/e2e/sample/harness.spec.ts
 @@ -14,7 +14,7 @@ test.describe('E2E Harness Smoke and Guard Proofs', () => {
@@ -412,7 +412,7 @@ index 67c348d2..51d2d886 100644
      await expect(appRoot).toBeVisible();
  
 diff --git a/kanban/web/e2e/support/gateAuditor.ts b/kanban/web/e2e/support/gateAuditor.ts
-index d6c00ebd..364b3cb1 100644
+index d6c00ebd1..364b3cb12 100644
 --- a/kanban/web/e2e/support/gateAuditor.ts
 +++ b/kanban/web/e2e/support/gateAuditor.ts
 @@ -643,9 +643,22 @@ export async function scanAccessibleNamesAndAria(page: Page): Promise<AriaViolat
@@ -440,7 +440,7 @@ index d6c00ebd..364b3cb1 100644
  
        if (!hasName) {
 diff --git a/kanban/web/index.html b/kanban/web/index.html
-index dfb40d27..5c28499a 100644
+index dfb40d27a..5c28499a0 100644
 --- a/kanban/web/index.html
 +++ b/kanban/web/index.html
 @@ -3,11 +3,25 @@
@@ -473,13 +473,13 @@ index dfb40d27..5c28499a 100644
    </body>
 diff --git a/kanban/web/public/favicon.svg b/kanban/web/public/favicon.svg
 new file mode 100644
-index 00000000..93b4db50
+index 000000000..93b4db502
 --- /dev/null
 +++ b/kanban/web/public/favicon.svg
 @@ -0,0 +1 @@
 +<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">👍</text></svg>
 diff --git a/kanban/web/src/api/__tests__/websudoReplay.test.tsx b/kanban/web/src/api/__tests__/websudoReplay.test.tsx
-index b75717ba..8d4025b0 100644
+index b75717ba5..8d4025b04 100644
 --- a/kanban/web/src/api/__tests__/websudoReplay.test.tsx
 +++ b/kanban/web/src/api/__tests__/websudoReplay.test.tsx
 @@ -512,28 +512,28 @@ describe('WebSudoModalHost and Dirty Keepalive (KAN-404)', () => {
@@ -577,7 +577,7 @@ index b75717ba..8d4025b0 100644
      // Complete step-up successfully to verify replay with x-kb-aal2-expires-at header
      fireEvent.click(screen.getByTestId('mock-mfa-success-btn'));
 diff --git a/kanban/web/src/app/AppShell.css b/kanban/web/src/app/AppShell.css
-index 02e9dba9..95833f61 100644
+index 02e9dba90..95833f619 100644
 --- a/kanban/web/src/app/AppShell.css
 +++ b/kanban/web/src/app/AppShell.css
 @@ -6,6 +6,7 @@
@@ -624,7 +624,7 @@ index 02e9dba9..95833f61 100644
  }
  
 diff --git a/kanban/web/src/app/Breadcrumb.css b/kanban/web/src/app/Breadcrumb.css
-index 772c7d0c..303dfceb 100644
+index 772c7d0c7..303dfceb4 100644
 --- a/kanban/web/src/app/Breadcrumb.css
 +++ b/kanban/web/src/app/Breadcrumb.css
 @@ -229,7 +229,7 @@
@@ -662,7 +662,7 @@ index 772c7d0c..303dfceb 100644
    .kb-breadcrumb {
      min-width: 0;
 diff --git a/kanban/web/src/app/CommandPalette.tsx b/kanban/web/src/app/CommandPalette.tsx
-index 72a1eca5..a433d817 100644
+index 72a1eca57..a433d8176 100644
 --- a/kanban/web/src/app/CommandPalette.tsx
 +++ b/kanban/web/src/app/CommandPalette.tsx
 @@ -29,6 +29,7 @@ import {
@@ -755,7 +755,7 @@ index 72a1eca5..a433d817 100644
    };
  
 diff --git a/kanban/web/src/app/LayoutSwitcher.css b/kanban/web/src/app/LayoutSwitcher.css
-index d27e8f77..477eb7ae 100644
+index d27e8f77e..477eb7ae5 100644
 --- a/kanban/web/src/app/LayoutSwitcher.css
 +++ b/kanban/web/src/app/LayoutSwitcher.css
 @@ -68,20 +68,30 @@
@@ -792,7 +792,7 @@ index d27e8f77..477eb7ae 100644
      gap: 4px;
    }
 diff --git a/kanban/web/src/app/ShortcutsCheatSheetModal.tsx b/kanban/web/src/app/ShortcutsCheatSheetModal.tsx
-index 7c1c89d1..fff02bf1 100644
+index 7c1c89d1d..fff02bf1b 100644
 --- a/kanban/web/src/app/ShortcutsCheatSheetModal.tsx
 +++ b/kanban/web/src/app/ShortcutsCheatSheetModal.tsx
 @@ -3,11 +3,12 @@
@@ -849,7 +849,7 @@ index 7c1c89d1..fff02bf1 100644
    const backdropDismissProps = useBackdropDismiss(onClose, {
      enabled: isOpen,
 diff --git a/kanban/web/src/app/Sidebar.css b/kanban/web/src/app/Sidebar.css
-index 88d827dd..ef3f6e28 100644
+index 88d827dd8..ef3f6e289 100644
 --- a/kanban/web/src/app/Sidebar.css
 +++ b/kanban/web/src/app/Sidebar.css
 @@ -268,7 +268,7 @@
@@ -883,7 +883,7 @@ index 88d827dd..ef3f6e28 100644
    border: 1px solid var(--border-subtle, #e5e7eb);
    border-radius: var(--radius-sm, 4px);
 diff --git a/kanban/web/src/app/Topbar.css b/kanban/web/src/app/Topbar.css
-index edd0f3f2..4fd11777 100644
+index edd0f3f2d..4fd11777a 100644
 --- a/kanban/web/src/app/Topbar.css
 +++ b/kanban/web/src/app/Topbar.css
 @@ -81,7 +81,8 @@
@@ -935,7 +935,7 @@ index edd0f3f2..4fd11777 100644
  .kb-avatar-user-card-avatar .user-avatar--xl {
    width: 100%;
 diff --git a/kanban/web/src/app/__tests__/documentTitle.test.ts b/kanban/web/src/app/__tests__/documentTitle.test.ts
-index 08d5108a..7e827a1c 100644
+index 08d5108a7..7e827a1c5 100644
 --- a/kanban/web/src/app/__tests__/documentTitle.test.ts
 +++ b/kanban/web/src/app/__tests__/documentTitle.test.ts
 @@ -23,8 +23,8 @@ describe('documentTitle module', () => {
@@ -1074,7 +1074,7 @@ index 08d5108a..7e827a1c 100644
        unmount();
        expect(document.title).toBe('Base Title');
 diff --git a/kanban/web/src/app/documentTitle.ts b/kanban/web/src/app/documentTitle.ts
-index 438e6b5b..6594102a 100644
+index 438e6b5b2..6594102a8 100644
 --- a/kanban/web/src/app/documentTitle.ts
 +++ b/kanban/web/src/app/documentTitle.ts
 @@ -3,7 +3,8 @@
@@ -1148,7 +1148,7 @@ index 438e6b5b..6594102a 100644
        doc.title = BRAND_TITLE;
      }
 diff --git a/kanban/web/src/app/routes.test.tsx b/kanban/web/src/app/routes.test.tsx
-index e78c87d2..8beff105 100644
+index e78c87d26..8beff105d 100644
 --- a/kanban/web/src/app/routes.test.tsx
 +++ b/kanban/web/src/app/routes.test.tsx
 @@ -863,7 +863,7 @@ describe('IssuesWorkspaceRoute', () => {
@@ -1161,7 +1161,7 @@ index e78c87d2..8beff105 100644
  
      unmount();
 diff --git a/kanban/web/src/components/attachments/PdfAttachmentCard.css b/kanban/web/src/components/attachments/PdfAttachmentCard.css
-index de22a631..76589b89 100644
+index de22a6319..76589b89f 100644
 --- a/kanban/web/src/components/attachments/PdfAttachmentCard.css
 +++ b/kanban/web/src/components/attachments/PdfAttachmentCard.css
 @@ -60,7 +60,7 @@
@@ -1174,7 +1174,7 @@ index de22a631..76589b89 100644
    padding: 4px 10px;
    border-radius: 6px;
 diff --git a/kanban/web/src/components/error/AppErrorModal.tsx b/kanban/web/src/components/error/AppErrorModal.tsx
-index 1d18e4cb..3da79531 100644
+index 1d18e4cb6..3da795314 100644
 --- a/kanban/web/src/components/error/AppErrorModal.tsx
 +++ b/kanban/web/src/components/error/AppErrorModal.tsx
 @@ -7,12 +7,14 @@ import React, {
@@ -1228,7 +1228,7 @@ index 1d18e4cb..3da79531 100644
        <div className="app-error-modal" data-testid="app-error-modal">
          <header className="app-error-modal__header">
 diff --git a/kanban/web/src/components/help/ErrorHelpHint.css b/kanban/web/src/components/help/ErrorHelpHint.css
-index 9fc6dde0..5a1f94e0 100644
+index 9fc6dde01..5a1f94e04 100644
 --- a/kanban/web/src/components/help/ErrorHelpHint.css
 +++ b/kanban/web/src/components/help/ErrorHelpHint.css
 @@ -16,7 +16,7 @@
@@ -1250,7 +1250,7 @@ index 9fc6dde0..5a1f94e0 100644
  }
  
 diff --git a/kanban/web/src/components/help/WebSudoModalHost.tsx b/kanban/web/src/components/help/WebSudoModalHost.tsx
-index ad8c6846..1a30f639 100644
+index ad8c68464..1a30f6398 100644
 --- a/kanban/web/src/components/help/WebSudoModalHost.tsx
 +++ b/kanban/web/src/components/help/WebSudoModalHost.tsx
 @@ -6,6 +6,7 @@ import { QueryClientContext } from '@tanstack/react-query';
@@ -1326,7 +1326,7 @@ index ad8c6846..1a30f639 100644
    if (!isOpen) {
      return null;
 diff --git a/kanban/web/src/dev/DrawerStory.css b/kanban/web/src/dev/DrawerStory.css
-index 2eda7494..070d69c9 100644
+index 2eda74941..070d69c97 100644
 --- a/kanban/web/src/dev/DrawerStory.css
 +++ b/kanban/web/src/dev/DrawerStory.css
 @@ -17,7 +17,7 @@
@@ -1339,7 +1339,7 @@ index 2eda7494..070d69c9 100644
    font-weight: 500;
    padding: var(--space-1) var(--space-2);
 diff --git a/kanban/web/src/dev/EmojiStory.css b/kanban/web/src/dev/EmojiStory.css
-index 167d2b58..410423cb 100644
+index 167d2b587..410423cb0 100644
 --- a/kanban/web/src/dev/EmojiStory.css
 +++ b/kanban/web/src/dev/EmojiStory.css
 @@ -85,7 +85,7 @@
@@ -1352,7 +1352,7 @@ index 167d2b58..410423cb 100644
  
  .emoji-card-domain {
 diff --git a/kanban/web/src/editor/MarkdownEditor.css b/kanban/web/src/editor/MarkdownEditor.css
-index 054535b8..81403c0e 100644
+index 054535b8c..81403c0ec 100644
 --- a/kanban/web/src/editor/MarkdownEditor.css
 +++ b/kanban/web/src/editor/MarkdownEditor.css
 @@ -247,7 +247,7 @@ pre.kb-code-block code {
@@ -1374,7 +1374,7 @@ index 054535b8..81403c0e 100644
  }
  
 diff --git a/kanban/web/src/editor/clipboard/SanitizedPastePill.css b/kanban/web/src/editor/clipboard/SanitizedPastePill.css
-index e86091ee..e82810c3 100644
+index e86091eeb..e82810c33 100644
 --- a/kanban/web/src/editor/clipboard/SanitizedPastePill.css
 +++ b/kanban/web/src/editor/clipboard/SanitizedPastePill.css
 @@ -51,7 +51,7 @@
@@ -1387,7 +1387,7 @@ index e86091ee..e82810c3 100644
    transition: background-color 140ms ease;
  }
 diff --git a/kanban/web/src/editor/media/MediaLightbox.tsx b/kanban/web/src/editor/media/MediaLightbox.tsx
-index c72ae805..815c7394 100644
+index c72ae8056..815c73940 100644
 --- a/kanban/web/src/editor/media/MediaLightbox.tsx
 +++ b/kanban/web/src/editor/media/MediaLightbox.tsx
 @@ -12,6 +12,7 @@ import React, {
@@ -1472,7 +1472,7 @@ index c72ae805..815c7394 100644
        <div className="media-lightbox-content">
          <button
 diff --git a/kanban/web/src/editor/mermaid/MermaidBlockView.css b/kanban/web/src/editor/mermaid/MermaidBlockView.css
-index bbb61886..d6867e67 100644
+index bbb618863..d6867e678 100644
 --- a/kanban/web/src/editor/mermaid/MermaidBlockView.css
 +++ b/kanban/web/src/editor/mermaid/MermaidBlockView.css
 @@ -69,6 +69,12 @@
@@ -1489,7 +1489,7 @@ index bbb61886..d6867e67 100644
    position: relative;
    min-height: 220px;
 diff --git a/kanban/web/src/editor/mermaid/MermaidBlockView.tsx b/kanban/web/src/editor/mermaid/MermaidBlockView.tsx
-index 27b5806f..af568ddf 100644
+index 27b5806f6..af568ddf7 100644
 --- a/kanban/web/src/editor/mermaid/MermaidBlockView.tsx
 +++ b/kanban/web/src/editor/mermaid/MermaidBlockView.tsx
 @@ -262,12 +262,12 @@ export function MermaidBlockView({
@@ -1515,7 +1515,7 @@ index 27b5806f..af568ddf 100644
                onChange={handleTextareaChange}
                rows={Math.max(4, currentSource.split('\n').length + 1)}
 diff --git a/kanban/web/src/features/about/AboutPage.css b/kanban/web/src/features/about/AboutPage.css
-index 109dea56..e059b0ab 100644
+index 109dea569..e059b0ab8 100644
 --- a/kanban/web/src/features/about/AboutPage.css
 +++ b/kanban/web/src/features/about/AboutPage.css
 @@ -266,7 +266,7 @@
@@ -1546,7 +1546,7 @@ index 109dea56..e059b0ab 100644
    border: 1px solid var(--border-subtle);
    border-radius: var(--radius-md);
 diff --git a/kanban/web/src/features/access/AccessInspectorPopover.css b/kanban/web/src/features/access/AccessInspectorPopover.css
-index 53585af3..2b2489bb 100644
+index 53585af34..2b2489bbc 100644
 --- a/kanban/web/src/features/access/AccessInspectorPopover.css
 +++ b/kanban/web/src/features/access/AccessInspectorPopover.css
 @@ -236,9 +236,9 @@
@@ -1563,7 +1563,7 @@ index 53585af3..2b2489bb 100644
  
  .access-inspector__badge--edit {
 diff --git a/kanban/web/src/features/achievements/TrophyYard.css b/kanban/web/src/features/achievements/TrophyYard.css
-index 9b2ecce4..f60b376e 100644
+index 9b2ecce4d..f60b376ee 100644
 --- a/kanban/web/src/features/achievements/TrophyYard.css
 +++ b/kanban/web/src/features/achievements/TrophyYard.css
 @@ -30,7 +30,7 @@
@@ -1594,7 +1594,7 @@ index 9b2ecce4..f60b376e 100644
  
  [data-theme='dark'] .kb-trophy-pin-btn--pinned {
 diff --git a/kanban/web/src/features/activity/PdfAttachmentCard.css b/kanban/web/src/features/activity/PdfAttachmentCard.css
-index 7b2b2170..1d202af6 100644
+index 7b2b21703..1d202af68 100644
 --- a/kanban/web/src/features/activity/PdfAttachmentCard.css
 +++ b/kanban/web/src/features/activity/PdfAttachmentCard.css
 @@ -55,7 +55,7 @@
@@ -1607,7 +1607,7 @@ index 7b2b2170..1d202af6 100644
    padding: 4px 10px;
    border-radius: 6px;
 diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.css b/kanban/web/src/features/activity/SafeMarkdownPreview.css
-index 8e1e461c..47e70509 100644
+index 8e1e461c5..47e70509f 100644
 --- a/kanban/web/src/features/activity/SafeMarkdownPreview.css
 +++ b/kanban/web/src/features/activity/SafeMarkdownPreview.css
 @@ -61,7 +61,7 @@
@@ -1620,7 +1620,7 @@ index 8e1e461c..47e70509 100644
    overflow-wrap: anywhere;
  }
 diff --git a/kanban/web/src/features/activity/activity.css b/kanban/web/src/features/activity/activity.css
-index 8a0c8035..2c2b7144 100644
+index 8a0c8035c..2c2b7144e 100644
 --- a/kanban/web/src/features/activity/activity.css
 +++ b/kanban/web/src/features/activity/activity.css
 @@ -107,7 +107,7 @@
@@ -1660,7 +1660,7 @@ index 8a0c8035..2c2b7144 100644
  }
  
 diff --git a/kanban/web/src/features/admin-agents/agentStudio.css b/kanban/web/src/features/admin-agents/agentStudio.css
-index c695065b..a77854c4 100644
+index c695065be..a77854c4b 100644
 --- a/kanban/web/src/features/admin-agents/agentStudio.css
 +++ b/kanban/web/src/features/admin-agents/agentStudio.css
 @@ -209,7 +209,7 @@
@@ -1673,7 +1673,7 @@ index c695065b..a77854c4 100644
  
  .kb-agent-meta-row {
 diff --git a/kanban/web/src/features/admin-ai/aiStudio.css b/kanban/web/src/features/admin-ai/aiStudio.css
-index 20ca80b1..d890d075 100644
+index 20ca80b13..d890d0754 100644
 --- a/kanban/web/src/features/admin-ai/aiStudio.css
 +++ b/kanban/web/src/features/admin-ai/aiStudio.css
 @@ -399,7 +399,7 @@
@@ -1713,7 +1713,7 @@ index 20ca80b1..d890d075 100644
  }
  
 diff --git a/kanban/web/src/features/admin-auth/adminAuth.css b/kanban/web/src/features/admin-auth/adminAuth.css
-index 74d40356..d46c21cc 100644
+index 74d40356c..d46c21cc4 100644
 --- a/kanban/web/src/features/admin-auth/adminAuth.css
 +++ b/kanban/web/src/features/admin-auth/adminAuth.css
 @@ -824,7 +824,7 @@
@@ -1726,7 +1726,7 @@ index 74d40356..d46c21cc 100644
  }
  
 diff --git a/kanban/web/src/features/admin/AdminDiagnosticsStudio.css b/kanban/web/src/features/admin/AdminDiagnosticsStudio.css
-index 2525c9a7..27dcc241 100644
+index 2525c9a76..27dcc2413 100644
 --- a/kanban/web/src/features/admin/AdminDiagnosticsStudio.css
 +++ b/kanban/web/src/features/admin/AdminDiagnosticsStudio.css
 @@ -217,7 +217,7 @@
@@ -1739,7 +1739,7 @@ index 2525c9a7..27dcc241 100644
  }
  
 diff --git a/kanban/web/src/features/auth/AuthCardButton.test.tsx b/kanban/web/src/features/auth/AuthCardButton.test.tsx
-index 64214cab..54f91939 100644
+index 64214cab4..54f919398 100644
 --- a/kanban/web/src/features/auth/AuthCardButton.test.tsx
 +++ b/kanban/web/src/features/auth/AuthCardButton.test.tsx
 @@ -39,9 +39,9 @@ describe('AuthCardButton (KB-P3-35)', () => {
@@ -1754,7 +1754,7 @@ index 64214cab..54f91939 100644
  
      expect(assignMock).toHaveBeenCalledWith(
 diff --git a/kanban/web/src/features/auth/AuthCardButton.tsx b/kanban/web/src/features/auth/AuthCardButton.tsx
-index e4f4fd05..773f07d2 100644
+index e4f4fd05b..773f07d2e 100644
 --- a/kanban/web/src/features/auth/AuthCardButton.tsx
 +++ b/kanban/web/src/features/auth/AuthCardButton.tsx
 @@ -30,9 +30,7 @@ export function AuthCardButton({
@@ -1809,7 +1809,7 @@ index e4f4fd05..773f07d2 100644
            <span className="auth-card-chevron" aria-hidden="true">
              {isLdapExpanded ? '▾' : '▸'}
 diff --git a/kanban/web/src/features/auth/LdapLoginForm.test.tsx b/kanban/web/src/features/auth/LdapLoginForm.test.tsx
-index 98391898..12645317 100644
+index 983918981..126453170 100644
 --- a/kanban/web/src/features/auth/LdapLoginForm.test.tsx
 +++ b/kanban/web/src/features/auth/LdapLoginForm.test.tsx
 @@ -40,7 +40,7 @@ describe('LdapLoginForm (KB-P3-35)', () => {
@@ -1858,7 +1858,7 @@ index 98391898..12645317 100644
      const toggleBtn = screen.getByRole('button', { name: /Show/i });
      fireEvent.click(toggleBtn);
 diff --git a/kanban/web/src/features/auth/LdapLoginForm.tsx b/kanban/web/src/features/auth/LdapLoginForm.tsx
-index 8daa9e62..86477c9d 100644
+index 8daa9e622..86477c9d2 100644
 --- a/kanban/web/src/features/auth/LdapLoginForm.tsx
 +++ b/kanban/web/src/features/auth/LdapLoginForm.tsx
 @@ -109,7 +109,8 @@ export function LdapLoginForm({
@@ -1872,7 +1872,7 @@ index 8daa9e62..86477c9d 100644
                {showPassword ? 'Hide' : 'Show'}
              </button>
 diff --git a/kanban/web/src/features/auth/LocalAdminDisclosure.test.tsx b/kanban/web/src/features/auth/LocalAdminDisclosure.test.tsx
-index a8a2088b..943c258f 100644
+index a8a2088bc..943c258f1 100644
 --- a/kanban/web/src/features/auth/LocalAdminDisclosure.test.tsx
 +++ b/kanban/web/src/features/auth/LocalAdminDisclosure.test.tsx
 @@ -27,7 +27,7 @@ describe('LocalAdminDisclosure (KB-P3-35)', () => {
@@ -1930,7 +1930,7 @@ index a8a2088b..943c258f 100644
      const toggleBtn = screen.getByRole('button', { name: /Show/i });
      fireEvent.click(toggleBtn);
 diff --git a/kanban/web/src/features/auth/LocalAdminDisclosure.tsx b/kanban/web/src/features/auth/LocalAdminDisclosure.tsx
-index 656d4700..59150a86 100644
+index 656d47006..59150a863 100644
 --- a/kanban/web/src/features/auth/LocalAdminDisclosure.tsx
 +++ b/kanban/web/src/features/auth/LocalAdminDisclosure.tsx
 @@ -129,7 +129,8 @@ export function LocalAdminDisclosure({
@@ -1944,7 +1944,7 @@ index 656d4700..59150a86 100644
                    {showPassword ? 'Hide' : 'Show'}
                  </button>
 diff --git a/kanban/web/src/features/auth/LoginPage.test.tsx b/kanban/web/src/features/auth/LoginPage.test.tsx
-index 8749d91e..8b164685 100644
+index 8749d91ee..8b164685f 100644
 --- a/kanban/web/src/features/auth/LoginPage.test.tsx
 +++ b/kanban/web/src/features/auth/LoginPage.test.tsx
 @@ -212,7 +212,7 @@ describe('LoginPage (KB-P3-35)', () => {
@@ -2020,7 +2020,7 @@ index 8749d91e..8b164685 100644
        screen.getByRole('button', { name: /Sign in to Corporate Active Directory/i }),
      );
 diff --git a/kanban/web/src/features/auth/LoginPage.tsx b/kanban/web/src/features/auth/LoginPage.tsx
-index 9cb741c1..223c2a68 100644
+index 9cb741c13..223c2a68d 100644
 --- a/kanban/web/src/features/auth/LoginPage.tsx
 +++ b/kanban/web/src/features/auth/LoginPage.tsx
 @@ -402,17 +402,18 @@ export function LoginPage({
@@ -2058,7 +2058,7 @@ index 9cb741c1..223c2a68 100644
    );
  }
 diff --git a/kanban/web/src/features/auth/SecondFactorStep.tsx b/kanban/web/src/features/auth/SecondFactorStep.tsx
-index 66247b89..b2f6cfda 100644
+index 66247b899..b2f6cfdaf 100644
 --- a/kanban/web/src/features/auth/SecondFactorStep.tsx
 +++ b/kanban/web/src/features/auth/SecondFactorStep.tsx
 @@ -232,6 +232,10 @@ export function SecondFactorStep({
@@ -2174,7 +2174,7 @@ index 66247b89..b2f6cfda 100644
              className="auth-form"
              onSubmit={(e) => {
 diff --git a/kanban/web/src/features/auth/SetupClaimPage.tsx b/kanban/web/src/features/auth/SetupClaimPage.tsx
-index 9cd6bb0f..84264917 100644
+index 9cd6bb0f9..84264917a 100644
 --- a/kanban/web/src/features/auth/SetupClaimPage.tsx
 +++ b/kanban/web/src/features/auth/SetupClaimPage.tsx
 @@ -18,6 +18,7 @@ import {
@@ -2284,7 +2284,7 @@ index 9cd6bb0f..84264917 100644
  }
 diff --git a/kanban/web/src/features/auth/__tests__/AuthA11yAudit.test.tsx b/kanban/web/src/features/auth/__tests__/AuthA11yAudit.test.tsx
 new file mode 100644
-index 00000000..3eab2e12
+index 000000000..3eab2e120
 --- /dev/null
 +++ b/kanban/web/src/features/auth/__tests__/AuthA11yAudit.test.tsx
 @@ -0,0 +1,274 @@
@@ -2563,7 +2563,7 @@ index 00000000..3eab2e12
 +  });
 +});
 diff --git a/kanban/web/src/features/auth/auth.css b/kanban/web/src/features/auth/auth.css
-index 28867498..9b1a8f29 100644
+index 288674988..9b1a8f29a 100644
 --- a/kanban/web/src/features/auth/auth.css
 +++ b/kanban/web/src/features/auth/auth.css
 @@ -255,6 +255,11 @@
@@ -2672,7 +2672,7 @@ index 28867498..9b1a8f29 100644
      display: inline-flex;
      align-items: center;
 diff --git a/kanban/web/src/features/board/board.css b/kanban/web/src/features/board/board.css
-index 68407c5b..7f34dd61 100644
+index 68407c5ba..7f34dd61e 100644
 --- a/kanban/web/src/features/board/board.css
 +++ b/kanban/web/src/features/board/board.css
 @@ -501,7 +501,7 @@
@@ -2694,7 +2694,7 @@ index 68407c5b..7f34dd61 100644
  
  .board-card-summary {
 diff --git a/kanban/web/src/features/custom-fields/custom-fields.css b/kanban/web/src/features/custom-fields/custom-fields.css
-index 9269e3fb..e27e1ee0 100644
+index 9269e3fb9..e27e1ee01 100644
 --- a/kanban/web/src/features/custom-fields/custom-fields.css
 +++ b/kanban/web/src/features/custom-fields/custom-fields.css
 @@ -235,7 +235,7 @@
@@ -2761,7 +2761,7 @@ index 9269e3fb..e27e1ee0 100644
    font-weight: var(--font-semibold);
    margin-left: var(--space-1);
 diff --git a/kanban/web/src/features/docs-center/DocMarkdownViewer.css b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
-index 9c6c1f4e..a8b7f44d 100644
+index 9c6c1f4e7..85091df05 100644
 --- a/kanban/web/src/features/docs-center/DocMarkdownViewer.css
 +++ b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
 @@ -3,12 +3,17 @@
@@ -2856,17 +2856,17 @@ index 9c6c1f4e..a8b7f44d 100644
 -  opacity: 0.6;
 +  margin-left: 0;
 +  border-radius: 4px;
++}
++
++.kb-doc-anchor-link:hover,
++.kb-doc-anchor-link:focus-visible {
++  color: var(--accent-text);
++  background: var(--bg-hover);
  }
  
 -.kb-doc-anchor-link:hover {
 -  color: var(--accent-primary);
 -  opacity: 1;
-+.kb-doc-anchor-link:hover,
-+.kb-doc-anchor-link:focus-visible {
-+  color: var(--accent-text);
-+  background: var(--bg-hover);
-+}
-+
 +@media (pointer: coarse) {
 +  .kb-doc-anchor-link {
 +    min-width: 44px;
@@ -2894,7 +2894,7 @@ index 9c6c1f4e..a8b7f44d 100644
  }
  
  .kb-doc-code-block {
-@@ -189,19 +228,124 @@
+@@ -189,19 +228,131 @@
  }
  
  .kb-doc-code {
@@ -2908,6 +2908,8 @@ index 9c6c1f4e..a8b7f44d 100644
  
 +.kb-doc-table-wrap {
 +  margin: 1.25rem 0;
++  max-width: 100%;
++  min-width: 0;
 +}
 +
 +.kb-doc-status-legend {
@@ -2976,6 +2978,8 @@ index 9c6c1f4e..a8b7f44d 100644
 +
  .kb-doc-table-container {
    width: 100%;
++  max-width: 100%;
++  min-width: 0;
    overflow-x: auto;
 -  margin: 1.25rem 0;
 +  -webkit-overflow-scrolling: touch;
@@ -2984,6 +2988,9 @@ index 9c6c1f4e..a8b7f44d 100644
    border-radius: 6px;
 +  scroll-margin-top: var(--docs-header-h, 5rem);
 +  background-color: var(--bg-surface);
++}
++
++.kb-doc-table-wrap[data-scrollable="true"] .kb-doc-table-container {
 +  background-image:
 +    linear-gradient(to right, var(--bg-surface), transparent),
 +    linear-gradient(to left, var(--bg-surface), transparent),
@@ -2995,7 +3002,7 @@ index 9c6c1f4e..a8b7f44d 100644
 +  background-attachment: local, local, scroll, scroll;
 +}
 +
-+[data-theme="dark"] .kb-doc-table-container {
++[data-theme="dark"] .kb-doc-table-wrap[data-scrollable="true"] .kb-doc-table-container {
 +  background-image:
 +    linear-gradient(to right, var(--bg-surface), transparent),
 +    linear-gradient(to left, var(--bg-surface), transparent),
@@ -3005,7 +3012,7 @@ index 9c6c1f4e..a8b7f44d 100644
 +}
 +
 +@media (prefers-color-scheme: dark) {
-+  :root:not([data-theme="light"]) .kb-doc-table-container {
++  :root:not([data-theme="light"]) .kb-doc-table-wrap[data-scrollable="true"] .kb-doc-table-container {
 +    background-image:
 +      linear-gradient(to right, var(--bg-surface), transparent),
 +      linear-gradient(to left, var(--bg-surface), transparent),
@@ -3021,10 +3028,12 @@ index 9c6c1f4e..a8b7f44d 100644
  }
  
  .kb-doc-table {
-@@ -225,6 +369,24 @@
+@@ -225,8 +376,54 @@
    color: var(--fg-secondary);
  }
  
+-.kb-doc-td:first-child code {
+-  white-space: nowrap;
 +.kb-doc-table .kb-doc-th:first-child,
 +.kb-doc-table .kb-doc-td:first-child {
 +  position: sticky;
@@ -3043,10 +3052,40 @@ index 9c6c1f4e..a8b7f44d 100644
 +  background: var(--bg-hover);
 +}
 +
- .kb-doc-td:first-child code {
-   white-space: nowrap;
++.kb-doc-table-container table td code,
++.kb-doc-table-container table th code,
++.kb-doc-table-container .kb-doc-inline-code {
++  white-space: normal;
++  overflow-wrap: break-word;
++  word-break: normal;
++}
++
++@media (min-width: 641px) {
++  .kb-doc-table-wrap--prose .kb-doc-th {
++    min-width: 5.5rem;
++    overflow-wrap: normal;
++    word-break: normal;
++  }
++
++  .kb-doc-table-wrap--prose .kb-doc-td:first-child {
++    min-width: 5.5rem;
++  }
++
++  .kb-doc-table-wrap--prose .kb-doc-table td code,
++  .kb-doc-table-wrap--prose .kb-doc-inline-code {
++    overflow-wrap: anywhere;
++    word-break: normal;
++  }
++
++  .kb-doc-table-wrap--prose .kb-doc-table .kb-doc-th:first-child,
++  .kb-doc-table-wrap--prose .kb-doc-table .kb-doc-td:first-child {
++    position: static;
++    box-shadow: none;
++  }
  }
-@@ -235,19 +397,26 @@
+ 
+ .kb-doc-td--status {
+@@ -235,19 +432,26 @@
  }
  
  .kb-doc-status-token {
@@ -3074,7 +3113,7 @@ index 9c6c1f4e..a8b7f44d 100644
  }
  
  .kb-doc-tr:hover {
-@@ -255,7 +424,7 @@
+@@ -255,7 +459,7 @@
  }
  
  .kb-doc-link {
@@ -3083,7 +3122,7 @@ index 9c6c1f4e..a8b7f44d 100644
    text-decoration: underline;
    text-underline-offset: 2px;
  }
-@@ -264,16 +433,6 @@
+@@ -264,16 +468,6 @@
    color: var(--focus-ring);
  }
  
@@ -3100,10 +3139,18 @@ index 9c6c1f4e..a8b7f44d 100644
  .kb-doc-figure {
    margin: 1.5rem 0;
    display: flex;
-@@ -345,6 +504,35 @@
-   }
- }
+@@ -337,11 +531,37 @@
  
+   .kb-doc-td code {
+     white-space: normal;
+-    overflow-wrap: anywhere;
++    overflow-wrap: break-word;
++    word-break: normal;
+   }
++}
+ 
+-  .kb-doc-td:first-child code {
+-    white-space: nowrap;
 +@media (max-width: 768px) {
 +  .kb-doc-h1,
 +  .kb-doc-h2,
@@ -3117,7 +3164,7 @@ index 9c6c1f4e..a8b7f44d 100644
 +    scroll-margin-top: var(--docs-header-h, 12.5rem);
 +  }
 +
-+  .kb-doc-table-scroll-cue {
++  .kb-doc-table-wrap[data-scrollable="true"] .kb-doc-table-scroll-cue {
 +    display: block;
 +  }
 +
@@ -3130,16 +3177,57 @@ index 9c6c1f4e..a8b7f44d 100644
 +    overflow-wrap: anywhere;
 +    box-decoration-break: clone;
 +    -webkit-box-decoration-break: clone;
+   }
+ }
+ 
+@@ -364,9 +584,31 @@
+     white-space: nowrap;
+   }
+ 
+-  .kb-doc-th:first-child,
+-  .kb-doc-td:first-child {
++  .kb-doc-table-wrap--matrix .kb-doc-table .kb-doc-th:first-child,
++  .kb-doc-table-wrap--matrix .kb-doc-table .kb-doc-td:first-child {
++    position: sticky;
++    left: 0;
++    max-width: 128px;
++    min-width: 0;
++    white-space: normal;
++    overflow-wrap: break-word;
++    line-height: 1.25;
++    font-size: 0.78rem;
 +  }
-+}
 +
- @media (max-width: 640px) {
-   .kb-doc-table-container {
-     overflow-x: auto;
++  .kb-doc-table-wrap--prose .kb-doc-table .kb-doc-th:first-child,
++  .kb-doc-table-wrap--prose .kb-doc-table .kb-doc-td:first-child {
++    position: static;
++    box-shadow: none;
+     white-space: normal;
+-    min-width: 140px;
++    min-width: 0;
++  }
++
++  .kb-doc-table-wrap--prose .kb-doc-table .kb-doc-td:nth-child(n+3) {
++    white-space: normal;
++    min-width: 13rem;
++    max-width: 21rem;
++    overflow-wrap: anywhere;
++    line-height: 1.35;
+   }
+ }
 diff --git a/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx b/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx
-index 2730bd52..f80b8cd8 100644
+index 2730bd522..d8ed44921 100644
 --- a/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx
 +++ b/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx
+@@ -1,7 +1,7 @@
+ // Copyright 2026 Kanban Platform Contributors
+ // Apache-2.0 License. See LICENSE for details.
+ 
+-import React, { type JSX, type ReactNode } from 'react';
++import React, { useEffect, useRef, useState, type JSX, type ReactNode } from 'react';
+ import { MermaidBlockView } from '../../editor/mermaid/MermaidBlockView';
+ import { Callout } from '../../components/ui/Callout';
+ import { parseGfmAlertMarker } from '../../components/ui/gfmAlerts';
 @@ -11,6 +11,7 @@ import {
    resolveChapterSlug,
    slugifyAnchor,
@@ -3354,7 +3442,72 @@ index 2730bd52..f80b8cd8 100644
    }
  
    return nodes;
-@@ -323,6 +429,7 @@ function parseMarkdownTable(
+@@ -318,11 +424,72 @@ const STATUS_TOKEN_METADATA: Record<string, StatusTokenEntry> = {
+   },
+ };
+ 
++function DocsTableWrap({
++  isMatrix,
++  legendNode,
++  isWideTable,
++  tableAriaLabel,
++  tableNode,
++}: {
++  isMatrix: boolean;
++  legendNode: ReactNode;
++  isWideTable: boolean;
++  tableAriaLabel: string;
++  tableNode: ReactNode;
++}): JSX.Element {
++  const containerRef = useRef<HTMLDivElement | null>(null);
++  const [isScrollable, setIsScrollable] = useState(false);
++
++  useEffect(() => {
++    const el = containerRef.current;
++    if (!el) return undefined;
++    const measure = () => {
++      setIsScrollable(el.scrollWidth > el.clientWidth + 1);
++    };
++    measure();
++    if (typeof ResizeObserver === 'function') {
++      const ro = new ResizeObserver(measure);
++      ro.observe(el);
++      const tableEl = el.firstElementChild;
++      if (tableEl) ro.observe(tableEl);
++      return () => {
++        ro.disconnect();
++      };
++    }
++    return undefined;
++  }, []);
++
++  const wrapClass = isMatrix
++    ? 'kb-doc-table-wrap kb-doc-table-wrap--matrix'
++    : 'kb-doc-table-wrap kb-doc-table-wrap--prose';
++
++  return (
++    <div className={wrapClass} data-scrollable={isScrollable ? 'true' : 'false'}>
++      {legendNode}
++      {isWideTable && (
++        <p className="kb-doc-table-scroll-cue" aria-hidden="true">
++          Scroll table horizontally &rarr;
++        </p>
++      )}
++      <div
++        ref={containerRef}
++        className="kb-doc-table-container"
++        role="region"
++        aria-label={tableAriaLabel}
++        tabIndex={0}
++      >
++        {tableNode}
++      </div>
++    </div>
++  );
++}
++
+ function parseMarkdownTable(
+   lines: string[],
    keyPrefix: string,
    onNavigateSection?: (anchor: string) => void,
    onNavigateDoc?: (href: string) => void,
@@ -3362,7 +3515,7 @@ index 2730bd52..f80b8cd8 100644
  ): JSX.Element | null {
    if (lines.length < 2) return null;
    /* v8 ignore next */
-@@ -332,28 +439,88 @@ function parseMarkdownTable(
+@@ -332,28 +499,84 @@ function parseMarkdownTable(
    const bodyLines = lines.slice(2); // skip separator line | :--- | :--- |
  
    const headers = splitTableCells(headerLine);
@@ -3390,6 +3543,28 @@ index 2730bd52..f80b8cd8 100644
 +
 +  const hasLegend = usedStatusTokens.size > 0;
 +  const isWideTable = headers.length >= 4;
++  const isMatrix = hasLegend && headers.length >= 6;
++  const legendNode = hasLegend ? (
++    <details className="kb-doc-status-legend" data-testid={`${keyPrefix}-status-legend`}>
++      <summary className="kb-doc-status-legend__summary">
++        Status symbol legend ({String(usedStatusTokens.size)} symbols)
++      </summary>
++      <dl className="kb-doc-status-legend__list">
++        {Array.from(usedStatusTokens.entries()).map(([tokenKey, meta]) => (
++          <div key={tokenKey} className="kb-doc-status-legend__item">
++            <dt className="kb-doc-status-legend__term">
++              <span role="img" aria-label={meta.kind === 'emoji' ? tokenKey : meta.emoji}>
++                {meta.kind === 'emoji' ? tokenKey : `${meta.emoji} ${meta.text}`}
++              </span>
++            </dt>
++            <dd className="kb-doc-status-legend__desc">
++              {renderWithBrandNoWrap(meta.description, `${keyPrefix}-leg-${tokenKey}`)}
++            </dd>
++          </div>
++        ))}
++      </dl>
++    </details>
++  ) : null;
  
    return (
 -    <div key={keyPrefix} className="kb-doc-table-container">
@@ -3405,45 +3580,20 @@ index 2730bd52..f80b8cd8 100644
 -                  onNavigateDoc,
 -                )}
 -              </th>
-+    <div key={keyPrefix} className="kb-doc-table-wrap">
-+      {hasLegend && (
-+        <details className="kb-doc-status-legend" data-testid={`${keyPrefix}-status-legend`}>
-+          <summary className="kb-doc-status-legend__summary">
-+            Status symbol legend ({String(usedStatusTokens.size)} symbols)
-+          </summary>
-+          <dl className="kb-doc-status-legend__list">
-+            {Array.from(usedStatusTokens.entries()).map(([tokenKey, meta]) => (
-+              <div key={tokenKey} className="kb-doc-status-legend__item">
-+                <dt className="kb-doc-status-legend__term">
-+                  <span role="img" aria-label={meta.kind === 'emoji' ? tokenKey : meta.emoji}>
-+                    {meta.kind === 'emoji' ? tokenKey : `${meta.emoji} ${meta.text}`}
-+                  </span>
-+                </dt>
-+                <dd className="kb-doc-status-legend__desc">
-+                  {renderWithBrandNoWrap(meta.description, `${keyPrefix}-leg-${tokenKey}`)}
-+                </dd>
-+              </div>
-             ))}
+-            ))}
 -          </tr>
 -        </thead>
 -        <tbody>
 -          {bodyLines.map((b, rowIdx) => {
 -            const cells = splitTableCells(b);
 -            return (
-+          </dl>
-+        </details>
-+      )}
-+      {isWideTable && (
-+        <p className="kb-doc-table-scroll-cue" aria-hidden="true">
-+          Scroll table horizontally &rarr;
-+        </p>
-+      )}
-+      <div
-+        className="kb-doc-table-container"
-+        role="region"
-+        aria-label={tableAriaLabel}
-+        tabIndex={0}
-+      >
++    <DocsTableWrap
++      key={keyPrefix}
++      isMatrix={isMatrix}
++      legendNode={legendNode}
++      isWideTable={isWideTable}
++      tableAriaLabel={tableAriaLabel}
++      tableNode={
 +        <table className="kb-doc-table">
 +          <thead>
 +            <tr className="kb-doc-tr">
@@ -3470,7 +3620,7 @@ index 2730bd52..f80b8cd8 100644
                <tr key={`tr-${String(rowIdx)}`} className="kb-doc-tr">
                  {cells.map((cell, colIdx) => {
                    const trimmedCell = cell.trim();
-@@ -374,6 +541,7 @@ function parseMarkdownTable(
+@@ -374,6 +597,7 @@ function parseMarkdownTable(
                              role="img"
                              aria-label={statusMeta.description}
                              title={statusMeta.description}
@@ -3478,7 +3628,7 @@ index 2730bd52..f80b8cd8 100644
                            >
                              {trimmedCell}
                            </span>
-@@ -381,6 +549,7 @@ function parseMarkdownTable(
+@@ -381,6 +605,7 @@ function parseMarkdownTable(
                            <span
                              className="kb-doc-status-token kb-doc-status-token--fit"
                              title={statusMeta.description}
@@ -3486,7 +3636,7 @@ index 2730bd52..f80b8cd8 100644
                            >
                              <span role="img" aria-label={statusMeta.emoji}>
                                {statusMeta.emoji}
-@@ -394,16 +563,17 @@ function parseMarkdownTable(
+@@ -394,17 +619,18 @@ function parseMarkdownTable(
                            `${keyPrefix}-td-${String(rowIdx)}-${String(colIdx)}`,
                            onNavigateSection,
                            onNavigateDoc,
@@ -3501,14 +3651,16 @@ index 2730bd52..f80b8cd8 100644
 -          })}
 -        </tbody>
 -      </table>
+-    </div>
 +            ))}
 +          </tbody>
 +        </table>
-+      </div>
-     </div>
++      }
++    />
    );
  }
-@@ -413,6 +583,7 @@ export function DocMarkdownViewer({
+ 
+@@ -413,6 +639,7 @@ export function DocMarkdownViewer({
    className = 'kb-doc-viewer',
    testId = 'kb-doc-viewer',
    activeAnchor,
@@ -3516,7 +3668,7 @@ index 2730bd52..f80b8cd8 100644
    onNavigateSection,
    onNavigateDoc,
  }: DocMarkdownViewerProps): JSX.Element {
-@@ -439,6 +610,10 @@ export function DocMarkdownViewer({
+@@ -439,6 +666,10 @@ export function DocMarkdownViewer({
    let isNumberedList = false;
    let textLines: string[] = [];
    let blockIdx = 0;
@@ -3527,7 +3679,7 @@ index 2730bd52..f80b8cd8 100644
  
    const flushTextLines = (): void => {
      if (textLines.length === 0) return;
-@@ -455,6 +630,7 @@ export function DocMarkdownViewer({
+@@ -455,6 +686,7 @@ export function DocMarkdownViewer({
              `p-${String(blockIdx)}-${String(pIdx)}`,
              onNavigateSection,
              onNavigateDoc,
@@ -3535,7 +3687,7 @@ index 2730bd52..f80b8cd8 100644
            )}
          </p>,
        );
-@@ -468,6 +644,7 @@ export function DocMarkdownViewer({
+@@ -468,6 +700,7 @@ export function DocMarkdownViewer({
        `tbl-${String(blockIdx++)}`,
        onNavigateSection,
        onNavigateDoc,
@@ -3543,7 +3695,7 @@ index 2730bd52..f80b8cd8 100644
      );
      if (tableEl) {
        blocks.push(tableEl);
-@@ -503,7 +680,13 @@ export function DocMarkdownViewer({
+@@ -503,7 +736,13 @@ export function DocMarkdownViewer({
        }
        return paragraphs.map((p, idx) => (
          <p key={`${keySeed}-p-${String(idx)}`}>
@@ -3558,7 +3710,7 @@ index 2730bd52..f80b8cd8 100644
          </p>
        ));
      };
-@@ -586,6 +769,7 @@ export function DocMarkdownViewer({
+@@ -586,6 +825,7 @@ export function DocMarkdownViewer({
                  `${prefix}-${String(idx)}`,
                  onNavigateSection,
                  onNavigateDoc,
@@ -3566,7 +3718,7 @@ index 2730bd52..f80b8cd8 100644
                )}
                {entry.children[0] &&
                  renderListTree(
-@@ -754,13 +938,20 @@ export function DocMarkdownViewer({
+@@ -754,13 +994,20 @@ export function DocMarkdownViewer({
        const altText = standaloneImgMatch[1].trim();
        const safeSrc = resolveSafeDocImageUrl(standaloneImgMatch[2]);
        if (safeSrc) {
@@ -3588,7 +3740,7 @@ index 2730bd52..f80b8cd8 100644
                data-testid="doc-image"
              />
              {altText && (
-@@ -812,8 +1003,16 @@ export function DocMarkdownViewer({
+@@ -812,8 +1059,16 @@ export function DocMarkdownViewer({
            className={headingClassName}
            data-anchor-active={isHighlighted ? 'true' : undefined}
          >
@@ -3608,7 +3760,7 @@ index 2730bd52..f80b8cd8 100644
        );
        continue;
 diff --git a/kanban/web/src/features/docs-center/DocsCenterPage.css b/kanban/web/src/features/docs-center/DocsCenterPage.css
-index bfe2476b..299c7b5f 100644
+index bfe2476b1..299c7b5f7 100644
 --- a/kanban/web/src/features/docs-center/DocsCenterPage.css
 +++ b/kanban/web/src/features/docs-center/DocsCenterPage.css
 @@ -5,11 +5,13 @@
@@ -3773,7 +3925,7 @@ index bfe2476b..299c7b5f 100644
  }
  
 diff --git a/kanban/web/src/features/docs-center/DocsCenterPage.tsx b/kanban/web/src/features/docs-center/DocsCenterPage.tsx
-index 606093ee..fc0c7c02 100644
+index 606093eef..fc0c7c023 100644
 --- a/kanban/web/src/features/docs-center/DocsCenterPage.tsx
 +++ b/kanban/web/src/features/docs-center/DocsCenterPage.tsx
 @@ -9,7 +9,7 @@ import React, {
@@ -4230,7 +4382,7 @@ index 606093ee..fc0c7c02 100644
                  </li>
                ))}
 diff --git a/kanban/web/src/features/docs-center/HelpDrawer.css b/kanban/web/src/features/docs-center/HelpDrawer.css
-index 62f75525..4079f53d 100644
+index 62f75525e..4079f53da 100644
 --- a/kanban/web/src/features/docs-center/HelpDrawer.css
 +++ b/kanban/web/src/features/docs-center/HelpDrawer.css
 @@ -71,7 +71,7 @@
@@ -4261,7 +4413,7 @@ index 62f75525..4079f53d 100644
  }
  
 diff --git a/kanban/web/src/features/docs-center/HelpDrawer.tsx b/kanban/web/src/features/docs-center/HelpDrawer.tsx
-index 457e7896..4680a96e 100644
+index 457e78964..4680a96eb 100644
 --- a/kanban/web/src/features/docs-center/HelpDrawer.tsx
 +++ b/kanban/web/src/features/docs-center/HelpDrawer.tsx
 @@ -110,6 +110,11 @@ export function HelpDrawer({ arg, onClose }: HelpDrawerProps): JSX.Element {
@@ -4298,7 +4450,7 @@ index 457e7896..4680a96e 100644
  
 diff --git a/kanban/web/src/features/docs-center/__tests__/DocsA11yAudit.test.tsx b/kanban/web/src/features/docs-center/__tests__/DocsA11yAudit.test.tsx
 new file mode 100644
-index 00000000..963be596
+index 000000000..963be596a
 --- /dev/null
 +++ b/kanban/web/src/features/docs-center/__tests__/DocsA11yAudit.test.tsx
 @@ -0,0 +1,541 @@
@@ -4844,7 +4996,7 @@ index 00000000..963be596
 +  });
 +});
 diff --git a/kanban/web/src/features/docs/DocsMobileDiagramViewer.css b/kanban/web/src/features/docs/DocsMobileDiagramViewer.css
-index 3a26f00a..ec7255b5 100644
+index 3a26f00a1..ec7255b54 100644
 --- a/kanban/web/src/features/docs/DocsMobileDiagramViewer.css
 +++ b/kanban/web/src/features/docs/DocsMobileDiagramViewer.css
 @@ -11,25 +11,18 @@
@@ -4910,7 +5062,7 @@ index 3a26f00a..ec7255b5 100644
  }
  
 diff --git a/kanban/web/src/features/docs/DocsMobileDiagramViewer.tsx b/kanban/web/src/features/docs/DocsMobileDiagramViewer.tsx
-index 891f7999..99aadc25 100644
+index 891f79997..99aadc251 100644
 --- a/kanban/web/src/features/docs/DocsMobileDiagramViewer.tsx
 +++ b/kanban/web/src/features/docs/DocsMobileDiagramViewer.tsx
 @@ -25,6 +25,7 @@ import React, {
@@ -4991,7 +5143,7 @@ index 891f7999..99aadc25 100644
    // Apply CSSOM transform directly to satisfy CSP style-src 'self' (zero inline style attributes)
    useEffect(() => {
 diff --git a/kanban/web/src/features/docs/DocsWorkspaceView.css b/kanban/web/src/features/docs/DocsWorkspaceView.css
-index 7c5777a9..a7dca00c 100644
+index 7c5777a9f..a7dca00c6 100644
 --- a/kanban/web/src/features/docs/DocsWorkspaceView.css
 +++ b/kanban/web/src/features/docs/DocsWorkspaceView.css
 @@ -168,7 +168,7 @@
@@ -5022,7 +5174,7 @@ index 7c5777a9..a7dca00c 100644
  
  .docs-linked-title {
 diff --git a/kanban/web/src/features/docs/DocsWorkspaceView.tsx b/kanban/web/src/features/docs/DocsWorkspaceView.tsx
-index f2285c93..96c679c2 100644
+index f2285c933..96c679c21 100644
 --- a/kanban/web/src/features/docs/DocsWorkspaceView.tsx
 +++ b/kanban/web/src/features/docs/DocsWorkspaceView.tsx
 @@ -180,8 +180,20 @@ export function DocsWorkspaceView({ scope = 'project' }: DocsWorkspaceViewProps)
@@ -5049,7 +5201,7 @@ index f2285c93..96c679c2 100644
    useEffect(() => {
      function handleResize() {
 diff --git a/kanban/web/src/features/docs/__tests__/DocsMobileDiagramViewer.test.tsx b/kanban/web/src/features/docs/__tests__/DocsMobileDiagramViewer.test.tsx
-index 2ad6fdd1..c4eae630 100644
+index 2ad6fdd1b..c4eae6308 100644
 --- a/kanban/web/src/features/docs/__tests__/DocsMobileDiagramViewer.test.tsx
 +++ b/kanban/web/src/features/docs/__tests__/DocsMobileDiagramViewer.test.tsx
 @@ -47,24 +47,21 @@ describe('DocsMobileDiagramViewer (KAN-346)', () => {
@@ -5087,7 +5239,7 @@ index 2ad6fdd1..c4eae630 100644
      // 2. Open full-screen overlay modal
      const handleClose = vi.fn();
 diff --git a/kanban/web/src/features/drawer-actions/drawerActions.css b/kanban/web/src/features/drawer-actions/drawerActions.css
-index 813267fe..ff90f8b1 100644
+index 813267fe4..ff90f8b1d 100644
 --- a/kanban/web/src/features/drawer-actions/drawerActions.css
 +++ b/kanban/web/src/features/drawer-actions/drawerActions.css
 @@ -226,7 +226,7 @@
@@ -5100,7 +5252,7 @@ index 813267fe..ff90f8b1 100644
  
  .link-item-title {
 diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.css b/kanban/web/src/features/drawer-rail/PropertiesRail.css
-index e549ee70..656c0bb9 100644
+index e549ee70e..656c0bb9e 100644
 --- a/kanban/web/src/features/drawer-rail/PropertiesRail.css
 +++ b/kanban/web/src/features/drawer-rail/PropertiesRail.css
 @@ -353,7 +353,7 @@
@@ -5122,7 +5274,7 @@ index e549ee70..656c0bb9 100644
  }
  
 diff --git a/kanban/web/src/features/drawer/useFocusTrap.ts b/kanban/web/src/features/drawer/useFocusTrap.ts
-index 230825d1..ba955a52 100644
+index 230825d19..ba955a524 100644
 --- a/kanban/web/src/features/drawer/useFocusTrap.ts
 +++ b/kanban/web/src/features/drawer/useFocusTrap.ts
 @@ -115,6 +115,24 @@ function resolveInitialFocusTarget(
@@ -5178,7 +5330,7 @@ index 230825d1..ba955a52 100644
          return;
        }
 diff --git a/kanban/web/src/features/gates/gates.css b/kanban/web/src/features/gates/gates.css
-index 343f0c52..95a9c2dd 100644
+index 343f0c526..95a9c2dd1 100644
 --- a/kanban/web/src/features/gates/gates.css
 +++ b/kanban/web/src/features/gates/gates.css
 @@ -119,7 +119,7 @@
@@ -5209,7 +5361,7 @@ index 343f0c52..95a9c2dd 100644
  }
  
 diff --git a/kanban/web/src/features/notifications/NotificationsBell.css b/kanban/web/src/features/notifications/NotificationsBell.css
-index 94685bfc..03f33be4 100644
+index 94685bfcc..03f33be45 100644
 --- a/kanban/web/src/features/notifications/NotificationsBell.css
 +++ b/kanban/web/src/features/notifications/NotificationsBell.css
 @@ -105,7 +105,7 @@
@@ -5239,7 +5391,7 @@ index 94685bfc..03f33be4 100644
  
  .kb-notif-summary {
 diff --git a/kanban/web/src/features/oauth/DeviceActivatePage.tsx b/kanban/web/src/features/oauth/DeviceActivatePage.tsx
-index 77aad03b..e1a28c56 100644
+index 77aad03b1..e1a28c566 100644
 --- a/kanban/web/src/features/oauth/DeviceActivatePage.tsx
 +++ b/kanban/web/src/features/oauth/DeviceActivatePage.tsx
 @@ -257,16 +257,17 @@ export function DeviceActivatePage(): JSX.Element {
@@ -5275,7 +5427,7 @@ index 77aad03b..e1a28c56 100644
    );
  }
 diff --git a/kanban/web/src/features/public-share/PublicIssueDrawer.css b/kanban/web/src/features/public-share/PublicIssueDrawer.css
-index ed7622b7..15e26452 100644
+index ed7622b7d..15e264527 100644
 --- a/kanban/web/src/features/public-share/PublicIssueDrawer.css
 +++ b/kanban/web/src/features/public-share/PublicIssueDrawer.css
 @@ -223,7 +223,7 @@
@@ -5288,7 +5440,7 @@ index ed7622b7..15e26452 100644
    font-weight: 600;
    text-decoration: none;
 diff --git a/kanban/web/src/features/public-share/PublicShareShellRoute.css b/kanban/web/src/features/public-share/PublicShareShellRoute.css
-index 50dcaff9..ecf4c435 100644
+index 50dcaff93..ecf4c4356 100644
 --- a/kanban/web/src/features/public-share/PublicShareShellRoute.css
 +++ b/kanban/web/src/features/public-share/PublicShareShellRoute.css
 @@ -585,7 +585,7 @@
@@ -5328,7 +5480,7 @@ index 50dcaff9..ecf4c435 100644
    text-decoration: none;
    border-radius: var(--radius-sm, 4px);
 diff --git a/kanban/web/src/features/rbac/RbacPolicyBuilder.css b/kanban/web/src/features/rbac/RbacPolicyBuilder.css
-index 53f1e178..f4b70604 100644
+index 53f1e1785..f4b70604b 100644
 --- a/kanban/web/src/features/rbac/RbacPolicyBuilder.css
 +++ b/kanban/web/src/features/rbac/RbacPolicyBuilder.css
 @@ -146,7 +146,7 @@
@@ -5377,7 +5529,7 @@ index 53f1e178..f4b70604 100644
  }
  
 diff --git a/kanban/web/src/features/settings/AgentOnboardingPromptCard.css b/kanban/web/src/features/settings/AgentOnboardingPromptCard.css
-index 23044a2d..ab1c4395 100644
+index 23044a2d2..ab1c43958 100644
 --- a/kanban/web/src/features/settings/AgentOnboardingPromptCard.css
 +++ b/kanban/web/src/features/settings/AgentOnboardingPromptCard.css
 @@ -368,7 +368,7 @@
@@ -5399,7 +5551,7 @@ index 23044a2d..ab1c4395 100644
    align-self: flex-start;
    border-radius: 4px;
 diff --git a/kanban/web/src/features/settings/ConnectOAuthAppModal.css b/kanban/web/src/features/settings/ConnectOAuthAppModal.css
-index d3c4974e..760d2617 100644
+index d3c4974e0..760d2617d 100644
 --- a/kanban/web/src/features/settings/ConnectOAuthAppModal.css
 +++ b/kanban/web/src/features/settings/ConnectOAuthAppModal.css
 @@ -276,7 +276,7 @@
@@ -5412,7 +5564,7 @@ index d3c4974e..760d2617 100644
    font-weight: 600;
  }
 diff --git a/kanban/web/src/features/settings/McpAccessStudio.css b/kanban/web/src/features/settings/McpAccessStudio.css
-index 7c48679e..1fcc983e 100644
+index 7c48679e9..1fcc983ed 100644
 --- a/kanban/web/src/features/settings/McpAccessStudio.css
 +++ b/kanban/web/src/features/settings/McpAccessStudio.css
 @@ -225,7 +225,7 @@
@@ -5470,7 +5622,7 @@ index 7c48679e..1fcc983e 100644
    text-decoration: none;
  }
 diff --git a/kanban/web/src/features/settings/PersonalSettingsPage.css b/kanban/web/src/features/settings/PersonalSettingsPage.css
-index cb936912..836fd9e9 100644
+index cb9369121..836fd9e98 100644
 --- a/kanban/web/src/features/settings/PersonalSettingsPage.css
 +++ b/kanban/web/src/features/settings/PersonalSettingsPage.css
 @@ -1061,7 +1061,7 @@
@@ -5483,7 +5635,7 @@ index cb936912..836fd9e9 100644
    font-size: var(--text-sm);
    font-weight: 500;
 diff --git a/kanban/web/src/features/settings/ProjectPublicSharePanel.css b/kanban/web/src/features/settings/ProjectPublicSharePanel.css
-index 44ab7b92..d49239c8 100644
+index 44ab7b924..d49239c89 100644
 --- a/kanban/web/src/features/settings/ProjectPublicSharePanel.css
 +++ b/kanban/web/src/features/settings/ProjectPublicSharePanel.css
 @@ -232,7 +232,7 @@
@@ -5496,7 +5648,7 @@ index 44ab7b92..d49239c8 100644
    font-weight: 600;
    text-decoration: none;
 diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.css b/kanban/web/src/features/settings/ProjectSettingsPage.css
-index febb0177..17ec11cb 100644
+index febb0177d..17ec11cbe 100644
 --- a/kanban/web/src/features/settings/ProjectSettingsPage.css
 +++ b/kanban/web/src/features/settings/ProjectSettingsPage.css
 @@ -220,7 +220,7 @@
@@ -5509,7 +5661,7 @@ index febb0177..17ec11cb 100644
    font-weight: 600;
  }
 diff --git a/kanban/web/src/features/settings/WorkspaceSettingsPage.css b/kanban/web/src/features/settings/WorkspaceSettingsPage.css
-index 979f2bc5..0aaf502f 100644
+index 979f2bc51..0aaf502f3 100644
 --- a/kanban/web/src/features/settings/WorkspaceSettingsPage.css
 +++ b/kanban/web/src/features/settings/WorkspaceSettingsPage.css
 @@ -247,7 +247,7 @@
@@ -5522,7 +5674,7 @@ index 979f2bc5..0aaf502f 100644
    cursor: pointer;
    font: inherit;
 diff --git a/kanban/web/src/features/standalone/StandaloneStatusPanel.css b/kanban/web/src/features/standalone/StandaloneStatusPanel.css
-index b8784851..c94fbd1e 100644
+index b8784851c..c94fbd1ec 100644
 --- a/kanban/web/src/features/standalone/StandaloneStatusPanel.css
 +++ b/kanban/web/src/features/standalone/StandaloneStatusPanel.css
 @@ -487,7 +487,7 @@
@@ -5535,7 +5687,7 @@ index b8784851..c94fbd1e 100644
    font-weight: 500;
    cursor: pointer;
 diff --git a/kanban/web/src/features/timeline/calendarTimeline.css b/kanban/web/src/features/timeline/calendarTimeline.css
-index 5ee3342e..8b24aa14 100644
+index 5ee3342e7..8b24aa14c 100644
 --- a/kanban/web/src/features/timeline/calendarTimeline.css
 +++ b/kanban/web/src/features/timeline/calendarTimeline.css
 @@ -144,7 +144,7 @@
@@ -5584,7 +5736,7 @@ index 5ee3342e..8b24aa14 100644
  }
  
 diff --git a/kanban/web/src/features/views/CsvImportExportModal.css b/kanban/web/src/features/views/CsvImportExportModal.css
-index 46200172..c2478173 100644
+index 46200172a..c2478173e 100644
 --- a/kanban/web/src/features/views/CsvImportExportModal.css
 +++ b/kanban/web/src/features/views/CsvImportExportModal.css
 @@ -291,7 +291,7 @@
@@ -5606,7 +5758,7 @@ index 46200172..c2478173 100644
  
  .kb-csv-action-badge--error {
 diff --git a/kanban/web/src/features/views/IssueNavigatorBar.css b/kanban/web/src/features/views/IssueNavigatorBar.css
-index d4dd9dd5..eabb1119 100644
+index d4dd9dd5c..eabb1119f 100644
 --- a/kanban/web/src/features/views/IssueNavigatorBar.css
 +++ b/kanban/web/src/features/views/IssueNavigatorBar.css
 @@ -539,7 +539,7 @@
@@ -5619,7 +5771,7 @@ index d4dd9dd5..eabb1119 100644
    font-family: var(--font-sans);
    font-size: 11px;
 diff --git a/kanban/web/src/features/views/ProjectSavedViewsView.css b/kanban/web/src/features/views/ProjectSavedViewsView.css
-index dac54ef2..0900dd6c 100644
+index dac54ef2c..0900dd6cf 100644
 --- a/kanban/web/src/features/views/ProjectSavedViewsView.css
 +++ b/kanban/web/src/features/views/ProjectSavedViewsView.css
 @@ -66,7 +66,7 @@
@@ -5650,7 +5802,7 @@ index dac54ef2..0900dd6c 100644
  }
  
 diff --git a/kanban/web/src/features/views/boardView.css b/kanban/web/src/features/views/boardView.css
-index 9e04f416..0150e311 100644
+index 9e04f416d..0150e3116 100644
 --- a/kanban/web/src/features/views/boardView.css
 +++ b/kanban/web/src/features/views/boardView.css
 @@ -133,7 +133,7 @@
@@ -5681,7 +5833,7 @@ index 9e04f416..0150e311 100644
  }
  
 diff --git a/kanban/web/src/features/views/filterBulk.css b/kanban/web/src/features/views/filterBulk.css
-index d4844ee8..71b7d647 100644
+index d4844ee8b..71b7d6476 100644
 --- a/kanban/web/src/features/views/filterBulk.css
 +++ b/kanban/web/src/features/views/filterBulk.css
 @@ -187,7 +187,7 @@
@@ -5694,7 +5846,7 @@ index d4844ee8..71b7d647 100644
  
  .filter-chips-row {
 diff --git a/kanban/web/src/features/views/listTable.css b/kanban/web/src/features/views/listTable.css
-index 89526c57..f7836f1e 100644
+index 89526c57d..f7836f1ee 100644
 --- a/kanban/web/src/features/views/listTable.css
 +++ b/kanban/web/src/features/views/listTable.css
 @@ -256,7 +256,7 @@
@@ -5716,7 +5868,7 @@ index 89526c57..f7836f1e 100644
    font-weight: 500;
    cursor: pointer;
 diff --git a/kanban/web/src/features/workflows/workflows.css b/kanban/web/src/features/workflows/workflows.css
-index 3fcb01fa..bf3a8e91 100644
+index 3fcb01fa8..bf3a8e91f 100644
 --- a/kanban/web/src/features/workflows/workflows.css
 +++ b/kanban/web/src/features/workflows/workflows.css
 @@ -226,7 +226,7 @@
@@ -5756,7 +5908,7 @@ index 3fcb01fa..bf3a8e91 100644
  }
  
 diff --git a/kanban/web/src/styles/base.css b/kanban/web/src/styles/base.css
-index 825721a4..3a402106 100644
+index 825721a4e..3a402106f 100644
 --- a/kanban/web/src/styles/base.css
 +++ b/kanban/web/src/styles/base.css
 @@ -29,7 +29,7 @@ body {
@@ -5805,7 +5957,7 @@ index 825721a4..3a402106 100644
 +  outline-offset: 2px;
 +}
 diff --git a/kanban/web/src/styles/fonts.css b/kanban/web/src/styles/fonts.css
-index bf0c1371..43e76649 100644
+index bf0c1371b..43e766492 100644
 --- a/kanban/web/src/styles/fonts.css
 +++ b/kanban/web/src/styles/fonts.css
 @@ -6,6 +6,15 @@
@@ -5838,7 +5990,7 @@ index bf0c1371..43e76649 100644
 +  size-adjust: 100%;
 +}
 diff --git a/kanban/web/src/styles/theme.css b/kanban/web/src/styles/theme.css
-index e6b7dce3..0dfa12a6 100644
+index e6b7dce3e..0dfa12a68 100644
 --- a/kanban/web/src/styles/theme.css
 +++ b/kanban/web/src/styles/theme.css
 @@ -19,6 +19,7 @@
@@ -5869,7 +6021,7 @@ index e6b7dce3..0dfa12a6 100644
      --warn-bg: #451a03;
      --warn-fg: #fde68a;
 diff --git a/kanban/web/src/styles/theme.test.ts b/kanban/web/src/styles/theme.test.ts
-index 018004a3..834d6cc6 100644
+index 018004a3c..834d6cc69 100644
 --- a/kanban/web/src/styles/theme.test.ts
 +++ b/kanban/web/src/styles/theme.test.ts
 @@ -123,6 +123,12 @@ describe('Semantic Theme and Color Contrast (theme.css)', () => {

@@ -41,4 +41,4 @@ All Round 4 Clean-Room Reality Checker findings (`C1`, `C2`, `M1`, `M2`, `M3`, `
 6. **Verification Summary (at code SHA `fdea359ae5128542486c38a30b1a68ff03fd693a`):**
    - `uv run pytest scripts/tests/test_drain_cancelled_gate_queue.py -W error --cov=scripts.drain_cancelled_gate_queue --cov-branch`: `40 passed in 11.52s`, exact combined stmt+branch coverage `98.11% (2081/2121)`, `EXIT=0`.
    - `ruff check`, `ruff format --check`, `mypy`, `check_no_dashes --all`, `secret_scan_gate.py --full-history`: all `EXIT=0`.
-   - `docs/qa/KAN-910/api-specialist-review.md`: marked `Pending Round 7 backend-architect review`.
+   - `docs/qa/KAN-910/api-specialist-review.md`: verbatim Round 8 `backend-architect` `APPROVED` review.

@@ -34,7 +34,7 @@ All 5 Turn-1 rows point to non-QA repository files with `<80`-line slices:
 - `docs/qa/KAN-886/build-check.txt` - Explicit `$ <command>` invocations and individual `EXIT=0` codes for `sync_wiki_bundle`, `check_docs_taxonomy`, `ruff`, `mypy`, `lint-imports`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `check_no_dashes --all`, and `secret_scan_gate.py` (`--full-history` and `--staged`).
 - `docs/qa/KAN-886/test-results.json` - Ticket-isolated Playwright E2E JSON test report strictly from `feature-comparison-telemetry.spec.ts` (`6 passed` across `desktop`, `tablet-portrait`, and `mobile`).
 - `docs/qa/KAN-886/api-specialist-review.md` - `N/A - Documentation & Wiki Sync Ticket`.
-- `docs/qa/KAN-886/ui-specialist-review.md` - UI specialist review record (awaiting fresh Round 2 native `ui-designer` / `ux-architect` review post `b-a11y` merge).
+- `docs/qa/KAN-886/ui-specialist-review.md` - Verbatim combined Round 2 `ux-architect` + Round 5 `ui-designer` `APPROVED` reviews.
 - Annotated Playwright screenshots (`15` valid IHDR PNGs):
   - `docs/qa/KAN-886/screenshots/01-sec6-telemetry-non-goals-light-desktop.png`
   - `docs/qa/KAN-886/screenshots/01-sec6-telemetry-non-goals-light-tablet-portrait.png`

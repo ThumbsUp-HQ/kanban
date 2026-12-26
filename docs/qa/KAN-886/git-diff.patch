@@ -1,66 +1,5 @@
-diff --git a/README.md b/README.md
-index f3aa944b..5744acc7 100644
---- a/README.md
-+++ b/README.md
-@@ -9,7 +9,7 @@ Run an Apache-2.0 engineering workspace with Google/OIDC SSO, Passkeys, database
- [![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
- [![Combined Coverage (>=95% Gate)](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=coverage)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
- 
--> **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
-+> **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss://<authority>` when `KB_PUBLIC_ORIGIN` is configured, `'self' wss:` baseline fallback) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
- 
- [Getting Started](#getting-started) | [Quick Start (60s)](#quick-start-in-60-seconds) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Import Jira/Linear/GitHub](#1-click-switching-from-jira-linear-github-issues-and-plane) | [Compare Trackers](#compare-kanban-against-other-trackers) | [Documentation Map](#documentation-map) | [Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) | [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) | [CI/CD Status](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions) | [Architecture](#system-architecture) | [Engineering & CI/CD](#how-we-engineer-and-certify-every-commit) | [Local Dev & CLI](#local-development-and-cli-validation)
- 
-@@ -174,7 +174,7 @@ Switch the same backlog across **Board**, **List**, **Table** (inline editing),
- | ![2D swimlane board grouped by State and Priority with Urgent and High filters](kanban/web/public/docs-images/29-filter-and-2d-swimlanes.png) | ![Fullscreen work item view with Activity tabs, comment composer, and Custom Fields rail](kanban/web/public/docs-images/39-fullscreen-issue-view.png) | ![Promote Sticky to Document modal preserving explicit ACL grants with Markdown and Mermaid preview](kanban/web/public/docs-images/40-ai-sticky-doc-promotion-modal.png) |
- 
- ### 2. Coding Agents Without Token Bloat or Per-Seat AI Fees
--Typical MCP wrappers dump 50 to 120+ raw REST endpoints (30,000+ schema tokens) into your coding agent. 👍kanban splits **25 intent-driven tools** across **3 isolated surfaces** (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), returning compact YAML (`>=78%` fewer tokens than raw JSON) with `summary`, `standard`, and `full` detail tiers. Bring your own OpenAI or Gemini key or run 100% offline with Ollama, and attach background read-only Git QA gates that check unfinished tickets and bounce incomplete work back to `In Progress` before `Done`.
-+Typical MCP wrappers dump 50 to 120+ raw REST endpoints (30,000+ schema tokens) into your coding agent. 👍kanban splits **24 intent-driven tools** across **3 isolated surfaces** (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), returning compact YAML (`>=78%` fewer tokens than raw JSON) with `summary`, `standard`, and `full` detail tiers. Bring your own OpenAI or Gemini key or run 100% offline with Ollama, and attach background read-only Git QA gates that check unfinished tickets and bounce incomplete work back to `In Progress` before `Done`.
- 
- | 1-Click MCP Snippets for Every Agent | Automated Read-Only "Done" QA Gate |
- | :---: | :---: |
-@@ -211,7 +211,7 @@ Read the full step-by-step recipes in **[Importing from Jira, Linear, GitHub Iss
- | **License & Self-Hosting** | ✅ Apache-2.0 | ❌ SaaS only | ❌ SaaS only | ⚠️ AGPLv3 CE / Paid | ⚠️ Proprietary | ✅ Apache-2.0 |
- | **OIDC, LDAPS & Passkeys** | ✅ Free in core | 💸 Guard add-on | 💰 Enterprise SSO | 💰 Paid tiers | 💰 Enterprise SSO | ❌ Local single-user |
- | **DB Tenant Isolation & Audit Log** | ✅ Postgres RLS + SHA-256 | 💰 Guard audit logs | 💰 Enterprise only | 💰 Paid tiers | 💰 Enterprise only | ❌ Local SQLite |
--| **Low-Token Agent MCP** | ✅ 25 tools / 3 surfaces | 🆓🔌 Rovo MCP | ✅ Remote MCP | 🆓🔌 External (`~30`) | 🆓🔌 52 tools default | ✅ Built-in `--mcp` |
-+| **Low-Token Agent MCP** | ✅ 24 tools / 3 surfaces | 🆓🔌 Rovo MCP | ✅ Remote MCP | 🆓🔌 External (`~30`) | 🆓🔌 52 tools default | ✅ Built-in `--mcp` |
- | **BYOK + Air-Gap Local AI** | ✅ OpenAI/Gemini + Ollama | 💰 + 💸 Rovo credits | 💰 Business+ AI | 💰 Air-gap Enterprise | ⚠️ Copilot capped/paid | ✅ Local agent CLIs |
- | **Read-Only "Done" QA Gates** | ✅ Built-in (`⏳🤖` hold) | ❌ Paid rules | ❌ Webhooks | ❌ Paid workflows | 💸 Actions / Rulesets | ⚠️ RW worktrees |
- | **5 Views + Stickies-to-Docs** | ✅ 5 Views + Stickies->Docs | ⚠️ Split Confluence | ⚠️ 250-doc free cap | ⚠️ Adv. Wiki paid | ⚠️ 3 Views | ⚠️ Remote only |
-@@ -243,7 +243,7 @@ flowchart LR
-     Humans["Humans (React 19 SPA)"] -->|"HTTPS / WS / SSE"| WebAPI["kanban/ (FastAPI, Auth, Views, Sandboxes)"]
-     Agents["MCP Clients & CLI Runners"] -->|"Streamable HTTP 2025-06-18"| MCP["mcp/ (/mcp/agent, /mcp/docs, /mcp/admin)"]
-     MCP -->|"Service & OBO Context"| WebAPI
--    AgentRT["agent/ (OpenAI, Gemini, Ollama, cli_pipe, Sparkle)"] -->|"25 Intent YAML Tools"| MCP
-+    AgentRT["agent/ (OpenAI, Gemini, Ollama, cli_pipe, Sparkle)"] -->|"24 Intent YAML Tools"| MCP
-     WebAPI -->|"Bound RLS Session (kanban_app)"| DB["database/ (PG16 + pgvector, FORCE RLS, UOG)"]
-     WebAPI -->|"Tier A / Tier B"| Sandbox["Wasmtime & nsjail (:ro Repo Mounts)"]
- ```
-@@ -252,9 +252,9 @@ In the 5-network multi-container Compose stack (`docker-compose.yml`), `mcp-serv
- 
- | Package | Responsibility | Key Invariants |
- | :--- | :--- | :--- |
--| **`database/`** | 101 SQLAlchemy 2.0 models, 131 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
-+| **`database/`** | 101 SQLAlchemy 2.0 models, 135 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
- | **`kanban/`** | FastAPI app (`332` paths, `439` operations, `469` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
--| **`mcp/`** | 3 isolated Streamable HTTP surfaces (`10` agent + `3` docs + `12` admin = `25` tools), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` detail-tier (LOD) YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
-+| **`mcp/`** | 3 isolated Streamable HTTP surfaces (`9` agent + `3` docs + `12` admin = `24` tools), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` detail-tier (LOD) YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
- | **`agent/`** | LLM `ProviderRouter` (`openai`, `gemini`, `ollama`, `fixture`), Inline Editor AI Autocomplete (Sparkle `1.5s` cloud / `3s` Ollama), stdin-pipe CLI & mTLS `remote_runner` | `AirGapGuard` fail-closed egress, direct stdin-pipe `execve`, `kanban-agent validate-*` offline test workbench |
- 
- ---
-@@ -265,7 +265,7 @@ Primary source control and continuous integration run on our self-hosted **[Forg
- 
- [![Python 3.12+ | FastAPI](https://img.shields.io/badge/Python-3.12%2B%20%7C%20FastAPI-009688?style=flat-square&labelColor=111827)](./pyproject.toml)
- [![PostgreSQL 16 | FORCE RLS](https://img.shields.io/badge/PostgreSQL%2016-FORCE%20RLS-336791?style=flat-square&labelColor=111827)](./docs/SECURITY.md)
--[![MCP 2025-06-18 | 3 Surfaces | 25 Tools](https://img.shields.io/badge/MCP%202025--06--18-3%20Surfaces%20%7C%2025%20Tools-6f42c1?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/wiki/Connecting-Coding-Agents-via-MCP)
-+[![MCP 2025-06-18 | 3 Surfaces | 24 Tools](https://img.shields.io/badge/MCP%202025--06--18-3%20Surfaces%20%7C%2024%20Tools-6f42c1?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/wiki/Connecting-Coding-Agents-via-MCP)
- [![Dash CI: 12-Job Verified Logs](https://img.shields.io/badge/Dash%20CI-12--Job%20Verified%20Logs-16a34a?style=flat-square&labelColor=111827)](https://dash.hackedyour.info)
- [![STRIDE & FORCE RLS Security Gate](https://img.shields.io/badge/Security%20Gate-STRIDE%20%26%20FORCE%20RLS-15803d?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
- [![<20ms RLS SLA Perf Budgets](https://img.shields.io/badge/Perf%20Budgets-%3C20ms%20RLS%20SLA-0f766e?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
 diff --git a/docs/FEATURE_COMPARISON.md b/docs/FEATURE_COMPARISON.md
-index 099ffc77..88c852ea 100644
+index 099ffc77a..88c852ead 100644
 --- a/docs/FEATURE_COMPARISON.md
 +++ b/docs/FEATURE_COMPARISON.md
 @@ -49,7 +49,7 @@ Vibe Kanban and OpenAI Symphony are permissive `Apache-2.0` (`✅`): Vibe Kanban
@@ -99,7 +38,7 @@ index 099ffc77..88c852ea 100644
 -| **7. Telemetry & Usage Data Collection** | 🔗 Companion | **FOSS:** OpenTelemetry Collector (`Apache-2.0`), Prometheus + Grafana (`Apache-2.0` / `AGPLv3`), Umami (`MIT`), Plausible CE (`AGPLv3`). **Commercial:** Datadog, PostHog Cloud, Sentry SaaS | Keep `👍kanban` zero-telemetry (`connect-src 'self' wss:` and `KB_AIR_GAP_MODE=true`); collect infrastructure metrics at your reverse proxy or container host via OpenTelemetry/Prometheus, or self-host Umami/Plausible behind your own domain if web analytics are required. |
 +| **7. Telemetry & Usage Data Collection** | 🔗 Companion | **FOSS:** OpenTelemetry Collector (`Apache-2.0`), Prometheus + Grafana (`Apache-2.0` / `AGPLv3`), Umami (`MIT`), Plausible CE (`AGPLv3`). **Commercial:** Datadog, PostHog Cloud, Sentry SaaS | Keep `👍kanban` zero-telemetry (`connect-src 'self' wss://<authority>` via `KB_PUBLIC_ORIGIN` and `KB_AIR_GAP_MODE=true`); collect infrastructure metrics at your reverse proxy or container host via OpenTelemetry/Prometheus, or self-host Umami/Plausible behind your own domain if web analytics are required. |
 diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
-index 6095baa4..ce36796a 100644
+index 6095baa4c..300f87d72 100644
 --- a/kanban/tests/test_feature_comparison_parity.py
 +++ b/kanban/tests/test_feature_comparison_parity.py
 @@ -255,8 +255,22 @@ def test_feature_comparison_tables_and_shipped_status() -> None:
@@ -148,7 +87,7 @@ index 6095baa4..ce36796a 100644
      versions_dir = ROOT_DIR / "database" / "migrations" / "versions"
      alembic_files = [f for f in versions_dir.glob("*.py") if not f.name.endswith("__init__.py")]
 -    assert len(sql_up_files) >= 96, f"Expected >=96 SQL up files, got {len(sql_up_files)}"
-+    assert len(sql_up_files) == 135, f"Expected 135 SQL up files, got {len(sql_up_files)}"
++    assert len(sql_up_files) == 136, f"Expected 136 SQL up files, got {len(sql_up_files)}"
      assert len(alembic_files) == len(sql_up_files), (
          f"Expected {len(sql_up_files)} Alembic versions, got {len(alembic_files)}"
      )
@@ -157,16 +96,16 @@ index 6095baa4..ce36796a 100644
      readme_text = README_PATH.read_text(encoding="utf-8")
      assert "101 SQLAlchemy 2.0 models" in readme_text
 -    assert "131 Alembic single-head migrations" in readme_text
-+    assert "135 Alembic single-head migrations" in readme_text
++    assert "136 Alembic single-head migrations" in readme_text
      assert "332" in readme_text
      assert "439" in readme_text
      assert "469" in readme_text
 diff --git a/kanban/web/e2e/docs/feature-comparison-telemetry.spec.ts b/kanban/web/e2e/docs/feature-comparison-telemetry.spec.ts
 new file mode 100644
-index 00000000..438ab771
+index 000000000..e9ad3e82c
 --- /dev/null
 +++ b/kanban/web/e2e/docs/feature-comparison-telemetry.spec.ts
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,293 @@
 +/**
 + * Playwright visual proof for KAN-886 verifying that the offline Docs Center
 + * renders Section 6 ("When 👍kanban Is Not the Right Fit") with all 7 Non-Goal
@@ -280,13 +219,29 @@ index 00000000..438ab771
 +
 +    if (testInfo.project.name === 'mobile') {
 +      await sec6Table.evaluate((el) => {
-+        const col4 = el.querySelector('th:nth-child(4), td:nth-child(4)');
-+        if (col4) {
-+          el.scrollLeft = Math.max(0, (col4 as HTMLElement).offsetLeft - 8);
++        const rowEl = el.querySelector('tbody tr:last-child') ?? el.querySelector('tr:last-child');
++        const sticky = rowEl?.querySelector('td:first-child')?.getBoundingClientRect();
++        const col4 = rowEl?.querySelector('td:nth-child(4)')?.getBoundingClientRect();
++        if (sticky && col4) {
++          const delta = col4.left - sticky.right - 4;
++          el.scrollTo({ left: Math.max(0, el.scrollLeft + delta), behavior: 'instant' });
 +        } else {
-+          el.scrollLeft = Math.round(el.scrollWidth * 0.35);
++          el.scrollTo({ left: Math.round(el.scrollWidth * 0.35), behavior: 'instant' });
 +        }
 +      });
++      const col6Rect = await sec6Table.evaluate((el) => {
++        const rowEl = el.querySelector('tbody tr:last-child') ?? el.querySelector('tr:last-child');
++        const sticky = rowEl?.querySelector('td:first-child')?.getBoundingClientRect();
++        const col4 = rowEl?.querySelector('td:nth-child(4)')?.getBoundingClientRect();
++        const col6 = rowEl?.querySelector('td:nth-child(6)')?.getBoundingClientRect();
++        return {
++          scrollLeft: el.scrollLeft,
++          stickyRight: sticky?.right ?? 0,
++          col4Left: col4?.left ?? 0,
++          col6Left: col6?.left ?? 0,
++        };
++      });
++      expect(col6Rect.col6Left, JSON.stringify(col6Rect)).toBeGreaterThanOrEqual(col6Rect.stickyRight - 1);
 +      await annotatedScreenshot(page, testInfo, {
 +        name: '02-sec6-telemetry-cols-4-6-light',
 +        annotations: [
@@ -300,15 +255,34 @@ index 00000000..438ab771
 +      });
 +
 +      await sec6Table.evaluate((el) => {
-+        el.scrollLeft = el.scrollWidth;
++        const rowEl = el.querySelector('tbody tr:last-child') ?? el.querySelector('tr:last-child');
++        const sticky = rowEl?.querySelector('td:first-child')?.getBoundingClientRect();
++        const col7 = rowEl?.querySelector('td:nth-child(7)')?.getBoundingClientRect();
++        if (sticky && col7) {
++          const delta = col7.left - sticky.right - 4;
++          el.scrollTo({ left: Math.max(0, el.scrollLeft + delta), behavior: 'instant' });
++        } else {
++          el.scrollTo({ left: el.scrollWidth, behavior: 'instant' });
++        }
 +      });
++      const col7Rect = await sec6Table.evaluate((el) => {
++        const rowEl = el.querySelector('tbody tr:last-child') ?? el.querySelector('tr:last-child');
++        const sticky = rowEl?.querySelector('td:first-child')?.getBoundingClientRect();
++        const col7 = rowEl?.querySelector('td:nth-child(7)')?.getBoundingClientRect();
++        return {
++          scrollLeft: el.scrollLeft,
++          stickyRight: sticky?.right ?? 0,
++          col7Left: col7?.left ?? 0,
++        };
++      });
++      expect(col7Rect.col7Left, JSON.stringify(col7Rect)).toBeGreaterThanOrEqual(col7Rect.stickyRight - 1);
 +      await annotatedScreenshot(page, testInfo, {
 +        name: '02-sec6-telemetry-cols-7-9-light',
 +        annotations: [
 +          {
 +            selector: `${TELEMETRY_ROW_SELECTOR} td:nth-child(7)`,
-+            label: 'Cols 7-9: Symphony, Businessmap, Codebeamer',
-+            note: 'OpenAI Symphony ❌ (symmetric with 👍kanban)',
++            label: 'Cols 7-8: OpenAI Symphony ❌ & Businessmap ✅',
++            note: 'OpenAI Symphony matches 👍kanban ❌ (Col 9 sits right of 390px)',
 +            badgeOffset: { dx: 0, dy: -26 },
 +          },
 +        ],
@@ -335,15 +309,50 @@ index 00000000..438ab771
 +        has: page.locator(ROUTING_ROW_SELECTOR),
 +      }).first();
 +      await routingTable.evaluate((el) => {
-+        el.scrollLeft = el.scrollWidth;
++        const rows = Array.from(el.querySelectorAll('tbody tr'));
++        const targetRow = rows.find((tr) =>
++          /Telemetry|Observability|OpenTelemetry/i.test(tr.textContent),
++        );
++        const col4 = targetRow?.querySelector('td:nth-child(4)')?.getBoundingClientRect();
++        const box = el.getBoundingClientRect();
++        if (col4) {
++          const delta = col4.left - box.left - 8;
++          el.scrollTo({ left: Math.max(0, el.scrollLeft + delta), behavior: 'instant' });
++        } else {
++          el.scrollTo({ left: el.scrollWidth, behavior: 'instant' });
++        }
 +      });
++      const col4Check = await routingTable.evaluate((el) => {
++        const rows = Array.from(el.querySelectorAll('tbody tr'));
++        const targetRow = rows.find((tr) =>
++          /Telemetry|Observability|OpenTelemetry/i.test(tr.textContent),
++        );
++        const col4El = targetRow?.querySelector('td:nth-child(4)');
++        const col4 = col4El?.getBoundingClientRect();
++        const box = el.getBoundingClientRect();
++        const text = col4El?.textContent ?? '';
++        return {
++          inFrame: Boolean(col4 && col4.left >= box.left - 1 && col4.right <= box.right + 16),
++          hasConnectSrc: text.includes("connect-src 'self' wss://<authority>"),
++          hasPublicOrigin: text.includes('KB_PUBLIC_ORIGIN'),
++          hasAirGap: text.includes('KB_AIR_GAP_MODE=true'),
++          col4Left: col4?.left ?? -1,
++          col4Right: col4?.right ?? -1,
++          boxLeft: box.left,
++          boxRight: box.right,
++        };
++      });
++      expect(col4Check.inFrame, JSON.stringify(col4Check)).toBe(true);
++      expect(col4Check.hasConnectSrc, JSON.stringify(col4Check)).toBe(true);
++      expect(col4Check.hasPublicOrigin, JSON.stringify(col4Check)).toBe(true);
++      expect(col4Check.hasAirGap, JSON.stringify(col4Check)).toBe(true);
 +      await annotatedScreenshot(page, testInfo, {
 +        name: '03-sec6-routing-row-7-cols-3-4-light',
 +        annotations: [
 +          {
 +            selector: `${ROUTING_ROW_SELECTOR} td:nth-child(4)`,
-+            label: 'Routing Cols 3-4: Pairing Guidance',
-+            note: 'connect-src wss://<authority> & KB_AIR_GAP_MODE',
++            label: 'Routing Col 4: Pairing Guidance',
++            note: "connect-src 'self' wss://<authority>, KB_PUBLIC_ORIGIN, KB_AIR_GAP_MODE=true",
 +            badgeOffset: { dx: 0, dy: -26 },
 +          },
 +        ],
@@ -359,7 +368,10 @@ index 00000000..438ab771
 +        {
 +          selector: FAQ_BULLET_SELECTOR,
 +          label: 'FAQ Competitor Telemetry Bullet',
-+          note: 'Verified 2026-12-26 symmetric rubric (Symphony ❌)',
++          note:
++            testInfo.project.name === 'mobile'
++              ? 'Verified 2026-12-26 rubric (Jira, Plane, GitHub in frame)'
++              : 'Verified 2026-12-26 symmetric rubric',
 +          badgeOffset: { dx: 6, dy: -26 },
 +        },
 +      ],
@@ -388,7 +400,7 @@ index 00000000..438ab771
 +  });
 +});
 diff --git a/kanban/web/src/features/docs-center/wikiManifest.ts b/kanban/web/src/features/docs-center/wikiManifest.ts
-index 4b6d6f09..bbb3688a 100644
+index 4b6d6f095..bbb3688a1 100644
 --- a/kanban/web/src/features/docs-center/wikiManifest.ts
 +++ b/kanban/web/src/features/docs-center/wikiManifest.ts
 @@ -102,7 +102,7 @@ export const WIKI_CHAPTERS: WikiChapter[] = [

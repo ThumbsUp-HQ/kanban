@@ -1,7 +1,7 @@
 // Copyright 2026 Kanban Platform Contributors
 // Apache-2.0 License. See LICENSE for details.
 
-import React, { type JSX, type ReactNode } from 'react';
+import React, { useEffect, useRef, useState, type JSX, type ReactNode } from 'react';
 import { MermaidBlockView } from '../../editor/mermaid/MermaidBlockView';
 import { Callout } from '../../components/ui/Callout';
 import { parseGfmAlertMarker } from '../../components/ui/gfmAlerts';
@@ -424,6 +424,66 @@ const STATUS_TOKEN_METADATA: Record<string, StatusTokenEntry> = {
   },
 };
 
+function DocsTableWrap({
+  isMatrix,
+  legendNode,
+  isWideTable,
+  tableAriaLabel,
+  tableNode,
+}: {
+  isMatrix: boolean;
+  legendNode: ReactNode;
+  isWideTable: boolean;
+  tableAriaLabel: string;
+  tableNode: ReactNode;
+}): JSX.Element {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [isScrollable, setIsScrollable] = useState(false);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return undefined;
+    const measure = () => {
+      setIsScrollable(el.scrollWidth > el.clientWidth + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      const tableEl = el.firstElementChild;
+      if (tableEl) ro.observe(tableEl);
+      return () => {
+        ro.disconnect();
+      };
+    }
+    return undefined;
+  }, []);
+
+  const wrapClass = isMatrix
+    ? 'kb-doc-table-wrap kb-doc-table-wrap--matrix'
+    : 'kb-doc-table-wrap kb-doc-table-wrap--prose';
+
+  return (
+    <div className={wrapClass} data-scrollable={isScrollable ? 'true' : 'false'}>
+      {legendNode}
+      {isWideTable && (
+        <p className="kb-doc-table-scroll-cue" aria-hidden="true">
+          Scroll table horizontally &rarr;
+        </p>
+      )}
+      <div
+        ref={containerRef}
+        className="kb-doc-table-container"
+        role="region"
+        aria-label={tableAriaLabel}
+        tabIndex={0}
+      >
+        {tableNode}
+      </div>
+    </div>
+  );
+}
+
 function parseMarkdownTable(
   lines: string[],
   keyPrefix: string,
@@ -463,41 +523,37 @@ function parseMarkdownTable(
 
   const hasLegend = usedStatusTokens.size > 0;
   const isWideTable = headers.length >= 4;
+  const isMatrix = hasLegend && headers.length >= 6;
+  const legendNode = hasLegend ? (
+    <details className="kb-doc-status-legend" data-testid={`${keyPrefix}-status-legend`}>
+      <summary className="kb-doc-status-legend__summary">
+        Status symbol legend ({String(usedStatusTokens.size)} symbols)
+      </summary>
+      <dl className="kb-doc-status-legend__list">
+        {Array.from(usedStatusTokens.entries()).map(([tokenKey, meta]) => (
+          <div key={tokenKey} className="kb-doc-status-legend__item">
+            <dt className="kb-doc-status-legend__term">
+              <span role="img" aria-label={meta.kind === 'emoji' ? tokenKey : meta.emoji}>
+                {meta.kind === 'emoji' ? tokenKey : `${meta.emoji} ${meta.text}`}
+              </span>
+            </dt>
+            <dd className="kb-doc-status-legend__desc">
+              {renderWithBrandNoWrap(meta.description, `${keyPrefix}-leg-${tokenKey}`)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  ) : null;
 
   return (
-    <div key={keyPrefix} className="kb-doc-table-wrap">
-      {hasLegend && (
-        <details className="kb-doc-status-legend" data-testid={`${keyPrefix}-status-legend`}>
-          <summary className="kb-doc-status-legend__summary">
-            Status symbol legend ({String(usedStatusTokens.size)} symbols)
-          </summary>
-          <dl className="kb-doc-status-legend__list">
-            {Array.from(usedStatusTokens.entries()).map(([tokenKey, meta]) => (
-              <div key={tokenKey} className="kb-doc-status-legend__item">
-                <dt className="kb-doc-status-legend__term">
-                  <span role="img" aria-label={meta.kind === 'emoji' ? tokenKey : meta.emoji}>
-                    {meta.kind === 'emoji' ? tokenKey : `${meta.emoji} ${meta.text}`}
-                  </span>
-                </dt>
-                <dd className="kb-doc-status-legend__desc">
-                  {renderWithBrandNoWrap(meta.description, `${keyPrefix}-leg-${tokenKey}`)}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </details>
-      )}
-      {isWideTable && (
-        <p className="kb-doc-table-scroll-cue" aria-hidden="true">
-          Scroll table horizontally &rarr;
-        </p>
-      )}
-      <div
-        className="kb-doc-table-container"
-        role="region"
-        aria-label={tableAriaLabel}
-        tabIndex={0}
-      >
+    <DocsTableWrap
+      key={keyPrefix}
+      isMatrix={isMatrix}
+      legendNode={legendNode}
+      isWideTable={isWideTable}
+      tableAriaLabel={tableAriaLabel}
+      tableNode={
         <table className="kb-doc-table">
           <thead>
             <tr className="kb-doc-tr">
@@ -573,8 +629,8 @@ function parseMarkdownTable(
             ))}
           </tbody>
         </table>
-      </div>
-    </div>
+      }
+    />
   );
 }
 

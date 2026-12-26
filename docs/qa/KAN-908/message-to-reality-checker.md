@@ -55,4 +55,4 @@ Inspect these 6 focused source slices first (all ranges `< 95` lines), followed 
 - **Build, Lint & Security Gates:** `docs/qa/KAN-908/build-check.txt` (`tsc -b --noEmit` EXIT=0, full `eslint . --max-warnings 0` EXIT=0, `vite build` EXIT=0, Playwright 18/18 passed EXIT=0, `check_no_dashes --all` EXIT=0, `secret_scan_gate.py --full-history` EXIT=0)
 - **Full Patch (`git-diff.patch`):** `docs/qa/KAN-908/git-diff.patch`
 - **SHA-256 Manifest:** `docs/qa/KAN-908/changed-files-manifest.txt`
-- **Specialist Reviews:** `docs/qa/KAN-908/api-specialist-review.md` (`N/A - Frontend A11y/UI Ticket`) and `docs/qa/KAN-908/ui-specialist-review.md` (`accessibility-auditor` APPROVED Round 2; Pending Round 3 native `ui-designer` review)
+- **Specialist Reviews:** `docs/qa/KAN-908/api-specialist-review.md` (`N/A - Frontend A11y/UI Ticket`) and `docs/qa/KAN-908/ui-specialist-review.md` (`accessibility-auditor` APPROVED Round 2 and `ui-designer` APPROVED Round 3; combined and attached)

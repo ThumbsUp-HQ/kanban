@@ -1,5 +1,5 @@
 diff --git a/README.md b/README.md
-index f3aa944b..5744acc7 100644
+index f3aa944b9..d2b39881c 100644
 --- a/README.md
 +++ b/README.md
 @@ -9,7 +9,7 @@ Run an Apache-2.0 engineering workspace with Google/OIDC SSO, Passkeys, database
@@ -43,7 +43,7 @@ index f3aa944b..5744acc7 100644
  | Package | Responsibility | Key Invariants |
  | :--- | :--- | :--- |
 -| **`database/`** | 101 SQLAlchemy 2.0 models, 131 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
-+| **`database/`** | 101 SQLAlchemy 2.0 models, 135 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
++| **`database/`** | 101 SQLAlchemy 2.0 models, 136 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
  | **`kanban/`** | FastAPI app (`332` paths, `439` operations, `469` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
 -| **`mcp/`** | 3 isolated Streamable HTTP surfaces (`10` agent + `3` docs + `12` admin = `25` tools), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` detail-tier (LOD) YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
 +| **`mcp/`** | 3 isolated Streamable HTTP surfaces (`9` agent + `3` docs + `12` admin = `24` tools), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` detail-tier (LOD) YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
@@ -60,7 +60,7 @@ index f3aa944b..5744acc7 100644
  [![STRIDE & FORCE RLS Security Gate](https://img.shields.io/badge/Security%20Gate-STRIDE%20%26%20FORCE%20RLS-15803d?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
  [![<20ms RLS SLA Perf Budgets](https://img.shields.io/badge/Perf%20Budgets-%3C20ms%20RLS%20SLA-0f766e?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
 diff --git a/deploy/dockerhub/README.md b/deploy/dockerhub/README.md
-index be18aa31..ae228422 100644
+index be18aa318..ae228422d 100644
 --- a/deploy/dockerhub/README.md
 +++ b/deploy/dockerhub/README.md
 @@ -8,7 +8,7 @@
@@ -82,7 +82,7 @@ index be18aa31..ae228422 100644
  
  ---
 diff --git a/docs/ARCHITECTURE_AND_PRODUCT_SPEC.md b/docs/ARCHITECTURE_AND_PRODUCT_SPEC.md
-index a0ed2d30..c4f6c405 100644
+index a0ed2d306..c4f6c4051 100644
 --- a/docs/ARCHITECTURE_AND_PRODUCT_SPEC.md
 +++ b/docs/ARCHITECTURE_AND_PRODUCT_SPEC.md
 @@ -5,7 +5,7 @@
@@ -259,7 +259,7 @@ index a0ed2d30..c4f6c405 100644
  ### Low-Context Transition Gate Flow (KAN-539)
  
 diff --git a/docs/ARCHITECTURE_DELTA.md b/docs/ARCHITECTURE_DELTA.md
-index 0bfb8bfe..53aad8a6 100644
+index 0bfb8bfe3..53aad8a69 100644
 --- a/docs/ARCHITECTURE_DELTA.md
 +++ b/docs/ARCHITECTURE_DELTA.md
 @@ -11,12 +11,12 @@ Overall Implementation Status:
@@ -457,7 +457,7 @@ index 0bfb8bfe..53aad8a6 100644
     Provide automated integration tests for `kanban-agent-runner` mTLS WSS loops in CI.
  
 diff --git a/docs/CUTOVER.md b/docs/CUTOVER.md
-index 3b0cc8f6..72018768 100644
+index 3b0cc8f6e..720187680 100644
 --- a/docs/CUTOVER.md
 +++ b/docs/CUTOVER.md
 @@ -1,6 +1,6 @@
@@ -487,7 +487,7 @@ index 3b0cc8f6..72018768 100644
  
  ---
 diff --git a/docs/DESIGN_LANGUAGE.md b/docs/DESIGN_LANGUAGE.md
-index e94dbfa6..a9c4f907 100644
+index e94dbfa65..a9c4f9079 100644
 --- a/docs/DESIGN_LANGUAGE.md
 +++ b/docs/DESIGN_LANGUAGE.md
 @@ -35,7 +35,7 @@ Tier 3 overlays always pair with `--border-overlay` and `--shadow-overlay` for c
@@ -499,47 +499,8 @@ index e94dbfa6..a9c4f907 100644
  
  ## 5. Strict CSP (`style-src 'self'`) & WCAG 2.2 AA Contrast
  
-diff --git a/docs/FEATURE_COMPARISON.md b/docs/FEATURE_COMPARISON.md
-index 099ffc77..88c852ea 100644
---- a/docs/FEATURE_COMPARISON.md
-+++ b/docs/FEATURE_COMPARISON.md
-@@ -49,7 +49,7 @@ Vibe Kanban and OpenAI Symphony are permissive `Apache-2.0` (`✅`): Vibe Kanban
- | Sync Transition Gates | ✅ | 🔐 | 💰 | ❌ | ❌ | ❌ | ✅ | ✅ |
- | Async :ro Repo Gate | ✅ | ❌ | ❌ | 💸 | ❌ | ❌ | ❌ | ❌ |
- 
--Businessmap includes a native OAuth Remote MCP server in its entry Standard plan `AI Tools` (`✅`), Codebeamer announced a read-only `Codebeamer AI MCP Server` preview on December 1, 2026 under its paid Codebeamer AI add-on (`⚠️`), Vibe Kanban bundles `--mcp` directly (`✅` with partial `--mode orchestrator` scoping `⚠️`), and Jira and GitHub ship MCP through separate external connectors or packages (`🆓🔌`) that expose broad JSON schemas rather than low-token YAML intent surfaces (GitHub's `github-mcp-server` supports `--toolsets` filtering `⚠️`). Plane moved `plane-mcp-server` into a private closed-source repository on December 18, 2026 (`makeplane/plane-mcp-server#316` / `#324`), shipping prebuilt `plane-mcp-server` wheels to PyPI (`~30-33` action-dispatch tools) and hosting OAuth MCP at `mcp.plane.so` for Plane Cloud (`🔐`): self-hosted OAuth MCP app registration and bundled `/mcp` deployment require closed-source Plane Commercial Edition (self-hosted AGPLv3 Community Edition lacks OAuth app registration, forcing local `stdio` PAT mode where multiple `/api/v1/` endpoints and PQL filters `404` or silently no-op against CE), while native Plane AI, AI Credits (`0` on Free, `500/seat` on Pro, `1,000/seat` on Business), and native AI Agents require paid subscriptions (`💰` / `💸`). OpenAI Symphony does not expose an MCP server (`❌`): it drives a `codex app-server` subprocess over stdio JSON-RPC (relying on metered OpenAI/Codex billing `💸` or external `codex --oss` Ollama configuration `🆓🔌`), passes through raw host-authenticated tracker tools (`linear_graphql`, `github_api`, `asana_api`) without project-boundary scoping or 2-stage delete gates (`❌`), and runs read-write workspace clones (`approval_policy: never`, `networkAccess: true`). On AI authoring, Atlassian Rovo (`💰` bundled into paid Cloud tiers with pooled monthly Rovo credits and `💸` metered credit overages, excluded on Free), Plane AI (`💰` / `💸`, excluded on Free and AGPLv3 CE), and GitHub Copilot (`🔐` free tier cap / `💸` paid) fairly offer prompt-driven generation, summaries, and chat assistance (with Copilot also providing inline IDE autocomplete), whereas **`👍kanban`** delivers built-in BYOK inline editor ghost-text autocomplete (Sparkle) directly inside ticket, sticky, comment, and doc editors with `<20ms` server-side RLS context assembly (`18ms` `READ ONLY` query) followed by provider-dependent streaming LLM generation (`1,500ms` cloud default, `3,000ms` local Ollama default with `think: false` and `num_ctx: 4096`). For machine-readable discovery and skills, GitHub ships the `gh skill` CLI (`v2.90.0`) alongside `docs.github.com/llms.txt` (`🆓🔌`), while Jira (`atlassian.com/llms.txt`), Vibe Kanban (`vibekanban.com/docs/llms.txt`), OpenAI Symphony (repo-local `.codex/skills/`), and Businessmap (`businessmap.io/llms.txt`) publish vendor-hosted `llms.txt` or repo-skill subsets without per-instance signed catalogs (`⚠️`), Plane pairs vendor-hosted `llms.txt` and `.well-known/agent-card.json` / `mcp.json` manifests with Pro-gated AI Skills (`🔐`), and Codebeamer omits both (`❌`). On synchronous workflow gates, Jira includes built-in blocking workflow validators (Field Required, Regex, Date, Parent, and Permission checks) on Free and Standard with a 10-user Free cap while custom expression or script validators require Forge `jira:workflowValidator` apps or paid ScriptRunner/JMWE (`🔐`), and Businessmap includes synchronous Arrival/Departure Rules and Exit Criteria in Standard (`✅`, whereas event-driven Business Rules automation is an add-on `💸`), alongside Codebeamer (`✅`). None of the other seven holds Kanban transitions in a non-blocking provisional gate while an agent forensically audits a read-only repository mount (`❌`) - GitHub only runs metered or capped post-event Actions or Copilot checks (`💸`). **`👍kanban`** ships three built-in intent-scoped MCP surfaces (`/mcp/agent` with 10 tools under `<= 2,450` estimated schema tokens `[chars/4]`, `/mcp/docs` with 3 tools under `<= 1,350` estimated schema tokens, and 12 isolated `/mcp/admin` governance tools, with configurable `summary`/`standard`/`full` compact YAML detail tiers cutting response payloads `>=78%` and 2-stage `request_delete` -> `execute_delete` confirmation), vendor-neutral BYOK Cloud AI (`openai`, `gemini`) and native air-gapped `ollama`, per-instance `GET /llms.txt`, `/llms-full.txt`, `/llms-skills/{slug}.md`, and `/api/v1/system/skills` with SHA-256 content checksums, `<25ms` synchronous Wasm transition validators, and two-phase non-blocking async agent transition gates (`⏳🤖` -> `✅🤖`/`🛑🤖`) over `:ro` repository mounts (`✅`). In addition, `👍kanban` delivers cached `summary` detail-tier responses for `<50ms` first-token agent reads and dedicated per-issue agent workpad slots with rework circuit breakers.
-+Businessmap includes a native OAuth Remote MCP server in its entry Standard plan `AI Tools` (`✅`), Codebeamer announced a read-only `Codebeamer AI MCP Server` preview on December 1, 2026 under its paid Codebeamer AI add-on (`⚠️`), Vibe Kanban bundles `--mcp` directly (`✅` with partial `--mode orchestrator` scoping `⚠️`), and Jira and GitHub ship MCP through separate external connectors or packages (`🆓🔌`) that expose broad JSON schemas rather than low-token YAML intent surfaces (GitHub's `github-mcp-server` supports `--toolsets` filtering `⚠️`). Plane moved `plane-mcp-server` into a private closed-source repository on December 18, 2026 (`makeplane/plane-mcp-server#316` / `#324`), shipping prebuilt `plane-mcp-server` wheels to PyPI (`~30-33` action-dispatch tools) and hosting OAuth MCP at `mcp.plane.so` for Plane Cloud (`🔐`): self-hosted OAuth MCP app registration and bundled `/mcp` deployment require closed-source Plane Commercial Edition (self-hosted AGPLv3 Community Edition lacks OAuth app registration, forcing local `stdio` PAT mode where multiple `/api/v1/` endpoints and PQL filters `404` or silently no-op against CE), while native Plane AI, AI Credits (`0` on Free, `500/seat` on Pro, `1,000/seat` on Business), and native AI Agents require paid subscriptions (`💰` / `💸`). OpenAI Symphony does not expose an MCP server (`❌`): it drives a `codex app-server` subprocess over stdio JSON-RPC (relying on metered OpenAI/Codex billing `💸` or external `codex --oss` Ollama configuration `🆓🔌`), passes through raw host-authenticated tracker tools (`linear_graphql`, `github_api`, `asana_api`) without project-boundary scoping or 2-stage delete gates (`❌`), and runs read-write workspace clones (`approval_policy: never`, `networkAccess: true`). On AI authoring, Atlassian Rovo (`💰` bundled into paid Cloud tiers with pooled monthly Rovo credits and `💸` metered credit overages, excluded on Free), Plane AI (`💰` / `💸`, excluded on Free and AGPLv3 CE), and GitHub Copilot (`🔐` free tier cap / `💸` paid) fairly offer prompt-driven generation, summaries, and chat assistance (with Copilot also providing inline IDE autocomplete), whereas **`👍kanban`** delivers built-in BYOK inline editor ghost-text autocomplete (Sparkle) directly inside ticket, sticky, comment, and doc editors with `<20ms` server-side RLS context assembly (`18ms` `READ ONLY` query) followed by provider-dependent streaming LLM generation (`1,500ms` cloud default, `3,000ms` local Ollama default with `think: false` and `num_ctx: 4096`). For machine-readable discovery and skills, GitHub ships the `gh skill` CLI (`v2.90.0`) alongside `docs.github.com/llms.txt` (`🆓🔌`), while Jira (`atlassian.com/llms.txt`), Vibe Kanban (`vibekanban.com/docs/llms.txt`), OpenAI Symphony (repo-local `.codex/skills/`), and Businessmap (`businessmap.io/llms.txt`) publish vendor-hosted `llms.txt` or repo-skill subsets without per-instance signed catalogs (`⚠️`), Plane pairs vendor-hosted `llms.txt` and `.well-known/agent-card.json` / `mcp.json` manifests with Pro-gated AI Skills (`🔐`), and Codebeamer omits both (`❌`). On synchronous workflow gates, Jira includes built-in blocking workflow validators (Field Required, Regex, Date, Parent, and Permission checks) on Free and Standard with a 10-user Free cap while custom expression or script validators require Forge `jira:workflowValidator` apps or paid ScriptRunner/JMWE (`🔐`), and Businessmap includes synchronous Arrival/Departure Rules and Exit Criteria in Standard (`✅`, whereas event-driven Business Rules automation is an add-on `💸`), alongside Codebeamer (`✅`). None of the other seven holds Kanban transitions in a non-blocking provisional gate while an agent forensically audits a read-only repository mount (`❌`) - GitHub only runs metered or capped post-event Actions or Copilot checks (`💸`). **`👍kanban`** ships three built-in intent-scoped MCP surfaces (`/mcp/agent` with 9 tools under `<= 2,450` estimated schema tokens `[chars/4]`, `/mcp/docs` with 3 tools under `<= 1,350` estimated schema tokens, and 12 isolated `/mcp/admin` governance tools, with configurable `summary`/`standard`/`full` compact YAML detail tiers cutting response payloads `>=78%` and 2-stage `request_delete` -> `execute_delete` confirmation), vendor-neutral BYOK Cloud AI (`openai`, `gemini`) and native air-gapped `ollama`, per-instance `GET /llms.txt`, `/llms-full.txt`, `/llms-skills/{slug}.md`, and `/api/v1/system/skills` with SHA-256 content checksums, `<25ms` synchronous Wasm transition validators, and two-phase non-blocking async agent transition gates (`⏳🤖` -> `✅🤖`/`🛑🤖`) over `:ro` repository mounts (`✅`). In addition, `👍kanban` delivers cached `summary` detail-tier responses for `<50ms` first-token agent reads and dedicated per-issue agent workpad slots with rework circuit breakers.
- 
- ---
- 
-@@ -134,8 +134,8 @@ OpenAI Symphony tracks single-daemon claims in volatile memory (`⚠️`) and re
- - End-to-end suggestion latency is bounded by the configured LLM provider: `👍kanban` uses realistic provider-aware default timeouts of **`1,500ms` for cloud APIs** (OpenAI, Gemini) and **`3,000ms` for local Ollama** (sending `"think": false` and `options.num_ctx: 4096` to prevent reasoning-token stalls and unnecessary 64k KV-cache allocation). Fast `<150ms` p95 targets apply to deterministic offline fixture benchmarks ([`agent/tests/sparkle/test_latency_budget.py`](https://github.com/ThumbsUp-HQ/kanban/blob/main/agent/tests/sparkle/test_latency_budget.py)).
- 
- ### How can security claims like FORCE RLS and zero telemetry be verified instead of trusted?
--- **Zero Telemetry Enforcement:** `👍kanban` contains zero analytics SDKs or phone-home code. Every browser response sends `Content-Security-Policy` with `default-src 'none'; connect-src 'self' wss:` ([`kanban/security/headers.py`](https://github.com/ThumbsUp-HQ/kanban/blob/main/kanban/security/headers.py)), blocking third-party HTTP/HTTPS fetch and beacon egress (bare `wss:` preserves reverse-proxy WebSocket compatibility while host-pinned `wss://<domain>` can be set at Caddy). Self-hosted server processes contact only external hosts you explicitly configure (OIDC/LDAPS IdPs, BYOK LLM providers, or outbound webhooks), and `KB_AIR_GAP_MODE=true` (`KANBAN_AIR_GAP_MODE=true`) fails closed server-side on cloud LLMs, external media-proxy fetches, non-local Git mirrors, and outbound webhooks.
--- **Competitor Telemetry & Analytics Nuances (Verified 2026-12-26):** Compared platforms vary by deployment model: **Jira** (`✅`) collects automatic interaction/usage telemetry on Cloud with Data Center opt-out via Administration > System > Usage data sharing; **Plane** (`✅`) ships Cloud analytics/Sentry and self-hosted CE telemetry (`POSTHOG_API_KEY` / God Mode General toggle, disabled in air-gapped commercial editions); **GitHub** (`✅`) collects server-side analytics on GitHub.com and opt-out `gh` CLI telemetry (`GH_TELEMETRY=false`), while GHES (`3.18+`) defaults to local `collectd`/OpenTelemetry with no outbound phone-home; **Businessmap** (`✅`) collects SaaS application/add-in diagnostics and consent-gated web analytics; **Codebeamer** (`✅`) includes built-in System Monitoring, FlexLM/key license usage tracking, and opt-in AI OpenTelemetry; **Vibe Kanban** (`⚠️`, Apache-2.0) integrates PostHog (`POSTHOG_API_KEY`, `POSTHOG_API_ENDPOINT`) disabled when build-time keys are empty and toggleable in Settings; and **OpenAI Symphony** (`⚠️`, Apache-2.0) emits local structured logs and runtime token/rate-limit metrics (`SPEC.md`) without an outbound product analytics SDK.
-+- **Zero Telemetry Enforcement:** `👍kanban` contains zero analytics SDKs or phone-home code. Every browser response sends `Content-Security-Policy` with `default-src 'none'` and `connect-src` narrowed to `'self' wss://<authority>` when `KB_PUBLIC_ORIGIN` (or `KB_EXTRA_PUBLIC_ORIGINS`) is configured (`connect-src 'self' wss:` baseline fallback in [`kanban/security/headers.py`](https://github.com/ThumbsUp-HQ/kanban/blob/main/kanban/security/headers.py)), blocking third-party HTTP/HTTPS fetch and beacon egress. Self-hosted server processes contact only external hosts you explicitly configure (OIDC/LDAPS IdPs, BYOK LLM providers, or outbound webhooks), and `KB_AIR_GAP_MODE=true` (`KANBAN_AIR_GAP_MODE=true`) fails closed server-side on cloud LLMs, external media-proxy fetches, non-local Git mirrors, and outbound webhooks.
-+- **Competitor Telemetry & Analytics Nuances (Verified 2026-12-26):** This row scores built-in product usage telemetry, analytics SDKs, and vendor usage reporting symmetrically (local application logs, health checks, and in-process token counters do not count as product telemetry). Compared platforms vary by deployment model: **Jira** (`✅`) collects automatic interaction/usage telemetry on Cloud with Data Center opt-out via Administration > System > Advanced > Usage data sharing; **Plane** (`✅`) ships Cloud analytics/Sentry and self-hosted CE OpenTelemetry usage reporting (`is_telemetry_enabled=True` -> `telemetry.plane.so`, toggleable via `/god-mode` General > Chat + telemetry and disabled in air-gapped commercial editions); **GitHub** (`✅`) collects server-side analytics on GitHub.com and opt-out `gh` CLI telemetry (`GH_TELEMETRY=false`), while GHES (`3.18+`) defaults to local OpenTelemetry (retiring `collectd` in `3.23`) with no outbound phone-home; **Businessmap** (`✅`) collects SaaS application/add-in diagnostics and consent-gated web analytics; **Codebeamer** (`✅`) includes built-in System Monitoring, FlexLM/key license usage tracking, and OpenTelemetry Collector export; **Vibe Kanban** (`⚠️`, Apache-2.0) integrates PostHog and Sentry (`posthog-js`, `@sentry/react`, `POSTHOG_API_KEY`, `POSTHOG_API_ENDPOINT`), disabled when build-time keys are empty and toggleable in Settings > General > Telemetry; and **OpenAI Symphony** (`❌`, Apache-2.0) ships zero outbound product analytics SDKs, emitting only local structured runtime logs and in-memory session token/rate-limit state (`SPEC.md` Sections 3.1 and 13.5), symmetric with `👍kanban` (`❌`).
- - **Database Row-Level Isolation:** Tenant policies live in PostgreSQL migrations ([`database/migrations/sql/`](https://github.com/ThumbsUp-HQ/kanban/tree/main/database/migrations/sql)), execute under the unprivileged `kanban_app` (`NOBYPASSRLS`) role, and are exercised in CI by [`tests/security/`](https://github.com/ThumbsUp-HQ/kanban/tree/main/tests/security) alongside the per-object `🛡️` Effective Access Inspector.
- 
- ---
-@@ -152,7 +152,7 @@ Because `👍kanban` makes deliberate, opinionated trade-offs around **zero-trus
- | Regulated Safety-Critical ALM | ❌ | 💸 | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
- | Customer Helpdesk / ITSM | ❌ | 💸 | 💰 | ❌ | ❌ | ❌ | ❌ | ❌ |
- | Unreviewed Host Plugins / Iframes | ❌ | 🆓🔌 | ❌ | 🆓🔌 | ✅ | ✅ | ❌ | ⚠️ |
--| Telemetry & Usage Data Collection | ❌ | ✅ | ✅ | ✅ | ⚠️ | ⚠️ | ✅ | ✅ |
-+| Telemetry & Usage Data Collection | ❌ | ✅ | ✅ | ✅ | ⚠️ | ❌ | ✅ | ✅ |
- 
- * `🔗` **Companion:** Keep `👍kanban` as your hardened engineering and agentic hub, and bridge the specialized workload via links, safe SVG/PNG exports, REST, webhooks, or `/mcp/agent`.
- * `🧭` **Dedicated:** Use a purpose-built platform as your primary system of record when this domain governs your daily workflow or regulatory boundary.
-@@ -165,4 +165,4 @@ Because `👍kanban` makes deliberate, opinionated trade-offs around **zero-trus
- | **4. Safety-Critical ALM** | 🧭 Dedicated | **FOSS:** StrictDoc (`Apache-2.0`), Doorstop, Tuleap. **Commercial:** PTC Codebeamer, Siemens Polarion ALM, Jama Connect | If auditors mandate single-tool DO-178C, ISO 26262, or FDA 21 CFR Part 11 qualification with ReqIF, FMEA, and e-signatures, choose Codebeamer/Polarion directly (or pair Git-backed `StrictDoc` for hybrid software delivery). |
- | **5. Customer Helpdesk / ITSM** | 🔗 Companion | **FOSS:** Zammad (`AGPLv3`), Chatwoot (`MIT` CE), FreeScout, GLPI. **Commercial:** Jira Service Management, Zendesk, Freshdesk, ServiceNow | Keep public email intake, live chat, telephony/IVR, and SLA portals in Zammad/Chatwoot/JSM; escalate verified engineering bugs into `👍kanban` via REST or `/mcp/agent` `create_ticket` with `🏷️` external tags. |
- | **6. Unreviewed Host Plugins** | 🧭 Dedicated | **FOSS:** Mattermost Plugins (`Apache-2.0` / `AGPLv3`), Discourse, Jenkins. **Commercial:** Jira Marketplace apps, GitHub Apps, Chrome Extensions | If arbitrary third-party JavaScript or host-level iframe execution inside your project management UI is an architectural prerequisite, choose commercial marketplaces directly; `👍kanban` intentionally restricts custom logic to sandboxed Wasmtime / `nsjail` engines with explicit cryptographic approvals. |
--| **7. Telemetry & Usage Data Collection** | 🔗 Companion | **FOSS:** OpenTelemetry Collector (`Apache-2.0`), Prometheus + Grafana (`Apache-2.0` / `AGPLv3`), Umami (`MIT`), Plausible CE (`AGPLv3`). **Commercial:** Datadog, PostHog Cloud, Sentry SaaS | Keep `👍kanban` zero-telemetry (`connect-src 'self' wss:` and `KB_AIR_GAP_MODE=true`); collect infrastructure metrics at your reverse proxy or container host via OpenTelemetry/Prometheus, or self-host Umami/Plausible behind your own domain if web analytics are required. |
-+| **7. Telemetry & Usage Data Collection** | 🔗 Companion | **FOSS:** OpenTelemetry Collector (`Apache-2.0`), Prometheus + Grafana (`Apache-2.0` / `AGPLv3`), Umami (`MIT`), Plausible CE (`AGPLv3`). **Commercial:** Datadog, PostHog Cloud, Sentry SaaS | Keep `👍kanban` zero-telemetry (`connect-src 'self' wss://<authority>` via `KB_PUBLIC_ORIGIN` and `KB_AIR_GAP_MODE=true`); collect infrastructure metrics at your reverse proxy or container host via OpenTelemetry/Prometheus, or self-host Umami/Plausible behind your own domain if web analytics are required. |
 diff --git a/docs/SECURITY.md b/docs/SECURITY.md
-index 656aedfa..3f3ae184 100644
+index 656aedfa3..3f3ae184d 100644
 --- a/docs/SECURITY.md
 +++ b/docs/SECURITY.md
 @@ -43,10 +43,10 @@ The platform architecture partitions operations across five distinct network tru
@@ -665,7 +626,7 @@ index 656aedfa..3f3ae184 100644
  ---
  
 diff --git a/kanban/tests/docs/test_first_run_onboarding.py b/kanban/tests/docs/test_first_run_onboarding.py
-index 4fea922f..24bf9688 100644
+index 4fea922fc..24bf96884 100644
 --- a/kanban/tests/docs/test_first_run_onboarding.py
 +++ b/kanban/tests/docs/test_first_run_onboarding.py
 @@ -213,7 +213,7 @@ def test_client_server_setup_regex_parity_and_zero_unicode_dashes() -> None:
@@ -687,7 +648,7 @@ index 4fea922f..24bf9688 100644
 +    assert "25-tool MCP" not in desc
      assert len(desc) <= sync_dockerhub_readme.MAX_SHORT_DESCRIPTION_CHARS
 diff --git a/kanban/tests/docs/test_wiki_media_audit.py b/kanban/tests/docs/test_wiki_media_audit.py
-index 896eb2ce..0ef3cd03 100644
+index 896eb2cef..0ef3cd033 100644
 --- a/kanban/tests/docs/test_wiki_media_audit.py
 +++ b/kanban/tests/docs/test_wiki_media_audit.py
 @@ -437,7 +437,7 @@ class TestWikiMediaAndLinkAudit:
@@ -722,7 +683,7 @@ index 896eb2ce..0ef3cd03 100644
          assert "12" in mcp_doc  # 12 admin tools
  
 diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
-index 6095baa4..ce36796a 100644
+index 6095baa4c..300f87d72 100644
 --- a/kanban/tests/test_feature_comparison_parity.py
 +++ b/kanban/tests/test_feature_comparison_parity.py
 @@ -255,8 +255,22 @@ def test_feature_comparison_tables_and_shipped_status() -> None:
@@ -771,7 +732,7 @@ index 6095baa4..ce36796a 100644
      versions_dir = ROOT_DIR / "database" / "migrations" / "versions"
      alembic_files = [f for f in versions_dir.glob("*.py") if not f.name.endswith("__init__.py")]
 -    assert len(sql_up_files) >= 96, f"Expected >=96 SQL up files, got {len(sql_up_files)}"
-+    assert len(sql_up_files) == 135, f"Expected 135 SQL up files, got {len(sql_up_files)}"
++    assert len(sql_up_files) == 136, f"Expected 136 SQL up files, got {len(sql_up_files)}"
      assert len(alembic_files) == len(sql_up_files), (
          f"Expected {len(sql_up_files)} Alembic versions, got {len(alembic_files)}"
      )
@@ -780,12 +741,12 @@ index 6095baa4..ce36796a 100644
      readme_text = README_PATH.read_text(encoding="utf-8")
      assert "101 SQLAlchemy 2.0 models" in readme_text
 -    assert "131 Alembic single-head migrations" in readme_text
-+    assert "135 Alembic single-head migrations" in readme_text
++    assert "136 Alembic single-head migrations" in readme_text
      assert "332" in readme_text
      assert "439" in readme_text
      assert "469" in readme_text
 diff --git a/kanban/tests/test_wiki_bundle_sync.py b/kanban/tests/test_wiki_bundle_sync.py
-index 12f7cb40..3c8a118a 100644
+index 12f7cb40e..3c8a118a6 100644
 --- a/kanban/tests/test_wiki_bundle_sync.py
 +++ b/kanban/tests/test_wiki_bundle_sync.py
 @@ -303,7 +303,11 @@ def test_kan_563_config_env_vars_and_manifest_sync() -> None:
@@ -803,10 +764,10 @@ index 12f7cb40..3c8a118a 100644
      assert "agent_interceptor" in manifest_text
 diff --git a/kanban/web/e2e/docs/docs-parity-kan909.spec.ts b/kanban/web/e2e/docs/docs-parity-kan909.spec.ts
 new file mode 100644
-index 00000000..f781122f
+index 000000000..4aa0f8c25
 --- /dev/null
 +++ b/kanban/web/e2e/docs/docs-parity-kan909.spec.ts
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,189 @@
 +/**
 + * Playwright visual proof for KAN-909 verifying that the offline Docs Center
 + * renders the synchronized 24-tool MCP reference (9 `/mcp/agent` tools,
@@ -911,7 +872,7 @@ index 00000000..f781122f
 +        {
 +          selector: SURFACE_1_SELECTOR,
 +          label: '/mcp/agent (9 Tools, 24 Total, Dark)',
-+          note: 'Mermaid SVG rendered cleanly; zero update_workpad heading',
++          note: 'Surface 1 /mcp/agent (9 tools); zero update_workpad heading',
 +          badgeOffset: { dx: 4, dy: -24 },
 +        },
 +      ],
@@ -930,6 +891,16 @@ index 00000000..f781122f
 +    const row = page.locator(CONFIG_ROW_SELECTOR).first();
 +    await expect(row).toBeVisible();
 +    await scrollWithHeaderClearance(page, CONFIG_ROW_SELECTOR);
++
++    if (testInfo.project.name === 'desktop') {
++      const cfgContainer = page.locator('.kb-doc-table-container').filter({
++        has: page.locator(CONFIG_ROW_SELECTOR),
++      }).first();
++      const fitsDesktop = await cfgContainer.evaluate(
++        (el) => el.scrollWidth <= el.clientWidth + 1,
++      );
++      expect(fitsDesktop).toBe(true);
++    }
 +
 +    await annotatedScreenshot(page, testInfo, {
 +      name: '03-config-reference-secret-files-light',
@@ -986,234 +957,8 @@ index 00000000..f781122f
 +    }
 +  });
 +});
-diff --git a/kanban/web/e2e/docs/feature-comparison-telemetry.spec.ts b/kanban/web/e2e/docs/feature-comparison-telemetry.spec.ts
-new file mode 100644
-index 00000000..438ab771
---- /dev/null
-+++ b/kanban/web/e2e/docs/feature-comparison-telemetry.spec.ts
-@@ -0,0 +1,220 @@
-+/**
-+ * Playwright visual proof for KAN-886 verifying that the offline Docs Center
-+ * renders Section 6 ("When 👍kanban Is Not the Right Fit") with all 7 Non-Goal
-+ * rows, symmetric `❌` on `👍kanban` and `OpenAI Symphony` (`⚠️` on `Vibe Kanban`)
-+ * for `Telemetry & Usage Data Collection`, Routing Row #7, the FAQ Competitor
-+ * Telemetry bullet, and horizontal mobile scrolling for columns 4-6 and 7-9
-+ * across desktop (light and dark), tablet-portrait (768x1024), and mobile
-+ * (390x844).
-+ *
-+ * Run:
-+ *   QA_TICKET_ID=KAN-886 pnpm --dir kanban/web e2e e2e/docs/feature-comparison-telemetry.spec.ts \
-+ *     --project=desktop --project=tablet-portrait --project=mobile
-+ */
-+
-+import type { Page } from '@playwright/test';
-+import { test, expect } from '../support/test';
-+import { annotatedScreenshot } from '../support/annotate';
-+import { mockApi, loadFixture } from '../support/mockApi';
-+
-+const TELEMETRY_ROW_SELECTOR = 'tr:has(td:text-is("Telemetry & Usage Data Collection"))';
-+const ROUTING_ROW_SELECTOR = 'tr:has(td:has-text("7. Telemetry & Usage Data Collection"))';
-+const FAQ_BULLET_SELECTOR = 'li:has(strong:has-text("Competitor Telemetry & Analytics Nuances"))';
-+
-+async function scrollWithHeaderClearance(
-+  page: Page,
-+  selector: string,
-+  extraOffset = 28,
-+): Promise<void> {
-+  await page.locator(selector).first().evaluate(
-+    (el, offset) => {
-+      const header = document.querySelector('header, .kb-topbar, .kb-docs-topbar');
-+      const headerBottom = header ? header.getBoundingClientRect().bottom : 64;
-+      const clearance = Math.max(headerBottom, 64) + offset;
-+      const rect = el.getBoundingClientRect();
-+      const targetTop = Math.max(0, window.scrollY + rect.top - clearance);
-+      window.scrollTo({ top: targetTop, behavior: 'instant' });
-+      const scroller = el.closest('.kb-docs-content, .kb-docs-main, main');
-+      if (scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
-+        const sRect = scroller.getBoundingClientRect();
-+        scroller.scrollTop = Math.max(0, scroller.scrollTop + (rect.top - sRect.top) - clearance);
-+      }
-+    },
-+    extraOffset,
-+  );
-+}
-+
-+async function centerElementBelowHeader(page: Page, selector: string): Promise<void> {
-+  await page.locator(selector).first().evaluate((el) => {
-+    const header = document.querySelector('header, .kb-topbar, .kb-docs-topbar');
-+    const headerBottom = header ? header.getBoundingClientRect().bottom : 64;
-+    const minTop = Math.max(headerBottom, 64) + 32;
-+    const rect = el.getBoundingClientRect();
-+    const desiredTop = Math.max(minTop, Math.round((window.innerHeight - rect.height) / 2));
-+    const delta = rect.top - desiredTop;
-+    window.scrollTo({ top: Math.max(0, window.scrollY + delta), behavior: 'instant' });
-+    const scroller = el.closest('.kb-docs-content, .kb-docs-main, main');
-+    if (scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
-+      scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
-+    }
-+  });
-+}
-+
-+async function openFeatureComparison(page: Page, theme: 'light' | 'dark'): Promise<void> {
-+  await mockApi(page, {
-+    'GET /api/v1/me': loadFixture('me-adam'),
-+    'GET /api/v1/system/status': loadFixture('system-status-prod'),
-+  });
-+  await page.goto('/docs/feature-comparison');
-+  await page.evaluate((t) => {
-+    document.documentElement.setAttribute('data-theme', t);
-+    try {
-+      localStorage.setItem('kb:theme', t);
-+    } catch {
-+      // localStorage may be unavailable in restricted contexts
-+    }
-+  }, theme);
-+
-+  const row = page.locator(TELEMETRY_ROW_SELECTOR).first();
-+  await expect(row).toBeVisible();
-+
-+  const cells = row.locator('td');
-+  await expect(cells).toHaveCount(9);
-+  await expect(cells.nth(1)).toHaveText('❌'); // 👍kanban
-+  await expect(cells.nth(5)).toHaveText('⚠️'); // Vibe Kanban
-+  await expect(cells.nth(6)).toHaveText('❌'); // OpenAI Symphony (symmetric)
-+}
-+
-+test.describe('Docs Center: Section 6 Telemetry & Usage Data Collection non-goal parity', () => {
-+  test('light theme renders Section 6 row 7, mobile cols 4-6 & 7-9, routing row 7, and FAQ', async ({
-+    page,
-+  }, testInfo) => {
-+    await openFeatureComparison(page, 'light');
-+
-+    const sec6Table = page.locator('.kb-doc-table-container').filter({
-+      has: page.locator(TELEMETRY_ROW_SELECTOR),
-+    }).first();
-+    await expect(sec6Table.locator('tbody tr')).toHaveCount(7);
-+    await centerElementBelowHeader(page, TELEMETRY_ROW_SELECTOR);
-+
-+    await annotatedScreenshot(page, testInfo, {
-+      name: '01-sec6-telemetry-non-goals-light',
-+      annotations: [
-+        {
-+          selector: TELEMETRY_ROW_SELECTOR,
-+          label: 'Row 7: Telemetry & Usage Data Collection',
-+          note: 'Symmetric ❌ for 👍kanban and OpenAI Symphony',
-+          badgeOffset: { dx: 6, dy: -26 },
-+        },
-+      ],
-+    });
-+
-+    if (testInfo.project.name === 'mobile') {
-+      await sec6Table.evaluate((el) => {
-+        const col4 = el.querySelector('th:nth-child(4), td:nth-child(4)');
-+        if (col4) {
-+          el.scrollLeft = Math.max(0, (col4 as HTMLElement).offsetLeft - 8);
-+        } else {
-+          el.scrollLeft = Math.round(el.scrollWidth * 0.35);
-+        }
-+      });
-+      await annotatedScreenshot(page, testInfo, {
-+        name: '02-sec6-telemetry-cols-4-6-light',
-+        annotations: [
-+          {
-+            selector: `${TELEMETRY_ROW_SELECTOR} td:nth-child(6)`,
-+            label: 'Cols 4-6: Plane, GitHub, Vibe Kanban',
-+            note: 'Vibe Kanban ⚠️ (optional PostHog/Sentry)',
-+            badgeOffset: { dx: 0, dy: -26 },
-+          },
-+        ],
-+      });
-+
-+      await sec6Table.evaluate((el) => {
-+        el.scrollLeft = el.scrollWidth;
-+      });
-+      await annotatedScreenshot(page, testInfo, {
-+        name: '02-sec6-telemetry-cols-7-9-light',
-+        annotations: [
-+          {
-+            selector: `${TELEMETRY_ROW_SELECTOR} td:nth-child(7)`,
-+            label: 'Cols 7-9: Symphony, Businessmap, Codebeamer',
-+            note: 'OpenAI Symphony ❌ (symmetric with 👍kanban)',
-+            badgeOffset: { dx: 0, dy: -26 },
-+          },
-+        ],
-+      });
-+    }
-+
-+    const routingRow = page.locator(ROUTING_ROW_SELECTOR).first();
-+    await expect(routingRow).toBeVisible();
-+    await centerElementBelowHeader(page, ROUTING_ROW_SELECTOR);
-+    await annotatedScreenshot(page, testInfo, {
-+      name: '03-sec6-routing-row-7-light',
-+      annotations: [
-+        {
-+          selector: ROUTING_ROW_SELECTOR,
-+          label: 'Routing Row #7 (Companion)',
-+          note: 'OpenTelemetry, Prometheus/Grafana, Umami, Plausible',
-+          badgeOffset: { dx: 6, dy: -26 },
-+        },
-+      ],
-+    });
-+
-+    if (testInfo.project.name === 'mobile') {
-+      const routingTable = page.locator('.kb-doc-table-container').filter({
-+        has: page.locator(ROUTING_ROW_SELECTOR),
-+      }).first();
-+      await routingTable.evaluate((el) => {
-+        el.scrollLeft = el.scrollWidth;
-+      });
-+      await annotatedScreenshot(page, testInfo, {
-+        name: '03-sec6-routing-row-7-cols-3-4-light',
-+        annotations: [
-+          {
-+            selector: `${ROUTING_ROW_SELECTOR} td:nth-child(4)`,
-+            label: 'Routing Cols 3-4: Pairing Guidance',
-+            note: 'connect-src wss://<authority> & KB_AIR_GAP_MODE',
-+            badgeOffset: { dx: 0, dy: -26 },
-+          },
-+        ],
-+      });
-+    }
-+
-+    const faqBullet = page.locator(FAQ_BULLET_SELECTOR).first();
-+    await expect(faqBullet).toBeVisible();
-+    await scrollWithHeaderClearance(page, FAQ_BULLET_SELECTOR, 24);
-+    await annotatedScreenshot(page, testInfo, {
-+      name: '04-faq-telemetry-nuances-light',
-+      annotations: [
-+        {
-+          selector: FAQ_BULLET_SELECTOR,
-+          label: 'FAQ Competitor Telemetry Bullet',
-+          note: 'Verified 2026-12-26 symmetric rubric (Symphony ❌)',
-+          badgeOffset: { dx: 6, dy: -26 },
-+        },
-+      ],
-+    });
-+  });
-+
-+  test('dark theme centers Section 6 row 7 cleanly below sticky header', async ({
-+    page,
-+  }, testInfo) => {
-+    await openFeatureComparison(page, 'dark');
-+    const row = page.locator(TELEMETRY_ROW_SELECTOR).first();
-+    await expect(row).toBeVisible();
-+    await centerElementBelowHeader(page, TELEMETRY_ROW_SELECTOR);
-+
-+    await annotatedScreenshot(page, testInfo, {
-+      name: '05-sec6-telemetry-non-goals-dark',
-+      annotations: [
-+        {
-+          selector: TELEMETRY_ROW_SELECTOR,
-+          label: 'Row 7: Telemetry & Usage Data Collection (Dark)',
-+          note: 'Symmetric ❌ for 👍kanban and OpenAI Symphony',
-+          badgeOffset: { dx: 6, dy: -26 },
-+        },
-+      ],
-+    });
-+  });
-+});
 diff --git a/kanban/web/src/features/docs-center/wikiManifest.ts b/kanban/web/src/features/docs-center/wikiManifest.ts
-index 4b6d6f09..bbb3688a 100644
+index 4b6d6f095..bbb3688a1 100644
 --- a/kanban/web/src/features/docs-center/wikiManifest.ts
 +++ b/kanban/web/src/features/docs-center/wikiManifest.ts
 @@ -102,7 +102,7 @@ export const WIKI_CHAPTERS: WikiChapter[] = [
@@ -2173,7 +1918,7 @@ index 4b6d6f09..bbb3688a 100644
    WIKI_CHAPTERS.map((ch) => [ch.slug, ch]),
  );
 diff --git a/scripts/check_docs_taxonomy.py b/scripts/check_docs_taxonomy.py
-index 179997db..328852ce 100644
+index 179997db7..328852ce9 100644
 --- a/scripts/check_docs_taxonomy.py
 +++ b/scripts/check_docs_taxonomy.py
 @@ -12,18 +12,26 @@ from pathlib import Path
@@ -2260,7 +2005,7 @@ index 179997db..328852ce 100644
  
          for text, raw_link in link_pattern.findall(content):
 diff --git a/scripts/ci/sync_dockerhub_readme.py b/scripts/ci/sync_dockerhub_readme.py
-index 19661241..74363427 100644
+index 19661241e..743634277 100644
 --- a/scripts/ci/sync_dockerhub_readme.py
 +++ b/scripts/ci/sync_dockerhub_readme.py
 @@ -21,7 +21,7 @@ if TYPE_CHECKING:
@@ -2272,8 +2017,523 @@ index 19661241..74363427 100644
  )
  DEFAULT_REPOSITORY_NAME: Final[str] = "thumbs-up-kanban"
  MAX_README_BYTES: Final[int] = 24_000
+diff --git a/scripts/drain_cancelled_gate_queue.py b/scripts/drain_cancelled_gate_queue.py
+index 591aa7bd8..7ed4d9427 100644
+--- a/scripts/drain_cancelled_gate_queue.py
++++ b/scripts/drain_cancelled_gate_queue.py
+@@ -101,8 +101,9 @@ BACKOFF_BASE_SECONDS: Final[float] = 1.0
+ BACKOFF_CAP_SECONDS: Final[float] = 30.0
+ MAX_RETRY_AFTER_SECONDS: Final[float] = 60.0
+ MAX_ARTIFACTS: Final[int] = 50
+-MAX_SESSION_ID_LEN: Final[int] = 256
++MAX_SESSION_ID_LEN: Final[int] = 1024
+ SEARCH_PAGE_LIMIT: Final[int] = 50
++MAX_SEARCH_PAGES: Final[int] = 100
+ STATE_FILE_MODE: Final[int] = 0o600
+ STATE_DIR_MODE: Final[int] = 0o700
+ HTTP_NOT_FOUND: Final[int] = 404
+@@ -143,7 +144,7 @@ _RC_CONTRADICTION_RE: Final[re.Pattern[str]] = re.compile(
+     r"|REJECT(?:ED)?"
+     r"|HOLD"
+     r"|BLOCKED"
+-    r"|FAIL(?!(?:-(?:closed|safe)\b))"
++    r"|FAIL(?!(?:-(?:closed|safe)(?![A-Za-z0-9_-])))"
+     r")\b"
+ )
+ _PROOF_GRADE_RE: Final[re.Pattern[str]] = re.compile(
+@@ -476,7 +477,7 @@ def _normalize_h2_heading(h2_text: str) -> str:
+     idx = 0
+     while idx < len(h2_text):
+         cat = unicodedata.category(h2_text[idx])
+-        if cat[0] in {"S", "C", "Z", "M"} or h2_text[idx].isspace():
++        if cat[0] in {"S", "C", "Z"} or h2_text[idx].isspace():
+             idx += 1
+             continue
+         break
+@@ -677,7 +678,8 @@ def _collect_ticket_qa_files(
+ ) -> tuple[list[str], dict[str, Path]]:
+     """Walk ticket_dir without following symlinks; collect safe artifact paths & top files."""
+     real_dir = Path(os.path.realpath(ticket_dir))
+-    artifacts: list[str] = []
++    top_level_artifacts: list[str] = []
++    nested_artifacts: list[str] = []
+     top_level_files: dict[str, Path] = {}
+ 
+     for root, dirs, files in os.walk(ticket_dir, followlinks=False):
+@@ -692,10 +694,14 @@ def _collect_ticket_qa_files(
+             rel = file_path.relative_to(ticket_dir).as_posix()
+             if not _is_safe_artifact_relpath(rel):
+                 continue
+-            if len(artifacts) < MAX_ARTIFACTS:
+-                artifacts.append(f"docs/qa/{ticket_key}/{rel}")
+-            if "/" not in rel and rel in _PROOF_SCAN_ORDER:
+-                top_level_files[rel] = file_path
++            artifact_entry = f"docs/qa/{ticket_key}/{rel}"
++            if "/" not in rel:
++                top_level_artifacts.append(artifact_entry)
++                if rel in _PROOF_SCAN_ORDER:
++                    top_level_files[rel] = file_path
++            else:
++                nested_artifacts.append(artifact_entry)
++    artifacts = [*top_level_artifacts, *nested_artifacts][:MAX_ARTIFACTS]
+     return (artifacts, top_level_files)
+ 
+ 
+@@ -970,20 +976,33 @@ def _find_unquoted_colon(text: str) -> int:
+ 
+ 
+ _MIN_QUOTED_LEN: Final[int] = 2
+-_BLOCK_SCALAR_INDICATORS: Final[frozenset[str]] = frozenset({"|", "|-", "|+", ">", ">-", ">+"})
++_BLOCK_SCALAR_RE: Final[re.Pattern[str]] = re.compile(
++    r"\A([|>])(?:([1-9])([-+])?|([-+])([1-9])|([-+]))?\Z"
++)
+ _YamlToken = tuple[int, str, str | None]
+ 
+ 
++def _parse_block_scalar_indicator(text: str) -> tuple[str, int | None, str] | None:
++    """Parse YAML block scalar header (e.g. '|', '|-', '|2-', '>-2', '>+')."""
++    match = _BLOCK_SCALAR_RE.fullmatch(text)
++    if match is None:
++        return None
++    style = match.group(1)
++    indent_raw = match.group(2) or match.group(5)
++    chomp = match.group(3) or match.group(4) or match.group(6) or ""
++    return (style, int(indent_raw) if indent_raw is not None else None, chomp)
++
++
+ def _detect_block_scalar_header(indent: int, stripped: str) -> tuple[int, str] | None:
+     """Return (parent_indent, indicator) if stripped opens a | / > YAML block scalar."""
+     if stripped.startswith("- "):
+         rest = stripped[1:].lstrip()
+-        if rest in _BLOCK_SCALAR_INDICATORS:
++        if _parse_block_scalar_indicator(rest) is not None:
+             return (indent, rest)
+         c_idx = _find_unquoted_colon(rest)
+         if c_idx != -1:
+             val_part = rest[c_idx + 1 :].strip()
+-            if val_part in _BLOCK_SCALAR_INDICATORS:
++            if _parse_block_scalar_indicator(val_part) is not None:
+                 key_indent = indent + (len(stripped) - len(rest))
+                 return (key_indent, val_part)
+         return None
+@@ -991,7 +1010,7 @@ def _detect_block_scalar_header(indent: int, stripped: str) -> tuple[int, str] |
+     c_idx = _find_unquoted_colon(stripped)
+     if c_idx != -1:
+         val_part = stripped[c_idx + 1 :].strip()
+-        if val_part in _BLOCK_SCALAR_INDICATORS:
++        if _parse_block_scalar_indicator(val_part) is not None:
+             return (indent, val_part)
+     return None
+ 
+@@ -1038,6 +1057,23 @@ def _find_block_scalar_indent(
+     return (None, probe)
+ 
+ 
++def _resolve_block_scalar_spec(
++    raw_lines: list[str],
++    start_idx: int,
++    parent_indent: int,
++    indicator: str,
++) -> tuple[str, str, int | None, int]:
++    """Resolve (style, chomp, block_indent, probe_idx) for a YAML block scalar."""
++    parsed_ind = _parse_block_scalar_indicator(indicator)
++    style = parsed_ind[0] if parsed_ind is not None else indicator[0]
++    explicit_indent = parsed_ind[1] if parsed_ind is not None else None
++    chomp = parsed_ind[2] if parsed_ind is not None else ""
++    if explicit_indent is not None:
++        return (style, chomp, parent_indent + explicit_indent, start_idx)
++    block_indent, probe = _find_block_scalar_indent(raw_lines, start_idx, parent_indent)
++    return (style, chomp, block_indent, probe)
++
++
+ def _consume_raw_block_scalar(
+     raw_lines: list[str],
+     start_idx: int,
+@@ -1045,7 +1081,9 @@ def _consume_raw_block_scalar(
+     indicator: str,
+ ) -> tuple[str, int]:
+     """Consume raw indented lines under a YAML block scalar before comment/blank stripping."""
+-    block_indent, probe = _find_block_scalar_indent(raw_lines, start_idx, parent_indent)
++    style, chomp, block_indent, probe = _resolve_block_scalar_spec(
++        raw_lines, start_idx, parent_indent, indicator
++    )
+     if block_indent is None:
+         return ("", probe)
+ 
+@@ -1063,20 +1101,116 @@ def _consume_raw_block_scalar(
+         collected.append(raw[block_indent:])
+         idx += 1
+ 
+-    if not indicator.endswith("+"):
++    if chomp != "+":
+         while collected and collected[-1] == "":
+             collected.pop()
+ 
+-    if indicator.startswith("|"):
++    if style == "|":
+         text = "\n".join(collected)
+-        if indicator.endswith("+") and collected:
++        if chomp != "-" and collected:
+             text += "\n"
+         return (text, idx)
+-    return (_fold_block_lines(collected), idx)
++    folded = _fold_block_lines(collected)
++    if chomp == "+" and collected:
++        folded += "\n"
++    return (folded, idx)
++
++
++def _scan_flow_quote_state(
++    text: str,
++    *,
++    depth: int = 0,
++    in_single: bool = False,
++    in_double: bool = False,
++    escaped: bool = False,
++) -> tuple[int, bool, bool, bool]:
++    """Track YAML flow bracket depth and quote/escape state across a text segment."""
++    for ch in text:
++        handled, in_single, in_double, escaped = _advance_quote_state(
++            ch, in_single=in_single, in_double=in_double, escaped=escaped
++        )
++        if not handled and not in_single and not in_double:
++            if ch in {"[", "{"}:
++                depth += 1
++            elif ch in {"]", "}"}:
++                depth -= 1
++    return (depth, in_single, in_double, escaped)
++
++
++def _extract_yaml_value_segment(stripped: str) -> str | None:
++    """Return the value segment of a mapping/sequence line if it starts a flow/quote value."""
++    if stripped.startswith("- "):
++        rest = stripped[1:].lstrip()
++        c_idx = _find_unquoted_colon(rest)
++        return rest[c_idx + 1 :].lstrip() if c_idx != -1 else rest
++    c_idx = _find_unquoted_colon(stripped)
++    if c_idx != -1:
++        return stripped[c_idx + 1 :].lstrip()
++    if stripped.startswith(("[", "{", "'", '"')):
++        return stripped
++    return None
++
++
++def _ends_with_unescaped_backslash(text: str) -> bool:
++    """Return True if text ends with an odd number of trailing backslashes."""
++    count = 0
++    for ch in reversed(text):
++        if ch == "\\":
++            count += 1
++        else:
++            break
++    return (count % 2) == 1
++
++
++def _consume_continued_yaml_line(
++    raw_lines: list[str],
++    start_idx: int,
++    first_no_comment: str,
++    stripped: str,
++) -> tuple[str, int]:
++    """Join multi-line wrapped YAML flow collections and quoted scalars."""
++    val_seg = _extract_yaml_value_segment(stripped)
++    if val_seg is None or not val_seg.startswith(("[", "{", "'", '"')):
++        return (stripped, start_idx)
++    depth, in_single, in_double, escaped = _scan_flow_quote_state(val_seg)
++    if depth <= 0 and not in_single and not in_double:
++        return (stripped, start_idx)
++
++    # Preserve exact unstripped prefix up to trailing whitespace if inside a quote.
++    buf = first_no_comment.lstrip(" ").rstrip("\r\n")
++    idx = start_idx
++    pending_blanks = 0
++    while idx < len(raw_lines) and (depth > 0 or in_single or in_double):
++        nxt_raw = raw_lines[idx]
++        idx += 1
++        if nxt_raw.strip() == "":
++            pending_blanks += 1
++            continue
++        nxt = nxt_raw if (in_single or in_double) else _strip_yaml_comment(nxt_raw)
++        nxt_trim = nxt.lstrip(" \t")
++        if in_double and _ends_with_unescaped_backslash(buf) and pending_blanks == 0:
++            buf = buf[:-1] + nxt_trim
++            escaped = False
++        elif pending_blanks > 0:
++            buf = buf.rstrip(" \t") + ("\n" * pending_blanks) + nxt_trim
++            pending_blanks = 0
++        else:
++            buf = buf.rstrip(" \t") + " " + nxt_trim
++        depth, in_single, in_double, escaped = _scan_flow_quote_state(
++            nxt_trim,
++            depth=depth,
++            in_single=in_single,
++            in_double=in_double,
++            escaped=escaped,
++        )
++    if depth != 0 or in_single or in_double:
++        msg = "Unterminated multi-line YAML flow collection or quoted scalar"
++        raise McpTransportError(msg)
++    return (_strip_yaml_comment(buf).strip(), idx)
+ 
+ 
+ def _tokenize_yaml_lines(text: str) -> list[_YamlToken]:
+-    """Tokenize YAML lines, preserving raw Markdown/comments inside | / > block scalars."""
++    """Tokenize YAML lines, preserving block scalars and joining wrapped flow/quoted values."""
+     raw_lines = text.splitlines()
+     tokens: list[_YamlToken] = []
+     idx = 0
+@@ -1096,12 +1230,87 @@ def _tokenize_yaml_lines(text: str) -> list[_YamlToken]:
+             tokens.append((indent, stripped, block_val))
+             idx = next_idx
+         else:
+-            tokens.append((indent, stripped, None))
+-            idx += 1
++            joined, next_idx = _consume_continued_yaml_line(
++                raw_lines, idx + 1, no_comment, stripped
++            )
++            tokens.append((indent, joined, None))
++            idx = next_idx
+     return tokens
+ 
+ 
+-def _parse_yaml_scalar(raw: str, *, depth: int) -> Any:  # noqa: ANN401, C901, PLR0911, PLR0912
++_YAML_DQ_ESCAPES: Final[dict[str, str]] = {
++    '"': '"',
++    "\\": "\\",
++    "/": "/",
++    " ": " ",
++    "\t": "\t",
++    "0": "\x00",
++    "a": "\x07",
++    "b": "\x08",
++    "t": "\t",
++    "n": "\n",
++    "v": "\x0b",
++    "f": "\x0c",
++    "r": "\r",
++    "e": "\x1b",
++    "N": "\x85",
++    "_": "\xa0",
++    "L": "\u2028",
++    "P": "\u2029",
++}
++_YAML_DQ_HEX_WIDTHS: Final[dict[str, int]] = {"x": 2, "u": 4, "U": 8}
++_UNICODE_MAX_CODEPOINT: Final[int] = 0x10FFFF
++
++
++def _decode_yaml_hex_escape(raw_hex: str) -> str:
++    """Decode YAML hex escape, rejecting non-hex, >U+10FFFF, and lone surrogates."""
++    try:
++        code_point = int(raw_hex, 16)
++    except ValueError as exc:
++        msg = f"Invalid hex escape in YAML double-quoted scalar: {raw_hex!r}"
++        raise McpTransportError(msg) from exc
++    if code_point > _UNICODE_MAX_CODEPOINT or _SURROGATE_MIN <= code_point <= _SURROGATE_MAX:
++        msg = f"Invalid or surrogate Unicode code point in YAML scalar: U+{code_point:04X}"
++        raise McpTransportError(msg)
++    return chr(code_point)
++
++
++def _decode_double_quoted_yaml(raw: str) -> str:
++    """Decode double-quoted YAML scalar including PyYAML space and hex escapes."""
++    try:
++        decoded = json.loads(raw)
++        if isinstance(decoded, str):
++            if _has_surrogates(decoded):
++                msg = "Invalid UTF-16 lone surrogate in YAML double-quoted scalar"
++                raise McpTransportError(msg)
++            return decoded
++    except json.JSONDecodeError:
++        pass
++    inner = raw[1:-1]
++    out: list[str] = []
++    idx = 0
++    length = len(inner)
++    while idx < length:
++        ch = inner[idx]
++        if ch != "\\" or idx + 1 >= length:
++            out.append(ch)
++            idx += 1
++            continue
++        nxt = inner[idx + 1]
++        if nxt in _YAML_DQ_ESCAPES:
++            out.append(_YAML_DQ_ESCAPES[nxt])
++            idx += 2
++        elif nxt in _YAML_DQ_HEX_WIDTHS and idx + 2 + _YAML_DQ_HEX_WIDTHS[nxt] <= length:
++            width = _YAML_DQ_HEX_WIDTHS[nxt]
++            out.append(_decode_yaml_hex_escape(inner[idx + 2 : idx + 2 + width]))
++            idx += 2 + width
++        else:
++            out.append(ch + nxt)
++            idx += 2
++    return "".join(out)
++
++
++def _parse_yaml_scalar(raw: str, *, depth: int) -> Any:  # noqa: ANN401, C901, PLR0911
+     """Parse a YAML scalar, flow list, or flow mapping."""
+     if depth > _MAX_YAML_DEPTH:
+         msg = "YAML nesting exceeded maximum depth"
+@@ -1116,10 +1325,7 @@ def _parse_yaml_scalar(raw: str, *, depth: int) -> Any:  # noqa: ANN401, C901, P
+     if val.startswith("'") and val.endswith("'") and len(val) >= _MIN_QUOTED_LEN:
+         return val[1:-1].replace("''", "'")
+     if val.startswith('"') and val.endswith('"') and len(val) >= _MIN_QUOTED_LEN:
+-        try:
+-            return json.loads(val)
+-        except json.JSONDecodeError:
+-            return val[1:-1]
++        return _decode_double_quoted_yaml(val)
+     if val.startswith("[") and val.endswith("]"):
+         inner = val[1:-1].strip()
+         return [_parse_yaml_scalar(part, depth=depth + 1) for part in _split_flow_items(inner)]
+@@ -1210,7 +1416,7 @@ def _parse_yaml_seq(
+             else:
+                 items.append(None)
+             continue
+-        if rest in _BLOCK_SCALAR_INDICATORS and block_val is not None:
++        if _parse_block_scalar_indicator(rest) is not None and block_val is not None:
+             items.append(block_val)
+             continue
+         c_idx = _find_unquoted_colon(rest)
+@@ -1639,8 +1845,13 @@ def _fetch_cancelled_candidates(
+     seen_keys: set[str] = set()
+     seen_cursors: set[str] = set()
+     cursor: str | None = None
++    pages = 0
+ 
+     while True:
++        pages += 1
++        if pages > MAX_SEARCH_PAGES:
++            msg = f"Pagination exceeded {MAX_SEARCH_PAGES} pages in search_tickets"
++            raise McpTransportError(msg)
+         args: dict[str, Any] = {
+             "project": project,
+             "states": ["Cancelled"],
+@@ -1679,18 +1890,25 @@ def _wait_for_no_pending_gates(
+     poll_seconds: int,
+     sleep_fn: Callable[[float], None],
+ ) -> None:
+-    """Enforce concurrency = 1 by failing closed on schema errors and waiting for 0 pending."""
++    """Enforce concurrency = 1 by checking global pending gates first (project fallback)."""
++    use_project_scope = False
+     for _ in range(_MAX_PENDING_POLLS):
+-        res = client.call_tool(
+-            "search_tickets",
+-            {
+-                "project": project,
+-                "gate_status": "pending",
+-                "include_closed": True,
+-                "lod": "low",
+-                "limit": 10,
+-            },
+-        )
++        args: dict[str, Any] = {
++            "gate_status": "pending",
++            "include_closed": True,
++            "lod": "low",
++            "limit": 10,
++        }
++        if use_project_scope:
++            args["project"] = project
++        try:
++            res = client.call_tool("search_tickets", args)
++        except McpToolError:
++            if use_project_scope:
++                raise
++            use_project_scope = True
++            args["project"] = project
++            res = client.call_tool("search_tickets", args)
+         _assert_structured_response(res, "search_tickets")
+         raw_total, items = _parse_search_items(res, context="pending-gate ")
+         if raw_total == 0 and len(items) == 0:
+@@ -1709,7 +1927,12 @@ def _is_ticket_pending_in_search(
+     """Return True if ticket_key appears in search_tickets(gate_status='pending')."""
+     seen_cursors: set[str] = set()
+     cursor: str | None = None
++    pages = 0
+     while True:
++        pages += 1
++        if pages > MAX_SEARCH_PAGES:
++            msg = f"Pagination exceeded {MAX_SEARCH_PAGES} pages in search_tickets"
++            raise McpTransportError(msg)
+         args: dict[str, Any] = {
+             "project": project,
+             "gate_status": "pending",
+@@ -1787,16 +2010,25 @@ def _is_non_passing_grade(raw_grade: object) -> bool:
+     return bool(grade_norm) and grade_norm not in PASSING_RC_GRADES
+ 
+ 
++def _is_non_passing_verdict(raw: object) -> bool:
++    """Return True when a verdict/decision field is non-empty and not in passing allowlist."""
++    if raw is None:
++        return False
++    norm = str(raw).strip().lower()
++    return bool(norm) and norm not in _PASSING_GATE_VERDICTS
++
++
+ def _has_rejected_gate_verdict(
+     payload: dict[str, Any],
+     *,
+     expected_execution_id: str | None = None,
+ ) -> bool:
+-    """Return True if payload indicates NEEDS_WORK, reject, or failed gate verdict."""
++    """Fail closed if any verdict/decision is non-empty and outside _PASSING_GATE_VERDICTS."""
+     top_verdict = str(payload.get("verdict") or "").strip().lower()
+     has_feedback = "comment" in payload or "findings" in payload
+     top_rejected = (
+-        top_verdict in _REJECTED_GATE_STATES
++        _is_non_passing_verdict(payload.get("verdict"))
++        or _is_non_passing_verdict(payload.get("decision"))
+         or payload.get("passed") is False
+         or _is_non_passing_grade(payload.get("grade"))
+         or (has_feedback and top_verdict not in _PASSING_GATE_VERDICTS)
+@@ -1808,7 +2040,8 @@ def _has_rejected_gate_verdict(
+     if isinstance(gate, str):
+         return gate.strip().lower() in _REJECTED_GATE_STATES
+     if isinstance(gate, dict) and (
+-        str(gate.get("verdict") or "").strip().lower() in _REJECTED_GATE_STATES
++        _is_non_passing_verdict(gate.get("verdict"))
++        or _is_non_passing_verdict(gate.get("decision"))
+         or str(gate.get("status") or "").strip().lower() in _REJECTED_GATE_STATES
+         or gate.get("passed") is False
+         or _is_non_passing_grade(gate.get("grade"))
+@@ -1820,9 +2053,11 @@ def _has_rejected_gate_verdict(
+             latest_exec_id = str(latest.get("execution_id") or "").strip()
+             if latest_exec_id != expected_execution_id:
+                 return False
+-        decision = str(latest.get("decision") or "").strip().lower()
+-        latest_verdict = str(latest.get("verdict") or "").strip().lower()
+-        if decision in _REJECTED_GATE_STATES or latest_verdict in _REJECTED_GATE_STATES:
++        if (
++            _is_non_passing_verdict(latest.get("decision"))
++            or _is_non_passing_verdict(latest.get("verdict"))
++            or _is_non_passing_grade(latest.get("grade"))
++        ):
+             return True
+     return False
+ 
+@@ -2018,7 +2253,19 @@ def _process_single_ticket(
+     if not _transition_ticket_to_in_progress(client, ticket_key, config, state, sleep_fn):
+         return "bounced"
+ 
+-    fresh = client.call_tool("read_ticket", {"identifier": ticket_key, "lod": "low"})
++    try:
++        fresh = client.call_tool("read_ticket", {"identifier": ticket_key, "lod": "low"})
++    except McpToolError as exc:
++        _save_ticket_outcome(
++            state,
++            config.state_path,
++            ticket_key,
++            entry,
++            status="bounced",
++            retries=retries + 1,
++            last_error=client.redact(str(exc)),
++        )
++        return "bounced"
+     _assert_structured_response(fresh, "read_ticket")
+     current_summary = _extract_summary(fresh)
+     new_summary = strip_leading_prefix(current_summary, config.prefixes)
 diff --git a/scripts/sync_wiki_bundle.py b/scripts/sync_wiki_bundle.py
-index b0c6a2f9..4112184e 100644
+index b0c6a2f92..4112184e8 100644
 --- a/scripts/sync_wiki_bundle.py
 +++ b/scripts/sync_wiki_bundle.py
 @@ -7,17 +7,53 @@ import json
@@ -2512,8 +2772,380 @@ index b0c6a2f9..4112184e 100644
  
      out_path.parent.mkdir(parents=True, exist_ok=True)
      out_path.write_text(ts_code, encoding="utf-8")
+diff --git a/scripts/tests/test_drain_cancelled_gate_queue.py b/scripts/tests/test_drain_cancelled_gate_queue.py
+index 55d9a8241..cc866bffe 100644
+--- a/scripts/tests/test_drain_cancelled_gate_queue.py
++++ b/scripts/tests/test_drain_cancelled_gate_queue.py
+@@ -22,10 +22,13 @@ from pathlib import Path
+ from typing import Any, Self
+ 
+ import pytest
++import yaml
+ 
+ from kanban.issues.proof import validate_reality_checker_report
+ from kanban.workflows.async_gate import _gate_result_from_row
++from mcp.protocol import InMemorySessionStore
+ from mcp.query_dsl import normalize_search_tickets_args, parse_search_query_dsl
++from mcp.registry import Surface
+ from mcp.surfaces.agent.complete_work import _format_complete_response
+ from mcp.surfaces.agent.transition_ticket import _format_transition_response
+ from mcp.yaml_out import dump_yaml
+@@ -87,7 +90,7 @@ class _FakeMcpClient(mod.McpHttpClient):
+ 
+     def __init__(self, handler: Any) -> None:  # noqa: ANN401 - flexible test callback
+         super().__init__(
+-            "https://k.hackedyour.info/mcp/agent",
++            "http://127.0.0.1:8080/mcp/agent",
+             "super-secret-token-value",
+             sleep_fn=lambda _s: None,
+         )
+@@ -210,6 +213,7 @@ Zero regressions.
+         "````markdown\n```\n## Realistic Quality Certification\n"
+         "Verdict: NEEDS_WORK\nGrade: F\n```\n````",
+     )
++    validate_reality_checker_report(four_backtick_valid, require_ready=True)
+     assert mod.parse_ready_rc_report(four_backtick_valid) == {"verdict": "READY", "grade": "A+"}
+ 
+     # Inline HTML comment followed by fence on same line + table non-passing grade rejected
+@@ -1638,7 +1642,7 @@ def test_real_yaml_wire_empty_search_and_query_dsl_normalization(
+     # Verify real MCP Query DSL normalization accepts our exact search_tickets arguments
+     norm_pending = normalize_search_tickets_args(recorded_args[0])
+     ast_pending = parse_search_query_dsl(norm_pending["query"])
+-    assert ast_pending.project == "KAN"
++    assert ast_pending.project is None
+     assert ast_pending.gate_status == "pending"
+     assert ast_pending.include_closed is True
+ 
+@@ -2151,3 +2155,327 @@ def test_default_base_url_loopback_and_session_id_validation(
+         with pytest.raises(mod.McpTransportError, match=expected_err):
+             client._send_rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize"}, "initialize")  # noqa: SLF001
+         assert client.session_id is None
++
++
++def test_real_inmemory_session_store_token_and_empty_session_header(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """C1: Real 282-char InMemorySessionStore mcss1. token works; empty sid ignored."""
++    store = InMemorySessionStore(hmac_key=b"\x42" * 32)
++    session = store.create_session(
++        Surface.AGENT,
++        token_sha256=b"\xab" * 32,
++        scope_fingerprint=b"\xcd" * 32,
++        protocol_version=mod.MCP_PROTOCOL_VERSION,
++    )
++    real_sid = session.session_id
++    assert real_sid.startswith("mcss1.")
++    assert len(real_sid) == 282
++    assert len(real_sid) <= mod.MAX_SESSION_ID_LEN
++
++    seen_sids: list[str | None] = []
++    client = mod.McpHttpClient(
++        "http://127.0.0.1:8080/mcp/agent",
++        "tok_real_sid",
++        sleep_fn=lambda _s: None,
++    )
++
++    def serve(req: urllib.request.Request, *, timeout: float = 0.0) -> _FakeHttpResponse:
++        del timeout
++        seen_sids.append(req.get_header("Mcp-session-id"))
++        req_obj = json.loads((req.data if isinstance(req.data, bytes) else b"{}").decode("utf-8"))
++        method = req_obj.get("method")
++        if method == "initialize":
++            body = json.dumps(
++                {
++                    "jsonrpc": "2.0",
++                    "id": req_obj["id"],
++                    "result": {"protocolVersion": mod.MCP_PROTOCOL_VERSION},
++                }
++            ).encode("utf-8")
++            return _FakeHttpResponse(body, session_id=real_sid)
++        if method == "notifications/initialized":
++            return _FakeHttpResponse(b"", session_id="")
++        body = json.dumps(
++            {
++                "jsonrpc": "2.0",
++                "id": req_obj["id"],
++                "result": {"content": [{"type": "text", "text": dump_yaml({"total": 0})}]},
++            }
++        ).encode("utf-8")
++        return _FakeHttpResponse(body, session_id="")
++
++    monkeypatch.setattr(client.opener, "open", serve)
++    res = client.call_tool("search_tickets", {"gate_status": "pending", "include_closed": True})
++    assert res == {"total": 0}
++    assert client.session_id == real_sid
++    assert seen_sids == [None, real_sid, real_sid]
++
++
++def test_real_dump_yaml_flow_wrapped_search_and_full_ticket_round_trip() -> None:
++    """C2: Real dump_yaml multi-item >1000-char flow lists & read_ticket(lod='full') round-trip."""
++    long_summary = "Verify strict security boundary and YAML wire fidelity " * 5
++    search_payload: dict[str, Any] = {
++        "total": 4,
++        "items": [
++            {
++                "key": f"KAN-{910 + idx}",
++                "summary": f"[DONE] #{idx} {long_summary.strip()}",
++                "state": "Cancelled",
++                "priority": "high",
++            }
++            for idx in range(4)
++        ],
++    }
++    search_yaml = dump_yaml(search_payload)
++    assert len(search_yaml) > 1000
++    assert "\n" in search_yaml.strip()
++    assert mod.parse_inline_safe_yaml(search_yaml) == search_payload
++    assert mod.parse_inline_safe_yaml(search_yaml) == yaml.safe_load(search_yaml)
++
++    full_ticket: dict[str, Any] = {
++        "key": "KAN-910",
++        "summary": "Check 'single' and \"double\" quotes: with colon",
++        "state": "Done",
++        "description_markdown": (
++            "  leading two spaces line\n"
++            "  second indented line\n"
++            "plain line\n"
++            "    four space code line\n"
++            "no trailing newline"
++        ),
++        "workpad": "  indented workpad\n# heading\n\ntrailing newline\n",
++        "comments": [
++            {
++                "id": "c-1",
++                "author": "rc",
++                "body": "  tab\there\n  and 'quotes' plus \"double\"\n",
++            }
++        ],
++        "quoted_tab_wrap": ("first part with\ttab and " + ("word " * 220) + "ending"),
++        "latest_gate_verdict": {
++            "execution_id": "22222222-2222-2222-2222-222222222222",
++            "decision": "approve",
++            "hook_name": "agency-reality-checker-done-gate",
++            "completed_at": "2026-12-26T18:10:00Z",
++        },
++    }
++    full_yaml = dump_yaml(full_ticket)
++    assert "|2-" in full_yaml
++    parsed_full = mod.parse_inline_safe_yaml(full_yaml)
++    assert parsed_full == yaml.safe_load(full_yaml)
++    assert parsed_full["description_markdown"] == full_ticket["description_markdown"]
++    assert parsed_full["workpad"] == full_ticket["workpad"]
++    assert parsed_full["comments"] == full_ticket["comments"]
++    assert parsed_full["latest_gate_verdict"] == full_ticket["latest_gate_verdict"]
++
++    # Explicit indentation/chomping variants + folded paragraphs + double-quoted backslash wrap
++    edge_yaml = (
++        "lit_keep: |+2\n"
++        "    kept\n"
++        "\n"
++        "fold_ind: >2-\n"
++        "    line a\n"
++        "    line b\n"
++        "fold_keep: >+\n"
++        "  alpha\n"
++        'dq_wrap: "hello\\\n'
++        '  world"\n'
++        "sq_para: 'para one\n"
++        "\n"
++        "  para two'\n"
++        "seq_ind:\n"
++        "- |2-\n"
++        "    seq indent\n"
++    )
++    edge_parsed = mod.parse_inline_safe_yaml(edge_yaml)
++    assert edge_parsed["lit_keep"] == "  kept\n\n"
++    assert edge_parsed["fold_ind"] == "  line a   line b"
++    assert edge_parsed["fold_keep"] == "alpha\n"
++    assert edge_parsed["dq_wrap"] == "helloworld"
++    assert edge_parsed["sq_para"] == "para one\npara two"
++    assert edge_parsed["seq_ind"] == ["  seq indent"]
++    assert mod.parse_inline_safe_yaml(r'dq_esc: "a\ b\x41\u0042\U00000043\z"') == {
++        "dq_esc": "a bABC\\z"
++    }
++    for bad_dq_yaml in (
++        r'a: "\xZZ"',
++        r'a: "\UFFFFFFFF"',
++        r'a: "\x41\uD800"',
++        r'a: "\uD800"',
++    ):
++        with pytest.raises(mod.McpTransportError):
++            mod.parse_inline_safe_yaml(bad_dq_yaml)
++
++    with pytest.raises(mod.McpTransportError, match="Unterminated"):
++        mod.parse_inline_safe_yaml("items: [{key: KAN-1\n")
++    with pytest.raises(mod.McpTransportError, match="Unterminated"):
++        mod.parse_inline_safe_yaml("note: 'unterminated\n")
++
++
++def test_r5_verdict_allowlist_and_post_transition_read_isolation(tmp_path: Path) -> None:
++    """M1/M2: Unknown non-passing verdicts fail closed; read_ticket McpToolError isolates."""
++    check = mod._has_rejected_gate_verdict  # noqa: SLF001
++    for unknown in ("canceled", "needs-work", "aborted", "denied", "revoked", "mystery"):
++        assert check({"verdict": unknown}) is True
++        assert check({"decision": unknown}) is True
++        assert check({"gate": {"verdict": unknown}}) is True
++        assert check({"gate": {"decision": unknown}}) is True
++        assert check({"latest_gate_verdict": {"decision": unknown}}) is True
++        assert check({"latest_gate_verdict": {"verdict": unknown}}) is True
++    assert check({"latest_gate_verdict": {"decision": "approve", "grade": "C"}}) is True
++    assert check({"latest_gate_verdict": {"decision": "approve", "grade": "A"}}) is False
++
++    qa_root = tmp_path / "docs" / "qa"
++    for key in ("KAN-90", "KAN-91"):
++        _make_qa_ticket(qa_root, key, with_rc_report=True, canonical_rc=True)
++    secret = "tok_read_err_910"
++    items = [
++        {"key": "KAN-90", "summary": "[DONE] Fail read"},
++        {"key": "KAN-91", "summary": "[DONE] Ok"},
++    ]
++
++    def handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
++        if tool == "search_tickets":
++            return (
++                {"total": 0}
++                if args.get("gate_status") == "pending"
++                else {"total": 2, "items": items}
++            )
++        ident = str(args.get("identifier", ""))
++        if tool == "read_ticket" and ident == "KAN-90":
++            msg = f"READ_FAIL leak={secret}"
++            raise mod.McpToolError(msg)
++        if tool == "read_ticket":
++            return {"key": ident, "summary": f"[DONE] {ident}"}
++        if tool == "complete_work":
++            return {"key": ident, "state": "Done", "verdict": "approve", "grade": "A"}
++        return {"key": ident}
++
++    client = _FakeMcpClient(handler)
++    client._token = secret  # noqa: SLF001
++    cfg = _make_config(tmp_path, poll_seconds=5)
++    summary = mod.drain_queue(client, cfg, sleep_fn=lambda _s: None)
++    assert summary.bounced == 1
++    assert summary.done == 1
++    st = mod.load_state_file(cfg.state_path, project="KAN")
++    assert st["tickets"]["KAN-90"]["status"] == "bounced"
++    assert secret not in st["tickets"]["KAN-90"]["last_error"]
++    assert "[REDACTED]" in st["tickets"]["KAN-90"]["last_error"]
++    assert st["tickets"]["KAN-91"]["status"] == "done"
++
++
++def test_r5_m3_m4_parity_and_artifact_priority(tmp_path: Path) -> None:
++    """M3/M4: FAIL-closed-mode parity and top-level proof file prioritization."""
++    # M3: FAIL-closed-mode matches proof.py _FAIL_CONTRA_RE
++    bad_fail_compound = _VALID_RC_REPORT + "\nNote: FAIL-closed-mode\n"
++    with pytest.raises(ValueError, match="FAIL"):
++        validate_reality_checker_report(bad_fail_compound, require_ready=True)
++    assert mod.is_valid_rc_report_body(bad_fail_compound) is False
++
++    # M4: Top-level proof files prioritized ahead of 55 subdirectory files
++    qa_root = tmp_path / "prio" / "docs" / "qa"
++    ticket_dir = qa_root / "KAN-95"
++    sub_dir = ticket_dir / "aaa-screens"
++    sub_dir.mkdir(parents=True)
++    for idx in range(55):
++        (sub_dir / f"shot-{idx:02d}.png").write_bytes(b"png")
++    (ticket_dir / "build-check.txt").write_text(
++        "CI: https://dash.hackedyour.info/runs/999\n", encoding="utf-8"
++    )
++    (ticket_dir / "reality-checker-report.md").write_text(_VALID_RC_REPORT, encoding="utf-8")
++    arts, ci_url, rc_info, _ = mod.discover_qa_artifacts(qa_root, "KAN-95")
++    assert len(arts) == mod.MAX_ARTIFACTS
++    assert "docs/qa/KAN-95/build-check.txt" in arts
++    assert "docs/qa/KAN-95/reality-checker-report.md" in arts
++    assert ci_url == "https://dash.hackedyour.info/runs/999"
++    assert rc_info == {"verdict": "READY", "grade": "A"}
++
++
++def test_r5_m4_global_pending_fallback_and_max_pages(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """M4: Global pending fallback and MAX_SEARCH_PAGES pagination cap."""
++    seen_pending_args: list[dict[str, Any]] = []
++
++    def fallback_handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
++        assert tool == "search_tickets"
++        seen_pending_args.append(dict(args))
++        if "project" not in args:
++            msg = "KEY_SCOPE_VIOLATION: project scope required"
++            raise mod.McpToolError(msg)
++        return {"total": 0}
++
++    mod._wait_for_no_pending_gates(  # noqa: SLF001
++        _FakeMcpClient(fallback_handler),
++        project="KAN",
++        poll_seconds=5,
++        sleep_fn=lambda _s: None,
++    )
++    assert len(seen_pending_args) == 2
++    assert "project" not in seen_pending_args[0]
++    assert seen_pending_args[1]["project"] == "KAN"
++
++    def double_err_handler(_t: str, _a: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
++        msg = "KEY_SCOPE_VIOLATION"
++        raise mod.McpToolError(msg)
++
++    with pytest.raises(mod.McpToolError, match="KEY_SCOPE_VIOLATION"):
++        mod._wait_for_no_pending_gates(  # noqa: SLF001
++            _FakeMcpClient(double_err_handler),
++            project="KAN",
++            poll_seconds=5,
++            sleep_fn=lambda _s: None,
++        )
++
++    monkeypatch.setattr(mod, "MAX_SEARCH_PAGES", 2)
++    page_counter = {"n": 0}
++
++    def many_pages(_t: str, _a: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
++        page_counter["n"] += 1
++        return {
++            "total": 100,
++            "items": [{"key": f"KAN-{page_counter['n']}", "summary": "[DONE] P"}],
++            "next_cursor": f"c-{page_counter['n']}",
++        }
++
++    with pytest.raises(mod.McpTransportError, match="exceeded 2 pages"):
++        mod._fetch_cancelled_candidates(  # noqa: SLF001
++            _FakeMcpClient(many_pages), project="KAN", prefixes=("[DONE]",)
++        )
++    with pytest.raises(mod.McpTransportError, match="exceeded 2 pages"):
++        mod._is_ticket_pending_in_search(  # noqa: SLF001
++            _FakeMcpClient(many_pages), project="KAN", ticket_key="KAN-999"
++        )
++
++
++def test_r5_m4_async_transition_success(tmp_path: Path) -> None:
++    """M4: Async pending_gate transition_ticket returning In Progress succeeds."""
++    tr_ok_qa = tmp_path / "tr_ok" / "docs" / "qa"
++    _make_qa_ticket(tr_ok_qa, "KAN-96", with_rc_report=True, canonical_rc=True)
++    tr_polls = {"n": 0}
++
++    def tr_ok_handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
++        if tool == "search_tickets":
++            return (
++                {"total": 0}
++                if args.get("gate_status") == "pending"
++                else {"total": 1, "items": [{"key": "KAN-96", "summary": "[DONE] Async ok"}]}
++            )
++        if tool == "transition_ticket":
++            return {"key": "KAN-96", "status": "pending_gate", "execution_id": "tx-1"}
++        if tool == "read_ticket":
++            tr_polls["n"] += 1
++            if tr_polls["n"] == 1:
++                return {"key": "KAN-96", "state": "In Progress"}
++            return {"key": "KAN-96", "summary": "[DONE] Async ok"}
++        if tool == "complete_work":
++            return {"key": "KAN-96", "state": "Done", "verdict": "approve", "grade": "A"}
++        return {"key": "KAN-96"}
++
++    tr_ok_cfg = _make_config(tmp_path / "tr_ok", poll_seconds=5)
++    tr_ok_summary = mod.drain_queue(
++        _FakeMcpClient(tr_ok_handler), tr_ok_cfg, sleep_fn=lambda _s: None
++    )
++    assert tr_ok_summary.done == 1
++    assert tr_ok_summary.bounced == 0
 diff --git a/scripts/tests/test_sync_wiki_bundle.py b/scripts/tests/test_sync_wiki_bundle.py
-index a4e28cf0..40ed6e78 100644
+index a4e28cf04..40ed6e783 100644
 --- a/scripts/tests/test_sync_wiki_bundle.py
 +++ b/scripts/tests/test_sync_wiki_bundle.py
 @@ -4,6 +4,7 @@ from __future__ import annotations

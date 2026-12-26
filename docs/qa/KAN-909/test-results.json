@@ -2,15 +2,15 @@
   "config": {
     "argv": [
       "/usr/bin/node",
-      "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/node_modules/.pnpm/@playwright+test@1.65.0/node_modules/@playwright/test/cli.js",
+      "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/node_modules/.pnpm/@playwright+test@1.65.0/node_modules/@playwright/test/cli.js",
       "test",
       "e2e/docs/docs-parity-kan909.spec.ts",
       "--project=desktop",
       "--project=tablet-portrait",
       "--project=mobile"
     ],
-    "configFile": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/playwright.config.ts",
-    "rootDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+    "configFile": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/playwright.config.ts",
+    "rootDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
     "failOnFlakyTests": false,
     "forbidOnly": false,
     "fullyParallel": true,
@@ -26,7 +26,7 @@
     "preserveOutput": "always",
     "projects": [
       {
-        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results",
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
@@ -34,7 +34,7 @@
         },
         "id": "desktop",
         "name": "desktop",
-        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
         "testIgnore": [],
         "testMatch": [
           "**/*.spec.ts"
@@ -42,7 +42,7 @@
         "timeout": 15000
       },
       {
-        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results",
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
@@ -50,7 +50,7 @@
         },
         "id": "tablet",
         "name": "tablet",
-        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
         "testIgnore": [],
         "testMatch": [
           "**/*.spec.ts"
@@ -58,7 +58,7 @@
         "timeout": 15000
       },
       {
-        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results",
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
@@ -66,7 +66,7 @@
         },
         "id": "mobile",
         "name": "mobile",
-        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
         "testIgnore": [],
         "testMatch": [
           "**/*.spec.ts"
@@ -74,7 +74,7 @@
         "timeout": 15000
       },
       {
-        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results",
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
@@ -82,7 +82,7 @@
         },
         "id": "mobile-landscape",
         "name": "mobile-landscape",
-        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
         "testIgnore": [],
         "testMatch": [
           "**/*.spec.ts"
@@ -90,7 +90,7 @@
         "timeout": 15000
       },
       {
-        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results",
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
@@ -98,7 +98,7 @@
         },
         "id": "tablet-portrait",
         "name": "tablet-portrait",
-        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
         "testIgnore": [],
         "testMatch": [
           "**/*.spec.ts"
@@ -110,20 +110,20 @@
       {
         "grep": {},
         "grepInvert": null,
-        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results",
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
           "actualWorkers": 6
         },
         "name": "desktop",
-        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
-        "snapshotDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
+        "snapshotDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
         "testIgnore": [],
         "testMatch": "**/*.spec.ts",
         "timeout": 15000,
         "use": {
-          "baseURL": "http://127.0.0.1:4199",
+          "baseURL": "http://127.0.0.1:4173",
           "reducedMotion": "reduce",
           "colorScheme": "light",
           "locale": "en-US",
@@ -144,20 +144,20 @@
       {
         "grep": {},
         "grepInvert": null,
-        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results",
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
           "actualWorkers": 6
         },
         "name": "mobile",
-        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
-        "snapshotDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
+        "snapshotDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
         "testIgnore": [],
         "testMatch": "**/*.spec.ts",
         "timeout": 15000,
         "use": {
-          "baseURL": "http://127.0.0.1:4199",
+          "baseURL": "http://127.0.0.1:4173",
           "reducedMotion": "reduce",
           "colorScheme": "light",
           "locale": "en-US",
@@ -180,20 +180,20 @@
       {
         "grep": {},
         "grepInvert": null,
-        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results",
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
           "actualWorkers": 6
         },
         "name": "tablet-portrait",
-        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
-        "snapshotDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/e2e",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
+        "snapshotDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
         "testIgnore": [],
         "testMatch": "**/*.spec.ts",
         "timeout": 15000,
         "use": {
-          "baseURL": "http://127.0.0.1:4199",
+          "baseURL": "http://127.0.0.1:4173",
           "reducedMotion": "reduce",
           "colorScheme": "light",
           "locale": "en-US",
@@ -237,8 +237,8 @@
     "version": "1.65.0",
     "workers": 10,
     "webServer": {
-      "command": "pnpm build && pnpm preview --host 127.0.0.1 --port 4199 --strictPort",
-      "url": "http://127.0.0.1:4199",
+      "command": "pnpm build && pnpm preview --host 127.0.0.1 --port 4173 --strictPort",
+      "url": "http://127.0.0.1:4173",
       "reuseExistingServer": false,
       "timeout": 120000,
       "env": {
@@ -276,23 +276,23 @@
                       "workerIndex": 0,
                       "parallelIndex": 0,
                       "status": "passed",
-                      "duration": 2477,
+                      "duration": 2094,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T19:30:19.437Z",
+                      "startTime": "2026-12-26T20:15:20.473Z",
                       "annotations": [],
                       "attachments": [
                         {
                           "name": "01-mcp-tools-24-surface1-light",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-desktop/attachments/01-mcp-tools-24-surface1-light-f424d1c2ec8c770ee8d6255797065d13928cd146.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-desktop/attachments/01-mcp-tools-24-surface1-light-f8e3c4ec93e4a55683a9cd277927dd649bb97596.png"
                         },
                         {
                           "name": "02-mcp-tools-24-surface1-dark",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-desktop/attachments/02-mcp-tools-24-surface1-dark-58a38726871003a050b89e8e126c8aaa86dda827.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-desktop/attachments/02-mcp-tools-24-surface1-dark-06c1d31a4300bccf0375cb8c6aeeaccedbb0be7a.png"
                         }
                       ]
                     }
@@ -310,23 +310,23 @@
                       "workerIndex": 2,
                       "parallelIndex": 2,
                       "status": "passed",
-                      "duration": 2496,
+                      "duration": 2138,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T19:30:19.458Z",
+                      "startTime": "2026-12-26T20:15:20.501Z",
                       "annotations": [],
                       "attachments": [
                         {
                           "name": "01-mcp-tools-24-surface1-light",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-mobile/attachments/01-mcp-tools-24-surface1-light-36d93ed75e3279b7f75c4416e4dced1deb20ed35.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-mobile/attachments/01-mcp-tools-24-surface1-light-f99700f4f6a0cb33153d1451d71234e2f9537b05.png"
                         },
                         {
                           "name": "02-mcp-tools-24-surface1-dark",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-mobile/attachments/02-mcp-tools-24-surface1-dark-2fd68536c0973de15b0ee4aa47316ca03d2d82f1.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-mobile/attachments/02-mcp-tools-24-surface1-dark-9e63e7ba78045aafab7e30d44fcfec6415c5cb97.png"
                         }
                       ]
                     }
@@ -344,23 +344,23 @@
                       "workerIndex": 4,
                       "parallelIndex": 4,
                       "status": "passed",
-                      "duration": 2558,
+                      "duration": 2045,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T19:30:19.497Z",
+                      "startTime": "2026-12-26T20:15:20.510Z",
                       "annotations": [],
                       "attachments": [
                         {
                           "name": "01-mcp-tools-24-surface1-light",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-tablet-portrait/attachments/01-mcp-tools-24-surface1-light-7a1afe057e008d44856e147ff381b5f679030f97.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-tablet-portrait/attachments/01-mcp-tools-24-surface1-light-302d10d234589555ff2e912aaaf2664adbb36d49.png"
                         },
                         {
                           "name": "02-mcp-tools-24-surface1-dark",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-tablet-portrait/attachments/02-mcp-tools-24-surface1-dark-8782953bf602cc903ede4a432fa23afac7bd2b75.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-tablet-portrait/attachments/02-mcp-tools-24-surface1-dark-9c7bbe45a67870004df91ead080c27839f12bc33.png"
                         }
                       ]
                     }
@@ -389,23 +389,23 @@
                       "workerIndex": 1,
                       "parallelIndex": 1,
                       "status": "passed",
-                      "duration": 1546,
+                      "duration": 1228,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T19:30:19.500Z",
+                      "startTime": "2026-12-26T20:15:20.508Z",
                       "annotations": [],
                       "attachments": [
                         {
                           "name": "03-config-reference-secret-files-light",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-desktop/attachments/03-config-reference-secret-files-light-eb4dbc98b3d6cbd58e2e9bde9e70ce7c5be62f41.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-desktop/attachments/03-config-reference-secret-files-light-a8802de007311440354ca199e3ca41b3094ea3d4.png"
                         },
                         {
                           "name": "04-config-reference-secret-files-dark",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-desktop/attachments/04-config-reference-secret-files-dark-a8e9ea332b73c8f4a16bb837e7e22cda0d8b3651.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-desktop/attachments/04-config-reference-secret-files-dark-999b3984610a9840185060b0fdea05956a71fda7.png"
                         }
                       ]
                     }
@@ -423,28 +423,28 @@
                       "workerIndex": 3,
                       "parallelIndex": 3,
                       "status": "passed",
-                      "duration": 1858,
+                      "duration": 1609,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T19:30:19.527Z",
+                      "startTime": "2026-12-26T20:15:20.475Z",
                       "annotations": [],
                       "attachments": [
                         {
                           "name": "03-config-reference-secret-files-light",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-mobile/attachments/03-config-reference-secret-files-light-b2609158bc210abb691114414d69467dd9003893.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-mobile/attachments/03-config-reference-secret-files-light-19b1ee3a0782c058d2f6c55a651371935f961ba3.png"
                         },
                         {
                           "name": "04-config-reference-secret-files-dark",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-mobile/attachments/04-config-reference-secret-files-dark-149a2acb947dac6a6e94c20f05a57c7620c64c32.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-mobile/attachments/04-config-reference-secret-files-dark-509858d75a9ea29970cf5a9d17224a0f67c1fc78.png"
                         },
                         {
                           "name": "05-config-reference-cols-3-4-dark",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-mobile/attachments/05-config-reference-cols-3-4-dark-af3ce6521f4f06b55c643196b5ed58a8aba9501b.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-mobile/attachments/05-config-reference-cols-3-4-dark-5ba989b57a7814aacd97512f124f1883e39ac4e5.png"
                         }
                       ]
                     }
@@ -462,23 +462,23 @@
                       "workerIndex": 5,
                       "parallelIndex": 5,
                       "status": "passed",
-                      "duration": 1814,
+                      "duration": 1346,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T19:30:19.438Z",
+                      "startTime": "2026-12-26T20:15:20.501Z",
                       "annotations": [],
                       "attachments": [
                         {
                           "name": "03-config-reference-secret-files-light",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-tablet-portrait/attachments/03-config-reference-secret-files-light-f138530b0c02b66a08c125af57155b755cf428bf.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-tablet-portrait/attachments/03-config-reference-secret-files-light-4ad8fe7502514de4dc1a976089dfa6f1c6c2a6a3.png"
                         },
                         {
                           "name": "04-config-reference-secret-files-dark",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-tablet-portrait/attachments/04-config-reference-secret-files-dark-c7c5db8de389eb134b5895a201e04a92191e6e6f.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-tablet-portrait/attachments/04-config-reference-secret-files-dark-546b9bbb30bbb2d03cd07a12dcd63fcd160d0914.png"
                         }
                       ]
                     }
@@ -498,8 +498,8 @@
   ],
   "errors": [],
   "stats": {
-    "startTime": "2026-12-26T19:29:40.483Z",
-    "duration": 41755.366,
+    "startTime": "2026-12-26T20:14:46.762Z",
+    "duration": 36040.839,
     "expected": 6,
     "skipped": 0,
     "unexpected": 0,

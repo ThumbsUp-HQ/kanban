@@ -3,7 +3,7 @@
 - **Ticket:** `KAN-912` (`[KB-LEMMA-RLS-02] Replace Regex/Substring RLS Evaluation with SQL-Boolean AST Prover, Harden system_settings & app_has_object_capability GUCs (p6_69), and Wire Live DRT Oracles`)
 - **Base Commit:** `1f4a241c230553b7417f4c24938660c54a1cf17e`
 - **Visual Browser Screenshots:** `N/A - Non-UI Database & Security Prover Ticket` (zero files under `kanban/web/`, zero `.tsx`/`.css` files modified).
-- **Specialist Reviews:** `docs/qa/KAN-912/ui-specialist-review.md` (`N/A - Non-UI Database & Security Prover Ticket`) and `docs/qa/KAN-912/api-specialist-review.md` (`Pending Round 2 backend-architect and security-engineer specialist review`).
+- **Specialist Reviews:** `docs/qa/KAN-912/ui-specialist-review.md` (`N/A - Non-UI Database & Security Prover Ticket`) and `docs/qa/KAN-912/api-specialist-review.md` (verbatim Round 2 `backend-architect` `APPROVED` review).
 
 ## Turn-1 Primary Source Files
 

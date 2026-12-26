@@ -1,3 +1,9 @@
+commit ffad214fa93bc54a1514e842167241cecfa4a979
+Author: Adam Outler <adamoutler@gmail.com>
+Date:   Sat Dec 26 14:47:22 2026 -0500
+
+    docs(wiki): sync KAN-909 parity, Configuration-Value-Reference & KAN-886 telemetry rubric
+
 diff --git a/Feature-Comparison.md b/Feature-Comparison.md
 index 099ffc7..88c852e 100644
 --- a/Feature-Comparison.md
