@@ -1,0 +1,37 @@
+=== HERMETIC LOOPBACK HTTP MOCK SERVER CLI --dry-run SMOKE ===
+$ KANBAN_SMOKE_TOKEN=[REDACTED] python3 -W error scripts/drain_cancelled_gate_queue.py --base-url http://127.0.0.1:41459/mcp/agent --project KAN --token-env KANBAN_SMOKE_TOKEN --qa-root <hermetic_tmp>/qa --state-file <hermetic_tmp>/state.json --dry-run
+{
+  "mode": "dry-run",
+  "project": "KAN",
+  "total_candidates": 2,
+  "done": 0,
+  "bounced": 0,
+  "skipped": 1,
+  "plan": [
+    {
+      "key": "KAN-890",
+      "sequence": 890,
+      "summary": "[done] Earlier queued ticket",
+      "stripped_summary": "Earlier queued ticket",
+      "has_rc_report": false,
+      "action": "skip",
+      "reason": "missing_reality_checker_report"
+    },
+    {
+      "key": "KAN-910",
+      "sequence": 910,
+      "summary": "[DONE] Hardened overnight gate queue drainer",
+      "stripped_summary": "Hardened overnight gate queue drainer",
+      "has_rc_report": true,
+      "action": "drain",
+      "reason": ""
+    }
+  ]
+}
+EXIT=0
+STATE_FILE_CREATED=False
+=== LOOPBACK SERVER TRACE ===
+POST /mcp/agent method=initialize proto=2025-06-18 sid=<none> auth=Bearer [REDACTED]
+POST /mcp/agent method=notifications/initialized proto=2025-06-18 sid=sid-smoke-loopback-01 auth=Bearer [REDACTED]
+POST /mcp/agent method=tools/call proto=2025-06-18 sid=sid-smoke-loopback-01 auth=Bearer [REDACTED]
+POST /mcp/agent method=tools/call proto=2025-06-18 sid=sid-smoke-loopback-01 auth=Bearer [REDACTED]
