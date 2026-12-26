@@ -1,0 +1,53 @@
+{
+  "ticket": "KAN-844",
+  "initialize_33_idle_lru_eviction_200": {
+    "status_code": 200,
+    "headers": {
+      "mcp-session-id": "mcss1.eyJmIjoiYUlCTEg3cFdTX1d4dnVtbDJCSUhiQjdGaExlcEJVakNaQ0RNZWdNN0NOSSIsImlhdCI6MTcwMDAwMDAxMiwianRpIjoiMU9GaUI1ekhpZU0iLCJwdiI6IjIwMjUtMDYtMTgiLCJzIjoiYWdlbnQiLCJ0IjoiRkRTY1o1ZWlURnpXSHdFekoyUnd3R09uNFFOdDNFM2h5NXdmYzZaRDF0SSIsInYiOjF9.DQXZkDi9xIfZ7FeHUa59DwLoAO9XSI4oKKM2dksXhSw",
+      "content-type": "application/json"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 34,
+      "result": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {
+          "tools": {
+            "listChanged": true
+          }
+        },
+        "serverInfo": {
+          "name": "kanban-mcp-agent",
+          "version": "0.0.0"
+        },
+        "instructions": "Use human keys (e.g. KAN, KAN-142, @handle). Pass identifier='help' (or project='help' on create_ticket) for live project options. On create_ticket, set 'project' and optional 'parent' on the root object only; omit 'project' and 'parent' inside children[]. Triage boards with search_tickets(project='KEY') (returns compact open items ordered started -> unstarted -> backlog), then inspect individual tickets with read_ticket(identifier='KEY-N'); avoid bulk standard searches."
+      }
+    }
+  },
+  "evicted_session_2_probe_404": {
+    "status_code": 404,
+    "headers": {
+      "content-type": null
+    },
+    "body_text": "Session not found or expired; please re-initialize"
+  },
+  "session_quota_exceeded_429": {
+    "status_code": 429,
+    "headers": {
+      "retry-after": "4",
+      "has_mcp_session_id": false,
+      "content-type": "application/json"
+    },
+    "body": {
+      "type": "about:blank",
+      "title": "Session Quota Exceeded",
+      "status": 429,
+      "detail": "Active MCP session quota exceeded for caller (limit=32, in_flight=0, recent_grace=32, retry_after_seconds=4)",
+      "code": "SESSION_QUOTA_EXCEEDED",
+      "limit": 32,
+      "in_flight_count": 0,
+      "recent_grace_count": 32,
+      "retry_after_seconds": 4
+    }
+  }
+}
