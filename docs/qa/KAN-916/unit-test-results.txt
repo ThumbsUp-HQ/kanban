@@ -20,15 +20,15 @@ kanban/tests/api/test_stickies.py::test_list_stickies_batch_constant_query_count
 kanban/tests/api/test_stickies.py::test_list_stickies_security_parity_and_limit_bounds PASSED [ 90%]
 kanban/tests/api/test_stickies.py::test_list_stickies_batch_service_edge_branches PASSED [100%]
 
-============================= 11 passed in 21.39s ==============================
+============================= 11 passed in 16.61s ==============================
 EXIT=0
 $ /home/adamoutler/kanban/.venv/bin/coverage report -m
 Name                          Stmts   Miss Branch BrPart  Cover   Missing
 -------------------------------------------------------------------------
 kanban/api/v1/stickies.py        65      0      2      0   100%
-kanban/services/stickies.py     523     21    172     19    94%   114-115, 122->125, 130->126, 171-172, 263->290, 401->403, 621-628, 630->exit, 739, 790, 932, 945->961, 966-973, 1291, 1312, 1343, 1362, 1435->1459, 1450, 1613
+kanban/services/stickies.py     523     14    172     15    96%   171-172, 263->290, 624->628, 630->exit, 739, 932, 945->961, 966-973, 1291, 1312, 1343, 1362, 1435->1459, 1450, 1613
 -------------------------------------------------------------------------
-TOTAL                           588     21    174     19    94%
+TOTAL                           588     14    174     15    96%
 EXIT=0
 $ PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/pytest kanban/tests/api/test_sec_domain_008.py kanban/tests/api/test_feature_toggles_kan602.py -W error -v
 ============================= test session starts ==============================
@@ -49,5 +49,5 @@ kanban/tests/api/test_feature_toggles_kan602.py::test_workspace_settings_feature
 kanban/tests/api/test_feature_toggles_kan602.py::test_project_inheritance_autocomplete_and_non_destructive_guards PASSED [ 87%]
 kanban/tests/api/test_feature_toggles_kan602.py::test_require_feature_direct_helpers PASSED [100%]
 
-============================== 8 passed in 8.24s ===============================
+============================== 8 passed in 8.63s ===============================
 EXIT=0

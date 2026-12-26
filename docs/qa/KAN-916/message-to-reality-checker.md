@@ -3,7 +3,7 @@
 | File | Verified Range | Purpose |
 | :--- | :--- | :--- |
 | `kanban/api/v1/stickies.py` | `L29-L51` | Bounded `limit` (`ge=1, le=500`, default `200`) on `GET /projects/{project_ref}/stickies` |
-| `kanban/services/stickies.py` | `L358-L450` | Workspace/project confinement, active principal fallback, and batch capability evaluator |
+| `kanban/services/stickies.py` | `L355-L448` | Workspace/project confinement, active principal fallback, and batch capability evaluator |
 | `kanban/services/stickies.py` | `L450-L515` | 2-query batch `Doc` + root `Page` summary fetcher (`_batch_resolve_promoted_doc_summaries`) |
 | `kanban/services/stickies.py` | `L517-L610` | `_build_sticky_responses_batch` using single `hydrate_access_manifest_batch` + `assemble_access_manifest_for_object` |
 | `kanban/services/stickies.py` | `L743-L833` | `list_project_stickies` and `list_workspace_stickies` wired to `_build_sticky_responses_batch` |

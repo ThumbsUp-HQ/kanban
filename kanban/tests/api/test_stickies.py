@@ -11,7 +11,15 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from sqlalchemy import event, select, text
 
-from database.models import Doc, ObjectLink, ObjectRecord, Page, ResourceAclEntry, Sticky
+from database.models import (
+    Doc,
+    ObjectLink,
+    ObjectRecord,
+    Page,
+    Principal,
+    ResourceAclEntry,
+    Sticky,
+)
 from kanban.api.deps import PrincipalContext
 from kanban.api.problems import ProblemException
 from kanban.security.boundary import CredentialBoundary
@@ -20,13 +28,19 @@ from kanban.services.stickies import (
     _batch_evaluate_sticky_capabilities,
     _batch_resolve_promoted_doc_summaries,
     _build_sticky_responses_batch,
+    _clean_body,
     _decode_cursor,
     _derive_title,
     _format_etag,
+    _is_batch_principal_active,
     _passes_scope_confinement,
+    ensure_sticky_feature_enabled,
 )
 from kanban.services.stickies import (
     list_project_stickies as svc_list_project_stickies,
+)
+from kanban.services.stickies import (
+    list_workspace_stickies as svc_list_workspace_stickies,
 )
 from kanban.tests.security.helpers import (
     add_acl_entry,
@@ -1130,10 +1144,26 @@ async def test_list_stickies_batch_service_edge_branches(
         token_scopes=("session",),
     )
 
-    # 1. Service-layer limit bounds check
+    # 1. Service-layer limit bounds check (project & workspace)
     with pytest.raises(ProblemException) as exc_info:
         await svc_list_project_stickies(api_env.seed, admin_ctx, str(proj_id), limit=501)
     assert exc_info.value.code == "INVALID_LIMIT"
+    with pytest.raises(ProblemException) as ws_exc_info:
+        await svc_list_workspace_stickies(api_env.seed, admin_ctx, limit=101)
+    assert ws_exc_info.value.code == "INVALID_LIMIT"
+    assert _clean_body("hello") == "hello"
+    assert _derive_title("   ", "Fallback line") == "Fallback line"
+    assert _derive_title(None, "# \u200b\nSecond line") == "#"
+    ws_sticky = Sticky(
+        id=uuid.uuid4(),
+        workspace_id=api_env.workspace_id,
+        project_id=None,
+        body_markdown="ws note",
+        color_token="amber",  # noqa: S106
+        promotion_recommended=False,
+        sort_rank="a0",
+    )
+    await ensure_sticky_feature_enabled(api_env.seed, ws_sticky, check_doc_target=True)
 
     # 2. Empty token_scopes -> []
     no_scope_ctx = PrincipalContext(
@@ -1290,3 +1320,13 @@ async def _assert_promoted_doc_and_cross_ws_server_admin(
     cross_items = cross_http.json()
     assert len(cross_items) == 2
     assert "ADMIN" in cross_items[0]["capabilities"]
+
+    # Cached ACTIVE principal from another workspace falls through to SQL check (401->403)
+    srv_admin_princ = await api_env.seed.get(Principal, srv_admin_id)
+    assert srv_admin_princ is not None
+    assert (
+        await _is_batch_principal_active(
+            api_env.seed, srv_admin_id, api_env.workspace_id, {srv_admin_id: srv_admin_princ}
+        )
+        is True
+    )
