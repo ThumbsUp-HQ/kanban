@@ -1,29 +1,18 @@
-kanban/web/src/app/AppShell.css
-kanban/web/src/app/routes.test.tsx
-kanban/web/src/app/routes.tsx
-kanban/web/src/components/onboarding/AgentQuickSetupCard.css
-kanban/web/src/components/onboarding/AgentQuickSetupCard.test.tsx
-kanban/web/src/components/onboarding/AgentQuickSetupCard.tsx
-kanban/web/src/features/auth/SetupClaimPage.test.tsx
-kanban/web/src/features/auth/SetupClaimPage.tsx
-kanban/web/src/features/auth/auth.css
-kanban/web/src/features/settings/AgentOnboardingPromptCard.css
-docs/qa/KAN-897/build-check.txt
-docs/qa/KAN-897/changed-files-manifest.txt
-docs/qa/KAN-897/git-diff.patch
-docs/qa/KAN-897/message-to-reality-checker.md
-docs/qa/KAN-897/screenshots/setup-step4-desktop-dark.png
-docs/qa/KAN-897/screenshots/setup-step4-desktop-light.png
-docs/qa/KAN-897/screenshots/setup-step4-mobile.png
-docs/qa/KAN-897/screenshots/workspace-home-strip-desktop-dark.png
-docs/qa/KAN-897/screenshots/workspace-home-strip-desktop.png
-docs/qa/KAN-897/screenshots/workspace-home-strip-mobile.png
-docs/qa/KAN-897/unit-test-results.txt
-
-docs/qa/KAN-897/screenshots:
-setup-step4-desktop-dark.png
-setup-step4-desktop-light.png
-setup-step4-mobile.png
-workspace-home-strip-desktop-dark.png
-workspace-home-strip-desktop.png
-workspace-home-strip-mobile.png
+f47e61a8f0afd04d0d75eb2138a69ceea32f7994719de9a223dbfe12f5b5ad59  docs/qa/KAN-897/api-specialist-review.md
+390ae454caf7f7946f5c0c8bd7698b3c2e37c97c60be3f3f5ae82dcb2b178752  docs/qa/KAN-897/build-check.txt
+67144f7d08966bda73eae507b192aacd6eb2f6b81bc4fffa96c88ae492ab1ad7  docs/qa/KAN-897/git-diff.patch
+18e9094d106c129066602dcda91d78718e6bae513bcee710468e03ed8ca1508e  docs/qa/KAN-897/message-to-reality-checker.md
+2a9f685b84185f01115c269253e48056492e0e348aee5bebfa15426813bd9c64  docs/qa/KAN-897/screenshots/setup-step4-desktop-dark.png
+28cd9c46382b445999196c047d04d6d039c10ce597ca5aaa3cc28229cd4f6735  docs/qa/KAN-897/screenshots/setup-step4-desktop-light.png
+0fabffe09b24a6ee47be66ffa3857196e1aada9df8ccd270b351d5f49d6d448c  docs/qa/KAN-897/screenshots/setup-step4-mobile.png
+f2a31f1c8528c09e6f01842c38ec9c1593259fc4cf0e6e68611ed161ff484576  docs/qa/KAN-897/screenshots/workspace-home-strip-desktop-dark.png
+8e990683baa0945d874dee7d42d88d8e7e06460f055eaefaf2abdf0ea34429e6  docs/qa/KAN-897/screenshots/workspace-home-strip-desktop.png
+d53179c74459cc4bcffe50a182879cc97614232a13431ad4e7c48ef28eca4c58  docs/qa/KAN-897/screenshots/workspace-home-strip-mobile.png
+0d93b03bd7ac3bd6eee0c606b7c9ecde0e42f48506a0c24d23d53c314e5c4b5c  docs/qa/KAN-897/ui-specialist-review.md
+e3da292d266708f457ed8be0270eb7d8d080da9cd8e46b7e849ab9f555dd4519  docs/qa/KAN-897/unit-test-results.txt
+66e970a44d2f89c0105599efe1310d5a09ea2c741b00ff351e4088351ebd2c43  kanban/web/src/app/AppShell.css
+092c8fbf3e6521cd4fb5fef0ef012190de4f271d14d73accf65f1c281e69d90f  kanban/web/src/app/routes.tsx
+32d74560d57aacc39514c1612e5a61ea827b09afa783bfcd4733ff8d47726d4d  kanban/web/src/components/onboarding/AgentQuickSetupCard.tsx
+321bb906dcd05c16140896d99135e31b209010c7cac088c8f84257a1ec53892a  kanban/web/src/features/auth/SetupClaimPage.tsx
+e6c8cdd1d31f413ddd4c3c4a91dac5721a3e26429a16d32bf56f6a7591071daa  kanban/web/src/features/auth/auth.css
+2eb1e23eb7c133358c627ab190cf093c8f2d715b2235668e259fd6add2013be0  kanban/web/src/features/settings/AgentOnboardingPromptCard.css

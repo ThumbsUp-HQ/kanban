@@ -1,0 +1,1 @@
+N/A - Non-API Documentation & Feature Comparison Matrix Ticket (Pure FEATURE_COMPARISON.md, wiki, wikiManifest.ts, README.md, telemetry citation research, and parity test update with zero backend API, MCP, or database changes).

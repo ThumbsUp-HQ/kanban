@@ -1,8 +1,10 @@
 0b8b5c729a43d6e569fd96ccea99350a8f3ce5811f815194a72414803a30cd43  agent/tools/schemas.py
+6d29ed34bc827aea29bf1e6c7a7bb487116d19f4ee14435532bbbab1627eb296  docs/qa/KAN-880/api-specialist-review.md
 7ebbd47002000a2ee0207ba22d0044f86cf33409b169e4e16bc8043d5e892c27  docs/qa/KAN-880/build-check.txt
 3f15eb7422118b9a4129e0f020039851115cc7824573b260efc06aaf709efbbd  docs/qa/KAN-880/git-diff.patch
 e9ba943bdfc43f2c93220169c2a8a93cc71c2646818c50a7456a3ca0d14b06c2  docs/qa/KAN-880/message-to-reality-checker.md
 b98915d263bc4a52dc98985806bf74c3cdf2013af28d400028bf45f8c905e547  docs/qa/KAN-880/search-dsl-benchmark.yaml
+309b9ae568d8b8faab87876e9c30c4008ea7dcd1490260847abf6709f446f44a  docs/qa/KAN-880/ui-specialist-review.md
 2bc24083538fce89900f63f285b163631a47db99653c793bac45088883852633  docs/qa/KAN-880/unit-test-results.txt
 9eef780336e6a8bca5510f1b3dcc0fc37943153c23008e2f58046b2650a06559  kanban/api/v1/schemas/views.py
 354d0804d97182569364ec608c9b7297976525edd47e43547c9ce2439d63a4a5  kanban/services/search.py

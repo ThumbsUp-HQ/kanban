@@ -3,6 +3,15 @@
 **Ticket:** KAN-886 - Research Built-In Telemetry/Data Collection Across Compared Platforms & Add Data Collection Row to Intentional Non-Goals
 **Verification Date:** `2026-12-26`
 
+## Turn-1 Primary Source Files
+
+| File Path | Line Range | What to Verify |
+| :--- | :--- | :--- |
+| `docs/FEATURE_COMPARISON.md` | `L125-L168` | Section 6 row 7 (`Telemetry & Usage Data Collection`), routing row 7, `seven`/`7` non-goal wording, and Competitor Telemetry & Analytics Nuances bullet |
+| `README.md` | `L378-L397` | `## Honest Scope and Intentional Non-Goals` telemetry bullet with privacy pledge and `connect-src 'self' wss:` intact |
+| `kanban/tests/test_feature_comparison_parity.py` | `L245-L270`, `L425-L455` | `assert len(section6_rows) == 7`, `Telemetry & Usage Data Collection` parity, and `test_wiki_manifest_synchronization` assertion |
+| `kanban/tests/docs/test_check_docs_taxonomy.py` | `L1-L55` | Updated docs taxonomy test parity |
+
 ## Requirement -> Artifact Evidence Table
 
 | Requirement | Implementation / Evidence | Verification Command & Result |
