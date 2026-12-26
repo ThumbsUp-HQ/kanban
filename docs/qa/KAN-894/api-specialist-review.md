@@ -1,0 +1,1 @@
+N/A - Non-API Frontend & Built-In Docs Ticket (Pure frontend timeout input/preset UI ceiling update to 3,600,000 ms across 6 components plus built-in wiki/docs sync, with zero backend API, MCP, or database changes).

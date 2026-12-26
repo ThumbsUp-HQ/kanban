@@ -1,7 +1,9 @@
+7545890bfcc97b35b7e01d403486b61742f0fa5453023de0c64d6716e020f8d6  docs/qa/KAN-878/api-specialist-review.md
 50c1d567efcf7cac1cb6d4fc63253e20da5fe4b9600273f0a925333a47d78146  docs/qa/KAN-878/build-check.txt
 0c8fc31fc9c801ff0a431336abb1056b79769cf49b03bb2cc248649672cf834d  docs/qa/KAN-878/git-diff.patch
 45f25ff9d6a465f5292dc5ec85aa5b66b7f340c354dc2164e7bebdc395fd176c  docs/qa/KAN-878/help-and-principal-samples.yaml
 24637102138a848bb8e4e9455614ff815975bc595ee521c2e97299a12bc34a31  docs/qa/KAN-878/message-to-reality-checker.md
+74f31502fdee453db0ab1a85633da162d18a3459a66f29954d71c7019b4eb7ca  docs/qa/KAN-878/ui-specialist-review.md
 594df1e08f2b0aeaceb0ddd2b85b4235485ffd28fd9aa20117b7b5d4f6dab525  docs/qa/KAN-878/unit-test-results.txt
 7e194fa326a504acb1029754da4d0e2ca07bde56ce502a83e2726e58033281ed  kanban/issues/tree_service.py
 25616ae6434ea70dfbcfbae1ed0b7cef437be345e33c781c828a975d606f7c77  kanban/resolve/service.py

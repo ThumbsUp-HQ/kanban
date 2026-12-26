@@ -1,38 +1,28 @@
-A	docs/qa/KAN-894/build-check.txt
-A	docs/qa/KAN-894/changed-files-manifest.txt
-A	docs/qa/KAN-894/git-diff.patch
-A	docs/qa/KAN-894/message-to-reality-checker.md
-A	docs/qa/KAN-894/screenshots/workflow-studio-desktop-dark.png
-A	docs/qa/KAN-894/screenshots/workflow-studio-desktop-light.png
-A	docs/qa/KAN-894/screenshots/workflow-studio-mobile.png
-A	docs/qa/KAN-894/unit-test-results.txt
-A	docs/qa/KAN-894/wiki-diff.patch
-M	kanban/web/src/features/admin-agents/AgentDefinitionEditorDrawer.tsx
-M	kanban/web/src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx
-M	kanban/web/src/features/admin-agents/agentStudio.css
-M	kanban/web/src/features/admin-ai/AiProviderEditorDrawer.tsx
-M	kanban/web/src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx
-M	kanban/web/src/features/admin-ai/aiStudio.css
-M	kanban/web/src/features/docs-center/wikiManifest.ts
-M	kanban/web/src/features/settings/ProjectSettingsPage.css
-M	kanban/web/src/features/settings/ProjectSettingsPage.tsx
-M	kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
-M	kanban/web/src/features/workflows/AttachHookDialog.css
-M	kanban/web/src/features/workflows/AttachHookDialog.tsx
-M	kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
-M	kanban/web/src/features/workflows/WorkflowStudioPage.tsx
-M	kanban/web/src/features/workflows/__tests__/AttachHookDialog.test.tsx
-M	kanban/web/src/features/workflows/__tests__/DefaultWorkflowHooksStudio.test.tsx
-M	kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
-M	kanban/web/src/features/workflows/workflows.css
- M docs/qa/KAN-894/build-check.txt
- M docs/qa/KAN-894/changed-files-manifest.txt
- M docs/qa/KAN-894/git-diff.patch
- M docs/qa/KAN-894/unit-test-results.txt
- M kanban/web/src/features/admin-agents/agentStudio.css
- M kanban/web/src/features/admin-ai/aiStudio.css
- M kanban/web/src/features/settings/ProjectSettingsPage.css
- M kanban/web/src/features/workflows/AttachHookDialog.css
- M kanban/web/src/features/workflows/AttachHookDialog.tsx
- M kanban/web/src/features/workflows/__tests__/AttachHookDialog.test.tsx
- M kanban/web/src/features/workflows/workflows.css
+dba69a864d4cd8e512b10d14d6328cea741674c5c2e92c3590ccca1bff1941f6  docs/qa/KAN-894/api-specialist-review.md
+e43864d4c15ea5220330cbca25e438e8654a97bc881dea35524a059db6a35bd7  docs/qa/KAN-894/build-check.txt
+27394d0853ec11084d39f8b703d5bd6043d41a82a4c8ced887f26562d3dd4a42  docs/qa/KAN-894/git-diff.patch
+5697ce9c006d0e14bb5eb5f9fddf17ad03a3ea87e7adaad199758f8167bd2718  docs/qa/KAN-894/message-to-reality-checker.md
+ca92af5f82fc188ca8f0c9f3d2134f1e7b040e09dc7da9efe5fec5e9fad3a53b  docs/qa/KAN-894/screenshots/workflow-studio-desktop-dark.png
+2ddcbdbf39fda9f1897d0c7ed753615c9e2e52e103fd5a5fdc59334e3bfdcae9  docs/qa/KAN-894/screenshots/workflow-studio-desktop-light.png
+e4195de303008f170c150c04159ca04e94f5220c450542c49d217dac4a94e5fb  docs/qa/KAN-894/screenshots/workflow-studio-mobile.png
+31d5a9190d7dc76396b27ec89811c52d823d9851c7c5b25f88c886446b3b4d24  docs/qa/KAN-894/ui-specialist-review.md
+9cf4cdf8181c568f0c5d95b386ece18dffa2195136e10ad295022d3bf31430f6  docs/qa/KAN-894/unit-test-results.txt
+89c01dc18f83dcefaf912a63ac1ee3a1cb1ae3a553737d21658a3b670cfe2aad  docs/qa/KAN-894/wiki-diff.patch
+98e1396a35422bb72080a5c9e89d9bab9fda2c955c8028b8fef78ec1eaeda289  kanban/web/src/features/admin-agents/AgentDefinitionEditorDrawer.tsx
+37612a009460676339b191f921a230f838328570180a7cf738485847ba8d69aa  kanban/web/src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx
+93d7cdff5c15f910d5941fefe0078cd439822e30b307c02a689c4c048add99e6  kanban/web/src/features/admin-agents/agentStudio.css
+06a25a1ad6879468f1324018057e58221291bafc4b8d039705e23a75991ea51f  kanban/web/src/features/admin-ai/AiProviderEditorDrawer.tsx
+a8a95fffcd1435ee403cbce658aa3c3d4cd2cdbf1f63b2df5af1b6a657bced52  kanban/web/src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx
+f1d7a5e49923003804b1cdafde996e43816598f0aa8c5a5881180be8cd93be8a  kanban/web/src/features/admin-ai/aiStudio.css
+b43299e5716020e7dc11c41438411ade779b183f9d55c1e4fa0d202b9581b2ec  kanban/web/src/features/docs-center/wikiManifest.ts
+558c6d203b71fc5219f51467f98519e9092f90616d10f1a19610887be1a6ba95  kanban/web/src/features/settings/ProjectSettingsPage.css
+56e8b7ab2bb6b788931cd7f50a0496875638bd0d39274dfb8003e9bd4b16be07  kanban/web/src/features/settings/ProjectSettingsPage.tsx
+64f287596e075296cd04007dcfce8d7d19769f6abbb7be24d175b5bcaf266df5  kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
+734ccb63be4d4275635dc03d4abe8ca3c248430fa9456b69da23d1fcb4f3fe90  kanban/web/src/features/workflows/AttachHookDialog.css
+57669763b31cff2a65cd07e9161300e9f1d942f71917fb737a67b73d1ba4f265  kanban/web/src/features/workflows/AttachHookDialog.tsx
+87c1077d07eea7dbffa11ebb8eb53e7925ac451f847f61c254da0f3cafee8326  kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
+ca527d1911e045a2636619f2d3c0214e26a46c193598bf7e643373b14d6da22f  kanban/web/src/features/workflows/WorkflowStudioPage.tsx
+0f65169282cbbbcd0cfe2761a01fc49131f2ba7e1cb3398720312bf269335bd2  kanban/web/src/features/workflows/__tests__/AttachHookDialog.test.tsx
+c47d10ae2ff22da32b4367a7db597b74e808b751c7a418d641d6710378d4b87b  kanban/web/src/features/workflows/__tests__/DefaultWorkflowHooksStudio.test.tsx
+78910930d121e9fc5132c4d89a8c782e77876dbb8aef5572eb86dd30388b3369  kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
+162c5b8f42eab567a374590c1292c2e824e1e7004c77a70edda2ad6c24693e57  kanban/web/src/features/workflows/workflows.css
