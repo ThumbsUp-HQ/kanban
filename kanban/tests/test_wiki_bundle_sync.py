@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 from pathlib import Path
 
 import pytest
@@ -167,12 +168,22 @@ def test_sync_wiki_bundle_execution(tmp_path: Path) -> None:
     if not wiki_dir.is_dir():
         pytest.skip(f"Wiki directory not found at {wiki_dir}")
 
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    real_wiki = Path(os.path.realpath(wiki_dir))
+    real_root = Path(os.path.realpath(repo_root))
+    if not real_wiki.is_relative_to(real_root):
+        staged_wiki = tmp_path / "wiki"
+        shutil.copytree(real_wiki, staged_wiki, ignore=shutil.ignore_patterns(".git"))
+        wiki_input = staged_wiki
+    else:
+        wiki_input = wiki_dir
+
     temp_out_manifest = tmp_path / "wikiManifest.ts"
     temp_public_dir = tmp_path / "public"
     temp_public_dir.mkdir(parents=True)
 
     sync_wiki_bundle.sync_wiki(
-        wiki_dir_str=str(wiki_dir),
+        wiki_dir_str=str(wiki_input),
         out_file_str=str(temp_out_manifest),
         public_dir_str=str(temp_public_dir),
     )

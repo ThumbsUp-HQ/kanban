@@ -115,6 +115,7 @@ def classify_route(path: str, methods: list[str] | None = None) -> EntrypointTie
         "/manifest.webmanifest",
         "/manifest.json",
         "/.well-known/security.txt",
+        "/.env",
         "/api/redoc",
         "/favicon.ico",
         "/api/{full_path:path}",
