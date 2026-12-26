@@ -392,8 +392,8 @@ def test_category4_atomic_0600_from_os_open_under_umask_0000_and_concurrency(
     finally:
         os.umask(old_umask)
 
-    # 4 env files (.env.production, .env.api, .env.migrate, .env.relay) + 6 secrets/*.txt = 10 files
-    assert len(birth_modes) == 10
+    # 4 env files (.env.production, .env.api, .env.migrate, .env.relay) + 7 secrets/*.txt = 11 files
+    assert len(birth_modes) == 11
     for path_str, flags, req_mode, birth_mode in birth_modes:
         assert (flags & expected_flags) == expected_flags, f"Missing atomic flags on {path_str}"
         assert req_mode is not None, f"Requested mode omitted on {path_str}"

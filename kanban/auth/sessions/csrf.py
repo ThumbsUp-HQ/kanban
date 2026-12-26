@@ -72,6 +72,7 @@ CSRF_EXEMPT_PATHS: Final[tuple[str, ...]] = (
     # Internal MCP introspection
     "/internal/v1/mcp/introspect",
     "/internal/mcp/introspect",
+    "/api/v1/internal/mcp/introspect",
     # Internal HMAC-authenticated gate-worker dispatch (blocked externally at Caddy)
     "/api/v1/internal/gate-worker/claim",
     "/api/v1/internal/gate-worker/heartbeat",

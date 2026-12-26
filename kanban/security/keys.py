@@ -377,6 +377,123 @@ def _load_from_env() -> KeyMaterial | None:
     return None
 
 
+MAX_SECRET_FILE_BYTES: Final[int] = 4096
+# Docker/Compose secret mount fallbacks consulted only when no explicit source is configured.
+_SECRET_FILE_SPECS: Final[tuple[tuple[str, str, str, str], ...]] = (
+    ("master_kek", "KANBAN_MASTER_KEK_FILE", "/run/secrets/master_kek", "KANBAN_MASTER_KEK"),
+    ("auth_pepper", "KANBAN_AUTH_PEPPER_FILE", "/run/secrets/auth_pepper", "KANBAN_AUTH_PEPPER"),
+    (
+        "session_hmac_key",
+        "KANBAN_SESSION_HMAC_KEY_FILE",
+        "/run/secrets/session_hmac_key",
+        "KANBAN_SESSION_HMAC_KEY",
+    ),
+)
+
+
+def _read_secret_key_file(path: str, env_name: str) -> str | None:
+    """Read one base64url key file with a bounded, symlink-refusing, permission-checked open.
+
+    Returns None only when the file does not exist (ENOENT). Every other defect raises
+    KeyMaterialError naming the pointer, never the content: non-regular file, symlink, size
+    above MAX_SECRET_FILE_BYTES, group/other write bits, execute bits, foreign owner.
+    """
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        fd = os.open(path, flags)
+    except OSError as err:
+        if err.errno == errno.ENOENT:
+            return None
+        reason = "must not be a symlink" if err.errno == errno.ELOOP else "cannot be opened"
+        msg = f"Key file for {env_name} {reason}"
+        raise KeyMaterialError(msg) from None
+
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            msg = f"Key file for {env_name} must be a regular file"
+            raise KeyMaterialError(msg)
+        if st.st_size > MAX_SECRET_FILE_BYTES:
+            msg = f"Key file for {env_name} exceeds {MAX_SECRET_FILE_BYTES} bytes"
+            raise KeyMaterialError(msg)
+        mode = stat.S_IMODE(st.st_mode)
+        if bool(mode & 0o133):
+            msg = f"Key file for {env_name} has unsafe permissions {oct(mode)}"
+            raise KeyMaterialError(msg)
+        _validate_posix_uid(st)
+        try:
+            raw = os.read(fd, MAX_SECRET_FILE_BYTES + 1)
+        except OSError:
+            msg = f"Key file for {env_name} could not be read"
+            raise KeyMaterialError(msg) from None
+    finally:
+        os.close(fd)
+
+    if len(raw) > MAX_SECRET_FILE_BYTES:
+        msg = f"Key file for {env_name} exceeds {MAX_SECRET_FILE_BYTES} bytes"
+        raise KeyMaterialError(msg)
+    try:
+        return raw.decode("ascii").strip()
+    except UnicodeDecodeError:
+        msg = f"Key file for {env_name} must be ASCII base64url text"
+        raise KeyMaterialError(msg) from None
+
+
+def _decode_key_file_value(value: str, env_name: str) -> bytes:
+    """Decode a key file's text, hiding decoder detail so no secret fragment can leak."""
+    try:
+        return _decode_b64url_key(value, env_name)
+    except KeyMaterialError:
+        msg = f"Key file for {env_name} must hold a base64url encoded 32-byte key"
+        raise KeyMaterialError(msg) from None
+
+
+def _load_from_secret_files() -> KeyMaterial | None:
+    """Load key material from KANBAN_*_FILE pointers or /run/secrets/* fallback files.
+
+    An explicit pointer to a missing file fails closed. Without pointers the default Docker
+    secret paths are consulted. Returns None when no file source exists at all; raises when
+    only some of the three keys are available so a partial deployment never starts.
+    """
+    values: dict[str, str] = {}
+    for name, file_env, default_path, key_env in _SECRET_FILE_SPECS:
+        pointer = os.environ.get(file_env, "").strip()
+        if pointer:
+            content = _read_secret_key_file(pointer, file_env)
+            if content is None:
+                msg = f"Key file for {file_env} does not exist"
+                raise KeyMaterialError(msg)
+        else:
+            content = _read_secret_key_file(default_path, key_env)
+        if content is not None:
+            values[name] = content
+
+    if not values:
+        return None
+    missing = [spec[1] for spec in _SECRET_FILE_SPECS if spec[0] not in values]
+    if missing:
+        msg = f"Incomplete key file set; missing: {', '.join(missing)}"
+        raise KeyMaterialError(msg)
+
+    kid = os.environ.get("KANBAN_MASTER_KEK_KID", "kek-v1")
+    if not kid.strip():
+        msg = "KANBAN_MASTER_KEK_KID must be a non-empty string"
+        raise KeyMaterialError(msg)
+    return KeyMaterial(
+        master_kek=_decode_key_file_value(values["master_kek"], "KANBAN_MASTER_KEK_FILE"),
+        master_kek_kid=kid,
+        auth_pepper=_decode_key_file_value(values["auth_pepper"], "KANBAN_AUTH_PEPPER_FILE"),
+        session_hmac_key=_decode_key_file_value(
+            values["session_hmac_key"], "KANBAN_SESSION_HMAC_KEY_FILE"
+        ),
+    )
+
+
 def load_key_material(keyring_file: str | Path | None = None) -> KeyMaterial:
     """Load platform key material from KANBAN_KEYRING_FILE or fallback environment variables.
 
@@ -408,10 +525,15 @@ def load_key_material(keyring_file: str | Path | None = None) -> KeyMaterial:
     if from_env is not None:
         return from_env
 
+    from_files = _load_from_secret_files()
+    if from_files is not None:
+        return from_files
+
     msg = (
         "No valid key material source found. Provide either KANBAN_KEYRING_FILE "
-        "(JSON with MASTER_KEK, KB_AUTH_PEPPER, SESSION_HMAC_KEY) or environment variables "
-        "KANBAN_MASTER_KEK, KANBAN_AUTH_PEPPER, KANBAN_SESSION_HMAC_KEY."
+        "(JSON with MASTER_KEK, KB_AUTH_PEPPER, SESSION_HMAC_KEY), environment variables "
+        "KANBAN_MASTER_KEK, KANBAN_AUTH_PEPPER, KANBAN_SESSION_HMAC_KEY, or file pointers "
+        "KANBAN_MASTER_KEK_FILE, KANBAN_AUTH_PEPPER_FILE, KANBAN_SESSION_HMAC_KEY_FILE."
     )
     raise KeyMaterialError(msg)
 

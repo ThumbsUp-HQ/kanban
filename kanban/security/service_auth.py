@@ -54,6 +54,7 @@ KNOWN_SERVICE_PRINCIPALS: Final[frozenset[str]] = frozenset(
 )
 INTERNAL_AUTH_HEADER: Final[str] = "X-KB-Internal-Auth"
 INTERNAL_AUTH_DRIFT_SECONDS: Final[int] = 300
+_SERVICE_KEY_FILE_PRINCIPALS: Final[frozenset[str]] = frozenset({"agent-runtime", "mcp-gateway"})
 
 # Process-local CSPRNG fallback root key used only in in-process unit tests that do not
 # configure KANBAN_KEYRING_FILE or KANBAN_MASTER_KEK environment variables.
@@ -100,7 +101,9 @@ def derive_internal_service_key(
         )
         raise ValueError(msg)
 
-    if key_material is None and principal == "agent-runtime":
+    if key_material is None and principal in _SERVICE_KEY_FILE_PRINCIPALS:
+        # Zero-MASTER_KEK containers (agent-runtime, mcp-server) receive only their own
+        # pre-derived internal-service-v2/<principal> subkey via a *_FILE secret.
         svc_key_file = os.environ.get("KANBAN_SERVICE_KEY_FILE")
         if svc_key_file:
             try:

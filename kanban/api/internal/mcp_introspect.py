@@ -113,6 +113,38 @@ async def introspect_token(
     body: McpIntrospectRequest,
 ) -> McpIntrospectResponse:
     """Introspect bearer token digest against database or validation store."""
+    return await _introspect_token_impl(request, body)
+
+
+# Multi-container (internal_hmac) surface: mcp-server reaches kanban-api over app_net at
+# POST /api/v1/internal/mcp/introspect. Hidden from OpenAPI (include_in_schema=False) so the
+# public schema path/operation/schema counts stay frozen; blocked externally by Caddy.
+mcp_introspect_router = APIRouter(
+    prefix="/internal/mcp",
+    tags=["internal-mcp"],
+    include_in_schema=False,
+)
+
+
+@mcp_introspect_router.post(
+    "/introspect",
+    response_model=McpIntrospectResponse,
+    include_in_schema=False,
+    dependencies=[Depends(verify_internal_auth)],
+)
+async def introspect_token_v1_mounted(
+    request: Request,
+    body: McpIntrospectRequest,
+) -> McpIntrospectResponse:
+    """Introspect bearer token via the /api/v1/internal/mcp/introspect mount."""
+    return await _introspect_token_impl(request, body)
+
+
+async def _introspect_token_impl(
+    request: Request,
+    body: McpIntrospectRequest,
+) -> McpIntrospectResponse:
+    """Shared introspection implementation for both internal route mounts."""
     if body.token.startswith(VALIDATION_TOKEN_PREFIX):
         result = await introspect_subject_token(
             None,

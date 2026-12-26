@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from kanban.security.headers import build_csp_policy
+from kanban.security.keys import derive_subkey
 from kanban.settings import Settings
 
 if TYPE_CHECKING:
@@ -35,6 +36,12 @@ CADDY_IMAGE: Final[str] = (
 )
 
 CSP_VALUE: Final[str] = build_csp_policy()
+# Normalized-path guard: collapses duplicate slashes, dot segments and %2e/%2f encodings so
+# /internal and /api/v1/internal can never reach kanban-api through the public listener.
+INTERNAL_ROUTES_NORM_REGEX: Final[str] = (
+    r"(?i)(^/+(api/+(v[0-9]+/+)?)*internal($|/|%2f)"
+    r"|/(\.|%2e){1,2}/+((api|v[0-9]+)/+)*internal($|/|%2f))"
+)
 
 
 def _get_compose_template() -> str:
@@ -106,6 +113,7 @@ def _get_compose_template() -> str:
     networks:
       - app_net
       - data_net
+      - sandbox_net
     depends_on:
       postgres:
         condition: service_healthy
@@ -114,6 +122,8 @@ def _get_compose_template() -> str:
     environment:
       KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
       KB_TRUSTED_PROXIES: "${{KB_TRUSTED_PROXIES:-172.28.0.0/16,127.0.0.1/32}}"
+      # Remote script sandbox over the private internal sandbox_net (zero local fallback).
+      KANBAN_SANDBOX_ADDR: "script-sandbox:8765"
       KB_DATA_DIR: "/var/lib/kanban/data"
       KANBAN_ATTACHMENT_DIR: "/var/lib/kanban/data/attachments"
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
@@ -159,6 +169,10 @@ def _get_compose_template() -> str:
       - /tmp
     environment:
       KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
+      # Stateless gateway: calls kanban-api with scoped internal HMAC (mcp-gateway subkey only).
+      KB_MCP_MODE: "internal_hmac"
+      KB_MCP_KANBAN_API_BASE_URL: "http://kanban-api:8000"
+      KANBAN_SERVICE_KEY_FILE: "/run/secrets/mcp_gateway_key"
     command:
       - "uvicorn"
       - "mcp.app:create_mcp_app"
@@ -171,6 +185,10 @@ def _get_compose_template() -> str:
       - "--forwarded-allow-ips=*"
     networks:
       - app_net
+    depends_on:
+      - kanban-api
+    secrets:
+      - mcp_gateway_key
 
   agent-runtime:
     image: kanban:runtime-slim
@@ -219,6 +237,8 @@ def _get_compose_template() -> str:
       - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700
     environment:
       KANBAN_SANDBOX_SOCK: "/run/kanban/sandbox/worker.sock"
+      # TCP listener is reachable only on the internal sandbox_net (no published ports).
+      KANBAN_SANDBOX_TCP_ADDR: "0.0.0.0:8765"
     command: ["run"]
     healthcheck:
       test: ["CMD", "python", "-m", "kanban.sandbox.worker", "--healthcheck", "--require-socket"]
@@ -320,6 +340,10 @@ networks:
   egress_llm_net:
     driver: bridge
 
+secrets:
+  mcp_gateway_key:
+    file: ./secrets/mcp_gateway_key.txt
+
 volumes:
   caddy_data:
   caddy_config:
@@ -357,8 +381,28 @@ def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) -> 
 		-Server
 	}}
 
-	@internal_routes path /internal/* /api/v1/internal/*
-	respond @internal_routes 404
+	@internal_routes path_regexp (?i)^/(api/(v[0-9]+/)?)?internal($|/|%2f)
+	handle @internal_routes {{
+		respond 404
+	}}
+
+	@internal_routes_norm path_regexp {INTERNAL_ROUTES_NORM_REGEX}
+	handle @internal_routes_norm {{
+		respond 404
+	}}
+
+	handle /llms* {{
+		reverse_proxy kanban-api:8000 {{
+			header_up -X-Client-Cert-Pem
+			header_up -X-Client-Cert-Der-B64
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
+			header_up -X-KB-Service-Principal
+			header_up -X-KB-Internal-Auth
+			header_up -X-KB-Internal-Timestamp
+			header_up -X-KB-Internal-Signature
+		}}
+	}}
 
 	handle /.well-known/* {{
 		reverse_proxy kanban-api:8000 {{
@@ -442,16 +486,33 @@ def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) -> 
 		}}
 	}}
 
+	# Static SPA when web_dist is populated; otherwise fall through to kanban-api so an
+	# empty named volume never turns the root into a Caddy 404 trap.
 	handle {{
 		root * /srv/www
-		try_files {{path}} /index.html
-		file_server {{
-			precompressed br gzip
+		@has_static file /index.html
+		handle @has_static {{
+			try_files {{path}} /index.html
+			file_server {{
+				precompressed br gzip
+			}}
+			@assets path /assets/*
+			header @assets Cache-Control "public, max-age=31536000, immutable"
+			@html path / /index.html
+			header @html Cache-Control "no-cache"
 		}}
-		@assets path /assets/*
-		header @assets Cache-Control "public, max-age=31536000, immutable"
-		@html path / /index.html
-		header @html Cache-Control "no-cache"
+		handle {{
+			reverse_proxy kanban-api:8000 {{
+				header_up -X-Client-Cert-Pem
+				header_up -X-Client-Cert-Der-B64
+				header_up -X-Client-Cert-CN
+				header_up -X-SSL-Client-Cert
+				header_up -X-KB-Service-Principal
+				header_up -X-KB-Internal-Auth
+				header_up -X-KB-Internal-Timestamp
+				header_up -X-KB-Internal-Signature
+			}}
+		}}
 	}}
 }}
 
@@ -498,6 +559,18 @@ def _generate_secret_b64url() -> str:
     return base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
 
 
+_MIN_ROOT_KEY_BYTES: Final[int] = 16
+
+
+def _decode_root_key(value: str) -> bytes | None:
+    """Decode an unpadded base64url root key; return None when malformed or too short."""
+    try:
+        decoded = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    except ValueError:
+        return None
+    return decoded if len(decoded) >= _MIN_ROOT_KEY_BYTES else None
+
+
 def _load_standalone_keyring(keyring_path: Path) -> dict[str, Any] | None:
     """Read and validate standalone keyring.json file if present."""
     if not keyring_path.is_file():
@@ -534,10 +607,16 @@ def export_production_bundle(
     if keyring_path is not None:
         keyring_data = _load_standalone_keyring(keyring_path)
         if keyring_data:
-            master_kek_b64 = str(keyring_data.get("MASTER_KEK", ""))
-            pepper_b64 = str(keyring_data.get("KB_AUTH_PEPPER", ""))
-            if master_kek_b64 and pepper_b64:
+            candidate_kek = str(keyring_data.get("MASTER_KEK", ""))
+            candidate_pepper = str(keyring_data.get("KB_AUTH_PEPPER", ""))
+            # Fail closed on partial or malformed key material: the scoped mcp-gateway
+            # subkey is derived from MASTER_KEK, so only a decodable root key is carried over.
+            if candidate_kek and candidate_pepper and _decode_root_key(candidate_kek) is not None:
+                master_kek_b64 = candidate_kek
+                pepper_b64 = candidate_pepper
                 carried_over = True
+            else:
+                logger.warning("Standalone keyring at %s is incomplete or malformed", keyring_path)
 
     if not master_kek_b64:
         master_kek_b64 = _generate_secret_b64url()
@@ -571,6 +650,23 @@ def export_production_bundle(
     env_path = out_dir / ".env.production"
     env_path.write_text(env_content, encoding="utf-8")
     env_path.chmod(ENV_FILE_MODE)
+
+    # Scoped mcp-gateway HKDF subkey (never the root MASTER_KEK) mounted as a Docker secret.
+    secrets_dir = out_dir / "secrets"
+    secrets_dir.mkdir(parents=True, exist_ok=True)
+    secrets_dir.chmod(0o700)
+    kek_bytes = _decode_root_key(master_kek_b64)
+    if kek_bytes is None:  # pragma: no cover - fresh keys are always 32 bytes
+        msg = "MASTER_KEK is not a valid base64url root key"
+        raise ValueError(msg)
+    mcp_gateway_key_b64 = (
+        base64.urlsafe_b64encode(derive_subkey(kek_bytes, "internal-service-v2/mcp-gateway"))
+        .decode("ascii")
+        .rstrip("=")
+    )
+    mcp_key_path = secrets_dir / "mcp_gateway_key.txt"
+    mcp_key_path.write_text(f"{mcp_gateway_key_b64}\n", encoding="utf-8")
+    mcp_key_path.chmod(ENV_FILE_MODE)
 
     return ComposeExportSummary(
         out_dir=out_dir,

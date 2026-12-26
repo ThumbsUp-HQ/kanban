@@ -482,6 +482,39 @@ def _assert_agent_runtime_parity(
     assert "postgres_password" not in set(agent_svc.get("secrets") or [])
 
 
+def _assert_mcp_and_sandbox_wiring(
+    label: str,
+    services: dict[str, Any],
+    api_svc: dict[str, Any],
+    sandbox_svc: dict[str, Any],
+) -> None:
+    """KAN-868: stateless MCP gateway, remote sandbox TCP wiring, and key scoping."""
+    mcp_svc = services["mcp-server"]
+    assert set(mcp_svc.get("networks") or []) == {"app_net"}, (
+        f"{label} mcp-server must stay strictly on app_net"
+    )
+    mcp_env = mcp_svc.get("environment") or {}
+    assert mcp_env.get("KB_MCP_MODE") == "internal_hmac"
+    assert str(mcp_env.get("KB_MCP_KANBAN_API_BASE_URL", "")).startswith("http://kanban")
+    assert mcp_env.get("KANBAN_SERVICE_KEY_FILE") == "/run/secrets/mcp_gateway_key"
+    assert "mcp_gateway_key" in set(mcp_svc.get("secrets") or [])
+    assert "master_kek" not in set(mcp_svc.get("secrets") or []), (
+        f"{label} mcp-server must not mount root master_kek"
+    )
+    for root_kek_var in ("KB_MASTER_KEK_B64", "KANBAN_MASTER_KEK", "KANBAN_MASTER_KEK_FILE"):
+        assert root_kek_var not in mcp_env, f"{label} mcp-server must not receive {root_kek_var}"
+    assert not mcp_svc.get("env_file"), f"{label} mcp-server must not mount env_file secrets"
+
+    api_env = api_svc.get("environment") or {}
+    sandbox_env = sandbox_svc.get("environment") or {}
+    sandbox_host = "sandbox" if "sandbox" in services else "script-sandbox"
+    assert api_env.get("KANBAN_SANDBOX_ADDR") == f"{sandbox_host}:8765", (
+        f"{label} API must reach the sandbox over tcp on sandbox_net"
+    )
+    assert sandbox_env.get("KANBAN_SANDBOX_TCP_ADDR") == "0.0.0.0:8765"
+    assert not sandbox_svc.get("ports"), f"{label} sandbox must never publish ports"
+
+
 def test_compose_exporter_dockerfile_and_cutover_runbook_parity() -> None:
     """All Compose files/exporters mount persistent volumes, share git-mirrors, and preserve KEK."""
     compose_sources: dict[str, tuple[str, str]] = {
@@ -543,7 +576,10 @@ def test_compose_exporter_dockerfile_and_cutover_runbook_parity() -> None:
             f"{label} {sandbox_name} must never share root /run/kanban STOR-07 wholesale"
         )
         if api_service_name == "kanban-api":
-            assert set(api_svc.get("networks") or []) == {"app_net", "data_net"}
+            assert set(api_svc.get("networks") or []) == {"app_net", "data_net", "sandbox_net"}
+        else:
+            assert "sandbox_net" in set(api_svc.get("networks") or [])
+        _assert_mcp_and_sandbox_wiring(label, services, api_svc, sandbox_svc)
 
         # Zero /tmp stateful env paths
         for svc_name, svc_cfg in services.items():

@@ -26,6 +26,7 @@ from kanban.api.request_id import (
 )
 from kanban.security.lemmas.primitives import CredentialBoundary
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.jwks_cache import JwksKeyCache
 from mcp.metadata import (
     DEV_LOOPBACK_HOSTS,
     UntrustedHostError,
@@ -41,6 +42,7 @@ from mcp.settings import McpSettings
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from joserfc.jwk import ECKey
     from starlette.types import ASGIApp, Receive, Scope, Send
 
     from mcp.internal_client import KanbanApiClient
@@ -57,6 +59,7 @@ __all__ = [
     "McpAuthContext",
     "McpAuthMiddleware",
     "hash_mcp_api_key",
+    "resolve_introspect_path",
     "set_tool_scope_requirements",
 ]
 
@@ -124,6 +127,22 @@ SCOPE_REQUIREMENTS: Final[dict[str, frozenset[str]]] = {
     "destructive_lifecycle": frozenset({"admin:destructive"}),
     "test_admin_destructive": frozenset({"admin:destructive"}),
 }
+
+
+_DEFAULT_INTROSPECT_PATH: Final[str] = "/internal/v1/mcp/introspect"
+_HMAC_INTROSPECT_PATH: Final[str] = "/api/v1/internal/mcp/introspect"
+
+
+def resolve_introspect_path(client: object) -> str:
+    """Return the allowlisted introspection path for the client's transport mode.
+
+    ``internal_hmac`` clients reach kanban-api over app_net at the /api/v1-mounted internal
+    route; every other mode keeps the dispatcher-routed /internal/v1 path.
+    """
+    candidate = getattr(client, "introspect_path", None)
+    if candidate == _HMAC_INTROSPECT_PATH:
+        return _HMAC_INTROSPECT_PATH
+    return _DEFAULT_INTROSPECT_PATH
 
 
 def set_tool_scope_requirements(tool_name: str, scopes: frozenset[str] | set[str]) -> None:
@@ -285,6 +304,46 @@ class McpAuthMiddleware:
         self.internal_client: Final[KanbanApiClient | None] = internal_client
         self.settings: Final[McpSettings] = settings or McpSettings()
         self.cache: Final[IntrospectionCache] = cache if cache is not None else get_default_cache()
+        self._jwks_cache: JwksKeyCache | None = None
+
+    def _resolve_internal_client(self, scope: Scope) -> KanbanApiClient | None:
+        """Return configured internal client or the one published on app state."""
+        if self.internal_client is not None:
+            return self.internal_client
+        app_state = scope.get("app", getattr(self.app, "state", None))
+        client: KanbanApiClient | None = getattr(app_state, "internal_client", None)
+        return client
+
+    def _get_jwks_cache(self, client: KanbanApiClient | None) -> JwksKeyCache | None:
+        """Return lazily-built kid-keyed JWKS cache when running zero-MASTER_KEK (internal_hmac)."""
+        if self.settings.mode != "internal_hmac":
+            return None
+        if self._jwks_cache is None:
+            if client is None:
+                return None
+            self._jwks_cache = JwksKeyCache(client.fetch_jwks)
+        return self._jwks_cache
+
+    async def _resolve_jwks_verification_key(
+        self,
+        token: str,
+        client: KanbanApiClient | None,
+    ) -> tuple[ECKey | None, bool]:
+        """Resolve the ES256 public key for ``token`` via JWKS (``(key, jwks_mode_active)``).
+
+        In internal_hmac mode the key MUST come from kanban-api's JWKS by ``kid``; any
+        failure yields ``(None, True)`` which the caller treats as 401 (fail closed).
+        """
+        cache = self._get_jwks_cache(client)
+        if cache is None:
+            return None, self.settings.mode == "internal_hmac"
+        from kanban.oauth.jwt import OAuthTokenError, peek_unverified_jwt_kid  # noqa: PLC0415
+
+        try:
+            kid = peek_unverified_jwt_kid(token)
+        except OAuthTokenError:
+            return None, True
+        return await cache.get_key(kid), True
 
     def _resolve_surface(self, scope: Scope) -> Surface | None:
         """Resolve surface from explicit configuration or URL path."""
@@ -382,7 +441,7 @@ class McpAuthMiddleware:
             return None
         return surf
 
-    def _validate_bearer_jwt(  # noqa: PLR0911
+    def _validate_bearer_jwt(  # noqa: PLR0911, PLR0913
         self,
         token: str,
         surface: Surface,
@@ -390,6 +449,7 @@ class McpAuthMiddleware:
         req_scope: ConnectionScope | None,
         headers: Headers | None,
         scope: Scope | None,
+        verification_key: ECKey | None = None,
     ) -> tuple[dict[str, Any] | None, Response | None]:
         """Validate JWT signature, non-empty issuer, audience URL, surface, and workload JTI."""
         from kanban.oauth.jwt import OAuthTokenError, verify_access_token  # noqa: PLC0415
@@ -401,6 +461,7 @@ class McpAuthMiddleware:
                 expected_issuer=expected_origin,
                 require_issuer=True,
                 require_audience=True,
+                verification_key=verification_key,
             )
         except OAuthTokenError as exc:
             if exc.code == "SURFACE_KEY_MISMATCH":
@@ -604,12 +665,22 @@ class McpAuthMiddleware:
         # before cache lookup or /internal/v1/mcp/introspect (SEC-MCP-003).
         jwt_claims: dict[str, Any] | None = None
         if token.startswith("eyJ"):
+            jwks_key, jwks_mode = await self._resolve_jwks_verification_key(
+                token, self._resolve_internal_client(scope)
+            )
+            if jwks_mode and jwks_key is None:
+                resp = self._unauthorized_response(
+                    surface, req_scope=req_scope, headers=headers, scope=scope
+                )
+                await resp(scope, receive, send)
+                return
             jwt_claims, jwt_err_resp = self._validate_bearer_jwt(
                 token,
                 surface,
                 req_scope=req_scope,
                 headers=headers,
                 scope=scope,
+                verification_key=jwks_key,
             )
             if jwt_err_resp is not None:
                 await jwt_err_resp(scope, receive, send)
@@ -620,11 +691,7 @@ class McpAuthMiddleware:
         intro_result = None if bypass_cache else self.cache.get(surface.value, digest)
         if intro_result is None:
             # Perform introspection call via internal_client
-            client = self.internal_client
-            if client is None:
-                # Attempt to retrieve from app state
-                app_state = scope.get("app", getattr(self.app, "state", None))
-                client = getattr(app_state, "internal_client", None)
+            client = self._resolve_internal_client(scope)
 
             if client is None:
                 _logger.error("KanbanApiClient unavailable for MCP token introspection")
@@ -641,7 +708,7 @@ class McpAuthMiddleware:
             try:
                 res_data = await client.internal_request(
                     "POST",
-                    "/internal/v1/mcp/introspect",
+                    resolve_introspect_path(client),
                     json_data={"token": token, "surface": surface.value},
                 )
             except KbMcpError as exc:

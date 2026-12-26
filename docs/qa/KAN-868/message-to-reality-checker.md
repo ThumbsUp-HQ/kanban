@@ -1,0 +1,81 @@
+## Turn-1 Primary Source Files
+
+Fast-verify index (`repo_read_file(path, start_line, end_line)`):
+
+| File | Line range | Verification target |
+| :--- | :--- | :--- |
+| `mcp/settings.py` | `L22` | `McpSettings.mode` is `Literal["mtls", "internal_hmac", "standalone_inprocess"]` |
+| `mcp/internal_client.py` | `L32-L39`, `L173-L174`, `L279-L370`, `L645-L656` | Allowlist adds `/api/v1/internal/mcp/introspect`; `internal_hmac` client (`follow_redirects=False`, `trust_env=False`, http permitted, userinfo rejected); bounded `fetch_jwks`; every request signed `X-KB-Internal-Auth` as `mcp-gateway` |
+| `kanban/security/service_auth.py` | `L57`, `L104-L115` | `KANBAN_SERVICE_KEY_FILE` honored when `key_material is None and principal in ("agent-runtime", "mcp-gateway")`; `kanban-api` still derives from `MASTER_KEK` |
+| `kanban/api/internal/mcp_introspect.py` | `L99-L150` | `mcp_introspect_router` with `include_in_schema=False` and `Depends(verify_internal_auth)` at `POST /api/v1/internal/mcp/introspect` |
+| `kanban/api/v1/__init__.py` | `L9`, `L202` | Router mounted in `build_v1_router()` |
+| `kanban/auth/sessions/csrf.py` | `L75` | HMAC-authenticated internal path exempt from CSRF (machine endpoint, blocked at Caddy) |
+| `kanban/oauth/jwt.py` | `L64-L135`, `L295-L320` | `peek_unverified_jwt_kid` (8192-byte cap, `alg == ES256`, rejects `jku`/`x5u`/`x5c`/`jwk`), `import_public_jwks_key` (`kty EC`, `crv P-256`, no `d`), `verify_access_token(verification_key=...)` never loads `MASTER_KEK` |
+| `mcp/jwks_cache.py` | `L1-L114` | `kid` keyed cache: 16 keys, 300s TTL, 10s refresh cooldown on misses, fail closed |
+| `mcp/auth.py` | `L129-L146`, `L305-L346`, `L455-L470`, `L668-L690` | `resolve_introspect_path`, lazy JWKS cache, `verification_key` plumbing, 401 on any JWKS failure in `internal_hmac` mode |
+| `mcp/protocol.py` | `L1873`, `L2216` | Both validation/ephemeral introspect calls use `resolve_introspect_path(self.internal_client)` |
+| `kanban/sandbox/worker.py` | `L59-L63`, `L454-L460`, `L563-L610` | `KANBAN_SANDBOX_TCP_ADDR` (allowlisted env), 131072-byte response frame cap, TCP listener alongside the Unix socket |
+| `kanban/sandbox/remote_client.py` | `L1-L301` ([NEW]) | `RemoteSandboxTierBRunner`: header length validated before `readexactly(resp_len)` (`L215-L221`), fail closed `SandboxUnavailableError` (503), zero local fallback |
+| `kanban/app.py` | `L768-L811` | `_wire_remote_tier_b_runner` selects the remote runner when `KANBAN_SANDBOX_ADDR` is set |
+| `database/dsn.py` | `L89-L118`, `L237-L361` | `read_secret_file` (O_NOFOLLOW, `<=4096` bytes, label-only errors), `resolve_tcp_dsn_from_password_file` (`URL.create`), `resolve_valkey_url_from_acl_file` |
+| `database/migrations/env.py` | `L1-L120` | `KANBAN_MIGRATOR_PASSWORD_FILE` then `KANBAN_DB_PASSWORD_FILE` TCP DSN assembly |
+| `database/outbox/relay.py` | `L1-L120` | `KANBAN_MIGRATOR_PASSWORD_FILE`, `KANBAN_RELAY_PASSWORD_FILE` then `KANBAN_DB_PASSWORD_FILE`, Valkey ACL URL helper |
+| `kanban/security/keys.py` | `L380-L500` | `KANBAN_MASTER_KEK_FILE`, `KANBAN_AUTH_PEPPER_FILE`, `KANBAN_SESSION_HMAC_KEY_FILE` plus `/run/secrets/*` fallbacks (all three required, symlink and permission checks) |
+| `kanban/settings.py` | `L46-L56`, `L531-L560` | File-backed `database_url` and `valkey_url`; `database.dsn` loaded lazily through `importlib` so `mcp` cannot statically reach `database` |
+| `kanban/origin_utils.py` | `L1-L183` ([NEW]) | Pure-stdlib origin helpers moved verbatim out of `kanban/settings.py` (re-exported there); `mcp/metadata.py` now imports them directly |
+| `docker-compose.yml` | `L35-L110`, `L131-L170`, `L198-L235`, `L340-L360` | `kanban-api` on `app_net`/`data_net`/`sandbox_net`; `mcp-server` `internal_hmac` on `app_net` only with `mcp_gateway_key`; `script-sandbox` on `sandbox_net` with private `/run/kanban/sandbox` tmpfs |
+| `deploy/compose/docker-compose.yml` | `L149`, `L219` | Mirrored wiring |
+| `kanban/ops/compose_export.py` | `L228-L245` | Exporter emits the same wiring; `mcp_gateway_key.txt` derived from `internal-service-v2/mcp-gateway` |
+| `kanban/standalone/compose_export.py` | `L173-L191` | Standalone exporter wiring |
+| `kanban/standalone/export_service.py` | `L565-L570`, `L659-L665` | Exported service sandbox address and gateway key secret |
+| `deploy/caddy/Caddyfile` | `L38-L45`, `L100-L125` | `@internal_routes_norm` returns `404`; `@has_static file /index.html` falls back to `reverse_proxy kanban-api:8000` for an empty `web_dist` volume |
+| `deploy/compose/init-db-roles.sh` | `L1-L82` | `NOSUPERUSER NOBYPASSRLS` roles, `log_statement = 'none'` while passwords are set |
+| `scripts/check_compose_networks.py` | `L22-L27` | Strict per-service network sets |
+| `kanban/tests/contracts/test_storage_and_url_contracts.py` | `L485-L582` | `_assert_mcp_and_sandbox_wiring` across all 5 Compose surfaces |
+| `docs/FEATURE_COMPARISON.md` | `L24`, `L34`, `L129` | `On-Prem Multi-Container` promoted to `✅` (wiki copy and `wikiManifest.ts` regenerated by `scripts.sync_wiki_bundle`) |
+| `kanban/web/src/features/docs-center/wikiManifest.ts` | `L314` | Regenerated bundle row for `On-Prem Multi-Container` carries the supported status (escaped `\u2705` inside the one-line `content` string) |
+| `kanban/tests/test_feature_comparison_parity.py` | `L45`, `L333-L350`, `L427-L442` | `EXPECTED_KANBAN_STATUS_OVERRIDES = {}`; negative test now expects `'✅'`; hermetic `wikiManifest.ts` row assertion |
+| `Makefile` | `L52-L80` | `compose-check` creates and removes `0600` placeholders for `auth_pepper.txt`, `session_hmac_key.txt`, `mcp_gateway_key.txt` |
+| `README.md` | architecture section | One paragraph describing the multi-container posture (no ticket keys, no Unicode dashes) |
+| `mcp/tests/test_multi_container_hmac_wiring.py` | whole file ([NEW]) | 26 test functions (parametrized to more cases): settings, client, HMAC signing without `MASTER_KEK`, JWKS cache, hostile JWT headers, middleware end to end |
+| `kanban/web/e2e/docs/feature-comparison-on-prem.spec.ts` | whole file ([NEW]) | Playwright visual proof |
+
+## Changes in One Paragraph Each
+
+1. **mcp-server to kanban-api over `app_net`.** `internal_hmac` mode signs every call with the `mcp-gateway` subkey that is
+   mounted as a Docker secret (`KANBAN_SERVICE_KEY_FILE`), so `mcp-server` never holds `MASTER_KEK`. The introspection route is
+   mounted at `/api/v1/internal/mcp/introspect` with `include_in_schema=False`, so OpenAPI path, operation, and schema counts
+   are unchanged. Caddy `@internal_routes_norm` still answers `404` for `/api/v1/internal/*` externally.
+2. **JWKS verification.** OAuth ES256 tokens are verified in `mcp-server` against the public keys from `/oauth/jwks.json`
+   (`kid` cache, 16 keys, 300s TTL, 10s miss cooldown). Any fetch or validation failure yields `401`.
+3. **Sandbox IPC.** `kanban-api` reaches `script-sandbox` over TCP on the `internal: true` `sandbox_net` using the existing
+   length-prefixed frame protocol. The client checks the response length header before reading the body and fails closed
+   with `503 SANDBOX_UNAVAILABLE`; there is no local fallback.
+4. **Secret files.** DB passwords, the keyring triple, and the Valkey ACL load from `*_FILE` pointers with bounded,
+   no-follow reads; error messages never contain secret material. `MASTER_KEK_HKDF_PURPOSES` and the `CRYP-01` vectors in
+   `kanban/storage_contracts.py` are untouched.
+5. **Caddy SPA.** An empty `web_dist` named volume no longer yields a `404` trap: the edge serves static files when populated
+   and proxies to `kanban-api:8000` otherwise. Exporters were also fixed to apply the internal-route block ahead of `handle /api/*`.
+6. **Matrix promotion.** `On-Prem Multi-Container` is `✅` in `docs/FEATURE_COMPARISON.md`, the wiki copy, and `wikiManifest.ts`.
+
+## Evidence Index
+
+- `unit-test-results.txt`: 225 passed on the DoD test files with `-W error`; changed-line coverage table; regression sweep.
+- `build-check.txt`: `ruff`, `ruff format --check`, `mypy` (1917 files), `lint-imports` (`2 kept, 0 broken`, no `pyproject.toml` diff),
+  `check_compose_networks`, `check_no_dashes --all`, `check_docs_taxonomy`, `docker compose config -q` for both compose files, web build.
+- `screenshots/`: `On-Prem Multi-Container | ✅` at `1440x900` light and dark, `768x1024`, and `390x844`
+  (`01-feature-comparison-on-prem-light-*.png`, `02-feature-comparison-on-prem-dark-*.png`).
+- `git-diff.patch`, `changed-files-manifest.txt`.
+
+## Known Limits and Honest Gaps
+
+- `lint-imports` initially flagged `mcp -> kanban.settings -> database.dsn`. Resolved without touching `pyproject.toml`: pure origin
+  helpers moved to `kanban/origin_utils.py`, and `kanban.settings` loads `database.dsn` lazily via `importlib` (same pattern `kanban.app`
+  uses for `mcp.app`). Reviewers should confirm they accept the lazy load.
+- The shared `make testdb-up` failed (Docker address pools exhausted), so tests ran against a private network-less PG16 container.
+- 44 failures in the wider regression sweep have environmental or third-party causes (`google/genai` `SyntaxError` under `-W error`,
+  the `/.env` decoy route classification, xdist connection storms); see `unit-test-results.txt` section 3. A clean-checkout rerun was not done.
+- Native `backend-architect`/`api-tester` and `ui-designer`/`ux-architect` specialist reviews were not run by this worker (no subagent
+  tool available) and must be invoked by the coordinator before closure. UI change is limited to a Playwright spec and generated manifest.
+- No live multi-container `docker compose up` was executed; the Caddy fallback and `init-db-roles.sh` were exercised in throwaway containers
+  by the compose helper (caddy:2.8 and pgvector pg16), and the compose files validate with `docker compose config -q`.

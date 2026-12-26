@@ -76,6 +76,7 @@ from kanban.ops.sbom import PLATFORM_VERSION
 from kanban.ops.storage_audit import run_startup_storage_audit
 from kanban.realtime.hub import RealtimeHub
 from kanban.sandbox.nsjail_runner import TierBNsjailRunner
+from kanban.sandbox.remote_client import RemoteSandboxTierBRunner
 from kanban.security.client_ip import resolve_client_ip
 from kanban.security.envelope import StaticKekProvider
 from kanban.security.headers import SecurityHeadersMiddleware
@@ -764,6 +765,17 @@ def _setup_custom_openapi(app: FastAPI) -> None:
     setup_custom_openapi(app)
 
 
+def _wire_remote_tier_b_runner(app: FastAPI) -> None:
+    """Route Tier B to the isolated sandbox worker when KANBAN_SANDBOX_ADDR is set (KAN-868).
+
+    The remote runner fails closed with 503 SANDBOX_UNAVAILABLE; there is zero local fallback.
+    """
+    remote_runner = RemoteSandboxTierBRunner.from_env()
+    if remote_runner is not None:
+        app.state.tier_b_runner = remote_runner
+        app.state.tier_b_sandbox_available = True
+
+
 def create_app(  # noqa: PLR0915
     settings: Settings | None = None,
     mcp_settings: McpSettings | None = None,
@@ -796,6 +808,7 @@ def create_app(  # noqa: PLR0915
     app.state.tier_b_sandbox_available = bool(
         standalone_status.get("tier_b_sandbox_available", True)
     )
+    _wire_remote_tier_b_runner(app)
     app.state.fake_env_payload = None
     app.state.fake_env_decoy_enabled = False
     app.state.fake_env_rate_limiter = _FakeEnvSlidingWindowLimiter()

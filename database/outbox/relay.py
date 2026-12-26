@@ -9,7 +9,6 @@ import os
 import signal
 import sys
 from collections.abc import Awaitable, Callable, Sequence
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -17,7 +16,11 @@ import asyncpg  # type: ignore[import-untyped]
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from database.dsn import build_asyncpg_tcp_dsn, resolve_cli_database_dsn
+from database.dsn import (
+    resolve_cli_database_dsn,
+    resolve_tcp_dsn_from_password_file,
+    resolve_valkey_url_from_acl_file,
+)
 from database.outbox.broker import (
     OutboxEnvelope,
     RealtimeBroker,
@@ -39,31 +42,13 @@ def resolve_relay_database_dsn() -> str:
     if explicit:
         return explicit
 
-    db_host = os.environ.get("KANBAN_DB_HOST", "").strip()
-    if db_host:
-        db_user = os.environ.get("KANBAN_DB_USER", "").strip() or "kanban_relay"
-        db_name = os.environ.get("KANBAN_DB_NAME", "").strip() or "kanban"
-        raw_port = os.environ.get("KANBAN_DB_PORT", "").strip() or "5432"
-        db_port = int(raw_port)
-        pw: str | None = None
-        for pw_file_key in ("KANBAN_RELAY_PASSWORD_FILE", "KANBAN_DB_PASSWORD_FILE"):
-            pw_file = os.environ.get(pw_file_key, "").strip()
-            if pw_file and Path(pw_file).is_file():
-                pw = Path(pw_file).read_text(encoding="utf-8").strip()
-                break
-        if not pw:
-            for pw_key in ("KANBAN_RELAY_PASSWORD", "KANBAN_DB_PASSWORD", "PGPASSWORD"):
-                candidate = os.environ.get(pw_key, "").strip()
-                if candidate:
-                    pw = candidate
-                    break
-        return build_asyncpg_tcp_dsn(
-            db_name,
-            username=db_user,
-            host=db_host,
-            port=db_port,
-            password=pw,
-        )
+    tcp_dsn = resolve_tcp_dsn_from_password_file(
+        default_user="kanban_relay",
+        password_file_envs=("KANBAN_RELAY_PASSWORD_FILE", "KANBAN_DB_PASSWORD_FILE"),
+        fallback_password_envs=("KANBAN_RELAY_PASSWORD", "KANBAN_DB_PASSWORD", "PGPASSWORD"),
+    )
+    if tcp_dsn is not None:
+        return tcp_dsn
 
     return resolve_cli_database_dsn(
         env_keys=("KANBAN_RELAY_DATABASE_URL", "DATABASE_URL"),
@@ -72,6 +57,18 @@ def resolve_relay_database_dsn() -> str:
         default_db_env=("KB_TEST_PGDATABASE",),
         default_db="kanban",
     )
+
+
+def resolve_relay_valkey_url() -> str | None:
+    """Resolve the Valkey URL for the relay: explicit KANBAN_VALKEY_URL, else the ACL file.
+
+    The URL embeds credentials: callers must never log or repr it. Returns None when neither
+    source is configured; a configured but unreadable KANBAN_VALKEY_ACL_FILE fails closed.
+    """
+    explicit = os.environ.get("KANBAN_VALKEY_URL", "").strip()
+    if explicit:
+        return explicit
+    return resolve_valkey_url_from_acl_file()
 
 
 class OutboxRelay:

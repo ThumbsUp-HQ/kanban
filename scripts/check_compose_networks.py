@@ -20,7 +20,7 @@ _REPO_ROOT_ANCHOR: Final[Path] = Path(__file__).resolve().parents[1]
 
 EXPECTED_SERVICE_NETWORKS: dict[str, set[str]] = {
     "reverse-proxy": {"edge_net", "app_net"},
-    "kanban-api": {"app_net", "data_net"},
+    "kanban-api": {"app_net", "data_net", "sandbox_net"},
     "kanban-migrate": {"data_net"},
     "mcp-server": {"app_net"},
     "agent-runtime": {"app_net", "egress_llm_net"},

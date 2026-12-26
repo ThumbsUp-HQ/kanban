@@ -19,7 +19,7 @@ class McpSettings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="KB_MCP_", extra="ignore")
 
-    mode: Literal["mtls", "standalone_inprocess"] = "mtls"
+    mode: Literal["mtls", "internal_hmac", "standalone_inprocess"] = "mtls"
     kanban_api_base_url: str = "https://127.0.0.1:8443"
     internal_ca_path: Path | None = None
     client_cert_path: Path | None = None

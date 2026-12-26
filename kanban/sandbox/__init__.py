@@ -29,6 +29,7 @@ from kanban.sandbox.probe import (
     reset_cached_sandbox_probe,
     set_cached_sandbox_probe,
 )
+from kanban.sandbox.remote_client import RemoteSandboxTierBRunner
 from kanban.sandbox.wasm_runner import (
     TierAWasmRunner,
     UnavailableTierBRunner,
@@ -42,6 +43,7 @@ __all__ = [
     "EgressProxyPolicy",
     "NsjailCommandBuilder",
     "NsjailRunResult",
+    "RemoteSandboxTierBRunner",
     "SandboxExecutionError",
     "SandboxProbeResult",
     "SandboxUnavailableError",

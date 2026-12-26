@@ -34,6 +34,10 @@ psql -v ON_ERROR_STOP=1 --username "${POSTGRES_USER}" --dbname "${POSTGRES_DB}" 
   -v app_pw="${APP_PW}" \
   -v migrator_pw="${MIGRATOR_PW}" \
   -v relay_pw="${RELAY_PW}" <<'EOSQL'
+-- Keep role passwords out of the server log and force SCRAM verifiers.
+SET log_statement = 'none';
+SET password_encryption = 'scram-sha-256';
+
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE EXTENSION IF NOT EXISTS ltree;
 CREATE EXTENSION IF NOT EXISTS vector;

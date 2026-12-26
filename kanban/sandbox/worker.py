@@ -36,6 +36,7 @@ from kanban.sandbox.probe import (
     SubprocessLauncher,
     probe_nsjail_userns,
 )
+from kanban.sandbox.remote_client import parse_tcp_addr
 from kanban.sandbox.wasm_runner import (
     TierAWasmRunner,
     WasmRunError,
@@ -55,9 +56,11 @@ _ALLOWED_NSJAIL_BINS: Final[dict[str, Path]] = {
 }
 DEFAULT_SANDBOX_SOCK_PATH: Final[Path] = DEFAULT_SANDBOX_SOCK_DIR / "worker.sock"
 SANDBOX_SOCK_ENV_VAR: Final[str] = "KANBAN_SANDBOX_SOCK"
+SANDBOX_TCP_ADDR_ENV_VAR: Final[str] = "KANBAN_SANDBOX_TCP_ADDR"
 
 MAX_REQUEST_PAYLOAD_BYTES: Final[int] = 262_144  # 256 KiB
 MAX_RESPONSE_STDOUT_BYTES: Final[int] = MAX_STDOUT_BYTES  # 65,536 bytes (64 KiB)
+MAX_RESPONSE_FRAME_BYTES: Final[int] = 131_072  # 128 KiB reply frame cap (client enforces too)
 MAX_TIER_A_FUEL: Final[int] = 50_000_000
 MAX_TIER_A_MEMORY_BYTES: Final[int] = 33_554_432  # 32 MiB
 MAX_TIER_A_TIMEOUT_MS: Final[int] = 500
@@ -84,6 +87,7 @@ WORKER_ENV_ALLOWLIST: Final[frozenset[str]] = frozenset(
         "VIRTUAL_ENV",
         "PYTEST_CURRENT_TEST",
         SANDBOX_SOCK_ENV_VAR,
+        SANDBOX_TCP_ADDR_ENV_VAR,
     }
 )
 
@@ -96,6 +100,19 @@ def resolve_sandbox_socket_path(override: str | Path | None = None) -> Path:
     if env_val:
         return Path(env_val)
     return DEFAULT_SANDBOX_SOCK_PATH
+
+
+def resolve_sandbox_tcp_addr(override: str | None = None) -> tuple[str, int] | None:
+    """Resolve the optional TCP listener as a validated ``(host, port)`` or None.
+
+    Precedence: explicit override, then ``KANBAN_SANDBOX_TCP_ADDR``. Blank means disabled
+    (Unix socket only). Malformed values raise ``ValueError`` so the worker fails closed
+    at startup instead of silently binding somewhere unintended.
+    """
+    raw = override if override is not None else os.environ.get(SANDBOX_TCP_ADDR_ENV_VAR, "")
+    if not raw.strip():
+        return None
+    return parse_tcp_addr(raw.strip())
 
 
 def zeroize_buffer(buf: bytearray | None) -> None:
@@ -190,9 +207,12 @@ class SandboxWorker:
         max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
         read_timeout_s: float = DEFAULT_READ_TIMEOUT_S,
         scrub_os_environ_before_tier_b: bool = False,
+        tcp_addr: str | None = None,
     ) -> None:
         """Initialize SandboxWorker with Tier A Wasm and Tier B nsjail runners."""
         self.socket_path = resolve_sandbox_socket_path(socket_path)
+        self.tcp_addr: tuple[str, int] | None = resolve_sandbox_tcp_addr(tcp_addr)
+        self._tcp_server: asyncio.AbstractServer | None = None
         self.wasm_runner = wasm_runner or TierAWasmRunner.get_instance()
         self.nsjail_bin = nsjail_bin
         self.seccomp_policy = seccomp_policy
@@ -235,6 +255,7 @@ class SandboxWorker:
             "tier_b_available": bool(tier_b_probe.available),
             "tier_b_reason": tier_b_probe.message,
             "socket_path": str(self.socket_path),
+            "tcp_listening": self._tcp_server is not None,
             "handled_requests": self._handled_requests,
         }
 
@@ -432,6 +453,15 @@ class SandboxWorker:
 
     async def _write_response(self, writer: asyncio.StreamWriter, response: dict[str, Any]) -> None:
         encoded = json.dumps(response, separators=(",", ":")).encode("utf-8")
+        if len(encoded) > MAX_RESPONSE_FRAME_BYTES:
+            encoded = json.dumps(
+                {
+                    "ok": False,
+                    "error_code": "RESPONSE_TOO_LARGE",
+                    "detail": f"Response frame exceeds {MAX_RESPONSE_FRAME_BYTES} bytes",
+                },
+                separators=(",", ":"),
+            ).encode("utf-8")
         writer.write(HEADER_STRUCT.pack(len(encoded)) + encoded)
         await writer.drain()
 
@@ -537,7 +567,7 @@ class SandboxWorker:
         once: bool = False,
         ready_event: asyncio.Event | None = None,
     ) -> None:
-        """Start Unix socket listener, serve requests until stop_event or --once, and drain."""
+        """Start Unix (and optional TCP) listeners, serve until stop_event or --once, drain."""
         effective_stop = stop_event or asyncio.Event()
         once_event = effective_stop if once else None
         self._prepare_socket_path()
@@ -553,6 +583,17 @@ class SandboxWorker:
         self._server = server
         with contextlib.suppress(OSError):
             self.socket_path.chmod(SOCKET_FILE_MODE)
+        if self.tcp_addr is not None:
+            try:
+                self._tcp_server = await asyncio.start_server(
+                    _client_connected, host=self.tcp_addr[0], port=self.tcp_addr[1]
+                )
+            except BaseException:
+                server.close()
+                await server.wait_closed()
+                self._server = None
+                self._cleanup_socket_path()
+                raise
         if ready_event is not None:
             ready_event.set()
 
@@ -560,9 +601,14 @@ class SandboxWorker:
             await effective_stop.wait()
         finally:
             server.close()
+            if self._tcp_server is not None:
+                self._tcp_server.close()
             if self._in_flight:
                 await asyncio.gather(*list(self._in_flight), return_exceptions=True)
             await server.wait_closed()
+            if self._tcp_server is not None:
+                await self._tcp_server.wait_closed()
+                self._tcp_server = None
             self._server = None
             self._cleanup_socket_path()
 
@@ -686,6 +732,16 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--tcp-addr",
+        type=str,
+        default=None,
+        help=(
+            "Optional TCP listener host:port (or [ipv6]:port), in addition to the Unix "
+            f"socket (default: ${SANDBOX_TCP_ADDR_ENV_VAR}; disabled when unset). "
+            "Bind 0.0.0.0 only inside an internal sandbox network, and only explicitly."
+        ),
+    )
+    parser.add_argument(
         "--once",
         action="store_true",
         default=False,
@@ -737,12 +793,17 @@ async def _async_main(argv: Sequence[str] | None = None) -> int:
     # Scrub parent process environment before entering the sandbox execution loop
     scrub_process_environ()
 
-    worker = SandboxWorker(
-        socket_path=args.socket,
-        nsjail_bin=safe_nsjail_bin,
-        max_concurrency=args.max_concurrency,
-        scrub_os_environ_before_tier_b=True,
-    )
+    try:
+        worker = SandboxWorker(
+            socket_path=args.socket,
+            nsjail_bin=safe_nsjail_bin,
+            max_concurrency=args.max_concurrency,
+            scrub_os_environ_before_tier_b=True,
+            tcp_addr=args.tcp_addr,
+        )
+    except ValueError as exc:
+        sys.stderr.write(f"Invalid sandbox TCP address: {exc}\n")
+        return 2
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):

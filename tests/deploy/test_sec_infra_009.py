@@ -133,7 +133,9 @@ def test_sec_infra_009_blocks_master_kek_and_writable_mirrors_on_agent_runtime(
     ):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(key_file))
-    assert derive_internal_service_key("mcp-gateway") != b"\x5b" * 32
+    # The file-backed key is only honored for the two scoped principals that run without
+    # MASTER_KEK; it can never be replayed as the kanban-api principal.
+    assert derive_internal_service_key("kanban-api") != b"\x5b" * 32
 
 
 # -----------------------------------------------------------------------------

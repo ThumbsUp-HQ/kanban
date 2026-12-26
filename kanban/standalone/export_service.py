@@ -561,10 +561,13 @@ services:
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
       KB_BACKUP_DIR: "/var/lib/kanban/data/backups"
       KANBAN_IMPORTS_DIR: "/var/lib/kanban/data/imports"
+      # Remote script sandbox over the private internal sandbox_net (zero local fallback).
+      KANBAN_SANDBOX_ADDR: "sandbox:8765"
     networks:
       - edge_net
       - app_net
       - data_net
+      - sandbox_net
       - egress_llm_net
 
   outbox-relay:
@@ -650,6 +653,12 @@ services:
     environment:
       KANBAN_API_BASE_URL: "http://kanban:8080"
       KB_TRUSTED_PROXIES: "${KB_TRUSTED_PROXIES:-172.28.0.10/32,127.0.0.1/32}"
+      # Stateless gateway: calls the API with scoped internal HMAC (mcp-gateway subkey only).
+      KB_MCP_MODE: "internal_hmac"
+      KB_MCP_KANBAN_API_BASE_URL: "http://kanban:8080"
+      KANBAN_SERVICE_KEY_FILE: "/run/secrets/mcp_gateway_key"
+    secrets:
+      - mcp_gateway_key
     networks:
       - app_net
 
@@ -671,6 +680,8 @@ services:
       - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700,noexec,nosuid,nodev,size=16m
     environment:
       KANBAN_SANDBOX_SOCK: "/run/kanban/sandbox/worker.sock"
+      # TCP listener is reachable only on the internal sandbox_net (no published ports).
+      KANBAN_SANDBOX_TCP_ADDR: "0.0.0.0:8765"
     command: ["run"]
     healthcheck:
       test: ["CMD", "python", "-m", "kanban.sandbox.worker", "--healthcheck", "--require-socket"]
@@ -700,6 +711,8 @@ networks:
 secrets:
   agent_runtime_key:
     file: ./secrets/agent_runtime_key.txt
+  mcp_gateway_key:
+    file: ./secrets/mcp_gateway_key.txt
 
 volumes:
   kanban_db_data:
@@ -748,7 +761,8 @@ envelope-encrypted OAuth/OIDC/LDAP/AI/TOTP secrets, and regenerating
 `AUTH_PEPPER` (`KB_AUTH_PEPPER`) locks out all Local Admin Argon2id passwords.
 Carry over `MASTER_KEK` and `KB_AUTH_PEPPER` from
 `/var/lib/kanban/data/secrets/keyring.json`, derive a scoped
-`secrets/agent_runtime_key.txt` subkey for `agent-runtime`, and generate fresh
+`secrets/agent_runtime_key.txt` subkey for `agent-runtime` and a scoped
+`secrets/mcp_gateway_key.txt` subkey for `mcp-server`, and generate fresh
 values **only** for `SESSION_HMAC_KEY` and least-privilege database role passwords:
 ```bash
 # Extract existing MASTER_KEK and KB_AUTH_PEPPER from standalone keyring.json
@@ -765,8 +779,12 @@ agent_key = base64.urlsafe_b64encode(
     derive_subkey(kek, 'internal-service-v2/agent-runtime')
 ).decode().rstrip('=')
 open('secrets/agent_runtime_key.txt', 'w').write(agent_key + '\\n')
+mcp_key = base64.urlsafe_b64encode(
+    derive_subkey(kek, 'internal-service-v2/mcp-gateway')
+).decode().rstrip('=')
+open('secrets/mcp_gateway_key.txt', 'w').write(mcp_key + '\\n')
 " > .env
-chmod 600 secrets/agent_runtime_key.txt
+chmod 600 secrets/agent_runtime_key.txt secrets/mcp_gateway_key.txt
 
 # Generate fresh rotated SESSION_HMAC_KEY and least-privilege database role passwords
 python3 -c "import secrets, base64; print('SESSION_HMAC_KEY=' + \

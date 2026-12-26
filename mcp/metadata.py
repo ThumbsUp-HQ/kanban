@@ -161,7 +161,7 @@ def get_configured_public_origin(settings: object | None = None) -> str | None:
 
 def get_configured_public_origins(settings: object | None = None) -> tuple[str, ...]:
     """Return ordered primary + extra configured public origins (empty if unconfigured)."""
-    from kanban.settings import parse_extra_public_origins_env  # noqa: PLC0415
+    from kanban.origin_utils import parse_extra_public_origins_env  # noqa: PLC0415
 
     origins: list[str] = []
     primary = get_configured_public_origin(settings)
@@ -194,7 +194,7 @@ def resolve_configured_origin_for_request(
     if headers is None or len(headers) == 0:
         return configured[0], False
 
-    from kanban.settings import normalize_public_origin  # noqa: PLC0415
+    from kanban.origin_utils import normalize_public_origin  # noqa: PLC0415
 
     authorized: dict[str, str] = {}
     for raw_orig in configured:
