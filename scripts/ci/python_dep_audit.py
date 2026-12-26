@@ -265,12 +265,81 @@ def _validate_uv_lock_source(
     return _extract_uv_lock_hashes(pkg, pkg_name=raw_name)
 
 
+def _validate_dep_list(
+    deps_raw: object,
+    *,
+    label: str,
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    if not isinstance(deps_raw, list):
+        msg = f"{label} must be a list."
+        raise PythonDepAuditError(msg)
+    edges: list[tuple[str, tuple[str, ...]]] = []
+    for idx, dep in enumerate(deps_raw):
+        if not isinstance(dep, dict):
+            msg = f"{label}[{idx}] must be a TOML table."
+            raise PythonDepAuditError(msg)
+        dep_name = dep.get("name")
+        if not isinstance(dep_name, str) or not _PEP508_NAME_RE.fullmatch(dep_name):
+            msg = f"{label}[{idx}] has invalid 'name': {dep_name!r}."
+            raise PythonDepAuditError(msg)
+        validate_clean_string(dep_name, label=f"{label}[{idx}].name")
+        extras: tuple[str, ...] = ()
+        if "extra" in dep:
+            extra_raw = dep["extra"]
+            if not isinstance(extra_raw, list):
+                msg = f"{label}[{idx}].extra must be a list of strings."
+                raise PythonDepAuditError(msg)
+            cleaned_extras: list[str] = []
+            for eidx, extra_item in enumerate(extra_raw):
+                if not isinstance(extra_item, str) or not extra_item.strip():
+                    msg = f"{label}[{idx}].extra[{eidx}] must be a non-empty string."
+                    raise PythonDepAuditError(msg)
+                cleaned = validate_clean_string(
+                    extra_item.strip(), label=f"{label}[{idx}].extra[{eidx}]"
+                )
+                cleaned_extras.append(cleaned)
+            extras = tuple(cleaned_extras)
+        edges.append((normalize_package_name(dep_name), extras))
+    return tuple(edges)
+
+
+def _validate_optional_dependencies(
+    pkg: Mapping[str, Any],
+    *,
+    raw_name: str,
+) -> dict[str, tuple[tuple[str, tuple[str, ...]], ...]]:
+    if "optional-dependencies" not in pkg:
+        return {}
+    opt_raw = pkg["optional-dependencies"]
+    if not isinstance(opt_raw, dict):
+        msg = f"uv.lock package {raw_name!r} 'optional-dependencies' must be a table."
+        raise PythonDepAuditError(msg)
+    opt_map: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {}
+    for extra_key, extra_deps in opt_raw.items():
+        if not isinstance(extra_key, str) or not extra_key.strip():
+            msg = f"uv.lock package {raw_name!r} optional-dependencies key must be non-empty str."
+            raise PythonDepAuditError(msg)
+        clean_key = validate_clean_string(
+            extra_key.strip(),
+            label=f"uv.lock package {raw_name!r} optional-dependencies key",
+        )
+        opt_map[clean_key] = _validate_dep_list(
+            extra_deps,
+            label=f"uv.lock package {raw_name!r} optional-dependencies.{clean_key!r}",
+        )
+    return opt_map
+
+
 def _validate_uv_lock_package(
     pkg: object,
     *,
     index: int,
     workspace_members: AbstractSet[str],
-) -> tuple[UvLockPackage, tuple[str, ...]]:
+) -> tuple[
+    UvLockPackage,
+    tuple[tuple[str, tuple[str, ...]], ...],
+    dict[str, tuple[tuple[str, tuple[str, ...]], ...]],
+]:
     if not isinstance(pkg, dict):
         msg = f"uv.lock package[{index}] must be a TOML table."
         raise PythonDepAuditError(msg)
@@ -290,15 +359,11 @@ def _validate_uv_lock_package(
     is_member = norm_name in workspace_members
     hashes = _validate_uv_lock_source(pkg, raw_name=raw_name, is_member=is_member)
 
-    deps_raw = pkg.get("dependencies", [])
-    if not isinstance(deps_raw, list):
-        msg = f"uv.lock package {raw_name!r} 'dependencies' must be a list."
-        raise PythonDepAuditError(msg)
-    dep_names = tuple(
-        normalize_package_name(dep["name"])
-        for dep in deps_raw
-        if isinstance(dep, dict) and isinstance(dep.get("name"), str)
+    dep_edges = _validate_dep_list(
+        pkg.get("dependencies", []),
+        label=f"uv.lock package {raw_name!r} 'dependencies'",
     )
+    opt_dep_map = _validate_optional_dependencies(pkg, raw_name=raw_name)
 
     entry = UvLockPackage(
         name=raw_name,
@@ -307,7 +372,7 @@ def _validate_uv_lock_package(
         is_workspace=is_member,
         hashes=hashes,
     )
-    return (entry, dep_names)
+    return (entry, dep_edges, opt_dep_map)
 
 
 def _extract_workspace_members(parsed: Mapping[str, Any]) -> frozenset[str]:
@@ -331,18 +396,36 @@ def _extract_workspace_members(parsed: Mapping[str, Any]) -> frozenset[str]:
 
 def _collect_required_non_dev(
     workspace_members: AbstractSet[str],
-    dep_graph: Mapping[str, tuple[str, ...]],
+    dep_graph: Mapping[str, tuple[tuple[str, tuple[str, ...]], ...]],
+    opt_dep_graph: Mapping[str, Mapping[str, tuple[tuple[str, tuple[str, ...]], ...]]],
     packages: Mapping[str, UvLockPackage],
 ) -> frozenset[str]:
-    seen: set[str] = set()
-    stack = list(workspace_members)
+    seen_pkgs: set[str] = set()
+    seen_extras: set[tuple[str, str]] = set()
+    stack: list[tuple[str, str | None]] = [(member, None) for member in workspace_members]
     while stack:
-        cur = stack.pop()
-        if cur in seen:
-            continue
-        seen.add(cur)
-        stack.extend(dep for dep in dep_graph.get(cur, ()) if dep not in seen and dep in packages)
-    return frozenset(seen - workspace_members)
+        cur, extra = stack.pop()
+        if extra is None:
+            if cur in seen_pkgs:
+                continue
+            seen_pkgs.add(cur)
+            edges = dep_graph.get(cur, ())
+        else:
+            if (cur, extra) in seen_extras:
+                continue
+            seen_extras.add((cur, extra))
+            edges = opt_dep_graph.get(cur, {}).get(extra, ())
+        for dep_name, dep_extras in edges:
+            if dep_name not in packages:
+                continue
+            if dep_name not in seen_pkgs:
+                stack.append((dep_name, None))
+            stack.extend(
+                (dep_name, req_extra)
+                for req_extra in dep_extras
+                if (dep_name, req_extra) not in seen_extras
+            )
+    return frozenset(seen_pkgs - workspace_members)
 
 
 def parse_and_validate_uv_lock(lock_path: Path) -> UvLockData:
@@ -366,23 +449,27 @@ def parse_and_validate_uv_lock(lock_path: Path) -> UvLockData:
         raise PythonDepAuditError(msg)
 
     packages: dict[str, UvLockPackage] = {}
-    dep_graph: dict[str, tuple[str, ...]] = {}
+    dep_graph: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {}
+    opt_dep_graph: dict[str, dict[str, tuple[tuple[str, tuple[str, ...]], ...]]] = {}
     for idx, pkg in enumerate(packages_raw):
-        entry, dep_names = _validate_uv_lock_package(
+        entry, dep_edges, opt_dep_map = _validate_uv_lock_package(
             pkg, index=idx, workspace_members=workspace_members
         )
         if entry.normalized_name in packages:
             msg = f"Duplicate package entry in uv.lock: {entry.normalized_name!r}."
             raise PythonDepAuditError(msg)
         packages[entry.normalized_name] = entry
-        dep_graph[entry.normalized_name] = dep_names
+        dep_graph[entry.normalized_name] = dep_edges
+        opt_dep_graph[entry.normalized_name] = opt_dep_map
 
     missing_members = sorted(workspace_members - packages.keys())
     if missing_members:
         msg = f"uv.lock [manifest].members missing from [[package]]: {missing_members}"
         raise PythonDepAuditError(msg)
 
-    required_non_dev = _collect_required_non_dev(workspace_members, dep_graph, packages)
+    required_non_dev = _collect_required_non_dev(
+        workspace_members, dep_graph, opt_dep_graph, packages
+    )
     return UvLockData(
         version=1,
         workspace_members=workspace_members,
@@ -651,40 +738,147 @@ def extract_not_affected_waivers(openvex_doc: Mapping[str, Any]) -> set[tuple[st
     return waivers
 
 
-def _extract_pkg_findings(pkg_entry: Mapping[str, Any]) -> list[OsvFinding]:
-    pkg_meta = pkg_entry.get("package")
-    vulns = pkg_entry.get("vulnerabilities", [])
-    if not isinstance(pkg_meta, dict) or not isinstance(vulns, list):
-        return []
-    raw_name = pkg_meta.get("name")
-    raw_ver = pkg_meta.get("version")
-    raw_eco = pkg_meta.get("ecosystem")
-    ecosystem = raw_eco.strip() if isinstance(raw_eco, str) else ""
-    pkg_name = raw_name.strip() if isinstance(raw_name, str) else ""
-    pkg_ver = raw_ver.strip() if isinstance(raw_ver, str) else ""
-    extracted: list[OsvFinding] = []
-    for vuln in vulns:
-        if not isinstance(vuln, dict):
-            continue
-        raw_id = vuln.get("id")
-        vuln_id = raw_id.strip() if isinstance(raw_id, str) else ""
-        if not vuln_id or not pkg_name or not pkg_ver:
-            msg = "OSV-Scanner finding is missing required id, package.name, or package.version."
+def _require_non_empty_str(value: object, *, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        msg = f"{label} must be a non-empty string."
+        raise PythonDepAuditError(msg)
+    return validate_clean_string(value.strip(), label=label)
+
+
+def _require_str_list(value: object, *, label: str) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        msg = f"{label} must be a list of non-empty strings."
+        raise PythonDepAuditError(msg)
+    return tuple(
+        _require_non_empty_str(item, label=f"{label}[{idx}]") for idx, item in enumerate(value)
+    )
+
+
+def _validate_affected_entries(affected_raw: object, *, label: str) -> None:
+    if not isinstance(affected_raw, list):
+        msg = f"{label} must be a list."
+        raise PythonDepAuditError(msg)
+    for idx, item in enumerate(affected_raw):
+        if not isinstance(item, dict):
+            msg = f"{label}[{idx}] must be an object."
             raise PythonDepAuditError(msg)
-        aliases_raw = vuln.get("aliases", [])
-        aliases = (
-            tuple(a.strip() for a in aliases_raw if isinstance(a, str) and a.strip())
-            if isinstance(aliases_raw, list)
+        if "package" in item:
+            affected_pkg = item["package"]
+            if not isinstance(affected_pkg, dict):
+                msg = f"{label}[{idx}].package must be an object."
+                raise PythonDepAuditError(msg)
+            _require_non_empty_str(
+                affected_pkg.get("name"),
+                label=f"{label}[{idx}].package.name",
+            )
+            _require_non_empty_str(
+                affected_pkg.get("ecosystem"),
+                label=f"{label}[{idx}].package.ecosystem",
+            )
+
+
+def _extract_group_findings(
+    groups_raw: object,
+    *,
+    pkg_identity: tuple[str, str, str],
+    seen_ids: set[str],
+    label: str,
+) -> list[OsvFinding]:
+    pkg_name, pkg_ver, ecosystem = pkg_identity
+    if not isinstance(groups_raw, list):
+        msg = f"{label}.groups must be a list."
+        raise PythonDepAuditError(msg)
+    extra_findings: list[OsvFinding] = []
+    norm_pkg = normalize_package_name(pkg_name)
+    for gidx, group in enumerate(groups_raw):
+        if not isinstance(group, dict):
+            msg = f"{label}.groups[{gidx}] must be an object."
+            raise PythonDepAuditError(msg)
+        group_ids = _require_str_list(group.get("ids"), label=f"{label}.groups[{gidx}].ids")
+        if not group_ids:
+            msg = f"{label}.groups[{gidx}].ids must be non-empty."
+            raise PythonDepAuditError(msg)
+        group_aliases = (
+            _require_str_list(group["aliases"], label=f"{label}.groups[{gidx}].aliases")
+            if "aliases" in group
             else ()
         )
+        for gid in group_ids:
+            if gid in seen_ids:
+                continue
+            seen_ids.add(gid)
+            seen_ids.update(group_aliases)
+            extra_findings.append(
+                OsvFinding(
+                    vuln_id=gid,
+                    aliases=tuple(a for a in group_aliases if a != gid),
+                    package=pkg_name,
+                    normalized_package=norm_pkg,
+                    version=pkg_ver,
+                    ecosystem=ecosystem,
+                )
+            )
+    return extra_findings
+
+
+def _extract_pkg_findings(pkg_entry: Mapping[str, Any]) -> list[OsvFinding]:
+    pkg_meta = pkg_entry.get("package")
+    if not isinstance(pkg_meta, dict):
+        msg = "OSV-Scanner package entry is missing valid 'package' object."
+        raise PythonDepAuditError(msg)
+    pkg_name = _require_non_empty_str(pkg_meta.get("name"), label="OSV-Scanner package.name")
+    pkg_ver = _require_non_empty_str(pkg_meta.get("version"), label="OSV-Scanner package.version")
+    ecosystem = _require_non_empty_str(
+        pkg_meta.get("ecosystem"), label="OSV-Scanner package.ecosystem"
+    )
+    vulns = pkg_entry.get("vulnerabilities", [])
+    if not isinstance(vulns, list):
+        msg = f"OSV-Scanner package {pkg_name!r} 'vulnerabilities' must be a list."
+        raise PythonDepAuditError(msg)
+
+    norm_pkg = normalize_package_name(pkg_name)
+    extracted: list[OsvFinding] = []
+    seen_ids: set[str] = set()
+    for vidx, vuln in enumerate(vulns):
+        if not isinstance(vuln, dict):
+            msg = f"OSV-Scanner package {pkg_name!r} vulnerabilities[{vidx}] must be an object."
+            raise PythonDepAuditError(msg)
+        vuln_id = _require_non_empty_str(
+            vuln.get("id"),
+            label=f"OSV-Scanner package {pkg_name!r} vulnerabilities[{vidx}].id",
+        )
+        aliases = (
+            _require_str_list(
+                vuln["aliases"],
+                label=f"OSV-Scanner package {pkg_name!r} vulnerabilities[{vidx}].aliases",
+            )
+            if "aliases" in vuln
+            else ()
+        )
+        if "affected" in vuln:
+            _validate_affected_entries(
+                vuln["affected"],
+                label=f"OSV-Scanner package {pkg_name!r} vulnerabilities[{vidx}].affected",
+            )
+        seen_ids.add(vuln_id)
+        seen_ids.update(aliases)
         extracted.append(
             OsvFinding(
                 vuln_id=vuln_id,
                 aliases=aliases,
                 package=pkg_name,
-                normalized_package=normalize_package_name(pkg_name),
+                normalized_package=norm_pkg,
                 version=pkg_ver,
                 ecosystem=ecosystem,
+            )
+        )
+    if "groups" in pkg_entry:
+        extracted.extend(
+            _extract_group_findings(
+                pkg_entry["groups"],
+                pkg_identity=(pkg_name, pkg_ver, ecosystem),
+                seen_ids=seen_ids,
+                label=f"OSV-Scanner package {pkg_name!r}",
             )
         )
     return extracted
@@ -703,15 +897,19 @@ def parse_osv_json_findings(raw_json: str) -> list[OsvFinding]:
         raise PythonDepAuditError(msg)
 
     findings: list[OsvFinding] = []
-    for result in payload["results"]:
+    for ridx, result in enumerate(payload["results"]):
         if not isinstance(result, dict):
-            continue
+            msg = f"OSV-Scanner results[{ridx}] must be an object."
+            raise PythonDepAuditError(msg)
         packages = result.get("packages", [])
         if not isinstance(packages, list):
-            continue
-        for pkg_entry in packages:
-            if isinstance(pkg_entry, dict):
-                findings.extend(_extract_pkg_findings(pkg_entry))
+            msg = f"OSV-Scanner results[{ridx}].packages must be a list."
+            raise PythonDepAuditError(msg)
+        for pidx, pkg_entry in enumerate(packages):
+            if not isinstance(pkg_entry, dict):
+                msg = f"OSV-Scanner results[{ridx}].packages[{pidx}] must be an object."
+                raise PythonDepAuditError(msg)
+            findings.extend(_extract_pkg_findings(pkg_entry))
     return findings
 
 
@@ -722,6 +920,9 @@ def filter_findings_with_openvex(
     """Return findings NOT waived by an exact (ID, package, version) OpenVEX not_affected rule."""
     unwaived: list[OsvFinding] = []
     for finding in findings:
+        if finding.ecosystem.lower() != "pypi":
+            unwaived.append(finding)
+            continue
         candidate_ids = (finding.vuln_id, *finding.aliases)
         is_waived = any(
             (vid, finding.normalized_package, finding.version) in waivers for vid in candidate_ids
@@ -781,7 +982,10 @@ def _handle_scanner_process(
     stderr_text = proc.stderr if isinstance(proc.stderr, str) else ""
 
     if proc.returncode == 0:
-        findings = parse_osv_json_findings(stdout_text) if stdout_text.strip() else []
+        if not stdout_text.strip():
+            msg = f"OSV-Scanner exited 0 with empty JSON output. stderr={stderr_text!r}"
+            raise PythonDepAuditError(msg)
+        findings = parse_osv_json_findings(stdout_text)
         return _evaluate_findings(findings, openvex_doc=openvex_doc)
 
     if proc.returncode == 1:
@@ -807,41 +1011,62 @@ def run_python_dep_audit(
     runner: SubprocessRunner | None = None,
 ) -> int:
     """Validate lockfile/requirements/OpenVEX and execute OSV-Scanner vulnerability audit."""
-    openvex_doc = validate_openvex_file(config.openvex_path)
-    osv_image = validate_pinned_osv_image(config.osv_image)
-    lock_data = parse_and_validate_uv_lock(config.lock_path)
+    active_env = dict(os.environ if env is None else env)
+    resolved_mode = resolve_sandbox_mode(active_env)
+    if config.sandbox_mode != resolved_mode:
+        resolve_sandbox_mode(
+            {
+                "CI_RUNNER_SANDBOX_MODE": config.sandbox_mode,
+                "GITHUB_EVENT_NAME": active_env.get("GITHUB_EVENT_NAME", ""),
+            }
+        )
 
-    if config.requirements_path is not None:
-        requirements = parse_and_validate_requirements(config.requirements_path)
-        cross_check_lock_and_requirements(lock_data, requirements)
-    elif not config.validate_lock_only:
-        msg = "requirements_path is required unless validate_lock_only is enabled."
+    resolved_root = config.repo_root.resolve()
+    if not resolved_root.is_dir():
+        msg = f"Repository root directory not found: {config.repo_root}"
         raise PythonDepAuditError(msg)
+
+    lock_path = _resolve_contained_path(
+        config.lock_path, repo_root=resolved_root, label="lock_path"
+    )
+    openvex_path = _resolve_contained_path(
+        config.openvex_path, repo_root=resolved_root, label="openvex_path"
+    )
+    openvex_doc = validate_openvex_file(openvex_path)
+    osv_image = validate_pinned_osv_image(config.osv_image)
+    lock_data = parse_and_validate_uv_lock(lock_path)
+
+    req_path: Path | None = None
+    if config.requirements_path is not None:
+        req_path = _resolve_contained_path(
+            config.requirements_path, repo_root=resolved_root, label="requirements_path"
+        )
+        requirements = parse_and_validate_requirements(req_path)
+        cross_check_lock_and_requirements(lock_data, requirements)
 
     if config.validate_lock_only:
         pkg_count = len(lock_data.packages) - len(lock_data.workspace_members)
         sys.stdout.write(f"uv.lock and OpenVEX validation passed ({pkg_count} external packages)\n")
         return 0
 
+    if req_path is None:
+        msg = "requirements_path is required unless validate_lock_only is enabled."
+        raise PythonDepAuditError(msg)
+
     if config.offline_json is not None:
         raw_json = _read_clean_text(config.offline_json, label="offline_json")
         findings = parse_osv_json_findings(raw_json)
         return _evaluate_findings(findings, openvex_doc=openvex_doc)
 
-    if config.requirements_path is None:
-        msg = "requirements_path is required for live OSV-Scanner execution."
-        raise PythonDepAuditError(msg)
-
-    active_env = dict(os.environ if env is None else env)
     use_volumes_from = _should_use_volumes_from(active_env, override=config.use_volumes_from)
     cmd = build_osv_scan_cmd(
-        repo_root=config.repo_root,
-        requirements_path=config.requirements_path,
+        repo_root=resolved_root,
+        requirements_path=req_path,
         osv_image=osv_image,
         use_volumes_from=use_volumes_from,
     )
     active_runner = _default_runner if runner is None else runner
-    proc = active_runner(cmd, cwd=config.repo_root, env=active_env)
+    proc = active_runner(cmd, cwd=resolved_root, env=active_env)
     return _handle_scanner_process(proc, openvex_doc=openvex_doc)
 
 

@@ -1,1 +1,1 @@
-N/A - Non-UI CI Script Ticket
+N/A - Non-UI CI Gate Ticket

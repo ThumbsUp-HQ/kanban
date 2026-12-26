@@ -32,7 +32,7 @@ from scripts.ci.python_dep_audit import (
     validate_clean_string,
     validate_pinned_osv_image,
 )
-from scripts.ci.run_trivy_gate import OPENVEX_CONTEXT
+from scripts.ci.run_trivy_gate import OPENVEX_CONTEXT, TrivyGateError
 
 if TYPE_CHECKING:
     import os
@@ -156,16 +156,20 @@ def test_real_repo_uv_lock_validate_only_and_uv_export_parity(
 
     uv_bin = shutil.which("uv")
     if uv_bin is not None:
+        help_text = subprocess.check_output([uv_bin, "export", "--help"], text=True)
+        export_cmd = [
+            uv_bin,
+            "export",
+            "--frozen",
+            "--no-dev",
+            "--no-emit-workspace",
+            "--format=requirements-txt",
+            "--no-header",
+        ]
+        if "--no-annotate" in help_text:
+            export_cmd.append("--no-annotate")
         exported = subprocess.check_output(
-            [
-                uv_bin,
-                "export",
-                "--frozen",
-                "--no-dev",
-                "--no-emit-workspace",
-                "--format=requirements-txt",
-                "--no-header",
-            ],
+            export_cmd,
             cwd=REPO_ROOT,
             text=True,
         )
@@ -329,6 +333,54 @@ def test_parse_and_validate_uv_lock_rejects_malformed_and_untrusted_entries(
             (
                 "version = 1\n[manifest]\nmembers = ['app']\n"
                 "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
+                "dependencies = ['bad']\n"
+            ),
+            "must be a TOML table",
+        ),
+        (
+            (
+                "version = 1\n[manifest]\nmembers = ['app']\n"
+                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
+                "dependencies = [{ name = 'bad!' }]\n"
+            ),
+            "invalid 'name'",
+        ),
+        (
+            (
+                "version = 1\n[manifest]\nmembers = ['app']\n"
+                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
+                "dependencies = [{ name = 'lib', extra = 'not-list' }]\n"
+            ),
+            "extra must be a list",
+        ),
+        (
+            (
+                "version = 1\n[manifest]\nmembers = ['app']\n"
+                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
+                "dependencies = [{ name = 'lib', extra = [''] }]\n"
+            ),
+            "non-empty string",
+        ),
+        (
+            (
+                "version = 1\n[manifest]\nmembers = ['app']\n"
+                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
+                "optional-dependencies = 'bad'\n"
+            ),
+            "'optional-dependencies' must be a table",
+        ),
+        (
+            (
+                "version = 1\n[manifest]\nmembers = ['app']\n"
+                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
+                "[package.optional-dependencies]\n'' = []\n"
+            ),
+            "optional-dependencies key must be non-empty str",
+        ),
+        (
+            (
+                "version = 1\n[manifest]\nmembers = ['app']\n"
+                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
                 "[[package]]\nname = 'pkg_a'\nversion = '1.0'\n"
                 "source = { registry = 'https://pypi.org/simple' }\n"
                 f"wheels = [{{ hash = 'sha256:{HASH_A}' }}]\n"
@@ -351,6 +403,55 @@ def test_parse_and_validate_uv_lock_rejects_malformed_and_untrusted_entries(
         path.write_text(content, encoding="utf-8")
         with pytest.raises(PythonDepAuditError, match=pattern):
             parse_and_validate_uv_lock(path)
+
+
+def test_parse_and_validate_uv_lock_traverses_optional_dependencies(tmp_path: Path) -> None:
+    """Positive: active optional-dependencies extras are required; unused extras are excluded."""
+    lock_path = tmp_path / "opt.lock"
+    lock_path.write_text(
+        "version = 1\n"
+        "[manifest]\n"
+        'members = ["app"]\n\n'
+        "[[package]]\n"
+        'name = "app"\n'
+        'version = "0.0.0"\n'
+        'source = { virtual = "." }\n'
+        'dependencies = [{ name = "svc", extra = ["async"] }]\n\n'
+        "[[package]]\n"
+        'name = "svc"\n'
+        'version = "1.0.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        f'wheels = [{{ hash = "sha256:{HASH_A}" }}]\n'
+        "[package.optional-dependencies]\n"
+        'async = [{ name = "greenlet" }, { name = "sub", extra = ["fast"] }]\n'
+        'unused = [{ name = "never-needed" }]\n\n'
+        "[[package]]\n"
+        'name = "greenlet"\n'
+        'version = "3.0.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        f'wheels = [{{ hash = "sha256:{HASH_B}" }}]\n\n'
+        "[[package]]\n"
+        'name = "sub"\n'
+        'version = "1.0.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        f'wheels = [{{ hash = "sha256:{HASH_C}" }}]\n'
+        "[package.optional-dependencies]\n"
+        'fast = [{ name = "fast-dep" }, { name = "svc", extra = ["async"] }]\n\n'
+        "[[package]]\n"
+        'name = "fast-dep"\n'
+        'version = "1.0.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        f'wheels = [{{ hash = "sha256:{HASH_D}" }}]\n\n'
+        "[[package]]\n"
+        'name = "never-needed"\n'
+        'version = "1.0.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        f'wheels = [{{ hash = "sha256:{HASH_D}" }}]\n',
+        encoding="utf-8",
+    )
+    lock_data = parse_and_validate_uv_lock(lock_path)
+    assert lock_data.required_non_dev == frozenset({"svc", "greenlet", "sub", "fast-dep"})
+    assert "never-needed" not in lock_data.required_non_dev
 
 
 def test_parse_and_validate_requirements_rejects_hostile_directives(
@@ -593,10 +694,18 @@ def test_openvex_exact_filtering_and_offline_json_modes(
                 "PyPI",
             ),
             OsvFinding("CVE-2026-8888", (), "urllib3", "urllib3", "2.5.0", "PyPI"),
+            OsvFinding(
+                "CVE-2026-137940",
+                ("GHSA-rr9w-vmjp-9cg9",),
+                "pillow",
+                "pillow",
+                "13.0.0",
+                "npm",
+            ),
         ],
         waivers,
     )
-    assert len(unwaived) == 2
+    assert len(unwaived) == 3
 
     unwaived_json = tmp_path / "unwaived.json"
     unwaived_json.write_text(
@@ -627,18 +736,330 @@ def test_openvex_exact_filtering_and_offline_json_modes(
     assert rc_fail == 1
     assert "VULNERABILITY: CVE-2026-8888 in urllib3==2.5.0" in capsys.readouterr().err
 
+    # Valid OSV-Scanner output with groups[] matching vulnerabilities[] avoids duplicates,
+    # while an unlisted group id is still emitted fail-closed.
+    grouped = parse_osv_json_findings(
+        json.dumps(
+            {
+                "results": [
+                    {
+                        "packages": [
+                            {
+                                "package": {
+                                    "name": "pillow",
+                                    "version": "13.0.0",
+                                    "ecosystem": "PyPI",
+                                },
+                                "vulnerabilities": [
+                                    {
+                                        "id": "GHSA-rr9w-vmjp-9cg9",
+                                        "aliases": ["CVE-2026-137940"],
+                                        "affected": [
+                                            {
+                                                "package": {
+                                                    "name": "pillow",
+                                                    "ecosystem": "PyPI",
+                                                }
+                                            }
+                                        ],
+                                    }
+                                ],
+                                "groups": [
+                                    {
+                                        "ids": ["GHSA-rr9w-vmjp-9cg9"],
+                                        "aliases": ["CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9"],
+                                    },
+                                    {
+                                        "ids": ["GHSA-extra-9999"],
+                                        "aliases": ["CVE-2026-9999", "GHSA-extra-9999"],
+                                    },
+                                ],
+                            }
+                        ]
+                    }
+                ]
+            }
+        )
+    )
+    assert [f.vuln_id for f in grouped] == ["GHSA-rr9w-vmjp-9cg9", "GHSA-extra-9999"]
+    assert grouped[1].aliases == ("CVE-2026-9999",)
+
+    # Fail-closed JSON schema validation across results, packages, vulnerabilities,
+    # affected, and groups.
     with pytest.raises(PythonDepAuditError, match="Failed to parse OSV-Scanner JSON"):
         parse_osv_json_findings("{bad")
     with pytest.raises(PythonDepAuditError, match="containing a 'results' list"):
         parse_osv_json_findings("{}")
+
+    malformed_payloads: list[tuple[dict[str, Any], str]] = [
+        ({"results": ["bad"]}, "results\\[0\\] must be an object"),
+        ({"results": [{"packages": "bad"}]}, "packages must be a list"),
+        ({"results": [{"packages": ["bad"]}]}, "packages\\[0\\] must be an object"),
+        ({"results": [{"packages": [{"package": "bad"}]}]}, "missing valid 'package' object"),
+        (
+            {
+                "results": [
+                    {
+                        "packages": [
+                            {
+                                "package": {"name": "urllib3", "version": "2.5.0"},
+                                "vulnerabilities": [],
+                            }
+                        ]
+                    }
+                ]
+            },
+            "package.ecosystem must be a non-empty string",
+        ),
+        (
+            {
+                "results": [
+                    {
+                        "packages": [
+                            {
+                                "package": {
+                                    "name": "urllib3",
+                                    "version": "2.5.0",
+                                    "ecosystem": "PyPI",
+                                },
+                                "vulnerabilities": "bad",
+                            }
+                        ]
+                    }
+                ]
+            },
+            "vulnerabilities' must be a list",
+        ),
+        (
+            {
+                "results": [
+                    {
+                        "packages": [
+                            {
+                                "package": {
+                                    "name": "urllib3",
+                                    "version": "2.5.0",
+                                    "ecosystem": "PyPI",
+                                },
+                                "vulnerabilities": ["bad"],
+                            }
+                        ]
+                    }
+                ]
+            },
+            "vulnerabilities\\[0\\] must be an object",
+        ),
+        (
+            {
+                "results": [
+                    {
+                        "packages": [
+                            {
+                                "package": {
+                                    "name": "urllib3",
+                                    "version": "2.5.0",
+                                    "ecosystem": "PyPI",
+                                },
+                                "vulnerabilities": [{"id": "CVE-1", "aliases": "bad"}],
+                            }
+                        ]
+                    }
+                ]
+            },
+            "aliases must be a list of non-empty strings",
+        ),
+        (
+            {
+                "results": [
+                    {
+                        "packages": [
+                            {
+                                "package": {
+                                    "name": "urllib3",
+                                    "version": "2.5.0",
+                                    "ecosystem": "PyPI",
+                                },
+                                "vulnerabilities": [{"id": "CVE-1", "aliases": [123]}],
+                            }
+                        ]
+                    }
+                ]
+            },
+            "aliases\\[0\\] must be a non-empty string",
+        ),
+        (
+            {
+                "results": [
+                    {
+                        "packages": [
+                            {
+                                "package": {
+                                    "name": "urllib3",
+                                    "version": "2.5.0",
+                                    "ecosystem": "PyPI",
+                                },
+                                "vulnerabilities": [{"id": "CVE-1", "affected": "bad"}],
+                            }
+                        ]
+                    }
+                ]
+            },
+            "affected must be a list",
+        ),
+        (
+            {
+                "results": [
+                    {
+                        "packages": [
+                            {
+                                "package": {
+                                    "name": "urllib3",
+                                    "version": "2.5.0",
+                                    "ecosystem": "PyPI",
+                                },
+                                "vulnerabilities": [{"id": "CVE-1", "affected": ["bad"]}],
+                            }
+                        ]
+                    }
+                ]
+            },
+            "affected\\[0\\] must be an object",
+        ),
+        (
+            {
+                "results": [
+                    {
+                        "packages": [
+                            {
+                                "package": {
+                                    "name": "urllib3",
+                                    "version": "2.5.0",
+                                    "ecosystem": "PyPI",
+                                },
+                                "vulnerabilities": [
+                                    {"id": "CVE-1", "affected": [{"package": "bad"}]}
+                                ],
+                            }
+                        ]
+                    }
+                ]
+            },
+            "affected\\[0\\].package must be an object",
+        ),
+        (
+            {
+                "results": [
+                    {
+                        "packages": [
+                            {
+                                "package": {
+                                    "name": "urllib3",
+                                    "version": "2.5.0",
+                                    "ecosystem": "PyPI",
+                                },
+                                "vulnerabilities": [
+                                    {
+                                        "id": "CVE-1",
+                                        "affected": [{"package": {"name": "urllib3"}}],
+                                    }
+                                ],
+                            }
+                        ]
+                    }
+                ]
+            },
+            "affected\\[0\\].package.ecosystem must be a non-empty string",
+        ),
+        (
+            {
+                "results": [
+                    {
+                        "packages": [
+                            {
+                                "package": {
+                                    "name": "urllib3",
+                                    "version": "2.5.0",
+                                    "ecosystem": "PyPI",
+                                },
+                                "groups": "bad",
+                            }
+                        ]
+                    }
+                ]
+            },
+            "groups must be a list",
+        ),
+        (
+            {
+                "results": [
+                    {
+                        "packages": [
+                            {
+                                "package": {
+                                    "name": "urllib3",
+                                    "version": "2.5.0",
+                                    "ecosystem": "PyPI",
+                                },
+                                "groups": ["bad"],
+                            }
+                        ]
+                    }
+                ]
+            },
+            "groups\\[0\\] must be an object",
+        ),
+        (
+            {
+                "results": [
+                    {
+                        "packages": [
+                            {
+                                "package": {
+                                    "name": "urllib3",
+                                    "version": "2.5.0",
+                                    "ecosystem": "PyPI",
+                                },
+                                "groups": [{"ids": []}],
+                            }
+                        ]
+                    }
+                ]
+            },
+            "groups\\[0\\].ids must be non-empty",
+        ),
+        (
+            {
+                "results": [
+                    {
+                        "packages": [
+                            {
+                                "package": {
+                                    "name": "urllib3",
+                                    "version": "2.5.0",
+                                    "ecosystem": "PyPI",
+                                },
+                                "groups": [{"ids": ["CVE-1"], "aliases": None}],
+                            }
+                        ]
+                    }
+                ]
+            },
+            "groups\\[0\\].aliases must be a list",
+        ),
+    ]
+    for payload, pattern in malformed_payloads:
+        with pytest.raises(PythonDepAuditError, match=pattern):
+            parse_osv_json_findings(json.dumps(payload))
+
     for bad_pkg, bad_vuln in (
-        ({"name": "urllib3", "version": "2.5.0"}, {"id": ""}),
-        ({"name": "urllib3", "version": "2.5.0"}, {"id": None}),
-        ({"name": None, "version": "2.5.0"}, {"id": "CVE-2026-1"}),
-        ({"name": "urllib3", "version": None}, {"id": "CVE-2026-1"}),
-        ({"name": 123, "version": "2.5.0"}, {"id": "CVE-2026-1"}),
+        ({"name": "urllib3", "version": "2.5.0", "ecosystem": "PyPI"}, {"id": ""}),
+        ({"name": "urllib3", "version": "2.5.0", "ecosystem": "PyPI"}, {"id": None}),
+        ({"name": None, "version": "2.5.0", "ecosystem": "PyPI"}, {"id": "CVE-2026-1"}),
+        ({"name": "urllib3", "version": None, "ecosystem": "PyPI"}, {"id": "CVE-2026-1"}),
+        ({"name": 123, "version": "2.5.0", "ecosystem": "PyPI"}, {"id": "CVE-2026-1"}),
+        ({"name": "urllib3", "version": "2.5.0", "ecosystem": None}, {"id": "CVE-2026-1"}),
     ):
-        with pytest.raises(PythonDepAuditError, match="missing required id"):
+        with pytest.raises(PythonDepAuditError, match="must be a non-empty string"):
             parse_osv_json_findings(
                 json.dumps(
                     {
@@ -655,28 +1076,6 @@ def test_openvex_exact_filtering_and_offline_json_modes(
                     }
                 )
             )
-    assert (
-        parse_osv_json_findings(
-            json.dumps(
-                {
-                    "results": [
-                        "bad",
-                        {"packages": "bad"},
-                        {"packages": ["bad", {"package": "bad"}]},
-                        {
-                            "packages": [
-                                {
-                                    "package": {"name": "x", "version": "1.0"},
-                                    "vulnerabilities": ["bad"],
-                                }
-                            ]
-                        },
-                    ]
-                }
-            )
-        )
-        == []
-    )
 
 
 def test_run_python_dep_audit_live_runner_and_fail_closed_branches(
@@ -707,7 +1106,7 @@ def test_run_python_dep_audit_live_runner_and_fail_closed_branches(
     ) -> subprocess.CompletedProcess[str]:
         _ = (cwd, env, check)
         seen_cmds.append(list(cmd))
-        return subprocess.CompletedProcess(list(cmd), 0, "", "")
+        return subprocess.CompletedProcess(list(cmd), 0, '{"results": []}', "")
 
     rc_pass = main(
         ["--repo-root", str(ws), "--requirements", str(req_path)],
@@ -761,6 +1160,66 @@ def test_run_python_dep_audit_live_runner_and_fail_closed_branches(
         )
         == 0
     )
+
+    def _empty_exit0(
+        cmd: Sequence[str], *, cwd: Path, env: Mapping[str, str], check: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (cwd, env, check)
+        return subprocess.CompletedProcess(list(cmd), 0, "", "")
+
+    with pytest.raises(PythonDepAuditError, match="exited 0 with empty JSON output"):
+        run_python_dep_audit(
+            PythonDepAuditConfig(
+                repo_root=ws,
+                lock_path=ws / "uv.lock",
+                requirements_path=req_path,
+                openvex_path=ws / "security" / "openvex.json",
+                osv_image=OSV_SCANNER_IMAGE,
+                sandbox_mode="ephemeral-pr",
+                use_volumes_from=False,
+            ),
+            runner=_empty_exit0,
+        )
+
+    def _malformed_exit0(
+        cmd: Sequence[str], *, cwd: Path, env: Mapping[str, str], check: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (cwd, env, check)
+        return subprocess.CompletedProcess(list(cmd), 0, "{not-json", "")
+
+    with pytest.raises(PythonDepAuditError, match="Failed to parse OSV-Scanner JSON"):
+        run_python_dep_audit(
+            PythonDepAuditConfig(
+                repo_root=ws,
+                lock_path=ws / "uv.lock",
+                requirements_path=req_path,
+                openvex_path=ws / "security" / "openvex.json",
+                osv_image=OSV_SCANNER_IMAGE,
+                sandbox_mode="ephemeral-pr",
+                use_volumes_from=False,
+            ),
+            runner=_malformed_exit0,
+        )
+
+    def _malformed_exit1(
+        cmd: Sequence[str], *, cwd: Path, env: Mapping[str, str], check: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (cwd, env, check)
+        return subprocess.CompletedProcess(list(cmd), 1, "{not-json", "")
+
+    with pytest.raises(PythonDepAuditError, match="Failed to parse OSV-Scanner JSON"):
+        run_python_dep_audit(
+            PythonDepAuditConfig(
+                repo_root=ws,
+                lock_path=ws / "uv.lock",
+                requirements_path=req_path,
+                openvex_path=ws / "security" / "openvex.json",
+                osv_image=OSV_SCANNER_IMAGE,
+                sandbox_mode="ephemeral-pr",
+                use_volumes_from=False,
+            ),
+            runner=_malformed_exit1,
+        )
 
     def _empty_exit1(
         cmd: Sequence[str], *, cwd: Path, env: Mapping[str, str], check: bool = False
@@ -828,6 +1287,10 @@ def test_run_python_dep_audit_live_runner_and_fail_closed_branches(
     )
     assert rc_bad_sandbox == 1
 
+
+def test_run_python_dep_audit_guards_and_sandbox_enforcement(tmp_path: Path) -> None:
+    """Security: run_python_dep_audit enforces sandbox mode, path containment, and symlinks."""
+    ws = _make_workspace(tmp_path)
     with pytest.raises(PythonDepAuditError, match="requirements_path is required"):
         run_python_dep_audit(
             PythonDepAuditConfig(
@@ -838,4 +1301,66 @@ def test_run_python_dep_audit_live_runner_and_fail_closed_branches(
                 osv_image=OSV_SCANNER_IMAGE,
                 sandbox_mode="ephemeral-pr",
             )
+        )
+
+    # Direct API call to run_python_dep_audit enforces resolve_sandbox_mode and rejects mismatch.
+    with pytest.raises(TrivyGateError, match="trusted-push"):
+        run_python_dep_audit(
+            PythonDepAuditConfig(
+                repo_root=ws,
+                lock_path=ws / "uv.lock",
+                requirements_path=None,
+                openvex_path=ws / "security" / "openvex.json",
+                osv_image=OSV_SCANNER_IMAGE,
+                sandbox_mode="trusted-push",
+                validate_lock_only=True,
+            ),
+            env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr", "GITHUB_EVENT_NAME": "pull_request"},
+        )
+
+    # Path containment guards reject missing repo_root, traversal, and symlink escapes.
+    with pytest.raises(PythonDepAuditError, match="Repository root directory not found"):
+        run_python_dep_audit(
+            PythonDepAuditConfig(
+                repo_root=tmp_path / "does-not-exist",
+                lock_path=ws / "uv.lock",
+                requirements_path=None,
+                openvex_path=ws / "security" / "openvex.json",
+                osv_image=OSV_SCANNER_IMAGE,
+                sandbox_mode="ephemeral-pr",
+                validate_lock_only=True,
+            ),
+            env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr"},
+        )
+
+    outside_req = tmp_path / "outside-req.txt"
+    outside_req.write_text(f"pillow==13.0.0 --hash=sha256:{HASH_A}\n", encoding="utf-8")
+    with pytest.raises(PythonDepAuditError, match="must live inside repository root"):
+        run_python_dep_audit(
+            PythonDepAuditConfig(
+                repo_root=ws,
+                lock_path=ws / "uv.lock",
+                requirements_path=ws / ".." / "outside-req.txt",
+                openvex_path=ws / "security" / "openvex.json",
+                osv_image=OSV_SCANNER_IMAGE,
+                sandbox_mode="ephemeral-pr",
+                validate_lock_only=True,
+            ),
+            env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr"},
+        )
+
+    escape_link = ws / ".ci-tmp" / "py-dep-audit" / "escape.txt"
+    escape_link.symlink_to(outside_req)
+    with pytest.raises(PythonDepAuditError, match="must live inside repository root"):
+        run_python_dep_audit(
+            PythonDepAuditConfig(
+                repo_root=ws,
+                lock_path=ws / "uv.lock",
+                requirements_path=escape_link,
+                openvex_path=ws / "security" / "openvex.json",
+                osv_image=OSV_SCANNER_IMAGE,
+                sandbox_mode="ephemeral-pr",
+                validate_lock_only=True,
+            ),
+            env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr"},
         )
