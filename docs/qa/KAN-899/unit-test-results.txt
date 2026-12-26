@@ -1,0 +1,58 @@
+=== pytest: scripts/tests/test_sync_wiki_bundle.py kanban/tests/docs/test_check_docs_taxonomy.py ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 38 items
+
+scripts/tests/test_sync_wiki_bundle.py ..........                        [ 26%]
+kanban/tests/docs/test_check_docs_taxonomy.py .......................... [ 94%]
+..                                                                       [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                             Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------
+scripts/check_docs_taxonomy.py     469     19    220     16    95%   124->130, 150->149, 192->200, 197-198, 232, 246, 304->303, 380, 456, 478->495, 511-512, 536-540, 558, 612, 635-637, 656, 698-699, 863
+scripts/sync_wiki_bundle.py        275      4    104      5    98%   319->321, 613, 935, 938, 1009
+----------------------------------------------------------------------------
+TOTAL                              744     23    324     21    96%
+============================== 38 passed in 4.25s ==============================
+
+=== vitest: DocsCenter.test.tsx + DocsCenterPage.tsx coverage ===
+
+> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
+> vitest run src/features/docs-center/__tests__/DocsCenter.test.tsx --coverage --coverage.include=src/features/docs-center/DocsCenterPage.tsx
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
+      Coverage enabled with v8
+
+Not implemented: navigation to another Document
+ ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (66 tests) 12846ms
+   ✓ DocsCenter & Help System (KAN-16) (66)
+     ✓ DocsCenterPage Component (13)
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 346ms
+     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (29)
+       ✓ opens mobile chapters drawer, selects a chapter to auto-close, and dismisses on Escape or backdrop click 315ms
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 2058ms
+       ✓ renders Engineering Appendix <details> block and nested-bracket bare wiki links in DocsCenterPage 505ms
+       ✓ covers DocsCenterPage skip to main link, category filter tabs, and copy agent prompt 425ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1904ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 3352ms
+
+ Test Files  1 passed (1)
+      Tests  66 passed (66)
+   Start at  00:20:59
+   Duration  14.16s (tests 93%, environment 5%, import 2%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |     100 |    96.15 |     100 |     100 |                   
+ ...CenterPage.tsx |     100 |    96.15 |     100 |     100 | 58-61             
+-------------------|---------|----------|---------|---------|-------------------
