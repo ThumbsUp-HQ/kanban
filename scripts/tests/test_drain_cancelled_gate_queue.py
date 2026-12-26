@@ -10,6 +10,7 @@ import http.client
 import http.server
 import io
 import json
+import os
 import stat
 import sys
 import threading
@@ -22,6 +23,8 @@ from typing import Any, Self
 import pytest
 
 from kanban.issues.proof import validate_reality_checker_report
+from mcp.query_dsl import normalize_search_tickets_args, parse_search_query_dsl
+from mcp.yaml_out import dump_yaml
 from scripts import drain_cancelled_gate_queue as mod
 
 _VALID_RC_REPORT = """# Integration Agent Reality-Based Report
@@ -356,14 +359,18 @@ def test_nested_rc_ignored_and_ci_url_hardening(tmp_path: Path) -> None:
     cw_no_ci = mod._build_complete_work_args(ticket_key="KAN-21", qa_root=qa_root)  # noqa: SLF001
     assert "verification_proof" not in cw_no_ci
 
-    # Non-homepage fallback URL works when no /runs/ marker exists
+    # M4: Non-CI status/docs URLs are rejected (no arbitrary HTTPS fallback)
     (qa_root / "KAN-22").mkdir(parents=True)
     (qa_root / "KAN-22" / "build-check.txt").write_text(
-        "Status page: https://status.hackedyour.info/commit/abcdef12;\n",
+        "Status page: https://status.hackedyour.info/commit/abcdef12;\n"
+        "Docs link: https://example.com/docs/reference\n",
         encoding="utf-8",
     )
     _, ci_url_22, _, _ = mod.discover_qa_artifacts(qa_root, "KAN-22")
-    assert ci_url_22 == "https://status.hackedyour.info/commit/abcdef12"
+    assert ci_url_22 is None
+    # L3: Cross-workspace colliding key 'ws/KAN-20' fails closed cleanly
+    assert mod.has_reality_checker_report(qa_root, "ws/KAN-20") is False
+    assert mod.discover_qa_artifacts(qa_root, "ws/KAN-20") == ([], None, None, None)
 
 
 def test_validate_base_url_tokens_c1_controls_and_regex_anchors() -> None:
@@ -760,9 +767,13 @@ def _make_live_poll_handler(state: dict[str, int]) -> Any:  # noqa: ANN401
 
     def _handle_search(args: dict[str, Any]) -> dict[str, Any]:
         if args.get("gate_status") == "pending":
+            assert args.get("include_closed") is True
             state["pending"] += 1
-            items = [{"key": "KAN-1"}] if state["pending"] == 1 else []
-            return {"total": len(items), "items": items}
+            if state["pending"] == 1:
+                return {"total": 1, "items": [{"key": "KAN-1"}]}
+            if state["pending"] == 3:
+                return {"total": 1, "items": [{"key": "KAN-5"}]}
+            return {"total": 0}
         return {
             "total": 2,
             "items": [
@@ -779,6 +790,8 @@ def _make_live_poll_handler(state: dict[str, int]) -> Any:  # noqa: ANN401
             key_counter = f"polls_{ident}"
             idx = state.get(key_counter, 0)
             state[key_counter] = idx + 1
+            if idx >= 1:
+                assert args.get("lod") == "full"
             return dict(read_sequences[ident][idx])
         if tool == "complete_work":
             proof = args["verification_proof"]
@@ -812,11 +825,11 @@ def test_live_concurrency_one_string_gate_pending_and_needs_work_rejection(
 
 
 def test_wait_for_no_pending_gates_fails_closed_on_invalid_schemas() -> None:
-    """_wait_for_no_pending_gates fails closed on missing total/items or non-int total."""
+    """_wait_for_no_pending_gates fails closed on invalid schemas and accepts stripped total: 0."""
     bad_payloads: tuple[dict[str, Any], ...] = (
         {},
-        {"total": 0},
         {"items": []},
+        {"total": 1},
         {"total": True, "items": []},
         {"total": "0", "items": []},
         {"total": -1, "items": []},
@@ -828,6 +841,13 @@ def test_wait_for_no_pending_gates_fails_closed_on_invalid_schemas() -> None:
             mod._wait_for_no_pending_gates(  # noqa: SLF001
                 client, project="KAN", poll_seconds=5, sleep_fn=lambda _s: None
             )
+
+    # C1: stripped YAML {"total": 0} (missing 'items' when total == 0) succeeds cleanly
+    ok_client = _FakeMcpClient(lambda _t, _a, _c: {"total": 0})
+    mod._wait_for_no_pending_gates(  # noqa: SLF001
+        ok_client, project="KAN", poll_seconds=5, sleep_fn=lambda _s: None
+    )
+    assert ok_client.calls[0][1]["include_closed"] is True
 
 
 def test_live_noncanonical_rc_omits_smuggled_report_and_redacts_error(tmp_path: Path) -> None:
@@ -1354,7 +1374,7 @@ def test_initialize_error_and_yaml_error_paths(
         mod._fetch_cancelled_candidates(client, project="KAN", prefixes=("[DONE]",))  # noqa: SLF001
     with pytest.raises(mod.McpTransportError, match="Unparseable"):
         mod._poll_until_gate_settles(  # noqa: SLF001
-            client, ticket_key="KAN-1", poll_seconds=5, sleep_fn=lambda _s: None
+            client, project="KAN", ticket_key="KAN-1", poll_seconds=5, sleep_fn=lambda _s: None
         )
 
     monkeypatch.setattr(
@@ -1408,8 +1428,10 @@ def test_remaining_branches_for_high_coverage(
 
     polls = 0
 
-    def poll_handler(_t: str, _a: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
+    def poll_handler(tool: str, _a: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
         nonlocal polls
+        if tool == "search_tickets":
+            return {"total": 0}
         polls += 1
         if polls == 1:
             return {"key": "KAN-30", "gate": {"status": "pending"}}
@@ -1418,6 +1440,7 @@ def test_remaining_branches_for_high_coverage(
     assert (
         mod._poll_until_gate_settles(  # noqa: SLF001
             _FakeMcpClient(poll_handler),
+            project="KAN",
             ticket_key="KAN-30",
             poll_seconds=5,
             sleep_fn=lambda _s: None,
@@ -1554,7 +1577,8 @@ def test_atomic_state_cleanup_and_sse_yaml_edge_branches(
     monkeypatch.setattr(mod, "_MAX_PENDING_POLLS", 1)
     assert (
         mod._poll_until_gate_settles(  # noqa: SLF001
-            _FakeMcpClient(lambda _t, _a, _c: {"key": "KAN-1", "gate_status": "pending"}),
+            _FakeMcpClient(lambda _t, _a, _c: {"total": 1, "items": [{"key": "KAN-1"}]}),
+            project="KAN",
             ticket_key="KAN-1",
             poll_seconds=5,
             sleep_fn=lambda _s: None,
@@ -1568,3 +1592,323 @@ def test_atomic_state_cleanup_and_sse_yaml_edge_branches(
             poll_seconds=5,
             sleep_fn=lambda _s: None,
         )
+
+
+def test_real_yaml_wire_empty_search_and_query_dsl_normalization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    r"""Real mcp.yaml_out.dump_yaml empty search output ('total: 0\n') works end to end."""
+    empty_yaml = dump_yaml({"total": 0, "items": []})
+    assert empty_yaml == "total: 0\n"
+    parsed_empty = mod.parse_inline_safe_yaml(empty_yaml)
+    assert parsed_empty == {"total": 0}
+    assert "items" not in parsed_empty
+
+    client = mod.McpHttpClient(
+        "http://127.0.0.1:8921/mcp/agent",
+        "tok_wire_1",
+        sleep_fn=lambda _s: None,
+    )
+    client.session_id = "sid-wire"
+    recorded_args: list[dict[str, Any]] = []
+
+    def serve_empty_yaml(req: urllib.request.Request, *, timeout: float = 0.0) -> _FakeHttpResponse:
+        del timeout
+        req_obj = json.loads((req.data if isinstance(req.data, bytes) else b"{}").decode("utf-8"))
+        recorded_args.append(req_obj["params"]["arguments"])
+        body = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": req_obj["id"],
+                "result": {"content": [{"type": "text", "text": empty_yaml}]},
+            }
+        ).encode("utf-8")
+        return _FakeHttpResponse(body)
+
+    monkeypatch.setattr(client.opener, "open", serve_empty_yaml)
+    mod._wait_for_no_pending_gates(  # noqa: SLF001
+        client, project="KAN", poll_seconds=5, sleep_fn=lambda _s: None
+    )
+    assert mod._fetch_cancelled_candidates(client, project="KAN", prefixes=("[DONE]",)) == []  # noqa: SLF001
+
+    # Verify real MCP Query DSL normalization accepts our exact search_tickets arguments
+    norm_pending = normalize_search_tickets_args(recorded_args[0])
+    ast_pending = parse_search_query_dsl(norm_pending["query"])
+    assert ast_pending.project == "KAN"
+    assert ast_pending.gate_status == "pending"
+    assert ast_pending.include_closed is True
+
+    norm_cancelled = normalize_search_tickets_args(recorded_args[1])
+    ast_cancelled = parse_search_query_dsl(norm_cancelled["query"])
+    assert ast_cancelled.project == "KAN"
+    assert ast_cancelled.states == ("Cancelled",)
+    assert ast_cancelled.include_closed is True
+
+    # Non-zero total without 'items' MUST still fail closed in _fetch_cancelled_candidates
+    with pytest.raises(mod.McpTransportError, match="missing 'items' for non-zero 'total'"):
+        mod._fetch_cancelled_candidates(  # noqa: SLF001
+            _FakeMcpClient(lambda _t, _a, _c: {"total": 2}),
+            project="KAN",
+            prefixes=("[DONE]",),
+        )
+
+
+def test_real_pending_gate_summary_and_latest_gate_verdict_wire_contracts() -> None:
+    """Real PendingGateSummary and LatestGateVerdictSummary shapes serialized via dump_yaml."""
+    pending_payload_yaml = dump_yaml(
+        {
+            "key": "KAN-50",
+            "state": "In Progress",
+            "gate": {
+                "execution_id": "11111111-1111-1111-1111-111111111111",
+                "hook_name": "agency-reality-checker-done-gate",
+                "agent_slug": "reality-checker",
+                "harness_label": "agy",
+                "started_at": "2026-12-26T18:00:00Z",
+                "deadline_at": "2026-12-26T19:00:00Z",
+            },
+        }
+    )
+    parsed_pending = mod.parse_inline_safe_yaml(pending_payload_yaml)
+    assert mod._is_gate_pending_ticket(parsed_pending) is True  # noqa: SLF001
+    assert mod._is_gate_pending_ticket({"pending_gate": parsed_pending["gate"]}) is True  # noqa: SLF001
+    assert mod._is_gate_pending_ticket({"gate": {"execution_id": "only-id"}}) is False  # noqa: SLF001
+
+    def _verdict_doc(exec_id: str | None, decision: str, state: str = "Done") -> dict[str, Any]:
+        raw: dict[str, Any] = {
+            "key": "KAN-50",
+            "state": state,
+            "latest_gate_verdict": {
+                "execution_id": exec_id,
+                "decision": decision,
+                "hook_name": "agency-reality-checker-done-gate",
+                "completed_at": "2026-12-26T18:10:00Z",
+                "latency_ms": 1200,
+                "verdict_sha256": "abc123",
+            },
+        }
+        parsed = mod.parse_inline_safe_yaml(dump_yaml(raw))
+        assert isinstance(parsed, dict)
+        return parsed
+
+    exec_new = "22222222-2222-2222-2222-222222222222"
+    exec_old = "11111111-1111-1111-1111-111111111111"
+    for rejected_decision in ("reject", "rejected", "timed_out", "error", "needs_work"):
+        doc = _verdict_doc(exec_new, rejected_decision, state="Done")
+        assert (
+            mod._has_rejected_gate_verdict(doc, expected_execution_id=exec_new) is True  # noqa: SLF001
+        )
+    # Matching approve passes
+    assert (
+        mod._has_rejected_gate_verdict(  # noqa: SLF001
+            _verdict_doc(exec_new, "approve", state="Done"),
+            expected_execution_id=exec_new,
+        )
+        is False
+    )
+    # Stale execution_id mismatch is ignored (never misreads prior rejection!)
+    assert (
+        mod._has_rejected_gate_verdict(  # noqa: SLF001
+            _verdict_doc(exec_old, "reject", state="Done"),
+            expected_execution_id=exec_new,
+        )
+        is False
+    )
+    # Unattributed execution_id=None ignored when expected_execution_id is set
+    assert (
+        mod._has_rejected_gate_verdict(  # noqa: SLF001
+            _verdict_doc(None, "reject", state="Done"),
+            expected_execution_id=exec_new,
+        )
+        is False
+    )
+    # Without expected_execution_id, decision='reject' still bounces
+    assert mod._has_rejected_gate_verdict(_verdict_doc(None, "reject")) is True  # noqa: SLF001
+    # Poll stays pending across PendingGateSummary, then reads lod='full' & ignores stale exec_id
+    step = {"search": 0, "read": 0}
+
+    def poll_cb(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
+        if tool == "search_tickets":
+            assert args["include_closed"] is True
+            step["search"] += 1
+            if step["search"] == 1:
+                return {"total": 1, "items": [{"key": "KAN-50"}]}
+            return {"total": 0}
+        assert args["lod"] == "full"
+        step["read"] += 1
+        if step["read"] == 1:
+            assert isinstance(parsed_pending, dict)
+            return parsed_pending
+        return _verdict_doc(exec_old, "reject", state="Done")
+
+    outcome = mod._poll_until_gate_settles(  # noqa: SLF001
+        _FakeMcpClient(poll_cb),
+        project="KAN",
+        ticket_key="KAN-50",
+        poll_seconds=5,
+        sleep_fn=lambda _s: None,
+        expected_execution_id=exec_new,
+    )
+    assert outcome == "done"
+
+    # Pending-gate search pagination, non-dict skip, collision match, and cursor loop guard
+    page_calls = {"n": 0}
+
+    def page_cb(_t: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
+        page_calls["n"] += 1
+        if args.get("cursor") == "p2":
+            return {"total": 2, "items": ["skip-me", {"key": "ws/KAN-50"}]}
+        return {"total": 2, "items": [{"key": "KAN-99"}], "next_cursor": "p2"}
+
+    assert (
+        mod._is_ticket_pending_in_search(  # noqa: SLF001
+            _FakeMcpClient(page_cb), project="KAN", ticket_key="KAN-50"
+        )
+        is True
+    )
+    assert (
+        mod._is_ticket_pending_in_search(  # noqa: SLF001
+            _FakeMcpClient(lambda _t, _a, _c: {"total": 1, "items": [{"key": "KAN-99"}]}),
+            project="KAN",
+            ticket_key="KAN-50",
+        )
+        is False
+    )
+    with pytest.raises(mod.McpTransportError, match="Pagination cursor loop detected"):
+        mod._is_ticket_pending_in_search(  # noqa: SLF001
+            _FakeMcpClient(
+                lambda _t, _a, _c: {
+                    "total": 1,
+                    "items": [{"key": "KAN-99"}],
+                    "next_cursor": "loop-c",
+                }
+            ),
+            project="KAN",
+            ticket_key="KAN-50",
+        )
+
+
+def test_transition_gate_handling_and_limit_after_skip(tmp_path: Path) -> None:
+    """Cover M1 transition gate hold/reject handling and M3 --limit after done/skipped."""
+    qa_root = tmp_path / "docs" / "qa"
+    for key in ("KAN-60", "KAN-61", "KAN-62", "KAN-63", "KAN-64"):
+        _make_qa_ticket(qa_root, key, with_rc_report=True, canonical_rc=True)
+
+    cfg = _make_config(tmp_path, poll_seconds=5, limit=1)
+    mod.save_state_file_atomic(
+        cfg.state_path,
+        {
+            "version": 1,
+            "project": "KAN",
+            "tickets": {
+                "KAN-60": {"status": "done", "retries": 0},
+                "KAN-61": {"status": "skipped", "retries": 0, "reason": "manual"},
+            },
+        },
+    )
+    trans_mode = {"poll": 0}
+
+    def m1_m3_handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
+        if tool == "search_tickets" and args.get("gate_status") == "pending":
+            return {"total": 0}
+        if tool == "search_tickets":
+            return {
+                "total": 4,
+                "items": [
+                    {"key": "KAN-60", "summary": "[DONE] Already done"},
+                    {"key": "KAN-61", "summary": "[DONE] Already skipped"},
+                    {"key": "KAN-62", "summary": "[DONE] Eligible target"},
+                    {"key": "KAN-63", "summary": "[DONE] Beyond limit"},
+                ],
+            }
+        ident = str(args.get("identifier", ""))
+        if tool == "transition_ticket":
+            assert ident == "KAN-62"
+            return {"key": ident, "status": "pending_gate", "execution_id": "t-exec-1"}
+        if tool == "read_ticket":
+            trans_mode["poll"] += 1
+            if trans_mode["poll"] == 1:
+                return {"key": ident, "state": "Cancelled", "verdict": "NEEDS_WORK"}
+            err = "read_ticket for update must not run after rejected transition"
+            raise AssertionError(err)
+        msg = f"Unexpected call after rejected transition: {tool}"
+        raise AssertionError(msg)
+
+    summary = mod.drain_queue(_FakeMcpClient(m1_m3_handler), cfg, sleep_fn=lambda _s: None)
+    assert summary.skipped == 2
+    assert summary.bounced == 1
+    assert summary.done == 0
+    st = mod.load_state_file(cfg.state_path, project="KAN")
+    assert st["tickets"]["KAN-62"]["last_error"] == "transition_gate_rejected"
+    assert "KAN-63" not in st["tickets"]
+
+    # Immediate transition rejection verdict (without pending_gate) also stops before read_ticket
+
+
+def test_immediate_transition_reject_and_dry_run_limit(tmp_path: Path) -> None:
+    """Immediate transition rejection stops before read_ticket; dry-run --limit caps plan."""
+    cfg_imm = _make_config(tmp_path / "imm", poll_seconds=5)
+    _make_qa_ticket(cfg_imm.qa_root, "KAN-64", with_rc_report=True, canonical_rc=True)
+
+    def imm_rej_handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
+        if tool == "search_tickets" and args.get("gate_status") == "pending":
+            return {"total": 0}
+        if tool == "search_tickets":
+            return {"total": 1, "items": [{"key": "KAN-64", "summary": "[DONE] Imm rej"}]}
+        if tool == "transition_ticket":
+            return {"key": "KAN-64", "state": "Cancelled", "verdict": "NEEDS_WORK"}
+        msg = f"Unexpected call after immediate transition reject: {tool}"
+        raise AssertionError(msg)
+
+    imm_summary = mod.drain_queue(
+        _FakeMcpClient(imm_rej_handler), cfg_imm, sleep_fn=lambda _s: None
+    )
+    assert imm_summary.bounced == 1
+
+    dry_summary = mod.drain_queue(
+        _FakeMcpClient(
+            lambda _t, _a, _c: {
+                "total": 2,
+                "items": [
+                    {"key": "KAN-62", "summary": "[DONE] One"},
+                    {"key": "KAN-63", "summary": "[DONE] Two"},
+                ],
+            }
+        ),
+        _make_config(tmp_path, dry_run=True, limit=1),
+    )
+    assert [p.key for p in dry_summary.plan] == ["KAN-62"]
+
+
+def test_fchmod_failure_closes_fd_and_cleans_tmp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """L1: If os.fchmod raises before os.fdopen takes ownership, fd is closed and tmp removed."""
+    opened_fds: list[int] = []
+    closed_fds: list[int] = []
+    real_open = os.open
+    real_close = os.close
+
+    def track_open(path: Any, flags: int, mode: int = 0o777) -> int:  # noqa: ANN401
+        fd: int = real_open(path, flags, mode)
+        opened_fds.append(fd)
+        return fd
+
+    def track_close(fd: int) -> None:
+        closed_fds.append(fd)
+        real_close(fd)
+
+    def fail_fchmod(_fd: int, _mode: int) -> None:
+        err_msg = "fchmod denied"
+        raise OSError(err_msg)
+
+    fchmod_target = tmp_path / "fchmod_fail" / "state.json"
+    monkeypatch.setattr(os, "open", track_open)
+    monkeypatch.setattr(os, "close", track_close)
+    monkeypatch.setattr(os, "fchmod", fail_fchmod)
+    with pytest.raises(OSError, match="fchmod denied"):
+        mod.save_state_file_atomic(fchmod_target, {"version": 1, "project": "KAN", "tickets": {}})
+    assert len(opened_fds) == 1
+    assert closed_fds == opened_fds
+    assert not list((tmp_path / "fchmod_fail").glob(".gate-queue-state-*.tmp"))

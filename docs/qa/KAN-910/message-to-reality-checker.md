@@ -2,27 +2,27 @@
 
 | File | Range | Purpose |
 | :--- | :--- | :--- |
-| `scripts/drain_cancelled_gate_queue.py` | `#L510-L600` | `proof.py`-aligned RC report section parser (`_extract_rc_sections`, `parse_ready_rc_report`) |
-| `scripts/drain_cancelled_gate_queue.py` | `#L757-L846` | `O_NOFOLLOW` state loader, `project` match, non-bool `retries` schema, and symlink-safe replace |
-| `scripts/drain_cancelled_gate_queue.py` | `#L1012-L1090` | Raw YAML `\|` / `>` block-scalar consumer preserving Markdown `#`, `---`, blanks, and ` # ` |
-| `scripts/drain_cancelled_gate_queue.py` | `#L1408-L1498` | `McpHttpClient._send_rpc` (`TimeoutError`, `IncompleteRead`, `OSError`, `ValueError`, `exc.close()`) |
-| `scripts/drain_cancelled_gate_queue.py` | `#L1624-L1716` | Fail-closed `_wait_for_no_pending_gates`, string `gate: pending`, and `NEEDS_WORK` bounce check |
-| `scripts/tests/test_drain_cancelled_gate_queue.py` | `#L152-L241` | Direct `kanban.issues.proof.validate_reality_checker_report` parity and 4-backtick fence tests |
+| `scripts/drain_cancelled_gate_queue.py` | `#L636-L670` | M4 hardened `_clean_ci_candidate_url` and `_select_best_ci_url` (CI run paths only, no arbitrary HTTPS fallback) |
+| `scripts/drain_cancelled_gate_queue.py` | `#L849-L880` | L1 `save_state_file_atomic` with `fd_owned` cleanup before `os.fdopen` takes ownership |
+| `scripts/drain_cancelled_gate_queue.py` | `#L1584-L1677` | C1 `_parse_search_items` (missing `items` allowed only when `total == 0`), `_fetch_cancelled_candidates`, M2 `_wait_for_no_pending_gates` (`include_closed=True`) |
+| `scripts/drain_cancelled_gate_queue.py` | `#L1680-L1769` | C2 `_is_ticket_pending_in_search`, `_is_pending_gate_summary`, `_is_gate_pending_ticket`, C3 `_has_rejected_gate_verdict` |
+| `scripts/drain_cancelled_gate_queue.py` | `#L1770-L1849` | C3 `latest_gate_verdict.decision` + `execution_id` matching, `_poll_until_gate_settles`, `_poll_target_until_settled` (`lod="full"`) |
+| `scripts/drain_cancelled_gate_queue.py` | `#L1902-L1988` | M1 `_transition_ticket_to_in_progress` and `_process_single_ticket` gate hold/reject handling |
+| `scripts/drain_cancelled_gate_queue.py` | `#L2026-L2104` | M3 `drain_queue` applying `--limit` after skipping already-`done`/`skipped` entries |
+| `scripts/tests/test_drain_cancelled_gate_queue.py` | `#L1597-L1689` | Real `mcp.yaml_out.dump_yaml` empty search and `mcp.query_dsl` normalization wire contract tests |
+| `scripts/tests/test_drain_cancelled_gate_queue.py` | `#L1690-L1783` | Real `PendingGateSummary`, `LatestGateVerdictSummary`, stale `execution_id`, pagination, and cursor-loop wire tests |
 
-## Round 2 Remediation Summary
+Additional reference line anchors (L4 corrected): `_extract_rc_sections` (`scripts/drain_cancelled_gate_queue.py#L510`), `McpHttpClient._send_rpc` (`#L1422`), `_build_complete_work_args` (`#L1851`).
 
-All Round 1 Clean-Room Reality Checker findings are resolved with `97.94%` (`1708/1744`) combined statement+branch coverage (`23 passed` under `pytest -W error --cov-branch`) while keeping `scripts/drain_cancelled_gate_queue.py` 100% pure Python 3.12 stdlib (enforced by AST test `test_script_imports_strictly_python_stdlib`):
+## Round 3 Remediation Summary (KAN-910-rc-r2.md)
 
-1. **RC Report Validation Parity (`scripts/drain_cancelled_gate_queue.py` `#L460-L604`):**
-   - Evaluates readiness, grades, and contradictions strictly inside `## Realistic Quality Certification` and `## Deployment Readiness Assessment` (supporting emoji-prefixed H2 headers and bolded fields), NFKC-normalizes and strips `Cf` characters, tracks exact matching opening fence tokens (` ``` ` vs `~~~`, length `>= 3`), strips intra-line and multi-line HTML comments, rejects multi-word/hyphenated contradiction markers (`NEEDS WORK`, `NEEDS-WORK`, `NOT READY`, `NOT-READY`, `FAIL`, `FAIL-GATE`, `FAILED`, `HOLD`, `BLOCKED`, `REJECT`, `REJECTED`) while permitting `fail-closed` / `fail-safe`, rejects non-passing grades (plain, bold, backtick, bracket, and Markdown table cells), and filters `/reality-checker-report.md` case-insensitively (`#L1724`).
-   - Verified directly against `kanban.issues.proof.validate_reality_checker_report(..., require_ready=True)` in `test_rc_report_validation_parity_with_kanban_proof`.
-2. **Top-Level Canonical RC Path & CI URL Hardening (`#L618-L718`, `#L1717-L1747`):**
-   - Restricts RC report discovery strictly to top-level `rel == "reality-checker-report.md"` (ignoring nested subdirectories).
-   - Enforces total CI URL length `<= 2048`, strips trailing sentence punctuation, prefers real CI run paths (`/actions/runs/`, `/runs/`, etc.), rejects bare homepage URLs, and never fabricates a fallback homepage `ci_run_url`.
-3. **Transport, YAML, State, and Regex Hardening (`#L130-L157`, `#L281-L295`, `#L737-L870`, `#L965-L1090`, `#L1408-L1716`):**
-   - Validates bearer tokens against `\r`, `\n`, whitespace, ASCII/C1 (`0x80..0x9F`) controls, and UTF-16 surrogates without echoing secrets.
-   - Catches `TimeoutError`, `http.client.HTTPException` / `IncompleteRead`, `OSError`, and `ValueError` in `_send_rpc()` with `client.redact()` and calls `exc.close()` on `HTTPError` responses (including retried `429` and `503`).
-   - Adds `seen_cursors` loop detection in `_fetch_cancelled_candidates()`, fails closed in `_wait_for_no_pending_gates()` on missing/invalid `total` or `items`, supports string `gate: "pending"`, and bounces `verdict == "NEEDS_WORK"` even when `state == "Done"`.
-   - Tokenizes YAML `|` / `>` block scalars from raw lines before comment/blank stripping, validates `state_file` `project` match and non-bool `retries` schemas via `O_NOFOLLOW`, writes atomically via `O_NOFOLLOW` + `os.fchmod(fd, 0o600)` without post-replace `chmod`, and anchors regexes with `\A...\Z`, `{1,18}`, and no-`..` checks.
-4. **Hermetic Loopback Smoke Proof (`docs/qa/KAN-910/dry-run-smoke.txt`):**
-   - Captured real `python3 -W error scripts/drain_cancelled_gate_queue.py --dry-run` execution over an ephemeral `127.0.0.1` HTTP MCP mock server with redacted bearer credentials.
+All Round 2 Clean-Room Reality Checker Critical, Medium, and Low findings are resolved while keeping `scripts/drain_cancelled_gate_queue.py` 100% pure Python stdlib (zero subprocess/shell, enforced by AST test `test_script_imports_strictly_python_stdlib`). Validation passes with `28 passed in 8.83s` under `pytest -W error --cov-branch`, exact combined stmt+branch coverage **`97.85% (1820/1860)`**, `ruff check`, `ruff format --check`, `mypy`, `check_no_dashes.py --all`, and `secret_scan_gate.py --full-history` (all `EXIT=0` in `docs/qa/KAN-910/build-check.txt`).
+
+1. **C1 (`dump_yaml(strip_nulls=True)` omitting empty `items: []`):** Added shared `_parse_search_items()` (`#L1584-L1605`) used by `_fetch_cancelled_candidates()`, `_wait_for_no_pending_gates()`, and `_is_ticket_pending_in_search()`. Missing `"items"` is treated as `[]` **only when `total == 0`** (integer, non-bool); missing `"total"`, invalid `"total"`, `"total" > 0` without `"items"`, or non-list `"items"` still fail closed with `McpTransportError`.
+2. **C2 (`PendingGateSummary` premature bounce):** `_poll_target_until_settled()` now polls `search_tickets(project=..., gate_status="pending", include_closed=True, ...)` via `_is_ticket_pending_in_search()` before calling `read_ticket(..., lod="full")`. `_is_gate_pending_ticket()` also recognizes real `PendingGateSummary` dicts (`execution_id` + `deadline_at`) on both `gate` and `pending_gate`.
+3. **C3 (`lod="full"` + `LatestGateVerdictSummary.decision` + `execution_id`):** `_poll_target_until_settled()` reads settled tickets with `lod="full"`. `_has_rejected_gate_verdict()` evaluates `latest_gate_verdict.decision` (including `reject`, `rejected`, `fail`, `failed`, `needs_work`, `timed_out`, `error`, `block`, `blocked`, `hold`) and ignores stale or unattributed verdicts when `expected_execution_id` does not match `latest_gate_verdict.execution_id`.
+4. **M1 (`transition_ticket` return check):** `_transition_ticket_to_in_progress()` checks the `transition_ticket` response for pending gate holds (polling with `target_state="In Progress"`) or immediate rejection verdicts before invoking `read_ticket`/`update_ticket`/`complete_work`.
+5. **M2 (`include_closed=True` on pending-gate checks):** Both `_wait_for_no_pending_gates()` and `_is_ticket_pending_in_search()` send `include_closed=True`, verified against `mcp.query_dsl.normalize_search_tickets_args()` and `parse_search_query_dsl()`.
+6. **M3 (`--limit` after skipping `done`/`skipped`):** `drain_queue()` skips already-`done`/`skipped` state entries and newly-skipped entries before checking `processed >= config.limit`, and stops dry-run planning once `len(summary.plan) >= config.limit`.
+7. **M4 (`_select_best_ci_url` strict CI run paths):** Removed arbitrary non-CI HTTPS fallback; `_clean_ci_candidate_url()` requires `_CI_RUN_PATH_RE` and returns `None` when no real CI run URL is present.
+8. **M5 & L1-L4:** Added `fd_owned` tracking in `save_state_file_atomic()` so `fd` is closed if `os.fchmod()` raises before `os.fdopen()` takes ownership (L1); verified cross-workspace key `ws/KAN-20` fails closed cleanly (L3); corrected Turn-1 and reference line numbers (L4); ran `secret_scan_gate.py --full-history` and refreshed `unit-test-results.txt`, `build-check.txt`, `git-diff.patch`, and `changed-files-manifest.txt` against this commit (M5). `api-specialist-review.md` is set to `Pending Round 5 backend-architect review` and `ui-specialist-review.md` remains `N/A - Non-UI CLI Script Ticket`.

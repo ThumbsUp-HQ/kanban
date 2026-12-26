@@ -175,12 +175,21 @@ _VALID_STATE_STATUSES: Final[frozenset[str]] = frozenset(
     {"done", "bounced", "skipped", "in_progress"}
 )
 _REJECTED_GATE_STATES: Final[frozenset[str]] = frozenset(
-    {"rejected", "failed", "needs_work", "timed_out", "error"}
+    {
+        "reject",
+        "rejected",
+        "fail",
+        "failed",
+        "needs_work",
+        "timed_out",
+        "error",
+        "block",
+        "blocked",
+        "hold",
+    }
 )
 _MAX_PENDING_POLLS: Final[int] = 2880
 _MAX_YAML_DEPTH: Final[int] = 32
-_CI_TIER_PREFERRED: Final[int] = 2
-_CI_TIER_FALLBACK: Final[int] = 1
 _SYS_RANDOM: Final[secrets.SystemRandom] = secrets.SystemRandom()
 
 
@@ -624,8 +633,8 @@ def _is_safe_artifact_relpath(rel: str) -> bool:
     return all(seg not in {"", ".", ".."} for seg in rel.split("/"))
 
 
-def _clean_ci_candidate_url(raw_match: str) -> tuple[int, str] | None:
-    """Clean trailing punctuation, validate <=2048 HTTPS CI URL, and score CI specificity."""
+def _clean_ci_candidate_url(raw_match: str) -> str | None:
+    """Clean trailing punctuation and accept only <=2048 HTTPS URLs matching CI run paths."""
     candidate = raw_match.rstrip(".,;:!?")
     if not candidate or len(candidate) > MAX_CI_RUN_URL_LEN:
         return None
@@ -636,15 +645,13 @@ def _clean_ci_candidate_url(raw_match: str) -> tuple[int, str] | None:
         return None
     if parsed.username or parsed.password or "@" in parsed.netloc:
         return None
-    if parsed.path in {"", "/"} and not parsed.query:
+    if not _CI_RUN_PATH_RE.search(parsed.path):
         return None
-    tier = _CI_TIER_PREFERRED if _CI_RUN_PATH_RE.search(parsed.path) else _CI_TIER_FALLBACK
-    return (tier, candidate)
+    return candidate
 
 
 def _select_best_ci_url(top_level_files: dict[str, Path]) -> str | None:
-    """Select the highest-confidence CI run URL across top-level proof files."""
-    fallback_url: str | None = None
+    """Select the first verified CI run URL across top-level proof files, or None."""
     for name in _PROOF_SCAN_ORDER:
         fpath = top_level_files.get(name)
         if fpath is None:
@@ -653,15 +660,10 @@ def _select_best_ci_url(top_level_files: dict[str, Path]) -> str | None:
         if content is None:
             continue
         for match in _CI_URL_SCAN_RE.finditer(content):
-            scored = _clean_ci_candidate_url(match.group(0))
-            if scored is None:
-                continue
-            tier, clean_url = scored
-            if tier == _CI_TIER_PREFERRED:
+            clean_url = _clean_ci_candidate_url(match.group(0))
+            if clean_url is not None:
                 return clean_url
-            if fallback_url is None:
-                fallback_url = clean_url
-    return fallback_url
+    return None
 
 
 def _collect_ticket_qa_files(
@@ -857,14 +859,19 @@ def save_state_file_atomic(state_path: Path, state: dict[str, Any]) -> None:
     tmp_path = state_path.parent / f".gate-queue-state-{secrets.token_hex(8)}.tmp"
     open_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(tmp_path, open_flags, STATE_FILE_MODE)
+    fd_owned = False
     try:
         os.fchmod(fd, STATE_FILE_MODE)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle = os.fdopen(fd, "w", encoding="utf-8")
+        fd_owned = True
+        with handle:
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
         _replace_state_file_nosymlink(tmp_path, state_path)
     except BaseException:
+        if not fd_owned:
+            os.close(fd)
         tmp_path.unlink(missing_ok=True)
         raise
 
@@ -1574,6 +1581,30 @@ def _collect_matching_page_items(
             matches.append(raw_item)
 
 
+def _parse_search_items(res: dict[str, Any], *, context: str) -> tuple[int, list[Any]]:
+    """Validate search_tickets response; allow missing 'items' ONLY when total == 0."""
+    if "total" not in res:
+        msg = f"Malformed search_tickets {context}response: missing 'total'"
+        raise McpTransportError(msg)
+    raw_total = res["total"]
+    if isinstance(raw_total, bool) or not isinstance(raw_total, int) or raw_total < 0:
+        msg = f"Malformed search_tickets {context}response: invalid 'total' {raw_total!r}"
+        raise McpTransportError(msg)
+    if "items" not in res:
+        if raw_total == 0:
+            return (0, [])
+        msg = (
+            f"Malformed search_tickets {context}response: "
+            f"missing 'items' for non-zero 'total' ({raw_total})"
+        )
+        raise McpTransportError(msg)
+    items = res["items"]
+    if not isinstance(items, list):
+        msg = f"Malformed search_tickets {context}response: 'items' must be a list"
+        raise McpTransportError(msg)
+    return (raw_total, items)
+
+
 def _fetch_cancelled_candidates(
     client: McpHttpClient,
     *,
@@ -1598,10 +1629,7 @@ def _fetch_cancelled_candidates(
             args["cursor"] = cursor
         res = client.call_tool("search_tickets", args)
         _assert_structured_response(res, "search_tickets")
-        items = res.get("items")
-        if not isinstance(items, list):
-            msg = "Malformed search_tickets response: 'items' must be a list"
-            raise McpTransportError(msg)
+        _raw_total, items = _parse_search_items(res, context="")
         _collect_matching_page_items(items, prefixes, seen_keys, matches)
         next_cursor = str(res.get("next_cursor") or res.get("cursor") or "").strip()
         if not next_cursor or not items:
@@ -1635,27 +1663,80 @@ def _wait_for_no_pending_gates(
             {
                 "project": project,
                 "gate_status": "pending",
+                "include_closed": True,
                 "lod": "low",
                 "limit": 10,
             },
         )
         _assert_structured_response(res, "search_tickets")
-        if "total" not in res or "items" not in res:
-            msg = "Malformed search_tickets pending-gate response: missing 'total' or 'items'"
-            raise McpTransportError(msg)
-        raw_total = res["total"]
-        if isinstance(raw_total, bool) or not isinstance(raw_total, int) or raw_total < 0:
-            msg = f"Malformed search_tickets pending-gate response: invalid 'total' {raw_total!r}"
-            raise McpTransportError(msg)
-        items = res["items"]
-        if not isinstance(items, list):
-            msg = "Malformed search_tickets pending-gate response: 'items' must be a list"
-            raise McpTransportError(msg)
+        raw_total, items = _parse_search_items(res, context="pending-gate ")
         if raw_total == 0 and len(items) == 0:
             return
         sleep_fn(float(poll_seconds))
     msg = f"Timed out waiting for pending gates in project {project} to clear"
     raise McpTransportError(msg)
+
+
+def _is_ticket_pending_in_search(
+    client: McpHttpClient,
+    *,
+    project: str,
+    ticket_key: str,
+) -> bool:
+    """Return True if ticket_key appears in search_tickets(gate_status='pending')."""
+    seen_cursors: set[str] = set()
+    cursor: str | None = None
+    while True:
+        args: dict[str, Any] = {
+            "project": project,
+            "gate_status": "pending",
+            "include_closed": True,
+            "lod": "low",
+            "limit": SEARCH_PAGE_LIMIT,
+        }
+        if cursor is not None:
+            args["cursor"] = cursor
+        res = client.call_tool("search_tickets", args)
+        _assert_structured_response(res, "search_tickets")
+        raw_total, items = _parse_search_items(res, context="pending-gate ")
+        if raw_total == 0 and len(items) == 0:
+            return False
+        for raw_item in items:
+            if not isinstance(raw_item, dict):
+                continue
+            item_key = str(raw_item.get("key", "")).strip()
+            if item_key == ticket_key or item_key.endswith(f"/{ticket_key}"):
+                return True
+        next_cursor = str(res.get("next_cursor") or res.get("cursor") or "").strip()
+        if not next_cursor or not items:
+            return False
+        if next_cursor in seen_cursors:
+            msg = f"Pagination cursor loop detected in search_tickets: {client.redact(next_cursor)}"
+            raise McpTransportError(msg)
+        seen_cursors.add(next_cursor)
+        cursor = next_cursor
+
+
+def _extract_execution_id(payload: dict[str, Any]) -> str | None:
+    """Extract non-empty execution_id string from gate hold response payload."""
+    raw = payload.get("execution_id")
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return None
+
+
+def _is_pending_gate_summary(obj: object) -> bool:
+    """Return True if obj matches PendingGateSummary (execution_id + deadline_at)."""
+    if not isinstance(obj, dict):
+        return False
+    exec_id = obj.get("execution_id")
+    deadline = obj.get("deadline_at")
+    return (
+        isinstance(exec_id, str)
+        and bool(exec_id.strip())
+        and isinstance(deadline, str)
+        and bool(deadline.strip())
+    )
 
 
 def _is_gate_pending_ticket(issue: dict[str, Any]) -> bool:
@@ -1668,13 +1749,19 @@ def _is_gate_pending_ticket(issue: dict[str, Any]) -> bool:
         return True
     if isinstance(gate, dict):
         status = str(gate.get("status", "")).strip().lower()
-        if status == "pending":
+        if status == "pending" or _is_pending_gate_summary(gate):
             return True
+    if _is_pending_gate_summary(issue.get("pending_gate")):
+        return True
     return str(issue.get("status", "")).strip().lower() == "pending_gate"
 
 
-def _has_rejected_gate_verdict(payload: dict[str, Any]) -> bool:
-    """Return True if payload indicates NEEDS_WORK or failed gate verdict."""
+def _has_rejected_gate_verdict(
+    payload: dict[str, Any],
+    *,
+    expected_execution_id: str | None = None,
+) -> bool:
+    """Return True if payload indicates NEEDS_WORK, reject, or failed gate verdict."""
     top_rejected = (
         str(payload.get("verdict", "")).strip().upper() == "NEEDS_WORK"
         or str(payload.get("gate_status", "")).strip().lower() in _REJECTED_GATE_STATES
@@ -1684,33 +1771,80 @@ def _has_rejected_gate_verdict(payload: dict[str, Any]) -> bool:
     gate = payload.get("gate")
     if isinstance(gate, str):
         return gate.strip().lower() in _REJECTED_GATE_STATES
-    if isinstance(gate, dict):
-        return (
-            str(gate.get("verdict", "")).strip().upper() == "NEEDS_WORK"
-            or str(gate.get("status", "")).strip().lower() in _REJECTED_GATE_STATES
-            or gate.get("passed") is False
-        )
+    if isinstance(gate, dict) and (
+        str(gate.get("verdict", "")).strip().upper() == "NEEDS_WORK"
+        or str(gate.get("status", "")).strip().lower() in _REJECTED_GATE_STATES
+        or gate.get("passed") is False
+    ):
+        return True
+    latest = payload.get("latest_gate_verdict")
+    if isinstance(latest, dict):
+        if expected_execution_id:
+            latest_exec_id = str(latest.get("execution_id") or "").strip()
+            if latest_exec_id != expected_execution_id:
+                return False
+        decision = str(latest.get("decision", "")).strip().lower()
+        if (
+            decision in _REJECTED_GATE_STATES
+            or str(latest.get("verdict", "")).strip().upper() == "NEEDS_WORK"
+        ):
+            return True
     return False
 
 
-def _poll_until_gate_settles(
+@dataclass(frozen=True, slots=True)
+class _PollTarget:
+    """Target parameters for polling an async transition gate until settlement."""
+
+    project: str
+    ticket_key: str
+    poll_seconds: int
+    expected_execution_id: str | None = None
+    target_state: str = "Done"
+
+
+def _poll_until_gate_settles(  # noqa: PLR0913
     client: McpHttpClient,
     *,
+    project: str,
     ticket_key: str,
     poll_seconds: int,
     sleep_fn: Callable[[float], None],
+    expected_execution_id: str | None = None,
+    target_state: str = "Done",
 ) -> str:
-    """Poll read_ticket until gate settles; return 'done' or 'bounced'."""
+    """Wait for pending gate to clear, then read lod='full' and return 'done' or 'bounced'."""
+    target = _PollTarget(
+        project=project,
+        ticket_key=ticket_key,
+        poll_seconds=poll_seconds,
+        expected_execution_id=expected_execution_id,
+        target_state=target_state,
+    )
+    return _poll_target_until_settled(client, target, sleep_fn)
+
+
+def _poll_target_until_settled(
+    client: McpHttpClient,
+    target: _PollTarget,
+    sleep_fn: Callable[[float], None],
+) -> str:
+    """Poll search_tickets(gate_status='pending') then read_ticket(lod='full')."""
+    target_norm = target.target_state.strip().lower()
     for _ in range(_MAX_PENDING_POLLS):
-        sleep_fn(float(poll_seconds))
-        ticket = client.call_tool("read_ticket", {"identifier": ticket_key, "lod": "low"})
+        sleep_fn(float(target.poll_seconds))
+        if _is_ticket_pending_in_search(
+            client, project=target.project, ticket_key=target.ticket_key
+        ):
+            continue
+        ticket = client.call_tool("read_ticket", {"identifier": target.ticket_key, "lod": "full"})
         _assert_structured_response(ticket, "read_ticket")
         if _is_gate_pending_ticket(ticket):
             continue
-        if _has_rejected_gate_verdict(ticket):
+        if _has_rejected_gate_verdict(ticket, expected_execution_id=target.expected_execution_id):
             return "bounced"
         state_name = _extract_state_name(ticket)
-        return "done" if state_name.lower() == "done" else "bounced"
+        return "done" if state_name.lower() == target_norm else "bounced"
     return "bounced"
 
 
@@ -1746,6 +1880,76 @@ def _build_complete_work_args(*, ticket_key: str, qa_root: Path) -> dict[str, An
     return args
 
 
+def _save_ticket_outcome(  # noqa: PLR0913
+    state: dict[str, Any],
+    state_path: Path,
+    ticket_key: str,
+    entry: dict[str, Any],
+    *,
+    status: str,
+    retries: int,
+    last_error: str | None = None,
+) -> None:
+    """Persist updated ticket lifecycle status and retry counter atomically."""
+    entry["status"] = status
+    entry["retries"] = retries
+    if last_error is not None:
+        entry["last_error"] = last_error
+    state["tickets"][ticket_key] = entry
+    save_state_file_atomic(state_path, state)
+
+
+def _transition_ticket_to_in_progress(
+    client: McpHttpClient,
+    ticket_key: str,
+    config: DrainConfig,
+    state: dict[str, Any],
+    sleep_fn: Callable[[float], None],
+) -> bool:
+    """Transition Cancelled -> In Progress and return True if ready to proceed."""
+    entry = dict(state["tickets"].get(ticket_key, {}))
+    retries = int(entry.get("retries", 0))
+    trans_res = client.call_tool(
+        "transition_ticket",
+        {"identifier": ticket_key, "to_state": "In Progress"},
+    )
+    _assert_structured_response(trans_res, "transition_ticket")
+    _save_ticket_outcome(
+        state, config.state_path, ticket_key, entry, status="in_progress", retries=retries
+    )
+    if _is_gate_pending_ticket(trans_res):
+        target = _PollTarget(
+            project=config.project,
+            ticket_key=ticket_key,
+            poll_seconds=config.poll_seconds,
+            expected_execution_id=_extract_execution_id(trans_res),
+            target_state="In Progress",
+        )
+        if _poll_target_until_settled(client, target, sleep_fn) != "done":
+            _save_ticket_outcome(
+                state,
+                config.state_path,
+                ticket_key,
+                entry,
+                status="bounced",
+                retries=retries + 1,
+                last_error="transition_gate_rejected",
+            )
+            return False
+    elif _has_rejected_gate_verdict(trans_res):
+        _save_ticket_outcome(
+            state,
+            config.state_path,
+            ticket_key,
+            entry,
+            status="bounced",
+            retries=retries + 1,
+            last_error="transition_gate_rejected",
+        )
+        return False
+    return True
+
+
 def _process_single_ticket(
     client: McpHttpClient,
     ticket_key: str,
@@ -1764,15 +1968,8 @@ def _process_single_ticket(
         poll_seconds=config.poll_seconds,
         sleep_fn=sleep_fn,
     )
-
-    client.call_tool(
-        "transition_ticket",
-        {"identifier": ticket_key, "to_state": "In Progress"},
-    )
-    entry["status"] = "in_progress"
-    entry["retries"] = retries
-    tickets_state[ticket_key] = entry
-    save_state_file_atomic(config.state_path, state)
+    if not _transition_ticket_to_in_progress(client, ticket_key, config, state, sleep_fn):
+        return "bounced"
 
     fresh = client.call_tool("read_ticket", {"identifier": ticket_key, "lod": "low"})
     _assert_structured_response(fresh, "read_ticket")
@@ -1788,21 +1985,26 @@ def _process_single_ticket(
     try:
         res = client.call_tool("complete_work", complete_args)
     except McpToolError as exc:
-        entry["status"] = "bounced"
-        entry["retries"] = retries + 1
-        entry["last_error"] = client.redact(str(exc))
-        tickets_state[ticket_key] = entry
-        save_state_file_atomic(config.state_path, state)
+        _save_ticket_outcome(
+            state,
+            config.state_path,
+            ticket_key,
+            entry,
+            status="bounced",
+            retries=retries + 1,
+            last_error=client.redact(str(exc)),
+        )
         return "bounced"
 
     outcome: str
     if _is_gate_pending_ticket(res):
-        outcome = _poll_until_gate_settles(
-            client,
+        target = _PollTarget(
+            project=config.project,
             ticket_key=ticket_key,
             poll_seconds=config.poll_seconds,
-            sleep_fn=sleep_fn,
+            expected_execution_id=_extract_execution_id(res),
         )
+        outcome = _poll_target_until_settled(client, target, sleep_fn)
     elif _has_rejected_gate_verdict(res):
         outcome = "bounced"
     elif _extract_state_name(res).lower() == "done":
@@ -1810,14 +2012,14 @@ def _process_single_ticket(
     else:
         outcome = "bounced"
 
-    if outcome == "done":
-        entry["status"] = "done"
-        entry["retries"] = retries
-    else:
-        entry["status"] = "bounced"
-        entry["retries"] = retries + 1
-    tickets_state[ticket_key] = entry
-    save_state_file_atomic(config.state_path, state)
+    _save_ticket_outcome(
+        state,
+        config.state_path,
+        ticket_key,
+        entry,
+        status="done" if outcome == "done" else "bounced",
+        retries=retries if outcome == "done" else retries + 1,
+    )
     return outcome
 
 
@@ -1839,8 +2041,6 @@ def drain_queue(
         project=config.project,
         prefixes=config.prefixes,
     )
-    if config.limit is not None:
-        candidates = candidates[: config.limit]
 
     summary = DrainSummary(
         mode="dry-run" if config.dry_run else "live",
@@ -1848,6 +2048,7 @@ def drain_queue(
         total_candidates=len(candidates),
     )
 
+    processed = 0
     for candidate in candidates:
         key = str(candidate.get("key", "")).strip()
         raw_summary = _extract_summary(candidate)
@@ -1856,6 +2057,8 @@ def drain_queue(
         seq = extract_sequence_number(key)
 
         if config.dry_run:
+            if config.limit is not None and len(summary.plan) >= config.limit:
+                break
             action = "drain" if (has_rc or config.allow_missing_rc_report) else "skip"
             reason = "" if action == "drain" else "missing_reality_checker_report"
             summary.plan.append(
@@ -1878,6 +2081,8 @@ def drain_queue(
         if isinstance(existing, dict) and existing.get("status") in {"done", "skipped"}:
             summary.skipped += 1
             continue
+        if config.limit is not None and processed >= config.limit:
+            break
         retries = int(existing.get("retries", 0)) if isinstance(existing, dict) else 0
         if retries >= config.max_retries:
             tickets_state[key] = {
@@ -1898,6 +2103,7 @@ def drain_queue(
             summary.skipped += 1
             continue
 
+        processed += 1
         outcome = _process_single_ticket(client, key, config, state, sleep_fn)
         if outcome == "done":
             summary.done += 1

@@ -1,9 +1,1003 @@
+diff --git a/scripts/AGENTS.md b/scripts/AGENTS.md
+new file mode 100644
+index 00000000..a86f62fc
+--- /dev/null
++++ b/scripts/AGENTS.md
+@@ -0,0 +1,32 @@
++# Scripts & CI Gates Manifest (`scripts`)
++
++## Responsibility
++CI/CD execution wrappers, `flock`-serialized Docker runners, security/policy gates, test database lifecycle helpers, and release automation:
++- CI container & Dash helpers (`scripts/ci/with_ci_base.sh`, `upload_dash_log.sh`, `local_parallel_gate.py`, `run_and_log.sh`, `audit_ci_cutover.py`, `cold_boot_smoke_gate.sh`, `verify_github_security_policy.sh`).
++- Security & static analysis gates (`scripts/ci/secret_scan_gate.py`, `run_trivy_gate.py`, `run_sonar_scan.py`, `sign_with_cosign.py`, `forgejo_pre_receive_secret_gate.sh`).
++- Repository policy checkers (`scripts/license_gate.py`, `scripts/perf_budget_gate.py`, `scripts/check_no_dashes.py`, `scripts/check_compose_networks.py`, `scripts/check_docs_taxonomy.py`).
++- Local hermetic test database lifecycle (`scripts/testdb_up.sh`, `scripts/testdb_down.sh`) and release tagging/publishing (`scripts/release/compute_release_tags.py`, `publish_github_release.py`).
++
++## Depends On
++- Root `pyproject.toml`, `uv.lock`, `deploy/compose/`, `deploy/ci/Dockerfile.ci-base`, and `docs/` taxonomy/policy rules.
++
++## Depended On By
++- Forgejo/GitHub Actions CI workflows, local pre-push verification (`local_parallel_gate.py`), and `scripts/tests/` unit suites.
++
++## Inbound Contracts
++- Invoked via `uv run python ...` or `bash scripts/...` with repository-relative paths and zero hardcoded secrets.
++- `scripts/check_no_dashes.py --all` scans tracked instruction/doc surfaces for forbidden Unicode dashes (`\u2014`, `\u2013`).
++- `scripts/ci/secret_scan_gate.py --staged` scans staged files for leaked credentials.
++
++## Outbound Contracts
++- Deterministic exit codes (`0` pass, non-zero fail-closed on license, secret, dash, network, Trivy, Sonar, or perf-budget violations).
++- Serialized `flock` locks inside `with_ci_base.sh` preventing concurrent Docker build/test resource contention.
++
++## Performance Budgets
++- Policy checkers (`check_no_dashes.py`, `secret_scan_gate.py`, `license_gate.py`, `check_compose_networks.py`) complete in < 5s locally.
++- `local_parallel_gate.py` batches lint/type/unit checks for fast developer feedback.
++
++## Failure Modes
++- Any `GPL`/`AGPL`/`LGPL`/`SSPL` runtime dependency fails `license_gate.py`.
++- Any Unicode em-dash (`\u2014`) or en-dash (`\u2013`) in guarded instruction files fails `check_no_dashes.py`.
++- Any leaked credential pattern or high/critical unwaived CVE fails `secret_scan_gate.py` or `run_trivy_gate.py`.
+diff --git a/scripts/CLAUDE.md b/scripts/CLAUDE.md
+new file mode 120000
+index 00000000..47dc3e3d
+--- /dev/null
++++ b/scripts/CLAUDE.md
+@@ -0,0 +1 @@
++AGENTS.md
+\ No newline at end of file
+diff --git a/scripts/ci/python_dep_audit.py b/scripts/ci/python_dep_audit.py
+new file mode 100644
+index 00000000..52116d36
+--- /dev/null
++++ b/scripts/ci/python_dep_audit.py
+@@ -0,0 +1,942 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Forgejo Python dependency supply-chain and OSV-Scanner vulnerability gate."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import os
++import re
++import socket
++import subprocess
++import sys
++import tomllib
++from dataclasses import dataclass
++from pathlib import Path
++from typing import TYPE_CHECKING, Any, Final
++
++_REPO_ROOT_ANCHOR: Final[Path] = Path(__file__).resolve().parents[2]
++if str(_REPO_ROOT_ANCHOR) not in sys.path:
++    sys.path.insert(0, str(_REPO_ROOT_ANCHOR))
++
++from scripts.ci.run_trivy_gate import (  # noqa: E402
++    DOCKERENV_PATH,
++    OpenVexValidationError,
++    SubprocessRunner,
++    TrivyGateError,
++    resolve_sandbox_mode,
++    validate_openvex_file,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Mapping, Sequence
++    from collections.abc import Set as AbstractSet
++
++# Verified from ghcr.io/v2/google/osv-scanner/manifests/latest (== v2.8.1, Apache-2.0).
++OSV_SCANNER_IMAGE: Final[str] = (
++    "ghcr.io/google/osv-scanner@sha256:"
++    "d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612"
++)
++
++DEFAULT_OPENVEX_REL: Final[Path] = Path("security/openvex.json")
++DEFAULT_LOCKFILE_REL: Final[Path] = Path("uv.lock")
++DEFAULT_REQUIREMENTS_REL: Final[Path] = Path(".ci-tmp/py-dep-audit/requirements.txt")
++PYPI_SIMPLE_REGISTRY: Final[str] = "https://pypi.org/simple"
++CONTAINER_WORKSPACE_DIR: Final[str] = "/workspace"
++CONTAINER_TMPFS_SPEC: Final[str] = "/tmp:rw,noexec,nosuid,size=64m"  # noqa: S108
++CONTAINER_HOME_ENV: Final[str] = "HOME=/tmp"
++MAX_INPUT_BYTES: Final[int] = 16 * 1024 * 1024
++DEFAULT_SUBPROCESS_TIMEOUT_SECONDS: Final[int] = 300
++
++_SURROGATE_LOW: Final[int] = 0xD800
++_SURROGATE_HIGH: Final[int] = 0xDFFF
++_ASCII_CTRL_LIMIT: Final[int] = 0x20
++_ASCII_DEL: Final[int] = 0x7F
++_C1_LOW: Final[int] = 0x80
++_C1_HIGH: Final[int] = 0x9F
++
++_SHA256_PINNED_IMAGE_RE: Final[re.Pattern[str]] = re.compile(
++    r"^[a-z0-9][a-z0-9./_-]*@sha256:[0-9a-f]{64}$"
++)
++_SHA256_HASH_RE: Final[re.Pattern[str]] = re.compile(r"^sha256:[0-9a-f]{64}$")
++_PEP508_NAME_RE: Final[re.Pattern[str]] = re.compile(
++    r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$"
++)
++_PINNED_REQ_RE: Final[re.Pattern[str]] = re.compile(
++    r"^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)==([A-Za-z0-9._+-]+)$"
++)
++_VCS_OR_URL_RE: Final[re.Pattern[str]] = re.compile(
++    r"(?:^|\s|[=@])(?:git|hg|svn|bzr)\+|://|\bfile:",
++    re.IGNORECASE,
++)
++_DIRECT_URL_REQ_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._-]+\s*@")
++_HASH_OPTION_RE: Final[re.Pattern[str]] = re.compile(r"(?:^|\s)--hash=(\S+)")
++
++
++class PythonDepAuditError(RuntimeError):
++    """Raised when uv.lock, requirements.txt, OpenVEX, or OSV-Scanner audit fails."""
++
++
++@dataclass(frozen=True, slots=True)
++class UvLockPackage:
++    """Validated package entry parsed from uv.lock."""
++
++    name: str
++    normalized_name: str
++    version: str
++    is_workspace: bool
++    hashes: frozenset[str]
++
++
++@dataclass(frozen=True, slots=True)
++class UvLockData:
++    """Validated representation of uv.lock v1."""
++
++    version: int
++    workspace_members: frozenset[str]
++    packages: dict[str, UvLockPackage]
++    required_non_dev: frozenset[str]
++
++
++@dataclass(frozen=True, slots=True)
++class RequirementEntry:
++    """Validated exact-pinned requirement entry with SHA256 hashes."""
++
++    name: str
++    normalized_name: str
++    version: str
++    hashes: frozenset[str]
++    marker: str = ""
++
++
++@dataclass(frozen=True, slots=True)
++class OsvFinding:
++    """Single vulnerability finding extracted from OSV-Scanner JSON output."""
++
++    vuln_id: str
++    aliases: tuple[str, ...]
++    package: str
++    normalized_package: str
++    version: str
++    ecosystem: str
++
++
++@dataclass(frozen=True, slots=True)
++class PythonDepAuditConfig:
++    """Validated runtime configuration for a Python dependency audit run."""
++
++    repo_root: Path
++    lock_path: Path
++    requirements_path: Path | None
++    openvex_path: Path
++    osv_image: str
++    sandbox_mode: str
++    offline_json: Path | None = None
++    validate_lock_only: bool = False
++    use_volumes_from: bool | None = None
++
++
++def normalize_package_name(name: str) -> str:
++    """Normalize a Python package name per PEP 503."""
++    return re.sub(r"[-_.]+", "-", name).lower()
++
++
++def validate_clean_string(value: str, *, label: str, allow_newlines: bool = False) -> str:
++    """Reject UTF-16 lone surrogates and control characters in text inputs."""
++    for ch in value:
++        code = ord(ch)
++        if _SURROGATE_LOW <= code <= _SURROGATE_HIGH:
++            msg = f"{label} contains forbidden UTF-16 lone surrogate U+{code:04X}."
++            raise PythonDepAuditError(msg)
++        if code == _ASCII_DEL or _C1_LOW <= code <= _C1_HIGH:
++            msg = f"{label} contains forbidden control character U+{code:04X}."
++            raise PythonDepAuditError(msg)
++        if code < _ASCII_CTRL_LIMIT:
++            if allow_newlines and ch in {"\n", "\r", "\t"}:
++                continue
++            msg = f"{label} contains forbidden control character U+{code:04X}."
++            raise PythonDepAuditError(msg)
++    return value
++
++
++def _read_clean_text(path: Path, *, label: str) -> str:
++    if not path.is_file():
++        msg = f"{label} not found: {path}"
++        raise PythonDepAuditError(msg)
++    try:
++        size = path.stat().st_size
++    except OSError as exc:
++        msg = f"Failed to stat {label} {path}: {exc}"
++        raise PythonDepAuditError(msg) from exc
++    if size > MAX_INPUT_BYTES:
++        msg = f"{label} exceeds maximum allowed size ({MAX_INPUT_BYTES} bytes): {path}"
++        raise PythonDepAuditError(msg)
++    try:
++        raw = path.read_bytes().decode("utf-8", errors="strict")
++    except (OSError, UnicodeDecodeError) as exc:
++        msg = f"Failed to read UTF-8 {label} {path}: {exc}"
++        raise PythonDepAuditError(msg) from exc
++    return validate_clean_string(raw, label=label, allow_newlines=True)
++
++
++def validate_pinned_osv_image(image: str) -> str:
++    """Verify the OSV-Scanner image reference is pinned to a 64-char SHA256 digest."""
++    normalized = image.strip()
++    if not _SHA256_PINNED_IMAGE_RE.fullmatch(normalized):
++        msg = (
++            "OSV-Scanner image must be SHA256-pinned "
++            f"(<registry>/<repo>@sha256:<64-hex>); got {image!r}"
++        )
++        raise PythonDepAuditError(msg)
++    return normalized
++
++
++def _validate_sha256_hash(value: object, *, label: str) -> str:
++    if not isinstance(value, str):
++        msg = f"{label} hash must be a string; got {type(value).__name__}."
++        raise PythonDepAuditError(msg)
++    normalized = value.strip()
++    if not _SHA256_HASH_RE.fullmatch(normalized):
++        msg = f"{label} must use sha256:<64-hex>; got {value!r}."
++        raise PythonDepAuditError(msg)
++    return normalized
++
++
++def _extract_uv_lock_hashes(pkg: Mapping[str, Any], *, pkg_name: str) -> frozenset[str]:
++    hashes: set[str] = set()
++    sdist = pkg.get("sdist")
++    if sdist is not None:
++        if not isinstance(sdist, dict) or "hash" not in sdist:
++            msg = f"uv.lock package {pkg_name!r} sdist is missing required 'hash'."
++            raise PythonDepAuditError(msg)
++        hashes.add(
++            _validate_sha256_hash(sdist["hash"], label=f"uv.lock package {pkg_name!r} sdist")
++        )
++
++    wheels = pkg.get("wheels", [])
++    if not isinstance(wheels, list):
++        msg = f"uv.lock package {pkg_name!r} 'wheels' must be a list."
++        raise PythonDepAuditError(msg)
++    for idx, wheel in enumerate(wheels):
++        if not isinstance(wheel, dict) or "hash" not in wheel:
++            msg = f"uv.lock package {pkg_name!r} wheels[{idx}] is missing required 'hash'."
++            raise PythonDepAuditError(msg)
++        hashes.add(
++            _validate_sha256_hash(
++                wheel["hash"], label=f"uv.lock package {pkg_name!r} wheels[{idx}]"
++            )
++        )
++
++    if not hashes:
++        msg = f"uv.lock package {pkg_name!r} has no sdist or wheel sha256 hashes."
++        raise PythonDepAuditError(msg)
++    return frozenset(hashes)
++
++
++def _validate_uv_lock_source(
++    pkg: Mapping[str, Any],
++    *,
++    raw_name: str,
++    is_member: bool,
++) -> frozenset[str]:
++    source = pkg.get("source")
++    if not isinstance(source, dict) or not source:
++        msg = f"uv.lock package {raw_name!r} is missing required 'source' table."
++        raise PythonDepAuditError(msg)
++
++    if is_member:
++        allowed_keys = {"virtual", "editable"}
++        if not any(k in source for k in allowed_keys) or any(k not in allowed_keys for k in source):
++            msg = (
++                f"uv.lock workspace member {raw_name!r} must use virtual/editable source; "
++                f"got {source!r}."
++            )
++            raise PythonDepAuditError(msg)
++        return frozenset()
++
++    registry = source.get("registry")
++    if len(source) != 1 or registry != PYPI_SIMPLE_REGISTRY:
++        msg = (
++            f"uv.lock package {raw_name!r} must originate from {PYPI_SIMPLE_REGISTRY!r}; "
++            f"got source {source!r}."
++        )
++        raise PythonDepAuditError(msg)
++    return _extract_uv_lock_hashes(pkg, pkg_name=raw_name)
++
++
++def _validate_uv_lock_package(
++    pkg: object,
++    *,
++    index: int,
++    workspace_members: AbstractSet[str],
++) -> tuple[UvLockPackage, tuple[str, ...]]:
++    if not isinstance(pkg, dict):
++        msg = f"uv.lock package[{index}] must be a TOML table."
++        raise PythonDepAuditError(msg)
++
++    raw_name = pkg.get("name")
++    raw_version = pkg.get("version")
++    if not isinstance(raw_name, str) or not _PEP508_NAME_RE.fullmatch(raw_name):
++        msg = f"uv.lock package[{index}] has invalid 'name': {raw_name!r}."
++        raise PythonDepAuditError(msg)
++    if not isinstance(raw_version, str) or not raw_version.strip():
++        msg = f"uv.lock package {raw_name!r} is missing non-empty 'version'."
++        raise PythonDepAuditError(msg)
++
++    validate_clean_string(raw_name, label=f"uv.lock package[{index}].name")
++    validate_clean_string(raw_version, label=f"uv.lock package {raw_name!r}.version")
++    norm_name = normalize_package_name(raw_name)
++    is_member = norm_name in workspace_members
++    hashes = _validate_uv_lock_source(pkg, raw_name=raw_name, is_member=is_member)
++
++    deps_raw = pkg.get("dependencies", [])
++    if not isinstance(deps_raw, list):
++        msg = f"uv.lock package {raw_name!r} 'dependencies' must be a list."
++        raise PythonDepAuditError(msg)
++    dep_names = tuple(
++        normalize_package_name(dep["name"])
++        for dep in deps_raw
++        if isinstance(dep, dict) and isinstance(dep.get("name"), str)
++    )
++
++    entry = UvLockPackage(
++        name=raw_name,
++        normalized_name=norm_name,
++        version=raw_version.strip(),
++        is_workspace=is_member,
++        hashes=hashes,
++    )
++    return (entry, dep_names)
++
++
++def _extract_workspace_members(parsed: Mapping[str, Any]) -> frozenset[str]:
++    manifest = parsed.get("manifest")
++    if not isinstance(manifest, dict):
++        msg = "uv.lock is missing [manifest] table."
++        raise PythonDepAuditError(msg)
++    members_raw = manifest.get("members")
++    if not isinstance(members_raw, list) or not members_raw:
++        msg = "uv.lock [manifest].members must be a non-empty list of workspace members."
++        raise PythonDepAuditError(msg)
++
++    members: set[str] = set()
++    for member in members_raw:
++        if not isinstance(member, str) or not _PEP508_NAME_RE.fullmatch(member):
++            msg = f"Invalid workspace member in uv.lock [manifest].members: {member!r}."
++            raise PythonDepAuditError(msg)
++        members.add(normalize_package_name(member))
++    return frozenset(members)
++
++
++def _collect_required_non_dev(
++    workspace_members: AbstractSet[str],
++    dep_graph: Mapping[str, tuple[str, ...]],
++    packages: Mapping[str, UvLockPackage],
++) -> frozenset[str]:
++    seen: set[str] = set()
++    stack = list(workspace_members)
++    while stack:
++        cur = stack.pop()
++        if cur in seen:
++            continue
++        seen.add(cur)
++        stack.extend(dep for dep in dep_graph.get(cur, ()) if dep not in seen and dep in packages)
++    return frozenset(seen - workspace_members)
++
++
++def parse_and_validate_uv_lock(lock_path: Path) -> UvLockData:
++    """Parse and strictly validate uv.lock v1, PyPI origins, hashes, and workspace members."""
++    raw_text = _read_clean_text(lock_path, label="uv.lock")
++    try:
++        parsed = tomllib.loads(raw_text)
++    except tomllib.TOMLDecodeError as exc:
++        msg = f"Invalid TOML in uv.lock {lock_path}: {exc}"
++        raise PythonDepAuditError(msg) from exc
++
++    version = parsed.get("version")
++    if isinstance(version, bool) or version != 1:
++        msg = f"uv.lock 'version' must equal 1; got {version!r}."
++        raise PythonDepAuditError(msg)
++
++    workspace_members = _extract_workspace_members(parsed)
++    packages_raw = parsed.get("package")
++    if not isinstance(packages_raw, list) or not packages_raw:
++        msg = "uv.lock must contain a non-empty [[package]] list."
++        raise PythonDepAuditError(msg)
++
++    packages: dict[str, UvLockPackage] = {}
++    dep_graph: dict[str, tuple[str, ...]] = {}
++    for idx, pkg in enumerate(packages_raw):
++        entry, dep_names = _validate_uv_lock_package(
++            pkg, index=idx, workspace_members=workspace_members
++        )
++        if entry.normalized_name in packages:
++            msg = f"Duplicate package entry in uv.lock: {entry.normalized_name!r}."
++            raise PythonDepAuditError(msg)
++        packages[entry.normalized_name] = entry
++        dep_graph[entry.normalized_name] = dep_names
++
++    missing_members = sorted(workspace_members - packages.keys())
++    if missing_members:
++        msg = f"uv.lock [manifest].members missing from [[package]]: {missing_members}"
++        raise PythonDepAuditError(msg)
++
++    required_non_dev = _collect_required_non_dev(workspace_members, dep_graph, packages)
++    return UvLockData(
++        version=1,
++        workspace_members=workspace_members,
++        packages=packages,
++        required_non_dev=required_non_dev,
++    )
++
++
++def _join_continuation_lines(raw_text: str) -> list[str]:
++    logical_lines: list[str] = []
++    buffer: list[str] = []
++    for raw_line in raw_text.splitlines():
++        line = raw_line.rstrip("\r")
++        if line.endswith("\\"):
++            buffer.append(line[:-1])
++            continue
++        if buffer:
++            buffer.append(line)
++            logical_lines.append(" ".join(buffer))
++            buffer.clear()
++        else:
++            logical_lines.append(line)
++    if buffer:
++        msg = "requirements.txt ends with an unterminated line continuation '\\'."
++        raise PythonDepAuditError(msg)
++    return logical_lines
++
++
++def _validate_requirement_line(line: str, *, line_no: int) -> RequirementEntry:
++    if _VCS_OR_URL_RE.search(line) or _DIRECT_URL_REQ_RE.match(line):
++        msg = f"requirements.txt entry {line_no} contains forbidden VCS or direct URL: {line!r}"
++        raise PythonDepAuditError(msg)
++
++    cleaned = re.split(r"\s+#", line, maxsplit=1)[0].strip()
++    hashes: set[str] = set()
++
++    def _consume_hash(match: re.Match[str]) -> str:
++        hashes.add(
++            _validate_sha256_hash(match.group(1), label=f"requirements.txt entry {line_no} --hash")
++        )
++        return " "
++
++    remainder = _HASH_OPTION_RE.sub(_consume_hash, cleaned).strip()
++    for token in remainder.split():
++        if token.startswith("-"):
++            msg = f"requirements.txt entry {line_no} contains forbidden pip option: {token!r}"
++            raise PythonDepAuditError(msg)
++
++    if not hashes:
++        msg = f"requirements.txt entry {line_no} is missing required --hash=sha256:... pin."
++        raise PythonDepAuditError(msg)
++
++    spec_part, sep, marker_part = remainder.partition(";")
++    spec = spec_part.strip()
++    marker = marker_part.strip() if sep else ""
++
++    pin_match = _PINNED_REQ_RE.fullmatch(spec)
++    if not pin_match:
++        msg = (
++            f"requirements.txt entry {line_no} must be strictly pinned (name==version); "
++            f"got {spec!r}."
++        )
++        raise PythonDepAuditError(msg)
++
++    name, version = pin_match.group(1), pin_match.group(2)
++    return RequirementEntry(
++        name=name,
++        normalized_name=normalize_package_name(name),
++        version=version,
++        hashes=frozenset(hashes),
++        marker=marker,
++    )
++
++
++def parse_and_validate_requirements(req_path: Path) -> list[RequirementEntry]:
++    """Parse and strictly validate pinned requirements.txt exported from uv.lock."""
++    raw_text = _read_clean_text(req_path, label="requirements.txt")
++    entries: list[RequirementEntry] = []
++    seen_names: set[str] = set()
++
++    for idx, logical in enumerate(_join_continuation_lines(raw_text), start=1):
++        stripped = logical.strip()
++        if not stripped or stripped.startswith("#"):
++            continue
++        entry = _validate_requirement_line(stripped, line_no=idx)
++        if entry.normalized_name in seen_names:
++            msg = f"Duplicate package requirement in requirements.txt: {entry.normalized_name!r}."
++            raise PythonDepAuditError(msg)
++        seen_names.add(entry.normalized_name)
++        entries.append(entry)
++
++    if not entries:
++        msg = f"requirements.txt contains zero pinned package entries: {req_path}"
++        raise PythonDepAuditError(msg)
++    return entries
++
++
++def cross_check_lock_and_requirements(
++    lock_data: UvLockData,
++    requirements: Sequence[RequirementEntry],
++) -> None:
++    """Verify exported requirements match uv.lock packages, versions, and SHA256 hashes."""
++    req_by_name: dict[str, RequirementEntry] = {}
++    for req in requirements:
++        req_by_name[req.normalized_name] = req
++        lock_pkg = lock_data.packages.get(req.normalized_name)
++        if lock_pkg is None:
++            msg = f"requirements.txt package {req.name!r} is missing from uv.lock."
++            raise PythonDepAuditError(msg)
++        if lock_pkg.is_workspace:
++            msg = f"Workspace member {req.name!r} must not appear in exported requirements.txt."
++            raise PythonDepAuditError(msg)
++        if req.version != lock_pkg.version:
++            msg = (
++                f"Version drift for {req.name!r}: requirements.txt has {req.version!r}, "
++                f"uv.lock has {lock_pkg.version!r}."
++            )
++            raise PythonDepAuditError(msg)
++        if req.hashes != lock_pkg.hashes:
++            msg = (
++                f"SHA256 hash drift for {req.name!r}=={req.version}: "
++                "requirements.txt hashes do not match uv.lock."
++            )
++            raise PythonDepAuditError(msg)
++
++    missing_required = sorted(lock_data.required_non_dev - req_by_name.keys())
++    if missing_required:
++        msg = f"uv.lock runtime dependencies missing from requirements.txt: {missing_required}"
++        raise PythonDepAuditError(msg)
++
++
++def _should_use_volumes_from(env: Mapping[str, str], *, override: bool | None = None) -> bool:
++    if override is not None:
++        return override
++    return DOCKERENV_PATH.is_file() and env.get("CI", "").strip() == "true"
++
++
++def _resolve_contained_path(path: Path, *, repo_root: Path, label: str) -> Path:
++    resolved_root = repo_root.resolve()
++    resolved_target = path.resolve()
++    if not resolved_target.is_relative_to(resolved_root):
++        msg = f"{label} {path} must live inside repository root {repo_root}."
++        raise PythonDepAuditError(msg)
++    return resolved_target
++
++
++def build_osv_scan_cmd(
++    *,
++    repo_root: Path,
++    requirements_path: Path,
++    osv_image: str,
++    use_volumes_from: bool = False,
++    container_workspace_dir: str = CONTAINER_WORKSPACE_DIR,
++) -> list[str]:
++    """Build the hardened Docker command to run OSV-Scanner against requirements.txt."""
++    pinned_image = validate_pinned_osv_image(osv_image)
++    resolved_root = repo_root.resolve()
++    resolved_req = _resolve_contained_path(
++        requirements_path, repo_root=resolved_root, label="requirements_path"
++    )
++    rel_req = resolved_req.relative_to(resolved_root).as_posix()
++
++    cmd = [
++        "docker",
++        "run",
++        "--rm",
++        "--security-opt=no-new-privileges:true",
++        "--read-only",
++        "--tmpfs",
++        CONTAINER_TMPFS_SPEC,
++        "-e",
++        CONTAINER_HOME_ENV,
++    ]
++    if use_volumes_from:
++        workdir = str(resolved_root)
++        container_req = str(resolved_req)
++        cmd.extend(["--volumes-from", f"{socket.gethostname()}:ro", "-w", workdir])
++    else:
++        cmd.extend(
++            [
++                "-v",
++                f"{resolved_root}:{container_workspace_dir}:ro",
++                "-w",
++                container_workspace_dir,
++            ]
++        )
++        container_req = f"{container_workspace_dir}/{rel_req}"
++
++    cmd.extend(
++        [
++            pinned_image,
++            "scan",
++            "source",
++            "--format",
++            "json",
++            "--lockfile",
++            f"requirements.txt:{container_req}",
++        ]
++    )
++    return cmd
++
++
++def _parse_pypi_purl(purl: str) -> tuple[str, str] | None:
++    stripped = purl.strip()
++    if not stripped.startswith("pkg:pypi/"):
++        return None
++    body = stripped.removeprefix("pkg:pypi/").split("?", 1)[0].split("#", 1)[0]
++    if "@" not in body:
++        return None
++    raw_pkg, raw_ver = body.split("@", 1)
++    pkg_name = raw_pkg.strip()
++    pkg_ver = raw_ver.strip()
++    if not pkg_name or not pkg_ver:
++        return None
++    return (normalize_package_name(pkg_name), pkg_ver)
++
++
++def _statement_vuln_ids(vuln: Mapping[str, Any]) -> set[str]:
++    vuln_ids: set[str] = set()
++    vuln_name = vuln.get("name")
++    if isinstance(vuln_name, str) and vuln_name.strip():
++        vuln_ids.add(vuln_name.strip())
++    aliases = vuln.get("aliases", [])
++    if isinstance(aliases, list):
++        vuln_ids.update(
++            alias.strip() for alias in aliases if isinstance(alias, str) and alias.strip()
++        )
++    return vuln_ids
++
++
++def _product_pypi_targets(prod: Mapping[str, Any]) -> list[tuple[str, str]]:
++    candidates: list[str] = []
++    if isinstance(prod.get("@id"), str):
++        candidates.append(prod["@id"])
++    identifiers = prod.get("identifiers")
++    if isinstance(identifiers, dict) and isinstance(identifiers.get("purl"), str):
++        candidates.append(identifiers["purl"])
++    targets: list[tuple[str, str]] = []
++    for cand in candidates:
++        parsed = _parse_pypi_purl(cand)
++        if parsed is not None:
++            targets.append(parsed)
++    return targets
++
++
++def extract_not_affected_waivers(openvex_doc: Mapping[str, Any]) -> set[tuple[str, str, str]]:
++    """Extract exact (vuln_id, normalized_package, version) tuples for not_affected statements."""
++    waivers: set[tuple[str, str, str]] = set()
++    statements = openvex_doc.get("statements", [])
++    if not isinstance(statements, list):
++        return waivers
++
++    for stmt in statements:
++        if not isinstance(stmt, dict) or stmt.get("status") != "not_affected":
++            continue
++        vuln = stmt.get("vulnerability")
++        products = stmt.get("products")
++        if not isinstance(vuln, dict) or not isinstance(products, list):
++            continue
++        vuln_ids = _statement_vuln_ids(vuln)
++        for prod in products:
++            if not isinstance(prod, dict):
++                continue
++            for norm_pkg, ver in _product_pypi_targets(prod):
++                waivers.update((vid, norm_pkg, ver) for vid in vuln_ids)
++    return waivers
++
++
++def _extract_pkg_findings(pkg_entry: Mapping[str, Any]) -> list[OsvFinding]:
++    pkg_meta = pkg_entry.get("package")
++    vulns = pkg_entry.get("vulnerabilities", [])
++    if not isinstance(pkg_meta, dict) or not isinstance(vulns, list):
++        return []
++    raw_name = pkg_meta.get("name")
++    raw_ver = pkg_meta.get("version")
++    raw_eco = pkg_meta.get("ecosystem")
++    ecosystem = raw_eco.strip() if isinstance(raw_eco, str) else ""
++    pkg_name = raw_name.strip() if isinstance(raw_name, str) else ""
++    pkg_ver = raw_ver.strip() if isinstance(raw_ver, str) else ""
++    extracted: list[OsvFinding] = []
++    for vuln in vulns:
++        if not isinstance(vuln, dict):
++            continue
++        raw_id = vuln.get("id")
++        vuln_id = raw_id.strip() if isinstance(raw_id, str) else ""
++        if not vuln_id or not pkg_name or not pkg_ver:
++            msg = "OSV-Scanner finding is missing required id, package.name, or package.version."
++            raise PythonDepAuditError(msg)
++        aliases_raw = vuln.get("aliases", [])
++        aliases = (
++            tuple(a.strip() for a in aliases_raw if isinstance(a, str) and a.strip())
++            if isinstance(aliases_raw, list)
++            else ()
++        )
++        extracted.append(
++            OsvFinding(
++                vuln_id=vuln_id,
++                aliases=aliases,
++                package=pkg_name,
++                normalized_package=normalize_package_name(pkg_name),
++                version=pkg_ver,
++                ecosystem=ecosystem,
++            )
++        )
++    return extracted
++
++
++def parse_osv_json_findings(raw_json: str) -> list[OsvFinding]:
++    """Parse OSV-Scanner JSON output strictly into flat OsvFinding items."""
++    try:
++        payload = json.loads(raw_json)
++    except json.JSONDecodeError as exc:
++        msg = f"Failed to parse OSV-Scanner JSON output: {exc}"
++        raise PythonDepAuditError(msg) from exc
++
++    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
++        msg = "OSV-Scanner JSON output must be an object containing a 'results' list."
++        raise PythonDepAuditError(msg)
++
++    findings: list[OsvFinding] = []
++    for result in payload["results"]:
++        if not isinstance(result, dict):
++            continue
++        packages = result.get("packages", [])
++        if not isinstance(packages, list):
++            continue
++        for pkg_entry in packages:
++            if isinstance(pkg_entry, dict):
++                findings.extend(_extract_pkg_findings(pkg_entry))
++    return findings
++
++
++def filter_findings_with_openvex(
++    findings: Sequence[OsvFinding],
++    waivers: AbstractSet[tuple[str, str, str]],
++) -> list[OsvFinding]:
++    """Return findings NOT waived by an exact (ID, package, version) OpenVEX not_affected rule."""
++    unwaived: list[OsvFinding] = []
++    for finding in findings:
++        candidate_ids = (finding.vuln_id, *finding.aliases)
++        is_waived = any(
++            (vid, finding.normalized_package, finding.version) in waivers for vid in candidate_ids
++        )
++        if not is_waived:
++            unwaived.append(finding)
++    return unwaived
++
++
++def _default_runner(
++    cmd: Sequence[str],
++    *,
++    cwd: Path,
++    env: Mapping[str, str],
++    check: bool = False,
++) -> subprocess.CompletedProcess[Any]:
++    return subprocess.run(  # noqa: S603
++        list(cmd),
++        cwd=cwd,
++        env=dict(env),
++        capture_output=True,
++        text=True,
++        timeout=DEFAULT_SUBPROCESS_TIMEOUT_SECONDS,
++        check=check,
++    )
++
++
++def _evaluate_findings(
++    findings: Sequence[OsvFinding],
++    *,
++    openvex_doc: Mapping[str, Any],
++) -> int:
++    waivers = extract_not_affected_waivers(openvex_doc)
++    unwaived = filter_findings_with_openvex(findings, waivers)
++    waived_count = len(findings) - len(unwaived)
++    if unwaived:
++        for finding in unwaived:
++            alias_str = f" (aliases: {', '.join(finding.aliases)})" if finding.aliases else ""
++            sys.stderr.write(
++                f"VULNERABILITY: {finding.vuln_id}{alias_str} in "
++                f"{finding.package}=={finding.version} ({finding.ecosystem or 'PyPI'})\n"
++            )
++        return 1
++    sys.stdout.write(
++        f"OSV-Scanner Python dependency audit passed "
++        f"(0 unwaived, {waived_count} waived via OpenVEX)\n"
++    )
++    return 0
++
++
++def _handle_scanner_process(
++    proc: subprocess.CompletedProcess[Any],
++    *,
++    openvex_doc: Mapping[str, Any],
++) -> int:
++    stdout_text = proc.stdout if isinstance(proc.stdout, str) else ""
++    stderr_text = proc.stderr if isinstance(proc.stderr, str) else ""
++
++    if proc.returncode == 0:
++        findings = parse_osv_json_findings(stdout_text) if stdout_text.strip() else []
++        return _evaluate_findings(findings, openvex_doc=openvex_doc)
++
++    if proc.returncode == 1:
++        if not stdout_text.strip():
++            msg = f"OSV-Scanner exited 1 with empty JSON output. stderr={stderr_text!r}"
++            raise PythonDepAuditError(msg)
++        findings = parse_osv_json_findings(stdout_text)
++        if not findings:
++            msg = "OSV-Scanner exited 1 but reported zero parseable findings; failing closed."
++            raise PythonDepAuditError(msg)
++        return _evaluate_findings(findings, openvex_doc=openvex_doc)
++
++    if stderr_text.strip():
++        sys.stderr.write(f"{stderr_text.rstrip()}\n")
++    msg = f"OSV-Scanner failed with unexpected exit code {proc.returncode}."
++    raise PythonDepAuditError(msg)
++
++
++def run_python_dep_audit(
++    config: PythonDepAuditConfig,
++    *,
++    env: Mapping[str, str] | None = None,
++    runner: SubprocessRunner | None = None,
++) -> int:
++    """Validate lockfile/requirements/OpenVEX and execute OSV-Scanner vulnerability audit."""
++    openvex_doc = validate_openvex_file(config.openvex_path)
++    osv_image = validate_pinned_osv_image(config.osv_image)
++    lock_data = parse_and_validate_uv_lock(config.lock_path)
++
++    if config.requirements_path is not None:
++        requirements = parse_and_validate_requirements(config.requirements_path)
++        cross_check_lock_and_requirements(lock_data, requirements)
++    elif not config.validate_lock_only:
++        msg = "requirements_path is required unless validate_lock_only is enabled."
++        raise PythonDepAuditError(msg)
++
++    if config.validate_lock_only:
++        pkg_count = len(lock_data.packages) - len(lock_data.workspace_members)
++        sys.stdout.write(f"uv.lock and OpenVEX validation passed ({pkg_count} external packages)\n")
++        return 0
++
++    if config.offline_json is not None:
++        raw_json = _read_clean_text(config.offline_json, label="offline_json")
++        findings = parse_osv_json_findings(raw_json)
++        return _evaluate_findings(findings, openvex_doc=openvex_doc)
++
++    if config.requirements_path is None:
++        msg = "requirements_path is required for live OSV-Scanner execution."
++        raise PythonDepAuditError(msg)
++
++    active_env = dict(os.environ if env is None else env)
++    use_volumes_from = _should_use_volumes_from(active_env, override=config.use_volumes_from)
++    cmd = build_osv_scan_cmd(
++        repo_root=config.repo_root,
++        requirements_path=config.requirements_path,
++        osv_image=osv_image,
++        use_volumes_from=use_volumes_from,
++    )
++    active_runner = _default_runner if runner is None else runner
++    proc = active_runner(cmd, cwd=config.repo_root, env=active_env)
++    return _handle_scanner_process(proc, openvex_doc=openvex_doc)
++
++
++def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
++    """Parse CLI arguments for scripts/ci/python_dep_audit.py."""
++    parser = argparse.ArgumentParser(
++        description="Run SHA256-pinned OSV-Scanner audit over uv.lock-verified requirements.txt.",
++    )
++    parser.add_argument(
++        "--repo-root",
++        type=Path,
++        default=Path.cwd(),
++        help="Repository root directory (defaults to current working directory).",
++    )
++    parser.add_argument(
++        "--lockfile",
++        type=Path,
++        default=None,
++        help="Path to uv.lock (defaults to <repo-root>/uv.lock).",
++    )
++    parser.add_argument(
++        "--requirements",
++        type=Path,
++        default=None,
++        help=(
++            "Path to exported requirements.txt (defaults to .ci-tmp/py-dep-audit/requirements.txt)."
++        ),
++    )
++    parser.add_argument(
++        "--openvex",
++        type=Path,
++        default=None,
++        help="Path to OpenVEX JSON-LD document (defaults to <repo-root>/security/openvex.json).",
++    )
++    parser.add_argument(
++        "--osv-image",
++        default=OSV_SCANNER_IMAGE,
++        help="SHA256-pinned OSV-Scanner container image reference.",
++    )
++    parser.add_argument(
++        "--offline-json",
++        type=Path,
++        default=None,
++        help="Evaluate a pre-generated OSV-Scanner JSON output file offline with OpenVEX.",
++    )
++    parser.add_argument(
++        "--validate-lock-only",
++        action="store_true",
++        help="Validate uv.lock, OpenVEX, and optional requirements.txt without OSV-Scanner.",
++    )
++    return parser.parse_args(list(argv) if argv is not None else None)
++
++
++def main(
++    argv: Sequence[str] | None = None,
++    *,
++    env: Mapping[str, str] | None = None,
++    runner: SubprocessRunner | None = None,
++) -> int:
++    """CLI entrypoint for Forgejo Python dependency vulnerability audit gate."""
++    args = parse_args(argv)
++    repo_root = args.repo_root.resolve()
++    lock_path = (
++        args.lockfile if args.lockfile is not None else repo_root / DEFAULT_LOCKFILE_REL
++    ).resolve()
++    openvex_path = (
++        args.openvex if args.openvex is not None else repo_root / DEFAULT_OPENVEX_REL
++    ).resolve()
++    if args.requirements is not None:
++        requirements_path: Path | None = args.requirements.resolve()
++    elif args.validate_lock_only:
++        requirements_path = None
++    else:
++        requirements_path = (repo_root / DEFAULT_REQUIREMENTS_REL).resolve()
++
++    offline_json = args.offline_json.resolve() if args.offline_json is not None else None
++
++    try:
++        active_env = dict(os.environ if env is None else env)
++        sandbox_mode = resolve_sandbox_mode(active_env)
++        config = PythonDepAuditConfig(
++            repo_root=repo_root,
++            lock_path=lock_path,
++            requirements_path=requirements_path,
++            openvex_path=openvex_path,
++            osv_image=args.osv_image,
++            sandbox_mode=sandbox_mode,
++            offline_json=offline_json,
++            validate_lock_only=bool(args.validate_lock_only),
++        )
++        return run_python_dep_audit(config, env=active_env, runner=runner)
++    except (OpenVexValidationError, TrivyGateError, PythonDepAuditError) as exc:
++        sys.stderr.write(f"python_dep_audit: {exc}\n")
++        return 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
 diff --git a/scripts/drain_cancelled_gate_queue.py b/scripts/drain_cancelled_gate_queue.py
 new file mode 100644
-index 00000000..02a0b80f
+index 00000000..51546f52
 --- /dev/null
 +++ b/scripts/drain_cancelled_gate_queue.py
-@@ -0,0 +1,2000 @@
+@@ -0,0 +1,2206 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Serialized overnight drainer for [DONE]/[done] tickets staged in Cancelled.
@@ -181,12 +1175,21 @@ index 00000000..02a0b80f
 +    {"done", "bounced", "skipped", "in_progress"}
 +)
 +_REJECTED_GATE_STATES: Final[frozenset[str]] = frozenset(
-+    {"rejected", "failed", "needs_work", "timed_out", "error"}
++    {
++        "reject",
++        "rejected",
++        "fail",
++        "failed",
++        "needs_work",
++        "timed_out",
++        "error",
++        "block",
++        "blocked",
++        "hold",
++    }
 +)
 +_MAX_PENDING_POLLS: Final[int] = 2880
 +_MAX_YAML_DEPTH: Final[int] = 32
-+_CI_TIER_PREFERRED: Final[int] = 2
-+_CI_TIER_FALLBACK: Final[int] = 1
 +_SYS_RANDOM: Final[secrets.SystemRandom] = secrets.SystemRandom()
 +
 +
@@ -630,8 +1633,8 @@ index 00000000..02a0b80f
 +    return all(seg not in {"", ".", ".."} for seg in rel.split("/"))
 +
 +
-+def _clean_ci_candidate_url(raw_match: str) -> tuple[int, str] | None:
-+    """Clean trailing punctuation, validate <=2048 HTTPS CI URL, and score CI specificity."""
++def _clean_ci_candidate_url(raw_match: str) -> str | None:
++    """Clean trailing punctuation and accept only <=2048 HTTPS URLs matching CI run paths."""
 +    candidate = raw_match.rstrip(".,;:!?")
 +    if not candidate or len(candidate) > MAX_CI_RUN_URL_LEN:
 +        return None
@@ -642,15 +1645,13 @@ index 00000000..02a0b80f
 +        return None
 +    if parsed.username or parsed.password or "@" in parsed.netloc:
 +        return None
-+    if parsed.path in {"", "/"} and not parsed.query:
++    if not _CI_RUN_PATH_RE.search(parsed.path):
 +        return None
-+    tier = _CI_TIER_PREFERRED if _CI_RUN_PATH_RE.search(parsed.path) else _CI_TIER_FALLBACK
-+    return (tier, candidate)
++    return candidate
 +
 +
 +def _select_best_ci_url(top_level_files: dict[str, Path]) -> str | None:
-+    """Select the highest-confidence CI run URL across top-level proof files."""
-+    fallback_url: str | None = None
++    """Select the first verified CI run URL across top-level proof files, or None."""
 +    for name in _PROOF_SCAN_ORDER:
 +        fpath = top_level_files.get(name)
 +        if fpath is None:
@@ -659,15 +1660,10 @@ index 00000000..02a0b80f
 +        if content is None:
 +            continue
 +        for match in _CI_URL_SCAN_RE.finditer(content):
-+            scored = _clean_ci_candidate_url(match.group(0))
-+            if scored is None:
-+                continue
-+            tier, clean_url = scored
-+            if tier == _CI_TIER_PREFERRED:
++            clean_url = _clean_ci_candidate_url(match.group(0))
++            if clean_url is not None:
 +                return clean_url
-+            if fallback_url is None:
-+                fallback_url = clean_url
-+    return fallback_url
++    return None
 +
 +
 +def _collect_ticket_qa_files(
@@ -863,14 +1859,19 @@ index 00000000..02a0b80f
 +    tmp_path = state_path.parent / f".gate-queue-state-{secrets.token_hex(8)}.tmp"
 +    open_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
 +    fd = os.open(tmp_path, open_flags, STATE_FILE_MODE)
++    fd_owned = False
 +    try:
 +        os.fchmod(fd, STATE_FILE_MODE)
-+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
++        handle = os.fdopen(fd, "w", encoding="utf-8")
++        fd_owned = True
++        with handle:
 +            handle.write(payload)
 +            handle.flush()
 +            os.fsync(handle.fileno())
 +        _replace_state_file_nosymlink(tmp_path, state_path)
 +    except BaseException:
++        if not fd_owned:
++            os.close(fd)
 +        tmp_path.unlink(missing_ok=True)
 +        raise
 +
@@ -1580,6 +2581,30 @@ index 00000000..02a0b80f
 +            matches.append(raw_item)
 +
 +
++def _parse_search_items(res: dict[str, Any], *, context: str) -> tuple[int, list[Any]]:
++    """Validate search_tickets response; allow missing 'items' ONLY when total == 0."""
++    if "total" not in res:
++        msg = f"Malformed search_tickets {context}response: missing 'total'"
++        raise McpTransportError(msg)
++    raw_total = res["total"]
++    if isinstance(raw_total, bool) or not isinstance(raw_total, int) or raw_total < 0:
++        msg = f"Malformed search_tickets {context}response: invalid 'total' {raw_total!r}"
++        raise McpTransportError(msg)
++    if "items" not in res:
++        if raw_total == 0:
++            return (0, [])
++        msg = (
++            f"Malformed search_tickets {context}response: "
++            f"missing 'items' for non-zero 'total' ({raw_total})"
++        )
++        raise McpTransportError(msg)
++    items = res["items"]
++    if not isinstance(items, list):
++        msg = f"Malformed search_tickets {context}response: 'items' must be a list"
++        raise McpTransportError(msg)
++    return (raw_total, items)
++
++
 +def _fetch_cancelled_candidates(
 +    client: McpHttpClient,
 +    *,
@@ -1604,10 +2629,7 @@ index 00000000..02a0b80f
 +            args["cursor"] = cursor
 +        res = client.call_tool("search_tickets", args)
 +        _assert_structured_response(res, "search_tickets")
-+        items = res.get("items")
-+        if not isinstance(items, list):
-+            msg = "Malformed search_tickets response: 'items' must be a list"
-+            raise McpTransportError(msg)
++        _raw_total, items = _parse_search_items(res, context="")
 +        _collect_matching_page_items(items, prefixes, seen_keys, matches)
 +        next_cursor = str(res.get("next_cursor") or res.get("cursor") or "").strip()
 +        if not next_cursor or not items:
@@ -1641,27 +2663,80 @@ index 00000000..02a0b80f
 +            {
 +                "project": project,
 +                "gate_status": "pending",
++                "include_closed": True,
 +                "lod": "low",
 +                "limit": 10,
 +            },
 +        )
 +        _assert_structured_response(res, "search_tickets")
-+        if "total" not in res or "items" not in res:
-+            msg = "Malformed search_tickets pending-gate response: missing 'total' or 'items'"
-+            raise McpTransportError(msg)
-+        raw_total = res["total"]
-+        if isinstance(raw_total, bool) or not isinstance(raw_total, int) or raw_total < 0:
-+            msg = f"Malformed search_tickets pending-gate response: invalid 'total' {raw_total!r}"
-+            raise McpTransportError(msg)
-+        items = res["items"]
-+        if not isinstance(items, list):
-+            msg = "Malformed search_tickets pending-gate response: 'items' must be a list"
-+            raise McpTransportError(msg)
++        raw_total, items = _parse_search_items(res, context="pending-gate ")
 +        if raw_total == 0 and len(items) == 0:
 +            return
 +        sleep_fn(float(poll_seconds))
 +    msg = f"Timed out waiting for pending gates in project {project} to clear"
 +    raise McpTransportError(msg)
++
++
++def _is_ticket_pending_in_search(
++    client: McpHttpClient,
++    *,
++    project: str,
++    ticket_key: str,
++) -> bool:
++    """Return True if ticket_key appears in search_tickets(gate_status='pending')."""
++    seen_cursors: set[str] = set()
++    cursor: str | None = None
++    while True:
++        args: dict[str, Any] = {
++            "project": project,
++            "gate_status": "pending",
++            "include_closed": True,
++            "lod": "low",
++            "limit": SEARCH_PAGE_LIMIT,
++        }
++        if cursor is not None:
++            args["cursor"] = cursor
++        res = client.call_tool("search_tickets", args)
++        _assert_structured_response(res, "search_tickets")
++        raw_total, items = _parse_search_items(res, context="pending-gate ")
++        if raw_total == 0 and len(items) == 0:
++            return False
++        for raw_item in items:
++            if not isinstance(raw_item, dict):
++                continue
++            item_key = str(raw_item.get("key", "")).strip()
++            if item_key == ticket_key or item_key.endswith(f"/{ticket_key}"):
++                return True
++        next_cursor = str(res.get("next_cursor") or res.get("cursor") or "").strip()
++        if not next_cursor or not items:
++            return False
++        if next_cursor in seen_cursors:
++            msg = f"Pagination cursor loop detected in search_tickets: {client.redact(next_cursor)}"
++            raise McpTransportError(msg)
++        seen_cursors.add(next_cursor)
++        cursor = next_cursor
++
++
++def _extract_execution_id(payload: dict[str, Any]) -> str | None:
++    """Extract non-empty execution_id string from gate hold response payload."""
++    raw = payload.get("execution_id")
++    if isinstance(raw, str) and raw.strip():
++        return raw.strip()
++    return None
++
++
++def _is_pending_gate_summary(obj: object) -> bool:
++    """Return True if obj matches PendingGateSummary (execution_id + deadline_at)."""
++    if not isinstance(obj, dict):
++        return False
++    exec_id = obj.get("execution_id")
++    deadline = obj.get("deadline_at")
++    return (
++        isinstance(exec_id, str)
++        and bool(exec_id.strip())
++        and isinstance(deadline, str)
++        and bool(deadline.strip())
++    )
 +
 +
 +def _is_gate_pending_ticket(issue: dict[str, Any]) -> bool:
@@ -1674,13 +2749,19 @@ index 00000000..02a0b80f
 +        return True
 +    if isinstance(gate, dict):
 +        status = str(gate.get("status", "")).strip().lower()
-+        if status == "pending":
++        if status == "pending" or _is_pending_gate_summary(gate):
 +            return True
++    if _is_pending_gate_summary(issue.get("pending_gate")):
++        return True
 +    return str(issue.get("status", "")).strip().lower() == "pending_gate"
 +
 +
-+def _has_rejected_gate_verdict(payload: dict[str, Any]) -> bool:
-+    """Return True if payload indicates NEEDS_WORK or failed gate verdict."""
++def _has_rejected_gate_verdict(
++    payload: dict[str, Any],
++    *,
++    expected_execution_id: str | None = None,
++) -> bool:
++    """Return True if payload indicates NEEDS_WORK, reject, or failed gate verdict."""
 +    top_rejected = (
 +        str(payload.get("verdict", "")).strip().upper() == "NEEDS_WORK"
 +        or str(payload.get("gate_status", "")).strip().lower() in _REJECTED_GATE_STATES
@@ -1690,33 +2771,80 @@ index 00000000..02a0b80f
 +    gate = payload.get("gate")
 +    if isinstance(gate, str):
 +        return gate.strip().lower() in _REJECTED_GATE_STATES
-+    if isinstance(gate, dict):
-+        return (
-+            str(gate.get("verdict", "")).strip().upper() == "NEEDS_WORK"
-+            or str(gate.get("status", "")).strip().lower() in _REJECTED_GATE_STATES
-+            or gate.get("passed") is False
-+        )
++    if isinstance(gate, dict) and (
++        str(gate.get("verdict", "")).strip().upper() == "NEEDS_WORK"
++        or str(gate.get("status", "")).strip().lower() in _REJECTED_GATE_STATES
++        or gate.get("passed") is False
++    ):
++        return True
++    latest = payload.get("latest_gate_verdict")
++    if isinstance(latest, dict):
++        if expected_execution_id:
++            latest_exec_id = str(latest.get("execution_id") or "").strip()
++            if latest_exec_id != expected_execution_id:
++                return False
++        decision = str(latest.get("decision", "")).strip().lower()
++        if (
++            decision in _REJECTED_GATE_STATES
++            or str(latest.get("verdict", "")).strip().upper() == "NEEDS_WORK"
++        ):
++            return True
 +    return False
 +
 +
-+def _poll_until_gate_settles(
++@dataclass(frozen=True, slots=True)
++class _PollTarget:
++    """Target parameters for polling an async transition gate until settlement."""
++
++    project: str
++    ticket_key: str
++    poll_seconds: int
++    expected_execution_id: str | None = None
++    target_state: str = "Done"
++
++
++def _poll_until_gate_settles(  # noqa: PLR0913
 +    client: McpHttpClient,
 +    *,
++    project: str,
 +    ticket_key: str,
 +    poll_seconds: int,
 +    sleep_fn: Callable[[float], None],
++    expected_execution_id: str | None = None,
++    target_state: str = "Done",
 +) -> str:
-+    """Poll read_ticket until gate settles; return 'done' or 'bounced'."""
++    """Wait for pending gate to clear, then read lod='full' and return 'done' or 'bounced'."""
++    target = _PollTarget(
++        project=project,
++        ticket_key=ticket_key,
++        poll_seconds=poll_seconds,
++        expected_execution_id=expected_execution_id,
++        target_state=target_state,
++    )
++    return _poll_target_until_settled(client, target, sleep_fn)
++
++
++def _poll_target_until_settled(
++    client: McpHttpClient,
++    target: _PollTarget,
++    sleep_fn: Callable[[float], None],
++) -> str:
++    """Poll search_tickets(gate_status='pending') then read_ticket(lod='full')."""
++    target_norm = target.target_state.strip().lower()
 +    for _ in range(_MAX_PENDING_POLLS):
-+        sleep_fn(float(poll_seconds))
-+        ticket = client.call_tool("read_ticket", {"identifier": ticket_key, "lod": "low"})
++        sleep_fn(float(target.poll_seconds))
++        if _is_ticket_pending_in_search(
++            client, project=target.project, ticket_key=target.ticket_key
++        ):
++            continue
++        ticket = client.call_tool("read_ticket", {"identifier": target.ticket_key, "lod": "full"})
 +        _assert_structured_response(ticket, "read_ticket")
 +        if _is_gate_pending_ticket(ticket):
 +            continue
-+        if _has_rejected_gate_verdict(ticket):
++        if _has_rejected_gate_verdict(ticket, expected_execution_id=target.expected_execution_id):
 +            return "bounced"
 +        state_name = _extract_state_name(ticket)
-+        return "done" if state_name.lower() == "done" else "bounced"
++        return "done" if state_name.lower() == target_norm else "bounced"
 +    return "bounced"
 +
 +
@@ -1752,6 +2880,76 @@ index 00000000..02a0b80f
 +    return args
 +
 +
++def _save_ticket_outcome(  # noqa: PLR0913
++    state: dict[str, Any],
++    state_path: Path,
++    ticket_key: str,
++    entry: dict[str, Any],
++    *,
++    status: str,
++    retries: int,
++    last_error: str | None = None,
++) -> None:
++    """Persist updated ticket lifecycle status and retry counter atomically."""
++    entry["status"] = status
++    entry["retries"] = retries
++    if last_error is not None:
++        entry["last_error"] = last_error
++    state["tickets"][ticket_key] = entry
++    save_state_file_atomic(state_path, state)
++
++
++def _transition_ticket_to_in_progress(
++    client: McpHttpClient,
++    ticket_key: str,
++    config: DrainConfig,
++    state: dict[str, Any],
++    sleep_fn: Callable[[float], None],
++) -> bool:
++    """Transition Cancelled -> In Progress and return True if ready to proceed."""
++    entry = dict(state["tickets"].get(ticket_key, {}))
++    retries = int(entry.get("retries", 0))
++    trans_res = client.call_tool(
++        "transition_ticket",
++        {"identifier": ticket_key, "to_state": "In Progress"},
++    )
++    _assert_structured_response(trans_res, "transition_ticket")
++    _save_ticket_outcome(
++        state, config.state_path, ticket_key, entry, status="in_progress", retries=retries
++    )
++    if _is_gate_pending_ticket(trans_res):
++        target = _PollTarget(
++            project=config.project,
++            ticket_key=ticket_key,
++            poll_seconds=config.poll_seconds,
++            expected_execution_id=_extract_execution_id(trans_res),
++            target_state="In Progress",
++        )
++        if _poll_target_until_settled(client, target, sleep_fn) != "done":
++            _save_ticket_outcome(
++                state,
++                config.state_path,
++                ticket_key,
++                entry,
++                status="bounced",
++                retries=retries + 1,
++                last_error="transition_gate_rejected",
++            )
++            return False
++    elif _has_rejected_gate_verdict(trans_res):
++        _save_ticket_outcome(
++            state,
++            config.state_path,
++            ticket_key,
++            entry,
++            status="bounced",
++            retries=retries + 1,
++            last_error="transition_gate_rejected",
++        )
++        return False
++    return True
++
++
 +def _process_single_ticket(
 +    client: McpHttpClient,
 +    ticket_key: str,
@@ -1770,15 +2968,8 @@ index 00000000..02a0b80f
 +        poll_seconds=config.poll_seconds,
 +        sleep_fn=sleep_fn,
 +    )
-+
-+    client.call_tool(
-+        "transition_ticket",
-+        {"identifier": ticket_key, "to_state": "In Progress"},
-+    )
-+    entry["status"] = "in_progress"
-+    entry["retries"] = retries
-+    tickets_state[ticket_key] = entry
-+    save_state_file_atomic(config.state_path, state)
++    if not _transition_ticket_to_in_progress(client, ticket_key, config, state, sleep_fn):
++        return "bounced"
 +
 +    fresh = client.call_tool("read_ticket", {"identifier": ticket_key, "lod": "low"})
 +    _assert_structured_response(fresh, "read_ticket")
@@ -1794,21 +2985,26 @@ index 00000000..02a0b80f
 +    try:
 +        res = client.call_tool("complete_work", complete_args)
 +    except McpToolError as exc:
-+        entry["status"] = "bounced"
-+        entry["retries"] = retries + 1
-+        entry["last_error"] = client.redact(str(exc))
-+        tickets_state[ticket_key] = entry
-+        save_state_file_atomic(config.state_path, state)
++        _save_ticket_outcome(
++            state,
++            config.state_path,
++            ticket_key,
++            entry,
++            status="bounced",
++            retries=retries + 1,
++            last_error=client.redact(str(exc)),
++        )
 +        return "bounced"
 +
 +    outcome: str
 +    if _is_gate_pending_ticket(res):
-+        outcome = _poll_until_gate_settles(
-+            client,
++        target = _PollTarget(
++            project=config.project,
 +            ticket_key=ticket_key,
 +            poll_seconds=config.poll_seconds,
-+            sleep_fn=sleep_fn,
++            expected_execution_id=_extract_execution_id(res),
 +        )
++        outcome = _poll_target_until_settled(client, target, sleep_fn)
 +    elif _has_rejected_gate_verdict(res):
 +        outcome = "bounced"
 +    elif _extract_state_name(res).lower() == "done":
@@ -1816,14 +3012,14 @@ index 00000000..02a0b80f
 +    else:
 +        outcome = "bounced"
 +
-+    if outcome == "done":
-+        entry["status"] = "done"
-+        entry["retries"] = retries
-+    else:
-+        entry["status"] = "bounced"
-+        entry["retries"] = retries + 1
-+    tickets_state[ticket_key] = entry
-+    save_state_file_atomic(config.state_path, state)
++    _save_ticket_outcome(
++        state,
++        config.state_path,
++        ticket_key,
++        entry,
++        status="done" if outcome == "done" else "bounced",
++        retries=retries if outcome == "done" else retries + 1,
++    )
 +    return outcome
 +
 +
@@ -1845,8 +3041,6 @@ index 00000000..02a0b80f
 +        project=config.project,
 +        prefixes=config.prefixes,
 +    )
-+    if config.limit is not None:
-+        candidates = candidates[: config.limit]
 +
 +    summary = DrainSummary(
 +        mode="dry-run" if config.dry_run else "live",
@@ -1854,6 +3048,7 @@ index 00000000..02a0b80f
 +        total_candidates=len(candidates),
 +    )
 +
++    processed = 0
 +    for candidate in candidates:
 +        key = str(candidate.get("key", "")).strip()
 +        raw_summary = _extract_summary(candidate)
@@ -1862,6 +3057,8 @@ index 00000000..02a0b80f
 +        seq = extract_sequence_number(key)
 +
 +        if config.dry_run:
++            if config.limit is not None and len(summary.plan) >= config.limit:
++                break
 +            action = "drain" if (has_rc or config.allow_missing_rc_report) else "skip"
 +            reason = "" if action == "drain" else "missing_reality_checker_report"
 +            summary.plan.append(
@@ -1884,6 +3081,8 @@ index 00000000..02a0b80f
 +        if isinstance(existing, dict) and existing.get("status") in {"done", "skipped"}:
 +            summary.skipped += 1
 +            continue
++        if config.limit is not None and processed >= config.limit:
++            break
 +        retries = int(existing.get("retries", 0)) if isinstance(existing, dict) else 0
 +        if retries >= config.max_retries:
 +            tickets_state[key] = {
@@ -1904,6 +3103,7 @@ index 00000000..02a0b80f
 +            summary.skipped += 1
 +            continue
 +
++        processed += 1
 +        outcome = _process_single_ticket(client, key, config, state, sleep_fn)
 +        if outcome == "done":
 +            summary.done += 1
@@ -2004,12 +3204,66 @@ index 00000000..02a0b80f
 +
 +if __name__ == "__main__":  # pragma: no cover
 +    sys.exit(main())
+diff --git a/scripts/tests/test_ci_workflow.py b/scripts/tests/test_ci_workflow.py
+index 7e73f743..5f559e10 100644
+--- a/scripts/tests/test_ci_workflow.py
++++ b/scripts/tests/test_ci_workflow.py
+@@ -1018,3 +1018,33 @@ def test_ci_doc_has_required_sections() -> None:
+         "SONAR_TOKEN",
+     ):
+         assert token in text, token
++
++
++def test_forgejo_license_gate_wires_python_dep_audit_and_cleanup(
++    forgejo_jobs: dict[str, dict[str, Any]],
++) -> None:
++    """Positive & Security: license-gate exports requirements, runs OSV audit, and cleans up."""
++    steps = forgejo_jobs["license-gate"]["steps"]
++    names = [str(s.get("name", "")) for s in steps]
++    lic_idx = names.index("License gate (cached ci-base)")
++    audit_idx = names.index("Python dependency vulnerability audit (OSV-Scanner)")
++    cleanup_idx = names.index("Cleanup py-dep-audit temporary directory")
++    dash_idx = names.index("Upload logs to Dash")
++
++    assert lic_idx < audit_idx < cleanup_idx < dash_idx
++    assert dash_idx == len(steps) - 1
++
++    lic_run = str(steps[lic_idx]["run"])
++    assert (
++        "uv export --frozen --no-dev --no-emit-workspace --format=requirements-txt "
++        "--no-header --no-annotate -o .ci-tmp/py-dep-audit/requirements.txt"
++    ) in lic_run
++
++    audit_run = str(steps[audit_idx]["run"])
++    assert "scripts/ci/run_and_log.sh py-dep-audit --" in audit_run
++    assert "python3 scripts/ci/python_dep_audit.py" in audit_run
++    assert "--requirements .ci-tmp/py-dep-audit/requirements.txt" in audit_run
++
++    cleanup_step = steps[cleanup_idx]
++    assert cleanup_step["if"] == "always()"
++    assert "rm -rf .ci-tmp/py-dep-audit" in str(cleanup_step["run"])
+diff --git a/scripts/tests/test_custom_agent_manifests.py b/scripts/tests/test_custom_agent_manifests.py
+index f6460591..d0d7a6e0 100644
+--- a/scripts/tests/test_custom_agent_manifests.py
++++ b/scripts/tests/test_custom_agent_manifests.py
+@@ -261,6 +261,11 @@ def test_repo_instructions_have_no_stale_call_mcp_tool_or_forbidden_dashes() ->
+         REPO_ROOT / "database" / "AGENTS.md",
+         REPO_ROOT / "kanban" / "AGENTS.md",
+         REPO_ROOT / "mcp" / "AGENTS.md",
++        REPO_ROOT / "kanban" / "web" / "AGENTS.md",
++        REPO_ROOT / "deploy" / "AGENTS.md",
++        REPO_ROOT / "scripts" / "AGENTS.md",
++        REPO_ROOT / "docs" / "AGENTS.md",
++        REPO_ROOT / "tests" / "AGENTS.md",
+         REPO_ROOT / "docs" / "AGENT_RUNTIME_REFERENCE.md",
+         REPO_ROOT / ".agents" / "skills" / "kanban-agent-manager" / "SKILL.md",
+     ]
 diff --git a/scripts/tests/test_drain_cancelled_gate_queue.py b/scripts/tests/test_drain_cancelled_gate_queue.py
 new file mode 100644
-index 00000000..c29f433a
+index 00000000..e5554765
 --- /dev/null
 +++ b/scripts/tests/test_drain_cancelled_gate_queue.py
-@@ -0,0 +1,1570 @@
+@@ -0,0 +1,1914 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Unit tests for scripts.drain_cancelled_gate_queue."""
@@ -2022,6 +3276,7 @@ index 00000000..c29f433a
 +import http.server
 +import io
 +import json
++import os
 +import stat
 +import sys
 +import threading
@@ -2034,6 +3289,8 @@ index 00000000..c29f433a
 +import pytest
 +
 +from kanban.issues.proof import validate_reality_checker_report
++from mcp.query_dsl import normalize_search_tickets_args, parse_search_query_dsl
++from mcp.yaml_out import dump_yaml
 +from scripts import drain_cancelled_gate_queue as mod
 +
 +_VALID_RC_REPORT = """# Integration Agent Reality-Based Report
@@ -2368,14 +3625,18 @@ index 00000000..c29f433a
 +    cw_no_ci = mod._build_complete_work_args(ticket_key="KAN-21", qa_root=qa_root)  # noqa: SLF001
 +    assert "verification_proof" not in cw_no_ci
 +
-+    # Non-homepage fallback URL works when no /runs/ marker exists
++    # M4: Non-CI status/docs URLs are rejected (no arbitrary HTTPS fallback)
 +    (qa_root / "KAN-22").mkdir(parents=True)
 +    (qa_root / "KAN-22" / "build-check.txt").write_text(
-+        "Status page: https://status.hackedyour.info/commit/abcdef12;\n",
++        "Status page: https://status.hackedyour.info/commit/abcdef12;\n"
++        "Docs link: https://example.com/docs/reference\n",
 +        encoding="utf-8",
 +    )
 +    _, ci_url_22, _, _ = mod.discover_qa_artifacts(qa_root, "KAN-22")
-+    assert ci_url_22 == "https://status.hackedyour.info/commit/abcdef12"
++    assert ci_url_22 is None
++    # L3: Cross-workspace colliding key 'ws/KAN-20' fails closed cleanly
++    assert mod.has_reality_checker_report(qa_root, "ws/KAN-20") is False
++    assert mod.discover_qa_artifacts(qa_root, "ws/KAN-20") == ([], None, None, None)
 +
 +
 +def test_validate_base_url_tokens_c1_controls_and_regex_anchors() -> None:
@@ -2772,9 +4033,13 @@ index 00000000..c29f433a
 +
 +    def _handle_search(args: dict[str, Any]) -> dict[str, Any]:
 +        if args.get("gate_status") == "pending":
++            assert args.get("include_closed") is True
 +            state["pending"] += 1
-+            items = [{"key": "KAN-1"}] if state["pending"] == 1 else []
-+            return {"total": len(items), "items": items}
++            if state["pending"] == 1:
++                return {"total": 1, "items": [{"key": "KAN-1"}]}
++            if state["pending"] == 3:
++                return {"total": 1, "items": [{"key": "KAN-5"}]}
++            return {"total": 0}
 +        return {
 +            "total": 2,
 +            "items": [
@@ -2791,6 +4056,8 @@ index 00000000..c29f433a
 +            key_counter = f"polls_{ident}"
 +            idx = state.get(key_counter, 0)
 +            state[key_counter] = idx + 1
++            if idx >= 1:
++                assert args.get("lod") == "full"
 +            return dict(read_sequences[ident][idx])
 +        if tool == "complete_work":
 +            proof = args["verification_proof"]
@@ -2824,11 +4091,11 @@ index 00000000..c29f433a
 +
 +
 +def test_wait_for_no_pending_gates_fails_closed_on_invalid_schemas() -> None:
-+    """_wait_for_no_pending_gates fails closed on missing total/items or non-int total."""
++    """_wait_for_no_pending_gates fails closed on invalid schemas and accepts stripped total: 0."""
 +    bad_payloads: tuple[dict[str, Any], ...] = (
 +        {},
-+        {"total": 0},
 +        {"items": []},
++        {"total": 1},
 +        {"total": True, "items": []},
 +        {"total": "0", "items": []},
 +        {"total": -1, "items": []},
@@ -2840,6 +4107,13 @@ index 00000000..c29f433a
 +            mod._wait_for_no_pending_gates(  # noqa: SLF001
 +                client, project="KAN", poll_seconds=5, sleep_fn=lambda _s: None
 +            )
++
++    # C1: stripped YAML {"total": 0} (missing 'items' when total == 0) succeeds cleanly
++    ok_client = _FakeMcpClient(lambda _t, _a, _c: {"total": 0})
++    mod._wait_for_no_pending_gates(  # noqa: SLF001
++        ok_client, project="KAN", poll_seconds=5, sleep_fn=lambda _s: None
++    )
++    assert ok_client.calls[0][1]["include_closed"] is True
 +
 +
 +def test_live_noncanonical_rc_omits_smuggled_report_and_redacts_error(tmp_path: Path) -> None:
@@ -3366,7 +4640,7 @@ index 00000000..c29f433a
 +        mod._fetch_cancelled_candidates(client, project="KAN", prefixes=("[DONE]",))  # noqa: SLF001
 +    with pytest.raises(mod.McpTransportError, match="Unparseable"):
 +        mod._poll_until_gate_settles(  # noqa: SLF001
-+            client, ticket_key="KAN-1", poll_seconds=5, sleep_fn=lambda _s: None
++            client, project="KAN", ticket_key="KAN-1", poll_seconds=5, sleep_fn=lambda _s: None
 +        )
 +
 +    monkeypatch.setattr(
@@ -3420,8 +4694,10 @@ index 00000000..c29f433a
 +
 +    polls = 0
 +
-+    def poll_handler(_t: str, _a: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
++    def poll_handler(tool: str, _a: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
 +        nonlocal polls
++        if tool == "search_tickets":
++            return {"total": 0}
 +        polls += 1
 +        if polls == 1:
 +            return {"key": "KAN-30", "gate": {"status": "pending"}}
@@ -3430,6 +4706,7 @@ index 00000000..c29f433a
 +    assert (
 +        mod._poll_until_gate_settles(  # noqa: SLF001
 +            _FakeMcpClient(poll_handler),
++            project="KAN",
 +            ticket_key="KAN-30",
 +            poll_seconds=5,
 +            sleep_fn=lambda _s: None,
@@ -3566,7 +4843,8 @@ index 00000000..c29f433a
 +    monkeypatch.setattr(mod, "_MAX_PENDING_POLLS", 1)
 +    assert (
 +        mod._poll_until_gate_settles(  # noqa: SLF001
-+            _FakeMcpClient(lambda _t, _a, _c: {"key": "KAN-1", "gate_status": "pending"}),
++            _FakeMcpClient(lambda _t, _a, _c: {"total": 1, "items": [{"key": "KAN-1"}]}),
++            project="KAN",
 +            ticket_key="KAN-1",
 +            poll_seconds=5,
 +            sleep_fn=lambda _s: None,
@@ -3579,4 +4857,1171 @@ index 00000000..c29f433a
 +            project="KAN",
 +            poll_seconds=5,
 +            sleep_fn=lambda _s: None,
++        )
++
++
++def test_real_yaml_wire_empty_search_and_query_dsl_normalization(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    r"""Real mcp.yaml_out.dump_yaml empty search output ('total: 0\n') works end to end."""
++    empty_yaml = dump_yaml({"total": 0, "items": []})
++    assert empty_yaml == "total: 0\n"
++    parsed_empty = mod.parse_inline_safe_yaml(empty_yaml)
++    assert parsed_empty == {"total": 0}
++    assert "items" not in parsed_empty
++
++    client = mod.McpHttpClient(
++        "http://127.0.0.1:8921/mcp/agent",
++        "tok_wire_1",
++        sleep_fn=lambda _s: None,
++    )
++    client.session_id = "sid-wire"
++    recorded_args: list[dict[str, Any]] = []
++
++    def serve_empty_yaml(req: urllib.request.Request, *, timeout: float = 0.0) -> _FakeHttpResponse:
++        del timeout
++        req_obj = json.loads((req.data if isinstance(req.data, bytes) else b"{}").decode("utf-8"))
++        recorded_args.append(req_obj["params"]["arguments"])
++        body = json.dumps(
++            {
++                "jsonrpc": "2.0",
++                "id": req_obj["id"],
++                "result": {"content": [{"type": "text", "text": empty_yaml}]},
++            }
++        ).encode("utf-8")
++        return _FakeHttpResponse(body)
++
++    monkeypatch.setattr(client.opener, "open", serve_empty_yaml)
++    mod._wait_for_no_pending_gates(  # noqa: SLF001
++        client, project="KAN", poll_seconds=5, sleep_fn=lambda _s: None
++    )
++    assert mod._fetch_cancelled_candidates(client, project="KAN", prefixes=("[DONE]",)) == []  # noqa: SLF001
++
++    # Verify real MCP Query DSL normalization accepts our exact search_tickets arguments
++    norm_pending = normalize_search_tickets_args(recorded_args[0])
++    ast_pending = parse_search_query_dsl(norm_pending["query"])
++    assert ast_pending.project == "KAN"
++    assert ast_pending.gate_status == "pending"
++    assert ast_pending.include_closed is True
++
++    norm_cancelled = normalize_search_tickets_args(recorded_args[1])
++    ast_cancelled = parse_search_query_dsl(norm_cancelled["query"])
++    assert ast_cancelled.project == "KAN"
++    assert ast_cancelled.states == ("Cancelled",)
++    assert ast_cancelled.include_closed is True
++
++    # Non-zero total without 'items' MUST still fail closed in _fetch_cancelled_candidates
++    with pytest.raises(mod.McpTransportError, match="missing 'items' for non-zero 'total'"):
++        mod._fetch_cancelled_candidates(  # noqa: SLF001
++            _FakeMcpClient(lambda _t, _a, _c: {"total": 2}),
++            project="KAN",
++            prefixes=("[DONE]",),
++        )
++
++
++def test_real_pending_gate_summary_and_latest_gate_verdict_wire_contracts() -> None:
++    """Real PendingGateSummary and LatestGateVerdictSummary shapes serialized via dump_yaml."""
++    pending_payload_yaml = dump_yaml(
++        {
++            "key": "KAN-50",
++            "state": "In Progress",
++            "gate": {
++                "execution_id": "11111111-1111-1111-1111-111111111111",
++                "hook_name": "agency-reality-checker-done-gate",
++                "agent_slug": "reality-checker",
++                "harness_label": "agy",
++                "started_at": "2026-12-26T18:00:00Z",
++                "deadline_at": "2026-12-26T19:00:00Z",
++            },
++        }
++    )
++    parsed_pending = mod.parse_inline_safe_yaml(pending_payload_yaml)
++    assert mod._is_gate_pending_ticket(parsed_pending) is True  # noqa: SLF001
++    assert mod._is_gate_pending_ticket({"pending_gate": parsed_pending["gate"]}) is True  # noqa: SLF001
++    assert mod._is_gate_pending_ticket({"gate": {"execution_id": "only-id"}}) is False  # noqa: SLF001
++
++    def _verdict_doc(exec_id: str | None, decision: str, state: str = "Done") -> dict[str, Any]:
++        raw: dict[str, Any] = {
++            "key": "KAN-50",
++            "state": state,
++            "latest_gate_verdict": {
++                "execution_id": exec_id,
++                "decision": decision,
++                "hook_name": "agency-reality-checker-done-gate",
++                "completed_at": "2026-12-26T18:10:00Z",
++                "latency_ms": 1200,
++                "verdict_sha256": "abc123",
++            },
++        }
++        parsed = mod.parse_inline_safe_yaml(dump_yaml(raw))
++        assert isinstance(parsed, dict)
++        return parsed
++
++    exec_new = "22222222-2222-2222-2222-222222222222"
++    exec_old = "11111111-1111-1111-1111-111111111111"
++    for rejected_decision in ("reject", "rejected", "timed_out", "error", "needs_work"):
++        doc = _verdict_doc(exec_new, rejected_decision, state="Done")
++        assert (
++            mod._has_rejected_gate_verdict(doc, expected_execution_id=exec_new) is True  # noqa: SLF001
++        )
++    # Matching approve passes
++    assert (
++        mod._has_rejected_gate_verdict(  # noqa: SLF001
++            _verdict_doc(exec_new, "approve", state="Done"),
++            expected_execution_id=exec_new,
++        )
++        is False
++    )
++    # Stale execution_id mismatch is ignored (never misreads prior rejection!)
++    assert (
++        mod._has_rejected_gate_verdict(  # noqa: SLF001
++            _verdict_doc(exec_old, "reject", state="Done"),
++            expected_execution_id=exec_new,
++        )
++        is False
++    )
++    # Unattributed execution_id=None ignored when expected_execution_id is set
++    assert (
++        mod._has_rejected_gate_verdict(  # noqa: SLF001
++            _verdict_doc(None, "reject", state="Done"),
++            expected_execution_id=exec_new,
++        )
++        is False
++    )
++    # Without expected_execution_id, decision='reject' still bounces
++    assert mod._has_rejected_gate_verdict(_verdict_doc(None, "reject")) is True  # noqa: SLF001
++    # Poll stays pending across PendingGateSummary, then reads lod='full' & ignores stale exec_id
++    step = {"search": 0, "read": 0}
++
++    def poll_cb(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
++        if tool == "search_tickets":
++            assert args["include_closed"] is True
++            step["search"] += 1
++            if step["search"] == 1:
++                return {"total": 1, "items": [{"key": "KAN-50"}]}
++            return {"total": 0}
++        assert args["lod"] == "full"
++        step["read"] += 1
++        if step["read"] == 1:
++            assert isinstance(parsed_pending, dict)
++            return parsed_pending
++        return _verdict_doc(exec_old, "reject", state="Done")
++
++    outcome = mod._poll_until_gate_settles(  # noqa: SLF001
++        _FakeMcpClient(poll_cb),
++        project="KAN",
++        ticket_key="KAN-50",
++        poll_seconds=5,
++        sleep_fn=lambda _s: None,
++        expected_execution_id=exec_new,
++    )
++    assert outcome == "done"
++
++    # Pending-gate search pagination, non-dict skip, collision match, and cursor loop guard
++    page_calls = {"n": 0}
++
++    def page_cb(_t: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
++        page_calls["n"] += 1
++        if args.get("cursor") == "p2":
++            return {"total": 2, "items": ["skip-me", {"key": "ws/KAN-50"}]}
++        return {"total": 2, "items": [{"key": "KAN-99"}], "next_cursor": "p2"}
++
++    assert (
++        mod._is_ticket_pending_in_search(  # noqa: SLF001
++            _FakeMcpClient(page_cb), project="KAN", ticket_key="KAN-50"
++        )
++        is True
++    )
++    assert (
++        mod._is_ticket_pending_in_search(  # noqa: SLF001
++            _FakeMcpClient(lambda _t, _a, _c: {"total": 1, "items": [{"key": "KAN-99"}]}),
++            project="KAN",
++            ticket_key="KAN-50",
++        )
++        is False
++    )
++    with pytest.raises(mod.McpTransportError, match="Pagination cursor loop detected"):
++        mod._is_ticket_pending_in_search(  # noqa: SLF001
++            _FakeMcpClient(
++                lambda _t, _a, _c: {
++                    "total": 1,
++                    "items": [{"key": "KAN-99"}],
++                    "next_cursor": "loop-c",
++                }
++            ),
++            project="KAN",
++            ticket_key="KAN-50",
++        )
++
++
++def test_transition_gate_handling_and_limit_after_skip(tmp_path: Path) -> None:
++    """Cover M1 transition gate hold/reject handling and M3 --limit after done/skipped."""
++    qa_root = tmp_path / "docs" / "qa"
++    for key in ("KAN-60", "KAN-61", "KAN-62", "KAN-63", "KAN-64"):
++        _make_qa_ticket(qa_root, key, with_rc_report=True, canonical_rc=True)
++
++    cfg = _make_config(tmp_path, poll_seconds=5, limit=1)
++    mod.save_state_file_atomic(
++        cfg.state_path,
++        {
++            "version": 1,
++            "project": "KAN",
++            "tickets": {
++                "KAN-60": {"status": "done", "retries": 0},
++                "KAN-61": {"status": "skipped", "retries": 0, "reason": "manual"},
++            },
++        },
++    )
++    trans_mode = {"poll": 0}
++
++    def m1_m3_handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
++        if tool == "search_tickets" and args.get("gate_status") == "pending":
++            return {"total": 0}
++        if tool == "search_tickets":
++            return {
++                "total": 4,
++                "items": [
++                    {"key": "KAN-60", "summary": "[DONE] Already done"},
++                    {"key": "KAN-61", "summary": "[DONE] Already skipped"},
++                    {"key": "KAN-62", "summary": "[DONE] Eligible target"},
++                    {"key": "KAN-63", "summary": "[DONE] Beyond limit"},
++                ],
++            }
++        ident = str(args.get("identifier", ""))
++        if tool == "transition_ticket":
++            assert ident == "KAN-62"
++            return {"key": ident, "status": "pending_gate", "execution_id": "t-exec-1"}
++        if tool == "read_ticket":
++            trans_mode["poll"] += 1
++            if trans_mode["poll"] == 1:
++                return {"key": ident, "state": "Cancelled", "verdict": "NEEDS_WORK"}
++            err = "read_ticket for update must not run after rejected transition"
++            raise AssertionError(err)
++        msg = f"Unexpected call after rejected transition: {tool}"
++        raise AssertionError(msg)
++
++    summary = mod.drain_queue(_FakeMcpClient(m1_m3_handler), cfg, sleep_fn=lambda _s: None)
++    assert summary.skipped == 2
++    assert summary.bounced == 1
++    assert summary.done == 0
++    st = mod.load_state_file(cfg.state_path, project="KAN")
++    assert st["tickets"]["KAN-62"]["last_error"] == "transition_gate_rejected"
++    assert "KAN-63" not in st["tickets"]
++
++    # Immediate transition rejection verdict (without pending_gate) also stops before read_ticket
++
++
++def test_immediate_transition_reject_and_dry_run_limit(tmp_path: Path) -> None:
++    """Immediate transition rejection stops before read_ticket; dry-run --limit caps plan."""
++    cfg_imm = _make_config(tmp_path / "imm", poll_seconds=5)
++    _make_qa_ticket(cfg_imm.qa_root, "KAN-64", with_rc_report=True, canonical_rc=True)
++
++    def imm_rej_handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
++        if tool == "search_tickets" and args.get("gate_status") == "pending":
++            return {"total": 0}
++        if tool == "search_tickets":
++            return {"total": 1, "items": [{"key": "KAN-64", "summary": "[DONE] Imm rej"}]}
++        if tool == "transition_ticket":
++            return {"key": "KAN-64", "state": "Cancelled", "verdict": "NEEDS_WORK"}
++        msg = f"Unexpected call after immediate transition reject: {tool}"
++        raise AssertionError(msg)
++
++    imm_summary = mod.drain_queue(
++        _FakeMcpClient(imm_rej_handler), cfg_imm, sleep_fn=lambda _s: None
++    )
++    assert imm_summary.bounced == 1
++
++    dry_summary = mod.drain_queue(
++        _FakeMcpClient(
++            lambda _t, _a, _c: {
++                "total": 2,
++                "items": [
++                    {"key": "KAN-62", "summary": "[DONE] One"},
++                    {"key": "KAN-63", "summary": "[DONE] Two"},
++                ],
++            }
++        ),
++        _make_config(tmp_path, dry_run=True, limit=1),
++    )
++    assert [p.key for p in dry_summary.plan] == ["KAN-62"]
++
++
++def test_fchmod_failure_closes_fd_and_cleans_tmp(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """L1: If os.fchmod raises before os.fdopen takes ownership, fd is closed and tmp removed."""
++    opened_fds: list[int] = []
++    closed_fds: list[int] = []
++    real_open = os.open
++    real_close = os.close
++
++    def track_open(path: Any, flags: int, mode: int = 0o777) -> int:  # noqa: ANN401
++        fd: int = real_open(path, flags, mode)
++        opened_fds.append(fd)
++        return fd
++
++    def track_close(fd: int) -> None:
++        closed_fds.append(fd)
++        real_close(fd)
++
++    def fail_fchmod(_fd: int, _mode: int) -> None:
++        err_msg = "fchmod denied"
++        raise OSError(err_msg)
++
++    fchmod_target = tmp_path / "fchmod_fail" / "state.json"
++    monkeypatch.setattr(os, "open", track_open)
++    monkeypatch.setattr(os, "close", track_close)
++    monkeypatch.setattr(os, "fchmod", fail_fchmod)
++    with pytest.raises(OSError, match="fchmod denied"):
++        mod.save_state_file_atomic(fchmod_target, {"version": 1, "project": "KAN", "tickets": {}})
++    assert len(opened_fds) == 1
++    assert closed_fds == opened_fds
++    assert not list((tmp_path / "fchmod_fail").glob(".gate-queue-state-*.tmp"))
+diff --git a/scripts/tests/test_python_dep_audit.py b/scripts/tests/test_python_dep_audit.py
+new file mode 100644
+index 00000000..78f5cc51
+--- /dev/null
++++ b/scripts/tests/test_python_dep_audit.py
+@@ -0,0 +1,841 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Unit, security, and CI parity tests for scripts/ci/python_dep_audit.py (KAN-915)."""
++
++from __future__ import annotations
++
++import json
++import re
++import shutil
++import subprocess
++import sys
++from pathlib import Path
++from typing import TYPE_CHECKING, Any
++
++import pytest
++
++from scripts.ci.python_dep_audit import (
++    OSV_SCANNER_IMAGE,
++    OsvFinding,
++    PythonDepAuditConfig,
++    PythonDepAuditError,
++    _default_runner,
++    build_osv_scan_cmd,
++    cross_check_lock_and_requirements,
++    extract_not_affected_waivers,
++    filter_findings_with_openvex,
++    main,
++    parse_and_validate_requirements,
++    parse_and_validate_uv_lock,
++    parse_osv_json_findings,
++    run_python_dep_audit,
++    validate_clean_string,
++    validate_pinned_osv_image,
++)
++from scripts.ci.run_trivy_gate import OPENVEX_CONTEXT
++
++if TYPE_CHECKING:
++    import os
++    from collections.abc import Mapping, Sequence
++
++REPO_ROOT = Path(__file__).resolve().parents[2]
++HASH_A = "a" * 64
++HASH_B = "b" * 64
++HASH_C = "c" * 64
++HASH_D = "d" * 64
++
++
++def _make_workspace(
++    tmp_path: Path,
++    *,
++    statements: list[dict[str, Any]] | None = None,
++    lock_text: str | None = None,
++    req_text: str | None = None,
++) -> Path:
++    ws = tmp_path / "repo"
++    (ws / "security").mkdir(parents=True)
++    default_lock = (
++        "version = 1\n"
++        'requires-python = "==3.12.*"\n\n'
++        "[manifest]\n"
++        'members = ["kanban-platform"]\n\n'
++        "[[package]]\n"
++        'name = "kanban-platform"\n'
++        'version = "0.0.0"\n'
++        'source = { virtual = "." }\n'
++        'dependencies = [{ name = "pillow" }, { name = "urllib3" }]\n\n'
++        "[[package]]\n"
++        'name = "pillow"\n'
++        'version = "13.0.0"\n'
++        'source = { registry = "https://pypi.org/simple" }\n'
++        f'sdist = {{ url = "https://example.invalid/pillow.tar.gz", hash = "sha256:{HASH_A}" }}\n'
++        f'wheels = [{{ url = "https://example.invalid/pillow.whl", hash = "sha256:{HASH_B}" }}]\n\n'
++        "[[package]]\n"
++        'name = "urllib3"\n'
++        'version = "2.5.0"\n'
++        'source = { registry = "https://pypi.org/simple" }\n'
++        f'wheels = [{{ url = "https://ex.test/u.whl", hash = "sha256:{HASH_C}" }}]\n\n'
++        "[[package]]\n"
++        'name = "pytest"\n'
++        'version = "9.2.0"\n'
++        'source = { registry = "https://pypi.org/simple" }\n'
++        f'wheels = [{{ url = "https://example.invalid/pytest.whl", hash = "sha256:{HASH_D}" }}]\n'
++    )
++    default_req = (
++        "pillow==13.0.0 \\\n"
++        f"    --hash=sha256:{HASH_A} \\\n"
++        f"    --hash=sha256:{HASH_B}\n"
++        "urllib3==2.5.0 ; sys_platform != 'emscripten' \\\n"
++        f"    --hash=sha256:{HASH_C}\n"
++    )
++    (ws / "uv.lock").write_text(default_lock if lock_text is None else lock_text, encoding="utf-8")
++    (ws / ".ci-tmp" / "py-dep-audit").mkdir(parents=True)
++    (ws / ".ci-tmp" / "py-dep-audit" / "requirements.txt").write_text(
++        default_req if req_text is None else req_text, encoding="utf-8"
++    )
++    vex_doc: dict[str, Any] = {
++        "@context": OPENVEX_CONTEXT,
++        "@id": "https://github.com/ThumbsUp-HQ/kanban/security/openvex.json",
++        "author": "ThumbsUp-HQ Kanban Security Team",
++        "timestamp": "2026-12-26T02:00:00Z",
++        "version": 2,
++        "statements": (
++            [
++                {
++                    "vulnerability": {
++                        "name": "CVE-2026-137940",
++                        "aliases": ["GHSA-rr9w-vmjp-9cg9"],
++                    },
++                    "timestamp": "2026-12-26T02:00:00Z",
++                    "products": [
++                        {
++                            "@id": "pkg:pypi/pillow@13.0.0",
++                            "identifiers": {"purl": "pkg:pypi/pillow@13.0.0"},
++                        }
++                    ],
++                    "status": "not_affected",
++                    "justification": "vulnerable_code_not_in_execute_path",
++                    "impact_statement": "PIL.ImageMath is never imported or called.",
++                }
++            ]
++            if statements is None
++            else statements
++        ),
++    }
++    (ws / "security" / "openvex.json").write_text(json.dumps(vex_doc), encoding="utf-8")
++    return ws
++
++
++def test_real_repo_uv_lock_validate_only_and_uv_export_parity(
++    tmp_path: Path,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Positive: real repo uv.lock and security/openvex.json pass validation and export parity."""
++    rc = main(["--repo-root", str(REPO_ROOT), "--validate-lock-only"])
++    assert rc == 0
++    out = capsys.readouterr().out
++    assert "uv.lock and OpenVEX validation passed" in out
++
++    # Direct script invocation (as used in Forgejo CI without PYTHONPATH) must succeed.
++    direct_proc = subprocess.run(
++        [
++            sys.executable,
++            str(REPO_ROOT / "scripts" / "ci" / "python_dep_audit.py"),
++            "--repo-root",
++            str(REPO_ROOT),
++            "--validate-lock-only",
++        ],
++        cwd=REPO_ROOT,
++        env={"PATH": "/usr/bin:/bin"},
++        capture_output=True,
++        text=True,
++        check=False,
++    )
++    assert direct_proc.returncode == 0, direct_proc.stderr
++    assert "uv.lock and OpenVEX validation passed" in direct_proc.stdout
++
++    uv_bin = shutil.which("uv")
++    if uv_bin is not None:
++        exported = subprocess.check_output(
++            [
++                uv_bin,
++                "export",
++                "--frozen",
++                "--no-dev",
++                "--no-emit-workspace",
++                "--format=requirements-txt",
++                "--no-header",
++            ],
++            cwd=REPO_ROOT,
++            text=True,
++        )
++        req_file = tmp_path / "exported.txt"
++        req_file.write_text(exported, encoding="utf-8")
++        lock_data = parse_and_validate_uv_lock(REPO_ROOT / "uv.lock")
++        reqs = parse_and_validate_requirements(req_file)
++        cross_check_lock_and_requirements(lock_data, reqs)
++
++
++def test_parse_and_validate_uv_lock_rejects_malformed_and_untrusted_entries(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Negative & Security: uv.lock parser rejects version/registry/hash/surrogate violations."""
++    missing = tmp_path / "missing.lock"
++    with pytest.raises(PythonDepAuditError, match="not found"):
++        parse_and_validate_uv_lock(missing)
++
++    oversized = tmp_path / "huge.lock"
++    oversized.write_bytes(b"a" * (16 * 1024 * 1024 + 1))
++    with pytest.raises(PythonDepAuditError, match="exceeds maximum allowed size"):
++        parse_and_validate_uv_lock(oversized)
++
++    bad_utf8 = tmp_path / "bad_utf8.lock"
++    bad_utf8.write_bytes(b"\xff\xfe")
++    with pytest.raises(PythonDepAuditError, match="Failed to read UTF-8"):
++        parse_and_validate_uv_lock(bad_utf8)
++
++    stat_err_file = tmp_path / "stat_err.lock"
++    stat_err_file.write_text("version = 1\n", encoding="utf-8")
++    real_stat = Path.stat
++
++    def _fail_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
++        if self == stat_err_file:
++            msg = "stat denied"
++            raise OSError(msg)
++        return real_stat(self, follow_symlinks=follow_symlinks)
++
++    with monkeypatch.context() as mp:
++        mp.setattr(Path, "is_file", lambda self: self == stat_err_file)
++        mp.setattr(Path, "stat", _fail_stat)
++        with pytest.raises(PythonDepAuditError, match="Failed to stat"):
++            parse_and_validate_uv_lock(stat_err_file)
++
++    bad_cases: list[tuple[str, str]] = [
++        ("version = 2\n", "'version' must equal 1"),
++        ("version = true\n", "'version' must equal 1"),
++        ("version = 1\n[bad\n", "Invalid TOML"),
++        ("version = 1\n", re.escape("missing [manifest]")),
++        ("version = 1\n[manifest]\nmembers = []\n", "non-empty list of workspace members"),
++        ("version = 1\n[manifest]\nmembers = ['bad!name']\n", "Invalid workspace member"),
++        ("version = 1\n[manifest]\nmembers = ['app']\n", re.escape("non-empty [[package]]")),
++        ("version = 1\npackage = ['not-dict']\n[manifest]\nmembers = ['app']\n", "TOML table"),
++        (
++            (
++                "version = 1\n[manifest]\nmembers = ['app']\n"
++                "[[package]]\nname = 'bad!'\nversion = '1.0'\n"
++            ),
++            "invalid 'name'",
++        ),
++        (
++            (
++                "version = 1\n[manifest]\nmembers = ['app']\n"
++                "[[package]]\nname = 'app'\nversion = ''\n"
++            ),
++            "missing non-empty 'version'",
++        ),
++        (
++            (
++                "version = 1\n[manifest]\nmembers = ['app']\n"
++                "[[package]]\nname = 'app'\nversion = '1.0'\n"
++            ),
++            "missing required 'source'",
++        ),
++        (
++            (
++                "version = 1\n[manifest]\nmembers = ['app']\n"
++                "[[package]]\nname = 'app'\nversion = '1.0'\n"
++                "source = { registry = 'https://pypi.org/simple' }\n"
++            ),
++            "must use virtual/editable source",
++        ),
++        (
++            (
++                "version = 1\n[manifest]\nmembers = ['app']\n"
++                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
++                "[[package]]\nname = 'evil'\nversion = '1.0'\n"
++                "source = { git = 'https://evil.example/repo.git' }\n"
++            ),
++            "must originate from 'https://pypi.org/simple'",
++        ),
++        (
++            (
++                "version = 1\n[manifest]\nmembers = ['app']\n"
++                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
++                "[[package]]\nname = 'nohash'\nversion = '1.0'\n"
++                "source = { registry = 'https://pypi.org/simple' }\n"
++            ),
++            "no sdist or wheel sha256 hashes",
++        ),
++        (
++            (
++                "version = 1\n[manifest]\nmembers = ['app']\n"
++                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
++                "[[package]]\nname = 'badhash'\nversion = '1.0'\n"
++                "source = { registry = 'https://pypi.org/simple' }\n"
++                "sdist = { url = 'https://x.test/a.tgz', hash = 'md5:1234' }\n"
++            ),
++            "must use sha256:<64-hex>",
++        ),
++        (
++            (
++                "version = 1\n[manifest]\nmembers = ['app']\n"
++                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
++                "[[package]]\nname = 'misssdist'\nversion = '1.0'\n"
++                "source = { registry = 'https://pypi.org/simple' }\n"
++                "sdist = { url = 'https://x.test/a.tgz' }\n"
++            ),
++            "sdist is missing required 'hash'",
++        ),
++        (
++            (
++                "version = 1\n[manifest]\nmembers = ['app']\n"
++                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
++                "[[package]]\nname = 'badhashval'\nversion = '1.0'\n"
++                "source = { registry = 'https://pypi.org/simple' }\n"
++                "sdist = { url = 'https://x.test/a.tgz', hash = 123 }\n"
++            ),
++            "hash must be a string",
++        ),
++        (
++            (
++                "version = 1\n[manifest]\nmembers = ['app']\n"
++                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
++                "[[package]]\nname = 'badwheel'\nversion = '1.0'\n"
++                "source = { registry = 'https://pypi.org/simple' }\n"
++                "wheels = 'not-a-list'\n"
++            ),
++            "'wheels' must be a list",
++        ),
++        (
++            (
++                "version = 1\n[manifest]\nmembers = ['app']\n"
++                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
++                "[[package]]\nname = 'misswheel'\nversion = '1.0'\n"
++                "source = { registry = 'https://pypi.org/simple' }\n"
++                "wheels = [{}]\n"
++            ),
++            "missing required 'hash'",
++        ),
++        (
++            (
++                "version = 1\n[manifest]\nmembers = ['app']\n"
++                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
++                "dependencies = 'bad'\n"
++            ),
++            "'dependencies' must be a list",
++        ),
++        (
++            (
++                "version = 1\n[manifest]\nmembers = ['app']\n"
++                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
++                "[[package]]\nname = 'pkg_a'\nversion = '1.0'\n"
++                "source = { registry = 'https://pypi.org/simple' }\n"
++                f"wheels = [{{ hash = 'sha256:{HASH_A}' }}]\n"
++                "[[package]]\nname = 'pkg-a'\nversion = '1.0'\n"
++                "source = { registry = 'https://pypi.org/simple' }\n"
++                f"wheels = [{{ hash = 'sha256:{HASH_A}' }}]\n"
++            ),
++            "Duplicate package entry",
++        ),
++        (
++            (
++                "version = 1\n[manifest]\nmembers = ['app', 'missing-member']\n"
++                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
++            ),
++            re.escape("missing from [[package]]"),
++        ),
++    ]
++    for idx, (content, pattern) in enumerate(bad_cases):
++        path = tmp_path / f"bad_{idx}.lock"
++        path.write_text(content, encoding="utf-8")
++        with pytest.raises(PythonDepAuditError, match=pattern):
++            parse_and_validate_uv_lock(path)
++
++
++def test_parse_and_validate_requirements_rejects_hostile_directives(
++    tmp_path: Path,
++) -> None:
++    """Security: reject -e, index-url, find-links, VCS/direct URLs, ranges, missing hash, ctrl."""
++    valid_req = tmp_path / "valid.txt"
++    valid_req.write_text(
++        f"# header comment\npillow==13.0.0 \\\n    --hash=sha256:{HASH_A} # inline comment\n",
++        encoding="utf-8",
++    )
++    parsed = parse_and_validate_requirements(valid_req)
++    assert len(parsed) == 1
++    assert parsed[0].normalized_name == "pillow"
++    assert parsed[0].version == "13.0.0"
++
++    bad_inputs: list[tuple[str, str]] = [
++        ("", "zero pinned package entries"),
++        ("pillow==13.0.0 \\\n", "unterminated line continuation"),
++        (f"-e ./local --hash=sha256:{HASH_A}\n", "forbidden pip option"),
++        (f"--index-url https://evil.test/simple\npillow==13.0.0 --hash=sha256:{HASH_A}\n", "URL"),
++        ("--extra-index-url=https://evil.test/simple\n", "URL"),
++        ("-i https://evil.test/simple\n", "URL"),
++        ("--find-links /tmp/wheels\n", "forbidden pip option"),
++        ("-f /tmp/wheels\n", "forbidden pip option"),
++        (f"pkg @ https://evil.test/a.whl --hash=sha256:{HASH_A}\n", "VCS or direct URL"),
++        (f"git+https://evil.test/repo.git#egg=pkg --hash=sha256:{HASH_A}\n", "VCS or direct URL"),
++        (f"pillow>=13.0.0 --hash=sha256:{HASH_A}\n", "strictly pinned"),
++        (f"pillow~=13.0 --hash=sha256:{HASH_A}\n", "strictly pinned"),
++        (f"pillow[webp]==13.0.0 --hash=sha256:{HASH_A}\n", "strictly pinned"),
++        ("pillow==13.0.0\n", "missing required --hash"),
++        ("pillow==13.0.0 --hash=sha512:abcd\n", "must use sha256:<64-hex>"),
++        (
++            (f"pillow==13.0.0 --hash=sha256:{HASH_A}\nPillow==13.0.0 --hash=sha256:{HASH_A}\n"),
++            "Duplicate package requirement",
++        ),
++        (f"pillow==13.0.0 --hash=sha256:{HASH_A}\x00\n", "forbidden control character"),
++        (f"pillow==13.0.0 --hash=sha256:{HASH_A}\x7f\n", "forbidden control character"),
++        (f"pillow==13.0.0 --hash=sha256:{HASH_A}\x85\n", "forbidden control character"),
++    ]
++    for idx, (text, pattern) in enumerate(bad_inputs):
++        req_file = tmp_path / f"bad_req_{idx}.txt"
++        req_file.write_text(text, encoding="utf-8")
++        with pytest.raises(PythonDepAuditError, match=pattern):
++            parse_and_validate_requirements(req_file)
++
++    with pytest.raises(PythonDepAuditError, match="lone surrogate"):
++        validate_clean_string("bad\ud800text", label="req")
++
++
++def test_cross_check_lock_and_requirements_detects_all_drift(tmp_path: Path) -> None:
++    """Negative: missing pkg, workspace leak, version drift, hash drift, and missing runtime dep."""
++    ws = _make_workspace(tmp_path)
++    lock_data = parse_and_validate_uv_lock(ws / "uv.lock")
++    good_reqs = parse_and_validate_requirements(
++        ws / ".ci-tmp" / "py-dep-audit" / "requirements.txt"
++    )
++    cross_check_lock_and_requirements(lock_data, good_reqs)
++
++    extra_req = tmp_path / "extra.txt"
++    extra_req.write_text(f"unknown-pkg==1.0.0 --hash=sha256:{HASH_A}\n", encoding="utf-8")
++    with pytest.raises(PythonDepAuditError, match=re.escape("missing from uv.lock")):
++        cross_check_lock_and_requirements(lock_data, parse_and_validate_requirements(extra_req))
++
++    ws_req = tmp_path / "ws_leak.txt"
++    ws_req.write_text(f"kanban-platform==0.0.0 --hash=sha256:{HASH_A}\n", encoding="utf-8")
++    with pytest.raises(PythonDepAuditError, match="Workspace member"):
++        cross_check_lock_and_requirements(lock_data, parse_and_validate_requirements(ws_req))
++
++    ver_req = tmp_path / "ver_drift.txt"
++    ver_req.write_text(
++        f"pillow==13.0.1 --hash=sha256:{HASH_A} --hash=sha256:{HASH_B}\n"
++        f"urllib3==2.5.0 --hash=sha256:{HASH_C}\n",
++        encoding="utf-8",
++    )
++    with pytest.raises(PythonDepAuditError, match="Version drift"):
++        cross_check_lock_and_requirements(lock_data, parse_and_validate_requirements(ver_req))
++
++    hash_req = tmp_path / "hash_drift.txt"
++    hash_req.write_text(
++        f"pillow==13.0.0 --hash=sha256:{HASH_A}\nurllib3==2.5.0 --hash=sha256:{HASH_C}\n",
++        encoding="utf-8",
++    )
++    with pytest.raises(PythonDepAuditError, match="SHA256 hash drift"):
++        cross_check_lock_and_requirements(lock_data, parse_and_validate_requirements(hash_req))
++
++    miss_req = tmp_path / "miss_dep.txt"
++    miss_req.write_text(
++        f"pillow==13.0.0 --hash=sha256:{HASH_A} --hash=sha256:{HASH_B}\n",
++        encoding="utf-8",
++    )
++    with pytest.raises(PythonDepAuditError, match=re.escape("missing from requirements.txt")):
++        cross_check_lock_and_requirements(lock_data, parse_and_validate_requirements(miss_req))
++
++
++def test_build_osv_scan_cmd_hardening_and_dind_volumes_from(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Security: hardened Docker flags, :ro mount, DinD --volumes-from, and digest pin."""
++    ws = _make_workspace(tmp_path)
++    req_path = ws / ".ci-tmp" / "py-dep-audit" / "requirements.txt"
++
++    with pytest.raises(PythonDepAuditError, match="SHA256-pinned"):
++        validate_pinned_osv_image("ghcr.io/google/osv-scanner:latest")
++
++    outside = tmp_path / "outside.txt"
++    outside.write_text("x", encoding="utf-8")
++    with pytest.raises(PythonDepAuditError, match="must live inside repository root"):
++        build_osv_scan_cmd(
++            repo_root=ws,
++            requirements_path=outside,
++            osv_image=OSV_SCANNER_IMAGE,
++        )
++
++    host_cmd = build_osv_scan_cmd(
++        repo_root=ws,
++        requirements_path=req_path,
++        osv_image=OSV_SCANNER_IMAGE,
++        use_volumes_from=False,
++    )
++    assert host_cmd[:4] == ["docker", "run", "--rm", "--security-opt=no-new-privileges:true"]
++    assert "--read-only" in host_cmd
++    assert "/tmp:rw,noexec,nosuid,size=64m" in host_cmd
++    assert f"{ws.resolve()}:/workspace:ro" in host_cmd
++    assert "requirements.txt:/workspace/.ci-tmp/py-dep-audit/requirements.txt" in host_cmd
++    assert OSV_SCANNER_IMAGE in host_cmd
++
++    monkeypatch.setattr("scripts.ci.python_dep_audit.socket.gethostname", lambda: "runner-42")
++    dind_cmd = build_osv_scan_cmd(
++        repo_root=ws,
++        requirements_path=req_path,
++        osv_image=OSV_SCANNER_IMAGE,
++        use_volumes_from=True,
++    )
++    assert "--volumes-from" in dind_cmd
++    assert "runner-42:ro" in dind_cmd
++    assert f"requirements.txt:{req_path.resolve()}" in dind_cmd
++    assert not any(arg == "runner-42" for arg in dind_cmd)
++
++
++def test_openvex_exact_filtering_and_offline_json_modes(
++    tmp_path: Path,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Positive & Negative: OpenVEX filters exact (ID, pkg, ver) only; others fail closed."""
++    ws = _make_workspace(
++        tmp_path,
++        statements=[
++            {
++                "vulnerability": {
++                    "name": "CVE-2026-137940",
++                    "aliases": ["GHSA-rr9w-vmjp-9cg9"],
++                },
++                "timestamp": "2026-12-26T02:00:00Z",
++                "products": [{"@id": "pkg:pypi/Pillow@13.0.0"}],
++                "status": "not_affected",
++                "justification": "vulnerable_code_not_in_execute_path",
++                "impact_statement": "ImageMath unused.",
++            },
++            {
++                "vulnerability": {"name": "CVE-2026-8888"},
++                "timestamp": "2026-12-26T02:00:00Z",
++                "products": [{"@id": "pkg:pypi/urllib3@2.5.0"}],
++                "status": "under_investigation",
++            },
++        ],
++    )
++    waivers = extract_not_affected_waivers(
++        json.loads((ws / "security" / "openvex.json").read_text(encoding="utf-8"))
++    )
++    assert ("CVE-2026-137940", "pillow", "13.0.0") in waivers
++    assert ("GHSA-rr9w-vmjp-9cg9", "pillow", "13.0.0") in waivers
++    assert ("CVE-2026-8888", "urllib3", "2.5.0") not in waivers
++
++    # Defensive PURL and malformed waiver extraction edge cases
++    assert extract_not_affected_waivers({"statements": "not-list"}) == set()
++    edge_waivers = extract_not_affected_waivers(
++        {
++            "statements": [
++                {
++                    "status": "not_affected",
++                    "vulnerability": {"name": "CVE-1", "aliases": [123, ""]},
++                    "products": [
++                        "not-a-dict",
++                        {"@id": "pkg:npm/lodash@4.17.21"},
++                        {"@id": "pkg:pypi/no-version"},
++                        {"@id": "pkg:pypi/empty@"},
++                        {"identifiers": {"purl": "pkg:pypi/good@1.2.3?arch=x86"}},
++                    ],
++                },
++                {"status": "not_affected", "vulnerability": "bad", "products": []},
++            ]
++        }
++    )
++    assert edge_waivers == {("CVE-1", "good", "1.2.3")}
++
++    waived_json = tmp_path / "waived.json"
++    waived_json.write_text(
++        json.dumps(
++            {
++                "results": [
++                    {
++                        "packages": [
++                            {
++                                "package": {
++                                    "name": "pillow",
++                                    "version": "13.0.0",
++                                    "ecosystem": "PyPI",
++                                },
++                                "vulnerabilities": [
++                                    {
++                                        "id": "GHSA-rr9w-vmjp-9cg9",
++                                        "aliases": ["CVE-2026-137940"],
++                                    }
++                                ],
++                            }
++                        ]
++                    }
++                ]
++            }
++        ),
++        encoding="utf-8",
++    )
++    rc_ok = main(
++        ["--repo-root", str(ws), "--offline-json", str(waived_json)],
++        env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr", "GITHUB_EVENT_NAME": "pull_request"},
++    )
++    assert rc_ok == 0
++    assert "0 unwaived, 1 waived via OpenVEX" in capsys.readouterr().out
++
++    unwaived = filter_findings_with_openvex(
++        [
++            OsvFinding(
++                "GHSA-rr9w-vmjp-9cg9",
++                ("CVE-2026-137940",),
++                "pillow",
++                "pillow",
++                "13.0.1",
++                "PyPI",
++            ),
++            OsvFinding("CVE-2026-8888", (), "urllib3", "urllib3", "2.5.0", "PyPI"),
++        ],
++        waivers,
++    )
++    assert len(unwaived) == 2
++
++    unwaived_json = tmp_path / "unwaived.json"
++    unwaived_json.write_text(
++        json.dumps(
++            {
++                "results": [
++                    {
++                        "packages": [
++                            {
++                                "package": {
++                                    "name": "urllib3",
++                                    "version": "2.5.0",
++                                    "ecosystem": "PyPI",
++                                },
++                                "vulnerabilities": [{"id": "CVE-2026-8888"}],
++                            }
++                        ]
++                    }
++                ]
++            }
++        ),
++        encoding="utf-8",
++    )
++    rc_fail = main(
++        ["--repo-root", str(ws), "--offline-json", str(unwaived_json)],
++        env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr"},
++    )
++    assert rc_fail == 1
++    assert "VULNERABILITY: CVE-2026-8888 in urllib3==2.5.0" in capsys.readouterr().err
++
++    with pytest.raises(PythonDepAuditError, match="Failed to parse OSV-Scanner JSON"):
++        parse_osv_json_findings("{bad")
++    with pytest.raises(PythonDepAuditError, match="containing a 'results' list"):
++        parse_osv_json_findings("{}")
++    for bad_pkg, bad_vuln in (
++        ({"name": "urllib3", "version": "2.5.0"}, {"id": ""}),
++        ({"name": "urllib3", "version": "2.5.0"}, {"id": None}),
++        ({"name": None, "version": "2.5.0"}, {"id": "CVE-2026-1"}),
++        ({"name": "urllib3", "version": None}, {"id": "CVE-2026-1"}),
++        ({"name": 123, "version": "2.5.0"}, {"id": "CVE-2026-1"}),
++    ):
++        with pytest.raises(PythonDepAuditError, match="missing required id"):
++            parse_osv_json_findings(
++                json.dumps(
++                    {
++                        "results": [
++                            {
++                                "packages": [
++                                    {
++                                        "package": bad_pkg,
++                                        "vulnerabilities": [bad_vuln],
++                                    }
++                                ]
++                            }
++                        ]
++                    }
++                )
++            )
++    assert (
++        parse_osv_json_findings(
++            json.dumps(
++                {
++                    "results": [
++                        "bad",
++                        {"packages": "bad"},
++                        {"packages": ["bad", {"package": "bad"}]},
++                        {
++                            "packages": [
++                                {
++                                    "package": {"name": "x", "version": "1.0"},
++                                    "vulnerabilities": ["bad"],
++                                }
++                            ]
++                        },
++                    ]
++                }
++            )
++        )
++        == []
++    )
++
++
++def test_run_python_dep_audit_live_runner_and_fail_closed_branches(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Positive & Negative: live Docker runner paths, DinD auto-detect, and fail-closed errors."""
++    ws = _make_workspace(tmp_path)
++    req_path = ws / ".ci-tmp" / "py-dep-audit" / "requirements.txt"
++    fake_dockerenv = tmp_path / ".dockerenv"
++    fake_dockerenv.write_text("", encoding="utf-8")
++    monkeypatch.setattr("scripts.ci.python_dep_audit.DOCKERENV_PATH", fake_dockerenv)
++    monkeypatch.setattr("scripts.ci.python_dep_audit.socket.gethostname", lambda: "dind-host")
++
++    # Verify _default_runner executes real argv vector safely without shell
++    proc_ok = _default_runner([sys.executable, "-c", "print('ok')"], cwd=ws, env={})
++    assert proc_ok.returncode == 0
++    assert proc_ok.stdout.strip() == "ok"
++
++    seen_cmds: list[list[str]] = []
++
++    def _pass_runner(
++        cmd: Sequence[str],
++        *,
++        cwd: Path,
++        env: Mapping[str, str],
++        check: bool = False,
++    ) -> subprocess.CompletedProcess[str]:
++        _ = (cwd, env, check)
++        seen_cmds.append(list(cmd))
++        return subprocess.CompletedProcess(list(cmd), 0, "", "")
++
++    rc_pass = main(
++        ["--repo-root", str(ws), "--requirements", str(req_path)],
++        env={"CI": "true", "CI_RUNNER_SANDBOX_MODE": "trusted-push", "GITHUB_EVENT_NAME": "push"},
++        runner=_pass_runner,
++    )
++    assert rc_pass == 0
++    assert "--volumes-from" in seen_cmds[0]
++
++    # Default --requirements resolution (omitting --requirements uses .ci-tmp/py-dep-audit)
++    rc_default_req = main(
++        ["--repo-root", str(ws)],
++        env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr"},
++        runner=_pass_runner,
++    )
++    assert rc_default_req == 0
++
++    waived_payload = json.dumps(
++        {
++            "results": [
++                {
++                    "packages": [
++                        {
++                            "package": {"name": "pillow", "version": "13.0.0", "ecosystem": "PyPI"},
++                            "vulnerabilities": [{"id": "CVE-2026-137940"}],
++                        }
++                    ]
++                }
++            ]
++        }
++    )
++
++    def _waived_exit1(
++        cmd: Sequence[str], *, cwd: Path, env: Mapping[str, str], check: bool = False
++    ) -> subprocess.CompletedProcess[str]:
++        _ = (cwd, env, check)
++        return subprocess.CompletedProcess(list(cmd), 1, waived_payload, "")
++
++    assert (
++        run_python_dep_audit(
++            PythonDepAuditConfig(
++                repo_root=ws,
++                lock_path=ws / "uv.lock",
++                requirements_path=req_path,
++                openvex_path=ws / "security" / "openvex.json",
++                osv_image=OSV_SCANNER_IMAGE,
++                sandbox_mode="ephemeral-pr",
++                use_volumes_from=False,
++            ),
++            runner=_waived_exit1,
++        )
++        == 0
++    )
++
++    def _empty_exit1(
++        cmd: Sequence[str], *, cwd: Path, env: Mapping[str, str], check: bool = False
++    ) -> subprocess.CompletedProcess[str]:
++        _ = (cwd, env, check)
++        return subprocess.CompletedProcess(list(cmd), 1, "", "scanner error")
++
++    with pytest.raises(PythonDepAuditError, match="empty JSON output"):
++        run_python_dep_audit(
++            PythonDepAuditConfig(
++                repo_root=ws,
++                lock_path=ws / "uv.lock",
++                requirements_path=req_path,
++                openvex_path=ws / "security" / "openvex.json",
++                osv_image=OSV_SCANNER_IMAGE,
++                sandbox_mode="ephemeral-pr",
++                use_volumes_from=False,
++            ),
++            runner=_empty_exit1,
++        )
++
++    def _zero_findings_exit1(
++        cmd: Sequence[str], *, cwd: Path, env: Mapping[str, str], check: bool = False
++    ) -> subprocess.CompletedProcess[str]:
++        _ = (cwd, env, check)
++        return subprocess.CompletedProcess(list(cmd), 1, '{"results": []}', "")
++
++    with pytest.raises(PythonDepAuditError, match="zero parseable findings"):
++        run_python_dep_audit(
++            PythonDepAuditConfig(
++                repo_root=ws,
++                lock_path=ws / "uv.lock",
++                requirements_path=req_path,
++                openvex_path=ws / "security" / "openvex.json",
++                osv_image=OSV_SCANNER_IMAGE,
++                sandbox_mode="ephemeral-pr",
++                use_volumes_from=False,
++            ),
++            runner=_zero_findings_exit1,
++        )
++
++    def _err_127(
++        cmd: Sequence[str], *, cwd: Path, env: Mapping[str, str], check: bool = False
++    ) -> subprocess.CompletedProcess[str]:
++        _ = (cwd, env, check)
++        return subprocess.CompletedProcess(list(cmd), 127, "", "docker error")
++
++    with pytest.raises(PythonDepAuditError, match="unexpected exit code 127"):
++        run_python_dep_audit(
++            PythonDepAuditConfig(
++                repo_root=ws,
++                lock_path=ws / "uv.lock",
++                requirements_path=req_path,
++                openvex_path=ws / "security" / "openvex.json",
++                osv_image=OSV_SCANNER_IMAGE,
++                sandbox_mode="ephemeral-pr",
++                use_volumes_from=False,
++            ),
++            runner=_err_127,
++        )
++
++    rc_bad_sandbox = main(
++        ["--repo-root", str(ws), "--validate-lock-only"],
++        env={"CI_RUNNER_SANDBOX_MODE": "trusted-push", "GITHUB_EVENT_NAME": "pull_request"},
++    )
++    assert rc_bad_sandbox == 1
++
++    with pytest.raises(PythonDepAuditError, match="requirements_path is required"):
++        run_python_dep_audit(
++            PythonDepAuditConfig(
++                repo_root=ws,
++                lock_path=ws / "uv.lock",
++                requirements_path=None,
++                openvex_path=ws / "security" / "openvex.json",
++                osv_image=OSV_SCANNER_IMAGE,
++                sandbox_mode="ephemeral-pr",
++            )
 +        )
