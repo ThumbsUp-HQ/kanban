@@ -262,12 +262,12 @@ export function MermaidBlockView({
             onClick={() => {
               setIsMobileViewerOpen(true);
             }}
-            aria-label="Tap to expand diagram"
           >
             <span className="docs-mobile-diagram-tap-icon" aria-hidden="true">
               ⤢
             </span>
             <span className="docs-mobile-diagram-tap-text">Tap to pan & zoom</span>
+            <span className="sr-only"> diagram</span>
           </button>
         </div>
       )}
@@ -304,6 +304,7 @@ export function MermaidBlockView({
           {mode === 'edit' && !readOnly ? (
             <textarea
               className="mermaid-block__textarea"
+              aria-label="Mermaid diagram source"
               value={currentSource}
               onChange={handleTextareaChange}
               rows={Math.max(4, currentSource.split('\n').length + 1)}

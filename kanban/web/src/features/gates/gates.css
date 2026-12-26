@@ -119,7 +119,7 @@
   align-self: flex-start;
   font-size: 0.75rem;
   font-weight: 500;
-  color: var(--accent-primary);
+  color: var(--accent-text);
   background: none;
   border: none;
   padding: 0;
@@ -128,7 +128,7 @@
 }
 
 .gate-popover__jump-link:hover {
-  color: var(--accent-primary, #1d4ed8);
+  color: var(--accent-text);
 }
 
 .gate-popover__hash-box {
@@ -511,7 +511,7 @@
 .gate-transcript-tab--active {
   background: var(--bg-accent-subtle, #eff6ff);
   border-color: var(--border-accent-subtle, #bfdbfe);
-  color: var(--accent-primary, #1d4ed8);
+  color: var(--accent-text);
   font-weight: 600;
 }
 

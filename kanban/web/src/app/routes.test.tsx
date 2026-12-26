@@ -863,7 +863,7 @@ describe('IssuesWorkspaceRoute', () => {
     );
 
     await waitFor(() => {
-      expect(document.title).toBe('404 - Page Not Found - kanban');
+      expect(document.title).toBe('404 - Page Not Found - 👍kanban');
     });
 
     unmount();

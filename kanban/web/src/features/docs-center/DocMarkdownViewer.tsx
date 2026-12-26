@@ -11,6 +11,7 @@ import {
   resolveChapterSlug,
   slugifyAnchor,
 } from './docsService';
+import * as wikiManifestMod from './wikiManifest';
 import {
   stripEmptyNamedAnchorsLinear,
   stripHtmlCommentsLinear,
@@ -22,6 +23,7 @@ export interface DocMarkdownViewerProps {
   className?: string | undefined;
   testId?: string | undefined;
   activeAnchor?: string | null | undefined;
+  eagerFirstImage?: boolean | undefined;
   onNavigateSection?: ((anchor: string) => void) | undefined;
   onNavigateDoc?: ((href: string) => void) | undefined;
 }
@@ -80,11 +82,35 @@ export function resolveSafeDocImageUrl(url: string): string | null {
   return null;
 }
 
+const DEFAULT_DOC_IMAGE_DIMENSIONS = { width: 1440, height: 900 } as const;
+
+export function resolveDocImageDimensions(safeSrc: string): { width: number; height: number } {
+  const rawDims = Reflect.get(wikiManifestMod, 'IMAGE_DIMENSIONS') as
+    | Record<string, { width: number; height: number }>
+    | undefined;
+  if (!rawDims || typeof rawDims !== 'object') {
+    return DEFAULT_DOC_IMAGE_DIMENSIONS;
+  }
+  const filename = safeSrc.split('/').pop() ?? '';
+  const candidate = rawDims[filename] ?? rawDims[safeSrc];
+  if (
+    candidate &&
+    typeof candidate.width === 'number' &&
+    candidate.width > 0 &&
+    typeof candidate.height === 'number' &&
+    candidate.height > 0
+  ) {
+    return { width: candidate.width, height: candidate.height };
+  }
+  return DEFAULT_DOC_IMAGE_DIMENSIONS;
+}
+
 export function renderInlineMarkdown(
   text: string,
   keyPrefix: string,
   onNavigateSection?: (anchor: string) => void,
   onNavigateDoc?: (href: string) => void,
+  imageCounter?: { count: number; eagerFirst?: boolean },
 ): ReactNode[] {
   const cleanText = stripEmptyNamedAnchorsLinear(text);
   const nodes: ReactNode[] = [];
@@ -118,13 +144,22 @@ export function renderInlineMarkdown(
       const safeSrc = resolveSafeDocImageUrl(imgSrc);
       if (safeSrc) {
         const altLabel = (imgAlt ?? '').trim();
+        const dims = resolveDocImageDimensions(safeSrc);
+        const isFirstEagerImage =
+          imageCounter?.eagerFirst === true && imageCounter.count === 0;
+        if (imageCounter) {
+          imageCounter.count += 1;
+        }
         nodes.push(
           <img
             key={`${keyPrefix}-img-${String(tokenIdx)}`}
             src={safeSrc}
             alt={altLabel.length > 0 ? altLabel : 'Documentation image'}
+            width={dims.width}
+            height={dims.height}
+            decoding="async"
+            loading={isFirstEagerImage ? 'eager' : 'lazy'}
             className="kb-doc-image"
-            loading="lazy"
             data-testid="doc-inline-image"
           />,
         );
@@ -323,6 +358,7 @@ function parseMarkdownTable(
   keyPrefix: string,
   onNavigateSection?: (anchor: string) => void,
   onNavigateDoc?: (href: string) => void,
+  imageCounter?: { count: number; eagerFirst?: boolean },
 ): JSX.Element | null {
   if (lines.length < 2) return null;
   /* v8 ignore next */
@@ -332,19 +368,43 @@ function parseMarkdownTable(
   const bodyLines = lines.slice(2); // skip separator line | :--- | :--- |
 
   const headers = splitTableCells(headerLine);
+  const headerSummary = headers
+    .map((h) => h.replace(/[`*_~[\]()]/g, '').trim())
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(', ');
+  const tableAriaLabel = headerSummary ? `Table: ${headerSummary}` : 'Documentation table';
+
+  const handleStatusKeyDown = (e: React.KeyboardEvent<HTMLSpanElement>): void => {
+    if (e.key === 'Escape') {
+      e.currentTarget.blur();
+    }
+  };
 
   return (
-    <div key={keyPrefix} className="kb-doc-table-container">
+    <div
+      key={keyPrefix}
+      className="kb-doc-table-container"
+      role="region"
+      aria-label={tableAriaLabel}
+      tabIndex={0}
+    >
       <table className="kb-doc-table">
         <thead>
           <tr className="kb-doc-tr">
             {headers.map((h, i) => (
-              <th key={`th-${String(i)}`} className="kb-doc-th" data-align={alignments[i]}>
+              <th
+                key={`th-${String(i)}`}
+                scope="col"
+                className="kb-doc-th"
+                data-align={alignments[i]}
+              >
                 {renderInlineMarkdown(
                   h,
                   `${keyPrefix}-th-${String(i)}`,
                   onNavigateSection,
                   onNavigateDoc,
+                  imageCounter,
                 )}
               </th>
             ))}
@@ -372,15 +432,21 @@ function parseMarkdownTable(
                           <span
                             className="kb-doc-status-token"
                             role="img"
+                            tabIndex={0}
                             aria-label={statusMeta.description}
                             title={statusMeta.description}
+                            data-tooltip={statusMeta.description}
+                            onKeyDown={handleStatusKeyDown}
                           >
                             {trimmedCell}
                           </span>
                         ) : (
                           <span
                             className="kb-doc-status-token kb-doc-status-token--fit"
+                            tabIndex={0}
                             title={statusMeta.description}
+                            data-tooltip={statusMeta.description}
+                            onKeyDown={handleStatusKeyDown}
                           >
                             <span role="img" aria-label={statusMeta.emoji}>
                               {statusMeta.emoji}
@@ -394,6 +460,7 @@ function parseMarkdownTable(
                           `${keyPrefix}-td-${String(rowIdx)}-${String(colIdx)}`,
                           onNavigateSection,
                           onNavigateDoc,
+                          imageCounter,
                         )
                       )}
                     </td>
@@ -413,6 +480,7 @@ export function DocMarkdownViewer({
   className = 'kb-doc-viewer',
   testId = 'kb-doc-viewer',
   activeAnchor,
+  eagerFirstImage = false,
   onNavigateSection,
   onNavigateDoc,
 }: DocMarkdownViewerProps): JSX.Element {
@@ -439,6 +507,10 @@ export function DocMarkdownViewer({
   let isNumberedList = false;
   let textLines: string[] = [];
   let blockIdx = 0;
+  const imageCounter = {
+    count: testId === 'kb-doc-details-body' ? 1 : 0,
+    eagerFirst: eagerFirstImage && testId !== 'kb-doc-details-body',
+  };
 
   const flushTextLines = (): void => {
     if (textLines.length === 0) return;
@@ -455,6 +527,7 @@ export function DocMarkdownViewer({
             `p-${String(blockIdx)}-${String(pIdx)}`,
             onNavigateSection,
             onNavigateDoc,
+            imageCounter,
           )}
         </p>,
       );
@@ -468,6 +541,7 @@ export function DocMarkdownViewer({
       `tbl-${String(blockIdx++)}`,
       onNavigateSection,
       onNavigateDoc,
+      imageCounter,
     );
     if (tableEl) {
       blocks.push(tableEl);
@@ -503,7 +577,13 @@ export function DocMarkdownViewer({
       }
       return paragraphs.map((p, idx) => (
         <p key={`${keySeed}-p-${String(idx)}`}>
-          {renderInlineMarkdown(p, `${keySeed}-p-${String(idx)}`, onNavigateSection, onNavigateDoc)}
+          {renderInlineMarkdown(
+            p,
+            `${keySeed}-p-${String(idx)}`,
+            onNavigateSection,
+            onNavigateDoc,
+            imageCounter,
+          )}
         </p>
       ));
     };
@@ -586,6 +666,7 @@ export function DocMarkdownViewer({
                 `${prefix}-${String(idx)}`,
                 onNavigateSection,
                 onNavigateDoc,
+                imageCounter,
               )}
               {entry.children[0] &&
                 renderListTree(
@@ -754,13 +835,20 @@ export function DocMarkdownViewer({
       const altText = standaloneImgMatch[1].trim();
       const safeSrc = resolveSafeDocImageUrl(standaloneImgMatch[2]);
       if (safeSrc) {
+        const dims = resolveDocImageDimensions(safeSrc);
+        const isFirstEagerImage =
+          imageCounter.eagerFirst && imageCounter.count === 0;
+        imageCounter.count += 1;
         blocks.push(
           <figure key={`fig-${String(blockIdx++)}`} className="kb-doc-figure">
             <img
               src={safeSrc}
               alt={altText || 'Documentation media'}
+              width={dims.width}
+              height={dims.height}
+              decoding="async"
+              loading={isFirstEagerImage ? 'eager' : 'lazy'}
               className="kb-doc-image"
-              loading="lazy"
               data-testid="doc-image"
             />
             {altText && (

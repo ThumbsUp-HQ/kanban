@@ -268,7 +268,7 @@
 
 .kb-workspace-dropdown-check,
 .kb-project-dropdown-check {
-  color: var(--accent-primary, #1d4ed8);
+  color: var(--accent-text, #1d4ed8);
   font-size: 12px;
   font-weight: 700;
   flex-shrink: 0;
@@ -291,7 +291,7 @@
   border-radius: var(--radius-sm, 4px);
   border: none;
   background: transparent;
-  color: var(--accent-primary, #1d4ed8);
+  color: var(--accent-text, #1d4ed8);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -355,6 +355,11 @@
 }
 
 .kb-sidebar-add-project-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
   background: transparent;
   border: 1px solid var(--border-subtle, #e5e7eb);
   border-radius: var(--radius-sm, 4px);

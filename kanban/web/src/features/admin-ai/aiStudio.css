@@ -399,7 +399,7 @@
   border-radius: 9999px;
   overflow: hidden;
   background-color: var(--bg-secondary);
-  color: var(--accent-primary);
+  color: var(--accent-text);
 }
 
 .kb-budget-progress::-webkit-progress-bar {
@@ -1129,7 +1129,7 @@
 .kb-ctx-mode-btn--active {
   border-color: var(--accent-primary);
   background: var(--bg-accent-subtle);
-  color: var(--accent-primary);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -1169,7 +1169,7 @@
 .kb-ctx-preset-btn--active {
   border-color: var(--accent-primary);
   background: var(--bg-accent-subtle);
-  color: var(--accent-primary);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -1189,7 +1189,7 @@
 
 .kb-context-badge--auto {
   background: var(--bg-accent-subtle);
-  color: var(--accent-primary);
+  color: var(--accent-text);
   border: 1px solid var(--border-subtle);
 }
 

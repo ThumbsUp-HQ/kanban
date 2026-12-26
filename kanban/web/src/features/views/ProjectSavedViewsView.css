@@ -66,7 +66,7 @@
 .kb-views-links-row a:hover {
   background: var(--bg-hover);
   border-color: var(--accent-primary);
-  color: var(--accent-primary);
+  color: var(--accent-text);
 }
 
 .kb-saved-views-list {
@@ -110,7 +110,7 @@
 }
 
 .kb-saved-view-title:hover {
-  color: var(--accent-primary);
+  color: var(--accent-text);
   text-decoration: underline;
 }
 
@@ -142,7 +142,7 @@
 
 .kb-view-badge--layout {
   background: var(--bg-hover);
-  color: var(--accent-primary);
+  color: var(--accent-text);
   border: 1px solid var(--border-subtle);
 }
 

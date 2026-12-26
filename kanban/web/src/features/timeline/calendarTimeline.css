@@ -144,7 +144,7 @@
 
 .calendar-day-cell--today .calendar-day-number {
   font-weight: 700;
-  color: var(--accent-primary);
+  color: var(--accent-text);
 }
 
 .calendar-today-badge {
@@ -203,7 +203,7 @@
   font-family: var(--font-mono, monospace);
   font-weight: 600;
   flex-shrink: 0;
-  color: var(--accent-primary);
+  color: var(--accent-text);
 }
 
 .calendar-issue-pill-summary {
@@ -218,7 +218,7 @@
   border: none;
   padding: 2px 4px;
   font-size: 0.75rem;
-  color: var(--accent-primary);
+  color: var(--accent-text);
   font-weight: 600;
   cursor: pointer;
   text-align: left;
@@ -534,7 +534,7 @@
   font-family: var(--font-mono, monospace);
   font-weight: 600;
   font-size: 0.8125rem;
-  color: var(--accent-primary);
+  color: var(--accent-text);
   text-decoration: none;
   flex-shrink: 0;
 }
@@ -640,7 +640,7 @@
 
 .timeline-scale-cell--today {
   font-weight: 700;
-  color: var(--accent-primary);
+  color: var(--accent-text);
   background: rgba(37, 99, 235, 0.05);
 }
 

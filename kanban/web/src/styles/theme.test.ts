@@ -123,6 +123,12 @@ describe('Semantic Theme and Color Contrast (theme.css)', () => {
       expect(ratio).toBeGreaterThanOrEqual(4.5);
     });
 
+    it('--accent-text on --bg-surface and --bg-canvas >= 4.5:1', () => {
+      expect(getPairRatio(lightProps, '--accent-text', '--bg-surface')).toBeGreaterThanOrEqual(4.5);
+      expect(getPairRatio(lightProps, '--accent-text', '--bg-canvas')).toBeGreaterThanOrEqual(4.5);
+      expect(getPairRatio(lightProps, '--accent-text', '--bg-hover')).toBeGreaterThanOrEqual(4.5);
+    });
+
     it('--warn-fg on --warn-bg >= 4.5:1', () => {
       const ratio = getPairRatio(lightProps, '--warn-fg', '--warn-bg');
       expect(ratio).toBeGreaterThanOrEqual(4.5);
@@ -153,6 +159,12 @@ describe('Semantic Theme and Color Contrast (theme.css)', () => {
     it('--accent-primary-fg on --accent-primary >= 4.5:1', () => {
       const ratio = getPairRatio(darkProps, '--accent-primary-fg', '--accent-primary');
       expect(ratio).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it('--accent-text on --bg-surface, --bg-canvas, and --bg-hover >= 4.5:1', () => {
+      expect(getPairRatio(darkProps, '--accent-text', '--bg-surface')).toBeGreaterThanOrEqual(4.5);
+      expect(getPairRatio(darkProps, '--accent-text', '--bg-canvas')).toBeGreaterThanOrEqual(4.5);
+      expect(getPairRatio(darkProps, '--accent-text', '--bg-hover')).toBeGreaterThanOrEqual(4.5);
     });
 
     it('--warn-fg on --warn-bg >= 4.5:1', () => {

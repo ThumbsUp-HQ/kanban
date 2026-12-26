@@ -25,6 +25,7 @@ import React, {
   type WheelEvent as ReactWheelEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useFocusTrap } from '../drawer/useFocusTrap';
 import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
@@ -76,9 +77,6 @@ export function DocsMobileDiagramTrigger({
       className={`docs-mobile-diagram-trigger-wrap ${className}`.trim()}
       data-testid={testId}
       onClick={onExpand}
-      role="button"
-      tabIndex={0}
-      aria-label={label}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -95,12 +93,12 @@ export function DocsMobileDiagramTrigger({
           e.stopPropagation();
           onExpand();
         }}
-        aria-label="Tap to expand diagram in full screen"
       >
         <span className="docs-mobile-diagram-tap-icon" aria-hidden="true">
           ⤢
         </span>
         <span className="docs-mobile-diagram-tap-text">Tap to pan & zoom</span>
+        <span className="sr-only"> ({label})</span>
       </button>
     </div>
   );
@@ -153,26 +151,13 @@ function DocsMobileDiagramModal({
   const isDraggingRef = useRef<boolean>(false);
   const touchCountRef = useRef<number>(0);
 
-  // Focus management and Escape key dismissal
-  useEffect(() => {
-    const prevActiveElement = document.activeElement as HTMLElement | null;
-    requestAnimationFrame(() => {
-      closeButtonRef.current?.focus();
-    });
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      prevActiveElement?.focus();
-    };
-  }, [onClose]);
+  // Focus trap, initial focus, focus restoration, and Escape key dismissal
+  useFocusTrap(true, overlayRef, {
+    autoFocus: true,
+    initialFocusRef: closeButtonRef,
+    restoreFocus: true,
+    onEscape: onClose,
+  });
 
   // Apply CSSOM transform directly to satisfy CSP style-src 'self' (zero inline style attributes)
   useEffect(() => {

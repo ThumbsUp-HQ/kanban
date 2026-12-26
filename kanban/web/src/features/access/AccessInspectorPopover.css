@@ -236,9 +236,9 @@
 }
 
 .access-inspector__badge--admin {
-  background-color: #eff6ff;
-  color: #1d4ed8;
-  border-color: #bfdbfe;
+  background-color: var(--bg-accent-subtle, #eff6ff);
+  color: var(--accent-text, #1d4ed8);
+  border-color: var(--border-accent-subtle, #bfdbfe);
 }
 
 .access-inspector__badge--edit {

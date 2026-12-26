@@ -115,6 +115,24 @@ function resolveInitialFocusTarget(
   return firstBodyControl ?? focusables[0] ?? container;
 }
 
+function hasHigherLayerOverlay(
+  container: HTMLElement | null,
+  includePopovers: boolean,
+): boolean {
+  const helpEl = document.querySelector('.kb-help-drawer, .kb-help-drawer-backdrop');
+  if (helpEl && (!container || (helpEl !== container && !helpEl.contains(container)))) {
+    return true;
+  }
+  const webSudoEl = document.querySelector('.kb-websudo-modal-backdrop');
+  if (webSudoEl && (!container || (webSudoEl !== container && !webSudoEl.contains(container)))) {
+    return true;
+  }
+  if (includePopovers && document.querySelector('.field-help-hint-popover, .emoji-hint-popup')) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Traps Tab and Shift+Tab navigation within containerRef when active,
  * enforces layered Escape ordering, and optionally manages initial/restored focus.
@@ -175,12 +193,9 @@ export function useFocusTrap(
     }
 
     const handleKeyDown = (e: KeyboardEvent): void => {
+      const container = containerRef.current;
       if (e.key === 'Escape') {
-        if (
-          document.querySelector(
-            '.kb-help-drawer, .kb-help-drawer-backdrop, .kb-websudo-modal-backdrop, .field-help-hint-popover, .emoji-hint-popup',
-          )
-        ) {
+        if (hasHigherLayerOverlay(container, true)) {
           return;
         }
         if (e.defaultPrevented) {
@@ -197,10 +212,9 @@ export function useFocusTrap(
       if (e.key !== 'Tab') {
         return;
       }
-      if (document.querySelector('.kb-help-drawer, .kb-help-drawer-backdrop, .kb-websudo-modal-backdrop')) {
+      if (hasHigherLayerOverlay(container, false)) {
         return;
       }
-      const container = containerRef.current;
       if (!container) {
         return;
       }

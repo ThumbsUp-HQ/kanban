@@ -40,7 +40,7 @@ describe('LdapLoginForm (KB-P3-35)', () => {
     );
 
     const userInput = screen.getByLabelText<HTMLInputElement>(/Username/i);
-    const pwdInput = screen.getByLabelText<HTMLInputElement>(/Password/i);
+    const pwdInput = screen.getByLabelText<HTMLInputElement>(/^Password$/i);
 
     fireEvent.change(userInput, { target: { value: 'alice' } });
     fireEvent.change(pwdInput, { target: { value: 'SecretPass123!' } });
@@ -82,7 +82,7 @@ describe('LdapLoginForm (KB-P3-35)', () => {
     );
 
     const userInput = screen.getByLabelText(/Username/i);
-    const pwdInput = screen.getByLabelText<HTMLInputElement>(/Password/i);
+    const pwdInput = screen.getByLabelText<HTMLInputElement>(/^Password$/i);
 
     fireEvent.change(userInput, { target: { value: 'bob' } });
     fireEvent.change(pwdInput, { target: { value: 'BadPassword123!' } });
@@ -143,7 +143,7 @@ describe('LdapLoginForm (KB-P3-35)', () => {
     );
 
     fireEvent.change(screen.getByLabelText(/Username/i), { target: { value: 'alice' } });
-    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'pwd' } });
+    fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'pwd' } });
 
     const form = screen.getByRole('button', { name: /Sign in to Corp AD/i }).closest('form');
     expect(form).not.toBeNull();
@@ -179,7 +179,7 @@ describe('LdapLoginForm (KB-P3-35)', () => {
     );
 
     fireEvent.change(screen.getByLabelText(/Username/i), { target: { value: 'alice' } });
-    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'pwd' } });
+    fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'pwd' } });
 
     const form = screen.getByRole('button', { name: /Sign in to Corp AD/i }).closest('form');
     expect(form).not.toBeNull();
@@ -200,7 +200,7 @@ describe('LdapLoginForm (KB-P3-35)', () => {
         onCollapse={vi.fn()}
       />,
     );
-    const pwdInput = screen.getByLabelText<HTMLInputElement>(/Password/i);
+    const pwdInput = screen.getByLabelText<HTMLInputElement>(/^Password$/i);
     expect(pwdInput.type).toBe('password');
     const toggleBtn = screen.getByRole('button', { name: /Show/i });
     fireEvent.click(toggleBtn);

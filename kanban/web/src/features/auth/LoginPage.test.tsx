@@ -212,7 +212,7 @@ describe('LoginPage (KB-P3-35)', () => {
     fireEvent.click(ldapBtn);
 
     expect(screen.getByLabelText(/Username/i)).toBeDefined();
-    expect(screen.getByLabelText(/Password/i)).toBeDefined();
+    expect(screen.getByLabelText(/^Password$/i)).toBeDefined();
 
     // Toggle collapse
     fireEvent.click(ldapBtn);
@@ -221,7 +221,7 @@ describe('LoginPage (KB-P3-35)', () => {
     // Re-expand and submit
     fireEvent.click(ldapBtn);
     fireEvent.change(screen.getByLabelText(/Username/i), { target: { value: 'alice' } });
-    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'AliceSecret123!' } });
+    fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'AliceSecret123!' } });
 
     fireEvent.click(
       screen.getByRole('button', { name: /Sign in to Corporate Active Directory/i }),
@@ -271,7 +271,7 @@ describe('LoginPage (KB-P3-35)', () => {
     fireEvent.change(screen.getByLabelText(/Local Administrator Username/i), {
       target: { value: 'admin' },
     });
-    fireEvent.change(screen.getByLabelText(/Password/i), {
+    fireEvent.change(screen.getByLabelText(/^Password$/i), {
       target: { value: 'valid-password' },
     });
 
@@ -343,7 +343,7 @@ describe('LoginPage (KB-P3-35)', () => {
     fireEvent.change(screen.getByLabelText(/Local Administrator Username/i), {
       target: { value: 'admin' },
     });
-    fireEvent.change(screen.getByLabelText(/Password/i), {
+    fireEvent.change(screen.getByLabelText(/^Password$/i), {
       target: { value: 'valid-password' },
     });
 
@@ -381,7 +381,7 @@ describe('LoginPage (KB-P3-35)', () => {
     fireEvent.change(screen.getByLabelText(/Local Administrator Username/i), {
       target: { value: 'admin' },
     });
-    fireEvent.change(screen.getByLabelText(/Password/i), {
+    fireEvent.change(screen.getByLabelText(/^Password$/i), {
       target: { value: 'valid-password' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Sign in as Local Administrator/i }));
@@ -519,7 +519,7 @@ describe('LoginPage (KB-P3-35)', () => {
     fireEvent.change(screen.getByLabelText(/Local Administrator Username/i), {
       target: { value: 'admin' },
     });
-    fireEvent.change(screen.getByLabelText(/Password/i), {
+    fireEvent.change(screen.getByLabelText(/^Password$/i), {
       target: { value: 'valid-password' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Sign in as Local Administrator/i }));
@@ -653,7 +653,7 @@ describe('LoginPage (KB-P3-35)', () => {
     fireEvent.change(screen.getByLabelText(/Local Administrator Username/i), {
       target: { value: 'admin' },
     });
-    fireEvent.change(screen.getByLabelText(/Password/i), {
+    fireEvent.change(screen.getByLabelText(/^Password$/i), {
       target: { value: 'valid-password' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Sign in as Local Administrator/i }));
@@ -739,7 +739,7 @@ describe('LoginPage (KB-P3-35)', () => {
       screen.getByRole('button', { name: /Sign in with Corporate Active Directory/i }),
     );
     fireEvent.change(screen.getByLabelText(/Username/i), { target: { value: 'alice' } });
-    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'pwd' } });
+    fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'pwd' } });
     fireEvent.click(
       screen.getByRole('button', { name: /Sign in to Corporate Active Directory/i }),
     );

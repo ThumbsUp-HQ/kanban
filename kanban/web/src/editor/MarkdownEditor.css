@@ -247,7 +247,7 @@ pre.kb-code-block code {
 }
 
 .ProseMirror a.kb-link {
-  color: var(--accent-primary);
+  color: var(--accent-text);
   text-decoration: underline;
 }
 
@@ -355,7 +355,7 @@ pre.kb-code-block code {
 
 .kb-editor__tool-btn.is-active {
   background-color: var(--bg-hover, rgba(88, 166, 255, 0.2));
-  color: var(--accent-primary, #58a6ff);
+  color: var(--accent-text);
   border-color: var(--accent-primary, #58a6ff);
 }
 

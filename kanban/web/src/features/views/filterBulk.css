@@ -187,7 +187,7 @@
 .filter-facet-option--active {
   background: var(--bg-hover);
   font-weight: 600;
-  color: var(--accent-primary);
+  color: var(--accent-text);
 }
 
 .filter-chips-row {

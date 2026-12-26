@@ -402,17 +402,18 @@ export function LoginPage({
   const hasLocalAdmin = safeCards.some((c) => c.provider_kind === 'LOCAL_ADMIN');
 
   return (
-    <main
-      id="main"
-      tabIndex={-1}
-      className="auth-container"
-      data-testid="login-page"
-      aria-labelledby="login-title"
-    >
+    <>
       <a href="#main" className="kb-skip-link">
         Skip to content
       </a>
-      <div className="auth-panel">
+      <main
+        id="main"
+        tabIndex={-1}
+        className="auth-container"
+        data-testid="login-page"
+        aria-labelledby="login-title"
+      >
+        <div className="auth-panel">
         <header className="auth-header">
           <div className="auth-header-title-row">
             <EmojiHint
@@ -648,5 +649,6 @@ export function LoginPage({
         )}
       </div>
     </main>
+    </>
   );
 }

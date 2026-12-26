@@ -18,6 +18,7 @@ import {
   setPasskeyPreferred,
 } from './webauthn';
 import { copyToClipboard } from '../../utils/clipboard';
+import { handleRovingTablistKeyDown } from '../../utils/rovingTablist';
 import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
 import { AgentQuickSetupCard } from '../../components/onboarding/AgentQuickSetupCard';
 import {
@@ -495,19 +496,20 @@ export function SetupClaimPage({
   };
 
   return (
-    <main
-      id="main"
-      tabIndex={-1}
-      className="auth-container"
-      data-testid="setup-claim-page"
-      aria-labelledby="setup-title"
-    >
+    <>
       <a href="#main" className="kb-skip-link">
         Skip to content
       </a>
-      <div
-        className={`auth-panel${tokenValid && currentStep === 4 ? ' auth-panel--onboarding-levels' : ''}`}
+      <main
+        id="main"
+        tabIndex={-1}
+        className="auth-container"
+        data-testid="setup-claim-page"
+        aria-labelledby="setup-title"
       >
+        <div
+          className={`auth-panel${tokenValid && currentStep === 4 ? ' auth-panel--onboarding-levels' : ''}`}
+        >
         <header className="auth-header">
           <div className="auth-header-title-row">
             <EmojiHint
@@ -769,21 +771,32 @@ export function SetupClaimPage({
               the workspace.
             </p>
 
-            <div className="auth-tablist" role="tablist">
+            <div
+              className="auth-tablist"
+              role="tablist"
+              aria-label="Two-factor enrollment methods"
+              onKeyDown={handleRovingTablistKeyDown}
+            >
               <button
+                id="setup-mfa-tab-webauthn"
                 type="button"
                 role="tab"
                 className="auth-tab"
                 aria-selected={enrollMethod === 'webauthn'}
+                aria-controls="setup-mfa-tabpanel"
+                tabIndex={enrollMethod === 'webauthn' ? 0 : -1}
                 onClick={() => { setEnrollMethod('webauthn'); }}
               >
                 Passkey (Recommended)
               </button>
               <button
+                id="setup-mfa-tab-totp"
                 type="button"
                 role="tab"
                 className="auth-tab"
                 aria-selected={enrollMethod === 'totp'}
+                aria-controls="setup-mfa-tabpanel"
+                tabIndex={enrollMethod === 'totp' ? 0 : -1}
                 onClick={() => {
                   setEnrollMethod('totp');
                   if (!totpEnrollData) {
@@ -796,7 +809,11 @@ export function SetupClaimPage({
             </div>
 
             {enrollMethod === 'webauthn' ? (
-              <div>
+              <div
+                id="setup-mfa-tabpanel"
+                role="tabpanel"
+                aria-labelledby="setup-mfa-tab-webauthn"
+              >
                 {isPlainHttp ? (
                   <p className="auth-alert auth-alert--spacious">
                     Passkeys require HTTPS. When accessing over plain HTTP, please use the Authenticator App tab.
@@ -825,7 +842,11 @@ export function SetupClaimPage({
                 )}
               </div>
             ) : (
-              <div>
+              <div
+                id="setup-mfa-tabpanel"
+                role="tabpanel"
+                aria-labelledby="setup-mfa-tab-totp"
+              >
                 {totpEnrollData ? (
                   <form onSubmit={(e) => { void handleVerifyTotpEnroll(e); }}>
                     <p className="auth-label">Manual Setup Key:</p>
@@ -986,5 +1007,6 @@ export function SetupClaimPage({
         )}
       </div>
     </main>
+    </>
   );
 }

@@ -1061,7 +1061,7 @@
 }
 
 .kb-personal-settings-link {
-  color: var(--accent-primary);
+  color: var(--accent-text);
   text-decoration: underline;
   font-size: var(--text-sm);
   font-weight: 500;

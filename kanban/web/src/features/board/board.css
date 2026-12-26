@@ -501,7 +501,7 @@
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 0.8125rem;
   font-weight: 600;
-  color: var(--accent-primary);
+  color: var(--accent-text);
   text-decoration: none;
 }
 
@@ -630,7 +630,7 @@
 }
 
 .board-card-summary-link:hover .board-card-summary {
-  color: var(--accent-primary);
+  color: var(--accent-text);
 }
 
 .board-card-summary {

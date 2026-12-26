@@ -107,7 +107,7 @@
 }
 
 .activity-tab--active .activity-tab__badge {
-  color: var(--accent-primary);
+  color: var(--accent-text);
 }
 
 /* Activity Feed Container */
@@ -185,7 +185,7 @@
   background: none;
   border: none;
   padding: 0;
-  color: var(--accent-primary);
+  color: var(--accent-text);
   font-size: 12px;
   cursor: pointer;
   text-decoration: underline;
@@ -400,7 +400,7 @@
 .reaction-pill--active {
   background: rgba(59, 130, 246, 0.15);
   border-color: var(--accent-primary);
-  color: var(--accent-primary);
+  color: var(--accent-text);
 }
 
 .reaction-pill__emoji {
@@ -646,7 +646,7 @@
 
 .composer-suggestion__handle {
   font-weight: 500;
-  color: var(--accent-primary);
+  color: var(--accent-text);
   font-family: var(--font-mono, monospace);
 }
 

@@ -30,7 +30,7 @@
 }
 
 .kb-personal-tab--active {
-  color: var(--accent-primary, #1d4ed8);
+  color: var(--accent-text);
   border-bottom-color: var(--accent-primary, #1d4ed8);
   font-weight: 600;
 }
@@ -209,7 +209,7 @@
 .kb-toast-mode-btn--active {
   border-color: var(--accent-primary);
   background-color: var(--bg-accent-subtle, rgba(29, 78, 216, 0.1));
-  color: var(--accent-primary);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -797,7 +797,7 @@
 .kb-trophy-pin-btn--pinned {
   background-color: var(--bg-accent-subtle, rgba(29, 78, 216, 0.12));
   border-color: var(--accent-primary);
-  color: var(--accent-primary);
+  color: var(--accent-text);
 }
 
 [data-theme='dark'] .kb-trophy-pin-btn--pinned {

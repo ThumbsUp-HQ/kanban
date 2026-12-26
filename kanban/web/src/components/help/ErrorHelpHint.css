@@ -16,7 +16,7 @@
   gap: 4px;
   font-size: 0.8125rem;
   font-weight: 500;
-  color: var(--brand-primary, #2563eb);
+  color: var(--accent-text);
   background: transparent;
   border: none;
   cursor: pointer;
@@ -28,7 +28,7 @@
 }
 
 .kb-error-help-doc-link:hover {
-  color: var(--brand-primary-hover, #1d4ed8);
+  color: var(--accent-text);
   background-color: var(--bg-hover, rgba(37, 99, 235, 0.08));
 }
 

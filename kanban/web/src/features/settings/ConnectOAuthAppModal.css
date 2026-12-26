@@ -276,7 +276,7 @@
 }
 
 .kb-connect-oauth-tab-active {
-  color: var(--kb-color-accent, #58a6ff);
+  color: var(--accent-text);
   border-bottom-color: var(--kb-color-accent, #58a6ff);
   font-weight: 600;
 }

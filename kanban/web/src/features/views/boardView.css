@@ -133,7 +133,7 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--accent-primary, #3b82f6);
+  color: var(--accent-text);
   margin-bottom: 2px;
   display: block;
 }
@@ -218,7 +218,7 @@
 .touch-reorder-state-option--selected {
   border-color: var(--accent-primary, #3b82f6);
   background: rgba(59, 130, 246, 0.08);
-  color: var(--accent-primary, #3b82f6);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -263,7 +263,7 @@
 .touch-reorder-rank-btn--active {
   border-color: var(--accent-primary, #3b82f6);
   background: rgba(59, 130, 246, 0.08);
-  color: var(--accent-primary, #3b82f6);
+  color: var(--accent-text);
   font-weight: 600;
 }
 

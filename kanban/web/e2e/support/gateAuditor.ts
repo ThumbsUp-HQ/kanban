@@ -643,9 +643,22 @@ export async function scanAccessibleNamesAndAria(page: Page): Promise<AriaViolat
       const placeholder = ((el as HTMLInputElement).placeholder || '').trim();
       const value = ((el as HTMLInputElement).value || '').trim();
       const imgAlt = el.querySelector('img')?.getAttribute('alt')?.trim() ?? '';
+      const hasAssociatedLabel =
+        Boolean(el.closest('label')?.textContent.trim()) ||
+        Boolean(
+          el.id &&
+            document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent.trim(),
+        );
 
       const hasName = Boolean(
-        text || ariaLabel || ariaLabelledBy || title || placeholder || value || imgAlt,
+        text ||
+          ariaLabel ||
+          ariaLabelledBy ||
+          title ||
+          placeholder ||
+          value ||
+          imgAlt ||
+          hasAssociatedLabel,
       );
 
       if (!hasName) {

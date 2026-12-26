@@ -17,7 +17,7 @@
 }
 
 .drawer-story__link {
-  color: var(--accent-primary);
+  color: var(--accent-text);
   text-decoration: none;
   font-weight: 500;
   padding: var(--space-1) var(--space-2);

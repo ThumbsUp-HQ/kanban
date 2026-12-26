@@ -235,7 +235,7 @@
 
 .custom-field-badge--info {
   background-color: var(--bg-accent-subtle, #eff6ff);
-  color: var(--brand-primary, #1d4ed8);
+  color: var(--accent-text);
   border-color: var(--border-accent-subtle, #bfdbfe);
 }
 
@@ -281,7 +281,7 @@
 
 /* URL link */
 .custom-field-url-link {
-  color: var(--accent-primary, #1d4ed8);
+  color: var(--accent-text);
   text-decoration: underline;
   font-size: 12px;
 }
@@ -349,7 +349,7 @@
 
 .custom-field-severity--low {
   background-color: var(--bg-accent-subtle, #eff6ff);
-  color: var(--brand-primary, #1d4ed8);
+  color: var(--accent-text);
   border-color: var(--border-accent-subtle, #bfdbfe);
 }
 
@@ -424,7 +424,7 @@
   padding: 12px 16px 8px;
   font-size: 13px;
   font-weight: 500;
-  color: var(--accent-primary);
+  color: var(--accent-text);
   text-decoration: none;
 }
 
@@ -571,7 +571,7 @@
 }
 
 .custom-fields-tab-btn--active {
-  color: var(--accent-primary);
+  color: var(--accent-text);
   border-bottom-color: var(--accent-primary);
   font-weight: 600;
 }
@@ -599,7 +599,7 @@
 .custom-field-copy-btn {
   border: none;
   background: transparent;
-  color: var(--accent-primary, #1d4ed8);
+  color: var(--accent-text);
   font-size: 11px;
   cursor: pointer;
   padding: 0;
@@ -1629,7 +1629,7 @@ pre.custom-field-test-logs,
 }
 
 .custom-field-callout-link {
-  color: var(--accent-primary);
+  color: var(--accent-text);
   text-decoration: underline;
   font-weight: var(--font-semibold);
   margin-left: var(--space-1);

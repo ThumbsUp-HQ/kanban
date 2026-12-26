@@ -220,7 +220,7 @@
 }
 
 .kb-settings-tab.kb-settings-tab-active {
-  color: var(--brand-primary, #2563eb);
+  color: var(--accent-text);
   border-bottom-color: var(--brand-primary, #2563eb);
   font-weight: 600;
 }

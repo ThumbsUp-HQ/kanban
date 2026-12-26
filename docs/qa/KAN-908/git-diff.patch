@@ -1,0 +1,5119 @@
+diff --git a/kanban/web/e2e/a11y/audit-remediation.spec.ts b/kanban/web/e2e/a11y/audit-remediation.spec.ts
+new file mode 100644
+index 00000000..1bc6a2d8
+--- /dev/null
++++ b/kanban/web/e2e/a11y/audit-remediation.spec.ts
+@@ -0,0 +1,301 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++/**
++ * Playwright E2E & Multi-Viewport Visual Proof Suite for KAN-908
++ * (`[KB-AUDIT-A11Y-01]` - 24 WCAG 2.2 AA, Contrast, Focus-Trap, ARIA, SEO, Image Sizing & CLS Remediations).
++ *
++ * Run:
++ *   QA_TICKET_ID=KAN-908 pnpm --dir kanban/web exec playwright test e2e/a11y/audit-remediation.spec.ts \
++ *     --project=desktop --project=tablet-portrait --project=mobile
++ */
++
++import type { Page } from '@playwright/test';
++import { test, expect } from '../support/test';
++import { mockApi, loadFixture, type MockHandlers } from '../support/mockApi';
++import { annotatedScreenshot } from '../support/annotate';
++import {
++  scanLandmarksAndHeadings,
++  scanAccessibleNamesAndAria,
++  scanElementContrast,
++  scanHorizontalOverflow,
++  scanFocusVisibleIndicators,
++} from '../support/gateAuditor';
++
++function getUnauthLoginMocks(): MockHandlers {
++  return {
++    'GET /api/v1/auth/cards': loadFixture('auth-cards-kan'),
++    'GET /api/v1/auth/session': {
++      json: {
++        authenticated: false,
++        mfa_pending: false,
++      },
++    },
++    'GET /api/v1/setup/status': {
++      json: {
++        initialized: true,
++        is_initialized: true,
++        requires_setup: false,
++      },
++    },
++    'GET /api/v1/system/status': loadFixture('system-status-prod'),
++  };
++}
++
++function getDocsMocks(): MockHandlers {
++  return {
++    'GET /api/v1/me': loadFixture('me-adam'),
++    'GET /api/v1/auth/me': loadFixture('me-adam'),
++    'GET /api/v1/system/status': loadFixture('system-status-prod'),
++    'POST /api/v1/achievements/events': { json: { ok: true } },
++    'GET /api/v1/achievements/me': { json: { unlocked: [] } },
++  };
++}
++
++async function applyTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
++  await page.evaluate((t) => {
++    document.documentElement.setAttribute('data-theme', t);
++    try {
++      localStorage.setItem('kb:theme', t);
++    } catch {
++      // localStorage unavailable
++    }
++  }, theme);
++  await page.waitForTimeout(80);
++}
++
++test.describe('KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation', () => {
++  for (const theme of ['light', 'dark'] as const) {
++    const idxPrefix = theme === 'light' ? '01' : '02';
++
++    test(`${idxPrefix}a: /login (${theme}) - WCAG 2.5.3 AuthCardButton, skip link, password toggle ARIA, SEO meta & contrast`, async ({
++      page,
++    }, testInfo) => {
++      await mockApi(page, getUnauthLoginMocks());
++      await page.goto('/login');
++      await page.waitForSelector('[data-testid="login-page"]', { state: 'visible' });
++      await applyTheme(page, theme);
++
++      // Verify reconciled 👍kanban title and index.html SEO / preload / favicon metadata
++      await expect(page).toHaveTitle('Login - 👍kanban');
++      const headAudit = await page.evaluate(() => {
++        const desc = document.querySelector('meta[name="description"]')?.getAttribute('content') ?? '';
++        const themeColors = document.querySelectorAll('meta[name="theme-color"]').length;
++        const fontPreload = document.querySelector(
++          'link[rel="preload"][href="/fonts/InterVariable.woff2"][as="font"]',
++        );
++        const iconLink = document.querySelector('link[rel="icon"]');
++        const noscript = document.querySelector('noscript');
++        const mainEl = document.getElementById('main');
++        const skipLink = document.querySelector('a.kb-skip-link');
++        return {
++          hasDesc: desc.length > 30,
++          themeColors,
++          hasFontPreload: Boolean(fontPreload),
++          iconHref: iconLink?.getAttribute('href'),
++          iconType: iconLink?.getAttribute('type'),
++          hasNoscript: Boolean(noscript),
++          skipOutsideMain: Boolean(mainEl && skipLink && !mainEl.contains(skipLink)),
++        };
++      });
++      expect(headAudit.hasDesc).toBe(true);
++      expect(headAudit.themeColors).toBeGreaterThanOrEqual(1);
++      expect(headAudit.hasFontPreload).toBe(true);
++      expect(headAudit.iconHref).toBe('/favicon.svg');
++      expect(headAudit.iconType).toBe('image/svg+xml');
++      expect(headAudit.hasNoscript).toBe(true);
++      expect(headAudit.skipOutsideMain).toBe(true);
++
++      // Verify /favicon.svg serves valid SVG with image/svg+xml
++      const favResp = await page.request.get('/favicon.svg');
++      expect(favResp.status()).toBe(200);
++      expect(favResp.headers()['content-type']).toContain('image/svg+xml');
++
++      // Verify AuthCardButton has zero contradicting aria-label (WCAG 2.5.3)
++      const firstCardBtn = page.locator('.auth-card-list .auth-card-button').first();
++      await expect(firstCardBtn).toBeVisible();
++      expect(await firstCardBtn.getAttribute('aria-label')).toBeNull();
++
++      // Expand Local Admin disclosure and verify password toggle aria-pressed + target size
++      const localDisclosure = page.locator('.auth-disclosure-trigger');
++      if ((await localDisclosure.count()) > 0) {
++        await localDisclosure.click();
++        const toggleBtn = page.locator('.auth-toggle-visibility-btn').first();
++        await expect(toggleBtn).toBeVisible();
++        await expect(toggleBtn).toHaveAttribute('aria-pressed', 'false');
++        await expect(toggleBtn).toHaveAttribute('aria-label', 'Show password');
++        const box = await toggleBtn.boundingBox();
++        const minExpected = testInfo.project.name === 'desktop' ? 24 : 44;
++        expect(box?.width ?? 0).toBeGreaterThanOrEqual(minExpected);
++        expect(box?.height ?? 0).toBeGreaterThanOrEqual(minExpected);
++      }
++
++      expect(await scanLandmarksAndHeadings(page)).toEqual([]);
++      expect(await scanAccessibleNamesAndAria(page)).toEqual([]);
++      expect(await scanElementContrast(page, ['h1', 'p', 'button', 'label', 'input'], '#main')).toEqual(
++        [],
++      );
++      const overflow = await scanHorizontalOverflow(page);
++      expect(overflow.overflows, overflow.offendingElements.join('; ')).toBe(false);
++
++      // Collapse Local Admin disclosure (if expanded) and scroll to top for crisp visual framing
++      if ((await localDisclosure.count()) > 0) {
++        await localDisclosure.click();
++      }
++      await page.evaluate(() => {
++        window.scrollTo({ top: 0, behavior: 'auto' });
++      });
++      await page.waitForTimeout(50);
++
++      await annotatedScreenshot(page, testInfo, {
++        name: `${idxPrefix}-login-a11y-${theme}`,
++        annotations: [
++          {
++            selector: '.auth-card-list .auth-card-button',
++            label: 'AuthCardButton WCAG 2.5.3 sr-only prefix',
++            badgeOffset: { dx: 0, dy: -12 },
++          },
++          {
++            selector: '#login-title',
++            label: `Login surface (${theme} theme, AA contrast)`,
++            badgeAnchor: 'right',
++          },
++        ],
++      });
++    });
++
++    test(`${idxPrefix}b: /docs/getting-started (${theme}) - single H1, >=24px heading anchors, eager image dims, combobox & focus ring`, async ({
++      page,
++    }, testInfo) => {
++      await mockApi(page, getDocsMocks());
++      await page.goto('/docs/getting-started');
++      await page.waitForSelector('[data-testid="docs-center-page"]', { state: 'visible' });
++      await applyTheme(page, theme);
++
++      // Single <h1> and no contradicting aria-label on logo
++      await expect(page.locator('h1')).toHaveCount(1);
++      const logo = page.locator('a.kb-docs-logo');
++      expect(await logo.getAttribute('aria-label')).toBeNull();
++
++      // Search input combobox ARIA + focus-visible ring
++      const searchInput = page.locator('[data-testid="docs-search-input"]');
++      await expect(searchInput).toHaveAttribute('role', 'combobox');
++      expect(await scanFocusVisibleIndicators(page, ['.kb-docs-search-input'])).toEqual([]);
++
++      // Heading anchor target size >= 24x24px (>= 44x44px on coarse pointer projects)
++      const firstAnchor = page.locator('.kb-doc-anchor-link').first();
++      await firstAnchor.scrollIntoViewIfNeeded();
++      const anchorBox = await firstAnchor.boundingBox();
++      const minAnchor = testInfo.project.name === 'desktop' ? 24 : 44;
++      expect(anchorBox?.width ?? 0).toBeGreaterThanOrEqual(minAnchor);
++      expect(anchorBox?.height ?? 0).toBeGreaterThanOrEqual(minAnchor);
++
++      // Above-the-fold / first doc image eager load + explicit width/height/decoding
++      const docImages = page.locator('img.kb-doc-image');
++      if ((await docImages.count()) > 0) {
++        const firstImg = docImages.first();
++        await expect(firstImg).toHaveAttribute('loading', 'eager');
++        await expect(firstImg).toHaveAttribute('decoding', 'async');
++        const imgMetrics = await firstImg.evaluate((img: HTMLImageElement) => ({
++          attrW: Number(img.getAttribute('width') ?? 0),
++          attrH: Number(img.getAttribute('height') ?? 0),
++          naturalWidth: img.naturalWidth,
++        }));
++        expect(imgMetrics.attrW).toBeGreaterThan(0);
++        expect(imgMetrics.attrH).toBeGreaterThan(0);
++        expect(imgMetrics.naturalWidth).toBeGreaterThan(0);
++      }
++
++      // Scroll back to top for clean visual framing
++      await page.evaluate(() => {
++        window.scrollTo({ top: 0, behavior: 'auto' });
++      });
++      await page.waitForTimeout(60);
++
++      expect(await scanLandmarksAndHeadings(page)).toEqual([]);
++      expect(await scanAccessibleNamesAndAria(page)).toEqual([]);
++      expect(
++        await scanElementContrast(
++          page,
++          ['h1', 'h2', 'h3', 'a.kb-doc-link', '.kb-doc-anchor-link', 'button'],
++          '[data-testid="docs-center-page"]',
++        ),
++      ).toEqual([]);
++      const overflow = await scanHorizontalOverflow(page);
++      expect(overflow.overflows, overflow.offendingElements.join('; ')).toBe(false);
++
++      await annotatedScreenshot(page, testInfo, {
++        name: `${idxPrefix}-docs-getting-started-${theme}`,
++        annotations: [
++          {
++            selector: 'a.kb-docs-logo',
++            label: 'Docs logo without conflicting aria-label',
++            badgeAnchor: 'right',
++          },
++          {
++            selector: '[data-testid="docs-search-input"]',
++            label: 'ARIA 1.2 combobox with visible focus ring',
++            badgeOffset: { dx: -26, dy: 6 },
++          },
++          {
++            selector: 'h1.kb-doc-h1',
++            label: `Single page H1 (${theme} theme)`,
++            badgeOffset: { dx: 0, dy: -22 },
++          },
++        ],
++      });
++    });
++
++    test(`${idxPrefix}c: /docs/feature-comparison (${theme}) - table scope="col", region ARIA, focusable status tokens & CLS stability`, async ({
++      page,
++    }, testInfo) => {
++      await mockApi(page, getDocsMocks());
++      await page.goto('/docs/feature-comparison');
++      await page.waitForSelector('[data-testid="docs-center-page"]', { state: 'visible' });
++      await applyTheme(page, theme);
++
++      await expect(page.locator('h1')).toHaveCount(1);
++
++      const firstTableRegion = page.locator('.kb-doc-table-container').first();
++      await firstTableRegion.scrollIntoViewIfNeeded();
++      await expect(firstTableRegion).toHaveAttribute('role', 'region');
++      await expect(firstTableRegion).toHaveAttribute('tabindex', '0');
++
++      const firstTh = firstTableRegion.locator('th.kb-doc-th').first();
++      await expect(firstTh).toHaveAttribute('scope', 'col');
++
++      const firstStatusToken = firstTableRegion.locator('.kb-doc-status-token').first();
++      await expect(firstStatusToken).toHaveAttribute('tabindex', '0');
++      const tokenBox = await firstStatusToken.boundingBox();
++      expect(tokenBox?.width ?? 0).toBeGreaterThanOrEqual(24);
++      expect(tokenBox?.height ?? 0).toBeGreaterThanOrEqual(24);
++
++      expect(await scanLandmarksAndHeadings(page)).toEqual([]);
++      expect(await scanAccessibleNamesAndAria(page)).toEqual([]);
++      expect(
++        await scanElementContrast(
++          page,
++          ['h1', 'h2', 'th', 'a.kb-doc-link'],
++          '[data-testid="docs-center-page"]',
++        ),
++      ).toEqual([]);
++      const overflow = await scanHorizontalOverflow(page);
++      expect(overflow.overflows, overflow.offendingElements.join('; ')).toBe(false);
++
++      await annotatedScreenshot(page, testInfo, {
++        name: `${idxPrefix}-docs-feature-comparison-${theme}`,
++        annotations: [
++          {
++            selector: '.kb-doc-table-container',
++            label: `Focusable table region with scope=col (${theme})`,
++          },
++          {
++            selector: '.kb-doc-status-token',
++            label: 'Stabilized >=28px status token with keyboard tooltip',
++            badgeAnchor: 'right',
++          },
++        ],
++      });
++    });
++  }
++});
+diff --git a/kanban/web/e2e/qa/kan-313-tab-title-screenshots.spec.ts b/kanban/web/e2e/qa/kan-313-tab-title-screenshots.spec.ts
+index 466fcd9c..0fb60b0d 100644
+--- a/kanban/web/e2e/qa/kan-313-tab-title-screenshots.spec.ts
++++ b/kanban/web/e2e/qa/kan-313-tab-title-screenshots.spec.ts
+@@ -173,8 +173,8 @@ test.describe('KAN-313 Visual Proofs: Browser Tab Title & DOM Verification Acros
+     await page.waitForLoadState('networkidle');
+ 
+     // Title assertion
+-    await expect(page).toHaveTitle('Work Items - Platform Core - kanban');
+-    expect(await page.title()).toBe('Work Items - Platform Core - kanban');
++    await expect(page).toHaveTitle('Work Items - Platform Core - 👍kanban');
++    expect(await page.title()).toBe('Work Items - Platform Core - 👍kanban');
+ 
+     await page.screenshot({
+       path: resolve(SCREENSHOT_DIR, '01-desktop-board-title-light.png'),
+@@ -196,8 +196,8 @@ test.describe('KAN-313 Visual Proofs: Browser Tab Title & DOM Verification Acros
+     await page.waitForLoadState('networkidle');
+ 
+     // Title assertion
+-    await expect(page).toHaveTitle('Work Items - Platform Core - kanban');
+-    expect(await page.title()).toBe('Work Items - Platform Core - kanban');
++    await expect(page).toHaveTitle('Work Items - Platform Core - 👍kanban');
++    expect(await page.title()).toBe('Work Items - Platform Core - 👍kanban');
+ 
+     await page.screenshot({
+       path: resolve(SCREENSHOT_DIR, '02-desktop-board-title-dark.png'),
+@@ -240,8 +240,8 @@ test.describe('KAN-313 Visual Proofs: Browser Tab Title & DOM Verification Acros
+     await page.waitForLoadState('networkidle');
+ 
+     // Title assertion
+-    await expect(page).toHaveTitle('Docs - kanban: Executive Architecture and System Overview - kanban');
+-    expect(await page.title()).toBe('Docs - kanban: Executive Architecture and System Overview - kanban');
++    await expect(page).toHaveTitle('Docs - kanban: Executive Architecture and System Overview - 👍kanban');
++    expect(await page.title()).toBe('Docs - kanban: Executive Architecture and System Overview - 👍kanban');
+ 
+     await page.screenshot({
+       path: resolve(SCREENSHOT_DIR, '04-mobile-portrait-docs-center-title.png'),
+diff --git a/kanban/web/e2e/sample/harness.spec.ts b/kanban/web/e2e/sample/harness.spec.ts
+index 67c348d2..51d2d886 100644
+--- a/kanban/web/e2e/sample/harness.spec.ts
++++ b/kanban/web/e2e/sample/harness.spec.ts
+@@ -14,7 +14,7 @@ test.describe('E2E Harness Smoke and Guard Proofs', () => {
+     const cspHeader = response?.headers()['content-security-policy'] ?? '';
+     expect(cspHeader).toBe(PRODUCTION_CSP);
+ 
+-    await expect(page).toHaveTitle('kanban');
++    await expect(page).toHaveTitle('👍kanban');
+     const appRoot = page.locator('[data-testid="app-root"]');
+     await expect(appRoot).toBeVisible();
+ 
+diff --git a/kanban/web/e2e/support/gateAuditor.ts b/kanban/web/e2e/support/gateAuditor.ts
+index d6c00ebd..364b3cb1 100644
+--- a/kanban/web/e2e/support/gateAuditor.ts
++++ b/kanban/web/e2e/support/gateAuditor.ts
+@@ -643,9 +643,22 @@ export async function scanAccessibleNamesAndAria(page: Page): Promise<AriaViolat
+       const placeholder = ((el as HTMLInputElement).placeholder || '').trim();
+       const value = ((el as HTMLInputElement).value || '').trim();
+       const imgAlt = el.querySelector('img')?.getAttribute('alt')?.trim() ?? '';
++      const hasAssociatedLabel =
++        Boolean(el.closest('label')?.textContent.trim()) ||
++        Boolean(
++          el.id &&
++            document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent.trim(),
++        );
+ 
+       const hasName = Boolean(
+-        text || ariaLabel || ariaLabelledBy || title || placeholder || value || imgAlt,
++        text ||
++          ariaLabel ||
++          ariaLabelledBy ||
++          title ||
++          placeholder ||
++          value ||
++          imgAlt ||
++          hasAssociatedLabel,
+       );
+ 
+       if (!hasName) {
+diff --git a/kanban/web/index.html b/kanban/web/index.html
+index dfb40d27..5c28499a 100644
+--- a/kanban/web/index.html
++++ b/kanban/web/index.html
+@@ -3,11 +3,25 @@
+   <head>
+     <meta charset="UTF-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+-    <link rel="icon" href="/favicon.ico" type="image/svg+xml" />
++    <meta
++      name="description"
++      content="👍kanban: Open-source, Security-First, Agent-First Kanban, ticketing, and knowledge platform with multi-card SSO, passkeys, and native MCP."
++    />
++    <meta name="theme-color" content="#1d4ed8" media="(prefers-color-scheme: light)" />
++    <meta name="theme-color" content="#0d0f13" media="(prefers-color-scheme: dark)" />
++    <link
++      rel="preload"
++      href="/fonts/InterVariable.woff2"
++      as="font"
++      type="font/woff2"
++      crossorigin
++    />
++    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+     <link rel="manifest" href="/manifest.json" />
+-    <title>kanban</title>
++    <title>👍kanban</title>
+   </head>
+   <body>
++    <noscript>JavaScript is required to run 👍kanban.</noscript>
+     <div id="root"></div>
+     <script type="module" src="/src/main.tsx"></script>
+   </body>
+diff --git a/kanban/web/public/favicon.svg b/kanban/web/public/favicon.svg
+new file mode 100644
+index 00000000..93b4db50
+--- /dev/null
++++ b/kanban/web/public/favicon.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">👍</text></svg>
+diff --git a/kanban/web/src/api/__tests__/websudoReplay.test.tsx b/kanban/web/src/api/__tests__/websudoReplay.test.tsx
+index b75717ba..8d4025b0 100644
+--- a/kanban/web/src/api/__tests__/websudoReplay.test.tsx
++++ b/kanban/web/src/api/__tests__/websudoReplay.test.tsx
+@@ -512,28 +512,28 @@ describe('WebSudoModalHost and Dirty Keepalive (KAN-404)', () => {
+     });
+ 
+     const modal = screen.getByTestId('websudo-stepup-modal');
+-    const buttons = modal.querySelectorAll('button');
+-    const firstBtn = buttons[0];
+-    const lastBtn = buttons[buttons.length - 1];
+-    if (!firstBtn || !lastBtn) {
+-      throw new Error('Buttons not found in modal');
++    const focusables = modal.querySelectorAll<HTMLElement>('a[href], button');
++    const firstFocusable = focusables[0];
++    const lastFocusable = focusables[focusables.length - 1];
++    if (!firstFocusable || !lastFocusable) {
++      throw new Error('Focusable elements not found in modal');
+     }
+ 
+-    // Focus last button and press Tab -> should wrap to first
+-    lastBtn.focus();
++    // Focus last element and press Tab -> should wrap to first focusable (StudioDocLink)
++    lastFocusable.focus();
+     fireEvent.keyDown(window, { key: 'Tab' });
+-    expect(document.activeElement).toBe(firstBtn);
++    expect(document.activeElement).toBe(firstFocusable);
+ 
+-    // Focus first button and press Shift+Tab -> should wrap to last
+-    firstBtn.focus();
++    // Focus first element and press Shift+Tab -> should wrap to last focusable
++    firstFocusable.focus();
+     fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+-    expect(document.activeElement).toBe(lastBtn);
++    expect(document.activeElement).toBe(lastFocusable);
+ 
+     // Non-boundary Tab presses should not wrap
+-    firstBtn.focus();
++    firstFocusable.focus();
+     fireEvent.keyDown(window, { key: 'Tab' });
+-    // Tab without Shift when on non-last button does not wrap
+-    lastBtn.focus();
++    // Tab without Shift when on non-last element does not wrap
++    lastFocusable.focus();
+     fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+ 
+     // Press Escape -> should dismiss
+@@ -920,10 +920,10 @@ describe('AdminStudioSubnav Sudo Pill (KAN-404)', () => {
+     });
+ 
+     const modal = screen.getByTestId('websudo-stepup-modal');
+-    const buttons = modal.querySelectorAll('button');
+-    const firstBtn = buttons[0];
+-    const middleBtn = buttons[1];
+-    const lastBtn = buttons[buttons.length - 1];
++    const focusables = modal.querySelectorAll<HTMLElement>('a[href], button');
++    const firstFocusable = focusables[0];
++    const middleBtn = focusables[1];
++    const lastFocusable = focusables[focusables.length - 1];
+ 
+     // Non-Tab non-Escape key (line 133 false branch)
+     fireEvent.keyDown(window, { key: 'ArrowDown' });
+@@ -937,23 +937,23 @@ describe('AdminStudioSubnav Sudo Pill (KAN-404)', () => {
+     middleBtn?.focus();
+     fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+ 
+-    // Tab with Shift on last button (line 144 false branch)
+-    lastBtn?.focus();
++    // Tab with Shift on last element (line 144 false branch)
++    lastFocusable?.focus();
+     fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+ 
+-    // Tab without Shift on first button (line 147 false branch)
+-    firstBtn?.focus();
++    // Tab without Shift on first element (line 147 false branch)
++    firstFocusable?.focus();
+     fireEvent.keyDown(window, { key: 'Tab', shiftKey: false });
+ 
+-    // Tab without Shift on last button -> wraps to first
+-    lastBtn?.focus();
+-    fireEvent.keyDown(lastBtn ?? window, { key: 'Tab', shiftKey: false });
+-    expect(document.activeElement).toBe(firstBtn);
++    // Tab without Shift on last element -> wraps to first focusable
++    lastFocusable?.focus();
++    fireEvent.keyDown(lastFocusable ?? window, { key: 'Tab', shiftKey: false });
++    expect(document.activeElement).toBe(firstFocusable);
+ 
+-    // Tab with Shift on first button -> wraps to last
+-    firstBtn?.focus();
+-    fireEvent.keyDown(firstBtn ?? window, { key: 'Tab', shiftKey: true });
+-    expect(document.activeElement).toBe(lastBtn);
++    // Tab with Shift on first element -> wraps to last focusable
++    firstFocusable?.focus();
++    fireEvent.keyDown(firstFocusable ?? window, { key: 'Tab', shiftKey: true });
++    expect(document.activeElement).toBe(lastFocusable);
+ 
+     // Complete step-up successfully to verify replay with x-kb-aal2-expires-at header
+     fireEvent.click(screen.getByTestId('mock-mfa-success-btn'));
+diff --git a/kanban/web/src/app/AppShell.css b/kanban/web/src/app/AppShell.css
+index 02e9dba9..95833f61 100644
+--- a/kanban/web/src/app/AppShell.css
++++ b/kanban/web/src/app/AppShell.css
+@@ -6,6 +6,7 @@
+     "sidebar topbar"
+     "sidebar main";
+   height: 100vh;
++  height: 100dvh;
+   width: 100vw;
+   overflow: hidden;
+   background: var(--bg-canvas, #141619);
+@@ -13,25 +14,6 @@
+   font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+ }
+ 
+-/* Visually Hidden Skip Link */
+-.kb-skip-link {
+-  position: absolute;
+-  top: -9999px;
+-  left: 16px;
+-  background: var(--accent-primary);
+-  color: #ffffff;
+-  padding: 8px 16px;
+-  border-radius: var(--radius-md, 6px);
+-  z-index: 10000;
+-  text-decoration: none;
+-  font-size: 13px;
+-  font-weight: 600;
+-}
+-
+-.kb-skip-link:focus {
+-  top: 16px;
+-}
+-
+ .kb-app-shell > .kb-sidebar {
+   grid-area: sidebar;
+ }
+@@ -1009,7 +991,7 @@
+   font-weight: 800;
+   line-height: 1;
+   letter-spacing: -0.04em;
+-  color: var(--kb-color-accent, var(--accent-primary, #2563eb));
++  color: var(--accent-text, #1d4ed8);
+   margin-bottom: 16px;
+ }
+ 
+diff --git a/kanban/web/src/app/Breadcrumb.css b/kanban/web/src/app/Breadcrumb.css
+index 772c7d0c..303dfceb 100644
+--- a/kanban/web/src/app/Breadcrumb.css
++++ b/kanban/web/src/app/Breadcrumb.css
+@@ -229,7 +229,7 @@
+ }
+ 
+ .kb-breadcrumb-project-menu-check {
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-weight: 700;
+   flex-shrink: 0;
+ }
+@@ -283,7 +283,9 @@
+   color: var(--fg-secondary);
+   cursor: pointer;
+   padding: 0;
+-  display: flex;
++  min-width: 24px;
++  min-height: 24px;
++  display: inline-flex;
+   align-items: center;
+   justify-content: center;
+   font-size: 16px;
+@@ -293,6 +295,13 @@
+   color: var(--fg-primary);
+ }
+ 
++@media (max-width: 767px), (pointer: coarse) {
++  .kb-breadcrumb-back-btn {
++    min-width: var(--tap-min, 44px);
++    min-height: var(--tap-min, 44px);
++  }
++}
++
+ @media (max-width: 767px) {
+   .kb-breadcrumb {
+     min-width: 0;
+diff --git a/kanban/web/src/app/CommandPalette.tsx b/kanban/web/src/app/CommandPalette.tsx
+index 72a1eca5..a433d817 100644
+--- a/kanban/web/src/app/CommandPalette.tsx
++++ b/kanban/web/src/app/CommandPalette.tsx
+@@ -29,6 +29,7 @@ import {
+   isTopLevelOverlayOpen,
+   useBackdropDismiss,
+ } from '../hooks/useBackdropDismiss';
++import { useFocusTrap } from '../features/drawer/useFocusTrap';
+ import './CommandPalette.css';
+ 
+ export interface CommandOption {
+@@ -119,7 +120,6 @@ export function CommandPalette({
+   const [liveSearchResults, setLiveSearchResults] = useState<CommandOption[]>([]);
+   const inputRef = useRef<HTMLInputElement>(null);
+   const dialogRef = useRef<HTMLDivElement>(null);
+-  const previousFocusRef = useRef<HTMLElement | null>(null);
+ 
+   const navigate = useNavigate();
+   const themeContext = useTheme();
+@@ -227,40 +227,25 @@ export function CommandPalette({
+     isOpen,
+   ]);
+ 
+-  // Restore focus on close
+-  useEffect(() => {
+-    if (isOpen) {
+-      previousFocusRef.current = document.activeElement as HTMLElement | null;
+-      const timer = setTimeout(() => {
+-        setQuery('');
+-        setSelectedIndex(0);
+-        inputRef.current?.focus();
+-      }, 0);
+-      return () => {
+-        clearTimeout(timer);
+-      };
+-    } else if (previousFocusRef.current) {
+-      previousFocusRef.current.focus();
+-      previousFocusRef.current = null;
+-    }
+-  }, [isOpen]);
++  useFocusTrap(isOpen, dialogRef, {
++    autoFocus: true,
++    initialFocusRef: inputRef,
++    restoreFocus: true,
++    onEscape: onClose,
++  });
+ 
+-  // Global Escape handler when palette is open
+   useEffect(() => {
+     if (!isOpen) {
+       return;
+     }
+-    const handleGlobalEscape = (e: globalThis.KeyboardEvent): void => {
+-      if (e.key === 'Escape') {
+-        e.preventDefault();
+-        onClose();
+-      }
+-    };
+-    window.addEventListener('keydown', handleGlobalEscape);
++    const timer = setTimeout(() => {
++      setQuery('');
++      setSelectedIndex(0);
++    }, 0);
+     return () => {
+-      window.removeEventListener('keydown', handleGlobalEscape);
++      clearTimeout(timer);
+     };
+-  }, [isOpen, onClose]);
++  }, [isOpen]);
+ 
+   // Extract cached issues from TanStack cache if not provided via prop
+   const issuesFromCache = useMemo<CachedIssue[]>(() => {
+@@ -896,15 +881,15 @@ export function CommandPalette({
+         );
+       }
+     } else if (e.key === 'Enter') {
++      const target = e.target as HTMLElement | null;
++      if (target?.classList.contains('kb-palette-close-btn')) {
++        return;
++      }
+       e.preventDefault();
+       const selected = filteredOptions[selectedIndex];
+       if (selected) {
+         executeOption(selected);
+       }
+-    } else if (e.key === 'Tab') {
+-      // Focus trap within the dialog
+-      e.preventDefault();
+-      inputRef.current?.focus();
+     }
+   };
+ 
+diff --git a/kanban/web/src/app/LayoutSwitcher.css b/kanban/web/src/app/LayoutSwitcher.css
+index d27e8f77..477eb7ae 100644
+--- a/kanban/web/src/app/LayoutSwitcher.css
++++ b/kanban/web/src/app/LayoutSwitcher.css
+@@ -68,20 +68,30 @@
+   border: 1px solid var(--border-subtle, #333842);
+   border-radius: var(--radius-md, 6px);
+   padding: var(--space-1, 4px) var(--space-3, 12px);
++  min-width: 24px;
++  min-height: 24px;
+   cursor: pointer;
+   font-size: 13px;
+-  display: flex;
++  display: inline-flex;
+   align-items: center;
++  justify-content: center;
+   gap: 6px;
+ }
+ 
++@media (max-width: 767px), (pointer: coarse) {
++  .kb-layout-switcher-mobile-btn {
++    min-width: var(--tap-min, 44px);
++    min-height: var(--tap-min, 44px);
++  }
++}
++
+ @media (max-width: 640px) {
+   .kb-layout-switcher-prefix {
+     display: none;
+   }
+ 
+   .kb-layout-switcher-mobile-btn {
+-    padding: 2px 6px;
++    padding: 4px 8px;
+     font-size: 11px;
+     gap: 4px;
+   }
+diff --git a/kanban/web/src/app/ShortcutsCheatSheetModal.tsx b/kanban/web/src/app/ShortcutsCheatSheetModal.tsx
+index 7c1c89d1..fff02bf1 100644
+--- a/kanban/web/src/app/ShortcutsCheatSheetModal.tsx
++++ b/kanban/web/src/app/ShortcutsCheatSheetModal.tsx
+@@ -3,11 +3,12 @@
+  * Accessible modal displaying comprehensive keyboard navigation and action shortcuts.
+  */
+ 
+-import React, { useEffect, useRef, type JSX } from 'react';
++import React, { useRef, type JSX } from 'react';
+ import {
+   isTopLevelOverlayOpen,
+   useBackdropDismiss,
+ } from '../hooks/useBackdropDismiss';
++import { useFocusTrap } from '../features/drawer/useFocusTrap';
+ import { getModKeyLabel } from './shortcuts';
+ import './ShortcutsCheatSheetModal.css';
+ 
+@@ -45,33 +46,12 @@ export function ShortcutsCheatSheetModal({
+   onClose,
+ }: ShortcutsCheatSheetModalProps): JSX.Element | null {
+   const dialogRef = useRef<HTMLDivElement>(null);
+-  const previousActiveElementRef = useRef<HTMLElement | null>(null);
+ 
+-  useEffect(() => {
+-    if (isOpen) {
+-      previousActiveElementRef.current = document.activeElement as HTMLElement | null;
+-      dialogRef.current?.focus();
+-    } else if (previousActiveElementRef.current) {
+-      previousActiveElementRef.current.focus();
+-      previousActiveElementRef.current = null;
+-    }
+-  }, [isOpen]);
+-
+-  useEffect(() => {
+-    if (!isOpen) return;
+-
+-    function handleKeyDown(e: KeyboardEvent): void {
+-      if (e.key === 'Escape') {
+-        e.preventDefault();
+-        onClose();
+-      }
+-    }
+-
+-    window.addEventListener('keydown', handleKeyDown);
+-    return () => {
+-      window.removeEventListener('keydown', handleKeyDown);
+-    };
+-  }, [isOpen, onClose]);
++  useFocusTrap(isOpen, dialogRef, {
++    autoFocus: true,
++    restoreFocus: true,
++    onEscape: onClose,
++  });
+ 
+   const backdropDismissProps = useBackdropDismiss(onClose, {
+     enabled: isOpen,
+diff --git a/kanban/web/src/app/Sidebar.css b/kanban/web/src/app/Sidebar.css
+index 88d827dd..ef3f6e28 100644
+--- a/kanban/web/src/app/Sidebar.css
++++ b/kanban/web/src/app/Sidebar.css
+@@ -268,7 +268,7 @@
+ 
+ .kb-workspace-dropdown-check,
+ .kb-project-dropdown-check {
+-  color: var(--accent-primary, #1d4ed8);
++  color: var(--accent-text, #1d4ed8);
+   font-size: 12px;
+   font-weight: 700;
+   flex-shrink: 0;
+@@ -291,7 +291,7 @@
+   border-radius: var(--radius-sm, 4px);
+   border: none;
+   background: transparent;
+-  color: var(--accent-primary, #1d4ed8);
++  color: var(--accent-text, #1d4ed8);
+   font-size: 12px;
+   font-weight: 600;
+   cursor: pointer;
+@@ -355,6 +355,11 @@
+ }
+ 
+ .kb-sidebar-add-project-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-width: 24px;
++  min-height: 24px;
+   background: transparent;
+   border: 1px solid var(--border-subtle, #e5e7eb);
+   border-radius: var(--radius-sm, 4px);
+diff --git a/kanban/web/src/app/Topbar.css b/kanban/web/src/app/Topbar.css
+index edd0f3f2..4fd11777 100644
+--- a/kanban/web/src/app/Topbar.css
++++ b/kanban/web/src/app/Topbar.css
+@@ -81,7 +81,8 @@
+ }
+ 
+ .kb-topbar-new-issue-btn:focus-visible {
+-  outline: none;
++  outline: 2px solid transparent;
++  outline-offset: 2px;
+   box-shadow: 0 0 0 2px var(--focus-ring);
+ }
+ 
+@@ -131,10 +132,11 @@
+   border-color: var(--focus-ring);
+   background: var(--bg-secondary-hover);
+   color: var(--fg-primary);
+-  outline: none;
+ }
+ 
+ .kb-search-trigger:focus-visible {
++  outline: 2px solid transparent;
++  outline-offset: 2px;
+   box-shadow: 0 0 0 2px var(--focus-ring);
+ }
+ 
+@@ -256,6 +258,24 @@
+   border-color: var(--focus-ring);
+ }
+ 
++.kb-avatar-button:focus-visible {
++  outline: 2px solid transparent;
++  outline-offset: 2px;
++  box-shadow: 0 0 0 2px var(--focus-ring);
++}
++
++@media (forced-colors: active) {
++  .kb-topbar-hamburger:focus-visible,
++  .kb-topbar-new-issue-btn:focus-visible,
++  .kb-search-trigger:focus-visible,
++  .kb-header-public-share-pill:focus-visible,
++  .kb-avatar-button:focus-visible,
++  .kb-theme-radio:focus-visible {
++    outline: 2px solid Highlight;
++    outline-offset: 2px;
++  }
++}
++
+ .kb-avatar-button .user-avatar--lg,
+ .kb-avatar-user-card-avatar .user-avatar--xl {
+   width: 100%;
+diff --git a/kanban/web/src/app/__tests__/documentTitle.test.ts b/kanban/web/src/app/__tests__/documentTitle.test.ts
+index 08d5108a..7e827a1c 100644
+--- a/kanban/web/src/app/__tests__/documentTitle.test.ts
++++ b/kanban/web/src/app/__tests__/documentTitle.test.ts
+@@ -23,8 +23,8 @@ describe('documentTitle module', () => {
+   });
+ 
+   describe('BRAND_TITLE', () => {
+-    it('equals "kanban"', () => {
+-      expect(BRAND_TITLE).toBe('kanban');
++    it('equals "👍kanban" per AGENTS.md brand convention', () => {
++      expect(BRAND_TITLE).toBe('👍kanban');
+     });
+   });
+ 
+@@ -75,26 +75,31 @@ describe('documentTitle module', () => {
+     });
+ 
+     it('appends BRAND_TITLE when not already present at the end', () => {
+-      expect(formatDocumentTitle(['Login'])).toBe('Login - kanban');
+-      expect(formatDocumentTitle(['Docs', 'System Overview'])).toBe('Docs - System Overview - kanban');
++      expect(formatDocumentTitle(['Login'])).toBe('Login - 👍kanban');
++      expect(formatDocumentTitle(['Docs', 'System Overview'])).toBe(
++        'Docs - System Overview - 👍kanban',
++      );
+     });
+ 
+-    it('does not duplicate BRAND_TITLE if already present at the end', () => {
+-      expect(formatDocumentTitle(['kanban'])).toBe('kanban');
+-      expect(formatDocumentTitle(['Docs', 'kanban'])).toBe('Docs - kanban');
+-      expect(formatDocumentTitle(['About', 'Kanban'])).toBe('About - Kanban');
++    it('normalizes trailing brand segment without duplicating BRAND_TITLE', () => {
++      expect(formatDocumentTitle(['kanban'])).toBe('👍kanban');
++      expect(formatDocumentTitle(['👍kanban'])).toBe('👍kanban');
++      expect(formatDocumentTitle(['Docs', 'kanban'])).toBe('Docs - 👍kanban');
++      expect(formatDocumentTitle(['About', 'Kanban'])).toBe('About - 👍kanban');
+     });
+ 
+-    it('strips leading thumbs from each part', () => {
++    it('strips leading thumbs from prefix parts to prevent double thumbs', () => {
+       expect(formatDocumentTitle(['👍 Work Items', '👍 Alpha Project'])).toBe(
+-        'Work Items - Alpha Project - kanban',
++        'Work Items - Alpha Project - 👍kanban',
++      );
++      expect(formatDocumentTitle(['Docs', '👍kanban: System Overview'])).toBe(
++        'Docs - kanban: System Overview - 👍kanban',
+       );
+-      expect(formatDocumentTitle(['👍kanban'])).toBe('kanban');
+     });
+ 
+     it('filters out null, undefined, and blank parts while joining remaining parts', () => {
+       expect(formatDocumentTitle(['Work Items', null, '  ', undefined, 'Project X'])).toBe(
+-        'Work Items - Project X - kanban',
++        'Work Items - Project X - 👍kanban',
+       );
+     });
+   });
+@@ -106,19 +111,31 @@ describe('documentTitle module', () => {
+       const { unmount } = renderHook(() => {
+         useDocumentTitle('Custom Page');
+       });
+-      expect(document.title).toBe('Custom Page - kanban');
++      expect(document.title).toBe('Custom Page - 👍kanban');
+ 
+       unmount();
+       expect(document.title).toBe('Initial Page Title');
+     });
+ 
+-    it('does not double-append brand title if title already ends with BRAND_TITLE', () => {
++    it('does not double-append brand title if title already ends with BRAND_TITLE or kanban', () => {
+       document.title = 'Initial Title';
+ 
+-      const { unmount } = renderHook(() => {
+-        useDocumentTitle('Dashboard - kanban');
+-      });
+-      expect(document.title).toBe('Dashboard - kanban');
++      const { rerender, unmount } = renderHook(
++        ({ t }: { t: string }) => {
++          useDocumentTitle(t);
++        },
++        { initialProps: { t: 'Dashboard - 👍kanban' } },
++      );
++      expect(document.title).toBe('Dashboard - 👍kanban');
++
++      rerender({ t: 'Dashboard - kanban' });
++      expect(document.title).toBe('Dashboard - 👍kanban');
++
++      rerender({ t: '👍kanban' });
++      expect(document.title).toBe('👍kanban');
++
++      rerender({ t: '👍' });
++      expect(document.title).toBe('👍kanban');
+ 
+       unmount();
+       expect(document.title).toBe('Initial Title');
+@@ -133,25 +150,25 @@ describe('documentTitle module', () => {
+         },
+         { initialProps: { title: undefined as string | null | undefined } },
+       );
+-      expect(document.title).toBe('kanban');
++      expect(document.title).toBe('👍kanban');
+ 
+       rerender({ title: null });
+-      expect(document.title).toBe('kanban');
++      expect(document.title).toBe('👍kanban');
+ 
+       rerender({ title: 'New Title' });
+-      expect(document.title).toBe('New Title - kanban');
++      expect(document.title).toBe('New Title - 👍kanban');
+ 
+       unmount();
+       expect(document.title).toBe('Previous Title');
+     });
+ 
+-    it('strips leading thumbs when formatting through useDocumentTitle', () => {
++    it('strips leading thumbs on prefix when formatting through useDocumentTitle', () => {
+       document.title = 'Base Title';
+ 
+       const { unmount } = renderHook(() => {
+         useDocumentTitle('👍 Settings');
+       });
+-      expect(document.title).toBe('Settings - kanban');
++      expect(document.title).toBe('Settings - 👍kanban');
+ 
+       unmount();
+       expect(document.title).toBe('Base Title');
+@@ -166,10 +183,10 @@ describe('documentTitle module', () => {
+         },
+         { initialProps: { title: 'First Section' } },
+       );
+-      expect(document.title).toBe('First Section - kanban');
++      expect(document.title).toBe('First Section - 👍kanban');
+ 
+       rerender({ title: 'Second Section' });
+-      expect(document.title).toBe('Second Section - kanban');
++      expect(document.title).toBe('Second Section - 👍kanban');
+ 
+       unmount();
+       expect(document.title).toBe('Base Title');
+diff --git a/kanban/web/src/app/documentTitle.ts b/kanban/web/src/app/documentTitle.ts
+index 438e6b5b..6594102a 100644
+--- a/kanban/web/src/app/documentTitle.ts
++++ b/kanban/web/src/app/documentTitle.ts
+@@ -3,7 +3,8 @@
+ 
+ import { useEffect } from 'react';
+ 
+-export const BRAND_TITLE = 'kanban';
++export const BRAND_TITLE = '👍kanban';
++const BRAND_BARE_LOWER = 'kanban';
+ 
+ /**
+  * Strips leading thumbs-up emoji (👍 / U+1F44D with optional variation selector)
+@@ -17,8 +18,8 @@ export function stripLeadingThumb(text: string): string {
+ }
+ 
+ /**
+- * Formats document title from parts, ensuring no leading thumbs,
+- * omitting empty parts, and appending BRAND_TITLE ('kanban') if not already present.
++ * Formats document title from parts, ensuring no leading thumbs on prefix segments,
++ * omitting empty parts, and appending BRAND_TITLE ('👍kanban') once at the end.
+  */
+ export function formatDocumentTitle(parts: readonly (string | null | undefined)[]): string {
+   const cleanedParts: string[] = [];
+@@ -34,14 +35,33 @@ export function formatDocumentTitle(parts: readonly (string | null | undefined)[
+     return BRAND_TITLE;
+   }
+ 
+-  const lastPart = cleanedParts[cleanedParts.length - 1];
+-  if (lastPart && lastPart.toLowerCase() !== BRAND_TITLE.toLowerCase()) {
++  const lastIndex = cleanedParts.length - 1;
++  const lastPart = cleanedParts[lastIndex];
++  if (lastPart?.toLowerCase() === BRAND_BARE_LOWER) {
++    cleanedParts[lastIndex] = BRAND_TITLE;
++  } else {
+     cleanedParts.push(BRAND_TITLE);
+   }
+ 
+   return cleanedParts.join(' - ');
+ }
+ 
++function normalizeFullDocumentTitle(rawTitle: string): string {
++  const trimmed = rawTitle.trim();
++  const stripped = stripLeadingThumb(trimmed);
++  if (!stripped || stripped.toLowerCase() === BRAND_BARE_LOWER) {
++    return BRAND_TITLE;
++  }
++
++  const suffixMatch = /^(.*)\s-\s(?:\u{1F44D}\u{FE0F}?\s*)?kanban$/iu.exec(trimmed);
++  if (suffixMatch) {
++    const prefix = stripLeadingThumb(suffixMatch[1] ?? '');
++    return prefix.length > 0 ? `${prefix} - ${BRAND_TITLE}` : BRAND_TITLE;
++  }
++
++  return formatDocumentTitle([trimmed]);
++}
++
+ /**
+  * Synchronizes document.title with the provided title, formatting with BRAND_TITLE,
+  * and restoring previous title on unmount.
+@@ -54,11 +74,7 @@ export function useDocumentTitle(title: string | null | undefined): void {
+     const doc = globalThis.document;
+     const prevTitle = doc.title;
+     if (title !== null && title !== undefined && title.trim().length > 0) {
+-      const trimmed = title.trim();
+-      const formatted = trimmed.toLowerCase().endsWith(BRAND_TITLE.toLowerCase())
+-        ? stripLeadingThumb(trimmed)
+-        : formatDocumentTitle([trimmed]);
+-      doc.title = formatted;
++      doc.title = normalizeFullDocumentTitle(title);
+     } else {
+       doc.title = BRAND_TITLE;
+     }
+diff --git a/kanban/web/src/app/routes.test.tsx b/kanban/web/src/app/routes.test.tsx
+index e78c87d2..8beff105 100644
+--- a/kanban/web/src/app/routes.test.tsx
++++ b/kanban/web/src/app/routes.test.tsx
+@@ -863,7 +863,7 @@ describe('IssuesWorkspaceRoute', () => {
+     );
+ 
+     await waitFor(() => {
+-      expect(document.title).toBe('404 - Page Not Found - kanban');
++      expect(document.title).toBe('404 - Page Not Found - 👍kanban');
+     });
+ 
+     unmount();
+diff --git a/kanban/web/src/components/attachments/PdfAttachmentCard.css b/kanban/web/src/components/attachments/PdfAttachmentCard.css
+index de22a631..76589b89 100644
+--- a/kanban/web/src/components/attachments/PdfAttachmentCard.css
++++ b/kanban/web/src/components/attachments/PdfAttachmentCard.css
+@@ -60,7 +60,7 @@
+ .kb-pdf-card__download {
+   font-size: 0.82rem;
+   font-weight: 500;
+-  color: var(--accent-primary, #1d4ed8);
++  color: var(--accent-text);
+   text-decoration: none;
+   padding: 4px 10px;
+   border-radius: 6px;
+diff --git a/kanban/web/src/components/error/AppErrorModal.tsx b/kanban/web/src/components/error/AppErrorModal.tsx
+index 1d18e4cb..3da79531 100644
+--- a/kanban/web/src/components/error/AppErrorModal.tsx
++++ b/kanban/web/src/components/error/AppErrorModal.tsx
+@@ -7,12 +7,14 @@ import React, {
+   Component,
+   useState,
+   useCallback,
++  useRef,
+   type ErrorInfo,
+   type ReactNode,
+   type JSX,
+ } from 'react';
+ import { useLocation, useNavigate, useRouteError } from 'react-router';
+ import { safeCopyToClipboard } from '../../utils/uuid';
++import { useFocusTrap } from '../../features/drawer/useFocusTrap';
+ import { ErrorHelpHint } from '../help/ErrorHelpHint';
+ import './AppErrorModal.css';
+ 
+@@ -28,6 +30,7 @@ export function AppErrorModal({
+   onDismiss,
+ }: AppErrorModalProps): JSX.Element {
+   const [copied, setCopied] = useState(false);
++  const modalRef = useRef<HTMLDivElement | null>(null);
+ 
+   let errorMessage = 'An unexpected application error occurred.';
+   if (error instanceof Error) {
+@@ -81,6 +84,12 @@ export function AppErrorModal({
+     onDismiss?.();
+   }, [onDismiss]);
+ 
++  useFocusTrap(true, modalRef, {
++    autoFocus: true,
++    restoreFocus: true,
++    onEscape: handleDismiss,
++  });
++
+   const reportTitle = `[Bug]: Application Error: ${errorMessage.slice(0, 80)}`;
+   const reportBody = `### Application Error Detected\n\n**URL:** ${currentUrl}\n**Error:** ${errorMessage}\n\n\`\`\`\n${fullTrace}\n\`\`\``;
+   const baseUrl =
+@@ -90,11 +99,13 @@ export function AppErrorModal({
+ 
+   return (
+     <div
++      ref={modalRef}
+       className="app-error-backdrop"
+       role="alertdialog"
+       aria-modal="true"
+       aria-labelledby="app-error-title"
+       aria-describedby="app-error-message"
++      tabIndex={-1}
+     >
+       <div className="app-error-modal" data-testid="app-error-modal">
+         <header className="app-error-modal__header">
+diff --git a/kanban/web/src/components/help/ErrorHelpHint.css b/kanban/web/src/components/help/ErrorHelpHint.css
+index 9fc6dde0..5a1f94e0 100644
+--- a/kanban/web/src/components/help/ErrorHelpHint.css
++++ b/kanban/web/src/components/help/ErrorHelpHint.css
+@@ -16,7 +16,7 @@
+   gap: 4px;
+   font-size: 0.8125rem;
+   font-weight: 500;
+-  color: var(--brand-primary, #2563eb);
++  color: var(--accent-text);
+   background: transparent;
+   border: none;
+   cursor: pointer;
+@@ -28,7 +28,7 @@
+ }
+ 
+ .kb-error-help-doc-link:hover {
+-  color: var(--brand-primary-hover, #1d4ed8);
++  color: var(--accent-text);
+   background-color: var(--bg-hover, rgba(37, 99, 235, 0.08));
+ }
+ 
+diff --git a/kanban/web/src/components/help/WebSudoModalHost.tsx b/kanban/web/src/components/help/WebSudoModalHost.tsx
+index ad8c6846..1a30f639 100644
+--- a/kanban/web/src/components/help/WebSudoModalHost.tsx
++++ b/kanban/web/src/components/help/WebSudoModalHost.tsx
+@@ -6,6 +6,7 @@ import { QueryClientContext } from '@tanstack/react-query';
+ import { apiClient, registerAal2StepUpHandler } from '../../api/client';
+ import { SecondFactorStep } from '../../features/auth/SecondFactorStep';
+ import type { MfaMethod } from '../../features/auth/authApi';
++import { useFocusTrap } from '../../features/drawer/useFocusTrap';
+ import { StudioDocLink } from './StudioDocLink';
+ import './ErrorHelpHint.css';
+ 
+@@ -111,57 +112,12 @@ export function WebSudoModalHost(): JSX.Element | null {
+     window.location.assign('/login');
+   };
+ 
+-  // Keyboard navigation: Escape key dismissal and Tab focus trapping (KAN-404)
+-  useLayoutEffect(() => {
+-    if (!isOpen) {
+-      return;
+-    }
+-
+-    // Auto-focus first interactive element
+-    modalRef.current
+-      ?.querySelector<HTMLElement>(
+-        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+-      )
+-      ?.focus();
+-
+-    const handleKeyDown = (e: KeyboardEvent): void => {
+-      // Yield keyboard events (Escape, Tab focus) when HelpDrawer is open above modal (KAN-474)
+-      if (document.querySelector('.kb-help-drawer')) {
+-        return;
+-      }
+-
+-      if (e.key === 'Escape') {
+-        e.preventDefault();
+-        handleCancel();
+-        return;
+-      }
+-
+-      if (e.key === 'Tab') {
+-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+-        const root = modalRef.current!;
+-        const focusables = Array.from(
+-          root.querySelectorAll<HTMLElement>(
+-            'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+-          ),
+-        );
+-        const first = focusables[0];
+-        const last = focusables[focusables.length - 1];
+-
+-        if (e.shiftKey && document.activeElement === first) {
+-          e.preventDefault();
+-          last?.focus();
+-        } else if (!e.shiftKey && document.activeElement === last) {
+-          e.preventDefault();
+-          first?.focus();
+-        }
+-      }
+-    };
+-
+-    window.addEventListener('keydown', handleKeyDown);
+-    return () => {
+-      window.removeEventListener('keydown', handleKeyDown);
+-    };
+-  }, [isOpen]);
++  // Keyboard navigation: Escape key dismissal, initial focus, focus restoration, and Tab focus trapping
++  useFocusTrap(isOpen, modalRef, {
++    autoFocus: true,
++    restoreFocus: true,
++    onEscape: handleCancel,
++  });
+ 
+   if (!isOpen) {
+     return null;
+diff --git a/kanban/web/src/dev/DrawerStory.css b/kanban/web/src/dev/DrawerStory.css
+index 2eda7494..070d69c9 100644
+--- a/kanban/web/src/dev/DrawerStory.css
++++ b/kanban/web/src/dev/DrawerStory.css
+@@ -17,7 +17,7 @@
+ }
+ 
+ .drawer-story__link {
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   text-decoration: none;
+   font-weight: 500;
+   padding: var(--space-1) var(--space-2);
+diff --git a/kanban/web/src/dev/EmojiStory.css b/kanban/web/src/dev/EmojiStory.css
+index 167d2b58..410423cb 100644
+--- a/kanban/web/src/dev/EmojiStory.css
++++ b/kanban/web/src/dev/EmojiStory.css
+@@ -85,7 +85,7 @@
+   font-family: var(--font-mono);
+   font-size: 0.8125rem;
+   font-weight: 600;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+ }
+ 
+ .emoji-card-domain {
+diff --git a/kanban/web/src/editor/MarkdownEditor.css b/kanban/web/src/editor/MarkdownEditor.css
+index 054535b8..81403c0e 100644
+--- a/kanban/web/src/editor/MarkdownEditor.css
++++ b/kanban/web/src/editor/MarkdownEditor.css
+@@ -247,7 +247,7 @@ pre.kb-code-block code {
+ }
+ 
+ .ProseMirror a.kb-link {
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   text-decoration: underline;
+ }
+ 
+@@ -355,7 +355,7 @@ pre.kb-code-block code {
+ 
+ .kb-editor__tool-btn.is-active {
+   background-color: var(--bg-hover, rgba(88, 166, 255, 0.2));
+-  color: var(--accent-primary, #58a6ff);
++  color: var(--accent-text);
+   border-color: var(--accent-primary, #58a6ff);
+ }
+ 
+diff --git a/kanban/web/src/editor/clipboard/SanitizedPastePill.css b/kanban/web/src/editor/clipboard/SanitizedPastePill.css
+index e86091ee..e82810c3 100644
+--- a/kanban/web/src/editor/clipboard/SanitizedPastePill.css
++++ b/kanban/web/src/editor/clipboard/SanitizedPastePill.css
+@@ -51,7 +51,7 @@
+   border-radius: 4px;
+   background: var(--bg-surface);
+   border: 1px solid var(--border-subtle, #30363d);
+-  color: var(--accent-primary, #58a6ff);
++  color: var(--accent-text);
+   cursor: pointer;
+   transition: background-color 140ms ease;
+ }
+diff --git a/kanban/web/src/editor/media/MediaLightbox.tsx b/kanban/web/src/editor/media/MediaLightbox.tsx
+index c72ae805..815c7394 100644
+--- a/kanban/web/src/editor/media/MediaLightbox.tsx
++++ b/kanban/web/src/editor/media/MediaLightbox.tsx
+@@ -12,6 +12,7 @@ import React, {
+ } from 'react';
+ import { createPortal } from 'react-dom';
+ import { MediaViewport, type MediaBackdropKind } from './MediaViewport';
++import { useFocusTrap } from '../../features/drawer/useFocusTrap';
+ import {
+   isTopLevelOverlayOpen,
+   useBackdropDismiss,
+@@ -42,39 +43,33 @@ export function MediaLightbox({
+   safeFilename,
+   triggerRef,
+ }: MediaLightboxProps): JSX.Element | null {
++  const lightboxRef = useRef<HTMLDivElement | null>(null);
+   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+ 
+-  // Focus management and Escape key dismissal
++  useFocusTrap(isOpen, lightboxRef, {
++    autoFocus: true,
++    initialFocusRef: closeButtonRef,
++    restoreFocus: false,
++    onEscape: onClose,
++  });
++
+   useEffect(() => {
+     if (!isOpen) {
+       return;
+     }
+-
+-    // Save previous active element to restore upon close
+-    const previousActiveElement = triggerRef?.current ?? (document.activeElement as HTMLElement | null);
+-
+-    // Focus close button initially
+-    requestAnimationFrame(() => {
+-      closeButtonRef.current?.focus();
+-    });
+-
+-    const handleKeyDown = (event: KeyboardEvent) => {
+-      if (event.key === 'Escape') {
+-        event.stopPropagation();
+-        onClose();
+-      }
+-    };
+-
+-    window.addEventListener('keydown', handleKeyDown);
+-
++    const triggerEl = triggerRef?.current ?? null;
++    const fallbackOpener = document.activeElement as HTMLElement | null;
+     return () => {
+-      window.removeEventListener('keydown', handleKeyDown);
+-      previousActiveElement?.focus();
++      const target = triggerEl ?? fallbackOpener;
++      if (target && target.isConnected && typeof target.focus === 'function') {
++        target.focus();
++      }
+     };
+-  }, [isOpen, onClose, triggerRef]);
++  }, [isOpen, triggerRef]);
+ 
+   const backdropDismissProps = useBackdropDismiss(onClose, {
+     enabled: isOpen,
++    backdropRef: lightboxRef,
+     shouldDismiss: () => !isTopLevelOverlayOpen(),
+   });
+ 
+@@ -84,11 +79,15 @@ export function MediaLightbox({
+ 
+   const lightboxContent = (
+     <div
++      {...backdropDismissProps}
++      ref={(el) => {
++        lightboxRef.current = el;
++        backdropDismissProps.ref(el);
++      }}
+       className="media-lightbox-overlay"
+       role="dialog"
+       aria-modal="true"
+       aria-label="Media Lightbox"
+-      {...backdropDismissProps}
+     >
+       <div className="media-lightbox-content">
+         <button
+diff --git a/kanban/web/src/editor/mermaid/MermaidBlockView.tsx b/kanban/web/src/editor/mermaid/MermaidBlockView.tsx
+index 27b5806f..af568ddf 100644
+--- a/kanban/web/src/editor/mermaid/MermaidBlockView.tsx
++++ b/kanban/web/src/editor/mermaid/MermaidBlockView.tsx
+@@ -262,12 +262,12 @@ export function MermaidBlockView({
+             onClick={() => {
+               setIsMobileViewerOpen(true);
+             }}
+-            aria-label="Tap to expand diagram"
+           >
+             <span className="docs-mobile-diagram-tap-icon" aria-hidden="true">
+               ⤢
+             </span>
+             <span className="docs-mobile-diagram-tap-text">Tap to pan & zoom</span>
++            <span className="sr-only"> diagram</span>
+           </button>
+         </div>
+       )}
+@@ -304,6 +304,7 @@ export function MermaidBlockView({
+           {mode === 'edit' && !readOnly ? (
+             <textarea
+               className="mermaid-block__textarea"
++              aria-label="Mermaid diagram source"
+               value={currentSource}
+               onChange={handleTextareaChange}
+               rows={Math.max(4, currentSource.split('\n').length + 1)}
+diff --git a/kanban/web/src/features/about/AboutPage.css b/kanban/web/src/features/about/AboutPage.css
+index 109dea56..e059b0ab 100644
+--- a/kanban/web/src/features/about/AboutPage.css
++++ b/kanban/web/src/features/about/AboutPage.css
+@@ -266,7 +266,7 @@
+ .kb-about-api-card-title {
+   font-size: var(--text-base);
+   font-weight: 600;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   display: flex;
+   align-items: center;
+   gap: var(--space-2);
+@@ -526,7 +526,7 @@
+ }
+ 
+ .kb-about-llms-link {
+-  color: var(--brand-primary);
++  color: var(--accent-text);
+   font-weight: 500;
+   text-decoration: none;
+ }
+@@ -551,7 +551,7 @@
+   padding: var(--space-1) var(--space-3);
+   font-size: var(--text-xs);
+   font-weight: 600;
+-  color: var(--brand-primary);
++  color: var(--accent-text);
+   background: var(--bg-hover);
+   border: 1px solid var(--border-subtle);
+   border-radius: var(--radius-md);
+diff --git a/kanban/web/src/features/access/AccessInspectorPopover.css b/kanban/web/src/features/access/AccessInspectorPopover.css
+index 53585af3..2b2489bb 100644
+--- a/kanban/web/src/features/access/AccessInspectorPopover.css
++++ b/kanban/web/src/features/access/AccessInspectorPopover.css
+@@ -236,9 +236,9 @@
+ }
+ 
+ .access-inspector__badge--admin {
+-  background-color: #eff6ff;
+-  color: #1d4ed8;
+-  border-color: #bfdbfe;
++  background-color: var(--bg-accent-subtle, #eff6ff);
++  color: var(--accent-text, #1d4ed8);
++  border-color: var(--border-accent-subtle, #bfdbfe);
+ }
+ 
+ .access-inspector__badge--edit {
+diff --git a/kanban/web/src/features/achievements/TrophyYard.css b/kanban/web/src/features/achievements/TrophyYard.css
+index 9b2ecce4..f60b376e 100644
+--- a/kanban/web/src/features/achievements/TrophyYard.css
++++ b/kanban/web/src/features/achievements/TrophyYard.css
+@@ -30,7 +30,7 @@
+ }
+ 
+ .kb-personal-tab--active {
+-  color: var(--accent-primary, #1d4ed8);
++  color: var(--accent-text);
+   border-bottom-color: var(--accent-primary, #1d4ed8);
+   font-weight: 600;
+ }
+@@ -209,7 +209,7 @@
+ .kb-toast-mode-btn--active {
+   border-color: var(--accent-primary);
+   background-color: var(--bg-accent-subtle, rgba(29, 78, 216, 0.1));
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-weight: 600;
+ }
+ 
+@@ -797,7 +797,7 @@
+ .kb-trophy-pin-btn--pinned {
+   background-color: var(--bg-accent-subtle, rgba(29, 78, 216, 0.12));
+   border-color: var(--accent-primary);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+ }
+ 
+ [data-theme='dark'] .kb-trophy-pin-btn--pinned {
+diff --git a/kanban/web/src/features/activity/PdfAttachmentCard.css b/kanban/web/src/features/activity/PdfAttachmentCard.css
+index 7b2b2170..1d202af6 100644
+--- a/kanban/web/src/features/activity/PdfAttachmentCard.css
++++ b/kanban/web/src/features/activity/PdfAttachmentCard.css
+@@ -55,7 +55,7 @@
+ .kb-pdf-card__download {
+   font-size: 0.82rem;
+   font-weight: 500;
+-  color: var(--accent-primary, #1d4ed8);
++  color: var(--accent-text);
+   text-decoration: none;
+   padding: 4px 10px;
+   border-radius: 6px;
+diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.css b/kanban/web/src/features/activity/SafeMarkdownPreview.css
+index 8e1e461c..47e70509 100644
+--- a/kanban/web/src/features/activity/SafeMarkdownPreview.css
++++ b/kanban/web/src/features/activity/SafeMarkdownPreview.css
+@@ -61,7 +61,7 @@
+ }
+ 
+ .safe-md__link {
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   text-decoration: underline;
+   overflow-wrap: anywhere;
+ }
+diff --git a/kanban/web/src/features/activity/activity.css b/kanban/web/src/features/activity/activity.css
+index 8a0c8035..2c2b7144 100644
+--- a/kanban/web/src/features/activity/activity.css
++++ b/kanban/web/src/features/activity/activity.css
+@@ -107,7 +107,7 @@
+ }
+ 
+ .activity-tab--active .activity-tab__badge {
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+ }
+ 
+ /* Activity Feed Container */
+@@ -185,7 +185,7 @@
+   background: none;
+   border: none;
+   padding: 0;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-size: 12px;
+   cursor: pointer;
+   text-decoration: underline;
+@@ -400,7 +400,7 @@
+ .reaction-pill--active {
+   background: rgba(59, 130, 246, 0.15);
+   border-color: var(--accent-primary);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+ }
+ 
+ .reaction-pill__emoji {
+@@ -646,7 +646,7 @@
+ 
+ .composer-suggestion__handle {
+   font-weight: 500;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-family: var(--font-mono, monospace);
+ }
+ 
+diff --git a/kanban/web/src/features/admin-agents/agentStudio.css b/kanban/web/src/features/admin-agents/agentStudio.css
+index c695065b..a77854c4 100644
+--- a/kanban/web/src/features/admin-agents/agentStudio.css
++++ b/kanban/web/src/features/admin-agents/agentStudio.css
+@@ -209,7 +209,7 @@
+ .kb-agent-handle {
+   font-family: monospace;
+   font-size: 12px;
+-  color: var(--accent-primary, #2563eb);
++  color: var(--accent-text);
+ }
+ 
+ .kb-agent-meta-row {
+diff --git a/kanban/web/src/features/admin-ai/aiStudio.css b/kanban/web/src/features/admin-ai/aiStudio.css
+index 20ca80b1..d890d075 100644
+--- a/kanban/web/src/features/admin-ai/aiStudio.css
++++ b/kanban/web/src/features/admin-ai/aiStudio.css
+@@ -399,7 +399,7 @@
+   border-radius: 9999px;
+   overflow: hidden;
+   background-color: var(--bg-secondary);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+ }
+ 
+ .kb-budget-progress::-webkit-progress-bar {
+@@ -1129,7 +1129,7 @@
+ .kb-ctx-mode-btn--active {
+   border-color: var(--accent-primary);
+   background: var(--bg-accent-subtle);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-weight: 600;
+ }
+ 
+@@ -1169,7 +1169,7 @@
+ .kb-ctx-preset-btn--active {
+   border-color: var(--accent-primary);
+   background: var(--bg-accent-subtle);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-weight: 600;
+ }
+ 
+@@ -1189,7 +1189,7 @@
+ 
+ .kb-context-badge--auto {
+   background: var(--bg-accent-subtle);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   border: 1px solid var(--border-subtle);
+ }
+ 
+diff --git a/kanban/web/src/features/admin-auth/adminAuth.css b/kanban/web/src/features/admin-auth/adminAuth.css
+index 74d40356..d46c21cc 100644
+--- a/kanban/web/src/features/admin-auth/adminAuth.css
++++ b/kanban/web/src/features/admin-auth/adminAuth.css
+@@ -824,7 +824,7 @@
+ 
+ .auth-badge-provider--ldap {
+   background: var(--bg-hover);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   border-color: var(--border-subtle);
+ }
+ 
+diff --git a/kanban/web/src/features/admin/AdminDiagnosticsStudio.css b/kanban/web/src/features/admin/AdminDiagnosticsStudio.css
+index 2525c9a7..27dcc241 100644
+--- a/kanban/web/src/features/admin/AdminDiagnosticsStudio.css
++++ b/kanban/web/src/features/admin/AdminDiagnosticsStudio.css
+@@ -217,7 +217,7 @@
+ }
+ 
+ .admin-diag-tab--active {
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   border-bottom-color: var(--accent-primary);
+ }
+ 
+diff --git a/kanban/web/src/features/auth/AuthCardButton.test.tsx b/kanban/web/src/features/auth/AuthCardButton.test.tsx
+index 64214cab..54f91939 100644
+--- a/kanban/web/src/features/auth/AuthCardButton.test.tsx
++++ b/kanban/web/src/features/auth/AuthCardButton.test.tsx
+@@ -39,9 +39,9 @@ describe('AuthCardButton (KB-P3-35)', () => {
+     expect(screen.getByText('Okta SSO')).toBeDefined();
+     expect(screen.getByText('Single Sign-on for workforce')).toBeDefined();
+     expect(screen.getByText('Primary')).toBeDefined();
+-    expect(screen.getByLabelText('Continue with Okta SSO')).toBeDefined();
+ 
+     const btn = screen.getByRole('button', { name: /Continue with Okta SSO/i });
++    expect(btn.getAttribute('aria-label')).toBeNull();
+     fireEvent.click(btn);
+ 
+     expect(assignMock).toHaveBeenCalledWith(
+diff --git a/kanban/web/src/features/auth/AuthCardButton.tsx b/kanban/web/src/features/auth/AuthCardButton.tsx
+index e4f4fd05..773f07d2 100644
+--- a/kanban/web/src/features/auth/AuthCardButton.tsx
++++ b/kanban/web/src/features/auth/AuthCardButton.tsx
+@@ -30,9 +30,7 @@ export function AuthCardButton({
+ }: AuthCardButtonProps): JSX.Element {
+   const isLdap = card.provider_kind === 'LDAP';
+ 
+-  const accessibleName = isLdap
+-    ? `Sign in with ${card.display_name}`
+-    : `Continue with ${card.display_name}`;
++  const actionPrefix = isLdap ? 'Sign in with ' : 'Continue with ';
+ 
+   const clampedDisplayName = clampText(card.display_name, 80);
+   const clampedSubtext = clampText(card.button_subtext, 120);
+@@ -52,7 +50,6 @@ export function AuthCardButton({
+       type="button"
+       className="auth-card-button"
+       onClick={handleClick}
+-      aria-label={accessibleName}
+       aria-expanded={isLdap ? isLdapExpanded : undefined}
+       aria-controls={isLdap && isLdapExpanded ? formId : undefined}
+     >
+@@ -61,18 +58,27 @@ export function AuthCardButton({
+           {renderAuthIcon(card.icon_preset, 20)}
+         </span>
+         <div className="auth-card-text-wrap">
++          <span className="sr-only">{actionPrefix}</span>{' '}
+           <span className="auth-card-display-name" title={card.display_name}>
+             {clampedDisplayName}
+           </span>
+           {clampedSubtext ? (
+-            <span className="auth-card-subtext" title={card.button_subtext ?? undefined}>
+-              {clampedSubtext}
+-            </span>
++            <>
++              {' '}
++              <span className="auth-card-subtext" title={card.button_subtext ?? undefined}>
++                {clampedSubtext}
++              </span>
++            </>
+           ) : null}
+         </div>
+       </div>
+       <div className="auth-card-meta">
+-        {isPrimary ? <span className="auth-primary-badge">Primary</span> : null}
++        {isPrimary ? (
++          <>
++            {' '}
++            <span className="auth-primary-badge">Primary</span>
++          </>
++        ) : null}
+         {isLdap ? (
+           <span className="auth-card-chevron" aria-hidden="true">
+             {isLdapExpanded ? '▾' : '▸'}
+diff --git a/kanban/web/src/features/auth/LdapLoginForm.test.tsx b/kanban/web/src/features/auth/LdapLoginForm.test.tsx
+index 98391898..12645317 100644
+--- a/kanban/web/src/features/auth/LdapLoginForm.test.tsx
++++ b/kanban/web/src/features/auth/LdapLoginForm.test.tsx
+@@ -40,7 +40,7 @@ describe('LdapLoginForm (KB-P3-35)', () => {
+     );
+ 
+     const userInput = screen.getByLabelText<HTMLInputElement>(/Username/i);
+-    const pwdInput = screen.getByLabelText<HTMLInputElement>(/Password/i);
++    const pwdInput = screen.getByLabelText<HTMLInputElement>(/^Password$/i);
+ 
+     fireEvent.change(userInput, { target: { value: 'alice' } });
+     fireEvent.change(pwdInput, { target: { value: 'SecretPass123!' } });
+@@ -82,7 +82,7 @@ describe('LdapLoginForm (KB-P3-35)', () => {
+     );
+ 
+     const userInput = screen.getByLabelText(/Username/i);
+-    const pwdInput = screen.getByLabelText<HTMLInputElement>(/Password/i);
++    const pwdInput = screen.getByLabelText<HTMLInputElement>(/^Password$/i);
+ 
+     fireEvent.change(userInput, { target: { value: 'bob' } });
+     fireEvent.change(pwdInput, { target: { value: 'BadPassword123!' } });
+@@ -143,7 +143,7 @@ describe('LdapLoginForm (KB-P3-35)', () => {
+     );
+ 
+     fireEvent.change(screen.getByLabelText(/Username/i), { target: { value: 'alice' } });
+-    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'pwd' } });
++    fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'pwd' } });
+ 
+     const form = screen.getByRole('button', { name: /Sign in to Corp AD/i }).closest('form');
+     expect(form).not.toBeNull();
+@@ -179,7 +179,7 @@ describe('LdapLoginForm (KB-P3-35)', () => {
+     );
+ 
+     fireEvent.change(screen.getByLabelText(/Username/i), { target: { value: 'alice' } });
+-    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'pwd' } });
++    fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'pwd' } });
+ 
+     const form = screen.getByRole('button', { name: /Sign in to Corp AD/i }).closest('form');
+     expect(form).not.toBeNull();
+@@ -200,7 +200,7 @@ describe('LdapLoginForm (KB-P3-35)', () => {
+         onCollapse={vi.fn()}
+       />,
+     );
+-    const pwdInput = screen.getByLabelText<HTMLInputElement>(/Password/i);
++    const pwdInput = screen.getByLabelText<HTMLInputElement>(/^Password$/i);
+     expect(pwdInput.type).toBe('password');
+     const toggleBtn = screen.getByRole('button', { name: /Show/i });
+     fireEvent.click(toggleBtn);
+diff --git a/kanban/web/src/features/auth/LdapLoginForm.tsx b/kanban/web/src/features/auth/LdapLoginForm.tsx
+index 8daa9e62..86477c9d 100644
+--- a/kanban/web/src/features/auth/LdapLoginForm.tsx
++++ b/kanban/web/src/features/auth/LdapLoginForm.tsx
+@@ -109,7 +109,8 @@ export function LdapLoginForm({
+               type="button"
+               className="auth-toggle-visibility-btn"
+               onClick={() => { setShowPassword((prev) => !prev); }}
+-              aria-label={showPassword ? 'Hide' : 'Show'}
++              aria-pressed={showPassword}
++              aria-label={showPassword ? 'Hide password' : 'Show password'}
+             >
+               {showPassword ? 'Hide' : 'Show'}
+             </button>
+diff --git a/kanban/web/src/features/auth/LocalAdminDisclosure.test.tsx b/kanban/web/src/features/auth/LocalAdminDisclosure.test.tsx
+index a8a2088b..943c258f 100644
+--- a/kanban/web/src/features/auth/LocalAdminDisclosure.test.tsx
++++ b/kanban/web/src/features/auth/LocalAdminDisclosure.test.tsx
+@@ -27,7 +27,7 @@ describe('LocalAdminDisclosure (KB-P3-35)', () => {
+     fireEvent.click(trigger);
+     expect(trigger.getAttribute('aria-expanded')).toBe('true');
+     expect(screen.getByLabelText(/Local Administrator Username/i)).toBeDefined();
+-    expect(screen.getByLabelText(/Password/i)).toBeDefined();
++    expect(screen.getByLabelText(/^Password$/i)).toBeDefined();
+ 
+     // Collapse disclosure on second click
+     fireEvent.click(trigger);
+@@ -75,7 +75,7 @@ describe('LocalAdminDisclosure (KB-P3-35)', () => {
+     fireEvent.click(trigger);
+ 
+     const userInput = screen.getByLabelText<HTMLInputElement>(/Local Administrator Username/i);
+-    const pwdInput = screen.getByLabelText<HTMLInputElement>(/Password/i);
++    const pwdInput = screen.getByLabelText<HTMLInputElement>(/^Password$/i);
+ 
+     fireEvent.change(userInput, { target: { value: 'admin' } });
+     fireEvent.change(pwdInput, { target: { value: 'SuperSecret1234!' } });
+@@ -111,7 +111,7 @@ describe('LocalAdminDisclosure (KB-P3-35)', () => {
+     fireEvent.change(screen.getByLabelText(/Local Administrator Username/i), {
+       target: { value: 'admin' },
+     });
+-    fireEvent.change(screen.getByLabelText(/Password/i), {
++    fireEvent.change(screen.getByLabelText(/^Password$/i), {
+       target: { value: 'ValidPass12345!' },
+     });
+ 
+@@ -143,7 +143,7 @@ describe('LocalAdminDisclosure (KB-P3-35)', () => {
+     fireEvent.change(screen.getByLabelText(/Local Administrator Username/i), {
+       target: { value: 'admin' },
+     });
+-    fireEvent.change(screen.getByLabelText(/Password/i), {
++    fireEvent.change(screen.getByLabelText(/^Password$/i), {
+       target: { value: 'ValidPass12345!' },
+     });
+ 
+@@ -177,7 +177,7 @@ describe('LocalAdminDisclosure (KB-P3-35)', () => {
+     fireEvent.change(screen.getByLabelText(/Local Administrator Username/i), {
+       target: { value: 'admin' },
+     });
+-    fireEvent.change(screen.getByLabelText(/Password/i), {
++    fireEvent.change(screen.getByLabelText(/^Password$/i), {
+       target: { value: 'pwd' },
+     });
+ 
+@@ -195,7 +195,7 @@ describe('LocalAdminDisclosure (KB-P3-35)', () => {
+     fireEvent.click(
+       screen.getByRole('button', { name: /Sign in with Local Admin \+ Passkey \/ TOTP/i }),
+     );
+-    const pwdInput = screen.getByLabelText<HTMLInputElement>(/Password/i);
++    const pwdInput = screen.getByLabelText<HTMLInputElement>(/^Password$/i);
+     expect(pwdInput.type).toBe('password');
+     const toggleBtn = screen.getByRole('button', { name: /Show/i });
+     fireEvent.click(toggleBtn);
+diff --git a/kanban/web/src/features/auth/LocalAdminDisclosure.tsx b/kanban/web/src/features/auth/LocalAdminDisclosure.tsx
+index 656d4700..59150a86 100644
+--- a/kanban/web/src/features/auth/LocalAdminDisclosure.tsx
++++ b/kanban/web/src/features/auth/LocalAdminDisclosure.tsx
+@@ -129,7 +129,8 @@ export function LocalAdminDisclosure({
+                   type="button"
+                   className="auth-toggle-visibility-btn"
+                   onClick={() => { setShowPassword((prev) => !prev); }}
+-                  aria-label={showPassword ? 'Hide' : 'Show'}
++                  aria-pressed={showPassword}
++                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                 >
+                   {showPassword ? 'Hide' : 'Show'}
+                 </button>
+diff --git a/kanban/web/src/features/auth/LoginPage.test.tsx b/kanban/web/src/features/auth/LoginPage.test.tsx
+index 8749d91e..8b164685 100644
+--- a/kanban/web/src/features/auth/LoginPage.test.tsx
++++ b/kanban/web/src/features/auth/LoginPage.test.tsx
+@@ -212,7 +212,7 @@ describe('LoginPage (KB-P3-35)', () => {
+     fireEvent.click(ldapBtn);
+ 
+     expect(screen.getByLabelText(/Username/i)).toBeDefined();
+-    expect(screen.getByLabelText(/Password/i)).toBeDefined();
++    expect(screen.getByLabelText(/^Password$/i)).toBeDefined();
+ 
+     // Toggle collapse
+     fireEvent.click(ldapBtn);
+@@ -221,7 +221,7 @@ describe('LoginPage (KB-P3-35)', () => {
+     // Re-expand and submit
+     fireEvent.click(ldapBtn);
+     fireEvent.change(screen.getByLabelText(/Username/i), { target: { value: 'alice' } });
+-    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'AliceSecret123!' } });
++    fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'AliceSecret123!' } });
+ 
+     fireEvent.click(
+       screen.getByRole('button', { name: /Sign in to Corporate Active Directory/i }),
+@@ -271,7 +271,7 @@ describe('LoginPage (KB-P3-35)', () => {
+     fireEvent.change(screen.getByLabelText(/Local Administrator Username/i), {
+       target: { value: 'admin' },
+     });
+-    fireEvent.change(screen.getByLabelText(/Password/i), {
++    fireEvent.change(screen.getByLabelText(/^Password$/i), {
+       target: { value: 'valid-password' },
+     });
+ 
+@@ -343,7 +343,7 @@ describe('LoginPage (KB-P3-35)', () => {
+     fireEvent.change(screen.getByLabelText(/Local Administrator Username/i), {
+       target: { value: 'admin' },
+     });
+-    fireEvent.change(screen.getByLabelText(/Password/i), {
++    fireEvent.change(screen.getByLabelText(/^Password$/i), {
+       target: { value: 'valid-password' },
+     });
+ 
+@@ -381,7 +381,7 @@ describe('LoginPage (KB-P3-35)', () => {
+     fireEvent.change(screen.getByLabelText(/Local Administrator Username/i), {
+       target: { value: 'admin' },
+     });
+-    fireEvent.change(screen.getByLabelText(/Password/i), {
++    fireEvent.change(screen.getByLabelText(/^Password$/i), {
+       target: { value: 'valid-password' },
+     });
+     fireEvent.click(screen.getByRole('button', { name: /Sign in as Local Administrator/i }));
+@@ -519,7 +519,7 @@ describe('LoginPage (KB-P3-35)', () => {
+     fireEvent.change(screen.getByLabelText(/Local Administrator Username/i), {
+       target: { value: 'admin' },
+     });
+-    fireEvent.change(screen.getByLabelText(/Password/i), {
++    fireEvent.change(screen.getByLabelText(/^Password$/i), {
+       target: { value: 'valid-password' },
+     });
+     fireEvent.click(screen.getByRole('button', { name: /Sign in as Local Administrator/i }));
+@@ -653,7 +653,7 @@ describe('LoginPage (KB-P3-35)', () => {
+     fireEvent.change(screen.getByLabelText(/Local Administrator Username/i), {
+       target: { value: 'admin' },
+     });
+-    fireEvent.change(screen.getByLabelText(/Password/i), {
++    fireEvent.change(screen.getByLabelText(/^Password$/i), {
+       target: { value: 'valid-password' },
+     });
+     fireEvent.click(screen.getByRole('button', { name: /Sign in as Local Administrator/i }));
+@@ -739,7 +739,7 @@ describe('LoginPage (KB-P3-35)', () => {
+       screen.getByRole('button', { name: /Sign in with Corporate Active Directory/i }),
+     );
+     fireEvent.change(screen.getByLabelText(/Username/i), { target: { value: 'alice' } });
+-    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'pwd' } });
++    fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'pwd' } });
+     fireEvent.click(
+       screen.getByRole('button', { name: /Sign in to Corporate Active Directory/i }),
+     );
+diff --git a/kanban/web/src/features/auth/LoginPage.tsx b/kanban/web/src/features/auth/LoginPage.tsx
+index 9cb741c1..223c2a68 100644
+--- a/kanban/web/src/features/auth/LoginPage.tsx
++++ b/kanban/web/src/features/auth/LoginPage.tsx
+@@ -402,17 +402,18 @@ export function LoginPage({
+   const hasLocalAdmin = safeCards.some((c) => c.provider_kind === 'LOCAL_ADMIN');
+ 
+   return (
+-    <main
+-      id="main"
+-      tabIndex={-1}
+-      className="auth-container"
+-      data-testid="login-page"
+-      aria-labelledby="login-title"
+-    >
++    <>
+       <a href="#main" className="kb-skip-link">
+         Skip to content
+       </a>
+-      <div className="auth-panel">
++      <main
++        id="main"
++        tabIndex={-1}
++        className="auth-container"
++        data-testid="login-page"
++        aria-labelledby="login-title"
++      >
++        <div className="auth-panel">
+         <header className="auth-header">
+           <div className="auth-header-title-row">
+             <EmojiHint
+@@ -648,5 +649,6 @@ export function LoginPage({
+         )}
+       </div>
+     </main>
++    </>
+   );
+ }
+diff --git a/kanban/web/src/features/auth/SecondFactorStep.tsx b/kanban/web/src/features/auth/SecondFactorStep.tsx
+index 66247b89..b2f6cfda 100644
+--- a/kanban/web/src/features/auth/SecondFactorStep.tsx
++++ b/kanban/web/src/features/auth/SecondFactorStep.tsx
+@@ -232,6 +232,10 @@ export function SecondFactorStep({
+     }
+   };
+ 
++  const enabledMethods = activeMethods.filter(
++    (method) => !(method === 'webauthn' && !supportsWebAuthn),
++  );
++
+   return (
+     <div className="auth-second-factor-step" data-testid="second-factor-step">
+       <div className="auth-tablist" role="tablist" aria-label="Second factor methods">
+@@ -243,26 +247,36 @@ export function SecondFactorStep({
+           if (m === 'recovery') label = 'Recovery code';
+ 
+           const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+-            let nextIndex: number | null = null;
++            if (enabledMethods.length === 0) return;
++            const currentEnabledIdx = enabledMethods.indexOf(m);
++            let nextEnabledIdx: number | null = null;
+             if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+               e.preventDefault();
+-              nextIndex = (index + 1) % activeMethods.length;
++              nextEnabledIdx =
++                currentEnabledIdx >= 0 ? (currentEnabledIdx + 1) % enabledMethods.length : 0;
+             } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+               e.preventDefault();
+-              nextIndex = (index - 1 + activeMethods.length) % activeMethods.length;
++              nextEnabledIdx =
++                currentEnabledIdx >= 0
++                  ? (currentEnabledIdx - 1 + enabledMethods.length) % enabledMethods.length
++                  : enabledMethods.length - 1;
+             } else if (e.key === 'Home') {
+               e.preventDefault();
+-              nextIndex = 0;
++              nextEnabledIdx = 0;
+             } else if (e.key === 'End') {
+               e.preventDefault();
+-              nextIndex = activeMethods.length - 1;
++              nextEnabledIdx = enabledMethods.length - 1;
+             }
+-            if (nextIndex !== null) {
+-              const target = activeMethods[nextIndex];
++            if (nextEnabledIdx !== null) {
++              const target = enabledMethods[nextEnabledIdx];
+               if (target) {
+                 setSelectedMethod(target);
+-                const buttons = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+-                buttons?.[nextIndex]?.focus();
++                const targetDomIdx = activeMethods.indexOf(target);
++                const buttons =
++                  e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
++                if (targetDomIdx >= 0) {
++                  buttons?.[targetDomIdx]?.focus();
++                }
+               }
+             }
+           };
+@@ -271,10 +285,12 @@ export function SecondFactorStep({
+           return (
+             <button
+               key={methodKey}
++              id={`mfa-tab-${methodKey}`}
+               role="tab"
+               type="button"
+               className="auth-tab"
+               aria-selected={isSelected}
++              aria-controls="mfa-active-tabpanel"
+               aria-disabled={isPasskeyDisabled ? 'true' : undefined}
+               disabled={isPasskeyDisabled}
+               tabIndex={isSelected ? 0 : -1}
+@@ -292,7 +308,12 @@ export function SecondFactorStep({
+       </div>
+ 
+       {selectedMethod === 'webauthn' && (
+-        <div className="auth-tab-panel" role="tabpanel">
++        <div
++          id="mfa-active-tabpanel"
++          className="auth-tab-panel"
++          role="tabpanel"
++          aria-labelledby="mfa-tab-webauthn"
++        >
+           {!supportsWebAuthn ? (
+             <p className="auth-empty-state">
+               This browser does not support passkeys. Use an authenticator code.
+@@ -335,7 +356,12 @@ export function SecondFactorStep({
+       )}
+ 
+       {selectedMethod === 'totp' && (
+-        <div className="auth-tab-panel" role="tabpanel">
++        <div
++          id="mfa-active-tabpanel"
++          className="auth-tab-panel"
++          role="tabpanel"
++          aria-labelledby="mfa-tab-totp"
++        >
+           <form
+             className="auth-form"
+             onSubmit={(e) => {
+@@ -378,7 +404,12 @@ export function SecondFactorStep({
+       )}
+ 
+       {selectedMethod === 'recovery' && (
+-        <div className="auth-tab-panel" role="tabpanel">
++        <div
++          id="mfa-active-tabpanel"
++          className="auth-tab-panel"
++          role="tabpanel"
++          aria-labelledby="mfa-tab-recovery"
++        >
+           <form
+             className="auth-form"
+             onSubmit={(e) => {
+diff --git a/kanban/web/src/features/auth/SetupClaimPage.tsx b/kanban/web/src/features/auth/SetupClaimPage.tsx
+index 9cd6bb0f..84264917 100644
+--- a/kanban/web/src/features/auth/SetupClaimPage.tsx
++++ b/kanban/web/src/features/auth/SetupClaimPage.tsx
+@@ -18,6 +18,7 @@ import {
+   setPasskeyPreferred,
+ } from './webauthn';
+ import { copyToClipboard } from '../../utils/clipboard';
++import { handleRovingTablistKeyDown } from '../../utils/rovingTablist';
+ import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
+ import { AgentQuickSetupCard } from '../../components/onboarding/AgentQuickSetupCard';
+ import {
+@@ -495,19 +496,20 @@ export function SetupClaimPage({
+   };
+ 
+   return (
+-    <main
+-      id="main"
+-      tabIndex={-1}
+-      className="auth-container"
+-      data-testid="setup-claim-page"
+-      aria-labelledby="setup-title"
+-    >
++    <>
+       <a href="#main" className="kb-skip-link">
+         Skip to content
+       </a>
+-      <div
+-        className={`auth-panel${tokenValid && currentStep === 4 ? ' auth-panel--onboarding-levels' : ''}`}
++      <main
++        id="main"
++        tabIndex={-1}
++        className="auth-container"
++        data-testid="setup-claim-page"
++        aria-labelledby="setup-title"
+       >
++        <div
++          className={`auth-panel${tokenValid && currentStep === 4 ? ' auth-panel--onboarding-levels' : ''}`}
++        >
+         <header className="auth-header">
+           <div className="auth-header-title-row">
+             <EmojiHint
+@@ -769,21 +771,32 @@ export function SetupClaimPage({
+               the workspace.
+             </p>
+ 
+-            <div className="auth-tablist" role="tablist">
++            <div
++              className="auth-tablist"
++              role="tablist"
++              aria-label="Two-factor enrollment methods"
++              onKeyDown={handleRovingTablistKeyDown}
++            >
+               <button
++                id="setup-mfa-tab-webauthn"
+                 type="button"
+                 role="tab"
+                 className="auth-tab"
+                 aria-selected={enrollMethod === 'webauthn'}
++                aria-controls="setup-mfa-tabpanel"
++                tabIndex={enrollMethod === 'webauthn' ? 0 : -1}
+                 onClick={() => { setEnrollMethod('webauthn'); }}
+               >
+                 Passkey (Recommended)
+               </button>
+               <button
++                id="setup-mfa-tab-totp"
+                 type="button"
+                 role="tab"
+                 className="auth-tab"
+                 aria-selected={enrollMethod === 'totp'}
++                aria-controls="setup-mfa-tabpanel"
++                tabIndex={enrollMethod === 'totp' ? 0 : -1}
+                 onClick={() => {
+                   setEnrollMethod('totp');
+                   if (!totpEnrollData) {
+@@ -796,7 +809,11 @@ export function SetupClaimPage({
+             </div>
+ 
+             {enrollMethod === 'webauthn' ? (
+-              <div>
++              <div
++                id="setup-mfa-tabpanel"
++                role="tabpanel"
++                aria-labelledby="setup-mfa-tab-webauthn"
++              >
+                 {isPlainHttp ? (
+                   <p className="auth-alert auth-alert--spacious">
+                     Passkeys require HTTPS. When accessing over plain HTTP, please use the Authenticator App tab.
+@@ -825,7 +842,11 @@ export function SetupClaimPage({
+                 )}
+               </div>
+             ) : (
+-              <div>
++              <div
++                id="setup-mfa-tabpanel"
++                role="tabpanel"
++                aria-labelledby="setup-mfa-tab-totp"
++              >
+                 {totpEnrollData ? (
+                   <form onSubmit={(e) => { void handleVerifyTotpEnroll(e); }}>
+                     <p className="auth-label">Manual Setup Key:</p>
+@@ -986,5 +1007,6 @@ export function SetupClaimPage({
+         )}
+       </div>
+     </main>
++    </>
+   );
+ }
+diff --git a/kanban/web/src/features/auth/__tests__/AuthA11yAudit.test.tsx b/kanban/web/src/features/auth/__tests__/AuthA11yAudit.test.tsx
+new file mode 100644
+index 00000000..3eab2e12
+--- /dev/null
++++ b/kanban/web/src/features/auth/__tests__/AuthA11yAudit.test.tsx
+@@ -0,0 +1,274 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import React from 'react';
++import fs from 'node:fs';
++import path from 'node:path';
++import { describe, it, expect, vi, beforeEach } from 'vitest';
++import { render, screen, fireEvent, waitFor } from '@testing-library/react';
++import { MemoryRouter } from 'react-router';
++import { AuthCardButton } from '../AuthCardButton';
++import { LocalAdminDisclosure } from '../LocalAdminDisclosure';
++import { LdapLoginForm } from '../LdapLoginForm';
++import { LoginPage } from '../LoginPage';
++import { SetupClaimPage } from '../SetupClaimPage';
++import { SecondFactorStep } from '../SecondFactorStep';
++import * as authApi from '../authApi';
++import * as webauthnMod from '../webauthn';
++import type { AuthCard } from '../authApi';
++
++const SRC_ROOT = path.resolve(import.meta.dirname, '../../..');
++
++describe('KAN-908 WCAG 2.2 AA Auth & Target Size Remediation', () => {
++  const oidcCard: AuthCard = {
++    id: 'card-oidc',
++    slug: 'okta-sso',
++    provider_kind: 'OIDC',
++    display_name: 'Okta Workforce',
++    button_subtext: 'Corporate SAML & OIDC',
++    icon_preset: 'building',
++  };
++
++  const ldapCard: AuthCard = {
++    id: 'card-ldap',
++    slug: 'corp-ldap',
++    provider_kind: 'LDAP',
++    display_name: 'Directory LDAP',
++    button_subtext: 'Bind with corporate credentials',
++    icon_preset: 'lock',
++  };
++
++  beforeEach(() => {
++    vi.restoreAllMocks();
++  });
++
++  it('AuthCardButton exposes visible display name, subtext, and Primary badge without contradicting aria-label (WCAG 2.5.3)', () => {
++    render(<AuthCardButton card={oidcCard} isPrimary={true} />);
++
++    const btn = screen.getByRole('button', {
++      name: /Continue with Okta Workforce Corporate SAML & OIDC Primary/i,
++    });
++    expect(btn.getAttribute('aria-label')).toBeNull();
++    expect(btn.querySelector('.sr-only')?.textContent).toBe('Continue with ');
++
++    const { unmount } = render(
++      <AuthCardButton card={ldapCard} isPrimary={false} isLdapExpanded={false} />,
++    );
++    const ldapBtn = screen.getByRole('button', {
++      name: /Sign in with Directory LDAP Bind with corporate credentials/i,
++    });
++    expect(ldapBtn.getAttribute('aria-label')).toBeNull();
++    unmount();
++  });
++
++  it('LocalAdminDisclosure and LdapLoginForm password toggles expose aria-pressed and password context', () => {
++    const { unmount: unmountLocal } = render(
++      <LocalAdminDisclosure onSuccess={vi.fn()} onError={vi.fn()} />,
++    );
++
++    fireEvent.click(
++      screen.getByRole('button', { name: /Sign in with Local Admin \+ Passkey \/ TOTP/i }),
++    );
++
++    const localToggle = screen.getByRole('button', { name: 'Show password' });
++    expect(localToggle.getAttribute('aria-pressed')).toBe('false');
++
++    fireEvent.click(localToggle);
++    const localHide = screen.getByRole('button', { name: 'Hide password' });
++    expect(localHide.getAttribute('aria-pressed')).toBe('true');
++    unmountLocal();
++
++    const { unmount } = render(
++      <LdapLoginForm
++        card={ldapCard}
++        formId="ldap-panel-test"
++        onSuccess={vi.fn()}
++        onError={vi.fn()}
++        onCollapse={vi.fn()}
++      />,
++    );
++
++    const ldapToggle = screen.getByRole('button', { name: 'Show password' });
++    expect(ldapToggle.getAttribute('aria-pressed')).toBe('false');
++    fireEvent.click(ldapToggle);
++    expect(screen.getByRole('button', { name: 'Hide password' }).getAttribute('aria-pressed')).toBe(
++      'true',
++    );
++    unmount();
++  });
++
++  it('LoginPage and SetupClaimPage render skip link outside <main id="main"> and format 👍kanban title', async () => {
++    vi.spyOn(authApi, 'fetchAuthCards').mockResolvedValue({ cards: [oidcCard] });
++    vi.spyOn(authApi, 'fetchSessionInfo').mockResolvedValue({
++      authenticated: false,
++      mfa_pending: false,
++    });
++
++    const { container: loginContainer, unmount: unmountLogin } = render(
++      <MemoryRouter initialEntries={['/login']}>
++        <LoginPage />
++      </MemoryRouter>,
++    );
++
++    await waitFor(() => {
++      expect(document.title).toBe('Login - 👍kanban');
++    });
++
++    const loginMain = loginContainer.querySelector('main#main');
++    const loginSkip = loginContainer.querySelector('a.kb-skip-link');
++    expect(loginMain).not.toBeNull();
++    expect(loginSkip).not.toBeNull();
++    expect(loginMain?.contains(loginSkip)).toBe(false);
++    unmountLogin();
++
++    const { container: setupContainer, unmount: unmountSetup } = render(
++      <MemoryRouter initialEntries={['/setup?token=valid-setup-token']}>
++        <SetupClaimPage />
++      </MemoryRouter>,
++    );
++
++    await waitFor(() => {
++      expect(document.title).toBe('Setup - 👍kanban');
++    });
++
++    const setupMain = setupContainer.querySelector('main#main');
++    const setupSkip = setupContainer.querySelector('a.kb-skip-link');
++    expect(setupMain).not.toBeNull();
++    expect(setupSkip).not.toBeNull();
++    expect(setupMain?.contains(setupSkip)).toBe(false);
++    unmountSetup();
++  });
++
++  it('SecondFactorStep and SetupClaimPage Step 2 wire tablist/tabpanel ARIA ids, aria-controls, aria-labelledby, and roving tabindex', async () => {
++    vi.spyOn(webauthnMod, 'isWebAuthnSupported').mockReturnValue(true);
++
++    const { unmount } = render(
++      <SecondFactorStep
++        challengeId="kan908-mfa"
++        methods={['webauthn', 'totp', 'recovery']}
++        onSuccess={vi.fn()}
++        onError={vi.fn()}
++        onSessionExpired={vi.fn()}
++      />,
++    );
++
++    const tabs = screen.getAllByRole('tab');
++    expect(tabs.length).toBe(3);
++    expect(tabs[0]?.id).toBe('mfa-tab-webauthn');
++    expect(tabs[0]?.getAttribute('aria-controls')).toBe('mfa-active-tabpanel');
++
++    const panel = screen.getByRole('tabpanel');
++    expect(panel.id).toBe('mfa-active-tabpanel');
++    expect(panel.getAttribute('aria-labelledby')).toBe('mfa-tab-webauthn');
++
++    if (tabs[0]) {
++      tabs[0].focus();
++      fireEvent.keyDown(tabs[0], { key: 'ArrowRight' });
++    }
++    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('mfa-tab-totp');
++    unmount();
++
++    // SetupClaimPage Step 2 MFA enrollment tablist
++    vi.spyOn(authApi, 'fetchSessionInfo').mockResolvedValue({
++      authenticated: false,
++      mfa_pending: false,
++    });
++    vi.spyOn(authApi, 'submitSetupClaim').mockResolvedValue({
++      status: 'enrollment_required',
++      enrollment_id: 'enr-1',
++    });
++    vi.spyOn(authApi, 'enrollTotp').mockResolvedValue({
++      secret_base32: 'JBSWY3DPEHPK3PXP',
++      otpauth_uri: 'otpauth://totp/kanban:admin?secret=JBSWY3DPEHPK3PXP',
++    });
++
++    const origLocation = window.location;
++    Object.defineProperty(window, 'location', {
++      writable: true,
++      value: {
++        href: 'https://kanban.local/setup?token=test-claim-token-123456',
++        origin: 'https://kanban.local',
++        pathname: '/setup',
++        search: '?token=test-claim-token-123456',
++        protocol: 'https:',
++        assign: vi.fn(),
++        replace: vi.fn(),
++      },
++    });
++
++    const validSetupToken = `kb_setup_${'a'.repeat(43)}`;
++    try {
++      render(
++        <MemoryRouter initialEntries={[`/setup?token=${validSetupToken}`]}>
++          <SetupClaimPage initialToken={validSetupToken} />
++        </MemoryRouter>,
++      );
++
++      fireEvent.change(screen.getByLabelText(/Server Administrator Username/i), {
++        target: { value: 'rootadmin' },
++      });
++      fireEvent.change(screen.getByLabelText(/Display Name/i), {
++        target: { value: 'Root Admin' },
++      });
++      fireEvent.change(screen.getByLabelText(/^Master Password/i), {
++        target: { value: 'CorrectHorseBatteryStaple99!' },
++      });
++      fireEvent.change(screen.getByLabelText(/Confirm Password/i), {
++        target: { value: 'CorrectHorseBatteryStaple99!' },
++      });
++      fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
++
++      const passkeyTab = await screen.findByRole('tab', { name: /Passkey/i });
++      const totpTab = screen.getByRole('tab', { name: /Authenticator App/i });
++      expect(passkeyTab.id).toBe('setup-mfa-tab-webauthn');
++      expect(passkeyTab.getAttribute('aria-controls')).toBe('setup-mfa-tabpanel');
++      expect(totpTab.getAttribute('tabindex')).toBe('-1');
++
++      const setupPanel = screen.getByRole('tabpanel');
++      expect(setupPanel.id).toBe('setup-mfa-tabpanel');
++      expect(setupPanel.getAttribute('aria-labelledby')).toBe('setup-mfa-tab-webauthn');
++
++      passkeyTab.focus();
++      fireEvent.keyDown(passkeyTab.parentElement ?? passkeyTab, { key: 'ArrowRight' });
++
++      await waitFor(() => {
++        expect(totpTab.getAttribute('aria-selected')).toBe('true');
++        expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(
++          'setup-mfa-tab-totp',
++        );
++      });
++    } finally {
++      Object.defineProperty(window, 'location', {
++        writable: true,
++        value: origLocation,
++      });
++    }
++  });
++
++  it('enforces >= 24x24px fine and >= 44x44px coarse target sizes across all 5 auth and shell button classes', () => {
++    const authCss = fs.readFileSync(path.join(SRC_ROOT, 'features/auth/auth.css'), 'utf8');
++    expect(authCss).toMatch(/\.auth-toggle-visibility-btn\s*\{[^}]*min-width:\s*24px;/);
++    expect(authCss).toMatch(/\.auth-toggle-visibility-btn\s*\{[^}]*min-height:\s*24px;/);
++    expect(authCss).toMatch(/\.auth-copy-btn\s*\{[^}]*min-width:\s*24px;/);
++    expect(authCss).toMatch(/\.auth-copy-btn\s*\{[^}]*min-height:\s*24px;/);
++
++    const layoutSwitcherCss = fs.readFileSync(
++      path.join(SRC_ROOT, 'app/LayoutSwitcher.css'),
++      'utf8',
++    );
++    expect(layoutSwitcherCss).toMatch(
++      /\.kb-layout-switcher-mobile-btn\s*\{[^}]*min-width:\s*24px;/,
++    );
++    expect(layoutSwitcherCss).toMatch(
++      /\.kb-layout-switcher-mobile-btn\s*\{[^}]*min-height:\s*24px;/,
++    );
++
++    const breadcrumbCss = fs.readFileSync(path.join(SRC_ROOT, 'app/Breadcrumb.css'), 'utf8');
++    expect(breadcrumbCss).toMatch(/\.kb-breadcrumb-back-btn\s*\{[^}]*min-width:\s*24px;/);
++    expect(breadcrumbCss).toMatch(/\.kb-breadcrumb-back-btn\s*\{[^}]*min-height:\s*24px;/);
++
++    const sidebarCss = fs.readFileSync(path.join(SRC_ROOT, 'app/Sidebar.css'), 'utf8');
++    expect(sidebarCss).toMatch(/\.kb-sidebar-add-project-btn\s*\{[^}]*min-width:\s*24px;/);
++    expect(sidebarCss).toMatch(/\.kb-sidebar-add-project-btn\s*\{[^}]*min-height:\s*24px;/);
++  });
++});
+diff --git a/kanban/web/src/features/auth/auth.css b/kanban/web/src/features/auth/auth.css
+index 28867498..11e82a56 100644
+--- a/kanban/web/src/features/auth/auth.css
++++ b/kanban/web/src/features/auth/auth.css
+@@ -334,13 +334,18 @@
+ }
+ 
+ .auth-toggle-visibility-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-width: 24px;
++  min-height: 24px;
+   background: none;
+   border: none;
+-  color: var(--accent-primary, #2563eb);
++  color: var(--accent-text, #1d4ed8);
+   font-size: var(--text-xs, 0.75rem);
+   font-weight: 600;
+   cursor: pointer;
+-  padding: 0 var(--space-1, 4px);
++  padding: 2px var(--space-2, 8px);
+ }
+ 
+ .auth-toggle-visibility-btn:focus-visible {
+@@ -460,8 +465,8 @@
+ }
+ 
+ .auth-tab[aria-selected="true"] {
+-  color: var(--accent-primary, #2563eb);
+-  border-bottom-color: var(--accent-primary, #2563eb);
++  color: var(--accent-text, #1d4ed8);
++  border-bottom-color: var(--accent-text, #1d4ed8);
+   font-weight: 600;
+ }
+ 
+@@ -499,6 +504,11 @@
+ }
+ 
+ .auth-copy-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-width: 24px;
++  min-height: 24px;
+   padding: 4px 10px;
+   font-size: 0.75rem;
+   font-weight: 500;
+@@ -654,16 +664,17 @@
+ .auth-fallback-btn {
+   background: none;
+   border: none;
+-  color: var(--accent-primary, #2563eb);
++  color: var(--accent-text, #1d4ed8);
+   font-size: 0.875rem;
+   font-weight: 500;
+   cursor: pointer;
+   padding: 4px 8px;
++  min-height: 24px;
+   text-decoration: underline;
+ }
+ 
+ .auth-fallback-btn:hover {
+-  color: var(--accent-primary, #2563eb);
++  color: var(--accent-text, #1d4ed8);
+   text-decoration: none;
+   opacity: 0.85;
+ }
+@@ -697,7 +708,9 @@
+ 
+   .auth-agent-footer-copy-btn,
+   .auth-copy-btn,
++  .auth-toggle-visibility-btn,
+   .auth-fallback-btn {
++    min-width: var(--tap-min, 44px);
+     min-height: var(--tap-min, 44px);
+     display: inline-flex;
+     align-items: center;
+diff --git a/kanban/web/src/features/board/board.css b/kanban/web/src/features/board/board.css
+index 68407c5b..7f34dd61 100644
+--- a/kanban/web/src/features/board/board.css
++++ b/kanban/web/src/features/board/board.css
+@@ -501,7 +501,7 @@
+   font-family: var(--font-mono, ui-monospace, monospace);
+   font-size: 0.8125rem;
+   font-weight: 600;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   text-decoration: none;
+ }
+ 
+@@ -630,7 +630,7 @@
+ }
+ 
+ .board-card-summary-link:hover .board-card-summary {
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+ }
+ 
+ .board-card-summary {
+diff --git a/kanban/web/src/features/custom-fields/custom-fields.css b/kanban/web/src/features/custom-fields/custom-fields.css
+index 9269e3fb..e27e1ee0 100644
+--- a/kanban/web/src/features/custom-fields/custom-fields.css
++++ b/kanban/web/src/features/custom-fields/custom-fields.css
+@@ -235,7 +235,7 @@
+ 
+ .custom-field-badge--info {
+   background-color: var(--bg-accent-subtle, #eff6ff);
+-  color: var(--brand-primary, #1d4ed8);
++  color: var(--accent-text);
+   border-color: var(--border-accent-subtle, #bfdbfe);
+ }
+ 
+@@ -281,7 +281,7 @@
+ 
+ /* URL link */
+ .custom-field-url-link {
+-  color: var(--accent-primary, #1d4ed8);
++  color: var(--accent-text);
+   text-decoration: underline;
+   font-size: 12px;
+ }
+@@ -349,7 +349,7 @@
+ 
+ .custom-field-severity--low {
+   background-color: var(--bg-accent-subtle, #eff6ff);
+-  color: var(--brand-primary, #1d4ed8);
++  color: var(--accent-text);
+   border-color: var(--border-accent-subtle, #bfdbfe);
+ }
+ 
+@@ -424,7 +424,7 @@
+   padding: 12px 16px 8px;
+   font-size: 13px;
+   font-weight: 500;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   text-decoration: none;
+ }
+ 
+@@ -571,7 +571,7 @@
+ }
+ 
+ .custom-fields-tab-btn--active {
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   border-bottom-color: var(--accent-primary);
+   font-weight: 600;
+ }
+@@ -599,7 +599,7 @@
+ .custom-field-copy-btn {
+   border: none;
+   background: transparent;
+-  color: var(--accent-primary, #1d4ed8);
++  color: var(--accent-text);
+   font-size: 11px;
+   cursor: pointer;
+   padding: 0;
+@@ -1629,7 +1629,7 @@ pre.custom-field-test-logs,
+ }
+ 
+ .custom-field-callout-link {
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   text-decoration: underline;
+   font-weight: var(--font-semibold);
+   margin-left: var(--space-1);
+diff --git a/kanban/web/src/features/docs-center/DocMarkdownViewer.css b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
+index 9c6c1f4e..41e07533 100644
+--- a/kanban/web/src/features/docs-center/DocMarkdownViewer.css
++++ b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
+@@ -3,7 +3,7 @@
+ 
+ .kb-doc-viewer {
+   color: var(--fg-primary);
+-  font-family: var(--font-sans);
++  font-family: 'Inter Variable', 'Inter Fallback', -apple-system, BlinkMacSystemFont, sans-serif;
+   font-size: var(--text-body);
+   line-height: var(--leading-prose);
+   max-width: 100%;
+@@ -84,15 +84,30 @@
+ }
+ 
+ .kb-doc-anchor-link {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-width: 24px;
++  min-height: 24px;
++  padding: 0 0.25rem;
++  vertical-align: middle;
+   color: var(--fg-muted);
+   text-decoration: none;
+-  margin-left: 0.5rem;
+-  opacity: 0.6;
++  margin-left: 0.375rem;
++  border-radius: 4px;
+ }
+ 
+-.kb-doc-anchor-link:hover {
+-  color: var(--accent-primary);
+-  opacity: 1;
++.kb-doc-anchor-link:hover,
++.kb-doc-anchor-link:focus-visible {
++  color: var(--accent-text);
++  background: var(--bg-hover);
++}
++
++@media (pointer: coarse) {
++  .kb-doc-anchor-link {
++    min-width: 44px;
++    min-height: 44px;
++  }
+ }
+ 
+ .kb-doc-p {
+@@ -129,13 +144,14 @@
+ }
+ 
+ .kb-doc-inline-code {
+-  font-family: var(--font-mono);
++  font-family: 'JetBrains Mono Variable', 'JetBrains Mono Fallback', ui-monospace, monospace;
+   font-size: 0.875em;
+   background: var(--bg-hover);
+   color: var(--fg-primary);
+   padding: 0.125rem 0.375rem;
+   border-radius: 4px;
+   border: 1px solid var(--border-subtle);
++  white-space: nowrap;
+ }
+ 
+ .kb-doc-code-block {
+@@ -189,7 +205,7 @@
+ }
+ 
+ .kb-doc-code {
+-  font-family: var(--font-mono);
++  font-family: 'JetBrains Mono Variable', 'JetBrains Mono Fallback', ui-monospace, monospace;
+   font-size: 0.875rem;
+   line-height: 1.5;
+   color: var(--fg-primary);
+@@ -199,9 +215,33 @@
+ .kb-doc-table-container {
+   width: 100%;
+   overflow-x: auto;
++  -webkit-overflow-scrolling: touch;
+   margin: 1.25rem 0;
+   border: 1px solid var(--border-subtle);
+   border-radius: 6px;
++  background-color: var(--bg-surface);
++  background-image:
++    linear-gradient(to right, var(--bg-surface), transparent),
++    linear-gradient(to left, var(--bg-surface), transparent),
++    radial-gradient(farthest-side at 0 50%, rgba(15, 23, 42, 0.14), transparent),
++    radial-gradient(farthest-side at 100% 50%, rgba(15, 23, 42, 0.14), transparent);
++  background-position: left center, right center, left center, right center;
++  background-repeat: no-repeat;
++  background-size: 20px 100%, 20px 100%, 10px 100%, 10px 100%;
++  background-attachment: local, local, scroll, scroll;
++}
++
++[data-theme="dark"] .kb-doc-table-container {
++  background-image:
++    linear-gradient(to right, var(--bg-surface), transparent),
++    linear-gradient(to left, var(--bg-surface), transparent),
++    radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, 0.45), transparent),
++    radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, 0.45), transparent);
++}
++
++.kb-doc-table-container:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
++  outline-offset: 2px;
+ }
+ 
+ .kb-doc-table {
+@@ -235,19 +275,62 @@
+ }
+ 
+ .kb-doc-status-token {
++  position: relative;
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
++  min-width: 1.75rem;
++  min-height: 1.75rem;
++  line-height: 1;
+   cursor: help;
+   border-radius: var(--radius-sm, 4px);
+   padding: 0.125rem 0.25rem;
++  box-sizing: border-box;
++  vertical-align: middle;
++}
++
++.kb-doc-status-token:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
++  outline-offset: 2px;
++}
++
++.kb-doc-status-token[data-tooltip]:hover::after,
++.kb-doc-status-token[data-tooltip]:focus-visible::after {
++  content: attr(data-tooltip);
++  position: absolute;
++  bottom: calc(100% + 6px);
++  left: 50%;
++  transform: translateX(-50%);
++  width: max-content;
++  max-width: 240px;
++  padding: 0.375rem 0.625rem;
++  border-radius: var(--radius-sm, 4px);
++  background: var(--bg-surface-raised);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-strong);
++  box-shadow: var(--shadow-overlay);
++  font-family: var(--font-sans);
++  font-size: 0.75rem;
++  font-weight: 500;
++  line-height: 1.35;
++  white-space: normal;
++  text-align: left;
++  z-index: 30;
++  pointer-events: none;
++}
++
++.kb-doc-tr:first-child .kb-doc-status-token[data-tooltip]:hover::after,
++.kb-doc-tr:first-child .kb-doc-status-token[data-tooltip]:focus-visible::after {
++  bottom: auto;
++  top: calc(100% + 6px);
+ }
+ 
+ .kb-doc-status-token--fit {
++  min-width: auto;
+   justify-content: flex-start;
+   gap: 0.25rem;
+   white-space: nowrap;
+-  padding: 0;
++  padding: 0.125rem 0.25rem;
+ }
+ 
+ .kb-doc-tr:hover {
+@@ -255,7 +338,7 @@
+ }
+ 
+ .kb-doc-link {
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   text-decoration: underline;
+   text-underline-offset: 2px;
+ }
+@@ -264,16 +347,6 @@
+   color: var(--focus-ring);
+ }
+ 
+-[data-theme="dark"] .kb-doc-link {
+-  color: var(--kb-color-primary-light, #60a5fa);
+-}
+-
+-@media (prefers-color-scheme: dark) {
+-  :root:not([data-theme="light"]) .kb-doc-link {
+-    color: var(--kb-color-primary-light, #60a5fa);
+-  }
+-}
+-
+ .kb-doc-figure {
+   margin: 1.5rem 0;
+   display: flex;
+@@ -345,6 +418,25 @@
+   }
+ }
+ 
++@media (max-width: 768px) {
++  .kb-doc-h1,
++  .kb-doc-h2,
++  .kb-doc-h3,
++  .kb-doc-h4,
++  .kb-doc-h5,
++  .kb-doc-h6 {
++    scroll-margin-top: 11.5rem;
++  }
++
++  .kb-doc-p .kb-doc-inline-code,
++  .kb-doc-li .kb-doc-inline-code,
++  .kb-doc-callout .kb-doc-inline-code,
++  .kb-doc-blockquote .kb-doc-inline-code {
++    white-space: normal;
++    overflow-wrap: anywhere;
++  }
++}
++
+ @media (max-width: 640px) {
+   .kb-doc-table-container {
+     overflow-x: auto;
+diff --git a/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx b/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx
+index 2730bd52..6b2b2ec2 100644
+--- a/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx
++++ b/kanban/web/src/features/docs-center/DocMarkdownViewer.tsx
+@@ -11,6 +11,7 @@ import {
+   resolveChapterSlug,
+   slugifyAnchor,
+ } from './docsService';
++import * as wikiManifestMod from './wikiManifest';
+ import {
+   stripEmptyNamedAnchorsLinear,
+   stripHtmlCommentsLinear,
+@@ -22,6 +23,7 @@ export interface DocMarkdownViewerProps {
+   className?: string | undefined;
+   testId?: string | undefined;
+   activeAnchor?: string | null | undefined;
++  eagerFirstImage?: boolean | undefined;
+   onNavigateSection?: ((anchor: string) => void) | undefined;
+   onNavigateDoc?: ((href: string) => void) | undefined;
+ }
+@@ -80,11 +82,35 @@ export function resolveSafeDocImageUrl(url: string): string | null {
+   return null;
+ }
+ 
++const DEFAULT_DOC_IMAGE_DIMENSIONS = { width: 1440, height: 900 } as const;
++
++export function resolveDocImageDimensions(safeSrc: string): { width: number; height: number } {
++  const rawDims = Reflect.get(wikiManifestMod, 'IMAGE_DIMENSIONS') as
++    | Record<string, { width: number; height: number }>
++    | undefined;
++  if (!rawDims || typeof rawDims !== 'object') {
++    return DEFAULT_DOC_IMAGE_DIMENSIONS;
++  }
++  const filename = safeSrc.split('/').pop() ?? '';
++  const candidate = rawDims[filename] ?? rawDims[safeSrc];
++  if (
++    candidate &&
++    typeof candidate.width === 'number' &&
++    candidate.width > 0 &&
++    typeof candidate.height === 'number' &&
++    candidate.height > 0
++  ) {
++    return { width: candidate.width, height: candidate.height };
++  }
++  return DEFAULT_DOC_IMAGE_DIMENSIONS;
++}
++
+ export function renderInlineMarkdown(
+   text: string,
+   keyPrefix: string,
+   onNavigateSection?: (anchor: string) => void,
+   onNavigateDoc?: (href: string) => void,
++  imageCounter?: { count: number; eagerFirst?: boolean },
+ ): ReactNode[] {
+   const cleanText = stripEmptyNamedAnchorsLinear(text);
+   const nodes: ReactNode[] = [];
+@@ -118,13 +144,22 @@ export function renderInlineMarkdown(
+       const safeSrc = resolveSafeDocImageUrl(imgSrc);
+       if (safeSrc) {
+         const altLabel = (imgAlt ?? '').trim();
++        const dims = resolveDocImageDimensions(safeSrc);
++        const isFirstEagerImage =
++          imageCounter?.eagerFirst === true && imageCounter.count === 0;
++        if (imageCounter) {
++          imageCounter.count += 1;
++        }
+         nodes.push(
+           <img
+             key={`${keyPrefix}-img-${String(tokenIdx)}`}
+             src={safeSrc}
+             alt={altLabel.length > 0 ? altLabel : 'Documentation image'}
++            width={dims.width}
++            height={dims.height}
++            decoding="async"
++            loading={isFirstEagerImage ? 'eager' : 'lazy'}
+             className="kb-doc-image"
+-            loading="lazy"
+             data-testid="doc-inline-image"
+           />,
+         );
+@@ -323,6 +358,7 @@ function parseMarkdownTable(
+   keyPrefix: string,
+   onNavigateSection?: (anchor: string) => void,
+   onNavigateDoc?: (href: string) => void,
++  imageCounter?: { count: number; eagerFirst?: boolean },
+ ): JSX.Element | null {
+   if (lines.length < 2) return null;
+   /* v8 ignore next */
+@@ -332,19 +368,43 @@ function parseMarkdownTable(
+   const bodyLines = lines.slice(2); // skip separator line | :--- | :--- |
+ 
+   const headers = splitTableCells(headerLine);
++  const headerSummary = headers
++    .map((h) => h.replace(/[`*_~[\]()]/g, '').trim())
++    .filter(Boolean)
++    .slice(0, 3)
++    .join(', ');
++  const tableAriaLabel = headerSummary ? `Table: ${headerSummary}` : 'Documentation table';
++
++  const handleStatusKeyDown = (e: React.KeyboardEvent<HTMLSpanElement>): void => {
++    if (e.key === 'Escape') {
++      e.currentTarget.blur();
++    }
++  };
+ 
+   return (
+-    <div key={keyPrefix} className="kb-doc-table-container">
++    <div
++      key={keyPrefix}
++      className="kb-doc-table-container"
++      role="region"
++      aria-label={tableAriaLabel}
++      tabIndex={0}
++    >
+       <table className="kb-doc-table">
+         <thead>
+           <tr className="kb-doc-tr">
+             {headers.map((h, i) => (
+-              <th key={`th-${String(i)}`} className="kb-doc-th" data-align={alignments[i]}>
++              <th
++                key={`th-${String(i)}`}
++                scope="col"
++                className="kb-doc-th"
++                data-align={alignments[i]}
++              >
+                 {renderInlineMarkdown(
+                   h,
+                   `${keyPrefix}-th-${String(i)}`,
+                   onNavigateSection,
+                   onNavigateDoc,
++                  imageCounter,
+                 )}
+               </th>
+             ))}
+@@ -372,15 +432,21 @@ function parseMarkdownTable(
+                           <span
+                             className="kb-doc-status-token"
+                             role="img"
++                            tabIndex={0}
+                             aria-label={statusMeta.description}
+                             title={statusMeta.description}
++                            data-tooltip={statusMeta.description}
++                            onKeyDown={handleStatusKeyDown}
+                           >
+                             {trimmedCell}
+                           </span>
+                         ) : (
+                           <span
+                             className="kb-doc-status-token kb-doc-status-token--fit"
++                            tabIndex={0}
+                             title={statusMeta.description}
++                            data-tooltip={statusMeta.description}
++                            onKeyDown={handleStatusKeyDown}
+                           >
+                             <span role="img" aria-label={statusMeta.emoji}>
+                               {statusMeta.emoji}
+@@ -394,6 +460,7 @@ function parseMarkdownTable(
+                           `${keyPrefix}-td-${String(rowIdx)}-${String(colIdx)}`,
+                           onNavigateSection,
+                           onNavigateDoc,
++                          imageCounter,
+                         )
+                       )}
+                     </td>
+@@ -413,6 +480,7 @@ export function DocMarkdownViewer({
+   className = 'kb-doc-viewer',
+   testId = 'kb-doc-viewer',
+   activeAnchor,
++  eagerFirstImage = false,
+   onNavigateSection,
+   onNavigateDoc,
+ }: DocMarkdownViewerProps): JSX.Element {
+@@ -439,6 +507,10 @@ export function DocMarkdownViewer({
+   let isNumberedList = false;
+   let textLines: string[] = [];
+   let blockIdx = 0;
++  const imageCounter = {
++    count: testId === 'kb-doc-details-body' ? 1 : 0,
++    eagerFirst: eagerFirstImage && testId !== 'kb-doc-details-body',
++  };
+ 
+   const flushTextLines = (): void => {
+     if (textLines.length === 0) return;
+@@ -455,6 +527,7 @@ export function DocMarkdownViewer({
+             `p-${String(blockIdx)}-${String(pIdx)}`,
+             onNavigateSection,
+             onNavigateDoc,
++            imageCounter,
+           )}
+         </p>,
+       );
+@@ -468,6 +541,7 @@ export function DocMarkdownViewer({
+       `tbl-${String(blockIdx++)}`,
+       onNavigateSection,
+       onNavigateDoc,
++      imageCounter,
+     );
+     if (tableEl) {
+       blocks.push(tableEl);
+@@ -503,7 +577,13 @@ export function DocMarkdownViewer({
+       }
+       return paragraphs.map((p, idx) => (
+         <p key={`${keySeed}-p-${String(idx)}`}>
+-          {renderInlineMarkdown(p, `${keySeed}-p-${String(idx)}`, onNavigateSection, onNavigateDoc)}
++          {renderInlineMarkdown(
++            p,
++            `${keySeed}-p-${String(idx)}`,
++            onNavigateSection,
++            onNavigateDoc,
++            imageCounter,
++          )}
+         </p>
+       ));
+     };
+@@ -586,6 +666,7 @@ export function DocMarkdownViewer({
+                 `${prefix}-${String(idx)}`,
+                 onNavigateSection,
+                 onNavigateDoc,
++                imageCounter,
+               )}
+               {entry.children[0] &&
+                 renderListTree(
+@@ -754,13 +835,20 @@ export function DocMarkdownViewer({
+       const altText = standaloneImgMatch[1].trim();
+       const safeSrc = resolveSafeDocImageUrl(standaloneImgMatch[2]);
+       if (safeSrc) {
++        const dims = resolveDocImageDimensions(safeSrc);
++        const isFirstEagerImage =
++          imageCounter.eagerFirst && imageCounter.count === 0;
++        imageCounter.count += 1;
+         blocks.push(
+           <figure key={`fig-${String(blockIdx++)}`} className="kb-doc-figure">
+             <img
+               src={safeSrc}
+               alt={altText || 'Documentation media'}
++              width={dims.width}
++              height={dims.height}
++              decoding="async"
++              loading={isFirstEagerImage ? 'eager' : 'lazy'}
+               className="kb-doc-image"
+-              loading="lazy"
+               data-testid="doc-image"
+             />
+             {altText && (
+diff --git a/kanban/web/src/features/docs-center/DocsCenterPage.css b/kanban/web/src/features/docs-center/DocsCenterPage.css
+index bfe2476b..b94bc513 100644
+--- a/kanban/web/src/features/docs-center/DocsCenterPage.css
++++ b/kanban/web/src/features/docs-center/DocsCenterPage.css
+@@ -5,11 +5,13 @@
+   display: flex;
+   flex-direction: column;
+   min-height: 100vh;
++  min-height: 100dvh;
+   background: var(--bg-canvas);
+   color: var(--fg-primary);
+-  font-family: var(--font-sans);
++  font-family: 'Inter Variable', 'Inter Fallback', -apple-system, BlinkMacSystemFont, sans-serif;
+   overflow-x: clip;
+   max-width: 100vw;
++  scrollbar-gutter: stable;
+ }
+ 
+ .kb-docs-header {
+@@ -75,7 +77,7 @@
+   gap: 0.25rem;
+   font-size: 0.75rem;
+   font-weight: 600;
+-  color: var(--brand-primary);
++  color: var(--accent-text);
+   background: var(--bg-hover);
+   border: 1px solid var(--border-subtle);
+   padding: 0.25rem 0.625rem;
+@@ -97,7 +99,7 @@
+   gap: 0.25rem;
+   font-size: 0.75rem;
+   font-weight: 600;
+-  color: var(--brand-primary);
++  color: var(--accent-text);
+   background: var(--bg-hover);
+   border: 1px solid var(--border-subtle);
+   padding: 0.25rem 0.625rem;
+@@ -176,7 +178,6 @@
+   border-radius: 6px;
+   font-size: 0.875rem;
+   color: var(--fg-primary);
+-  outline: none;
+ }
+ 
+ .kb-docs-search-input:focus {
+@@ -184,6 +185,11 @@
+   background: var(--bg-surface);
+ }
+ 
++.kb-docs-search-input:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
++  outline-offset: 2px;
++}
++
+ .kb-docs-search-icon {
+   position: absolute;
+   left: 0.625rem;
+@@ -221,7 +227,8 @@
+ }
+ 
+ .kb-docs-search-item:hover,
+-.kb-docs-search-item:focus {
++.kb-docs-search-item:focus,
++.kb-docs-search-item.active {
+   background: var(--bg-hover);
+ }
+ 
+@@ -267,7 +274,9 @@
+   position: sticky;
+   top: var(--topbar-h, 52px);
+   height: calc(100vh - var(--topbar-h, 52px));
++  height: calc(100dvh - var(--topbar-h, 52px));
+   max-height: calc(100vh - var(--topbar-h, 52px));
++  max-height: calc(100dvh - var(--topbar-h, 52px));
+ }
+ 
+ .kb-docs-cat-group {
+@@ -334,8 +343,8 @@
+ 
+ .kb-docs-filter-tab.active {
+   background: var(--bg-surface);
+-  color: var(--brand-primary);
+-  border-color: var(--brand-primary);
++  color: var(--accent-text);
++  border-color: var(--accent-text);
+   font-weight: 600;
+   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+ }
+@@ -361,7 +370,7 @@
+ 
+ .kb-badge-informational {
+   background: var(--bg-accent-subtle);
+-  color: var(--brand-primary);
++  color: var(--accent-text);
+   border: 1px solid var(--border-accent-subtle);
+ }
+ 
+@@ -398,7 +407,7 @@
+ 
+ .kb-docs-nav-link.active {
+   background: var(--bg-hover);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-weight: 600;
+ }
+ 
+@@ -529,7 +538,7 @@
+ 
+ .kb-docs-toc-link:hover,
+ .kb-docs-toc-link.active {
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-weight: 500;
+ }
+ 
+diff --git a/kanban/web/src/features/docs-center/DocsCenterPage.tsx b/kanban/web/src/features/docs-center/DocsCenterPage.tsx
+index 606093ee..57655ba3 100644
+--- a/kanban/web/src/features/docs-center/DocsCenterPage.tsx
++++ b/kanban/web/src/features/docs-center/DocsCenterPage.tsx
+@@ -26,6 +26,7 @@ import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
+ import { useFocusTrap } from '../drawer/useFocusTrap';
+ import { buildAgentOnboardingPrompt } from '../settings/agentOnboardingPrompt';
+ import { copyToClipboard } from '../../utils/clipboard';
++import { handleRovingTablistKeyDown } from '../../utils/rovingTablist';
+ import {
+   isTopLevelOverlayOpen,
+   useBackdropDismiss,
+@@ -72,6 +73,7 @@ export function DocsCenterPage(): JSX.Element {
+   const [searchQuery, setSearchQuery] = useState('');
+   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+   const [isSearchOpen, setIsSearchOpen] = useState(false);
++  const [activeSearchIndex, setActiveSearchIndex] = useState<number>(-1);
+   const [isMobileChaptersOpen, setIsMobileChaptersOpen] = useState(false);
+   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
+   const [isCopiedPrompt, setIsCopiedPrompt] = useState(false);
+@@ -84,28 +86,25 @@ export function DocsCenterPage(): JSX.Element {
+   const mobileChaptersDrawerRef = useRef<HTMLElement | null>(null);
+   const wasMobileChaptersOpenRef = useRef<boolean>(false);
+ 
+-  useFocusTrap(isMobileChaptersOpen, mobileChaptersDrawerRef);
++  useFocusTrap(isMobileChaptersOpen, mobileChaptersDrawerRef, {
++    autoFocus: true,
++    restoreFocus: true,
++    onEscape: () => {
++      setIsMobileChaptersOpen(false);
++    },
++  });
+ 
+   useEffect(() => {
+-    if (wasMobileChaptersOpenRef.current && !isMobileChaptersOpen) {
++    if (
++      wasMobileChaptersOpenRef.current &&
++      !isMobileChaptersOpen &&
++      (document.activeElement === null || document.activeElement === document.body)
++    ) {
+       mobileChaptersBtnRef.current?.focus();
+     }
+     wasMobileChaptersOpenRef.current = isMobileChaptersOpen;
+   }, [isMobileChaptersOpen]);
+ 
+-  // Close mobile chapters drawer on Escape
+-  useEffect(() => {
+-    const handleKeyDown = (e: KeyboardEvent): void => {
+-      if (e.key === 'Escape' && isMobileChaptersOpen) {
+-        setIsMobileChaptersOpen(false);
+-      }
+-    };
+-    window.addEventListener('keydown', handleKeyDown);
+-    return () => {
+-      window.removeEventListener('keydown', handleKeyDown);
+-    };
+-  }, [isMobileChaptersOpen]);
+-
+   // Scroll to anchor on hash change or navigation
+   const scrollToAnchor = (anchorId: string): void => {
+     /* v8 ignore next */
+@@ -153,9 +152,54 @@ export function DocsCenterPage(): JSX.Element {
+       const results = searchDocs(q, 8);
+       setSearchResults(results);
+       setIsSearchOpen(true);
++      setActiveSearchIndex(results.length > 0 ? 0 : -1);
+     } else {
+       setSearchResults([]);
+       setIsSearchOpen(false);
++      setActiveSearchIndex(-1);
++    }
++  };
++
++  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
++    if (e.key === 'Escape') {
++      if (isSearchOpen) {
++        e.preventDefault();
++        setIsSearchOpen(false);
++        setActiveSearchIndex(-1);
++      }
++      return;
++    }
++    if (searchResults.length === 0) {
++      return;
++    }
++    if (e.key === 'ArrowDown') {
++      e.preventDefault();
++      if (!isSearchOpen) {
++        setIsSearchOpen(true);
++        setActiveSearchIndex(0);
++      } else {
++        setActiveSearchIndex((prev) => (prev + 1) % searchResults.length);
++      }
++    } else if (e.key === 'ArrowUp') {
++      e.preventDefault();
++      if (!isSearchOpen) {
++        setIsSearchOpen(true);
++        setActiveSearchIndex(searchResults.length - 1);
++      } else {
++        setActiveSearchIndex((prev) =>
++          prev <= 0 ? searchResults.length - 1 : prev - 1,
++        );
++      }
++    } else if (e.key === 'Enter' && isSearchOpen) {
++      const chosen = searchResults[activeSearchIndex >= 0 ? activeSearchIndex : 0];
++      if (chosen) {
++        e.preventDefault();
++        const targetUrl = `/docs/${chosen.slug}${chosen.matchedSection ? `#${chosen.matchedSection.id}` : ''}`;
++        setIsSearchOpen(false);
++        setSearchQuery('');
++        setActiveSearchIndex(-1);
++        void navigate(targetUrl);
++      }
+     }
+   };
+ 
+@@ -210,17 +254,21 @@ export function DocsCenterPage(): JSX.Element {
+   const stripCategoryPrefix = (title: string): string =>
+     title.replace(/^\[(Guide|Informational|Architectural)\]\s+/i, '');
+ 
+-  const renderFilterTabs = (): JSX.Element => (
++  const renderFilterTabs = (scopePrefix: 'sidebar' | 'drawer' = 'sidebar'): JSX.Element => (
+     <div
+       className="kb-docs-filter-tabs docs-category-filter-bar"
+       role="tablist"
+       aria-label="Documentation category filters"
+       data-testid="docs-category-filter-bar"
++      onKeyDown={handleRovingTablistKeyDown}
+     >
+       <button
++        id={`${scopePrefix}-docs-tab-all`}
+         type="button"
+         role="tab"
+         aria-selected={categoryFilter === 'all'}
++        aria-controls={`${scopePrefix}-docs-tabpanel`}
++        tabIndex={categoryFilter === 'all' ? 0 : -1}
+         className={`kb-docs-filter-tab ${categoryFilter === 'all' ? 'active' : ''}`}
+         data-testid="docs-filter-all"
+         onClick={() => {
+@@ -230,9 +278,12 @@ export function DocsCenterPage(): JSX.Element {
+         All
+       </button>
+       <button
++        id={`${scopePrefix}-docs-tab-guide`}
+         type="button"
+         role="tab"
+         aria-selected={categoryFilter === 'guide'}
++        aria-controls={`${scopePrefix}-docs-tabpanel`}
++        tabIndex={categoryFilter === 'guide' ? 0 : -1}
+         className={`kb-docs-filter-tab ${categoryFilter === 'guide' ? 'active' : ''}`}
+         data-testid="docs-filter-guide"
+         onClick={() => {
+@@ -242,9 +293,12 @@ export function DocsCenterPage(): JSX.Element {
+         Guides
+       </button>
+       <button
++        id={`${scopePrefix}-docs-tab-informational`}
+         type="button"
+         role="tab"
+         aria-selected={categoryFilter === 'informational'}
++        aria-controls={`${scopePrefix}-docs-tabpanel`}
++        tabIndex={categoryFilter === 'informational' ? 0 : -1}
+         className={`kb-docs-filter-tab ${categoryFilter === 'informational' ? 'active' : ''}`}
+         data-testid="docs-filter-informational"
+         onClick={() => {
+@@ -254,9 +308,12 @@ export function DocsCenterPage(): JSX.Element {
+         Informational
+       </button>
+       <button
++        id={`${scopePrefix}-docs-tab-architectural`}
+         type="button"
+         role="tab"
+         aria-selected={categoryFilter === 'architectural'}
++        aria-controls={`${scopePrefix}-docs-tabpanel`}
++        tabIndex={categoryFilter === 'architectural' ? 0 : -1}
+         className={`kb-docs-filter-tab ${categoryFilter === 'architectural' ? 'active' : ''}`}
+         data-testid="docs-filter-architectural"
+         onClick={() => {
+@@ -304,14 +361,13 @@ export function DocsCenterPage(): JSX.Element {
+ 
+       {/* Top Header */}
+       <header className="kb-docs-header">
+-        <h1 className="sr-only">Kanban Documentation Center</h1>
++        <span className="sr-only">Kanban Documentation Center</span>
+         <div className="kb-docs-header-row-1">
+           <div className="kb-docs-header-left">
+-            <Link to="/" className="kb-docs-logo" aria-label="Return to Board">
+-              <span role="img" aria-label="Kanban">
+-                &#128077;
+-              </span>{' '}
++            <Link to="/" className="kb-docs-logo">
++              <span aria-hidden="true">&#128077;</span>{' '}
+               Kanban Docs
++              <span className="sr-only"> (Return to Board)</span>
+             </Link>
+             <span className="kb-docs-badge">Offline Center</span>
+           </div>
+@@ -337,14 +393,32 @@ export function DocsCenterPage(): JSX.Element {
+           </span>
+           <input
+             type="search"
++            role="combobox"
++            aria-autocomplete="list"
++            aria-expanded={isSearchOpen && searchResults.length > 0}
++            aria-controls={
++              isSearchOpen && searchResults.length > 0 ? 'docs-search-listbox' : undefined
++            }
++            aria-activedescendant={
++              isSearchOpen &&
++              searchResults.length > 0 &&
++              activeSearchIndex >= 0 &&
++              searchResults[activeSearchIndex]
++                ? `docs-search-opt-${String(activeSearchIndex)}`
++                : undefined
++            }
+             className="kb-docs-search-input"
+             data-testid="docs-search-input"
+             placeholder="Search offline docs..."
+             value={searchQuery}
+             onChange={handleSearchChange}
++            onKeyDown={handleSearchKeyDown}
+             onFocus={() => {
+               if (searchQuery.trim().length > 0) {
+                 setIsSearchOpen(true);
++                if (activeSearchIndex < 0 && searchResults.length > 0) {
++                  setActiveSearchIndex(0);
++                }
+               }
+             }}
+             aria-label="Search documentation"
+@@ -352,22 +426,30 @@ export function DocsCenterPage(): JSX.Element {
+ 
+           {isSearchOpen && searchResults.length > 0 && (
+             <div
++              id="docs-search-listbox"
+               className="kb-docs-search-dropdown"
+               data-testid="docs-search-results"
+               role="listbox"
++              aria-label="Documentation search results"
+             >
+-              {searchResults.map((res) => {
++              {searchResults.map((res, idx) => {
+                 const targetUrl = `/docs/${res.slug}${res.matchedSection ? `#${res.matchedSection.id}` : ''}`;
++                const isActiveOption = idx === activeSearchIndex;
+                 return (
+                   <Link
+                     key={`${res.slug}-${res.matchedSection?.id ?? 'main'}`}
++                    id={`docs-search-opt-${String(idx)}`}
+                     to={targetUrl}
+-                    className="kb-docs-search-item"
++                    className={`kb-docs-search-item${isActiveOption ? ' active' : ''}`}
+                     role="option"
+-                    aria-selected={false}
++                    aria-selected={isActiveOption}
++                    onMouseEnter={() => {
++                      setActiveSearchIndex(idx);
++                    }}
+                     onClick={() => {
+                       setIsSearchOpen(false);
+                       setSearchQuery('');
++                      setActiveSearchIndex(-1);
+                     }}
+                   >
+                     <div className="kb-docs-search-item-title">
+@@ -442,8 +524,14 @@ export function DocsCenterPage(): JSX.Element {
+                 &#10005;
+               </button>
+             </div>
+-            {renderFilterTabs()}
+-            <nav className="kb-docs-mobile-drawer-nav" aria-label="Mobile Chapters Navigation">
++            {renderFilterTabs('drawer')}
++            <nav
++              id="drawer-docs-tabpanel"
++              role="tabpanel"
++              aria-labelledby={`drawer-docs-tab-${categoryFilter}`}
++              className="kb-docs-mobile-drawer-nav"
++              aria-label="Mobile Chapters Navigation"
++            >
+               {filteredCategories.map((cat) => (
+                 <div key={cat.name} className="kb-docs-cat-group">
+                   <div className="kb-docs-cat-title">{cat.name}</div>
+@@ -488,35 +576,41 @@ export function DocsCenterPage(): JSX.Element {
+           aria-label="Documentation Chapters"
+           data-testid="docs-categories-sidebar"
+         >
+-          {renderFilterTabs()}
+-          {filteredCategories.map((cat) => (
+-            <div key={cat.name} className="kb-docs-cat-group">
+-              <div className="kb-docs-cat-title">{cat.name}</div>
+-              <ul className="kb-docs-nav-list">
+-                {cat.chapters.map((ch) => {
+-                  const isActive = ch.slug === chapter.slug;
+-                  return (
+-                    <li key={ch.slug}>
+-                      <Link
+-                        to={`/docs/${ch.slug}`}
+-                        className={`kb-docs-nav-link ${isActive ? 'active' : ''}`}
+-                        aria-current={isActive ? 'page' : undefined}
+-                      >
+-                        <span className="kb-docs-nav-link-text">{stripCategoryPrefix(ch.title)}</span>
+-                        {/* v8 ignore start */}
+-                        <span
+-                          className={`kb-docs-badge-pill kb-badge-${ch.category ?? 'informational'}`}
++          {renderFilterTabs('sidebar')}
++          <div
++            id="sidebar-docs-tabpanel"
++            role="tabpanel"
++            aria-labelledby={`sidebar-docs-tab-${categoryFilter}`}
++          >
++            {filteredCategories.map((cat) => (
++              <div key={cat.name} className="kb-docs-cat-group">
++                <div className="kb-docs-cat-title">{cat.name}</div>
++                <ul className="kb-docs-nav-list">
++                  {cat.chapters.map((ch) => {
++                    const isActive = ch.slug === chapter.slug;
++                    return (
++                      <li key={ch.slug}>
++                        <Link
++                          to={`/docs/${ch.slug}`}
++                          className={`kb-docs-nav-link ${isActive ? 'active' : ''}`}
++                          aria-current={isActive ? 'page' : undefined}
+                         >
+-                          {formatCategoryBadge(ch.category)}
+-                        </span>
+-                        {/* v8 ignore stop */}
+-                      </Link>
+-                    </li>
+-                  );
+-                })}
+-              </ul>
+-            </div>
+-          ))}
++                          <span className="kb-docs-nav-link-text">{stripCategoryPrefix(ch.title)}</span>
++                          {/* v8 ignore start */}
++                          <span
++                            className={`kb-docs-badge-pill kb-badge-${ch.category ?? 'informational'}`}
++                          >
++                            {formatCategoryBadge(ch.category)}
++                          </span>
++                          {/* v8 ignore stop */}
++                        </Link>
++                      </li>
++                    );
++                  })}
++                </ul>
++              </div>
++            ))}
++          </div>
+         </nav>
+ 
+         {/* Content Area */}
+@@ -549,6 +643,7 @@ export function DocsCenterPage(): JSX.Element {
+               content={chapter.content}
+               testId="docs-markdown-viewer"
+               activeAnchor={activeAnchor}
++              eagerFirstImage
+               onNavigateSection={(secId) => {
+                 void navigate(`/docs/${chapter.slug}#${secId}`);
+                 scrollToAnchor(secId);
+diff --git a/kanban/web/src/features/docs-center/HelpDrawer.css b/kanban/web/src/features/docs-center/HelpDrawer.css
+index 62f75525..4079f53d 100644
+--- a/kanban/web/src/features/docs-center/HelpDrawer.css
++++ b/kanban/web/src/features/docs-center/HelpDrawer.css
+@@ -71,7 +71,7 @@
+ 
+ .kb-help-drawer-badge.kb-badge-informational {
+   background: var(--bg-accent-subtle);
+-  color: var(--brand-primary);
++  color: var(--accent-text);
+   border: 1px solid var(--border-accent-subtle);
+ }
+ 
+@@ -99,7 +99,7 @@
+ 
+ .kb-help-drawer-open-btn {
+   font-size: 0.8125rem;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   background: transparent;
+   border: 1px solid var(--border-subtle);
+   padding: 0.375rem 0.625rem;
+@@ -185,7 +185,7 @@
+ 
+ .kb-help-drawer-toc-link:hover,
+ .kb-help-drawer-toc-link.active {
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-weight: 500;
+ }
+ 
+diff --git a/kanban/web/src/features/docs-center/HelpDrawer.tsx b/kanban/web/src/features/docs-center/HelpDrawer.tsx
+index 457e7896..4680a96e 100644
+--- a/kanban/web/src/features/docs-center/HelpDrawer.tsx
++++ b/kanban/web/src/features/docs-center/HelpDrawer.tsx
+@@ -110,6 +110,11 @@ export function HelpDrawer({ arg, onClose }: HelpDrawerProps): JSX.Element {
+   const chapter: WikiChapter =
+     getChapter(activeSlug) ?? WIKI_CHAPTERS[0] ?? fallbackChapter;
+ 
++  const prefersReducedMotion = (): boolean =>
++    typeof window !== 'undefined' &&
++    typeof window.matchMedia === 'function' &&
++    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
++
+   // Scroll to section when anchor is set or changes
+   const scrollToAnchor = (anchorId: string, smooth = true): void => {
+     setActiveAnchor(anchorId);
+@@ -117,7 +122,8 @@ export function HelpDrawer({ arg, onClose }: HelpDrawerProps): JSX.Element {
+     if (!bodyRef.current) return;
+     const targetEl = resolveSectionElement(bodyRef.current, anchorId);
+     if (targetEl) {
+-      targetEl.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
++      const behavior = smooth && !prefersReducedMotion() ? 'smooth' : 'auto';
++      targetEl.scrollIntoView({ behavior, block: 'start' });
+     }
+   };
+ 
+@@ -133,7 +139,8 @@ export function HelpDrawer({ arg, onClose }: HelpDrawerProps): JSX.Element {
+       if (cancelled || !bodyRef.current) return;
+       const targetEl = resolveSectionElement(bodyRef.current, activeAnchor);
+       if (targetEl) {
+-        targetEl.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
++        const behavior = smooth && !prefersReducedMotion() ? 'smooth' : 'auto';
++        targetEl.scrollIntoView({ behavior, block: 'start' });
+       }
+     };
+ 
+diff --git a/kanban/web/src/features/docs-center/__tests__/DocsA11yAudit.test.tsx b/kanban/web/src/features/docs-center/__tests__/DocsA11yAudit.test.tsx
+new file mode 100644
+index 00000000..3de336ad
+--- /dev/null
++++ b/kanban/web/src/features/docs-center/__tests__/DocsA11yAudit.test.tsx
+@@ -0,0 +1,506 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import React from 'react';
++import fs from 'node:fs';
++import path from 'node:path';
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
++import { MemoryRouter, Routes, Route } from 'react-router';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import { ThemeProvider } from '../../../theme/ThemeProvider';
++import { DocsCenterPage } from '../DocsCenterPage';
++import { DocMarkdownViewer, resolveDocImageDimensions } from '../DocMarkdownViewer';
++import * as wikiManifestMod from '../wikiManifest';
++import { HelpDrawer } from '../HelpDrawer';
++import { MermaidBlockView } from '../../../editor/mermaid/MermaidBlockView';
++import { MermaidWorkerClient } from '../../../editor/mermaid/mermaidClient';
++import {
++  DocsMobileDiagramTrigger,
++  DocsMobileDiagramViewer,
++} from '../../docs/DocsMobileDiagramViewer';
++import { MediaLightbox } from '../../../editor/media/MediaLightbox';
++import { ShortcutsCheatSheetModal } from '../../../app/ShortcutsCheatSheetModal';
++import { AppErrorModal } from '../../../components/error/AppErrorModal';
++import { WebSudoModalHost } from '../../../components/help/WebSudoModalHost';
++import { CommandPalette } from '../../../app/CommandPalette';
++
++vi.mock('../../../api/client', () => ({
++  apiFetch: vi.fn().mockResolvedValue({ items: [] }),
++  setCsrfToken: vi.fn(),
++  registerAal2StepUpHandler: vi.fn(),
++  apiClient: {
++    get: vi.fn(),
++    post: vi.fn().mockResolvedValue({}),
++    patch: vi.fn(),
++  },
++}));
++
++const WEB_ROOT = path.resolve(import.meta.dirname, '../../../..');
++
++describe('KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Remediation (Docs & Shell)', () => {
++  const realCreateObjectURL = URL.createObjectURL.bind(URL);
++  const realRevokeObjectURL = URL.revokeObjectURL.bind(URL);
++
++  beforeEach(() => {
++    vi.clearAllMocks();
++    window.scrollTo = vi.fn();
++    Element.prototype.scrollIntoView = vi.fn();
++    URL.createObjectURL = vi.fn(() => 'blob:http://localhost/kan908-test.svg');
++    URL.revokeObjectURL = vi.fn();
++  });
++
++  afterEach(() => {
++    URL.createObjectURL = realCreateObjectURL;
++    URL.revokeObjectURL = realRevokeObjectURL;
++  });
++
++  it('renders single content <h1> and removes contradicting aria-label on a.kb-docs-logo', () => {
++    const { container } = render(
++      <MemoryRouter initialEntries={['/docs/getting-started']}>
++        <Routes>
++          <Route path="/docs/:slug" element={<DocsCenterPage />} />
++        </Routes>
++      </MemoryRouter>,
++    );
++
++    const h1s = container.querySelectorAll('h1');
++    expect(h1s.length).toBe(1);
++    expect(h1s[0]?.classList.contains('kb-doc-h1')).toBe(true);
++
++    const logoLink = container.querySelector<HTMLAnchorElement>('a.kb-docs-logo');
++    expect(logoLink).not.toBeNull();
++    expect(logoLink?.getAttribute('aria-label')).toBeNull();
++    expect(logoLink?.textContent).toContain('Kanban Docs');
++  });
++
++  it('implements WAI-ARIA 1.2 combobox and keyboard navigation on DocsCenterPage search', async () => {
++    render(
++      <MemoryRouter initialEntries={['/docs/home']}>
++        <Routes>
++          <Route path="/docs/:slug" element={<DocsCenterPage />} />
++        </Routes>
++      </MemoryRouter>,
++    );
++
++    const input = screen.getByTestId<HTMLInputElement>('docs-search-input');
++    expect(input.getAttribute('role')).toBe('combobox');
++    expect(input.getAttribute('aria-autocomplete')).toBe('list');
++    expect(input.getAttribute('aria-expanded')).toBe('false');
++    expect(input.getAttribute('aria-controls')).toBeNull();
++
++    // ArrowDown with empty results is a safe no-op
++    fireEvent.keyDown(input, { key: 'ArrowDown' });
++
++    fireEvent.change(input, { target: { value: 'Docker' } });
++
++    await waitFor(() => {
++      expect(input.getAttribute('aria-expanded')).toBe('true');
++    });
++    expect(input.getAttribute('aria-controls')).toBe('docs-search-listbox');
++    expect(input.getAttribute('aria-activedescendant')).toBe('docs-search-opt-0');
++
++    const options = screen.getAllByRole('option');
++    expect(options.length).toBeGreaterThan(1);
++    expect(options[0]?.getAttribute('aria-selected')).toBe('true');
++
++    // ArrowDown advances active option
++    fireEvent.keyDown(input, { key: 'ArrowDown' });
++    expect(input.getAttribute('aria-activedescendant')).toBe('docs-search-opt-1');
++    expect(options[1]?.getAttribute('aria-selected')).toBe('true');
++
++    // ArrowUp moves back to first option and wraps to last option
++    fireEvent.keyDown(input, { key: 'ArrowUp' });
++    expect(input.getAttribute('aria-activedescendant')).toBe('docs-search-opt-0');
++    fireEvent.keyDown(input, { key: 'ArrowUp' });
++    expect(input.getAttribute('aria-activedescendant')).toBe(
++      `docs-search-opt-${String(options.length - 1)}`,
++    );
++
++    // Mouse hover syncs active option
++    if (options[0]) {
++      fireEvent.mouseEnter(options[0]);
++      expect(input.getAttribute('aria-activedescendant')).toBe('docs-search-opt-0');
++    }
++
++    // Escape closes listbox while retaining query; ArrowDown/ArrowUp reopens it
++    fireEvent.keyDown(input, { key: 'Escape' });
++    expect(input.getAttribute('aria-expanded')).toBe('false');
++    expect(screen.queryByTestId('docs-search-results')).toBeNull();
++
++    fireEvent.keyDown(input, { key: 'ArrowDown' });
++    expect(input.getAttribute('aria-expanded')).toBe('true');
++    expect(input.getAttribute('aria-activedescendant')).toBe('docs-search-opt-0');
++
++    fireEvent.keyDown(input, { key: 'Escape' });
++    fireEvent.keyDown(input, { key: 'ArrowUp' });
++    expect(input.getAttribute('aria-expanded')).toBe('true');
++
++    // Enter navigates to active option and clears search
++    fireEvent.keyDown(input, { key: 'Enter' });
++    await waitFor(() => {
++      expect(screen.queryByTestId('docs-search-results')).toBeNull();
++    });
++    expect(input.value).toBe('');
++  });
++
++  it('completes tablist/tabpanel ARIA and roving keyboard navigation on DocsCenterPage filter tabs and mobile drawer focus trap', () => {
++    render(
++      <MemoryRouter initialEntries={['/docs/home']}>
++        <Routes>
++          <Route path="/docs/:slug" element={<DocsCenterPage />} />
++        </Routes>
++      </MemoryRouter>,
++    );
++
++    const allTab = screen.getByTestId('docs-filter-all');
++    const guideTab = screen.getByTestId('docs-filter-guide');
++    expect(allTab.getAttribute('aria-controls')).toBe('sidebar-docs-tabpanel');
++    expect(allTab.getAttribute('tabindex')).toBe('0');
++    expect(guideTab.getAttribute('tabindex')).toBe('-1');
++
++    const sidebarPanel = document.getElementById('sidebar-docs-tabpanel');
++    expect(sidebarPanel?.getAttribute('role')).toBe('tabpanel');
++    expect(sidebarPanel?.getAttribute('aria-labelledby')).toBe('sidebar-docs-tab-all');
++
++    allTab.focus();
++    fireEvent.keyDown(screen.getByTestId('docs-category-filter-bar'), { key: 'ArrowRight' });
++    expect(guideTab.getAttribute('aria-selected')).toBe('true');
++    expect(sidebarPanel?.getAttribute('aria-labelledby')).toBe('sidebar-docs-tab-guide');
++
++    // Open mobile drawer and verify autoFocus + Escape dismissal via useFocusTrap
++    const chaptersBtn = screen.getByTestId('docs-mobile-chapters-btn');
++    chaptersBtn.focus();
++    fireEvent.click(chaptersBtn);
++
++    const mobileDrawer = screen.getByTestId('docs-mobile-chapters-drawer');
++    expect(mobileDrawer.contains(document.activeElement)).toBe(true);
++    expect(document.getElementById('drawer-docs-tabpanel')?.getAttribute('role')).toBe('tabpanel');
++
++    fireEvent.keyDown(window, { key: 'Escape' });
++    expect(screen.queryByTestId('docs-mobile-chapters-drawer')).toBeNull();
++    expect(document.activeElement).toBe(chaptersBtn);
++  });
++
++  it('emits width, height, decoding="async", eager first image, lazy subsequent images, and reads optional IMAGE_DIMENSIONS', () => {
++    const manifestRecord = wikiManifestMod as Record<string, unknown>;
++    const origDims = manifestRecord.IMAGE_DIMENSIONS;
++
++    try {
++      manifestRecord.IMAGE_DIMENSIONS = {
++        '01-first-boot-setup.png': { width: 1280, height: 800 },
++      };
++
++      expect(resolveDocImageDimensions('/docs-images/01-first-boot-setup.png')).toEqual({
++        width: 1280,
++        height: 800,
++      });
++      expect(resolveDocImageDimensions('/docs-images/unknown-shot.png')).toEqual({
++        width: 1440,
++        height: 900,
++      });
++
++      const md = [
++        '# Sample Guide',
++        '',
++        '![First Hero](images/01-first-boot-setup.png)',
++        '',
++        'Paragraph with ![Inline Second](images/02-multi-card-login.png) screenshot.',
++        '',
++        '<details><summary>More</summary>',
++        '',
++        '![Collapsed Image](images/03-admin-auth-studio.png)',
++        '',
++        '</details>',
++      ].join('\n');
++
++      const { container } = render(<DocMarkdownViewer content={md} eagerFirstImage />);
++      const imgs = container.querySelectorAll<HTMLImageElement>('img.kb-doc-image');
++      expect(imgs.length).toBe(3);
++
++      expect(imgs[0]?.getAttribute('width')).toBe('1280');
++      expect(imgs[0]?.getAttribute('height')).toBe('800');
++      expect(imgs[0]?.getAttribute('decoding')).toBe('async');
++      expect(imgs[0]?.getAttribute('loading')).toBe('eager');
++
++      expect(imgs[1]?.getAttribute('width')).toBe('1440');
++      expect(imgs[1]?.getAttribute('height')).toBe('900');
++      expect(imgs[1]?.getAttribute('decoding')).toBe('async');
++      expect(imgs[1]?.getAttribute('loading')).toBe('lazy');
++
++      expect(imgs[2]?.getAttribute('loading')).toBe('lazy');
++    } finally {
++      if (origDims === undefined) {
++        Reflect.deleteProperty(manifestRecord, 'IMAGE_DIMENSIONS');
++      } else {
++        manifestRecord.IMAGE_DIMENSIONS = origDims;
++      }
++    }
++  });
++
++  it('adds scope="col", focusable region wrapper, and focusable status tooltips on docs tables', () => {
++    const tableMd = [
++      '| Capability | 👍kanban | Fit |',
++      '| :--- | :---: | :--- |',
++      '| Multi-Card SSO | ✅ | 🔗 Companion |',
++    ].join('\n');
++
++    const { container } = render(<DocMarkdownViewer content={tableMd} />);
++
++    const region = container.querySelector<HTMLDivElement>('.kb-doc-table-container');
++    expect(region?.getAttribute('role')).toBe('region');
++    expect(region?.getAttribute('tabindex')).toBe('0');
++    expect(region?.getAttribute('aria-label')).toContain('Table: Capability');
++
++    const ths = container.querySelectorAll('th.kb-doc-th');
++    expect(ths.length).toBe(3);
++    ths.forEach((th) => {
++      expect(th.getAttribute('scope')).toBe('col');
++    });
++
++    const tokens = container.querySelectorAll<HTMLElement>('.kb-doc-status-token');
++    expect(tokens.length).toBe(2);
++    tokens.forEach((tok) => {
++      expect(tok.getAttribute('tabindex')).toBe('0');
++      expect(tok.getAttribute('data-tooltip')).toBeTruthy();
++    });
++
++    const firstToken = tokens[0];
++    if (firstToken) {
++      firstToken.focus();
++      expect(document.activeElement).toBe(firstToken);
++      fireEvent.keyDown(firstToken, { key: 'Escape' });
++      expect(document.activeElement).not.toBe(firstToken);
++    }
++  });
++
++  it('removes contradicting aria-label and nested role="button" on Mermaid mobile triggers and labels Mermaid textarea', async () => {
++    const mockClient = {
++      render: vi.fn().mockResolvedValue({
++        ok: true,
++        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><rect width="100" height="50"/></svg>',
++      }),
++    } as unknown as MermaidWorkerClient;
++
++    const { container } = render(
++      <MermaidBlockView source={'flowchart TD\n  A --> B'} client={mockClient} readOnly={false} />,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('mermaid-block-tap-hint')).toBeDefined();
++    });
++
++    const tapHint = screen.getByTestId('mermaid-block-tap-hint');
++    expect(tapHint.getAttribute('aria-label')).toBeNull();
++    expect(tapHint.textContent).toContain('Tap to pan & zoom');
++
++    fireEvent.click(screen.getByTestId('mermaid-block-toggle-btn'));
++    const textarea = screen.getByTestId('mermaid-block-textarea');
++    expect(textarea.getAttribute('aria-label')).toBe('Mermaid diagram source');
++
++    // DocsMobileDiagramTrigger must not nest <button> inside [role="button"]
++    const { container: triggerContainer } = render(
++      <DocsMobileDiagramTrigger onExpand={vi.fn()} label="Architecture flow">
++        <div>Diagram Child</div>
++      </DocsMobileDiagramTrigger>,
++    );
++    expect(triggerContainer.querySelector('[role="button"] button')).toBeNull();
++    const innerBtn = screen.getByTestId('docs-mobile-diagram-trigger-hint');
++    expect(innerBtn.getAttribute('aria-label')).toBeNull();
++    expect(innerBtn.textContent).toContain('Tap to pan & zoom');
++    expect( container.querySelector('[role="button"] button')).toBeNull();
++  });
++
++  it('honors prefers-reduced-motion: reduce in HelpDrawer anchor scrolling', async () => {
++    const scrollSpy = vi.fn();
++    Element.prototype.scrollIntoView = scrollSpy;
++    const prevDescriptor = Object.getOwnPropertyDescriptor(window, 'matchMedia');
++    Object.defineProperty(window, 'matchMedia', {
++      configurable: true,
++      writable: true,
++      value: vi.fn().mockImplementation((query: string) => ({
++        matches: query.includes('prefers-reduced-motion: reduce'),
++        media: query,
++        onchange: null,
++        addEventListener: vi.fn(),
++        removeEventListener: vi.fn(),
++        dispatchEvent: vi.fn(),
++      })),
++    });
++
++    try {
++      const { container } = render(
++        <MemoryRouter>
++          <HelpDrawer arg={{ href: '/docs/getting-started#10-second-prerequisite-check' }} onClose={vi.fn()} />
++        </MemoryRouter>,
++      );
++
++      await act(async () => {
++        await new Promise((r) => setTimeout(r, 80));
++      });
++
++      const tocLink = container.querySelector<HTMLAnchorElement>('.kb-help-drawer-toc-link');
++      if (tocLink) {
++        fireEvent.click(tocLink);
++      }
++
++      expect(scrollSpy).toHaveBeenCalled();
++      for (const call of scrollSpy.mock.calls) {
++        expect(call[0]).toEqual(expect.objectContaining({ behavior: 'auto' }));
++      }
++    } finally {
++      if (prevDescriptor) {
++        Object.defineProperty(window, 'matchMedia', prevDescriptor);
++      } else {
++        Reflect.deleteProperty(window, 'matchMedia');
++      }
++    }
++  });
++
++  it('enforces useFocusTrap Tab cycling across MediaLightbox, DocsMobileDiagramViewer, ShortcutsCheatSheetModal, AppErrorModal, WebSudoModalHost, and CommandPalette', async () => {
++    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++
++    // 1. CommandPalette allows Tab from input to Close button and wraps back
++    const onClosePalette = vi.fn();
++    const { unmount: unmountPalette } = render(
++      <QueryClientProvider client={queryClient}>
++        <MemoryRouter>
++          <ThemeProvider>
++            <CommandPalette isOpen={true} onClose={onClosePalette} />
++          </ThemeProvider>
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    const paletteInput = screen.getByTestId('command-palette-input');
++    const paletteClose = screen.getByTestId('command-palette-close-btn');
++    paletteClose.focus();
++    fireEvent.keyDown(window, { key: 'Tab', shiftKey: false });
++    expect(document.activeElement).toBe(paletteInput);
++    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
++    expect(document.activeElement).toBe(paletteClose);
++    unmountPalette();
++
++    // 2. DocsMobileDiagramViewer traps Tab between first and last button
++    const { unmount: unmountDiagram } = render(
++      <DocsMobileDiagramViewer
++        isOpen={true}
++        onClose={vi.fn()}
++        blobUrl="blob:http://localhost/kan908-test.svg"
++        testId="trap-diagram"
++      />,
++    );
++    const zoomOutBtn = screen.getByTestId('trap-diagram-zoom-out');
++    const closeDiagramBtn = screen.getByTestId('trap-diagram-close-btn');
++    expect(document.activeElement).toBe(closeDiagramBtn);
++    fireEvent.keyDown(window, { key: 'Tab', shiftKey: false });
++    expect(document.activeElement).toBe(zoomOutBtn);
++    unmountDiagram();
++
++    // 3. MediaLightbox traps Tab and closes on Escape
++    const onCloseLightbox = vi.fn();
++    const { unmount: unmountLightbox } = render(
++      <MediaLightbox
++        isOpen={true}
++        onClose={onCloseLightbox}
++        src="blob:http://localhost/kan908-test.svg"
++        backdrop="theme"
++        onBackdropChange={vi.fn()}
++      />,
++    );
++    const lightboxClose = screen.getByRole('button', { name: /Close lightbox/i });
++    expect(document.activeElement).toBe(lightboxClose);
++    fireEvent.keyDown(window, { key: 'Escape' });
++    expect(onCloseLightbox).toHaveBeenCalledTimes(1);
++    unmountLightbox();
++
++    // 4. ShortcutsCheatSheetModal traps Tab between close button and Got it button
++    const { unmount: unmountShortcuts } = render(
++      <ShortcutsCheatSheetModal isOpen={true} onClose={vi.fn()} />,
++    );
++    const shortcutsClose = screen.getByTestId('shortcuts-modal-close-btn');
++    const gotItBtn = screen.getByRole('button', { name: 'Got it' });
++    gotItBtn.focus();
++    fireEvent.keyDown(window, { key: 'Tab', shiftKey: false });
++    expect(document.activeElement).toBe(shortcutsClose);
++    unmountShortcuts();
++
++    // 5. AppErrorModal traps focus and dismisses on Escape
++    const onDismissError = vi.fn();
++    const { unmount: unmountError } = render(
++      <MemoryRouter>
++        <AppErrorModal error={new Error('Focus trap error')} onDismiss={onDismissError} />
++      </MemoryRouter>,
++    );
++    fireEvent.keyDown(window, { key: 'Escape' });
++    expect(onDismissError).toHaveBeenCalledTimes(1);
++    unmountError();
++
++    // 6. WebSudoModalHost traps focus without yielding to itself
++    const { unmount: unmountWebSudo } = render(
++      <QueryClientProvider client={queryClient}>
++        <WebSudoModalHost />
++      </QueryClientProvider>,
++    );
++    act(() => {
++      window.dispatchEvent(
++        new CustomEvent('kb:open-aal2-stepup', {
++          detail: { challengeId: 'kan908-aal2', methods: ['totp'] },
++        }),
++      );
++    });
++    await waitFor(() => {
++      expect(screen.getByTestId('websudo-stepup-modal')).toBeDefined();
++    });
++    fireEvent.keyDown(window, { key: 'Escape' });
++    await waitFor(() => {
++      expect(screen.queryByTestId('websudo-stepup-modal')).toBeNull();
++    });
++    unmountWebSudo();
++  });
++
++  it('verifies index.html SEO/preload/favicon/noscript tags and CSS CLS/forced-colors/target-size contracts', () => {
++    const indexHtml = fs.readFileSync(path.join(WEB_ROOT, 'index.html'), 'utf8');
++    expect(indexHtml).toContain('<meta\n      name="description"');
++    expect(indexHtml).toContain('name="theme-color"');
++    expect(indexHtml).toContain('href="/fonts/InterVariable.woff2"');
++    expect(indexHtml).toContain('rel="preload"');
++    expect(indexHtml).toContain('href="/favicon.svg" type="image/svg+xml"');
++    expect(indexHtml).toContain('<noscript>');
++    expect(indexHtml).toContain('<title>👍kanban</title>');
++    expect(fs.existsSync(path.join(WEB_ROOT, 'public/favicon.svg'))).toBe(true);
++
++    const fontsCss = fs.readFileSync(path.join(WEB_ROOT, 'src/styles/fonts.css'), 'utf8');
++    expect(fontsCss).toContain("font-family: 'Inter Fallback'");
++    expect(fontsCss).toContain('ascent-override:');
++    expect(fontsCss).toContain('size-adjust:');
++
++    const baseCss = fs.readFileSync(path.join(WEB_ROOT, 'src/styles/base.css'), 'utf8');
++    expect(baseCss).toContain('.kb-skip-link');
++    expect(baseCss).toContain('overflow-x: clip;');
++
++    const appShellCss = fs.readFileSync(path.join(WEB_ROOT, 'src/app/AppShell.css'), 'utf8');
++    expect(appShellCss).toContain('height: 100dvh;');
++
++    const topbarCss = fs.readFileSync(path.join(WEB_ROOT, 'src/app/Topbar.css'), 'utf8');
++    expect(topbarCss).toContain('@media (forced-colors: active)');
++    expect(topbarCss).toContain('outline: 2px solid Highlight;');
++
++    const docsCenterCss = fs.readFileSync(
++      path.join(WEB_ROOT, 'src/features/docs-center/DocsCenterPage.css'),
++      'utf8',
++    );
++    expect(docsCenterCss).toContain('scrollbar-gutter: stable;');
++    expect(docsCenterCss).toContain('.kb-docs-search-input:focus-visible');
++    expect(docsCenterCss).not.toMatch(/\.kb-docs-search-input\s*\{[^}]*outline:\s*none/);
++
++    const docMdCss = fs.readFileSync(
++      path.join(WEB_ROOT, 'src/features/docs-center/DocMarkdownViewer.css'),
++      'utf8',
++    );
++    expect(docMdCss).toMatch(/\.kb-doc-inline-code\s*\{[^}]*white-space:\s*nowrap;/);
++    expect(docMdCss).toMatch(/\.kb-doc-anchor-link\s*\{[^}]*min-width:\s*24px;/);
++    expect(docMdCss).not.toMatch(/\.kb-doc-anchor-link\s*\{[^}]*opacity:\s*0\.6/);
++    expect(docMdCss).toContain('scroll-margin-top: 11.5rem;');
++  });
++});
+diff --git a/kanban/web/src/features/docs/DocsMobileDiagramViewer.tsx b/kanban/web/src/features/docs/DocsMobileDiagramViewer.tsx
+index 891f7999..caa24e8f 100644
+--- a/kanban/web/src/features/docs/DocsMobileDiagramViewer.tsx
++++ b/kanban/web/src/features/docs/DocsMobileDiagramViewer.tsx
+@@ -25,6 +25,7 @@ import React, {
+   type WheelEvent as ReactWheelEvent,
+ } from 'react';
+ import { createPortal } from 'react-dom';
++import { useFocusTrap } from '../drawer/useFocusTrap';
+ import {
+   isTopLevelOverlayOpen,
+   useBackdropDismiss,
+@@ -76,9 +77,6 @@ export function DocsMobileDiagramTrigger({
+       className={`docs-mobile-diagram-trigger-wrap ${className}`.trim()}
+       data-testid={testId}
+       onClick={onExpand}
+-      role="button"
+-      tabIndex={0}
+-      aria-label={label}
+       onKeyDown={(e) => {
+         if (e.key === 'Enter' || e.key === ' ') {
+           e.preventDefault();
+@@ -95,12 +93,12 @@ export function DocsMobileDiagramTrigger({
+           e.stopPropagation();
+           onExpand();
+         }}
+-        aria-label="Tap to expand diagram in full screen"
+       >
+         <span className="docs-mobile-diagram-tap-icon" aria-hidden="true">
+           ⤢
+         </span>
+         <span className="docs-mobile-diagram-tap-text">Tap to pan & zoom</span>
++        <span className="sr-only"> ({label})</span>
+       </button>
+     </div>
+   );
+@@ -153,26 +151,13 @@ function DocsMobileDiagramModal({
+   const isDraggingRef = useRef<boolean>(false);
+   const touchCountRef = useRef<number>(0);
+ 
+-  // Focus management and Escape key dismissal
+-  useEffect(() => {
+-    const prevActiveElement = document.activeElement as HTMLElement | null;
+-    requestAnimationFrame(() => {
+-      closeButtonRef.current?.focus();
+-    });
+-
+-    const handleKeyDown = (e: KeyboardEvent) => {
+-      if (e.key === 'Escape') {
+-        e.stopPropagation();
+-        onClose();
+-      }
+-    };
+-
+-    window.addEventListener('keydown', handleKeyDown);
+-    return () => {
+-      window.removeEventListener('keydown', handleKeyDown);
+-      prevActiveElement?.focus();
+-    };
+-  }, [onClose]);
++  // Focus trap, initial focus, focus restoration, and Escape key dismissal
++  useFocusTrap(true, overlayRef, {
++    autoFocus: true,
++    initialFocusRef: closeButtonRef,
++    restoreFocus: true,
++    onEscape: onClose,
++  });
+ 
+   // Apply CSSOM transform directly to satisfy CSP style-src 'self' (zero inline style attributes)
+   useEffect(() => {
+diff --git a/kanban/web/src/features/docs/DocsWorkspaceView.css b/kanban/web/src/features/docs/DocsWorkspaceView.css
+index 7c5777a9..a7dca00c 100644
+--- a/kanban/web/src/features/docs/DocsWorkspaceView.css
++++ b/kanban/web/src/features/docs/DocsWorkspaceView.css
+@@ -168,7 +168,7 @@
+ 
+ .docs-tree-item--selected {
+   background: var(--bg-hover);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-weight: 500;
+ }
+ 
+@@ -689,7 +689,7 @@
+ }
+ 
+ .docs-outline-link--active {
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   background: var(--bg-hover);
+   font-weight: 500;
+ }
+@@ -718,7 +718,7 @@
+   border-radius: var(--radius-sm, 4px);
+   background: var(--bg-hover, #f1f5f9);
+   border: 1px solid var(--border-subtle, #e2e8f0);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+ }
+ 
+ .docs-linked-title {
+diff --git a/kanban/web/src/features/docs/DocsWorkspaceView.tsx b/kanban/web/src/features/docs/DocsWorkspaceView.tsx
+index f2285c93..96c679c2 100644
+--- a/kanban/web/src/features/docs/DocsWorkspaceView.tsx
++++ b/kanban/web/src/features/docs/DocsWorkspaceView.tsx
+@@ -180,8 +180,20 @@ export function DocsWorkspaceView({ scope = 'project' }: DocsWorkspaceViewProps)
+     };
+   }, [isTreeSheetOpen, isRailSheetOpen]);
+ 
+-  useFocusTrap(isMobile && isTreeSheetOpen, treePaneRef);
+-  useFocusTrap(isMobile && isRailSheetOpen, railPaneRef);
++  useFocusTrap(isMobile && isTreeSheetOpen, treePaneRef, {
++    autoFocus: true,
++    restoreFocus: true,
++    onEscape: () => {
++      setIsTreeSheetOpen(false);
++    },
++  });
++  useFocusTrap(isMobile && isRailSheetOpen, railPaneRef, {
++    autoFocus: true,
++    restoreFocus: true,
++    onEscape: () => {
++      setIsRailSheetOpen(false);
++    },
++  });
+ 
+   useEffect(() => {
+     function handleResize() {
+diff --git a/kanban/web/src/features/drawer-actions/drawerActions.css b/kanban/web/src/features/drawer-actions/drawerActions.css
+index 813267fe..ff90f8b1 100644
+--- a/kanban/web/src/features/drawer-actions/drawerActions.css
++++ b/kanban/web/src/features/drawer-actions/drawerActions.css
+@@ -226,7 +226,7 @@
+ .link-item-key {
+   font-family: var(--font-mono, monospace);
+   font-weight: 600;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+ }
+ 
+ .link-item-title {
+diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.css b/kanban/web/src/features/drawer-rail/PropertiesRail.css
+index e549ee70..656c0bb9 100644
+--- a/kanban/web/src/features/drawer-rail/PropertiesRail.css
++++ b/kanban/web/src/features/drawer-rail/PropertiesRail.css
+@@ -353,7 +353,7 @@
+   padding: 6px 12px;
+   background: transparent;
+   border: none;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-size: var(--text-xs, 12px);
+   cursor: pointer;
+ }
+@@ -561,7 +561,7 @@
+ .kb-issue-key-link {
+   font-family: var(--font-mono, monospace);
+   font-size: var(--text-xs, 12px);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   text-decoration: none;
+ }
+ 
+diff --git a/kanban/web/src/features/drawer/useFocusTrap.ts b/kanban/web/src/features/drawer/useFocusTrap.ts
+index 230825d1..ba955a52 100644
+--- a/kanban/web/src/features/drawer/useFocusTrap.ts
++++ b/kanban/web/src/features/drawer/useFocusTrap.ts
+@@ -115,6 +115,24 @@ function resolveInitialFocusTarget(
+   return firstBodyControl ?? focusables[0] ?? container;
+ }
+ 
++function hasHigherLayerOverlay(
++  container: HTMLElement | null,
++  includePopovers: boolean,
++): boolean {
++  const helpEl = document.querySelector('.kb-help-drawer, .kb-help-drawer-backdrop');
++  if (helpEl && (!container || (helpEl !== container && !helpEl.contains(container)))) {
++    return true;
++  }
++  const webSudoEl = document.querySelector('.kb-websudo-modal-backdrop');
++  if (webSudoEl && (!container || (webSudoEl !== container && !webSudoEl.contains(container)))) {
++    return true;
++  }
++  if (includePopovers && document.querySelector('.field-help-hint-popover, .emoji-hint-popup')) {
++    return true;
++  }
++  return false;
++}
++
+ /**
+  * Traps Tab and Shift+Tab navigation within containerRef when active,
+  * enforces layered Escape ordering, and optionally manages initial/restored focus.
+@@ -175,12 +193,9 @@ export function useFocusTrap(
+     }
+ 
+     const handleKeyDown = (e: KeyboardEvent): void => {
++      const container = containerRef.current;
+       if (e.key === 'Escape') {
+-        if (
+-          document.querySelector(
+-            '.kb-help-drawer, .kb-help-drawer-backdrop, .kb-websudo-modal-backdrop, .field-help-hint-popover, .emoji-hint-popup',
+-          )
+-        ) {
++        if (hasHigherLayerOverlay(container, true)) {
+           return;
+         }
+         if (e.defaultPrevented) {
+@@ -197,10 +212,9 @@ export function useFocusTrap(
+       if (e.key !== 'Tab') {
+         return;
+       }
+-      if (document.querySelector('.kb-help-drawer, .kb-help-drawer-backdrop, .kb-websudo-modal-backdrop')) {
++      if (hasHigherLayerOverlay(container, false)) {
+         return;
+       }
+-      const container = containerRef.current;
+       if (!container) {
+         return;
+       }
+diff --git a/kanban/web/src/features/gates/gates.css b/kanban/web/src/features/gates/gates.css
+index 343f0c52..95a9c2dd 100644
+--- a/kanban/web/src/features/gates/gates.css
++++ b/kanban/web/src/features/gates/gates.css
+@@ -119,7 +119,7 @@
+   align-self: flex-start;
+   font-size: 0.75rem;
+   font-weight: 500;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   background: none;
+   border: none;
+   padding: 0;
+@@ -128,7 +128,7 @@
+ }
+ 
+ .gate-popover__jump-link:hover {
+-  color: var(--accent-primary, #1d4ed8);
++  color: var(--accent-text);
+ }
+ 
+ .gate-popover__hash-box {
+@@ -511,7 +511,7 @@
+ .gate-transcript-tab--active {
+   background: var(--bg-accent-subtle, #eff6ff);
+   border-color: var(--border-accent-subtle, #bfdbfe);
+-  color: var(--accent-primary, #1d4ed8);
++  color: var(--accent-text);
+   font-weight: 600;
+ }
+ 
+diff --git a/kanban/web/src/features/notifications/NotificationsBell.css b/kanban/web/src/features/notifications/NotificationsBell.css
+index 94685bfc..03f33be4 100644
+--- a/kanban/web/src/features/notifications/NotificationsBell.css
++++ b/kanban/web/src/features/notifications/NotificationsBell.css
+@@ -105,7 +105,7 @@
+   border: none;
+   font-size: 0.75rem;
+   font-weight: 600;
+-  color: var(--accent-primary, #2563eb);
++  color: var(--accent-text);
+   cursor: pointer;
+   padding: 2px 6px;
+   border-radius: var(--radius-sm, 4px);
+@@ -279,14 +279,14 @@
+ }
+ 
+ .kb-notif-link:hover .kb-notif-summary {
+-  color: var(--accent-primary, #2563eb);
++  color: var(--accent-text);
+ }
+ 
+ .kb-notif-issue-key {
+   font-family: var(--font-mono, monospace);
+   font-size: 0.8125rem;
+   font-weight: 700;
+-  color: var(--accent-primary, #2563eb);
++  color: var(--accent-text);
+ }
+ 
+ .kb-notif-summary {
+diff --git a/kanban/web/src/features/oauth/DeviceActivatePage.tsx b/kanban/web/src/features/oauth/DeviceActivatePage.tsx
+index 77aad03b..e1a28c56 100644
+--- a/kanban/web/src/features/oauth/DeviceActivatePage.tsx
++++ b/kanban/web/src/features/oauth/DeviceActivatePage.tsx
+@@ -257,16 +257,17 @@ export function DeviceActivatePage(): JSX.Element {
+   const isAdminTarget = info?.surface === 'admin' || (info?.resource ?? '').includes('/mcp/admin');
+ 
+   return (
+-    <main
+-      id="main"
+-      tabIndex={-1}
+-      className="kb-device-activate-layout"
+-      data-testid="device-activate-layout"
+-    >
++    <>
+       <a href="#main" className="kb-skip-link">
+         Skip to content
+       </a>
+-      <div className="kb-device-activate-card">
++      <main
++        id="main"
++        tabIndex={-1}
++        className="kb-device-activate-layout"
++        data-testid="device-activate-layout"
++      >
++        <div className="kb-device-activate-card">
+         <header className="kb-device-activate-header">
+           <div className="kb-device-activate-header-top">
+             <h1 className="kb-device-activate-title">Connect CLI Device</h1>
+@@ -547,5 +548,6 @@ export function DeviceActivatePage(): JSX.Element {
+         )}
+       </div>
+     </main>
++    </>
+   );
+ }
+diff --git a/kanban/web/src/features/public-share/PublicIssueDrawer.css b/kanban/web/src/features/public-share/PublicIssueDrawer.css
+index ed7622b7..15e26452 100644
+--- a/kanban/web/src/features/public-share/PublicIssueDrawer.css
++++ b/kanban/web/src/features/public-share/PublicIssueDrawer.css
+@@ -223,7 +223,7 @@
+   border-radius: var(--radius-md, 6px);
+   border: 1px solid var(--border-subtle);
+   background: var(--surface-well);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-size: var(--text-sm, 0.875rem);
+   font-weight: 600;
+   text-decoration: none;
+diff --git a/kanban/web/src/features/public-share/PublicShareShellRoute.css b/kanban/web/src/features/public-share/PublicShareShellRoute.css
+index 50dcaff9..ecf4c435 100644
+--- a/kanban/web/src/features/public-share/PublicShareShellRoute.css
++++ b/kanban/web/src/features/public-share/PublicShareShellRoute.css
+@@ -585,7 +585,7 @@
+ 
+ .kb-public-preset-btn--active {
+   background: var(--bg-accent-subtle);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   border-color: var(--border-accent-subtle, var(--accent-primary));
+ }
+ 
+@@ -662,7 +662,7 @@
+   border: none;
+   background: transparent;
+   padding: 0;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-size: 0.78rem;
+   font-weight: 700;
+   cursor: pointer;
+@@ -863,7 +863,7 @@
+   padding: 0;
+   font-family: var(--font-mono);
+   font-weight: 700;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   cursor: pointer;
+   white-space: nowrap;
+ }
+@@ -1387,7 +1387,7 @@
+   align-items: center;
+   flex: 0 0 auto;
+   white-space: nowrap;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-weight: 600;
+   text-decoration: none;
+   border-radius: var(--radius-sm, 4px);
+diff --git a/kanban/web/src/features/rbac/RbacPolicyBuilder.css b/kanban/web/src/features/rbac/RbacPolicyBuilder.css
+index 53f1e178..f4b70604 100644
+--- a/kanban/web/src/features/rbac/RbacPolicyBuilder.css
++++ b/kanban/web/src/features/rbac/RbacPolicyBuilder.css
+@@ -146,7 +146,7 @@
+   border-radius: 6px;
+   border: 1px solid var(--brand-primary, #3b82f6);
+   background: var(--bg-accent-subtle, #eff6ff);
+-  color: var(--brand-primary, #2563eb);
++  color: var(--accent-text);
+   cursor: pointer;
+   transition: all 0.15s ease-in-out;
+ }
+@@ -212,7 +212,7 @@
+ }
+ 
+ .rbac-perm-item:hover {
+-  color: var(--brand-primary, #2563eb);
++  color: var(--accent-text);
+ }
+ 
+ .rbac-checkbox {
+@@ -475,7 +475,7 @@
+ 
+ [data-theme='dark'] .rbac-quick-action-btn:hover:not(:disabled) {
+   background: var(--bg-hover, #262b35);
+-  color: var(--brand-primary, #60a5fa);
++  color: var(--accent-text);
+   border-color: var(--brand-primary, #3b82f6);
+ }
+ 
+@@ -534,7 +534,7 @@
+ 
+   :root:not([data-theme='light']) .rbac-quick-action-btn:hover:not(:disabled) {
+     background: var(--bg-hover, #262b35);
+-    color: var(--brand-primary, #60a5fa);
++    color: var(--accent-text);
+     border-color: var(--brand-primary, #3b82f6);
+   }
+ }
+@@ -561,7 +561,7 @@
+ 
+ .rbac-quick-action-btn:hover:not(:disabled) {
+   background: var(--bg-surface-raised, #f1f5f9);
+-  color: var(--brand-primary, #2563eb);
++  color: var(--accent-text);
+   border-color: var(--brand-primary, #3b82f6);
+ }
+ 
+diff --git a/kanban/web/src/features/settings/AgentOnboardingPromptCard.css b/kanban/web/src/features/settings/AgentOnboardingPromptCard.css
+index 23044a2d..ab1c4395 100644
+--- a/kanban/web/src/features/settings/AgentOnboardingPromptCard.css
++++ b/kanban/web/src/features/settings/AgentOnboardingPromptCard.css
+@@ -368,7 +368,7 @@
+ }
+ 
+ .kb-comparison-col-btn--active {
+-  color: var(--accent-primary, #1d4ed8);
++  color: var(--accent-text);
+ }
+ 
+ .kb-comparison-col-sub {
+@@ -436,7 +436,7 @@
+ 
+ .kb-workflow-gate-link {
+   font-size: 0.75rem;
+-  color: var(--accent-primary, #1d4ed8);
++  color: var(--accent-text);
+   text-decoration: underline;
+   align-self: flex-start;
+   border-radius: 4px;
+diff --git a/kanban/web/src/features/settings/ConnectOAuthAppModal.css b/kanban/web/src/features/settings/ConnectOAuthAppModal.css
+index d3c4974e..760d2617 100644
+--- a/kanban/web/src/features/settings/ConnectOAuthAppModal.css
++++ b/kanban/web/src/features/settings/ConnectOAuthAppModal.css
+@@ -276,7 +276,7 @@
+ }
+ 
+ .kb-connect-oauth-tab-active {
+-  color: var(--kb-color-accent, #58a6ff);
++  color: var(--accent-text);
+   border-bottom-color: var(--kb-color-accent, #58a6ff);
+   font-weight: 600;
+ }
+diff --git a/kanban/web/src/features/settings/McpAccessStudio.css b/kanban/web/src/features/settings/McpAccessStudio.css
+index 7c48679e..1fcc983e 100644
+--- a/kanban/web/src/features/settings/McpAccessStudio.css
++++ b/kanban/web/src/features/settings/McpAccessStudio.css
+@@ -225,7 +225,7 @@
+ .kb-mcp-key-hint {
+   font-family: var(--font-mono);
+   font-size: 0.8125rem;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   background-color: var(--surface-well);
+   padding: 4px 8px;
+   border-radius: 4px;
+@@ -241,7 +241,7 @@
+   font-size: 0.75rem;
+   font-weight: 500;
+   background-color: rgba(56, 139, 253, 0.15);
+-  color: var(--accent-primary, #58a6ff);
++  color: var(--accent-text);
+   border: 1px solid rgba(56, 139, 253, 0.3);
+   white-space: nowrap;
+ }
+@@ -260,7 +260,7 @@
+ 
+ .kb-mcp-tier-project {
+   background-color: rgba(56, 139, 253, 0.15);
+-  color: var(--accent-primary, #58a6ff);
++  color: var(--accent-text);
+   border-color: rgba(56, 139, 253, 0.3);
+ }
+ 
+@@ -440,7 +440,7 @@
+ 
+ .kb-mcp-question-num {
+   font-weight: 700;
+-  color: var(--accent-primary, #58a6ff);
++  color: var(--accent-text);
+   margin-right: 4px;
+ }
+ 
+@@ -533,7 +533,7 @@
+ }
+ 
+ .kb-mcp-tool-checkbox-label code {
+-  color: var(--brand-primary, #58a6ff);
++  color: var(--accent-text);
+   font-family: var(--font-mono);
+ }
+ 
+@@ -751,7 +751,7 @@
+ }
+ 
+ .kb-mcp-llms-callout-text a {
+-  color: var(--brand-primary, #1d4ed8);
++  color: var(--accent-text);
+   font-weight: 600;
+   text-decoration: none;
+ }
+diff --git a/kanban/web/src/features/settings/PersonalSettingsPage.css b/kanban/web/src/features/settings/PersonalSettingsPage.css
+index cb936912..836fd9e9 100644
+--- a/kanban/web/src/features/settings/PersonalSettingsPage.css
++++ b/kanban/web/src/features/settings/PersonalSettingsPage.css
+@@ -1061,7 +1061,7 @@
+ }
+ 
+ .kb-personal-settings-link {
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   text-decoration: underline;
+   font-size: var(--text-sm);
+   font-weight: 500;
+diff --git a/kanban/web/src/features/settings/ProjectPublicSharePanel.css b/kanban/web/src/features/settings/ProjectPublicSharePanel.css
+index 44ab7b92..d49239c8 100644
+--- a/kanban/web/src/features/settings/ProjectPublicSharePanel.css
++++ b/kanban/web/src/features/settings/ProjectPublicSharePanel.css
+@@ -232,7 +232,7 @@
+   border-radius: var(--radius-sm, 4px);
+   border: 1px solid var(--border-subtle);
+   background: var(--surface-well);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-size: 0.8rem;
+   font-weight: 600;
+   text-decoration: none;
+diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.css b/kanban/web/src/features/settings/ProjectSettingsPage.css
+index febb0177..17ec11cb 100644
+--- a/kanban/web/src/features/settings/ProjectSettingsPage.css
++++ b/kanban/web/src/features/settings/ProjectSettingsPage.css
+@@ -220,7 +220,7 @@
+ }
+ 
+ .kb-settings-tab.kb-settings-tab-active {
+-  color: var(--brand-primary, #2563eb);
++  color: var(--accent-text);
+   border-bottom-color: var(--brand-primary, #2563eb);
+   font-weight: 600;
+ }
+diff --git a/kanban/web/src/features/settings/WorkspaceSettingsPage.css b/kanban/web/src/features/settings/WorkspaceSettingsPage.css
+index 979f2bc5..0aaf502f 100644
+--- a/kanban/web/src/features/settings/WorkspaceSettingsPage.css
++++ b/kanban/web/src/features/settings/WorkspaceSettingsPage.css
+@@ -247,7 +247,7 @@
+   background: none;
+   border: none;
+   padding: 0;
+-  color: var(--accent-primary, #2563eb);
++  color: var(--accent-text);
+   text-decoration: underline;
+   cursor: pointer;
+   font: inherit;
+diff --git a/kanban/web/src/features/standalone/StandaloneStatusPanel.css b/kanban/web/src/features/standalone/StandaloneStatusPanel.css
+index b8784851..c94fbd1e 100644
+--- a/kanban/web/src/features/standalone/StandaloneStatusPanel.css
++++ b/kanban/web/src/features/standalone/StandaloneStatusPanel.css
+@@ -487,7 +487,7 @@
+   padding: 0;
+   margin: 0;
+   font: inherit;
+-  color: var(--accent-primary, #1d4ed8);
++  color: var(--accent-text);
+   text-decoration: none;
+   font-weight: 500;
+   cursor: pointer;
+diff --git a/kanban/web/src/features/timeline/calendarTimeline.css b/kanban/web/src/features/timeline/calendarTimeline.css
+index 5ee3342e..8b24aa14 100644
+--- a/kanban/web/src/features/timeline/calendarTimeline.css
++++ b/kanban/web/src/features/timeline/calendarTimeline.css
+@@ -144,7 +144,7 @@
+ 
+ .calendar-day-cell--today .calendar-day-number {
+   font-weight: 700;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+ }
+ 
+ .calendar-today-badge {
+@@ -203,7 +203,7 @@
+   font-family: var(--font-mono, monospace);
+   font-weight: 600;
+   flex-shrink: 0;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+ }
+ 
+ .calendar-issue-pill-summary {
+@@ -218,7 +218,7 @@
+   border: none;
+   padding: 2px 4px;
+   font-size: 0.75rem;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-weight: 600;
+   cursor: pointer;
+   text-align: left;
+@@ -534,7 +534,7 @@
+   font-family: var(--font-mono, monospace);
+   font-weight: 600;
+   font-size: 0.8125rem;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   text-decoration: none;
+   flex-shrink: 0;
+ }
+@@ -640,7 +640,7 @@
+ 
+ .timeline-scale-cell--today {
+   font-weight: 700;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   background: rgba(37, 99, 235, 0.05);
+ }
+ 
+diff --git a/kanban/web/src/features/views/CsvImportExportModal.css b/kanban/web/src/features/views/CsvImportExportModal.css
+index 46200172..c2478173 100644
+--- a/kanban/web/src/features/views/CsvImportExportModal.css
++++ b/kanban/web/src/features/views/CsvImportExportModal.css
+@@ -291,7 +291,7 @@
+ }
+ 
+ .kb-csv-stat-card--accent .kb-csv-stat-number {
+-  color: var(--accent-primary, #3b82f6);
++  color: var(--accent-text);
+ }
+ 
+ .kb-csv-diff-table-wrap {
+@@ -342,7 +342,7 @@
+ 
+ .kb-csv-action-badge--update {
+   background: var(--bg-accent-subtle, #e0f2fe);
+-  color: var(--accent-primary, #0369a1);
++  color: var(--accent-text);
+ }
+ 
+ .kb-csv-action-badge--error {
+diff --git a/kanban/web/src/features/views/IssueNavigatorBar.css b/kanban/web/src/features/views/IssueNavigatorBar.css
+index d4dd9dd5..eabb1119 100644
+--- a/kanban/web/src/features/views/IssueNavigatorBar.css
++++ b/kanban/web/src/features/views/IssueNavigatorBar.css
+@@ -539,7 +539,7 @@
+   background: transparent;
+   border: 1px solid var(--accent-primary);
+   border-radius: var(--radius-sm, 4px);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   padding: 2px 10px;
+   font-family: var(--font-sans);
+   font-size: 11px;
+diff --git a/kanban/web/src/features/views/ProjectSavedViewsView.css b/kanban/web/src/features/views/ProjectSavedViewsView.css
+index dac54ef2..0900dd6c 100644
+--- a/kanban/web/src/features/views/ProjectSavedViewsView.css
++++ b/kanban/web/src/features/views/ProjectSavedViewsView.css
+@@ -66,7 +66,7 @@
+ .kb-views-links-row a:hover {
+   background: var(--bg-hover);
+   border-color: var(--accent-primary);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+ }
+ 
+ .kb-saved-views-list {
+@@ -110,7 +110,7 @@
+ }
+ 
+ .kb-saved-view-title:hover {
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   text-decoration: underline;
+ }
+ 
+@@ -142,7 +142,7 @@
+ 
+ .kb-view-badge--layout {
+   background: var(--bg-hover);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   border: 1px solid var(--border-subtle);
+ }
+ 
+diff --git a/kanban/web/src/features/views/boardView.css b/kanban/web/src/features/views/boardView.css
+index 9e04f416..0150e311 100644
+--- a/kanban/web/src/features/views/boardView.css
++++ b/kanban/web/src/features/views/boardView.css
+@@ -133,7 +133,7 @@
+   font-weight: 600;
+   text-transform: uppercase;
+   letter-spacing: 0.05em;
+-  color: var(--accent-primary, #3b82f6);
++  color: var(--accent-text);
+   margin-bottom: 2px;
+   display: block;
+ }
+@@ -218,7 +218,7 @@
+ .touch-reorder-state-option--selected {
+   border-color: var(--accent-primary, #3b82f6);
+   background: rgba(59, 130, 246, 0.08);
+-  color: var(--accent-primary, #3b82f6);
++  color: var(--accent-text);
+   font-weight: 600;
+ }
+ 
+@@ -263,7 +263,7 @@
+ .touch-reorder-rank-btn--active {
+   border-color: var(--accent-primary, #3b82f6);
+   background: rgba(59, 130, 246, 0.08);
+-  color: var(--accent-primary, #3b82f6);
++  color: var(--accent-text);
+   font-weight: 600;
+ }
+ 
+diff --git a/kanban/web/src/features/views/filterBulk.css b/kanban/web/src/features/views/filterBulk.css
+index d4844ee8..71b7d647 100644
+--- a/kanban/web/src/features/views/filterBulk.css
++++ b/kanban/web/src/features/views/filterBulk.css
+@@ -187,7 +187,7 @@
+ .filter-facet-option--active {
+   background: var(--bg-hover);
+   font-weight: 600;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+ }
+ 
+ .filter-chips-row {
+diff --git a/kanban/web/src/features/views/listTable.css b/kanban/web/src/features/views/listTable.css
+index 89526c57..f7836f1e 100644
+--- a/kanban/web/src/features/views/listTable.css
++++ b/kanban/web/src/features/views/listTable.css
+@@ -256,7 +256,7 @@
+ }
+ 
+ .list-row-key:hover {
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   text-decoration: underline;
+ }
+ 
+@@ -1145,7 +1145,7 @@
+ .list-filter-reset-btn {
+   background: transparent;
+   border: none;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   font-size: 12px;
+   font-weight: 500;
+   cursor: pointer;
+diff --git a/kanban/web/src/features/workflows/workflows.css b/kanban/web/src/features/workflows/workflows.css
+index 3fcb01fa..bf3a8e91 100644
+--- a/kanban/web/src/features/workflows/workflows.css
++++ b/kanban/web/src/features/workflows/workflows.css
+@@ -226,7 +226,7 @@
+ 
+ .workflow-state-badge-to {
+   border-color: var(--accent-primary);
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+ }
+ 
+ .workflow-back-link {
+@@ -235,7 +235,7 @@
+   gap: 6px;
+   font-size: 0.875rem;
+   font-weight: 500;
+-  color: var(--accent-primary);
++  color: var(--accent-text);
+   text-decoration: none;
+   margin-bottom: 4px;
+ }
+@@ -1140,7 +1140,7 @@
+   padding: 2px 6px;
+   border-radius: 4px;
+   background-color: var(--bg-hover);
+-  color: var(--accent-primary, #2563eb);
++  color: var(--accent-text);
+   border: 1px solid var(--border-subtle);
+ }
+ 
+@@ -1216,7 +1216,7 @@
+ 
+ .repo-badge-status-syncing {
+   background-color: rgba(59, 130, 246, 0.1);
+-  color: var(--accent-primary, #2563eb);
++  color: var(--accent-text);
+   border-color: rgba(59, 130, 246, 0.3);
+ }
+ 
+diff --git a/kanban/web/src/styles/base.css b/kanban/web/src/styles/base.css
+index 825721a4..3a402106 100644
+--- a/kanban/web/src/styles/base.css
++++ b/kanban/web/src/styles/base.css
+@@ -29,7 +29,7 @@ body {
+   overflow-x: clip;
+   background: var(--bg-canvas);
+   color: var(--fg-primary);
+-  font-family: var(--font-sans);
++  font-family: 'Inter Variable', 'Inter Fallback', -apple-system, BlinkMacSystemFont, sans-serif;
+   font-size: var(--text-body);
+   line-height: var(--leading-prose);
+   -webkit-font-smoothing: antialiased;
+@@ -49,7 +49,7 @@ button, input, select, textarea {
+ }
+ 
+ .mono, kbd, code, pre {
+-  font-family: var(--font-mono);
++  font-family: 'JetBrains Mono Variable', 'JetBrains Mono Fallback', ui-monospace, monospace;
+   font-variant-numeric: tabular-nums;
+   font-variant-ligatures: none;
+   font-feature-settings: "liga" 0, "calt" 0;
+@@ -103,3 +103,26 @@ h3 {
+   white-space: nowrap;
+   border: 0;
+ }
++
++/* Visually Hidden Skip Link (global across AppShell, DocsCenter, Login, Setup, DeviceActivate) */
++.kb-skip-link {
++  position: absolute;
++  top: -9999px;
++  left: 16px;
++  background: var(--accent-primary, #1d4ed8);
++  color: var(--accent-primary-fg, #ffffff);
++  padding: 8px 16px;
++  min-height: 24px;
++  border-radius: var(--radius-md, 6px);
++  z-index: 10000;
++  text-decoration: none;
++  font-size: 13px;
++  font-weight: 600;
++}
++
++.kb-skip-link:focus,
++.kb-skip-link:focus-visible {
++  top: 16px;
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring, #2563eb);
++  outline-offset: 2px;
++}
+diff --git a/kanban/web/src/styles/fonts.css b/kanban/web/src/styles/fonts.css
+index bf0c1371..43e76649 100644
+--- a/kanban/web/src/styles/fonts.css
++++ b/kanban/web/src/styles/fonts.css
+@@ -6,6 +6,15 @@
+   font-display: swap;
+ }
+ 
++@font-face {
++  font-family: 'Inter Fallback';
++  src: local('Arial'), local('Helvetica Neue'), local('Helvetica'), local('Liberation Sans');
++  ascent-override: 90%;
++  descent-override: 22.4%;
++  line-gap-override: 0%;
++  size-adjust: 107.4%;
++}
++
+ @font-face {
+   font-family: 'JetBrains Mono Variable';
+   src: url('/fonts/JetBrainsMonoVariable.woff2') format('woff2');
+@@ -13,3 +22,12 @@
+   font-style: normal;
+   font-display: swap;
+ }
++
++@font-face {
++  font-family: 'JetBrains Mono Fallback';
++  src: local('DejaVu Sans Mono'), local('Liberation Mono'), local('Menlo'), local('Consolas'), local('Courier New');
++  ascent-override: 102%;
++  descent-override: 30%;
++  line-gap-override: 0%;
++  size-adjust: 100%;
++}
+diff --git a/kanban/web/src/styles/theme.css b/kanban/web/src/styles/theme.css
+index e6b7dce3..0dfa12a6 100644
+--- a/kanban/web/src/styles/theme.css
++++ b/kanban/web/src/styles/theme.css
+@@ -19,6 +19,7 @@
+   --border-strong: #d1d5db;
+   --accent-primary: #1d4ed8;
+   --accent-primary-fg: #ffffff;
++  --accent-text: #1d4ed8;
+   --focus-ring: #2563eb;
+   --warn-bg: #fef3c7;
+   --warn-fg: #78350f;
+@@ -168,6 +169,7 @@
+   --border-strong: #3f4756;
+   --accent-primary: #2563eb;
+   --accent-primary-fg: #ffffff;
++  --accent-text: #60a5fa;
+   --focus-ring: #3b82f6;
+   --warn-bg: #451a03;
+   --warn-fg: #fde68a;
+@@ -319,8 +321,9 @@
+     --fg-muted: #94a3b8;
+     --border-subtle: #2d333f;
+     --border-strong: #3f4756;
+-    --accent-primary: #1d4ed8;
++    --accent-primary: #2563eb;
+     --accent-primary-fg: #ffffff;
++    --accent-text: #60a5fa;
+     --focus-ring: #3b82f6;
+     --warn-bg: #451a03;
+     --warn-fg: #fde68a;
+diff --git a/kanban/web/src/styles/theme.test.ts b/kanban/web/src/styles/theme.test.ts
+index 018004a3..834d6cc6 100644
+--- a/kanban/web/src/styles/theme.test.ts
++++ b/kanban/web/src/styles/theme.test.ts
+@@ -123,6 +123,12 @@ describe('Semantic Theme and Color Contrast (theme.css)', () => {
+       expect(ratio).toBeGreaterThanOrEqual(4.5);
+     });
+ 
++    it('--accent-text on --bg-surface and --bg-canvas >= 4.5:1', () => {
++      expect(getPairRatio(lightProps, '--accent-text', '--bg-surface')).toBeGreaterThanOrEqual(4.5);
++      expect(getPairRatio(lightProps, '--accent-text', '--bg-canvas')).toBeGreaterThanOrEqual(4.5);
++      expect(getPairRatio(lightProps, '--accent-text', '--bg-hover')).toBeGreaterThanOrEqual(4.5);
++    });
++
+     it('--warn-fg on --warn-bg >= 4.5:1', () => {
+       const ratio = getPairRatio(lightProps, '--warn-fg', '--warn-bg');
+       expect(ratio).toBeGreaterThanOrEqual(4.5);
+@@ -155,6 +161,12 @@ describe('Semantic Theme and Color Contrast (theme.css)', () => {
+       expect(ratio).toBeGreaterThanOrEqual(4.5);
+     });
+ 
++    it('--accent-text on --bg-surface, --bg-canvas, and --bg-hover >= 4.5:1', () => {
++      expect(getPairRatio(darkProps, '--accent-text', '--bg-surface')).toBeGreaterThanOrEqual(4.5);
++      expect(getPairRatio(darkProps, '--accent-text', '--bg-canvas')).toBeGreaterThanOrEqual(4.5);
++      expect(getPairRatio(darkProps, '--accent-text', '--bg-hover')).toBeGreaterThanOrEqual(4.5);
++    });
++
+     it('--warn-fg on --warn-bg >= 4.5:1', () => {
+       const ratio = getPairRatio(darkProps, '--warn-fg', '--warn-bg');
+       expect(ratio).toBeGreaterThanOrEqual(4.5);

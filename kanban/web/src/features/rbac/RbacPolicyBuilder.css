@@ -146,7 +146,7 @@
   border-radius: 6px;
   border: 1px solid var(--brand-primary, #3b82f6);
   background: var(--bg-accent-subtle, #eff6ff);
-  color: var(--brand-primary, #2563eb);
+  color: var(--accent-text);
   cursor: pointer;
   transition: all 0.15s ease-in-out;
 }
@@ -212,7 +212,7 @@
 }
 
 .rbac-perm-item:hover {
-  color: var(--brand-primary, #2563eb);
+  color: var(--accent-text);
 }
 
 .rbac-checkbox {
@@ -475,7 +475,7 @@
 
 [data-theme='dark'] .rbac-quick-action-btn:hover:not(:disabled) {
   background: var(--bg-hover, #262b35);
-  color: var(--brand-primary, #60a5fa);
+  color: var(--accent-text);
   border-color: var(--brand-primary, #3b82f6);
 }
 
@@ -534,7 +534,7 @@
 
   :root:not([data-theme='light']) .rbac-quick-action-btn:hover:not(:disabled) {
     background: var(--bg-hover, #262b35);
-    color: var(--brand-primary, #60a5fa);
+    color: var(--accent-text);
     border-color: var(--brand-primary, #3b82f6);
   }
 }
@@ -561,7 +561,7 @@
 
 .rbac-quick-action-btn:hover:not(:disabled) {
   background: var(--bg-surface-raised, #f1f5f9);
-  color: var(--brand-primary, #2563eb);
+  color: var(--accent-text);
   border-color: var(--brand-primary, #3b82f6);
 }
 

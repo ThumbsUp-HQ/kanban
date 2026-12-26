@@ -209,7 +209,7 @@
 .kb-agent-handle {
   font-family: monospace;
   font-size: 12px;
-  color: var(--accent-primary, #2563eb);
+  color: var(--accent-text);
 }
 
 .kb-agent-meta-row {

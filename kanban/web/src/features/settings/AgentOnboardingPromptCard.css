@@ -368,7 +368,7 @@
 }
 
 .kb-comparison-col-btn--active {
-  color: var(--accent-primary, #1d4ed8);
+  color: var(--accent-text);
 }
 
 .kb-comparison-col-sub {
@@ -436,7 +436,7 @@
 
 .kb-workflow-gate-link {
   font-size: 0.75rem;
-  color: var(--accent-primary, #1d4ed8);
+  color: var(--accent-text);
   text-decoration: underline;
   align-self: flex-start;
   border-radius: 4px;

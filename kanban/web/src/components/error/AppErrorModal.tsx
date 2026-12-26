@@ -7,12 +7,14 @@ import React, {
   Component,
   useState,
   useCallback,
+  useRef,
   type ErrorInfo,
   type ReactNode,
   type JSX,
 } from 'react';
 import { useLocation, useNavigate, useRouteError } from 'react-router';
 import { safeCopyToClipboard } from '../../utils/uuid';
+import { useFocusTrap } from '../../features/drawer/useFocusTrap';
 import { ErrorHelpHint } from '../help/ErrorHelpHint';
 import './AppErrorModal.css';
 
@@ -28,6 +30,7 @@ export function AppErrorModal({
   onDismiss,
 }: AppErrorModalProps): JSX.Element {
   const [copied, setCopied] = useState(false);
+  const modalRef = useRef<HTMLDivElement | null>(null);
 
   let errorMessage = 'An unexpected application error occurred.';
   if (error instanceof Error) {
@@ -81,6 +84,12 @@ export function AppErrorModal({
     onDismiss?.();
   }, [onDismiss]);
 
+  useFocusTrap(true, modalRef, {
+    autoFocus: true,
+    restoreFocus: true,
+    onEscape: handleDismiss,
+  });
+
   const reportTitle = `[Bug]: Application Error: ${errorMessage.slice(0, 80)}`;
   const reportBody = `### Application Error Detected\n\n**URL:** ${currentUrl}\n**Error:** ${errorMessage}\n\n\`\`\`\n${fullTrace}\n\`\`\``;
   const baseUrl =
@@ -90,11 +99,13 @@ export function AppErrorModal({
 
   return (
     <div
+      ref={modalRef}
       className="app-error-backdrop"
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="app-error-title"
       aria-describedby="app-error-message"
+      tabIndex={-1}
     >
       <div className="app-error-modal" data-testid="app-error-modal">
         <header className="app-error-modal__header">

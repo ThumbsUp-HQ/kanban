@@ -26,6 +26,7 @@ import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
 import { useFocusTrap } from '../drawer/useFocusTrap';
 import { buildAgentOnboardingPrompt } from '../settings/agentOnboardingPrompt';
 import { copyToClipboard } from '../../utils/clipboard';
+import { handleRovingTablistKeyDown } from '../../utils/rovingTablist';
 import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
@@ -72,6 +73,7 @@ export function DocsCenterPage(): JSX.Element {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [activeSearchIndex, setActiveSearchIndex] = useState<number>(-1);
   const [isMobileChaptersOpen, setIsMobileChaptersOpen] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
   const [isCopiedPrompt, setIsCopiedPrompt] = useState(false);
@@ -84,26 +86,23 @@ export function DocsCenterPage(): JSX.Element {
   const mobileChaptersDrawerRef = useRef<HTMLElement | null>(null);
   const wasMobileChaptersOpenRef = useRef<boolean>(false);
 
-  useFocusTrap(isMobileChaptersOpen, mobileChaptersDrawerRef);
+  useFocusTrap(isMobileChaptersOpen, mobileChaptersDrawerRef, {
+    autoFocus: true,
+    restoreFocus: true,
+    onEscape: () => {
+      setIsMobileChaptersOpen(false);
+    },
+  });
 
   useEffect(() => {
-    if (wasMobileChaptersOpenRef.current && !isMobileChaptersOpen) {
+    if (
+      wasMobileChaptersOpenRef.current &&
+      !isMobileChaptersOpen &&
+      (document.activeElement === null || document.activeElement === document.body)
+    ) {
       mobileChaptersBtnRef.current?.focus();
     }
     wasMobileChaptersOpenRef.current = isMobileChaptersOpen;
-  }, [isMobileChaptersOpen]);
-
-  // Close mobile chapters drawer on Escape
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape' && isMobileChaptersOpen) {
-        setIsMobileChaptersOpen(false);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
   }, [isMobileChaptersOpen]);
 
   // Scroll to anchor on hash change or navigation
@@ -153,9 +152,54 @@ export function DocsCenterPage(): JSX.Element {
       const results = searchDocs(q, 8);
       setSearchResults(results);
       setIsSearchOpen(true);
+      setActiveSearchIndex(results.length > 0 ? 0 : -1);
     } else {
       setSearchResults([]);
       setIsSearchOpen(false);
+      setActiveSearchIndex(-1);
+    }
+  };
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (e.key === 'Escape') {
+      if (isSearchOpen) {
+        e.preventDefault();
+        setIsSearchOpen(false);
+        setActiveSearchIndex(-1);
+      }
+      return;
+    }
+    if (searchResults.length === 0) {
+      return;
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!isSearchOpen) {
+        setIsSearchOpen(true);
+        setActiveSearchIndex(0);
+      } else {
+        setActiveSearchIndex((prev) => (prev + 1) % searchResults.length);
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!isSearchOpen) {
+        setIsSearchOpen(true);
+        setActiveSearchIndex(searchResults.length - 1);
+      } else {
+        setActiveSearchIndex((prev) =>
+          prev <= 0 ? searchResults.length - 1 : prev - 1,
+        );
+      }
+    } else if (e.key === 'Enter' && isSearchOpen) {
+      const chosen = searchResults[activeSearchIndex >= 0 ? activeSearchIndex : 0];
+      if (chosen) {
+        e.preventDefault();
+        const targetUrl = `/docs/${chosen.slug}${chosen.matchedSection ? `#${chosen.matchedSection.id}` : ''}`;
+        setIsSearchOpen(false);
+        setSearchQuery('');
+        setActiveSearchIndex(-1);
+        void navigate(targetUrl);
+      }
     }
   };
 
@@ -210,17 +254,21 @@ export function DocsCenterPage(): JSX.Element {
   const stripCategoryPrefix = (title: string): string =>
     title.replace(/^\[(Guide|Informational|Architectural)\]\s+/i, '');
 
-  const renderFilterTabs = (): JSX.Element => (
+  const renderFilterTabs = (scopePrefix: 'sidebar' | 'drawer' = 'sidebar'): JSX.Element => (
     <div
       className="kb-docs-filter-tabs docs-category-filter-bar"
       role="tablist"
       aria-label="Documentation category filters"
       data-testid="docs-category-filter-bar"
+      onKeyDown={handleRovingTablistKeyDown}
     >
       <button
+        id={`${scopePrefix}-docs-tab-all`}
         type="button"
         role="tab"
         aria-selected={categoryFilter === 'all'}
+        aria-controls={`${scopePrefix}-docs-tabpanel`}
+        tabIndex={categoryFilter === 'all' ? 0 : -1}
         className={`kb-docs-filter-tab ${categoryFilter === 'all' ? 'active' : ''}`}
         data-testid="docs-filter-all"
         onClick={() => {
@@ -230,9 +278,12 @@ export function DocsCenterPage(): JSX.Element {
         All
       </button>
       <button
+        id={`${scopePrefix}-docs-tab-guide`}
         type="button"
         role="tab"
         aria-selected={categoryFilter === 'guide'}
+        aria-controls={`${scopePrefix}-docs-tabpanel`}
+        tabIndex={categoryFilter === 'guide' ? 0 : -1}
         className={`kb-docs-filter-tab ${categoryFilter === 'guide' ? 'active' : ''}`}
         data-testid="docs-filter-guide"
         onClick={() => {
@@ -242,9 +293,12 @@ export function DocsCenterPage(): JSX.Element {
         Guides
       </button>
       <button
+        id={`${scopePrefix}-docs-tab-informational`}
         type="button"
         role="tab"
         aria-selected={categoryFilter === 'informational'}
+        aria-controls={`${scopePrefix}-docs-tabpanel`}
+        tabIndex={categoryFilter === 'informational' ? 0 : -1}
         className={`kb-docs-filter-tab ${categoryFilter === 'informational' ? 'active' : ''}`}
         data-testid="docs-filter-informational"
         onClick={() => {
@@ -254,9 +308,12 @@ export function DocsCenterPage(): JSX.Element {
         Informational
       </button>
       <button
+        id={`${scopePrefix}-docs-tab-architectural`}
         type="button"
         role="tab"
         aria-selected={categoryFilter === 'architectural'}
+        aria-controls={`${scopePrefix}-docs-tabpanel`}
+        tabIndex={categoryFilter === 'architectural' ? 0 : -1}
         className={`kb-docs-filter-tab ${categoryFilter === 'architectural' ? 'active' : ''}`}
         data-testid="docs-filter-architectural"
         onClick={() => {
@@ -304,14 +361,13 @@ export function DocsCenterPage(): JSX.Element {
 
       {/* Top Header */}
       <header className="kb-docs-header">
-        <h1 className="sr-only">Kanban Documentation Center</h1>
+        <span className="sr-only">Kanban Documentation Center</span>
         <div className="kb-docs-header-row-1">
           <div className="kb-docs-header-left">
-            <Link to="/" className="kb-docs-logo" aria-label="Return to Board">
-              <span role="img" aria-label="Kanban">
-                &#128077;
-              </span>{' '}
+            <Link to="/" className="kb-docs-logo">
+              <span aria-hidden="true">&#128077;</span>{' '}
               Kanban Docs
+              <span className="sr-only"> (Return to Board)</span>
             </Link>
             <span className="kb-docs-badge">Offline Center</span>
           </div>
@@ -337,14 +393,32 @@ export function DocsCenterPage(): JSX.Element {
           </span>
           <input
             type="search"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={isSearchOpen && searchResults.length > 0}
+            aria-controls={
+              isSearchOpen && searchResults.length > 0 ? 'docs-search-listbox' : undefined
+            }
+            aria-activedescendant={
+              isSearchOpen &&
+              searchResults.length > 0 &&
+              activeSearchIndex >= 0 &&
+              searchResults[activeSearchIndex]
+                ? `docs-search-opt-${String(activeSearchIndex)}`
+                : undefined
+            }
             className="kb-docs-search-input"
             data-testid="docs-search-input"
             placeholder="Search offline docs..."
             value={searchQuery}
             onChange={handleSearchChange}
+            onKeyDown={handleSearchKeyDown}
             onFocus={() => {
               if (searchQuery.trim().length > 0) {
                 setIsSearchOpen(true);
+                if (activeSearchIndex < 0 && searchResults.length > 0) {
+                  setActiveSearchIndex(0);
+                }
               }
             }}
             aria-label="Search documentation"
@@ -352,22 +426,30 @@ export function DocsCenterPage(): JSX.Element {
 
           {isSearchOpen && searchResults.length > 0 && (
             <div
+              id="docs-search-listbox"
               className="kb-docs-search-dropdown"
               data-testid="docs-search-results"
               role="listbox"
+              aria-label="Documentation search results"
             >
-              {searchResults.map((res) => {
+              {searchResults.map((res, idx) => {
                 const targetUrl = `/docs/${res.slug}${res.matchedSection ? `#${res.matchedSection.id}` : ''}`;
+                const isActiveOption = idx === activeSearchIndex;
                 return (
                   <Link
                     key={`${res.slug}-${res.matchedSection?.id ?? 'main'}`}
+                    id={`docs-search-opt-${String(idx)}`}
                     to={targetUrl}
-                    className="kb-docs-search-item"
+                    className={`kb-docs-search-item${isActiveOption ? ' active' : ''}`}
                     role="option"
-                    aria-selected={false}
+                    aria-selected={isActiveOption}
+                    onMouseEnter={() => {
+                      setActiveSearchIndex(idx);
+                    }}
                     onClick={() => {
                       setIsSearchOpen(false);
                       setSearchQuery('');
+                      setActiveSearchIndex(-1);
                     }}
                   >
                     <div className="kb-docs-search-item-title">
@@ -442,8 +524,14 @@ export function DocsCenterPage(): JSX.Element {
                 &#10005;
               </button>
             </div>
-            {renderFilterTabs()}
-            <nav className="kb-docs-mobile-drawer-nav" aria-label="Mobile Chapters Navigation">
+            {renderFilterTabs('drawer')}
+            <nav
+              id="drawer-docs-tabpanel"
+              role="tabpanel"
+              aria-labelledby={`drawer-docs-tab-${categoryFilter}`}
+              className="kb-docs-mobile-drawer-nav"
+              aria-label="Mobile Chapters Navigation"
+            >
               {filteredCategories.map((cat) => (
                 <div key={cat.name} className="kb-docs-cat-group">
                   <div className="kb-docs-cat-title">{cat.name}</div>
@@ -488,35 +576,41 @@ export function DocsCenterPage(): JSX.Element {
           aria-label="Documentation Chapters"
           data-testid="docs-categories-sidebar"
         >
-          {renderFilterTabs()}
-          {filteredCategories.map((cat) => (
-            <div key={cat.name} className="kb-docs-cat-group">
-              <div className="kb-docs-cat-title">{cat.name}</div>
-              <ul className="kb-docs-nav-list">
-                {cat.chapters.map((ch) => {
-                  const isActive = ch.slug === chapter.slug;
-                  return (
-                    <li key={ch.slug}>
-                      <Link
-                        to={`/docs/${ch.slug}`}
-                        className={`kb-docs-nav-link ${isActive ? 'active' : ''}`}
-                        aria-current={isActive ? 'page' : undefined}
-                      >
-                        <span className="kb-docs-nav-link-text">{stripCategoryPrefix(ch.title)}</span>
-                        {/* v8 ignore start */}
-                        <span
-                          className={`kb-docs-badge-pill kb-badge-${ch.category ?? 'informational'}`}
+          {renderFilterTabs('sidebar')}
+          <div
+            id="sidebar-docs-tabpanel"
+            role="tabpanel"
+            aria-labelledby={`sidebar-docs-tab-${categoryFilter}`}
+          >
+            {filteredCategories.map((cat) => (
+              <div key={cat.name} className="kb-docs-cat-group">
+                <div className="kb-docs-cat-title">{cat.name}</div>
+                <ul className="kb-docs-nav-list">
+                  {cat.chapters.map((ch) => {
+                    const isActive = ch.slug === chapter.slug;
+                    return (
+                      <li key={ch.slug}>
+                        <Link
+                          to={`/docs/${ch.slug}`}
+                          className={`kb-docs-nav-link ${isActive ? 'active' : ''}`}
+                          aria-current={isActive ? 'page' : undefined}
                         >
-                          {formatCategoryBadge(ch.category)}
-                        </span>
-                        {/* v8 ignore stop */}
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
+                          <span className="kb-docs-nav-link-text">{stripCategoryPrefix(ch.title)}</span>
+                          {/* v8 ignore start */}
+                          <span
+                            className={`kb-docs-badge-pill kb-badge-${ch.category ?? 'informational'}`}
+                          >
+                            {formatCategoryBadge(ch.category)}
+                          </span>
+                          {/* v8 ignore stop */}
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
         </nav>
 
         {/* Content Area */}
@@ -549,6 +643,7 @@ export function DocsCenterPage(): JSX.Element {
               content={chapter.content}
               testId="docs-markdown-viewer"
               activeAnchor={activeAnchor}
+              eagerFirstImage
               onNavigateSection={(secId) => {
                 void navigate(`/docs/${chapter.slug}#${secId}`);
                 scrollToAnchor(secId);

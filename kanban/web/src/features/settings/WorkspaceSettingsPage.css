@@ -247,7 +247,7 @@
   background: none;
   border: none;
   padding: 0;
-  color: var(--accent-primary, #2563eb);
+  color: var(--accent-text);
   text-decoration: underline;
   cursor: pointer;
   font: inherit;

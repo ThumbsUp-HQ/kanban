@@ -180,8 +180,20 @@ export function DocsWorkspaceView({ scope = 'project' }: DocsWorkspaceViewProps)
     };
   }, [isTreeSheetOpen, isRailSheetOpen]);
 
-  useFocusTrap(isMobile && isTreeSheetOpen, treePaneRef);
-  useFocusTrap(isMobile && isRailSheetOpen, railPaneRef);
+  useFocusTrap(isMobile && isTreeSheetOpen, treePaneRef, {
+    autoFocus: true,
+    restoreFocus: true,
+    onEscape: () => {
+      setIsTreeSheetOpen(false);
+    },
+  });
+  useFocusTrap(isMobile && isRailSheetOpen, railPaneRef, {
+    autoFocus: true,
+    restoreFocus: true,
+    onEscape: () => {
+      setIsRailSheetOpen(false);
+    },
+  });
 
   useEffect(() => {
     function handleResize() {
