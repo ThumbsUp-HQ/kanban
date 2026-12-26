@@ -527,7 +527,7 @@ async def test_condition_a_user_agent_unscoped_global_key() -> None:
     assert session_id is not None
     qa_contract_recorder.record("condition_a_initialize", init_resp.request, init_resp)
 
-    # 2a. tools/list with capability_mask=7 shows exactly 6 VIEW|COMMENT|EDIT tools
+    # 2a. tools/list with capability_mask=7 shows exactly 5 VIEW|COMMENT|EDIT tools
     sess_headers = {**headers, "mcp-session-id": session_id}
     list_resp = await client.post(
         "/mcp/agent",
@@ -543,13 +543,12 @@ async def test_condition_a_user_agent_unscoped_global_key() -> None:
         "create_ticket",
         "update_ticket",
         "add_comment",
-        "update_workpad",
     ]
-    assert len(tool_names) == 6
+    assert len(tool_names) == 5
     assert sorted(tool_names) == sorted(expected_mask7_tools)
     qa_contract_recorder.record("condition_a_tools_list", list_resp.request, list_resp)
 
-    # 2b. tools/list with capability_mask=31 shows all 10 agent tools
+    # 2b. tools/list with capability_mask=31 shows all 9 agent tools
     full_headers = {"Authorization": f"Bearer {full_mask_token}"}
     full_init = await client.post(
         "/mcp/agent",
@@ -581,9 +580,8 @@ async def test_condition_a_user_agent_unscoped_global_key() -> None:
         "complete_work",
         "add_comment",
         "link_objects",
-        "update_workpad",
     ]
-    assert len(full_tool_names) == 10
+    assert len(full_tool_names) == 9
     assert sorted(full_tool_names) == sorted(expected_all_tools)
 
     # 3. search_tickets succeeds

@@ -1206,7 +1206,7 @@ async def test_05_workflow_service_and_engine_edge_branches(
         {"pid": str(admin.id)},
     )
     with pytest.raises(ProblemException) as e_plan:
-        await begin_work(api_env.seed, agent_ctx, key, "")
+        await begin_work(api_env.seed, agent_ctx, key, "x" * 65537)
     assert e_plan.value.code == "VALIDATION_FAILED"
     await api_env.seed.rollback()
 
