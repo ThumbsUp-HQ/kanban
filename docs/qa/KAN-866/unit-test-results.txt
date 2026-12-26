@@ -1,0 +1,125 @@
+=== 1. Migration & ORM Parity Tests (PostgreSQL 16 + pgvector, isolated /tmp/kb-pgsock-b866) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-866-f28e4873/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-866-f28e4873
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 10 items
+
+database/tests/migrations/test_p6_68_fake_env_decoy_settings_migration.py::test_p6_68_fake_env_decoy_settings_migration_lifecycle PASSED [ 10%]
+database/tests/test_p1_17_models.py::test_orm_schema_parity PASSED       [ 20%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_issues_and_knowledge PASSED [ 30%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_stickies_views_and_links PASSED [ 40%]
+database/tests/test_p1_17_models.py::test_ltree_type_validation PASSED   [ 50%]
+database/tests/test_p1_17_models.py::test_supply_chain_checks PASSED     [ 60%]
+database/tests/test_p1_17_models.py::test_commit_attestation_and_repo_truststore_roundtrip PASSED [ 70%]
+database/tests/test_p1_17_models.py::test_issue_workpad_model_roundtrip PASSED [ 80%]
+database/tests/test_p1_17_models.py::test_issue_custom_field_value_model_roundtrip PASSED [ 90%]
+database/tests/test_p1_17_models.py::test_workflow_state_custom_emoji_roundtrip PASSED [100%]
+
+============================== 10 passed in 1.83s ==============================
+
+=== 2. Backend Security, API, Origin Policy & Static Tests ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-866-f28e4873/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-866-f28e4873
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 50 items
+
+kanban/tests/api/test_fake_env_decoy.py::test_fake_env_decoy_module_is_hermetic PASSED [  2%]
+kanban/tests/api/test_fake_env_decoy.py::test_generate_fake_env_payload_invariants PASSED [  4%]
+kanban/tests/api/test_fake_env_decoy.py::test_fake_env_endpoint_disabled_not_ready_enabled_head_and_rate_limit PASSED [  6%]
+kanban/tests/api/test_fake_env_decoy.py::test_lifespan_spawns_nonblocking_fake_env_generator_thread PASSED [  8%]
+kanban/tests/api/test_fake_env_decoy.py::test_system_settings_fake_env_decoy_toggle_and_salt_secrecy PASSED [ 10%]
+kanban/tests/api/test_admin_system_settings_origins.py::test_system_settings_rbac_interactive_session_and_validation PASSED [ 12%]
+kanban/tests/auth/test_origin_policy_unit.py::test_validate_and_canonicalize_edge_cases PASSED [ 14%]
+kanban/tests/auth/test_origin_policy_unit.py::test_derive_rp_id_with_explicit_parent_and_env_ip_fallback PASSED [ 16%]
+kanban/tests/auth/test_origin_policy_unit.py::test_load_origin_policy_snapshot_cache_and_fallback PASSED [ 18%]
+kanban/tests/auth/test_origin_policy_unit.py::test_request_origin_and_rp_id_helpers_edge_cases PASSED [ 20%]
+kanban/tests/auth/test_origin_policy_unit.py::test_telemetry_and_duplicate_forwarded_headers PASSED [ 22%]
+kanban/tests/test_web_static.py::test_precompressed_encoding_negotiation PASSED [ 24%]
+kanban/tests/test_web_static.py::test_spa_fallback_routing PASSED        [ 26%]
+kanban/tests/test_web_static.py::test_security_and_path_traversal_guards PASSED [ 28%]
+kanban/tests/test_web_static.py::test_head_method_and_size_boundary PASSED [ 30%]
+kanban/tests/test_web_static.py::test_non_asset_file_caching_and_asgi_scope PASSED [ 32%]
+kanban/tests/test_web_static.py::test_precompressed_webmanifest_mime_and_cache PASSED [ 34%]
+kanban/tests/test_web_static.py::test_web_static_encoding_and_resolution_edge_cases PASSED [ 36%]
+kanban/tests/test_web_static.py::test_web_static_io_errors_and_limits PASSED [ 38%]
+kanban/tests/test_issue_csv_import_export.py::test_winzip_aes256_password_policy PASSED [ 40%]
+kanban/tests/test_issue_csv_import_export.py::test_winzip_aes256_roundtrip_deflate PASSED [ 42%]
+kanban/tests/test_issue_csv_import_export.py::test_winzip_aes256_wrong_password PASSED [ 44%]
+kanban/tests/test_issue_csv_import_export.py::test_winzip_aes256_missing_password PASSED [ 46%]
+kanban/tests/test_issue_csv_import_export.py::test_winzip_aes256_tampered_ciphertext PASSED [ 48%]
+kanban/tests/test_issue_csv_import_export.py::test_winzip_aes256_path_traversal PASSED [ 50%]
+kanban/tests/test_issue_csv_import_export.py::test_winzip_aes256_zipbomb_protection PASSED [ 52%]
+kanban/tests/test_issue_csv_import_export.py::test_winzip_aes256_zeroize PASSED [ 54%]
+kanban/tests/test_issue_csv_import_export.py::test_cwe_1236_formula_injection_defense PASSED [ 56%]
+kanban/tests/test_issue_csv_import_export.py::test_utf16_lone_surrogate_rejection PASSED [ 58%]
+kanban/tests/test_issue_csv_import_export.py::test_generate_issue_import_template PASSED [ 60%]
+kanban/tests/test_issue_csv_import_export.py::test_export_issues_to_csv PASSED [ 62%]
+kanban/tests/test_issue_csv_import_export.py::test_api_template_endpoints PASSED [ 64%]
+kanban/tests/test_issue_csv_import_export.py::test_api_export_csv_and_zip PASSED [ 66%]
+kanban/tests/test_issue_csv_import_export.py::test_api_export_governance_tiers PASSED [ 68%]
+kanban/tests/test_issue_csv_import_export.py::test_api_import_governance_tiers PASSED [ 70%]
+kanban/tests/test_issue_csv_import_export.py::test_api_import_csv_dry_run_and_commit PASSED [ 72%]
+kanban/tests/test_issue_csv_import_export.py::test_api_import_winzip_aes256_encrypted_zip PASSED [ 74%]
+kanban/tests/test_issue_csv_import_export.py::test_api_import_secret_detection PASSED [ 76%]
+kanban/tests/test_issue_csv_import_export.py::test_api_admin_system_settings PASSED [ 78%]
+kanban/tests/test_issue_csv_import_export.py::test_winzip_aes256_corrupt_payload_guards PASSED [ 80%]
+kanban/tests/test_issue_csv_import_export.py::test_unencrypted_zip_extraction PASSED [ 82%]
+kanban/tests/test_issue_csv_import_export.py::test_parse_issues_from_csv_bytes_and_empty_rows PASSED [ 84%]
+kanban/tests/test_issue_csv_import_export.py::test_api_import_update_existing_and_validation_errors PASSED [ 86%]
+kanban/tests/test_issue_csv_import_export.py::test_api_import_unknown_state_priority_and_custom_fields PASSED [ 88%]
+kanban/tests/test_issue_csv_import_export.py::test_api_import_with_labels_and_modules PASSED [ 90%]
+kanban/tests/test_issue_csv_import_export.py::test_winzip_aes256_zeroize_readonly PASSED [ 92%]
+kanban/tests/test_issue_csv_import_export.py::test_winzip_aes256_corrupt_bounds_and_methods PASSED [ 94%]
+kanban/tests/test_issue_csv_import_export.py::test_unsupported_compression_methods PASSED [ 96%]
+kanban/tests/test_issue_csv_import_export.py::test_process_issue_import_summary_secret PASSED [ 98%]
+kanban/tests/test_issue_csv_import_export.py::test_openapi_and_api_zero_winzip_trademark PASSED [100%]
+
+============================= 50 passed in 16.38s ==============================
+
+=== 3. Backend Coverage Report on Target Modules ===
+...................                                                      [100%]
+19 passed in 30.09s
+Name                                     Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------------
+kanban/api/v1/admin/system_settings.py     116      1     14      3    97%   109, 288->292, 295->301
+kanban/auth/origin_policy.py               411     50    138     21    84%   172-173, 240-241, 242->231, 267->266, 278->277, 384, 386->385, 391->385, 489-490, 495, 497->493, 532, 546, 549-553, 596->598, 599->602, 644-670, 771-792, 831, 897-905, 940-946, 971-1006
+kanban/ops/fake_env_decoy.py                62      1     16      2    96%   41->45, 134
+kanban/web_static.py                       267     41     84      6    86%   171, 173-175, 184-185, 189->191, 316-343, 350-351, 418-434, 452-454, 458, 476-478, 482-483
+------------------------------------------------------------------------------------
+TOTAL                                      856     93    252     32    87%
+
+=== 4. Frontend Vitest Unit Tests ===
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-866-f28e4873/kanban/web
+
+ ✓ src/features/admin/OriginSecurityPolicyPanel.test.tsx (8 tests) 255ms
+ ✓ src/features/admin/AdminDiagnosticsStudio.test.tsx (25 tests) 2811ms
+   ✓ AdminDiagnosticsStudio Component (25)
+     ✓ handles WebSocket probe timeout and non-pong or invalid message payload 1539ms
+
+ Test Files  2 passed (2)
+      Tests  33 passed (33)
+   Start at  01:40:58
+   Duration  4.89s (tests 52%, environment 23%, import 16%, transform 8%)
+
+
+=== 5. Frontend Playwright E2E Test ===
+[WebServer] [plugin builtin:vite-reporter] 
+[WebServer] (!) Some chunks are larger than 500 kB after minification. Consider:
+[WebServer] - Using dynamic import() to code-split the application
+[WebServer] - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+[WebServer] - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+
+Running 1 test using 1 worker
+
+  ✓  1 [desktop] › e2e/kan866-fake-env-decoy.spec.ts:290:3 › KAN-866: Fake /.env Decoy Admin UI & Visual Proofs › renders Scanner & Probe Defenses, persists toggle across reload, and meets mobile & focus a11y (3.3s)
+
+  1 passed (40.1s)

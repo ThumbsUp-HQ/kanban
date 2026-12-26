@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 import uuid  # noqa: TC003  # Pydantic runtime schema inspection
 from datetime import datetime  # noqa: TC003  # Pydantic runtime schema inspection
 from typing import Annotated, Literal
@@ -27,6 +28,7 @@ from kanban.auth.origin_policy import (
     load_origin_policy_snapshot,
     update_origin_policy_cache,
 )
+from kanban.ops.fake_env_decoy import generate_fake_env_payload
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.settings import Settings, get_settings
 
@@ -80,6 +82,7 @@ class SystemSettingsResponse(BaseModel):
     primary_rp_id: str = ""
     derived_origins: list[DerivedOriginEntry] = Field(default_factory=list)
     request_telemetry: OriginRequestTelemetry
+    fake_env_decoy_enabled: bool = False
     persisted: bool = False
     updated_at: datetime | None = None
     updated_by_principal_id: uuid.UUID | None = None
@@ -94,6 +97,7 @@ class SystemSettingsUpdate(BaseModel):
     enable_issue_import: bool | None = None
     webauthn_multi_origin_policy: Literal["allow", "deny"] | None = None
     extra_public_origins: list[str] | None = None
+    fake_env_decoy_enabled: bool | None = None
 
 
 def _resolve_settings(request: Request) -> Settings:
@@ -139,6 +143,7 @@ def _build_response(
             whitelist_match=telemetry.whitelist_match,
             rejection_reason=telemetry.rejection_reason,
         ),
+        fake_env_decoy_enabled=snapshot.fake_env_decoy_enabled,
         persisted=snapshot.persisted,
         updated_at=snapshot.updated_at,
         updated_by_principal_id=snapshot.updated_by_principal_id,
@@ -228,6 +233,17 @@ async def update_system_settings(
         if body.webauthn_multi_origin_policy is not None
         else current.policy
     )
+    next_decoy_enabled = (
+        body.fake_env_decoy_enabled
+        if body.fake_env_decoy_enabled is not None
+        else current.fake_env_decoy_enabled
+    )
+    if next_decoy_enabled and (
+        not current.fake_env_decoy_salt or not current.fake_env_decoy_enabled
+    ):
+        next_decoy_salt = secrets.token_hex(32)
+    else:
+        next_decoy_salt = current.fake_env_decoy_salt or ""
 
     if body.extra_public_origins is not None:
         try:
@@ -249,7 +265,8 @@ async def update_system_settings(
     res = await session.execute(
         text(
             "SELECT * FROM kb_auth.system_settings_upsert("
-            "  :enable_export, :enable_import, :policy, CAST(:extras AS jsonb), :principal_id"
+            "  :enable_export, :enable_import, :policy, CAST(:extras AS jsonb), "
+            "  :principal_id, :decoy_enabled, :decoy_salt"
             ")"
         ),
         {
@@ -258,6 +275,8 @@ async def update_system_settings(
             "policy": next_policy,
             "extras": json.dumps(list(next_db_extras)),
             "principal_id": caller.principal_id,
+            "decoy_enabled": next_decoy_enabled,
+            "decoy_salt": next_decoy_salt,
         },
     )
     row = res.mappings().first()
@@ -270,6 +289,15 @@ async def update_system_settings(
         global_settings.enable_issue_export = next_export
         global_settings.enable_issue_import = next_import
 
+    resolved_decoy_enabled = bool(row["fake_env_decoy_enabled"]) if row else next_decoy_enabled
+    resolved_decoy_salt = str(row["fake_env_decoy_salt"]) if row else next_decoy_salt
+    app_state = getattr(getattr(request, "app", None), "state", None)
+    if app_state is not None:
+        app_state.fake_env_decoy_enabled = resolved_decoy_enabled
+        app_state.fake_env_payload = (
+            generate_fake_env_payload(resolved_decoy_salt) if resolved_decoy_enabled else None
+        )
+
     updated_snapshot = update_origin_policy_cache(
         settings,
         persisted=True,
@@ -281,6 +309,8 @@ async def update_system_settings(
             else ("allow" if not row and next_policy == "allow" else "deny")
         ),
         db_extra_origins=next_db_extras,
+        fake_env_decoy_enabled=resolved_decoy_enabled,
+        fake_env_decoy_salt=resolved_decoy_salt,
         updated_at=row.get("updated_at") if row else None,
         updated_by_principal_id=caller.principal_id,
     )
@@ -295,15 +325,18 @@ async def update_system_settings(
             "enable_issue_import": updated_snapshot.enable_issue_import,
             "webauthn_multi_origin_policy": updated_snapshot.policy,
             "extra_public_origins": list(updated_snapshot.db_extra_origins),
+            "fake_env_decoy_enabled": updated_snapshot.fake_env_decoy_enabled,
         },
     )
 
     logger.info(
-        "System settings updated by principal=%s policy=%s extra_count=%d export=%s import=%s",
+        "System settings updated by principal=%s policy=%s extra_count=%d "
+        "export=%s import=%s fake_env_decoy=%s",
         caller.principal_id,
         updated_snapshot.policy,
         len(updated_snapshot.db_extra_origins),
         updated_snapshot.enable_issue_export,
         updated_snapshot.enable_issue_import,
+        updated_snapshot.fake_env_decoy_enabled,
     )
     return _build_response(request, settings, updated_snapshot)

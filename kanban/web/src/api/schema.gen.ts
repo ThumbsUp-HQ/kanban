@@ -13954,6 +13954,11 @@ export interface components {
             /** Env Extra Origins */
             env_extra_origins?: string[];
             /**
+             * Fake Env Decoy Enabled
+             * @default false
+             */
+            fake_env_decoy_enabled: boolean;
+            /**
              * Persisted
              * @default false
              */
@@ -18485,6 +18490,11 @@ export interface components {
             /** Extra Public Origins */
             extra_public_origins?: string[];
             /**
+             * Fake Env Decoy Enabled
+             * @default false
+             */
+            fake_env_decoy_enabled: boolean;
+            /**
              * Persisted
              * @default false
              */
@@ -18522,6 +18532,8 @@ export interface components {
             enable_issue_import?: boolean | null;
             /** Extra Public Origins */
             extra_public_origins?: string[] | null;
+            /** Fake Env Decoy Enabled */
+            fake_env_decoy_enabled?: boolean | null;
             /** Webauthn Multi Origin Policy */
             webauthn_multi_origin_policy?: ("allow" | "deny") | null;
         };

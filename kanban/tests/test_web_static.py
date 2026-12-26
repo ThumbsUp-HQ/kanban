@@ -141,6 +141,15 @@ async def test_spa_fallback_routing(static_dist: Path) -> None:
         oauth_other_resp = await client.get("/oauth/device_authorization")
         assert oauth_other_resp.status_code in (404, 405)
 
+        # Dot-prefixed paths (/.git/*, /%2egit/*, /.env) must return strict 404, never SPA HTML
+        for dot_path in ("/.git/config", "/.git/HEAD", "/%2egit/config", "/%2egit/HEAD", "/.env"):
+            dot_resp = await client.get(dot_path)
+            assert dot_resp.status_code == 404, (
+                f"Expected 404 for {dot_path}, got {dot_resp.status_code}"
+            )
+            assert dot_resp.text == "Not Found"
+            assert b"Root App" not in dot_resp.content
+
 
 @pytest.mark.asyncio
 async def test_security_and_path_traversal_guards(static_dist: Path, tmp_path: Path) -> None:

@@ -1,7 +1,7 @@
 // Copyright 2026 Kanban Platform Contributors
 // Apache-2.0 License. See LICENSE for details.
 
-import React, { useState, type JSX } from 'react';
+import React, { useEffect, useState, type JSX } from 'react';
 import { useLocation } from 'react-router';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
@@ -263,6 +263,10 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
   const [wsRtt, setWsRtt] = useState<number | null>(null);
   const [wsProbeState, setWsProbeState] = useState<'idle' | 'probing' | 'connected' | 'error'>('idle');
   const [probeAlert, setProbeAlert] = useState<{ type: 'ok' | 'error'; message: string } | null>(null);
+  const [fakeEnvDecoyEnabled, setFakeEnvDecoyEnabled] = useState<boolean | null>(null);
+  const [fakeEnvDecoySaving, setFakeEnvDecoySaving] = useState(false);
+  const [fakeEnvDecoyError, setFakeEnvDecoyError] = useState<string | null>(null);
+  const [fakeEnvDecoyStatus, setFakeEnvDecoyStatus] = useState<string | null>(null);
 
   // Auth Guard
   const { data: user, isLoading: isUserLoading } = useQuery<{
@@ -297,6 +301,75 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
       user && (user.is_server_admin === true || user.is_workspace_admin === true),
     ),
   });
+
+  const isServerAdmin = user?.is_server_admin === true;
+  const securityPanelVisible = activeTab === 'all' || activeTab === 'security';
+
+  useEffect(() => {
+    if (!isServerAdmin || !securityPanelVisible) {
+      return undefined;
+    }
+    const mountedRef = { current: true };
+    void (async () => {
+      try {
+        const res = (await apiFetch(
+          'GET',
+          '/api/v1/admin/system-settings' as never,
+        )) as { fake_env_decoy_enabled?: boolean } | undefined;
+        if (mountedRef.current && res && typeof res.fake_env_decoy_enabled === 'boolean') {
+          setFakeEnvDecoyEnabled(res.fake_env_decoy_enabled);
+        }
+      } catch (err: unknown) {
+        if (!mountedRef.current || isAal2StepUpCancelled(err)) {
+          return;
+        }
+        setFakeEnvDecoyError(
+          err instanceof Error ? err.message : 'Failed to load scanner defense settings.',
+        );
+      }
+    })();
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [isServerAdmin, securityPanelVisible]);
+
+  const effectiveFakeEnvDecoy =
+    fakeEnvDecoyEnabled ?? diag?.origin_policy?.fake_env_decoy_enabled ?? false;
+
+  const handleToggleFakeEnvDecoy = async (nextChecked: boolean): Promise<void> => {
+    if (!isServerAdmin || fakeEnvDecoySaving) {
+      return;
+    }
+    setFakeEnvDecoySaving(true);
+    setFakeEnvDecoyError(null);
+    setFakeEnvDecoyStatus(null);
+    try {
+      const res = (await apiFetch('PATCH', '/api/v1/admin/system-settings' as never, {
+        body: JSON.stringify({ fake_env_decoy_enabled: nextChecked }),
+        headers: { 'Content-Type': 'application/json' },
+      })) as { fake_env_decoy_enabled?: boolean } | undefined;
+      const persistedVal =
+        res && typeof res.fake_env_decoy_enabled === 'boolean'
+          ? res.fake_env_decoy_enabled
+          : nextChecked;
+      setFakeEnvDecoyEnabled(persistedVal);
+      setFakeEnvDecoyStatus(
+        persistedVal
+          ? 'Synthetic /.env decoy enabled for unauthenticated scanner probes.'
+          : 'Synthetic /.env decoy disabled; /.env returns strict 404 Not Found.',
+      );
+      void refetch();
+    } catch (err: unknown) {
+      if (isAal2StepUpCancelled(err)) {
+        return;
+      }
+      setFakeEnvDecoyError(
+        err instanceof Error ? err.message : 'Failed to update scanner defense settings.',
+      );
+    } finally {
+      setFakeEnvDecoySaving(false);
+    }
+  };
 
   // Realtime Probe Mutation
   const realtimeProbeMutation = useMutation({
@@ -616,7 +689,7 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
           data-testid="tab-security"
           onClick={() => { setSelectedTab('security'); }}
         >
-          Security &amp; Origin Audit
+          Security &amp; Hardening
         </button>
         <button
           type="button"
@@ -851,20 +924,92 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
         </section>
       )}
 
-      {/* Panel 2b: Security & Origin Audit (WebAuthn Multi-Origin Policy) */}
+      {/* Panel 2b: Security & Hardening (WebAuthn Multi-Origin Policy + Scanner & Probe Defenses) */}
       {(activeTab === 'all' || activeTab === 'security') && (
         <section
           className="admin-diag-panel"
           data-testid="panel-security"
-          aria-label="Security and Origin Audit"
+          aria-label="Security and Hardening"
         >
           <OriginSecurityPolicyPanel
-            mode={user?.is_server_admin === true ? 'interactive' : 'readonly'}
+            mode={isServerAdmin ? 'interactive' : 'readonly'}
             diagnosticsOriginPolicy={diag?.origin_policy ?? null}
             onPolicyUpdated={() => {
               void refetch();
             }}
           />
+
+          <div
+            className="admin-diag-decoy-section"
+            data-testid="scanner-probe-defenses-section"
+          >
+            <div className="admin-diag-decoy-header">
+              <h3 className="admin-diag-decoy-title">Scanner &amp; Probe Defenses</h3>
+              {!isServerAdmin ? (
+                <span className="admin-diag-badge" data-testid="fake-env-decoy-readonly-badge">
+                  Read-Only (Server Admin required)
+                </span>
+              ) : null}
+            </div>
+
+            {fakeEnvDecoyError ? (
+              <div
+                className="admin-diag-decoy-alert admin-diag-decoy-alert--error"
+                role="alert"
+                data-testid="fake-env-decoy-error"
+              >
+                <span>{fakeEnvDecoyError}</span>
+                <ErrorHelpHint error={fakeEnvDecoyError} />
+              </div>
+            ) : null}
+
+            {fakeEnvDecoyStatus ? (
+              <div
+                className="admin-diag-decoy-alert admin-diag-decoy-alert--ok"
+                role="status"
+                data-testid="fake-env-decoy-status"
+              >
+                {fakeEnvDecoyStatus}
+              </div>
+            ) : null}
+
+            <div className="admin-diag-decoy-control">
+              <div className="admin-diag-decoy-row">
+                <label
+                  htmlFor="fake-env-decoy-toggle"
+                  className="admin-diag-decoy-label"
+                >
+                  <input
+                    id="fake-env-decoy-toggle"
+                    type="checkbox"
+                    className="admin-diag-decoy-checkbox"
+                    data-testid="fake-env-decoy-toggle"
+                    aria-describedby="fake-env-decoy-help"
+                    checked={effectiveFakeEnvDecoy}
+                    disabled={!isServerAdmin || fakeEnvDecoySaving}
+                    onChange={(e) => {
+                      void handleToggleFakeEnvDecoy(e.target.checked);
+                    }}
+                  />
+                  <span>Serve fake /.env to scanners</span>
+                </label>
+                {fakeEnvDecoySaving ? (
+                  <span
+                    className="admin-diag-decoy-saving"
+                    role="status"
+                    data-testid="fake-env-decoy-saving"
+                  >
+                    Saving...
+                  </span>
+                ) : null}
+              </div>
+              <p id="fake-env-decoy-help" className="admin-diag-decoy-help">
+                When enabled, unauthenticated requests to /.env return a synthetic decoy payload
+                to waste automated scanner time. Disabled by default. No real secrets or
+                environment variables are ever exposed.
+              </p>
+            </div>
+          </div>
         </section>
       )}
 

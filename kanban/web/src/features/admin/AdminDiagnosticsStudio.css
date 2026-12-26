@@ -413,6 +413,120 @@
   font-size: 0.8125rem;
 }
 
+/* Scanner & Probe Defenses (KAN-866) */
+.admin-diag-decoy-section {
+  margin-top: 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg, 10px);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.admin-diag-decoy-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.admin-diag-decoy-title {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  color: var(--fg-primary);
+}
+
+.admin-diag-decoy-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md, 8px);
+  font-size: 0.875rem;
+  flex-wrap: wrap;
+}
+
+.admin-diag-decoy-alert--error {
+  background: color-mix(in srgb, var(--danger-fg, #881337) 12%, var(--bg-surface));
+  border: 1px solid color-mix(in srgb, var(--danger-fg, #881337) 35%, transparent);
+  color: var(--danger-fg, #881337);
+}
+
+.admin-diag-decoy-alert--ok {
+  background: color-mix(in srgb, var(--ok-fg, #047857) 12%, var(--bg-surface));
+  border: 1px solid color-mix(in srgb, var(--ok-fg, #047857) 35%, transparent);
+  color: var(--ok-fg, #047857);
+}
+
+.admin-diag-decoy-control {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 8px);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.admin-diag-decoy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.admin-diag-decoy-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 4px 8px 4px 2px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--fg-primary);
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.admin-diag-decoy-checkbox {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent-primary, #1d4ed8);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.admin-diag-decoy-checkbox:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.admin-diag-decoy-checkbox:focus-visible {
+  outline: 2px solid var(--focus-ring, #2563eb);
+  outline-offset: 2px;
+}
+
+.admin-diag-decoy-saving {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--fg-secondary);
+}
+
+.admin-diag-decoy-help {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--fg-secondary);
+}
+
 /* Responsive (KAN-344) */
 @media (max-width: 1024px) {
   .admin-diag-summary-strip {
