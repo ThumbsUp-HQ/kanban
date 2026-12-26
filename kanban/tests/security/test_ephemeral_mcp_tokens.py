@@ -187,7 +187,7 @@ async def test_case_2_validation_and_db_checks(db_session: AsyncSession) -> None
     proj_id = await create_project(db_session, ws_id, identifier="PRJ2", name="Project 2")
     exec_id = uuid.uuid4()
 
-    # 1. TTL > 120s rejected with 422
+    # 1. TTL > 3600s rejected with 422
     with pytest.raises(ProblemException) as exc1:
         await mint_ephemeral_token(
             db_session,
@@ -196,7 +196,7 @@ async def test_case_2_validation_and_db_checks(db_session: AsyncSession) -> None
             invoking_principal_id=user_id,
             agent_principal_id=agent_id,
             project_id=proj_id,
-            ttl_seconds=121,
+            ttl_seconds=3601,
         )
     assert exc1.value.status == 422
     assert exc1.value.code == "INVALID_EXPIRATION"
@@ -280,7 +280,7 @@ async def test_case_2_validation_and_db_checks(db_session: AsyncSession) -> None
         )
     await db_session.rollback()
 
-    # 7. Direct SQL insert violating DB CHECK TTL > 120s
+    # 7. Direct SQL insert violating DB CHECK TTL > 3600s
     with pytest.raises(IntegrityError):
         await db_session.execute(
             text(
@@ -289,7 +289,7 @@ async def test_case_2_validation_and_db_checks(db_session: AsyncSession) -> None
                 "  project_id, token_sha256, allowed_tools, max_calls, expires_at"
                 ") VALUES ("
                 "  :ws, :ex, :inv, :agt, :proj, :hash, ARRAY['read_ticket']::text[], 10, "
-                "  clock_timestamp() + interval '125 seconds'"
+                "  clock_timestamp() + interval '3605 seconds'"
                 ")"
             ),
             {

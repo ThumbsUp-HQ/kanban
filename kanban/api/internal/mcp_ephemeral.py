@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import (
 from kanban.api.internal.mcp_introspect import get_internal_session
 from kanban.security.ephemeral_mcp_tokens import (
     mint_ephemeral_token,
+    renew_ephemeral_token,
     revoke_ephemeral_tokens_by_execution,
 )
 from kanban.security.service_auth import verify_internal_service_auth
@@ -46,6 +47,26 @@ class MintEphemeralTokenResponse(BaseModel):
 
     token: str
     expires_at: str
+    max_calls: int
+    allowed_tools: list[str]
+
+
+class RenewEphemeralTokenRequest(BaseModel):
+    """Payload for renewing an active ephemeral MCP token."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    token: str
+    ttl_seconds: int = 120
+
+
+class RenewEphemeralTokenResponse(BaseModel):
+    """Result returned after renewing an ephemeral token."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    expires_at: str
+    calls_used: int
     max_calls: int
     allowed_tools: list[str]
 
@@ -121,6 +142,32 @@ async def mint_token_endpoint(
     return MintEphemeralTokenResponse(
         token=plaintext,
         expires_at=record.expires_at.isoformat(),
+        max_calls=record.max_calls,
+        allowed_tools=record.allowed_tools,
+    )
+
+
+@router.post(
+    "/internal/v1/mcp/ephemeral-tokens/renew",
+    response_model=RenewEphemeralTokenResponse,
+    summary="Renew active ephemeral read-only MCP token",
+    dependencies=[Depends(verify_mint_service_principal)],
+)
+async def renew_token_endpoint(
+    request: Request,
+    body: RenewEphemeralTokenRequest,
+    session: Annotated[AsyncSession, Depends(get_internal_session)],
+) -> RenewEphemeralTokenResponse:
+    """Renew active ephemeral token TTL capped by execution deadline and 3600s max lifetime."""
+    record = await renew_ephemeral_token(
+        session,
+        token=body.token,
+        ttl_seconds=body.ttl_seconds,
+    )
+    await _commit_if_pooled_engine(request, session)
+    return RenewEphemeralTokenResponse(
+        expires_at=record.expires_at.isoformat(),
+        calls_used=record.calls_used,
         max_calls=record.max_calls,
         allowed_tools=record.allowed_tools,
     )

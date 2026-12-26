@@ -1,0 +1,2026 @@
+diff --git a/agent/gates/runner.py b/agent/gates/runner.py
+index ec5173a6..4893f5e0 100644
+--- a/agent/gates/runner.py
++++ b/agent/gates/runner.py
+@@ -8,6 +8,7 @@ import asyncio
+ import contextlib
+ import datetime as dt
+ import logging
++import math
+ import os
+ import time
+ import uuid
+@@ -31,6 +32,16 @@ from database.models.workflow import (
+     WorkflowTransitionHook,
+ )
+ from database.session import RLSContext, RLSSessionFactory
++from kanban.security.ephemeral_mcp_tokens import (
++    ALLOWED_EPHEMERAL_TOOLS as _EPH_ALLOWED_TOOLS,
++)
++from kanban.security.ephemeral_mcp_tokens import (
++    MAX_ALLOWED_EPHEMERAL_TOOLS,
++    MAX_EPHEMERAL_TTL_SECONDS,
++    mint_ephemeral_token,
++    renew_ephemeral_token,
++    revoke_ephemeral_tokens_by_execution,
++)
+ from kanban.security.lemmas.attenuation import (
+     ALLOWED_EPHEMERAL_TOOLS,
+     MAX_DELEGATION_DEPTH,
+@@ -73,6 +84,7 @@ __all__ = [
+     "GateRunner",
+     "GateWorkerRunner",
+     "attest_gate_dispatch_attenuation",
++    "resolve_ephemeral_gate_ttl_seconds",
+     "start_gate_worker",
+ ]
+ 
+@@ -125,6 +137,19 @@ class GateAttenuationViolationError(RuntimeError):
+         self.receipt = receipt
+ 
+ 
++def resolve_ephemeral_gate_ttl_seconds(timeout_ms: float | None) -> int:
++    """Compute ephemeral gate token TTL in seconds aligned with timeout_ms up to 3600s."""
++    if timeout_ms is None or isinstance(timeout_ms, bool):
++        return MAX_EPHEMERAL_TTL_SECONDS
++    try:
++        numeric_ms = float(timeout_ms)
++    except (TypeError, ValueError):
++        return MAX_EPHEMERAL_TTL_SECONDS
++    if not math.isfinite(numeric_ms) or numeric_ms <= 0:
++        return 1
++    return min(MAX_EPHEMERAL_TTL_SECONDS, max(1, math.ceil(numeric_ms / 1000.0)))
++
++
+ def _extract_attr_or_key(source: object, key: str) -> object:
+     """Read key from dict or attribute from non-dict object, ignoring MagicMock auto-attrs."""
+     if isinstance(source, dict):
+@@ -698,6 +723,7 @@ class GateWorkerRunner:
+         )
+         self._active_invocations: set[uuid.UUID] = set()
+         self._execution_contexts: dict[uuid.UUID, dict[str, Any]] = {}
++        self._active_ephemeral_tokens: dict[uuid.UUID, str] = {}
+ 
+     @property
+     def active_invocations(self) -> frozenset[uuid.UUID]:
+@@ -756,6 +782,93 @@ class GateWorkerRunner:
+             aal_level=2,
+         )
+ 
++    async def _mint_execution_ephemeral_token(self, item: dict[str, Any]) -> str | None:
++        """Mint an execution-bound ephemeral MCP token aligned to timeout_ms up to 3600s."""
++        if self.session_factory is None:
++            return None
++        ws_id = item.get("workspace_id")
++        exec_id = item.get("execution_id")
++        inv_pid = item.get("invoking_principal_id")
++        agent_pid = item.get("agent_principal_id")
++        proj_id = item.get("project_id")
++        if not (
++            isinstance(ws_id, uuid.UUID)
++            and isinstance(exec_id, uuid.UUID)
++            and isinstance(inv_pid, uuid.UUID)
++            and isinstance(agent_pid, uuid.UUID)
++            and isinstance(proj_id, uuid.UUID)
++        ):
++            return None
++
++        ttl_seconds = resolve_ephemeral_gate_ttl_seconds(item.get("timeout_ms"))
++        raw_tools = item.get("allowed_tools")
++        allowed_tools: list[str] | None = None
++        if isinstance(raw_tools, (list, tuple, set, frozenset)):
++            filtered = [str(t) for t in raw_tools if str(t) in _EPH_ALLOWED_TOOLS]
++            if filtered:
++                allowed_tools = filtered[:MAX_ALLOWED_EPHEMERAL_TOOLS]
++
++        admin_ctx = self._build_admin_ctx(exec_id)
++        async with self.session_factory.session(admin_ctx) as session:
++            _record, token = await mint_ephemeral_token(
++                session,
++                workspace_id=ws_id,
++                execution_id=exec_id,
++                invoking_principal_id=inv_pid,
++                agent_principal_id=agent_pid,
++                project_id=proj_id,
++                allowed_tools=allowed_tools,
++                ttl_seconds=ttl_seconds,
++            )
++            if hasattr(session, "commit"):
++                await session.commit()
++        return token
++
++    async def _renew_execution_ephemeral_token(
++        self,
++        execution_id: uuid.UUID,
++        token: str,
++        timeout_ms: float | None,
++    ) -> None:
++        """Renew active execution ephemeral token without resetting calls_used."""
++        if self.session_factory is None:
++            return
++        ttl_seconds = resolve_ephemeral_gate_ttl_seconds(timeout_ms)
++        admin_ctx = self._build_admin_ctx(execution_id)
++        async with self.session_factory.session(admin_ctx) as session:
++            await renew_ephemeral_token(
++                session,
++                token=token,
++                ttl_seconds=ttl_seconds,
++            )
++            if hasattr(session, "commit"):
++                await session.commit()
++
++    async def _revoke_execution_ephemeral_tokens(self, execution_id: uuid.UUID) -> int:
++        """Immediately revoke all ephemeral MCP tokens bound to execution_id."""
++        if self.session_factory is None:
++            return 0
++        admin_ctx = self._build_admin_ctx(execution_id)
++        async with self.session_factory.session(admin_ctx) as session:
++            revoked = await revoke_ephemeral_tokens_by_execution(
++                session,
++                execution_id=execution_id,
++            )
++            if hasattr(session, "commit"):
++                await session.commit()
++            return revoked
++
++    async def _revoke_execution_ephemeral_tokens_safe(self, execution_id: uuid.UUID) -> None:
++        """Best-effort shield-safe ephemeral token revocation for finally cleanup."""
++        try:
++            await self._revoke_execution_ephemeral_tokens(execution_id)
++        except Exception as exc:  # noqa: BLE001
++            logger.warning(
++                "Error revoking ephemeral tokens for execution %s: %s",
++                execution_id,
++                scrub_text(str(exc)),
++            )
++
+     async def record_decision(
+         self, execution_id: object, hook_id: object, decision: object
+     ) -> None:
+@@ -1252,14 +1365,32 @@ class GateWorkerRunner:
+             for inv in raw_candidates:
+                 agent_pid = None
+                 agent_def_id = None
++                invoking_pid = None
++                project_id = None
++                allowed_tools: list[str] | None = None
+                 hook = None
+                 project = None
+                 agent_def = None
++                execution_row = None
+                 provider_timeout_ms = None
+                 if hasattr(session, "get"):
+                     try:
++                        execution_row = await session.get(
++                            WorkflowTransitionExecution, inv.execution_id
++                        )
++                        if execution_row is not None:
++                            raw_inv_pid = getattr(execution_row, "invoking_principal_id", None)
++                            if isinstance(raw_inv_pid, uuid.UUID):
++                                invoking_pid = raw_inv_pid
++                            raw_exec_proj = getattr(execution_row, "project_id", None)
++                            if isinstance(raw_exec_proj, uuid.UUID):
++                                project_id = raw_exec_proj
+                         hook = await session.get(WorkflowTransitionHook, inv.hook_id)
+                         if hook:
++                            if project_id is None and isinstance(
++                                getattr(hook, "project_id", None), uuid.UUID
++                            ):
++                                project_id = hook.project_id
+                             if hook.project_id is not None:
+                                 project = await session.get(Project, hook.project_id)
+                             if hook.agent_definition_id is not None:
+@@ -1268,7 +1399,12 @@ class GateWorkerRunner:
+                                     AgentDefinition, hook.agent_definition_id
+                                 )
+                                 if agent_def:
+-                                    agent_pid = agent_def.principal_id
++                                    raw_agent_pid = getattr(agent_def, "principal_id", None)
++                                    if isinstance(raw_agent_pid, uuid.UUID):
++                                        agent_pid = raw_agent_pid
++                                    raw_mcp_tools = getattr(agent_def, "mcp_allowed_tools", None)
++                                    if isinstance(raw_mcp_tools, (list, tuple, set, frozenset)):
++                                        allowed_tools = [str(t) for t in raw_mcp_tools]
+                                     if agent_def.provider_kind:
+                                         prov_stmt = (
+                                             select(AIProviderConfig)
+@@ -1317,9 +1453,12 @@ class GateWorkerRunner:
+                     "execution_id": inv.execution_id,
+                     "hook_id": inv.hook_id,
+                     "workspace_id": getattr(inv, "workspace_id", bound_ws),
++                    "project_id": project_id,
++                    "invoking_principal_id": invoking_pid,
+                     "agent_definition_id": agent_def_id,
+                     "agent_principal_id": agent_pid,
+                     "admin_principal_id": bound_pid,
++                    "allowed_tools": allowed_tools,
+                     "deadline_at": deadline,
+                     "started_at": getattr(inv, "started_at", now),
+                     "timeout_ms": timeout_ms,
+@@ -1383,13 +1522,22 @@ class GateWorkerRunner:
+                 "timeout_ms": item.get("timeout_ms"),
+             }
+             heartbeat_task: asyncio.Task[None] | None = None
++            minted_token: str | None = None
+             try:
++                minted_token = await self._mint_execution_ephemeral_token(item)
++                if minted_token is not None:
++                    event["ephemeral_token"] = minted_token
++                    self._active_ephemeral_tokens[exec_id] = minted_token
++
+                 heartbeat_task = asyncio.create_task(
+                     self._heartbeat_lease(
+                         invocation_id=inv_id,
+                         workspace_id=item["workspace_id"],
+                         admin_principal_id=item["admin_principal_id"],
+                         deadline_at=item.get("deadline_at"),
++                        execution_id=exec_id,
++                        ephemeral_token=minted_token,
++                        timeout_ms=item.get("timeout_ms"),
+                     )
+                 )
+ 
+@@ -1431,19 +1579,27 @@ class GateWorkerRunner:
+                     heartbeat_task.cancel()
+                     with contextlib.suppress(asyncio.CancelledError):
+                         await heartbeat_task
++                if minted_token is not None:
++                    with contextlib.suppress(asyncio.CancelledError):
++                        await asyncio.shield(self._revoke_execution_ephemeral_tokens_safe(exec_id))
++                self._active_ephemeral_tokens.pop(exec_id, None)
+                 self._active_invocations.discard(inv_id)
+                 self._execution_contexts.pop(exec_id, None)
+ 
+         return handled
+ 
+-    async def _heartbeat_lease(
++    async def _heartbeat_lease(  # noqa: PLR0913
+         self,
+         invocation_id: uuid.UUID,
+         workspace_id: uuid.UUID,
+         admin_principal_id: uuid.UUID,
+         deadline_at: dt.datetime | None = None,
++        *,
++        execution_id: uuid.UUID | None = None,
++        ephemeral_token: str | None = None,
++        timeout_ms: float | None = None,
+     ) -> None:
+-        """Periodically renew worker claim lease on workflow_hook_invocations."""
++        """Periodically renew worker claim lease and active ephemeral token."""
+         while True:
+             await asyncio.sleep(self.heartbeat_interval_s)
+             if invocation_id not in self._active_invocations:
+@@ -1483,6 +1639,12 @@ class GateWorkerRunner:
+                         )
+                         if hasattr(session, "commit"):
+                             await session.commit()
++                if ephemeral_token is not None and execution_id is not None:
++                    await self._renew_execution_ephemeral_token(
++                        execution_id,
++                        ephemeral_token,
++                        timeout_ms,
++                    )
+             except Exception as exc:  # noqa: BLE001
+                 logger.debug("Lease heartbeat iteration failed for %s: %s", invocation_id, exc)
+ 
+diff --git a/database/models/mcp_ephemeral_token.py b/database/models/mcp_ephemeral_token.py
+index b01dcbb0..4acdd730 100644
+--- a/database/models/mcp_ephemeral_token.py
++++ b/database/models/mcp_ephemeral_token.py
+@@ -48,7 +48,7 @@ class McpEphemeralToken(Base):
+             name="mcp_ephemeral_tokens_calls_used_check",
+         ),
+         CheckConstraint(
+-            "expires_at > created_at AND expires_at <= created_at + interval '120 seconds'",
++            "expires_at > created_at AND expires_at <= created_at + interval '3600 seconds'",
+             name="mcp_ephemeral_tokens_ttl_check",
+         ),
+     )
+diff --git a/kanban/api/internal/mcp_ephemeral.py b/kanban/api/internal/mcp_ephemeral.py
+index f65a84ad..5b3e9b2b 100644
+--- a/kanban/api/internal/mcp_ephemeral.py
++++ b/kanban/api/internal/mcp_ephemeral.py
+@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import (
+ from kanban.api.internal.mcp_introspect import get_internal_session
+ from kanban.security.ephemeral_mcp_tokens import (
+     mint_ephemeral_token,
++    renew_ephemeral_token,
+     revoke_ephemeral_tokens_by_execution,
+ )
+ from kanban.security.service_auth import verify_internal_service_auth
+@@ -50,6 +51,26 @@ class MintEphemeralTokenResponse(BaseModel):
+     allowed_tools: list[str]
+ 
+ 
++class RenewEphemeralTokenRequest(BaseModel):
++    """Payload for renewing an active ephemeral MCP token."""
++
++    model_config = ConfigDict(extra="ignore")
++
++    token: str
++    ttl_seconds: int = 120
++
++
++class RenewEphemeralTokenResponse(BaseModel):
++    """Result returned after renewing an ephemeral token."""
++
++    model_config = ConfigDict(extra="ignore")
++
++    expires_at: str
++    calls_used: int
++    max_calls: int
++    allowed_tools: list[str]
++
++
+ class RevokeEphemeralTokenResponse(BaseModel):
+     """Result returned after revoking execution tokens."""
+ 
+@@ -126,6 +147,32 @@ async def mint_token_endpoint(
+     )
+ 
+ 
++@router.post(
++    "/internal/v1/mcp/ephemeral-tokens/renew",
++    response_model=RenewEphemeralTokenResponse,
++    summary="Renew active ephemeral read-only MCP token",
++    dependencies=[Depends(verify_mint_service_principal)],
++)
++async def renew_token_endpoint(
++    request: Request,
++    body: RenewEphemeralTokenRequest,
++    session: Annotated[AsyncSession, Depends(get_internal_session)],
++) -> RenewEphemeralTokenResponse:
++    """Renew active ephemeral token TTL capped by execution deadline and 3600s max lifetime."""
++    record = await renew_ephemeral_token(
++        session,
++        token=body.token,
++        ttl_seconds=body.ttl_seconds,
++    )
++    await _commit_if_pooled_engine(request, session)
++    return RenewEphemeralTokenResponse(
++        expires_at=record.expires_at.isoformat(),
++        calls_used=record.calls_used,
++        max_calls=record.max_calls,
++        allowed_tools=record.allowed_tools,
++    )
++
++
+ @router.post(
+     "/internal/v1/mcp/ephemeral-tokens/by-execution/{execution_id}/revoke",
+     response_model=RevokeEphemeralTokenResponse,
+diff --git a/kanban/security/ephemeral_mcp_tokens.py b/kanban/security/ephemeral_mcp_tokens.py
+index 37de6f61..6a8a0a87 100644
+--- a/kanban/security/ephemeral_mcp_tokens.py
++++ b/kanban/security/ephemeral_mcp_tokens.py
+@@ -5,6 +5,7 @@
+ from __future__ import annotations
+ 
+ import base64
++import contextlib
+ import secrets
+ import time
+ from dataclasses import replace
+@@ -44,12 +45,13 @@ __all__ = [
+     "generate_ephemeral_mcp_token",
+     "introspect_and_consume_ephemeral_token",
+     "mint_ephemeral_token",
++    "renew_ephemeral_token",
+     "revoke_ephemeral_tokens_by_execution",
+     "verify_ephemeral_delegation_chain",
+ ]
+ 
+ EPHEMERAL_TOKEN_PREFIX: Final[str] = "kb_agt_eph_"  # noqa: S105
+-MAX_EPHEMERAL_TTL_SECONDS: Final[int] = 120
++MAX_EPHEMERAL_TTL_SECONDS: Final[int] = 3600
+ MAX_EPHEMERAL_CALLS: Final[int] = 25
+ MAX_ALLOWED_EPHEMERAL_TOOLS: Final[int] = 4
+ 
+@@ -89,9 +91,9 @@ async def _verify_active_execution_binding(  # noqa: PLR0913
+     invoking_principal_id: uuid.UUID,
+     agent_principal_id: uuid.UUID,
+     project_id: uuid.UUID,
+-) -> None:
+-    """Verify execution_id is active and bound to a hook whose agent_definition owns agent."""
+-    execution = await session.get(WorkflowTransitionExecution, execution_id)
++) -> datetime | None:
++    """Verify execution_id is active and bound to hook; return active invocation deadline_at."""
++    execution = await session.get(WorkflowTransitionExecution, execution_id, populate_existing=True)
+     if execution is None:
+         raise ProblemException(
+             code="INVALID_EXECUTION",
+@@ -128,7 +130,27 @@ async def _verify_active_execution_binding(  # noqa: PLR0913
+ 
+     hook_binding_stmt = text(
+         """
+-        SELECT 1
++        SELECT
++            (
++                SELECT whi.deadline_at
++                FROM workflow_hook_invocations whi
++                WHERE whi.execution_id = :exec_id
++                  AND whi.hook_id = wth.id
++                  AND whi.workspace_id = :ws_id
++                  AND whi.status = 'running'
++                ORDER BY whi.started_at DESC
++                LIMIT 1
++            ) AS inv_deadline_at,
++            (
++                SELECT whi.output_json->>'deadline_at'
++                FROM workflow_hook_invocations whi
++                WHERE whi.execution_id = :exec_id
++                  AND whi.hook_id = wth.id
++                  AND whi.workspace_id = :ws_id
++                  AND whi.status = 'running'
++                ORDER BY whi.started_at DESC
++                LIMIT 1
++            ) AS inv_output_deadline_at
+         FROM workflow_transition_hooks wth
+         JOIN agent_definitions ad ON ad.id = wth.agent_definition_id
+         WHERE wth.workspace_id = :ws_id
+@@ -150,6 +172,16 @@ async def _verify_active_execution_binding(  # noqa: PLR0913
+                     AND whi.status = 'running'
+               )
+           )
++        ORDER BY (
++            EXISTS (
++                SELECT 1
++                FROM workflow_hook_invocations whi
++                WHERE whi.execution_id = :exec_id
++                  AND whi.hook_id = wth.id
++                  AND whi.workspace_id = :ws_id
++                  AND whi.status = 'running'
++            )
++        ) DESC
+         LIMIT 1
+         """
+     )
+@@ -177,6 +209,20 @@ async def _verify_active_execution_binding(  # noqa: PLR0913
+             ),
+         )
+ 
++    raw_deadline, raw_output_deadline = bound_hook[0], bound_hook[1]
++    execution_deadline: datetime | None = None
++    if isinstance(raw_deadline, datetime):
++        execution_deadline = (
++            raw_deadline if raw_deadline.tzinfo is not None else raw_deadline.replace(tzinfo=UTC)
++        )
++    elif isinstance(raw_output_deadline, str) and raw_output_deadline.strip():
++        with contextlib.suppress(ValueError):
++            parsed_dl = datetime.fromisoformat(raw_output_deadline.strip())
++            execution_deadline = (
++                parsed_dl if parsed_dl.tzinfo is not None else parsed_dl.replace(tzinfo=UTC)
++            )
++    return execution_deadline
++
+ 
+ def _expiry_to_mono_ns(expires_at: datetime, now_utc: datetime, now_ns: int) -> int:
+     """Translate a UTC expiration datetime to a monotonic nanosecond timestamp."""
+@@ -204,12 +250,24 @@ def verify_ephemeral_delegation_chain(  # noqa: PLR0913
+     parent_active: bool = True,
+     execution_active: bool = True,
+     parent_step: DelegationStep | None = None,
++    execution_deadline: datetime | None = None,
++    issued_at_utc: datetime | None = None,
+     now_utc: datetime | None = None,
+ ) -> None:
+     """Validate an ephemeral token delegation chain via AMEP I1..I6 (raises on violation)."""
+     eff_now_utc = datetime.now(UTC) if now_utc is None else now_utc
+     now_ns = time.monotonic_ns()
+     exp_ns = _expiry_to_mono_ns(expires_at, eff_now_utc, now_ns)
++    eff_issued_ns = (
++        _expiry_to_mono_ns(issued_at_utc, eff_now_utc, now_ns)
++        if issued_at_utc is not None
++        else now_ns
++    )
++    exec_deadline_ns = (
++        _expiry_to_mono_ns(execution_deadline, eff_now_utc, now_ns)
++        if execution_deadline is not None
++        else None
++    )
+     remaining = max_calls - calls_used
+     if parent_step is not None:
+         root_step = (
+@@ -217,7 +275,20 @@ def verify_ephemeral_delegation_chain(  # noqa: PLR0913
+             if (parent_active and execution_active)
+             else replace(parent_step, active=False)
+         )
++        if exec_deadline_ns is not None:
++            capped_parent_exp = (
++                min(root_step.expires_at_mono_ns, exec_deadline_ns)
++                if root_step.expires_at_mono_ns is not None
++                else exec_deadline_ns
++            )
++            root_step = replace(root_step, expires_at_mono_ns=capped_parent_exp)
+     else:
++        default_root_exp = max(exp_ns, now_ns + MAX_EPHEMERAL_TTL_SECONDS * 1_000_000_000)
++        root_exp_ns = (
++            min(default_root_exp, exec_deadline_ns)
++            if exec_deadline_ns is not None
++            else default_root_exp
++        )
+         root_step = DelegationStep(
+             step_kind="workflow_execution",
+             credential_id=execution_id,
+@@ -229,7 +300,7 @@ def verify_ephemeral_delegation_chain(  # noqa: PLR0913
+             capability_mask=int(Capability.VIEW),
+             allowed_tools=ALLOWED_EPHEMERAL_TOOLS,
+             remaining_calls=MAX_EPHEMERAL_CALLS,
+-            expires_at_mono_ns=max(exp_ns, now_ns + MAX_EPHEMERAL_TTL_SECONDS * 1_000_000_000),
++            expires_at_mono_ns=root_exp_ns,
+             depth=0,
+             max_depth=MAX_DELEGATION_DEPTH,
+             active=parent_active and execution_active,
+@@ -246,7 +317,7 @@ def verify_ephemeral_delegation_chain(  # noqa: PLR0913
+         capability_mask=int(Capability.VIEW),
+         allowed_tools=frozenset(allowed_tools),
+         remaining_calls=remaining,
+-        issued_at_mono_ns=now_ns,
++        issued_at_mono_ns=eff_issued_ns,
+         expires_at_mono_ns=exp_ns,
+         depth=root_step.depth + 1,
+         max_depth=root_step.max_depth,
+@@ -290,8 +361,11 @@ def _enforce_ephemeral_attenuation_or_raise(  # noqa: PLR0913
+     expires_at: datetime,
+     parent_step: DelegationStep | None,
+     now_utc: datetime,
++    calls_used: int = 0,
++    execution_deadline: datetime | None = None,
++    issued_at_utc: datetime | None = None,
+ ) -> None:
+-    """Validate mint-time AMEP I1..I6 chain and translate failures to RFC 7807 exceptions."""
++    """Validate mint/renew AMEP I1..I6 chain and translate failures to RFC 7807 exceptions."""
+     try:
+         verify_ephemeral_delegation_chain(
+             token_fingerprint=fingerprint_token_12(token),
+@@ -302,9 +376,11 @@ def _enforce_ephemeral_attenuation_or_raise(  # noqa: PLR0913
+             project_id=project_id,
+             allowed_tools=allowed_tools,
+             max_calls=max_calls,
+-            calls_used=0,
++            calls_used=calls_used,
+             expires_at=expires_at,
+             parent_step=parent_step,
++            execution_deadline=execution_deadline,
++            issued_at_utc=issued_at_utc,
+             now_utc=now_utc,
+         )
+     except DelegationRevokedError as exc:
+@@ -326,7 +402,7 @@ def _enforce_ephemeral_attenuation_or_raise(  # noqa: PLR0913
+         ) from exc
+ 
+ 
+-async def mint_ephemeral_token(  # noqa: PLR0913
++async def mint_ephemeral_token(  # noqa: C901, PLR0913
+     session: AsyncSession,
+     *,
+     workspace_id: uuid.UUID,
+@@ -341,9 +417,16 @@ async def mint_ephemeral_token(  # noqa: PLR0913
+ ) -> tuple[McpEphemeralToken, str]:
+     """Mint a short-lived ephemeral read-only MCP token bound to execution and triple intersection.
+ 
+-    Enforces TTL <= 120s, max_calls <= 25, 4-tool read-only subset, and active principals.
++    Enforces TTL <= 3600s capped by execution_deadline and parent credential,
++    max_calls <= 25, 4-tool read-only subset, and active principals.
+     """
+-    if ttl_seconds <= 0 or ttl_seconds > MAX_EPHEMERAL_TTL_SECONDS:
++    raw_ttl: object = ttl_seconds
++    if (
++        isinstance(raw_ttl, bool)
++        or not isinstance(raw_ttl, int)
++        or raw_ttl <= 0
++        or raw_ttl > MAX_EPHEMERAL_TTL_SECONDS
++    ):
+         raise ProblemException(
+             code="INVALID_EXPIRATION",
+             status=422,
+@@ -351,7 +434,13 @@ async def mint_ephemeral_token(  # noqa: PLR0913
+             detail=f"Ephemeral TTL must be between 1 and {MAX_EPHEMERAL_TTL_SECONDS} seconds.",
+         )
+ 
+-    if max_calls < 1 or max_calls > MAX_EPHEMERAL_CALLS:
++    raw_max_calls: object = max_calls
++    if (
++        isinstance(raw_max_calls, bool)
++        or not isinstance(raw_max_calls, int)
++        or raw_max_calls < 1
++        or raw_max_calls > MAX_EPHEMERAL_CALLS
++    ):
+         raise ProblemException(
+             code="INVALID_CALL_BUDGET",
+             status=422,
+@@ -404,7 +493,7 @@ async def mint_ephemeral_token(  # noqa: PLR0913
+         )
+ 
+     # Validate agent principal
+-    agent_principal = await session.get(Principal, agent_principal_id)
++    agent_principal = await session.get(Principal, agent_principal_id, populate_existing=True)
+     if (
+         agent_principal is None
+         or agent_principal.workspace_id != workspace_id
+@@ -419,7 +508,7 @@ async def mint_ephemeral_token(  # noqa: PLR0913
+         )
+ 
+     # Validate invoking principal
+-    invoking_principal = await session.get(Principal, invoking_principal_id)
++    invoking_principal = await session.get(Principal, invoking_principal_id, populate_existing=True)
+     if (
+         invoking_principal is None
+         or invoking_principal.workspace_id != workspace_id
+@@ -443,7 +532,7 @@ async def mint_ephemeral_token(  # noqa: PLR0913
+         )
+ 
+     # Validate active workflow transition execution and hook-to-agent binding (KAN-63 / Action 3)
+-    await _verify_active_execution_binding(
++    execution_deadline = await _verify_active_execution_binding(
+         session,
+         workspace_id=workspace_id,
+         execution_id=execution_id,
+@@ -454,7 +543,17 @@ async def mint_ephemeral_token(  # noqa: PLR0913
+ 
+     token, token_sha256 = generate_ephemeral_mcp_token()
+     now = datetime.now(UTC)
+-    expires_at = now + timedelta(seconds=ttl_seconds)
++    max_ttl_deadline = now + timedelta(seconds=MAX_EPHEMERAL_TTL_SECONDS)
++    expires_at = min(now + timedelta(seconds=ttl_seconds), max_ttl_deadline)
++    if execution_deadline is not None:
++        if execution_deadline <= now:
++            raise ProblemException(
++                code="INVALID_EXPIRATION",
++                status=422,
++                title="Invalid Expiration",
++                detail="Bound execution deadline has already expired.",
++            )
++        expires_at = min(expires_at, execution_deadline)
+ 
+     _enforce_ephemeral_attenuation_or_raise(
+         token=token,
+@@ -467,6 +566,8 @@ async def mint_ephemeral_token(  # noqa: PLR0913
+         max_calls=max_calls,
+         expires_at=expires_at,
+         parent_step=parent_step,
++        execution_deadline=execution_deadline,
++        issued_at_utc=now,
+         now_utc=now,
+     )
+ 
+@@ -559,6 +660,183 @@ async def _are_principals_active(
+     return invoker_status == "ACTIVE" and agent_status == "ACTIVE"
+ 
+ 
++async def renew_ephemeral_token(
++    session: AsyncSession,
++    *,
++    token: str,
++    ttl_seconds: int = 120,
++    parent_step: DelegationStep | None = None,
++) -> McpEphemeralToken:
++    """Renew an active ephemeral MCP token without resetting calls_used.
++
++    Re-verifies active execution status ('running_sync'/'pending_async'), active invoking
++    and agent principals (AMEP_I6), non-revoked/non-expired token row, and caps
++    expires_at <= min(execution_deadline, created_at + 3600s).
++    """
++    raw_ttl: object = ttl_seconds
++    if (
++        isinstance(raw_ttl, bool)
++        or not isinstance(raw_ttl, int)
++        or raw_ttl <= 0
++        or raw_ttl > MAX_EPHEMERAL_TTL_SECONDS
++    ):
++        raise ProblemException(
++            code="INVALID_EXPIRATION",
++            status=422,
++            title="Invalid Expiration",
++            detail=f"Ephemeral TTL must be between 1 and {MAX_EPHEMERAL_TTL_SECONDS} seconds.",
++        )
++
++    raw_token: object = token
++    if not isinstance(raw_token, str) or not raw_token:
++        raise ProblemException(
++            code="TOKEN_EXPIRED_OR_REVOKED",
++            status=401,
++            title="Token Expired or Revoked",
++            detail="Ephemeral token must be a non-empty string.",
++        )
++
++    digest = hash_mcp_api_key(token)
++    now = datetime.now(UTC)
++
++    stmt = text(
++        "SELECT id, workspace_id, execution_id, invoking_principal_id, "
++        "agent_principal_id, project_id, allowed_tools, max_calls, calls_used, "
++        "expires_at, revoked_at "
++        "FROM introspect_ephemeral_mcp_token(:digest)"
++    )
++    row = (await session.execute(stmt, {"digest": digest})).first()
++    if row is None:
++        raise ProblemException(
++            code="TOKEN_EXPIRED_OR_REVOKED",
++            status=401,
++            title="Token Expired or Revoked",
++            detail="Ephemeral token was not found.",
++        )
++
++    (
++        token_id,
++        workspace_id,
++        execution_id,
++        invoking_principal_id,
++        agent_principal_id,
++        project_id,
++        _allowed_tools,
++        _max_calls,
++        _calls_used,
++        cur_expires_at,
++        revoked_at,
++    ) = row
++    cur_exp_utc = (
++        cur_expires_at if cur_expires_at.tzinfo is not None else cur_expires_at.replace(tzinfo=UTC)
++    )
++    if revoked_at is not None or cur_exp_utc <= now:
++        raise ProblemException(
++            code="TOKEN_EXPIRED_OR_REVOKED",
++            status=401,
++            title="Token Expired or Revoked",
++            detail="Ephemeral token is revoked or already expired.",
++        )
++
++    await _bind_ephemeral_principal_workspace(session, workspace_id, invoking_principal_id)
++
++    agent_principal = await session.get(Principal, agent_principal_id, populate_existing=True)
++    invoking_principal = await session.get(Principal, invoking_principal_id, populate_existing=True)
++    if (
++        agent_principal is None
++        or agent_principal.workspace_id != workspace_id
++        or agent_principal.status != "ACTIVE"
++        or agent_principal.principal_type != "AGENT"
++        or invoking_principal is None
++        or invoking_principal.workspace_id != workspace_id
++        or invoking_principal.status != "ACTIVE"
++    ):
++        raise ProblemException(
++            code="DELEGATION_CHAIN_REVOKED",
++            status=401,
++            title="Delegation Chain Revoked",
++            detail="Invoking or agent principal is no longer active.",
++        )
++
++    execution_deadline = await _verify_active_execution_binding(
++        session,
++        workspace_id=workspace_id,
++        execution_id=execution_id,
++        invoking_principal_id=invoking_principal_id,
++        agent_principal_id=agent_principal_id,
++        project_id=project_id,
++    )
++    if execution_deadline is not None and execution_deadline <= now:
++        raise ProblemException(
++            code="INVALID_EXPIRATION",
++            status=422,
++            title="Invalid Expiration",
++            detail="Bound execution deadline has already expired.",
++        )
++
++    record = (
++        await session.execute(
++            select(McpEphemeralToken)
++            .where(McpEphemeralToken.id == token_id)
++            .with_for_update()
++            .execution_options(populate_existing=True)
++        )
++    ).scalar_one_or_none()
++    if record is None or record.revoked_at is not None:
++        raise ProblemException(
++            code="TOKEN_EXPIRED_OR_REVOKED",
++            status=401,
++            title="Token Expired or Revoked",
++            detail="Ephemeral token is revoked or unavailable.",
++        )
++    rec_exp_utc = (
++        record.expires_at
++        if record.expires_at.tzinfo is not None
++        else record.expires_at.replace(tzinfo=UTC)
++    )
++    if rec_exp_utc <= now:
++        raise ProblemException(
++            code="TOKEN_EXPIRED_OR_REVOKED",
++            status=401,
++            title="Token Expired or Revoked",
++            detail="Ephemeral token has already expired.",
++        )
++
++    created_at_utc = (
++        record.created_at
++        if record.created_at.tzinfo is not None
++        else record.created_at.replace(tzinfo=UTC)
++    )
++    ceiling = created_at_utc + timedelta(seconds=MAX_EPHEMERAL_TTL_SECONDS)
++    if execution_deadline is not None:
++        ceiling = min(ceiling, execution_deadline)
++
++    requested_expiry = now + timedelta(seconds=ttl_seconds)
++    new_expires_at = min(max(rec_exp_utc, requested_expiry), ceiling)
++
++    _enforce_ephemeral_attenuation_or_raise(
++        token=token,
++        workspace_id=workspace_id,
++        execution_id=execution_id,
++        invoking_principal_id=invoking_principal_id,
++        agent_principal_id=agent_principal_id,
++        project_id=project_id,
++        allowed_tools=list(record.allowed_tools),
++        max_calls=record.max_calls,
++        calls_used=record.calls_used,
++        expires_at=new_expires_at,
++        parent_step=parent_step,
++        execution_deadline=execution_deadline,
++        issued_at_utc=created_at_utc,
++        now_utc=now,
++    )
++
++    record.expires_at = new_expires_at
++    await session.flush()
++    await session.refresh(record)
++    return record
++
++
+ async def revoke_ephemeral_tokens_by_execution(
+     session: AsyncSession,
+     *,
+diff --git a/kanban/security/lemmas/attenuation.py b/kanban/security/lemmas/attenuation.py
+index ef94601b..041eed60 100644
+--- a/kanban/security/lemmas/attenuation.py
++++ b/kanban/security/lemmas/attenuation.py
+@@ -42,7 +42,7 @@ __all__ = [
+ 
+ MAX_DELEGATION_DEPTH: Final[int] = 4
+ MAX_EPHEMERAL_CALLS: Final[int] = 25
+-MAX_EPHEMERAL_TTL_NS: Final[int] = 120_000_000_000
++MAX_EPHEMERAL_TTL_NS: Final[int] = 3_600_000_000_000
+ MAX_EPHEMERAL_TOOLS: Final[int] = 4
+ _MAX_CAPABILITY_MASK: Final[int] = 0xFF
+ _FINGERPRINT_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{12}$")
+@@ -246,7 +246,7 @@ def _validate_ephemeral_step(step: DelegationStep, idx: int, now_ns: int) -> Non
+     if (step.expires_at_mono_ns - ttl_base) > MAX_EPHEMERAL_TTL_NS:
+         _raise_att(
+             "AMEP_I5",
+-            "Ephemeral token TTL exceeds maximum 120 seconds.",
++            "Ephemeral token TTL exceeds maximum 3600 seconds.",
+             step_index=idx,
+         )
+ 
+diff --git a/kanban/tests/security/test_ephemeral_mcp_tokens.py b/kanban/tests/security/test_ephemeral_mcp_tokens.py
+index 8ddd0ec1..45974b62 100644
+--- a/kanban/tests/security/test_ephemeral_mcp_tokens.py
++++ b/kanban/tests/security/test_ephemeral_mcp_tokens.py
+@@ -187,7 +187,7 @@ async def test_case_2_validation_and_db_checks(db_session: AsyncSession) -> None
+     proj_id = await create_project(db_session, ws_id, identifier="PRJ2", name="Project 2")
+     exec_id = uuid.uuid4()
+ 
+-    # 1. TTL > 120s rejected with 422
++    # 1. TTL > 3600s rejected with 422
+     with pytest.raises(ProblemException) as exc1:
+         await mint_ephemeral_token(
+             db_session,
+@@ -196,7 +196,7 @@ async def test_case_2_validation_and_db_checks(db_session: AsyncSession) -> None
+             invoking_principal_id=user_id,
+             agent_principal_id=agent_id,
+             project_id=proj_id,
+-            ttl_seconds=121,
++            ttl_seconds=3601,
+         )
+     assert exc1.value.status == 422
+     assert exc1.value.code == "INVALID_EXPIRATION"
+@@ -280,7 +280,7 @@ async def test_case_2_validation_and_db_checks(db_session: AsyncSession) -> None
+         )
+     await db_session.rollback()
+ 
+-    # 7. Direct SQL insert violating DB CHECK TTL > 120s
++    # 7. Direct SQL insert violating DB CHECK TTL > 3600s
+     with pytest.raises(IntegrityError):
+         await db_session.execute(
+             text(
+@@ -289,7 +289,7 @@ async def test_case_2_validation_and_db_checks(db_session: AsyncSession) -> None
+                 "  project_id, token_sha256, allowed_tools, max_calls, expires_at"
+                 ") VALUES ("
+                 "  :ws, :ex, :inv, :agt, :proj, :hash, ARRAY['read_ticket']::text[], 10, "
+-                "  clock_timestamp() + interval '125 seconds'"
++                "  clock_timestamp() + interval '3605 seconds'"
+                 ")"
+             ),
+             {
+diff --git a/database/migrations/versions/p6_66_ephemeral_mcp_token_ttl_3600s.py b/database/migrations/versions/p6_66_ephemeral_mcp_token_ttl_3600s.py
+new file mode 100644
+index 00000000..2725734f
+--- /dev/null
++++ b/database/migrations/versions/p6_66_ephemeral_mcp_token_ttl_3600s.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Raise mcp_ephemeral_tokens TTL constraint ceiling to 3600s
++
++Revision ID: p6_66_ephemeral_mcp_token_ttl_3600s
++Revises: p6_64_harden_manifest_role_bindings_rpc
++Create Date: 2026-12-26 05:29:02.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_66_ephemeral_mcp_token_ttl_3600s"
++down_revision: str | None = "p6_64_harden_manifest_role_bindings_rpc"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_66_ephemeral_mcp_token_ttl_3600s migration."""
++    execute_sql_file("p6_66_ephemeral_mcp_token_ttl_3600s.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_66_ephemeral_mcp_token_ttl_3600s migration."""
++    execute_sql_file("p6_66_ephemeral_mcp_token_ttl_3600s.down.sql")
+diff --git a/database/migrations/sql/p6_66_ephemeral_mcp_token_ttl_3600s.up.sql b/database/migrations/sql/p6_66_ephemeral_mcp_token_ttl_3600s.up.sql
+new file mode 100644
+index 00000000..1b713a39
+--- /dev/null
++++ b/database/migrations/sql/p6_66_ephemeral_mcp_token_ttl_3600s.up.sql
+@@ -0,0 +1,8 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++ALTER TABLE mcp_ephemeral_tokens
++    DROP CONSTRAINT IF EXISTS mcp_ephemeral_tokens_check1,
++    DROP CONSTRAINT IF EXISTS mcp_ephemeral_tokens_ttl_check,
++    ADD CONSTRAINT mcp_ephemeral_tokens_ttl_check
++        CHECK (expires_at > created_at AND expires_at <= created_at + interval '3600 seconds');
+diff --git a/database/migrations/sql/p6_66_ephemeral_mcp_token_ttl_3600s.down.sql b/database/migrations/sql/p6_66_ephemeral_mcp_token_ttl_3600s.down.sql
+new file mode 100644
+index 00000000..2ad56375
+--- /dev/null
++++ b/database/migrations/sql/p6_66_ephemeral_mcp_token_ttl_3600s.down.sql
+@@ -0,0 +1,12 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++UPDATE mcp_ephemeral_tokens
++SET expires_at = created_at + interval '120 seconds'
++WHERE expires_at > created_at + interval '120 seconds';
++
++ALTER TABLE mcp_ephemeral_tokens
++    DROP CONSTRAINT IF EXISTS mcp_ephemeral_tokens_ttl_check,
++    DROP CONSTRAINT IF EXISTS mcp_ephemeral_tokens_check1,
++    ADD CONSTRAINT mcp_ephemeral_tokens_ttl_check
++        CHECK (expires_at > created_at AND expires_at <= created_at + interval '120 seconds');
+diff --git a/database/tests/migrations/test_p6_66_ephemeral_mcp_token_ttl_3600s_migration.py b/database/tests/migrations/test_p6_66_ephemeral_mcp_token_ttl_3600s_migration.py
+new file mode 100644
+index 00000000..520ddccc
+--- /dev/null
++++ b/database/tests/migrations/test_p6_66_ephemeral_mcp_token_ttl_3600s_migration.py
+@@ -0,0 +1,143 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle test for p6_66_ephemeral_mcp_token_ttl_3600s."""
++
++from __future__ import annotations
++
++import hashlib
++import uuid
++
++import asyncpg  # type: ignore[import-untyped]
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_66_ephemeral_mcp_token_ttl_3600s_migration_lifecycle() -> None:
++    """Verify p6_66 upgrade allows 3600s, downgrade clamps >120s rows, and re-upgrade restores."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_66_ephemeral_mcp_token_ttl_3600s")
++        assert prev_rev == "p6_64_harden_manifest_role_bindings_rpc"
++
++        # 1. Upgrade to p6_66
++        await harness.upgrade("p6_66_ephemeral_mcp_token_ttl_3600s")
++
++        ws_id = uuid.uuid4()
++        user_id = uuid.uuid4()
++        agent_id = uuid.uuid4()
++        proj_id = uuid.uuid4()
++        exec_id = uuid.uuid4()
++        token_id = uuid.uuid4()
++
++        await harness.execute(
++            "INSERT INTO public.workspaces (id, slug, name) VALUES ($1, $2, 'P666 WS')",
++            ws_id,
++            f"p666-{ws_id.hex[:6]}",
++        )
++        await harness.execute(
++            "INSERT INTO public.principals "
++            "(id, workspace_id, principal_type, status, display_name) "
++            "VALUES "
++            "($1, $3, 'USER', 'ACTIVE', 'P666 User'), "
++            "($2, $3, 'AGENT', 'ACTIVE', 'P666 Agent')",
++            user_id,
++            agent_id,
++            ws_id,
++        )
++        proj_key = f"P6{proj_id.hex[:4].upper()}"
++        await harness.execute(
++            "INSERT INTO public.objects "
++            "(id, workspace_id, object_type, project_id, canonical_key, "
++            "display_title, created_by_id) "
++            "VALUES ($1, $2, 'project'::public.object_kind, NULL, $3, 'P666 Proj', $4)",
++            proj_id,
++            ws_id,
++            proj_key,
++            user_id,
++        )
++        await harness.execute(
++            "INSERT INTO public.projects (id, workspace_id, identifier, name) "
++            "VALUES ($1, $2, $3, 'P666 Proj')",
++            proj_id,
++            ws_id,
++            proj_key,
++        )
++
++        # Insert 3600s token row and verify 3601s is rejected
++        await harness.execute(
++            "INSERT INTO public.mcp_ephemeral_tokens ("
++            "  id, workspace_id, execution_id, invoking_principal_id, agent_principal_id, "
++            "  project_id, token_sha256, allowed_tools, max_calls, expires_at"
++            ") VALUES ("
++            "  $1, $2, $3, $4, $5, $6, $7, ARRAY['read_ticket']::text[], 10, "
++            "  clock_timestamp() + interval '3600 seconds'"
++            ")",
++            token_id,
++            ws_id,
++            exec_id,
++            user_id,
++            agent_id,
++            proj_id,
++            hashlib.sha256(b"p666-valid-3600s").digest(),
++        )
++        with pytest.raises(asyncpg.CheckViolationError):
++            await harness.execute(
++                "INSERT INTO public.mcp_ephemeral_tokens ("
++                "  workspace_id, execution_id, invoking_principal_id, agent_principal_id, "
++                "  project_id, token_sha256, allowed_tools, max_calls, expires_at"
++                ") VALUES ("
++                "  $1, $2, $3, $4, $5, $6, ARRAY['read_ticket']::text[], 10, "
++                "  clock_timestamp() + interval '3601 seconds'"
++                ")",
++                ws_id,
++                exec_id,
++                user_id,
++                agent_id,
++                proj_id,
++                hashlib.sha256(b"p666-invalid-3601s").digest(),
++            )
++
++        # 2. Downgrade clamps the 3600s row to 120s and restores 120s constraint
++        await harness.downgrade(prev_rev)
++        clamped_ok = await harness.fetchval(
++            "SELECT expires_at <= created_at + interval '120 seconds' "
++            "FROM public.mcp_ephemeral_tokens WHERE id = $1",
++            token_id,
++        )
++        assert clamped_ok is True
++
++        with pytest.raises(asyncpg.CheckViolationError):
++            await harness.execute(
++                "INSERT INTO public.mcp_ephemeral_tokens ("
++                "  workspace_id, execution_id, invoking_principal_id, agent_principal_id, "
++                "  project_id, token_sha256, allowed_tools, max_calls, expires_at"
++                ") VALUES ("
++                "  $1, $2, $3, $4, $5, $6, ARRAY['read_ticket']::text[], 10, "
++                "  clock_timestamp() + interval '125 seconds'"
++                ")",
++                ws_id,
++                exec_id,
++                user_id,
++                agent_id,
++                proj_id,
++                hashlib.sha256(b"p666-invalid-125s-down").digest(),
++            )
++
++        # 3. Re-upgrade back to p6_66 restores 3600s ceiling
++        await harness.upgrade("p6_66_ephemeral_mcp_token_ttl_3600s")
++        await harness.execute(
++            "INSERT INTO public.mcp_ephemeral_tokens ("
++            "  workspace_id, execution_id, invoking_principal_id, agent_principal_id, "
++            "  project_id, token_sha256, allowed_tools, max_calls, expires_at"
++            ") VALUES ("
++            "  $1, $2, $3, $4, $5, $6, ARRAY['read_ticket']::text[], 10, "
++            "  clock_timestamp() + interval '3600 seconds'"
++            ")",
++            ws_id,
++            exec_id,
++            user_id,
++            agent_id,
++            proj_id,
++            hashlib.sha256(b"p666-valid-3600s-reup").digest(),
++        )
+diff --git a/kanban/tests/security/test_ephemeral_gate_token_ttl.py b/kanban/tests/security/test_ephemeral_gate_token_ttl.py
+new file mode 100644
+index 00000000..7f922efb
+--- /dev/null
++++ b/kanban/tests/security/test_ephemeral_gate_token_ttl.py
+@@ -0,0 +1,602 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security and lifecycle tests for 60m (3600s) ephemeral gate MCP tokens (KAN-892)."""
++
++from __future__ import annotations
++
++import base64
++import datetime as dt
++import json
++import uuid
++from typing import TYPE_CHECKING, Any
++
++import httpx
++import pytest
++from sqlalchemy import text
++
++from database.session import RLSSessionFactory
++from kanban.api.problems import ProblemException
++from kanban.app import create_app, create_internal_app
++from kanban.security.ephemeral_mcp_tokens import (
++    EPHEMERAL_TOKEN_PREFIX,
++    MAX_EPHEMERAL_TTL_SECONDS,
++    introspect_and_consume_ephemeral_token,
++    mint_ephemeral_token,
++    renew_ephemeral_token,
++    revoke_ephemeral_tokens_by_execution,
++    verify_ephemeral_delegation_chain,
++)
++from kanban.security.lemmas.attenuation import (
++    ALLOWED_EPHEMERAL_TOOLS,
++    MAX_EPHEMERAL_TTL_NS,
++    DelegationAttenuationError,
++    DelegationStep,
++    fingerprint_token_12,
++    verify_attenuation_chain,
++)
++from kanban.security.lemmas.primitives import Capability
++from kanban.security.service_auth import create_internal_service_auth_header
++from kanban.settings import Settings
++from kanban.tests.security.helpers import (
++    create_agent,
++    create_project,
++    create_user,
++    create_workspace,
++)
++from kanban.tests.security.test_internal_route_isolation import seed_bound_execution
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++
++def _b64(raw: bytes) -> str:
++    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
++
++
++@pytest.fixture(autouse=True)
++def _setup_test_keys(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Configure deterministic test key material for token hashing and internal HMAC."""
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.setenv("KANBAN_MASTER_KEK", _b64(b"k" * 32))
++    monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
++    monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
++
++
++async def _seed_running_invocation(  # noqa: PLR0913
++    session: AsyncSession,
++    *,
++    ws_id: uuid.UUID,
++    proj_id: uuid.UUID,
++    exec_id: uuid.UUID,
++    agent_id: uuid.UUID,
++    deadline_at: dt.datetime | None,
++    output_json: dict[str, Any] | None = None,
++) -> tuple[uuid.UUID, uuid.UUID]:
++    """Attach a running workflow_hook_invocations row for exec_id and return (inv_id, hook_id)."""
++    hook_row = (
++        await session.execute(
++            text(
++                "SELECT wth.id FROM workflow_transition_hooks wth "
++                "JOIN agent_definitions ad ON ad.id = wth.agent_definition_id "
++                "WHERE wth.workspace_id = :ws AND wth.project_id = :proj "
++                "  AND ad.principal_id = :apid "
++                "LIMIT 1"
++            ),
++            {"ws": ws_id, "proj": proj_id, "apid": agent_id},
++        )
++    ).one()
++    hook_id: uuid.UUID = hook_row[0]
++    inv_id = uuid.uuid4()
++    await session.execute(
++        text(
++            "INSERT INTO workflow_hook_invocations ("
++            "  id, workspace_id, execution_id, hook_id, hook_kind, status, "
++            "  started_at, deadline_at, output_json"
++            ") VALUES ("
++            "  :id, :ws, :exec_id, :hook_id, 'agent_interceptor', 'running', "
++            "  clock_timestamp(), :dl, CAST(:out AS jsonb)"
++            ")"
++        ),
++        {
++            "id": inv_id,
++            "ws": ws_id,
++            "exec_id": exec_id,
++            "hook_id": hook_id,
++            "dl": deadline_at,
++            "out": json.dumps(output_json) if output_json is not None else None,
++        },
++    )
++    return inv_id, hook_id
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize("ttl_seconds", [1800, 3600])
++async def test_positive_long_gate_30m_and_60m_mint_and_amep_past_120s(
++    db_session: AsyncSession,
++    ttl_seconds: int,
++) -> None:
++    """Positive: 1800s (30m) & 3600s (60m) tokens mint, introspect, and pass AMEP past 120s."""
++    assert MAX_EPHEMERAL_TTL_SECONDS == 3600
++    assert MAX_EPHEMERAL_TTL_NS == 3_600_000_000_000
++
++    ws_id = await create_workspace(db_session, name=f"WS-TTL-{ttl_seconds}")
++    user_id = await create_user(db_session, ws_id, handle=f"@u{ttl_seconds}", display_name="User")
++    agent_id = await create_agent(db_session, ws_id, display_name=f"agt-{ttl_seconds}")
++    proj_id = await create_project(
++        db_session, ws_id, identifier=f"T{ttl_seconds}"[:4], name="TTL Proj"
++    )
++    exec_id = await seed_bound_execution(
++        db_session,
++        ws_id=ws_id,
++        proj_id=proj_id,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++    )
++
++    record, token = await mint_ephemeral_token(
++        db_session,
++        workspace_id=ws_id,
++        execution_id=exec_id,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++        project_id=proj_id,
++        allowed_tools=["search_tickets", "read_ticket", "search_knowledge", "read_doc"],
++        ttl_seconds=ttl_seconds,
++        max_calls=10,
++    )
++    assert token.startswith(EPHEMERAL_TOKEN_PREFIX)
++    delta_s = (record.expires_at - record.created_at).total_seconds()
++    assert ttl_seconds - 2 <= delta_s <= ttl_seconds
++
++    # Verify AMEP I1..I6 passes well past the legacy 120s mark (e.g. 1500s / 3500s elapsed).
++    probe_now = record.created_at + dt.timedelta(seconds=ttl_seconds - 100)
++    verify_ephemeral_delegation_chain(
++        token_fingerprint=fingerprint_token_12(token),
++        workspace_id=ws_id,
++        execution_id=exec_id,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++        project_id=proj_id,
++        allowed_tools=record.allowed_tools,
++        max_calls=record.max_calls,
++        calls_used=0,
++        expires_at=record.expires_at,
++        surface="agent",
++        tool_name="read_ticket",
++        issued_at_utc=record.created_at,
++        now_utc=probe_now,
++    )
++
++    # Read tools allowed on agent/docs; write tools and admin surface strictly denied.
++    res_agent = await introspect_and_consume_ephemeral_token(
++        db_session, token=token, surface="agent", consume_call=True, tool_name="read_ticket"
++    )
++    assert res_agent.active is True
++    assert res_agent.calls_used == 1
++
++    res_admin = await introspect_and_consume_ephemeral_token(
++        db_session, token=token, surface="admin", consume_call=False
++    )
++    assert res_admin.active is False
++    assert res_admin.reason == "SURFACE_KEY_MISMATCH"
++
++    for write_tool in ("create_ticket", "update_ticket", "delete_ticket", "transition_ticket"):
++        res_write = await introspect_and_consume_ephemeral_token(
++            db_session, token=token, surface="agent", consume_call=True, tool_name=write_tool
++        )
++        assert res_write.active is False
++        assert res_write.reason == "EPHEMERAL_TOOL_FORBIDDEN"
++
++
++@pytest.mark.asyncio
++async def test_negative_ttl_bounds_bool_rejection_and_amep_3600s_ceiling(
++    db_session: AsyncSession,
++) -> None:
++    """Negative: >3600, <=0, and bool ttl_seconds fail closed; >3600s AMEP chain fails I5."""
++    ws_id = await create_workspace(db_session, name="WS-TTL-Neg")
++    user_id = await create_user(db_session, ws_id, handle="@uneg", display_name="User Neg")
++    agent_id = await create_agent(db_session, ws_id, display_name="agt-neg")
++    proj_id = await create_project(db_session, ws_id, identifier="TNEG", name="TTL Neg")
++    exec_id = await seed_bound_execution(
++        db_session,
++        ws_id=ws_id,
++        proj_id=proj_id,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++    )
++
++    bad_ttls: list[Any] = [3601, 7200, 0, -1, -300, True, False]
++    for bad_ttl in bad_ttls:
++        with pytest.raises(ProblemException) as exc:
++            await mint_ephemeral_token(
++                db_session,
++                workspace_id=ws_id,
++                execution_id=exec_id,
++                invoking_principal_id=user_id,
++                agent_principal_id=agent_id,
++                project_id=proj_id,
++                ttl_seconds=bad_ttl,
++            )
++        assert exc.value.status == 422
++        assert exc.value.code == "INVALID_EXPIRATION"
++
++    for bad_calls in (True, False, 0, 26):
++        with pytest.raises(ProblemException) as exc_calls:
++            await mint_ephemeral_token(
++                db_session,
++                workspace_id=ws_id,
++                execution_id=exec_id,
++                invoking_principal_id=user_id,
++                agent_principal_id=agent_id,
++                project_id=proj_id,
++                max_calls=bad_calls,
++            )
++        assert exc_calls.value.status == 422
++        assert exc_calls.value.code == "INVALID_CALL_BUDGET"
++
++    # AMEP attenuation rejects > 3600s (3600s + 1ns) with exact updated invariant message.
++    now_ns = 10_000_000_000
++    root = DelegationStep(
++        step_kind="workflow_execution",
++        credential_id=exec_id,
++        token_fingerprint_12=None,
++        principal_id=user_id,
++        agent_principal_id=agent_id,
++        workspace_allowlist=frozenset({ws_id}),
++        project_allowlist=frozenset({proj_id}),
++        capability_mask=int(Capability.VIEW),
++        allowed_tools=ALLOWED_EPHEMERAL_TOOLS,
++        remaining_calls=25,
++        expires_at_mono_ns=now_ns + 7_200_000_000_000,
++        depth=0,
++        max_depth=4,
++        active=True,
++    )
++    over_cap = DelegationStep(
++        step_kind="ephemeral_token",
++        credential_id=exec_id,
++        token_fingerprint_12=fingerprint_token_12("over-3600s-tok"),
++        principal_id=user_id,
++        agent_principal_id=agent_id,
++        workspace_allowlist=frozenset({ws_id}),
++        project_allowlist=frozenset({proj_id}),
++        capability_mask=int(Capability.VIEW),
++        allowed_tools=frozenset({"read_ticket"}),
++        remaining_calls=5,
++        issued_at_mono_ns=now_ns,
++        expires_at_mono_ns=now_ns + MAX_EPHEMERAL_TTL_NS + 1,
++        depth=1,
++        max_depth=4,
++        active=True,
++    )
++    with pytest.raises(DelegationAttenuationError) as exc_i5:
++        verify_attenuation_chain((root, over_cap), now_mono_ns=now_ns)
++    assert exc_i5.value.invariant_id == "AMEP_I5"
++    assert "3600 seconds" in exc_i5.value.detail
++
++
++@pytest.mark.asyncio
++async def test_trap_b_execution_deadline_and_parent_expiry_confinement(
++    db_session: AsyncSession,
++) -> None:
++    """Trap B: Token expires_at never outlives min(parent_expiry, execution_deadline, +3600s)."""
++    ws_id = await create_workspace(db_session, name="WS-TrapB")
++    user_id = await create_user(db_session, ws_id, handle="@utrapb", display_name="User TrapB")
++    agent_id = await create_agent(db_session, ws_id, display_name="agt-trapb")
++    proj_id = await create_project(db_session, ws_id, identifier="TRPB", name="Trap B")
++
++    # 1. Execution invocation with 300s deadline caps a 1800s mint request to <= deadline_at.
++    exec_cap = await seed_bound_execution(
++        db_session,
++        ws_id=ws_id,
++        proj_id=proj_id,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++    )
++    short_deadline = dt.datetime.now(dt.UTC) + dt.timedelta(seconds=300)
++    await _seed_running_invocation(
++        db_session,
++        ws_id=ws_id,
++        proj_id=proj_id,
++        exec_id=exec_cap,
++        agent_id=agent_id,
++        deadline_at=short_deadline,
++    )
++
++    rec_capped, _tok_capped = await mint_ephemeral_token(
++        db_session,
++        workspace_id=ws_id,
++        execution_id=exec_cap,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++        project_id=proj_id,
++        ttl_seconds=1800,
++    )
++    assert rec_capped.expires_at <= short_deadline
++
++    # 2. output_json fallback deadline_at when column is NULL also caps expiry.
++    exec_out = await seed_bound_execution(
++        db_session,
++        ws_id=ws_id,
++        proj_id=proj_id,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++    )
++    json_deadline = dt.datetime.now(dt.UTC) + dt.timedelta(seconds=240)
++    await _seed_running_invocation(
++        db_session,
++        ws_id=ws_id,
++        proj_id=proj_id,
++        exec_id=exec_out,
++        agent_id=agent_id,
++        deadline_at=None,
++        output_json={"deadline_at": json_deadline.isoformat()},
++    )
++    rec_json_cap, _ = await mint_ephemeral_token(
++        db_session,
++        workspace_id=ws_id,
++        execution_id=exec_out,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++        project_id=proj_id,
++        ttl_seconds=1800,
++    )
++    assert rec_json_cap.expires_at <= json_deadline
++
++    # 3. Parent credential with shorter expires_at_mono_ns rejects wider TTL (403 AMEP_I5).
++    now_ns = 10_000_000_000
++    with pytest.raises(DelegationAttenuationError) as exc_dl:
++        verify_ephemeral_delegation_chain(
++            token_fingerprint=fingerprint_token_12("exceed-dl"),
++            workspace_id=ws_id,
++            execution_id=exec_cap,
++            invoking_principal_id=user_id,
++            agent_principal_id=agent_id,
++            project_id=proj_id,
++            allowed_tools=["read_ticket"],
++            max_calls=5,
++            calls_used=0,
++            expires_at=short_deadline + dt.timedelta(seconds=60),
++            execution_deadline=short_deadline,
++        )
++    assert exc_dl.value.invariant_id == "AMEP_I5"
++
++    short_parent = DelegationStep(
++        step_kind="mcp_api_key",
++        credential_id=uuid.uuid4(),
++        token_fingerprint_12=fingerprint_token_12("short-parent"),
++        principal_id=user_id,
++        agent_principal_id=agent_id,
++        workspace_allowlist=frozenset({ws_id}),
++        project_allowlist=frozenset({proj_id}),
++        capability_mask=int(Capability.VIEW),
++        allowed_tools=ALLOWED_EPHEMERAL_TOOLS,
++        remaining_calls=25,
++        expires_at_mono_ns=now_ns + 60_000_000_000,
++        depth=0,
++        active=True,
++    )
++    with pytest.raises(ProblemException) as exc_parent:
++        await mint_ephemeral_token(
++            db_session,
++            workspace_id=ws_id,
++            execution_id=exec_cap,
++            invoking_principal_id=user_id,
++            agent_principal_id=agent_id,
++            project_id=proj_id,
++            ttl_seconds=180,
++            parent_step=short_parent,
++        )
++    assert exc_parent.value.status == 403
++    assert exc_parent.value.code == "DELEGATION_ATTENUATION_VIOLATION"
++
++    # 4. Already-expired execution deadline fails closed on mint.
++    exec_exp = await seed_bound_execution(
++        db_session,
++        ws_id=ws_id,
++        proj_id=proj_id,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++    )
++    await _seed_running_invocation(
++        db_session,
++        ws_id=ws_id,
++        proj_id=proj_id,
++        exec_id=exec_exp,
++        agent_id=agent_id,
++        deadline_at=dt.datetime.now(dt.UTC) - dt.timedelta(seconds=5),
++    )
++    with pytest.raises(ProblemException) as exc_expired_dl:
++        await mint_ephemeral_token(
++            db_session,
++            workspace_id=ws_id,
++            execution_id=exec_exp,
++            invoking_principal_id=user_id,
++            agent_principal_id=agent_id,
++            project_id=proj_id,
++            ttl_seconds=120,
++        )
++    assert exc_expired_dl.value.status == 422
++    assert exc_expired_dl.value.code == "INVALID_EXPIRATION"
++
++
++@pytest.mark.asyncio
++async def test_renew_ephemeral_token_lifecycle_and_internal_endpoint_guards(  # noqa: PLR0915
++    db_session: AsyncSession,
++) -> None:
++    """Verify renew_ephemeral_token preserves calls_used, enforces AMEP_I6/I5, and guards HTTP."""
++    ws_id = await create_workspace(db_session, name="WS-Renew")
++    user_id = await create_user(db_session, ws_id, handle="@urenew", display_name="User Renew")
++    agent_id = await create_agent(db_session, ws_id, display_name="agt-renew")
++    proj_id = await create_project(db_session, ws_id, identifier="RENW", name="Renew Proj")
++    exec_id = await seed_bound_execution(
++        db_session,
++        ws_id=ws_id,
++        proj_id=proj_id,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++    )
++    gate_deadline = dt.datetime.now(dt.UTC) + dt.timedelta(seconds=1800)
++    await _seed_running_invocation(
++        db_session,
++        ws_id=ws_id,
++        proj_id=proj_id,
++        exec_id=exec_id,
++        agent_id=agent_id,
++        deadline_at=gate_deadline,
++    )
++
++    rec, token = await mint_ephemeral_token(
++        db_session,
++        workspace_id=ws_id,
++        execution_id=exec_id,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++        project_id=proj_id,
++        allowed_tools=["read_ticket", "search_tickets"],
++        ttl_seconds=120,
++        max_calls=5,
++    )
++    initial_expires = rec.expires_at
++
++    # Consume 2 calls before renewing
++    c1 = await introspect_and_consume_ephemeral_token(
++        db_session, token=token, surface="agent", consume_call=True, tool_name="read_ticket"
++    )
++    c2 = await introspect_and_consume_ephemeral_token(
++        db_session, token=token, surface="agent", consume_call=True, tool_name="search_tickets"
++    )
++    assert c1.calls_used == 1
++    assert c2.calls_used == 2
++
++    # Invalid renewal inputs fail closed
++    for bad_ttl in (0, -1, 3601, True, False):
++        with pytest.raises(ProblemException) as exc_bad_ttl:
++            await renew_ephemeral_token(db_session, token=token, ttl_seconds=bad_ttl)
++        assert exc_bad_ttl.value.status == 422
++        assert exc_bad_ttl.value.code == "INVALID_EXPIRATION"
++
++    for bad_tok in ("", EPHEMERAL_TOKEN_PREFIX + "z" * 43):
++        with pytest.raises(ProblemException) as exc_not_found:
++            await renew_ephemeral_token(db_session, token=bad_tok, ttl_seconds=300)
++        assert exc_not_found.value.status == 401
++        assert exc_not_found.value.code == "TOKEN_EXPIRED_OR_REVOKED"
++
++    # Renew via internal HTTP endpoint: unauth -> 401, mcp-gateway -> 403, agent-runtime -> 200
++    await db_session.commit()
++    app = create_app(Settings())
++    app.state.session_factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
++    internal_app = create_internal_app(app)
++
++    transport = httpx.ASGITransport(app=internal_app)
++    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
++        renew_path = "/internal/v1/mcp/ephemeral-tokens/renew"
++        renew_payload = {"token": token, "ttl_seconds": 3600}
++        renew_body = json.dumps(renew_payload).encode("utf-8")
++
++        res_unauth = await client.post(renew_path, json=renew_payload)
++        assert res_unauth.status_code == 401
++
++        gw_hdr = create_internal_service_auth_header(
++            principal="mcp-gateway",
++            method="POST",
++            path=renew_path,
++            body_bytes=renew_body,
++        )
++        res_gw = await client.post(
++            renew_path,
++            content=renew_body,
++            headers={"Content-Type": "application/json", "X-KB-Internal-Auth": gw_hdr},
++        )
++        assert res_gw.status_code == 403
++        assert res_gw.json()["code"] == "FORBIDDEN"
++
++        agt_hdr = create_internal_service_auth_header(
++            principal="agent-runtime",
++            method="POST",
++            path=renew_path,
++            body_bytes=renew_body,
++        )
++        res_ok = await client.post(
++            renew_path,
++            content=renew_body,
++            headers={"Content-Type": "application/json", "X-KB-Internal-Auth": agt_hdr},
++        )
++        assert res_ok.status_code == 200
++        body = res_ok.json()
++        renewed_exp = dt.datetime.fromisoformat(body["expires_at"])
++        assert renewed_exp > initial_expires
++        assert renewed_exp <= gate_deadline
++        assert body["calls_used"] == 2
++        assert body["max_calls"] == 5
++
++        # Negative TTL through internal endpoint raises 422 INVALID_EXPIRATION (not Pydantic 422)
++        over_body = json.dumps({"token": token, "ttl_seconds": 3601}).encode("utf-8")
++        over_hdr = create_internal_service_auth_header(
++            principal="kanban-api",
++            method="POST",
++            path="/internal/v1/mcp/ephemeral-tokens/renew",
++            body_bytes=over_body,
++        )
++        res_over = await client.post(
++            renew_path,
++            content=over_body,
++            headers={"Content-Type": "application/json", "X-KB-Internal-Auth": over_hdr},
++        )
++        assert res_over.status_code == 422
++        assert res_over.json()["code"] == "INVALID_EXPIRATION"
++
++    # Disabled principal fails closed (AMEP_I6 -> 401 DELEGATION_CHAIN_REVOKED)
++    await db_session.execute(
++        text("UPDATE principals SET status = 'DISABLED' WHERE id = :p"),
++        {"p": agent_id},
++    )
++    with pytest.raises(ProblemException) as exc_dis:
++        await renew_ephemeral_token(db_session, token=token, ttl_seconds=300)
++    assert exc_dis.value.status == 401
++    assert exc_dis.value.code == "DELEGATION_CHAIN_REVOKED"
++
++    await db_session.execute(
++        text("UPDATE principals SET status = 'ACTIVE' WHERE id = :p"),
++        {"p": agent_id},
++    )
++
++    # Unbound kanban_app session binds GUCs and renews cleanly, preserving calls_used
++    async with db_session.begin_nested():
++        await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++        await db_session.execute(
++            text(
++                "SELECT set_config('app.workspace_id', '', true), "
++                "set_config('app.principal_id', '', true)"
++            )
++        )
++        rec_rls = await renew_ephemeral_token(db_session, token=token, ttl_seconds=600)
++        assert rec_rls.calls_used == 2
++    await db_session.execute(text("RESET SESSION AUTHORIZATION"))
++
++    # Expired execution deadline rejects renewal fail-closed
++    await db_session.execute(
++        text(
++            "UPDATE workflow_hook_invocations "
++            "SET deadline_at = clock_timestamp() - interval '5 seconds' "
++            "WHERE execution_id = :eid"
++        ),
++        {"eid": exec_id},
++    )
++    with pytest.raises(ProblemException) as exc_dl_exp:
++        await renew_ephemeral_token(db_session, token=token, ttl_seconds=300)
++    assert exc_dl_exp.value.status == 422
++    assert exc_dl_exp.value.code == "INVALID_EXPIRATION"
++
++    await db_session.execute(
++        text("UPDATE workflow_hook_invocations SET deadline_at = :dl WHERE execution_id = :eid"),
++        {"dl": gate_deadline, "eid": exec_id},
++    )
++
++    # Revoked token cannot be renewed
++    assert await revoke_ephemeral_tokens_by_execution(db_session, execution_id=exec_id) == 1
++    with pytest.raises(ProblemException) as exc_rev:
++        await renew_ephemeral_token(db_session, token=token, ttl_seconds=300)
++    assert exc_rev.value.status == 401
++    assert exc_rev.value.code == "TOKEN_EXPIRED_OR_REVOKED"
+diff --git a/agent/tests/gates/test_ephemeral_gate_runner_ttl.py b/agent/tests/gates/test_ephemeral_gate_runner_ttl.py
+new file mode 100644
+index 00000000..a5d61026
+--- /dev/null
++++ b/agent/tests/gates/test_ephemeral_gate_runner_ttl.py
+@@ -0,0 +1,286 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""GateRunner ephemeral token TTL alignment (up to 3600s) and finally revocation tests (KAN-892)."""
++
++from __future__ import annotations
++
++import asyncio
++import base64
++import datetime as dt
++import uuid
++from typing import TYPE_CHECKING, Any
++from unittest.mock import AsyncMock
++
++import pytest
++from sqlalchemy import select, text
++
++from agent.context.transition_context import build_transition_context
++from agent.gates.runner import (
++    GateAttenuationViolationError,
++    GateWorkerRunner,
++    attest_gate_dispatch_attenuation,
++    resolve_ephemeral_gate_ttl_seconds,
++)
++from database.models.mcp_ephemeral_token import McpEphemeralToken
++from database.session import RLSSessionFactory
++from kanban.security.ephemeral_mcp_tokens import (
++    EPHEMERAL_TOKEN_PREFIX,
++    introspect_and_consume_ephemeral_token,
++)
++from kanban.security.lemmas.attenuation import MAX_EPHEMERAL_TTL_NS
++from kanban.tests.security.helpers import (
++    create_agent,
++    create_project,
++    create_user,
++    create_workspace,
++)
++from kanban.tests.security.test_internal_route_isolation import seed_bound_execution
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
++
++
++def _b64(raw: bytes) -> str:
++    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
++
++
++@pytest.fixture(autouse=True)
++def _setup_test_keys(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Configure deterministic test key material for token hashing and internal HMAC."""
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.setenv("KANBAN_MASTER_KEK", _b64(b"k" * 32))
++    monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
++    monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
++
++
++async def _seed_running_invocation(  # noqa: PLR0913
++    session: AsyncSession,
++    *,
++    ws_id: uuid.UUID,
++    proj_id: uuid.UUID,
++    exec_id: uuid.UUID,
++    agent_id: uuid.UUID,
++    deadline_at: dt.datetime,
++) -> tuple[uuid.UUID, uuid.UUID]:
++    """Attach a running workflow_hook_invocations row for exec_id and return (inv_id, hook_id)."""
++    hook_row = (
++        await session.execute(
++            text(
++                "SELECT wth.id FROM workflow_transition_hooks wth "
++                "JOIN agent_definitions ad ON ad.id = wth.agent_definition_id "
++                "WHERE wth.workspace_id = :ws AND wth.project_id = :proj "
++                "  AND ad.principal_id = :apid "
++                "LIMIT 1"
++            ),
++            {"ws": ws_id, "proj": proj_id, "apid": agent_id},
++        )
++    ).one()
++    hook_id: uuid.UUID = hook_row[0]
++    inv_id = uuid.uuid4()
++    await session.execute(
++        text(
++            "INSERT INTO workflow_hook_invocations ("
++            "  id, workspace_id, execution_id, hook_id, hook_kind, status, "
++            "  started_at, deadline_at"
++            ") VALUES ("
++            "  :id, :ws, :exec_id, :hook_id, 'agent_interceptor', 'running', "
++            "  clock_timestamp(), :dl"
++            ")"
++        ),
++        {
++            "id": inv_id,
++            "ws": ws_id,
++            "exec_id": exec_id,
++            "hook_id": hook_id,
++            "dl": deadline_at,
++        },
++    )
++    return inv_id, hook_id
++
++
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_runner_ttl_alignment_and_finally_revocation_on_all_outcomes(  # noqa: PLR0915
++    committed_db_session: AsyncSession,
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Runner aligns TTL up to 3600s and guarantees try..finally revocation on all paths."""
++    # 1. Pure TTL alignment helper checks
++    assert resolve_ephemeral_gate_ttl_seconds(None) == 3600
++    bool_val: Any = True
++    assert resolve_ephemeral_gate_ttl_seconds(bool_val) == 3600
++    assert resolve_ephemeral_gate_ttl_seconds("bad") == 3600  # type: ignore[arg-type]
++    assert resolve_ephemeral_gate_ttl_seconds(float("nan")) == 1
++    assert resolve_ephemeral_gate_ttl_seconds(float("inf")) == 1
++    assert resolve_ephemeral_gate_ttl_seconds(-10) == 1
++    assert resolve_ephemeral_gate_ttl_seconds(1500) == 2
++    assert resolve_ephemeral_gate_ttl_seconds(1_800_000) == 1800
++    assert resolve_ephemeral_gate_ttl_seconds(3_600_000) == 3600
++    assert resolve_ephemeral_gate_ttl_seconds(7_200_000) == 3600
++
++    # No-session-factory and safe-revocation exception edge cases
++    runner_no_sf = GateWorkerRunner(session_factory=None)
++    assert await runner_no_sf._mint_execution_ephemeral_token({}) is None  # noqa: SLF001
++    await runner_no_sf._renew_execution_ephemeral_token(uuid.uuid4(), "tok", 1000)  # noqa: SLF001
++    assert await runner_no_sf._revoke_execution_ephemeral_tokens(uuid.uuid4()) == 0  # noqa: SLF001
++    runner_no_sf._revoke_execution_ephemeral_tokens = AsyncMock(  # type: ignore[method-assign]  # noqa: SLF001
++        side_effect=RuntimeError("revoke boom")
++    )
++    await runner_no_sf._revoke_execution_ephemeral_tokens_safe(uuid.uuid4())  # noqa: SLF001
++
++    # 2. AMEP pre-launch attestation allows 30m (1_800_000 ms) and 60m (3_600_000 ms)
++    ws_id = await create_workspace(committed_db_session, name="WS-Runner-TTL")
++    user_id = await create_user(
++        committed_db_session, ws_id, handle="@urunner", display_name="User Runner"
++    )
++    agent_id = await create_agent(committed_db_session, ws_id, display_name="agt-runner")
++    proj_id = await create_project(
++        committed_db_session, ws_id, identifier="RUNR", name="Runner Proj"
++    )
++    for timeout_ms in (1_800_000, 3_600_000):
++        ctx = build_transition_context(
++            {"id": str(uuid.uuid4())},
++            {"key": "RUNR-1"},
++            {"slug": "reality-checker"},
++        )
++        res = attest_gate_dispatch_attenuation(
++            ctx=ctx,
++            execution={
++                "id": str(uuid.uuid4()),
++                "workspace_id": str(ws_id),
++                "project_id": str(proj_id),
++                "invoking_principal_id": str(user_id),
++            },
++            issue={"id": str(uuid.uuid4())},
++            agent_def={"slug": "reality-checker", "agent_principal_id": str(agent_id)},
++            timeout_ms=timeout_ms,
++        )
++        assert res.receipt.verdict == "PROVEN"
++        ctx.destroy()
++
++    ctx_bad = build_transition_context(
++        {"id": str(uuid.uuid4())},
++        {"key": "RUNR-2"},
++        {"slug": "reality-checker"},
++    )
++    with pytest.raises(GateAttenuationViolationError) as exc_att:
++        attest_gate_dispatch_attenuation(
++            ctx=ctx_bad,
++            execution={
++                "id": str(uuid.uuid4()),
++                "workspace_id": str(ws_id),
++                "project_id": str(proj_id),
++            },
++            issue={"id": str(uuid.uuid4())},
++            agent_def={"slug": "reality-checker"},
++            payload={"ephemeral_claims": {"ttl_ns": MAX_EPHEMERAL_TTL_NS + 1}},
++            timeout_ms=3_600_000,
++        )
++    assert exc_att.value.invariant_id == "AMEP_I5"
++    ctx_bad.destroy()
++
++    # 3. Live DB GateWorkerRunner.poll_once() across approve, timeout, cancel, exception
++    sf = RLSSessionFactory(pg_worker_db)
++
++    async def _run_outcome_case(mode: str) -> None:
++        exec_id = await seed_bound_execution(
++            committed_db_session,
++            ws_id=ws_id,
++            proj_id=proj_id,
++            invoking_principal_id=user_id,
++            agent_principal_id=agent_id,
++            status="pending_async",
++        )
++        deadline = (
++            dt.datetime.now(dt.UTC) + dt.timedelta(milliseconds=350)
++            if mode == "timeout"
++            else dt.datetime.now(dt.UTC) + dt.timedelta(seconds=1800)
++        )
++        await _seed_running_invocation(
++            committed_db_session,
++            ws_id=ws_id,
++            proj_id=proj_id,
++            exec_id=exec_id,
++            agent_id=agent_id,
++            deadline_at=deadline,
++        )
++        await committed_db_session.commit()
++
++        runner = GateWorkerRunner(
++            session_factory=sf,
++            workspace_id=ws_id,
++            admin_principal_id=user_id,
++            heartbeat_interval_s=0.02,
++            lease_ttl_s=60.0,
++        )
++        captured_tokens: list[str] = []
++
++        async def _fake_dispatch(event: dict[str, Any]) -> None:
++            tok = event.get("ephemeral_token")
++            assert isinstance(tok, str)
++            assert tok.startswith(EPHEMERAL_TOKEN_PREFIX)
++            captured_tokens.append(tok)
++
++            # While running, token MUST be active in DB
++            async with sf.session(runner._build_admin_ctx(exec_id)) as check_s:  # noqa: SLF001
++                intro = await introspect_and_consume_ephemeral_token(
++                    check_s,
++                    token=tok,
++                    surface="agent",
++                    consume_call=True,
++                    tool_name="read_ticket",
++                )
++                assert intro.active is True
++                await check_s.commit()
++
++            if mode == "approve":
++                await asyncio.sleep(0.05)  # allow heartbeat renewal tick
++                return
++            if mode == "timeout":
++                await asyncio.sleep(1.0)
++                return
++            if mode == "cancel":
++                raise asyncio.CancelledError
++            if mode == "exception":
++                msg = "Unexpected harness boom"
++                raise RuntimeError(msg)
++
++        runner.worker.handle_dispatch = AsyncMock(side_effect=_fake_dispatch)  # type: ignore[method-assign]
++        runner.record_failure = AsyncMock()  # type: ignore[method-assign]
++
++        if mode == "cancel":
++            with pytest.raises(asyncio.CancelledError):
++                await runner.poll_once()
++        else:
++            await runner.poll_once()
++
++        assert len(captured_tokens) == 1
++        tok = captured_tokens[0]
++
++        # Post-exit: token MUST be immediately revoked in DB regardless of outcome!
++        row = (
++            await committed_db_session.execute(
++                select(McpEphemeralToken)
++                .where(McpEphemeralToken.execution_id == exec_id)
++                .execution_options(populate_existing=True)
++            )
++        ).scalar_one()
++        assert row.revoked_at is not None
++        assert row.calls_used == 1
++
++        post_intro = await introspect_and_consume_ephemeral_token(
++            committed_db_session, token=tok, surface="agent", consume_call=False
++        )
++        assert post_intro.active is False
++        assert post_intro.reason == "TOKEN_EXPIRED_OR_REVOKED"
++
++        # Clean up running invocation so next case only claims its own row
++        await committed_db_session.execute(
++            text("UPDATE workflow_hook_invocations SET status = 'allowed' WHERE execution_id = :e"),
++            {"e": exec_id},
++        )
++        await committed_db_session.commit()
++
++    for outcome in ("approve", "timeout", "cancel", "exception"):
++        await _run_outcome_case(outcome)
