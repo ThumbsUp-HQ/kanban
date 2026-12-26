@@ -1,9 +1,9 @@
 diff --git a/scripts/drain_cancelled_gate_queue.py b/scripts/drain_cancelled_gate_queue.py
 new file mode 100644
-index 00000000..5684932a
+index 00000000..218ec4b0
 --- /dev/null
 +++ b/scripts/drain_cancelled_gate_queue.py
-@@ -0,0 +1,1525 @@
+@@ -0,0 +1,2000 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Serialized overnight drainer for [DONE]/[done] tickets staged in Cancelled.
@@ -16,13 +16,16 @@ index 00000000..5684932a
 +from __future__ import annotations
 +
 +import argparse
++import errno
++import http.client
 +import json
 +import os
 +import re
 +import secrets
++import stat
 +import sys
-+import tempfile
 +import time
++import unicodedata
 +import urllib.error
 +import urllib.parse
 +import urllib.request
@@ -31,7 +34,6 @@ index 00000000..5684932a
 +from typing import TYPE_CHECKING, Any, Final, override
 +
 +if TYPE_CHECKING:
-+    import http.client
 +    from collections.abc import Callable, Sequence
 +
 +__all__ = [
@@ -45,8 +47,11 @@ index 00000000..5684932a
 +    "DEFAULT_STATE_FILE",
 +    "DEFAULT_TOKEN_ENV",
 +    "MCP_PROTOCOL_VERSION",
++    "ConfigValidationError",
++    "CorruptStateError",
 +    "DrainConfig",
 +    "DrainPlanItem",
++    "DrainQueueError",
 +    "DrainSummary",
 +    "McpHttpClient",
 +    "McpToolError",
@@ -56,17 +61,25 @@ index 00000000..5684932a
 +    "discover_qa_artifacts",
 +    "drain_queue",
 +    "extract_sequence_number",
++    "has_reality_checker_report",
 +    "is_valid_rc_report_body",
 +    "load_state_file",
 +    "main",
 +    "parse_inline_safe_yaml",
++    "parse_ready_rc_report",
 +    "redact_secrets",
 +    "save_state_file_atomic",
 +    "strip_leading_prefix",
 +    "validate_base_url",
++    "validate_bearer_token",
++    "validate_limit",
++    "validate_max_retries",
 +    "validate_poll_seconds",
++    "validate_prefixes",
++    "validate_project",
 +    "validate_qa_root",
 +    "validate_state_file_path",
++    "validate_token_env",
 +]
 +
 +DEFAULT_BASE_URL: Final[str] = "https://k.hackedyour.info/mcp/agent"
@@ -85,8 +98,10 @@ index 00000000..5684932a
 +MAX_POLL_SECONDS: Final[int] = 300
 +HTTP_TIMEOUT_SECONDS: Final[float] = 60.0
 +MAX_RESPONSE_BYTES: Final[int] = 4 * 1024 * 1024
++MAX_STATE_FILE_BYTES: Final[int] = 4 * 1024 * 1024
 +MAX_PROOF_READ_BYTES: Final[int] = 512 * 1024
 +MAX_RC_REPORT_BYTES: Final[int] = 65536
++MAX_CI_RUN_URL_LEN: Final[int] = 2048
 +MAX_HTTP_RETRIES: Final[int] = 5
 +BACKOFF_BASE_SECONDS: Final[float] = 1.0
 +BACKOFF_CAP_SECONDS: Final[float] = 30.0
@@ -99,7 +114,7 @@ index 00000000..5684932a
 +RETRYABLE_HTTP_CODES: Final[frozenset[int]] = frozenset({429, 503})
 +LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset({"127.0.0.1", "localhost", "::1"})
 +PASSING_RC_GRADES: Final[frozenset[str]] = frozenset({"A", "A+", "A-"})
-+CANONICAL_RC_H1: Final[str] = "# Integration Agent Reality-Based Report"
++CANONICAL_RC_H1_TEXT: Final[str] = "Integration Agent Reality-Based Report"
 +CANONICAL_RC_H2_HEADERS: Final[tuple[str, ...]] = (
 +    "Reality Check Validation",
 +    "Complete System Evidence",
@@ -109,37 +124,69 @@ index 00000000..5684932a
 +    "Deployment Readiness Assessment",
 +)
 +
-+_ASCII_SPACE: Final[int] = 32
-+_ASCII_DEL: Final[int] = 127
++_ASCII_SPACE: Final[int] = 0x20
++_ASCII_DEL: Final[int] = 0x7F
++_C1_CTRL_MAX: Final[int] = 0x9F
 +_SURROGATE_MIN: Final[int] = 0xD800
 +_SURROGATE_MAX: Final[int] = 0xDFFF
++_UNICODE_LINE_SEPS: Final[frozenset[int]] = frozenset({0x2028, 0x2029})
 +_SEQ_NO_SORT_FALLBACK: Final[int] = 10**18
-+_KEY_SEQ_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z][A-Z0-9]{1,9}-([0-9]+)$")
-+_PROJECT_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z][A-Z0-9]{1,9}$")
-+_ENV_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-+_ARTIFACT_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
-+_CI_URL_RE: Final[re.Pattern[str]] = re.compile(
-+    r"https://[A-Za-z0-9\-._~:/?#$!&*+,;=]{1,2048}"
++_KEY_SEQ_RE: Final[re.Pattern[str]] = re.compile(r"\A[A-Z][A-Z0-9]{1,9}-([0-9]{1,18})\Z")
++_PROJECT_RE: Final[re.Pattern[str]] = re.compile(r"\A[A-Z][A-Z0-9]{1,9}\Z")
++_ENV_NAME_RE: Final[re.Pattern[str]] = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
++_ARTIFACT_NAME_RE: Final[re.Pattern[str]] = re.compile(r"\A[A-Za-z0-9._/-]{1,200}\Z")
++_CI_URL_RE: Final[re.Pattern[str]] = re.compile(r"\Ahttps://[A-Za-z0-9\-._~:/?#$!&*+,;=]{1,2040}\Z")
++_CI_URL_SCAN_RE: Final[re.Pattern[str]] = re.compile(r"https://[^\s<>\"'`()\[\]|]+")
++_CI_RUN_PATH_RE: Final[re.Pattern[str]] = re.compile(
++    r"(?i)(?:/actions/runs/|/runs/|/jobs/|/builds/|/pipelines/|/checks/|/workflow)"
 +)
-+_RC_VERDICT_RE: Final[re.Pattern[str]] = re.compile(
-+    r"\bverdict\b\s*[:=]\s*(READY|NEEDS_WORK)\b", re.IGNORECASE
++_RC_CONTRADICTION_RE: Final[re.Pattern[str]] = re.compile(
++    r"(?i)\b(?:"
++    r"NEEDS(?:\s+|[_-])*WORK"
++    r"|NOT(?:\s+|[_-])*READY"
++    r"|FAILED"
++    r"|REJECT(?:ED)?"
++    r"|HOLD"
++    r"|BLOCKED"
++    r"|FAIL(?!(?:-(?:closed|safe)\b))"
++    r")\b"
 +)
-+_RC_GRADE_RE: Final[re.Pattern[str]] = re.compile(
-+    r"\bgrade\b\s*[:=]\s*([A-F][+-]?)\b", re.IGNORECASE
++_PROOF_GRADE_RE: Final[re.Pattern[str]] = re.compile(
++    r"(?:(?i:grade|overall\s+quality\s+rating|rating)\*{0,2}\s*[:=]\s*\*{0,2}\s*"
++    r"([A-F][+-]?)(?![A-Za-z0-9+-])"
++    r"|^\s*[-*]?\s*\*{0,2}(?i:grade)\*{0,2}\s+([A-F][+-]?)(?![A-Za-z0-9+-]))",
++    re.MULTILINE,
 +)
-+_INT_RE: Final[re.Pattern[str]] = re.compile(r"^-?(?:0|[1-9][0-9]*)$")
-+_FLOAT_RE: Final[re.Pattern[str]] = re.compile(r"^-?(?:0|[1-9][0-9]*)\.[0-9]+$")
-+_PROOF_SCAN_FILES: Final[frozenset[str]] = frozenset(
-+    {
-+        "build-check.txt",
-+        "unit-test-results.txt",
-+        "message-to-reality-checker.md",
-+        "reality-checker-report.md",
-+    }
++_EXTENDED_GRADE_RE: Final[re.Pattern[str]] = re.compile(
++    r"(?:(?i:grade|overall[ \t]+quality[ \t]+rating|rating)"
++    r"[\*_`]*[ \t]*(?:[:=][ \t]*|\|[ \t]*)[\*_`\[\( \t]*([A-F][+-]?)(?![A-Za-z0-9+-])"
++    r"|^[ \t]*(?:[-*][ \t]+)?[\*_`]*(?i:grade)[\*_`]*[ \t]+[\*_`\[\( \t]*"
++    r"([A-F][+-]?)(?![A-Za-z0-9+-]))",
++    re.MULTILINE,
 +)
-+_DEFAULT_CI_RUN_URL: Final[str] = "https://dash.hackedyour.info/"
++_STRUCTURED_READY_RE: Final[re.Pattern[str]] = re.compile(
++    r"(?m)(?:(?i:verdict|production\s+readiness|deployment\s+status|status)"
++    r"\*{0,2}\s*[:=]\s*\*{0,2}\s*READY\b"
++    r"|^\s*(?:[-*]\s*)?READY\b)"
++)
++_INT_RE: Final[re.Pattern[str]] = re.compile(r"\A-?(?:0|[1-9][0-9]*)\Z")
++_FLOAT_RE: Final[re.Pattern[str]] = re.compile(r"\A-?(?:0|[1-9][0-9]*)\.[0-9]+\Z")
++_PROOF_SCAN_ORDER: Final[tuple[str, ...]] = (
++    "build-check.txt",
++    "unit-test-results.txt",
++    "message-to-reality-checker.md",
++    "reality-checker-report.md",
++)
++_VALID_STATE_STATUSES: Final[frozenset[str]] = frozenset(
++    {"done", "bounced", "skipped", "in_progress"}
++)
++_REJECTED_GATE_STATES: Final[frozenset[str]] = frozenset(
++    {"rejected", "failed", "needs_work", "timed_out", "error"}
++)
 +_MAX_PENDING_POLLS: Final[int] = 2880
 +_MAX_YAML_DEPTH: Final[int] = 32
++_CI_TIER_PREFERRED: Final[int] = 2
++_CI_TIER_FALLBACK: Final[int] = 1
 +_SYS_RANDOM: Final[secrets.SystemRandom] = secrets.SystemRandom()
 +
 +
@@ -148,7 +195,7 @@ index 00000000..5684932a
 +
 +
 +class ConfigValidationError(DrainQueueError, ValueError):
-+    """Raised when CLI flags, paths, or URLs fail security validation."""
++    """Raised when CLI flags, tokens, paths, or URLs fail security validation."""
 +
 +
 +class CorruptStateError(DrainQueueError):
@@ -211,8 +258,18 @@ index 00000000..5684932a
 +    return text.replace(token, "[REDACTED]")
 +
 +
++def _is_forbidden_control_code(code: int) -> bool:
++    """Return True for ASCII controls, DEL, C1 controls (0x80..0x9F), or Unicode line breaks."""
++    return code < _ASCII_SPACE or (_ASCII_DEL <= code <= _C1_CTRL_MAX) or code in _UNICODE_LINE_SEPS
++
++
++def _has_surrogates(text: str) -> bool:
++    """Return True if text contains any UTF-16 lone surrogate code point."""
++    return any(_SURROGATE_MIN <= ord(ch) <= _SURROGATE_MAX for ch in text)
++
++
 +def _validate_clean_text(raw: str, *, label: str) -> str:
-+    """Reject empty strings, ASCII control characters, and UTF-16 surrogates."""
++    """Reject empty strings, ASCII/C1 control characters, and UTF-16 surrogates."""
 +    if not raw or not raw.strip():
 +        msg = f"Empty value supplied for {label}"
 +        raise ConfigValidationError(msg)
@@ -221,10 +278,26 @@ index 00000000..5684932a
 +        if _SURROGATE_MIN <= code <= _SURROGATE_MAX:
 +            msg = f"UTF-16 surrogate character rejected in {label}"
 +            raise ConfigValidationError(msg)
-+        if code < _ASCII_SPACE or code == _ASCII_DEL:
++        if _is_forbidden_control_code(code):
 +            msg = f"Control character rejected in {label}"
 +            raise ConfigValidationError(msg)
 +    return raw
++
++
++def validate_bearer_token(raw_token: str) -> str:
++    """Validate HTTP bearer token without echoing secret material on error."""
++    if not raw_token:
++        msg = "Missing or empty bearer token"
++        raise ConfigValidationError(msg)
++    for ch in raw_token:
++        code = ord(ch)
++        if _SURROGATE_MIN <= code <= _SURROGATE_MAX:
++            msg = "Invalid bearer token: UTF-16 surrogate rejected"
++            raise ConfigValidationError(msg)
++        if _is_forbidden_control_code(code) or ch.isspace():
++            msg = "Invalid bearer token: control or whitespace character rejected"
++            raise ConfigValidationError(msg)
++    return raw_token
 +
 +
 +def _reject_symlink_components(path: Path, *, label: str) -> None:
@@ -266,7 +339,7 @@ index 00000000..5684932a
 +def validate_project(raw_project: str) -> str:
 +    """Validate project key format."""
 +    clean = _validate_clean_text(raw_project, label="--project").strip()
-+    if not _PROJECT_RE.match(clean):
++    if not _PROJECT_RE.fullmatch(clean):
 +        msg = f"Invalid --project key: {clean!r}"
 +        raise ConfigValidationError(msg)
 +    return clean
@@ -286,8 +359,7 @@ index 00000000..5684932a
 +    """Validate poll interval is bounded within [5, 300] seconds."""
 +    if value < MIN_POLL_SECONDS or value > MAX_POLL_SECONDS:
 +        msg = (
-+            f"--poll-seconds must be between {MIN_POLL_SECONDS} and "
-+            f"{MAX_POLL_SECONDS}, got {value}"
++            f"--poll-seconds must be between {MIN_POLL_SECONDS} and {MAX_POLL_SECONDS}, got {value}"
 +        )
 +        raise ConfigValidationError(msg)
 +    return value
@@ -312,53 +384,61 @@ index 00000000..5684932a
 +def validate_token_env(raw_name: str) -> str:
 +    """Validate environment variable name used to load the bearer token."""
 +    clean = _validate_clean_text(raw_name, label="--token-env").strip()
-+    if not _ENV_NAME_RE.match(clean):
++    if not _ENV_NAME_RE.fullmatch(clean):
 +        msg = f"Invalid environment variable name for --token-env: {clean!r}"
 +        raise ConfigValidationError(msg)
 +    return clean
 +
 +
-+def validate_state_file_path(raw_path: str, *, cwd: Path | None = None) -> Path:
-+    """Validate --state-file path: no traversal, no symlinks, no control chars."""
-+    clean = _validate_clean_text(raw_path, label="--state-file")
-+    path_obj = Path(clean)
-+    if ".." in path_obj.parts:
-+        msg = f"Directory traversal '..' rejected in --state-file: {clean}"
++def _validate_contained_cli_path(
++    raw_path: str,
++    *,
++    label: str,
++    check_parent_for_containment: bool,
++    cwd: Path | None = None,
++) -> Path:
++    """Validate a CLI path against traversal, symlinks, control chars, and escapes."""
++    clean = _validate_clean_text(raw_path, label=label)
++    if ".." in clean:
++        msg = f"Directory traversal '..' rejected in {label}: {clean}"
 +        raise ConfigValidationError(msg)
++    path_obj = Path(clean)
 +    base_dir = cwd if cwd is not None else Path.cwd()
 +    candidate = path_obj if path_obj.is_absolute() else base_dir / path_obj
-+    _reject_symlink_components(candidate, label="--state-file")
++    _reject_symlink_components(candidate, label=label)
 +    if not path_obj.is_absolute():
 +        real_base = Path(os.path.realpath(base_dir))
-+        real_parent = Path(os.path.realpath(candidate.parent))
-+        if real_parent != real_base and real_base not in real_parent.parents:
-+            msg = f"--state-file escapes working directory: {clean}"
++        probe = candidate.parent if check_parent_for_containment else candidate
++        real_probe = Path(os.path.realpath(probe))
++        if real_probe != real_base and real_base not in real_probe.parents:
++            msg = f"{label} escapes working directory: {clean}"
 +            raise ConfigValidationError(msg)
 +    return candidate
++
++
++def validate_state_file_path(raw_path: str, *, cwd: Path | None = None) -> Path:
++    """Validate --state-file path: no traversal, no symlinks, no control chars."""
++    return _validate_contained_cli_path(
++        raw_path,
++        label="--state-file",
++        check_parent_for_containment=True,
++        cwd=cwd,
++    )
 +
 +
 +def validate_qa_root(raw_path: str, *, cwd: Path | None = None) -> Path:
 +    """Validate --qa-root path: no traversal, no symlinks, no escapes."""
-+    clean = _validate_clean_text(raw_path, label="--qa-root")
-+    path_obj = Path(clean)
-+    if ".." in path_obj.parts:
-+        msg = f"Directory traversal '..' rejected in --qa-root: {clean}"
-+        raise ConfigValidationError(msg)
-+    base_dir = cwd if cwd is not None else Path.cwd()
-+    candidate = path_obj if path_obj.is_absolute() else base_dir / path_obj
-+    _reject_symlink_components(candidate, label="--qa-root")
-+    if not path_obj.is_absolute():
-+        real_base = Path(os.path.realpath(base_dir))
-+        real_target = Path(os.path.realpath(candidate))
-+        if real_target != real_base and real_base not in real_target.parents:
-+            msg = f"--qa-root escapes working directory: {clean}"
-+            raise ConfigValidationError(msg)
-+    return candidate
++    return _validate_contained_cli_path(
++        raw_path,
++        label="--qa-root",
++        check_parent_for_containment=False,
++        cwd=cwd,
++    )
 +
 +
 +def _resolve_ticket_qa_dir(qa_root: Path, ticket_key: str) -> Path | None:
 +    """Return validated QA directory for ticket_key, or None if missing/unsafe."""
-+    if not _KEY_SEQ_RE.match(ticket_key):
++    if not _KEY_SEQ_RE.fullmatch(ticket_key):
 +        return None
 +    ticket_dir = qa_root / ticket_key
 +    if ticket_dir.is_symlink() or not ticket_dir.is_dir():
@@ -371,7 +451,7 @@ index 00000000..5684932a
 +
 +
 +def has_reality_checker_report(qa_root: Path, ticket_key: str) -> bool:
-+    """Check whether docs/qa/<KEY>/reality-checker-report.md exists safely."""
++    """Check whether top-level docs/qa/<KEY>/reality-checker-report.md exists safely."""
 +    ticket_dir = _resolve_ticket_qa_dir(qa_root, ticket_key)
 +    if ticket_dir is None:
 +        return False
@@ -383,47 +463,150 @@ index 00000000..5684932a
 +    return real_report.parent == real_dir
 +
 +
-+def _has_surrogates(text: str) -> bool:
-+    """Return True if text contains any UTF-16 lone surrogate code point."""
-+    return any(_SURROGATE_MIN <= ord(ch) <= _SURROGATE_MAX for ch in text)
++def _normalize_h2_heading(h2_text: str) -> str:
++    """Strip leading decorative symbols, emojis, variation selectors, and whitespace."""
++    idx = 0
++    while idx < len(h2_text):
++        cat = unicodedata.category(h2_text[idx])
++        if cat[0] in {"S", "C", "Z", "M"} or h2_text[idx].isspace():
++            idx += 1
++            continue
++        break
++    return h2_text[idx:].strip()
++
++
++def _opening_fence_token(text: str) -> str | None:
++    """Return exact opening code-fence token (length >= 3) or None if not a block fence."""
++    if not text.startswith(("```", "~~~")):
++        return None
++    fence_char = text[0]
++    fence_len = len(text) - len(text.lstrip(fence_char))
++    if fence_char == "`" and "`" in text[fence_len:]:
++        return None
++    return fence_char * fence_len
++
++
++def _is_closing_fence(line: str, opening_fence: str) -> bool:
++    """Return True if line closes an active fenced code block matching opening_fence."""
++    stripped = line.strip()
++    return stripped.startswith(opening_fence) and not stripped.lstrip(opening_fence[0]).strip()
++
++
++def _strip_inline_html_comments(line: str) -> tuple[str, bool]:
++    """Strip intra-line HTML comments; return (remaining_line, unclosed_comment)."""
++    while "<!--" in line:
++        start_idx = line.find("<!--")
++        end_idx = line.find("-->", start_idx + 4)
++        if end_idx != -1:
++            line = line[:start_idx] + line[end_idx + 3 :]
++        else:
++            return (line[:start_idx], True)
++    return (line, False)
++
++
++def _extract_rc_sections(markdown: str) -> dict[str, list[str]] | None:  # noqa: C901, PLR0912
++    """Parse RC markdown into canonical H2 section bodies with NFKC, fences, and comments."""
++    in_code_block: str | None = None
++    in_html_comment = False
++    has_h1 = False
++    sections_found: dict[str, list[str]] = {name: [] for name in CANONICAL_RC_H2_HEADERS}
++    h2_order_seen: list[str] = []
++    current_section: str | None = None
++
++    for raw_line in markdown.splitlines():
++        line = "".join(
++            ch for ch in unicodedata.normalize("NFKC", raw_line) if unicodedata.category(ch) != "Cf"
++        )
++        if in_code_block is not None:
++            if _is_closing_fence(line, in_code_block):
++                in_code_block = None
++            continue
++
++        if in_html_comment:
++            end_comment = line.find("-->")
++            if end_comment == -1:
++                continue
++            line = line[end_comment + 3 :]
++            in_html_comment = False
++
++        lead_fence = _opening_fence_token(line.lstrip())
++        if lead_fence is not None:
++            in_code_block = lead_fence
++            continue
++
++        line, in_html_comment = _strip_inline_html_comments(line)
++        stripped = line.strip()
++        if not stripped:
++            continue
++
++        post_comment_fence = _opening_fence_token(stripped)
++        if post_comment_fence is not None:
++            in_code_block = post_comment_fence
++            continue
++
++        if (
++            stripped.startswith("# ")
++            and not stripped.startswith("## ")
++            and stripped[2:].strip() == CANONICAL_RC_H1_TEXT
++        ):
++            has_h1 = True
++            current_section = None
++            continue
++
++        if stripped.startswith("## "):
++            h2_norm = _normalize_h2_heading(stripped[3:].strip())
++            current_section = h2_norm if h2_norm in sections_found else None
++            if current_section is not None:
++                h2_order_seen.append(current_section)
++            continue
++
++        if current_section is not None:
++            sections_found[current_section].append(stripped)
++
++    if (
++        not has_h1
++        or h2_order_seen != list(CANONICAL_RC_H2_HEADERS)
++        or not all(sections_found[name] for name in CANONICAL_RC_H2_HEADERS)
++    ):
++        return None
++    return sections_found
++
++
++def parse_ready_rc_report(markdown: str) -> dict[str, str] | None:
++    """Validate RC report parity with proof.py (require_ready=True) and extract READY/grade."""
++    if (
++        not markdown
++        or not markdown.strip()
++        or _has_surrogates(markdown)
++        or len(markdown.encode("utf-8")) > MAX_RC_REPORT_BYTES
++    ):
++        return None
++
++    sections = _extract_rc_sections(markdown)
++    if sections is None:
++        return None
++
++    combined = "\n".join(
++        [
++            *sections["Realistic Quality Certification"],
++            *sections["Deployment Readiness Assessment"],
++        ]
++    )
++    if _RC_CONTRADICTION_RE.search(combined) or not _STRUCTURED_READY_RE.search(combined):
++        return None
++
++    proof_grades = [m.group(1) or m.group(2) for m in _PROOF_GRADE_RE.finditer(combined)]
++    extended_grades = [m.group(1) or m.group(2) for m in _EXTENDED_GRADE_RE.finditer(combined)]
++    all_grades = [*proof_grades, *extended_grades]
++    if not proof_grades or any(g not in PASSING_RC_GRADES for g in all_grades):
++        return None
++
++    return {"verdict": "READY", "grade": proof_grades[0]}
 +
 +
 +def is_valid_rc_report_body(markdown: str) -> bool:
-+    """Verify RC report has canonical H1, 6 ordered H2 sections, <=65536 bytes, no surrogates."""
-+    if not markdown or not markdown.strip() or _has_surrogates(markdown):
-+        return False
-+    if len(markdown.encode("utf-8")) > MAX_RC_REPORT_BYTES:
-+        return False
-+
-+    has_h1 = False
-+    seen_h2: list[str] = []
-+    section_bodies: dict[str, list[str]] = {name: [] for name in CANONICAL_RC_H2_HEADERS}
-+    current_section: str | None = None
-+    in_fence = False
-+
-+    for line in markdown.splitlines():
-+        stripped = line.strip()
-+        if stripped.startswith(("```", "~~~")):
-+            in_fence = not in_fence
-+            continue
-+        if in_fence:
-+            continue
-+        if stripped == CANONICAL_RC_H1:
-+            has_h1 = True
-+            current_section = None
-+        elif stripped.startswith("## "):
-+            heading = stripped[3:].strip()
-+            current_section = heading if heading in section_bodies else None
-+            if current_section is not None:
-+                seen_h2.append(heading)
-+        elif current_section is not None and stripped:
-+            section_bodies[current_section].append(stripped)
-+
-+    return (
-+        has_h1
-+        and seen_h2 == list(CANONICAL_RC_H2_HEADERS)
-+        and all(bool(section_bodies[name]) for name in CANONICAL_RC_H2_HEADERS)
-+    )
++    """Verify RC report satisfies canonical proof.py READY + grade-A validation."""
++    return parse_ready_rc_report(markdown) is not None
 +
 +
 +def _read_bounded_text(file_path: Path, max_bytes: int) -> str | None:
@@ -438,52 +621,63 @@ index 00000000..5684932a
 +    return raw.decode("utf-8", errors="replace")
 +
 +
-+def _scan_proof_metadata(
-+    file_path: Path,
-+    ci_url: str | None,
-+    rc_info: dict[str, str] | None,
-+    rc_body: str | None,
-+) -> tuple[str | None, dict[str, str] | None, str | None]:
-+    """Extract CI run URL and validated RC metadata/body from bounded proof files."""
-+    if file_path.name not in _PROOF_SCAN_FILES:
-+        return (ci_url, rc_info, rc_body)
-+    content = _read_bounded_text(file_path, MAX_PROOF_READ_BYTES)
-+    if content is None:
-+        return (ci_url, rc_info, rc_body)
-+    if ci_url is None:
-+        url_match = _CI_URL_RE.search(content)
-+        if url_match is not None:
-+            ci_url = url_match.group(0)
-+    if file_path.name == "reality-checker-report.md" and rc_info is None:
-+        v_match = _RC_VERDICT_RE.search(content)
-+        g_match = _RC_GRADE_RE.search(content)
-+        if v_match and g_match:
-+            verdict = v_match.group(1).upper()
-+            grade = g_match.group(1).upper()
-+            if (
-+                verdict == "READY"
-+                and grade in PASSING_RC_GRADES
-+                and is_valid_rc_report_body(content)
-+            ):
-+                rc_info = {"verdict": verdict, "grade": grade}
-+                rc_body = content
-+    return (ci_url, rc_info, rc_body)
++def _is_safe_artifact_relpath(rel: str) -> bool:
++    """Validate packet-relative artifact path matches proof.py path invariants."""
++    if not _ARTIFACT_NAME_RE.fullmatch(rel):
++        return False
++    if ".." in rel or "//" in rel or rel.startswith("/") or rel.endswith("/"):
++        return False
++    return all(seg not in {"", ".", ".."} for seg in rel.split("/"))
 +
 +
-+def discover_qa_artifacts(
-+    qa_root: Path,
++def _clean_ci_candidate_url(raw_match: str) -> tuple[int, str] | None:
++    """Clean trailing punctuation, validate <=2048 HTTPS CI URL, and score CI specificity."""
++    candidate = raw_match.rstrip(".,;:!?")
++    if not candidate or len(candidate) > MAX_CI_RUN_URL_LEN:
++        return None
++    if not _CI_URL_RE.fullmatch(candidate):
++        return None
++    parsed = urllib.parse.urlsplit(candidate)
++    if parsed.scheme != "https" or not parsed.netloc or not parsed.hostname:
++        return None
++    if parsed.username or parsed.password or "@" in parsed.netloc:
++        return None
++    if parsed.path in {"", "/"} and not parsed.query:
++        return None
++    tier = _CI_TIER_PREFERRED if _CI_RUN_PATH_RE.search(parsed.path) else _CI_TIER_FALLBACK
++    return (tier, candidate)
++
++
++def _select_best_ci_url(top_level_files: dict[str, Path]) -> str | None:
++    """Select the highest-confidence CI run URL across top-level proof files."""
++    fallback_url: str | None = None
++    for name in _PROOF_SCAN_ORDER:
++        fpath = top_level_files.get(name)
++        if fpath is None:
++            continue
++        content = _read_bounded_text(fpath, MAX_PROOF_READ_BYTES)
++        if content is None:
++            continue
++        for match in _CI_URL_SCAN_RE.finditer(content):
++            scored = _clean_ci_candidate_url(match.group(0))
++            if scored is None:
++                continue
++            tier, clean_url = scored
++            if tier == _CI_TIER_PREFERRED:
++                return clean_url
++            if fallback_url is None:
++                fallback_url = clean_url
++    return fallback_url
++
++
++def _collect_ticket_qa_files(
++    ticket_dir: Path,
 +    ticket_key: str,
-+) -> tuple[list[str], str | None, dict[str, str] | None, str | None]:
-+    """Discover safe QA artifacts, CI URL, validated RC info, and validated RC body."""
-+    ticket_dir = _resolve_ticket_qa_dir(qa_root, ticket_key)
-+    if ticket_dir is None:
-+        return ([], None, None, None)
-+
++) -> tuple[list[str], dict[str, Path]]:
++    """Walk ticket_dir without following symlinks; collect safe artifact paths & top files."""
 +    real_dir = Path(os.path.realpath(ticket_dir))
 +    artifacts: list[str] = []
-+    ci_url: str | None = None
-+    rc_info: dict[str, str] | None = None
-+    rc_body: str | None = None
++    top_level_files: dict[str, Path] = {}
 +
 +    for root, dirs, files in os.walk(ticket_dir, followlinks=False):
 +        root_path = Path(root)
@@ -492,24 +686,46 @@ index 00000000..5684932a
 +            file_path = root_path / filename
 +            if file_path.is_symlink() or not file_path.is_file():
 +                continue
-+            real_file = Path(os.path.realpath(file_path))
-+            if real_dir not in real_file.parents:
++            if real_dir not in Path(os.path.realpath(file_path)).parents:
 +                continue
 +            rel = file_path.relative_to(ticket_dir).as_posix()
-+            if not _ARTIFACT_NAME_RE.match(rel):
++            if not _is_safe_artifact_relpath(rel):
 +                continue
 +            if len(artifacts) < MAX_ARTIFACTS:
 +                artifacts.append(f"docs/qa/{ticket_key}/{rel}")
-+            ci_url, rc_info, rc_body = _scan_proof_metadata(
-+                file_path, ci_url, rc_info, rc_body
-+            )
++            if "/" not in rel and rel in _PROOF_SCAN_ORDER:
++                top_level_files[rel] = file_path
++    return (artifacts, top_level_files)
++
++
++def discover_qa_artifacts(
++    qa_root: Path,
++    ticket_key: str,
++) -> tuple[list[str], str | None, dict[str, str] | None, str | None]:
++    """Discover safe QA artifacts, CI URL, and strictly top-level validated RC report."""
++    ticket_dir = _resolve_ticket_qa_dir(qa_root, ticket_key)
++    if ticket_dir is None:
++        return ([], None, None, None)
++
++    artifacts, top_level_files = _collect_ticket_qa_files(ticket_dir, ticket_key)
++    ci_url = _select_best_ci_url(top_level_files)
++    rc_info: dict[str, str] | None = None
++    rc_body: str | None = None
++    rc_file = top_level_files.get("reality-checker-report.md")
++    if rc_file is not None:
++        rc_content = _read_bounded_text(rc_file, MAX_PROOF_READ_BYTES)
++        if rc_content is not None:
++            parsed_rc = parse_ready_rc_report(rc_content)
++            if parsed_rc is not None:
++                rc_info = parsed_rc
++                rc_body = rc_content
 +
 +    return (artifacts, ci_url, rc_info, rc_body)
 +
 +
 +def extract_sequence_number(ticket_key: str) -> int:
 +    """Extract numeric sequence suffix from a ticket key like KAN-910."""
-+    match = _KEY_SEQ_RE.match(ticket_key.strip())
++    match = _KEY_SEQ_RE.fullmatch(ticket_key)
 +    if match is None:
 +        return _SEQ_NO_SORT_FALLBACK
 +    return int(match.group(1))
@@ -524,52 +740,143 @@ index 00000000..5684932a
 +    return summary
 +
 +
++def _read_fd_bounded_regular(fd: int, state_path: Path) -> bytes:
++    """Verify open fd refers to a bounded regular file and read its contents."""
++    st = os.fstat(fd)
++    if not stat.S_ISREG(st.st_mode):
++        msg = f"State file is not a regular file: {state_path}"
++        raise CorruptStateError(msg)
++    chunks: list[bytes] = []
++    total = 0
++    while True:
++        chunk = os.read(fd, 65536)
++        if not chunk:
++            break
++        total += len(chunk)
++        if total > MAX_STATE_FILE_BYTES:
++            msg = f"State file {state_path} exceeds {MAX_STATE_FILE_BYTES} bytes"
++            raise CorruptStateError(msg)
++        chunks.append(chunk)
++    return b"".join(chunks)
++
++
++def _read_state_bytes_nofollow(state_path: Path) -> bytes | None:
++    """Open state_path with O_NOFOLLOW, verify regular file, and read bounded bytes."""
++    for parent in state_path.parents:
++        if parent not in {Path(), Path(parent.anchor)} and parent.is_symlink():
++            msg = f"Symlink parent directory refused for state file: {parent}"
++            raise CorruptStateError(msg)
++    open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
++    try:
++        fd = os.open(state_path, open_flags)
++    except FileNotFoundError:
++        return None
++    except OSError as exc:
++        if exc.errno == errno.ELOOP:
++            msg = f"Symlink refused for state file: {state_path}"
++            raise CorruptStateError(msg) from exc
++        msg = f"Unreadable state file {state_path}: {exc}"
++        raise CorruptStateError(msg) from exc
++
++    try:
++        return _read_fd_bounded_regular(fd, state_path)
++    except OSError as exc:
++        msg = f"Error reading state file {state_path}: {exc}"
++        raise CorruptStateError(msg) from exc
++    finally:
++        os.close(fd)
++
++
++def _validate_ticket_state_entry(ticket_key: object, entry: object, state_path: Path) -> None:
++    """Validate a single persisted ticket entry inside state['tickets']."""
++    if not isinstance(ticket_key, str) or not _KEY_SEQ_RE.fullmatch(ticket_key):
++        msg = f"Corrupt state file {state_path}: invalid ticket key {ticket_key!r}"
++        raise CorruptStateError(msg)
++    if not isinstance(entry, dict):
++        msg = f"Corrupt state file {state_path}: entry for {ticket_key} must be an object"
++        raise CorruptStateError(msg)
++    status = entry.get("status")
++    if not isinstance(status, str) or status not in _VALID_STATE_STATUSES:
++        msg = f"Corrupt state file {state_path}: invalid status for {ticket_key}"
++        raise CorruptStateError(msg)
++    retries = entry.get("retries")
++    if isinstance(retries, bool) or not isinstance(retries, int) or retries < 0:
++        msg = f"Corrupt state file {state_path}: invalid retries for {ticket_key}"
++        raise CorruptStateError(msg)
++    if "reason" in entry and not isinstance(entry["reason"], str):
++        msg = f"Corrupt state file {state_path}: 'reason' for {ticket_key} must be a string"
++        raise CorruptStateError(msg)
++    if "last_error" in entry and not isinstance(entry["last_error"], str):
++        msg = f"Corrupt state file {state_path}: 'last_error' for {ticket_key} must be a string"
++        raise CorruptStateError(msg)
++
++
 +def load_state_file(state_path: Path, *, project: str) -> dict[str, Any]:
-+    """Load and validate the persisted state file, failing closed on corruption."""
-+    if not state_path.exists():
++    """Load and validate the persisted state file, failing closed on corruption or mismatch."""
++    raw_bytes = _read_state_bytes_nofollow(state_path)
++    if raw_bytes is None:
 +        return {"version": 1, "project": project, "tickets": {}}
 +    try:
-+        raw_text = state_path.read_text(encoding="utf-8")
-+        data = json.loads(raw_text)
-+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-+        msg = f"Corrupt or unreadable state file {state_path}: {exc}"
++        data = json.loads(raw_bytes.decode("utf-8"))
++    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
++        msg = f"Corrupt state file {state_path}: {exc}"
 +        raise CorruptStateError(msg) from exc
 +
 +    if not isinstance(data, dict):
 +        msg = f"Corrupt state file {state_path}: top-level JSON must be an object"
 +        raise CorruptStateError(msg)
++    version = data.get("version")
++    if isinstance(version, bool) or not isinstance(version, int) or version != 1:
++        msg = f"Corrupt state file {state_path}: unsupported or missing 'version'"
++        raise CorruptStateError(msg)
++    file_project = data.get("project")
++    if not isinstance(file_project, str) or file_project != project:
++        msg = (
++            f"State file {state_path} project mismatch: expected {project!r}, got {file_project!r}"
++        )
++        raise CorruptStateError(msg)
 +    tickets = data.get("tickets")
 +    if not isinstance(tickets, dict):
 +        msg = f"Corrupt state file {state_path}: 'tickets' must be an object"
 +        raise CorruptStateError(msg)
++    for t_key, entry in tickets.items():
++        _validate_ticket_state_entry(t_key, entry, state_path)
 +    return data
 +
 +
++def _replace_state_file_nosymlink(tmp_path: Path, state_path: Path) -> None:
++    """Atomically replace state_path after re-verifying it is not a symlink."""
++    _reject_symlink_components(state_path, label="--state-file")
++    tmp_path.replace(state_path)
++
++
 +def save_state_file_atomic(state_path: Path, state: dict[str, Any]) -> None:
-+    """Atomically write state JSON to disk with 0600 permissions."""
++    """Atomically write state JSON with O_NOFOLLOW + os.fchmod(fd, 0o600)."""
++    _reject_symlink_components(state_path, label="--state-file")
 +    state_path.parent.mkdir(parents=True, exist_ok=True, mode=STATE_DIR_MODE)
++    parent_st = os.lstat(state_path.parent)
++    if stat.S_ISLNK(parent_st.st_mode) or not stat.S_ISDIR(parent_st.st_mode):
++        msg = f"Invalid state directory: {state_path.parent}"
++        raise ConfigValidationError(msg)
++
 +    payload = json.dumps(state, indent=2, sort_keys=True) + "\n"
-+    fd, tmp_name = tempfile.mkstemp(
-+        prefix=".gate-queue-state-",
-+        suffix=".tmp",
-+        dir=str(state_path.parent),
-+    )
-+    tmp_path = Path(tmp_name)
++    tmp_path = state_path.parent / f".gate-queue-state-{secrets.token_hex(8)}.tmp"
++    open_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
++    fd = os.open(tmp_path, open_flags, STATE_FILE_MODE)
 +    try:
-+        tmp_path.chmod(STATE_FILE_MODE)
++        os.fchmod(fd, STATE_FILE_MODE)
 +        with os.fdopen(fd, "w", encoding="utf-8") as handle:
 +            handle.write(payload)
 +            handle.flush()
 +            os.fsync(handle.fileno())
-+        tmp_path.replace(state_path)
-+        state_path.chmod(STATE_FILE_MODE)
++        _replace_state_file_nosymlink(tmp_path, state_path)
 +    except BaseException:
 +        tmp_path.unlink(missing_ok=True)
 +        raise
 +
 +
 +def _strip_yaml_comment(line: str) -> str:
-+    """Strip unquoted trailing YAML comments from a single line."""
++    """Strip unquoted trailing YAML comments from a single structural YAML line."""
 +    in_single = False
 +    in_double = False
 +    escaped = False
@@ -657,6 +964,135 @@ index 00000000..5684932a
 +
 +
 +_MIN_QUOTED_LEN: Final[int] = 2
++_BLOCK_SCALAR_INDICATORS: Final[frozenset[str]] = frozenset({"|", "|-", "|+", ">", ">-", ">+"})
++_YamlToken = tuple[int, str, str | None]
++
++
++def _detect_block_scalar_header(indent: int, stripped: str) -> tuple[int, str] | None:
++    """Return (parent_indent, indicator) if stripped opens a | / > YAML block scalar."""
++    if stripped.startswith("- "):
++        rest = stripped[1:].lstrip()
++        if rest in _BLOCK_SCALAR_INDICATORS:
++            return (indent, rest)
++        c_idx = _find_unquoted_colon(rest)
++        if c_idx != -1:
++            val_part = rest[c_idx + 1 :].strip()
++            if val_part in _BLOCK_SCALAR_INDICATORS:
++                key_indent = indent + (len(stripped) - len(rest))
++                return (key_indent, val_part)
++        return None
++
++    c_idx = _find_unquoted_colon(stripped)
++    if c_idx != -1:
++        val_part = stripped[c_idx + 1 :].strip()
++        if val_part in _BLOCK_SCALAR_INDICATORS:
++            return (indent, val_part)
++    return None
++
++
++def _fold_block_lines(lines: list[str]) -> str:
++    """Join folded ('>' / '>-' / '>+') YAML block scalar lines preserving blank paragraphs."""
++    if not lines:
++        return ""
++    paragraphs: list[str] = []
++    run: list[str] = []
++    for item in lines:
++        if item == "":
++            if run:
++                paragraphs.append(" ".join(run))
++                run = []
++            paragraphs.append("")
++        else:
++            run.append(item)
++    if run:
++        paragraphs.append(" ".join(run))
++    out: list[str] = []
++    for idx, part in enumerate(paragraphs):
++        if idx > 0:
++            out.append("\n")
++        if part:
++            out.append(part)
++    return "".join(out)
++
++
++def _find_block_scalar_indent(
++    raw_lines: list[str],
++    start_idx: int,
++    parent_indent: int,
++) -> tuple[int | None, int]:
++    """Locate content indentation of the first non-blank line under a YAML block scalar."""
++    probe = start_idx
++    while probe < len(raw_lines):
++        raw = raw_lines[probe]
++        if raw.strip(" ") == "":
++            probe += 1
++            continue
++        lead = len(raw) - len(raw.lstrip(" "))
++        return (lead if lead > parent_indent else None, probe)
++    return (None, probe)
++
++
++def _consume_raw_block_scalar(
++    raw_lines: list[str],
++    start_idx: int,
++    parent_indent: int,
++    indicator: str,
++) -> tuple[str, int]:
++    """Consume raw indented lines under a YAML block scalar before comment/blank stripping."""
++    block_indent, probe = _find_block_scalar_indent(raw_lines, start_idx, parent_indent)
++    if block_indent is None:
++        return ("", probe)
++
++    collected: list[str] = []
++    idx = start_idx
++    while idx < len(raw_lines):
++        raw = raw_lines[idx]
++        if raw.strip(" ") == "" and len(raw) <= block_indent:
++            collected.append("")
++            idx += 1
++            continue
++        lead = len(raw) - len(raw.lstrip(" "))
++        if lead < block_indent:
++            break
++        collected.append(raw[block_indent:])
++        idx += 1
++
++    if not indicator.endswith("+"):
++        while collected and collected[-1] == "":
++            collected.pop()
++
++    if indicator.startswith("|"):
++        text = "\n".join(collected)
++        if indicator.endswith("+") and collected:
++            text += "\n"
++        return (text, idx)
++    return (_fold_block_lines(collected), idx)
++
++
++def _tokenize_yaml_lines(text: str) -> list[_YamlToken]:
++    """Tokenize YAML lines, preserving raw Markdown/comments inside | / > block scalars."""
++    raw_lines = text.splitlines()
++    tokens: list[_YamlToken] = []
++    idx = 0
++    while idx < len(raw_lines):
++        no_comment = _strip_yaml_comment(raw_lines[idx])
++        stripped = no_comment.strip()
++        if not stripped or stripped in {"---", "..."}:
++            idx += 1
++            continue
++        indent = len(no_comment) - len(no_comment.lstrip(" "))
++        block_hdr = _detect_block_scalar_header(indent, stripped)
++        if block_hdr is not None:
++            parent_indent, indicator = block_hdr
++            block_val, next_idx = _consume_raw_block_scalar(
++                raw_lines, idx + 1, parent_indent, indicator
++            )
++            tokens.append((indent, stripped, block_val))
++            idx = next_idx
++        else:
++            tokens.append((indent, stripped, None))
++            idx += 1
++    return tokens
 +
 +
 +def _parse_yaml_scalar(raw: str, *, depth: int) -> Any:  # noqa: ANN401, C901, PLR0911, PLR0912
@@ -692,15 +1128,15 @@ index 00000000..5684932a
 +            k = str(_parse_yaml_scalar(part[:c_idx], depth=depth + 1) or "")
 +            out[k] = _parse_yaml_scalar(part[c_idx + 1 :], depth=depth + 1)
 +        return out
-+    if _INT_RE.match(val):
++    if _INT_RE.fullmatch(val):
 +        return int(val)
-+    if _FLOAT_RE.match(val):
++    if _FLOAT_RE.fullmatch(val):
 +        return float(val)
 +    return val
 +
 +
 +def _parse_yaml_block(
-+    lines: list[tuple[int, str]],
++    tokens: list[_YamlToken],
 +    idx: int,
 +    indent: int,
 +    *,
@@ -710,19 +1146,20 @@ index 00000000..5684932a
 +    if depth > _MAX_YAML_DEPTH:
 +        msg = "YAML block nesting exceeded maximum depth"
 +        raise McpTransportError(msg)
-+    if idx >= len(lines):
++    if idx >= len(tokens):
 +        return ({}, idx)
-+    _, first_text = lines[idx]
++    _, first_text, _ = tokens[idx]
 +    if first_text.startswith("- ") or first_text == "-":
-+        return _parse_yaml_seq(lines, idx, indent, depth=depth)
-+    return _parse_yaml_map(lines, idx, indent, depth=depth)
++        return _parse_yaml_seq(tokens, idx, indent, depth=depth)
++    return _parse_yaml_map(tokens, idx, indent, depth=depth)
 +
 +
-+def _parse_yaml_seq_mapping_item(
-+    lines: list[tuple[int, str]],
++def _parse_yaml_seq_mapping_item(  # noqa: PLR0913
++    tokens: list[_YamlToken],
 +    idx: int,
 +    line_indent: int,
 +    rest: str,
++    block_val: str | None,
 +    *,
 +    depth: int,
 +) -> tuple[dict[str, Any], int]:
@@ -731,22 +1168,22 @@ index 00000000..5684932a
 +    key = str(_parse_yaml_scalar(rest[:c_idx], depth=depth + 1) or "")
 +    val_part = rest[c_idx + 1 :].strip()
 +    entry: dict[str, Any] = {}
-+    if val_part in _BLOCK_SCALAR_INDICATORS:
-+        entry[key], idx = _consume_yaml_block_scalar(lines, idx, line_indent, val_part)
++    if block_val is not None:
++        entry[key] = block_val
 +    elif val_part:
 +        entry[key] = _parse_yaml_scalar(val_part, depth=depth + 1)
-+    elif idx < len(lines) and lines[idx][0] > line_indent + 1:
-+        entry[key], idx = _parse_yaml_block(lines, idx, lines[idx][0], depth=depth + 1)
++    elif idx < len(tokens) and tokens[idx][0] > line_indent + 1:
++        entry[key], idx = _parse_yaml_block(tokens, idx, tokens[idx][0], depth=depth + 1)
 +    else:
 +        entry[key] = None
-+    if idx < len(lines) and lines[idx][0] > line_indent:
-+        extra, idx = _parse_yaml_map(lines, idx, lines[idx][0], depth=depth + 1)
++    if idx < len(tokens) and tokens[idx][0] > line_indent:
++        extra, idx = _parse_yaml_map(tokens, idx, tokens[idx][0], depth=depth + 1)
 +        entry.update(extra)
 +    return (entry, idx)
 +
 +
 +def _parse_yaml_seq(
-+    lines: list[tuple[int, str]],
++    tokens: list[_YamlToken],
 +    idx: int,
 +    indent: int,
 +    *,
@@ -754,23 +1191,26 @@ index 00000000..5684932a
 +) -> tuple[list[Any], int]:
 +    """Parse a YAML block sequence starting at (idx, indent)."""
 +    items: list[Any] = []
-+    while idx < len(lines):
-+        line_indent, text = lines[idx]
++    while idx < len(tokens):
++        line_indent, text, block_val = tokens[idx]
 +        if line_indent != indent or not (text.startswith("- ") or text == "-"):
 +            break
 +        rest = text[1:].lstrip()
 +        idx += 1
 +        if not rest:
-+            if idx < len(lines) and lines[idx][0] > line_indent:
-+                child, idx = _parse_yaml_block(lines, idx, lines[idx][0], depth=depth + 1)
++            if idx < len(tokens) and tokens[idx][0] > line_indent:
++                child, idx = _parse_yaml_block(tokens, idx, tokens[idx][0], depth=depth + 1)
 +                items.append(child)
 +            else:
 +                items.append(None)
 +            continue
++        if rest in _BLOCK_SCALAR_INDICATORS and block_val is not None:
++            items.append(block_val)
++            continue
 +        c_idx = _find_unquoted_colon(rest)
 +        if c_idx != -1:
 +            entry, idx = _parse_yaml_seq_mapping_item(
-+                lines, idx, line_indent, rest, depth=depth
++                tokens, idx, line_indent, rest, block_val, depth=depth
 +            )
 +            items.append(entry)
 +        else:
@@ -778,28 +1218,8 @@ index 00000000..5684932a
 +    return (items, idx)
 +
 +
-+_BLOCK_SCALAR_INDICATORS: Final[frozenset[str]] = frozenset(
-+    {"|", "|-", "|+", ">", ">-", ">+"}
-+)
-+
-+
-+def _consume_yaml_block_scalar(
-+    lines: list[tuple[int, str]],
-+    idx: int,
-+    parent_indent: int,
-+    indicator: str,
-+) -> tuple[str, int]:
-+    """Consume indented lines under a YAML block scalar indicator (| / >)."""
-+    collected: list[str] = []
-+    while idx < len(lines) and lines[idx][0] > parent_indent:
-+        collected.append(lines[idx][1])
-+        idx += 1
-+    joiner = "\n" if indicator.startswith("|") else " "
-+    return (joiner.join(collected), idx)
-+
-+
 +def _parse_yaml_map(
-+    lines: list[tuple[int, str]],
++    tokens: list[_YamlToken],
 +    idx: int,
 +    indent: int,
 +    *,
@@ -807,8 +1227,8 @@ index 00000000..5684932a
 +) -> tuple[dict[str, Any], int]:
 +    """Parse a YAML block mapping starting at (idx, indent)."""
 +    mapping: dict[str, Any] = {}
-+    while idx < len(lines):
-+        line_indent, text = lines[idx]
++    while idx < len(tokens):
++        line_indent, text, block_val = tokens[idx]
 +        if line_indent != indent or text.startswith("- ") or text == "-":
 +            break
 +        c_idx = _find_unquoted_colon(text)
@@ -818,16 +1238,18 @@ index 00000000..5684932a
 +        key = str(_parse_yaml_scalar(text[:c_idx], depth=depth + 1) or "")
 +        val_part = text[c_idx + 1 :].strip()
 +        idx += 1
-+        if val_part in _BLOCK_SCALAR_INDICATORS:
-+            mapping[key], idx = _consume_yaml_block_scalar(lines, idx, line_indent, val_part)
++        if block_val is not None:
++            mapping[key] = block_val
 +        elif val_part:
 +            mapping[key] = _parse_yaml_scalar(val_part, depth=depth + 1)
-+        elif idx < len(lines) and lines[idx][0] > line_indent:
-+            mapping[key], idx = _parse_yaml_block(lines, idx, lines[idx][0], depth=depth + 1)
-+        elif idx < len(lines) and lines[idx][0] == line_indent and (
-+            lines[idx][1].startswith("- ") or lines[idx][1] == "-"
++        elif idx < len(tokens) and tokens[idx][0] > line_indent:
++            mapping[key], idx = _parse_yaml_block(tokens, idx, tokens[idx][0], depth=depth + 1)
++        elif (
++            idx < len(tokens)
++            and tokens[idx][0] == line_indent
++            and (tokens[idx][1].startswith("- ") or tokens[idx][1] == "-")
 +        ):
-+            mapping[key], idx = _parse_yaml_seq(lines, idx, line_indent, depth=depth + 1)
++            mapping[key], idx = _parse_yaml_seq(tokens, idx, line_indent, depth=depth + 1)
 +        else:
 +            mapping[key] = None
 +    return (mapping, idx)
@@ -835,17 +1257,10 @@ index 00000000..5684932a
 +
 +def parse_inline_safe_yaml(text: str) -> Any:  # noqa: ANN401 - mirrors json.loads return
 +    """Parse bounded InlineSafeDumper YAML subset into Python dicts/lists/scalars."""
-+    cleaned: list[tuple[int, str]] = []
-+    for raw_line in text.splitlines():
-+        no_comment = _strip_yaml_comment(raw_line)
-+        stripped = no_comment.strip()
-+        if not stripped or stripped in {"---", "..."}:
-+            continue
-+        indent = len(no_comment) - len(no_comment.lstrip(" "))
-+        cleaned.append((indent, stripped))
-+    if not cleaned:
++    tokens = _tokenize_yaml_lines(text)
++    if not tokens:
 +        return {}
-+    parsed, _ = _parse_yaml_block(cleaned, 0, cleaned[0][0], depth=0)
++    parsed, _ = _parse_yaml_block(tokens, 0, tokens[0][0], depth=0)
 +    return parsed
 +
 +
@@ -872,9 +1287,7 @@ index 00000000..5684932a
 +    normalized = raw_body.replace("\r\n", "\n")
 +    last_payload: dict[str, Any] | None = None
 +    for block in normalized.split("\n\n"):
-+        data_lines = [
-+            line[5:].lstrip() for line in block.split("\n") if line.startswith("data:")
-+        ]
++        data_lines = [line[5:].lstrip() for line in block.split("\n") if line.startswith("data:")]
 +        if not data_lines:
 +            continue
 +        raw_json = "\n".join(data_lines).strip()
@@ -967,7 +1380,7 @@ index 00000000..5684932a
 +    ) -> None:
 +        """Initialize the MCP HTTP client with validated URL and bearer token."""
 +        self.base_url = validate_base_url(base_url)
-+        self._token = token
++        self._token = validate_bearer_token(token)
 +        self.timeout = timeout
 +        self.max_response_bytes = max_response_bytes
 +        self._sleep_fn = sleep_fn
@@ -998,7 +1411,7 @@ index 00000000..5684932a
 +        try:
 +            parsed = json.loads(raw_text)
 +        except json.JSONDecodeError as exc:
-+            msg = f"Invalid JSON from MCP server: {exc}"
++            msg = self.redact(f"Invalid JSON from MCP server: {exc}")
 +            raise McpTransportError(msg) from exc
 +        if not isinstance(parsed, dict):
 +            msg = "MCP JSON-RPC response must be a JSON object"
@@ -1006,12 +1419,13 @@ index 00000000..5684932a
 +        return parsed
 +
 +    def _send_rpc(self, payload: dict[str, Any], label: str) -> dict[str, Any]:
-+        """Send a JSON-RPC request or notification with 429/503 retries."""
++        """Send a JSON-RPC request or notification with 429/503 retries and redaction."""
 +        body = json.dumps(payload).encode("utf-8")
 +        req_id_raw = payload.get("id")
 +        req_id = int(req_id_raw) if isinstance(req_id_raw, int) else None
 +
-+        for attempt in range(MAX_HTTP_RETRIES + 1):
++        attempt = 0
++        while True:
 +            headers = {
 +                "Content-Type": "application/json",
 +                "Accept": "application/json, text/event-stream",
@@ -1034,19 +1448,23 @@ index 00000000..5684932a
 +                        self.session_id = sid
 +                    content_type = str(resp.headers.get("Content-Type", "")).lower()
 +                    raw_bytes = resp.read(self.max_response_bytes + 1)
-+                    return self._decode_response(raw_bytes, content_type, label, req_id)
 +            except urllib.error.HTTPError as exc:
 +                if exc.code in RETRYABLE_HTTP_CODES and attempt < MAX_HTTP_RETRIES:
-+                    delay = self._compute_backoff(attempt, exc.headers.get("Retry-After"))
++                    retry_after = exc.headers.get("Retry-After") if exc.headers else None
++                    exc.close()
++                    delay = self._compute_backoff(attempt, retry_after)
 +                    self._sleep_fn(delay)
++                    attempt += 1
 +                    continue
 +                raise
 +            except urllib.error.URLError as exc:
 +                err_msg = self.redact(f"Network error calling {label}: {exc.reason}")
 +                raise McpTransportError(err_msg) from exc
++            except (TimeoutError, http.client.HTTPException, OSError, ValueError) as exc:
++                err_msg = self.redact(f"Transport error calling {label}: {exc}")
++                raise McpTransportError(err_msg) from exc
 +
-+        msg = f"Exhausted {MAX_HTTP_RETRIES} retries calling {label}"
-+        raise McpTransportError(msg)
++            return self._decode_response(raw_bytes, content_type, label, req_id)
 +
 +    def _initialize_session(self) -> None:
 +        """Perform MCP initialize handshake and notifications/initialized."""
@@ -1064,15 +1482,14 @@ index 00000000..5684932a
 +        try:
 +            rpc_resp = self._send_rpc(init_payload, "initialize")
 +            if "error" in rpc_resp and rpc_resp["error"] is not None:
-+                err_msg = self.redact(
-+                    f"MCP initialize error: {json.dumps(rpc_resp['error'])}"
-+                )
++                err_msg = self.redact(f"MCP initialize error: {json.dumps(rpc_resp['error'])}")
 +                raise McpToolError(err_msg)
 +            self._send_rpc(
 +                {"jsonrpc": "2.0", "method": "notifications/initialized"},
 +                "notifications/initialized",
 +            )
 +        except urllib.error.HTTPError as exc:
++            exc.close()
 +            err_msg = self.redact(f"HTTP {exc.code} during MCP initialize: {exc.reason}")
 +            raise McpTransportError(err_msg) from exc
 +
@@ -1081,7 +1498,8 @@ index 00000000..5684932a
 +        if self.session_id is None:
 +            self._initialize_session()
 +
-+        for reinit_attempt in range(2):
++        reinit_done = False
++        while True:
 +            self._request_id += 1
 +            payload: dict[str, Any] = {
 +                "jsonrpc": "2.0",
@@ -1093,15 +1511,16 @@ index 00000000..5684932a
 +                rpc_payload = self._send_rpc(payload, tool_name)
 +                return _extract_mcp_tool_result(rpc_payload, self._token)
 +            except urllib.error.HTTPError as exc:
-+                if exc.code == HTTP_NOT_FOUND and reinit_attempt == 0 and self.session_id:
++                code = exc.code
++                reason = exc.reason
++                exc.close()
++                if code == HTTP_NOT_FOUND and not reinit_done and self.session_id:
++                    reinit_done = True
 +                    self.session_id = None
 +                    self._initialize_session()
 +                    continue
-+                err_msg = self.redact(f"HTTP {exc.code} calling {tool_name}: {exc.reason}")
++                err_msg = self.redact(f"HTTP {code} calling {tool_name}: {reason}")
 +                raise McpTransportError(err_msg) from exc
-+
-+        msg = f"Failed to call {tool_name} after session re-initialization"
-+        raise McpTransportError(msg)
 +
 +    @staticmethod
 +    def _compute_backoff(attempt: int, retry_after_header: str | None) -> float:
@@ -1142,6 +1561,25 @@ index 00000000..5684932a
 +    return ""
 +
 +
++def _collect_matching_page_items(
++    items: list[Any],
++    prefixes: Sequence[str],
++    seen_keys: set[str],
++    matches: list[dict[str, Any]],
++) -> None:
++    """Append unique prefix-matching ticket dicts from a single search_tickets page."""
++    for raw_item in items:
++        if not isinstance(raw_item, dict):
++            continue
++        key = str(raw_item.get("key", "")).strip()
++        if not key or key in seen_keys:
++            continue
++        summary = _extract_summary(raw_item)
++        if any(summary.startswith(prefix) for prefix in prefixes):
++            seen_keys.add(key)
++            matches.append(raw_item)
++
++
 +def _fetch_cancelled_candidates(
 +    client: McpHttpClient,
 +    *,
@@ -1151,6 +1589,7 @@ index 00000000..5684932a
 +    """Fetch and sort Cancelled tickets matching any leading queue prefix."""
 +    matches: list[dict[str, Any]] = []
 +    seen_keys: set[str] = set()
++    seen_cursors: set[str] = set()
 +    cursor: str | None = None
 +
 +    while True:
@@ -1165,23 +1604,19 @@ index 00000000..5684932a
 +            args["cursor"] = cursor
 +        res = client.call_tool("search_tickets", args)
 +        _assert_structured_response(res, "search_tickets")
-+        items = res.get("items", [])
++        items = res.get("items")
 +        if not isinstance(items, list):
-+            break
-+        for raw_item in items:
-+            if not isinstance(raw_item, dict):
-+                continue
-+            key = str(raw_item.get("key", "")).strip()
-+            if not key or key in seen_keys:
-+                continue
-+            summary = _extract_summary(raw_item)
-+            if any(summary.startswith(prefix) for prefix in prefixes):
-+                seen_keys.add(key)
-+                matches.append(raw_item)
-+        next_cursor = res.get("next_cursor") or res.get("cursor")
++            msg = "Malformed search_tickets response: 'items' must be a list"
++            raise McpTransportError(msg)
++        _collect_matching_page_items(items, prefixes, seen_keys, matches)
++        next_cursor = str(res.get("next_cursor") or res.get("cursor") or "").strip()
 +        if not next_cursor or not items:
 +            break
-+        cursor = str(next_cursor)
++        if next_cursor in seen_cursors:
++            msg = f"Pagination cursor loop detected in search_tickets: {client.redact(next_cursor)}"
++            raise McpTransportError(msg)
++        seen_cursors.add(next_cursor)
++        cursor = next_cursor
 +
 +    matches.sort(
 +        key=lambda item: (
@@ -1199,7 +1634,7 @@ index 00000000..5684932a
 +    poll_seconds: int,
 +    sleep_fn: Callable[[float], None],
 +) -> None:
-+    """Enforce concurrency = 1 by waiting until gate_status='pending' total == 0."""
++    """Enforce concurrency = 1 by failing closed on schema errors and waiting for 0 pending."""
 +    for _ in range(_MAX_PENDING_POLLS):
 +        res = client.call_tool(
 +            "search_tickets",
@@ -1211,10 +1646,18 @@ index 00000000..5684932a
 +            },
 +        )
 +        _assert_structured_response(res, "search_tickets")
-+        total = int(res.get("total", 0) or 0)
-+        items = res.get("items", [])
-+        has_items = isinstance(items, list) and len(items) > 0
-+        if total == 0 and not has_items:
++        if "total" not in res or "items" not in res:
++            msg = "Malformed search_tickets pending-gate response: missing 'total' or 'items'"
++            raise McpTransportError(msg)
++        raw_total = res["total"]
++        if isinstance(raw_total, bool) or not isinstance(raw_total, int) or raw_total < 0:
++            msg = f"Malformed search_tickets pending-gate response: invalid 'total' {raw_total!r}"
++            raise McpTransportError(msg)
++        items = res["items"]
++        if not isinstance(items, list):
++            msg = "Malformed search_tickets pending-gate response: 'items' must be a list"
++            raise McpTransportError(msg)
++        if raw_total == 0 and len(items) == 0:
 +            return
 +        sleep_fn(float(poll_seconds))
 +    msg = f"Timed out waiting for pending gates in project {project} to clear"
@@ -1222,16 +1665,38 @@ index 00000000..5684932a
 +
 +
 +def _is_gate_pending_ticket(issue: dict[str, Any]) -> bool:
-+    """Return True if a read_ticket payload indicates an active pending gate."""
++    """Return True if a ticket/complete_work payload indicates an active pending gate."""
 +    gate_status = str(issue.get("gate_status", "")).strip().lower()
 +    if gate_status == "pending":
 +        return True
 +    gate = issue.get("gate")
++    if isinstance(gate, str) and gate.strip().lower() == "pending":
++        return True
 +    if isinstance(gate, dict):
 +        status = str(gate.get("status", "")).strip().lower()
 +        if status == "pending":
 +            return True
 +    return str(issue.get("status", "")).strip().lower() == "pending_gate"
++
++
++def _has_rejected_gate_verdict(payload: dict[str, Any]) -> bool:
++    """Return True if payload indicates NEEDS_WORK or failed gate verdict."""
++    top_rejected = (
++        str(payload.get("verdict", "")).strip().upper() == "NEEDS_WORK"
++        or str(payload.get("gate_status", "")).strip().lower() in _REJECTED_GATE_STATES
++    )
++    if top_rejected:
++        return True
++    gate = payload.get("gate")
++    if isinstance(gate, str):
++        return gate.strip().lower() in _REJECTED_GATE_STATES
++    if isinstance(gate, dict):
++        return (
++            str(gate.get("verdict", "")).strip().upper() == "NEEDS_WORK"
++            or str(gate.get("status", "")).strip().lower() in _REJECTED_GATE_STATES
++            or gate.get("passed") is False
++        )
++    return False
 +
 +
 +def _poll_until_gate_settles(
@@ -1248,19 +1713,21 @@ index 00000000..5684932a
 +        _assert_structured_response(ticket, "read_ticket")
 +        if _is_gate_pending_ticket(ticket):
 +            continue
++        if _has_rejected_gate_verdict(ticket):
++            return "bounced"
 +        state_name = _extract_state_name(ticket)
 +        return "done" if state_name.lower() == "done" else "bounced"
 +    return "bounced"
 +
 +
 +def _build_complete_work_args(*, ticket_key: str, qa_root: Path) -> dict[str, Any]:
-+    """Build complete_work payload avoiding 422 traps on RC report smuggling."""
++    """Build complete_work payload without RC report smuggling or fabricated CI URLs."""
 +    artifacts, ci_url, rc_info, rc_body = discover_qa_artifacts(qa_root, ticket_key)
 +    has_valid_rc = rc_info is not None and rc_body is not None
 +    filtered_artifacts = (
 +        artifacts
 +        if has_valid_rc
-+        else [item for item in artifacts if not item.endswith("/reality-checker-report.md")]
++        else [item for item in artifacts if not item.lower().endswith("/reality-checker-report.md")]
 +    )
 +    summary_text = (
 +        rc_body
@@ -1274,9 +1741,9 @@ index 00000000..5684932a
 +        "identifier": ticket_key,
 +        "summary": summary_text,
 +    }
-+    if filtered_artifacts:
++    if filtered_artifacts and ci_url is not None:
 +        proof: dict[str, Any] = {
-+            "ci_run_url": ci_url or _DEFAULT_CI_RUN_URL,
++            "ci_run_url": ci_url,
 +            "artifacts": filtered_artifacts,
 +        }
 +        if has_valid_rc:
@@ -1335,13 +1802,15 @@ index 00000000..5684932a
 +        return "bounced"
 +
 +    outcome: str
-+    if str(res.get("status", "")).lower() == "pending_gate":
++    if _is_gate_pending_ticket(res):
 +        outcome = _poll_until_gate_settles(
 +            client,
 +            ticket_key=ticket_key,
 +            poll_seconds=config.poll_seconds,
 +            sleep_fn=sleep_fn,
 +        )
++    elif _has_rejected_gate_verdict(res):
++        outcome = "bounced"
 +    elif _extract_state_name(res).lower() == "done":
 +        outcome = "done"
 +    else:
@@ -1511,9 +1980,15 @@ index 00000000..5684932a
 +        sys.stderr.write(f"Configuration error: {exc}\n")
 +        return 2
 +
-+    token = os.environ.get(token_env, "").strip()
-+    if not token:
++    raw_token = os.environ.get(token_env, "")
++    if not raw_token:
 +        sys.stderr.write(f"Missing bearer token in environment variable {token_env}\n")
++        return 2
++
++    try:
++        token = validate_bearer_token(raw_token)
++    except ConfigValidationError as exc:
++        sys.stderr.write(f"Configuration error: {exc}\n")
 +        return 2
 +
 +    client = McpHttpClient(base_url=base_url, token=token)
@@ -1527,25 +2002,29 @@ index 00000000..5684932a
 +    return 0
 +
 +
-+if __name__ == "__main__":
++if __name__ == "__main__":  # pragma: no cover
 +    sys.exit(main())
 diff --git a/scripts/tests/test_drain_cancelled_gate_queue.py b/scripts/tests/test_drain_cancelled_gate_queue.py
 new file mode 100644
-index 00000000..91eee980
+index 00000000..d6bd61c5
 --- /dev/null
 +++ b/scripts/tests/test_drain_cancelled_gate_queue.py
-@@ -0,0 +1,976 @@
+@@ -0,0 +1,1554 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Unit tests for scripts.drain_cancelled_gate_queue."""
 +
 +from __future__ import annotations
 +
++import ast
 +import email.message
 +import http.client
++import http.server
 +import io
 +import json
 +import stat
++import sys
++import threading
 +import urllib.error
 +import urllib.request
 +from pathlib import Path
@@ -1553,28 +2032,30 @@ index 00000000..91eee980
 +
 +import pytest
 +
++from kanban.issues.proof import validate_reality_checker_report
 +from scripts import drain_cancelled_gate_queue as mod
 +
 +_VALID_RC_REPORT = """# Integration Agent Reality-Based Report
 +
 +## Reality Check Validation
-+All checks passed.
-+verdict: READY
-+grade: A
++All checks passed across unit, integration, and security gates.
 +
 +## Complete System Evidence
-+Evidence verified.
++Evidence verified with exact hashes and test outputs.
 +
 +## Integration Testing Results
-+14 passed.
++24 passed with 0 warnings.
 +
 +## Comprehensive Issue Assessment
-+No blocking issues.
++No blocking or medium issues remain.
 +
 +## Realistic Quality Certification
-+Certified READY grade A.
++Verdict: READY
++Grade: A
++Fail-closed and fail-safe invariants verified.
 +
 +## Deployment Readiness Assessment
++Production Readiness: READY
 +Ready for deployment.
 +"""
 +
@@ -1666,8 +2147,223 @@ index 00000000..91eee980
 +    )
 +
 +
-+def test_validate_base_url_https_and_loopback() -> None:
-+    """HTTPS is required for non-loopback; HTTP is allowed only for loopback."""
++def test_script_imports_strictly_python_stdlib() -> None:
++    """scripts/drain_cancelled_gate_queue.py must remain 100% pure Python stdlib."""
++    source_path = Path(mod.__file__)
++    tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
++    for node in ast.walk(tree):
++        if isinstance(node, ast.Import):
++            for alias in node.names:
++                top = alias.name.split(".", 1)[0]
++                assert top in sys.stdlib_module_names, f"Non-stdlib import: {alias.name}"
++        elif isinstance(node, ast.ImportFrom):
++            assert node.level == 0, "Relative imports forbidden in standalone stdlib script"
++            assert node.module is not None
++            top = node.module.split(".", 1)[0]
++            assert top in sys.stdlib_module_names, f"Non-stdlib import: {node.module}"
++
++
++def test_rc_report_validation_parity_with_kanban_proof() -> None:
++    """RC report validation aligns with kanban.issues.proof.validate_reality_checker_report."""
++    validate_reality_checker_report(_VALID_RC_REPORT, require_ready=True)
++    assert mod.is_valid_rc_report_body(_VALID_RC_REPORT) is True
++    assert mod.parse_ready_rc_report(_VALID_RC_REPORT) == {"verdict": "READY", "grade": "A"}
++
++    # Emoji H2 headings, bolded fields, HTML comments, and 3-char fences (proof.py parity)
++    rich_parity_valid = """# Integration Agent Reality-Based Report
++
++## 🔍 Reality Check Validation
++<!-- NEEDS_WORK Grade: F in comment -->
++Checked.
++
++## 📦 Complete System Evidence
++```markdown
++## Realistic Quality Certification
++Verdict: NEEDS_WORK
++Grade: F
++```
++Evidence attached.
++
++## 🧪 Integration Testing Results
++~~~text
++Grade: F
++NOT READY
++~~~
++All green.
++
++## 📋 Comprehensive Issue Assessment
++<!-- multi-line comment
++NEEDS_WORK
++Grade: D
++-->
++Zero regressions.
++
++## ✅ Realistic Quality Certification
++- **Verdict**: **READY**
++- **Overall Quality Rating**: **A+**
++
++## 🚀 Deployment Readiness Assessment
++**Deployment Status**: **READY**
++"""
++    validate_reality_checker_report(rich_parity_valid, require_ready=True)
++    assert mod.parse_ready_rc_report(rich_parity_valid) == {"verdict": "READY", "grade": "A+"}
++
++    # 4-backtick outer fence containing nested 3-backtick inner fence does not close early
++    four_backtick_valid = rich_parity_valid.replace(
++        "```markdown\n## Realistic Quality Certification\nVerdict: NEEDS_WORK\nGrade: F\n```",
++        "````markdown\n```\n## Realistic Quality Certification\n"
++        "Verdict: NEEDS_WORK\nGrade: F\n```\n````",
++    )
++    assert mod.parse_ready_rc_report(four_backtick_valid) == {"verdict": "READY", "grade": "A+"}
++
++    # Inline HTML comment followed by fence on same line + table non-passing grade rejected
++    post_comment_fence_valid = _VALID_RC_REPORT.replace(
++        "Verdict: READY\nGrade: A",
++        "<!-- note --> ```\nNEEDS_WORK\n```\nVerdict: READY\nGrade: A-",
++    )
++    validate_reality_checker_report(post_comment_fence_valid, require_ready=True)
++    assert mod.parse_ready_rc_report(post_comment_fence_valid) == {
++        "verdict": "READY",
++        "grade": "A-",
++    }
++    table_contradict = _VALID_RC_REPORT + "\n| **Grade** | `C+` |\n"
++    assert mod.is_valid_rc_report_body(table_contradict) is False
++
++    # Inline single-line backtick code span does NOT swallow subsequent contradictions
++    inline_code_fail = _VALID_RC_REPORT.replace(
++        "Fail-closed and fail-safe invariants verified.",
++        "```inline span```\nNEEDS_WORK",
++    )
++    assert mod.is_valid_rc_report_body(inline_code_fail) is False
++
++    # READY/A in Reality Check Validation does NOT rescue missing/bad certification section
++    early_section_smuggle = """# Integration Agent Reality-Based Report
++
++## Reality Check Validation
++Verdict: READY
++Grade: A
++
++## Complete System Evidence
++Evidence.
++
++## Integration Testing Results
++Tests.
++
++## Comprehensive Issue Assessment
++Issues.
++
++## Realistic Quality Certification
++Assessment complete without structured verdict or grade.
++
++## Deployment Readiness Assessment
++Deployment notes only.
++"""
++    with pytest.raises(ValueError, match="READY"):
++        validate_reality_checker_report(early_section_smuggle, require_ready=True)
++    assert mod.is_valid_rc_report_body(early_section_smuggle) is False
++
++    # Contradiction markers (multi-word \s+, hyphens, FAIL-GATE, NFKC/Cf zero-width evasion)
++    for bad_marker in (
++        "NOT  READY",
++        "NOT\nREADY",
++        "NOT-READY",
++        "NOT_READY",
++        "NEEDS\nWORK",
++        "NEEDS-WORK",
++        "NEEDS_WORK",
++        "FAIL",
++        "FAIL-GATE",
++        "FAILED",
++        "HOLD",
++        "BLOCKED",
++        "REJECT",
++        "REJECTED",
++        "NEEDS_W\u200bORK",
++        "\uff2e\uff25\uff25\uff24\uff33_\uff37\uff2f\uff32\uff2b",
++    ):
++        poisoned = _VALID_RC_REPORT + f"\nNote: {bad_marker}\n"
++        assert mod.is_valid_rc_report_body(poisoned) is False, f"Failed to reject {bad_marker!r}"
++
++    # Non-passing grades (plain, bold, backtick, bracket, table, bullet) rejected even with READY
++    for bad_grade_line in (
++        "Grade: B+",
++        "**Grade:** `F`",
++        "| Grade | C+ |",
++        "Overall Quality Rating: [D]",
++        "- **Grade** C",
++    ):
++        bad_grade_doc = _VALID_RC_REPORT.replace("Grade: A", bad_grade_line)
++        assert mod.is_valid_rc_report_body(bad_grade_doc) is False
++
++    # Missing READY status when grade A is present
++    no_ready_doc = _VALID_RC_REPORT.replace("Verdict: READY", "Observation: complete").replace(
++        "Production Readiness: READY", "Notes: nominal"
++    )
++    with pytest.raises(ValueError, match="READY"):
++        validate_reality_checker_report(no_ready_doc, require_ready=True)
++    assert mod.is_valid_rc_report_body(no_ready_doc) is False
++
++
++def test_nested_rc_ignored_and_ci_url_hardening(tmp_path: Path) -> None:
++    """Nested reality-checker-report.md is ignored; CI URL enforces <=2048 & no bare fallback."""
++    qa_root = tmp_path / "docs" / "qa"
++    nested_dir = qa_root / "KAN-20" / "archive"
++    nested_dir.mkdir(parents=True)
++    (nested_dir / "reality-checker-report.md").write_text(_VALID_RC_REPORT, encoding="utf-8")
++    # Also add case-variant smuggled artifact name and trailing-punctuation URL + CI run URL
++    (qa_root / "KAN-20" / "Reality-Checker-Report.md").write_text("draft", encoding="utf-8")
++    (qa_root / "KAN-20" / "message-to-reality-checker.md").write_text(
++        "Repo homepage https://github.com/ThumbsUp-HQ/kanban and root https://dash.hackedyour.info/.\n",
++        encoding="utf-8",
++    )
++    (qa_root / "KAN-20" / "unit-test-results.txt").write_text(
++        "Verified in https://github.com/ThumbsUp-HQ/kanban/actions/runs/987654321.\n",
++        encoding="utf-8",
++    )
++
++    assert mod.has_reality_checker_report(qa_root, "KAN-20") is False
++    artifacts, ci_url, rc_info, rc_body = mod.discover_qa_artifacts(qa_root, "KAN-20")
++    assert rc_info is None
++    assert rc_body is None
++    # Trailing '.' stripped and /actions/runs/ preferred
++    assert ci_url == "https://github.com/ThumbsUp-HQ/kanban/actions/runs/987654321"
++    assert any(a.endswith("archive/reality-checker-report.md") for a in artifacts)
++
++    # _build_complete_work_args strips BOTH nested and case-variant reality-checker-report.md
++    cw_args = mod._build_complete_work_args(ticket_key="KAN-20", qa_root=qa_root)  # noqa: SLF001
++    proof = cw_args["verification_proof"]
++    assert "reality_checker" not in proof
++    assert all(
++        not item.lower().endswith("/reality-checker-report.md") for item in proof["artifacts"]
++    )
++    assert proof["ci_run_url"] == "https://github.com/ThumbsUp-HQ/kanban/actions/runs/987654321"
++
++    # Overlong (>2048 chars), credentialed, and bare homepage URLs are rejected without fabrication
++    (qa_root / "KAN-21").mkdir(parents=True)
++    overlong = "https://dash.hackedyour.info/runs/" + ("1" * 2030)
++    assert len(overlong) > 2048
++    cred_url = "https://user" + ":secret@dash.hackedyour.info/runs/1"
++    (qa_root / "KAN-21" / "build-check.txt").write_text(
++        f"Bad1: {overlong}\nBad2: {cred_url}\nBare: https://dash.hackedyour.info/\n",
++        encoding="utf-8",
++    )
++    _, ci_url_21, _, _ = mod.discover_qa_artifacts(qa_root, "KAN-21")
++    assert ci_url_21 is None
++    cw_no_ci = mod._build_complete_work_args(ticket_key="KAN-21", qa_root=qa_root)  # noqa: SLF001
++    assert "verification_proof" not in cw_no_ci
++
++    # Non-homepage fallback URL works when no /runs/ marker exists
++    (qa_root / "KAN-22").mkdir(parents=True)
++    (qa_root / "KAN-22" / "build-check.txt").write_text(
++        "Status page: https://status.hackedyour.info/commit/abcdef12;\n",
++        encoding="utf-8",
++    )
++    _, ci_url_22, _, _ = mod.discover_qa_artifacts(qa_root, "KAN-22")
++    assert ci_url_22 == "https://status.hackedyour.info/commit/abcdef12"
++
++
++def test_validate_base_url_tokens_c1_controls_and_regex_anchors() -> None:
++    r"""HTTPS/loopback, bearer token CRLF/C1/surrogates, and \Z/{1,18}/no-.. checks."""
 +    assert (
 +        mod.validate_base_url("https://k.hackedyour.info/mcp/agent")
 +        == "https://k.hackedyour.info/mcp/agent"
@@ -1676,7 +2372,7 @@ index 00000000..91eee980
 +    assert mod.validate_base_url("http://localhost:8000/mcp/agent").startswith("http://localhost")
 +    assert mod.validate_base_url("http://[::1]:8000/mcp/agent").startswith("http://[::1]")
 +
-+    for bad in (
++    for bad_url in (
 +        "http://k.hackedyour.info/mcp/agent",
 +        "http://example.com/mcp",
 +        "ftp://k.hackedyour.info/mcp",
@@ -1684,13 +2380,40 @@ index 00000000..91eee980
 +        "https://",
 +        "",
 +        "https://k.hackedyour.info/\x00bad",
++        "https://k.hackedyour.info/\x85bad",
 +    ):
 +        with pytest.raises(mod.ConfigValidationError):
-+            mod.validate_base_url(bad)
++            mod.validate_base_url(bad_url)
++
++    assert mod.validate_bearer_token("tok_valid_123-ABC.xyz") == "tok_valid_123-ABC.xyz"
++    for bad_tok in (
++        "",
++        "   ",
++        "tok_secret\r\nX-Injected: 1",
++        "tok_secret\n",
++        "tok_secret\r",
++        "tok secret",
++        "tok\x00secret",
++        "tok\x85secret",
++        "tok\x9fsecret",
++        "tok\u2028secret",
++        "tok\ud800secret",
++    ):
++        with pytest.raises(mod.ConfigValidationError) as exc_info:
++            mod.validate_bearer_token(bad_tok)
++        assert "tok_secret" not in str(exc_info.value)
++
++    # \Z trailing-newline and {1,18} sequence length bounds + no-.. artifact relpath checks
++    assert mod.extract_sequence_number("KAN-123\n") == mod._SEQ_NO_SORT_FALLBACK  # noqa: SLF001
++    assert mod.extract_sequence_number("KAN-" + ("9" * 19)) == mod._SEQ_NO_SORT_FALLBACK  # noqa: SLF001
++    assert mod.extract_sequence_number("KAN-" + ("9" * 18)) == int("9" * 18)
++    assert mod._is_safe_artifact_relpath("unit-test-results.txt") is True  # noqa: SLF001
++    for bad_rel in ("..", "a/../b.txt", "a//b.txt", "/lead.txt", "trail/", "./a.txt", "a/./b"):
++        assert mod._is_safe_artifact_relpath(bad_rel) is False  # noqa: SLF001
 +
 +
 +def test_validate_cli_scalars_and_poll_bounds() -> None:
-+    """Scalar validators reject invalid projects, prefixes, env names, and bounds."""
++    """Scalar validators reject invalid projects, prefixes, env names, C1 controls, and bounds."""
 +    assert mod.validate_project("KAN") == "KAN"
 +    assert mod.validate_prefixes("[DONE], [done]") == ("[DONE]", "[done]")
 +    assert mod.validate_poll_seconds(5) == 5
@@ -1700,8 +2423,9 @@ index 00000000..91eee980
 +    assert mod.validate_limit(None) is None
 +    assert mod.validate_token_env("KANBAN_MCP_TOKEN") == "KANBAN_MCP_TOKEN"
 +
-+    with pytest.raises(mod.ConfigValidationError):
-+        mod.validate_project("bad-proj")
++    for bad_proj in ("bad-proj", "KAN\x85", "A"):
++        with pytest.raises(mod.ConfigValidationError):
++            mod.validate_project(bad_proj)
 +    with pytest.raises(mod.ConfigValidationError):
 +        mod.validate_prefixes(" , ")
 +    with pytest.raises(mod.ConfigValidationError):
@@ -1719,13 +2443,17 @@ index 00000000..91eee980
 +def test_state_file_and_qa_root_reject_traversal_symlinks_and_surrogates(
 +    tmp_path: Path,
 +) -> None:
-+    """--state-file and --qa-root reject .., symlinks, control chars, and surrogates."""
++    """--state-file and --qa-root reject .., symlinks, control/C1 chars, and surrogates."""
 +    with pytest.raises(mod.ConfigValidationError):
 +        mod.validate_state_file_path("../escape.json", cwd=tmp_path)
++    with pytest.raises(mod.ConfigValidationError):
++        mod.validate_state_file_path("sub..dir/state.json", cwd=tmp_path)
 +    with pytest.raises(mod.ConfigValidationError):
 +        mod.validate_qa_root("docs/../../etc", cwd=tmp_path)
 +    with pytest.raises(mod.ConfigValidationError):
 +        mod.validate_state_file_path("bad\x07.json", cwd=tmp_path)
++    with pytest.raises(mod.ConfigValidationError):
++        mod.validate_state_file_path("bad\x8f.json", cwd=tmp_path)
 +    with pytest.raises(mod.ConfigValidationError):
 +        mod.validate_qa_root("docs/\ud800bad", cwd=tmp_path)
 +
@@ -1746,31 +2474,101 @@ index 00000000..91eee980
 +        mod.validate_state_file_path(str(link_file), cwd=tmp_path)
 +
 +
-+def test_state_file_atomic_write_permissions_and_corrupt_fail_closed(tmp_path: Path) -> None:
-+    """State file writes atomically with 0600 mode and fails closed on corruption."""
++def test_state_file_project_mismatch_entry_schemas_and_nofollow(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """State file enforces project match, non-bool retries, O_NOFOLLOW, and no post-chmod."""
 +    state_path = tmp_path / ".local" / "state.json"
 +    initial = mod.load_state_file(state_path, project="KAN")
 +    assert initial == {"version": 1, "project": "KAN", "tickets": {}}
 +
++    def forbid_path_chmod(_self: Path, _mode: int, **_kw: Any) -> None:  # noqa: ANN401
++        msg = "Path.chmod must not be called; use os.fchmod(fd, 0o600)"
++        raise AssertionError(msg)
++
++    monkeypatch.setattr(Path, "chmod", forbid_path_chmod)
 +    mod.save_state_file_atomic(
 +        state_path,
-+        {"version": 1, "project": "KAN", "tickets": {"KAN-1": {"status": "done", "retries": 0}}},
++        {
++            "version": 1,
++            "project": "KAN",
++            "tickets": {
++                "KAN-1": {
++                    "status": "done",
++                    "retries": 0,
++                    "reason": "ok",
++                    "last_error": "none",
++                }
++            },
++        },
 +    )
-+    mode = stat.S_IMODE(state_path.stat().st_mode)
-+    assert mode == 0o600
++    assert stat.S_IMODE(state_path.stat().st_mode) == 0o600
 +    loaded = mod.load_state_file(state_path, project="KAN")
 +    assert loaded["tickets"]["KAN-1"]["status"] == "done"
 +
-+    state_path.write_text("{corrupt json", encoding="utf-8")
-+    with pytest.raises(mod.CorruptStateError):
-+        mod.load_state_file(state_path, project="KAN")
++    # Cross-project mismatch fails closed
++    with pytest.raises(mod.CorruptStateError, match="project mismatch"):
++        mod.load_state_file(state_path, project="OTHER")
 +
-+    state_path.write_text("[]", encoding="utf-8")
-+    with pytest.raises(mod.CorruptStateError):
-+        mod.load_state_file(state_path, project="KAN")
++    # Symlink on state_path fails closed on both load (O_NOFOLLOW) and save
++    sym_state = tmp_path / ".local" / "sym-state.json"
++    sym_state.symlink_to(state_path)
++    with pytest.raises(mod.CorruptStateError, match="Symlink refused"):
++        mod.load_state_file(sym_state, project="KAN")
++    with pytest.raises(mod.ConfigValidationError, match="Symlink refused"):
++        mod.save_state_file_atomic(sym_state, loaded)
 +
-+    state_path.write_text('{"tickets": []}', encoding="utf-8")
++    # Directory in place of state_path fails closed
++    dir_state = tmp_path / ".local" / "dir-state.json"
++    dir_state.mkdir()
 +    with pytest.raises(mod.CorruptStateError):
++        mod.load_state_file(dir_state, project="KAN")
++
++    # Invalid JSON / version / tickets / ticket entry schemas (bool/str/negative retries, bad key)
++    bad_ticket_entries: tuple[Any, ...] = (
++        "not-a-dict",
++        {"status": "unknown", "retries": 0},
++        {"status": "done", "retries": True},
++        {"status": "done", "retries": "0"},
++        {"status": "done", "retries": -1},
++        {"status": "done", "retries": 0, "reason": 123},
++        {"status": "done", "retries": 0, "last_error": []},
++    )
++    invalid_payloads = [
++        "{corrupt json",
++        "[]",
++        json.dumps({"version": True, "project": "KAN", "tickets": {}}),
++        json.dumps({"version": 2, "project": "KAN", "tickets": {}}),
++        json.dumps({"version": 1, "project": "KAN", "tickets": []}),
++        json.dumps(
++            {
++                "version": 1,
++                "project": "KAN",
++                "tickets": {"BADKEY": {"status": "done", "retries": 0}},
++            }
++        ),
++        *[
++            json.dumps({"version": 1, "project": "KAN", "tickets": {"KAN-1": bad_entry}})
++            for bad_entry in bad_ticket_entries
++        ],
++    ]
++    for payload in invalid_payloads:
++        state_path.write_text(payload, encoding="utf-8")
++        with pytest.raises(mod.CorruptStateError):
++            mod.load_state_file(state_path, project="KAN")
++
++    # Symlink parent and oversized state file fail closed
++    sym_parent = tmp_path / "sym_parent"
++    sym_parent.symlink_to(tmp_path / ".local", target_is_directory=True)
++    with pytest.raises(mod.CorruptStateError, match="Symlink parent"):
++        mod.load_state_file(sym_parent / "state.json", project="KAN")
++    monkeypatch.setattr(mod, "MAX_STATE_FILE_BYTES", 16)
++    state_path.write_text(
++        json.dumps({"version": 1, "project": "KAN", "tickets": {}}),
++        encoding="utf-8",
++    )
++    with pytest.raises(mod.CorruptStateError, match="exceeds 16 bytes"):
 +        mod.load_state_file(state_path, project="KAN")
 +
 +
@@ -1806,15 +2604,14 @@ index 00000000..91eee980
 +    assert mod.has_reality_checker_report(qa_root, "../etc") is False
 +    assert mod.has_reality_checker_report(qa_root, "KAN-404") is False
 +
-+    # Non-canonical RC report is excluded from complete_work proof & summary
 +    _make_qa_ticket(qa_root, "KAN-16", with_rc_report=True, canonical_rc=False)
 +    assert mod.is_valid_rc_report_body("verdict: READY\ngrade: A\n") is False
 +    assert mod.is_valid_rc_report_body("bad \ud800 surrogate") is False
 +    assert mod.is_valid_rc_report_body("x" * 70000) is False
 +
 +
-+def test_parse_inline_safe_yaml_subset() -> None:
-+    """Pure-stdlib YAML parser decodes Kanban InlineSafeDumper payloads accurately."""
++def test_parse_inline_safe_yaml_subset_and_markdown_block_scalars() -> None:
++    """YAML parser preserves raw Markdown (#, ---, blanks,  # ) inside | / > block scalars."""
 +    yaml_payload = (
 +        "total: 2\n"
 +        "next_cursor: null\n"
@@ -1848,9 +2645,51 @@ index 00000000..91eee980
 +    assert parsed["items"][1]["empty_val"] is None
 +    assert mod.parse_inline_safe_yaml("---\n# comment only\n") == {}
 +
++    # Block scalar with leading blank, Markdown headings (#), ---, inline ' # ', and sub-indent
++    md_block_yaml = (
++        "key: KAN-55\n"
++        "comment: |-  # header comment stripped\n"
++        "\n"
++        "  # Heading One\n"
++        "\n"
++        "  ---\n"
++        "  ## Section Two\n"
++        "  Value with  # spaced hash preserved\n"
++        "    indented code line\n"
++        "\n"
++        "kept_trailing: |+\n"
++        "  alpha\n"
++        "empty_block: |-\n"
++        "folded_paragraphs: >-\n"
++        "  para one line a\n"
++        "  para one line b\n"
++        "\n"
++        "  para two\n"
++        "seq_blocks:\n"
++        "- |-\n"
++        "  # Seq item markdown\n"
++        "- note: |-\n"
++        "    # Nested seq map heading\n"
++        "  code: E1\n"
++        "trailing_empty: >-\n"
++    )
++    md_parsed = mod.parse_inline_safe_yaml(md_block_yaml)
++    assert md_parsed["comment"] == (
++        "\n# Heading One\n\n---\n## Section Two\n"
++        "Value with  # spaced hash preserved\n  indented code line"
++    )
++    assert md_parsed["kept_trailing"] == "alpha\n"
++    assert md_parsed["empty_block"] == ""
++    assert md_parsed["trailing_empty"] == ""
++    assert md_parsed["folded_paragraphs"] == "para one line a para one line b\n\npara two"
++    assert md_parsed["seq_blocks"] == [
++        "# Seq item markdown",
++        {"note": "# Nested seq map heading", "code": "E1"},
++    ]
 +
-+def test_dry_run_is_strictly_read_only_paginated_and_sorted(tmp_path: Path) -> None:
-+    """--dry-run issues only search_tickets, paginates, sorts, and checks RC reports."""
++
++def test_dry_run_pagination_and_seen_cursors_loop_guard(tmp_path: Path) -> None:
++    """--dry-run issues only search_tickets, sorts, and fails closed on cursor loops."""
 +    qa_root = tmp_path / "docs" / "qa"
 +    _make_qa_ticket(qa_root, "KAN-10", with_rc_report=True)
 +    _make_qa_ticket(qa_root, "KAN-2", with_rc_report=False)
@@ -1873,10 +2712,7 @@ index 00000000..91eee980
 +        }
 +
 +    client = _FakeMcpClient(handler)
-+    summary = mod.drain_queue(
-+        client,
-+        _make_config(tmp_path, dry_run=True, limit=5),
-+    )
++    summary = mod.drain_queue(client, _make_config(tmp_path, dry_run=True, limit=5))
 +    assert [name for name, _ in client.calls] == ["search_tickets", "search_tickets"]
 +    assert [item.key for item in summary.plan] == ["KAN-2", "KAN-10"]
 +    assert summary.plan[0].action == "skip"
@@ -1885,61 +2721,109 @@ index 00000000..91eee980
 +    assert summary.plan[1].stripped_summary == "Tenth"
 +    assert not (tmp_path / ".local" / "state.json").exists()
 +
++    # Repeating next_cursor triggers seen_cursors loop detection
++    def loop_handler(_tool: str, _args: dict[str, Any], _calls: list[Any]) -> dict[str, Any]:
++        return {
++            "total": 2,
++            "items": [{"key": "KAN-10", "summary": "[DONE] Loop"}],
++            "next_cursor": "cursor-repeat",
++        }
 +
-+def test_live_concurrency_one_pending_wait_and_full_drain(tmp_path: Path) -> None:
-+    """Live drain waits for gate_status=pending total==0 before touching next ticket."""
-+    qa_root = tmp_path / "docs" / "qa"
-+    _make_qa_ticket(qa_root, "KAN-5", with_rc_report=True, canonical_rc=True)
-+    config = _make_config(tmp_path, poll_seconds=10)
++    with pytest.raises(mod.McpTransportError, match="Pagination cursor loop detected"):
++        mod.drain_queue(_FakeMcpClient(loop_handler), _make_config(tmp_path, dry_run=True))
 +
-+    state = {"pending": 0, "polls": 0}
-+    sleeps: list[float] = []
++    # Non-list items fails closed
++    with pytest.raises(mod.McpTransportError, match="'items' must be a list"):
++        mod.drain_queue(
++            _FakeMcpClient(lambda _t, _a, _c: {"total": 0, "items": "bad"}),
++            _make_config(tmp_path, dry_run=True),
++        )
++
++
++def _make_live_poll_handler(state: dict[str, int]) -> Any:  # noqa: ANN401
++    """Build deterministic fake MCP tool handler for concurrency=1 + NEEDS_WORK tests."""
++    read_sequences: dict[str, tuple[dict[str, Any], ...]] = {
++        "KAN-5": (
++            {"key": "KAN-5", "summary": "[DONE] Implement feature"},
++            {"key": "KAN-5", "state": "In Progress", "gate": "pending"},
++            {"key": "KAN-5", "state": {"name": "Done"}, "gate": "approved"},
++        ),
++        "KAN-6": (
++            {"key": "KAN-6", "summary": "[DONE] Needs work despite Done"},
++            {"key": "KAN-6", "state": "Done", "verdict": "NEEDS_WORK"},
++        ),
++    }
++
++    def _handle_search(args: dict[str, Any]) -> dict[str, Any]:
++        if args.get("gate_status") == "pending":
++            state["pending"] += 1
++            items = [{"key": "KAN-1"}] if state["pending"] == 1 else []
++            return {"total": len(items), "items": items}
++        return {
++            "total": 2,
++            "items": [
++                {"key": "KAN-5", "summary": "[DONE] Implement feature"},
++                {"key": "KAN-6", "summary": "[DONE] Needs work despite Done"},
++            ],
++        }
 +
 +    def handler(tool: str, args: dict[str, Any], _calls: list[Any]) -> dict[str, Any]:
-+        result: dict[str, Any] = {}
-+        if tool == "search_tickets" and args.get("gate_status") == "pending":
-+            state["pending"] += 1
-+            result = (
-+                {"total": 1, "items": [{"key": "KAN-1"}]}
-+                if state["pending"] == 1
-+                else {"total": 0, "items": []}
-+            )
-+        elif tool == "search_tickets":
-+            result = {
-+                "total": 1,
-+                "items": [{"key": "KAN-5", "summary": "[DONE] Implement feature"}],
-+            }
-+        elif tool == "transition_ticket":
-+            assert args == {"identifier": "KAN-5", "to_state": "In Progress"}
-+            result = {"key": "KAN-5", "state": "In Progress"}
-+        elif tool == "read_ticket":
-+            state["polls"] += 1
-+            if state["polls"] == 1:
-+                result = {"key": "KAN-5", "summary": "[DONE] Implement feature"}
-+            elif state["polls"] == 2:
-+                result = {"key": "KAN-5", "state": "In Progress", "gate_status": "pending"}
-+            else:
-+                result = {"key": "KAN-5", "state": "Done", "gate_status": "approved"}
-+        elif tool == "update_ticket":
-+            assert args == {"identifier": "KAN-5", "summary": "Implement feature"}
-+            result = {"key": "KAN-5"}
-+        elif tool == "complete_work":
++        if tool == "search_tickets":
++            return _handle_search(args)
++        ident = str(args.get("identifier", ""))
++        if tool == "read_ticket":
++            key_counter = f"polls_{ident}"
++            idx = state.get(key_counter, 0)
++            state[key_counter] = idx + 1
++            return dict(read_sequences[ident][idx])
++        if tool == "complete_work":
 +            proof = args["verification_proof"]
 +            assert proof["ci_run_url"] == "https://dash.hackedyour.info/runs/12345"
-+            assert "docs/qa/KAN-5/reality-checker-report.md" in proof["artifacts"]
++            assert f"docs/qa/{ident}/reality-checker-report.md" in proof["artifacts"]
 +            assert proof["reality_checker"] == {"verdict": "READY", "grade": "A"}
-+            assert "# Integration Agent Reality-Based Report" in args["summary"]
-+            result = {"key": "KAN-5", "status": "pending_gate", "execution_id": "exec-1"}
-+        return result
++            return {"key": ident, "status": "pending_gate", "execution_id": "e1"}
++        return {"key": ident, "state": "In Progress"}
 +
-+    client = _FakeMcpClient(handler)
++    return handler
++
++
++def test_live_concurrency_one_string_gate_pending_and_needs_work_rejection(
++    tmp_path: Path,
++) -> None:
++    """Live drain handles string gate='pending' and rejects verdict='NEEDS_WORK' even on Done."""
++    qa_root = tmp_path / "docs" / "qa"
++    _make_qa_ticket(qa_root, "KAN-5", with_rc_report=True, canonical_rc=True)
++    _make_qa_ticket(qa_root, "KAN-6", with_rc_report=True, canonical_rc=True)
++    config = _make_config(tmp_path, poll_seconds=10)
++    state = {"pending": 0}
++    sleeps: list[float] = []
++
++    client = _FakeMcpClient(_make_live_poll_handler(state))
 +    summary = mod.drain_queue(client, config, sleep_fn=sleeps.append)
 +    assert summary.done == 1
-+    assert summary.bounced == 0
-+    assert state["pending"] == 2
-+    assert sleeps == [10.0, 10.0, 10.0]
++    assert summary.bounced == 1
 +    persisted = mod.load_state_file(config.state_path, project="KAN")
 +    assert persisted["tickets"]["KAN-5"]["status"] == "done"
++    assert persisted["tickets"]["KAN-6"] == {"status": "bounced", "retries": 1}
++
++
++def test_wait_for_no_pending_gates_fails_closed_on_invalid_schemas() -> None:
++    """_wait_for_no_pending_gates fails closed on missing total/items or non-int total."""
++    bad_payloads: tuple[dict[str, Any], ...] = (
++        {},
++        {"total": 0},
++        {"items": []},
++        {"total": True, "items": []},
++        {"total": "0", "items": []},
++        {"total": -1, "items": []},
++        {"total": 0, "items": "not-a-list"},
++    )
++    for bad_payload in bad_payloads:
++        client = _FakeMcpClient(lambda _t, _a, _c, p=bad_payload: p)
++        with pytest.raises(mod.McpTransportError, match="Malformed search_tickets"):
++            mod._wait_for_no_pending_gates(  # noqa: SLF001
++                client, project="KAN", poll_seconds=5, sleep_fn=lambda _s: None
++            )
 +
 +
 +def test_live_noncanonical_rc_omits_smuggled_report_and_redacts_error(tmp_path: Path) -> None:
@@ -1998,10 +2882,18 @@ index 00000000..91eee980
 +    assert persisted["tickets"]["KAN-10"]["reason"] == "missing_reality_checker_report"
 +
 +
++def _make_retry_error(url: str, code: int, retry_after: str) -> tuple[io.BytesIO, Exception]:
++    """Construct an HTTPError with Retry-After header and trackable BytesIO body."""
++    hdrs = email.message.Message()
++    hdrs["Retry-After"] = retry_after
++    stream = io.BytesIO(b"transient error")
++    return stream, urllib.error.HTTPError(url, code, "Transient", hdrs, stream)
++
++
 +def test_http_transport_initialize_404_reinit_yaml_sse_and_429_503(
 +    monkeypatch: pytest.MonkeyPatch,
 +) -> None:
-+    """Transport performs MCP initialize, 404 re-init, YAML parsing, SSE, and 429/503."""
++    """Transport performs MCP initialize, 429 & 503 retries (closing fp), 404 re-init, and SSE."""
 +    secret = "tok_live_very_secret_123"
 +    sleeps: list[float] = []
 +    client = mod.McpHttpClient(
@@ -2009,8 +2901,8 @@ index 00000000..91eee980
 +        secret,
 +        sleep_fn=sleeps.append,
 +    )
-+
 +    methods_seen: list[str] = []
++    error_streams: list[io.BytesIO] = []
 +    tool_attempts = 0
 +
 +    def fake_open(req: urllib.request.Request, *, timeout: float = 0.0) -> _FakeHttpResponse:
@@ -2018,57 +2910,59 @@ index 00000000..91eee980
 +        del timeout
 +        assert req.get_header("Authorization") == f"Bearer {secret}"
 +        assert req.get_header("Mcp-protocol-version") == mod.MCP_PROTOCOL_VERSION
-+        raw_data = req.data if isinstance(req.data, bytes) else b"{}"
-+        payload = json.loads(raw_data.decode("utf-8"))
++        payload = json.loads((req.data if isinstance(req.data, bytes) else b"{}").decode("utf-8"))
 +        method = str(payload.get("method", ""))
 +        methods_seen.append(method)
 +
 +        if method == "initialize":
-+            assert payload["params"]["protocolVersion"] == mod.MCP_PROTOCOL_VERSION
 +            body = json.dumps({"jsonrpc": "2.0", "id": payload["id"], "result": {}}).encode()
 +            return _FakeHttpResponse(body, session_id="sid-init")
 +        if method == "notifications/initialized":
 +            return _FakeHttpResponse(b"")
 +
 +        tool_attempts += 1
-+        if tool_attempts == 1:
-+            hdrs = email.message.Message()
-+            hdrs["Retry-After"] = "2"
-+            raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", hdrs, None)
-+        if tool_attempts == 2:
++        if tool_attempts in {1, 2}:
++            code, ra = (429, "2") if tool_attempts == 1 else (503, "1.5")
++            fp, err = _make_retry_error(req.full_url, code, ra)
++            error_streams.append(fp)
++            raise err
++        if tool_attempts == 3:
++            fp_404 = io.BytesIO(b"session expired")
++            error_streams.append(fp_404)
 +            raise urllib.error.HTTPError(
-+                req.full_url, 404, "Session Not Found", email.message.Message(), None
++                req.full_url, 404, "Session Not Found", email.message.Message(), fp_404
 +            )
-+        yaml_text = "total: 0\nitems: []\n"
 +        sse_json = json.dumps(
 +            {
 +                "jsonrpc": "2.0",
 +                "id": payload["id"],
-+                "result": {"content": [{"type": "text", "text": yaml_text}]},
++                "result": {"content": [{"type": "text", "text": "total: 0\nitems: []\n"}]},
 +            }
 +        )
-+        sse_body = f"event: message\ndata: {sse_json}\n\n".encode()
-+        return _FakeHttpResponse(sse_body, content_type="text/event-stream")
++        return _FakeHttpResponse(
++            f"event: message\ndata: {sse_json}\n\n".encode(), content_type="text/event-stream"
++        )
 +
 +    monkeypatch.setattr(client.opener, "open", fake_open)
-+    res = client.call_tool("search_tickets", {"project": "KAN"})
-+    assert res == {"total": 0, "items": []}
++    assert client.call_tool("search_tickets", {"project": "KAN"}) == {"total": 0, "items": []}
 +    assert methods_seen == [
 +        "initialize",
 +        "notifications/initialized",
++        "tools/call",
 +        "tools/call",
 +        "tools/call",
 +        "initialize",
 +        "notifications/initialized",
 +        "tools/call",
 +    ]
-+    assert sleeps == [2.0]
++    assert sleeps == [2.0, 1.5]
++    assert len(error_streams) == 3
++    assert all(stream.closed for stream in error_streams)
 +    assert client.session_id == "sid-init"
 +
-+    handler = mod.NoRedirectHandler()
 +    req = urllib.request.Request("https://k.hackedyour.info/mcp/agent", method="POST")
 +    with pytest.raises(mod.McpTransportError, match="refused for security"):
-+        handler.redirect_request(
++        mod.NoRedirectHandler().redirect_request(
 +            req, None, 302, "Found", http.client.HTTPMessage(), "https://evil.test"
 +        )
 +
@@ -2101,10 +2995,10 @@ index 00000000..91eee980
 +        )
 +
 +
-+def test_http_transport_errors_and_redaction(
++def test_http_transport_401_timeout_incompleteread_oserror_and_redaction(
 +    monkeypatch: pytest.MonkeyPatch,
 +) -> None:
-+    """Oversized, URL errors, 401 redaction, bad JSON/SSE, and JSON-RPC errors."""
++    """HTTP 401, TimeoutError, IncompleteRead, OSError, ValueError, oversized, and redaction."""
 +    client = mod.McpHttpClient(
 +        "http://127.0.0.1:8921/mcp/agent",
 +        "tok_123",
@@ -2126,6 +3020,44 @@ index 00000000..91eee980
 +        sleep_fn=lambda _s: None,
 +    )
 +    client_normal.session_id = "sid-pre"
++
++    # Real HTTP 401 Unauthorized (non-retryable, stream closed, bearer token redacted)
++    fp_401 = io.BytesIO(b"unauthorized")
++
++    def http_401_open(req: urllib.request.Request, *, timeout: float = 0.0) -> _FakeHttpResponse:
++        del timeout
++        raise urllib.error.HTTPError(
++            req.full_url,
++            401,
++            "Unauthorized token tok_123 rejected",
++            email.message.Message(),
++            fp_401,
++        )
++
++    monkeypatch.setattr(client_normal.opener, "open", http_401_open)
++    with pytest.raises(mod.McpTransportError) as exc_401:
++        client_normal.call_tool("search_tickets", {})
++    assert "HTTP 401" in str(exc_401.value)
++    assert "[REDACTED]" in str(exc_401.value)
++    assert "tok_123" not in str(exc_401.value)
++    assert fp_401.closed is True
++
++    # TimeoutError, IncompleteRead, ConnectionResetError (OSError), and ValueError in _send_rpc
++    for exc_to_raise in (
++        TimeoutError("read timed out with tok_123"),
++        http.client.IncompleteRead(b"partial", 100),
++        ConnectionResetError("peer reset tok_123"),
++        ValueError("invalid header tok_123"),
++    ):
++        monkeypatch.setattr(
++            client_normal.opener,
++            "open",
++            lambda _req, *, timeout=0.0, e=exc_to_raise: (_ for _ in ()).throw(e),  # noqa: ARG005
++        )
++        with pytest.raises(mod.McpTransportError) as exc_tr:
++            client_normal.call_tool("read_ticket", {"identifier": "KAN-1"})
++        assert "tok_123" not in str(exc_tr.value)
++
 +    err_payload = json.dumps(
 +        {"jsonrpc": "2.0", "id": 1, "error": {"code": -32000, "message": "boom tok_123"}}
 +    ).encode()
@@ -2148,8 +3080,26 @@ index 00000000..91eee980
 +    monkeypatch.setattr(
 +        client_normal.opener,
 +        "open",
++        lambda _req, *, timeout=0.0: _FakeHttpResponse(b"[1, 2]"),  # noqa: ARG005
++    )
++    with pytest.raises(mod.McpTransportError, match="must be a JSON object"):
++        client_normal.call_tool("read_ticket", {"identifier": "KAN-1"})
++
++    monkeypatch.setattr(
++        client_normal.opener,
++        "open",
 +        lambda _req, *, timeout=0.0: _FakeHttpResponse(  # noqa: ARG005
-+            b"data: [DONE]\n\n", content_type="text/event-stream"
++            b"data: {bad-sse-json\n\n", content_type="text/event-stream"
++        ),
++    )
++    with pytest.raises(mod.McpTransportError, match="Invalid JSON inside SSE"):
++        client_normal.call_tool("read_ticket", {"identifier": "KAN-1"})
++
++    monkeypatch.setattr(
++        client_normal.opener,
++        "open",
++        lambda _req, *, timeout=0.0: _FakeHttpResponse(  # noqa: ARG005
++            b"event: keepalive\n\ndata: [DONE]\n\n", content_type="text/event-stream"
 +        ),
 +    )
 +    with pytest.raises(mod.McpTransportError, match="Empty SSE"):
@@ -2165,51 +3115,166 @@ index 00000000..91eee980
 +        client_normal.call_tool("read_ticket", {"identifier": "KAN-1"})
 +
 +
-+def test_main_cli_missing_token_invalid_config_and_dry_run(
++def test_hermetic_loopback_http_server_cli_dry_run(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++    socket_enabled: None,
++) -> None:
++    """End-to-end CLI --dry-run over a real loopback HTTP server speaking MCP JSON-RPC + YAML."""
++    del socket_enabled
++    qa_root = tmp_path / "docs" / "qa"
++    _make_qa_ticket(qa_root, "KAN-12", with_rc_report=True)
++    _make_qa_ticket(qa_root, "KAN-4", with_rc_report=False)
++
++    expected_token = "loopback_test_bearer_998877"
++    seen_requests: list[str] = []
++
++    class _MockMcpHandler(http.server.BaseHTTPRequestHandler):
++        def do_POST(self) -> None:
++            auth = self.headers.get("Authorization", "")
++            if auth != f"Bearer {expected_token}":
++                self.send_response(401)
++                self.end_headers()
++                return
++            length = int(self.headers.get("Content-Length", "0"))
++            payload = json.loads(self.rfile.read(length).decode("utf-8"))
++            method = str(payload.get("method", ""))
++            seen_requests.append(method)
++            if method == "initialize":
++                resp_bytes = json.dumps(
++                    {"jsonrpc": "2.0", "id": payload["id"], "result": {"capabilities": {}}}
++                ).encode("utf-8")
++                self.send_response(200)
++                self.send_header("Content-Type", "application/json")
++                self.send_header("Mcp-Session-Id", "sid-loopback-1")
++                self.send_header("Content-Length", str(len(resp_bytes)))
++                self.end_headers()
++                self.wfile.write(resp_bytes)
++                return
++            if method == "notifications/initialized":
++                self.send_response(202)
++                self.send_header("Content-Length", "0")
++                self.end_headers()
++                return
++            assert self.headers.get("Mcp-Session-Id") == "sid-loopback-1"
++            yaml_body = (
++                "total: 2\n"
++                "items:\n"
++                "- key: KAN-12\n"
++                "  summary: '[DONE] Twelfth queued item'\n"
++                "- key: KAN-4\n"
++                "  summary: '[done] Fourth missing RC'\n"
++            )
++            rpc_bytes = json.dumps(
++                {
++                    "jsonrpc": "2.0",
++                    "id": payload["id"],
++                    "result": {"content": [{"type": "text", "text": yaml_body}]},
++                }
++            ).encode("utf-8")
++            self.send_response(200)
++            self.send_header("Content-Type", "application/json")
++            self.send_header("Content-Length", str(len(rpc_bytes)))
++            self.end_headers()
++            self.wfile.write(rpc_bytes)
++
++        def log_message(self, _format: str, *_args: object) -> None:
++            return None
++
++    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _MockMcpHandler)
++    port = server.server_address[1]
++    thread = threading.Thread(target=server.serve_forever, daemon=True)
++    thread.start()
++    try:
++        monkeypatch.setenv("TEST_LOOPBACK_TOKEN", expected_token)
++        rc = mod.main(
++            [
++                "--base-url",
++                f"http://127.0.0.1:{port}/mcp/agent",
++                "--token-env",
++                "TEST_LOOPBACK_TOKEN",
++                "--qa-root",
++                str(qa_root),
++                "--state-file",
++                str(tmp_path / "state.json"),
++                "--dry-run",
++            ]
++        )
++    finally:
++        server.shutdown()
++        server.server_close()
++        thread.join(timeout=5)
++
++    assert rc == 0
++    assert seen_requests == ["initialize", "notifications/initialized", "tools/call"]
++    out_raw = capsys.readouterr().out
++    assert expected_token not in out_raw
++    out_json = json.loads(out_raw)
++    assert out_json["mode"] == "dry-run"
++    assert [p["key"] for p in out_json["plan"]] == ["KAN-4", "KAN-12"]
++    assert out_json["plan"][0]["action"] == "skip"
++    assert out_json["plan"][1]["action"] == "drain"
++
++
++def test_main_cli_missing_or_crlf_token_invalid_config_and_error_redaction(
 +    tmp_path: Path,
 +    monkeypatch: pytest.MonkeyPatch,
 +    capsys: pytest.CaptureFixture[str],
 +) -> None:
-+    """main() validates config, fails closed without token, and runs --dry-run."""
++    """main() rejects invalid URL, missing token, CRLF token, and redacts runtime errors."""
 +    assert mod.main(["--base-url", "http://example.com/mcp"]) == 2
 +    assert "Configuration error" in capsys.readouterr().err
 +
 +    monkeypatch.delenv("TEST_GATE_TOKEN", raising=False)
-+    rc_missing = mod.main(["--token-env", "TEST_GATE_TOKEN", "--dry-run"])
-+    assert rc_missing == 2
++    assert mod.main(["--token-env", "TEST_GATE_TOKEN", "--dry-run"]) == 2
 +    assert "TEST_GATE_TOKEN" in capsys.readouterr().err
 +
-+    qa_root = tmp_path / "qa"
-+    _make_qa_ticket(qa_root, "KAN-12", with_rc_report=True)
-+    monkeypatch.setenv("TEST_GATE_TOKEN", "cli-secret-token")
++    monkeypatch.setenv("TEST_GATE_TOKEN", "bad_tok_val\r\nX-Evil: 1")
++    assert (
++        mod.main(
++            [
++                "--base-url",
++                "http://127.0.0.1:8921/mcp/agent",
++                "--token-env",
++                "TEST_GATE_TOKEN",
++                "--qa-root",
++                str(tmp_path),
++                "--state-file",
++                str(tmp_path / "s.json"),
++                "--dry-run",
++            ]
++        )
++        == 2
++    )
++    crlf_err = capsys.readouterr().err
++    assert "Configuration error" in crlf_err
++    assert "bad_tok_val" not in crlf_err
 +
-+    def fake_call_tool(
-+        _self: mod.McpHttpClient,
-+        tool_name: str,
-+        _args: dict[str, Any],
-+    ) -> dict[str, Any]:
-+        assert tool_name == "search_tickets"
-+        return {"total": 1, "items": [{"key": "KAN-12", "summary": "[DONE] CLI test"}]}
++    monkeypatch.setenv("TEST_GATE_TOKEN", "cli-secret-2")
 +
-+    monkeypatch.setattr(mod.McpHttpClient, "call_tool", fake_call_tool)
-+    rc_ok = mod.main(
++    def boom_call(_self: mod.McpHttpClient, _t: str, _a: dict[str, Any]) -> dict[str, Any]:
++        msg = "boom cli-secret-2"
++        raise mod.McpTransportError(msg)
++
++    monkeypatch.setattr(mod.McpHttpClient, "call_tool", boom_call)
++    rc = mod.main(
 +        [
 +            "--base-url",
 +            "http://127.0.0.1:8921/mcp/agent",
 +            "--token-env",
 +            "TEST_GATE_TOKEN",
 +            "--qa-root",
-+            str(qa_root),
++            str(tmp_path),
 +            "--state-file",
-+            str(tmp_path / "state.json"),
++            str(tmp_path / "s.json"),
 +            "--dry-run",
 +        ]
 +    )
-+    assert rc_ok == 0
-+    out_json = json.loads(capsys.readouterr().out)
-+    assert out_json["mode"] == "dry-run"
-+    assert out_json["plan"][0]["key"] == "KAN-12"
-+    assert "cli-secret-token" not in json.dumps(out_json)
++    assert rc == 1
++    err = capsys.readouterr().err
++    assert "[REDACTED]" in err
++    assert "cli-secret-2" not in err
 +
 +
 +def test_initialize_error_and_yaml_error_paths(
@@ -2234,9 +3299,7 @@ index 00000000..91eee980
 +
 +    def http_500_open(req: urllib.request.Request, *, timeout: float = 0.0) -> _FakeHttpResponse:
 +        del timeout
-+        raise urllib.error.HTTPError(
-+            req.full_url, 500, "Internal", email.message.Message(), None
-+        )
++        raise urllib.error.HTTPError(req.full_url, 500, "Internal", email.message.Message(), None)
 +
 +    monkeypatch.setattr(client.opener, "open", http_500_open)
 +    with pytest.raises(mod.McpTransportError, match="HTTP 500 during MCP initialize"):
@@ -2262,16 +3325,13 @@ index 00000000..91eee980
 +        mod._parse_yaml_scalar("x", depth=mod._MAX_YAML_DEPTH + 1)  # noqa: SLF001
 +    with pytest.raises(mod.McpTransportError, match="maximum depth"):
 +        mod._parse_yaml_block([], 0, 0, depth=mod._MAX_YAML_DEPTH + 1)  # noqa: SLF001
++    assert mod._parse_yaml_block([], 0, 0, depth=0) == ({}, 0)  # noqa: SLF001
 +
-+    # Additional RC & bounded read & transport coverage
 +    assert mod.is_valid_rc_report_body("x\n## Custom\nbody\n") is False
 +    monkeypatch.setattr(mod, "MAX_PROOF_READ_BYTES", 8)
-+    assert mod._read_bounded_text(  # noqa: SLF001
-+        Path(__file__), 8
-+    ) is not None
++    assert mod._read_bounded_text(Path(__file__), 8) is not None  # noqa: SLF001
 +    assert mod._read_bounded_text(Path("/nonexistent/file/xyz"), 8) is None  # noqa: SLF001
 +
-+    # _fetch_cancelled_candidates & _poll_until_gate_settles fail closed on raw_text
 +    monkeypatch.setattr(
 +        client.opener,
 +        "open",
@@ -2293,7 +3353,6 @@ index 00000000..91eee980
 +            client, ticket_key="KAN-1", poll_seconds=5, sleep_fn=lambda _s: None
 +        )
 +
-+    # Non-dict JSON/YAML in content[].text
 +    monkeypatch.setattr(
 +        client.opener,
 +        "open",
@@ -2324,64 +3383,32 @@ index 00000000..91eee980
 +    )
 +    assert client.call_tool("search_tickets", {}) == {"raw_text": "- a\n- b"}
 +
-+    # YAML nested sequence-in-sequence-dict
-+    nested_yaml = "- sub:\n    a: 1\n  b: 2\n"
-+    assert mod.parse_inline_safe_yaml(nested_yaml) == [{"sub": {"a": 1}, "b": 2}]
++    nested_yaml = "- sub:\n    a: 1\n  b: 2\n- empty_key:\n"
++    assert mod.parse_inline_safe_yaml(nested_yaml) == [
++        {"sub": {"a": 1}, "b": 2},
++        {"empty_key": None},
++    ]
 +    assert mod.parse_inline_safe_yaml("k:\n  a: 1\n") == {"k": {"a": 1}}
-+
-+
-+def test_main_error_redaction(
-+    tmp_path: Path,
-+    monkeypatch: pytest.MonkeyPatch,
-+    capsys: pytest.CaptureFixture[str],
-+) -> None:
-+    """main() returns 1 on DrainQueueError with secret redaction."""
-+    monkeypatch.setenv("TEST_GATE_TOKEN", "cli-secret-2")
-+
-+    def boom_call(_self: mod.McpHttpClient, _t: str, _a: dict[str, Any]) -> dict[str, Any]:
-+        msg = "boom cli-secret-2"
-+        raise mod.McpTransportError(msg)
-+
-+    monkeypatch.setattr(mod.McpHttpClient, "call_tool", boom_call)
-+    rc = mod.main(
-+        [
-+            "--base-url",
-+            "http://127.0.0.1:8921/mcp/agent",
-+            "--token-env",
-+            "TEST_GATE_TOKEN",
-+            "--qa-root",
-+            str(tmp_path),
-+            "--state-file",
-+            str(tmp_path / "s.json"),
-+            "--dry-run",
-+        ]
-+    )
-+    assert rc == 1
-+    err = capsys.readouterr().err
-+    assert "[REDACTED]" in err
-+    assert "cli-secret-2" not in err
 +
 +
 +def test_remaining_branches_for_high_coverage(
 +    tmp_path: Path,
 +    monkeypatch: pytest.MonkeyPatch,
 +) -> None:
-+    """Cover remaining error, bounce, and edge branches."""
-+    # discover_qa_artifacts skips non-matching filenames
++    """Cover remaining error, bounce, verdict rejection, and retry exhaustion branches."""
 +    qa_root = tmp_path / "qa"
 +    (qa_root / "KAN-30").mkdir(parents=True)
 +    (qa_root / "KAN-30" / "bad name!.txt").write_text("x", encoding="utf-8")
 +    arts, _, _, _ = mod.discover_qa_artifacts(qa_root, "KAN-30")
 +    assert arts == []
 +
-+    # _poll_until_gate_settles pending -> bounced
 +    polls = 0
 +
 +    def poll_handler(_t: str, _a: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
 +        nonlocal polls
 +        polls += 1
 +        if polls == 1:
-+            return {"key": "KAN-30", "gate_status": "pending"}
++            return {"key": "KAN-30", "gate": {"status": "pending"}}
 +        return {"key": "KAN-30", "state": "In Progress", "gate_status": "rejected"}
 +
 +    assert (
@@ -2394,19 +3421,27 @@ index 00000000..91eee980
 +        == "bounced"
 +    )
 +
-+    # _extract_mcp_tool_result structuredContent isError + empty content + raw isError
-+    with pytest.raises(mod.McpToolError):
-+        mod._extract_mcp_tool_result(  # noqa: SLF001
-+            {"result": {"isError": True, "structuredContent": {"e": 1}}}, None
-+        )
-+    with pytest.raises(mod.McpToolError):
-+        mod._extract_mcp_tool_result({"result": {"isError": True}}, None)  # noqa: SLF001
++    assert mod._has_rejected_gate_verdict({"gate": "failed"}) is True  # noqa: SLF001
++    assert mod._has_rejected_gate_verdict({"gate": {"verdict": "NEEDS_WORK"}}) is True  # noqa: SLF001
++    assert mod._has_rejected_gate_verdict({"gate": {"status": "timed_out"}}) is True  # noqa: SLF001
++    assert mod._has_rejected_gate_verdict({"gate": {"passed": False}}) is True  # noqa: SLF001
++    assert mod._has_rejected_gate_verdict({"gate": {"passed": True}}) is False  # noqa: SLF001
++
++    for bad_rpc in (
++        {"result": {"isError": True, "structuredContent": {"e": 1}}},
++        {"result": {"isError": True, "content": [{"type": "text", "text": "err"}]}},
++        {"result": {"isError": True}},
++    ):
++        with pytest.raises(mod.McpToolError):
++            mod._extract_mcp_tool_result(bad_rpc, None)  # noqa: SLF001
++    assert mod._extract_mcp_tool_result(  # noqa: SLF001
++        {"result": {"structuredContent": {"ok": 1}}}, None
++    ) == {"ok": 1}
 +    assert mod._extract_mcp_tool_result({"result": {"content": []}}, None) == {}  # noqa: SLF001
 +    assert mod._extract_mcp_tool_result({"result": {"ok": True}}, None) == {"ok": True}  # noqa: SLF001
 +    with pytest.raises(mod.McpTransportError, match="missing object 'result'"):
 +        mod._extract_mcp_tool_result({}, None)  # noqa: SLF001
 +
-+    # 429 retry exhaustion
 +    sleeps: list[float] = []
 +    client = mod.McpHttpClient("http://127.0.0.1:8921/mcp/agent", "tok", sleep_fn=sleeps.append)
 +    client.session_id = "sid-1"
@@ -2421,8 +3456,11 @@ index 00000000..91eee980
 +    with pytest.raises(mod.McpTransportError, match="HTTP 429"):
 +        client.call_tool("search_tickets", {})
 +    assert len(sleeps) == mod.MAX_HTTP_RETRIES
++    assert client._compute_backoff(0, None) >= 1.0  # noqa: SLF001
 +
-+    # YAML block scalars (|-, >) do not terminate mapping before subsequent keys
++
++def test_live_immediate_done_needs_work_bounce_and_block_yaml(tmp_path: Path) -> None:
++    """Cover immediate done, Done+NEEDS_WORK bounce, non-Done bounce, and rejection YAML."""
 +    rejection_yaml = (
 +        "key: KAN-12\n"
 +        "state: In Progress\n"
@@ -2442,42 +3480,49 @@ index 00000000..91eee980
 +        {"code": "MISSING_PROOF", "detail": "wrapped line 1 wrapped line 2"}
 +    ]
 +
-+    # Immediate done & non-exception bounced in live drain_queue
 +    live_qa_root = tmp_path / "docs" / "qa"
-+    _make_qa_ticket(live_qa_root, "KAN-31", with_rc_report=True, canonical_rc=True)
-+    _make_qa_ticket(live_qa_root, "KAN-32", with_rc_report=True, canonical_rc=True)
++    for key in ("KAN-31", "KAN-32", "KAN-33"):
++        _make_qa_ticket(live_qa_root, key, with_rc_report=True, canonical_rc=True)
 +    live_cfg = _make_config(tmp_path, poll_seconds=5)
++    complete_responses: dict[str, dict[str, Any]] = {
++        "KAN-31": {"key": "KAN-31", "state": "Done"},
++        "KAN-32": {"key": "KAN-32", "state": "Done", "verdict": "NEEDS_WORK"},
++        "KAN-33": {"key": "KAN-33", "state": "In Progress"},
++    }
 +
 +    def live_handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
 +        if tool == "search_tickets" and args.get("gate_status") == "pending":
 +            return {"total": 0, "items": []}
 +        if tool == "search_tickets":
 +            return {
-+                "total": 2,
++                "total": 3,
 +                "items": [
-+                    {"key": "KAN-31", "summary": "[DONE] Immediate pass"},
-+                    {"key": "KAN-32", "summary": "[DONE] Immediate bounce"},
++                    "not-a-dict",
++                    {"key": "", "summary": "[DONE] Missing key"},
++                    {"key": "KAN-31", "title": "[DONE] Immediate pass"},
++                    {"key": "KAN-31", "title": "[DONE] Duplicate key ignored"},
++                    {"key": "KAN-32", "name": "[DONE] Done but NEEDS_WORK"},
++                    {"key": "KAN-33", "summary": "[DONE] Already stripped on read"},
 +                ],
 +            }
++        ident = str(args.get("identifier", ""))
 +        if tool == "read_ticket":
-+            ident = args["identifier"]
-+            return {"key": ident, "summary": f"[DONE] {ident}"}
++            summary = "No prefix" if ident == "KAN-33" else f"[DONE] {ident}"
++            return {"key": ident, "summary": summary}
 +        if tool == "complete_work":
-+            if args["identifier"] == "KAN-31":
-+                return {"key": "KAN-31", "state": "Done"}
-+            return {"key": "KAN-32", "state": "In Progress", "verdict": "NEEDS_WORK"}
-+        return {"key": args.get("identifier", "")}
++            return complete_responses[ident]
++        return {"key": ident}
 +
 +    live_summary = mod.drain_queue(_FakeMcpClient(live_handler), live_cfg, sleep_fn=lambda _s: None)
 +    assert live_summary.done == 1
-+    assert live_summary.bounced == 1
++    assert live_summary.bounced == 2
 +
 +
 +def test_atomic_state_cleanup_and_sse_yaml_edge_branches(
 +    tmp_path: Path,
 +    monkeypatch: pytest.MonkeyPatch,
 +) -> None:
-+    """Cover atomic write failure cleanup, SSE fallback, and YAML quote/comment branches."""
++    """Cover atomic write failure cleanup, SSE fallback, and poll timeout edge branches."""
 +    err_state_path = tmp_path / "atomic_fail" / "state.json"
 +
 +    def fail_replace(_self: Path, _target: Path) -> Path:
@@ -2486,10 +3531,10 @@ index 00000000..91eee980
 +
 +    monkeypatch.setattr(Path, "replace", fail_replace)
 +    with pytest.raises(OSError, match="disk full"):
-+        mod.save_state_file_atomic(err_state_path, {"version": 1, "tickets": {}})
++        mod.save_state_file_atomic(err_state_path, {"version": 1, "project": "KAN", "tickets": {}})
 +    assert not list((tmp_path / "atomic_fail").glob(".gate-queue-state-*.tmp"))
 +
-+    sse_fallback = 'data: {"jsonrpc": "2.0", "method": "ping"}\n\n'
++    sse_fallback = 'data: {"jsonrpc": "2.0", "method": "ping"}\r\n\r\n'
 +    assert mod._parse_sse_jsonrpc(sse_fallback, 99) == {  # noqa: SLF001
 +        "jsonrpc": "2.0",
 +        "method": "ping",
@@ -2500,6 +3545,7 @@ index 00000000..91eee980
 +    }
 +    assert mod._strip_yaml_comment("s: 'a # b' # tail") == "s: 'a # b'"  # noqa: SLF001
 +    assert mod._is_gate_pending_ticket({"gate": {"status": "approved"}}) is False  # noqa: SLF001
++    assert mod._extract_summary({}) == ""  # noqa: SLF001
 +
 +    monkeypatch.setattr(mod, "_MAX_PENDING_POLLS", 1)
 +    assert (
@@ -2511,3 +3557,10 @@ index 00000000..91eee980
 +        )
 +        == "bounced"
 +    )
++    with pytest.raises(mod.McpTransportError, match="Timed out waiting for pending gates"):
++        mod._wait_for_no_pending_gates(  # noqa: SLF001
++            _FakeMcpClient(lambda _t, _a, _c: {"total": 1, "items": [{"key": "KAN-1"}]}),
++            project="KAN",
++            poll_seconds=5,
++            sleep_fn=lambda _s: None,
++        )

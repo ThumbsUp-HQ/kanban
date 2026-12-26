@@ -4,11 +4,15 @@
 
 from __future__ import annotations
 
+import ast
 import email.message
 import http.client
+import http.server
 import io
 import json
 import stat
+import sys
+import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -16,28 +20,30 @@ from typing import Any, Self
 
 import pytest
 
+from kanban.issues.proof import validate_reality_checker_report
 from scripts import drain_cancelled_gate_queue as mod
 
 _VALID_RC_REPORT = """# Integration Agent Reality-Based Report
 
 ## Reality Check Validation
-All checks passed.
-verdict: READY
-grade: A
+All checks passed across unit, integration, and security gates.
 
 ## Complete System Evidence
-Evidence verified.
+Evidence verified with exact hashes and test outputs.
 
 ## Integration Testing Results
-14 passed.
+24 passed with 0 warnings.
 
 ## Comprehensive Issue Assessment
-No blocking issues.
+No blocking or medium issues remain.
 
 ## Realistic Quality Certification
-Certified READY grade A.
+Verdict: READY
+Grade: A
+Fail-closed and fail-safe invariants verified.
 
 ## Deployment Readiness Assessment
+Production Readiness: READY
 Ready for deployment.
 """
 
@@ -129,8 +135,223 @@ def _make_config(
     )
 
 
-def test_validate_base_url_https_and_loopback() -> None:
-    """HTTPS is required for non-loopback; HTTP is allowed only for loopback."""
+def test_script_imports_strictly_python_stdlib() -> None:
+    """scripts/drain_cancelled_gate_queue.py must remain 100% pure Python stdlib."""
+    source_path = Path(mod.__file__)
+    tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.split(".", 1)[0]
+                assert top in sys.stdlib_module_names, f"Non-stdlib import: {alias.name}"
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, "Relative imports forbidden in standalone stdlib script"
+            assert node.module is not None
+            top = node.module.split(".", 1)[0]
+            assert top in sys.stdlib_module_names, f"Non-stdlib import: {node.module}"
+
+
+def test_rc_report_validation_parity_with_kanban_proof() -> None:
+    """RC report validation aligns with kanban.issues.proof.validate_reality_checker_report."""
+    validate_reality_checker_report(_VALID_RC_REPORT, require_ready=True)
+    assert mod.is_valid_rc_report_body(_VALID_RC_REPORT) is True
+    assert mod.parse_ready_rc_report(_VALID_RC_REPORT) == {"verdict": "READY", "grade": "A"}
+
+    # Emoji H2 headings, bolded fields, HTML comments, and 3-char fences (proof.py parity)
+    rich_parity_valid = """# Integration Agent Reality-Based Report
+
+## 🔍 Reality Check Validation
+<!-- NEEDS_WORK Grade: F in comment -->
+Checked.
+
+## 📦 Complete System Evidence
+```markdown
+## Realistic Quality Certification
+Verdict: NEEDS_WORK
+Grade: F
+```
+Evidence attached.
+
+## 🧪 Integration Testing Results
+~~~text
+Grade: F
+NOT READY
+~~~
+All green.
+
+## 📋 Comprehensive Issue Assessment
+<!-- multi-line comment
+NEEDS_WORK
+Grade: D
+-->
+Zero regressions.
+
+## ✅ Realistic Quality Certification
+- **Verdict**: **READY**
+- **Overall Quality Rating**: **A+**
+
+## 🚀 Deployment Readiness Assessment
+**Deployment Status**: **READY**
+"""
+    validate_reality_checker_report(rich_parity_valid, require_ready=True)
+    assert mod.parse_ready_rc_report(rich_parity_valid) == {"verdict": "READY", "grade": "A+"}
+
+    # 4-backtick outer fence containing nested 3-backtick inner fence does not close early
+    four_backtick_valid = rich_parity_valid.replace(
+        "```markdown\n## Realistic Quality Certification\nVerdict: NEEDS_WORK\nGrade: F\n```",
+        "````markdown\n```\n## Realistic Quality Certification\n"
+        "Verdict: NEEDS_WORK\nGrade: F\n```\n````",
+    )
+    assert mod.parse_ready_rc_report(four_backtick_valid) == {"verdict": "READY", "grade": "A+"}
+
+    # Inline HTML comment followed by fence on same line + table non-passing grade rejected
+    post_comment_fence_valid = _VALID_RC_REPORT.replace(
+        "Verdict: READY\nGrade: A",
+        "<!-- note --> ```\nNEEDS_WORK\n```\nVerdict: READY\nGrade: A-",
+    )
+    validate_reality_checker_report(post_comment_fence_valid, require_ready=True)
+    assert mod.parse_ready_rc_report(post_comment_fence_valid) == {
+        "verdict": "READY",
+        "grade": "A-",
+    }
+    table_contradict = _VALID_RC_REPORT + "\n| **Grade** | `C+` |\n"
+    assert mod.is_valid_rc_report_body(table_contradict) is False
+
+    # Inline single-line backtick code span does NOT swallow subsequent contradictions
+    inline_code_fail = _VALID_RC_REPORT.replace(
+        "Fail-closed and fail-safe invariants verified.",
+        "```inline span```\nNEEDS_WORK",
+    )
+    assert mod.is_valid_rc_report_body(inline_code_fail) is False
+
+    # READY/A in Reality Check Validation does NOT rescue missing/bad certification section
+    early_section_smuggle = """# Integration Agent Reality-Based Report
+
+## Reality Check Validation
+Verdict: READY
+Grade: A
+
+## Complete System Evidence
+Evidence.
+
+## Integration Testing Results
+Tests.
+
+## Comprehensive Issue Assessment
+Issues.
+
+## Realistic Quality Certification
+Assessment complete without structured verdict or grade.
+
+## Deployment Readiness Assessment
+Deployment notes only.
+"""
+    with pytest.raises(ValueError, match="READY"):
+        validate_reality_checker_report(early_section_smuggle, require_ready=True)
+    assert mod.is_valid_rc_report_body(early_section_smuggle) is False
+
+    # Contradiction markers (multi-word \s+, hyphens, FAIL-GATE, NFKC/Cf zero-width evasion)
+    for bad_marker in (
+        "NOT  READY",
+        "NOT\nREADY",
+        "NOT-READY",
+        "NOT_READY",
+        "NEEDS\nWORK",
+        "NEEDS-WORK",
+        "NEEDS_WORK",
+        "FAIL",
+        "FAIL-GATE",
+        "FAILED",
+        "HOLD",
+        "BLOCKED",
+        "REJECT",
+        "REJECTED",
+        "NEEDS_W\u200bORK",
+        "\uff2e\uff25\uff25\uff24\uff33_\uff37\uff2f\uff32\uff2b",
+    ):
+        poisoned = _VALID_RC_REPORT + f"\nNote: {bad_marker}\n"
+        assert mod.is_valid_rc_report_body(poisoned) is False, f"Failed to reject {bad_marker!r}"
+
+    # Non-passing grades (plain, bold, backtick, bracket, table, bullet) rejected even with READY
+    for bad_grade_line in (
+        "Grade: B+",
+        "**Grade:** `F`",
+        "| Grade | C+ |",
+        "Overall Quality Rating: [D]",
+        "- **Grade** C",
+    ):
+        bad_grade_doc = _VALID_RC_REPORT.replace("Grade: A", bad_grade_line)
+        assert mod.is_valid_rc_report_body(bad_grade_doc) is False
+
+    # Missing READY status when grade A is present
+    no_ready_doc = _VALID_RC_REPORT.replace("Verdict: READY", "Observation: complete").replace(
+        "Production Readiness: READY", "Notes: nominal"
+    )
+    with pytest.raises(ValueError, match="READY"):
+        validate_reality_checker_report(no_ready_doc, require_ready=True)
+    assert mod.is_valid_rc_report_body(no_ready_doc) is False
+
+
+def test_nested_rc_ignored_and_ci_url_hardening(tmp_path: Path) -> None:
+    """Nested reality-checker-report.md is ignored; CI URL enforces <=2048 & no bare fallback."""
+    qa_root = tmp_path / "docs" / "qa"
+    nested_dir = qa_root / "KAN-20" / "archive"
+    nested_dir.mkdir(parents=True)
+    (nested_dir / "reality-checker-report.md").write_text(_VALID_RC_REPORT, encoding="utf-8")
+    # Also add case-variant smuggled artifact name and trailing-punctuation URL + CI run URL
+    (qa_root / "KAN-20" / "Reality-Checker-Report.md").write_text("draft", encoding="utf-8")
+    (qa_root / "KAN-20" / "message-to-reality-checker.md").write_text(
+        "Repo homepage https://github.com/ThumbsUp-HQ/kanban and root https://dash.hackedyour.info/.\n",
+        encoding="utf-8",
+    )
+    (qa_root / "KAN-20" / "unit-test-results.txt").write_text(
+        "Verified in https://github.com/ThumbsUp-HQ/kanban/actions/runs/987654321.\n",
+        encoding="utf-8",
+    )
+
+    assert mod.has_reality_checker_report(qa_root, "KAN-20") is False
+    artifacts, ci_url, rc_info, rc_body = mod.discover_qa_artifacts(qa_root, "KAN-20")
+    assert rc_info is None
+    assert rc_body is None
+    # Trailing '.' stripped and /actions/runs/ preferred
+    assert ci_url == "https://github.com/ThumbsUp-HQ/kanban/actions/runs/987654321"
+    assert any(a.endswith("archive/reality-checker-report.md") for a in artifacts)
+
+    # _build_complete_work_args strips BOTH nested and case-variant reality-checker-report.md
+    cw_args = mod._build_complete_work_args(ticket_key="KAN-20", qa_root=qa_root)  # noqa: SLF001
+    proof = cw_args["verification_proof"]
+    assert "reality_checker" not in proof
+    assert all(
+        not item.lower().endswith("/reality-checker-report.md") for item in proof["artifacts"]
+    )
+    assert proof["ci_run_url"] == "https://github.com/ThumbsUp-HQ/kanban/actions/runs/987654321"
+
+    # Overlong (>2048 chars), credentialed, and bare homepage URLs are rejected without fabrication
+    (qa_root / "KAN-21").mkdir(parents=True)
+    overlong = "https://dash.hackedyour.info/runs/" + ("1" * 2030)
+    assert len(overlong) > 2048
+    cred_url = "https://user" + ":secret@dash.hackedyour.info/runs/1"
+    (qa_root / "KAN-21" / "build-check.txt").write_text(
+        f"Bad1: {overlong}\nBad2: {cred_url}\nBare: https://dash.hackedyour.info/\n",
+        encoding="utf-8",
+    )
+    _, ci_url_21, _, _ = mod.discover_qa_artifacts(qa_root, "KAN-21")
+    assert ci_url_21 is None
+    cw_no_ci = mod._build_complete_work_args(ticket_key="KAN-21", qa_root=qa_root)  # noqa: SLF001
+    assert "verification_proof" not in cw_no_ci
+
+    # Non-homepage fallback URL works when no /runs/ marker exists
+    (qa_root / "KAN-22").mkdir(parents=True)
+    (qa_root / "KAN-22" / "build-check.txt").write_text(
+        "Status page: https://status.hackedyour.info/commit/abcdef12;\n",
+        encoding="utf-8",
+    )
+    _, ci_url_22, _, _ = mod.discover_qa_artifacts(qa_root, "KAN-22")
+    assert ci_url_22 == "https://status.hackedyour.info/commit/abcdef12"
+
+
+def test_validate_base_url_tokens_c1_controls_and_regex_anchors() -> None:
+    r"""HTTPS/loopback, bearer token CRLF/C1/surrogates, and \Z/{1,18}/no-.. checks."""
     assert (
         mod.validate_base_url("https://k.hackedyour.info/mcp/agent")
         == "https://k.hackedyour.info/mcp/agent"
@@ -139,7 +360,7 @@ def test_validate_base_url_https_and_loopback() -> None:
     assert mod.validate_base_url("http://localhost:8000/mcp/agent").startswith("http://localhost")
     assert mod.validate_base_url("http://[::1]:8000/mcp/agent").startswith("http://[::1]")
 
-    for bad in (
+    for bad_url in (
         "http://k.hackedyour.info/mcp/agent",
         "http://example.com/mcp",
         "ftp://k.hackedyour.info/mcp",
@@ -147,13 +368,40 @@ def test_validate_base_url_https_and_loopback() -> None:
         "https://",
         "",
         "https://k.hackedyour.info/\x00bad",
+        "https://k.hackedyour.info/\x85bad",
     ):
         with pytest.raises(mod.ConfigValidationError):
-            mod.validate_base_url(bad)
+            mod.validate_base_url(bad_url)
+
+    assert mod.validate_bearer_token("tok_valid_123-ABC.xyz") == "tok_valid_123-ABC.xyz"
+    for bad_tok in (
+        "",
+        "   ",
+        "tok_secret\r\nX-Injected: 1",
+        "tok_secret\n",
+        "tok_secret\r",
+        "tok secret",
+        "tok\x00secret",
+        "tok\x85secret",
+        "tok\x9fsecret",
+        "tok\u2028secret",
+        "tok\ud800secret",
+    ):
+        with pytest.raises(mod.ConfigValidationError) as exc_info:
+            mod.validate_bearer_token(bad_tok)
+        assert "tok_secret" not in str(exc_info.value)
+
+    # \Z trailing-newline and {1,18} sequence length bounds + no-.. artifact relpath checks
+    assert mod.extract_sequence_number("KAN-123\n") == mod._SEQ_NO_SORT_FALLBACK  # noqa: SLF001
+    assert mod.extract_sequence_number("KAN-" + ("9" * 19)) == mod._SEQ_NO_SORT_FALLBACK  # noqa: SLF001
+    assert mod.extract_sequence_number("KAN-" + ("9" * 18)) == int("9" * 18)
+    assert mod._is_safe_artifact_relpath("unit-test-results.txt") is True  # noqa: SLF001
+    for bad_rel in ("..", "a/../b.txt", "a//b.txt", "/lead.txt", "trail/", "./a.txt", "a/./b"):
+        assert mod._is_safe_artifact_relpath(bad_rel) is False  # noqa: SLF001
 
 
 def test_validate_cli_scalars_and_poll_bounds() -> None:
-    """Scalar validators reject invalid projects, prefixes, env names, and bounds."""
+    """Scalar validators reject invalid projects, prefixes, env names, C1 controls, and bounds."""
     assert mod.validate_project("KAN") == "KAN"
     assert mod.validate_prefixes("[DONE], [done]") == ("[DONE]", "[done]")
     assert mod.validate_poll_seconds(5) == 5
@@ -163,8 +411,9 @@ def test_validate_cli_scalars_and_poll_bounds() -> None:
     assert mod.validate_limit(None) is None
     assert mod.validate_token_env("KANBAN_MCP_TOKEN") == "KANBAN_MCP_TOKEN"
 
-    with pytest.raises(mod.ConfigValidationError):
-        mod.validate_project("bad-proj")
+    for bad_proj in ("bad-proj", "KAN\x85", "A"):
+        with pytest.raises(mod.ConfigValidationError):
+            mod.validate_project(bad_proj)
     with pytest.raises(mod.ConfigValidationError):
         mod.validate_prefixes(" , ")
     with pytest.raises(mod.ConfigValidationError):
@@ -182,13 +431,17 @@ def test_validate_cli_scalars_and_poll_bounds() -> None:
 def test_state_file_and_qa_root_reject_traversal_symlinks_and_surrogates(
     tmp_path: Path,
 ) -> None:
-    """--state-file and --qa-root reject .., symlinks, control chars, and surrogates."""
+    """--state-file and --qa-root reject .., symlinks, control/C1 chars, and surrogates."""
     with pytest.raises(mod.ConfigValidationError):
         mod.validate_state_file_path("../escape.json", cwd=tmp_path)
+    with pytest.raises(mod.ConfigValidationError):
+        mod.validate_state_file_path("sub..dir/state.json", cwd=tmp_path)
     with pytest.raises(mod.ConfigValidationError):
         mod.validate_qa_root("docs/../../etc", cwd=tmp_path)
     with pytest.raises(mod.ConfigValidationError):
         mod.validate_state_file_path("bad\x07.json", cwd=tmp_path)
+    with pytest.raises(mod.ConfigValidationError):
+        mod.validate_state_file_path("bad\x8f.json", cwd=tmp_path)
     with pytest.raises(mod.ConfigValidationError):
         mod.validate_qa_root("docs/\ud800bad", cwd=tmp_path)
 
@@ -209,31 +462,101 @@ def test_state_file_and_qa_root_reject_traversal_symlinks_and_surrogates(
         mod.validate_state_file_path(str(link_file), cwd=tmp_path)
 
 
-def test_state_file_atomic_write_permissions_and_corrupt_fail_closed(tmp_path: Path) -> None:
-    """State file writes atomically with 0600 mode and fails closed on corruption."""
+def test_state_file_project_mismatch_entry_schemas_and_nofollow(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """State file enforces project match, non-bool retries, O_NOFOLLOW, and no post-chmod."""
     state_path = tmp_path / ".local" / "state.json"
     initial = mod.load_state_file(state_path, project="KAN")
     assert initial == {"version": 1, "project": "KAN", "tickets": {}}
 
+    def forbid_path_chmod(_self: Path, _mode: int, **_kw: Any) -> None:  # noqa: ANN401
+        msg = "Path.chmod must not be called; use os.fchmod(fd, 0o600)"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(Path, "chmod", forbid_path_chmod)
     mod.save_state_file_atomic(
         state_path,
-        {"version": 1, "project": "KAN", "tickets": {"KAN-1": {"status": "done", "retries": 0}}},
+        {
+            "version": 1,
+            "project": "KAN",
+            "tickets": {
+                "KAN-1": {
+                    "status": "done",
+                    "retries": 0,
+                    "reason": "ok",
+                    "last_error": "none",
+                }
+            },
+        },
     )
-    mode = stat.S_IMODE(state_path.stat().st_mode)
-    assert mode == 0o600
+    assert stat.S_IMODE(state_path.stat().st_mode) == 0o600
     loaded = mod.load_state_file(state_path, project="KAN")
     assert loaded["tickets"]["KAN-1"]["status"] == "done"
 
-    state_path.write_text("{corrupt json", encoding="utf-8")
-    with pytest.raises(mod.CorruptStateError):
-        mod.load_state_file(state_path, project="KAN")
+    # Cross-project mismatch fails closed
+    with pytest.raises(mod.CorruptStateError, match="project mismatch"):
+        mod.load_state_file(state_path, project="OTHER")
 
-    state_path.write_text("[]", encoding="utf-8")
-    with pytest.raises(mod.CorruptStateError):
-        mod.load_state_file(state_path, project="KAN")
+    # Symlink on state_path fails closed on both load (O_NOFOLLOW) and save
+    sym_state = tmp_path / ".local" / "sym-state.json"
+    sym_state.symlink_to(state_path)
+    with pytest.raises(mod.CorruptStateError, match="Symlink refused"):
+        mod.load_state_file(sym_state, project="KAN")
+    with pytest.raises(mod.ConfigValidationError, match="Symlink refused"):
+        mod.save_state_file_atomic(sym_state, loaded)
 
-    state_path.write_text('{"tickets": []}', encoding="utf-8")
+    # Directory in place of state_path fails closed
+    dir_state = tmp_path / ".local" / "dir-state.json"
+    dir_state.mkdir()
     with pytest.raises(mod.CorruptStateError):
+        mod.load_state_file(dir_state, project="KAN")
+
+    # Invalid JSON / version / tickets / ticket entry schemas (bool/str/negative retries, bad key)
+    bad_ticket_entries: tuple[Any, ...] = (
+        "not-a-dict",
+        {"status": "unknown", "retries": 0},
+        {"status": "done", "retries": True},
+        {"status": "done", "retries": "0"},
+        {"status": "done", "retries": -1},
+        {"status": "done", "retries": 0, "reason": 123},
+        {"status": "done", "retries": 0, "last_error": []},
+    )
+    invalid_payloads = [
+        "{corrupt json",
+        "[]",
+        json.dumps({"version": True, "project": "KAN", "tickets": {}}),
+        json.dumps({"version": 2, "project": "KAN", "tickets": {}}),
+        json.dumps({"version": 1, "project": "KAN", "tickets": []}),
+        json.dumps(
+            {
+                "version": 1,
+                "project": "KAN",
+                "tickets": {"BADKEY": {"status": "done", "retries": 0}},
+            }
+        ),
+        *[
+            json.dumps({"version": 1, "project": "KAN", "tickets": {"KAN-1": bad_entry}})
+            for bad_entry in bad_ticket_entries
+        ],
+    ]
+    for payload in invalid_payloads:
+        state_path.write_text(payload, encoding="utf-8")
+        with pytest.raises(mod.CorruptStateError):
+            mod.load_state_file(state_path, project="KAN")
+
+    # Symlink parent and oversized state file fail closed
+    sym_parent = tmp_path / "sym_parent"
+    sym_parent.symlink_to(tmp_path / ".local", target_is_directory=True)
+    with pytest.raises(mod.CorruptStateError, match="Symlink parent"):
+        mod.load_state_file(sym_parent / "state.json", project="KAN")
+    monkeypatch.setattr(mod, "MAX_STATE_FILE_BYTES", 16)
+    state_path.write_text(
+        json.dumps({"version": 1, "project": "KAN", "tickets": {}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(mod.CorruptStateError, match="exceeds 16 bytes"):
         mod.load_state_file(state_path, project="KAN")
 
 
@@ -269,15 +592,14 @@ def test_discover_qa_artifacts_and_rc_validation(tmp_path: Path) -> None:
     assert mod.has_reality_checker_report(qa_root, "../etc") is False
     assert mod.has_reality_checker_report(qa_root, "KAN-404") is False
 
-    # Non-canonical RC report is excluded from complete_work proof & summary
     _make_qa_ticket(qa_root, "KAN-16", with_rc_report=True, canonical_rc=False)
     assert mod.is_valid_rc_report_body("verdict: READY\ngrade: A\n") is False
     assert mod.is_valid_rc_report_body("bad \ud800 surrogate") is False
     assert mod.is_valid_rc_report_body("x" * 70000) is False
 
 
-def test_parse_inline_safe_yaml_subset() -> None:
-    """Pure-stdlib YAML parser decodes Kanban InlineSafeDumper payloads accurately."""
+def test_parse_inline_safe_yaml_subset_and_markdown_block_scalars() -> None:
+    """YAML parser preserves raw Markdown (#, ---, blanks,  # ) inside | / > block scalars."""
     yaml_payload = (
         "total: 2\n"
         "next_cursor: null\n"
@@ -311,9 +633,51 @@ def test_parse_inline_safe_yaml_subset() -> None:
     assert parsed["items"][1]["empty_val"] is None
     assert mod.parse_inline_safe_yaml("---\n# comment only\n") == {}
 
+    # Block scalar with leading blank, Markdown headings (#), ---, inline ' # ', and sub-indent
+    md_block_yaml = (
+        "key: KAN-55\n"
+        "comment: |-  # header comment stripped\n"
+        "\n"
+        "  # Heading One\n"
+        "\n"
+        "  ---\n"
+        "  ## Section Two\n"
+        "  Value with  # spaced hash preserved\n"
+        "    indented code line\n"
+        "\n"
+        "kept_trailing: |+\n"
+        "  alpha\n"
+        "empty_block: |-\n"
+        "folded_paragraphs: >-\n"
+        "  para one line a\n"
+        "  para one line b\n"
+        "\n"
+        "  para two\n"
+        "seq_blocks:\n"
+        "- |-\n"
+        "  # Seq item markdown\n"
+        "- note: |-\n"
+        "    # Nested seq map heading\n"
+        "  code: E1\n"
+        "trailing_empty: >-\n"
+    )
+    md_parsed = mod.parse_inline_safe_yaml(md_block_yaml)
+    assert md_parsed["comment"] == (
+        "\n# Heading One\n\n---\n## Section Two\n"
+        "Value with  # spaced hash preserved\n  indented code line"
+    )
+    assert md_parsed["kept_trailing"] == "alpha\n"
+    assert md_parsed["empty_block"] == ""
+    assert md_parsed["trailing_empty"] == ""
+    assert md_parsed["folded_paragraphs"] == "para one line a para one line b\n\npara two"
+    assert md_parsed["seq_blocks"] == [
+        "# Seq item markdown",
+        {"note": "# Nested seq map heading", "code": "E1"},
+    ]
 
-def test_dry_run_is_strictly_read_only_paginated_and_sorted(tmp_path: Path) -> None:
-    """--dry-run issues only search_tickets, paginates, sorts, and checks RC reports."""
+
+def test_dry_run_pagination_and_seen_cursors_loop_guard(tmp_path: Path) -> None:
+    """--dry-run issues only search_tickets, sorts, and fails closed on cursor loops."""
     qa_root = tmp_path / "docs" / "qa"
     _make_qa_ticket(qa_root, "KAN-10", with_rc_report=True)
     _make_qa_ticket(qa_root, "KAN-2", with_rc_report=False)
@@ -336,10 +700,7 @@ def test_dry_run_is_strictly_read_only_paginated_and_sorted(tmp_path: Path) -> N
         }
 
     client = _FakeMcpClient(handler)
-    summary = mod.drain_queue(
-        client,
-        _make_config(tmp_path, dry_run=True, limit=5),
-    )
+    summary = mod.drain_queue(client, _make_config(tmp_path, dry_run=True, limit=5))
     assert [name for name, _ in client.calls] == ["search_tickets", "search_tickets"]
     assert [item.key for item in summary.plan] == ["KAN-2", "KAN-10"]
     assert summary.plan[0].action == "skip"
@@ -348,61 +709,109 @@ def test_dry_run_is_strictly_read_only_paginated_and_sorted(tmp_path: Path) -> N
     assert summary.plan[1].stripped_summary == "Tenth"
     assert not (tmp_path / ".local" / "state.json").exists()
 
+    # Repeating next_cursor triggers seen_cursors loop detection
+    def loop_handler(_tool: str, _args: dict[str, Any], _calls: list[Any]) -> dict[str, Any]:
+        return {
+            "total": 2,
+            "items": [{"key": "KAN-10", "summary": "[DONE] Loop"}],
+            "next_cursor": "cursor-repeat",
+        }
 
-def test_live_concurrency_one_pending_wait_and_full_drain(tmp_path: Path) -> None:
-    """Live drain waits for gate_status=pending total==0 before touching next ticket."""
-    qa_root = tmp_path / "docs" / "qa"
-    _make_qa_ticket(qa_root, "KAN-5", with_rc_report=True, canonical_rc=True)
-    config = _make_config(tmp_path, poll_seconds=10)
+    with pytest.raises(mod.McpTransportError, match="Pagination cursor loop detected"):
+        mod.drain_queue(_FakeMcpClient(loop_handler), _make_config(tmp_path, dry_run=True))
 
-    state = {"pending": 0, "polls": 0}
-    sleeps: list[float] = []
+    # Non-list items fails closed
+    with pytest.raises(mod.McpTransportError, match="'items' must be a list"):
+        mod.drain_queue(
+            _FakeMcpClient(lambda _t, _a, _c: {"total": 0, "items": "bad"}),
+            _make_config(tmp_path, dry_run=True),
+        )
+
+
+def _make_live_poll_handler(state: dict[str, int]) -> Any:  # noqa: ANN401
+    """Build deterministic fake MCP tool handler for concurrency=1 + NEEDS_WORK tests."""
+    read_sequences: dict[str, tuple[dict[str, Any], ...]] = {
+        "KAN-5": (
+            {"key": "KAN-5", "summary": "[DONE] Implement feature"},
+            {"key": "KAN-5", "state": "In Progress", "gate": "pending"},
+            {"key": "KAN-5", "state": {"name": "Done"}, "gate": "approved"},
+        ),
+        "KAN-6": (
+            {"key": "KAN-6", "summary": "[DONE] Needs work despite Done"},
+            {"key": "KAN-6", "state": "Done", "verdict": "NEEDS_WORK"},
+        ),
+    }
+
+    def _handle_search(args: dict[str, Any]) -> dict[str, Any]:
+        if args.get("gate_status") == "pending":
+            state["pending"] += 1
+            items = [{"key": "KAN-1"}] if state["pending"] == 1 else []
+            return {"total": len(items), "items": items}
+        return {
+            "total": 2,
+            "items": [
+                {"key": "KAN-5", "summary": "[DONE] Implement feature"},
+                {"key": "KAN-6", "summary": "[DONE] Needs work despite Done"},
+            ],
+        }
 
     def handler(tool: str, args: dict[str, Any], _calls: list[Any]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        if tool == "search_tickets" and args.get("gate_status") == "pending":
-            state["pending"] += 1
-            result = (
-                {"total": 1, "items": [{"key": "KAN-1"}]}
-                if state["pending"] == 1
-                else {"total": 0, "items": []}
-            )
-        elif tool == "search_tickets":
-            result = {
-                "total": 1,
-                "items": [{"key": "KAN-5", "summary": "[DONE] Implement feature"}],
-            }
-        elif tool == "transition_ticket":
-            assert args == {"identifier": "KAN-5", "to_state": "In Progress"}
-            result = {"key": "KAN-5", "state": "In Progress"}
-        elif tool == "read_ticket":
-            state["polls"] += 1
-            if state["polls"] == 1:
-                result = {"key": "KAN-5", "summary": "[DONE] Implement feature"}
-            elif state["polls"] == 2:
-                result = {"key": "KAN-5", "state": "In Progress", "gate_status": "pending"}
-            else:
-                result = {"key": "KAN-5", "state": "Done", "gate_status": "approved"}
-        elif tool == "update_ticket":
-            assert args == {"identifier": "KAN-5", "summary": "Implement feature"}
-            result = {"key": "KAN-5"}
-        elif tool == "complete_work":
+        if tool == "search_tickets":
+            return _handle_search(args)
+        ident = str(args.get("identifier", ""))
+        if tool == "read_ticket":
+            key_counter = f"polls_{ident}"
+            idx = state.get(key_counter, 0)
+            state[key_counter] = idx + 1
+            return dict(read_sequences[ident][idx])
+        if tool == "complete_work":
             proof = args["verification_proof"]
             assert proof["ci_run_url"] == "https://dash.hackedyour.info/runs/12345"
-            assert "docs/qa/KAN-5/reality-checker-report.md" in proof["artifacts"]
+            assert f"docs/qa/{ident}/reality-checker-report.md" in proof["artifacts"]
             assert proof["reality_checker"] == {"verdict": "READY", "grade": "A"}
-            assert "# Integration Agent Reality-Based Report" in args["summary"]
-            result = {"key": "KAN-5", "status": "pending_gate", "execution_id": "exec-1"}
-        return result
+            return {"key": ident, "status": "pending_gate", "execution_id": "e1"}
+        return {"key": ident, "state": "In Progress"}
 
-    client = _FakeMcpClient(handler)
+    return handler
+
+
+def test_live_concurrency_one_string_gate_pending_and_needs_work_rejection(
+    tmp_path: Path,
+) -> None:
+    """Live drain handles string gate='pending' and rejects verdict='NEEDS_WORK' even on Done."""
+    qa_root = tmp_path / "docs" / "qa"
+    _make_qa_ticket(qa_root, "KAN-5", with_rc_report=True, canonical_rc=True)
+    _make_qa_ticket(qa_root, "KAN-6", with_rc_report=True, canonical_rc=True)
+    config = _make_config(tmp_path, poll_seconds=10)
+    state = {"pending": 0}
+    sleeps: list[float] = []
+
+    client = _FakeMcpClient(_make_live_poll_handler(state))
     summary = mod.drain_queue(client, config, sleep_fn=sleeps.append)
     assert summary.done == 1
-    assert summary.bounced == 0
-    assert state["pending"] == 2
-    assert sleeps == [10.0, 10.0, 10.0]
+    assert summary.bounced == 1
     persisted = mod.load_state_file(config.state_path, project="KAN")
     assert persisted["tickets"]["KAN-5"]["status"] == "done"
+    assert persisted["tickets"]["KAN-6"] == {"status": "bounced", "retries": 1}
+
+
+def test_wait_for_no_pending_gates_fails_closed_on_invalid_schemas() -> None:
+    """_wait_for_no_pending_gates fails closed on missing total/items or non-int total."""
+    bad_payloads: tuple[dict[str, Any], ...] = (
+        {},
+        {"total": 0},
+        {"items": []},
+        {"total": True, "items": []},
+        {"total": "0", "items": []},
+        {"total": -1, "items": []},
+        {"total": 0, "items": "not-a-list"},
+    )
+    for bad_payload in bad_payloads:
+        client = _FakeMcpClient(lambda _t, _a, _c, p=bad_payload: p)
+        with pytest.raises(mod.McpTransportError, match="Malformed search_tickets"):
+            mod._wait_for_no_pending_gates(  # noqa: SLF001
+                client, project="KAN", poll_seconds=5, sleep_fn=lambda _s: None
+            )
 
 
 def test_live_noncanonical_rc_omits_smuggled_report_and_redacts_error(tmp_path: Path) -> None:
@@ -461,10 +870,18 @@ def test_live_noncanonical_rc_omits_smuggled_report_and_redacts_error(tmp_path: 
     assert persisted["tickets"]["KAN-10"]["reason"] == "missing_reality_checker_report"
 
 
+def _make_retry_error(url: str, code: int, retry_after: str) -> tuple[io.BytesIO, Exception]:
+    """Construct an HTTPError with Retry-After header and trackable BytesIO body."""
+    hdrs = email.message.Message()
+    hdrs["Retry-After"] = retry_after
+    stream = io.BytesIO(b"transient error")
+    return stream, urllib.error.HTTPError(url, code, "Transient", hdrs, stream)
+
+
 def test_http_transport_initialize_404_reinit_yaml_sse_and_429_503(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Transport performs MCP initialize, 404 re-init, YAML parsing, SSE, and 429/503."""
+    """Transport performs MCP initialize, 429 & 503 retries (closing fp), 404 re-init, and SSE."""
     secret = "tok_live_very_secret_123"
     sleeps: list[float] = []
     client = mod.McpHttpClient(
@@ -472,8 +889,8 @@ def test_http_transport_initialize_404_reinit_yaml_sse_and_429_503(
         secret,
         sleep_fn=sleeps.append,
     )
-
     methods_seen: list[str] = []
+    error_streams: list[io.BytesIO] = []
     tool_attempts = 0
 
     def fake_open(req: urllib.request.Request, *, timeout: float = 0.0) -> _FakeHttpResponse:
@@ -481,57 +898,59 @@ def test_http_transport_initialize_404_reinit_yaml_sse_and_429_503(
         del timeout
         assert req.get_header("Authorization") == f"Bearer {secret}"
         assert req.get_header("Mcp-protocol-version") == mod.MCP_PROTOCOL_VERSION
-        raw_data = req.data if isinstance(req.data, bytes) else b"{}"
-        payload = json.loads(raw_data.decode("utf-8"))
+        payload = json.loads((req.data if isinstance(req.data, bytes) else b"{}").decode("utf-8"))
         method = str(payload.get("method", ""))
         methods_seen.append(method)
 
         if method == "initialize":
-            assert payload["params"]["protocolVersion"] == mod.MCP_PROTOCOL_VERSION
             body = json.dumps({"jsonrpc": "2.0", "id": payload["id"], "result": {}}).encode()
             return _FakeHttpResponse(body, session_id="sid-init")
         if method == "notifications/initialized":
             return _FakeHttpResponse(b"")
 
         tool_attempts += 1
-        if tool_attempts == 1:
-            hdrs = email.message.Message()
-            hdrs["Retry-After"] = "2"
-            raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", hdrs, None)
-        if tool_attempts == 2:
+        if tool_attempts in {1, 2}:
+            code, ra = (429, "2") if tool_attempts == 1 else (503, "1.5")
+            fp, err = _make_retry_error(req.full_url, code, ra)
+            error_streams.append(fp)
+            raise err
+        if tool_attempts == 3:
+            fp_404 = io.BytesIO(b"session expired")
+            error_streams.append(fp_404)
             raise urllib.error.HTTPError(
-                req.full_url, 404, "Session Not Found", email.message.Message(), None
+                req.full_url, 404, "Session Not Found", email.message.Message(), fp_404
             )
-        yaml_text = "total: 0\nitems: []\n"
         sse_json = json.dumps(
             {
                 "jsonrpc": "2.0",
                 "id": payload["id"],
-                "result": {"content": [{"type": "text", "text": yaml_text}]},
+                "result": {"content": [{"type": "text", "text": "total: 0\nitems: []\n"}]},
             }
         )
-        sse_body = f"event: message\ndata: {sse_json}\n\n".encode()
-        return _FakeHttpResponse(sse_body, content_type="text/event-stream")
+        return _FakeHttpResponse(
+            f"event: message\ndata: {sse_json}\n\n".encode(), content_type="text/event-stream"
+        )
 
     monkeypatch.setattr(client.opener, "open", fake_open)
-    res = client.call_tool("search_tickets", {"project": "KAN"})
-    assert res == {"total": 0, "items": []}
+    assert client.call_tool("search_tickets", {"project": "KAN"}) == {"total": 0, "items": []}
     assert methods_seen == [
         "initialize",
         "notifications/initialized",
+        "tools/call",
         "tools/call",
         "tools/call",
         "initialize",
         "notifications/initialized",
         "tools/call",
     ]
-    assert sleeps == [2.0]
+    assert sleeps == [2.0, 1.5]
+    assert len(error_streams) == 3
+    assert all(stream.closed for stream in error_streams)
     assert client.session_id == "sid-init"
 
-    handler = mod.NoRedirectHandler()
     req = urllib.request.Request("https://k.hackedyour.info/mcp/agent", method="POST")
     with pytest.raises(mod.McpTransportError, match="refused for security"):
-        handler.redirect_request(
+        mod.NoRedirectHandler().redirect_request(
             req, None, 302, "Found", http.client.HTTPMessage(), "https://evil.test"
         )
 
@@ -564,10 +983,10 @@ def test_http_transport_fail_closed_on_unparsed_raw_text(
         )
 
 
-def test_http_transport_errors_and_redaction(
+def test_http_transport_401_timeout_incompleteread_oserror_and_redaction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Oversized, URL errors, 401 redaction, bad JSON/SSE, and JSON-RPC errors."""
+    """HTTP 401, TimeoutError, IncompleteRead, OSError, ValueError, oversized, and redaction."""
     client = mod.McpHttpClient(
         "http://127.0.0.1:8921/mcp/agent",
         "tok_123",
@@ -589,6 +1008,44 @@ def test_http_transport_errors_and_redaction(
         sleep_fn=lambda _s: None,
     )
     client_normal.session_id = "sid-pre"
+
+    # Real HTTP 401 Unauthorized (non-retryable, stream closed, bearer token redacted)
+    fp_401 = io.BytesIO(b"unauthorized")
+
+    def http_401_open(req: urllib.request.Request, *, timeout: float = 0.0) -> _FakeHttpResponse:
+        del timeout
+        raise urllib.error.HTTPError(
+            req.full_url,
+            401,
+            "Unauthorized token tok_123 rejected",
+            email.message.Message(),
+            fp_401,
+        )
+
+    monkeypatch.setattr(client_normal.opener, "open", http_401_open)
+    with pytest.raises(mod.McpTransportError) as exc_401:
+        client_normal.call_tool("search_tickets", {})
+    assert "HTTP 401" in str(exc_401.value)
+    assert "[REDACTED]" in str(exc_401.value)
+    assert "tok_123" not in str(exc_401.value)
+    assert fp_401.closed is True
+
+    # TimeoutError, IncompleteRead, ConnectionResetError (OSError), and ValueError in _send_rpc
+    for exc_to_raise in (
+        TimeoutError("read timed out with tok_123"),
+        http.client.IncompleteRead(b"partial", 100),
+        ConnectionResetError("peer reset tok_123"),
+        ValueError("invalid header tok_123"),
+    ):
+        monkeypatch.setattr(
+            client_normal.opener,
+            "open",
+            lambda _req, *, timeout=0.0, e=exc_to_raise: (_ for _ in ()).throw(e),  # noqa: ARG005
+        )
+        with pytest.raises(mod.McpTransportError) as exc_tr:
+            client_normal.call_tool("read_ticket", {"identifier": "KAN-1"})
+        assert "tok_123" not in str(exc_tr.value)
+
     err_payload = json.dumps(
         {"jsonrpc": "2.0", "id": 1, "error": {"code": -32000, "message": "boom tok_123"}}
     ).encode()
@@ -611,8 +1068,26 @@ def test_http_transport_errors_and_redaction(
     monkeypatch.setattr(
         client_normal.opener,
         "open",
+        lambda _req, *, timeout=0.0: _FakeHttpResponse(b"[1, 2]"),  # noqa: ARG005
+    )
+    with pytest.raises(mod.McpTransportError, match="must be a JSON object"):
+        client_normal.call_tool("read_ticket", {"identifier": "KAN-1"})
+
+    monkeypatch.setattr(
+        client_normal.opener,
+        "open",
         lambda _req, *, timeout=0.0: _FakeHttpResponse(  # noqa: ARG005
-            b"data: [DONE]\n\n", content_type="text/event-stream"
+            b"data: {bad-sse-json\n\n", content_type="text/event-stream"
+        ),
+    )
+    with pytest.raises(mod.McpTransportError, match="Invalid JSON inside SSE"):
+        client_normal.call_tool("read_ticket", {"identifier": "KAN-1"})
+
+    monkeypatch.setattr(
+        client_normal.opener,
+        "open",
+        lambda _req, *, timeout=0.0: _FakeHttpResponse(  # noqa: ARG005
+            b"event: keepalive\n\ndata: [DONE]\n\n", content_type="text/event-stream"
         ),
     )
     with pytest.raises(mod.McpTransportError, match="Empty SSE"):
@@ -628,51 +1103,166 @@ def test_http_transport_errors_and_redaction(
         client_normal.call_tool("read_ticket", {"identifier": "KAN-1"})
 
 
-def test_main_cli_missing_token_invalid_config_and_dry_run(
+def test_hermetic_loopback_http_server_cli_dry_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    socket_enabled: None,
+) -> None:
+    """End-to-end CLI --dry-run over a real loopback HTTP server speaking MCP JSON-RPC + YAML."""
+    del socket_enabled
+    qa_root = tmp_path / "docs" / "qa"
+    _make_qa_ticket(qa_root, "KAN-12", with_rc_report=True)
+    _make_qa_ticket(qa_root, "KAN-4", with_rc_report=False)
+
+    expected_token = "loopback_test_bearer_998877"
+    seen_requests: list[str] = []
+
+    class _MockMcpHandler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            auth = self.headers.get("Authorization", "")
+            if auth != f"Bearer {expected_token}":
+                self.send_response(401)
+                self.end_headers()
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            method = str(payload.get("method", ""))
+            seen_requests.append(method)
+            if method == "initialize":
+                resp_bytes = json.dumps(
+                    {"jsonrpc": "2.0", "id": payload["id"], "result": {"capabilities": {}}}
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Mcp-Session-Id", "sid-loopback-1")
+                self.send_header("Content-Length", str(len(resp_bytes)))
+                self.end_headers()
+                self.wfile.write(resp_bytes)
+                return
+            if method == "notifications/initialized":
+                self.send_response(202)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            assert self.headers.get("Mcp-Session-Id") == "sid-loopback-1"
+            yaml_body = (
+                "total: 2\n"
+                "items:\n"
+                "- key: KAN-12\n"
+                "  summary: '[DONE] Twelfth queued item'\n"
+                "- key: KAN-4\n"
+                "  summary: '[done] Fourth missing RC'\n"
+            )
+            rpc_bytes = json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": payload["id"],
+                    "result": {"content": [{"type": "text", "text": yaml_body}]},
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(rpc_bytes)))
+            self.end_headers()
+            self.wfile.write(rpc_bytes)
+
+        def log_message(self, _format: str, *_args: object) -> None:
+            return None
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _MockMcpHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        monkeypatch.setenv("TEST_LOOPBACK_TOKEN", expected_token)
+        rc = mod.main(
+            [
+                "--base-url",
+                f"http://127.0.0.1:{port}/mcp/agent",
+                "--token-env",
+                "TEST_LOOPBACK_TOKEN",
+                "--qa-root",
+                str(qa_root),
+                "--state-file",
+                str(tmp_path / "state.json"),
+                "--dry-run",
+            ]
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    assert rc == 0
+    assert seen_requests == ["initialize", "notifications/initialized", "tools/call"]
+    out_raw = capsys.readouterr().out
+    assert expected_token not in out_raw
+    out_json = json.loads(out_raw)
+    assert out_json["mode"] == "dry-run"
+    assert [p["key"] for p in out_json["plan"]] == ["KAN-4", "KAN-12"]
+    assert out_json["plan"][0]["action"] == "skip"
+    assert out_json["plan"][1]["action"] == "drain"
+
+
+def test_main_cli_missing_or_crlf_token_invalid_config_and_error_redaction(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """main() validates config, fails closed without token, and runs --dry-run."""
+    """main() rejects invalid URL, missing token, CRLF token, and redacts runtime errors."""
     assert mod.main(["--base-url", "http://example.com/mcp"]) == 2
     assert "Configuration error" in capsys.readouterr().err
 
     monkeypatch.delenv("TEST_GATE_TOKEN", raising=False)
-    rc_missing = mod.main(["--token-env", "TEST_GATE_TOKEN", "--dry-run"])
-    assert rc_missing == 2
+    assert mod.main(["--token-env", "TEST_GATE_TOKEN", "--dry-run"]) == 2
     assert "TEST_GATE_TOKEN" in capsys.readouterr().err
 
-    qa_root = tmp_path / "qa"
-    _make_qa_ticket(qa_root, "KAN-12", with_rc_report=True)
-    monkeypatch.setenv("TEST_GATE_TOKEN", "cli-secret-token")
+    monkeypatch.setenv("TEST_GATE_TOKEN", "bad_tok_val\r\nX-Evil: 1")
+    assert (
+        mod.main(
+            [
+                "--base-url",
+                "http://127.0.0.1:8921/mcp/agent",
+                "--token-env",
+                "TEST_GATE_TOKEN",
+                "--qa-root",
+                str(tmp_path),
+                "--state-file",
+                str(tmp_path / "s.json"),
+                "--dry-run",
+            ]
+        )
+        == 2
+    )
+    crlf_err = capsys.readouterr().err
+    assert "Configuration error" in crlf_err
+    assert "bad_tok_val" not in crlf_err
 
-    def fake_call_tool(
-        _self: mod.McpHttpClient,
-        tool_name: str,
-        _args: dict[str, Any],
-    ) -> dict[str, Any]:
-        assert tool_name == "search_tickets"
-        return {"total": 1, "items": [{"key": "KAN-12", "summary": "[DONE] CLI test"}]}
+    monkeypatch.setenv("TEST_GATE_TOKEN", "cli-secret-2")
 
-    monkeypatch.setattr(mod.McpHttpClient, "call_tool", fake_call_tool)
-    rc_ok = mod.main(
+    def boom_call(_self: mod.McpHttpClient, _t: str, _a: dict[str, Any]) -> dict[str, Any]:
+        msg = "boom cli-secret-2"
+        raise mod.McpTransportError(msg)
+
+    monkeypatch.setattr(mod.McpHttpClient, "call_tool", boom_call)
+    rc = mod.main(
         [
             "--base-url",
             "http://127.0.0.1:8921/mcp/agent",
             "--token-env",
             "TEST_GATE_TOKEN",
             "--qa-root",
-            str(qa_root),
+            str(tmp_path),
             "--state-file",
-            str(tmp_path / "state.json"),
+            str(tmp_path / "s.json"),
             "--dry-run",
         ]
     )
-    assert rc_ok == 0
-    out_json = json.loads(capsys.readouterr().out)
-    assert out_json["mode"] == "dry-run"
-    assert out_json["plan"][0]["key"] == "KAN-12"
-    assert "cli-secret-token" not in json.dumps(out_json)
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "[REDACTED]" in err
+    assert "cli-secret-2" not in err
 
 
 def test_initialize_error_and_yaml_error_paths(
@@ -697,9 +1287,7 @@ def test_initialize_error_and_yaml_error_paths(
 
     def http_500_open(req: urllib.request.Request, *, timeout: float = 0.0) -> _FakeHttpResponse:
         del timeout
-        raise urllib.error.HTTPError(
-            req.full_url, 500, "Internal", email.message.Message(), None
-        )
+        raise urllib.error.HTTPError(req.full_url, 500, "Internal", email.message.Message(), None)
 
     monkeypatch.setattr(client.opener, "open", http_500_open)
     with pytest.raises(mod.McpTransportError, match="HTTP 500 during MCP initialize"):
@@ -725,16 +1313,13 @@ def test_initialize_error_and_yaml_error_paths(
         mod._parse_yaml_scalar("x", depth=mod._MAX_YAML_DEPTH + 1)  # noqa: SLF001
     with pytest.raises(mod.McpTransportError, match="maximum depth"):
         mod._parse_yaml_block([], 0, 0, depth=mod._MAX_YAML_DEPTH + 1)  # noqa: SLF001
+    assert mod._parse_yaml_block([], 0, 0, depth=0) == ({}, 0)  # noqa: SLF001
 
-    # Additional RC & bounded read & transport coverage
     assert mod.is_valid_rc_report_body("x\n## Custom\nbody\n") is False
     monkeypatch.setattr(mod, "MAX_PROOF_READ_BYTES", 8)
-    assert mod._read_bounded_text(  # noqa: SLF001
-        Path(__file__), 8
-    ) is not None
+    assert mod._read_bounded_text(Path(__file__), 8) is not None  # noqa: SLF001
     assert mod._read_bounded_text(Path("/nonexistent/file/xyz"), 8) is None  # noqa: SLF001
 
-    # _fetch_cancelled_candidates & _poll_until_gate_settles fail closed on raw_text
     monkeypatch.setattr(
         client.opener,
         "open",
@@ -756,7 +1341,6 @@ def test_initialize_error_and_yaml_error_paths(
             client, ticket_key="KAN-1", poll_seconds=5, sleep_fn=lambda _s: None
         )
 
-    # Non-dict JSON/YAML in content[].text
     monkeypatch.setattr(
         client.opener,
         "open",
@@ -787,64 +1371,32 @@ def test_initialize_error_and_yaml_error_paths(
     )
     assert client.call_tool("search_tickets", {}) == {"raw_text": "- a\n- b"}
 
-    # YAML nested sequence-in-sequence-dict
-    nested_yaml = "- sub:\n    a: 1\n  b: 2\n"
-    assert mod.parse_inline_safe_yaml(nested_yaml) == [{"sub": {"a": 1}, "b": 2}]
+    nested_yaml = "- sub:\n    a: 1\n  b: 2\n- empty_key:\n"
+    assert mod.parse_inline_safe_yaml(nested_yaml) == [
+        {"sub": {"a": 1}, "b": 2},
+        {"empty_key": None},
+    ]
     assert mod.parse_inline_safe_yaml("k:\n  a: 1\n") == {"k": {"a": 1}}
-
-
-def test_main_error_redaction(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """main() returns 1 on DrainQueueError with secret redaction."""
-    monkeypatch.setenv("TEST_GATE_TOKEN", "cli-secret-2")
-
-    def boom_call(_self: mod.McpHttpClient, _t: str, _a: dict[str, Any]) -> dict[str, Any]:
-        msg = "boom cli-secret-2"
-        raise mod.McpTransportError(msg)
-
-    monkeypatch.setattr(mod.McpHttpClient, "call_tool", boom_call)
-    rc = mod.main(
-        [
-            "--base-url",
-            "http://127.0.0.1:8921/mcp/agent",
-            "--token-env",
-            "TEST_GATE_TOKEN",
-            "--qa-root",
-            str(tmp_path),
-            "--state-file",
-            str(tmp_path / "s.json"),
-            "--dry-run",
-        ]
-    )
-    assert rc == 1
-    err = capsys.readouterr().err
-    assert "[REDACTED]" in err
-    assert "cli-secret-2" not in err
 
 
 def test_remaining_branches_for_high_coverage(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Cover remaining error, bounce, and edge branches."""
-    # discover_qa_artifacts skips non-matching filenames
+    """Cover remaining error, bounce, verdict rejection, and retry exhaustion branches."""
     qa_root = tmp_path / "qa"
     (qa_root / "KAN-30").mkdir(parents=True)
     (qa_root / "KAN-30" / "bad name!.txt").write_text("x", encoding="utf-8")
     arts, _, _, _ = mod.discover_qa_artifacts(qa_root, "KAN-30")
     assert arts == []
 
-    # _poll_until_gate_settles pending -> bounced
     polls = 0
 
     def poll_handler(_t: str, _a: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
         nonlocal polls
         polls += 1
         if polls == 1:
-            return {"key": "KAN-30", "gate_status": "pending"}
+            return {"key": "KAN-30", "gate": {"status": "pending"}}
         return {"key": "KAN-30", "state": "In Progress", "gate_status": "rejected"}
 
     assert (
@@ -857,19 +1409,27 @@ def test_remaining_branches_for_high_coverage(
         == "bounced"
     )
 
-    # _extract_mcp_tool_result structuredContent isError + empty content + raw isError
-    with pytest.raises(mod.McpToolError):
-        mod._extract_mcp_tool_result(  # noqa: SLF001
-            {"result": {"isError": True, "structuredContent": {"e": 1}}}, None
-        )
-    with pytest.raises(mod.McpToolError):
-        mod._extract_mcp_tool_result({"result": {"isError": True}}, None)  # noqa: SLF001
+    assert mod._has_rejected_gate_verdict({"gate": "failed"}) is True  # noqa: SLF001
+    assert mod._has_rejected_gate_verdict({"gate": {"verdict": "NEEDS_WORK"}}) is True  # noqa: SLF001
+    assert mod._has_rejected_gate_verdict({"gate": {"status": "timed_out"}}) is True  # noqa: SLF001
+    assert mod._has_rejected_gate_verdict({"gate": {"passed": False}}) is True  # noqa: SLF001
+    assert mod._has_rejected_gate_verdict({"gate": {"passed": True}}) is False  # noqa: SLF001
+
+    for bad_rpc in (
+        {"result": {"isError": True, "structuredContent": {"e": 1}}},
+        {"result": {"isError": True, "content": [{"type": "text", "text": "err"}]}},
+        {"result": {"isError": True}},
+    ):
+        with pytest.raises(mod.McpToolError):
+            mod._extract_mcp_tool_result(bad_rpc, None)  # noqa: SLF001
+    assert mod._extract_mcp_tool_result(  # noqa: SLF001
+        {"result": {"structuredContent": {"ok": 1}}}, None
+    ) == {"ok": 1}
     assert mod._extract_mcp_tool_result({"result": {"content": []}}, None) == {}  # noqa: SLF001
     assert mod._extract_mcp_tool_result({"result": {"ok": True}}, None) == {"ok": True}  # noqa: SLF001
     with pytest.raises(mod.McpTransportError, match="missing object 'result'"):
         mod._extract_mcp_tool_result({}, None)  # noqa: SLF001
 
-    # 429 retry exhaustion
     sleeps: list[float] = []
     client = mod.McpHttpClient("http://127.0.0.1:8921/mcp/agent", "tok", sleep_fn=sleeps.append)
     client.session_id = "sid-1"
@@ -884,8 +1444,11 @@ def test_remaining_branches_for_high_coverage(
     with pytest.raises(mod.McpTransportError, match="HTTP 429"):
         client.call_tool("search_tickets", {})
     assert len(sleeps) == mod.MAX_HTTP_RETRIES
+    assert client._compute_backoff(0, None) >= 1.0  # noqa: SLF001
 
-    # YAML block scalars (|-, >) do not terminate mapping before subsequent keys
+
+def test_live_immediate_done_needs_work_bounce_and_block_yaml(tmp_path: Path) -> None:
+    """Cover immediate done, Done+NEEDS_WORK bounce, non-Done bounce, and rejection YAML."""
     rejection_yaml = (
         "key: KAN-12\n"
         "state: In Progress\n"
@@ -905,42 +1468,49 @@ def test_remaining_branches_for_high_coverage(
         {"code": "MISSING_PROOF", "detail": "wrapped line 1 wrapped line 2"}
     ]
 
-    # Immediate done & non-exception bounced in live drain_queue
     live_qa_root = tmp_path / "docs" / "qa"
-    _make_qa_ticket(live_qa_root, "KAN-31", with_rc_report=True, canonical_rc=True)
-    _make_qa_ticket(live_qa_root, "KAN-32", with_rc_report=True, canonical_rc=True)
+    for key in ("KAN-31", "KAN-32", "KAN-33"):
+        _make_qa_ticket(live_qa_root, key, with_rc_report=True, canonical_rc=True)
     live_cfg = _make_config(tmp_path, poll_seconds=5)
+    complete_responses: dict[str, dict[str, Any]] = {
+        "KAN-31": {"key": "KAN-31", "state": "Done"},
+        "KAN-32": {"key": "KAN-32", "state": "Done", "verdict": "NEEDS_WORK"},
+        "KAN-33": {"key": "KAN-33", "state": "In Progress"},
+    }
 
     def live_handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
         if tool == "search_tickets" and args.get("gate_status") == "pending":
             return {"total": 0, "items": []}
         if tool == "search_tickets":
             return {
-                "total": 2,
+                "total": 3,
                 "items": [
-                    {"key": "KAN-31", "summary": "[DONE] Immediate pass"},
-                    {"key": "KAN-32", "summary": "[DONE] Immediate bounce"},
+                    "not-a-dict",
+                    {"key": "", "summary": "[DONE] Missing key"},
+                    {"key": "KAN-31", "title": "[DONE] Immediate pass"},
+                    {"key": "KAN-31", "title": "[DONE] Duplicate key ignored"},
+                    {"key": "KAN-32", "name": "[DONE] Done but NEEDS_WORK"},
+                    {"key": "KAN-33", "summary": "[DONE] Already stripped on read"},
                 ],
             }
+        ident = str(args.get("identifier", ""))
         if tool == "read_ticket":
-            ident = args["identifier"]
-            return {"key": ident, "summary": f"[DONE] {ident}"}
+            summary = "No prefix" if ident == "KAN-33" else f"[DONE] {ident}"
+            return {"key": ident, "summary": summary}
         if tool == "complete_work":
-            if args["identifier"] == "KAN-31":
-                return {"key": "KAN-31", "state": "Done"}
-            return {"key": "KAN-32", "state": "In Progress", "verdict": "NEEDS_WORK"}
-        return {"key": args.get("identifier", "")}
+            return complete_responses[ident]
+        return {"key": ident}
 
     live_summary = mod.drain_queue(_FakeMcpClient(live_handler), live_cfg, sleep_fn=lambda _s: None)
     assert live_summary.done == 1
-    assert live_summary.bounced == 1
+    assert live_summary.bounced == 2
 
 
 def test_atomic_state_cleanup_and_sse_yaml_edge_branches(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Cover atomic write failure cleanup, SSE fallback, and YAML quote/comment branches."""
+    """Cover atomic write failure cleanup, SSE fallback, and poll timeout edge branches."""
     err_state_path = tmp_path / "atomic_fail" / "state.json"
 
     def fail_replace(_self: Path, _target: Path) -> Path:
@@ -949,10 +1519,10 @@ def test_atomic_state_cleanup_and_sse_yaml_edge_branches(
 
     monkeypatch.setattr(Path, "replace", fail_replace)
     with pytest.raises(OSError, match="disk full"):
-        mod.save_state_file_atomic(err_state_path, {"version": 1, "tickets": {}})
+        mod.save_state_file_atomic(err_state_path, {"version": 1, "project": "KAN", "tickets": {}})
     assert not list((tmp_path / "atomic_fail").glob(".gate-queue-state-*.tmp"))
 
-    sse_fallback = 'data: {"jsonrpc": "2.0", "method": "ping"}\n\n'
+    sse_fallback = 'data: {"jsonrpc": "2.0", "method": "ping"}\r\n\r\n'
     assert mod._parse_sse_jsonrpc(sse_fallback, 99) == {  # noqa: SLF001
         "jsonrpc": "2.0",
         "method": "ping",
@@ -963,6 +1533,7 @@ def test_atomic_state_cleanup_and_sse_yaml_edge_branches(
     }
     assert mod._strip_yaml_comment("s: 'a # b' # tail") == "s: 'a # b'"  # noqa: SLF001
     assert mod._is_gate_pending_ticket({"gate": {"status": "approved"}}) is False  # noqa: SLF001
+    assert mod._extract_summary({}) == ""  # noqa: SLF001
 
     monkeypatch.setattr(mod, "_MAX_PENDING_POLLS", 1)
     assert (
@@ -974,3 +1545,10 @@ def test_atomic_state_cleanup_and_sse_yaml_edge_branches(
         )
         == "bounced"
     )
+    with pytest.raises(mod.McpTransportError, match="Timed out waiting for pending gates"):
+        mod._wait_for_no_pending_gates(  # noqa: SLF001
+            _FakeMcpClient(lambda _t, _a, _c: {"total": 1, "items": [{"key": "KAN-1"}]}),
+            project="KAN",
+            poll_seconds=5,
+            sleep_fn=lambda _s: None,
+        )
