@@ -987,6 +987,319 @@ def test_catalog_inspector_boolean_reloption_and_secret_column_parsers() -> None
         has_prosrc_auth_guard("DECLARE v_can_read_decoy_salt BOOLEAN := TRUE; BEGIN SELECT 1; END;")
         is False
     )
+    # RC R1 bypasses: $$...$$, $tag$...$tag$, E'...' escapes, and bare unverified current_setting
+    assert (
+        has_prosrc_auth_guard(
+            "SELECT $$ app_principal_is_active_server_admin(v_id) $$ FROM public.system_settings;"
+        )
+        is False
+    )
+    assert (
+        has_prosrc_auth_guard(
+            "SELECT $tag$ IF app_principal_is_active_server_admin(v_id) THEN END IF; $tag$;"
+        )
+        is False
+    )
+    assert (
+        has_prosrc_auth_guard(
+            r"SELECT E'foo \' app_principal_is_active_server_admin(v_id) \'' FROM system_settings;"
+        )
+        is False
+    )
+    assert has_prosrc_auth_guard("SELECT $$ unterminated dollar quote") is False
+    assert has_prosrc_auth_guard("SELECT E'unterminated escape \\") is False
+    assert (
+        has_prosrc_auth_guard("SELECT current_setting('app.aal_level', true); SELECT 1;") is False
+    )
+
+    # Multi-column SELECT with benign *_hash before secret column & aliased RETURNS TABLE column
+    multi_col_secrets = classify_secret_return_columns(
+        (),
+        "SELECT id, content_hash, fake_env_decoy_salt FROM public.system_settings WHERE id = 1",
+    )
+    assert multi_col_secrets == ("fake_env_decoy_salt",)
+
+    aliased_table_secrets = classify_secret_return_columns(
+        ("id", "decoy_val"),
+        "RETURN QUERY SELECT s.id, s.fake_env_decoy_salt AS decoy_val "
+        "FROM public.system_settings s WHERE s.id = 1;",
+    )
+    assert aliased_table_secrets == ("fake_env_decoy_salt",)
+
+    # Internal SELECT ... INTO assignment is ignored when not returned
+    internal_into = classify_secret_return_columns(
+        ("ok",),
+        "DECLARE v_s TEXT; BEGIN SELECT s.fake_env_decoy_salt INTO v_s "
+        "FROM public.system_settings s; RETURN QUERY SELECT TRUE AS ok; END;",
+    )
+    assert internal_into == ()
+
+
+def test_rls_prover_ast_capability_attachments_grandparent_and_hash_allowlist_bypasses() -> None:
+    """Negative tests proving RC R1 capability, attachments, partition, and *_hash bypasses fail."""
+    ws_eq = "(workspace_id = app_current_workspace_id())"
+
+    def _pol(  # noqa: PLR0913
+        tbl: str,
+        name: str,
+        *,
+        permissive: bool,
+        cmd: str,
+        qual: str | None,
+        wc: str | None,
+    ) -> RlsPolicyEntry:
+        return RlsPolicyEntry(
+            schema_name="public",
+            table_name=tbl,
+            policy_name=name,
+            permissive=permissive,
+            roles=("public",),
+            cmd=cmd,
+            qual=qual,
+            with_check=wc,
+        )
+
+    # 1. Non-conjunct / negated / COALESCE capability helper in SELECT policy -> LEAK
+    for bad_select in (
+        "true OR app_has_object_capability(id, 1)",
+        "NOT app_has_object_capability(id, 1)",
+        "(workspace_id = app_current_workspace_id()) AND (NOT app_has_object_capability(id, 1))",
+        (
+            "(workspace_id = app_current_workspace_id()) AND "
+            "(app_has_object_capability(id, 1) = false)"
+        ),
+        (
+            "(workspace_id = app_current_workspace_id()) AND "
+            "(COALESCE(app_has_object_capability(id, 1), true))"
+        ),
+    ):
+        tbl = _make_base_table(
+            "issues",
+            policies=(
+                _pol("issues", "issues_rest", permissive=False, cmd="ALL", qual=ws_eq, wc=ws_eq),
+                _pol(
+                    "issues", "issues_sel", permissive=True, cmd="SELECT", qual=bad_select, wc=None
+                ),
+            ),
+        )
+        overall, tv, reasons = _eval_single_table(tbl)
+        assert overall == RlsVerdict.LEAK, f"Expected LEAK for {bad_select!r}"
+        assert tv == RlsVerdict.LEAK
+        assert any("bypassing capability check" in r for r in reasons)
+
+    # 2. Attachments cast/expression masks & wrong command-to-mask bindings -> LEAK
+    att_cases: tuple[tuple[str, str | None, str | None], ...] = (
+        (
+            "INSERT",
+            None,
+            (
+                "(workspace_id = app_current_workspace_id()) AND "
+                "app_attachment_owner_has_capability("
+                "workspace_id, owner_object_id, owner_object_type, 4::integer, false)"
+            ),
+        ),
+        (
+            "INSERT",
+            None,
+            (
+                "(workspace_id = app_current_workspace_id()) AND "
+                "app_attachment_owner_has_capability("
+                "workspace_id, owner_object_id, owner_object_type, CAST(4 AS integer), false)"
+            ),
+        ),
+        (
+            "INSERT",
+            None,
+            (
+                "(workspace_id = app_current_workspace_id()) AND "
+                "app_attachment_owner_has_capability("
+                "workspace_id, owner_object_id, owner_object_type, (2 + 2), false)"
+            ),
+        ),
+        (
+            "INSERT",
+            None,
+            (
+                "(workspace_id = app_current_workspace_id()) AND "
+                "app_attachment_owner_has_capability("
+                "workspace_id, owner_object_id, owner_object_type, 1, false)"
+            ),
+        ),
+        (
+            "SELECT",
+            (
+                "(workspace_id = app_current_workspace_id()) AND "
+                "app_attachment_owner_has_capability("
+                "workspace_id, owner_object_id, owner_object_type, 128, true)"
+            ),
+            None,
+        ),
+        (
+            "DELETE",
+            (
+                "(workspace_id = app_current_workspace_id()) AND "
+                "(true OR app_attachment_owner_has_capability("
+                "workspace_id, owner_object_id, owner_object_type, 128, true))"
+            ),
+            None,
+        ),
+        (
+            "DELETE",
+            (
+                "(workspace_id = app_current_workspace_id()) AND "
+                "NOT app_has_object_capability(owner_object_id, 4)"
+            ),
+            None,
+        ),
+        (
+            "INSERT",
+            None,
+            (
+                "(workspace_id = app_current_workspace_id()) AND "
+                "app_attachment_owner_has_capability(workspace_id, owner_object_id)"
+            ),
+        ),
+        (
+            "INSERT",
+            None,
+            (
+                "(workspace_id = app_current_workspace_id()) AND "
+                "app_has_object_capability(owner_object_id)"
+            ),
+        ),
+        (
+            "SELECT",
+            "/* comment */ app_has_object_capability(owner_object_id, 1)",
+            None,
+        ),
+    )
+    for cmd, qual, wc in att_cases:
+        att_tbl = _make_base_table(
+            "attachments",
+            policies=(
+                _pol("attachments", "att_rest", permissive=False, cmd="ALL", qual=ws_eq, wc=ws_eq),
+                _pol("attachments", "att_bad", permissive=True, cmd=cmd, qual=qual, wc=wc),
+            ),
+        )
+        overall, tv, _ = _eval_single_table(att_tbl)
+        assert overall == RlsVerdict.LEAK, f"Expected LEAK for attachments {cmd}: {qual or wc}"
+        assert tv == RlsVerdict.LEAK
+
+    # 3. Grandparent partition privilege mismatch: child grants kanban_relay, root lacks relay guard
+    root_tbl = replace(
+        _make_base_table(
+            "part_root_priv",
+            policies=(
+                RlsPolicyEntry(
+                    schema_name="public",
+                    table_name="part_root_priv",
+                    policy_name="root_rest_app_only",
+                    permissive=False,
+                    roles=("kanban_app",),
+                    cmd="ALL",
+                    qual=ws_eq,
+                    with_check=ws_eq,
+                ),
+            ),
+            app_rls_reader_privileges=(),
+            kanban_relay_privileges=(),
+        ),
+        relkind="p",
+    )
+    leaf_with_relay = replace(
+        _make_base_table("part_leaf_relay", policies=(), kanban_relay_privileges=("SELECT",)),
+        is_partition=True,
+        parent_table="part_root_priv",
+    )
+    _, leaf_v, _ = _eval_single_table(leaf_with_relay, extra_tables=(root_tbl,))
+    assert leaf_v != RlsVerdict.PROVEN
+
+    # 4. Unallowlisted *_hash SECDEF RPC granted to kanban_app with args -> LEAK;
+    #    explicitly allowlisted pre-auth login RPC -> PROVEN
+    rogue_hash_rpc = SecurityDefinerFuncSnapshot(
+        schema_name="public",
+        func_name="dump_password_hash",
+        identity_args="p_limit integer",
+        owner_role="kanban_migrator",
+        is_trigger=False,
+        proconfig=("search_path=pg_catalog, public",),
+        pinned_search_path=True,
+        public_can_execute=False,
+        execute_roles=("kanban_app",),
+        return_columns=("password_hash",),
+        secret_return_columns=("password_hash",),
+        prosrc_has_auth_guard=False,
+    )
+    rogue_rep = evaluate_catalog_snapshot(
+        RlsCatalogSnapshot(
+            tables=(),
+            roles=_clean_six_roles(),
+            security_definer_functions=(rogue_hash_rpc,),
+            views=(),
+        )
+    )
+    assert rogue_rep.overall_verdict == RlsVerdict.LEAK
+    assert any("dump_password_hash" in v for v in rogue_rep.secdef_violations)
+
+    allowlisted_login_rpc = SecurityDefinerFuncSnapshot(
+        schema_name="kb_auth",
+        func_name="local_get_credential",
+        identity_args="p_username text",
+        owner_role="kb_auth_owner",
+        is_trigger=False,
+        proconfig=("search_path=pg_catalog, public",),
+        pinned_search_path=True,
+        public_can_execute=False,
+        execute_roles=("kanban_app",),
+        return_columns=("principal_id", "password_hash", "pepper_kid"),
+        secret_return_columns=("password_hash",),
+        prosrc_has_auth_guard=False,
+    )
+    ok_rep = evaluate_catalog_snapshot(
+        RlsCatalogSnapshot(
+            tables=(),
+            roles=_clean_six_roles(),
+            security_definer_functions=(allowlisted_login_rpc,),
+            views=(),
+        )
+    )
+    assert ok_rep.overall_verdict == RlsVerdict.PROVEN
+    assert ok_rep.secdef_violations == ()
+
+
+def test_drt_mcp_connection_scope_detects_workspace_mode_fail_open_drift(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify DRT _oracle_mcp_connection_scope catches live KbMcpError drift with zero masking."""
+    import importlib  # noqa: PLC0415
+
+    mcp_scoping = importlib.import_module("mcp.scoping")
+
+    real_intersect = mcp_scoping.intersect_key_and_connection_scope
+
+    def _buggy_allow_proj_key_in_ws_mode(auth_ctx: object, scope: object) -> object:
+        if getattr(scope, "is_workspace", False) and getattr(
+            auth_ctx, "allowed_project_keys", None
+        ):
+            return scope
+        return real_intersect(auth_ctx, scope)
+
+    monkeypatch.setattr(
+        mcp_scoping, "intersect_key_and_connection_scope", _buggy_allow_proj_key_in_ws_mode
+    )
+    dag = build_canonical_lemma_dag()
+    drift_rep = run_drt_suite(dag, seed=DEFAULT_DRT_SEED, samples_per_lemma=256)
+    assert drift_rep.all_passed is False
+    mcp_res = next(
+        r for r in drift_rep.results if r.lemma_id == "LEM_MCP_CONNECTION_SCOPE_NARROWING"
+    )
+    assert mcp_res.passed is False
+    assert mcp_res.mismatch is not None
+    assert mcp_res.mismatch.shrunk_assignments["conn_accepted"] is True
+    assert mcp_res.mismatch.shrunk_assignments["req_projects"] == ()
+    key_projs_val = mcp_res.mismatch.shrunk_assignments["key_projects"]
+    assert isinstance(key_projs_val, tuple)
+    assert len(key_projs_val) >= 1
 
 
 @pytest.mark.asyncio
@@ -1005,6 +1318,8 @@ async def test_live_pg16_catalog_and_extended_savepoint_probes_all_proven(
     assert "fake_env_decoy_salt" in sys_get.secret_return_columns
     assert sys_get.prosrc_has_auth_guard is True
     assert "kanban_app" in sys_get.execute_roles
+    assert "app_rls_reader" not in sys_get.execute_roles
+    assert "kanban_relay" not in sys_get.execute_roles
 
     sys_upsert = next(
         f

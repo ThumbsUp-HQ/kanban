@@ -23,8 +23,17 @@ import pytest
 from sqlalchemy import text
 
 from kanban.api.deps import PrincipalContext
-from kanban.app import _FakeEnvSlidingWindowLimiter, create_app
-from kanban.auth.origin_policy import reset_origin_policy_cache
+from kanban.app import (
+    _FakeEnvSlidingWindowLimiter,
+    _start_fake_env_generator_thread,
+    _warmup_origin_policy_cache,
+    create_app,
+)
+from kanban.auth.origin_policy import (
+    get_origin_policy_snapshot,
+    load_origin_policy_snapshot,
+    reset_origin_policy_cache,
+)
 from kanban.auth.sessions.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, generate_csrf_token
 from kanban.ops.fake_env_decoy import MAX_FAKE_ENV_BYTES, generate_fake_env_payload
 from kanban.settings import Settings
@@ -389,5 +398,105 @@ async def test_system_settings_fake_env_decoy_toggle_and_salt_secrecy(
         assert patch_off.status_code == 200
         assert patch_off.json()["fake_env_decoy_enabled"] is False
         assert (await api_env.client.get("/.env")).status_code == 404
+    finally:
+        await api_env.seed.rollback()
+
+
+async def _wait_for_fake_env_payload(app: object) -> str | None:
+    app_state = getattr(app, "state", None)
+    for _ in range(50):
+        candidate = getattr(app_state, "fake_env_payload", None)
+        if isinstance(candidate, str):
+            return candidate
+        await asyncio.sleep(0.02)
+    return None
+
+
+@pytest.mark.committed_db
+@pytest.mark.asyncio
+async def test_fake_env_decoy_salt_persists_across_warmup_and_aal1_ttl_refresh(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify cold-boot warmup & kanban_app AAL1 5s TTL refresh preserve persisted decoy salt."""
+    from fastapi import FastAPI  # noqa: PLC0415
+
+    from database.session import RLSContext  # noqa: PLC0415
+
+    transport = api_env.client._transport  # noqa: SLF001
+    assert isinstance(transport, httpx.ASGITransport)
+    app = transport.app
+    assert isinstance(app, FastAPI)
+
+    server_admin = await make_user("decoy_ttl_sa", workspace_role="SERVER_ADMIN")
+    member = await make_user("decoy_ttl_member", workspace_role="WORKSPACE_MEMBER")
+
+    try:
+        await _elevate_server_admin(api_env, server_admin)
+        patch_on = await api_env.client.patch(
+            "/api/v1/admin/system-settings",
+            json={"fake_env_decoy_enabled": True},
+        )
+        assert patch_on.status_code == 200
+
+        db_row = (
+            (await api_env.seed.execute(text("SELECT * FROM kb_auth.system_settings_get()")))
+            .mappings()
+            .first()
+        )
+        assert db_row is not None
+        persisted_salt = str(db_row["fake_env_decoy_salt"])
+        assert len(persisted_salt) == 64
+
+        # 1. Simulate cold process restart with privileged bootstrap DSN -> hydrates persisted salt
+        reset_origin_policy_cache()
+        app.state.fake_env_payload = None
+        app.state.fake_env_decoy_enabled = False
+        migrator_dsn = api_env.seed.bind.url.render_as_string(hide_password=False)  # type: ignore[union-attr]
+        monkeypatch.setenv("KANBAN_MIGRATOR_DATABASE_URL", migrator_dsn)
+        await _warmup_origin_policy_cache(app)
+        snap_after_boot = get_origin_policy_snapshot(app.state.settings)
+        assert snap_after_boot.persisted is True
+        assert snap_after_boot.fake_env_decoy_enabled is True
+        assert snap_after_boot.fake_env_decoy_salt == persisted_salt
+
+        _start_fake_env_generator_thread(app)
+        assert await _wait_for_fake_env_payload(app) == generate_fake_env_payload(persisted_salt)
+        assert app.state.fake_env_decoy_enabled is True
+
+        # 2. Drop migrator DSN and force 5s TTL refresh + warmup under kanban_app (AAL1, non-admin):
+        #    SQL redacts fake_env_decoy_salt to '', yet in-memory cache MUST preserve persisted_salt
+        monkeypatch.delenv("KANBAN_MIGRATOR_DATABASE_URL", raising=False)
+        session_factory = app.state.session_factory
+        assert session_factory is not None
+        async with session_factory.session(
+            RLSContext(
+                principal_id=member.id,
+                workspace_id=member.workspace_id,
+                token_scopes=("session",),
+                aal_level=1,
+            )
+        ) as aal1_session:
+            direct_row = (
+                (await aal1_session.execute(text("SELECT * FROM kb_auth.system_settings_get()")))
+                .mappings()
+                .first()
+            )
+            assert direct_row is not None
+            assert direct_row["fake_env_decoy_salt"] == ""
+
+            refreshed = await load_origin_policy_snapshot(
+                aal1_session,
+                app.state.settings,
+                force_refresh=True,
+            )
+            assert refreshed.fake_env_decoy_enabled is True
+            assert refreshed.fake_env_decoy_salt == persisted_salt
+
+        # 3. Re-running _warmup_origin_policy_cache under kanban_app (nil UUID, AAL1) preserves salt
+        await _warmup_origin_policy_cache(app)
+        snap_after_app_warmup = get_origin_policy_snapshot(app.state.settings)
+        assert snap_after_app_warmup.fake_env_decoy_salt == persisted_salt
     finally:
         await api_env.seed.rollback()

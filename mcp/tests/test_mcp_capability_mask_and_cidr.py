@@ -750,7 +750,6 @@ async def test_mcp_auth_middleware_ipv6_128_and_missing_client_fail_closed(
 def _eval_live_mcp_scope_sample(  # noqa: PLR0911, PLR0913
     intersect_fn: Callable[[McpAuthContext, ConnectionScope], ConnectionScope],
     auth_ctx: McpAuthContext,
-    boundary: CredentialBoundary,
     *,
     is_multi_global: bool,
     req_indices: list[int],
@@ -788,8 +787,8 @@ def _eval_live_mcp_scope_sample(  # noqa: PLR0911, PLR0913
         return True, tuple(sorted(set(narrowed_indices)))
 
     if key_projs:
-        # Project-pinned keys MUST reject workspace-wide connections (scoping.py:328)
-        with pytest.raises(KbMcpError):
+        # Project-pinned keys MUST reject workspace-wide connections (scoping.py:525)
+        try:
             intersect_fn(
                 auth_ctx,
                 ConnectionScope(
@@ -798,7 +797,9 @@ def _eval_live_mcp_scope_sample(  # noqa: PLR0911, PLR0913
                     workspace_id=str(req_ws_uuid),
                 ),
             )
-        return boundary.allows_workspace(req_ws_uuid), ()
+        except KbMcpError:
+            return False, ()
+        return True, (0, 1, 2, 3)
 
     try:
         narrowed_ws = intersect_fn(
@@ -855,11 +856,10 @@ def _make_live_mcp_scope_oracle(
         accepted, eff_tuple = _eval_live_mcp_scope_sample(
             intersect_fn,
             auth_ctx,
-            boundary,
             is_multi_global=is_multi_global,
             req_indices=req_indices,
             key_projs=key_projs,
-            req_ws_slug=ws_slugs[req_ws_idx],
+            req_ws_slug=ws_slugs[req_ws_idx] if ws_pinned else str(ws_uuids[req_ws_idx]),
             req_ws_uuid=ws_uuids[req_ws_idx],
             proj_keys=proj_keys,
         )

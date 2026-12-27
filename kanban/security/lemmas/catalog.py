@@ -1181,11 +1181,14 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
     key_projects = FinSetVar("key_projects", universe=4)
     req_projects = FinSetVar("req_projects", universe=4)
     eff_projects = FinSetVar("eff_projects", universe=4)
+    empty_projects = BitVecConst(0, 4)
     key_ws = EntityVar("key_ws", universe=4)
     req_ws = EntityVar("req_ws", universe=4)
     key_ws_pinned = BoolVar("key_ws_pinned")
     multi_proj_global_req = BoolVar("multi_proj_global_req")
     conn_accepted = BoolVar("conn_accepted")
+    key_has_projects = SymNot(SymEq(key_projects, empty_projects))
+    req_has_projects = SymNot(SymEq(req_projects, empty_projects))
     lem_mcp_scope = LemmaSpec(
         lemma_id="LEM_MCP_CONNECTION_SCOPE_NARROWING",
         tier=LemmaTier.REUSE,
@@ -1193,7 +1196,8 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         title="Monotonic MCP Connection Scope Narrowing and Multi-Project Global Block",
         description=(
             "intersect_key_and_connection_scope strictly narrows allowed projects "
-            "and workspaces and rejects multi-project keys on global /mcp/{surface}."
+            "and workspaces, rejects project-pinned keys in workspace-wide mode, "
+            "and rejects multi-project keys on global /mcp/{surface}."
         ),
         assumptions=(
             SymIff(
@@ -1202,6 +1206,7 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                     SymNot(multi_proj_global_req),
                     SymImplies(key_ws_pinned, SymEq(req_ws, key_ws)),
                     SymSubset(req_projects, key_projects),
+                    SymImplies(key_has_projects, req_has_projects),
                 ),
             ),
             SymImplies(conn_accepted, SymEq(eff_projects, SymBitAnd(key_projects, req_projects))),
@@ -1210,6 +1215,7 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
             conn_accepted,
             sym_and(
                 SymSubset(eff_projects, key_projects),
+                SymImplies(key_has_projects, req_has_projects),
                 SymNot(multi_proj_global_req),
                 SymImplies(key_ws_pinned, SymEq(req_ws, key_ws)),
             ),

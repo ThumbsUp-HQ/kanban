@@ -526,12 +526,45 @@ async def _stop_background_task(
 
 
 async def _warmup_origin_policy_cache(app: FastAPI) -> None:
-    """Best-effort initial hydration of the live WebAuthn origin policy cache."""
+    """Best-effort initial hydration of the live WebAuthn origin policy & decoy salt cache.
+
+    Under p6_69, ``kb_auth.system_settings_get()`` redacts ``fake_env_decoy_salt`` to ``''``
+    for non-admin / AAL1 ``kanban_app`` sessions. When a privileged bootstrap DSN
+    (``KANBAN_MIGRATOR_DATABASE_URL``) is present at startup, hydrate through a short-lived
+    privileged session first so cold boot recovers the persisted 64-hex decoy salt; then
+    fall back to ``app.state.session_factory`` (``kanban_app``, ``aal_level=1``) while
+    preserving any cached persisted salt.
+    """
+    app_settings = getattr(app.state, "settings", None)
+    from kanban.auth.origin_policy import load_origin_policy_snapshot  # noqa: PLC0415
+
+    migrator_url = os.environ.get("KANBAN_MIGRATOR_DATABASE_URL", "").strip()
+    if migrator_url.startswith("postgresql"):
+        boot_engine: AsyncEngine | None = None
+        try:
+            boot_engine = create_async_engine(migrator_url, pool_size=1, max_overflow=0)
+            async with AsyncSession(boot_engine) as boot_session:
+                snap = await load_origin_policy_snapshot(
+                    boot_session,
+                    app_settings,
+                    force_refresh=True,
+                )
+            if snap.persisted:
+                return
+        except Exception:
+            logger.debug(
+                "Privileged origin policy cache warmup skipped; falling back to app session",
+                exc_info=True,
+            )
+        finally:
+            if boot_engine is not None:
+                with contextlib.suppress(Exception):
+                    await boot_engine.dispose()
+
     session_target = getattr(app.state, "session_factory", None)
     if session_target is None:
         return
     from database.session import RLSContext  # noqa: PLC0415
-    from kanban.auth.origin_policy import load_origin_policy_snapshot  # noqa: PLC0415
 
     try:
         async with session_target.session(
@@ -544,7 +577,7 @@ async def _warmup_origin_policy_cache(app: FastAPI) -> None:
         ) as warmup_session:
             await load_origin_policy_snapshot(
                 warmup_session,
-                getattr(app.state, "settings", None),
+                app_settings,
                 force_refresh=True,
             )
     except Exception:

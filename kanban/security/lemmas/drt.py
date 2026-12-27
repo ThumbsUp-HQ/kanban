@@ -432,6 +432,18 @@ def _load_dsn_and_secret_fixtures() -> tuple[ModuleType, dict[str, Path]]:
     multiline_file.write_bytes(b"line1\nline2\n")
     multiline_file.chmod(0o600)
 
+    nel_file = root / "nel_secret"
+    nel_file.write_bytes("line1\x85line2\n".encode())
+    nel_file.chmod(0o600)
+
+    lsep_file = root / "lsep_secret"
+    lsep_file.write_bytes("line1\u2028line2\n".encode())
+    lsep_file.chmod(0o600)
+
+    psep_file = root / "psep_secret"
+    psep_file.write_bytes("line1\u2029line2\n".encode())
+    psep_file.chmod(0o600)
+
     oversize_file = root / "oversize_secret"
     oversize_file.write_bytes(b"x" * (int(dsn_mod.MAX_SECRET_FILE_BYTES) + 16))
     oversize_file.chmod(0o600)
@@ -445,6 +457,9 @@ def _load_dsn_and_secret_fixtures() -> tuple[ModuleType, dict[str, Path]]:
         "empty": empty_file,
         "nul": nul_file,
         "multiline": multiline_file,
+        "nel": nel_file,
+        "lsep": lsep_file,
+        "psep": psep_file,
         "oversize": oversize_file,
         "symlink": symlink_file,
         "missing": root / "nonexistent_secret",
@@ -609,11 +624,9 @@ def _eval_live_mcp_connection_scope(  # noqa: PLR0913
     scoping_mod: ModuleType,
     errors_mod: ModuleType,
     auth_ctx: object,
-    boundary: CredentialBoundary,
     *,
     is_multi_global: bool,
     req_indices: list[int],
-    key_projs: list[str],
     req_ws_slug: str,
     req_ws_uuid: uuid.UUID,
     proj_keys: tuple[str, ...],
@@ -651,9 +664,7 @@ def _eval_live_mcp_connection_scope(  # noqa: PLR0913
     try:
         narrowed_ws = intersect_fn(auth_ctx, ws_scope)
     except mcp_err_cls:
-        return (boundary.allows_workspace(req_ws_uuid) if key_projs else False), ()
-    if key_projs:
-        return True, (0, 1, 2, 3)
+        return False, ()
     return narrowed_ws.mode == mode_enum.WORKSPACE, ()
 
 
@@ -698,11 +709,9 @@ def _oracle_mcp_connection_scope(
         scoping_mod,
         errors_mod,
         auth_ctx,
-        boundary,
         is_multi_global=is_multi_global,
         req_indices=req_indices,
-        key_projs=key_projs,
-        req_ws_slug=ws_slugs[req_ws_idx],
+        req_ws_slug=ws_slugs[req_ws_idx] if ws_pinned else str(_CANONICAL_UUIDS[req_ws_idx]),
         req_ws_uuid=_CANONICAL_UUIDS[req_ws_idx],
         proj_keys=proj_keys,
     )
@@ -1243,13 +1252,6 @@ def _oracle_lemma_proof_receipt(
     return env, _eval_lemma_holds(spec, env)
 
 
-def _validate_drt_dsn_host(dsn_mod: ModuleType, host_val: str) -> None:
-    if any(ch in "/@?#\\" or ch.isspace() for ch in host_val):
-        msg = "host contains forbidden characters"
-        raise ValueError(msg)
-    dsn_mod._validate_valkey_host(host_val)  # noqa: SLF001
-
-
 def _oracle_dsn_secret_and_host(
     spec: LemmaSpec, vec: DrtVector
 ) -> tuple[dict[str, AssignmentValue], bool]:
@@ -1263,6 +1265,9 @@ def _oracle_dsn_secret_and_host(
         "empty",
         "nul",
         "multiline",
+        "nel",
+        "lsep",
+        "psep",
         "oversize",
         "symlink",
         "missing",
@@ -1273,6 +1278,8 @@ def _oracle_dsn_secret_and_host(
         "bad\ncontrol.example",
         "bad\x85c1.example",
         "evil@host/path",
+        "db.internal.example:5432",
+        "fe80::1%eth0",
     )
     ports = (5432, 0, 70000)
 
@@ -1283,7 +1290,6 @@ def _oracle_dsn_secret_and_host(
     dsn_ok = False
     try:
         pw = dsn_mod.read_secret_file(target_path, label="DRT_DB_PASSWORD_FILE", single_line=True)
-        _validate_drt_dsn_host(dsn_mod, host_val)
         rendered = dsn_mod.build_asyncpg_tcp_dsn(
             "kanban",
             username="kanban_app",
@@ -1351,6 +1357,18 @@ def _oracle_verification_proof_validation(
         _VALID_RC_REPORT_TEMPLATE.format(grade="C", verdict_line="READY"),
         _VALID_RC_REPORT_TEMPLATE.format(grade="A", verdict_line="READY but NEEDS_WORK"),
         _VALID_RC_REPORT_TEMPLATE.format(grade="A", verdict_line="NOT READY"),
+        _VALID_RC_REPORT_TEMPLATE.format(grade="A", verdict_line="READY FAIL-GATE"),
+        (
+            "# Integration Agent Reality-Based Report\n\n"
+            "## Reality Check Validation\n- Checked.\n\n"
+            "````markdown\n"
+            "## Complete System Evidence\n- Trapped inside 4-backtick fence.\n"
+            "```\n"
+            "## Integration Testing Results\n- Passed.\n\n"
+            "## Comprehensive Issue Assessment\n- None.\n\n"
+            "## Realistic Quality Certification\n- Grade: A\n\n"
+            "## Deployment Readiness Assessment\n- Verdict: READY\n"
+        ),
         "# Wrong Header\n\n## Reality Check Validation\n- Body\n",
         _VALID_RC_REPORT_TEMPLATE.format(grade="A", verdict_line="READY \ud800"),
     )
@@ -1417,10 +1435,10 @@ _BUILTIN_ORACLES: Final[dict[str, DrtOracleSpec]] = {
         "lemma_proof_receipt", (1, 2, 1, 1, 1), _oracle_lemma_proof_receipt
     ),
     "dsn_secret_and_host": DrtOracleSpec(
-        "dsn_secret_and_host", (7, 4, 2), _oracle_dsn_secret_and_host
+        "dsn_secret_and_host", (10, 6, 2), _oracle_dsn_secret_and_host
     ),
     "verification_proof_validation": DrtOracleSpec(
-        "verification_proof_validation", (4, 3, 5), _oracle_verification_proof_validation
+        "verification_proof_validation", (4, 3, 7), _oracle_verification_proof_validation
     ),
 }
 

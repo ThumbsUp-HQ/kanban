@@ -140,17 +140,30 @@ _BENIGN_KEY_OR_HASH_NAMES: Final[frozenset[str]] = frozenset(
     }
 )
 _CIPHERTEXT_PREFIXES: Final[tuple[str, ...]] = ("wrapped_", "encrypted_")
-_PROSRC_SELECT_SECRET_RE: Final[re.Pattern[str]] = re.compile(
-    r"\bselect\b[\s\S]{0,600}?\b([a-z_][a-z0-9_]*(?:_salt|_secret|_hash|_key))\b",
+_BENIGN_KEY_SUFFIXES: Final[tuple[str, ...]] = (
+    "_storage_key",
+    "_metric_key",
+    "_project_key",
+)
+_BOOLEAN_FLAG_PREFIXES: Final[tuple[str, ...]] = ("is_", "has_", "can_read_", "v_can_read_")
+_SQL_IDENT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b([a-z_][a-z0-9_]*)\b(?!\s*\.)",
     re.IGNORECASE,
 )
+_SAFE_GUC_LITERAL_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9_.-]{1,64}$")
+_DOLLAR_TAG_RE: Final[re.Pattern[str]] = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
 _PROSRC_AUTH_GUARD_MARKERS: Final[tuple[str, ...]] = (
     "app_principal_is_active_server_admin(",
     "app_principal_has_role(",
     "app_has_object_capability(",
     "kb_auth_can_access_workspace(",
     "app_current_aal_level(",
-    "current_setting('app.aal_level'",
+)
+_PROSRC_AAL2_THRESHOLD_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:>=|<=|<|>)\s*2\b|>\s*1\b",
+)
+_PROSRC_GUARD_CONTROL_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:if|elsif|when|where|raise|return)\b",
 )
 
 
@@ -334,11 +347,72 @@ def _is_secret_identifier(col_name: str) -> bool:
     norm = col_name.strip().strip('"').lower()
     if not norm or norm in _BENIGN_KEY_OR_HASH_NAMES:
         return False
-    if norm.endswith("_storage_key") or norm.startswith(_CIPHERTEXT_PREFIXES):
+    if norm.endswith(_BENIGN_KEY_SUFFIXES) or norm.startswith(
+        (*_CIPHERTEXT_PREFIXES, *_BOOLEAN_FLAG_PREFIXES)
+    ):
         return False
     if norm in _EXACT_SECRET_COLUMN_NAMES:
         return True
     return any(fnmatch.fnmatch(norm, pat) for pat in _SECRET_COLUMN_PATTERNS)
+
+
+_SELECT_STOP_WORDS: Final[frozenset[str]] = frozenset(
+    {"from", "where", "union", "intersect", "except"}
+)
+
+
+def _scan_projection_clause(
+    stripped_src: str,
+    tokens: list[re.Match[str]],
+    start_tok_idx: int,
+    clause_word: str,
+) -> tuple[str | None, int]:
+    """Scan one `SELECT` or `RETURNING` projection list; return `(proj_or_none, next_idx)`."""
+    clause_start = tokens[start_tok_idx].end()
+    depth = 0
+    has_into = False
+    end_pos = len(stripped_src)
+    stop_words = _SELECT_STOP_WORDS if clause_word == "select" else frozenset()
+    scan = start_tok_idx + 1
+    while scan < len(tokens):
+        tval = tokens[scan].group(0).lower()
+        if tval == "(":
+            depth += 1
+        elif tval == ")":
+            if depth == 0:
+                end_pos = tokens[scan].start()
+                break
+            depth -= 1
+        elif depth == 0 and tval == "into":
+            has_into = True
+            if clause_word == "returning":
+                end_pos = tokens[scan].start()
+                break
+        elif depth == 0 and (tval == ";" or tval in stop_words):
+            end_pos = tokens[scan].start()
+            break
+        scan += 1
+    if has_into:
+        return None, scan + 1
+    proj = stripped_src[clause_start:end_pos].strip()
+    return (proj or None), scan + 1
+
+
+def _extract_prosrc_return_projections(stripped_src: str) -> tuple[str, ...]:
+    """Extract top-level `SELECT <proj> FROM` (excluding `INTO`) and `RETURNING <proj>` slices."""
+    projections: list[str] = []
+    tokens = list(re.finditer(r"[A-Za-z_][A-Za-z0-9_]*|[();]", stripped_src))
+    idx = 0
+    tok_count = len(tokens)
+    while idx < tok_count:
+        word = tokens[idx].group(0).lower()
+        if word not in ("select", "returning"):
+            idx += 1
+            continue
+        proj, idx = _scan_projection_clause(stripped_src, tokens, idx, word)
+        if proj is not None:
+            projections.append(proj)
+    return tuple(projections)
 
 
 def classify_secret_return_columns(
@@ -347,27 +421,52 @@ def classify_secret_return_columns(
 ) -> tuple[str, ...]:
     """Identify secret-named output columns (`*_salt`, `*_secret`, `*_hash`, `*_key`).
 
-    Inspects declared `OUT`/`TABLE` return columns first, and when a function returns a
-    scalar/anonymous type (`return_columns` empty), also inspects `SELECT` projections in
-    `prosrc` for secret-named identifiers.
+    Inspects declared `OUT`/`TABLE` return columns AND all returned `SELECT` / `RETURNING`
+    projections in `prosrc` (catching aliased secret columns such as
+    `SELECT s.fake_env_decoy_salt AS decoy_val` and multi-column projections containing
+    benign `*_hash` / `*_key` identifiers ahead of a secret column).
     """
     matched: list[str] = [
         col.strip().strip('"').lower() for col in return_columns if _is_secret_identifier(col)
     ]
-    if not return_columns and prosrc:
-        for m in _PROSRC_SELECT_SECRET_RE.finditer(prosrc):
-            cand = m.group(1).lower()
-            if _is_secret_identifier(cand) and cand not in matched:
-                matched.append(cand)
+    if prosrc:
+        stripped = _strip_sql_comments_outside_quotes(prosrc)
+        for projection in _extract_prosrc_return_projections(stripped):
+            for ident_match in _SQL_IDENT_RE.finditer(projection):
+                cand = ident_match.group(1).lower()
+                if _is_secret_identifier(cand) and cand not in matched:
+                    matched.append(cand)
     return tuple(dict.fromkeys(matched))
 
 
-def _consume_quoted_sql_literal(src: str, start_idx: int, quote_ch: str) -> tuple[str, int] | None:
+def _is_escape_string_prefix(src: str, quote_idx: int) -> bool:
+    if quote_idx <= 0 or src[quote_idx - 1] not in ("e", "E"):
+        return False
+    if quote_idx == 1:
+        return True
+    prev_ch = src[quote_idx - 2]
+    return not (prev_ch.isalnum() or prev_ch == "_")
+
+
+def _consume_quoted_sql_literal(
+    src: str,
+    start_idx: int,
+    quote_ch: str,
+    *,
+    is_escape_str: bool = False,
+) -> tuple[str, int] | None:
     buf: list[str] = [quote_ch]
     idx = start_idx + 1
     limit = len(src)
     while idx < limit:
         ch = src[idx]
+        if is_escape_str and ch == "\\":
+            if idx + 1 >= limit:
+                return None
+            buf.append(ch)
+            buf.append(src[idx + 1])
+            idx += 2
+            continue
         if ch == quote_ch:
             if idx + 1 < limit and src[idx + 1] == quote_ch:
                 buf.append(quote_ch)
@@ -376,12 +475,26 @@ def _consume_quoted_sql_literal(src: str, start_idx: int, quote_ch: str) -> tupl
                 continue
             buf.append(quote_ch)
             rendered = "".join(buf)
-            if quote_ch == "'" and "(" in rendered:
+            if quote_ch == "'":
+                inner = rendered[1:-1]
+                if not is_escape_str and _SAFE_GUC_LITERAL_RE.fullmatch(inner):
+                    return rendered, idx + 1
                 return "'<str>'", idx + 1
             return rendered, idx + 1
         buf.append(ch)
         idx += 1
     return None
+
+
+def _consume_dollar_quoted_literal(src: str, start_idx: int) -> int | None:
+    m = _DOLLAR_TAG_RE.match(src, start_idx)
+    if m is None:
+        return None
+    tag = m.group(0)
+    close_idx = src.find(tag, m.end())
+    if close_idx < 0:
+        return None
+    return close_idx + len(tag)
 
 
 def _consume_sql_block_comment(src: str, start_idx: int) -> int | None:
@@ -401,7 +514,7 @@ def _consume_sql_block_comment(src: str, start_idx: int) -> int | None:
 
 
 def _strip_sql_comments_outside_quotes(prosrc: str) -> str:
-    """Strip `--` and nested `/* ... */` SQL comments without mutating quoted literals."""
+    """Strip SQL comments and redact string literals (`'...'`, `E'...'`, `$tag$...$tag$`)."""
     out: list[str] = []
     idx = 0
     limit = len(prosrc)
@@ -419,8 +532,16 @@ def _strip_sql_comments_outside_quotes(prosrc: str) -> str:
             idx = end_idx
             continue
         ch = prosrc[idx]
+        if ch == "$" and _DOLLAR_TAG_RE.match(prosrc, idx) is not None:
+            end_idx = _consume_dollar_quoted_literal(prosrc, idx)
+            if end_idx is None:
+                return ""
+            out.append("'<str>'")
+            idx = end_idx
+            continue
         if ch in ("'", '"'):
-            quoted = _consume_quoted_sql_literal(prosrc, idx, ch)
+            is_esc = ch == "'" and _is_escape_string_prefix(prosrc, idx)
+            quoted = _consume_quoted_sql_literal(prosrc, idx, ch, is_escape_str=is_esc)
             if quoted is None:
                 return ""
             lit_text, idx = quoted
@@ -432,14 +553,22 @@ def _strip_sql_comments_outside_quotes(prosrc: str) -> str:
 
 
 def has_prosrc_auth_guard(prosrc: str | None) -> bool:
-    """Return True iff uncommented function source contains an explicit auth/role/AAL2 guard."""
+    """Return True iff uncommented, unquoted function source contains an active auth/AAL2 guard."""
     if not prosrc:
         return False
     stripped = _strip_sql_comments_outside_quotes(prosrc)
     if not stripped:
         return False
     lowered = " ".join(stripped.lower().split())
-    return any(marker in lowered for marker in _PROSRC_AUTH_GUARD_MARKERS)
+    if not _PROSRC_GUARD_CONTROL_RE.search(lowered):
+        return False
+    if any(marker in lowered for marker in _PROSRC_AUTH_GUARD_MARKERS):
+        return True
+    return (
+        "current_setting('app.aal_level'" in lowered
+        and bool(_PROSRC_AAL2_THRESHOLD_RE.search(lowered))
+        and bool(re.search(r"\b(?:if|elsif|case|raise)\b", lowered))
+    )
 
 
 _TABLES_QUERY: Final[str] = """
