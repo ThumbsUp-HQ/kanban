@@ -1172,7 +1172,99 @@ async def test_kan917_assignee_parity_deny_traversal_order_free_text_and_409(
     assert r_ambig.status_code == 409
     assert r_ambig.json()["code"] == "AMBIGUOUS_IDENTIFIER"
 
+    # 5b. Mixed 422/409 single-pass precedence: earlier ineligible beats later 409
+    r_mixed_nonexistent = await client.post(
+        "/api/v1/projects/PAR/issue-trees",
+        json={"summary": "Mixed Nonexistent", "assignees": ["@nonexistent", "sharedprefix"]},
+    )
+    assert r_mixed_nonexistent.status_code == 422
+    assert r_mixed_nonexistent.json()["code"] == "ASSIGNEE_NOT_ELIGIBLE"
+    assert r_mixed_nonexistent.json()["hint"] == "@nonexistent"
+
+    r_mixed_denied = await client.post(
+        "/api/v1/projects/PAR/issue-trees",
+        json={"summary": "Mixed Denied", "assignees": ["@par_denied", "sharedprefix"]},
+    )
+    assert r_mixed_denied.status_code == 422
+    assert r_mixed_denied.json()["code"] == "ASSIGNEE_NOT_ELIGIBLE"
+    assert r_mixed_denied.json()["hint"] == "@par_denied"
+
+    r_mixed_cross_node = await client.post(
+        "/api/v1/projects/PAR/issue-trees",
+        json={
+            "summary": "Cross Node Root",
+            "assignees": ["@par_denied"],
+            "children": [{"summary": "Cross Node Child", "assignees": ["sharedprefix"]}],
+        },
+    )
+    assert r_mixed_cross_node.status_code == 422
+    assert r_mixed_cross_node.json()["code"] == "ASSIGNEE_NOT_ELIGIBLE"
+    assert r_mixed_cross_node.json()["hint"] == "@par_denied"
+
+    # Earlier 409 on root beats later node's invalid summary length
+    r_409_before_later_summary = await client.post(
+        "/api/v1/projects/PAR/issue-trees",
+        json={
+            "summary": "Ambig Root",
+            "assignees": ["sharedprefix"],
+            "children": [{"summary": "x" * 501}],
+        },
+    )
+    assert r_409_before_later_summary.status_code == 409
+    assert r_409_before_later_summary.json()["code"] == "AMBIGUOUS_IDENTIFIER"
+
+    # 5c. Repeated invalid free-text reuses resolved_cache without extra DB queries
+    app_transport = cast("Any", api_env.client._transport)  # noqa: SLF001
+    sync_engine = app_transport.app.state.session_factory.engine.sync_engine
+
+    async def _capture_bad_ft_sql(payload: dict[str, Any]) -> tuple[int, str, list[str]]:
+        captured: list[str] = []
+
+        def _on_exec(
+            _conn: object,
+            _cursor: object,
+            statement: str,
+            _parameters: object,
+            _context: object,
+            _executemany: object,
+        ) -> None:
+            captured.append(statement)
+
+        event.listen(sync_engine, "before_cursor_execute", _on_exec)
+        try:
+            resp = await client.post("/api/v1/projects/PAR/issue-trees", json=payload)
+        finally:
+            event.remove(sync_engine, "before_cursor_execute", _on_exec)
+        return resp.status_code, resp.json()["code"], captured
+
+    st_1, code_1, sql_ft_1 = await _capture_bad_ft_sql(
+        {"summary": "Bad FT Single", "assignees": [bad_ft]}
+    )
+    st_3, code_3, sql_ft_3 = await _capture_bad_ft_sql(
+        {
+            "summary": "Bad FT Multi",
+            "assignees": [bad_ft],
+            "children": [
+                {"summary": "Bad FT Child 1", "assignees": [bad_ft]},
+                {"summary": "Bad FT Child 2", "assignees": [bad_ft]},
+            ],
+        }
+    )
+    assert st_1 == st_3 == 422
+    assert code_1 == code_3 == "FREE_TEXT_INVALID"
+    ft_resolve_1 = sum(1 for s in sql_ft_1 if "from principals" in " ".join(s.lower().split()))
+    ft_resolve_3 = sum(1 for s in sql_ft_3 if "from principals" in " ".join(s.lower().split()))
+    assert ft_resolve_3 == ft_resolve_1
+    assert not any("filter_principals_with_object_view" in s.lower() for s in sql_ft_3)
+
     # 6. Direct helper parity: UUID workspace_id & PrincipalContext + ineligible "me"
+    #    and empty active_ids short-circuit (unknown UUID skips view filter)
+    assert (
+        await tree_service._get_eligible_principal_ids_for_project(  # noqa: SLF001
+            api_env.seed, admin.workspace_id, proj_id, [_uuid.uuid4()]
+        )
+        == set()
+    )
     assert await _is_principal_eligible_for_project(
         api_env.seed, admin.workspace_id, proj_id, alice.id
     )

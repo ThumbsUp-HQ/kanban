@@ -310,6 +310,8 @@ async def _get_eligible_principal_ids_for_project(
         .scalars()
         .all()
     )
+    if not active_ids:
+        return set()
     # Delegate strictly to the canonical SECURITY DEFINER ERA capability helper
     # so explicit DENY (direct or via PrincipalGroupClosure) always wins over
     # workspace/project role_bindings.
@@ -323,7 +325,7 @@ async def _get_eligible_principal_ids_for_project(
                 ),
                 {
                     "project_id": project_id,
-                    "candidate_ids": list(candidate_ids),
+                    "candidate_ids": list(active_ids),
                 },
             )
         )
@@ -349,6 +351,63 @@ async def _is_principal_eligible_for_project(
         session, workspace_id, project_id, [principal_id]
     )
     return principal_id in eligible
+
+
+def _validate_resolved_node_assignees(
+    item: dict[str, Any],
+    eligible_principal_ids: set[uuid.UUID],
+) -> None:
+    """Validate one node's resolved assignee entries in exact input order."""
+    resolved_principals: list[uuid.UUID] = []
+    resolved_free_text: list[str] = []
+
+    for a_str, is_uuid_input, found_user_id in item["assignee_entries"]:
+        # 3. If UUID, '@' prefix, 'me', or principal exists: verify canonical access
+        if (
+            found_user_id is not None
+            or is_uuid_input
+            or a_str.startswith("@")
+            or a_str.lower() == "me"
+        ):
+            if found_user_id is None or found_user_id not in eligible_principal_ids:
+                msg_ineligible = (
+                    f"The specified principal '{a_str}' is not eligible "
+                    "for assignment in this project"
+                )
+                raise ProblemException(
+                    code="ASSIGNEE_NOT_ELIGIBLE",
+                    status=422,
+                    title="Assignee Not Eligible",
+                    detail=msg_ineligible,
+                    extra={"hint": a_str},
+                )
+            resolved_principals.append(found_user_id)
+        else:
+            # Free-text assignee
+            ft_clean = normalize_plain_text(a_str).strip()
+            if not (MIN_FREE_TEXT_LENGTH <= len(ft_clean) <= MAX_FREE_TEXT_LENGTH):
+                msg_ft = (
+                    f"Free text assignee must be between {MIN_FREE_TEXT_LENGTH} "
+                    f"and {MAX_FREE_TEXT_LENGTH} characters"
+                )
+                raise ProblemException(
+                    code="FREE_TEXT_INVALID",
+                    status=422,
+                    title="Invalid Free Text",
+                    detail=msg_ft,
+                )
+            resolved_free_text.append(ft_clean)
+
+    if len(resolved_free_text) > MAX_FREE_TEXT_ASSIGNEES:
+        raise ProblemException(
+            code="ASSIGNEE_LIMIT",
+            status=422,
+            title="Assignee Limit Exceeded",
+            detail=f"Issue cannot have more than {MAX_FREE_TEXT_ASSIGNEES} free-text assignees",
+        )
+
+    item["principals"] = resolved_principals
+    item["free_texts"] = resolved_free_text
 
 
 async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
@@ -678,13 +737,31 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                 pass
 
             if a_str not in resolved_cache:
-                resolved_cache[a_str] = await resolve_single_workspace_principal(
-                    session,
-                    project.workspace_id,
-                    a_str,
-                    caller_principal_id=caller.principal_id,
-                    project_id=project.id,
-                )
+                try:
+                    resolved_cache[a_str] = await resolve_single_workspace_principal(
+                        session,
+                        project.workspace_id,
+                        a_str,
+                        caller_principal_id=caller.principal_id,
+                        project_id=project.id,
+                    )
+                except ProblemException:
+                    # Preserve single-pass error precedence: earlier nodes and
+                    # earlier assignees on this node must validate before this
+                    # resolution error (e.g., 409 AMBIGUOUS_IDENTIFIER) propagates.
+                    eligible_so_far = await _get_eligible_principal_ids_for_project(
+                        session,
+                        project.workspace_id,
+                        project.id,
+                        candidate_ids,
+                    )
+                    for prev_item in resolved_nodes_data:
+                        _validate_resolved_node_assignees(prev_item, eligible_so_far)
+                    _validate_resolved_node_assignees(
+                        {"assignee_entries": node_assignee_entries},
+                        eligible_so_far,
+                    )
+                    raise
             resolved = resolved_cache[a_str]
             found_user_id = resolved.id if resolved is not None else None
             if found_user_id is not None and found_user_id not in candidate_id_set:
@@ -714,56 +791,7 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
     )
 
     for item in resolved_nodes_data:
-        resolved_principals: list[uuid.UUID] = []
-        resolved_free_text: list[str] = []
-
-        for a_str, is_uuid_input, found_user_id in item["assignee_entries"]:
-            # 3. If UUID, '@' prefix, 'me', or principal exists: verify canonical access
-            if (
-                found_user_id is not None
-                or is_uuid_input
-                or a_str.startswith("@")
-                or a_str.lower() == "me"
-            ):
-                if found_user_id is None or found_user_id not in eligible_principal_ids:
-                    msg_ineligible = (
-                        f"The specified principal '{a_str}' is not eligible "
-                        "for assignment in this project"
-                    )
-                    raise ProblemException(
-                        code="ASSIGNEE_NOT_ELIGIBLE",
-                        status=422,
-                        title="Assignee Not Eligible",
-                        detail=msg_ineligible,
-                        extra={"hint": a_str},
-                    )
-                resolved_principals.append(found_user_id)
-            else:
-                # Free-text assignee
-                ft_clean = normalize_plain_text(a_str).strip()
-                if not (MIN_FREE_TEXT_LENGTH <= len(ft_clean) <= MAX_FREE_TEXT_LENGTH):
-                    msg_ft = (
-                        f"Free text assignee must be between {MIN_FREE_TEXT_LENGTH} "
-                        f"and {MAX_FREE_TEXT_LENGTH} characters"
-                    )
-                    raise ProblemException(
-                        code="FREE_TEXT_INVALID",
-                        status=422,
-                        title="Invalid Free Text",
-                        detail=msg_ft,
-                    )
-                resolved_free_text.append(ft_clean)
-
-        if len(resolved_free_text) > MAX_FREE_TEXT_ASSIGNEES:
-            raise ProblemException(
-                code="ASSIGNEE_LIMIT",
-                status=422,
-                title="Assignee Limit Exceeded",
-                detail=f"Issue cannot have more than {MAX_FREE_TEXT_ASSIGNEES} free-text assignees",
-            )
-
-        item["principals"] = resolved_principals
-        item["free_texts"] = resolved_free_text
+        _validate_resolved_node_assignees(item, eligible_principal_ids)
 
     # Map node objects to resolved data
     node_to_data = {id(item["node"]): item for item in resolved_nodes_data}
