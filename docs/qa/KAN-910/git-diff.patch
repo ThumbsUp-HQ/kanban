@@ -1,9 +1,9 @@
 diff --git a/scripts/drain_cancelled_gate_queue.py b/scripts/drain_cancelled_gate_queue.py
 new file mode 100644
-index 000000000..7ed4d9427
+index 000000000..7f81f506a
 --- /dev/null
 +++ b/scripts/drain_cancelled_gate_queue.py
-@@ -0,0 +1,2513 @@
+@@ -0,0 +1,2518 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Serialized overnight drainer for [DONE]/[done] tickets staged in Cancelled.
@@ -520,7 +520,7 @@ index 000000000..7ed4d9427
 +
 +
 +def _extract_rc_sections(markdown: str) -> dict[str, list[str]] | None:  # noqa: C901, PLR0912
-+    """Parse RC markdown into canonical H2 section bodies with NFKC, fences, and comments."""
++    """Parse RC markdown into canonical H2 section bodies with NFKD, fences, and comments."""
 +    in_code_block: str | None = None
 +    in_html_comment = False
 +    has_h1 = False
@@ -530,7 +530,9 @@ index 000000000..7ed4d9427
 +
 +    for raw_line in markdown.splitlines():
 +        line = "".join(
-+            ch for ch in unicodedata.normalize("NFKC", raw_line) if unicodedata.category(ch) != "Cf"
++            ch
++            for ch in unicodedata.normalize("NFKD", raw_line)
++            if unicodedata.category(ch) not in ("Cf", "Mn")
 +        )
 +        if in_code_block is not None:
 +            if _is_closing_fence(line, in_code_block):
@@ -1270,12 +1272,15 @@ index 000000000..7ed4d9427
 +
 +def _decode_yaml_hex_escape(raw_hex: str) -> str:
 +    """Decode YAML hex escape, rejecting non-hex, >U+10FFFF, and lone surrogates."""
-+    try:
-+        code_point = int(raw_hex, 16)
-+    except ValueError as exc:
++    if not re.fullmatch(r"[0-9A-Fa-f]+", raw_hex):
 +        msg = f"Invalid hex escape in YAML double-quoted scalar: {raw_hex!r}"
-+        raise McpTransportError(msg) from exc
-+    if code_point > _UNICODE_MAX_CODEPOINT or _SURROGATE_MIN <= code_point <= _SURROGATE_MAX:
++        raise McpTransportError(msg)
++    code_point = int(raw_hex, 16)
++    if (
++        code_point < 0
++        or code_point > _UNICODE_MAX_CODEPOINT
++        or _SURROGATE_MIN <= code_point <= _SURROGATE_MAX
++    ):
 +        msg = f"Invalid or surrogate Unicode code point in YAML scalar: U+{code_point:04X}"
 +        raise McpTransportError(msg)
 +    return chr(code_point)
@@ -2519,10 +2524,10 @@ index 000000000..7ed4d9427
 +    sys.exit(main())
 diff --git a/scripts/tests/test_drain_cancelled_gate_queue.py b/scripts/tests/test_drain_cancelled_gate_queue.py
 new file mode 100644
-index 000000000..cc866bffe
+index 000000000..bfff3de29
 --- /dev/null
 +++ b/scripts/tests/test_drain_cancelled_gate_queue.py
-@@ -0,0 +1,2481 @@
+@@ -0,0 +1,2505 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Unit tests for scripts.drain_cancelled_gate_queue."""
@@ -4828,9 +4833,26 @@ index 000000000..cc866bffe
 +        r'a: "\UFFFFFFFF"',
 +        r'a: "\x41\uD800"',
 +        r'a: "\uD800"',
++        r'a: "\x-1"',
++        r'a: "\u-001"',
++        r'a: "\U-0000001"',
++        r'a: "\x+1"',
++        r'a: "\x 1"',
++        r'a: "\u1_23"',
 +    ):
 +        with pytest.raises(mod.McpTransportError):
 +            mod.parse_inline_safe_yaml(bad_dq_yaml)
++
++    nfkd_md = f"# {mod.CANONICAL_RC_H1_TEXT}\n\n## R\u00e9\u0301ality Checker Decision\nbody\n"
++    assert mod._extract_rc_sections(nfkd_md) is None  # noqa: SLF001
++    nfkd_sections = mod._extract_rc_sections(  # noqa: SLF001
++        f"# {mod.CANONICAL_RC_H1_TEXT}\n"
++        + "\n".join(
++            f"## {h.replace('e', 'e\u0301', 1)}\nbody" if i == 0 else f"## {h}\nbody"
++            for i, h in enumerate(mod.CANONICAL_RC_H2_HEADERS)
++        )
++    )
++    assert nfkd_sections is not None
 +
 +    with pytest.raises(mod.McpTransportError, match="Unterminated"):
 +        mod.parse_inline_safe_yaml("items: [{key: KAN-1\n")
@@ -4897,6 +4919,13 @@ index 000000000..cc866bffe
 +    with pytest.raises(ValueError, match="FAIL"):
 +        validate_reality_checker_report(bad_fail_compound, require_ready=True)
 +    assert mod.is_valid_rc_report_body(bad_fail_compound) is False
++
++    # R5 parity: NFKD + Mn combining-mark obfuscations rejected by both proof.py and CLI
++    for obfuscated in ("NEEDS\u0301_WORK", "F\u0300AIL", "N\u0308OT READY"):
++        bad_nfkd_rc = f"{_VALID_RC_REPORT}\nNote: {obfuscated}\n"
++        with pytest.raises(ValueError, match=r"FAIL|NEEDS_WORK|NOT READY|contradict|verdict"):
++            validate_reality_checker_report(bad_nfkd_rc, require_ready=True)
++        assert mod.is_valid_rc_report_body(bad_nfkd_rc) is False
 +
 +    # M4: Top-level proof files prioritized ahead of 55 subdirectory files
 +    qa_root = tmp_path / "prio" / "docs" / "qa"
