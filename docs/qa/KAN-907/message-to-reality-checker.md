@@ -20,7 +20,7 @@
 - Tested commit (`HEAD` in raw logs): `eafe6cb037fc9888646b7727e3fd5eaec5d9c88f`
 - `git-diff.patch` scope: exact 17 repo files from `9f19ac09f~1..eafe6cb03` (note: `kanban/AGENTS.md` preserves the 2-line `KAN-905` `e3138a665` update to `PrecompressedSPAStaticApp` and `SecurityHeadersMiddleware`).
 - Symlink note (5 of the 17 repo files): `deploy/CLAUDE.md`, `docs/CLAUDE.md`, `kanban/web/CLAUDE.md`, `scripts/CLAUDE.md`, and `tests/CLAUDE.md` are relative symlinks (`-> AGENTS.md`, mode `120000` in `git-diff.patch`, verified by `ls -la` in `build-check.txt` and `tests/test_workspace_layout.py`). `kanban/ops/qa_packet_verifier.py` (`check_no_symlink_segments`) rejects symlinks from `changed-files-manifest.txt`, so the 12 regular repo files + 6 `docs/qa/KAN-907/*` artifacts (`18` entries) are hashed in `changed-files-manifest.txt`.
-- Specialist review note (RC R1 item 8): `api-specialist-review.md` and `ui-specialist-review.md` are unchanged from Round 1 (`464c562c`); fresh Round 2 runs of native `backend-architect` (updating `FINAL_VERDICT_RESERVE_MS`) and `ux-architect` (fixing `routes.tsx:707` citation) are required from the coordinator because this builder worker does not expose `invoke_subagent`.
+- Specialist reviews (Round 2): Both `api-specialist-review.md` (`backend-architect`, correcting `FINAL_VERDICT_RESERVE_MS = 90_000` / `MAX_FINAL_VERDICT_RESERVE_MS = 300_000`) and `ui-specialist-review.md` (`ux-architect`, exact `routes.tsx:379,402,645-654,703-708,854-869` citations including `data-testid` at `L707`) are refreshed and `Status: APPROVED`.
 
 | Check | Outcome | Evidence |
 | :--- | :--- | :--- |
@@ -28,5 +28,5 @@
 | New Manifests + `CLAUDE.md` Symlinks (5 dirs) | PASS (`-> AGENTS.md`, 7 headings, `< 24,000` B) | `build-check.txt`, `tests/test_workspace_layout.py` |
 | Targeted Pytest Suite (`-W error`) | PASS (`58 passed in 7.99s`, `EXIT=0`) | `unit-test-results.txt` |
 | Dash, Taxonomy & Full-History Secret Gates | PASS (all `EXIT=0`, `OVERALL_EXIT=0`) | `build-check.txt` |
-| Specialist Reviews (Docs/Manifests) | Round 1 attached (R2 re-run noted above) | `api-specialist-review.md`, `ui-specialist-review.md` |
+| Specialist Reviews (Docs/Manifests) | PASS (Round 2 `APPROVED`) | `api-specialist-review.md`, `ui-specialist-review.md` |
 | Integrity Manifest (`sha256sum`) | PASS (`12` regular repo files + `6` packet files) | `changed-files-manifest.txt` |

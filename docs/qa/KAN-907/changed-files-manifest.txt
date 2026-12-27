@@ -3,11 +3,11 @@
 32d22f2ed53b0c555bac59cdee8752566f652f49b057a0f94a546f002b3daa35  database/AGENTS.md
 595f93652d1d218df5c712c13502ffbb1abf809c94b26b17e92579414c920bcf  deploy/AGENTS.md
 3690964cdfa2739dba40ae93436520310e030f01255230f2aebcb6cbc13f373d  docs/AGENTS.md
-742f5c53018fbae1245b0915e8711a19eee12ea31e01bf00e261363d9b78f133  docs/qa/KAN-907/api-specialist-review.md
+adbc12375ea2804266abce3e666c2b9ea797531b86f8f36de7cabccf321fda01  docs/qa/KAN-907/api-specialist-review.md
 58ffd74fcabb9da12daa88a088fad4769ada07ba880a7f8070635bcd6c490b4f  docs/qa/KAN-907/build-check.txt
 5119fd0af03adf45d79b5b80735928c8635460ed5465a5304afec34f9c112792  docs/qa/KAN-907/git-diff.patch
-d7ec4add2267a573d85324e862b3fbdca5eb544258aa180b20375e6c957f8020  docs/qa/KAN-907/message-to-reality-checker.md
-d4bb25d3ffd1c0e13e976ffb833ad62f658fca10ca459de345f0f5cfbd155bd8  docs/qa/KAN-907/ui-specialist-review.md
+e2dce694e2247ec008e771dc0b485cefd872d892a71890a05f36094b1acf366e  docs/qa/KAN-907/message-to-reality-checker.md
+96f8f33b7c73f325b82cfa4c609e069af120f1b8fbddb72355333f3f0e529c89  docs/qa/KAN-907/ui-specialist-review.md
 65c378f52696961c9435bfc0ee219ce4c7560b14d51f3c8022abccb307659026  docs/qa/KAN-907/unit-test-results.txt
 8c5108b19b52bd55b12cfa43ae958913be1091be92145086828ec3cf7c6412dd  kanban/AGENTS.md
 ec252d96d51648453facfa42dbdadc4cfae08b70c49c170bcf09bfb18863d9cd  kanban/web/AGENTS.md
