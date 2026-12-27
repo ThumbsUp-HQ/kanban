@@ -1,13 +1,21 @@
-KAN-868 Round 2 Build, Lint, Type, Network & Compose Verification
-Branch: swarm-b-868-fix-0c4512e0 (base main@9e692b67)
+KAN-868 Round 3 (RC R2 Remediation) Build, Lint & Security Gate Results
+HEAD: fedeecde9b22c6a744307ba29261808697afb488
+Branch: swarm-b-kan868-ee64fc05
+Date: 2026-12-27T04:37:01Z
 
-=== ruff format --check ===
-4740 files already formatted
-=== ruff check ===
+=== 1. ruff check ===
 All checks passed!
-=== mypy ===
-Success: no issues found in 1921 source files
-=== lint-imports ===
+RUFF_CHECK_EXIT=0
+
+=== 2. ruff format --check ===
+4805 files already formatted
+RUFF_FMT_EXIT=0
+
+=== 3. mypy ===
+Success: no issues found in 1739 source files
+MYPY_EXIT=0
+
+=== 4. lint-imports ===
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -23,27 +31,34 @@ Success: no issues found in 1921 source files
 Contracts
 ---------
 
-Analyzed 1688 files, 7674 dependencies.
+Analyzed 1699 files, 7764 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-mcp forbidden from importing database KEPT (103 ignored imports)
+mcp forbidden from importing database KEPT (106 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-=== check_no_dashes ===
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-868-fix-0c4512e0/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-=== check_docs_taxonomy ===
-Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-868-fix-0c4512e0/kanban/web/src/features/docs-center/wikiManifest.ts (hermetic mode, no external wiki directory))...
-OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
-=== make compose-check ===
-PASS: Docker Compose network isolation and hardening policies verified.
-=== kanban/web pnpm lint & build ===
+LINT_IMPORTS_EXIT=0
 
-> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-868-fix-0c4512e0/kanban/web
+=== 5. make compose-check (includes --check-exporters) ===
+PASS: Docker Compose network isolation and hardening policies verified.
+COMPOSE_CHECK_EXIT=0
+
+=== 6. check_no_dashes --all ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan868-ee64fc05/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+DASHES_EXIT=0
+
+=== 7. secret_scan_gate.py --full-history ===
+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+SECRET_SCAN_EXIT=0
+
+=== 8. Frontend lint & production build ===
+
+> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan868-ee64fc05/kanban/web
 > eslint . --max-warnings 0
 
 
-> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-868-fix-0c4512e0/kanban/web
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan868-ee64fc05/kanban/web
 > tsc -b && vite build
 
 vite v8.3.8 building client environment for production...
@@ -51,30 +66,17 @@ transforming...
 ✓ 834 modules transformed.
 rendering chunks...
 computing gzip size...
-dist/index.html                             0.52 kB │ gzip:     0.32 kB
+dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
-dist/assets/index-CmW92SCD.css            935.38 kB │ gzip:   130.80 kB
-dist/assets/index-o21qcjJQ.js           3,664.83 kB │ gzip: 1,005.10 kB
+dist/assets/index-r46Hkv9u.css            942.99 kB │ gzip:   132.13 kB
+dist/assets/index-DlFXTmru.js           3,694.80 kB │ gzip: 1,013.63 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 2.61s
+✓ built in 1.36s
+FE_EXIT=0
 
-=== Ephemeral Exported Compose Live Smoke Check ===
-CONFIG_EXIT: 0 ''
-UP_EXIT: 1
-STDOUT: 
-STDERR:  Volume kan868smoke_pgdata Creating 
- Volume kan868smoke_valkeydata Creating 
- Volume kan868smoke_pgdata Creating 
- Volume kan868smoke_valkeydata Creating 
- Network kan868smoke_data_net Creating 
- Network kan868smoke_data_net Creating 
- Network kan868smoke_data_net Error Error response from daemon: all predefined address pools have been fully subnetted
- network:data_net failed to create network kan868smoke_data_net: Error response from daemon: all predefined address pools have been fully subnetted 
- Volume kan868smoke_pgdata Error error during connect: Post "http://%2Fvar%2Frun%2Fdocker.sock/v1.56/volumes/create": failed to create network kan868smoke_data_net: Error response from daemon: all predefined address pools have been fully subnetted
- Volume kan868smoke_valkeydata Error error during connect: Post "http://%2Fvar%2Frun%2Fdocker.sock/v1.56/volumes/create": failed to create network kan868smoke_data_net: Error response from daemon: all predefined address pools have been fully subnetted
-failed to create network kan868smoke_data_net: Error response from daemon: all predefined address pools have been fully subnetted
+EXIT=0
