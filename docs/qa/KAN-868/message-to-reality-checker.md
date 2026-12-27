@@ -15,13 +15,31 @@ Call `repo_read_file` directly on the 6 focused source slices below (all ranges 
 
 ---
 
-## Additional Source & Exporter Ranges
+### Additional Modified and Test Files
 
-- `deploy/compose/docker-compose.yml` (`L275-L368`) & `deploy/compose/init-db-roles.sh` (`L1-L82`): per-UID secrets, `REDISCLI_AUTH` healthcheck, all 5 PostgreSQL extensions (`pgcrypto`, `ltree`, `pg_trgm`, `btree_gist`, `vector`), and `GRANT USAGE, CREATE ON SCHEMA public TO kanban_migrator WITH GRANT OPTION`
-- `kanban/ops/compose_export.py` (`L270-L470`, `L475-L560`, `L850-L950`), `kanban/standalone/compose_export.py` (`L65-L245`), and `kanban/standalone/export_service.py` (`L435-L895`): full 5-surface exporter parity (`valkey`, `valkey_server_acl`, `valkey_acl`, `KANBAN_VALKEY_ACL_FILE`, `reverse-proxy`, `8444:8444`, `:ro` git-mirrors, `admin off`, explicit `/.well-known/*` allowlist, `validate_domain()`, `--no-proxy-headers`, non-root `user:`, hardened tmpfs, `validate=True` 32-byte key carry-over, zero plaintext secrets in `env_template`)
+- `deploy/compose/docker-compose.yml` (`L275-L368`): per-consumer-UID secret mounts (`postgres_kanban_*_password`, `valkey_server_acl`), `REDISCLI_AUTH` healthcheck, and `KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP: "1"`
+- `deploy/compose/init-db-roles.sh` (`L1-L82`): all 5 PostgreSQL extensions (`pgcrypto`, `ltree`, `pg_trgm`, `btree_gist`, `vector`) and `GRANT USAGE, CREATE ON SCHEMA public TO kanban_migrator WITH GRANT OPTION`
+- `Makefile`: `compose-check` runs `--check-exporters` and provisions all 14 placeholder secret files
+- `kanban/ops/compose_export.py` (`L270-L470`, `L475-L560`, `L850-L950`): 5-surface exporter parity (`valkey`, `valkey_server_acl`, `valkey_acl`, `KANBAN_VALKEY_ACL_FILE`, `reverse-proxy`, `8444:8444`, `:ro` git-mirrors, `admin off`, explicit `/.well-known/*` allowlist, `validate_domain()`, `--no-proxy-headers`, non-root `user:`, hardened tmpfs, `REDISCLI_AUTH`, zero plaintext secrets)
+- `kanban/standalone/compose_export.py` (`L65-L245`): delegates compose template & Caddyfile generation to `kanban.ops.compose_export` for strict parity
+- `kanban/standalone/export_service.py` (`L435-L895`): 32-byte key carry-over with `validate=True`, per-UID secret files, `KANBAN_VALKEY_ACL_FILE`, and zero plaintext keys in `env_template`
 - `kanban/api/v1/system_status.py` (`L975-L1020`): dynamic `await tier_b_runner.probe_reachable()` on `/api/v1/system/status`
 - `kanban/web/e2e/support/annotate.ts` (`L110-L140`): clamps red annotation box to visible horizontal scroll/clip ancestors and viewport width (eliminates mobile right-border clipping)
-- `database/dsn.py` (`L41`, `L139-L160`) & `database/outbox/relay.py` (`L316-L363`): strict `{0o600, 0o400}` + UID checks retained intact; `relay.main()` Valkey ACL wiring tested (`97%` branch coverage)
+- `kanban/tests/api/test_system_status.py`: dynamic `tier_b_sandbox_available` reachability probe tests
+- `kanban/tests/contracts/test_storage_and_url_contracts.py`: contract parity assertions for per-UID secrets and `KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP`
+- `kanban/tests/ops/test_compose_export.py`: 5-surface exporter parity tests
+- `kanban/tests/ops/test_sec_opsio_009.py`: Caddy `admin off`, explicit `/.well-known/*`, and domain validation regression tests
+- `kanban/tests/ops/test_sec_opsio_010.py`: Valkey ACL, `REDISCLI_AUTH`, and non-root tmpfs exporter tests
+- `kanban/tests/sandbox/test_sandbox_worker_tcp.py`: production TCP opt-in guard and `probe_reachable()` tests
+- `kanban/tests/security/test_internal_route_isolation.py`: `t=inf`/`-inf`/`nan`/`OverflowError` timestamp guard tests
+- `kanban/tests/standalone/test_compose_export.py`: standalone exporter parity & zero-plaintext-env tests
+- `kanban/tests/test_app.py`: `ValkeyBroker` wiring, competing `OutboxRelay` skip, and standalone `PgNotifyBroker` preservation tests
+- `mcp/tests/test_multi_container_hmac_wiring.py`: `path?query` HMAC signing parity tests
+- `scripts/tests/test_check_compose_networks.py`: `_check_cross_uid_secret_sharing()` and `validate_exporters()` tests
+- `tests/deploy/test_sec_infra_008.py`: per-UID secret isolation, `pg_trgm`/`btree_gist`, and schema grant assertions
+- `tests/deploy/test_sec_infra_010.py`: root & deploy Compose parity assertions (port `8444:8444`, `REDISCLI_AUTH`, non-root users)
+
+Note: `database/dsn.py` (`L41`, `L139-L160`) and `database/outbox/relay.py` (`L316-L363`) remain untouched with strict `{0o600, 0o400}` + UID checks intact and `97%-98%` branch coverage verified in `unit-test-results.txt`.
 
 ---
 
