@@ -470,6 +470,7 @@ export function DocsCenterPage(): JSX.Element {
                     className={`kb-docs-search-item${isActiveOption ? ' active' : ''}`}
                     role="option"
                     aria-selected={isActiveOption}
+                    tabIndex={-1}
                     onMouseEnter={() => {
                       setActiveSearchIndex(idx);
                     }}

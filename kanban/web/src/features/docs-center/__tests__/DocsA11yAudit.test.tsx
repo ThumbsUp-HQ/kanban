@@ -10,7 +10,12 @@ import { MemoryRouter, Routes, Route } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from '../../../theme/ThemeProvider';
 import { DocsCenterPage } from '../DocsCenterPage';
-import { DocMarkdownViewer, resolveDocImageDimensions } from '../DocMarkdownViewer';
+import {
+  DocMarkdownViewer,
+  renderInlineMarkdown,
+  resolveDocImageDimensions,
+  resolveSafeDocLinkHref,
+} from '../DocMarkdownViewer';
 import * as wikiManifestMod from '../wikiManifest';
 import { HelpDrawer } from '../HelpDrawer';
 import { MermaidBlockView } from '../../../editor/mermaid/MermaidBlockView';
@@ -103,6 +108,9 @@ describe('KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Reme
     const options = screen.getAllByRole('option');
     expect(options.length).toBeGreaterThan(1);
     expect(options[0]?.getAttribute('aria-selected')).toBe('true');
+    options.forEach((opt) => {
+      expect(opt.getAttribute('tabindex')).toBe('-1');
+    });
 
     // ArrowDown advances active option
     fireEvent.keyDown(input, { key: 'ArrowDown' });
@@ -123,10 +131,12 @@ describe('KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Reme
       expect(input.getAttribute('aria-activedescendant')).toBe('docs-search-opt-0');
     }
 
-    // Escape closes listbox while retaining query; ArrowDown/ArrowUp reopens it
+    // Escape closes listbox while retaining query; second Escape when closed is a safe no-op
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(input.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByTestId('docs-search-results')).toBeNull();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    fireEvent.keyDown(input, { key: 'Enter' });
 
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     expect(input.getAttribute('aria-expanded')).toBe('true');
@@ -142,6 +152,21 @@ describe('KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Reme
       expect(screen.queryByTestId('docs-search-results')).toBeNull();
     });
     expect(input.value).toBe('');
+
+    // Zero-result query sets activeSearchIndex to -1
+    fireEvent.change(input, { target: { value: 'zzzz-no-match-99999' } });
+    expect(input.getAttribute('aria-expanded')).toBe('false');
+    expect(input.getAttribute('aria-activedescendant')).toBeNull();
+
+    // Section-matched query exercises Enter navigation with matchedSection hash
+    fireEvent.change(input, { target: { value: '10-Second Prerequisite Check' } });
+    await waitFor(() => {
+      expect(input.getAttribute('aria-expanded')).toBe('true');
+    });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => {
+      expect(screen.queryByTestId('docs-search-results')).toBeNull();
+    });
   });
 
   it('completes tablist/tabpanel ARIA and roving keyboard navigation on DocsCenterPage filter tabs and mobile drawer focus trap', () => {
@@ -249,6 +274,7 @@ describe('KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Reme
     expect(tokens.length).toBe(2);
     tokens.forEach((tok) => {
       expect(tok.getAttribute('tabindex')).toBeNull();
+      expect(tok.getAttribute('data-tooltip')).toBeNull();
       expect(tok.getAttribute('title')).toBeTruthy();
     });
     expect(tokens[0]?.getAttribute('role')).toBe('img');
@@ -514,6 +540,12 @@ describe('KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Reme
     expect(docsCenterCss).toContain('scrollbar-gutter: stable;');
     expect(docsCenterCss).toContain('.kb-docs-search-input:focus-visible');
     expect(docsCenterCss).not.toMatch(/\.kb-docs-search-input\s*\{[^}]*outline:\s*none/);
+    expect(docsCenterCss).toMatch(
+      /\.kb-docs-toc-rail\s*\{[^}]*height:\s*calc\(100dvh - var\(--topbar-h,\s*52px\)\);/,
+    );
+    expect(docsCenterCss).toMatch(
+      /\.kb-docs-toc-rail\s*\{[^}]*max-height:\s*calc\(100dvh - var\(--topbar-h,\s*52px\)\);/,
+    );
 
     const docMdCss = fs.readFileSync(
       path.join(WEB_ROOT, 'src/features/docs-center/DocMarkdownViewer.css'),
@@ -523,5 +555,127 @@ describe('KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Reme
     expect(docMdCss).toMatch(/\.kb-doc-anchor-link\s*\{[^}]*min-width:\s*24px;/);
     expect(docMdCss).not.toMatch(/\.kb-doc-anchor-link\s*\{[^}]*opacity:\s*0\.6/);
     expect(docMdCss).toContain('scroll-margin-top: var(--docs-header-h, 12.5rem);');
+    expect(docMdCss).toContain('.kb-doc-status-legend__summary::before');
+    expect(docMdCss).toContain('.kb-doc-status-legend[open] > .kb-doc-status-legend__summary::before');
+    expect(docMdCss).toMatch(/\.kb-doc-link:hover\s*\{[^}]*color:\s*var\(--accent-text\);/);
+    expect(docMdCss).not.toMatch(/\.kb-doc-link:hover\s*\{[^}]*var\(--focus-ring\)/);
+  });
+
+  it('covers ResizeObserver header measurement, resize fallback, table ResizeObserver, depth cap, and combobox re-focus', () => {
+    // 1. renderInlineMarkdown recursion depth cap
+    const leafNodes = renderInlineMarkdown('**👍kanban** `code`', 'depth-cap', undefined, undefined, undefined, 5);
+    expect(leafNodes.length).toBeGreaterThan(0);
+
+    // 2. DocsTableWrap + DocsCenterPage ResizeObserver branch & non-zero header height
+    const observeSpy = vi.fn();
+    const disconnectSpy = vi.fn();
+    const prevRO = globalThis.ResizeObserver;
+    const capturedCallbacks: ResizeObserverCallback[] = [];
+    class MockRO {
+      constructor(cb: ResizeObserverCallback) {
+        capturedCallbacks.push(cb);
+      }
+      observe = observeSpy;
+      unobserve = vi.fn();
+      disconnect = disconnectSpy;
+    }
+    globalThis.ResizeObserver = MockRO;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      width: 1024,
+      height: 72,
+      top: 0,
+      left: 0,
+      right: 1024,
+      bottom: 72,
+      toJSON: () => ({}),
+    });
+
+    try {
+      const { unmount } = render(
+        <MemoryRouter initialEntries={['/docs/feature-comparison']}>
+          <Routes>
+            <Route path="/docs/:slug" element={<DocsCenterPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      expect(observeSpy).toHaveBeenCalled();
+      const pageEl = screen.getByTestId('docs-center-page');
+      expect(pageEl.style.getPropertyValue('--docs-header-h')).toBe('88px');
+      act(() => {
+        for (const cb of capturedCallbacks) {
+          cb([], {} as ResizeObserver);
+        }
+      });
+
+      // Combobox re-focus after Escape resets activeSearchIndex to -1
+      const input = screen.getByTestId<HTMLInputElement>('docs-search-input');
+      fireEvent.change(input, { target: { value: 'Docker' } });
+      fireEvent.keyDown(input, { key: 'Escape' });
+      expect(input.getAttribute('aria-expanded')).toBe('false');
+      fireEvent.focus(input);
+      expect(input.getAttribute('aria-expanded')).toBe('true');
+      expect(input.getAttribute('aria-activedescendant')).toBe('docs-search-opt-0');
+
+      unmount();
+      expect(disconnectSpy).toHaveBeenCalled();
+    } finally {
+      rectSpy.mockRestore();
+      globalThis.ResizeObserver = prevRO;
+    }
+
+    // 3. Fallback to window resize listener when ResizeObserver is unavailable
+    const prevRO2 = globalThis.ResizeObserver;
+    const addSpy = vi.spyOn(window, 'addEventListener');
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+    (globalThis as unknown as { ResizeObserver?: typeof ResizeObserver | undefined }).ResizeObserver =
+      undefined;
+    try {
+      const { unmount } = render(
+        <MemoryRouter initialEntries={['/docs/getting-started']}>
+          <Routes>
+            <Route path="/docs/:slug" element={<DocsCenterPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      expect(addSpy).toHaveBeenCalledWith('resize', expect.any(Function));
+      unmount();
+      expect(removeSpy).toHaveBeenCalledWith('resize', expect.any(Function));
+    } finally {
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+      globalThis.ResizeObserver = prevRO2;
+    }
+
+    // 4. Empty header summary table aria-label fallback & inline/standalone image empty alt / unsafe link fallback
+    const emptyHeaderTable = [
+      '|  |  |',
+      '| :--- | :--- |',
+      '| `a|b` | cell |',
+    ].join('\n');
+    const { container: edgeContainer } = render(
+      <DocMarkdownViewer
+        content={`${emptyHeaderTable}\n\n![](images/01-login.png)\n\nInline ![](images/01-login.png) and ![Blocked](https://evil.example/a.png)`}
+      />,
+    );
+    expect(edgeContainer.querySelector('.kb-doc-table-container')?.getAttribute('aria-label')).toBe(
+      'Documentation table',
+    );
+    const imgs = edgeContainer.querySelectorAll('img.kb-doc-image');
+    expect(imgs[0]?.getAttribute('alt')).toBe('Documentation media');
+    expect(imgs[1]?.getAttribute('alt')).toBe('Documentation image');
+    expect(edgeContainer.textContent).toContain('Blocked');
+    expect(resolveSafeDocLinkHref('getting-started.md#overview')).toBe('/docs/getting-started#overview');
+    expect(resolveDocImageDimensions('/docs-images/')).toEqual({ width: 1440, height: 900 });
+    expect(renderInlineMarkdown('![](images/01-login.png)', 'no-counter').length).toBe(1);
+    expect(renderInlineMarkdown('![Bad](https://evil.example/x.png)', 'bad-img').length).toBe(1);
+    expect(resolveSafeDocLinkHref('')).toBeNull();
+    // Unclosed code run inside table cell covers splitTableCells edge branch
+    const { container: codeRunTable } = render(
+      <DocMarkdownViewer content={'| A | B |\n| :--- | :--- |\n| ``a|b | `c` |'} />,
+    );
+    expect(codeRunTable.querySelector('table')).not.toBeNull();
   });
 });

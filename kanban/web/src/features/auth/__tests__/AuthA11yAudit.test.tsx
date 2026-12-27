@@ -251,6 +251,7 @@ describe('KAN-908 WCAG 2.2 AA Auth & Target Size Remediation', () => {
     expect(authCss).toMatch(/\.auth-toggle-visibility-btn\s*\{[^}]*min-height:\s*24px;/);
     expect(authCss).toMatch(/\.auth-copy-btn\s*\{[^}]*min-width:\s*24px;/);
     expect(authCss).toMatch(/\.auth-copy-btn\s*\{[^}]*min-height:\s*24px;/);
+    expect(authCss).toMatch(/@media\s*[^{]*pointer:\s*coarse[^{]*\{[\s\S]*?\.auth-copy-btn[\s\S]*?\.auth-toggle-visibility-btn[\s\S]*?min-width:\s*var\(--tap-min,\s*44px\);[\s\S]*?min-height:\s*var\(--tap-min,\s*44px\);/);
 
     const layoutSwitcherCss = fs.readFileSync(
       path.join(SRC_ROOT, 'app/LayoutSwitcher.css'),
@@ -262,13 +263,26 @@ describe('KAN-908 WCAG 2.2 AA Auth & Target Size Remediation', () => {
     expect(layoutSwitcherCss).toMatch(
       /\.kb-layout-switcher-mobile-btn\s*\{[^}]*min-height:\s*24px;/,
     );
+    expect(layoutSwitcherCss).toMatch(
+      /@media\s*[^{]*pointer:\s*coarse[^{]*\{[\s\S]*?\.kb-layout-switcher-mobile-btn\s*\{[^}]*min-width:\s*var\(--tap-min,\s*44px\);[^}]*min-height:\s*var\(--tap-min,\s*44px\);/,
+    );
 
     const breadcrumbCss = fs.readFileSync(path.join(SRC_ROOT, 'app/Breadcrumb.css'), 'utf8');
     expect(breadcrumbCss).toMatch(/\.kb-breadcrumb-back-btn\s*\{[^}]*min-width:\s*24px;/);
     expect(breadcrumbCss).toMatch(/\.kb-breadcrumb-back-btn\s*\{[^}]*min-height:\s*24px;/);
+    expect(breadcrumbCss).toMatch(
+      /@media\s*[^{]*pointer:\s*coarse[^{]*\{[\s\S]*?\.kb-breadcrumb-back-btn\s*\{[^}]*min-width:\s*var\(--tap-min,\s*44px\);[^}]*min-height:\s*var\(--tap-min,\s*44px\);/,
+    );
 
     const sidebarCss = fs.readFileSync(path.join(SRC_ROOT, 'app/Sidebar.css'), 'utf8');
     expect(sidebarCss).toMatch(/\.kb-sidebar-add-project-btn\s*\{[^}]*min-width:\s*24px;/);
     expect(sidebarCss).toMatch(/\.kb-sidebar-add-project-btn\s*\{[^}]*min-height:\s*24px;/);
+    expect(sidebarCss).toMatch(
+      /@media\s*[^{]*pointer:\s*coarse[^{]*\{[\s\S]*?\.kb-sidebar-add-project-btn\s*\{[^}]*min-width:\s*var\(--tap-min,\s*44px\);[^}]*min-height:\s*var\(--tap-min,\s*44px\);/,
+    );
+
+    // Prevent global .auth-panel { margin: auto } (adminAuth.css) from causing /login CLS vertical jump
+    expect(authCss).toMatch(/\.auth-container\s*\{[^}]*align-items:\s*flex-start;/);
+    expect(authCss).toMatch(/\.auth-container\s*>\s*\.auth-panel\s*\{[^}]*margin:\s*0;/);
   });
 });
