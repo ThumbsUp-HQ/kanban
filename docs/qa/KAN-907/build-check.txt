@@ -1,27 +1,43 @@
+HEAD=eafe6cb037fc9888646b7727e3fd5eaec5d9c88f
 === check_no_dashes --all ===
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-agents-faf0de70/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-=== secret_scan_gate.py --staged ===
-SECRET GATE PASSED (staged diff): 0 un-allowlisted secrets detected.
+CMD=uv run python scripts/check_no_dashes.py --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan907-e8fa573e/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0
+=== check_no_dashes (all 10 AGENTS.md files explicitly) ===
+CMD=uv run python scripts/check_no_dashes.py AGENTS.md agent/AGENTS.md database/AGENTS.md kanban/AGENTS.md kanban/web/AGENTS.md mcp/AGENTS.md deploy/AGENTS.md scripts/AGENTS.md docs/AGENTS.md tests/AGENTS.md
+EXIT=0
+=== check_docs_taxonomy.py ===
+CMD=uv run python scripts/check_docs_taxonomy.py
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan907-e8fa573e/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+EXIT=0
+=== secret_scan_gate.py --full-history ===
+CMD=uv run python scripts/ci/secret_scan_gate.py --full-history
+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+EXIT=0
 === wc -c (UTF-8 bytes) ===
+CMD=wc -c AGENTS.md mcp/AGENTS.md database/AGENTS.md agent/AGENTS.md kanban/AGENTS.md kanban/web/AGENTS.md deploy/AGENTS.md scripts/AGENTS.md docs/AGENTS.md tests/AGENTS.md
 15572 AGENTS.md
-10187 mcp/AGENTS.md
+10172 mcp/AGENTS.md
 14157 database/AGENTS.md
- 9258 agent/AGENTS.md
-20842 kanban/AGENTS.md
- 3039 kanban/web/AGENTS.md
- 2824 deploy/AGENTS.md
- 2454 scripts/AGENTS.md
- 2445 docs/AGENTS.md
+ 9303 agent/AGENTS.md
+21210 kanban/AGENTS.md
+ 3061 kanban/web/AGENTS.md
+ 2900 deploy/AGENTS.md
+ 2567 scripts/AGENTS.md
+ 2744 docs/AGENTS.md
  1958 tests/AGENTS.md
-82736 total
+83644 total
 === CLAUDE.md symlinks ===
-lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 13:00 CLAUDE.md -> AGENTS.md
-lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 13:00 agent/CLAUDE.md -> AGENTS.md
-lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 13:00 database/CLAUDE.md -> AGENTS.md
-lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 13:02 deploy/CLAUDE.md -> AGENTS.md
-lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 13:02 docs/CLAUDE.md -> AGENTS.md
-lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 13:00 kanban/CLAUDE.md -> AGENTS.md
-lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 13:02 kanban/web/CLAUDE.md -> AGENTS.md
-lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 13:00 mcp/CLAUDE.md -> AGENTS.md
-lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 13:02 scripts/CLAUDE.md -> AGENTS.md
-lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 13:02 tests/CLAUDE.md -> AGENTS.md
+CMD=ls -la CLAUDE.md agent/CLAUDE.md database/CLAUDE.md deploy/CLAUDE.md docs/CLAUDE.md kanban/CLAUDE.md kanban/web/CLAUDE.md mcp/CLAUDE.md scripts/CLAUDE.md tests/CLAUDE.md
+lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 22:07 CLAUDE.md -> AGENTS.md
+lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 22:07 agent/CLAUDE.md -> AGENTS.md
+lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 22:07 database/CLAUDE.md -> AGENTS.md
+lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 22:07 deploy/CLAUDE.md -> AGENTS.md
+lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 22:07 docs/CLAUDE.md -> AGENTS.md
+lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 22:07 kanban/CLAUDE.md -> AGENTS.md
+lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 22:07 kanban/web/CLAUDE.md -> AGENTS.md
+lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 22:07 mcp/CLAUDE.md -> AGENTS.md
+lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 22:07 scripts/CLAUDE.md -> AGENTS.md
+lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 22:07 tests/CLAUDE.md -> AGENTS.md
+OVERALL_EXIT=0

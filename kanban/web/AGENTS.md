@@ -4,7 +4,7 @@
 React 19.3 + TypeScript 5.9 + Vite 8.3 single-page application (`kanban/web/src/`, `kanban/web/e2e/`) served by `kanban.web_static.PrecompressedSPAStaticApp`. Implements:
 - Multi-layout project boards, issue/ticket detail surfaces, Knowledge Docs/Stickies, Admin Studio, and `WorkspaceHomeView` (`kanban/web/src/app/routes.tsx`) with dismissible onboarding strip (`workspace-home-onboarding-strip`, `kb_workspace_onboarding_strip_dismissed`).
 - `SetupClaimPage` (`kanban/web/src/features/auth/SetupClaimPage.tsx`) including Step 4 Agent Onboarding Level selection, WebAuthn/Passkeys, TOTP, and Multi-Card OAuth/LDAP login flows.
-- Canonical Markdown editing and rendering pipeline using ProseMirror (`prosemirror-*`), `unified`/`remark-parse`/`remark-stringify`/`remark-gfm`, `hast-util-*`, `beautiful-mermaid`, and `dompurify` (`trusted-types` policy `dompurify` / `kanban-sanitizer`).
+- Canonical Markdown editing and rendering pipeline using ProseMirror (`prosemirror-*`), `unified`/`remark-parse`/`remark-stringify`/`remark-gfm`, `hast-util-*`, `beautiful-mermaid`, and `dompurify` (`trusted-types` policies `kanban-sanitizer`, `kanban-worker`, and `dompurify`).
 - Generated OpenAPI TypeScript client contracts (`kanban/web/openapi.json`, `src/api/schema.gen.ts`, `npm run gen:api` / `npm run check:api` via `openapi-typescript`).
 - Strict CSP zero-inline-style compliance and 4-tier surface hierarchy documented in [`docs/DESIGN_LANGUAGE.md`](../../docs/DESIGN_LANGUAGE.md).
 

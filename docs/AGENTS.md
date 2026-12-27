@@ -9,7 +9,7 @@ Authoritative architectural, security, design-language, operational, and QA evid
 - `kanban`, `database`, `mcp`, `agent`, `deploy`, and `scripts` implementations that specs describe and reference.
 
 ## Depended On By
-- `scripts/check_docs_taxonomy.py`, `scripts/check_no_dashes.py`, `scripts/tests/test_custom_agent_manifests.py`, `kanban/tests/contracts/test_storage_and_url_contracts.py`, and `reality-checker` QA gates.
+- `scripts/check_docs_taxonomy.py` (`kanban/web/src/features/docs-center/wikiManifest.ts`, `kanban/web/src`, `kanban/api/problems.py`, and optional `--wiki-dir` / `KANBAN_WIKI_PATH`), `scripts/check_no_dashes.py` (`docs/` and `.agents/`), `scripts/tests/test_custom_agent_manifests.py`, `kanban/tests/contracts/test_storage_and_url_contracts.py`, and `reality-checker` QA gates.
 
 ## Inbound Contracts
 - Plain ASCII hyphens only in instruction/reference docs (`AGENT_RUNTIME_REFERENCE.md` and `AGENTS.md` files forbid `\u2014`/`\u2013` and legacy MCP wrapper tool names).
@@ -20,7 +20,7 @@ Authoritative architectural, security, design-language, operational, and QA evid
 - `DESIGN_LANGUAGE.md` defines the canonical 4-tier surface hierarchy and strict CSP rules for `kanban/web/`.
 
 ## Performance Budgets
-- `check_docs_taxonomy.py` and `check_no_dashes.py` validate `docs/` in < 2s.
+- `check_no_dashes.py --all` validates `docs/` and `.agents/` in < 2s; `check_docs_taxonomy.py` validates `wikiManifest.ts`, `kanban/web/src`, `kanban/api/problems.py`, and optional `--wiki-dir` in < 2s.
 - QA evidence packets remain concise (`message-to-reality-checker.md` <= 6-row table) to minimize gate context overhead.
 
 ## Failure Modes
