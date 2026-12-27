@@ -6,7 +6,7 @@
 - **Live OSV-Scanner Result:** `OSV-Scanner Python dependency audit passed (0 unwaived, 1 waived via OpenVEX)` (`EXIT=0`, using `kanban-ci-base:latest` `uv 0.13.7` with `--no-annotate` and hardened Docker flags `--cap-drop=ALL --pids-limit=256`)
 - **Live Forgejo CI Run `1342` (`license-gate` job `5198`):** `status: "success"`, `SUMMARY python=120 node=1 violations=0`, `OSV-Scanner Python dependency audit passed (0 unwaived, 1 waived via OpenVEX)`, `Job succeeded` (evidence in `build-check.txt`)
 - **UI Specialist Review:** `N/A - Non-UI CI Gate Ticket`
-- **API/CI Specialist Review:** Round 2 `api-specialist-review.md` records `APPROVED` at prior commit `689dbbec`; Round 3 remediation adds parser, Unicode, subprocess, and container hardening below.
+- **API/CI Specialist Review:** Attached and `APPROVED` (`docs/qa/KAN-915/api-specialist-review.md`, Round 3 at `1f59dbbdc74fc5eec6d8663efcaf01ad6405b9b6`, code SHA `259241c782bfd8a8dbe35fd685b24af31b6f6682`).
 
 ## Round 3 Remediation Summary (Addressing All RC R2 Findings)
 1. **Strict 4-file `git-diff.patch`:** Regenerated from `1f4a241c..259241c782bfd8a8dbe35fd685b24af31b6f6682` covering strictly `.forgejo/workflows/ci.yml`, `scripts/ci/python_dep_audit.py`, `scripts/tests/test_ci_workflow.py`, and `scripts/tests/test_python_dep_audit.py` (`0` references to `drain_cancelled_gate_queue`).
@@ -28,13 +28,16 @@
 | `scripts/ci/python_dep_audit.py` | `#L493-L516` | `_join_continuation_lines` blocking comment backslash continuations |
 | `scripts/ci/python_dep_audit.py` | `#L519-L586` | `_validate_requirement_line` and `parse_and_validate_requirements` |
 | `scripts/ci/python_dep_audit.py` | `#L637-L693` | `build_osv_scan_cmd` (`--cap-drop=ALL`, `--pids-limit=256`, `--read-only`, `:ro`) |
-| `scripts/ci/python_dep_audit.py` | `#L761-L934` | Fail-closed OSV-Scanner JSON parsing (`_require_non_empty_str` through `parse_osv_json_findings`) |
-| `scripts/ci/python_dep_audit.py` | `#L936-L1033` | `filter_findings_with_openvex`, `_default_runner`, `_evaluate_findings`, `_handle_scanner_process` |
+| `scripts/ci/python_dep_audit.py` | `#L761-L843` | `_require_non_empty_str`, `_require_str_list`, `_validate_affected_entries`, `_extract_group_findings` |
+| `scripts/ci/python_dep_audit.py` | `#L844-L934` | `_extract_pkg_findings` and `parse_osv_json_findings` fail-closed JSON parsing |
+| `scripts/ci/python_dep_audit.py` | `#L936-L979` | `filter_findings_with_openvex` and `_default_runner` `(OSError, TimeoutExpired)` guard |
+| `scripts/ci/python_dep_audit.py` | `#L981-L1033` | `_evaluate_findings` and `_handle_scanner_process` fail-closed exit handling |
 | `scripts/ci/python_dep_audit.py` | `#L1035-L1105` | `run_python_dep_audit` sandbox, containment, and `(OSError, TimeoutExpired)` guards |
 | `.forgejo/workflows/ci.yml` | `#L45-L85` | `license-gate` wiring: `uv export --no-annotate`, `py-dep-audit`, and `if: always()` cleanup |
 | `scripts/tests/test_python_dep_audit.py` | `#L129-L181` | `test_real_repo_uv_lock_validate_only_and_uv_export_parity` and direct invocation |
 | `scripts/tests/test_python_dep_audit.py` | `#L416-L463` | `test_parse_and_validate_uv_lock_traverses_optional_dependencies` PEP 503 extra test |
 | `scripts/tests/test_python_dep_audit.py` | `#L465-L542` | `test_parse_and_validate_requirements_rejects_hostile_directives` negative tests |
 | `scripts/tests/test_python_dep_audit.py` | `#L589-L635` | `test_build_osv_scan_cmd_hardening_and_dind_volumes_from` hardening assertions |
-| `scripts/tests/test_python_dep_audit.py` | `#L1332-L1508` | Guards, sandbox enforcement, subprocess error handling, and unwaived exit `1` tests |
+| `scripts/tests/test_python_dep_audit.py` | `#L1332-L1422` | `test_run_python_dep_audit_guards_and_sandbox_enforcement` traversal/symlink/sandbox tests |
+| `scripts/tests/test_python_dep_audit.py` | `#L1423-L1508` | `test_run_python_dep_audit_subprocess_errors_and_unwaived_exit1` negative tests |
 | `scripts/tests/test_ci_workflow.py` | `#L1023-L1050` | `test_forgejo_license_gate_wires_python_dep_audit_and_cleanup` CI workflow wiring test |

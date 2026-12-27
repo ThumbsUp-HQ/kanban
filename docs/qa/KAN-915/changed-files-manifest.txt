@@ -1,8 +1,8 @@
 ee8478942511ffa27f884c80f66b22e01f218768d0e0e950494a7927607f5084  .forgejo/workflows/ci.yml
-9ba011fafa152b9d8c1bfa05a5871b0c1be037a25896542de64424b683259925  docs/qa/KAN-915/api-specialist-review.md
+589a26e6b68f0d50b21ca2793ba6897ba3fbe6d66785d5a94eb7c4511a7ec591  docs/qa/KAN-915/api-specialist-review.md
 862a4f5e463e9fd46478d7b2a6b0eea95ca5d3c5feb9ec8ba29302c4fcad23db  docs/qa/KAN-915/build-check.txt
 5cbbce447150174280bac4b9484cf6f7812f2a5e3c05f7fa902f2846ab482bca  docs/qa/KAN-915/git-diff.patch
-dcc7ae86378fd9206aab9e8c49dad461630f34fbfd8ba47527f3022de529e96d  docs/qa/KAN-915/message-to-reality-checker.md
+fa9cd3f141b39f502556db215fead56bed51406fe45c2650f2a7c561c55d2a8e  docs/qa/KAN-915/message-to-reality-checker.md
 935b72a8307a3910dfad2492ab1576980300bd8ca4acdc8ec1e00cb1b32931d8  docs/qa/KAN-915/ui-specialist-review.md
 39e6dfbca31542b37f8eeb4d69b19d8087a02982f3a07b730b1dfd688cb6f552  docs/qa/KAN-915/unit-test-results.txt
 e077d6f6369f3a37216cfc2820bb9b20ed295bec6fcf0b94e951b6efa30ca779  scripts/ci/python_dep_audit.py
