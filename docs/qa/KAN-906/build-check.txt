@@ -1,12 +1,19 @@
-$ uv run ruff check mcp/scoping.py mcp/query_dsl.py mcp/lod.py mcp/surfaces/agent/update_ticket.py mcp/jwks_cache.py kanban/issues/proof.py kanban/sandbox/remote_client.py database/dsn.py mcp/tests/test_audit_sec_mcp_hardening.py kanban/tests/issues/test_proof_hardening.py database/tests/test_dsn_hardening.py kanban/tests/sandbox/test_remote_sandbox_client.py kanban/tests/sandbox/test_sandbox_worker_tcp.py mcp/tests/agent/test_sec_mcp_006.py mcp/tests/agent/test_sec_mcp_002.py mcp/tests/agent/test_workflow_tools.py mcp/tests/agent/test_search_tickets.py mcp/tests/test_workload_jwt_auth.py
+=== KAN-906 Round 4 Verbatim Build, Lint, Type & Security Gate Log ===
+COMMIT_SHA=fa58a68dbb4a9f278740ab39094c2a642c17ee1a
+DATE_UTC=2026-12-27T03:36:10Z
+
+$ uv run ruff check
 All checks passed!
 EXIT=0
-$ uv run ruff format --check mcp/scoping.py mcp/query_dsl.py mcp/lod.py mcp/surfaces/agent/update_ticket.py mcp/jwks_cache.py kanban/issues/proof.py kanban/sandbox/remote_client.py database/dsn.py mcp/tests/test_audit_sec_mcp_hardening.py kanban/tests/issues/test_proof_hardening.py database/tests/test_dsn_hardening.py kanban/tests/sandbox/test_remote_sandbox_client.py kanban/tests/sandbox/test_sandbox_worker_tcp.py mcp/tests/agent/test_sec_mcp_006.py mcp/tests/agent/test_sec_mcp_002.py mcp/tests/agent/test_workflow_tools.py mcp/tests/agent/test_search_tickets.py mcp/tests/test_workload_jwt_auth.py
-18 files already formatted
+
+$ uv run ruff format --check
+4805 files already formatted
 EXIT=0
-$ uv run mypy mcp/scoping.py mcp/query_dsl.py mcp/lod.py mcp/surfaces/agent/update_ticket.py mcp/jwks_cache.py kanban/issues/proof.py kanban/sandbox/remote_client.py database/dsn.py mcp/tests/test_audit_sec_mcp_hardening.py kanban/tests/issues/test_proof_hardening.py database/tests/test_dsn_hardening.py kanban/tests/sandbox/test_remote_sandbox_client.py kanban/tests/sandbox/test_sandbox_worker_tcp.py mcp/tests/agent/test_sec_mcp_006.py mcp/tests/agent/test_sec_mcp_002.py mcp/tests/agent/test_workflow_tools.py mcp/tests/agent/test_search_tickets.py mcp/tests/test_workload_jwt_auth.py
-Success: no issues found in 18 source files
+
+$ uv run mypy mcp/scoping.py mcp/query_dsl.py mcp/lod.py mcp/jwks_cache.py mcp/surfaces/agent/update_ticket.py kanban/issues/proof.py kanban/sandbox/remote_client.py database/dsn.py kanban/security/lemmas/drt.py mcp/tests/test_audit_sec_mcp_hardening.py mcp/tests/test_mcp_capability_mask_and_cidr.py kanban/tests/issues/test_proof_hardening.py database/tests/test_dsn_hardening.py
+Success: no issues found in 13 source files
 EXIT=0
+
 $ uv run lint-imports
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
@@ -23,7 +30,7 @@ $ uv run lint-imports
 Contracts
 ---------
 
-Analyzed 1691 files, 7688 dependencies.
+Analyzed 1699 files, 7759 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
@@ -31,29 +38,17 @@ mcp forbidden from importing database KEPT (106 ignored imports)
 
 Contracts: 2 kept, 0 broken.
 EXIT=0
+
 $ uv run python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-sec-mcp-r2-001ade74/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan906-465140f0/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 EXIT=0
+
 $ uv run python scripts/ci/secret_scan_gate.py --staged
 SECRET GATE PASSED (staged diff): 0 un-allowlisted secrets detected.
 EXIT=0
+
 $ uv run python scripts/ci/secret_scan_gate.py --full-history
 SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
 EXIT=0
 
-=== Round 3 delta build check ===
-$ uv run ruff check mcp/scoping.py mcp/tests/test_audit_sec_mcp_hardening.py
-All checks passed!
-EXIT=0
-$ uv run ruff format --check mcp/scoping.py mcp/tests/test_audit_sec_mcp_hardening.py
-2 files already formatted
-EXIT=0
-$ uv run mypy mcp/scoping.py mcp/tests/test_audit_sec_mcp_hardening.py
-Success: no issues found in 2 source files
-EXIT=0
-$ uv run python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-sec-mcp-r2-001ade74/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-EXIT=0
-$ uv run python scripts/ci/secret_scan_gate.py --full-history
-SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
-EXIT=0
+OVERALL_BUILD_EXITS=B1:0 B2:0 B3:0 B4:0 B5:0 B6:0 B7:0
