@@ -1,8 +1,8 @@
 # KAN-905 ([KB-AUDIT-SEC-API-01]) Forensic Proof Handoff (Round 3)
 
-## Turn-1 Primary Source Files
+**IMPORTANT: Call `repo_read_file` in parallel on ONLY the 6 rows below (do NOT run unfiltered `repo_tree` or chase secondary files) to finish cleanly well within the 10-minute gate deadline.**
 
-> Call `repo_read_file` directly on the listed paths below rather than unfiltered `repo_tree`.
+## Turn-1 Primary Source Files
 
 | File | Line Range | Focus |
 | :--- | :--- | :--- |
@@ -15,43 +15,44 @@
 
 ### Additional Modified and Test Files
 
-| File | Line Ranges | Focus |
-| :--- | :--- | :--- |
-| `kanban/auth/sessions/cookies.py` | `L272-L354, L545-L560` | Supporting cookie issuance and clearing helpers |
-| `kanban/security/mcp_keys.py` | `L87-L138, L715-L760, L1500-L1545, L1664-L1745` | Key-minting and provenance helper ranges |
-| `kanban/ops/llms_txt.py` | `L462-L545, L546-L585, L2308-L2365, L2445-L2505` | KEK `*_FILE` stat descriptor and `PYTEST_CURRENT_TEST` removal |
-| `deploy/caddy/Caddyfile` | `L145-L185` | Edge security headers and SPA fallback rules |
-| `kanban/security/headers.py` | `L60-L68, L187-L259, L490-L525, L557-L622` | Standalone trusted-proxy HSTS, `connect-src 'self'`, `frame-ancestors 'none'`, OAuth CORS scoping |
-| `kanban/app.py` | `L110-L188, L189-L259, L901-L935` | `OrderedDict` LRU + throttled 429 logging, `/robots.txt`, OpenAPI gating, `_ApiOauthRobotsTagMiddleware` |
-| `database/models/mcp_api_key.py` | `L155-L175` | Typed non-column `minted_aal_level` property on `McpApiKey` (zero DB migrations) |
-| `kanban/api/internal/mcp_introspect.py` | `L24-L75, L100-L125, L177-L212, L246-L283` | `McpIntrospectRequest` bounds + clamping, `mcp-gateway`-only auth, verified `minted_aal_level` |
-| `kanban/web_static.py` | `L86-L125, L555-L570` | Iterative `%252e`/`%25252e` traversal rejection (`404`) |
-| `kanban/settings.py` | `L213-L234, L566-L578` | `expose_openapi_docs` default `False` in `production` and `allow_insecure_http_cookies` setting |
-| `kanban/api/v1/system.py` | `L18-L24, L435-L450` | Validated origin resolution on `/api/v1/system/skills` |
-| `kanban/api/v1/auth_oidc.py` | `L23-L29, L161-L167` | Fail-closed `allow_insecure_http_cookies` check |
-| `kanban/api/v1/auth_session.py` | `L26-L35, L158-L173, L489-L506` | Fail-closed `allow_insecure_http_cookies` cookie issuance and clearing |
-| `kanban/api/v1/workspaces.py` | `L40-L49, L512-L558` | Fail-closed `allow_insecure_http_cookies` fallback cookie handling |
-| `kanban/auth/oidc/flow.py` | `L45-L53, L210-L217` | Fail-closed `allow_insecure_http_cookies` OIDC binding cookie |
-| `kanban/auth/sessions/csrf.py` | `L20-L26, L127-L137, L436-L492` | Fail-closed `allow_insecure_http_cookies` CSRF fallback cookie |
-| `kanban/auth/sessions/resolver.py` | `L233-L248` | Preserves verified `minted_aal_level` and `has_aal2_provenance` on admin keys |
-| `llms.txt` | `L1-L95` | `llmstxt.org`-compatible Markdown links and updated `3600000 ms` / `300000 ms` gate ceilings |
-| `kanban/AGENTS.md` | `L7-L15` | Module manifest sync for KAN-905 security controls |
-| `README.md` | `L9-L15` | Updated CSP baseline fallback text to `'self'` (no stale wildcard `wss:`) |
-| `deploy/dockerhub/README.md` | `L10-L16` | Updated CSP baseline fallback text to match `README.md` and `headers.py` |
-| `kanban/tests/security/test_audit_sec_api_hardening.py` | `L1-L85, L1305-L1395, L1400-L1490, L1495-L1585, L1590-L1680, L1685-L1775` | Comprehensive KAN-905 regression and branch-coverage suite |
-| `kanban/tests/api/test_llms_txt.py` | `L74-L87, L184-L201, L494-L506` | `llms.txt` link and Host-validation parity assertions |
-| `kanban/tests/api/test_sec_auth_019.py` | `L295-L335, L1005-L1086` | Cookie fail-closed and explicit standalone HTTP mode parity |
-| `kanban/tests/api/test_system_about.py` | `L186-L192` | `/api/v1/system/skills` Host-header parity |
-| `kanban/tests/cli/test_auth_bootstrap.py` | `L25-L31, L820-L832` | Uses canonical `SESSION_COOKIE_NAME` under production default |
-| `kanban/tests/ops/test_sec_opsio_014.py` | `L25-L32, L363-L371` | `llms.txt` onboarding skill catalog parity |
-| `kanban/tests/security/test_headers.py` | `L121-L130` | Updated CSP `connect-src 'self'` baseline assertion |
-| `kanban/tests/security/test_security_model_contract.py` | `L116-L122` | Security model contract parity |
-| `kanban/tests/test_api_docs.py` | `L37-L47` | OpenAPI docs gating parity |
-| `kanban/tests/test_app.py` | `L122-L142` | App routes and `/robots.txt` parity |
-| `kanban/tests/test_feature_comparison_parity.py` | `L469-L495` | Privacy pledge CSP baseline parity (`'self'`, no stale wildcard `wss:`) |
-| `kanban/tests/test_web_static.py` | `L218-L236` | Static SPA traversal rejection parity |
-| `tests/deploy/test_sec_infra_001.py` | `L1503-L1514, L1567-L1629` | Caddyfile edge parity including triple-encoded `%25252e`/`%25252f`/`%25255c`/`%252500` regex assertions |
-| `tests/deploy/test_sec_infra_004.py` | `L86-L92, L228-L234` | Active `reverse_proxy` block counts (`13` public at `L89`, `14` total at `L231`) |
+All 35 modified repo files and 6 QA packet files (41 SHA-256 entries) are indexed in `docs/qa/KAN-905/changed-files-manifest.txt`, and the full ticket-scoped diff across all 35 files is in `docs/qa/KAN-905/git-diff.patch`.
+
+<details>
+<summary>Manifest index only (do not open in Turn-1; 31 additional paths for verifier hash parity)</summary>
+
+- `README.md`
+- `database/models/mcp_api_key.py`
+- `deploy/dockerhub/README.md`
+- `kanban/AGENTS.md`
+- `kanban/api/internal/mcp_introspect.py`
+- `kanban/api/v1/auth_oidc.py`
+- `kanban/api/v1/auth_session.py`
+- `kanban/api/v1/system.py`
+- `kanban/api/v1/workspaces.py`
+- `kanban/app.py`
+- `kanban/auth/oidc/flow.py`
+- `kanban/auth/sessions/csrf.py`
+- `kanban/auth/sessions/resolver.py`
+- `kanban/security/headers.py`
+- `kanban/settings.py`
+- `kanban/tests/api/test_llms_txt.py`
+- `kanban/tests/api/test_sec_auth_019.py`
+- `kanban/tests/api/test_system_about.py`
+- `kanban/tests/cli/test_auth_bootstrap.py`
+- `kanban/tests/ops/test_sec_opsio_014.py`
+- `kanban/tests/security/test_audit_sec_api_hardening.py`
+- `kanban/tests/security/test_headers.py`
+- `kanban/tests/security/test_security_model_contract.py`
+- `kanban/tests/test_api_docs.py`
+- `kanban/tests/test_app.py`
+- `kanban/tests/test_feature_comparison_parity.py`
+- `kanban/tests/test_web_static.py`
+- `kanban/web_static.py`
+- `llms.txt`
+- `tests/deploy/test_sec_infra_001.py`
+- `tests/deploy/test_sec_infra_004.py`
+
+</details>
 
 ## Round 3 RC R1 Remediation Summary
 

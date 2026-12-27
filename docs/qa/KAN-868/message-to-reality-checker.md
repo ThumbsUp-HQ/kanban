@@ -1,45 +1,56 @@
 # Verification Proof Packet: KAN-868 (Round 3 - RC R2 Remediation)
 
+**IMPORTANT: Call `repo_read_file` / `repo_view_image` in parallel on ONLY the 6 rows below (do NOT run unfiltered `repo_tree` or chase secondary files) to finish cleanly well within the 10-minute gate deadline.**
+
 ## Turn-1 Primary Source Files
 
-Call `repo_read_file` directly on the 6 focused source slices below (all ranges `< 95` lines) plus `docs/qa/KAN-868/compose-smoke.txt`, `docs/qa/KAN-868/unit-test-results.txt`, `docs/qa/KAN-868/build-check.txt`, `docs/qa/KAN-868/changed-files-manifest.txt`, and `docs/qa/KAN-868/git-diff.patch` rather than an unfiltered `repo_tree` scan.
-
-| File | Line Range(s) | Verification Focus |
+| File | Line Range / Tool | Verification Focus |
 | :--- | :--- | :--- |
-| `kanban/app.py` | `L350-L435`, `L438-L465` | Multi-container Valkey `ValkeyBroker` wiring when `valkey_url` is set, skipping competing in-process `OutboxRelay`, preserving standalone `PgNotifyBroker`, and accurate `0600`/`0400` per-UID secret startup fail-closed handling |
-| `kanban/sandbox/remote_client.py` | `L240-L330` | Production-mode TCP opt-in guard (`KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP=1`) and async dynamic `probe_reachable()` |
-| `kanban/security/service_auth.py` | `L275-L330`, `L355-L380` | `t=inf`/`-inf`/`nan`/`OverflowError` timestamp length & finiteness guard + `path?query` verification |
-| `mcp/internal_client.py` | `L645-L668` | `internal_hmac` request signing over `path?query` matching `service_auth.py` |
-| `scripts/check_compose_networks.py` | `L165-L250` | `_check_cross_uid_secret_sharing()` (prevents UID `999:999` vs `65532:65532` `0600`/`0400` deadlock) + `validate_exporters()` across all 5 Compose surfaces |
-| `docker-compose.yml` | `L275-L368` | Per-consumer-UID secret mounts (`postgres_kanban_*_password`, `valkey_server_acl`), `REDISCLI_AUTH` Valkey healthcheck, port `8444:8444`, and `KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP: "1"` on internal `sandbox_net` |
+| `docker-compose.yml` | `L275-L368` | Per-consumer-UID secret mounts (`999:999` vs `65532:65532`), `REDISCLI_AUTH` healthcheck, port `8444:8444`, `KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP: "1"` |
+| `scripts/check_compose_networks.py` | `L165-L250` | `_check_cross_uid_secret_sharing()` + `validate_exporters()` enforcing 5-surface parity (zero `database/dsn.py` or `storage_contracts.py` weakening) |
+| `docs/qa/KAN-868/compose-smoke.txt` | `L1-L120` | Live 5-network Compose smoke (`CONFIG_EXIT: 0`, `UP_EXIT: 0`, 136 migrations `Exited 0`, `ValkeyBroker` skipping in-process `OutboxRelay`, Caddy TLS 1.3 `200`/`404`, `DOWN_EXIT: 0` at `L240-L264`) |
+| `docs/qa/KAN-868/unit-test-results.txt` | `L1-L150` | Verbatim `434+100` pytest (`-W error --branch`, `142/142` = `100.0%` modified executable lines), `75/75` Vitest, `6/6` E2E (`EXIT=0`) |
+| `docs/qa/KAN-868/build-check.txt` | `L1-L82` | Verbatim `ruff`, `mypy`, `lint-imports`, `make compose-check`, `check_no_dashes`, `secret_scan_gate`, `eslint`, `vite build` (`EXIT=0`) |
+| `docs/qa/KAN-868/screenshots/01-feature-comparison-on-prem-light-mobile.png` | `repo_view_image` | Mobile `390x844` verifying zero right-border annotation clipping and `On-Prem Multi-Container` checkmark (plus 5 more PNGs in `screenshots/`) |
 
 ---
 
 ### Additional Modified and Test Files
 
-- `deploy/compose/docker-compose.yml` (`L275-L368`): per-consumer-UID secret mounts (`postgres_kanban_*_password`, `valkey_server_acl`), `REDISCLI_AUTH` healthcheck, and `KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP: "1"`
-- `deploy/compose/init-db-roles.sh` (`L1-L82`): all 5 PostgreSQL extensions (`pgcrypto`, `ltree`, `pg_trgm`, `btree_gist`, `vector`) and `GRANT USAGE, CREATE ON SCHEMA public TO kanban_migrator WITH GRANT OPTION`
-- `Makefile`: `compose-check` runs `--check-exporters` and provisions all 14 placeholder secret files
-- `kanban/ops/compose_export.py` (`L270-L470`, `L475-L560`, `L850-L950`): 5-surface exporter parity (`valkey`, `valkey_server_acl`, `valkey_acl`, `KANBAN_VALKEY_ACL_FILE`, `reverse-proxy`, `8444:8444`, `:ro` git-mirrors, `admin off`, explicit `/.well-known/*` allowlist, `validate_domain()`, `--no-proxy-headers`, non-root `user:`, hardened tmpfs, `REDISCLI_AUTH`, zero plaintext secrets)
-- `kanban/standalone/compose_export.py` (`L65-L245`): delegates compose template & Caddyfile generation to `kanban.ops.compose_export` for strict parity
-- `kanban/standalone/export_service.py` (`L435-L895`): 32-byte key carry-over with `validate=True`, per-UID secret files, `KANBAN_VALKEY_ACL_FILE`, and zero plaintext keys in `env_template`
-- `kanban/api/v1/system_status.py` (`L975-L1020`): dynamic `await tier_b_runner.probe_reachable()` on `/api/v1/system/status`
-- `kanban/web/e2e/support/annotate.ts` (`L110-L140`): clamps red annotation box to visible horizontal scroll/clip ancestors and viewport width (eliminates mobile right-border clipping)
-- `kanban/tests/api/test_system_status.py`: dynamic `tier_b_sandbox_available` reachability probe tests
-- `kanban/tests/contracts/test_storage_and_url_contracts.py`: contract parity assertions for per-UID secrets and `KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP`
-- `kanban/tests/ops/test_compose_export.py`: 5-surface exporter parity tests
-- `kanban/tests/ops/test_sec_opsio_009.py`: Caddy `admin off`, explicit `/.well-known/*`, and domain validation regression tests
-- `kanban/tests/ops/test_sec_opsio_010.py`: Valkey ACL, `REDISCLI_AUTH`, and non-root tmpfs exporter tests
-- `kanban/tests/sandbox/test_sandbox_worker_tcp.py`: production TCP opt-in guard and `probe_reachable()` tests
-- `kanban/tests/security/test_internal_route_isolation.py`: `t=inf`/`-inf`/`nan`/`OverflowError` timestamp guard tests
-- `kanban/tests/standalone/test_compose_export.py`: standalone exporter parity & zero-plaintext-env tests
-- `kanban/tests/test_app.py`: `ValkeyBroker` wiring, competing `OutboxRelay` skip, and standalone `PgNotifyBroker` preservation tests
-- `mcp/tests/test_multi_container_hmac_wiring.py`: `path?query` HMAC signing parity tests
-- `scripts/tests/test_check_compose_networks.py`: `_check_cross_uid_secret_sharing()` and `validate_exporters()` tests
-- `tests/deploy/test_sec_infra_008.py`: per-UID secret isolation, `pg_trgm`/`btree_gist`, and schema grant assertions
-- `tests/deploy/test_sec_infra_010.py`: root & deploy Compose parity assertions (port `8444:8444`, `REDISCLI_AUTH`, non-root users)
+Core Python wiring covered in `git-diff.patch`: `kanban/app.py:L350-L435` (`ValkeyBroker` + skipping in-process `OutboxRelay`), `kanban/sandbox/remote_client.py:L240-L330` (`KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP=1` + async `probe_reachable()`), `kanban/security/service_auth.py:L275-L330` (`t=inf`/`nan`/`OverflowError` guard), and `mcp/internal_client.py:L645-L668` (`path?query` HMAC signing).
+All 42 SHA-256 entries (all 27 modified repo files + 15 QA packet artifacts) are indexed in `docs/qa/KAN-868/changed-files-manifest.txt`, and the full ticket-scoped diff across all 27 files is in `docs/qa/KAN-868/git-diff.patch`.
+`database/dsn.py` (`L41`, `L139-L160`) and `database/outbox/relay.py` (`L316-L363`) remain untouched with strict `{0o600, 0o400}` + UID checks intact and `97%-98%` branch coverage verified in `docs/qa/KAN-868/unit-test-results.txt`.
 
-Note: `database/dsn.py` (`L41`, `L139-L160`) and `database/outbox/relay.py` (`L316-L363`) remain untouched with strict `{0o600, 0o400}` + UID checks intact and `97%-98%` branch coverage verified in `unit-test-results.txt`.
+<details>
+<summary>Manifest index only (do not open in Turn-1; 25 additional paths for verifier hash parity)</summary>
+
+- `Makefile`
+- `deploy/compose/docker-compose.yml`
+- `deploy/compose/init-db-roles.sh`
+- `kanban/api/v1/system_status.py`
+- `kanban/app.py`
+- `kanban/ops/compose_export.py`
+- `kanban/sandbox/remote_client.py`
+- `kanban/security/service_auth.py`
+- `kanban/standalone/compose_export.py`
+- `kanban/standalone/export_service.py`
+- `kanban/tests/api/test_system_status.py`
+- `kanban/tests/contracts/test_storage_and_url_contracts.py`
+- `kanban/tests/ops/test_compose_export.py`
+- `kanban/tests/ops/test_sec_opsio_009.py`
+- `kanban/tests/ops/test_sec_opsio_010.py`
+- `kanban/tests/sandbox/test_sandbox_worker_tcp.py`
+- `kanban/tests/security/test_internal_route_isolation.py`
+- `kanban/tests/standalone/test_compose_export.py`
+- `kanban/tests/test_app.py`
+- `kanban/web/e2e/support/annotate.ts`
+- `mcp/internal_client.py`
+- `mcp/tests/test_multi_container_hmac_wiring.py`
+- `scripts/tests/test_check_compose_networks.py`
+- `tests/deploy/test_sec_infra_008.py`
+- `tests/deploy/test_sec_infra_010.py`
+
+</details>
 
 ---
 

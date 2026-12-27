@@ -6,7 +6,7 @@ af609395d8656bb536831a31e60fb398f9c77a2ef2c078fb6d90ddf453289151  docker-compose
 b49a5527818a287fc5f4ff890f6cc4662656a6012551bdd77b34ed0244e5a71f  docs/qa/KAN-868/build-check.txt
 e44fd586cd539e909bc990c1ad00c97941df1172b483c887d365c02ce8ebbaed  docs/qa/KAN-868/compose-smoke.txt
 dfafd7b7d5001086f4f70fde6508a9273de694fa5c779cb0476f85d80307d925  docs/qa/KAN-868/git-diff.patch
-818129aeaede31da9afca106f91aa86acd4011b6ab1a4645dbd3da2666456836  docs/qa/KAN-868/message-to-reality-checker.md
+992d67a914c14e155dfd5603872fc79a8f848bbdb1f8fa8d389ecc3626bb13bc  docs/qa/KAN-868/message-to-reality-checker.md
 ec0432f0bdcec026f482e20b20ef874e29304dbc6d82e00806a0d67d3cf52e49  docs/qa/KAN-868/screenshots/01-feature-comparison-on-prem-light-desktop.png
 5458edc0021bd1ca247aada9d787c219f95237913d6bf2c4d1e5c42f61730062  docs/qa/KAN-868/screenshots/01-feature-comparison-on-prem-light-mobile.png
 9066a98dc8037baa98f7d24874e784e6fab759cb8aabfcc3129bc83dfa9b908b  docs/qa/KAN-868/screenshots/01-feature-comparison-on-prem-light-tablet-portrait.png

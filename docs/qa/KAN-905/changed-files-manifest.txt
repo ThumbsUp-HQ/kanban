@@ -5,7 +5,7 @@
 184ef231a4d86febef2cf77da28246ca13f80a867c58ab2279b7018d0404e5cd  docs/qa/KAN-905/api-specialist-review.md
 2e0d72b2a025aacbd2c83676c1d4a6dd183f6aed84ad08a3c4b4f5a7642f4008  docs/qa/KAN-905/build-check.txt
 6c704ac11dce2c0945d4aef2809fc3ea7cad89dc6fde74a17531fb4894b9a457  docs/qa/KAN-905/git-diff.patch
-7933b127a3ea7ac7d7dfca2f34847bea118612b4ba1e091b529ba63d6e056b14  docs/qa/KAN-905/message-to-reality-checker.md
+05b536681f44d0cead8d87894788fb8c781f4b528a361724239ac3ae3d0efccc  docs/qa/KAN-905/message-to-reality-checker.md
 071b44cd26fc3c1af2e73061bff4981a9a58c89ab7155e3b1cebfb296c98218a  docs/qa/KAN-905/ui-specialist-review.md
 66bc0f41325aebb8684ee14e29994c57ab6a20352bbc57313b7fd8cc16afe98f  docs/qa/KAN-905/unit-test-results.txt
 8c5108b19b52bd55b12cfa43ae958913be1091be92145086828ec3cf7c6412dd  kanban/AGENTS.md
