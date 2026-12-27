@@ -5,7 +5,7 @@ c2cd9c828af399106bf14d2c9100dada4b5db5a39a265fd87e8def33ebf4ec07  docs/qa/KAN-91
 af7082b12a08511a81684e1a430611dfa7ea0d2b5e9d672cab3848a946018507  docs/qa/KAN-916/screenshots/desktop-1440x900.png
 f9ade5d6158fb9a871737233637348f162bb2f1e53dbf99c77c13b76cbab0599  docs/qa/KAN-916/screenshots/mobile-390x844.png
 ab19a11cc7ae6369c3368ba6e529b72ed7fcb4ce4cdfc4c29bfa36e87003c24c  docs/qa/KAN-916/screenshots/tablet-768x1024.png
-072531b82a34a5d1a07d9fd0ec01d40c2957b5cc02e5a6759d6b1bda4f9f9722  docs/qa/KAN-916/ui-specialist-review.md
+65cc4f12bb1ecca088bec45c4f8eee6d652897a19b39c35b17a24dc5cb439ec9  docs/qa/KAN-916/ui-specialist-review.md
 a1e83d318754383a3a4c08f1bc3572eb8dba470b869fea26051f4e6f8c604f95  docs/qa/KAN-916/unit-test-results.txt
 447e371a2402846dc40024f7ea710c4a5fcc1c9c60b27b183c884f76c2612b88  kanban/api/v1/stickies.py
 ffc5db48da12649d55db79acdcf52b9f13f4bfa11cd6ae14a08c4383cd12e5e2  kanban/services/stickies.py

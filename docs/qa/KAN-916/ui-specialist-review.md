@@ -45,3 +45,25 @@ Status: APPROVED
 *(Plain ASCII hyphens only; zero Unicode em-dashes or en-dashes.)*
 
 Verdict: APPROVED
+
+---
+
+## Round 3 Live Visual Inspection Addendum (`docs/qa/KAN-916/screenshots/`)
+
+- **Inspected PNGs (high resolution, real FastAPI + PG16 FORCE RLS + built SPA, zero mocks):**
+  - `desktop-1440x900.png`
+  - `tablet-768x1024.png`
+  - `mobile-390x844.png`
+- **Confirmation Across All 3 Viewports:**
+  - **Desktop (`1440x900`):** Clean 3-column grid rendering 5 active stickies (`Amber`, `Mint`, `Sky`, `Lavender`, `Coral`) plus 1 promoted stub (`Promoted to Doc`: `Stickies Hydration Spec`) with legible pastel contrast, color-independent text badges, access shields, and aligned topbar/sidebar chrome.
+  - **Tablet (`768x1024`):** Clean 2-column responsive grid with collapsed sidebar drawer toggle, crisp card spacing, readable Markdown body content, and intact swatches/actions.
+  - **Mobile (`390x844`):** Clean 1-column stack with zero horizontal overflow across visible cards, legible typography, and usable swatch/action headers.
+- **Pre-Existing Non-Blocking Visual Polish Observations (Unchanged by `KAN-916`, Zero CSS/TSX Edits):**
+  1. **Tablet `Lavender` card header crowding (`tablet-768x1024.png`):** The longer `Lavender` badge text pushes the `...` overflow trigger close to the right card padding edge on 2-column tablet width (`300px+` card). Recommend allowing subtle flex shrink/wrap or tighter swatch gap at tablet widths in a follow-up UI polish ticket.
+  2. **Mobile `+ New Sticky` button wrapping (`mobile-390x844.png`):** Button text wraps onto two lines (`New` / `Sticky`) beside the 2-line `Project Overview Stickies` heading (`white-space: nowrap` + `flex-shrink: 0` recommended).
+  3. **Embedded editor toolbar wrapping (all 3 viewports):** One trailing toolbar icon wraps onto a second row on desktop/mobile (two icons on tablet); minor toolbar spacing polish.
+  4. **Topbar `Overview` spacing (tablet & mobile):** `Overview` breadcrumb sits tightly adjacent to the blue `+` quick-create circular button.
+
+*(Zero UI/CSS/TSX regressions introduced by `KAN-916`. Plain ASCII hyphens only; zero Unicode em-dashes or en-dashes.)*
+
+Status: APPROVED
