@@ -1,25 +1,37 @@
-# Forensic QA Proof Packet - KAN-903
+# KAN-903 Reality-Checker Verification Packet
 
-## Ticket Scope
-`KAN-903` (Stage 4): Self-Hosting with Docker and Backups, SSO/LDAP/Passkeys/2FA, Roles and Guest Access, Workspace/Project/Admin Settings, System Health and Troubleshooting, and enriched Environment Variables/Docker Volumes/Ports Reference (`configuration-value-reference`).
-- Worktree: `/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff`
-- Branch: `docs/user-first-overhaul`
-- Main Repo Commit Range: `5f61c53ff237c17c841ad8b2e7b7f655b63e9eee..783196cf`
+**Ticket:** KAN-903 - Stage 4 User-First Guides: Self-Hosting, SSO/LDAP/Passkeys, Roles, Settings, Diagnostics & Configuration Reference
+**Verification Date:** `2026-12-27`
+**Main Repo HEAD:** `9d4168abcb3a623a96f3f24da9b2f8bdbd3f5df0` (Stage 4 source range: `5f61c53ff237c17c841ad8b2e7b7f655b63e9eee..783196cf`)
+**External Wiki Repo:** `https://github.com/ThumbsUp-HQ/kanban.wiki.git` (origin `ssh://git@192.168.1.100:2223/ThumbsUp-HQ/kanban.wiki.git`), Stage 4 commit `b3a53a04fadd3246306aeb70c264a6b6c24a94ff`, pushed HEAD `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`
 
-## Dual-Repo Diff Packaging
-`docs/qa/KAN-903/git-diff.patch` combines the main repository unified diff (`scripts/sync_wiki_bundle.py`, `scripts/tests/test_sync_wiki_bundle.py`, `kanban/tests/test_docs_diagnostics_guide.py`, `kanban/tests/docs/test_check_docs_taxonomy.py`, `wikiManifest.ts`) with the `thumbs-up-kanban.wiki/` unified diff covering `_Sidebar.md`, all 5 new prefix-free Stage 4 guides, and all 5 deleted legacy Stage 4 files.
+## Turn-1 Primary Source Files
+
+All 5 Turn-1 rows point to non-`docs/qa/` repository files with `<85`-line verified slices on `HEAD`:
+
+| File Path | Line Range | What to Verify |
+| :--- | :--- | :--- |
+| `scripts/sync_wiki_bundle.py` | `L870-L945` | `build_config_chapter()` generating prefix-free `Environment Variables, Docker Volumes, and Ports Reference`, `.env` template, and `STOR-01`..`STOR-08` volume map |
+| `scripts/tests/test_sync_wiki_bundle.py` | `L87-L170` | `test_build_config_chapter_structure` and `test_kan_903_stage4_chapters_and_aliases` verifying all 6 Stage 4 chapters and aliases |
+| `kanban/tests/test_docs_diagnostics_guide.py` | `L25-L90` | Taxonomy, H1 title, `/admin/diagnostics`, `/admin/link-auditor`, `require_admin_aal2`, and 7 defect-class checks |
+| `kanban/tests/docs/test_check_docs_taxonomy.py` | `L825-L865` | Stage 4 `superseded_and_pruned` slugs ensuring legacy filenames are purged and aliases resolve |
+| `kanban/tests/test_wiki_bundle_sync.py` | `L286-L315` | `test_kan_563_config_env_vars_and_manifest_sync` verifying generated `wikiManifest.ts` parity for Stage 4 config variables |
+
+Note: `thumbs-up-kanban.wiki/` lives in its separate pushed repository (`https://github.com/ThumbsUp-HQ/kanban.wiki.git` at `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`, Stage 4 overhaul commit `b3a53a04fadd3246306aeb70c264a6b6c24a94ff`). Its Stage 4 diff is captured in `docs/qa/KAN-903/wiki-diff.patch` and verified in `docs/qa/KAN-903/wiki-sync-proof.txt`.
 
 ## Verification Summary
-- Delivered all 5 prefix-free Stage 4 guides (`Self-Hosting-Docker-and-Backups.md`, `SSO-LDAP-Passkeys-and-2FA.md`, `Roles-Permissions-and-Guest-Access.md`, `Workspace-Project-and-Admin-Settings.md`, `System-Health-and-Troubleshooting.md`) and removed the 5 replaced legacy Stage 4 filenames.
+
+- Delivered all 5 prefix-free Stage 4 guides (`Self-Hosting-Docker-and-Backups.md`, `SSO-LDAP-Passkeys-and-2FA.md`, `Roles-Permissions-and-Guest-Access.md`, `Workspace-Project-and-Admin-Settings.md`, `System-Health-and-Troubleshooting.md`), updated `_Sidebar.md`, and removed the 5 replaced legacy Stage 4 filenames.
 - Integrated `build_configuration_reference()` and `build_config_chapter()` into `scripts/sync_wiki_bundle.py` with prefix-free `# Environment Variables, Docker Volumes, and Ports Reference`, 10-line `.env` template, `STOR-01`..`STOR-08` volume map, network ports table, and all `KAN-563` environment variables preserved.
-- Verified `/run/kanban/setup_token` (log-redacted `[REDACTED:SETUP_TOKEN]`), `activity_records`/`activity_chain_heads`, all 16 `LinkKind` enum values, `68-admin-browser-qa.png` + `69-standard-user-negative-rbac.png` retention, and 100% of all 49 in-app `#anchor` targets.
-- Added all 5 superseded Stage 4 slugs (`production-promotion-and-backup-runbook`, `multi-card-authentication-studio`, `role-and-permission-matrix`, `studio-configuration-reference`, `admin-diagnostics-and-link-inspector-studio`) to `superseded_and_pruned` in `test_check_docs_taxonomy.py`, alongside `scripts/tests/test_sync_wiki_bundle.py` and `test_docs_diagnostics_guide.py`.
-- Observed validation results in `build-check.txt` and `unit-test-results.txt`:
-  - `uv run python scripts/sync_wiki_bundle.py`: exit 0
-  - `uv run python -m scripts.check_docs_taxonomy`: exit 0 (0 violations)
-  - `uv run python -m scripts.check_no_dashes --all`: exit 0 (0 violations)
-  - Python DoD suite (`test_docs_diagnostics_guide.py`, `test_sync_wiki_bundle.py`, `test_check_docs_taxonomy.py`, `test_wiki_bundle_sync.py`): `52 passed in 1.64s`
-  - Web DocsCenter & HelpDrawer suite (`pnpm --dir kanban/web test:unit src/features/docs-center src/components/help`): `6 passed (6)` files / `218 passed (218)` tests
-- Specialist Reviews:
-  - UI Specialist Review: N/A - Non-UI Documentation Ticket
-  - API Specialist Review: N/A - Non-API Ticket
+- Added all 5 superseded Stage 4 slugs (`production-promotion-and-backup-runbook`, `multi-card-authentication-studio`, `role-and-permission-matrix`, `studio-configuration-reference`, `admin-diagnostics-and-link-inspector-studio`) to `superseded_and_pruned` in `test_check_docs_taxonomy.py`.
+- Excluded generated `kanban/web/src/features/docs-center/wikiManifest.ts` from `git-diff.patch`: `wikiManifest.ts` is deterministically generated by `scripts/sync_wiki_bundle.py` (32 chapters, 184 PNGs) and verified by `kanban/tests/test_wiki_bundle_sync.py`.
+
+## QA Proof Artifacts
+
+- `docs/qa/KAN-903/git-diff.patch` - Scoped main-repo diff for handwritten Stage 4 source/test files (`5f61c53f..783196cf`, excluding generated `wikiManifest.ts` and external `thumbs-up-kanban.wiki/`; 0 secret scan findings).
+- `docs/qa/KAN-903/wiki-diff.patch` - External wiki diff extracted from `b3a53a0` scoped to KAN-903's 10 Stage 4 markdown files + `_Sidebar.md` (0 secret scan findings).
+- `docs/qa/KAN-903/wiki-sync-proof.txt` - External wiki remote, pushed SHA `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`, and verbatim `check_docs_taxonomy` output (`TAXONOMY_EXIT=0`).
+- `docs/qa/KAN-903/unit-test-results.txt` - Fresh `HEAD`-pinned DoD pytest (`55 passed in 1.84s`, `-W error`, `EXIT=0`) and Vitest (`src/features/docs-center`, `src/components/help`, `7` files / `230` passed, `EXIT=0`).
+- `docs/qa/KAN-903/build-check.txt` - Fresh `HEAD`-pinned `check_docs_taxonomy`, `check_no_dashes --all`, `sync_dockerhub_readme.py --dry-run`, `pnpm --dir kanban/web run typecheck`, and `secret_scan_gate.py --full-history` outputs with `EXIT=$?`.
+- `docs/qa/KAN-903/api-specialist-review.md` - `N/A - Non-API Ticket`.
+- `docs/qa/KAN-903/ui-specialist-review.md` - `N/A - Non-UI Ticket` (zero handwritten `kanban/web/` files touched; generated `wikiManifest.ts` excluded from `git-diff.patch`).

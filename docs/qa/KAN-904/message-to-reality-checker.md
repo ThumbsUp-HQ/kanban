@@ -1,31 +1,39 @@
-# Forensic QA Proof Packet - KAN-904
+# KAN-904 Reality-Checker Verification Packet
 
-## Ticket Scope
-`KAN-904` (Stage 5 & Final 5-Stage Cutover): Rewrite/consolidate all Stage 5 Security/API/Architecture guides, prune the 3 internal QA/delta files and `21-mcp-lod-tiers-studio.png`, ship the clean 5-Stage `_Sidebar.md`, register all 32 slugs in `CHAPTER_TAXONOMY` and all legacy/short aliases in `_WIKI_SLUG_ALIAS_PAIRS`, enforce `forbid_title_prefixes=True` by default in `scripts/check_docs_taxonomy.py`, regenerate `wikiManifest.ts`, and visually certify `/docs` and `?` HelpDrawer across desktop, tablet, and mobile.
-- Worktree: `/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff`
-- Branch: `docs/user-first-overhaul`
-- Main Repo Commit Range: `5f61c53ff237c17c841ad8b2e7b7f655b63e9eee..783196cf`
+**Ticket:** KAN-904 - Stage 5 Security & API Reference, Internal Audit Pruning & Final 5-Stage Sidebar Cutover
+**Verification Date:** `2026-12-27`
+**Main Repo HEAD:** `9d4168abcb3a623a96f3f24da9b2f8bdbd3f5df0` (Stage 5 source range: `5f61c53ff237c17c841ad8b2e7b7f655b63e9eee..783196cf`)
+**External Wiki Repo:** `https://github.com/ThumbsUp-HQ/kanban.wiki.git` (origin `ssh://git@192.168.1.100:2223/ThumbsUp-HQ/kanban.wiki.git`), Stage 5 commit `b3a53a04fadd3246306aeb70c264a6b6c24a94ff`, pushed HEAD `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`
 
-## Dual-Repo Diff Packaging
-`docs/qa/KAN-904/git-diff.patch` combines the main repository unified diff (`scripts/sync_wiki_bundle.py`, `scripts/check_docs_taxonomy.py`, `docsService.ts`, `HelpDrawer.tsx`, `LinkGraphAction.tsx` + `.test.tsx`, `wikiManifest.ts`, and Python/Vitest tests) with the `thumbs-up-kanban.wiki/` unified diff covering `_Sidebar.md`, `Home.md`, all 9 Stage 5 chapters, the 10 replaced Stage 5 files, the 3 pruned internal audit files, and `images/21-mcp-lod-tiers-studio.png` removal.
+## Turn-1 Primary Source Files
+
+All 6 Turn-1 rows point to non-`docs/qa/` repository files with `<86`-line verified slices on `HEAD`:
+
+| File Path | Line Range | What to Verify |
+| :--- | :--- | :--- |
+| `scripts/check_docs_taxonomy.py` | `L260-L340` | `forbid_title_prefixes: bool = True` default rejecting bracketed `[Guide]`/`[Informational]`/`[Architectural]` H1 headings and titles |
+| `scripts/sync_wiki_bundle.py` | `L320-L385` | Stage 5 `CHAPTER_TAXONOMY` entries covering `configuration-value-reference` and all 9 Stage 5 architectural/informational chapters |
+| `kanban/web/src/features/docs-center/docsService.ts` | `L199-L260` | `SECTION_ANCHOR_ALIASES` mapping legacy `#the-13-typed-object-relationships` to `#the-16-typed-object-relationships` |
+| `kanban/web/src/features/drawer-actions/LinkGraphAction.tsx` | `L200-L230` | `StudioDocLink` pointing directly to `/docs/universal-object-graph-and-link-auditor#the-16-typed-object-relationships` |
+| `kanban/tests/docs/test_check_docs_taxonomy.py` | `L810-L895` | 32-chapter 5-stage order, Stage 1-5 `superseded_and_pruned` slugs, `automated 7-class link auditing`, and `16 typed` assertions |
+| `kanban/tests/test_docs_service_auth_guide.py` | `L25-L90` | Stage 5 `workload-oidc-and-service-authentication` taxonomy, H1 title, HKDF-SHA256, RFC 8693, and `CredentialBoundary` checks |
+
+Note: `thumbs-up-kanban.wiki/` lives in its separate pushed repository (`https://github.com/ThumbsUp-HQ/kanban.wiki.git` at `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`, Stage 5 overhaul commit `b3a53a04fadd3246306aeb70c264a6b6c24a94ff`). Its Stage 5 diff is captured in `docs/qa/KAN-904/wiki-diff.patch` and verified in `docs/qa/KAN-904/wiki-sync-proof.txt`.
 
 ## Verification Summary
-- Delivered all 9 Stage 5 prefix-free guides (`REST-API-and-OpenAPI-Guide.md`, `Database-Row-Level-Security-and-Access-Model.md`, `Security-Architecture-and-Threat-Model.md`, `Workload-OIDC-and-Service-Authentication.md`, `Multi-Container-and-5-Network-Architecture.md`, `Object-Graph-and-Link-Auditing-Architecture.md`, `Real-Time-Updates-and-WebSockets.md`, `Markdown-Sanitization-and-Media-Security.md`, `Sandboxed-Custom-Scripts-and-JSON-Limits.md`), purged the 10 replaced Stage 5 files + 3 internal audit pages + `21-mcp-lod-tiers-studio.png` (from both `thumbs-up-kanban.wiki/images/` and `kanban/web/public/docs-images/`).
-- Reconciled `LinkKind` counts (`16` typed relationships across `10` `ObjectKind` values) and `7-class` link auditing (`Object-Graph-and-Link-Auditing-Architecture.md`, `Home.md`, `LinkGraphAction.tsx` -> `#the-16-typed-object-relationships`, and `SECTION_ANCHOR_ALIASES` in `docsService.ts` mapping `#the-13-typed-object-relationships` -> `#the-16-typed-object-relationships`).
-- Deployed clean 5-Stage `_Sidebar.md` (32 chapters across `Overview`, `Getting Started & Switching`, `Boards, Sprints & Docs`, `AI & Coding Agents`, `Self-Hosting, SSO & Administration`, and `Security, API & Architecture`).
-- Updated `scripts/sync_wiki_bundle.py` with all 32 `CHAPTER_TAXONOMY` entries and complete legacy-to-new + short-alias `_WIKI_SLUG_ALIAS_PAIRS` (including `oidc -> sso-ldap-passkeys-and-2fa`, `agents -> using-ai-agents-and-runners`, and `admin-settings -> workspace-project-and-admin-settings`); flipped `forbid_title_prefixes: bool = True` by default in `scripts/check_docs_taxonomy.py` (with `--allow-title-prefixes` opt-out) and regenerated `wikiManifest.ts`.
-- Added Stage 1-5 superseded/pruned and alias regression coverage in `test_check_docs_taxonomy.py` and `DocsCenter.test.tsx`.
-- Visual Playwright verification captured, Pillow-annotated, and inspected across all 13 screenshots in `docs/qa/KAN-904/screenshots/` with zero offline/sync warning toasts (reviewed and approved in `ui-specialist-review.md`).
-- Observed validation results in `build-check.txt` and `unit-test-results.txt`:
-  - `uv run python scripts/sync_wiki_bundle.py`: exit 0
-  - `uv run python scripts/ci/sync_dockerhub_readme.py --dry-run`: exit 0
-  - `uv run python -m scripts.check_docs_taxonomy`: exit 0 (0 violations)
-  - `uv run python -m scripts.check_no_dashes --all`: exit 0 (0 violations)
-  - `make check`: exit 0 (`ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes --all`, `check_docs_taxonomy`, `check-migrations --static-only`)
-  - `pnpm --dir kanban/web run build`: exit 0 (built in `1.33s`)
-  - `pnpm --dir kanban/web exec eslint --max-warnings 0 src/features/docs-center src/components/help`: exit 0
-  - Full 17-module Python suite: `151 passed in 47.74s` (`scripts/check_docs_taxonomy.py` 95%, `scripts/sync_wiki_bundle.py` 98%, combined 96%)
-  - Web DocsCenter, HelpDrawer, LinkGraph & Navigation suite: `9 passed (9)` files / `300 passed (300)` tests
-- Specialist Reviews:
-  - UI Specialist Review (`ux-architect`): Attached and APPROVED in `ui-specialist-review.md`.
-  - API Specialist Review: N/A - Non-API Ticket (`api-specialist-review.md`).
+
+- Delivered all 9 Stage 5 prefix-free guides (`REST-API-and-OpenAPI-Guide.md`, `Database-Row-Level-Security-and-Access-Model.md`, `Security-Architecture-and-Threat-Model.md`, `Workload-OIDC-and-Service-Authentication.md`, `Multi-Container-and-5-Network-Architecture.md`, `Object-Graph-and-Link-Auditing-Architecture.md`, `Real-Time-Updates-and-WebSockets.md`, `Markdown-Sanitization-and-Media-Security.md`, `Sandboxed-Custom-Scripts-and-JSON-Limits.md`), updated `Home.md` and `_Sidebar.md`, purged legacy files + 3 internal audit pages + `21-mcp-lod-tiers-studio.png`.
+- Reconciled `LinkKind` counts (`16` typed relationships across `10` `ObjectKind` values) and `7-class` link auditing across `Home.md`, `Object-Graph-and-Link-Auditing-Architecture.md`, `LinkGraphAction.tsx`, and `docsService.ts`.
+- Enforced `forbid_title_prefixes: bool = True` by default in `scripts/check_docs_taxonomy.py` (with `--allow-title-prefixes` opt-out) and registered all 32 `CHAPTER_TAXONOMY` entries and legacy/short aliases in `scripts/sync_wiki_bundle.py`.
+- Excluded generated `kanban/web/src/features/docs-center/wikiManifest.ts` from `git-diff.patch`: `wikiManifest.ts` is deterministically generated by `scripts/sync_wiki_bundle.py` (32 chapters, 184 PNGs) and verified by `kanban/tests/test_wiki_bundle_sync.py`.
+- Visual Playwright verification captured, Pillow-annotated, and approved across all 13 screenshots in `docs/qa/KAN-904/screenshots/` (`ui-specialist-review.md`, `Status: APPROVED`).
+
+## QA Proof Artifacts
+
+- `docs/qa/KAN-904/git-diff.patch` - Scoped main-repo diff for handwritten Stage 5 source/test files (`5f61c53f..783196cf`, excluding generated `wikiManifest.ts` and external `thumbs-up-kanban.wiki/`; 0 secret scan findings).
+- `docs/qa/KAN-904/wiki-diff.patch` - External wiki diff extracted from `b3a53a0` scoped to KAN-904's Stage 5 markdown files, `Home.md`, `_Sidebar.md`, and `images/21-mcp-lod-tiers-studio.png` deletion (0 secret scan findings).
+- `docs/qa/KAN-904/wiki-sync-proof.txt` - External wiki remote, pushed SHA `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`, and verbatim `check_docs_taxonomy` output (`TAXONOMY_EXIT=0`).
+- `docs/qa/KAN-904/unit-test-results.txt` - Fresh `HEAD`-pinned 17-module Python suite (`157 passed in 54.49s`, `-W error` + coverage, `EXIT=0`) and Vitest DocsCenter/HelpDrawer/LinkGraph/Navigation suite (`10` files / `313` passed, `EXIT=0`).
+- `docs/qa/KAN-904/build-check.txt` - Fresh `HEAD`-pinned `check_docs_taxonomy`, `check_no_dashes --all`, `sync_dockerhub_readme.py --dry-run`, `pnpm --dir kanban/web run typecheck`, `secret_scan_gate.py --full-history`, `make check`, `pnpm --dir kanban/web run build`, and `eslint --max-warnings 0` outputs with `EXIT=$?`.
+- `docs/qa/KAN-904/api-specialist-review.md` - `N/A - Non-API Ticket`.
+- `docs/qa/KAN-904/ui-specialist-review.md` - `ux-architect` review with `Status: APPROVED` covering all 13 screenshots in `docs/qa/KAN-904/screenshots/`.
