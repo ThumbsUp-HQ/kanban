@@ -1273,3 +1273,221 @@ async def test_round2_jwks_slice_clock_and_sandbox_defaults(
             gw_parent.chmod(0o700)
             srv.close()
             await srv.wait_closed()
+
+
+# ---------------------------------------------------------------------------
+# 7. KAN-906 Round 4 RC R2 bypass & edge-case closure regression tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_round4_rc_r2_scoping_bypasses_and_path_anchoring() -> None:
+    """KAN-906 R4: project:ws/KEY bypasses, ctx_has_ws=False fail-closed, _PATH_WORKSPACE_RE."""
+    # 1. _PATH_WORKSPACE_RE rejects malformed /w/ and /p/ segments without truncation/downgrade
+    assert parse_connection_scope("/mcp/agent/w/acme/p/KANBA/") == ConnectionScope(
+        ScopeMode.PROJECT, "acme", "KANBA"
+    )
+    assert parse_connection_scope("/mcp/agent/w/acme/sse") == ConnectionScope(
+        ScopeMode.WORKSPACE, "acme"
+    )
+    for bad_path in (
+        "/mcp/agent/w/acme/p/ABCDEFGHIJK",
+        "/mcp/agent/w/acme/p/BAD_KEY",
+        "/mcp/agent/w/acme/p/bad",
+        "/mcp/agent/w/acme/p/",
+        "/mcp/agent/w/acme.evil",
+        "/mcp/agent/w/",
+    ):
+        with pytest.raises(KbMcpError) as exc_bp:
+            parse_connection_scope(bad_path)
+        assert exc_bp.value.code == McpErrorCode.VALIDATION_FAILED, bad_path
+
+    # 2. _validate_boundary_workspace fails closed on non-UUID workspace_slug when ctx_has_ws=False
+    ws_a = uuid.uuid4()
+    for tier in ("global", "project", "workspace"):
+        unpinned_ctx = McpAuthContext(
+            token="kb_agt_test",  # noqa: S106
+            token_sha256=b"sha",
+            surface=Surface.AGENT,
+            scopes=frozenset({"agent:read"}),
+            scope_tier=tier,
+            credential_boundary=CredentialBoundary(
+                scope_tier=tier,
+                workspace_allowlist=frozenset({ws_a}),
+                project_key_allowlist=frozenset({"KAN"}) if tier == "project" else frozenset(),
+            ),
+        )
+        bad_scope = (
+            ConnectionScope(
+                ScopeMode.PROJECT,
+                workspace_slug="evil-ws",
+                workspace_id=str(ws_a),
+                project_key="KAN",
+            )
+            if tier == "project"
+            else ConnectionScope(
+                ScopeMode.WORKSPACE,
+                workspace_slug="evil-ws",
+                workspace_id=str(ws_a),
+            )
+        )
+        with pytest.raises(KbMcpError) as exc_unv:
+            intersect_key_and_connection_scope(unpinned_ctx, bad_scope)
+        assert exc_unv.value.code == McpErrorCode.KEY_SCOPE_VIOLATION, tier
+
+        # Verified UUID workspace_slug matching allowed workspace_id succeeds
+        ok_uuid_scope = (
+            ConnectionScope(
+                ScopeMode.PROJECT,
+                workspace_slug=str(ws_a),
+                workspace_id=str(ws_a),
+                project_key="KAN",
+            )
+            if tier == "project"
+            else ConnectionScope(
+                ScopeMode.WORKSPACE,
+                workspace_slug=str(ws_a),
+                workspace_id=str(ws_a),
+            )
+        )
+        ok_res = intersect_key_and_connection_scope(unpinned_ctx, ok_uuid_scope)
+        assert ok_res.workspace_id == str(ws_a)
+
+    # 3. project:ws/KEY cross-workspace bypass blocked in ScopeMode.WORKSPACE & ws-only boundary
+    ws_scope = ConnectionScope(ScopeMode.WORKSPACE, workspace_slug="acme", workspace_id=str(ws_a))
+    ws_only_boundary = CredentialBoundary(
+        scope_tier="workspace",
+        surface="agent",
+        workspace_allowlist=frozenset({ws_a}),
+    )
+    cross_ws_calls: tuple[tuple[str, dict[str, Any]], ...] = (
+        ("create_ticket", {"parent": "project:evil-ws/KAN"}),
+        ("link_objects", {"source": "project:evil-ws/KAN", "target": "KAN-1"}),
+        ("link_objects", {"source": "KAN-1", "target": "project:evil-ws/KAN"}),
+        ("read_ticket", {"identifier": "project:evil-ws/KAN"}),
+        ("complete_work", {"identifiers": ["KAN-1", "project:evil-ws/KAN"]}),
+        ("update_ticket", {"ticket": "project:evil-ws/KAN"}),
+        ("read_doc", {"id": "project:evil-ws/KAN"}),
+        ("read_ticket", {"issue": "project:evil-ws/KAN"}),
+        ("read_ticket", {"issue_key": "project:evil-ws/KAN"}),
+        ("create_ticket", {"links": [{"target": "project:evil-ws/KAN"}]}),
+        ("create_ticket", {"links": [{"source": "project:evil-ws/KAN"}]}),
+        ("create_ticket", {"children": [{"summary": "c", "parent": "project:evil-ws/KAN"}]}),
+        (
+            "create_ticket",
+            {"children": [{"summary": "c", "links": [{"target": "project:evil-ws/KAN"}]}]},
+        ),
+        ("search_tickets", {"query": "parent:project:evil-ws/KAN"}),
+        ("search_tickets", {"query": "parent:PROJECT:evil-ws/KAN"}),
+    )
+    for tool_name, call_args in cross_ws_calls:
+        with pytest.raises(KbMcpError) as exc_ws_mode:
+            enforce_connection_scope_on_tool_call(tool_name, dict(call_args), ws_scope)
+        assert exc_ws_mode.value.code == McpErrorCode.CONNECTION_SCOPE_VIOLATION, (
+            tool_name,
+            call_args,
+        )
+        with pytest.raises(KbMcpError) as exc_ws_bnd:
+            enforce_credential_boundary_on_tool_call(tool_name, dict(call_args), ws_only_boundary)
+        assert exc_ws_bnd.value.code == McpErrorCode.KEY_SCOPE_VIOLATION, (tool_name, call_args)
+
+    # Matching workspace in project:ws/KEY succeeds in WORKSPACE mode and ws+proj boundary
+    enforce_connection_scope_on_tool_call(
+        "search_tickets", {"query": "parent:project:acme/KAN"}, ws_scope
+    )
+    ws_proj_boundary = CredentialBoundary(
+        scope_tier="project",
+        surface="agent",
+        workspace_allowlist=frozenset({ws_a}),
+        project_key_allowlist=frozenset({"ALLOWED"}),
+    )
+    enforce_credential_boundary_on_tool_call(
+        "create_ticket", {"parent": f"project:{ws_a}/ALLOWED"}, ws_proj_boundary
+    )
+    enforce_credential_boundary_on_tool_call(
+        "search_tickets", {"query": f"parent:project:{ws_a}/ALLOWED"}, ws_proj_boundary
+    )
+    for bad_proj_ref in (f"project:{ws_a}/FOREIGN", "project:a/b/c"):
+        with pytest.raises(KbMcpError) as exc_bad_pr:
+            enforce_credential_boundary_on_tool_call(
+                "create_ticket", {"parent": bad_proj_ref}, ws_proj_boundary
+            )
+        assert exc_bad_pr.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
+
+
+@pytest.mark.asyncio
+async def test_round4_update_ticket_datetime_weak_w_query_priority_and_jwks_bool() -> None:
+    """KAN-906 R4: datetime snapshot date, lowercase w/ ETag, priority ctrl, JWKS bool max_keys."""
+    from datetime import UTC  # noqa: PLC0415
+    from datetime import datetime as dt_datetime  # noqa: PLC0415
+
+    # 1. update_ticket: datetime.datetime snapshot converts via .date() (no TypeError)
+    #    and lowercase w/ upstream ETag cleans to bare hex in If-Match header
+    sent_headers: list[dict[str, str]] = []
+    full_sha = "a" * 64
+
+    async def _r4_handler(method: str, path: str, **kwargs: Any) -> Any:  # noqa: ANN401
+        if method == "GET" and path == "/api/v1/issues/KAN-99":
+            return {
+                "key": "KAN-99",
+                "description_markdown": "hello world",
+                "etag": f'w/"{full_sha}"',
+                "start_date": dt_datetime(2026, 5, 10, 12, 30, tzinfo=UTC),
+                "assignees": [],
+                "labels": [],
+            }
+        if method == "PATCH":
+            sent_headers.append(dict(kwargs.get("headers") or {}))
+            return {"key": "KAN-99", "etag": f'w/"{"b" * 64}"'}
+        return {}
+
+    mock_client = MagicMock()
+    mock_client.request = AsyncMock(side_effect=_r4_handler)
+    tok = set_current_mcp_context(
+        McpRequestContext(
+            surface=Surface.AGENT,
+            client=mock_client,
+            subject_token="t",  # noqa: S106
+            session_id="s",
+        )
+    )
+    try:
+        # due_date earlier than datetime snapshot start_date -> VALIDATION_FAILED (no TypeError)
+        with pytest.raises(KbMcpError) as exc_dt_ord:
+            await update_ticket({"identifier": "KAN-99", "due_date": "2026-05-09"})
+        assert exc_dt_ord.value.code == McpErrorCode.VALIDATION_FAILED
+
+        # Caller-supplied lowercase weak w/ ETag is rejected
+        with pytest.raises(KbMcpError) as exc_weak_w:
+            await update_ticket(
+                {"identifier": "KAN-99", "description": "new", "if_match": f'w/"{"a" * 12}"'}
+            )
+        assert exc_weak_w.value.code == McpErrorCode.VALIDATION_FAILED
+
+        # Valid due_date + full description replace with clean hex ETag sends valid quoted If-Match
+        res = await update_ticket(
+            {
+                "identifier": "KAN-99",
+                "due_date": "2026-05-12",
+                "description": "updated body",
+                "etag": "a" * 12,
+            }
+        )
+        assert res["etag"] == "b" * 12
+        assert sent_headers[-1]["If-Match"] == f'"{full_sha}"'
+    finally:
+        reset_current_mcp_context(tok)
+
+    # 2. query_dsl: scalar priority rejects control chars (e.g. "high\n")
+    for bad_pri in ("high\n", "high\x00", "urgent\x85", 123):
+        with pytest.raises(KbMcpError) as exc_pri:
+            normalize_search_tickets_args({"priority": bad_pri})
+        assert exc_pri.value.code == McpErrorCode.VALIDATION_FAILED
+
+    # 3. jwks_cache: max_keys rejects bool / non-int
+    async def _noop() -> object:
+        return {"keys": []}
+
+    for bad_mk in (True, False, 1.5, "4"):
+        with pytest.raises(TypeError, match="max_keys"):
+            JwksKeyCache(_noop, max_keys=bad_mk)  # type: ignore[arg-type]

@@ -680,16 +680,24 @@ def _validate_legacy_collections(args: dict[str, Any]) -> None:  # noqa: C901, P
                 )
 
     pri = args.get("priority")
-    if pri is not None and (
-        not isinstance(pri, str) or pri.strip().lower() not in _VALID_PRIORITIES
-    ):
-        msg = f"Invalid priority '{pri}'"
-        raise KbMcpError(
-            McpErrorCode.VALIDATION_FAILED,
-            msg,
-            field="priority",
-            valid_options=list(_VALID_PRIORITIES),
-        )
+    if pri is not None:
+        if not isinstance(pri, str):
+            msg = f"Invalid priority '{pri}'"
+            raise KbMcpError(
+                McpErrorCode.VALIDATION_FAILED,
+                msg,
+                field="priority",
+                valid_options=list(_VALID_PRIORITIES),
+            )
+        _assert_no_control_chars(pri, field="priority")
+        if pri.strip().lower() not in _VALID_PRIORITIES:
+            msg = f"Invalid priority '{pri}'"
+            raise KbMcpError(
+                McpErrorCode.VALIDATION_FAILED,
+                msg,
+                field="priority",
+                valid_options=list(_VALID_PRIORITIES),
+            )
 
     sg = args.get("state_groups")
     if sg is None:

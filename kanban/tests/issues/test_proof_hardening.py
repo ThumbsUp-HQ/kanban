@@ -505,3 +505,116 @@ def test_round2_proof_url_model_and_linear_time_redos_guards() -> None:
     t0 = time.monotonic()
     validate_reality_checker_report(adv, require_ready=True)
     assert time.monotonic() - t0 < 0.5
+
+
+def test_round4_hydrate_mismatched_keys_and_report_evasions() -> None:
+    """KAN-906 R4: hydrate key-mismatch rejection, FAIL_*, **Status:** READY, tables, <=3 fences."""
+    # 1. hydrate_verification_proof directly rejects mismatched qa_dir, report_path, & artifacts
+    with pytest.raises(ValueError, match=r"qa_dir.*does not match expected ticket key"):
+        hydrate_verification_proof(
+            {
+                "qa_dir": "docs/qa/KAN-999/",
+                "artifacts": ["a.txt"],
+                "ci_run_url": "https://dash.hackedyour.info/runs/1",
+            },
+            "KAN-906",
+        )
+    with pytest.raises(ValueError, match=r"report_path.*does not match expected ticket key"):
+        hydrate_verification_proof(
+            {
+                "qa_dir": "docs/qa/KAN-906/",
+                "artifacts": ["a.txt"],
+                "reality_checker": {
+                    "verdict": "READY",
+                    "grade": "A",
+                    "report_path": "docs/qa/KAN-999/reality-checker-report.md",
+                },
+                "ci_run_url": "https://dash.hackedyour.info/runs/1",
+            },
+            "KAN-906",
+        )
+    with pytest.raises(ValueError, match=r"artifact.*does not match expected ticket key"):
+        hydrate_verification_proof(
+            {
+                "artifacts": ["docs/qa/KAN-999/git-diff.patch"],
+                "ci_run_url": "https://dash.hackedyour.info/runs/1",
+            },
+            "KAN-906",
+        )
+    ok_hydrated = hydrate_verification_proof(
+        {
+            "qa_dir": "docs/qa/KAN-906/",
+            "artifacts": ["docs/qa/KAN-906/git-diff.patch", "build-check.txt"],
+            "reality_checker": {
+                "verdict": "READY",
+                "grade": "A",
+                "report_path": "docs/qa/KAN-906/reality-checker-report.md",
+            },
+            "ci_run_url": "https://dash.hackedyour.info/runs/1",
+        },
+        "KAN-906",
+    )
+    assert ok_hydrated["artifacts"] == [
+        "docs/qa/KAN-906/git-diff.patch",
+        "docs/qa/KAN-906/build-check.txt",
+    ]
+
+    # 2. _FAIL_CONTRA_RE catches underscore tokens FAIL_GATE, FAIL_BUILD, FAIL_SECURITY, GATE_FAIL
+    for bad_fail_tok in (
+        "FAIL_GATE",
+        "FAIL_BUILD",
+        "FAIL_SECURITY",
+        "GATE_FAIL",
+        "GATE-FAIL",
+        "FAIL_CLOSED_BYPASS",
+    ):
+        rep_u = _make_report(f"- Verdict: READY\n- Grade: A\n- Result: {bad_fail_tok}", "- READY")
+        with pytest.raises(ValueError, match="Contradiction marker 'FAIL'"):
+            validate_reality_checker_report(rep_u)
+    ok_underscore = _make_report(
+        "- Verdict: READY\n- Grade: A\n- Mode: fail_closed and fail_safe.",
+        "- Status: READY",
+    )
+    validate_reality_checker_report(ok_underscore, require_ready=True)
+
+    # 3. _STRUCTURED_READY_RE matches **Status:** READY & `READY` even when require_ready=False
+    for ready_f_cert, ready_f_dep in (
+        ("- **Status:** READY\n- **Grade:** F", "- **Status:** READY"),
+        ("- **Status:** `READY`\n- **Grade:** `F`", "- **Status:** `READY`"),
+        ("| **Status:** | **READY** |\n| **Grade:** | F |", "- **Status:** READY"),
+        ("- **Status:** READY\n- Final Grade B+", "- **Status:** READY"),
+        ("- **Status:** READY\n- Overall Quality Rating B-", "- **Status:** READY"),
+    ):
+        rep_contra = _make_report(ready_f_cert, ready_f_dep)
+        with pytest.raises(ValueError, match="Contradictory grade"):
+            validate_reality_checker_report(rep_contra, require_ready=False)
+
+    # Passing bold/backtick READY + A still succeeds with require_ready=True
+    for good_cert, good_dep in (
+        ("- **Status:** READY\n- **Grade:** A", "- **Status:** READY"),
+        ("- **Status:** `READY`\n- **Grade:** `A+`", "- **Status:** `READY`"),
+        ("| **Status:** | **READY** |\n| **Grade:** | A- |", "- **READY**"),
+    ):
+        validate_reality_checker_report(_make_report(good_cert, good_dep), require_ready=True)
+
+    # 4. CommonMark <= 3 leading spaces for fences: 4-space or tab-indented fence cannot hide FAIL
+    indented_4_attack = _make_report(
+        "    ```python\n- Verdict: NEEDS_WORK\n- Grade: F\n    ```\n- Verdict: READY\n- Grade: A",
+        "- Status: READY",
+    )
+    with pytest.raises(ValueError, match="Contradiction marker"):
+        validate_reality_checker_report(indented_4_attack, require_ready=True)
+
+    tab_indented_attack = _make_report(
+        "\t```python\n- Verdict: NEEDS_WORK\n- Grade: F\n\t```\n- Verdict: READY\n- Grade: A",
+        "- Status: READY",
+    )
+    with pytest.raises(ValueError, match="Contradiction marker"):
+        validate_reality_checker_report(tab_indented_attack, require_ready=True)
+
+    # 3-space indented fence IS valid CommonMark and properly skipped
+    indented_3_valid = _make_report(
+        "   ```python\nNEEDS_WORK\nGrade: F\n   ```\n- Verdict: READY\n- Grade: A",
+        "- Status: READY",
+    )
+    validate_reality_checker_report(indented_3_valid, require_ready=True)

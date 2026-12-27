@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import re
 from datetime import date as dt_date
+from datetime import datetime as dt_datetime
 from typing import TYPE_CHECKING, Any, Final
 
 from mcp.context import get_current_mcp_context
@@ -275,6 +276,8 @@ def _coerce_snapshot_date(value: object, *, field_name: str) -> dt_date | None:
     """Parse an existing upstream issue date or caller-validated date into datetime.date."""
     if value is None or value == "":
         return None
+    if isinstance(value, dt_datetime):
+        return value.date()
     if isinstance(value, dt_date):
         return value
     if isinstance(value, str):
@@ -496,11 +499,11 @@ def _apply_append_operation(current_desc: str, append_text: str, anchor: str | N
 
 
 def _clean_etag_str(raw: object) -> str:
-    """Strip quotes and weak ETag prefix from a candidate ETag string."""
+    """Strip quotes and weak ETag prefix (W/ or w/) from a candidate ETag string."""
     if not raw:
         return ""
     val = str(raw).strip().strip('"')
-    if val.startswith("W/"):
+    if val.startswith(("W/", "w/")):
         val = val[2:].strip().strip('"')
     return val
 

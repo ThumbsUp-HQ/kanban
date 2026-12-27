@@ -112,6 +112,9 @@ class JwksKeyCache:
         """Initialize cache with an async JWKS document fetcher."""
         ttl_val = _validate_finite_seconds(ttl_s, label="ttl_s")
         cooldown_val = _validate_finite_seconds(refresh_cooldown_s, label="refresh_cooldown_s")
+        if isinstance(max_keys, bool) or not isinstance(max_keys, int):
+            msg = "max_keys must be an integer"
+            raise TypeError(msg)
         self._fetcher: Final[Callable[[], Awaitable[object]]] = fetcher
         self._ttl_s: Final[float] = max(ttl_val, 1.0)
         self._max_keys: Final[int] = max(1, min(max_keys, MAX_CACHED_KEYS))
