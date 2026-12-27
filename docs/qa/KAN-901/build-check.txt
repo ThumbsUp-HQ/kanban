@@ -1,25 +1,32 @@
-=== sync_wiki_bundle.py ===
-$ uv run python scripts/sync_wiki_bundle.py
-Successfully synchronized 32 wiki chapters into kanban/web/src/features/docs-center/wikiManifest.ts (654521 bytes, 184 images copied to kanban/web/public/docs-images).
+HEAD=9d4168abcb3a623a96f3f24da9b2f8bdbd3f5df0
+WIKI_HEAD=6b3a79b910210c6cca0a8e62d3316f83daeed8e7
 
-[exit_code=0]
-
-=== sync_dockerhub_readme.py --dry-run ===
-$ uv run python scripts/ci/sync_dockerhub_readme.py --dry-run
-[dry-run] Validated deploy/dockerhub/README.md (19007/24000 UTF-8 bytes) and short description (93/100 chars) for <unset>/thumbs-up-kanban.
-
-[exit_code=0]
+=== sync_wiki_bundle.py parity check ===
+$ uv run python scripts/sync_wiki_bundle.py --wiki-dir /home/adamoutler/kanban/thumbs-up-kanban.wiki --out-file /tmp/wikiManifest-check.ts --public-dir /tmp/docs-images-check && diff -q /tmp/wikiManifest-check.ts kanban/web/src/features/docs-center/wikiManifest.ts
+Successfully synchronized 32 wiki chapters into /tmp/wikiManifest-check.ts (681849 bytes, 184 images copied to /tmp/docs-images-check/docs-images).
+wikiManifest.ts parity: IDENTICAL
+EXIT=0
 
 === check_docs_taxonomy ===
-$ uv run python -m scripts.check_docs_taxonomy
-Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/thumbs-up-kanban.wiki)...
+$ uv run python -m scripts.check_docs_taxonomy --wiki-dir /home/adamoutler/kanban/thumbs-up-kanban.wiki
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-899-901-a7445d16/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
 OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
-
-[exit_code=0]
+EXIT=0
 
 === check_no_dashes --all ===
 $ uv run python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-899-901-a7445d16/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0
 
-[exit_code=0]
+=== pnpm --dir kanban/web run typecheck ===
+$ pnpm --dir kanban/web run typecheck
 
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-899-901-a7445d16/kanban/web
+> tsc -b --noEmit
+
+EXIT=0
+
+=== secret_scan_gate.py --full-history ===
+$ uv run python scripts/ci/secret_scan_gate.py --full-history
+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+EXIT=0

@@ -1,27 +1,30 @@
-# Forensic QA Proof Packet - KAN-901
+# KAN-901 Reality-Checker Verification Packet
 
-## Ticket Scope
-`KAN-901` (Stage 2): Daily Kanban, Cycles/Modules, Stickies/Docs, Editor AI, Custom Fields, Analytics, and Shortcuts (8 user-first guides + updated tests and doc links).
-- Worktree: `/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff`
-- Branch: `docs/user-first-overhaul`
-- Main Repo Commit Range: `5f61c53ff237c17c841ad8b2e7b7f655b63e9eee..783196cf`
+**Ticket:** KAN-901 - Stage 2 Daily Kanban, Cycles/Modules, Stickies/Docs, Editor AI, Custom Fields, Analytics, and Shortcuts (8 User-First Guides)
+**Source Commits:** `777fdf70b`, `c2f55128d`, `262dc4a41` (verified at `HEAD` `9d4168abcb3a623a96f3f24da9b2f8bdbd3f5df0`)
+**External Wiki Repo:** `https://github.com/ThumbsUp-HQ/kanban.wiki.git` (pushed `main` at `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`; Stage 2 overhaul commit `b3a53a0`)
 
-## Dual-Repo Diff Packaging
-`docs/qa/KAN-901/git-diff.patch` combines the main repository unified diff (`routes.tsx`, `YourWorkView.tsx`, `docsService.ts`, `HelpDrawer.tsx`, Python and Vitest tests, `wikiManifest.ts`) with the `thumbs-up-kanban.wiki/` unified diff covering all 8 new prefix-free Stage 2 guides and all 6 removed legacy Stage 2 pages.
+## Turn-1 Primary Source Files
 
-## Verification Summary
-- Delivered all 8 prefix-free Stage 2 guides (`Boards-Views-and-Swimlanes.md`, `Tickets-Subtasks-and-Activity.md`, `Cycles-Sprints-and-Modules.md`, `Sticky-Notes-and-Project-Docs.md`, `Markdown-Editor-Diagrams-and-AI-Autocomplete.md`, `Custom-Fields-and-Calculated-Metrics.md`, `Delivery-Analytics-and-Forecasting.md`, `Keyboard-Shortcuts-and-Command-Palette.md`) and removed the 6 replaced legacy Stage 2 filenames.
-- Reordered `Custom-Fields-and-Calculated-Metrics.md` so `## Three Ready-to-Copy Formula Recipes` appears before `### Choosing Between Execution Tiers` while keeping all 24 tested anchors (including `#choosing-between-execution-tiers`) intact.
-- Updated `docsService.ts:270` (`parseDocHref` `#` hash fallback) and `HelpDrawer.tsx:48` (and matching `DocsCenter.test.tsx` assertions) from legacy `'guide-custom-fields'` to canonical `'custom-fields-and-calculated-metrics'`.
-- Removed internal jargon (`ltree`, `FIM`, `database/models/knowledge.py`, `kanban/web/src/editor/MarkdownEditor.tsx`, `agent/sparkle/pipeline.py`) from `Sticky-Notes-and-Project-Docs.md` and `Markdown-Editor-Diagrams-and-AI-Autocomplete.md`.
-- Added all 6 superseded Stage 2 slugs to `superseded_and_pruned` and asserted all 15 Stage 2 human aliases via `resolve_alias_slug` and `build_manifest_chapter_anchors_map` in `test_check_docs_taxonomy.py`, complementing `DocsCenterImages.test.tsx`, `test_docs_custom_fields_guide.py`, and `test_docs_flow_telemetry_guide.py`.
-- Observed validation results in `build-check.txt` and `unit-test-results.txt`:
-  - `uv run python scripts/sync_wiki_bundle.py`: exit 0
-  - `uv run python -m scripts.check_docs_taxonomy`: exit 0 (0 violations)
-  - `uv run python -m scripts.check_no_dashes --all`: exit 0 (0 violations)
-  - Python DoD suite (`test_docs_custom_fields_guide.py`, `test_docs_flow_telemetry_guide.py`, `test_check_docs_taxonomy.py`, `test_wiki_bundle_sync.py`): `45 passed in 1.62s`
-  - Web DocsCenter suite (`pnpm --dir kanban/web test:unit src/features/docs-center`): `3 passed (3)` files / `158 passed (158)` tests
-  - Web Navigation suite (`routes.test.tsx`, `YourWorkView.test.tsx`): `2 passed (2)` files / `62 passed (62)` tests
-- Specialist Reviews:
-  - UI Specialist Review: N/A - Non-UI Documentation Ticket
-  - API Specialist Review: N/A - Non-API Ticket
+All 6 Turn-1 rows point to non-QA repository files with verified `<95`-line slices on `HEAD`:
+
+| File Path | Line Range | What to Verify |
+| :--- | :--- | :--- |
+| `kanban/web/src/app/routes.tsx` | `L1320-L1395` | `StudioDocLink` and `FieldHelpHint` links updated to `/docs/cycles-sprints-and-modules#cycles-vs-modules-in-30-seconds` |
+| `kanban/web/src/features/your-work/YourWorkView.tsx` | `L220-L245` | `Your Work Guide ->` link targeting `/docs/tickets-subtasks-and-activity#overview` |
+| `kanban/web/src/features/docs-center/docsService.ts` | `L262-L280` | `parseDocHref` `#anchor` fallback updated to canonical `'custom-fields-and-calculated-metrics'` |
+| `kanban/web/src/features/docs-center/HelpDrawer.tsx` | `L40-L60` | Default `HelpDrawer` slug updated to `'custom-fields-and-calculated-metrics'` |
+| `kanban/tests/test_docs_custom_fields_guide.py` | `L50-L140` | Taxonomy, formula-recipe ordering, dash check, and 24-anchor assertions for `custom-fields-and-calculated-metrics` |
+| `kanban/tests/test_docs_flow_telemetry_guide.py` | `L50-L115` | Taxonomy, markdown content, dash check, and anchor assertions for `delivery-analytics-and-forecasting` |
+
+## Note on Generated Bundle & External Wiki Repo
+- Generated `kanban/web/src/features/docs-center/wikiManifest.ts` is excluded from `docs/qa/KAN-901/git-diff.patch` to avoid embedding a 1.6MB generated bundle. It is deterministically regenerated by `scripts/sync_wiki_bundle.py` and verified byte-identical in `docs/qa/KAN-901/build-check.txt` and `docs/qa/KAN-901/wiki-sync-proof.txt`.
+- `thumbs-up-kanban.wiki/` lives in its separate pushed repository (`https://github.com/ThumbsUp-HQ/kanban.wiki.git` at `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`). Its Stage 2 chapter diff (8 new user-first guides and 6 removed legacy filenames) is recorded in `docs/qa/KAN-901/wiki-diff.patch` and `docs/qa/KAN-901/wiki-sync-proof.txt`.
+
+## Verification Summary & Proof Artifacts
+- `docs/qa/KAN-901/git-diff.patch`: Handwritten main-repo diff (`777fdf70b`, `c2f55128d`, `262dc4a41`, excluding generated `wikiManifest.ts` and external wiki files).
+- `docs/qa/KAN-901/wiki-diff.patch` & `docs/qa/KAN-901/wiki-sync-proof.txt`: External wiki Stage 2 diff from `b3a53a0` (14 files), pushed SHA `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`, `sync_wiki_bundle.py` parity (`IDENTICAL`), and `check_docs_taxonomy` (`0 violations`).
+- `docs/qa/KAN-901/unit-test-results.txt`: Fresh pytest (`-W error`, 4 test files) and Vitest (`src/features/docs-center`, `routes.test.tsx`, `YourWorkView.test.tsx`) runs pinned to `9d4168abcb3a623a96f3f24da9b2f8bdbd3f5df0`.
+- `docs/qa/KAN-901/build-check.txt`: Fresh `sync_wiki_bundle.py` parity, `check_docs_taxonomy`, `check_no_dashes --all`, `typecheck`, and `secret_scan_gate.py --full-history` pinned to `9d4168abcb3a623a96f3f24da9b2f8bdbd3f5df0`.
+- `docs/qa/KAN-901/api-specialist-review.md`: `Status: N/A - Non-API Ticket`.
+- `docs/qa/KAN-901/ui-specialist-review.md`: Reviewed separately via coordinator `ux-architect` specialist pass.

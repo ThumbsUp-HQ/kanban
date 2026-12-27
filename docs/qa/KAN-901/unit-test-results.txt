@@ -1,9 +1,12 @@
-=== KAN-901 Python Tests ===
+HEAD=9d4168abcb3a623a96f3f24da9b2f8bdbd3f5df0
+WIKI_HEAD=6b3a79b910210c6cca0a8e62d3316f83daeed8e7
+
+=== pytest: KAN-901 (with -W error) ===
 $ uv run pytest --noconftest -W error -v kanban/tests/test_docs_custom_fields_guide.py kanban/tests/test_docs_flow_telemetry_guide.py kanban/tests/docs/test_check_docs_taxonomy.py kanban/tests/test_wiki_bundle_sync.py
 ============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/.venv/bin/python
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-899-901-a7445d16/.venv/bin/python
 hypothesis profile 'default'
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-899-901-a7445d16
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
@@ -55,57 +58,29 @@ kanban/tests/test_wiki_bundle_sync.py::test_sync_wiki_bundle_execution PASSED [ 
 kanban/tests/test_wiki_bundle_sync.py::test_feature_comparison_day2_clean_and_synced PASSED [ 97%]
 kanban/tests/test_wiki_bundle_sync.py::test_kan_563_config_env_vars_and_manifest_sync PASSED [100%]
 
-============================== 45 passed in 1.62s ==============================
+============================== 45 passed in 1.83s ==============================
+EXIT=0
 
-[exit_code=0]
+=== vitest: KAN-901 docs-center + routes + YourWorkView ===
+$ pnpm --dir kanban/web test:unit src/features/docs-center src/app/routes.test.tsx src/features/your-work/YourWorkView.test.tsx
 
-=== KAN-901 Web DocsCenter Suite ===
-$ pnpm --dir kanban/web test:unit src/features/docs-center
-
-> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
-> vitest run src/features/docs-center
+> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-899-901-a7445d16/kanban/web
+> vitest run src/features/docs-center src/app/routes.test.tsx src/features/your-work/YourWorkView.test.tsx
 
 
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-899-901-a7445d16/kanban/web
 
- ✓ src/features/docs-center/__tests__/DocsCenterImages.test.tsx (24 tests) 214ms
+ ✓ src/features/docs-center/__tests__/DocsCenterImages.test.tsx (24 tests) 290ms
+ ✓ src/features/your-work/YourWorkView.test.tsx (20 tests) 512ms
+stderr | src/features/docs-center/__tests__/DocsA11yAudit.test.tsx > KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Remediation (Docs & Shell) > removes contradicting aria-label and nested role="button" on Mermaid mobile triggers and labels Mermaid textarea
+DOMPurify: USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR. Do not use these options together.
+
+ ✓ src/features/docs-center/__tests__/DocsA11yAudit.test.tsx (12 tests) 1786ms
+   ✓ KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Remediation (Docs & Shell) (12)
+     ✓ implements WAI-ARIA 1.2 combobox and keyboard navigation on DocsCenterPage search 678ms
+     ✓ covers ResizeObserver header measurement, resize fallback, table ResizeObserver, depth cap, and combobox re-focus 466ms
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
- ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (67 tests) 7298ms
-   ✓ DocsCenter & Help System (KAN-16) (67)
-     ✓ DocsCenterPage Component (13)
-       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 408ms
-     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (30)
-       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 927ms
-       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 962ms
-       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1775ms
- ✓ src/features/docs-center/DocsCenter.test.tsx (67 tests) 7603ms
-   ✓ DocsCenter & Help System (KAN-16) (67)
-     ✓ DocsCenterPage Component (13)
-       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 416ms
-     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (30)
-       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 951ms
-       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 992ms
-       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1853ms
-
- Test Files  3 passed (3)
-      Tests  158 passed (158)
-   Start at  01:27:13
-   Duration  8.69s (tests 85%, environment 11%, import 3%, transform 1%)
-
-
-[exit_code=0]
-
-=== KAN-901 Web Routes & YourWork Navigation Suite ===
-$ pnpm --dir kanban/web test:unit src/app/routes.test.tsx src/features/your-work/YourWorkView.test.tsx
-
-> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
-> vitest run src/app/routes.test.tsx src/features/your-work/YourWorkView.test.tsx
-
-
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
-
- ✓ src/features/your-work/YourWorkView.test.tsx (20 tests) 368ms
 stderr | src/app/routes.test.tsx > routes and AppShell integration > renders AppShell with sidebar items, breadcrumb, and layout=board selection
 An update to FilterDisplayBar inside a test was not wrapped in act(...).
 
@@ -268,16 +243,16 @@ This ensures that you're testing the behavior the user would see in the browser.
 
 stderr | src/app/routes.test.tsx > routes and AppShell integration > renders EntityAvatar (letters, emoji, image) without hardcoded lightning emoji and opens Board via stretched card link (KAN-566)
 TypeError: Cannot read properties of undefined (reading 'toLowerCase')
-    at /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web/src/features/views/issueFilterCookie.ts:399:23
+    at /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-899-901-a7445d16/kanban/web/src/features/views/issueFilterCookie.ts:399:23
     at Array.filter (<anonymous>)
-    at classifyStateFilterPreset (/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web/src/features/views/issueFilterCookie.ts:398:42)
-    at /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web/src/features/views/StateFilterPopover.tsx:97:11
-    at updateMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:9179:19)
-    at Object.useMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:29154:18)
-    at process.env.NODE_ENV.exports.useMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/node_modules/.pnpm/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
-    at StateFilterPopover (/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web/src/features/views/StateFilterPopover.tsx:96:26)
-    at Object.react_stack_bottom_frame (/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:28571:20)
-    at renderWithHooks (/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:8030:22) {
+    at classifyStateFilterPreset (/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-899-901-a7445d16/kanban/web/src/features/views/issueFilterCookie.ts:398:42)
+    at /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-899-901-a7445d16/kanban/web/src/features/views/StateFilterPopover.tsx:97:11
+    at updateMemo (/home/adamoutler/kanban/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:9179:19)
+    at Object.useMemo (/home/adamoutler/kanban/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:29154:18)
+    at process.env.NODE_ENV.exports.useMemo (/home/adamoutler/kanban/node_modules/.pnpm/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+    at StateFilterPopover (/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-899-901-a7445d16/kanban/web/src/features/views/StateFilterPopover.tsx:96:26)
+    at Object.react_stack_bottom_frame (/home/adamoutler/kanban/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:28571:20)
+    at renderWithHooks (/home/adamoutler/kanban/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:8030:22) {
   [stack]: [Getter/Setter],
   [message]: "Cannot read properties of undefined (reading 'toLowerCase')"
 }
@@ -287,16 +262,16 @@ The above error occurred in the <StateFilterPopover> component.
 React will try to recreate this component tree from scratch using the error boundary you provided, RenderErrorBoundary.
 
 React Router caught the following error during render TypeError: Cannot read properties of undefined (reading 'toLowerCase')
-    at /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web/src/features/views/issueFilterCookie.ts:399:23
+    at /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-899-901-a7445d16/kanban/web/src/features/views/issueFilterCookie.ts:399:23
     at Array.filter (<anonymous>)
-    at classifyStateFilterPreset (/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web/src/features/views/issueFilterCookie.ts:398:42)
-    at /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web/src/features/views/StateFilterPopover.tsx:97:11
-    at updateMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:9179:19)
-    at Object.useMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:29154:18)
-    at process.env.NODE_ENV.exports.useMemo (/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/node_modules/.pnpm/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
-    at StateFilterPopover (/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web/src/features/views/StateFilterPopover.tsx:96:26)
-    at Object.react_stack_bottom_frame (/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:28571:20)
-    at renderWithHooks (/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:8030:22)
+    at classifyStateFilterPreset (/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-899-901-a7445d16/kanban/web/src/features/views/issueFilterCookie.ts:398:42)
+    at /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-899-901-a7445d16/kanban/web/src/features/views/StateFilterPopover.tsx:97:11
+    at updateMemo (/home/adamoutler/kanban/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:9179:19)
+    at Object.useMemo (/home/adamoutler/kanban/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:29154:18)
+    at process.env.NODE_ENV.exports.useMemo (/home/adamoutler/kanban/node_modules/.pnpm/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+    at StateFilterPopover (/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-899-901-a7445d16/kanban/web/src/features/views/StateFilterPopover.tsx:96:26)
+    at Object.react_stack_bottom_frame (/home/adamoutler/kanban/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:28571:20)
+    at renderWithHooks (/home/adamoutler/kanban/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:8030:22)
 
 stderr | src/app/routes.test.tsx > routes and AppShell integration > preserves IssuesWorkspaceRoute in background when ?peek= is set and triggers create modal on ?create=1
 Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
@@ -373,19 +348,45 @@ Attempted to synchronously unmount a root while React was already rendering. Rea
 stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
 Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
 
- ✓ src/app/routes.test.tsx (42 tests) 4356ms
+stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > renders WorkspaceHomeView active automation level strip, handles dismiss persistence, and works without QueryClientProvider (KAN-897)
+An update to WorkspaceHomeInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/app/routes.test.tsx (43 tests) 5440ms
    ✓ routes and AppShell integration (15)
-     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 557ms
-     ✓ renders various project routes, auth routes, and dev story routes 634ms
-   ✓ IssuesWorkspaceRoute (27)
-     ✓ KAN-11: Drafts empty-state CTA link and Mcp redirects (4)
-       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 701ms
+     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 526ms
+     ✓ renders various project routes, auth routes, and dev story routes 774ms
+   ✓ IssuesWorkspaceRoute (28)
+     ✓ KAN-11: Drafts empty-state CTA link and Mcp redirects (5)
+       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 907ms
+ ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (67 tests) 9862ms
+   ✓ DocsCenter & Help System (KAN-16) (67)
+     ✓ DocsCenterPage Component (13)
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 504ms
+     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (30)
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 1152ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1260ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 2337ms
+ ✓ src/features/docs-center/DocsCenter.test.tsx (67 tests) 10030ms
+   ✓ DocsCenter & Help System (KAN-16) (67)
+     ✓ DocsCenterPage Component (13)
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 499ms
+     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (30)
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 1172ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1264ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 2387ms
 
- Test Files  2 passed (2)
-      Tests  62 passed (62)
-   Start at  01:27:23
-   Duration  6.39s (tests 64%, environment 18%, import 12%, transform 7%)
+ Test Files  6 passed (6)
+      Tests  233 passed (233)
+   Start at  23:21:20
+   Duration  11.91s (tests 68%, environment 14%, transform 11%, import 6%)
 
-
-[exit_code=0]
-
+EXIT=0
