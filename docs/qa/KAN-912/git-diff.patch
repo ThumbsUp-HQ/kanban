@@ -299,10 +299,10 @@ index 000000000..22ff40c6c
 +    TO kanban_app, app_rls_reader, kanban_migrator;
 diff --git a/database/migrations/sql/p6_69_harden_system_settings_and_rls_gucs.up.sql b/database/migrations/sql/p6_69_harden_system_settings_and_rls_gucs.up.sql
 new file mode 100644
-index 000000000..6512c31ee
+index 000000000..293c3672d
 --- /dev/null
 +++ b/database/migrations/sql/p6_69_harden_system_settings_and_rls_gucs.up.sql
-@@ -0,0 +1,440 @@
+@@ -0,0 +1,447 @@
 +-- Copyright 2026 Kanban Platform Contributors
 +-- Apache-2.0 License. See LICENSE for details.
 +-- KAN-912 (KB-LEMMA-RLS-02):
@@ -396,9 +396,9 @@ index 000000000..6512c31ee
 +$$;
 +
 +ALTER FUNCTION kb_auth.system_settings_get() OWNER TO kb_auth_owner;
-+REVOKE ALL ON FUNCTION kb_auth.system_settings_get() FROM PUBLIC;
++REVOKE ALL ON FUNCTION kb_auth.system_settings_get() FROM PUBLIC, app_rls_reader, kanban_relay;
 +GRANT EXECUTE ON FUNCTION kb_auth.system_settings_get()
-+    TO kanban_app, app_rls_reader, kanban_migrator;
++    TO kanban_app, kanban_migrator;
 +
 +CREATE OR REPLACE FUNCTION kb_auth.system_settings_upsert(
 +    p_enable_issue_export BOOLEAN,
@@ -617,6 +617,13 @@ index 000000000..6512c31ee
 +        END;
 +    END IF;
 +
++    -- Token scope enforcement contract:
++    --   - Non-empty app.token_scopes (including 'session', OAuth/PAT scopes, 'NONE',
++    --     whitespace, or unknown scopes) is parsed strictly via app_parse_token_scope_mask().
++    --   - Empty app.token_scopes ('') fails closed for OBO agent sessions, ephemeral script
++    --     sessions, and AGENT principals; bare internal RLSContext(principal_id, workspace_id)
++    --     human USER calls without token scopes rely on ERA + credential boundary GUCs
++    --     (API/PAT auth layers always emit explicit scopes or 'NONE' before SQL binding).
 +    v_scopes_raw := current_setting('app.token_scopes', true);
 +    IF v_scopes_raw IS NOT NULL AND v_scopes_raw <> '' THEN
 +        v_scope_mask := public.app_parse_token_scope_mask(v_scopes_raw);
@@ -778,7 +785,7 @@ index 000000000..56befefe8
 +    """Revert p6_69_harden_system_settings_and_rls_gucs migration."""
 +    execute_sql_file("p6_69_harden_system_settings_and_rls_gucs.down.sql")
 diff --git a/database/rls/catalog_inspector.py b/database/rls/catalog_inspector.py
-index a196dfb50..3a10dcbef 100644
+index a196dfb50..e3f7ccb7d 100644
 --- a/database/rls/catalog_inspector.py
 +++ b/database/rls/catalog_inspector.py
 @@ -1,6 +1,6 @@
@@ -836,7 +843,7 @@ index a196dfb50..3a10dcbef 100644
  SAFE_SEARCH_PATH_SCHEMAS: Final[frozenset[str]] = frozenset(
      {"pg_catalog", "public", "kb_auth", "kb_infra"}
  )
-@@ -52,6 +69,90 @@ EXPECTED_RLS_GUCS: Final[tuple[str, ...]] = (
+@@ -52,6 +69,103 @@ EXPECTED_RLS_GUCS: Final[tuple[str, ...]] = (
      "app.credential_capability_mask",
  )
  
@@ -911,23 +918,36 @@ index a196dfb50..3a10dcbef 100644
 +    }
 +)
 +_CIPHERTEXT_PREFIXES: Final[tuple[str, ...]] = ("wrapped_", "encrypted_")
-+_PROSRC_SELECT_SECRET_RE: Final[re.Pattern[str]] = re.compile(
-+    r"\bselect\b[\s\S]{0,600}?\b([a-z_][a-z0-9_]*(?:_salt|_secret|_hash|_key))\b",
++_BENIGN_KEY_SUFFIXES: Final[tuple[str, ...]] = (
++    "_storage_key",
++    "_metric_key",
++    "_project_key",
++)
++_BOOLEAN_FLAG_PREFIXES: Final[tuple[str, ...]] = ("is_", "has_", "can_read_", "v_can_read_")
++_SQL_IDENT_RE: Final[re.Pattern[str]] = re.compile(
++    r"\b([a-z_][a-z0-9_]*)\b(?!\s*\.)",
 +    re.IGNORECASE,
 +)
++_SAFE_GUC_LITERAL_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9_.-]{1,64}$")
++_DOLLAR_TAG_RE: Final[re.Pattern[str]] = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
 +_PROSRC_AUTH_GUARD_MARKERS: Final[tuple[str, ...]] = (
 +    "app_principal_is_active_server_admin(",
 +    "app_principal_has_role(",
 +    "app_has_object_capability(",
 +    "kb_auth_can_access_workspace(",
 +    "app_current_aal_level(",
-+    "current_setting('app.aal_level'",
++)
++_PROSRC_AAL2_THRESHOLD_RE: Final[re.Pattern[str]] = re.compile(
++    r"(?:>=|<=|<|>)\s*2\b|>\s*1\b",
++)
++_PROSRC_GUARD_CONTROL_RE: Final[re.Pattern[str]] = re.compile(
++    r"\b(?:if|elsif|when|where|raise|return)\b",
 +)
 +
  
  @dataclass(frozen=True, slots=True)
  class RlsPolicyEntry:
-@@ -85,6 +186,7 @@ class RlsTableSnapshot:
+@@ -85,6 +199,7 @@ class RlsTableSnapshot:
      kanban_app_privileges: tuple[str, ...]
      app_rls_reader_privileges: tuple[str, ...]
      policies: tuple[RlsPolicyEntry, ...]
@@ -935,7 +955,7 @@ index a196dfb50..3a10dcbef 100644
  
  
  @dataclass(frozen=True, slots=True)
-@@ -111,6 +213,10 @@ class SecurityDefinerFuncSnapshot:
+@@ -111,6 +226,10 @@ class SecurityDefinerFuncSnapshot:
      proconfig: tuple[str, ...]
      pinned_search_path: bool
      public_can_execute: bool
@@ -946,7 +966,7 @@ index a196dfb50..3a10dcbef 100644
  
  
  @dataclass(frozen=True, slots=True)
-@@ -152,6 +258,190 @@ def is_pinned_safe_search_path(proconfig: tuple[str, ...] | list[str] | None) ->
+@@ -152,6 +271,306 @@ def is_pinned_safe_search_path(proconfig: tuple[str, ...] | list[str] | None) ->
      return False
  
  
@@ -1026,11 +1046,72 @@ index a196dfb50..3a10dcbef 100644
 +    norm = col_name.strip().strip('"').lower()
 +    if not norm or norm in _BENIGN_KEY_OR_HASH_NAMES:
 +        return False
-+    if norm.endswith("_storage_key") or norm.startswith(_CIPHERTEXT_PREFIXES):
++    if norm.endswith(_BENIGN_KEY_SUFFIXES) or norm.startswith(
++        (*_CIPHERTEXT_PREFIXES, *_BOOLEAN_FLAG_PREFIXES)
++    ):
 +        return False
 +    if norm in _EXACT_SECRET_COLUMN_NAMES:
 +        return True
 +    return any(fnmatch.fnmatch(norm, pat) for pat in _SECRET_COLUMN_PATTERNS)
++
++
++_SELECT_STOP_WORDS: Final[frozenset[str]] = frozenset(
++    {"from", "where", "union", "intersect", "except"}
++)
++
++
++def _scan_projection_clause(
++    stripped_src: str,
++    tokens: list[re.Match[str]],
++    start_tok_idx: int,
++    clause_word: str,
++) -> tuple[str | None, int]:
++    """Scan one `SELECT` or `RETURNING` projection list; return `(proj_or_none, next_idx)`."""
++    clause_start = tokens[start_tok_idx].end()
++    depth = 0
++    has_into = False
++    end_pos = len(stripped_src)
++    stop_words = _SELECT_STOP_WORDS if clause_word == "select" else frozenset()
++    scan = start_tok_idx + 1
++    while scan < len(tokens):
++        tval = tokens[scan].group(0).lower()
++        if tval == "(":
++            depth += 1
++        elif tval == ")":
++            if depth == 0:
++                end_pos = tokens[scan].start()
++                break
++            depth -= 1
++        elif depth == 0 and tval == "into":
++            has_into = True
++            if clause_word == "returning":
++                end_pos = tokens[scan].start()
++                break
++        elif depth == 0 and (tval == ";" or tval in stop_words):
++            end_pos = tokens[scan].start()
++            break
++        scan += 1
++    if has_into:
++        return None, scan + 1
++    proj = stripped_src[clause_start:end_pos].strip()
++    return (proj or None), scan + 1
++
++
++def _extract_prosrc_return_projections(stripped_src: str) -> tuple[str, ...]:
++    """Extract top-level `SELECT <proj> FROM` (excluding `INTO`) and `RETURNING <proj>` slices."""
++    projections: list[str] = []
++    tokens = list(re.finditer(r"[A-Za-z_][A-Za-z0-9_]*|[();]", stripped_src))
++    idx = 0
++    tok_count = len(tokens)
++    while idx < tok_count:
++        word = tokens[idx].group(0).lower()
++        if word not in ("select", "returning"):
++            idx += 1
++            continue
++        proj, idx = _scan_projection_clause(stripped_src, tokens, idx, word)
++        if proj is not None:
++            projections.append(proj)
++    return tuple(projections)
 +
 +
 +def classify_secret_return_columns(
@@ -1039,27 +1120,52 @@ index a196dfb50..3a10dcbef 100644
 +) -> tuple[str, ...]:
 +    """Identify secret-named output columns (`*_salt`, `*_secret`, `*_hash`, `*_key`).
 +
-+    Inspects declared `OUT`/`TABLE` return columns first, and when a function returns a
-+    scalar/anonymous type (`return_columns` empty), also inspects `SELECT` projections in
-+    `prosrc` for secret-named identifiers.
++    Inspects declared `OUT`/`TABLE` return columns AND all returned `SELECT` / `RETURNING`
++    projections in `prosrc` (catching aliased secret columns such as
++    `SELECT s.fake_env_decoy_salt AS decoy_val` and multi-column projections containing
++    benign `*_hash` / `*_key` identifiers ahead of a secret column).
 +    """
 +    matched: list[str] = [
 +        col.strip().strip('"').lower() for col in return_columns if _is_secret_identifier(col)
 +    ]
-+    if not return_columns and prosrc:
-+        for m in _PROSRC_SELECT_SECRET_RE.finditer(prosrc):
-+            cand = m.group(1).lower()
-+            if _is_secret_identifier(cand) and cand not in matched:
-+                matched.append(cand)
++    if prosrc:
++        stripped = _strip_sql_comments_outside_quotes(prosrc)
++        for projection in _extract_prosrc_return_projections(stripped):
++            for ident_match in _SQL_IDENT_RE.finditer(projection):
++                cand = ident_match.group(1).lower()
++                if _is_secret_identifier(cand) and cand not in matched:
++                    matched.append(cand)
 +    return tuple(dict.fromkeys(matched))
 +
 +
-+def _consume_quoted_sql_literal(src: str, start_idx: int, quote_ch: str) -> tuple[str, int] | None:
++def _is_escape_string_prefix(src: str, quote_idx: int) -> bool:
++    if quote_idx <= 0 or src[quote_idx - 1] not in ("e", "E"):
++        return False
++    if quote_idx == 1:
++        return True
++    prev_ch = src[quote_idx - 2]
++    return not (prev_ch.isalnum() or prev_ch == "_")
++
++
++def _consume_quoted_sql_literal(
++    src: str,
++    start_idx: int,
++    quote_ch: str,
++    *,
++    is_escape_str: bool = False,
++) -> tuple[str, int] | None:
 +    buf: list[str] = [quote_ch]
 +    idx = start_idx + 1
 +    limit = len(src)
 +    while idx < limit:
 +        ch = src[idx]
++        if is_escape_str and ch == "\\":
++            if idx + 1 >= limit:
++                return None
++            buf.append(ch)
++            buf.append(src[idx + 1])
++            idx += 2
++            continue
 +        if ch == quote_ch:
 +            if idx + 1 < limit and src[idx + 1] == quote_ch:
 +                buf.append(quote_ch)
@@ -1068,12 +1174,26 @@ index a196dfb50..3a10dcbef 100644
 +                continue
 +            buf.append(quote_ch)
 +            rendered = "".join(buf)
-+            if quote_ch == "'" and "(" in rendered:
++            if quote_ch == "'":
++                inner = rendered[1:-1]
++                if not is_escape_str and _SAFE_GUC_LITERAL_RE.fullmatch(inner):
++                    return rendered, idx + 1
 +                return "'<str>'", idx + 1
 +            return rendered, idx + 1
 +        buf.append(ch)
 +        idx += 1
 +    return None
++
++
++def _consume_dollar_quoted_literal(src: str, start_idx: int) -> int | None:
++    m = _DOLLAR_TAG_RE.match(src, start_idx)
++    if m is None:
++        return None
++    tag = m.group(0)
++    close_idx = src.find(tag, m.end())
++    if close_idx < 0:
++        return None
++    return close_idx + len(tag)
 +
 +
 +def _consume_sql_block_comment(src: str, start_idx: int) -> int | None:
@@ -1093,7 +1213,7 @@ index a196dfb50..3a10dcbef 100644
 +
 +
 +def _strip_sql_comments_outside_quotes(prosrc: str) -> str:
-+    """Strip `--` and nested `/* ... */` SQL comments without mutating quoted literals."""
++    """Strip SQL comments and redact string literals (`'...'`, `E'...'`, `$tag$...$tag$`)."""
 +    out: list[str] = []
 +    idx = 0
 +    limit = len(prosrc)
@@ -1111,8 +1231,16 @@ index a196dfb50..3a10dcbef 100644
 +            idx = end_idx
 +            continue
 +        ch = prosrc[idx]
++        if ch == "$" and _DOLLAR_TAG_RE.match(prosrc, idx) is not None:
++            end_idx = _consume_dollar_quoted_literal(prosrc, idx)
++            if end_idx is None:
++                return ""
++            out.append("'<str>'")
++            idx = end_idx
++            continue
 +        if ch in ("'", '"'):
-+            quoted = _consume_quoted_sql_literal(prosrc, idx, ch)
++            is_esc = ch == "'" and _is_escape_string_prefix(prosrc, idx)
++            quoted = _consume_quoted_sql_literal(prosrc, idx, ch, is_escape_str=is_esc)
 +            if quoted is None:
 +                return ""
 +            lit_text, idx = quoted
@@ -1124,20 +1252,28 @@ index a196dfb50..3a10dcbef 100644
 +
 +
 +def has_prosrc_auth_guard(prosrc: str | None) -> bool:
-+    """Return True iff uncommented function source contains an explicit auth/role/AAL2 guard."""
++    """Return True iff uncommented, unquoted function source contains an active auth/AAL2 guard."""
 +    if not prosrc:
 +        return False
 +    stripped = _strip_sql_comments_outside_quotes(prosrc)
 +    if not stripped:
 +        return False
 +    lowered = " ".join(stripped.lower().split())
-+    return any(marker in lowered for marker in _PROSRC_AUTH_GUARD_MARKERS)
++    if not _PROSRC_GUARD_CONTROL_RE.search(lowered):
++        return False
++    if any(marker in lowered for marker in _PROSRC_AUTH_GUARD_MARKERS):
++        return True
++    return (
++        "current_setting('app.aal_level'" in lowered
++        and bool(_PROSRC_AAL2_THRESHOLD_RE.search(lowered))
++        and bool(re.search(r"\b(?:if|elsif|case|raise)\b", lowered))
++    )
 +
 +
  _TABLES_QUERY: Final[str] = """
  SELECT
      n.nspname AS schema_name,
-@@ -171,7 +461,11 @@ SELECT
+@@ -171,7 +590,11 @@ SELECT
      has_table_privilege('app_rls_reader', c.oid, 'SELECT') AS rdr_sel,
      has_table_privilege('app_rls_reader', c.oid, 'INSERT') AS rdr_ins,
      has_table_privilege('app_rls_reader', c.oid, 'UPDATE') AS rdr_upd,
@@ -1150,7 +1286,7 @@ index a196dfb50..3a10dcbef 100644
  FROM pg_class c
  JOIN pg_namespace n ON n.oid = c.relnamespace
  LEFT JOIN pg_inherits inh ON inh.inhrelid = c.oid
-@@ -233,10 +527,20 @@ SELECT
+@@ -233,10 +656,20 @@ SELECT
      n.nspname AS schema_name,
      p.proname AS func_name,
      pg_get_function_identity_arguments(p.oid) AS identity_args,
@@ -1172,7 +1308,7 @@ index a196dfb50..3a10dcbef 100644
  FROM pg_proc p
  JOIN pg_namespace n ON n.oid = p.pronamespace
  WHERE p.prosecdef
-@@ -264,15 +568,11 @@ SELECT
+@@ -264,15 +697,11 @@ SELECT
          JOIN pg_roles pr ON pr.oid = rt.oid
          WHERE pr.rolsuper OR pr.rolbypassrls
      ) AS owner_bypasses_rls,
@@ -1190,7 +1326,7 @@ index a196dfb50..3a10dcbef 100644
      ) AS app_accessible
  FROM pg_class c
  JOIN pg_namespace n ON n.oid = c.relnamespace
-@@ -300,6 +600,14 @@ def _collect_privs(
+@@ -300,6 +729,14 @@ def _collect_privs(
      return tuple(privs)
  
  
@@ -1205,7 +1341,7 @@ index a196dfb50..3a10dcbef 100644
  async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
      """Inspect live PostgreSQL catalog metadata for RLS policies, roles, views, and SECDEFs."""
      conn = await session.connection()
-@@ -346,6 +654,7 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
+@@ -346,6 +783,7 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
                  kanban_app_privileges=_collect_privs(row_dict, "app"),
                  app_rls_reader_privileges=_collect_privs(row_dict, "rdr"),
                  policies=tuple(policies_by_table.get(tbl_name, ())),
@@ -1213,7 +1349,7 @@ index a196dfb50..3a10dcbef 100644
              )
          )
  
-@@ -365,7 +674,14 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
+@@ -365,7 +803,14 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
      secdef_rows = (await conn.execute(text(_SECDEF_QUERY))).mappings().all()
      secdef_funcs: list[SecurityDefinerFuncSnapshot] = []
      for sr in secdef_rows:
@@ -1228,7 +1364,7 @@ index a196dfb50..3a10dcbef 100644
          secdef_funcs.append(
              SecurityDefinerFuncSnapshot(
                  schema_name=str(sr["schema_name"]),
-@@ -376,6 +692,10 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
+@@ -376,6 +821,10 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
                  proconfig=proconfig_tuple,
                  pinned_search_path=is_pinned_safe_search_path(proconfig_tuple),
                  public_can_execute=bool(sr["public_can_execute"]),
@@ -1239,7 +1375,7 @@ index a196dfb50..3a10dcbef 100644
              )
          )
  
-@@ -386,7 +706,9 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
+@@ -386,7 +835,9 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
              view_name=str(vr["view_name"]),
              owner_role=str(vr["owner_role"]),
              owner_bypasses_rls=bool(vr["owner_bypasses_rls"]),
@@ -1252,10 +1388,10 @@ index a196dfb50..3a10dcbef 100644
          )
 diff --git a/database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py b/database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py
 new file mode 100644
-index 000000000..91655430c
+index 000000000..db6875542
 --- /dev/null
 +++ b/database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,478 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Migration lifecycle and RLS/AAL2 security test for p6_69_harden_system_settings_and_rls_gucs."""
@@ -1519,23 +1655,23 @@ index 000000000..91655430c
 +        assert sa_get is not None
 +        assert sa_get["fake_env_decoy_salt"] == "e" * 64
 +
-+    # 5. app_rls_reader NEVER executes upsert and NEVER sees fake_env_decoy_salt even at SA + AAL2
-+    async with conn.transaction():
-+        await conn.execute("SET LOCAL ROLE app_rls_reader")
-+        await conn.execute("SELECT set_config('app.principal_id', $1, true)", str(ids.sa_id))
-+        await conn.execute("SELECT set_config('app.aal_level', '2', true)")
-+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
-+            async with conn.transaction():
-+                await conn.fetch(
-+                    "SELECT * FROM kb_auth.system_settings_upsert("
-+                    "true, true, 'deny', '[]'::jsonb, $1, true, $2)",
-+                    ids.sa_id,
-+                    "f" * 64,
-+                )
-+        rdr_get = await conn.fetchrow("SELECT * FROM kb_auth.system_settings_get()")
-+        assert rdr_get is not None
-+        assert rdr_get["fake_env_decoy_enabled"] is True
-+        assert rdr_get["fake_env_decoy_salt"] == ""
++    # 5. app_rls_reader and kanban_relay NEVER execute upsert OR get even at SA + AAL2
++    for denied_role in ("app_rls_reader", "kanban_relay"):
++        async with conn.transaction():
++            await conn.execute(f"SET LOCAL ROLE {denied_role}")
++            await conn.execute("SELECT set_config('app.principal_id', $1, true)", str(ids.sa_id))
++            await conn.execute("SELECT set_config('app.aal_level', '2', true)")
++            with pytest.raises(asyncpg.InsufficientPrivilegeError):
++                async with conn.transaction():
++                    await conn.fetch(
++                        "SELECT * FROM kb_auth.system_settings_upsert("
++                        "true, true, 'deny', '[]'::jsonb, $1, true, $2)",
++                        ids.sa_id,
++                        "f" * 64,
++                    )
++            with pytest.raises(asyncpg.InsufficientPrivilegeError):
++                async with conn.transaction():
++                    await conn.fetchrow("SELECT * FROM kb_auth.system_settings_get()")
 +
 +
 +async def _verify_capability_guc_hardening(conn: asyncpg.Connection, ids: _SeedIds) -> None:
@@ -1705,16 +1841,17 @@ index 000000000..91655430c
 +        assert len(down_owners) == 2
 +        assert all(r["owner_role"] == "kb_auth_owner" for r in down_owners)
 +
-+        # 3. Re-upgrade back to p6_69 re-enforces schema boundary, AAL2 & salt redaction
++        # 3. Re-upgrade back to p6_69 re-enforces schema/EXECUTE ACL, AAL2 & salt redaction
 +        await harness.upgrade("p6_69_harden_system_settings_and_rls_gucs")
 +        conn_reup = await asyncpg.connect(
 +            user=harness.user, database=harness.db_name, host=harness.socket_dir
 +        )
 +        try:
-+            async with conn_reup.transaction():
-+                await conn_reup.execute("SET LOCAL ROLE app_rls_reader")
-+                with pytest.raises(asyncpg.InsufficientPrivilegeError):
-+                    await conn_reup.fetchrow("SELECT * FROM kb_auth.system_settings_get()")
++            for denied_role in ("app_rls_reader", "kanban_relay"):
++                async with conn_reup.transaction():
++                    await conn_reup.execute(f"SET LOCAL ROLE {denied_role}")
++                    with pytest.raises(asyncpg.InsufficientPrivilegeError):
++                        await conn_reup.fetchrow("SELECT * FROM kb_auth.system_settings_get()")
 +
 +            async with conn_reup.transaction():
 +                await conn_reup.execute("SET LOCAL ROLE kanban_app")
@@ -1734,7 +1871,7 @@ index 000000000..91655430c
 +        finally:
 +            await conn_reup.close()
 diff --git a/kanban/security/lemmas/drt.py b/kanban/security/lemmas/drt.py
-index e99e4dce8..9c52de2ec 100644
+index e99e4dce8..4ad39854a 100644
 --- a/kanban/security/lemmas/drt.py
 +++ b/kanban/security/lemmas/drt.py
 @@ -1,20 +1,48 @@
@@ -1988,7 +2125,7 @@ index e99e4dce8..9c52de2ec 100644
  _CANONICAL_UUIDS: Final[tuple[uuid.UUID, ...]] = (
      uuid.UUID("00000000-0000-7000-8000-000000000000"),
      uuid.UUID("00000000-0000-7000-8000-000000000001"),
-@@ -213,21 +341,166 @@ _SCOPE_KEYS: Final[tuple[str, ...]] = tuple(sorted(SCOPE_CAPABILITY_MAP))
+@@ -213,21 +341,181 @@ _SCOPE_KEYS: Final[tuple[str, ...]] = tuple(sorted(SCOPE_CAPABILITY_MAP))
  _TOOL_NAMES: Final[tuple[str, ...]] = tuple(sorted(TOOL_REQUIRED_CAPABILITIES))
  
  
@@ -2083,6 +2220,18 @@ index e99e4dce8..9c52de2ec 100644
 +    multiline_file.write_bytes(b"line1\nline2\n")
 +    multiline_file.chmod(0o600)
 +
++    nel_file = root / "nel_secret"
++    nel_file.write_bytes("line1\x85line2\n".encode())
++    nel_file.chmod(0o600)
++
++    lsep_file = root / "lsep_secret"
++    lsep_file.write_bytes("line1\u2028line2\n".encode())
++    lsep_file.chmod(0o600)
++
++    psep_file = root / "psep_secret"
++    psep_file.write_bytes("line1\u2029line2\n".encode())
++    psep_file.chmod(0o600)
++
 +    oversize_file = root / "oversize_secret"
 +    oversize_file.write_bytes(b"x" * (int(dsn_mod.MAX_SECRET_FILE_BYTES) + 16))
 +    oversize_file.chmod(0o600)
@@ -2096,6 +2245,9 @@ index e99e4dce8..9c52de2ec 100644
 +        "empty": empty_file,
 +        "nul": nul_file,
 +        "multiline": multiline_file,
++        "nel": nel_file,
++        "lsep": lsep_file,
++        "psep": psep_file,
 +        "oversize": oversize_file,
 +        "symlink": symlink_file,
 +        "missing": root / "nonexistent_secret",
@@ -2161,7 +2313,7 @@ index e99e4dce8..9c52de2ec 100644
          "cidr_allowed": live_allowed,
      }
      return env, _eval_lemma_holds(spec, env)
-@@ -252,8 +525,13 @@ def _oracle_obo_effective_caps(
+@@ -252,8 +540,13 @@ def _oracle_obo_effective_caps(
      spec: LemmaSpec, vec: DrtVector
  ) -> tuple[dict[str, AssignmentValue], bool]:
      h_mask, a_mask, scope_idx, b_mask, h_active_i, is_obo_i, a_active_i, proj_idx, allow_mask = vec
@@ -2177,7 +2329,7 @@ index e99e4dce8..9c52de2ec 100644
      human_active = bool(h_active_i)
      is_obo = bool(is_obo_i)
      agent_active = bool(a_active_i)
-@@ -261,13 +539,15 @@ def _oracle_obo_effective_caps(
+@@ -261,13 +554,15 @@ def _oracle_obo_effective_caps(
      proj_set = frozenset(_CANONICAL_UUIDS[i] for i in range(4) if (allow_mask >> i) & 1)
      boundary = CredentialBoundary(
          scope_tier="project",
@@ -2195,7 +2347,7 @@ index e99e4dce8..9c52de2ec 100644
          live_caps = 0
      else:
          base = (h_mask & a_mask & tok_mask) if is_obo else (h_mask & tok_mask)
-@@ -290,33 +570,146 @@ def _oracle_obo_effective_caps(
+@@ -290,33 +585,140 @@ def _oracle_obo_effective_caps(
      return env, _eval_lemma_holds(spec, env)
  
  
@@ -2238,11 +2390,9 @@ index e99e4dce8..9c52de2ec 100644
 +    scoping_mod: ModuleType,
 +    errors_mod: ModuleType,
 +    auth_ctx: object,
-+    boundary: CredentialBoundary,
 +    *,
 +    is_multi_global: bool,
 +    req_indices: list[int],
-+    key_projs: list[str],
 +    req_ws_slug: str,
 +    req_ws_uuid: uuid.UUID,
 +    proj_keys: tuple[str, ...],
@@ -2280,9 +2430,7 @@ index e99e4dce8..9c52de2ec 100644
 +    try:
 +        narrowed_ws = intersect_fn(auth_ctx, ws_scope)
 +    except mcp_err_cls:
-+        return (boundary.allows_workspace(req_ws_uuid) if key_projs else False), ()
-+    if key_projs:
-+        return True, (0, 1, 2, 3)
++        return False, ()
 +    return narrowed_ws.mode == mode_enum.WORKSPACE, ()
 +
 +
@@ -2337,11 +2485,9 @@ index e99e4dce8..9c52de2ec 100644
 +        scoping_mod,
 +        errors_mod,
 +        auth_ctx,
-+        boundary,
 +        is_multi_global=is_multi_global,
 +        req_indices=req_indices,
-+        key_projs=key_projs,
-+        req_ws_slug=ws_slugs[req_ws_idx],
++        req_ws_slug=ws_slugs[req_ws_idx] if ws_pinned else str(_CANONICAL_UUIDS[req_ws_idx]),
 +        req_ws_uuid=_CANONICAL_UUIDS[req_ws_idx],
 +        proj_keys=proj_keys,
      )
@@ -2353,7 +2499,7 @@ index e99e4dce8..9c52de2ec 100644
          "eff_projects": eff_tuple,
          "key_ws": f"e{key_ws_idx}",
          "req_ws": f"e{req_ws_idx}",
-@@ -332,15 +725,26 @@ def _oracle_mcp_surface_confinement(
+@@ -332,15 +734,26 @@ def _oracle_mcp_surface_confinement(
  ) -> tuple[dict[str, AssignmentValue], bool]:
      from kanban.api.problems import ProblemException  # noqa: PLC0415
  
@@ -2383,7 +2529,7 @@ index e99e4dce8..9c52de2ec 100644
  
      boundary = CredentialBoundary(surface=surf_val, capability_mask=bnd_mask)
      req_ok = True
-@@ -348,8 +752,14 @@ def _oracle_mcp_surface_confinement(
+@@ -348,8 +761,14 @@ def _oracle_mcp_surface_confinement(
          boundary.validate_request(_MockRequest(method_val, path_val))  # type: ignore[arg-type]
      except ProblemException:
          req_ok = False
@@ -2400,7 +2546,7 @@ index e99e4dce8..9c52de2ec 100644
  
      env: dict[str, AssignmentValue] = {
          "surf_var": surf_val,
-@@ -366,28 +776,60 @@ def _oracle_mcp_surface_confinement(
+@@ -366,28 +785,60 @@ def _oracle_mcp_surface_confinement(
  def _oracle_script_depth_guard(
      spec: LemmaSpec, vec: DrtVector
  ) -> tuple[dict[str, AssignmentValue], bool]:
@@ -2469,7 +2615,7 @@ index e99e4dce8..9c52de2ec 100644
  
      env: dict[str, AssignmentValue] = {
          "inbound_depth": depth_val,
-@@ -402,6 +844,12 @@ def _oracle_script_depth_guard(
+@@ -402,6 +853,12 @@ def _oracle_script_depth_guard(
  def _oracle_s132_escalation(
      spec: LemmaSpec, vec: DrtVector
  ) -> tuple[dict[str, AssignmentValue], bool]:
@@ -2482,7 +2628,7 @@ index e99e4dce8..9c52de2ec 100644
      sc_idx, md_idx, req_i, ap1_i, ap2_i, has_ap2_i, appr_i, hmac_i, man_i = vec
      scopes = ("PROJECT", "WORKSPACE", "SERVER")
      modes = ("INVOKING_USER", "PROJECT_ADMIN_SP", "SERVER_ADMIN_SP")
-@@ -412,23 +860,54 @@ def _oracle_s132_escalation(
+@@ -412,23 +869,54 @@ def _oracle_s132_escalation(
      hmac_ok = bool(hmac_i)
      man_ok = bool(man_i)
  
@@ -2544,7 +2690,7 @@ index e99e4dce8..9c52de2ec 100644
  
      env: dict[str, AssignmentValue] = {
          "target_scope": sc_val,
-@@ -438,8 +917,8 @@ def _oracle_s132_escalation(
+@@ -438,8 +926,8 @@ def _oracle_s132_escalation(
          "approver_2": f"e{ap2_i}",
          "has_approver_2": has_ap2,
          "approval_ok": appr_ok,
@@ -2555,7 +2701,7 @@ index e99e4dce8..9c52de2ec 100644
          "cache_allowed": cache_ok,
          "exec_authorized": authorized,
      }
-@@ -455,8 +934,8 @@ def _oracle_lease_fencing(
+@@ -455,8 +943,8 @@ def _oracle_lease_fencing(
          current_fencing_token=curr_tok,
          presented_fencing_token=pres_tok,
          lease_active=lease_active,
@@ -2566,7 +2712,7 @@ index e99e4dce8..9c52de2ec 100644
      )
      env: dict[str, AssignmentValue] = {
          "curr_token": curr_tok,
-@@ -469,12 +948,448 @@ def _oracle_lease_fencing(
+@@ -469,12 +957,457 @@ def _oracle_lease_fencing(
      return env, _eval_lemma_holds(spec, env)
  
  
@@ -2865,13 +3011,6 @@ index e99e4dce8..9c52de2ec 100644
 +    return env, _eval_lemma_holds(spec, env)
 +
 +
-+def _validate_drt_dsn_host(dsn_mod: ModuleType, host_val: str) -> None:
-+    if any(ch in "/@?#\\" or ch.isspace() for ch in host_val):
-+        msg = "host contains forbidden characters"
-+        raise ValueError(msg)
-+    dsn_mod._validate_valkey_host(host_val)  # noqa: SLF001
-+
-+
 +def _oracle_dsn_secret_and_host(
 +    spec: LemmaSpec, vec: DrtVector
 +) -> tuple[dict[str, AssignmentValue], bool]:
@@ -2885,6 +3024,9 @@ index e99e4dce8..9c52de2ec 100644
 +        "empty",
 +        "nul",
 +        "multiline",
++        "nel",
++        "lsep",
++        "psep",
 +        "oversize",
 +        "symlink",
 +        "missing",
@@ -2895,6 +3037,8 @@ index e99e4dce8..9c52de2ec 100644
 +        "bad\ncontrol.example",
 +        "bad\x85c1.example",
 +        "evil@host/path",
++        "db.internal.example:5432",
++        "fe80::1%eth0",
 +    )
 +    ports = (5432, 0, 70000)
 +
@@ -2905,7 +3049,6 @@ index e99e4dce8..9c52de2ec 100644
 +    dsn_ok = False
 +    try:
 +        pw = dsn_mod.read_secret_file(target_path, label="DRT_DB_PASSWORD_FILE", single_line=True)
-+        _validate_drt_dsn_host(dsn_mod, host_val)
 +        rendered = dsn_mod.build_asyncpg_tcp_dsn(
 +            "kanban",
 +            username="kanban_app",
@@ -2973,6 +3116,18 @@ index e99e4dce8..9c52de2ec 100644
 +        _VALID_RC_REPORT_TEMPLATE.format(grade="C", verdict_line="READY"),
 +        _VALID_RC_REPORT_TEMPLATE.format(grade="A", verdict_line="READY but NEEDS_WORK"),
 +        _VALID_RC_REPORT_TEMPLATE.format(grade="A", verdict_line="NOT READY"),
++        _VALID_RC_REPORT_TEMPLATE.format(grade="A", verdict_line="READY FAIL-GATE"),
++        (
++            "# Integration Agent Reality-Based Report\n\n"
++            "## Reality Check Validation\n- Checked.\n\n"
++            "````markdown\n"
++            "## Complete System Evidence\n- Trapped inside 4-backtick fence.\n"
++            "```\n"
++            "## Integration Testing Results\n- Passed.\n\n"
++            "## Comprehensive Issue Assessment\n- None.\n\n"
++            "## Realistic Quality Certification\n- Grade: A\n\n"
++            "## Deployment Readiness Assessment\n- Verdict: READY\n"
++        ),
 +        "# Wrong Header\n\n## Reality Check Validation\n- Body\n",
 +        _VALID_RC_REPORT_TEMPLATE.format(grade="A", verdict_line="READY \ud800"),
 +    )
@@ -3017,7 +3172,7 @@ index e99e4dce8..9c52de2ec 100644
          _oracle_obo_effective_caps,
      ),
      "mcp_connection_scope": DrtOracleSpec(
-@@ -482,19 +1397,131 @@ _BUILTIN_ORACLES: Final[dict[str, DrtOracleSpec]] = {
+@@ -482,19 +1415,131 @@ _BUILTIN_ORACLES: Final[dict[str, DrtOracleSpec]] = {
      ),
      "mcp_surface_confinement": DrtOracleSpec(
          "mcp_surface_confinement",
@@ -3043,10 +3198,10 @@ index e99e4dce8..9c52de2ec 100644
 +        "lemma_proof_receipt", (1, 2, 1, 1, 1), _oracle_lemma_proof_receipt
 +    ),
 +    "dsn_secret_and_host": DrtOracleSpec(
-+        "dsn_secret_and_host", (7, 4, 2), _oracle_dsn_secret_and_host
++        "dsn_secret_and_host", (10, 6, 2), _oracle_dsn_secret_and_host
 +    ),
 +    "verification_proof_validation": DrtOracleSpec(
-+        "verification_proof_validation", (4, 3, 5), _oracle_verification_proof_validation
++        "verification_proof_validation", (4, 3, 7), _oracle_verification_proof_validation
 +    ),
  }
  
@@ -3151,7 +3306,7 @@ index e99e4dce8..9c52de2ec 100644
  def _generate_seeded_vectors(
      bounds: tuple[int, ...], *, rng: random.Random, count: int
  ) -> list[DrtVector]:
-@@ -603,3 +1630,33 @@ def run_drt_suite(
+@@ -603,3 +1648,33 @@ def run_drt_suite(
          duration_ms=elapsed_ms,
          results=tuple(results),
      )
@@ -3186,7 +3341,7 @@ index e99e4dce8..9c52de2ec 100644
 +        oracle_overrides=oracle_overrides,
 +    )
 diff --git a/kanban/security/lemmas/rls_prover.py b/kanban/security/lemmas/rls_prover.py
-index 4210bc4b4..70ac6a6e0 100644
+index 4210bc4b4..03a7ae013 100644
 --- a/kanban/security/lemmas/rls_prover.py
 +++ b/kanban/security/lemmas/rls_prover.py
 @@ -1,13 +1,14 @@
@@ -3209,7 +3364,11 @@ index 4210bc4b4..70ac6a6e0 100644
  - Executes `SAVEPOINT`-isolated live equivalence probes under `SET LOCAL ROLE kanban_app`
    (`FORCE ROW LEVEL SECURITY` active) verifying `LEM_PYTHON_SQL_CAPABILITY_EQUIVALENCE`
    with zero persistent database mutations.
-@@ -20,7 +21,7 @@ import re
+@@ -16,13 +17,13 @@ Security and Layering Contract:
+ from __future__ import annotations
+ 
+ import json
+-import re
  import uuid
  from dataclasses import dataclass
  from enum import StrEnum
@@ -3217,7 +3376,10 @@ index 4210bc4b4..70ac6a6e0 100644
 +from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
  
  from sqlalchemy import text
++from sqlalchemy.exc import DBAPIError
  
+ from kanban.api.deps import PrincipalContext
+ from kanban.security.lemmas.primitives import Capability, CredentialBoundary
 @@ -30,7 +31,7 @@ from kanban.security.permissions import evaluate_capabilities
  from kanban.security.rls_bridge import RLSContext, bind_rls_context, inspect_rls_catalog
  
@@ -3227,7 +3389,22 @@ index 4210bc4b4..70ac6a6e0 100644
  
      from sqlalchemy.ext.asyncio import AsyncSession
  
-@@ -116,6 +117,8 @@ class _ExposedViewProto(Protocol):
+@@ -101,6 +102,14 @@ class _SecDefSnapshotProto(Protocol):
+     def pinned_search_path(self) -> bool: ...
+     @property
+     def public_can_execute(self) -> bool: ...
++    @property
++    def execute_roles(self) -> tuple[str, ...]: ...
++    @property
++    def return_columns(self) -> tuple[str, ...]: ...
++    @property
++    def secret_return_columns(self) -> tuple[str, ...]: ...
++    @property
++    def prosrc_has_auth_guard(self) -> bool: ...
+ 
+ 
+ class _ExposedViewProto(Protocol):
+@@ -116,6 +125,8 @@ class _ExposedViewProto(Protocol):
      def security_invoker(self) -> bool: ...
      @property
      def app_accessible(self) -> bool: ...
@@ -3236,7 +3413,7 @@ index 4210bc4b4..70ac6a6e0 100644
  
  
  class _CatalogSnapshotProto(Protocol):
-@@ -140,16 +143,63 @@ __all__ = [
+@@ -140,16 +151,70 @@ __all__ = [
  ]
  
  PGRLS_REPORT_SCHEMA_VERSION: Final[str] = "kb-pgrls-audit/v1"
@@ -3251,8 +3428,24 @@ index 4210bc4b4..70ac6a6e0 100644
  _CAPABILITY_GATED_OBJECT_TABLES: Final[frozenset[str]] = frozenset(
 -    {"objects", "projects", "issues", "docs", "pages", "stickies", "views"}
 +    {"objects", "projects", "issues", "docs", "pages", "stickies", "views", "attachments"}
-+)
+ )
 +_ALLOWED_ATTACHMENT_CAPABILITY_MASKS: Final[frozenset[int]] = frozenset({1, 3, 5, 64, 128})
++_ATTACHMENT_CAPABILITY_MASKS_BY_CMD: Final[dict[tuple[str, str], frozenset[int]]] = {
++    ("SELECT", "USING"): frozenset({1}),
++    ("INSERT", "WITH CHECK"): frozenset({3, 5}),
++    ("UPDATE", "USING"): frozenset({1, 3, 5}),
++    ("UPDATE", "WITH CHECK"): frozenset({3, 5}),
++    ("DELETE", "USING"): frozenset({1, 3, 5, 64, 128}),
++    ("ALL", "USING"): frozenset({1, 3, 5, 64, 128}),
++    ("ALL", "WITH CHECK"): frozenset({1, 3, 5, 64, 128}),
++}
++_ALLOWLISTED_LOGIN_HASH_RPCS: Final[frozenset[tuple[str, str, str]]] = frozenset(
++    {
++        ("kb_auth", "local_get_credential", "p_username text"),
++        ("kb_auth", "local_get_credential_by_principal", "p_principal_id uuid"),
++        ("public", "lookup_oauth_client_for_token_auth", "p_client_uuid uuid"),
++    }
++)
 +_PRIVILEGED_NULL_WS_ROLES: Final[frozenset[str]] = frozenset({"SERVER_ADMIN", "WORKSPACE_ADMIN"})
 +_ALL_REQUIRED_DB_ROLES: Final[tuple[str, ...]] = (
 +    "kanban_app",
@@ -3274,7 +3467,7 @@ index 4210bc4b4..70ac6a6e0 100644
 +}
 +_FORBIDDEN_MIGRATOR_MEMBERSHIPS: Final[frozenset[str]] = frozenset(
 +    {"pg_execute_server_program", "pg_read_server_files", "pg_write_server_files"}
- )
++)
 +_WRITE_PRIVILEGES: Final[frozenset[str]] = frozenset({"INSERT", "UPDATE", "DELETE"})
  _CRUD_COMMANDS: Final[tuple[str, ...]] = ("SELECT", "INSERT", "UPDATE", "DELETE")
 -_WHITESPACE_RE: Final[re.Pattern[str]] = re.compile(r"\s+")
@@ -3291,19 +3484,10 @@ index 4210bc4b4..70ac6a6e0 100644
 +    "attachments",
 +    "notifications",
 +)
-+_ATTACHMENT_OWNER_CAP_RE: Final[re.Pattern[str]] = re.compile(
-+    r"\b(?:public\.)?app_attachment_owner_has_capability\s*\("
-+    r"[^,]+,[^,]+,[^,]+,\s*(-?\d+)\s*(?:,|\))",
-+    re.IGNORECASE,
-+)
-+_ATTACHMENT_OBJ_CAP_RE: Final[re.Pattern[str]] = re.compile(
-+    r"\b(?:public\.)?app_has_object_capability\s*\([^,]+,\s*(-?\d+)\s*\)",
-+    re.IGNORECASE,
-+)
  
  
  class RlsVerdict(StrEnum):
-@@ -303,186 +353,836 @@ class RlsEquivalenceReport:
+@@ -303,186 +368,838 @@ class RlsEquivalenceReport:
          return "\n".join(lines) + "\n"
  
  
@@ -3324,11 +3508,12 @@ index 4210bc4b4..70ac6a6e0 100644
 -    "comment_reactions": "ic.workspace_id = app_current_workspace_id()",
 -    "local_admin_credentials": "principal_id = any (app_effective_principal_set())",
 -}
- 
++
 +@dataclass(frozen=True, slots=True)
 +class _SqlToken:
 +    kind: _TokenKind
 +    value: str
+ 
  
 -def _strip_outer_parens(expr: str) -> str:
 -    cur = expr.strip()
@@ -3360,7 +3545,6 @@ index 4210bc4b4..70ac6a6e0 100644
 -    depth = 0
 -    in_quote = False
 -    last = 0
-+
 +class _SqlPredicateParseError(ValueError):
 +    """Raised when a SQL RLS policy predicate contains comments or malformed syntax."""
 +
@@ -3667,8 +3851,10 @@ index 4210bc4b4..70ac6a6e0 100644
 +    idx = 0
 +    limit = len(tokens)
 +    while idx < limit:
++        prev_is_dot = idx > 0 and tokens[idx - 1].kind == "OP" and tokens[idx - 1].value == "."
 +        if (
-+            idx + 2 < limit
++            not prev_is_dot
++            and idx + 2 < limit
 +            and tokens[idx].kind == "WORD"
 +            and tokens[idx].value == "public"
 +            and tokens[idx + 1].kind == "OP"
@@ -3795,10 +3981,9 @@ index 4210bc4b4..70ac6a6e0 100644
 +        _is_exact_qualified_col(tokens[:-2], allowed_qualifier=allowed_qualifier, col_name=col_name)
 +        and tokens[-2] == _SqlToken("WORD", "is")
 +        and tokens[-1] == _SqlToken("WORD", "null")
-     )
- 
- 
--def _leaf_predicate_holds(
++    )
++
++
 +def _strip_trailing_text_cast(tokens: Sequence[_SqlToken]) -> tuple[_SqlToken, ...]:
 +    if (
 +        len(tokens) >= 2  # noqa: PLR2004
@@ -3891,9 +4076,10 @@ index 4210bc4b4..70ac6a6e0 100644
 +        roles_seen is not None
 +        and bool(roles_seen)
 +        and all(r in _PRIVILEGED_NULL_WS_ROLES for r in roles_seen)
-+    )
-+
-+
+     )
+ 
+ 
+-def _leaf_predicate_holds(
 +def _atom_is_local_admin_principal_guard(
 +    raw_tokens: Sequence[_SqlToken],
 +    *,
@@ -4267,15 +4453,14 @@ index 4210bc4b4..70ac6a6e0 100644
      )
  
  
-@@ -493,10 +1193,27 @@ def _is_recognized_workspace_predicate(
+@@ -493,10 +1210,27 @@ def _is_recognized_workspace_predicate(
      is_with_check: bool,
  ) -> bool:
      """Return True iff SQL policy expression enforces a recognized tenant/principal guard."""
 -    norm = _normalize_sql_expr(expr)
 -    if not norm or norm == "true":
 +    if expr is None or not expr.strip():
-         return False
--    return _eval_predicate_tree(table, norm, is_with_check=is_with_check)
++        return False
 +    try:
 +        tokens = _tokenize_sql_bool(expr)
 +        if not tokens:
@@ -4293,22 +4478,29 @@ index 4210bc4b4..70ac6a6e0 100644
 +        tokens = _tokenize_sql_bool(expr)
 +        ast_root = _SqlBoolParser(tokens).parse()
 +    except _SqlPredicateParseError:
-+        return False
+         return False
+-    return _eval_predicate_tree(table, norm, is_with_check=is_with_check)
 +    return isinstance(ast_root, _BoolAtom) and _atom_is_tautology(ast_root.tokens)
  
  
  def _policy_applies_to_cmd(policy: _PolicyEntryProto, cmd: str) -> bool:
-@@ -505,17 +1222,20 @@ def _policy_applies_to_cmd(policy: _PolicyEntryProto, cmd: str) -> bool:
+@@ -505,17 +1239,24 @@ def _policy_applies_to_cmd(policy: _PolicyEntryProto, cmd: str) -> bool:
  
  def _has_valid_restrictive_guard(
      table: _TableSnapshotProto,
 -    restrictive_policies: list[_PolicyEntryProto],
 +    restrictive_policies: Sequence[_PolicyEntryProto],
++    *,
++    privilege_source: _TableSnapshotProto | None = None,
  ) -> bool:
-     needs_app = bool(table.kanban_app_privileges)
-     needs_reader = bool(table.app_rls_reader_privileges)
-+    relay_privs: tuple[str, ...] = getattr(table, "kanban_relay_privileges", ())
-+    needs_relay = bool(relay_privs)
+-    needs_app = bool(table.kanban_app_privileges)
+-    needs_reader = bool(table.app_rls_reader_privileges)
++    eff_source = privilege_source or table
++    needs_app = bool(table.kanban_app_privileges or eff_source.kanban_app_privileges)
++    needs_reader = bool(table.app_rls_reader_privileges or eff_source.app_rls_reader_privileges)
++    table_relay: tuple[str, ...] = getattr(table, "kanban_relay_privileges", ())
++    src_relay: tuple[str, ...] = getattr(eff_source, "kanban_relay_privileges", ())
++    needs_relay = bool(table_relay or src_relay)
      for pol in restrictive_policies:
          if pol.cmd != "ALL":
              continue
@@ -4321,7 +4513,7 @@ index 4210bc4b4..70ac6a6e0 100644
              continue
          qual_ok = _is_recognized_workspace_predicate(table, pol.qual, is_with_check=False)
          eff_wc = pol.with_check if pol.with_check is not None else pol.qual
-@@ -525,13 +1245,48 @@ def _has_valid_restrictive_guard(
+@@ -525,13 +1266,48 @@ def _has_valid_restrictive_guard(
      return False
  
  
@@ -4345,7 +4537,7 @@ index 4210bc4b4..70ac6a6e0 100644
 +            return False
 +        anc_app_pols = [p for p in anc.policies if set(p.roles) & _APP_TARGET_ROLES]
 +        anc_rest = [p for p in anc_app_pols if not p.permissive]
-+        if _has_valid_restrictive_guard(anc, anc_rest):
++        if _has_valid_restrictive_guard(anc, anc_rest, privilege_source=table):
 +            return True
 +        if anc.is_partition and not anc_app_pols and anc.parent_table:
 +            cur_parent_name = anc.parent_table
@@ -4371,7 +4563,7 @@ index 4210bc4b4..70ac6a6e0 100644
          return True, RlsVerdict.PROVEN, []
      symmetric = True
      verdict = RlsVerdict.PROVEN
-@@ -540,10 +1295,9 @@ def _audit_update_symmetry(
+@@ -540,10 +1316,9 @@ def _audit_update_symmetry(
          if pol.cmd not in ("UPDATE", "ALL"):
              continue
          eff_wc = pol.with_check if pol.with_check is not None else pol.qual
@@ -4383,32 +4575,145 @@ index 4210bc4b4..70ac6a6e0 100644
          if (
              tautological_wc
              or (qual_has_ws and not wc_has_ws)
-@@ -555,6 +1309,48 @@ def _audit_update_symmetry(
+@@ -555,6 +1330,191 @@ def _audit_update_symmetry(
      return symmetric, verdict, reasons
  
  
++def _split_top_level_arg_tokens(
++    tokens: Sequence[_SqlToken],
++) -> tuple[tuple[_SqlToken, ...], ...]:
++    """Split a function call's inner token sequence on top-level commas."""
++    args: list[tuple[_SqlToken, ...]] = []
++    depth = 0
++    start = 0
++    for idx, tok in enumerate(tokens):
++        if tok.kind == "LPAREN":
++            depth += 1
++        elif tok.kind == "RPAREN":
++            depth -= 1
++        elif tok.kind == "OP" and tok.value == "," and depth == 0:
++            args.append(tuple(tokens[start:idx]))
++            start = idx + 1
++    args.append(tuple(tokens[start:]))
++    return tuple(args)
++
++
++def _atom_is_positive_capability_call(
++    tokens: Sequence[_SqlToken],
++    allowed_funcs: frozenset[str],
++) -> bool:
++    """Return True iff the entire atom is a positive call to an allowed capability helper."""
++    norm = _strip_public_prefix(tokens)
++    if len(norm) < 3 or norm[0].kind != "WORD" or norm[0].value not in allowed_funcs:  # noqa: PLR2004
++        return False
++    if norm[1].kind != "LPAREN":
++        return False
++    try:
++        close_idx = _find_matching_rparen(norm, 1)
++    except _SqlPredicateParseError:
++        return False
++    tail = norm[close_idx + 1 :]
++    if not tail:
++        return True
++    return (
++        len(tail) == 2  # noqa: PLR2004
++        and (
++            (tail[0].kind == "OP" and tail[0].value == "=")
++            or (tail[0].kind == "WORD" and tail[0].value == "is")
++        )
++        and tail[1].kind == "WORD"
++        and tail[1].value == "true"
++    )
++
++
++def _node_enforces_capability_helper(
++    node: _BoolNode,
++    allowed_funcs: frozenset[str],
++) -> bool:
++    """Verify AST-level positive enforcement of a capability helper across all OR branches."""
++    if isinstance(node, _BoolAnd):
++        return any(_node_enforces_capability_helper(item, allowed_funcs) for item in node.items)
++    if isinstance(node, _BoolOr):
++        return bool(node.items) and all(
++            _node_enforces_capability_helper(item, allowed_funcs) for item in node.items
++        )
++    if isinstance(node, _BoolAtom):
++        return _atom_is_positive_capability_call(node.tokens, allowed_funcs)
++    return False
++
++
 +def _policy_expr_calls_capability_helper(table_name: str, expr: str | None) -> bool:
 +    if expr is None or not expr.strip():
 +        return False
 +    try:
-+        tokens = _strip_public_prefix(_tokenize_sql_bool(expr))
++        ast_root = _SqlBoolParser(_tokenize_sql_bool(expr)).parse()
 +    except _SqlPredicateParseError:
 +        return False
 +    allowed_funcs = (
-+        {"app_has_object_capability", "app_attachment_owner_has_capability"}
++        frozenset({"app_has_object_capability", "app_attachment_owner_has_capability"})
 +        if table_name == "attachments"
-+        else {"app_has_object_capability"}
++        else frozenset({"app_has_object_capability"})
 +    )
-+    for idx, tok in enumerate(tokens[:-1]):
-+        if tok.kind == "WORD" and tok.value in allowed_funcs and tokens[idx + 1].kind == "LPAREN":
-+            return True
-+    return False
++    return _node_enforces_capability_helper(ast_root, allowed_funcs)
++
++
++def _collect_capability_calls_from_ast(
++    node: _BoolNode,
++    allowed_funcs: frozenset[str],
++    out: list[tuple[str, tuple[tuple[_SqlToken, ...], ...]]],
++) -> None:
++    """Recursively collect every capability helper invocation from parsed AST atoms."""
++    if isinstance(node, (_BoolAnd, _BoolOr)):
++        for item in node.items:
++            _collect_capability_calls_from_ast(item, allowed_funcs, out)
++        return
++    if isinstance(node, _BoolNot):
++        _collect_capability_calls_from_ast(node.operand, allowed_funcs, out)
++        return
++    if not isinstance(node, _BoolAtom):
++        return
++    norm = _strip_public_prefix(node.tokens)
++    idx = 0
++    limit = len(norm)
++    while idx < limit:
++        if (
++            norm[idx].kind == "WORD"
++            and norm[idx].value in allowed_funcs
++            and idx + 1 < limit
++            and norm[idx + 1].kind == "LPAREN"
++        ):
++            close_idx = _find_matching_rparen(norm, idx + 1)
++            arg_slices = _split_top_level_arg_tokens(norm[idx + 2 : close_idx])
++            out.append((norm[idx].value, arg_slices))
++            idx = close_idx + 1
++            continue
++        idx += 1
++
++
++def _extract_strict_attachment_mask(
++    func_name: str,
++    arg_slices: tuple[tuple[_SqlToken, ...], ...],
++) -> tuple[int | None, str | None]:
++    """Extract a plain positive integer capability mask literal; reject casts/expressions."""
++    if func_name == "app_attachment_owner_has_capability":
++        if len(arg_slices) not in (4, 5):
++            return None, f"unexpected arg count {len(arg_slices)} for {func_name}"
++        mask_tokens = arg_slices[3]
++    else:
++        if len(arg_slices) != 2:  # noqa: PLR2004
++            return None, f"unexpected arg count {len(arg_slices)} for {func_name}"
++        mask_tokens = arg_slices[1]
++    if len(mask_tokens) != 1 or mask_tokens[0].kind != "NUMBER":
++        rendered = " ".join(t.value for t in mask_tokens) or "<empty>"
++        return None, f"non-literal or cast/expression capability mask ({rendered})"
++    return int(mask_tokens[0].value), None
 +
 +
 +def _audit_attachments_view_bit_symmetry(
 +    permissive_policies: Sequence[_PolicyEntryProto],
 +) -> tuple[bool, RlsVerdict, list[str]]:
-+    """Enforce p6_62 `5`/`3` VIEW-bit symmetry across all `attachments` RLS policies."""
++    """Enforce AST-level p6_62 VIEW-bit symmetry & command-to-mask binding on `attachments`."""
++    att_funcs = frozenset({"app_has_object_capability", "app_attachment_owner_has_capability"})
 +    widened = False
 +    verdict = RlsVerdict.PROVEN
 +    reasons: list[str] = []
@@ -4416,15 +4721,45 @@ index 4210bc4b4..70ac6a6e0 100644
 +        for label, expr in (("USING", pol.qual), ("WITH CHECK", pol.with_check)):
 +            if not expr:
 +                continue
-+            masks_found = [int(m.group(1)) for m in _ATTACHMENT_OWNER_CAP_RE.finditer(expr)]
-+            masks_found.extend(int(m.group(1)) for m in _ATTACHMENT_OBJ_CAP_RE.finditer(expr))
-+            for mask_val in masks_found:
-+                if mask_val not in _ALLOWED_ATTACHMENT_CAPABILITY_MASKS:
++            try:
++                ast_root = _SqlBoolParser(_tokenize_sql_bool(expr)).parse()
++            except _SqlPredicateParseError as exc:
++                widened = True
++                verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
++                reasons.append(
++                    f"attachments policy {pol.policy_name} ({label}) failed AST parse: {exc}"
++                )
++                continue
++
++            if not _node_enforces_capability_helper(ast_root, att_funcs):
++                widened = True
++                verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
++                reasons.append(
++                    f"attachments policy {pol.policy_name} ({label}) does not positively enforce "
++                    "a capability helper across all branches"
++                )
++
++            calls: list[tuple[str, tuple[tuple[_SqlToken, ...], ...]]] = []
++            _collect_capability_calls_from_ast(ast_root, att_funcs, calls)
++            allowed_for_cmd = _ATTACHMENT_CAPABILITY_MASKS_BY_CMD.get(
++                (pol.cmd, label), _ALLOWED_ATTACHMENT_CAPABILITY_MASKS
++            )
++            for func_name, arg_slices in calls:
++                mask_val, err_msg = _extract_strict_attachment_mask(func_name, arg_slices)
++                if err_msg is not None or mask_val is None:
 +                    widened = True
 +                    verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
 +                    reasons.append(
-+                        f"attachments policy {pol.policy_name} ({label}) uses capability mask "
-+                        f"{mask_val} lacking VIEW-bit symmetry (expected 1, 3, 5, 64, or 128)"
++                        f"attachments policy {pol.policy_name} ({label}) rejected: {err_msg}"
++                    )
++                    continue
++                if mask_val not in allowed_for_cmd:
++                    widened = True
++                    verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
++                    reasons.append(
++                        f"attachments policy {pol.policy_name} ({pol.cmd} {label}) uses "
++                        f"capability mask {mask_val} lacking VIEW-bit symmetry "
++                        f"(expected {sorted(allowed_for_cmd)})"
 +                    )
 +    return widened, verdict, reasons
 +
@@ -4432,7 +4767,7 @@ index 4210bc4b4..70ac6a6e0 100644
  def _audit_capability_gated_select_policies(
      table: _TableSnapshotProto,
      permissive_policies: list[_PolicyEntryProto],
-@@ -567,13 +1363,20 @@ def _audit_capability_gated_select_policies(
+@@ -567,13 +1527,20 @@ def _audit_capability_gated_select_policies(
      for pol in permissive_policies:
          if pol.cmd not in ("SELECT", "ALL"):
              continue
@@ -4455,7 +4790,7 @@ index 4210bc4b4..70ac6a6e0 100644
      return widened, verdict, reasons
  
  
-@@ -596,7 +1399,7 @@ def _audit_unrestricted_permissive_policies(
+@@ -596,7 +1563,7 @@ def _audit_unrestricted_permissive_policies(
              )
          for pol in cmd_perms:
              expr_to_check = pol.with_check if cmd == "INSERT" else pol.qual
@@ -4464,7 +4799,7 @@ index 4210bc4b4..70ac6a6e0 100644
                  permissive_or_widening = True
                  verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
                  reasons.append(
-@@ -610,7 +1413,10 @@ def _audit_unrestricted_permissive_policies(
+@@ -610,7 +1577,10 @@ def _audit_unrestricted_permissive_policies(
                  reasons.append(f"unrecognized predicate on policy {pol.policy_name} ({cmd})")
  
      if verdict == RlsVerdict.PROVEN:
@@ -4476,7 +4811,7 @@ index 4210bc4b4..70ac6a6e0 100644
          if not app_policies and has_privs:
              verdict = _worst_verdict(verdict, RlsVerdict.UNKNOWN)
              reasons.append("app privileges granted with zero RLS policies")
-@@ -634,6 +1440,14 @@ def _evaluate_single_table(
+@@ -634,6 +1604,14 @@ def _evaluate_single_table(
          verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
          reasons.append("missing ENABLE or FORCE ROW LEVEL SECURITY")
  
@@ -4491,7 +4826,7 @@ index 4210bc4b4..70ac6a6e0 100644
      app_policies = [p for p in effective_policies if set(p.roles) & _APP_TARGET_ROLES]
      restrictive_policies = [p for p in app_policies if not p.permissive]
      permissive_policies = [p for p in app_policies if p.permissive]
-@@ -641,7 +1455,7 @@ def _evaluate_single_table(
+@@ -641,7 +1619,7 @@ def _evaluate_single_table(
  
      # PostgreSQL leaf partitions do not inherit parent RLS policies on direct SELECT;
      # 0 direct policies + ENABLE/FORCE RLS enforces kernel default-deny on direct partition queries.
@@ -4500,7 +4835,7 @@ index 4210bc4b4..70ac6a6e0 100644
          return RlsTableProof(
              table_name=table.table_name,
              verdict=verdict,
-@@ -661,6 +1475,7 @@ def _evaluate_single_table(
+@@ -661,6 +1639,7 @@ def _evaluate_single_table(
          table.owner_role in _ISOLATED_OWNER_ROLES
          and not table.kanban_app_privileges
          and not table.app_rls_reader_privileges
@@ -4508,7 +4843,7 @@ index 4210bc4b4..70ac6a6e0 100644
      )
      if is_isolated_owner:
          if permissive_policies and not has_restrictive:
-@@ -719,38 +1534,82 @@ def _evaluate_single_table(
+@@ -719,38 +1698,84 @@ def _evaluate_single_table(
      )
  
  
@@ -4599,9 +4934,11 @@ index 4210bc4b4..70ac6a6e0 100644
 -            role_violations.append(
 -                f"role {required_role} inherits unexpected memberships: {unexpected_memberships}"
 +    if "kanban_app" in exec_roles:
-+        exposes_raw_secret = any(not col.endswith("_hash") for col in secret_cols)
-+        unkeyed_dump = not fn.identity_args.strip()
-+        if exposes_raw_secret or unkeyed_dump:
++        allowlist_key = (fn.schema_name, fn.func_name, fn.identity_args.strip().lower())
++        is_allowlisted_login_hash_rpc = allowlist_key in _ALLOWLISTED_LOGIN_HASH_RPCS and all(
++            col.endswith("_hash") for col in secret_cols
++        )
++        if not is_allowlisted_login_hash_rpc:
 +            violations.append(
 +                f"{sig}: unguarded secret-returning RPC ({', '.join(secret_cols)}) "
 +                "granted EXECUTE to kanban_app"
@@ -4612,7 +4949,7 @@ index 4210bc4b4..70ac6a6e0 100644
  
  
  def _audit_secdef_and_views(
-@@ -763,16 +1622,19 @@ def _audit_secdef_and_views(
+@@ -763,16 +1788,19 @@ def _audit_secdef_and_views(
          sig = f"{fn.schema_name}.{fn.func_name}({fn.identity_args})"
          if not fn.pinned_search_path:
              secdef_violations.append(f"{sig}: missing safe pinned search_path")
@@ -4636,7 +4973,7 @@ index 4210bc4b4..70ac6a6e0 100644
              view_violations.append(
                  f"{vw.schema_name}.{vw.view_name}: exposed materialized view bypasses RLS"
              )
-@@ -808,15 +1670,11 @@ def evaluate_catalog_snapshot(snapshot: _CatalogSnapshotProto) -> RlsEquivalence
+@@ -808,15 +1836,11 @@ def evaluate_catalog_snapshot(snapshot: _CatalogSnapshotProto) -> RlsEquivalence
          if tbl.is_exempt:
              counts["EXEMPT"] += 1
              continue
@@ -4657,7 +4994,7 @@ index 4210bc4b4..70ac6a6e0 100644
          proof = _evaluate_single_table(
              tbl,
              tbl.policies,
-@@ -866,6 +1724,7 @@ async def _seed_probe_fixture(session: AsyncSession) -> dict[str, uuid.UUID]:
+@@ -866,6 +1890,7 @@ async def _seed_probe_fixture(session: AsyncSession) -> dict[str, uuid.UUID]:
          "issue_a1": uuid.uuid4(),
          "issue_a2": uuid.uuid4(),
          "priv_view_a1": uuid.uuid4(),
@@ -4665,7 +5002,7 @@ index 4210bc4b4..70ac6a6e0 100644
      }
  
      for key, slug_suffix in (("ws_a", "a"), ("ws_b", "b")):
-@@ -987,6 +1846,31 @@ async def _seed_probe_fixture(session: AsyncSession) -> dict[str, uuid.UUID]:
+@@ -987,6 +2012,31 @@ async def _seed_probe_fixture(session: AsyncSession) -> dict[str, uuid.UUID]:
              },
          )
  
@@ -4697,7 +5034,7 @@ index 4210bc4b4..70ac6a6e0 100644
      # Project-scoped private saved view owned by admin_a
      await session.execute(
          text("SELECT register_object('view'::object_kind, :ws, :pid, :ck, :nm, :adm, :id)"),
-@@ -1015,6 +1899,16 @@ async def _seed_probe_fixture(session: AsyncSession) -> dict[str, uuid.UUID]:
+@@ -1015,6 +2065,16 @@ async def _seed_probe_fixture(session: AsyncSession) -> dict[str, uuid.UUID]:
          },
      )
  
@@ -4714,7 +5051,7 @@ index 4210bc4b4..70ac6a6e0 100644
      # Role bindings
      role_rows = (
          ("ws_a", "admin_a", "WORKSPACE_ADMIN", "workspace", None),
-@@ -1108,6 +2002,200 @@ async def _probe_single_visibility(  # noqa: PLR0913
+@@ -1108,6 +2168,219 @@ async def _probe_single_visibility(  # noqa: PLR0913
      )
  
  
@@ -4726,14 +5063,17 @@ index 4210bc4b4..70ac6a6e0 100644
 +    extra: list[RlsEquivalenceProbeResult] = []
 +
 +    # 9. Attachments RLS owner VIEW parity (member_a sees att_a1; denied_a blocked by DENY VIEW)
-+    await bind_rls_context(
-+        session,
-+        RLSContext(
-+            principal_id=ids["member_a"],
-+            workspace_id=ids["ws_a"],
-+            token_scopes=("session",),
-+        ),
++    member_att_rls = RLSContext(
++        principal_id=ids["member_a"],
++        workspace_id=ids["ws_a"],
++        token_scopes=("session",),
 +    )
++    member_att_pctx = PrincipalContext(
++        principal_id=ids["member_a"],
++        workspace_id=ids["ws_a"],
++        token_scopes=("session",),
++    )
++    await bind_rls_context(session, member_att_rls)
 +    att_allow_cnt = int(
 +        (
 +            await session.execute(
@@ -4742,14 +5082,21 @@ index 4210bc4b4..70ac6a6e0 100644
 +            )
 +        ).scalar_one()
 +    )
-+    await bind_rls_context(
-+        session,
-+        RLSContext(
-+            principal_id=ids["denied_a"],
-+            workspace_id=ids["ws_a"],
-+            token_scopes=("session",),
-+        ),
++    py_member_owner_view = Capability.VIEW in (
++        await evaluate_capabilities(session, member_att_pctx, ids["issue_a1"])
 +    )
++
++    denied_att_rls = RLSContext(
++        principal_id=ids["denied_a"],
++        workspace_id=ids["ws_a"],
++        token_scopes=("session",),
++    )
++    denied_att_pctx = PrincipalContext(
++        principal_id=ids["denied_a"],
++        workspace_id=ids["ws_a"],
++        token_scopes=("session",),
++    )
++    await bind_rls_context(session, denied_att_rls)
 +    att_deny_cnt = int(
 +        (
 +            await session.execute(
@@ -4758,13 +5105,21 @@ index 4210bc4b4..70ac6a6e0 100644
 +            )
 +        ).scalar_one()
 +    )
++    py_denied_owner_view = Capability.VIEW in (
++        await evaluate_capabilities(session, denied_att_pctx, ids["issue_a1"])
++    )
++    sql_att_ok = att_allow_cnt == 1 and att_deny_cnt == 0
++    py_att_ok = py_member_owner_view and not py_denied_owner_view
 +    extra.append(
 +        RlsEquivalenceProbeResult(
 +            probe_name="attachments_owner_capability_and_deny_parity",
-+            passed=(att_allow_cnt == 1 and att_deny_cnt == 0),
-+            sql_visible=(att_allow_cnt == 1 and att_deny_cnt == 0),
-+            python_has_view=True,
-+            detail=f"member_att_cnt={att_allow_cnt} denied_att_cnt={att_deny_cnt}",
++            passed=(sql_att_ok and py_att_ok),
++            sql_visible=sql_att_ok,
++            python_has_view=py_att_ok,
++            detail=(
++                f"member_att_cnt={att_allow_cnt} denied_att_cnt={att_deny_cnt} "
++                f"py_member_view={py_member_owner_view} py_denied_view={py_denied_owner_view}"
++            ),
 +        )
 +    )
 +
@@ -4887,16 +5242,17 @@ index 4210bc4b4..70ac6a6e0 100644
 +            )
 +        ).scalar_one()
 +    )
-+    await session.execute(text("SET LOCAL ROLE app_rls_reader"))
-+    rdr_salt = str(
-+        (
++    reader_denied = False
++    try:
++        async with session.begin_nested():
++            await session.execute(text("SET LOCAL ROLE app_rls_reader"))
 +            await session.execute(
 +                text("SELECT fake_env_decoy_salt FROM kb_auth.system_settings_get()")
 +            )
-+        ).scalar_one()
-+    )
++    except DBAPIError:
++        reader_denied = True
 +    await session.execute(text("SET LOCAL ROLE kanban_app"))
-+    salt_ok = non_admin_salt == "" and rdr_salt == "" and sa_aal2_salt == ("f" * 64)
++    salt_ok = non_admin_salt == "" and reader_denied and sa_aal2_salt == ("f" * 64)
 +    extra.append(
 +        RlsEquivalenceProbeResult(
 +            probe_name="system_settings_decoy_salt_aal2_and_reader_redaction",
@@ -4905,7 +5261,7 @@ index 4210bc4b4..70ac6a6e0 100644
 +            python_has_view=False,
 +            detail=(
 +                f"non_admin_len={len(non_admin_salt)} "
-+                f"reader_len={len(rdr_salt)} sa_aal2_len={len(sa_aal2_salt)}"
++                f"reader_denied={reader_denied} sa_aal2_len={len(sa_aal2_salt)}"
 +            ),
 +        )
 +    )
@@ -4915,7 +5271,7 @@ index 4210bc4b4..70ac6a6e0 100644
  async def _run_savepoint_equivalence_probes(
      session: AsyncSession,
  ) -> tuple[tuple[RlsEquivalenceProbeResult, ...], bool]:
-@@ -1133,7 +2221,7 @@ async def _run_savepoint_equivalence_probes(
+@@ -1133,7 +2406,7 @@ async def _run_savepoint_equivalence_probes(
              # Drop session privileges to non-bypass kanban_app role (KANBA-162 invariant)
              await session.execute(text("SET LOCAL ROLE kanban_app"))
  
@@ -4924,7 +5280,7 @@ index 4210bc4b4..70ac6a6e0 100644
              session.info["_binding_in_progress"] = True
              try:
                  await session.execute(
-@@ -1153,7 +2241,7 @@ async def _run_savepoint_equivalence_probes(
+@@ -1153,7 +2426,7 @@ async def _run_savepoint_equivalence_probes(
                  session.info.pop("_binding_in_progress", None)
  
              leaked_counts: dict[str, int] = {}
@@ -4933,7 +5289,7 @@ index 4210bc4b4..70ac6a6e0 100644
                  cnt = int(
                      (
                          await session.execute(
-@@ -1404,6 +2492,9 @@ async def _run_savepoint_equivalence_probes(
+@@ -1404,6 +2677,9 @@ async def _run_savepoint_equivalence_probes(
                      detail=f"sql_edit={sql_edit} python_edit={py_edit}",
                  )
              )
@@ -4943,7 +5299,7 @@ index 4210bc4b4..70ac6a6e0 100644
          finally:
              await sp.rollback()
  
-@@ -1445,7 +2536,7 @@ async def verify_rls_catalog_equivalence(
+@@ -1445,7 +2721,7 @@ async def verify_rls_catalog_equivalence(
                      unbound_workspace_leak_detected=True,
                      reasons=(*tp.reasons, "rows visible under unbound app.workspace_id"),
                  )
@@ -4976,10 +5332,10 @@ index a3684d467..e9294fbbb 100644
      assert "❌ role_violation:" in fmt
 diff --git a/kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py b/kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py
 new file mode 100644
-index 000000000..83d898a4f
+index 000000000..e0623154f
 --- /dev/null
 +++ b/kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py
-@@ -0,0 +1,1141 @@
+@@ -0,0 +1,1456 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""KAN-912 (Wave C2) adversarial SQL-boolean AST prover, catalog inspector, and live DRT tests."""
@@ -5969,6 +6325,319 @@ index 000000000..83d898a4f
 +        has_prosrc_auth_guard("DECLARE v_can_read_decoy_salt BOOLEAN := TRUE; BEGIN SELECT 1; END;")
 +        is False
 +    )
++    # RC R1 bypasses: $$...$$, $tag$...$tag$, E'...' escapes, and bare unverified current_setting
++    assert (
++        has_prosrc_auth_guard(
++            "SELECT $$ app_principal_is_active_server_admin(v_id) $$ FROM public.system_settings;"
++        )
++        is False
++    )
++    assert (
++        has_prosrc_auth_guard(
++            "SELECT $tag$ IF app_principal_is_active_server_admin(v_id) THEN END IF; $tag$;"
++        )
++        is False
++    )
++    assert (
++        has_prosrc_auth_guard(
++            r"SELECT E'foo \' app_principal_is_active_server_admin(v_id) \'' FROM system_settings;"
++        )
++        is False
++    )
++    assert has_prosrc_auth_guard("SELECT $$ unterminated dollar quote") is False
++    assert has_prosrc_auth_guard("SELECT E'unterminated escape \\") is False
++    assert (
++        has_prosrc_auth_guard("SELECT current_setting('app.aal_level', true); SELECT 1;") is False
++    )
++
++    # Multi-column SELECT with benign *_hash before secret column & aliased RETURNS TABLE column
++    multi_col_secrets = classify_secret_return_columns(
++        (),
++        "SELECT id, content_hash, fake_env_decoy_salt FROM public.system_settings WHERE id = 1",
++    )
++    assert multi_col_secrets == ("fake_env_decoy_salt",)
++
++    aliased_table_secrets = classify_secret_return_columns(
++        ("id", "decoy_val"),
++        "RETURN QUERY SELECT s.id, s.fake_env_decoy_salt AS decoy_val "
++        "FROM public.system_settings s WHERE s.id = 1;",
++    )
++    assert aliased_table_secrets == ("fake_env_decoy_salt",)
++
++    # Internal SELECT ... INTO assignment is ignored when not returned
++    internal_into = classify_secret_return_columns(
++        ("ok",),
++        "DECLARE v_s TEXT; BEGIN SELECT s.fake_env_decoy_salt INTO v_s "
++        "FROM public.system_settings s; RETURN QUERY SELECT TRUE AS ok; END;",
++    )
++    assert internal_into == ()
++
++
++def test_rls_prover_ast_capability_attachments_grandparent_and_hash_allowlist_bypasses() -> None:
++    """Negative tests proving RC R1 capability, attachments, partition, and *_hash bypasses fail."""
++    ws_eq = "(workspace_id = app_current_workspace_id())"
++
++    def _pol(  # noqa: PLR0913
++        tbl: str,
++        name: str,
++        *,
++        permissive: bool,
++        cmd: str,
++        qual: str | None,
++        wc: str | None,
++    ) -> RlsPolicyEntry:
++        return RlsPolicyEntry(
++            schema_name="public",
++            table_name=tbl,
++            policy_name=name,
++            permissive=permissive,
++            roles=("public",),
++            cmd=cmd,
++            qual=qual,
++            with_check=wc,
++        )
++
++    # 1. Non-conjunct / negated / COALESCE capability helper in SELECT policy -> LEAK
++    for bad_select in (
++        "true OR app_has_object_capability(id, 1)",
++        "NOT app_has_object_capability(id, 1)",
++        "(workspace_id = app_current_workspace_id()) AND (NOT app_has_object_capability(id, 1))",
++        (
++            "(workspace_id = app_current_workspace_id()) AND "
++            "(app_has_object_capability(id, 1) = false)"
++        ),
++        (
++            "(workspace_id = app_current_workspace_id()) AND "
++            "(COALESCE(app_has_object_capability(id, 1), true))"
++        ),
++    ):
++        tbl = _make_base_table(
++            "issues",
++            policies=(
++                _pol("issues", "issues_rest", permissive=False, cmd="ALL", qual=ws_eq, wc=ws_eq),
++                _pol(
++                    "issues", "issues_sel", permissive=True, cmd="SELECT", qual=bad_select, wc=None
++                ),
++            ),
++        )
++        overall, tv, reasons = _eval_single_table(tbl)
++        assert overall == RlsVerdict.LEAK, f"Expected LEAK for {bad_select!r}"
++        assert tv == RlsVerdict.LEAK
++        assert any("bypassing capability check" in r for r in reasons)
++
++    # 2. Attachments cast/expression masks & wrong command-to-mask bindings -> LEAK
++    att_cases: tuple[tuple[str, str | None, str | None], ...] = (
++        (
++            "INSERT",
++            None,
++            (
++                "(workspace_id = app_current_workspace_id()) AND "
++                "app_attachment_owner_has_capability("
++                "workspace_id, owner_object_id, owner_object_type, 4::integer, false)"
++            ),
++        ),
++        (
++            "INSERT",
++            None,
++            (
++                "(workspace_id = app_current_workspace_id()) AND "
++                "app_attachment_owner_has_capability("
++                "workspace_id, owner_object_id, owner_object_type, CAST(4 AS integer), false)"
++            ),
++        ),
++        (
++            "INSERT",
++            None,
++            (
++                "(workspace_id = app_current_workspace_id()) AND "
++                "app_attachment_owner_has_capability("
++                "workspace_id, owner_object_id, owner_object_type, (2 + 2), false)"
++            ),
++        ),
++        (
++            "INSERT",
++            None,
++            (
++                "(workspace_id = app_current_workspace_id()) AND "
++                "app_attachment_owner_has_capability("
++                "workspace_id, owner_object_id, owner_object_type, 1, false)"
++            ),
++        ),
++        (
++            "SELECT",
++            (
++                "(workspace_id = app_current_workspace_id()) AND "
++                "app_attachment_owner_has_capability("
++                "workspace_id, owner_object_id, owner_object_type, 128, true)"
++            ),
++            None,
++        ),
++        (
++            "DELETE",
++            (
++                "(workspace_id = app_current_workspace_id()) AND "
++                "(true OR app_attachment_owner_has_capability("
++                "workspace_id, owner_object_id, owner_object_type, 128, true))"
++            ),
++            None,
++        ),
++        (
++            "DELETE",
++            (
++                "(workspace_id = app_current_workspace_id()) AND "
++                "NOT app_has_object_capability(owner_object_id, 4)"
++            ),
++            None,
++        ),
++        (
++            "INSERT",
++            None,
++            (
++                "(workspace_id = app_current_workspace_id()) AND "
++                "app_attachment_owner_has_capability(workspace_id, owner_object_id)"
++            ),
++        ),
++        (
++            "INSERT",
++            None,
++            (
++                "(workspace_id = app_current_workspace_id()) AND "
++                "app_has_object_capability(owner_object_id)"
++            ),
++        ),
++        (
++            "SELECT",
++            "/* comment */ app_has_object_capability(owner_object_id, 1)",
++            None,
++        ),
++    )
++    for cmd, qual, wc in att_cases:
++        att_tbl = _make_base_table(
++            "attachments",
++            policies=(
++                _pol("attachments", "att_rest", permissive=False, cmd="ALL", qual=ws_eq, wc=ws_eq),
++                _pol("attachments", "att_bad", permissive=True, cmd=cmd, qual=qual, wc=wc),
++            ),
++        )
++        overall, tv, _ = _eval_single_table(att_tbl)
++        assert overall == RlsVerdict.LEAK, f"Expected LEAK for attachments {cmd}: {qual or wc}"
++        assert tv == RlsVerdict.LEAK
++
++    # 3. Grandparent partition privilege mismatch: child grants kanban_relay, root lacks relay guard
++    root_tbl = replace(
++        _make_base_table(
++            "part_root_priv",
++            policies=(
++                RlsPolicyEntry(
++                    schema_name="public",
++                    table_name="part_root_priv",
++                    policy_name="root_rest_app_only",
++                    permissive=False,
++                    roles=("kanban_app",),
++                    cmd="ALL",
++                    qual=ws_eq,
++                    with_check=ws_eq,
++                ),
++            ),
++            app_rls_reader_privileges=(),
++            kanban_relay_privileges=(),
++        ),
++        relkind="p",
++    )
++    leaf_with_relay = replace(
++        _make_base_table("part_leaf_relay", policies=(), kanban_relay_privileges=("SELECT",)),
++        is_partition=True,
++        parent_table="part_root_priv",
++    )
++    _, leaf_v, _ = _eval_single_table(leaf_with_relay, extra_tables=(root_tbl,))
++    assert leaf_v != RlsVerdict.PROVEN
++
++    # 4. Unallowlisted *_hash SECDEF RPC granted to kanban_app with args -> LEAK;
++    #    explicitly allowlisted pre-auth login RPC -> PROVEN
++    rogue_hash_rpc = SecurityDefinerFuncSnapshot(
++        schema_name="public",
++        func_name="dump_password_hash",
++        identity_args="p_limit integer",
++        owner_role="kanban_migrator",
++        is_trigger=False,
++        proconfig=("search_path=pg_catalog, public",),
++        pinned_search_path=True,
++        public_can_execute=False,
++        execute_roles=("kanban_app",),
++        return_columns=("password_hash",),
++        secret_return_columns=("password_hash",),
++        prosrc_has_auth_guard=False,
++    )
++    rogue_rep = evaluate_catalog_snapshot(
++        RlsCatalogSnapshot(
++            tables=(),
++            roles=_clean_six_roles(),
++            security_definer_functions=(rogue_hash_rpc,),
++            views=(),
++        )
++    )
++    assert rogue_rep.overall_verdict == RlsVerdict.LEAK
++    assert any("dump_password_hash" in v for v in rogue_rep.secdef_violations)
++
++    allowlisted_login_rpc = SecurityDefinerFuncSnapshot(
++        schema_name="kb_auth",
++        func_name="local_get_credential",
++        identity_args="p_username text",
++        owner_role="kb_auth_owner",
++        is_trigger=False,
++        proconfig=("search_path=pg_catalog, public",),
++        pinned_search_path=True,
++        public_can_execute=False,
++        execute_roles=("kanban_app",),
++        return_columns=("principal_id", "password_hash", "pepper_kid"),
++        secret_return_columns=("password_hash",),
++        prosrc_has_auth_guard=False,
++    )
++    ok_rep = evaluate_catalog_snapshot(
++        RlsCatalogSnapshot(
++            tables=(),
++            roles=_clean_six_roles(),
++            security_definer_functions=(allowlisted_login_rpc,),
++            views=(),
++        )
++    )
++    assert ok_rep.overall_verdict == RlsVerdict.PROVEN
++    assert ok_rep.secdef_violations == ()
++
++
++def test_drt_mcp_connection_scope_detects_workspace_mode_fail_open_drift(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify DRT _oracle_mcp_connection_scope catches live KbMcpError drift with zero masking."""
++    import importlib  # noqa: PLC0415
++
++    mcp_scoping = importlib.import_module("mcp.scoping")
++
++    real_intersect = mcp_scoping.intersect_key_and_connection_scope
++
++    def _buggy_allow_proj_key_in_ws_mode(auth_ctx: object, scope: object) -> object:
++        if getattr(scope, "is_workspace", False) and getattr(
++            auth_ctx, "allowed_project_keys", None
++        ):
++            return scope
++        return real_intersect(auth_ctx, scope)
++
++    monkeypatch.setattr(
++        mcp_scoping, "intersect_key_and_connection_scope", _buggy_allow_proj_key_in_ws_mode
++    )
++    dag = build_canonical_lemma_dag()
++    drift_rep = run_drt_suite(dag, seed=DEFAULT_DRT_SEED, samples_per_lemma=256)
++    assert drift_rep.all_passed is False
++    mcp_res = next(
++        r for r in drift_rep.results if r.lemma_id == "LEM_MCP_CONNECTION_SCOPE_NARROWING"
++    )
++    assert mcp_res.passed is False
++    assert mcp_res.mismatch is not None
++    assert mcp_res.mismatch.shrunk_assignments["conn_accepted"] is True
++    assert mcp_res.mismatch.shrunk_assignments["req_projects"] == ()
++    key_projs_val = mcp_res.mismatch.shrunk_assignments["key_projects"]
++    assert isinstance(key_projs_val, tuple)
++    assert len(key_projs_val) >= 1
 +
 +
 +@pytest.mark.asyncio
@@ -5987,6 +6656,8 @@ index 000000000..83d898a4f
 +    assert "fake_env_decoy_salt" in sys_get.secret_return_columns
 +    assert sys_get.prosrc_has_auth_guard is True
 +    assert "kanban_app" in sys_get.execute_roles
++    assert "app_rls_reader" not in sys_get.execute_roles
++    assert "kanban_relay" not in sys_get.execute_roles
 +
 +    sys_upsert = next(
 +        f
@@ -6121,3 +6792,321 @@ index 000000000..83d898a4f
 +    assert bad_proof_rep.all_passed is False
 +    assert bad_proof_rep.results[0].mismatch is not None
 +    assert bad_proof_rep.results[0].mismatch.shrunk_vector in ((0, 1), (1, 0))
+diff --git a/kanban/app.py b/kanban/app.py
+index b2a2d6d5b..ac68eddc2 100644
+--- a/kanban/app.py
++++ b/kanban/app.py
+@@ -526,12 +526,45 @@ async def _stop_background_task(
+ 
+ 
+ async def _warmup_origin_policy_cache(app: FastAPI) -> None:
+-    """Best-effort initial hydration of the live WebAuthn origin policy cache."""
++    """Best-effort initial hydration of the live WebAuthn origin policy & decoy salt cache.
++
++    Under p6_69, ``kb_auth.system_settings_get()`` redacts ``fake_env_decoy_salt`` to ``''``
++    for non-admin / AAL1 ``kanban_app`` sessions. When a privileged bootstrap DSN
++    (``KANBAN_MIGRATOR_DATABASE_URL``) is present at startup, hydrate through a short-lived
++    privileged session first so cold boot recovers the persisted 64-hex decoy salt; then
++    fall back to ``app.state.session_factory`` (``kanban_app``, ``aal_level=1``) while
++    preserving any cached persisted salt.
++    """
++    app_settings = getattr(app.state, "settings", None)
++    from kanban.auth.origin_policy import load_origin_policy_snapshot  # noqa: PLC0415
++
++    migrator_url = os.environ.get("KANBAN_MIGRATOR_DATABASE_URL", "").strip()
++    if migrator_url.startswith("postgresql"):
++        boot_engine: AsyncEngine | None = None
++        try:
++            boot_engine = create_async_engine(migrator_url, pool_size=1, max_overflow=0)
++            async with AsyncSession(boot_engine) as boot_session:
++                snap = await load_origin_policy_snapshot(
++                    boot_session,
++                    app_settings,
++                    force_refresh=True,
++                )
++            if snap.persisted:
++                return
++        except Exception:
++            logger.debug(
++                "Privileged origin policy cache warmup skipped; falling back to app session",
++                exc_info=True,
++            )
++        finally:
++            if boot_engine is not None:
++                with contextlib.suppress(Exception):
++                    await boot_engine.dispose()
++
+     session_target = getattr(app.state, "session_factory", None)
+     if session_target is None:
+         return
+     from database.session import RLSContext  # noqa: PLC0415
+-    from kanban.auth.origin_policy import load_origin_policy_snapshot  # noqa: PLC0415
+ 
+     try:
+         async with session_target.session(
+@@ -544,7 +577,7 @@ async def _warmup_origin_policy_cache(app: FastAPI) -> None:
+         ) as warmup_session:
+             await load_origin_policy_snapshot(
+                 warmup_session,
+-                getattr(app.state, "settings", None),
++                app_settings,
+                 force_refresh=True,
+             )
+     except Exception:
+diff --git a/kanban/auth/origin_policy.py b/kanban/auth/origin_policy.py
+index 70ffabd4a..8b00a7c8f 100644
+--- a/kanban/auth/origin_policy.py
++++ b/kanban/auth/origin_policy.py
+@@ -466,6 +466,21 @@ async def load_origin_policy_snapshot(
+     raw_policy = str(row.get("webauthn_multi_origin_policy") or "deny").strip().lower()
+     policy_val: MultiOriginPolicy = "allow" if raw_policy == "allow" else "deny"
+ 
++    row_decoy_enabled = bool(row.get("fake_env_decoy_enabled", False))
++    row_decoy_salt = str(row.get("fake_env_decoy_salt") or "")
++    if not row_decoy_salt:
++        # p6_69 redacts fake_env_decoy_salt to '' for non-admin / AAL1 kanban_app sessions.
++        # Preserve any persisted salt already hydrated in memory so 5s TTL refreshes or
++        # AAL1 warmup calls never clobber the server's persisted decoy salt with ''.
++        with _CACHE_LOCK:
++            prev_cached = _CACHED_DB_ROW
++        if (
++            prev_cached is not None
++            and prev_cached.settings_key == key
++            and prev_cached.fake_env_decoy_salt
++        ):
++            row_decoy_salt = prev_cached.fake_env_decoy_salt
++
+     return update_origin_policy_cache(
+         cfg,
+         persisted=True,
+@@ -473,8 +488,8 @@ async def load_origin_policy_snapshot(
+         enable_issue_import=bool(row.get("enable_issue_import")),
+         policy=policy_val,
+         db_extra_origins=clean_db,
+-        fake_env_decoy_enabled=bool(row.get("fake_env_decoy_enabled", False)),
+-        fake_env_decoy_salt=str(row.get("fake_env_decoy_salt") or ""),
++        fake_env_decoy_enabled=row_decoy_enabled,
++        fake_env_decoy_salt=row_decoy_salt,
+         updated_at=row.get("updated_at"),
+         updated_by_principal_id=row.get("updated_by_principal_id"),
+     )
+diff --git a/kanban/security/lemmas/catalog.py b/kanban/security/lemmas/catalog.py
+index 0c1724af3..10b1da3e1 100644
+--- a/kanban/security/lemmas/catalog.py
++++ b/kanban/security/lemmas/catalog.py
+@@ -1181,11 +1181,14 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
+     key_projects = FinSetVar("key_projects", universe=4)
+     req_projects = FinSetVar("req_projects", universe=4)
+     eff_projects = FinSetVar("eff_projects", universe=4)
++    empty_projects = BitVecConst(0, 4)
+     key_ws = EntityVar("key_ws", universe=4)
+     req_ws = EntityVar("req_ws", universe=4)
+     key_ws_pinned = BoolVar("key_ws_pinned")
+     multi_proj_global_req = BoolVar("multi_proj_global_req")
+     conn_accepted = BoolVar("conn_accepted")
++    key_has_projects = SymNot(SymEq(key_projects, empty_projects))
++    req_has_projects = SymNot(SymEq(req_projects, empty_projects))
+     lem_mcp_scope = LemmaSpec(
+         lemma_id="LEM_MCP_CONNECTION_SCOPE_NARROWING",
+         tier=LemmaTier.REUSE,
+@@ -1193,7 +1196,8 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
+         title="Monotonic MCP Connection Scope Narrowing and Multi-Project Global Block",
+         description=(
+             "intersect_key_and_connection_scope strictly narrows allowed projects "
+-            "and workspaces and rejects multi-project keys on global /mcp/{surface}."
++            "and workspaces, rejects project-pinned keys in workspace-wide mode, "
++            "and rejects multi-project keys on global /mcp/{surface}."
+         ),
+         assumptions=(
+             SymIff(
+@@ -1202,6 +1206,7 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
+                     SymNot(multi_proj_global_req),
+                     SymImplies(key_ws_pinned, SymEq(req_ws, key_ws)),
+                     SymSubset(req_projects, key_projects),
++                    SymImplies(key_has_projects, req_has_projects),
+                 ),
+             ),
+             SymImplies(conn_accepted, SymEq(eff_projects, SymBitAnd(key_projects, req_projects))),
+@@ -1210,6 +1215,7 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
+             conn_accepted,
+             sym_and(
+                 SymSubset(eff_projects, key_projects),
++                SymImplies(key_has_projects, req_has_projects),
+                 SymNot(multi_proj_global_req),
+                 SymImplies(key_ws_pinned, SymEq(req_ws, key_ws)),
+             ),
+diff --git a/kanban/tests/api/test_fake_env_decoy.py b/kanban/tests/api/test_fake_env_decoy.py
+index feb5f1619..a0e4373f4 100644
+--- a/kanban/tests/api/test_fake_env_decoy.py
++++ b/kanban/tests/api/test_fake_env_decoy.py
+@@ -23,8 +23,17 @@ import pytest
+ from sqlalchemy import text
+ 
+ from kanban.api.deps import PrincipalContext
+-from kanban.app import _FakeEnvSlidingWindowLimiter, create_app
+-from kanban.auth.origin_policy import reset_origin_policy_cache
++from kanban.app import (
++    _FakeEnvSlidingWindowLimiter,
++    _start_fake_env_generator_thread,
++    _warmup_origin_policy_cache,
++    create_app,
++)
++from kanban.auth.origin_policy import (
++    get_origin_policy_snapshot,
++    load_origin_policy_snapshot,
++    reset_origin_policy_cache,
++)
+ from kanban.auth.sessions.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, generate_csrf_token
+ from kanban.ops.fake_env_decoy import MAX_FAKE_ENV_BYTES, generate_fake_env_payload
+ from kanban.settings import Settings
+@@ -391,3 +400,103 @@ async def test_system_settings_fake_env_decoy_toggle_and_salt_secrecy(
+         assert (await api_env.client.get("/.env")).status_code == 404
+     finally:
+         await api_env.seed.rollback()
++
++
++async def _wait_for_fake_env_payload(app: object) -> str | None:
++    app_state = getattr(app, "state", None)
++    for _ in range(50):
++        candidate = getattr(app_state, "fake_env_payload", None)
++        if isinstance(candidate, str):
++            return candidate
++        await asyncio.sleep(0.02)
++    return None
++
++
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_fake_env_decoy_salt_persists_across_warmup_and_aal1_ttl_refresh(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify cold-boot warmup & kanban_app AAL1 5s TTL refresh preserve persisted decoy salt."""
++    from fastapi import FastAPI  # noqa: PLC0415
++
++    from database.session import RLSContext  # noqa: PLC0415
++
++    transport = api_env.client._transport  # noqa: SLF001
++    assert isinstance(transport, httpx.ASGITransport)
++    app = transport.app
++    assert isinstance(app, FastAPI)
++
++    server_admin = await make_user("decoy_ttl_sa", workspace_role="SERVER_ADMIN")
++    member = await make_user("decoy_ttl_member", workspace_role="WORKSPACE_MEMBER")
++
++    try:
++        await _elevate_server_admin(api_env, server_admin)
++        patch_on = await api_env.client.patch(
++            "/api/v1/admin/system-settings",
++            json={"fake_env_decoy_enabled": True},
++        )
++        assert patch_on.status_code == 200
++
++        db_row = (
++            (await api_env.seed.execute(text("SELECT * FROM kb_auth.system_settings_get()")))
++            .mappings()
++            .first()
++        )
++        assert db_row is not None
++        persisted_salt = str(db_row["fake_env_decoy_salt"])
++        assert len(persisted_salt) == 64
++
++        # 1. Simulate cold process restart with privileged bootstrap DSN -> hydrates persisted salt
++        reset_origin_policy_cache()
++        app.state.fake_env_payload = None
++        app.state.fake_env_decoy_enabled = False
++        migrator_dsn = api_env.seed.bind.url.render_as_string(hide_password=False)  # type: ignore[union-attr]
++        monkeypatch.setenv("KANBAN_MIGRATOR_DATABASE_URL", migrator_dsn)
++        await _warmup_origin_policy_cache(app)
++        snap_after_boot = get_origin_policy_snapshot(app.state.settings)
++        assert snap_after_boot.persisted is True
++        assert snap_after_boot.fake_env_decoy_enabled is True
++        assert snap_after_boot.fake_env_decoy_salt == persisted_salt
++
++        _start_fake_env_generator_thread(app)
++        assert await _wait_for_fake_env_payload(app) == generate_fake_env_payload(persisted_salt)
++        assert app.state.fake_env_decoy_enabled is True
++
++        # 2. Drop migrator DSN and force 5s TTL refresh + warmup under kanban_app (AAL1, non-admin):
++        #    SQL redacts fake_env_decoy_salt to '', yet in-memory cache MUST preserve persisted_salt
++        monkeypatch.delenv("KANBAN_MIGRATOR_DATABASE_URL", raising=False)
++        session_factory = app.state.session_factory
++        assert session_factory is not None
++        async with session_factory.session(
++            RLSContext(
++                principal_id=member.id,
++                workspace_id=member.workspace_id,
++                token_scopes=("session",),
++                aal_level=1,
++            )
++        ) as aal1_session:
++            direct_row = (
++                (await aal1_session.execute(text("SELECT * FROM kb_auth.system_settings_get()")))
++                .mappings()
++                .first()
++            )
++            assert direct_row is not None
++            assert direct_row["fake_env_decoy_salt"] == ""
++
++            refreshed = await load_origin_policy_snapshot(
++                aal1_session,
++                app.state.settings,
++                force_refresh=True,
++            )
++            assert refreshed.fake_env_decoy_enabled is True
++            assert refreshed.fake_env_decoy_salt == persisted_salt
++
++        # 3. Re-running _warmup_origin_policy_cache under kanban_app (nil UUID, AAL1) preserves salt
++        await _warmup_origin_policy_cache(app)
++        snap_after_app_warmup = get_origin_policy_snapshot(app.state.settings)
++        assert snap_after_app_warmup.fake_env_decoy_salt == persisted_salt
++    finally:
++        await api_env.seed.rollback()
+diff --git a/mcp/tests/test_mcp_capability_mask_and_cidr.py b/mcp/tests/test_mcp_capability_mask_and_cidr.py
+index d95eaaae7..bfe5a2654 100644
+--- a/mcp/tests/test_mcp_capability_mask_and_cidr.py
++++ b/mcp/tests/test_mcp_capability_mask_and_cidr.py
+@@ -750,7 +750,6 @@ async def test_mcp_auth_middleware_ipv6_128_and_missing_client_fail_closed(
+ def _eval_live_mcp_scope_sample(  # noqa: PLR0911, PLR0913
+     intersect_fn: Callable[[McpAuthContext, ConnectionScope], ConnectionScope],
+     auth_ctx: McpAuthContext,
+-    boundary: CredentialBoundary,
+     *,
+     is_multi_global: bool,
+     req_indices: list[int],
+@@ -788,8 +787,8 @@ def _eval_live_mcp_scope_sample(  # noqa: PLR0911, PLR0913
+         return True, tuple(sorted(set(narrowed_indices)))
+ 
+     if key_projs:
+-        # Project-pinned keys MUST reject workspace-wide connections (scoping.py:328)
+-        with pytest.raises(KbMcpError):
++        # Project-pinned keys MUST reject workspace-wide connections (scoping.py:525)
++        try:
+             intersect_fn(
+                 auth_ctx,
+                 ConnectionScope(
+@@ -798,7 +797,9 @@ def _eval_live_mcp_scope_sample(  # noqa: PLR0911, PLR0913
+                     workspace_id=str(req_ws_uuid),
+                 ),
+             )
+-        return boundary.allows_workspace(req_ws_uuid), ()
++        except KbMcpError:
++            return False, ()
++        return True, (0, 1, 2, 3)
+ 
+     try:
+         narrowed_ws = intersect_fn(
+@@ -855,11 +856,10 @@ def _make_live_mcp_scope_oracle(
+         accepted, eff_tuple = _eval_live_mcp_scope_sample(
+             intersect_fn,
+             auth_ctx,
+-            boundary,
+             is_multi_global=is_multi_global,
+             req_indices=req_indices,
+             key_projs=key_projs,
+-            req_ws_slug=ws_slugs[req_ws_idx],
++            req_ws_slug=ws_slugs[req_ws_idx] if ws_pinned else str(ws_uuids[req_ws_idx]),
+             req_ws_uuid=ws_uuids[req_ws_idx],
+             proj_keys=proj_keys,
+         )
