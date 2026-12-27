@@ -2,15 +2,16 @@
   "config": {
     "argv": [
       "/usr/bin/node",
-      "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/node_modules/.pnpm/@playwright+test@1.65.0/node_modules/@playwright/test/cli.js",
+      "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/node_modules/.pnpm/@playwright+test@1.65.0/node_modules/@playwright/test/cli.js",
       "test",
       "e2e/a11y/audit-remediation.spec.ts",
       "--project=desktop",
       "--project=tablet-portrait",
-      "--project=mobile"
+      "--project=mobile",
+      "--output=test-results-kan908"
     ],
-    "configFile": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/playwright.config.ts",
-    "rootDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
+    "configFile": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/playwright.config.ts",
+    "rootDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/e2e",
     "failOnFlakyTests": false,
     "forbidOnly": false,
     "fullyParallel": true,
@@ -26,7 +27,7 @@
     "preserveOutput": "always",
     "projects": [
       {
-        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results",
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
@@ -34,7 +35,7 @@
         },
         "id": "desktop",
         "name": "desktop",
-        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/e2e",
         "testIgnore": [],
         "testMatch": [
           "**/*.spec.ts"
@@ -42,7 +43,7 @@
         "timeout": 15000
       },
       {
-        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results",
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
@@ -50,7 +51,7 @@
         },
         "id": "tablet",
         "name": "tablet",
-        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/e2e",
         "testIgnore": [],
         "testMatch": [
           "**/*.spec.ts"
@@ -58,7 +59,7 @@
         "timeout": 15000
       },
       {
-        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results",
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
@@ -66,7 +67,7 @@
         },
         "id": "mobile",
         "name": "mobile",
-        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/e2e",
         "testIgnore": [],
         "testMatch": [
           "**/*.spec.ts"
@@ -74,7 +75,7 @@
         "timeout": 15000
       },
       {
-        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results",
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
@@ -82,7 +83,7 @@
         },
         "id": "mobile-landscape",
         "name": "mobile-landscape",
-        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/e2e",
         "testIgnore": [],
         "testMatch": [
           "**/*.spec.ts"
@@ -90,7 +91,7 @@
         "timeout": 15000
       },
       {
-        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results",
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
@@ -98,7 +99,7 @@
         },
         "id": "tablet-portrait",
         "name": "tablet-portrait",
-        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/e2e",
         "testIgnore": [],
         "testMatch": [
           "**/*.spec.ts"
@@ -110,20 +111,20 @@
       {
         "grep": {},
         "grepInvert": null,
-        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results",
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
           "actualWorkers": 10
         },
         "name": "desktop",
-        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
-        "snapshotDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/e2e",
+        "snapshotDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/e2e",
         "testIgnore": [],
         "testMatch": "**/*.spec.ts",
         "timeout": 15000,
         "use": {
-          "baseURL": "http://127.0.0.1:4173",
+          "baseURL": "http://127.0.0.1:4198",
           "reducedMotion": "reduce",
           "colorScheme": "light",
           "locale": "en-US",
@@ -144,20 +145,20 @@
       {
         "grep": {},
         "grepInvert": null,
-        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results",
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
           "actualWorkers": 10
         },
         "name": "mobile",
-        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
-        "snapshotDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/e2e",
+        "snapshotDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/e2e",
         "testIgnore": [],
         "testMatch": "**/*.spec.ts",
         "timeout": 15000,
         "use": {
-          "baseURL": "http://127.0.0.1:4173",
+          "baseURL": "http://127.0.0.1:4198",
           "reducedMotion": "reduce",
           "colorScheme": "light",
           "locale": "en-US",
@@ -180,20 +181,20 @@
       {
         "grep": {},
         "grepInvert": null,
-        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results",
+        "outputDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908",
         "repeatEach": 1,
         "retries": 0,
         "metadata": {
           "actualWorkers": 10
         },
         "name": "tablet-portrait",
-        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
-        "snapshotDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/e2e",
+        "testDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/e2e",
+        "snapshotDir": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/e2e",
         "testIgnore": [],
         "testMatch": "**/*.spec.ts",
         "timeout": 15000,
         "use": {
-          "baseURL": "http://127.0.0.1:4173",
+          "baseURL": "http://127.0.0.1:4198",
           "reducedMotion": "reduce",
           "colorScheme": "light",
           "locale": "en-US",
@@ -237,8 +238,8 @@
     "version": "1.65.0",
     "workers": 10,
     "webServer": {
-      "command": "pnpm build && pnpm preview --host 127.0.0.1 --port 4173 --strictPort",
-      "url": "http://127.0.0.1:4173",
+      "command": "pnpm build && pnpm preview --host 127.0.0.1 --port 4198 --strictPort",
+      "url": "http://127.0.0.1:4198",
       "reuseExistingServer": false,
       "timeout": 120000,
       "env": {
@@ -257,17 +258,22 @@
         {
           "title": "KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation",
           "file": "a11y/audit-remediation.spec.ts",
-          "line": 67,
+          "line": 138,
           "column": 6,
           "specs": [
             {
-              "title": "01a: /login (light) - WCAG 2.5.3 AuthCardButton, skip link, password toggle ARIA, SEO meta & contrast",
+              "title": "01a: /login (light) - WCAG 2.5.3 AuthCardButton, skip link, password toggle ARIA, SEO meta, CLS & contrast",
               "ok": true,
               "tags": [],
               "tests": [
                 {
                   "timeout": 15000,
-                  "annotations": [],
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/login\",\"theme\":\"light\",\"viewport\":\"desktop\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
                   "expectedStatus": "passed",
                   "projectId": "desktop",
                   "projectName": "desktop",
@@ -276,18 +282,28 @@
                       "workerIndex": 0,
                       "parallelIndex": 0,
                       "status": "passed",
-                      "duration": 1758,
+                      "duration": 2107,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T20:01:04.161Z",
-                      "annotations": [],
+                      "startTime": "2026-12-27T04:02:50.674Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/login\",\"theme\":\"light\",\"viewport\":\"desktop\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
                       "attachments": [
+                        {
+                          "name": "03-login-local-admin-expanded-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-d5350--ARIA-SEO-meta-CLS-contrast-desktop/attachments/03-login-local-admin-expanded-light-fc245a3a0aafff3c18304a94bc8b5af45c936238.png"
+                        },
                         {
                           "name": "01-login-a11y-light",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-0fe8a-ggle-ARIA-SEO-meta-contrast-desktop/attachments/01-login-a11y-light-599d4ec4e16bf8237f6b966d78a8b328bc555cf5.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-d5350--ARIA-SEO-meta-CLS-contrast-desktop/attachments/01-login-a11y-light-b743cdaf31e12f0b572527d479666c9ff70f6d79.png"
                         }
                       ]
                     }
@@ -296,301 +312,12 @@
                 },
                 {
                   "timeout": 15000,
-                  "annotations": [],
-                  "expectedStatus": "passed",
-                  "projectId": "mobile",
-                  "projectName": "mobile",
-                  "results": [
+                  "annotations": [
                     {
-                      "workerIndex": 6,
-                      "parallelIndex": 6,
-                      "status": "passed",
-                      "duration": 1791,
-                      "errors": [],
-                      "stdout": [],
-                      "stderr": [],
-                      "retry": 0,
-                      "startTime": "2026-12-26T20:01:04.170Z",
-                      "annotations": [],
-                      "attachments": [
-                        {
-                          "name": "01-login-a11y-light",
-                          "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-0fe8a-ggle-ARIA-SEO-meta-contrast-mobile/attachments/01-login-a11y-light-df9153572cc85acb2ab4fa697d9a3215b6da4387.png"
-                        }
-                      ]
+                      "type": "cls",
+                      "description": "{\"route\":\"/login\",\"theme\":\"light\",\"viewport\":\"mobile\",\"cls\":0,\"entries\":0}"
                     }
                   ],
-                  "status": "expected"
-                },
-                {
-                  "timeout": 15000,
-                  "annotations": [],
-                  "expectedStatus": "passed",
-                  "projectId": "tablet-portrait",
-                  "projectName": "tablet-portrait",
-                  "results": [
-                    {
-                      "workerIndex": 11,
-                      "parallelIndex": 3,
-                      "status": "passed",
-                      "duration": 1438,
-                      "errors": [],
-                      "stdout": [],
-                      "stderr": [],
-                      "retry": 0,
-                      "startTime": "2026-12-26T20:01:07.188Z",
-                      "annotations": [],
-                      "attachments": [
-                        {
-                          "name": "01-login-a11y-light",
-                          "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-0fe8a-ggle-ARIA-SEO-meta-contrast-tablet-portrait/attachments/01-login-a11y-light-08ad72621fe0aaf77d443357b3c4f698c2f3a7f8.png"
-                        }
-                      ]
-                    }
-                  ],
-                  "status": "expected"
-                }
-              ],
-              "id": "57f9c1b34a605dff68df-fb32389f3c204cec3040",
-              "file": "a11y/audit-remediation.spec.ts",
-              "line": 71,
-              "column": 5
-            },
-            {
-              "title": "01b: /docs/getting-started (light) - single H1, >=24px heading anchors, eager image dims, combobox & focus ring",
-              "ok": true,
-              "tags": [],
-              "tests": [
-                {
-                  "timeout": 15000,
-                  "annotations": [],
-                  "expectedStatus": "passed",
-                  "projectId": "desktop",
-                  "projectName": "desktop",
-                  "results": [
-                    {
-                      "workerIndex": 1,
-                      "parallelIndex": 1,
-                      "status": "passed",
-                      "duration": 1909,
-                      "errors": [],
-                      "stdout": [],
-                      "stderr": [],
-                      "retry": 0,
-                      "startTime": "2026-12-26T20:01:04.206Z",
-                      "annotations": [],
-                      "attachments": [
-                        {
-                          "name": "01-docs-getting-started-light",
-                          "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-e8fff-ge-dims-combobox-focus-ring-desktop/attachments/01-docs-getting-started-light-48f954df3840d2a2d5048af7d6e2dd2637633dc1.png"
-                        }
-                      ]
-                    }
-                  ],
-                  "status": "expected"
-                },
-                {
-                  "timeout": 15000,
-                  "annotations": [],
-                  "expectedStatus": "passed",
-                  "projectId": "mobile",
-                  "projectName": "mobile",
-                  "results": [
-                    {
-                      "workerIndex": 7,
-                      "parallelIndex": 7,
-                      "status": "passed",
-                      "duration": 2044,
-                      "errors": [],
-                      "stdout": [],
-                      "stderr": [],
-                      "retry": 0,
-                      "startTime": "2026-12-26T20:01:04.160Z",
-                      "annotations": [],
-                      "attachments": [
-                        {
-                          "name": "01-docs-getting-started-light",
-                          "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-e8fff-ge-dims-combobox-focus-ring-mobile/attachments/01-docs-getting-started-light-5ec2ee9cfa956e26a3acbbfdea8838f9a846908f.png"
-                        }
-                      ]
-                    }
-                  ],
-                  "status": "expected"
-                },
-                {
-                  "timeout": 15000,
-                  "annotations": [],
-                  "expectedStatus": "passed",
-                  "projectId": "tablet-portrait",
-                  "projectName": "tablet-portrait",
-                  "results": [
-                    {
-                      "workerIndex": 12,
-                      "parallelIndex": 9,
-                      "status": "passed",
-                      "duration": 1658,
-                      "errors": [],
-                      "stdout": [],
-                      "stderr": [],
-                      "retry": 0,
-                      "startTime": "2026-12-26T20:01:07.246Z",
-                      "annotations": [],
-                      "attachments": [
-                        {
-                          "name": "01-docs-getting-started-light",
-                          "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-e8fff-ge-dims-combobox-focus-ring-tablet-portrait/attachments/01-docs-getting-started-light-4a118eb71789738c4da53207a309f03b58936100.png"
-                        }
-                      ]
-                    }
-                  ],
-                  "status": "expected"
-                }
-              ],
-              "id": "57f9c1b34a605dff68df-587f3efa29f4b971cbd5",
-              "file": "a11y/audit-remediation.spec.ts",
-              "line": 169,
-              "column": 5
-            },
-            {
-              "title": "01c: /docs/feature-comparison (light) - table scope=\"col\", region ARIA, focusable status tokens & CLS stability",
-              "ok": true,
-              "tags": [],
-              "tests": [
-                {
-                  "timeout": 15000,
-                  "annotations": [],
-                  "expectedStatus": "passed",
-                  "projectId": "desktop",
-                  "projectName": "desktop",
-                  "results": [
-                    {
-                      "workerIndex": 2,
-                      "parallelIndex": 2,
-                      "status": "passed",
-                      "duration": 2274,
-                      "errors": [],
-                      "stdout": [],
-                      "stderr": [],
-                      "retry": 0,
-                      "startTime": "2026-12-26T20:01:04.260Z",
-                      "annotations": [],
-                      "attachments": [
-                        {
-                          "name": "01-docs-feature-comparison-light",
-                          "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-451db-status-tokens-CLS-stability-desktop/attachments/01-docs-feature-comparison-light-71edab528d1fcff02125dd171bd9b501e11f1a31.png"
-                        }
-                      ]
-                    }
-                  ],
-                  "status": "expected"
-                },
-                {
-                  "timeout": 15000,
-                  "annotations": [],
-                  "expectedStatus": "passed",
-                  "projectId": "mobile",
-                  "projectName": "mobile",
-                  "results": [
-                    {
-                      "workerIndex": 8,
-                      "parallelIndex": 8,
-                      "status": "passed",
-                      "duration": 2532,
-                      "errors": [],
-                      "stdout": [],
-                      "stderr": [],
-                      "retry": 0,
-                      "startTime": "2026-12-26T20:01:04.156Z",
-                      "annotations": [],
-                      "attachments": [
-                        {
-                          "name": "01-docs-feature-comparison-light",
-                          "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-451db-status-tokens-CLS-stability-mobile/attachments/01-docs-feature-comparison-light-950e7c7a2168a265df3d1276b29373fe5c68e711.png"
-                        }
-                      ]
-                    }
-                  ],
-                  "status": "expected"
-                },
-                {
-                  "timeout": 15000,
-                  "annotations": [],
-                  "expectedStatus": "passed",
-                  "projectId": "tablet-portrait",
-                  "projectName": "tablet-portrait",
-                  "results": [
-                    {
-                      "workerIndex": 13,
-                      "parallelIndex": 1,
-                      "status": "passed",
-                      "duration": 1982,
-                      "errors": [],
-                      "stdout": [],
-                      "stderr": [],
-                      "retry": 0,
-                      "startTime": "2026-12-26T20:01:07.333Z",
-                      "annotations": [],
-                      "attachments": [
-                        {
-                          "name": "01-docs-feature-comparison-light",
-                          "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-451db-status-tokens-CLS-stability-tablet-portrait/attachments/01-docs-feature-comparison-light-711c47c18874db95fb1563d0b9050822c02dc9f1.png"
-                        }
-                      ]
-                    }
-                  ],
-                  "status": "expected"
-                }
-              ],
-              "id": "57f9c1b34a605dff68df-00b13f3b2c9f47d26adf",
-              "file": "a11y/audit-remediation.spec.ts",
-              "line": 282,
-              "column": 5
-            },
-            {
-              "title": "02a: /login (dark) - WCAG 2.5.3 AuthCardButton, skip link, password toggle ARIA, SEO meta & contrast",
-              "ok": true,
-              "tags": [],
-              "tests": [
-                {
-                  "timeout": 15000,
-                  "annotations": [],
-                  "expectedStatus": "passed",
-                  "projectId": "desktop",
-                  "projectName": "desktop",
-                  "results": [
-                    {
-                      "workerIndex": 3,
-                      "parallelIndex": 3,
-                      "status": "passed",
-                      "duration": 1729,
-                      "errors": [],
-                      "stdout": [],
-                      "stderr": [],
-                      "retry": 0,
-                      "startTime": "2026-12-26T20:01:04.198Z",
-                      "annotations": [],
-                      "attachments": [
-                        {
-                          "name": "02-login-a11y-dark",
-                          "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-84388-ggle-ARIA-SEO-meta-contrast-desktop/attachments/02-login-a11y-dark-d8aa32d0a666d7870b6a6534a3edc6b926f0b316.png"
-                        }
-                      ]
-                    }
-                  ],
-                  "status": "expected"
-                },
-                {
-                  "timeout": 15000,
-                  "annotations": [],
                   "expectedStatus": "passed",
                   "projectId": "mobile",
                   "projectName": "mobile",
@@ -599,18 +326,28 @@
                       "workerIndex": 9,
                       "parallelIndex": 9,
                       "status": "passed",
-                      "duration": 1778,
+                      "duration": 2127,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T20:01:04.227Z",
-                      "annotations": [],
+                      "startTime": "2026-12-27T04:02:50.977Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/login\",\"theme\":\"light\",\"viewport\":\"mobile\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
                       "attachments": [
                         {
-                          "name": "02-login-a11y-dark",
+                          "name": "03-login-local-admin-expanded-light",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-84388-ggle-ARIA-SEO-meta-contrast-mobile/attachments/02-login-a11y-dark-b0c8fd85a1f87b00f4c66a4f1dbfcf0324336e23.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-d5350--ARIA-SEO-meta-CLS-contrast-mobile/attachments/03-login-local-admin-expanded-light-eedecc6f6cee6c296ac88c693392f7f86951ce50.png"
+                        },
+                        {
+                          "name": "01-login-a11y-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-d5350--ARIA-SEO-meta-CLS-contrast-mobile/attachments/01-login-a11y-light-e67d34202390e2647ce6ea989539dd8e45ac6b50.png"
                         }
                       ]
                     }
@@ -619,27 +356,42 @@
                 },
                 {
                   "timeout": 15000,
-                  "annotations": [],
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/login\",\"theme\":\"light\",\"viewport\":\"tablet-portrait\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
                   "expectedStatus": "passed",
                   "projectId": "tablet-portrait",
                   "projectName": "tablet-portrait",
                   "results": [
                     {
-                      "workerIndex": 14,
-                      "parallelIndex": 4,
+                      "workerIndex": 17,
+                      "parallelIndex": 2,
                       "status": "passed",
-                      "duration": 1382,
+                      "duration": 1890,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T20:01:07.506Z",
-                      "annotations": [],
+                      "startTime": "2026-12-27T04:02:56.035Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/login\",\"theme\":\"light\",\"viewport\":\"tablet-portrait\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
                       "attachments": [
                         {
-                          "name": "02-login-a11y-dark",
+                          "name": "03-login-local-admin-expanded-light",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-84388-ggle-ARIA-SEO-meta-contrast-tablet-portrait/attachments/02-login-a11y-dark-d913208961aa5f5e1a44d6afd32d628314aeac98.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-d5350--ARIA-SEO-meta-CLS-contrast-tablet-portrait/attachments/03-login-local-admin-expanded-light-5e010df93f90fe5174494f6564e548d7b92cc5fe.png"
+                        },
+                        {
+                          "name": "01-login-a11y-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-d5350--ARIA-SEO-meta-CLS-contrast-tablet-portrait/attachments/01-login-a11y-light-749737d4cd08145721629ad55345f63df2b16451.png"
                         }
                       ]
                     }
@@ -647,19 +399,438 @@
                   "status": "expected"
                 }
               ],
-              "id": "57f9c1b34a605dff68df-c513a332f7381224245c",
+              "id": "57f9c1b34a605dff68df-77f546347f5ff4a0cdc9",
               "file": "a11y/audit-remediation.spec.ts",
-              "line": 71,
+              "line": 146,
               "column": 5
             },
             {
-              "title": "02b: /docs/getting-started (dark) - single H1, >=24px heading anchors, eager image dims, combobox & focus ring",
+              "title": "01b: /docs/getting-started (light) - single H1, >=24px heading anchors, eager image dims, combobox keyboard, drawer trap & CLS",
               "ok": true,
               "tags": [],
               "tests": [
                 {
                   "timeout": 15000,
-                  "annotations": [],
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/getting-started\",\"theme\":\"light\",\"viewport\":\"desktop\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "desktop",
+                  "projectName": "desktop",
+                  "results": [
+                    {
+                      "workerIndex": 1,
+                      "parallelIndex": 1,
+                      "status": "passed",
+                      "duration": 2701,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:50.764Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/getting-started\",\"theme\":\"light\",\"viewport\":\"desktop\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "05-docs-image-rendered-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-012b3-ox-keyboard-drawer-trap-CLS-desktop/attachments/05-docs-image-rendered-light-60f66c0892098cc6f4d868f6de103b1e30131a34.png"
+                        },
+                        {
+                          "name": "01-docs-getting-started-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-012b3-ox-keyboard-drawer-trap-CLS-desktop/attachments/01-docs-getting-started-light-d9339ce208498b0444573bddba3c72fa4464796f.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/getting-started\",\"theme\":\"light\",\"viewport\":\"mobile\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "mobile",
+                  "projectName": "mobile",
+                  "results": [
+                    {
+                      "workerIndex": 10,
+                      "parallelIndex": 8,
+                      "status": "passed",
+                      "duration": 2827,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:53.457Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/getting-started\",\"theme\":\"light\",\"viewport\":\"mobile\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "05-docs-image-rendered-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-012b3-ox-keyboard-drawer-trap-CLS-mobile/attachments/05-docs-image-rendered-light-388a72d68f247a1c31c125b7b44d02ac1709ce7c.png"
+                        },
+                        {
+                          "name": "01-docs-getting-started-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-012b3-ox-keyboard-drawer-trap-CLS-mobile/attachments/01-docs-getting-started-light-bbc5d78800ffda19671b1632756c0a6be1c121c5.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/getting-started\",\"theme\":\"light\",\"viewport\":\"tablet-portrait\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "tablet-portrait",
+                  "projectName": "tablet-portrait",
+                  "results": [
+                    {
+                      "workerIndex": 18,
+                      "parallelIndex": 6,
+                      "status": "passed",
+                      "duration": 2719,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:56.677Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/getting-started\",\"theme\":\"light\",\"viewport\":\"tablet-portrait\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "05-docs-image-rendered-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-012b3-ox-keyboard-drawer-trap-CLS-tablet-portrait/attachments/05-docs-image-rendered-light-fd60ad7473838ead66300a7e64e0ef3e0e5acd9a.png"
+                        },
+                        {
+                          "name": "01-docs-getting-started-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-012b3-ox-keyboard-drawer-trap-CLS-tablet-portrait/attachments/01-docs-getting-started-light-a34c9e84311e2db4590f180a1ec277ed477299e7.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "57f9c1b34a605dff68df-c53788d8470bd5f69da0",
+              "file": "a11y/audit-remediation.spec.ts",
+              "line": 273,
+              "column": 5
+            },
+            {
+              "title": "01c: /docs/feature-comparison (light) - table scope=\"col\", region ARIA, non-tabbable status tokens, disclosure chevron, hover contrast & CLS stability",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/feature-comparison\",\"theme\":\"light\",\"viewport\":\"desktop\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "desktop",
+                  "projectName": "desktop",
+                  "results": [
+                    {
+                      "workerIndex": 2,
+                      "parallelIndex": 2,
+                      "status": "passed",
+                      "duration": 3540,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:50.986Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/feature-comparison\",\"theme\":\"light\",\"viewport\":\"desktop\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "01-docs-feature-comparison-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-1ce67-over-contrast-CLS-stability-desktop/attachments/01-docs-feature-comparison-light-d306f67825fb5925e14e68336f91d6f4c14365e8.png"
+                        },
+                        {
+                          "name": "07-docs-legend-expanded-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-1ce67-over-contrast-CLS-stability-desktop/attachments/07-docs-legend-expanded-light-c38dd2df80718f7f0b17ce94a1e820958ca013f8.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/feature-comparison\",\"theme\":\"light\",\"viewport\":\"mobile\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "mobile",
+                  "projectName": "mobile",
+                  "results": [
+                    {
+                      "workerIndex": 11,
+                      "parallelIndex": 0,
+                      "status": "passed",
+                      "duration": 3887,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:54.214Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/feature-comparison\",\"theme\":\"light\",\"viewport\":\"mobile\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "01-docs-feature-comparison-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-1ce67-over-contrast-CLS-stability-mobile/attachments/01-docs-feature-comparison-light-ee9b49d103641cf53a8b8b87bc7a47a553706fe2.png"
+                        },
+                        {
+                          "name": "07-docs-legend-expanded-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-1ce67-over-contrast-CLS-stability-mobile/attachments/07-docs-legend-expanded-light-703ecd180ed6cbdd2bb667082c32a01f8386ce26.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/feature-comparison\",\"theme\":\"light\",\"viewport\":\"tablet-portrait\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "tablet-portrait",
+                  "projectName": "tablet-portrait",
+                  "results": [
+                    {
+                      "workerIndex": 19,
+                      "parallelIndex": 9,
+                      "status": "passed",
+                      "duration": 3164,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:57.225Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/feature-comparison\",\"theme\":\"light\",\"viewport\":\"tablet-portrait\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "01-docs-feature-comparison-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-1ce67-over-contrast-CLS-stability-tablet-portrait/attachments/01-docs-feature-comparison-light-3628e77f1f830a84a86266e64947c14e9cab6c77.png"
+                        },
+                        {
+                          "name": "07-docs-legend-expanded-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-1ce67-over-contrast-CLS-stability-tablet-portrait/attachments/07-docs-legend-expanded-light-1ac38c8e16bb0be45769c411b7b3e4225e75b80a.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "57f9c1b34a605dff68df-0ec935d51a0e6e914a5e",
+              "file": "a11y/audit-remediation.spec.ts",
+              "line": 451,
+              "column": 5
+            },
+            {
+              "title": "01d: /docs/markdown-editor-diagrams-and-ai-autocomplete (light) - Mermaid expand pill & CLS",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/markdown-editor-diagrams-and-ai-autocomplete\",\"theme\":\"light\",\"viewport\":\"desktop\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "desktop",
+                  "projectName": "desktop",
+                  "results": [
+                    {
+                      "workerIndex": 3,
+                      "parallelIndex": 3,
+                      "status": "passed",
+                      "duration": 2627,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:50.693Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/markdown-editor-diagrams-and-ai-autocomplete\",\"theme\":\"light\",\"viewport\":\"desktop\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "09-docs-mermaid-diagram-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-0cea2-t---Mermaid-expand-pill-CLS-desktop/attachments/09-docs-mermaid-diagram-light-12f5374ded658d1918038c3a3cc71722cccb8147.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/markdown-editor-diagrams-and-ai-autocomplete\",\"theme\":\"light\",\"viewport\":\"mobile\",\"cls\":0.010744,\"entries\":1}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "mobile",
+                  "projectName": "mobile",
+                  "results": [
+                    {
+                      "workerIndex": 12,
+                      "parallelIndex": 7,
+                      "status": "passed",
+                      "duration": 2472,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:54.320Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/markdown-editor-diagrams-and-ai-autocomplete\",\"theme\":\"light\",\"viewport\":\"mobile\",\"cls\":0.010744,\"entries\":1}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "09-docs-mermaid-diagram-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-0cea2-t---Mermaid-expand-pill-CLS-mobile/attachments/09-docs-mermaid-diagram-light-8d729923cc3013cb2f6870133a03d22b86c804c7.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/markdown-editor-diagrams-and-ai-autocomplete\",\"theme\":\"light\",\"viewport\":\"tablet-portrait\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "tablet-portrait",
+                  "projectName": "tablet-portrait",
+                  "results": [
+                    {
+                      "workerIndex": 20,
+                      "parallelIndex": 5,
+                      "status": "passed",
+                      "duration": 2369,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:57.326Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/markdown-editor-diagrams-and-ai-autocomplete\",\"theme\":\"light\",\"viewport\":\"tablet-portrait\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "09-docs-mermaid-diagram-light",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-0cea2-t---Mermaid-expand-pill-CLS-tablet-portrait/attachments/09-docs-mermaid-diagram-light-bd2ad1c151cf716013578c4727fef6aea7531234.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "57f9c1b34a605dff68df-f3ce20faaa9ad91ab1ce",
+              "file": "a11y/audit-remediation.spec.ts",
+              "line": 608,
+              "column": 5
+            },
+            {
+              "title": "02a: /login (dark) - WCAG 2.5.3 AuthCardButton, skip link, password toggle ARIA, SEO meta, CLS & contrast",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/login\",\"theme\":\"dark\",\"viewport\":\"desktop\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
                   "expectedStatus": "passed",
                   "projectId": "desktop",
                   "projectName": "desktop",
@@ -668,18 +839,28 @@
                       "workerIndex": 4,
                       "parallelIndex": 4,
                       "status": "passed",
-                      "duration": 2082,
+                      "duration": 2276,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T20:01:04.126Z",
-                      "annotations": [],
+                      "startTime": "2026-12-27T04:02:50.689Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/login\",\"theme\":\"dark\",\"viewport\":\"desktop\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
                       "attachments": [
                         {
-                          "name": "02-docs-getting-started-dark",
+                          "name": "04-login-local-admin-expanded-dark",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-3c3f4-ge-dims-combobox-focus-ring-desktop/attachments/02-docs-getting-started-dark-fa8942f6eb10250eb3f8dbb25a965dc1cfbc012e.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-42c17--ARIA-SEO-meta-CLS-contrast-desktop/attachments/04-login-local-admin-expanded-dark-749ad7dea40efca922c0d769f04dce221fce4d99.png"
+                        },
+                        {
+                          "name": "02-login-a11y-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-42c17--ARIA-SEO-meta-CLS-contrast-desktop/attachments/02-login-a11y-dark-180286783c5633029dfbf260188b122c2266a101.png"
                         }
                       ]
                     }
@@ -688,27 +869,42 @@
                 },
                 {
                   "timeout": 15000,
-                  "annotations": [],
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/login\",\"theme\":\"dark\",\"viewport\":\"mobile\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
                   "expectedStatus": "passed",
                   "projectId": "mobile",
                   "projectName": "mobile",
                   "results": [
                     {
-                      "workerIndex": 10,
-                      "parallelIndex": 0,
+                      "workerIndex": 13,
+                      "parallelIndex": 4,
                       "status": "passed",
-                      "duration": 1714,
+                      "duration": 1972,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T20:01:07.100Z",
-                      "annotations": [],
+                      "startTime": "2026-12-27T04:02:54.415Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/login\",\"theme\":\"dark\",\"viewport\":\"mobile\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
                       "attachments": [
                         {
-                          "name": "02-docs-getting-started-dark",
+                          "name": "04-login-local-admin-expanded-dark",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-3c3f4-ge-dims-combobox-focus-ring-mobile/attachments/02-docs-getting-started-dark-60052a0398113c665c776ed802d89093b5743eee.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-42c17--ARIA-SEO-meta-CLS-contrast-mobile/attachments/04-login-local-admin-expanded-dark-ca049d9091f4f82609ccc743394892d4332b567e.png"
+                        },
+                        {
+                          "name": "02-login-a11y-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-42c17--ARIA-SEO-meta-CLS-contrast-mobile/attachments/02-login-a11y-dark-224b519570ead3b7ebee0c98addee69fb527a94b.png"
                         }
                       ]
                     }
@@ -717,27 +913,42 @@
                 },
                 {
                   "timeout": 15000,
-                  "annotations": [],
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/login\",\"theme\":\"dark\",\"viewport\":\"tablet-portrait\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
                   "expectedStatus": "passed",
                   "projectId": "tablet-portrait",
                   "projectName": "tablet-portrait",
                   "results": [
                     {
-                      "workerIndex": 15,
-                      "parallelIndex": 7,
+                      "workerIndex": 21,
+                      "parallelIndex": 8,
                       "status": "passed",
-                      "duration": 1643,
+                      "duration": 1938,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T20:01:07.366Z",
-                      "annotations": [],
+                      "startTime": "2026-12-27T04:02:57.636Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/login\",\"theme\":\"dark\",\"viewport\":\"tablet-portrait\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
                       "attachments": [
                         {
-                          "name": "02-docs-getting-started-dark",
+                          "name": "04-login-local-admin-expanded-dark",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-3c3f4-ge-dims-combobox-focus-ring-tablet-portrait/attachments/02-docs-getting-started-dark-c42c232ca37e05f9fa3d639ccd8f5d711914491e.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-42c17--ARIA-SEO-meta-CLS-contrast-tablet-portrait/attachments/04-login-local-admin-expanded-dark-b9ad3a047a2e44a551651a64251c92551c1bf7ee.png"
+                        },
+                        {
+                          "name": "02-login-a11y-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-42c17--ARIA-SEO-meta-CLS-contrast-tablet-portrait/attachments/02-login-a11y-dark-2d36d977f4c8675497336ed9de13d76266cfaf66.png"
                         }
                       ]
                     }
@@ -745,13 +956,427 @@
                   "status": "expected"
                 }
               ],
-              "id": "57f9c1b34a605dff68df-228a26cbab07854d5a81",
+              "id": "57f9c1b34a605dff68df-5cf6e263dd271b4d0af5",
               "file": "a11y/audit-remediation.spec.ts",
-              "line": 169,
+              "line": 146,
               "column": 5
             },
             {
-              "title": "02c: /docs/feature-comparison (dark) - table scope=\"col\", region ARIA, focusable status tokens & CLS stability",
+              "title": "02b: /docs/getting-started (dark) - single H1, >=24px heading anchors, eager image dims, combobox keyboard, drawer trap & CLS",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/getting-started\",\"theme\":\"dark\",\"viewport\":\"desktop\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "desktop",
+                  "projectName": "desktop",
+                  "results": [
+                    {
+                      "workerIndex": 5,
+                      "parallelIndex": 5,
+                      "status": "passed",
+                      "duration": 2928,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:50.651Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/getting-started\",\"theme\":\"dark\",\"viewport\":\"desktop\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "06-docs-image-rendered-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-88aee-ox-keyboard-drawer-trap-CLS-desktop/attachments/06-docs-image-rendered-dark-deba8b34101f408e4d1fec1f19faa28dcb29f4e7.png"
+                        },
+                        {
+                          "name": "02-docs-getting-started-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-88aee-ox-keyboard-drawer-trap-CLS-desktop/attachments/02-docs-getting-started-dark-de82ef7192a3a50f7f77e73a0108e8bc7b10cf9b.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/getting-started\",\"theme\":\"dark\",\"viewport\":\"mobile\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "mobile",
+                  "projectName": "mobile",
+                  "results": [
+                    {
+                      "workerIndex": 9,
+                      "parallelIndex": 9,
+                      "status": "passed",
+                      "duration": 2751,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:53.278Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/getting-started\",\"theme\":\"dark\",\"viewport\":\"mobile\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "06-docs-image-rendered-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-88aee-ox-keyboard-drawer-trap-CLS-mobile/attachments/06-docs-image-rendered-dark-20cd9996e4771b8d8e42bf8c04c7f26eadd3de7c.png"
+                        },
+                        {
+                          "name": "02-docs-getting-started-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-88aee-ox-keyboard-drawer-trap-CLS-mobile/attachments/02-docs-getting-started-dark-5a43ca48010e6d158647d44d40c2fa570c5152ba.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/getting-started\",\"theme\":\"dark\",\"viewport\":\"tablet-portrait\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "tablet-portrait",
+                  "projectName": "tablet-portrait",
+                  "results": [
+                    {
+                      "workerIndex": 22,
+                      "parallelIndex": 4,
+                      "status": "passed",
+                      "duration": 2486,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:57.721Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/getting-started\",\"theme\":\"dark\",\"viewport\":\"tablet-portrait\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "06-docs-image-rendered-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-88aee-ox-keyboard-drawer-trap-CLS-tablet-portrait/attachments/06-docs-image-rendered-dark-1b98ae48a146d1ce3a60252c090fe62094b3f6bd.png"
+                        },
+                        {
+                          "name": "02-docs-getting-started-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-88aee-ox-keyboard-drawer-trap-CLS-tablet-portrait/attachments/02-docs-getting-started-dark-c66e7baf66731a12339f156e0d02e69b91227916.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "57f9c1b34a605dff68df-4eca73ee62e4d858a7ce",
+              "file": "a11y/audit-remediation.spec.ts",
+              "line": 273,
+              "column": 5
+            },
+            {
+              "title": "02c: /docs/feature-comparison (dark) - table scope=\"col\", region ARIA, non-tabbable status tokens, disclosure chevron, hover contrast & CLS stability",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/feature-comparison\",\"theme\":\"dark\",\"viewport\":\"desktop\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "desktop",
+                  "projectName": "desktop",
+                  "results": [
+                    {
+                      "workerIndex": 6,
+                      "parallelIndex": 6,
+                      "status": "passed",
+                      "duration": 4688,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:50.629Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/feature-comparison\",\"theme\":\"dark\",\"viewport\":\"desktop\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "02-docs-feature-comparison-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-0fb90-over-contrast-CLS-stability-desktop/attachments/02-docs-feature-comparison-dark-f9611bf5043fae0b4443d63e0fe0b8d7f4771b73.png"
+                        },
+                        {
+                          "name": "08-docs-legend-expanded-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-0fb90-over-contrast-CLS-stability-desktop/attachments/08-docs-legend-expanded-dark-aa87829087b9c2af99acef420f8e35745a81b24e.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/feature-comparison\",\"theme\":\"dark\",\"viewport\":\"mobile\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "mobile",
+                  "projectName": "mobile",
+                  "results": [
+                    {
+                      "workerIndex": 14,
+                      "parallelIndex": 3,
+                      "status": "passed",
+                      "duration": 4527,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:54.889Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/feature-comparison\",\"theme\":\"dark\",\"viewport\":\"mobile\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "02-docs-feature-comparison-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-0fb90-over-contrast-CLS-stability-mobile/attachments/02-docs-feature-comparison-dark-9e28f6de2a8733df9c0ec3a76ffa785574ee59cb.png"
+                        },
+                        {
+                          "name": "08-docs-legend-expanded-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-0fb90-over-contrast-CLS-stability-mobile/attachments/08-docs-legend-expanded-dark-e6e44c027e87499020783178f84719d2ff3a0f48.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/feature-comparison\",\"theme\":\"dark\",\"viewport\":\"tablet-portrait\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "tablet-portrait",
+                  "projectName": "tablet-portrait",
+                  "results": [
+                    {
+                      "workerIndex": 23,
+                      "parallelIndex": 7,
+                      "status": "passed",
+                      "duration": 3010,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:58.243Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/feature-comparison\",\"theme\":\"dark\",\"viewport\":\"tablet-portrait\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "02-docs-feature-comparison-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-0fb90-over-contrast-CLS-stability-tablet-portrait/attachments/02-docs-feature-comparison-dark-67c9a61010ac97650436c75dd4fd0d67e9eb5b79.png"
+                        },
+                        {
+                          "name": "08-docs-legend-expanded-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-0fb90-over-contrast-CLS-stability-tablet-portrait/attachments/08-docs-legend-expanded-dark-2572932ef075a346dad0551b3663f3f1b6fd5fa5.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "57f9c1b34a605dff68df-cdfe20cd31c4587b34dd",
+              "file": "a11y/audit-remediation.spec.ts",
+              "line": 451,
+              "column": 5
+            },
+            {
+              "title": "02d: /docs/markdown-editor-diagrams-and-ai-autocomplete (dark) - Mermaid expand pill & CLS",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/markdown-editor-diagrams-and-ai-autocomplete\",\"theme\":\"dark\",\"viewport\":\"desktop\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "desktop",
+                  "projectName": "desktop",
+                  "results": [
+                    {
+                      "workerIndex": 7,
+                      "parallelIndex": 7,
+                      "status": "passed",
+                      "duration": 2182,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:50.723Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/markdown-editor-diagrams-and-ai-autocomplete\",\"theme\":\"dark\",\"viewport\":\"desktop\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "10-docs-mermaid-diagram-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-f9266-k---Mermaid-expand-pill-CLS-desktop/attachments/10-docs-mermaid-diagram-dark-f958857c0199994ba3c06277e3fef9066a414f2e.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/markdown-editor-diagrams-and-ai-autocomplete\",\"theme\":\"dark\",\"viewport\":\"mobile\",\"cls\":0.010744,\"entries\":1}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "mobile",
+                  "projectName": "mobile",
+                  "results": [
+                    {
+                      "workerIndex": 15,
+                      "parallelIndex": 1,
+                      "status": "passed",
+                      "duration": 1966,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:54.875Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/markdown-editor-diagrams-and-ai-autocomplete\",\"theme\":\"dark\",\"viewport\":\"mobile\",\"cls\":0.010744,\"entries\":1}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "10-docs-mermaid-diagram-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-f9266-k---Mermaid-expand-pill-CLS-mobile/attachments/10-docs-mermaid-diagram-dark-427271969eed65d5a297e910b823ea96d235a3e5.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 15000,
+                  "annotations": [
+                    {
+                      "type": "cls",
+                      "description": "{\"route\":\"/docs/markdown-editor-diagrams-and-ai-autocomplete\",\"theme\":\"dark\",\"viewport\":\"tablet-portrait\",\"cls\":0,\"entries\":0}"
+                    }
+                  ],
+                  "expectedStatus": "passed",
+                  "projectId": "tablet-portrait",
+                  "projectName": "tablet-portrait",
+                  "results": [
+                    {
+                      "workerIndex": 24,
+                      "parallelIndex": 1,
+                      "status": "passed",
+                      "duration": 1657,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-27T04:02:58.239Z",
+                      "annotations": [
+                        {
+                          "type": "cls",
+                          "description": "{\"route\":\"/docs/markdown-editor-diagrams-and-ai-autocomplete\",\"theme\":\"dark\",\"viewport\":\"tablet-portrait\",\"cls\":0,\"entries\":0}"
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "10-docs-mermaid-diagram-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web/test-results-kan908/a11y-audit-remediation-KAN-f9266-k---Mermaid-expand-pill-CLS-tablet-portrait/attachments/10-docs-mermaid-diagram-dark-4c826080bca1424ad4b4d241b28c763d862e71a4.png"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "57f9c1b34a605dff68df-83bf359e7e5d35696ccd",
+              "file": "a11y/audit-remediation.spec.ts",
+              "line": 608,
+              "column": 5
+            },
+            {
+              "title": "prefers-color-scheme: dark media query renders high-contrast dark theme without data-theme attr",
               "ok": true,
               "tags": [],
               "tests": [
@@ -763,23 +1388,17 @@
                   "projectName": "desktop",
                   "results": [
                     {
-                      "workerIndex": 5,
-                      "parallelIndex": 5,
+                      "workerIndex": 8,
+                      "parallelIndex": 8,
                       "status": "passed",
-                      "duration": 2846,
+                      "duration": 1279,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T20:01:04.249Z",
+                      "startTime": "2026-12-27T04:02:50.701Z",
                       "annotations": [],
-                      "attachments": [
-                        {
-                          "name": "02-docs-feature-comparison-dark",
-                          "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-554ac-status-tokens-CLS-stability-desktop/attachments/02-docs-feature-comparison-dark-bbb0674acae858b4f5614ea58ba0c5405b489b87.png"
-                        }
-                      ]
+                      "attachments": []
                     }
                   ],
                   "status": "expected"
@@ -792,23 +1411,17 @@
                   "projectName": "mobile",
                   "results": [
                     {
-                      "workerIndex": 6,
-                      "parallelIndex": 6,
+                      "workerIndex": 16,
+                      "parallelIndex": 5,
                       "status": "passed",
-                      "duration": 2638,
+                      "duration": 949,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T20:01:06.079Z",
+                      "startTime": "2026-12-27T04:02:55.044Z",
                       "annotations": [],
-                      "attachments": [
-                        {
-                          "name": "02-docs-feature-comparison-dark",
-                          "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-554ac-status-tokens-CLS-stability-mobile/attachments/02-docs-feature-comparison-dark-fb383b6054be6a3a151b0df487f4bbf1dd8f6c53.png"
-                        }
-                      ]
+                      "attachments": []
                     }
                   ],
                   "status": "expected"
@@ -821,32 +1434,26 @@
                   "projectName": "tablet-portrait",
                   "results": [
                     {
-                      "workerIndex": 16,
+                      "workerIndex": 17,
                       "parallelIndex": 2,
                       "status": "passed",
-                      "duration": 2153,
+                      "duration": 818,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T20:01:07.826Z",
+                      "startTime": "2026-12-27T04:02:58.071Z",
                       "annotations": [],
-                      "attachments": [
-                        {
-                          "name": "02-docs-feature-comparison-dark",
-                          "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-merge-ci-f6cc644c/kanban/web/test-results/a11y-audit-remediation-KAN-554ac-status-tokens-CLS-stability-tablet-portrait/attachments/02-docs-feature-comparison-dark-b18a16eb149765ee477c35b5b01a99c38c332dcd.png"
-                        }
-                      ]
+                      "attachments": []
                     }
                   ],
                   "status": "expected"
                 }
               ],
-              "id": "57f9c1b34a605dff68df-e560ea1e1613e909f8b2",
+              "id": "57f9c1b34a605dff68df-c955e3a7581875a65a4b",
               "file": "a11y/audit-remediation.spec.ts",
-              "line": 282,
-              "column": 5
+              "line": 656,
+              "column": 3
             }
           ]
         }
@@ -855,9 +1462,9 @@
   ],
   "errors": [],
   "stats": {
-    "startTime": "2026-12-26T20:00:30.261Z",
-    "duration": 39866.491,
-    "expected": 18,
+    "startTime": "2026-12-27T04:02:14.583Z",
+    "duration": 46878.884,
+    "expected": 27,
     "skipped": 0,
     "unexpected": 0,
     "flaky": 0

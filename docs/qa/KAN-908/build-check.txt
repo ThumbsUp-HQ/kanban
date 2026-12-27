@@ -1,21 +1,25 @@
-=== TYPECHECK ===
-$ pnpm --dir kanban/web typecheck
+COMMIT=80b68930b49e69ec77c200c06d127f1d4eee81e3
+BRANCH=swarm-b-kan908-18f34561
+WORKTREE=/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561
+TIMESTAMP=2026-12-27T04:03:27Z
 
-> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-a11y-13d23a41/kanban/web
+=== TYPECHECK ===
+
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web
 > tsc -b --noEmit
 
 TYPECHECK_EXIT=0
-=== LINT ===
-$ pnpm --dir kanban/web lint
 
-> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-a11y-13d23a41/kanban/web
+=== LINT ===
+
+> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web
 > eslint . --max-warnings 0
 
 LINT_EXIT=0
-=== BUILD ===
-$ pnpm --dir kanban/web build
 
-> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-a11y-13d23a41/kanban/web
+=== BUILD ===
+
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/kanban/web
 > tsc -b && vite build
 
 vite v8.3.8 building client environment for production...
@@ -25,52 +29,21 @@ rendering chunks...
 computing gzip size...
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
-dist/assets/index-D73Tn7a1.css            941.62 kB │ gzip:   131.92 kB
-dist/assets/index-B_7_YgIL.js           3,676.73 kB │ gzip: 1,009.23 kB
+dist/assets/index-DjlM1PPA.css            943.61 kB │ gzip:   132.24 kB
+dist/assets/index-B0psmmBz.js           3,694.75 kB │ gzip: 1,013.60 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.36s
+✓ built in 1.42s
 BUILD_EXIT=0
-=== PLAYWRIGHT ===
-$ QA_TICKET_ID=KAN-908 pnpm --dir kanban/web exec playwright test e2e/a11y/audit-remediation.spec.ts --project=desktop --project=tablet-portrait --project=mobile
-[WebServer] [plugin builtin:vite-reporter] 
-[WebServer] (!) Some chunks are larger than 500 kB after minification. Consider:
-[WebServer] - Using dynamic import() to code-split the application
-[WebServer] - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
-[WebServer] - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
 
-Running 18 tests using 10 workers
-
-  ✓   5 [desktop] › e2e/a11y/audit-remediation.spec.ts:71:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 01a: /login (light) - WCAG 2.5.3 AuthCardButton, skip link, password toggle ARIA, SEO meta & contrast (1.9s)
-  ✓   8 [desktop] › e2e/a11y/audit-remediation.spec.ts:71:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 02a: /login (dark) - WCAG 2.5.3 AuthCardButton, skip link, password toggle ARIA, SEO meta & contrast (1.8s)
-  ✓   6 [mobile] › e2e/a11y/audit-remediation.spec.ts:71:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 01a: /login (light) - WCAG 2.5.3 AuthCardButton, skip link, password toggle ARIA, SEO meta & contrast (1.9s)
-  ✓   2 [desktop] › e2e/a11y/audit-remediation.spec.ts:169:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 01b: /docs/getting-started (light) - single H1, >=24px heading anchors, eager image dims, combobox & focus ring (2.2s)
-  ✓   7 [mobile] › e2e/a11y/audit-remediation.spec.ts:71:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 02a: /login (dark) - WCAG 2.5.3 AuthCardButton, skip link, password toggle ARIA, SEO meta & contrast (2.1s)
-  ✓   1 [mobile] › e2e/a11y/audit-remediation.spec.ts:169:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 01b: /docs/getting-started (light) - single H1, >=24px heading anchors, eager image dims, combobox & focus ring (2.3s)
-  ✓  10 [desktop] › e2e/a11y/audit-remediation.spec.ts:169:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 02b: /docs/getting-started (dark) - single H1, >=24px heading anchors, eager image dims, combobox & focus ring (2.0s)
-  ✓   9 [desktop] › e2e/a11y/audit-remediation.spec.ts:282:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 01c: /docs/feature-comparison (light) - table scope="col", region ARIA, focusable status tokens & CLS stability (2.3s)
-  ✓   4 [mobile] › e2e/a11y/audit-remediation.spec.ts:282:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 01c: /docs/feature-comparison (light) - table scope="col", region ARIA, focusable status tokens & CLS stability (2.6s)
-  ✓   3 [desktop] › e2e/a11y/audit-remediation.spec.ts:282:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 02c: /docs/feature-comparison (dark) - table scope="col", region ARIA, focusable status tokens & CLS stability (3.1s)
-  ✓  13 [tablet-portrait] › e2e/a11y/audit-remediation.spec.ts:71:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 01a: /login (light) - WCAG 2.5.3 AuthCardButton, skip link, password toggle ARIA, SEO meta & contrast (1.6s)
-  ✓  17 [tablet-portrait] › e2e/a11y/audit-remediation.spec.ts:71:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 02a: /login (dark) - WCAG 2.5.3 AuthCardButton, skip link, password toggle ARIA, SEO meta & contrast (1.5s)
-  ✓  14 [tablet-portrait] › e2e/a11y/audit-remediation.spec.ts:169:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 01b: /docs/getting-started (light) - single H1, >=24px heading anchors, eager image dims, combobox & focus ring (1.7s)
-  ✓  11 [mobile] › e2e/a11y/audit-remediation.spec.ts:169:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 02b: /docs/getting-started (dark) - single H1, >=24px heading anchors, eager image dims, combobox & focus ring (1.9s)
-  ✓  16 [tablet-portrait] › e2e/a11y/audit-remediation.spec.ts:169:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 02b: /docs/getting-started (dark) - single H1, >=24px heading anchors, eager image dims, combobox & focus ring (1.7s)
-  ✓  15 [tablet-portrait] › e2e/a11y/audit-remediation.spec.ts:282:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 01c: /docs/feature-comparison (light) - table scope="col", region ARIA, focusable status tokens & CLS stability (2.0s)
-  ✓  12 [mobile] › e2e/a11y/audit-remediation.spec.ts:282:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 02c: /docs/feature-comparison (dark) - table scope="col", region ARIA, focusable status tokens & CLS stability (2.6s)
-  ✓  18 [tablet-portrait] › e2e/a11y/audit-remediation.spec.ts:282:5 › KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation › 02c: /docs/feature-comparison (dark) - table scope="col", region ARIA, focusable status tokens & CLS stability (2.2s)
-
-  18 passed (41.3s)
-PW_EXIT=0
-=== CHECK NO DASHES ===
-$ uv run python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-a11y-13d23a41/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+=== CHECK_NO_DASHES ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan908-18f34561/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 DASH_EXIT=0
-=== SECRET SCAN ===
-$ uv run python scripts/ci/secret_scan_gate.py --full-history
+
+=== SECRET_SCAN_GATE ===
 SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
 SEC_EXIT=0

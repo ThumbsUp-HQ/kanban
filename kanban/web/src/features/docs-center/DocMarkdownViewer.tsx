@@ -597,7 +597,6 @@ function parseMarkdownTable(
                             role="img"
                             aria-label={statusMeta.description}
                             title={statusMeta.description}
-                            data-tooltip={statusMeta.description}
                           >
                             {trimmedCell}
                           </span>
@@ -605,7 +604,6 @@ function parseMarkdownTable(
                           <span
                             className="kb-doc-status-token kb-doc-status-token--fit"
                             title={statusMeta.description}
-                            data-tooltip={statusMeta.description}
                           >
                             <span role="img" aria-label={statusMeta.emoji}>
                               {statusMeta.emoji}

@@ -501,7 +501,9 @@
   position: sticky;
   top: var(--topbar-h, 52px);
   height: calc(100vh - var(--topbar-h, 52px));
+  height: calc(100dvh - var(--topbar-h, 52px));
   max-height: calc(100vh - var(--topbar-h, 52px));
+  max-height: calc(100dvh - var(--topbar-h, 52px));
   overflow-y: auto;
 }
 

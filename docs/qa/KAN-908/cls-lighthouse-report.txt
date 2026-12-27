@@ -1,0 +1,50 @@
+KAN-908 CLS & Accessibility/SEO Gate Report
+COMMIT=80b68930b49e69ec77c200c06d127f1d4eee81e3
+TIMESTAMP=2026-12-27T04:03:27.097315+00:00
+SERVER=local vite preview (E2E_PORT=4198, zero remote hosts touched)
+PLAYWRIGHT_STATS={"startTime": "2026-12-27T04:02:14.583Z", "duration": 46878.884, "expected": 27, "skipped": 0, "unexpected": 0, "flaky": 0}
+LIGHTHOUSE_CLI=unavailable in offline environment (zero network installs performed);
+  equivalent Chromium PerformanceObserver(layout-shift) + DOM SEO/meta/favicon/preload +
+  scanLandmarksAndHeadings + scanAccessibleNamesAndAria + scanElementContrast +
+  scanFocusVisibleIndicators + scanHorizontalOverflow gates executed across all viewports.
+
+=== PerformanceObserver(layout-shift) CLS Measurements (threshold <= 0.05) ===
+Route                                                | Theme | Viewport        | CLS      | Entries | Status
+------------------------------------------------------------------------------------------------------------
+/login                                               | light | desktop         | 0.000000 |       0 | PASS
+/login                                               | light | mobile          | 0.000000 |       0 | PASS
+/login                                               | light | tablet-portrait | 0.000000 |       0 | PASS
+/docs/getting-started                                | light | desktop         | 0.000000 |       0 | PASS
+/docs/getting-started                                | light | mobile          | 0.000000 |       0 | PASS
+/docs/getting-started                                | light | tablet-portrait | 0.000000 |       0 | PASS
+/docs/feature-comparison                             | light | desktop         | 0.000000 |       0 | PASS
+/docs/feature-comparison                             | light | mobile          | 0.000000 |       0 | PASS
+/docs/feature-comparison                             | light | tablet-portrait | 0.000000 |       0 | PASS
+/docs/markdown-editor-diagrams-and-ai-autocomplete   | light | desktop         | 0.000000 |       0 | PASS
+/docs/markdown-editor-diagrams-and-ai-autocomplete   | light | mobile          | 0.010744 |       1 | PASS
+/docs/markdown-editor-diagrams-and-ai-autocomplete   | light | tablet-portrait | 0.000000 |       0 | PASS
+/login                                               | dark  | desktop         | 0.000000 |       0 | PASS
+/login                                               | dark  | mobile          | 0.000000 |       0 | PASS
+/login                                               | dark  | tablet-portrait | 0.000000 |       0 | PASS
+/docs/getting-started                                | dark  | desktop         | 0.000000 |       0 | PASS
+/docs/getting-started                                | dark  | mobile          | 0.000000 |       0 | PASS
+/docs/getting-started                                | dark  | tablet-portrait | 0.000000 |       0 | PASS
+/docs/feature-comparison                             | dark  | desktop         | 0.000000 |       0 | PASS
+/docs/feature-comparison                             | dark  | mobile          | 0.000000 |       0 | PASS
+/docs/feature-comparison                             | dark  | tablet-portrait | 0.000000 |       0 | PASS
+/docs/markdown-editor-diagrams-and-ai-autocomplete   | dark  | desktop         | 0.000000 |       0 | PASS
+/docs/markdown-editor-diagrams-and-ai-autocomplete   | dark  | mobile          | 0.010744 |       1 | PASS
+/docs/markdown-editor-diagrams-and-ai-autocomplete   | dark  | tablet-portrait | 0.000000 |       0 | PASS
+
+TOTAL_MEASUREMENTS=24
+MAX_CLS=0.010744
+CLS_THRESHOLD=0.050000
+CLS_GATE_RESULT=PASS
+
+=== /login CLS Root Cause Fixed in auth.css ===
+Before fix (measured in Chromium prior to margin:0): desktop=0.077166, tablet-portrait=0.178826, mobile=0.260755.
+Root cause: global .auth-panel { margin: auto; } in adminAuth.css:1138 overrode align-items: flex-start
+on LoginPage flex child, vertically re-centering .auth-panel after async auth cards loaded.
+After fix (.auth-container align-items: flex-start + .auth-container > .auth-panel margin: 0):
+desktop=0.000000, tablet-portrait=0.000000, mobile=0.000000 (light & dark).
+EXIT=0
