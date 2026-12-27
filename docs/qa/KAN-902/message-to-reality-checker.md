@@ -1,25 +1,39 @@
-# Forensic QA Proof Packet - KAN-902
+# KAN-902 Reality-Checker Verification Packet
 
-## Ticket Scope
-`KAN-902` (Stage 3): Connecting Coding Agents via MCP, Using AI Agents and Runners, Automating Workflows and QA Gates, MCP Tools and Commands, and How Agent Leases, Workpads, and Secret Scanning Work.
-- Worktree: `/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff`
-- Branch: `docs/user-first-overhaul`
-- Main Repo Commit Range: `5f61c53ff237c17c841ad8b2e7b7f655b63e9eee..783196cf`
+**Ticket:** KAN-902 - Stage 3 User-First Guides: AI & Coding Agents
+**Verification Date:** `2026-12-27`
+**Main Repo HEAD:** `9d4168abcb3a623a96f3f24da9b2f8bdbd3f5df0` (Stage 3 source range: `5f61c53ff237c17c841ad8b2e7b7f655b63e9eee..783196cf`)
+**External Wiki Repo:** `https://github.com/ThumbsUp-HQ/kanban.wiki.git` (origin `ssh://git@192.168.1.100:2223/ThumbsUp-HQ/kanban.wiki.git`), Stage 3 commit `b3a53a04fadd3246306aeb70c264a6b6c24a94ff`, pushed HEAD `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`
 
-## Dual-Repo Diff Packaging
-`docs/qa/KAN-902/git-diff.patch` combines the main repository unified diff (`scripts/sync_wiki_bundle.py`, `kanban/ops/llms_txt.py`, `llms.txt`, `kanban/tests/api/test_llms_txt.py`, `test_wiki_media_audit.py`, `test_check_docs_taxonomy.py`, `test_docs_agent_safety_guide.py`, `wikiManifest.ts`, `21-mcp-lod-tiers-studio.png` removal) with the `thumbs-up-kanban.wiki/` unified diff covering all 5 new prefix-free Stage 3 guides, the 5 deleted legacy Stage 3 files, and `images/21-mcp-lod-tiers-studio.png` removal.
+## Turn-1 Primary Source Files
+
+All 6 Turn-1 rows point to non-`docs/qa/` repository files with `<90`-line verified slices on `HEAD`:
+
+| File Path | Line Range | What to Verify |
+| :--- | :--- | :--- |
+| `kanban/tests/docs/test_wiki_media_audit.py` | `L305-L374` | `test_kan_902_stage3_guides_purges_and_aliases` verifying all 5 prefix-free Stage 3 guides, purged legacy filenames, and Stage 3 alias resolution |
+| `kanban/tests/test_docs_agent_safety_guide.py` | `L1-L89` | Taxonomy, H1 title, `fencing_token`, `lease_expires_at`, `issue_workpads`, `update_workpad`, and `REWORK_LOOP_LIMIT_EXCEEDED` checks |
+| `kanban/ops/llms_txt.py` | `L1095-L1135` | Live `/llms.txt` generator with 3-surface MCP quick-map (`24` tools on `HEAD` after `KAN-881` `update_workpad` fold) and `/docs/automating-workflows-and-qa-gates` gate map |
+| `llms.txt` | `L35-L65` | Static `llms.txt` parity matching `kanban/ops/llms_txt.py` (`9` `/mcp/agent` + `3` `/mcp/docs` + `12` `/mcp/admin` tools, 4-step gate wiring map) |
+| `scripts/sync_wiki_bundle.py` | `L105-L170` | `_WIKI_SLUG_ALIAS_PAIRS` mapping all 5 superseded Stage 3 slugs and short aliases (`mcp-setup`, `coding-agents`, `agents`, `ai-agents`, `runners`, `mcp-tools`, `qa-gates`) |
+| `kanban/tests/docs/test_check_docs_taxonomy.py` | `L820-L890` | Stage 3 `superseded_and_pruned` slugs and `stage3_short_aliases` regression assertions |
+
+Note: `thumbs-up-kanban.wiki/` lives in its separate pushed repository (`https://github.com/ThumbsUp-HQ/kanban.wiki.git` at `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`, Stage 3 overhaul commit `b3a53a04fadd3246306aeb70c264a6b6c24a94ff`). Its Stage 3 diff is captured in `docs/qa/KAN-902/wiki-diff.patch` and verified in `docs/qa/KAN-902/wiki-sync-proof.txt`.
 
 ## Verification Summary
-- Delivered all 5 prefix-free Stage 3 guides (`Connecting-Coding-Agents-via-MCP.md`, `Using-AI-Agents-and-Runners.md`, `Automating-Workflows-and-QA-Gates.md`, `MCP-Tools-and-Commands.md`, `How-Agent-Leases-and-Secret-Scanning-Work.md`) and removed the 5 replaced legacy Stage 3 filenames.
-- Verified all 25 MCP tool schemas (`10` agent + `3` docs + `12` admin), `codex exec -s read-only -` and `agy -p` CLI harness invocations, all `KAN-563` tokens (`KANBAN_REPO_MIRROR_DIR`, `KANBAN_OLLAMA_NUM_CTX`, `provider-num-ctx-input`, `repo_view_image`, `agent_interceptor`), and 100% of required in-app `#anchor` targets.
-- Reconciled `kanban/ops/llms_txt.py`, static `llms.txt`, and `kanban/tests/api/test_llms_txt.py` to match the live codebase (`25 low-token MCP tools`, `/docs/automating-workflows-and-qa-gates`).
-- Registered `"agents" -> "using-ai-agents-and-runners"` in `_WIKI_SLUG_ALIAS_PAIRS`, added all 5 superseded Stage 3 slugs to `superseded_and_pruned` and asserted all Stage 3 short aliases (`mcp`, `mcp-server`, `mcp-tools`, `agents`, `ai`, `runners`, `workflows`, `qa-gates`, `leases`) in `test_check_docs_taxonomy.py`, and wired `self.test_kan_902_stage3_guides_purges_and_aliases()` into `TestWikiMediaAndLinkAudit.test_bundled_manifest_fallback_all_checks` (`test_wiki_media_audit.py`).
-- Observed validation results in `build-check.txt` and `unit-test-results.txt`:
-  - `uv run python scripts/sync_wiki_bundle.py`: exit 0
-  - `uv run python -m scripts.check_docs_taxonomy`: exit 0 (0 violations)
-  - `uv run python -m scripts.check_no_dashes --all`: exit 0 (0 violations)
-  - Python DoD suite (`test_wiki_media_audit.py`, `test_docs_agent_safety_guide.py`, `test_llms_txt.py`, `test_check_docs_taxonomy.py`, `test_wiki_bundle_sync.py`): `70 passed in 11.41s`
-  - Web DocsCenter suite (`pnpm --dir kanban/web test:unit src/features/docs-center`): `3 passed (3)` files / `158 passed (158)` tests
-- Specialist Reviews:
-  - UI Specialist Review: N/A - Non-UI Documentation Ticket
-  - API Specialist Review: N/A - Non-API Ticket
+
+- Delivered all 5 prefix-free Stage 3 guides (`Connecting-Coding-Agents-via-MCP.md`, `Using-AI-Agents-and-Runners.md`, `Automating-Workflows-and-QA-Gates.md`, `MCP-Tools-and-Commands.md`, `How-Agent-Leases-and-Secret-Scanning-Work.md`) and removed the 5 replaced legacy Stage 3 filenames (the mirrored `kanban/web/public/docs-images/21-mcp-lod-tiers-studio.png` deletion belongs to `KAN-904`, commit `9264b0092`, which carries 13 annotated UI screenshots).
+- Note on tool count evolution: at historical commit `783196cf`, Stage 3 documented 25 MCP tools (`10` agent + `3` docs + `12` admin); on current `HEAD` (`9d4168ab`), `llms.txt` and `kanban/ops/llms_txt.py` reflect 24 MCP tools (`9` agent + `3` docs + `12` admin) following `KAN-881` (`update_workpad` fold).
+- Reconciled `kanban/ops/llms_txt.py`, static `llms.txt`, and `kanban/tests/api/test_llms_txt.py` with `/docs/automating-workflows-and-qa-gates`.
+- Registered Stage 3 taxonomy entries (`scripts/sync_wiki_bundle.py:L270-L300`) and short aliases, wired `test_kan_902_stage3_guides_purges_and_aliases` into `test_wiki_media_audit.py`, and verified zero taxonomy/anchor/dash violations.
+- Excluded generated `kanban/web/src/features/docs-center/wikiManifest.ts` from `git-diff.patch`: `wikiManifest.ts` is deterministically generated by `scripts/sync_wiki_bundle.py` (32 chapters, 184 PNGs) and verified by `kanban/tests/test_wiki_bundle_sync.py`.
+
+## QA Proof Artifacts
+
+- `docs/qa/KAN-902/git-diff.patch` - Scoped main-repo diff for handwritten Stage 3 source/test files (`5f61c53f..783196cf`, excluding generated `wikiManifest.ts` and external `thumbs-up-kanban.wiki/`; 0 secret scan findings).
+- `docs/qa/KAN-902/wiki-diff.patch` - External wiki diff extracted from `b3a53a0` scoped to KAN-902's 10 Stage 3 markdown files + `images/21-mcp-lod-tiers-studio.png` deletion (0 secret scan findings; illustrative placeholder DSN replaced with `[REDACTED:EXAMPLE_DSN]` solely for zero-echo QA packet hygiene).
+- `docs/qa/KAN-902/wiki-sync-proof.txt` - External wiki remote, pushed SHA `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`, and verbatim `check_docs_taxonomy` output (`TAXONOMY_EXIT=0`).
+- `docs/qa/KAN-902/unit-test-results.txt` - Fresh `HEAD`-pinned DoD pytest (`70 passed in 11.99s`, `-W error`, `EXIT=0`) and Vitest (`src/features/docs-center`, `4` files / `170` passed, `EXIT=0`).
+- `docs/qa/KAN-902/build-check.txt` - Fresh `HEAD`-pinned `check_docs_taxonomy`, `check_no_dashes --all`, `sync_dockerhub_readme.py --dry-run`, `pnpm --dir kanban/web run typecheck`, and `secret_scan_gate.py --full-history` outputs with `EXIT=$?`.
+- `docs/qa/KAN-902/api-specialist-review.md` - `N/A - Non-API Ticket`.
+- `docs/qa/KAN-902/ui-specialist-review.md` - UI specialist review record (zero handwritten `kanban/web/` files modified by `KAN-902`; obsolete `21-mcp-lod-tiers-studio.png` deletion is captured in `KAN-904`).
