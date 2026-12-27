@@ -15,7 +15,7 @@ CI/CD execution wrappers, `flock`-serialized Docker runners, security/policy gat
 
 ## Inbound Contracts
 - Invoked via `uv run python ...` or `bash scripts/...` with repository-relative paths and zero hardcoded secrets.
-- `scripts/check_no_dashes.py --all` scans tracked instruction/doc surfaces for forbidden Unicode dashes (`\u2014`, `\u2013`).
+- `scripts/check_no_dashes.py --all` walks `docs/` and `.agents/` (`.md`, `.yaml`, `.yml`, `.toml`, `.txt`) for forbidden Unicode dashes (`\u2014`, `\u2013`); explicit paths outside those directories must be passed as positional arguments.
 - `scripts/ci/secret_scan_gate.py --staged` scans staged files for leaked credentials.
 
 ## Outbound Contracts

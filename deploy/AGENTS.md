@@ -14,7 +14,7 @@ Production container, reverse proxy, network-isolation, and standalone runtime c
 - Container builds, `scripts/check_compose_networks.py`, `kanban/tests/contracts/test_storage_and_url_contracts.py`, and `tests/deploy/`.
 
 ## Inbound Contracts
-- Environment configuration (`KB_DATA_DIR`, `KB_RUNNER_STATE_DIR`, `KB_PUBLIC_ORIGIN`, `DATABASE_URL_FILE`, `VALKEY_URL_FILE`) and mounted secrets (`0700` directory / `0600` files under `deploy/secrets/`).
+- Environment configuration (`KB_DATA_DIR`, `KB_RUNNER_STATE_DIR`, `KB_PUBLIC_ORIGIN`, `KANBAN_DB_PASSWORD_FILE`, `KANBAN_MIGRATOR_PASSWORD_FILE`, `KANBAN_RELAY_PASSWORD_FILE`, `KANBAN_VALKEY_ACL_FILE`) and mounted secrets (`0700` directory / `0600` files under `deploy/secrets/`).
 - TLS ingress via Caddy on `edge_net` forwarding to `kanban-api` and `mcp-server` on `app_net`.
 
 ## Outbound Contracts
