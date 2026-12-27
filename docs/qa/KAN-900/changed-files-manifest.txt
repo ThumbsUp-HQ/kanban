@@ -5,7 +5,7 @@ aab259503522bcbad05e8f0eefe44722bff771979c2c9108e681416a65dc51a4  docs/FEATURE_C
 7e5a94113fd4a5e712b273c05034bd8151862630053f0bf4d80e88f911fe3693  docs/qa/KAN-900/api-specialist-review.md
 72fbc975d71adfbb3cccb6df1a73f596d39f7d519ffdcc8c1b43f77556458554  docs/qa/KAN-900/build-check.txt
 bd5e46865ffc3cc2b9454a7940f9932d6791574b9194884684b8e7e36b33242a  docs/qa/KAN-900/git-diff.patch
-39fe9d32dda2f1abe1cd2786e98e2290ea155996e1aa82ea7cecde37f5c3632a  docs/qa/KAN-900/message-to-reality-checker.md
+86b62353b8b24d6078ff40fa1071f2412d547eb73e1ca81b648a6927eec0574a  docs/qa/KAN-900/message-to-reality-checker.md
 f9b10afdc14e34e5fa01d857fba5ae2e4852bf3776ad592335f71b78ec1db2cc  docs/qa/KAN-900/ui-specialist-review.md
 9c7a158928a58f40771136b17536f7dc60b585dab9d3a0eed367958c5d119b7e  docs/qa/KAN-900/unit-test-results.txt
 4db48ed763f1865802b8f7e4d8c8895f0e2d3759a9ca04c24c9fc0103356b09a  docs/qa/KAN-900/wiki-diff.patch

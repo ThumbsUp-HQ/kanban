@@ -3,7 +3,7 @@ a8e25e5cfec307076eaf89ede84a07563f598f3cfd9b850b8b68fecc14bf3cd1  docs/qa/KAN-90
 b8ff4e6e37874dd22eeb3b786fafe1a737b605c2f9efd781e78d25ef696cc820  docs/qa/KAN-908/build-check.txt
 3b19cbfe850e3edb72e6d641a5e0e3c4ddeecf789ea93d7d8bb6caf8e8ac3b70  docs/qa/KAN-908/cls-lighthouse-report.txt
 ae674003091bdd55b2cf60589da37bbd01f09e64b4f2576a1cf1e29afd836a26  docs/qa/KAN-908/git-diff.patch
-ecfbd001ee18ca99a9e279f9f1b2e3f4c15ea84ee9f5a8a1bf19c0eec9f8249c  docs/qa/KAN-908/message-to-reality-checker.md
+57a7d23875349e5863a4600d333fc2b0dfceae369ee5ea8e29bb6eb6537d51a8  docs/qa/KAN-908/message-to-reality-checker.md
 66f02ae9d33d052fde60b28f493447526316aa9654eb935202fb2cddc861744e  docs/qa/KAN-908/screenshots/01-docs-feature-comparison-light-desktop.png
 e8ac4a8813f40edc0b9fb519155d7be7952907a6ab0a27069e12129f201b0cac  docs/qa/KAN-908/screenshots/01-docs-feature-comparison-light-mobile.png
 eda369731d1ef58b4b96c8f3f497b5378ff67aec744d353123c4ba579915d467  docs/qa/KAN-908/screenshots/01-docs-feature-comparison-light-tablet-portrait.png
@@ -55,3 +55,4 @@ d8e960648b50e609aa2754053f270227d3b5eb5c6ab9da4422355e931c4ce161  kanban/web/src
 b6028840e62c254e268eade4b9b53ea37e7dc13a107a8e11ee32af5e18e69ae5  kanban/web/src/features/docs-center/DocMarkdownViewer.tsx
 0a09819cd00f8f4f98154eab7af1ef377fd13caf405bb9ee45d59bafa976565d  kanban/web/src/features/docs-center/DocsCenterPage.css
 82d6c9ba32be09ee48fabd16284fd4282682bbd4e8be3c5d64ca99e6c4b728fb  kanban/web/src/features/docs-center/DocsCenterPage.tsx
+6bba7f87d903c830a26e1cd0c524b1e049979428bbe6eef5ed2076ce882263f0  kanban/web/src/styles/theme.css
