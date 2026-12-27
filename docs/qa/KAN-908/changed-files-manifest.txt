@@ -1,8 +1,9 @@
+075517361ccab79b80175f0264d54631362b6c1b61505e0ef08be603ef147d50  docs/qa/KAN-908/a11y-specialist-review.md
 a8e25e5cfec307076eaf89ede84a07563f598f3cfd9b850b8b68fecc14bf3cd1  docs/qa/KAN-908/api-specialist-review.md
 b8ff4e6e37874dd22eeb3b786fafe1a737b605c2f9efd781e78d25ef696cc820  docs/qa/KAN-908/build-check.txt
 3b19cbfe850e3edb72e6d641a5e0e3c4ddeecf789ea93d7d8bb6caf8e8ac3b70  docs/qa/KAN-908/cls-lighthouse-report.txt
 ae674003091bdd55b2cf60589da37bbd01f09e64b4f2576a1cf1e29afd836a26  docs/qa/KAN-908/git-diff.patch
-1ca1c915cb7a19a9d380d560b7ca2a40a958fe84eb44ff2a177b8bc6fec1283f  docs/qa/KAN-908/message-to-reality-checker.md
+cf602fdcb8f02fdf4c0573a967ab0e66e27a34e6a225005012095f081a2c9be1  docs/qa/KAN-908/message-to-reality-checker.md
 66f02ae9d33d052fde60b28f493447526316aa9654eb935202fb2cddc861744e  docs/qa/KAN-908/screenshots/01-docs-feature-comparison-light-desktop.png
 e8ac4a8813f40edc0b9fb519155d7be7952907a6ab0a27069e12129f201b0cac  docs/qa/KAN-908/screenshots/01-docs-feature-comparison-light-mobile.png
 eda369731d1ef58b4b96c8f3f497b5378ff67aec744d353123c4ba579915d467  docs/qa/KAN-908/screenshots/01-docs-feature-comparison-light-tablet-portrait.png
@@ -46,7 +47,7 @@ ff0a1933f0e64282054cb4b26bf52d8524dcecffc7f049ae671b42884f12b0c6  docs/qa/KAN-90
 6e6e2a2a79ce64057a85a8a8fabc1af28c97f306cd81ece691d053ca21c0532a  docs/qa/KAN-908/screenshots/10-docs-mermaid-diagram-dark-mobile.png
 22e02974e14631ce027a05ce17d46dc0081b1b7af78c95418b47e847b38d4b90  docs/qa/KAN-908/screenshots/10-docs-mermaid-diagram-dark-tablet-portrait.png
 3dfef801a3536b63adc6cd9be4bc990d7c92cfcd52bbb75ec521498da7fb620e  docs/qa/KAN-908/test-results.json
-f5885ebcc0f53b5c9dc91adaf1b12aa534450991e9ec13d5775a484f23689b06  docs/qa/KAN-908/ui-specialist-review.md
+184d06e7a08ec3562ded2157814017928bab24155fa5832f4fcb72d6acb7e032  docs/qa/KAN-908/ui-specialist-review.md
 82bf92473a64e2caff3f66a008bb76c68578a1a76ec8ac221ad7b3ade2995389  docs/qa/KAN-908/unit-test-results.txt
 d41c7fef1b1ea60ba4f2e38554c7f5373c6af84dc377a149fcb5a10da4d0a889  kanban/web/src/features/auth/auth.css
 d8e960648b50e609aa2754053f270227d3b5eb5c6ab9da4422355e931c4ce161  kanban/web/src/features/docs-center/DocMarkdownViewer.css

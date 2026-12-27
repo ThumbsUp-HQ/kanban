@@ -111,4 +111,4 @@ Inspect these focused source slices first (exact line ranges verified at `80b689
 - **Playwright JSON Results:** `docs/qa/KAN-908/test-results.json` (27/27 expected, 0 skipped, 0 unexpected, 0 flaky)
 - **Full Ticket-Scoped Patch:** `docs/qa/KAN-908/git-diff.patch` (93 files, 6,570 lines)
 - **SHA-256 Manifest:** `docs/qa/KAN-908/changed-files-manifest.txt`
-- **Specialist Reviews:** `docs/qa/KAN-908/api-specialist-review.md` (`N/A - Frontend A11y/UI Ticket`) and `docs/qa/KAN-908/ui-specialist-review.md` (`APPROVED`)
+- **Specialist Reviews:** `docs/qa/KAN-908/api-specialist-review.md` (`N/A - Frontend A11y/UI Ticket`), `docs/qa/KAN-908/ui-specialist-review.md` (`ui-designer` `Status: APPROVED`), and `docs/qa/KAN-908/a11y-specialist-review.md` (`accessibility-auditor` `Status: APPROVED`)
