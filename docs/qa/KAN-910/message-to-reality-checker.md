@@ -27,7 +27,7 @@ Both code defects cited in `KAN-910-rc-r5.md` are fixed and covered by direct re
 3. **MEDIUM - Proof SHA alignment and specialist review refresh:**
    - All three execution proof logs (`unit-test-results.txt`, `build-check.txt`, `dry-run-smoke.txt`) echo `git rev-parse HEAD` = `5f5d132931f013cd6cb61d6936025e6dda69ac40`.
    - `docs/qa/KAN-910/ui-specialist-review.md` records `N/A - Non-UI CLI Script Ticket`.
-   - `docs/qa/KAN-910/api-specialist-review.md` currently holds the prior Round 8 review; Round 9 re-review against `5f5d132931f013cd6cb61d6936025e6dda69ac40` is being issued by the coordinator after this branch commit.
+   - `docs/qa/KAN-910/api-specialist-review.md`: verbatim Round 9 `APPROVED` specialist review attached for commit `5f5d132931f013cd6cb61d6936025e6dda69ac40`.
 4. **Verification Summary (at code SHA `5f5d132931f013cd6cb61d6936025e6dda69ac40`):**
    - `uv run pytest scripts/tests/test_drain_cancelled_gate_queue.py -W error --cov=scripts.drain_cancelled_gate_queue --cov-branch --cov-report=term-missing`: `40 passed in 9.13s`, exact combined stmt+branch coverage `98.11% (2082/2122)`, `EXIT=0`.
    - `uv run ruff check`, `uv run ruff format --check`, `uv run mypy`, `uv run python -m scripts.check_no_dashes --all`, `uv run python scripts/ci/secret_scan_gate.py --full-history`: all `EXIT=0`.
