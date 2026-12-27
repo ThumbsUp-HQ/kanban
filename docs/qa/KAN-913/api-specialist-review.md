@@ -1,59 +1,60 @@
-# API & Formal-Verification Specialist Review: KAN-913
+Status: APPROVED
+
+# API & Security-Lemma Specialist Review (Round 2) - KAN-913
 
 - **Ticket:** `KAN-913` (`[KB-LEMMA-WITNESS-03]`)
-- **Worktree / Commit:** `swarm-b-lemma-c3-1b5be8c3` / `976cb6a7`
-- **Reviewer:** `backend-architect` (API & Formal-Verification Specialist Gate, read-only review)
-- **Verdict:** **`APPROVED`**
+- **Reviewer:** `backend-architect` (Native Custom Subagent, Read-Only Audit)
+- **Worktree:** `/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan913-36a6d1f7`
+- **Reported Worktree Commit:** `68903541ee3934ab7405bcc5e90ddcaf48cfd8f7` (code SHA in raw logs: `8c07078b658be1913353cf4c5b0f019f43bbd731`)
 
----
+## 1. Round 1 Remediation Verification Against Live Source
 
-## 1. AMEP Attenuation (`kanban/security/lemmas/attenuation.py`) - PASS
+1. **Fail-Closed `X-KB-Scope-Workspace` Without `session_factory` (`kanban/security/lemmas/guards.py:121-163`) - PASS:**
+   - When `app.state.session_factory` is `None`, `_resolve_admin_witness_workspace_id` extracts `X-KB-Scope-Workspace` via `kanban.api.deps._extract_scope_workspace_header` (verified live at `kanban/api/deps.py:240-261`, rejecting ASCII control characters `< 0x20` / `0x7F` and oversized headers with `400 VALIDATION_FAILED`), parses the UUID (`400 VALIDATION_FAILED` on invalid format), enforces `_enforce_boundary_workspace(principal, header_ws)` (`403 CREDENTIAL_SCOPE_VIOLATION`), and fails closed with `403 INSUFFICIENT_CAPABILITY` whenever `header_ws != principal.workspace_id`.
+   - This blocks header-based cross-workspace switching even when `credential_boundary` is `None`, `scope_tier == "global"` with an empty allowlist, or `request.state.scoped_workspace_id` is set.
+   - Regression tests verified in `kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py:672-783` (`_assert_scope_workspace_header_fail_closed`) covering `credential_boundary=None`, `global` empty allowlist, matching workspace `200`, oversized header `400`, CRLF header injection `400`, state/header mismatch `403`, and the `session_factory is not None` membership branch.
 
-- **Mandatory ephemeral timing & TTL (`attenuation.py:383-396,430-445`):**
-  - `_validate_single_step_core` rejects `expires_at_mono_ns <= now_ns`, future `issued_at_mono_ns > now_ns`, and `issued_at_mono_ns >= expires_at_mono_ns`.
-  - `_validate_ephemeral_step` requires explicit `expires_at_mono_ns` and `issued_at_mono_ns`, and rejects `(expires_at_mono_ns - issued_at_mono_ns) > MAX_EPHEMERAL_TTL_NS` (`3_600_000_000_000` ns = 3600s).
-- **Surface tool allowlists (`attenuation.py:60-116,336-364`):**
-  - `SURFACE_ALLOWED_EPHEMERAL_TOOLS` restricts `agent` to `{"search_tickets", "read_ticket"}`, `docs` to `{"search_knowledge", "read_doc", "search"}`, and `admin` to `frozenset()`.
-  - `SURFACE_ALLOWED_TOOLS` covers `agent`, `docs`, and `admin`; `workflow_execution` and `ephemeral_token` are forbidden on `"admin"`.
-- **Unsurfaced parent escalation guard (`attenuation.py:472-479`):**
-  - Rejects `parent.surface is None -> child.surface == "admin"` whenever `parent.step_kind != "session" or parent.depth != 0`, preserving root `session(depth=0) -> "admin"` while closing mid-chain escalation.
-- **Credential fingerprints & workspace confinement (`attenuation.py:286-289,375-380,528-547`):**
-  - `token_fingerprint_12` enforces `^[0-9a-f]{12}$` without interpolating rejected values into exceptions, and is mandatory on all `CREDENTIAL_STEP_KINDS`.
-  - `_resolve_chain_workspace` validates caller `workspace_id` against `leaf.workspace_allowlist` and binds resolved attenuation metadata onto the minted `LemmaWitness`.
+2. **URL-Encoded Base64 Caller-Secret Scrubbing & `pad_len=1` Slice Fix (`kanban/security/lemmas/receipts.py:397-450, 516-548`) - PASS:**
+   - `_add_url_encoded_variants` (`receipts.py:397-410`) emits uppercase, lowercase, double-encoded, and `quote_plus` variants for raw secrets, `b64_std`, `b64_url`, unpadded forms, and unaligned inner slices.
+   - Unaligned Base64 inner slice bounds are fixed to `start_chars = (pad_len + 1) if pad_len > 0 else 0` and `end_trim = 1 if rem != 0 else 0`. For a 6-byte secret (`"nonce?"`), `pad_len=1` produces `"5vbmNlP"` (7 chars, verified mathematically on 6-bit quantum boundaries and tested directly).
+   - `_assert_no_caller_secret_leak` (`receipts.py:516-548`) checks raw, encoded variants, `unquoted_1`, `unquoted_2`, and `unquoted_plus`, and scans all unique views `(serialized_json, unquoted_1, unquoted_2, unquoted_plus)` with both `_B64URL_SPAN_RE` and `_B64STD_SPAN_RE` across all 4 alignment offsets (`_b64_token_contains_secret`), catching `< 6`-byte smuggled secrets as well.
+   - Regression coverage verified in `test_receipts_urlencoded_b64_and_pad_len_1_regression` (`test_wave_c3:1785-1880`).
 
-## 2. FastAPI Witness Guards (`kanban/security/lemmas/guards.py`) - PASS
+3. **Documented `attenuation.py` Exceptions (`kanban/security/lemmas/attenuation.py`) - PASS:**
+   - Root `session(depth=0, surface=None) -> "admin"` exception (`attenuation.py:504-514`) is explicitly documented and grounded in `kanban/security/mcp_keys.py:815-846` (`kb_adm_*` introspection); non-session parents and `depth >= 1` sessions remain strictly blocked from escalating to `"admin"`.
+   - Dual-surface ephemeral tool union (`attenuation.py:353-360`) is explicitly documented and grounded in `kanban/security/ephemeral_mcp_tokens.py:310-347, 926-955`, which persists dual-surface read-only tokens and narrows per surface via `_compute_surface_tools`.
 
-- **`token_scopes` intersection & timing floor (`guards.py:111-115,375-419,532`):**
-  - `_compute_admin_witness_capability_mask` intersects `parse_token_scope_mask(principal.token_scopes)` and `principal.credential_boundary.capability_mask`.
-  - All three witness dependencies execute inside `async with timing_floor(floor_ms=25.0):`.
-- **Workspace boundary check (`guards.py:97-108,128,150,407`):**
-  - `_enforce_boundary_workspace` invokes `principal.credential_boundary.allows_workspace(workspace_id)` and raises `403 CREDENTIAL_SCOPE_VIOLATION` on mismatch.
-- **Multi-source object ID & `fencing_token` reconciliation (`guards.py:243-270,309-343`):**
-  - Rejects multiple malformed/conflicting UUIDs or `fencing_token` values with `422 VALIDATION_FAILED`.
+4. **Lock-Guarded Replay Check & Constant-Time String Epoch Comparison (`kanban/security/lemmas/witness.py`) - PASS:**
+   - `_CONSUMED_WITNESS_NONCES` membership check executes under `with _CONSUMED_NONCES_LOCK:` inside `assert_bound` (`witness.py:731-735`).
+   - String `rls_tx_epoch` comparison inside `_assert_session_epoch` (`witness.py:615-619`) uses UTF-8 constant-time `_compare_str_digest`, preserving strict type equality (`type(live_epoch) is type(self.rls_tx_epoch)`).
+   - Verified by `test_witness_string_epoch_constant_time_and_non_ascii_mismatch` (`test_wave_c3:1883-1909`).
 
-## 3. Witness Binding & Composition (`kanban/security/lemmas/witness.py`) - PASS
+## 2. QA Evidence Packet & Coverage Arithmetic (`docs/qa/KAN-913/`)
 
-- **Constant-time UTF-8 string comparison (`witness.py:214-221`):** UTF-8 encodes operands before `hmac.compare_digest` and catches `UnicodeEncodeError`.
-- **Binding checks (`witness.py:511-520,629,649-651,686-712`):** `expected_lemma_id`, `expected_spec_sha256`, `require_agent_match=True`, one-shot `consume_nonce` (bounded `65_536`), and callable `session.in_transaction() is True`.
-- **Canonical catalog & non-promoting composition (`witness.py:244-263,374-382,736-744,770-777,908-924`):** Validates atomic and recursive `CONJ` specs (depth `<= 16`), forbids promoting `None` to concrete values, and narrows attenuation fields monotonically.
+- **`unit-test-results.txt` (pinned to `8c07078b658be1913353cf4c5b0f019f43bbd731`):**
+  - Core lemma & security suites (`-W error --cov-branch`): `166 passed in 36.37s`, `EXIT=0`.
+  - Agent CLI suite (`agent/tests/cli/test_validate_lemmas.py --cov-branch`): `12 passed in 10.66s`, `EXIT=0` (run separately with upstream `pgvector`/`sqlalchemy` `GenericFunction` `SAWarning` cause documented).
+  - Cross-check (`kanban/tests/api/test_sec_domain_015.py -k case3f -W error`): `1 passed, 6 deselected in 1.13s`, `EXIT=0`.
+  - CLI self-check (`uv run kanban-agent validate-lemmas --drt-samples 32 --permutations 2`): `39/39 PROVEN | Canaries Killed: 47/47 | DRT: 256 samples (0 mismatches)`, `EXIT=0` (consistent with this branch base prior to `KAN-911` R2 expanding canaries to `50`).
+- **Exact Combined Statement + Branch Coverage Verified:**
+  - `agent/cli_commands/validate_lemmas.py`: `474/480 = 98.75%` (reported `99%`).
+  - `kanban/security/lemmas/attenuation.py`: `342/344 = 99.42%` (reported `99%`).
+  - `kanban/security/lemmas/guards.py`: `332/338 = 98.22%` (reported `98%`).
+  - `kanban/security/lemmas/receipts.py`: `703/720 = 97.64%` (reported `98%`).
+  - `kanban/security/lemmas/witness.py`: `719/739 = 97.29%` (reported `97%`).
+  - **Combined Total (all 5 modified production modules):** **`2570/2621 = 98.05%`**.
+- **`build-check.txt` (pinned to `8c07078b658be1913353cf4c5b0f019f43bbd731`):** `6/6` checks report `EXIT=0` (`ruff check`, `ruff format --check`, `mypy`, `lint-imports` `2 kept, 0 broken`, `check_no_dashes.py --all`, `secret_scan_gate.py --full-history`).
+- **`git-diff.patch`:** Clean ticket-scoped header listing R1 `976cb6a75169888b31174e90822f6b458e4e5e39` and R2 `8c07078b658be1913353cf4c5b0f019f43bbd731` across the 9 `KAN-913` files.
+- **`message-to-reality-checker.md`:** Zero `"Pending"` placeholders; accurately summarizes all Round 2 fixes.
+- **`ui-specialist-review.md`:** `N/A - Non-UI Security Lemma Ticket (KAN-913)`.
+- **`changed-files-manifest.txt`:** 15 `sha256sum` entries covering the 9 repo files plus 6 `docs/qa/KAN-913/*` artifacts.
 
-## 4. Proof Receipts (`kanban/security/lemmas/receipts.py`) - PASS
+## 3. Non-Blocking Coordinator Follow-Ups
 
-- **Injective HMAC framing & fail-closed default (`receipts.py:611-633,1039,1147-1168`):** `length_prefixed_bytes` with `b"\x00"`/`b"\x01"` tagging; `eff_require_hmac = True` whenever `master_kek` or HMAC fields are present.
-- **Freshness, constants, and scalar invariants (`receipts.py:667-725,1094-1144`):** Validates `issued_at_unix_s`, `reflected_constants_sha256`, `0 <= capability_mask <= 255`, non-empty `receipt_id`/`theorem_id`, and `(verdict == "PROVEN") == (failed_lemma is None)`.
-- **Pre-scrub control chars & encoded secret scrubbing (`receipts.py:335-343,385-507,636-640,801-803`):** Rejects NUL/C0/DEL/C1/`\u2028`/`\u2029`/`Cc`/`Cf` pre-scrub and catches URL-encoded + 4-offset Base64/Base64URL secret variants.
-- **CLI receipt invariant (`agent/cli_commands/validate_lemmas.py:800-819`):** Populates `failed_lemma` on DRT/AMEP failures.
+1. **Refresh Packet Metadata After Writing This Review:** After saving this Round 2 review to `docs/qa/KAN-913/api-specialist-review.md`, update the specialist review bullet at the bottom of `docs/qa/KAN-913/message-to-reality-checker.md` and regenerate `docs/qa/KAN-913/changed-files-manifest.txt`.
+2. **Commit Parity Check:** Verify `git diff 8c07078b658be1913353cf4c5b0f019f43bbd731..68903541ee3934ab7405bcc5e90ddcaf48cfd8f7` touches only `docs/qa/KAN-913/` artifacts.
+3. **Optional Future Hardening (`guards.py:132-162`):** When `session_factory is None` and `X-KB-Scope-Workspace` equals `principal.workspace_id` while `request.state.scoped_workspace_id` differs, `resolved_ws` currently returns `scoped_ws`.
+4. **Optional Future Hardening (`receipts.py:521-523`):** Consider adding `urllib.parse.unquote_plus(unquoted_1)` if double-URL-encoded `+` smuggling ever needs explicit coverage beyond single `unquote_plus` and double `unquote`.
+5. **Turn-1 Range Conciseness:** Split any `>95`-line ranges in `message-to-reality-checker.md` (`receipts.py` `L755-L945`, `test_wave_c3` `L787-L1052`) if regenerating the handoff.
 
-## 5. Tests, Coverage, Import Boundaries & Proof Packet - PASS
-
-- **Tests & `-W error` (`docs/qa/KAN-913/unit-test-results.txt`):** `99 passed in 28.88s` + `1 passed in 1.10s` = **`100 passed`**, plus `uv run kanban-agent validate-lemmas --drt-samples 32 --permutations 2` (`EXIT=0`, `32/32 PROVEN`, `23/23 canaries killed`, `256 DRT samples / 0 mismatches`).
-- **Exact combined stmt+branch coverage:** `attenuation.py 99.42%`, `guards.py 97.01%`, `receipts.py 96.62%`, `witness.py 97.26%`, **`TOTAL 97.36%` (`2064/2120`)**.
-- **Zero `database` imports** in `attenuation.py`/`receipts.py`/`witness.py`; `lint-imports` `2 kept, 0 broken`; `ruff`/`mypy`/`check_no_dashes --all`/`secret_scan_gate --staged & --full-history` all `EXIT=0`.
-- **Manifest & scope:** `15/15` entries, strictly zero overlap with `KAN-911`'s 7 lemma modules (`test_admin_lemmas.py:290-335` vs `KAN-911` `L1178`).
-
-## Non-Blocking Observations (Optional Follow-Ups)
-1. `attenuation.py:79`: `"update_workpad"` remains in `SURFACE_ALLOWED_TOOLS["agent"]` (align with `KAN-911` cleanup in follow-up).
-2. `attenuation.py:347-357`: tighten cross-surface read-only ephemeral tool mixing if unintended.
-3. `witness.py:649`: acquire `_CONSUMED_NONCES_LOCK` unconditionally for free-threaded Python builds.
-
-Verdict: **`APPROVED`**
+Verdict: APPROVED
