@@ -1,13 +1,17 @@
-$ KB_TEST_DB_PREFIX=kb_sec_auth_r2 uv run coverage run --branch --source=kanban/workflows,kanban/api/v1,kanban/auth -m pytest -W error kanban/tests/workflows/test_if_match_strong_etag.py kanban/tests/api/test_auth_mfa_fail_closed.py kanban/tests/workflows/test_transition_engine.py kanban/tests/api/test_sec_auth_008.py kanban/tests/api/test_sec_auth_009.py kanban/tests/api/test_sec_auth_014.py kanban/tests/api/test_sec_auth_016.py kanban/tests/api/test_sec_auth_020.py kanban/tests/auth/test_setup.py kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py kanban/tests/auth/test_webauthn.py kanban/tests/auth/test_totp.py -q && uv run coverage report --include="kanban/workflows/engine.py,kanban/api/v1/auth_mfa.py,kanban/api/v1/auth_webauthn.py,kanban/auth/setup.py" -m
-........................................................................ [ 57%]
-.....................................................                    [100%]
-125 passed in 124.28s (0:02:04)
+HEAD=3e80eb75173c35b6a3ab005bd6031ef6028e6871
+$ KB_TEST_DB_PREFIX=kb_kan914_fix uv run coverage run --branch --source=kanban/workflows,kanban/api/v1,kanban/auth -m pytest -W error kanban/tests/workflows/ kanban/tests/api/test_auth_mfa_fail_closed.py kanban/tests/api/test_sec_auth_008.py kanban/tests/api/test_sec_auth_009.py kanban/tests/api/test_sec_auth_014.py kanban/tests/api/test_sec_auth_016.py kanban/tests/api/test_sec_auth_020.py kanban/tests/auth/test_setup.py kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py kanban/tests/auth/test_webauthn.py kanban/tests/auth/test_totp.py -q && uv run coverage report --include="kanban/workflows/engine.py,kanban/api/v1/auth_mfa.py,kanban/api/v1/auth_webauthn.py,kanban/auth/setup.py" -m
+........................................................................ [ 23%]
+........................................................................ [ 46%]
+........................................................................ [ 69%]
+........................................................................ [ 92%]
+........................                                                 [100%]
+312 passed in 290.24s (0:04:50)
 Name                             Stmts   Miss Branch BrPart  Cover   Missing
 ----------------------------------------------------------------------------
 kanban/api/v1/auth_mfa.py          377      9    122      7    96%   293->295, 333, 451-452, 512->514, 619-620, 650, 653-656, 800->802
 kanban/api/v1/auth_webauthn.py     395     14    112      8    96%   160-167, 245->247, 263, 270, 272, 366, 532-533, 653->660, 669->671, 933->935
 kanban/auth/setup.py               212      6     54      3    97%   87-88, 98-99, 102-103
-kanban/workflows/engine.py         496    159    136     22    65%   151-168, 180-181, 187, 212-215, 289->293, 351, 434, 446, 504, 538, 602-612, 629, 655-656, 689, 716, 722, 753->807, 843->847, 849->858, 914->934, 916->934, 921->926, 953, 966-967, 1064->exit, 1072->exit, 1185, 1221-1687
+kanban/workflows/engine.py         496      4    136     13    97%   289->293, 351, 434, 504, 753->807, 849->858, 914->934, 916->934, 921->926, 1064->exit, 1072->exit, 1185, 1510->1223
 ----------------------------------------------------------------------------
-TOTAL                             1480    188    424     40    86%
+TOTAL                             1480     33    424     31    97%
 EXIT=0
