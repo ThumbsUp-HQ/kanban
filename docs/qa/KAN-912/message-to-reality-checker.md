@@ -4,7 +4,7 @@
 - **Base Commit:** `1f4a241c230553b7417f4c24938660c54a1cf17e` (R2 remediation on `main` `7edd9a4a2`)
 - **Code Commit Audited:** `646eb6a4c2e7b6e57ef20d614f346ab66c8ff2ba`
 - **Visual Browser Screenshots:** `N/A - Non-UI Database/Lemma Ticket` (zero files under `kanban/web/`, zero `.tsx`/`.css` files modified).
-- **Specialist Reviews:** `docs/qa/KAN-912/ui-specialist-review.md` (`N/A - Non-UI Database/Lemma Ticket`) and `docs/qa/KAN-912/api-specialist-review.md` (`backend-architect` review; refresh to `646eb6a4c2e7b6e57ef20d614f346ab66c8ff2ba` owned by coordinator prior to final RC R2 gate).
+- **Specialist Reviews:** `docs/qa/KAN-912/ui-specialist-review.md` (`N/A - Non-UI Database/Lemma Ticket`) and `docs/qa/KAN-912/api-specialist-review.md` (verbatim Round 2 `backend-architect` `Status: APPROVED` review pinned to `646eb6a4c2e7b6e57ef20d614f346ab66c8ff2ba`).
 
 ## Turn-1 Primary Source Files
 
