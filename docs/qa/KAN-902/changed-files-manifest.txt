@@ -1,7 +1,7 @@
 eb2fcdb80ac820cc23927b03d5d12e3932ad0875e7d1bb84736297adac02dd67  docs/qa/KAN-902/api-specialist-review.md
 ca586730a34977bc73da4d3a7f918b00241d8ec3d68521c50ab9a3052ab4c6d0  docs/qa/KAN-902/build-check.txt
-9796ddd4d836625a642d06c64f2c7ff8f1363b7c64ecc5ca9d138c9a7c5ffd34  docs/qa/KAN-902/git-diff.patch
-3f77f5f043e77ddef8d2e13e89c44ef42768f32af788a795a4bf4ea26082ac43  docs/qa/KAN-902/message-to-reality-checker.md
+821808363e639cec8fe2592324c06c923633e1bba821e8456b8ebe9062d186d2  docs/qa/KAN-902/git-diff.patch
+ae75c8244c5b82a3da647195a6cdb5f106f84202616e6828e886af5312aaeae3  docs/qa/KAN-902/message-to-reality-checker.md
 5144cd51f76952b18d537de9e560b103c629310ae7ee1ea72111f7257214a90a  docs/qa/KAN-902/ui-specialist-review.md
 ae34eb9deeda9a925d85cfcd3008290361f6910717379fc0ff95164e8578954f  docs/qa/KAN-902/unit-test-results.txt
 1227b35f8e1971399adc650291c73b700a0eb2ac71c1e5ac11e960c39502e1a5  docs/qa/KAN-902/wiki-diff.patch

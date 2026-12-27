@@ -22,7 +22,7 @@ Note: `thumbs-up-kanban.wiki/` lives in its separate pushed repository (`https:/
 
 ## Verification Summary
 
-- Delivered all 5 prefix-free Stage 3 guides (`Connecting-Coding-Agents-via-MCP.md`, `Using-AI-Agents-and-Runners.md`, `Automating-Workflows-and-QA-Gates.md`, `MCP-Tools-and-Commands.md`, `How-Agent-Leases-and-Secret-Scanning-Work.md`) and removed the 5 replaced legacy Stage 3 filenames plus superseded `images/21-mcp-lod-tiers-studio.png`.
+- Delivered all 5 prefix-free Stage 3 guides (`Connecting-Coding-Agents-via-MCP.md`, `Using-AI-Agents-and-Runners.md`, `Automating-Workflows-and-QA-Gates.md`, `MCP-Tools-and-Commands.md`, `How-Agent-Leases-and-Secret-Scanning-Work.md`) and removed the 5 replaced legacy Stage 3 filenames (the mirrored `kanban/web/public/docs-images/21-mcp-lod-tiers-studio.png` deletion belongs to `KAN-904`, commit `9264b0092`, which carries 13 annotated UI screenshots).
 - Note on tool count evolution: at historical commit `783196cf`, Stage 3 documented 25 MCP tools (`10` agent + `3` docs + `12` admin); on current `HEAD` (`9d4168ab`), `llms.txt` and `kanban/ops/llms_txt.py` reflect 24 MCP tools (`9` agent + `3` docs + `12` admin) following `KAN-881` (`update_workpad` fold).
 - Reconciled `kanban/ops/llms_txt.py`, static `llms.txt`, and `kanban/tests/api/test_llms_txt.py` with `/docs/automating-workflows-and-qa-gates`.
 - Registered Stage 3 taxonomy entries (`scripts/sync_wiki_bundle.py:L270-L300`) and short aliases, wired `test_kan_902_stage3_guides_purges_and_aliases` into `test_wiki_media_audit.py`, and verified zero taxonomy/anchor/dash violations.
@@ -36,4 +36,4 @@ Note: `thumbs-up-kanban.wiki/` lives in its separate pushed repository (`https:/
 - `docs/qa/KAN-902/unit-test-results.txt` - Fresh `HEAD`-pinned DoD pytest (`70 passed in 11.99s`, `-W error`, `EXIT=0`) and Vitest (`src/features/docs-center`, `4` files / `170` passed, `EXIT=0`).
 - `docs/qa/KAN-902/build-check.txt` - Fresh `HEAD`-pinned `check_docs_taxonomy`, `check_no_dashes --all`, `sync_dockerhub_readme.py --dry-run`, `pnpm --dir kanban/web run typecheck`, and `secret_scan_gate.py --full-history` outputs with `EXIT=$?`.
 - `docs/qa/KAN-902/api-specialist-review.md` - `N/A - Non-API Ticket`.
-- `docs/qa/KAN-902/ui-specialist-review.md` - UI specialist review record (see `UI_SPECIALIST_GATE` status; `kanban/web/public/docs-images/21-mcp-lod-tiers-studio.png` deletion appears in `git-diff.patch`).
+- `docs/qa/KAN-902/ui-specialist-review.md` - UI specialist review record (zero handwritten `kanban/web/` files modified by `KAN-902`; obsolete `21-mcp-lod-tiers-studio.png` deletion is captured in `KAN-904`).

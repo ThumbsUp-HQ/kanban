@@ -563,10 +563,6 @@ index 4bc40d7d4..b0ec5ce95 100644
      assert content.startswith(f"# {expected_title}")
      assert meta["title"] == expected_title
      assert meta["category"] == "architectural"
-diff --git a/kanban/web/public/docs-images/21-mcp-lod-tiers-studio.png b/kanban/web/public/docs-images/21-mcp-lod-tiers-studio.png
-deleted file mode 100644
-index 98ddb25d0..000000000
-Binary files a/kanban/web/public/docs-images/21-mcp-lod-tiers-studio.png and /dev/null differ
 diff --git a/llms.txt b/llms.txt
 index 24059bd7f..6164c23d8 100644
 --- a/llms.txt
