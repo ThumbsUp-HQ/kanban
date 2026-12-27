@@ -394,11 +394,9 @@ _CODE_TOO_LARGE: Final[str] = "RECEIPT_TOO_LARGE"
 _CODE_INVALID_FIELD: Final[str] = "INVALID_RECEIPT_FIELD"
 
 
-def _encoded_secret_variants(raw_secret: str) -> tuple[str, ...]:
-    """Generate deterministic URL-encoded and Base64/Base64URL variants for a caller secret."""
-    variants: dict[str, None] = {raw_secret: None}
-
-    quoted = urllib.parse.quote(raw_secret, safe="")
+def _add_url_encoded_variants(variants: dict[str, None], value: str) -> None:
+    """Insert single-, double-, lowercase-, and plus-quoted URL variants of value."""
+    quoted = urllib.parse.quote(value, safe="")
     variants[quoted] = None
     if "%" in quoted:
         variants[_PCT_UPPER_RE.sub(lambda m: m.group(0).lower(), quoted)] = None
@@ -406,10 +404,18 @@ def _encoded_secret_variants(raw_secret: str) -> tuple[str, ...]:
         variants[dbl] = None
         variants[_PCT_UPPER_RE.sub(lambda m: m.group(0).lower(), dbl)] = None
 
-    quoted_plus = urllib.parse.quote_plus(raw_secret, safe="")
+    quoted_plus = urllib.parse.quote_plus(value, safe="")
     variants[quoted_plus] = None
     if "%" in quoted_plus:
         variants[_PCT_UPPER_RE.sub(lambda m: m.group(0).lower(), quoted_plus)] = None
+
+
+def _encoded_secret_variants(raw_secret: str) -> tuple[str, ...]:
+    """Generate deterministic URL-encoded and Base64/Base64URL variants for a caller secret."""
+    variants: dict[str, None] = {raw_secret: None}
+
+    quoted = urllib.parse.quote(raw_secret, safe="")
+    _add_url_encoded_variants(variants, raw_secret)
 
     raw_bytes = raw_secret.encode("utf-8", errors="strict")
     pct_all_upper = "".join(f"%{b:02X}" for b in raw_bytes)
@@ -419,22 +425,27 @@ def _encoded_secret_variants(raw_secret: str) -> tuple[str, ...]:
     for candidate_bytes in (raw_bytes, quoted.encode("ascii")):
         b64_std = base64.b64encode(candidate_bytes).decode("ascii")
         b64_url = base64.urlsafe_b64encode(candidate_bytes).decode("ascii")
-        variants[b64_std] = None
-        variants[b64_std.rstrip("=")] = None
-        variants[b64_url] = None
-        variants[b64_url.rstrip("=")] = None
+        for b64_variant in (
+            b64_std,
+            b64_std.rstrip("="),
+            b64_url,
+            b64_url.rstrip("="),
+        ):
+            variants[b64_variant] = None
+            _add_url_encoded_variants(variants, b64_variant)
 
     if len(raw_bytes) >= _MIN_SCRUB_VARIANT_LEN:
         for pad_len in (0, 1, 2):
             padded = (b"\x00" * pad_len) + raw_bytes
+            start_chars = (pad_len + 1) if pad_len > 0 else 0
+            rem = len(padded) % 3
+            end_trim = 1 if rem != 0 else 0
             for enc_fn in (base64.b64encode, base64.urlsafe_b64encode):
                 enc = enc_fn(padded).decode("ascii").rstrip("=")
-                start_chars = 4 if pad_len > 0 else 0
-                rem = len(padded) % 3
-                end_trim = (4 - (rem + 1)) if rem != 0 else 0
                 inner = enc[start_chars : len(enc) - end_trim if end_trim else len(enc)]
                 if len(inner) >= _MIN_SCRUB_VARIANT_LEN:
                     variants[inner] = None
+                    _add_url_encoded_variants(variants, inner)
 
     return tuple(variants.keys())
 
@@ -521,18 +532,20 @@ def _assert_no_caller_secret_leak(
             msg = "Receipt payload rejected due to URL-encoded caller secret substring"
             raise ReceiptValidationError(_CODE_SECRET, msg)
 
-    for match in _B64URL_SPAN_RE.finditer(serialized_json):
-        if _b64_token_contains_secret(
-            match.group(0), caller_secrets, secret_bytes_list, urlsafe=True
-        ):
-            msg = "Receipt payload rejected due to Base64URL-encoded caller secret substring"
-            raise ReceiptValidationError(_CODE_SECRET, msg)
-    for match in _B64STD_SPAN_RE.finditer(serialized_json):
-        if _b64_token_contains_secret(
-            match.group(0), caller_secrets, secret_bytes_list, urlsafe=False
-        ):
-            msg = "Receipt payload rejected due to Base64-encoded caller secret substring"
-            raise ReceiptValidationError(_CODE_SECRET, msg)
+    scan_views = tuple(dict.fromkeys((serialized_json, unquoted_1, unquoted_2, unquoted_plus)))
+    for view in scan_views:
+        for match in _B64URL_SPAN_RE.finditer(view):
+            if _b64_token_contains_secret(
+                match.group(0), caller_secrets, secret_bytes_list, urlsafe=True
+            ):
+                msg = "Receipt payload rejected due to Base64URL-encoded caller secret substring"
+                raise ReceiptValidationError(_CODE_SECRET, msg)
+        for match in _B64STD_SPAN_RE.finditer(view):
+            if _b64_token_contains_secret(
+                match.group(0), caller_secrets, secret_bytes_list, urlsafe=False
+            ):
+                msg = "Receipt payload rejected due to Base64-encoded caller secret substring"
+                raise ReceiptValidationError(_CODE_SECRET, msg)
 
 
 def _assert_no_residual_secrets(

@@ -21,6 +21,7 @@ from starlette.requests import Request  # noqa: TC002  # Required at runtime for
 from kanban.api.deps import (
     PrincipalContext,
     UnboundRLSSessionError,
+    _extract_scope_workspace_header,
     get_principal,
     get_rls_session,
     resolve_active_workspace_id,
@@ -121,7 +122,7 @@ async def _resolve_admin_witness_workspace_id(
     request: Request | None,
     principal: PrincipalContext,
 ) -> uuid.UUID:
-    """Resolve active workspace_id for ambient admin witnesses, honoring X-KB-Scope-Workspace."""
+    """Resolve active workspace_id for ambient admin witnesses without trusting raw headers."""
     app_state = getattr(getattr(request, "app", None), "state", None) if request else None
     session_factory = getattr(app_state, "session_factory", None)
     if request is not None and session_factory is not None:
@@ -134,12 +135,11 @@ async def _resolve_admin_witness_workspace_id(
     scoped_ws = getattr(req_state, "scoped_workspace_id", None)
     if isinstance(scoped_ws, uuid.UUID):
         resolved_ws = scoped_ws
-    elif request is not None:
-        headers = getattr(request, "headers", None)
-        raw_hdr = headers.get("x-kb-scope-workspace") if headers is not None else None
-        if isinstance(raw_hdr, str) and raw_hdr.strip():
+    if request is not None:
+        raw_hdr = _extract_scope_workspace_header(request)
+        if raw_hdr is not None:
             try:
-                resolved_ws = uuid.UUID(raw_hdr.strip())
+                header_ws = uuid.UUID(raw_hdr)
             except ValueError as exc:
                 raise ProblemException(
                     code="VALIDATION_FAILED",
@@ -147,6 +147,17 @@ async def _resolve_admin_witness_workspace_id(
                     title="Invalid Workspace Scope Header",
                     detail="X-KB-Scope-Workspace header must be a valid workspace UUID.",
                 ) from exc
+            _enforce_boundary_workspace(principal, header_ws)
+            if header_ws != principal.workspace_id:
+                raise ProblemException(
+                    code="INSUFFICIENT_CAPABILITY",
+                    status=403,
+                    title="Workspace Access Denied",
+                    detail=(
+                        f"Cannot switch to workspace '{header_ws}' without an active "
+                        "database session to verify membership."
+                    ),
+                )
 
     _enforce_boundary_workspace(principal, resolved_ws)
     return resolved_ws
