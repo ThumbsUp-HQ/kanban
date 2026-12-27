@@ -1,26 +1,30 @@
-# Forensic QA Proof Packet - KAN-900
+# KAN-900 Reality-Checker Verification Packet
 
-## Ticket Scope
-`KAN-900` (Stage 1): Front Door (`README.md`, `deploy/dockerhub/README.md`), `Home.md`, new `Getting-Started.md`, unified `Importing-from-Jira-Linear-GitHub-and-Plane.md`, and clean `Feature-Comparison.md` / `docs/FEATURE_COMPARISON.md`.
-- Worktree: `/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff`
-- Branch: `docs/user-first-overhaul`
-- Main Repo Commit Range: `5f61c53ff237c17c841ad8b2e7b7f655b63e9eee..783196cf`
+**Ticket:** KAN-900 - Stage 1 Front Door (`README.md`, `deploy/dockerhub/README.md`), `Home.md`, `Getting-Started.md`, Unified Import Guide, and `Feature-Comparison.md`
+**Source Commits:** `89bdce4e3`, `c2f55128d`, `262dc4a41` (verified at `HEAD` `9d4168abcb3a623a96f3f24da9b2f8bdbd3f5df0`)
+**External Wiki Repo:** `https://github.com/ThumbsUp-HQ/kanban.wiki.git` (pushed `main` at `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`; Stage 1 overhaul commit `b3a53a0`)
 
-## Dual-Repo Diff Packaging
-`thumbs-up-kanban.wiki/` is a separate gitignored repository inside the worktree (`HEAD` at `922af51`) while `README.md`, `deploy/dockerhub/README.md`, `docs/FEATURE_COMPARISON.md`, tests, and regenerated `kanban/web/src/features/docs-center/wikiManifest.ts` live in the main `kanban` repository. Accordingly, `docs/qa/KAN-900/git-diff.patch` combines the unified diff from the main repo (`5f61c53ff237c17c841ad8b2e7b7f655b63e9eee..HEAD`) and the unified diff from `thumbs-up-kanban.wiki/` (added `Getting-Started.md` and `Importing-from-Jira-Linear-GitHub-and-Plane.md`, modified `Home.md` and `Feature-Comparison.md`, and deleted `Migration-and-Cutover-Runbook.md` and `Multi-Source-Migration-and-Key-Alias-Redirects.md`).
+## Turn-1 Primary Source Files
 
-## Verification Summary
-- Rewrote `README.md` with strictly the **5 core badges** above the fold (`Release`, `Docker Hub`, `License: Apache-2.0`, `Primary Forgejo CI`, `Combined Coverage (>=95% Gate)`) and relocated the remaining 16 detailed CI/Sonar/SBOM badges cleanly under `## How We Engineer and Certify Every Commit` (outside `### System of Record & Public Proof`), verified via `test_engineering_process_docs.py`, `test_readme_trust_badges.py`, and `scripts/ci/sync_dockerhub_readme.py --dry-run`.
-- Rewrote `thumbs-up-kanban.wiki/Home.md` with role-based starting cards, plain-English visual tour, and reconciled `"automated 7-class link auditing"` with zero internal jargon (`ltree`, `FIM`, `FORCE RLS`). Added `Getting-Started.md`; consolidated `Migration-and-Cutover-Runbook.md` and `Multi-Source-Migration-and-Key-Alias-Redirects.md` into `Importing-from-Jira-Linear-GitHub-and-Plane.md` (preserving all 4 `PlaneImportStudio.tsx` `#anchor` targets).
-- Updated `docs/FEATURE_COMPARISON.md` and `thumbs-up-kanban.wiki/Feature-Comparison.md` to prefix-free `# Comparing 👍kanban against the others` with 1:1 line parity and unconditional header checks in `test_check_docs_taxonomy.py` + `superseded_and_pruned` enforcement for `migration-and-cutover-runbook` and `multi-source-migration-and-key-alias-redirects`.
-- Added `resolveChapterSlug` assertions in `DocsCenter.test.tsx` verifying legacy and short Stage 1 aliases (`migration-and-cutover-runbook`, `multi-source-migration-and-key-alias-redirects`, `migration`, `migrations`, `importers`, `import`, `cutover`, `quickstart`).
-- Observed validation results in `build-check.txt` and `unit-test-results.txt`:
-  - `uv run python scripts/sync_wiki_bundle.py`: exit 0
-  - `uv run python scripts/ci/sync_dockerhub_readme.py --dry-run`: exit 0 (`19007/24000` UTF-8 bytes)
-  - `uv run python -m scripts.check_docs_taxonomy`: exit 0 (0 violations)
-  - `uv run python -m scripts.check_no_dashes --all`: exit 0 (0 violations)
-  - Python DoD suite (`test_docs_migration_guide.py`, `test_engineering_process_docs.py`, `test_wiki_bundle_sync.py`, `test_sync_dockerhub_readme.py`, `test_check_docs_taxonomy.py`, `test_feature_comparison_parity.py`, `test_readme_trust_badges.py`): `74 passed in 5.88s`
-  - Web DocsCenter suite (`pnpm --dir kanban/web test:unit src/features/docs-center`): `3 passed (3)` files / `158 passed (158)` tests
-- Specialist Reviews:
-  - UI Specialist Review: N/A - Non-UI Documentation Ticket
-  - API Specialist Review: N/A - Non-API Ticket
+All 6 Turn-1 rows point to non-QA repository files with verified `<95`-line slices on `HEAD`:
+
+| File Path | Line Range | What to Verify |
+| :--- | :--- | :--- |
+| `README.md` | `L1-L30` | Above-the-fold front door with strictly 5 core badges, privacy callout, quickstart prompt, and clean navigation links |
+| `README.md` | `L260-L295` | `## How We Engineer and Certify Every Commit` housing relocated detailed CI/Sonar/SBOM badges |
+| `deploy/dockerhub/README.md` | `L1-L30` | Synchronized Docker Hub overview, privacy statement, and absolute links to `Getting-Started` and `Importing-from-Jira-Linear-GitHub-and-Plane` |
+| `docs/FEATURE_COMPARISON.md` | `L1-L25` | Prefix-free `# Comparing 👍kanban against the others` heading and legend in 1:1 parity with external wiki |
+| `kanban/tests/test_docs_migration_guide.py` | `L74-L163` | Taxonomy, Stage 1 alias checks (`migration-and-cutover-runbook`, `multi-source-migration-and-key-alias-redirects`), home jargon removal, and getting-started assertions |
+| `kanban/tests/docs/test_readme_trust_badges.py` | `L130-L220` | Certification badge placement matrix, Docker Hub image target, and zero-leak checks |
+
+## Note on Generated Bundle & External Wiki Repo
+- Generated `kanban/web/src/features/docs-center/wikiManifest.ts` is excluded from `docs/qa/KAN-900/git-diff.patch` to avoid embedding a 1.6MB generated bundle. It is deterministically regenerated by `scripts/sync_wiki_bundle.py` and verified byte-identical in `docs/qa/KAN-900/build-check.txt` and `docs/qa/KAN-900/wiki-sync-proof.txt`.
+- `thumbs-up-kanban.wiki/` lives in its separate pushed repository (`https://github.com/ThumbsUp-HQ/kanban.wiki.git` at `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`). Its Stage 1 chapter diff (`Home.md`, `Getting-Started.md`, `Importing-from-Jira-Linear-GitHub-and-Plane.md`, `Feature-Comparison.md`, and deleted `Migration-and-Cutover-Runbook.md`, `Multi-Source-Migration-and-Key-Alias-Redirects.md`) is recorded in `docs/qa/KAN-900/wiki-diff.patch` and `docs/qa/KAN-900/wiki-sync-proof.txt`.
+
+## Verification Summary & Proof Artifacts
+- `docs/qa/KAN-900/git-diff.patch`: Handwritten main-repo diff (`89bdce4e3`, `c2f55128d`, `262dc4a41`, excluding generated `wikiManifest.ts` and external wiki files).
+- `docs/qa/KAN-900/wiki-diff.patch` & `docs/qa/KAN-900/wiki-sync-proof.txt`: External wiki Stage 1 diff from `b3a53a0`, pushed SHA `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`, `sync_wiki_bundle.py` parity (`IDENTICAL`), and `check_docs_taxonomy` (`0 violations`).
+- `docs/qa/KAN-900/unit-test-results.txt`: Fresh pytest (`-W error`, 7 test files) and Vitest `src/features/docs-center` runs pinned to `9d4168abcb3a623a96f3f24da9b2f8bdbd3f5df0`.
+- `docs/qa/KAN-900/build-check.txt`: Fresh `sync_wiki_bundle.py` parity, `sync_dockerhub_readme.py --dry-run`, `check_docs_taxonomy`, `check_no_dashes --all`, `typecheck`, and `secret_scan_gate.py --full-history` pinned to `9d4168abcb3a623a96f3f24da9b2f8bdbd3f5df0`.
+- `docs/qa/KAN-900/api-specialist-review.md`: `Status: N/A - Non-API Documentation Ticket`.
+- `docs/qa/KAN-900/ui-specialist-review.md`: Reviewed separately via coordinator `ux-architect` specialist pass.

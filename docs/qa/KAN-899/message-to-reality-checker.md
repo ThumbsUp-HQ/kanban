@@ -1,32 +1,37 @@
-# Forensic QA Proof Packet - KAN-899
+# KAN-899 Reality-Checker Verification Packet
 
-## Ticket Scope
-`KAN-899`: Docs Engine, Prefix Removal, Sidebar-Ordered Pagination, and Bounded Transitive Slug Aliases (Phase 1 of the User-First Documentation Overhaul).
-- Worktree: `/home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff`
-- Branch: `docs/user-first-overhaul`
-- Implementation Commit: `5f61c53ff237c17c841ad8b2e7b7f655b63e9eee`
+**Ticket:** KAN-899 - Docs Engine, Prefix Removal, Sidebar-Ordered Pagination, and Bounded Transitive Slug Aliases (Phase 1 of User-First Documentation Overhaul)
+**Source Commit:** `ae465703a` (verified at `HEAD` `9d4168abcb3a623a96f3f24da9b2f8bdbd3f5df0`)
+**External Wiki Repo:** `https://github.com/ThumbsUp-HQ/kanban.wiki.git` (pushed `main` at `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`; KAN-899 modified 0 wiki chapters directly)
 
-## Requirement-to-File/Line Verification Map
+## Turn-1 Primary Source Files
 
-1. **Decouple category validation from bracketed H1/title prefixes + `--forbid-title-prefixes`:**
-   - [scripts/check_docs_taxonomy.py](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/scripts/check_docs_taxonomy.py#L252-L290): `check_wiki_chapters_taxonomy(wiki_dir, *, forbid_title_prefixes=False)` requires a non-empty `# <Title>` H1 and accepts both unprefixed and legacy bracketed headings when `forbid_title_prefixes=False`, while rejecting `[Guide]`, `[Informational]`, or `[Architectural]` prefixes when `forbid_title_prefixes=True`.
-   - [scripts/check_docs_taxonomy.py](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/scripts/check_docs_taxonomy.py#L314-L368): `_validate_manifest_chapter` and `check_manifest_taxonomy` validate non-empty `title`, `category in {"guide", "informational", "architectural"}`, required `track`/`subtrack`/`audience` metadata, section anchor parity, and enforce `forbid_title_prefixes`.
-   - [scripts/check_docs_taxonomy.py](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/scripts/check_docs_taxonomy.py#L737-L845): `run_taxonomy_audit` and CLI `--forbid-title-prefixes` flag propagate `forbid_title_prefixes`.
+All 6 Turn-1 rows point to non-QA repository files with verified `<95`-line slices on `HEAD`:
 
-2. **Taxonomy alias resolution and `_Sidebar.md` reading-journey ordering:**
-   - [scripts/sync_wiki_bundle.py](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/scripts/sync_wiki_bundle.py#L654-L681): `_resolve_chapter_taxonomy` resolves `category`, `track`, `subtrack`, and `audience` directly from `CHAPTER_TAXONOMY` or via forward/reverse `_WIKI_SLUG_ALIAS_PAIRS` lookup.
-   - [scripts/sync_wiki_bundle.py](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/scripts/sync_wiki_bundle.py#L704-L780): `_collect_sidebar_ordered_slugs` and `load_chapters_from_wiki` order `WIKI_CHAPTERS` (`order = 1..N`) with `home` first, `_Sidebar.md` category chapters in listed reading-journey order, unlisted chapters sorted deterministically, and `configuration-value-reference` in its `_Sidebar.md` slot if listed or at the end.
+| File Path | Line Range | What to Verify |
+| :--- | :--- | :--- |
+| `scripts/check_docs_taxonomy.py` | `L260-L348` | `check_wiki_chapters_taxonomy` and `_validate_manifest_chapter` decoupling category validation from bracketed H1 prefixes with `forbid_title_prefixes` |
+| `scripts/sync_wiki_bundle.py` | `L1091-L1178` | `_resolve_chapter_taxonomy`, `_collect_sidebar_ordered_slugs`, and `load_chapters_from_wiki` ordering `WIKI_CHAPTERS` by `_Sidebar.md` reading journey |
+| `kanban/web/src/features/docs-center/DocsCenterPage.tsx` | `L685-L725` | `docs-prev-chapter` and `docs-next-chapter` pagination buttons rendering `stripCategoryPrefix(...)` titles without bracketed prefixes |
+| `scripts/tests/test_sync_wiki_bundle.py` | `L361-L411` | `test_generate_manifest_ts_category_merging` verifying `_Sidebar.md` reading-journey ordering and fallback behavior |
+| `kanban/tests/docs/test_check_docs_taxonomy.py` | `L420-L490` | `test_transitive_slug_aliases_bounded_and_cycle_safe` verifying 8-hop cap and cycle rejection |
+| `kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx` | `L135-L165` | `resolveChapterSlug` assertions covering canonical and alias slugs |
 
-3. **Prefix-free pagination controls in `/docs`:**
-   - [kanban/web/src/features/docs-center/DocsCenterPage.tsx](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web/src/features/docs-center/DocsCenterPage.tsx#L565-L590): `docs-prev-chapter` and `docs-next-chapter` render `stripCategoryPrefix(prevChapter.title)` and `stripCategoryPrefix(nextChapter.title)`.
+Additional engine ranges verified on `HEAD`: `scripts/check_docs_taxonomy.py` `L211-L259` (`resolve_alias_slug`, `_apply_transitive_slug_aliases`, `build_manifest_chapter_anchors_map`), `scripts/check_docs_taxonomy.py` `L782-L860` (`run_taxonomy_audit`, `--forbid-title-prefixes`), and `scripts/sync_wiki_bundle.py` `L1328-L1366` (generated `resolveChapterSlug` with `MAX_ALIAS_HOPS = 8` cycle guard and `Object.prototype.hasOwnProperty.call` checks).
 
-4. **Bounded transitive `SLUG_ALIASES` resolution (`<= 8` hops + cycle detection):**
-   - [scripts/sync_wiki_bundle.py](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/scripts/sync_wiki_bundle.py#L60): `MAX_ALIAS_HOPS = 8` and [scripts/sync_wiki_bundle.py](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/scripts/sync_wiki_bundle.py#L888-L911): `resolveChapterSlug` in `wikiManifest.ts` resolves up to 8 hops with `visited` cycle guard and `Object.prototype.hasOwnProperty.call` checks.
-   - [scripts/check_docs_taxonomy.py](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/scripts/check_docs_taxonomy.py#L203-L249) and [scripts/check_docs_taxonomy.py](file:///home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/scripts/check_docs_taxonomy.py#L405-L420): `resolve_alias_slug`, `_apply_transitive_slug_aliases`, `build_manifest_chapter_anchors_map`, and `build_wiki_chapter_anchors_map` (loading `_WIKI_SLUG_ALIAS_PAIRS` for wiki mode) resolve transitive aliases up to 8 hops against canonical chapter slugs with cycle detection.
+## Note on Generated Bundle & External Wiki Repo
+- Generated `kanban/web/src/features/docs-center/wikiManifest.ts` is excluded from `docs/qa/KAN-899/git-diff.patch` to avoid embedding a 1.6MB generated bundle. It is deterministically regenerated by `scripts/sync_wiki_bundle.py` and verified byte-identical in `docs/qa/KAN-899/build-check.txt` and `docs/qa/KAN-899/wiki-sync-proof.txt`.
+- `thumbs-up-kanban.wiki/` lives in its separate pushed repository (`https://github.com/ThumbsUp-HQ/kanban.wiki.git` at `6b3a79b910210c6cca0a8e62d3316f83daeed8e7`); `docs/qa/KAN-899/wiki-diff.patch` and `docs/qa/KAN-899/wiki-sync-proof.txt` record wiki parity status.
 
-## Evidence Artifacts
-- `docs/qa/KAN-899/git-diff.patch`: Scoped commit diff for `5f61c53ff237c17c841ad8b2e7b7f655b63e9eee`.
-- `docs/qa/KAN-899/unit-test-results.txt`: 38 passed pytest cases (98% coverage on `scripts/sync_wiki_bundle.py`, 95% on `scripts/check_docs_taxonomy.py`, 96% combined) and 66 passed Vitest cases (100% statements / 96.15% branches / 100% functions / 100% lines on `DocsCenterPage.tsx`).
-- `docs/qa/KAN-899/build-check.txt`: `ruff check`, `mypy`, `scripts.check_docs_taxonomy`, `scripts.check_no_dashes --all`, `eslint`, and `tsc -b --noEmit` (all exit 0).
-- `docs/qa/KAN-899/screenshots/`: Playwright captures of `/docs/home` at `desktop-1440x900.png`, `desktop-1440x900-pagination.png` (showing `Next Chapter -> Production Promotion and Encrypted Backup Runbook` with zero `[Guide]` prefix), `tablet-768x1024.png`, and `mobile-390x844.png`.
-- `docs/qa/KAN-899/api-specialist-review.md`: N/A (Non-API Frontend & Docs Bundler Ticket).
+## QA Proof & Visual Artifacts
+- `docs/qa/KAN-899/git-diff.patch`: Handwritten repo diff for `ae465703a` (6 files, excluding generated `wikiManifest.ts`).
+- `docs/qa/KAN-899/wiki-diff.patch` & `docs/qa/KAN-899/wiki-sync-proof.txt`: External wiki verification (`6b3a79b910210c6cca0a8e62d3316f83daeed8e7`, `sync_wiki_bundle.py` parity `IDENTICAL`, `check_docs_taxonomy` `0 violations`).
+- `docs/qa/KAN-899/unit-test-results.txt`: Fresh pytest (`-W error` + branch coverage) and Vitest runs pinned to `9d4168abcb3a623a96f3f24da9b2f8bdbd3f5df0`.
+- `docs/qa/KAN-899/build-check.txt`: Fresh `ruff check`, `mypy`, `sync_wiki_bundle.py` parity, `check_docs_taxonomy`, `check_no_dashes --all`, `eslint`, `typecheck`, and `secret_scan_gate.py --full-history` pinned to `9d4168abcb3a623a96f3f24da9b2f8bdbd3f5df0`.
+- `docs/qa/KAN-899/ui-specialist-review.md`: `Status: APPROVED` (`ux-architect` review of desktop/tablet/mobile captures).
+- `docs/qa/KAN-899/api-specialist-review.md`: `Status: N/A - Non-API Frontend & Docs Bundler Ticket`.
+- `docs/qa/KAN-899/screenshots/`:
+  - `desktop-1440x900.png`
+  - `desktop-1440x900-pagination.png`
+  - `tablet-768x1024.png`
+  - `mobile-390x844.png`

@@ -1,0 +1,4 @@
+# External wiki diff note for KAN-899
+# KAN-899 is the main-repo docs engine ticket (commit ae465703a) and modified 0 wiki chapters directly.
+# External wiki repo pushed main SHA: 6b3a79b910210c6cca0a8e62d3316f83daeed8e7
+# See docs/qa/KAN-900/wiki-diff.patch and docs/qa/KAN-901/wiki-diff.patch for Stage 1 and Stage 2 chapter diffs.
