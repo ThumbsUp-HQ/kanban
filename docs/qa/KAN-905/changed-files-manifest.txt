@@ -2,11 +2,11 @@
 407b4112875fa707e969fb782b7d44bb85bb0d045e3344a71dd71182dccd399e  database/models/mcp_api_key.py
 81055bd75281157a62613ba399f220b3d37f56d7b362bf7f703d5a8cb1c976af  deploy/caddy/Caddyfile
 19049b26338b6b7b240042af79aad1c2669a821f86823069bd726c0f664b29a5  deploy/dockerhub/README.md
-45f412e2bd8c249a0e6563e616d86ce2470d8f3ff9f16de9dae1992782a438a2  docs/qa/KAN-905/api-specialist-review.md
+184ef231a4d86febef2cf77da28246ca13f80a867c58ab2279b7018d0404e5cd  docs/qa/KAN-905/api-specialist-review.md
 2e0d72b2a025aacbd2c83676c1d4a6dd183f6aed84ad08a3c4b4f5a7642f4008  docs/qa/KAN-905/build-check.txt
 6c704ac11dce2c0945d4aef2809fc3ea7cad89dc6fde74a17531fb4894b9a457  docs/qa/KAN-905/git-diff.patch
-ddb4c45766f27ff8f53224a480ccbe87082399acde1effdc93a064c75e032b08  docs/qa/KAN-905/message-to-reality-checker.md
-b89d6f60d46328905940b741db3fe48464eb0a85e460c58c98a909e0ffd0559a  docs/qa/KAN-905/ui-specialist-review.md
+7f729563dc0b5d72846a1f96d89d63f36058a2101ce78de24e4aaa4641b2ce6d  docs/qa/KAN-905/message-to-reality-checker.md
+071b44cd26fc3c1af2e73061bff4981a9a58c89ab7155e3b1cebfb296c98218a  docs/qa/KAN-905/ui-specialist-review.md
 66bc0f41325aebb8684ee14e29994c57ab6a20352bbc57313b7fd8cc16afe98f  docs/qa/KAN-905/unit-test-results.txt
 d3fe522dae02419b0c2eb85b0650c104d73c426f8850c7ad8c0e23773f0789a0  kanban/AGENTS.md
 b8605dfe86bbcfaa2ed96004ffe2861cba3cbe4f54e4c9d262ab0ab01de55fef  kanban/api/internal/mcp_introspect.py

@@ -1,30 +1,53 @@
-# UI/UX & Edge-Proxy Specialist Review (Round 2): KAN-905
+Status: APPROVED
+
+# UI/UX & Edge-Doc Specialist Review (Round 3): KAN-905 (`[KB-AUDIT-SEC-API-01]`)
 
 - **Ticket:** `KAN-905` (`[KB-AUDIT-SEC-API-01]`)
-- **Worktree / Commit:** `/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-sec-api-a6238feb` (`cc3d05df85f8f9ae7a2b886ede6e08dfd15cbb48`)
-- **Reviewer Role:** `ux-architect` (ArchitectUX, read-only `read_file` sandbox)
-- **UI Asset Status:** Zero `kanban/web/` `.tsx`/`.css`/`index.html` files modified (`screenshots/` N/A for API/header/edge-proxy hardening).
+- **Reviewer:** `ux-architect` (Native Read-Only Specialist Subagent)
+- **Worktree Audited:** `/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan905-a1677e93`
+- **Commit Audited:** `5a1aaf92b2180e447eff1959b74c5e5bf9c5beba` (tested code commit recorded in `build-check.txt`: `c14fa93a03c0296ba8cc6cab022d8339dc2b904f`)
+- **Screenshots:** `N/A - Non-UI Ticket` (zero `kanban/web/` `.tsx`, `.css`, or `index.html` files modified)
 
-## Round 1 Blocking Defects & Notes Confirmation
+---
 
-1. **`handle /robots.txt` (`deploy/caddy/Caddyfile:67-71`) - RESOLVED:**
-   - Proxies `/robots.txt` directly to `kanban-api:8000` with `import strip_internal_headers`, ahead of `@dot_or_encoded_traversal` and the SPA fallback `handle`.
-2. **`handle /openapi.json` (`deploy/caddy/Caddyfile:73-77`) - RESOLVED:**
-   - Proxies `/openapi.json` directly to `kanban-api:8000` with `import strip_internal_headers`, ensuring `expose_openapi_docs=False` returns `404` (rather than SPA `200 text/html`) and `True` returns the `307` redirect cleanly.
-3. **`@dot_or_encoded_traversal` & `handle /.well-known/*` / `handle /.env` ordering (`deploy/caddy/Caddyfile:49-83, 120-123`) - RESOLVED:**
-   - `@dot_or_encoded_traversal path_regexp (?i)(/\.|%2e|%2f|%5c|%00)` returns `respond 404` before the SPA fallback `handle` (`L127-L145`) without blocking normal filenames containing interior dots (e.g., `/assets/index-*.js`, `/favicon.ico`).
-   - Explicit `handle /.well-known/oauth-*` (`L49-L53`), `handle /.well-known/openid-configuration*` (`L55-L59`), and `handle /.well-known/security.txt` (`L61-L65`) appear above `@dot_or_encoded_traversal` and proxy cleanly to `kanban-api:8000` (ACME `/.well-known/acme-challenge/*` is handled before `http.handlers`).
-   - `handle /.env` (`L79-L83`) sits ahead of `@dot_or_encoded_traversal` and proxies exact `/.env` to `kanban-api:8000` with `import strip_internal_headers` (`404` when decoy disabled, rate-limited synthetic honeypot when enabled by `SERVER_ADMIN` AAL2), while `/.env.local` and other dot-prefixed segments hit `respond 404`.
-   - `handle /api/*` (`L91-L95`) sits ahead of `@dot_or_encoded_traversal`; `@internal_routes` and `@internal_routes_norm` (`L33-L41`) stay first.
-   - `kanban/web_static.py:91-119` checks `_FORBIDDEN_ENCODED_TRAVERSAL` inside the iterative `unquote` loop (`range(4)`), blocking double- and triple-encoded (`%25252e`) traversals consistently.
-   - Regression coverage added in `tests/deploy/test_sec_infra_001.py:1572-1614` (`test_kan905_caddyfile_edge_parity`).
-4. **`X-Robots-Tag "noindex, nofollow"` on `@mcp` and `:8444` (`deploy/caddy/Caddyfile:111-118, 162-169`) - RESOLVED:**
-   - Added `header X-Robots-Tag "noindex, nofollow"` inside `handle @mcp` (`L113`) and inside the `:8444` site `header` block (`L167`).
-5. **Docker bridge cookie note & fail-closed peer guard (`docs/qa/KAN-905/message-to-reality-checker.md:19`, `kanban/auth/sessions/cookies.py:297-368`) - RESOLVED:**
-   - `kanban/auth/sessions/cookies.py:300-334` fails closed (`return False`) on unrecognized non-empty `KB_ALLOW_INSECURE_HTTP_COOKIES` / `KANBAN_ALLOW_INSECURE_HTTP_COOKIES` values and requires an explicit loopback IP or `"testclient"` in `scope["client"]`.
-   - `docs/qa/KAN-905/message-to-reality-checker.md:19` documents that Docker bridge port-forwarding (`127.0.0.1:8080:8080`) presents a bridge peer IP (`172.x.x.x`) rather than `127.0.0.1`, so plain-HTTP local Docker users may need `KB_ALLOW_INSECURE_HTTP_COOKIES=1`.
-6. **Build Gate Log & Zero Unicode Dashes:**
-   - `docs/qa/KAN-905/build-check.txt:1-39` records exact `$ <command>` invocations and individual `EXIT=0` codes (`ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes --all`, `secret_scan_gate.py --full-history`).
-   - Zero literal Unicode em-dashes or en-dashes observed.
+## 1. Strict `'self'` CSP Documentation Parity (`README.md`, `deploy/dockerhub/README.md`)
 
-**Verdict: `APPROVED`**
+- **`README.md:12`:** States `connect-src 'self' wss://<authority>` when `KB_PUBLIC_ORIGIN` is configured, `'self'` baseline fallback. Zero stale wildcard `wss:` reference.
+- **`deploy/dockerhub/README.md:13`:** Matches `README.md:12` verbatim (`connect-src 'self' wss://<authority>` when `KB_PUBLIC_ORIGIN` is configured, `'self'` baseline fallback). Zero stale wildcard `wss:` reference.
+- Matches `kanban/security/headers.py` `CSP_POLICY` (`connect-src 'self';`) and `build_csp_policy`, while `deploy/caddy/Caddyfile:25` safely pins its fallback header to `wss://{$KB_DOMAIN:localhost}` using `?Content-Security-Policy` (yielding to upstream `kanban-api` CSP when present).
+
+---
+
+## 2. Origin Allowlist, Caddy Edge Parity & Browser Cookie Behavior
+
+- **`kanban/ops/llms_txt.py:2109-2142` (`_validate_and_canonicalize_catalog_origin`):**
+  - Strictly validates supplied `origin` via `normalize_public_origin` (rejecting malformed values with RFC 7807 `400 BAD_REQUEST`).
+  - When `allowlisted` is non-empty, rejects any explicit origin outside the allowlist with `400 BAD_REQUEST` (`"Origin is not in configured public origins."`) with no `_DEFAULT_UNCONFIGURED_ORIGIN` bypass; `origin=None` safely defaults to `allowlisted[0][3]` (or `_DEFAULT_UNCONFIGURED_ORIGIN` only when unconfigured).
+- **`deploy/caddy/Caddyfile:120` & SPA / Well-Known Compatibility:**
+  - `@dot_or_encoded_traversal path_regexp (?i)(/\.|%(?:25)*(?:2e|2f|5c|00))` rejects single-, double-, triple-, and arbitrary-depth `%(?:25)*`-encoded dot/slash/backslash/null traversal paths with `respond 404` before the SPA fallback `handle` (`L127-L145`).
+  - Interior dots in normal static assets (e.g., `/assets/index-*.js`, `/favicon.ico`, `/manifest.json`) are unaffected because `\.` is anchored to `/\.`.
+  - Explicit `handle` routes (`L43-L118`) sit above `@dot_or_encoded_traversal`: `/llms*`, `/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/.well-known/security.txt`, `/robots.txt`, `/openapi.json`, `/.env`, `/oauth/*`, `/api/*`, `/ws`, `/sse*`, and `@mcp` (with `header X-Robots-Tag "noindex, nofollow"` at `L113`), plus `:8444` carries `X-Robots-Tag "noindex, nofollow"` at `L167`. Caddy automatic TLS handles ACME `/.well-known/acme-challenge/*` ahead of `http.handlers`.
+- **`kanban/auth/sessions/cookies.py:355-390` (Browser Cookie Behavior):**
+  - `_resolve_deployment_mode(request)` inspects `KB_DEPLOYMENT_MODE` / `KANBAN_DEPLOYMENT_MODE` env vars and `request.app.state.settings.deployment_mode`.
+  - `allow_insecure_http_cookies(request)` fails closed (`False`) when `request is None` without opt-in or under HTTPS `public_origin`, when HTTPS is active, when opt-in is falsy/unrecognized, or when `deployment_mode == "production"` without explicit opt-in (even on `127.0.0.1` + `Host: localhost`).
+  - In `standalone`/non-production mode on verified loopback (`127.0.0.1` / `::1` / `testclient` with loopback `Host`), non-`Secure` `kb_session` + `kb_csrf` fallback cookies remain active for local browser dev and Playwright E2E.
+
+---
+
+## 3. Packet & Manifest Alignment
+
+- **`docs/qa/KAN-905/message-to-reality-checker.md:1-61`:** Accurately maps all Round 3 source ranges (`cookies.py:L355-L390`, `llms_txt.py:L2048-L2142`, `Caddyfile:L62-L124, L145-L185`, `README.md:L9-L15`, `deploy/dockerhub/README.md:L10-L16`) and documents all closed RC R1 defects transparently.
+- **`docs/qa/KAN-905/changed-files-manifest.txt:1-41`:** Exactly `41` SHA-256 entries (`35` unique repo files + `6` `docs/qa/KAN-905/*` packet files). Zero UI `.tsx`, `.css`, or `index.html` files appear in the manifest; `screenshots/` is `N/A - Non-UI Ticket`.
+- **`docs/qa/KAN-905/build-check.txt:1-41`:** Explicit `$ <command>` invocations and `EXIT=0` for `ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `scripts.check_no_dashes --all`, and `secret_scan_gate.py --full-history`.
+
+---
+
+## Non-Blocking Notes
+
+1. **Cross-doc CSP follow-up (out of `KAN-905` scope):** Check `docs/FEATURE_COMPARISON.md` during merge/docs maintenance if its Privacy/CSP FAQ still references `'self' wss:` instead of `'self'` baseline fallback.
+2. **Docker bridge standalone login note:** Plain-HTTP `docker run -p 127.0.0.1:8080:8080` delivers a `172.x.x.x` bridge peer IP inside the container, so operators running plain-HTTP Docker Compose locally must set `KB_ALLOW_INSECURE_HTTP_COOKIES=1`.
+3. **Manifest refresh:** Refresh `docs/qa/KAN-905/changed-files-manifest.txt` SHA-256 hash for `docs/qa/KAN-905/ui-specialist-review.md` after writing this review.
+
+*(Plain ASCII hyphens only; zero Unicode em-dashes or en-dashes.)*
+
+Verdict: APPROVED
