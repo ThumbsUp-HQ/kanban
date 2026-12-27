@@ -1,0 +1,26 @@
+# KAN-898 Build, Taxonomy, Dash, Typecheck & Secret Gate Results
+HEAD: 63489305d6dad1744e3433a967ada86b529c11da
+
+$ uv run python -m scripts.check_docs_taxonomy --wiki-dir /home/adamoutler/kanban/thumbs-up-kanban.wiki
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/kanban/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+TAXONOMY_EXIT=0
+
+$ uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+DASH_EXIT=0
+
+$ uv run python scripts/ci/sync_dockerhub_readme.py --dry-run
+[dry-run] Validated deploy/dockerhub/README.md (19085/24000 UTF-8 bytes) and short description (93/100 chars) for <unset>/thumbs-up-kanban.
+DOCKERHUB_EXIT=0
+
+$ pnpm --dir kanban/web run typecheck
+
+> @kanban/web@0.1.0 typecheck /home/adamoutler/kanban/kanban/web
+> tsc -b --noEmit
+
+TYPECHECK_EXIT=0
+
+$ uv run python scripts/ci/secret_scan_gate.py --full-history
+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+SEC_EXIT=0

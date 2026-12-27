@@ -1,0 +1,27 @@
+# External Wiki Sync Proof - Epic KAN-898
+HEAD: 63489305d6dad1744e3433a967ada86b529c11da
+External Wiki Repo: https://github.com/ThumbsUp-HQ/kanban.wiki.git
+External Wiki Origin: ssh://git@192.168.1.100:2223/ThumbsUp-HQ/kanban.wiki.git
+Pushed Wiki HEAD: 6b3a79b910210c6cca0a8e62d3316f83daeed8e7
+Wiki Remote Parity: 6b3a79b910210c6cca0a8e62d3316f83daeed8e7
+
+All 6 Child Tickets Confirmed state=Done via Native agency-reality-checker-done-gate:
+  - KAN-899: b9265919-5107-4f8e-8711-e7ba23969a96
+  - KAN-900: 9a95677e-b1e5-42f0-a9d9-2a445d9b9a79
+  - KAN-901: 8cf1e293-89a0-4b33-aae1-a666938fb970
+  - KAN-902: 0cbb3bc3-5cf9-4af1-aad9-cb986e62df14
+  - KAN-903: 4a4d4731-319e-4d11-8541-1a2518023efa
+  - KAN-904: 562a5663-e35c-44ad-9830-68f14a0106ca
+
+=== sync_wiki_bundle.py parity check ===
+$ uv run python scripts/sync_wiki_bundle.py --wiki-dir /home/adamoutler/kanban/thumbs-up-kanban.wiki --out-file /tmp/kan898-wikiManifest.ts --public-dir /tmp/kan898-docs-images
+Successfully synchronized 32 wiki chapters into /tmp/kan898-wikiManifest.ts (681849 bytes, 184 images copied to /tmp/kan898-docs-images/docs-images).
+SYNC_EXIT=0
+MANIFEST_PARITY=IDENTICAL
+DIFF_EXIT=0
+
+=== check_docs_taxonomy.py ===
+$ uv run python -m scripts.check_docs_taxonomy --wiki-dir /home/adamoutler/kanban/thumbs-up-kanban.wiki
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/kanban/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+TAXONOMY_EXIT=0
