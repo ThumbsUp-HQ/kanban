@@ -1,5 +1,8 @@
+# KAN-905 combined ticket-scoped diff
+# Part 1: e3138a665~1..cc3d05df8 (Round 1 + Round 2 base)
+# Part 2: 7edd9a4a2..c14fa93a03c0296ba8cc6cab022d8339dc2b904f (Round 3 RC R1 remediation)
 diff --git a/deploy/caddy/Caddyfile b/deploy/caddy/Caddyfile
-index 7ee9ff4a..8f16b80b 100644
+index 7ee9ff4af..8f16b80b4 100644
 --- a/deploy/caddy/Caddyfile
 +++ b/deploy/caddy/Caddyfile
 @@ -64,6 +64,24 @@
@@ -55,7 +58,7 @@ index 7ee9ff4a..8f16b80b 100644
  	}
  
 diff --git a/kanban/AGENTS.md b/kanban/AGENTS.md
-index 45a0e342..3b81cec8 100644
+index 45a0e3426..3b81cec83 100644
 --- a/kanban/AGENTS.md
 +++ b/kanban/AGENTS.md
 @@ -7,9 +7,9 @@ Core web application, static asset server, and API service layer for the Kanban
@@ -71,7 +74,7 @@ index 45a0e342..3b81cec8 100644
  - Remote sandbox client (`kanban.sandbox.remote_client.RemoteSandboxTierBRunner`, `KAN-868`) forwarding Tier B jobs over `KANBAN_SANDBOX_ADDR` (`host:port` or `unix:/path`) with 4-byte length-prefixed JSON frames (`MAX_REQUEST_FRAME_BYTES=262_144`, `MAX_RESPONSE_FRAME_BYTES=131_072`, fail-closed `SandboxUnavailableError`).
  - Internal MCP introspection endpoint (`kanban.api.internal.mcp_introspect`: `/internal/mcp/introspect`, `verify_internal_service_auth`, `McpIntrospectResponse`) for `mcp-server`.
 diff --git a/kanban/api/internal/mcp_introspect.py b/kanban/api/internal/mcp_introspect.py
-index 01194e9c..1847dc85 100644
+index 01194e9cd..1847dc85a 100644
 --- a/kanban/api/internal/mcp_introspect.py
 +++ b/kanban/api/internal/mcp_introspect.py
 @@ -5,10 +5,10 @@
@@ -240,7 +243,7 @@ index 01194e9c..1847dc85 100644
 +        minted_aal_level=minted_aal,
      )
 diff --git a/kanban/api/v1/auth_oidc.py b/kanban/api/v1/auth_oidc.py
-index b554c645..fce9964c 100644
+index b554c6456..fce9964cb 100644
 --- a/kanban/api/v1/auth_oidc.py
 +++ b/kanban/api/v1/auth_oidc.py
 @@ -23,7 +23,7 @@ from kanban.auth.oidc.flow import (
@@ -262,7 +265,7 @@ index b554c645..fce9964c 100644
      )
      try:
 diff --git a/kanban/api/v1/auth_session.py b/kanban/api/v1/auth_session.py
-index 8121774b..07d1057d 100644
+index 8121774b6..07d1057d0 100644
 --- a/kanban/api/v1/auth_session.py
 +++ b/kanban/api/v1/auth_session.py
 @@ -26,10 +26,10 @@ from kanban.api.v1.auth_mfa import (
@@ -314,7 +317,7 @@ index 8121774b..07d1057d 100644
              (b"set-cookie", build_set_fallback_csrf_cookie_header(fresh_csrf).encode("latin-1"))
          )
 diff --git a/kanban/api/v1/system.py b/kanban/api/v1/system.py
-index 67df5975..6045ac03 100644
+index 67df59754..6045ac039 100644
 --- a/kanban/api/v1/system.py
 +++ b/kanban/api/v1/system.py
 @@ -18,6 +18,7 @@ from kanban.ops.llms_txt import (
@@ -338,7 +341,7 @@ index 67df5975..6045ac03 100644
          return get_llms_skills_catalog(
              origin=origin,
 diff --git a/kanban/api/v1/workspaces.py b/kanban/api/v1/workspaces.py
-index c5db34e3..01336d87 100644
+index c5db34e3c..01336d875 100644
 --- a/kanban/api/v1/workspaces.py
 +++ b/kanban/api/v1/workspaces.py
 @@ -40,10 +40,10 @@ from kanban.auth.mfa.policy import (
@@ -372,7 +375,7 @@ index c5db34e3..01336d87 100644
                      response.raw_headers.append(
                          (b"set-cookie", build_clear_fallback_cookie_header().encode("latin-1"))
 diff --git a/kanban/app.py b/kanban/app.py
-index 89ed0e37..5a1c6e48 100644
+index 89ed0e374..5a1c6e48b 100644
 --- a/kanban/app.py
 +++ b/kanban/app.py
 @@ -15,7 +15,7 @@ import os
@@ -655,7 +658,7 @@ index 89ed0e37..5a1c6e48 100644
      app.add_middleware(SecurityHeadersMiddleware, settings=settings)
  
 diff --git a/kanban/auth/oidc/flow.py b/kanban/auth/oidc/flow.py
-index 145c8763..e34b2a84 100644
+index 145c87636..e34b2a84c 100644
 --- a/kanban/auth/oidc/flow.py
 +++ b/kanban/auth/oidc/flow.py
 @@ -45,9 +45,9 @@ from kanban.auth.oidc.discovery import (
@@ -681,7 +684,7 @@ index 145c8763..e34b2a84 100644
      host_name = (request.headers.get("host") or "").split(":")[0].lower()
      return host_name not in ("testserver", "test")
 diff --git a/kanban/auth/sessions/cookies.py b/kanban/auth/sessions/cookies.py
-index b2468742..c364878d 100644
+index b24687428..c364878d2 100644
 --- a/kanban/auth/sessions/cookies.py
 +++ b/kanban/auth/sessions/cookies.py
 @@ -8,6 +8,7 @@ import base64
@@ -831,7 +834,7 @@ index b2468742..c364878d 100644
              cookie_val, expires_at=expires_at, persistent=is_persist
          )
 diff --git a/kanban/auth/sessions/csrf.py b/kanban/auth/sessions/csrf.py
-index 602ef9b8..a0d8822e 100644
+index 602ef9b83..a0d8822ee 100644
 --- a/kanban/auth/sessions/csrf.py
 +++ b/kanban/auth/sessions/csrf.py
 @@ -20,6 +20,7 @@ from starlette.responses import JSONResponse, Response
@@ -884,7 +887,7 @@ index 602ef9b8..a0d8822e 100644
                      (
                          b"set-cookie",
 diff --git a/kanban/auth/sessions/resolver.py b/kanban/auth/sessions/resolver.py
-index 74751b1d..6f3fb678 100644
+index 74751b1d9..6f3fb6782 100644
 --- a/kanban/auth/sessions/resolver.py
 +++ b/kanban/auth/sessions/resolver.py
 @@ -233,11 +233,16 @@ class SessionCookieResolver:
@@ -906,7 +909,7 @@ index 74751b1d..6f3fb678 100644
              ephemeral_project_id=None,
              read_only=False,
 diff --git a/kanban/ops/llms_txt.py b/kanban/ops/llms_txt.py
-index c9e69a1d..4917181b 100644
+index c9e69a1d1..4917181ba 100644
 --- a/kanban/ops/llms_txt.py
 +++ b/kanban/ops/llms_txt.py
 @@ -15,6 +15,7 @@ import hashlib
@@ -1488,7 +1491,7 @@ index c9e69a1d..4917181b 100644
          asset = assets[clean_slug]
          settings, key_material = _extract_app_signing_context(request)
 diff --git a/kanban/security/headers.py b/kanban/security/headers.py
-index 3aa35b40..06123d2a 100644
+index 3aa35b406..06123d2a4 100644
 --- a/kanban/security/headers.py
 +++ b/kanban/security/headers.py
 @@ -60,7 +60,7 @@ CSP_POLICY: Final[str] = (
@@ -1659,7 +1662,7 @@ index 3aa35b40..06123d2a 100644
          await send(
              {
 diff --git a/kanban/security/mcp_keys.py b/kanban/security/mcp_keys.py
-index cc7ef661..9840ac4f 100644
+index cc7ef661b..9840ac4fb 100644
 --- a/kanban/security/mcp_keys.py
 +++ b/kanban/security/mcp_keys.py
 @@ -14,8 +14,10 @@ import hmac
@@ -1965,7 +1968,7 @@ index cc7ef661..9840ac4f 100644
  def evaluate_key_boundary(  # noqa: C901, PLR0912, PLR0913
      key: McpApiKey | McpIntrospectionResult,
 diff --git a/kanban/settings.py b/kanban/settings.py
-index f4b4b6e2..58e9c30c 100644
+index f4b4b6e27..58e9c30cc 100644
 --- a/kanban/settings.py
 +++ b/kanban/settings.py
 @@ -213,6 +213,22 @@ class Settings(BaseSettings):
@@ -2006,7 +2009,7 @@ index f4b4b6e2..58e9c30c 100644
      def _derive_storage_paths(self) -> Self:
          """Derive stateful subdirectories under data_dir unless explicitly overridden."""
 diff --git a/kanban/tests/api/test_llms_txt.py b/kanban/tests/api/test_llms_txt.py
-index 17c2de50..d8dfba01 100644
+index 17c2de504..d8dfba01f 100644
 --- a/kanban/tests/api/test_llms_txt.py
 +++ b/kanban/tests/api/test_llms_txt.py
 @@ -74,7 +74,14 @@ def _load_docs_tool_names() -> tuple[str, ...]:
@@ -2063,7 +2066,7 @@ index 17c2de50..d8dfba01 100644
          get_llms_txt_content.cache_clear()
          get_llms_full_txt_content.cache_clear()
 diff --git a/kanban/tests/api/test_sec_auth_019.py b/kanban/tests/api/test_sec_auth_019.py
-index 84eae1e2..a47902ac 100644
+index 84eae1e20..a47902acc 100644
 --- a/kanban/tests/api/test_sec_auth_019.py
 +++ b/kanban/tests/api/test_sec_auth_019.py
 @@ -1005,7 +1005,9 @@ def test_sec_auth_019_cookie_and_origin_helper_edge_branches(
@@ -2087,7 +2090,7 @@ index 84eae1e2..a47902ac 100644
          csrf_token=None,
      )
 diff --git a/kanban/tests/api/test_system_about.py b/kanban/tests/api/test_system_about.py
-index 03833c54..f07d9070 100644
+index 03833c543..f07d9070d 100644
 --- a/kanban/tests/api/test_system_about.py
 +++ b/kanban/tests/api/test_system_about.py
 @@ -186,7 +186,7 @@ async def test_system_sbom_authenticated_download_attachment(
@@ -2100,7 +2103,7 @@ index 03833c54..f07d9070 100644
  
      async with httpx.AsyncClient(
 diff --git a/kanban/tests/ops/test_sec_opsio_014.py b/kanban/tests/ops/test_sec_opsio_014.py
-index 6e68d8a0..add44cd5 100644
+index 6e68d8a0c..add44cd5d 100644
 --- a/kanban/tests/ops/test_sec_opsio_014.py
 +++ b/kanban/tests/ops/test_sec_opsio_014.py
 @@ -25,7 +25,8 @@ import base64
@@ -2127,7 +2130,7 @@ index 6e68d8a0..add44cd5 100644
      assert sig_ephem_1 == sig_ephem_2
 diff --git a/kanban/tests/security/test_audit_sec_api_hardening.py b/kanban/tests/security/test_audit_sec_api_hardening.py
 new file mode 100644
-index 00000000..5a1a6013
+index 000000000..5a1a60135
 --- /dev/null
 +++ b/kanban/tests/security/test_audit_sec_api_hardening.py
 @@ -0,0 +1,1292 @@
@@ -3424,7 +3427,7 @@ index 00000000..5a1a6013
 +        == 1
 +    )
 diff --git a/kanban/tests/security/test_headers.py b/kanban/tests/security/test_headers.py
-index fdb29922..cde17f35 100644
+index fdb299221..cde17f35c 100644
 --- a/kanban/tests/security/test_headers.py
 +++ b/kanban/tests/security/test_headers.py
 @@ -121,7 +121,10 @@ async def test_inner_app_headers_replaced_never_duplicated() -> None:
@@ -3440,7 +3443,7 @@ index fdb29922..cde17f35 100644
  
  @pytest.mark.asyncio
 diff --git a/kanban/tests/security/test_security_model_contract.py b/kanban/tests/security/test_security_model_contract.py
-index c4fbd053..14c16305 100644
+index c4fbd053a..14c16305f 100644
 --- a/kanban/tests/security/test_security_model_contract.py
 +++ b/kanban/tests/security/test_security_model_contract.py
 @@ -116,6 +116,7 @@ def classify_route(path: str, methods: list[str] | None = None) -> EntrypointTie
@@ -3452,7 +3455,7 @@ index c4fbd053..14c16305 100644
          "/favicon.ico",
          "/api/{full_path:path}",
 diff --git a/kanban/tests/test_api_docs.py b/kanban/tests/test_api_docs.py
-index 81405a93..f132d4d7 100644
+index 81405a930..f132d4d76 100644
 --- a/kanban/tests/test_api_docs.py
 +++ b/kanban/tests/test_api_docs.py
 @@ -37,10 +37,11 @@ def dummy_dist(tmp_path: Path) -> Path:
@@ -3469,7 +3472,7 @@ index 81405a93..f132d4d7 100644
  
  
 diff --git a/kanban/tests/test_app.py b/kanban/tests/test_app.py
-index 0f973f96..dca2d1bf 100644
+index 0f973f96b..dca2d1bf2 100644
 --- a/kanban/tests/test_app.py
 +++ b/kanban/tests/test_app.py
 @@ -122,8 +122,21 @@ def test_websocket_close_4401(test_settings: Settings) -> None:
@@ -3497,7 +3500,7 @@ index 0f973f96..dca2d1bf 100644
      async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
          openapi_resp = await client.get("/api/openapi.json")
 diff --git a/kanban/tests/test_web_static.py b/kanban/tests/test_web_static.py
-index 03e504e7..082729cc 100644
+index 03e504e70..082729cc9 100644
 --- a/kanban/tests/test_web_static.py
 +++ b/kanban/tests/test_web_static.py
 @@ -218,19 +218,19 @@ async def test_head_method_and_size_boundary(static_dist: Path) -> None:
@@ -3526,7 +3529,7 @@ index 03e504e7..082729cc 100644
          # Invalid q-value parse error falls back to q=0.0
          resp_bad_q = await client.get(
 diff --git a/kanban/web_static.py b/kanban/web_static.py
-index 518e8eee..74385729 100644
+index 518e8eee3..743857295 100644
 --- a/kanban/web_static.py
 +++ b/kanban/web_static.py
 @@ -86,14 +86,35 @@ class PrecompressedSPAStaticApp:
@@ -3591,7 +3594,7 @@ index 518e8eee..74385729 100644
              return
  
 diff --git a/llms.txt b/llms.txt
-index 8bc806aa..5ad2aadd 100644
+index 8bc806aae..5ad2aadd2 100644
 --- a/llms.txt
 +++ b/llms.txt
 @@ -2,6 +2,14 @@
@@ -3635,7 +3638,7 @@ index 8bc806aa..5ad2aadd 100644
 +- [Reality-Checker QA Gate](/llms-skills/reality-checker.md)
 +- [Full Bundle](/llms-full.txt)
 diff --git a/tests/deploy/test_sec_infra_001.py b/tests/deploy/test_sec_infra_001.py
-index 4362bf6b..ed444024 100644
+index 4362bf6b5..ed4440245 100644
 --- a/tests/deploy/test_sec_infra_001.py
 +++ b/tests/deploy/test_sec_infra_001.py
 @@ -1503,9 +1503,12 @@ async def test_sec_infra_001_llms_skills_unreadable_secrets_no_500(
@@ -3702,7 +3705,7 @@ index 4362bf6b..ed444024 100644
 +    mtls_section = active[active.index(":8444 {") :]
 +    assert 'X-Robots-Tag "noindex, nofollow"' in mtls_section
 diff --git a/tests/deploy/test_sec_infra_004.py b/tests/deploy/test_sec_infra_004.py
-index 09d7e556..2c4049b0 100644
+index 09d7e556d..2c4049b01 100644
 --- a/tests/deploy/test_sec_infra_004.py
 +++ b/tests/deploy/test_sec_infra_004.py
 @@ -86,7 +86,7 @@ def test_sec_infra_004_shared_snippet_and_authorized_routes_preserved() -> None:
@@ -3723,3 +3726,951 @@ index 09d7e556..2c4049b0 100644
  
      for block in all_rp_blocks:
          has_snippet = bool(
+diff --git a/README.md b/README.md
+index d2b39881c..ec671f46e 100644
+--- a/README.md
++++ b/README.md
+@@ -9,7 +9,7 @@ Run an Apache-2.0 engineering workspace with Google/OIDC SSO, Passkeys, database
+ [![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
+ [![Combined Coverage (>=95% Gate)](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=coverage)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
+ 
+-> **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss://<authority>` when `KB_PUBLIC_ORIGIN` is configured, `'self' wss:` baseline fallback) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
++> **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss://<authority>` when `KB_PUBLIC_ORIGIN` is configured, `'self'` baseline fallback) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
+ 
+ [Getting Started](#getting-started) | [Quick Start (60s)](#quick-start-in-60-seconds) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Import Jira/Linear/GitHub](#1-click-switching-from-jira-linear-github-issues-and-plane) | [Compare Trackers](#compare-kanban-against-other-trackers) | [Documentation Map](#documentation-map) | [Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) | [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) | [CI/CD Status](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions) | [Architecture](#system-architecture) | [Engineering & CI/CD](#how-we-engineer-and-certify-every-commit) | [Local Dev & CLI](#local-development-and-cli-validation)
+ 
+diff --git a/database/models/mcp_api_key.py b/database/models/mcp_api_key.py
+index 6a9511a9f..fcb51cd53 100644
+--- a/database/models/mcp_api_key.py
++++ b/database/models/mcp_api_key.py
+@@ -158,6 +158,16 @@ class McpApiKey(Base):
+         foreign_keys=[created_by_id],
+     )
+ 
++    @property
++    def minted_aal_level(self) -> int | None:
++        """Transient verified AAL provenance attached at mint time (non-column)."""
++        val = getattr(self, "_minted_aal_level", None)
++        return val if isinstance(val, int) else None
++
++    @minted_aal_level.setter
++    def minted_aal_level(self, value: int | None) -> None:
++        self._minted_aal_level = value
++
+     __table_args__ = (
+         CheckConstraint(
+             "surface IN ('agent', 'docs', 'admin')",
+diff --git a/deploy/caddy/Caddyfile b/deploy/caddy/Caddyfile
+index 8f16b80b4..5825e19be 100644
+--- a/deploy/caddy/Caddyfile
++++ b/deploy/caddy/Caddyfile
+@@ -117,7 +117,7 @@
+ 		}
+ 	}
+ 
+-	@dot_or_encoded_traversal path_regexp (?i)(/\.|%2e|%2f|%5c|%00)
++	@dot_or_encoded_traversal path_regexp (?i)(/\.|%(?:25)*(?:2e|2f|5c|00))
+ 	handle @dot_or_encoded_traversal {
+ 		respond 404
+ 	}
+diff --git a/deploy/dockerhub/README.md b/deploy/dockerhub/README.md
+index ae228422d..5ab3b63ed 100644
+--- a/deploy/dockerhub/README.md
++++ b/deploy/dockerhub/README.md
+@@ -10,7 +10,7 @@
+ 
+ Self-hosted Kanban boards, nested project docs, sticky notes, and AI agent workflows backed by embedded PostgreSQL 16 + `pgvector`. Includes Google/OIDC SSO, Active Directory (LDAPS), hardware Passkeys, database-enforced row privacy, tamper-evident audit logs, 24 low-token MCP tools across 3 isolated surfaces (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), and read-only Git QA gates under Apache-2.0 with zero SaaS AI or SSO paywalls.
+ 
+-> **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
++> **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss://<authority>` when `KB_PUBLIC_ORIGIN` is configured, `'self'` baseline fallback) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
+ 
+ - **Docker Hub:** <https://hub.docker.com/r/adamoutler/thumbs-up-kanban>
+ - **Source Repository (GitHub Mirror):** <https://github.com/ThumbsUp-HQ/kanban>
+diff --git a/kanban/auth/sessions/cookies.py b/kanban/auth/sessions/cookies.py
+index c364878d2..cf3db618c 100644
+--- a/kanban/auth/sessions/cookies.py
++++ b/kanban/auth/sessions/cookies.py
+@@ -352,12 +352,27 @@ def _is_verified_loopback_or_test_request(request: object) -> bool:
+     return False
+ 
+ 
++def _resolve_deployment_mode(request: object | None) -> str | None:
++    """Resolve effective deployment_mode from env or request.app.state.settings."""
++    for env_key in ("KB_DEPLOYMENT_MODE", "KANBAN_DEPLOYMENT_MODE"):
++        raw_mode = os.environ.get(env_key)
++        if raw_mode is not None and raw_mode.strip():
++            return raw_mode.strip().lower()
++    state = _get_app_state(request)
++    settings_obj = getattr(state, "settings", None) if state is not None else None
++    raw_settings_mode = getattr(settings_obj, "deployment_mode", None)
++    if isinstance(raw_settings_mode, str) and raw_settings_mode.strip():
++        return raw_settings_mode.strip().lower()
++    return None
++
++
+ def allow_insecure_http_cookies(request: object | None = None) -> bool:
+-    """Return True only when non-Secure fallback cookies are explicitly opted in or on loopback.
++    """Return True only when non-Secure fallback cookies are opted in or standalone loopback.
+ 
+     Fails closed by default whenever request is None, HTTPS is active (direct, trusted proxy,
+-    or configured https:// public_origin), or the request arrives on a non-loopback host/peer
+-    without explicit KB_ALLOW_INSECURE_HTTP_COOKIES=1 opt-in.
++    or configured https:// public_origin), deployment_mode is 'production' without explicit
++    KB_ALLOW_INSECURE_HTTP_COOKIES=1 opt-in (even on loopback), or the request arrives on a
++    non-loopback host/peer without explicit opt-in.
+     """
+     if request is None:
+         opt_in = _resolve_insecure_cookie_opt_in(None)
+@@ -369,6 +384,8 @@ def allow_insecure_http_cookies(request: object | None = None) -> bool:
+         return True
+     if opt_in is False:
+         return False
++    if _resolve_deployment_mode(request) == "production":
++        return False
+     return _is_verified_loopback_or_test_request(request)
+ 
+ 
+diff --git a/kanban/ops/llms_txt.py b/kanban/ops/llms_txt.py
+index 4917181ba..49d2d6951 100644
+--- a/kanban/ops/llms_txt.py
++++ b/kanban/ops/llms_txt.py
+@@ -2107,11 +2107,15 @@ def _collect_allowlisted_llms_origins(
+ 
+ 
+ def _validate_and_canonicalize_catalog_origin(
+-    origin: str,
++    origin: str | None,
+     *,
+     settings: Settings | None = None,
+ ) -> str:
+     """Strictly validate catalog origin and reject non-allowlisted hosts when configured."""
++    allowlisted = _collect_allowlisted_llms_origins(settings)
++    if origin is None:
++        return allowlisted[0][3] if allowlisted else _DEFAULT_UNCONFIGURED_ORIGIN
++
+     cleaned = origin.strip().rstrip("/")
+     try:
+         _scheme, _host, _port, canonical = normalize_public_origin(cleaned, field_name="origin")
+@@ -2123,12 +2127,7 @@ def _validate_and_canonicalize_catalog_origin(
+             detail="Invalid onboarding origin.",
+         ) from err
+ 
+-    allowlisted = _collect_allowlisted_llms_origins(settings)
+-    if (
+-        allowlisted
+-        and canonical != _DEFAULT_UNCONFIGURED_ORIGIN
+-        and canonical not in {entry[3] for entry in allowlisted}
+-    ):
++    if allowlisted and canonical not in {entry[3] for entry in allowlisted}:
+         raise ProblemException(
+             code="BAD_REQUEST",
+             status=400,
+@@ -2139,7 +2138,7 @@ def _validate_and_canonicalize_catalog_origin(
+ 
+ 
+ def get_llms_skills_catalog(
+-    origin: str = _DEFAULT_UNCONFIGURED_ORIGIN,
++    origin: str | None = None,
+     *,
+     settings: Settings | None = None,
+     key_material: KeyMaterial | None = None,
+diff --git a/kanban/security/mcp_keys.py b/kanban/security/mcp_keys.py
+index 9840ac4fb..42b9a8165 100644
+--- a/kanban/security/mcp_keys.py
++++ b/kanban/security/mcp_keys.py
+@@ -12,6 +12,7 @@ import contextlib
+ import hashlib
+ import hmac
+ import ipaddress
++import logging
+ import os
+ import secrets
+ import threading
+@@ -87,6 +88,7 @@ KEY_RANDOM_BYTES_COUNT: Final[int] = 32
+ KEY_TOKEN_TOTAL_LENGTH: Final[int] = 50  # 7-char prefix + 43-char unpadded base64url
+ DISPLAY_HINT_LENGTH: Final[int] = 4
+ INTERNAL_AUTH_DRIFT_SECONDS: Final[int] = 300
++logger = logging.getLogger(__name__)
+ _MAX_MINTED_AAL_CACHE_ENTRIES: Final[int] = 4096
+ _MINTED_AAL_CACHE_LOCK = threading.Lock()
+ _MINTED_KEY_AAL_CACHE: OrderedDict[uuid.UUID, int] = OrderedDict()
+@@ -719,11 +721,20 @@ async def mint_mcp_api_key(  # noqa: C901, PLR0912, PLR0913, PLR0915
+     session.add(key_record)
+     await session.flush()
+     await session.refresh(key_record)
+-    key_record.minted_aal_level = minted_aal_level  # type: ignore[attr-defined]
++    key_record.minted_aal_level = minted_aal_level
+     record_minted_key_aal(key_record.id, minted_aal_level)
+ 
+-    # Emit MCP_KEY_MINTED activity with verified minted_aal_level provenance
+-    ws_target = workspace_id or principal.workspace_id
++    # Emit MCP_KEY_MINTED activity with verified minted_aal_level provenance.
++    # For global/service_bot keys lacking a direct workspace_id, resolve a fallback
++    # workspace so provenance is never silently dropped.
++    ws_target = await _resolve_mint_activity_workspace(
++        session,
++        workspace_id=workspace_id,
++        principal_workspace_id=principal.workspace_id,
++        allowed_workspace_ids=allowed_workspace_ids,
++        created_by_id=created_by_id,
++        principal_id=principal_id,
++    )
+     if ws_target is not None:
+         await record_activity(
+             session,
+@@ -1501,14 +1512,19 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+         proj_set.add(project_id)
+ 
+     clamped_mask = _clamp_capability_mask(capability_mask, default=31)
+-    minted_aal = await _resolve_persisted_minted_aal_level(
+-        session,
+-        key_id=_key_id,
+-        workspace_id=workspace_id,
+-        principal_id=principal_id,
+-        allowed_workspace_ids=list(allowed_workspace_ids) if allowed_workspace_ids else None,
+-    )
+-    effective_key_aal = minted_aal if raw_surf == "admin" else 1
++    if raw_surf == "admin":
++        minted_aal = await _resolve_persisted_minted_aal_level(
++            session,
++            key_id=_key_id,
++            surface=raw_surf,
++            workspace_id=workspace_id,
++            principal_id=principal_id,
++            allowed_workspace_ids=list(allowed_workspace_ids) if allowed_workspace_ids else None,
++        )
++        effective_key_aal = minted_aal
++    else:
++        minted_aal = _lookup_cached_minted_key_aal(_key_id) or 1
++        effective_key_aal = 1
+     has_aal2_prov = raw_surf == "admin" and effective_key_aal >= REQUIRED_SERVICE_BOT_AAL
+ 
+     boundary = CredentialBoundary(
+@@ -1565,6 +1581,48 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+     )
+ 
+ 
++async def _resolve_mint_activity_workspace(  # noqa: PLR0913
++    session: AsyncSession,
++    *,
++    workspace_id: uuid.UUID | None,
++    principal_workspace_id: uuid.UUID | None,
++    allowed_workspace_ids: list[uuid.UUID] | None,
++    created_by_id: uuid.UUID,
++    principal_id: uuid.UUID,
++) -> uuid.UUID | None:
++    """Resolve deterministic workspace_id for persisting MCP_KEY_MINTED provenance."""
++    direct_ws = (
++        workspace_id
++        or principal_workspace_id
++        or (allowed_workspace_ids[0] if allowed_workspace_ids else None)
++    )
++    if direct_ws is not None:
++        return direct_ws
++    if created_by_id != principal_id:
++        creator = await session.get(Principal, created_by_id)
++        if creator is not None and creator.workspace_id is not None:
++            return creator.workspace_id
++    resolved_ws: uuid.UUID | None = None
++    try:
++        async with session.begin_nested():
++            raw_ws = (
++                await session.execute(text("SELECT current_setting('app.workspace_id', true)"))
++            ).scalar_one_or_none()
++            if isinstance(raw_ws, str) and raw_ws.strip():
++                parsed_ws = uuid.UUID(raw_ws.strip())
++                if parsed_ws != uuid.UUID(int=0):
++                    resolved_ws = parsed_ws
++            if resolved_ws is None:
++                def_ws = (
++                    await session.execute(text("SELECT get_default_workspace_id()"))
++                ).scalar_one_or_none()
++                if isinstance(def_ws, uuid.UUID):
++                    resolved_ws = def_ws
++    except (SQLAlchemyError, ValueError, TypeError) as exc:
++        logger.warning("Failed to resolve fallback workspace for MCP_KEY_MINTED: %s", exc)
++    return resolved_ws
++
++
+ async def _discover_candidate_aal_workspaces(
+     session: AsyncSession,
+     *,
+@@ -1572,7 +1630,7 @@ async def _discover_candidate_aal_workspaces(
+     principal_id: uuid.UUID,
+     allowed_workspace_ids: list[uuid.UUID] | None,
+ ) -> list[uuid.UUID]:
+-    """Collect candidate workspaces that may hold the key's MCP_KEY_MINTED activity record."""
++    """Collect candidate workspaces that may hold an admin key's MCP_KEY_MINTED record."""
+     candidates: list[uuid.UUID] = []
+     if workspace_id is not None:
+         candidates.append(workspace_id)
+@@ -1582,7 +1640,7 @@ async def _discover_candidate_aal_workspaces(
+     if candidates:
+         return candidates
+ 
+-    with contextlib.suppress(Exception):
++    try:
+         async with session.begin_nested():
+             ws_rows = (
+                 await session.execute(
+@@ -1599,18 +1657,30 @@ async def _discover_candidate_aal_workspaces(
+                 ).scalar_one_or_none()
+                 if isinstance(def_ws, uuid.UUID):
+                     candidates.append(def_ws)
++    except (SQLAlchemyError, ValueError, TypeError) as exc:
++        logger.warning("Failed to discover candidate workspaces for admin key AAL lookup: %s", exc)
+     return candidates
+ 
+ 
+-async def _resolve_persisted_minted_aal_level(
++async def _resolve_persisted_minted_aal_level(  # noqa: PLR0913
+     session: AsyncSession,
+     *,
+     key_id: uuid.UUID,
++    surface: str = "admin",
+     workspace_id: uuid.UUID | None,
+     principal_id: uuid.UUID,
+     allowed_workspace_ids: list[uuid.UUID] | None,
+ ) -> int:
+-    """Resolve persisted verified minted_aal_level from cache or immutable activity_records."""
++    """Resolve persisted verified minted_aal_level for admin keys from cache or activity_records.
++
++    Only admin-surface keys query ``activity_records`` on cache miss; non-admin surfaces
++    always return AAL 1 without querying. Admin principals hold SERVER_ADMIN, WORKSPACE_ADMIN,
++    or project capability satisfying ``activity_records_select_rls``; any unexpected DB/RLS
++    error logs a warning and fails closed to AAL 1 rather than silently elevating.
++    """
++    if surface != "admin":
++        return 1
++
+     cached = _lookup_cached_minted_key_aal(key_id)
+     if cached is not None:
+         return cached
+@@ -1627,7 +1697,7 @@ async def _resolve_persisted_minted_aal_level(
+     )
+ 
+     for ws_cand in candidate_workspaces:
+-        with contextlib.suppress(Exception):
++        try:
+             async with session.begin_nested():
+                 prev_row = (
+                     await session.execute(
+@@ -1674,6 +1744,13 @@ async def _resolve_persisted_minted_aal_level(
+                 if audit_row is not None and audit_row[0] is not None:
+                     parsed_aal = int(str(audit_row[0]).strip())
+                     return record_minted_key_aal(key_id, parsed_aal)
++        except (SQLAlchemyError, ValueError, TypeError) as exc:
++            logger.warning(
++                "Failed persisted minted_aal_level lookup for admin key %s in workspace %s: %s",
++                key_id,
++                ws_cand,
++                exc,
++            )
+     return 1
+ 
+ 
+diff --git a/kanban/tests/api/test_sec_auth_019.py b/kanban/tests/api/test_sec_auth_019.py
+index a47902acc..8107c5072 100644
+--- a/kanban/tests/api/test_sec_auth_019.py
++++ b/kanban/tests/api/test_sec_auth_019.py
+@@ -297,6 +297,7 @@ async def test_sec_auth_019_happy_path_https_host_cookies_and_local_http(
+ 
+     # 2. Local standalone HTTP http://localhost:8080: emits and accepts kb_session / kb_csrf
+     monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
++    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "standalone")
+     local_app = SimpleNamespace(
+         state=SimpleNamespace(
+             settings=Settings(deployment_mode="standalone", public_origin="http://localhost:8080")
+diff --git a/kanban/tests/cli/test_auth_bootstrap.py b/kanban/tests/cli/test_auth_bootstrap.py
+index 065739aed..29c2b9f1e 100644
+--- a/kanban/tests/cli/test_auth_bootstrap.py
++++ b/kanban/tests/cli/test_auth_bootstrap.py
+@@ -25,6 +25,7 @@ from database.testing.pg_harness import build_dsn
+ from deploy.standalone.keyring import load_or_create_keyring
+ from kanban.api.deps import PrincipalContext
+ from kanban.app import create_app
++from kanban.auth.sessions.cookies import SESSION_COOKIE_NAME
+ from kanban.auth.sessions.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, generate_csrf_token
+ from kanban.auth.sessions.resolver import SessionCookieResolver
+ from kanban.auth.sessions.service import SessionService
+@@ -821,7 +822,7 @@ async def _assert_password_change_revokes_bearer_key(
+     assert (await client.get("/api/v1/admin/mcp-keys", headers=bearer_headers_2)).status_code == 200
+ 
+     csrf_tok = generate_csrf_token(issued.session_id, key_material.session_hmac_key)
+-    client.cookies.set("kb_session", issued.cookie_val)
++    client.cookies.set(SESSION_COOKIE_NAME, issued.cookie_val)
+     client.cookies.set(CSRF_COOKIE_NAME, csrf_tok)
+     pw_resp = await client.post(
+         "/api/v1/auth/me/password",
+diff --git a/kanban/tests/security/test_audit_sec_api_hardening.py b/kanban/tests/security/test_audit_sec_api_hardening.py
+index 5a1a60135..c9e1601b4 100644
+--- a/kanban/tests/security/test_audit_sec_api_hardening.py
++++ b/kanban/tests/security/test_audit_sec_api_hardening.py
+@@ -66,7 +66,11 @@ from kanban.ops.llms_txt import (
+     MAX_LEVEL_1_LLMS_TXT_BYTES,
+     OnboardingCastConfig,
+     _b64url_decode,
++    _collect_allowlisted_llms_origins,
++    _collect_settings_origin_candidates,
++    _is_valid_stat_uid,
+     _resolve_env_kek_descriptor,
++    _stat_secret_file_descriptor,
+     clear_skill_signature_cache,
+     get_llms_skills_catalog,
+     get_llms_txt_content,
+@@ -88,6 +92,7 @@ from kanban.security.mcp_keys import (
+ )
+ from kanban.security.mcp_keys import (
+     _discover_candidate_aal_workspaces,
++    _resolve_mint_activity_workspace,
+     _resolve_persisted_minted_aal_level,
+     clear_minted_key_aal_cache,
+     generate_mcp_api_key,
+@@ -1290,3 +1295,489 @@ async def test_mcp_keys_candidate_workspace_discovery_and_aal_cache_fallback(
+         )
+         == 1
+     )
++    # Non-admin surfaces return AAL 1 immediately without querying activity_records
++    assert (
++        await _resolve_persisted_minted_aal_level(
++            db_session,
++            key_id=uuid.uuid4(),
++            surface="agent",
++            workspace_id=ws_id,
++            principal_id=user_id,
++            allowed_workspace_ids=None,
++        )
++        == 1
++    )
++
++
++def test_production_mode_loopback_fails_closed_for_insecure_cookies(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """In production mode, 127.0.0.1 + Host: localhost fails closed without explicit opt-in."""
++    for env_var in (
++        "KB_PUBLIC_ORIGIN",
++        "KANBAN_PUBLIC_ORIGIN",
++        "KB_ALLOW_INSECURE_HTTP_COOKIES",
++        "KANBAN_ALLOW_INSECURE_HTTP_COOKIES",
++        "KB_DEPLOYMENT_MODE",
++        "KANBAN_DEPLOYMENT_MODE",
++    ):
++        monkeypatch.delenv(env_var, raising=False)
++    get_settings.cache_clear()
++
++    hmac_key = b"\x56" * 32
++    issued = SimpleNamespace(
++        cookie_val=encode_session_cookie(generate_session_token(), hmac_key),
++        csrf_token="nonce.sig",  # noqa: S106
++        is_persistent=False,
++        absolute_expires_at=None,
++    )
++
++    # 1. Production Settings on app.state fails closed on loopback + Host: localhost
++    prod_app = SimpleNamespace(
++        state=SimpleNamespace(settings=Settings(deployment_mode="production"))
++    )
++    prod_loopback_req = Request(
++        {
++            "type": "http",
++            "scheme": "http",
++            "path": "/api/v1/auth/session",
++            "app": prod_app,
++            "client": ("127.0.0.1", 51000),
++            "headers": [(b"host", b"localhost:8080")],
++        }
++    )
++    assert allow_insecure_http_cookies(prod_loopback_req) is False
++    resp_prod = StarletteResponse()
++    attach_session_and_csrf_cookies(resp_prod, prod_loopback_req, issued, issued.csrf_token)
++    prod_cookies = resp_prod.headers.getlist("set-cookie")
++    assert any(c.startswith(f"{SESSION_COOKIE_NAME}=") and "Secure" in c for c in prod_cookies)
++    assert any(c.startswith(f"{CSRF_COOKIE_NAME}=") and "Secure" in c for c in prod_cookies)
++    assert not any(c.startswith(f"{FALLBACK_SESSION_COOKIE_NAME}=") for c in prod_cookies)
++    assert not any(c.startswith(f"{FALLBACK_CSRF_COOKIE_NAME}=") for c in prod_cookies)
++
++    # 2. KB_DEPLOYMENT_MODE=production env also fails closed even without app.state.settings
++    bare_loopback_req = Request(
++        {
++            "type": "http",
++            "scheme": "http",
++            "path": "/api/v1/auth/session",
++            "client": ("127.0.0.1", 51001),
++            "headers": [(b"host", b"localhost:8080")],
++        }
++    )
++    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "production")
++    assert allow_insecure_http_cookies(bare_loopback_req) is False
++
++    # 3. Explicit KB_ALLOW_INSECURE_HTTP_COOKIES=1 opt-in overrides production fail-closed
++    monkeypatch.setenv("KB_ALLOW_INSECURE_HTTP_COOKIES", "1")
++    assert allow_insecure_http_cookies(prod_loopback_req) is True
++    monkeypatch.delenv("KB_ALLOW_INSECURE_HTTP_COOKIES", raising=False)
++
++    # 4. Standalone mode permits verified loopback HTTP without extra opt-in
++    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "standalone")
++    assert allow_insecure_http_cookies(bare_loopback_req) is True
++    monkeypatch.delenv("KB_DEPLOYMENT_MODE", raising=False)
++    sa_app = SimpleNamespace(state=SimpleNamespace(settings=Settings(deployment_mode="standalone")))
++    sa_loopback_req = Request(
++        {
++            "type": "http",
++            "scheme": "http",
++            "path": "/api/v1/auth/session",
++            "app": sa_app,
++            "client": ("127.0.0.1", 51002),
++            "headers": [(b"host", b"localhost:8080")],
++        }
++    )
++    assert allow_insecure_http_cookies(sa_loopback_req) is True
++
++
++@pytest.mark.asyncio
++async def test_llms_txt_origin_allowlist_kek_descriptors_and_endpoints_coverage(  # noqa: PLR0915
++    tmp_path: Path,
++    dummy_dist: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Cover remaining KAN-905 hunks in llms_txt.py, app.py, headers.py, and web_static.py."""
++    for env_name in (
++        "KANBAN_KEYRING_FILE",
++        "KB_KEYRING_PATH",
++        "KANBAN_MASTER_KEK",
++        "KB_MASTER_KEK_B64",
++        "KANBAN_AUTH_PEPPER",
++        "KB_AUTH_PEPPER_B64",
++        "KANBAN_SESSION_HMAC_KEY",
++        "KB_SESSION_HMAC_KEY_B64",
++        "KANBAN_MASTER_KEK_FILE",
++        "KANBAN_AUTH_PEPPER_FILE",
++        "KANBAN_SESSION_HMAC_KEY_FILE",
++        "KB_PUBLIC_ORIGIN",
++        "KANBAN_PUBLIC_ORIGIN",
++    ):
++        monkeypatch.delenv(env_name, raising=False)
++    clear_skill_signature_cache()
++
++    # 1. _is_valid_stat_uid win32 and root euid branches
++    fake_stat_root = SimpleNamespace(st_uid=0)
++    fake_stat_user = SimpleNamespace(st_uid=1000)
++    with monkeypatch.context() as mp:
++        mp.setattr("kanban.ops.llms_txt.sys.platform", "win32")
++        assert _is_valid_stat_uid(fake_stat_user) is True  # type: ignore[arg-type]
++    with monkeypatch.context() as mp:
++        mp.setattr("kanban.ops.llms_txt.os.geteuid", lambda: 0)
++        assert _is_valid_stat_uid(fake_stat_root) is True  # type: ignore[arg-type]
++        assert _is_valid_stat_uid(fake_stat_user) is False  # type: ignore[arg-type]
++
++    # 2. _stat_secret_file_descriptor missing file and symlink/directory branches
++    assert _stat_secret_file_descriptor(tmp_path / "does-not-exist") is None
++    sub_dir = tmp_path / "dir_not_file"
++    sub_dir.mkdir()
++    assert _stat_secret_file_descriptor(sub_dir) is None
++    real_sec = tmp_path / "real_sec"
++    real_sec.write_text("secret", encoding="ascii")
++    real_sec.chmod(0o400)
++    sym_sec = tmp_path / "sym_sec"
++    sym_sec.symlink_to(real_sec)
++    assert _stat_secret_file_descriptor(sym_sec) is None
++
++    # 3. _resolve_env_kek_descriptor: empty -> None, keyring file, and raw env vars
++    assert _resolve_env_kek_descriptor() is None
++    kr_file = tmp_path / "keyring.json"
++    kr_file.write_text("{}", encoding="ascii")
++    kr_file.chmod(0o600)
++    with monkeypatch.context() as mp:
++        mp.setenv("KANBAN_KEYRING_FILE", str(kr_file))
++        kr_desc = _resolve_env_kek_descriptor()
++        assert kr_desc is not None
++        assert kr_desc[0] == "file"
++
++    km = _make_km(seed=0x77)
++    with monkeypatch.context() as mp:
++        mp.setenv("KANBAN_MASTER_KEK", _b64url(km.master_kek))
++        assert _resolve_env_kek_descriptor() is None
++        mp.setenv("KANBAN_AUTH_PEPPER", _b64url(km.auth_pepper))
++        mp.setenv("KANBAN_SESSION_HMAC_KEY", _b64url(km.session_hmac_key))
++        env_desc = _resolve_env_kek_descriptor()
++        assert env_desc is not None
++        assert env_desc[0] == "env"
++
++    # 4. _collect_settings_origin_candidates & _collect_allowlisted_llms_origins
++    assert _collect_settings_origin_candidates(None) == []
++    custom_base_settings = Settings(
++        public_origin=None,
++        public_base_url="https://custom-base.example.org/",
++    )
++    assert "https://custom-base.example.org" in _collect_settings_origin_candidates(
++        custom_base_settings
++    )
++    ns_settings = SimpleNamespace(
++        public_origin=None,
++        public_base_url="https://ns.example.org",
++        extra_public_origins=("https://extra-ns.example.org/", "not-a-valid-url"),
++    )
++    assert _collect_settings_origin_candidates(ns_settings) == [  # type: ignore[arg-type]
++        "https://ns.example.org",
++        "https://extra-ns.example.org",
++        "not-a-valid-url",
++    ]
++    ns_no_extras = SimpleNamespace(
++        public_origin=None,
++        public_base_url="https://kanban.example",
++        extra_public_origins=None,
++    )
++    assert _collect_settings_origin_candidates(ns_no_extras) == []  # type: ignore[arg-type]
++
++    with monkeypatch.context() as mp:
++        mp.setenv("KB_PUBLIC_ORIGIN", "https://ns.example.org/")
++        allow_entries = _collect_allowlisted_llms_origins(ns_settings)  # type: ignore[arg-type]
++        canonicals = [entry[3] for entry in allow_entries]
++        assert canonicals == ["https://ns.example.org", "https://extra-ns.example.org"]
++
++    # 5. _DEFAULT_UNCONFIGURED_ORIGIN no longer bypasses allowlist when configured
++    cfg_settings = Settings(
++        web_dist=dummy_dist,
++        deployment_mode="production",
++        public_origin="https://board.example.com",
++    )
++    with pytest.raises(ProblemException) as default_bypass_exc:
++        get_llms_skills_catalog(
++            "https://kanban.example.com",
++            settings=cfg_settings,
++            key_material=km,
++        )
++    assert default_bypass_exc.value.status == 400
++    # Default origin=None resolves cleanly to configured public_origin
++    default_cat = get_llms_skills_catalog(settings=cfg_settings, key_material=km)
++    assert "https://board.example.com/llms.txt" in default_cat.onboarding_prompt
++
++    # 6. resolve_validated_llms_origin edge branches (including trusted-proxy X-Forwarded-Host)
++    empty_host_req = Request({"type": "http", "method": "GET", "path": "/", "headers": []})
++    assert resolve_validated_llms_origin(empty_host_req, settings=cfg_settings) == (
++        "https://board.example.com"
++    )
++    proxy_settings = Settings(
++        web_dist=dummy_dist,
++        deployment_mode="production",
++        public_origin="https://board.example.com",
++        trusted_proxies="127.0.0.1/32",
++    )
++    proxy_app = SimpleNamespace(state=SimpleNamespace(settings=proxy_settings))
++    ctrl_xfh_req = Request(
++        {
++            "type": "http",
++            "method": "GET",
++            "path": "/",
++            "app": proxy_app,
++            "client": ("127.0.0.1", 51234),
++            "headers": [
++                (b"host", b"board.example.com"),
++                (b"x-forwarded-host", b"evil\r\n.test"),
++            ],
++        }
++    )
++    with pytest.raises(ProblemException) as ctrl_exc:
++        resolve_validated_llms_origin(ctrl_xfh_req, settings=proxy_settings)
++    assert ctrl_exc.value.status == 400
++    malformed_xfh_req = Request(
++        {
++            "type": "http",
++            "method": "GET",
++            "path": "/",
++            "app": proxy_app,
++            "client": ("127.0.0.1", 51234),
++            "headers": [
++                (b"host", b"board.example.com"),
++                (b"x-forwarded-host", b"[invalid"),
++            ],
++        }
++    )
++    with pytest.raises(ProblemException) as mal_host_exc:
++        resolve_validated_llms_origin(malformed_xfh_req, settings=proxy_settings)
++    assert mal_host_exc.value.status == 400
++    synth_host_req = Request(
++        {"type": "http", "method": "GET", "path": "/", "headers": [(b"host", b"testserver")]}
++    )
++    assert resolve_validated_llms_origin(synth_host_req, settings=cfg_settings) == (
++        "https://board.example.com"
++    )
++
++    # 7. /llms-skills 200 and 503 (missing KeyMaterial), and disabled skill 404
++    app_no_km = create_app(
++        Settings(
++            web_dist=dummy_dist,
++            deployment_mode="standalone",
++            data_dir=tmp_path / "no_km_data",
++        )
++    )
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app_no_km),
++        base_url="http://localhost:8080",
++    ) as client:
++        res_503 = await client.get("/llms-skills")
++        assert res_503.status_code == 503
++        assert res_503.json()["code"] == "SIGNING_KEY_UNAVAILABLE"
++
++        # Disabled skill for level_1_manual profile -> 404
++        res_disabled = await client.get(
++            "/llms-skills/kanban-workflow-setup.md?level=level_1_manual"
++        )
++        assert res_disabled.status_code == 404
++
++        # Interactive docs 200 branches in standalone mode (expose_openapi_docs=True)
++        assert (await client.get("/api/docs/docs.css")).status_code == 200
++        assert (await client.get("/api/docs")).status_code == 200
++        assert (await client.get("/api/redoc")).status_code == 200
++
++    app_no_km.state.key_material = km
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app_no_km),
++        base_url="http://localhost:8080",
++    ) as client_ok:
++        res_idx = await client_ok.get("/llms-skills")
++        assert res_idx.status_code == 200
++        assert res_idx.headers.get("x-kanban-skill-key-id")
++
++    # 8. _FakeEnvSlidingWindowLimiter pops expired timestamp on existing bucket
++    lim = _FakeEnvSlidingWindowLimiter(limit=2, window_seconds=10.0, max_clients=4)
++    assert lim.check("198.51.100.7", now=1.0) == (True, 0)
++    assert lim.check("198.51.100.7", now=20.0) == (True, 0)
++
++    # 9. _ApiOauthRobotsTagMiddleware preserves pre-existing X-Robots-Tag header
++    from kanban.app import _ApiOauthRobotsTagMiddleware  # noqa: PLC0415
++
++    custom_robots_app = FastAPI()
++
++    @custom_robots_app.get("/api/v1/_test_existing_robots")
++    async def _existing_robots() -> Response:
++        return Response(
++            content="ok",
++            headers={"X-Robots-Tag": "noindex, nofollow, noarchive"},
++        )
++
++    custom_robots_app.add_middleware(_ApiOauthRobotsTagMiddleware)
++
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=custom_robots_app),
++        base_url="http://localhost:8080",
++    ) as r_client:
++        r_rob = await r_client.get("/api/v1/_test_existing_robots")
++        assert r_rob.status_code == 200
++        assert r_rob.headers.get_list("x-robots-tag") == ["noindex, nofollow, noarchive"]
++
++    # 10. SecurityHeadersMiddleware add_oauth_cors preserves pre-existing ACAO/Vary headers
++    mw = SecurityHeadersMiddleware(FastAPI(), settings=Settings(deployment_mode="production"))
++    injected = mw._inject_security_headers(  # noqa: SLF001
++        [
++            (b"access-control-allow-origin", b"https://custom.example"),
++            (b"vary", b"Origin"),
++        ],
++        add_oauth_cors=True,
++    )
++    hdr_map = {k.lower(): v for k, v in injected}
++    assert hdr_map[b"access-control-allow-origin"] == b"https://custom.example"
++    assert hdr_map[b"vary"] == b"Origin"
++
++    # 11. PrecompressedSPAStaticApp _is_safe_path completes 4 decode iterations safely
++    static_app = PrecompressedSPAStaticApp(dist_dir=dummy_dist)
++    assert static_app._is_safe_path("/assets/a%2525252520b.js") is True  # noqa: SLF001
++
++
++@pytest.mark.asyncio
++async def test_mcp_keys_admin_only_aal_lookup_and_fallback_workspace_provenance(
++    db_session: AsyncSession,
++    caplog: pytest.LogCaptureFixture,
++) -> None:
++    """Verify agent keys skip activity_records lookup, fallback workspace, and error logs."""
++    clear_minted_key_aal_cache()
++    ws_id = await create_workspace(db_session, name="WS-KAN905-AAL-EDGE")
++    admin_id = await create_user(db_session, ws_id, handle="@adm905e", display_name="Adm 905 Edge")
++    await add_role_binding(db_session, ws_id, admin_id, role="SERVER_ADMIN", scope_type="server")
++    await db_session.flush()
++
++    await bind_rls_context(
++        db_session,
++        RLSContext(
++            principal_id=admin_id,
++            workspace_id=ws_id,
++            token_scopes=("session",),
++            aal_level=2,
++        ),
++    )
++
++    # 1. Agent key introspects to AAL 1 after cache clear without querying activity_records
++    _agt_rec, agt_tok = await mint_mcp_api_key(
++        db_session,
++        workspace_id=ws_id,
++        principal_id=admin_id,
++        surface="agent",
++        scopes=["agent:read"],
++        created_by_id=admin_id,
++        scope_tier="workspace",
++        owner_kind="personal_user",
++        caller_aal_level=2,
++    )
++    await db_session.commit()
++    clear_minted_key_aal_cache()
++    agt_intro = await introspect_subject_token(db_session, agt_tok, surface="agent")
++    assert agt_intro.active is True
++    assert agt_intro.aal_level == 1
++    assert agt_intro.credential_boundary is not None
++    assert agt_intro.credential_boundary.has_aal2_provenance is False
++
++    # 2. _resolve_mint_activity_workspace resolves allowed_workspace_ids, creator, GUC, and default
++    alt_ws = uuid.uuid4()
++    assert (
++        await _resolve_mint_activity_workspace(
++            db_session,
++            workspace_id=None,
++            principal_workspace_id=None,
++            allowed_workspace_ids=[alt_ws],
++            created_by_id=admin_id,
++            principal_id=admin_id,
++        )
++        == alt_ws
++    )
++    assert (
++        await _resolve_mint_activity_workspace(
++            db_session,
++            workspace_id=None,
++            principal_workspace_id=None,
++            allowed_workspace_ids=None,
++            created_by_id=admin_id,
++            principal_id=uuid.uuid4(),
++        )
++        == ws_id
++    )
++    assert (
++        await _resolve_mint_activity_workspace(
++            db_session,
++            workspace_id=None,
++            principal_workspace_id=None,
++            allowed_workspace_ids=None,
++            created_by_id=admin_id,
++            principal_id=admin_id,
++        )
++        == ws_id
++    )
++    # When app.workspace_id GUC is empty, falls back to get_default_workspace_id()
++    from sqlalchemy import text as _sql_text  # noqa: PLC0415
++
++    async with db_session.begin_nested():
++        await db_session.execute(_sql_text("SELECT set_config('app.workspace_id', '', true)"))
++        def_ws_resolved = await _resolve_mint_activity_workspace(
++            db_session,
++            workspace_id=None,
++            principal_workspace_id=None,
++            allowed_workspace_ids=None,
++            created_by_id=admin_id,
++            principal_id=admin_id,
++        )
++        assert def_ws_resolved is None or isinstance(def_ws_resolved, uuid.UUID)
++
++    # 3. DB error in _discover_candidate_aal_workspaces logs a warning (never silent swallow)
++    from sqlalchemy.exc import OperationalError  # noqa: PLC0415
++    from sqlalchemy.ext.asyncio import AsyncSession as _RuntimeAsyncSession  # noqa: PLC0415
++
++    class _FailingSession(_RuntimeAsyncSession):
++        def __init__(self) -> None:
++            pass
++
++        def begin_nested(self) -> object:  # type: ignore[override]
++            stmt = "SELECT 1"
++            cause = RuntimeError()
++            raise OperationalError(stmt, {}, cause)
++
++    caplog.set_level(logging.WARNING, logger="kanban.security.mcp_keys")
++    caplog.clear()
++    bad_sess = _FailingSession()
++    assert (
++        await _discover_candidate_aal_workspaces(
++            bad_sess,
++            workspace_id=None,
++            principal_id=admin_id,
++            allowed_workspace_ids=None,
++        )
++        == []
++    )
++    assert (
++        await _resolve_persisted_minted_aal_level(
++            bad_sess,
++            key_id=uuid.uuid4(),
++            surface="admin",
++            workspace_id=ws_id,
++            principal_id=admin_id,
++            allowed_workspace_ids=None,
++        )
++        == 1
++    )
++    assert (
++        await _resolve_mint_activity_workspace(
++            bad_sess,
++            workspace_id=None,
++            principal_workspace_id=None,
++            allowed_workspace_ids=None,
++            created_by_id=admin_id,
++            principal_id=admin_id,
++        )
++        is None
++    )
++    assert any("Failed" in rec.getMessage() for rec in caplog.records)
+diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
+index 300f87d72..267b150d2 100644
+--- a/kanban/tests/test_feature_comparison_parity.py
++++ b/kanban/tests/test_feature_comparison_parity.py
+@@ -473,7 +473,18 @@ def test_privacy_pledge_callout_present() -> None:
+         assert path.exists(), f"Missing {path}"
+         text = path.read_text(encoding="utf-8")
+         assert verbatim_pledge in text, f"Missing verbatim privacy pledge in {path}"
+-        assert "connect-src 'self' wss:" in text, f"Missing CSP connect-src explanation in {path}"
++        assert "connect-src 'self' wss://<authority>" in text, (
++            f"Missing CSP connect-src explanation in {path}"
++        )
++        assert "'self'` baseline fallback" in text, (
++            f"Missing strict 'self' baseline fallback explanation in {path}"
++        )
++        assert "'self' wss:`" not in text, (
++            f"Stale wildcard wss: baseline fallback remains in {path}"
++        )
++        assert "connect-src 'self' wss:`)" not in text, (
++            f"Stale wildcard wss: baseline fallback remains in {path}"
++        )
+ 
+ 
+ def test_no_unicode_dashes() -> None:
+diff --git a/tests/deploy/test_sec_infra_001.py b/tests/deploy/test_sec_infra_001.py
+index ed4440245..38499fe62 100644
+--- a/tests/deploy/test_sec_infra_001.py
++++ b/tests/deploy/test_sec_infra_001.py
+@@ -1599,12 +1599,27 @@ def test_kan905_caddyfile_edge_parity() -> None:
+     assert env_idx < dot_idx < spa_idx
+     assert robots_idx < dot_idx
+     assert openapi_idx < dot_idx
+-    assert re.search(
+-        r"@dot_or_encoded_traversal\s+path_regexp\s+\(\?i\)\(/\\.\|%2e\|%2f\|%5c\|%00\)\s+"
++    dot_match = re.search(
++        r"@dot_or_encoded_traversal\s+path_regexp\s+"
++        r"(\(\?i\)\(/\\.\|%\(\?:25\)\*\(\?:2e\|2f\|5c\|00\)\))\s+"
+         r"handle\s+@dot_or_encoded_traversal\s*\{\s*respond\s+404\s*\}",
+         active,
+         re.DOTALL,
+     )
++    assert dot_match is not None
++    edge_regex = re.compile(dot_match.group(1))
++    for blocked_path in (
++        "/.git/HEAD",
++        "/%2egit/HEAD",
++        "/%252egit/HEAD",
++        "/%25252egit/HEAD",
++        "/assets/%25252f..%25252findex.html",
++        "/assets/%25255csecret",
++        "/%252500index",
++    ):
++        assert edge_regex.search(blocked_path) is not None, f"Caddy missed {blocked_path}"
++    for safe_path in ("/assets/app.js", "/projects/KAN-905", "/"):
++        assert edge_regex.search(safe_path) is None, f"Caddy falsely blocked {safe_path}"
+ 
+     mcp_match = re.search(r"handle\s+@mcp\s*\{([^}]*)\}", active, re.DOTALL)
+     assert mcp_match is not None
