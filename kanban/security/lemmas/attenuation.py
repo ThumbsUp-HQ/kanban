@@ -351,7 +351,13 @@ def _validate_step_surface(surface: object) -> DelegationSurface | None:
 
 
 def _validate_surface_tools(step: DelegationStep, idx: int) -> None:
-    """Enforce per-surface tool allowlist boundaries on surface-bound delegation steps."""
+    """Enforce per-surface tool allowlist boundaries on surface-bound delegation steps.
+
+    Note: ``workflow_execution`` and ``ephemeral_token`` steps intentionally permit the
+    read-only ``ALLOWED_EPHEMERAL_TOOLS`` union because ``ephemeral_mcp_tokens.py``
+    persists dual-surface read-only tokens and narrows per surface at introspection
+    via ``_compute_surface_tools``.
+    """
     if step.surface is None:
         return
     if step.step_kind in ("workflow_execution", "ephemeral_token"):
@@ -495,6 +501,9 @@ def _validate_pair_narrowing(  # noqa: C901
         )
     if parent.surface is not None and child.surface != parent.surface:
         _raise_att("AMEP_I2", "Delegation surface cannot switch mid-chain.", step_index=child_idx)
+    # Documented exception: root session(depth=0, surface=None) may narrow to "admin"
+    # to support kb_adm_* API key introspection (kanban/security/mcp_keys.py:815-846).
+    # All non-session parents and depth >= 1 sessions are strictly blocked from escalating.
     if (
         parent.surface is None
         and child.surface == "admin"

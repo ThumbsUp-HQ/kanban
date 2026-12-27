@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import re
 import time
 import urllib.parse
 import uuid
@@ -53,8 +54,10 @@ from kanban.security.lemmas.primitives import Capability
 from kanban.security.lemmas.receipts import (
     LemmaProofReceiptOut,
     ReceiptValidationError,
+    _assert_no_caller_secret_leak,
     _compute_receipt_hmac,
     _compute_receipt_sha256,
+    _encoded_secret_variants,
     _verify_receipt_hmac,
     build_lemma_proof_receipt,
     get_cached_catalog_digest_meta,
@@ -666,6 +669,120 @@ def test_attenuation_ephemeral_issued_at_surface_tools_fingerprints_and_ws_bindi
 # ---------------------------------------------------------------------------
 
 
+async def _assert_scope_workspace_header_fail_closed(
+    app: FastAPI,
+    client: httpx.AsyncClient,
+    state_holder: dict[str, PrincipalContext],
+    ids: tuple[uuid.UUID, uuid.UUID, uuid.UUID],
+) -> None:
+    """Verify raw X-KB-Scope-Workspace fails closed without session_factory and works with one."""
+    admin_u, ws_a, ws_b = ids
+    for label_p in (
+        PrincipalContext(
+            principal_id=admin_u,
+            workspace_id=ws_a,
+            token_scopes=("session",),
+            aal_level=2,
+            credential_boundary=None,
+        ),
+        PrincipalContext(
+            principal_id=admin_u,
+            workspace_id=ws_a,
+            token_scopes=("session",),
+            aal_level=2,
+            credential_boundary=CredentialBoundary(
+                scope_tier="global",
+                surface="admin",
+                workspace_allowlist=frozenset(),
+                capability_mask=255,
+                has_aal2_provenance=True,
+            ),
+        ),
+    ):
+        state_holder["p"] = label_p
+        r_spoof = await client.get(
+            "/api/v1/admin/read-check",
+            headers={"X-KB-Scope-Workspace": str(ws_b)},
+        )
+        assert r_spoof.status_code == 403
+        assert r_spoof.json()["code"] == "INSUFFICIENT_CAPABILITY"
+
+        r_same = await client.get(
+            "/api/v1/admin/read-check",
+            headers={"X-KB-Scope-Workspace": str(ws_a)},
+        )
+        assert r_same.status_code == 200
+
+        r_oversized = await client.get(
+            "/api/v1/admin/read-check",
+            headers={"X-KB-Scope-Workspace": "a" * 300},
+        )
+        assert r_oversized.status_code == 400
+        assert r_oversized.json()["code"] == "VALIDATION_FAILED"
+
+    ctrl_req: Any = type(
+        "_CtrlReq",
+        (),
+        {
+            "app": type("_App", (), {"state": type("_AppSt", (), {})()})(),
+            "state": type("_St", (), {"scoped_workspace_id": ws_a})(),
+            "headers": {"x-kb-scope-workspace": f"{ws_a}\r\nX-Inject: 1"},
+        },
+    )()
+    with pytest.raises(ProblemException) as exc_ctrl:
+        await _resolve_admin_witness_workspace_id(ctrl_req, state_holder["p"])
+    assert exc_ctrl.value.status == 400
+    assert exc_ctrl.value.code == "VALIDATION_FAILED"
+
+    mismatch_state_req: Any = type(
+        "_MismatchStateReq",
+        (),
+        {
+            "app": type("_App", (), {"state": type("_AppSt", (), {})()})(),
+            "state": type("_St", (), {"scoped_workspace_id": ws_a})(),
+            "headers": {"x-kb-scope-workspace": str(ws_b)},
+        },
+    )()
+    with pytest.raises(ProblemException) as exc_mismatch:
+        await _resolve_admin_witness_workspace_id(mismatch_state_req, state_holder["p"])
+    assert exc_mismatch.value.status == 403
+
+    class _DummyResult:
+        def scalar_one(self) -> bool:
+            return True
+
+    class _DummySession:
+        async def execute(self, *_args: object, **_kwargs: object) -> _DummyResult:
+            return _DummyResult()
+
+    class _DummyAsyncCtx:
+        async def __aenter__(self) -> _DummySession:
+            return _DummySession()
+
+        async def __aexit__(self, *_exc: object) -> None:
+            return None
+
+    class _DummySessionFactory:
+        def session(self, _ctx: object) -> _DummyAsyncCtx:
+            return _DummyAsyncCtx()
+
+    app.state.session_factory = _DummySessionFactory()
+    try:
+        state_holder["p"] = PrincipalContext(
+            principal_id=admin_u,
+            workspace_id=ws_a,
+            token_scopes=("session",),
+            aal_level=2,
+        )
+        r_sf_ok = await client.get(
+            "/api/v1/admin/read-check",
+            headers={"X-KB-Scope-Workspace": str(ws_b)},
+        )
+        assert r_sf_ok.status_code == 200
+    finally:
+        delattr(app.state, "session_factory")
+
+
 @pytest.mark.asyncio
 async def test_guards_admin_scope_clamping_timing_floor_conflicts_and_fencing(
     db_session: AsyncSession,
@@ -816,6 +933,10 @@ async def test_guards_admin_scope_clamping_timing_floor_conflicts_and_fencing(
             await _resolve_admin_witness_workspace_id(scoped_req, state_holder["p"])
         assert exc_bws.value.status == 403
         assert (await _resolve_admin_witness_workspace_id(None, state_holder["p"])) == ws_a
+
+        await _assert_scope_workspace_header_fail_closed(
+            app, client, state_holder, (admin_u, ws_a, ws_b)
+        )
 
         # 3. Conflicting path/query/body object IDs rejected 422; matching IDs & fencing succeed
         state_holder["p"] = PrincipalContext(
@@ -1659,3 +1780,130 @@ def test_receipts_hmac_length_prefix_ttl_constants_invariants_and_encoded_secret
         )
         is False
     )
+
+
+def test_receipts_urlencoded_b64_and_pad_len_1_regression() -> None:
+    """Reject URL-encoded Base64 caller secrets across unquote views and fix pad_len=1 slice."""
+    root_sha, _, _ = get_cached_catalog_digest_meta()
+    base_receipt = build_lemma_proof_receipt(
+        theorem_id="THM_URL_B64",
+        discharged_lemmas=("LEM_A",),
+        spec_tree_sha256=root_sha,
+        verdict="PROVEN",
+        request_id="clean-req",
+    ).to_dict()
+
+    # RC R1 counterexample: quote(b64_std("nonce?>")) == "bm9uY2U%2FPg%3D%3D"
+    nonce_q = _syn("nonce", "?>")
+    b64_std_n = base64.b64encode(nonce_q.encode("utf-8")).decode("ascii")
+    b64_url_n = base64.urlsafe_b64encode(f"a?{nonce_q}".encode()).decode("ascii")
+    b64_quoted = urllib.parse.quote(b64_std_n, safe="")
+    b64_quoted_lower = "".join(
+        tok.lower() if tok.startswith("%") else tok
+        for tok in re.split(r"(%[0-9A-F]{2})", b64_quoted)
+    )
+    url_b64_samples = (
+        b64_quoted,
+        b64_quoted_lower,
+        urllib.parse.quote(b64_quoted, safe=""),
+        urllib.parse.quote_plus(b64_std_n, safe=""),
+        urllib.parse.quote(b64_url_n, safe=""),
+        urllib.parse.quote(urllib.parse.quote(b64_url_n, safe=""), safe=""),
+    )
+    for sample in url_b64_samples:
+        rec = build_lemma_proof_receipt(
+            theorem_id="THM_URL_B64",
+            discharged_lemmas=("LEM_A",),
+            spec_tree_sha256=root_sha,
+            verdict="PROVEN",
+            request_id=sample,
+            verdict_nonce=nonce_q,
+        )
+        assert sample not in str(rec.request_id)
+        assert "[REDACTED:" in str(rec.request_id)
+
+        forged = {**base_receipt, "request_id": sample}
+        forged["receipt_sha256"] = _compute_receipt_sha256(forged)
+        assert verify_lemma_proof_receipt(forged, verdict_nonce=nonce_q) is False
+
+    # Short (< 6 char) caller secret smuggled via unquoted_1, unquoted_2, and unquoted_plus
+    short_s = _syn("n?", "a>1")
+    short_b64 = base64.b64encode(short_s.encode("utf-8")).decode("ascii")
+    short_url_b64 = base64.urlsafe_b64encode(f"x{short_s}y".encode()).decode("ascii")
+    short_smuggled = (
+        urllib.parse.quote(short_b64, safe=""),  # unquoted_1
+        urllib.parse.quote(urllib.parse.quote(short_b64, safe=""), safe=""),  # unquoted_2
+        urllib.parse.quote_plus(short_url_b64, safe=""),  # unquoted_plus
+    )
+    for smuggled in short_smuggled:
+        with pytest.raises(ReceiptValidationError) as exc_s:
+            build_lemma_proof_receipt(
+                theorem_id="THM_URL_B64_SHORT",
+                discharged_lemmas=("LEM_A",),
+                spec_tree_sha256=root_sha,
+                verdict="PROVEN",
+                request_id=f"req-{smuggled}",
+                verdict_nonce=short_s,
+            )
+        assert exc_s.value.code == "RECEIPT_SECRET_FORBIDDEN"
+
+        forged_s = {**base_receipt, "request_id": f"req-{smuggled}"}
+        forged_s["receipt_sha256"] = _compute_receipt_sha256(forged_s)
+        assert verify_lemma_proof_receipt(forged_s, verdict_nonce=short_s) is False
+
+    # Direct check that unquoted_plus view catches '+'-encoded spaces in raw secrets
+    space_secret = _syn("s ", "k=1")
+    with pytest.raises(ReceiptValidationError) as exc_plus:
+        _assert_no_caller_secret_leak('{"request_id":"s+k=1"}', (space_secret,))
+    assert exc_plus.value.code == "RECEIPT_SECRET_FORBIDDEN"
+
+    # Explicit pad_len=1 slice regression check (len(raw_bytes) == 6)
+    six_byte_secret = _syn("non", "ce?")
+    assert len(six_byte_secret.encode("utf-8")) == 6
+    variants = _encoded_secret_variants(six_byte_secret)
+    assert "5vbmNlP" in variants
+    unaligned_pad1 = base64.b64encode(f"X{six_byte_secret}Y".encode()).decode("ascii")
+    assert "5vbmNlP" in unaligned_pad1
+    rec_pad1 = build_lemma_proof_receipt(
+        theorem_id="THM_PAD1",
+        discharged_lemmas=("LEM_A",),
+        spec_tree_sha256=root_sha,
+        verdict="PROVEN",
+        request_id=unaligned_pad1,
+        verdict_nonce=six_byte_secret,
+    )
+    assert "5vbmNlP" not in str(rec_pad1.request_id)
+    assert "[REDACTED:" in str(rec_pad1.request_id)
+
+    forged_pad1 = {**base_receipt, "request_id": unaligned_pad1}
+    forged_pad1["receipt_sha256"] = _compute_receipt_sha256(forged_pad1)
+    assert verify_lemma_proof_receipt(forged_pad1, verdict_nonce=six_byte_secret) is False
+
+
+def test_witness_string_epoch_constant_time_and_non_ascii_mismatch() -> None:
+    """Verify string rls_tx_epoch comparison handles ASCII match/mismatch and non-ASCII cleanly."""
+    pid = uuid.uuid4()
+    epoch_a = "tx-epoch-\u03b11"
+    epoch_b = "tx-epoch-\u03b22"
+    w = _mint_witness(
+        lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
+        principal_id=pid,
+        workspace_id=uuid.uuid4(),
+        object_id=None,
+        capability_mask=int(Capability.VIEW),
+        rls_tx_epoch=epoch_a,
+        request_id="epoch-check",
+    )
+
+    class _FakeSess:
+        def __init__(self, epoch: object) -> None:
+            self.info = {"rls_tx_epoch": epoch}
+
+        def in_transaction(self) -> bool:
+            return True
+
+    w.assert_bound(principal_id=pid, session=_FakeSess(epoch_a))
+    with pytest.raises(WitnessBindingError):
+        w.assert_bound(principal_id=pid, session=_FakeSess(epoch_b))
+    with pytest.raises(WitnessBindingError):
+        w.assert_bound(principal_id=pid, session=_FakeSess(123))

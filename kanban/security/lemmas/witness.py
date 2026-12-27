@@ -609,7 +609,15 @@ class LemmaWitness[L: ProofTag]:
         if isinstance(live_epoch, bool) or live_epoch is None:
             msg = "Session is missing active rls_tx_epoch binding."
             raise WitnessBindingError(msg)
-        if type(live_epoch) is not type(self.rls_tx_epoch) or live_epoch != self.rls_tx_epoch:
+        if type(live_epoch) is not type(self.rls_tx_epoch):
+            msg = "Witness rls_tx_epoch does not match active transaction epoch."
+            raise WitnessBindingError(msg)
+        epoch_match = (
+            _compare_str_digest(live_epoch, self.rls_tx_epoch)
+            if isinstance(live_epoch, str)
+            else live_epoch == self.rls_tx_epoch
+        )
+        if not epoch_match:
             msg = "Witness rls_tx_epoch does not match active transaction epoch."
             raise WitnessBindingError(msg)
 
@@ -720,7 +728,9 @@ class LemmaWitness[L: ProofTag]:
         if (now - self.issued_at_mono_ns) > self.ttl_ns:
             msg = "Witness TTL has expired."
             raise WitnessBindingError(msg)
-        if _CONSUMED_WITNESS_NONCES and self._nonce in _CONSUMED_WITNESS_NONCES:
+        with _CONSUMED_NONCES_LOCK:
+            already_consumed = self._nonce in _CONSUMED_WITNESS_NONCES
+        if already_consumed:
             msg = "Witness has already been consumed (replay rejected)."
             raise WitnessBindingError(msg)
         norm_pid = (
