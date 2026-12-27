@@ -466,6 +466,21 @@ async def load_origin_policy_snapshot(
     raw_policy = str(row.get("webauthn_multi_origin_policy") or "deny").strip().lower()
     policy_val: MultiOriginPolicy = "allow" if raw_policy == "allow" else "deny"
 
+    row_decoy_enabled = bool(row.get("fake_env_decoy_enabled", False))
+    row_decoy_salt = str(row.get("fake_env_decoy_salt") or "")
+    if not row_decoy_salt:
+        # p6_69 redacts fake_env_decoy_salt to '' for non-admin / AAL1 kanban_app sessions.
+        # Preserve any persisted salt already hydrated in memory so 5s TTL refreshes or
+        # AAL1 warmup calls never clobber the server's persisted decoy salt with ''.
+        with _CACHE_LOCK:
+            prev_cached = _CACHED_DB_ROW
+        if (
+            prev_cached is not None
+            and prev_cached.settings_key == key
+            and prev_cached.fake_env_decoy_salt
+        ):
+            row_decoy_salt = prev_cached.fake_env_decoy_salt
+
     return update_origin_policy_cache(
         cfg,
         persisted=True,
@@ -473,8 +488,8 @@ async def load_origin_policy_snapshot(
         enable_issue_import=bool(row.get("enable_issue_import")),
         policy=policy_val,
         db_extra_origins=clean_db,
-        fake_env_decoy_enabled=bool(row.get("fake_env_decoy_enabled", False)),
-        fake_env_decoy_salt=str(row.get("fake_env_decoy_salt") or ""),
+        fake_env_decoy_enabled=row_decoy_enabled,
+        fake_env_decoy_salt=row_decoy_salt,
         updated_at=row.get("updated_at"),
         updated_by_principal_id=row.get("updated_by_principal_id"),
     )

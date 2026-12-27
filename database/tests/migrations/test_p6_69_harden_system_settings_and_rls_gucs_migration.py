@@ -261,23 +261,23 @@ async def _verify_system_settings_rpcs(conn: asyncpg.Connection, ids: _SeedIds) 
         assert sa_get is not None
         assert sa_get["fake_env_decoy_salt"] == "e" * 64
 
-    # 5. app_rls_reader NEVER executes upsert and NEVER sees fake_env_decoy_salt even at SA + AAL2
-    async with conn.transaction():
-        await conn.execute("SET LOCAL ROLE app_rls_reader")
-        await conn.execute("SELECT set_config('app.principal_id', $1, true)", str(ids.sa_id))
-        await conn.execute("SELECT set_config('app.aal_level', '2', true)")
-        with pytest.raises(asyncpg.InsufficientPrivilegeError):
-            async with conn.transaction():
-                await conn.fetch(
-                    "SELECT * FROM kb_auth.system_settings_upsert("
-                    "true, true, 'deny', '[]'::jsonb, $1, true, $2)",
-                    ids.sa_id,
-                    "f" * 64,
-                )
-        rdr_get = await conn.fetchrow("SELECT * FROM kb_auth.system_settings_get()")
-        assert rdr_get is not None
-        assert rdr_get["fake_env_decoy_enabled"] is True
-        assert rdr_get["fake_env_decoy_salt"] == ""
+    # 5. app_rls_reader and kanban_relay NEVER execute upsert OR get even at SA + AAL2
+    for denied_role in ("app_rls_reader", "kanban_relay"):
+        async with conn.transaction():
+            await conn.execute(f"SET LOCAL ROLE {denied_role}")
+            await conn.execute("SELECT set_config('app.principal_id', $1, true)", str(ids.sa_id))
+            await conn.execute("SELECT set_config('app.aal_level', '2', true)")
+            with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                async with conn.transaction():
+                    await conn.fetch(
+                        "SELECT * FROM kb_auth.system_settings_upsert("
+                        "true, true, 'deny', '[]'::jsonb, $1, true, $2)",
+                        ids.sa_id,
+                        "f" * 64,
+                    )
+            with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                async with conn.transaction():
+                    await conn.fetchrow("SELECT * FROM kb_auth.system_settings_get()")
 
 
 async def _verify_capability_guc_hardening(conn: asyncpg.Connection, ids: _SeedIds) -> None:
@@ -447,16 +447,17 @@ async def test_p6_69_harden_system_settings_and_rls_gucs_migration_lifecycle() -
         assert len(down_owners) == 2
         assert all(r["owner_role"] == "kb_auth_owner" for r in down_owners)
 
-        # 3. Re-upgrade back to p6_69 re-enforces schema boundary, AAL2 & salt redaction
+        # 3. Re-upgrade back to p6_69 re-enforces schema/EXECUTE ACL, AAL2 & salt redaction
         await harness.upgrade("p6_69_harden_system_settings_and_rls_gucs")
         conn_reup = await asyncpg.connect(
             user=harness.user, database=harness.db_name, host=harness.socket_dir
         )
         try:
-            async with conn_reup.transaction():
-                await conn_reup.execute("SET LOCAL ROLE app_rls_reader")
-                with pytest.raises(asyncpg.InsufficientPrivilegeError):
-                    await conn_reup.fetchrow("SELECT * FROM kb_auth.system_settings_get()")
+            for denied_role in ("app_rls_reader", "kanban_relay"):
+                async with conn_reup.transaction():
+                    await conn_reup.execute(f"SET LOCAL ROLE {denied_role}")
+                    with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                        await conn_reup.fetchrow("SELECT * FROM kb_auth.system_settings_get()")
 
             async with conn_reup.transaction():
                 await conn_reup.execute("SET LOCAL ROLE kanban_app")

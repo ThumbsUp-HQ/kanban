@@ -91,9 +91,9 @@ END;
 $$;
 
 ALTER FUNCTION kb_auth.system_settings_get() OWNER TO kb_auth_owner;
-REVOKE ALL ON FUNCTION kb_auth.system_settings_get() FROM PUBLIC;
+REVOKE ALL ON FUNCTION kb_auth.system_settings_get() FROM PUBLIC, app_rls_reader, kanban_relay;
 GRANT EXECUTE ON FUNCTION kb_auth.system_settings_get()
-    TO kanban_app, app_rls_reader, kanban_migrator;
+    TO kanban_app, kanban_migrator;
 
 CREATE OR REPLACE FUNCTION kb_auth.system_settings_upsert(
     p_enable_issue_export BOOLEAN,
@@ -312,6 +312,13 @@ BEGIN
         END;
     END IF;
 
+    -- Token scope enforcement contract:
+    --   - Non-empty app.token_scopes (including 'session', OAuth/PAT scopes, 'NONE',
+    --     whitespace, or unknown scopes) is parsed strictly via app_parse_token_scope_mask().
+    --   - Empty app.token_scopes ('') fails closed for OBO agent sessions, ephemeral script
+    --     sessions, and AGENT principals; bare internal RLSContext(principal_id, workspace_id)
+    --     human USER calls without token scopes rely on ERA + credential boundary GUCs
+    --     (API/PAT auth layers always emit explicit scopes or 'NONE' before SQL binding).
     v_scopes_raw := current_setting('app.token_scopes', true);
     IF v_scopes_raw IS NOT NULL AND v_scopes_raw <> '' THEN
         v_scope_mask := public.app_parse_token_scope_mask(v_scopes_raw);

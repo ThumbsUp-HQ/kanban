@@ -1,1 +1,1 @@
-N/A - Non-UI DB/RLS Prover Ticket
+N/A - Non-UI Database/Lemma Ticket

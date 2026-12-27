@@ -17,13 +17,13 @@ Security and Layering Contract:
 from __future__ import annotations
 
 import json
-import re
 import uuid
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from kanban.api.deps import PrincipalContext
 from kanban.security.lemmas.primitives import Capability, CredentialBoundary
@@ -102,6 +102,14 @@ class _SecDefSnapshotProto(Protocol):
     def pinned_search_path(self) -> bool: ...
     @property
     def public_can_execute(self) -> bool: ...
+    @property
+    def execute_roles(self) -> tuple[str, ...]: ...
+    @property
+    def return_columns(self) -> tuple[str, ...]: ...
+    @property
+    def secret_return_columns(self) -> tuple[str, ...]: ...
+    @property
+    def prosrc_has_auth_guard(self) -> bool: ...
 
 
 class _ExposedViewProto(Protocol):
@@ -154,6 +162,22 @@ _CAPABILITY_GATED_OBJECT_TABLES: Final[frozenset[str]] = frozenset(
     {"objects", "projects", "issues", "docs", "pages", "stickies", "views", "attachments"}
 )
 _ALLOWED_ATTACHMENT_CAPABILITY_MASKS: Final[frozenset[int]] = frozenset({1, 3, 5, 64, 128})
+_ATTACHMENT_CAPABILITY_MASKS_BY_CMD: Final[dict[tuple[str, str], frozenset[int]]] = {
+    ("SELECT", "USING"): frozenset({1}),
+    ("INSERT", "WITH CHECK"): frozenset({3, 5}),
+    ("UPDATE", "USING"): frozenset({1, 3, 5}),
+    ("UPDATE", "WITH CHECK"): frozenset({3, 5}),
+    ("DELETE", "USING"): frozenset({1, 3, 5, 64, 128}),
+    ("ALL", "USING"): frozenset({1, 3, 5, 64, 128}),
+    ("ALL", "WITH CHECK"): frozenset({1, 3, 5, 64, 128}),
+}
+_ALLOWLISTED_LOGIN_HASH_RPCS: Final[frozenset[tuple[str, str, str]]] = frozenset(
+    {
+        ("kb_auth", "local_get_credential", "p_username text"),
+        ("kb_auth", "local_get_credential_by_principal", "p_principal_id uuid"),
+        ("public", "lookup_oauth_client_for_token_auth", "p_client_uuid uuid"),
+    }
+)
 _PRIVILEGED_NULL_WS_ROLES: Final[frozenset[str]] = frozenset({"SERVER_ADMIN", "WORKSPACE_ADMIN"})
 _ALL_REQUIRED_DB_ROLES: Final[tuple[str, ...]] = (
     "kanban_app",
@@ -190,15 +214,6 @@ _UNBOUND_PROBE_TABLES: Final[tuple[str, ...]] = (
     "views",
     "attachments",
     "notifications",
-)
-_ATTACHMENT_OWNER_CAP_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:public\.)?app_attachment_owner_has_capability\s*\("
-    r"[^,]+,[^,]+,[^,]+,\s*(-?\d+)\s*(?:,|\))",
-    re.IGNORECASE,
-)
-_ATTACHMENT_OBJ_CAP_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:public\.)?app_has_object_capability\s*\([^,]+,\s*(-?\d+)\s*\)",
-    re.IGNORECASE,
 )
 
 
@@ -660,8 +675,10 @@ def _strip_public_prefix(tokens: Sequence[_SqlToken]) -> tuple[_SqlToken, ...]:
     idx = 0
     limit = len(tokens)
     while idx < limit:
+        prev_is_dot = idx > 0 and tokens[idx - 1].kind == "OP" and tokens[idx - 1].value == "."
         if (
-            idx + 2 < limit
+            not prev_is_dot
+            and idx + 2 < limit
             and tokens[idx].kind == "WORD"
             and tokens[idx].value == "public"
             and tokens[idx + 1].kind == "OP"
@@ -1223,11 +1240,15 @@ def _policy_applies_to_cmd(policy: _PolicyEntryProto, cmd: str) -> bool:
 def _has_valid_restrictive_guard(
     table: _TableSnapshotProto,
     restrictive_policies: Sequence[_PolicyEntryProto],
+    *,
+    privilege_source: _TableSnapshotProto | None = None,
 ) -> bool:
-    needs_app = bool(table.kanban_app_privileges)
-    needs_reader = bool(table.app_rls_reader_privileges)
-    relay_privs: tuple[str, ...] = getattr(table, "kanban_relay_privileges", ())
-    needs_relay = bool(relay_privs)
+    eff_source = privilege_source or table
+    needs_app = bool(table.kanban_app_privileges or eff_source.kanban_app_privileges)
+    needs_reader = bool(table.app_rls_reader_privileges or eff_source.app_rls_reader_privileges)
+    table_relay: tuple[str, ...] = getattr(table, "kanban_relay_privileges", ())
+    src_relay: tuple[str, ...] = getattr(eff_source, "kanban_relay_privileges", ())
+    needs_relay = bool(table_relay or src_relay)
     for pol in restrictive_policies:
         if pol.cmd != "ALL":
             continue
@@ -1265,7 +1286,7 @@ def _ancestor_has_restrictive_guard(
             return False
         anc_app_pols = [p for p in anc.policies if set(p.roles) & _APP_TARGET_ROLES]
         anc_rest = [p for p in anc_app_pols if not p.permissive]
-        if _has_valid_restrictive_guard(anc, anc_rest):
+        if _has_valid_restrictive_guard(anc, anc_rest, privilege_source=table):
             return True
         if anc.is_partition and not anc_app_pols and anc.parent_table:
             cur_parent_name = anc.parent_table
@@ -1309,28 +1330,141 @@ def _audit_update_symmetry(
     return symmetric, verdict, reasons
 
 
+def _split_top_level_arg_tokens(
+    tokens: Sequence[_SqlToken],
+) -> tuple[tuple[_SqlToken, ...], ...]:
+    """Split a function call's inner token sequence on top-level commas."""
+    args: list[tuple[_SqlToken, ...]] = []
+    depth = 0
+    start = 0
+    for idx, tok in enumerate(tokens):
+        if tok.kind == "LPAREN":
+            depth += 1
+        elif tok.kind == "RPAREN":
+            depth -= 1
+        elif tok.kind == "OP" and tok.value == "," and depth == 0:
+            args.append(tuple(tokens[start:idx]))
+            start = idx + 1
+    args.append(tuple(tokens[start:]))
+    return tuple(args)
+
+
+def _atom_is_positive_capability_call(
+    tokens: Sequence[_SqlToken],
+    allowed_funcs: frozenset[str],
+) -> bool:
+    """Return True iff the entire atom is a positive call to an allowed capability helper."""
+    norm = _strip_public_prefix(tokens)
+    if len(norm) < 3 or norm[0].kind != "WORD" or norm[0].value not in allowed_funcs:  # noqa: PLR2004
+        return False
+    if norm[1].kind != "LPAREN":
+        return False
+    try:
+        close_idx = _find_matching_rparen(norm, 1)
+    except _SqlPredicateParseError:
+        return False
+    tail = norm[close_idx + 1 :]
+    if not tail:
+        return True
+    return (
+        len(tail) == 2  # noqa: PLR2004
+        and (
+            (tail[0].kind == "OP" and tail[0].value == "=")
+            or (tail[0].kind == "WORD" and tail[0].value == "is")
+        )
+        and tail[1].kind == "WORD"
+        and tail[1].value == "true"
+    )
+
+
+def _node_enforces_capability_helper(
+    node: _BoolNode,
+    allowed_funcs: frozenset[str],
+) -> bool:
+    """Verify AST-level positive enforcement of a capability helper across all OR branches."""
+    if isinstance(node, _BoolAnd):
+        return any(_node_enforces_capability_helper(item, allowed_funcs) for item in node.items)
+    if isinstance(node, _BoolOr):
+        return bool(node.items) and all(
+            _node_enforces_capability_helper(item, allowed_funcs) for item in node.items
+        )
+    if isinstance(node, _BoolAtom):
+        return _atom_is_positive_capability_call(node.tokens, allowed_funcs)
+    return False
+
+
 def _policy_expr_calls_capability_helper(table_name: str, expr: str | None) -> bool:
     if expr is None or not expr.strip():
         return False
     try:
-        tokens = _strip_public_prefix(_tokenize_sql_bool(expr))
+        ast_root = _SqlBoolParser(_tokenize_sql_bool(expr)).parse()
     except _SqlPredicateParseError:
         return False
     allowed_funcs = (
-        {"app_has_object_capability", "app_attachment_owner_has_capability"}
+        frozenset({"app_has_object_capability", "app_attachment_owner_has_capability"})
         if table_name == "attachments"
-        else {"app_has_object_capability"}
+        else frozenset({"app_has_object_capability"})
     )
-    for idx, tok in enumerate(tokens[:-1]):
-        if tok.kind == "WORD" and tok.value in allowed_funcs and tokens[idx + 1].kind == "LPAREN":
-            return True
-    return False
+    return _node_enforces_capability_helper(ast_root, allowed_funcs)
+
+
+def _collect_capability_calls_from_ast(
+    node: _BoolNode,
+    allowed_funcs: frozenset[str],
+    out: list[tuple[str, tuple[tuple[_SqlToken, ...], ...]]],
+) -> None:
+    """Recursively collect every capability helper invocation from parsed AST atoms."""
+    if isinstance(node, (_BoolAnd, _BoolOr)):
+        for item in node.items:
+            _collect_capability_calls_from_ast(item, allowed_funcs, out)
+        return
+    if isinstance(node, _BoolNot):
+        _collect_capability_calls_from_ast(node.operand, allowed_funcs, out)
+        return
+    if not isinstance(node, _BoolAtom):
+        return
+    norm = _strip_public_prefix(node.tokens)
+    idx = 0
+    limit = len(norm)
+    while idx < limit:
+        if (
+            norm[idx].kind == "WORD"
+            and norm[idx].value in allowed_funcs
+            and idx + 1 < limit
+            and norm[idx + 1].kind == "LPAREN"
+        ):
+            close_idx = _find_matching_rparen(norm, idx + 1)
+            arg_slices = _split_top_level_arg_tokens(norm[idx + 2 : close_idx])
+            out.append((norm[idx].value, arg_slices))
+            idx = close_idx + 1
+            continue
+        idx += 1
+
+
+def _extract_strict_attachment_mask(
+    func_name: str,
+    arg_slices: tuple[tuple[_SqlToken, ...], ...],
+) -> tuple[int | None, str | None]:
+    """Extract a plain positive integer capability mask literal; reject casts/expressions."""
+    if func_name == "app_attachment_owner_has_capability":
+        if len(arg_slices) not in (4, 5):
+            return None, f"unexpected arg count {len(arg_slices)} for {func_name}"
+        mask_tokens = arg_slices[3]
+    else:
+        if len(arg_slices) != 2:  # noqa: PLR2004
+            return None, f"unexpected arg count {len(arg_slices)} for {func_name}"
+        mask_tokens = arg_slices[1]
+    if len(mask_tokens) != 1 or mask_tokens[0].kind != "NUMBER":
+        rendered = " ".join(t.value for t in mask_tokens) or "<empty>"
+        return None, f"non-literal or cast/expression capability mask ({rendered})"
+    return int(mask_tokens[0].value), None
 
 
 def _audit_attachments_view_bit_symmetry(
     permissive_policies: Sequence[_PolicyEntryProto],
 ) -> tuple[bool, RlsVerdict, list[str]]:
-    """Enforce p6_62 `5`/`3` VIEW-bit symmetry across all `attachments` RLS policies."""
+    """Enforce AST-level p6_62 VIEW-bit symmetry & command-to-mask binding on `attachments`."""
+    att_funcs = frozenset({"app_has_object_capability", "app_attachment_owner_has_capability"})
     widened = False
     verdict = RlsVerdict.PROVEN
     reasons: list[str] = []
@@ -1338,15 +1472,45 @@ def _audit_attachments_view_bit_symmetry(
         for label, expr in (("USING", pol.qual), ("WITH CHECK", pol.with_check)):
             if not expr:
                 continue
-            masks_found = [int(m.group(1)) for m in _ATTACHMENT_OWNER_CAP_RE.finditer(expr)]
-            masks_found.extend(int(m.group(1)) for m in _ATTACHMENT_OBJ_CAP_RE.finditer(expr))
-            for mask_val in masks_found:
-                if mask_val not in _ALLOWED_ATTACHMENT_CAPABILITY_MASKS:
+            try:
+                ast_root = _SqlBoolParser(_tokenize_sql_bool(expr)).parse()
+            except _SqlPredicateParseError as exc:
+                widened = True
+                verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+                reasons.append(
+                    f"attachments policy {pol.policy_name} ({label}) failed AST parse: {exc}"
+                )
+                continue
+
+            if not _node_enforces_capability_helper(ast_root, att_funcs):
+                widened = True
+                verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+                reasons.append(
+                    f"attachments policy {pol.policy_name} ({label}) does not positively enforce "
+                    "a capability helper across all branches"
+                )
+
+            calls: list[tuple[str, tuple[tuple[_SqlToken, ...], ...]]] = []
+            _collect_capability_calls_from_ast(ast_root, att_funcs, calls)
+            allowed_for_cmd = _ATTACHMENT_CAPABILITY_MASKS_BY_CMD.get(
+                (pol.cmd, label), _ALLOWED_ATTACHMENT_CAPABILITY_MASKS
+            )
+            for func_name, arg_slices in calls:
+                mask_val, err_msg = _extract_strict_attachment_mask(func_name, arg_slices)
+                if err_msg is not None or mask_val is None:
                     widened = True
                     verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
                     reasons.append(
-                        f"attachments policy {pol.policy_name} ({label}) uses capability mask "
-                        f"{mask_val} lacking VIEW-bit symmetry (expected 1, 3, 5, 64, or 128)"
+                        f"attachments policy {pol.policy_name} ({label}) rejected: {err_msg}"
+                    )
+                    continue
+                if mask_val not in allowed_for_cmd:
+                    widened = True
+                    verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+                    reasons.append(
+                        f"attachments policy {pol.policy_name} ({pol.cmd} {label}) uses "
+                        f"capability mask {mask_val} lacking VIEW-bit symmetry "
+                        f"(expected {sorted(allowed_for_cmd)})"
                     )
     return widened, verdict, reasons
 
@@ -1602,9 +1766,11 @@ def _audit_secdef_secret_exposure(fn: _SecDefSnapshotProto, sig: str) -> list[st
             f"granted EXECUTE to {ro_or_pub}"
         )
     if "kanban_app" in exec_roles:
-        exposes_raw_secret = any(not col.endswith("_hash") for col in secret_cols)
-        unkeyed_dump = not fn.identity_args.strip()
-        if exposes_raw_secret or unkeyed_dump:
+        allowlist_key = (fn.schema_name, fn.func_name, fn.identity_args.strip().lower())
+        is_allowlisted_login_hash_rpc = allowlist_key in _ALLOWLISTED_LOGIN_HASH_RPCS and all(
+            col.endswith("_hash") for col in secret_cols
+        )
+        if not is_allowlisted_login_hash_rpc:
             violations.append(
                 f"{sig}: unguarded secret-returning RPC ({', '.join(secret_cols)}) "
                 "granted EXECUTE to kanban_app"
@@ -2010,14 +2176,17 @@ async def _run_extended_security_probes(
     extra: list[RlsEquivalenceProbeResult] = []
 
     # 9. Attachments RLS owner VIEW parity (member_a sees att_a1; denied_a blocked by DENY VIEW)
-    await bind_rls_context(
-        session,
-        RLSContext(
-            principal_id=ids["member_a"],
-            workspace_id=ids["ws_a"],
-            token_scopes=("session",),
-        ),
+    member_att_rls = RLSContext(
+        principal_id=ids["member_a"],
+        workspace_id=ids["ws_a"],
+        token_scopes=("session",),
     )
+    member_att_pctx = PrincipalContext(
+        principal_id=ids["member_a"],
+        workspace_id=ids["ws_a"],
+        token_scopes=("session",),
+    )
+    await bind_rls_context(session, member_att_rls)
     att_allow_cnt = int(
         (
             await session.execute(
@@ -2026,14 +2195,21 @@ async def _run_extended_security_probes(
             )
         ).scalar_one()
     )
-    await bind_rls_context(
-        session,
-        RLSContext(
-            principal_id=ids["denied_a"],
-            workspace_id=ids["ws_a"],
-            token_scopes=("session",),
-        ),
+    py_member_owner_view = Capability.VIEW in (
+        await evaluate_capabilities(session, member_att_pctx, ids["issue_a1"])
     )
+
+    denied_att_rls = RLSContext(
+        principal_id=ids["denied_a"],
+        workspace_id=ids["ws_a"],
+        token_scopes=("session",),
+    )
+    denied_att_pctx = PrincipalContext(
+        principal_id=ids["denied_a"],
+        workspace_id=ids["ws_a"],
+        token_scopes=("session",),
+    )
+    await bind_rls_context(session, denied_att_rls)
     att_deny_cnt = int(
         (
             await session.execute(
@@ -2042,13 +2218,21 @@ async def _run_extended_security_probes(
             )
         ).scalar_one()
     )
+    py_denied_owner_view = Capability.VIEW in (
+        await evaluate_capabilities(session, denied_att_pctx, ids["issue_a1"])
+    )
+    sql_att_ok = att_allow_cnt == 1 and att_deny_cnt == 0
+    py_att_ok = py_member_owner_view and not py_denied_owner_view
     extra.append(
         RlsEquivalenceProbeResult(
             probe_name="attachments_owner_capability_and_deny_parity",
-            passed=(att_allow_cnt == 1 and att_deny_cnt == 0),
-            sql_visible=(att_allow_cnt == 1 and att_deny_cnt == 0),
-            python_has_view=True,
-            detail=f"member_att_cnt={att_allow_cnt} denied_att_cnt={att_deny_cnt}",
+            passed=(sql_att_ok and py_att_ok),
+            sql_visible=sql_att_ok,
+            python_has_view=py_att_ok,
+            detail=(
+                f"member_att_cnt={att_allow_cnt} denied_att_cnt={att_deny_cnt} "
+                f"py_member_view={py_member_owner_view} py_denied_view={py_denied_owner_view}"
+            ),
         )
     )
 
@@ -2171,16 +2355,17 @@ async def _run_extended_security_probes(
             )
         ).scalar_one()
     )
-    await session.execute(text("SET LOCAL ROLE app_rls_reader"))
-    rdr_salt = str(
-        (
+    reader_denied = False
+    try:
+        async with session.begin_nested():
+            await session.execute(text("SET LOCAL ROLE app_rls_reader"))
             await session.execute(
                 text("SELECT fake_env_decoy_salt FROM kb_auth.system_settings_get()")
             )
-        ).scalar_one()
-    )
+    except DBAPIError:
+        reader_denied = True
     await session.execute(text("SET LOCAL ROLE kanban_app"))
-    salt_ok = non_admin_salt == "" and rdr_salt == "" and sa_aal2_salt == ("f" * 64)
+    salt_ok = non_admin_salt == "" and reader_denied and sa_aal2_salt == ("f" * 64)
     extra.append(
         RlsEquivalenceProbeResult(
             probe_name="system_settings_decoy_salt_aal2_and_reader_redaction",
@@ -2189,7 +2374,7 @@ async def _run_extended_security_probes(
             python_has_view=False,
             detail=(
                 f"non_admin_len={len(non_admin_salt)} "
-                f"reader_len={len(rdr_salt)} sa_aal2_len={len(sa_aal2_salt)}"
+                f"reader_denied={reader_denied} sa_aal2_len={len(sa_aal2_salt)}"
             ),
         )
     )
