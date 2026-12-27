@@ -1,10 +1,10 @@
 4cc949ff8c1f2f698082f04202e6b60f6f15193ca814432ae70e2194b807a3f8  database/dsn.py
 5bc4dd9cc4b88e6a53a3584988258e9e8f1c2e088f8d72e41428560a4d4f8e5c  database/tests/test_dsn_file.py
 0f76cd7b952a404ffa8456be8a90d711fa7a669ebc3749dfb610ad2f45845f07  database/tests/test_dsn_hardening.py
-b212b6113a6ad87f0903b3070c308efc3425f3cc6d1529184d94837fcb4fde83  docs/qa/KAN-906/api-specialist-review.md
+dd4ee2fdbd327a6f27b8d1dce551ac8ec35beb69b649281b09e94a08b9cf0f43  docs/qa/KAN-906/api-specialist-review.md
 0990d9407eaa18a135abeafe660de3e01a82b275d6acb4f8dded35de8c003d2f  docs/qa/KAN-906/build-check.txt
 068ffe9066bd9cedf1ea51e285c9efe1a9a235ccc642e7603ae2ef2e72651f5b  docs/qa/KAN-906/git-diff.patch
-6e3489478b149954326c42faf067ac596e0b163d7857fba1d01174a89ea45709  docs/qa/KAN-906/message-to-reality-checker.md
+ef145bd41dec8f595eedd63e946d054036aacd312f0f560446b75eb9b9de34fb  docs/qa/KAN-906/message-to-reality-checker.md
 23ee3215583e4ec8aea4ec0cbc7f39bc6680c837279a92e8ec6d57d7e4d2dfde  docs/qa/KAN-906/ui-specialist-review.md
 90a1ad7e68087f8ed9dbbb6a14f5804396c7ffd7bd7d8606bfb1c052197bc35f  docs/qa/KAN-906/unit-test-results.txt
 fbcaa5da1893c24be74c7b8f81894e22f0419f4669733a5cd54ec3273ff7f405  kanban/issues/proof.py

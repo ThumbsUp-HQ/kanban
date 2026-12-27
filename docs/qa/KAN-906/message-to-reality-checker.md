@@ -2,7 +2,7 @@
 
 - **Code Commit SHA:** `fa58a68dbb4a9f278740ab39094c2a642c17ee1a`
 - **Cumulative Diff:** `docs/qa/KAN-906/git-diff.patch` (24 files, 5,693 lines covering Round 1 `6c7da90c1`/`98222926b`, Round 2 `ca60f3dab`, Round 3 `509552fec`, and Round 4 `fa58a68db` with zero unrelated hunks)
-- **Specialist Reviews:** `docs/qa/KAN-906/api-specialist-review.md` (Round 3 APPROVED at `509552fec`; coordinator refreshes for `fa58a68db`); `docs/qa/KAN-906/ui-specialist-review.md` (`N/A - Non-UI MCP Security Ticket`).
+- **Specialist Reviews:** `docs/qa/KAN-906/api-specialist-review.md` (`security-engineer` Round 4 `Status: APPROVED` at `fa58a68db`); `docs/qa/KAN-906/ui-specialist-review.md` (`N/A - Non-UI MCP Security Ticket`).
 
 ## Turn-1 Primary Source Files
 
