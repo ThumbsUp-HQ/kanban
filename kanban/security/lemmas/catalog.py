@@ -1818,6 +1818,10 @@ def _build_p6_invariant_lemmas() -> list[LemmaSpec]:
                 sym_and(
                     SymUle(BitVecConst(1, 7), gate_timeout_min),
                     SymUle(gate_timeout_min, BitVecConst(60, 7)),
+                    SymImplies(
+                        SymUle(BitVecConst(10, 7), gate_timeout_min),
+                        SymUle(BitVecConst(5, 4), verdict_reserve_min),
+                    ),
                     SymUlt(BitVecConst(0, 7), ephem_ttl_min),
                     SymUle(ephem_ttl_min, BitVecConst(60, 7)),
                 ),
@@ -1846,6 +1850,44 @@ def _build_p6_invariant_lemmas() -> list[LemmaSpec]:
                     SymImplies(
                         included_in_prod_rollup,
                         SymImplies(is_benchmark_fixture, explicit_fixture_opt_in),
+                    ),
+                ),
+            ),
+            MutationCanary(
+                canary_id="CAN_MISSING_VERDICT_RESERVE_5M",
+                description="Omitting 5m verdict reserve when gate_timeout_min >= 10",
+                defective_assumptions=(
+                    SymIff(
+                        gate_and_token_valid,
+                        sym_and(
+                            SymUle(BitVecConst(1, 7), gate_timeout_min),
+                            SymUle(gate_timeout_min, BitVecConst(60, 7)),
+                            SymUlt(BitVecConst(0, 7), ephem_ttl_min),
+                            SymUle(ephem_ttl_min, BitVecConst(60, 7)),
+                        ),
+                    ),
+                    SymImplies(
+                        included_in_prod_rollup,
+                        SymImplies(is_benchmark_fixture, explicit_fixture_opt_in),
+                    ),
+                ),
+            ),
+            MutationCanary(
+                canary_id="CAN_BENCHMARK_FIXTURE_ROLLUP_LEAK",
+                description="Allowing benchmark fixture projects into prod rollups without opt-in",
+                defective_assumptions=(
+                    SymIff(
+                        gate_and_token_valid,
+                        sym_and(
+                            SymUle(BitVecConst(1, 7), gate_timeout_min),
+                            SymUle(gate_timeout_min, BitVecConst(60, 7)),
+                            SymImplies(
+                                SymUle(BitVecConst(10, 7), gate_timeout_min),
+                                SymUle(BitVecConst(5, 4), verdict_reserve_min),
+                            ),
+                            SymUlt(BitVecConst(0, 7), ephem_ttl_min),
+                            SymUle(ephem_ttl_min, BitVecConst(60, 7)),
+                        ),
                     ),
                 ),
             ),
@@ -2003,6 +2045,7 @@ def _build_invariant_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                         SymSubmask(leaf_caps, ephem_view_mask),
                         SymUle(BitVecConst(1, 4), leaf_tools),
                         SymUle(leaf_tools, BitVecConst(max_tools_const, 4)),
+                        SymUlt(BitVecConst(0, 6), leaf_ttl_min),
                         SymUle(leaf_ttl_min, BitVecConst(max_ttl_min_const, 6)),
                     ),
                 ),
@@ -2036,6 +2079,36 @@ def _build_invariant_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                     SymUle(leaf_exp, root_exp),
                     SymUle(leaf_calls, BitVecConst(max_calls_const, 6)),
                     SymUle(leaf_depth, BitVecConst(max_depth_const, 4)),
+                ),
+            ),
+            MutationCanary(
+                canary_id="CAN_EPHEMERAL_LEAF_ZERO_TTL",
+                description="Ephemeral leaf permitted with leaf_ttl_min == 0",
+                defective_assumptions=(
+                    SymIff(
+                        chain_valid,
+                        sym_and(
+                            SymSubset(mid_ws, root_ws),
+                            SymSubset(leaf_ws, mid_ws),
+                            SymSubset(mid_proj, root_proj),
+                            SymSubset(leaf_proj, mid_proj),
+                            SymSubmask(mid_caps, root_caps),
+                            SymSubmask(leaf_caps, mid_caps),
+                            SymUle(mid_exp, root_exp),
+                            SymUle(leaf_exp, mid_exp),
+                            SymUle(leaf_calls, BitVecConst(max_calls_const, 6)),
+                            SymUle(leaf_depth, BitVecConst(max_depth_const, 4)),
+                            SymImplies(
+                                is_ephemeral_leaf,
+                                sym_and(
+                                    SymSubmask(leaf_caps, ephem_view_mask),
+                                    SymUle(BitVecConst(1, 4), leaf_tools),
+                                    SymUle(leaf_tools, BitVecConst(max_tools_const, 4)),
+                                    SymUle(leaf_ttl_min, BitVecConst(max_ttl_min_const, 6)),
+                                ),
+                            ),
+                        ),
+                    ),
                 ),
             ),
         ),

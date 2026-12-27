@@ -44,6 +44,7 @@ from kanban.security.lemmas.ast import (
     collect_variables,
     domain_constraints_for_vars,
     eval_expr,
+    sym_and,
 )
 from kanban.security.lemmas.types import (
     AssignmentValue,
@@ -722,9 +723,18 @@ def _format_assignment_summary(assignments: Mapping[str, AssignmentValue]) -> st
 
 
 def extract_obligation_antecedents(obligation: SymExpr) -> tuple[SymExpr, ...]:
-    """Extract top-level SymImplies antecedents (recursing into top-level SymAnd conjuncts)."""
+    """Extract SymImplies antecedents recursively (conjunction-guarded when nested).
+
+    For `A => (B => C)`, yields `(A, A AND B)` so both the outer trigger and
+    every conditioned inner implication branch are verified non-vacuous.
+    Recurses through `SymAnd` at any nesting depth within a consequent.
+    """
     if isinstance(obligation, SymImplies):
-        return (obligation.antecedent,)
+        nested = extract_obligation_antecedents(obligation.consequent)
+        if not nested:
+            return (obligation.antecedent,)
+        guarded = tuple(sym_and(obligation.antecedent, inner) for inner in nested)
+        return (obligation.antecedent, *guarded)
     if isinstance(obligation, SymAnd):
         collected: list[SymExpr] = []
         for operand in obligation.operands:
@@ -829,6 +839,37 @@ def _verify_mutation_canaries(
     return killed
 
 
+def _build_budget_exceeded_metrics(
+    *,
+    node_counts: list[int],
+    max_nodes: int,
+    perms_attempted: int,
+    in_canary_phase: bool,
+    elapsed_ms: float,
+) -> ComplexityMetrics:
+    """Build ComplexityMetrics for _ComplexityBudgetExceededError without off-by-1 counts."""
+    if in_canary_phase:
+        canary_cap = max(max_nodes, MAX_BDD_NODES_PER_LEMMA)
+        recorded_counts = tuple(node_counts)
+        exceed_max = max((*recorded_counts, canary_cap))
+        exceed_mean = statistics.fmean(recorded_counts) if recorded_counts else float(canary_cap)
+    else:
+        recorded_counts = (*node_counts, max_nodes)
+        exceed_max = max(recorded_counts)
+        exceed_mean = statistics.fmean(recorded_counts)
+    exceed_stdev = statistics.pstdev(recorded_counts) if len(recorded_counts) > 1 else 0.0
+    exceed_cv = (exceed_stdev / exceed_mean) if exceed_mean > 0.0 else 0.0
+    return ComplexityMetrics(
+        permutations_checked=max(1, perms_attempted),
+        seed_node_counts=recorded_counts,
+        max_bdd_nodes=exceed_max,
+        mean_bdd_nodes=exceed_mean,
+        node_count_cv=exceed_cv,
+        solve_time_ms=elapsed_ms,
+        stable=False,
+    )
+
+
 class FiniteDomainProver:
     """Deterministic zero-dependency QF_BV ROBDD prover with stability & canary gates."""
 
@@ -874,6 +915,7 @@ class FiniteDomainProver:
         )
         node_counts: list[int] = []
         perms_attempted = 0
+        in_canary_phase = False
         try:
             # Permutation 0: Canonical interleaved-bit proof + antecedent non-vacuity check
             perms_attempted = 1
@@ -1033,6 +1075,7 @@ class FiniteDomainProver:
                 node_counts.append(arena_k.reachable_node_count(assump_k, oblig_k))
 
             # 4. Mandatory Mutation-Kill Canaries (cross-verified via eval_expr)
+            in_canary_phase = True
             canaries_killed = (
                 _verify_mutation_canaries(spec, max_nodes=self._max_nodes)
                 if (verify_canaries and spec.mutation_canaries)
@@ -1040,11 +1083,6 @@ class FiniteDomainProver:
             )
 
         except _ComplexityBudgetExceededError:
-            recorded_counts = (*node_counts, self._max_nodes)
-            exceed_max = max(recorded_counts)
-            exceed_mean = statistics.fmean(recorded_counts)
-            exceed_stdev = statistics.pstdev(recorded_counts) if len(recorded_counts) > 1 else 0.0
-            exceed_cv = (exceed_stdev / exceed_mean) if exceed_mean > 0.0 else 0.0
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             return LemmaProofResult(
                 lemma_id=spec.lemma_id,
@@ -1055,14 +1093,12 @@ class FiniteDomainProver:
                 verdict=ProofVerdict.COMPLEXITY_BUDGET_EXCEEDED,
                 non_vacuous_witness=None,
                 counterexample=None,
-                complexity=ComplexityMetrics(
-                    permutations_checked=max(1, perms_attempted),
-                    seed_node_counts=recorded_counts,
-                    max_bdd_nodes=exceed_max,
-                    mean_bdd_nodes=exceed_mean,
-                    node_count_cv=exceed_cv,
-                    solve_time_ms=elapsed_ms,
-                    stable=False,
+                complexity=_build_budget_exceeded_metrics(
+                    node_counts=node_counts,
+                    max_nodes=self._max_nodes,
+                    perms_attempted=perms_attempted,
+                    in_canary_phase=in_canary_phase,
+                    elapsed_ms=elapsed_ms,
                 ),
                 canaries_killed=0,
                 canaries_total=len(spec.mutation_canaries),

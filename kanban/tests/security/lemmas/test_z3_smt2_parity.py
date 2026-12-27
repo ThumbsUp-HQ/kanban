@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Independent Z3 SMT-LIB2 cross-verification of the 32-lemma security catalog (KAN-855).
+"""Independent Z3 SMT-LIB2 cross-verification of the 39-lemma security catalog (KAN-855).
 
 Verifies that 100% of `.smt2` formulas exported by `kanban.security.lemmas.smt2` agree
 with Microsoft Research Z3 (`z3-solver` in `[dependency-groups] dev` only):
@@ -27,7 +27,7 @@ def _z3_check_smt2(script: str) -> z3.CheckSatResult:
     return solver.check()
 
 
-def test_z3_proves_all_32_canonical_lemmas_and_non_vacuity() -> None:
+def test_z3_proves_all_39_canonical_lemmas_and_non_vacuity() -> None:
     """Every canonical lemma refutation is UNSAT in Z3 and non-vacuous (Assumptions SAT)."""
     dag = build_canonical_lemma_dag()
     prover = FiniteDomainProver(permutations=2)
@@ -60,7 +60,7 @@ def test_z3_proves_all_32_canonical_lemmas_and_non_vacuity() -> None:
         )
 
 
-def test_z3_kills_all_23_mutation_canaries() -> None:
+def test_z3_kills_all_50_mutation_canaries() -> None:
     """Every registered defective MutationCanary yields SAT (counterexample) in Z3."""
     dag = build_canonical_lemma_dag()
     canaries = [
@@ -68,7 +68,7 @@ def test_z3_kills_all_23_mutation_canaries() -> None:
         for base_spec in dag.topological_specs()
         for canary in base_spec.mutation_canaries
     ]
-    assert len(canaries) == 47
+    assert len(canaries) == 50
 
     for base_spec, canary in canaries:
         mutated_spec = LemmaSpec(

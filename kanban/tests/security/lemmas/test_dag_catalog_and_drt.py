@@ -1,4 +1,4 @@
-"""Unit tests for the 4-tier LemmaDAG, 32-lemma security catalog, and seeded DRT suite."""
+"""Unit tests for the 4-tier LemmaDAG, 39-lemma security catalog, and seeded DRT suite."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from kanban.security.lemmas.types import AssignmentValue
 
 
-def test_canonical_32_lemma_catalog_proves_under_250ms_with_witnesses_and_canaries() -> None:
+def test_canonical_39_lemma_catalog_proves_under_250ms_with_witnesses_and_canaries() -> None:
     """Verify 100% of the 39-lemma 4-tier catalog proves PROVEN in < 250ms with CV <= 0.15."""
     specs = get_canonical_lemma_specs()
     assert len(specs) == 39
@@ -98,7 +98,7 @@ def test_canonical_32_lemma_catalog_proves_under_250ms_with_witnesses_and_canari
 
 
 def test_untraced_full_catalog_proof_and_256_sample_drt_under_250ms() -> None:
-    """Verify full K=8 + 47-canary catalog proof + 256-sample DRT finishes in < 250ms."""
+    """Verify full K=8 + 50-canary catalog proof + 256-sample DRT finishes in < 250ms."""
     dag = build_canonical_lemma_dag()
     # Warm up lazy importlib imports before timing so cold-import jitter does not dominate.
     run_drt_suite(dag, seed=DEFAULT_DRT_SEED, samples_per_lemma=1)

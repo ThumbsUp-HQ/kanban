@@ -53,9 +53,11 @@ __all__ = [
 
 
 def _validate_smt2_header_token(label: str, value: str) -> str:
-    """Reject control characters, newlines, or unbalanced parentheses in header metadata."""
+    """Reject C0/C1 controls, Unicode line separators, or parentheses in header metadata."""
     if not value or any(
-        ord(ch) < 0x20 or ord(ch) == 0x7F or ch in ("(", ")")  # noqa: PLR2004
+        ord(ch) < 0x20  # noqa: PLR2004
+        or (0x7F <= ord(ch) <= 0x9F)  # noqa: PLR2004
+        or ch in ("(", ")", "\u2028", "\u2029")
         for ch in value
     ):
         msg = f"Invalid SMT-LIB2 header token for {label}: {value!r}"
@@ -168,8 +170,9 @@ def export_lemma_smt2(  # noqa: PLR0913
 
     When `include_non_vacuity=True` (default), emits companion `(push 1)` /
     `(check-sat)` / `(pop 1)` scope(s) verifying `sat` for assumptions and every
-    top-level `SymImplies` antecedent before the final refutation `(check-sat)`
-    (which must return `unsat` for a valid lemma).
+    extracted `SymImplies` antecedent (including conjunction-guarded nested
+    implications) before the final refutation `(check-sat)` (which must return
+    `unsat` for a valid lemma).
     """
     lemma_id = _validate_smt2_header_token("lemma_id", spec.lemma_id)
     spec_sha = _validate_smt2_header_token("spec_sha256", spec.spec_sha256)
