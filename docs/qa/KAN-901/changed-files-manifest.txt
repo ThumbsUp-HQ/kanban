@@ -1,8 +1,11 @@
 314ddd365d2cb5ddaeacec277dd988bb378c16a0f76fcc796a21b428495175e0  docs/qa/KAN-901/api-specialist-review.md
 a040fbeba6b09e68edcecc99fc3c87b624e28d594e3bfac62cf3402160b59f97  docs/qa/KAN-901/build-check.txt
 22279f6a4bc9b3b268b439fd85f4a95f4f584675b0e0f3c7385a51145480e223  docs/qa/KAN-901/git-diff.patch
-c882757fe4fc9b6f9f028a72bf33451060f0a720d56f61d38ab344f706bcddb8  docs/qa/KAN-901/message-to-reality-checker.md
-1ac9bcc337764ffb9fe34c1f8a402eda834d2fe22980ea7192f7d4576a7acf4d  docs/qa/KAN-901/ui-specialist-review.md
+fed7a99374c53292d5e9303c3c5688611c74d63a06d3d13135e95f6f98ff4f19  docs/qa/KAN-901/message-to-reality-checker.md
+5fdbc8ea0e07b2a0f30daeb97092682145885d15b499a3a5c9c9c5dc17b690d7  docs/qa/KAN-901/screenshots/01-stage2-cycles-sprints-modules-desktop-1440x900.png
+6a6cc103f562cdb32ca0de3b6b609f11e1b4696aa418882152cb454d15e77ec8  docs/qa/KAN-901/screenshots/02-stage2-tickets-subtasks-activity-tablet-768x1024.png
+71af132a468132f9f50932463445026ec658752f8c4e8c462e2911f7dcdcea1a  docs/qa/KAN-901/screenshots/03-stage2-custom-fields-metrics-mobile-390x844.png
+13b987bba55972856dedc696aa264497d6681d9eaa5c4dd290b0ec54e36bad9b  docs/qa/KAN-901/ui-specialist-review.md
 34d9e30401ba692befd62539766b4c7df798aed2d935dc0d7d418622560c0c0b  docs/qa/KAN-901/unit-test-results.txt
 f4097164d62d091c9bac5443d4dbfbb6ac7d3965e172781a5d8414aba08ce2d3  docs/qa/KAN-901/wiki-diff.patch
 30c831766bb8b31910fce776c9252dc7533aca926914740fba9f1e2082e1ec79  docs/qa/KAN-901/wiki-sync-proof.txt

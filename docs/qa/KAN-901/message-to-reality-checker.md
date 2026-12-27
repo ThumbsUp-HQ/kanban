@@ -27,4 +27,8 @@ All 6 Turn-1 rows point to non-QA repository files with verified `<95`-line slic
 - `docs/qa/KAN-901/unit-test-results.txt`: Fresh pytest (`-W error`, 4 test files) and Vitest (`src/features/docs-center`, `routes.test.tsx`, `YourWorkView.test.tsx`) runs pinned to `9d4168abcb3a623a96f3f24da9b2f8bdbd3f5df0`.
 - `docs/qa/KAN-901/build-check.txt`: Fresh `sync_wiki_bundle.py` parity, `check_docs_taxonomy`, `check_no_dashes --all`, `typecheck`, and `secret_scan_gate.py --full-history` pinned to `9d4168abcb3a623a96f3f24da9b2f8bdbd3f5df0`.
 - `docs/qa/KAN-901/api-specialist-review.md`: `Status: N/A - Non-API Ticket`.
-- `docs/qa/KAN-901/ui-specialist-review.md`: Reviewed separately via coordinator `ux-architect` specialist pass.
+- `docs/qa/KAN-901/ui-specialist-review.md`: `Status: APPROVED` (`ux-architect` specialist review; updated visual sign-off covers the 3 Stage 2 captures below).
+- `docs/qa/KAN-901/screenshots/`:
+  - `01-stage2-cycles-sprints-modules-desktop-1440x900.png` (`1440x900`, `/docs/cycles-sprints-and-modules`, `scrollWidth=1440/1440`)
+  - `02-stage2-tickets-subtasks-activity-tablet-768x1024.png` (`768x1024`, `/docs/tickets-subtasks-and-activity`, `scrollWidth=768/768`)
+  - `03-stage2-custom-fields-metrics-mobile-390x844.png` (`390x844`, `/docs/custom-fields-and-calculated-metrics`, `scrollWidth=390/390`)

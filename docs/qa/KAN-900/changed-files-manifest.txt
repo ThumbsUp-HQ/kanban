@@ -5,7 +5,7 @@ aab259503522bcbad05e8f0eefe44722bff771979c2c9108e681416a65dc51a4  docs/FEATURE_C
 72fbc975d71adfbb3cccb6df1a73f596d39f7d519ffdcc8c1b43f77556458554  docs/qa/KAN-900/build-check.txt
 bd5e46865ffc3cc2b9454a7940f9932d6791574b9194884684b8e7e36b33242a  docs/qa/KAN-900/git-diff.patch
 d8e5f4372d5196e206d6a1cb05fd4f549ca13aec84ed931386e630d9b2ac96e8  docs/qa/KAN-900/message-to-reality-checker.md
-a82dc83fc964939de955a871a4ce3ba2cafe15b9d43da9f5c90f5921ce5dd07b  docs/qa/KAN-900/ui-specialist-review.md
+f9b10afdc14e34e5fa01d857fba5ae2e4852bf3776ad592335f71b78ec1db2cc  docs/qa/KAN-900/ui-specialist-review.md
 9c7a158928a58f40771136b17536f7dc60b585dab9d3a0eed367958c5d119b7e  docs/qa/KAN-900/unit-test-results.txt
 4db48ed763f1865802b8f7e4d8c8895f0e2d3759a9ca04c24c9fc0103356b09a  docs/qa/KAN-900/wiki-diff.patch
 dd4ba018a6693adcd61e3bf8806cf2784dab77e24f428114a5c4cf706b501b5c  docs/qa/KAN-900/wiki-sync-proof.txt
