@@ -1,7 +1,9 @@
+$ git rev-parse HEAD
+5f5d132931f013cd6cb61d6936025e6dda69ac40
 === HERMETIC LOOPBACK HTTP MOCK SERVER CLI --dry-run SMOKE (REAL mcss1. + dump_yaml) ===
 SESSION_ID_PREFIX=mcss1. SESSION_ID_LEN=282
 DUMP_YAML_BYTES=1411 DUMP_YAML_LINES=3
-$ KANBAN_SMOKE_TOKEN=[REDACTED] python3 -W error scripts/drain_cancelled_gate_queue.py --base-url http://127.0.0.1:41881/mcp/agent --project KAN --token-env KANBAN_SMOKE_TOKEN --qa-root <hermetic_tmp>/qa --state-file <hermetic_tmp>/state.json --dry-run
+$ KANBAN_SMOKE_TOKEN=[REDACTED] python3 -W error scripts/drain_cancelled_gate_queue.py --base-url http://127.0.0.1:36411/mcp/agent --project KAN --token-env KANBAN_SMOKE_TOKEN --qa-root <hermetic_tmp>/qa --state-file <hermetic_tmp>/state.json --dry-run
 {
   "mode": "dry-run",
   "project": "KAN",

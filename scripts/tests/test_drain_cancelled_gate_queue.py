@@ -2304,6 +2304,8 @@ def test_real_dump_yaml_flow_wrapped_search_and_full_ticket_round_trip() -> None
         r'a: "\x41\uD800"',
         r'a: "\uD800"',
         r'a: "\x-1"',
+        r'a: "\u-001"',
+        r'a: "\U-0000001"',
         r'a: "\x+1"',
         r'a: "\x 1"',
         r'a: "\u1_23"',
@@ -2387,6 +2389,13 @@ def test_r5_m3_m4_parity_and_artifact_priority(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="FAIL"):
         validate_reality_checker_report(bad_fail_compound, require_ready=True)
     assert mod.is_valid_rc_report_body(bad_fail_compound) is False
+
+    # R5 parity: NFKD + Mn combining-mark obfuscations rejected by both proof.py and CLI
+    for obfuscated in ("NEEDS\u0301_WORK", "F\u0300AIL", "N\u0308OT READY"):
+        bad_nfkd_rc = f"{_VALID_RC_REPORT}\nNote: {obfuscated}\n"
+        with pytest.raises(ValueError, match=r"FAIL|NEEDS_WORK|NOT READY|contradict|verdict"):
+            validate_reality_checker_report(bad_nfkd_rc, require_ready=True)
+        assert mod.is_valid_rc_report_body(bad_nfkd_rc) is False
 
     # M4: Top-level proof files prioritized ahead of 55 subdirectory files
     qa_root = tmp_path / "prio" / "docs" / "qa"
