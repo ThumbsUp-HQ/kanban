@@ -381,6 +381,14 @@ def test_parse_and_validate_uv_lock_rejects_malformed_and_untrusted_entries(
             (
                 "version = 1\n[manifest]\nmembers = ['app']\n"
                 "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
+                "[package.optional-dependencies]\nmy_extra = []\nmy-extra = []\n"
+            ),
+            "duplicate optional-dependencies key after PEP 503 normalization",
+        ),
+        (
+            (
+                "version = 1\n[manifest]\nmembers = ['app']\n"
+                "[[package]]\nname = 'app'\nversion = '1.0'\nsource = { virtual = '.' }\n"
                 "[[package]]\nname = 'pkg_a'\nversion = '1.0'\n"
                 "source = { registry = 'https://pypi.org/simple' }\n"
                 f"wheels = [{{ hash = 'sha256:{HASH_A}' }}]\n"
@@ -416,14 +424,14 @@ def test_parse_and_validate_uv_lock_traverses_optional_dependencies(tmp_path: Pa
         'name = "app"\n'
         'version = "0.0.0"\n'
         'source = { virtual = "." }\n'
-        'dependencies = [{ name = "svc", extra = ["async"] }]\n\n'
+        'dependencies = [{ name = "svc", extra = ["Async_Mode"] }]\n\n'
         "[[package]]\n"
         'name = "svc"\n'
         'version = "1.0.0"\n'
         'source = { registry = "https://pypi.org/simple" }\n'
         f'wheels = [{{ hash = "sha256:{HASH_A}" }}]\n'
         "[package.optional-dependencies]\n"
-        'async = [{ name = "greenlet" }, { name = "sub", extra = ["fast"] }]\n'
+        'async-mode = [{ name = "greenlet" }, { name = "sub", extra = ["fast"] }]\n'
         'unused = [{ name = "never-needed" }]\n\n'
         "[[package]]\n"
         'name = "greenlet"\n'
@@ -436,7 +444,7 @@ def test_parse_and_validate_uv_lock_traverses_optional_dependencies(tmp_path: Pa
         'source = { registry = "https://pypi.org/simple" }\n'
         f'wheels = [{{ hash = "sha256:{HASH_C}" }}]\n'
         "[package.optional-dependencies]\n"
-        'fast = [{ name = "fast-dep" }, { name = "svc", extra = ["async"] }]\n\n'
+        'fast = [{ name = "fast-dep" }, { name = "svc", extra = ["async.mode"] }]\n\n'
         "[[package]]\n"
         'name = "fast-dep"\n'
         'version = "1.0.0"\n'
@@ -472,6 +480,8 @@ def test_parse_and_validate_requirements_rejects_hostile_directives(
         ("", "zero pinned package entries"),
         ("pillow==13.0.0 \\\n", "unterminated line continuation"),
         (f"-e ./local --hash=sha256:{HASH_A}\n", "forbidden pip option"),
+        ("-r other.txt\n", "forbidden pip option"),
+        ("-c constraints.txt\n", "forbidden pip option"),
         (f"--index-url https://evil.test/simple\npillow==13.0.0 --hash=sha256:{HASH_A}\n", "URL"),
         ("--extra-index-url=https://evil.test/simple\n", "URL"),
         ("-i https://evil.test/simple\n", "URL"),
@@ -479,6 +489,23 @@ def test_parse_and_validate_requirements_rejects_hostile_directives(
         ("-f /tmp/wheels\n", "forbidden pip option"),
         (f"pkg @ https://evil.test/a.whl --hash=sha256:{HASH_A}\n", "VCS or direct URL"),
         (f"git+https://evil.test/repo.git#egg=pkg --hash=sha256:{HASH_A}\n", "VCS or direct URL"),
+        (f"hg+https://evil.test/repo#egg=pkg --hash=sha256:{HASH_A}\n", "VCS or direct URL"),
+        (f"svn+svn://evil.test/repo#egg=pkg --hash=sha256:{HASH_A}\n", "VCS or direct URL"),
+        (f"bzr+lp:evil#egg=pkg --hash=sha256:{HASH_A}\n", "VCS or direct URL"),
+        (f"file:///tmp/evil.whl --hash=sha256:{HASH_A}\n", "VCS or direct URL"),
+        (f"file:./local.whl --hash=sha256:{HASH_A}\n", "VCS or direct URL"),
+        (
+            f"# comment \\\n-e ./evil\npillow==13.0.0 --hash=sha256:{HASH_A}\n",
+            "forbidden comment line continuation",
+        ),
+        (
+            f"pillow==13.0.0 --hash=sha256:{HASH_A} # note \\\n-r other.txt\n",
+            "forbidden comment line continuation",
+        ),
+        (
+            f"pillow==13.0.0 \\\n    # nested comment \\\n    --hash=sha256:{HASH_A}\n",
+            "forbidden comment line continuation",
+        ),
         (f"pillow>=13.0.0 --hash=sha256:{HASH_A}\n", "strictly pinned"),
         (f"pillow~=13.0 --hash=sha256:{HASH_A}\n", "strictly pinned"),
         (f"pillow[webp]==13.0.0 --hash=sha256:{HASH_A}\n", "strictly pinned"),
@@ -491,6 +518,14 @@ def test_parse_and_validate_requirements_rejects_hostile_directives(
         (f"pillow==13.0.0 --hash=sha256:{HASH_A}\x00\n", "forbidden control character"),
         (f"pillow==13.0.0 --hash=sha256:{HASH_A}\x7f\n", "forbidden control character"),
         (f"pillow==13.0.0 --hash=sha256:{HASH_A}\x85\n", "forbidden control character"),
+        (
+            f"pillow==13.0.0 --hash=sha256:{HASH_A}\u2028-e ./evil\n",
+            "forbidden Unicode line separator U\\+2028",
+        ),
+        (
+            f"pillow==13.0.0 --hash=sha256:{HASH_A}\u2029-e ./evil\n",
+            "forbidden Unicode line separator U\\+2029",
+        ),
     ]
     for idx, (text, pattern) in enumerate(bad_inputs):
         req_file = tmp_path / f"bad_req_{idx}.txt"
@@ -500,6 +535,10 @@ def test_parse_and_validate_requirements_rejects_hostile_directives(
 
     with pytest.raises(PythonDepAuditError, match="lone surrogate"):
         validate_clean_string("bad\ud800text", label="req")
+    with pytest.raises(PythonDepAuditError, match="U\\+2028"):
+        validate_clean_string("bad\u2028text", label="req", allow_newlines=True)
+    with pytest.raises(PythonDepAuditError, match="U\\+2029"):
+        validate_clean_string("bad\u2029text", label="req", allow_newlines=True)
 
 
 def test_cross_check_lock_and_requirements_detects_all_drift(tmp_path: Path) -> None:
@@ -574,6 +613,8 @@ def test_build_osv_scan_cmd_hardening_and_dind_volumes_from(
         use_volumes_from=False,
     )
     assert host_cmd[:4] == ["docker", "run", "--rm", "--security-opt=no-new-privileges:true"]
+    assert "--cap-drop=ALL" in host_cmd
+    assert "--pids-limit=256" in host_cmd
     assert "--read-only" in host_cmd
     assert "/tmp:rw,noexec,nosuid,size=64m" in host_cmd
     assert f"{ws.resolve()}:/workspace:ro" in host_cmd
@@ -1377,3 +1418,91 @@ def test_run_python_dep_audit_guards_and_sandbox_enforcement(tmp_path: Path) -> 
             ),
             env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr"},
         )
+
+
+def test_run_python_dep_audit_subprocess_errors_and_unwaived_exit1(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Negative: exit 1 unwaived finding, TimeoutExpired, and FileNotFoundError fail closed."""
+    ws = _make_workspace(tmp_path)
+    req_path = ws / ".ci-tmp" / "py-dep-audit" / "requirements.txt"
+    cfg = PythonDepAuditConfig(
+        repo_root=ws,
+        lock_path=ws / "uv.lock",
+        requirements_path=req_path,
+        openvex_path=ws / "security" / "openvex.json",
+        osv_image=OSV_SCANNER_IMAGE,
+        sandbox_mode="ephemeral-pr",
+        use_volumes_from=False,
+    )
+
+    with pytest.raises(PythonDepAuditError, match="Failed to execute subprocess"):
+        _default_runner(["definitely-missing-osv-scanner-bin-kan915"], cwd=ws, env={})
+
+    def _raise_timeout(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        _ = (args, kwargs)
+        raise subprocess.TimeoutExpired(cmd=["docker"], timeout=300)
+
+    with monkeypatch.context() as mp:
+        mp.setattr("scripts.ci.python_dep_audit.subprocess.run", _raise_timeout)
+        with pytest.raises(PythonDepAuditError, match="timed out after"):
+            _default_runner(["docker", "run"], cwd=ws, env={})
+
+    unwaived_payload = json.dumps(
+        {
+            "results": [
+                {
+                    "packages": [
+                        {
+                            "package": {"name": "urllib3", "version": "2.5.0", "ecosystem": "PyPI"},
+                            "vulnerabilities": [{"id": "CVE-2026-9999"}],
+                        }
+                    ]
+                }
+            ]
+        }
+    )
+
+    def _unwaived_exit1(
+        cmd: Sequence[str], *, cwd: Path, env: Mapping[str, str], check: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (cwd, env, check)
+        return subprocess.CompletedProcess(list(cmd), 1, unwaived_payload, "")
+
+    rc_unwaived = run_python_dep_audit(
+        cfg,
+        env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr"},
+        runner=_unwaived_exit1,
+    )
+    assert rc_unwaived == 1
+    assert "VULNERABILITY: CVE-2026-9999 in urllib3==2.5.0" in capsys.readouterr().err
+
+    def _runner_timeout(
+        cmd: Sequence[str], *, cwd: Path, env: Mapping[str, str], check: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (cwd, env, check)
+        raise subprocess.TimeoutExpired(cmd=list(cmd), timeout=300)
+
+    with pytest.raises(PythonDepAuditError, match="OSV-Scanner subprocess timed out"):
+        run_python_dep_audit(
+            cfg,
+            env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr"},
+            runner=_runner_timeout,
+        )
+
+    def _runner_missing(
+        cmd: Sequence[str], *, cwd: Path, env: Mapping[str, str], check: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (cmd, cwd, env, check)
+        msg = "docker not found"
+        raise FileNotFoundError(msg)
+
+    rc_missing = main(
+        ["--repo-root", str(ws), "--requirements", str(req_path)],
+        env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr"},
+        runner=_runner_missing,
+    )
+    assert rc_missing == 1
+    assert "Failed to execute OSV-Scanner subprocess: docker not found" in capsys.readouterr().err
