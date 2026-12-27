@@ -137,9 +137,9 @@ test.describe('Docs Center: KAN-909 24-tool MCP & Configuration Reference sync',
       annotations: [
         {
           selector: CONFIG_ROW_SELECTOR,
-          label: 'KANBAN_DB_PASSWORD_FILE & KB_MCP_MODE',
+          label: 'KANBAN_DB_PASSWORD_FILE (*_FILE DSN)',
           note: 'Synchronized Configuration-Value-Reference chapter',
-          badgeOffset: { dx: 4, dy: -24 },
+          badgeOffset: { dx: 4, dy: -26 },
         },
       ],
     });
@@ -174,13 +174,33 @@ test.describe('Docs Center: KAN-909 24-tool MCP & Configuration Reference sync',
         }
       });
       await annotatedScreenshot(page, testInfo, {
-        name: '05-config-reference-cols-3-4-dark',
+        name: '05-config-reference-col-3-default-dark',
         annotations: [
           {
             selector: `${CONFIG_ROW_SELECTOR} td:nth-child(3)`,
-            label: 'Cols 3-4: Default & Description',
+            label: 'Col 3: Default (*_FILE paths)',
             note: 'Horizontally scrolled mobile view',
-            badgeOffset: { dx: 4, dy: -24 },
+            badgeOffset: { dx: 4, dy: -26 },
+          },
+        ],
+      });
+
+      await tableWrap.evaluate((el) => {
+        const col4 = el.querySelector('th:nth-child(4), td:nth-child(4)');
+        if (col4) {
+          el.scrollLeft = Math.max(0, (col4 as HTMLElement).offsetLeft - 8);
+        } else {
+          el.scrollLeft = el.scrollWidth;
+        }
+      });
+      await annotatedScreenshot(page, testInfo, {
+        name: '06-config-reference-col-4-desc-dark',
+        annotations: [
+          {
+            selector: `${CONFIG_ROW_SELECTOR} td:nth-child(4)`,
+            label: 'Col 4: Description',
+            note: 'Horizontally scrolled mobile view',
+            badgeOffset: { dx: 4, dy: -26 },
           },
         ],
       });

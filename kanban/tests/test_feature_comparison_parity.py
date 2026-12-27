@@ -485,6 +485,19 @@ def test_privacy_pledge_callout_present() -> None:
         assert "connect-src 'self' wss:`)" not in text, (
             f"Stale wildcard wss: baseline fallback remains in {path}"
         )
+    fc_text = DOCS_FC_PATH.read_text(encoding="utf-8")
+    assert "`connect-src 'self'` baseline fallback" in fc_text, (
+        "docs/FEATURE_COMPARISON.md must document strict connect-src 'self' baseline fallback"
+    )
+    assert "connect-src 'self' wss:`" not in fc_text, (
+        "Stale wildcard wss: baseline fallback remains in docs/FEATURE_COMPARISON.md"
+    )
+    assert "daily outbound Codebeamer AI telemetry" in fc_text, (
+        "docs/FEATURE_COMPARISON.md must justify Codebeamer ✅ with Codebeamer AI daily telemetry"
+    )
+    assert "SENTRY_DSN" in fc_text, (
+        "docs/FEATURE_COMPARISON.md must mention SENTRY_DSN alongside POSTHOG keys for Vibe Kanban"
+    )
 
 
 def test_no_unicode_dashes() -> None:
