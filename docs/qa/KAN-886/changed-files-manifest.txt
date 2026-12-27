@@ -32,7 +32,7 @@ d14777da8c81501666ce57286b39398128a8b426a7fe4c08083cbf8d6d02aba8  docs/qa/KAN-88
 cb67ffad3d48de6213b9442178236aaa84be8ee765647afb5d08146c465e3860  docs/qa/KAN-886/ui-specialist-review.md
 ca621c08c90e4f5acd1e334afb932a73bc4432b34b5a44926aa1f2fd182b16b6  docs/qa/KAN-886/unit-test-results.txt
 d891d7a3baa85845e4e66beff581b171e94d597a9d6e8edc64356d82f230f4ff  docs/qa/KAN-886/wiki-diff.patch
-eb5894afd1662d2e9476379ac69c1450bc306cabf3c552aae5ea5e56d9d915a9  docs/qa/KAN-886/wiki-sync-proof.txt
+bd8ee8982c39cb53abe595e38fc5de08031cd81d9da6d9dd99b2cc485d8f6761  docs/qa/KAN-886/wiki-sync-proof.txt
 1565189cda529b68d9c5830af389f3f74ba7e02e3b3df015bc67a1e8c45ef588  kanban/security/headers.py
 578fee1ba2b0d8d60c945a39a88f5c788f8150a246e7be2b4e58d82682c5397e  kanban/settings.py
 f4f5b1917cefa763a17ec5e9b3f46783a8bea2c7c419ae5442ac386366461733  kanban/tests/test_feature_comparison_parity.py

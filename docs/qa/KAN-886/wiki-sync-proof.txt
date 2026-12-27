@@ -4,11 +4,16 @@ External Wiki Repository: ssh://git@192.168.1.100:2223/ThumbsUp-HQ/kanban.wiki.g
 Note: thumbs-up-kanban.wiki/ is a separate git repository (gitignored in main repo at .gitignore:39).
       Changes were NOT pushed directly from this share worktree.
 
-Scratch Wiki Checkout (ready for @integrator apply & push):
+Pushed Wiki Commit (verified via `git ls-remote origin refs/heads/main`):
+  Branch: main
+  Commit: 6b3a79b910210c6cca0a8e62d3316f83daeed8e7 (parent: ffad214fa93bc54a1514e842167241cecfa4a979)
+  Remote: ssh://git@192.168.1.100:2223/ThumbsUp-HQ/kanban.wiki.git (refs/heads/main == 6b3a79b910210c6cca0a8e62d3316f83daeed8e7)
+
+Scratch Wiki Checkout (source of patch):
   Path:   /home/adamoutler/.gemini/antigravity-cli/brain/e68feedb-495e-44e0-a697-39b3b5ab61e6/scratch/thumbs-up-kanban.wiki
   Branch: fix/kan909-886-wiki-sync
   Commit: 830f575 (parent: ffad214fa93bc54a1514e842167241cecfa4a979)
-  Status: ## fix/kan909-886-wiki-sync (clean working tree)
+  Status: applied via docs/qa/KAN-909/wiki-diff.patch and pushed to origin/main as 6b3a79b910210c6cca0a8e62d3316f83daeed8e7
 
 Patch Artifacts:
   - docs/qa/KAN-886/wiki-diff.patch (Feature-Comparison.md hunk, 2 insertions, 2 deletions)

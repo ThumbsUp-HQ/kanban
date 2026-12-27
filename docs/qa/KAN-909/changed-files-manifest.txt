@@ -23,7 +23,7 @@ f7188b27af042b2c4eeefb0a867a54666037b17b1609d9329f408c704b28d247  docs/qa/KAN-90
 4975cd2327b330d555c2a230dd53fd7453fb584d5a9efcf70de781e7b423e4d4  docs/qa/KAN-909/ui-specialist-review.md
 ca621c08c90e4f5acd1e334afb932a73bc4432b34b5a44926aa1f2fd182b16b6  docs/qa/KAN-909/unit-test-results.txt
 3c592c0762846ca3af4b363c54b0da31979ed37491434504cf4f785510e0954a  docs/qa/KAN-909/wiki-diff.patch
-f8a6322a9674110d9df54342760f3821883d794534449e7d4d7fe1432b66bed9  docs/qa/KAN-909/wiki-sync-proof.txt
+e888f25095f1eef674a057a915ad1390e6c6676b8b1208f77ace931a97fbfc13  docs/qa/KAN-909/wiki-sync-proof.txt
 4d5f172d23be7d143468e3588a618ca4ab9cdc2fbb592c21a527f308cc94d02f  kanban/web/e2e/docs/docs-parity-kan909.spec.ts
 ba67994241c286df008b4581ce7d02eca4ff5787033b20169639913eb37e8e69  scripts/check_docs_taxonomy.py
 5b6961ae7d2f05874fef877cbfafa7b94923980009d731be2c863c2c271019af  scripts/sync_wiki_bundle.py
