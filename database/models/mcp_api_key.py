@@ -158,6 +158,16 @@ class McpApiKey(Base):
         foreign_keys=[created_by_id],
     )
 
+    @property
+    def minted_aal_level(self) -> int | None:
+        """Transient verified AAL provenance attached at mint time (non-column)."""
+        val = getattr(self, "_minted_aal_level", None)
+        return val if isinstance(val, int) else None
+
+    @minted_aal_level.setter
+    def minted_aal_level(self, value: int | None) -> None:
+        self._minted_aal_level = value
+
     __table_args__ = (
         CheckConstraint(
             "surface IN ('agent', 'docs', 'admin')",

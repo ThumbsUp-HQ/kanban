@@ -66,7 +66,11 @@ from kanban.ops.llms_txt import (
     MAX_LEVEL_1_LLMS_TXT_BYTES,
     OnboardingCastConfig,
     _b64url_decode,
+    _collect_allowlisted_llms_origins,
+    _collect_settings_origin_candidates,
+    _is_valid_stat_uid,
     _resolve_env_kek_descriptor,
+    _stat_secret_file_descriptor,
     clear_skill_signature_cache,
     get_llms_skills_catalog,
     get_llms_txt_content,
@@ -88,6 +92,7 @@ from kanban.security.mcp_keys import (
 )
 from kanban.security.mcp_keys import (
     _discover_candidate_aal_workspaces,
+    _resolve_mint_activity_workspace,
     _resolve_persisted_minted_aal_level,
     clear_minted_key_aal_cache,
     generate_mcp_api_key,
@@ -1290,3 +1295,489 @@ async def test_mcp_keys_candidate_workspace_discovery_and_aal_cache_fallback(
         )
         == 1
     )
+    # Non-admin surfaces return AAL 1 immediately without querying activity_records
+    assert (
+        await _resolve_persisted_minted_aal_level(
+            db_session,
+            key_id=uuid.uuid4(),
+            surface="agent",
+            workspace_id=ws_id,
+            principal_id=user_id,
+            allowed_workspace_ids=None,
+        )
+        == 1
+    )
+
+
+def test_production_mode_loopback_fails_closed_for_insecure_cookies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In production mode, 127.0.0.1 + Host: localhost fails closed without explicit opt-in."""
+    for env_var in (
+        "KB_PUBLIC_ORIGIN",
+        "KANBAN_PUBLIC_ORIGIN",
+        "KB_ALLOW_INSECURE_HTTP_COOKIES",
+        "KANBAN_ALLOW_INSECURE_HTTP_COOKIES",
+        "KB_DEPLOYMENT_MODE",
+        "KANBAN_DEPLOYMENT_MODE",
+    ):
+        monkeypatch.delenv(env_var, raising=False)
+    get_settings.cache_clear()
+
+    hmac_key = b"\x56" * 32
+    issued = SimpleNamespace(
+        cookie_val=encode_session_cookie(generate_session_token(), hmac_key),
+        csrf_token="nonce.sig",  # noqa: S106
+        is_persistent=False,
+        absolute_expires_at=None,
+    )
+
+    # 1. Production Settings on app.state fails closed on loopback + Host: localhost
+    prod_app = SimpleNamespace(
+        state=SimpleNamespace(settings=Settings(deployment_mode="production"))
+    )
+    prod_loopback_req = Request(
+        {
+            "type": "http",
+            "scheme": "http",
+            "path": "/api/v1/auth/session",
+            "app": prod_app,
+            "client": ("127.0.0.1", 51000),
+            "headers": [(b"host", b"localhost:8080")],
+        }
+    )
+    assert allow_insecure_http_cookies(prod_loopback_req) is False
+    resp_prod = StarletteResponse()
+    attach_session_and_csrf_cookies(resp_prod, prod_loopback_req, issued, issued.csrf_token)
+    prod_cookies = resp_prod.headers.getlist("set-cookie")
+    assert any(c.startswith(f"{SESSION_COOKIE_NAME}=") and "Secure" in c for c in prod_cookies)
+    assert any(c.startswith(f"{CSRF_COOKIE_NAME}=") and "Secure" in c for c in prod_cookies)
+    assert not any(c.startswith(f"{FALLBACK_SESSION_COOKIE_NAME}=") for c in prod_cookies)
+    assert not any(c.startswith(f"{FALLBACK_CSRF_COOKIE_NAME}=") for c in prod_cookies)
+
+    # 2. KB_DEPLOYMENT_MODE=production env also fails closed even without app.state.settings
+    bare_loopback_req = Request(
+        {
+            "type": "http",
+            "scheme": "http",
+            "path": "/api/v1/auth/session",
+            "client": ("127.0.0.1", 51001),
+            "headers": [(b"host", b"localhost:8080")],
+        }
+    )
+    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "production")
+    assert allow_insecure_http_cookies(bare_loopback_req) is False
+
+    # 3. Explicit KB_ALLOW_INSECURE_HTTP_COOKIES=1 opt-in overrides production fail-closed
+    monkeypatch.setenv("KB_ALLOW_INSECURE_HTTP_COOKIES", "1")
+    assert allow_insecure_http_cookies(prod_loopback_req) is True
+    monkeypatch.delenv("KB_ALLOW_INSECURE_HTTP_COOKIES", raising=False)
+
+    # 4. Standalone mode permits verified loopback HTTP without extra opt-in
+    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "standalone")
+    assert allow_insecure_http_cookies(bare_loopback_req) is True
+    monkeypatch.delenv("KB_DEPLOYMENT_MODE", raising=False)
+    sa_app = SimpleNamespace(state=SimpleNamespace(settings=Settings(deployment_mode="standalone")))
+    sa_loopback_req = Request(
+        {
+            "type": "http",
+            "scheme": "http",
+            "path": "/api/v1/auth/session",
+            "app": sa_app,
+            "client": ("127.0.0.1", 51002),
+            "headers": [(b"host", b"localhost:8080")],
+        }
+    )
+    assert allow_insecure_http_cookies(sa_loopback_req) is True
+
+
+@pytest.mark.asyncio
+async def test_llms_txt_origin_allowlist_kek_descriptors_and_endpoints_coverage(  # noqa: PLR0915
+    tmp_path: Path,
+    dummy_dist: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover remaining KAN-905 hunks in llms_txt.py, app.py, headers.py, and web_static.py."""
+    for env_name in (
+        "KANBAN_KEYRING_FILE",
+        "KB_KEYRING_PATH",
+        "KANBAN_MASTER_KEK",
+        "KB_MASTER_KEK_B64",
+        "KANBAN_AUTH_PEPPER",
+        "KB_AUTH_PEPPER_B64",
+        "KANBAN_SESSION_HMAC_KEY",
+        "KB_SESSION_HMAC_KEY_B64",
+        "KANBAN_MASTER_KEK_FILE",
+        "KANBAN_AUTH_PEPPER_FILE",
+        "KANBAN_SESSION_HMAC_KEY_FILE",
+        "KB_PUBLIC_ORIGIN",
+        "KANBAN_PUBLIC_ORIGIN",
+    ):
+        monkeypatch.delenv(env_name, raising=False)
+    clear_skill_signature_cache()
+
+    # 1. _is_valid_stat_uid win32 and root euid branches
+    fake_stat_root = SimpleNamespace(st_uid=0)
+    fake_stat_user = SimpleNamespace(st_uid=1000)
+    with monkeypatch.context() as mp:
+        mp.setattr("kanban.ops.llms_txt.sys.platform", "win32")
+        assert _is_valid_stat_uid(fake_stat_user) is True  # type: ignore[arg-type]
+    with monkeypatch.context() as mp:
+        mp.setattr("kanban.ops.llms_txt.os.geteuid", lambda: 0)
+        assert _is_valid_stat_uid(fake_stat_root) is True  # type: ignore[arg-type]
+        assert _is_valid_stat_uid(fake_stat_user) is False  # type: ignore[arg-type]
+
+    # 2. _stat_secret_file_descriptor missing file and symlink/directory branches
+    assert _stat_secret_file_descriptor(tmp_path / "does-not-exist") is None
+    sub_dir = tmp_path / "dir_not_file"
+    sub_dir.mkdir()
+    assert _stat_secret_file_descriptor(sub_dir) is None
+    real_sec = tmp_path / "real_sec"
+    real_sec.write_text("secret", encoding="ascii")
+    real_sec.chmod(0o400)
+    sym_sec = tmp_path / "sym_sec"
+    sym_sec.symlink_to(real_sec)
+    assert _stat_secret_file_descriptor(sym_sec) is None
+
+    # 3. _resolve_env_kek_descriptor: empty -> None, keyring file, and raw env vars
+    assert _resolve_env_kek_descriptor() is None
+    kr_file = tmp_path / "keyring.json"
+    kr_file.write_text("{}", encoding="ascii")
+    kr_file.chmod(0o600)
+    with monkeypatch.context() as mp:
+        mp.setenv("KANBAN_KEYRING_FILE", str(kr_file))
+        kr_desc = _resolve_env_kek_descriptor()
+        assert kr_desc is not None
+        assert kr_desc[0] == "file"
+
+    km = _make_km(seed=0x77)
+    with monkeypatch.context() as mp:
+        mp.setenv("KANBAN_MASTER_KEK", _b64url(km.master_kek))
+        assert _resolve_env_kek_descriptor() is None
+        mp.setenv("KANBAN_AUTH_PEPPER", _b64url(km.auth_pepper))
+        mp.setenv("KANBAN_SESSION_HMAC_KEY", _b64url(km.session_hmac_key))
+        env_desc = _resolve_env_kek_descriptor()
+        assert env_desc is not None
+        assert env_desc[0] == "env"
+
+    # 4. _collect_settings_origin_candidates & _collect_allowlisted_llms_origins
+    assert _collect_settings_origin_candidates(None) == []
+    custom_base_settings = Settings(
+        public_origin=None,
+        public_base_url="https://custom-base.example.org/",
+    )
+    assert "https://custom-base.example.org" in _collect_settings_origin_candidates(
+        custom_base_settings
+    )
+    ns_settings = SimpleNamespace(
+        public_origin=None,
+        public_base_url="https://ns.example.org",
+        extra_public_origins=("https://extra-ns.example.org/", "not-a-valid-url"),
+    )
+    assert _collect_settings_origin_candidates(ns_settings) == [  # type: ignore[arg-type]
+        "https://ns.example.org",
+        "https://extra-ns.example.org",
+        "not-a-valid-url",
+    ]
+    ns_no_extras = SimpleNamespace(
+        public_origin=None,
+        public_base_url="https://kanban.example",
+        extra_public_origins=None,
+    )
+    assert _collect_settings_origin_candidates(ns_no_extras) == []  # type: ignore[arg-type]
+
+    with monkeypatch.context() as mp:
+        mp.setenv("KB_PUBLIC_ORIGIN", "https://ns.example.org/")
+        allow_entries = _collect_allowlisted_llms_origins(ns_settings)  # type: ignore[arg-type]
+        canonicals = [entry[3] for entry in allow_entries]
+        assert canonicals == ["https://ns.example.org", "https://extra-ns.example.org"]
+
+    # 5. _DEFAULT_UNCONFIGURED_ORIGIN no longer bypasses allowlist when configured
+    cfg_settings = Settings(
+        web_dist=dummy_dist,
+        deployment_mode="production",
+        public_origin="https://board.example.com",
+    )
+    with pytest.raises(ProblemException) as default_bypass_exc:
+        get_llms_skills_catalog(
+            "https://kanban.example.com",
+            settings=cfg_settings,
+            key_material=km,
+        )
+    assert default_bypass_exc.value.status == 400
+    # Default origin=None resolves cleanly to configured public_origin
+    default_cat = get_llms_skills_catalog(settings=cfg_settings, key_material=km)
+    assert "https://board.example.com/llms.txt" in default_cat.onboarding_prompt
+
+    # 6. resolve_validated_llms_origin edge branches (including trusted-proxy X-Forwarded-Host)
+    empty_host_req = Request({"type": "http", "method": "GET", "path": "/", "headers": []})
+    assert resolve_validated_llms_origin(empty_host_req, settings=cfg_settings) == (
+        "https://board.example.com"
+    )
+    proxy_settings = Settings(
+        web_dist=dummy_dist,
+        deployment_mode="production",
+        public_origin="https://board.example.com",
+        trusted_proxies="127.0.0.1/32",
+    )
+    proxy_app = SimpleNamespace(state=SimpleNamespace(settings=proxy_settings))
+    ctrl_xfh_req = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "app": proxy_app,
+            "client": ("127.0.0.1", 51234),
+            "headers": [
+                (b"host", b"board.example.com"),
+                (b"x-forwarded-host", b"evil\r\n.test"),
+            ],
+        }
+    )
+    with pytest.raises(ProblemException) as ctrl_exc:
+        resolve_validated_llms_origin(ctrl_xfh_req, settings=proxy_settings)
+    assert ctrl_exc.value.status == 400
+    malformed_xfh_req = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "app": proxy_app,
+            "client": ("127.0.0.1", 51234),
+            "headers": [
+                (b"host", b"board.example.com"),
+                (b"x-forwarded-host", b"[invalid"),
+            ],
+        }
+    )
+    with pytest.raises(ProblemException) as mal_host_exc:
+        resolve_validated_llms_origin(malformed_xfh_req, settings=proxy_settings)
+    assert mal_host_exc.value.status == 400
+    synth_host_req = Request(
+        {"type": "http", "method": "GET", "path": "/", "headers": [(b"host", b"testserver")]}
+    )
+    assert resolve_validated_llms_origin(synth_host_req, settings=cfg_settings) == (
+        "https://board.example.com"
+    )
+
+    # 7. /llms-skills 200 and 503 (missing KeyMaterial), and disabled skill 404
+    app_no_km = create_app(
+        Settings(
+            web_dist=dummy_dist,
+            deployment_mode="standalone",
+            data_dir=tmp_path / "no_km_data",
+        )
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_no_km),
+        base_url="http://localhost:8080",
+    ) as client:
+        res_503 = await client.get("/llms-skills")
+        assert res_503.status_code == 503
+        assert res_503.json()["code"] == "SIGNING_KEY_UNAVAILABLE"
+
+        # Disabled skill for level_1_manual profile -> 404
+        res_disabled = await client.get(
+            "/llms-skills/kanban-workflow-setup.md?level=level_1_manual"
+        )
+        assert res_disabled.status_code == 404
+
+        # Interactive docs 200 branches in standalone mode (expose_openapi_docs=True)
+        assert (await client.get("/api/docs/docs.css")).status_code == 200
+        assert (await client.get("/api/docs")).status_code == 200
+        assert (await client.get("/api/redoc")).status_code == 200
+
+    app_no_km.state.key_material = km
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_no_km),
+        base_url="http://localhost:8080",
+    ) as client_ok:
+        res_idx = await client_ok.get("/llms-skills")
+        assert res_idx.status_code == 200
+        assert res_idx.headers.get("x-kanban-skill-key-id")
+
+    # 8. _FakeEnvSlidingWindowLimiter pops expired timestamp on existing bucket
+    lim = _FakeEnvSlidingWindowLimiter(limit=2, window_seconds=10.0, max_clients=4)
+    assert lim.check("198.51.100.7", now=1.0) == (True, 0)
+    assert lim.check("198.51.100.7", now=20.0) == (True, 0)
+
+    # 9. _ApiOauthRobotsTagMiddleware preserves pre-existing X-Robots-Tag header
+    from kanban.app import _ApiOauthRobotsTagMiddleware  # noqa: PLC0415
+
+    custom_robots_app = FastAPI()
+
+    @custom_robots_app.get("/api/v1/_test_existing_robots")
+    async def _existing_robots() -> Response:
+        return Response(
+            content="ok",
+            headers={"X-Robots-Tag": "noindex, nofollow, noarchive"},
+        )
+
+    custom_robots_app.add_middleware(_ApiOauthRobotsTagMiddleware)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=custom_robots_app),
+        base_url="http://localhost:8080",
+    ) as r_client:
+        r_rob = await r_client.get("/api/v1/_test_existing_robots")
+        assert r_rob.status_code == 200
+        assert r_rob.headers.get_list("x-robots-tag") == ["noindex, nofollow, noarchive"]
+
+    # 10. SecurityHeadersMiddleware add_oauth_cors preserves pre-existing ACAO/Vary headers
+    mw = SecurityHeadersMiddleware(FastAPI(), settings=Settings(deployment_mode="production"))
+    injected = mw._inject_security_headers(  # noqa: SLF001
+        [
+            (b"access-control-allow-origin", b"https://custom.example"),
+            (b"vary", b"Origin"),
+        ],
+        add_oauth_cors=True,
+    )
+    hdr_map = {k.lower(): v for k, v in injected}
+    assert hdr_map[b"access-control-allow-origin"] == b"https://custom.example"
+    assert hdr_map[b"vary"] == b"Origin"
+
+    # 11. PrecompressedSPAStaticApp _is_safe_path completes 4 decode iterations safely
+    static_app = PrecompressedSPAStaticApp(dist_dir=dummy_dist)
+    assert static_app._is_safe_path("/assets/a%2525252520b.js") is True  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_mcp_keys_admin_only_aal_lookup_and_fallback_workspace_provenance(
+    db_session: AsyncSession,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Verify agent keys skip activity_records lookup, fallback workspace, and error logs."""
+    clear_minted_key_aal_cache()
+    ws_id = await create_workspace(db_session, name="WS-KAN905-AAL-EDGE")
+    admin_id = await create_user(db_session, ws_id, handle="@adm905e", display_name="Adm 905 Edge")
+    await add_role_binding(db_session, ws_id, admin_id, role="SERVER_ADMIN", scope_type="server")
+    await db_session.flush()
+
+    await bind_rls_context(
+        db_session,
+        RLSContext(
+            principal_id=admin_id,
+            workspace_id=ws_id,
+            token_scopes=("session",),
+            aal_level=2,
+        ),
+    )
+
+    # 1. Agent key introspects to AAL 1 after cache clear without querying activity_records
+    _agt_rec, agt_tok = await mint_mcp_api_key(
+        db_session,
+        workspace_id=ws_id,
+        principal_id=admin_id,
+        surface="agent",
+        scopes=["agent:read"],
+        created_by_id=admin_id,
+        scope_tier="workspace",
+        owner_kind="personal_user",
+        caller_aal_level=2,
+    )
+    await db_session.commit()
+    clear_minted_key_aal_cache()
+    agt_intro = await introspect_subject_token(db_session, agt_tok, surface="agent")
+    assert agt_intro.active is True
+    assert agt_intro.aal_level == 1
+    assert agt_intro.credential_boundary is not None
+    assert agt_intro.credential_boundary.has_aal2_provenance is False
+
+    # 2. _resolve_mint_activity_workspace resolves allowed_workspace_ids, creator, GUC, and default
+    alt_ws = uuid.uuid4()
+    assert (
+        await _resolve_mint_activity_workspace(
+            db_session,
+            workspace_id=None,
+            principal_workspace_id=None,
+            allowed_workspace_ids=[alt_ws],
+            created_by_id=admin_id,
+            principal_id=admin_id,
+        )
+        == alt_ws
+    )
+    assert (
+        await _resolve_mint_activity_workspace(
+            db_session,
+            workspace_id=None,
+            principal_workspace_id=None,
+            allowed_workspace_ids=None,
+            created_by_id=admin_id,
+            principal_id=uuid.uuid4(),
+        )
+        == ws_id
+    )
+    assert (
+        await _resolve_mint_activity_workspace(
+            db_session,
+            workspace_id=None,
+            principal_workspace_id=None,
+            allowed_workspace_ids=None,
+            created_by_id=admin_id,
+            principal_id=admin_id,
+        )
+        == ws_id
+    )
+    # When app.workspace_id GUC is empty, falls back to get_default_workspace_id()
+    from sqlalchemy import text as _sql_text  # noqa: PLC0415
+
+    async with db_session.begin_nested():
+        await db_session.execute(_sql_text("SELECT set_config('app.workspace_id', '', true)"))
+        def_ws_resolved = await _resolve_mint_activity_workspace(
+            db_session,
+            workspace_id=None,
+            principal_workspace_id=None,
+            allowed_workspace_ids=None,
+            created_by_id=admin_id,
+            principal_id=admin_id,
+        )
+        assert def_ws_resolved is None or isinstance(def_ws_resolved, uuid.UUID)
+
+    # 3. DB error in _discover_candidate_aal_workspaces logs a warning (never silent swallow)
+    from sqlalchemy.exc import OperationalError  # noqa: PLC0415
+    from sqlalchemy.ext.asyncio import AsyncSession as _RuntimeAsyncSession  # noqa: PLC0415
+
+    class _FailingSession(_RuntimeAsyncSession):
+        def __init__(self) -> None:
+            pass
+
+        def begin_nested(self) -> object:  # type: ignore[override]
+            stmt = "SELECT 1"
+            cause = RuntimeError()
+            raise OperationalError(stmt, {}, cause)
+
+    caplog.set_level(logging.WARNING, logger="kanban.security.mcp_keys")
+    caplog.clear()
+    bad_sess = _FailingSession()
+    assert (
+        await _discover_candidate_aal_workspaces(
+            bad_sess,
+            workspace_id=None,
+            principal_id=admin_id,
+            allowed_workspace_ids=None,
+        )
+        == []
+    )
+    assert (
+        await _resolve_persisted_minted_aal_level(
+            bad_sess,
+            key_id=uuid.uuid4(),
+            surface="admin",
+            workspace_id=ws_id,
+            principal_id=admin_id,
+            allowed_workspace_ids=None,
+        )
+        == 1
+    )
+    assert (
+        await _resolve_mint_activity_workspace(
+            bad_sess,
+            workspace_id=None,
+            principal_workspace_id=None,
+            allowed_workspace_ids=None,
+            created_by_id=admin_id,
+            principal_id=admin_id,
+        )
+        is None
+    )
+    assert any("Failed" in rec.getMessage() for rec in caplog.records)

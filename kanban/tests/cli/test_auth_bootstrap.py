@@ -25,6 +25,7 @@ from database.testing.pg_harness import build_dsn
 from deploy.standalone.keyring import load_or_create_keyring
 from kanban.api.deps import PrincipalContext
 from kanban.app import create_app
+from kanban.auth.sessions.cookies import SESSION_COOKIE_NAME
 from kanban.auth.sessions.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, generate_csrf_token
 from kanban.auth.sessions.resolver import SessionCookieResolver
 from kanban.auth.sessions.service import SessionService
@@ -821,7 +822,7 @@ async def _assert_password_change_revokes_bearer_key(
     assert (await client.get("/api/v1/admin/mcp-keys", headers=bearer_headers_2)).status_code == 200
 
     csrf_tok = generate_csrf_token(issued.session_id, key_material.session_hmac_key)
-    client.cookies.set("kb_session", issued.cookie_val)
+    client.cookies.set(SESSION_COOKIE_NAME, issued.cookie_val)
     client.cookies.set(CSRF_COOKIE_NAME, csrf_tok)
     pw_resp = await client.post(
         "/api/v1/auth/me/password",

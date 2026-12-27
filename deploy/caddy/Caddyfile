@@ -117,7 +117,7 @@
 		}
 	}
 
-	@dot_or_encoded_traversal path_regexp (?i)(/\.|%2e|%2f|%5c|%00)
+	@dot_or_encoded_traversal path_regexp (?i)(/\.|%(?:25)*(?:2e|2f|5c|00))
 	handle @dot_or_encoded_traversal {
 		respond 404
 	}

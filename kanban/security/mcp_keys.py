@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import hmac
 import ipaddress
+import logging
 import os
 import secrets
 import threading
@@ -87,6 +88,7 @@ KEY_RANDOM_BYTES_COUNT: Final[int] = 32
 KEY_TOKEN_TOTAL_LENGTH: Final[int] = 50  # 7-char prefix + 43-char unpadded base64url
 DISPLAY_HINT_LENGTH: Final[int] = 4
 INTERNAL_AUTH_DRIFT_SECONDS: Final[int] = 300
+logger = logging.getLogger(__name__)
 _MAX_MINTED_AAL_CACHE_ENTRIES: Final[int] = 4096
 _MINTED_AAL_CACHE_LOCK = threading.Lock()
 _MINTED_KEY_AAL_CACHE: OrderedDict[uuid.UUID, int] = OrderedDict()
@@ -719,11 +721,20 @@ async def mint_mcp_api_key(  # noqa: C901, PLR0912, PLR0913, PLR0915
     session.add(key_record)
     await session.flush()
     await session.refresh(key_record)
-    key_record.minted_aal_level = minted_aal_level  # type: ignore[attr-defined]
+    key_record.minted_aal_level = minted_aal_level
     record_minted_key_aal(key_record.id, minted_aal_level)
 
-    # Emit MCP_KEY_MINTED activity with verified minted_aal_level provenance
-    ws_target = workspace_id or principal.workspace_id
+    # Emit MCP_KEY_MINTED activity with verified minted_aal_level provenance.
+    # For global/service_bot keys lacking a direct workspace_id, resolve a fallback
+    # workspace so provenance is never silently dropped.
+    ws_target = await _resolve_mint_activity_workspace(
+        session,
+        workspace_id=workspace_id,
+        principal_workspace_id=principal.workspace_id,
+        allowed_workspace_ids=allowed_workspace_ids,
+        created_by_id=created_by_id,
+        principal_id=principal_id,
+    )
     if ws_target is not None:
         await record_activity(
             session,
@@ -1501,14 +1512,19 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
         proj_set.add(project_id)
 
     clamped_mask = _clamp_capability_mask(capability_mask, default=31)
-    minted_aal = await _resolve_persisted_minted_aal_level(
-        session,
-        key_id=_key_id,
-        workspace_id=workspace_id,
-        principal_id=principal_id,
-        allowed_workspace_ids=list(allowed_workspace_ids) if allowed_workspace_ids else None,
-    )
-    effective_key_aal = minted_aal if raw_surf == "admin" else 1
+    if raw_surf == "admin":
+        minted_aal = await _resolve_persisted_minted_aal_level(
+            session,
+            key_id=_key_id,
+            surface=raw_surf,
+            workspace_id=workspace_id,
+            principal_id=principal_id,
+            allowed_workspace_ids=list(allowed_workspace_ids) if allowed_workspace_ids else None,
+        )
+        effective_key_aal = minted_aal
+    else:
+        minted_aal = _lookup_cached_minted_key_aal(_key_id) or 1
+        effective_key_aal = 1
     has_aal2_prov = raw_surf == "admin" and effective_key_aal >= REQUIRED_SERVICE_BOT_AAL
 
     boundary = CredentialBoundary(
@@ -1565,6 +1581,48 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
     )
 
 
+async def _resolve_mint_activity_workspace(  # noqa: PLR0913
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID | None,
+    principal_workspace_id: uuid.UUID | None,
+    allowed_workspace_ids: list[uuid.UUID] | None,
+    created_by_id: uuid.UUID,
+    principal_id: uuid.UUID,
+) -> uuid.UUID | None:
+    """Resolve deterministic workspace_id for persisting MCP_KEY_MINTED provenance."""
+    direct_ws = (
+        workspace_id
+        or principal_workspace_id
+        or (allowed_workspace_ids[0] if allowed_workspace_ids else None)
+    )
+    if direct_ws is not None:
+        return direct_ws
+    if created_by_id != principal_id:
+        creator = await session.get(Principal, created_by_id)
+        if creator is not None and creator.workspace_id is not None:
+            return creator.workspace_id
+    resolved_ws: uuid.UUID | None = None
+    try:
+        async with session.begin_nested():
+            raw_ws = (
+                await session.execute(text("SELECT current_setting('app.workspace_id', true)"))
+            ).scalar_one_or_none()
+            if isinstance(raw_ws, str) and raw_ws.strip():
+                parsed_ws = uuid.UUID(raw_ws.strip())
+                if parsed_ws != uuid.UUID(int=0):
+                    resolved_ws = parsed_ws
+            if resolved_ws is None:
+                def_ws = (
+                    await session.execute(text("SELECT get_default_workspace_id()"))
+                ).scalar_one_or_none()
+                if isinstance(def_ws, uuid.UUID):
+                    resolved_ws = def_ws
+    except (SQLAlchemyError, ValueError, TypeError) as exc:
+        logger.warning("Failed to resolve fallback workspace for MCP_KEY_MINTED: %s", exc)
+    return resolved_ws
+
+
 async def _discover_candidate_aal_workspaces(
     session: AsyncSession,
     *,
@@ -1572,7 +1630,7 @@ async def _discover_candidate_aal_workspaces(
     principal_id: uuid.UUID,
     allowed_workspace_ids: list[uuid.UUID] | None,
 ) -> list[uuid.UUID]:
-    """Collect candidate workspaces that may hold the key's MCP_KEY_MINTED activity record."""
+    """Collect candidate workspaces that may hold an admin key's MCP_KEY_MINTED record."""
     candidates: list[uuid.UUID] = []
     if workspace_id is not None:
         candidates.append(workspace_id)
@@ -1582,7 +1640,7 @@ async def _discover_candidate_aal_workspaces(
     if candidates:
         return candidates
 
-    with contextlib.suppress(Exception):
+    try:
         async with session.begin_nested():
             ws_rows = (
                 await session.execute(
@@ -1599,18 +1657,30 @@ async def _discover_candidate_aal_workspaces(
                 ).scalar_one_or_none()
                 if isinstance(def_ws, uuid.UUID):
                     candidates.append(def_ws)
+    except (SQLAlchemyError, ValueError, TypeError) as exc:
+        logger.warning("Failed to discover candidate workspaces for admin key AAL lookup: %s", exc)
     return candidates
 
 
-async def _resolve_persisted_minted_aal_level(
+async def _resolve_persisted_minted_aal_level(  # noqa: PLR0913
     session: AsyncSession,
     *,
     key_id: uuid.UUID,
+    surface: str = "admin",
     workspace_id: uuid.UUID | None,
     principal_id: uuid.UUID,
     allowed_workspace_ids: list[uuid.UUID] | None,
 ) -> int:
-    """Resolve persisted verified minted_aal_level from cache or immutable activity_records."""
+    """Resolve persisted verified minted_aal_level for admin keys from cache or activity_records.
+
+    Only admin-surface keys query ``activity_records`` on cache miss; non-admin surfaces
+    always return AAL 1 without querying. Admin principals hold SERVER_ADMIN, WORKSPACE_ADMIN,
+    or project capability satisfying ``activity_records_select_rls``; any unexpected DB/RLS
+    error logs a warning and fails closed to AAL 1 rather than silently elevating.
+    """
+    if surface != "admin":
+        return 1
+
     cached = _lookup_cached_minted_key_aal(key_id)
     if cached is not None:
         return cached
@@ -1627,7 +1697,7 @@ async def _resolve_persisted_minted_aal_level(
     )
 
     for ws_cand in candidate_workspaces:
-        with contextlib.suppress(Exception):
+        try:
             async with session.begin_nested():
                 prev_row = (
                     await session.execute(
@@ -1674,6 +1744,13 @@ async def _resolve_persisted_minted_aal_level(
                 if audit_row is not None and audit_row[0] is not None:
                     parsed_aal = int(str(audit_row[0]).strip())
                     return record_minted_key_aal(key_id, parsed_aal)
+        except (SQLAlchemyError, ValueError, TypeError) as exc:
+            logger.warning(
+                "Failed persisted minted_aal_level lookup for admin key %s in workspace %s: %s",
+                key_id,
+                ws_cand,
+                exc,
+            )
     return 1
 
 

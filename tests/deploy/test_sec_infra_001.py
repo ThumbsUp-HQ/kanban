@@ -1599,12 +1599,27 @@ def test_kan905_caddyfile_edge_parity() -> None:
     assert env_idx < dot_idx < spa_idx
     assert robots_idx < dot_idx
     assert openapi_idx < dot_idx
-    assert re.search(
-        r"@dot_or_encoded_traversal\s+path_regexp\s+\(\?i\)\(/\\.\|%2e\|%2f\|%5c\|%00\)\s+"
+    dot_match = re.search(
+        r"@dot_or_encoded_traversal\s+path_regexp\s+"
+        r"(\(\?i\)\(/\\.\|%\(\?:25\)\*\(\?:2e\|2f\|5c\|00\)\))\s+"
         r"handle\s+@dot_or_encoded_traversal\s*\{\s*respond\s+404\s*\}",
         active,
         re.DOTALL,
     )
+    assert dot_match is not None
+    edge_regex = re.compile(dot_match.group(1))
+    for blocked_path in (
+        "/.git/HEAD",
+        "/%2egit/HEAD",
+        "/%252egit/HEAD",
+        "/%25252egit/HEAD",
+        "/assets/%25252f..%25252findex.html",
+        "/assets/%25255csecret",
+        "/%252500index",
+    ):
+        assert edge_regex.search(blocked_path) is not None, f"Caddy missed {blocked_path}"
+    for safe_path in ("/assets/app.js", "/projects/KAN-905", "/"):
+        assert edge_regex.search(safe_path) is None, f"Caddy falsely blocked {safe_path}"
 
     mcp_match = re.search(r"handle\s+@mcp\s*\{([^}]*)\}", active, re.DOTALL)
     assert mcp_match is not None

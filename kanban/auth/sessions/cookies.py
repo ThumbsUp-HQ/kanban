@@ -352,12 +352,27 @@ def _is_verified_loopback_or_test_request(request: object) -> bool:
     return False
 
 
+def _resolve_deployment_mode(request: object | None) -> str | None:
+    """Resolve effective deployment_mode from env or request.app.state.settings."""
+    for env_key in ("KB_DEPLOYMENT_MODE", "KANBAN_DEPLOYMENT_MODE"):
+        raw_mode = os.environ.get(env_key)
+        if raw_mode is not None and raw_mode.strip():
+            return raw_mode.strip().lower()
+    state = _get_app_state(request)
+    settings_obj = getattr(state, "settings", None) if state is not None else None
+    raw_settings_mode = getattr(settings_obj, "deployment_mode", None)
+    if isinstance(raw_settings_mode, str) and raw_settings_mode.strip():
+        return raw_settings_mode.strip().lower()
+    return None
+
+
 def allow_insecure_http_cookies(request: object | None = None) -> bool:
-    """Return True only when non-Secure fallback cookies are explicitly opted in or on loopback.
+    """Return True only when non-Secure fallback cookies are opted in or standalone loopback.
 
     Fails closed by default whenever request is None, HTTPS is active (direct, trusted proxy,
-    or configured https:// public_origin), or the request arrives on a non-loopback host/peer
-    without explicit KB_ALLOW_INSECURE_HTTP_COOKIES=1 opt-in.
+    or configured https:// public_origin), deployment_mode is 'production' without explicit
+    KB_ALLOW_INSECURE_HTTP_COOKIES=1 opt-in (even on loopback), or the request arrives on a
+    non-loopback host/peer without explicit opt-in.
     """
     if request is None:
         opt_in = _resolve_insecure_cookie_opt_in(None)
@@ -368,6 +383,8 @@ def allow_insecure_http_cookies(request: object | None = None) -> bool:
     if opt_in is True:
         return True
     if opt_in is False:
+        return False
+    if _resolve_deployment_mode(request) == "production":
         return False
     return _is_verified_loopback_or_test_request(request)
 

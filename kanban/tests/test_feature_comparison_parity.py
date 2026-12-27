@@ -473,7 +473,18 @@ def test_privacy_pledge_callout_present() -> None:
         assert path.exists(), f"Missing {path}"
         text = path.read_text(encoding="utf-8")
         assert verbatim_pledge in text, f"Missing verbatim privacy pledge in {path}"
-        assert "connect-src 'self' wss:" in text, f"Missing CSP connect-src explanation in {path}"
+        assert "connect-src 'self' wss://<authority>" in text, (
+            f"Missing CSP connect-src explanation in {path}"
+        )
+        assert "'self'` baseline fallback" in text, (
+            f"Missing strict 'self' baseline fallback explanation in {path}"
+        )
+        assert "'self' wss:`" not in text, (
+            f"Stale wildcard wss: baseline fallback remains in {path}"
+        )
+        assert "connect-src 'self' wss:`)" not in text, (
+            f"Stale wildcard wss: baseline fallback remains in {path}"
+        )
 
 
 def test_no_unicode_dashes() -> None:
