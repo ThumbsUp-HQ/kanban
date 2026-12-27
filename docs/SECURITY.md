@@ -155,7 +155,7 @@ Every cryptographic secret, authentication credential, tenant data structure, an
 Every network port, IPC socket, CLI entry point, and execution harness is categorized into an authoritative tier with explicit authentication, authorization, and isolation invariants:
 
 ### E1 - Reverse Proxy Boundary
-- **Code & Config:** `deploy/caddy/Caddyfile`, `deploy/standalone/Caddyfile`, `kanban/web_static.py`, `kanban/ops/fake_env_decoy.py`
+- **Code & Config:** `deploy/caddy/Caddyfile`, `kanban/web_static.py`, `kanban/ops/fake_env_decoy.py`
 - **Network Interfaces:** External TCP :443 (HTTPS / WSS / HTTP/3), External TCP :8444 (Dedicated Runner mTLS).
 - **Security Invariants:**
   - TLS 1.3 mandatory with modern cipher suites.

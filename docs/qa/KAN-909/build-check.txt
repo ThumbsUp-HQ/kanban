@@ -1,26 +1,15 @@
-=== 1. sync_wiki_bundle ===
-$ uv run python -m scripts.sync_wiki_bundle
-Successfully synchronized 32 wiki chapters into kanban/web/src/features/docs-center/wikiManifest.ts (681031 bytes, 184 images copied to kanban/web/public/docs-images).
-EXIT=0
-=== 2. check_docs_taxonomy ===
-$ uv run python -m scripts.check_docs_taxonomy
-Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
-OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
-EXIT=0
-=== 3. ruff check ===
-$ uv run ruff check scripts/sync_wiki_bundle.py scripts/check_docs_taxonomy.py scripts/ci/sync_dockerhub_readme.py scripts/tests/test_sync_wiki_bundle.py kanban/tests/test_feature_comparison_parity.py kanban/tests/test_wiki_bundle_sync.py kanban/tests/docs/test_wiki_media_audit.py kanban/tests/docs/test_first_run_onboarding.py
+# Verification Commit: 0a2496cbc562c1b1d385862d7879be5ee752fa11
+# Worktree: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan909-886-07ef856b
+# External Wiki Copy: /tmp/kan909-886-wiki-bc (branch fix/kan909-886-wiki-sync @ 830f575)
+
+$ KANBAN_WIKI_PATH=/tmp/kan909-886-wiki-bc make check
+uv run ruff check .
 All checks passed!
-EXIT=0
-=== 4. ruff format --check ===
-$ uv run ruff format --check scripts/sync_wiki_bundle.py scripts/check_docs_taxonomy.py scripts/ci/sync_dockerhub_readme.py scripts/tests/test_sync_wiki_bundle.py kanban/tests/test_feature_comparison_parity.py kanban/tests/test_wiki_bundle_sync.py kanban/tests/docs/test_wiki_media_audit.py kanban/tests/docs/test_first_run_onboarding.py
-8 files already formatted
-EXIT=0
-=== 5. mypy ===
-$ uv run mypy scripts/sync_wiki_bundle.py scripts/check_docs_taxonomy.py scripts/ci/sync_dockerhub_readme.py
-Success: no issues found in 3 source files
-EXIT=0
-=== 6. lint-imports ===
-$ uv run lint-imports
+uv run ruff format --check .
+4805 files already formatted
+uv run mypy
+Success: no issues found in 1936 source files
+uv run lint-imports
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -36,35 +25,25 @@ $ uv run lint-imports
 Contracts
 ---------
 
-Analyzed 1691 files, 7688 dependencies.
+Analyzed 1699 files, 7761 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
 mcp forbidden from importing database KEPT (106 ignored imports)
 
 Contracts: 2 kept, 0 broken.
+uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan909-886-07ef856b/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+uv run python -m scripts.check_docs_taxonomy
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan909-886-07ef856b/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /tmp/kan909-886-wiki-bc)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+uv run python -m database.migrations.cli check-migrations --static-only
+OK: All 136 migrations valid. Single head: p6_69_harden_system_settings_and_rls_gucs
 EXIT=0
-=== 7. pnpm typecheck ===
-$ pnpm --dir kanban/web typecheck
 
-> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web
-> tsc -b --noEmit
-
-EXIT=0
-=== 8. pnpm lint ===
-$ pnpm --dir kanban/web lint
-
-> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web
-> eslint . --max-warnings 0
-
-EXIT=0
-=== 9. eslint edited e2e specs ===
-$ pnpm --dir kanban/web exec eslint --max-warnings 0 e2e/docs/docs-parity-kan909.spec.ts e2e/docs/feature-comparison-telemetry.spec.ts
-EXIT=0
-=== 10. pnpm build ===
 $ pnpm --dir kanban/web build
 
-> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan909-886-07ef856b/kanban/web
 > tsc -b && vite build
 
 vite v8.3.8 building client environment for production...
@@ -72,30 +51,15 @@ transforming...
 ✓ 834 modules transformed.
 rendering chunks...
 computing gzip size...
-dist/index.html                             0.52 kB │ gzip:     0.31 kB
+dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
-dist/assets/index-CmW92SCD.css            935.38 kB │ gzip:   130.80 kB
-dist/assets/index-Dhf6TyyQ.js           3,668.57 kB │ gzip: 1,006.83 kB
+dist/assets/index-r46Hkv9u.css            942.99 kB │ gzip:   132.13 kB
+dist/assets/index-b6Vm3MS2.js           3,695.61 kB │ gzip: 1,013.92 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.64s
-EXIT=0
-=== 11. check_no_dashes --all ===
-$ python3 scripts/check_no_dashes.py --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-EXIT=0
-=== 12. secret_scan_gate --full-history ===
-$ python3 scripts/ci/secret_scan_gate.py --full-history
-SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
-EXIT=0
-=== 9b. eslint updated docs-parity-kan909.spec.ts ===
-$ pnpm --dir kanban/web exec eslint --max-warnings 0 e2e/docs/docs-parity-kan909.spec.ts e2e/docs/feature-comparison-telemetry.spec.ts
-EXIT=0
-=== 13. secret_scan_gate --staged ===
-$ python3 scripts/ci/secret_scan_gate.py --staged
-SECRET GATE PASSED (staged diff): 0 un-allowlisted secrets detected.
+✓ built in 1.34s
 EXIT=0

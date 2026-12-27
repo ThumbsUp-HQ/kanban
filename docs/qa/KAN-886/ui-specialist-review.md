@@ -1,54 +1,33 @@
-# Docs/UX Specialist Review (Round 2): KAN-886
+Status: APPROVED
 
-- **Ticket:** `KAN-886` (`[KB-DOCS-NONGOAL-TELEMETRY-AUDIT]` Round 2 Remediation)
-- **Worktree / Commit:** `swarm-b-docs-6dec15ff` (`b0be4b11d2376c49b0520ccbf87b82645953a151`)
-- **Reviewer Role:** `ux-architect` (ArchitectUX, read-only `read_file` sandbox)
-- **Deferred `merge-ci` Scope:** External wiki commit & push (`thumbs-up-kanban.wiki/Feature-Comparison.md`) and visual `ui-designer` sign-off on `KAN-886` PNGs will execute once after `b-a11y` merges CSS fixes and `merge-ci` recaptures screenshots.
+# KAN-886 UI Specialist Review (Refreshed Verification)
 
-## Round 1 Blocking Defects Confirmation
+- **Reviewer:** `ui-designer` (native custom subagent)
+- **Worktree / Commit:** `swarm-b-kan909-886-07ef856b` @ `40dbf70b9601b4656436e438a49615fffc2b0b78` (verification packet cites source commit `0a2496cbc562c1b1d385862d7879be5ee752fa11`)
+- **External Wiki Stage:** `fix/kan909-886-wiki-sync` @ `830f575` (parent `ffad214fa93bc54a1514e842167241cecfa4a979`, awaiting `@integrator` apply and push)
 
-1. **`docs/qa/KAN-886/message-to-reality-checker.md` citation path parity - RESOLVED:**
-   - `docs/qa/KAN-886/message-to-reality-checker.md:23` now matches `docs/qa/KAN-886/telemetry-research-citations.md` 1:1:
-     - `makeplane/plane@6f1405541db8882ba343e8cf428ad1f56568735c`: `apps/api/plane/license/models/instance.py#L34-L35`, `apps/api/plane/utils/otlp_endpoints.py#L19`, `apps/api/plane/license/bgtasks/telemetry_metrics.py#L80-L81`.
-     - `BloopAI/vibe-kanban@09576b3e6589abe3ee11d090fc1abd506bc39272`: `README.md#L118-L119`, `Dockerfile#L5-L13,L37-L47`, `packages/web-core/package.json#L45-L46,L75`.
-     - `openai/symphony@be10a1b79df723d6d7612b5651c8522704dafb2e`: `SPEC.md` Sections 3.1 & 13.5, `elixir/mix.exs`.
-2. **Prose wording & `connect-src` cross-doc alignment - RESOLVED:**
-   - `docs/qa/KAN-886/message-to-reality-checker.md:15` accurately describes `README.md:384-397` as a prose sentence under `## Honest Scope and Intentional Non-Goals`.
-   - `README.md:12` privacy pledge now aligns with `docs/FEATURE_COMPARISON.md:137,168`: `connect-src 'self' wss://<authority>` when `KB_PUBLIC_ORIGIN` is configured, `'self' wss:` baseline fallback.
-3. **`docs/qa/KAN-886/build-check.txt` exact CLI commands & exit codes - RESOLVED:**
-   - `docs/qa/KAN-886/build-check.txt:1-101` records all 13 explicit `$ <command>` invocations (plus `9b`) with individual `EXIT=0` codes, including `pnpm --dir kanban/web lint`, `eslint --max-warnings 0` on both edited E2E specs, `check_no_dashes.py --all`, and `secret_scan_gate.py` (`--full-history` and `--staged`).
-4. **`docs/qa/KAN-886/test-results.json` isolation - RESOLVED:**
-   - `docs/qa/KAN-886/test-results.json:1-518` confirms an isolated Playwright run strictly executing `e2e/docs/feature-comparison-telemetry.spec.ts` across `desktop`, `tablet-portrait`, and `mobile` with `"expected": 6, "skipped": 0, "unexpected": 0, "flaky": 0`.
+## Verification Summary
+- **Citations & Rubric Verified (`docs/qa/KAN-886/telemetry-research-citations.md`):**
+  - **Jira (`✅`):** Verbatim Atlassian Privacy Policy (`Information we collect automatically`) and Data Center `Basic` / `Advanced` / `Disabled` sharing excerpts present.
+  - **GitHub (`✅`):** Verbatim GitHub Privacy Statement, `gh` CLI (`GH_TELEMETRY=false`, `DO_NOT_TRACK=true`, skipped on GHES), and GHES `3.19+` default local OpenTelemetry (`collectd` retired in `3.23`) excerpts present.
+  - **Businessmap (`✅`):** Verbatim Privacy Policy scope (web/mobile apps, Microsoft/Google add-ins, MCP server) plus Google Analytics / HubSpot / Cookiebot excerpts present.
+  - **Linear (`README.md`):** Verbatim Privacy Policy excerpts (`Web Analytics`, `Cookies and Opt-Out`, `Do Not Track`) present.
+  - **Vibe Kanban (`⚠️`):** Pinned-SHA `09576b3e` `Dockerfile` (`POSTHOG_API_KEY`, `POSTHOG_API_ENDPOINT`, `SENTRY_DSN`), `packages/web-core/package.json`, and disabled runtime init guards (`crates/utils/src/sentry.rs`, `crates/services/src/services/analytics.rs`, `local-web` / `remote-web` `Bootstrap.tsx`) quoted verbatim.
+  - **Codebeamer (`✅` under Rule #1):** Verbatim PTC Codebeamer AI Help Center quote proves daily outbound transmission of aggregate `AI Users` telemetry (no usernames or emails) to the PTC SaaS platform for compliance verification, cleanly distinguishing local core System Monitoring and customer-operated OTel export.
+  - **`👍kanban` (`❌`) & `OpenAI Symphony` (`❌`):** Actual `kanban/security/headers.py:55-72,168-190` (`connect-src 'self';` baseline fallback) and `kanban/settings.py:598-610` quoted accurately; `SPEC.md` and `elixir/mix.exs` verified for Symphony.
+- **Packet & Gate Artifacts Reviewed:**
+  - `docs/qa/KAN-886/git-diff.patch` (415 lines, strictly ticket-scoped), `docs/qa/KAN-886/wiki-diff.patch` (15 lines, `Feature-Comparison.md` 1:1 parity), `docs/qa/KAN-886/wiki-sync-proof.txt`, `docs/qa/KAN-886/unit-test-results.txt` (`87 passed`, `EXIT=0`), `docs/qa/KAN-886/build-check.txt` (`make check` + `pnpm --dir kanban/web build`, `EXIT=0`), `docs/qa/KAN-886/message-to-reality-checker.md`, and `docs/qa/KAN-886/changed-files-manifest.txt`.
+  - `docs/qa/KAN-886/test-results.json` confirms isolated execution of `e2e/docs/feature-comparison-telemetry.spec.ts` across `desktop`, `tablet-portrait`, and `mobile`.
 
-## Non-Blocking Note
+## Visual Spot-Check (16/24 PNGs inspected directly)
+- **Matrix `thead` & Row 7 Parity (`01-sec6-telemetry-non-goals-light-{desktop,mobile}.png`, `05-sec6-telemetry-non-goals-dark-{desktop,mobile}.png`):** Full `thead` vendor headers clearly visible above all 7 rows in both Light and Dark themes (`❌ | ✅ | ✅ | ✅ | ⚠️ | ❌ | ✅ | ✅`); crisp icon alignment, spacing, and contrast.
+- **Dedicated Mobile Column Scrolling (`02-sec6-telemetry-cols-4-6-light-mobile.png`, `02-sec6-telemetry-cols-7-8-light-mobile.png`, `02-sec6-telemetry-col-9-light-mobile.png`):** `128px` sticky Col 1 and `thead` headers stay visible on every frame: `Plane` `✅` / `GitHub` `✅` / `Vibe Kanban` `⚠️`; `OpenAI Symphony` `❌` / `Businessmap` `✅`; and `Codebeamer` `✅` are each cleanly isolated, aligned, and verified against their captions.
+- **Mobile Routing Splits (`03-sec6-routing-row-7-col-3-light-mobile.png`, `03-sec6-routing-row-7-col-4-light-mobile.png`):** Both Col 3 (`OpenTelemetry Collector`, `Prometheus + Grafana`, `Umami`, `Plausible CE`, `Datadog`, `PostHog Cloud`, `Sentry SaaS`) and Col 4 (`connect-src 'self' wss://<authority>`, `KB_PUBLIC_ORIGIN`, `KB_AIR_GAP_MODE=true`) wrap cleanly into multi-line legible prose.
+- **Mobile FAQ Bottom (`04-faq-telemetry-nuances-bottom-light-mobile.png`):** Displays Businessmap, Codebeamer AI daily telemetry, Vibe Kanban (`SENTRY_DSN` + disabled init guards), `OpenAI Symphony` (`❌`), and `👍kanban` (`❌`) cleanly in frame.
+- **Dark-Mode Routing & FAQ (`06-sec6-routing-row-7-dark-{desktop,tablet-portrait,mobile}.png`, `07-faq-telemetry-nuances-dark-{desktop,tablet-portrait,mobile}.png`):** Clean contrast, zero literal backticks inside hyperlinks, clamped mobile outlines inside `390px`, `👍kanban` intact on tablet FAQ, and full updated copy (`Basic`/`Advanced`/`Disabled`, `GHES 3.19+`, `Codebeamer AI`, `SENTRY_DSN`) legible across breakpoints.
 
-- Symmetric telemetry rubric (`OpenAI Symphony` `❌`, `👍kanban` `❌`, `Vibe Kanban` `⚠️`), external wiki SHA-256 sync, and zero Unicode dashes remain intact; visual `ui-designer` review of the recaptured 15 PNGs remains gated on `merge-ci` after `b-a11y` merges CSS fixes.
-
-**KAN-886 Verdict: `APPROVED`**
-
----
-
-# UI Specialist Review (Round 5): KAN-886
-
-**Reviewer:** `ui-designer` (native custom subagent)
-**Worktree:** `swarm-merge-ci-f6cc644c`
-**Verdict:** `APPROVED`
-
-## Artifacts Inspected
-- `docs/qa/KAN-886/screenshots/03-sec6-routing-row-7-cols-3-4-light-mobile.png`
-- `docs/qa/KAN-886/screenshots/02-sec6-telemetry-cols-7-9-light-mobile.png`
-- `docs/qa/KAN-886/screenshots/04-faq-telemetry-nuances-light-mobile.png`
-
-## Round 4 Blocker Confirmed Resolved
-1. **Mobile Routing Table Prose Wrapping (`03-sec6-routing-row-7-cols-3-4-light-mobile.png`):** Resolved. Rows 4-7 wrap cleanly as readable multi-line mobile text with zero blank rows and crisp spacing. Row 7 Column 4 (highlighted by `#1`) displays the full guidance in frame: `Keep 👍kanban zero-telemetry (connect-src 'self' wss://<authority> via KB_PUBLIC_ORIGIN and KB_AIR_GAP_MODE=true); collect infrastructure metrics at your reverse proxy or container host via OpenTelemetry/Prometheus, or self-host Umami/Plausible behind your own domain if web analytics are required.`
-2. **Accurate Scrolled Captions Verified:**
-   - `02-sec6-telemetry-cols-7-9-light-mobile.png`: Sticky `128px` Col 1 (`Telemetry & Usage Data Collection`) + `OpenAI Symphony` (`❌`, `#1`) + `Businessmap` (`✅`) are cleanly visible and aligned; caption accurately specifies `Cols 7-8` (`Col 9 sits right of 390px`).
-   - `04-faq-telemetry-nuances-light-mobile.png`: Clean framing below sticky mobile header; caption accurately specifies `(Jira, Plane, GitHub in frame)`.
-
-## Non-Blocking Notes (Carried Forward as Future Polish Only)
-- Badge `1` slightly touches `"provals."` in `03-sec6-routing-row-7-cols-3-4-light-mobile.png` and `"ound"` in `04-faq-telemetry-nuances-light-mobile.png`.
-- Minor mid-token/brand wraps remain on tablet/mobile (`connect-src` / `'self' wss://<authority>` in `03-sec6-routing-row-7-cols-3-4-light-mobile.png`, `/god-` / `mode` in `04-faq-telemetry-nuances-light-mobile.png`, and `👍` / `kanban` in `04-faq-telemetry-nuances-light-tablet-portrait.png`).
-
----
-
-**`KAN-909` `05-config-reference-cols-3-4-dark-mobile.png` Sanity Confirmation:** **PASS** - all four `/run/secrets/*` `Default` pills (`kanban_db_password`, `kanban_migrator_password`, `kanban_master_kek`, `kanban_valkey_password`) render cleanly with high dark-mode contrast and zero sticky obstruction, while the starting edge of Column 4 (`Description`) peeks visibly under the right scroll-fade cue. (`KAN-909` remains `APPROVED`.)
+## Non-Blocking Follow-Up Notes
+- `docs/qa/KAN-886/test-results.json` starts with 3 pnpm stdout banner lines before the JSON object; strict JSON parsers must skip lines 1-3.
+- Cosmetic annotation overlap: on `04-faq-telemetry-nuances-bottom-light-mobile.png`, the tall `li` highlight box and badge `1` overlap the sticky header because the bullet originates above the fold; badge `1` also sits close to `"bound"` / `"outbound"` on `07-faq-telemetry-nuances-*`.
+- Minor single-character wrap `analytics.r` / `s` inside `04-faq-telemetry-nuances-bottom-light-mobile.png` remains readable.
+- External wiki commit `830f575` is queued for `@integrator` apply and push to `ThumbsUp-HQ/kanban.wiki.git`.

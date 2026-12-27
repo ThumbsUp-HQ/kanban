@@ -162,12 +162,15 @@ export async function annotatedScreenshot(
       container.style.setProperty('z-index', '2147483647');
 
       for (const b of evaluatedBoxes) {
-        // Outline box
+        // Outline box (clamped inside viewport edges so wide mobile table rows never clip right)
+        const clampedLeft = Math.max(0, b.x);
+        const clampedRight = Math.min(window.innerWidth - 2, b.x + b.width);
+        const clampedWidth = Math.max(0, clampedRight - clampedLeft);
         const outline = document.createElement('div');
         outline.style.setProperty('position', 'absolute');
-        outline.style.setProperty('left', `${String(b.x)}px`);
+        outline.style.setProperty('left', `${String(clampedLeft)}px`);
         outline.style.setProperty('top', `${String(b.y)}px`);
-        outline.style.setProperty('width', `${String(b.width)}px`);
+        outline.style.setProperty('width', `${String(clampedWidth)}px`);
         outline.style.setProperty('height', `${String(b.height)}px`);
         outline.style.setProperty('border', '2px solid #e11d48');
         outline.style.setProperty('box-sizing', 'border-box');

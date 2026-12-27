@@ -445,7 +445,7 @@ Content-Security-Policy:
   style-src 'self';
   img-src 'self' blob: data:image/png data:image/webp;
   font-src 'self';
-  connect-src 'self' wss:;
+  connect-src 'self'; -- narrowed baseline; build_csp_policy adds wss://<authority> when KB_PUBLIC_ORIGIN is configured (and ws://<authority> for http://)
   media-src 'self';
   object-src 'none';
   base-uri 'none';
@@ -1007,7 +1007,7 @@ CREATE TABLE agent_definitions (
     cli_args_json           JSONB NOT NULL DEFAULT '[]'::jsonb, -- Validated argv array; NEVER sh -c
     remote_runner_pool_slug TEXT,
     repo_access_mode        TEXT NOT NULL DEFAULT 'none' CHECK (repo_access_mode IN ('none', 'bare_git_tools', 'ro_vfs_mount')),
-    mcp_allowed_tools       TEXT[] NOT NULL DEFAULT ARRAY['search_tickets','read_ticket','search_knowledge','read_doc'],
+    mcp_allowed_tools       TEXT[] NOT NULL DEFAULT ARRAY['search_tickets','read_ticket','search_knowledge','read_doc'], -- InAppSdkHarness read aliases; external /mcp/docs consolidates to search/create/update
     system_instructions_md  TEXT NOT NULL DEFAULT '',
     timeout_ms              INTEGER NOT NULL DEFAULT 60000 CHECK (timeout_ms BETWEEN 1000 AND 3600000),
     UNIQUE (workspace_id, slug)
