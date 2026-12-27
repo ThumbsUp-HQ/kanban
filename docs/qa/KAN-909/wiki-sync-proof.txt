@@ -1,22 +1,38 @@
-commit ffad214fa93bc54a1514e842167241cecfa4a979
-Author: Adam Outler <adamoutler@gmail.com>
-Date:   Sat Dec 26 14:47:22 2026 -0500
+# External Wiki Sync Proof - KAN-909 & KAN-886
 
-    docs(wiki): sync KAN-909 parity, Configuration-Value-Reference & KAN-886 telemetry rubric
+External Wiki Repository: ssh://git@192.168.1.100:2223/ThumbsUp-HQ/kanban.wiki.git
+Note: thumbs-up-kanban.wiki/ is a separate git repository (gitignored in main repo at .gitignore:39).
+      Changes were NOT pushed directly from this share worktree.
 
- Automating-Workflows-and-QA-Gates.md          |  16 ++--
- Configuration-Value-Reference.md              |  87 ++++++++++++++++++
- Connecting-Coding-Agents-via-MCP.md           |  20 ++---
- Feature-Comparison.md                         |  10 +--
- Home.md                                       |   4 +-
- How-Agent-Leases-and-Secret-Scanning-Work.md  |   8 +-
- Keyboard-Shortcuts-and-Command-Palette.md     |   2 +-
- MCP-Tools-and-Commands.md                     | 124 +++++++++-----------------
- Multi-Container-and-5-Network-Architecture.md |  16 ++--
- Security-Architecture-and-Threat-Model.md     |  21 +++--
- System-Health-and-Troubleshooting.md          |   1 +
- Tickets-Subtasks-and-Activity.md              |   2 +-
- Using-AI-Agents-and-Runners.md                |  10 +--
- Workspace-Project-and-Admin-Settings.md       |  17 ++--
- _Sidebar.md                                   |   2 +-
- 15 files changed, 196 insertions(+), 144 deletions(-)
+Scratch Wiki Checkout (ready for @integrator apply & push):
+  Path:   /home/adamoutler/.gemini/antigravity-cli/brain/e68feedb-495e-44e0-a697-39b3b5ab61e6/scratch/thumbs-up-kanban.wiki
+  Branch: fix/kan909-886-wiki-sync
+  Commit: 830f575 (parent: ffad214fa93bc54a1514e842167241cecfa4a979)
+  Status: ## fix/kan909-886-wiki-sync (clean working tree)
+
+Patch Artifacts:
+  - docs/qa/KAN-909/wiki-diff.patch (all 6 modified wiki chapters, 12 insertions, 12 deletions)
+  - docs/qa/KAN-886/wiki-diff.patch (Feature-Comparison.md hunk, 2 insertions, 2 deletions)
+
+Integrator Push Command:
+  git -C /home/adamoutler/kanban/thumbs-up-kanban.wiki apply <repo>/docs/qa/KAN-909/wiki-diff.patch
+  git -C /home/adamoutler/kanban/thumbs-up-kanban.wiki commit -am "docs(wiki): fix CSP fallback, agent/repo bounds, 136 migrations, Codebeamer/Vibe citations (KAN-909, KAN-886)"
+  git -C /home/adamoutler/kanban/thumbs-up-kanban.wiki push origin main
+
+Modified Wiki Chapters (6 files):
+  - Automating-Workflows-and-QA-Gates.md (repo_read_file 800 lines / 64 KiB, repo_view_image 5 MiB / 16 images / 16 MiB, MAX_TURNS_LIMIT=12, MAX_TOOL_CALLS_LIMIT=80, 256 KiB output, /mcp/docs vs in-process read aliases)
+  - Feature-Comparison.md (1:1 parity with docs/FEATURE_COMPARISON.md: strict connect-src 'self' fallback, GitHub GHES 3.19+, Codebeamer AI daily telemetry, Vibe Kanban SENTRY_DSN + disabled init guards)
+  - Multi-Container-and-5-Network-Architecture.md (136 Alembic single-head migrations matching p6_69_harden_system_settings_and_rls_gucs)
+  - Security-Architecture-and-Threat-Model.md (removed nonexistent deploy/standalone/Caddyfile)
+  - Using-AI-Agents-and-Runners.md (MAX_CHAT_IMAGES=16, MAX_IMAGE_BASE64_CHARS=7,000,000, read_timeout_s 1.0..3600.0, /mcp/docs vs in-process read aliases)
+  - Workspace-Project-and-Admin-Settings.md (clarified mcp_allowed_tools in-process aliases vs /mcp/docs search/create/update)
+
+Generated Offline Bundle (excluded from ticket git-diff.patch to keep patches compact and avoid giant blob truncation):
+  - kanban/web/src/features/docs-center/wikiManifest.ts (regenerated via scripts/sync_wiki_bundle.py)
+  - Output: Successfully synchronized 32 wiki chapters into kanban/web/src/features/docs-center/wikiManifest.ts (681849 bytes, 184 images copied to kanban/web/public/docs-images).
+
+Taxonomy Audit Output:
+  $ uv run python -m scripts.check_docs_taxonomy --wiki-dir /tmp/kan909-886-wiki
+  OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+
+Source Repo Commit: 0a2496cbc562c1b1d385862d7879be5ee752fa11

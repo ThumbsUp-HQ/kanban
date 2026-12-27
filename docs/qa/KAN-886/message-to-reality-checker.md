@@ -1,7 +1,9 @@
-# KAN-886 Reality-Checker Verification Packet (Round 2 Remediation)
+# KAN-886 Reality-Checker Verification Packet (Round 3 Remediation)
 
 **Ticket:** KAN-886 - Research Built-In Telemetry/Data Collection Across Compared Platforms & Add Data Collection Row to Intentional Non-Goals
-**Verification Date:** `2026-12-26`
+**Verification Date:** `2026-12-27`
+**Source Commit:** `0a2496cbc562c1b1d385862d7879be5ee752fa11`
+**External Wiki Commit (staged in scratch clone):** `fix/kan909-886-wiki-sync` @ `830f575` (parent `ffad214`)
 
 ## Turn-1 Primary Source Files
 
@@ -9,45 +11,43 @@ All 5 Turn-1 rows point to non-QA repository files with `<80`-line slices:
 
 | File Path | Line Range | What to Verify |
 | :--- | :--- | :--- |
-| `docs/FEATURE_COMPARISON.md` | `L135-L168` | Narrowed `connect-src 'self' wss://<authority>` CSP wording (`KB_PUBLIC_ORIGIN`), symmetric Competitor Telemetry FAQ bullet, Section 6 Row 7 (`❌` on both `👍kanban` and `OpenAI Symphony`, `⚠️` on `Vibe Kanban`), and Routing Row 7 |
-| `kanban/tests/test_feature_comparison_parity.py` | `L252-L280` | `assert len(section6_rows) == 7`, symmetric `sec6_by_name["Telemetry & Usage Data Collection"] == ["❌", "✅", "✅", "✅", "⚠️", "❌", "✅", "✅"]`, and `wss://<authority>` / `KB_PUBLIC_ORIGIN` assertions |
-| `kanban/web/e2e/docs/feature-comparison-telemetry.spec.ts` | `L18-L95` | Playwright E2E assertions verifying Section 6 Row 7 cells (`👍kanban` `❌`, `Vibe Kanban` `⚠️`, `OpenAI Symphony` `❌`), mobile horizontal scroll for columns 4-9, Routing Row 7, and FAQ Competitor Telemetry bullet across Desktop, Tablet, and Mobile |
-| `README.md` | `L384-L397` | Prose sentence under `## Honest Scope and Intentional Non-Goals` referencing zero telemetry, paired with privacy pledge (`L10-L15`, `connect-src 'self' wss://<authority>` when `KB_PUBLIC_ORIGIN` is configured) |
-| `kanban/tests/docs/test_check_docs_taxonomy.py` | `L696-L720` | Section 6 9-column (`9` table lines: header + separator + 7 rows) & 4-column routing (`9` table lines) GFM parity and 1:1 `Feature-Comparison.md` external wiki sync check |
+| `docs/FEATURE_COMPARISON.md` | `L135-L168` | Strict `connect-src 'self'` baseline fallback (`L137`), `wss://<authority>` via `KB_PUBLIC_ORIGIN`, Codebeamer AI daily outbound telemetry (`✅`), Vibe Kanban `SENTRY_DSN` + disabled init guards (`⚠️`), symmetric `❌` on `👍kanban` and `OpenAI Symphony`, and Routing Row 7 |
+| `kanban/security/headers.py` | `L55-L72` | Actual `CSP_POLICY` line `63` (`"connect-src 'self'; "` with zero wildcard `wss:`) |
+| `kanban/settings.py` | `L598-L610` | Actual `is_air_gap_env_enabled()` and `resolve_air_gap_mode()` implementation |
+| `kanban/tests/test_feature_comparison_parity.py` | `L470-L505` | Strict `'self'` baseline fallback check, `docs/FEATURE_COMPARISON.md` `connect-src 'self'` / Codebeamer AI / `SENTRY_DSN` assertions |
+| `kanban/web/e2e/docs/feature-comparison-telemetry.spec.ts` | `L80-L155` | `thead` framing, mobile cols 4-6 / 7-8 / 9 (`Codebeamer ✅`), Routing Col 3 & Col 4, FAQ top & bottom mobile, and dark-mode Routing/FAQ |
 
-## Round 1 Reality-Checker Remediation & Proof Artifacts
+## Round 2 RC Defect Remediation Summary
 
-| Round 1 RC Finding | Remediation & Evidence |
+| Round 2 RC Finding | Fix Applied & Verified |
 | :--- | :--- |
-| **1. Primary-Source Citations (`telemetry-research-citations.md`)** | Rewrote `docs/qa/KAN-886/telemetry-research-citations.md` (`14 KB`) with live HTTP-200 verified vendor `https://` deep links, pinned 40-hex GitHub commit SHAs + exact file paths + line numbers + verbatim short quotes for `makeplane/plane@6f1405541db8882ba343e8cf428ad1f56568735c` (`apps/api/plane/license/models/instance.py#L34-L35`, `apps/api/plane/utils/otlp_endpoints.py#L19`, `apps/api/plane/license/bgtasks/telemetry_metrics.py#L80-L81`), `BloopAI/vibe-kanban@09576b3e6589abe3ee11d090fc1abd506bc39272` (`README.md#L118-L119`, `Dockerfile#L5-L13,L37-L47`, `packages/web-core/package.json#L45-L46,L75`), and `openai/symphony@be10a1b79df723d6d7612b5651c8522704dafb2e` (`SPEC.md` Sections 3.1 & 13.5, `elixir/mix.exs`), plus `kanban/security/headers.py` (`CSP_POLICY`, `build_csp_policy`), `kanban/settings.py` (`air_gap_mode`), and zero-analytics-SDK verification across all 5 `pyproject.toml` manifests and `kanban/web/package.json`. |
-| **2. Telemetry Rubric Asymmetry (`OpenAI Symphony` vs `👍kanban`)** | Scored `OpenAI Symphony` symmetrically as `❌` alongside `👍kanban` `❌` (and `Vibe Kanban` `⚠️` for optional `posthog-js`/`@sentry/react`) across `docs/FEATURE_COMPARISON.md` (Section 6 Row 7 + Competitor Telemetry FAQ bullet), `thumbs-up-kanban.wiki/Feature-Comparison.md`, `kanban/web/src/features/docs-center/wikiManifest.ts`, `kanban/tests/test_feature_comparison_parity.py`, and `kanban/web/e2e/docs/feature-comparison-telemetry.spec.ts` because both emit local structured logs and in-process operational/token metrics while shipping zero outbound product analytics SDKs. |
-| **3. CSP `connect-src` Precision (`docs/FEATURE_COMPARISON.md:137,168`)** | Updated `docs/FEATURE_COMPARISON.md`, synced `Feature-Comparison.md`, and `wikiManifest.ts` to document accurately that `kanban/security/headers.py` (`build_csp_policy`) narrows `connect-src` to `'self' wss://<authority>` when `KB_PUBLIC_ORIGIN` (or `KB_EXTRA_PUBLIC_ORIGINS`) is configured, with `'self' wss:` as the baseline fallback when unconfigured. |
-| **4. Visual Proof Coverage (`1440x900` Light/Dark, `768x1024` Tablet, `390x844` Mobile Cols 1-3, 4-6 & 7-9 Scroll, Routing Row 7 + Cols 3-4, FAQ Bullet)** | Updated `kanban/web/e2e/docs/feature-comparison-telemetry.spec.ts` (`6 passed`, ticket-isolated `docs/qa/KAN-886/test-results.json`) capturing 15 annotated PNGs across Desktop (`1440x900` Light & Dark), Tablet Portrait (`768x1024` Light & Dark), and Mobile (`390x844` Light & Dark, including `02-sec6-telemetry-cols-4-6-light-mobile.png`, `02-sec6-telemetry-cols-7-9-light-mobile.png`, `03-sec6-routing-row-7-cols-3-4-light-mobile.png`, and `04-faq-telemetry-nuances-*` with sticky-header clearance). Note: `merge-ci` recaptures these PNGs after merging `b-a11y` CSS fixes. |
+| **Stale `headers.py` / `settings.py` quotes & false `'self' wss:` claim** | Rewrote `docs/qa/KAN-886/telemetry-research-citations.md` quoting actual `kanban/security/headers.py:55-72` (line `63: "connect-src 'self'; "`), `headers.py:168-190` (line `190: return CSP_POLICY.replace("connect-src 'self';", connect_directive, 1)`), and `kanban/settings.py:598-610`. Fixed `docs/FEATURE_COMPARISON.md:137` and `thumbs-up-kanban.wiki/Feature-Comparison.md:137`; verified `README.md:12` and `deploy/dockerhub/README.md:13` already match. |
+| **Codebeamer rubric Rule #2 contradiction** | Added verbatim PTC Codebeamer AI Help Center quote (`https://support.ptc.com/help/codebeamer_ai/en/codebeamer/install_guide/ig_Configure_AIEntitlement_UsersGroup_AssignMems.html`) proving Codebeamer AI transmits daily aggregate `AI Users` telemetry outbound to the PTC SaaS platform for license compliance verification (no usernames/emails), justifying `✅` under Rule #1 while distinguishing core local monitoring + customer OTel export. |
+| **Bare-URL citations for Jira, GitHub, Businessmap, Linear & Vibe Kanban guards** | Added live-fetched verbatim excerpts, section headings, and default-state notes for Jira (Atlassian Privacy Policy + Data Center `Basic`/`Advanced`/`Disabled`), GitHub (Privacy Statement + `gh` CLI `GH_TELEMETRY=false` / `DO_NOT_TRACK=true` / GHES exclusion + GHES `3.19+` default local OTel), Businessmap (Privacy Policy scope + GA/HubSpot/Cookiebot), Linear (Privacy Policy cookies / Do Not Track / Web Analytics), and Vibe Kanban pinned-SHA init guards (`Bootstrap.tsx`, `crates/utils/src/sentry.rs`, `crates/services/src/services/analytics.rs`). |
+| **Missing full `make check`, stale worktree logs & packet gaps** | Regenerated strictly ticket-scoped `git-diff.patch` (excludes generated `wikiManifest.ts` and unrelated `KAN-909` edits), full `make check` (`build-check.txt`, all 7 Makefile steps incl. `check-migrations --static-only`) and `pytest -v` (`unit-test-results.txt`, 87 passed, `EXIT=0`) pinned to `0a2496cbc562c1b1d385862d7879be5ee752fa11`, non-empty `wiki-sync-proof.txt` + `wiki-diff.patch`, and refreshed `changed-files-manifest.txt`. |
+| **Incomplete visual proof & mobile clipping** | Recaptured **24** annotated PNGs: `thead` visible on all `01-*`/`02-*`/`05-*` frames; dedicated mobile Col 9 (`02-sec6-telemetry-col-9-light-mobile.png`), Routing Col 3 (`03-sec6-routing-row-7-col-3-light-mobile.png`), Routing Col 4 (`03-sec6-routing-row-7-col-4-light-mobile.png`), FAQ bottom half (`04-faq-telemetry-nuances-bottom-light-mobile.png`), dark-mode Routing Row #7 (`06-*`) and FAQ (`07-*`), and clamped mobile outline boxes inside `390px` viewport. Note: minor cosmetic badge `1` proximity to the preceding bullet line remains on `04-faq-*` and `07-faq-*`; all annotated box content is fully legible. |
 
 ## Supporting Proof Files & Annotated Screenshots
 
-- `docs/qa/KAN-886/telemetry-research-citations.md` - Primary-source URLs, pinned GitHub commit SHAs, file paths, line numbers, verbatim quotes, and local zero-SDK dependency audit.
-- `docs/qa/KAN-886/git-diff.patch` - Full unified git diff of `KAN-886` source, manifest, parity test, and Playwright E2E spec changes.
-- `docs/qa/KAN-886/wiki-diff.patch` - Unified diff of `Feature-Comparison.md` in `/home/adamoutler/kanban/thumbs-up-kanban.wiki` (ready for `merge-ci` commit & push).
-- `docs/qa/KAN-886/wiki-sync-proof.txt` - 1:1 `docs_lines[1:] == wiki_lines[1:]` synchronization & `check_docs_taxonomy` (`0 violations`) proof.
-- `docs/qa/KAN-886/unit-test-results.txt` - `132 passed` across `test_feature_comparison_parity.py`, `test_sync_wiki_bundle.py`, `test_wiki_bundle_sync.py`, `kanban/tests/docs/`, and `test_docs_*.py`.
-- `docs/qa/KAN-886/build-check.txt` - Explicit `$ <command>` invocations and individual `EXIT=0` codes for `sync_wiki_bundle`, `check_docs_taxonomy`, `ruff`, `mypy`, `lint-imports`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `check_no_dashes --all`, and `secret_scan_gate.py` (`--full-history` and `--staged`).
-- `docs/qa/KAN-886/test-results.json` - Ticket-isolated Playwright E2E JSON test report strictly from `feature-comparison-telemetry.spec.ts` (`6 passed` across `desktop`, `tablet-portrait`, and `mobile`).
+- `docs/qa/KAN-886/telemetry-research-citations.md` - Complete primary-source verbatim citations, pinned GitHub SHAs, HTTP-200 official documentation excerpts, and zero-SDK audit.
+- `docs/qa/KAN-886/git-diff.patch` - Strictly ticket-scoped diff (`fb53c50c..0a2496cbc`, 415 lines; generated `wikiManifest.ts` documented in `wiki-sync-proof.txt`).
+- `docs/qa/KAN-886/wiki-diff.patch` - External wiki `Feature-Comparison.md` diff (`fix/kan909-886-wiki-sync` @ `830f575`) ready for `@integrator` apply & push.
+- `docs/qa/KAN-886/wiki-sync-proof.txt` - 1:1 parity proof, `sync_wiki_bundle` (`32` chapters, `184` PNGs), and `check_docs_taxonomy` (`0 violations`).
+- `docs/qa/KAN-886/unit-test-results.txt` - `87` tests passed (`73` parity/wiki/taxonomy/media/onboarding + `14` `test_sync_wiki_bundle.py`, `EXIT=0`).
+- `docs/qa/KAN-886/build-check.txt` - Full `make check` (all 7 steps incl. `136` migrations) + `pnpm --dir kanban/web build`, both `EXIT=0`.
+- `docs/qa/KAN-886/test-results.json` - Ticket-isolated Playwright E2E JSON report (`feature-comparison-telemetry.spec.ts`, `EXIT=0`).
 - `docs/qa/KAN-886/api-specialist-review.md` - `N/A - Documentation & Wiki Sync Ticket`.
-- `docs/qa/KAN-886/ui-specialist-review.md` - Verbatim combined Round 2 `ux-architect` + Round 5 `ui-designer` `APPROVED` reviews.
-- Annotated Playwright screenshots (`15` valid IHDR PNGs):
-  - `docs/qa/KAN-886/screenshots/01-sec6-telemetry-non-goals-light-desktop.png`
-  - `docs/qa/KAN-886/screenshots/01-sec6-telemetry-non-goals-light-tablet-portrait.png`
-  - `docs/qa/KAN-886/screenshots/01-sec6-telemetry-non-goals-light-mobile.png`
+- `docs/qa/KAN-886/ui-specialist-review.md` - Docs Center UI review record.
+- Recaptured annotated Playwright screenshots (`24` valid PNGs):
+  - `docs/qa/KAN-886/screenshots/01-sec6-telemetry-non-goals-light-{desktop,tablet-portrait,mobile}.png`
   - `docs/qa/KAN-886/screenshots/02-sec6-telemetry-cols-4-6-light-mobile.png`
-  - `docs/qa/KAN-886/screenshots/02-sec6-telemetry-cols-7-9-light-mobile.png`
-  - `docs/qa/KAN-886/screenshots/03-sec6-routing-row-7-light-desktop.png`
-  - `docs/qa/KAN-886/screenshots/03-sec6-routing-row-7-light-tablet-portrait.png`
-  - `docs/qa/KAN-886/screenshots/03-sec6-routing-row-7-light-mobile.png`
-  - `docs/qa/KAN-886/screenshots/03-sec6-routing-row-7-cols-3-4-light-mobile.png`
-  - `docs/qa/KAN-886/screenshots/04-faq-telemetry-nuances-light-desktop.png`
-  - `docs/qa/KAN-886/screenshots/04-faq-telemetry-nuances-light-tablet-portrait.png`
-  - `docs/qa/KAN-886/screenshots/04-faq-telemetry-nuances-light-mobile.png`
-  - `docs/qa/KAN-886/screenshots/05-sec6-telemetry-non-goals-dark-desktop.png`
-  - `docs/qa/KAN-886/screenshots/05-sec6-telemetry-non-goals-dark-tablet-portrait.png`
-  - `docs/qa/KAN-886/screenshots/05-sec6-telemetry-non-goals-dark-mobile.png`
+  - `docs/qa/KAN-886/screenshots/02-sec6-telemetry-cols-7-8-light-mobile.png`
+  - `docs/qa/KAN-886/screenshots/02-sec6-telemetry-col-9-light-mobile.png`
+  - `docs/qa/KAN-886/screenshots/03-sec6-routing-row-7-light-{desktop,tablet-portrait,mobile}.png`
+  - `docs/qa/KAN-886/screenshots/03-sec6-routing-row-7-col-3-light-mobile.png`
+  - `docs/qa/KAN-886/screenshots/03-sec6-routing-row-7-col-4-light-mobile.png`
+  - `docs/qa/KAN-886/screenshots/04-faq-telemetry-nuances-light-{desktop,tablet-portrait,mobile}.png`
+  - `docs/qa/KAN-886/screenshots/04-faq-telemetry-nuances-bottom-light-mobile.png`
+  - `docs/qa/KAN-886/screenshots/05-sec6-telemetry-non-goals-dark-{desktop,tablet-portrait,mobile}.png`
+  - `docs/qa/KAN-886/screenshots/06-sec6-routing-row-7-dark-{desktop,tablet-portrait,mobile}.png`
+  - `docs/qa/KAN-886/screenshots/07-faq-telemetry-nuances-dark-{desktop,tablet-portrait,mobile}.png`
