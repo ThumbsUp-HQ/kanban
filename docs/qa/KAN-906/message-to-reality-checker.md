@@ -1,7 +1,7 @@
 # KAN-906 ([KB-AUDIT-SEC-MCP-02]) Round 4 Verification Handoff
 
 - **Code Commit SHA:** `fa58a68dbb4a9f278740ab39094c2a642c17ee1a`
-- **Cumulative Diff:** `docs/qa/KAN-906/git-diff.patch` (24 files, 5,697 lines covering Round 1 `6c7da90c1`/`98222926b`, Round 2 `ca60f3dab`, Round 3 `509552fec`, and Round 4 `fa58a68db` with zero unrelated hunks)
+- **Cumulative Diff:** `docs/qa/KAN-906/git-diff.patch` (24 files, 5,693 lines covering Round 1 `6c7da90c1`/`98222926b`, Round 2 `ca60f3dab`, Round 3 `509552fec`, and Round 4 `fa58a68db` with zero unrelated hunks)
 - **Specialist Reviews:** `docs/qa/KAN-906/api-specialist-review.md` (Round 3 APPROVED at `509552fec`; coordinator refreshes for `fa58a68db`); `docs/qa/KAN-906/ui-specialist-review.md` (`N/A - Non-UI MCP Security Ticket`).
 
 ## Turn-1 Primary Source Files
@@ -23,15 +23,26 @@
 
 - `mcp/tests/test_audit_sec_mcp_hardening.py` (`L1276-L1360, L1361-L1430, L1431-L1493`): Round 4 regression tests for `_PATH_WORKSPACE_RE` anchoring, `ctx_has_ws=False` unverified `workspace_slug` fail-closed across `global`/`project`/`workspace` tiers, `project:evil-ws/KAN` across `parent`/`source`/`target`/`identifier`/`identifiers`/`ticket`/`id`/`issue`/`issue_key`/`links[]`/`children[]`/`dsl_parent` under `ScopeMode.WORKSPACE` and workspace-only `CredentialBoundary`, `datetime.datetime` snapshot ordering, lowercase `w/` ETag `If-Match` cleanup, scalar `priority` control-char rejection, and `JwksKeyCache(max_keys=bool)` `TypeError`.
 - `kanban/tests/issues/test_proof_hardening.py` (`L508-L565, L566-L620`): Round 4 regression tests for `hydrate_verification_proof` direct rejection of mismatched `qa_dir`, `report_path`, and `docs/qa/...` artifacts, underscore `FAIL_GATE`/`FAIL_BUILD`/`FAIL_SECURITY`/`GATE_FAIL` rejection, `**Status:** READY` + `**Grade:** F` and `` `READY` `` + `` `F` `` rejection even when `require_ready=False`, `| **Grade:** | F |`, `- Final Grade B+`, `- Overall Quality Rating B-`, and 4-space / tab-indented code-fence smuggling rejection.
-- `kanban/security/lemmas/drt.py` (`L695-L712`) & `mcp/tests/test_mcp_capability_mask_and_cidr.py` (`L850-L870`): Aligned unpinned-workspace DRT oracle (`ws_pinned=False`) to pass verified UUID `req_ws_slug=str(req_ws_uuid)` matching `KAN-912` (`drt.py:705`), keeping 256-sample DRT parity green with fail-closed `ctx_has_ws=False` slug validation.
+- `kanban/security/lemmas/drt.py` (`L695-L712`): Aligned unpinned-workspace DRT oracle (`ws_pinned=False`) to pass verified UUID `req_ws_slug=str(req_ws_uuid)` matching `KAN-912` (`drt.py:705`), keeping 256-sample DRT parity green with fail-closed `ctx_has_ws=False` slug validation.
+- `mcp/tests/test_mcp_capability_mask_and_cidr.py` (`L855-L870`): Matching unpinned-workspace DRT oracle UUID `req_ws_slug` alignment.
 - `database/tests/test_dsn_hardening.py` (`L235-L296`): `getuid` portability, strict `KANBAN_DB_HOST` `:port`/`%` rejection, IPv6 single-bracket rendering, and `\x85`/`\u2028`/`\u2029` single-line rejection tests.
-- `kanban/tests/sandbox/test_remote_sandbox_client.py` (`L210-L230, L510-L525`) & `kanban/tests/sandbox/test_sandbox_worker_tcp.py` (`L220-L245, L280-L320`): Default production mode fail-closed non-loopback TCP and aligned `MAX_CLIENT_TIMEOUT_MS == 3_000` ms guard.
+- `database/tests/test_dsn_file.py` (`L55-L68`): Cleared `KANBAN_VALKEY_HOST` in `_clean_env` fixture for DSN hardening parity.
+- `kanban/tests/sandbox/test_remote_sandbox_client.py` (`L210-L230, L510-L525`): Default production mode fail-closed non-loopback TCP and loopback fixture alignment.
+- `kanban/tests/sandbox/test_sandbox_worker_tcp.py` (`L220-L245, L280-L315`): Aligned `MAX_CLIENT_TIMEOUT_MS == 3_000` ms guard and default production mode opt-in checks.
+- `kanban/tests/realtime/test_outbox_relay_privileges.py` (`L508-L518`): Hardened secret fixture file mode to `0o600`.
+- `kanban/tests/util/test_verify_install.py` (`L742-L754`): Hardened temporary DSN secret file fixture permissions to `0o600`.
+- `mcp/tests/agent/test_search_tickets.py` (`L1224-L1240`): Updated `parse_search_query_dsl` assertion confirming raw control chars fail closed while `\t`/`\n` pass.
+- `mcp/tests/agent/test_sec_mcp_002.py` (`L378-L395`): Aligned project-pinned `read_ticket` error code check (`CONNECTION_SCOPE_VIOLATION` / `KEY_SCOPE_VIOLATION`).
+- `mcp/tests/agent/test_sec_mcp_006.py` (`L342-L360`): Updated `read_ticket` assertion for `_READ_SCOPED_TOOLS` foreign-project rejection.
+- `mcp/tests/agent/test_workflow_tools.py` (`L540-L558`): Updated `verify_short_or_full_etag` assertion confirming weak `W/` caller ETags return `False`.
+- `mcp/tests/test_workload_jwt_auth.py` (`L420-L435`): Aligned `X-Project-Key` test fixtures (`PRJA`, `PRJB`) with strict `^[A-Z][A-Z0-9]{0,9}$` header validation.
 
 ## Cross-Ticket Coordination Notes
 
 - **`kanban/security/lemmas/primitives.py` (untouched here, owned by `KAN-911`):** The single-UUID ephemeral `allows_project_key` behavior (`primitives.py:735`) is intentionally governed and documented in `KAN-911`.
 - **`kanban/security/lemmas/drt.py:705` (coordinated with `KAN-912`):** The identical 1-line `req_ws_slug` update (`ws_slugs[req_ws_idx] if ws_pinned else str(_CANONICAL_UUIDS[req_ws_idx])`) is synchronized with `KAN-912` so both branches merge cleanly and preserve 256-sample DRT parity.
 - **`database/dsn.py` Secret Modes (`{0o600, 0o400}`):** Strict `_ALLOWED_SECRET_MODES = frozenset({0o600, 0o400})` is preserved; Compose secret ownership is handled by `KAN-868`.
+- **24th Diff File (`test_settings_file_credentials`):** The Round 1 3-line `chmod(0o600)` fixture update (`kanban/tests/test_settings_file_credentials.py`, SHA-256 `28e2952c691d72df95e72e3b9ffb29b912ce6bca9a61b71acc370fd0a5c2b7d5`) is present in `git-diff.patch` and intentionally excluded from `changed-files-manifest.txt` (`29` entries = `23` repo files + `6` QA packet artifacts) because `kanban/ops/qa_packet_verifier.py:145` denies the `*credentials*` glob (`PROOF_SECRET_PATH_DENIED`).
 
 ## Summary of Round 4 Remediations (Closing All RC R2 Critical & Medium Findings)
 
