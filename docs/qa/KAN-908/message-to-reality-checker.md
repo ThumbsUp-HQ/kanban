@@ -6,16 +6,24 @@
 
 ## Turn-1 Primary Source Files
 
-Inspect these focused source slices first (exact line ranges verified at `80b68930b49e69ec77c200c06d127f1d4eee81e3`), followed by supporting modified files, tests, logs, and all 42 visual proof screenshots below.
+> Call `repo_read_file` directly for text/log files and `repo_view_image` directly for the two PNG screenshots listed below rather than unfiltered `repo_tree`.
 
-| File | Line Range(s) | Verification Focus |
+| File | Line Range / Tool | Verification Focus |
 | :--- | :--- | :--- |
 | `kanban/web/src/features/docs-center/DocMarkdownViewer.css` | `L255-L300` | Explicit `<summary>` CSS border-triangle disclosure chevron on `.kb-doc-status-legend__summary::before`, `[open]` 90deg rotation, `list-style: none`, `::-webkit-details-marker` suppression, `>=44px` coarse target |
-| `kanban/web/src/features/docs-center/DocMarkdownViewer.css` | `L490-L505` | `.kb-doc-link:hover` uses `var(--accent-text)` (`5.58:1` on `--bg-hover` dark, replacing `3.86:1` `var(--focus-ring)`) + `text-decoration-thickness: 2px` |
-| `kanban/web/src/features/docs-center/DocMarkdownViewer.tsx` | `L580-L618` | Removed dead `data-tooltip` attributes from both `.kb-doc-status-token` branches; retains `role="img"`, `aria-label`, `title`, and single-tab-stop `<details>` legend |
-| `kanban/web/src/features/docs-center/DocsCenterPage.tsx` | `L462-L485` | Added `tabIndex={-1}` on `<Link role="option">` inside `#docs-search-listbox` so combobox options stay out of Tab sequence alongside `aria-activedescendant` |
-| `kanban/web/src/features/docs-center/DocsCenterPage.css` | `L495-L510` | Added `100dvh` `height` and `max-height` on `.kb-docs-toc-rail` matching `.kb-docs-sidebar` |
 | `kanban/web/src/features/auth/auth.css` | `L6-L32` | Root-cause `/login` CLS fix: `align-items: flex-start`, `min-height: 100dvh`, `padding: clamp(24px, 7vh, 64px) var(--space-4, 16px) var(--space-6, 24px)`, and `margin: 0` on `.auth-container > .auth-panel` overriding global `.auth-panel { margin: auto; }` from `adminAuth.css:1138` |
+| `docs/qa/KAN-908/cls-lighthouse-report.txt` | `L1-L50` | Verbatim Chromium `PerformanceObserver('layout-shift')` CLS measurements (`0.000000` `/login`, max `0.010744` across 24 runs) and SEO/ARIA checks |
+| `docs/qa/KAN-908/unit-test-results.txt` | `L1-L218` | Verbatim Vitest (`15/15`, `302/302`, `99.21%` stmts, `95.32%` branches, `EXIT=0`) and Playwright E2E logs |
+| `docs/qa/KAN-908/screenshots/01-login-a11y-light-desktop.png` | `repo_view_image` | Desktop light `/login` layout stability and focus/contrast visual check |
+| `docs/qa/KAN-908/screenshots/07-docs-legend-expanded-dark-desktop.png` | `repo_view_image` | Desktop dark `/docs/feature-comparison` expanded status legend and rotated disclosure chevron visual check |
+
+### Additional Modified and Test Files
+
+- `kanban/web/src/features/docs-center/DocMarkdownViewer.css` (`L490-L505`): `.kb-doc-link:hover` uses `var(--accent-text)` (`5.58:1` on `--bg-hover` dark, replacing `3.86:1` `var(--focus-ring)`) + `text-decoration-thickness: 2px`
+- `kanban/web/src/features/docs-center/DocMarkdownViewer.tsx` (`L580-L618`): Removed dead `data-tooltip` attributes from both `.kb-doc-status-token` branches; retains `role="img"`, `aria-label`, `title`, and single-tab-stop `<details>` legend
+- `kanban/web/src/features/docs-center/DocsCenterPage.tsx` (`L462-L485`): Added `tabIndex={-1}` on `<Link role="option">` inside `#docs-search-listbox` so combobox options stay out of Tab sequence alongside `aria-activedescendant`
+- `kanban/web/src/features/docs-center/DocsCenterPage.css` (`L495-L510`): Added `100dvh` `height` and `max-height` on `.kb-docs-toc-rail` matching `.kb-docs-sidebar`
+- `kanban/web/e2e/a11y/audit-remediation.spec.ts`, `kanban/web/src/features/auth/__tests__/AuthA11yAudit.test.tsx`, `kanban/web/src/features/docs-center/__tests__/DocsA11yAudit.test.tsx`
 
 ---
 

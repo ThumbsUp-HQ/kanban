@@ -2,21 +2,27 @@
 
 ## Turn-1 Primary Source Files
 
-> Call `repo_read_file` directly on the listed paths plus `docs/qa/KAN-905/unit-test-results.txt`, `build-check.txt`, `changed-files-manifest.txt`, and `git-diff.patch` rather than unfiltered `repo_tree`.
+> Call `repo_read_file` directly on the listed paths below rather than unfiltered `repo_tree`.
 
-| File | Line Ranges | Focus |
+| File | Line Range | Focus |
 | :--- | :--- | :--- |
-| `kanban/auth/sessions/cookies.py` | `L272-L354, L355-L390, L545-L560` | Fail-closed non-Secure cookie policy in `production` (even on loopback without opt-in) |
-| `kanban/security/mcp_keys.py` | `L87-L138, L715-L760, L1500-L1545, L1584-L1663, L1664-L1745` | Admin-only persisted `minted_aal_level` lookup, fallback workspace provenance, explicit DB error logging |
-| `kanban/ops/llms_txt.py` | `L462-L545, L546-L585, L2048-L2142, L2308-L2365, L2445-L2505` | Strict origin allowlist without `_DEFAULT_UNCONFIGURED_ORIGIN` bypass, KEK `*_FILE` stat descriptor, `PYTEST_CURRENT_TEST` removal |
-| `deploy/caddy/Caddyfile` | `L62-L124, L145-L185` | Edge parity: `/robots.txt`, `/openapi.json`, `/.env`, `(?i)(/\.|%(?:25)*(?:2e|2f|5c|00))` 404 guard, `X-Robots-Tag` |
-| `kanban/security/headers.py` | `L60-L68, L187-L259, L490-L525, L557-L622` | Standalone trusted-proxy HSTS, `connect-src 'self'`, `frame-ancestors 'none'`, OAuth CORS scoping |
-| `kanban/app.py` | `L110-L188, L189-L259, L901-L935` | `OrderedDict` LRU + throttled 429 logging, `/robots.txt`, OpenAPI gating, `_ApiOauthRobotsTagMiddleware` |
+| `kanban/auth/sessions/cookies.py` | `L355-L390` | Fail-closed non-Secure cookie policy in `production` (even on loopback without opt-in) |
+| `kanban/security/mcp_keys.py` | `L1584-L1663` | Admin-only persisted `minted_aal_level` lookup, fallback workspace provenance, explicit DB error logging |
+| `kanban/ops/llms_txt.py` | `L2048-L2142` | Strict origin allowlist without `_DEFAULT_UNCONFIGURED_ORIGIN` bypass |
+| `deploy/caddy/Caddyfile` | `L62-L124` | Edge parity: `/robots.txt`, `/openapi.json`, `/.env`, `(?i)(/\.|%(?:25)*(?:2e|2f|5c|00))` 404 guard, `X-Robots-Tag` |
+| `docs/qa/KAN-905/unit-test-results.txt` | `L1-L248` | Verbatim pytest logs (`469 passed`, `0 failed`, `98.43%` modified-line coverage) |
+| `docs/qa/KAN-905/build-check.txt` | `L1-L41` | Verbatim `ruff`, `mypy`, `lint-imports`, `check_no_dashes --all`, and `secret_scan_gate --full-history` (`EXIT=0`) |
 
 ### Additional Modified and Test Files
 
 | File | Line Ranges | Focus |
 | :--- | :--- | :--- |
+| `kanban/auth/sessions/cookies.py` | `L272-L354, L545-L560` | Supporting cookie issuance and clearing helpers |
+| `kanban/security/mcp_keys.py` | `L87-L138, L715-L760, L1500-L1545, L1664-L1745` | Key-minting and provenance helper ranges |
+| `kanban/ops/llms_txt.py` | `L462-L545, L546-L585, L2308-L2365, L2445-L2505` | KEK `*_FILE` stat descriptor and `PYTEST_CURRENT_TEST` removal |
+| `deploy/caddy/Caddyfile` | `L145-L185` | Edge security headers and SPA fallback rules |
+| `kanban/security/headers.py` | `L60-L68, L187-L259, L490-L525, L557-L622` | Standalone trusted-proxy HSTS, `connect-src 'self'`, `frame-ancestors 'none'`, OAuth CORS scoping |
+| `kanban/app.py` | `L110-L188, L189-L259, L901-L935` | `OrderedDict` LRU + throttled 429 logging, `/robots.txt`, OpenAPI gating, `_ApiOauthRobotsTagMiddleware` |
 | `database/models/mcp_api_key.py` | `L155-L175` | Typed non-column `minted_aal_level` property on `McpApiKey` (zero DB migrations) |
 | `kanban/api/internal/mcp_introspect.py` | `L24-L75, L100-L125, L177-L212, L246-L283` | `McpIntrospectRequest` bounds + clamping, `mcp-gateway`-only auth, verified `minted_aal_level` |
 | `kanban/web_static.py` | `L86-L125, L555-L570` | Iterative `%252e`/`%25252e` traversal rejection (`404`) |

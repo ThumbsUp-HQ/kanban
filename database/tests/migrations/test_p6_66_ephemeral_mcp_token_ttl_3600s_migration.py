@@ -71,7 +71,7 @@ async def test_p6_66_ephemeral_mcp_token_ttl_3600s_migration_lifecycle() -> None
             "  project_id, token_sha256, allowed_tools, max_calls, expires_at"
             ") VALUES ("
             "  $1, $2, $3, $4, $5, $6, $7, ARRAY['read_ticket']::text[], 10, "
-            "  clock_timestamp() + interval '3600 seconds'"
+            "  now() + interval '3600 seconds'"
             ")",
             token_id,
             ws_id,
@@ -88,7 +88,7 @@ async def test_p6_66_ephemeral_mcp_token_ttl_3600s_migration_lifecycle() -> None
                 "  project_id, token_sha256, allowed_tools, max_calls, expires_at"
                 ") VALUES ("
                 "  $1, $2, $3, $4, $5, $6, ARRAY['read_ticket']::text[], 10, "
-                "  clock_timestamp() + interval '3601 seconds'"
+                "  now() + interval '3601 seconds'"
                 ")",
                 ws_id,
                 exec_id,
@@ -114,7 +114,7 @@ async def test_p6_66_ephemeral_mcp_token_ttl_3600s_migration_lifecycle() -> None
                 "  project_id, token_sha256, allowed_tools, max_calls, expires_at"
                 ") VALUES ("
                 "  $1, $2, $3, $4, $5, $6, ARRAY['read_ticket']::text[], 10, "
-                "  clock_timestamp() + interval '125 seconds'"
+                "  now() + interval '125 seconds'"
                 ")",
                 ws_id,
                 exec_id,
@@ -132,7 +132,7 @@ async def test_p6_66_ephemeral_mcp_token_ttl_3600s_migration_lifecycle() -> None
             "  project_id, token_sha256, allowed_tools, max_calls, expires_at"
             ") VALUES ("
             "  $1, $2, $3, $4, $5, $6, ARRAY['read_ticket']::text[], 10, "
-            "  clock_timestamp() + interval '3600 seconds'"
+            "  now() + interval '3600 seconds'"
             ")",
             ws_id,
             exec_id,
