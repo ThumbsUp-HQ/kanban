@@ -20,7 +20,7 @@ aaec212be16c1e2e94591c785b6827c6c4b40e069223b568e01838168e3ad69c  docs/qa/KAN-90
 d9d04d70da09afa25e26a5807bf46e5098300cb420070387b5077502e285240f  docs/qa/KAN-909/screenshots/05-config-reference-col-3-default-dark-mobile.png
 c2fe03e4ec35422bf8ba6a1f47167bb5add2cd172554da95ae50cca8e4801c60  docs/qa/KAN-909/screenshots/06-config-reference-col-4-desc-dark-mobile.png
 f7188b27af042b2c4eeefb0a867a54666037b17b1609d9329f408c704b28d247  docs/qa/KAN-909/test-results.json
-fce52da6497e2219769f4c974effd8e341ad80c7d9157408f1ca59bca8be29b1  docs/qa/KAN-909/ui-specialist-review.md
+4975cd2327b330d555c2a230dd53fd7453fb584d5a9efcf70de781e7b423e4d4  docs/qa/KAN-909/ui-specialist-review.md
 ca621c08c90e4f5acd1e334afb932a73bc4432b34b5a44926aa1f2fd182b16b6  docs/qa/KAN-909/unit-test-results.txt
 3c592c0762846ca3af4b363c54b0da31979ed37491434504cf4f785510e0954a  docs/qa/KAN-909/wiki-diff.patch
 f8a6322a9674110d9df54342760f3821883d794534449e7d4d7fe1432b66bed9  docs/qa/KAN-909/wiki-sync-proof.txt

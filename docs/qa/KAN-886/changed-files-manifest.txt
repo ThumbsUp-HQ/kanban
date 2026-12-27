@@ -29,7 +29,7 @@ a932a2ca6ad8652377c054621f1882ed9b0db3172c5006c62357321e2f409132  docs/qa/KAN-88
 61c0adb65a8a8d8690d79274704041e0fd16e7d12f723b4acd4fe3a950863f6f  docs/qa/KAN-886/screenshots/07-faq-telemetry-nuances-dark-tablet-portrait.png
 d14777da8c81501666ce57286b39398128a8b426a7fe4c08083cbf8d6d02aba8  docs/qa/KAN-886/telemetry-research-citations.md
 613327dc7ba8f6eaf01a4547788f891d820805954de55d75f041e65070087e49  docs/qa/KAN-886/test-results.json
-d72c0d6add40eb21e8852b29a400a5dc22b100de230001b8694751cb143feb0a  docs/qa/KAN-886/ui-specialist-review.md
+cb67ffad3d48de6213b9442178236aaa84be8ee765647afb5d08146c465e3860  docs/qa/KAN-886/ui-specialist-review.md
 ca621c08c90e4f5acd1e334afb932a73bc4432b34b5a44926aa1f2fd182b16b6  docs/qa/KAN-886/unit-test-results.txt
 d891d7a3baa85845e4e66beff581b171e94d597a9d6e8edc64356d82f230f4ff  docs/qa/KAN-886/wiki-diff.patch
 eb5894afd1662d2e9476379ac69c1450bc306cabf3c552aae5ea5e56d9d915a9  docs/qa/KAN-886/wiki-sync-proof.txt
