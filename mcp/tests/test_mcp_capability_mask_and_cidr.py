@@ -859,7 +859,7 @@ def _make_live_mcp_scope_oracle(
             is_multi_global=is_multi_global,
             req_indices=req_indices,
             key_projs=key_projs,
-            req_ws_slug=ws_slugs[req_ws_idx],
+            req_ws_slug=ws_slugs[req_ws_idx] if ws_pinned else str(ws_uuids[req_ws_idx]),
             req_ws_uuid=ws_uuids[req_ws_idx],
             proj_keys=proj_keys,
         )

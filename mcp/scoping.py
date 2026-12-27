@@ -48,7 +48,7 @@ __all__ = [
 _WORKSPACE_SLUG_RE: Final[re.Pattern[str]] = re.compile(r"\A[a-zA-Z0-9_-]{1,63}\Z")
 _PROJECT_KEY_RE: Final[re.Pattern[str]] = re.compile(r"\A[A-Z][A-Z0-9]{0,9}\Z")
 _PATH_WORKSPACE_RE: Final[re.Pattern[str]] = re.compile(
-    r"/w/(?P<workspace>[a-zA-Z0-9_-]+)(?:/p/(?P<project>[A-Z][A-Z0-9]{0,9}))?"
+    r"/w/(?P<workspace>[^/]*)(?:/p/(?P<project>[^/]*))?(?:/|$)"
 )
 _ISSUE_KEY_REGEX: Final[re.Pattern[str]] = re.compile(r"^([A-Z][A-Z0-9]{0,9})-([0-9]+)$")
 _READ_SCOPED_TOOLS: Final[frozenset[str]] = frozenset({"read_ticket", "read_doc"})
@@ -164,6 +164,9 @@ def parse_connection_scope(
             msg = "Invalid workspace slug in URL path: must match ^[a-zA-Z0-9_-]{1,63}$"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
         path_proj = match.group("project")
+        if path_proj is not None and not _PROJECT_KEY_RE.fullmatch(path_proj):
+            msg = "Invalid project key in URL path: must match ^[A-Z][A-Z0-9]{0,9}$"
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
     header_ws, header_proj = _parse_scope_headers(headers)
 
@@ -267,14 +270,12 @@ def _validate_boundary_workspace(
     ctx_ws_uuid = _as_uuid(auth_ctx.workspace_id)
     ctx_has_ws = bool(auth_ctx.workspace_slug or auth_ctx.workspace_id)
     if scope.workspace_slug is not None and explicit_slug_uuid is None:
-        if ctx_has_ws:
-            slug_verified = (
-                ws_match
-                and ctx_ws_uuid is not None
-                and (explicit_id is None or explicit_id == ctx_ws_uuid)
-            )
-        else:
-            slug_verified = explicit_id is not None and boundary.scope_tier != "workspace"
+        slug_verified = (
+            ctx_has_ws
+            and ws_match
+            and ctx_ws_uuid is not None
+            and (explicit_id is None or explicit_id == ctx_ws_uuid)
+        )
         if not slug_verified:
             msg = (
                 f"Requested workspace '{scope.workspace_slug}' is outside "
@@ -786,6 +787,20 @@ def _validate_pinned_issue_ref(raw_ref: object, scope: ConnectionScope) -> None:
             _raise_pinned_scope_violation(scope, target_proj)
 
 
+def _extract_ws_part_from_project_ref(raw_ref: object) -> str | None:
+    """Extract workspace part from a 'project:<ws>/<KEY>' reference if present."""
+    if not isinstance(raw_ref, str):
+        return None
+    cleaned = raw_ref.strip()
+    if not cleaned.lower().startswith("project:"):
+        return None
+    proj_ref = cleaned[len("project:") :].strip()
+    if not proj_ref:
+        return None
+    ws_part, _ = _split_ws_project_ref(proj_ref)
+    return ws_part
+
+
 def _append_ws_part_from_target_kind(node: Mapping[str, Any], ws_targets: list[str]) -> None:
     """Extract ws_part from target_kind='project' target='ws/KEY' if present."""
     tk_proj = _extract_target_kind_project(node)
@@ -793,6 +808,28 @@ def _append_ws_part_from_target_kind(node: Mapping[str, Any], ws_targets: list[s
         ws_part, _ = _split_ws_project_ref(tk_proj)
         if ws_part is not None:
             ws_targets.append(ws_part)
+
+
+def _collect_ref_and_link_ws_targets(node: Mapping[str, Any], ws_targets: list[str]) -> None:
+    """Collect workspace parts from project:ws/KEY refs and inline links[]."""
+    for ref_key in _BOUNDARY_TARGET_FIELDS:
+        raw_ref = node.get(ref_key)
+        items = raw_ref if isinstance(raw_ref, (list, tuple)) else (raw_ref,)
+        for item in items:
+            ws_part = _extract_ws_part_from_project_ref(item)
+            if ws_part is not None:
+                ws_targets.append(ws_part)
+    _append_ws_part_from_target_kind(node, ws_targets)
+    links = node.get("links")
+    if isinstance(links, (list, tuple)):
+        for link in links:
+            if not isinstance(link, dict):
+                continue
+            _append_ws_part_from_target_kind(link, ws_targets)
+            for link_ref_key in ("target", "source"):
+                ws_part = _extract_ws_part_from_project_ref(link.get(link_ref_key))
+                if ws_part is not None:
+                    ws_targets.append(ws_part)
 
 
 def _collect_single_node_ws_targets(node: Mapping[str, Any], ws_targets: list[str]) -> None:
@@ -807,12 +844,7 @@ def _collect_single_node_ws_targets(node: Mapping[str, Any], ws_targets: list[st
             ws_part, _ = _split_ws_project_ref(str(proj_val).strip())
             if ws_part is not None:
                 ws_targets.append(ws_part)
-    _append_ws_part_from_target_kind(node, ws_targets)
-    links = node.get("links")
-    if isinstance(links, (list, tuple)):
-        for link in links:
-            if isinstance(link, dict):
-                _append_ws_part_from_target_kind(link, ws_targets)
+    _collect_ref_and_link_ws_targets(node, ws_targets)
 
 
 def _enforce_workspace_node_targets(
@@ -912,6 +944,14 @@ def _validate_search_tickets_pinned_scope(
     dsl_ws, dsl_proj, dsl_parent = _extract_search_tickets_dsl_targets(arguments)
     if dsl_ws:
         _validate_pinned_workspace_value(dsl_ws, scope)
+    if dsl_proj:
+        ws_part, _ = _split_ws_project_ref(dsl_proj.strip())
+        if ws_part is not None:
+            _validate_pinned_workspace_value(ws_part, scope)
+    if dsl_parent and dsl_parent.strip().lower() != "none":
+        parent_ws = _extract_ws_part_from_project_ref(dsl_parent)
+        if parent_ws is not None:
+            _validate_pinned_workspace_value(parent_ws, scope)
     if not scope.is_project:
         return
     if dsl_proj:
@@ -1076,7 +1116,8 @@ def _append_issue_project_prefix(raw_ref: object, targets: list[str]) -> None:
     if lowered.startswith("project:"):
         proj_ref = cleaned[len("project:") :].strip()
         if proj_ref:
-            targets.append(proj_ref)
+            _, proj_part = _split_ws_project_ref(proj_ref)
+            targets.append(proj_part)
         return
     if lowered.startswith("issue:"):
         cleaned = cleaned[len("issue:") :].strip()
@@ -1148,7 +1189,8 @@ def _extract_project_targets(
     if tool_name == "search_tickets":
         _dsl_ws, dsl_proj, dsl_parent = _extract_search_tickets_dsl_targets(arguments)
         if dsl_proj:
-            targets.append(dsl_proj.strip())
+            _, proj_part = _split_ws_project_ref(dsl_proj.strip())
+            targets.append(proj_part)
         if dsl_parent and dsl_parent.strip().lower() != "none":
             _append_issue_project_prefix(dsl_parent, targets)
     return targets
@@ -1174,9 +1216,17 @@ def _extract_ws_targets(arguments: dict[str, Any], *, tool_name: str | None = No
     ws_targets: list[str] = []
     _extract_node_ws_targets(arguments, ws_targets)
     if tool_name == "search_tickets":
-        dsl_ws, _, _ = _extract_search_tickets_dsl_targets(arguments)
+        dsl_ws, dsl_proj, dsl_parent = _extract_search_tickets_dsl_targets(arguments)
         if dsl_ws and dsl_ws.strip():
             ws_targets.append(dsl_ws.strip())
+        if dsl_proj and dsl_proj.strip():
+            ws_part, _ = _split_ws_project_ref(dsl_proj.strip())
+            if ws_part is not None:
+                ws_targets.append(ws_part)
+        if dsl_parent and dsl_parent.strip().lower() != "none":
+            parent_ws = _extract_ws_part_from_project_ref(dsl_parent)
+            if parent_ws is not None:
+                ws_targets.append(parent_ws)
     return ws_targets
 
 

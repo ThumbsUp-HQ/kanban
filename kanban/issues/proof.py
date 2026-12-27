@@ -47,22 +47,27 @@ _ARTIFACT_PAT: Final[re.Pattern[str]] = re.compile(ARTIFACT_PATH_REGEX)
 _REPORT_PAT: Final[re.Pattern[str]] = re.compile(REPORT_PATH_REGEX)
 _TICKET_KEY_PAT: Final[re.Pattern[str]] = re.compile(r"\A[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}\Z")
 _STRUCTURED_GRADE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:(?i:grade|overall\s+quality\s+rating|rating)[*_`\[\]\(\)]{0,3}[ \t]*"
-    r"[:=][ \t*_`\[\]\(\)]*([A-F][+-]?)(?![A-Za-z0-9+-])"
-    r"|\|[ \t]*[*_`\[\]\(\)]{0,3}(?i:grade|overall\s+quality\s+rating|rating)"
-    r"[*_`\[\]\(\)]{0,3}[ \t]*\|[ \t*_`\[\(]*([A-F][+-]?)(?![A-Za-z0-9+-])"
-    r"|^[ \t]*[-*]?[ \t]*[*_`\[\(]{0,3}(?i:grade)[*_`\[\]\(\)]{0,3}"
-    r"[ \t]+(?:[*_`\[\(]+[ \t]*)?([A-F][+-]?)(?![A-Za-z0-9+-]))",
+    r"(?:(?i:grade|overall[ \t]+quality[ \t]+rating|rating)[*_`\[\]\(\)]{0,3}[ \t]*"
+    r"[:=][*_`\[\]\(\)]{0,3}[ \t]*[*_`\[\(]{0,3}([A-F][+-]?)(?![A-Za-z0-9+-])"
+    r"|\|[ \t]*[*_`\[\]\(\)]{0,3}(?i:(?:final[ \t]+)?grade|overall[ \t]+quality[ \t]+rating|rating)"
+    r"[:=]?[*_`\[\]\(\)]{0,3}[ \t]*\|[ \t]*[*_`\[\(]{0,3}([A-F][+-]?)(?![A-Za-z0-9+-])"
+    r"|^[ \t]*[-*]?[ \t]*[*_`\[\(]{0,3}"
+    r"(?i:(?:final[ \t]+)?grade|overall[ \t]+quality[ \t]+rating|quality[ \t]+rating)"
+    r"[*_`\[\]\(\)]{0,3}[ \t]+[*_`\[\(]{0,3}([A-F][+-]?)(?![A-Za-z0-9+-]))",
     re.MULTILINE,
 )
 _FAIL_CONTRA_RE: Final[re.Pattern[str]] = re.compile(
-    r"\bFAIL(?!(?:-closed|-safe)(?![A-Za-z0-9_-]))\b",
+    r"(?<![A-Za-z0-9])FAIL(?!(?:[-_]closed|[-_]safe)(?![A-Za-z0-9_-]))(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 _STRUCTURED_READY_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?m)(?:(?i:verdict|production\s+readiness|deployment\s+status|status)"
-    r"\*{0,2}\s*[:=]\s*\*{0,2}\s*READY\b"
-    r"|^\s*(?:[-*]\s*)?READY\b)"
+    r"(?:(?i:verdict|production[ \t]+readiness|deployment[ \t]+status|status)"
+    r"[*_`\[\]\(\)]{0,3}[ \t]*[:=][*_`\[\]\(\)]{0,3}[ \t]*[*_`\[\(\]]{0,3}READY(?![A-Za-z0-9_-])"
+    r"|\|[ \t]*[*_`\[\]\(\)]{0,3}"
+    r"(?i:verdict|production[ \t]+readiness|deployment[ \t]+status|status)"
+    r"[:=]?[*_`\[\]\(\)]{0,3}[ \t]*\|[ \t]*[*_`\[\(]{0,3}READY(?![A-Za-z0-9_-])"
+    r"|^[ \t]*[-*]?[ \t]*[*_`\[\(]{0,3}READY(?![A-Za-z0-9_-]))",
+    re.MULTILINE,
 )
 
 _FORBIDDEN_URL_CHARS: Final[set[str]] = {
@@ -305,8 +310,12 @@ def _hydrate_qa_dir(raw_qa_dir: object, clean_key: str) -> str:
         msg = f"qa_dir '{raw_qa_dir}' cannot contain leading or trailing whitespace"
         raise ValueError(msg)
     _validate_raw_path_entry(raw_qa_dir.removesuffix("/"), label="qa_dir")
-    if not _QA_DIR_PAT.match(raw_qa_dir):
+    m_dir = _QA_DIR_PAT.match(raw_qa_dir)
+    if not m_dir:
         msg = f"qa_dir '{raw_qa_dir}' does not match canonical docs/qa/<KEY>/ format"
+        raise ValueError(msg)
+    if m_dir.group(1) != clean_key:
+        msg = f"qa_dir '{raw_qa_dir}' does not match expected ticket key '{clean_key}'"
         raise ValueError(msg)
     return raw_qa_dir
 
@@ -322,13 +331,36 @@ def _hydrate_reality_checker_proof(raw_rc: object, clean_key: str) -> dict[str, 
         rc_copy["report_path"] = f"docs/qa/{clean_key}/reality-checker-report.md"
     else:
         clean_rep = _validate_raw_path_entry(raw_rep, label="report_path")
-        if not _REPORT_PAT.match(clean_rep):
+        m_rep = _REPORT_PAT.match(clean_rep)
+        if not m_rep:
             msg = (
                 f"report_path '{clean_rep}' does not match canonical "
                 "docs/qa/<KEY>/reality-checker-report.md format"
             )
             raise ValueError(msg)
+        if m_rep.group(1) != clean_key:
+            msg = f"report_path '{clean_rep}' does not match expected ticket key '{clean_key}'"
+            raise ValueError(msg)
     return rc_copy
+
+
+def _hydrate_artifact_list(raw_artifacts: object, clean_key: str) -> list[str]:
+    """Validate and hydrate artifact paths, enforcing exact ticket-key parity."""
+    if not isinstance(raw_artifacts, list):
+        msg = "artifacts must be a list of strings"
+        raise TypeError(msg)
+    hydrated_artifacts: list[str] = []
+    for raw_art in raw_artifacts:
+        clean_art = _validate_raw_artifact_entry(raw_art)
+        if clean_art.startswith("docs/qa/"):
+            m_art = _ARTIFACT_PAT.match(clean_art)
+            if not m_art or m_art.group(1) != clean_key:
+                msg = f"artifact '{clean_art}' does not match expected ticket key '{clean_key}'"
+                raise ValueError(msg)
+            hydrated_artifacts.append(clean_art)
+        else:
+            hydrated_artifacts.append(f"docs/qa/{clean_key}/{clean_art}")
+    return hydrated_artifacts
 
 
 def hydrate_verification_proof(
@@ -339,9 +371,8 @@ def hydrate_verification_proof(
 
     Rejects invalid canonical_ticket_key values, empty strings, control/surrogate chars,
     any '%' character, backslashes, double slashes, leading/trailing slashes, colons,
-    dot segments, and invalid qa_dir/report_path formats BEFORE prepending
-    ``docs/qa/<KEY>/``. Existing ``docs/qa/...`` prefixes are preserved as-is so
-    foreign ticket keys fail closed in ``validate_proof_ticket_key``.
+    dot segments, and invalid or mismatched-ticket-key qa_dir/report_path/artifacts
+    BEFORE prepending ``docs/qa/<KEY>/``.
     """
     if not isinstance(raw_proof, dict):
         msg = "Argument 'verification_proof' must be a dictionary"
@@ -364,15 +395,7 @@ def hydrate_verification_proof(
 
     hydrated: dict[str, Any] = dict(raw_proof)
     hydrated["qa_dir"] = _hydrate_qa_dir(hydrated.get("qa_dir"), clean_key)
-
-    raw_artifacts = hydrated.get("artifacts")
-    if not isinstance(raw_artifacts, list):
-        msg = "artifacts must be a list of strings"
-        raise TypeError(msg)
-    hydrated["artifacts"] = [
-        item if item.startswith("docs/qa/") else f"docs/qa/{clean_key}/{item}"
-        for item in (_validate_raw_artifact_entry(r) for r in raw_artifacts)
-    ]
+    hydrated["artifacts"] = _hydrate_artifact_list(hydrated.get("artifacts"), clean_key)
 
     if hydrated.get("reality_checker") is not None:
         hydrated["reality_checker"] = _hydrate_reality_checker_proof(
@@ -417,6 +440,21 @@ def _normalize_h2_heading(h2_text: str) -> str:
     return h2_text[idx:].strip()
 
 
+_MAX_COMMONMARK_FENCE_INDENT: Final[int] = 3
+
+
+def _strip_commonmark_fence_indent(line: str) -> str | None:
+    """Strip up to 3 leading spaces per CommonMark; return None if indented >= 4 spaces or tab."""
+    spaces = 0
+    while spaces < len(line) and line[spaces] == " ":
+        spaces += 1
+        if spaces > _MAX_COMMONMARK_FENCE_INDENT:
+            return None
+    if spaces < len(line) and line[spaces] == "\t":
+        return None
+    return line[spaces:]
+
+
 def _extract_opening_fence(text: str) -> str | None:
     """Return exact opening fence run ('```...' or '~~~...', len >= 3), or None."""
     if not text.startswith(("```", "~~~")):
@@ -445,7 +483,7 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
             msg = f"Invalid UTF-16 lone surrogate character at offset {idx}: U+{cp:04X}"
             raise ValueError(msg)
 
-    # 2. Parse lines with NFKC normalization, skipping code blocks and HTML comments
+    # 2. Parse lines with NFKD normalization (stripping Cf/Mn), skipping code blocks/comments
     lines = markdown.splitlines()
     in_code_block: str | None = None
     in_html_comment = False
@@ -473,10 +511,11 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
         # Strip fenced code blocks before HTML comments so comments inside code fences
         # never leak comment state into surrounding markdown.
         if in_code_block is not None:
-            fence_check = line.strip()
+            closing_cand = _strip_commonmark_fence_indent(line)
             if (
-                fence_check.startswith(in_code_block)
-                and not fence_check.lstrip(in_code_block[0]).strip()
+                closing_cand is not None
+                and closing_cand.startswith(in_code_block)
+                and not closing_cand.lstrip(in_code_block[0]).strip()
             ):
                 in_code_block = None
             continue
@@ -490,8 +529,9 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
             else:
                 continue
 
-        # Start of fenced code block before any HTML comment on this line
-        opening_fence = _extract_opening_fence(line.lstrip())
+        # Start of fenced code block before any HTML comment on this line (CommonMark <= 3 spaces)
+        opening_cand = _strip_commonmark_fence_indent(line)
+        opening_fence = _extract_opening_fence(opening_cand) if opening_cand is not None else None
         if opening_fence is not None:
             in_code_block = opening_fence
             continue
@@ -511,8 +551,9 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
         if not stripped:
             continue
 
-        # Fenced code block following an inline HTML comment on the same line
-        post_comment_fence = _extract_opening_fence(stripped)
+        # Fenced code block following an inline HTML comment on the same line (<= 3 spaces)
+        post_cand = _strip_commonmark_fence_indent(line)
+        post_comment_fence = _extract_opening_fence(post_cand) if post_cand is not None else None
         if post_comment_fence is not None:
             in_code_block = post_comment_fence
             continue
@@ -582,9 +623,12 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
     ]
     for marker in contradiction_markers:
         if " " in marker:
-            pat = rf"\b{r'\s+'.join(re.escape(part) for part in marker.split())}\b"
+            pat = (
+                rf"(?<![A-Za-z0-9]){r'\s+'.join(re.escape(part) for part in marker.split())}"
+                r"(?![A-Za-z0-9])"
+            )
         else:
-            pat = rf"\b{re.escape(marker)}\b"
+            pat = rf"(?<![A-Za-z0-9]){re.escape(marker)}(?![A-Za-z0-9])"
         if re.search(pat, combined_check, re.IGNORECASE):
             msg = (
                 f"Contradiction marker '{marker}' found in certification or deployment "

@@ -702,7 +702,7 @@ def _oracle_mcp_connection_scope(
         is_multi_global=is_multi_global,
         req_indices=req_indices,
         key_projs=key_projs,
-        req_ws_slug=ws_slugs[req_ws_idx],
+        req_ws_slug=ws_slugs[req_ws_idx] if ws_pinned else str(_CANONICAL_UUIDS[req_ws_idx]),
         req_ws_uuid=_CANONICAL_UUIDS[req_ws_idx],
         proj_keys=proj_keys,
     )
