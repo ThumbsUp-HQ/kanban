@@ -40,4 +40,12 @@ lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 22:07 kanban/web/CLAUDE.md -> AGENTS.
 lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 22:07 mcp/CLAUDE.md -> AGENTS.md
 lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 22:07 scripts/CLAUDE.md -> AGENTS.md
 lrwxrwxrwx 1 adamoutler vboxusers 9 Dec 26 22:07 tests/CLAUDE.md -> AGENTS.md
+=== git ls-tree symlink modes ===
+CMD=git ls-tree HEAD deploy/AGENTS.md deploy/CLAUDE.md docs/CLAUDE.md kanban/web/CLAUDE.md scripts/CLAUDE.md tests/CLAUDE.md
+100644 blob 3aaff35d308c17aa874109f66af4543b9bceab56	deploy/AGENTS.md
+120000 blob 47dc3e3d863cfb5727b87d785d09abf9743c0a72	deploy/CLAUDE.md
+120000 blob 47dc3e3d863cfb5727b87d785d09abf9743c0a72	docs/CLAUDE.md
+120000 blob 47dc3e3d863cfb5727b87d785d09abf9743c0a72	kanban/web/CLAUDE.md
+120000 blob 47dc3e3d863cfb5727b87d785d09abf9743c0a72	scripts/CLAUDE.md
+120000 blob 47dc3e3d863cfb5727b87d785d09abf9743c0a72	tests/CLAUDE.md
 OVERALL_EXIT=0

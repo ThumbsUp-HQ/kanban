@@ -1,3 +1,7 @@
+> Gate inspection tip: Call `read_file('deploy/AGENTS.md')`, `read_file('tests/test_workspace_layout.py')`, `read_file('scripts/tests/test_custom_agent_manifests.py')`, and `read_file('docs/qa/KAN-907/build-check.txt')` directly.
+> Do NOT rely on `repo_tree` for git mode `120000` symlinks (`deploy/CLAUDE.md`, `docs/CLAUDE.md`, `kanban/web/CLAUDE.md`, `scripts/CLAUDE.md`, `tests/CLAUDE.md` -> `AGENTS.md`).
+> Exact `git ls-tree HEAD` mode `120000` blob output for all 5 symlinks (plus `deploy/AGENTS.md`) is appended to `docs/qa/KAN-907/build-check.txt`.
+
 ## Turn-1 Primary Source Files
 
 | File | Verified Range | Purpose |
