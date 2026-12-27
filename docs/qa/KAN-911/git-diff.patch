@@ -1,5 +1,9 @@
+# Ticket: KAN-911 (cumulative ticket-scoped patch; excludes unrelated commits 976cb6a75/7edd9a4a2)
+# Commit: bba6647fd98fda7eb18a495eba79a9d7da8cce53
+# Subject: feat(KAN-911): harden formal prover non-vacuity, catalog, CredentialBoundary & SMT-LIB2 parity
+
 diff --git a/agent/tests/cli/test_validate_lemmas.py b/agent/tests/cli/test_validate_lemmas.py
-index f810c234..4eae3578 100644
+index f810c2349..4eae35781 100644
 --- a/agent/tests/cli/test_validate_lemmas.py
 +++ b/agent/tests/cli/test_validate_lemmas.py
 @@ -598,7 +598,7 @@ def test_validate_lemmas_cli_offline_positive_smt2_and_amep_violations(
@@ -11,210 +15,8 @@ index f810c234..4eae3578 100644
      rc_json, out_json, _ = _run_cli(
          [
              "validate-lemmas",
-diff --git a/docs/qa/KAN-911/api-specialist-review.md b/docs/qa/KAN-911/api-specialist-review.md
-new file mode 100644
-index 00000000..2eb68df0
---- /dev/null
-+++ b/docs/qa/KAN-911/api-specialist-review.md
-@@ -0,0 +1 @@
-+Pending backend-architect and security-engineer specialist review.
-diff --git a/docs/qa/KAN-911/build-check.txt b/docs/qa/KAN-911/build-check.txt
-new file mode 100644
-index 00000000..ed3cfdbf
---- /dev/null
-+++ b/docs/qa/KAN-911/build-check.txt
-@@ -0,0 +1,45 @@
-+$ uv run ruff check kanban/security/lemmas/ast.py kanban/security/lemmas/catalog.py kanban/security/lemmas/dag.py kanban/security/lemmas/primitives.py kanban/security/lemmas/prover.py kanban/security/lemmas/smt2.py kanban/security/lemmas/types.py kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py kanban/tests/security/lemmas/test_dag_catalog_and_drt.py kanban/tests/security/lemmas/test_prover_and_smt2.py kanban/tests/security/lemmas/test_z3_smt2_parity.py mcp/tests/test_kan586_stateless_and_catalog.py mcp/tests/surfaces/test_manage_access_policies_lemmas.py agent/tests/cli/test_validate_lemmas.py kanban/tests/api/admin/test_admin_lemmas.py
-+All checks passed!
-+EXIT=0
-+
-+$ uv run ruff format --check kanban/security/lemmas/ast.py kanban/security/lemmas/catalog.py kanban/security/lemmas/dag.py kanban/security/lemmas/primitives.py kanban/security/lemmas/prover.py kanban/security/lemmas/smt2.py kanban/security/lemmas/types.py kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py kanban/tests/security/lemmas/test_dag_catalog_and_drt.py kanban/tests/security/lemmas/test_prover_and_smt2.py kanban/tests/security/lemmas/test_z3_smt2_parity.py mcp/tests/test_kan586_stateless_and_catalog.py mcp/tests/surfaces/test_manage_access_policies_lemmas.py agent/tests/cli/test_validate_lemmas.py kanban/tests/api/admin/test_admin_lemmas.py
-+15 files already formatted
-+EXIT=0
-+
-+$ uv run mypy kanban/security/lemmas/ast.py kanban/security/lemmas/catalog.py kanban/security/lemmas/dag.py kanban/security/lemmas/primitives.py kanban/security/lemmas/prover.py kanban/security/lemmas/smt2.py kanban/security/lemmas/types.py kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py kanban/tests/security/lemmas/test_dag_catalog_and_drt.py kanban/tests/security/lemmas/test_prover_and_smt2.py kanban/tests/security/lemmas/test_z3_smt2_parity.py mcp/tests/test_kan586_stateless_and_catalog.py mcp/tests/surfaces/test_manage_access_policies_lemmas.py agent/tests/cli/test_validate_lemmas.py kanban/tests/api/admin/test_admin_lemmas.py
-+Success: no issues found in 15 source files
-+EXIT=0
-+
-+$ uv run lint-imports
-+
-+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
-+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
-+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
-+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
-+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
-+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
-+  └──▶║║                    ▲ 
-+      ╚╝────────────────────┘
-+
-+
-+---------
-+Contracts
-+---------
-+
-+Analyzed 1692 files, 7699 dependencies.
-+---------------------------------------
-+
-+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-+mcp forbidden from importing database KEPT (106 ignored imports)
-+
-+Contracts: 2 kept, 0 broken.
-+EXIT=0
-+
-+$ uv run python -m scripts.check_no_dashes --all
-+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-lemma-c1-6c0d677e/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-+EXIT=0
-+
-+$ uv run python scripts/ci/secret_scan_gate.py --full-history
-+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
-+EXIT=0
-+
-diff --git a/docs/qa/KAN-911/message-to-reality-checker.md b/docs/qa/KAN-911/message-to-reality-checker.md
-new file mode 100644
-index 00000000..e786fb53
---- /dev/null
-+++ b/docs/qa/KAN-911/message-to-reality-checker.md
-@@ -0,0 +1,54 @@
-+## Turn-1 Primary Source Files
-+
-+| File | Range | Purpose |
-+| :--- | :--- | :--- |
-+| `kanban/security/lemmas/ast.py` | `#L922-L985` | Strict bounds validation in `_resolve_bv_value` for `BitVecVar`, `EntityVar`, `FinSetVar`, and `EnumVar` (zero silent bitmasking) |
-+| `kanban/security/lemmas/primitives.py` | `#L645-L735` | `CredentialBoundary.from_introspection` (`minted_aal_level` gating `has_aal2_provenance`) and fail-closed `ephemeral`/`validation` allowlists |
-+| `kanban/security/lemmas/primitives.py` | `#L788-L847` | Percent-decoded, dot-resolved, segment-bounded path checks in `CredentialBoundary.validate_request` |
-+| `kanban/security/lemmas/dag.py` | `#L46-L115` | `compute_reflected_constants_sha256` covering all 15 policy, admin-action, surface, and AMEP limits |
-+| `kanban/security/lemmas/prover.py` | `#L724-L810` | `SymImplies` antecedent-trigger non-vacuity (`SAT(all_assumptions AND antecedent)`) and `eval_expr` canary cross-verification |
-+| `kanban/security/lemmas/smt2.py` | `#L158-L245` | `export_lemma_smt2` Merkle/constants headers, identifier validation/quoting, and companion `(push 1)/(check-sat)/(pop 1)` checks |
-+
-+### Additional Modified and Test Files
-+
-+- `kanban/security/lemmas/types.py` (`#L142-L202`)
-+- `kanban/security/lemmas/catalog.py` (`#L541-L625`)
-+- `kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py` (`#L890-L975`)
-+- `kanban/tests/security/lemmas/test_dag_catalog_and_drt.py` (`#L43-L125`)
-+- `kanban/tests/security/lemmas/test_prover_and_smt2.py` (`#L680-L710`)
-+- `kanban/tests/security/lemmas/test_z3_smt2_parity.py` (`#L30-L94`)
-+- `mcp/tests/test_kan586_stateless_and_catalog.py` (`#L35-L52`)
-+- `agent/tests/cli/test_validate_lemmas.py` (`#L595-L615`)
-+- `kanban/tests/api/admin/test_admin_lemmas.py` (`#L1168-L1185`)
-+- `mcp/tests/surfaces/test_manage_access_policies_lemmas.py` (`#L478-L498`)
-+
-+## Summary of Spec C1 Changes (`KAN-911` / `[KB-LEMMA-ASSUMP-01]`)
-+
-+1. **`kanban/security/lemmas/ast.py`:**
-+   - Added `SMTLIB2_RESERVED_IDENTIFIERS` and tightened `_validate_identifier` (`\A[A-Za-z][A-Za-z0-9_]{0,127}\Z`) to reject all SMT-LIB v2.6 reserved keywords, commands, Core/QF_BV symbols, empty names, leading underscores, and non-ASCII characters.
-+   - Replaced silent bitmasking in `_resolve_bv_value` with strict non-boolean integer/atom bounds checks across `BitVecVar`, `EnumVar`, `EntityVar`, and `FinSetVar` (plus strict `int` check in `finset_const`).
-+2. **`kanban/security/lemmas/primitives.py`:**
-+   - Removed retired `"update_workpad"` from `MUTATING_SCOPED_TOOLS` and `TOOL_REQUIRED_CAPABILITIES`, and added all 11 missing active `/mcp/admin` tools to `TOOL_REQUIRED_CAPABILITIES` while preserving action-level `Capability.DELETE` escalation in `get_required_tool_capability`.
-+   - Enforced `0 <= capability_mask <= 255` in `CredentialBoundary.__post_init__`.
-+   - Failed closed in `allows_project` and `allows_project_key` when `scope_tier in ("project", "ephemeral", "validation")` and allowlists are empty.
-+   - Normalized URL paths (iterative percent-decode, backslash/multi-slash collapse, `posixpath.normpath`, control-char rejection) and enforced segment boundaries (`/api/v1/admin`, `/api/v1/docs`, `/api/v1/pages`, `/api/v1/stickies`) in `validate_request`.
-+   - Added backward-compatible `minted_aal_level: int | None = None` gating `has_aal2_provenance` (preserving explicit `has_aal2_provenance=True` when `minted_aal_level` is `None` or `>= 2`, while denying promotion when `minted_aal_level == 1`).
-+3. **`kanban/security/lemmas/types.py` & `kanban/security/lemmas/dag.py`:**
-+   - Included length-prefixed `drt_oracle_id` and `mutation_canaries` in `compute_spec_sha256`.
-+   - Included `ALLOWED_SURFACES`, `ADMIN_DESTRUCTIVE_ACTIONS`, `ADMIN_WRITE_PREFIXES`, `ADMIN_WRITE_ACTIONS`, `ALLOWED_EPHEMERAL_TOOLS`, `MAX_DELEGATION_DEPTH`, `MAX_EPHEMERAL_CALLS`, `MAX_EPHEMERAL_TTL_NS`, and `MAX_EPHEMERAL_TOOLS` in `compute_reflected_constants_sha256`.
-+   - Added `strict_expected_keys: bool = False` validation in `LemmaDAG.prove_all`.
-+4. **`kanban/security/lemmas/prover.py` & `kanban/security/lemmas/smt2.py`:**
-+   - Added `SymImplies` antecedent-trigger non-vacuity checking (`SAT(all_assumptions AND antecedent)`), removed the `min(2, ...)` permutation cap across all 4 tiers, reported `reachable_node_count` consistently across `PROVEN`/`COUNTEREXAMPLE`/`VACUOUS_ASSUMPTIONS`, tracked exact `permutations_checked` on `COMPLEXITY_BUDGET_EXCEEDED`, and cross-verified all killed mutation canaries via `eval_expr`.
-+   - Hardened `smt2.py` with `format_smt2_identifier`, header injection validation, `SymInSet` `pad == 0` guard, Merkle/reflected-constants headers, and companion `(push 1)/(check-sat)/(pop 1)` non-vacuity scopes.
-+5. **`kanban/security/lemmas/catalog.py`:**
-+   - Added mutation canaries to all 9 `[sources]` lemmas and tightened `SRC_E1`, `SRC_E5`, `SRC_E6`, `SRC_E7`, `SRC_E8`, `SRC_DB`, `LEM_ADMIN_ROUTE_AAL2_TOTALITY`, `LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE`, `LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT`, `LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL`, `INV_AAL2_FRESHNESS_AND_LOCKOUT_SAFETY`, `INV_AMEP_DELEGATION_ATTENUATION_CHAIN`, `INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION` (`_bv_succ_eq` exact `next_seq == prev_seq + 1`), and multi-stage Tier 3 `[theorem]` derivations.
-+   - Added 7 new canary-backed lemmas covering `KAN-906` (`LEM_MCP_NESTED_KEY_AND_DSL_CONFINEMENT`, `LEM_DSN_SECRET_FILE_AND_HOST_HYGIENE`, `LEM_RC_PROOF_CONTRADICTION_AND_FENCE_INTEGRITY`) and `p6_60..p6_68` (`INV_P6_60_62_ATTACHMENT_CAS_AND_VIEW_SYMMETRY`, `LEM_P6_63_64_MANIFEST_RPC_GUEST_CONFINEMENT`, `INV_P6_65_67_GATE_60M_TTL_AND_FIXTURE_ISOLATION`, `LEM_P6_68_SYSTEM_SETTINGS_DECOY_SALT_AAL2`), expanding the canonical catalog from 32 lemmas / 23 canaries to 39 lemmas / 47 canaries.
-+6. **Existing Test Assertion Updates (Documented per Spec C1 Brief):**
-+   - Updated hardcoded catalog size (`32 -> 39`, `23 -> 47`), Python 3.12 `sys.monitoring` pause in `test_untraced_...`, and retired `update_workpad` assertions in `test_dag_catalog_and_drt.py`, `test_prover_and_smt2.py`, `test_z3_smt2_parity.py`, `mcp/tests/test_kan586_stateless_and_catalog.py`, `agent/tests/cli/test_validate_lemmas.py`, `kanban/tests/api/admin/test_admin_lemmas.py`, and `mcp/tests/surfaces/test_manage_access_policies_lemmas.py`.
-+
-+## Verification Evidence and Coverage Summary
-+
-+- **Combined Statement + Branch Coverage (`kanban/tests/security/lemmas/`, `-W error`):** `52 passed`, `2344` statements (`33` missed), `770` branches (`21` partial) -> **`98%` combined coverage** (`ast.py` `98%`, `catalog.py` `100%`, `dag.py` `100%`, `primitives.py` `99%`, `prover.py` `97%`, `smt2.py` `99%`, `types.py` `99%`).
-+- **Downstream Caller Suites (`-W error`):** `72 passed` across API admin lemmas, MCP `manage_access_policies`, capability/CIDR, stateless catalog, connection scoping, `SEC-MCP-002/008/009`, `kanban-ctl lemmas`, and REST `CredentialBoundary`; `12 passed` in `agent/tests/cli/test_validate_lemmas.py`.
-+- **Static & Security Gates (`build-check.txt`):** `ruff check`, `ruff format --check`, `mypy` (all 15 touched source and test modules), `lint-imports`, `python -m scripts.check_no_dashes --all`, and `python scripts/ci/secret_scan_gate.py --full-history` all `EXIT=0`.
-+- **Specialist Reviews:** `ui-specialist-review.md` (`N/A - Non-UI`); `api-specialist-review.md` (`Pending backend-architect and security-engineer specialist review.`).
-diff --git a/docs/qa/KAN-911/ui-specialist-review.md b/docs/qa/KAN-911/ui-specialist-review.md
-new file mode 100644
-index 00000000..b0dde89f
---- /dev/null
-+++ b/docs/qa/KAN-911/ui-specialist-review.md
-@@ -0,0 +1 @@
-+N/A - Non-UI
-diff --git a/docs/qa/KAN-911/unit-test-results.txt b/docs/qa/KAN-911/unit-test-results.txt
-new file mode 100644
-index 00000000..3fce3f2d
---- /dev/null
-+++ b/docs/qa/KAN-911/unit-test-results.txt
-@@ -0,0 +1,71 @@
-+$ uv run pytest -W error --cov=kanban.security.lemmas.ast --cov=kanban.security.lemmas.catalog --cov=kanban.security.lemmas.dag --cov=kanban.security.lemmas.primitives --cov=kanban.security.lemmas.prover --cov=kanban.security.lemmas.smt2 --cov=kanban.security.lemmas.types --cov-branch --cov-report=term-missing kanban/tests/security/lemmas/
-+============================= test session starts ==============================
-+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
-+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-lemma-c1-6c0d677e
-+configfile: pyproject.toml
-+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
-+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-+collected 52 items
-+
-+kanban/tests/security/lemmas/test_amep_attenuation.py ...                [  5%]
-+kanban/tests/security/lemmas/test_dag_catalog_and_drt.py ......          [ 17%]
-+kanban/tests/security/lemmas/test_prover_and_smt2.py ..........          [ 36%]
-+kanban/tests/security/lemmas/test_rls_equivalence_prover.py ........     [ 51%]
-+kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py ....... [ 65%]
-+.........                                                                [ 82%]
-+kanban/tests/security/lemmas/test_witness_and_guards.py .......          [ 96%]
-+kanban/tests/security/lemmas/test_z3_smt2_parity.py ..                   [100%]
-+
-+================================ tests coverage ================================
-+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
-+
-+Name                                   Stmts   Miss Branch BrPart  Cover   Missing
-+----------------------------------------------------------------------------------
-+kanban/security/lemmas/ast.py            539     13    190      5    98%   262-263, 419, 444, 492, 510, 515, 542, 631, 653, 675, 697, 729, 840->exit, 877->879, 913->910, 1028->exit
-+kanban/security/lemmas/catalog.py        397      0      8      0   100%
-+kanban/security/lemmas/dag.py            203      0     72      0   100%
-+kanban/security/lemmas/primitives.py     354      1    164      3    99%   471, 509->516, 582->584
-+kanban/security/lemmas/prover.py         605     19    264     11    97%   113, 135, 218, 259-261, 278-279, 343, 380, 588, 638-640, 673-675, 777->780, 1029-1032
-+kanban/security/lemmas/smt2.py           131      0     58      1    99%   144->exit
-+kanban/security/lemmas/types.py          115      0     14      1    99%   256->261
-+----------------------------------------------------------------------------------
-+TOTAL                                   2344     33    770     21    98%
-+============================= 52 passed in 12.40s ==============================
-+EXIT=0
-+
-+$ KB_TEST_DB_PREFIX=kb_kan911_c1 PYTEST_XDIST_WORKER=gw11 uv run pytest -W error kanban/tests/api/admin/test_admin_lemmas.py mcp/tests/surfaces/test_manage_access_policies_lemmas.py mcp/tests/test_mcp_capability_mask_and_cidr.py mcp/tests/test_kan586_stateless_and_catalog.py mcp/tests/test_connection_scoping.py mcp/tests/agent/test_sec_mcp_002.py mcp/tests/agent/test_sec_mcp_008.py mcp/tests/agent/test_sec_mcp_009.py kanban/tests/cli/test_ctl_lemmas.py kanban/tests/security/test_credential_boundary_rest.py
-+============================= test session starts ==============================
-+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
-+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-lemma-c1-6c0d677e
-+configfile: pyproject.toml
-+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
-+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-+collected 72 items
-+
-+kanban/tests/api/admin/test_admin_lemmas.py ..                           [  2%]
-+mcp/tests/surfaces/test_manage_access_policies_lemmas.py ....            [  8%]
-+mcp/tests/test_mcp_capability_mask_and_cidr.py ...........               [ 23%]
-+mcp/tests/test_kan586_stateless_and_catalog.py ...                       [ 27%]
-+mcp/tests/test_connection_scoping.py ...............                     [ 48%]
-+mcp/tests/agent/test_sec_mcp_002.py .....                                [ 55%]
-+mcp/tests/agent/test_sec_mcp_008.py ....                                 [ 61%]
-+mcp/tests/agent/test_sec_mcp_009.py .......                              [ 70%]
-+kanban/tests/cli/test_ctl_lemmas.py ..........                           [ 84%]
-+kanban/tests/security/test_credential_boundary_rest.py ...........       [100%]
-+
-+============================== 72 passed in 9.25s ==============================
-+EXIT=0
-+
-+$ uv run pytest -W error -W "ignore::SyntaxWarning" agent/tests/cli/test_validate_lemmas.py
-+============================= test session starts ==============================
-+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
-+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-lemma-c1-6c0d677e
-+configfile: pyproject.toml
-+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
-+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-+collected 12 items
-+
-+agent/tests/cli/test_validate_lemmas.py ............                     [100%]
-+
-+============================== 12 passed in 3.40s ==============================
-+EXIT=0
 diff --git a/kanban/security/lemmas/ast.py b/kanban/security/lemmas/ast.py
-index 48ebe3c7..37372ace 100644
+index 48ebe3c78..37372acee 100644
 --- a/kanban/security/lemmas/ast.py
 +++ b/kanban/security/lemmas/ast.py
 @@ -8,6 +8,7 @@ bitvectors, bounded enumerations, and canonical small-model finite entity sets
@@ -430,7 +232,7 @@ index 48ebe3c7..37372ace 100644
  
  def eval_expr(  # noqa: C901, PLR0911, PLR0912
 diff --git a/kanban/security/lemmas/catalog.py b/kanban/security/lemmas/catalog.py
-index f4d6a7f7..0c1724af 100644
+index f4d6a7f7c..0c1724af3 100644
 --- a/kanban/security/lemmas/catalog.py
 +++ b/kanban/security/lemmas/catalog.py
 @@ -1,10 +1,10 @@
@@ -2189,7 +1991,7 @@ index f4d6a7f7..0c1724af 100644
          *_build_sources_lemmas(),
          *_build_reuse_lemmas(),
 diff --git a/kanban/security/lemmas/dag.py b/kanban/security/lemmas/dag.py
-index fff2bc55..da59b1e1 100644
+index fff2bc55e..da59b1e1b 100644
 --- a/kanban/security/lemmas/dag.py
 +++ b/kanban/security/lemmas/dag.py
 @@ -16,15 +16,8 @@ import time
@@ -2327,7 +2129,7 @@ index fff2bc55..da59b1e1 100644
          engine = prover if prover is not None else FiniteDomainProver()
          results_by_id: dict[str, LemmaProofResult] = {}
 diff --git a/kanban/security/lemmas/primitives.py b/kanban/security/lemmas/primitives.py
-index 254838af..c9f2bb32 100644
+index 254838afe..c9f2bb327 100644
 --- a/kanban/security/lemmas/primitives.py
 +++ b/kanban/security/lemmas/primitives.py
 @@ -9,6 +9,9 @@ fail-closed behavior without violating unidirectional import-linter boundaries.
@@ -2657,7 +2459,7 @@ index 254838af..c9f2bb32 100644
                      ),
                  )
 diff --git a/kanban/security/lemmas/prover.py b/kanban/security/lemmas/prover.py
-index c153401d..34d164f8 100644
+index c153401db..34d164f8b 100644
 --- a/kanban/security/lemmas/prover.py
 +++ b/kanban/security/lemmas/prover.py
 @@ -12,7 +12,6 @@ from __future__ import annotations
@@ -3463,7 +3265,7 @@ index c153401d..34d164f8 100644
                      stable=False,
                  ),
 diff --git a/kanban/security/lemmas/smt2.py b/kanban/security/lemmas/smt2.py
-index adc5b783..c06ee7fc 100644
+index adc5b7832..c06ee7fc6 100644
 --- a/kanban/security/lemmas/smt2.py
 +++ b/kanban/security/lemmas/smt2.py
 @@ -2,7 +2,8 @@
@@ -3738,7 +3540,7 @@ index adc5b783..c06ee7fc 100644
 +        for spec in dag.topological_specs()
 +    }
 diff --git a/kanban/security/lemmas/types.py b/kanban/security/lemmas/types.py
-index 37247a0a..a401d5c6 100644
+index 37247a0a1..a401d5c6b 100644
 --- a/kanban/security/lemmas/types.py
 +++ b/kanban/security/lemmas/types.py
 @@ -6,7 +6,12 @@ from dataclasses import dataclass
@@ -3823,7 +3625,7 @@ index 37247a0a..a401d5c6 100644
              object.__setattr__(self, "spec_sha256", digest)
  
 diff --git a/kanban/tests/api/admin/test_admin_lemmas.py b/kanban/tests/api/admin/test_admin_lemmas.py
-index e0dacb85..821aaabf 100644
+index e0dacb857..821aaabf7 100644
 --- a/kanban/tests/api/admin/test_admin_lemmas.py
 +++ b/kanban/tests/api/admin/test_admin_lemmas.py
 @@ -1175,7 +1175,7 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
@@ -3836,7 +3638,7 @@ index e0dacb85..821aaabf 100644
          # 10. Test direct record_lemma_receipt validations and object_id filtering
          async with factory.session(
 diff --git a/kanban/tests/security/lemmas/test_dag_catalog_and_drt.py b/kanban/tests/security/lemmas/test_dag_catalog_and_drt.py
-index d152cbb7..b9f1b381 100644
+index d152cbb76..b9f1b3814 100644
 --- a/kanban/tests/security/lemmas/test_dag_catalog_and_drt.py
 +++ b/kanban/tests/security/lemmas/test_dag_catalog_and_drt.py
 @@ -41,9 +41,9 @@ if TYPE_CHECKING:
@@ -3915,7 +3717,7 @@ index d152cbb7..b9f1b381 100644
  
      assert proof_report.all_proven is True
 diff --git a/kanban/tests/security/lemmas/test_prover_and_smt2.py b/kanban/tests/security/lemmas/test_prover_and_smt2.py
-index 19c82d7e..f5cdbb00 100644
+index 19c82d7ee..f5cdbb004 100644
 --- a/kanban/tests/security/lemmas/test_prover_and_smt2.py
 +++ b/kanban/tests/security/lemmas/test_prover_and_smt2.py
 @@ -683,10 +683,10 @@ def test_smt2_exporter_well_formed_qf_bv_scripts_across_full_catalog() -> None:
@@ -3933,7 +3735,7 @@ index 19c82d7e..f5cdbb00 100644
          spec = dag.get(lemma_id)
 diff --git a/kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py b/kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py
 new file mode 100644
-index 00000000..59f1a197
+index 000000000..59f1a1971
 --- /dev/null
 +++ b/kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py
 @@ -0,0 +1,1113 @@
@@ -5051,7 +4853,7 @@ index 00000000..59f1a197
 +    assert all(bool(eval_expr(a, ok_env)) for a in ledger_spec.assumptions) is True
 +    assert bool(eval_expr(ledger_spec.obligation, ok_env)) is True
 diff --git a/kanban/tests/security/lemmas/test_z3_smt2_parity.py b/kanban/tests/security/lemmas/test_z3_smt2_parity.py
-index 9dc6531f..c1e5c1ef 100644
+index 9dc6531f6..c1e5c1efb 100644
 --- a/kanban/tests/security/lemmas/test_z3_smt2_parity.py
 +++ b/kanban/tests/security/lemmas/test_z3_smt2_parity.py
 @@ -35,7 +35,7 @@ def test_z3_proves_all_32_canonical_lemmas_and_non_vacuity() -> None:
@@ -5073,7 +4875,7 @@ index 9dc6531f..c1e5c1ef 100644
      for base_spec, canary in canaries:
          mutated_spec = LemmaSpec(
 diff --git a/mcp/tests/surfaces/test_manage_access_policies_lemmas.py b/mcp/tests/surfaces/test_manage_access_policies_lemmas.py
-index 2d575739..50e292e1 100644
+index 2d575739e..50e292e18 100644
 --- a/mcp/tests/surfaces/test_manage_access_policies_lemmas.py
 +++ b/mcp/tests/surfaces/test_manage_access_policies_lemmas.py
 @@ -483,11 +483,11 @@ async def test_manage_access_policies_lemma_actions_positive_lods_and_acl_roundt
@@ -5091,7 +4893,7 @@ index 2d575739..50e292e1 100644
      # 2. verify_lemmas across summary, standard, full (subset + full)
      is_err_v, yaml_v, verified_summary = await _rpc_call_tool(
 diff --git a/mcp/tests/test_kan586_stateless_and_catalog.py b/mcp/tests/test_kan586_stateless_and_catalog.py
-index 3b231f74..9a399b5f 100644
+index 3b231f741..9a399b5f0 100644
 --- a/mcp/tests/test_kan586_stateless_and_catalog.py
 +++ b/mcp/tests/test_kan586_stateless_and_catalog.py
 @@ -44,8 +44,8 @@ def test_tool_catalog_completeness_across_all_three_surfaces() -> None:
@@ -5105,3 +4907,707 @@ index 3b231f74..9a399b5f 100644
  
  
  def test_stateless_hmac_session_recovery_tombstone_and_surface_binding() -> None:
+
+# Commit: 407ed4d35b5cbfb1f4648cd5ca09914eda676618
+# Subject: fix(KAN-911): fail-closed AAL >3, missing obligations, nested SymImplies non-vacuity & canary metrics
+
+diff --git a/kanban/security/lemmas/ast.py b/kanban/security/lemmas/ast.py
+index 37372acee..dec2a0453 100644
+--- a/kanban/security/lemmas/ast.py
++++ b/kanban/security/lemmas/ast.py
+@@ -256,7 +256,7 @@ class BitVecConst:
+     width: int = 8
+ 
+     def __post_init__(self) -> None:
+-        """Validate width and mask unsigned integer value."""
++        """Validate width and strictly bounds-check unsigned integer value (no silent masking)."""
+         _validate_width(self.width)
+         if isinstance(self.value, bool) or not isinstance(self.value, int):
+             msg = f"BitVecConst requires int, got {type(self.value).__name__}"
+diff --git a/kanban/security/lemmas/catalog.py b/kanban/security/lemmas/catalog.py
+index 0c1724af3..374defd16 100644
+--- a/kanban/security/lemmas/catalog.py
++++ b/kanban/security/lemmas/catalog.py
+@@ -1818,6 +1818,10 @@ def _build_p6_invariant_lemmas() -> list[LemmaSpec]:
+                 sym_and(
+                     SymUle(BitVecConst(1, 7), gate_timeout_min),
+                     SymUle(gate_timeout_min, BitVecConst(60, 7)),
++                    SymImplies(
++                        SymUle(BitVecConst(10, 7), gate_timeout_min),
++                        SymUle(BitVecConst(5, 4), verdict_reserve_min),
++                    ),
+                     SymUlt(BitVecConst(0, 7), ephem_ttl_min),
+                     SymUle(ephem_ttl_min, BitVecConst(60, 7)),
+                 ),
+@@ -1849,6 +1853,44 @@ def _build_p6_invariant_lemmas() -> list[LemmaSpec]:
+                     ),
+                 ),
+             ),
++            MutationCanary(
++                canary_id="CAN_MISSING_VERDICT_RESERVE_5M",
++                description="Omitting 5m verdict reserve when gate_timeout_min >= 10",
++                defective_assumptions=(
++                    SymIff(
++                        gate_and_token_valid,
++                        sym_and(
++                            SymUle(BitVecConst(1, 7), gate_timeout_min),
++                            SymUle(gate_timeout_min, BitVecConst(60, 7)),
++                            SymUlt(BitVecConst(0, 7), ephem_ttl_min),
++                            SymUle(ephem_ttl_min, BitVecConst(60, 7)),
++                        ),
++                    ),
++                    SymImplies(
++                        included_in_prod_rollup,
++                        SymImplies(is_benchmark_fixture, explicit_fixture_opt_in),
++                    ),
++                ),
++            ),
++            MutationCanary(
++                canary_id="CAN_BENCHMARK_FIXTURE_ROLLUP_LEAK",
++                description="Allowing benchmark fixture projects into prod rollups without opt-in",
++                defective_assumptions=(
++                    SymIff(
++                        gate_and_token_valid,
++                        sym_and(
++                            SymUle(BitVecConst(1, 7), gate_timeout_min),
++                            SymUle(gate_timeout_min, BitVecConst(60, 7)),
++                            SymImplies(
++                                SymUle(BitVecConst(10, 7), gate_timeout_min),
++                                SymUle(BitVecConst(5, 4), verdict_reserve_min),
++                            ),
++                            SymUlt(BitVecConst(0, 7), ephem_ttl_min),
++                            SymUle(ephem_ttl_min, BitVecConst(60, 7)),
++                        ),
++                    ),
++                ),
++            ),
+         ),
+     )
+ 
+@@ -2003,6 +2045,7 @@ def _build_invariant_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
+                         SymSubmask(leaf_caps, ephem_view_mask),
+                         SymUle(BitVecConst(1, 4), leaf_tools),
+                         SymUle(leaf_tools, BitVecConst(max_tools_const, 4)),
++                        SymUlt(BitVecConst(0, 6), leaf_ttl_min),
+                         SymUle(leaf_ttl_min, BitVecConst(max_ttl_min_const, 6)),
+                     ),
+                 ),
+@@ -2038,6 +2081,36 @@ def _build_invariant_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
+                     SymUle(leaf_depth, BitVecConst(max_depth_const, 4)),
+                 ),
+             ),
++            MutationCanary(
++                canary_id="CAN_EPHEMERAL_LEAF_ZERO_TTL",
++                description="Ephemeral leaf permitted with leaf_ttl_min == 0",
++                defective_assumptions=(
++                    SymIff(
++                        chain_valid,
++                        sym_and(
++                            SymSubset(mid_ws, root_ws),
++                            SymSubset(leaf_ws, mid_ws),
++                            SymSubset(mid_proj, root_proj),
++                            SymSubset(leaf_proj, mid_proj),
++                            SymSubmask(mid_caps, root_caps),
++                            SymSubmask(leaf_caps, mid_caps),
++                            SymUle(mid_exp, root_exp),
++                            SymUle(leaf_exp, mid_exp),
++                            SymUle(leaf_calls, BitVecConst(max_calls_const, 6)),
++                            SymUle(leaf_depth, BitVecConst(max_depth_const, 4)),
++                            SymImplies(
++                                is_ephemeral_leaf,
++                                sym_and(
++                                    SymSubmask(leaf_caps, ephem_view_mask),
++                                    SymUle(BitVecConst(1, 4), leaf_tools),
++                                    SymUle(leaf_tools, BitVecConst(max_tools_const, 4)),
++                                    SymUle(leaf_ttl_min, BitVecConst(max_ttl_min_const, 6)),
++                                ),
++                            ),
++                        ),
++                    ),
++                ),
++            ),
+         ),
+     )
+ 
+diff --git a/kanban/security/lemmas/dag.py b/kanban/security/lemmas/dag.py
+index da59b1e1b..f7888a25b 100644
+--- a/kanban/security/lemmas/dag.py
++++ b/kanban/security/lemmas/dag.py
+@@ -319,6 +319,18 @@ class LemmaDAG:
+                 f"missing={missing_keys}, unexpected={unexpected_keys}"
+             )
+             raise LemmaDAGError(msg)
++        invalid_value_keys: list[str] = []
++        for k, v in expected_spec_hashes.items():
++            raw_v: object = v
++            if not isinstance(raw_v, str) or not raw_v.strip():
++                invalid_value_keys.append(k)
++        invalid_value_keys.sort()
++        if invalid_value_keys:
++            msg = (
++                "expected_spec_hashes contains None or non-string/empty hash values "
++                f"under strict_expected_keys=True: invalid={invalid_value_keys}"
++            )
++            raise LemmaDAGError(msg)
+ 
+     def prove_all(
+         self,
+diff --git a/kanban/security/lemmas/primitives.py b/kanban/security/lemmas/primitives.py
+index c9f2bb327..343212983 100644
+--- a/kanban/security/lemmas/primitives.py
++++ b/kanban/security/lemmas/primitives.py
+@@ -534,9 +534,9 @@ def _resolve_introspection_minted_aal(intro: object) -> int | None:
+         return None
+     if isinstance(raw_aal, bool) or not isinstance(raw_aal, int):
+         return _MIN_AAL_LEVEL
+-    if raw_aal < _MIN_AAL_LEVEL:
++    if raw_aal < _MIN_AAL_LEVEL or raw_aal > _MAX_AAL_LEVEL:
+         return _MIN_AAL_LEVEL
+-    return min(raw_aal, _MAX_AAL_LEVEL)
++    return raw_aal
+ 
+ 
+ def _validate_capability_mask_int(raw_mask: object) -> int:
+@@ -724,7 +724,17 @@ class CredentialBoundary:
+         return self.scope_tier not in _FAIL_CLOSED_PROJECT_TIERS
+ 
+     def allows_project_key(self, project_key: str | None) -> bool:
+-        """Check whether a canonical human project key is permitted under this boundary."""
++        """Check whether a canonical human project key is permitted under this boundary.
++
++        Single-UUID ephemeral fallback contract (intentionally preserved; pinned by
++        `mcp/tests/agent/test_sec_mcp_002.py` and `test_prover_and_smt2.py`):
++        when `scope_tier == "ephemeral"`, `len(self.project_allowlist) == 1`, and
++        `project_key_allowlist` is empty, returning True only allows human project
++        key strings past pre-resolution key screening so downstream resolution can
++        translate the key to a canonical UUID and enforce `allows_project(uuid)`
++        against `self.project_allowlist` (e.g. `mcp/scoping.py` lines 350-391 and
++        `kanban/services/search.py` lines 1304-1316).
++        """
+         if project_key is None:
+             return True
+         normalized = str(project_key).strip().upper()
+diff --git a/kanban/security/lemmas/prover.py b/kanban/security/lemmas/prover.py
+index 34d164f8b..f9cccd42d 100644
+--- a/kanban/security/lemmas/prover.py
++++ b/kanban/security/lemmas/prover.py
+@@ -44,6 +44,7 @@ from kanban.security.lemmas.ast import (
+     collect_variables,
+     domain_constraints_for_vars,
+     eval_expr,
++    sym_and,
+ )
+ from kanban.security.lemmas.types import (
+     AssignmentValue,
+@@ -722,9 +723,18 @@ def _format_assignment_summary(assignments: Mapping[str, AssignmentValue]) -> st
+ 
+ 
+ def extract_obligation_antecedents(obligation: SymExpr) -> tuple[SymExpr, ...]:
+-    """Extract top-level SymImplies antecedents (recursing into top-level SymAnd conjuncts)."""
++    """Extract SymImplies antecedents recursively (conjunction-guarded when nested).
++
++    For `A => (B => C)`, yields `(A, A AND B)` so both the outer trigger and
++    every conditioned inner implication branch are verified non-vacuous.
++    Recurses through `SymAnd` at any nesting depth within a consequent.
++    """
+     if isinstance(obligation, SymImplies):
+-        return (obligation.antecedent,)
++        nested = extract_obligation_antecedents(obligation.consequent)
++        if not nested:
++            return (obligation.antecedent,)
++        guarded = tuple(sym_and(obligation.antecedent, inner) for inner in nested)
++        return (obligation.antecedent, *guarded)
+     if isinstance(obligation, SymAnd):
+         collected: list[SymExpr] = []
+         for operand in obligation.operands:
+@@ -829,6 +839,37 @@ def _verify_mutation_canaries(
+     return killed
+ 
+ 
++def _build_budget_exceeded_metrics(
++    *,
++    node_counts: list[int],
++    max_nodes: int,
++    perms_attempted: int,
++    in_canary_phase: bool,
++    elapsed_ms: float,
++) -> ComplexityMetrics:
++    """Build ComplexityMetrics for _ComplexityBudgetExceededError without off-by-1 counts."""
++    if in_canary_phase:
++        canary_cap = max(max_nodes, MAX_BDD_NODES_PER_LEMMA)
++        recorded_counts = tuple(node_counts)
++        exceed_max = max((*recorded_counts, canary_cap))
++        exceed_mean = statistics.fmean(recorded_counts) if recorded_counts else float(canary_cap)
++    else:
++        recorded_counts = (*node_counts, max_nodes)
++        exceed_max = max(recorded_counts)
++        exceed_mean = statistics.fmean(recorded_counts)
++    exceed_stdev = statistics.pstdev(recorded_counts) if len(recorded_counts) > 1 else 0.0
++    exceed_cv = (exceed_stdev / exceed_mean) if exceed_mean > 0.0 else 0.0
++    return ComplexityMetrics(
++        permutations_checked=max(1, perms_attempted),
++        seed_node_counts=recorded_counts,
++        max_bdd_nodes=exceed_max,
++        mean_bdd_nodes=exceed_mean,
++        node_count_cv=exceed_cv,
++        solve_time_ms=elapsed_ms,
++        stable=False,
++    )
++
++
+ class FiniteDomainProver:
+     """Deterministic zero-dependency QF_BV ROBDD prover with stability & canary gates."""
+ 
+@@ -874,6 +915,7 @@ class FiniteDomainProver:
+         )
+         node_counts: list[int] = []
+         perms_attempted = 0
++        in_canary_phase = False
+         try:
+             # Permutation 0: Canonical interleaved-bit proof + antecedent non-vacuity check
+             perms_attempted = 1
+@@ -1033,6 +1075,7 @@ class FiniteDomainProver:
+                 node_counts.append(arena_k.reachable_node_count(assump_k, oblig_k))
+ 
+             # 4. Mandatory Mutation-Kill Canaries (cross-verified via eval_expr)
++            in_canary_phase = True
+             canaries_killed = (
+                 _verify_mutation_canaries(spec, max_nodes=self._max_nodes)
+                 if (verify_canaries and spec.mutation_canaries)
+@@ -1040,11 +1083,6 @@ class FiniteDomainProver:
+             )
+ 
+         except _ComplexityBudgetExceededError:
+-            recorded_counts = (*node_counts, self._max_nodes)
+-            exceed_max = max(recorded_counts)
+-            exceed_mean = statistics.fmean(recorded_counts)
+-            exceed_stdev = statistics.pstdev(recorded_counts) if len(recorded_counts) > 1 else 0.0
+-            exceed_cv = (exceed_stdev / exceed_mean) if exceed_mean > 0.0 else 0.0
+             elapsed_ms = (time.perf_counter() - t0) * 1000.0
+             return LemmaProofResult(
+                 lemma_id=spec.lemma_id,
+@@ -1055,14 +1093,12 @@ class FiniteDomainProver:
+                 verdict=ProofVerdict.COMPLEXITY_BUDGET_EXCEEDED,
+                 non_vacuous_witness=None,
+                 counterexample=None,
+-                complexity=ComplexityMetrics(
+-                    permutations_checked=max(1, perms_attempted),
+-                    seed_node_counts=recorded_counts,
+-                    max_bdd_nodes=exceed_max,
+-                    mean_bdd_nodes=exceed_mean,
+-                    node_count_cv=exceed_cv,
+-                    solve_time_ms=elapsed_ms,
+-                    stable=False,
++                complexity=_build_budget_exceeded_metrics(
++                    node_counts=node_counts,
++                    max_nodes=self._max_nodes,
++                    perms_attempted=perms_attempted,
++                    in_canary_phase=in_canary_phase,
++                    elapsed_ms=elapsed_ms,
+                 ),
+                 canaries_killed=0,
+                 canaries_total=len(spec.mutation_canaries),
+diff --git a/kanban/security/lemmas/smt2.py b/kanban/security/lemmas/smt2.py
+index c06ee7fc6..928a671e8 100644
+--- a/kanban/security/lemmas/smt2.py
++++ b/kanban/security/lemmas/smt2.py
+@@ -53,9 +53,11 @@ __all__ = [
+ 
+ 
+ def _validate_smt2_header_token(label: str, value: str) -> str:
+-    """Reject control characters, newlines, or unbalanced parentheses in header metadata."""
++    """Reject C0/C1 controls, Unicode line separators, or parentheses in header metadata."""
+     if not value or any(
+-        ord(ch) < 0x20 or ord(ch) == 0x7F or ch in ("(", ")")  # noqa: PLR2004
++        ord(ch) < 0x20  # noqa: PLR2004
++        or (0x7F <= ord(ch) <= 0x9F)  # noqa: PLR2004
++        or ch in ("(", ")", "\u2028", "\u2029")
+         for ch in value
+     ):
+         msg = f"Invalid SMT-LIB2 header token for {label}: {value!r}"
+@@ -168,8 +170,9 @@ def export_lemma_smt2(  # noqa: PLR0913
+ 
+     When `include_non_vacuity=True` (default), emits companion `(push 1)` /
+     `(check-sat)` / `(pop 1)` scope(s) verifying `sat` for assumptions and every
+-    top-level `SymImplies` antecedent before the final refutation `(check-sat)`
+-    (which must return `unsat` for a valid lemma).
++    extracted `SymImplies` antecedent (including conjunction-guarded nested
++    implications) before the final refutation `(check-sat)` (which must return
++    `unsat` for a valid lemma).
+     """
+     lemma_id = _validate_smt2_header_token("lemma_id", spec.lemma_id)
+     spec_sha = _validate_smt2_header_token("spec_sha256", spec.spec_sha256)
+diff --git a/kanban/tests/security/lemmas/test_dag_catalog_and_drt.py b/kanban/tests/security/lemmas/test_dag_catalog_and_drt.py
+index aad994c6b..cabc0ba01 100644
+--- a/kanban/tests/security/lemmas/test_dag_catalog_and_drt.py
++++ b/kanban/tests/security/lemmas/test_dag_catalog_and_drt.py
+@@ -1,4 +1,4 @@
+-"""Unit tests for the 4-tier LemmaDAG, 32-lemma security catalog, and seeded DRT suite."""
++"""Unit tests for the 4-tier LemmaDAG, 39-lemma security catalog, and seeded DRT suite."""
+ 
+ from __future__ import annotations
+ 
+@@ -40,7 +40,7 @@ if TYPE_CHECKING:
+     from kanban.security.lemmas.types import AssignmentValue
+ 
+ 
+-def test_canonical_32_lemma_catalog_proves_under_250ms_with_witnesses_and_canaries() -> None:
++def test_canonical_39_lemma_catalog_proves_under_250ms_with_witnesses_and_canaries() -> None:
+     """Verify 100% of the 39-lemma 4-tier catalog proves PROVEN in < 250ms with CV <= 0.15."""
+     specs = get_canonical_lemma_specs()
+     assert len(specs) == 39
+@@ -98,7 +98,7 @@ def test_canonical_32_lemma_catalog_proves_under_250ms_with_witnesses_and_canari
+ 
+ 
+ def test_untraced_full_catalog_proof_and_256_sample_drt_under_250ms() -> None:
+-    """Verify full K=8 + 47-canary catalog proof + 256-sample DRT finishes in < 250ms."""
++    """Verify full K=8 + 50-canary catalog proof + 256-sample DRT finishes in < 250ms."""
+     dag = build_canonical_lemma_dag()
+     # Warm up lazy importlib imports before timing so cold-import jitter does not dominate.
+     run_drt_suite(dag, seed=DEFAULT_DRT_SEED, samples_per_lemma=1)
+diff --git a/kanban/tests/security/lemmas/test_prover_and_smt2.py b/kanban/tests/security/lemmas/test_prover_and_smt2.py
+index f5cdbb004..842def605 100644
+--- a/kanban/tests/security/lemmas/test_prover_and_smt2.py
++++ b/kanban/tests/security/lemmas/test_prover_and_smt2.py
+@@ -657,7 +657,7 @@ def test_prover_counterexample_vacuity_canary_survival_and_complexity_caps() ->
+ 
+ 
+ def test_smt2_exporter_well_formed_qf_bv_scripts_across_full_catalog() -> None:
+-    """Verify SMT-LIB v2.6 QF_BV export across all AST operators and all 32 catalog lemmas."""
++    """Verify SMT-LIB v2.6 QF_BV export across all AST operators and all 39 catalog lemmas."""
+     # Exercise SymBitNot, SymBitOr, BoolConst, single-arg SymAnd/SymOr, and SymInSet
+     b1 = BoolVar("b1")
+     bv1 = BitVecVar("bv1", width=1)
+diff --git a/kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py b/kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py
+index 59f1a1971..c1f75a7a6 100644
+--- a/kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py
++++ b/kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py
+@@ -342,6 +342,16 @@ def test_credential_boundary_capability_mask_bounds_and_fail_closed_tiers() -> N
+     assert eph_keyed.allows_project_key("kan") is True
+     assert eph_keyed.allows_project_key("OTHER") is False
+ 
++    # Single-UUID ephemeral intentionally passes pre-resolution key screening so
++    # downstream UUID resolution enforces allows_project(uuid) (mcp/scoping.py, search.py).
++    eph_uuid_only = CredentialBoundary(
++        scope_tier="ephemeral",
++        project_allowlist=frozenset({proj_a}),
++    )
++    assert eph_uuid_only.allows_project(proj_a) is True
++    assert eph_uuid_only.allows_project(proj_b) is False
++    assert eph_uuid_only.allows_project_key("KAN") is True
++
+     # Validation with UUID allowlist only denies arbitrary key fallback
+     val_uuid_only = CredentialBoundary(
+         scope_tier="validation",
+@@ -486,13 +496,17 @@ def test_credential_boundary_minted_aal_level_gates_aal2_provenance() -> None:
+     assert b_exp_denied.has_aal2_provenance is False
+ 
+     # Malformed introspection minted_aal_level fails closed to level 1 (no AAL2 promotion)
+-    for malformed_aal in (0, -2, False, "2"):
++    for malformed_aal in (0, -2, 4, 99, False, "2"):
+         b_bad = CredentialBoundary.from_introspection(
+             _IntrospectStub(minted_aal_level=malformed_aal)
+         )
+         assert b_bad.minted_aal_level == 1
+         assert b_bad.has_aal2_provenance is False
+ 
++    b_fallback_over = CredentialBoundary.from_introspection(_IntrospectStub(aal_level=5))
++    assert b_fallback_over.minted_aal_level == 1
++    assert b_fallback_over.has_aal2_provenance is False
++
+ 
+ @settings(max_examples=60, deadline=None)
+ @given(
+@@ -531,6 +545,40 @@ def test_hypothesis_credential_boundary_invariants(
+         assert bnd.allows_project_key("KAN") is True
+ 
+ 
++@settings(max_examples=60, deadline=None)
++@given(
++    case=st.tuples(
++        st.one_of(
++            st.none(),
++            st.integers(min_value=-10, max_value=100),
++            st.booleans(),
++            st.text(max_size=6),
++        ),
++        st.one_of(st.none(), st.booleans()),
++    )
++)
++def test_hypothesis_from_introspection_aal_fail_closed(
++    case: tuple[int | bool | str | None, bool | None],
++) -> None:
++    """Property: from_introspection never grants AAL2 for malformed or out-of-range AAL levels."""
++    raw_aal, explicit_prov = case
++    bnd = CredentialBoundary.from_introspection(
++        _IntrospectStub(
++            minted_aal_level=raw_aal,
++            has_aal2_provenance=explicit_prov,
++        )
++    )
++    if raw_aal is None:
++        assert bnd.minted_aal_level is None
++    elif isinstance(raw_aal, bool) or not isinstance(raw_aal, int) or raw_aal < 1 or raw_aal > 3:
++        assert bnd.minted_aal_level == 1
++        assert bnd.has_aal2_provenance is False
++    else:
++        assert bnd.minted_aal_level == raw_aal
++        if raw_aal < 2:
++            assert bnd.has_aal2_provenance is False
++
++
+ # ---------------------------------------------------------------------------
+ # 3. types.py & dag.py: Digest Sensitivity and strict_expected_keys
+ # ---------------------------------------------------------------------------
+@@ -687,6 +735,12 @@ def test_lemma_dag_strict_expected_keys_enforcement() -> None:
+             strict_expected_keys=True,
+         )
+ 
++    with pytest.raises(LemmaDAGError, match="None or non-string/empty hash values"):
++        dag.prove_all(
++            expected_spec_hashes={"SRC_1": None, "LEM_1": l1.spec_sha256},  # type: ignore[dict-item]
++            strict_expected_keys=True,
++        )
++
+     exact_rep = dag.prove_all(
+         expected_spec_hashes={"SRC_1": s1.spec_sha256, "LEM_1": l1.spec_sha256},
+         strict_expected_keys=True,
+@@ -942,19 +996,20 @@ def test_smt2_headers_quoting_pad_zero_and_injection_guards() -> None:
+     with pytest.raises(ValueError, match="exceeds finset width"):
+         expr_to_smt2(in_set_expr)
+ 
+-    # Header newline / parenthesis injection rejected fail-closed
++    # Header newline / parenthesis / C1 control / Unicode separator injection rejected fail-closed
+     b = BoolVar("b_ok")
+-    injected = LemmaSpec(
+-        lemma_id="BAD_ID\n(assert false)",
+-        tier=LemmaTier.SOURCES,
+-        domain=LemmaDomain.AUTH_AAL2,
+-        title="Injected",
+-        description="Injected",
+-        assumptions=(b,),
+-        obligation=b,
+-    )
+-    with pytest.raises(ValueError, match="Invalid SMT-LIB2 header token"):
+-        export_lemma_smt2(injected)
++    for bad_id in ("BAD_ID\n(assert false)", "BAD_ID\x85NEXT", "BAD_ID\u2028SEP"):
++        injected = LemmaSpec(
++            lemma_id=bad_id,
++            tier=LemmaTier.SOURCES,
++            domain=LemmaDomain.AUTH_AAL2,
++            title="Injected",
++            description="Injected",
++            assumptions=(b,),
++            obligation=b,
++        )
++        with pytest.raises(ValueError, match="Invalid SMT-LIB2 header token"):
++            export_lemma_smt2(injected)
+ 
+     no_vac_script = export_lemma_smt2(
+         LemmaSpec(
+@@ -972,6 +1027,28 @@ def test_smt2_headers_quoting_pad_zero_and_injection_guards() -> None:
+     assert no_vac_script.count("(check-sat)") == 1
+ 
+ 
++def _assert_z3_py_script_parity(lemma_id: str, script: str, push_count: int) -> None:
++    """Execute companion (push 1)...(pop 1) SAT scopes and final refutation UNSAT in z3-py."""
++    preamble_end = script.index("; Companion non-vacuity checks")
++    preamble = script[:preamble_end]
++    push_blocks = re.findall(
++        r"\(push 1\)\n(.*?)\n\(check-sat\)\n\(pop 1\)",
++        script,
++        flags=re.DOTALL,
++    )
++    assert len(push_blocks) == push_count
++    for block in push_blocks:
++        sub_ctx = z3.Context()
++        sub_solver = z3.Solver(ctx=sub_ctx)
++        sub_solver.from_string(f"{preamble}\n{block}\n(check-sat)\n")
++        assert sub_solver.check() == z3.sat, f"Companion vacuous in Z3 on {lemma_id}"
++
++    ref_ctx = z3.Context()
++    ref_solver = z3.Solver(ctx=ref_ctx)
++    ref_solver.from_string(script)
++    assert ref_solver.check() == z3.unsat, f"Refutation SAT in Z3 on {lemma_id}"
++
++
+ def test_z3_companion_sat_and_refutation_unsat_parity_across_full_catalog() -> None:
+     """Verify every companion non-vacuity scope is SAT and final refutation is UNSAT in Z3."""
+     dag = build_canonical_lemma_dag()
+@@ -984,6 +1061,8 @@ def test_z3_companion_sat_and_refutation_unsat_parity_across_full_catalog() -> N
+     assert len(scripts) == 39
+ 
+     z3_bin = shutil.which("z3")
++    if z3_bin is None and z3 is None:
++        pytest.fail("Z3 solver (CLI binary or z3-solver package) is required for SMT-LIB2 parity")
+ 
+     for lemma_id, script in scripts.items():
+         spec = dag.get(lemma_id)
+@@ -1016,30 +1095,61 @@ def test_z3_companion_sat_and_refutation_unsat_parity_across_full_catalog() -> N
+             verdicts = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+             assert verdicts == [*["sat"] * push_count, "unsat"], f"{lemma_id}: {verdicts}"
+         elif z3 is not None:
+-            # Execute each (push 1)...(check-sat)(pop 1) companion scope + final refutation in z3-py
+-            preamble_end = script.index("; Companion non-vacuity checks")
+-            preamble = script[:preamble_end]
+-            push_blocks = re.findall(
+-                r"\(push 1\)\n(.*?)\n\(check-sat\)\n\(pop 1\)",
+-                script,
+-                flags=re.DOTALL,
+-            )
+-            assert len(push_blocks) == push_count
+-            for block in push_blocks:
+-                sub_ctx = z3.Context()
+-                sub_solver = z3.Solver(ctx=sub_ctx)
+-                sub_solver.from_string(f"{preamble}\n{block}\n(check-sat)\n")
+-                assert sub_solver.check() == z3.sat, f"Companion vacuous in Z3 on {lemma_id}"
++            _assert_z3_py_script_parity(lemma_id, script, push_count)
++            _assert_z3_py_script_parity(f"{lemma_id}[quoted]", quoted_scripts[lemma_id], push_count)
+ 
+-            ref_ctx = z3.Context()
+-            ref_solver = z3.Solver(ctx=ref_ctx)
+-            ref_solver.from_string(script)
+-            assert ref_solver.check() == z3.unsat, f"Refutation SAT in Z3 on {lemma_id}"
+ 
+-            q_ctx = z3.Context()
+-            q_solver = z3.Solver(ctx=q_ctx)
+-            q_solver.from_string(quoted_scripts[lemma_id])
+-            assert q_solver.check() == z3.unsat, f"Quoted script failed Z3 on {lemma_id}"
++def test_nested_symimplies_vacuity_and_canary_budget_accounting() -> None:
++    """Verify nested SymImplies vacuity is rejected and canary budget keeps counts aligned."""
++    outer = BoolVar("outer_a")
++    inner = BoolVar("inner_b")
++    nested_vac = LemmaSpec(
++        lemma_id="TEST_NESTED_VACUOUS_IMPLIES",
++        tier=LemmaTier.SOURCES,
++        domain=LemmaDomain.AUTH_AAL2,
++        title="Nested vacuous implication",
++        description="A => (B => False) under A => ~B must report VACUOUS_ASSUMPTIONS",
++        assumptions=(SymImplies(outer, SymNot(inner)),),
++        obligation=SymImplies(outer, SymImplies(inner, BoolConst(value=False))),
++    )
++    nested_res = FiniteDomainProver(permutations=2).prove_lemma(nested_vac)
++    assert nested_res.verdict == ProofVerdict.VACUOUS_ASSUMPTIONS
++
++    nested_smt = export_lemma_smt2(nested_vac)
++    assert nested_smt.count("(push 1)") == 2
++    assert "(and outer_a inner_b)" in nested_smt
++
++    # Step-4 canary budget exhaustion must keep len(seed_node_counts) == permutations_checked
++    flag = BoolVar("flag_c")
++    canary_spec = LemmaSpec(
++        lemma_id="TEST_CANARY_BUDGET_OFF_BY_ONE",
++        tier=LemmaTier.SOURCES,
++        domain=LemmaDomain.AUTH_AAL2,
++        title="Canary budget accounting",
++        description="Forces _ComplexityBudgetExceededError inside step-4 canary verification",
++        assumptions=(flag,),
++        obligation=flag,
++        mutation_canaries=(
++            MutationCanary(
++                canary_id="CAN_FORCE_BUDGET",
++                description="Triggers budget error in step 4",
++                defective_obligation=SymNot(flag),
++            ),
++        ),
++    )
++    budget_exc_cls = getattr(prover_mod, "_ComplexityBudgetExceededError")  # noqa: B009
++    with patch.object(
++        prover_mod,
++        "_verify_mutation_canaries",
++        side_effect=budget_exc_cls("canary limit"),
++    ):
++        budget_res = FiniteDomainProver(permutations=4, max_nodes_per_lemma=64).prove_lemma(
++            canary_spec
++        )
++    assert budget_res.verdict == ProofVerdict.COMPLEXITY_BUDGET_EXCEEDED
++    assert budget_res.complexity.permutations_checked == 4
++    assert len(budget_res.complexity.seed_node_counts) == budget_res.complexity.permutations_checked
++    assert budget_res.complexity.max_bdd_nodes >= prover_mod.MAX_BDD_NODES_PER_LEMMA
+ 
+ 
+ # ---------------------------------------------------------------------------
+@@ -1111,3 +1221,44 @@ def test_catalog_sources_canaries_exact_seq_successor_and_kan906_p6_coverage() -
+     ok_env = {**gap_env, "next_seq": 11}
+     assert all(bool(eval_expr(a, ok_env)) for a in ledger_spec.assumptions) is True
+     assert bool(eval_expr(ledger_spec.obligation, ok_env)) is True
++
++    # Verify INV_P6_65_67 enforces 5m verdict reserve & benchmark fixture rollup canaries
++    p6_65_spec = by_id["INV_P6_65_67_GATE_60M_TTL_AND_FIXTURE_ISOLATION"]
++    p6_65_canaries = {c.canary_id for c in p6_65_spec.mutation_canaries}
++    assert "CAN_MISSING_VERDICT_RESERVE_5M" in p6_65_canaries
++    assert "CAN_BENCHMARK_FIXTURE_ROLLUP_LEAK" in p6_65_canaries
++    bad_reserve_env = {
++        "gate_timeout_min": 15,
++        "verdict_reserve_min": 2,
++        "ephem_ttl_min": 30,
++        "is_benchmark_fixture": False,
++        "explicit_fixture_opt_in": False,
++        "gate_and_token_valid": True,
++        "included_in_prod_rollup": False,
++    }
++    assert bool(eval_expr(p6_65_spec.obligation, bad_reserve_env)) is False
++
++    # Verify INV_AMEP_DELEGATION_ATTENUATION_CHAIN enforces leaf_ttl_min > 0 & canary
++    amep_spec = by_id["INV_AMEP_DELEGATION_ATTENUATION_CHAIN"]
++    assert "CAN_EPHEMERAL_LEAF_ZERO_TTL" in {c.canary_id for c in amep_spec.mutation_canaries}
++    zero_ttl_env = {
++        "root_ws": 1,
++        "mid_ws": 1,
++        "leaf_ws": 1,
++        "root_proj": 1,
++        "mid_proj": 1,
++        "leaf_proj": 1,
++        "root_caps": 1,
++        "mid_caps": 1,
++        "leaf_caps": 1,
++        "root_exp": 5,
++        "mid_exp": 5,
++        "leaf_exp": 5,
++        "leaf_calls": 1,
++        "leaf_depth": 1,
++        "leaf_tools": 1,
++        "leaf_ttl_min": 0,
++        "is_ephemeral_leaf": True,
++        "chain_valid": True,
++    }
++    assert bool(eval_expr(amep_spec.obligation, zero_ttl_env)) is False
+diff --git a/kanban/tests/security/lemmas/test_z3_smt2_parity.py b/kanban/tests/security/lemmas/test_z3_smt2_parity.py
+index c1e5c1efb..356c3351c 100644
+--- a/kanban/tests/security/lemmas/test_z3_smt2_parity.py
++++ b/kanban/tests/security/lemmas/test_z3_smt2_parity.py
+@@ -1,6 +1,6 @@
+ # Copyright 2026 Kanban Platform Contributors
+ # Apache-2.0 License. See LICENSE for details.
+-"""Independent Z3 SMT-LIB2 cross-verification of the 32-lemma security catalog (KAN-855).
++"""Independent Z3 SMT-LIB2 cross-verification of the 39-lemma security catalog (KAN-855).
+ 
+ Verifies that 100% of `.smt2` formulas exported by `kanban.security.lemmas.smt2` agree
+ with Microsoft Research Z3 (`z3-solver` in `[dependency-groups] dev` only):
+@@ -27,7 +27,7 @@ def _z3_check_smt2(script: str) -> z3.CheckSatResult:
+     return solver.check()
+ 
+ 
+-def test_z3_proves_all_32_canonical_lemmas_and_non_vacuity() -> None:
++def test_z3_proves_all_39_canonical_lemmas_and_non_vacuity() -> None:
+     """Every canonical lemma refutation is UNSAT in Z3 and non-vacuous (Assumptions SAT)."""
+     dag = build_canonical_lemma_dag()
+     prover = FiniteDomainProver(permutations=2)
+@@ -60,7 +60,7 @@ def test_z3_proves_all_32_canonical_lemmas_and_non_vacuity() -> None:
+         )
+ 
+ 
+-def test_z3_kills_all_23_mutation_canaries() -> None:
++def test_z3_kills_all_50_mutation_canaries() -> None:
+     """Every registered defective MutationCanary yields SAT (counterexample) in Z3."""
+     dag = build_canonical_lemma_dag()
+     canaries = [
+@@ -68,7 +68,7 @@ def test_z3_kills_all_23_mutation_canaries() -> None:
+         for base_spec in dag.topological_specs()
+         for canary in base_spec.mutation_canaries
+     ]
+-    assert len(canaries) == 47
++    assert len(canaries) == 50
+ 
+     for base_spec, canary in canaries:
+         mutated_spec = LemmaSpec(
