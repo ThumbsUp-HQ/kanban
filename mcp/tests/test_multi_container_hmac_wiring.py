@@ -51,6 +51,7 @@ from mcp.settings import McpSettings
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from starlette.requests import Request as StarletteRequest
     from starlette.types import Receive, Scope, Send
 
 _KEK = b"k" * 32
@@ -636,3 +637,51 @@ async def test_middleware_without_client_in_hmac_mode_is_unauthorized(
     settings = _hmac_settings(allowed_origins=[_ORIGIN])
     mw = McpAuthMiddleware(_ok_app, surface=Surface.AGENT, internal_client=None, settings=settings)
     assert (await _post(mw, token)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_internal_client_signs_query_string_matching_service_auth(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KanbanApiClient signs path?query so verify_internal_service_auth succeeds on params."""
+    from starlette.applications import Starlette  # noqa: PLC0415
+    from starlette.responses import JSONResponse  # noqa: PLC0415
+    from starlette.routing import Route  # noqa: PLC0415
+
+    from kanban.security.keys import KeyMaterial  # noqa: PLC0415
+    from kanban.security.service_auth import verify_internal_service_auth  # noqa: PLC0415
+    from mcp.internal_client import KanbanApiClient  # noqa: PLC0415
+
+    key_file = _write_service_key(tmp_path)
+    km = KeyMaterial(master_kek=_KEK, auth_pepper=b"\x22" * 32, session_hmac_key=b"\x33" * 32)
+    _drop_master_kek(monkeypatch)
+    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(key_file))
+
+    async def list_issues(request: StarletteRequest) -> JSONResponse:
+        principal = verify_internal_service_auth(
+            request,
+            allowed_principals=("mcp-gateway",),
+            key_material=km,
+        )
+        return JSONResponse({"principal": principal, "query": request.url.query})
+
+    app = Starlette(routes=[Route("/api/v1/workspaces/ws/issues", list_issues, methods=["GET"])])
+    app.state.key_material = km
+
+    settings = _hmac_settings(allowed_origins=[_ORIGIN])
+    client = KanbanApiClient(
+        settings,
+        transport=httpx.ASGITransport(app=app),
+    )
+    try:
+        result = await client.request(
+            "GET",
+            "/api/v1/workspaces/ws/issues",
+            params={"limit": "10", "status": "open"},
+        )
+        assert isinstance(result, dict)
+        assert result["principal"] == "mcp-gateway"
+        assert "limit=10" in result["query"]
+        assert "status=open" in result["query"]
+    finally:
+        await client.aclose()

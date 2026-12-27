@@ -118,6 +118,7 @@ def _get_compose_template() -> str:
       - "80:80"
       - "443:443"
       - "443:443/udp"
+      - "8444:8444"
     networks:
       edge_net: {{}}
       app_net:
@@ -166,6 +167,8 @@ def _get_compose_template() -> str:
       KANBAN_SESSION_HMAC_KEY_FILE: "/run/secrets/session_hmac_key"
       # Remote script sandbox over the private internal sandbox_net (zero local fallback).
       KANBAN_SANDBOX_ADDR: "script-sandbox:8765"
+      # Explicitly opt in to plaintext TCP strictly over Docker's internal: true sandbox_net.
+      KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP: "1"
       KB_DATA_DIR: "/var/lib/kanban/data"
       KANBAN_ATTACHMENT_DIR: "/var/lib/kanban/data/attachments"
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
@@ -276,9 +279,9 @@ def _get_compose_template() -> str:
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
       - /run/kanban:rw,noexec,nosuid,nodev,size=16m
-    # CASCADING CONTRACT [STOR-03]: Shared bare git mirrors volume with kanban-api.
+    # CASCADING CONTRACT [STOR-03]: Read-only bare git mirrors shared with kanban-api.
     volumes:
-      - git_mirrors_data:/var/lib/kanban/data/git-mirrors
+      - git_mirrors_data:/var/lib/kanban/data/git-mirrors:ro
     environment:
       KANBAN_API_BASE_URL: "http://kanban-api:8000"
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
@@ -309,7 +312,7 @@ def _get_compose_template() -> str:
     # Isolated dedicated sandbox socket tmpfs (never shares root /run/kanban STOR-07 wholesale).
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=32m
-      - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700
+      - /run/kanban/sandbox:uid=10001,gid=10001,mode=0700,noexec,nosuid,nodev,size=16m
     environment:
       KANBAN_SANDBOX_SOCK: "/run/kanban/sandbox/worker.sock"
       # TCP listener is reachable only on the internal sandbox_net (no published ports).
@@ -376,11 +379,14 @@ def _get_compose_template() -> str:
       POSTGRES_DB: "${{POSTGRES_DB:-kanban}}"
       POSTGRES_USER: "${{POSTGRES_USER:-postgres}}"
       POSTGRES_PASSWORD_FILE: "/run/secrets/postgres_password"
+      KANBAN_DB_PASSWORD_FILE: "/run/secrets/postgres_kanban_app_password"
+      KANBAN_MIGRATOR_PASSWORD_FILE: "/run/secrets/postgres_kanban_migrator_password"
+      KANBAN_RELAY_PASSWORD_FILE: "/run/secrets/postgres_kanban_relay_password"
     secrets:
       - postgres_password
-      - kanban_app_password
-      - kanban_migrator_password
-      - kanban_relay_password
+      - postgres_kanban_app_password
+      - postgres_kanban_migrator_password
+      - postgres_kanban_relay_password
     networks:
       - data_net
     healthcheck:
@@ -400,14 +406,14 @@ def _get_compose_template() -> str:
       - "no-new-privileges:true"
     pids_limit: 100
     mem_limit: 256m
-    # Enforce default-user password auth via /run/secrets/valkey_acl (no nopass).
-    command: ["valkey-server", "--aclfile", "/run/secrets/valkey_acl", "--save", "60", "1"]
+    # Enforce default-user password auth via UID-999 /run/secrets/valkey_server_acl (no nopass).
+    command: ["valkey-server", "--aclfile", "/run/secrets/valkey_server_acl", "--save", "60", "1"]
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
     volumes:
       - valkeydata:/data
     secrets:
-      - valkey_acl
+      - valkey_server_acl
     networks:
       - data_net
     healthcheck:
@@ -415,7 +421,7 @@ def _get_compose_template() -> str:
         - "CMD-SHELL"
         - >-
           REDISCLI_AUTH="$(sed -n 's/.*>\\([^ ]*\\).*/\\1/p'
-          /run/secrets/valkey_acl | head -n1)" valkey-cli ping | grep -q PONG
+          /run/secrets/valkey_server_acl | head -n1)" valkey-cli ping | grep -q PONG
       interval: 5s
       timeout: 5s
       retries: 5
@@ -438,8 +444,17 @@ networks:
       com.kanban.egress_policy: "allowlisted-llm-providers-only"
 
 secrets:
+  # Per-consumer-UID secret mounts (0600/0400): UID 999:999 vs UID 65532:65532.
   postgres_password:
     file: ./secrets/postgres_password.txt
+  postgres_kanban_app_password:
+    file: ./secrets/postgres_kanban_app_password.txt
+  postgres_kanban_migrator_password:
+    file: ./secrets/postgres_kanban_migrator_password.txt
+  postgres_kanban_relay_password:
+    file: ./secrets/postgres_kanban_relay_password.txt
+  valkey_server_acl:
+    file: ./secrets/valkey_server_acl.txt
   kanban_app_password:
     file: ./secrets/kanban_app_password.txt
   kanban_migrator_password:
@@ -483,6 +498,7 @@ def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) -> 
     origin = (public_origin or f"https://{validated_domain}").strip().rstrip("/")
     csp_value = build_csp_policy(Settings(deployment_mode="production", public_origin=origin))
     return f"""{{
+	admin off
 	servers {{
 		protocols h1 h2 h3
 	}}
@@ -525,7 +541,72 @@ def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) -> 
 		}}
 	}}
 
-	handle /.well-known/* {{
+	handle /.well-known/oauth-* {{
+		reverse_proxy kanban-api:8000 {{
+			header_up -X-Client-Cert-Pem
+			header_up -X-Client-Cert-Der-B64
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
+			header_up -X-KB-Service-Principal
+			header_up -X-KB-Internal-Auth
+			header_up -X-KB-Internal-Timestamp
+			header_up -X-KB-Internal-Signature
+		}}
+	}}
+
+	handle /.well-known/openid-configuration* {{
+		reverse_proxy kanban-api:8000 {{
+			header_up -X-Client-Cert-Pem
+			header_up -X-Client-Cert-Der-B64
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
+			header_up -X-KB-Service-Principal
+			header_up -X-KB-Internal-Auth
+			header_up -X-KB-Internal-Timestamp
+			header_up -X-KB-Internal-Signature
+		}}
+	}}
+
+	handle /.well-known/security.txt {{
+		reverse_proxy kanban-api:8000 {{
+			header_up -X-Client-Cert-Pem
+			header_up -X-Client-Cert-Der-B64
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
+			header_up -X-KB-Service-Principal
+			header_up -X-KB-Internal-Auth
+			header_up -X-KB-Internal-Timestamp
+			header_up -X-KB-Internal-Signature
+		}}
+	}}
+
+	handle /robots.txt {{
+		reverse_proxy kanban-api:8000 {{
+			header_up -X-Client-Cert-Pem
+			header_up -X-Client-Cert-Der-B64
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
+			header_up -X-KB-Service-Principal
+			header_up -X-KB-Internal-Auth
+			header_up -X-KB-Internal-Timestamp
+			header_up -X-KB-Internal-Signature
+		}}
+	}}
+
+	handle /openapi.json {{
+		reverse_proxy kanban-api:8000 {{
+			header_up -X-Client-Cert-Pem
+			header_up -X-Client-Cert-Der-B64
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
+			header_up -X-KB-Service-Principal
+			header_up -X-KB-Internal-Auth
+			header_up -X-KB-Internal-Timestamp
+			header_up -X-KB-Internal-Signature
+		}}
+	}}
+
+	handle /.env {{
 		reverse_proxy kanban-api:8000 {{
 			header_up -X-Client-Cert-Pem
 			header_up -X-Client-Cert-Der-B64
@@ -607,6 +688,11 @@ def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) -> 
 		}}
 	}}
 
+	@dot_or_encoded_traversal path_regexp (?i)(/\\.|%(?:25)*(?:2e|2f|5c|00))
+	handle @dot_or_encoded_traversal {{
+		respond 404
+	}}
+
 	# Static SPA when web_dist is populated; otherwise fall through to kanban-api so an
 	# empty named volume never turns the root into a Caddy 404 trap.
 	handle {{
@@ -635,6 +721,41 @@ def _get_caddyfile_content(domain: str, *, public_origin: str | None = None) -> 
 			}}
 		}}
 	}}
+}}
+
+:8444 {{
+	tls {{
+		protocols tls1.3
+		client_auth {{
+			mode require
+		}}
+	}}
+
+	header {{
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		X-Frame-Options "DENY"
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}}
+
+	@runner_ws path /api/v1/agent-runners/ws /api/v1/agent-runners/ws/*
+	handle @runner_ws {{
+		reverse_proxy kanban-api:8000 {{
+			flush_interval -1
+			header_up -X-Client-Cert-CN
+			header_up -X-SSL-Client-Cert
+			header_up -X-KB-Service-Principal
+			header_up -X-KB-Internal-Auth
+			header_up -X-KB-Internal-Timestamp
+			header_up -X-KB-Internal-Signature
+			header_up X-Client-Cert-Pem {{http.request.tls.client.certificate_pem}}
+			header_up X-Client-Cert-Der-B64 {{http.request.tls.client.certificate_der_base64}}
+		}}
+	}}
+
+	respond 404
 }}
 """
 
@@ -719,9 +840,9 @@ def _get_init_db_roles_script() -> str:
     return """#!/usr/bin/env bash
 set -euo pipefail
 
-APP_PW_FILE="/run/secrets/kanban_app_password"
-MIGRATOR_PW_FILE="/run/secrets/kanban_migrator_password"
-RELAY_PW_FILE="/run/secrets/kanban_relay_password"
+APP_PW_FILE="${KANBAN_DB_PASSWORD_FILE:-/run/secrets/kanban_app_password}"
+MIGRATOR_PW_FILE="${KANBAN_MIGRATOR_PASSWORD_FILE:-/run/secrets/kanban_migrator_password}"
+RELAY_PW_FILE="${KANBAN_RELAY_PASSWORD_FILE:-/run/secrets/kanban_relay_password}"
 
 for pw_file in "${APP_PW_FILE}" "${MIGRATOR_PW_FILE}" "${RELAY_PW_FILE}"; do
   if [ ! -r "${pw_file}" ]; then
@@ -748,6 +869,8 @@ SET password_encryption = 'scram-sha-256';
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE EXTENSION IF NOT EXISTS ltree;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS btree_gist;
 CREATE EXTENSION IF NOT EXISTS vector;
 
 DO $$
@@ -780,14 +903,19 @@ ALTER ROLE app_rls_reader  SET default_transaction_read_only = on;
 ALTER ROLE kb_infra_owner  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 
 GRANT kb_infra_owner TO kanban_migrator;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE, CREATE ON SCHEMA public TO kanban_migrator WITH GRANT OPTION;
 GRANT USAGE, CREATE ON SCHEMA public TO kb_infra_owner;
-GRANT USAGE ON SCHEMA public TO kanban_app, kanban_relay;
+GRANT USAGE ON SCHEMA public TO kanban_app, app_rls_reader, kanban_relay;
 
 DO $$
 BEGIN
   EXECUTE format('GRANT CREATE, TEMPORARY ON DATABASE %I TO kanban_migrator', current_database());
   EXECUTE format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO kanban_app', current_database());
-  EXECUTE format('GRANT CONNECT ON DATABASE %I TO kanban_relay', current_database());
+  EXECUTE format(
+    'GRANT CONNECT ON DATABASE %I TO kanban_relay, app_rls_reader',
+    current_database()
+  );
 END $$;
 EOSQL
 """
@@ -819,7 +947,11 @@ def export_production_bundle(
     validated_domain = validate_domain(domain)
     master_kek_b64, pepper_b64, carried_over = _resolve_root_keys(keyring_path)
 
-    master_kek_bytes = base64.urlsafe_b64decode(master_kek_b64 + "=" * (-len(master_kek_b64) % 4))
+    master_kek_bytes = base64.b64decode(
+        master_kek_b64 + "=" * (-len(master_kek_b64) % 4),
+        altchars=b"-_",
+        validate=True,
+    )
     agent_service_key_b64 = (
         base64.urlsafe_b64encode(
             derive_subkey(master_kek_bytes, "internal-service-v2/agent-runtime")
@@ -850,6 +982,10 @@ def export_production_bundle(
     env_path = out_dir / ".env.production"
     secret_paths = (
         secrets_dir / "postgres_password.txt",
+        secrets_dir / "postgres_kanban_app_password.txt",
+        secrets_dir / "postgres_kanban_migrator_password.txt",
+        secrets_dir / "postgres_kanban_relay_password.txt",
+        secrets_dir / "valkey_server_acl.txt",
         secrets_dir / "kanban_app_password.txt",
         secrets_dir / "kanban_migrator_password.txt",
         secrets_dir / "kanban_relay_password.txt",
@@ -881,6 +1017,7 @@ def export_production_bundle(
     fresh_migrator_password = _generate_secret_b64url()
     fresh_relay_password = _generate_secret_b64url()
     fresh_valkey_password = _generate_secret_b64url()
+    valkey_acl_line = f"user default on >{fresh_valkey_password} ~* &* +@all"
 
     # Non-secret deployment metadata only; all credentials live in ./secrets/*.txt (*_FILE).
     env_lines = [
@@ -894,7 +1031,7 @@ def export_production_bundle(
 
     _write_env_file_atomic(env_path, env_content)
 
-    # Scoped secret files (0600) mounted into dedicated containers via Docker Compose secrets.
+    # Scoped per-consumer-UID secret files (0600) mounted via Docker Compose secrets.
     for secret_path, secret_value in zip(
         secret_paths,
         (
@@ -902,8 +1039,12 @@ def export_production_bundle(
             fresh_app_password,
             fresh_migrator_password,
             fresh_relay_password,
+            valkey_acl_line,
+            fresh_app_password,
+            fresh_migrator_password,
+            fresh_relay_password,
             agent_service_key_b64,
-            None,
+            valkey_acl_line,
             mcp_gateway_key_b64,
             master_kek_b64,
             pepper_b64,
@@ -911,11 +1052,7 @@ def export_production_bundle(
         ),
         strict=True,
     ):
-        if secret_value is None:
-            payload = f"user default on >{fresh_valkey_password} ~* &* +@all\n"
-        else:
-            payload = f"{secret_value}\n"
-        _write_env_file_atomic(secret_path, payload)
+        _write_env_file_atomic(secret_path, f"{secret_value}\n")
 
     return ComposeExportSummary(
         out_dir=out_dir,

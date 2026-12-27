@@ -120,11 +120,14 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
     assert set(services["script-sandbox"]["networks"]) == {"sandbox_net"}
     assert services["script-sandbox"]["user"] == "10001:10001"
     sandbox_tmpfs = set(services["script-sandbox"].get("tmpfs", []))
-    assert "/run/kanban/sandbox:uid=10001,gid=10001,mode=0700" in sandbox_tmpfs
+    assert "/run/kanban/sandbox:uid=10001,gid=10001,mode=0700,noexec,nosuid,nodev,size=16m" in (
+        sandbox_tmpfs
+    )
     assert "/run/kanban" not in sandbox_tmpfs
     assert services["script-sandbox"]["environment"]["KANBAN_SANDBOX_SOCK"] == (
         "/run/kanban/sandbox/worker.sock"
     )
+    assert "8444:8444" in services["reverse-proxy"]["ports"]
 
     assert "postgres" in services
     assert set(services["postgres"]["networks"]) == {"data_net"}
@@ -136,6 +139,10 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
     assert summary.caddyfile_path.is_file()
     caddy_content = summary.caddyfile_path.read_text(encoding="utf-8")
     assert domain in caddy_content
+    assert "admin off" in caddy_content
+    assert "handle /.well-known/oauth-* {" in caddy_content
+    assert "handle /.well-known/* {" not in caddy_content
+    assert ":8444 {" in caddy_content
     assert "protocols tls1.3" in caddy_content
     assert "Content-Security-Policy" in caddy_content
     assert "reverse_proxy kanban-api:8000" in caddy_content

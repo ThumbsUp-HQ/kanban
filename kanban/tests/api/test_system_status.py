@@ -406,6 +406,59 @@ async def test_case_1b_missing_status_file_defaults_to_production_multi_containe
 
 
 @pytest.mark.asyncio
+async def test_case_1c_remote_sandbox_dynamic_tier_b_probe_on_system_status(
+    db_session: AsyncSession,
+    key_material: KeyMaterial,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """/api/v1/system/status dynamically probes RemoteSandboxTierBRunner reachability."""
+    import asyncio
+
+    from kanban.sandbox.remote_client import RemoteSandboxTierBRunner
+
+    monkeypatch.setenv("KB_STANDALONE_STATUS_PATH", str(tmp_path / "absent.json"))
+    sock_path = tmp_path / "remote-tier-b.sock"
+
+    ws_id, admin_id, _ = await _setup_workspace_and_principals(db_session)
+    factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
+    session_service = SessionService(key_material.session_hmac_key)
+    app = _create_test_app(factory, key_material, session_service)
+    app.state.tier_b_runner = RemoteSandboxTierBRunner(f"unix:{sock_path}")
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        await _login_and_elevate(client, session_service, db_session, admin_id, ws_id, aal_level=2)
+
+        # Sandbox not running -> False + production-specific reason
+        resp_down = await client.get("/api/v1/system/status")
+        assert resp_down.status_code == 200
+        down_data = resp_down.json()
+        assert down_data["tier_b_sandbox_available"] is False
+        assert down_data["supported_custom_field_tiers"] == ["scalar", "formula", "wasm"]
+        assert "Remote nsjail sandbox worker" in (down_data["sandbox_unavailable_reason"] or "")
+
+        # Bring up Unix listener -> dynamically flips to True without restarting app
+        server = await asyncio.start_unix_server(lambda _r, w: w.close(), path=str(sock_path))
+        sock_path.chmod(0o600)
+        try:
+            resp_up = await client.get("/api/v1/system/status")
+            assert resp_up.status_code == 200
+            up_data = resp_up.json()
+            assert up_data["tier_b_sandbox_available"] is True
+            assert up_data["supported_custom_field_tiers"] == [
+                "scalar",
+                "formula",
+                "wasm",
+                "nsjail",
+            ]
+            assert up_data["sandbox_unavailable_reason"] is None
+        finally:
+            server.close()
+            await server.wait_closed()
+
+
+@pytest.mark.asyncio
 async def test_case_2_standalone_encrypted_backup_and_zero_shell(
     db_session: AsyncSession,
     key_material: KeyMaterial,

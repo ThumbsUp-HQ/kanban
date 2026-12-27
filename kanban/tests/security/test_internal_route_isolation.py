@@ -1010,3 +1010,25 @@ def test_case_6_service_auth_query_signing_and_cert_matching() -> None:
                 req_spoof, allowed_principals=("mcp-gateway", "agent-runtime")
             )
         assert cert_exc.value.status == 401
+
+    # Non-finite and overflowing timestamps must reject cleanly with 401 (never OverflowError).
+    for bad_ts in ("inf", "-inf", "nan", "1e500", "9" * 400, "170000000000000000000000"):
+        req_bad_ts = Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/internal/v1/mcp/introspect",
+                "query_string": b"",
+                "headers": [
+                    (
+                        b"x-kb-internal-auth",
+                        f"t={bad_ts},p=mcp-gateway,v2={'0' * 64}".encode("ascii"),
+                    )
+                ],
+            }
+        )
+        with pytest.raises(ProblemException) as ts_exc:
+            verify_internal_service_auth(
+                req_bad_ts, allowed_principals=("mcp-gateway",), key_material=km
+            )
+        assert ts_exc.value.status == 401

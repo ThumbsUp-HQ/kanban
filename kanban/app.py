@@ -33,6 +33,7 @@ from starlette.responses import HTMLResponse, RedirectResponse
 from database.dsn import SecretFileError
 from database.outbox.broker import build_realtime_broker, sanitize_relay_error
 from database.outbox.relay import OutboxRelay, resolve_relay_database_dsn
+from database.outbox.valkey_broker import RespValkeyStreamClient
 from database.seeds.achievement_catalog import (
     seed_achievement_definitions,
     seed_achievement_definitions_from_url,
@@ -331,8 +332,8 @@ def _bootstrap_runtime_state(app: FastAPI) -> AsyncEngine | None:
                 app.state.enable_background_jobs = True
         except (KeyMaterialError, SecretFileError):
             # Fail closed loudly on unreadable, malformed, or mis-owned *_FILE secrets.
-            # Containerized services run as UID 65532:65532 and require secret mounts owned
-            # by UID 65532 or UID 0 with mode 0600/0400/0440/0444 (no group/other write/exec).
+            # database.dsn enforces strict mode 0600/0400 and UID matching (65532:65532
+            # for app services, 999:999 for postgres/valkey via per-consumer secret mounts).
             logger.critical(
                 "Startup aborted: failed to load platform key material or secret file",
                 exc_info=True,
@@ -347,18 +348,39 @@ def _bootstrap_runtime_state(app: FastAPI) -> AsyncEngine | None:
     return owned_engine
 
 
+def _resolve_valkey_url(app_settings: Settings | None) -> str:
+    """Return stripped Valkey URL when configured on settings, else empty string."""
+    if app_settings is None:
+        return ""
+    return (getattr(app_settings, "valkey_url", None) or "").strip()
+
+
 def _bootstrap_realtime_state(
     app: FastAPI,
     app_settings: Settings | None,
     session_target: RLSSessionFactory | None,
 ) -> None:
-    """Wire RealtimeBroker and RealtimeHub when postgres database_url is available."""
-    db_url = getattr(app_settings, "database_url", "") if app_settings else ""
-    if getattr(app.state, "broker", None) is None and db_url.startswith("postgresql"):
-        try:
-            app.state.broker = build_realtime_broker("standalone", pg_dsn=db_url)
-        except Exception:
-            logger.debug("Automatic realtime broker wiring skipped", exc_info=True)
+    """Wire RealtimeBroker (Valkey in multi-container, PgNotify standalone) and RealtimeHub."""
+    db_url = getattr(app_settings, "database_url", "") or "" if app_settings else ""
+    valkey_url = _resolve_valkey_url(app_settings)
+    if getattr(app.state, "broker", None) is None:
+        if valkey_url:
+            try:
+                valkey_client = RespValkeyStreamClient(valkey_url)
+                app.state.valkey_stream_client = valkey_client
+                app.state.broker = build_realtime_broker(
+                    "production",
+                    pg_dsn=db_url,
+                    valkey_client=valkey_client,
+                    require_valkey=True,
+                )
+            except Exception:
+                logger.debug("Automatic Valkey realtime broker wiring skipped", exc_info=True)
+        elif db_url.startswith("postgresql"):
+            try:
+                app.state.broker = build_realtime_broker("standalone", pg_dsn=db_url)
+            except Exception:
+                logger.debug("Automatic realtime broker wiring skipped", exc_info=True)
 
     if getattr(app.state, "realtime_hub", None) is None and session_target is not None:
         try:
@@ -388,12 +410,41 @@ def _resolve_relay_database_url(app_settings: Settings | None) -> tuple[str | No
     return None, False
 
 
+def _resolve_relay_engine(
+    app: FastAPI,
+    session_target: RLSSessionFactory,
+    relay_dsn: str,
+    *,
+    uses_dedicated_relay: bool,
+) -> AsyncEngine | None:
+    """Return dedicated or shared AsyncEngine for in-process OutboxRelay."""
+    if uses_dedicated_relay:
+        try:
+            owned_relay_engine = create_async_engine(
+                relay_dsn,
+                pool_size=3,
+                max_overflow=2,
+            )
+            app.state.relay_engine = owned_relay_engine
+        except Exception as exc:
+            err_msg = sanitize_relay_error(f"{type(exc).__name__}: {exc}")
+            app.state.outbox_relay_error = err_msg
+            logger.exception("In-process OutboxRelay engine creation failed: %s", err_msg)
+            return None
+        return owned_relay_engine
+    return getattr(app.state, "engine", None) or getattr(session_target, "_engine", None)
+
+
 def _start_outbox_relay(
     app: FastAPI, session_target: RLSSessionFactory | None
 ) -> tuple[asyncio.Task[None] | None, asyncio.Event]:
-    """Start in-process OutboxRelay background task when configured."""
+    """Start in-process OutboxRelay only when not using external Valkey relay topology."""
     relay_stop_event = asyncio.Event()
     app_settings = getattr(app.state, "settings", None)
+    if _resolve_valkey_url(app_settings):
+        logger.info("External Valkey realtime broker configured; skipping in-process OutboxRelay")
+        return None, relay_stop_event
+
     relay_dsn, uses_dedicated_relay = _resolve_relay_database_url(app_settings)
     broker = getattr(app.state, "broker", None)
 
@@ -405,26 +456,11 @@ def _start_outbox_relay(
     ):
         return None, relay_stop_event
 
-    engine: AsyncEngine | None = None
-    if uses_dedicated_relay:
-        try:
-            owned_relay_engine = create_async_engine(
-                relay_dsn,
-                pool_size=3,
-                max_overflow=2,
-            )
-            app.state.relay_engine = owned_relay_engine
-            engine = owned_relay_engine
-        except Exception as exc:
-            err_msg = sanitize_relay_error(f"{type(exc).__name__}: {exc}")
-            app.state.outbox_relay_error = err_msg
-            logger.exception("In-process OutboxRelay engine creation failed: %s", err_msg)
-            return None, relay_stop_event
-    else:
-        raw_engine = getattr(app.state, "engine", None) or getattr(session_target, "_engine", None)
-        if raw_engine is None:
-            return None, relay_stop_event
-        engine = raw_engine
+    engine = _resolve_relay_engine(
+        app, session_target, relay_dsn, uses_dedicated_relay=uses_dedicated_relay
+    )
+    if engine is None:
+        return None, relay_stop_event
 
     try:
         app.state.outbox_relay_error = None
@@ -731,6 +767,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         hub = getattr(app.state, "realtime_hub", None)
         if hub is not None:
             await hub.drain(timeout_seconds=3.0)
+        owned_valkey_client = getattr(app.state, "valkey_stream_client", None)
+        if owned_valkey_client is not None:
+            app.state.valkey_stream_client = None
+            with contextlib.suppress(Exception):
+                await owned_valkey_client.close()
         close_rl = getattr(owned_rate_limiter, "close", None)
         if callable(close_rl):
             with contextlib.suppress(Exception):

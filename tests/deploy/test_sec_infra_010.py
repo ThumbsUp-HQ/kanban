@@ -64,10 +64,12 @@ def test_sec_infra_010_valkey_acl_and_nonroot_services_configured() -> None:
 
         valkey = services["valkey"]
         assert "--aclfile" in valkey["command"]
-        assert "/run/secrets/valkey_acl" in valkey["command"]
-        assert set(valkey["secrets"]) == {"valkey_acl"}
+        assert "/run/secrets/valkey_server_acl" in valkey["command"]
+        assert set(valkey["secrets"]) == {"valkey_server_acl"}
         hc_cmd = " ".join(str(x) for x in valkey["healthcheck"]["test"])
-        assert "/run/secrets/valkey_acl" in hc_cmd
+        assert "/run/secrets/valkey_server_acl" in hc_cmd
+        assert "REDISCLI_AUTH=" in hc_cmd
+        assert "valkey-cli -a " not in hc_cmd
 
         api_svc = services["kanban-api"]
         assert "valkey_acl" in set(api_svc["secrets"])
@@ -110,8 +112,10 @@ def test_sec_infra_010_blocks_executable_unbounded_tmpfs_and_unauth_valkey() -> 
                     f"{compose_path} {svc_name} tmpfs missing bounded size=<N>m: {entry_str}"
                 )
 
-            if svc_name not in {"valkey", "kanban-api", "outbox-relay"}:
+            if svc_name not in {"kanban-api", "outbox-relay"}:
                 assert "valkey_acl" not in set(svc_cfg.get("secrets") or [])
+            if svc_name != "valkey":
+                assert "valkey_server_acl" not in set(svc_cfg.get("secrets") or [])
 
 
 # -----------------------------------------------------------------------------

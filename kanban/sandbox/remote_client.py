@@ -296,7 +296,9 @@ class RemoteSandboxTierBRunner:
         """Safe repr exposing only the endpoint kind (never payloads or secrets)."""
         return f"RemoteSandboxTierBRunner(kind={self._endpoint.kind!r})"
 
-    async def _open(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    async def _open(
+        self, *, timeout_s: float | None = None
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         ep = self._endpoint
         if ep.kind == "unix":
             if ep.path is None:
@@ -305,7 +307,23 @@ class RemoteSandboxTierBRunner:
             coro = asyncio.open_unix_connection(ep.path)
         else:
             coro = asyncio.open_connection(ep.host, ep.port)
-        return await asyncio.wait_for(coro, timeout=self._connect_timeout_s)
+        effective_timeout = self._connect_timeout_s if timeout_s is None else timeout_s
+        return await asyncio.wait_for(coro, timeout=effective_timeout)
+
+    async def probe_reachable(self, *, timeout_s: float = 0.25) -> bool:
+        """Dynamically probe whether the remote sandbox endpoint accepts connections."""
+        writer: asyncio.StreamWriter | None = None
+        try:
+            _reader, writer = await self._open(timeout_s=timeout_s)
+        except (TimeoutError, OSError, SandboxUnavailableError, RuntimeError):
+            return False
+        else:
+            return True
+        finally:
+            if writer is not None:
+                writer.close()
+                with contextlib.suppress(OSError, TimeoutError):
+                    await asyncio.wait_for(writer.wait_closed(), timeout=0.25)
 
     async def _exchange(self, frame: bytes, *, response_timeout_s: float) -> dict[str, Any]:
         """Send one frame and read one bounded reply; map transport faults to 503."""

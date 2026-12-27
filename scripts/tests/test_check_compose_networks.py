@@ -363,3 +363,50 @@ def test_environment_list_without_secrets(base_compose_config: dict[str, Any]) -
     ]
     violations = validate_compose_dict(config)
     assert not any("contains potential secret in environment" in v for v in violations)
+
+
+def test_cross_uid_secret_sharing_violation(base_compose_config: dict[str, Any]) -> None:
+    """Sharing a 0600/0400 secret across services with different explicit UIDs fails."""
+    from scripts.check_compose_networks import _extract_secret_name  # noqa: PLC0415
+
+    assert _extract_secret_name("  sec_a  ") == "sec_a"
+    assert _extract_secret_name({"source": "sec_b"}) == "sec_b"
+    assert _extract_secret_name({"source": ""}) is None
+    assert _extract_secret_name(123) is None
+
+    config = copy.deepcopy(base_compose_config)
+    config["services"]["postgres"]["user"] = "999:999"
+    config["services"]["postgres"]["secrets"] = ["kanban_app_password", {"source": ""}]
+    config["services"]["kanban-api"]["user"] = "65532:65532"
+    config["services"]["kanban-api"]["secrets"] = ["kanban_app_password"]
+
+    violations = validate_compose_dict(config)
+    assert any("shared across different UIDs" in v for v in violations)
+
+
+def test_check_exporters_validates_all_five_surfaces(
+    base_compose_config: dict[str, Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--check-exporters validates deploy/compose and all 3 Python Compose exporters."""
+    from scripts.check_compose_networks import validate_exporters  # noqa: PLC0415
+
+    assert validate_exporters() == []
+
+    # Exercise exporter failure propagation
+    with patch("kanban.ops.compose_export._get_compose_template", return_value="not_a_mapping"):
+        assert any("Parsed YAML is not a mapping" in v for v in validate_exporters())
+    with patch("kanban.ops.compose_export._get_compose_template", return_value="services: {}"):
+        assert any("[kanban/ops/compose_export.py]" in v for v in validate_exporters())
+
+    mock_proc = MagicMock()
+    mock_proc.returncode = 0
+    mock_proc.stdout = json.dumps(base_compose_config)
+    mock_proc.stderr = ""
+
+    with patch("subprocess.run", return_value=mock_proc):
+        exit_code = main(["--check-exporters"])
+        captured = capsys.readouterr()
+
+    assert exit_code == 0
+    assert "PASS:" in captured.out

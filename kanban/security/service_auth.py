@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 import os
 import secrets
 import time
@@ -303,13 +304,16 @@ def _parse_and_verify_hmac_header(  # noqa: PLR0911, PLR0913
     if principal not in KNOWN_SERVICE_PRINCIPALS:
         return None
 
+    if len(ts_str) > 20:  # noqa: PLR2004
+        return None
+
     try:
         ts_float = float(ts_str)
         ts_int = int(ts_str)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
-    if abs(time.time() - ts_float) > max_drift_s:
+    if not math.isfinite(ts_float) or abs(time.time() - ts_float) > max_drift_s:
         return None
 
     key = derive_internal_service_key(principal, key_material=key_material)

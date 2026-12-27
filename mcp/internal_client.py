@@ -650,10 +650,12 @@ class KanbanApiClient:
                 self.mode in ("standalone_inprocess", "internal_hmac")
                 and "x-kb-internal-auth" not in req.headers
             ):
+                query_str = req.url.query.decode("ascii") if req.url.query else ""
+                signed_target = f"{req.url.path}?{query_str}" if query_str else req.url.path
                 req.headers["X-KB-Internal-Auth"] = create_internal_service_auth_header(
                     principal="mcp-gateway",
                     method=req.method,
-                    path=req.url.path,
+                    path=signed_target,
                     body_bytes=req.content,
                 )
             resp = await self._client.send(req, stream=True)

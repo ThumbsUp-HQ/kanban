@@ -112,7 +112,28 @@ export async function annotatedScreenshot(
       try {
         box = await locator.evaluate((el) => {
           const r = el.getBoundingClientRect();
-          return { x: r.x, y: r.y, width: r.width, height: r.height };
+          let left = r.left;
+          let right = r.right;
+          const top = r.top;
+          const bottom = r.bottom;
+          let cur = el.parentElement;
+          while (cur) {
+            const style = window.getComputedStyle(cur);
+            if (
+              style.overflowX === 'auto' ||
+              style.overflowX === 'scroll' ||
+              style.overflowX === 'hidden' ||
+              style.overflowX === 'clip'
+            ) {
+              const cr = cur.getBoundingClientRect();
+              left = Math.max(left, cr.left);
+              right = Math.min(right, cr.right);
+            }
+            cur = cur.parentElement;
+          }
+          left = Math.max(0, left);
+          right = Math.min(window.innerWidth, right);
+          return { x: left, y: top, width: Math.max(0, right - left), height: bottom - top };
         });
       } catch {
         box = null;

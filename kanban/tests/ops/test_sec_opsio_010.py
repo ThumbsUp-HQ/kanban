@@ -301,31 +301,32 @@ def test_category3_valkey_auth_healthcheck_and_mode_parity(tmp_path: Path) -> No
     assert valkey_svc["command"] == [
         "valkey-server",
         "--aclfile",
-        "/run/secrets/valkey_acl",
+        "/run/secrets/valkey_server_acl",
         "--save",
         "60",
         "1",
     ]
-    assert "valkey_acl" in (valkey_svc.get("secrets") or [])
+    assert "valkey_server_acl" in (valkey_svc.get("secrets") or [])
 
     hc_test = valkey_svc["healthcheck"]["test"]
     assert hc_test[0] == "CMD-SHELL"
     hc_cmd = hc_test[1]
     assert "REDISCLI_AUTH=" in hc_cmd
-    assert "/run/secrets/valkey_acl" in hc_cmd
+    assert "/run/secrets/valkey_server_acl" in hc_cmd
     assert "valkey-cli ping" in hc_cmd
     assert "valkey-cli -a " not in hc_cmd
     assert hc_test != ["CMD", "valkey-cli", "ping"]
 
     # Verify the exact POSIX sed command in the emitted healthcheck extracts the
     # generated Valkey password cleanly and matches *_FILE ACL wiring (zero .env.* secrets).
-    acl_path = out_dir / "secrets" / "valkey_acl.txt"
+    acl_path = out_dir / "secrets" / "valkey_server_acl.txt"
     acl_text = acl_path.read_text(encoding="utf-8")
     assert acl_text.startswith("user default on >")
     assert "nopass" not in acl_text
+    assert (out_dir / "secrets" / "valkey_acl.txt").read_text(encoding="utf-8") == acl_text
 
     extracted_cmd = hc_cmd.split("valkey-cli", 1)[0].replace(
-        "/run/secrets/valkey_acl", str(acl_path)
+        "/run/secrets/valkey_server_acl", str(acl_path)
     )
     extracted_pw = subprocess.run(
         ["sh", "-c", f"{extracted_cmd} printenv REDISCLI_AUTH"],
@@ -404,8 +405,8 @@ def test_category4_atomic_0600_from_os_open_under_umask_0000_and_concurrency(
     finally:
         os.umask(old_umask)
 
-    # 1 non-secret .env.production + 10 secrets/*.txt = 11 atomic 0600 files
-    assert len(birth_modes) == 11
+    # 1 non-secret .env.production + 14 per-UID secrets/*.txt = 15 atomic 0600 files
+    assert len(birth_modes) == 15
     for path_str, flags, req_mode, birth_mode in birth_modes:
         assert (flags & expected_flags) == expected_flags, f"Missing atomic flags on {path_str}"
         assert req_mode is not None, f"Requested mode omitted on {path_str}"
@@ -418,6 +419,10 @@ def test_category4_atomic_0600_from_os_open_under_umask_0000_and_concurrency(
     for target in (
         out_dir / ".env.production",
         out_dir / "secrets" / "postgres_password.txt",
+        out_dir / "secrets" / "postgres_kanban_app_password.txt",
+        out_dir / "secrets" / "postgres_kanban_migrator_password.txt",
+        out_dir / "secrets" / "postgres_kanban_relay_password.txt",
+        out_dir / "secrets" / "valkey_server_acl.txt",
         out_dir / "secrets" / "kanban_app_password.txt",
         out_dir / "secrets" / "kanban_migrator_password.txt",
         out_dir / "secrets" / "kanban_relay_password.txt",
