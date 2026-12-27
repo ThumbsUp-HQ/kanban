@@ -514,7 +514,7 @@ def _strip_inline_html_comments(line: str) -> tuple[str, bool]:
 
 
 def _extract_rc_sections(markdown: str) -> dict[str, list[str]] | None:  # noqa: C901, PLR0912
-    """Parse RC markdown into canonical H2 section bodies with NFKC, fences, and comments."""
+    """Parse RC markdown into canonical H2 section bodies with NFKD, fences, and comments."""
     in_code_block: str | None = None
     in_html_comment = False
     has_h1 = False
