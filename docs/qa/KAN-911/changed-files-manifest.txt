@@ -1,8 +1,8 @@
 99c31b48880dcc4281e1fb2ba527d26f75ec4f155c3d8785b4ef2b40b6e97949  agent/tests/cli/test_validate_lemmas.py
-b0f88c9772cfe71058798bf3aaae7d8360f04b0279dde3b6339d03f21112965d  docs/qa/KAN-911/api-specialist-review.md
+40ff76c3e45d1dfac5c2bef088396da1bcfe98b37ac254d0eb108e60773d4f2e  docs/qa/KAN-911/api-specialist-review.md
 4bf8cbaecd02d87a08e7bf1e9a6174da1fdb5ef00b0be299e90f6d1ea2f03c99  docs/qa/KAN-911/build-check.txt
 50b2c778a60db3f0b870ebbc75c7549c838d1e6856a9f77b15c648398d5ed0de  docs/qa/KAN-911/git-diff.patch
-a44de766ef51acb21cde38d9b91e510087d31e0034884e3efe48a6e16783a452  docs/qa/KAN-911/message-to-reality-checker.md
+f52c1bd579118f3ab29f4d182b606a717bebfba67fbd9c2e00774e14b8ce31d1  docs/qa/KAN-911/message-to-reality-checker.md
 44a77390b0b91c95cece9c5e6a53a6e5ef531d298f9b6a0dcbaf6a2fc5fab43a  docs/qa/KAN-911/ui-specialist-review.md
 bec21e00cfb04c5f3189b4df22ce11eef4641124a02d07d1e5bcccd4a915d42a  docs/qa/KAN-911/unit-test-results.txt
 c2bf8466b4b2be821a49b1f06979512a4e8c1ed6c9e2c3f2edbcce08217a965d  kanban/security/lemmas/ast.py

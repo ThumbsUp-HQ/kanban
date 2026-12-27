@@ -67,4 +67,4 @@
 - **Static & Security Gates (`build-check.txt`):** `ruff check`, `ruff format --check`, `mypy` (all 15 touched files), `lint-imports` (`Contracts: 2 kept, 0 broken.`), `python -m scripts.check_no_dashes --all`, and `python scripts/ci/secret_scan_gate.py --full-history` all `EXIT=0`.
 - **Specialist Reviews:**
   - `ui-specialist-review.md`: `N/A - Non-UI Formal Lemma Ticket`.
-  - `api-specialist-review.md`: Refresh pending from coordinator for `407ed4d35b5cbfb1f4648cd5ca09914eda676618` (prior attached review cites `bba6647f`).
+  - `api-specialist-review.md`: Round 2 `Status: APPROVED` attached (`backend-architect`, native read-only audit covering `2d7703a3b07e15ac7e28c843a2a8021734795adc` / `code_sha=407ed4d35b5cbfb1f4648cd5ca09914eda676618`).
