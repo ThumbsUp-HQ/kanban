@@ -46,6 +46,7 @@ PYPI_SIMPLE_REGISTRY: Final[str] = "https://pypi.org/simple"
 CONTAINER_WORKSPACE_DIR: Final[str] = "/workspace"
 CONTAINER_TMPFS_SPEC: Final[str] = "/tmp:rw,noexec,nosuid,size=64m"  # noqa: S108
 CONTAINER_HOME_ENV: Final[str] = "HOME=/tmp"
+CONTAINER_PIDS_LIMIT: Final[str] = "256"
 MAX_INPUT_BYTES: Final[int] = 16 * 1024 * 1024
 DEFAULT_SUBPROCESS_TIMEOUT_SECONDS: Final[int] = 300
 
@@ -55,6 +56,7 @@ _ASCII_CTRL_LIMIT: Final[int] = 0x20
 _ASCII_DEL: Final[int] = 0x7F
 _C1_LOW: Final[int] = 0x80
 _C1_HIGH: Final[int] = 0x9F
+_UNICODE_LINE_SEPARATORS: Final[frozenset[int]] = frozenset({0x2028, 0x2029})
 
 _SHA256_PINNED_IMAGE_RE: Final[re.Pattern[str]] = re.compile(
     r"^[a-z0-9][a-z0-9./_-]*@sha256:[0-9a-f]{64}$"
@@ -151,6 +153,9 @@ def validate_clean_string(value: str, *, label: str, allow_newlines: bool = Fals
             raise PythonDepAuditError(msg)
         if code == _ASCII_DEL or _C1_LOW <= code <= _C1_HIGH:
             msg = f"{label} contains forbidden control character U+{code:04X}."
+            raise PythonDepAuditError(msg)
+        if code in _UNICODE_LINE_SEPARATORS:
+            msg = f"{label} contains forbidden Unicode line separator U+{code:04X}."
             raise PythonDepAuditError(msg)
         if code < _ASCII_CTRL_LIMIT:
             if allow_newlines and ch in {"\n", "\r", "\t"}:
@@ -297,7 +302,7 @@ def _validate_dep_list(
                 cleaned = validate_clean_string(
                     extra_item.strip(), label=f"{label}[{idx}].extra[{eidx}]"
                 )
-                cleaned_extras.append(cleaned)
+                cleaned_extras.append(normalize_package_name(cleaned))
             extras = tuple(cleaned_extras)
         edges.append((normalize_package_name(dep_name), extras))
     return tuple(edges)
@@ -323,7 +328,14 @@ def _validate_optional_dependencies(
             extra_key.strip(),
             label=f"uv.lock package {raw_name!r} optional-dependencies key",
         )
-        opt_map[clean_key] = _validate_dep_list(
+        norm_key = normalize_package_name(clean_key)
+        if norm_key in opt_map:
+            msg = (
+                f"uv.lock package {raw_name!r} has duplicate optional-dependencies key "
+                f"after PEP 503 normalization: {norm_key!r}."
+            )
+            raise PythonDepAuditError(msg)
+        opt_map[norm_key] = _validate_dep_list(
             extra_deps,
             label=f"uv.lock package {raw_name!r} optional-dependencies.{clean_key!r}",
         )
@@ -481,9 +493,15 @@ def parse_and_validate_uv_lock(lock_path: Path) -> UvLockData:
 def _join_continuation_lines(raw_text: str) -> list[str]:
     logical_lines: list[str] = []
     buffer: list[str] = []
-    for raw_line in raw_text.splitlines():
+    for line_no, raw_line in enumerate(raw_text.splitlines(), start=1):
         line = raw_line.rstrip("\r")
         if line.endswith("\\"):
+            if line.lstrip().startswith("#") or re.search(r"\s+#", line):
+                msg = (
+                    f"requirements.txt line {line_no} contains a forbidden "
+                    "comment line continuation '\\'."
+                )
+                raise PythonDepAuditError(msg)
             buffer.append(line[:-1])
             continue
         if buffer:
@@ -637,6 +655,8 @@ def build_osv_scan_cmd(
         "run",
         "--rm",
         "--security-opt=no-new-privileges:true",
+        "--cap-drop=ALL",
+        f"--pids-limit={CONTAINER_PIDS_LIMIT}",
         "--read-only",
         "--tmpfs",
         CONTAINER_TMPFS_SPEC,
@@ -939,15 +959,23 @@ def _default_runner(
     env: Mapping[str, str],
     check: bool = False,
 ) -> subprocess.CompletedProcess[Any]:
-    return subprocess.run(  # noqa: S603
-        list(cmd),
-        cwd=cwd,
-        env=dict(env),
-        capture_output=True,
-        text=True,
-        timeout=DEFAULT_SUBPROCESS_TIMEOUT_SECONDS,
-        check=check,
-    )
+    prog = cmd[0] if cmd else "<empty>"
+    try:
+        return subprocess.run(  # noqa: S603
+            list(cmd),
+            cwd=cwd,
+            env=dict(env),
+            capture_output=True,
+            text=True,
+            timeout=DEFAULT_SUBPROCESS_TIMEOUT_SECONDS,
+            check=check,
+        )
+    except subprocess.TimeoutExpired as exc:
+        msg = f"Subprocess {prog!r} timed out after {DEFAULT_SUBPROCESS_TIMEOUT_SECONDS}s: {exc}"
+        raise PythonDepAuditError(msg) from exc
+    except OSError as exc:
+        msg = f"Failed to execute subprocess {prog!r}: {exc}"
+        raise PythonDepAuditError(msg) from exc
 
 
 def _evaluate_findings(
@@ -1065,7 +1093,14 @@ def run_python_dep_audit(
         use_volumes_from=use_volumes_from,
     )
     active_runner = _default_runner if runner is None else runner
-    proc = active_runner(cmd, cwd=resolved_root, env=active_env)
+    try:
+        proc = active_runner(cmd, cwd=resolved_root, env=active_env)
+    except subprocess.TimeoutExpired as exc:
+        msg = f"OSV-Scanner subprocess timed out after {DEFAULT_SUBPROCESS_TIMEOUT_SECONDS}s: {exc}"
+        raise PythonDepAuditError(msg) from exc
+    except OSError as exc:
+        msg = f"Failed to execute OSV-Scanner subprocess: {exc}"
+        raise PythonDepAuditError(msg) from exc
     return _handle_scanner_process(proc, openvex_doc=openvex_doc)
 
 

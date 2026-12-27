@@ -1,23 +1,23 @@
-$ uv run pytest scripts/tests/test_python_dep_audit.py scripts/tests/test_ci_workflow.py scripts/tests/test_trivy_gate.py -W error --cov=scripts.ci.python_dep_audit --cov-branch --cov-report=term-missing
+# HEAD=259241c782bfd8a8dbe35fd685b24af31b6f6682
+$ uv run pytest scripts/tests/test_python_dep_audit.py scripts/tests/test_ci_workflow.py -W error --cov=scripts.ci.python_dep_audit --cov-branch --cov-report=term-missing
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-915-r2-e07d6741
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan915-f0ba0637
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collected 43 items
+collected 34 items
 
-scripts/tests/test_python_dep_audit.py .........                         [ 20%]
-scripts/tests/test_ci_workflow.py ........................               [ 76%]
-scripts/tests/test_trivy_gate.py ..........                              [100%]
+scripts/tests/test_python_dep_audit.py ..........                        [ 29%]
+scripts/tests/test_ci_workflow.py ........................               [100%]
 
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
 Name                             Stmts   Miss Branch BrPart  Cover   Missing
 ----------------------------------------------------------------------------
-scripts/ci/python_dep_audit.py     678      4    270      8    99%   21, 415, 420, 693->695, 696->700, 765->761, 1001->1003, 1166
+scripts/ci/python_dep_audit.py     705      4    276      8    99%   21, 427, 432, 713->715, 716->720, 785->781, 1029->1031, 1201
 ----------------------------------------------------------------------------
-TOTAL                              678      4    270      8    99%
-============================== 43 passed in 5.51s ==============================
+TOTAL                              705      4    276      8    99%
+============================== 34 passed in 5.37s ==============================
 EXIT=0
