@@ -1,7 +1,7 @@
 208aee3dbfab1bab7bae8892fdedde413c2afdc16d92f8dc035d7816121d6572  docs/qa/KAN-904/api-specialist-review.md
 bd29895a44a8b151b02916613279e3c971a2928c87de478464ca716b267ba67e  docs/qa/KAN-904/build-check.txt
 4f3cc71e78fa8cffb918e7d1224cd4ff128beeb8555e9d26647e0ccdfe113ae8  docs/qa/KAN-904/git-diff.patch
-0eecd8f2cf247ac820642d7c86b91e33aeb2cd345b5bb19ff6ef23752c1e4dc4  docs/qa/KAN-904/message-to-reality-checker.md
+f51a504fd229788f3a064eb19c7fc904eded643785cfbde369612570ce32113c  docs/qa/KAN-904/message-to-reality-checker.md
 b3c5aa9e6b333810aff929edfa7886dc74427d49a158c499c36fb41540b83975  docs/qa/KAN-904/screenshots/desktop-1440x900-help-drawer-alias.png
 22e93e55bc6b7f47b8b21651b72d50a62555ad28c25f8f9301e9971a38877956  docs/qa/KAN-904/screenshots/desktop-1440x900-home-pagination.png
 f9e0a086886fa98a6f14ea8c2481ebf102c59db3f1d7be12200f3e5175ceaf85  docs/qa/KAN-904/screenshots/desktop-1440x900-home.png
@@ -22,6 +22,7 @@ aa073858a36dcc7b41cc1c0231cd8a15ef3c173f5fda2cabf81034b2a8c5c3da  docs/qa/KAN-90
 087c68ac9d36383bce7a16cf53c845022a7241baff98f080faa1a4de55e83b3f  kanban/tests/docs/test_check_docs_taxonomy.py
 e679426697bdfae26cbe3dd694759b893d5b4cf3cfb989a84044ba59671c2308  kanban/tests/test_docs_service_auth_guide.py
 48477bd5f41e8d1a3cd71c00f3f2e28bf196570e53744f0c6e46e2a9cff3a8d7  kanban/web/src/features/docs-center/docsService.ts
+0ab2e788d25d139a92975f1f1eb77f256055eca62865cf3f64a8fcb018f58e90  kanban/web/src/features/docs-center/wikiManifest.ts
 8ea56c656cad807f8bbd0089526760290b40ebfceab671b2aa3c54d60e9c4366  kanban/web/src/features/drawer-actions/LinkGraphAction.tsx
 ba67994241c286df008b4581ce7d02eca4ff5787033b20169639913eb37e8e69  scripts/check_docs_taxonomy.py
 5b6961ae7d2f05874fef877cbfafa7b94923980009d731be2c863c2c271019af  scripts/sync_wiki_bundle.py

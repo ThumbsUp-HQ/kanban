@@ -1,24 +1,28 @@
-## Turn-1 Primary Source Files
+**IMPORTANT: Do NOT rely on broad `repo_tree` scans (long listings truncate middle entries); call `repo_read_file` directly on the 6 short `<90`-line slices below (`catalog.py` first!) to verify all 7 target modules, `update_workpad` removal, `self._permutations`, and verbatim 98% test/coverage/build logs within 6 tool calls.**
 
-> Call `repo_read_file` directly on the listed paths plus `docs/qa/KAN-911/unit-test-results.txt`, `build-check.txt`, `changed-files-manifest.txt`, and `git-diff.patch` rather than unfiltered `repo_tree`.
+## Turn-1 Primary Source Files
 
 | File | Range | Purpose |
 | :--- | :--- | :--- |
+| `kanban/security/lemmas/catalog.py` | `#L1790-L1872` | `INV_P6_65_67_GATE_60M_TTL_AND_FIXTURE_ISOLATION` (`verdict_reserve_min >= 5` + 2 new canaries; 111 KB / 39 lemmas / 50 canaries; `L285-L345` `SRC_E5`, `L1977-L2070` `INV_AMEP_DELEGATION_ATTENUATION_CHAIN` below) |
+| `kanban/security/lemmas/primitives.py` | `#L140-L207` | Full `MUTATING_SCOPED_TOOLS` and `TOOL_REQUIRED_CAPABILITIES` confirming `update_workpad` is absent and all 12 `/mcp/admin` tools are mapped |
+| `kanban/security/lemmas/prover.py` | `#L885-L968` | `prove_lemma()` honoring full `self._permutations` across all 4 tiers (zero `min(2, ...)` cap), recursive antecedent non-vacuity check, and `reachable_node_count` on both `PROVEN` and `COUNTEREXAMPLE` |
 | `kanban/security/lemmas/ast.py` | `#L922-L985` | Strict bounds validation in `_resolve_bv_value` (zero silent bitmasking) |
-| `kanban/security/lemmas/primitives.py` | `#L528-L545` | `_resolve_introspection_minted_aal` fail-closed clamp for `raw_aal < 1` or `raw_aal > 3` to `1` |
-| `kanban/security/lemmas/dag.py` | `#L305-L340` | `_validate_strict_expected_keys` rejecting `None`, missing, extra, non-string, or empty hash values |
-| `kanban/security/lemmas/prover.py` | `#L725-L745` | Recursive conjunction-guarded `extract_obligation_antecedents` for nested `SymImplies` |
-| `kanban/security/lemmas/smt2.py` | `#L55-L68` | `_validate_smt2_header_token` rejecting C0/C1 controls, parens, and `\u2028`/`\u2029` |
-| `kanban/security/lemmas/catalog.py` | `#L1805-L1885` | `INV_P6_65_67_GATE_60M_TTL_AND_FIXTURE_ISOLATION` `verdict_reserve_min >= 5` obligation + 2 new canaries |
+| `docs/qa/KAN-911/unit-test-results.txt` | `#L1-L78` | Verbatim `122 passed` (`98%` combined branch+stmt coverage across all 7 modules), `72 passed` downstream suites, `12 passed` `test_validate_lemmas.py` (`EXIT=0`) |
+| `docs/qa/KAN-911/build-check.txt` | `#L1-L70` | Verbatim `ruff`/`mypy`/`lint-imports`/`check_no_dashes`/`secret_scan_gate` (`EXIT=0`) + verbatim `git ls-tree HEAD -- kanban/security/lemmas/ docs/qa/KAN-911/` proving all 14 lemma files (incl. `catalog.py`) and all 7 QA files exist on `HEAD` |
 
 ### Additional Modified and Test Files
 
+- `kanban/security/lemmas/dag.py` (`#L305-L340`): `_validate_strict_expected_keys` rejecting `None`, missing, extra, non-string, or empty hash values
+- `kanban/security/lemmas/smt2.py` (`#L55-L68`): `_validate_smt2_header_token` rejecting C0/C1 controls, parens, and `\u2028`/`\u2029`
+- `kanban/security/lemmas/primitives.py` (`#L528-L545`): `_resolve_introspection_minted_aal` fail-closed clamp for `raw_aal < 1` or `raw_aal > 3` to `1`
 - `kanban/security/lemmas/primitives.py` (`#L645-L725`): `CredentialBoundary.from_introspection`, `allows_workspace`, and `allows_project`
 - `kanban/security/lemmas/primitives.py` (`#L726-L750`): `allows_project_key` single-UUID `ephemeral` fallback contract (downstream UUID check in `mcp/scoping.py` & `search.py`)
 - `kanban/security/lemmas/primitives.py` (`#L798-L857`): Percent-decoded, dot-resolved, segment-bounded path checks in `CredentialBoundary.validate_request`
+- `kanban/security/lemmas/prover.py` (`#L725-L745`): Recursive conjunction-guarded `extract_obligation_antecedents` for nested `SymImplies`
 - `kanban/security/lemmas/prover.py` (`#L842-L872`): `_build_budget_exceeded_metrics` keeping `len(seed_node_counts) == permutations_checked` on canary budget errors
 - `kanban/security/lemmas/smt2.py` (`#L160-L248`): `export_lemma_smt2` Merkle headers and companion `(push 1)/(check-sat)/(pop 1)` scopes
-- `kanban/security/lemmas/catalog.py` (`#L2020-L2110`): `INV_AMEP_DELEGATION_ATTENUATION_CHAIN` `leaf_ttl_min > 0` obligation + `CAN_EPHEMERAL_LEAF_ZERO_TTL`
+- `kanban/security/lemmas/catalog.py` (`#L285-L345` `SRC_E5`, `#L1977-L2070` / `#L2020-L2110` `INV_AMEP_DELEGATION_ATTENUATION_CHAIN` `leaf_ttl_min > 0` obligation + `CAN_EPHEMERAL_LEAF_ZERO_TTL`)
 - `kanban/security/lemmas/ast.py` (`#L252-L265` docstring updated to reflect strict bounds check, no silent masking)
 - `kanban/security/lemmas/dag.py` (`#L46-L115` `compute_reflected_constants_sha256` covering 15 tables/limits)
 - `kanban/security/lemmas/prover.py` (`#L793-L841` `_verify_mutation_canaries`, `#L1078-L1118` `in_canary_phase` handling)
