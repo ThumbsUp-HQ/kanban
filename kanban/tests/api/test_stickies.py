@@ -882,6 +882,13 @@ async def test_list_stickies_batch_constant_query_count_project_and_workspace(  
     ws_10_items = resp_ws_10.json()["items"]
     assert len(ws_10_items) == 10
 
+    print(  # noqa: T201  # Emit exact N=2 vs N=10 SQL statement counts for pytest -s QA proof
+        f"STICKIES_SQL_COUNTS "
+        f"project_N2={len(sql_proj_2)} project_N10={len(sql_proj_10)} "
+        f"workspace_N2={len(sql_ws_2)} workspace_N10={len(sql_ws_10)} "
+        f"proj_era_eval_N10={sum('app_eval_principal_era_mask' in s for s in sql_proj_10)} "
+        f"ws_era_eval_N10={sum('app_eval_principal_era_mask' in s for s in sql_ws_10)}"
+    )
     assert len(sql_proj_10) <= 25, f"Expected <= 25 project queries, got {len(sql_proj_10)}"
     assert len(sql_ws_10) <= 25, f"Expected <= 25 workspace queries, got {len(sql_ws_10)}"
     assert abs(len(sql_proj_10) - len(sql_proj_2)) == 0, (
@@ -937,6 +944,7 @@ async def test_list_stickies_security_parity_and_limit_bounds(  # noqa: PLR0915
     s_deny_agent = await _mk_sticky(proj_a, "a3", "Agent denied sticky")
     s_prom_restr = await _mk_sticky(proj_a, "a4", "Promoted restricted doc sticky")
     s_prom_open = await _mk_sticky(proj_a, "a5", "Promoted open doc sticky")
+    s_prom_split_obo = await _mk_sticky(proj_a, "a6", "Promoted split-brain OBO doc sticky")
     s_proj_b = await _mk_sticky(proj_b, "b0", "Project B sticky")
 
     prom_restr = await admin_client.post(
@@ -951,6 +959,13 @@ async def test_list_stickies_security_parity_and_limit_bounds(  # noqa: PLR0915
         json={"title": "Shared Target Doc"},
     )
     assert prom_open.status_code == 201
+
+    prom_split_obo = await admin_client.post(
+        f"/api/v1/stickies/{s_prom_split_obo}/promote-to-doc",
+        json={"title": "Human Allowed Agent Denied Doc"},
+    )
+    assert prom_split_obo.status_code == 201
+    split_obo_doc_id = uuid.UUID(prom_split_obo.json()["promoted_to_doc_id"])
 
     prom_b = await admin_client.post(
         f"/api/v1/stickies/{s_proj_b}/promote-to-doc",
@@ -1003,6 +1018,16 @@ async def test_list_stickies_security_parity_and_limit_bounds(  # noqa: PLR0915
         capability_mask=int(Capability.VIEW),
         created_by_id=admin.id,
     )
+    # Split-brain OBO promoted Doc: human (member) ALLOWED, agent DENIED
+    await add_acl_entry(
+        api_env.seed,
+        api_env.workspace_id,
+        split_obo_doc_id,
+        agent_id,
+        effect="DENY",
+        capability_mask=int(Capability.VIEW),
+        created_by_id=admin.id,
+    )
     await rebuild_era(api_env.seed, api_env.workspace_id)
     await api_env.seed.commit()
 
@@ -1022,6 +1047,12 @@ async def test_list_stickies_security_parity_and_limit_bounds(  # noqa: PLR0915
         "root_page_canonical_key": None,
     }
     assert mem_proj_by_id[s_prom_open]["promoted_to_doc"]["restricted"] is False
+    assert mem_proj_by_id[s_prom_split_obo]["promoted_to_doc"]["restricted"] is False
+    assert mem_proj_by_id[s_prom_split_obo]["promoted_to_doc"]["id"] == str(split_obo_doc_id)
+    assert (
+        mem_proj_by_id[s_prom_split_obo]["promoted_to_doc"]["title"]
+        == "Human Allowed Agent Denied Doc"
+    )
 
     single_open = (await mem_client.get(f"/api/v1/stickies/{s_open}")).json()
     assert mem_proj_by_id[s_open]["capabilities"] == single_open["capabilities"]
@@ -1032,6 +1063,7 @@ async def test_list_stickies_security_parity_and_limit_bounds(  # noqa: PLR0915
     mem_ws_by_id = {item["id"]: item for item in mem_ws_resp.json()["items"]}
     assert s_deny_member not in mem_ws_by_id
     assert mem_ws_by_id[s_prom_restr]["promoted_to_doc"]["restricted"] is True
+    assert mem_ws_by_id[s_prom_split_obo]["promoted_to_doc"]["restricted"] is False
 
     # 2. Group DENY check for bob
     bob_client = as_principal(bob)
@@ -1050,12 +1082,27 @@ async def test_list_stickies_security_parity_and_limit_bounds(  # noqa: PLR0915
     assert s_deny_agent not in obo_by_id
     assert obo_by_id[s_open]["capabilities"] == ["VIEW"]
     assert obo_by_id[s_prom_restr]["promoted_to_doc"]["restricted"] is True
+    # Split-brain OBO promoted Doc: human ALLOWED + agent DENIED -> restricted=True
+    restricted_placeholder = {
+        "id": None,
+        "canonical_key": None,
+        "title": None,
+        "restricted": True,
+        "root_page_id": None,
+        "root_page_canonical_key": None,
+    }
+    assert obo_by_id[s_prom_split_obo]["promoted_to_doc"] == restricted_placeholder
+    obo_split_single = (await obo_client.get(f"/api/v1/stickies/{s_prom_split_obo}")).json()
+    assert obo_split_single["promoted_to_doc"] == restricted_placeholder
     obo_single = (await obo_client.get(f"/api/v1/stickies/{s_open}")).json()
     assert obo_by_id[s_open]["access_manifest"] == obo_single["access_manifest"]
 
-    obo_ws_ids = {item["id"] for item in (await obo_client.get("/api/v1/stickies")).json()["items"]}
-    assert s_deny_agent not in obo_ws_ids
-    assert s_open in obo_ws_ids
+    obo_ws_by_id = {
+        item["id"]: item for item in (await obo_client.get("/api/v1/stickies")).json()["items"]
+    }
+    assert s_deny_agent not in obo_ws_by_id
+    assert s_open in obo_ws_by_id
+    assert obo_ws_by_id[s_prom_split_obo]["promoted_to_doc"] == restricted_placeholder
 
     # 4. Ephemeral confinement & CredentialBoundary parity
     api_env.resolver.principal = PrincipalContext(
@@ -1091,6 +1138,11 @@ async def test_list_stickies_security_parity_and_limit_bounds(  # noqa: PLR0915
 
     # 5. Bounded limit on GET /projects/{project_ref}/stickies & empty unpromoted batch
     as_principal(admin)
+    lim500_resp = await admin_client.get(
+        f"/api/v1/projects/{proj_a}/stickies", params={"limit": 500}
+    )
+    assert lim500_resp.status_code == 200
+    assert len(lim500_resp.json()) == 7
     assert (
         await admin_client.get(f"/api/v1/projects/{proj_a}/stickies", params={"limit": 501})
     ).status_code == 422
