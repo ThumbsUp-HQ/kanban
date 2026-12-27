@@ -2107,11 +2107,15 @@ def _collect_allowlisted_llms_origins(
 
 
 def _validate_and_canonicalize_catalog_origin(
-    origin: str,
+    origin: str | None,
     *,
     settings: Settings | None = None,
 ) -> str:
     """Strictly validate catalog origin and reject non-allowlisted hosts when configured."""
+    allowlisted = _collect_allowlisted_llms_origins(settings)
+    if origin is None:
+        return allowlisted[0][3] if allowlisted else _DEFAULT_UNCONFIGURED_ORIGIN
+
     cleaned = origin.strip().rstrip("/")
     try:
         _scheme, _host, _port, canonical = normalize_public_origin(cleaned, field_name="origin")
@@ -2123,12 +2127,7 @@ def _validate_and_canonicalize_catalog_origin(
             detail="Invalid onboarding origin.",
         ) from err
 
-    allowlisted = _collect_allowlisted_llms_origins(settings)
-    if (
-        allowlisted
-        and canonical != _DEFAULT_UNCONFIGURED_ORIGIN
-        and canonical not in {entry[3] for entry in allowlisted}
-    ):
+    if allowlisted and canonical not in {entry[3] for entry in allowlisted}:
         raise ProblemException(
             code="BAD_REQUEST",
             status=400,
@@ -2139,7 +2138,7 @@ def _validate_and_canonicalize_catalog_origin(
 
 
 def get_llms_skills_catalog(
-    origin: str = _DEFAULT_UNCONFIGURED_ORIGIN,
+    origin: str | None = None,
     *,
     settings: Settings | None = None,
     key_material: KeyMaterial | None = None,

@@ -10,7 +10,7 @@
 
 Self-hosted Kanban boards, nested project docs, sticky notes, and AI agent workflows backed by embedded PostgreSQL 16 + `pgvector`. Includes Google/OIDC SSO, Active Directory (LDAPS), hardware Passkeys, database-enforced row privacy, tamper-evident audit logs, 24 low-token MCP tools across 3 isolated surfaces (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), and read-only Git QA gates under Apache-2.0 with zero SaaS AI or SSO paywalls.
 
-> **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
+> **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss://<authority>` when `KB_PUBLIC_ORIGIN` is configured, `'self'` baseline fallback) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
 
 - **Docker Hub:** <https://hub.docker.com/r/adamoutler/thumbs-up-kanban>
 - **Source Repository (GitHub Mirror):** <https://github.com/ThumbsUp-HQ/kanban>

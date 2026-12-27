@@ -297,6 +297,7 @@ async def test_sec_auth_019_happy_path_https_host_cookies_and_local_http(
 
     # 2. Local standalone HTTP http://localhost:8080: emits and accepts kb_session / kb_csrf
     monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
+    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "standalone")
     local_app = SimpleNamespace(
         state=SimpleNamespace(
             settings=Settings(deployment_mode="standalone", public_origin="http://localhost:8080")
