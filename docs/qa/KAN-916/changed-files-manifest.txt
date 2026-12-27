@@ -1,8 +1,8 @@
-a340d070d8d496b4ba8b1a55e714ed8871f638a5ce7b9dbd09cbc9028f02e350  docs/qa/KAN-916/api-specialist-review.md
+c2cd9c828af399106bf14d2c9100dada4b5db5a39a265fd87e8def33ebf4ec07  docs/qa/KAN-916/api-specialist-review.md
 4aba1b2f9807b03e0c2a901fd94516f46516391bc4ce657e17cf4c14b6eb21fd  docs/qa/KAN-916/build-check.txt
 3e3bb812966ca2fb7ee3f0b85d2e7f26bf9edfe95b401a6b2042dc003d14cf8b  docs/qa/KAN-916/git-diff.patch
-cadc374fa7d31a93af4b72d1d6545c41e01ccbf681b2c5312e0ddbc1e7e0f2cb  docs/qa/KAN-916/message-to-reality-checker.md
-0bd49ae9eaede9d3a316f0c46f733e95355ed82374cfde2c9068980f757bd869  docs/qa/KAN-916/ui-specialist-review.md
+cee3313434f61e42bf4ded71da81a87f389eac167943bfa28959523f7e3761d9  docs/qa/KAN-916/message-to-reality-checker.md
+072531b82a34a5d1a07d9fd0ec01d40c2957b5cc02e5a6759d6b1bda4f9f9722  docs/qa/KAN-916/ui-specialist-review.md
 a1e83d318754383a3a4c08f1bc3572eb8dba470b869fea26051f4e6f8c604f95  docs/qa/KAN-916/unit-test-results.txt
 447e371a2402846dc40024f7ea710c4a5fcc1c9c60b27b183c884f76c2612b88  kanban/api/v1/stickies.py
 ffc5db48da12649d55db79acdcf52b9f13f4bfa11cd6ae14a08c4383cd12e5e2  kanban/services/stickies.py

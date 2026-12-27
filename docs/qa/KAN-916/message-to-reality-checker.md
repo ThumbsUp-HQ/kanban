@@ -23,7 +23,7 @@
 | OpenAPI & Generated TS Client Parity | PASS (`limit` `1..500`, default `200` already synced in `258cea040`; `pnpm --dir kanban/web check:api` `EXIT=0`) | `git-diff.patch`, `build-check.txt` |
 | Targeted Pytest Suite (`-s -W error`, `--branch`) | PASS (`11 passed in 16.90s` + `8 passed in 8.24s` related; `kanban/api/v1/stickies.py` `100%`, `kanban/services/stickies.py` `96%`, `TOTAL` `96%`) | `unit-test-results.txt` |
 | Static & Hygiene Gates (`ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes --all`, `pnpm --dir kanban/web check:api`, `secret_scan_gate.py --full-history`) | PASS (`EXIT=0` for all 7 gates at `210acf05b`) | `build-check.txt` |
-| Specialist Reviews | Prior Round 1/2 reviews present (`api-specialist-review.md`, `ui-specialist-review.md`); refreshed Round 2 reviews matching `210acf05b` are being attached by `@coordinator` | `api-specialist-review.md`, `ui-specialist-review.md` |
+| Specialist Reviews | Refreshed Round 2 `Status: APPROVED` reviews attached (`api-specialist-review.md` by `backend-architect`, `ui-specialist-review.md` by `ux-architect`, both `APPROVED` verifying `210acf05b` and `openapi.json`/`schema.gen.ts` parity) | `api-specialist-review.md`, `ui-specialist-review.md` |
 | Integrity Manifest (`sha256sum`) | Refreshed via `kanban-ctl verify-qa-packets --refresh-manifests --check-line-ranges KAN-916` (11 entries). Note: `UI_SPECIALIST_GATE` is the sole verifier flag because `_NON_UI_MANIFEST_BASENAMES` in `kanban/ops/qa_packet_verifier.py:L1178-L1180` does not yet exempt generated `openapi.json` / `schema.gen.ts` (zero UI/CSS/TSX files modified; verifier untouched). | `changed-files-manifest.txt` |
 
 ## Round 1 Findings Closed
