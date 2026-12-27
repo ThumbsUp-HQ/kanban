@@ -657,7 +657,7 @@ def test_prover_counterexample_vacuity_canary_survival_and_complexity_caps() -> 
 
 
 def test_smt2_exporter_well_formed_qf_bv_scripts_across_full_catalog() -> None:
-    """Verify SMT-LIB v2.6 QF_BV export across all AST operators and all 32 catalog lemmas."""
+    """Verify SMT-LIB v2.6 QF_BV export across all AST operators and all 39 catalog lemmas."""
     # Exercise SymBitNot, SymBitOr, BoolConst, single-arg SymAnd/SymOr, and SymInSet
     b1 = BoolVar("b1")
     bv1 = BitVecVar("bv1", width=1)

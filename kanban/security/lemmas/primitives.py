@@ -534,9 +534,9 @@ def _resolve_introspection_minted_aal(intro: object) -> int | None:
         return None
     if isinstance(raw_aal, bool) or not isinstance(raw_aal, int):
         return _MIN_AAL_LEVEL
-    if raw_aal < _MIN_AAL_LEVEL:
+    if raw_aal < _MIN_AAL_LEVEL or raw_aal > _MAX_AAL_LEVEL:
         return _MIN_AAL_LEVEL
-    return min(raw_aal, _MAX_AAL_LEVEL)
+    return raw_aal
 
 
 def _validate_capability_mask_int(raw_mask: object) -> int:
@@ -724,7 +724,17 @@ class CredentialBoundary:
         return self.scope_tier not in _FAIL_CLOSED_PROJECT_TIERS
 
     def allows_project_key(self, project_key: str | None) -> bool:
-        """Check whether a canonical human project key is permitted under this boundary."""
+        """Check whether a canonical human project key is permitted under this boundary.
+
+        Single-UUID ephemeral fallback contract (intentionally preserved; pinned by
+        `mcp/tests/agent/test_sec_mcp_002.py` and `test_prover_and_smt2.py`):
+        when `scope_tier == "ephemeral"`, `len(self.project_allowlist) == 1`, and
+        `project_key_allowlist` is empty, returning True only allows human project
+        key strings past pre-resolution key screening so downstream resolution can
+        translate the key to a canonical UUID and enforce `allows_project(uuid)`
+        against `self.project_allowlist` (e.g. `mcp/scoping.py` lines 350-391 and
+        `kanban/services/search.py` lines 1304-1316).
+        """
         if project_key is None:
             return True
         normalized = str(project_key).strip().upper()

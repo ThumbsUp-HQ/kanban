@@ -256,7 +256,7 @@ class BitVecConst:
     width: int = 8
 
     def __post_init__(self) -> None:
-        """Validate width and mask unsigned integer value."""
+        """Validate width and strictly bounds-check unsigned integer value (no silent masking)."""
         _validate_width(self.width)
         if isinstance(self.value, bool) or not isinstance(self.value, int):
             msg = f"BitVecConst requires int, got {type(self.value).__name__}"

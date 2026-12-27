@@ -342,6 +342,16 @@ def test_credential_boundary_capability_mask_bounds_and_fail_closed_tiers() -> N
     assert eph_keyed.allows_project_key("kan") is True
     assert eph_keyed.allows_project_key("OTHER") is False
 
+    # Single-UUID ephemeral intentionally passes pre-resolution key screening so
+    # downstream UUID resolution enforces allows_project(uuid) (mcp/scoping.py, search.py).
+    eph_uuid_only = CredentialBoundary(
+        scope_tier="ephemeral",
+        project_allowlist=frozenset({proj_a}),
+    )
+    assert eph_uuid_only.allows_project(proj_a) is True
+    assert eph_uuid_only.allows_project(proj_b) is False
+    assert eph_uuid_only.allows_project_key("KAN") is True
+
     # Validation with UUID allowlist only denies arbitrary key fallback
     val_uuid_only = CredentialBoundary(
         scope_tier="validation",
@@ -486,12 +496,16 @@ def test_credential_boundary_minted_aal_level_gates_aal2_provenance() -> None:
     assert b_exp_denied.has_aal2_provenance is False
 
     # Malformed introspection minted_aal_level fails closed to level 1 (no AAL2 promotion)
-    for malformed_aal in (0, -2, False, "2"):
+    for malformed_aal in (0, -2, 4, 99, False, "2"):
         b_bad = CredentialBoundary.from_introspection(
             _IntrospectStub(minted_aal_level=malformed_aal)
         )
         assert b_bad.minted_aal_level == 1
         assert b_bad.has_aal2_provenance is False
+
+    b_fallback_over = CredentialBoundary.from_introspection(_IntrospectStub(aal_level=5))
+    assert b_fallback_over.minted_aal_level == 1
+    assert b_fallback_over.has_aal2_provenance is False
 
 
 @settings(max_examples=60, deadline=None)
@@ -529,6 +543,40 @@ def test_hypothesis_credential_boundary_invariants(
     else:
         assert bnd.allows_project(probe_proj) is True
         assert bnd.allows_project_key("KAN") is True
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    case=st.tuples(
+        st.one_of(
+            st.none(),
+            st.integers(min_value=-10, max_value=100),
+            st.booleans(),
+            st.text(max_size=6),
+        ),
+        st.one_of(st.none(), st.booleans()),
+    )
+)
+def test_hypothesis_from_introspection_aal_fail_closed(
+    case: tuple[int | bool | str | None, bool | None],
+) -> None:
+    """Property: from_introspection never grants AAL2 for malformed or out-of-range AAL levels."""
+    raw_aal, explicit_prov = case
+    bnd = CredentialBoundary.from_introspection(
+        _IntrospectStub(
+            minted_aal_level=raw_aal,
+            has_aal2_provenance=explicit_prov,
+        )
+    )
+    if raw_aal is None:
+        assert bnd.minted_aal_level is None
+    elif isinstance(raw_aal, bool) or not isinstance(raw_aal, int) or raw_aal < 1 or raw_aal > 3:
+        assert bnd.minted_aal_level == 1
+        assert bnd.has_aal2_provenance is False
+    else:
+        assert bnd.minted_aal_level == raw_aal
+        if raw_aal < 2:
+            assert bnd.has_aal2_provenance is False
 
 
 # ---------------------------------------------------------------------------
@@ -684,6 +732,12 @@ def test_lemma_dag_strict_expected_keys_enforcement() -> None:
                 "LEM_1": l1.spec_sha256,
                 "GHOST_LEMMA": "0" * 64,
             },
+            strict_expected_keys=True,
+        )
+
+    with pytest.raises(LemmaDAGError, match="None or non-string/empty hash values"):
+        dag.prove_all(
+            expected_spec_hashes={"SRC_1": None, "LEM_1": l1.spec_sha256},  # type: ignore[dict-item]
             strict_expected_keys=True,
         )
 
@@ -942,19 +996,20 @@ def test_smt2_headers_quoting_pad_zero_and_injection_guards() -> None:
     with pytest.raises(ValueError, match="exceeds finset width"):
         expr_to_smt2(in_set_expr)
 
-    # Header newline / parenthesis injection rejected fail-closed
+    # Header newline / parenthesis / C1 control / Unicode separator injection rejected fail-closed
     b = BoolVar("b_ok")
-    injected = LemmaSpec(
-        lemma_id="BAD_ID\n(assert false)",
-        tier=LemmaTier.SOURCES,
-        domain=LemmaDomain.AUTH_AAL2,
-        title="Injected",
-        description="Injected",
-        assumptions=(b,),
-        obligation=b,
-    )
-    with pytest.raises(ValueError, match="Invalid SMT-LIB2 header token"):
-        export_lemma_smt2(injected)
+    for bad_id in ("BAD_ID\n(assert false)", "BAD_ID\x85NEXT", "BAD_ID\u2028SEP"):
+        injected = LemmaSpec(
+            lemma_id=bad_id,
+            tier=LemmaTier.SOURCES,
+            domain=LemmaDomain.AUTH_AAL2,
+            title="Injected",
+            description="Injected",
+            assumptions=(b,),
+            obligation=b,
+        )
+        with pytest.raises(ValueError, match="Invalid SMT-LIB2 header token"):
+            export_lemma_smt2(injected)
 
     no_vac_script = export_lemma_smt2(
         LemmaSpec(
@@ -972,6 +1027,28 @@ def test_smt2_headers_quoting_pad_zero_and_injection_guards() -> None:
     assert no_vac_script.count("(check-sat)") == 1
 
 
+def _assert_z3_py_script_parity(lemma_id: str, script: str, push_count: int) -> None:
+    """Execute companion (push 1)...(pop 1) SAT scopes and final refutation UNSAT in z3-py."""
+    preamble_end = script.index("; Companion non-vacuity checks")
+    preamble = script[:preamble_end]
+    push_blocks = re.findall(
+        r"\(push 1\)\n(.*?)\n\(check-sat\)\n\(pop 1\)",
+        script,
+        flags=re.DOTALL,
+    )
+    assert len(push_blocks) == push_count
+    for block in push_blocks:
+        sub_ctx = z3.Context()
+        sub_solver = z3.Solver(ctx=sub_ctx)
+        sub_solver.from_string(f"{preamble}\n{block}\n(check-sat)\n")
+        assert sub_solver.check() == z3.sat, f"Companion vacuous in Z3 on {lemma_id}"
+
+    ref_ctx = z3.Context()
+    ref_solver = z3.Solver(ctx=ref_ctx)
+    ref_solver.from_string(script)
+    assert ref_solver.check() == z3.unsat, f"Refutation SAT in Z3 on {lemma_id}"
+
+
 def test_z3_companion_sat_and_refutation_unsat_parity_across_full_catalog() -> None:
     """Verify every companion non-vacuity scope is SAT and final refutation is UNSAT in Z3."""
     dag = build_canonical_lemma_dag()
@@ -984,6 +1061,8 @@ def test_z3_companion_sat_and_refutation_unsat_parity_across_full_catalog() -> N
     assert len(scripts) == 39
 
     z3_bin = shutil.which("z3")
+    if z3_bin is None and z3 is None:
+        pytest.fail("Z3 solver (CLI binary or z3-solver package) is required for SMT-LIB2 parity")
 
     for lemma_id, script in scripts.items():
         spec = dag.get(lemma_id)
@@ -1016,30 +1095,61 @@ def test_z3_companion_sat_and_refutation_unsat_parity_across_full_catalog() -> N
             verdicts = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
             assert verdicts == [*["sat"] * push_count, "unsat"], f"{lemma_id}: {verdicts}"
         elif z3 is not None:
-            # Execute each (push 1)...(check-sat)(pop 1) companion scope + final refutation in z3-py
-            preamble_end = script.index("; Companion non-vacuity checks")
-            preamble = script[:preamble_end]
-            push_blocks = re.findall(
-                r"\(push 1\)\n(.*?)\n\(check-sat\)\n\(pop 1\)",
-                script,
-                flags=re.DOTALL,
-            )
-            assert len(push_blocks) == push_count
-            for block in push_blocks:
-                sub_ctx = z3.Context()
-                sub_solver = z3.Solver(ctx=sub_ctx)
-                sub_solver.from_string(f"{preamble}\n{block}\n(check-sat)\n")
-                assert sub_solver.check() == z3.sat, f"Companion vacuous in Z3 on {lemma_id}"
+            _assert_z3_py_script_parity(lemma_id, script, push_count)
+            _assert_z3_py_script_parity(f"{lemma_id}[quoted]", quoted_scripts[lemma_id], push_count)
 
-            ref_ctx = z3.Context()
-            ref_solver = z3.Solver(ctx=ref_ctx)
-            ref_solver.from_string(script)
-            assert ref_solver.check() == z3.unsat, f"Refutation SAT in Z3 on {lemma_id}"
 
-            q_ctx = z3.Context()
-            q_solver = z3.Solver(ctx=q_ctx)
-            q_solver.from_string(quoted_scripts[lemma_id])
-            assert q_solver.check() == z3.unsat, f"Quoted script failed Z3 on {lemma_id}"
+def test_nested_symimplies_vacuity_and_canary_budget_accounting() -> None:
+    """Verify nested SymImplies vacuity is rejected and canary budget keeps counts aligned."""
+    outer = BoolVar("outer_a")
+    inner = BoolVar("inner_b")
+    nested_vac = LemmaSpec(
+        lemma_id="TEST_NESTED_VACUOUS_IMPLIES",
+        tier=LemmaTier.SOURCES,
+        domain=LemmaDomain.AUTH_AAL2,
+        title="Nested vacuous implication",
+        description="A => (B => False) under A => ~B must report VACUOUS_ASSUMPTIONS",
+        assumptions=(SymImplies(outer, SymNot(inner)),),
+        obligation=SymImplies(outer, SymImplies(inner, BoolConst(value=False))),
+    )
+    nested_res = FiniteDomainProver(permutations=2).prove_lemma(nested_vac)
+    assert nested_res.verdict == ProofVerdict.VACUOUS_ASSUMPTIONS
+
+    nested_smt = export_lemma_smt2(nested_vac)
+    assert nested_smt.count("(push 1)") == 2
+    assert "(and outer_a inner_b)" in nested_smt
+
+    # Step-4 canary budget exhaustion must keep len(seed_node_counts) == permutations_checked
+    flag = BoolVar("flag_c")
+    canary_spec = LemmaSpec(
+        lemma_id="TEST_CANARY_BUDGET_OFF_BY_ONE",
+        tier=LemmaTier.SOURCES,
+        domain=LemmaDomain.AUTH_AAL2,
+        title="Canary budget accounting",
+        description="Forces _ComplexityBudgetExceededError inside step-4 canary verification",
+        assumptions=(flag,),
+        obligation=flag,
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_FORCE_BUDGET",
+                description="Triggers budget error in step 4",
+                defective_obligation=SymNot(flag),
+            ),
+        ),
+    )
+    budget_exc_cls = getattr(prover_mod, "_ComplexityBudgetExceededError")  # noqa: B009
+    with patch.object(
+        prover_mod,
+        "_verify_mutation_canaries",
+        side_effect=budget_exc_cls("canary limit"),
+    ):
+        budget_res = FiniteDomainProver(permutations=4, max_nodes_per_lemma=64).prove_lemma(
+            canary_spec
+        )
+    assert budget_res.verdict == ProofVerdict.COMPLEXITY_BUDGET_EXCEEDED
+    assert budget_res.complexity.permutations_checked == 4
+    assert len(budget_res.complexity.seed_node_counts) == budget_res.complexity.permutations_checked
+    assert budget_res.complexity.max_bdd_nodes >= prover_mod.MAX_BDD_NODES_PER_LEMMA
 
 
 # ---------------------------------------------------------------------------
@@ -1111,3 +1221,44 @@ def test_catalog_sources_canaries_exact_seq_successor_and_kan906_p6_coverage() -
     ok_env = {**gap_env, "next_seq": 11}
     assert all(bool(eval_expr(a, ok_env)) for a in ledger_spec.assumptions) is True
     assert bool(eval_expr(ledger_spec.obligation, ok_env)) is True
+
+    # Verify INV_P6_65_67 enforces 5m verdict reserve & benchmark fixture rollup canaries
+    p6_65_spec = by_id["INV_P6_65_67_GATE_60M_TTL_AND_FIXTURE_ISOLATION"]
+    p6_65_canaries = {c.canary_id for c in p6_65_spec.mutation_canaries}
+    assert "CAN_MISSING_VERDICT_RESERVE_5M" in p6_65_canaries
+    assert "CAN_BENCHMARK_FIXTURE_ROLLUP_LEAK" in p6_65_canaries
+    bad_reserve_env = {
+        "gate_timeout_min": 15,
+        "verdict_reserve_min": 2,
+        "ephem_ttl_min": 30,
+        "is_benchmark_fixture": False,
+        "explicit_fixture_opt_in": False,
+        "gate_and_token_valid": True,
+        "included_in_prod_rollup": False,
+    }
+    assert bool(eval_expr(p6_65_spec.obligation, bad_reserve_env)) is False
+
+    # Verify INV_AMEP_DELEGATION_ATTENUATION_CHAIN enforces leaf_ttl_min > 0 & canary
+    amep_spec = by_id["INV_AMEP_DELEGATION_ATTENUATION_CHAIN"]
+    assert "CAN_EPHEMERAL_LEAF_ZERO_TTL" in {c.canary_id for c in amep_spec.mutation_canaries}
+    zero_ttl_env = {
+        "root_ws": 1,
+        "mid_ws": 1,
+        "leaf_ws": 1,
+        "root_proj": 1,
+        "mid_proj": 1,
+        "leaf_proj": 1,
+        "root_caps": 1,
+        "mid_caps": 1,
+        "leaf_caps": 1,
+        "root_exp": 5,
+        "mid_exp": 5,
+        "leaf_exp": 5,
+        "leaf_calls": 1,
+        "leaf_depth": 1,
+        "leaf_tools": 1,
+        "leaf_ttl_min": 0,
+        "is_ephemeral_leaf": True,
+        "chain_valid": True,
+    }
+    assert bool(eval_expr(amep_spec.obligation, zero_ttl_env)) is False

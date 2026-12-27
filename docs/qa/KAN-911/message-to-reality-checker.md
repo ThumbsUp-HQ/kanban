@@ -2,53 +2,69 @@
 
 | File | Range | Purpose |
 | :--- | :--- | :--- |
-| `kanban/security/lemmas/ast.py` | `#L922-L985` | Strict bounds validation in `_resolve_bv_value` for `BitVecVar`, `EntityVar`, `FinSetVar`, and `EnumVar` (zero silent bitmasking) |
-| `kanban/security/lemmas/primitives.py` | `#L645-L735` | `CredentialBoundary.from_introspection` (`minted_aal_level` gating `has_aal2_provenance`) and fail-closed `ephemeral`/`validation` allowlists |
-| `kanban/security/lemmas/primitives.py` | `#L788-L847` | Percent-decoded, dot-resolved, segment-bounded path checks in `CredentialBoundary.validate_request` |
-| `kanban/security/lemmas/dag.py` | `#L46-L115` | `compute_reflected_constants_sha256` covering all 15 policy, admin-action, surface, and AMEP limits |
-| `kanban/security/lemmas/prover.py` | `#L724-L810` | `SymImplies` antecedent-trigger non-vacuity (`SAT(all_assumptions AND antecedent)`) and `eval_expr` canary cross-verification |
-| `kanban/security/lemmas/smt2.py` | `#L158-L245` | `export_lemma_smt2` Merkle/constants headers, identifier validation/quoting, and companion `(push 1)/(check-sat)/(pop 1)` checks |
+| `kanban/security/lemmas/ast.py` | `#L922-L985` | Strict bounds validation in `_resolve_bv_value` (zero silent bitmasking) |
+| `kanban/security/lemmas/primitives.py` | `#L528-L545` | `_resolve_introspection_minted_aal` fail-closed clamp for `raw_aal < 1` or `raw_aal > 3` to `1` |
+| `kanban/security/lemmas/primitives.py` | `#L645-L725` | `CredentialBoundary.from_introspection`, `allows_workspace`, and `allows_project` |
+| `kanban/security/lemmas/primitives.py` | `#L726-L750` | `allows_project_key` single-UUID `ephemeral` fallback contract (downstream UUID check in `mcp/scoping.py` & `search.py`) |
+| `kanban/security/lemmas/primitives.py` | `#L798-L857` | Percent-decoded, dot-resolved, segment-bounded path checks in `CredentialBoundary.validate_request` |
+| `kanban/security/lemmas/dag.py` | `#L305-L340` | `_validate_strict_expected_keys` rejecting `None`, missing, extra, non-string, or empty hash values |
+| `kanban/security/lemmas/prover.py` | `#L725-L745` | Recursive conjunction-guarded `extract_obligation_antecedents` for nested `SymImplies` |
+| `kanban/security/lemmas/prover.py` | `#L842-L872` | `_build_budget_exceeded_metrics` keeping `len(seed_node_counts) == permutations_checked` on canary budget errors |
+| `kanban/security/lemmas/smt2.py` | `#L55-L68` | `_validate_smt2_header_token` rejecting C0/C1 controls, parens, and `\u2028`/`\u2029` |
+| `kanban/security/lemmas/smt2.py` | `#L160-L248` | `export_lemma_smt2` Merkle headers and companion `(push 1)/(check-sat)/(pop 1)` scopes |
+| `kanban/security/lemmas/catalog.py` | `#L1805-L1885` | `INV_P6_65_67_GATE_60M_TTL_AND_FIXTURE_ISOLATION` `verdict_reserve_min >= 5` obligation + 2 new canaries |
+| `kanban/security/lemmas/catalog.py` | `#L2020-L2110` | `INV_AMEP_DELEGATION_ATTENUATION_CHAIN` `leaf_ttl_min > 0` obligation + `CAN_EPHEMERAL_LEAF_ZERO_TTL` |
 
 ### Additional Modified and Test Files
 
+- `kanban/security/lemmas/ast.py` (`#L252-L265` docstring updated to reflect strict bounds check, no silent masking)
+- `kanban/security/lemmas/dag.py` (`#L46-L115` `compute_reflected_constants_sha256` covering 15 tables/limits)
+- `kanban/security/lemmas/prover.py` (`#L793-L841` `_verify_mutation_canaries`, `#L1078-L1118` `in_canary_phase` handling)
 - `kanban/security/lemmas/types.py` (`#L142-L202`)
-- `kanban/security/lemmas/catalog.py` (`#L541-L625`)
-- `kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py` (`#L890-L975`)
-- `kanban/tests/security/lemmas/test_dag_catalog_and_drt.py` (`#L43-L125`)
-- `kanban/tests/security/lemmas/test_prover_and_smt2.py` (`#L680-L710`)
-- `kanban/tests/security/lemmas/test_z3_smt2_parity.py` (`#L30-L94`)
-- `mcp/tests/test_kan586_stateless_and_catalog.py` (`#L35-L52`)
-- `agent/tests/cli/test_validate_lemmas.py` (`#L595-L615`)
-- `kanban/tests/api/admin/test_admin_lemmas.py` (`#L1168-L1185`)
-- `mcp/tests/surfaces/test_manage_access_policies_lemmas.py` (`#L478-L498`)
+- `kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py`
+- `kanban/tests/security/lemmas/test_dag_catalog_and_drt.py`
+- `kanban/tests/security/lemmas/test_prover_and_smt2.py`
+- `kanban/tests/security/lemmas/test_z3_smt2_parity.py`
+- `mcp/tests/test_kan586_stateless_and_catalog.py`
+- `mcp/tests/surfaces/test_manage_access_policies_lemmas.py`
+- `agent/tests/cli/test_validate_lemmas.py`
+- `kanban/tests/api/admin/test_admin_lemmas.py`
 
-## Summary of Spec C1 Changes (`KAN-911` / `[KB-LEMMA-ASSUMP-01]`)
+## Commit Under Audit
 
-1. **`kanban/security/lemmas/ast.py`:**
-   - Added `SMTLIB2_RESERVED_IDENTIFIERS` and tightened `_validate_identifier` (`\A[A-Za-z][A-Za-z0-9_]{0,127}\Z`) to reject all SMT-LIB v2.6 reserved keywords, commands, Core/QF_BV symbols, empty names, leading underscores, and non-ASCII characters.
-   - Replaced silent bitmasking in `_resolve_bv_value` with strict non-boolean integer/atom bounds checks across `BitVecVar`, `EnumVar`, `EntityVar`, and `FinSetVar` (plus strict `int` check in `finset_const`).
-2. **`kanban/security/lemmas/primitives.py`:**
-   - Removed retired `"update_workpad"` from `MUTATING_SCOPED_TOOLS` and `TOOL_REQUIRED_CAPABILITIES`, and added all 11 missing active `/mcp/admin` tools to `TOOL_REQUIRED_CAPABILITIES` while preserving action-level `Capability.DELETE` escalation in `get_required_tool_capability`.
-   - Enforced `0 <= capability_mask <= 255` in `CredentialBoundary.__post_init__`.
-   - Failed closed in `allows_project` and `allows_project_key` when `scope_tier in ("project", "ephemeral", "validation")` and allowlists are empty.
-   - Normalized URL paths (iterative percent-decode, backslash/multi-slash collapse, `posixpath.normpath`, control-char rejection) and enforced segment boundaries (`/api/v1/admin`, `/api/v1/docs`, `/api/v1/pages`, `/api/v1/stickies`) in `validate_request`.
-   - Added backward-compatible `minted_aal_level: int | None = None` gating `has_aal2_provenance` (preserving explicit `has_aal2_provenance=True` when `minted_aal_level` is `None` or `>= 2`, while denying promotion when `minted_aal_level == 1`).
-3. **`kanban/security/lemmas/types.py` & `kanban/security/lemmas/dag.py`:**
-   - Included length-prefixed `drt_oracle_id` and `mutation_canaries` in `compute_spec_sha256`.
-   - Included `ALLOWED_SURFACES`, `ADMIN_DESTRUCTIVE_ACTIONS`, `ADMIN_WRITE_PREFIXES`, `ADMIN_WRITE_ACTIONS`, `ALLOWED_EPHEMERAL_TOOLS`, `MAX_DELEGATION_DEPTH`, `MAX_EPHEMERAL_CALLS`, `MAX_EPHEMERAL_TTL_NS`, and `MAX_EPHEMERAL_TOOLS` in `compute_reflected_constants_sha256`.
-   - Added `strict_expected_keys: bool = False` validation in `LemmaDAG.prove_all`.
-4. **`kanban/security/lemmas/prover.py` & `kanban/security/lemmas/smt2.py`:**
-   - Added `SymImplies` antecedent-trigger non-vacuity checking (`SAT(all_assumptions AND antecedent)`), removed the `min(2, ...)` permutation cap across all 4 tiers, reported `reachable_node_count` consistently across `PROVEN`/`COUNTEREXAMPLE`/`VACUOUS_ASSUMPTIONS`, tracked exact `permutations_checked` on `COMPLEXITY_BUDGET_EXCEEDED`, and cross-verified all killed mutation canaries via `eval_expr`.
-   - Hardened `smt2.py` with `format_smt2_identifier`, header injection validation, `SymInSet` `pad == 0` guard, Merkle/reflected-constants headers, and companion `(push 1)/(check-sat)/(pop 1)` non-vacuity scopes.
-5. **`kanban/security/lemmas/catalog.py`:**
-   - Added mutation canaries to all 9 `[sources]` lemmas and tightened `SRC_E1`, `SRC_E5`, `SRC_E6`, `SRC_E7`, `SRC_E8`, `SRC_DB`, `LEM_ADMIN_ROUTE_AAL2_TOTALITY`, `LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE`, `LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT`, `LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL`, `INV_AAL2_FRESHNESS_AND_LOCKOUT_SAFETY`, `INV_AMEP_DELEGATION_ATTENUATION_CHAIN`, `INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION` (`_bv_succ_eq` exact `next_seq == prev_seq + 1`), and multi-stage Tier 3 `[theorem]` derivations.
-   - Added 7 new canary-backed lemmas covering `KAN-906` (`LEM_MCP_NESTED_KEY_AND_DSL_CONFINEMENT`, `LEM_DSN_SECRET_FILE_AND_HOST_HYGIENE`, `LEM_RC_PROOF_CONTRADICTION_AND_FENCE_INTEGRITY`) and `p6_60..p6_68` (`INV_P6_60_62_ATTACHMENT_CAS_AND_VIEW_SYMMETRY`, `LEM_P6_63_64_MANIFEST_RPC_GUEST_CONFINEMENT`, `INV_P6_65_67_GATE_60M_TTL_AND_FIXTURE_ISOLATION`, `LEM_P6_68_SYSTEM_SETTINGS_DECOY_SALT_AAL2`), expanding the canonical catalog from 32 lemmas / 23 canaries to 39 lemmas / 47 canaries.
-6. **Existing Test Assertion Updates (Documented per Spec C1 Brief):**
-   - Updated hardcoded catalog size (`32 -> 39`, `23 -> 47`), Python 3.12 `sys.monitoring` pause in `test_untraced_...`, and retired `update_workpad` assertions in `test_dag_catalog_and_drt.py`, `test_prover_and_smt2.py`, `test_z3_smt2_parity.py`, `mcp/tests/test_kan586_stateless_and_catalog.py`, `agent/tests/cli/test_validate_lemmas.py`, `kanban/tests/api/admin/test_admin_lemmas.py`, and `mcp/tests/surfaces/test_manage_access_policies_lemmas.py`.
+- **Code Commit (`code_sha`):** `407ed4d35b5cbfb1f4648cd5ca09914eda676618` (prior base commit `bba6647fd98fda7eb18a495eba79a9d7da8cce53`, branch `swarm-b-kan911-3286874c`)
+- **Ticket-Scoped Patch:** `docs/qa/KAN-911/git-diff.patch` contains strictly the two `KAN-911` commits (`bba6647fd` + `407ed4d35`) across the 15 touched source/test files (excluding unrelated commits `976cb6a75` and `7edd9a4a2`, with zero stale `Pending...` placeholders).
 
-## Verification Evidence and Coverage Summary
+## RC R1 Remediation Summary (`KAN-911` / `[KB-LEMMA-ASSUMP-01]`)
 
-- **Combined Statement + Branch Coverage (`kanban/tests/security/lemmas/`, `-W error`):** `52 passed`, `2344` statements (`33` missed), `770` branches (`21` partial) -> **`98%` combined coverage** (`ast.py` `98%`, `catalog.py` `100%`, `dag.py` `100%`, `primitives.py` `99%`, `prover.py` `97%`, `smt2.py` `99%`, `types.py` `99%`).
-- **Downstream Caller Suites (`-W error`):** `72 passed` across API admin lemmas, MCP `manage_access_policies`, capability/CIDR, stateless catalog, connection scoping, `SEC-MCP-002/008/009`, `kanban-ctl lemmas`, and REST `CredentialBoundary`; `12 passed` in `agent/tests/cli/test_validate_lemmas.py`.
-- **Static & Security Gates (`build-check.txt`):** `ruff check`, `ruff format --check`, `mypy` (all 15 touched source and test modules), `lint-imports`, `python -m scripts.check_no_dashes --all`, and `python scripts/ci/secret_scan_gate.py --full-history` all `EXIT=0`.
-- **Specialist Reviews:** `ui-specialist-review.md` (`N/A - Non-UI`); `api-specialist-review.md` (`Attached and APPROVED`).
+1. **Fail-Closed `minted_aal_level > 3` (`primitives.py:528-545`):**
+   - Fixed `_resolve_introspection_minted_aal` to return `_MIN_AAL_LEVEL` (`1`) when `raw_aal < 1` or `raw_aal > 3` instead of clamping up to `3`.
+   - Added negative cases (`4`, `99`, `aal_level=5`) and Hypothesis property test `test_hypothesis_from_introspection_aal_fail_closed` in `test_wave_c1_prover_catalog_smt2.py`.
+2. **Single-UUID `ephemeral` Key Fallback Documented & Preserved (`primitives.py:726-750`):**
+   - Intentionally preserved `allows_project_key` returning `True` when `scope_tier == "ephemeral"`, `len(self.project_allowlist) == 1`, and `project_key_allowlist` is empty (pinned by `mcp/tests/agent/test_sec_mcp_002.py:511-515` and `kanban/tests/security/lemmas/test_prover_and_smt2.py:202-203`).
+   - Documented the exact downstream UUID resolution boundary in `allows_project_key`'s docstring (`mcp/scoping.py:350-391` and `kanban/services/search.py:1304-1316` enforce `allows_project(uuid)` against `self.project_allowlist`) and added explicit regression test verifying `eph_uuid_only.allows_project(proj_a) is True`, `eph_uuid_only.allows_project(proj_b) is False`, and `eph_uuid_only.allows_project_key("KAN") is True`.
+3. **Missing Obligation Predicates & Canaries Restored (`catalog.py:1805-1885`, `2020-2110`):**
+   - `INV_P6_65_67_GATE_60M_TTL_AND_FIXTURE_ISOLATION`: added `SymImplies(SymUle(BitVecConst(10, 7), gate_timeout_min), SymUle(BitVecConst(5, 4), verdict_reserve_min))` to `obligation`, plus `CAN_MISSING_VERDICT_RESERVE_5M` and `CAN_BENCHMARK_FIXTURE_ROLLUP_LEAK` canaries.
+   - `INV_AMEP_DELEGATION_ATTENUATION_CHAIN`: added `SymUlt(BitVecConst(0, 6), leaf_ttl_min)` to `obligation`, plus `CAN_EPHEMERAL_LEAF_ZERO_TTL` canary.
+   - Catalog now has **39 lemmas / 50 mutation canaries** (all proven `PROVEN` and killed in Z3).
+4. **Recursive Nested `SymImplies` Non-Vacuity (`prover.py:725-745`, `smt2.py:160-248`):**
+   - Extended `extract_obligation_antecedents` so `A => (B => C)` yields `(A, A AND B)`, ensuring both ROBDD and exported SMT-LIB2 companion `(push 1)/(check-sat)/(pop 1)` scopes detect vacuous nested branches.
+   - Added regression test verifying `A => (B => False)` under `A => ~B` returns `ProofVerdict.VACUOUS_ASSUMPTIONS` and emits `(and outer_a inner_b)` in SMT-LIB2.
+5. **Canary Budget Accounting, `dag.py` Strict Value Guard & Hygiene:**
+   - Extracted `_build_budget_exceeded_metrics` and tracked `in_canary_phase` in `prover.py` so step-4 `_ComplexityBudgetExceededError` preserves `len(seed_node_counts) == permutations_checked` and reflects `canary_cap` in `max_bdd_nodes`.
+   - Updated `LemmaDAG._validate_strict_expected_keys` (`dag.py:305-340`) to reject `None`, non-string, or blank values under `strict_expected_keys=True`.
+   - Tightened `_validate_smt2_header_token` (`smt2.py:55-68`) to reject C1 controls (`0x80..0x9F`) and Unicode line separators (`\u2028`, `\u2029`).
+   - Updated `BitVecConst.__post_init__` docstring (`ast.py:258`) to reflect strict bounds checks (no silent masking).
+   - Updated `test_z3_companion_sat_and_refutation_unsat_parity_across_full_catalog` to `pytest.fail` loudly if Z3 is missing and to verify companion `sat` scopes on `quoted_scripts`.
+   - Updated stale `32`/`23`/`47` docstrings and test names in `test_z3_smt2_parity.py`, `test_dag_catalog_and_drt.py`, and `test_prover_and_smt2.py`.
+   - Scoped the `agent/tests/cli/test_validate_lemmas.py` warning filter to `-W "ignore:invalid escape sequence:SyntaxWarning"` and documented the exact upstream cause (`google-genai==3.2.0` at `.venv/lib/python3.12/site-packages/google/genai/types.py:18270`; zero `SyntaxWarning`s in repository files).
+
+## Verification Evidence and Coverage Summary (Pinned to `407ed4d35b5cbfb1f4648cd5ca09914eda676618`)
+
+- **Lemma Suite (`kanban/tests/security/lemmas/`, `-W error`, `--cov-branch`):** `122 passed in 19.43s`, `EXIT=0`. `2366` stmts (`33` missed), `780` branches (`21` partial) -> **`98%` combined coverage** (`ast.py` `98%`, `catalog.py` `100%`, `dag.py` `100%`, `primitives.py` `99%`, `prover.py` `97%`, `smt2.py` `99%`, `types.py` `99%`).
+- **Downstream Caller Suites (10 files including `mcp/tests/agent/test_sec_mcp_002.py`, `-W error`):** `72 passed in 9.95s`, `EXIT=0`.
+- **Agent CLI (`agent/tests/cli/test_validate_lemmas.py`, `-W error -W "ignore:invalid escape sequence:SyntaxWarning"`):** `12 passed in 3.23s`, `EXIT=0` (upstream `google-genai==3.2.0` `types.py:18270`).
+- **Static & Security Gates (`build-check.txt`):** `ruff check`, `ruff format --check`, `mypy` (all 15 touched files), `lint-imports` (`Contracts: 2 kept, 0 broken.`), `python -m scripts.check_no_dashes --all`, and `python scripts/ci/secret_scan_gate.py --full-history` all `EXIT=0`.
+- **Specialist Reviews:**
+  - `ui-specialist-review.md`: `N/A - Non-UI Formal Lemma Ticket`.
+  - `api-specialist-review.md`: Round 2 `Status: APPROVED` attached (`backend-architect`, native read-only audit covering `2d7703a3b07e15ac7e28c843a2a8021734795adc` / `code_sha=407ed4d35b5cbfb1f4648cd5ca09914eda676618`).

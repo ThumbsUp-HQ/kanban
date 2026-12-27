@@ -319,6 +319,18 @@ class LemmaDAG:
                 f"missing={missing_keys}, unexpected={unexpected_keys}"
             )
             raise LemmaDAGError(msg)
+        invalid_value_keys: list[str] = []
+        for k, v in expected_spec_hashes.items():
+            raw_v: object = v
+            if not isinstance(raw_v, str) or not raw_v.strip():
+                invalid_value_keys.append(k)
+        invalid_value_keys.sort()
+        if invalid_value_keys:
+            msg = (
+                "expected_spec_hashes contains None or non-string/empty hash values "
+                f"under strict_expected_keys=True: invalid={invalid_value_keys}"
+            )
+            raise LemmaDAGError(msg)
 
     def prove_all(
         self,
