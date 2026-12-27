@@ -103,10 +103,22 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
         pg_svc = services["postgres"]
         assert set(pg_svc["secrets"]) == {
             "postgres_password",
-            "kanban_app_password",
-            "kanban_migrator_password",
-            "kanban_relay_password",
+            "postgres_kanban_app_password",
+            "postgres_kanban_migrator_password",
+            "postgres_kanban_relay_password",
         }
+        assert (
+            pg_svc["environment"]["KANBAN_DB_PASSWORD_FILE"]
+            == "/run/secrets/postgres_kanban_app_password"
+        )
+        assert (
+            pg_svc["environment"]["KANBAN_MIGRATOR_PASSWORD_FILE"]
+            == "/run/secrets/postgres_kanban_migrator_password"
+        )
+        assert (
+            pg_svc["environment"]["KANBAN_RELAY_PASSWORD_FILE"]
+            == "/run/secrets/postgres_kanban_relay_password"
+        )
         assert any(
             str(vol).endswith(":/docker-entrypoint-initdb.d/01-kanban-roles.sh:ro")
             for vol in pg_svc["volumes"]
@@ -178,6 +190,8 @@ def test_sec_infra_008_parity_with_bootstrap_roles_and_compose_network_policy() 
     """Compose initdb matches database/bootstrap/roles.sql and passes check_compose_networks."""
     bootstrap_sql = BOOTSTRAP_ROLES_SQL.read_text(encoding="utf-8")
     init_sql = INIT_ROLES_SCRIPT.read_text(encoding="utf-8")
+    for ext in ("pgcrypto", "ltree", "pg_trgm", "btree_gist", "vector"):
+        assert f"CREATE EXTENSION IF NOT EXISTS {ext};" in init_sql
     for role_line in (
         "ALTER ROLE kanban_migrator NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION BYPASSRLS",
         "ALTER ROLE kanban_app      NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",

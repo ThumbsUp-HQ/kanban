@@ -246,9 +246,10 @@ def test_case_1_happy_path_exports_pass_network_and_scoped_auth(
     )
     assert agent_hdr == api_hdr
 
-    # Standalone export_service payload is valid YAML and follows least-privilege contracts
+    # Standalone export_service payload is valid YAML and passes full Compose policy checks
     standalone_payload = generate_compose_export()
     standalone_compose = yaml.safe_load(standalone_payload.compose_yaml)
+    assert validate_compose_dict(standalone_compose) == []
     assert set(standalone_compose["networks"]) >= {
         "edge_net",
         "app_net",
@@ -257,7 +258,7 @@ def test_case_1_happy_path_exports_pass_network_and_scoped_auth(
         "egress_llm_net",
     }
     assert "data_net" not in standalone_compose["services"]["mcp-server"]["networks"]
-    assert "data_net" not in standalone_compose["services"]["sandbox"]["networks"]
+    assert "data_net" not in standalone_compose["services"]["script-sandbox"]["networks"]
     assert "data_net" not in standalone_compose["services"]["agent-runtime"]["networks"]
 
 
@@ -336,9 +337,9 @@ def test_case_2_blocks_secret_over_sharing_superuser_db_wildcard_proxy_and_unhar
     for svc_name, svc_cfg in ops_cfg["services"].items():
         assert not svc_cfg.get("env_file"), f"compose_export.py {svc_name} must not mount env_file"
 
-    # 2b. kanban / kanban-api connects strictly as kanban_app (never postgres superuser)
+    # 2b. kanban-api connects strictly as kanban_app (never postgres superuser)
     _assert_service_file_pointers("compose_export.py", ops_cfg, "kanban-api")
-    _assert_service_file_pointers("export_service.py", standalone_cfg, "kanban")
+    _assert_service_file_pointers("export_service.py", standalone_cfg, "kanban-api")
 
     # 2c. Zero wildcard proxy flags, zero broad 172.28.0.0/16 proxy trust, zero unpinned infra
     for label, raw_text, cfg in (
@@ -422,11 +423,18 @@ def test_case_3_mode_compatibility_carryover_vs_fresh_and_runbook_parity(
     }
     assert len(role_passwords) == 5
 
-    # export_service.py env_template and migration runbook reflect least-privilege setup
+    # export_service.py env_template holds zero plaintext passwords/keys; runbook documents secrets
     payload = generate_compose_export()
-    assert "KANBAN_APP_DB_PASSWORD=" in payload.env_template
-    assert "KANBAN_MIGRATOR_DB_PASSWORD=" in payload.env_template
-    assert "KANBAN_RELAY_DB_PASSWORD=" in payload.env_template
+    for forbidden_env_key in (
+        "POSTGRES_PASSWORD=",
+        "KANBAN_APP_DB_PASSWORD=",
+        "KANBAN_MIGRATOR_DB_PASSWORD=",
+        "KANBAN_RELAY_DB_PASSWORD=",
+        "MASTER_KEK=",
+        "AUTH_PEPPER=",
+        "SESSION_HMAC_KEY=",
+    ):
+        assert forbidden_env_key not in payload.env_template
     assert "KB_TRUSTED_PROXIES=172.28.0.10/32,127.0.0.1/32" in payload.env_template
     assert "secrets/agent_runtime_key.txt" in payload.migration_steps_markdown
     assert "NOBYPASSRLS" in payload.migration_steps_markdown

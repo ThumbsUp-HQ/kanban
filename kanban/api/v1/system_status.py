@@ -52,6 +52,7 @@ from kanban.ops.backup_service import (
 )
 from kanban.ops.build_info import get_build_info
 from kanban.ops.storage_audit import audit_storage_persistence
+from kanban.sandbox.remote_client import RemoteSandboxTierBRunner
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.standalone.export_service import (
     RestoreError,
@@ -975,18 +976,27 @@ async def _assemble_system_status_response(
             ws_air_gap = False
     effective_air_gap = ws_air_gap or bool(status_data["air_gap_mode"])
 
-    tier_b_avail = bool(status_data["tier_b_sandbox_available"])
+    tier_b_runner = getattr(request.app.state, "tier_b_runner", None)
+    if isinstance(tier_b_runner, RemoteSandboxTierBRunner):
+        tier_b_avail = await tier_b_runner.probe_reachable(timeout_s=0.25)
+        request.app.state.tier_b_sandbox_available = tier_b_avail
+    else:
+        tier_b_avail = bool(status_data["tier_b_sandbox_available"])
     supported_tiers = (
         ["scalar", "formula", "wasm", "nsjail"] if tier_b_avail else ["scalar", "formula", "wasm"]
     )
-    sandbox_reason = (
-        None
-        if tier_b_avail
-        else (
+    if tier_b_avail:
+        sandbox_reason = None
+    elif status_data["deployment_mode"] == "production_multi_container":
+        sandbox_reason = (
+            "Remote nsjail sandbox worker is currently unreachable. "
+            "Start the sandbox profile to enable Tier B script execution."
+        )
+    else:
+        sandbox_reason = (
             "Isolated nsjail sandbox execution is unavailable in standalone mode. "
             "Multi-container compose deployment is required."
         )
-    )
 
     openapi_doc = None
     if hasattr(request, "app") and hasattr(request.app, "openapi"):

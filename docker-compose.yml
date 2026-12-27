@@ -19,6 +19,7 @@ services:
       - "80:80"
       - "443:443"
       - "443:443/udp"
+      - "8444:8444"
     networks:
       edge_net: {}
       app_net:
@@ -70,6 +71,8 @@ services:
       KANBAN_SESSION_HMAC_KEY_FILE: "/run/secrets/session_hmac_key"
       # Remote script sandbox over the private internal sandbox_net (zero local fallback).
       KANBAN_SANDBOX_ADDR: "script-sandbox:8765"
+      # Explicitly opt in to plaintext TCP strictly over Docker's internal: true sandbox_net.
+      KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP: "1"
       KB_DATA_DIR: "/var/lib/kanban/data"
       KANBAN_ATTACHMENT_DIR: "/var/lib/kanban/data/attachments"
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
@@ -280,13 +283,16 @@ services:
       POSTGRES_DB: "kanban"
       POSTGRES_USER: "postgres"
       POSTGRES_PASSWORD_FILE: "/run/secrets/postgres_password"
+      KANBAN_DB_PASSWORD_FILE: "/run/secrets/postgres_kanban_app_password"
+      KANBAN_MIGRATOR_PASSWORD_FILE: "/run/secrets/postgres_kanban_migrator_password"
+      KANBAN_RELAY_PASSWORD_FILE: "/run/secrets/postgres_kanban_relay_password"
     networks:
       - data_net
     secrets:
       - postgres_password
-      - kanban_app_password
-      - kanban_migrator_password
-      - kanban_relay_password
+      - postgres_kanban_app_password
+      - postgres_kanban_migrator_password
+      - postgres_kanban_relay_password
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
@@ -304,7 +310,7 @@ services:
       - "no-new-privileges:true"
     pids_limit: 100
     mem_limit: 256m
-    command: ["valkey-server", "--aclfile", "/run/secrets/valkey_acl", "--save", "60", "1"]
+    command: ["valkey-server", "--aclfile", "/run/secrets/valkey_server_acl", "--save", "60", "1"]
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
     volumes:
@@ -312,9 +318,13 @@ services:
     networks:
       - data_net
     secrets:
-      - valkey_acl
+      - valkey_server_acl
     healthcheck:
-      test: ["CMD-SHELL", "valkey-cli -a \"$(sed -n 's/.*>\\([^ ]*\\).*/\\1/p' /run/secrets/valkey_acl | head -n1)\" --no-auth-warning ping | grep -q PONG"]
+      test:
+        - "CMD-SHELL"
+        - >-
+          REDISCLI_AUTH="$(sed -n 's/.*>\([^ ]*\).*/\1/p'
+          /run/secrets/valkey_server_acl | head -n1)" valkey-cli ping | grep -q PONG
       interval: 5s
       timeout: 5s
       retries: 5
@@ -337,8 +347,17 @@ networks:
       com.kanban.egress_policy: "allowlisted-llm-providers-only"
 
 secrets:
+  # Per-consumer-UID secret mounts (0600/0400): UID 999:999 (postgres/valkey) vs UID 65532:65532 (app).
   postgres_password:
     file: ./deploy/secrets/postgres_password.txt
+  postgres_kanban_app_password:
+    file: ./deploy/secrets/postgres_kanban_app_password.txt
+  postgres_kanban_migrator_password:
+    file: ./deploy/secrets/postgres_kanban_migrator_password.txt
+  postgres_kanban_relay_password:
+    file: ./deploy/secrets/postgres_kanban_relay_password.txt
+  valkey_server_acl:
+    file: ./deploy/secrets/valkey_server_acl.txt
   kanban_app_password:
     file: ./deploy/secrets/kanban_app_password.txt
   kanban_migrator_password:

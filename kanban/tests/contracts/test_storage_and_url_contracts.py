@@ -415,14 +415,9 @@ def _assert_agent_runtime_parity(
     raw_yaml: str,
 ) -> None:
     agent_vols = set(agent_svc.get("volumes") or [])
-    if label in {"docker-compose.yml", "deploy/compose/docker-compose.yml"}:
-        assert "git_mirrors_data:/var/lib/kanban/data/git-mirrors:ro" in agent_vols, (
-            f"{label} agent-runtime must mount shared git_mirrors_data read-only (:ro)"
-        )
-    else:
-        assert "git_mirrors_data:/var/lib/kanban/data/git-mirrors" in agent_vols, (
-            f"{label} agent-runtime missing shared git_mirrors_data mount"
-        )
+    assert "git_mirrors_data:/var/lib/kanban/data/git-mirrors:ro" in agent_vols, (
+        f"{label} agent-runtime must mount shared git_mirrors_data read-only (:ro)"
+    )
     assert any(
         t == "/run/kanban" or t.startswith("/run/kanban:") for t in (agent_svc.get("tmpfs") or [])
     )
@@ -531,7 +526,7 @@ def test_compose_exporter_dockerfile_and_cutover_runbook_parity() -> None:
         "kanban/standalone/compose_export.py": (get_standalone_compose_template(), "kanban-api"),
         "kanban/standalone/export_service.py": (
             generate_compose_export().compose_yaml,
-            "kanban",
+            "kanban-api",
         ),
     }
 

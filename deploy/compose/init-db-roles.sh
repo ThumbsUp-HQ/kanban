@@ -40,6 +40,8 @@ SET password_encryption = 'scram-sha-256';
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE EXTENSION IF NOT EXISTS ltree;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS btree_gist;
 CREATE EXTENSION IF NOT EXISTS vector;
 
 DO $$
@@ -69,14 +71,15 @@ ALTER ROLE app_rls_reader  SET default_transaction_read_only = on;
 ALTER ROLE kb_infra_owner  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 
 GRANT kb_infra_owner TO kanban_migrator;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE, CREATE ON SCHEMA public TO kanban_migrator WITH GRANT OPTION;
 GRANT USAGE, CREATE ON SCHEMA public TO kb_infra_owner;
-GRANT USAGE ON SCHEMA public TO kanban_app;
-GRANT USAGE ON SCHEMA public TO kanban_relay;
+GRANT USAGE ON SCHEMA public TO kanban_app, app_rls_reader, kanban_relay;
 
 DO $$
 BEGIN
   EXECUTE format('GRANT CREATE, TEMPORARY ON DATABASE %I TO kanban_migrator', current_database());
   EXECUTE format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO kanban_app', current_database());
-  EXECUTE format('GRANT CONNECT ON DATABASE %I TO kanban_relay', current_database());
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO kanban_relay, app_rls_reader', current_database());
 END $$;
 EOSQL

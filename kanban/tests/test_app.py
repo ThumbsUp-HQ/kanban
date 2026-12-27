@@ -411,3 +411,95 @@ async def test_startup_checks_verify_non_bypass_role(test_settings: Settings) ->
     )
     with pytest.raises(RLSRoleViolationError):
         await _run_startup_checks(app, bad_factory)
+
+
+@pytest.mark.asyncio
+async def test_valkey_realtime_broker_wiring_and_no_competing_inprocess_relay(
+    test_settings: Settings,
+) -> None:
+    """Multi-container valkey_url wires ValkeyBroker, skips in-process relay, and closes cleanly."""
+    from database.outbox.pg_broker import PgNotifyBroker  # noqa: PLC0415
+    from database.outbox.valkey_broker import RespValkeyStreamClient, ValkeyBroker  # noqa: PLC0415
+    from kanban.app import (  # noqa: PLC0415
+        _bootstrap_realtime_state,
+        _start_outbox_relay,
+        lifespan,
+    )
+
+    # 1. Multi-container mode with valkey_url set: subscribes via ValkeyBroker and skips relay
+    app_vk = create_app(test_settings)
+    app_vk.state.settings = MagicMock(
+        database_url="postgresql+asyncpg://kanban_app@postgres:5432/kanban",
+        valkey_url="redis://valkey:6379/0",
+    )
+    mock_sf = MagicMock()
+    _bootstrap_realtime_state(app_vk, app_vk.state.settings, mock_sf)
+    assert isinstance(app_vk.state.broker, ValkeyBroker)
+    assert isinstance(app_vk.state.valkey_stream_client, RespValkeyStreamClient)
+
+    relay_task, _stop_ev = _start_outbox_relay(app_vk, mock_sf)
+    assert relay_task is None
+    assert getattr(app_vk.state, "outbox_relay", None) is None
+    await app_vk.state.broker.close()
+    await app_vk.state.valkey_stream_client.close()
+
+    # 2. Invalid valkey_url degrades cleanly in _bootstrap_realtime_state
+    app_vk_bad = create_app(test_settings)
+    app_vk_bad.state.settings = MagicMock(
+        database_url="postgresql+asyncpg://kanban_app@postgres:5432/kanban",
+        valkey_url="http://not-a-valkey-scheme:6379/0",
+    )
+    _bootstrap_realtime_state(app_vk_bad, app_vk_bad.state.settings, mock_sf)
+    assert app_vk_bad.state.broker is None
+
+    # 3. Standalone mode (valkey_url unset) preserves PgNotifyBroker
+    app_sa = create_app(test_settings)
+    app_sa.state.settings = MagicMock(
+        database_url="postgresql+asyncpg://kanban_app@localhost:5432/kanban",
+        valkey_url=None,
+    )
+    _bootstrap_realtime_state(app_sa, app_sa.state.settings, mock_sf)
+    assert isinstance(app_sa.state.broker, PgNotifyBroker)
+    await app_sa.state.broker.close()
+
+    # 4. Lifespan closes owned valkey_stream_client on teardown
+    app_life = create_app(test_settings)
+    mock_vk_client = MagicMock()
+    mock_vk_client.close = AsyncMock()
+    app_life.state.valkey_stream_client = mock_vk_client
+    async with lifespan(app_life):
+        assert app_life.state.valkey_stream_client is mock_vk_client
+    mock_vk_client.close.assert_awaited_once()
+    assert app_life.state.valkey_stream_client is None
+
+
+def test_resolve_valkey_url_and_dedicated_relay_engine(test_settings: Settings) -> None:
+    """Verify _resolve_valkey_url(None) and _resolve_relay_engine dedicated branches."""
+    from kanban.app import _resolve_relay_engine, _resolve_valkey_url  # noqa: PLC0415
+
+    assert _resolve_valkey_url(None) == ""
+    mock_sf = MagicMock()
+    app_ded = create_app(test_settings)
+    fake_eng = MagicMock()
+    with patch("kanban.app.create_async_engine", return_value=fake_eng):
+        assert (
+            _resolve_relay_engine(
+                app_ded,
+                mock_sf,
+                "postgresql+asyncpg://kanban_relay@localhost/db",
+                uses_dedicated_relay=True,
+            )
+            is fake_eng
+        )
+        assert app_ded.state.relay_engine is fake_eng
+    with patch("kanban.app.create_async_engine", side_effect=RuntimeError("bad relay dsn")):
+        assert (
+            _resolve_relay_engine(
+                app_ded,
+                mock_sf,
+                "postgresql+asyncpg://kanban_relay@localhost/db",
+                uses_dedicated_relay=True,
+            )
+            is None
+        )
+        assert "RuntimeError" in (app_ded.state.outbox_relay_error or "")

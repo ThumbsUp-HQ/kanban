@@ -97,6 +97,9 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
         "KANBAN_API_BASE_URL": "http://kanban-api:8000",
         "KANBAN_REPO_MIRROR_DIR": "/var/lib/kanban/data/git-mirrors",
         "KANBAN_SERVICE_KEY_FILE": "/run/secrets/agent_runtime_key",
+        "KANBAN_EGRESS_ALLOWLIST": (
+            "${KANBAN_EGRESS_ALLOWLIST:-api.openai.com,generativelanguage.googleapis.com,api.anthropic.com}"
+        ),
     }
     assert "agent_runtime_key" in set(services["agent-runtime"].get("secrets") or [])
     assert "env_file" not in services["agent-runtime"]
@@ -117,7 +120,9 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
     assert set(services["script-sandbox"]["networks"]) == {"sandbox_net"}
     assert services["script-sandbox"]["user"] == "10001:10001"
     sandbox_tmpfs = set(services["script-sandbox"].get("tmpfs", []))
-    assert "/run/kanban/sandbox:uid=10001,gid=10001,mode=0700" in sandbox_tmpfs
+    assert "/run/kanban/sandbox:uid=10001,gid=10001,mode=0700,noexec,nosuid,nodev,size=16m" in (
+        sandbox_tmpfs
+    )
     assert "/run/kanban" not in sandbox_tmpfs
     assert services["script-sandbox"]["environment"]["KANBAN_SANDBOX_SOCK"] == (
         "/run/kanban/sandbox/worker.sock"
@@ -125,6 +130,7 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
 
     assert "postgres" in services
     assert set(services["postgres"]["networks"]) == {"data_net"}
+    assert services["postgres"]["user"] == "999:999"
     assert services["postgres"]["environment"]["POSTGRES_PASSWORD_FILE"] == (
         "/run/secrets/postgres_password"
     )
@@ -135,8 +141,9 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
 
     assert "valkey" in services
     assert set(services["valkey"]["networks"]) == {"data_net"}
+    assert services["valkey"]["user"] == "999:999"
     assert "--aclfile" in services["valkey"]["command"]
-    assert "valkey_acl" in set(services["valkey"].get("secrets") or [])
+    assert "valkey_server_acl" in set(services["valkey"].get("secrets") or [])
     assert "valkey_acl" in set(services["outbox-relay"].get("secrets") or [])
     assert services["outbox-relay"]["depends_on"]["valkey"]["condition"] == "service_healthy"
 
@@ -144,6 +151,9 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
     assert summary.caddyfile_path.is_file()
     caddy_content = summary.caddyfile_path.read_text(encoding="utf-8")
     assert domain in caddy_content
+    assert "admin off" in caddy_content
+    assert "handle /.well-known/oauth-* {" in caddy_content
+    assert "handle /.well-known/* {" not in caddy_content
     assert "protocols tls1.3" in caddy_content
     assert "Content-Security-Policy" in caddy_content
     assert "reverse_proxy kanban-api:8000" in caddy_content
@@ -197,7 +207,7 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
             env_vars[k.strip()] = v.strip()
 
     assert env_vars["KB_DOMAIN"] == domain
-    assert env_vars["KB_TRUSTED_PROXIES"] == "172.28.0.0/16"
+    assert env_vars["KB_TRUSTED_PROXIES"] == "172.28.0.10/32,127.0.0.1/32"
     for plaintext_secret_key in (
         "KB_MASTER_KEK_B64",
         "KB_AUTH_PEPPER_B64",
@@ -237,13 +247,17 @@ def test_compose_export_without_keyring(tmp_path: Path) -> None:
     assert mode == 0o600
 
     env_content = summary.env_path.read_text(encoding="utf-8")
-    assert "KB_TRUSTED_PROXIES=172.28.0.0/16" in env_content
+    assert "KB_TRUSTED_PROXIES=172.28.0.10/32,127.0.0.1/32" in env_content
     assert "KB_MASTER_KEK_B64=" not in env_content
     for secret_name in (
         "master_kek.txt",
         "auth_pepper.txt",
         "session_hmac_key.txt",
         "postgres_password.txt",
+        "postgres_kanban_app_password.txt",
+        "postgres_kanban_migrator_password.txt",
+        "postgres_kanban_relay_password.txt",
+        "valkey_server_acl.txt",
         "kanban_app_password.txt",
         "kanban_migrator_password.txt",
         "kanban_relay_password.txt",
@@ -279,10 +293,17 @@ def test_compose_export_rejects_short_16_byte_root_key(tmp_path: Path) -> None:
     minted_kek = (tmp_path / "short_out" / "secrets" / "master_kek.txt").read_text().strip()
     assert len(base64.urlsafe_b64decode(minted_kek + "=" * (-len(minted_kek) % 4))) == 32
 
-    # Malformed non-base64url KEK also falls back cleanly
+    # Malformed non-base64url KEK (validate=True rejects embedded '!' even on 32-byte payload)
     bad_b64_kr = tmp_path / "bad_b64_keyring.json"
     bad_b64_kr.write_text(
-        json.dumps({"MASTER_KEK": "not!valid!b64", "KB_AUTH_PEPPER": "abc"}),
+        json.dumps(
+            {
+                "MASTER_KEK": "A" * 42 + "!",
+                "KB_AUTH_PEPPER": base64.urlsafe_b64encode(b"\x22" * 32)
+                .decode("ascii")
+                .rstrip("="),
+            }
+        ),
         encoding="utf-8",
     )
     assert (
@@ -291,6 +312,37 @@ def test_compose_export_rejects_short_16_byte_root_key(tmp_path: Path) -> None:
         ).carried_over_secrets
         is False
     )
+
+    # Short pepper also fails closed and mints fresh 32-byte keys
+    short_pepper_kr = tmp_path / "short_pepper_keyring.json"
+    short_pepper_kr.write_text(
+        json.dumps(
+            {
+                "MASTER_KEK": base64.urlsafe_b64encode(b"\x11" * 32).decode("ascii").rstrip("="),
+                "KB_AUTH_PEPPER": base64.urlsafe_b64encode(b"\x22" * 16)
+                .decode("ascii")
+                .rstrip("="),
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        export_production_bundle(
+            out_dir=tmp_path / "short_pepper_out", keyring_path=short_pepper_kr
+        ).carried_over_secrets
+        is False
+    )
+
+    # Hostile domain injection fails closed via validate_domain() before directory creation
+    from kanban.standalone.compose_export import _decode_root_key  # noqa: PLC0415
+
+    assert _decode_root_key("") is None
+    assert _decode_root_key("ñ" * 43) is None
+
+    bad_dom_dir = tmp_path / "bad_dom_out"
+    with pytest.raises(ValueError, match="Invalid domain"):
+        export_production_bundle(out_dir=bad_dom_dir, domain="evil.example { respond 200 }")
+    assert not bad_dom_dir.exists()
 
     # Symlinked output directory and symlinked secrets directory fail closed
     real_dir = tmp_path / "real_dir"

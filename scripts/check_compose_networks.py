@@ -160,6 +160,42 @@ def _check_sandbox_profile(services: dict[str, Any]) -> list[str]:
     return []
 
 
+def _extract_secret_name(entry: object) -> str | None:
+    if isinstance(entry, str) and entry.strip():
+        return entry.strip()
+    if isinstance(entry, dict):
+        src = entry.get("source")
+        if isinstance(src, str) and src.strip():
+            return src.strip()
+    return None
+
+
+def _check_cross_uid_secret_sharing(services: dict[str, Any]) -> list[str]:
+    """Reject sharing the same 0600/0400 secret across services with different explicit UIDs."""
+    secret_uids: dict[str, dict[str, str]] = {}
+    for srv_name, srv_data in services.items():
+        raw_user = str(srv_data.get("user") or "").strip()
+        if not raw_user:
+            continue
+        uid = raw_user.split(":", 1)[0]
+        for entry in srv_data.get("secrets") or []:
+            sec_name = _extract_secret_name(entry)
+            if sec_name is None:
+                continue
+            secret_uids.setdefault(sec_name, {})[srv_name] = uid
+
+    violations: list[str] = []
+    for sec_name, srv_map in sorted(secret_uids.items()):
+        distinct_uids = set(srv_map.values())
+        if len(distinct_uids) > 1:
+            detail = ", ".join(f"{srv} (UID {uid})" for srv, uid in sorted(srv_map.items()))
+            violations.append(
+                f"Secret '{sec_name}' is shared across different UIDs ({detail}); "
+                "use per-consumer-UID secret files for 0600/0400 compatibility"
+            )
+    return violations
+
+
 def validate_compose_dict(config: dict[str, Any]) -> list[str]:
     """Validate parsed Docker Compose configuration against architectural invariants."""
     services = config.get("services")
@@ -174,7 +210,39 @@ def validate_compose_dict(config: dict[str, Any]) -> list[str]:
     violations.extend(_check_hardening(services))
     violations.extend(_check_plaintext_secrets(services))
     violations.extend(_check_sandbox_profile(services))
+    violations.extend(_check_cross_uid_secret_sharing(services))
 
+    return violations
+
+
+def validate_exporters() -> list[str]:
+    """Validate all Python Compose exporters and committed deploy Compose files."""
+    import yaml  # noqa: PLC0415
+
+    from kanban.ops.compose_export import (  # noqa: PLC0415
+        _get_compose_template as get_ops_compose_template,
+    )
+    from kanban.standalone.compose_export import (  # noqa: PLC0415
+        _get_compose_template as get_standalone_compose_template,
+    )
+    from kanban.standalone.export_service import generate_compose_export  # noqa: PLC0415
+
+    surfaces: dict[str, str] = {
+        "deploy/compose/docker-compose.yml": (
+            _REPO_ROOT_ANCHOR / "deploy" / "compose" / "docker-compose.yml"
+        ).read_text(encoding="utf-8"),
+        "kanban/ops/compose_export.py": get_ops_compose_template(),
+        "kanban/standalone/compose_export.py": get_standalone_compose_template(),
+        "kanban/standalone/export_service.py": generate_compose_export().compose_yaml,
+    }
+
+    violations: list[str] = []
+    for label, raw_yaml in surfaces.items():
+        parsed = yaml.safe_load(raw_yaml)
+        if not isinstance(parsed, dict):
+            violations.append(f"[{label}] Parsed YAML is not a mapping")
+            continue
+        violations.extend(f"[{label}] {issue}" for issue in validate_compose_dict(parsed))
     return violations
 
 
@@ -276,6 +344,11 @@ def main(argv: list[str] | None = None) -> int:
         default="docker-compose.yml",
         help="Path to docker-compose.yml file when collecting dynamically.",
     )
+    parser.add_argument(
+        "--check-exporters",
+        action="store_true",
+        help="Also validate deploy/compose/docker-compose.yml and all Python Compose exporters.",
+    )
     args = parser.parse_args(argv)
 
     if args.config_json:
@@ -287,6 +360,8 @@ def main(argv: list[str] | None = None) -> int:
         return 3
 
     violations = validate_compose_dict(config_data)
+    if args.check_exporters:
+        violations.extend(validate_exporters())
     if violations:
         sys.stdout.write(f"FAIL: {len(violations)} compose policy violation(s) found:\n")
         for v in violations:

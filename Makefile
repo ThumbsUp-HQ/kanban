@@ -50,9 +50,13 @@ hadolint:
 	docker run --rm -i hadolint/hadolint@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d < Dockerfile
 
 compose-check:
-	@created_dir=0; created_pg=0; created_app=0; created_mig=0; created_relay=0; created_agent=0; created_valkey=0; created_kek=0; created_pepper=0; created_hmac=0; created_gw=0; \
+	@created_dir=0; created_pg=0; created_pg_app=0; created_pg_mig=0; created_pg_relay=0; created_vk_srv=0; created_app=0; created_mig=0; created_relay=0; created_agent=0; created_valkey=0; created_kek=0; created_pepper=0; created_hmac=0; created_gw=0; \
 	if [ ! -d deploy/secrets ]; then install -d -m 0700 deploy/secrets; created_dir=1; fi; \
 	if [ ! -f deploy/secrets/postgres_password.txt ]; then echo "placeholder_postgres_password" > deploy/secrets/postgres_password.txt; chmod 0600 deploy/secrets/postgres_password.txt; created_pg=1; fi; \
+	if [ ! -f deploy/secrets/postgres_kanban_app_password.txt ]; then echo "placeholder_kanban_app_password" > deploy/secrets/postgres_kanban_app_password.txt; chmod 0600 deploy/secrets/postgres_kanban_app_password.txt; created_pg_app=1; fi; \
+	if [ ! -f deploy/secrets/postgres_kanban_migrator_password.txt ]; then echo "placeholder_kanban_migrator_password" > deploy/secrets/postgres_kanban_migrator_password.txt; chmod 0600 deploy/secrets/postgres_kanban_migrator_password.txt; created_pg_mig=1; fi; \
+	if [ ! -f deploy/secrets/postgres_kanban_relay_password.txt ]; then echo "placeholder_kanban_relay_password" > deploy/secrets/postgres_kanban_relay_password.txt; chmod 0600 deploy/secrets/postgres_kanban_relay_password.txt; created_pg_relay=1; fi; \
+	if [ ! -f deploy/secrets/valkey_server_acl.txt ]; then echo "user default on >placeholder_valkey_acl_password ~* &* +@all" > deploy/secrets/valkey_server_acl.txt; chmod 0600 deploy/secrets/valkey_server_acl.txt; created_vk_srv=1; fi; \
 	if [ ! -f deploy/secrets/kanban_app_password.txt ]; then echo "placeholder_kanban_app_password" > deploy/secrets/kanban_app_password.txt; chmod 0600 deploy/secrets/kanban_app_password.txt; created_app=1; fi; \
 	if [ ! -f deploy/secrets/kanban_migrator_password.txt ]; then echo "placeholder_kanban_migrator_password" > deploy/secrets/kanban_migrator_password.txt; chmod 0600 deploy/secrets/kanban_migrator_password.txt; created_mig=1; fi; \
 	if [ ! -f deploy/secrets/kanban_relay_password.txt ]; then echo "placeholder_kanban_relay_password" > deploy/secrets/kanban_relay_password.txt; chmod 0600 deploy/secrets/kanban_relay_password.txt; created_relay=1; fi; \
@@ -64,6 +68,10 @@ compose-check:
 	if [ ! -f deploy/secrets/mcp_gateway_key.txt ]; then echo "placeholder_mcp_gateway_key_32_bytes" > deploy/secrets/mcp_gateway_key.txt; chmod 0600 deploy/secrets/mcp_gateway_key.txt; created_gw=1; fi; \
 	cleanup() { \
 		[ "$$created_pg" -eq 1 ] && rm -f deploy/secrets/postgres_password.txt || true; \
+		[ "$$created_pg_app" -eq 1 ] && rm -f deploy/secrets/postgres_kanban_app_password.txt || true; \
+		[ "$$created_pg_mig" -eq 1 ] && rm -f deploy/secrets/postgres_kanban_migrator_password.txt || true; \
+		[ "$$created_pg_relay" -eq 1 ] && rm -f deploy/secrets/postgres_kanban_relay_password.txt || true; \
+		[ "$$created_vk_srv" -eq 1 ] && rm -f deploy/secrets/valkey_server_acl.txt || true; \
 		[ "$$created_app" -eq 1 ] && rm -f deploy/secrets/kanban_app_password.txt || true; \
 		[ "$$created_mig" -eq 1 ] && rm -f deploy/secrets/kanban_migrator_password.txt || true; \
 		[ "$$created_relay" -eq 1 ] && rm -f deploy/secrets/kanban_relay_password.txt || true; \
@@ -77,4 +85,4 @@ compose-check:
 	}; \
 	trap cleanup EXIT; \
 	docker compose -f docker-compose.yml --profile sandbox config --quiet; \
-	uv run python -m scripts.check_compose_networks
+	uv run python -m scripts.check_compose_networks --check-exporters

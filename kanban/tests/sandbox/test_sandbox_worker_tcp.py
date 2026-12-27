@@ -355,3 +355,32 @@ def test_probe_remote_sandbox_reachable_edge_cases() -> None:
             )
             is True
         )
+
+
+@pytest.mark.asyncio
+async def test_remote_runner_dynamic_probe_reachable_tcp_and_unix(tmp_path: Path) -> None:
+    """RemoteSandboxTierBRunner.probe_reachable reflects live sandbox state dynamically."""
+    dead_port = _free_port()
+    dead_runner = RemoteSandboxTierBRunner(f"127.0.0.1:{dead_port}")
+    assert await dead_runner.probe_reachable(timeout_s=0.1) is False
+
+    # Bring up a live TCP listener on that port and verify dynamic flip to True
+    server = await asyncio.start_server(lambda _r, w: w.close(), "127.0.0.1", dead_port)
+    try:
+        assert await dead_runner.probe_reachable(timeout_s=0.25) is True
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert await dead_runner.probe_reachable(timeout_s=0.1) is False
+
+    # Unix socket dynamic probe
+    sock_path = tmp_path / "dyn.sock"
+    unix_runner = RemoteSandboxTierBRunner(f"unix:{sock_path}")
+    assert await unix_runner.probe_reachable(timeout_s=0.1) is False
+    unix_srv = await asyncio.start_unix_server(lambda _r, w: w.close(), path=str(sock_path))
+    sock_path.chmod(0o600)
+    try:
+        assert await unix_runner.probe_reachable(timeout_s=0.25) is True
+    finally:
+        unix_srv.close()
+        await unix_srv.wait_closed()
