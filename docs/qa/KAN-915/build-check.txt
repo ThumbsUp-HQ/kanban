@@ -1,3 +1,5 @@
+# HEAD=259241c782bfd8a8dbe35fd685b24af31b6f6682
+
 $ uv run ruff check scripts/ci/python_dep_audit.py scripts/tests/test_python_dep_audit.py scripts/tests/test_ci_workflow.py
 All checks passed!
 EXIT=0
@@ -10,22 +12,65 @@ $ uv run mypy scripts/ci/python_dep_audit.py scripts/tests/test_python_dep_audit
 Success: no issues found in 3 source files
 EXIT=0
 
-$ python3 scripts/check_no_dashes.py --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-915-r2-e07d6741/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+$ uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan915-f0ba0637/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 EXIT=0
 
-$ python3 scripts/ci/secret_scan_gate.py --full-history
+$ uv run python scripts/ci/secret_scan_gate.py --full-history
 SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
 EXIT=0
 
-$ make license
+$ make -C /home/adamoutler/kanban license
+make: Entering directory '/home/adamoutler/kanban'
 uv run python -m scripts.license_gate
-ERROR: license-checker exited with return code 254: 
-make: *** [Makefile:23: license] Error 3
-EXIT=2
+SUMMARY python=120 node=1 violations=0
+make: Leaving directory '/home/adamoutler/kanban'
+EXIT=0
 
-$ python3 scripts/ci/python_dep_audit.py --validate-lock-only
-uv.lock and OpenVEX validation passed (122 external packages)
+$ docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 -config-file .github/actionlint.yaml -no-color .forgejo/workflows/ci.yml .forgejo/workflows/release.yml
+EXIT=0
+
+$ docker run --rm -v "$PWD:/repo" -w /repo kanban-ci-base:latest sh -c "uv --version && uv export --frozen --no-dev --no-emit-workspace --format=requirements-txt --no-header --no-annotate -o /tmp/req-check.txt >/dev/null && wc -l /tmp/req-check.txt"
+uv 0.13.7 (x86_64-unknown-linux-musl)
+594 /tmp/req-check.txt
+EXIT=0
+
+$ mkdir -p .ci-tmp/py-dep-audit && docker run --rm -v "$PWD:/repo" -w /repo kanban-ci-base:latest uv export --frozen --no-dev --no-emit-workspace --format=requirements-txt --no-header --no-annotate -o .ci-tmp/py-dep-audit/requirements.txt >/dev/null && python3 scripts/ci/python_dep_audit.py --requirements .ci-tmp/py-dep-audit/requirements.txt; rc=$?; rm -rf .ci-tmp/py-dep-audit; exit $rc
+OSV-Scanner Python dependency audit passed (0 unwaived, 1 waived via OpenVEX)
+EXIT=0
+
+$ curl -sS https://git.adamoutler.com/api/v1/repos/ThumbsUp-HQ/kanban/actions/runs/1342/jobs | python3 -c "import json,sys; d=json.load(sys.stdin); print(json.dumps([j for j in d if j[\"name\"]==\"license-gate\"], indent=2))"
+[
+  {
+    "id": 5198,
+    "run_id": 1342,
+    "attempt": 1,
+    "handle": "6f82ea5b-e6f1-41c4-a4c7-1ae97fe3b03b",
+    "repo_id": 81,
+    "owner_id": 12,
+    "name": "license-gate",
+    "html_url": "https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/runs/397/jobs/1/attempt/1",
+    "needs": null,
+    "runs_on": [
+      "inferrence1"
+    ],
+    "task_id": 4441,
+    "status": "success"
+  }
+]
+EXIT=0
+
+$ curl -sS https://git.adamoutler.com/api/v1/repos/ThumbsUp-HQ/kanban/actions/jobs/5198/logs | grep -E "SUMMARY python=|OSV-Scanner Python dependency audit|uv export|py-dep-audit|Job succeeded"
+2026-12-26T21:34:31.0854666Z     mkdir -p .ci-tmp/py-dep-audit &&
+2026-12-26T21:34:31.0854735Z     uv export --frozen --no-dev --no-emit-workspace --format=requirements-txt --no-header --no-annotate -o .ci-tmp/py-dep-audit/requirements.txt
+2026-12-26T21:34:33.7484595Z SUMMARY python=120 node=1 violations=0
+2026-12-26T21:34:34.0031542Z ::group::Run scripts/ci/run_and_log.sh py-dep-audit -- \
+2026-12-26T21:34:34.0031845Z scripts/ci/run_and_log.sh py-dep-audit -- \
+2026-12-26T21:34:34.0031969Z     --requirements .ci-tmp/py-dep-audit/requirements.txt
+2026-12-26T21:34:35.1353597Z OSV-Scanner Python dependency audit passed (0 unwaived, 1 waived via OpenVEX)
+2026-12-26T21:34:35.1876597Z ::group::Run rm -rf .ci-tmp/py-dep-audit
+2026-12-26T21:34:35.1876838Z rm -rf .ci-tmp/py-dep-audit
+2026-12-26T21:34:36.5553745Z 🏁  Job succeeded
 EXIT=0
 
 $ docker buildx imagetools inspect ghcr.io/google/osv-scanner:v2.8.1
@@ -41,17 +86,18 @@ Manifests:
   Name:        ghcr.io/google/osv-scanner:v2.8.1@sha256:d54c8b417adc0332f8e4c56ce5022c334ff2a977b91390f8d3e8af3caeb162bf
   MediaType:   application/vnd.oci.image.manifest.v1+json
   Platform:    linux/arm64
-EXIT=0
-
-$ uv --version && uv export --frozen --no-dev --no-emit-workspace --format=requirements-txt --no-header -o .ci-tmp/py-dep-audit/requirements.txt >/dev/null && python3 scripts/ci/python_dep_audit.py --requirements .ci-tmp/py-dep-audit/requirements.txt
-uv 0.5.4
-OSV-Scanner Python dependency audit passed (0 unwaived, 1 waived via OpenVEX)
-EXIT=0
-
-Note: Host uv is 0.5.4 (does not support --no-annotate); CI image deploy/ci/Dockerfile.ci-base pins uv 0.13.7 which supports --no-annotate. Live make license exited 2 in this isolated worktree because kanban/web/node_modules is not installed (no pnpm install run).
-Note: Dash CI status not queried (no DASH_TOKEN present in worker environment).
-
-$ make -C /home/adamoutler/kanban license
-uv run python -m scripts.license_gate
-SUMMARY python=120 node=1 violations=0
+               
+  Name:        ghcr.io/google/osv-scanner:v2.8.1@sha256:df8fb07164e9c73f7587894f29827298e8d406dbc73cbcc3ed6051e2dc94e6c7
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    unknown/unknown
+  Annotations: 
+    vnd.docker.reference.digest: sha256:1084f5dbd0581d266834c9aa2dcb0c02b7908f12e2c2d7c5e0fde52308c2aa82
+    vnd.docker.reference.type:   attestation-manifest
+               
+  Name:        ghcr.io/google/osv-scanner:v2.8.1@sha256:c5f5037bee7a51a2a5b372c3415eab4de7dcd2f4613e2d178a46c912e8c51a84
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    unknown/unknown
+  Annotations: 
+    vnd.docker.reference.digest: sha256:d54c8b417adc0332f8e4c56ce5022c334ff2a977b91390f8d3e8af3caeb162bf
+    vnd.docker.reference.type:   attestation-manifest
 EXIT=0
