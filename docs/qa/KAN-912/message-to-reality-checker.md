@@ -8,22 +8,29 @@
 
 ## Turn-1 Primary Source Files
 
+> Call `repo_read_file` directly on the listed paths plus `docs/qa/KAN-912/unit-test-results.txt`, `build-check.txt`, `changed-files-manifest.txt`, and `git-diff.patch` rather than unfiltered `repo_tree`.
+
 | File Path | Line Range | Summary |
 | --- | --- | --- |
 | `kanban/security/lemmas/rls_prover.py` | `L548-L635` | Strict SQL-boolean recursive-descent AST parser (`OR` -> `AND` -> `NOT` -> parens/atoms) |
+| `kanban/security/lemmas/drt.py` | `L623-L715` | Live `mcp.scoping.intersect_key_and_connection_scope` DRT oracle with zero `KbMcpError` masking |
+| `kanban/security/lemmas/catalog.py` | `L1180-L1235` | Strengthened `LEM_MCP_CONNECTION_SCOPE_NARROWING` rejecting project-pinned keys in workspace-wide mode |
+| `database/rls/catalog_inspector.py` | `L350-L435` | Multi-column & aliased `SELECT`/`RETURNING` projection scanner (`classify_secret_return_columns`) |
+| `database/migrations/sql/p6_69_harden_system_settings_and_rls_gucs.up.sql` | `L15-L100` | `kb_auth.system_settings_get()` AAL2 salt redaction and `REVOKE ALL FROM PUBLIC, app_rls_reader, kanban_relay` |
+| `kanban/auth/origin_policy.py` | `L460-L505` | Preserves cached persisted `fake_env_decoy_salt` when AAL1/non-admin 5s TTL refresh returns redacted `''` |
+
+### Additional Modified and Test Files
+
+| File Path | Line Range | Summary |
+| --- | --- | --- |
 | `kanban/security/lemmas/rls_prover.py` | `L1345-L1435` | AST-aware positive top-level capability conjunct enforcement (`_node_enforces_capability_helper`) |
 | `kanban/security/lemmas/rls_prover.py` | `L1440-L1525` | Pure-AST `attachments` VIEW-bit symmetry & command-to-mask binding (zero regexes in module) |
 | `kanban/security/lemmas/rls_prover.py` | `L1750-L1795` | Explicit `_ALLOWLISTED_LOGIN_HASH_RPCS` check in `_audit_secdef_secret_exposure` |
-| `kanban/security/lemmas/drt.py` | `L623-L715` | Live `mcp.scoping.intersect_key_and_connection_scope` DRT oracle with zero `KbMcpError` masking |
 | `kanban/security/lemmas/drt.py` | `L1255-L1335` | Live `database.dsn` DRT oracle calling `build_asyncpg_tcp_dsn` directly with Unicode/port/percent vectors |
-| `kanban/security/lemmas/catalog.py` | `L1180-L1235` | Strengthened `LEM_MCP_CONNECTION_SCOPE_NARROWING` rejecting project-pinned keys in workspace-wide mode |
-| `database/rls/catalog_inspector.py` | `L350-L435` | Multi-column & aliased `SELECT`/`RETURNING` projection scanner (`classify_secret_return_columns`) |
 | `database/rls/catalog_inspector.py` | `L480-L570` | Hardened `has_prosrc_auth_guard` stripping `$$...$$`, `$tag$...$tag$`, `E'...'` and requiring AAL2 branch |
 | `database/migrations/versions/p6_69_harden_system_settings_and_rls_gucs.py` | `L1-L28` | Linear single-head Alembic revision (`down_revision = "p6_68_fake_env_decoy_settings"`) |
-| `database/migrations/sql/p6_69_harden_system_settings_and_rls_gucs.up.sql` | `L15-L100` | `kb_auth.system_settings_get()` AAL2 salt redaction and `REVOKE ALL FROM PUBLIC, app_rls_reader, kanban_relay` |
 | `database/migrations/sql/p6_69_harden_system_settings_and_rls_gucs.down.sql` | `L1-L90` | Clean downgrade restoring `p6_68_fake_env_decoy_settings` RPC definitions and grants |
 | `kanban/app.py` | `L528-L615` | Privileged bootstrap warmup (`KANBAN_MIGRATOR_DATABASE_URL`) + `kanban_app` AAL1 fallback preserving decoy salt |
-| `kanban/auth/origin_policy.py` | `L460-L505` | Preserves cached persisted `fake_env_decoy_salt` when AAL1/non-admin 5s TTL refresh returns redacted `''` |
 | `database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py` | `L260-L290` | Consistent `InsufficientPrivilegeError` assertions for `app_rls_reader` & `kanban_relay` (matching `L454-L478`) |
 | `kanban/tests/api/test_fake_env_decoy.py` | `L415-L502` | Live PG16 regression test proving cold-boot warmup & `kanban_app` AAL1 5s TTL refresh preserve persisted salt |
 | `kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py` | `L1038-L1125` | Negative bypass suite for AST capability checks, cast/expr masks, command-mask binding, and partition privileges |

@@ -6,7 +6,7 @@ c1d3fc53d237ed2aa7f9f3502fba4db96bd0fcd4c6962df0edbd3d796b5fea0d  database/migra
 308832d0c07ae3649ad1818715ce7b03c85888108bf2d23973528b8f8f36356f  docs/qa/KAN-912/api-specialist-review.md
 23194520df316d53239a608afaa85c99c8d62d266d7662d24265f43665a56fd5  docs/qa/KAN-912/build-check.txt
 e353e5f5c554c6672258bf7dfed187bca65c2dde4ef8b34b19d7815fbff4f794  docs/qa/KAN-912/git-diff.patch
-774a86efd3f844e88224d09c697320c58f20e74470fe598f7b76e47f19094129  docs/qa/KAN-912/message-to-reality-checker.md
+8e6f1a60a5089885fcd6de5d517032b5bc6b9bf2e3599774a8327af14b33d194  docs/qa/KAN-912/message-to-reality-checker.md
 4383446f27ea17a27d7cc59300d11f54b20fd19f6e31420abf678d2dbc504f4b  docs/qa/KAN-912/ui-specialist-review.md
 7b02872ada282c5662df6fd335a132a38c45e379ee28ce7dd85cc8126d074cad  docs/qa/KAN-912/unit-test-results.txt
 16355e5bccfe4a18b29660a77cad42c1d9313470f7fff7d856c9090d447e62fc  kanban/app.py

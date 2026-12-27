@@ -4,7 +4,7 @@
 dd4ee2fdbd327a6f27b8d1dce551ac8ec35beb69b649281b09e94a08b9cf0f43  docs/qa/KAN-906/api-specialist-review.md
 0990d9407eaa18a135abeafe660de3e01a82b275d6acb4f8dded35de8c003d2f  docs/qa/KAN-906/build-check.txt
 068ffe9066bd9cedf1ea51e285c9efe1a9a235ccc642e7603ae2ef2e72651f5b  docs/qa/KAN-906/git-diff.patch
-ef145bd41dec8f595eedd63e946d054036aacd312f0f560446b75eb9b9de34fb  docs/qa/KAN-906/message-to-reality-checker.md
+f5066f08b02e2fb3be57d931c8c5aaab3650e184de9d6e06dec6234849e8473b  docs/qa/KAN-906/message-to-reality-checker.md
 23ee3215583e4ec8aea4ec0cbc7f39bc6680c837279a92e8ec6d57d7e4d2dfde  docs/qa/KAN-906/ui-specialist-review.md
 90a1ad7e68087f8ed9dbbb6a14f5804396c7ffd7bd7d8606bfb1c052197bc35f  docs/qa/KAN-906/unit-test-results.txt
 fbcaa5da1893c24be74c7b8f81894e22f0419f4669733a5cd54ec3273ff7f405  kanban/issues/proof.py

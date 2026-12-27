@@ -2,7 +2,7 @@
 ae5b51da9dcf5fce30205e06f7d2bc4a945d5940e3fd35a57f17a9be28b9146e  docs/qa/KAN-913/api-specialist-review.md
 c4eee7a4bd58c9110c27a63d2ff1e0c20d691e1b125e1c4801e37d16262739f9  docs/qa/KAN-913/build-check.txt
 6977f6611605232abf2c6a2df8fb602ee50af20ff7963e08b195671ff2892ce0  docs/qa/KAN-913/git-diff.patch
-fa1c74f4d46a4d5356c215c82ec7ff2a18872c58e23068857be7705e6e563fad  docs/qa/KAN-913/message-to-reality-checker.md
+efad9957564378db5b1de35c482aa4b0fc86f1111657fcd65ea5b41dc5c09d76  docs/qa/KAN-913/message-to-reality-checker.md
 8838584e30baa596ee1e43fcee0edc69cc19ca59463ae69cb6228a30885711a0  docs/qa/KAN-913/ui-specialist-review.md
 1323aee1128dfa5cd862ab01d1ea0300b4022b7100709210ebd9d00ff284387e  docs/qa/KAN-913/unit-test-results.txt
 37b5139ea4028f89f20bb586765bcf3022195e3918b463a8427b4576b9cab332  kanban/security/lemmas/attenuation.py

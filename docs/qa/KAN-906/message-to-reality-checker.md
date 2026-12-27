@@ -6,18 +6,25 @@
 
 ## Turn-1 Primary Source Files
 
+> Call `repo_read_file` directly on the listed paths plus `docs/qa/KAN-906/unit-test-results.txt`, `build-check.txt`, `changed-files-manifest.txt`, and `git-diff.patch` rather than unfiltered `repo_tree`.
+
 | File | Range | Focus |
 | :--- | :--- | :--- |
 | `mcp/scoping.py` | `L48-L62, L155-L190, L268-L295` | Anchored `_PATH_WORKSPACE_RE` with `(?:/|$)`, strict path `/p/` validation, fail-closed `ctx_has_ws=False` slug check |
-| `mcp/scoping.py` | `L788-L865, L940-L970, L1110-L1238` | `project:ws/KEY` cross-workspace closure across scalar/list/links/children/DSL `parent:`, `_append_issue_project_prefix` split |
 | `kanban/issues/proof.py` | `L48-L78, L305-L405, L442-L495` | `FAIL_*` / `*_FAIL`, `**Status:** READY` & `` `READY` ``, `| **Grade:** | F |`, `hydrate_verification_proof` key matching, CommonMark `<= 3` fence indent, `NFKD` comment |
-| `kanban/issues/proof.py` | `L505-L565, L615-L645` | `<= 3` space opening/closing/post-comment fence parsing and ASCII-boundary contradiction markers |
 | `mcp/surfaces/agent/update_ticket.py` | `L1-L20, L272-L295, L496-L515` | `datetime.datetime` snapshot `.date()` conversion and lowercase `w/` weak ETag cleanup in `_clean_etag_str` |
 | `mcp/query_dsl.py` | `L140-L198, L678-L708` | `MAX_SURROGATE_NODES = 10_000`, non-whitespace control-char rejection, scalar `priority` control-char check |
 | `mcp/jwks_cache.py` | `L53-L125, L155-L233` | C1/surrogate `kid`, `max_keys` bool/int guard, full `raw_keys` duplicate scan, post-fetch `_last_error_at` |
+| `database/dsn.py` | `L40-L65, L133-L162, L275-L355` | `getattr(os, "getuid", None)`, strict `KANBAN_DB_HOST`, Unicode single-line seps (`\x85`/`\u2028`/`\u2029`) |
+
+### Additional Modified and Test Files
+
+| File | Range | Focus |
+| :--- | :--- | :--- |
+| `mcp/scoping.py` | `L788-L865, L940-L970, L1110-L1238` | `project:ws/KEY` cross-workspace closure across scalar/list/links/children/DSL `parent:`, `_append_issue_project_prefix` split |
+| `kanban/issues/proof.py` | `L505-L565, L615-L645` | `<= 3` space opening/closing/post-comment fence parsing and ASCII-boundary contradiction markers |
 | `mcp/lod.py` | `L58-L106` | Reject weak `W/` and `w/` caller ETags and control/surrogate characters in `verify_short_or_full_etag` |
 | `kanban/sandbox/remote_client.py` | `L62-L100, L125-L155, L255-L295` | Default `"production"` TCP guard, `3_000` ms cap, non-sticky `0o022` Unix socket ancestor guard |
-| `database/dsn.py` | `L40-L65, L133-L162, L275-L355` | `getattr(os, "getuid", None)`, strict `KANBAN_DB_HOST`, Unicode single-line seps (`\x85`/`\u2028`/`\u2029`) |
 
 ### Additional Round 4 Test & Parity Ranges
 

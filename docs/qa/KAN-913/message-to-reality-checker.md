@@ -5,12 +5,21 @@
 
 ## Turn-1 Primary Source Files
 
+> Call `repo_read_file` directly on the listed paths plus `docs/qa/KAN-913/unit-test-results.txt`, `build-check.txt`, `changed-files-manifest.txt`, and `git-diff.patch` rather than unfiltered `repo_tree`.
+
 | File | Range | Focus |
 | :--- | :--- | :--- |
 | `kanban/security/lemmas/attenuation.py` | `L353-L394, L435-L472, L475-L564, L567-L648` | Documented dual-surface ephemeral union (`ephemeral_mcp_tokens.py`), ephemeral `issued_at_mono_ns`/TTL <= 3600s, documented root `session(depth=0)` -> `"admin"` exception (`mcp_keys.py:815-846`), `workspace_id` allowlist validation, and bound witness metadata |
 | `kanban/security/lemmas/guards.py` | `L99-L118, L121-L163, L276-L305, L348-L440` | Fail-closed `X-KB-Scope-Workspace` handling when `session_factory is None` (via `_extract_scope_workspace_header`, rejecting cross-workspace header switches with `403 INSUFFICIENT_CAPABILITY`), `credential_boundary.allows_workspace`, `token_scopes` clamping, `timing_floor(floor_ms=25.0)`, object ID conflict 422, and `fencing_token` reconciliation |
 | `kanban/security/lemmas/witness.py` | `L217-L224, L249-L269, L352-L365, L499-L590, L591-L680, L681-L775, L776-L783, L928-L1012` | Constant-time UTF-8 `_compare_str_digest` (now also used for string `rls_tx_epoch` comparison), lock-guarded `_CONSUMED_WITNESS_NONCES` replay check, `expected_lemma_id`/`expected_spec_sha256`, callable `in_transaction()`, recursive `CONJ` validation, and zero `None`-promotion in `combine_witnesses` |
 | `kanban/security/lemmas/receipts.py` | `L397-L450, L516-L548, L610-L635, L755-L820, L821-L885, L886-L945, L1196-L1254` | URL-encoded Base64/Base64URL secret variants (`_add_url_encoded_variants`), fixed `pad_len=1` slice (`start_chars = pad_len + 1`, `end_trim = 1`), scanning all views (`serialized_json`, `unquoted_1`, `unquoted_2`, `unquoted_plus`) for Base64/Base64URL caller secrets, length-prefixed HMAC, fail-closed `master_kek=None`, TTL/reflected constants, and scalar/control-char checks |
+| `docs/qa/KAN-913/unit-test-results.txt` | `L1-L102` | Verbatim pytest (`166 passed`, `12 agent CLI passed`, `case3f passed`), `validate-lemmas` (`39/39 PROVEN`), and `98.05%` branch coverage logs |
+| `docs/qa/KAN-913/build-check.txt` | `L1-L48` | Verbatim `ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes --all`, and `secret_scan_gate --full-history` (`EXIT=0`) |
+
+### Additional Modified and Test Files
+
+| File | Range | Focus |
+| :--- | :--- | :--- |
 | `kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py` | `L672-L730, L731-L783, L787-L875, L876-L965, L966-L1052, L1785-L1835, L1836-L1880, L1883-L1909` | Zero-`database`-import AST gate, fail-closed raw `X-KB-Scope-Workspace` regressions (`credential_boundary=None`, `global` empty allowlist, control chars, oversized header, state mismatch, `session_factory is not None`), URL-encoded Base64 (`unquoted_1`/`unquoted_2`/`unquoted_plus`) and `pad_len=1` (`"5vbmNlP"`) regressions, and string `rls_tx_epoch` constant-time/non-ASCII tests |
 | `agent/cli_commands/validate_lemmas.py` | `L790-L840` | Fallback `suite_failed_lemma` attribution (`L807-L817`) when DRT or AMEP cases fail so `COUNTEREXAMPLE` receipts satisfy `(verdict == "PROVEN") == (failed_lemma is None)` |
 | `kanban/tests/security/lemmas/test_amep_attenuation.py` | `L196-L240` | Credential-bearing `docs_child` `ephemeral_token` fixture supplying mandatory `token_fingerprint_12` |

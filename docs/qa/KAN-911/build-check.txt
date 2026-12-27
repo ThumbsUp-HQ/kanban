@@ -44,3 +44,27 @@ EXIT=0
 $ uv run python scripts/ci/secret_scan_gate.py --full-history
 SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
 EXIT=0
+
+## git ls-tree HEAD Verification
+$ git ls-tree HEAD -- kanban/security/lemmas/ docs/qa/KAN-911/
+100644 blob ab3c28fdafb5e68ece1d6787d7470e1d9a860bbb	docs/qa/KAN-911/api-specialist-review.md
+100644 blob 38a5c1f570730150473ef2b9dfe9f2b6dd52f6b9	docs/qa/KAN-911/build-check.txt
+100644 blob 0177e596c6142feb8e434b9b9b019f20623b0ff0	docs/qa/KAN-911/changed-files-manifest.txt
+100644 blob 369740ac35acb47b83479566664aecdf4a75c281	docs/qa/KAN-911/git-diff.patch
+100644 blob 3897d9a6a1a8b2719129eb90e24e42e83d40909c	docs/qa/KAN-911/message-to-reality-checker.md
+100644 blob 0d29aa68e28b13f83cce2ad9b0cb4d2a5c1ca9a1	docs/qa/KAN-911/ui-specialist-review.md
+100644 blob 4d57de519e59d86eba9607a4f8771322387a4425	docs/qa/KAN-911/unit-test-results.txt
+100644 blob 2dc061e3c7eb0528bbbb8ad4f892d95c2ae89ecc	kanban/security/lemmas/__init__.py
+100644 blob dec2a045364ff73cd180bc0fc42b5616011ceaae	kanban/security/lemmas/ast.py
+100644 blob d696d2cced7017c81618cb7e13681b59a05db489	kanban/security/lemmas/attenuation.py
+100644 blob 3a8e40041470c27e8778aaa10bfcb3e2ac15a4a9	kanban/security/lemmas/catalog.py
+100644 blob f7888a25b305d83af66e26ba04acce2b815ac940	kanban/security/lemmas/dag.py
+100644 blob 4ad39854a7a96aef107cf53ccbbb7968e0a17579	kanban/security/lemmas/drt.py
+100644 blob 5734895a6bb30bd6ed429dd6cbe01b70336521e3	kanban/security/lemmas/guards.py
+100644 blob 343212983d8721f44a714d7c6f280bac7c1c6eb6	kanban/security/lemmas/primitives.py
+100644 blob f9cccd42d5dc47a9b6b3d682989a8b8f3e1446da	kanban/security/lemmas/prover.py
+100644 blob ea3ca9546d410b0f7a95ce2cf6236c184a0d12f1	kanban/security/lemmas/receipts.py
+100644 blob 03a7ae013ff9f5060357c08d37e0d18dc820b4e	kanban/security/lemmas/rls_prover.py
+100644 blob 928a671e861a3f05181e55ca70b84562485693ec	kanban/security/lemmas/smt2.py
+100644 blob a401d5c6b16f26b10bea47068b72e216cd1ca5b3	kanban/security/lemmas/types.py
+100644 blob d237521572cddd41f3b2aee9e98835357824dbe6	kanban/security/lemmas/witness.py
