@@ -1,5 +1,9 @@
+HEAD=210acf05b3affe77b3301f380f72e17a21e7adc0
 $ PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/ruff check kanban/services/stickies.py kanban/api/v1/stickies.py kanban/tests/api/test_stickies.py
 All checks passed!
+EXIT=0
+$ PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/ruff format --check kanban/services/stickies.py kanban/api/v1/stickies.py kanban/tests/api/test_stickies.py
+3 files already formatted
 EXIT=0
 $ PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/mypy kanban/services/stickies.py kanban/api/v1/stickies.py kanban/tests/api/test_stickies.py
 Success: no issues found in 3 source files
@@ -20,7 +24,7 @@ $ PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/lint-imports
 Contracts
 ---------
 
-Analyzed 1691 files, 7692 dependencies.
+Analyzed 1699 files, 7759 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
@@ -28,8 +32,17 @@ mcp forbidden from importing database KEPT (106 ignored imports)
 
 Contracts: 2 kept, 0 broken.
 EXIT=0
-$ PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/python scripts/check_no_dashes.py kanban/services/stickies.py kanban/api/v1/stickies.py kanban/tests/api/test_stickies.py docs/qa/KAN-916/api-specialist-review.md docs/qa/KAN-916/ui-specialist-review.md docs/qa/KAN-916/message-to-reality-checker.md
+$ PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan916-e373514e/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 EXIT=0
-$ PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/python scripts/ci/secret_scan_gate.py --staged
-SECRET GATE PASSED (staged diff): 0 un-allowlisted secrets detected.
+$ pnpm --dir kanban/web check:api
+
+> @kanban/web@0.1.0 check:api /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan916-e373514e/kanban/web
+> node scripts/gen-api.mjs && git diff --exit-code src/api/schema.gen.ts openapi.json
+
+✨ openapi-typescript 7.6.1
+🚀 /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan916-e373514e/kanban/web/openapi.json → /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan916-e373514e/kanban/web/src/api/schema.gen.ts [776.4ms]
+EXIT=0
+$ PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/python scripts/ci/secret_scan_gate.py --full-history
+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
 EXIT=0

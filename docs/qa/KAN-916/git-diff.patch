@@ -1,5 +1,5 @@
 diff --git a/kanban/api/v1/stickies.py b/kanban/api/v1/stickies.py
-index aec6a9ed..dbc7344a 100644
+index aec6a9ed4..dbc7344aa 100644
 --- a/kanban/api/v1/stickies.py
 +++ b/kanban/api/v1/stickies.py
 @@ -38,6 +38,7 @@ async def list_project_stickies(
@@ -20,7 +20,7 @@ index aec6a9ed..dbc7344a 100644
  
  
 diff --git a/kanban/services/stickies.py b/kanban/services/stickies.py
-index ad026f67..535564ca 100644
+index ad026f673..560f03c7f 100644
 --- a/kanban/services/stickies.py
 +++ b/kanban/services/stickies.py
 @@ -24,6 +24,7 @@ from database.models import (
@@ -121,7 +121,7 @@ index ad026f67..535564ca 100644
          promoted_to_doc=promoted_to_doc,
          triggers=assessment.triggers,
          etag=etag,
-@@ -327,6 +329,287 @@ async def _build_sticky_response(
+@@ -327,6 +329,283 @@ async def _build_sticky_response(
      return resp, etag
  
  
@@ -177,9 +177,7 @@ index ad026f67..535564ca 100644
 +    if project_id is None and is_project_scoped:
 +        return False
 +    return not (
-+        project_id is not None
-+        and callable(allows_project_fn)
-+        and not allows_project_fn(project_id)
++        project_id is not None and callable(allows_project_fn) and not allows_project_fn(project_id)
 +    )
 +
 +
@@ -327,9 +325,7 @@ index ad026f67..535564ca 100644
 +    sticky_ids = [sticky.id for sticky, _ in rows]
 +    promoted_doc_ids = list(
 +        dict.fromkeys(
-+            sticky.promoted_to_doc_id
-+            for sticky, _ in rows
-+            if sticky.promoted_to_doc_id is not None
++            sticky.promoted_to_doc_id for sticky, _ in rows if sticky.promoted_to_doc_id is not None
 +        )
 +    )
 +    batch = await hydrate_access_manifest_batch(
@@ -409,7 +405,7 @@ index ad026f67..535564ca 100644
  async def ensure_sticky_feature_enabled(
      session: AsyncSession,
      sticky: Sticky,
-@@ -463,8 +746,17 @@ async def list_project_stickies(
+@@ -463,8 +742,17 @@ async def list_project_stickies(
      project_ref: str,
      *,
      include_promoted: bool = True,
@@ -427,7 +423,7 @@ index ad026f67..535564ca 100644
      project = await get_project_or_404(session, caller, project_ref)
      await require_capability(session, caller, project.id, Capability.VIEW)
      await require_project_feature(session, project, "project_stickies", label="Project stickies")
-@@ -481,16 +773,9 @@ async def list_project_stickies(
+@@ -481,16 +769,9 @@ async def list_project_stickies(
      if not include_promoted:
          stmt = stmt.where(Sticky.promoted_to_doc_id.is_(None))
  
@@ -446,7 +442,7 @@ index ad026f67..535564ca 100644
  
  
  async def list_workspace_stickies(
-@@ -538,13 +823,7 @@ async def list_workspace_stickies(
+@@ -538,13 +819,7 @@ async def list_workspace_stickies(
  
      has_more = len(rows) > limit
      target_rows = rows[:limit]
@@ -462,7 +458,7 @@ index ad026f67..535564ca 100644
      next_cursor = None
      if has_more and target_rows:
 diff --git a/kanban/tests/api/test_stickies.py b/kanban/tests/api/test_stickies.py
-index 9082ac75..f1fe83d7 100644
+index 9082ac754..80b923b10 100644
 --- a/kanban/tests/api/test_stickies.py
 +++ b/kanban/tests/api/test_stickies.py
 @@ -6,20 +6,50 @@ from __future__ import annotations
@@ -521,7 +517,7 @@ index 9082ac75..f1fe83d7 100644
      rebuild_era,
  )
  
-@@ -747,3 +777,556 @@ def test_stickies_service_internal_helpers() -> None:
+@@ -747,3 +777,606 @@ def test_stickies_service_internal_helpers() -> None:
      with pytest.raises(ProblemException) as exc_info:
          _decode_cursor(one_part_b64)
      assert exc_info.value.code == "INVALID_CURSOR"
@@ -630,6 +626,13 @@ index 9082ac75..f1fe83d7 100644
 +    ws_10_items = resp_ws_10.json()["items"]
 +    assert len(ws_10_items) == 10
 +
++    print(  # noqa: T201  # Emit exact N=2 vs N=10 SQL statement counts for pytest -s QA proof
++        f"STICKIES_SQL_COUNTS "
++        f"project_N2={len(sql_proj_2)} project_N10={len(sql_proj_10)} "
++        f"workspace_N2={len(sql_ws_2)} workspace_N10={len(sql_ws_10)} "
++        f"proj_era_eval_N10={sum('app_eval_principal_era_mask' in s for s in sql_proj_10)} "
++        f"ws_era_eval_N10={sum('app_eval_principal_era_mask' in s for s in sql_ws_10)}"
++    )
 +    assert len(sql_proj_10) <= 25, f"Expected <= 25 project queries, got {len(sql_proj_10)}"
 +    assert len(sql_ws_10) <= 25, f"Expected <= 25 workspace queries, got {len(sql_ws_10)}"
 +    assert abs(len(sql_proj_10) - len(sql_proj_2)) == 0, (
@@ -685,6 +688,7 @@ index 9082ac75..f1fe83d7 100644
 +    s_deny_agent = await _mk_sticky(proj_a, "a3", "Agent denied sticky")
 +    s_prom_restr = await _mk_sticky(proj_a, "a4", "Promoted restricted doc sticky")
 +    s_prom_open = await _mk_sticky(proj_a, "a5", "Promoted open doc sticky")
++    s_prom_split_obo = await _mk_sticky(proj_a, "a6", "Promoted split-brain OBO doc sticky")
 +    s_proj_b = await _mk_sticky(proj_b, "b0", "Project B sticky")
 +
 +    prom_restr = await admin_client.post(
@@ -699,6 +703,13 @@ index 9082ac75..f1fe83d7 100644
 +        json={"title": "Shared Target Doc"},
 +    )
 +    assert prom_open.status_code == 201
++
++    prom_split_obo = await admin_client.post(
++        f"/api/v1/stickies/{s_prom_split_obo}/promote-to-doc",
++        json={"title": "Human Allowed Agent Denied Doc"},
++    )
++    assert prom_split_obo.status_code == 201
++    split_obo_doc_id = uuid.UUID(prom_split_obo.json()["promoted_to_doc_id"])
 +
 +    prom_b = await admin_client.post(
 +        f"/api/v1/stickies/{s_proj_b}/promote-to-doc",
@@ -751,6 +762,16 @@ index 9082ac75..f1fe83d7 100644
 +        capability_mask=int(Capability.VIEW),
 +        created_by_id=admin.id,
 +    )
++    # Split-brain OBO promoted Doc: human (member) ALLOWED, agent DENIED
++    await add_acl_entry(
++        api_env.seed,
++        api_env.workspace_id,
++        split_obo_doc_id,
++        agent_id,
++        effect="DENY",
++        capability_mask=int(Capability.VIEW),
++        created_by_id=admin.id,
++    )
 +    await rebuild_era(api_env.seed, api_env.workspace_id)
 +    await api_env.seed.commit()
 +
@@ -770,6 +791,12 @@ index 9082ac75..f1fe83d7 100644
 +        "root_page_canonical_key": None,
 +    }
 +    assert mem_proj_by_id[s_prom_open]["promoted_to_doc"]["restricted"] is False
++    assert mem_proj_by_id[s_prom_split_obo]["promoted_to_doc"]["restricted"] is False
++    assert mem_proj_by_id[s_prom_split_obo]["promoted_to_doc"]["id"] == str(split_obo_doc_id)
++    assert (
++        mem_proj_by_id[s_prom_split_obo]["promoted_to_doc"]["title"]
++        == "Human Allowed Agent Denied Doc"
++    )
 +
 +    single_open = (await mem_client.get(f"/api/v1/stickies/{s_open}")).json()
 +    assert mem_proj_by_id[s_open]["capabilities"] == single_open["capabilities"]
@@ -780,6 +807,7 @@ index 9082ac75..f1fe83d7 100644
 +    mem_ws_by_id = {item["id"]: item for item in mem_ws_resp.json()["items"]}
 +    assert s_deny_member not in mem_ws_by_id
 +    assert mem_ws_by_id[s_prom_restr]["promoted_to_doc"]["restricted"] is True
++    assert mem_ws_by_id[s_prom_split_obo]["promoted_to_doc"]["restricted"] is False
 +
 +    # 2. Group DENY check for bob
 +    bob_client = as_principal(bob)
@@ -798,14 +826,27 @@ index 9082ac75..f1fe83d7 100644
 +    assert s_deny_agent not in obo_by_id
 +    assert obo_by_id[s_open]["capabilities"] == ["VIEW"]
 +    assert obo_by_id[s_prom_restr]["promoted_to_doc"]["restricted"] is True
++    # Split-brain OBO promoted Doc: human ALLOWED + agent DENIED -> restricted=True
++    restricted_placeholder = {
++        "id": None,
++        "canonical_key": None,
++        "title": None,
++        "restricted": True,
++        "root_page_id": None,
++        "root_page_canonical_key": None,
++    }
++    assert obo_by_id[s_prom_split_obo]["promoted_to_doc"] == restricted_placeholder
++    obo_split_single = (await obo_client.get(f"/api/v1/stickies/{s_prom_split_obo}")).json()
++    assert obo_split_single["promoted_to_doc"] == restricted_placeholder
 +    obo_single = (await obo_client.get(f"/api/v1/stickies/{s_open}")).json()
 +    assert obo_by_id[s_open]["access_manifest"] == obo_single["access_manifest"]
 +
-+    obo_ws_ids = {
-+        item["id"] for item in (await obo_client.get("/api/v1/stickies")).json()["items"]
++    obo_ws_by_id = {
++        item["id"]: item for item in (await obo_client.get("/api/v1/stickies")).json()["items"]
 +    }
-+    assert s_deny_agent not in obo_ws_ids
-+    assert s_open in obo_ws_ids
++    assert s_deny_agent not in obo_ws_by_id
++    assert s_open in obo_ws_by_id
++    assert obo_ws_by_id[s_prom_split_obo]["promoted_to_doc"] == restricted_placeholder
 +
 +    # 4. Ephemeral confinement & CredentialBoundary parity
 +    api_env.resolver.principal = PrincipalContext(
@@ -841,6 +882,11 @@ index 9082ac75..f1fe83d7 100644
 +
 +    # 5. Bounded limit on GET /projects/{project_ref}/stickies & empty unpromoted batch
 +    as_principal(admin)
++    lim500_resp = await admin_client.get(
++        f"/api/v1/projects/{proj_a}/stickies", params={"limit": 500}
++    )
++    assert lim500_resp.status_code == 200
++    assert len(lim500_resp.json()) == 7
 +    assert (
 +        await admin_client.get(f"/api/v1/projects/{proj_a}/stickies", params={"limit": 501})
 +    ).status_code == 422
@@ -1078,3 +1124,38 @@ index 9082ac75..f1fe83d7 100644
 +        )
 +        is True
 +    )
+diff --git a/kanban/web/openapi.json b/kanban/web/openapi.json
+index c2c170dcf..1d035b74e 100644
+--- a/kanban/web/openapi.json
++++ b/kanban/web/openapi.json
+@@ -51555,6 +51590,18 @@
+               "title": "Include Promoted",
+               "type": "boolean"
+             }
++          },
++          {
++            "in": "query",
++            "name": "limit",
++            "required": false,
++            "schema": {
++              "default": 200,
++              "maximum": 500,
++              "minimum": 1,
++              "title": "Limit",
++              "type": "integer"
++            }
+           }
+         ],
+         "responses": {
+diff --git a/kanban/web/src/api/schema.gen.ts b/kanban/web/src/api/schema.gen.ts
+index f100b1695..6c3c92118 100644
+--- a/kanban/web/src/api/schema.gen.ts
++++ b/kanban/web/src/api/schema.gen.ts
+@@ -33561,6 +33569,7 @@ export interface operations {
+         parameters: {
+             query?: {
+                 include_promoted?: boolean;
++                limit?: number;
+             };
+             header?: never;
+             path: {

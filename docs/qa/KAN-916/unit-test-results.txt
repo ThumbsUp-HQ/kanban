@@ -1,40 +1,174 @@
-$ PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/coverage run --branch --include="kanban/services/stickies.py,kanban/api/v1/stickies.py" -m pytest kanban/tests/api/test_stickies.py -W error -v
+HEAD=210acf05b3affe77b3301f380f72e17a21e7adc0
+$ KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock KB_TEST_PGHOST=/tmp/kb-pgsock PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/coverage run --branch --include="kanban/services/stickies.py,kanban/api/v1/stickies.py" -m pytest kanban/tests/api/test_stickies.py -s -o log_cli=false -W error -v
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
 hypothesis profile 'default'
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-perf-stickies-a30200cb
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan916-e373514e
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
 collecting ... collected 11 items
 
-kanban/tests/api/test_stickies.py::test_case_1_crud_and_listing PASSED   [  9%]
-kanban/tests/api/test_stickies.py::test_case_2_snooze_lifecycle_and_growth PASSED [ 18%]
-kanban/tests/api/test_stickies.py::test_case_3_atomic_promotion_and_verbatim_acl_proof PASSED [ 27%]
-kanban/tests/api/test_stickies.py::test_case_4_cross_scope_guard_stub_readonly_and_unarchive_copy PASSED [ 36%]
-kanban/tests/api/test_stickies.py::test_case_5_boundaries_and_sanitization PASSED [ 45%]
-kanban/tests/api/test_stickies.py::test_case_6_promote_to_existing_doc_and_nested_page PASSED [ 54%]
-kanban/tests/api/test_stickies.py::test_case_7_coverage_and_edge_cases PASSED [ 63%]
-kanban/tests/api/test_stickies.py::test_stickies_service_internal_helpers PASSED [ 72%]
-kanban/tests/api/test_stickies.py::test_list_stickies_batch_constant_query_count_project_and_workspace PASSED [ 81%]
-kanban/tests/api/test_stickies.py::test_list_stickies_security_parity_and_limit_bounds PASSED [ 90%]
-kanban/tests/api/test_stickies.py::test_list_stickies_batch_service_edge_branches PASSED [100%]
+kanban/tests/api/test_stickies.py::test_case_1_crud_and_listing 👍 2026-12-26 22:10:09,139 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-1a51-7cdb-8301-c3999552cd20/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:09,189 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies/0ee65d8d-f544-4fd2-aafc-37cd97076c2f "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:09,224 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies/0ee65d8d-f544-4fd2-aafc-37cd97076c2f "HTTP/1.1 304 Not Modified"
+👍 2026-12-26 22:10:09,259 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies/0ee65d8d-f544-4fd2-aafc-37cd97076c2f "HTTP/1.1 304 Not Modified"
+👍 2026-12-26 22:10:09,320 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-1a51-7cdb-8301-c3999552cd20/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:09,360 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/projects/01a2b57a-1a51-7cdb-8301-c3999552cd20/stickies "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:09,397 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies?limit=1 "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:09,432 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies?cursor=MjAyNi0xMi0yN1QwMzoxMDowOS4yNzI3OTUrMDA6MDB8ZGNiZWJlNTAtM2Q5OC00NTAyLWI2NTgtNGI1ZjM3ZWZkNDgx&limit=1 "HTTP/1.1 200 OK"
+⛔ 2026-12-26 22:10:09,466 [WARNING] [user=01a2b57a-1a3b-78ba-bf86-bb7f5da0112c] [kanban.api.problems] [req=5d7cc6e7caa64c919ab031cbb3b786f4] Client error [INVALID_CURSOR / 422] on GET /api/v1/stickies [request_id=5d7cc6e7caa64c919ab031cbb3b786f4]: The provided pagination cursor is invalid. | cause=Error: Invalid base64-encoded string: number of data characters (17) cannot be 1 more than a multiple of 4
+👍 2026-12-26 22:10:09,467 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies?cursor=not-valid-base64-%21%21%21 "HTTP/1.1 422 Unprocessable Entity"
+👍 2026-12-26 22:10:09,526 [INFO] [user=-] [httpx] [req=-] HTTP Request: PATCH http://test/api/v1/stickies/0ee65d8d-f544-4fd2-aafc-37cd97076c2f "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:09,582 [INFO] [user=-] [httpx] [req=-] HTTP Request: PATCH http://test/api/v1/stickies/0ee65d8d-f544-4fd2-aafc-37cd97076c2f "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:09,618 [INFO] [user=-] [httpx] [req=-] HTTP Request: DELETE http://test/api/v1/stickies/0ee65d8d-f544-4fd2-aafc-37cd97076c2f "HTTP/1.1 200 OK"
+⛔ 2026-12-26 22:10:09,652 [WARNING] [user=01a2b57a-1a3b-78ba-bf86-bb7f5da0112c] [kanban.api.problems] [req=9614a9ca6a3340c7bd451aeb7dbbe9b3] Client error [NOT_FOUND / 404] on GET /api/v1/stickies/0ee65d8d-f544-4fd2-aafc-37cd97076c2f [request_id=9614a9ca6a3340c7bd451aeb7dbbe9b3]: Not Found
+👍 2026-12-26 22:10:09,652 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies/0ee65d8d-f544-4fd2-aafc-37cd97076c2f "HTTP/1.1 404 Not Found"
+👍 2026-12-26 22:10:09,688 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/projects/01a2b57a-1a51-7cdb-8301-c3999552cd20/stickies "HTTP/1.1 200 OK"
+PASSED
+kanban/tests/api/test_stickies.py::test_case_2_snooze_lifecycle_and_growth 👍 2026-12-26 22:10:10,602 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-21ed-74e4-b0d1-317deea2eebf/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:10,657 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/e9430479-14da-4f4d-9102-1290b8962c33/snooze-promotion "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:10,714 [INFO] [user=-] [httpx] [req=-] HTTP Request: PATCH http://test/api/v1/stickies/e9430479-14da-4f4d-9102-1290b8962c33 "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:10,772 [INFO] [user=-] [httpx] [req=-] HTTP Request: PATCH http://test/api/v1/stickies/e9430479-14da-4f4d-9102-1290b8962c33 "HTTP/1.1 200 OK"
+PASSED
+kanban/tests/api/test_stickies.py::test_case_3_atomic_promotion_and_verbatim_acl_proof 👍 2026-12-26 22:10:11,617 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-25fb-7acc-8264-ab9f007adc74/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:11,782 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/5c76a09e-773e-4984-afda-2912bdd14568/promote-to-doc "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:11,849 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies/5c76a09e-773e-4984-afda-2912bdd14568 "HTTP/1.1 200 OK"
+⛔ 2026-12-26 22:10:11,885 [WARNING] [user=01a2b57a-25f5-71db-a9d8-73be9c28cc26] [kanban.api.problems] [req=c38d9d6c776e4daf9400f90bfd6df5ac] Client error [NOT_FOUND / 404] on GET /api/v1/docs/01a2b57a-28c1-707a-b1fa-bc77580e4116 [request_id=c38d9d6c776e4daf9400f90bfd6df5ac]: Not Found
+👍 2026-12-26 22:10:11,886 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/docs/01a2b57a-28c1-707a-b1fa-bc77580e4116 "HTTP/1.1 404 Not Found"
+⛔ 2026-12-26 22:10:11,921 [WARNING] [user=01a2b57a-25e7-7d33-a28d-96da7c8b1927] [kanban.api.problems] [req=b281eb48cee4476cab18f9e217f748bf] Client error [ALREADY_PROMOTED / 409] on POST /api/v1/stickies/5c76a09e-773e-4984-afda-2912bdd14568/promote-to-doc [request_id=b281eb48cee4476cab18f9e217f748bf]: This sticky has already been promoted to a document
+👍 2026-12-26 22:10:11,923 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/5c76a09e-773e-4984-afda-2912bdd14568/promote-to-doc "HTTP/1.1 409 Conflict"
+⛔ 2026-12-26 22:10:11,958 [WARNING] [user=01a2b57a-25e7-7d33-a28d-96da7c8b1927] [kanban.api.problems] [req=89426be89009450a95acdfd3224ecb0c] Client error [ALREADY_PROMOTED / 409] on POST /api/v1/stickies/5c76a09e-773e-4984-afda-2912bdd14568/snooze-promotion [request_id=89426be89009450a95acdfd3224ecb0c]: This sticky has already been promoted to a document
+👍 2026-12-26 22:10:11,960 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/5c76a09e-773e-4984-afda-2912bdd14568/snooze-promotion "HTTP/1.1 409 Conflict"
+PASSED
+kanban/tests/api/test_stickies.py::test_case_4_cross_scope_guard_stub_readonly_and_unarchive_copy 👍 2026-12-26 22:10:12,888 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/docs "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:12,983 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-2a8f-7abd-b343-57449ce67ba7/stickies "HTTP/1.1 201 Created"
+⛔ 2026-12-26 22:10:13,018 [WARNING] [user=01a2b57a-2a86-7851-a56e-e5d8c1b2d869] [kanban.api.problems] [req=2c9883a1cf884d63b55dfc29d10c7213] Client error [CROSS_SCOPE_PROMOTION_FORBIDDEN / 422] on POST /api/v1/stickies/8deaffe6-9c3b-4ca4-80f4-d2c0cacd61d8/promote-to-doc [request_id=2c9883a1cf884d63b55dfc29d10c7213]: Cannot promote sticky into a document in a different project scope
+👍 2026-12-26 22:10:13,020 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/8deaffe6-9c3b-4ca4-80f4-d2c0cacd61d8/promote-to-doc "HTTP/1.1 422 Unprocessable Entity"
+⛔ 2026-12-26 22:10:13,056 [WARNING] [user=01a2b57a-2a86-7851-a56e-e5d8c1b2d869] [kanban.api.problems] [req=08d15ea8e08d4c23a383920bacbfd8b0] Client error [NOT_PROMOTED / 409] on POST /api/v1/stickies/8deaffe6-9c3b-4ca4-80f4-d2c0cacd61d8/unarchive-copy [request_id=08d15ea8e08d4c23a383920bacbfd8b0]: Only promoted stickies can be unarchived into a new copy
+👍 2026-12-26 22:10:13,057 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/8deaffe6-9c3b-4ca4-80f4-d2c0cacd61d8/unarchive-copy "HTTP/1.1 409 Conflict"
+👍 2026-12-26 22:10:13,169 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/8deaffe6-9c3b-4ca4-80f4-d2c0cacd61d8/promote-to-doc "HTTP/1.1 201 Created"
+⛔ 2026-12-26 22:10:13,204 [WARNING] [user=01a2b57a-2a86-7851-a56e-e5d8c1b2d869] [kanban.api.problems] [req=e4239e6c52f1476b97ff3053b02724a8] Client error [STICKY_PROMOTED_READONLY / 409] on PATCH /api/v1/stickies/8deaffe6-9c3b-4ca4-80f4-d2c0cacd61d8 [request_id=e4239e6c52f1476b97ff3053b02724a8]: Cannot edit markdown body of a promoted sticky note
+👍 2026-12-26 22:10:13,206 [INFO] [user=-] [httpx] [req=-] HTTP Request: PATCH http://test/api/v1/stickies/8deaffe6-9c3b-4ca4-80f4-d2c0cacd61d8 "HTTP/1.1 409 Conflict"
+👍 2026-12-26 22:10:13,269 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/8deaffe6-9c3b-4ca4-80f4-d2c0cacd61d8/unarchive-copy "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:13,328 [INFO] [user=-] [httpx] [req=-] HTTP Request: PATCH http://test/api/v1/stickies/6d9d8ed2-f74e-4a23-bc3d-40430189dc20 "HTTP/1.1 200 OK"
+PASSED
+kanban/tests/api/test_stickies.py::test_case_5_boundaries_and_sanitization ⛔ 2026-12-26 22:10:13,993 [WARNING] [user=01a2b57a-2fda-7d52-9159-5ed0f97a7be8] [kanban.api.problems] [req=8c8da7ba408844b5bab7863c478cc260] Request validation failed on POST /api/v1/projects/01a2b57a-2fe3-7172-91d0-476f6f154159/stickies [request_id=8c8da7ba408844b5bab7863c478cc260]: color_token: Input should be 'amber', 'mint', 'sky', 'lavender', 'coral' or 'slate'
+👍 2026-12-26 22:10:13,994 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-2fe3-7172-91d0-476f6f154159/stickies "HTTP/1.1 422 Unprocessable Entity"
+👍 2026-12-26 22:10:14,401 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-2fe3-7172-91d0-476f6f154159/stickies "HTTP/1.1 201 Created"
+⛔ 2026-12-26 22:10:14,750 [WARNING] [user=01a2b57a-2fda-7d52-9159-5ed0f97a7be8] [kanban.api.problems] [req=c9f7a8df7bfb4e7eb6e14b144dd23f45] Client error [STICKY_TOO_LARGE / 422] on POST /api/v1/projects/01a2b57a-2fe3-7172-91d0-476f6f154159/stickies [request_id=c9f7a8df7bfb4e7eb6e14b144dd23f45]: body_markdown must not exceed 65536 bytes
+👍 2026-12-26 22:10:14,752 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-2fe3-7172-91d0-476f6f154159/stickies "HTTP/1.1 422 Unprocessable Entity"
+👍 2026-12-26 22:10:14,819 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-2fe3-7172-91d0-476f6f154159/stickies "HTTP/1.1 201 Created"
+⛔ 2026-12-26 22:10:14,855 [WARNING] [user=01a2b57a-2fda-7d52-9159-5ed0f97a7be8] [kanban.api.problems] [req=9dbbd310165445d2bf79a03487e07bdf] Client error [PRECONDITION_REQUIRED / 428] on PATCH /api/v1/stickies/40474f41-e72b-4261-8416-2323328cdf09 [request_id=9dbbd310165445d2bf79a03487e07bdf]: If-Match header is required when modifying body_markdown
+👍 2026-12-26 22:10:14,857 [INFO] [user=-] [httpx] [req=-] HTTP Request: PATCH http://test/api/v1/stickies/40474f41-e72b-4261-8416-2323328cdf09 "HTTP/1.1 428 Precondition Required"
+⛔ 2026-12-26 22:10:14,892 [WARNING] [user=01a2b57a-2fda-7d52-9159-5ed0f97a7be8] [kanban.api.problems] [req=0511e18220cb46a799d449c8d4b30e86] Client error [PRECONDITION_FAILED / 412] on PATCH /api/v1/stickies/40474f41-e72b-4261-8416-2323328cdf09 [request_id=0511e18220cb46a799d449c8d4b30e86]: Provided ETag does not match current resource state
+👍 2026-12-26 22:10:14,894 [INFO] [user=-] [httpx] [req=-] HTTP Request: PATCH http://test/api/v1/stickies/40474f41-e72b-4261-8416-2323328cdf09 "HTTP/1.1 412 Precondition Failed"
+PASSED
+kanban/tests/api/test_stickies.py::test_case_6_promote_to_existing_doc_and_nested_page 👍 2026-12-26 22:10:15,660 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/docs "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:15,750 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-3619-7da5-9272-8c7a916480a2/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:15,855 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/e42882e7-ca9f-45fb-8804-71946dcc1a8d/promote-to-doc "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:15,911 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-3619-7da5-9272-8c7a916480a2/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:15,994 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/1b1a4ccd-def0-4ab4-b757-edcba8b621c4/promote-to-doc "HTTP/1.1 201 Created"
+PASSED
+kanban/tests/api/test_stickies.py::test_case_7_coverage_and_edge_cases ⛔ 2026-12-26 22:10:16,823 [WARNING] [user=01a2b57a-3a44-7791-a72d-2b3cb68f7e71] [kanban.api.problems] [req=facc893b465a4b929978799524c713c1] Client error [NOT_FOUND / 404] on GET /api/v1/stickies/d569b72c-67ff-417f-b270-f3ed09ac3a8d [request_id=facc893b465a4b929978799524c713c1]: Not Found
+👍 2026-12-26 22:10:16,824 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies/d569b72c-67ff-417f-b270-f3ed09ac3a8d "HTTP/1.1 404 Not Found"
+⛔ 2026-12-26 22:10:16,858 [WARNING] [user=01a2b57a-3a44-7791-a72d-2b3cb68f7e71] [kanban.api.problems] [req=69c514017e5c4c599dbd10e08318cf0e] Client error [NOT_FOUND / 404] on PATCH /api/v1/stickies/d569b72c-67ff-417f-b270-f3ed09ac3a8d [request_id=69c514017e5c4c599dbd10e08318cf0e]: Not Found
+👍 2026-12-26 22:10:16,859 [INFO] [user=-] [httpx] [req=-] HTTP Request: PATCH http://test/api/v1/stickies/d569b72c-67ff-417f-b270-f3ed09ac3a8d "HTTP/1.1 404 Not Found"
+⛔ 2026-12-26 22:10:16,893 [WARNING] [user=01a2b57a-3a44-7791-a72d-2b3cb68f7e71] [kanban.api.problems] [req=022cef82c33644c1bb70df1509418d42] Client error [NOT_FOUND / 404] on DELETE /api/v1/stickies/d569b72c-67ff-417f-b270-f3ed09ac3a8d [request_id=022cef82c33644c1bb70df1509418d42]: Not Found
+👍 2026-12-26 22:10:16,894 [INFO] [user=-] [httpx] [req=-] HTTP Request: DELETE http://test/api/v1/stickies/d569b72c-67ff-417f-b270-f3ed09ac3a8d "HTTP/1.1 404 Not Found"
+⛔ 2026-12-26 22:10:16,928 [WARNING] [user=01a2b57a-3a44-7791-a72d-2b3cb68f7e71] [kanban.api.problems] [req=a6040a3731404e0482427fe53a2a08ad] Client error [NOT_FOUND / 404] on POST /api/v1/stickies/d569b72c-67ff-417f-b270-f3ed09ac3a8d/snooze-promotion [request_id=a6040a3731404e0482427fe53a2a08ad]: Not Found
+👍 2026-12-26 22:10:16,930 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/d569b72c-67ff-417f-b270-f3ed09ac3a8d/snooze-promotion "HTTP/1.1 404 Not Found"
+⛔ 2026-12-26 22:10:16,964 [WARNING] [user=01a2b57a-3a44-7791-a72d-2b3cb68f7e71] [kanban.api.problems] [req=35ade71cb9c5448194d929f9068cf632] Client error [NOT_FOUND / 404] on POST /api/v1/stickies/d569b72c-67ff-417f-b270-f3ed09ac3a8d/unarchive-copy [request_id=35ade71cb9c5448194d929f9068cf632]: Not Found
+👍 2026-12-26 22:10:16,966 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/d569b72c-67ff-417f-b270-f3ed09ac3a8d/unarchive-copy "HTTP/1.1 404 Not Found"
+👍 2026-12-26 22:10:17,071 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-3a51-72fa-b1b2-1b57148236bf/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:17,125 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-3a51-72fa-b1b2-1b57148236bf/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:17,239 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/879dbd4b-cd36-49a3-90d7-db30ec7e09c5/promote-to-doc "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:17,272 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/projects/01a2b57a-3a51-72fa-b1b2-1b57148236bf/stickies?include_promoted=false "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:17,329 [INFO] [user=-] [httpx] [req=-] HTTP Request: PATCH http://test/api/v1/stickies/db23dd7e-7366-4858-9e77-442d51c8b67d "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:17,391 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/879dbd4b-cd36-49a3-90d7-db30ec7e09c5/unarchive-copy "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:17,431 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies/879dbd4b-cd36-49a3-90d7-db30ec7e09c5 "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:17,482 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/docs "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:17,553 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/docs/01a2b57a-3f65-760f-b2f6-e260bd939400/pages "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:17,596 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/docs "HTTP/1.1 201 Created"
+⛔ 2026-12-26 22:10:17,631 [WARNING] [user=01a2b57a-3a4d-701b-8cf8-c1e143c0c45f] [kanban.api.problems] [req=23efb2e3add54a2d82688c38aabf61e4] Client error [PAGE_PARENT_DOC_MISMATCH / 422] on POST /api/v1/stickies/db23dd7e-7366-4858-9e77-442d51c8b67d/promote-to-doc [request_id=23efb2e3add54a2d82688c38aabf61e4]: Parent page must belong to the target document
+👍 2026-12-26 22:10:17,632 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/db23dd7e-7366-4858-9e77-442d51c8b67d/promote-to-doc "HTTP/1.1 422 Unprocessable Entity"
+PASSED
+kanban/tests/api/test_stickies.py::test_stickies_service_internal_helpers PASSED
+kanban/tests/api/test_stickies.py::test_list_stickies_batch_constant_query_count_project_and_workspace 👍 2026-12-26 22:10:18,407 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-40b2-7e57-a650-a1ace5a87660/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:18,529 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/5d4c9a6f-1bb4-4101-8558-28f1f534f6a0/promote-to-doc "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:18,582 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-40b2-7e57-a650-a1ace5a87660/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:18,671 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/0a1d2b12-02b3-499a-9489-f1c2c3874136/promote-to-doc "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:18,715 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/projects/01a2b57a-40b2-7e57-a650-a1ace5a87660/stickies "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:18,753 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies?limit=50 "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:18,802 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-40b2-7e57-a650-a1ace5a87660/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:18,891 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/ca1f514d-747a-45f3-825c-9754a6936152/promote-to-doc "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:18,941 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-40b2-7e57-a650-a1ace5a87660/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:19,028 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/b27e0120-b1c5-4d07-a29b-9db4eba5a015/promote-to-doc "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:19,076 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-40b2-7e57-a650-a1ace5a87660/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:19,124 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-40b2-7e57-a650-a1ace5a87660/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:19,171 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-40b2-7e57-a650-a1ace5a87660/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:19,218 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-40b2-7e57-a650-a1ace5a87660/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:19,267 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-40b2-7e57-a650-a1ace5a87660/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:19,318 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-40b2-7e57-a650-a1ace5a87660/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:19,379 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/projects/01a2b57a-40b2-7e57-a650-a1ace5a87660/stickies "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:19,441 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies?limit=50 "HTTP/1.1 200 OK"
+STICKIES_SQL_COUNTS project_N2=16 project_N10=16 workspace_N2=13 workspace_N10=13 proj_era_eval_N10=1 ws_era_eval_N10=0
+PASSED
+kanban/tests/api/test_stickies.py::test_list_stickies_security_parity_and_limit_bounds 👍 2026-12-26 22:10:20,264 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:20,321 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:20,376 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:20,436 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:20,489 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:20,543 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:20,591 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:20,642 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-47e9-7543-a598-4928b9dd9d83/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:20,754 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/8a7de5be-943e-411a-8276-6479b49c3a0e/promote-to-doc "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:20,841 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/f9c83099-4918-41cf-b01d-21cad92bc39e/promote-to-doc "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:20,942 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/d702e3b6-e24e-4b72-82dc-056115b61d7c/promote-to-doc "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:21,035 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/f588c259-bac2-4b35-99ae-8fef0272e4ec/promote-to-doc "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:21,144 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:21,183 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies/28ac2b08-a865-4076-8046-6153568f67d9 "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:21,252 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies?limit=50 "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:21,309 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:21,385 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:21,435 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies/d702e3b6-e24e-4b72-82dc-056115b61d7c "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:21,485 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies/28ac2b08-a865-4076-8046-6153568f67d9 "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:21,552 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:21,616 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies?limit=50 "HTTP/1.1 200 OK"
+⛔ 2026-12-26 22:10:21,652 [WARNING] [user=01a2b57a-47d2-7b63-bf26-16b682a2e340] [kanban.api.problems] [req=7082fa86a2ed4f9ab6ee51ba4ade0ce1] Client error [NOT_FOUND / 404] on GET /api/v1/projects/01a2b57a-47e9-7543-a598-4928b9dd9d83/stickies [request_id=7082fa86a2ed4f9ab6ee51ba4ade0ce1]: Not Found
+👍 2026-12-26 22:10:21,653 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/projects/01a2b57a-47e9-7543-a598-4928b9dd9d83/stickies "HTTP/1.1 404 Not Found"
+👍 2026-12-26 22:10:21,740 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:21,806 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/stickies?limit=50 "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:21,864 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies?limit=500 "HTTP/1.1 200 OK"
+⛔ 2026-12-26 22:10:21,873 [WARNING] [user=01a2b57a-47d2-7b63-bf26-16b682a2e340] [kanban.api.problems] [req=5c19ae36cffc4d50acbd715f8ef0ffc6] Request validation failed on GET /api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies [request_id=5c19ae36cffc4d50acbd715f8ef0ffc6]: query.limit: Input should be less than or equal to 500
+👍 2026-12-26 22:10:21,874 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies?limit=501 "HTTP/1.1 422 Unprocessable Entity"
+⛔ 2026-12-26 22:10:21,883 [WARNING] [user=01a2b57a-47d2-7b63-bf26-16b682a2e340] [kanban.api.problems] [req=3bd7eaecd98a48889855aedfa6c6c117] Request validation failed on GET /api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies [request_id=3bd7eaecd98a48889855aedfa6c6c117]: query.limit: Input should be greater than or equal to 1
+👍 2026-12-26 22:10:21,884 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies?limit=0 "HTTP/1.1 422 Unprocessable Entity"
+👍 2026-12-26 22:10:21,919 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/projects/01a2b57a-47e6-7054-ae65-8c8b13935c08/stickies?limit=1 "HTTP/1.1 200 OK"
+👍 2026-12-26 22:10:21,957 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/projects/01a2b57a-47e9-7543-a598-4928b9dd9d83/stickies?include_promoted=false "HTTP/1.1 200 OK"
+PASSED
+kanban/tests/api/test_stickies.py::test_list_stickies_batch_service_edge_branches 👍 2026-12-26 22:10:22,933 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-51a9-7ee9-8333-a0066d5d3b78/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:23,101 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/329e2047-f583-417a-8a44-7808c759562f/promote-to-doc "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:23,158 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/projects/01a2b57a-51a9-7ee9-8333-a0066d5d3b78/stickies "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:23,245 [INFO] [user=-] [httpx] [req=-] HTTP Request: POST http://test/api/v1/stickies/04b16312-b4d6-4716-a6ff-3cf4142a69de/promote-to-doc "HTTP/1.1 201 Created"
+👍 2026-12-26 22:10:23,313 [INFO] [user=-] [httpx] [req=-] HTTP Request: GET http://test/api/v1/projects/01a2b57a-51a9-7ee9-8333-a0066d5d3b78/stickies "HTTP/1.1 200 OK"
+PASSED
 
-============================= 11 passed in 16.61s ==============================
+============================= 11 passed in 16.90s ==============================
 EXIT=0
 $ /home/adamoutler/kanban/.venv/bin/coverage report -m
 Name                          Stmts   Miss Branch BrPart  Cover   Missing
 -------------------------------------------------------------------------
 kanban/api/v1/stickies.py        65      0      2      0   100%
-kanban/services/stickies.py     523     14    172     15    96%   171-172, 263->290, 624->628, 630->exit, 739, 932, 945->961, 966-973, 1291, 1312, 1343, 1362, 1435->1459, 1450, 1613
+kanban/services/stickies.py     523     14    172     15    96%   171-172, 263->290, 620->624, 626->exit, 735, 928, 941->957, 962-969, 1287, 1308, 1339, 1358, 1431->1455, 1446, 1609
 -------------------------------------------------------------------------
 TOTAL                           588     14    174     15    96%
 EXIT=0
-$ PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/pytest kanban/tests/api/test_sec_domain_008.py kanban/tests/api/test_feature_toggles_kan602.py -W error -v
+$ KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock KB_TEST_PGHOST=/tmp/kb-pgsock PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/pytest kanban/tests/api/test_sec_domain_008.py kanban/tests/api/test_feature_toggles_kan602.py -o log_cli=false -W error -v
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
 hypothesis profile 'default'
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-perf-stickies-a30200cb
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-kan916-e373514e
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
@@ -49,5 +183,5 @@ kanban/tests/api/test_feature_toggles_kan602.py::test_workspace_settings_feature
 kanban/tests/api/test_feature_toggles_kan602.py::test_project_inheritance_autocomplete_and_non_destructive_guards PASSED [ 87%]
 kanban/tests/api/test_feature_toggles_kan602.py::test_require_feature_direct_helpers PASSED [100%]
 
-============================== 8 passed in 8.63s ===============================
+============================== 8 passed in 8.24s ===============================
 EXIT=0
