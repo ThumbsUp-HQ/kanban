@@ -1,0 +1,12 @@
+BRANCH=feat/kan-918 BASE=dbbcbff03f10afd1d07cdd5f2fc085ce06e92649
+$ KB_TEST_DB_PREFIX=kb_kan918 uv run coverage run --branch --source=kanban/auth/mfa,kanban/api/v1 -m pytest -W error kanban/tests/api/test_auth_mfa_fail_closed.py kanban/tests/auth/test_aal2_policy.py kanban/tests/api/test_sec_auth_007.py kanban/tests/api/test_sec_auth_008.py kanban/tests/api/test_sec_auth_009.py kanban/tests/api/test_sec_auth_016.py kanban/tests/api/test_sec_auth_020.py kanban/tests/api/test_sec_domain_015.py kanban/tests/auth/test_totp.py kanban/tests/auth/test_recovery_codes.py kanban/tests/auth/test_websudo_sliding_aal2.py kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py -q && uv run coverage report --include="kanban/auth/mfa/policy.py,kanban/api/v1/auth_mfa.py" --show-missing
+........................................................................ [ 82%]
+...............                                                          [100%]
+87 passed in 67.93s (0:01:07)
+Name                        Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------
+kanban/api/v1/auth_mfa.py     377      9    122      7    96%   300->302, 340, 458-459, 519->521, 626-627, 657, 660-663, 807->809
+kanban/auth/mfa/policy.py     230      1    112      3    99%   197->199, 396, 578->580
+-----------------------------------------------------------------------
+TOTAL                         607     10    234     10    97%
+EXIT=0
