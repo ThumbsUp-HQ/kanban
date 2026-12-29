@@ -20,6 +20,7 @@ import {
   type IssueMoveResponse,
 } from './boardApi.ts';
 import { midpointRank } from './fractionalRank.ts';
+import { useBoardRealtimeActivity } from './useBoardRealtimeActivity.ts';
 import './board.css';
 
 export interface BoardViewProps {
@@ -176,6 +177,18 @@ export function BoardView({
     );
   }, [currentUserCapabilities]);
 
+  const {
+    activityByKey,
+    markLocalMove,
+    notifySweepComplete,
+    notifyArrivalComplete,
+  } = useBoardRealtimeActivity({
+    projectKey,
+    issues,
+    states,
+    realtimeClient: effectiveRealtimeClient,
+  });
+
   gates.useGateRealtimeSync({
     client: effectiveRealtimeClient,
     queryClient,
@@ -287,6 +300,7 @@ export function BoardView({
 
   const executeMove = useCallback(
     async (moveParams: IssueMoveParams) => {
+      markLocalMove(moveParams.issueKey);
       // Record card position before optimistic state shift
       const cardEl = document.querySelector<HTMLElement>(`[data-issue-key="${moveParams.issueKey}"]`);
       snapBack.recordPosition(moveParams.issueKey, cardEl);
@@ -356,7 +370,7 @@ export function BoardView({
         setLocalIssues(previousIssues);
       }
     },
-    [issues, moveMutation, onMoveSuccess, projectKey, queryClient, snapBack, states],
+    [issues, markLocalMove, moveMutation, onMoveSuccess, projectKey, queryClient, snapBack, states],
   );
 
   const handlePerformMove = useCallback(
@@ -572,6 +586,7 @@ export function BoardView({
     }
     const { params } = pendingHardWipMove;
     setPendingHardWipMove(null);
+    markLocalMove(params.issueKey);
 
     void executeMove({
       ...params,
@@ -623,6 +638,9 @@ export function BoardView({
               onStateTransition={handleCardStateTransition}
               projectStates={sortedStates}
               currentUserCapabilities={currentUserCapabilities}
+              liveActivityByKey={activityByKey}
+              onSweepComplete={notifySweepComplete}
+              onArrivalComplete={notifyArrivalComplete}
             />
           );
         })}

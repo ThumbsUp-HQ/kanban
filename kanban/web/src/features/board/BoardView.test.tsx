@@ -1189,4 +1189,227 @@ describe('BoardView Component', () => {
     );
     expect(screen.getByTestId('board-card-KAN-2').classList.contains('board-card--active')).toBe(false);
   });
+
+  it('KAN-920: renders live color wash sweep, micro-pill, and cross-column arrival without replaying after virtualized scroll', () => {
+    vi.useFakeTimers();
+    try {
+      const listeners = new Set<(event: unknown) => void>();
+      const mockRealtimeClient = {
+        onEvent: (cb: (event: unknown) => void) => {
+          listeners.add(cb);
+          return () => {
+            listeners.delete(cb);
+          };
+        },
+        subscribe: vi.fn(() => () => undefined),
+        isConnected: () => true,
+      };
+      const emit = (event: unknown) => {
+        for (const listener of listeners) {
+          listener(event);
+        }
+      };
+
+      const issues = generateIssues(40, 'st-todo');
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
+      });
+
+      const { container, rerender, unmount } = render(
+        <QueryClientProvider client={client}>
+          <BoardView
+            projectKey="KAN"
+            states={mockStates}
+            issues={issues}
+            realtimeClient={mockRealtimeClient as never}
+          />
+        </QueryClientProvider>,
+      );
+
+      // Emit remote comment event -> sweep seq=1 ('a') and micro-pill 'Comment'
+      act(() => {
+        emit({
+          id: 'evt-sweep-1',
+          channel: 'project:KAN',
+          type: 'comment.created',
+          payload: { issue_key: 'KAN-1', project_key: 'KAN', activity_event_type: 'COMMENT_CREATED' },
+        });
+      });
+
+      const sweepLayer = screen.getByTestId('board-card-sweep-KAN-1');
+      expect(sweepLayer.getAttribute('data-sweep-seq')).toBe('1');
+      expect(sweepLayer.getAttribute('data-sweep-phase')).toBe('a');
+      expect(screen.getByTestId('board-card-live-pill-KAN-1').textContent).toBe('Comment');
+      // Zero inline style attributes on cards, sweep layers, or pills
+      expect(
+        container.querySelectorAll(
+          '.board-card[style], .board-card-sweep-layer[style], .board-card-sweep-sheen[style], .board-card-live-pill[style]',
+        ).length,
+      ).toBe(0);
+
+      // Complete sweep via animationEnd
+      const sheen = sweepLayer.querySelector<HTMLElement>('.board-card-sweep-sheen');
+      if (!sheen) throw new Error('missing sheen');
+      act(() => {
+        const ev = Object.assign(new Event('animationend', { bubbles: true }), {
+          animationName: 'kb-card-sweep-a',
+        });
+        fireEvent(sheen, ev);
+      });
+      expect(screen.queryByTestId('board-card-sweep-KAN-1')).toBeNull();
+
+      // Virtualized scroll down (unmounts KAN-1) and scroll back up (remounts KAN-1): zero replay
+      const scrollArea = screen.getByTestId('scroll-area-st-todo');
+      act(() => {
+        scrollArea.scrollTop = 2400;
+        fireEvent.scroll(scrollArea);
+      });
+      act(() => {
+        scrollArea.scrollTop = 0;
+        fireEvent.scroll(scrollArea);
+      });
+      expect(screen.queryByTestId('board-card-sweep-KAN-1')).toBeNull();
+      expect(screen.getByTestId('board-card-live-pill-KAN-1').textContent).toBe('Comment');
+
+      // Cross-column move of KAN-2 into st-progress triggers arrival settle + animationEnd cleanup
+      rerender(
+        <QueryClientProvider client={client}>
+          <BoardView
+            projectKey="KAN"
+            states={mockStates}
+            issues={issues.map((it) => (it.key === 'KAN-2' ? { ...it, state_id: 'st-progress' } : it))}
+            realtimeClient={mockRealtimeClient as never}
+          />
+        </QueryClientProvider>,
+      );
+      const card2 = screen.getByTestId('board-card-KAN-2');
+      expect(card2.classList.contains('board-card--arrived')).toBe(true);
+      expect(card2.getAttribute('data-arrived')).toBe('true');
+      act(() => {
+        const ev = Object.assign(new Event('animationend', { bubbles: true }), {
+          animationName: 'kb-card-arrive',
+        });
+        fireEvent(card2, ev);
+      });
+      expect(card2.classList.contains('board-card--arrived')).toBe(false);
+
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('KAN-920: suppresses self-echo sweeps across Alt+Arrow, state btn, touch reorder, drag drop, and Hard WIP override', async () => {
+    vi.spyOn(boardApiModule, 'moveIssueApi').mockResolvedValue({
+      issue_key: 'KAN-1',
+      state_id: 'st-progress',
+      board_rank: 'rank-new',
+      rebalance_scheduled: false,
+    });
+
+    let capturedMonitor: MonitorArgs | null = null;
+    const mockMonitor: typeof monitorForElements = (args) => {
+      capturedMonitor = args;
+      return () => undefined;
+    };
+
+    const listeners = new Set<(event: unknown) => void>();
+    const mockRealtimeClient = {
+      onEvent: (cb: (event: unknown) => void) => {
+        listeners.add(cb);
+        return () => {
+          listeners.delete(cb);
+        };
+      },
+      subscribe: vi.fn(() => () => undefined),
+      isConnected: () => true,
+    };
+    const emit = (event: unknown) => {
+      for (const listener of listeners) {
+        listener(event);
+      }
+    };
+
+    const issues: BoardIssue[] = [
+      { id: 'i1', key: 'KAN-1', summary: 'Item 1', state_id: 'st-todo', board_rank: '01' },
+      { id: 'i2', key: 'KAN-2', summary: 'Item 2', state_id: 'st-todo', board_rank: '02' },
+      { id: 'i3', key: 'KAN-3', summary: 'Item 3', state_id: 'st-review', board_rank: '03' },
+      { id: 'i4', key: 'KAN-4', summary: 'Item 4', state_id: 'st-review', board_rank: '04' },
+      { id: 'i5', key: 'KAN-5', summary: 'Item 5', state_id: 'st-review', board_rank: '05' },
+      { id: 'i6', key: 'KAN-6', summary: 'Item 6', state_id: 'st-backlog', board_rank: '06' },
+    ];
+
+    renderWithClient(
+      <BoardView
+        projectKey="KAN"
+        states={mockStates}
+        issues={issues}
+        currentUserCapabilities={['ADMIN', 'TRANSITION']}
+        realtimeClient={mockRealtimeClient as never}
+        monitorFactory={mockMonitor}
+      />,
+    );
+
+    // 1. Alt+ArrowRight on KAN-1 -> self-echo suppressed
+    fireEvent.keyDown(screen.getByTestId('board-card-KAN-1'), { key: 'ArrowRight', altKey: true });
+    act(() => {
+      emit({
+        id: 'echo-kbd',
+        channel: 'project:KAN',
+        type: 'issue.transitioned',
+        payload: { issue_key: 'KAN-1', project_key: 'KAN', to_state_id: 'st-progress' },
+      });
+    });
+    expect(screen.queryByTestId('board-card-sweep-KAN-1')).toBeNull();
+
+    // 2. State button + Hard WIP override modal on KAN-2 -> self-echo suppressed
+    fireEvent.click(screen.getByTestId('board-card-state-btn-KAN-2'));
+    fireEvent.click(screen.getByRole('option', { name: 'In Review' }));
+    const textarea = screen.getByRole('textbox');
+    fireEvent.change(textarea, { target: { value: 'Urgent production override' } });
+    fireEvent.click(screen.getByRole('button', { name: /Override & move/i }));
+    await waitFor(() => {
+      expect(boardApiModule.moveIssueApi).toHaveBeenCalled();
+    });
+    act(() => {
+      emit({
+        id: 'echo-wip',
+        channel: 'project:KAN',
+        type: 'issue.transitioned',
+        payload: { issue_key: 'KAN-2', project_key: 'KAN', to_state_id: 'st-review' },
+      });
+    });
+    expect(screen.queryByTestId('board-card-sweep-KAN-2')).toBeNull();
+
+    // 3. Touch action button reorder on KAN-3 -> self-echo suppressed
+    fireEvent.click(screen.getByTestId('board-card-touch-action-KAN-3'));
+    fireEvent.click(screen.getByTestId('touch-state-option-st-done'));
+    act(() => {
+      emit({
+        id: 'echo-touch',
+        channel: 'project:KAN',
+        type: 'issue.moved',
+        payload: { issue_key: 'KAN-3', project_key: 'KAN', to_state_id: 'st-done' },
+      });
+    });
+    expect(screen.queryByTestId('board-card-sweep-KAN-3')).toBeNull();
+
+    // 4. Pragmatic DnD drag-drop on KAN-6 -> self-echo suppressed
+    act(() => {
+      capturedMonitor?.onDrop?.({
+        source: { data: { type: 'card', issueKey: 'KAN-6' } },
+        location: { current: { dropTargets: [{ data: { type: 'column', stateId: 'st-todo' } }] } },
+      } as never);
+    });
+    act(() => {
+      emit({
+        id: 'echo-dnd',
+        channel: 'project:KAN',
+        type: 'issue.moved',
+        payload: { issue_key: 'KAN-6', project_key: 'KAN', to_state_id: 'st-todo' },
+      });
+    });
+    expect(screen.queryByTestId('board-card-sweep-KAN-6')).toBeNull();
+  });
 });

@@ -1,0 +1,40 @@
+VITEST_PASSED: 7 test files, 103 passed, 0 failed | coverage: 99.63% stmts, 95.11% branch, 99.30% funcs, 99.87% lines
+# [PASSED] pnpm --dir kanban/web test:coverage useBoardRealtimeActivity BoardView BoardCard BoardColumn BoardGateLifecycle (EXIT=0)
+
+> @kanban/web@0.1.0 test:coverage /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/kanban/web
+> vitest run --coverage useBoardRealtimeActivity BoardView BoardCard BoardColumn BoardGateLifecycle
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/board/__tests__/useBoardRealtimeActivity.test.tsx (7 tests) 86ms
+ ✓ src/features/board/BoardColumn.test.tsx (13 tests) 314ms
+ ✓ src/features/board/__tests__/BoardCardColorCodes.test.tsx (10 tests) 357ms
+ ✓ src/features/board/__tests__/BoardCardQuickMove.test.tsx (14 tests) 436ms
+ ✓ src/features/board/BoardCard.test.tsx (20 tests) 578ms
+ ✓ src/features/board/__tests__/BoardGateLifecycle.test.tsx (14 tests) 664ms
+ ✓ src/features/board/BoardView.test.tsx (25 tests) 1695ms
+
+ Test Files  7 passed (7)
+      Tests  103 passed (103)
+   Start at  19:22:47
+   Duration  3.29s (environment 43%, tests 32%, import 17%, transform 5%, worker 2%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   99.63 |    95.11 |    99.3 |   99.87 |                   
+ BoardCard.tsx     |     100 |    94.52 |     100 |     100 | ...52,641,678-680 
+ BoardColumn.tsx   |     100 |      100 |     100 |     100 |                   
+ BoardView.tsx     |   99.58 |    95.21 |     100 |     100 | ...45,400,411-419 
+ ...imeActivity.ts |   99.41 |    94.91 |   97.05 |    99.7 | 137               
+-------------------|---------|----------|---------|---------|-------------------
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+
+GATE_PASSED: vitest_board_suite EXIT=0

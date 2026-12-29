@@ -7,6 +7,13 @@ import {
 import { BoardCard, getCardDragData, getCardDropData } from './BoardCard.tsx';
 import type { BoardIssue, BoardPriority } from './boardApi.ts';
 
+function fireAnimationEnd(el: Element, animationName: string, eventType: 'animationend' | 'webkitAnimationEnd' = 'animationend'): void {
+  const ev = Object.assign(new Event(eventType, { bubbles: true }), {
+    animationName,
+  });
+  fireEvent(el, ev);
+}
+
 const baseIssue: BoardIssue = {
   id: 'iss-1',
   key: 'KAN-142',
@@ -87,6 +94,11 @@ describe('BoardCard Component', () => {
     );
 
     const card = screen.getByTestId('board-card-KAN-142');
+    const stateBtn = screen.getByTestId('board-card-state-btn-KAN-142');
+
+    // Enter on child button does not trigger card open peek
+    fireEvent.keyDown(stateBtn, { key: 'Enter' });
+    expect(onOpenPeek).not.toHaveBeenCalled();
 
     fireEvent.keyDown(card, { key: 'Enter' });
     expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
@@ -454,11 +466,15 @@ describe('BoardCard Component', () => {
       expect(card.getAttribute('data-flip-direction')).toBe('forward');
 
       // Child animationEnd bubbling does NOT clear flipping prematurely
-      fireEvent.animationEnd(summaryLink);
+      fireAnimationEnd(summaryLink, 'kb-board-card-flip-y');
       expect(card.className).toContain('board-card--flipping-forward');
 
-      // Self animationEnd clears flipping
-      fireEvent.animationEnd(card);
+      // Non-flip animationEnd (e.g. arrival or unrelated) does NOT clear flipping
+      fireAnimationEnd(card, 'kb-card-arrive');
+      expect(card.className).toContain('board-card--flipping-forward');
+
+      // Self flip animationEnd clears flipping
+      fireAnimationEnd(card, 'kb-board-card-flip-y');
       expect(card.className).not.toContain('board-card--flipping');
       expect(card.getAttribute('data-flip-direction')).toBeNull();
 
@@ -467,14 +483,14 @@ describe('BoardCard Component', () => {
       fireEvent.click(keyLink);
       expect(onOpenPeek).toHaveBeenCalledTimes(1);
       expect(card.className).toContain('board-card--flipping-forward');
-      fireEvent.animationEnd(card);
+      fireAnimationEnd(card, 'kb-board-card-flip-y');
       expect(card.className).not.toContain('board-card--flipping');
 
       onOpenPeek.mockClear();
       fireEvent.click(summaryLink);
       expect(onOpenPeek).toHaveBeenCalledTimes(1);
       expect(card.className).toContain('board-card--flipping-forward');
-      fireEvent.animationEnd(card);
+      fireAnimationEnd(card, 'kb-board-card-flip-y');
       expect(card.className).not.toContain('board-card--flipping');
 
       // 3. Enter and Space keydown
@@ -482,7 +498,7 @@ describe('BoardCard Component', () => {
       fireEvent.keyDown(card, { key: 'Enter' });
       expect(onOpenPeek).toHaveBeenCalledTimes(1);
       expect(card.className).toContain('board-card--flipping-forward');
-      fireEvent.animationEnd(card);
+      fireAnimationEnd(card, 'kb-board-card-flip-y');
       expect(card.className).not.toContain('board-card--flipping');
 
       onOpenPeek.mockClear();
@@ -490,7 +506,7 @@ describe('BoardCard Component', () => {
       expect(onOpenPeek).toHaveBeenCalledTimes(1);
       expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
       expect(card.className).toContain('board-card--flipping-forward');
-      fireEvent.animationEnd(card);
+      fireAnimationEnd(card, 'kb-board-card-flip-y');
       expect(card.className).not.toContain('board-card--flipping');
     });
 
@@ -518,7 +534,7 @@ describe('BoardCard Component', () => {
       expect(card.className).toContain('board-card--flipping-reverse');
       expect(card.getAttribute('data-flip-direction')).toBe('reverse');
       expect(document.activeElement).toBe(card);
-      fireEvent.animationEnd(card);
+      fireAnimationEnd(card, 'kb-board-card-flip-y-reverse');
       expect(card.className).not.toContain('board-card--flipping-reverse');
       expect(card.getAttribute('data-flip-direction')).toBeNull();
 
@@ -528,27 +544,27 @@ describe('BoardCard Component', () => {
       expect(onOpenPeek).toHaveBeenCalledWith(null);
       expect(card.className).toContain('board-card--flipping-reverse');
       expect(document.activeElement).toBe(card);
-      fireEvent.animationEnd(card);
+      fireAnimationEnd(card, 'kb-board-card-flip-y-reverse');
 
       onOpenPeek.mockClear();
       fireEvent.click(summaryLink);
       expect(onOpenPeek).toHaveBeenCalledWith(null);
       expect(card.className).toContain('board-card--flipping-reverse');
       expect(document.activeElement).toBe(card);
-      fireEvent.animationEnd(card);
+      fireAnimationEnd(card, 'kb-board-card-flip-y-reverse');
 
       // 3. Active card Enter and Space keydown
       onOpenPeek.mockClear();
       fireEvent.keyDown(card, { key: 'Enter' });
       expect(onOpenPeek).toHaveBeenCalledWith(null);
       expect(card.className).toContain('board-card--flipping-reverse');
-      fireEvent.animationEnd(card);
+      fireAnimationEnd(card, 'kb-board-card-flip-y-reverse');
 
       onOpenPeek.mockClear();
       fireEvent.keyDown(card, { key: ' ' });
       expect(onOpenPeek).toHaveBeenCalledWith(null);
       expect(card.className).toContain('board-card--flipping-reverse');
-      fireEvent.animationEnd(card);
+      fireAnimationEnd(card, 'kb-board-card-flip-y-reverse');
     });
 
     it('clears peek URL with suppressAutoPeek when active card is clicked without onOpenPeek (KAN-581)', () => {
@@ -657,6 +673,129 @@ describe('BoardCard Component', () => {
       expect(card.className).not.toContain('board-card--active');
       expect(card.getAttribute('data-active')).toBeNull();
       expect(card.getAttribute('aria-current')).toBeNull();
+    });
+  });
+
+  describe('Live Activity Sweep, Micro-Pill & Arrival Guard (KAN-920)', () => {
+    it('renders sweep layer, micro-pill, and arrival class with zero inline style attributes and routes animationEnd by animationName', () => {
+      const onSweepComplete = vi.fn();
+      const onArrivalComplete = vi.fn();
+      const onOpenPeek = vi.fn();
+
+      const { container, rerender } = render(
+        <BoardCard
+          issue={baseIssue}
+          stateGroup="started"
+          onOpenPeek={onOpenPeek}
+          onSweepComplete={onSweepComplete}
+          onArrivalComplete={onArrivalComplete}
+          liveActivity={{
+            sweepSeq: 1,
+            sweepPhase: 'a',
+            tint: 'gate_approved',
+            pillLabel: 'Gate passed',
+            arrived: true,
+            isTtlActive: true,
+          }}
+        />,
+      );
+
+      const card = screen.getByTestId('board-card-KAN-142');
+      const sweepLayer = screen.getByTestId('board-card-sweep-KAN-142');
+      const sheen = sweepLayer.querySelector<HTMLElement>('.board-card-sweep-sheen');
+      if (!sheen) throw new Error('missing sheen');
+      const pill = screen.getByTestId('board-card-live-pill-KAN-142');
+
+      expect(card.className).toContain('board-card--sweep-tint-gate-approved');
+      expect(card.className).toContain('board-card--arrived');
+      expect(card.getAttribute('data-arrived')).toBe('true');
+      expect(sweepLayer.getAttribute('data-sweep-seq')).toBe('1');
+      expect(sweepLayer.getAttribute('data-sweep-phase')).toBe('a');
+      expect(sweepLayer.getAttribute('data-sweep-tint')).toBe('gate_approved');
+      expect(sheen.className).toContain('board-card-sweep-sheen--a');
+      expect(pill.textContent).toBe('Gate passed');
+      expect(pill.className).toContain('board-card-live-pill--gate-approved');
+
+      // Zero inline style attributes on card, sweep layer, sheen, or live pill
+      expect(container.querySelectorAll('.board-card[style], .board-card-sweep-layer[style], .board-card-sweep-sheen[style], .board-card-live-pill[style]').length).toBe(0);
+
+      // Start a flip and verify sweep/arrival animationEnd does NOT clear flipDirection
+      fireEvent.click(card);
+      expect(card.className).toContain('board-card--flipping-forward');
+      // Arrival class is suppressed while flipping
+      expect(card.className).not.toContain('board-card--arrived');
+
+      // Non-matching sheen animationName does not notify sweep completion
+      fireAnimationEnd(sheen, 'unrelated');
+      expect(onSweepComplete).not.toHaveBeenCalled();
+
+      // Matching sweep animationEnd notifies onSweepComplete and keeps flip active
+      fireAnimationEnd(sheen, 'kb-card-sweep-a');
+      expect(onSweepComplete).toHaveBeenCalledWith('KAN-142', 1);
+      expect(card.className).toContain('board-card--flipping-forward');
+
+      // Arrival animationEnd calls onArrivalComplete without clearing flip
+      fireAnimationEnd(card, 'kb-card-arrive');
+      expect(onArrivalComplete).toHaveBeenCalledWith('KAN-142');
+      expect(card.className).toContain('board-card--flipping-forward');
+
+      // Flip animationEnd clears flip
+      fireAnimationEnd(card, 'kb-board-card-flip-y');
+      expect(card.className).not.toContain('board-card--flipping-forward');
+
+      // Alternating phase b renders kb-card-sweep-b class and preserves active card distinguishability
+      rerender(
+        <BoardCard
+          issue={baseIssue}
+          stateGroup="started"
+          isActive={true}
+          onSweepComplete={onSweepComplete}
+          liveActivity={{
+            sweepSeq: 2,
+            sweepPhase: 'b',
+            tint: 'gate_rejected',
+            pillLabel: 'Gate vetoed - Moved to Todo',
+            arrived: false,
+            isTtlActive: true,
+          }}
+        />,
+      );
+      expect(card.className).toContain('board-card--active');
+      expect(card.className).toContain('board-card--sweep-tint-gate-rejected');
+      expect(screen.getByTestId('board-card-sweep-KAN-142').querySelector('.board-card-sweep-sheen--b')).not.toBeNull();
+      expect(screen.getByTestId('board-card-live-pill-KAN-142').textContent).toBe('Gate vetoed - Moved to Todo');
+
+      // Exercise React synthetic onAnimationEnd path (webkitAnimationEnd in jsdom) for sheen, arrival, and flip
+      onSweepComplete.mockClear();
+      onArrivalComplete.mockClear();
+      const sheenB = screen.getByTestId('board-card-sweep-KAN-142').querySelector<HTMLElement>('.board-card-sweep-sheen');
+      if (!sheenB) throw new Error('missing sheenB');
+      fireAnimationEnd(sheenB, 'kb-card-sweep-b', 'webkitAnimationEnd');
+      expect(onSweepComplete).toHaveBeenCalledWith('KAN-142', 2);
+
+      rerender(
+        <BoardCard
+          issue={baseIssue}
+          stateGroup="started"
+          isActive={false}
+          onOpenPeek={onOpenPeek}
+          onArrivalComplete={onArrivalComplete}
+          liveActivity={{
+            sweepSeq: null,
+            sweepPhase: null,
+            tint: 'update',
+            pillLabel: null,
+            arrived: true,
+            isTtlActive: false,
+          }}
+        />,
+      );
+      fireAnimationEnd(card, 'kb-card-arrive', 'webkitAnimationEnd');
+      expect(onArrivalComplete).toHaveBeenCalledWith('KAN-142');
+      fireEvent.click(card);
+      expect(card.className).toContain('board-card--flipping-forward');
+      fireAnimationEnd(card, 'kb-board-card-flip-y', 'webkitAnimationEnd');
+      expect(card.className).not.toContain('board-card--flipping-forward');
     });
   });
 });

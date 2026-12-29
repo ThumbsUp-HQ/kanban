@@ -1,0 +1,40 @@
+ALL_GATES_PASSED: typecheck=0 lint=0 build=0 no_dashes=0 secret_scan=0
+# [PASSED] pnpm --dir kanban/web typecheck (EXIT=0)
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/kanban/web
+> tsc -b --noEmit
+GATE_PASSED: typecheck EXIT=0
+
+# [PASSED] pnpm --dir kanban/web lint (EXIT=0)
+> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/kanban/web
+> eslint . --max-warnings 0
+GATE_PASSED: lint EXIT=0
+
+# [PASSED] pnpm --dir kanban/web build (EXIT=0)
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/kanban/web
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 835 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             1.10 kB │ gzip:     0.57 kB
+dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
+dist/assets/index-B4WVxaTl.css            947.86 kB │ gzip:   132.97 kB
+dist/assets/index-W6KyStew.js           3,713.14 kB │ gzip: 1,019.11 kB
+
+✓ built in 1.37s
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+GATE_PASSED: build EXIT=0
+
+# [PASSED] python3 scripts/check_no_dashes.py --all (EXIT=0)
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+GATE_PASSED: no_dashes EXIT=0
+
+# [PASSED] python3 scripts/ci/secret_scan_gate.py --full-history (EXIT=0)
+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+GATE_PASSED: secret_scan EXIT=0

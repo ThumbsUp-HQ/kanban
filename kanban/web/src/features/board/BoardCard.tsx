@@ -13,6 +13,7 @@ import { useTouchDragSensor } from '../views/useTouchDragSensor.ts';
 import { TouchReorderPopover } from '../views/TouchReorderPopover.tsx';
 import type { IssueItem } from '../views/viewsApi.ts';
 import type { BoardAssignee, BoardIssue, BoardPriority, BoardWorkflowState, StateGroup } from './boardApi.ts';
+import type { CardLiveVisualState } from './useBoardRealtimeActivity.ts';
 
 export interface BoardCardProps {
   issue: BoardIssue;
@@ -35,6 +36,9 @@ export interface BoardCardProps {
   columnP85AgeHours?: number | undefined;
   ageInCurrentStateHours?: number | undefined;
   isAgingWarning?: boolean | undefined;
+  liveActivity?: CardLiveVisualState | undefined;
+  onSweepComplete?: ((issueKey: string, seq: number) => void) | undefined;
+  onArrivalComplete?: ((issueKey: string) => void) | undefined;
 }
 
 export function getCardDragData(issue: BoardIssue) {
@@ -117,6 +121,9 @@ export function BoardCard({
   columnP85AgeHours,
   ageInCurrentStateHours,
   isAgingWarning,
+  liveActivity,
+  onSweepComplete,
+  onArrivalComplete,
 }: BoardCardProps): JSX.Element {
   const cardRef = useRef<HTMLDivElement | null>(null);
   const isGatePending = issue.gate_status === 'pending' || Boolean(issue.pending_gate);
@@ -195,6 +202,28 @@ export function BoardCard({
     }
   };
 
+  const sweepSeq = liveActivity?.sweepSeq ?? null;
+  const sweepPhase = liveActivity?.sweepPhase ?? null;
+  const liveTint = liveActivity?.tint ?? null;
+  const livePillLabel = liveActivity?.pillLabel ?? null;
+  const isLiveTtlActive = Boolean(liveActivity?.isTtlActive);
+
+  const liveActivityRef = useRef({
+    issueKey: issue.key,
+    sweepSeq,
+    onSweepComplete,
+    onArrivalComplete,
+  });
+
+  useEffect(() => {
+    liveActivityRef.current = {
+      issueKey: issue.key,
+      sweepSeq,
+      onSweepComplete,
+      onArrivalComplete,
+    };
+  }, [issue.key, sweepSeq, onSweepComplete, onArrivalComplete]);
+
   // Synchronize custom state color accent on card container (KAN-383)
   useLayoutEffect(() => {
     const el = cardRef.current;
@@ -233,8 +262,19 @@ export function BoardCard({
     });
 
     const onNativeAnimationEnd = (e: Event): void => {
-      if (e.target === e.currentTarget) {
+      const animName = (e as AnimationEvent).animationName || '';
+      if (e.target === e.currentTarget && animName.startsWith('kb-board-card-flip')) {
         setFlipDirection(null);
+      } else if (e.target === e.currentTarget && animName === 'kb-card-arrive') {
+        liveActivityRef.current.onArrivalComplete?.(liveActivityRef.current.issueKey);
+      } else if (
+        animName.startsWith('kb-card-sweep') &&
+        liveActivityRef.current.sweepSeq !== null
+      ) {
+        liveActivityRef.current.onSweepComplete?.(
+          liveActivityRef.current.issueKey,
+          liveActivityRef.current.sweepSeq,
+        );
       }
     };
     el.addEventListener('animationend', onNativeAnimationEnd);
@@ -334,9 +374,15 @@ export function BoardCard({
   const handleAnimationEnd = (
     e: React.AnimationEvent<HTMLDivElement>,
   ): void => {
-    /* v8 ignore next 3 */
+    const nativeAnimName =
+      (e.nativeEvent as unknown as { animationName?: string }).animationName ?? '';
+    const animName = e.animationName.length > 0 ? e.animationName : nativeAnimName;
     if (e.target === e.currentTarget) {
-      setFlipDirection(null);
+      if (animName.startsWith('kb-board-card-flip')) {
+        setFlipDirection(null);
+      } else if (animName === 'kb-card-arrive') {
+        onArrivalComplete?.(issue.key);
+      }
     }
   };
 
@@ -348,12 +394,25 @@ export function BoardCard({
         ? 'board-card--flipping-forward'
         : '';
 
+  const showArrived = Boolean(
+    liveActivity?.arrived &&
+      !isDragging &&
+      !isTouchLifted &&
+      !activeFlipDirection,
+  );
+  const tintSlug = liveTint ? liveTint.replace('_', '-') : null;
+  const sweepTintClass =
+    tintSlug && (sweepSeq !== null || isLiveTtlActive)
+      ? `board-card--sweep-tint-${tintSlug}`
+      : '';
+  const arrivedClass = showArrived ? 'board-card--arrived' : '';
+
   return (
     <div
       ref={cardRef}
       role="button"
       tabIndex={0}
-      className={`board-card board-card--state-${stateGroup} ${isGatePending ? 'board-card--pending-gate' : ''} ${isTouchLifted ? 'board-card--touch-lifted' : ''} ${isActive ? 'board-card--active' : ''} ${flipClassName}`}
+      className={`board-card board-card--state-${stateGroup} ${isGatePending ? 'board-card--pending-gate' : ''} ${isTouchLifted ? 'board-card--touch-lifted' : ''} ${isActive ? 'board-card--active' : ''} ${flipClassName} ${sweepTintClass} ${arrivedClass}`}
       data-testid={`board-card-${issue.key}`}
       data-issue-key={issue.key}
       data-state-group={stateGroup}
@@ -364,6 +423,7 @@ export function BoardCard({
       data-dragging={isDragging ? 'true' : undefined}
       data-active={isActive ? 'true' : undefined}
       data-flip-direction={activeFlipDirection ?? undefined}
+      data-arrived={showArrived ? 'true' : undefined}
       aria-current={isActive ? 'true' : undefined}
       aria-expanded={isActive ? 'true' : 'false'}
       data-drop-target={dropEdge ?? undefined}
@@ -374,6 +434,29 @@ export function BoardCard({
       aria-label={`${issue.key} ${issue.summary}`.trim()}
       {...touchHandlers}
     >
+      {sweepSeq !== null && sweepPhase !== null && (
+        <div
+          className="board-card-sweep-layer"
+          aria-hidden="true"
+          data-testid={`board-card-sweep-${issue.key}`}
+          data-sweep-seq={String(sweepSeq)}
+          data-sweep-phase={sweepPhase}
+          data-sweep-tint={liveTint ?? 'update'}
+        >
+          <div
+            className={`board-card-sweep-sheen board-card-sweep-sheen--${sweepPhase}`}
+            onAnimationEnd={(e) => {
+              const nativeAnimName =
+                (e.nativeEvent as unknown as { animationName?: string }).animationName ?? '';
+              const animName = e.animationName.length > 0 ? e.animationName : nativeAnimName;
+              if (animName.startsWith('kb-card-sweep')) {
+                e.stopPropagation();
+                onSweepComplete?.(issue.key, sweepSeq);
+              }
+            }}
+          />
+        </div>
+      )}
       <div className="board-card-top">
         <a
           href={canonicalHref}
@@ -589,6 +672,16 @@ export function BoardCard({
             setIsTouchPopoverOpen(false);
           }}
         />
+      )}
+      {livePillLabel && (
+        <span
+          className={`board-card-live-pill ${tintSlug ? `board-card-live-pill--${tintSlug}` : ''}`}
+          data-testid={`board-card-live-pill-${issue.key}`}
+          data-live-tint={liveTint ?? 'update'}
+          aria-hidden="true"
+        >
+          {livePillLabel}
+        </span>
       )}
     </div>
   );
