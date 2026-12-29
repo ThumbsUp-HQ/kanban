@@ -156,10 +156,12 @@ def export_production_bundle(
         secrets_dir / "postgres_kanban_app_password.txt",
         secrets_dir / "postgres_kanban_migrator_password.txt",
         secrets_dir / "postgres_kanban_relay_password.txt",
+        secrets_dir / "postgres_kanban_agent_runtime_password.txt",
         secrets_dir / "valkey_server_acl.txt",
         secrets_dir / "kanban_app_password.txt",
         secrets_dir / "kanban_migrator_password.txt",
         secrets_dir / "kanban_relay_password.txt",
+        secrets_dir / "kanban_agent_runtime_password.txt",
         secrets_dir / "agent_runtime_key.txt",
         secrets_dir / "valkey_acl.txt",
         secrets_dir / "mcp_gateway_key.txt",
@@ -196,6 +198,7 @@ def export_production_bundle(
     fresh_app_password = _generate_secret_b64url()
     fresh_migrator_password = _generate_secret_b64url()
     fresh_relay_password = _generate_secret_b64url()
+    fresh_agent_runtime_password = _generate_secret_b64url()
     fresh_session_key_b64 = _generate_secret_b64url()
     fresh_valkey_password = _generate_secret_b64url()
     valkey_acl_line = f"user default on >{fresh_valkey_password} ~* &* +@all"
@@ -221,10 +224,12 @@ def export_production_bundle(
         fresh_app_password,
         fresh_migrator_password,
         fresh_relay_password,
+        fresh_agent_runtime_password,
         valkey_acl_line,
         fresh_app_password,
         fresh_migrator_password,
         fresh_relay_password,
+        fresh_agent_runtime_password,
         agent_service_key_b64,
         valkey_acl_line,
         mcp_gateway_key_b64,

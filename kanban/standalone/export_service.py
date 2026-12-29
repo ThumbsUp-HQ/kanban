@@ -539,6 +539,8 @@ services:
       KANBAN_DB_NAME: "kanban"
       KANBAN_DB_USER: "kanban_app"
       KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_app_password"
+      KANBAN_AGENT_RUNTIME_DB_USER: "kanban_agent_runtime"
+      KANBAN_AGENT_RUNTIME_PASSWORD_FILE: "/run/secrets/kanban_agent_runtime_password"
       KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
       KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
       KANBAN_AUTH_PEPPER_FILE: "/run/secrets/auth_pepper"
@@ -561,6 +563,7 @@ services:
         condition: service_healthy
     secrets:
       - kanban_app_password
+      - kanban_agent_runtime_password
       - valkey_acl
       - master_kek
       - auth_pepper
@@ -748,6 +751,7 @@ services:
       KANBAN_DB_PASSWORD_FILE: "/run/secrets/postgres_kanban_app_password"
       KANBAN_MIGRATOR_PASSWORD_FILE: "/run/secrets/postgres_kanban_migrator_password"
       KANBAN_RELAY_PASSWORD_FILE: "/run/secrets/postgres_kanban_relay_password"
+      KANBAN_AGENT_RUNTIME_PASSWORD_FILE: "/run/secrets/postgres_kanban_agent_runtime_password"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./init-db-roles.sh:/docker-entrypoint-initdb.d/01-kanban-roles.sh:ro
@@ -756,6 +760,7 @@ services:
       - postgres_kanban_app_password
       - postgres_kanban_migrator_password
       - postgres_kanban_relay_password
+      - postgres_kanban_agent_runtime_password
     networks:
       - data_net
     healthcheck:
@@ -821,6 +826,8 @@ secrets:
     file: ./secrets/postgres_kanban_migrator_password.txt
   postgres_kanban_relay_password:
     file: ./secrets/postgres_kanban_relay_password.txt
+  postgres_kanban_agent_runtime_password:
+    file: ./secrets/postgres_kanban_agent_runtime_password.txt
   valkey_server_acl:
     file: ./secrets/valkey_server_acl.txt
   kanban_app_password:
@@ -829,6 +836,8 @@ secrets:
     file: ./secrets/kanban_migrator_password.txt
   kanban_relay_password:
     file: ./secrets/kanban_relay_password.txt
+  kanban_agent_runtime_password:
+    file: ./secrets/kanban_agent_runtime_password.txt
   valkey_acl:
     file: ./secrets/valkey_acl.txt
   master_kek:
@@ -861,9 +870,11 @@ volumes:
 # keys in .env; populate mode-0600/0400 per-UID files under ./secrets/*.txt:
 #   - UID 999:999 (postgres/valkey): postgres_password.txt,
 #     postgres_kanban_app_password.txt, postgres_kanban_migrator_password.txt,
-#     postgres_kanban_relay_password.txt, valkey_server_acl.txt
+#     postgres_kanban_relay_password.txt,
+#     postgres_kanban_agent_runtime_password.txt, valkey_server_acl.txt
 #   - UID 65532:65532 (app services): kanban_app_password.txt,
-#     kanban_migrator_password.txt, kanban_relay_password.txt, valkey_acl.txt,
+#     kanban_migrator_password.txt, kanban_relay_password.txt,
+#     kanban_agent_runtime_password.txt, valkey_acl.txt,
 #     master_kek.txt, auth_pepper.txt, session_hmac_key.txt,
 #     agent_runtime_key.txt, mcp_gateway_key.txt
 #
@@ -931,7 +942,12 @@ vk_acl = f'user default on >{vk_pw} ~* &* +@all\\n'
 open('secrets/valkey_acl.txt', 'w').write(vk_acl)
 open('secrets/valkey_server_acl.txt', 'w').write(vk_acl)
 open('secrets/postgres_password.txt', 'w').write(secrets.token_hex(24) + '\\n')
-for name in ('kanban_app_password', 'kanban_migrator_password', 'kanban_relay_password'):
+for name in (
+    'kanban_app_password',
+    'kanban_migrator_password',
+    'kanban_relay_password',
+    'kanban_agent_runtime_password',
+):
     pw = secrets.token_hex(24) + '\\n'
     open(f'secrets/{name}.txt', 'w').write(pw)
     open(f'secrets/postgres_{name}.txt', 'w').write(pw)
@@ -971,7 +987,8 @@ docker compose exec postgres pg_isready -U postgres -d kanban
 docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d kanban \
   -v app_pw="${KANBAN_APP_DB_PASSWORD}" \
   -v migrator_pw="${KANBAN_MIGRATOR_DB_PASSWORD}" \
-  -v relay_pw="${KANBAN_RELAY_DB_PASSWORD}" <<'EOSQL'
+  -v relay_pw="${KANBAN_RELAY_DB_PASSWORD}" \
+  -v agent_rt_pw="${KANBAN_AGENT_RUNTIME_DB_PASSWORD}" <<'EOSQL'
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_migrator') THEN
     CREATE ROLE kanban_migrator LOGIN;
@@ -982,6 +999,9 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_relay') THEN
     CREATE ROLE kanban_relay LOGIN;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime') THEN
+    CREATE ROLE kanban_agent_runtime LOGIN;
+  END IF;
 END $$;
 ALTER ROLE kanban_migrator
   NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION BYPASSRLS PASSWORD :'migrator_pw';
@@ -989,6 +1009,9 @@ ALTER ROLE kanban_app
   NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'app_pw';
 ALTER ROLE kanban_relay
   NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'relay_pw';
+ALTER ROLE kanban_agent_runtime
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD :'agent_rt_pw';
+ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on;
 EOSQL
 
 # Restore database, attachments, and entity icons from .kbbak (or pg_restore for .kbkp)

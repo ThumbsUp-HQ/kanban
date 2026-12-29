@@ -1379,3 +1379,140 @@ async def test_worker_helpers_and_payload_proof_fallback() -> None:
         reg_missing = HarnessRegistry(register_defaults=True)
         assert reg_missing.get("cli_pipe") is None
         assert reg_missing.get("remote_runner") is None
+
+
+@pytest.mark.asyncio
+async def test_gate_worker_runner_principal_fallback() -> None:
+    """Verify start_gate_worker forwards secret pool and _resolve_workspace_and_admin fallback."""
+    ws_id = uuid.uuid4()
+    rt_id = uuid.uuid4()
+    app = MagicMock()
+    app.state.db_session_factory = MagicMock()
+    secret_sf = MagicMock()
+    app.state.agent_runtime_session_factory = secret_sf
+    app.state.kek_provider = MagicMock()
+
+    with patch.object(GateWorkerRunner, "run", new=AsyncMock()):
+        task, stop_event = await start_gate_worker(app)
+        stop_event.set()
+        await asyncio.gather(task, return_exceptions=True)
+
+    mock_conn = AsyncMock()
+    res_ws = MagicMock()
+    res_ws.scalar.return_value = ws_id
+    res_no_admin = MagicMock()
+    res_no_admin.first.return_value = None
+    res_fb = MagicMock()
+    res_fb.scalar_one_or_none.return_value = rt_id
+    mock_conn.execute.side_effect = [res_ws, res_no_admin, res_fb]
+
+    class _ConnCtx:
+        async def __aenter__(self) -> AsyncMock:
+            return mock_conn
+
+        async def __aexit__(self, *args: object) -> None:
+            pass
+
+    mock_sf = MagicMock()
+    mock_sf.engine = MagicMock()
+    mock_sf.engine.connect.return_value = _ConnCtx()
+    runner = GateWorkerRunner(session_factory=mock_sf, secret_session_factory=secret_sf)
+    resolved_ws, resolved_admin = await runner._resolve_workspace_and_admin()  # noqa: SLF001
+    assert resolved_ws == ws_id
+    assert resolved_admin == rt_id
+
+
+@pytest.mark.asyncio
+async def test_gate_worker_runner_agent_runtime_pool_and_zeroize() -> None:
+    """Verify _load_entities forwards secret_session_factory, svc-agent-runtime, and zeroizes."""
+    ws_id = uuid.uuid4()
+    rt_id = uuid.uuid4()
+    secret_sf = MagicMock()
+    exec_id = uuid.uuid4()
+    hook_id = uuid.uuid4()
+    cfg_id = uuid.uuid4()
+    agent_def_id = uuid.uuid4()
+    mock_exec = MagicMock(
+        id=exec_id,
+        issue_id=None,
+        project_id=uuid.uuid4(),
+        from_state_id=uuid.uuid4(),
+        to_state_id=uuid.uuid4(),
+        invoking_principal_id=uuid.uuid4(),
+    )
+    mock_hook = MagicMock(
+        id=hook_id,
+        agent_definition_id=agent_def_id,
+        allowed_mutable_fields=(),
+    )
+    mock_agent = MagicMock(
+        slug="live-openai",
+        harness_kind="in_app_sdk",
+        provider_kind="openai",
+        model_id="gpt-4o",
+        timeout_ms=30000,
+        repo_access_mode="none",
+        cli_binary_allowlist_id=None,
+        system_instructions_md="Check",
+        mcp_allowed_tools=[],
+        reality_checker=False,
+    )
+    mock_cfg = MagicMock(
+        spec=AIProviderConfig,
+        id=cfg_id,
+        workspace_id=ws_id,
+        provider_kind="openai",
+        base_url="https://api.openai.com/v1",
+        is_enabled=True,
+        model_allowlist=["gpt-4o"],
+        settings_json={},
+        dek_kid="kek-v1",
+    )
+    sess = AsyncMock()
+    sess.info = {}
+    sess.get.side_effect = lambda cls, _k: (
+        mock_exec
+        if cls is WorkflowTransitionExecution
+        else (
+            mock_hook
+            if cls is WorkflowTransitionHook
+            else (mock_agent if cls is AgentDefinition else None)
+        )
+    )
+    prov_res = MagicMock()
+    prov_res.scalar_one_or_none.return_value = mock_cfg
+    rt_res = MagicMock()
+    rt_res.scalar_one_or_none.return_value = rt_id
+    sess.execute.side_effect = [prov_res, rt_res]
+
+    buf = bytearray(b"ephemeral-gate-secret")
+    captured_svc_kwargs: list[object] = []
+    captured_rls_ctxs: list[object] = []
+
+    class _FakeAIConfigSvc:
+        def __init__(self, _s: object, **kw: object) -> None:
+            captured_svc_kwargs.append(kw.get("secret_session_factory"))
+
+        async def unwrap_api_key(self, *_a: object, **kw: object) -> bytearray:
+            captured_rls_ctxs.append(kw.get("rls_context"))
+            return buf
+
+    runner2 = GateWorkerRunner(
+        session_factory=MockSessionFactory(sess),  # type: ignore[arg-type]
+        secret_session_factory=secret_sf,
+        workspace_id=ws_id,
+    )
+    with (
+        patch("kanban.ai_config.service.AIProviderConfigService", _FakeAIConfigSvc),
+        patch(
+            "agent.providers.registry.build_provider",
+            return_value=MagicMock(spec=OpenAIProvider),
+        ),
+    ):
+        _ed, _id, _ad, _rc, _mcp = await runner2._load_entities(  # noqa: SLF001
+            {"execution_id": str(exec_id), "hook_id": str(hook_id)}
+        )
+    assert captured_svc_kwargs == [secret_sf]
+    assert len(captured_rls_ctxs) == 1
+    assert getattr(captured_rls_ctxs[0], "principal_id", None) == rt_id
+    assert buf == bytearray(len(buf))

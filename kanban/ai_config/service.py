@@ -18,6 +18,12 @@ import httpx
 from sqlalchemy import delete, select, text
 
 from database.models.ai import AIProviderConfig, AITokenLedger
+from database.session import (
+    RLSContext,
+    RLSContextError,
+    RLSSessionFactory,
+    UnboundRLSSessionError,
+)
 from kanban.ai_config.model_capabilities import (
     MIN_CONTEXT_TOKENS_LOWER,
     ParsedModelMetadata,
@@ -58,6 +64,8 @@ from kanban.security.scrubber import scrub_text
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
 _ALLOWED_PROVIDER_KINDS: Final[frozenset[str]] = frozenset(
@@ -371,11 +379,13 @@ class AIProviderConfigService:
 
     def __init__(
         self,
-        session: AsyncSession,
+        session: AsyncSession | None,
         kek_provider: KekProvider | None = None,
         resolver: Resolver | None = None,
+        *,
+        secret_session_factory: RLSSessionFactory | None = None,
     ) -> None:
-        """Initialize service with active database session and KEK provider."""
+        """Initialize service with active database session, KEK provider, and secret pool."""
         self._session = session
         if kek_provider is None:
             try:
@@ -390,6 +400,7 @@ class AIProviderConfigService:
                 kek_provider = None
         self._kek = kek_provider
         self._resolver = resolver
+        self._secret_session_factory = secret_session_factory
 
     @staticmethod
     def _seal_key_material(
@@ -522,8 +533,9 @@ class AIProviderConfigService:
             is_enabled=is_enabled,
         )
 
-        self._session.add(config)
-        await self._session.flush()
+        app_session = self._require_app_session()
+        app_session.add(config)
+        await app_session.flush()
         return config
 
     async def update_config(  # noqa: C901, PLR0912, PLR0913
@@ -616,7 +628,8 @@ class AIProviderConfigService:
             config.wrapped_dek = wrapped_dek
             config.dek_kid = dek_kid
 
-        await self._session.flush()
+        app_session = self._require_app_session()
+        await app_session.flush()
         return config
 
     async def disable_config(self, config_id: uuid.UUID) -> AIProviderConfig:
@@ -625,14 +638,16 @@ class AIProviderConfigService:
 
     async def delete_config(self, config_id: uuid.UUID) -> None:
         """Delete an AI provider configuration row and cascaded ledgers."""
+        app_session = self._require_app_session()
         stmt = delete(AIProviderConfig).where(AIProviderConfig.id == config_id)
-        await self._session.execute(stmt)
-        await self._session.flush()
+        await app_session.execute(stmt)
+        await app_session.flush()
 
     async def get_config(self, config_id: uuid.UUID) -> AIProviderConfig | None:
         """Retrieve configuration row by primary key."""
+        app_session = self._require_app_session()
         stmt = select(AIProviderConfig).where(AIProviderConfig.id == config_id)
-        result = await self._session.execute(stmt)
+        result = await app_session.execute(stmt)
         return result.scalars().first()
 
     async def list_configs(
@@ -643,13 +658,14 @@ class AIProviderConfigService:
         include_projects: bool = True,
     ) -> list[AIProviderConfig]:
         """List provider configurations for workspace, optionally filtered by project."""
+        app_session = self._require_app_session()
         stmt = select(AIProviderConfig).where(AIProviderConfig.workspace_id == workspace_id)
         if project_id is not None:
             stmt = stmt.where(AIProviderConfig.project_id == project_id)
         elif not include_projects:
             stmt = stmt.where(AIProviderConfig.project_id.is_(None))
         stmt = stmt.order_by(AIProviderConfig.priority.asc(), AIProviderConfig.created_at.asc())
-        result = await self._session.execute(stmt)
+        result = await app_session.execute(stmt)
         return list(result.scalars().all())
 
     def to_public_dict(self, config: AIProviderConfig) -> dict[str, Any]:
@@ -671,32 +687,99 @@ class AIProviderConfigService:
             "updated_at": config.updated_at.isoformat(),
         }
 
+    @staticmethod
+    def _build_secret_read_only_context(caller_ctx: RLSContext) -> RLSContext:
+        """Clone caller RLSContext with read_only=True and all narrowing fields intact."""
+        ws_allow = (
+            frozenset()
+            if getattr(caller_ctx, "_deny_all_workspaces", False)
+            else caller_ctx.credential_workspaces
+        )
+        proj_allow = (
+            frozenset()
+            if getattr(caller_ctx, "_deny_all_projects", False)
+            else caller_ctx.credential_projects
+        )
+        return RLSContext(
+            principal_id=caller_ctx.principal_id,
+            workspace_id=caller_ctx.workspace_id,
+            token_scopes=caller_ctx.token_scopes,
+            aal_level=caller_ctx.aal_level,
+            user_access_hash=caller_ctx.user_access_hash,
+            agent_principal_id=caller_ctx.agent_principal_id,
+            ephemeral_project_id=caller_ctx.ephemeral_project_id,
+            read_only=True,
+            credential_workspaces=ws_allow,
+            credential_projects=proj_allow,
+            credential_capability_mask=caller_ctx.credential_capability_mask,
+            credential_boundary=caller_ctx.credential_boundary,
+        )
+
+    def _require_app_session(self) -> AsyncSession:
+        """Return active app-role AsyncSession or fail closed."""
+        if self._session is None:
+            msg = "An active RLS database session is required for this operation"
+            raise UnboundRLSSessionError(msg)
+        return self._session
+
     async def unwrap_api_key(
         self,
         config_id: uuid.UUID,
         *,
         secret_override: tuple[bytes, bytes, bytes, str] | None = None,
+        rls_context: RLSContext | None = None,
+        preloaded_meta: tuple[uuid.UUID, str] | None = None,
     ) -> bytearray:
-        """Unwrap envelope-encrypted API key via security definer function."""
-        if secret_override is not None:
-            wrapped_key, nonce, wrapped_dek, dek_kid = secret_override
+        """Unwrap envelope-encrypted API key via isolated kanban_agent_runtime secret pool."""
+        if preloaded_meta is not None:
+            ws_id, kind = preloaded_meta
+        else:
+            app_session = self._require_app_session()
             cfg_stmt = text(
                 "SELECT workspace_id, provider_kind FROM ai_provider_configs WHERE id = :cid"
             )
-            cfg_res = await self._session.execute(cfg_stmt, {"cid": config_id})
+            cfg_res = await app_session.execute(cfg_stmt, {"cid": config_id})
             cfg_row = cfg_res.mappings().first()
             if cfg_row is None:
-                msg = f"AI provider config {config_id} not found"
+                if secret_override is None:
+                    msg = f"No secret or configuration found for config {config_id}"
+                else:
+                    msg = f"AI provider config {config_id} not found"
                 raise AIConfigNotFoundError(msg)
             ws_id = cfg_row["workspace_id"]
-            kind = cfg_row["provider_kind"]
+            kind = str(cfg_row["provider_kind"])
+
+        if secret_override is not None:
+            wrapped_key, nonce, wrapped_dek, dek_kid = secret_override
         else:
             fn_stmt = text(
                 "SELECT wrapped_api_key, api_key_nonce, wrapped_dek, dek_kid "
-                "FROM ai_provider_secret(:cid)"
+                "FROM public.ai_provider_secret(:cid)"
             )
-            res = await self._session.execute(fn_stmt, {"cid": config_id})
-            row = res.mappings().first()
+            if self._secret_session_factory is not None:
+                caller_ctx = (
+                    rls_context
+                    if rls_context is not None
+                    else (self._session.info.get("rls_context") if self._session else None)
+                )
+                if not isinstance(caller_ctx, RLSContext):
+                    msg = (
+                        "Caller RLSContext is required for isolated kanban_agent_runtime "
+                        "secret unwrap"
+                    )
+                    raise UnboundRLSSessionError(msg)
+                if caller_ctx.workspace_id != ws_id:
+                    msg = "RLSContext workspace_id does not match AI provider config workspace"
+                    raise RLSContextError(msg)
+                secret_ctx = self._build_secret_read_only_context(caller_ctx)
+                async with self._secret_session_factory.session(secret_ctx) as secret_session:
+                    res = await secret_session.execute(fn_stmt, {"cid": config_id})
+                    row = res.mappings().first()
+            else:
+                app_session = self._require_app_session()
+                res = await app_session.execute(fn_stmt, {"cid": config_id})
+                row = res.mappings().first()
+
             if row is None or row["wrapped_api_key"] is None:
                 msg = f"No secret or configuration found for config {config_id}"
                 raise AIConfigNotFoundError(msg)
@@ -705,17 +788,6 @@ class AIProviderConfigService:
             nonce = bytes(row["api_key_nonce"])
             wrapped_dek = bytes(row["wrapped_dek"])
             dek_kid = str(row["dek_kid"])
-
-            cfg_stmt = text(
-                "SELECT workspace_id, provider_kind FROM ai_provider_configs WHERE id = :cid"
-            )
-            cfg_res = await self._session.execute(cfg_stmt, {"cid": config_id})
-            cfg_row = cfg_res.mappings().first()
-            if cfg_row is None:
-                msg = f"AI provider config {config_id} not found"
-                raise AIConfigNotFoundError(msg)
-            ws_id = cfg_row["workspace_id"]
-            kind = cfg_row["provider_kind"]
 
         return self._unwrap_key_material(
             config_id=config_id,
@@ -734,11 +806,12 @@ class AIProviderConfigService:
         project_id: uuid.UUID | None = None,
     ) -> list[AITokenLedger]:
         """List active and historical token ledger rows for provider config."""
+        app_session = self._require_app_session()
         stmt = select(AITokenLedger).where(AITokenLedger.provider_config_id == provider_config_id)
         if project_id is not None:
             stmt = stmt.where(AITokenLedger.project_id == project_id)
         stmt = stmt.order_by(AITokenLedger.period_start.desc(), AITokenLedger.period_kind.asc())
-        result = await self._session.execute(stmt)
+        result = await app_session.execute(stmt)
         return list(result.scalars().all())
 
     async def set_budget(  # noqa: PLR0912, PLR0913
@@ -752,6 +825,7 @@ class AIProviderConfigService:
         now_dt: datetime | None = None,
     ) -> AITokenLedger:
         """Upsert current-period token ledger cap for daily or monthly period."""
+        app_session = self._require_app_session()
         if period_kind not in ("daily", "monthly"):
             msg = f"period_kind must be 'daily' or 'monthly' (got {period_kind!r})"
             raise AIConfigValidationError(msg)
@@ -776,7 +850,7 @@ class AIProviderConfigService:
         else:
             stmt = stmt.where(AITokenLedger.project_id.is_(None))
 
-        res = await self._session.execute(stmt)
+        res = await app_session.execute(stmt)
         existing = res.scalars().first()
 
         if existing is not None:
@@ -800,7 +874,7 @@ class AIProviderConfigService:
                 tokens_reserved=0,
                 tokens_used=0,
             )
-            self._session.add(ledger)
+            app_session.add(ledger)
 
         future_stmt = select(AITokenLedger).where(
             AITokenLedger.workspace_id == workspace_id,
@@ -813,12 +887,12 @@ class AIProviderConfigService:
         else:
             future_stmt = future_stmt.where(AITokenLedger.project_id.is_(None))
 
-        fut_res = await self._session.execute(future_stmt)
+        fut_res = await app_session.execute(future_stmt)
         for fut in fut_res.scalars().all():
             if token_cap >= fut.tokens_used + fut.tokens_reserved:
                 fut.token_cap = token_cap
 
-        await self._session.flush()
+        await app_session.flush()
         return ledger
 
     @staticmethod
@@ -1294,6 +1368,8 @@ class AIProviderConfigService:
         resolver: Resolver | None = None,
         timeout_ms: int | None = None,
         settings_json: dict[str, Any] | None = None,
+        preloaded_config: Mapping[str, Any] | None = None,
+        rls_context: RLSContext | None = None,
     ) -> dict[str, Any]:
         """Probe upstream provider models and latency with zeroize key cleanup and SSRF defense."""
         norm_kind = provider_kind.strip().lower()
@@ -1430,12 +1506,15 @@ class AIProviderConfigService:
             if api_key is not None and api_key.strip():
                 key_material = bytearray(api_key.encode("utf-8"))
             elif config_id is not None:
-                cfg_meta_stmt = text(
-                    "SELECT provider_kind, base_url, settings_json, dek_kid "
-                    "FROM ai_provider_configs WHERE id = :cid"
-                )
-                cfg_meta_res = await self._session.execute(cfg_meta_stmt, {"cid": config_id})
-                cfg_meta = cfg_meta_res.mappings().first()
+                cfg_meta: Mapping[str, Any] | None = preloaded_config
+                if cfg_meta is None and self._session is not None:
+                    cfg_meta_stmt = text(
+                        "SELECT workspace_id, provider_kind, base_url, settings_json, dek_kid "
+                        "FROM ai_provider_configs WHERE id = :cid"
+                    )
+                    cfg_meta_res = await self._session.execute(cfg_meta_stmt, {"cid": config_id})
+                    raw_meta = cfg_meta_res.mappings().first()
+                    cfg_meta = {str(k): v for k, v in raw_meta.items()} if raw_meta else None
                 if cfg_meta is not None:
                     if settings_json is None and cfg_meta.get("settings_json"):
                         settings_json = dict(cfg_meta["settings_json"])
@@ -1456,14 +1535,24 @@ class AIProviderConfigService:
                                     "base_url origin"
                                 ),
                             }
+                        ws_meta = cfg_meta.get("workspace_id")
+                        preloaded_meta = (
+                            (ws_meta, str(cfg_meta["provider_kind"]))
+                            if isinstance(ws_meta, uuid.UUID)
+                            else None
+                        )
                         try:
-                            key_material = await self.unwrap_api_key(config_id)
+                            key_material = await self.unwrap_api_key(
+                                config_id,
+                                rls_context=rls_context,
+                                preloaded_meta=preloaded_meta,
+                            )
                         except AIConfigNotFoundError:
                             key_material = None
 
             active_key = key_material.decode("utf-8") if key_material is not None else ""
 
-            if settings_json is None and config_id is not None:
+            if settings_json is None and config_id is not None and self._session is not None:
                 cfg_stmt = text("SELECT settings_json FROM ai_provider_configs WHERE id = :cid")
                 cfg_res = await self._session.execute(cfg_stmt, {"cid": config_id})
                 row = cfg_res.first()

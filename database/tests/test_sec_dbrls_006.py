@@ -26,7 +26,9 @@ from database.tests.test_p1_14_rls_policies import (
 )
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+    from database.session import RLSSessionFactory
 
 
 async def _bind_gucs(  # noqa: PLR0913
@@ -183,9 +185,8 @@ async def test_01_authorized_agent_runtime_and_admin_access(
 
     cfg_openai = await _seed_provider_config(db_session, ws_id, with_secret=True)
 
-    # 1a. Dedicated LOGIN role kanban_agent_runtime assumes "agent-runtime" via SET LOCAL ROLE
+    # 1a. Dedicated LOGIN role kanban_agent_runtime executes ai_provider_secret directly
     await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
-    await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
     await _bind_gucs(db_session, principal_id=agent_rt_pid, workspace_id=ws_id)
     row = (
         await db_session.execute(
@@ -199,7 +200,7 @@ async def test_01_authorized_agent_runtime_and_admin_access(
     assert bytes(row.wrapped_api_key) == b"\x01wrapped-key"
     assert row.dek_kid == "kek-v1"
 
-    # 1b. Admin principal under "agent-runtime" role also authorized
+    # 1b. Admin principal under kanban_agent_runtime also authorized
     await _bind_gucs(db_session, principal_id=admin_uid, workspace_id=ws_id, aal_level=2)
     admin_row = (
         await db_session.execute(
@@ -256,7 +257,6 @@ async def test_02b_ai_provider_secret_blocks_unbound_spoofed_and_low_priv_caller
     cfg_victim = await _seed_provider_config(db_session, ws_victim, with_secret=True)
 
     await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
-    await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
 
     async def _query_secret() -> list[object]:
         res = await db_session.execute(
@@ -303,7 +303,6 @@ async def test_02b_ai_provider_secret_blocks_unbound_spoofed_and_low_priv_caller
         {"id": active_rt, "ws": ws_victim},
     )
     await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
-    await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
     await _bind_gucs(
         db_session,
         principal_id=active_rt,
@@ -335,7 +334,6 @@ async def test_03_credential_boundary_and_role_acl_parity(
     cfg_proj_a = await _seed_provider_config(db_session, ws_id, project_id=proj_a, with_secret=True)
 
     await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
-    await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
 
     # 3a. Ephemeral project context blocks all secret extraction
     await _bind_gucs(
@@ -414,7 +412,6 @@ async def test_04_null_disabled_keyless_and_savepoint_boundaries(
     cfg_keyless = await _seed_provider_config(db_session, ws_id, is_enabled=True, with_secret=False)
 
     await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
-    await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
     await _bind_gucs(db_session, principal_id=rt_pid, workspace_id=ws_id)
 
     for target_id in (None, uuid.uuid4(), cfg_disabled, cfg_keyless):
@@ -425,3 +422,103 @@ async def test_04_null_disabled_keyless_and_savepoint_boundaries(
             )
         ).all()
         assert rows == []
+
+    # Literal 'NONE' credential_projects & malformed capability_mask fail closed with 0 rows
+    await db_session.execute(text("RESET SESSION AUTHORIZATION"))
+    cfg_enabled = await _seed_provider_config(
+        db_session, ws_id, project_id=None, is_enabled=True, with_secret=True
+    )
+    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
+    for bad_cp, bad_cmask in (
+        ("NONE", ""),
+        ("not-a-uuid", ""),
+        ("", "not-an-int"),
+        ("", "999"),
+    ):
+        await _bind_gucs(
+            db_session,
+            principal_id=rt_pid,
+            workspace_id=ws_id,
+            credential_projects=bad_cp,
+            credential_capability_mask=bad_cmask,
+        )
+        bad_rows = (
+            await db_session.execute(
+                text("SELECT * FROM ai_provider_secret(:cid)"),
+                {"cid": cfg_enabled},
+            )
+        ).all()
+        assert bad_rows == []
+
+    # Zero table SELECT on ai_provider_configs and forbidden SET ROLE "agent-runtime"
+    with pytest.raises(DBAPIError) as exc_tbl:
+        async with db_session.begin_nested():
+            await db_session.execute(text("SELECT id FROM public.ai_provider_configs LIMIT 1"))
+    assert "permission denied" in str(exc_tbl.value).lower()
+
+    with pytest.raises(DBAPIError) as exc_role:
+        async with db_session.begin_nested():
+            await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
+    assert "permission denied" in str(exc_role.value).lower()
+
+
+@pytest.mark.committed_db
+@pytest.mark.asyncio
+async def test_05_agent_runtime_session_factory_read_only_and_secret_unwrap(
+    committed_db_session: AsyncSession,
+    pg_worker_db: AsyncEngine,
+    agent_runtime_session_factory: RLSSessionFactory,
+) -> None:
+    """Dedicated kanban_agent_runtime engine enforces non-bypass, read-only, and scoped unwrap."""
+    ws_id = await _create_workspace(
+        committed_db_session, slug=f"sec006-pool-{uuid.uuid4().hex[:6]}"
+    )
+    other_ws = await _create_workspace(
+        committed_db_session, slug=f"sec006-other-{uuid.uuid4().hex[:6]}"
+    )
+    rt_pid = await _seed_agent_runtime_principal(committed_db_session, ws_id)
+    cfg_id = await _seed_provider_config(
+        committed_db_session, ws_id, is_enabled=True, with_secret=True
+    )
+    await committed_db_session.commit()
+
+    # Verify non-bypass role check passes for kanban_agent_runtime
+    await agent_runtime_session_factory.verify_non_bypass_role()
+
+    assert pg_worker_db is not None
+    rt_ctx = RLSContext(
+        principal_id=rt_pid,
+        workspace_id=ws_id,
+        read_only=True,
+        credential_workspaces=frozenset({ws_id}),
+    )
+    async with agent_runtime_session_factory.session(rt_ctx) as rt_sess:
+        assert await rt_sess.scalar(text("SELECT current_user")) == "kanban_agent_runtime"
+        assert await rt_sess.scalar(text("SHOW transaction_read_only")) == "on"
+        rows = (
+            await rt_sess.execute(
+                text("SELECT * FROM public.ai_provider_secret(:cid)"), {"cid": cfg_id}
+            )
+        ).all()
+        assert len(rows) == 1
+
+        with pytest.raises(DBAPIError) as exc_sel:
+            await rt_sess.execute(text("SELECT id FROM public.ai_provider_configs LIMIT 1"))
+        assert "permission denied" in str(exc_sel.value).lower()
+
+    # Narrowing via empty credential_projects / cross-workspace returns 0 rows
+    narrowed_ctx = RLSContext(
+        principal_id=rt_pid,
+        workspace_id=other_ws,
+        read_only=True,
+        credential_workspaces=frozenset({other_ws}),
+        credential_projects=frozenset(),
+        credential_capability_mask=0,
+    )
+    async with agent_runtime_session_factory.session(narrowed_ctx) as rt_sess_narrow:
+        rows_narrow = (
+            await rt_sess_narrow.execute(
+                text("SELECT * FROM public.ai_provider_secret(:cid)"), {"cid": cfg_id}
+            )
+        ).all()
+        assert rows_narrow == []

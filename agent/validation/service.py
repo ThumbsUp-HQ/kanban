@@ -81,6 +81,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from database.models.agent_definition import AgentDefinition
+    from database.session import RLSSessionFactory
     from kanban.security.envelope import KekProvider
 
 __all__ = [
@@ -637,6 +638,7 @@ class AgentValidationService:
         kek_provider: KekProvider | None = None,
         mcp_agent_url: str | None = None,
         default_fixture_cassette: Path | str | Cassette | None = None,
+        secret_session_factory: RLSSessionFactory | None = None,
     ) -> None:
         """Initialize validation service with optional test or runtime dependency hooks."""
         self._provider_factory = provider_factory
@@ -648,6 +650,7 @@ class AgentValidationService:
         self._kek_provider = kek_provider
         self._mcp_agent_url = mcp_agent_url
         self._default_fixture_cassette = default_fixture_cassette
+        self._secret_session_factory = secret_session_factory
 
     async def prepare(
         self,
@@ -1070,7 +1073,16 @@ class AgentValidationService:
             config.dek_kid is not None or config.__dict__.get("wrapped_api_key") is not None
         )
         if has_wrapped_key:
-            cfg_svc = AIProviderConfigService(session, kek_provider=kek)
+            secret_sf = self._secret_session_factory or (
+                getattr(app_state, "agent_runtime_session_factory", None)
+                if app_state is not None
+                else None
+            )
+            cfg_svc = AIProviderConfigService(
+                session,
+                kek_provider=kek,
+                secret_session_factory=secret_sf,
+            )
             try:
                 api_key_ba = await cfg_svc.unwrap_api_key(config.id)
             except (EnvelopeIntegrityError, AIConfigNotFoundError, RuntimeError) as err:

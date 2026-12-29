@@ -65,6 +65,8 @@ services:
       KANBAN_DB_NAME: "kanban"
       KANBAN_DB_USER: "kanban_app"
       KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_app_password"
+      KANBAN_AGENT_RUNTIME_DB_USER: "kanban_agent_runtime"
+      KANBAN_AGENT_RUNTIME_PASSWORD_FILE: "/run/secrets/kanban_agent_runtime_password"
       KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
       KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
       KANBAN_AUTH_PEPPER_FILE: "/run/secrets/auth_pepper"
@@ -100,6 +102,7 @@ services:
         condition: service_healthy
     secrets:
       - kanban_app_password
+      - kanban_agent_runtime_password
       - valkey_acl
       - master_kek
       - auth_pepper
@@ -286,6 +289,7 @@ services:
       KANBAN_DB_PASSWORD_FILE: "/run/secrets/postgres_kanban_app_password"
       KANBAN_MIGRATOR_PASSWORD_FILE: "/run/secrets/postgres_kanban_migrator_password"
       KANBAN_RELAY_PASSWORD_FILE: "/run/secrets/postgres_kanban_relay_password"
+      KANBAN_AGENT_RUNTIME_PASSWORD_FILE: "/run/secrets/postgres_kanban_agent_runtime_password"
     networks:
       - data_net
     secrets:
@@ -293,6 +297,7 @@ services:
       - postgres_kanban_app_password
       - postgres_kanban_migrator_password
       - postgres_kanban_relay_password
+      - postgres_kanban_agent_runtime_password
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
@@ -356,6 +361,8 @@ secrets:
     file: ./deploy/secrets/postgres_kanban_migrator_password.txt
   postgres_kanban_relay_password:
     file: ./deploy/secrets/postgres_kanban_relay_password.txt
+  postgres_kanban_agent_runtime_password:
+    file: ./deploy/secrets/postgres_kanban_agent_runtime_password.txt
   valkey_server_acl:
     file: ./deploy/secrets/valkey_server_acl.txt
   kanban_app_password:
@@ -364,6 +371,8 @@ secrets:
     file: ./deploy/secrets/kanban_migrator_password.txt
   kanban_relay_password:
     file: ./deploy/secrets/kanban_relay_password.txt
+  kanban_agent_runtime_password:
+    file: ./deploy/secrets/kanban_agent_runtime_password.txt
   agent_runtime_key:
     file: ./deploy/secrets/agent_runtime_key.txt
   valkey_acl:

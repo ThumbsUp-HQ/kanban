@@ -38,7 +38,7 @@ from database.seeds.achievement_catalog import (
     seed_achievement_definitions,
     seed_achievement_definitions_from_url,
 )
-from database.session import RLSSessionFactory
+from database.session import RLSRoleViolationError, RLSSessionFactory
 from kanban.achievements.evaluator import AchievementEvaluatorWorker
 from kanban.api.deps import DenyAllResolver
 from kanban.api.internal.mcp_ephemeral import router as mcp_ephemeral_router
@@ -296,6 +296,26 @@ async def verify_schema_head(session_factory: RLSSessionFactory) -> None:
         logger.debug("Database schema head check skipped or failed: %s", exc)
 
 
+def _bootstrap_agent_runtime_state(app: FastAPI) -> AsyncEngine | None:
+    """Initialize bounded kanban_agent_runtime AsyncEngine and RLSSessionFactory when configured."""
+    if getattr(app.state, "agent_runtime_session_factory", None) is not None:
+        return None
+    app_settings = getattr(app.state, "settings", None)
+    rt_url = (getattr(app_settings, "agent_runtime_database_url", None) or "").strip()
+    if not rt_url:
+        return None
+    rt_engine = create_async_engine(
+        rt_url,
+        pool_size=2,
+        max_overflow=2,
+        pool_pre_ping=True,
+    )
+    app.state.agent_runtime_engine = rt_engine
+    app.state.agent_runtime_session_factory = RLSSessionFactory(rt_engine)
+    app.state._owned_agent_runtime_engine = rt_engine  # noqa: SLF001
+    return rt_engine
+
+
 def _bootstrap_runtime_state(app: FastAPI) -> AsyncEngine | None:
     """Initialize RLSSessionFactory and auth state from settings when not pre-configured."""
     app_settings = getattr(app.state, "settings", None)
@@ -345,6 +365,7 @@ def _bootstrap_runtime_state(app: FastAPI) -> AsyncEngine | None:
 
     session_target = getattr(app.state, "session_factory", None)
     _bootstrap_realtime_state(app, app_settings, session_target)
+    _bootstrap_agent_runtime_state(app)
     return owned_engine
 
 
@@ -507,6 +528,21 @@ async def _seed_achievement_catalog_on_startup(session_target: object) -> None:
 
 
 async def _run_startup_checks(app: FastAPI, session_target: object | None) -> None:
+    agent_runtime_sf = getattr(app.state, "agent_runtime_session_factory", None)
+    if type(RLSSessionFactory) is type and isinstance(agent_runtime_sf, RLSSessionFactory):
+        await agent_runtime_sf.verify_non_bypass_role()
+        rt_engine = getattr(agent_runtime_sf, "engine", None) or getattr(
+            agent_runtime_sf, "_engine", None
+        )
+        if rt_engine is not None:
+            async with rt_engine.connect() as rt_conn:
+                cur_user = (await rt_conn.execute(text("SELECT current_user"))).scalar_one()
+                if str(cur_user) != "kanban_agent_runtime":
+                    msg = (
+                        f"agent_runtime_engine connected as {str(cur_user)!r}; "
+                        "must connect strictly as 'kanban_agent_runtime'"
+                    )
+                    raise RLSRoleViolationError(msg)
     if session_target is None:
         return
     if type(RLSSessionFactory) is type and isinstance(session_target, RLSSessionFactory):
@@ -722,6 +758,36 @@ def _mount_fake_env_decoy_route(app: FastAPI) -> None:
         )
 
 
+async def _dispose_lifespan_resources(
+    app: FastAPI,
+    *,
+    owned_engine: AsyncEngine | None,
+    owned_rate_limiter: object | None,
+) -> None:
+    """Close owned stream, rate-limiter, and database engine resources on shutdown."""
+    owned_valkey_client = getattr(app.state, "valkey_stream_client", None)
+    if owned_valkey_client is not None:
+        app.state.valkey_stream_client = None
+        with contextlib.suppress(Exception):
+            await owned_valkey_client.close()
+    close_rl = getattr(owned_rate_limiter, "close", None)
+    if callable(close_rl):
+        with contextlib.suppress(Exception):
+            await close_rl()
+    if owned_engine is not None:
+        await owned_engine.dispose()
+    owned_relay_engine = getattr(app.state, "relay_engine", None)
+    if owned_relay_engine is not None:
+        app.state.relay_engine = None
+        await owned_relay_engine.dispose()
+    owned_agent_runtime_engine = getattr(app.state, "_owned_agent_runtime_engine", None)
+    if owned_agent_runtime_engine is not None:
+        app.state._owned_agent_runtime_engine = None  # noqa: SLF001
+        app.state.agent_runtime_engine = None
+        app.state.agent_runtime_session_factory = None
+        await owned_agent_runtime_engine.dispose()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Manage application lifespan, starting background workers and draining on shutdown."""
@@ -767,21 +833,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         hub = getattr(app.state, "realtime_hub", None)
         if hub is not None:
             await hub.drain(timeout_seconds=3.0)
-        owned_valkey_client = getattr(app.state, "valkey_stream_client", None)
-        if owned_valkey_client is not None:
-            app.state.valkey_stream_client = None
-            with contextlib.suppress(Exception):
-                await owned_valkey_client.close()
-        close_rl = getattr(owned_rate_limiter, "close", None)
-        if callable(close_rl):
-            with contextlib.suppress(Exception):
-                await close_rl()
-        if owned_engine is not None:
-            await owned_engine.dispose()
-        owned_relay_engine = getattr(app.state, "relay_engine", None)
-        if owned_relay_engine is not None:
-            app.state.relay_engine = None
-            await owned_relay_engine.dispose()
+        await _dispose_lifespan_resources(
+            app,
+            owned_engine=owned_engine,
+            owned_rate_limiter=owned_rate_limiter,
+        )
 
 
 def create_internal_app(owner_app: FastAPI | None = None) -> FastAPI:
@@ -1026,6 +1082,8 @@ def create_app(  # noqa: PLR0915
     app.state.principal_resolver = DenyAllResolver()
     app.state.identity_resolver = DatabaseIdentityResolver()
     app.state.session_factory = None
+    app.state.agent_runtime_engine = None
+    app.state.agent_runtime_session_factory = None
     app.state.session_service = None
     app.state.broker = None
     app.state.realtime_hub = None

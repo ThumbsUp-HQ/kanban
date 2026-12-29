@@ -914,3 +914,89 @@ async def test_run_gate_worker_loop_modes_and_heartbeat_and_error_recovery(  # n
         assert handled_err == 0
     finally:
         await err_runner.aclose()
+
+
+@pytest.mark.asyncio
+async def test_db_mode_wires_isolated_agent_runtime_pool_and_verifies_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Direct-DB mode resolves KANBAN_AGENT_RUNTIME_DATABASE_URL, verifies role, and disposes."""
+    from database.session import RLSRoleViolationError  # noqa: PLC0415
+
+    parser = argparse.ArgumentParser()
+    configure_run_gate_worker_parser(parser)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://kanban_app:pw@localhost/kanban")
+    monkeypatch.setenv(
+        "KANBAN_AGENT_RUNTIME_DATABASE_URL",
+        "postgresql+asyncpg://kanban_agent_runtime:pw@localhost/kanban",
+    )
+    args_db = parser.parse_args(["--once"])
+
+    fake_app_engine = MagicMock()
+    fake_app_engine.dispose = AsyncMock()
+    fake_rt_res = MagicMock()
+    fake_rt_res.scalar_one.return_value = "kanban_agent_runtime"
+    fake_rt_conn = AsyncMock()
+    fake_rt_conn.execute = AsyncMock(return_value=fake_rt_res)
+
+    class _ConnCtx:
+        async def __aenter__(self) -> AsyncMock:
+            return fake_rt_conn
+
+        async def __aexit__(self, *args: object) -> None:
+            pass
+
+    fake_rt_engine = MagicMock()
+    fake_rt_engine.connect.return_value = _ConnCtx()
+    fake_rt_engine.dispose = AsyncMock()
+
+    created_urls: list[str] = []
+
+    def _fake_engine(url: str, **_kw: object) -> MagicMock:
+        created_urls.append(url)
+        return fake_rt_engine if "kanban_agent_runtime" in url else fake_app_engine
+
+    captured_secret_sfs: list[object] = []
+
+    def _capture_runner(*_a: object, **kw: object) -> MagicMock:
+        captured_secret_sfs.append(kw.get("secret_session_factory"))
+        m = MagicMock()
+        m.poll_once = AsyncMock(return_value=0)
+        return m
+
+    with (
+        patch("agent.cli_commands.run_gate_worker.create_async_engine", side_effect=_fake_engine),
+        patch(
+            "database.session.RLSSessionFactory.verify_non_bypass_role",
+            new=AsyncMock(),
+        ) as mock_verify,
+        patch("agent.cli_commands.run_gate_worker.GateWorkerRunner", side_effect=_capture_runner),
+    ):
+        report_ok, code_ok = await handle_run_gate_worker(args_db)
+
+    assert code_ok == ExitCode.OK
+    assert "Processed 0 gate dispatches." in report_ok.rendered_context
+    assert len(created_urls) == 2
+    assert len(captured_secret_sfs) == 1
+    assert captured_secret_sfs[0] is not None
+    mock_verify.assert_awaited_once()
+    fake_app_engine.dispose.assert_awaited_once()
+    fake_rt_engine.dispose.assert_awaited_once()
+
+    # Fail closed if agent_runtime pool does not connect as kanban_agent_runtime
+    fake_app_engine.dispose.reset_mock()
+    fake_rt_engine.dispose.reset_mock()
+    fake_rt_res.scalar_one.return_value = "kanban_app"
+    with (
+        patch("agent.cli_commands.run_gate_worker.create_async_engine", side_effect=_fake_engine),
+        patch(
+            "database.session.RLSSessionFactory.verify_non_bypass_role",
+            new=AsyncMock(),
+        ),
+        pytest.raises(
+            RLSRoleViolationError, match="must connect strictly as 'kanban_agent_runtime'"
+        ),
+    ):
+        await handle_run_gate_worker(args_db)
+    fake_app_engine.dispose.assert_awaited_once()
+    fake_rt_engine.dispose.assert_awaited_once()

@@ -18,6 +18,7 @@ local  all     postgres                         peer
 local  kanban  kanban_migrator                  peer map=kanban_map
 local  kanban  kanban_app                       scram-sha-256
 local  kanban  kanban_relay                     scram-sha-256
+local  kanban  kanban_agent_runtime             scram-sha-256
 """
 
 PG_IDENT_CONTENT = """\
@@ -77,6 +78,7 @@ def generate_role_passwords_sql(
     app_scram: str,
     mig_scram: str,
     relay_scram: str | None = None,
+    agent_runtime_scram: str | None = None,
 ) -> str:
     """Generate ALTER ROLE statements with pre-computed SCRAM-SHA-256 verifiers."""
     lines = [
@@ -85,4 +87,6 @@ def generate_role_passwords_sql(
     ]
     if relay_scram is not None:
         lines.append(f"ALTER ROLE kanban_relay PASSWORD '{relay_scram}';")
+    if agent_runtime_scram is not None:
+        lines.append(f"ALTER ROLE kanban_agent_runtime PASSWORD '{agent_runtime_scram}';")
     return "\n".join(lines) + "\n"

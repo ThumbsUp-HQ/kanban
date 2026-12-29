@@ -17,6 +17,7 @@ from sqlalchemy.engine import make_url
 from database.dsn import (
     SecretFileError,
     read_secret_file,
+    resolve_agent_runtime_database_dsn,
     resolve_tcp_dsn_from_password_file,
     resolve_valkey_url_from_acl_file,
 )
@@ -36,6 +37,12 @@ _ENV_KEYS = (
     "KANBAN_RELAY_PASSWORD_FILE",
     "KANBAN_RELAY_PASSWORD",
     "KANBAN_RELAY_DATABASE_URL",
+    "KANBAN_AGENT_RUNTIME_DB_USER",
+    "KANBAN_AGENT_RUNTIME_PASSWORD_FILE",
+    "KANBAN_AGENT_RUNTIME_PASSWORD",
+    "KANBAN_AGENT_RUNTIME_DATABASE_URL",
+    "KB_AGENT_RUNTIME_DATABASE_URL",
+    "DATABASE_URL",
     "KANBAN_VALKEY_ACL_FILE",
     "KANBAN_VALKEY_HOST",
     "KANBAN_VALKEY_PORT",
@@ -404,3 +411,70 @@ async def test_relay_main_wires_valkey_client_from_acl_file(
     mock_broker.close.assert_awaited_once()
     mock_vk_client.close.assert_awaited_once()
     mock_engine.dispose.assert_awaited_once()
+
+
+def test_agent_runtime_dsn_resolution_and_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify resolve_agent_runtime_database_dsn isolation and *_FILE secret loading."""
+    # 1. Never falls back to kanban_app DATABASE_URL / KANBAN_DB_PASSWORD_FILE
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://kanban_app:secret@pg:5432/kanban")
+    monkeypatch.setenv("KANBAN_DB_USER", "kanban_app")
+    monkeypatch.setenv("KANBAN_DB_HOST", "pg")
+    monkeypatch.setenv("KANBAN_DB_PASSWORD_FILE", _write(tmp_path / "app_pw", _secret()))
+    assert resolve_agent_runtime_database_dsn() is None
+
+    # 2. Explicit KANBAN_AGENT_RUNTIME_DATABASE_URL and KB_AGENT_RUNTIME_DATABASE_URL alias
+    monkeypatch.setenv(
+        "KB_AGENT_RUNTIME_DATABASE_URL",
+        "postgresql+asyncpg://kanban_agent_runtime:pw1@pg:5432/kanban",
+    )
+    assert (
+        resolve_agent_runtime_database_dsn()
+        == "postgresql+asyncpg://kanban_agent_runtime:pw1@pg:5432/kanban"
+    )
+    monkeypatch.delenv("KB_AGENT_RUNTIME_DATABASE_URL", raising=False)
+
+    monkeypatch.setenv(
+        "KANBAN_AGENT_RUNTIME_DATABASE_URL",
+        " postgresql+asyncpg://kanban_agent_runtime:pw2@pg:5432/kanban ",
+    )
+    assert (
+        resolve_agent_runtime_database_dsn()
+        == "postgresql+asyncpg://kanban_agent_runtime:pw2@pg:5432/kanban"
+    )
+    monkeypatch.delenv("KANBAN_AGENT_RUNTIME_DATABASE_URL", raising=False)
+
+    # 3. TCP host + KANBAN_AGENT_RUNTIME_PASSWORD_FILE + custom user
+    rt_pw = f"{_secret()}@#%"
+    rt_pw_file = _write(tmp_path / "rt_pw", f"{rt_pw}\n")
+    monkeypatch.setenv("KANBAN_AGENT_RUNTIME_PASSWORD_FILE", rt_pw_file)
+    monkeypatch.setenv("KANBAN_AGENT_RUNTIME_DB_USER", "kanban_agent_runtime_custom")
+    tcp_dsn = resolve_agent_runtime_database_dsn()
+    assert tcp_dsn is not None
+    parsed_tcp = make_url(tcp_dsn)
+    assert parsed_tcp.username == "kanban_agent_runtime_custom"
+    assert parsed_tcp.password == rt_pw
+    assert parsed_tcp.host == "pg"
+
+    # 4. Unix socket resolution when KANBAN_DB_HOST is unset
+    monkeypatch.delenv("KANBAN_DB_HOST", raising=False)
+    monkeypatch.delenv("KANBAN_AGENT_RUNTIME_DB_USER", raising=False)
+    monkeypatch.setenv("KB_TEST_PGHOST", "/var/run/kb-rt")
+    sock_dsn = resolve_agent_runtime_database_dsn()
+    assert sock_dsn is not None
+    parsed_sock = make_url(sock_dsn)
+    assert parsed_sock.username == "kanban_agent_runtime"
+    assert parsed_sock.password == rt_pw
+    assert parsed_sock.query["host"] == "/var/run/kb-rt"
+
+    # 5. Symlink or missing password file fails closed with SecretFileError
+    link_path = tmp_path / "rt_link"
+    link_path.symlink_to(tmp_path / "rt_pw")
+    monkeypatch.setenv("KANBAN_AGENT_RUNTIME_PASSWORD_FILE", str(link_path))
+    with pytest.raises(SecretFileError):
+        resolve_agent_runtime_database_dsn()
+
+    monkeypatch.setenv("KANBAN_AGENT_RUNTIME_PASSWORD_FILE", str(tmp_path / "missing_rt_pw"))
+    with pytest.raises(SecretFileError):
+        resolve_agent_runtime_database_dsn()

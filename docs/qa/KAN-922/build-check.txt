@@ -1,0 +1,47 @@
+ALL_GATES_PASSED: ruff=0 fmt=0 mypy=0 lint_imports=0 migrations=0 lemmas=PROVEN compose=0 no_dashes=0 secret_scan=0
+# [PASSED] ruff check (EXIT=0)
+All checks passed!
+GATE_PASSED: ruff_check EXIT=0
+# [PASSED] ruff format --check (EXIT=0)
+4812 files already formatted
+GATE_PASSED: ruff_format EXIT=0
+# [PASSED] mypy (EXIT=0)
+Success: no issues found in 1920 source files
+GATE_PASSED: mypy EXIT=0
+# [PASSED] lint-imports --no-logo (EXIT=0)
+
+---------
+Contracts
+---------
+
+Analyzed 1701 files, 7776 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (106 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+GATE_PASSED: lint_imports EXIT=0
+# [PASSED] check_no_dashes --all (EXIT=0)
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan922-7d0d1a11/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+GATE_PASSED: check_no_dashes EXIT=0
+# [PASSED] check_docs_taxonomy (EXIT=0)
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan922-7d0d1a11/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+GATE_PASSED: check_docs_taxonomy EXIT=0
+# [PASSED] kanban-ctl db check-migrations --static-only (EXIT=0)
+OK: All 137 migrations valid. Single head: p6_70_wire_agent_runtime_secret_role
+GATE_PASSED: check_migrations EXIT=0
+# [PASSED] make compose-check (EXIT=0)
+PASS: Docker Compose network isolation and hardening policies verified.
+GATE_PASSED: compose_check EXIT=0
+# [PASSED] secret_scan_gate --full-history (EXIT=0)
+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+GATE_PASSED: secret_scan_gate EXIT=0
+# [PASSED] kanban-ctl lemmas verify --include-rls (EXIT=0)
+Kanban Security Lemma Verification (PASS)
+spec_tree_sha256: d817f5e9f00795079dfc9330e78593f039e096022ab07f79c94efc3d86b1a4fa
+Lemmas: 39/39 PROVEN | Canaries killed: 50/50 | DRT samples: 2048 (mismatches: 0)
+RLS (catalog_and_equivalence_probes): PROVEN (all_proven=True)
+Overall: PASS (exit_code=0)
+GATE_PASSED: lemmas_verify EXIT=0

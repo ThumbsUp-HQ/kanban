@@ -25,6 +25,7 @@ __all__ = [
     "build_asyncpg_socket_dsn",
     "build_asyncpg_tcp_dsn",
     "read_secret_file",
+    "resolve_agent_runtime_database_dsn",
     "resolve_cli_database_dsn",
     "resolve_socket_dir",
     "resolve_tcp_dsn_from_password_file",
@@ -460,6 +461,58 @@ def resolve_tcp_dsn_from_password_file(  # noqa: PLR0913
         username=username,
         host=host,
         port=port,
+        password=password,
+    )
+
+
+def resolve_agent_runtime_database_dsn() -> str | None:
+    """Resolve the isolated PostgreSQL DSN for kanban_agent_runtime secret unwrapping.
+
+    Never falls back to DATABASE_URL, KANBAN_DB_USER, KANBAN_DB_PASSWORD_FILE,
+    KANBAN_DB_PASSWORD, or PGPASSWORD. Returns None when no agent-runtime credential
+    or URL is configured.
+    """
+    for env_key in ("KANBAN_AGENT_RUNTIME_DATABASE_URL", "KB_AGENT_RUNTIME_DATABASE_URL"):
+        raw_explicit = _reject_control_chars(os.environ.get(env_key, ""), label=env_key)
+        explicit = raw_explicit.strip()
+        if explicit:
+            return explicit
+
+    pw_file = _reject_control_chars(
+        os.environ.get("KANBAN_AGENT_RUNTIME_PASSWORD_FILE", ""),
+        label="KANBAN_AGENT_RUNTIME_PASSWORD_FILE",
+    ).strip()
+    pw_env = _reject_control_chars(
+        os.environ.get("KANBAN_AGENT_RUNTIME_PASSWORD", ""),
+        label="KANBAN_AGENT_RUNTIME_PASSWORD",
+    ).strip()
+    if not pw_file and not pw_env:
+        return None
+
+    tcp_dsn = resolve_tcp_dsn_from_password_file(
+        default_user="kanban_agent_runtime",
+        password_file_envs=("KANBAN_AGENT_RUNTIME_PASSWORD_FILE",),
+        fallback_password_envs=("KANBAN_AGENT_RUNTIME_PASSWORD",),
+        user_env="KANBAN_AGENT_RUNTIME_DB_USER",
+    )
+    if tcp_dsn is not None:
+        return tcp_dsn
+
+    password = (
+        read_secret_file(pw_file, label="KANBAN_AGENT_RUNTIME_PASSWORD_FILE") if pw_file else pw_env
+    )
+    _reject_control_chars(password, label="KANBAN_AGENT_RUNTIME_PASSWORD_FILE")
+    raw_user = _reject_control_chars(
+        os.environ.get("KANBAN_AGENT_RUNTIME_DB_USER", ""),
+        label="KANBAN_AGENT_RUNTIME_DB_USER",
+    )
+    username = raw_user.strip() or "kanban_agent_runtime"
+    raw_db = _reject_control_chars(os.environ.get("KANBAN_DB_NAME", ""), label="KANBAN_DB_NAME")
+    database = raw_db.strip() or "kanban"
+    return build_asyncpg_socket_dsn(
+        database,
+        username=username,
+        socket_dir=resolve_socket_dir(),
         password=password,
     )
 

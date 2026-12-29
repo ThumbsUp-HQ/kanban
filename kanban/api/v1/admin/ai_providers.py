@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 import os
 import uuid
-from typing import Annotated, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy import select, text
@@ -35,10 +35,14 @@ from kanban.api.v1.admin.ai_schemas import (
     ProviderReorderRequest,
     SavedProviderProbeRequest,
 )
+from kanban.api.v1.agent_definitions import _open_rls_session
 from kanban.auth.mfa.policy import AAL2_LEVEL, require_admin_aal2
 from kanban.security.envelope import KekProvider, StaticKekProvider
 from kanban.security.keys import KeyMaterial  # noqa: TC001
 from kanban.services.activity import ActivityEventType, record_activity
+
+if TYPE_CHECKING:
+    from database.session import RLSSessionFactory
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +54,14 @@ router = APIRouter(
 
 Caller = Annotated[PrincipalContext, Depends(require_admin_aal2)]
 Session = Annotated[AsyncSession, Depends(get_rls_session)]
+
+
+def _get_secret_session_factory(request: Request) -> RLSSessionFactory | None:
+    """Return optional isolated kanban_agent_runtime RLSSessionFactory from app state."""
+    return cast(
+        "RLSSessionFactory | None",
+        getattr(request.app.state, "agent_runtime_session_factory", None),
+    )
 
 
 def _get_kek_provider(request: Request) -> KekProvider:
@@ -181,27 +193,81 @@ async def _execute_provider_update(
 
 async def _execute_saved_provider_probe(
     *,
-    config: AIProviderConfig,
-    workspace_id: uuid.UUID,
-    session: AsyncSession,
+    provider_id: uuid.UUID,
+    caller: PrincipalContext,
+    workspace_ref: str | None = None,
     request: Request,
     body: SavedProviderProbeRequest | None,
 ) -> ProviderProbeResult:
-    """Execute saved-provider probe using persisted origin-bound configuration."""
-    service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
-    is_air_gap = await _is_air_gap_active(session, workspace_id)
+    """Execute saved-provider probe, releasing kanban_app & runtime DB sessions before httpx."""
+    async with _open_rls_session(request, caller) as phase1_session:
+        if workspace_ref is not None:
+            await _verify_workspace(phase1_session, caller, workspace_ref)
+        stmt = select(AIProviderConfig).where(AIProviderConfig.id == provider_id)
+        loaded = (await phase1_session.execute(stmt)).scalar_one_or_none()
+        if loaded is None:
+            not_found()
+        await _assert_admin_for_scope(phase1_session, caller, loaded.project_id)
+        preloaded_config: dict[str, object] = {
+            "id": loaded.id,
+            "workspace_id": loaded.workspace_id,
+            "provider_kind": loaded.provider_kind,
+            "base_url": loaded.base_url,
+            "settings_json": dict(loaded.settings_json or {}),
+            "dek_kid": loaded.dek_kid,
+        }
+        is_air_gap = await _is_air_gap_active(phase1_session, caller.workspace_id)
+        rls_ctx = phase1_session.info.get("rls_context")
+
+    service = AIProviderConfigService(
+        None,
+        kek_provider=_get_kek_provider(request),
+        secret_session_factory=_get_secret_session_factory(request),
+    )
     api_key_str = (
         body.api_key.get_secret_value() if body is not None and body.api_key is not None else None
     )
     probe_res = await service.probe_provider(
-        provider_kind=config.provider_kind,
-        base_url=config.base_url,
+        provider_kind=str(preloaded_config["provider_kind"]),
+        base_url=cast("str | None", preloaded_config["base_url"]),
         api_key=api_key_str,
-        config_id=config.id,
+        config_id=cast("uuid.UUID", preloaded_config["id"]),
         air_gap_mode=is_air_gap,
         settings_json=body.settings_json if body is not None else None,
+        preloaded_config=preloaded_config,
+        rls_context=rls_ctx,
     )
     return ProviderProbeResult.model_validate(probe_res)
+
+
+async def _execute_draft_provider_probe(
+    *,
+    body: ProviderProbeRequest,
+    caller: PrincipalContext,
+    request: Request,
+    workspace_ref: str | None = None,
+) -> ProviderProbeResult:
+    """Authorize draft provider probe in short RLS session, release DB, then probe via httpx."""
+    async with _open_rls_session(request, caller) as phase1_session:
+        if workspace_ref is not None:
+            await _verify_workspace(phase1_session, caller, workspace_ref)
+        await _assert_admin_for_scope(phase1_session, caller, body.project_id)
+        is_air_gap = await _is_air_gap_active(phase1_session, caller.workspace_id)
+
+    service = AIProviderConfigService(
+        None,
+        kek_provider=_get_kek_provider(request),
+        secret_session_factory=_get_secret_session_factory(request),
+    )
+    api_key_str = body.api_key.get_secret_value() if body.api_key is not None else None
+    res = await service.probe_provider(
+        provider_kind=body.provider_kind,
+        base_url=body.base_url,
+        api_key=api_key_str,
+        air_gap_mode=is_air_gap,
+        settings_json=body.settings_json,
+    )
+    return ProviderProbeResult.model_validate(res)
 
 
 async def _is_air_gap_active(session: AsyncSession, workspace_id: uuid.UUID) -> bool:
@@ -407,23 +473,11 @@ async def reorder_providers(
 async def probe_provider_models(
     body: ProviderProbeRequest,
     caller: Caller,
-    session: Session,
     request: Request,
 ) -> ProviderProbeResult:
     """Probe models for an unsaved AI provider draft configuration."""
     async with timing_floor(floor_ms=25.0):
-        await _assert_admin_for_scope(session, caller, body.project_id)
-        service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
-        is_air_gap = await _is_air_gap_active(session, caller.workspace_id)
-        api_key_str = body.api_key.get_secret_value() if body.api_key is not None else None
-        res = await service.probe_provider(
-            provider_kind=body.provider_kind,
-            base_url=body.base_url,
-            api_key=api_key_str,
-            air_gap_mode=is_air_gap,
-            settings_json=body.settings_json,
-        )
-        return ProviderProbeResult.model_validate(res)
+        return await _execute_draft_provider_probe(body=body, caller=caller, request=request)
 
 
 @router.post(
@@ -434,23 +488,11 @@ async def probe_provider_models(
 async def check_provider_connection(
     body: ProviderProbeRequest,
     caller: Caller,
-    session: Session,
     request: Request,
 ) -> ProviderProbeResult:
     """Test connectivity, auth, and model listing for an unsaved AI provider configuration."""
     async with timing_floor(floor_ms=25.0):
-        await _assert_admin_for_scope(session, caller, body.project_id)
-        service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
-        is_air_gap = await _is_air_gap_active(session, caller.workspace_id)
-        api_key_str = body.api_key.get_secret_value() if body.api_key is not None else None
-        res = await service.probe_provider(
-            provider_kind=body.provider_kind,
-            base_url=body.base_url,
-            api_key=api_key_str,
-            air_gap_mode=is_air_gap,
-            settings_json=body.settings_json,
-        )
-        return ProviderProbeResult.model_validate(res)
+        return await _execute_draft_provider_probe(body=body, caller=caller, request=request)
 
 
 @router.post(
@@ -461,23 +503,14 @@ async def check_provider_connection(
 async def probe_saved_provider_models(
     provider_id: uuid.UUID,
     caller: Caller,
-    session: Session,
     request: Request,
     body: SavedProviderProbeRequest | None = None,
 ) -> ProviderProbeResult:
     """Probe models for a saved AI provider configuration using stored envelope key."""
     async with timing_floor(floor_ms=25.0):
-        stmt = select(AIProviderConfig).where(AIProviderConfig.id == provider_id)
-        res = await session.execute(stmt)
-        config = res.scalar_one_or_none()
-        if config is None:
-            not_found()
-        await _assert_admin_for_scope(session, caller, config.project_id)
-
         return await _execute_saved_provider_probe(
-            config=config,
-            workspace_id=caller.workspace_id,
-            session=session,
+            provider_id=provider_id,
+            caller=caller,
             request=request,
             body=body,
         )
@@ -491,23 +524,14 @@ async def probe_saved_provider_models(
 async def check_saved_provider_connection(
     provider_id: uuid.UUID,
     caller: Caller,
-    session: Session,
     request: Request,
     body: SavedProviderProbeRequest | None = None,
 ) -> ProviderProbeResult:
     """Test connectivity, auth, and model listing for a saved AI provider configuration."""
     async with timing_floor(floor_ms=25.0):
-        stmt = select(AIProviderConfig).where(AIProviderConfig.id == provider_id)
-        res = await session.execute(stmt)
-        config = res.scalar_one_or_none()
-        if config is None:
-            not_found()
-        await _assert_admin_for_scope(session, caller, config.project_id)
-
         return await _execute_saved_provider_probe(
-            config=config,
-            workspace_id=caller.workspace_id,
-            session=session,
+            provider_id=provider_id,
+            caller=caller,
             request=request,
             body=body,
         )
@@ -1040,24 +1064,13 @@ async def workspace_probe_provider_models(
     workspace: str,
     body: ProviderProbeRequest,
     caller: WorkspaceCaller,
-    session: Session,
     request: Request,
 ) -> ProviderProbeResult:
     """Probe models for an unsaved AI provider draft configuration."""
     async with timing_floor(floor_ms=25.0):
-        await _verify_workspace(session, caller, workspace)
-        await _assert_admin_for_scope(session, caller, body.project_id)
-        service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
-        is_air_gap = await _is_air_gap_active(session, caller.workspace_id)
-        api_key_str = body.api_key.get_secret_value() if body.api_key is not None else None
-        res = await service.probe_provider(
-            provider_kind=body.provider_kind,
-            base_url=body.base_url,
-            api_key=api_key_str,
-            air_gap_mode=is_air_gap,
-            settings_json=body.settings_json,
+        return await _execute_draft_provider_probe(
+            body=body, caller=caller, request=request, workspace_ref=workspace
         )
-        return ProviderProbeResult.model_validate(res)
 
 
 @workspace_router.post(
@@ -1069,24 +1082,13 @@ async def workspace_check_provider_connection(
     workspace: str,
     body: ProviderProbeRequest,
     caller: WorkspaceCaller,
-    session: Session,
     request: Request,
 ) -> ProviderProbeResult:
     """Test connectivity, auth, and model listing for an unsaved AI provider configuration."""
     async with timing_floor(floor_ms=25.0):
-        await _verify_workspace(session, caller, workspace)
-        await _assert_admin_for_scope(session, caller, body.project_id)
-        service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
-        is_air_gap = await _is_air_gap_active(session, caller.workspace_id)
-        api_key_str = body.api_key.get_secret_value() if body.api_key is not None else None
-        res = await service.probe_provider(
-            provider_kind=body.provider_kind,
-            base_url=body.base_url,
-            api_key=api_key_str,
-            air_gap_mode=is_air_gap,
-            settings_json=body.settings_json,
+        return await _execute_draft_provider_probe(
+            body=body, caller=caller, request=request, workspace_ref=workspace
         )
-        return ProviderProbeResult.model_validate(res)
 
 
 @workspace_router.get(
@@ -1366,28 +1368,19 @@ async def workspace_disable_provider(
     response_model=ProviderProbeResult,
     summary="Probe upstream models for saved AI provider configuration",
 )
-async def workspace_probe_saved_provider_models(  # noqa: PLR0913, PLR0917
+async def workspace_probe_saved_provider_models(
     workspace: str,
     provider_id: uuid.UUID,
     caller: WorkspaceCaller,
-    session: Session,
     request: Request,
     body: SavedProviderProbeRequest | None = None,
 ) -> ProviderProbeResult:
     """Probe models for a saved AI provider configuration using stored envelope key."""
     async with timing_floor(floor_ms=25.0):
-        await _verify_workspace(session, caller, workspace)
-        stmt = select(AIProviderConfig).where(AIProviderConfig.id == provider_id)
-        res = await session.execute(stmt)
-        config = res.scalar_one_or_none()
-        if config is None:
-            not_found()
-        await _assert_admin_for_scope(session, caller, config.project_id)
-
         return await _execute_saved_provider_probe(
-            config=config,
-            workspace_id=caller.workspace_id,
-            session=session,
+            provider_id=provider_id,
+            caller=caller,
+            workspace_ref=workspace,
             request=request,
             body=body,
         )
@@ -1398,28 +1391,19 @@ async def workspace_probe_saved_provider_models(  # noqa: PLR0913, PLR0917
     response_model=ProviderProbeResult,
     summary="Test connection to saved AI provider configuration",
 )
-async def workspace_check_saved_provider_connection(  # noqa: PLR0913, PLR0917
+async def workspace_check_saved_provider_connection(
     workspace: str,
     provider_id: uuid.UUID,
     caller: WorkspaceCaller,
-    session: Session,
     request: Request,
     body: SavedProviderProbeRequest | None = None,
 ) -> ProviderProbeResult:
     """Test connectivity, auth, and model listing for a saved AI provider configuration."""
     async with timing_floor(floor_ms=25.0):
-        await _verify_workspace(session, caller, workspace)
-        stmt = select(AIProviderConfig).where(AIProviderConfig.id == provider_id)
-        res = await session.execute(stmt)
-        config = res.scalar_one_or_none()
-        if config is None:
-            not_found()
-        await _assert_admin_for_scope(session, caller, config.project_id)
-
         return await _execute_saved_provider_probe(
-            config=config,
-            workspace_id=caller.workspace_id,
-            session=session,
+            provider_id=provider_id,
+            caller=caller,
+            workspace_ref=workspace,
             request=request,
             body=body,
         )

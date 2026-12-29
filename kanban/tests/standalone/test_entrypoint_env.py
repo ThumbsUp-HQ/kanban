@@ -792,6 +792,8 @@ def test_entrypoint_main_flows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
         patch("deploy.standalone.entrypoint.bootstrap_database"),
         patch("deploy.standalone.entrypoint.run_migrations"),
         patch("deploy.standalone.entrypoint.ensure_backup_grants"),
+        patch("deploy.standalone.entrypoint.ensure_relay_role_and_grants"),
+        patch("deploy.standalone.entrypoint.ensure_agent_runtime_role_and_grants") as mock_cold_ag,
         patch("deploy.standalone.entrypoint.OpsSocketServer") as mock_ops_srv,
         patch("subprocess.Popen") as mock_popen,
         patch("deploy.standalone.entrypoint.supervisor_loop", return_value=0),
@@ -800,6 +802,7 @@ def test_entrypoint_main_flows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
         mock_ops_srv.return_value = mock_ops_instance
         ret_cold = entrypoint_main()
         assert ret_cold == 0
+        assert mock_cold_ag.called
         assert mock_ops_instance.start.called
         assert mock_ops_instance.stop.called
 
@@ -820,6 +823,8 @@ def test_entrypoint_main_flows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
         patch("deploy.standalone.entrypoint.write_standalone_status"),
         patch("deploy.standalone.entrypoint.start_postgres"),
         patch("deploy.standalone.entrypoint.ensure_backup_grants"),
+        patch("deploy.standalone.entrypoint.ensure_relay_role_and_grants"),
+        patch("deploy.standalone.entrypoint.ensure_agent_runtime_role_and_grants") as mock_warm_ag,
         patch("deploy.standalone.entrypoint.OpsSocketServer") as mock_ops_warm,
         patch("subprocess.Popen"),
         patch("deploy.standalone.entrypoint.supervisor_loop", return_value=0),
@@ -828,6 +833,7 @@ def test_entrypoint_main_flows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
         mock_ops_warm.return_value = mock_warm_instance
         ret_warm = entrypoint_main()
         assert ret_warm == 0
+        assert mock_warm_ag.called
         assert mock_warm_instance.start.called
 
     # 6. Test handle_signal invocation
@@ -840,6 +846,8 @@ def test_entrypoint_main_flows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
         patch("deploy.standalone.entrypoint.write_standalone_status"),
         patch("deploy.standalone.entrypoint.start_postgres"),
         patch("deploy.standalone.entrypoint.ensure_backup_grants"),
+        patch("deploy.standalone.entrypoint.ensure_relay_role_and_grants"),
+        patch("deploy.standalone.entrypoint.ensure_agent_runtime_role_and_grants"),
         patch("deploy.standalone.entrypoint.OpsSocketServer") as mock_ops_sig,
         patch("subprocess.Popen"),
         patch("signal.signal") as mock_signal,
@@ -873,6 +881,8 @@ def test_entrypoint_main_flows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
         patch("deploy.standalone.entrypoint.configure_postgres") as mock_cfg,
         patch("deploy.standalone.entrypoint.start_postgres"),
         patch("deploy.standalone.entrypoint.ensure_backup_grants"),
+        patch("deploy.standalone.entrypoint.ensure_relay_role_and_grants"),
+        patch("deploy.standalone.entrypoint.ensure_agent_runtime_role_and_grants"),
         patch("deploy.standalone.entrypoint.OpsSocketServer", return_value=MagicMock()),
         patch("subprocess.Popen"),
         patch("deploy.standalone.entrypoint.supervisor_loop", return_value=0),
@@ -973,4 +983,77 @@ def test_standalone_relay_provisioning_and_env(tmp_path: Path) -> None:
     assert (
         env_explicit_relay["KANBAN_RELAY_DATABASE_URL"]
         == "postgresql+asyncpg://kanban_relay:x@pg:5432/kanban"
+    )
+
+
+def test_standalone_agent_runtime_provisioning_and_env(tmp_path: Path) -> None:
+    """Verify ephemeral kanban_agent_runtime provisioning, pg_hba parsing, and child env."""
+    from deploy.standalone.entrypoint import (
+        ensure_agent_runtime_pg_hba,
+        ensure_agent_runtime_role_and_grants,
+        generate_ephemeral_agent_runtime_password,
+    )
+    from deploy.standalone.pg_config import PG_HBA_CONTENT, generate_role_passwords_sql
+
+    assert "local  kanban  kanban_agent_runtime             scram-sha-256" in PG_HBA_CONTENT
+    sql = generate_role_passwords_sql(
+        "SCRAM-SHA-256$4096:salt$a:b",
+        "SCRAM-SHA-256$4096:salt$c:d",
+        agent_runtime_scram="SCRAM-SHA-256$4096:salt$g:h",
+    )
+    assert "ALTER ROLE kanban_agent_runtime PASSWORD" in sql
+
+    pgdata = tmp_path / "pgdata"
+    pgdata.mkdir()
+    hba = pgdata / "pg_hba.conf"
+    # Comment mentioning kanban_agent_runtime must NOT skip insertion
+    hba.write_text(
+        "# local kanban kanban_agent_runtime scram-sha-256\n"
+        "local  kanban  kanban_app  scram-sha-256\n"
+        "local  all  all  reject\n",
+        encoding="utf-8",
+    )
+    assert ensure_agent_runtime_pg_hba(pgdata) is True
+    updated_hba = hba.read_text(encoding="utf-8")
+    assert updated_hba.index("local  kanban  kanban_agent_runtime") < updated_hba.index(
+        "local  all  all  reject"
+    )
+    assert ensure_agent_runtime_pg_hba(pgdata) is False
+
+    pw = generate_ephemeral_agent_runtime_password()
+    assert len(pw) >= 32
+    with patch("deploy.standalone.entrypoint.run_psql_script") as mock_psql:
+        ensure_agent_runtime_role_and_grants(run_dir=str(tmp_path), agent_runtime_password=pw)
+        assert mock_psql.call_count == 2
+
+    with (
+        patch("deploy.standalone.entrypoint.run_psql_script", side_effect=RuntimeError("boom")),
+        pytest.raises(RuntimeError, match="boom"),
+    ):
+        ensure_agent_runtime_role_and_grants(run_dir=str(tmp_path), agent_runtime_password=pw)
+
+    env_local = build_child_env(
+        db_url=None, keyring=None, run_dir=str(tmp_path), agent_runtime_password="pw!"
+    )
+    assert env_local["KANBAN_AGENT_RUNTIME_DATABASE_URL"].startswith(
+        "postgresql+asyncpg://kanban_agent_runtime:pw%21@/kanban"
+    )
+    # External db_url suppresses implicit standalone socket URL unless explicitly configured
+    env_ext = build_child_env(
+        db_url="postgresql+asyncpg://kanban_app:x@pg:5432/kanban",
+        keyring=None,
+        run_dir=str(tmp_path),
+        agent_runtime_password="pw!",
+    )
+    assert "KANBAN_AGENT_RUNTIME_DATABASE_URL" not in env_ext
+
+    env_explicit = build_child_env(
+        db_url="postgresql+asyncpg://kanban_app:x@pg:5432/kanban",
+        keyring=None,
+        run_dir=str(tmp_path),
+        agent_runtime_db_url="postgresql+asyncpg://kanban_agent_runtime:y@pg:5432/kanban",
+    )
+    assert (
+        env_explicit["KANBAN_AGENT_RUNTIME_DATABASE_URL"]
+        == "postgresql+asyncpg://kanban_agent_runtime:y@pg:5432/kanban"
     )
