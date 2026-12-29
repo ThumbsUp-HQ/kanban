@@ -1280,6 +1280,48 @@ async def test_load_latest_verification_proof_edge_branches() -> None:
 
 
 @pytest.mark.asyncio
+async def test_load_latest_verification_proof_pending_complete_work() -> None:
+    """Pending complete_work execution supersedes stale WORK_COMPLETED proof."""
+    from agent.gates.runner import _load_latest_verification_proof  # noqa: PLC0415
+    from database.models.activity import ActivityRecord  # noqa: PLC0415
+    from database.models.workflow import WorkflowTransitionExecution  # noqa: PLC0415
+
+    uid = uuid.uuid4()
+    pending_proof = {
+        "qa_dir": "docs/qa/KAN-921",
+        "artifacts": ["docs/qa/KAN-921/unit-test-results.txt"],
+    }
+    stale_act = MagicMock(spec=ActivityRecord)
+    stale_act.event_type = "WORK_COMPLETED"
+    stale_act.encryption_ver = 0
+    stale_act.payload = {"qa_dir": "docs/qa/STALE"}
+
+    pending_exec = MagicMock(spec=WorkflowTransitionExecution)
+    pending_exec.verdict_json = {
+        "pending_complete_work": True,
+        "verification_proof": pending_proof,
+    }
+
+    res_act_stale = MagicMock()
+    res_act_stale.scalar_one_or_none.return_value = stale_act
+    res_pending = MagicMock()
+    res_pending.scalar_one_or_none.return_value = pending_exec
+
+    sess_pending = AsyncMock()
+    sess_pending.execute.side_effect = [res_act_stale, res_pending]
+    assert await _load_latest_verification_proof(sess_pending, uid) == pending_proof
+
+    # Empty pending proof returns None instead of falling back to stale WORK_COMPLETED
+    empty_pending_exec = MagicMock(spec=WorkflowTransitionExecution)
+    empty_pending_exec.verdict_json = {"pending_complete_work": True, "verification_proof": {}}
+    res_empty_pending = MagicMock()
+    res_empty_pending.scalar_one_or_none.return_value = empty_pending_exec
+    sess_empty = AsyncMock()
+    sess_empty.execute.side_effect = [res_act_stale, res_empty_pending]
+    assert await _load_latest_verification_proof(sess_empty, uid) is None
+
+
+@pytest.mark.asyncio
 async def test_worker_helpers_and_payload_proof_fallback() -> None:
     """Cover GateWorker helper edge branches and payload verification_proof fallback."""
     from dataclasses import replace  # noqa: PLC0415

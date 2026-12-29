@@ -127,7 +127,7 @@ describe('ActivitySection', () => {
       fireEvent.click(gatesTab);
 
       await waitFor(() => {
-        expect(mockFetchActivity).toHaveBeenCalledWith('KAN-142', 'gates', null);
+        expect(mockFetchActivity).toHaveBeenCalledWith('KAN-142', 'gates', null, 'asc');
       });
       expect(gatesTab.getAttribute('aria-selected')).toBe('true');
     });
@@ -154,16 +154,36 @@ describe('ActivitySection', () => {
       expect(allTab.getAttribute('aria-selected')).toBe('true');
     });
 
-    it('loads older activity when clicking "Load older activity"', async () => {
+    it('loads newer activity and accumulates pages when clicking "Load newer activity"', async () => {
+      mockFetchActivity
+        .mockResolvedValueOnce(sampleActivity)
+        .mockResolvedValueOnce({
+          items: [
+            {
+              id: 'act-3',
+              chain_seq: 30,
+              category: 'HISTORY',
+              event_type: 'WORK_COMPLETED',
+              actor: { handle: 'alice' },
+              payload: {},
+              created_at: '2026-11-12T09:40:00Z',
+            },
+          ],
+          next_cursor: null,
+          counts: { all: 7, comments: 4, history: 4, gates: 2 },
+        });
+
       const Wrapper = createWrapper();
       render(<ActivitySection issue={mockIssue} currentUserId="u1" />, { wrapper: Wrapper });
 
-      const loadMoreBtn = await screen.findByRole('button', { name: 'Load older activity' });
+      const loadMoreBtn = await screen.findByRole('button', { name: 'Load newer activity' });
       fireEvent.click(loadMoreBtn);
 
       await waitFor(() => {
-        expect(mockFetchActivity).toHaveBeenCalledWith('KAN-142', 'all', 'cursor-page-2');
+        expect(mockFetchActivity).toHaveBeenCalledWith('KAN-142', 'all', 'cursor-page-2', 'asc');
       });
+      expect(await screen.findByText('work completed')).toBeDefined();
+      expect(screen.getByText(/changed State from Todo to In Progress/)).toBeDefined();
     });
 
     it('filters items correctly on Comments, History, and Gates tabs', async () => {
@@ -702,6 +722,193 @@ describe('ActivitySection', () => {
       fireEvent.click(anchor);
       expect(await screen.findByText('Execution exec-link-580')).toBeDefined();
       anchor.remove();
+    });
+
+    it('KAN-921: renders strict oldest-first interleaved All timeline, inherits ledger chain_seq, and deduplicates active COMMENT_CREATED only', async () => {
+      const commentId = 'c9210001-1111-1111-1111-111111111111';
+      const unhydratedCommentId = 'c9210002-1111-1111-1111-111111111111';
+      const deletedCommentId = 'c9210003-1111-1111-1111-111111111111';
+
+      // Intentionally return out-of-order timestamps to verify defensive ASC sort
+      mockFetchActivity.mockResolvedValue({
+        items: [
+          {
+            id: 'act-work-completed',
+            chain_seq: 15,
+            category: 'HISTORY',
+            event_type: 'WORK_COMPLETED',
+            actor: { handle: 'alice', display_name: 'Alice' },
+            payload: {},
+            created_at: '2026-12-28T15:43:00.200Z',
+          },
+          {
+            id: 'act-state-changed',
+            chain_seq: 14,
+            category: 'HISTORY',
+            event_type: 'STATE_CHANGED',
+            actor: { handle: 'alice', display_name: 'Alice' },
+            payload: { from_state: 'In Progress', to_state: 'Done' },
+            created_at: '2026-12-28T15:43:00.150Z',
+          },
+          {
+            id: 'act-gate-approved',
+            chain_seq: 13,
+            category: 'AGENT_GATE',
+            event_type: 'GATE_APPROVED',
+            actor: { type: 'AGENT', display_name: 'reality-checker' },
+            payload: { hook_name: 'reality-checker', execution_latency_ms: 420 },
+            created_at: '2026-12-28T15:43:00.100Z',
+          },
+          {
+            id: 'act-gate-pending',
+            chain_seq: 11,
+            category: 'AGENT_GATE',
+            event_type: 'GATE_PENDING',
+            actor: { handle: 'alice', display_name: 'Alice' },
+            payload: { hook_name: 'reality-checker', harness: 'cli: agy -p' },
+            created_at: '2026-12-28T14:40:00.000Z',
+          },
+          {
+            id: 'act-comment-created',
+            chain_seq: 10,
+            category: 'COMMENT',
+            event_type: 'COMMENT_CREATED',
+            actor: { handle: 'alice', display_name: 'Alice' },
+            payload: { comment_id: commentId },
+            created_at: '2026-12-28T14:40:00.000Z',
+          },
+          {
+            id: 'act-comment-edited',
+            chain_seq: 12,
+            category: 'COMMENT',
+            event_type: 'COMMENT_EDITED',
+            actor: { handle: 'alice', display_name: 'Alice' },
+            payload: { comment_id: commentId },
+            created_at: '2026-12-28T15:37:00.000Z',
+          },
+          {
+            id: 'act-comment-paginated',
+            chain_seq: 8,
+            category: 'COMMENT',
+            event_type: 'COMMENT_CREATED',
+            actor: { handle: 'alice', display_name: 'Alice' },
+            payload: { comment_id: unhydratedCommentId },
+            created_at: '2026-12-28T09:00:00.000Z',
+          },
+          {
+            id: 'act-comment-deleted-created',
+            chain_seq: 9,
+            category: 'COMMENT',
+            event_type: 'COMMENT_CREATED',
+            actor: { handle: 'alice', display_name: 'Alice' },
+            payload: { comment_id: deletedCommentId },
+            created_at: '2026-12-28T10:00:00.000Z',
+          },
+          {
+            id: 'act-comment-deleted',
+            chain_seq: 16,
+            category: 'COMMENT',
+            event_type: 'COMMENT_DELETED',
+            actor: { handle: 'alice', display_name: 'Alice' },
+            payload: { comment_id: deletedCommentId },
+            created_at: '2026-12-28T16:00:00.000Z',
+          },
+          {
+            id: 'act-issue-created',
+            chain_seq: 1,
+            category: 'HISTORY',
+            event_type: 'ISSUE_CREATED',
+            actor: { handle: 'alice', display_name: 'Alice' },
+            payload: {},
+            created_at: '2026-12-28T07:06:00.000Z',
+          },
+        ],
+        next_cursor: null,
+        counts: { all: 10, comments: 4, history: 4, gates: 2 },
+      });
+
+      mockFetchComments.mockResolvedValue({
+        items: [
+          {
+            id: commentId,
+            issue_id: 'iss-921',
+            author: { id: 'u1', handle: 'alice', display_name: 'Alice' },
+            body_markdown: 'Completion proof comment submitted',
+            reactions: [],
+            // Slightly later raw timestamp than ledger row to prove ledger inheritance!
+            created_at: '2026-12-28T14:40:00.500Z',
+            deleted: false,
+          },
+          {
+            id: deletedCommentId,
+            issue_id: 'iss-921',
+            author: { id: 'u1', handle: 'alice', display_name: 'Alice' },
+            body_markdown: null,
+            reactions: [],
+            created_at: '2026-12-28T10:00:00.000Z',
+            deleted: true,
+          },
+        ],
+        next_cursor: null,
+      });
+
+      const issueWithId: IssueDetail = {
+        ...mockIssue,
+        id: '11111111-1111-1111-1111-111111111111',
+      };
+      const Wrapper = createWrapper();
+      const { container } = render(
+        <ActivitySection issue={issueWithId} currentUserId="u1" />,
+        { wrapper: Wrapper },
+      );
+
+      expect(await screen.findByText('Completion proof comment submitted')).toBeDefined();
+
+      const tabPanel = screen.getByRole('tabpanel');
+      const renderedRows = Array.from(
+        tabPanel.querySelectorAll('.activity-event-row, .comment-card'),
+      );
+      const renderedSummary = renderedRows.map((el) => el.textContent);
+
+      // Verify strict chronological ASC interleaving:
+      // 07:06 issue created -> 09:00 unhydrated comment created -> 10:00 deleted comment (kept) ->
+      // 14:40 active CommentCard (chain_seq=10, BEFORE gate_pending chain_seq=11!) ->
+      // 14:40 gate pending -> 15:37 comment edited -> 15:43 gate approved ->
+      // 15:43 state changed -> 15:43 work completed -> 16:00 comment deleted
+      const findIdx = (needle: string): number =>
+        renderedSummary.findIndex((text) => text.includes(needle));
+
+      const idxIssueCreated = findIdx('issue created');
+      const idxPaginatedCommentCreated = findIdx('comment created');
+      const idxDeletedTombstone = findIdx('Comment deleted');
+      const idxCompletionComment = findIdx('Completion proof comment submitted');
+      const idxGatePending = findIdx('evaluating gate');
+      const idxCommentEdited = findIdx('comment edited');
+      const idxGateApproved = findIdx('approved transition');
+      const idxStateChanged = findIdx('changed State from In Progress to Done');
+      const idxWorkCompleted = findIdx('work completed');
+      const idxCommentDeleted = findIdx('comment deleted');
+
+      expect(idxIssueCreated).toBeGreaterThanOrEqual(0);
+      expect(idxPaginatedCommentCreated).toBeGreaterThan(idxIssueCreated);
+      expect(idxDeletedTombstone).toBeGreaterThan(idxPaginatedCommentCreated);
+      expect(idxCompletionComment).toBeGreaterThan(idxDeletedTombstone);
+      expect(idxGatePending).toBeGreaterThan(idxCompletionComment);
+      expect(idxCommentEdited).toBeGreaterThan(idxGatePending);
+      expect(idxGateApproved).toBeGreaterThan(idxCommentEdited);
+      expect(idxStateChanged).toBeGreaterThan(idxGateApproved);
+      expect(idxWorkCompleted).toBeGreaterThan(idxStateChanged);
+      expect(idxCommentDeleted).toBeGreaterThan(idxWorkCompleted);
+
+      // Active hydrated comment must NOT produce a duplicate COMMENT_CREATED row
+      // Only the 1 unhydrated paginated + 1 tombstoned COMMENT_CREATED remain (2 total, not 3)
+      const commentCreatedRows = renderedSummary.filter((t) => t.includes('comment created'));
+      expect(commentCreatedRows.length).toBe(2);
+
+      // Preserves #comment-<id> anchor and threadReadSentinelRef at bottom of tabPanel
+      expect(container.querySelector(`#comment-${commentId}`)).not.toBeNull();
+      const sentinel = screen.getByTestId('activity-thread-read-sentinel');
+      expect(tabPanel.lastElementChild).toBe(sentinel);
     });
   });
 });

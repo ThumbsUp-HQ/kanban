@@ -1,0 +1,76 @@
+ALL_GATES_PASSED: ruff_check=EXIT_0 ruff_format=EXIT_0 mypy=EXIT_0 lint_imports=EXIT_0 check_no_dashes=EXIT_0 check_docs_taxonomy=EXIT_0 check_migrations=EXIT_0 secret_scan=EXIT_0 web_typecheck=EXIT_0 web_lint=EXIT_0 web_build=EXIT_0
+
+$ uv run ruff check .
+All checks passed!
+GATE_PASSED: ruff_check EXIT=0
+
+$ uv run ruff format --check .
+4815 files already formatted
+GATE_PASSED: ruff_format EXIT=0
+
+$ uv run mypy
+Success: no issues found in 1938 source files
+GATE_PASSED: mypy EXIT=0
+
+$ uv run lint-imports --no-logo
+---------
+Contracts
+---------
+
+Analyzed 1701 files, 7797 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (106 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+GATE_PASSED: lint_imports EXIT=0
+
+$ uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan921-f18b7a9d/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+GATE_PASSED: check_no_dashes EXIT=0
+
+$ uv run python -m scripts.check_docs_taxonomy
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan921-f18b7a9d/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+GATE_PASSED: check_docs_taxonomy EXIT=0
+
+$ uv run python -m database.migrations.cli check-migrations --static-only
+OK: All 136 migrations valid. Single head: p6_69_harden_system_settings_and_rls_gucs
+GATE_PASSED: check_migrations EXIT=0
+
+$ uv run python scripts/ci/secret_scan_gate.py --full-history
+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+GATE_PASSED: secret_scan EXIT=0
+
+$ pnpm --dir kanban/web typecheck
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan921-f18b7a9d/kanban/web
+> tsc -b --noEmit
+GATE_PASSED: web_typecheck EXIT=0
+
+$ pnpm --dir kanban/web lint
+> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan921-f18b7a9d/kanban/web
+> eslint . --max-warnings 0
+GATE_PASSED: web_lint EXIT=0
+
+$ pnpm --dir kanban/web build
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan921-f18b7a9d/kanban/web
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 834 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             1.10 kB │ gzip:     0.57 kB
+dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
+dist/assets/index-DjlM1PPA.css            943.61 kB │ gzip:   132.24 kB
+dist/assets/index-DOnyan7m.js           3,703.25 kB │ gzip: 1,016.34 kB
+
+✓ built in 1.38s
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+GATE_PASSED: web_build EXIT=0

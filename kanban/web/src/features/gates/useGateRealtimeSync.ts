@@ -472,9 +472,25 @@ export function handleGateEvent(
           gates: oldActivity.counts.gates + 1,
         };
 
+        const nextItems = [
+          ...oldActivity.items,
+          newActivityItem as unknown as ActivityResponse['items'][number],
+        ].sort((a, b) => {
+          const ta = Date.parse(a.created_at);
+          const tb = Date.parse(b.created_at);
+          const safeTa = Number.isNaN(ta) ? Number.MAX_SAFE_INTEGER : ta;
+          const safeTb = Number.isNaN(tb) ? Number.MAX_SAFE_INTEGER : tb;
+          if (safeTa !== safeTb) {
+            return safeTa - safeTb;
+          }
+          const sa = a.chain_seq ?? Number.MAX_SAFE_INTEGER;
+          const sb = b.chain_seq ?? Number.MAX_SAFE_INTEGER;
+          return sa - sb;
+        });
+
         return {
           ...oldActivity,
-          items: [newActivityItem as unknown as ActivityResponse['items'][number], ...oldActivity.items],
+          items: nextItems,
           counts,
         };
       },

@@ -1413,8 +1413,22 @@ class GateCoordinator:
             issue.rework_rejection_streak = 0
             issue.rework_tripped_at = None
 
+        prior_verdict = dict(execution.verdict_json or {})
+        pending_complete_work = bool(prior_verdict.get("pending_complete_work"))
+        pending_verification_proof = (
+            dict(prior_verdict["verification_proof"])
+            if isinstance(prior_verdict.get("verification_proof"), dict)
+            else {}
+        )
+        preserved_attestations: dict[str, Any] = {
+            k: prior_verdict[k]
+            for k in ("commit_attestation", "slsa_provenance", "ci_check_run")
+            if k in prior_verdict
+        }
+
         execution.status = "approved"
         execution.verdict_json = {
+            **preserved_attestations,
             "decision": "approve",
             "hook_name": hook.name,
             "verdict_sha256": verdict_hex,
@@ -1521,6 +1535,15 @@ class GateCoordinator:
                     "transition_execution_id": str(execution.id),
                 },
             )
+            if pending_complete_work:
+                await record_activity(
+                    session=session,
+                    workspace_id=execution.workspace_id,
+                    object_id=issue.id,
+                    actor_principal_id=execution.invoking_principal_id,
+                    event_type=ActivityEventType.WORK_COMPLETED,
+                    payload=pending_verification_proof,
+                )
 
         # Emit workflow.gate.approved outbox event
         approve_project_key = project.identifier if project else ""

@@ -5,6 +5,7 @@
 import { ApiProblem } from '../../api/problem';
 
 export type ActivityTab = 'all' | 'comments' | 'history' | 'gates';
+export type ActivityOrder = 'asc' | 'desc';
 
 export const FROZEN_REACTION_EMOJIS = ['👍', '👎', '😄', '🎉', '😕', '❤️', '🚀', '👀'] as const;
 export type ReactionEmoji = (typeof FROZEN_REACTION_EMOJIS)[number];
@@ -56,6 +57,7 @@ export interface CreatorOverridePayload {
 
 export interface ActivityItem {
   readonly id: string;
+  readonly chain_seq?: number | undefined;
   readonly category?: 'COMMENT' | 'HISTORY' | 'AGENT_GATE' | undefined;
   readonly event_type: string;
   readonly actor: ActorSummary;
@@ -303,8 +305,9 @@ export async function fetchActivity(
   issueKey: string,
   tab: ActivityTab = 'all',
   cursor?: string | null,
+  order: ActivityOrder = 'asc',
 ): Promise<ActivityResponse> {
-  const query: Record<string, string> = { tab };
+  const query: Record<string, string> = { tab, order };
   if (cursor) {
     query.cursor = cursor;
   }

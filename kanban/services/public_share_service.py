@@ -2581,7 +2581,7 @@ async def list_public_issue_history(
                     ActivityRecord.event_type.in_(allowed_types),
                     ActivityRecord.encryption_ver == 0,
                 )
-                .order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.id.asc())
+                .order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.chain_seq.asc())
                 .limit(limit)
                 .offset(offset)
             )

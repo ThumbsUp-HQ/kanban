@@ -1,0 +1,2620 @@
+diff --git a/agent/gates/runner.py b/agent/gates/runner.py
+index 9b372909c..f1965606b 100644
+--- a/agent/gates/runner.py
++++ b/agent/gates/runner.py
+@@ -647,7 +647,8 @@ async def _load_latest_verification_proof(
+     session: Any,  # noqa: ANN401
+     issue_id: uuid.UUID,
+ ) -> dict[str, Any] | None:
+-    """Load the latest WORK_COMPLETED verification_proof payload for an issue, if any."""
++    """Load the pending or latest WORK_COMPLETED verification_proof payload for an issue."""
++    act_proof: dict[str, Any] | None = None
+     try:
+         res = await session.execute(
+             select(ActivityRecord)
+@@ -655,42 +656,67 @@ async def _load_latest_verification_proof(
+                 ActivityRecord.object_id == issue_id,
+                 ActivityRecord.event_type == "WORK_COMPLETED",
+             )
+-            .order_by(ActivityRecord.recorded_at.desc())
++            .order_by(ActivityRecord.recorded_at.desc(), ActivityRecord.chain_seq.desc())
+             .limit(1)
+         )
+         row = res.scalar_one_or_none()
+     except Exception as exc:  # noqa: BLE001
+         logger.debug("Could not load WORK_COMPLETED proof for issue %s: %s", issue_id, exc)
+-        return None
++        row = None
+ 
+-    if row is None or (
+-        not isinstance(row, ActivityRecord) and getattr(row, "event_type", None) != "WORK_COMPLETED"
++    if row is not None and (
++        isinstance(row, ActivityRecord) or getattr(row, "event_type", None) == "WORK_COMPLETED"
+     ):
+-        return None
++        payload: object
++        if getattr(row, "encryption_ver", 0) == 1:
++            try:
++                from database.models.activity_key import ActivityRecordKey  # noqa: PLC0415
++                from kanban.services.crypto_shred import unwrap_activity_payload  # noqa: PLC0415
+ 
+-    payload: object
+-    if getattr(row, "encryption_ver", 0) == 1:
+-        try:
+-            from database.models.activity_key import ActivityRecordKey  # noqa: PLC0415
+-            from kanban.services.crypto_shred import unwrap_activity_payload  # noqa: PLC0415
++                key_row = (
++                    await session.execute(
++                        select(ActivityRecordKey).where(ActivityRecordKey.activity_id == row.id)
++                    )
++                ).scalar_one_or_none()
++                payload = unwrap_activity_payload(row, key_row)
++            except Exception as exc:  # noqa: BLE001
++                logger.debug("Could not unwrap encrypted WORK_COMPLETED payload: %s", exc)
++                payload = None
++        else:
++            payload = getattr(row, "payload", None)
+ 
+-            key_row = (
+-                await session.execute(
+-                    select(ActivityRecordKey).where(ActivityRecordKey.activity_id == row.id)
+-                )
+-            ).scalar_one_or_none()
+-            payload = unwrap_activity_payload(row, key_row)
+-        except Exception as exc:  # noqa: BLE001
+-            logger.debug("Could not unwrap encrypted WORK_COMPLETED payload: %s", exc)
+-            return None
+-    else:
+-        payload = getattr(row, "payload", None)
++        if isinstance(payload, dict) and any(
++            k in payload for k in ("artifacts", "reality_checker", "qa_dir")
++        ):
++            act_proof = dict(payload)
+ 
+-    if isinstance(payload, dict) and any(
+-        k in payload for k in ("artifacts", "reality_checker", "qa_dir")
+-    ):
+-        return dict(payload)
+-    return None
++    try:
++        exec_res = await session.execute(
++            select(WorkflowTransitionExecution)
++            .where(
++                WorkflowTransitionExecution.issue_id == issue_id,
++                WorkflowTransitionExecution.status == "pending_async",
++            )
++            .order_by(WorkflowTransitionExecution.created_at.desc())
++            .limit(1)
++        )
++        pending_exec = exec_res.scalar_one_or_none()
++        if pending_exec is not None and (
++            isinstance(pending_exec, WorkflowTransitionExecution)
++            or hasattr(pending_exec, "verdict_json")
++        ):
++            verdict = getattr(pending_exec, "verdict_json", None)
++            if isinstance(verdict, dict) and verdict.get("pending_complete_work"):
++                vp = verdict.get("verification_proof")
++                if isinstance(vp, dict) and any(
++                    k in vp for k in ("artifacts", "reality_checker", "qa_dir")
++                ):
++                    return dict(vp)
++                return None
++    except Exception as exc:  # noqa: BLE001
++        logger.debug("Could not check pending_complete_work proof for issue %s: %s", issue_id, exc)
++
++    return act_proof
+ 
+ 
+ class GateWorkerRunner:
+diff --git a/agent/tests/gates/test_gate_runner.py b/agent/tests/gates/test_gate_runner.py
+index d45d3742b..463fc9abe 100644
+--- a/agent/tests/gates/test_gate_runner.py
++++ b/agent/tests/gates/test_gate_runner.py
+@@ -1279,6 +1279,48 @@ async def test_load_latest_verification_proof_edge_branches() -> None:
+         assert await _load_latest_verification_proof(sess_enc, uid) is None
+ 
+ 
++@pytest.mark.asyncio
++async def test_load_latest_verification_proof_pending_complete_work() -> None:
++    """Pending complete_work execution supersedes stale WORK_COMPLETED proof."""
++    from agent.gates.runner import _load_latest_verification_proof  # noqa: PLC0415
++    from database.models.activity import ActivityRecord  # noqa: PLC0415
++    from database.models.workflow import WorkflowTransitionExecution  # noqa: PLC0415
++
++    uid = uuid.uuid4()
++    pending_proof = {
++        "qa_dir": "docs/qa/KAN-921",
++        "artifacts": ["docs/qa/KAN-921/unit-test-results.txt"],
++    }
++    stale_act = MagicMock(spec=ActivityRecord)
++    stale_act.event_type = "WORK_COMPLETED"
++    stale_act.encryption_ver = 0
++    stale_act.payload = {"qa_dir": "docs/qa/STALE"}
++
++    pending_exec = MagicMock(spec=WorkflowTransitionExecution)
++    pending_exec.verdict_json = {
++        "pending_complete_work": True,
++        "verification_proof": pending_proof,
++    }
++
++    res_act_stale = MagicMock()
++    res_act_stale.scalar_one_or_none.return_value = stale_act
++    res_pending = MagicMock()
++    res_pending.scalar_one_or_none.return_value = pending_exec
++
++    sess_pending = AsyncMock()
++    sess_pending.execute.side_effect = [res_act_stale, res_pending]
++    assert await _load_latest_verification_proof(sess_pending, uid) == pending_proof
++
++    # Empty pending proof returns None instead of falling back to stale WORK_COMPLETED
++    empty_pending_exec = MagicMock(spec=WorkflowTransitionExecution)
++    empty_pending_exec.verdict_json = {"pending_complete_work": True, "verification_proof": {}}
++    res_empty_pending = MagicMock()
++    res_empty_pending.scalar_one_or_none.return_value = empty_pending_exec
++    sess_empty = AsyncMock()
++    sess_empty.execute.side_effect = [res_act_stale, res_empty_pending]
++    assert await _load_latest_verification_proof(sess_empty, uid) is None
++
++
+ @pytest.mark.asyncio
+ async def test_worker_helpers_and_payload_proof_fallback() -> None:
+     """Cover GateWorker helper edge branches and payload verification_proof fallback."""
+diff --git a/kanban/api/internal/gate_worker.py b/kanban/api/internal/gate_worker.py
+index c53d23106..e446392b5 100644
+--- a/kanban/api/internal/gate_worker.py
++++ b/kanban/api/internal/gate_worker.py
+@@ -278,6 +278,7 @@ async def _load_latest_proof_plain(
+     session: Any,  # noqa: ANN401
+     issue_id: uuid.UUID,
+ ) -> dict[str, Any] | None:
++    act_proof: dict[str, Any] | None = None
+     try:
+         row = (
+             await session.execute(
+@@ -286,20 +287,47 @@ async def _load_latest_proof_plain(
+                     ActivityRecord.object_id == issue_id,
+                     ActivityRecord.event_type == "WORK_COMPLETED",
+                 )
+-                .order_by(ActivityRecord.recorded_at.desc())
++                .order_by(ActivityRecord.recorded_at.desc(), ActivityRecord.chain_seq.desc())
+                 .limit(1)
+             )
+         ).scalar_one_or_none()
++        if row is not None:
++            payload = getattr(row, "payload", None)
++            if isinstance(payload, dict) and any(
++                k in payload for k in ("artifacts", "reality_checker", "qa_dir")
++            ):
++                act_proof = dict(payload)
+     except Exception:  # noqa: BLE001
+-        return None
+-    if row is None:
+-        return None
+-    payload = getattr(row, "payload", None)
+-    if isinstance(payload, dict) and any(
+-        k in payload for k in ("artifacts", "reality_checker", "qa_dir")
+-    ):
+-        return dict(payload)
+-    return None
++        act_proof = None
++
++    try:
++        pending_exec = (
++            await session.execute(
++                select(WorkflowTransitionExecution)
++                .where(
++                    WorkflowTransitionExecution.issue_id == issue_id,
++                    WorkflowTransitionExecution.status == "pending_async",
++                )
++                .order_by(WorkflowTransitionExecution.created_at.desc())
++                .limit(1)
++            )
++        ).scalar_one_or_none()
++        if pending_exec is not None and (
++            isinstance(pending_exec, WorkflowTransitionExecution)
++            or hasattr(pending_exec, "verdict_json")
++        ):
++            verdict = getattr(pending_exec, "verdict_json", None)
++            if isinstance(verdict, dict) and verdict.get("pending_complete_work"):
++                vp = verdict.get("verification_proof")
++                if isinstance(vp, dict) and any(
++                    k in vp for k in ("artifacts", "reality_checker", "qa_dir")
++                ):
++                    return dict(vp)
++                return None
++    except Exception as exc:  # noqa: BLE001
++        logger.debug("Could not check pending_complete_work proof for issue %s: %s", issue_id, exc)
++
++    return act_proof
+ 
+ 
+ @router.post(
+diff --git a/kanban/api/v1/activity.py b/kanban/api/v1/activity.py
+index 4e2c23569..a467c9239 100644
+--- a/kanban/api/v1/activity.py
++++ b/kanban/api/v1/activity.py
+@@ -39,7 +39,7 @@ async def list_issue_activity(  # noqa: PLR0913, PLR0917
+     tab: Annotated[
+         ActivityTab, Query(description="Tab filter: all, comments, history, gates")
+     ] = "all",
+-    order: Annotated[ActivityOrder, Query(description="Order by timestamp: desc or asc")] = "desc",
++    order: Annotated[ActivityOrder, Query(description="Order by timestamp: asc or desc")] = "asc",
+     limit: Annotated[int, Query(ge=1, le=100, description="Items per page (1..100)")] = 50,
+     cursor: Annotated[
+         str | None, Query(max_length=256, description="Opaque HMAC keyset cursor")
+@@ -74,7 +74,7 @@ async def list_project_activity(  # noqa: PLR0913, PLR0917
+     tab: Annotated[
+         ActivityTab, Query(description="Tab filter: all, comments, history, gates")
+     ] = "all",
+-    order: Annotated[ActivityOrder, Query(description="Order by timestamp: desc or asc")] = "desc",
++    order: Annotated[ActivityOrder, Query(description="Order by timestamp: asc or desc")] = "asc",
+     limit: Annotated[int, Query(ge=1, le=100, description="Items per page (1..100)")] = 50,
+     cursor: Annotated[
+         str | None, Query(max_length=256, description="Opaque HMAC keyset cursor")
+diff --git a/kanban/api/v1/schemas/activity.py b/kanban/api/v1/schemas/activity.py
+index 36b2b6dbb..ca06148d3 100644
+--- a/kanban/api/v1/schemas/activity.py
++++ b/kanban/api/v1/schemas/activity.py
+@@ -104,6 +104,9 @@ class ActivityItemResponse(BaseModel):
+     model_config = ConfigDict(extra="forbid")
+ 
+     id: uuid.UUID = Field(description="Activity record UUID")
++    chain_seq: int = Field(
++        default=0, ge=0, description="Monotonic workspace-scoped ledger sequence number"
++    )
+     category: ActivityCategory = Field(description="Display category tab grouping")
+     event_type: str = Field(description="Exact activity event type token")
+     actor: NormalActorSummary | RedactedActorSummary | None = Field(
+diff --git a/kanban/issues/workflow_service.py b/kanban/issues/workflow_service.py
+index 2fc47c189..89a780574 100644
+--- a/kanban/issues/workflow_service.py
++++ b/kanban/issues/workflow_service.py
+@@ -1008,20 +1008,9 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+                 ),
+             )
+ 
+-    # 3. Evaluate transition hooks / gate hook
+-    gate_hold = await _execute_hooks_or_gate(
+-        session,
+-        caller,
+-        issue,
+-        from_state,
+-        target_state,
+-        has_hooks=has_hooks,
+-        engine_if_match=if_match,
+-        is_complete_work=True,
+-        verification_proof=verification_proof,
+-    )
+-
+-    # 4. Post summary comment with rendered proof table
++    # 3-4. Post summary comment + COMMENT_CREATED BEFORE gate evaluation inside a savepoint
++    # so COMMENT_CREATED gets chain_seq = N and GATE_PENDING gets chain_seq = N + 1,
++    # while sync/deterministic hook failures roll back the comment & activity atomically.
+     comment_content = render_proof_table(summary_markdown, verification_proof)
+     try:
+         normalized_content = scrub_text(normalize_to_markdown(comment_content))
+@@ -1032,44 +1021,64 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+             title="Validation Failed",
+             detail=str(exc),
+         ) from exc
+-    comment = IssueComment(
+-        workspace_id=caller.workspace_id,
+-        issue_id=issue.id,
+-        author_id=caller.principal_id,
+-        body_markdown=normalized_content,
+-    )
+-    session.add(comment)
+-    await session.flush()
+-    await _refresh_pending_gate_snapshot(session, issue, gate_hold)
+-    await record_activity(
+-        session,
+-        workspace_id=caller.workspace_id,
+-        object_id=issue.id,
+-        actor_principal_id=caller.principal_id,
+-        event_type=ActivityEventType.COMMENT_CREATED,
+-        payload={
+-            "comment_id": str(comment.id),
+-            "body_sha256": comment.body_sha256.hex() if comment.body_sha256 else "",
+-        },
+-    )
+ 
+-    # 5. Record WORK_COMPLETED activity
+-    await record_activity(
+-        session,
+-        workspace_id=caller.workspace_id,
+-        object_id=issue.id,
+-        actor_principal_id=caller.principal_id,
+-        event_type=ActivityEventType.WORK_COMPLETED,
+-        payload=verification_proof or {},
+-    )
++    async with session.begin_nested():
++        comment = IssueComment(
++            workspace_id=caller.workspace_id,
++            issue_id=issue.id,
++            author_id=caller.principal_id,
++            body_markdown=normalized_content,
++        )
++        session.add(comment)
++        await session.flush()
++        await record_activity(
++            session,
++            workspace_id=caller.workspace_id,
++            object_id=issue.id,
++            actor_principal_id=caller.principal_id,
++            event_type=ActivityEventType.COMMENT_CREATED,
++            payload={
++                "comment_id": str(comment.id),
++                "body_sha256": comment.body_sha256.hex() if comment.body_sha256 else "",
++            },
++        )
+ 
+-    proj = await session.get(Project, issue.project_id)
+-    p_ident = proj.identifier if proj else "ISSUE"
+-    comment_ref = f"{p_ident}-{issue.sequence_id}#c-{str(comment.id)[:8]}"
++        gate_hold = await _execute_hooks_or_gate(
++            session,
++            caller,
++            issue,
++            from_state,
++            target_state,
++            has_hooks=has_hooks,
++            engine_if_match=if_match,
++            is_complete_work=True,
++            verification_proof=verification_proof,
++        )
++    await _refresh_pending_gate_snapshot(session, issue, gate_hold)
+ 
++    # 5. Record WORK_COMPLETED immediately when ungated; defer onto verdict_json when held
+     if gate_hold is None:
++        await record_activity(
++            session,
++            workspace_id=caller.workspace_id,
++            object_id=issue.id,
++            actor_principal_id=caller.principal_id,
++            event_type=ActivityEventType.WORK_COMPLETED,
++            payload=verification_proof or {},
++        )
+         # Auto-release active caller lease upon completion
+         await release_issue_lease(session, caller, str(issue.id), fencing_token=fencing_token)
++    else:
++        exec_row = await session.get(WorkflowTransitionExecution, gate_hold.execution_id)
++        if exec_row is not None:
++            cur_verdict = dict(exec_row.verdict_json or {})
++            cur_verdict["pending_complete_work"] = True
++            cur_verdict["verification_proof"] = verification_proof or {}
++            exec_row.verdict_json = cur_verdict
++
++    proj = await session.get(Project, issue.project_id)
++    p_ident = proj.identifier if proj else "ISSUE"
++    comment_ref = f"{p_ident}-{issue.sequence_id}#c-{str(comment.id)[:8]}"
+ 
+     await session.flush()
+     await session.refresh(issue)
+diff --git a/kanban/services/activity_feed.py b/kanban/services/activity_feed.py
+index aaabb305c..613b5839f 100644
+--- a/kanban/services/activity_feed.py
++++ b/kanban/services/activity_feed.py
+@@ -9,7 +9,7 @@ import contextlib
+ import hashlib
+ import hmac
+ import uuid
+-from datetime import UTC, datetime
++from datetime import UTC, datetime, timedelta
+ from typing import TYPE_CHECKING, Any, Final
+ 
+ from sqlalchemy import func, select, text
+@@ -56,7 +56,9 @@ __all__ = [
+ ]
+ 
+ _COMMENT_DELETED_STR: Final[str] = ActivityEventType.COMMENT_DELETED.value
+-_CURSOR_SEGMENTS: Final[int] = 5
++_CURSOR_VERSION: Final[str] = "v2"
++_CURSOR_SEGMENTS: Final[int] = 6
++_EPOCH_UTC: Final[datetime] = datetime(1970, 1, 1, tzinfo=UTC)
+ 
+ 
+ def _get_cursor_secret() -> bytes:
+@@ -69,11 +71,16 @@ def encode_activity_cursor(
+     tab: str,
+     order: str,
+     recorded_at: datetime,
+-    record_id: uuid.UUID,
++    chain_seq: int,
+ ) -> str:
+     """Encode keyset pagination parameters into an opaque URL-safe base64 HMAC token."""
+-    ns = int(recorded_at.timestamp() * 1_000_000_000)
+-    raw = f"{scope_id}:{tab}:{order}:{ns}:{record_id}".encode("ascii")
++    ts_utc = (
++        recorded_at.replace(tzinfo=UTC)
++        if recorded_at.tzinfo is None
++        else recorded_at.astimezone(UTC)
++    )
++    us = (ts_utc - _EPOCH_UTC) // timedelta(microseconds=1)
++    raw = f"{_CURSOR_VERSION}:{scope_id}:{tab}:{order}:{us}:{chain_seq}".encode("ascii")
+     sig = hmac.new(_get_cursor_secret(), raw, hashlib.sha256).hexdigest().encode("ascii")
+     return base64.urlsafe_b64encode(raw + b"." + sig).decode("ascii").rstrip("=")
+ 
+@@ -92,7 +99,7 @@ def _parse_cursor(
+     expected_scope_id: uuid.UUID,
+     expected_tab: str,
+     expected_order: str,
+-) -> tuple[datetime, uuid.UUID]:
++) -> tuple[datetime, int]:
+     padded = cursor + "=" * (-len(cursor) % 4)
+     data = base64.urlsafe_b64decode(padded.encode("ascii"))
+     if b"." not in data:
+@@ -102,17 +109,19 @@ def _parse_cursor(
+     if not hmac.compare_digest(sig, expected_sig):
+         raise _cursor_error()
+     parts = raw.decode("utf-8").split(":")
+-    if len(parts) != _CURSOR_SEGMENTS:
++    if len(parts) != _CURSOR_SEGMENTS or parts[0] != _CURSOR_VERSION:
+         raise _cursor_error()
+-    scope_id_str, tab, order, ns_str, id_str = parts
++    _ver, scope_id_str, tab, order, us_str, seq_str = parts
+     if uuid.UUID(scope_id_str) != expected_scope_id:
+         raise _cursor_error()
+     if tab != expected_tab or order != expected_order:
+         raise _cursor_error()
+-    ns = int(ns_str)
+-    ts = datetime.fromtimestamp(ns / 1_000_000_000, tz=UTC)
+-    rid = uuid.UUID(id_str)
+-    return ts, rid
++    us = int(us_str)
++    ts = _EPOCH_UTC + timedelta(microseconds=us)
++    chain_seq = int(seq_str)
++    if chain_seq < 0:
++        raise _cursor_error()
++    return ts, chain_seq
+ 
+ 
+ def decode_activity_cursor(
+@@ -120,7 +129,7 @@ def decode_activity_cursor(
+     expected_scope_id: uuid.UUID,
+     expected_tab: str,
+     expected_order: str,
+-) -> tuple[datetime, uuid.UUID]:
++) -> tuple[datetime, int]:
+     """Decode and verify an opaque base64url HMAC token, raising 422 INVALID_CURSOR on mismatch."""
+     try:
+         return _parse_cursor(cursor, expected_scope_id, expected_tab, expected_order)
+@@ -454,7 +463,7 @@ async def get_issue_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
+     issue_ref: str,
+     *,
+     tab: str = "all",
+-    order: str = "desc",
++    order: str = "asc",
+     limit: int = 50,
+     cursor: str | None = None,
+     include_hashes: bool = False,
+@@ -511,22 +520,22 @@ async def get_issue_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
+     )
+ 
+     if cursor is not None:
+-        c_ts, c_id = decode_activity_cursor(cursor, issue.id, tab, order)
++        c_ts, c_seq = decode_activity_cursor(cursor, issue.id, tab, order)
+         if order == "desc":
+             stmt = stmt.where(
+                 (ActivityRecord.recorded_at < c_ts)
+-                | ((ActivityRecord.recorded_at == c_ts) & (ActivityRecord.id < c_id))
++                | ((ActivityRecord.recorded_at == c_ts) & (ActivityRecord.chain_seq < c_seq))
+             )
+         else:
+             stmt = stmt.where(
+                 (ActivityRecord.recorded_at > c_ts)
+-                | ((ActivityRecord.recorded_at == c_ts) & (ActivityRecord.id > c_id))
++                | ((ActivityRecord.recorded_at == c_ts) & (ActivityRecord.chain_seq > c_seq))
+             )
+ 
+     if order == "desc":
+-        stmt = stmt.order_by(ActivityRecord.recorded_at.desc(), ActivityRecord.id.desc())
++        stmt = stmt.order_by(ActivityRecord.recorded_at.desc(), ActivityRecord.chain_seq.desc())
+     else:
+-        stmt = stmt.order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.id.asc())
++        stmt = stmt.order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.chain_seq.asc())
+ 
+     stmt = stmt.limit(limit + 1)
+     records = list((await session.execute(stmt)).scalars().all())
+@@ -621,6 +630,7 @@ async def get_issue_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
+         items.append(
+             ActivityItemResponse(
+                 id=r.id,
++                chain_seq=r.chain_seq,
+                 category=category,
+                 event_type=r.event_type,
+                 actor=actor_summary,
+@@ -642,7 +652,7 @@ async def get_issue_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
+             tab,
+             order,
+             last_rec.recorded_at,
+-            last_rec.id,
++            last_rec.chain_seq,
+         )
+ 
+     return ActivityFeedResponse(
+@@ -659,7 +669,7 @@ async def get_project_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
+     project_ref: str,
+     *,
+     tab: str = "all",
+-    order: str = "desc",
++    order: str = "asc",
+     limit: int = 50,
+     cursor: str | None = None,
+     include_hashes: bool = False,
+@@ -727,22 +737,22 @@ async def get_project_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
+     )
+ 
+     if cursor is not None:
+-        c_ts, c_id = decode_activity_cursor(cursor, project.id, tab, order)
++        c_ts, c_seq = decode_activity_cursor(cursor, project.id, tab, order)
+         if order == "desc":
+             stmt = stmt.where(
+                 (ActivityRecord.recorded_at < c_ts)
+-                | ((ActivityRecord.recorded_at == c_ts) & (ActivityRecord.id < c_id))
++                | ((ActivityRecord.recorded_at == c_ts) & (ActivityRecord.chain_seq < c_seq))
+             )
+         else:
+             stmt = stmt.where(
+                 (ActivityRecord.recorded_at > c_ts)
+-                | ((ActivityRecord.recorded_at == c_ts) & (ActivityRecord.id > c_id))
++                | ((ActivityRecord.recorded_at == c_ts) & (ActivityRecord.chain_seq > c_seq))
+             )
+ 
+     if order == "desc":
+-        stmt = stmt.order_by(ActivityRecord.recorded_at.desc(), ActivityRecord.id.desc())
++        stmt = stmt.order_by(ActivityRecord.recorded_at.desc(), ActivityRecord.chain_seq.desc())
+     else:
+-        stmt = stmt.order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.id.asc())
++        stmt = stmt.order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.chain_seq.asc())
+ 
+     stmt = stmt.limit(limit + 1)
+     records = list((await session.execute(stmt)).scalars().all())
+@@ -844,6 +854,7 @@ async def get_project_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
+         items.append(
+             ActivityItemResponse(
+                 id=r.id,
++                chain_seq=r.chain_seq,
+                 category=category,
+                 event_type=r.event_type,
+                 actor=actor_summary,
+@@ -865,7 +876,7 @@ async def get_project_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
+             tab,
+             order,
+             last_rec.recorded_at,
+-            last_rec.id,
++            last_rec.chain_seq,
+         )
+ 
+     return ActivityFeedResponse(
+diff --git a/kanban/services/public_share_service.py b/kanban/services/public_share_service.py
+index 21039abd8..12160f64c 100644
+--- a/kanban/services/public_share_service.py
++++ b/kanban/services/public_share_service.py
+@@ -2581,7 +2581,7 @@ async def list_public_issue_history(
+                     ActivityRecord.event_type.in_(allowed_types),
+                     ActivityRecord.encryption_ver == 0,
+                 )
+-                .order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.id.asc())
++                .order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.chain_seq.asc())
+                 .limit(limit)
+                 .offset(offset)
+             )
+diff --git a/kanban/tests/api/test_activity_feed.py b/kanban/tests/api/test_activity_feed.py
+index a14f1d595..1e91dd2b5 100644
+--- a/kanban/tests/api/test_activity_feed.py
++++ b/kanban/tests/api/test_activity_feed.py
+@@ -626,13 +626,13 @@ async def test_case_6_edge_cases_and_branch_coverage(
+     # 2. Cursor unit validation branches
+     scope = uuid.uuid4()
+     now_dt = datetime.now(UTC)
+-    rec_id = uuid.uuid4()
+-    valid_cursor = encode_activity_cursor(scope, "all", "desc", now_dt, rec_id)
++    rec_seq = 42
++    valid_cursor = encode_activity_cursor(scope, "all", "desc", now_dt, rec_seq)
+ 
+-    # Roundtrip success
+-    dec_ts, dec_id = decode_activity_cursor(valid_cursor, scope, "all", "desc")
+-    assert dec_id == rec_id
+-    assert abs((dec_ts - now_dt).total_seconds()) < 1.0
++    # Roundtrip success (exact integer microsecond precision + chain_seq)
++    dec_ts, dec_seq = decode_activity_cursor(valid_cursor, scope, "all", "desc")
++    assert dec_seq == rec_seq
++    assert abs((dec_ts - now_dt).total_seconds()) < 1e-6
+ 
+     # No dot in cursor
+     with pytest.raises(Exception) as exc_info:
+diff --git a/kanban/web/src/features/activity/ActivitySection.test.tsx b/kanban/web/src/features/activity/ActivitySection.test.tsx
+index f669219c2..cea921799 100644
+--- a/kanban/web/src/features/activity/ActivitySection.test.tsx
++++ b/kanban/web/src/features/activity/ActivitySection.test.tsx
+@@ -127,7 +127,7 @@ describe('ActivitySection', () => {
+       fireEvent.click(gatesTab);
+ 
+       await waitFor(() => {
+-        expect(mockFetchActivity).toHaveBeenCalledWith('KAN-142', 'gates', null);
++        expect(mockFetchActivity).toHaveBeenCalledWith('KAN-142', 'gates', null, 'asc');
+       });
+       expect(gatesTab.getAttribute('aria-selected')).toBe('true');
+     });
+@@ -154,16 +154,36 @@ describe('ActivitySection', () => {
+       expect(allTab.getAttribute('aria-selected')).toBe('true');
+     });
+ 
+-    it('loads older activity when clicking "Load older activity"', async () => {
++    it('loads newer activity and accumulates pages when clicking "Load newer activity"', async () => {
++      mockFetchActivity
++        .mockResolvedValueOnce(sampleActivity)
++        .mockResolvedValueOnce({
++          items: [
++            {
++              id: 'act-3',
++              chain_seq: 30,
++              category: 'HISTORY',
++              event_type: 'WORK_COMPLETED',
++              actor: { handle: 'alice' },
++              payload: {},
++              created_at: '2026-11-12T09:40:00Z',
++            },
++          ],
++          next_cursor: null,
++          counts: { all: 7, comments: 4, history: 4, gates: 2 },
++        });
++
+       const Wrapper = createWrapper();
+       render(<ActivitySection issue={mockIssue} currentUserId="u1" />, { wrapper: Wrapper });
+ 
+-      const loadMoreBtn = await screen.findByRole('button', { name: 'Load older activity' });
++      const loadMoreBtn = await screen.findByRole('button', { name: 'Load newer activity' });
+       fireEvent.click(loadMoreBtn);
+ 
+       await waitFor(() => {
+-        expect(mockFetchActivity).toHaveBeenCalledWith('KAN-142', 'all', 'cursor-page-2');
++        expect(mockFetchActivity).toHaveBeenCalledWith('KAN-142', 'all', 'cursor-page-2', 'asc');
+       });
++      expect(await screen.findByText('work completed')).toBeDefined();
++      expect(screen.getByText(/changed State from Todo to In Progress/)).toBeDefined();
+     });
+ 
+     it('filters items correctly on Comments, History, and Gates tabs', async () => {
+@@ -703,5 +723,192 @@ describe('ActivitySection', () => {
+       expect(await screen.findByText('Execution exec-link-580')).toBeDefined();
+       anchor.remove();
+     });
++
++    it('KAN-921: renders strict oldest-first interleaved All timeline, inherits ledger chain_seq, and deduplicates active COMMENT_CREATED only', async () => {
++      const commentId = 'c9210001-1111-1111-1111-111111111111';
++      const unhydratedCommentId = 'c9210002-1111-1111-1111-111111111111';
++      const deletedCommentId = 'c9210003-1111-1111-1111-111111111111';
++
++      // Intentionally return out-of-order timestamps to verify defensive ASC sort
++      mockFetchActivity.mockResolvedValue({
++        items: [
++          {
++            id: 'act-work-completed',
++            chain_seq: 15,
++            category: 'HISTORY',
++            event_type: 'WORK_COMPLETED',
++            actor: { handle: 'alice', display_name: 'Alice' },
++            payload: {},
++            created_at: '2026-12-28T15:43:00.200Z',
++          },
++          {
++            id: 'act-state-changed',
++            chain_seq: 14,
++            category: 'HISTORY',
++            event_type: 'STATE_CHANGED',
++            actor: { handle: 'alice', display_name: 'Alice' },
++            payload: { from_state: 'In Progress', to_state: 'Done' },
++            created_at: '2026-12-28T15:43:00.150Z',
++          },
++          {
++            id: 'act-gate-approved',
++            chain_seq: 13,
++            category: 'AGENT_GATE',
++            event_type: 'GATE_APPROVED',
++            actor: { type: 'AGENT', display_name: 'reality-checker' },
++            payload: { hook_name: 'reality-checker', execution_latency_ms: 420 },
++            created_at: '2026-12-28T15:43:00.100Z',
++          },
++          {
++            id: 'act-gate-pending',
++            chain_seq: 11,
++            category: 'AGENT_GATE',
++            event_type: 'GATE_PENDING',
++            actor: { handle: 'alice', display_name: 'Alice' },
++            payload: { hook_name: 'reality-checker', harness: 'cli: agy -p' },
++            created_at: '2026-12-28T14:40:00.000Z',
++          },
++          {
++            id: 'act-comment-created',
++            chain_seq: 10,
++            category: 'COMMENT',
++            event_type: 'COMMENT_CREATED',
++            actor: { handle: 'alice', display_name: 'Alice' },
++            payload: { comment_id: commentId },
++            created_at: '2026-12-28T14:40:00.000Z',
++          },
++          {
++            id: 'act-comment-edited',
++            chain_seq: 12,
++            category: 'COMMENT',
++            event_type: 'COMMENT_EDITED',
++            actor: { handle: 'alice', display_name: 'Alice' },
++            payload: { comment_id: commentId },
++            created_at: '2026-12-28T15:37:00.000Z',
++          },
++          {
++            id: 'act-comment-paginated',
++            chain_seq: 8,
++            category: 'COMMENT',
++            event_type: 'COMMENT_CREATED',
++            actor: { handle: 'alice', display_name: 'Alice' },
++            payload: { comment_id: unhydratedCommentId },
++            created_at: '2026-12-28T09:00:00.000Z',
++          },
++          {
++            id: 'act-comment-deleted-created',
++            chain_seq: 9,
++            category: 'COMMENT',
++            event_type: 'COMMENT_CREATED',
++            actor: { handle: 'alice', display_name: 'Alice' },
++            payload: { comment_id: deletedCommentId },
++            created_at: '2026-12-28T10:00:00.000Z',
++          },
++          {
++            id: 'act-comment-deleted',
++            chain_seq: 16,
++            category: 'COMMENT',
++            event_type: 'COMMENT_DELETED',
++            actor: { handle: 'alice', display_name: 'Alice' },
++            payload: { comment_id: deletedCommentId },
++            created_at: '2026-12-28T16:00:00.000Z',
++          },
++          {
++            id: 'act-issue-created',
++            chain_seq: 1,
++            category: 'HISTORY',
++            event_type: 'ISSUE_CREATED',
++            actor: { handle: 'alice', display_name: 'Alice' },
++            payload: {},
++            created_at: '2026-12-28T07:06:00.000Z',
++          },
++        ],
++        next_cursor: null,
++        counts: { all: 10, comments: 4, history: 4, gates: 2 },
++      });
++
++      mockFetchComments.mockResolvedValue({
++        items: [
++          {
++            id: commentId,
++            issue_id: 'iss-921',
++            author: { id: 'u1', handle: 'alice', display_name: 'Alice' },
++            body_markdown: 'Completion proof comment submitted',
++            reactions: [],
++            // Slightly later raw timestamp than ledger row to prove ledger inheritance!
++            created_at: '2026-12-28T14:40:00.500Z',
++            deleted: false,
++          },
++          {
++            id: deletedCommentId,
++            issue_id: 'iss-921',
++            author: { id: 'u1', handle: 'alice', display_name: 'Alice' },
++            body_markdown: null,
++            reactions: [],
++            created_at: '2026-12-28T10:00:00.000Z',
++            deleted: true,
++          },
++        ],
++        next_cursor: null,
++      });
++
++      const issueWithId: IssueDetail = {
++        ...mockIssue,
++        id: '11111111-1111-1111-1111-111111111111',
++      };
++      const Wrapper = createWrapper();
++      const { container } = render(
++        <ActivitySection issue={issueWithId} currentUserId="u1" />,
++        { wrapper: Wrapper },
++      );
++
++      expect(await screen.findByText('Completion proof comment submitted')).toBeDefined();
++
++      const tabPanel = screen.getByRole('tabpanel');
++      const renderedRows = Array.from(
++        tabPanel.querySelectorAll('.activity-event-row, .comment-card'),
++      );
++      const renderedSummary = renderedRows.map((el) => el.textContent);
++
++      // Verify strict chronological ASC interleaving:
++      // 07:06 issue created -> 09:00 unhydrated comment created -> 10:00 deleted comment (kept) ->
++      // 14:40 active CommentCard (chain_seq=10, BEFORE gate_pending chain_seq=11!) ->
++      // 14:40 gate pending -> 15:37 comment edited -> 15:43 gate approved ->
++      // 15:43 state changed -> 15:43 work completed -> 16:00 comment deleted
++      const findIdx = (needle: string): number =>
++        renderedSummary.findIndex((text) => text.includes(needle));
++
++      const idxIssueCreated = findIdx('issue created');
++      const idxPaginatedCommentCreated = findIdx('comment created');
++      const idxDeletedTombstone = findIdx('Comment deleted');
++      const idxCompletionComment = findIdx('Completion proof comment submitted');
++      const idxGatePending = findIdx('evaluating gate');
++      const idxCommentEdited = findIdx('comment edited');
++      const idxGateApproved = findIdx('approved transition');
++      const idxStateChanged = findIdx('changed State from In Progress to Done');
++      const idxWorkCompleted = findIdx('work completed');
++      const idxCommentDeleted = findIdx('comment deleted');
++
++      expect(idxIssueCreated).toBeGreaterThanOrEqual(0);
++      expect(idxPaginatedCommentCreated).toBeGreaterThan(idxIssueCreated);
++      expect(idxDeletedTombstone).toBeGreaterThan(idxPaginatedCommentCreated);
++      expect(idxCompletionComment).toBeGreaterThan(idxDeletedTombstone);
++      expect(idxGatePending).toBeGreaterThan(idxCompletionComment);
++      expect(idxCommentEdited).toBeGreaterThan(idxGatePending);
++      expect(idxGateApproved).toBeGreaterThan(idxCommentEdited);
++      expect(idxStateChanged).toBeGreaterThan(idxGateApproved);
++      expect(idxWorkCompleted).toBeGreaterThan(idxStateChanged);
++      expect(idxCommentDeleted).toBeGreaterThan(idxWorkCompleted);
++
++      // Active hydrated comment must NOT produce a duplicate COMMENT_CREATED row
++      // Only the 1 unhydrated paginated + 1 tombstoned COMMENT_CREATED remain (2 total, not 3)
++      const commentCreatedRows = renderedSummary.filter((t) => t.includes('comment created'));
++      expect(commentCreatedRows.length).toBe(2);
++
++      // Preserves #comment-<id> anchor and threadReadSentinelRef at bottom of tabPanel
++      expect(container.querySelector(`#comment-${commentId}`)).not.toBeNull();
++      const sentinel = screen.getByTestId('activity-thread-read-sentinel');
++      expect(tabPanel.lastElementChild).toBe(sentinel);
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/activity/ActivitySection.tsx b/kanban/web/src/features/activity/ActivitySection.tsx
+index 9e16193e1..75f370e4d 100644
+--- a/kanban/web/src/features/activity/ActivitySection.tsx
++++ b/kanban/web/src/features/activity/ActivitySection.tsx
+@@ -4,6 +4,7 @@
+ 
+ import React, {
+   useCallback,
++  useMemo,
+   useState,
+   useEffect,
+   useRef,
+@@ -16,9 +17,11 @@ import type { IssueDetail } from '../drawer/slots';
+ import { hasIssuePermission } from '../drawer/permissions';
+ import { qk } from '../../api/queryKeys';
+ import {
++  type ActivityItem,
+   type ActivityTab,
+   type ActivityResponse,
+   type CommentList,
++  type CommentResponse,
+   fetchActivity,
+   fetchComments,
+ } from './activityApi';
+@@ -49,6 +52,58 @@ const TABS: readonly {
+   { id: 'gates', label: 'Gates', getBadgeCount: (c) => c.gates, isGate: true },
+ ];
+ 
++interface SortableTimelineMeta {
++  readonly timestampMs: number;
++  readonly chainSeq: number | undefined;
++  readonly originalIndex: number;
++}
++
++type UnifiedTimelineEntry =
++  | (SortableTimelineMeta & {
++      readonly kind: 'activity';
++      readonly key: string;
++      readonly item: ActivityItem;
++    })
++  | (SortableTimelineMeta & {
++      readonly kind: 'comment';
++      readonly key: string;
++      readonly comment: CommentResponse;
++    });
++
++function parseTimestampMs(ts: string | undefined): number {
++  if (!ts) {
++    return Number.MAX_SAFE_INTEGER;
++  }
++  const parsed = Date.parse(ts);
++  return Number.isNaN(parsed) ? Number.MAX_SAFE_INTEGER : parsed;
++}
++
++function compareTimelineAsc(a: SortableTimelineMeta, b: SortableTimelineMeta): number {
++  if (a.timestampMs !== b.timestampMs) {
++    return a.timestampMs - b.timestampMs;
++  }
++  if (a.chainSeq !== undefined && b.chainSeq !== undefined && a.chainSeq !== b.chainSeq) {
++    return a.chainSeq - b.chainSeq;
++  }
++  if (a.chainSeq !== undefined && b.chainSeq === undefined) {
++    return -1;
++  }
++  if (a.chainSeq === undefined && b.chainSeq !== undefined) {
++    return 1;
++  }
++  return a.originalIndex - b.originalIndex;
++}
++
++function extractActivityCommentId(item: ActivityItem): string | undefined {
++  if (item.comment?.id) {
++    return item.comment.id;
++  }
++  const payload = item.payload as { comment_id?: unknown } | undefined;
++  return typeof payload?.comment_id === 'string' && payload.comment_id.length > 0
++    ? payload.comment_id
++    : undefined;
++}
++
+ export function ActivitySection({
+   issue,
+   currentUserId,
+@@ -58,7 +113,17 @@ export function ActivitySection({
+   const queryClient = useQueryClient();
+ 
+   const [activeTab, setActiveTab] = useState<ActivityTab>('all');
+-  const [cursor, setCursor] = useState<string | null>(null);
++  const [pagination, setPagination] = useState<{
++    readonly issueKey: string;
++    readonly tab: ActivityTab;
++    readonly cursor: string | null;
++    readonly accumulated: readonly ActivityItem[];
++  }>({
++    issueKey: issue.key,
++    tab: 'all',
++    cursor: null,
++    accumulated: [],
++  });
+   const openTranscriptId = new URLSearchParams(location.search).get('gateTranscript');
+   const sectionRef = useRef<HTMLElement | null>(null);
+   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+@@ -129,15 +194,24 @@ export function ActivitySection({
+ 
+   const issueKey = issue.key;
+   const projectKey = issue.project_key;
++  const cursor =
++    pagination.issueKey === issueKey && pagination.tab === activeTab ? pagination.cursor : null;
++  const accumulatedItems = useMemo(
++    () =>
++      pagination.issueKey === issueKey && pagination.tab === activeTab
++        ? pagination.accumulated
++        : [],
++    [activeTab, issueKey, pagination],
++  );
+ 
+-  // Query Activity ledger records
++  // Query Activity ledger records (strict oldest-first ASC)
+   const {
+     data: activityData,
+     isLoading: isActivityLoading,
+     refetch: refetchActivity,
+   } = useQuery<ActivityResponse>({
+     queryKey: [...qk.activity(issueKey, activeTab), cursor],
+-    queryFn: () => fetchActivity(issueKey, activeTab, cursor),
++    queryFn: () => fetchActivity(issueKey, activeTab, cursor, 'asc'),
+     staleTime: 30_000,
+   });
+ 
+@@ -222,12 +296,24 @@ export function ActivitySection({
+       const target = TABS[nextIndex];
+       if (target) {
+         setActiveTab(target.id);
++        setPagination({
++          issueKey,
++          tab: target.id,
++          cursor: null,
++          accumulated: [],
++        });
+         tabRefs.current[nextIndex]?.focus();
+       }
+     }
+   };
+ 
+   const handleRefresh = (): void => {
++    setPagination({
++      issueKey,
++      tab: activeTab,
++      cursor: null,
++      accumulated: [],
++    });
+     void refetchActivity();
+     if (shouldFetchComments) {
+       void refetchComments();
+@@ -235,17 +321,149 @@ export function ActivitySection({
+     void queryClient.invalidateQueries({ queryKey: qk.activity(issueKey, activeTab) });
+   };
+ 
+-  // Build rendered items based on active tab
+-  const activityItems = activityData?.items ?? [];
+-  const comments = commentsData?.items ?? [];
+-  const threadWordCount = comments.reduce(
++  // Merge accumulated cursor pages with current page (deduped by id)
++  const activityItems = useMemo<readonly ActivityItem[]>(() => {
++    const currentItems = activityData?.items ?? [];
++    if (cursor === null || accumulatedItems.length === 0) {
++      return currentItems;
++    }
++    const seen = new Set<string>();
++    const merged: ActivityItem[] = [];
++    for (const item of accumulatedItems) {
++      if (!seen.has(item.id)) {
++        seen.add(item.id);
++        merged.push(item);
++      }
++    }
++    for (const item of currentItems) {
++      if (!seen.has(item.id)) {
++        seen.add(item.id);
++        merged.push(item);
++      }
++    }
++    return merged;
++  }, [accumulatedItems, activityData?.items, cursor]);
++
++  const comments = useMemo(
++    () => commentsData?.items ?? [],
++    [commentsData?.items],
++  );
++
++  const commentCreatedMetaById = useMemo(() => {
++    const map = new Map<string, { readonly chain_seq: number | undefined; readonly created_at: string }>();
++    for (const item of activityItems) {
++      if (item.event_type === 'COMMENT_CREATED') {
++        const cid = extractActivityCommentId(item);
++        if (cid && !map.has(cid)) {
++          map.set(cid, { chain_seq: item.chain_seq, created_at: item.created_at });
++        }
++      }
++    }
++    return map;
++  }, [activityItems]);
++
++  const commentsById = useMemo(() => {
++    const map = new Map<string, CommentResponse>();
++    for (const c of comments) {
++      map.set(c.id, c);
++      if (c.replies) {
++        for (const r of c.replies) {
++          map.set(r.id, r);
++        }
++      }
++    }
++    return map;
++  }, [comments]);
++
++  const sortedComments = useMemo<readonly CommentResponse[]>(() => {
++    return comments
++      .map((comment, idx) => {
++        const meta = commentCreatedMetaById.get(comment.id);
++        const effectiveCreatedAt = meta?.created_at ?? comment.created_at;
++        return {
++          comment,
++          timestampMs: parseTimestampMs(effectiveCreatedAt),
++          chainSeq: meta?.chain_seq,
++          originalIndex: idx,
++        };
++      })
++      .sort(compareTimelineAsc)
++      .map((entry) => entry.comment);
++  }, [comments, commentCreatedMetaById]);
++
++  const sortedHistoryItems = useMemo<readonly ActivityItem[]>(() => {
++    return activityItems
++      .filter((item) => item.category === 'HISTORY')
++      .map((item, idx) => ({
++        item,
++        timestampMs: parseTimestampMs(item.created_at),
++        chainSeq: item.chain_seq,
++        originalIndex: idx,
++      }))
++      .sort(compareTimelineAsc)
++      .map((entry) => entry.item);
++  }, [activityItems]);
++
++  const sortedGateItems = useMemo<readonly ActivityItem[]>(() => {
++    return activityItems
++      .filter((item) => item.category === 'AGENT_GATE')
++      .map((item, idx) => ({
++        item,
++        timestampMs: parseTimestampMs(item.created_at),
++        chainSeq: item.chain_seq,
++        originalIndex: idx,
++      }))
++      .sort(compareTimelineAsc)
++      .map((entry) => entry.item);
++  }, [activityItems]);
++
++  const sortedAllTimeline = useMemo<readonly UnifiedTimelineEntry[]>(() => {
++    const entries: UnifiedTimelineEntry[] = [];
++    let idx = 0;
++
++    for (const item of activityItems) {
++      if (item.event_type === 'COMMENT_CREATED') {
++        const cid = extractActivityCommentId(item);
++        const hydrated = cid ? commentsById.get(cid) : undefined;
++        const isTombstoned = (hydrated?.deleted ?? false) || (item.comment?.deleted ?? false);
++        if (hydrated && !isTombstoned) {
++          continue;
++        }
++      }
++      entries.push({
++        kind: 'activity',
++        key: `act:${item.id}`,
++        timestampMs: parseTimestampMs(item.created_at),
++        chainSeq: item.chain_seq,
++        originalIndex: idx++,
++        item,
++      });
++    }
++
++    for (const comment of comments) {
++      const meta = commentCreatedMetaById.get(comment.id);
++      const effectiveCreatedAt = meta?.created_at ?? comment.created_at;
++      entries.push({
++        kind: 'comment',
++        key: `comment:${comment.id}`,
++        timestampMs: parseTimestampMs(effectiveCreatedAt),
++        chainSeq: meta?.chain_seq,
++        originalIndex: idx++,
++        comment,
++      });
++    }
++
++    return entries.sort(compareTimelineAsc);
++  }, [activityItems, comments, commentsById, commentCreatedMetaById]);
++
++  const threadWordCount = sortedComments.reduce(
+     (sum, c) =>
+       sum +
+       countWords(c.body_markdown) +
+       (c.replies?.reduce((rSum, r) => rSum + countWords(r.body_markdown), 0) ?? 0),
+     0,
+   );
+-  const latestComment = comments[comments.length - 1];
++  const latestComment = sortedComments[sortedComments.length - 1];
+   const threadReadSentinelRef = useReadCompletionObserver({
+     objectId: issue.id ?? issue.object_id,
+     objectKind: 'comment',
+@@ -303,7 +521,12 @@ export function ActivitySection({
+                 className={`activity-tab${isActive ? ' activity-tab--active' : ''}`}
+                 onClick={() => {
+                   setActiveTab(tab.id);
+-                  setCursor(null);
++                  setPagination({
++                    issueKey,
++                    tab: tab.id,
++                    cursor: null,
++                    accumulated: [],
++                  });
+                 }}
+                 onKeyDown={(e) => { handleTabKeyDown(e, idx); }}
+               >
+@@ -332,10 +555,10 @@ export function ActivitySection({
+         {/* Tab: Comments only */}
+         {activeTab === 'comments' && (
+           <>
+-            {comments.length === 0 && !isCommentsLoading && (
++            {sortedComments.length === 0 && !isCommentsLoading && (
+               <div className="activity-feed__empty">No comments yet.</div>
+             )}
+-            {comments.map((comment) => (
++            {sortedComments.map((comment) => (
+               <CommentCard
+                 key={comment.id}
+                 comment={comment}
+@@ -352,67 +575,62 @@ export function ActivitySection({
+         {/* Tab: History only */}
+         {activeTab === 'history' && (
+           <>
+-            {activityItems.length === 0 && !isActivityLoading && (
++            {sortedHistoryItems.length === 0 && !isActivityLoading && (
+               <div className="activity-feed__empty">No history recorded yet.</div>
+             )}
+-            {activityItems
+-              .filter((item) => item.category === 'HISTORY')
+-              .map((item) => (
+-                <ActivityEventRow
+-                  key={item.id}
+-                  item={item}
+-                  onJumpToComment={handleJumpToComment}
+-                />
+-              ))}
++            {sortedHistoryItems.map((item) => (
++              <ActivityEventRow
++                key={item.id}
++                item={item}
++                onJumpToComment={handleJumpToComment}
++              />
++            ))}
+           </>
+         )}
+ 
+         {/* Tab: Gates only */}
+         {activeTab === 'gates' && (
+           <>
+-            {activityItems.length === 0 && !isActivityLoading && (
++            {sortedGateItems.length === 0 && !isActivityLoading && (
+               <div className="activity-feed__empty">No agent or workflow gates recorded yet.</div>
+             )}
+-            {activityItems
+-              .filter((item) => item.category === 'AGENT_GATE')
+-              .map((item) => (
+-                <GateActivityRow
+-                  key={item.id}
+-                  item={item as unknown as GateActivityItem}
+-                  onJumpToComment={handleJumpToComment}
+-                  onOpenTranscript={handleOpenTranscript}
+-                />
+-              ))}
++            {sortedGateItems.map((item) => (
++              <GateActivityRow
++                key={item.id}
++                item={item as unknown as GateActivityItem}
++                onJumpToComment={handleJumpToComment}
++                onOpenTranscript={handleOpenTranscript}
++              />
++            ))}
+           </>
+         )}
+ 
+         {/* Tab: All */}
+         {activeTab === 'all' && (
+           <>
+-            {activityItems.length === 0 && comments.length === 0 && !isActivityLoading && !isCommentsLoading && (
++            {sortedAllTimeline.length === 0 && !isActivityLoading && !isCommentsLoading && (
+               <div className="activity-feed__empty">No activity yet.</div>
+             )}
+-            {/* Render ledger items */}
+-            {activityItems.map((item) => (
+-              <ActivityEventRow
+-                key={item.id}
+-                item={item}
+-                onJumpToComment={handleJumpToComment}
+-                onOpenTranscript={handleOpenTranscript}
+-              />
+-            ))}
+-            {/* Render top-level comments */}
+-            {comments.map((comment) => (
+-              <CommentCard
+-                key={comment.id}
+-                comment={comment}
+-                issueKey={issueKey}
+-                projectKey={projectKey}
+-                currentUserId={currentUserId}
+-                onCommentUpdated={handleRefresh}
+-                onCommentDeleted={handleRefresh}
+-              />
+-            ))}
++            {sortedAllTimeline.map((entry) =>
++              entry.kind === 'comment' ? (
++                <CommentCard
++                  key={entry.key}
++                  comment={entry.comment}
++                  issueKey={issueKey}
++                  projectKey={projectKey}
++                  currentUserId={currentUserId}
++                  onCommentUpdated={handleRefresh}
++                  onCommentDeleted={handleRefresh}
++                />
++              ) : (
++                <ActivityEventRow
++                  key={entry.key}
++                  item={entry.item}
++                  onJumpToComment={handleJumpToComment}
++                  onOpenTranscript={handleOpenTranscript}
++                />
++              ),
++            )}
+           </>
+         )}
+ 
+@@ -421,9 +639,16 @@ export function ActivitySection({
+           <button
+             type="button"
+             className="activity-feed__load-older"
+-            onClick={() => { setCursor(activityData.next_cursor); }}
++            onClick={() => {
++              setPagination({
++                issueKey,
++                tab: activeTab,
++                cursor: activityData.next_cursor,
++                accumulated: activityItems,
++              });
++            }}
+           >
+-            Load older activity
++            Load newer activity
+           </button>
+         )}
+         {shouldFetchComments && comments.length > 0 && (
+diff --git a/kanban/web/src/features/activity/activityApi.test.ts b/kanban/web/src/features/activity/activityApi.test.ts
+index d66072cca..a7d41347d 100644
+--- a/kanban/web/src/features/activity/activityApi.test.ts
++++ b/kanban/web/src/features/activity/activityApi.test.ts
+@@ -28,7 +28,17 @@ describe('activityApi', () => {
+       const res = await fetchActivity('KAN-142', 'gates', 'cur-1');
+       expect(res).toEqual(mockData);
+       expect(global.fetch).toHaveBeenCalledWith(
+-        '/api/v1/issues/KAN-142/activity?tab=gates&cursor=cur-1',
++        '/api/v1/issues/KAN-142/activity?tab=gates&order=asc&cursor=cur-1',
++        expect.objectContaining({ headers: { Accept: 'application/json' } }),
++      );
++
++      global.fetch = vi.fn().mockResolvedValueOnce({
++        ok: true,
++        json: () => Promise.resolve(mockData),
++      });
++      await fetchActivity('KAN-142', 'all', null, 'desc');
++      expect(global.fetch).toHaveBeenCalledWith(
++        '/api/v1/issues/KAN-142/activity?tab=all&order=desc',
+         expect.objectContaining({ headers: { Accept: 'application/json' } }),
+       );
+     });
+diff --git a/kanban/web/src/features/activity/activityApi.ts b/kanban/web/src/features/activity/activityApi.ts
+index ed99210bf..bc9aac753 100644
+--- a/kanban/web/src/features/activity/activityApi.ts
++++ b/kanban/web/src/features/activity/activityApi.ts
+@@ -5,6 +5,7 @@
+ import { ApiProblem } from '../../api/problem';
+ 
+ export type ActivityTab = 'all' | 'comments' | 'history' | 'gates';
++export type ActivityOrder = 'asc' | 'desc';
+ 
+ export const FROZEN_REACTION_EMOJIS = ['👍', '👎', '😄', '🎉', '😕', '❤️', '🚀', '👀'] as const;
+ export type ReactionEmoji = (typeof FROZEN_REACTION_EMOJIS)[number];
+@@ -56,6 +57,7 @@ export interface CreatorOverridePayload {
+ 
+ export interface ActivityItem {
+   readonly id: string;
++  readonly chain_seq?: number | undefined;
+   readonly category?: 'COMMENT' | 'HISTORY' | 'AGENT_GATE' | undefined;
+   readonly event_type: string;
+   readonly actor: ActorSummary;
+@@ -303,8 +305,9 @@ export async function fetchActivity(
+   issueKey: string,
+   tab: ActivityTab = 'all',
+   cursor?: string | null,
++  order: ActivityOrder = 'asc',
+ ): Promise<ActivityResponse> {
+-  const query: Record<string, string> = { tab };
++  const query: Record<string, string> = { tab, order };
+   if (cursor) {
+     query.cursor = cursor;
+   }
+diff --git a/kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx b/kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx
+index 40479816e..edba7a0a0 100644
+--- a/kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx
++++ b/kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx
+@@ -178,6 +178,39 @@ describe('useGateRealtimeSync & handleGateEvent (KB-P5-25)', () => {
+         qk.activity('KAN-8', 'gates'),
+       );
+       expect(activityAfterDup?.items.length).toBe(1);
++
++      // KAN-921: optimistic gate activity appends/sorts ASC instead of prepending
++      const existingOlder: ActivityResponse = {
++        items: [
++          {
++            id: 'act-older',
++            chain_seq: 10,
++            category: 'AGENT_GATE',
++            event_type: 'GATE_PENDING',
++            actor: { type: 'USER', display_name: 'Alice' },
++            created_at: '2026-11-14T00:00:00Z',
++          },
++        ],
++        counts: { all: 1, comments: 0, history: 0, gates: 1 },
++        next_cursor: null,
++      };
++      queryClient.setQueryData(qk.activity('KAN-8', 'all'), existingOlder);
++      handleGateEvent(
++        'workflow.gate.approved',
++        {
++          ...payload,
++          execution_id: 'exec-asc-2',
++          verdict_sha256: 'deadbeef921',
++          completed_at: '2026-11-14T00:05:00Z',
++        },
++        queryClient,
++        { projectKey: 'KAN' },
++      );
++      const allAfterAppend = queryClient.getQueryData<ActivityResponse>(qk.activity('KAN-8', 'all'));
++      expect(allAfterAppend?.items.map((it) => it.event_type)).toEqual([
++        'GATE_PENDING',
++        'GATE_APPROVED',
++      ]);
+     });
+ 
+     it('handles workflow.gate.rejected, reverts state, and announces polite veto', () => {
+diff --git a/kanban/web/src/features/gates/useGateRealtimeSync.ts b/kanban/web/src/features/gates/useGateRealtimeSync.ts
+index ef8f56679..0ebaec52b 100644
+--- a/kanban/web/src/features/gates/useGateRealtimeSync.ts
++++ b/kanban/web/src/features/gates/useGateRealtimeSync.ts
+@@ -472,9 +472,25 @@ export function handleGateEvent(
+           gates: oldActivity.counts.gates + 1,
+         };
+ 
++        const nextItems = [
++          ...oldActivity.items,
++          newActivityItem as unknown as ActivityResponse['items'][number],
++        ].sort((a, b) => {
++          const ta = Date.parse(a.created_at);
++          const tb = Date.parse(b.created_at);
++          const safeTa = Number.isNaN(ta) ? Number.MAX_SAFE_INTEGER : ta;
++          const safeTb = Number.isNaN(tb) ? Number.MAX_SAFE_INTEGER : tb;
++          if (safeTa !== safeTb) {
++            return safeTa - safeTb;
++          }
++          const sa = a.chain_seq ?? Number.MAX_SAFE_INTEGER;
++          const sb = b.chain_seq ?? Number.MAX_SAFE_INTEGER;
++          return sa - sb;
++        });
++
+         return {
+           ...oldActivity,
+-          items: [newActivityItem as unknown as ActivityResponse['items'][number], ...oldActivity.items],
++          items: nextItems,
+           counts,
+         };
+       },
+diff --git a/kanban/workflows/async_gate.py b/kanban/workflows/async_gate.py
+index 0de787ca2..555bb446b 100644
+--- a/kanban/workflows/async_gate.py
++++ b/kanban/workflows/async_gate.py
+@@ -1413,8 +1413,22 @@ class GateCoordinator:
+             issue.rework_rejection_streak = 0
+             issue.rework_tripped_at = None
+ 
++        prior_verdict = dict(execution.verdict_json or {})
++        pending_complete_work = bool(prior_verdict.get("pending_complete_work"))
++        pending_verification_proof = (
++            dict(prior_verdict["verification_proof"])
++            if isinstance(prior_verdict.get("verification_proof"), dict)
++            else {}
++        )
++        preserved_attestations: dict[str, Any] = {
++            k: prior_verdict[k]
++            for k in ("commit_attestation", "slsa_provenance", "ci_check_run")
++            if k in prior_verdict
++        }
++
+         execution.status = "approved"
+         execution.verdict_json = {
++            **preserved_attestations,
+             "decision": "approve",
+             "hook_name": hook.name,
+             "verdict_sha256": verdict_hex,
+@@ -1521,6 +1535,15 @@ class GateCoordinator:
+                     "transition_execution_id": str(execution.id),
+                 },
+             )
++            if pending_complete_work:
++                await record_activity(
++                    session=session,
++                    workspace_id=execution.workspace_id,
++                    object_id=issue.id,
++                    actor_principal_id=execution.invoking_principal_id,
++                    event_type=ActivityEventType.WORK_COMPLETED,
++                    payload=pending_verification_proof,
++                )
+ 
+         # Emit workflow.gate.approved outbox event
+         approve_project_key = project.identifier if project else ""
+diff --git a/kanban/tests/api/test_activity_causal_order.py b/kanban/tests/api/test_activity_causal_order.py
+new file mode 100644
+index 000000000..c946780d0
+--- /dev/null
++++ b/kanban/tests/api/test_activity_causal_order.py
+@@ -0,0 +1,659 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: E501, PLR0913, PLR0915
++"""Causal emission order, deferred WORK_COMPLETED, and ASC keyset tie-breaking tests (KAN-921)."""
++
++from __future__ import annotations
++
++import hashlib
++import uuid
++from datetime import UTC, datetime
++from typing import TYPE_CHECKING, Any
++
++import pytest
++from sqlalchemy import select, text
++
++from database.models.activity import ActivityRecord
++from database.models.agent_definition import AgentDefinition
++from database.models.issues import Issue, IssueComment
++from database.models.principals import Principal
++from database.models.projects import WorkflowState
++from database.models.workflow import (
++    WorkflowTransitionExecution,
++    WorkflowTransitionHook,
++)
++from kanban.api.deps import PrincipalContext
++from kanban.api.internal.gate_worker import _load_latest_proof_plain
++from kanban.api.problems import ProblemException
++from kanban.api.v1.schemas.public_share import PublicShareMetadataPolicy
++from kanban.issues.workflow_service import complete_work
++from kanban.services.activity import ActivityEventType
++from kanban.services.activity_feed import (
++    decode_activity_cursor,
++    encode_activity_cursor,
++    get_issue_activity,
++    get_project_activity,
++)
++from kanban.services.public_share_service import (
++    PublicShareSessionBundle,
++    list_public_issue_history,
++)
++from kanban.workflows.async_gate import GateCoordinator
++from kanban.workflows.gate_types import GateDecision
++from kanban.workflows.manifest import compute_hook_manifest_sha256
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++def _make_proof(issue_key: str, *, with_rc: bool = True) -> dict[str, Any]:
++    proof: dict[str, Any] = {
++        "qa_dir": f"docs/qa/{issue_key}",
++        "artifacts": [f"docs/qa/{issue_key}/unit-test-results.txt"],
++        "ci_run_url": "https://github.com/ThumbsUp-HQ/kanban/actions/runs/921",
++    }
++    if with_rc:
++        proof["reality_checker"] = {
++            "verdict": "READY",
++            "grade": "A",
++            "report_path": f"docs/qa/{issue_key}/reality-checker-report.md",
++        }
++    return proof
++
++
++def _make_report() -> str:
++    return (
++        "# Integration Agent Reality-Based Report\n\n"
++        "## Reality Check Validation\n- Verified.\n\n"
++        "## Complete System Evidence\n- Evidence.\n\n"
++        "## Integration Testing Results\n- Passed.\n\n"
++        "## Comprehensive Issue Assessment\n- Complete.\n\n"
++        "## Realistic Quality Certification\n- Verdict: READY\n- Grade: A\n\n"
++        "## Deployment Readiness Assessment\n- Ready.\n"
++    )
++
++
++async def _attach_agent_gate(
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++    project_id: uuid.UUID,
++    to_state_id: uuid.UUID,
++    *,
++    sort_rank: str = "10",
++    name: str = "rc_done_gate",
++) -> tuple[WorkflowTransitionHook, AgentDefinition]:
++    agent_p = Principal(
++        id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
++        workspace_id=workspace_id,
++        principal_type="AGENT",
++        display_name="Reality Checker",
++    )
++    session.add(agent_p)
++    await session.flush()
++
++    agent_def = AgentDefinition(
++        id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
++        workspace_id=workspace_id,
++        project_id=project_id,
++        principal_id=agent_p.id,
++        slug=f"rc-{uuid.uuid4().hex[:8]}",
++        display_name="Reality Checker",
++        harness_kind="in_app_sdk",
++        provider_kind="openai",
++        model_id="gpt-4o",
++        timeout_ms=60_000,
++    )
++    session.add(agent_def)
++    await session.flush()
++
++    manifest_sha = compute_hook_manifest_sha256(
++        hook_kind="agent_interceptor",
++        wasm_module_sha256=None,
++        agent_definition_id=agent_def.id,
++        allowed_mutable_fields=[],
++        failure_policy="fail_closed",
++        from_state_id=None,
++        to_state_id=to_state_id,
++    )
++    hook = WorkflowTransitionHook(
++        id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
++        workspace_id=workspace_id,
++        project_id=project_id,
++        from_state_id=None,
++        to_state_id=to_state_id,
++        sort_rank=sort_rank,
++        name=name,
++        hook_kind="agent_interceptor",
++        is_enabled=True,
++        wasm_module_sha256=None,
++        agent_definition_id=agent_def.id,
++        allowed_mutable_fields=[],
++        failure_policy="fail_closed",
++        manifest_sha256=manifest_sha,
++    )
++    session.add(hook)
++    await session.commit()
++    return hook, agent_def
++
++
++async def test_gated_complete_work_causal_order_and_deferred_work_completed(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Gated complete_work emits COMMENT_CREATED(N)->GATE_PENDING(N+1), defers WORK_COMPLETED until approval."""
++    admin = await make_user("causal_adm", workspace_role="WORKSPACE_ADMIN")
++    project_id = await make_project("CAUS", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++
++    done_state = (
++        await api_env.seed.execute(
++            select(WorkflowState).where(
++                WorkflowState.project_id == project_id,
++                WorkflowState.state_group == "completed",
++            )
++        )
++    ).scalar_one()
++    hook, _ = await _attach_agent_gate(api_env.seed, admin.workspace_id, project_id, done_state.id)
++
++    client = as_principal(admin)
++    issue_resp = await client.post(
++        "/api/v1/projects/CAUS/issues",
++        json={"summary": "Causal order verification"},
++    )
++    assert issue_resp.status_code == 201
++    issue_key = issue_resp.json()["key"]
++    issue_id = uuid.UUID(issue_resp.json()["id"])
++
++    bw_resp = await client.post(
++        f"/api/v1/issues/{issue_key}/begin-work",
++        json={"plan_markdown": "Begin work plan"},
++    )
++    assert bw_resp.status_code == 200
++
++    proof = _make_proof(issue_key, with_rc=False)
++    cw_resp = await client.post(
++        f"/api/v1/issues/{issue_key}/complete-work",
++        json={"summary_markdown": "Done work summary", "verification_proof": proof},
++    )
++    assert cw_resp.status_code == 202, cw_resp.text
++    exec_id = uuid.UUID(cw_resp.json()["execution_id"])
++
++    # 1. Default GET /activity is strict ASC, exposes chain_seq, and has ZERO premature WORK_COMPLETED
++    act_pending_resp = await client.get(f"/api/v1/issues/{issue_key}/activity")
++    assert act_pending_resp.status_code == 200
++    pending_items = act_pending_resp.json()["items"]
++    pending_seqs = [it["chain_seq"] for it in pending_items]
++    assert all(isinstance(s, int) and s > 0 for s in pending_seqs)
++    assert pending_seqs == sorted(pending_seqs)
++
++    pending_types = [it["event_type"] for it in pending_items]
++    assert "WORK_COMPLETED" not in pending_types
++    # Last two events from complete_work: COMMENT_CREATED (N) then GATE_PENDING (N+1)
++    assert pending_types[-2:] == ["COMMENT_CREATED", "GATE_PENDING"]
++    assert pending_seqs[-1] == pending_seqs[-2] + 1
++
++    # 2. Execution verdict_json stores pending_complete_work + verification_proof (no nested verdict_sha256)
++    exec_row = await api_env.seed.get(WorkflowTransitionExecution, exec_id)
++    assert exec_row is not None
++    assert exec_row.verdict_json is not None
++    assert exec_row.verdict_json.get("pending_complete_work") is True
++    assert exec_row.verdict_json.get("verification_proof") == proof
++    assert "verdict_sha256" not in exec_row.verdict_json
++
++    # Simulate pre-existing deterministic attestation key that must survive approval overwrite
++    exec_row.verdict_json = {
++        **exec_row.verdict_json,
++        "commit_attestation": {"verified": True, "commit_sha": "abc123"},
++    }
++    await api_env.seed.commit()
++
++    # 3. Proof loader reads pending_complete_work while gate is pending
++    loaded_plain = await _load_latest_proof_plain(api_env.seed, issue_id)
++    assert loaded_plain == proof
++
++    # 4. Approve the gate -> emits COMMENT_CREATED -> GATE_APPROVED -> ISSUE_STATE_CHANGED -> WORK_COMPLETED
++    verdict_sha = hashlib.sha256(b"approve-kan921").digest()
++    await GateCoordinator.record_decision(
++        api_env.seed,
++        exec_id,
++        hook.id,
++        GateDecision(
++            decision="approve",
++            reason_markdown="All checks verified.",
++            verdict_sha256=verdict_sha,
++            latency_ms=250,
++            grade="A",
++        ),
++    )
++    await api_env.seed.commit()
++
++    # Duplicate idempotent approve does not emit second WORK_COMPLETED
++    await GateCoordinator.record_decision(
++        api_env.seed,
++        exec_id,
++        hook.id,
++        GateDecision(
++            decision="approve",
++            reason_markdown="All checks verified.",
++            verdict_sha256=verdict_sha,
++            latency_ms=250,
++            grade="A",
++        ),
++    )
++    await api_env.seed.commit()
++
++    await api_env.seed.refresh(exec_row)
++    assert exec_row.status == "approved"
++    assert exec_row.verdict_json is not None
++    assert "pending_complete_work" not in exec_row.verdict_json
++    assert exec_row.verdict_json.get("commit_attestation") == {
++        "verified": True,
++        "commit_sha": "abc123",
++    }
++
++    act_done_resp = await client.get(f"/api/v1/issues/{issue_key}/activity")
++    assert act_done_resp.status_code == 200
++    done_items = act_done_resp.json()["items"]
++    done_seqs = [it["chain_seq"] for it in done_items]
++    assert done_seqs == sorted(done_seqs)
++
++    # Strict causal tail after GATE_PENDING
++    gate_idx = next(i for i, it in enumerate(done_items) if it["event_type"] == "GATE_PENDING")
++    tail_types = [it["event_type"] for it in done_items[gate_idx:]]
++    assert tail_types == [
++        "GATE_PENDING",
++        "COMMENT_CREATED",
++        "GATE_APPROVED",
++        "ISSUE_STATE_CHANGED",
++        "WORK_COMPLETED",
++    ]
++    work_items = [it for it in done_items if it["event_type"] == "WORK_COMPLETED"]
++    assert len(work_items) == 1
++    assert work_items[0]["payload"]["qa_dir"] == proof["qa_dir"]
++
++    # Explicit order=desc reverses exact chain_seq order
++    desc_resp = await client.get(f"/api/v1/issues/{issue_key}/activity?order=desc")
++    assert desc_resp.status_code == 200
++    assert [it["chain_seq"] for it in desc_resp.json()["items"]] == list(reversed(done_seqs))
++
++    # Plain proof loader falls back to WORK_COMPLETED once approved, returns None on empty pending or DB error
++    assert await _load_latest_proof_plain(api_env.seed, issue_id) == proof
++
++    from unittest.mock import AsyncMock, MagicMock  # noqa: PLC0415
++
++    bad_sess = AsyncMock()
++    bad_sess.execute.side_effect = RuntimeError("db error")
++    assert await _load_latest_proof_plain(bad_sess, issue_id) is None
++
++    empty_exec = MagicMock(spec=WorkflowTransitionExecution)
++    empty_exec.verdict_json = {"pending_complete_work": True, "verification_proof": {}}
++    res_none = MagicMock()
++    res_none.scalar_one_or_none.return_value = None
++    res_empty_exec = MagicMock()
++    res_empty_exec.scalar_one_or_none.return_value = empty_exec
++    sess_empty_pending = AsyncMock()
++    sess_empty_pending.execute.side_effect = [res_none, res_empty_exec]
++    assert await _load_latest_proof_plain(sess_empty_pending, issue_id) is None
++
++
++async def test_gated_complete_work_reject_stale_timeout_cancel_never_emit_work_completed(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Reject, stale-cancel, record_failure timeout, and operator cancel never emit WORK_COMPLETED."""
++    admin = await make_user("rej_adm", workspace_role="WORKSPACE_ADMIN")
++    project_id = await make_project("REJ9", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    done_state = (
++        await api_env.seed.execute(
++            select(WorkflowState).where(
++                WorkflowState.project_id == project_id,
++                WorkflowState.state_group == "completed",
++            )
++        )
++    ).scalar_one()
++    hook, _ = await _attach_agent_gate(api_env.seed, admin.workspace_id, project_id, done_state.id)
++    client = as_principal(admin)
++
++    async def _submit_pending(label: str) -> tuple[str, uuid.UUID, uuid.UUID]:
++        cr = await client.post("/api/v1/projects/REJ9/issues", json={"summary": label})
++        assert cr.status_code == 201
++        ikey = cr.json()["key"]
++        iid = uuid.UUID(cr.json()["id"])
++        cw = await client.post(
++            f"/api/v1/issues/{ikey}/complete-work",
++            json={
++                "summary_markdown": "Summary",
++                "verification_proof": _make_proof(ikey, with_rc=False),
++            },
++        )
++        assert cw.status_code == 202
++        return ikey, iid, uuid.UUID(cw.json()["execution_id"])
++
++    # 1. Reject
++    _, iid_rej, eid_rej = await _submit_pending("Reject path")
++    await GateCoordinator.record_decision(
++        api_env.seed,
++        eid_rej,
++        hook.id,
++        GateDecision(
++            decision="reject",
++            reason_markdown="Missing proof artifact.",
++            verdict_sha256=hashlib.sha256(b"rej").digest(),
++            latency_ms=100,
++            grade="C",
++        ),
++    )
++    await api_env.seed.commit()
++
++    # 2. Stale snapshot cancel
++    _, iid_stale, eid_stale = await _submit_pending("Stale path")
++    stale_issue = await api_env.seed.get(Issue, iid_stale)
++    assert stale_issue is not None
++    stale_issue.summary = "Mutated concurrently"
++    await api_env.seed.commit()
++    await GateCoordinator.record_decision(
++        api_env.seed,
++        eid_stale,
++        hook.id,
++        GateDecision(
++            decision="approve",
++            reason_markdown="Looks good",
++            verdict_sha256=hashlib.sha256(b"stale").digest(),
++            latency_ms=80,
++            grade="A",
++        ),
++    )
++    await api_env.seed.commit()
++
++    # 3. Record failure timeout
++    _, iid_to, eid_to = await _submit_pending("Timeout path")
++    await GateCoordinator.record_failure(api_env.seed, eid_to, hook.id, "GATE_TIMEOUT")
++    await api_env.seed.commit()
++
++    # 4. Operator cancel
++    _, iid_can, eid_can = await _submit_pending("Cancel path")
++    admin_ctx = PrincipalContext(
++        principal_id=admin.id, workspace_id=admin.workspace_id, token_scopes=("session",)
++    )
++    await GateCoordinator.cancel(api_env.seed, eid_can, admin_ctx)
++    await api_env.seed.commit()
++
++    for iid, eid in (
++        (iid_rej, eid_rej),
++        (iid_stale, eid_stale),
++        (iid_to, eid_to),
++        (iid_can, eid_can),
++    ):
++        wc_count = (
++            (
++                await api_env.seed.execute(
++                    select(ActivityRecord).where(
++                        ActivityRecord.object_id == iid,
++                        ActivityRecord.event_type == ActivityEventType.WORK_COMPLETED.value,
++                    )
++                )
++            )
++            .scalars()
++            .all()
++        )
++        assert wc_count == []
++        ex = await api_env.seed.get(WorkflowTransitionExecution, eid)
++        assert ex is not None
++        assert "pending_complete_work" not in (ex.verdict_json or {})
++
++
++async def test_sync_hook_failure_rolls_back_comment_and_activity_atomically(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Sync deterministic gate rejection in complete_work rolls back IssueComment & COMMENT_CREATED."""
++    admin = await make_user("sync_adm", workspace_role="WORKSPACE_ADMIN")
++    project_id = await make_project("SYNC9", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    done_state = (
++        await api_env.seed.execute(
++            select(WorkflowState).where(
++                WorkflowState.project_id == project_id,
++                WorkflowState.state_group == "completed",
++            )
++        )
++    ).scalar_one()
++
++    manifest_sha = compute_hook_manifest_sha256(
++        hook_kind="ci_check_run",
++        wasm_module_sha256=None,
++        agent_definition_id=None,
++        allowed_mutable_fields=[],
++        failure_policy="fail_closed",
++        from_state_id=None,
++        to_state_id=done_state.id,
++    )
++    hook = WorkflowTransitionHook(
++        id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
++        workspace_id=admin.workspace_id,
++        project_id=project_id,
++        from_state_id=None,
++        to_state_id=done_state.id,
++        sort_rank="05",
++        name="ci_required",
++        hook_kind="ci_check_run",
++        is_enabled=True,
++        wasm_module_sha256=None,
++        agent_definition_id=None,
++        allowed_mutable_fields=[],
++        failure_policy="fail_closed",
++        manifest_sha256=manifest_sha,
++    )
++    api_env.seed.add(hook)
++    await api_env.seed.commit()
++
++    client = as_principal(admin)
++    cr = await client.post("/api/v1/projects/SYNC9/issues", json={"summary": "Sync rollback"})
++    assert cr.status_code == 201
++    ikey = cr.json()["key"]
++    iid = uuid.UUID(cr.json()["id"])
++
++    assert (await client.post(f"/api/v1/issues/{ikey}/begin-work", json={})).status_code == 200
++    # Missing head_sha causes ci_check_run deterministic gate to fail with 409 PROVENANCE_ATTESTATION_FAILED
++    cw = await client.post(
++        f"/api/v1/issues/{ikey}/complete-work",
++        json={
++            "summary_markdown": _make_report(),
++            "verification_proof": _make_proof(ikey, with_rc=True),
++        },
++    )
++    assert cw.status_code == 409, cw.text
++
++    comments = (
++        (await api_env.seed.execute(select(IssueComment).where(IssueComment.issue_id == iid)))
++        .scalars()
++        .all()
++    )
++    assert comments == []
++    acts = (
++        (
++            await api_env.seed.execute(
++                select(ActivityRecord).where(
++                    ActivityRecord.object_id == iid,
++                    ActivityRecord.event_type.in_(["COMMENT_CREATED", "WORK_COMPLETED"]),
++                )
++            )
++        )
++        .scalars()
++        .all()
++    )
++    assert acts == []
++
++
++async def test_ungated_complete_work_causal_order(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Ungated complete_work emits COMMENT_CREATED -> ISSUE_STATE_CHANGED -> WORK_COMPLETED in chain_seq ASC."""
++    admin = await make_user("ungated_adm", workspace_role="WORKSPACE_ADMIN")
++    await make_project("UNG9", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    caller = PrincipalContext(
++        principal_id=admin.id, workspace_id=admin.workspace_id, token_scopes=("session",)
++    )
++    client = as_principal(admin)
++
++    cr = await client.post("/api/v1/projects/UNG9/issues", json={"summary": "Ungated causal check"})
++    assert cr.status_code == 201
++    issue_key = cr.json()["key"]
++
++    await complete_work(
++        api_env.seed,
++        caller,
++        issue_key,
++        _make_report(),
++        verification_proof=_make_proof(issue_key, with_rc=True),
++    )
++    await api_env.seed.commit()
++
++    feed = await get_issue_activity(api_env.seed, caller, issue_key)
++    types = [it.event_type for it in feed.items]
++    seqs = [it.chain_seq for it in feed.items]
++    assert seqs == sorted(seqs)
++    assert types == ["ISSUE_CREATED", "COMMENT_CREATED", "ISSUE_STATE_CHANGED", "WORK_COMPLETED"]
++
++
++async def test_equal_timestamp_chain_seq_tie_breaking_cursor_and_public_share(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Equal timestamps with sub-ms .123456 paginate strictly by chain_seq without skips/dups."""
++    admin = await make_user("tie_adm", workspace_role="WORKSPACE_ADMIN")
++    proj_id = await make_project("TIE9", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    client = as_principal(admin)
++
++    cr = await client.post("/api/v1/projects/TIE9/issues", json={"summary": "Tie breaker"})
++    assert cr.status_code == 201
++    ikey = cr.json()["key"]
++    iid = uuid.UUID(cr.json()["id"])
++
++    # Exact non-round microsecond timestamp that loses precision in float64 ns conversion,
++    # placed strictly after ISSUE_CREATED clock_timestamp() within the active partition.
++    from datetime import timedelta  # noqa: PLC0415
++
++    tied_ts = datetime.now(UTC).replace(microsecond=123456) + timedelta(seconds=10)
++    # Reverse UUID ordering relative to chain_seq to prove tie-breaking uses chain_seq, not id
++    forced_ids = [
++        uuid.UUID("ffffffff-ffff-4fff-8fff-000000000005"),
++        uuid.UUID("ffffffff-ffff-4fff-8fff-000000000004"),
++        uuid.UUID("ffffffff-ffff-4fff-8fff-000000000003"),
++        uuid.UUID("ffffffff-ffff-4fff-8fff-000000000002"),
++        uuid.UUID("ffffffff-ffff-4fff-8fff-000000000001"),
++    ]
++    for idx, forced_id in enumerate(forced_ids):
++        await api_env.seed.execute(
++            text(
++                "INSERT INTO activity_records ("
++                "  id, workspace_id, object_id, object_type, actor_id, event_type, payload, recorded_at"
++                ") VALUES ("
++                "  :id, :ws, :oid, 'issue'::object_kind, :actor, 'ISSUE_FIELD_CHANGED', "
++                "  CAST(:payload AS jsonb), :rec_at"
++                ")"
++            ),
++            {
++                "id": forced_id,
++                "ws": admin.workspace_id,
++                "oid": iid,
++                "actor": admin.id,
++                "payload": f'{{"field": "state_id", "seq_idx": {idx}}}',
++                "rec_at": tied_ts,
++            },
++        )
++    await api_env.seed.commit()
++
++    # Exact microsecond cursor round-trip unit verification
++    tok = encode_activity_cursor(iid, "all", "asc", tied_ts, 777)
++    dec_ts, dec_seq = decode_activity_cursor(tok, iid, "all", "asc")
++    assert dec_ts == tied_ts
++    assert dec_seq == 777
++
++    # Negative chain_seq rejected
++    neg_tok = encode_activity_cursor(iid, "all", "asc", tied_ts, -1)
++    with pytest.raises(ProblemException) as exc_neg:
++        decode_activity_cursor(neg_tok, iid, "all", "asc")
++    assert exc_neg.value.status == 422
++
++    # Paginate ASC with limit=2 across equal timestamps
++    asc_ids: list[str] = []
++    asc_seqs: list[int] = []
++    cursor: str | None = None
++    while True:
++        url = f"/api/v1/issues/{ikey}/activity?limit=2" + (f"&cursor={cursor}" if cursor else "")
++        resp = await client.get(url)
++        assert resp.status_code == 200
++        data = resp.json()
++        asc_ids.extend(it["id"] for it in data["items"])
++        asc_seqs.extend(it["chain_seq"] for it in data["items"])
++        cursor = data["next_cursor"]
++        if cursor is None:
++            break
++
++    assert len(asc_ids) == 6
++    assert len(set(asc_ids)) == 6
++    assert asc_seqs == sorted(asc_seqs)
++    assert asc_ids[1:] == [str(u) for u in forced_ids]
++
++    # Paginate DESC with limit=2 across equal timestamps -> exact reverse
++    desc_ids: list[str] = []
++    cursor = None
++    while True:
++        url = f"/api/v1/issues/{ikey}/activity?order=desc&limit=2" + (
++            f"&cursor={cursor}" if cursor else ""
++        )
++        resp = await client.get(url)
++        assert resp.status_code == 200
++        data = resp.json()
++        desc_ids.extend(it["id"] for it in data["items"])
++        cursor = data["next_cursor"]
++        if cursor is None:
++            break
++
++    assert desc_ids == list(reversed(asc_ids))
++
++    # Project feed default order is ASC with chain_seq tie-breaking
++    caller = PrincipalContext(
++        principal_id=admin.id, workspace_id=admin.workspace_id, token_scopes=("session",)
++    )
++    proj_feed = await get_project_activity(api_env.seed, caller, "TIE9")
++    proj_seqs = [it.chain_seq for it in proj_feed.items]
++    assert proj_seqs == sorted(proj_seqs)
++
++    # Public share issue history orders equal timestamps by chain_seq ASC, not random UUID
++    from types import SimpleNamespace  # noqa: PLC0415
++
++    from database.models.projects import Project  # noqa: PLC0415
++
++    proj_row = await api_env.seed.get(Project, proj_id)
++    assert proj_row is not None
++    fake_share = SimpleNamespace(
++        metadata_policy=PublicShareMetadataPolicy(show_history=True),
++    )
++    pub_bundle = PublicShareSessionBundle(
++        session=api_env.seed,
++        share=fake_share,  # type: ignore[arg-type]
++        project=proj_row,
++        effective_views=("list",),
++        effective_default_view="list",
++    )
++    pub_hist = await list_public_issue_history(pub_bundle, ikey)
++    pub_ids = [str(it.id) for it in pub_hist.items]
++    assert pub_ids[1:] == [str(u) for u in forced_ids]
+diff --git a/kanban/web/e2e/qa/kan-921-screenshots.spec.ts b/kanban/web/e2e/qa/kan-921-screenshots.spec.ts
+new file mode 100644
+index 000000000..e863249b6
+--- /dev/null
++++ b/kanban/web/e2e/qa/kan-921-screenshots.spec.ts
+@@ -0,0 +1,445 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++/**
++ * Multi-viewport Light & Dark annotated Playwright verification screenshots for KAN-921:
++ * Proves strict oldest-first (ASC) interleaved All timeline, zero duplicate COMMENT_CREATED rows,
++ * History tab chronological progression, "Load newer activity" pagination control,
++ * >= 44px mobile tabs, and zero horizontal overflow across Desktop (1440x900),
++ * Tablet (1024x768), and Mobile (390x844).
++ */
++
++import { mkdirSync } from 'node:fs';
++import { resolve } from 'node:path';
++import type { Page } from '@playwright/test';
++import { test, expect } from '../support/test';
++import { annotatedScreenshot } from '../support/annotate';
++import { loadFixture, mockApi } from '../support/mockApi';
++
++const SCREENSHOT_DIR = resolve(
++  import.meta.dirname,
++  '../../../../docs/qa/KAN-921/screenshots',
++);
++mkdirSync(SCREENSHOT_DIR, { recursive: true });
++
++const ISSUE_ID = '92100000-0000-7000-8000-000000000001';
++const COMMENT_ID = 'c9210000-0000-7000-8000-000000000001';
++
++const mockIssueKan921 = {
++  id: ISSUE_ID,
++  key: 'KAN-921',
++  object_id: ISSUE_ID,
++  project_key: 'KAN',
++  project_name: 'Platform Core',
++  summary: 'Enforce causal complete_work order and ASC interleaved timeline',
++  description_markdown: 'Verify strict oldest-first chronological Activity feed ordering.',
++  priority: {
++    slug: 'high',
++    label: 'High',
++    emoji: '⚡',
++    sort_order: 2,
++    sla_target: null,
++  },
++  state: {
++    id: 'state-done',
++    name: 'Done',
++    group: 'completed',
++  },
++  issue_permissions: ['issue:view', 'issue:comment'],
++  etag: '"etag-kan-921"',
++};
++
++const mockActivityFixture = {
++  tab: 'all',
++  counts: {
++    all: 7,
++    comments: 1,
++    history: 4,
++    gates: 2,
++  },
++  items: [
++    {
++      id: 'act-921-1',
++      chain_seq: 1,
++      category: 'HISTORY',
++      event_type: 'ISSUE_CREATED',
++      actor: {
++        id: '01930000-0000-7000-8000-000000000001',
++        type: 'USER',
++        handle: 'adam',
++        display_name: 'Adam Outler',
++      },
++      created_at: '2026-12-28T07:06:00Z',
++      payload: {},
++    },
++    {
++      id: 'act-921-2',
++      chain_seq: 2,
++      category: 'HISTORY',
++      event_type: 'STATE_CHANGED',
++      actor: {
++        id: '01930000-0000-7000-8000-000000000001',
++        type: 'USER',
++        handle: 'adam',
++        display_name: 'Adam Outler',
++      },
++      created_at: '2026-12-28T09:15:00Z',
++      payload: {
++        from_state: 'Todo',
++        to_state: 'In Progress',
++      },
++    },
++    {
++      id: 'act-921-3',
++      chain_seq: 3,
++      category: 'COMMENT',
++      event_type: 'COMMENT_CREATED',
++      actor: {
++        id: '01930000-0000-7000-8000-000000000001',
++        type: 'USER',
++        handle: 'adam',
++        display_name: 'Adam Outler',
++      },
++      created_at: '2026-12-28T14:40:00Z',
++      payload: {
++        comment_id: COMMENT_ID,
++      },
++    },
++    {
++      id: 'act-921-4',
++      chain_seq: 4,
++      category: 'AGENT_GATE',
++      event_type: 'GATE_PENDING',
++      actor: {
++        id: '01930000-0000-7000-8000-000000000001',
++        type: 'USER',
++        handle: 'adam',
++        display_name: 'Adam Outler',
++      },
++      created_at: '2026-12-28T15:37:00Z',
++      payload: {
++        hook_name: 'reality-checker',
++        harness: 'in_app_sdk (gemini/gemini-4-hydrogen-medium)',
++        harness_kind: 'in_app_sdk',
++        repo_mount_ro: true,
++      },
++    },
++    {
++      id: 'act-921-5',
++      chain_seq: 5,
++      category: 'AGENT_GATE',
++      event_type: 'GATE_APPROVED',
++      actor: {
++        id: '01930000-0000-7000-8000-000000000002',
++        type: 'AGENT',
++        slug: 'reality-checker',
++        display_name: 'Reality Checker',
++      },
++      created_at: '2026-12-28T15:43:00.100Z',
++      payload: {
++        hook_name: 'reality-checker',
++        execution_latency_ms: 812,
++        verdict_sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
++        execution_id: 'exec-921-rc',
++        has_transcript: true,
++      },
++    },
++    {
++      id: 'act-921-6',
++      chain_seq: 6,
++      category: 'HISTORY',
++      event_type: 'STATE_CHANGED',
++      actor: {
++        id: '01930000-0000-7000-8000-000000000001',
++        type: 'USER',
++        handle: 'adam',
++        display_name: 'Adam Outler',
++      },
++      created_at: '2026-12-28T15:43:00.200Z',
++      payload: {
++        from_state: 'In Progress',
++        to_state: 'Done',
++      },
++    },
++    {
++      id: 'act-921-7',
++      chain_seq: 7,
++      category: 'HISTORY',
++      event_type: 'WORK_COMPLETED',
++      actor: {
++        id: '01930000-0000-7000-8000-000000000001',
++        type: 'USER',
++        handle: 'adam',
++        display_name: 'Adam Outler',
++      },
++      created_at: '2026-12-28T15:43:00.300Z',
++      payload: {
++        qa_dir: 'docs/qa/KAN-921/',
++      },
++    },
++  ],
++  next_cursor: 'cursor-newer-921',
++};
++
++const mockCommentsFixture = {
++  items: [
++    {
++      id: COMMENT_ID,
++      issue_id: ISSUE_ID,
++      parent_comment_id: null,
++      author_id: '01930000-0000-7000-8000-000000000001',
++      author: {
++        id: '01930000-0000-7000-8000-000000000001',
++        handle: 'adam',
++        display_name: 'Adam Outler',
++      },
++      body_markdown: 'Verification Proof submitted: all unit and causal order checks passed.',
++      created_at: '2026-12-28T14:40:00.400Z',
++      edited_at: null,
++      deleted: false,
++      etag: '"etag-c921"',
++      reactions: [{ emoji: '🚀', count: 2, reacted_by_me: true }],
++      replies: [],
++    },
++  ],
++  next_cursor: null,
++};
++
++async function setupKan921Mocks(page: Page): Promise<void> {
++  await page.unroute('**/api/v1/**');
++  const meAdam = loadFixture<Record<string, unknown>>('me-adam');
++  const rawProject = loadFixture<Record<string, unknown>>('project-kan');
++  const projectKan = {
++    ...rawProject,
++    identifier: 'KAN',
++    capabilities: ['VIEW', 'COMMENT', 'EDIT', 'ADMIN'],
++    is_project_admin: true,
++  };
++  await mockApi(page, {
++    'GET /api/v1/me': { json: meAdam },
++    'GET /api/v1/auth/me': { json: meAdam },
++    'GET /api/v1/users/me': { json: meAdam },
++    'GET /api/v1/auth/session': {
++      json: {
++        authenticated: true,
++        aal_level: 2,
++        csrf_token: 'test-csrf-token-921',
++        user: meAdam,
++      },
++    },
++    'GET /api/v1/session/csrf': { json: { csrf_token: 'test-csrf-token-921' } },
++    'GET /api/v1/setup/status': {
++      json: { initialized: true, is_initialized: true, requires_setup: false },
++    },
++    'GET /api/v1/system/status': { json: loadFixture('system-status-prod') },
++    'GET /api/v1/workspaces': {
++      json: [
++        {
++          id: '01918a22-0000-7000-8000-000000000001',
++          name: 'Primary Workspace',
++          slug: 'kanban',
++          is_current: true,
++        },
++      ],
++    },
++    'GET /api/v1/projects': { json: [projectKan] },
++    'GET /api/v1/projects/KAN': { json: projectKan },
++    'GET /api/v1/projects/KAN/cycles': { json: [] },
++    'GET /api/v1/projects/KAN/modules': { json: [] },
++    'GET /api/v1/projects/KAN/public-shares': { json: [] },
++    'GET /api/v1/projects/KAN/views': { json: { items: [] } },
++    'GET /api/v1/projects/KAN/members': { json: [] },
++    'GET /api/v1/projects/KAN/states': {
++      json: [
++        { id: 'state-backlog', name: 'Backlog', group: 'backlog', sort_order: 1 },
++        { id: 'state-todo', name: 'Todo', group: 'unstarted', sort_order: 2 },
++        { id: 'state-in-progress', name: 'In Progress', group: 'started', sort_order: 3 },
++        { id: 'state-done', name: 'Done', group: 'completed', sort_order: 4 },
++      ],
++    },
++    'GET /api/v1/projects/KAN/issues': { json: [mockIssueKan921] },
++    'GET /api/v1/projects/KAN/priorities': {
++      json: [{ slug: 'high', label: 'High', emoji: '⚡', sort_order: 2 }],
++    },
++    'GET /api/v1/projects/KAN/labels': { json: [] },
++    'GET /api/v1/projects/KAN/assignee-suggestions': { json: { items: [] } },
++    'GET /api/v1/projects/KAN/custom-fields': { json: [] },
++    'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
++    'GET /api/v1/issues/KAN-921': { json: mockIssueKan921 },
++    'GET /api/v1/issues/:id/subscription': { json: { items: [], subscribed: false } },
++    'GET /api/v1/objects/:id/canonical-url': {
++      json: { url: 'http://127.0.0.1:4191/projects/KAN/issues/KAN-921' },
++    },
++    'GET /api/v1/objects/:id/access': { json: loadFixture('access-project-kan') },
++    'GET /api/v1/issues/KAN-921/activity': { json: mockActivityFixture },
++    'GET /api/v1/issues/KAN-921/comments': { json: mockCommentsFixture },
++  });
++}
++
++async function applyTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
++  await page.evaluate((t) => {
++    document.documentElement.setAttribute('data-theme', t);
++    localStorage.setItem('kb:theme', t);
++  }, theme);
++  await page.waitForTimeout(100);
++}
++
++test.describe('KAN-921 Multi-Viewport Chronological Activity Screenshots', () => {
++  test.beforeEach(async ({ context, page }) => {
++    process.env.QA_TICKET_ID = 'KAN-921';
++    await context.addCookies([
++      {
++        name: 'kb_csrf',
++        value: 'test-csrf-token-921',
++        domain: '127.0.0.1',
++        path: '/',
++      },
++    ]);
++    await setupKan921Mocks(page);
++  });
++
++  test('01-all-light: All tab ASC interleaved timeline in Light theme', async ({
++    page,
++  }, testInfo) => {
++    await page.goto('/projects/KAN/issues/KAN-921');
++    await expect(page.locator('.surface--full')).toBeVisible();
++    await applyTheme(page, 'light');
++
++    const activitySection = page.locator('.activity-section');
++    await expect(activitySection).toBeVisible();
++
++    const commentCard = page.locator(`#comment-${COMMENT_ID}`);
++    await expect(commentCard).toBeVisible();
++
++    const tabPanel = page.locator('#activity-tabpanel-all');
++    const rowTexts = await tabPanel
++      .locator('.activity-event-row, .comment-card')
++      .allTextContents();
++
++    // Zero duplicate COMMENT_CREATED row when hydrated CommentCard exists
++    expect(rowTexts.some((t) => t.includes('comment created'))).toBe(false);
++
++    // Strict oldest-first causal progression
++    const idxCreated = rowTexts.findIndex((t) => t.includes('issue created'));
++    const idxProgress = rowTexts.findIndex((t) => t.includes('Todo to In Progress'));
++    const idxComment = rowTexts.findIndex((t) => t.includes('Verification Proof submitted'));
++    const idxGatePending = rowTexts.findIndex((t) => t.includes('evaluating gate'));
++    const idxGateApproved = rowTexts.findIndex((t) => t.includes('approved transition'));
++    const idxDone = rowTexts.findIndex((t) => t.includes('In Progress to Done'));
++    const idxWorkCompleted = rowTexts.findIndex((t) => t.includes('work completed'));
++
++    expect(idxCreated).toBeGreaterThanOrEqual(0);
++    expect(idxProgress).toBeGreaterThan(idxCreated);
++    expect(idxComment).toBeGreaterThan(idxProgress);
++    expect(idxGatePending).toBeGreaterThan(idxComment);
++    expect(idxGateApproved).toBeGreaterThan(idxGatePending);
++    expect(idxDone).toBeGreaterThan(idxGateApproved);
++    expect(idxWorkCompleted).toBeGreaterThan(idxDone);
++
++    await expect(page.getByRole('button', { name: 'Load newer activity' })).toBeVisible();
++
++    const overflow = await page.evaluate(
++      () => document.documentElement.scrollWidth <= window.innerWidth,
++    );
++    expect(overflow).toBe(true);
++
++    if (testInfo.project.name === 'mobile') {
++      const tabHeights = await page
++        .locator('.activity-tab')
++        .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
++      for (const h of tabHeights) {
++        expect(h).toBeGreaterThanOrEqual(44);
++      }
++    }
++
++    await activitySection.scrollIntoViewIfNeeded();
++
++    await annotatedScreenshot(page, testInfo, {
++      name: '01-all-light',
++      fullPage: true,
++      annotations: [
++        {
++          selector: '.activity-tablist',
++          label: '4-tab bar (All active, >=44px mobile touch target)',
++        },
++        {
++          selector: `#comment-${COMMENT_ID}`,
++          label: 'Interleaved CommentCard (chain_seq=3, zero duplicate COMMENT_CREATED)',
++        },
++        {
++          selector: '[data-testid="gate-pending-row"]',
++          label: 'GATE_PENDING (chain_seq=4, strictly after comment)',
++        },
++        {
++          selector: '[data-testid="gate-approved-row"]',
++          label: 'GATE_APPROVED -> STATE_CHANGED -> WORK_COMPLETED (ASC)',
++        },
++        {
++          selector: '.activity-feed__load-older',
++          label: 'Load newer activity pagination button',
++        },
++      ],
++    });
++  });
++
++  test('02-history-dark: History tab ASC progression in Dark theme', async ({
++    page,
++  }, testInfo) => {
++    await page.goto('/projects/KAN/issues/KAN-921');
++    await expect(page.locator('.surface--full')).toBeVisible();
++    await applyTheme(page, 'dark');
++
++    const historyTab = page.getByTestId('activity-tab-history');
++    await historyTab.click();
++    await expect(historyTab).toHaveAttribute('aria-selected', 'true');
++
++    const tabPanel = page.locator('#activity-tabpanel-history');
++    await expect(tabPanel).toBeVisible();
++    const rowTexts = await tabPanel.locator('.activity-event-row').allTextContents();
++
++    const idxCreated = rowTexts.findIndex((t) => t.includes('issue created'));
++    const idxProgress = rowTexts.findIndex((t) => t.includes('Todo to In Progress'));
++    const idxDone = rowTexts.findIndex((t) => t.includes('In Progress to Done'));
++    const idxWorkCompleted = rowTexts.findIndex((t) => t.includes('work completed'));
++
++    expect(idxCreated).toBe(0);
++    expect(idxProgress).toBe(1);
++    expect(idxDone).toBe(2);
++    expect(idxWorkCompleted).toBe(3);
++
++    const overflow = await page.evaluate(
++      () => document.documentElement.scrollWidth <= window.innerWidth,
++    );
++    expect(overflow).toBe(true);
++
++    if (testInfo.project.name === 'mobile') {
++      const tabHeights = await page
++        .locator('.activity-tab')
++        .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
++      for (const h of tabHeights) {
++        expect(h).toBeGreaterThanOrEqual(44);
++      }
++    }
++
++    await page.locator('.activity-section').scrollIntoViewIfNeeded();
++
++    await annotatedScreenshot(page, testInfo, {
++      name: '02-history-dark',
++      fullPage: true,
++      annotations: [
++        {
++          selector: '[data-testid="activity-tab-history"]',
++          label: 'History tab active (Dark theme)',
++        },
++        {
++          selector: '#activity-tabpanel-history .activity-event-row:first-child',
++          label: 'Oldest row first: issue created (07:06)',
++        },
++        {
++          selector: '#activity-tabpanel-history .activity-event-row:nth-child(4)',
++          label: 'Newest row last: work completed (15:43)',
++        },
++      ],
++    });
++  });
++});

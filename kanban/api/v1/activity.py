@@ -39,7 +39,7 @@ async def list_issue_activity(  # noqa: PLR0913, PLR0917
     tab: Annotated[
         ActivityTab, Query(description="Tab filter: all, comments, history, gates")
     ] = "all",
-    order: Annotated[ActivityOrder, Query(description="Order by timestamp: desc or asc")] = "desc",
+    order: Annotated[ActivityOrder, Query(description="Order by timestamp: asc or desc")] = "asc",
     limit: Annotated[int, Query(ge=1, le=100, description="Items per page (1..100)")] = 50,
     cursor: Annotated[
         str | None, Query(max_length=256, description="Opaque HMAC keyset cursor")
@@ -74,7 +74,7 @@ async def list_project_activity(  # noqa: PLR0913, PLR0917
     tab: Annotated[
         ActivityTab, Query(description="Tab filter: all, comments, history, gates")
     ] = "all",
-    order: Annotated[ActivityOrder, Query(description="Order by timestamp: desc or asc")] = "desc",
+    order: Annotated[ActivityOrder, Query(description="Order by timestamp: asc or desc")] = "asc",
     limit: Annotated[int, Query(ge=1, le=100, description="Items per page (1..100)")] = 50,
     cursor: Annotated[
         str | None, Query(max_length=256, description="Opaque HMAC keyset cursor")
