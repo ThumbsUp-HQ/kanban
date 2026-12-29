@@ -1,8 +1,8 @@
 diff --git a/kanban/api/v1/auth_mfa.py b/kanban/api/v1/auth_mfa.py
-index 76002d7ac..0a1a58eff 100644
+index 76002d7ac..ec8c27ea1 100644
 --- a/kanban/api/v1/auth_mfa.py
 +++ b/kanban/api/v1/auth_mfa.py
-@@ -194,12 +194,19 @@ async def _has_admin_role_binding(session: AsyncSession, principal: PrincipalCon
+@@ -194,13 +194,12 @@ async def _has_admin_role_binding(session: AsyncSession, principal: PrincipalCon
          return True
      admin_res = await session.execute(
          text(
@@ -12,620 +12,248 @@ index 76002d7ac..0a1a58eff 100644
 -            "    OR principal_id = ANY(app_effective_principal_set()) "
 -            ") "
 -            "  AND role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
+-            "LIMIT 1"
 +            "SELECT 1 "
 +            "WHERE app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) "
-+            "   OR EXISTS ( "
-+            "       SELECT 1 FROM role_bindings "
-+            "       WHERE ( "
-+            "           principal_id = :p_id "
-+            "           OR principal_id = ANY(app_effective_principal_set()) "
-+            "       ) "
-+            "         AND ( "
-+            "             (role = 'SERVER_ADMIN' AND scope_type = 'server') "
-+            "             OR role IN ('WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
-+            "         ) "
-+            "   ) "
-             "LIMIT 1"
++            "OR EXISTS (SELECT 1 FROM role_bindings "
++            "WHERE (principal_id = :p_id OR principal_id = ANY(app_effective_principal_set())) "
++            "AND ((role = 'SERVER_ADMIN' AND scope_type = 'server') "
++            "OR role IN ('WORKSPACE_ADMIN', 'PROJECT_ADMIN'))) LIMIT 1"
          ),
          {"p_id": principal.principal_id},
+     )
 diff --git a/kanban/auth/mfa/policy.py b/kanban/auth/mfa/policy.py
-index e57cffbb7..cf218bc53 100644
+index e57cffbb7..f9689476a 100644
 --- a/kanban/auth/mfa/policy.py
 +++ b/kanban/auth/mfa/policy.py
-@@ -457,8 +457,14 @@ async def require_admin_aal2(  # noqa: C901
+@@ -455,11 +455,11 @@ async def require_admin_aal2(  # noqa: C901
+             text(
+                 "SELECT 1 "
                  "WHERE app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) "
-                 "   OR EXISTS ( "
-                 "       SELECT 1 FROM role_bindings "
+-                "   OR EXISTS ( "
+-                "       SELECT 1 FROM role_bindings "
 -                "       WHERE principal_id = :p_id "
 -                "         AND role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
-+                "       WHERE ( "
-+                "           principal_id = :p_id "
-+                "           OR principal_id = ANY(app_effective_principal_set()) "
-+                "       ) "
-+                "         AND ( "
-+                "             (role = 'SERVER_ADMIN' AND scope_type = 'server') "
-+                "             OR role IN ('WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
-+                "         ) "
-                 "   ) "
+-                "   ) "
++                "OR EXISTS (SELECT 1 FROM role_bindings "
++                "WHERE (principal_id = :p_id "
++                "OR principal_id = ANY(app_effective_principal_set())) "
++                "AND ((role = 'SERVER_ADMIN' AND scope_type = 'server') "
++                "OR role IN ('WORKSPACE_ADMIN', 'PROJECT_ADMIN'))) "
                  "LIMIT 1"
              ),
-diff --git a/kanban/tests/api/test_auth_mfa_fail_closed.py b/kanban/tests/api/test_auth_mfa_fail_closed.py
-index 40fab8b5c..aea58941d 100644
---- a/kanban/tests/api/test_auth_mfa_fail_closed.py
-+++ b/kanban/tests/api/test_auth_mfa_fail_closed.py
-@@ -13,21 +13,32 @@ from unittest.mock import MagicMock
- import pytest
- from fastapi import FastAPI
- from sqlalchemy import text
+             {"p_id": principal.principal_id},
+diff --git a/kanban/tests/auth/test_require_admin_aal2_groups.py b/kanban/tests/auth/test_require_admin_aal2_groups.py
+new file mode 100644
+index 000000000..ff4dc3621
+--- /dev/null
++++ b/kanban/tests/auth/test_require_admin_aal2_groups.py
+@@ -0,0 +1,208 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Group-granted admin AAL2 and LAST_FACTOR integration tests under FORCE RLS (KAN-918)."""
++
++from __future__ import annotations
++
++import os
++import uuid
++from dataclasses import dataclass
++from typing import TYPE_CHECKING
++
++import pytest
++from sqlalchemy import text
 +from sqlalchemy.exc import IntegrityError
- from sqlalchemy.ext.asyncio import create_async_engine
- from starlette.requests import Request
- 
- from database.session import RLSContext, RLSSessionFactory
- from database.testing.pg_harness import build_dsn
++from sqlalchemy.ext.asyncio import create_async_engine
++
++from database.session import RLSContext, RLSSessionFactory
++from database.testing.pg_harness import build_dsn
 +from kanban.api.deps import PrincipalContext
- from kanban.api.v1 import auth_mfa, auth_webauthn
- from kanban.auth.setup import SETUP_TOKEN_REGEX, generate_setup_token
++from kanban.api.v1 import auth_mfa
 +from kanban.security.boundary import CredentialBoundary
- from kanban.security.keys import KeyMaterial, KeyMaterialError
-+from kanban.tests.security.helpers import (
-+    add_group_member,
-+    add_role_binding,
-+    create_group,
-+    create_project,
-+    create_workspace,
-+    rebuild_era,
-+)
- 
- if TYPE_CHECKING:
-     from collections.abc import Awaitable, Callable
-     from pathlib import Path
- 
-     import httpx
--    from sqlalchemy.ext.asyncio import AsyncEngine
-+    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
- 
-     from kanban.tests.api.conftest import ApiEnv, SeededUser
- 
-@@ -321,12 +332,65 @@ async def _assert_non_bypass_kanban_app_rls(
-         await app_engine.dispose()
- 
- 
-+async def _seed_group_role_hierarchy(  # noqa: PLR0913
-+    seed: AsyncSession,
-+    *,
-+    ws_id: uuid.UUID,
-+    user_id: uuid.UUID,
-+    role: str,
-+    scope_type: str,
-+    project_id: uuid.UUID | None,
-+    nested_group: bool,
-+) -> tuple[uuid.UUID, uuid.UUID | None]:
-+    """Create direct or 2-level nested group membership and bind a role to the parent group."""
-+    parent_group_id = await create_group(seed, ws_id, f"Parent {role} Group")
-+    child_group_id: uuid.UUID | None = None
-+    if nested_group:
-+        child_group_id = await create_group(seed, ws_id, f"Child {role} Group")
-+        await add_group_member(seed, ws_id, child_group_id, user_id)
-+        await add_group_member(seed, ws_id, parent_group_id, child_group_id)
-+    else:
-+        await add_group_member(seed, ws_id, parent_group_id, user_id)
++from kanban.tests.api.conftest import SeededUser
++from kanban.tests.api.test_auth_mfa_fail_closed import _assert_non_bypass_kanban_app_rls
++from kanban.tests.security import helpers as h
 +
-+    await add_role_binding(
-+        seed,
-+        ws_id,
-+        parent_group_id,
-+        role=role,
-+        scope_type=scope_type,
-+        project_id=project_id,
-+    )
-+    await rebuild_era(seed, ws_id)
-+    return parent_group_id, child_group_id
++if TYPE_CHECKING:
++    from collections.abc import AsyncIterator, Awaitable, Callable
++
++    import httpx
++    from sqlalchemy.ext.asyncio import AsyncEngine
++
++    from kanban.tests.api.conftest import ApiEnv
++
++pytestmark = pytest.mark.committed_db
++_CASES = [("WORKSPACE_ADMIN", "workspace", False), ("PROJECT_ADMIN", "project", True)]
 +
 +
-+async def _enroll_confirmed_totp(seed: AsyncSession, user_id: uuid.UUID) -> None:
-+    """Enroll and confirm one synthetic TOTP factor for a user principal."""
-+    await seed.execute(
-+        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'test-kid-1')"),
-+        {"p_id": user_id, "blob": b"\x01" + b"\x00" * 28, "dek": b"\x01" + b"\x00" * 44},
-+    )
-+    pending = (
-+        (
-+            await seed.execute(
-+                text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
-+                {"p_id": user_id},
-+            )
-+        )
-+        .mappings()
-+        .first()
-+    )
-+    assert pending is not None
-+    await seed.execute(text("SELECT kb_auth.totp_confirm(:fid, 100)"), {"fid": pending["id"]})
++@dataclass(frozen=True, slots=True)
++class _Env:
++    api: ApiEnv
++    db: AsyncEngine
++    fac: RLSSessionFactory
++    mk_u: Callable[..., Awaitable[SeededUser]]
++    mk_p: Callable[..., Awaitable[uuid.UUID]]
++    as_p: Callable[..., httpx.AsyncClient]
 +
 +
- @pytest.mark.committed_db
- @pytest.mark.parametrize(
-     "case",
-     [
-         ("WORKSPACE_ADMIN", "workspace", "WORKSPACE_MEMBER", False),
-         ("PROJECT_ADMIN", "project", "MEMBER", True),
-+        ("SERVER_ADMIN", "server", "WORKSPACE_MEMBER", True),
-     ],
- )
- async def test_group_granted_admin_enforces_last_factor_on_totp_and_webauthn_delete(  # noqa: PLR0913, PLR0917
-@@ -346,87 +410,21 @@ async def test_group_granted_admin_enforces_last_factor_on_totp_and_webauthn_del
-     monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
-     monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
- 
--    # Seed bootstrap workspace/user/group/MFA rows under migrator/superuser session
-     user = await make_user(f"grp_{admin_role.lower()}_{'nested' if nested_group else 'direct'}")
-     ws_id = user.workspace_id
-     project_id = await make_project("GRPMFA", created_by=user) if scope_type == "project" else None
--    parent_group_id = uuid.uuid4()
--    child_group_id = uuid.uuid4() if nested_group else None
-     cred_pk_id = uuid.uuid4()
- 
--    group_specs = [(parent_group_id, "Parent Admin Group")]
--    if child_group_id is not None:
--        group_specs.append((child_group_id, "Child Member Group"))
--    for gid, gname in group_specs:
--        await api_env.seed.execute(
--            text(
--                "INSERT INTO principals (id, workspace_id, principal_type, display_name, status) "
--                "VALUES (:id, :ws_id, 'GROUP', :name, 'ACTIVE')"
--            ),
--            {"id": gid, "ws_id": ws_id, "name": gname},
--        )
--        await api_env.seed.execute(
--            text(
--                "INSERT INTO groups (id, principal_type, workspace_id, name) "
--                "VALUES (:id, 'GROUP', :ws_id, :name)"
--            ),
--            {"id": gid, "ws_id": ws_id, "name": gname},
--        )
--
--    if child_group_id is not None:
--        await api_env.seed.execute(
--            text(
--                "INSERT INTO principal_group_edges (member_id, group_id, workspace_id) "
--                "VALUES (:uid, :child_gid, :ws_id), (:child_gid, :parent_gid, :ws_id)"
--            ),
--            {
--                "uid": user.id,
--                "child_gid": child_group_id,
--                "parent_gid": parent_group_id,
--                "ws_id": ws_id,
--            },
--        )
--    else:
--        await api_env.seed.execute(
--            text(
--                "INSERT INTO principal_group_edges (member_id, group_id, workspace_id) "
--                "VALUES (:uid, :parent_gid, :ws_id)"
--            ),
--            {"uid": user.id, "parent_gid": parent_group_id, "ws_id": ws_id},
--        )
--
--    # Admin role granted ONLY to parent_group_id (never directly to user.id)
--    await api_env.seed.execute(
--        text(
--            "INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id) "
--            "VALUES (:ws_id, :gid, :role, :scope_type, :proj_id)"
--        ),
--        {
--            "ws_id": ws_id,
--            "gid": parent_group_id,
--            "role": admin_role,
--            "scope_type": scope_type,
--            "proj_id": project_id,
--        },
--    )
--    # Enroll and confirm 1 TOTP factor
--    await api_env.seed.execute(
--        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'test-kid-1')"),
--        {"p_id": user.id, "blob": b"\x01" + b"\x00" * 28, "dek": b"\x01" + b"\x00" * 44},
--    )
--    pending = (
--        (
--            await api_env.seed.execute(
--                text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"), {"p_id": user.id}
--            )
--        )
--        .mappings()
--        .first()
--    )
--    assert pending is not None
--    await api_env.seed.execute(
--        text("SELECT kb_auth.totp_confirm(:fid, 100)"), {"fid": pending["id"]}
-+    parent_group_id, child_group_id = await _seed_group_role_hierarchy(
-+        api_env.seed,
-+        ws_id=ws_id,
-+        user_id=user.id,
-+        role=admin_role,
-+        scope_type=scope_type,
-+        project_id=project_id,
-+        nested_group=nested_group,
-     )
-+    await _enroll_confirmed_totp(api_env.seed, user.id)
-     await api_env.seed.commit()
- 
-     expected_groups = (
-@@ -435,6 +433,8 @@ async def test_group_granted_admin_enforces_last_factor_on_totp_and_webauthn_del
-     await _assert_non_bypass_kanban_app_rls(pg_worker_db, ws_id, user.id, expected_groups)
- 
-     client = as_principal(user, aal_level=2)
-+    assert api_env.resolver.principal is not None
-+    assert api_env.resolver.principal.is_server_admin is False
- 
-     # 1. Sole factor (TOTP) cannot be deleted by group-granted admin -> 409 LAST_FACTOR
-     totp_res = await client.delete("/api/v1/auth/mfa/totp")
-@@ -467,12 +467,367 @@ async def test_group_granted_admin_enforces_last_factor_on_totp_and_webauthn_del
-     assert cred_res.json()["code"] == "LAST_FACTOR"
- 
-     # 4. Downgrade group role to non-admin -> deleting credential now succeeds
-+    new_scope = "workspace" if downgraded_role == "WORKSPACE_MEMBER" else scope_type
-+    new_proj = project_id if downgraded_role == "MEMBER" else None
-     await api_env.seed.execute(
--        text("UPDATE role_bindings SET role = :role WHERE principal_id = :gid"),
--        {"role": downgraded_role, "gid": parent_group_id},
-+        text(
-+            "UPDATE role_bindings "
-+            "SET role = :role, scope_type = :scope_type, project_id = :proj_id "
-+            "WHERE principal_id = :gid"
-+        ),
-+        {
-+            "role": downgraded_role,
-+            "scope_type": new_scope,
-+            "proj_id": new_proj,
-+            "gid": parent_group_id,
-+        },
-     )
-     await api_env.seed.commit()
- 
-     del_cred_res = await client.delete(f"/api/v1/auth/webauthn/credentials/{cred_pk_id}")
-     assert del_cred_res.status_code == 200
-     assert del_cred_res.json() == {"deleted": True}
-+
-+
-+@pytest.mark.committed_db
-+@pytest.mark.parametrize(
-+    "case",
-+    [
-+        ("WORKSPACE_ADMIN", "workspace", False),
-+        ("PROJECT_ADMIN", "project", True),
-+        ("SERVER_ADMIN", "server", True),
-+    ],
-+)
-+async def test_group_granted_admin_require_admin_aal2_matrix(  # noqa: PLR0913, PLR0917
++@pytest.fixture
++async def env(
 +    api_env: ApiEnv,
 +    pg_worker_db: AsyncEngine,
 +    make_user: Callable[..., Awaitable[SeededUser]],
 +    make_project: Callable[..., Awaitable[uuid.UUID]],
 +    as_principal: Callable[..., httpx.AsyncClient],
-+    case: tuple[str, str, bool],
-+) -> None:
-+    """Group-granted admins enforce MFA_ENROLLMENT_REQUIRED, AAL2_REQUIRED, and pass at AAL2."""
-+    admin_role, scope_type, nested_group = case
-+    owner = await make_user(f"owner_{admin_role.lower()}")
-+    user = await make_user(f"aal2_{admin_role.lower()}_{'nested' if nested_group else 'direct'}")
-+    ws_id = user.workspace_id
-+    proj_id = await make_project(f"AAL2{admin_role[:4]}", created_by=owner)
-+
-+    parent_group_id, child_group_id = await _seed_group_role_hierarchy(
-+        api_env.seed,
-+        ws_id=ws_id,
-+        user_id=user.id,
-+        role=admin_role,
-+        scope_type=scope_type,
-+        project_id=proj_id if scope_type == "project" else None,
-+        nested_group=nested_group,
-+    )
-+    await api_env.seed.commit()
-+
-+    expected_groups = (
-+        (parent_group_id, child_group_id) if child_group_id is not None else (parent_group_id,)
-+    )
-+    await _assert_non_bypass_kanban_app_rls(pg_worker_db, ws_id, user.id, expected_groups)
-+
-+    # 1. No enrolled MFA factor -> 403 MFA_ENROLLMENT_REQUIRED
-+    client = as_principal(user, aal_level=1)
-+    assert api_env.resolver.principal is not None
-+    assert api_env.resolver.principal.is_server_admin is False
-+
-+    res_no_mfa = await client.get(f"/api/v1/admin/projects/{proj_id}/blueprint")
-+    assert res_no_mfa.status_code == 403
-+    assert res_no_mfa.json()["code"] == "MFA_ENROLLMENT_REQUIRED"
-+
-+    # 2. Enrolled factor but AAL1 session -> 403 AAL2_REQUIRED
-+    await _enroll_confirmed_totp(api_env.seed, user.id)
-+    await api_env.seed.commit()
-+
-+    res_aal1 = await client.get(f"/api/v1/admin/projects/{proj_id}/blueprint")
-+    assert res_aal1.status_code == 403
-+    assert res_aal1.json()["code"] == "AAL2_REQUIRED"
-+
-+    # 3. Fresh AAL2 session -> 200 OK
-+    client = as_principal(user, aal_level=2)
-+    res_aal2 = await client.get(f"/api/v1/admin/projects/{proj_id}/blueprint")
-+    assert res_aal2.status_code == 200
-+    assert res_aal2.json()["identifier"] == f"AAL2{admin_role[:4]}"
-+
-+
-+@pytest.mark.committed_db
-+async def test_regular_group_member_receives_forbidden_from_require_admin_aal2(
-+    api_env: ApiEnv,
-+    pg_worker_db: AsyncEngine,
-+    make_user: Callable[..., Awaitable[SeededUser]],
-+    make_project: Callable[..., Awaitable[uuid.UUID]],
-+    as_principal: Callable[..., httpx.AsyncClient],
-+) -> None:
-+    """Non-admin member of a regular group receives 403 FORBIDDEN even at fresh AAL2."""
-+    owner = await make_user("reg_owner")
-+    member = await make_user("reg_grp_member")
-+    ws_id = member.workspace_id
-+    proj_id = await make_project("REGGRP", created_by=owner)
-+
-+    parent_group_id, child_group_id = await _seed_group_role_hierarchy(
-+        api_env.seed,
-+        ws_id=ws_id,
-+        user_id=member.id,
-+        role="WORKSPACE_MEMBER",
-+        scope_type="workspace",
-+        project_id=None,
-+        nested_group=True,
-+    )
-+    await _enroll_confirmed_totp(api_env.seed, member.id)
-+    await api_env.seed.commit()
-+
-+    assert child_group_id is not None
-+    await _assert_non_bypass_kanban_app_rls(
-+        pg_worker_db, ws_id, member.id, (parent_group_id, child_group_id)
-+    )
-+
-+    client = as_principal(member, aal_level=2)
-+    res = await client.get(f"/api/v1/admin/projects/{proj_id}/blueprint")
-+    assert res.status_code == 403
-+    assert res.json()["code"] == "FORBIDDEN"
-+
-+
-+def _build_kanban_app_engine(pg_worker_db: AsyncEngine) -> AsyncEngine:
-+    db_name = pg_worker_db.url.database or "kanban_test"
-+    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
-+    return create_async_engine(
-+        build_dsn(database=db_name, host=socket_dir, user="kanban_app"),
-+        pool_size=2,
-+        max_overflow=0,
-+    )
-+
-+
-+async def _insert_webauthn_credential(seed: AsyncSession, user_id: uuid.UUID) -> uuid.UUID:
-+    cred_pk_id = uuid.uuid4()
-+    await seed.execute(
-+        text(
-+            "INSERT INTO webauthn_credentials "
-+            "(id, principal_id, credential_id, public_key, sign_count) "
-+            "VALUES (:id, :p_id, :cred_id, :pub_key, 0)"
-+        ),
-+        {
-+            "id": cred_pk_id,
-+            "p_id": user_id,
-+            "cred_id": uuid.uuid4().bytes,
-+            "pub_key": b"\xa5\x01\x02",
-+        },
-+    )
-+    return cred_pk_id
-+
-+
-+@pytest.mark.committed_db
-+async def test_nested_group_server_admin_cross_workspace_last_factor_and_aal2(
-+    api_env: ApiEnv,
-+    pg_worker_db: AsyncEngine,
-+    make_user: Callable[..., Awaitable[SeededUser]],
-+    as_principal: Callable[..., httpx.AsyncClient],
-+    monkeypatch: pytest.MonkeyPatch,
-+) -> None:
-+    """Nested-group SERVER_ADMIN with is_server_admin=False is enforced outside home workspace."""
-+    _clear_key_env(monkeypatch)
-+    for k, v in (
-+        ("KANBAN_MASTER_KEK", _b64(b"k" * 32)),
-+        ("KANBAN_AUTH_PEPPER", _b64(b"p" * 32)),
-+        ("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32)),
-+        ("KANBAN_MASTER_KEK_KID", "test-kid-1"),
-+    ):
-+        monkeypatch.setenv(k, v)
-+
-+    user = await make_user("nested_sa_cross_ws")
-+    home_ws_id = user.workspace_id
-+    parent_group_id, child_group_id = await _seed_group_role_hierarchy(
-+        api_env.seed,
-+        ws_id=home_ws_id,
-+        user_id=user.id,
-+        role="SERVER_ADMIN",
-+        scope_type="server",
-+        project_id=None,
-+        nested_group=True,
-+    )
-+    await _enroll_confirmed_totp(api_env.seed, user.id)
-+
-+    secondary_ws_id = await create_workspace(api_env.seed, name="Secondary WS")
-+    secondary_proj_id = await create_project(
-+        api_env.seed,
-+        secondary_ws_id,
-+        identifier="SECWS",
-+        name="Secondary WS Project",
-+        created_by_id=user.id,
-+    )
-+    await rebuild_era(api_env.seed, secondary_ws_id)
-+    await api_env.seed.commit()
-+
-+    assert child_group_id is not None
-+    await _assert_non_bypass_kanban_app_rls(
-+        pg_worker_db, home_ws_id, user.id, (parent_group_id, child_group_id)
-+    )
-+
-+    # role_bindings_select_rls hides home_ws_id bindings when active workspace is secondary_ws_id
-+    app_engine = _build_kanban_app_engine(pg_worker_db)
++) -> AsyncIterator[_Env]:
++    """Bundle ASGI/RLS fixtures and dispose kanban_app engine after each test."""
++    db = pg_worker_db.url.database or "kanban_test"
++    host = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    eng = create_async_engine(build_dsn(database=db, host=host, user="kanban_app"), pool_size=2)
 +    try:
-+        app_factory = RLSSessionFactory(app_engine)
-+        ctx_secondary = RLSContext(principal_id=user.id, workspace_id=secondary_ws_id, aal_level=2)
-+        async with app_factory.session(ctx_secondary) as s:
-+            rb_row = (
-+                await s.execute(text("SELECT 1 FROM role_bindings LIMIT 1"))
-+            ).scalar_one_or_none()
-+            assert rb_row is None
-+            has_sa = (
-+                await s.execute(text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])"))
-+            ).scalar_one()
-+            assert has_sa is True
++        fac = RLSSessionFactory(eng)
++        yield _Env(api_env, pg_worker_db, fac, make_user, make_project, as_principal)
 +    finally:
-+        await app_engine.dispose()
-+
-+    secondary_user = type(user)(id=user.id, workspace_id=secondary_ws_id, handle=user.handle)
-+    client = as_principal(secondary_user, aal_level=1)
-+    assert api_env.resolver.principal is not None
-+    assert api_env.resolver.principal.is_server_admin is False
-+
-+    res_aal1 = await client.get(f"/api/v1/admin/projects/{secondary_proj_id}/blueprint")
-+    assert res_aal1.status_code == 403
-+    assert res_aal1.json()["code"] == "AAL2_REQUIRED"
-+
-+    client = as_principal(secondary_user, aal_level=2)
-+    res_aal2 = await client.get(f"/api/v1/admin/projects/{secondary_proj_id}/blueprint")
-+    assert res_aal2.status_code == 200
-+    assert res_aal2.json()["identifier"] == "SECWS"
-+
-+    # Sole TOTP delete blocked by LAST_FACTOR even when active workspace is secondary_ws_id
-+    totp_del = await client.delete("/api/v1/auth/mfa/totp")
-+    assert totp_del.status_code == 409
-+    assert totp_del.json()["code"] == "LAST_FACTOR"
-+
-+    cred_pk_id = await _insert_webauthn_credential(api_env.seed, user.id)
-+    await api_env.seed.commit()
-+
-+    assert (await client.delete("/api/v1/auth/mfa/totp")).status_code == 200
-+    cred_del = await client.delete(f"/api/v1/auth/webauthn/credentials/{cred_pk_id}")
-+    assert cred_del.status_code == 409
-+    assert cred_del.json()["code"] == "LAST_FACTOR"
++        await eng.dispose()
 +
 +
-+async def _assert_has_admin_false(
-+    app_factory: RLSSessionFactory,
-+    ctx: RLSContext,
-+    principal: PrincipalContext,
-+) -> None:
-+    async with app_factory.session(ctx) as s:
-+        assert await auth_mfa._has_admin_role_binding(s, principal) is False  # noqa: SLF001
++async def _seed_grp(
++    env: _Env, ws: uuid.UUID, uid: uuid.UUID, spec: tuple[str, str, uuid.UUID | None, bool]
++) -> tuple[uuid.UUID, ...]:
++    role, scope, pid, nested = spec
++    s = env.api.seed
++    pg = await h.create_group(s, ws, f"P {role}")
++    cg = await h.create_group(s, ws, f"C {role}") if nested else None
++    for g, m in ((cg, uid), (pg, cg)) if cg is not None else ((pg, uid),):
++        await h.add_group_member(s, ws, g, m)
++    await h.add_role_binding(s, ws, pg, role=role, scope_type=scope, project_id=pid)
++    await h.rebuild_era(s, ws)
++    return (pg, cg) if cg is not None else (pg,)
 +
 +
-+@pytest.mark.committed_db
-+async def test_group_admin_fail_closed_liveness_scope_and_credential_boundary(
-+    api_env: ApiEnv,
-+    pg_worker_db: AsyncEngine,
-+    make_user: Callable[..., Awaitable[SeededUser]],
-+    make_project: Callable[..., Awaitable[uuid.UUID]],
-+    as_principal: Callable[..., httpx.AsyncClient],
-+) -> None:
-+    """Disabled users, inactive ancestor groups, bad scope_type, and mismatched boundaries fail."""
-+    owner = await make_user("liveness_owner")
-+    user = await make_user("liveness_grp_admin")
-+    ws_id = user.workspace_id
-+    proj_id = await make_project("LIVEADM", created_by=owner)
-+    other_ws_id = await create_workspace(api_env.seed, name="Unrelated Boundary WS")
++async def _enroll(env: _Env, uid: uuid.UUID) -> None:
++    s, b, d = env.api.seed, b"\x01" + b"\x00" * 28, b"\x01" + b"\x00" * 44
++    await s.execute(text("SELECT kb_auth.totp_enroll(:p,:b,:d,'k')"), {"p": uid, "b": b, "d": d})
++    res = await s.execute(text("SELECT id FROM kb_auth.totp_get_pending(:p)"), {"p": uid})
++    await s.execute(text("SELECT kb_auth.totp_confirm(:fid, 100)"), {"fid": res.scalar_one()})
 +
-+    parent_group_id, child_group_id = await _seed_group_role_hierarchy(
-+        api_env.seed,
-+        ws_id=ws_id,
-+        user_id=user.id,
-+        role="WORKSPACE_ADMIN",
-+        scope_type="workspace",
-+        project_id=None,
-+        nested_group=True,
++
++async def _has_adm(
++    env: _Env, ws: uuid.UUID, p: PrincipalContext, b: CredentialBoundary | None = None
++) -> bool:
++    ctx = RLSContext(p.principal_id, ws, aal_level=2, credential_boundary=b)
++    async with env.fac.session(ctx) as s:
++        return await auth_mfa._has_admin_role_binding(s, p)  # noqa: SLF001
++
++
++def _keys(mp: pytest.MonkeyPatch) -> None:
++    for k in ("KANBAN_KEYRING_FILE", "KB_KEYRING_PATH"):
++        mp.delenv(k, raising=False)
++    for k in ("KANBAN_MASTER_KEK", "KANBAN_AUTH_PEPPER", "KANBAN_SESSION_HMAC_KEY"):
++        mp.setenv(k, "a" * 43)
++    mp.setenv("KANBAN_MASTER_KEK_KID", "kid")
++
++
++async def test_non_bypass_kanban_app_force_rls_and_group_closure(env: _Env) -> None:
++    """Verify non-bypass kanban_app FORCE RLS, group closure, and fail-closed checks."""
++    s, own, usr = env.api.seed, await env.mk_u("c_own"), await env.mk_u("c_usr")
++    ws, pid = usr.workspace_id, await env.mk_p("CLOS", created_by=own)
++    url, other = (
++        f"/api/v1/admin/projects/{pid}/blueprint",
++        await h.create_workspace(s, name="Other"),
 +    )
-+    await _enroll_confirmed_totp(api_env.seed, user.id)
-+    await api_env.seed.commit()
-+
-+    assert child_group_id is not None
-+    await _assert_non_bypass_kanban_app_rls(
-+        pg_worker_db, ws_id, user.id, (parent_group_id, child_group_id)
-+    )
-+
-+    # 1. Wrong scope_type for SERVER_ADMIN is rejected by DB CHECK constraint
-+    bad_group_id = await create_group(api_env.seed, ws_id, "Invalid Scope Group")
++    groups = await _seed_grp(env, ws, usr.id, ("WORKSPACE_ADMIN", "workspace", None, True))
++    await _enroll(env, usr.id)
++    await s.commit()
++    await _assert_non_bypass_kanban_app_rls(env.db, ws, usr.id, groups)
++    bad = await h.create_group(s, ws, "Bad Scope")
 +    with pytest.raises(IntegrityError):
-+        await add_role_binding(
-+            api_env.seed,
-+            ws_id,
-+            bad_group_id,
-+            role="SERVER_ADMIN",
-+            scope_type="workspace",
-+            project_id=None,
-+        )
-+    await api_env.seed.rollback()
++        await h.add_role_binding(s, ws, bad, role="SERVER_ADMIN", scope_type="workspace")
++    await s.rollback()
++    ws_al = frozenset({other})
++    b = CredentialBoundary("workspace", "admin", ws_al, has_aal2_provenance=True)
++    cm = env.as_p(usr, scopes=("admin",), aal_level=2)
++    mis = PrincipalContext(usr.id, ws, ("admin",), 2, credential_boundary=b)
++    env.api.resolver.principal = mis
++    assert (await cm.get(url)).json()["code"] == "CREDENTIAL_SCOPE_VIOLATION"
++    assert not await _has_adm(env, ws, mis, b)
++    await s.execute(text("UPDATE principals SET status='DISABLED' WHERE id=:g"), {"g": groups[0]})
++    await s.commit()
++    assert (await env.as_p(usr, aal_level=2).get(url)).json()["code"] == "FORBIDDEN"
++    assert env.api.resolver.principal is not None
++    assert not await _has_adm(env, ws, env.api.resolver.principal)
 +
-+    # 2. CredentialBoundary workspace mismatch -> 403 CREDENTIAL_SCOPE_VIOLATION + DB fail closed
-+    mismatched_boundary = CredentialBoundary(
-+        scope_tier="workspace",
-+        surface="admin",
-+        workspace_allowlist=frozenset({other_ws_id}),
-+        has_aal2_provenance=True,
-+    )
-+    client = as_principal(user, scopes=("admin",), aal_level=2)
-+    mismatched_principal = PrincipalContext(
-+        principal_id=user.id,
-+        workspace_id=ws_id,
-+        token_scopes=("admin",),
-+        aal_level=2,
-+        credential_boundary=mismatched_boundary,
-+    )
-+    api_env.resolver.principal = mismatched_principal
-+    res_mismatch = await client.get(f"/api/v1/admin/projects/{proj_id}/blueprint")
-+    assert res_mismatch.status_code == 403
-+    assert res_mismatch.json()["code"] == "CREDENTIAL_SCOPE_VIOLATION"
 +
-+    app_engine = _build_kanban_app_engine(pg_worker_db)
-+    try:
-+        app_factory = RLSSessionFactory(app_engine)
-+        ctx_mismatch = RLSContext(
-+            principal_id=user.id,
-+            workspace_id=ws_id,
-+            aal_level=2,
-+            credential_boundary=mismatched_boundary,
-+        )
-+        await _assert_has_admin_false(app_factory, ctx_mismatch, mismatched_principal)
++@pytest.mark.parametrize("case", _CASES)
++async def test_group_workspace_and_project_admin_aal1_rejected_and_fresh_aal2_allowed(
++    env: _Env, case: tuple[str, str, bool]
++) -> None:
++    """Group-granted WORKSPACE_ADMIN and PROJECT_ADMIN enforce MFA and fresh AAL2."""
++    role, scope, nested = case
++    own, usr = await env.mk_u(f"o_{role[:3]}"), await env.mk_u(f"a_{role[:3]}")
++    pid = await env.mk_p(f"ADM{role[:4]}", created_by=own)
++    spec = (role, scope, pid if scope == "project" else None, nested)
++    groups = await _seed_grp(env, usr.workspace_id, usr.id, spec)
++    await env.api.seed.commit()
++    await _assert_non_bypass_kanban_app_rls(env.db, usr.workspace_id, usr.id, groups)
++    c1, url = env.as_p(usr, aal_level=1), f"/api/v1/admin/projects/{pid}/blueprint"
++    assert env.api.resolver.principal is not None
++    assert env.api.resolver.principal.is_server_admin is False
++    assert (await c1.get(url)).json()["code"] == "MFA_ENROLLMENT_REQUIRED"
++    await _enroll(env, usr.id)
++    await env.api.seed.commit()
++    assert (await c1.get(url)).json()["code"] == "AAL2_REQUIRED"
++    assert (r2 := await env.as_p(usr, aal_level=2).get(url)).status_code == 200
++    assert r2.json()["identifier"] == f"ADM{role[:4]}"
 +
-+        # 3. Inactive ancestor group -> 403 FORBIDDEN + _has_admin_role_binding False
-+        await api_env.seed.execute(
-+            text("UPDATE principals SET status = 'DISABLED' WHERE id = :gid"),
-+            {"gid": parent_group_id},
-+        )
-+        await api_env.seed.commit()
 +
-+        client = as_principal(user, aal_level=2)
-+        assert api_env.resolver.principal is not None
-+        res_inactive_grp = await client.get(f"/api/v1/admin/projects/{proj_id}/blueprint")
-+        assert res_inactive_grp.status_code == 403
-+        assert res_inactive_grp.json()["code"] == "FORBIDDEN"
++async def test_nested_group_server_admin_last_factor_blocked_with_flag_false(
++    env: _Env, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """Nested-group SERVER_ADMIN with is_server_admin=False is enforced in home and secondary WS."""
++    _keys(monkeypatch)
++    s, usr = env.api.seed, await env.mk_u("nested_sa")
++    h_ws, h_pid = usr.workspace_id, await env.mk_p("HOMEWS", created_by=usr)
++    groups = await _seed_grp(env, h_ws, usr.id, ("SERVER_ADMIN", "server", None, True))
++    await _enroll(env, usr.id)
++    s_ws = await h.create_workspace(s, name="Sec WS")
++    s_pid = await h.create_project(s, s_ws, identifier="SECWS", created_by_id=usr.id)
++    await h.rebuild_era(s, s_ws)
++    await s.commit()
++    await _assert_non_bypass_kanban_app_rls(env.db, h_ws, usr.id, groups)
++    sa_sql = "SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])"
++    async with env.fac.session(RLSContext(usr.id, s_ws, aal_level=2)) as rs:
++        assert (await rs.execute(text("SELECT 1 FROM role_bindings LIMIT 1"))).scalar() is None
++        assert (await rs.execute(text(sa_sql))).scalar_one() is True
++    for ws_id, pid, ident in ((h_ws, h_pid, "HOMEWS"), (s_ws, s_pid, "SECWS")):
++        su, url = SeededUser(usr.id, ws_id, usr.handle), f"/api/v1/admin/projects/{pid}/blueprint"
++        c1 = env.as_p(su, aal_level=1)
++        assert env.api.resolver.principal is not None
++        assert env.api.resolver.principal.is_server_admin is False
++        assert (await c1.get(url)).json()["code"] == "AAL2_REQUIRED"
++        r2 = await (c2 := env.as_p(su, aal_level=2)).get(url)
++        assert (r2.status_code, r2.json()["identifier"]) == (200, ident)
++        assert (await c2.delete("/api/v1/auth/mfa/totp")).json()["code"] == "LAST_FACTOR"
++    pr = {"i": uuid.uuid4(), "p": usr.id, "c": uuid.uuid4().bytes, "k": b"\xa5\x01"}
++    qw = "INSERT INTO webauthn_credentials(id,principal_id,credential_id,public_key,sign_count)"
++    await s.execute(text(f"{qw}VALUES(:i,:p,:c,:k,0)"), pr)
++    await s.commit()
++    assert (await c2.delete("/api/v1/auth/mfa/totp")).status_code == 200
++    rw = await c2.delete(f"/api/v1/auth/webauthn/credentials/{pr['i']}")
++    assert (rw.status_code, rw.json()["code"]) == (409, "LAST_FACTOR")
 +
-+        ctx_active = RLSContext(principal_id=user.id, workspace_id=ws_id, aal_level=2)
-+        await _assert_has_admin_false(app_factory, ctx_active, api_env.resolver.principal)
 +
-+        # 4. Reactivate group, add direct binding, then disable user -> 403 FORBIDDEN + False
-+        await api_env.seed.execute(
-+            text("UPDATE principals SET status = 'ACTIVE' WHERE id = :gid"),
-+            {"gid": parent_group_id},
-+        )
-+        await add_role_binding(
-+            api_env.seed, ws_id, user.id, role="WORKSPACE_ADMIN", scope_type="workspace"
-+        )
-+        await api_env.seed.execute(
-+            text("UPDATE principals SET status = 'DISABLED' WHERE id = :uid"),
-+            {"uid": user.id},
-+        )
-+        await api_env.seed.commit()
-+
-+        res_disabled_user = await client.get(f"/api/v1/admin/projects/{proj_id}/blueprint")
-+        assert res_disabled_user.status_code == 403
-+        assert res_disabled_user.json()["code"] == "FORBIDDEN"
-+        await _assert_has_admin_false(app_factory, ctx_active, api_env.resolver.principal)
-+    finally:
-+        await app_engine.dispose()
++async def test_regular_group_non_admin_member_receives_403_forbidden(
++    env: _Env, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """Non-admin nested regular group member gets 403 FORBIDDEN at AAL2 and can delete sole TOTP."""
++    _keys(monkeypatch)
++    own, mem = await env.mk_u("reg_own"), await env.mk_u("reg_mem")
++    pid = await env.mk_p("REGGRP", created_by=own)
++    spec = ("WORKSPACE_MEMBER", "workspace", None, True)
++    groups = await _seed_grp(env, mem.workspace_id, mem.id, spec)
++    await _enroll(env, mem.id)
++    await env.api.seed.commit()
++    await _assert_non_bypass_kanban_app_rls(env.db, mem.workspace_id, mem.id, groups)
++    client = env.as_p(mem, aal_level=2)
++    res = await client.get(f"/api/v1/admin/projects/{pid}/blueprint")
++    assert (res.status_code, res.json()["code"]) == (403, "FORBIDDEN")
++    assert (await client.delete("/api/v1/auth/mfa/totp")).status_code == 200

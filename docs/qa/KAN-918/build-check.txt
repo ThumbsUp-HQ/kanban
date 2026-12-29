@@ -1,36 +1,29 @@
-HEAD=1076efa7729fe103a6c311b88461d82abeb8f512
-# [PASSED] ruff check (EXIT=0)
-$ uv run ruff check kanban/auth/mfa/policy.py kanban/api/v1/auth_mfa.py kanban/tests/api/test_auth_mfa_fail_closed.py
+ALL_6_GATES_PASSED: ruff=EXIT_0 format=EXIT_0 mypy=EXIT_0 lint_imports=EXIT_0 check_no_dashes=EXIT_0 secret_scan=EXIT_0
+$ uv run ruff check kanban/auth/mfa/policy.py kanban/api/v1/auth_mfa.py kanban/tests/auth/test_require_admin_aal2_groups.py
 All checks passed!
-EXIT=0
-# [PASSED] ruff format --check (EXIT=0)
-$ uv run ruff format --check kanban/auth/mfa/policy.py kanban/api/v1/auth_mfa.py kanban/tests/api/test_auth_mfa_fail_closed.py
+GATE_PASSED: ruff EXIT=0
+$ uv run ruff format --check kanban/auth/mfa/policy.py kanban/api/v1/auth_mfa.py kanban/tests/auth/test_require_admin_aal2_groups.py
 3 files already formatted
-EXIT=0
-# [PASSED] mypy (EXIT=0)
-$ uv run mypy kanban/auth/mfa/policy.py kanban/api/v1/auth_mfa.py kanban/tests/api/test_auth_mfa_fail_closed.py
+GATE_PASSED: format EXIT=0
+$ uv run mypy kanban/auth/mfa/policy.py kanban/api/v1/auth_mfa.py kanban/tests/auth/test_require_admin_aal2_groups.py
 Success: no issues found in 3 source files
-EXIT=0
-# [PASSED] lint-imports --no-logo (EXIT=0)
+GATE_PASSED: mypy EXIT=0
 $ uv run lint-imports --no-logo
 
 ---------
 Contracts
 ---------
 
-Analyzed 1700 files, 7779 dependencies.
+Analyzed 1701 files, 7784 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
 mcp forbidden from importing database KEPT (106 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-EXIT=0
-# [PASSED] check_no_dashes.py --all (EXIT=0)
+GATE_PASSED: lint_imports EXIT=0
 $ python3 scripts/check_no_dashes.py --all
-Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-EXIT=0
-# [PASSED] secret_scan_gate.py --full-history (EXIT=0)
+GATE_PASSED: check_no_dashes EXIT=0
 $ python3 scripts/ci/secret_scan_gate.py --full-history
 SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
-EXIT=0
+GATE_PASSED: secret_scan EXIT=0

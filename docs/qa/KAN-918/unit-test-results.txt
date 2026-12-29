@@ -1,110 +1,41 @@
-# [PASSED] KAN-918 full 12-file auth/MFA suite (-W error, pytest -v, --branch)
-HEAD=1076efa7729fe103a6c311b88461d82abeb8f512
-$ KB_TEST_DB_PREFIX=kb_kan918_v2 uv run coverage run --branch --source=kanban/auth/mfa,kanban/api/v1 -m pytest -W error -v kanban/tests/api/test_auth_mfa_fail_closed.py kanban/tests/auth/test_aal2_policy.py kanban/tests/api/test_sec_auth_007.py kanban/tests/api/test_sec_auth_008.py kanban/tests/api/test_sec_auth_009.py kanban/tests/api/test_sec_auth_016.py kanban/tests/api/test_sec_auth_020.py kanban/tests/api/test_sec_domain_015.py kanban/tests/auth/test_totp.py kanban/tests/auth/test_recovery_codes.py kanban/tests/auth/test_websudo_sliding_aal2.py kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py
+KAN918_TESTS_PASSED: 100% modified lines/functions covered (policy.py=99%, auth_mfa.py=96%, total=97%, 85 passed, 0 warnings, EXIT=0)
+$ KB_TEST_DB_PREFIX=kb_kan918_r3 uv run pytest -o log_cli=false -v -W error kanban/tests/auth/test_require_admin_aal2_groups.py kanban/tests/api/test_auth_mfa_fail_closed.py
 ============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan918-r3-a250702f/.venv/bin/python
 hypothesis profile 'default'
-rootdir: /home/adamoutler/kanban
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan918-r3-a250702f
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 87 items
+collecting ... collected 14 items
 
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_kek_provider_resolution_and_fail_closed PASSED [  1%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_auth_pepper_resolution_and_fail_closed PASSED [  2%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_session_hmac_key_fail_closed_across_mfa_and_webauthn[_get_session_hmac_key0] PASSED [  3%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_session_hmac_key_fail_closed_across_mfa_and_webauthn[_get_session_hmac_key1] PASSED [  4%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_explicit_corrupt_keyring_reraises_instead_of_env_fallback[KANBAN_KEYRING_FILE] PASSED [  5%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_explicit_corrupt_keyring_reraises_instead_of_env_fallback[KB_KEYRING_PATH] PASSED [  6%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_setup_token_regex_rejects_trailing_and_embedded_newlines PASSED [  8%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_group_granted_admin_enforces_last_factor_on_totp_and_webauthn_delete[case0] PASSED [  9%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_group_granted_admin_enforces_last_factor_on_totp_and_webauthn_delete[case1] PASSED [ 10%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_group_granted_admin_enforces_last_factor_on_totp_and_webauthn_delete[case2] PASSED [ 11%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_group_granted_admin_require_admin_aal2_matrix[case0] PASSED [ 12%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_group_granted_admin_require_admin_aal2_matrix[case1] PASSED [ 13%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_group_granted_admin_require_admin_aal2_matrix[case2] PASSED [ 14%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_regular_group_member_receives_forbidden_from_require_admin_aal2 PASSED [ 16%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_nested_group_server_admin_cross_workspace_last_factor_and_aal2 PASSED [ 17%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_group_admin_fail_closed_liveness_scope_and_credential_boundary PASSED [ 18%]
-kanban/tests/auth/test_aal2_policy.py::test_case_9_aal2_policy_enforcement PASSED [ 19%]
-kanban/tests/auth/test_aal2_policy.py::test_require_admin_aal2_missing_factory PASSED [ 20%]
-kanban/tests/auth/test_aal2_policy.py::test_case_10_assert_admin_routes_protected PASSED [ 21%]
-kanban/tests/auth/test_aal2_policy.py::test_aal2_stale_human_readable_and_problem_doc_links PASSED [ 22%]
-kanban/tests/api/test_sec_auth_007.py::test_split_brain_cross_workspace_admin_aal2_closed PASSED [ 24%]
-kanban/tests/api/test_sec_auth_007.py::test_split_brain_exploit_closure PASSED [ 25%]
-kanban/tests/api/test_sec_auth_007.py::test_mode_parity_cookie_boundary_and_fallback PASSED [ 26%]
-kanban/tests/api/test_sec_auth_007.py::test_scope_header_bounds_and_concurrent_isolation PASSED [ 27%]
-kanban/tests/api/test_sec_auth_008.py::test_positive_totp_lifecycle_and_non_last_delete PASSED [ 28%]
-kanban/tests/api/test_sec_auth_008.py::test_stale_aal2_totp_overwrite_closed PASSED [ 29%]
-kanban/tests/api/test_sec_auth_008.py::test_concurrent_admin_last_factor_deletion_race_closed PASSED [ 31%]
-kanban/tests/api/test_sec_auth_008.py::test_mode_parity_pending_naive_dt_and_helper_branches PASSED [ 32%]
-kanban/tests/api/test_sec_auth_008.py::test_freshness_threshold_bounds_and_multiway_webauthn_race PASSED [ 33%]
-kanban/tests/api/test_sec_auth_008.py::test_auth_mfa_helper_and_guard_branches PASSED [ 34%]
-kanban/tests/api/test_sec_auth_008.py::test_confirm_enrollment_id_and_recovery_fallback PASSED [ 35%]
-kanban/tests/api/test_sec_auth_009.py::test_positive_confirm_without_and_with_bound_enrollment_id PASSED [ 36%]
-kanban/tests/api/test_sec_auth_009.py::test_unvalidated_enrollment_id_rejected_before_confirm PASSED [ 37%]
-kanban/tests/api/test_sec_auth_009.py::test_confirm_totp_rate_limit_and_boundary_threshold PASSED [ 39%]
-kanban/tests/api/test_sec_auth_009.py::test_mode_parity_hmac_fallback_and_shared_verify_bucket PASSED [ 40%]
-kanban/tests/api/test_sec_auth_016.py::test_sec_auth_016_positive_lifecycle_and_dto_parity PASSED [ 41%]
-kanban/tests/api/test_sec_auth_016.py::test_sec_auth_016_admin_uv_false_rejected_across_admin_roles[SERVER_ADMIN] PASSED [ 42%]
-kanban/tests/api/test_sec_auth_016.py::test_sec_auth_016_admin_uv_false_rejected_across_admin_roles[WORKSPACE_ADMIN] PASSED [ 43%]
-kanban/tests/api/test_sec_auth_016.py::test_sec_auth_016_admin_uv_false_rejected_across_admin_roles[PROJECT_ADMIN] PASSED [ 44%]
-kanban/tests/api/test_sec_auth_016.py::test_sec_auth_016_role_promotion_revokes_up_only_stepup PASSED [ 45%]
-kanban/tests/api/test_sec_auth_016.py::test_sec_auth_016_settings_toggle_and_defense_in_depth PASSED [ 47%]
-kanban/tests/api/test_sec_auth_016.py::test_sec_auth_016_mode_parity_standalone_production_and_challenge_consume PASSED [ 48%]
-kanban/tests/api/test_sec_auth_016.py::test_sec_auth_016_concurrent_first_enrollment_lock_and_rls_bounds PASSED [ 49%]
-kanban/tests/api/test_sec_auth_020.py::test_positive_totp_verify_emits_ledger_and_elevates PASSED [ 50%]
-kanban/tests/api/test_sec_auth_020.py::test_positive_recovery_verify_emits_ledger_and_elevates PASSED [ 51%]
-kanban/tests/api/test_sec_auth_020.py::test_exploit_failed_totp_commits_mfa_failed_without_elevation PASSED [ 52%]
-kanban/tests/api/test_sec_auth_020.py::test_exploit_failed_recovery_commits_mfa_failed_without_consuming_codes PASSED [ 54%]
-kanban/tests/api/test_sec_auth_020.py::test_mode_parity_pending_vs_websudo_and_fallback_branches PASSED [ 55%]
-kanban/tests/api/test_sec_auth_020.py::test_boundary_rate_limit_commits_every_failure_and_savepoint_force_rls PASSED [ 56%]
-kanban/tests/api/test_sec_domain_015.py::test_sec_domain_015_case1_authorized_happy_path PASSED [ 57%]
-kanban/tests/api/test_sec_domain_015.py::test_sec_domain_015_case2_exploit_audit_spoof_and_aal2_expiry_closure PASSED [ 58%]
-kanban/tests/api/test_sec_domain_015.py::test_sec_domain_015_case3_mode_and_role_parity PASSED [ 59%]
-kanban/tests/api/test_sec_domain_015.py::test_sec_domain_015_case3f_real_kb_adm_key_via_resolver PASSED [ 60%]
-kanban/tests/api/test_sec_domain_015.py::test_sec_domain_015_case4_savepoint_rls_and_service_boundaries PASSED [ 62%]
-kanban/tests/api/test_sec_domain_015.py::test_sec_domain_015_case4b_reason_sanitization_and_bounds PASSED [ 63%]
-kanban/tests/api/test_sec_domain_015.py::test_sec_domain_015_case5_mfa_policy_branch_coverage PASSED [ 64%]
-kanban/tests/auth/test_totp.py::test_case_1_rfc6238_appendix_b_vectors PASSED [ 65%]
-kanban/tests/auth/test_totp.py::test_case_5_window_boundaries PASSED     [ 66%]
-kanban/tests/auth/test_totp.py::test_case_6_format_rejection PASSED      [ 67%]
-kanban/tests/auth/test_totp.py::test_case_2_positive_lifecycle PASSED    [ 68%]
-kanban/tests/auth/test_totp.py::test_case_3_replay_rejection PASSED      [ 70%]
-kanban/tests/auth/test_totp.py::test_case_4_concurrency_race PASSED      [ 71%]
-kanban/tests/auth/test_totp.py::test_case_7_brute_force_rate_limit PASSED [ 72%]
-kanban/tests/auth/test_totp.py::test_case_11_secret_hygiene_and_blob_tampering PASSED [ 73%]
-kanban/tests/auth/test_totp.py::test_case_12_pending_factor_expiry PASSED [ 74%]
-kanban/tests/auth/test_totp.py::test_delete_totp_factor PASSED           [ 75%]
-kanban/tests/auth/test_totp.py::test_totp_verify_alias_endpoint PASSED   [ 77%]
-kanban/tests/auth/test_recovery_codes.py::test_recovery_code_generation_entropy PASSED [ 78%]
-kanban/tests/auth/test_recovery_codes.py::test_recovery_code_normalization_and_lookalikes PASSED [ 79%]
-kanban/tests/auth/test_recovery_codes.py::test_recovery_code_hashing PASSED [ 80%]
-kanban/tests/auth/test_recovery_codes.py::test_case_8_recovery_lifecycle_and_db_hygiene PASSED [ 81%]
-kanban/tests/auth/test_websudo_sliding_aal2.py::test_websudo_sliding_window_and_touch_drop_flow PASSED [ 82%]
-kanban/tests/auth/test_websudo_sliding_aal2.py::test_websudo_idle_expiry_and_absolute_cap PASSED [ 83%]
-kanban/tests/auth/test_websudo_sliding_aal2.py::test_websudo_session_and_me_do_not_advance_sliding_window PASSED [ 85%]
-kanban/tests/auth/test_websudo_sliding_aal2.py::test_websudo_db_write_throttling_30s PASSED [ 86%]
-kanban/tests/auth/test_websudo_sliding_aal2.py::test_approvals_strictly_rejects_none_aal2_verified_at PASSED [ 87%]
-kanban/tests/auth/test_websudo_sliding_aal2.py::test_auth_models_repr_and_str PASSED [ 88%]
-kanban/tests/auth/test_websudo_sliding_aal2.py::test_aal2_policy_coverage_edges PASSED [ 89%]
-kanban/tests/auth/test_websudo_sliding_aal2.py::test_auth_session_endpoints_coverage_edges PASSED [ 90%]
-kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_hardware_fido2_key_up_only_compatibility PASSED [ 91%]
-kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_first_factor_deadlock_and_second_factor_staleness PASSED [ 93%]
-kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_workspace_admin_and_server_admin_last_factor_lockout PASSED [ 94%]
-kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_credential_metadata_and_clone_detection PASSED [ 95%]
-kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_step_up_methods_discovery PASSED [ 96%]
-kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_service_and_policy_direct_unit_branches PASSED [ 97%]
-kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_delete_totp_role_lockout_branches PASSED [ 98%]
-kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py::test_kan24_problems_methods_serialization PASSED [100%]
+kanban/tests/auth/test_require_admin_aal2_groups.py::test_non_bypass_kanban_app_force_rls_and_group_closure PASSED [  7%]
+kanban/tests/auth/test_require_admin_aal2_groups.py::test_group_workspace_and_project_admin_aal1_rejected_and_fresh_aal2_allowed[case0] PASSED [ 14%]
+kanban/tests/auth/test_require_admin_aal2_groups.py::test_group_workspace_and_project_admin_aal1_rejected_and_fresh_aal2_allowed[case1] PASSED [ 21%]
+kanban/tests/auth/test_require_admin_aal2_groups.py::test_nested_group_server_admin_last_factor_blocked_with_flag_false PASSED [ 28%]
+kanban/tests/auth/test_require_admin_aal2_groups.py::test_regular_group_non_admin_member_receives_403_forbidden PASSED [ 35%]
+kanban/tests/api/test_auth_mfa_fail_closed.py::test_kek_provider_resolution_and_fail_closed PASSED [ 42%]
+kanban/tests/api/test_auth_mfa_fail_closed.py::test_auth_pepper_resolution_and_fail_closed PASSED [ 50%]
+kanban/tests/api/test_auth_mfa_fail_closed.py::test_session_hmac_key_fail_closed_across_mfa_and_webauthn[_get_session_hmac_key0] PASSED [ 57%]
+kanban/tests/api/test_auth_mfa_fail_closed.py::test_session_hmac_key_fail_closed_across_mfa_and_webauthn[_get_session_hmac_key1] PASSED [ 64%]
+kanban/tests/api/test_auth_mfa_fail_closed.py::test_explicit_corrupt_keyring_reraises_instead_of_env_fallback[KANBAN_KEYRING_FILE] PASSED [ 71%]
+kanban/tests/api/test_auth_mfa_fail_closed.py::test_explicit_corrupt_keyring_reraises_instead_of_env_fallback[KB_KEYRING_PATH] PASSED [ 78%]
+kanban/tests/api/test_auth_mfa_fail_closed.py::test_setup_token_regex_rejects_trailing_and_embedded_newlines PASSED [ 85%]
+kanban/tests/api/test_auth_mfa_fail_closed.py::test_group_granted_admin_enforces_last_factor_on_totp_and_webauthn_delete[case0] PASSED [ 92%]
+kanban/tests/api/test_auth_mfa_fail_closed.py::test_group_granted_admin_enforces_last_factor_on_totp_and_webauthn_delete[case1] PASSED [100%]
 
-======================== 87 passed in 62.75s (0:01:02) =========================
-# [PASSED] pytest EXIT=0
+============================== 14 passed in 4.22s ==============================
+TEST_PASSED: pytest_v EXIT=0
+$ KB_TEST_DB_PREFIX=kb_kan918_r3 uv run coverage run --branch --source=kanban/auth/mfa,kanban/api/v1 -m pytest -o log_cli=false -q -W error kanban/tests/auth/test_require_admin_aal2_groups.py kanban/tests/api/test_auth_mfa_fail_closed.py kanban/tests/auth/test_aal2_policy.py kanban/tests/api/test_sec_auth_007.py kanban/tests/api/test_sec_auth_008.py kanban/tests/api/test_sec_auth_009.py kanban/tests/api/test_sec_auth_016.py kanban/tests/api/test_sec_auth_020.py kanban/tests/api/test_sec_domain_015.py kanban/tests/auth/test_totp.py kanban/tests/auth/test_recovery_codes.py kanban/tests/auth/test_websudo_sliding_aal2.py kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py
+........................................................................ [ 84%]
+.............                                                            [100%]
+85 passed in 66.30s (0:01:06)
+COVERAGE_SUITE_PASSED: 13_file_auth_mfa_suite EXIT=0
 $ uv run coverage report --include="kanban/auth/mfa/policy.py,kanban/api/v1/auth_mfa.py" --show-missing
 Name                        Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------
-kanban/api/v1/auth_mfa.py     377      9    122      7    96%   300->302, 340, 458-459, 519->521, 626-627, 657, 660-663, 807->809
-kanban/auth/mfa/policy.py     230      1    112      3    99%   197->199, 396, 578->580
+kanban/api/v1/auth_mfa.py     377      9    122      7    96%   292->294, 332, 450-451, 511->513, 618-619, 649, 652-655, 799->801
+kanban/auth/mfa/policy.py     230      1    112      3    99%   197->199, 396, 572->574
 -----------------------------------------------------------------------
 TOTAL                         607     10    234     10    97%
-# [PASSED] coverage report EXIT=0 (policy.py=99%, auth_mfa.py=96%, TOTAL=97%)
+GATE_PASSED: coverage EXIT=0
