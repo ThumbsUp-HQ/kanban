@@ -8,21 +8,24 @@
 
 | File | Range / Tool | Purpose |
 | :--- | :--- | :--- |
-| `kanban/issues/workflow_service.py` | `L1026-L1104` | `complete_work`: savepoint-wrapped `IssueComment` + `COMMENT_CREATED` (`chain_seq = N`) before `_execute_hooks_or_gate` (`GATE_PENDING = N+1`), atomic rollback on sync failure while preserving `rework_rejection_streak`/`rework_tripped_at`, and deferred `pending_complete_work` on `verdict_json` when held |
-| `kanban/workflows/async_gate.py` | `L1138-L1172` | `GateCoordinator.record_decision` reject path emitting zero `WORK_COMPLETED` |
-| `kanban/workflows/async_gate.py` | `L1515-L1552` | `GateCoordinator.record_decision` approve path emitting `WORK_COMPLETED` after `ISSUE_STATE_CHANGED` |
+| `kanban/issues/workflow_service.py` | `L1026-L1104` | `complete_work`: savepoint-wrapped `IssueComment` + `COMMENT_CREATED` (`chain_seq = N`) before `_execute_hooks_or_gate` (`GATE_PENDING = N+1`), atomic rollback on sync rejection while preserving `rework_rejection_streak`/`rework_tripped_at`, and deferred `pending_complete_work` on `verdict_json` when held |
+| `kanban/workflows/async_gate.py` | `L1149-L1183` | `GateCoordinator.record_decision` reject path emitting zero `WORK_COMPLETED` |
+| `kanban/workflows/async_gate.py` | `L1526-L1563` | `GateCoordinator.record_decision` approve path emitting `WORK_COMPLETED` after `ISSUE_STATE_CHANGED` |
+| `kanban/api/v1/activity.py` | `L38-L50` | `list_issue_activity` strict `order: Annotated[ActivityOrder, ...] = "asc"` default |
 | `kanban/services/activity_feed.py` | `L525-L542` | `get_issue_activity` strict `order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.chain_seq.asc())` default |
 | `kanban/services/activity_feed.py` | `L742-L758` | `get_project_activity` strict `(recorded_at, chain_seq)` ordering |
-| `kanban/web/src/features/activity/ActivitySection.tsx` | `L75-L105` | `compareTimelineAsc` chronological tie-breaker `(timestamp ASC, chain_seq ASC)` |
-| `kanban/web/src/features/activity/ActivitySection.tsx` | `L385-L458` | `order="asc"` query, ledger `chain_seq` + `created_at` inheritance onto hydrated `CommentCard`, active-only `COMMENT_CREATED` deduplication, and `"Load newer activity"` |
+| `kanban/web/src/features/activity/ActivitySection.tsx` | `L82-L96` | `compareTimelineAsc` chronological tie-breaker `(timestamp ASC, chain_seq ASC)` |
+| `kanban/web/src/features/activity/ActivitySection.tsx` | `L208-L219` | `const order: ActivityOrder = 'asc';` + `fetchActivity(issueKey, activeTab, cursor, order)` |
+| `kanban/web/src/features/activity/ActivitySection.tsx` | `L421-L456` | `sortedAllTimeline` active-only `COMMENT_CREATED` deduplication and ledger `chain_seq` inheritance |
 | `kanban/tests/api/test_activity_causal_order.py` | `L185-L285` | Gated `complete_work` approval causal `chain_seq` order and deferred `WORK_COMPLETED` |
 | `kanban/tests/api/test_activity_causal_order.py` | `L307-L413` | Reject/stale/timeout/cancel paths emit zero `WORK_COMPLETED` |
 | `kanban/tests/api/test_activity_causal_order.py` | `L532-L625` | Five equal `.123456` timestamps tie-broken strictly by `chain_seq` |
 | `kanban/web/src/features/activity/ActivitySection.test.tsx` | `L760-L785` | Identical `2026-12-28T14:40:00.000Z` comment vs event setup (`chain_seq: 11` vs `10`) |
 | `kanban/web/src/features/activity/ActivitySection.test.tsx` | `L860-L914` | Strict oldest-first interleaved `All` timeline and `chain_seq` tie-break assertions |
 | `docs/qa/KAN-921/ui-specialist-review.md` | `L1-L55` | Signed native `ux-architect` `APPROVED` review |
-| `docs/qa/KAN-921/unit-test-results.txt` | `L1-L40` | `PASSED: 78/78 backend pytest (-W error, 100% mod lines) + 4/4 Vitest (87/87) + 6/6 Playwright (EXIT=0)` |
-| `docs/qa/KAN-921/build-check.txt` | `L1-L45` | `PASSED ALL 11 GATES (EXIT=0)` + `ls -1 docs/qa/KAN-921/` proof file list |
+| `docs/qa/KAN-921/unit-test-results.txt` | `L1-L333` | `PASSED 78/78 py -W err` / `PASSED 4/4 vitest 87/87` / `PASSED 6/6 playwright` / `PASSED chain_seq ASC` / `PASSED 0 WORK_COMP rej` (`EXIT=0`) |
+| `docs/qa/KAN-921/build-check.txt` | `L1-L84` | `PASSED 11/11 gates=0` (`ruff`, `fmt`, `mypy`, `lint-imp`, `dashes`, `tax`, `mig`, `sec`, `ts/lint/build`) + `ls -1` file list |
+| `docs/qa/KAN-921/git-diff.patch` | `L1-L200` | Commit-scoped `KAN-921` diff relative to `dbbcbff03` (zero `docs/qa/` hunks) |
 | `docs/qa/KAN-921/screenshots/01-all-light-desktop.png` | `repo_view_image` | Desktop `1440x900` Light `All` tab chronological ASC progression |
 | `docs/qa/KAN-921/screenshots/01-all-light-mobile.png` | `repo_view_image` | Mobile `390x844` Light `All` tab (`>=44px` tabs, `scrollWidth <= innerWidth`) |
 | `docs/qa/KAN-921/screenshots/02-history-dark-desktop.png` | `repo_view_image` | Desktop `1440x900` Dark `History` tab chronological ASC progression |

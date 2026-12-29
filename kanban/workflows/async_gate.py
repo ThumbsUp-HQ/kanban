@@ -108,25 +108,36 @@ _GATE_OUTBOX_STR_CAPS: Final[dict[str, int]] = {
 }
 
 
+_GATE_TOPIC_TO_ACTIVITY_EVENT: Final[dict[GateEventType, str]] = {
+    GateEventType.DISPATCH: "GATE_DISPATCH",
+    GateEventType.PENDING: "GATE_PENDING",
+    GateEventType.APPROVED: "GATE_APPROVED",
+    GateEventType.REJECTED: "GATE_REJECTED",
+    GateEventType.TIMED_OUT: "GATE_TIMED_OUT",
+    GateEventType.CANCELLED: "GATE_CANCELLED",
+}
+
+
 async def _enqueue_gate_outbox_event(  # noqa: PLR0913
     session: AsyncSession,
     *,
     execution: WorkflowTransitionExecution,
     issue: Issue,
     topic: GateEventType,
-    activity_event_type: str,
+    activity_event_type: str | None = None,
     project_key: str,
     issue_key: str,
     actor_label: str,
     payload: dict[str, Any],
 ) -> None:
     """Enrich, byte-bound (<= MAX_PAYLOAD_BYTES under ensure_ascii=True), and enqueue gate event."""
+    resolved_activity_event_type = activity_event_type or _GATE_TOPIC_TO_ACTIVITY_EVENT[topic]
     enriched: dict[str, Any] = {
         "issue_id": str(issue.id),
         "issue_key": issue_key,
         "project_key": project_key,
         "project_id": str(execution.project_id),
-        "activity_event_type": activity_event_type,
+        "activity_event_type": resolved_activity_event_type,
         "actor_label": sanitize_actor_label(actor_label) or "agent",
         **payload,
     }

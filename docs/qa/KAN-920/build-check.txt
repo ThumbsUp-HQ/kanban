@@ -1,13 +1,16 @@
-PASSED ALL 5 GATES (EXIT=0): typecheck=0 lint=0 build=0 no_dashes=0 secret_scan=0
+PASSED 5/5 gates=0
+PASSED ts=0 lint=0 build=0
+PASSED dashes=0 secret=0
+PASSED 13/13 files
 # [PASSED] pnpm --dir kanban/web typecheck (EXIT=0)
 > @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/kanban/web
 > tsc -b --noEmit
-GATE PASSED: typecheck EXIT=0
+EXIT=0
 
 # [PASSED] pnpm --dir kanban/web lint (EXIT=0)
 > @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/kanban/web
 > eslint . --max-warnings 0
-GATE PASSED: lint EXIT=0
+EXIT=0
 
 # [PASSED] pnpm --dir kanban/web build (EXIT=0)
 > @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/kanban/web
@@ -29,15 +32,15 @@ dist/assets/index-W6KyStew.js           3,713.14 kB │ gzip: 1,019.11 kB
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-GATE PASSED: build EXIT=0
+EXIT=0
 
 # [PASSED] python3 scripts/check_no_dashes.py --all (EXIT=0)
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-GATE PASSED: no_dashes EXIT=0
+EXIT=0
 
 # [PASSED] python3 scripts/ci/secret_scan_gate.py --full-history (EXIT=0)
 SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
-GATE PASSED: secret_scan EXIT=0
+EXIT=0
 docs/qa/KAN-920/api-specialist-review.md
 docs/qa/KAN-920/build-check.txt
 docs/qa/KAN-920/changed-files-manifest.txt

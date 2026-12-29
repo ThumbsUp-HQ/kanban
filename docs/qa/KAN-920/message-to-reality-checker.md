@@ -13,8 +13,9 @@
 | `kanban/web/src/features/board/__tests__/useBoardRealtimeActivity.test.tsx` | `L53-L130` | Lock-and-trailing-replay exact sequence (`t=0/100/200/300/900ms`), highest-severity tint coalescing, idempotent unlock, and unmount cleanup |
 | `kanban/web/src/features/board/BoardView.test.tsx` | `L1193-L1265` | Live color wash sweep, micro-pill, and cross-column arrival without replaying after virtualized scroll |
 | `kanban/web/src/features/board/BoardCard.test.tsx` | `L679-L755` | Zero inline `[style]` attributes and dual `animationend` `animationName` routing (`kb-board-card-flip*`, `kb-card-arrive`, `kb-card-sweep*`) |
-| `docs/qa/KAN-920/unit-test-results.txt` | `L1-L40` | `PASSED: 7/7 Vitest suites (103/103 tests, 0 failed) \| cov 99.63% stmts, 95.11% branch (EXIT=0)` |
-| `docs/qa/KAN-920/build-check.txt` | `L1-L54` | `PASSED ALL 5 GATES (EXIT=0): typecheck=0 lint=0 build=0 no_dashes=0 secret_scan=0` + `ls -1` file list |
+| `kanban/web/src/styles/tokens.css` | `L78-L95` | Non-color `--kb-sweep-tint`, `--kb-sweep-max-opacity` (`0.15` light / `0.21` dark), and `--kb-live-pill-shadow` tokens (`:root:not([hidden])` + `[data-theme="dark"]:not([hidden])`) |
+| `docs/qa/KAN-920/unit-test-results.txt` | `L1-L42` | `PASSED 7/7 vitest 103/103` (`100%` passing, cov `99.63%` stmts, `95.11%` branch, `EXIT=0`) |
+| `docs/qa/KAN-920/build-check.txt` | `L1-L57` | `PASSED 5/5 gates=0` (`typecheck`, `lint`, `build`, `no_dashes`, `secret_scan`) + `ls -1` file list |
 
 ### Additional Modified and Test Files
 
@@ -37,6 +38,14 @@
 </details>
 
 ## Visual & Multi-Viewport Playwright Evidence (`docs/qa/KAN-920/screenshots/`)
+
+Inspect all 6 Playwright captures via `repo_view_image`:
+- `docs/qa/KAN-920/screenshots/01-board-live-sweep-light-desktop.png`
+- `docs/qa/KAN-920/screenshots/02-board-live-sweep-dark-desktop.png`
+- `docs/qa/KAN-920/screenshots/03-board-live-sweep-light-tablet.png`
+- `docs/qa/KAN-920/screenshots/04-board-live-sweep-dark-tablet.png`
+- `docs/qa/KAN-920/screenshots/05-board-live-sweep-light-mobile.png`
+- `docs/qa/KAN-920/screenshots/06-board-live-sweep-dark-mobile.png`
 
 - **Desktop `1440x900` Light & Dark (`01`, `02`):** Shows `KAN-101` (`Comment` pill + slate color wash sweep), `KAN-102` (`+5 links` coalesced trailing replay `seq=2`, `sweepPhase='b'`), and `KAN-103` (`Gate passed` + emerald wash + cross-column arrival settle in `Done`), `0px` CLS, `0` `[style]` attrs, `scrollWidth <= innerWidth`.
 - **Tablet `1024x768` Light & Dark (`03`, `04`):** Touch-enabled viewport (`2x` DPR) verifying unoccluded sweep layers and crisp contrast across `Backlog` and `In Progress` cards (`0px` CLS, `0` `[style]` attrs).

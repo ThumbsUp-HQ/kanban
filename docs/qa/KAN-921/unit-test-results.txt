@@ -1,4 +1,8 @@
-PASSED: 78/78 backend pytest (-W error, 100% mod lines) + 4/4 Vitest (87/87) + 6/6 Playwright (EXIT=0)
+PASSED 78/78 py -W err
+PASSED 4/4 vitest 87/87
+PASSED 6/6 playwright
+PASSED chain_seq ASC
+PASSED 0 WORK_COMP rej
 
 $ uv run coverage run -m pytest kanban/tests/api/test_activity_causal_order.py kanban/tests/api/test_activity_feed.py kanban/tests/api/test_issue_workflow.py kanban/tests/issues/test_workflow_complete_work.py kanban/tests/workflows/test_async_gate.py kanban/tests/security/test_public_shares_rls_and_scrubbing.py agent/tests/gates/test_gate_runner.py -v -W error
 ============================= test session starts ==============================
@@ -81,7 +85,7 @@ agent/tests/gates/test_gate_runner.py::test_load_latest_verification_proof_edge_
 agent/tests/gates/test_gate_runner.py::test_load_latest_verification_proof_pending_complete_work PASSED [ 98%]
 agent/tests/gates/test_gate_runner.py::test_worker_helpers_and_payload_proof_fallback PASSED [100%]
 ============================= 78 passed in 52.34s ==============================
-GATE PASSED: pytest_backend EXIT=0
+EXIT=0
 
 $ uv run coverage report -m kanban/issues/workflow_service.py kanban/workflows/async_gate.py kanban/api/v1/activity.py kanban/api/v1/schemas/activity.py kanban/services/activity_feed.py kanban/api/internal/gate_worker.py agent/gates/runner.py
 Name                                 Stmts   Miss Branch BrPart  Cover   Missing
@@ -95,18 +99,230 @@ kanban/services/activity_feed.py       400     43    150     18    87%   138-139
 kanban/workflows/async_gate.py         702     91    206     44    83%   84-85, 91->89, 161-164, 274, 305-313, 327, 382->384, 388->390, 404, 453, 475-505, 550, 572->575, 657, 825, 827->829, 830->838, 853-855, 867-870, 890->892, 894-901, 904->903, 911, 935, 970, 994, 1075, 1110->1132, 1355->1354, 1358, 1362-1368, 1394-1395, 1412->1416, 1601-1602, 1604-1613, 1616-1617, 1659, 1676-1677, 1830, 1838->1861, 1961->1964, 1984->1989, 1993->1996, 2063, 2078->2069, 2109, 2123-2124, 2127, 2148, 2170->2106, 2229-2255, 2279-2309
 --------------------------------------------------------------------------------
 TOTAL                                 2553    441    810    143    79%
-GATE PASSED: backend_coverage EXIT=0
+EXIT=0
 
-$ pnpm --dir kanban/web test:unit ActivitySection activityApi useGateRealtimeSync drawerActivityCoverage
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan921-f18b7a9d/kanban/web
- ✓ src/features/activity/activityApi.test.ts (19 tests) 45ms
- ✓ src/features/gates/__tests__/useGateRealtimeSync.test.tsx (18 tests) 264ms
- ✓ src/features/activity/drawerActivityCoverage.test.tsx (30 tests) 812ms
- ✓ src/features/activity/ActivitySection.test.tsx (20 tests) 1320ms
+$ KB_TEST_DB_PREFIX=kb_b7 uv run pytest -o log_cli=false -v -W error kanban/tests/realtime/test_board_activity_outbox_events.py kanban/tests/workflows/test_async_gate.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
+hypothesis profile 'default'
+rootdir: /home/adamoutler/kanban
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 22 items
+
+kanban/tests/realtime/test_board_activity_outbox_events.py::test_activity_events_emit_enriched_outbox_payloads_and_compact_large_proof PASSED [  4%]
+kanban/tests/realtime/test_board_activity_outbox_events.py::test_async_gate_outbox_payload_enrichment_and_parity PASSED [  9%]
+kanban/tests/realtime/test_board_activity_outbox_events.py::test_realtime_outbox_unit_helpers_and_compaction_edges PASSED [ 13%]
+kanban/tests/workflows/test_async_gate.py::test_case_1_positive_single_agent_hook_202_then_approve PASSED [ 18%]
+kanban/tests/workflows/test_async_gate.py::test_format_approve_comment_canonical_header_and_no_dashes PASSED [ 22%]
+kanban/tests/workflows/test_async_gate.py::test_case_2_positive_two_sequential_agent_hooks_and_reject PASSED [ 27%]
+kanban/tests/workflows/test_async_gate.py::test_case_3_security_toctou_concurrent_description_edit PASSED [ 31%]
+kanban/tests/workflows/test_async_gate.py::test_case_4_security_forbidden_mutations_and_sanitization PASSED [ 36%]
+kanban/tests/workflows/test_async_gate.py::test_case_5_security_out_of_order_and_replay_idempotency PASSED [ 40%]
+kanban/tests/workflows/test_async_gate.py::test_case_6_boundary_concurrent_transition_during_pending_async PASSED [ 45%]
+kanban/tests/workflows/test_async_gate.py::test_case_7_boundary_cancel_invoker_vs_non_invoker PASSED [ 50%]
+kanban/tests/workflows/test_async_gate.py::test_case_8_serializer_pending_gate_and_latest_gate_verdict PASSED [ 54%]
+kanban/tests/workflows/test_async_gate.py::test_case_9_hop_depth_limit PASSED [ 59%]
+kanban/tests/workflows/test_async_gate.py::test_compute_harness_label_and_reason_preview PASSED [ 63%]
+kanban/tests/workflows/test_async_gate.py::test_apply_labels_and_links_in_decision PASSED [ 68%]
+kanban/tests/workflows/test_async_gate.py::test_fail_open_warn_advance_and_commit PASSED [ 72%]
+kanban/tests/workflows/test_async_gate.py::test_cancel_unauthorized_and_invalid_state PASSED [ 77%]
+kanban/tests/workflows/test_async_gate.py::test_gate_coverage_branches PASSED [ 81%]
+kanban/tests/workflows/test_async_gate.py::test_completed_state_forces_fail_closed PASSED [ 86%]
+kanban/tests/workflows/test_async_gate.py::test_gate_worker_runner_real_rls_approval_and_comment PASSED [ 90%]
+kanban/tests/workflows/test_async_gate.py::test_gate_worker_runner_real_rls_timeout_sweep PASSED [ 95%]
+kanban/tests/workflows/test_async_gate.py::test_kan561_done_gate_releases_issue_lease PASSED [100%]
+
+============================= 22 passed in 10.04s ==============================
+EXIT=0
+
+$ pnpm --dir kanban/web exec vitest run src/features/activity/activityApi.test.ts src/features/gates/__tests__/useGateRealtimeSync.test.tsx src/features/activity/drawerActivityCoverage.test.tsx src/features/activity/ActivitySection.test.tsx
+RUN  v5.1.0 /home/adamoutler/kanban/kanban/web
+
+ ✓ src/features/activity/activityApi.test.ts (19 tests) 30ms
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering > renders 4 tabs: All, Comments (4), History, and 🤖 Gates (2)
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering > switches tabs on click and queries activity with tab filter
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering > navigates tabs using ArrowRight, ArrowLeft, Home, and End keys
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering > navigates tabs using ArrowRight, ArrowLeft, Home, and End keys
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > ActivitySection Branches > covers keyboard navigation wrapping: ArrowLeft from 0 wraps to 3
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["comments","KAN-1"]
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering > loads newer activity and accumulates pages when clicking "Load newer activity"
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering > loads newer activity and accumulates pages when clicking "Load newer activity"
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > ActivitySection Branches > covers ActivitySection handleJumpToComment with element found in DOM
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["comments","KAN-1"]
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering > loads newer activity and accumulates pages when clicking "Load newer activity"
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/gates/__tests__/useGateRealtimeSync.test.tsx (18 tests) 251ms
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering > filters items correctly on Comments, History, and Gates tabs
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > ActivitySection Branches > covers ActivitySection handleJumpToComment with element found in DOM
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["comments","KAN-1"]
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering > filters items correctly on Comments, History, and Gates tabs
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering > filters items correctly on Comments, History, and Gates tabs
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering > scrolls to targeted comment when initial hash contains #comment-<uuid>
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > CommentCard Branches > renders (edited) badge when comment.edited_at is present
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering > renders categorized HISTORY and AGENT_GATE rows and jumps to audit comment
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > CommentCard Branches > enters inline edit mode, renders composer and handles cancel
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > CommentCard Branches > renders comment with null or empty body_markdown gracefully
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > CommentCard Branches > enters inline edit mode when body_markdown is undefined
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > SafeMarkdownPreview Branches > handles whitespace-only lines and broken empty link syntax
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > SafeMarkdownPreview Branches > renders pure italic markdown text
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > SafeMarkdownPreview Branches > handles multiple blank lines between paragraphs gracefully
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering > renders categorized HISTORY and AGENT_GATE rows and jumps to audit comment
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > SafeMarkdownPreview Branches > renders unclosed fenced code block without language at EOF
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > SafeMarkdownPreview Branches > renders unclosed fenced code block at EOF
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/drawerActivityCoverage.test.tsx > Branch Coverage Booster > SafeMarkdownPreview Branches > renders fenced code block without language
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/activity/drawerActivityCoverage.test.tsx (30 tests) 735ms
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering > renders categorized HISTORY and AGENT_GATE rows and jumps to audit comment
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering > triggers handleRefresh on comment update and submit and attaches X-CSRF-Token header
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering > triggers handleRefresh on comment update and submit and attaches X-CSRF-Token header
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > renders StudioDocLink in activity-section__title-row with correct href, label, and testId in Light and Dark themes
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > renders StudioDocLink in activity-section__title-row with correct href, label, and testId in Light and Dark themes
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > satisfies HTML 4.10.4: StudioDocLink is NOT nested inside <button> or <label>
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > opens HelpDrawer via ShellPanelsProvider when StudioDocLink is clicked
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > supports keyboard navigation via ArrowLeft and tab focus on StudioDocLink
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > covers handleJumpToComment when activeTab is history and all
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > covers handleJumpToComment when activeTab is history and all
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > covers handleJumpToComment when activeTab is history and all
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > covers handleJumpToComment when activeTab is history and all
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > renders history items with category="HISTORY" in History tab and jumps to comment if target element exists
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > renders history items with category="HISTORY" in History tab and jumps to comment if target element exists
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > KAN-561: keeps CommentComposer active on Done/Cancelled issues and gates archived or VIEW-only issues
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > KAN-561: keeps CommentComposer active on Done/Cancelled issues and gates archived or VIEW-only issues
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > KAN-580: opens GateTranscriptModal from ?gateTranscript= URL param and delegated comment links
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > KAN-580: opens GateTranscriptModal from ?gateTranscript= URL param and delegated comment links
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > KAN-580: opens GateTranscriptModal from ?gateTranscript= URL param and delegated comment links
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+Not implemented: navigation to another Document
+stderr | src/features/activity/ActivitySection.test.tsx > ActivitySection > StudioDocLink and Shift-Left Invariants (KAN-493) > KAN-921: renders strict oldest-first interleaved All timeline, inherits ledger chain_seq, and deduplicates active COMMENT_CREATED only
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/activity/ActivitySection.test.tsx (20 tests) 1263ms
+
  Test Files  4 passed (4)
       Tests  87 passed (87)
-   Duration  2.75s (environment 41%, tests 35%, import 19%, transform 4%, worker 1%)
-GATE PASSED: vitest_frontend EXIT=0
+   Start at  06:52:50
+   Duration  2.53s (environment 41%, tests 36%, import 19%, transform 4%, worker 1%)
+EXIT=0
 
 $ QA_TICKET_ID=KAN-921 E2E_PORT=4191 pnpm --dir kanban/web exec playwright test e2e/qa/kan-921-screenshots.spec.ts --project=desktop --project=tablet --project=mobile
 Running 6 tests using 6 workers
@@ -114,4 +330,4 @@ Running 6 tests using 6 workers
   [tablet] 01-all-light + 02-history-dark PASSED
   [mobile] 01-all-light + 02-history-dark PASSED
   6 passed (40.3s)
-GATE PASSED: playwright_screenshots EXIT=0
+EXIT=0

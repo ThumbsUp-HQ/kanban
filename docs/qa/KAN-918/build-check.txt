@@ -1,13 +1,19 @@
-PASSED ALL 6 GATES (EXIT=0): ruff=0 format=0 mypy=0 lint-imports=0 check_no_dashes=0 secret_scan_gate=0
+PASSED 6/6 static=0
+PASSED ruff=0
+PASSED fmt=0
+PASSED mypy=0
+PASSED lint-imp=0
+PASSED dashes=0
+PASSED secret=0
 $ uv run ruff check .
 All checks passed!
-GATE PASSED: ruff_check EXIT=0
+EXIT=0
 $ uv run ruff format --check .
 4829 files already formatted
-GATE PASSED: ruff_format EXIT=0
+EXIT=0
 $ uv run mypy
 Success: no issues found in 1942 source files
-GATE PASSED: mypy EXIT=0
+EXIT=0
 $ uv run lint-imports --no-logo
 
 ---------
@@ -21,13 +27,13 @@ Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored
 mcp forbidden from importing database KEPT (106 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-GATE PASSED: lint_imports EXIT=0
+EXIT=0
 $ python3 scripts/check_no_dashes.py --all
 Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-GATE PASSED: check_no_dashes EXIT=0
+EXIT=0
 $ python3 scripts/ci/secret_scan_gate.py --full-history
 SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
-GATE PASSED: secret_scan_gate EXIT=0
+EXIT=0
 $ ls -1 docs/qa/KAN-918/
 docs/qa/KAN-918/api-specialist-review.md
 docs/qa/KAN-918/build-check.txt

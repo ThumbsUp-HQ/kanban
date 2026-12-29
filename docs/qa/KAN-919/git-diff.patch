@@ -2931,7 +2931,7 @@ index 299cb269a..6c069e61c 100644
              }
              const msg = err instanceof Error ? err.message : 'Failed to transition state';
 diff --git a/kanban/workflows/async_gate.py b/kanban/workflows/async_gate.py
-index d1a452164..c1d5b9ad3 100644
+index d1a452164..67c85f510 100644
 --- a/kanban/workflows/async_gate.py
 +++ b/kanban/workflows/async_gate.py
 @@ -27,13 +27,19 @@ from database.models.workflow import (
@@ -2955,7 +2955,7 @@ index d1a452164..c1d5b9ad3 100644
  from kanban.workflows.engine import (
      TransitionOutcome,
      compute_issue_toctou_snapshot_digest,
-@@ -90,6 +96,53 @@ async def _resolve_transcript_activity_stats(
+@@ -90,6 +96,64 @@ async def _resolve_transcript_activity_stats(
  MAX_VETO_COMMENT_BYTES: Final[int] = 16384
  MAX_APPROVE_COMMENT_BYTES: Final[int] = 65536
  MAX_REASON_PREVIEW_CHARS: Final[int] = 280
@@ -2971,25 +2971,36 @@ index d1a452164..c1d5b9ad3 100644
 +}
 +
 +
++_GATE_TOPIC_TO_ACTIVITY_EVENT: Final[dict[GateEventType, str]] = {
++    GateEventType.DISPATCH: "GATE_DISPATCH",
++    GateEventType.PENDING: "GATE_PENDING",
++    GateEventType.APPROVED: "GATE_APPROVED",
++    GateEventType.REJECTED: "GATE_REJECTED",
++    GateEventType.TIMED_OUT: "GATE_TIMED_OUT",
++    GateEventType.CANCELLED: "GATE_CANCELLED",
++}
++
++
 +async def _enqueue_gate_outbox_event(  # noqa: PLR0913
 +    session: AsyncSession,
 +    *,
 +    execution: WorkflowTransitionExecution,
 +    issue: Issue,
 +    topic: GateEventType,
-+    activity_event_type: str,
++    activity_event_type: str | None = None,
 +    project_key: str,
 +    issue_key: str,
 +    actor_label: str,
 +    payload: dict[str, Any],
 +) -> None:
 +    """Enrich, byte-bound (<= MAX_PAYLOAD_BYTES under ensure_ascii=True), and enqueue gate event."""
++    resolved_activity_event_type = activity_event_type or _GATE_TOPIC_TO_ACTIVITY_EVENT[topic]
 +    enriched: dict[str, Any] = {
 +        "issue_id": str(issue.id),
 +        "issue_key": issue_key,
 +        "project_key": project_key,
 +        "project_id": str(execution.project_id),
-+        "activity_event_type": activity_event_type,
++        "activity_event_type": resolved_activity_event_type,
 +        "actor_label": sanitize_actor_label(actor_label) or "agent",
 +        **payload,
 +    }
@@ -3009,7 +3020,7 @@ index d1a452164..c1d5b9ad3 100644
  
  
  def compute_harness_label(agent_def: AgentDefinition | None) -> str:
-@@ -533,16 +586,31 @@ async def _open_next_agent_invocation(  # noqa: PLR0913
+@@ -533,16 +597,31 @@ async def _open_next_agent_invocation(  # noqa: PLR0913
      session.add(next_inv)
      await session.flush()
  
@@ -3046,7 +3057,7 @@ index d1a452164..c1d5b9ad3 100644
              "deadline_at": next_deadline.isoformat(),
          },
      )
-@@ -643,36 +711,50 @@ class AgentGateDispatcher:
+@@ -643,36 +722,50 @@ class AgentGateDispatcher:
          harness_label = compute_harness_label(agent_def)
  
          # 7. Insert outbox events: workflow.gate.dispatch and workflow.gate.pending
@@ -3110,7 +3121,7 @@ index d1a452164..c1d5b9ad3 100644
                  "from_state_id": str(execution.from_state_id),
                  "to_state_id": str(execution.to_state_id),
                  "started_at": now.isoformat(),
-@@ -1082,15 +1164,22 @@ class GateCoordinator:
+@@ -1082,15 +1175,22 @@ class GateCoordinator:
                  )
  
              # Emit workflow.gate.rejected outbox event
@@ -3140,7 +3151,7 @@ index d1a452164..c1d5b9ad3 100644
                      "execution_id": str(execution.id),
                      "hook_name": hook.name,
                      "agent_slug": agent_slug,
-@@ -1098,6 +1187,7 @@ class GateCoordinator:
+@@ -1098,6 +1198,7 @@ class GateCoordinator:
                      "harness_label": harness_label,
                      "from_state": from_name,
                      "to_state": to_name,
@@ -3148,7 +3159,7 @@ index d1a452164..c1d5b9ad3 100644
                      "from_state_id": str(execution.from_state_id),
                      "to_state_id": str(execution.to_state_id),
                      "started_at": execution.created_at.isoformat(),
-@@ -1196,15 +1286,18 @@ class GateCoordinator:
+@@ -1196,15 +1297,18 @@ class GateCoordinator:
                  )
  
              # Emit workflow.gate.cancelled outbox event
@@ -3174,7 +3185,7 @@ index d1a452164..c1d5b9ad3 100644
                      "execution_id": str(execution.id),
                      "hook_name": hook.name,
                      "agent_slug": agent_slug,
-@@ -1212,6 +1305,9 @@ class GateCoordinator:
+@@ -1212,6 +1316,9 @@ class GateCoordinator:
                      "harness_label": harness_label,
                      "from_state": from_name,
                      "to_state": to_name,
@@ -3184,7 +3195,7 @@ index d1a452164..c1d5b9ad3 100644
                      "started_at": execution.created_at.isoformat(),
                      "completed_at": now.isoformat(),
                      "reason_preview": "STALE_SNAPSHOT: Issue modified concurrently",
-@@ -1317,8 +1413,22 @@ class GateCoordinator:
+@@ -1317,8 +1424,22 @@ class GateCoordinator:
              issue.rework_rejection_streak = 0
              issue.rework_tripped_at = None
  
@@ -3207,7 +3218,7 @@ index d1a452164..c1d5b9ad3 100644
              "decision": "approve",
              "hook_name": hook.name,
              "verdict_sha256": verdict_hex,
-@@ -1425,17 +1535,33 @@ class GateCoordinator:
+@@ -1425,17 +1546,33 @@ class GateCoordinator:
                      "transition_execution_id": str(execution.id),
                  },
              )
@@ -3248,7 +3259,7 @@ index d1a452164..c1d5b9ad3 100644
                  "execution_id": str(execution.id),
                  "hook_name": hook.name,
                  "agent_slug": agent_slug,
-@@ -1443,12 +1569,14 @@ class GateCoordinator:
+@@ -1443,12 +1580,14 @@ class GateCoordinator:
                  "harness_label": harness_label,
                  "from_state": from_name,
                  "to_state": to_name,
@@ -3263,7 +3274,7 @@ index d1a452164..c1d5b9ad3 100644
              },
          )
  
-@@ -1765,15 +1893,22 @@ class GateCoordinator:
+@@ -1765,15 +1904,22 @@ class GateCoordinator:
              )
  
          outbox_topic = GateEventType.TIMED_OUT if is_timeout else GateEventType.REJECTED
@@ -3293,7 +3304,7 @@ index d1a452164..c1d5b9ad3 100644
                  "execution_id": str(execution.id),
                  "hook_name": hook.name,
                  "agent_slug": agent_slug,
-@@ -1781,9 +1916,12 @@ class GateCoordinator:
+@@ -1781,9 +1927,12 @@ class GateCoordinator:
                  "harness_label": harness_label,
                  "from_state": from_name,
                  "to_state": to_name,
@@ -3307,7 +3318,7 @@ index d1a452164..c1d5b9ad3 100644
              },
          )
  
-@@ -1868,19 +2006,39 @@ class GateCoordinator:
+@@ -1868,19 +2017,39 @@ class GateCoordinator:
              },
          )
  

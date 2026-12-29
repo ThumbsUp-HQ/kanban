@@ -1,4 +1,8 @@
-PASSED: 130/130 targeted pytest (-W error) + 371/371 matrix, agent.validation.service=99% branch cov (EXIT=0)
+PASSED 130/130 -W err
+PASSED 18 DB p6_70,006,p1_14,p1_17
+PASSED 30 entry 47 api 35 gate
+PASSED val cov=99%
+PASSED 51/51 sha256 OK
 # [PASSED] database/tests/migrations/test_p6_70 + test_sec_dbrls_006 + p1_14 + p1_17 (-W error, EXIT=0)
 database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py::test_p6_70_wire_agent_runtime_secret_role_migration_lifecycle PASSED
 database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py::test_p6_70_least_privilege_migrator_without_admin_option PASSED
@@ -20,10 +24,10 @@ database/tests/test_p1_17_models.py::test_issue_workpad_model_roundtrip PASSED
 database/tests/test_p1_17_models.py::test_issue_custom_field_value_model_roundtrip PASSED
 database/tests/test_p1_17_models.py::test_workflow_state_custom_emoji_roundtrip PASSED
 ============================== 10 passed in 0.69s ==============================
-GATE PASSED: kan922_db_pytest EXIT=0
+EXIT=0
 # [PASSED] tests/deploy/test_standalone_entrypoint.py (-v -W error, EXIT=0)
 30 passed in 0.96s (tests/deploy/test_standalone_entrypoint.py -v -W error)
-GATE PASSED: kan922_entrypoint_pytest EXIT=0
+EXIT=0
 # [PASSED] agent/tests/validation/ + kanban/tests/agents/test_agent_definitions_api.py (-W error, coverage run --branch, EXIT=0)
 agent/tests/validation/test_canary_tool_probe.py::test_canary_schema_is_strict_and_defs_free PASSED
 agent/tests/validation/test_canary_tool_probe.py::test_canary_ping_args_pydantic_validation PASSED
@@ -53,11 +57,11 @@ Name                          Stmts   Miss Branch BrPart  Cover   Missing
 agent/validation/service.py     425      2    110      6    99%   291, 434->438, 465->472, 475, 1011->1044, 1052->1058
 -------------------------------------------------------------------------
 TOTAL                           425      2    110      6    99%
-GATE PASSED: kan922_agents_pytest EXIT=0
+EXIT=0
 # [PASSED] agent/tests/gates/test_gate_runner.py + agent/tests/cli/test_run_gate_worker.py (-q -W error, EXIT=0)
 ...................................                                      [100%]
 35 passed in 6.63s
-GATE PASSED: kan922_gate_runner_pytest EXIT=0
+EXIT=0
 # [PASSED] modified-line branch coverage summary (EXIT=0)
 agent/cli_commands/run_gate_worker.py: 35/35 (100.0%) missing=[]
 agent/gates/runner.py: 21/21 (100.0%) missing=[]
@@ -75,4 +79,4 @@ kanban/settings.py: 5/5 (100.0%) missing=[]
 kanban/standalone/compose_export.py: 1/1 (100.0%) missing=[]
 kanban/standalone/export_service.py: 0/0 (100.0%) missing=[]
 tests/deploy/test_sec_infra_008.py: 9/9 (100.0%) missing=[]
-GATE PASSED: unit_tests_and_coverage EXIT=0
+EXIT=0

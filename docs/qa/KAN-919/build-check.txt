@@ -1,56 +1,45 @@
-PASSED ALL 8 GATES (EXIT=0): ruff=0 fmt=0 mypy=0 lint_imports=0 typecheck=0 lint=0 no_dashes=0 secret=0
-=== uv run ruff check ===
+PASSED 8/8 gates=0
+PASSED ruff=0 fmt=0 mypy=0
+PASSED lint-imp=0 ts=0
+PASSED eslint=0
+PASSED dashes=0 sec=0
+PASSED 10/10 files
+=== uv run ruff check . ===
 All checks passed!
-
-=== uv run ruff format --check ===
-4810 files already formatted
-
+EXIT=0
+=== uv run ruff format --check . ===
+4830 files already formatted
+EXIT=0
 === uv run mypy ===
-Success: no issues found in 1924 source files
-
-=== uv run lint-imports ===
-
-╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
-╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
- ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
- ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
-╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
-╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
-  └──▶║║                    ▲ 
-      ╚╝────────────────────┘
-
-
+Success: no issues found in 1943 source files
+EXIT=0
+=== uv run lint-imports --no-logo ===
 ---------
 Contracts
 ---------
 
-Analyzed 1700 files, 7776 dependencies.
+Analyzed 1705 files, 7819 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
 mcp forbidden from importing database KEPT (106 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-
+EXIT=0
 === pnpm --dir kanban/web typecheck ===
-
-> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan919-56c4ca85/kanban/web
+> @kanban/web@0.1.0 typecheck /home/adamoutler/kanban/kanban/web
 > tsc -b --noEmit
-
-
+EXIT=0
 === pnpm --dir kanban/web lint ===
-
-> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan919-56c4ca85/kanban/web
+> @kanban/web@0.1.0 lint /home/adamoutler/kanban/kanban/web
 > eslint . --max-warnings 0
-
-
+EXIT=0
 === python3 scripts/check_no_dashes.py --all ===
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan919-56c4ca85/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0
 === python3 scripts/ci/secret_scan_gate.py --full-history ===
 SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
-
-GATE PASSED: ALL_8_STATIC_SECURITY_GATES EXIT=0
+EXIT=0
 docs/qa/KAN-919/api-specialist-review.md
 docs/qa/KAN-919/build-check.txt
 docs/qa/KAN-919/changed-files-manifest.txt

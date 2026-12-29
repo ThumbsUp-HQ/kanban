@@ -18,6 +18,7 @@ import { hasIssuePermission } from '../drawer/permissions';
 import { qk } from '../../api/queryKeys';
 import {
   type ActivityItem,
+  type ActivityOrder,
   type ActivityTab,
   type ActivityResponse,
   type CommentList,
@@ -205,13 +206,14 @@ export function ActivitySection({
   );
 
   // Query Activity ledger records (strict oldest-first ASC)
+  const order: ActivityOrder = 'asc';
   const {
     data: activityData,
     isLoading: isActivityLoading,
     refetch: refetchActivity,
   } = useQuery<ActivityResponse>({
     queryKey: [...qk.activity(issueKey, activeTab), cursor],
-    queryFn: () => fetchActivity(issueKey, activeTab, cursor, 'asc'),
+    queryFn: () => fetchActivity(issueKey, activeTab, cursor, order),
     staleTime: 30_000,
   });
 

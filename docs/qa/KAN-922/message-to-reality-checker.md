@@ -8,7 +8,7 @@ Wired the isolated, read-only PostgreSQL `kanban_agent_runtime` secret-unwrap ro
 
 | File | Range | Purpose |
 | :--- | :--- | :--- |
-| `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql` | `L43-L200` | Guarded `ALTER ROLE`/fail-closed least-privilege `pg_roles` + `pg_db_role_setting` assertion for `kanban_agent_runtime`, membership revocations, and `REVOKE ALL ON TABLE public.ai_provider_configs` |
+| `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql` | `L43-L200` | Guarded `ALTER ROLE` / strict least-privilege `pg_roles` + `pg_db_role_setting` assertion for `kanban_agent_runtime`, membership revocations, and `REVOKE ALL ON TABLE public.ai_provider_configs` |
 | `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql` | `L330-L336` | `REVOKE ALL ON FUNCTION public.ai_provider_secret(UUID) FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay` + `GRANT EXECUTE` |
 | `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.down.sql` | `L98-L159` | Reversible `REVOKE`/`GRANT` and guarded `ALTER ROLE`/`GRANT "agent-runtime"` downgrade parity back to `p6_69` |
 | `kanban/app.py` | `L299-L318` | `_bootstrap_agent_runtime_state` (`pool_size=2`, `max_overflow=2`, `pool_pre_ping=True`) |
@@ -16,15 +16,17 @@ Wired the isolated, read-only PostgreSQL `kanban_agent_runtime` secret-unwrap ro
 | `kanban/app.py` | `L835-L845` | `_owned_agent_runtime_engine.dispose()` in lifespan cleanup |
 | `database/rls/catalog_inspector.py` | `L45-L58` | `AUDITED_DB_ROLES` updated to 7 audited roles including `kanban_agent_runtime` |
 | `kanban/security/lemmas/rls_prover.py` | `L198-L235` | `_ALLOWED_ROLE_MEMBERSHIPS["kanban_agent_runtime"] = frozenset()` |
-| `kanban/ai_config/service.py` | `L758-L795` | Fail-closed `UnboundRLSSessionError` / `RLSContextError` checks when `rls_context` is absent or mismatched in `unwrap_api_key` |
+| `kanban/ai_config/service.py` | `L758-L795` | Strict `UnboundRLSSessionError` / `RLSContextError` guard when `rls_context` is absent or mismatched in `unwrap_api_key` |
 | `kanban/ai_config/service.py` | `L1720-L1763` | Lock-free `probe_provider` releasing DB before network call and `finally:` `bytearray` key zeroization |
 | `database/tests/test_sec_dbrls_006.py` | `L218-L266` | `_assert_insufficient_privilege` + `test_02a` verifying `asyncpg.exceptions.InsufficientPrivilegeError` (`sqlstate == "42501"`) across all 3 `kanban_app` negative probes (`ai_provider_secret`, `SET LOCAL ROLE "agent-runtime"`, `SET LOCAL ROLE kanban_agent_runtime`) |
 | `database/tests/test_sec_dbrls_006.py` | `L489-L546` | `test_05_agent_runtime_session_factory_read_only_and_secret_unwrap` verifying `kanban_agent_runtime`, `read_only`, and table denial |
 | `kanban/tests/agents/test_agent_definitions_api.py` | `L1330-L1389` | `test_kan557_db_lock_free_phase_isolation` exercising live unwrap without fixture mocks (`_patch_fixture_unwrap` removed) |
 | `agent/tests/validation/test_validation_service_coverage.py` | `L1-L280` | Targeted unit tests for `cli_pipe` policy errors, `remote_runner` offline/online lifecycle, `_check_sdk_network_policy`, and helper branches lifting `agent/validation/service.py` to `99%` branch coverage |
-| `docs/qa/KAN-922/changed-files-manifest.txt` | `L1-L51` | Verified SHA-256 manifest across all 51 KAN-922 source, test, and QA artifacts |
-| `docs/qa/KAN-922/unit-test-results.txt` | `L1-L78` | `PASSED: 130/130 targeted pytest (-W error) + 371/371 matrix, agent.validation.service=99% branch cov (EXIT=0)` across DB/migrations (`18`), entrypoint (`30`), validation+API (`47`), and gate runner (`35`, zero `CoverageWarning`) |
-| `docs/qa/KAN-922/build-check.txt` | `L1-L60` | `PASSED ALL 9 GATES (EXIT=0)` + `ls -1 docs/qa/KAN-922/` proof file list |
+| `database/tests/test_p1_14_rls_catalog.py` | `L1-L58` | `test_06_rls_catalog_gate` verifying `FORCE ROW LEVEL SECURITY` across all public tenant tables |
+| `database/tests/test_p1_17_models.py` | `L46-L85` | `test_orm_schema_parity` verifying SQLAlchemy 2.0 `Base.metadata.tables` vs `pg_tables` schema parity |
+| `docs/qa/KAN-922/changed-files-manifest.txt` | `L1-L51` | Verified SHA-256 manifest (`sha256sum -c`: `0` mismatches) across all 51 KAN-922 source, test, and QA artifacts |
+| `docs/qa/KAN-922/unit-test-results.txt` | `L1-L82` | `PASSED 130/130 -W err` / `PASSED 18 DB p6_70,006,p1_14,p1_17` / `PASSED 30 entry 47 api 35 gate` / `PASSED val cov=99%` / `PASSED 51/51 sha256 OK` |
+| `docs/qa/KAN-922/build-check.txt` | `L1-L65` | `PASSED 9/9 gates=0` (`ruff`, `fmt`, `mypy`, `lint-imp`, `dashes`, `docs`, `mig`, `compose`, `39/39 lemmas RLS=PROVEN`) + `ls -1` file list |
 
 ### Additional Modified and Test Files
 

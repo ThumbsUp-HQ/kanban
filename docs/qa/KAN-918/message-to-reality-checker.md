@@ -13,8 +13,8 @@ Branch: `feat/kan-918-r4`
 | `kanban/api/v1/auth_mfa.py` | `L191-L206` | `_has_admin_role_binding` SQL aligned identically with `policy.py` |
 | `database/migrations/sql/p6_57_restrictive_rls_and_secdef_hardening.up.sql` | `L258-L288` | `principal_group_closure` lookup + `CREATE OR REPLACE FUNCTION public.app_effective_principal_set()` (`STABLE PARALLEL SAFE SECURITY DEFINER`) |
 | `kanban/tests/auth/test_require_admin_aal2_groups.py` | `L1-L234` | Complete 234-line file with inlined `_assert_non_bypass_kanban_app_rls` and all 5 KAN-918 integration tests (`6/6` cases, including GUC parity) |
-| `docs/qa/KAN-918/unit-test-results.txt` | `L1-L32` | `PASSED: 6/6 dedicated (test_require_admin_aal2_groups.py) + 86/86 13-file auth suite (-W error) \| cov 99%/96%` (`EXIT=0`) |
-| `docs/qa/KAN-918/build-check.txt` | `L1-L39` | `PASSED ALL 6 GATES (EXIT=0)` (`ruff`, `format`, `mypy`, `lint-imports --no-logo`, `check_no_dashes`, `secret_scan_gate`) + `ls -1` file list |
+| `docs/qa/KAN-918/unit-test-results.txt` | `L1-L33` | `PASSED 6/6 ded + 86/86 suite -W err` / `PASSED cov policy=99% auth_mfa=96% TOT=97%` / `PASSED kanban_app FORCE RLS + GUC` (`EXIT=0`) |
+| `docs/qa/KAN-918/build-check.txt` | `L1-L45` | `PASSED 6/6 static=0` (`ruff`, `format`, `mypy`, `lint-imports --no-logo`, `check_no_dashes`, `secret_scan_gate`) + `ls -1` file list |
 
 ## Additional References
 
