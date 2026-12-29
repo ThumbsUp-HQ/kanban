@@ -1,9 +1,10 @@
+7483352ac28fe52e3165147eb93187b4c6dc52fad69bdcce995afcad12f7f95e  database/migrations/sql/p6_57_restrictive_rls_and_secdef_hardening.up.sql
 6ec5079b771131e1fb6799bc4a8d42aa3885a4b51d8120165bb4f07cb9a67fa3  docs/qa/KAN-918/api-specialist-review.md
-63096789fdb199ea4879a2f879daa6e2f3cc583a6a76071126cde0cbab8ad7fa  docs/qa/KAN-918/build-check.txt
+e6a0168e774a0ae290234209c0a88f0e913878a4fa74a900564c589419688d5b  docs/qa/KAN-918/build-check.txt
 4ac8a86f4a4bb429dfa05c083cd327b7086997045e757e0698cb7deac60faca7  docs/qa/KAN-918/git-diff.patch
-93cf3f681293773196f69409e4193ed8cb130839f84807a8cce95c4470f85062  docs/qa/KAN-918/message-to-reality-checker.md
+381a9d8476e1252e883e3fee4d877ee04fbb8ef61e35cce2882b1d32613c475b  docs/qa/KAN-918/message-to-reality-checker.md
 b9cbcb9b540f64c0718d09146efb6194f4a4d4523b3102a2f6b4e6afb43ff8f9  docs/qa/KAN-918/ui-specialist-review.md
-4c0e5a29dbc11349228ef98a76e20ef4cbab9347575ff01c127e61c029055208  docs/qa/KAN-918/unit-test-results.txt
+b224a2d3daf84bb3388575b5c1237a5e45adbd5a394a4e594762ab274f1606a9  docs/qa/KAN-918/unit-test-results.txt
 a0f74ec705275c0dd1da1b49b69ccbbf76a5196c431d423250efef21d624df5d  kanban/api/v1/auth_mfa.py
 0a8bb360a824276849bb91fc7374772bd55da5499f9e2b37811a934bca8cbcf3  kanban/auth/mfa/policy.py
 f0a56c96509e0c784e24613829c0b64b501480a9f84ee24bdc8c1d881de11c5a  kanban/tests/api/test_auth_mfa_fail_closed.py

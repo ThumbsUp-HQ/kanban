@@ -1,30 +1,24 @@
-HEAD=dbbcbff03f10afd1d07cdd5f2fc085ce06e92649
+HEAD=1076efa7729fe103a6c311b88461d82abeb8f512
+# [PASSED] ruff check (EXIT=0)
 $ uv run ruff check kanban/auth/mfa/policy.py kanban/api/v1/auth_mfa.py kanban/tests/api/test_auth_mfa_fail_closed.py
 All checks passed!
 EXIT=0
+# [PASSED] ruff format --check (EXIT=0)
 $ uv run ruff format --check kanban/auth/mfa/policy.py kanban/api/v1/auth_mfa.py kanban/tests/api/test_auth_mfa_fail_closed.py
 3 files already formatted
 EXIT=0
+# [PASSED] mypy (EXIT=0)
 $ uv run mypy kanban/auth/mfa/policy.py kanban/api/v1/auth_mfa.py kanban/tests/api/test_auth_mfa_fail_closed.py
 Success: no issues found in 3 source files
 EXIT=0
-$ uv run lint-imports
-
-╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
-╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
- ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
- ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
-╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
-╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
-  └──▶║║                    ▲ 
-      ╚╝────────────────────┘
-
+# [PASSED] lint-imports --no-logo (EXIT=0)
+$ uv run lint-imports --no-logo
 
 ---------
 Contracts
 ---------
 
-Analyzed 1699 files, 7767 dependencies.
+Analyzed 1700 files, 7779 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
@@ -32,9 +26,11 @@ mcp forbidden from importing database KEPT (106 ignored imports)
 
 Contracts: 2 kept, 0 broken.
 EXIT=0
+# [PASSED] check_no_dashes.py --all (EXIT=0)
 $ python3 scripts/check_no_dashes.py --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan918-cc129f0f/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 EXIT=0
+# [PASSED] secret_scan_gate.py --full-history (EXIT=0)
 $ python3 scripts/ci/secret_scan_gate.py --full-history
 SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
 EXIT=0
