@@ -14,8 +14,8 @@
 | `kanban/tests/realtime/test_board_activity_outbox_events.py` | `L695-L745` | `WORK_COMPLETED` transition resolution and `> 7168B` `verification_proof` compaction assertion (`<= MAX_PAYLOAD_BYTES`) |
 | `kanban/web/src/api/__tests__/realtime.test.ts` | `L494-L553` | `bindQueryInvalidation` routing, `qk.objectLinks` invalidation, and flat `kb:issue-updated` detail verification |
 | `kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx` | `L890-L950` | `IssuesWorkspaceRoute` 9-event burst lock-and-trailing-refresh, immediate move, and cross-project event ignore |
-| `docs/qa/KAN-919/unit-test-results.txt` | `L1-L49` | `KAN919_TESTS_PASSED`: pytest `3/3` (`realtime_outbox=96%` branch cov, `0` warnings, `EXIT=0`) + Vitest `3 files 97/97 PASSED` (`EXIT=0`) |
-| `docs/qa/KAN-919/build-check.txt` | `L1-L53` | `ALL_8_GATES_PASSED`: `ruff`, `format`, `mypy`, `lint-imports --no-logo`, `typecheck`, `lint`, `check_no_dashes`, `secret_scan_gate` (all `EXIT=0`) |
+| `docs/qa/KAN-919/unit-test-results.txt` | `L1-L49` | `PASSED: 3/3 pytest (realtime_outbox=96% branch cov, 0 warnings) + 3 files 97/97 Vitest (EXIT=0)` |
+| `docs/qa/KAN-919/build-check.txt` | `L1-L64` | `PASSED ALL 8 GATES (EXIT=0)` + `ls -1 docs/qa/KAN-919/` proof file list (`PASSED: 10/10`) |
 | `docs/qa/KAN-919/ui-specialist-review.md` | `L1-L55` | Signed native `ux-architect` review (`APPROVED`) confirming all 3 live-Postgres Playwright PNGs (`01`..`03`) |
 | `docs/qa/KAN-919/screenshots/01-board-live-sync-light-desktop.png` | `repo_view_image` | Live-Postgres + uvicorn Playwright capture (`1440x900` Light) after 9-event burst + `workflow.gate.approved`: `KAN-2` in `Done` `[data-state-group="completed"]` |
 

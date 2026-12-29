@@ -6,16 +6,27 @@
 
 ## Turn-1 Primary Source Files
 
-| File | Range | Purpose |
+| File | Range / Tool | Purpose |
 | :--- | :--- | :--- |
-| `kanban/issues/workflow_service.py` | `L1010-L1085` | `complete_work`: savepoint-wrapped `IssueComment` + `COMMENT_CREATED` (`chain_seq = N`) before `_execute_hooks_or_gate` (`GATE_PENDING = N+1`), atomic rollback on sync failure, deferred `pending_complete_work` on `verdict_json` when held |
-| `kanban/workflows/async_gate.py` | `L1418-L1545` | `GateCoordinator.record_decision` approve branch: extracts `pending_complete_work` + `verification_proof` and preserves attestation keys before `verdict_json` overwrite, emits `WORK_COMPLETED` after `ISSUE_STATE_CHANGED` |
-| `kanban/services/activity_feed.py` | `L65-L155` | `encode_activity_cursor` / `decode_activity_cursor`: v2 exact integer microsecond + `chain_seq` keyset cursor (zero float64 loss, zero random UUID tie-breaking); defaults `get_issue_activity` & `get_project_activity` to `order="asc"` |
-| `kanban/web/src/features/activity/ActivitySection.tsx` | `L310-L455` | `order="asc"` query, ledger `chain_seq` + `created_at` inheritance onto hydrated `CommentCard` entries, active-only `COMMENT_CREATED` deduplication, defensive ASC sorting across tabs, and `"Load newer activity"` page accumulation |
-| `kanban/tests/api/test_activity_causal_order.py` | `L146-L220` | Gated `complete_work` causal `chain_seq` order (`COMMENT_CREATED` -> `GATE_PENDING`), zero premature `WORK_COMPLETED`, and pending proof retrieval |
-| `kanban/web/src/features/activity/ActivitySection.test.tsx` | `L727-L805` | Strict oldest-first interleaved `All` timeline, ledger `chain_seq` inheritance, active-only `COMMENT_CREATED` deduplication, and `"Load newer activity"` |
-| `docs/qa/KAN-921/unit-test-results.txt` | `L1-L117` | `78 passed` backend pytest (`-W error`, 100% modified line coverage), `87 passed` Vitest (`4` files), `6 passed` Playwright multi-viewport checks |
-| `docs/qa/KAN-921/build-check.txt` | `L1-L76` | All 11 static & build gates `EXIT=0` (`ruff`, `ruff format`, `mypy`, `lint-imports --no-logo`, `check_no_dashes`, `check_docs_taxonomy`, `check-migrations`, `secret_scan_gate`, `typecheck`, `lint`, `build`) |
+| `kanban/issues/workflow_service.py` | `L1026-L1085` | `complete_work`: savepoint-wrapped `IssueComment` + `COMMENT_CREATED` (`chain_seq = N`) before `_execute_hooks_or_gate` (`GATE_PENDING = N+1`), atomic rollback on sync failure, deferred `pending_complete_work` on `verdict_json` when held |
+| `kanban/workflows/async_gate.py` | `L1138-L1172` | `GateCoordinator.record_decision` reject path emitting zero `WORK_COMPLETED` |
+| `kanban/workflows/async_gate.py` | `L1515-L1552` | `GateCoordinator.record_decision` approve path emitting `WORK_COMPLETED` after `ISSUE_STATE_CHANGED` |
+| `kanban/services/activity_feed.py` | `L525-L542` | `get_issue_activity` strict `order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.chain_seq.asc())` default |
+| `kanban/services/activity_feed.py` | `L742-L758` | `get_project_activity` strict `(recorded_at, chain_seq)` ordering |
+| `kanban/web/src/features/activity/ActivitySection.tsx` | `L75-L105` | `compareTimelineAsc` chronological tie-breaker `(timestamp ASC, chain_seq ASC)` |
+| `kanban/web/src/features/activity/ActivitySection.tsx` | `L385-L458` | `order="asc"` query, ledger `chain_seq` + `created_at` inheritance onto hydrated `CommentCard`, active-only `COMMENT_CREATED` deduplication, and `"Load newer activity"` |
+| `kanban/tests/api/test_activity_causal_order.py` | `L185-L285` | Gated `complete_work` approval causal `chain_seq` order and deferred `WORK_COMPLETED` |
+| `kanban/tests/api/test_activity_causal_order.py` | `L307-L413` | Reject/stale/timeout/cancel paths emit zero `WORK_COMPLETED` |
+| `kanban/tests/api/test_activity_causal_order.py` | `L532-L625` | Five equal `.123456` timestamps tie-broken strictly by `chain_seq` |
+| `kanban/web/src/features/activity/ActivitySection.test.tsx` | `L760-L785` | Identical `2026-12-28T14:40:00.000Z` comment vs event setup (`chain_seq: 11` vs `10`) |
+| `kanban/web/src/features/activity/ActivitySection.test.tsx` | `L860-L914` | Strict oldest-first interleaved `All` timeline and `chain_seq` tie-break assertions |
+| `docs/qa/KAN-921/ui-specialist-review.md` | `L1-L55` | Signed native `ux-architect` `APPROVED` review |
+| `docs/qa/KAN-921/unit-test-results.txt` | `L1-L40` | `PASSED: 78/78 backend pytest (-W error, 100% mod lines) + 4/4 Vitest (87/87) + 6/6 Playwright (EXIT=0)` |
+| `docs/qa/KAN-921/build-check.txt` | `L1-L45` | `PASSED ALL 11 GATES (EXIT=0)` + `ls -1 docs/qa/KAN-921/` proof file list |
+| `docs/qa/KAN-921/screenshots/01-all-light-desktop.png` | `repo_view_image` | Desktop `1440x900` Light `All` tab chronological ASC progression |
+| `docs/qa/KAN-921/screenshots/01-all-light-mobile.png` | `repo_view_image` | Mobile `390x844` Light `All` tab (`>=44px` tabs, `scrollWidth <= innerWidth`) |
+| `docs/qa/KAN-921/screenshots/02-history-dark-desktop.png` | `repo_view_image` | Desktop `1440x900` Dark `History` tab chronological ASC progression |
+| `docs/qa/KAN-921/screenshots/02-history-dark-mobile.png` | `repo_view_image` | Mobile `390x844` Dark `History` tab (`>=44px` tabs, `scrollWidth <= innerWidth`) |
 
 ### Additional Modified and Test Files
 
@@ -34,17 +45,9 @@
 - `kanban/web/src/features/gates/useGateRealtimeSync.ts`
 - `kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx`
 - `kanban/web/e2e/qa/kan-921-screenshots.spec.ts`
+- `docs/qa/KAN-921/api-specialist-review.md`
 - `docs/qa/KAN-921/git-diff.patch`
-- `docs/qa/KAN-921/screenshots/01-all-light-desktop.png`
 - `docs/qa/KAN-921/screenshots/01-all-light-tablet.png`
-- `docs/qa/KAN-921/screenshots/01-all-light-mobile.png`
-- `docs/qa/KAN-921/screenshots/02-history-dark-desktop.png`
 - `docs/qa/KAN-921/screenshots/02-history-dark-tablet.png`
-- `docs/qa/KAN-921/screenshots/02-history-dark-mobile.png`
 
 </details>
-
-## Visual Proof Verification Summary
-
-- **Desktop (`1440x900`), Tablet (`1024x768`), Mobile (`390x844`):** Captured in Light (`01-all-light-*`, `All` tab) and Dark (`02-history-dark-*`, `History` tab).
-- **Verified Invariants:** Strict oldest-first (`07:06 AM` -> `09:15 AM` -> `02:40 PM` comment -> `03:37 PM` evaluating gate -> `03:43 PM` approved -> `In Progress to Done` -> `work completed`), zero duplicate `COMMENT_CREATED` rows when hydrated, `"Load newer activity"` pagination button, `>= 44px` mobile tab touch targets, and `scrollWidth <= innerWidth`.

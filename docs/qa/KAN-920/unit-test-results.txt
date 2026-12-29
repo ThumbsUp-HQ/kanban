@@ -1,4 +1,4 @@
-VITEST_PASSED: 7 test files, 103 passed, 0 failed | coverage: 99.63% stmts, 95.11% branch, 99.30% funcs, 99.87% lines
+PASSED: 7/7 Vitest suites (103/103 tests, 0 failed) | cov 99.63% stmts, 95.11% branch (EXIT=0)
 # [PASSED] pnpm --dir kanban/web test:coverage useBoardRealtimeActivity BoardView BoardCard BoardColumn BoardGateLifecycle (EXIT=0)
 
 > @kanban/web@0.1.0 test:coverage /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/kanban/web
@@ -37,4 +37,4 @@ Not implemented: navigation to another Document
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
 
-GATE_PASSED: vitest_board_suite EXIT=0
+GATE PASSED: vitest_board_suite EXIT=0

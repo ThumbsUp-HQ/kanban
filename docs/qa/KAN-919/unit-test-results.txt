@@ -1,4 +1,4 @@
-KAN919_TESTS_PASSED: pytest=3/3 (realtime_outbox=96% branch cov, 0 warnings, EXIT=0); vitest=3 files 97/97 PASSED (EXIT=0)
+PASSED: 3/3 pytest (realtime_outbox=96% branch cov, 0 warnings) + 3 files 97/97 Vitest (EXIT=0)
 # [PASSED] uv run pytest -o log_cli=false -v -W error kanban/tests/realtime/test_board_activity_outbox_events.py --cov=kanban.services.realtime_outbox --cov-branch --cov-report=term-missing (EXIT=0)
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
@@ -27,7 +27,7 @@ kanban/services/realtime_outbox.py     349      3    190     16    96%   154->15
 --------------------------------------------------------------------------------
 TOTAL                                 3339   1464   1108    120    53%
 ============================== 3 passed in 2.26s ===============================
-GATE_PASSED: kan919_pytest EXIT=0
+GATE PASSED: kan919_pytest EXIT=0
 
 # [PASSED] pnpm --dir kanban/web test:unit src/api/__tests__/realtime.test.ts src/features/gates/__tests__/useGateRealtimeSync.test.tsx src/features/views/viewRegistry.test.tsx (EXIT=0)
 > vitest run src/api/__tests__/realtime.test.ts src/features/gates/__tests__/useGateRealtimeSync.test.tsx src/features/views/viewRegistry.test.tsx
@@ -46,4 +46,4 @@ GATE_PASSED: kan919_pytest EXIT=0
  Test Files  3 passed (3)
       Tests  97 passed (97)
    Duration  10.67s (tests 74%, environment 15%, import 8%, transform 3%)
-GATE_PASSED: kan919_vitest EXIT=0
+GATE PASSED: kan919_vitest EXIT=0

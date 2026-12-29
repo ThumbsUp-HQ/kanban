@@ -8,17 +8,21 @@ Wired the isolated, read-only PostgreSQL `kanban_agent_runtime` secret-unwrap ro
 
 | File | Range | Purpose |
 | :--- | :--- | :--- |
-| `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql` | `L42-L101` | `NOINHERIT`, `default_transaction_read_only = on`, membership revocations (`"agent-runtime"` / `kanban_agent_runtime`), direct `EXECUTE`, zero `ai_provider_configs` `SELECT` |
-| `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.down.sql` | `L1-L55` | Reversible `p6_70` downgrade dropping `kb_auth.resolve_gate_worker_principal` and restoring `p6_69`/`p6_43` function definitions |
-| `database/migrations/versions/p6_70_wire_agent_runtime_secret_role.py` | `L1-L28` | Linear Alembic revision `p6_70_wire_agent_runtime_secret_role` (`down_revision = "p6_69_harden_system_settings_and_rls_gucs"`) |
-| `kanban/security/lemmas/rls_prover.py` | `L198-L235` | `AUDITED_DB_ROLES` (7 roles) and `_ALLOWED_ROLE_MEMBERSHIPS["kanban_agent_runtime"] = frozenset()` |
+| `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql` | `L42-L100` | `NOINHERIT`, `default_transaction_read_only = on`, membership revocations, and `REVOKE ALL ON TABLE public.ai_provider_configs` |
+| `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql` | `L225-L240` | `REVOKE ALL ON FUNCTION public.ai_provider_secret(UUID) FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay` + `GRANT EXECUTE` |
+| `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.down.sql` | `L98-L115` | Reversible `REVOKE`/`GRANT` downgrade parity back to `p6_69` |
+| `kanban/app.py` | `L299-L318` | `_bootstrap_agent_runtime_state` (`pool_size=2`, `max_overflow=2`, `pool_pre_ping=True`) |
+| `kanban/app.py` | `L530-L546` | Startup `verify_non_bypass_role()` and `SELECT current_user == 'kanban_agent_runtime'` check |
+| `kanban/app.py` | `L835-L845` | `_owned_agent_runtime_engine.dispose()` in lifespan cleanup |
+| `database/rls/catalog_inspector.py` | `L45-L58` | `AUDITED_DB_ROLES` updated to 7 audited roles including `kanban_agent_runtime` |
+| `kanban/security/lemmas/rls_prover.py` | `L198-L235` | `_ALLOWED_ROLE_MEMBERSHIPS["kanban_agent_runtime"] = frozenset()` |
 | `kanban/ai_config/service.py` | `L758-L795` | Fail-closed `UnboundRLSSessionError` / `RLSContextError` checks when `rls_context` is absent or mismatched in `unwrap_api_key` |
 | `kanban/ai_config/service.py` | `L1720-L1763` | Lock-free `probe_provider` releasing DB before network call and `finally:` `bytearray` key zeroization |
-| `agent/validation/service.py` | `L1065-L1105` | Clean explicit `secret_sf` selection (`self._secret_session_factory` fallback to `app_state.agent_runtime_session_factory`) |
 | `database/tests/test_sec_dbrls_006.py` | `L467-L524` | `test_05_agent_runtime_session_factory_read_only_and_secret_unwrap` verifying `kanban_agent_runtime`, `read_only`, and table denial |
 | `kanban/tests/agents/test_agent_definitions_api.py` | `L1330-L1389` | `test_kan557_db_lock_free_phase_isolation` exercising live unwrap without fixture mocks (`_patch_fixture_unwrap` removed) |
-| `docs/qa/KAN-922/unit-test-results.txt` | `L1-L88` | `PYTEST_COVERAGE_PASSED`: targeted `65 passed` (`-v -W error`, `agent/validation/service.py` `93%` cov) + full matrix `371 passed`, `98.5%` modified lines |
-| `docs/qa/KAN-922/build-check.txt` | `L1-L47` | `ALL_GATES_PASSED`: `ruff`, `format`, `mypy`, `lint-imports --no-logo`, `check-migrations`, `lemmas verify --include-rls` (`39/39 PROVEN`), `compose-check`, `no_dashes`, `secret_scan` |
+| `docs/qa/KAN-922/changed-files-manifest.txt` | `L1-L44` | Verified SHA-256 manifest across all 44 KAN-922 source, test, and QA artifacts |
+| `docs/qa/KAN-922/unit-test-results.txt` | `L1-L45` | `PASSED: 65/65 targeted pytest (-W error) + 371/371 full matrix, mod_lines=332/337 98.5% (EXIT=0)` |
+| `docs/qa/KAN-922/build-check.txt` | `L1-L55` | `PASSED ALL 9 GATES (EXIT=0)` + `ls -1 docs/qa/KAN-922/` proof file list |
 
 ### Additional Modified and Test Files
 
@@ -28,12 +32,13 @@ Wired the isolated, read-only PostgreSQL `kanban_agent_runtime` secret-unwrap ro
 - `Makefile`
 - `agent/cli_commands/run_gate_worker.py`
 - `agent/gates/runner.py`
+- `agent/validation/service.py`
 - `agent/tests/cli/test_run_gate_worker.py`
 - `agent/tests/gates/test_gate_runner.py`
 - `database/AGENTS.md`
 - `database/bootstrap/roles.sql`
 - `database/dsn.py`
-- `database/rls/catalog_inspector.py`
+- `database/migrations/versions/p6_70_wire_agent_runtime_secret_role.py`
 - `database/tests/conftest.py`
 - `database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py`
 - `database/tests/test_dsn_file.py`
@@ -43,7 +48,6 @@ Wired the isolated, read-only PostgreSQL `kanban_agent_runtime` secret-unwrap ro
 - `deploy/standalone/pg_config.py`
 - `docker-compose.yml`
 - `kanban/api/v1/admin/ai_providers.py`
-- `kanban/app.py`
 - `kanban/ops/compose_export.py`
 - `kanban/settings.py`
 - `kanban/standalone/compose_export.py`

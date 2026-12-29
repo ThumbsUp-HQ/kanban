@@ -1,9 +1,9 @@
 3dfa69e48d6381cbede39dd24ba92085fc15c15a935c57e792b611c456a02ab9  agent/gates/runner.py
 67a2ed2e5c4589b70162f9b2f15c281a2a45fa45e35a476d57904ab32d045108  agent/tests/gates/test_gate_runner.py
 f7d5253244c905243ad373bb421258cf1feb59a2dac740779166cd8a588324f4  docs/qa/KAN-921/api-specialist-review.md
-736e3620dba95f10a52582b8b7e1097a8f1f39dd880dd18da6f715e55d5d4169  docs/qa/KAN-921/build-check.txt
+9d8bcbe2fb8bf085a18a048101b752b344b9ac4174dc603688a59790616dbd31  docs/qa/KAN-921/build-check.txt
 36d86c427483d807dcca837f381baaba2f52845e384dc0cbf701d9d9b2a2cba2  docs/qa/KAN-921/git-diff.patch
-ab20c07e4e2d61f67228c09261e12b3ea40c60d62e9644d79817f221f2b3f6d9  docs/qa/KAN-921/message-to-reality-checker.md
+76ae322e83aaebdb66ad5215c83656509da831fd5f40926c2d3df37c1f8df4c7  docs/qa/KAN-921/message-to-reality-checker.md
 457c56ff0a01009b96f137a20db958767b357aaf9499113ff0857ee5d4cbcc8e  docs/qa/KAN-921/screenshots/01-all-light-desktop.png
 449616705932ff0fe79edaed172c14350d65bea1af28462e170aafbfd897c310  docs/qa/KAN-921/screenshots/01-all-light-mobile.png
 1940748639d5fc5ece076510075ec88131944117a4598e277ca655447d4c946b  docs/qa/KAN-921/screenshots/01-all-light-tablet.png
@@ -11,7 +11,7 @@ f613f97eb31a0d5534b820261ce8b2be7c1a70057b3208b361999f5314429930  docs/qa/KAN-92
 aefe4d940ac04fafa54ff91a75af77f0011983717c4eb24282539a30e23690dc  docs/qa/KAN-921/screenshots/02-history-dark-mobile.png
 9113d733481e330a3bb98ff20ce9dd5da4528e4071a93064d7c9a35fd8bde6ac  docs/qa/KAN-921/screenshots/02-history-dark-tablet.png
 9ab4569f39c3419badd4a142510ff353c6843f58a242898ed23863bd8a7dcb08  docs/qa/KAN-921/ui-specialist-review.md
-20f4e8b443cab418d0d57eb573ae0d9caf4394f42f0fc818407e3a0174fd8706  docs/qa/KAN-921/unit-test-results.txt
+e0d5378ea951deb87aceea2ce8f741de97d60eaffdf8d2d2a7c928491c5723d1  docs/qa/KAN-921/unit-test-results.txt
 1d3ed8ffa08ab7cc8e80a0bfc843d5879cf0aa23e301e953b801e4aad63855f3  kanban/api/internal/gate_worker.py
 bc7725410d341c99818fbc6f284870c6429f005900fbffa017fd707efaaad78a  kanban/api/v1/activity.py
 22f35dde4fdf5025489e19efb30a310ac3500a42d86296cc4fc8357e8f3b2e2c  kanban/api/v1/schemas/activity.py

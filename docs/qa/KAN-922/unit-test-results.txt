@@ -1,4 +1,4 @@
-PYTEST_COVERAGE_PASSED: targeted=65 passed (0 failed, 0 warnings); full KAN-922 matrix=371 passed, modified_lines=332/337 (98.5%), EXIT=0
+PASSED: 65/65 targeted pytest (-W error) + 371/371 full matrix, mod_lines=332/337 98.5% (EXIT=0)
 # [PASSED] database/tests/test_sec_dbrls_006.py + test_p6_70_wire_agent_runtime_secret_role_migration.py (EXIT=0)
 database/tests/test_sec_dbrls_006.py::test_01_authorized_agent_runtime_and_admin_access PASSED [ 14%]
 database/tests/test_sec_dbrls_006.py::test_02a_kanban_app_cannot_invoke_or_assume_agent_runtime PASSED [ 28%]
@@ -8,7 +8,7 @@ database/tests/test_sec_dbrls_006.py::test_04_null_disabled_keyless_and_savepoin
 database/tests/test_sec_dbrls_006.py::test_05_agent_runtime_session_factory_read_only_and_secret_unwrap PASSED [ 85%]
 database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py::test_p6_70_wire_agent_runtime_secret_role_migration_lifecycle PASSED [100%]
 7 passed in 2.21s
-GATE_PASSED: kan922_db_pytest EXIT=0
+GATE PASSED: kan922_db_pytest EXIT=0
 # [PASSED] kanban/tests/agents/test_agent_definitions_api.py (EXIT=0)
 kanban/tests/agents/test_agent_definitions_api.py::test_case_1_positive_create_cli_pipe_and_codex PASSED [  2%]
 kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[9 cases] PASSED
@@ -38,7 +38,7 @@ kanban/tests/agents/test_agent_definitions_api.py::test_kan557_service_helpers_a
 agent/validation/service.py             425     23    110     14    93%   291, 421->423, 4
 kanban/ai_config/service.py             757    534    256
 kanban/api/v1/admin/ai_providers.py     461    304     88
-GATE_PASSED: kan922_agents_pytest EXIT=0
+GATE PASSED: kan922_agents_pytest EXIT=0
 # [PASSED] agent/tests/gates/test_gate_runner.py (EXIT=0)
 agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_init_and_properties PASSED [  4%]
 agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_poll_once_empty PASSED [  8%]
@@ -66,7 +66,7 @@ agent/tests/gates/test_gate_runner.py::test_worker_helpers_and_payload_proof_fal
 agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_principal_fallback PASSED [ 96%]
 agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_agent_runtime_pool_and_zeroize PASSED [100%]/home/adamoutler/kanban/.venv/lib/python3.12/site-packages/coverage/inorout.py:560: CoverageWarning: Module agent.validation.service was never imported. (module-not-imported); see https://coverage.readthedocs.io/en/7.17.2/messages.html#warning-module-not-imported
 25 passed in 11.57s
-GATE_PASSED: kan922_gate_runner_pytest EXIT=0
+GATE PASSED: kan922_gate_runner_pytest EXIT=0
 
 # [PASSED] modified-line branch coverage summary (EXIT=0)
 agent/cli_commands/run_gate_worker.py: 35/35 (100.0%) missing=[]
@@ -85,4 +85,4 @@ kanban/settings.py: 5/5 (100.0%) missing=[]
 kanban/standalone/compose_export.py: 1/1 (100.0%) missing=[]
 kanban/standalone/export_service.py: 0/0 (100.0%) missing=[]
 tests/deploy/test_sec_infra_008.py: 9/9 (100.0%) missing=[]
-GATE_PASSED: unit_tests_and_coverage EXIT=0
+GATE PASSED: unit_tests_and_coverage EXIT=0

@@ -1,41 +1,32 @@
-KAN918_TESTS_PASSED: 100% modified lines/functions covered (policy.py=99%, auth_mfa.py=96%, total=97%, 85 passed, 0 warnings, EXIT=0)
-$ KB_TEST_DB_PREFIX=kb_kan918_r3 uv run pytest -o log_cli=false -v -W error kanban/tests/auth/test_require_admin_aal2_groups.py kanban/tests/api/test_auth_mfa_fail_closed.py
+PASSED: 6/6 dedicated (test_require_admin_aal2_groups.py) + 86/86 13-file auth suite (-W error) | cov 99%/96%
+$ KB_TEST_DB_PREFIX=kb_kan918_r4 uv run pytest -o log_cli=false -v -W error kanban/tests/auth/test_require_admin_aal2_groups.py
 ============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan918-r3-a250702f/.venv/bin/python
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
 hypothesis profile 'default'
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan918-r3-a250702f
+rootdir: /home/adamoutler/kanban
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 14 items
+collecting ... collected 6 items
 
-kanban/tests/auth/test_require_admin_aal2_groups.py::test_non_bypass_kanban_app_force_rls_and_group_closure PASSED [  7%]
-kanban/tests/auth/test_require_admin_aal2_groups.py::test_group_workspace_and_project_admin_aal1_rejected_and_fresh_aal2_allowed[case0] PASSED [ 14%]
-kanban/tests/auth/test_require_admin_aal2_groups.py::test_group_workspace_and_project_admin_aal1_rejected_and_fresh_aal2_allowed[case1] PASSED [ 21%]
-kanban/tests/auth/test_require_admin_aal2_groups.py::test_nested_group_server_admin_last_factor_blocked_with_flag_false PASSED [ 28%]
-kanban/tests/auth/test_require_admin_aal2_groups.py::test_regular_group_non_admin_member_receives_403_forbidden PASSED [ 35%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_kek_provider_resolution_and_fail_closed PASSED [ 42%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_auth_pepper_resolution_and_fail_closed PASSED [ 50%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_session_hmac_key_fail_closed_across_mfa_and_webauthn[_get_session_hmac_key0] PASSED [ 57%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_session_hmac_key_fail_closed_across_mfa_and_webauthn[_get_session_hmac_key1] PASSED [ 64%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_explicit_corrupt_keyring_reraises_instead_of_env_fallback[KANBAN_KEYRING_FILE] PASSED [ 71%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_explicit_corrupt_keyring_reraises_instead_of_env_fallback[KB_KEYRING_PATH] PASSED [ 78%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_setup_token_regex_rejects_trailing_and_embedded_newlines PASSED [ 85%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_group_granted_admin_enforces_last_factor_on_totp_and_webauthn_delete[case0] PASSED [ 92%]
-kanban/tests/api/test_auth_mfa_fail_closed.py::test_group_granted_admin_enforces_last_factor_on_totp_and_webauthn_delete[case1] PASSED [100%]
+kanban/tests/auth/test_require_admin_aal2_groups.py::test_non_bypass_kanban_app_force_rls_and_group_closure PASSED [ 16%]
+kanban/tests/auth/test_require_admin_aal2_groups.py::test_group_workspace_and_project_admin_aal1_rejected_and_fresh_aal2_allowed[case0] PASSED [ 33%]
+kanban/tests/auth/test_require_admin_aal2_groups.py::test_group_workspace_and_project_admin_aal1_rejected_and_fresh_aal2_allowed[case1] PASSED [ 50%]
+kanban/tests/auth/test_require_admin_aal2_groups.py::test_nested_group_server_admin_last_factor_blocked_with_flag_false PASSED [ 66%]
+kanban/tests/auth/test_require_admin_aal2_groups.py::test_regular_group_non_admin_member_receives_403_forbidden PASSED [ 83%]
+kanban/tests/auth/test_require_admin_aal2_groups.py::test_credential_boundary_guc_parity_across_policy_and_auth_mfa PASSED [100%]
 
-============================== 14 passed in 4.22s ==============================
-TEST_PASSED: pytest_v EXIT=0
-$ KB_TEST_DB_PREFIX=kb_kan918_r3 uv run coverage run --branch --source=kanban/auth/mfa,kanban/api/v1 -m pytest -o log_cli=false -q -W error kanban/tests/auth/test_require_admin_aal2_groups.py kanban/tests/api/test_auth_mfa_fail_closed.py kanban/tests/auth/test_aal2_policy.py kanban/tests/api/test_sec_auth_007.py kanban/tests/api/test_sec_auth_008.py kanban/tests/api/test_sec_auth_009.py kanban/tests/api/test_sec_auth_016.py kanban/tests/api/test_sec_auth_020.py kanban/tests/api/test_sec_domain_015.py kanban/tests/auth/test_totp.py kanban/tests/auth/test_recovery_codes.py kanban/tests/auth/test_websudo_sliding_aal2.py kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py
-........................................................................ [ 84%]
-.............                                                            [100%]
-85 passed in 66.30s (0:01:06)
-COVERAGE_SUITE_PASSED: 13_file_auth_mfa_suite EXIT=0
-$ uv run coverage report --include="kanban/auth/mfa/policy.py,kanban/api/v1/auth_mfa.py" --show-missing
+============================== 6 passed in 3.54s ===============================
+TEST PASSED: pytest_v EXIT=0
+$ KB_TEST_DB_PREFIX=kb_kan918_r4 uv run coverage run --branch --source=kanban/auth/mfa,kanban/api/v1 -m pytest -o log_cli=false -q -W error <13-file auth suite>
+........................................................................ [ 83%]
+..............                                                           [100%]
+86 passed in 59.88s
 Name                        Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------
 kanban/api/v1/auth_mfa.py     377      9    122      7    96%   292->294, 332, 450-451, 511->513, 618-619, 649, 652-655, 799->801
 kanban/auth/mfa/policy.py     230      1    112      3    99%   197->199, 396, 572->574
 -----------------------------------------------------------------------
 TOTAL                         607     10    234     10    97%
-GATE_PASSED: coverage EXIT=0
+COVERAGE SUITE PASSED: 13_file_auth_mfa_suite EXIT=0
+GATE PASSED: coverage EXIT=0

@@ -1,9 +1,9 @@
-# KAN-918 Verification Handoff (Round 3)
+# KAN-918 Verification Handoff (Round 4)
 
-**Call `repo_read_file` in parallel on the 6 compact rows below so every DoD clause, SQL predicate, and all 4 integration test bodies are verified end-to-end in Turn-1.**
+**Call `repo_read_file` in parallel on the 6 compact rows below (plus `< 512`-byte `repo_grep` on `app_effective_principal_set` in `kanban/auth/mfa/policy.py` and `app_principal_has_role` in `kanban/api/v1/auth_mfa.py`) so every DoD clause, SQL predicate, and all 5 integration tests (`6/6` parametrized) are verified end-to-end in Turn-1.**
 
 Ticket: `KAN-918`
-Branch: `feat/kan-918-r3`
+Branch: `feat/kan-918-r4`
 
 ## Turn-1 Primary Source Files
 
@@ -12,23 +12,15 @@ Branch: `feat/kan-918-r3`
 | `kanban/auth/mfa/policy.py` | `L454-L466` | `require_admin_aal2` SQL aligned with `app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])`, `app_effective_principal_set()`, and scope-typed `SERVER_ADMIN` |
 | `kanban/api/v1/auth_mfa.py` | `L191-L206` | `_has_admin_role_binding` SQL aligned identically with `policy.py` |
 | `database/migrations/sql/p6_57_restrictive_rls_and_secdef_hardening.up.sql` | `L258-L288` | `principal_group_closure` lookup + `CREATE OR REPLACE FUNCTION public.app_effective_principal_set()` (`STABLE PARALLEL SAFE SECURITY DEFINER`) |
-| `kanban/tests/auth/test_require_admin_aal2_groups.py` | `L1-L208` | Complete 208-line file containing all 4 KAN-918 integration tests under non-bypass `kanban_app` + `FORCE RLS` |
-| `docs/qa/KAN-918/unit-test-results.txt` | `L1-L41` | Verbatim `-o log_cli=false -v -W error` `PASSED` lines + 13-file branch coverage (`policy.py=99%`, `auth_mfa.py=96%`, `TOTAL=97%`, `85 passed`, `EXIT=0`) |
-| `docs/qa/KAN-918/build-check.txt` | `L1-L29` | Verbatim `ALL_6_GATES_PASSED` outputs (`ruff`, `format`, `mypy`, `lint-imports --no-logo`, `check_no_dashes`, `secret_scan_gate`, all `EXIT=0`) |
+| `kanban/tests/auth/test_require_admin_aal2_groups.py` | `L1-L234` | Complete 234-line file with inlined `_assert_non_bypass_kanban_app_rls` and all 5 KAN-918 integration tests (`6/6` cases, including GUC parity) |
+| `docs/qa/KAN-918/unit-test-results.txt` | `L1-L32` | `PASSED: 6/6 dedicated (test_require_admin_aal2_groups.py) + 86/86 13-file auth suite (-W error) \| cov 99%/96%` (`EXIT=0`) |
+| `docs/qa/KAN-918/build-check.txt` | `L1-L39` | `PASSED ALL 6 GATES (EXIT=0)` (`ruff`, `format`, `mypy`, `lint-imports --no-logo`, `check_no_dashes`, `secret_scan_gate`) + `ls -1` file list |
 
 ## Additional References
 
-Full scoped diff: `docs/qa/KAN-918/git-diff.patch` (`L1-L259`, zero `docs/qa/` hunks; `kanban/tests/api/test_auth_mfa_fail_closed.py` restored to `dbbcbff03`).
-Specialist reviews: `docs/qa/KAN-918/api-specialist-review.md` and `docs/qa/KAN-918/ui-specialist-review.md` (`N/A - Non-UI Auth Policy Ticket`).
-
-<details>
-<summary>Additional manifest paths</summary>
-
-- `kanban/auth/mfa/policy.py`
-- `kanban/api/v1/auth_mfa.py`
-- `kanban/tests/auth/test_require_admin_aal2_groups.py`
-
-</details>
+- `docs/qa/KAN-918/git-diff.patch` (`L1-L285`, zero `docs/qa/` hunks; `kanban/tests/api/test_auth_mfa_fail_closed.py` restored to `dbbcbff03`)
+- `docs/qa/KAN-918/api-specialist-review.md` and `docs/qa/KAN-918/ui-specialist-review.md` (`N/A - Non-UI Auth Policy Ticket`)
+- `repo_grep` checks (`< 512` B each): `app_effective_principal_set` in `kanban/auth/mfa/policy.py` (`L460`) and `app_principal_has_role` in `kanban/api/v1/auth_mfa.py` (`L198`).
 
 ## Verbatim SQL Alignment
 
@@ -84,9 +76,10 @@ AS $$
 $$;
 ```
 
-## 4-Case Test Verification Summary
+## 5-Test (6/6 Cases) Verification Summary
 
-1. `test_non_bypass_kanban_app_force_rls_and_group_closure` (`L104-L131`): asserts `current_user == 'kanban_app'`, `rolsuper is False`, `rolbypassrls is False`, `relforcerowsecurity is True` on `role_bindings`, `app_effective_principal_set()` closure, `IntegrityError` on workspace-scoped `SERVER_ADMIN`, `403 CREDENTIAL_SCOPE_VIOLATION`, and `403 FORBIDDEN` + `_has_admin_role_binding(...) is False` on `DISABLED` ancestor group.
-2. `test_group_workspace_and_project_admin_aal1_rejected_and_fresh_aal2_allowed` (`L134-L154`): asserts group-granted `WORKSPACE_ADMIN` (direct) and `PROJECT_ADMIN` (2-level nested) with `is_server_admin is False` return `403 MFA_ENROLLMENT_REQUIRED`, `403 AAL2_REQUIRED` at AAL1, and `200 OK` at fresh AAL2.
-3. `test_nested_group_server_admin_last_factor_blocked_with_flag_false` (`L157-L190`): proves under non-bypass `kanban_app` in a secondary workspace that `SELECT 1 FROM role_bindings LIMIT 1` returns `None` while `SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])` returns `True`, and enforces `403 AAL2_REQUIRED`, `200 OK` at AAL2, and `409 LAST_FACTOR` on TOTP and WebAuthn deletion in both home and secondary workspaces with `is_server_admin is False`.
-4. `test_regular_group_non_admin_member_receives_403_forbidden` (`L193-L208`): asserts nested regular-group `WORKSPACE_MEMBER` receives `403 FORBIDDEN` at fresh AAL2 and can delete its sole TOTP factor (`200 OK`).
+1. `test_non_bypass_kanban_app_force_rls_and_group_closure` (`L121-L141`): inlined `_assert_non_bypass_kanban_app_rls` (`current_user == 'kanban_app'`, `rolsuper=False`, `rolbypassrls=False`, `FORCE RLS` on `role_bindings`, `app_effective_principal_set()` closure), `IntegrityError` on workspace-scoped `SERVER_ADMIN`, `CREDENTIAL_SCOPE_VIOLATION`, and `FORBIDDEN` + `has_adm(...) is False` on `DISABLED` ancestor group.
+2. `test_group_workspace_and_project_admin_aal1_rejected_and_fresh_aal2_allowed` (`L144-L160`): direct `WORKSPACE_ADMIN` and 2-level nested `PROJECT_ADMIN` (`is_server_admin is False`) return `MFA_ENROLLMENT_REQUIRED` -> `AAL2_REQUIRED` -> `200 OK`.
+3. `test_nested_group_server_admin_last_factor_blocked_with_flag_false` (`L163-L195`): proves under non-bypass `kanban_app` in secondary workspace that `SELECT 1 FROM role_bindings LIMIT 1` returns `None` while `app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])` returns `True`, enforcing `AAL2_REQUIRED`, `200 OK`, and `409 LAST_FACTOR` on TOTP and WebAuthn deletion in both workspaces.
+4. `test_regular_group_non_admin_member_receives_403_forbidden` (`L198-L205`): nested regular-group `WORKSPACE_MEMBER` gets `403 FORBIDDEN` at AAL2 and `200 OK` deleting sole TOTP.
+5. `test_credential_boundary_guc_parity_across_policy_and_auth_mfa` (`L208-L234`): verifies `policy.py` and `auth_mfa._has_admin_role_binding` agree across `app.credential_projects`, `app.credential_workspaces='NONE'`, and `app.ephemeral_project_id` in home vs secondary workspaces, plus REST `403 CREDENTIAL_SCOPE_VIOLATION` and `403 AAL2_REQUIRED`.

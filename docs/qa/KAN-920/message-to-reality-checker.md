@@ -13,8 +13,8 @@
 | `kanban/web/src/features/board/__tests__/useBoardRealtimeActivity.test.tsx` | `L53-L130` | Lock-and-trailing-replay exact sequence (`t=0/100/200/300/900ms`), highest-severity tint coalescing, idempotent unlock, and unmount cleanup |
 | `kanban/web/src/features/board/BoardView.test.tsx` | `L1193-L1265` | Live color wash sweep, micro-pill, and cross-column arrival without replaying after virtualized scroll |
 | `kanban/web/src/features/board/BoardCard.test.tsx` | `L679-L755` | Zero inline `[style]` attributes and dual `animationend` `animationName` routing (`kb-board-card-flip*`, `kb-card-arrive`, `kb-card-sweep*`) |
-| `docs/qa/KAN-920/unit-test-results.txt` | `L1-L40` | 7 Vitest suites (`103 passed, 0 failed`), coverage `99.63%` stmts / `95.11%` branch / `99.30%` funcs / `99.87%` lines (`useBoardRealtimeActivity.ts` `99.41%` / `99.7%`) |
-| `docs/qa/KAN-920/build-check.txt` | `L1-L40` | `ALL_GATES_PASSED: typecheck=0 lint=0 build=0 no_dashes=0 secret_scan=0` (`GATE_PASSED:` per command) |
+| `docs/qa/KAN-920/unit-test-results.txt` | `L1-L40` | `PASSED: 7/7 Vitest suites (103/103 tests, 0 failed) \| cov 99.63% stmts, 95.11% branch (EXIT=0)` |
+| `docs/qa/KAN-920/build-check.txt` | `L1-L54` | `PASSED ALL 5 GATES (EXIT=0): typecheck=0 lint=0 build=0 no_dashes=0 secret_scan=0` + `ls -1` file list |
 
 ### Additional Modified and Test Files
 

@@ -1,12 +1,12 @@
 11d8a685f2e812cfb12ec49843c82261f5a78919cbba48f18d32043f6bc94312  docs/qa/KAN-919/api-specialist-review.md
-ca61b3370efb3dee5ddda963735a974d7301a55db4236f963a90d5c83348eb8d  docs/qa/KAN-919/build-check.txt
+c1e1f1b58f66cfe14b445ce253b042afe741ad932f4b9025dc3ba820d849ca5a  docs/qa/KAN-919/build-check.txt
 646c163fb7d0b197b8b5327e37ea4a022ec13fc2063b81dc62bae9c171605c51  docs/qa/KAN-919/git-diff.patch
-7deaa3c737d7f77ebf3bcf3f823cc7df90b0e82bcb376296d432921cf3ce3648  docs/qa/KAN-919/message-to-reality-checker.md
+de49ddc30ab7842c9135e39e0f10c2c3a6bde1c76679d3107446f44e2fa5e741  docs/qa/KAN-919/message-to-reality-checker.md
 b9bd872f5453a474dc4a30fda0130ccd681920fe4b64bd6ff144ba2f964c62ab  docs/qa/KAN-919/screenshots/01-board-live-sync-light-desktop.png
 628ea854e9b5c4b123763cacd6eb7252665ab87443fa242850a223370f922d78  docs/qa/KAN-919/screenshots/02-board-live-sync-dark-tablet.png
 90a425216e6866b4f6bbced47aae74821a68519c564c363eabcb6362ddecf9c7  docs/qa/KAN-919/screenshots/03-board-live-sync-light-mobile.png
 da93406bca51fcb7a3a70cfc589cc3d1fc0b19c389b7517e5819ae726f57c6f8  docs/qa/KAN-919/ui-specialist-review.md
-ebc6127cef928f8b80dc4df4443e40aee3c1a570c9ae817cc7b3325736172319  docs/qa/KAN-919/unit-test-results.txt
+bc38c3d56e293581f36c68c22bd46cdc939631dc815b8e6681d4ecb286e0009a  docs/qa/KAN-919/unit-test-results.txt
 5e4b6e47d3545c5285f98809e794d7155b4f85fdebca21b1ea731437eeff38d2  kanban/services/realtime_outbox.py
 5a64beb35a51575baf6f4989d9593e9066b83204a0cd4aa395fe2115d1679499  kanban/tests/realtime/test_board_activity_outbox_events.py
 8afd606485ee76c08f792780dfe9b9fb4a35bc9dc93f621bd7340c697ae3f81a  kanban/web/src/api/__tests__/realtime.test.ts
