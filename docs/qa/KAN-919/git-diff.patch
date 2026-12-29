@@ -1,0 +1,3230 @@
+diff --git a/kanban/services/realtime_outbox.py b/kanban/services/realtime_outbox.py
+index 67292ad78..6693af70e 100644
+--- a/kanban/services/realtime_outbox.py
++++ b/kanban/services/realtime_outbox.py
+@@ -8,14 +8,18 @@ Ensures zero mutation of Issue.updated_at or resource versions.
+ from __future__ import annotations
+ 
+ import inspect
++import json
+ import logging
+-from typing import TYPE_CHECKING, Any
++import re
++from collections.abc import Mapping
++from typing import Any
+ from uuid import UUID
+ 
+ from sqlalchemy import select
++from sqlalchemy.ext.asyncio import AsyncSession
+ 
+-from database.models import Issue, Project, Sticky
+-from database.outbox.broker import enqueue_outbox_event
++from database.models import Issue, ObjectRecord, Principal, Project, Sticky, WorkflowState
++from database.outbox.broker import MAX_PAYLOAD_BYTES, enqueue_outbox_event
+ from kanban.services.activity import (
+     ActivityEnvelope,
+     ActivityEventType,
+@@ -24,13 +28,45 @@ from kanban.services.activity import (
+     register_activity_listener,
+ )
+ 
+-if TYPE_CHECKING:
+-    from sqlalchemy.ext.asyncio import AsyncSession
+-
+ logger = logging.getLogger("kanban.services.realtime_outbox")
+ 
+ _registered = False
+ _MIN_STICKY_CONTEXT_ROW_LEN = 2
++_MIN_ACTOR_ROW_LEN = 3
++_MAX_ACTOR_LABEL_CHARS = 64
++_MIN_JSON_QUOTES_BYTES = 2
++_MIN_SUFFIX_JSON_BYTES = 5
++_MIN_PRINTABLE_CP = 0x20
++_MAX_UNICODE_CP = 0x10FFFF
++_SURROGATE_START = 0xD800
++_SURROGATE_END = 0xDFFF
++_MAX_COMPACT_DEPTH = 3
++_MAX_LEAF_DICT_KEYS = 8
++_SECRET_PREFIX_RE = re.compile(r"^(?:bearer\s+|sk-|ghp_|gho_|kb_)", re.IGNORECASE)
++_CORE_OUTBOX_KEYS: tuple[str, ...] = (
++    "key",
++    "issue_key",
++    "project_key",
++    "project_id",
++    "activity_event_type",
++    "actor_label",
++    "to_state_id",
++    "to_state_name",
++    "from_state_id",
++    "from_state",
++    "to_state",
++    "transition_execution_id",
++    "execution_id",
++    "comment_id",
++    "link_id",
++    "link_type",
++    "source_id",
++    "target_id",
++    "id",
++)
++_PRESERVED_PROOF_KEYS: frozenset[str] = frozenset(
++    {"ticket_key", "verdict", "grade", "qa_dir", "report_path"}
++)
+ 
+ _TOPIC_MAP: dict[str, tuple[str, bool]] = {
+     ActivityEventType.ISSUE_CREATED.value: ("issue.created", False),
+@@ -93,6 +129,11 @@ def _extract_uuid(payload: dict[str, Any], *keys: str) -> UUID | None:
+     return None
+ 
+ 
++def _is_real_async_session(session: object) -> bool:
++    """Return True for genuine SQLAlchemy AsyncSession instances (False for test AsyncMocks)."""
++    return isinstance(session, AsyncSession)
++
++
+ def _identity_map_get(session: AsyncSession, model: type[object], key_id: UUID | None) -> object:
+     if key_id is None:
+         return None
+@@ -262,6 +303,307 @@ async def _resolve_issue_context(
+     return project_id, outbox_object_id, issue_key
+ 
+ 
++def _json_ascii_size(payload: Mapping[str, Any]) -> int:
++    """Measure serialized JSON byte length matching broker.enqueue_outbox_event."""
++    return len(
++        json.dumps(payload, separators=(",", ":"), sort_keys=True, ensure_ascii=True).encode(
++            "utf-8"
++        )
++    )
++
++
++def bound_json_ascii_str(value: str, max_json_bytes: int = 512) -> str:
++    """Truncate string so json.dumps(result, ensure_ascii=True) stays within max_json_bytes."""
++    if max_json_bytes <= _MIN_JSON_QUOTES_BYTES:
++        return ""
++    if len(json.dumps(value, ensure_ascii=True).encode("utf-8")) <= max_json_bytes:
++        return value
++    suffix = "..." if max_json_bytes >= _MIN_SUFFIX_JSON_BYTES else ""
++    lo, hi = 0, len(value)
++    while lo < hi:
++        mid = (lo + hi + 1) // 2
++        candidate = f"{value[:mid]}{suffix}"
++        if len(json.dumps(candidate, ensure_ascii=True).encode("utf-8")) <= max_json_bytes:
++            lo = mid
++        else:
++            hi = mid - 1
++    return f"{value[:lo]}{suffix}"
++
++
++def sanitize_actor_label(raw: str | None) -> str | None:
++    """Normalize display handle/label while stripping control chars, emails, and secrets."""
++    if not isinstance(raw, str):
++        return None
++    cleaned = "".join(
++        ch
++        for ch in raw
++        if _MIN_PRINTABLE_CP <= ord(ch) <= _MAX_UNICODE_CP
++        and not (_SURROGATE_START <= ord(ch) <= _SURROGATE_END)
++    ).strip()
++    if not cleaned or _SECRET_PREFIX_RE.match(cleaned):
++        return None
++    if "@" in cleaned and " " not in cleaned and not cleaned.startswith("@"):
++        local_part, _, domain_part = cleaned.partition("@")
++        if "." in domain_part and local_part:
++            cleaned = f"@{local_part}"
++    return cleaned[:_MAX_ACTOR_LABEL_CHARS]
++
++
++def _extract_actor_label_from_payload(raw_payload: Mapping[str, Any] | None) -> str | None:
++    if not raw_payload:
++        return None
++    for key in ("actor_label", "actorHandle", "actor_handle", "actor_display_name", "actor_name"):
++        candidate = sanitize_actor_label(
++            raw_payload.get(key) if isinstance(raw_payload.get(key), str) else None
++        )
++        if candidate:
++            return candidate
++    actor_obj = raw_payload.get("actor")
++    if isinstance(actor_obj, Mapping) and not actor_obj.get("redacted"):
++        for key in ("handle", "slug", "display_name", "label"):
++            candidate = sanitize_actor_label(
++                actor_obj.get(key) if isinstance(actor_obj.get(key), str) else None
++            )
++            if candidate:
++                return candidate
++    return None
++
++
++def _format_principal_label(
++    canonical_key: object,
++    display_name: object,
++    principal_type: object,
++) -> str | None:
++    if isinstance(canonical_key, str) and canonical_key:
++        if principal_type == "USER":
++            return sanitize_actor_label(f"@{canonical_key.lstrip('@')}")
++        return sanitize_actor_label(canonical_key)
++    if isinstance(display_name, str) and display_name:
++        return sanitize_actor_label(display_name)
++    return None
++
++
++async def resolve_actor_label(
++    session: AsyncSession,
++    actor_principal_id: UUID | None,
++    raw_payload: Mapping[str, Any] | None = None,
++) -> str:
++    """Resolve a safe display handle/label for an actor without leaking secrets or email PII."""
++    from_payload = _extract_actor_label_from_payload(raw_payload)
++    if from_payload:
++        return from_payload
++    if actor_principal_id is None:
++        return "system"
++
++    cached_principal = _identity_map_get(session, Principal, actor_principal_id)
++    cached_obj = _identity_map_get(session, ObjectRecord, actor_principal_id)
++    if cached_principal is not None or cached_obj is not None:
++        formatted = _format_principal_label(
++            getattr(cached_obj, "canonical_key", None),
++            getattr(cached_principal, "display_name", None),
++            getattr(cached_principal, "principal_type", None),
++        )
++        if formatted:
++            return formatted
++
++    if _is_real_async_session(session):
++        stmt = (
++            select(Principal.display_name, Principal.principal_type, ObjectRecord.canonical_key)
++            .outerjoin(ObjectRecord, ObjectRecord.id == Principal.id)
++            .where(Principal.id == actor_principal_id)
++        )
++        row = _first_row(await session.execute(stmt))
++        if row is not None and len(row) >= _MIN_ACTOR_ROW_LEN:
++            formatted = _format_principal_label(row[2], row[0], row[1])
++            if formatted:
++                return formatted
++
++    return f"@{actor_principal_id.hex[:8]}"
++
++
++def _compact_mapping(
++    mapping: Mapping[Any, Any],
++    *,
++    max_str_bytes: int,
++    max_list_items: int,
++    depth: int,
++) -> dict[str, Any]:
++    out: dict[str, Any] = {}
++    items = list(mapping.items())
++    if depth >= _MAX_COMPACT_DEPTH:
++        for k, v in items[:_MAX_LEAF_DICT_KEYS]:
++            if isinstance(v, str | int | float | bool) or v is None:
++                out[str(k)] = bound_json_ascii_str(v, max_str_bytes) if isinstance(v, str) else v
++        if len(items) > len(out):
++            out["truncated"] = True
++        return out
++    for k, v in items:
++        key_str = str(k)
++        if key_str in _PRESERVED_PROOF_KEYS and isinstance(v, str):
++            out[key_str] = bound_json_ascii_str(v, max_str_bytes)
++        else:
++            out[key_str] = _compact_value(
++                v,
++                max_str_bytes=max_str_bytes,
++                max_list_items=max_list_items,
++                depth=depth + 1,
++            )
++    return out
++
++
++def _compact_value(
++    value: Any,  # noqa: ANN401
++    *,
++    max_str_bytes: int,
++    max_list_items: int,
++    depth: int,
++) -> Any:  # noqa: ANN401
++    if isinstance(value, str):
++        return bound_json_ascii_str(value, max_str_bytes)
++    if isinstance(value, list | tuple):
++        compacted_items = [
++            _compact_value(
++                item,
++                max_str_bytes=max_str_bytes,
++                max_list_items=max_list_items,
++                depth=depth + 1,
++            )
++            for item in value[:max_list_items]
++        ]
++        if len(value) > max_list_items:
++            compacted_items.append(f"...(+{len(value) - max_list_items} more)")
++        return compacted_items
++    if isinstance(value, Mapping):
++        return _compact_mapping(
++            value,
++            max_str_bytes=max_str_bytes,
++            max_list_items=max_list_items,
++            depth=depth,
++        )
++    return value
++
++
++def compact_outbox_payload(
++    payload: dict[str, Any],
++    *,
++    max_bytes: int = MAX_PAYLOAD_BYTES,
++) -> dict[str, Any]:
++    """Ensure serialized JSON stays <= max_bytes under ensure_ascii=True."""
++    if _json_ascii_size(payload) <= max_bytes:
++        return payload
++
++    core_set = set(_CORE_OUTBOX_KEYS)
++    compacted: dict[str, Any] = {}
++    for str_cap, list_cap in ((256, 3), (128, 2), (64, 1)):
++        compacted = {"truncated": True}
++        for key, val in payload.items():
++            if key in core_set:
++                compacted[key] = val
++            else:
++                compacted[key] = _compact_value(
++                    val,
++                    max_str_bytes=str_cap,
++                    max_list_items=list_cap,
++                    depth=0,
++                )
++        if _json_ascii_size(compacted) <= max_bytes:
++            return compacted
++
++    non_core_keys = sorted(
++        (k for k in compacted if k not in core_set and k != "truncated"),
++        key=lambda k: len(json.dumps(compacted[k], ensure_ascii=True, default=str)),
++        reverse=True,
++    )
++    for k in non_core_keys:
++        compacted.pop(k, None)
++        if _json_ascii_size(compacted) <= max_bytes:
++            return compacted
++
++    minimal: dict[str, Any] = {"truncated": True}
++    for key in _CORE_OUTBOX_KEYS:
++        if key in payload:
++            val = payload[key]
++            minimal[key] = bound_json_ascii_str(val, 128) if isinstance(val, str) else val
++    return minimal
++
++
++async def _lookup_issue_state(
++    session: AsyncSession,
++    issue_id: UUID,
++) -> tuple[UUID | None, str | None]:
++    cached_issue = _identity_map_get(session, Issue, issue_id)
++    cached_sid = getattr(cached_issue, "state_id", None) if cached_issue is not None else None
++    if isinstance(cached_sid, UUID):
++        return cached_sid, None
++    if not _is_real_async_session(session):
++        return None, None
++    row = _first_row(
++        await session.execute(
++            select(Issue.state_id, WorkflowState.name)
++            .join(WorkflowState, WorkflowState.id == Issue.state_id)
++            .where(Issue.id == issue_id)
++        )
++    )
++    if row is None:
++        return None, None
++    sid = row[0] if isinstance(row[0], UUID) else None
++    sname = row[1] if isinstance(row[1], str) and row[1] else None
++    return sid, sname
++
++
++async def _lookup_state_name(session: AsyncSession, state_id: UUID) -> str | None:
++    cached_state = _identity_map_get(session, WorkflowState, state_id)
++    cached_name = getattr(cached_state, "name", None) if cached_state is not None else None
++    if isinstance(cached_name, str) and cached_name:
++        return cached_name
++    if not _is_real_async_session(session):
++        return None
++    row = _first_row(
++        await session.execute(select(WorkflowState.name).where(WorkflowState.id == state_id))
++    )
++    if row is not None and isinstance(row[0], str) and row[0]:
++        return row[0]
++    return None
++
++
++async def _resolve_transition_state(
++    session: AsyncSession,
++    issue_id: UUID | None,
++    raw_payload: dict[str, Any],
++    ev_type: str,
++) -> tuple[str | None, str | None]:
++    """Resolve to_state_id and to_state_name for state transitions and WORK_COMPLETED."""
++    to_state_uuid = _extract_uuid(raw_payload, "to_state_id", "toStateId")
++    to_state_id = (
++        str(to_state_uuid)
++        if to_state_uuid is not None
++        else _extract_string(raw_payload, "to_state_id", "toStateId")
++    )
++    to_state_name = _extract_string(
++        raw_payload, "to_state_name", "to_state", "toStateName", "toState"
++    )
++
++    is_transition = ev_type in (
++        ActivityEventType.ISSUE_STATE_CHANGED.value,
++        ActivityEventType.WORK_COMPLETED.value,
++    )
++    if not is_transition:
++        return to_state_id, to_state_name
++
++    if to_state_uuid is None and issue_id is not None:
++        resolved_sid, resolved_sname = await _lookup_issue_state(session, issue_id)
++        if resolved_sid is not None:
++            to_state_uuid = resolved_sid
++            to_state_id = str(resolved_sid)
++        if resolved_sname:
++            to_state_name = to_state_name or resolved_sname
++
++    if to_state_uuid is not None and not to_state_name:
++        to_state_name = await _lookup_state_name(session, to_state_uuid)
++
++    return to_state_id, to_state_name
++
++
+ async def handle_activity_event(
+     session: AsyncSession, envelope: ActivityEnvelope | EphemeralEnvelope
+ ) -> None:
+@@ -279,6 +621,11 @@ async def handle_activity_event(
+     topic, is_sticky = mapping
+     workspace_id = envelope.workspace_id
+     raw_payload = dict(envelope.payload) if envelope.payload else {}
++    actor_label = await resolve_actor_label(
++        session,
++        getattr(envelope, "actor_principal_id", None),
++        raw_payload,
++    )
+ 
+     if is_sticky:
+         sticky_project_id, sticky_project_key = await _resolve_sticky_context(
+@@ -286,6 +633,8 @@ async def handle_activity_event(
+         )
+         sticky_payload: dict[str, Any] = {
+             "id": str(envelope.object_id) if envelope.object_id else "",
++            "activity_event_type": ev_type,
++            "actor_label": actor_label,
+             **raw_payload,
+         }
+         if sticky_project_id is not None:
+@@ -298,7 +647,7 @@ async def handle_activity_event(
+             project_id=sticky_project_id,
+             object_id=envelope.object_id,
+             topic=topic,
+-            payload=sticky_payload,
++            payload=compact_outbox_payload(sticky_payload),
+         )
+         return
+ 
+@@ -311,13 +660,39 @@ async def handle_activity_event(
+         if issue_key and "-" in issue_key
+         else _extract_string(raw_payload, "project_key", "projectKey") or ""
+     )
++    if not project_key and project_id is not None:
++        project_key = (
++            _cached_project_identifier(session, project_id)
++            or (
++                await _resolve_project_identifier(session, project_id)
++                if _is_real_async_session(session)
++                else None
++            )
++            or ""
++        )
++
++    to_state_id, to_state_name = await _resolve_transition_state(
++        session, outbox_object_id, raw_payload, ev_type
++    )
+ 
+-    outbox_payload = {
++    outbox_payload: dict[str, Any] = {
+         "key": issue_key or "",
+         "issue_key": issue_key or "",
+         "project_key": project_key,
+-        **{k: v for k, v in raw_payload.items() if k not in ("key", "issue_key", "project_key")},
++        "activity_event_type": ev_type,
++        "actor_label": actor_label,
++        **{
++            k: v
++            for k, v in raw_payload.items()
++            if k not in ("key", "issue_key", "project_key", "activity_event_type", "actor_label")
++        },
+     }
++    if project_id is not None:
++        outbox_payload["project_id"] = str(project_id)
++    if to_state_id is not None:
++        outbox_payload["to_state_id"] = to_state_id
++    if to_state_name is not None:
++        outbox_payload["to_state_name"] = to_state_name
+ 
+     await enqueue_outbox_event(
+         session,
+@@ -325,7 +700,7 @@ async def handle_activity_event(
+         project_id=project_id,
+         object_id=outbox_object_id,
+         topic=topic,
+-        payload=outbox_payload,
++        payload=compact_outbox_payload(outbox_payload),
+     )
+ 
+ 
+diff --git a/kanban/tests/realtime/test_board_activity_outbox_events.py b/kanban/tests/realtime/test_board_activity_outbox_events.py
+new file mode 100644
+index 000000000..f32d25959
+--- /dev/null
++++ b/kanban/tests/realtime/test_board_activity_outbox_events.py
+@@ -0,0 +1,873 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: E501, PLR0915
++"""Tests for normalized realtime outbox enrichment, proof compaction, and gate parity (KAN-919)."""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import uuid
++from typing import TYPE_CHECKING, Any
++from unittest.mock import AsyncMock, MagicMock
++
++import pytest
++from sqlalchemy import select, text
++
++from database.models import (
++    AgentDefinition,
++    Issue,
++    ObjectRecord,
++    OutboxEvent,
++    Principal,
++    Project,
++    Sticky,
++    WorkflowState,
++    WorkflowTransitionExecution,
++    WorkflowTransitionHook,
++)
++from database.outbox.broker import MAX_PAYLOAD_BYTES
++from database.session import RLSContext, RLSSessionFactory
++from kanban.api.deps import PrincipalContext
++from kanban.services.activity import (
++    ActivityCategory,
++    ActivityEnvelope,
++    ActivityEventType,
++    record_activity,
++)
++from kanban.services.realtime_outbox import (
++    _extract_string,
++    _extract_uuid,
++    _first_row,
++    _is_project_id,
++    _resolve_project_id_by_key,
++    _resolve_project_identifier,
++    _resolve_purged_issue_context,
++    bound_json_ascii_str,
++    clear_realtime_outbox_listener,
++    compact_outbox_payload,
++    handle_activity_event,
++    register_realtime_outbox_listener,
++    resolve_actor_label,
++    sanitize_actor_label,
++)
++from kanban.tests.realtime.conftest import create_realtime_test_fixtures
++from kanban.workflows.async_gate import AgentGateDispatcher, GateCoordinator
++from kanban.workflows.engine import TransitionEngine, compute_issue_toctou_snapshot_digest
++from kanban.workflows.gate_types import GateDecision
++from kanban.workflows.manifest import compute_hook_manifest_sha256
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncEngine
++
++
++def _serialized_ascii_len(payload: dict[str, Any]) -> int:
++    return len(
++        json.dumps(payload, separators=(",", ":"), sort_keys=True, ensure_ascii=True).encode(
++            "utf-8"
++        )
++    )
++
++
++@pytest.mark.asyncio
++async def test_activity_events_emit_enriched_outbox_payloads_and_compact_large_proof(
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Verify 9+ activity categories and >7168B WORK_COMPLETED proof compaction in Postgres."""
++    factory = RLSSessionFactory(pg_worker_db)
++    fx = await create_realtime_test_fixtures(factory)
++    ws_id = fx["ws_id"]
++    maya_id = fx["maya_id"]
++    proj_id = fx["proj_id"]
++    issue_id = fx["issue_id"]
++
++    ctx = RLSContext(principal_id=maya_id, workspace_id=ws_id, aal_level=1)
++
++    async with factory.session(ctx) as session:
++        states = list(
++            (
++                await session.execute(
++                    select(WorkflowState).where(WorkflowState.project_id == proj_id)
++                )
++            )
++            .scalars()
++            .all()
++        )
++        done_state = next(s for s in states if s.state_group == "completed")
++        done_state_id = done_state.id
++        done_state_name = done_state.name
++        caller = PrincipalContext(
++            principal_id=maya_id,
++            workspace_id=ws_id,
++            token_scopes=("session",),
++            aal_level=1,
++        )
++
++        categories: list[tuple[ActivityEventType, dict[str, Any], str]] = [
++            (ActivityEventType.ISSUE_CREATED, {"summary": "Init"}, "issue.created"),
++            (
++                ActivityEventType.LINK_CREATED,
++                {"link_id": str(uuid.uuid4()), "link_type": "BLOCKS"},
++                "issue.updated",
++            ),
++            (
++                ActivityEventType.ISSUE_FIELD_CHANGED,
++                {"field": "priority", "old": "medium", "new": "high"},
++                "issue.updated",
++            ),
++            (
++                ActivityEventType.ISSUE_DESCRIPTION_CHANGED,
++                {"old_sha256": "a" * 64, "new_sha256": "b" * 64},
++                "issue.updated",
++            ),
++            (
++                ActivityEventType.ASSIGNEE_ADDED,
++                {"kind": "principal", "principal_id": str(maya_id)},
++                "issue.updated",
++            ),
++            (
++                ActivityEventType.COMMENT_CREATED,
++                {"comment_id": str(uuid.uuid4()), "body_sha256": "c" * 64},
++                "comment.created",
++            ),
++        ]
++
++        for ev_type, payload, _ in categories:
++            await record_activity(
++                session,
++                workspace_id=ws_id,
++                object_id=issue_id,
++                actor_principal_id=maya_id,
++                event_type=ev_type,
++                payload=payload,
++            )
++
++        # Real workflow transition -> ISSUE_STATE_CHANGED outbox event + moves issue to Done
++        await TransitionEngine.request_transition(session, "KAN-1", done_state.id, caller)
++
++        # Also exercise ISSUE_PURGED outbox resolution on a separate real DB session lookup
++        await record_activity(
++            session,
++            workspace_id=ws_id,
++            object_id=issue_id,
++            actor_principal_id=maya_id,
++            event_type=ActivityEventType.ISSUE_PURGED,
++            payload={"issue_key": "KAN-1", "project_key": "KAN"},
++        )
++
++        # Expire ORM cache so WORK_COMPLETED hits DB fallback for Issue + WorkflowState
++        session.expire_all()
++
++        # Also exercise _lookup_state_name DB path via ISSUE_STATE_CHANGED with to_state_id only
++        await record_activity(
++            session,
++            workspace_id=ws_id,
++            object_id=issue_id,
++            actor_principal_id=maya_id,
++            event_type=ActivityEventType.ISSUE_STATE_CHANGED,
++            payload={"to_state_id": str(done_state_id)},
++        )
++
++        # Oversized WORK_COMPLETED verification_proof (<= 16384B ensure_ascii=False in activity,
++        # > 7168B ensure_ascii=True in outbox)
++        huge_proof: dict[str, Any] = {
++            "ticket_key": "KAN-1",
++            "test_results": [f"PASS ✅ case-{i} {'日本語テスト' * 8}" for i in range(10)],
++            "logs": ("🔥" * 600) + "detail-end",
++            "reality_checker": {
++                "ticket_key": "KAN-1",
++                "verdict": "READY",
++                "grade": "A",
++                "summary": "Verified " + ("🚀" * 300),
++                "qa_dir": "docs/qa/KAN-1",
++            },
++            "nested": {"deep": {"a": {"b": {"extra": "z" * 800, "list": list(range(10))}}}},
++        }
++        assert _serialized_ascii_len(huge_proof) > MAX_PAYLOAD_BYTES
++
++        await record_activity(
++            session,
++            workspace_id=ws_id,
++            object_id=issue_id,
++            actor_principal_id=maya_id,
++            event_type=ActivityEventType.WORK_COMPLETED,
++            payload=huge_proof,
++        )
++
++        # Sticky event enrichment
++        sticky_id = uuid.uuid4()
++        await session.execute(
++            text(
++                "SELECT register_object("
++                "'sticky'::object_kind, :ws_id, :pid, :ckey, 'Note', :aid, :sid"
++                ")"
++            ),
++            {
++                "aid": maya_id,
++                "ckey": f"STK-{sticky_id.hex[:6]}",
++                "pid": proj_id,
++                "sid": sticky_id,
++                "ws_id": ws_id,
++            },
++        )
++        await session.execute(
++            text(
++                "INSERT INTO stickies (id, object_type, workspace_id, project_id, body_markdown, color_token) "
++                "VALUES (:sid, 'sticky', :ws_id, :pid, 'Sticky body', 'amber')"
++            ),
++            {"pid": proj_id, "sid": sticky_id, "ws_id": ws_id},
++        )
++        await record_activity(
++            session,
++            workspace_id=ws_id,
++            object_id=sticky_id,
++            actor_principal_id=maya_id,
++            event_type=ActivityEventType.STICKY_CREATED,
++            payload={"color": "yellow"},
++        )
++        await session.commit()
++
++    async with factory.session(ctx) as session:
++        rows = list(
++            (
++                await session.execute(
++                    select(OutboxEvent)
++                    .where(OutboxEvent.workspace_id == ws_id)
++                    .order_by(OutboxEvent.seq)
++                )
++            )
++            .scalars()
++            .all()
++        )
++
++    expected_topics = [exp for _, _, exp in categories] + [
++        "issue.transitioned",  # TransitionEngine ISSUE_STATE_CHANGED
++        "issue.deleted",  # ISSUE_PURGED
++        "issue.transitioned",  # ISSUE_STATE_CHANGED DB lookup
++        "issue.transitioned",  # WORK_COMPLETED
++        "sticky.created",
++    ]
++    assert [r.topic for r in rows] == expected_topics
++
++    for row, (ev_type, _, _) in zip(rows[: len(categories)], categories, strict=True):
++        assert row.payload["activity_event_type"] == ev_type.value
++        assert row.payload["issue_key"] == "KAN-1"
++        assert row.payload["project_key"] == "KAN"
++        assert row.payload["project_id"] == str(proj_id)
++        assert row.payload["actor_label"] == f"@usr-{maya_id.hex}"
++        assert "@" not in row.payload["actor_label"][1:]  # never leaks email
++
++    state_row = rows[len(categories)]
++    assert state_row.payload["activity_event_type"] == ActivityEventType.ISSUE_STATE_CHANGED.value
++    assert state_row.payload["to_state_id"] == str(done_state_id)
++    assert state_row.payload["to_state_name"] == done_state_name
++
++    purged_row = rows[len(categories) + 1]
++    assert purged_row.payload["activity_event_type"] == ActivityEventType.ISSUE_PURGED.value
++    assert purged_row.payload["issue_key"] == "KAN-1"
++
++    state_db_row = rows[len(categories) + 2]
++    assert state_db_row.payload["to_state_id"] == str(done_state_id)
++    assert state_db_row.payload["to_state_name"] == done_state_name
++
++    work_row = rows[len(categories) + 3]
++    assert work_row.topic == "issue.transitioned"
++    assert work_row.payload["activity_event_type"] == ActivityEventType.WORK_COMPLETED.value
++    assert work_row.payload["issue_key"] == "KAN-1"
++    assert work_row.payload["project_key"] == "KAN"
++    assert work_row.payload["project_id"] == str(proj_id)
++    assert work_row.payload["to_state_id"] == str(done_state_id)
++    assert work_row.payload["to_state_name"] == done_state_name
++    assert work_row.payload["actor_label"] == f"@usr-{maya_id.hex}"
++    assert work_row.payload.get("truncated") is True
++    assert _serialized_ascii_len(work_row.payload) <= MAX_PAYLOAD_BYTES
++
++    sticky_row = rows[-1]
++    assert sticky_row.payload["activity_event_type"] == ActivityEventType.STICKY_CREATED.value
++    assert sticky_row.payload["project_key"] == "KAN"
++    assert sticky_row.payload["project_id"] == str(proj_id)
++    assert sticky_row.payload["actor_label"] == f"@usr-{maya_id.hex}"
++
++
++@pytest.mark.asyncio
++async def test_async_gate_outbox_payload_enrichment_and_parity(
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Verify GateEventType.* outbox payloads across dispatch, pending, approved, rejected, timed_out, cancelled."""
++    factory = RLSSessionFactory(pg_worker_db)
++    fx = await create_realtime_test_fixtures(factory)
++    ws_id = fx["ws_id"]
++    admin_id = fx["admin_id"]
++    proj_id = fx["proj_id"]
++    issue_id = fx["issue_id"]
++
++    ctx = RLSContext(principal_id=admin_id, workspace_id=ws_id, aal_level=1)
++    caller = PrincipalContext(
++        principal_id=admin_id,
++        workspace_id=ws_id,
++        token_scopes=("session",),
++        aal_level=1,
++    )
++
++    async with factory.session(ctx) as session:
++        states = list(
++            (
++                await session.execute(
++                    select(WorkflowState).where(WorkflowState.project_id == proj_id)
++                )
++            )
++            .scalars()
++            .all()
++        )
++        todo_state = next(s for s in states if s.state_group == "unstarted")
++        done_state = next(s for s in states if s.state_group == "completed")
++
++        agent_p = Principal(
++            id=uuid.uuid4(),
++            workspace_id=ws_id,
++            principal_type="AGENT",
++            display_name="QA Gate Agent",
++        )
++        session.add(agent_p)
++        await session.flush()
++
++        agent_def = AgentDefinition(
++            id=uuid.uuid4(),
++            workspace_id=ws_id,
++            project_id=proj_id,
++            principal_id=agent_p.id,
++            slug="qa-checker",
++            display_name="QA Gate Agent",
++            harness_kind="in_app_sdk",
++            provider_kind="openai",
++            model_id="gpt-4o",
++            timeout_ms=60000,
++        )
++        session.add(agent_def)
++        await session.flush()
++
++        manifest_sha = compute_hook_manifest_sha256(
++            hook_kind="agent_interceptor",
++            wasm_module_sha256=None,
++            agent_definition_id=agent_def.id,
++            allowed_mutable_fields=[],
++            failure_policy="fail_closed",
++            from_state_id=None,
++            to_state_id=done_state.id,
++        )
++        hook = WorkflowTransitionHook(
++            id=uuid.uuid4(),
++            workspace_id=ws_id,
++            project_id=proj_id,
++            from_state_id=None,
++            to_state_id=done_state.id,
++            sort_rank="10",
++            name="reality_check_hook",
++            hook_kind="agent_interceptor",
++            is_enabled=True,
++            wasm_module_sha256=None,
++            agent_definition_id=agent_def.id,
++            allowed_mutable_fields=[],
++            failure_policy="fail_closed",
++            manifest_sha256=manifest_sha,
++        )
++        session.add(hook)
++        await session.flush()
++
++        issue = (await session.execute(select(Issue).where(Issue.id == issue_id))).scalar_one()
++        await TransitionEngine.request_transition(session, "KAN-1", todo_state.id, caller)
++        await session.refresh(issue)
++        snap = await compute_issue_toctou_snapshot_digest(session, issue)
++
++        dispatcher = AgentGateDispatcher()
++
++        # 1. Dispatch + Pending + Approve
++        exec_approve = WorkflowTransitionExecution(
++            id=uuid.uuid4(),
++            workspace_id=ws_id,
++            project_id=proj_id,
++            issue_id=issue.id,
++            invoking_principal_id=admin_id,
++            from_state_id=todo_state.id,
++            to_state_id=done_state.id,
++            status="running_sync",
++            hop_depth=0,
++            issue_body_sha256_snapshot=snap,
++        )
++        session.add(exec_approve)
++        await session.flush()
++        await dispatcher.dispatch(session, exec_approve, [hook], caller)
++        await GateCoordinator.record_decision(
++            session,
++            exec_approve.id,
++            hook.id,
++            GateDecision(
++                decision="approve",
++                reason_markdown="All checks green " + ("✅" * 300),
++                verdict_sha256=hashlib.sha256(b"ok").digest(),
++                latency_ms=42,
++            ),
++        )
++
++        # 2. Transition issue back to Todo via TransitionEngine, then dispatch + Reject
++        await TransitionEngine.request_transition(session, "KAN-1", todo_state.id, caller)
++        await session.refresh(issue)
++        snap2 = await compute_issue_toctou_snapshot_digest(session, issue)
++        exec_reject = WorkflowTransitionExecution(
++            id=uuid.uuid4(),
++            workspace_id=ws_id,
++            project_id=proj_id,
++            issue_id=issue.id,
++            invoking_principal_id=admin_id,
++            from_state_id=todo_state.id,
++            to_state_id=done_state.id,
++            status="running_sync",
++            hop_depth=0,
++            issue_body_sha256_snapshot=snap2,
++        )
++        session.add(exec_reject)
++        await session.flush()
++        await dispatcher.dispatch(session, exec_reject, [hook], caller)
++        await GateCoordinator.record_decision(
++            session,
++            exec_reject.id,
++            hook.id,
++            GateDecision(
++                decision="reject",
++                reason_markdown="Missing proof " + ("🛑" * 300),
++                verdict_sha256=hashlib.sha256(b"no").digest(),
++                latency_ms=17,
++            ),
++        )
++
++        # 3. Dispatch + record_failure (TIMED_OUT)
++        exec_timeout = WorkflowTransitionExecution(
++            id=uuid.uuid4(),
++            workspace_id=ws_id,
++            project_id=proj_id,
++            issue_id=issue.id,
++            invoking_principal_id=admin_id,
++            from_state_id=todo_state.id,
++            to_state_id=done_state.id,
++            status="running_sync",
++            hop_depth=0,
++            issue_body_sha256_snapshot=snap2,
++        )
++        session.add(exec_timeout)
++        await session.flush()
++        await dispatcher.dispatch(session, exec_timeout, [hook], caller)
++        await GateCoordinator.record_failure(
++            session,
++            exec_timeout.id,
++            hook.id,
++            "GATE_TIMEOUT",
++            detail="Timed out " + ("⏱️" * 300),
++        )
++
++        # 4. Dispatch + operator cancel()
++        exec_cancel = WorkflowTransitionExecution(
++            id=uuid.uuid4(),
++            workspace_id=ws_id,
++            project_id=proj_id,
++            issue_id=issue.id,
++            invoking_principal_id=admin_id,
++            from_state_id=todo_state.id,
++            to_state_id=done_state.id,
++            status="running_sync",
++            hop_depth=0,
++            issue_body_sha256_snapshot=snap2,
++        )
++        session.add(exec_cancel)
++        await session.flush()
++        await dispatcher.dispatch(session, exec_cancel, [hook], caller)
++        await GateCoordinator.cancel(session, exec_cancel.id, caller)
++        await session.commit()
++
++    async with factory.session(ctx) as session:
++        gate_rows = list(
++            (
++                await session.execute(
++                    select(OutboxEvent)
++                    .where(
++                        OutboxEvent.workspace_id == ws_id,
++                        OutboxEvent.topic.like("workflow.gate.%"),
++                    )
++                    .order_by(OutboxEvent.seq)
++                )
++            )
++            .scalars()
++            .all()
++        )
++
++    by_topic: dict[str, list[OutboxEvent]] = {}
++    for gr in gate_rows:
++        by_topic.setdefault(gr.topic, []).append(gr)
++
++    for topic in (
++        "workflow.gate.dispatch",
++        "workflow.gate.pending",
++        "workflow.gate.approved",
++        "workflow.gate.rejected",
++        "workflow.gate.timed_out",
++        "workflow.gate.cancelled",
++    ):
++        assert topic in by_topic
++        for ev in by_topic[topic]:
++            assert ev.payload["project_key"] == "KAN"
++            assert ev.payload["project_id"] == str(proj_id)
++            assert ev.payload["issue_key"] == "KAN-1"
++            assert ev.payload["to_state_id"] == str(done_state.id)
++            assert ev.payload["to_state_name"] == done_state.name
++            assert ev.payload["from_state_id"] == str(todo_state.id)
++            assert ev.payload["actor_label"]
++            assert _serialized_ascii_len(ev.payload) <= MAX_PAYLOAD_BYTES
++
++    assert by_topic["workflow.gate.pending"][0].payload["activity_event_type"] == "GATE_PENDING"
++    assert by_topic["workflow.gate.approved"][0].payload["activity_event_type"] == "GATE_APPROVED"
++    assert "reason_preview" in by_topic["workflow.gate.approved"][0].payload
++    assert by_topic["workflow.gate.rejected"][0].payload["activity_event_type"] == "GATE_REJECTED"
++    assert by_topic["workflow.gate.timed_out"][0].payload["activity_event_type"] == "GATE_TIMED_OUT"
++
++    cancel_ev = by_topic["workflow.gate.cancelled"][0]
++    assert cancel_ev.payload["activity_event_type"] == "GATE_CANCELLED"
++    assert cancel_ev.payload["hook_name"] == "reality_check_hook"
++    assert cancel_ev.payload["agent_slug"] == "qa-checker"
++    assert cancel_ev.payload["harness_kind"] == "in_app_sdk"
++    assert cancel_ev.payload["actor_label"] == f"@usr-{admin_id.hex}"
++
++
++@pytest.mark.asyncio
++async def test_realtime_outbox_unit_helpers_and_compaction_edges() -> None:
++    """Cover sanitization, actor resolution, ASCII byte bounding, compaction, and context helpers."""
++    assert _extract_string({"a": "", "b": 1, "c": "ok"}, "a", "b", "c") == "ok"
++    assert _extract_string({}, "missing") is None
++    uid = uuid.uuid4()
++    assert _extract_uuid({"id": "bad", "id2": str(uid)}, "id", "id2") == uid
++    assert _extract_uuid({"id": uid}, "id") == uid
++    assert _extract_uuid({"id": "bad"}, "id") is None
++
++    # Sanitization: removes control chars, surrogates, email domain PII, secrets
++    assert sanitize_actor_label(None) is None
++    assert sanitize_actor_label("   \n\t ") is None
++    assert sanitize_actor_label("Bearer secret-token") is None
++    assert sanitize_actor_label("alice@example.com") == "@alice"
++    assert sanitize_actor_label("Maya\nLin\x00\ud800") == "MayaLin"
++
++    # bound_json_ascii_str handles emoji expansion and tiny limits
++    assert bound_json_ascii_str("hello", 2) == ""
++    assert bound_json_ascii_str("hello", 4) == "he"
++    bounded_emoji = bound_json_ascii_str("🔥" * 50, 40)
++    assert len(json.dumps(bounded_emoji, ensure_ascii=True).encode("utf-8")) <= 40
++
++    # resolve_actor_label from payload dict, redacted actor ignored, identity_map, fallback, system
++    sess_mock = AsyncMock()
++    sess_mock.identity_map = {}
++    assert await resolve_actor_label(sess_mock, None) == "system"
++    assert await resolve_actor_label(sess_mock, uid, {"actor_label": "@custom"}) == "@custom"
++    assert await resolve_actor_label(sess_mock, uid, {"actor": {"handle": "bob"}}) == "bob"
++    assert (
++        await resolve_actor_label(
++            sess_mock, uid, {"actor": {"redacted": True, "label": "Redacted"}}
++        )
++        == f"@{uid.hex[:8]}"
++    )
++
++    p_mock = MagicMock(spec=Principal, display_name="Agent Alpha", principal_type="AGENT")
++    o_mock = MagicMock(spec=ObjectRecord, canonical_key="alpha-bot")
++    sess_mock.identity_map = {(Principal, (uid,)): p_mock, (ObjectRecord, (uid,)): o_mock}
++    assert await resolve_actor_label(sess_mock, uid) == "alpha-bot"
++
++    p_user = MagicMock(spec=Principal, display_name="Alice", principal_type="USER")
++    o_user = MagicMock(spec=ObjectRecord, canonical_key="alice")
++    sess_mock.identity_map = {(Principal, (uid,)): p_user, (ObjectRecord, (uid,)): o_user}
++    assert await resolve_actor_label(sess_mock, uid) == "@alice"
++
++    sess_mock.identity_map = {(Principal, (uid,)): p_mock}
++    assert await resolve_actor_label(sess_mock, uid) == "Agent Alpha"
++
++    sess_mock.identity_map = {
++        (Principal, (uid,)): MagicMock(spec=Principal, display_name="", principal_type="USER")
++    }
++    assert await resolve_actor_label(sess_mock, uid) == f"@{uid.hex[:8]}"
++
++    # compact_outbox_payload: under limit returns untouched; oversized shrinks & drops & minimal fallback
++    small = {"issue_key": "KAN-1", "project_key": "KAN", "activity_event_type": "ISSUE_CREATED"}
++    assert compact_outbox_payload(small) == small
++
++    deep_oversized = {
++        "issue_key": "KAN-1",
++        "project_key": "KAN",
++        "project_id": str(uid),
++        "activity_event_type": "WORK_COMPLETED",
++        "actor_label": "@maya",
++        "to_state_id": str(uid),
++        "to_state_name": "Done",
++        "verification_proof": {
++            "reality_checker": {
++                "verdict": "READY",
++                "grade": "A",
++                "extra": {"d1": {"d2": {"d3": {f"k{i}": f"v{i}" for i in range(12)}}}},
++            },
++            "bulk_items": [f"item-{i}-" + ("x" * 200) for i in range(15)],
++        },
++        **{f"extra_{i}": "y" * 500 for i in range(25)},
++    }
++    compacted = compact_outbox_payload(deep_oversized, max_bytes=MAX_PAYLOAD_BYTES)
++    assert compacted["truncated"] is True
++    assert compacted["issue_key"] == "KAN-1"
++    assert _serialized_ascii_len(compacted) <= MAX_PAYLOAD_BYTES
++
++    tiny_compacted = compact_outbox_payload(
++        {"issue_key": "KAN-1", "project_key": "KAN", "key": "KAN-1", "extra": "a" * 500},
++        max_bytes=90,
++    )
++    assert tiny_compacted["truncated"] is True
++    assert _serialized_ascii_len(tiny_compacted) <= 90
++
++    # Minimal fallback when core fields alone exceed tiny max_bytes
++    minimal_fallback = compact_outbox_payload(
++        {
++            "issue_key": "KAN-1",
++            "project_key": "KAN",
++            "key": "KAN-1",
++            "to_state_name": "X" * 200,
++            "extra": "a" * 200,
++        },
++        max_bytes=120,
++    )
++    assert minimal_fallback["truncated"] is True
++    assert minimal_fallback["issue_key"] == "KAN-1"
++
++    # Non-UUID issue_id transition state + DB lookup fallback in _resolve_transition_state
++    tr_state_id = uuid.uuid4()
++    sess_tr_db = AsyncMock()
++    wf_state_cached = MagicMock(spec=WorkflowState)
++    wf_state_cached.name = "In Review"
++    sess_tr_db.identity_map = {(WorkflowState, (tr_state_id,)): wf_state_cached}
++    r_empty_tr = MagicMock()
++    r_empty_tr.first.return_value = None
++    sess_tr_db.execute.return_value = r_empty_tr
++    await handle_activity_event(
++        sess_tr_db,
++        ActivityEnvelope(
++            activity_id=uuid.uuid4(),
++            workspace_id=uuid.uuid4(),
++            object_id=None,
++            actor_principal_id=None,
++            event_type=ActivityEventType.ISSUE_STATE_CHANGED,
++            category=ActivityCategory.HISTORY,
++            payload={"issue_key": "OPS-9", "to_state_id": str(tr_state_id)},
++        ),
++    )
++    tr_params = sess_tr_db.execute.call_args_list[-1][0][0].compile().params
++    assert tr_params["payload"]["to_state_name"] == "In Review"
++
++    # Mock session WORK_COMPLETED without identity_map covers non-real-session guards
++    await handle_activity_event(
++        sess_tr_db,
++        ActivityEnvelope(
++            activity_id=uuid.uuid4(),
++            workspace_id=uuid.uuid4(),
++            object_id=uuid.uuid4(),
++            actor_principal_id=None,
++            event_type=ActivityEventType.WORK_COMPLETED,
++            category=ActivityCategory.HISTORY,
++            payload={"to_state_id": str(uuid.uuid4()), "extra_num": 42},
++        ),
++    )
++
++    # _first_row awaitable/coro safety
++    async def _async_first() -> tuple[str]:
++        return ("x",)
++
++    res_coro = MagicMock()
++    res_coro.first = _async_first
++    assert _first_row(res_coro) is None
++    res_await = MagicMock()
++    res_await.first.return_value = _async_first()
++    assert _first_row(res_await) is None
++
++    # identity_map issue + workflow_state transition resolution
++    proj_id = uuid.uuid4()
++    state_id = uuid.uuid4()
++    issue_id = uuid.uuid4()
++    wf_state_mock = MagicMock(spec=WorkflowState)
++    wf_state_mock.name = "Done"
++    sess_im = AsyncMock()
++    sess_im.identity_map = {
++        (Issue, (issue_id,)): MagicMock(
++            spec=Issue, project_id=proj_id, sequence_id=7, state_id=state_id
++        ),
++        (Project, (proj_id,)): MagicMock(spec=Project, identifier="OPS"),
++        (WorkflowState, (state_id,)): wf_state_mock,
++    }
++    await handle_activity_event(
++        sess_im,
++        ActivityEnvelope(
++            activity_id=uuid.uuid4(),
++            workspace_id=uuid.uuid4(),
++            object_id=issue_id,
++            actor_principal_id=uid,
++            event_type=ActivityEventType.WORK_COMPLETED,
++            category=ActivityCategory.HISTORY,
++            payload={},
++        ),
++    )
++    params = sess_im.execute.call_args_list[-1][0][0].compile().params
++    assert params["payload"]["issue_key"] == "OPS-7"
++    assert params["payload"]["to_state_id"] == str(state_id)
++    assert params["payload"]["to_state_name"] == "Done"
++
++    # Sticky, purged, and project lookup helpers
++    sess_helpers = AsyncMock()
++    sess_helpers.identity_map = {}
++    assert await _resolve_project_id_by_key(sess_helpers, uuid.uuid4(), None) is None
++    r_pid = MagicMock()
++    r_pid.first.return_value = (proj_id,)
++    sess_helpers.execute.return_value = r_pid
++    assert await _is_project_id(sess_helpers, proj_id) is True
++    assert await _resolve_project_id_by_key(sess_helpers, uuid.uuid4(), "KAN") == proj_id
++    r_ident = MagicMock()
++    r_ident.first.return_value = ("KAN",)
++    sess_helpers.execute.return_value = r_ident
++    assert await _resolve_project_identifier(sess_helpers, proj_id) == "KAN"
++
++    sess_sticky = AsyncMock()
++    sess_sticky.identity_map = {(Sticky, (issue_id,)): MagicMock(project_id=proj_id)}
++    r_none = MagicMock()
++    r_none.first.return_value = None
++    r_stk = MagicMock()
++    r_stk.first.return_value = ("STK",)
++    sess_sticky.execute.side_effect = [r_none, r_stk, MagicMock()]
++    await handle_activity_event(
++        sess_sticky,
++        ActivityEnvelope(
++            activity_id=uuid.uuid4(),
++            workspace_id=uuid.uuid4(),
++            object_id=issue_id,
++            actor_principal_id=None,
++            event_type=ActivityEventType.STICKY_CREATED,
++            category=ActivityCategory.HISTORY,
++            payload={},
++        ),
++    )
++    assert (
++        sess_sticky.execute.call_args_list[-1][0][0].compile().params["payload"]["project_key"]
++        == "STK"
++    )
++
++    sess_purged = AsyncMock()
++    sess_purged.identity_map = {}
++    r_p_lookup = MagicMock()
++    r_p_lookup.first.return_value = (proj_id,)
++    sess_purged.execute.return_value = r_p_lookup
++    rp, ro = await _resolve_purged_issue_context(
++        sess_purged, uuid.uuid4(), None, {"issue_id": str(issue_id)}, (None, "KAN-5")
++    )
++    assert (rp, ro) == (proj_id, issue_id)
++
++    # Additional branch coverage: email with no dot, bad identity_map, cached project, purged with project object_id, sticky DB row
++    assert sanitize_actor_label("not-email@localhost") == "not-email@localhost"
++    assert sanitize_actor_label("Agent Name") == "Agent Name"
++    assert (
++        await resolve_actor_label(AsyncMock(identity_map=None), uid, {"actor": {"handle": ""}})
++        == f"@{uid.hex[:8]}"
++    )
++
++    mid_compacted = compact_outbox_payload(
++        {
++            "issue_key": "KAN-1",
++            "project_key": "KAN",
++            "verification_proof": {
++                "ticket_key": "KAN-1",
++                "verdict": "READY",
++                "nested": {"d1": {"d2": {"d3": {"a": "x", "b": 1}}}},
++            },
++            "a_long": "z" * 4000,
++            "b_long": "y" * 4000,
++        },
++        max_bytes=500,
++    )
++    assert mid_compacted["truncated"] is True
++    assert _serialized_ascii_len(mid_compacted) <= 500
++
++    sess_proj_edge = AsyncMock()
++    sess_proj_edge.identity_map = {(Project, (proj_id,)): MagicMock(identifier="CACHED")}
++    assert await _is_project_id(sess_proj_edge, proj_id) is True
++    assert await _resolve_project_identifier(sess_proj_edge, proj_id) == "CACHED"
++    r_empty = MagicMock()
++    r_empty.first.return_value = None
++    sess_proj_edge.execute.return_value = r_empty
++    assert await _resolve_project_id_by_key(sess_proj_edge, uuid.uuid4(), "NONE") is None
++    assert await _resolve_project_identifier(sess_proj_edge, uuid.uuid4()) is None
++
++    sess_purged_proj = AsyncMock()
++    sess_purged_proj.identity_map = {(Project, (proj_id,)): MagicMock(identifier="P1")}
++    rp2, ro2 = await _resolve_purged_issue_context(
++        sess_purged_proj, uuid.uuid4(), proj_id, {"issue_id": str(issue_id)}, (None, "P1-9")
++    )
++    assert (rp2, ro2) == (proj_id, issue_id)
++
++    sess_sticky_db = AsyncMock()
++    sess_sticky_db.identity_map = {}
++    r_stk_row = MagicMock()
++    r_stk_row.first.return_value = (proj_id, "STKDB")
++    sess_sticky_db.execute.side_effect = [r_stk_row, MagicMock()]
++    await handle_activity_event(
++        sess_sticky_db,
++        ActivityEnvelope(
++            activity_id=uuid.uuid4(),
++            workspace_id=uuid.uuid4(),
++            object_id=issue_id,
++            actor_principal_id=None,
++            event_type=ActivityEventType.STICKY_UPDATED,
++            category=ActivityCategory.HISTORY,
++            payload={},
++        ),
++    )
++    assert (
++        sess_sticky_db.execute.call_args_list[-1][0][0].compile().params["payload"]["project_key"]
++        == "STKDB"
++    )
++
++    sess_proj_only = AsyncMock()
++    sess_proj_only.identity_map = {(Project, (proj_id,)): MagicMock(identifier="DERIVED")}
++    r_no_issue = MagicMock()
++    r_no_issue.first.return_value = None
++    sess_proj_only.execute.return_value = r_no_issue
++    await handle_activity_event(
++        sess_proj_only,
++        ActivityEnvelope(
++            activity_id=uuid.uuid4(),
++            workspace_id=uuid.uuid4(),
++            object_id=issue_id,
++            actor_principal_id=None,
++            event_type=ActivityEventType.ISSUE_FIELD_CHANGED,
++            category=ActivityCategory.HISTORY,
++            payload={"project_id": str(proj_id)},
++        ),
++    )
++    assert (
++        sess_proj_only.execute.call_args_list[-1][0][0].compile().params["payload"]["project_key"]
++        == "DERIVED"
++    )
++
++    # Unmapped event ignored + listener registration idempotency
++    sess_unmapped = AsyncMock()
++    await handle_activity_event(
++        sess_unmapped,
++        ActivityEnvelope(
++            activity_id=uuid.uuid4(),
++            workspace_id=uuid.uuid4(),
++            object_id=issue_id,
++            actor_principal_id=None,
++            event_type="UNKNOWN_NOOP",  # type: ignore[arg-type]
++            category=ActivityCategory.HISTORY,
++            payload={},
++        ),
++    )
++    assert not sess_unmapped.execute.called
++
++    clear_realtime_outbox_listener()
++    register_realtime_outbox_listener()
++    register_realtime_outbox_listener()
+diff --git a/kanban/web/src/api/__tests__/realtime.test.ts b/kanban/web/src/api/__tests__/realtime.test.ts
+index 8ab300294..aa5ab4bdd 100644
+--- a/kanban/web/src/api/__tests__/realtime.test.ts
++++ b/kanban/web/src/api/__tests__/realtime.test.ts
+@@ -2,12 +2,17 @@
+ // Apache-2.0 License. See LICENSE for details.
+ 
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { QueryClient } from '@tanstack/react-query';
+ import {
++  bindQueryInvalidation,
+   RealtimeClient,
++  SSE_EVENT_NAMES,
+   WS_FAILURES_BEFORE_SSE,
+   WS_HEARTBEAT_TIMEOUT_MS,
+   WS_PROBE_INTERVAL_MS,
++  type IssueUpdatedEventDetail,
+ } from '../realtime.ts';
++import { qk } from '../queryKeys.ts';
+ 
+ class MockWebSocket {
+   static readonly OPEN = 1;
+@@ -485,3 +490,219 @@ describe('KAN-865 RealtimeClient transport resilience, watchdogs, and recovery',
+     expect(client.isAuthRevoked()).toBe(true);
+   });
+ });
++
++describe('KAN-919 bindQueryInvalidation topic routing, objectLinks, and kb:issue-updated detail', () => {
++  let client: RealtimeClient;
++  let queryClient: QueryClient;
++  let dispatched: IssueUpdatedEventDetail[];
++  let listener: (e: Event) => void;
++  let unbind: () => void;
++
++  beforeEach(() => {
++    client = new RealtimeClient();
++    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++    dispatched = [];
++    listener = (e: Event) => {
++      dispatched.push((e as CustomEvent<IssueUpdatedEventDetail>).detail);
++    };
++    window.addEventListener('kb:issue-updated', listener);
++    unbind = bindQueryInvalidation(client, queryClient);
++  });
++
++  afterEach(() => {
++    unbind();
++    window.removeEventListener('kb:issue-updated', listener);
++    queryClient.clear();
++    vi.restoreAllMocks();
++  });
++
++  it('registers comment, link, and workflow.gate.* topics in SSE_EVENT_NAMES', () => {
++    for (const topic of [
++      'comment.created',
++      'comment.updated',
++      'comment.deleted',
++      'link.created',
++      'link.deleted',
++      'workflow.gate.pending',
++      'workflow.gate.approved',
++      'workflow.gate.rejected',
++      'workflow.gate.timed_out',
++      'workflow.gate.cancelled',
++      'issue.transitioned',
++      'issue.transition_rejected',
++    ]) {
++      expect(SSE_EVENT_NAMES).toContain(topic);
++    }
++  });
++
++  it('dispatches normalized kb:issue-updated on comment.created, workflow.gate.*, link.created, and issue.transitioned', () => {
++    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue();
++
++    const cases: {
++      id: string;
++      type: string;
++      payload: Record<string, unknown>;
++      expectedActivityType: string | undefined;
++    }[] = [
++      {
++        id: 'evt-comment',
++        type: 'comment.created',
++        payload: {
++          issue_key: 'KAN-10',
++          project_key: 'KAN',
++          comment_id: 'cmt-1',
++          activity_event_type: 'COMMENT_CREATED',
++          actor_label: '@maya',
++        },
++        expectedActivityType: 'COMMENT_CREATED',
++      },
++      {
++        id: 'evt-gate-pending',
++        type: 'workflow.gate.pending',
++        payload: {
++          issue_key: 'KAN-10',
++          project_key: 'KAN',
++          execution_id: 'ex-1',
++          activity_event_type: 'GATE_PENDING',
++          to_state_id: 'st-review',
++          to_state_name: 'In Review',
++          actor_label: '@maya',
++        },
++        expectedActivityType: 'GATE_PENDING',
++      },
++      {
++        id: 'evt-gate-approved',
++        type: 'workflow.gate.approved',
++        payload: {
++          issue_key: 'KAN-10',
++          project_key: 'KAN',
++          execution_id: 'ex-1',
++          activity_event_type: 'GATE_APPROVED',
++          to_state_id: 'st-done',
++          to_state_name: 'Done',
++          actor_label: 'reality-checker',
++        },
++        expectedActivityType: 'GATE_APPROVED',
++      },
++      {
++        id: 'evt-gate-rejected',
++        type: 'workflow.gate.rejected',
++        payload: {
++          issue_key: 'KAN-10',
++          project_key: 'KAN',
++          execution_id: 'ex-2',
++          activity_event_type: 'GATE_REJECTED',
++          to_state_id: 'st-done',
++          to_state_name: 'Done',
++          actor_label: 'reality-checker',
++        },
++        expectedActivityType: 'GATE_REJECTED',
++      },
++      {
++        id: 'evt-link-created',
++        type: 'link.created',
++        payload: {
++          issue_key: 'KAN-10',
++          source_key: 'KAN-10',
++          target_key: 'KAN-11',
++          project_key: 'KAN',
++          activity_event_type: 'LINK_CREATED',
++          actor_label: '@maya',
++        },
++        expectedActivityType: 'LINK_CREATED',
++      },
++      {
++        id: 'evt-transitioned',
++        type: 'issue.transitioned',
++        payload: {
++          issue_key: 'KAN-10',
++          project_key: 'KAN',
++          activity_event_type: 'ISSUE_STATE_CHANGED',
++          to_state_id: 'st-done',
++          to_state_name: 'Done',
++          actor_label: '@maya',
++        },
++        expectedActivityType: 'ISSUE_STATE_CHANGED',
++      },
++    ];
++
++    for (const tc of cases) {
++      client.simulateEvent({
++        id: tc.id,
++        channel: 'project:KAN',
++        type: tc.type,
++        payload: tc.payload,
++      });
++    }
++
++    expect(dispatched).toHaveLength(cases.length);
++    for (let i = 0; i < cases.length; i += 1) {
++      const tc = cases[i];
++      const detail = dispatched[i];
++      expect(tc).toBeDefined();
++      expect(detail).toBeDefined();
++      if (!tc || !detail) {
++        continue;
++      }
++      expect(detail.issue_key).toBe('KAN-10');
++      expect(detail.project_key).toBe('KAN');
++      expect(detail.topic).toBe(tc.type);
++      expect(detail.activity_event_type).toBe(tc.expectedActivityType);
++      expect(detail.actor_label).toBe(tc.payload.actor_label);
++      if (tc.payload.to_state_id) {
++        expect(detail.to_state_id).toBe(tc.payload.to_state_id);
++        expect(detail.to_state_name).toBe(tc.payload.to_state_name);
++      }
++    }
++
++    // link.created invalidated objectLinks for both source and target keys
++    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: qk.objectLinks('KAN-10') });
++    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: qk.objectLinks('KAN-11') });
++
++    // issue.updated carrying LINK_DELETED also invalidates qk.objectLinks
++    invalidateSpy.mockClear();
++    client.simulateEvent({
++      id: 'evt-issue-link-del',
++      channel: 'project:KAN',
++      type: 'issue.updated',
++      payload: {
++        issue_key: 'KAN-10',
++        target_key: 'KAN-12',
++        activity_event_type: 'LINK_DELETED',
++      },
++    });
++    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: qk.objectLinks('KAN-10') });
++    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: qk.objectLinks('KAN-12') });
++    expect(dispatched.at(-1)?.project_key).toBe('KAN');
++    expect(dispatched.at(-1)?.topic).toBe('issue.updated');
++
++    // link.deleted with source_key/target_key only and predicate coverage
++    invalidateSpy.mockClear();
++    client.simulateEvent({
++      id: 'evt-link-del-only',
++      channel: 'project:KAN',
++      type: 'link.deleted',
++      payload: {
++        source_key: 'KAN-10',
++        target_key: 'KAN-11',
++      },
++    });
++    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: qk.objectLinks('KAN-10') });
++    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: qk.objectLinks('KAN-11') });
++    const actCall = invalidateSpy.mock.calls.find(
++      (c) => typeof c[0] === 'object' && 'predicate' in c[0],
++    )?.[0] as { predicate: (q: { queryKey: unknown[] }) => boolean } | undefined;
++    expect(actCall?.predicate({ queryKey: ['activity', 'KAN-10'] })).toBe(true);
++    expect(actCall?.predicate({ queryKey: ['activity', undefined] })).toBe(true);
++    expect(actCall?.predicate({ queryKey: ['activity', 'OTHER-1'] })).toBe(false);
++
++    // Non-hyphen issue_key without project_key leaves derived project_key undefined
++    client.simulateEvent({
++      id: 'evt-no-hyphen',
++      channel: 'project:KAN',
++      type: 'issue.updated',
++      payload: { issue_key: 'NOHYPHEN' },
++    });
++    expect(dispatched.at(-1)?.project_key).toBeUndefined();
++  });
++});
+diff --git a/kanban/web/src/api/realtime.ts b/kanban/web/src/api/realtime.ts
+index ffdb5bb42..af8d87a2a 100644
+--- a/kanban/web/src/api/realtime.ts
++++ b/kanban/web/src/api/realtime.ts
+@@ -44,12 +44,15 @@ export const SSE_EVENT_NAMES: readonly string[] = [
+   'issue.created',
+   'issue.updated',
+   'issue.transitioned',
++  'issue.transition_rejected',
+   'issue.moved',
+   'issue.deleted',
+   'column.rebalanced',
+   'comment.created',
+   'comment.updated',
+   'comment.deleted',
++  'link.created',
++  'link.deleted',
+   'sticky.created',
+   'sticky.updated',
+   'sticky.promoted',
+@@ -60,10 +63,18 @@ export const SSE_EVENT_NAMES: readonly string[] = [
+   'workflow.gate.rejected',
+   'workflow.gate.timed_out',
+   'workflow.gate.cancelled',
++  'workflow.gate.vetoed',
+   'workflow.gate.started',
+   'workflow.gate.completed',
+   'workflow.gate.failed',
+   'gate.updated',
++  'gate.pending',
++  'gate.approved',
++  'gate.rejected',
++  'gate.timed_out',
++  'gate.cancelled',
++  'gate.vetoed',
++  'gate.failed',
+   'notification.created',
+   'notification.read',
+   'notification.read_all',
+@@ -953,24 +964,99 @@ export function useRealtime(
+ function stringField(payload: Record<string, unknown>, ...keys: string[]): string | undefined {
+   for (const key of keys) {
+     const value = payload[key];
+-    if (typeof value === 'string') {
++    if (typeof value === 'string' && value.length > 0) {
+       return value;
+     }
+   }
+   return undefined;
+ }
+ 
++export interface IssueUpdatedEventDetail {
++  issue_key: string | undefined;
++  project_key: string | undefined;
++  topic: string;
++  activity_event_type: string | undefined;
++  to_state_id: string | undefined;
++  to_state_name: string | undefined;
++  actor_label: string | undefined;
++  resync_required: boolean;
++  type: string;
++  payload: Record<string, unknown>;
++}
++
++function deriveProjectKey(payload: Record<string, unknown>, issueKey?: string): string | undefined {
++  const explicit = stringField(payload, 'project_key', 'projectKey');
++  if (explicit !== undefined) {
++    return explicit;
++  }
++  if (issueKey?.includes('-')) {
++    const prefix = issueKey.split('-', 1)[0];
++    if (prefix && prefix.length > 0) {
++      return prefix;
++    }
++  }
++  return undefined;
++}
++
++function buildIssueUpdatedDetail(event: RealtimeEvent): IssueUpdatedEventDetail {
++  const issueKey = stringField(event.payload, 'issue_key', 'issueKey', 'key');
++  const projectKey = deriveProjectKey(event.payload, issueKey);
++  return {
++    issue_key: issueKey,
++    project_key: projectKey,
++    topic: event.type,
++    activity_event_type: stringField(event.payload, 'activity_event_type', 'activityEventType'),
++    to_state_id: stringField(event.payload, 'to_state_id', 'toStateId'),
++    to_state_name: stringField(event.payload, 'to_state_name', 'to_state', 'toStateName', 'toState'),
++    actor_label: stringField(event.payload, 'actor_label', 'actorLabel'),
++    resync_required: event.type === 'resync_required',
++    type: event.type,
++    payload: event.payload,
++  };
++}
++
++function dispatchIssueUpdated(event: RealtimeEvent): void {
++  if (typeof window === 'undefined') {
++    return;
++  }
++  window.dispatchEvent(
++    new CustomEvent<IssueUpdatedEventDetail>('kb:issue-updated', {
++      detail: buildIssueUpdatedDetail(event),
++    }),
++  );
++}
++
++function invalidateLinkObjectKeys(
++  queryClient: QueryClient,
++  payload: Record<string, unknown>,
++  issueKey: string | undefined,
++): void {
++  const keys = new Set<string>();
++  if (issueKey !== undefined) {
++    keys.add(issueKey);
++  }
++  const sourceKey = stringField(payload, 'source_key', 'sourceKey');
++  if (sourceKey !== undefined) {
++    keys.add(sourceKey);
++  }
++  const targetKey = stringField(payload, 'target_key', 'targetKey');
++  if (targetKey !== undefined) {
++    keys.add(targetKey);
++  }
++  for (const key of keys) {
++    void queryClient.invalidateQueries({ queryKey: qk.objectLinks(key) });
++  }
++}
++
+ /**
+  * Maps incoming realtime events to active TanStack Query cache invalidations.
+- * Handles issue, comment, sticky, gate, and resync events in < 1s.
++ * Handles issue, comment, link, sticky, gate, and resync events in < 1s.
+  */
+ export function bindQueryInvalidation(client: RealtimeClient, queryClient: QueryClient): () => void {
+   return client.onEvent((event) => {
+     if (event.type === 'resync_required') {
+       void queryClient.invalidateQueries();
+-      if (typeof window !== 'undefined') {
+-        window.dispatchEvent(new CustomEvent('kb:issue-updated', { detail: event }));
+-      }
++      dispatchIssueUpdated(event);
+       return;
+     }
+ 
+@@ -980,10 +1066,16 @@ export function bindQueryInvalidation(client: RealtimeClient, queryClient: Query
+       event.type === 'issue.updated' ||
+       event.type === 'issue.moved' ||
+       event.type === 'issue.transitioned' ||
++      event.type === 'issue.transition_rejected' ||
+       event.type === 'issue.deleted'
+     ) {
+       const issueKey = stringField(event.payload, 'key', 'issue_key', 'issueKey');
+-      const projectKey = stringField(event.payload, 'project_key', 'projectKey');
++      const projectKey = deriveProjectKey(event.payload, issueKey);
++      const activityEventType = stringField(
++        event.payload,
++        'activity_event_type',
++        'activityEventType',
++      );
+ 
+       if (issueKey !== undefined) {
+         void queryClient.invalidateQueries({ queryKey: qk.issue(issueKey) });
+@@ -993,6 +1085,9 @@ export function bindQueryInvalidation(client: RealtimeClient, queryClient: Query
+             query.queryKey[0] === 'activity' && (query.queryKey[1] === issueKey || query.queryKey[1] === undefined),
+         });
+       }
++      if (activityEventType === 'LINK_CREATED' || activityEventType === 'LINK_DELETED') {
++        invalidateLinkObjectKeys(queryClient, event.payload, issueKey);
++      }
+       void queryClient.invalidateQueries({
+         predicate: (query) =>
+           query.queryKey[0] === 'issues' && (projectKey === undefined || query.queryKey[1] === projectKey),
+@@ -1000,9 +1095,7 @@ export function bindQueryInvalidation(client: RealtimeClient, queryClient: Query
+       void queryClient.invalidateQueries({ queryKey: ['your-work-issues'] });
+       void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+       void queryClient.invalidateQueries({ queryKey: ['projects'] });
+-      if (typeof window !== 'undefined') {
+-        window.dispatchEvent(new CustomEvent('kb:issue-updated', { detail: event }));
+-      }
++      dispatchIssueUpdated(event);
+       return;
+     }
+ 
+@@ -1014,9 +1107,7 @@ export function bindQueryInvalidation(client: RealtimeClient, queryClient: Query
+           query.queryKey[0] === 'issues' && (projectKey === undefined || query.queryKey[1] === projectKey),
+       });
+       void queryClient.invalidateQueries({ queryKey: ['your-work-issues'] });
+-      if (typeof window !== 'undefined') {
+-        window.dispatchEvent(new CustomEvent('kb:issue-updated', { detail: event }));
+-      }
++      dispatchIssueUpdated(event);
+       return;
+     }
+ 
+@@ -1043,6 +1134,32 @@ export function bindQueryInvalidation(client: RealtimeClient, queryClient: Query
+         void queryClient.invalidateQueries({ queryKey: ['comments', commentId] });
+       }
+       void queryClient.invalidateQueries({ queryKey: ['notifications'] });
++      dispatchIssueUpdated(event);
++      return;
++    }
++
++    // 2b. Object link lifecycle events
++    if (event.type === 'link.created' || event.type === 'link.deleted') {
++      const issueKey = stringField(event.payload, 'issue_key', 'issueKey', 'key');
++      const sourceKey = stringField(event.payload, 'source_key', 'sourceKey');
++      const targetKey = stringField(event.payload, 'target_key', 'targetKey');
++      const projectKey = deriveProjectKey(event.payload, issueKey ?? sourceKey ?? targetKey);
++      invalidateLinkObjectKeys(queryClient, event.payload, issueKey);
++      for (const key of new Set(
++        [issueKey, sourceKey, targetKey].filter((v): v is string => v !== undefined),
++      )) {
++        void queryClient.invalidateQueries({ queryKey: qk.issue(key) });
++        void queryClient.invalidateQueries({
++          predicate: (query) =>
++            query.queryKey[0] === 'activity' && (query.queryKey[1] === key || query.queryKey[1] === undefined),
++        });
++      }
++      void queryClient.invalidateQueries({
++        predicate: (query) =>
++          query.queryKey[0] === 'issues' && (projectKey === undefined || query.queryKey[1] === projectKey),
++      });
++      void queryClient.invalidateQueries({ queryKey: ['your-work-issues'] });
++      dispatchIssueUpdated(event);
+       return;
+     }
+ 
+@@ -1070,10 +1187,14 @@ export function bindQueryInvalidation(client: RealtimeClient, queryClient: Query
+       return;
+     }
+ 
+-    // 4. Gate status events
+-    if (event.type === 'gate.updated') {
++    // 4. Gate status & workflow.gate.* events
++    if (
++      event.type === 'gate.updated' ||
++      event.type.startsWith('workflow.gate.') ||
++      event.type.startsWith('gate.')
++    ) {
+       const issueKey = stringField(event.payload, 'issue_key', 'issueKey', 'key');
+-      const projectKey = stringField(event.payload, 'project_key', 'projectKey');
++      const projectKey = deriveProjectKey(event.payload, issueKey);
+       if (issueKey !== undefined) {
+         void queryClient.invalidateQueries({ queryKey: qk.issue(issueKey) });
+       }
+@@ -1081,9 +1202,7 @@ export function bindQueryInvalidation(client: RealtimeClient, queryClient: Query
+         predicate: (query) =>
+           query.queryKey[0] === 'issues' && (projectKey === undefined || query.queryKey[1] === projectKey),
+       });
+-      if (typeof window !== 'undefined') {
+-        window.dispatchEvent(new CustomEvent('kb:issue-updated', { detail: event }));
+-      }
++      dispatchIssueUpdated(event);
+       return;
+     }
+ 
+diff --git a/kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx b/kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx
+index 8b38451f6..40479816e 100644
+--- a/kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx
++++ b/kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx
+@@ -2,17 +2,24 @@
+ // Apache-2.0 License. See LICENSE for details.
+ 
+ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+-import { renderHook, act } from '@testing-library/react';
++import { render, renderHook, act, waitFor, screen } from '@testing-library/react';
+ import { QueryClient } from '@tanstack/react-query';
+ import {
+   useGateRealtimeSync,
+   handleGateEvent,
+   cancelGateTransitionApi,
++  updateBoardIssueWithGate,
++  inferStateGroup,
+ } from '../useGateRealtimeSync';
+ import type { WorkflowGateEventPayload } from '../types';
+ import type { BoardIssue } from '../../board/boardApi';
+ import type { IssueDetail } from '../../drawer/slots';
+ import type { ActivityResponse } from '../../activity/activityApi';
++import {
++  IssuesWorkspaceRoute,
++  shouldProcessIssueUpdatedEvent,
++} from '../../views/viewRegistry';
++import type { IssueItem } from '../../views/viewsApi';
+ import { qk } from '../../../api/queryKeys';
+ import * as clientModule from '../../../api/client';
+ 
+@@ -708,4 +715,365 @@ describe('useGateRealtimeSync & handleGateEvent (KB-P5-25)', () => {
+       );
+     });
+   });
++
++  describe('KAN-919 resolveSyncedState real workflow group resolution', () => {
++    it('preserves completed group for Done even when cachedStates is absent', () => {
++      const issue: BoardIssue = {
++        id: 'issue-done-1',
++        key: 'KAN-42',
++        summary: 'Ship realtime fix',
++        state_id: 'state-in-review',
++        state: { id: 'state-in-review', name: 'In Review', group: 'started', color_hex: null },
++        board_rank: '0|hzzzzz:',
++      };
++
++      const updated = updateBoardIssueWithGate(issue, 'workflow.gate.approved', {
++        issue_key: 'KAN-42',
++        execution_id: 'exec-done',
++        hook_name: 'rc-gate',
++        to_state: 'Done',
++        to_state_id: 'state-done',
++      });
++      expect(updated.state?.id).toBe('state-done');
++      expect(updated.state?.name).toBe('Done');
++      expect(updated.state?.group).toBe('completed');
++
++      expect(inferStateGroup('')).toBe('started');
++      expect(inferStateGroup('UnrecognizedCustomState', 'backlog')).toBe('backlog');
++      expect(inferStateGroup('Cancelled')).toBe('cancelled');
++      expect(inferStateGroup('Backlog')).toBe('backlog');
++      expect(inferStateGroup('To Do')).toBe('unstarted');
++
++      // Name-fallback match in cachedStates + no-state IssueDetail + no-hyphen issue_key
++      const namedStates = [{ id: 'st-x', name: 'Shipped', group: 'completed' }];
++      const boardIssue: BoardIssue = {
++        id: 'i-named',
++        key: 'NOHYPHEN',
++        summary: 'Named match',
++        state_id: 'st-old',
++        board_rank: '0|hzzzzz:',
++      };
++      const matchedByName = updateBoardIssueWithGate(
++        boardIssue,
++        'workflow.gate.approved',
++        {
++          issue_key: 'NOHYPHEN',
++          execution_id: 'exec-named',
++          hook_name: 'gate',
++          to_state: 'Shipped',
++          to_state_id: 'st-different-id',
++        },
++        namedStates,
++      );
++      expect(matchedByName.state?.id).toBe('st-x');
++      expect(matchedByName.state?.group).toBe('completed');
++
++      queryClient.setQueryData<IssueDetail>(qk.issue('NOHYPHEN'), {
++        key: 'NOHYPHEN',
++        project_key: 'KAN',
++        summary: 'No initial state',
++      });
++      handleGateEvent(
++        'workflow.gate.pending',
++        {
++          issue_key: 'NOHYPHEN',
++          execution_id: 'exec-no-state',
++          hook_name: 'gate',
++          to_state: 'In Review',
++          to_state_id: 'st-rev',
++        },
++        queryClient,
++      );
++      expect(queryClient.getQueryData<IssueDetail>(qk.issue('NOHYPHEN'))?.state?.group).toBe('started');
++    });
++
++    it('resolves exact state group from cached project states on Backlog -> Todo approval and IssueDetail', () => {
++      const states = [
++        { id: 'st-backlog', name: 'Backlog', group: 'backlog', color_hex: '#888888' },
++        { id: 'st-todo', name: 'Ready For Dev', group: 'unstarted', color_hex: '#3b82f6' },
++        { id: 'st-cancel', name: 'Archived', group: 'cancelled', color_hex: '#ef4444' },
++      ];
++      queryClient.setQueryData(['states', 'KAN'], states);
++      queryClient.setQueryData(qk.issues('KAN', {}), [
++        {
++          id: 'i-99',
++          key: 'KAN-99',
++          summary: 'Triage item',
++          state_id: 'st-backlog',
++          state: { id: 'st-backlog', name: 'Backlog', group: 'backlog' },
++          board_rank: '0|hzzzzz:',
++        },
++      ]);
++      queryClient.setQueryData<IssueDetail>(qk.issue('KAN-99'), {
++        key: 'KAN-99',
++        project_key: 'KAN',
++        summary: 'Triage item',
++        state: { id: 'st-backlog', name: 'Backlog', group: 'backlog' },
++      });
++
++      handleGateEvent(
++        'workflow.gate.approved',
++        {
++          issue_key: 'KAN-99',
++          execution_id: 'exec-triage',
++          hook_name: 'triage-gate',
++          from_state: 'Backlog',
++          from_state_id: 'st-backlog',
++          to_state: 'Ready For Dev',
++          to_state_id: 'st-todo',
++        },
++        queryClient,
++        { projectKey: 'KAN' },
++      );
++
++      const boardAfter = queryClient.getQueryData<BoardIssue[]>(qk.issues('KAN', {}));
++      expect(boardAfter?.[0]?.state?.group).toBe('unstarted');
++      expect(boardAfter?.[0]?.state?.name).toBe('Ready For Dev');
++
++      const detailAfter = queryClient.getQueryData<IssueDetail>(qk.issue('KAN-99'));
++      expect(detailAfter?.state?.group).toBe('unstarted');
++      expect(detailAfter?.state?.name).toBe('Ready For Dev');
++
++      // Fallback via qk.project(projectKey).states when ['states', projectKey] is absent
++      queryClient.removeQueries({ queryKey: ['states', 'KAN'] });
++      queryClient.setQueryData(qk.project('KAN'), { states });
++      handleGateEvent(
++        'workflow.gate.rejected',
++        {
++          issue_key: 'KAN-99',
++          execution_id: 'exec-triage-2',
++          hook_name: 'triage-gate',
++          from_state: 'Archived',
++          from_state_id: 'st-cancel',
++        },
++        queryClient,
++        { projectKey: 'KAN' },
++      );
++      const boardRejected = queryClient.getQueryData<BoardIssue[]>(qk.issues('KAN', {}));
++      expect(boardRejected?.[0]?.state?.group).toBe('cancelled');
++    });
++  });
++
++  describe('KAN-919 IssuesWorkspaceRoute lock-and-trailing-refresh, immediate move, and project filter', () => {
++    const originalFetch = globalThis.fetch;
++
++    afterEach(() => {
++      globalThis.fetch = originalFetch;
++    });
++
++    it('filters cross-project kb:issue-updated events while allowing resync_required', () => {
++      expect(
++        shouldProcessIssueUpdatedEvent(
++          new CustomEvent('kb:issue-updated', {
++            detail: { issue_key: 'OTHER-1', project_key: 'OTHER', topic: 'issue.updated' },
++          }),
++          'KAN',
++        ),
++      ).toBe(false);
++
++      expect(
++        shouldProcessIssueUpdatedEvent(
++          new CustomEvent('kb:issue-updated', {
++            detail: { issue_key: 'KAN-1', project_key: 'KAN', topic: 'comment.created' },
++          }),
++          'KAN',
++        ),
++      ).toBe(true);
++
++      expect(
++        shouldProcessIssueUpdatedEvent(
++          new CustomEvent('kb:issue-updated', {
++            detail: { resync_required: true, topic: 'resync_required' },
++          }),
++          'KAN',
++        ),
++      ).toBe(true);
++    });
++
++    it('never aborts in-flight fetch on 9-event burst, fires exactly 1 trailing refresh, moves card immediately, and ignores cross-project events', async () => {
++      window.history.pushState({}, '', '/projects/KAN/issues?layout=board');
++      const statesPayload = [
++        { id: 's-backlog', name: 'Backlog', group: 'backlog', sort_order: 10 },
++        { id: 's-done', name: 'Done', group: 'completed', sort_order: 20 },
++      ];
++      let releaseMidRefreshFetch: (() => void) | null = null;
++      let issuesFetchCount = 0;
++      const observedSignals: AbortSignal[] = [];
++
++      const initialServerItems = [
++        {
++          id: 'iss-1',
++          key: 'KAN-1',
++          summary: 'Lock and trailing refresh test card',
++          state: { id: 's-backlog', name: 'Backlog', group: 'backlog' },
++          priority: { slug: 'medium', label: 'Medium' },
++        },
++      ];
++      const updatedServerItems = [
++        {
++          id: 'iss-1',
++          key: 'KAN-1',
++          summary: 'Lock and trailing refresh test card',
++          state: { id: 's-done', name: 'Done', group: 'completed' },
++          priority: { slug: 'medium', label: 'Medium' },
++        },
++      ];
++
++      globalThis.fetch = vi.fn().mockImplementation(
++        (input: string | URL | Request, init?: RequestInit) => {
++          const url =
++            typeof input === 'string'
++              ? input
++              : input instanceof URL
++                ? input.toString()
++                : input.url;
++          if (url.endsWith('/states')) {
++            return Promise.resolve({
++              ok: true,
++              json: () => Promise.resolve({ items: statesPayload }),
++            });
++          }
++          if (!url.includes('/issues')) {
++            return Promise.resolve({
++              ok: true,
++              json: () => Promise.resolve({ items: [], states: statesPayload }),
++            });
++          }
++          issuesFetchCount += 1;
++          if (init?.signal) {
++            observedSignals.push(init.signal);
++          }
++          if (issuesFetchCount === 2) {
++            return new Promise((resolve) => {
++              releaseMidRefreshFetch = () => {
++                resolve({
++                  ok: true,
++                  json: () =>
++                    Promise.resolve({
++                      items: initialServerItems,
++                      next_cursor: null,
++                      total: 1,
++                    }),
++                });
++              };
++            });
++          }
++          return Promise.resolve({
++            ok: true,
++            json: () =>
++              Promise.resolve({
++                items: issuesFetchCount >= 3 ? updatedServerItems : initialServerItems,
++                next_cursor: null,
++                total: 1,
++              }),
++          });
++        },
++      );
++
++      render(
++        <IssuesWorkspaceRoute
++          projectKey="KAN"
++          initialLayout="board"
++          queryClient={queryClient}
++        />,
++      );
++
++      // Wait for initial board load to settle in Backlog
++      await waitFor(() => {
++        expect(issuesFetchCount).toBe(1);
++        expect(screen.getByLabelText('Backlog lane, 1 issues')).toBeDefined();
++      });
++
++      // Start an in-flight refresh (#2) that returns stale Backlog
++      act(() => {
++        window.dispatchEvent(
++          new CustomEvent('kb:issue-updated', {
++            detail: {
++              issue_key: 'KAN-1',
++              project_key: 'KAN',
++              topic: 'issue.updated',
++            },
++          }),
++        );
++      });
++
++      await waitFor(() => {
++        expect(issuesFetchCount).toBe(2);
++        expect(releaseMidRefreshFetch).not.toBeNull();
++      });
++
++      // Cross-project event during in-flight fetch must be ignored (does not schedule trailing refresh)
++      act(() => {
++        window.dispatchEvent(
++          new CustomEvent('kb:issue-updated', {
++            detail: {
++              issue_key: 'OTHER-9',
++              project_key: 'OTHER',
++              topic: 'issue.transitioned',
++              to_state_id: 's-done',
++              to_state_name: 'Done',
++            },
++          }),
++        );
++      });
++
++      // 9-event burst mid-refresh (including immediate state transition on KAN-1)
++      act(() => {
++        for (let i = 0; i < 8; i += 1) {
++          window.dispatchEvent(
++            new CustomEvent('kb:issue-updated', {
++              detail: {
++                issue_key: 'KAN-1',
++                project_key: 'KAN',
++                topic: i % 2 === 0 ? 'comment.created' : 'link.created',
++                activity_event_type: i % 2 === 0 ? 'COMMENT_CREATED' : 'LINK_CREATED',
++                actor_label: '@maya',
++              },
++            }),
++          );
++        }
++        window.dispatchEvent(
++          new CustomEvent('kb:issue-updated', {
++            detail: {
++              issue_key: 'KAN-1',
++              project_key: 'KAN',
++              topic: 'issue.transitioned',
++              activity_event_type: 'ISSUE_STATE_CHANGED',
++              to_state_id: 's-done',
++              to_state_name: 'Done',
++              actor_label: '@maya',
++            },
++          }),
++        );
++      });
++
++      // Zero abort-thrashing during the 9-event burst, and immediate local state move
++      expect(observedSignals.every((s) => !s.aborted)).toBe(true);
++      expect(issuesFetchCount).toBe(2);
++      const immediateState = queryClient.getQueryData<IssueItem[]>(qk.issues('KAN', {}));
++      expect(immediateState?.[0]?.state.id).toBe('s-done');
++      expect(immediateState?.[0]?.state.group).toBe('completed');
++      await waitFor(() => {
++        expect(screen.getByLabelText('Done lane, 1 issues')).toBeDefined();
++        expect(screen.getByLabelText('Backlog lane, 0 issues')).toBeDefined();
++      });
++
++      // Complete the in-flight refresh (#2, returning stale Backlog)
++      await act(async () => {
++        releaseMidRefreshFetch?.();
++        await Promise.resolve();
++      });
++
++      // Pending patch prevents ping-pong back to Backlog, and exactly 1 trailing refresh (#3) executes
++      await waitFor(() => {
++        expect(issuesFetchCount).toBe(3);
++      });
++      expect(observedSignals.every((s) => !s.aborted)).toBe(true);
++
++      const cachedAfter = queryClient.getQueryData<IssueItem[]>(qk.issues('KAN', {}));
++      expect(cachedAfter?.[0]?.state.id).toBe('s-done');
++      expect(cachedAfter?.[0]?.state.group).toBe('completed');
++      expect(screen.getByLabelText('Done lane, 1 issues')).toBeDefined();
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/gates/useGateRealtimeSync.ts b/kanban/web/src/features/gates/useGateRealtimeSync.ts
+index 6cd0beff2..ef8f56679 100644
+--- a/kanban/web/src/features/gates/useGateRealtimeSync.ts
++++ b/kanban/web/src/features/gates/useGateRealtimeSync.ts
+@@ -41,36 +41,93 @@ export interface CachedStateLike {
+   color_hex?: string | null | undefined;
+ }
+ 
++type StateGroup = NonNullable<BoardIssue['state']>['group'];
++
++const STATE_GROUP_ALIASES: readonly [RegExp, StateGroup][] = [
++  [/\b(done|completed|complete|closed|resolved|finished|shipped)\b/i, 'completed'],
++  [/\b(cancel|cancelled|canceled|wontfix|duplicate|archived)\b/i, 'cancelled'],
++  [/\b(backlog|triage|icebox)\b/i, 'backlog'],
++  [/\b(todo|to[\s_-]?do|open|unstarted|ready|planned)\b/i, 'unstarted'],
++  [/\b(in[\s_-]?progress|in[\s_-]?review|started|doing|review|testing|qa|active)\b/i, 'started'],
++];
++
++export function inferStateGroup(
++  stateNameOrId?: string,
++  fallbackGroup: StateGroup = 'started',
++): StateGroup {
++  if (!stateNameOrId) {
++    return fallbackGroup;
++  }
++  const normalized = stateNameOrId.replace(/[_-]+/g, ' ').trim();
++  for (const [pattern, group] of STATE_GROUP_ALIASES) {
++    if (pattern.test(normalized)) {
++      return group;
++    }
++  }
++  return fallbackGroup;
++}
++
++function resolveCachedStatesForProject(
++  queryClient: QueryClient,
++  projectKey?: string,
++  issueKey?: string,
++): CachedStateLike[] | undefined {
++  const effectiveProjectKey =
++    projectKey ?? (issueKey?.includes('-') ? issueKey.split('-', 1)[0] : undefined);
++  if (!effectiveProjectKey) {
++    return undefined;
++  }
++  const directStates = queryClient.getQueryData<CachedStateLike[]>(['states', effectiveProjectKey]);
++  if (directStates && directStates.length > 0) {
++    return directStates;
++  }
++  const projectData = queryClient.getQueryData<{ states?: CachedStateLike[] }>(
++    qk.project(effectiveProjectKey),
++  );
++  if (projectData?.states && projectData.states.length > 0) {
++    return projectData.states;
++  }
++  return undefined;
++}
++
+ function resolveSyncedState(
+-  issue: BoardIssue,
++  issue: Pick<BoardIssue, 'state'>,
+   stateId: string,
+   fallbackName?: string,
+   cachedStates?: CachedStateLike[],
+ ): BoardIssue['state'] {
+   if (cachedStates && cachedStates.length > 0) {
+-    const matched = cachedStates.find((s) => s.id === stateId);
++    const normalizedFallback = fallbackName?.trim().toLowerCase();
++    const matched =
++      cachedStates.find((s) => s.id === stateId) ??
++      (normalizedFallback
++        ? cachedStates.find((s) => s.name?.trim().toLowerCase() === normalizedFallback)
++        : undefined);
+     if (matched) {
++      const resolvedName = matched.name ?? fallbackName ?? '';
+       return {
+         id: matched.id,
+-        name: matched.name ?? fallbackName ?? '',
+-        group: (matched.group ?? 'started') as NonNullable<BoardIssue['state']>['group'],
++        name: resolvedName,
++        group: (matched.group ?? inferStateGroup(resolvedName || matched.id)) as StateGroup,
+         color_hex: matched.color_hex ?? null,
+       };
+     }
+   }
+   if (issue.state) {
++    const sameState = issue.state.id === stateId;
++    const resolvedName = fallbackName ?? (sameState ? issue.state.name : '');
+     return {
+       id: stateId,
+-      name: fallbackName ?? (issue.state.id === stateId ? issue.state.name : ''),
+-      group: issue.state.id === stateId ? issue.state.group : 'started',
+-      color_hex: issue.state.id === stateId ? issue.state.color_hex : null,
++      name: resolvedName,
++      group: sameState ? issue.state.group : inferStateGroup(resolvedName || stateId),
++      color_hex: sameState ? issue.state.color_hex : null,
+     };
+   }
+   if (fallbackName) {
+     return {
+       id: stateId,
+       name: fallbackName,
+-      group: 'started' as NonNullable<BoardIssue['state']>['group'],
++      group: inferStateGroup(fallbackName),
+       color_hex: null,
+     };
+   }
+@@ -191,6 +248,8 @@ export function handleGateEvent(
+   const { issue_key } = payload;
+   if (!issue_key) return;
+ 
++  const cachedStates = resolveCachedStatesForProject(queryClient, options.projectKey, issue_key);
++
+   // 1. Update Board / Issues List caches
+   queryClient.setQueriesData<unknown>(
+     {
+@@ -202,7 +261,9 @@ export function handleGateEvent(
+       if (!oldData) return oldData;
+       if (Array.isArray(oldData)) {
+         return oldData.map((item: BoardIssue) =>
+-          item.key === issue_key ? updateBoardIssueWithGate(item, eventType, payload) : item,
++          item.key === issue_key
++            ? updateBoardIssueWithGate(item, eventType, payload, cachedStates)
++            : item,
+         );
+       }
+       if (typeof oldData === 'object' && 'items' in oldData && Array.isArray((oldData as { items: unknown[] }).items)) {
+@@ -210,7 +271,9 @@ export function handleGateEvent(
+         return {
+           ...obj,
+           items: obj.items.map((item) =>
+-            item.key === issue_key ? updateBoardIssueWithGate(item, eventType, payload) : item,
++            item.key === issue_key
++              ? updateBoardIssueWithGate(item, eventType, payload, cachedStates)
++              : item,
+           ),
+         };
+       }
+@@ -221,6 +284,16 @@ export function handleGateEvent(
+   // 2. Update single issue detail cache
+   queryClient.setQueryData<IssueDetail>(qk.issue(issue_key), (oldIssue) => {
+     if (!oldIssue) return oldIssue;
++    const oldStateAdapter: Pick<BoardIssue, 'state'> = {
++      state: oldIssue.state?.id
++        ? {
++            id: oldIssue.state.id,
++            name: oldIssue.state.name,
++            group: oldIssue.state.group as StateGroup,
++            color_hex: oldIssue.state.color_hex ?? null,
++          }
++        : undefined,
++    };
+     if (eventType === 'workflow.gate.pending' || eventType === 'gate.pending') {
+       const pendingGate: PendingGateInfo = {
+         execution_id: payload.execution_id,
+@@ -236,20 +309,24 @@ export function handleGateEvent(
+         from_state_id: payload.from_state_id,
+         to_state_id: payload.to_state_id,
+       };
++      const targetStateId = payload.to_state_id ?? oldIssue.state?.id;
++      const nextState =
++        (payload.to_state || payload.to_state_id) && targetStateId
++          ? resolveSyncedState(oldStateAdapter, targetStateId, payload.to_state, cachedStates)
++          : oldIssue.state;
+       return {
+         ...oldIssue,
+         pending_gate: pendingGate,
+         gate_status: 'pending',
+-        state: payload.to_state
+-          ? {
+-              id: payload.to_state_id ?? oldIssue.state?.id,
+-              name: payload.to_state,
+-              group: 'started',
+-            }
+-          : oldIssue.state,
++        state: nextState ?? oldIssue.state,
+       };
+     }
+     if (eventType === 'workflow.gate.approved' || eventType === 'gate.approved') {
++      const targetStateId = payload.to_state_id ?? oldIssue.state?.id;
++      const nextState =
++        (payload.to_state || payload.to_state_id) && targetStateId
++          ? resolveSyncedState(oldStateAdapter, targetStateId, payload.to_state, cachedStates)
++          : oldIssue.state;
+       return {
+         ...oldIssue,
+         pending_gate: null,
+@@ -261,13 +338,7 @@ export function handleGateEvent(
+           verdict_sha256: payload.verdict_sha256,
+           completed_at: payload.completed_at ?? new Date().toISOString(),
+         },
+-        state: payload.to_state
+-          ? {
+-              id: payload.to_state_id ?? oldIssue.state?.id,
+-              name: payload.to_state,
+-              group: 'completed',
+-            }
+-          : oldIssue.state,
++        state: nextState ?? oldIssue.state,
+       };
+     }
+     if (
+@@ -285,6 +356,14 @@ export function handleGateEvent(
+         payload.from_state_id ?? oldIssue.pending_gate?.from_state_id ?? oldIssue.state?.id;
+       const fromStateName =
+         payload.from_state ?? oldIssue.pending_gate?.from_state ?? oldIssue.state?.name;
++      const nextState = fromStateId
++        ? resolveSyncedState(
++            oldStateAdapter,
++            fromStateId,
++            fromStateName ?? 'In Progress',
++            cachedStates,
++          )
++        : oldIssue.state;
+       return {
+         ...oldIssue,
+         pending_gate: null,
+@@ -297,13 +376,7 @@ export function handleGateEvent(
+           audit_comment_id: payload.audit_comment_id,
+           completed_at: payload.completed_at ?? new Date().toISOString(),
+         },
+-        state: fromStateId
+-          ? {
+-              id: fromStateId,
+-              name: fromStateName ?? 'In Progress',
+-              group: 'started',
+-            }
+-          : oldIssue.state,
++        state: nextState ?? oldIssue.state,
+       };
+     }
+     if (eventType === 'workflow.gate.cancelled' || eventType === 'gate.cancelled') {
+@@ -311,17 +384,19 @@ export function handleGateEvent(
+         payload.from_state_id ?? oldIssue.pending_gate?.from_state_id ?? oldIssue.state?.id;
+       const fromStateName =
+         payload.from_state ?? oldIssue.pending_gate?.from_state ?? oldIssue.state?.name;
++      const nextState = fromStateId
++        ? resolveSyncedState(
++            oldStateAdapter,
++            fromStateId,
++            fromStateName ?? 'In Progress',
++            cachedStates,
++          )
++        : oldIssue.state;
+       return {
+         ...oldIssue,
+         pending_gate: null,
+         gate_status: null,
+-        state: fromStateId
+-          ? {
+-              id: fromStateId,
+-              name: fromStateName ?? 'In Progress',
+-              group: 'started',
+-            }
+-          : oldIssue.state,
++        state: nextState ?? oldIssue.state,
+       };
+     }
+     return oldIssue;
+diff --git a/kanban/web/src/features/views/viewRegistry.tsx b/kanban/web/src/features/views/viewRegistry.tsx
+index 299cb269a..6c069e61c 100644
+--- a/kanban/web/src/features/views/viewRegistry.tsx
++++ b/kanban/web/src/features/views/viewRegistry.tsx
+@@ -77,6 +77,7 @@ import {
+ } from './viewsApi';
+ import { IssueSurfaceRoot } from '../drawer/IssueSurface';
+ import type { PendingGateInfo, LatestGateVerdict } from '../gates/types.ts';
++import { inferStateGroup } from '../gates/useGateRealtimeSync';
+ import './filterBulk.css';
+ 
+ // Export all KB-P3-40 and KAN-308 components per Scoped Definition of Done
+@@ -236,6 +237,126 @@ function resolveIssueStateSummary(
+   return rawState;
+ }
+ 
++function readStringProp(obj: Record<string, unknown> | null, ...keys: string[]): string | undefined {
++  if (!obj) return undefined;
++  for (const key of keys) {
++    const val = obj[key];
++    if (typeof val === 'string' && val.length > 0) {
++      return val;
++    }
++  }
++  return undefined;
++}
++
++function asDetailRecord(val: unknown): Record<string, unknown> | null {
++  return val !== null && typeof val === 'object' && !Array.isArray(val)
++    ? (val as Record<string, unknown>)
++    : null;
++}
++
++export function shouldProcessIssueUpdatedEvent(event: Event, projectKey: string): boolean {
++  if (!(event instanceof CustomEvent) || event.detail == null) {
++    return true;
++  }
++  const detail = asDetailRecord(event.detail);
++  if (!detail) {
++    return false;
++  }
++  const payload = asDetailRecord(detail.payload);
++  const topic = readStringProp(detail, 'topic', 'type');
++  if (
++    detail.resync_required === true ||
++    topic === 'resync_required'
++  ) {
++    return true;
++  }
++  const eventProjectKey =
++    readStringProp(detail, 'project_key', 'projectKey') ??
++    readStringProp(payload, 'project_key', 'projectKey');
++  return eventProjectKey === projectKey;
++}
++
++const REVERTING_GATE_TOPICS = new Set<string>([
++  'issue.transition_rejected',
++  'workflow.gate.rejected',
++  'workflow.gate.timed_out',
++  'workflow.gate.cancelled',
++  'workflow.gate.vetoed',
++  'workflow.gate.failed',
++  'gate.rejected',
++  'gate.timed_out',
++  'gate.cancelled',
++  'gate.vetoed',
++  'gate.failed',
++]);
++
++function extractImmediateTransitionPatch(
++  event: Event,
++  states: StateSummary[],
++): { issueKey: string; state: StateSummary } | null {
++  if (!(event instanceof CustomEvent) || event.detail == null) {
++    return null;
++  }
++  const detail = asDetailRecord(event.detail);
++  if (!detail) {
++    return null;
++  }
++  const payload = asDetailRecord(detail.payload);
++  const issueKey =
++    readStringProp(detail, 'issue_key', 'issueKey', 'key') ??
++    readStringProp(payload, 'issue_key', 'issueKey', 'key');
++  if (!issueKey) {
++    return null;
++  }
++  const topic = (readStringProp(detail, 'topic', 'type') ?? '').toLowerCase();
++  const isRevert = REVERTING_GATE_TOPICS.has(topic);
++  const targetStateId = isRevert
++    ? readStringProp(detail, 'from_state_id', 'fromStateId') ??
++      readStringProp(payload, 'from_state_id', 'fromStateId')
++    : readStringProp(detail, 'to_state_id', 'toStateId') ??
++      readStringProp(payload, 'to_state_id', 'toStateId');
++  const targetStateName = isRevert
++    ? readStringProp(detail, 'from_state_name', 'from_state', 'fromStateName', 'fromState') ??
++      readStringProp(payload, 'from_state_name', 'from_state', 'fromStateName', 'fromState')
++    : readStringProp(detail, 'to_state_name', 'to_state', 'toStateName', 'toState') ??
++      readStringProp(payload, 'to_state_name', 'to_state', 'toStateName', 'toState');
++
++  if (!targetStateId && !targetStateName) {
++    return null;
++  }
++
++  const matched =
++    (targetStateId ? states.find((s) => s.id === targetStateId) : undefined) ??
++    (targetStateName
++      ? states.find((s) => normalizeStateKey(s.name) === normalizeStateKey(targetStateName))
++      : undefined);
++
++  if (matched) {
++    return {
++      issueKey,
++      state: {
++        id: matched.id,
++        name: matched.name,
++        group: matched.group,
++        ...(matched.emoji !== undefined ? { emoji: matched.emoji } : {}),
++        color_hex: matched.color_hex ?? null,
++      },
++    };
++  }
++
++  const fallbackId = targetStateId ?? targetStateName ?? '';
++  const fallbackName = targetStateName ?? targetStateId ?? '';
++  return {
++    issueKey,
++    state: {
++      id: fallbackId,
++      name: fallbackName,
++      group: inferStateGroup(fallbackName || fallbackId, 'started'),
++      color_hex: null,
++    },
++  };
++}
++
+ export function computeStateSummary(
+   sId: string,
+   projectStates?: StateSummary[],
+@@ -481,6 +602,14 @@ export function IssuesWorkspaceRoute({
+   const [projectStates, setProjectStates] = useState<StateSummary[]>(() => {
+     return queryClient.getQueryData<StateSummary[]>(['states', projectKey]) ?? [];
+   });
++  const projectStatesRef = useRef<StateSummary[]>(projectStates);
++  useEffect(() => {
++    projectStatesRef.current = projectStates;
++  }, [projectStates]);
++  const pendingStatePatchesRef = useRef<Map<string, { state: StateSummary; seq: number }>>(
++    new Map(),
++  );
++  const mutationSeqRef = useRef<number>(0);
+ 
+   const issues = useMemo(
+     () => issuesQuery.data ?? initialIssues ?? [],
+@@ -572,11 +701,52 @@ export function IssuesWorkspaceRoute({
+       return;
+     }
+     let active = true;
+-    let currentController: AbortController | null = null;
++    let isRefreshing = false;
++    let pendingRefresh = false;
++    const unmountController = new AbortController();
++
++    const applyPendingPatches = (
++      items: IssueItem[],
++      refreshStartSeq: number,
++      pruneOlder: boolean,
++    ): IssueItem[] => {
++      const patches = pendingStatePatchesRef.current;
++      if (patches.size === 0) {
++        return items;
++      }
++      if (pruneOlder) {
++        for (const [key, entry] of patches.entries()) {
++          if (entry.seq <= refreshStartSeq) {
++            patches.delete(key);
++          }
++        }
++      }
++      if (patches.size === 0) {
++        return items;
++      }
++      return items.map((item) => {
++        const patch = patches.get(item.key);
++        if (!patch || patch.seq <= refreshStartSeq) {
++          return item;
++        }
++        return {
++          ...item,
++          state_id: patch.state.id,
++          state: patch.state,
++        };
++      });
++    };
++
+     const refreshLive = (): void => {
+-      currentController?.abort();
+-      const controller = new AbortController();
+-      currentController = controller;
++      if (!active || unmountController.signal.aborted) {
++        return;
++      }
++      if (isRefreshing) {
++        pendingRefresh = true;
++        return;
++      }
++      isRefreshing = true;
++      const refreshStartSeq = mutationSeqRef.current;
+       const hasCachedIssues =
+         (queryClient.getQueryData<IssueItem[]>(qk.issues(projectKey, {}))?.length ?? 0) > 0;
+       if (!hasCachedIssues) {
+@@ -584,12 +754,12 @@ export function IssuesWorkspaceRoute({
+       }
+       void Promise.all([
+         fetchStagedProjectIssues(projectKey, {
+-          signal: controller.signal,
++          signal: unmountController.signal,
+           lod: 'summary',
+           onPhase1: (phase1Items, hasMore) => {
+-            if (!active || controller.signal.aborted) return;
++            if (!active || unmountController.signal.aborted) return;
+             if (!hasCachedIssues) {
+-              setIssues(phase1Items);
++              setIssues(applyPendingPatches(phase1Items, refreshStartSeq, false));
+               setIsInitialLoading(false);
+               if (hasMore) {
+                 setIsStagedLoading(true);
+@@ -600,28 +770,63 @@ export function IssuesWorkspaceRoute({
+         fetchProjectStates(projectKey).catch((): StateSummary[] => []),
+       ])
+         .then(([issuesRes, statesRes]) => {
+-          if (!active || controller.signal.aborted) return;
+-          setIssues(issuesRes.items);
++          if (!active || unmountController.signal.aborted) return;
++          setIssues(applyPendingPatches(issuesRes.items, refreshStartSeq, true));
+           setIsStagedLoading(false);
+           setIsInitialLoading(false);
+           if (statesRes.length > 0) {
+             queryClient.setQueryData<StateSummary[]>(['states', projectKey], statesRes);
++            projectStatesRef.current = statesRes;
+             setProjectStates(statesRes);
+           }
+         })
+         .catch(() => {
+-          if (active && !controller.signal.aborted) {
++          if (active && !unmountController.signal.aborted) {
+             setIsStagedLoading(false);
+             setIsInitialLoading(false);
+           }
++        })
++        .finally(() => {
++          isRefreshing = false;
++          if (active && !unmountController.signal.aborted && pendingRefresh) {
++            pendingRefresh = false;
++            refreshLive();
++          }
+         });
+     };
++
++    const handleIssueUpdated = (event: Event): void => {
++      if (!shouldProcessIssueUpdatedEvent(event, projectKey)) {
++        return;
++      }
++      const cachedStates =
++        queryClient.getQueryData<StateSummary[]>(['states', projectKey]) ??
++        projectStatesRef.current;
++      const patch = extractImmediateTransitionPatch(event, cachedStates);
++      if (patch) {
++        mutationSeqRef.current += 1;
++        pendingStatePatchesRef.current.set(patch.issueKey, {
++          state: patch.state,
++          seq: mutationSeqRef.current,
++        });
++        setIssues((prev) =>
++          prev.map((item) =>
++            item.key === patch.issueKey
++              ? { ...item, state_id: patch.state.id, state: patch.state }
++              : item,
++          ),
++        );
++      }
++      refreshLive();
++    };
++
+     refreshLive();
+-    window.addEventListener('kb:issue-updated', refreshLive);
++    window.addEventListener('kb:issue-updated', handleIssueUpdated);
+     return () => {
+       active = false;
+-      currentController?.abort();
+-      window.removeEventListener('kb:issue-updated', refreshLive);
++      pendingRefresh = false;
++      unmountController.abort();
++      window.removeEventListener('kb:issue-updated', handleIssueUpdated);
+     };
+   }, [isLiveMode, projectKey, queryClient, setIssues, setProjectStates]);
+   const [activeFilters, setActiveFilters] = useState<ActiveFilters>(() => {
+@@ -1256,8 +1461,14 @@ export function IssuesWorkspaceRoute({
+         if (field === 'state') {
+           const sId = String(value);
+           const nextState = computeStateSummary(sId, projectStates);
++          mutationSeqRef.current += 1;
++          pendingStatePatchesRef.current.set(targetKey, {
++            state: nextState,
++            seq: mutationSeqRef.current,
++          });
+           return {
+             ...i,
++            state_id: nextState.id,
+             state: nextState,
+           };
+         }
+@@ -1289,9 +1500,12 @@ export function IssuesWorkspaceRoute({
+             patchPayload.wip_override_reason = overrideReason;
+           }
+           void patchProjectIssue(targetKey, patchPayload).catch((err: unknown) => {
++            pendingStatePatchesRef.current.delete(targetKey);
+             if (prevState) {
+               setIssues((p) =>
+-                p.map((it) => (it.key === targetKey ? { ...it, state: prevState } : it)),
++                p.map((it) =>
++                  it.key === targetKey ? { ...it, state_id: prevState.id, state: prevState } : it,
++                ),
+               );
+             }
+             const msg = err instanceof Error ? err.message : 'Failed to transition state';
+diff --git a/kanban/workflows/async_gate.py b/kanban/workflows/async_gate.py
+index d1a452164..0de787ca2 100644
+--- a/kanban/workflows/async_gate.py
++++ b/kanban/workflows/async_gate.py
+@@ -27,13 +27,19 @@ from database.models.workflow import (
+     WorkflowTransitionExecution,
+     WorkflowTransitionHook,
+ )
+-from database.outbox.broker import enqueue_outbox_event
++from database.outbox.broker import MAX_PAYLOAD_BYTES, enqueue_outbox_event
+ from kanban.api.problems import ProblemException, not_found
+ from kanban.content.normalize import normalize_to_markdown
+ from kanban.security.ephemeral_mcp_tokens import revoke_ephemeral_tokens_by_execution
+ from kanban.security.permissions import Capability, evaluate_capabilities
+ from kanban.security.scrubber import scrub_text
+ from kanban.services.activity import ActivityEventType, record_activity
++from kanban.services.realtime_outbox import (
++    bound_json_ascii_str,
++    compact_outbox_payload,
++    resolve_actor_label,
++    sanitize_actor_label,
++)
+ from kanban.workflows.engine import (
+     TransitionOutcome,
+     compute_issue_toctou_snapshot_digest,
+@@ -90,6 +96,53 @@ async def _resolve_transcript_activity_stats(
+ MAX_VETO_COMMENT_BYTES: Final[int] = 16384
+ MAX_APPROVE_COMMENT_BYTES: Final[int] = 65536
+ MAX_REASON_PREVIEW_CHARS: Final[int] = 280
++_GATE_OUTBOX_STR_CAPS: Final[dict[str, int]] = {
++    "hook_name": 256,
++    "agent_slug": 256,
++    "harness_label": 256,
++    "from_state": 256,
++    "to_state": 256,
++    "to_state_name": 256,
++    "reason_preview": 512,
++    "actor_label": 128,
++}
++
++
++async def _enqueue_gate_outbox_event(  # noqa: PLR0913
++    session: AsyncSession,
++    *,
++    execution: WorkflowTransitionExecution,
++    issue: Issue,
++    topic: GateEventType,
++    activity_event_type: str,
++    project_key: str,
++    issue_key: str,
++    actor_label: str,
++    payload: dict[str, Any],
++) -> None:
++    """Enrich, byte-bound (<= MAX_PAYLOAD_BYTES under ensure_ascii=True), and enqueue gate event."""
++    enriched: dict[str, Any] = {
++        "issue_id": str(issue.id),
++        "issue_key": issue_key,
++        "project_key": project_key,
++        "project_id": str(execution.project_id),
++        "activity_event_type": activity_event_type,
++        "actor_label": sanitize_actor_label(actor_label) or "agent",
++        **payload,
++    }
++    for field_name, max_bytes in _GATE_OUTBOX_STR_CAPS.items():
++        val = enriched.get(field_name)
++        if isinstance(val, str):
++            enriched[field_name] = bound_json_ascii_str(val, max_bytes)
++    bounded = compact_outbox_payload(enriched, max_bytes=MAX_PAYLOAD_BYTES)
++    await enqueue_outbox_event(
++        session=session,
++        workspace_id=execution.workspace_id,
++        project_id=execution.project_id,
++        object_id=issue.id,
++        topic=topic,
++        payload=bounded,
++    )
+ 
+ 
+ def compute_harness_label(agent_def: AgentDefinition | None) -> str:
+@@ -533,16 +586,31 @@ async def _open_next_agent_invocation(  # noqa: PLR0913
+     session.add(next_inv)
+     await session.flush()
+ 
+-    await enqueue_outbox_event(
+-        session=session,
+-        workspace_id=execution.workspace_id,
+-        project_id=execution.project_id,
+-        object_id=issue.id,
++    next_project_key = project.identifier if project else ""
++    next_issue_key = (
++        f"{next_project_key}-{issue.sequence_id}" if next_project_key else str(issue.id)
++    )
++    next_to_state = await session.get(WorkflowState, execution.to_state_id)
++    next_actor_label = await resolve_actor_label(session, execution.invoking_principal_id)
++    await _enqueue_gate_outbox_event(
++        session,
++        execution=execution,
++        issue=issue,
+         topic=GateEventType.DISPATCH,
++        activity_event_type="GATE_DISPATCH",
++        project_key=next_project_key,
++        issue_key=next_issue_key,
++        actor_label=next_actor_label,
+         payload={
+             "execution_id": str(execution.id),
+             "hook_id": str(next_hook.id),
++            "hook_name": next_hook.name,
+             "agent_definition_id": str(next_hook.agent_definition_id),
++            "agent_slug": next_agent_def.slug if next_agent_def else "agent",
++            "from_state_id": str(execution.from_state_id),
++            "to_state_id": str(execution.to_state_id),
++            "to_state": next_to_state.name if next_to_state else "",
++            "to_state_name": next_to_state.name if next_to_state else "",
+             "deadline_at": next_deadline.isoformat(),
+         },
+     )
+@@ -643,36 +711,50 @@ class AgentGateDispatcher:
+         harness_label = compute_harness_label(agent_def)
+ 
+         # 7. Insert outbox events: workflow.gate.dispatch and workflow.gate.pending
+-        await enqueue_outbox_event(
+-            session=session,
+-            workspace_id=execution.workspace_id,
+-            project_id=execution.project_id,
+-            object_id=issue.id,
++        dispatch_project_key = project.identifier if project else ""
++        dispatch_actor_label = await resolve_actor_label(session, execution.invoking_principal_id)
++        to_state_name = to_state.name if to_state else ""
++        await _enqueue_gate_outbox_event(
++            session,
++            execution=execution,
++            issue=issue,
+             topic=GateEventType.DISPATCH,
++            activity_event_type="GATE_DISPATCH",
++            project_key=dispatch_project_key,
++            issue_key=issue_key,
++            actor_label=dispatch_actor_label,
+             payload={
+                 "execution_id": str(execution.id),
+                 "hook_id": str(first_hook.id),
++                "hook_name": first_hook.name,
+                 "agent_definition_id": str(first_hook.agent_definition_id),
++                "agent_slug": agent_slug,
++                "from_state_id": str(execution.from_state_id),
++                "to_state_id": str(execution.to_state_id),
++                "to_state": to_state_name,
++                "to_state_name": to_state_name,
+                 "deadline_at": deadline_at.isoformat(),
+             },
+         )
+ 
+-        await enqueue_outbox_event(
+-            session=session,
+-            workspace_id=execution.workspace_id,
+-            project_id=execution.project_id,
+-            object_id=issue.id,
++        await _enqueue_gate_outbox_event(
++            session,
++            execution=execution,
++            issue=issue,
+             topic=GateEventType.PENDING,
++            activity_event_type=ActivityEventType.GATE_PENDING.value,
++            project_key=dispatch_project_key,
++            issue_key=issue_key,
++            actor_label=dispatch_actor_label,
+             payload={
+-                "issue_id": str(issue.id),
+-                "issue_key": issue_key,
+                 "execution_id": str(execution.id),
+                 "hook_name": first_hook.name,
+                 "agent_slug": agent_slug,
+                 "harness_kind": harness_kind,
+                 "harness_label": harness_label,
+                 "from_state": from_state.name if from_state else "",
+-                "to_state": to_state.name if to_state else "",
++                "to_state": to_state_name,
++                "to_state_name": to_state_name,
+                 "from_state_id": str(execution.from_state_id),
+                 "to_state_id": str(execution.to_state_id),
+                 "started_at": now.isoformat(),
+@@ -1082,15 +1164,22 @@ class GateCoordinator:
+                 )
+ 
+             # Emit workflow.gate.rejected outbox event
+-            await enqueue_outbox_event(
+-                session=session,
+-                workspace_id=execution.workspace_id,
+-                project_id=execution.project_id,
+-                object_id=issue.id,
++            reject_project_key = project.identifier if project else ""
++            reject_actor_label = (
++                await resolve_actor_label(session, agent_def.principal_id)
++                if agent_def and agent_def.principal_id is not None
++                else agent_slug
++            )
++            await _enqueue_gate_outbox_event(
++                session,
++                execution=execution,
++                issue=issue,
+                 topic=GateEventType.REJECTED,
++                activity_event_type=ActivityEventType.GATE_REJECTED.value,
++                project_key=reject_project_key,
++                issue_key=issue_key,
++                actor_label=reject_actor_label,
+                 payload={
+-                    "issue_id": str(issue.id),
+-                    "issue_key": issue_key,
+                     "execution_id": str(execution.id),
+                     "hook_name": hook.name,
+                     "agent_slug": agent_slug,
+@@ -1098,6 +1187,7 @@ class GateCoordinator:
+                     "harness_label": harness_label,
+                     "from_state": from_name,
+                     "to_state": to_name,
++                    "to_state_name": to_name,
+                     "from_state_id": str(execution.from_state_id),
+                     "to_state_id": str(execution.to_state_id),
+                     "started_at": execution.created_at.isoformat(),
+@@ -1196,15 +1286,18 @@ class GateCoordinator:
+                 )
+ 
+             # Emit workflow.gate.cancelled outbox event
+-            await enqueue_outbox_event(
+-                session=session,
+-                workspace_id=execution.workspace_id,
+-                project_id=execution.project_id,
+-                object_id=issue.id,
++            stale_project_key = project.identifier if project else ""
++            stale_actor_label = await resolve_actor_label(session, execution.invoking_principal_id)
++            await _enqueue_gate_outbox_event(
++                session,
++                execution=execution,
++                issue=issue,
+                 topic=GateEventType.CANCELLED,
++                activity_event_type=ActivityEventType.GATE_CANCELLED.value,
++                project_key=stale_project_key,
++                issue_key=issue_key,
++                actor_label=stale_actor_label,
+                 payload={
+-                    "issue_id": str(issue.id),
+-                    "issue_key": issue_key,
+                     "execution_id": str(execution.id),
+                     "hook_name": hook.name,
+                     "agent_slug": agent_slug,
+@@ -1212,6 +1305,9 @@ class GateCoordinator:
+                     "harness_label": harness_label,
+                     "from_state": from_name,
+                     "to_state": to_name,
++                    "to_state_name": to_name,
++                    "from_state_id": str(execution.from_state_id),
++                    "to_state_id": str(execution.to_state_id),
+                     "started_at": execution.created_at.isoformat(),
+                     "completed_at": now.isoformat(),
+                     "reason_preview": "STALE_SNAPSHOT: Issue modified concurrently",
+@@ -1427,15 +1523,22 @@ class GateCoordinator:
+             )
+ 
+         # Emit workflow.gate.approved outbox event
+-        await enqueue_outbox_event(
+-            session=session,
+-            workspace_id=execution.workspace_id,
+-            project_id=execution.project_id,
+-            object_id=issue.id,
++        approve_project_key = project.identifier if project else ""
++        approve_actor_label = (
++            await resolve_actor_label(session, agent_def.principal_id)
++            if agent_def and agent_def.principal_id is not None
++            else agent_slug
++        )
++        await _enqueue_gate_outbox_event(
++            session,
++            execution=execution,
++            issue=issue,
+             topic=GateEventType.APPROVED,
++            activity_event_type=ActivityEventType.GATE_APPROVED.value,
++            project_key=approve_project_key,
++            issue_key=issue_key,
++            actor_label=approve_actor_label,
+             payload={
+-                "issue_id": str(issue.id),
+-                "issue_key": issue_key,
+                 "execution_id": str(execution.id),
+                 "hook_name": hook.name,
+                 "agent_slug": agent_slug,
+@@ -1443,12 +1546,14 @@ class GateCoordinator:
+                 "harness_label": harness_label,
+                 "from_state": from_name,
+                 "to_state": to_name,
++                "to_state_name": to_name,
+                 "from_state_id": str(execution.from_state_id),
+                 "to_state_id": str(execution.to_state_id),
+                 "started_at": execution.created_at.isoformat(),
+                 "completed_at": now.isoformat(),
+                 "latency_ms": decision.latency_ms,
+                 "verdict_sha256": verdict_hex,
++                "reason_preview": reason_preview,
+             },
+         )
+ 
+@@ -1765,15 +1870,27 @@ class GateCoordinator:
+             )
+ 
+         outbox_topic = GateEventType.TIMED_OUT if is_timeout else GateEventType.REJECTED
+-        await enqueue_outbox_event(
+-            session=session,
+-            workspace_id=execution.workspace_id,
+-            project_id=execution.project_id,
+-            object_id=issue.id,
++        fail_project_key = project.identifier if project else ""
++        fail_actor_label = (
++            await resolve_actor_label(session, agent_def.principal_id)
++            if agent_def and agent_def.principal_id is not None
++            else agent_slug
++        )
++        fail_activity_type = (
++            ActivityEventType.GATE_TIMED_OUT.value
++            if is_timeout
++            else ActivityEventType.GATE_REJECTED.value
++        )
++        await _enqueue_gate_outbox_event(
++            session,
++            execution=execution,
++            issue=issue,
+             topic=outbox_topic,
++            activity_event_type=fail_activity_type,
++            project_key=fail_project_key,
++            issue_key=issue_key,
++            actor_label=fail_actor_label,
+             payload={
+-                "issue_id": str(issue.id),
+-                "issue_key": issue_key,
+                 "execution_id": str(execution.id),
+                 "hook_name": hook.name,
+                 "agent_slug": agent_slug,
+@@ -1781,9 +1898,12 @@ class GateCoordinator:
+                 "harness_label": harness_label,
+                 "from_state": from_name,
+                 "to_state": to_name,
++                "to_state_name": to_name,
++                "from_state_id": str(execution.from_state_id),
++                "to_state_id": str(execution.to_state_id),
+                 "started_at": execution.created_at.isoformat(),
+                 "completed_at": now.isoformat(),
+-                "reason_preview": reason_text[:MAX_REASON_PREVIEW_CHARS],
++                "reason_preview": format_reason_preview(reason_text),
+             },
+         )
+ 
+@@ -1868,19 +1988,39 @@ class GateCoordinator:
+             },
+         )
+ 
+-        await enqueue_outbox_event(
+-            session=session,
+-            workspace_id=execution.workspace_id,
+-            project_id=execution.project_id,
+-            object_id=issue.id,
++        cancel_hook = (
++            await session.get(WorkflowTransitionHook, inv.hook_id) if inv is not None else None
++        )
++        cancel_agent_def = (
++            await session.get(AgentDefinition, cancel_hook.agent_definition_id)
++            if cancel_hook and cancel_hook.agent_definition_id
++            else None
++        )
++        cancel_project_key = project.identifier if project else ""
++        cancel_actor_label = await resolve_actor_label(session, actor.principal_id)
++        cancel_to_name = to_state.name if to_state else ""
++        await _enqueue_gate_outbox_event(
++            session,
++            execution=execution,
++            issue=issue,
+             topic=GateEventType.CANCELLED,
++            activity_event_type=ActivityEventType.GATE_CANCELLED.value,
++            project_key=cancel_project_key,
++            issue_key=issue_key,
++            actor_label=cancel_actor_label,
+             payload={
+-                "issue_id": str(issue.id),
+-                "issue_key": issue_key,
+                 "execution_id": str(execution.id),
+-                "hook_name": inv.hook_kind if inv else "agent_gate",
++                "hook_name": cancel_hook.name if cancel_hook else "agent_gate",
++                "agent_slug": cancel_agent_def.slug if cancel_agent_def else "agent",
++                "harness_kind": (
++                    cancel_agent_def.harness_kind if cancel_agent_def else "in_app_sdk"
++                ),
++                "harness_label": compute_harness_label(cancel_agent_def),
+                 "from_state": from_state.name if from_state else "",
+-                "to_state": to_state.name if to_state else "",
++                "to_state": cancel_to_name,
++                "to_state_name": cancel_to_name,
++                "from_state_id": str(execution.from_state_id),
++                "to_state_id": str(execution.to_state_id),
+                 "started_at": execution.created_at.isoformat(),
+                 "completed_at": now.isoformat(),
+                 "reason_preview": "Cancelled by operator",

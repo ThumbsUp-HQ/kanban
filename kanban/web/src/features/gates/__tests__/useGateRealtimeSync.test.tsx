@@ -2,17 +2,24 @@
 // Apache-2.0 License. See LICENSE for details.
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { renderHook, act } from '@testing-library/react';
+import { render, renderHook, act, waitFor, screen } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import {
   useGateRealtimeSync,
   handleGateEvent,
   cancelGateTransitionApi,
+  updateBoardIssueWithGate,
+  inferStateGroup,
 } from '../useGateRealtimeSync';
 import type { WorkflowGateEventPayload } from '../types';
 import type { BoardIssue } from '../../board/boardApi';
 import type { IssueDetail } from '../../drawer/slots';
 import type { ActivityResponse } from '../../activity/activityApi';
+import {
+  IssuesWorkspaceRoute,
+  shouldProcessIssueUpdatedEvent,
+} from '../../views/viewRegistry';
+import type { IssueItem } from '../../views/viewsApi';
 import { qk } from '../../../api/queryKeys';
 import * as clientModule from '../../../api/client';
 
@@ -706,6 +713,367 @@ describe('useGateRealtimeSync & handleGateEvent (KB-P5-25)', () => {
           params: { execution_id: 'exec-abc' },
         }),
       );
+    });
+  });
+
+  describe('KAN-919 resolveSyncedState real workflow group resolution', () => {
+    it('preserves completed group for Done even when cachedStates is absent', () => {
+      const issue: BoardIssue = {
+        id: 'issue-done-1',
+        key: 'KAN-42',
+        summary: 'Ship realtime fix',
+        state_id: 'state-in-review',
+        state: { id: 'state-in-review', name: 'In Review', group: 'started', color_hex: null },
+        board_rank: '0|hzzzzz:',
+      };
+
+      const updated = updateBoardIssueWithGate(issue, 'workflow.gate.approved', {
+        issue_key: 'KAN-42',
+        execution_id: 'exec-done',
+        hook_name: 'rc-gate',
+        to_state: 'Done',
+        to_state_id: 'state-done',
+      });
+      expect(updated.state?.id).toBe('state-done');
+      expect(updated.state?.name).toBe('Done');
+      expect(updated.state?.group).toBe('completed');
+
+      expect(inferStateGroup('')).toBe('started');
+      expect(inferStateGroup('UnrecognizedCustomState', 'backlog')).toBe('backlog');
+      expect(inferStateGroup('Cancelled')).toBe('cancelled');
+      expect(inferStateGroup('Backlog')).toBe('backlog');
+      expect(inferStateGroup('To Do')).toBe('unstarted');
+
+      // Name-fallback match in cachedStates + no-state IssueDetail + no-hyphen issue_key
+      const namedStates = [{ id: 'st-x', name: 'Shipped', group: 'completed' }];
+      const boardIssue: BoardIssue = {
+        id: 'i-named',
+        key: 'NOHYPHEN',
+        summary: 'Named match',
+        state_id: 'st-old',
+        board_rank: '0|hzzzzz:',
+      };
+      const matchedByName = updateBoardIssueWithGate(
+        boardIssue,
+        'workflow.gate.approved',
+        {
+          issue_key: 'NOHYPHEN',
+          execution_id: 'exec-named',
+          hook_name: 'gate',
+          to_state: 'Shipped',
+          to_state_id: 'st-different-id',
+        },
+        namedStates,
+      );
+      expect(matchedByName.state?.id).toBe('st-x');
+      expect(matchedByName.state?.group).toBe('completed');
+
+      queryClient.setQueryData<IssueDetail>(qk.issue('NOHYPHEN'), {
+        key: 'NOHYPHEN',
+        project_key: 'KAN',
+        summary: 'No initial state',
+      });
+      handleGateEvent(
+        'workflow.gate.pending',
+        {
+          issue_key: 'NOHYPHEN',
+          execution_id: 'exec-no-state',
+          hook_name: 'gate',
+          to_state: 'In Review',
+          to_state_id: 'st-rev',
+        },
+        queryClient,
+      );
+      expect(queryClient.getQueryData<IssueDetail>(qk.issue('NOHYPHEN'))?.state?.group).toBe('started');
+    });
+
+    it('resolves exact state group from cached project states on Backlog -> Todo approval and IssueDetail', () => {
+      const states = [
+        { id: 'st-backlog', name: 'Backlog', group: 'backlog', color_hex: '#888888' },
+        { id: 'st-todo', name: 'Ready For Dev', group: 'unstarted', color_hex: '#3b82f6' },
+        { id: 'st-cancel', name: 'Archived', group: 'cancelled', color_hex: '#ef4444' },
+      ];
+      queryClient.setQueryData(['states', 'KAN'], states);
+      queryClient.setQueryData(qk.issues('KAN', {}), [
+        {
+          id: 'i-99',
+          key: 'KAN-99',
+          summary: 'Triage item',
+          state_id: 'st-backlog',
+          state: { id: 'st-backlog', name: 'Backlog', group: 'backlog' },
+          board_rank: '0|hzzzzz:',
+        },
+      ]);
+      queryClient.setQueryData<IssueDetail>(qk.issue('KAN-99'), {
+        key: 'KAN-99',
+        project_key: 'KAN',
+        summary: 'Triage item',
+        state: { id: 'st-backlog', name: 'Backlog', group: 'backlog' },
+      });
+
+      handleGateEvent(
+        'workflow.gate.approved',
+        {
+          issue_key: 'KAN-99',
+          execution_id: 'exec-triage',
+          hook_name: 'triage-gate',
+          from_state: 'Backlog',
+          from_state_id: 'st-backlog',
+          to_state: 'Ready For Dev',
+          to_state_id: 'st-todo',
+        },
+        queryClient,
+        { projectKey: 'KAN' },
+      );
+
+      const boardAfter = queryClient.getQueryData<BoardIssue[]>(qk.issues('KAN', {}));
+      expect(boardAfter?.[0]?.state?.group).toBe('unstarted');
+      expect(boardAfter?.[0]?.state?.name).toBe('Ready For Dev');
+
+      const detailAfter = queryClient.getQueryData<IssueDetail>(qk.issue('KAN-99'));
+      expect(detailAfter?.state?.group).toBe('unstarted');
+      expect(detailAfter?.state?.name).toBe('Ready For Dev');
+
+      // Fallback via qk.project(projectKey).states when ['states', projectKey] is absent
+      queryClient.removeQueries({ queryKey: ['states', 'KAN'] });
+      queryClient.setQueryData(qk.project('KAN'), { states });
+      handleGateEvent(
+        'workflow.gate.rejected',
+        {
+          issue_key: 'KAN-99',
+          execution_id: 'exec-triage-2',
+          hook_name: 'triage-gate',
+          from_state: 'Archived',
+          from_state_id: 'st-cancel',
+        },
+        queryClient,
+        { projectKey: 'KAN' },
+      );
+      const boardRejected = queryClient.getQueryData<BoardIssue[]>(qk.issues('KAN', {}));
+      expect(boardRejected?.[0]?.state?.group).toBe('cancelled');
+    });
+  });
+
+  describe('KAN-919 IssuesWorkspaceRoute lock-and-trailing-refresh, immediate move, and project filter', () => {
+    const originalFetch = globalThis.fetch;
+
+    afterEach(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    it('filters cross-project kb:issue-updated events while allowing resync_required', () => {
+      expect(
+        shouldProcessIssueUpdatedEvent(
+          new CustomEvent('kb:issue-updated', {
+            detail: { issue_key: 'OTHER-1', project_key: 'OTHER', topic: 'issue.updated' },
+          }),
+          'KAN',
+        ),
+      ).toBe(false);
+
+      expect(
+        shouldProcessIssueUpdatedEvent(
+          new CustomEvent('kb:issue-updated', {
+            detail: { issue_key: 'KAN-1', project_key: 'KAN', topic: 'comment.created' },
+          }),
+          'KAN',
+        ),
+      ).toBe(true);
+
+      expect(
+        shouldProcessIssueUpdatedEvent(
+          new CustomEvent('kb:issue-updated', {
+            detail: { resync_required: true, topic: 'resync_required' },
+          }),
+          'KAN',
+        ),
+      ).toBe(true);
+    });
+
+    it('never aborts in-flight fetch on 9-event burst, fires exactly 1 trailing refresh, moves card immediately, and ignores cross-project events', async () => {
+      window.history.pushState({}, '', '/projects/KAN/issues?layout=board');
+      const statesPayload = [
+        { id: 's-backlog', name: 'Backlog', group: 'backlog', sort_order: 10 },
+        { id: 's-done', name: 'Done', group: 'completed', sort_order: 20 },
+      ];
+      let releaseMidRefreshFetch: (() => void) | null = null;
+      let issuesFetchCount = 0;
+      const observedSignals: AbortSignal[] = [];
+
+      const initialServerItems = [
+        {
+          id: 'iss-1',
+          key: 'KAN-1',
+          summary: 'Lock and trailing refresh test card',
+          state: { id: 's-backlog', name: 'Backlog', group: 'backlog' },
+          priority: { slug: 'medium', label: 'Medium' },
+        },
+      ];
+      const updatedServerItems = [
+        {
+          id: 'iss-1',
+          key: 'KAN-1',
+          summary: 'Lock and trailing refresh test card',
+          state: { id: 's-done', name: 'Done', group: 'completed' },
+          priority: { slug: 'medium', label: 'Medium' },
+        },
+      ];
+
+      globalThis.fetch = vi.fn().mockImplementation(
+        (input: string | URL | Request, init?: RequestInit) => {
+          const url =
+            typeof input === 'string'
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url;
+          if (url.endsWith('/states')) {
+            return Promise.resolve({
+              ok: true,
+              json: () => Promise.resolve({ items: statesPayload }),
+            });
+          }
+          if (!url.includes('/issues')) {
+            return Promise.resolve({
+              ok: true,
+              json: () => Promise.resolve({ items: [], states: statesPayload }),
+            });
+          }
+          issuesFetchCount += 1;
+          if (init?.signal) {
+            observedSignals.push(init.signal);
+          }
+          if (issuesFetchCount === 2) {
+            return new Promise((resolve) => {
+              releaseMidRefreshFetch = () => {
+                resolve({
+                  ok: true,
+                  json: () =>
+                    Promise.resolve({
+                      items: initialServerItems,
+                      next_cursor: null,
+                      total: 1,
+                    }),
+                });
+              };
+            });
+          }
+          return Promise.resolve({
+            ok: true,
+            json: () =>
+              Promise.resolve({
+                items: issuesFetchCount >= 3 ? updatedServerItems : initialServerItems,
+                next_cursor: null,
+                total: 1,
+              }),
+          });
+        },
+      );
+
+      render(
+        <IssuesWorkspaceRoute
+          projectKey="KAN"
+          initialLayout="board"
+          queryClient={queryClient}
+        />,
+      );
+
+      // Wait for initial board load to settle in Backlog
+      await waitFor(() => {
+        expect(issuesFetchCount).toBe(1);
+        expect(screen.getByLabelText('Backlog lane, 1 issues')).toBeDefined();
+      });
+
+      // Start an in-flight refresh (#2) that returns stale Backlog
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent('kb:issue-updated', {
+            detail: {
+              issue_key: 'KAN-1',
+              project_key: 'KAN',
+              topic: 'issue.updated',
+            },
+          }),
+        );
+      });
+
+      await waitFor(() => {
+        expect(issuesFetchCount).toBe(2);
+        expect(releaseMidRefreshFetch).not.toBeNull();
+      });
+
+      // Cross-project event during in-flight fetch must be ignored (does not schedule trailing refresh)
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent('kb:issue-updated', {
+            detail: {
+              issue_key: 'OTHER-9',
+              project_key: 'OTHER',
+              topic: 'issue.transitioned',
+              to_state_id: 's-done',
+              to_state_name: 'Done',
+            },
+          }),
+        );
+      });
+
+      // 9-event burst mid-refresh (including immediate state transition on KAN-1)
+      act(() => {
+        for (let i = 0; i < 8; i += 1) {
+          window.dispatchEvent(
+            new CustomEvent('kb:issue-updated', {
+              detail: {
+                issue_key: 'KAN-1',
+                project_key: 'KAN',
+                topic: i % 2 === 0 ? 'comment.created' : 'link.created',
+                activity_event_type: i % 2 === 0 ? 'COMMENT_CREATED' : 'LINK_CREATED',
+                actor_label: '@maya',
+              },
+            }),
+          );
+        }
+        window.dispatchEvent(
+          new CustomEvent('kb:issue-updated', {
+            detail: {
+              issue_key: 'KAN-1',
+              project_key: 'KAN',
+              topic: 'issue.transitioned',
+              activity_event_type: 'ISSUE_STATE_CHANGED',
+              to_state_id: 's-done',
+              to_state_name: 'Done',
+              actor_label: '@maya',
+            },
+          }),
+        );
+      });
+
+      // Zero abort-thrashing during the 9-event burst, and immediate local state move
+      expect(observedSignals.every((s) => !s.aborted)).toBe(true);
+      expect(issuesFetchCount).toBe(2);
+      const immediateState = queryClient.getQueryData<IssueItem[]>(qk.issues('KAN', {}));
+      expect(immediateState?.[0]?.state.id).toBe('s-done');
+      expect(immediateState?.[0]?.state.group).toBe('completed');
+      await waitFor(() => {
+        expect(screen.getByLabelText('Done lane, 1 issues')).toBeDefined();
+        expect(screen.getByLabelText('Backlog lane, 0 issues')).toBeDefined();
+      });
+
+      // Complete the in-flight refresh (#2, returning stale Backlog)
+      await act(async () => {
+        releaseMidRefreshFetch?.();
+        await Promise.resolve();
+      });
+
+      // Pending patch prevents ping-pong back to Backlog, and exactly 1 trailing refresh (#3) executes
+      await waitFor(() => {
+        expect(issuesFetchCount).toBe(3);
+      });
+      expect(observedSignals.every((s) => !s.aborted)).toBe(true);
+
+      const cachedAfter = queryClient.getQueryData<IssueItem[]>(qk.issues('KAN', {}));
+      expect(cachedAfter?.[0]?.state.id).toBe('s-done');
+      expect(cachedAfter?.[0]?.state.group).toBe('completed');
+      expect(screen.getByLabelText('Done lane, 1 issues')).toBeDefined();
     });
   });
 });

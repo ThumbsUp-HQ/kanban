@@ -41,36 +41,93 @@ export interface CachedStateLike {
   color_hex?: string | null | undefined;
 }
 
+type StateGroup = NonNullable<BoardIssue['state']>['group'];
+
+const STATE_GROUP_ALIASES: readonly [RegExp, StateGroup][] = [
+  [/\b(done|completed|complete|closed|resolved|finished|shipped)\b/i, 'completed'],
+  [/\b(cancel|cancelled|canceled|wontfix|duplicate|archived)\b/i, 'cancelled'],
+  [/\b(backlog|triage|icebox)\b/i, 'backlog'],
+  [/\b(todo|to[\s_-]?do|open|unstarted|ready|planned)\b/i, 'unstarted'],
+  [/\b(in[\s_-]?progress|in[\s_-]?review|started|doing|review|testing|qa|active)\b/i, 'started'],
+];
+
+export function inferStateGroup(
+  stateNameOrId?: string,
+  fallbackGroup: StateGroup = 'started',
+): StateGroup {
+  if (!stateNameOrId) {
+    return fallbackGroup;
+  }
+  const normalized = stateNameOrId.replace(/[_-]+/g, ' ').trim();
+  for (const [pattern, group] of STATE_GROUP_ALIASES) {
+    if (pattern.test(normalized)) {
+      return group;
+    }
+  }
+  return fallbackGroup;
+}
+
+function resolveCachedStatesForProject(
+  queryClient: QueryClient,
+  projectKey?: string,
+  issueKey?: string,
+): CachedStateLike[] | undefined {
+  const effectiveProjectKey =
+    projectKey ?? (issueKey?.includes('-') ? issueKey.split('-', 1)[0] : undefined);
+  if (!effectiveProjectKey) {
+    return undefined;
+  }
+  const directStates = queryClient.getQueryData<CachedStateLike[]>(['states', effectiveProjectKey]);
+  if (directStates && directStates.length > 0) {
+    return directStates;
+  }
+  const projectData = queryClient.getQueryData<{ states?: CachedStateLike[] }>(
+    qk.project(effectiveProjectKey),
+  );
+  if (projectData?.states && projectData.states.length > 0) {
+    return projectData.states;
+  }
+  return undefined;
+}
+
 function resolveSyncedState(
-  issue: BoardIssue,
+  issue: Pick<BoardIssue, 'state'>,
   stateId: string,
   fallbackName?: string,
   cachedStates?: CachedStateLike[],
 ): BoardIssue['state'] {
   if (cachedStates && cachedStates.length > 0) {
-    const matched = cachedStates.find((s) => s.id === stateId);
+    const normalizedFallback = fallbackName?.trim().toLowerCase();
+    const matched =
+      cachedStates.find((s) => s.id === stateId) ??
+      (normalizedFallback
+        ? cachedStates.find((s) => s.name?.trim().toLowerCase() === normalizedFallback)
+        : undefined);
     if (matched) {
+      const resolvedName = matched.name ?? fallbackName ?? '';
       return {
         id: matched.id,
-        name: matched.name ?? fallbackName ?? '',
-        group: (matched.group ?? 'started') as NonNullable<BoardIssue['state']>['group'],
+        name: resolvedName,
+        group: (matched.group ?? inferStateGroup(resolvedName || matched.id)) as StateGroup,
         color_hex: matched.color_hex ?? null,
       };
     }
   }
   if (issue.state) {
+    const sameState = issue.state.id === stateId;
+    const resolvedName = fallbackName ?? (sameState ? issue.state.name : '');
     return {
       id: stateId,
-      name: fallbackName ?? (issue.state.id === stateId ? issue.state.name : ''),
-      group: issue.state.id === stateId ? issue.state.group : 'started',
-      color_hex: issue.state.id === stateId ? issue.state.color_hex : null,
+      name: resolvedName,
+      group: sameState ? issue.state.group : inferStateGroup(resolvedName || stateId),
+      color_hex: sameState ? issue.state.color_hex : null,
     };
   }
   if (fallbackName) {
     return {
       id: stateId,
       name: fallbackName,
-      group: 'started' as NonNullable<BoardIssue['state']>['group'],
+      group: inferStateGroup(fallbackName),
       color_hex: null,
     };
   }
@@ -191,6 +248,8 @@ export function handleGateEvent(
   const { issue_key } = payload;
   if (!issue_key) return;
 
+  const cachedStates = resolveCachedStatesForProject(queryClient, options.projectKey, issue_key);
+
   // 1. Update Board / Issues List caches
   queryClient.setQueriesData<unknown>(
     {
@@ -202,7 +261,9 @@ export function handleGateEvent(
       if (!oldData) return oldData;
       if (Array.isArray(oldData)) {
         return oldData.map((item: BoardIssue) =>
-          item.key === issue_key ? updateBoardIssueWithGate(item, eventType, payload) : item,
+          item.key === issue_key
+            ? updateBoardIssueWithGate(item, eventType, payload, cachedStates)
+            : item,
         );
       }
       if (typeof oldData === 'object' && 'items' in oldData && Array.isArray((oldData as { items: unknown[] }).items)) {
@@ -210,7 +271,9 @@ export function handleGateEvent(
         return {
           ...obj,
           items: obj.items.map((item) =>
-            item.key === issue_key ? updateBoardIssueWithGate(item, eventType, payload) : item,
+            item.key === issue_key
+              ? updateBoardIssueWithGate(item, eventType, payload, cachedStates)
+              : item,
           ),
         };
       }
@@ -221,6 +284,16 @@ export function handleGateEvent(
   // 2. Update single issue detail cache
   queryClient.setQueryData<IssueDetail>(qk.issue(issue_key), (oldIssue) => {
     if (!oldIssue) return oldIssue;
+    const oldStateAdapter: Pick<BoardIssue, 'state'> = {
+      state: oldIssue.state?.id
+        ? {
+            id: oldIssue.state.id,
+            name: oldIssue.state.name,
+            group: oldIssue.state.group as StateGroup,
+            color_hex: oldIssue.state.color_hex ?? null,
+          }
+        : undefined,
+    };
     if (eventType === 'workflow.gate.pending' || eventType === 'gate.pending') {
       const pendingGate: PendingGateInfo = {
         execution_id: payload.execution_id,
@@ -236,20 +309,24 @@ export function handleGateEvent(
         from_state_id: payload.from_state_id,
         to_state_id: payload.to_state_id,
       };
+      const targetStateId = payload.to_state_id ?? oldIssue.state?.id;
+      const nextState =
+        (payload.to_state || payload.to_state_id) && targetStateId
+          ? resolveSyncedState(oldStateAdapter, targetStateId, payload.to_state, cachedStates)
+          : oldIssue.state;
       return {
         ...oldIssue,
         pending_gate: pendingGate,
         gate_status: 'pending',
-        state: payload.to_state
-          ? {
-              id: payload.to_state_id ?? oldIssue.state?.id,
-              name: payload.to_state,
-              group: 'started',
-            }
-          : oldIssue.state,
+        state: nextState ?? oldIssue.state,
       };
     }
     if (eventType === 'workflow.gate.approved' || eventType === 'gate.approved') {
+      const targetStateId = payload.to_state_id ?? oldIssue.state?.id;
+      const nextState =
+        (payload.to_state || payload.to_state_id) && targetStateId
+          ? resolveSyncedState(oldStateAdapter, targetStateId, payload.to_state, cachedStates)
+          : oldIssue.state;
       return {
         ...oldIssue,
         pending_gate: null,
@@ -261,13 +338,7 @@ export function handleGateEvent(
           verdict_sha256: payload.verdict_sha256,
           completed_at: payload.completed_at ?? new Date().toISOString(),
         },
-        state: payload.to_state
-          ? {
-              id: payload.to_state_id ?? oldIssue.state?.id,
-              name: payload.to_state,
-              group: 'completed',
-            }
-          : oldIssue.state,
+        state: nextState ?? oldIssue.state,
       };
     }
     if (
@@ -285,6 +356,14 @@ export function handleGateEvent(
         payload.from_state_id ?? oldIssue.pending_gate?.from_state_id ?? oldIssue.state?.id;
       const fromStateName =
         payload.from_state ?? oldIssue.pending_gate?.from_state ?? oldIssue.state?.name;
+      const nextState = fromStateId
+        ? resolveSyncedState(
+            oldStateAdapter,
+            fromStateId,
+            fromStateName ?? 'In Progress',
+            cachedStates,
+          )
+        : oldIssue.state;
       return {
         ...oldIssue,
         pending_gate: null,
@@ -297,13 +376,7 @@ export function handleGateEvent(
           audit_comment_id: payload.audit_comment_id,
           completed_at: payload.completed_at ?? new Date().toISOString(),
         },
-        state: fromStateId
-          ? {
-              id: fromStateId,
-              name: fromStateName ?? 'In Progress',
-              group: 'started',
-            }
-          : oldIssue.state,
+        state: nextState ?? oldIssue.state,
       };
     }
     if (eventType === 'workflow.gate.cancelled' || eventType === 'gate.cancelled') {
@@ -311,17 +384,19 @@ export function handleGateEvent(
         payload.from_state_id ?? oldIssue.pending_gate?.from_state_id ?? oldIssue.state?.id;
       const fromStateName =
         payload.from_state ?? oldIssue.pending_gate?.from_state ?? oldIssue.state?.name;
+      const nextState = fromStateId
+        ? resolveSyncedState(
+            oldStateAdapter,
+            fromStateId,
+            fromStateName ?? 'In Progress',
+            cachedStates,
+          )
+        : oldIssue.state;
       return {
         ...oldIssue,
         pending_gate: null,
         gate_status: null,
-        state: fromStateId
-          ? {
-              id: fromStateId,
-              name: fromStateName ?? 'In Progress',
-              group: 'started',
-            }
-          : oldIssue.state,
+        state: nextState ?? oldIssue.state,
       };
     }
     return oldIssue;

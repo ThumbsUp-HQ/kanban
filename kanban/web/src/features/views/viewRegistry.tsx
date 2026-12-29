@@ -77,6 +77,7 @@ import {
 } from './viewsApi';
 import { IssueSurfaceRoot } from '../drawer/IssueSurface';
 import type { PendingGateInfo, LatestGateVerdict } from '../gates/types.ts';
+import { inferStateGroup } from '../gates/useGateRealtimeSync';
 import './filterBulk.css';
 
 // Export all KB-P3-40 and KAN-308 components per Scoped Definition of Done
@@ -234,6 +235,126 @@ function resolveIssueStateSummary(
     };
   }
   return rawState;
+}
+
+function readStringProp(obj: Record<string, unknown> | null, ...keys: string[]): string | undefined {
+  if (!obj) return undefined;
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.length > 0) {
+      return val;
+    }
+  }
+  return undefined;
+}
+
+function asDetailRecord(val: unknown): Record<string, unknown> | null {
+  return val !== null && typeof val === 'object' && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : null;
+}
+
+export function shouldProcessIssueUpdatedEvent(event: Event, projectKey: string): boolean {
+  if (!(event instanceof CustomEvent) || event.detail == null) {
+    return true;
+  }
+  const detail = asDetailRecord(event.detail);
+  if (!detail) {
+    return false;
+  }
+  const payload = asDetailRecord(detail.payload);
+  const topic = readStringProp(detail, 'topic', 'type');
+  if (
+    detail.resync_required === true ||
+    topic === 'resync_required'
+  ) {
+    return true;
+  }
+  const eventProjectKey =
+    readStringProp(detail, 'project_key', 'projectKey') ??
+    readStringProp(payload, 'project_key', 'projectKey');
+  return eventProjectKey === projectKey;
+}
+
+const REVERTING_GATE_TOPICS = new Set<string>([
+  'issue.transition_rejected',
+  'workflow.gate.rejected',
+  'workflow.gate.timed_out',
+  'workflow.gate.cancelled',
+  'workflow.gate.vetoed',
+  'workflow.gate.failed',
+  'gate.rejected',
+  'gate.timed_out',
+  'gate.cancelled',
+  'gate.vetoed',
+  'gate.failed',
+]);
+
+function extractImmediateTransitionPatch(
+  event: Event,
+  states: StateSummary[],
+): { issueKey: string; state: StateSummary } | null {
+  if (!(event instanceof CustomEvent) || event.detail == null) {
+    return null;
+  }
+  const detail = asDetailRecord(event.detail);
+  if (!detail) {
+    return null;
+  }
+  const payload = asDetailRecord(detail.payload);
+  const issueKey =
+    readStringProp(detail, 'issue_key', 'issueKey', 'key') ??
+    readStringProp(payload, 'issue_key', 'issueKey', 'key');
+  if (!issueKey) {
+    return null;
+  }
+  const topic = (readStringProp(detail, 'topic', 'type') ?? '').toLowerCase();
+  const isRevert = REVERTING_GATE_TOPICS.has(topic);
+  const targetStateId = isRevert
+    ? readStringProp(detail, 'from_state_id', 'fromStateId') ??
+      readStringProp(payload, 'from_state_id', 'fromStateId')
+    : readStringProp(detail, 'to_state_id', 'toStateId') ??
+      readStringProp(payload, 'to_state_id', 'toStateId');
+  const targetStateName = isRevert
+    ? readStringProp(detail, 'from_state_name', 'from_state', 'fromStateName', 'fromState') ??
+      readStringProp(payload, 'from_state_name', 'from_state', 'fromStateName', 'fromState')
+    : readStringProp(detail, 'to_state_name', 'to_state', 'toStateName', 'toState') ??
+      readStringProp(payload, 'to_state_name', 'to_state', 'toStateName', 'toState');
+
+  if (!targetStateId && !targetStateName) {
+    return null;
+  }
+
+  const matched =
+    (targetStateId ? states.find((s) => s.id === targetStateId) : undefined) ??
+    (targetStateName
+      ? states.find((s) => normalizeStateKey(s.name) === normalizeStateKey(targetStateName))
+      : undefined);
+
+  if (matched) {
+    return {
+      issueKey,
+      state: {
+        id: matched.id,
+        name: matched.name,
+        group: matched.group,
+        ...(matched.emoji !== undefined ? { emoji: matched.emoji } : {}),
+        color_hex: matched.color_hex ?? null,
+      },
+    };
+  }
+
+  const fallbackId = targetStateId ?? targetStateName ?? '';
+  const fallbackName = targetStateName ?? targetStateId ?? '';
+  return {
+    issueKey,
+    state: {
+      id: fallbackId,
+      name: fallbackName,
+      group: inferStateGroup(fallbackName || fallbackId, 'started'),
+      color_hex: null,
+    },
+  };
 }
 
 export function computeStateSummary(
@@ -481,6 +602,14 @@ export function IssuesWorkspaceRoute({
   const [projectStates, setProjectStates] = useState<StateSummary[]>(() => {
     return queryClient.getQueryData<StateSummary[]>(['states', projectKey]) ?? [];
   });
+  const projectStatesRef = useRef<StateSummary[]>(projectStates);
+  useEffect(() => {
+    projectStatesRef.current = projectStates;
+  }, [projectStates]);
+  const pendingStatePatchesRef = useRef<Map<string, { state: StateSummary; seq: number }>>(
+    new Map(),
+  );
+  const mutationSeqRef = useRef<number>(0);
 
   const issues = useMemo(
     () => issuesQuery.data ?? initialIssues ?? [],
@@ -572,11 +701,52 @@ export function IssuesWorkspaceRoute({
       return;
     }
     let active = true;
-    let currentController: AbortController | null = null;
+    let isRefreshing = false;
+    let pendingRefresh = false;
+    const unmountController = new AbortController();
+
+    const applyPendingPatches = (
+      items: IssueItem[],
+      refreshStartSeq: number,
+      pruneOlder: boolean,
+    ): IssueItem[] => {
+      const patches = pendingStatePatchesRef.current;
+      if (patches.size === 0) {
+        return items;
+      }
+      if (pruneOlder) {
+        for (const [key, entry] of patches.entries()) {
+          if (entry.seq <= refreshStartSeq) {
+            patches.delete(key);
+          }
+        }
+      }
+      if (patches.size === 0) {
+        return items;
+      }
+      return items.map((item) => {
+        const patch = patches.get(item.key);
+        if (!patch || patch.seq <= refreshStartSeq) {
+          return item;
+        }
+        return {
+          ...item,
+          state_id: patch.state.id,
+          state: patch.state,
+        };
+      });
+    };
+
     const refreshLive = (): void => {
-      currentController?.abort();
-      const controller = new AbortController();
-      currentController = controller;
+      if (!active || unmountController.signal.aborted) {
+        return;
+      }
+      if (isRefreshing) {
+        pendingRefresh = true;
+        return;
+      }
+      isRefreshing = true;
+      const refreshStartSeq = mutationSeqRef.current;
       const hasCachedIssues =
         (queryClient.getQueryData<IssueItem[]>(qk.issues(projectKey, {}))?.length ?? 0) > 0;
       if (!hasCachedIssues) {
@@ -584,12 +754,12 @@ export function IssuesWorkspaceRoute({
       }
       void Promise.all([
         fetchStagedProjectIssues(projectKey, {
-          signal: controller.signal,
+          signal: unmountController.signal,
           lod: 'summary',
           onPhase1: (phase1Items, hasMore) => {
-            if (!active || controller.signal.aborted) return;
+            if (!active || unmountController.signal.aborted) return;
             if (!hasCachedIssues) {
-              setIssues(phase1Items);
+              setIssues(applyPendingPatches(phase1Items, refreshStartSeq, false));
               setIsInitialLoading(false);
               if (hasMore) {
                 setIsStagedLoading(true);
@@ -600,28 +770,63 @@ export function IssuesWorkspaceRoute({
         fetchProjectStates(projectKey).catch((): StateSummary[] => []),
       ])
         .then(([issuesRes, statesRes]) => {
-          if (!active || controller.signal.aborted) return;
-          setIssues(issuesRes.items);
+          if (!active || unmountController.signal.aborted) return;
+          setIssues(applyPendingPatches(issuesRes.items, refreshStartSeq, true));
           setIsStagedLoading(false);
           setIsInitialLoading(false);
           if (statesRes.length > 0) {
             queryClient.setQueryData<StateSummary[]>(['states', projectKey], statesRes);
+            projectStatesRef.current = statesRes;
             setProjectStates(statesRes);
           }
         })
         .catch(() => {
-          if (active && !controller.signal.aborted) {
+          if (active && !unmountController.signal.aborted) {
             setIsStagedLoading(false);
             setIsInitialLoading(false);
           }
+        })
+        .finally(() => {
+          isRefreshing = false;
+          if (active && !unmountController.signal.aborted && pendingRefresh) {
+            pendingRefresh = false;
+            refreshLive();
+          }
         });
     };
+
+    const handleIssueUpdated = (event: Event): void => {
+      if (!shouldProcessIssueUpdatedEvent(event, projectKey)) {
+        return;
+      }
+      const cachedStates =
+        queryClient.getQueryData<StateSummary[]>(['states', projectKey]) ??
+        projectStatesRef.current;
+      const patch = extractImmediateTransitionPatch(event, cachedStates);
+      if (patch) {
+        mutationSeqRef.current += 1;
+        pendingStatePatchesRef.current.set(patch.issueKey, {
+          state: patch.state,
+          seq: mutationSeqRef.current,
+        });
+        setIssues((prev) =>
+          prev.map((item) =>
+            item.key === patch.issueKey
+              ? { ...item, state_id: patch.state.id, state: patch.state }
+              : item,
+          ),
+        );
+      }
+      refreshLive();
+    };
+
     refreshLive();
-    window.addEventListener('kb:issue-updated', refreshLive);
+    window.addEventListener('kb:issue-updated', handleIssueUpdated);
     return () => {
       active = false;
-      currentController?.abort();
-      window.removeEventListener('kb:issue-updated', refreshLive);
+      pendingRefresh = false;
+      unmountController.abort();
+      window.removeEventListener('kb:issue-updated', handleIssueUpdated);
     };
   }, [isLiveMode, projectKey, queryClient, setIssues, setProjectStates]);
   const [activeFilters, setActiveFilters] = useState<ActiveFilters>(() => {
@@ -1256,8 +1461,14 @@ export function IssuesWorkspaceRoute({
         if (field === 'state') {
           const sId = String(value);
           const nextState = computeStateSummary(sId, projectStates);
+          mutationSeqRef.current += 1;
+          pendingStatePatchesRef.current.set(targetKey, {
+            state: nextState,
+            seq: mutationSeqRef.current,
+          });
           return {
             ...i,
+            state_id: nextState.id,
             state: nextState,
           };
         }
@@ -1289,9 +1500,12 @@ export function IssuesWorkspaceRoute({
             patchPayload.wip_override_reason = overrideReason;
           }
           void patchProjectIssue(targetKey, patchPayload).catch((err: unknown) => {
+            pendingStatePatchesRef.current.delete(targetKey);
             if (prevState) {
               setIssues((p) =>
-                p.map((it) => (it.key === targetKey ? { ...it, state: prevState } : it)),
+                p.map((it) =>
+                  it.key === targetKey ? { ...it, state_id: prevState.id, state: prevState } : it,
+                ),
               );
             }
             const msg = err instanceof Error ? err.message : 'Failed to transition state';
