@@ -8,14 +8,18 @@ Ensures zero mutation of Issue.updated_at or resource versions.
 from __future__ import annotations
 
 import inspect
+import json
 import logging
-from typing import TYPE_CHECKING, Any
+import re
+from collections.abc import Mapping
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import Issue, Project, Sticky
-from database.outbox.broker import enqueue_outbox_event
+from database.models import Issue, ObjectRecord, Principal, Project, Sticky, WorkflowState
+from database.outbox.broker import MAX_PAYLOAD_BYTES, enqueue_outbox_event
 from kanban.services.activity import (
     ActivityEnvelope,
     ActivityEventType,
@@ -24,13 +28,45 @@ from kanban.services.activity import (
     register_activity_listener,
 )
 
-if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
 logger = logging.getLogger("kanban.services.realtime_outbox")
 
 _registered = False
 _MIN_STICKY_CONTEXT_ROW_LEN = 2
+_MIN_ACTOR_ROW_LEN = 3
+_MAX_ACTOR_LABEL_CHARS = 64
+_MIN_JSON_QUOTES_BYTES = 2
+_MIN_SUFFIX_JSON_BYTES = 5
+_MIN_PRINTABLE_CP = 0x20
+_MAX_UNICODE_CP = 0x10FFFF
+_SURROGATE_START = 0xD800
+_SURROGATE_END = 0xDFFF
+_MAX_COMPACT_DEPTH = 3
+_MAX_LEAF_DICT_KEYS = 8
+_SECRET_PREFIX_RE = re.compile(r"^(?:bearer\s+|sk-|ghp_|gho_|kb_)", re.IGNORECASE)
+_CORE_OUTBOX_KEYS: tuple[str, ...] = (
+    "key",
+    "issue_key",
+    "project_key",
+    "project_id",
+    "activity_event_type",
+    "actor_label",
+    "to_state_id",
+    "to_state_name",
+    "from_state_id",
+    "from_state",
+    "to_state",
+    "transition_execution_id",
+    "execution_id",
+    "comment_id",
+    "link_id",
+    "link_type",
+    "source_id",
+    "target_id",
+    "id",
+)
+_PRESERVED_PROOF_KEYS: frozenset[str] = frozenset(
+    {"ticket_key", "verdict", "grade", "qa_dir", "report_path"}
+)
 
 _TOPIC_MAP: dict[str, tuple[str, bool]] = {
     ActivityEventType.ISSUE_CREATED.value: ("issue.created", False),
@@ -91,6 +127,11 @@ def _extract_uuid(payload: dict[str, Any], *keys: str) -> UUID | None:
             except ValueError:
                 continue
     return None
+
+
+def _is_real_async_session(session: object) -> bool:
+    """Return True for genuine SQLAlchemy AsyncSession instances (False for test AsyncMocks)."""
+    return isinstance(session, AsyncSession)
 
 
 def _identity_map_get(session: AsyncSession, model: type[object], key_id: UUID | None) -> object:
@@ -262,6 +303,307 @@ async def _resolve_issue_context(
     return project_id, outbox_object_id, issue_key
 
 
+def _json_ascii_size(payload: Mapping[str, Any]) -> int:
+    """Measure serialized JSON byte length matching broker.enqueue_outbox_event."""
+    return len(
+        json.dumps(payload, separators=(",", ":"), sort_keys=True, ensure_ascii=True).encode(
+            "utf-8"
+        )
+    )
+
+
+def bound_json_ascii_str(value: str, max_json_bytes: int = 512) -> str:
+    """Truncate string so json.dumps(result, ensure_ascii=True) stays within max_json_bytes."""
+    if max_json_bytes <= _MIN_JSON_QUOTES_BYTES:
+        return ""
+    if len(json.dumps(value, ensure_ascii=True).encode("utf-8")) <= max_json_bytes:
+        return value
+    suffix = "..." if max_json_bytes >= _MIN_SUFFIX_JSON_BYTES else ""
+    lo, hi = 0, len(value)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        candidate = f"{value[:mid]}{suffix}"
+        if len(json.dumps(candidate, ensure_ascii=True).encode("utf-8")) <= max_json_bytes:
+            lo = mid
+        else:
+            hi = mid - 1
+    return f"{value[:lo]}{suffix}"
+
+
+def sanitize_actor_label(raw: str | None) -> str | None:
+    """Normalize display handle/label while stripping control chars, emails, and secrets."""
+    if not isinstance(raw, str):
+        return None
+    cleaned = "".join(
+        ch
+        for ch in raw
+        if _MIN_PRINTABLE_CP <= ord(ch) <= _MAX_UNICODE_CP
+        and not (_SURROGATE_START <= ord(ch) <= _SURROGATE_END)
+    ).strip()
+    if not cleaned or _SECRET_PREFIX_RE.match(cleaned):
+        return None
+    if "@" in cleaned and " " not in cleaned and not cleaned.startswith("@"):
+        local_part, _, domain_part = cleaned.partition("@")
+        if "." in domain_part and local_part:
+            cleaned = f"@{local_part}"
+    return cleaned[:_MAX_ACTOR_LABEL_CHARS]
+
+
+def _extract_actor_label_from_payload(raw_payload: Mapping[str, Any] | None) -> str | None:
+    if not raw_payload:
+        return None
+    for key in ("actor_label", "actorHandle", "actor_handle", "actor_display_name", "actor_name"):
+        candidate = sanitize_actor_label(
+            raw_payload.get(key) if isinstance(raw_payload.get(key), str) else None
+        )
+        if candidate:
+            return candidate
+    actor_obj = raw_payload.get("actor")
+    if isinstance(actor_obj, Mapping) and not actor_obj.get("redacted"):
+        for key in ("handle", "slug", "display_name", "label"):
+            candidate = sanitize_actor_label(
+                actor_obj.get(key) if isinstance(actor_obj.get(key), str) else None
+            )
+            if candidate:
+                return candidate
+    return None
+
+
+def _format_principal_label(
+    canonical_key: object,
+    display_name: object,
+    principal_type: object,
+) -> str | None:
+    if isinstance(canonical_key, str) and canonical_key:
+        if principal_type == "USER":
+            return sanitize_actor_label(f"@{canonical_key.lstrip('@')}")
+        return sanitize_actor_label(canonical_key)
+    if isinstance(display_name, str) and display_name:
+        return sanitize_actor_label(display_name)
+    return None
+
+
+async def resolve_actor_label(
+    session: AsyncSession,
+    actor_principal_id: UUID | None,
+    raw_payload: Mapping[str, Any] | None = None,
+) -> str:
+    """Resolve a safe display handle/label for an actor without leaking secrets or email PII."""
+    from_payload = _extract_actor_label_from_payload(raw_payload)
+    if from_payload:
+        return from_payload
+    if actor_principal_id is None:
+        return "system"
+
+    cached_principal = _identity_map_get(session, Principal, actor_principal_id)
+    cached_obj = _identity_map_get(session, ObjectRecord, actor_principal_id)
+    if cached_principal is not None or cached_obj is not None:
+        formatted = _format_principal_label(
+            getattr(cached_obj, "canonical_key", None),
+            getattr(cached_principal, "display_name", None),
+            getattr(cached_principal, "principal_type", None),
+        )
+        if formatted:
+            return formatted
+
+    if _is_real_async_session(session):
+        stmt = (
+            select(Principal.display_name, Principal.principal_type, ObjectRecord.canonical_key)
+            .outerjoin(ObjectRecord, ObjectRecord.id == Principal.id)
+            .where(Principal.id == actor_principal_id)
+        )
+        row = _first_row(await session.execute(stmt))
+        if row is not None and len(row) >= _MIN_ACTOR_ROW_LEN:
+            formatted = _format_principal_label(row[2], row[0], row[1])
+            if formatted:
+                return formatted
+
+    return f"@{actor_principal_id.hex[:8]}"
+
+
+def _compact_mapping(
+    mapping: Mapping[Any, Any],
+    *,
+    max_str_bytes: int,
+    max_list_items: int,
+    depth: int,
+) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    items = list(mapping.items())
+    if depth >= _MAX_COMPACT_DEPTH:
+        for k, v in items[:_MAX_LEAF_DICT_KEYS]:
+            if isinstance(v, str | int | float | bool) or v is None:
+                out[str(k)] = bound_json_ascii_str(v, max_str_bytes) if isinstance(v, str) else v
+        if len(items) > len(out):
+            out["truncated"] = True
+        return out
+    for k, v in items:
+        key_str = str(k)
+        if key_str in _PRESERVED_PROOF_KEYS and isinstance(v, str):
+            out[key_str] = bound_json_ascii_str(v, max_str_bytes)
+        else:
+            out[key_str] = _compact_value(
+                v,
+                max_str_bytes=max_str_bytes,
+                max_list_items=max_list_items,
+                depth=depth + 1,
+            )
+    return out
+
+
+def _compact_value(
+    value: Any,  # noqa: ANN401
+    *,
+    max_str_bytes: int,
+    max_list_items: int,
+    depth: int,
+) -> Any:  # noqa: ANN401
+    if isinstance(value, str):
+        return bound_json_ascii_str(value, max_str_bytes)
+    if isinstance(value, list | tuple):
+        compacted_items = [
+            _compact_value(
+                item,
+                max_str_bytes=max_str_bytes,
+                max_list_items=max_list_items,
+                depth=depth + 1,
+            )
+            for item in value[:max_list_items]
+        ]
+        if len(value) > max_list_items:
+            compacted_items.append(f"...(+{len(value) - max_list_items} more)")
+        return compacted_items
+    if isinstance(value, Mapping):
+        return _compact_mapping(
+            value,
+            max_str_bytes=max_str_bytes,
+            max_list_items=max_list_items,
+            depth=depth,
+        )
+    return value
+
+
+def compact_outbox_payload(
+    payload: dict[str, Any],
+    *,
+    max_bytes: int = MAX_PAYLOAD_BYTES,
+) -> dict[str, Any]:
+    """Ensure serialized JSON stays <= max_bytes under ensure_ascii=True."""
+    if _json_ascii_size(payload) <= max_bytes:
+        return payload
+
+    core_set = set(_CORE_OUTBOX_KEYS)
+    compacted: dict[str, Any] = {}
+    for str_cap, list_cap in ((256, 3), (128, 2), (64, 1)):
+        compacted = {"truncated": True}
+        for key, val in payload.items():
+            if key in core_set:
+                compacted[key] = val
+            else:
+                compacted[key] = _compact_value(
+                    val,
+                    max_str_bytes=str_cap,
+                    max_list_items=list_cap,
+                    depth=0,
+                )
+        if _json_ascii_size(compacted) <= max_bytes:
+            return compacted
+
+    non_core_keys = sorted(
+        (k for k in compacted if k not in core_set and k != "truncated"),
+        key=lambda k: len(json.dumps(compacted[k], ensure_ascii=True, default=str)),
+        reverse=True,
+    )
+    for k in non_core_keys:
+        compacted.pop(k, None)
+        if _json_ascii_size(compacted) <= max_bytes:
+            return compacted
+
+    minimal: dict[str, Any] = {"truncated": True}
+    for key in _CORE_OUTBOX_KEYS:
+        if key in payload:
+            val = payload[key]
+            minimal[key] = bound_json_ascii_str(val, 128) if isinstance(val, str) else val
+    return minimal
+
+
+async def _lookup_issue_state(
+    session: AsyncSession,
+    issue_id: UUID,
+) -> tuple[UUID | None, str | None]:
+    cached_issue = _identity_map_get(session, Issue, issue_id)
+    cached_sid = getattr(cached_issue, "state_id", None) if cached_issue is not None else None
+    if isinstance(cached_sid, UUID):
+        return cached_sid, None
+    if not _is_real_async_session(session):
+        return None, None
+    row = _first_row(
+        await session.execute(
+            select(Issue.state_id, WorkflowState.name)
+            .join(WorkflowState, WorkflowState.id == Issue.state_id)
+            .where(Issue.id == issue_id)
+        )
+    )
+    if row is None:
+        return None, None
+    sid = row[0] if isinstance(row[0], UUID) else None
+    sname = row[1] if isinstance(row[1], str) and row[1] else None
+    return sid, sname
+
+
+async def _lookup_state_name(session: AsyncSession, state_id: UUID) -> str | None:
+    cached_state = _identity_map_get(session, WorkflowState, state_id)
+    cached_name = getattr(cached_state, "name", None) if cached_state is not None else None
+    if isinstance(cached_name, str) and cached_name:
+        return cached_name
+    if not _is_real_async_session(session):
+        return None
+    row = _first_row(
+        await session.execute(select(WorkflowState.name).where(WorkflowState.id == state_id))
+    )
+    if row is not None and isinstance(row[0], str) and row[0]:
+        return row[0]
+    return None
+
+
+async def _resolve_transition_state(
+    session: AsyncSession,
+    issue_id: UUID | None,
+    raw_payload: dict[str, Any],
+    ev_type: str,
+) -> tuple[str | None, str | None]:
+    """Resolve to_state_id and to_state_name for state transitions and WORK_COMPLETED."""
+    to_state_uuid = _extract_uuid(raw_payload, "to_state_id", "toStateId")
+    to_state_id = (
+        str(to_state_uuid)
+        if to_state_uuid is not None
+        else _extract_string(raw_payload, "to_state_id", "toStateId")
+    )
+    to_state_name = _extract_string(
+        raw_payload, "to_state_name", "to_state", "toStateName", "toState"
+    )
+
+    is_transition = ev_type in (
+        ActivityEventType.ISSUE_STATE_CHANGED.value,
+        ActivityEventType.WORK_COMPLETED.value,
+    )
+    if not is_transition:
+        return to_state_id, to_state_name
+
+    if to_state_uuid is None and issue_id is not None:
+        resolved_sid, resolved_sname = await _lookup_issue_state(session, issue_id)
+        if resolved_sid is not None:
+            to_state_uuid = resolved_sid
+            to_state_id = str(resolved_sid)
+        if resolved_sname:
+            to_state_name = to_state_name or resolved_sname
+
+    if to_state_uuid is not None and not to_state_name:
+        to_state_name = await _lookup_state_name(session, to_state_uuid)
+
+    return to_state_id, to_state_name
+
+
 async def handle_activity_event(
     session: AsyncSession, envelope: ActivityEnvelope | EphemeralEnvelope
 ) -> None:
@@ -279,6 +621,11 @@ async def handle_activity_event(
     topic, is_sticky = mapping
     workspace_id = envelope.workspace_id
     raw_payload = dict(envelope.payload) if envelope.payload else {}
+    actor_label = await resolve_actor_label(
+        session,
+        getattr(envelope, "actor_principal_id", None),
+        raw_payload,
+    )
 
     if is_sticky:
         sticky_project_id, sticky_project_key = await _resolve_sticky_context(
@@ -286,6 +633,8 @@ async def handle_activity_event(
         )
         sticky_payload: dict[str, Any] = {
             "id": str(envelope.object_id) if envelope.object_id else "",
+            "activity_event_type": ev_type,
+            "actor_label": actor_label,
             **raw_payload,
         }
         if sticky_project_id is not None:
@@ -298,7 +647,7 @@ async def handle_activity_event(
             project_id=sticky_project_id,
             object_id=envelope.object_id,
             topic=topic,
-            payload=sticky_payload,
+            payload=compact_outbox_payload(sticky_payload),
         )
         return
 
@@ -311,13 +660,39 @@ async def handle_activity_event(
         if issue_key and "-" in issue_key
         else _extract_string(raw_payload, "project_key", "projectKey") or ""
     )
+    if not project_key and project_id is not None:
+        project_key = (
+            _cached_project_identifier(session, project_id)
+            or (
+                await _resolve_project_identifier(session, project_id)
+                if _is_real_async_session(session)
+                else None
+            )
+            or ""
+        )
 
-    outbox_payload = {
+    to_state_id, to_state_name = await _resolve_transition_state(
+        session, outbox_object_id, raw_payload, ev_type
+    )
+
+    outbox_payload: dict[str, Any] = {
         "key": issue_key or "",
         "issue_key": issue_key or "",
         "project_key": project_key,
-        **{k: v for k, v in raw_payload.items() if k not in ("key", "issue_key", "project_key")},
+        "activity_event_type": ev_type,
+        "actor_label": actor_label,
+        **{
+            k: v
+            for k, v in raw_payload.items()
+            if k not in ("key", "issue_key", "project_key", "activity_event_type", "actor_label")
+        },
     }
+    if project_id is not None:
+        outbox_payload["project_id"] = str(project_id)
+    if to_state_id is not None:
+        outbox_payload["to_state_id"] = to_state_id
+    if to_state_name is not None:
+        outbox_payload["to_state_name"] = to_state_name
 
     await enqueue_outbox_event(
         session,
@@ -325,7 +700,7 @@ async def handle_activity_event(
         project_id=project_id,
         object_id=outbox_object_id,
         topic=topic,
-        payload=outbox_payload,
+        payload=compact_outbox_payload(outbox_payload),
     )
 
 

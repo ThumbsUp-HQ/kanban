@@ -2,12 +2,17 @@
 // Apache-2.0 License. See LICENSE for details.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { QueryClient } from '@tanstack/react-query';
 import {
+  bindQueryInvalidation,
   RealtimeClient,
+  SSE_EVENT_NAMES,
   WS_FAILURES_BEFORE_SSE,
   WS_HEARTBEAT_TIMEOUT_MS,
   WS_PROBE_INTERVAL_MS,
+  type IssueUpdatedEventDetail,
 } from '../realtime.ts';
+import { qk } from '../queryKeys.ts';
 
 class MockWebSocket {
   static readonly OPEN = 1;
@@ -483,5 +488,221 @@ describe('KAN-865 RealtimeClient transport resilience, watchdogs, and recovery',
     MockEventSource.instances.at(-1)?.triggerError({ status: 401 });
     expect(client.state).toBe('closed');
     expect(client.isAuthRevoked()).toBe(true);
+  });
+});
+
+describe('KAN-919 bindQueryInvalidation topic routing, objectLinks, and kb:issue-updated detail', () => {
+  let client: RealtimeClient;
+  let queryClient: QueryClient;
+  let dispatched: IssueUpdatedEventDetail[];
+  let listener: (e: Event) => void;
+  let unbind: () => void;
+
+  beforeEach(() => {
+    client = new RealtimeClient();
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    dispatched = [];
+    listener = (e: Event) => {
+      dispatched.push((e as CustomEvent<IssueUpdatedEventDetail>).detail);
+    };
+    window.addEventListener('kb:issue-updated', listener);
+    unbind = bindQueryInvalidation(client, queryClient);
+  });
+
+  afterEach(() => {
+    unbind();
+    window.removeEventListener('kb:issue-updated', listener);
+    queryClient.clear();
+    vi.restoreAllMocks();
+  });
+
+  it('registers comment, link, and workflow.gate.* topics in SSE_EVENT_NAMES', () => {
+    for (const topic of [
+      'comment.created',
+      'comment.updated',
+      'comment.deleted',
+      'link.created',
+      'link.deleted',
+      'workflow.gate.pending',
+      'workflow.gate.approved',
+      'workflow.gate.rejected',
+      'workflow.gate.timed_out',
+      'workflow.gate.cancelled',
+      'issue.transitioned',
+      'issue.transition_rejected',
+    ]) {
+      expect(SSE_EVENT_NAMES).toContain(topic);
+    }
+  });
+
+  it('dispatches normalized kb:issue-updated on comment.created, workflow.gate.*, link.created, and issue.transitioned', () => {
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue();
+
+    const cases: {
+      id: string;
+      type: string;
+      payload: Record<string, unknown>;
+      expectedActivityType: string | undefined;
+    }[] = [
+      {
+        id: 'evt-comment',
+        type: 'comment.created',
+        payload: {
+          issue_key: 'KAN-10',
+          project_key: 'KAN',
+          comment_id: 'cmt-1',
+          activity_event_type: 'COMMENT_CREATED',
+          actor_label: '@maya',
+        },
+        expectedActivityType: 'COMMENT_CREATED',
+      },
+      {
+        id: 'evt-gate-pending',
+        type: 'workflow.gate.pending',
+        payload: {
+          issue_key: 'KAN-10',
+          project_key: 'KAN',
+          execution_id: 'ex-1',
+          activity_event_type: 'GATE_PENDING',
+          to_state_id: 'st-review',
+          to_state_name: 'In Review',
+          actor_label: '@maya',
+        },
+        expectedActivityType: 'GATE_PENDING',
+      },
+      {
+        id: 'evt-gate-approved',
+        type: 'workflow.gate.approved',
+        payload: {
+          issue_key: 'KAN-10',
+          project_key: 'KAN',
+          execution_id: 'ex-1',
+          activity_event_type: 'GATE_APPROVED',
+          to_state_id: 'st-done',
+          to_state_name: 'Done',
+          actor_label: 'reality-checker',
+        },
+        expectedActivityType: 'GATE_APPROVED',
+      },
+      {
+        id: 'evt-gate-rejected',
+        type: 'workflow.gate.rejected',
+        payload: {
+          issue_key: 'KAN-10',
+          project_key: 'KAN',
+          execution_id: 'ex-2',
+          activity_event_type: 'GATE_REJECTED',
+          to_state_id: 'st-done',
+          to_state_name: 'Done',
+          actor_label: 'reality-checker',
+        },
+        expectedActivityType: 'GATE_REJECTED',
+      },
+      {
+        id: 'evt-link-created',
+        type: 'link.created',
+        payload: {
+          issue_key: 'KAN-10',
+          source_key: 'KAN-10',
+          target_key: 'KAN-11',
+          project_key: 'KAN',
+          activity_event_type: 'LINK_CREATED',
+          actor_label: '@maya',
+        },
+        expectedActivityType: 'LINK_CREATED',
+      },
+      {
+        id: 'evt-transitioned',
+        type: 'issue.transitioned',
+        payload: {
+          issue_key: 'KAN-10',
+          project_key: 'KAN',
+          activity_event_type: 'ISSUE_STATE_CHANGED',
+          to_state_id: 'st-done',
+          to_state_name: 'Done',
+          actor_label: '@maya',
+        },
+        expectedActivityType: 'ISSUE_STATE_CHANGED',
+      },
+    ];
+
+    for (const tc of cases) {
+      client.simulateEvent({
+        id: tc.id,
+        channel: 'project:KAN',
+        type: tc.type,
+        payload: tc.payload,
+      });
+    }
+
+    expect(dispatched).toHaveLength(cases.length);
+    for (let i = 0; i < cases.length; i += 1) {
+      const tc = cases[i];
+      const detail = dispatched[i];
+      expect(tc).toBeDefined();
+      expect(detail).toBeDefined();
+      if (!tc || !detail) {
+        continue;
+      }
+      expect(detail.issue_key).toBe('KAN-10');
+      expect(detail.project_key).toBe('KAN');
+      expect(detail.topic).toBe(tc.type);
+      expect(detail.activity_event_type).toBe(tc.expectedActivityType);
+      expect(detail.actor_label).toBe(tc.payload.actor_label);
+      if (tc.payload.to_state_id) {
+        expect(detail.to_state_id).toBe(tc.payload.to_state_id);
+        expect(detail.to_state_name).toBe(tc.payload.to_state_name);
+      }
+    }
+
+    // link.created invalidated objectLinks for both source and target keys
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: qk.objectLinks('KAN-10') });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: qk.objectLinks('KAN-11') });
+
+    // issue.updated carrying LINK_DELETED also invalidates qk.objectLinks
+    invalidateSpy.mockClear();
+    client.simulateEvent({
+      id: 'evt-issue-link-del',
+      channel: 'project:KAN',
+      type: 'issue.updated',
+      payload: {
+        issue_key: 'KAN-10',
+        target_key: 'KAN-12',
+        activity_event_type: 'LINK_DELETED',
+      },
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: qk.objectLinks('KAN-10') });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: qk.objectLinks('KAN-12') });
+    expect(dispatched.at(-1)?.project_key).toBe('KAN');
+    expect(dispatched.at(-1)?.topic).toBe('issue.updated');
+
+    // link.deleted with source_key/target_key only and predicate coverage
+    invalidateSpy.mockClear();
+    client.simulateEvent({
+      id: 'evt-link-del-only',
+      channel: 'project:KAN',
+      type: 'link.deleted',
+      payload: {
+        source_key: 'KAN-10',
+        target_key: 'KAN-11',
+      },
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: qk.objectLinks('KAN-10') });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: qk.objectLinks('KAN-11') });
+    const actCall = invalidateSpy.mock.calls.find(
+      (c) => typeof c[0] === 'object' && 'predicate' in c[0],
+    )?.[0] as { predicate: (q: { queryKey: unknown[] }) => boolean } | undefined;
+    expect(actCall?.predicate({ queryKey: ['activity', 'KAN-10'] })).toBe(true);
+    expect(actCall?.predicate({ queryKey: ['activity', undefined] })).toBe(true);
+    expect(actCall?.predicate({ queryKey: ['activity', 'OTHER-1'] })).toBe(false);
+
+    // Non-hyphen issue_key without project_key leaves derived project_key undefined
+    client.simulateEvent({
+      id: 'evt-no-hyphen',
+      channel: 'project:KAN',
+      type: 'issue.updated',
+      payload: { issue_key: 'NOHYPHEN' },
+    });
+    expect(dispatched.at(-1)?.project_key).toBeUndefined();
   });
 });

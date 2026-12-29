@@ -27,13 +27,19 @@ from database.models.workflow import (
     WorkflowTransitionExecution,
     WorkflowTransitionHook,
 )
-from database.outbox.broker import enqueue_outbox_event
+from database.outbox.broker import MAX_PAYLOAD_BYTES, enqueue_outbox_event
 from kanban.api.problems import ProblemException, not_found
 from kanban.content.normalize import normalize_to_markdown
 from kanban.security.ephemeral_mcp_tokens import revoke_ephemeral_tokens_by_execution
 from kanban.security.permissions import Capability, evaluate_capabilities
 from kanban.security.scrubber import scrub_text
 from kanban.services.activity import ActivityEventType, record_activity
+from kanban.services.realtime_outbox import (
+    bound_json_ascii_str,
+    compact_outbox_payload,
+    resolve_actor_label,
+    sanitize_actor_label,
+)
 from kanban.workflows.engine import (
     TransitionOutcome,
     compute_issue_toctou_snapshot_digest,
@@ -90,6 +96,53 @@ async def _resolve_transcript_activity_stats(
 MAX_VETO_COMMENT_BYTES: Final[int] = 16384
 MAX_APPROVE_COMMENT_BYTES: Final[int] = 65536
 MAX_REASON_PREVIEW_CHARS: Final[int] = 280
+_GATE_OUTBOX_STR_CAPS: Final[dict[str, int]] = {
+    "hook_name": 256,
+    "agent_slug": 256,
+    "harness_label": 256,
+    "from_state": 256,
+    "to_state": 256,
+    "to_state_name": 256,
+    "reason_preview": 512,
+    "actor_label": 128,
+}
+
+
+async def _enqueue_gate_outbox_event(  # noqa: PLR0913
+    session: AsyncSession,
+    *,
+    execution: WorkflowTransitionExecution,
+    issue: Issue,
+    topic: GateEventType,
+    activity_event_type: str,
+    project_key: str,
+    issue_key: str,
+    actor_label: str,
+    payload: dict[str, Any],
+) -> None:
+    """Enrich, byte-bound (<= MAX_PAYLOAD_BYTES under ensure_ascii=True), and enqueue gate event."""
+    enriched: dict[str, Any] = {
+        "issue_id": str(issue.id),
+        "issue_key": issue_key,
+        "project_key": project_key,
+        "project_id": str(execution.project_id),
+        "activity_event_type": activity_event_type,
+        "actor_label": sanitize_actor_label(actor_label) or "agent",
+        **payload,
+    }
+    for field_name, max_bytes in _GATE_OUTBOX_STR_CAPS.items():
+        val = enriched.get(field_name)
+        if isinstance(val, str):
+            enriched[field_name] = bound_json_ascii_str(val, max_bytes)
+    bounded = compact_outbox_payload(enriched, max_bytes=MAX_PAYLOAD_BYTES)
+    await enqueue_outbox_event(
+        session=session,
+        workspace_id=execution.workspace_id,
+        project_id=execution.project_id,
+        object_id=issue.id,
+        topic=topic,
+        payload=bounded,
+    )
 
 
 def compute_harness_label(agent_def: AgentDefinition | None) -> str:
@@ -533,16 +586,31 @@ async def _open_next_agent_invocation(  # noqa: PLR0913
     session.add(next_inv)
     await session.flush()
 
-    await enqueue_outbox_event(
-        session=session,
-        workspace_id=execution.workspace_id,
-        project_id=execution.project_id,
-        object_id=issue.id,
+    next_project_key = project.identifier if project else ""
+    next_issue_key = (
+        f"{next_project_key}-{issue.sequence_id}" if next_project_key else str(issue.id)
+    )
+    next_to_state = await session.get(WorkflowState, execution.to_state_id)
+    next_actor_label = await resolve_actor_label(session, execution.invoking_principal_id)
+    await _enqueue_gate_outbox_event(
+        session,
+        execution=execution,
+        issue=issue,
         topic=GateEventType.DISPATCH,
+        activity_event_type="GATE_DISPATCH",
+        project_key=next_project_key,
+        issue_key=next_issue_key,
+        actor_label=next_actor_label,
         payload={
             "execution_id": str(execution.id),
             "hook_id": str(next_hook.id),
+            "hook_name": next_hook.name,
             "agent_definition_id": str(next_hook.agent_definition_id),
+            "agent_slug": next_agent_def.slug if next_agent_def else "agent",
+            "from_state_id": str(execution.from_state_id),
+            "to_state_id": str(execution.to_state_id),
+            "to_state": next_to_state.name if next_to_state else "",
+            "to_state_name": next_to_state.name if next_to_state else "",
             "deadline_at": next_deadline.isoformat(),
         },
     )
@@ -643,36 +711,50 @@ class AgentGateDispatcher:
         harness_label = compute_harness_label(agent_def)
 
         # 7. Insert outbox events: workflow.gate.dispatch and workflow.gate.pending
-        await enqueue_outbox_event(
-            session=session,
-            workspace_id=execution.workspace_id,
-            project_id=execution.project_id,
-            object_id=issue.id,
+        dispatch_project_key = project.identifier if project else ""
+        dispatch_actor_label = await resolve_actor_label(session, execution.invoking_principal_id)
+        to_state_name = to_state.name if to_state else ""
+        await _enqueue_gate_outbox_event(
+            session,
+            execution=execution,
+            issue=issue,
             topic=GateEventType.DISPATCH,
+            activity_event_type="GATE_DISPATCH",
+            project_key=dispatch_project_key,
+            issue_key=issue_key,
+            actor_label=dispatch_actor_label,
             payload={
                 "execution_id": str(execution.id),
                 "hook_id": str(first_hook.id),
+                "hook_name": first_hook.name,
                 "agent_definition_id": str(first_hook.agent_definition_id),
+                "agent_slug": agent_slug,
+                "from_state_id": str(execution.from_state_id),
+                "to_state_id": str(execution.to_state_id),
+                "to_state": to_state_name,
+                "to_state_name": to_state_name,
                 "deadline_at": deadline_at.isoformat(),
             },
         )
 
-        await enqueue_outbox_event(
-            session=session,
-            workspace_id=execution.workspace_id,
-            project_id=execution.project_id,
-            object_id=issue.id,
+        await _enqueue_gate_outbox_event(
+            session,
+            execution=execution,
+            issue=issue,
             topic=GateEventType.PENDING,
+            activity_event_type=ActivityEventType.GATE_PENDING.value,
+            project_key=dispatch_project_key,
+            issue_key=issue_key,
+            actor_label=dispatch_actor_label,
             payload={
-                "issue_id": str(issue.id),
-                "issue_key": issue_key,
                 "execution_id": str(execution.id),
                 "hook_name": first_hook.name,
                 "agent_slug": agent_slug,
                 "harness_kind": harness_kind,
                 "harness_label": harness_label,
                 "from_state": from_state.name if from_state else "",
-                "to_state": to_state.name if to_state else "",
+                "to_state": to_state_name,
+                "to_state_name": to_state_name,
                 "from_state_id": str(execution.from_state_id),
                 "to_state_id": str(execution.to_state_id),
                 "started_at": now.isoformat(),
@@ -1082,15 +1164,22 @@ class GateCoordinator:
                 )
 
             # Emit workflow.gate.rejected outbox event
-            await enqueue_outbox_event(
-                session=session,
-                workspace_id=execution.workspace_id,
-                project_id=execution.project_id,
-                object_id=issue.id,
+            reject_project_key = project.identifier if project else ""
+            reject_actor_label = (
+                await resolve_actor_label(session, agent_def.principal_id)
+                if agent_def and agent_def.principal_id is not None
+                else agent_slug
+            )
+            await _enqueue_gate_outbox_event(
+                session,
+                execution=execution,
+                issue=issue,
                 topic=GateEventType.REJECTED,
+                activity_event_type=ActivityEventType.GATE_REJECTED.value,
+                project_key=reject_project_key,
+                issue_key=issue_key,
+                actor_label=reject_actor_label,
                 payload={
-                    "issue_id": str(issue.id),
-                    "issue_key": issue_key,
                     "execution_id": str(execution.id),
                     "hook_name": hook.name,
                     "agent_slug": agent_slug,
@@ -1098,6 +1187,7 @@ class GateCoordinator:
                     "harness_label": harness_label,
                     "from_state": from_name,
                     "to_state": to_name,
+                    "to_state_name": to_name,
                     "from_state_id": str(execution.from_state_id),
                     "to_state_id": str(execution.to_state_id),
                     "started_at": execution.created_at.isoformat(),
@@ -1196,15 +1286,18 @@ class GateCoordinator:
                 )
 
             # Emit workflow.gate.cancelled outbox event
-            await enqueue_outbox_event(
-                session=session,
-                workspace_id=execution.workspace_id,
-                project_id=execution.project_id,
-                object_id=issue.id,
+            stale_project_key = project.identifier if project else ""
+            stale_actor_label = await resolve_actor_label(session, execution.invoking_principal_id)
+            await _enqueue_gate_outbox_event(
+                session,
+                execution=execution,
+                issue=issue,
                 topic=GateEventType.CANCELLED,
+                activity_event_type=ActivityEventType.GATE_CANCELLED.value,
+                project_key=stale_project_key,
+                issue_key=issue_key,
+                actor_label=stale_actor_label,
                 payload={
-                    "issue_id": str(issue.id),
-                    "issue_key": issue_key,
                     "execution_id": str(execution.id),
                     "hook_name": hook.name,
                     "agent_slug": agent_slug,
@@ -1212,6 +1305,9 @@ class GateCoordinator:
                     "harness_label": harness_label,
                     "from_state": from_name,
                     "to_state": to_name,
+                    "to_state_name": to_name,
+                    "from_state_id": str(execution.from_state_id),
+                    "to_state_id": str(execution.to_state_id),
                     "started_at": execution.created_at.isoformat(),
                     "completed_at": now.isoformat(),
                     "reason_preview": "STALE_SNAPSHOT: Issue modified concurrently",
@@ -1427,15 +1523,22 @@ class GateCoordinator:
             )
 
         # Emit workflow.gate.approved outbox event
-        await enqueue_outbox_event(
-            session=session,
-            workspace_id=execution.workspace_id,
-            project_id=execution.project_id,
-            object_id=issue.id,
+        approve_project_key = project.identifier if project else ""
+        approve_actor_label = (
+            await resolve_actor_label(session, agent_def.principal_id)
+            if agent_def and agent_def.principal_id is not None
+            else agent_slug
+        )
+        await _enqueue_gate_outbox_event(
+            session,
+            execution=execution,
+            issue=issue,
             topic=GateEventType.APPROVED,
+            activity_event_type=ActivityEventType.GATE_APPROVED.value,
+            project_key=approve_project_key,
+            issue_key=issue_key,
+            actor_label=approve_actor_label,
             payload={
-                "issue_id": str(issue.id),
-                "issue_key": issue_key,
                 "execution_id": str(execution.id),
                 "hook_name": hook.name,
                 "agent_slug": agent_slug,
@@ -1443,12 +1546,14 @@ class GateCoordinator:
                 "harness_label": harness_label,
                 "from_state": from_name,
                 "to_state": to_name,
+                "to_state_name": to_name,
                 "from_state_id": str(execution.from_state_id),
                 "to_state_id": str(execution.to_state_id),
                 "started_at": execution.created_at.isoformat(),
                 "completed_at": now.isoformat(),
                 "latency_ms": decision.latency_ms,
                 "verdict_sha256": verdict_hex,
+                "reason_preview": reason_preview,
             },
         )
 
@@ -1765,15 +1870,27 @@ class GateCoordinator:
             )
 
         outbox_topic = GateEventType.TIMED_OUT if is_timeout else GateEventType.REJECTED
-        await enqueue_outbox_event(
-            session=session,
-            workspace_id=execution.workspace_id,
-            project_id=execution.project_id,
-            object_id=issue.id,
+        fail_project_key = project.identifier if project else ""
+        fail_actor_label = (
+            await resolve_actor_label(session, agent_def.principal_id)
+            if agent_def and agent_def.principal_id is not None
+            else agent_slug
+        )
+        fail_activity_type = (
+            ActivityEventType.GATE_TIMED_OUT.value
+            if is_timeout
+            else ActivityEventType.GATE_REJECTED.value
+        )
+        await _enqueue_gate_outbox_event(
+            session,
+            execution=execution,
+            issue=issue,
             topic=outbox_topic,
+            activity_event_type=fail_activity_type,
+            project_key=fail_project_key,
+            issue_key=issue_key,
+            actor_label=fail_actor_label,
             payload={
-                "issue_id": str(issue.id),
-                "issue_key": issue_key,
                 "execution_id": str(execution.id),
                 "hook_name": hook.name,
                 "agent_slug": agent_slug,
@@ -1781,9 +1898,12 @@ class GateCoordinator:
                 "harness_label": harness_label,
                 "from_state": from_name,
                 "to_state": to_name,
+                "to_state_name": to_name,
+                "from_state_id": str(execution.from_state_id),
+                "to_state_id": str(execution.to_state_id),
                 "started_at": execution.created_at.isoformat(),
                 "completed_at": now.isoformat(),
-                "reason_preview": reason_text[:MAX_REASON_PREVIEW_CHARS],
+                "reason_preview": format_reason_preview(reason_text),
             },
         )
 
@@ -1868,19 +1988,39 @@ class GateCoordinator:
             },
         )
 
-        await enqueue_outbox_event(
-            session=session,
-            workspace_id=execution.workspace_id,
-            project_id=execution.project_id,
-            object_id=issue.id,
+        cancel_hook = (
+            await session.get(WorkflowTransitionHook, inv.hook_id) if inv is not None else None
+        )
+        cancel_agent_def = (
+            await session.get(AgentDefinition, cancel_hook.agent_definition_id)
+            if cancel_hook and cancel_hook.agent_definition_id
+            else None
+        )
+        cancel_project_key = project.identifier if project else ""
+        cancel_actor_label = await resolve_actor_label(session, actor.principal_id)
+        cancel_to_name = to_state.name if to_state else ""
+        await _enqueue_gate_outbox_event(
+            session,
+            execution=execution,
+            issue=issue,
             topic=GateEventType.CANCELLED,
+            activity_event_type=ActivityEventType.GATE_CANCELLED.value,
+            project_key=cancel_project_key,
+            issue_key=issue_key,
+            actor_label=cancel_actor_label,
             payload={
-                "issue_id": str(issue.id),
-                "issue_key": issue_key,
                 "execution_id": str(execution.id),
-                "hook_name": inv.hook_kind if inv else "agent_gate",
+                "hook_name": cancel_hook.name if cancel_hook else "agent_gate",
+                "agent_slug": cancel_agent_def.slug if cancel_agent_def else "agent",
+                "harness_kind": (
+                    cancel_agent_def.harness_kind if cancel_agent_def else "in_app_sdk"
+                ),
+                "harness_label": compute_harness_label(cancel_agent_def),
                 "from_state": from_state.name if from_state else "",
-                "to_state": to_state.name if to_state else "",
+                "to_state": cancel_to_name,
+                "to_state_name": cancel_to_name,
+                "from_state_id": str(execution.from_state_id),
+                "to_state_id": str(execution.to_state_id),
                 "started_at": execution.created_at.isoformat(),
                 "completed_at": now.isoformat(),
                 "reason_preview": "Cancelled by operator",

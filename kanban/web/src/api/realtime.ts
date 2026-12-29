@@ -44,12 +44,15 @@ export const SSE_EVENT_NAMES: readonly string[] = [
   'issue.created',
   'issue.updated',
   'issue.transitioned',
+  'issue.transition_rejected',
   'issue.moved',
   'issue.deleted',
   'column.rebalanced',
   'comment.created',
   'comment.updated',
   'comment.deleted',
+  'link.created',
+  'link.deleted',
   'sticky.created',
   'sticky.updated',
   'sticky.promoted',
@@ -60,10 +63,18 @@ export const SSE_EVENT_NAMES: readonly string[] = [
   'workflow.gate.rejected',
   'workflow.gate.timed_out',
   'workflow.gate.cancelled',
+  'workflow.gate.vetoed',
   'workflow.gate.started',
   'workflow.gate.completed',
   'workflow.gate.failed',
   'gate.updated',
+  'gate.pending',
+  'gate.approved',
+  'gate.rejected',
+  'gate.timed_out',
+  'gate.cancelled',
+  'gate.vetoed',
+  'gate.failed',
   'notification.created',
   'notification.read',
   'notification.read_all',
@@ -953,24 +964,99 @@ export function useRealtime(
 function stringField(payload: Record<string, unknown>, ...keys: string[]): string | undefined {
   for (const key of keys) {
     const value = payload[key];
-    if (typeof value === 'string') {
+    if (typeof value === 'string' && value.length > 0) {
       return value;
     }
   }
   return undefined;
 }
 
+export interface IssueUpdatedEventDetail {
+  issue_key: string | undefined;
+  project_key: string | undefined;
+  topic: string;
+  activity_event_type: string | undefined;
+  to_state_id: string | undefined;
+  to_state_name: string | undefined;
+  actor_label: string | undefined;
+  resync_required: boolean;
+  type: string;
+  payload: Record<string, unknown>;
+}
+
+function deriveProjectKey(payload: Record<string, unknown>, issueKey?: string): string | undefined {
+  const explicit = stringField(payload, 'project_key', 'projectKey');
+  if (explicit !== undefined) {
+    return explicit;
+  }
+  if (issueKey?.includes('-')) {
+    const prefix = issueKey.split('-', 1)[0];
+    if (prefix && prefix.length > 0) {
+      return prefix;
+    }
+  }
+  return undefined;
+}
+
+function buildIssueUpdatedDetail(event: RealtimeEvent): IssueUpdatedEventDetail {
+  const issueKey = stringField(event.payload, 'issue_key', 'issueKey', 'key');
+  const projectKey = deriveProjectKey(event.payload, issueKey);
+  return {
+    issue_key: issueKey,
+    project_key: projectKey,
+    topic: event.type,
+    activity_event_type: stringField(event.payload, 'activity_event_type', 'activityEventType'),
+    to_state_id: stringField(event.payload, 'to_state_id', 'toStateId'),
+    to_state_name: stringField(event.payload, 'to_state_name', 'to_state', 'toStateName', 'toState'),
+    actor_label: stringField(event.payload, 'actor_label', 'actorLabel'),
+    resync_required: event.type === 'resync_required',
+    type: event.type,
+    payload: event.payload,
+  };
+}
+
+function dispatchIssueUpdated(event: RealtimeEvent): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  window.dispatchEvent(
+    new CustomEvent<IssueUpdatedEventDetail>('kb:issue-updated', {
+      detail: buildIssueUpdatedDetail(event),
+    }),
+  );
+}
+
+function invalidateLinkObjectKeys(
+  queryClient: QueryClient,
+  payload: Record<string, unknown>,
+  issueKey: string | undefined,
+): void {
+  const keys = new Set<string>();
+  if (issueKey !== undefined) {
+    keys.add(issueKey);
+  }
+  const sourceKey = stringField(payload, 'source_key', 'sourceKey');
+  if (sourceKey !== undefined) {
+    keys.add(sourceKey);
+  }
+  const targetKey = stringField(payload, 'target_key', 'targetKey');
+  if (targetKey !== undefined) {
+    keys.add(targetKey);
+  }
+  for (const key of keys) {
+    void queryClient.invalidateQueries({ queryKey: qk.objectLinks(key) });
+  }
+}
+
 /**
  * Maps incoming realtime events to active TanStack Query cache invalidations.
- * Handles issue, comment, sticky, gate, and resync events in < 1s.
+ * Handles issue, comment, link, sticky, gate, and resync events in < 1s.
  */
 export function bindQueryInvalidation(client: RealtimeClient, queryClient: QueryClient): () => void {
   return client.onEvent((event) => {
     if (event.type === 'resync_required') {
       void queryClient.invalidateQueries();
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('kb:issue-updated', { detail: event }));
-      }
+      dispatchIssueUpdated(event);
       return;
     }
 
@@ -980,10 +1066,16 @@ export function bindQueryInvalidation(client: RealtimeClient, queryClient: Query
       event.type === 'issue.updated' ||
       event.type === 'issue.moved' ||
       event.type === 'issue.transitioned' ||
+      event.type === 'issue.transition_rejected' ||
       event.type === 'issue.deleted'
     ) {
       const issueKey = stringField(event.payload, 'key', 'issue_key', 'issueKey');
-      const projectKey = stringField(event.payload, 'project_key', 'projectKey');
+      const projectKey = deriveProjectKey(event.payload, issueKey);
+      const activityEventType = stringField(
+        event.payload,
+        'activity_event_type',
+        'activityEventType',
+      );
 
       if (issueKey !== undefined) {
         void queryClient.invalidateQueries({ queryKey: qk.issue(issueKey) });
@@ -993,6 +1085,9 @@ export function bindQueryInvalidation(client: RealtimeClient, queryClient: Query
             query.queryKey[0] === 'activity' && (query.queryKey[1] === issueKey || query.queryKey[1] === undefined),
         });
       }
+      if (activityEventType === 'LINK_CREATED' || activityEventType === 'LINK_DELETED') {
+        invalidateLinkObjectKeys(queryClient, event.payload, issueKey);
+      }
       void queryClient.invalidateQueries({
         predicate: (query) =>
           query.queryKey[0] === 'issues' && (projectKey === undefined || query.queryKey[1] === projectKey),
@@ -1000,9 +1095,7 @@ export function bindQueryInvalidation(client: RealtimeClient, queryClient: Query
       void queryClient.invalidateQueries({ queryKey: ['your-work-issues'] });
       void queryClient.invalidateQueries({ queryKey: ['notifications'] });
       void queryClient.invalidateQueries({ queryKey: ['projects'] });
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('kb:issue-updated', { detail: event }));
-      }
+      dispatchIssueUpdated(event);
       return;
     }
 
@@ -1014,9 +1107,7 @@ export function bindQueryInvalidation(client: RealtimeClient, queryClient: Query
           query.queryKey[0] === 'issues' && (projectKey === undefined || query.queryKey[1] === projectKey),
       });
       void queryClient.invalidateQueries({ queryKey: ['your-work-issues'] });
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('kb:issue-updated', { detail: event }));
-      }
+      dispatchIssueUpdated(event);
       return;
     }
 
@@ -1043,6 +1134,32 @@ export function bindQueryInvalidation(client: RealtimeClient, queryClient: Query
         void queryClient.invalidateQueries({ queryKey: ['comments', commentId] });
       }
       void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      dispatchIssueUpdated(event);
+      return;
+    }
+
+    // 2b. Object link lifecycle events
+    if (event.type === 'link.created' || event.type === 'link.deleted') {
+      const issueKey = stringField(event.payload, 'issue_key', 'issueKey', 'key');
+      const sourceKey = stringField(event.payload, 'source_key', 'sourceKey');
+      const targetKey = stringField(event.payload, 'target_key', 'targetKey');
+      const projectKey = deriveProjectKey(event.payload, issueKey ?? sourceKey ?? targetKey);
+      invalidateLinkObjectKeys(queryClient, event.payload, issueKey);
+      for (const key of new Set(
+        [issueKey, sourceKey, targetKey].filter((v): v is string => v !== undefined),
+      )) {
+        void queryClient.invalidateQueries({ queryKey: qk.issue(key) });
+        void queryClient.invalidateQueries({
+          predicate: (query) =>
+            query.queryKey[0] === 'activity' && (query.queryKey[1] === key || query.queryKey[1] === undefined),
+        });
+      }
+      void queryClient.invalidateQueries({
+        predicate: (query) =>
+          query.queryKey[0] === 'issues' && (projectKey === undefined || query.queryKey[1] === projectKey),
+      });
+      void queryClient.invalidateQueries({ queryKey: ['your-work-issues'] });
+      dispatchIssueUpdated(event);
       return;
     }
 
@@ -1070,10 +1187,14 @@ export function bindQueryInvalidation(client: RealtimeClient, queryClient: Query
       return;
     }
 
-    // 4. Gate status events
-    if (event.type === 'gate.updated') {
+    // 4. Gate status & workflow.gate.* events
+    if (
+      event.type === 'gate.updated' ||
+      event.type.startsWith('workflow.gate.') ||
+      event.type.startsWith('gate.')
+    ) {
       const issueKey = stringField(event.payload, 'issue_key', 'issueKey', 'key');
-      const projectKey = stringField(event.payload, 'project_key', 'projectKey');
+      const projectKey = deriveProjectKey(event.payload, issueKey);
       if (issueKey !== undefined) {
         void queryClient.invalidateQueries({ queryKey: qk.issue(issueKey) });
       }
@@ -1081,9 +1202,7 @@ export function bindQueryInvalidation(client: RealtimeClient, queryClient: Query
         predicate: (query) =>
           query.queryKey[0] === 'issues' && (projectKey === undefined || query.queryKey[1] === projectKey),
       });
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('kb:issue-updated', { detail: event }));
-      }
+      dispatchIssueUpdated(event);
       return;
     }
 
