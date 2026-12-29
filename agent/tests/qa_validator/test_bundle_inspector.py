@@ -4,24 +4,25 @@
 from __future__ import annotations
 
 import os
+import stat
 import struct
 import zlib
-from typing import TYPE_CHECKING
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import agent.qa_validator.bundle_inspector as bi
 from agent.qa_validator.bundle_inspector import (
     MAX_FILE_BYTES,
+    SECRET_PATH_PATTERNS,
     ProofInspectionError,
     inspect_png_file,
     inspect_proof_directory,
     parse_ticket_file,
 )
 from agent.qa_validator.schemas import DodItemAudit, QaPacketVerdict
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from kanban.ops import qa_packet_verifier as qpv
 
 
 def _make_png(path: Path, width: int = 100, height: int = 100) -> None:
@@ -464,3 +465,167 @@ def test_specific_check_failure_branches(tmp_path: Path) -> None:
     c4_3 = next(c for c in b3.deterministic_checks if c.check_id == "UI_SPECIALIST_GATE")
     assert c4_3.passed is False
     assert "tablet" in c4_3.detail
+
+
+def test_secret_path_patterns_reused_from_qa_packet_verifier() -> None:
+    """Verify bundle_inspector reuses the single SECRET_PATH_PATTERNS tuple."""
+    assert SECRET_PATH_PATTERNS is qpv.SECRET_PATH_PATTERNS
+    for pattern in (".envrc", ".env_*", ".env-*", ".direnv", ".direnv/*"):
+        assert pattern in SECRET_PATH_PATTERNS
+
+
+def test_parent_directory_symlink_rejected_absolute_and_relative(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify symlinks in parent directory segments are rejected with PROOF_SYMLINK_ESCAPE."""
+    real_parent = tmp_path / "real_parent"
+    proof_dir = real_parent / "proof"
+    proof_dir.mkdir(parents=True)
+    (proof_dir / "git-diff.patch").write_text("diff\n", encoding="utf-8")
+
+    sym_parent = tmp_path / "sym_parent"
+    sym_parent.symlink_to(real_parent)
+
+    ticket_file = tmp_path / "ticket.yaml"
+    ticket_file.write_text("id: SYM-PARENT\ntitle: Parent Symlink\n", encoding="utf-8")
+
+    with pytest.raises(ProofInspectionError) as abs_exc:
+        inspect_proof_directory(ticket_file, sym_parent / "proof")
+    assert abs_exc.value.code == "PROOF_SYMLINK_ESCAPE"
+
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ProofInspectionError) as rel_exc:
+        inspect_proof_directory(ticket_file, Path("sym_parent/proof"))
+    assert rel_exc.value.code == "PROOF_SYMLINK_ESCAPE"
+
+
+@pytest.mark.parametrize(
+    "secret_rel_path",
+    [
+        ".envrc",
+        ".env_local",
+        ".env-prod",
+        ".direnv/config",
+        "nested/.direnv/cache",
+    ],
+)
+def test_secret_filenames_rejected_in_proof_dir(tmp_path: Path, secret_rel_path: str) -> None:
+    """Verify secret-matching filenames inside proof directory are rejected fail-closed."""
+    proof_dir = tmp_path / "proof"
+    secret_file = proof_dir / secret_rel_path
+    secret_file.parent.mkdir(parents=True, exist_ok=True)
+    secret_file.write_text("TOKEN=redacted\n", encoding="utf-8")
+
+    ticket_file = tmp_path / "ticket.yaml"
+    ticket_file.write_text("id: SEC-PATH\ntitle: Secret Path\n", encoding="utf-8")
+
+    with pytest.raises(ProofInspectionError) as exc_info:
+        inspect_proof_directory(ticket_file, proof_dir)
+    assert exc_info.value.code == "PROOF_SECRET_PATH_DENIED"
+
+
+def test_empty_direnv_directory_rejected_in_proof_dir(tmp_path: Path) -> None:
+    """Verify even an empty .direnv directory inside proof directory is rejected."""
+    proof_dir = tmp_path / "proof"
+    (proof_dir / ".direnv").mkdir(parents=True)
+
+    ticket_file = tmp_path / "ticket.yaml"
+    ticket_file.write_text("id: SEC-DIR\ntitle: Secret Dir\n", encoding="utf-8")
+
+    with pytest.raises(ProofInspectionError) as exc_info:
+        inspect_proof_directory(ticket_file, proof_dir)
+    assert exc_info.value.code == "PROOF_SECRET_PATH_DENIED"
+
+
+def test_fstat_non_regular_file_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify TOCTOU guard rejects fd whose fstat mode is not a regular file."""
+    proof_dir = tmp_path / "proof"
+    proof_dir.mkdir()
+    (proof_dir / "git-diff.patch").write_text("patch\n", encoding="utf-8")
+
+    ticket_file = tmp_path / "ticket.yaml"
+    ticket_file.write_text("id: FSTAT-1\ntitle: Fstat Guard\n", encoding="utf-8")
+
+    orig_fstat = os.fstat
+
+    def _fake_fstat(fd: int) -> object:
+        real_st = orig_fstat(fd)
+        return SimpleNamespace(st_mode=stat.S_IFIFO | 0o600, st_size=real_st.st_size)
+
+    monkeypatch.setattr(os, "fstat", _fake_fstat)
+
+    with pytest.raises(ProofInspectionError) as exc_info:
+        inspect_proof_directory(ticket_file, proof_dir)
+    assert exc_info.value.code == "PROOF_INVALID_ENTRY"
+
+
+def test_scrubbed_content_always_populated_for_text_files(tmp_path: Path) -> None:
+    """Verify scrubbed_content is populated for empty, clean, and secret-bearing text files."""
+    fake_tok = "gh" + "p_" + ("1234567890abcdef" * 2) + "1234"
+    proof_dir = tmp_path / "proof"
+    proof_dir.mkdir()
+    (proof_dir / "empty.txt").write_text("", encoding="utf-8")
+    (proof_dir / "git-diff.patch").write_text(f"+token={fake_tok}\n", encoding="utf-8")
+    (proof_dir / "unit-test-results.txt").write_text("1 passed\n", encoding="utf-8")
+    (proof_dir / "build-check.txt").write_text("clean\n", encoding="utf-8")
+
+    ticket_file = tmp_path / "ticket.yaml"
+    ticket_file.write_text("id: SCRUB-1\ntitle: Scrubbed Content\n", encoding="utf-8")
+
+    bundle = inspect_proof_directory(ticket_file, proof_dir)
+    assert bundle.files["empty.txt"].scrubbed_content == ""
+    assert bundle.files["unit-test-results.txt"].scrubbed_content == "1 passed\n"
+    diff_scrubbed = bundle.files["git-diff.patch"].scrubbed_content
+    assert diff_scrubbed is not None
+    assert fake_tok not in diff_scrubbed
+
+    checks = {c.check_id: c for c in bundle.deterministic_checks}
+    assert checks["NO_RAW_SECRETS_IN_PROOF"].passed is False
+
+
+def test_is_secret_check_in_bundle_inspector_loop(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify inspect_proof_directory rejects secret rel_path even if collector returned it."""
+    proof_dir = tmp_path / "proof"
+    proof_dir.mkdir()
+    env_file = proof_dir / ".envrc"
+    env_file.write_text("export X=1\n", encoding="utf-8")
+    ticket_file = tmp_path / "ticket.yaml"
+    ticket_file.write_text("id: LOOP-SEC\ntitle: Loop Sec\n", encoding="utf-8")
+
+    monkeypatch.setattr(bi, "collect_packet_files", lambda _d: {".envrc": env_file})
+    with pytest.raises(ProofInspectionError) as exc_info:
+        inspect_proof_directory(ticket_file, proof_dir)
+    assert exc_info.value.code == "PROOF_SECRET_PATH_DENIED"
+
+
+def test_parse_ticket_file_rejects_parent_symlink_and_raw_secret(tmp_path: Path) -> None:
+    """Verify ticket_file ancestor symlinks are blocked and raw secrets fail Check 7."""
+    real_dir = tmp_path / "real_tickets"
+    real_dir.mkdir()
+    fake_tok = "gh" + "p_" + ("abcdef1234567890" * 2) + "5678"
+    ticket_file = real_dir / "ticket.yaml"
+    ticket_file.write_text(f"id: T-SEC\ntitle: Ticket {fake_tok}\n", encoding="utf-8")
+
+    sym_dir = tmp_path / "sym_tickets"
+    sym_dir.symlink_to(real_dir)
+    with pytest.raises(ProofInspectionError) as sym_exc:
+        parse_ticket_file(sym_dir / "ticket.yaml")
+    assert sym_exc.value.code == "PROOF_SYMLINK_ESCAPE"
+
+    proof_dir = tmp_path / "proof"
+    proof_dir.mkdir()
+    (proof_dir / "git-diff.patch").write_text("clean diff\n", encoding="utf-8")
+    (proof_dir / "unit-test-results.txt").write_text("1 passed\n", encoding="utf-8")
+    (proof_dir / "build-check.txt").write_text("clean\n", encoding="utf-8")
+    (proof_dir / f"note-{fake_tok}.txt").write_text("clean\n", encoding="utf-8")
+
+    bundle = inspect_proof_directory(ticket_file, proof_dir)
+    checks = {c.check_id: c for c in bundle.deterministic_checks}
+    assert checks["NO_RAW_SECRETS_IN_PROOF"].passed is False
+    for step in bundle.tool_steps:
+        assert fake_tok not in str(step.args)
+        assert fake_tok not in str(step.result)

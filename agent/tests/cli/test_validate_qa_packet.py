@@ -20,6 +20,7 @@ from agent.cli_commands.validate_qa_packet import (
 )
 from agent.cli_report import ExitCode
 from agent.providers.errors import ProviderTimeout
+from agent.qa_validator.schemas import DodItemAudit, QaPacketVerdict
 
 FIXTURES_DIR = Path(__file__).resolve().parent.parent.parent.parent / "tests" / "fixtures" / "ai"
 EXAMPLES_DIR = Path(__file__).resolve().parent.parent.parent.parent / "examples"
@@ -64,8 +65,18 @@ def test_case_2_positive_markdown_ticket_frontmatter(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Test Case 2: Positive parsing of Markdown ticket with frontmatter."""
-    md_ticket = Path("docs/tickets/KB-P5-27.md")
-    assert md_ticket.exists()
+    md_ticket = tmp_path / "KB-P5-27.md"
+    md_ticket.write_text(
+        """---
+id: KB-P5-27
+title: "[Phase 5 / Agent CLI] validate-qa-packet markdown test"
+---
+# Body
+### Definition of Done
+- [ ] All checks pass
+""",
+        encoding="utf-8",
+    )
 
     proof_dir = tmp_path / "proof"
     proof_dir.mkdir()
@@ -87,7 +98,65 @@ def test_case_2_positive_markdown_ticket_frontmatter(
     assert exit_code == 0
     captured = capsys.readouterr()
     assert "KB-P5-27" in captured.out
-    assert "readiness=READY" in captured.out
+    assert "DETERMINISTIC_CHECKS_PASSED" in captured.out
+    assert "READY" not in captured.out
+    assert "Grade: A" not in captured.out
+
+    # Also verify real docs/tickets/KB-P5-27.md parses cleanly and Check 7 catches its token literal
+    real_md_ticket = Path("docs/tickets/KB-P5-27.md")
+    assert real_md_ticket.exists()
+    real_exit = main(
+        [
+            "validate-qa-packet",
+            "--ticket-file",
+            str(real_md_ticket),
+            "--proof-dir",
+            str(proof_dir),
+            "--deterministic-only",
+        ]
+    )
+    assert real_exit == 2
+    real_out = capsys.readouterr().out
+    assert "[FAIL] NO_RAW_SECRETS_IN_PROOF" in real_out
+    assert "DETERMINISTIC_CHECKS_FAILED" in real_out
+
+
+def test_deterministic_only_json_non_certifying(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Verify --deterministic-only JSON output is valid schema and never READY or Grade A."""
+    ticket_file = tmp_path / "ticket.yaml"
+    ticket_file.write_text("id: DET-1\ntitle: Deterministic Pre-check\n", encoding="utf-8")
+
+    proof_dir = tmp_path / "proof"
+    proof_dir.mkdir()
+    (proof_dir / "git-diff.patch").write_text("diff\n", encoding="utf-8")
+    (proof_dir / "unit-test-results.txt").write_text("2 passed in 0.1s\n", encoding="utf-8")
+    (proof_dir / "build-check.txt").write_text("clean\n", encoding="utf-8")
+
+    exit_code = main(
+        [
+            "validate-qa-packet",
+            "--ticket-file",
+            str(ticket_file),
+            "--proof-dir",
+            str(proof_dir),
+            "--deterministic-only",
+            "--report",
+            "json",
+        ]
+    )
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    payload = json.loads(captured.out)
+    schema = json.loads(Path("agent/schemas/kb-qa-verdict-v1.json").read_text(encoding="utf-8"))
+    jsonschema.validate(instance=payload, schema=schema)
+    assert payload["schema_status"]["valid"] is True
+    assert payload["schema_status"]["status"] == "DETERMINISTIC_CHECKS_PASSED"
+    assert payload["qa_verdict"] is None
+    assert "READY" not in captured.out
+    assert "Grade: A" not in captured.out
 
 
 def test_case_3_negative_specialist_gates_enforced(
@@ -520,3 +589,52 @@ async def test_resolve_qa_provider_all_branches(tmp_path: Path) -> None:
     _rep_ins, code_ins = await handle_validate_qa_packet(args_ins_err)
     assert code_ins == ExitCode.RUNTIME_ERROR
     mp.undo()
+
+
+@pytest.mark.asyncio
+async def test_validate_qa_packet_scrubs_report_fields(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify schema_status.detail, tool_trace, and qa_verdict are scrubbed of secrets."""
+    fake_tok = "gh" + "p_" + ("0123456789abcdef" * 2) + "abcd"
+    ticket_file = tmp_path / "ticket.yaml"
+    ticket_file.write_text("id: SCRUB-CLI\ntitle: Scrub CLI\n", encoding="utf-8")
+    proof_dir = tmp_path / "proof"
+    proof_dir.mkdir()
+    (proof_dir / "git-diff.patch").write_text("diff\n", encoding="utf-8")
+    (proof_dir / "unit-test-results.txt").write_text("1 passed\n", encoding="utf-8")
+    (proof_dir / "build-check.txt").write_text("clean\n", encoding="utf-8")
+
+    async def _leaky_audit(*_args: object, **_kwargs: object) -> tuple[object, float, int, int]:
+        verdict = QaPacketVerdict(
+            grade="A",
+            readiness="READY",
+            dod_verdicts=[
+                DodItemAudit(
+                    criterion=f"Check {fake_tok}",
+                    passed=True,
+                    evidence_ref=f"ref-{fake_tok}",
+                )
+            ],
+            critical_issues=[f"issue-{fake_tok}"],
+            report_markdown=f"Report {fake_tok}",
+            policy_override=f"override-{fake_tok}",
+        )
+        return verdict, 5.0, 10, 20
+
+    monkeypatch.setattr(vqp, "run_qa_packet_audit", _leaky_audit)
+    args = argparse.Namespace(
+        ticket_file=str(ticket_file),
+        proof_dir=str(proof_dir),
+        provider="fixture",
+        cassette=str(FIXTURES_DIR / "qa_packet_grade_a_ready.yaml"),
+        deterministic_only=False,
+        air_gap=False,
+        model="fixture-model",
+    )
+    report, _code = await handle_validate_qa_packet(args)
+    dumped = report.model_dump_json()
+    assert fake_tok not in dumped
+    assert report.schema_status.detail is not None
+    assert fake_tok not in report.schema_status.detail

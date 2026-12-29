@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import os
 import re
+import stat
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final
+from pathlib import Path
+from typing import Any, Final
 
 import yaml
 from pydantic import BaseModel, ConfigDict
@@ -20,18 +23,25 @@ from kanban.ops.qa_packet_verifier import (
     CODE_BUNDLE_TOO_LARGE as _CODE_BUNDLE_TOO_LARGE,
 )
 from kanban.ops.qa_packet_verifier import (
-    CODE_SYMLINK_ESCAPE as _CODE_SYMLINK_ESCAPE,
+    CODE_INVALID_ENTRY as _CODE_INVALID_ENTRY,
+)
+from kanban.ops.qa_packet_verifier import (
+    CODE_SECRET_PATH_DENIED as _CODE_SECRET_PATH_DENIED,
 )
 from kanban.ops.qa_packet_verifier import (
     MIN_UI_SCREENSHOTS as _MIN_SCREENSHOTS,
 )
 from kanban.ops.qa_packet_verifier import (
     PNG_HEADER,
+    SECRET_PATH_PATTERNS,
     QAPacketContainmentError,
     check_build_output,
     check_core_artifacts_entries,
+    check_no_symlink_segments,
     check_unit_tests_output,
     collect_packet_files,
+    inspect_png_bytes,
+    is_secret_repo_path,
 )
 from kanban.ops.qa_packet_verifier import (
     inspect_png_file as _shared_inspect_png_file,
@@ -45,15 +55,13 @@ from kanban.ops.qa_packet_verifier import (
 from kanban.ops.qa_packet_verifier import (
     read_regular_text_bounded as _shared_read_regular_text_bounded,
 )
-from kanban.security.scrubber import outbound_secret_scrubber
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from kanban.security.scrubber import outbound_secret_scrubber, scrub_transcript_text
 
 __all__ = [
     "MAX_BUNDLE_BYTES",
     "MAX_FILE_BYTES",
     "PNG_HEADER",
+    "SECRET_PATH_PATTERNS",
     "ProofBundle",
     "ProofFileEntry",
     "ProofInspectionError",
@@ -191,6 +199,7 @@ def _read_regular_file_bounded(file_path: Path, max_bytes: int) -> str:
 
 def parse_ticket_file(ticket_path: Path) -> TicketSpecInput:
     """Parse ticket specification from either YAML file or Markdown with frontmatter."""
+    _check_no_parent_symlink_segments(ticket_path, label="ticket_file")
     raw_text = _read_regular_file_bounded(ticket_path, MAX_FILE_BYTES)
     frontmatter_dict, body_markdown = _extract_frontmatter_and_body(raw_text)
 
@@ -461,15 +470,23 @@ def _check_dependency_evaluation(
 
 def _check_no_raw_secrets(
     files: dict[str, ProofFileEntry],
+    *,
+    ticket_raw_text: str = "",
 ) -> tuple[DeterministicCheckResult, dict[str, ProofFileEntry]]:
     """Check 7: NO_RAW_SECRETS_IN_PROOF.
 
-    Scans text artifacts with outbound_secret_scrubber, fails if raw secrets appear,
-    and returns updated entries dictionary with scrubbed_content populated.
+    Scans ticket raw text and text artifacts with outbound_secret_scrubber, fails if
+    raw secrets appear, and returns updated entries with scrubbed_content populated.
     """
     total_findings = 0
     detected_kinds: set[str] = set()
     updated_files: dict[str, ProofFileEntry] = {}
+
+    if ticket_raw_text:
+        ticket_res = outbound_secret_scrubber(ticket_raw_text)
+        if ticket_res.redacted:
+            total_findings += ticket_res.count
+            detected_kinds.update(f.kind.value for f in ticket_res.findings)
 
     for rel_path, entry in files.items():
         if entry.is_png or entry.content is None:
@@ -515,13 +532,73 @@ def _check_no_raw_secrets(
     )
 
 
+def _check_no_parent_symlink_segments(path: Path, *, label: str) -> None:
+    """Reject symlinks in every parent directory segment and the target path itself."""
+    try:
+        if path.is_absolute():
+            check_no_symlink_segments(path, base_dir=Path(path.anchor), label=label)
+            return
+        cwd = Path.cwd()
+        check_no_symlink_segments(cwd, base_dir=Path(cwd.anchor), label=label)
+        check_no_symlink_segments(cwd / path, base_dir=cwd, label=label)
+    except QAPacketContainmentError as err:
+        raise ProofInspectionError(err.code, err.detail) from err
+
+
+def _read_entry_nofollow_with_fstat(
+    entry_path: Path,
+    *,
+    max_file_bytes: int,
+    current_total_bytes: int,
+    max_bundle_bytes: int,
+) -> tuple[int, bytes]:
+    """Open entry with O_NOFOLLOW, verify regular file via fstat, and read bounded bytes."""
+    fd = _open_regular_file_nofollow(entry_path)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            msg = f"Path is not a regular file: {entry_path}"
+            raise ProofInspectionError(_CODE_INVALID_ENTRY, msg)
+        if st.st_size > max_file_bytes:
+            msg = f"File {entry_path.name} size {st.st_size} exceeds {max_file_bytes} bytes"
+            raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
+        if current_total_bytes + st.st_size > max_bundle_bytes:
+            msg = (
+                f"Bundle total size {current_total_bytes + st.st_size} "
+                f"exceeds {max_bundle_bytes} bytes"
+            )
+            raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
+
+        chunks: list[bytes] = []
+        total_read = 0
+        remaining_bundle = max_bundle_bytes - current_total_bytes
+        read_limit = min(max_file_bytes, remaining_bundle)
+        while True:
+            to_read = min(_READ_CHUNK_BYTES, read_limit + 1 - total_read)
+            chunk = os.read(fd, to_read)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total_read += len(chunk)
+            if total_read > max_file_bytes:
+                msg = f"File {entry_path.name} size {total_read} exceeds {max_file_bytes} bytes"
+                raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
+            if total_read > remaining_bundle:
+                msg = (
+                    f"Bundle total size {current_total_bytes + total_read} "
+                    f"exceeds {max_bundle_bytes} bytes"
+                )
+                raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
+        return total_read, b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
 def inspect_proof_directory(ticket_file: Path, proof_dir: Path) -> ProofBundle:
     """Inspect proof directory and ticket file passively without executing commands."""
     ticket = parse_ticket_file(ticket_file)
 
-    if proof_dir.is_symlink():
-        msg = f"Proof directory must not be a symlink: {proof_dir}"
-        raise ProofInspectionError(_CODE_SYMLINK_ESCAPE, msg)
+    _check_no_parent_symlink_segments(proof_dir, label="proof_dir")
     if not proof_dir.exists():
         msg = f"Proof directory does not exist: {proof_dir}"
         raise FileNotFoundError(msg)
@@ -540,41 +617,38 @@ def inspect_proof_directory(ticket_file: Path, proof_dir: Path) -> ProofBundle:
     raw_files: dict[str, ProofFileEntry] = {}
 
     for rel_path, entry in collected_files.items():
-        st = entry.stat()
-        if st.st_size > MAX_FILE_BYTES:
-            msg = f"File {entry.name} size {st.st_size} exceeds {MAX_FILE_BYTES} bytes"
-            raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
+        if is_secret_repo_path(rel_path):
+            msg = f"Secret file rejected inside proof directory: {rel_path}"
+            raise ProofInspectionError(_CODE_SECRET_PATH_DENIED, msg)
 
-        total_bundle_bytes += st.st_size
-        if total_bundle_bytes > MAX_BUNDLE_BYTES:
-            msg = f"Bundle total size {total_bundle_bytes} exceeds {MAX_BUNDLE_BYTES} bytes"
-            raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
+        entry_bytes, raw_data = _read_entry_nofollow_with_fstat(
+            entry,
+            max_file_bytes=MAX_FILE_BYTES,
+            current_total_bytes=total_bundle_bytes,
+            max_bundle_bytes=MAX_BUNDLE_BYTES,
+        )
+        total_bundle_bytes += entry_bytes
 
         is_png = rel_path.lower().endswith(".png")
 
         png_dim: tuple[int, int] | None = None
         content: str | None = None
         if is_png:
-            png_dim = inspect_png_file(entry)
+            png_dim = inspect_png_bytes(raw_data, name=entry.name)
         else:
-            try:
-                content = _shared_read_regular_text_bounded(
-                    entry, max_bytes=MAX_FILE_BYTES, errors="replace"
-                )
-            except QAPacketContainmentError as err:
-                raise ProofInspectionError(err.code, err.detail) from err
+            content = raw_data.decode("utf-8", errors="replace")
 
         raw_files[rel_path] = ProofFileEntry(
             rel_path=rel_path,
             abs_path=str(entry),
-            size_bytes=st.st_size,
+            size_bytes=entry_bytes,
             is_png=is_png,
             png_dimensions=png_dim,
             content=content,
             scrubbed_content=None,
         )
 
-    check7, files = _check_no_raw_secrets(raw_files)
+    check7, files = _check_no_raw_secrets(raw_files, ticket_raw_text=ticket.raw_text)
 
     checks = [
         _check_core_artifacts(files),
@@ -589,15 +663,15 @@ def inspect_proof_directory(ticket_file: Path, proof_dir: Path) -> ProofBundle:
     tool_steps: list[ToolCallStep] = [
         ToolCallStep(
             tool="deterministic_check",
-            args={"check_id": c.check_id},
-            result={"passed": c.passed, "detail": c.detail},
+            args={"check_id": scrub_transcript_text(c.check_id)},
+            result={"passed": c.passed, "detail": scrub_transcript_text(c.detail)},
         )
         for c in checks
     ]
     tool_steps.extend(
         ToolCallStep(
             tool="inspect_file",
-            args={"path": f.rel_path},
+            args={"path": scrub_transcript_text(f.rel_path)},
             result={
                 "bytes": f.size_bytes,
                 "is_png": f.is_png,

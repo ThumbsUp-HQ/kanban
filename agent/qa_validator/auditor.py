@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import secrets
-from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from agent.providers.base import StructuredRequest
@@ -15,11 +14,12 @@ from agent.qa_validator.schemas import (
 )
 from kanban.agents.reality_checker_persona import (
     CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD,
-    strip_yaml_frontmatter,
 )
-from kanban.security.scrubber import scrub_text
+from kanban.security.scrubber import scrub_transcript_text
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from agent.providers.base import LLMProvider
     from agent.qa_validator.bundle_inspector import ProofBundle
 
@@ -54,34 +54,27 @@ You are operating strictly in PASSIVE FORENSIC AUDIT MODE.
 
 
 def load_reality_checker_system_prompt(repo_root: Path | None = None) -> str:
-    """Load reality-checker persona prompt from repository and append passive override."""
-    candidates: list[Path] = []
-    if repo_root is not None:
-        candidates.append(repo_root / ".agents" / "agents" / "reality-checker.md")
+    """Return the pinned canonical reality-checker prompt with passive forensic override."""
+    _ = repo_root
+    return f"{CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD.strip()}{PASSIVE_FORENSIC_OVERRIDE}"
 
-    # Current working directory candidates
-    cwd = Path.cwd()
-    candidates.append(cwd / ".agents" / "agents" / "reality-checker.md")
-    candidates.append(cwd.parent / ".agents" / "agents" / "reality-checker.md")
-    candidates.append(
-        Path(__file__).resolve().parent.parent.parent / ".agents" / "agents" / "reality-checker.md"
-    )
 
-    base_prompt = ""
-    for cand in candidates:
-        if cand.exists() and cand.is_file():
-            base_prompt = strip_yaml_frontmatter(cand.read_text(encoding="utf-8"))
-            break
-
-    if not base_prompt:
-        base_prompt = CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD
-
-    return f"{base_prompt.strip()}{PASSIVE_FORENSIC_OVERRIDE}"
+def _format_deterministic_checks(checks: list[DeterministicCheckResult]) -> list[str]:
+    """Render scrubbed deterministic pre-check summaries for the audit prompt."""
+    if not checks:
+        return []
+    section = ["", "=== DETERMINISTIC PRE-CHECK RESULTS ==="]
+    for check in checks:
+        status_label = "PASS" if check.passed else "FAIL"
+        check_id = scrub_transcript_text(check.check_id)
+        detail = scrub_transcript_text(check.detail)
+        section.append(f"  - [{status_label}] {check_id}: {detail}")
+    return section
 
 
 def build_audit_prompt(ticket: TicketSpecInput, bundle: ProofBundle) -> tuple[str, str]:
     """Construct system prompt and delimiter-spotlighted evidence user prompt."""
-    system_prompt = load_reality_checker_system_prompt(bundle.proof_dir.parent.parent)
+    system_prompt = load_reality_checker_system_prompt()
 
     delimiter = f"<<<UNTRUSTED_QA_EVIDENCE_{secrets.token_hex(8)}>>>"
 
@@ -91,43 +84,57 @@ def build_audit_prompt(ticket: TicketSpecInput, bundle: ProofBundle) -> tuple[st
         "",
         delimiter,
         "=== TICKET SPECIFICATION ===",
-        f"ID: {ticket.id}",
-        f"Title: {scrub_text(ticket.title)}",
+        f"ID: {scrub_transcript_text(ticket.id)}",
+        f"Title: {scrub_transcript_text(ticket.title)}",
     ]
     if ticket.epic:
-        lines.append(f"Epic: {ticket.epic}")
-    gates_str = ", ".join(ticket.gates) if ticket.gates else "(none)"
+        lines.append(f"Epic: {scrub_transcript_text(ticket.epic)}")
+    gates_str = (
+        ", ".join(scrub_transcript_text(g) for g in ticket.gates) if ticket.gates else "(none)"
+    )
     lines.append(f"Gates: {gates_str}")
-    deps_str = ", ".join(ticket.new_dependencies) if ticket.new_dependencies else "(none)"
+    deps_str = (
+        ", ".join(scrub_transcript_text(d) for d in ticket.new_dependencies)
+        if ticket.new_dependencies
+        else "(none)"
+    )
     lines.append(f"New Dependencies: {deps_str}")
     lines.append("Definition of Done Criteria:")
     for idx, dod in enumerate(ticket.definition_of_done, start=1):
-        lines.append(f"  {idx}. {scrub_text(dod)}")
+        lines.append(f"  {idx}. {scrub_transcript_text(dod)}")
 
     if ticket.body_markdown:
-        lines.extend(["", "--- TICKET BODY ---", scrub_text(ticket.body_markdown)])
+        lines.extend(["", "--- TICKET BODY ---", scrub_transcript_text(ticket.body_markdown)])
+
+    lines.extend(_format_deterministic_checks(bundle.deterministic_checks))
 
     lines.extend(["", "=== PROOF ARTIFACTS MANIFEST & CONTENTS ==="])
 
     # If message-to-reality-checker.md exists, put it first
     message_entry = bundle.files.get("message-to-reality-checker.md")
     if message_entry and message_entry.content:
+        message_content = (
+            message_entry.scrubbed_content
+            if message_entry.scrubbed_content is not None
+            else scrub_transcript_text(message_entry.content)
+        )
         lines.extend(
             [
                 "",
                 "--- ARTIFACT: message-to-reality-checker.md ---",
-                message_entry.scrubbed_content or scrub_text(message_entry.content),
+                message_content,
             ]
         )
 
     for rel_path, entry in sorted(bundle.files.items()):
         if rel_path == "message-to-reality-checker.md":
             continue
+        safe_rel_path = scrub_transcript_text(rel_path)
         if entry.is_png:
             dim = entry.png_dimensions
             dim_str = f"{dim[0]}x{dim[1]}" if dim else "unknown"
             header_str = (
-                f"--- ARTIFACT: {rel_path} (PNG image, dimensions={dim_str}, "
+                f"--- ARTIFACT: {safe_rel_path} (PNG image, dimensions={dim_str}, "
                 f"bytes={entry.size_bytes}) ---"
             )
             lines.extend(
@@ -138,7 +145,11 @@ def build_audit_prompt(ticket: TicketSpecInput, bundle: ProofBundle) -> tuple[st
                 ]
             )
         elif entry.content is not None:
-            content_to_show = entry.scrubbed_content or scrub_text(entry.content)
+            content_to_show = (
+                entry.scrubbed_content
+                if entry.scrubbed_content is not None
+                else scrub_transcript_text(entry.content)
+            )
             # Truncate giant patches in prompt if > _MAX_DIFF_PROMPT_LINES
             file_lines = content_to_show.splitlines()
             if len(file_lines) > _MAX_DIFF_PROMPT_LINES:
@@ -151,7 +162,7 @@ def build_audit_prompt(ticket: TicketSpecInput, bundle: ProofBundle) -> tuple[st
             lines.extend(
                 [
                     "",
-                    f"--- ARTIFACT: {rel_path} (text, bytes={entry.size_bytes}) ---",
+                    f"--- ARTIFACT: {safe_rel_path} (text, bytes={entry.size_bytes}) ---",
                     content_to_show,
                 ]
             )
@@ -177,10 +188,15 @@ def enforce_anti_fantasy(
     any_check_failed = any(not c.passed for c in deterministic_checks)
     grade_not_a = verdict.grade != "A"
     has_critical_issues = len(verdict.critical_issues) > 0
+    missing_dod_verdicts = not verdict.dod_verdicts
     any_dod_failed = any(not item.passed for item in verdict.dod_verdicts)
 
     if verdict.readiness == "READY" and (
-        any_check_failed or grade_not_a or has_critical_issues or any_dod_failed
+        any_check_failed
+        or grade_not_a
+        or has_critical_issues
+        or missing_dod_verdicts
+        or any_dod_failed
     ):
         return verdict.model_copy(
             update={
