@@ -1,24 +1,29 @@
-PASSED: 99/99 targeted pytest (-W error) + 371/371 matrix, agent.validation.service=99% branch cov (EXIT=0)
-# [PASSED] database/tests/test_sec_dbrls_006.py + p6_70 + p1_14 + p1_17 (-W error, EXIT=0)
+PASSED: 130/130 targeted pytest (-W error) + 371/371 matrix, agent.validation.service=99% branch cov (EXIT=0)
+# [PASSED] database/tests/migrations/test_p6_70 + test_sec_dbrls_006 + p1_14 + p1_17 (-W error, EXIT=0)
+database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py::test_p6_70_wire_agent_runtime_secret_role_migration_lifecycle PASSED
+database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py::test_p6_70_least_privilege_migrator_without_admin_option PASSED
 database/tests/test_sec_dbrls_006.py::test_01_authorized_agent_runtime_and_admin_access PASSED
 database/tests/test_sec_dbrls_006.py::test_02a_kanban_app_cannot_invoke_or_assume_agent_runtime PASSED
 database/tests/test_sec_dbrls_006.py::test_02b_ai_provider_secret_blocks_unbound_spoofed_and_low_priv_callers PASSED
 database/tests/test_sec_dbrls_006.py::test_03_credential_boundary_and_role_acl_parity PASSED
 database/tests/test_sec_dbrls_006.py::test_04_null_disabled_keyless_and_savepoint_boundaries PASSED
 database/tests/test_sec_dbrls_006.py::test_05_agent_runtime_session_factory_read_only_and_secret_unwrap PASSED
-database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py::test_p6_70_wire_agent_runtime_secret_role_migration_lifecycle PASSED
+8 passed in 4.90s
 database/tests/test_p1_14_rls_catalog.py::test_06_rls_catalog_gate PASSED
-database/tests/test_p1_17_models.py::test_orm_schema_parity PASSED       [ 52%]
+database/tests/test_p1_17_models.py::test_orm_schema_parity PASSED       [ 20%]
 database/tests/test_p1_17_models.py::test_orm_round_trip_issues_and_knowledge PASSED
 database/tests/test_p1_17_models.py::test_orm_round_trip_stickies_views_and_links PASSED
-database/tests/test_p1_17_models.py::test_ltree_type_validation PASSED   [ 70%]
-database/tests/test_p1_17_models.py::test_supply_chain_checks PASSED     [ 76%]
+database/tests/test_p1_17_models.py::test_ltree_type_validation PASSED   [ 50%]
+database/tests/test_p1_17_models.py::test_supply_chain_checks PASSED     [ 60%]
 database/tests/test_p1_17_models.py::test_commit_attestation_and_repo_truststore_roundtrip PASSED
 database/tests/test_p1_17_models.py::test_issue_workpad_model_roundtrip PASSED
 database/tests/test_p1_17_models.py::test_issue_custom_field_value_model_roundtrip PASSED
 database/tests/test_p1_17_models.py::test_workflow_state_custom_emoji_roundtrip PASSED
-============================== 17 passed in 1.83s ==============================
+============================== 10 passed in 0.69s ==============================
 GATE PASSED: kan922_db_pytest EXIT=0
+# [PASSED] tests/deploy/test_standalone_entrypoint.py (-v -W error, EXIT=0)
+30 passed in 0.96s (tests/deploy/test_standalone_entrypoint.py -v -W error)
+GATE PASSED: kan922_entrypoint_pytest EXIT=0
 # [PASSED] agent/tests/validation/ + kanban/tests/agents/test_agent_definitions_api.py (-W error, coverage run --branch, EXIT=0)
 agent/tests/validation/test_canary_tool_probe.py::test_canary_schema_is_strict_and_defs_free PASSED
 agent/tests/validation/test_canary_tool_probe.py::test_canary_ping_args_pydantic_validation PASSED
@@ -33,22 +38,7 @@ agent/tests/validation/test_validation_service_coverage.py::test_helpers_extract
 agent/tests/validation/test_validation_service_coverage.py::test_cli_pipe_policy_violation_and_provider_not_configured PASSED
 agent/tests/validation/test_validation_service_coverage.py::test_remote_runner_offline_and_online_probe_lifecycle PASSED
 agent/tests/validation/test_validation_service_coverage.py::test_check_sdk_network_policy_local_airgap_and_egress_denied PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_case_1_positive_create_cli_pipe_and_codex PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[9 cases] PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_case_3_security_codex_sandbox_override[4 cases] PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_case_3b_security_binary_allowlist PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_case_4_security_arg_boundaries_and_opaque_injection PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_case_5_runtime_argv_assertion_catches_tampered_records PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_case_6_rls_member_denial_and_cross_workspace_404 PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_case_7_boundary_and_validation PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_case_8_delete_and_agent_in_use PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_crud_endpoints_get_list_patch PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_duplicate_slug_conflict_409 PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_workspace_slug_lookup PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_project_scoped_agent_lifecycle PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_schema_validations_on_create PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_schema_validations_on_patch PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_agent_definition_service_coverage_branches PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_case_1..test_schema_validations_on_patch (25 cases) PASSED
 kanban/tests/agents/test_agent_definitions_api.py::test_kan557_cross_project_idor_and_credential_boundary PASSED
 kanban/tests/agents/test_agent_definitions_api.py::test_kan557_db_lock_free_phase_isolation PASSED
 kanban/tests/agents/test_agent_definitions_api.py::test_kan557_dependency_override_modes_and_error_paths PASSED

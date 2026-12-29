@@ -40,8 +40,108 @@ BEGIN
     END IF;
 END $$;
 
-ALTER ROLE kanban_agent_runtime LOGIN NOINHERIT NOCREATEROLE NOBYPASSRLS;
-ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on;
+-- Guarded for least-privilege kanban_migrator deployments where bootstrap/roles.sql
+-- pre-created kanban_agent_runtime as superuser without ADMIN OPTION to kanban_migrator.
+DO $$
+DECLARE
+    v_can_alter BOOLEAN;
+    v_rolcanlogin BOOLEAN;
+    v_rolinherit BOOLEAN;
+    v_rolcreaterole BOOLEAN;
+    v_rolbypassrls BOOLEAN;
+    v_rolsuper BOOLEAN;
+    v_rolcreatedb BOOLEAN;
+    v_rolreplication BOOLEAN;
+    v_rolconfig TEXT[];
+    v_db_role_cfg TEXT[];
+BEGIN
+    SELECT
+        r.rolsuper
+        OR (
+            r.rolcreaterole
+            AND EXISTS (
+                SELECT 1
+                FROM pg_auth_members am
+                JOIN pg_roles target ON target.oid = am.roleid
+                JOIN pg_roles member ON member.oid = am.member
+                WHERE target.rolname = 'kanban_agent_runtime'
+                  AND member.rolname = CURRENT_USER
+                  AND am.admin_option
+            )
+        )
+    INTO v_can_alter
+    FROM pg_roles r
+    WHERE r.rolname = CURRENT_USER;
+
+    IF COALESCE(v_can_alter, FALSE) THEN
+        ALTER ROLE kanban_agent_runtime LOGIN NOINHERIT NOCREATEROLE NOBYPASSRLS;
+        ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on;
+    ELSE
+        SELECT
+            rolcanlogin,
+            rolinherit,
+            rolcreaterole,
+            rolbypassrls,
+            rolsuper,
+            rolcreatedb,
+            rolreplication,
+            rolconfig
+        INTO
+            v_rolcanlogin,
+            v_rolinherit,
+            v_rolcreaterole,
+            v_rolbypassrls,
+            v_rolsuper,
+            v_rolcreatedb,
+            v_rolreplication,
+            v_rolconfig
+        FROM pg_roles
+        WHERE rolname = 'kanban_agent_runtime';
+
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Role kanban_agent_runtime must exist';
+        END IF;
+        IF v_rolcanlogin IS DISTINCT FROM TRUE
+           OR v_rolinherit IS DISTINCT FROM FALSE
+           OR v_rolcreaterole IS DISTINCT FROM FALSE
+           OR v_rolbypassrls IS DISTINCT FROM FALSE
+           OR v_rolsuper IS DISTINCT FROM FALSE
+           OR v_rolcreatedb IS DISTINCT FROM FALSE
+           OR v_rolreplication IS DISTINCT FROM FALSE THEN
+            RAISE EXCEPTION
+                'Least-privilege assertion failed for kanban_agent_runtime (login=%, inherit=%, createrole=%, bypassrls=%, super=%, createdb=%, repl=%)',
+                v_rolcanlogin, v_rolinherit, v_rolcreaterole,
+                v_rolbypassrls, v_rolsuper, v_rolcreatedb, v_rolreplication;
+        END IF;
+
+        IF 'default_transaction_read_only=off' = ANY(COALESCE(v_rolconfig, ARRAY[]::TEXT[])) THEN
+            RAISE EXCEPTION
+                'kanban_agent_runtime pg_roles.rolconfig disables default_transaction_read_only';
+        END IF;
+
+        SELECT s.setconfig
+        INTO v_db_role_cfg
+        FROM pg_db_role_setting s
+        JOIN pg_roles r ON r.oid = s.setrole
+        WHERE r.rolname = 'kanban_agent_runtime'
+          AND s.setdatabase IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
+        ORDER BY s.setdatabase DESC
+        LIMIT 1;
+
+        IF 'default_transaction_read_only=off' = ANY(COALESCE(v_db_role_cfg, ARRAY[]::TEXT[])) THEN
+            RAISE EXCEPTION
+                'kanban_agent_runtime pg_db_role_setting disables default_transaction_read_only';
+        END IF;
+
+        IF NOT ('default_transaction_read_only=on' = ANY(COALESCE(v_rolconfig, ARRAY[]::TEXT[])))
+           AND NOT (
+               'default_transaction_read_only=on' = ANY(COALESCE(v_db_role_cfg, ARRAY[]::TEXT[]))
+           ) THEN
+            RAISE WARNING
+                'kanban_agent_runtime lacks default_transaction_read_only=on in pg_roles/pg_db_role_setting';
+        END IF;
+    END IF;
+END $$;
 
 -- 2. Revoke "agent-runtime" / kanban_agent_runtime memberships from unprivileged roles
 --    and revoke "agent-runtime" from kanban_agent_runtime (direct EXECUTE grant below).

@@ -2601,48 +2601,68 @@ index 000000000..804aad2eb
 +  };
 +}
 diff --git a/kanban/web/src/styles/theme.css b/kanban/web/src/styles/theme.css
-index 0dfa12a68..95a044db0 100644
+index 0dfa12a68..b7445ea32 100644
 --- a/kanban/web/src/styles/theme.css
 +++ b/kanban/web/src/styles/theme.css
-@@ -146,6 +146,13 @@
+@@ -146,6 +146,11 @@
    --sticky-orange: #ffedd5;
    --sticky-pink: #fce7f3;
    --sticky-fg: #0f172a;
 +
-+  /* Board Live Activity Sweep & Micro-Pill Tokens (KAN-920) */
-+  --kb-sweep-max-opacity: 0.15;
-+  --kb-live-pill-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
++  /* Board Live Activity Micro-Pill Color Tokens (KAN-920) */
 +  --kb-live-pill-update-bg: rgba(59, 130, 246, 0.08);
 +  --kb-live-pill-update-border: #cbd5e1;
 +  --kb-live-pill-update-fg: #1e293b;
  }
  
  [data-theme="dark"] {
-@@ -299,6 +306,13 @@
+@@ -299,6 +304,11 @@
    --sticky-orange: #7c2d12;
    --sticky-pink: #831843;
    --sticky-fg: #f9fafb;
 +
-+  /* Board Live Activity Sweep & Micro-Pill Tokens (Dark, KAN-920) */
-+  --kb-sweep-max-opacity: 0.21;
-+  --kb-live-pill-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
++  /* Board Live Activity Micro-Pill Color Tokens (Dark, KAN-920) */
 +  --kb-live-pill-update-bg: rgba(148, 163, 184, 0.14);
 +  --kb-live-pill-update-border: rgba(148, 163, 184, 0.42);
 +  --kb-live-pill-update-fg: #e2e8f0;
  }
  
  @media (prefers-color-scheme: dark) {
-@@ -463,6 +477,13 @@
+@@ -463,6 +473,11 @@
      --sticky-orange: #7c2d12;
      --sticky-pink: #831843;
      --sticky-fg: #f9fafb;
 +
-+    /* Board Live Activity Sweep & Micro-Pill Tokens (System Dark, KAN-920) */
-+    --kb-sweep-max-opacity: 0.21;
-+    --kb-live-pill-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
++    /* Board Live Activity Micro-Pill Color Tokens (System Dark, KAN-920) */
 +    --kb-live-pill-update-bg: rgba(148, 163, 184, 0.14);
 +    --kb-live-pill-update-border: rgba(148, 163, 184, 0.42);
 +    --kb-live-pill-update-fg: #e2e8f0;
    }
  }
  
+diff --git a/kanban/web/src/styles/tokens.css b/kanban/web/src/styles/tokens.css
+index fbf50014c..0a5e07b3b 100644
+--- a/kanban/web/src/styles/tokens.css
++++ b/kanban/web/src/styles/tokens.css
+@@ -75,4 +75,21 @@
+   --type-helper: 0.75rem;
+   --type-helper-lh: 1.45;
+   --type-code-chip: 0.75rem;
++
++  /* Board Live Activity Sweep & Micro-Pill Non-Color Tokens (KAN-920) */
++  --kb-sweep-tint: var(--card-state-accent);
++  --kb-sweep-max-opacity: 0.15;
++  --kb-live-pill-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
++}
++
++[data-theme="dark"]:not([hidden]) {
++  --kb-sweep-max-opacity: 0.21;
++  --kb-live-pill-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]):not([hidden]) {
++    --kb-sweep-max-opacity: 0.21;
++    --kb-live-pill-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
++  }
+ }

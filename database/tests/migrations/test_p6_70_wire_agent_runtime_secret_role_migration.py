@@ -2,6 +2,10 @@
 # Apache-2.0 License. See LICENSE for details.
 """Migration lifecycle test for p6_70_wire_agent_runtime_secret_role."""
 
+import re
+from pathlib import Path
+
+import asyncpg  # type: ignore[import-untyped]
 import pytest
 
 from database.tests.migration_harness import MigrationHarness
@@ -106,3 +110,114 @@ async def test_p6_70_wire_agent_runtime_secret_role_migration_lifecycle() -> Non
         # 3. Re-upgrade to head
         await harness.upgrade("p6_70_wire_agent_runtime_secret_role")
         await _assert_p6_70_state()
+
+
+def _load_p6_70_guard_block() -> str:
+    """Extract the DO $$ role-hardening/assertion block from p6_70 up migration."""
+    up_sql_path = (
+        Path(__file__).resolve().parents[2]
+        / "migrations"
+        / "sql"
+        / "p6_70_wire_agent_runtime_secret_role.up.sql"
+    )
+    up_sql = up_sql_path.read_text(encoding="utf-8")
+    guard_match = re.search(
+        r"-- Guarded for least-privilege kanban_migrator deployments.*?END \$\$;",
+        up_sql,
+        flags=re.DOTALL,
+    )
+    assert guard_match is not None
+    return guard_match.group(0)
+
+
+@pytest.mark.migration
+async def test_p6_70_least_privilege_migrator_without_admin_option() -> None:
+    """Verify p6_70 succeeds when roles.sql pre-created kanban_agent_runtime without ADMIN."""
+    guard_block_sql = _load_p6_70_guard_block()
+
+    async with MigrationHarness() as harness:
+        await harness.upgrade("p6_69_harden_system_settings_and_rls_gucs")
+
+        had_membership = False
+        conn = await asyncpg.connect(
+            user=harness.user,
+            database=harness.db_name,
+            host=harness.socket_dir,
+        )
+        try:
+            had_membership = bool(
+                await conn.fetchval(
+                    "SELECT EXISTS ("
+                    "  SELECT 1 FROM pg_auth_members am "
+                    "  JOIN pg_roles r ON r.oid = am.roleid "
+                    "  JOIN pg_roles m ON m.oid = am.member "
+                    "  WHERE r.rolname = 'kanban_agent_runtime' "
+                    "    AND m.rolname = 'kanban_migrator'"
+                    ")"
+                )
+            )
+            if had_membership:
+                await conn.execute("REVOKE kanban_agent_runtime FROM kanban_migrator")
+            await conn.execute(
+                "ALTER ROLE kanban_agent_runtime LOGIN NOINHERIT NOSUPERUSER "
+                "NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+            )
+            await conn.execute(
+                "ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on"
+            )
+        finally:
+            await conn.close()
+
+        try:
+            # Must succeed under SET ROLE kanban_migrator without ADMIN OPTION
+            await harness.upgrade("p6_70_wire_agent_runtime_secret_role")
+
+            row = (
+                await harness.fetch(
+                    "SELECT rolcanlogin, rolinherit, rolsuper, rolbypassrls, "
+                    "       rolcreaterole, rolcreatedb, rolconfig "
+                    "FROM pg_roles WHERE rolname = 'kanban_agent_runtime'"
+                )
+            )[0]
+            assert row["rolcanlogin"] is True
+            assert row["rolinherit"] is False
+            assert row["rolsuper"] is False
+            assert row["rolbypassrls"] is False
+            assert row["rolcreaterole"] is False
+            assert row["rolcreatedb"] is False
+            assert "default_transaction_read_only=on" in list(row["rolconfig"] or ())
+
+            # Fail closed inside rolled-back transaction if role attributes drift
+            probe_conn = await asyncpg.connect(
+                user=harness.user,
+                database=harness.db_name,
+                host=harness.socket_dir,
+            )
+            try:
+                tx = probe_conn.transaction()
+                await tx.start()
+                try:
+                    await probe_conn.execute("ALTER ROLE kanban_agent_runtime BYPASSRLS")
+                    await probe_conn.execute("SET LOCAL ROLE kanban_migrator")
+                    with pytest.raises(
+                        asyncpg.exceptions.RaiseError,
+                        match="Least-privilege assertion failed for kanban_agent_runtime",
+                    ):
+                        await probe_conn.execute(guard_block_sql)
+                finally:
+                    await tx.rollback()
+            finally:
+                await probe_conn.close()
+        finally:
+            if had_membership:
+                restore_conn = await asyncpg.connect(
+                    user=harness.user,
+                    database=harness.db_name,
+                    host=harness.socket_dir,
+                )
+                try:
+                    await restore_conn.execute(
+                        "GRANT kanban_agent_runtime TO kanban_migrator WITH ADMIN OPTION"
+                    )
+                finally:
+                    await restore_conn.close()

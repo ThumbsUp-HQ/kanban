@@ -1,5 +1,5 @@
 PASSED ALL 9 GATES (EXIT=0): ruff=0 fmt=0 mypy=0 lint_imports=0 dashes=0 docs=0 mig=0 compose=0 sec=0 lemmas=PROVEN
-# [PASSED] make check (ruff check, ruff format --check, mypy, lint-imports, check_no_dashes, check_docs_taxonomy, check-migrations) (EXIT=0)
+# [PASSED] make check (EXIT=0)
 uv run ruff check .
 All checks passed!
 uv run ruff format --check .

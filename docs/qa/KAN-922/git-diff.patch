@@ -1240,10 +1240,10 @@ index 000000000..b5fe7d5b9
 +END $$;
 diff --git a/database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql b/database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql
 new file mode 100644
-index 000000000..1bb54de0f
+index 000000000..803a29423
 --- /dev/null
 +++ b/database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql
-@@ -0,0 +1,302 @@
+@@ -0,0 +1,402 @@
 +-- Copyright 2026 Kanban Platform Contributors
 +-- Apache-2.0 License. See LICENSE for details.
 +-- KAN-922 (SEC-DBRLS-006-WIRE):
@@ -1286,8 +1286,108 @@ index 000000000..1bb54de0f
 +    END IF;
 +END $$;
 +
-+ALTER ROLE kanban_agent_runtime LOGIN NOINHERIT NOCREATEROLE NOBYPASSRLS;
-+ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on;
++-- Guarded for least-privilege kanban_migrator deployments where bootstrap/roles.sql
++-- pre-created kanban_agent_runtime as superuser without ADMIN OPTION to kanban_migrator.
++DO $$
++DECLARE
++    v_can_alter BOOLEAN;
++    v_rolcanlogin BOOLEAN;
++    v_rolinherit BOOLEAN;
++    v_rolcreaterole BOOLEAN;
++    v_rolbypassrls BOOLEAN;
++    v_rolsuper BOOLEAN;
++    v_rolcreatedb BOOLEAN;
++    v_rolreplication BOOLEAN;
++    v_rolconfig TEXT[];
++    v_db_role_cfg TEXT[];
++BEGIN
++    SELECT
++        r.rolsuper
++        OR (
++            r.rolcreaterole
++            AND EXISTS (
++                SELECT 1
++                FROM pg_auth_members am
++                JOIN pg_roles target ON target.oid = am.roleid
++                JOIN pg_roles member ON member.oid = am.member
++                WHERE target.rolname = 'kanban_agent_runtime'
++                  AND member.rolname = CURRENT_USER
++                  AND am.admin_option
++            )
++        )
++    INTO v_can_alter
++    FROM pg_roles r
++    WHERE r.rolname = CURRENT_USER;
++
++    IF COALESCE(v_can_alter, FALSE) THEN
++        ALTER ROLE kanban_agent_runtime LOGIN NOINHERIT NOCREATEROLE NOBYPASSRLS;
++        ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on;
++    ELSE
++        SELECT
++            rolcanlogin,
++            rolinherit,
++            rolcreaterole,
++            rolbypassrls,
++            rolsuper,
++            rolcreatedb,
++            rolreplication,
++            rolconfig
++        INTO
++            v_rolcanlogin,
++            v_rolinherit,
++            v_rolcreaterole,
++            v_rolbypassrls,
++            v_rolsuper,
++            v_rolcreatedb,
++            v_rolreplication,
++            v_rolconfig
++        FROM pg_roles
++        WHERE rolname = 'kanban_agent_runtime';
++
++        IF NOT FOUND THEN
++            RAISE EXCEPTION 'Role kanban_agent_runtime must exist';
++        END IF;
++        IF v_rolcanlogin IS DISTINCT FROM TRUE
++           OR v_rolinherit IS DISTINCT FROM FALSE
++           OR v_rolcreaterole IS DISTINCT FROM FALSE
++           OR v_rolbypassrls IS DISTINCT FROM FALSE
++           OR v_rolsuper IS DISTINCT FROM FALSE
++           OR v_rolcreatedb IS DISTINCT FROM FALSE
++           OR v_rolreplication IS DISTINCT FROM FALSE THEN
++            RAISE EXCEPTION
++                'Least-privilege assertion failed for kanban_agent_runtime (login=%, inherit=%, createrole=%, bypassrls=%, super=%, createdb=%, repl=%)',
++                v_rolcanlogin, v_rolinherit, v_rolcreaterole,
++                v_rolbypassrls, v_rolsuper, v_rolcreatedb, v_rolreplication;
++        END IF;
++
++        IF 'default_transaction_read_only=off' = ANY(COALESCE(v_rolconfig, ARRAY[]::TEXT[])) THEN
++            RAISE EXCEPTION
++                'kanban_agent_runtime pg_roles.rolconfig disables default_transaction_read_only';
++        END IF;
++
++        SELECT s.setconfig
++        INTO v_db_role_cfg
++        FROM pg_db_role_setting s
++        JOIN pg_roles r ON r.oid = s.setrole
++        WHERE r.rolname = 'kanban_agent_runtime'
++          AND s.setdatabase IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
++        ORDER BY s.setdatabase DESC
++        LIMIT 1;
++
++        IF 'default_transaction_read_only=off' = ANY(COALESCE(v_db_role_cfg, ARRAY[]::TEXT[])) THEN
++            RAISE EXCEPTION
++                'kanban_agent_runtime pg_db_role_setting disables default_transaction_read_only';
++        END IF;
++
++        IF NOT ('default_transaction_read_only=on' = ANY(COALESCE(v_rolconfig, ARRAY[]::TEXT[])))
++           AND NOT (
++               'default_transaction_read_only=on' = ANY(COALESCE(v_db_role_cfg, ARRAY[]::TEXT[]))
++           ) THEN
++            RAISE WARNING
++                'kanban_agent_runtime lacks default_transaction_read_only=on in pg_roles/pg_db_role_setting';
++        END IF;
++    END IF;
++END $$;
 +
 +-- 2. Revoke "agent-runtime" / kanban_agent_runtime memberships from unprivileged roles
 +--    and revoke "agent-runtime" from kanban_agent_runtime (direct EXECUTE grant below).
@@ -1725,14 +1825,18 @@ index e2b7bdb16..f17f894a5 100644
 +    return RLSSessionFactory(agent_runtime_engine)
 diff --git a/database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py b/database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py
 new file mode 100644
-index 000000000..8998a4436
+index 000000000..1da5c0bed
 --- /dev/null
 +++ b/database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,223 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Migration lifecycle test for p6_70_wire_agent_runtime_secret_role."""
 +
++import re
++from pathlib import Path
++
++import asyncpg  # type: ignore[import-untyped]
 +import pytest
 +
 +from database.tests.migration_harness import MigrationHarness
@@ -1837,6 +1941,117 @@ index 000000000..8998a4436
 +        # 3. Re-upgrade to head
 +        await harness.upgrade("p6_70_wire_agent_runtime_secret_role")
 +        await _assert_p6_70_state()
++
++
++def _load_p6_70_guard_block() -> str:
++    """Extract the DO $$ role-hardening/assertion block from p6_70 up migration."""
++    up_sql_path = (
++        Path(__file__).resolve().parents[2]
++        / "migrations"
++        / "sql"
++        / "p6_70_wire_agent_runtime_secret_role.up.sql"
++    )
++    up_sql = up_sql_path.read_text(encoding="utf-8")
++    guard_match = re.search(
++        r"-- Guarded for least-privilege kanban_migrator deployments.*?END \$\$;",
++        up_sql,
++        flags=re.DOTALL,
++    )
++    assert guard_match is not None
++    return guard_match.group(0)
++
++
++@pytest.mark.migration
++async def test_p6_70_least_privilege_migrator_without_admin_option() -> None:
++    """Verify p6_70 succeeds when roles.sql pre-created kanban_agent_runtime without ADMIN."""
++    guard_block_sql = _load_p6_70_guard_block()
++
++    async with MigrationHarness() as harness:
++        await harness.upgrade("p6_69_harden_system_settings_and_rls_gucs")
++
++        had_membership = False
++        conn = await asyncpg.connect(
++            user=harness.user,
++            database=harness.db_name,
++            host=harness.socket_dir,
++        )
++        try:
++            had_membership = bool(
++                await conn.fetchval(
++                    "SELECT EXISTS ("
++                    "  SELECT 1 FROM pg_auth_members am "
++                    "  JOIN pg_roles r ON r.oid = am.roleid "
++                    "  JOIN pg_roles m ON m.oid = am.member "
++                    "  WHERE r.rolname = 'kanban_agent_runtime' "
++                    "    AND m.rolname = 'kanban_migrator'"
++                    ")"
++                )
++            )
++            if had_membership:
++                await conn.execute("REVOKE kanban_agent_runtime FROM kanban_migrator")
++            await conn.execute(
++                "ALTER ROLE kanban_agent_runtime LOGIN NOINHERIT NOSUPERUSER "
++                "NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
++            )
++            await conn.execute(
++                "ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on"
++            )
++        finally:
++            await conn.close()
++
++        try:
++            # Must succeed under SET ROLE kanban_migrator without ADMIN OPTION
++            await harness.upgrade("p6_70_wire_agent_runtime_secret_role")
++
++            row = (
++                await harness.fetch(
++                    "SELECT rolcanlogin, rolinherit, rolsuper, rolbypassrls, "
++                    "       rolcreaterole, rolcreatedb, rolconfig "
++                    "FROM pg_roles WHERE rolname = 'kanban_agent_runtime'"
++                )
++            )[0]
++            assert row["rolcanlogin"] is True
++            assert row["rolinherit"] is False
++            assert row["rolsuper"] is False
++            assert row["rolbypassrls"] is False
++            assert row["rolcreaterole"] is False
++            assert row["rolcreatedb"] is False
++            assert "default_transaction_read_only=on" in list(row["rolconfig"] or ())
++
++            # Fail closed inside rolled-back transaction if role attributes drift
++            probe_conn = await asyncpg.connect(
++                user=harness.user,
++                database=harness.db_name,
++                host=harness.socket_dir,
++            )
++            try:
++                tx = probe_conn.transaction()
++                await tx.start()
++                try:
++                    await probe_conn.execute("ALTER ROLE kanban_agent_runtime BYPASSRLS")
++                    await probe_conn.execute("SET LOCAL ROLE kanban_migrator")
++                    with pytest.raises(
++                        asyncpg.exceptions.RaiseError,
++                        match="Least-privilege assertion failed for kanban_agent_runtime",
++                    ):
++                        await probe_conn.execute(guard_block_sql)
++                finally:
++                    await tx.rollback()
++            finally:
++                await probe_conn.close()
++        finally:
++            if had_membership:
++                restore_conn = await asyncpg.connect(
++                    user=harness.user,
++                    database=harness.db_name,
++                    host=harness.socket_dir,
++                )
++                try:
++                    await restore_conn.execute(
++                        "GRANT kanban_agent_runtime TO kanban_migrator WITH ADMIN OPTION"
++                    )
++                finally:
++                    await restore_conn.close()
 diff --git a/database/tests/test_dsn_file.py b/database/tests/test_dsn_file.py
 index 428e1e1f8..1a72c1e3c 100644
 --- a/database/tests/test_dsn_file.py
@@ -4752,3 +4967,106 @@ index 7e1cf2418..9ffdb0372 100644
      }
      p_missing = subprocess.run(
          [str(INIT_ROLES_SCRIPT)],
+diff --git a/tests/deploy/test_standalone_entrypoint.py b/tests/deploy/test_standalone_entrypoint.py
+index c1d3e2fc9..0ee395c5d 100644
+--- a/tests/deploy/test_standalone_entrypoint.py
++++ b/tests/deploy/test_standalone_entrypoint.py
+@@ -7,9 +7,12 @@ import signal
+ import subprocess
+ import sys
+ from pathlib import Path
+-from typing import Any
++from typing import TYPE_CHECKING, Any
+ from unittest.mock import MagicMock
+ 
++if TYPE_CHECKING:
++    from collections.abc import Callable
++
+ import pytest
+ 
+ from deploy.standalone.entrypoint import (
+@@ -917,6 +920,21 @@ def test_first_boot_run_kanban_mkdir_oserror_handled(
+     assert "Warning: mkdir /run/kanban failed: Read-only filesystem" in captured.out
+ 
+ 
++def _make_noop_recorder(
++    name: str,
++    recorded_calls: list[str],
++    *,
++    return_value: object = None,
++) -> Callable[..., object]:
++    """Return a callable accepting arbitrary args/kwargs and appending name."""
++
++    def _stub(*_args: object, **_kwargs: object) -> object:
++        recorded_calls.append(name)
++        return return_value
++
++    return _stub
++
++
+ def test_warm_boot_concurrent_uvicorn_and_postgres(
+     tmp_path: Path,
+     monkeypatch: pytest.MonkeyPatch,
+@@ -948,36 +966,26 @@ def test_warm_boot_concurrent_uvicorn_and_postgres(
+ 
+     recorded_calls: list[str] = []
+ 
+-    def mock_start_pg(path: Path, run_dir: str = "/tmp") -> None:
+-        _ = (path, run_dir)
+-        recorded_calls.append("start_postgres")
+-
+-    def mock_ensure_grants(run_dir: str = "/tmp") -> None:
+-        _ = run_dir
+-        recorded_calls.append("ensure_backup_grants")
+-
+-    def mock_configure_pg(path: Path, run_dir: str = "/tmp") -> None:
+-        _ = (path, run_dir)
+-        recorded_calls.append("configure_postgres")
+-
+-    def mock_supervisor(proc: object, path: Path) -> int:
+-        _ = (proc, path)
+-        recorded_calls.append("supervisor_loop")
+-        return 0
+-
+     mock_proc = MagicMock()
+     mock_proc.poll.return_value = 0
+ 
+-    def mock_popen(cmd: list[str], **kwargs: object) -> MagicMock:
+-        _ = (cmd, kwargs)
+-        recorded_calls.append("uvicorn_popen")
+-        return mock_proc
+-
+-    monkeypatch.setattr("deploy.standalone.entrypoint.start_postgres", mock_start_pg)
+-    monkeypatch.setattr("deploy.standalone.entrypoint.ensure_backup_grants", mock_ensure_grants)
+-    monkeypatch.setattr("deploy.standalone.entrypoint.configure_postgres", mock_configure_pg)
+-    monkeypatch.setattr("deploy.standalone.entrypoint.supervisor_loop", mock_supervisor)
+-    monkeypatch.setattr(subprocess, "Popen", mock_popen)
++    for attr, label, rv in (
++        ("start_postgres", "start_postgres", None),
++        ("ensure_backup_grants", "ensure_backup_grants", None),
++        ("ensure_relay_role_and_grants", "ensure_relay_role_and_grants", None),
++        ("ensure_agent_runtime_role_and_grants", "ensure_agent_runtime_role_and_grants", None),
++        ("configure_postgres", "configure_postgres", None),
++        ("supervisor_loop", "supervisor_loop", 0),
++    ):
++        monkeypatch.setattr(
++            f"deploy.standalone.entrypoint.{attr}",
++            _make_noop_recorder(label, recorded_calls, return_value=rv),
++        )
++    monkeypatch.setattr(
++        subprocess,
++        "Popen",
++        _make_noop_recorder("uvicorn_popen", recorded_calls, return_value=mock_proc),
++    )
+     monkeypatch.setattr("os.getuid", lambda: 0)
+     monkeypatch.setattr("shutil.chown", lambda *_a, **_k: None)
+ 
+@@ -992,6 +1000,8 @@ def test_warm_boot_concurrent_uvicorn_and_postgres(
+     assert "uvicorn_popen" in recorded_calls
+     assert "start_postgres" in recorded_calls
+     assert "ensure_backup_grants" in recorded_calls
++    assert "ensure_relay_role_and_grants" in recorded_calls
++    assert "ensure_agent_runtime_role_and_grants" in recorded_calls
+     assert "supervisor_loop" in recorded_calls
+ 
+     captured = capsys.readouterr()

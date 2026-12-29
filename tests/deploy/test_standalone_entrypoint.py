@@ -7,8 +7,11 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 import pytest
 
@@ -917,6 +920,21 @@ def test_first_boot_run_kanban_mkdir_oserror_handled(
     assert "Warning: mkdir /run/kanban failed: Read-only filesystem" in captured.out
 
 
+def _make_noop_recorder(
+    name: str,
+    recorded_calls: list[str],
+    *,
+    return_value: object = None,
+) -> Callable[..., object]:
+    """Return a callable accepting arbitrary args/kwargs and appending name."""
+
+    def _stub(*_args: object, **_kwargs: object) -> object:
+        recorded_calls.append(name)
+        return return_value
+
+    return _stub
+
+
 def test_warm_boot_concurrent_uvicorn_and_postgres(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -948,36 +966,26 @@ def test_warm_boot_concurrent_uvicorn_and_postgres(
 
     recorded_calls: list[str] = []
 
-    def mock_start_pg(path: Path, run_dir: str = "/tmp") -> None:
-        _ = (path, run_dir)
-        recorded_calls.append("start_postgres")
-
-    def mock_ensure_grants(run_dir: str = "/tmp") -> None:
-        _ = run_dir
-        recorded_calls.append("ensure_backup_grants")
-
-    def mock_configure_pg(path: Path, run_dir: str = "/tmp") -> None:
-        _ = (path, run_dir)
-        recorded_calls.append("configure_postgres")
-
-    def mock_supervisor(proc: object, path: Path) -> int:
-        _ = (proc, path)
-        recorded_calls.append("supervisor_loop")
-        return 0
-
     mock_proc = MagicMock()
     mock_proc.poll.return_value = 0
 
-    def mock_popen(cmd: list[str], **kwargs: object) -> MagicMock:
-        _ = (cmd, kwargs)
-        recorded_calls.append("uvicorn_popen")
-        return mock_proc
-
-    monkeypatch.setattr("deploy.standalone.entrypoint.start_postgres", mock_start_pg)
-    monkeypatch.setattr("deploy.standalone.entrypoint.ensure_backup_grants", mock_ensure_grants)
-    monkeypatch.setattr("deploy.standalone.entrypoint.configure_postgres", mock_configure_pg)
-    monkeypatch.setattr("deploy.standalone.entrypoint.supervisor_loop", mock_supervisor)
-    monkeypatch.setattr(subprocess, "Popen", mock_popen)
+    for attr, label, rv in (
+        ("start_postgres", "start_postgres", None),
+        ("ensure_backup_grants", "ensure_backup_grants", None),
+        ("ensure_relay_role_and_grants", "ensure_relay_role_and_grants", None),
+        ("ensure_agent_runtime_role_and_grants", "ensure_agent_runtime_role_and_grants", None),
+        ("configure_postgres", "configure_postgres", None),
+        ("supervisor_loop", "supervisor_loop", 0),
+    ):
+        monkeypatch.setattr(
+            f"deploy.standalone.entrypoint.{attr}",
+            _make_noop_recorder(label, recorded_calls, return_value=rv),
+        )
+    monkeypatch.setattr(
+        subprocess,
+        "Popen",
+        _make_noop_recorder("uvicorn_popen", recorded_calls, return_value=mock_proc),
+    )
     monkeypatch.setattr("os.getuid", lambda: 0)
     monkeypatch.setattr("shutil.chown", lambda *_a, **_k: None)
 
@@ -992,6 +1000,8 @@ def test_warm_boot_concurrent_uvicorn_and_postgres(
     assert "uvicorn_popen" in recorded_calls
     assert "start_postgres" in recorded_calls
     assert "ensure_backup_grants" in recorded_calls
+    assert "ensure_relay_role_and_grants" in recorded_calls
+    assert "ensure_agent_runtime_role_and_grants" in recorded_calls
     assert "supervisor_loop" in recorded_calls
 
     captured = capsys.readouterr()

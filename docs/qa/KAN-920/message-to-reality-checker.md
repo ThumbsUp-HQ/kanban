@@ -24,6 +24,7 @@
 - `kanban/web/src/features/board/BoardView.tsx`
 - `kanban/web/src/features/board/BoardColumn.tsx`
 - `kanban/web/src/styles/theme.css`
+- `kanban/web/src/styles/tokens.css`
 - `docs/qa/KAN-920/git-diff.patch`
 - `docs/qa/KAN-920/api-specialist-review.md`
 - `docs/qa/KAN-920/screenshots/01-board-live-sweep-light-desktop.png`
