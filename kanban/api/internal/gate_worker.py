@@ -278,6 +278,7 @@ async def _load_latest_proof_plain(
     session: Any,  # noqa: ANN401
     issue_id: uuid.UUID,
 ) -> dict[str, Any] | None:
+    act_proof: dict[str, Any] | None = None
     try:
         row = (
             await session.execute(
@@ -286,20 +287,47 @@ async def _load_latest_proof_plain(
                     ActivityRecord.object_id == issue_id,
                     ActivityRecord.event_type == "WORK_COMPLETED",
                 )
-                .order_by(ActivityRecord.recorded_at.desc())
+                .order_by(ActivityRecord.recorded_at.desc(), ActivityRecord.chain_seq.desc())
                 .limit(1)
             )
         ).scalar_one_or_none()
+        if row is not None:
+            payload = getattr(row, "payload", None)
+            if isinstance(payload, dict) and any(
+                k in payload for k in ("artifacts", "reality_checker", "qa_dir")
+            ):
+                act_proof = dict(payload)
     except Exception:  # noqa: BLE001
-        return None
-    if row is None:
-        return None
-    payload = getattr(row, "payload", None)
-    if isinstance(payload, dict) and any(
-        k in payload for k in ("artifacts", "reality_checker", "qa_dir")
-    ):
-        return dict(payload)
-    return None
+        act_proof = None
+
+    try:
+        pending_exec = (
+            await session.execute(
+                select(WorkflowTransitionExecution)
+                .where(
+                    WorkflowTransitionExecution.issue_id == issue_id,
+                    WorkflowTransitionExecution.status == "pending_async",
+                )
+                .order_by(WorkflowTransitionExecution.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if pending_exec is not None and (
+            isinstance(pending_exec, WorkflowTransitionExecution)
+            or hasattr(pending_exec, "verdict_json")
+        ):
+            verdict = getattr(pending_exec, "verdict_json", None)
+            if isinstance(verdict, dict) and verdict.get("pending_complete_work"):
+                vp = verdict.get("verification_proof")
+                if isinstance(vp, dict) and any(
+                    k in vp for k in ("artifacts", "reality_checker", "qa_dir")
+                ):
+                    return dict(vp)
+                return None
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Could not check pending_complete_work proof for issue %s: %s", issue_id, exc)
+
+    return act_proof
 
 
 @router.post(

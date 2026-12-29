@@ -9,7 +9,7 @@ import contextlib
 import hashlib
 import hmac
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import func, select, text
@@ -56,7 +56,9 @@ __all__ = [
 ]
 
 _COMMENT_DELETED_STR: Final[str] = ActivityEventType.COMMENT_DELETED.value
-_CURSOR_SEGMENTS: Final[int] = 5
+_CURSOR_VERSION: Final[str] = "v2"
+_CURSOR_SEGMENTS: Final[int] = 6
+_EPOCH_UTC: Final[datetime] = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def _get_cursor_secret() -> bytes:
@@ -69,11 +71,16 @@ def encode_activity_cursor(
     tab: str,
     order: str,
     recorded_at: datetime,
-    record_id: uuid.UUID,
+    chain_seq: int,
 ) -> str:
     """Encode keyset pagination parameters into an opaque URL-safe base64 HMAC token."""
-    ns = int(recorded_at.timestamp() * 1_000_000_000)
-    raw = f"{scope_id}:{tab}:{order}:{ns}:{record_id}".encode("ascii")
+    ts_utc = (
+        recorded_at.replace(tzinfo=UTC)
+        if recorded_at.tzinfo is None
+        else recorded_at.astimezone(UTC)
+    )
+    us = (ts_utc - _EPOCH_UTC) // timedelta(microseconds=1)
+    raw = f"{_CURSOR_VERSION}:{scope_id}:{tab}:{order}:{us}:{chain_seq}".encode("ascii")
     sig = hmac.new(_get_cursor_secret(), raw, hashlib.sha256).hexdigest().encode("ascii")
     return base64.urlsafe_b64encode(raw + b"." + sig).decode("ascii").rstrip("=")
 
@@ -92,7 +99,7 @@ def _parse_cursor(
     expected_scope_id: uuid.UUID,
     expected_tab: str,
     expected_order: str,
-) -> tuple[datetime, uuid.UUID]:
+) -> tuple[datetime, int]:
     padded = cursor + "=" * (-len(cursor) % 4)
     data = base64.urlsafe_b64decode(padded.encode("ascii"))
     if b"." not in data:
@@ -102,17 +109,19 @@ def _parse_cursor(
     if not hmac.compare_digest(sig, expected_sig):
         raise _cursor_error()
     parts = raw.decode("utf-8").split(":")
-    if len(parts) != _CURSOR_SEGMENTS:
+    if len(parts) != _CURSOR_SEGMENTS or parts[0] != _CURSOR_VERSION:
         raise _cursor_error()
-    scope_id_str, tab, order, ns_str, id_str = parts
+    _ver, scope_id_str, tab, order, us_str, seq_str = parts
     if uuid.UUID(scope_id_str) != expected_scope_id:
         raise _cursor_error()
     if tab != expected_tab or order != expected_order:
         raise _cursor_error()
-    ns = int(ns_str)
-    ts = datetime.fromtimestamp(ns / 1_000_000_000, tz=UTC)
-    rid = uuid.UUID(id_str)
-    return ts, rid
+    us = int(us_str)
+    ts = _EPOCH_UTC + timedelta(microseconds=us)
+    chain_seq = int(seq_str)
+    if chain_seq < 0:
+        raise _cursor_error()
+    return ts, chain_seq
 
 
 def decode_activity_cursor(
@@ -120,7 +129,7 @@ def decode_activity_cursor(
     expected_scope_id: uuid.UUID,
     expected_tab: str,
     expected_order: str,
-) -> tuple[datetime, uuid.UUID]:
+) -> tuple[datetime, int]:
     """Decode and verify an opaque base64url HMAC token, raising 422 INVALID_CURSOR on mismatch."""
     try:
         return _parse_cursor(cursor, expected_scope_id, expected_tab, expected_order)
@@ -454,7 +463,7 @@ async def get_issue_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
     issue_ref: str,
     *,
     tab: str = "all",
-    order: str = "desc",
+    order: str = "asc",
     limit: int = 50,
     cursor: str | None = None,
     include_hashes: bool = False,
@@ -511,22 +520,22 @@ async def get_issue_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
     )
 
     if cursor is not None:
-        c_ts, c_id = decode_activity_cursor(cursor, issue.id, tab, order)
+        c_ts, c_seq = decode_activity_cursor(cursor, issue.id, tab, order)
         if order == "desc":
             stmt = stmt.where(
                 (ActivityRecord.recorded_at < c_ts)
-                | ((ActivityRecord.recorded_at == c_ts) & (ActivityRecord.id < c_id))
+                | ((ActivityRecord.recorded_at == c_ts) & (ActivityRecord.chain_seq < c_seq))
             )
         else:
             stmt = stmt.where(
                 (ActivityRecord.recorded_at > c_ts)
-                | ((ActivityRecord.recorded_at == c_ts) & (ActivityRecord.id > c_id))
+                | ((ActivityRecord.recorded_at == c_ts) & (ActivityRecord.chain_seq > c_seq))
             )
 
     if order == "desc":
-        stmt = stmt.order_by(ActivityRecord.recorded_at.desc(), ActivityRecord.id.desc())
+        stmt = stmt.order_by(ActivityRecord.recorded_at.desc(), ActivityRecord.chain_seq.desc())
     else:
-        stmt = stmt.order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.id.asc())
+        stmt = stmt.order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.chain_seq.asc())
 
     stmt = stmt.limit(limit + 1)
     records = list((await session.execute(stmt)).scalars().all())
@@ -621,6 +630,7 @@ async def get_issue_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
         items.append(
             ActivityItemResponse(
                 id=r.id,
+                chain_seq=r.chain_seq,
                 category=category,
                 event_type=r.event_type,
                 actor=actor_summary,
@@ -642,7 +652,7 @@ async def get_issue_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
             tab,
             order,
             last_rec.recorded_at,
-            last_rec.id,
+            last_rec.chain_seq,
         )
 
     return ActivityFeedResponse(
@@ -659,7 +669,7 @@ async def get_project_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
     project_ref: str,
     *,
     tab: str = "all",
-    order: str = "desc",
+    order: str = "asc",
     limit: int = 50,
     cursor: str | None = None,
     include_hashes: bool = False,
@@ -727,22 +737,22 @@ async def get_project_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
     )
 
     if cursor is not None:
-        c_ts, c_id = decode_activity_cursor(cursor, project.id, tab, order)
+        c_ts, c_seq = decode_activity_cursor(cursor, project.id, tab, order)
         if order == "desc":
             stmt = stmt.where(
                 (ActivityRecord.recorded_at < c_ts)
-                | ((ActivityRecord.recorded_at == c_ts) & (ActivityRecord.id < c_id))
+                | ((ActivityRecord.recorded_at == c_ts) & (ActivityRecord.chain_seq < c_seq))
             )
         else:
             stmt = stmt.where(
                 (ActivityRecord.recorded_at > c_ts)
-                | ((ActivityRecord.recorded_at == c_ts) & (ActivityRecord.id > c_id))
+                | ((ActivityRecord.recorded_at == c_ts) & (ActivityRecord.chain_seq > c_seq))
             )
 
     if order == "desc":
-        stmt = stmt.order_by(ActivityRecord.recorded_at.desc(), ActivityRecord.id.desc())
+        stmt = stmt.order_by(ActivityRecord.recorded_at.desc(), ActivityRecord.chain_seq.desc())
     else:
-        stmt = stmt.order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.id.asc())
+        stmt = stmt.order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.chain_seq.asc())
 
     stmt = stmt.limit(limit + 1)
     records = list((await session.execute(stmt)).scalars().all())
@@ -844,6 +854,7 @@ async def get_project_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
         items.append(
             ActivityItemResponse(
                 id=r.id,
+                chain_seq=r.chain_seq,
                 category=category,
                 event_type=r.event_type,
                 actor=actor_summary,
@@ -865,7 +876,7 @@ async def get_project_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
             tab,
             order,
             last_rec.recorded_at,
-            last_rec.id,
+            last_rec.chain_seq,
         )
 
     return ActivityFeedResponse(

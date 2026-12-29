@@ -178,6 +178,39 @@ describe('useGateRealtimeSync & handleGateEvent (KB-P5-25)', () => {
         qk.activity('KAN-8', 'gates'),
       );
       expect(activityAfterDup?.items.length).toBe(1);
+
+      // KAN-921: optimistic gate activity appends/sorts ASC instead of prepending
+      const existingOlder: ActivityResponse = {
+        items: [
+          {
+            id: 'act-older',
+            chain_seq: 10,
+            category: 'AGENT_GATE',
+            event_type: 'GATE_PENDING',
+            actor: { type: 'USER', display_name: 'Alice' },
+            created_at: '2026-11-14T00:00:00Z',
+          },
+        ],
+        counts: { all: 1, comments: 0, history: 0, gates: 1 },
+        next_cursor: null,
+      };
+      queryClient.setQueryData(qk.activity('KAN-8', 'all'), existingOlder);
+      handleGateEvent(
+        'workflow.gate.approved',
+        {
+          ...payload,
+          execution_id: 'exec-asc-2',
+          verdict_sha256: 'deadbeef921',
+          completed_at: '2026-11-14T00:05:00Z',
+        },
+        queryClient,
+        { projectKey: 'KAN' },
+      );
+      const allAfterAppend = queryClient.getQueryData<ActivityResponse>(qk.activity('KAN-8', 'all'));
+      expect(allAfterAppend?.items.map((it) => it.event_type)).toEqual([
+        'GATE_PENDING',
+        'GATE_APPROVED',
+      ]);
     });
 
     it('handles workflow.gate.rejected, reverts state, and announces polite veto', () => {

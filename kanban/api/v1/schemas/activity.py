@@ -104,6 +104,9 @@ class ActivityItemResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: uuid.UUID = Field(description="Activity record UUID")
+    chain_seq: int = Field(
+        default=0, ge=0, description="Monotonic workspace-scoped ledger sequence number"
+    )
     category: ActivityCategory = Field(description="Display category tab grouping")
     event_type: str = Field(description="Exact activity event type token")
     actor: NormalActorSummary | RedactedActorSummary | None = Field(

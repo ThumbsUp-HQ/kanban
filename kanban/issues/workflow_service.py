@@ -1008,20 +1008,9 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                 ),
             )
 
-    # 3. Evaluate transition hooks / gate hook
-    gate_hold = await _execute_hooks_or_gate(
-        session,
-        caller,
-        issue,
-        from_state,
-        target_state,
-        has_hooks=has_hooks,
-        engine_if_match=if_match,
-        is_complete_work=True,
-        verification_proof=verification_proof,
-    )
-
-    # 4. Post summary comment with rendered proof table
+    # 3-4. Post summary comment + COMMENT_CREATED BEFORE gate evaluation inside a savepoint
+    # so COMMENT_CREATED gets chain_seq = N and GATE_PENDING gets chain_seq = N + 1,
+    # while sync/deterministic hook failures roll back the comment & activity atomically.
     comment_content = render_proof_table(summary_markdown, verification_proof)
     try:
         normalized_content = scrub_text(normalize_to_markdown(comment_content))
@@ -1032,44 +1021,64 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             title="Validation Failed",
             detail=str(exc),
         ) from exc
-    comment = IssueComment(
-        workspace_id=caller.workspace_id,
-        issue_id=issue.id,
-        author_id=caller.principal_id,
-        body_markdown=normalized_content,
-    )
-    session.add(comment)
-    await session.flush()
-    await _refresh_pending_gate_snapshot(session, issue, gate_hold)
-    await record_activity(
-        session,
-        workspace_id=caller.workspace_id,
-        object_id=issue.id,
-        actor_principal_id=caller.principal_id,
-        event_type=ActivityEventType.COMMENT_CREATED,
-        payload={
-            "comment_id": str(comment.id),
-            "body_sha256": comment.body_sha256.hex() if comment.body_sha256 else "",
-        },
-    )
 
-    # 5. Record WORK_COMPLETED activity
-    await record_activity(
-        session,
-        workspace_id=caller.workspace_id,
-        object_id=issue.id,
-        actor_principal_id=caller.principal_id,
-        event_type=ActivityEventType.WORK_COMPLETED,
-        payload=verification_proof or {},
-    )
+    async with session.begin_nested():
+        comment = IssueComment(
+            workspace_id=caller.workspace_id,
+            issue_id=issue.id,
+            author_id=caller.principal_id,
+            body_markdown=normalized_content,
+        )
+        session.add(comment)
+        await session.flush()
+        await record_activity(
+            session,
+            workspace_id=caller.workspace_id,
+            object_id=issue.id,
+            actor_principal_id=caller.principal_id,
+            event_type=ActivityEventType.COMMENT_CREATED,
+            payload={
+                "comment_id": str(comment.id),
+                "body_sha256": comment.body_sha256.hex() if comment.body_sha256 else "",
+            },
+        )
+
+        gate_hold = await _execute_hooks_or_gate(
+            session,
+            caller,
+            issue,
+            from_state,
+            target_state,
+            has_hooks=has_hooks,
+            engine_if_match=if_match,
+            is_complete_work=True,
+            verification_proof=verification_proof,
+        )
+    await _refresh_pending_gate_snapshot(session, issue, gate_hold)
+
+    # 5. Record WORK_COMPLETED immediately when ungated; defer onto verdict_json when held
+    if gate_hold is None:
+        await record_activity(
+            session,
+            workspace_id=caller.workspace_id,
+            object_id=issue.id,
+            actor_principal_id=caller.principal_id,
+            event_type=ActivityEventType.WORK_COMPLETED,
+            payload=verification_proof or {},
+        )
+        # Auto-release active caller lease upon completion
+        await release_issue_lease(session, caller, str(issue.id), fencing_token=fencing_token)
+    else:
+        exec_row = await session.get(WorkflowTransitionExecution, gate_hold.execution_id)
+        if exec_row is not None:
+            cur_verdict = dict(exec_row.verdict_json or {})
+            cur_verdict["pending_complete_work"] = True
+            cur_verdict["verification_proof"] = verification_proof or {}
+            exec_row.verdict_json = cur_verdict
 
     proj = await session.get(Project, issue.project_id)
     p_ident = proj.identifier if proj else "ISSUE"
     comment_ref = f"{p_ident}-{issue.sequence_id}#c-{str(comment.id)[:8]}"
-
-    if gate_hold is None:
-        # Auto-release active caller lease upon completion
-        await release_issue_lease(session, caller, str(issue.id), fencing_token=fencing_token)
 
     await session.flush()
     await session.refresh(issue)

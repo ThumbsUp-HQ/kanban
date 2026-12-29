@@ -4,6 +4,7 @@
 
 import React, {
   useCallback,
+  useMemo,
   useState,
   useEffect,
   useRef,
@@ -16,9 +17,11 @@ import type { IssueDetail } from '../drawer/slots';
 import { hasIssuePermission } from '../drawer/permissions';
 import { qk } from '../../api/queryKeys';
 import {
+  type ActivityItem,
   type ActivityTab,
   type ActivityResponse,
   type CommentList,
+  type CommentResponse,
   fetchActivity,
   fetchComments,
 } from './activityApi';
@@ -49,6 +52,58 @@ const TABS: readonly {
   { id: 'gates', label: 'Gates', getBadgeCount: (c) => c.gates, isGate: true },
 ];
 
+interface SortableTimelineMeta {
+  readonly timestampMs: number;
+  readonly chainSeq: number | undefined;
+  readonly originalIndex: number;
+}
+
+type UnifiedTimelineEntry =
+  | (SortableTimelineMeta & {
+      readonly kind: 'activity';
+      readonly key: string;
+      readonly item: ActivityItem;
+    })
+  | (SortableTimelineMeta & {
+      readonly kind: 'comment';
+      readonly key: string;
+      readonly comment: CommentResponse;
+    });
+
+function parseTimestampMs(ts: string | undefined): number {
+  if (!ts) {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  const parsed = Date.parse(ts);
+  return Number.isNaN(parsed) ? Number.MAX_SAFE_INTEGER : parsed;
+}
+
+function compareTimelineAsc(a: SortableTimelineMeta, b: SortableTimelineMeta): number {
+  if (a.timestampMs !== b.timestampMs) {
+    return a.timestampMs - b.timestampMs;
+  }
+  if (a.chainSeq !== undefined && b.chainSeq !== undefined && a.chainSeq !== b.chainSeq) {
+    return a.chainSeq - b.chainSeq;
+  }
+  if (a.chainSeq !== undefined && b.chainSeq === undefined) {
+    return -1;
+  }
+  if (a.chainSeq === undefined && b.chainSeq !== undefined) {
+    return 1;
+  }
+  return a.originalIndex - b.originalIndex;
+}
+
+function extractActivityCommentId(item: ActivityItem): string | undefined {
+  if (item.comment?.id) {
+    return item.comment.id;
+  }
+  const payload = item.payload as { comment_id?: unknown } | undefined;
+  return typeof payload?.comment_id === 'string' && payload.comment_id.length > 0
+    ? payload.comment_id
+    : undefined;
+}
+
 export function ActivitySection({
   issue,
   currentUserId,
@@ -58,7 +113,17 @@ export function ActivitySection({
   const queryClient = useQueryClient();
 
   const [activeTab, setActiveTab] = useState<ActivityTab>('all');
-  const [cursor, setCursor] = useState<string | null>(null);
+  const [pagination, setPagination] = useState<{
+    readonly issueKey: string;
+    readonly tab: ActivityTab;
+    readonly cursor: string | null;
+    readonly accumulated: readonly ActivityItem[];
+  }>({
+    issueKey: issue.key,
+    tab: 'all',
+    cursor: null,
+    accumulated: [],
+  });
   const openTranscriptId = new URLSearchParams(location.search).get('gateTranscript');
   const sectionRef = useRef<HTMLElement | null>(null);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -129,15 +194,24 @@ export function ActivitySection({
 
   const issueKey = issue.key;
   const projectKey = issue.project_key;
+  const cursor =
+    pagination.issueKey === issueKey && pagination.tab === activeTab ? pagination.cursor : null;
+  const accumulatedItems = useMemo(
+    () =>
+      pagination.issueKey === issueKey && pagination.tab === activeTab
+        ? pagination.accumulated
+        : [],
+    [activeTab, issueKey, pagination],
+  );
 
-  // Query Activity ledger records
+  // Query Activity ledger records (strict oldest-first ASC)
   const {
     data: activityData,
     isLoading: isActivityLoading,
     refetch: refetchActivity,
   } = useQuery<ActivityResponse>({
     queryKey: [...qk.activity(issueKey, activeTab), cursor],
-    queryFn: () => fetchActivity(issueKey, activeTab, cursor),
+    queryFn: () => fetchActivity(issueKey, activeTab, cursor, 'asc'),
     staleTime: 30_000,
   });
 
@@ -222,12 +296,24 @@ export function ActivitySection({
       const target = TABS[nextIndex];
       if (target) {
         setActiveTab(target.id);
+        setPagination({
+          issueKey,
+          tab: target.id,
+          cursor: null,
+          accumulated: [],
+        });
         tabRefs.current[nextIndex]?.focus();
       }
     }
   };
 
   const handleRefresh = (): void => {
+    setPagination({
+      issueKey,
+      tab: activeTab,
+      cursor: null,
+      accumulated: [],
+    });
     void refetchActivity();
     if (shouldFetchComments) {
       void refetchComments();
@@ -235,17 +321,149 @@ export function ActivitySection({
     void queryClient.invalidateQueries({ queryKey: qk.activity(issueKey, activeTab) });
   };
 
-  // Build rendered items based on active tab
-  const activityItems = activityData?.items ?? [];
-  const comments = commentsData?.items ?? [];
-  const threadWordCount = comments.reduce(
+  // Merge accumulated cursor pages with current page (deduped by id)
+  const activityItems = useMemo<readonly ActivityItem[]>(() => {
+    const currentItems = activityData?.items ?? [];
+    if (cursor === null || accumulatedItems.length === 0) {
+      return currentItems;
+    }
+    const seen = new Set<string>();
+    const merged: ActivityItem[] = [];
+    for (const item of accumulatedItems) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+    for (const item of currentItems) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+    return merged;
+  }, [accumulatedItems, activityData?.items, cursor]);
+
+  const comments = useMemo(
+    () => commentsData?.items ?? [],
+    [commentsData?.items],
+  );
+
+  const commentCreatedMetaById = useMemo(() => {
+    const map = new Map<string, { readonly chain_seq: number | undefined; readonly created_at: string }>();
+    for (const item of activityItems) {
+      if (item.event_type === 'COMMENT_CREATED') {
+        const cid = extractActivityCommentId(item);
+        if (cid && !map.has(cid)) {
+          map.set(cid, { chain_seq: item.chain_seq, created_at: item.created_at });
+        }
+      }
+    }
+    return map;
+  }, [activityItems]);
+
+  const commentsById = useMemo(() => {
+    const map = new Map<string, CommentResponse>();
+    for (const c of comments) {
+      map.set(c.id, c);
+      if (c.replies) {
+        for (const r of c.replies) {
+          map.set(r.id, r);
+        }
+      }
+    }
+    return map;
+  }, [comments]);
+
+  const sortedComments = useMemo<readonly CommentResponse[]>(() => {
+    return comments
+      .map((comment, idx) => {
+        const meta = commentCreatedMetaById.get(comment.id);
+        const effectiveCreatedAt = meta?.created_at ?? comment.created_at;
+        return {
+          comment,
+          timestampMs: parseTimestampMs(effectiveCreatedAt),
+          chainSeq: meta?.chain_seq,
+          originalIndex: idx,
+        };
+      })
+      .sort(compareTimelineAsc)
+      .map((entry) => entry.comment);
+  }, [comments, commentCreatedMetaById]);
+
+  const sortedHistoryItems = useMemo<readonly ActivityItem[]>(() => {
+    return activityItems
+      .filter((item) => item.category === 'HISTORY')
+      .map((item, idx) => ({
+        item,
+        timestampMs: parseTimestampMs(item.created_at),
+        chainSeq: item.chain_seq,
+        originalIndex: idx,
+      }))
+      .sort(compareTimelineAsc)
+      .map((entry) => entry.item);
+  }, [activityItems]);
+
+  const sortedGateItems = useMemo<readonly ActivityItem[]>(() => {
+    return activityItems
+      .filter((item) => item.category === 'AGENT_GATE')
+      .map((item, idx) => ({
+        item,
+        timestampMs: parseTimestampMs(item.created_at),
+        chainSeq: item.chain_seq,
+        originalIndex: idx,
+      }))
+      .sort(compareTimelineAsc)
+      .map((entry) => entry.item);
+  }, [activityItems]);
+
+  const sortedAllTimeline = useMemo<readonly UnifiedTimelineEntry[]>(() => {
+    const entries: UnifiedTimelineEntry[] = [];
+    let idx = 0;
+
+    for (const item of activityItems) {
+      if (item.event_type === 'COMMENT_CREATED') {
+        const cid = extractActivityCommentId(item);
+        const hydrated = cid ? commentsById.get(cid) : undefined;
+        const isTombstoned = (hydrated?.deleted ?? false) || (item.comment?.deleted ?? false);
+        if (hydrated && !isTombstoned) {
+          continue;
+        }
+      }
+      entries.push({
+        kind: 'activity',
+        key: `act:${item.id}`,
+        timestampMs: parseTimestampMs(item.created_at),
+        chainSeq: item.chain_seq,
+        originalIndex: idx++,
+        item,
+      });
+    }
+
+    for (const comment of comments) {
+      const meta = commentCreatedMetaById.get(comment.id);
+      const effectiveCreatedAt = meta?.created_at ?? comment.created_at;
+      entries.push({
+        kind: 'comment',
+        key: `comment:${comment.id}`,
+        timestampMs: parseTimestampMs(effectiveCreatedAt),
+        chainSeq: meta?.chain_seq,
+        originalIndex: idx++,
+        comment,
+      });
+    }
+
+    return entries.sort(compareTimelineAsc);
+  }, [activityItems, comments, commentsById, commentCreatedMetaById]);
+
+  const threadWordCount = sortedComments.reduce(
     (sum, c) =>
       sum +
       countWords(c.body_markdown) +
       (c.replies?.reduce((rSum, r) => rSum + countWords(r.body_markdown), 0) ?? 0),
     0,
   );
-  const latestComment = comments[comments.length - 1];
+  const latestComment = sortedComments[sortedComments.length - 1];
   const threadReadSentinelRef = useReadCompletionObserver({
     objectId: issue.id ?? issue.object_id,
     objectKind: 'comment',
@@ -303,7 +521,12 @@ export function ActivitySection({
                 className={`activity-tab${isActive ? ' activity-tab--active' : ''}`}
                 onClick={() => {
                   setActiveTab(tab.id);
-                  setCursor(null);
+                  setPagination({
+                    issueKey,
+                    tab: tab.id,
+                    cursor: null,
+                    accumulated: [],
+                  });
                 }}
                 onKeyDown={(e) => { handleTabKeyDown(e, idx); }}
               >
@@ -332,10 +555,10 @@ export function ActivitySection({
         {/* Tab: Comments only */}
         {activeTab === 'comments' && (
           <>
-            {comments.length === 0 && !isCommentsLoading && (
+            {sortedComments.length === 0 && !isCommentsLoading && (
               <div className="activity-feed__empty">No comments yet.</div>
             )}
-            {comments.map((comment) => (
+            {sortedComments.map((comment) => (
               <CommentCard
                 key={comment.id}
                 comment={comment}
@@ -352,67 +575,62 @@ export function ActivitySection({
         {/* Tab: History only */}
         {activeTab === 'history' && (
           <>
-            {activityItems.length === 0 && !isActivityLoading && (
+            {sortedHistoryItems.length === 0 && !isActivityLoading && (
               <div className="activity-feed__empty">No history recorded yet.</div>
             )}
-            {activityItems
-              .filter((item) => item.category === 'HISTORY')
-              .map((item) => (
-                <ActivityEventRow
-                  key={item.id}
-                  item={item}
-                  onJumpToComment={handleJumpToComment}
-                />
-              ))}
+            {sortedHistoryItems.map((item) => (
+              <ActivityEventRow
+                key={item.id}
+                item={item}
+                onJumpToComment={handleJumpToComment}
+              />
+            ))}
           </>
         )}
 
         {/* Tab: Gates only */}
         {activeTab === 'gates' && (
           <>
-            {activityItems.length === 0 && !isActivityLoading && (
+            {sortedGateItems.length === 0 && !isActivityLoading && (
               <div className="activity-feed__empty">No agent or workflow gates recorded yet.</div>
             )}
-            {activityItems
-              .filter((item) => item.category === 'AGENT_GATE')
-              .map((item) => (
-                <GateActivityRow
-                  key={item.id}
-                  item={item as unknown as GateActivityItem}
-                  onJumpToComment={handleJumpToComment}
-                  onOpenTranscript={handleOpenTranscript}
-                />
-              ))}
+            {sortedGateItems.map((item) => (
+              <GateActivityRow
+                key={item.id}
+                item={item as unknown as GateActivityItem}
+                onJumpToComment={handleJumpToComment}
+                onOpenTranscript={handleOpenTranscript}
+              />
+            ))}
           </>
         )}
 
         {/* Tab: All */}
         {activeTab === 'all' && (
           <>
-            {activityItems.length === 0 && comments.length === 0 && !isActivityLoading && !isCommentsLoading && (
+            {sortedAllTimeline.length === 0 && !isActivityLoading && !isCommentsLoading && (
               <div className="activity-feed__empty">No activity yet.</div>
             )}
-            {/* Render ledger items */}
-            {activityItems.map((item) => (
-              <ActivityEventRow
-                key={item.id}
-                item={item}
-                onJumpToComment={handleJumpToComment}
-                onOpenTranscript={handleOpenTranscript}
-              />
-            ))}
-            {/* Render top-level comments */}
-            {comments.map((comment) => (
-              <CommentCard
-                key={comment.id}
-                comment={comment}
-                issueKey={issueKey}
-                projectKey={projectKey}
-                currentUserId={currentUserId}
-                onCommentUpdated={handleRefresh}
-                onCommentDeleted={handleRefresh}
-              />
-            ))}
+            {sortedAllTimeline.map((entry) =>
+              entry.kind === 'comment' ? (
+                <CommentCard
+                  key={entry.key}
+                  comment={entry.comment}
+                  issueKey={issueKey}
+                  projectKey={projectKey}
+                  currentUserId={currentUserId}
+                  onCommentUpdated={handleRefresh}
+                  onCommentDeleted={handleRefresh}
+                />
+              ) : (
+                <ActivityEventRow
+                  key={entry.key}
+                  item={entry.item}
+                  onJumpToComment={handleJumpToComment}
+                  onOpenTranscript={handleOpenTranscript}
+                />
+              ),
+            )}
           </>
         )}
 
@@ -421,9 +639,16 @@ export function ActivitySection({
           <button
             type="button"
             className="activity-feed__load-older"
-            onClick={() => { setCursor(activityData.next_cursor); }}
+            onClick={() => {
+              setPagination({
+                issueKey,
+                tab: activeTab,
+                cursor: activityData.next_cursor,
+                accumulated: activityItems,
+              });
+            }}
           >
-            Load older activity
+            Load newer activity
           </button>
         )}
         {shouldFetchComments && comments.length > 0 && (

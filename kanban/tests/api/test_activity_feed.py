@@ -626,13 +626,13 @@ async def test_case_6_edge_cases_and_branch_coverage(
     # 2. Cursor unit validation branches
     scope = uuid.uuid4()
     now_dt = datetime.now(UTC)
-    rec_id = uuid.uuid4()
-    valid_cursor = encode_activity_cursor(scope, "all", "desc", now_dt, rec_id)
+    rec_seq = 42
+    valid_cursor = encode_activity_cursor(scope, "all", "desc", now_dt, rec_seq)
 
-    # Roundtrip success
-    dec_ts, dec_id = decode_activity_cursor(valid_cursor, scope, "all", "desc")
-    assert dec_id == rec_id
-    assert abs((dec_ts - now_dt).total_seconds()) < 1.0
+    # Roundtrip success (exact integer microsecond precision + chain_seq)
+    dec_ts, dec_seq = decode_activity_cursor(valid_cursor, scope, "all", "desc")
+    assert dec_seq == rec_seq
+    assert abs((dec_ts - now_dt).total_seconds()) < 1e-6
 
     # No dot in cursor
     with pytest.raises(Exception) as exc_info:

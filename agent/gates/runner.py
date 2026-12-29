@@ -647,7 +647,8 @@ async def _load_latest_verification_proof(
     session: Any,  # noqa: ANN401
     issue_id: uuid.UUID,
 ) -> dict[str, Any] | None:
-    """Load the latest WORK_COMPLETED verification_proof payload for an issue, if any."""
+    """Load the pending or latest WORK_COMPLETED verification_proof payload for an issue."""
+    act_proof: dict[str, Any] | None = None
     try:
         res = await session.execute(
             select(ActivityRecord)
@@ -655,42 +656,67 @@ async def _load_latest_verification_proof(
                 ActivityRecord.object_id == issue_id,
                 ActivityRecord.event_type == "WORK_COMPLETED",
             )
-            .order_by(ActivityRecord.recorded_at.desc())
+            .order_by(ActivityRecord.recorded_at.desc(), ActivityRecord.chain_seq.desc())
             .limit(1)
         )
         row = res.scalar_one_or_none()
     except Exception as exc:  # noqa: BLE001
         logger.debug("Could not load WORK_COMPLETED proof for issue %s: %s", issue_id, exc)
-        return None
+        row = None
 
-    if row is None or (
-        not isinstance(row, ActivityRecord) and getattr(row, "event_type", None) != "WORK_COMPLETED"
+    if row is not None and (
+        isinstance(row, ActivityRecord) or getattr(row, "event_type", None) == "WORK_COMPLETED"
     ):
-        return None
+        payload: object
+        if getattr(row, "encryption_ver", 0) == 1:
+            try:
+                from database.models.activity_key import ActivityRecordKey  # noqa: PLC0415
+                from kanban.services.crypto_shred import unwrap_activity_payload  # noqa: PLC0415
 
-    payload: object
-    if getattr(row, "encryption_ver", 0) == 1:
-        try:
-            from database.models.activity_key import ActivityRecordKey  # noqa: PLC0415
-            from kanban.services.crypto_shred import unwrap_activity_payload  # noqa: PLC0415
+                key_row = (
+                    await session.execute(
+                        select(ActivityRecordKey).where(ActivityRecordKey.activity_id == row.id)
+                    )
+                ).scalar_one_or_none()
+                payload = unwrap_activity_payload(row, key_row)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Could not unwrap encrypted WORK_COMPLETED payload: %s", exc)
+                payload = None
+        else:
+            payload = getattr(row, "payload", None)
 
-            key_row = (
-                await session.execute(
-                    select(ActivityRecordKey).where(ActivityRecordKey.activity_id == row.id)
-                )
-            ).scalar_one_or_none()
-            payload = unwrap_activity_payload(row, key_row)
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("Could not unwrap encrypted WORK_COMPLETED payload: %s", exc)
-            return None
-    else:
-        payload = getattr(row, "payload", None)
+        if isinstance(payload, dict) and any(
+            k in payload for k in ("artifacts", "reality_checker", "qa_dir")
+        ):
+            act_proof = dict(payload)
 
-    if isinstance(payload, dict) and any(
-        k in payload for k in ("artifacts", "reality_checker", "qa_dir")
-    ):
-        return dict(payload)
-    return None
+    try:
+        exec_res = await session.execute(
+            select(WorkflowTransitionExecution)
+            .where(
+                WorkflowTransitionExecution.issue_id == issue_id,
+                WorkflowTransitionExecution.status == "pending_async",
+            )
+            .order_by(WorkflowTransitionExecution.created_at.desc())
+            .limit(1)
+        )
+        pending_exec = exec_res.scalar_one_or_none()
+        if pending_exec is not None and (
+            isinstance(pending_exec, WorkflowTransitionExecution)
+            or hasattr(pending_exec, "verdict_json")
+        ):
+            verdict = getattr(pending_exec, "verdict_json", None)
+            if isinstance(verdict, dict) and verdict.get("pending_complete_work"):
+                vp = verdict.get("verification_proof")
+                if isinstance(vp, dict) and any(
+                    k in vp for k in ("artifacts", "reality_checker", "qa_dir")
+                ):
+                    return dict(vp)
+                return None
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Could not check pending_complete_work proof for issue %s: %s", issue_id, exc)
+
+    return act_proof
 
 
 class GateWorkerRunner:

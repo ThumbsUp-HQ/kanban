@@ -28,7 +28,17 @@ describe('activityApi', () => {
       const res = await fetchActivity('KAN-142', 'gates', 'cur-1');
       expect(res).toEqual(mockData);
       expect(global.fetch).toHaveBeenCalledWith(
-        '/api/v1/issues/KAN-142/activity?tab=gates&cursor=cur-1',
+        '/api/v1/issues/KAN-142/activity?tab=gates&order=asc&cursor=cur-1',
+        expect.objectContaining({ headers: { Accept: 'application/json' } }),
+      );
+
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve(mockData),
+      });
+      await fetchActivity('KAN-142', 'all', null, 'desc');
+      expect(global.fetch).toHaveBeenCalledWith(
+        '/api/v1/issues/KAN-142/activity?tab=all&order=desc',
         expect.objectContaining({ headers: { Accept: 'application/json' } }),
       );
     });
