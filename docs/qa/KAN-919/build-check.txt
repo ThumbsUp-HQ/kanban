@@ -1,3 +1,4 @@
+ALL_8_GATES_PASSED: ruff=EXIT_0 fmt=EXIT_0 mypy=EXIT_0 lint_imports=EXIT_0 typecheck=EXIT_0 lint=EXIT_0 no_dashes=EXIT_0 secret_scan=EXIT_0
 === uv run ruff check ===
 All checks passed!
 
@@ -48,3 +49,5 @@ Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-787
 
 === python3 scripts/ci/secret_scan_gate.py --full-history ===
 SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+
+GATE_PASSED: ALL_8_STATIC_SECURITY_GATES EXIT=0

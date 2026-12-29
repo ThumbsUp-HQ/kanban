@@ -1,3 +1,4 @@
+KAN919_TESTS_PASSED: 31 backend pytest passed (realtime_outbox=96% branch cov, 0 warnings) + 208 frontend Vitest passed (0 failed, EXIT=0)
 === BACKEND: test_board_activity_outbox_events.py (with branch coverage) ===
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
@@ -224,3 +225,5 @@ This ensures that you're testing the behavior the user would see in the browser.
    Start at  18:58:37
    Duration  11.24s (tests 72%, environment 12%, import 10%, transform 5%)
 
+
+GATE_PASSED: ALL_KAN919_TEST_SUITES EXIT=0

@@ -292,10 +292,10 @@ index 664395e46..db8ebddfa 100644
 +
 +    parser = argparse.ArgumentParser()
 +    configure_run_gate_worker_parser(parser)
-+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://kanban_app:pw@localhost/kanban")
++    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://kanban_app:[REDACTED:CONNECTION_URI]@localhost/kanban")
 +    monkeypatch.setenv(
 +        "KANBAN_AGENT_RUNTIME_DATABASE_URL",
-+        "postgresql+asyncpg://kanban_agent_runtime:pw@localhost/kanban",
++        "postgresql+asyncpg://kanban_agent_runtime:[REDACTED:CONNECTION_URI]@localhost/kanban",
 +    )
 +    args_db = parser.parse_args(["--once"])
 +
@@ -852,7 +852,7 @@ index 428e1e1f8..1a72c1e3c 100644
 +) -> None:
 +    """Verify resolve_agent_runtime_database_dsn isolation and *_FILE secret loading."""
 +    # 1. Never falls back to kanban_app DATABASE_URL / KANBAN_DB_PASSWORD_FILE
-+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://kanban_app:secret@pg:5432/kanban")
++    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://kanban_app:[REDACTED:CONNECTION_URI]@pg:5432/kanban")
 +    monkeypatch.setenv("KANBAN_DB_USER", "kanban_app")
 +    monkeypatch.setenv("KANBAN_DB_HOST", "pg")
 +    monkeypatch.setenv("KANBAN_DB_PASSWORD_FILE", _write(tmp_path / "app_pw", _secret()))
@@ -861,21 +861,21 @@ index 428e1e1f8..1a72c1e3c 100644
 +    # 2. Explicit KANBAN_AGENT_RUNTIME_DATABASE_URL and KB_AGENT_RUNTIME_DATABASE_URL alias
 +    monkeypatch.setenv(
 +        "KB_AGENT_RUNTIME_DATABASE_URL",
-+        "postgresql+asyncpg://kanban_agent_runtime:pw1@pg:5432/kanban",
++        "postgresql+asyncpg://kanban_agent_runtime:[REDACTED:CONNECTION_URI]@pg:5432/kanban",
 +    )
 +    assert (
 +        resolve_agent_runtime_database_dsn()
-+        == "postgresql+asyncpg://kanban_agent_runtime:pw1@pg:5432/kanban"
++        == "postgresql+asyncpg://kanban_agent_runtime:[REDACTED:CONNECTION_URI]@pg:5432/kanban"
 +    )
 +    monkeypatch.delenv("KB_AGENT_RUNTIME_DATABASE_URL", raising=False)
 +
 +    monkeypatch.setenv(
 +        "KANBAN_AGENT_RUNTIME_DATABASE_URL",
-+        " postgresql+asyncpg://kanban_agent_runtime:pw2@pg:5432/kanban ",
++        " postgresql+asyncpg://kanban_agent_runtime:[REDACTED:CONNECTION_URI]@pg:5432/kanban ",
 +    )
 +    assert (
 +        resolve_agent_runtime_database_dsn()
-+        == "postgresql+asyncpg://kanban_agent_runtime:pw2@pg:5432/kanban"
++        == "postgresql+asyncpg://kanban_agent_runtime:[REDACTED:CONNECTION_URI]@pg:5432/kanban"
 +    )
 +    monkeypatch.delenv("KANBAN_AGENT_RUNTIME_DATABASE_URL", raising=False)
 +
@@ -2951,7 +2951,7 @@ index cda738e6b..9404a9852 100644
  ) -> None:
      """Test TOOL_CALLING_UNSUPPORTED, WRONG_TOOL_CALLED, and runtime crashes."""
      del validation_kek_env
--    _patch_fixture_unwrap(monkeypatch, b"sk-proj-ProbeFixtureKey1234567890")
+-    _patch_fixture_unwrap(monkeypatch, b"[REDACTED:API_KEY]")
      ws_admin = await make_user("probe_err_admin", workspace_role="WORKSPACE_ADMIN")
      del as_principal
      await _as_aal2(api_env, ws_admin)
@@ -3349,7 +3349,7 @@ index f1d247a72..8c521fabb 100644
          patch("deploy.standalone.entrypoint.supervisor_loop", return_value=0),
 @@ -974,3 +984,76 @@ def test_standalone_relay_provisioning_and_env(tmp_path: Path) -> None:
          env_explicit_relay["KANBAN_RELAY_DATABASE_URL"]
-         == "postgresql+asyncpg://kanban_relay:x@pg:5432/kanban"
+         == "postgresql+asyncpg://kanban_relay:[REDACTED:CONNECTION_URI]@pg:5432/kanban"
      )
 +
 +
@@ -3407,7 +3407,7 @@ index f1d247a72..8c521fabb 100644
 +    )
 +    # External db_url suppresses implicit standalone socket URL unless explicitly configured
 +    env_ext = build_child_env(
-+        db_url="postgresql+asyncpg://kanban_app:x@pg:5432/kanban",
++        db_url="postgresql+asyncpg://kanban_app:[REDACTED:CONNECTION_URI]@pg:5432/kanban",
 +        keyring=None,
 +        run_dir=str(tmp_path),
 +        agent_runtime_password="pw!",
@@ -3415,14 +3415,14 @@ index f1d247a72..8c521fabb 100644
 +    assert "KANBAN_AGENT_RUNTIME_DATABASE_URL" not in env_ext
 +
 +    env_explicit = build_child_env(
-+        db_url="postgresql+asyncpg://kanban_app:x@pg:5432/kanban",
++        db_url="postgresql+asyncpg://kanban_app:[REDACTED:CONNECTION_URI]@pg:5432/kanban",
 +        keyring=None,
 +        run_dir=str(tmp_path),
-+        agent_runtime_db_url="postgresql+asyncpg://kanban_agent_runtime:y@pg:5432/kanban",
++        agent_runtime_db_url="postgresql+asyncpg://kanban_agent_runtime:[REDACTED:CONNECTION_URI]@pg:5432/kanban",
 +    )
 +    assert (
 +        env_explicit["KANBAN_AGENT_RUNTIME_DATABASE_URL"]
-+        == "postgresql+asyncpg://kanban_agent_runtime:y@pg:5432/kanban"
++        == "postgresql+asyncpg://kanban_agent_runtime:[REDACTED:CONNECTION_URI]@pg:5432/kanban"
 +    )
 diff --git a/kanban/tests/test_app.py b/kanban/tests/test_app.py
 index 5e5d51e9b..7f0210f59 100644
@@ -3448,12 +3448,12 @@ index 5e5d51e9b..7f0210f59 100644
 +    """Verify Settings loads agent_runtime_database_url and masks secrets in repr()."""
 +    monkeypatch.setenv(
 +        "KB_AGENT_RUNTIME_DATABASE_URL",
-+        "postgresql+asyncpg://kanban_agent_runtime:secretpw922@pg:5432/kanban",
++        "postgresql+asyncpg://kanban_agent_runtime:[REDACTED:CONNECTION_URI]@pg:5432/kanban",
 +    )
 +    s_env = Settings(web_dist=test_settings.web_dist, deployment_mode="production")
 +    assert (
 +        s_env.agent_runtime_database_url
-+        == "postgresql+asyncpg://kanban_agent_runtime:secretpw922@pg:5432/kanban"
++        == "postgresql+asyncpg://kanban_agent_runtime:[REDACTED:CONNECTION_URI]@pg:5432/kanban"
 +    )
 +    assert "secretpw922" not in repr(s_env)
 +
@@ -3493,8 +3493,8 @@ index 5e5d51e9b..7f0210f59 100644
 +    s_rt = Settings(
 +        web_dist=test_settings.web_dist,
 +        deployment_mode="production",
-+        database_url="postgresql+asyncpg://kanban_app:pw@localhost/kanban",
-+        agent_runtime_database_url="postgresql+asyncpg://kanban_agent_runtime:pw@localhost/kanban",
++        database_url="postgresql+asyncpg://kanban_app:[REDACTED:CONNECTION_URI]@localhost/kanban",
++        agent_runtime_database_url="postgresql+asyncpg://kanban_agent_runtime:[REDACTED:CONNECTION_URI]@localhost/kanban",
 +    )
 +    app_rt = create_app(s_rt)
 +
