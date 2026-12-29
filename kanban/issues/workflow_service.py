@@ -39,6 +39,8 @@ from kanban.services.issue_keys import resolve_issue_ref
 _HTTP_ACCEPTED: Final[int] = 202
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from kanban.api.deps import PrincipalContext
@@ -1022,38 +1024,55 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             detail=str(exc),
         ) from exc
 
-    async with session.begin_nested():
-        comment = IssueComment(
-            workspace_id=caller.workspace_id,
-            issue_id=issue.id,
-            author_id=caller.principal_id,
-            body_markdown=normalized_content,
-        )
-        session.add(comment)
-        await session.flush()
-        await record_activity(
-            session,
-            workspace_id=caller.workspace_id,
-            object_id=issue.id,
-            actor_principal_id=caller.principal_id,
-            event_type=ActivityEventType.COMMENT_CREATED,
-            payload={
-                "comment_id": str(comment.id),
-                "body_sha256": comment.body_sha256.hex() if comment.body_sha256 else "",
-            },
-        )
+    # Preserve circuit-breaker streak/tripped state updated by TransitionEngine on sync
+    # rejections even when the enclosing savepoint rolls back comment + COMMENT_CREATED.
+    pre_rework_state = (int(issue.rework_rejection_streak or 0), issue.rework_tripped_at)
+    post_rework_state: tuple[int, datetime | None] | None = None
+    try:
+        async with session.begin_nested():
+            comment = IssueComment(
+                workspace_id=caller.workspace_id,
+                issue_id=issue.id,
+                author_id=caller.principal_id,
+                body_markdown=normalized_content,
+            )
+            session.add(comment)
+            await session.flush()
+            await record_activity(
+                session,
+                workspace_id=caller.workspace_id,
+                object_id=issue.id,
+                actor_principal_id=caller.principal_id,
+                event_type=ActivityEventType.COMMENT_CREATED,
+                payload={
+                    "comment_id": str(comment.id),
+                    "body_sha256": comment.body_sha256.hex() if comment.body_sha256 else "",
+                },
+            )
 
-        gate_hold = await _execute_hooks_or_gate(
-            session,
-            caller,
-            issue,
-            from_state,
-            target_state,
-            has_hooks=has_hooks,
-            engine_if_match=if_match,
-            is_complete_work=True,
-            verification_proof=verification_proof,
-        )
+            try:
+                gate_hold = await _execute_hooks_or_gate(
+                    session,
+                    caller,
+                    issue,
+                    from_state,
+                    target_state,
+                    has_hooks=has_hooks,
+                    engine_if_match=if_match,
+                    is_complete_work=True,
+                    verification_proof=verification_proof,
+                )
+            except ProblemException:
+                post_rework_state = (
+                    int(issue.rework_rejection_streak or 0),
+                    issue.rework_tripped_at,
+                )
+                raise
+    except ProblemException:
+        if post_rework_state is not None and post_rework_state != pre_rework_state:
+            issue.rework_rejection_streak, issue.rework_tripped_at = post_rework_state
+            await session.flush()
+        raise
     await _refresh_pending_gate_snapshot(session, issue, gate_hold)
 
     # 5. Record WORK_COMPLETED immediately when ungated; defer onto verdict_json when held

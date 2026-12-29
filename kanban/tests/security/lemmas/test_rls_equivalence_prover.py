@@ -322,7 +322,7 @@ def test_evaluate_catalog_snapshot_edge_branches() -> None:
     )
     rep_roles = evaluate_catalog_snapshot(bad_role_snap)
     assert rep_roles.overall_verdict == RlsVerdict.LEAK
-    assert len(rep_roles.role_violations) == 7
+    assert len(rep_roles.role_violations) == 8
     assert len(rep_roles.exposed_view_violations) == 3
     fmt = rep_roles.format_lines()
     assert "❌ role_violation:" in fmt

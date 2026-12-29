@@ -105,11 +105,55 @@ GRANT EXECUTE ON FUNCTION public.ai_provider_secret(UUID)
     TO "agent-runtime", kanban_migrator;
 
 DO $$
+DECLARE
+    v_can_alter_runtime BOOLEAN;
+    v_can_grant_agent_rt BOOLEAN;
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime') THEN
-        ALTER ROLE kanban_agent_runtime RESET default_transaction_read_only;
+        SELECT
+            r.rolsuper
+            OR (
+                r.rolcreaterole
+                AND EXISTS (
+                    SELECT 1
+                    FROM pg_auth_members am
+                    JOIN pg_roles target ON target.oid = am.roleid
+                    JOIN pg_roles member ON member.oid = am.member
+                    WHERE target.rolname = 'kanban_agent_runtime'
+                      AND member.rolname = CURRENT_USER
+                      AND am.admin_option
+                )
+            )
+        INTO v_can_alter_runtime
+        FROM pg_roles r
+        WHERE r.rolname = CURRENT_USER;
+
+        IF COALESCE(v_can_alter_runtime, FALSE) THEN
+            ALTER ROLE kanban_agent_runtime RESET default_transaction_read_only;
+        END IF;
+
         IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'agent-runtime') THEN
-            GRANT "agent-runtime" TO kanban_agent_runtime WITH SET TRUE;
+            SELECT
+                r.rolsuper
+                OR (
+                    r.rolcreaterole
+                    AND EXISTS (
+                        SELECT 1
+                        FROM pg_auth_members am
+                        JOIN pg_roles target ON target.oid = am.roleid
+                        JOIN pg_roles member ON member.oid = am.member
+                        WHERE target.rolname = 'agent-runtime'
+                          AND member.rolname = CURRENT_USER
+                          AND am.admin_option
+                    )
+                )
+            INTO v_can_grant_agent_rt
+            FROM pg_roles r
+            WHERE r.rolname = CURRENT_USER;
+
+            IF COALESCE(v_can_grant_agent_rt, FALSE) THEN
+                GRANT "agent-runtime" TO kanban_agent_runtime WITH SET TRUE;
+            END IF;
         END IF;
     END IF;
 END $$;

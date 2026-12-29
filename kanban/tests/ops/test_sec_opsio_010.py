@@ -405,8 +405,8 @@ def test_category4_atomic_0600_from_os_open_under_umask_0000_and_concurrency(
     finally:
         os.umask(old_umask)
 
-    # 1 non-secret .env.production + 14 per-UID secrets/*.txt = 15 atomic 0600 files
-    assert len(birth_modes) == 15
+    # 1 non-secret .env.production + 16 per-UID secrets/*.txt = 17 atomic 0600 files
+    assert len(birth_modes) == 17
     for path_str, flags, req_mode, birth_mode in birth_modes:
         assert (flags & expected_flags) == expected_flags, f"Missing atomic flags on {path_str}"
         assert req_mode is not None, f"Requested mode omitted on {path_str}"
@@ -422,10 +422,12 @@ def test_category4_atomic_0600_from_os_open_under_umask_0000_and_concurrency(
         out_dir / "secrets" / "postgres_kanban_app_password.txt",
         out_dir / "secrets" / "postgres_kanban_migrator_password.txt",
         out_dir / "secrets" / "postgres_kanban_relay_password.txt",
+        out_dir / "secrets" / "postgres_kanban_agent_runtime_password.txt",
         out_dir / "secrets" / "valkey_server_acl.txt",
         out_dir / "secrets" / "kanban_app_password.txt",
         out_dir / "secrets" / "kanban_migrator_password.txt",
         out_dir / "secrets" / "kanban_relay_password.txt",
+        out_dir / "secrets" / "kanban_agent_runtime_password.txt",
         out_dir / "secrets" / "agent_runtime_key.txt",
         out_dir / "secrets" / "mcp_gateway_key.txt",
         out_dir / "secrets" / "valkey_acl.txt",

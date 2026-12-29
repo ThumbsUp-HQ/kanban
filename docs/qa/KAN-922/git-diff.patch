@@ -35,6 +35,19 @@ index dfb84eb06..dc053d969 100644
  		[ "$$created_agent" -eq 1 ] && rm -f deploy/secrets/agent_runtime_key.txt || true; \
  		[ "$$created_valkey" -eq 1 ] && rm -f deploy/secrets/valkey_acl.txt || true; \
  		[ "$$created_kek" -eq 1 ] && rm -f deploy/secrets/master_kek.txt || true; \
+diff --git a/README.md b/README.md
+index ec671f46e..41b8eb893 100644
+--- a/README.md
++++ b/README.md
+@@ -252,7 +252,7 @@ In the 5-network multi-container Compose stack (`docker-compose.yml`), `mcp-serv
+ 
+ | Package | Responsibility | Key Invariants |
+ | :--- | :--- | :--- |
+-| **`database/`** | 101 SQLAlchemy 2.0 models, 136 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
++| **`database/`** | 101 SQLAlchemy 2.0 models, 137 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
+ | **`kanban/`** | FastAPI app (`332` paths, `439` operations, `469` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
+ | **`mcp/`** | 3 isolated Streamable HTTP surfaces (`9` agent + `3` docs + `12` admin = `24` tools), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` detail-tier (LOD) YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
+ | **`agent/`** | LLM `ProviderRouter` (`openai`, `gemini`, `ollama`, `fixture`), Inline Editor AI Autocomplete (Sparkle `1.5s` cloud / `3s` Ollama), stdin-pipe CLI & mTLS `remote_runner` | `AirGapGuard` fail-closed egress, direct stdin-pipe `execve`, `kanban-agent validate-*` offline test workbench |
 diff --git a/agent/cli_commands/run_gate_worker.py b/agent/cli_commands/run_gate_worker.py
 index c8dd79a20..f7c880fa1 100644
 --- a/agent/cli_commands/run_gate_worker.py
@@ -665,6 +678,19 @@ index d45d3742b..49a6fa887 100644
 +    assert len(captured_rls_ctxs) == 1
 +    assert getattr(captured_rls_ctxs[0], "principal_id", None) == rt_id
 +    assert buf == bytearray(len(buf))
+diff --git a/agent/tests/test_in_app_sdk_long_timeout.py b/agent/tests/test_in_app_sdk_long_timeout.py
+index c2d4aa63d..6daa409cf 100644
+--- a/agent/tests/test_in_app_sdk_long_timeout.py
++++ b/agent/tests/test_in_app_sdk_long_timeout.py
+@@ -498,7 +498,7 @@ async def test_gate_runner_propagates_60m_timeout_to_all_providers(
+     monkeypatch.setattr("agent.providers.registry.build_provider", _fake_build_provider)
+     monkeypatch.setattr(
+         "kanban.ai_config.service.AIProviderConfigService.unwrap_api_key",
+-        lambda _self, _pid: asyncio.sleep(0, result=b"sk-test-key"),
++        lambda _self, _pid, **_kwargs: asyncio.sleep(0, result=b"sk-test-key"),
+     )
+ 
+     entities: dict[str, Any] = {
 diff --git a/agent/tests/validation/test_validation_service_coverage.py b/agent/tests/validation/test_validation_service_coverage.py
 new file mode 100644
 index 000000000..fd829b0a6
@@ -1119,10 +1145,10 @@ index d139c4732..2c997a8cb 100644
  
 diff --git a/database/migrations/sql/p6_70_wire_agent_runtime_secret_role.down.sql b/database/migrations/sql/p6_70_wire_agent_runtime_secret_role.down.sql
 new file mode 100644
-index 000000000..b5fe7d5b9
+index 000000000..f5248a55b
 --- /dev/null
 +++ b/database/migrations/sql/p6_70_wire_agent_runtime_secret_role.down.sql
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,159 @@
 +-- Copyright 2026 Kanban Platform Contributors
 +-- Apache-2.0 License. See LICENSE for details.
 +-- Revert p6_70_wire_agent_runtime_secret_role back to p6_69 / p6_43 state.
@@ -1230,11 +1256,55 @@ index 000000000..b5fe7d5b9
 +    TO "agent-runtime", kanban_migrator;
 +
 +DO $$
++DECLARE
++    v_can_alter_runtime BOOLEAN;
++    v_can_grant_agent_rt BOOLEAN;
 +BEGIN
 +    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime') THEN
-+        ALTER ROLE kanban_agent_runtime RESET default_transaction_read_only;
++        SELECT
++            r.rolsuper
++            OR (
++                r.rolcreaterole
++                AND EXISTS (
++                    SELECT 1
++                    FROM pg_auth_members am
++                    JOIN pg_roles target ON target.oid = am.roleid
++                    JOIN pg_roles member ON member.oid = am.member
++                    WHERE target.rolname = 'kanban_agent_runtime'
++                      AND member.rolname = CURRENT_USER
++                      AND am.admin_option
++                )
++            )
++        INTO v_can_alter_runtime
++        FROM pg_roles r
++        WHERE r.rolname = CURRENT_USER;
++
++        IF COALESCE(v_can_alter_runtime, FALSE) THEN
++            ALTER ROLE kanban_agent_runtime RESET default_transaction_read_only;
++        END IF;
++
 +        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'agent-runtime') THEN
-+            GRANT "agent-runtime" TO kanban_agent_runtime WITH SET TRUE;
++            SELECT
++                r.rolsuper
++                OR (
++                    r.rolcreaterole
++                    AND EXISTS (
++                        SELECT 1
++                        FROM pg_auth_members am
++                        JOIN pg_roles target ON target.oid = am.roleid
++                        JOIN pg_roles member ON member.oid = am.member
++                        WHERE target.rolname = 'agent-runtime'
++                          AND member.rolname = CURRENT_USER
++                          AND am.admin_option
++                    )
++                )
++            INTO v_can_grant_agent_rt
++            FROM pg_roles r
++            WHERE r.rolname = CURRENT_USER;
++
++            IF COALESCE(v_can_grant_agent_rt, FALSE) THEN
++                GRANT "agent-runtime" TO kanban_agent_runtime WITH SET TRUE;
++            END IF;
 +        END IF;
 +    END IF;
 +END $$;
@@ -1825,10 +1895,10 @@ index e2b7bdb16..f17f894a5 100644
 +    return RLSSessionFactory(agent_runtime_engine)
 diff --git a/database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py b/database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py
 new file mode 100644
-index 000000000..1da5c0bed
+index 000000000..7c73e749a
 --- /dev/null
 +++ b/database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,232 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Migration lifecycle test for p6_70_wire_agent_runtime_secret_role."""
@@ -1961,43 +2031,47 @@ index 000000000..1da5c0bed
 +    return guard_match.group(0)
 +
 +
++async def _drop_migrator_role_admins(
++    harness: MigrationHarness,
++) -> list[str]:
++    """Revoke cluster-global kanban_agent_runtime admin membership; return prior roles."""
++    conn = await asyncpg.connect(
++        user=harness.user, database=harness.db_name, host=harness.socket_dir
++    )
++    prior_roles: list[str] = []
++    try:
++        has_mem = bool(
++            await conn.fetchval(
++                "SELECT EXISTS ("
++                "  SELECT 1 FROM pg_auth_members am "
++                "  JOIN pg_roles r ON r.oid = am.roleid "
++                "  JOIN pg_roles m ON m.oid = am.member "
++                "  WHERE r.rolname = 'kanban_agent_runtime' "
++                "    AND m.rolname = 'kanban_migrator'"
++                ")"
++            )
++        )
++        if has_mem:
++            await conn.execute("REVOKE kanban_agent_runtime FROM kanban_migrator")
++            prior_roles.append("kanban_agent_runtime")
++        await conn.execute(
++            "ALTER ROLE kanban_agent_runtime LOGIN NOINHERIT NOSUPERUSER "
++            "NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
++        )
++        await conn.execute("ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on")
++    finally:
++        await conn.close()
++    return prior_roles
++
++
 +@pytest.mark.migration
 +async def test_p6_70_least_privilege_migrator_without_admin_option() -> None:
-+    """Verify p6_70 succeeds when roles.sql pre-created kanban_agent_runtime without ADMIN."""
++    """Verify p6_70 up+down succeed when roles.sql pre-created roles without ADMIN."""
 +    guard_block_sql = _load_p6_70_guard_block()
 +
 +    async with MigrationHarness() as harness:
 +        await harness.upgrade("p6_69_harden_system_settings_and_rls_gucs")
-+
-+        had_membership = False
-+        conn = await asyncpg.connect(
-+            user=harness.user,
-+            database=harness.db_name,
-+            host=harness.socket_dir,
-+        )
-+        try:
-+            had_membership = bool(
-+                await conn.fetchval(
-+                    "SELECT EXISTS ("
-+                    "  SELECT 1 FROM pg_auth_members am "
-+                    "  JOIN pg_roles r ON r.oid = am.roleid "
-+                    "  JOIN pg_roles m ON m.oid = am.member "
-+                    "  WHERE r.rolname = 'kanban_agent_runtime' "
-+                    "    AND m.rolname = 'kanban_migrator'"
-+                    ")"
-+                )
-+            )
-+            if had_membership:
-+                await conn.execute("REVOKE kanban_agent_runtime FROM kanban_migrator")
-+            await conn.execute(
-+                "ALTER ROLE kanban_agent_runtime LOGIN NOINHERIT NOSUPERUSER "
-+                "NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
-+            )
-+            await conn.execute(
-+                "ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on"
-+            )
-+        finally:
-+            await conn.close()
++        prior_roles = await _drop_migrator_role_admins(harness)
 +
 +        try:
 +            # Must succeed under SET ROLE kanban_migrator without ADMIN OPTION
@@ -2039,17 +2113,22 @@ index 000000000..1da5c0bed
 +                    await tx.rollback()
 +            finally:
 +                await probe_conn.close()
++
++            # Downgrade + re-upgrade must also succeed without ADMIN OPTION
++            await harness.downgrade("p6_69_harden_system_settings_and_rls_gucs")
++            await harness.upgrade("p6_70_wire_agent_runtime_secret_role")
 +        finally:
-+            if had_membership:
++            if prior_roles:
 +                restore_conn = await asyncpg.connect(
 +                    user=harness.user,
 +                    database=harness.db_name,
 +                    host=harness.socket_dir,
 +                )
 +                try:
-+                    await restore_conn.execute(
-+                        "GRANT kanban_agent_runtime TO kanban_migrator WITH ADMIN OPTION"
-+                    )
++                    for sql_ident in prior_roles:
++                        await restore_conn.execute(
++                            f"GRANT {sql_ident} TO kanban_migrator WITH ADMIN OPTION"
++                        )
 +                finally:
 +                    await restore_conn.close()
 diff --git a/database/tests/test_dsn_file.py b/database/tests/test_dsn_file.py
@@ -4500,6 +4579,47 @@ index 84996ac1a..bf92dec79 100644
          await app_engine.dispose()
  
  
+diff --git a/kanban/tests/ops/test_sec_opsio_010.py b/kanban/tests/ops/test_sec_opsio_010.py
+index 873ef9b97..4e38d1b0d 100644
+--- a/kanban/tests/ops/test_sec_opsio_010.py
++++ b/kanban/tests/ops/test_sec_opsio_010.py
+@@ -405,8 +405,8 @@ def test_category4_atomic_0600_from_os_open_under_umask_0000_and_concurrency(
+     finally:
+         os.umask(old_umask)
+ 
+-    # 1 non-secret .env.production + 14 per-UID secrets/*.txt = 15 atomic 0600 files
+-    assert len(birth_modes) == 15
++    # 1 non-secret .env.production + 16 per-UID secrets/*.txt = 17 atomic 0600 files
++    assert len(birth_modes) == 17
+     for path_str, flags, req_mode, birth_mode in birth_modes:
+         assert (flags & expected_flags) == expected_flags, f"Missing atomic flags on {path_str}"
+         assert req_mode is not None, f"Requested mode omitted on {path_str}"
+@@ -422,10 +422,12 @@ def test_category4_atomic_0600_from_os_open_under_umask_0000_and_concurrency(
+         out_dir / "secrets" / "postgres_kanban_app_password.txt",
+         out_dir / "secrets" / "postgres_kanban_migrator_password.txt",
+         out_dir / "secrets" / "postgres_kanban_relay_password.txt",
++        out_dir / "secrets" / "postgres_kanban_agent_runtime_password.txt",
+         out_dir / "secrets" / "valkey_server_acl.txt",
+         out_dir / "secrets" / "kanban_app_password.txt",
+         out_dir / "secrets" / "kanban_migrator_password.txt",
+         out_dir / "secrets" / "kanban_relay_password.txt",
++        out_dir / "secrets" / "kanban_agent_runtime_password.txt",
+         out_dir / "secrets" / "agent_runtime_key.txt",
+         out_dir / "secrets" / "mcp_gateway_key.txt",
+         out_dir / "secrets" / "valkey_acl.txt",
+diff --git a/kanban/tests/security/lemmas/test_rls_equivalence_prover.py b/kanban/tests/security/lemmas/test_rls_equivalence_prover.py
+index e9294fbbb..6d6e5b64b 100644
+--- a/kanban/tests/security/lemmas/test_rls_equivalence_prover.py
++++ b/kanban/tests/security/lemmas/test_rls_equivalence_prover.py
+@@ -322,7 +322,7 @@ def test_evaluate_catalog_snapshot_edge_branches() -> None:
+     )
+     rep_roles = evaluate_catalog_snapshot(bad_role_snap)
+     assert rep_roles.overall_verdict == RlsVerdict.LEAK
+-    assert len(rep_roles.role_violations) == 7
++    assert len(rep_roles.role_violations) == 8
+     assert len(rep_roles.exposed_view_violations) == 3
+     fmt = rep_roles.format_lines()
+     assert "❌ role_violation:" in fmt
 diff --git a/kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py b/kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py
 index e0623154f..19611cf3e 100644
 --- a/kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py
@@ -4855,6 +4975,28 @@ index 5e5d51e9b..7f0210f59 100644
 +        async with lifespan(app_life):
 +            pass
 +    fake_rt_engine.dispose.assert_awaited_once()
+diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
+index 0ae3c3f4a..f98d39ec3 100644
+--- a/kanban/tests/test_feature_comparison_parity.py
++++ b/kanban/tests/test_feature_comparison_parity.py
+@@ -419,7 +419,7 @@ def test_codebase_metrics_parity() -> None:
+     sql_up_files = list((ROOT_DIR / "database" / "migrations" / "sql").glob("*.up.sql"))
+     versions_dir = ROOT_DIR / "database" / "migrations" / "versions"
+     alembic_files = [f for f in versions_dir.glob("*.py") if not f.name.endswith("__init__.py")]
+-    assert len(sql_up_files) == 136, f"Expected 136 SQL up files, got {len(sql_up_files)}"
++    assert len(sql_up_files) == 137, f"Expected 137 SQL up files, got {len(sql_up_files)}"
+     assert len(alembic_files) == len(sql_up_files), (
+         f"Expected {len(sql_up_files)} Alembic versions, got {len(alembic_files)}"
+     )
+@@ -441,7 +441,7 @@ def test_codebase_metrics_parity() -> None:
+ 
+     readme_text = README_PATH.read_text(encoding="utf-8")
+     assert "101 SQLAlchemy 2.0 models" in readme_text
+-    assert "136 Alembic single-head migrations" in readme_text
++    assert "137 Alembic single-head migrations" in readme_text
+     assert "332" in readme_text
+     assert "439" in readme_text
+     assert "469" in readme_text
 diff --git a/tests/deploy/test_sec_infra_008.py b/tests/deploy/test_sec_infra_008.py
 index 7e1cf2418..9ffdb0372 100644
 --- a/tests/deploy/test_sec_infra_008.py

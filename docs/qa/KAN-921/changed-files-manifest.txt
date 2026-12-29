@@ -2,8 +2,8 @@
 67a2ed2e5c4589b70162f9b2f15c281a2a45fa45e35a476d57904ab32d045108  agent/tests/gates/test_gate_runner.py
 f7d5253244c905243ad373bb421258cf1feb59a2dac740779166cd8a588324f4  docs/qa/KAN-921/api-specialist-review.md
 9d8bcbe2fb8bf085a18a048101b752b344b9ac4174dc603688a59790616dbd31  docs/qa/KAN-921/build-check.txt
-36d86c427483d807dcca837f381baaba2f52845e384dc0cbf701d9d9b2a2cba2  docs/qa/KAN-921/git-diff.patch
-76ae322e83aaebdb66ad5215c83656509da831fd5f40926c2d3df37c1f8df4c7  docs/qa/KAN-921/message-to-reality-checker.md
+1334565c86e00be9adf422b01ef1cfce242368e162cbdc50d0c8e77a1b4f0cd7  docs/qa/KAN-921/git-diff.patch
+eb7a772b8e44fa6d031f006e8580c6acf4aae79a3b3e624d4c163dd877ea89f4  docs/qa/KAN-921/message-to-reality-checker.md
 457c56ff0a01009b96f137a20db958767b357aaf9499113ff0857ee5d4cbcc8e  docs/qa/KAN-921/screenshots/01-all-light-desktop.png
 449616705932ff0fe79edaed172c14350d65bea1af28462e170aafbfd897c310  docs/qa/KAN-921/screenshots/01-all-light-mobile.png
 1940748639d5fc5ece076510075ec88131944117a4598e277ca655447d4c946b  docs/qa/KAN-921/screenshots/01-all-light-tablet.png
@@ -15,7 +15,7 @@ e0d5378ea951deb87aceea2ce8f741de97d60eaffdf8d2d2a7c928491c5723d1  docs/qa/KAN-92
 1d3ed8ffa08ab7cc8e80a0bfc843d5879cf0aa23e301e953b801e4aad63855f3  kanban/api/internal/gate_worker.py
 bc7725410d341c99818fbc6f284870c6429f005900fbffa017fd707efaaad78a  kanban/api/v1/activity.py
 22f35dde4fdf5025489e19efb30a310ac3500a42d86296cc4fc8357e8f3b2e2c  kanban/api/v1/schemas/activity.py
-5d54bdebed5fe8f3eeadc04e212592eae2ce5dd81aeda68fb61bc2b041e3b429  kanban/issues/workflow_service.py
+033fcd82cc267f83ef93b651e41c1420d8752273d888012741c423f5cef42c63  kanban/issues/workflow_service.py
 4290e04c69546510a7ae16988c549273102bf137528b393576a1ae9801f867c5  kanban/services/activity_feed.py
 5e226b54bd0ae53ddf6352ae26636f6fdc38d1d3f338a6efe8350f351e83f7c9  kanban/services/public_share_service.py
 c948382202f708d893da84a9c44d0a799753e6936b99d72db4cb9f4248aa2f5a  kanban/tests/api/test_activity_causal_order.py

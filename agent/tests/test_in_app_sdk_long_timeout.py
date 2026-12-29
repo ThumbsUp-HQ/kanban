@@ -498,7 +498,7 @@ async def test_gate_runner_propagates_60m_timeout_to_all_providers(
     monkeypatch.setattr("agent.providers.registry.build_provider", _fake_build_provider)
     monkeypatch.setattr(
         "kanban.ai_config.service.AIProviderConfigService.unwrap_api_key",
-        lambda _self, _pid: asyncio.sleep(0, result=b"sk-test-key"),
+        lambda _self, _pid, **_kwargs: asyncio.sleep(0, result=b"sk-test-key"),
     )
 
     entities: dict[str, Any] = {

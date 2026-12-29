@@ -489,10 +489,10 @@ index 67292ad78..b6c3e7532 100644
  
 diff --git a/kanban/tests/realtime/test_board_activity_outbox_events.py b/kanban/tests/realtime/test_board_activity_outbox_events.py
 new file mode 100644
-index 000000000..e7a45b7c4
+index 000000000..018e6185a
 --- /dev/null
 +++ b/kanban/tests/realtime/test_board_activity_outbox_events.py
-@@ -0,0 +1,890 @@
+@@ -0,0 +1,892 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +# ruff: noqa: E501, PLR0915
@@ -723,7 +723,7 @@ index 000000000..e7a45b7c4
 +        await session.commit()
 +
 +    async with factory.session(ctx) as session:
-+        rows = list(
++        all_rows = list(
 +            (
 +                await session.execute(
 +                    select(OutboxEvent)
@@ -734,6 +734,8 @@ index 000000000..e7a45b7c4
 +            .scalars()
 +            .all()
 +        )
++    # Earlier tests on the same xdist worker may register notification outbox listeners
++    rows = [r for r in all_rows if r.topic != "notification.created"]
 +
 +    expected_topics = [exp for _, _, exp in categories] + [
 +        "issue.transitioned",  # TransitionEngine ISSUE_STATE_CHANGED

@@ -228,7 +228,7 @@ async def test_activity_events_emit_enriched_outbox_payloads_and_compact_large_p
         await session.commit()
 
     async with factory.session(ctx) as session:
-        rows = list(
+        all_rows = list(
             (
                 await session.execute(
                     select(OutboxEvent)
@@ -239,6 +239,8 @@ async def test_activity_events_emit_enriched_outbox_payloads_and_compact_large_p
             .scalars()
             .all()
         )
+    # Earlier tests on the same xdist worker may register notification outbox listeners
+    rows = [r for r in all_rows if r.topic != "notification.created"]
 
     expected_topics = [exp for _, _, exp in categories] + [
         "issue.transitioned",  # TransitionEngine ISSUE_STATE_CHANGED

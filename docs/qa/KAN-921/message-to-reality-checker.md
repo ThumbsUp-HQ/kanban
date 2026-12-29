@@ -8,7 +8,7 @@
 
 | File | Range / Tool | Purpose |
 | :--- | :--- | :--- |
-| `kanban/issues/workflow_service.py` | `L1026-L1085` | `complete_work`: savepoint-wrapped `IssueComment` + `COMMENT_CREATED` (`chain_seq = N`) before `_execute_hooks_or_gate` (`GATE_PENDING = N+1`), atomic rollback on sync failure, deferred `pending_complete_work` on `verdict_json` when held |
+| `kanban/issues/workflow_service.py` | `L1026-L1104` | `complete_work`: savepoint-wrapped `IssueComment` + `COMMENT_CREATED` (`chain_seq = N`) before `_execute_hooks_or_gate` (`GATE_PENDING = N+1`), atomic rollback on sync failure while preserving `rework_rejection_streak`/`rework_tripped_at`, and deferred `pending_complete_work` on `verdict_json` when held |
 | `kanban/workflows/async_gate.py` | `L1138-L1172` | `GateCoordinator.record_decision` reject path emitting zero `WORK_COMPLETED` |
 | `kanban/workflows/async_gate.py` | `L1515-L1552` | `GateCoordinator.record_decision` approve path emitting `WORK_COMPLETED` after `ISSUE_STATE_CHANGED` |
 | `kanban/services/activity_feed.py` | `L525-L542` | `get_issue_activity` strict `order_by(ActivityRecord.recorded_at.asc(), ActivityRecord.chain_seq.asc())` default |

@@ -10,7 +10,7 @@ Wired the isolated, read-only PostgreSQL `kanban_agent_runtime` secret-unwrap ro
 | :--- | :--- | :--- |
 | `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql` | `L43-L200` | Guarded `ALTER ROLE`/fail-closed least-privilege `pg_roles` + `pg_db_role_setting` assertion for `kanban_agent_runtime`, membership revocations, and `REVOKE ALL ON TABLE public.ai_provider_configs` |
 | `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql` | `L330-L336` | `REVOKE ALL ON FUNCTION public.ai_provider_secret(UUID) FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay` + `GRANT EXECUTE` |
-| `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.down.sql` | `L98-L115` | Reversible `REVOKE`/`GRANT` downgrade parity back to `p6_69` |
+| `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.down.sql` | `L98-L159` | Reversible `REVOKE`/`GRANT` and guarded `ALTER ROLE`/`GRANT "agent-runtime"` downgrade parity back to `p6_69` |
 | `kanban/app.py` | `L299-L318` | `_bootstrap_agent_runtime_state` (`pool_size=2`, `max_overflow=2`, `pool_pre_ping=True`) |
 | `kanban/app.py` | `L530-L546` | Startup `verify_non_bypass_role()` and `SELECT current_user == 'kanban_agent_runtime'` check |
 | `kanban/app.py` | `L835-L845` | `_owned_agent_runtime_engine.dispose()` in lifespan cleanup |
@@ -22,7 +22,7 @@ Wired the isolated, read-only PostgreSQL `kanban_agent_runtime` secret-unwrap ro
 | `database/tests/test_sec_dbrls_006.py` | `L489-L546` | `test_05_agent_runtime_session_factory_read_only_and_secret_unwrap` verifying `kanban_agent_runtime`, `read_only`, and table denial |
 | `kanban/tests/agents/test_agent_definitions_api.py` | `L1330-L1389` | `test_kan557_db_lock_free_phase_isolation` exercising live unwrap without fixture mocks (`_patch_fixture_unwrap` removed) |
 | `agent/tests/validation/test_validation_service_coverage.py` | `L1-L280` | Targeted unit tests for `cli_pipe` policy errors, `remote_runner` offline/online lifecycle, `_check_sdk_network_policy`, and helper branches lifting `agent/validation/service.py` to `99%` branch coverage |
-| `docs/qa/KAN-922/changed-files-manifest.txt` | `L1-L46` | Verified SHA-256 manifest across all 46 KAN-922 source, test, and QA artifacts |
+| `docs/qa/KAN-922/changed-files-manifest.txt` | `L1-L51` | Verified SHA-256 manifest across all 51 KAN-922 source, test, and QA artifacts |
 | `docs/qa/KAN-922/unit-test-results.txt` | `L1-L78` | `PASSED: 130/130 targeted pytest (-W error) + 371/371 matrix, agent.validation.service=99% branch cov (EXIT=0)` across DB/migrations (`18`), entrypoint (`30`), validation+API (`47`), and gate runner (`35`, zero `CoverageWarning`) |
 | `docs/qa/KAN-922/build-check.txt` | `L1-L60` | `PASSED ALL 9 GATES (EXIT=0)` + `ls -1 docs/qa/KAN-922/` proof file list |
 
@@ -32,11 +32,13 @@ Wired the isolated, read-only PostgreSQL `kanban_agent_runtime` secret-unwrap ro
 <summary>Remaining KAN-922 source, compose, and test files</summary>
 
 - `Makefile`
+- `README.md`
 - `agent/cli_commands/run_gate_worker.py`
 - `agent/gates/runner.py`
 - `agent/validation/service.py`
 - `agent/tests/cli/test_run_gate_worker.py`
 - `agent/tests/gates/test_gate_runner.py`
+- `agent/tests/test_in_app_sdk_long_timeout.py`
 - `database/AGENTS.md`
 - `database/bootstrap/roles.sql`
 - `database/dsn.py`
@@ -56,10 +58,13 @@ Wired the isolated, read-only PostgreSQL `kanban_agent_runtime` secret-unwrap ro
 - `kanban/standalone/export_service.py`
 - `kanban/tests/ai_config/test_service.py`
 - `kanban/tests/api/conftest.py`
+- `kanban/tests/ops/test_sec_opsio_010.py`
+- `kanban/tests/security/lemmas/test_rls_equivalence_prover.py`
 - `kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py`
 - `kanban/tests/standalone/test_compose_export.py`
 - `kanban/tests/standalone/test_entrypoint_env.py`
 - `kanban/tests/test_app.py`
+- `kanban/tests/test_feature_comparison_parity.py`
 - `tests/deploy/test_sec_infra_008.py`
 - `tests/deploy/test_standalone_entrypoint.py`
 

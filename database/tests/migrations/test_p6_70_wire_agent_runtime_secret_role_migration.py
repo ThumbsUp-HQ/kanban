@@ -130,43 +130,47 @@ def _load_p6_70_guard_block() -> str:
     return guard_match.group(0)
 
 
+async def _drop_migrator_role_admins(
+    harness: MigrationHarness,
+) -> list[str]:
+    """Revoke cluster-global kanban_agent_runtime admin membership; return prior roles."""
+    conn = await asyncpg.connect(
+        user=harness.user, database=harness.db_name, host=harness.socket_dir
+    )
+    prior_roles: list[str] = []
+    try:
+        has_mem = bool(
+            await conn.fetchval(
+                "SELECT EXISTS ("
+                "  SELECT 1 FROM pg_auth_members am "
+                "  JOIN pg_roles r ON r.oid = am.roleid "
+                "  JOIN pg_roles m ON m.oid = am.member "
+                "  WHERE r.rolname = 'kanban_agent_runtime' "
+                "    AND m.rolname = 'kanban_migrator'"
+                ")"
+            )
+        )
+        if has_mem:
+            await conn.execute("REVOKE kanban_agent_runtime FROM kanban_migrator")
+            prior_roles.append("kanban_agent_runtime")
+        await conn.execute(
+            "ALTER ROLE kanban_agent_runtime LOGIN NOINHERIT NOSUPERUSER "
+            "NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+        )
+        await conn.execute("ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on")
+    finally:
+        await conn.close()
+    return prior_roles
+
+
 @pytest.mark.migration
 async def test_p6_70_least_privilege_migrator_without_admin_option() -> None:
-    """Verify p6_70 succeeds when roles.sql pre-created kanban_agent_runtime without ADMIN."""
+    """Verify p6_70 up+down succeed when roles.sql pre-created roles without ADMIN."""
     guard_block_sql = _load_p6_70_guard_block()
 
     async with MigrationHarness() as harness:
         await harness.upgrade("p6_69_harden_system_settings_and_rls_gucs")
-
-        had_membership = False
-        conn = await asyncpg.connect(
-            user=harness.user,
-            database=harness.db_name,
-            host=harness.socket_dir,
-        )
-        try:
-            had_membership = bool(
-                await conn.fetchval(
-                    "SELECT EXISTS ("
-                    "  SELECT 1 FROM pg_auth_members am "
-                    "  JOIN pg_roles r ON r.oid = am.roleid "
-                    "  JOIN pg_roles m ON m.oid = am.member "
-                    "  WHERE r.rolname = 'kanban_agent_runtime' "
-                    "    AND m.rolname = 'kanban_migrator'"
-                    ")"
-                )
-            )
-            if had_membership:
-                await conn.execute("REVOKE kanban_agent_runtime FROM kanban_migrator")
-            await conn.execute(
-                "ALTER ROLE kanban_agent_runtime LOGIN NOINHERIT NOSUPERUSER "
-                "NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
-            )
-            await conn.execute(
-                "ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on"
-            )
-        finally:
-            await conn.close()
+        prior_roles = await _drop_migrator_role_admins(harness)
 
         try:
             # Must succeed under SET ROLE kanban_migrator without ADMIN OPTION
@@ -208,16 +212,21 @@ async def test_p6_70_least_privilege_migrator_without_admin_option() -> None:
                     await tx.rollback()
             finally:
                 await probe_conn.close()
+
+            # Downgrade + re-upgrade must also succeed without ADMIN OPTION
+            await harness.downgrade("p6_69_harden_system_settings_and_rls_gucs")
+            await harness.upgrade("p6_70_wire_agent_runtime_secret_role")
         finally:
-            if had_membership:
+            if prior_roles:
                 restore_conn = await asyncpg.connect(
                     user=harness.user,
                     database=harness.db_name,
                     host=harness.socket_dir,
                 )
                 try:
-                    await restore_conn.execute(
-                        "GRANT kanban_agent_runtime TO kanban_migrator WITH ADMIN OPTION"
-                    )
+                    for sql_ident in prior_roles:
+                        await restore_conn.execute(
+                            f"GRANT {sql_ident} TO kanban_migrator WITH ADMIN OPTION"
+                        )
                 finally:
                     await restore_conn.close()
