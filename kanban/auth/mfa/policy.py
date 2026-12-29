@@ -455,17 +455,11 @@ async def require_admin_aal2(  # noqa: C901
             text(
                 "SELECT 1 "
                 "WHERE app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) "
-                "   OR EXISTS ( "
-                "       SELECT 1 FROM role_bindings "
-                "       WHERE ( "
-                "           principal_id = :p_id "
-                "           OR principal_id = ANY(app_effective_principal_set()) "
-                "       ) "
-                "         AND ( "
-                "             (role = 'SERVER_ADMIN' AND scope_type = 'server') "
-                "             OR role IN ('WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
-                "         ) "
-                "   ) "
+                "OR EXISTS (SELECT 1 FROM role_bindings "
+                "WHERE (principal_id = :p_id "
+                "OR principal_id = ANY(app_effective_principal_set())) "
+                "AND ((role = 'SERVER_ADMIN' AND scope_type = 'server') "
+                "OR role IN ('WORKSPACE_ADMIN', 'PROJECT_ADMIN'))) "
                 "LIMIT 1"
             ),
             {"p_id": principal.principal_id},
