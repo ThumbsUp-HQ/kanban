@@ -706,9 +706,11 @@ class GateWorkerRunner:
         worker_id: str | None = None,
         heartbeat_interval_s: float = 20.0,
         lease_ttl_s: float = 60.0,
+        secret_session_factory: RLSSessionFactory | None = None,
     ) -> None:
         """Initialize runner with session factory, harness registry, and poll interval."""
         self.session_factory = session_factory
+        self.secret_session_factory = secret_session_factory
         self.registry = harness_registry or HarnessRegistry()
         self.poll_interval_s = poll_interval_s
         self.workspace_id = workspace_id
@@ -759,6 +761,14 @@ class GateWorkerRunner:
                         row = res.first()
                         if row is not None:
                             admin_pid = row[0]
+                    if admin_pid is None and ws_id is not None:
+                        res = await conn.execute(
+                            text("SELECT kb_auth.resolve_gate_worker_principal(:ws_id)"),
+                            {"ws_id": ws_id},
+                        )
+                        resolved_pid = res.scalar_one_or_none()
+                        if isinstance(resolved_pid, uuid.UUID):
+                            admin_pid = resolved_pid
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Could not resolve workspace/admin from DB: %s", exc)
 
@@ -1199,9 +1209,39 @@ class GateWorkerRunner:
                         if has_wrapped_key:
                             from kanban.ai_config.service import AIProviderConfigService  # noqa: PLC0415
 
-                            cfg_svc = AIProviderConfigService(session)
+                            secret_rls_ctx = admin_ctx
+                            with contextlib.suppress(Exception):
+                                svc_rt_res = await session.execute(
+                                    text(
+                                        "SELECT id FROM principals "
+                                        "WHERE workspace_id = :ws "
+                                        "  AND principal_type = 'SERVICE_PRINCIPAL' "
+                                        "  AND display_name = 'svc-agent-runtime' "
+                                        "  AND status = 'ACTIVE' "
+                                        "ORDER BY created_at ASC LIMIT 1"
+                                    ),
+                                    {"ws": ws_id},
+                                )
+                                svc_rt_pid = svc_rt_res.scalar_one_or_none()
+                                if isinstance(svc_rt_pid, uuid.UUID):
+                                    secret_rls_ctx = RLSContext(
+                                        principal_id=svc_rt_pid,
+                                        workspace_id=ws_id,
+                                        token_scopes=("session",),
+                                        aal_level=2,
+                                        read_only=True,
+                                    )
+
+                            cfg_svc = AIProviderConfigService(
+                                session,
+                                secret_session_factory=self.secret_session_factory,
+                            )
+                            key_bytes: bytearray | bytes | None = None
                             try:
-                                key_bytes = await cfg_svc.unwrap_api_key(provider_row.id)
+                                key_bytes = await cfg_svc.unwrap_api_key(
+                                    provider_row.id,
+                                    rls_context=secret_rls_ctx,
+                                )
                                 api_key_str = key_bytes.decode("utf-8")
                             except Exception as unwrap_err:  # noqa: BLE001
                                 logger.warning(
@@ -1209,6 +1249,10 @@ class GateWorkerRunner:
                                     provider_row.id,
                                     unwrap_err,
                                 )
+                            finally:
+                                if isinstance(key_bytes, bytearray):
+                                    for idx in range(len(key_bytes)):
+                                        key_bytes[idx] = 0
 
                         from pydantic import HttpUrl, SecretStr  # noqa: PLC0415
 
@@ -1672,16 +1716,22 @@ async def start_gate_worker(
     session_target: RLSSessionFactory | None = None,
     workspace_id: uuid.UUID | None = None,
     admin_principal_id: uuid.UUID | None = None,
+    *,
+    secret_session_factory: RLSSessionFactory | None = None,
 ) -> tuple[asyncio.Task[None], asyncio.Event]:
     """Start background gate worker task during application lifespan."""
     stop_event = asyncio.Event()
     sf = session_target
     if sf is None and hasattr(app, "state"):
         sf = getattr(app.state, "session_factory", None)
+    secret_sf = secret_session_factory
+    if secret_sf is None and hasattr(app, "state"):
+        secret_sf = getattr(app.state, "agent_runtime_session_factory", None)
     runner = GateWorkerRunner(
         session_factory=sf,
         workspace_id=workspace_id,
         admin_principal_id=admin_principal_id,
+        secret_session_factory=secret_sf,
     )
     task = asyncio.create_task(runner.run(stop_event))
     return task, stop_event

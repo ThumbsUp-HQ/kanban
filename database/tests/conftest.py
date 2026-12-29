@@ -1,11 +1,16 @@
 """Database test configuration and role-bound fixtures."""
 
+import os
 import uuid
+from collections.abc import AsyncIterator
 from uuid import UUID
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+
+from database.session import RLSSessionFactory
+from database.testing.pg_harness import build_dsn
 
 
 async def bind_ctx(
@@ -120,3 +125,37 @@ async def app_session(db_session: AsyncSession) -> AsyncSession:
     """Provide session switched to least-privilege kanban_app role."""
     await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
     return db_session
+
+
+@pytest.fixture
+async def agent_runtime_session(db_session: AsyncSession) -> AsyncSession:
+    """Provide session switched to least-privilege kanban_agent_runtime role."""
+    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
+    return db_session
+
+
+@pytest.fixture
+async def agent_runtime_engine(
+    pg_worker_db: AsyncEngine,
+) -> AsyncIterator[AsyncEngine]:
+    """Provide dedicated AsyncEngine connected as kanban_agent_runtime."""
+    db_name = pg_worker_db.url.database or "kanban_test"
+    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
+    engine = create_async_engine(
+        build_dsn(database=db_name, host=socket_dir, user="kanban_agent_runtime"),
+        pool_size=2,
+        max_overflow=2,
+        pool_pre_ping=True,
+    )
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+def agent_runtime_session_factory(
+    agent_runtime_engine: AsyncEngine,
+) -> RLSSessionFactory:
+    """Provide RLSSessionFactory backed by the dedicated kanban_agent_runtime engine."""
+    return RLSSessionFactory(agent_runtime_engine)

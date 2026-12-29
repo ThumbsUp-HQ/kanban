@@ -60,7 +60,7 @@ def _install_fake_psql(tmp_path: Path) -> tuple[Path, Path, Path]:
 # -----------------------------------------------------------------------------
 # Case 1: Authorized Happy-Path Non-Regression (Positive)
 # -----------------------------------------------------------------------------
-def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> None:
+def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> None:  # noqa: PLR0915
     """Compose services receive role-scoped secrets and valid initdb role provisioning."""
     for compose_path in COMPOSE_FILES:
         data = _load_compose(compose_path)
@@ -70,16 +70,26 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
             "kanban_app_password",
             "kanban_migrator_password",
             "kanban_relay_password",
+            "kanban_agent_runtime_password",
             "master_kek",
         ):
             assert req_secret in top_secrets, f"{compose_path} missing secret {req_secret}"
 
         services = data["services"]
         api_svc = services["kanban-api"]
-        assert {"kanban_app_password", "master_kek"}.issubset(set(api_svc["secrets"]))
+        assert {
+            "kanban_app_password",
+            "kanban_agent_runtime_password",
+            "master_kek",
+        }.issubset(set(api_svc["secrets"]))
         assert api_svc["environment"]["KANBAN_DB_USER"] == "kanban_app"
         assert (
             api_svc["environment"]["KANBAN_DB_PASSWORD_FILE"] == "/run/secrets/kanban_app_password"
+        )
+        assert api_svc["environment"]["KANBAN_AGENT_RUNTIME_DB_USER"] == "kanban_agent_runtime"
+        assert (
+            api_svc["environment"]["KANBAN_AGENT_RUNTIME_PASSWORD_FILE"]
+            == "/run/secrets/kanban_agent_runtime_password"
         )
 
         mig_svc = services["kanban-migrate"]
@@ -106,6 +116,7 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
             "postgres_kanban_app_password",
             "postgres_kanban_migrator_password",
             "postgres_kanban_relay_password",
+            "postgres_kanban_agent_runtime_password",
         }
         assert (
             pg_svc["environment"]["KANBAN_DB_PASSWORD_FILE"]
@@ -119,6 +130,10 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
             pg_svc["environment"]["KANBAN_RELAY_PASSWORD_FILE"]
             == "/run/secrets/postgres_kanban_relay_password"
         )
+        assert (
+            pg_svc["environment"]["KANBAN_AGENT_RUNTIME_PASSWORD_FILE"]
+            == "/run/secrets/postgres_kanban_agent_runtime_password"
+        )
         assert any(
             str(vol).endswith(":/docker-entrypoint-initdb.d/01-kanban-roles.sh:ro")
             for vol in pg_svc["volumes"]
@@ -129,9 +144,11 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
     app_pw = tmp_path / "app.pw"
     mig_pw = tmp_path / "mig.pw"
     relay_pw = tmp_path / "relay.pw"
+    ag_rt_pw = tmp_path / "ag_rt.pw"
     app_pw.write_text("strong-app-pass'quote!\n", encoding="utf-8")
     mig_pw.write_text("strong-mig-pass'quote!\n", encoding="utf-8")
     relay_pw.write_text("strong-relay-pass'quote!\n", encoding="utf-8")
+    ag_rt_pw.write_text("strong-agrt-pass'quote!\n", encoding="utf-8")
 
     env = {
         "PATH": f"{fake_bin}:/usr/bin:/bin",
@@ -140,6 +157,7 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
         "KANBAN_DB_PASSWORD_FILE": str(app_pw),
         "KANBAN_MIGRATOR_PASSWORD_FILE": str(mig_pw),
         "KANBAN_RELAY_PASSWORD_FILE": str(relay_pw),
+        "KANBAN_AGENT_RUNTIME_PASSWORD_FILE": str(ag_rt_pw),
     }
     proc = subprocess.run(
         [str(INIT_ROLES_SCRIPT)],
@@ -154,9 +172,11 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
     assert "app_pw=strong-app-pass'quote!" in args_text
     assert "migrator_pw=strong-mig-pass'quote!" in args_text
     assert "relay_pw=strong-relay-pass'quote!" in args_text
+    assert "agent_rt_pw=strong-agrt-pass'quote!" in args_text
     assert "strong-app-pass" not in sql_text
     assert "strong-mig-pass" not in sql_text
     assert "strong-relay-pass" not in sql_text
+    assert "strong-agrt-pass" not in sql_text
     assert "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS" in sql_text
 
 
@@ -197,6 +217,10 @@ def test_sec_infra_008_parity_with_bootstrap_roles_and_compose_network_policy() 
         "ALTER ROLE kanban_app      NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
         "ALTER ROLE app_rls_reader  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
         "ALTER ROLE kanban_relay    NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
+        (
+            "ALTER ROLE kanban_agent_runtime "
+            "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT"
+        ),
         "ALTER ROLE kb_infra_owner  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
     ):
         assert role_line in bootstrap_sql
@@ -226,6 +250,7 @@ def test_sec_infra_008_initdb_fails_closed_on_missing_or_empty_secrets(tmp_path:
         "KANBAN_DB_PASSWORD_FILE": str(tmp_path / "missing_app.pw"),
         "KANBAN_MIGRATOR_PASSWORD_FILE": str(valid_pw),
         "KANBAN_RELAY_PASSWORD_FILE": str(valid_pw),
+        "KANBAN_AGENT_RUNTIME_PASSWORD_FILE": str(valid_pw),
     }
     p_missing = subprocess.run(
         [str(INIT_ROLES_SCRIPT)],

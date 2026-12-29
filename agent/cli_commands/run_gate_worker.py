@@ -15,6 +15,7 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 import httpx
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from agent.cli_report import (
@@ -29,7 +30,8 @@ from agent.context.transition_context import RepoContext
 from agent.gates.runner import GateWorkerRunner
 from agent.gates.worker import GateWorker, HarnessRegistry
 from agent.testing.fixtures import Cassette, CassetteMatcher, FixtureLLMProvider
-from database.session import RLSSessionFactory
+from database.dsn import resolve_agent_runtime_database_dsn
+from database.session import RLSRoleViolationError, RLSSessionFactory
 from kanban.security.service_auth import (
     INTERNAL_AUTH_HEADER,
     create_internal_service_auth_header,
@@ -557,6 +559,70 @@ def _install_stop_signal_handlers(stop_event: asyncio.Event) -> None:
             loop.add_signal_handler(sig, stop_event.set)
 
 
+async def _run_direct_db_gate_worker(
+    args: argparse.Namespace,
+    db_url: str,
+) -> tuple[ValidationReport, ExitCode]:
+    """Run direct-DB gate worker with isolated kanban_agent_runtime secret pool."""
+    engine = create_async_engine(db_url, pool_pre_ping=True)
+    sf = RLSSessionFactory(engine)
+    secret_engine = None
+    secret_sf: RLSSessionFactory | None = None
+    agent_rt_dsn = resolve_agent_runtime_database_dsn()
+    if agent_rt_dsn:
+        secret_engine = create_async_engine(
+            agent_rt_dsn,
+            pool_size=2,
+            max_overflow=2,
+            pool_pre_ping=True,
+        )
+        secret_sf = RLSSessionFactory(secret_engine)
+    db_runner = GateWorkerRunner(
+        session_factory=sf,
+        secret_session_factory=secret_sf,
+        poll_interval_s=args.poll_interval,
+    )
+    try:
+        if secret_sf is not None and secret_engine is not None:
+            await secret_sf.verify_non_bypass_role()
+            async with secret_engine.connect() as rt_conn:
+                cur_user = (await rt_conn.execute(text("SELECT current_user"))).scalar_one()
+                if str(cur_user) != "kanban_agent_runtime":
+                    msg = (
+                        f"agent_runtime_engine connected as {str(cur_user)!r}; "
+                        "must connect strictly as 'kanban_agent_runtime'"
+                    )
+                    raise RLSRoleViolationError(msg)
+        if args.once:
+            count = await db_runner.poll_once()
+            report = ValidationReport(
+                command="run-gate-worker",
+                rendered_context=f"Processed {count} gate dispatches.",
+                tool_trace=(),
+                metrics=ReportMetrics(total_latency_ms=0.0),
+                schema_status=SchemaStatus(valid=True, status="passed"),
+            )
+            return report, ExitCode.OK
+
+        stop_event = asyncio.Event()
+        _install_stop_signal_handlers(stop_event)
+        with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
+            await db_runner.run(stop_event)
+    finally:
+        if secret_engine is not None:
+            await secret_engine.dispose()
+        await engine.dispose()
+
+    report = ValidationReport(
+        command="run-gate-worker",
+        rendered_context="Gate worker runner stopped cleanly.",
+        tool_trace=(),
+        metrics=ReportMetrics(total_latency_ms=0.0),
+        schema_status=SchemaStatus(valid=True, status="passed"),
+    )
+    return report, ExitCode.OK
+
+
 async def handle_run_gate_worker(
     args: argparse.Namespace,
     *,
@@ -610,36 +676,7 @@ async def handle_run_gate_worker(
         return report, ExitCode.OK
 
     if db_url and not explicit_api_url:
-        engine = create_async_engine(db_url, pool_pre_ping=True)
-        sf = RLSSessionFactory(engine)
-        db_runner = GateWorkerRunner(session_factory=sf, poll_interval_s=args.poll_interval)
-        try:
-            if args.once:
-                count = await db_runner.poll_once()
-                report = ValidationReport(
-                    command="run-gate-worker",
-                    rendered_context=f"Processed {count} gate dispatches.",
-                    tool_trace=(),
-                    metrics=ReportMetrics(total_latency_ms=0.0),
-                    schema_status=SchemaStatus(valid=True, status="passed"),
-                )
-                return report, ExitCode.OK
-
-            stop_event = asyncio.Event()
-            _install_stop_signal_handlers(stop_event)
-            with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
-                await db_runner.run(stop_event)
-        finally:
-            await engine.dispose()
-
-        report = ValidationReport(
-            command="run-gate-worker",
-            rendered_context="Gate worker runner stopped cleanly.",
-            tool_trace=(),
-            metrics=ReportMetrics(total_latency_ms=0.0),
-            schema_status=SchemaStatus(valid=True, status="passed"),
-        )
-        return report, ExitCode.OK
+        return await _run_direct_db_gate_worker(args, db_url)
 
     # Default 5-network Compose mode: DATABASE_URL unset -> HTTP internal service dispatch
     api_base_url = explicit_api_url or os.environ.get("KANBAN_API_BASE_URL", DEFAULT_API_BASE_URL)

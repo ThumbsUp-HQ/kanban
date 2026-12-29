@@ -1670,52 +1670,15 @@ async def test_kan557_policy_ssrf_and_airgap_guards(
         asgi_app.state.agent_validation_service = None
 
 
-def _patch_fixture_unwrap(monkeypatch: pytest.MonkeyPatch, api_key: bytes) -> None:
-    """Stub AIProviderConfigService.unwrap_api_key for kanban_app tests under KAN-786."""
-
-    async def _fake_unwrap(_self: object, _cid: object) -> bytearray:
-        return bytearray(api_key)
-
-    monkeypatch.setattr(
-        "kanban.ai_config.service.AIProviderConfigService.unwrap_api_key",
-        _fake_unwrap,
-    )
-
-
-def _patch_seed_unwrap(api_env: ApiEnv, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Delegate unwrap_api_key to real Envelope cipher using seed-fetched secret columns."""
-    from kanban.ai_config.service import AIProviderConfigService  # noqa: PLC0415
-
-    orig_unwrap = AIProviderConfigService.unwrap_api_key
-
-    async def _seed_unwrap(self: AIProviderConfigService, config_id: uuid.UUID) -> bytearray:
-        row = (
-            await api_env.seed.execute(
-                text(
-                    "SELECT wrapped_api_key, api_key_nonce, wrapped_dek, dek_kid "
-                    "FROM ai_provider_configs WHERE id = :cid"
-                ),
-                {"cid": config_id},
-            )
-        ).first()
-        assert row is not None
-        secret_tuple = (bytes(row[0]), bytes(row[1]), bytes(row[2]), str(row[3]))
-        return await orig_unwrap(self, config_id, secret_override=secret_tuple)
-
-    monkeypatch.setattr(AIProviderConfigService, "unwrap_api_key", _seed_unwrap)
-
-
 @pytest.mark.asyncio
 async def test_kan557_key_zeroization_and_budget_reserve_settle_release(
     api_env: ApiEnv,
     make_user: Callable[..., Awaitable[SeededUser]],
     as_principal: Callable[..., httpx.AsyncClient],
-    monkeypatch: pytest.MonkeyPatch,
     validation_kek_env: None,
 ) -> None:
     """Test API key bytearray zeroization and budget reserve/settle/release/exceeded."""
     del validation_kek_env
-    _patch_fixture_unwrap(monkeypatch, b"AIzaSyZeroizeFixtureKey1234567890")
     ws_admin = await make_user("budget_ws_admin", workspace_role="WORKSPACE_ADMIN")
     del as_principal
     await _as_aal2(api_env, ws_admin)
@@ -1802,12 +1765,10 @@ async def test_kan557_probe_provider_error_outcomes(
     api_env: ApiEnv,
     make_user: Callable[..., Awaitable[SeededUser]],
     as_principal: Callable[..., httpx.AsyncClient],
-    monkeypatch: pytest.MonkeyPatch,
     validation_kek_env: None,
 ) -> None:
     """Test TOOL_CALLING_UNSUPPORTED, WRONG_TOOL_CALLED, and runtime crashes."""
     del validation_kek_env
-    _patch_fixture_unwrap(monkeypatch, b"sk-proj-ProbeFixtureKey1234567890")
     ws_admin = await make_user("probe_err_admin", workspace_role="WORKSPACE_ADMIN")
     del as_principal
     await _as_aal2(api_env, ws_admin)
@@ -1997,12 +1958,10 @@ async def test_kan557_service_helpers_and_kek_branches(
     api_env: ApiEnv,
     make_user: Callable[..., Awaitable[SeededUser]],
     as_principal: Callable[..., httpx.AsyncClient],
-    monkeypatch: pytest.MonkeyPatch,
     validation_kek_env: None,
 ) -> None:
     """Exercise _default_build_provider, KEK errors, local OpenAI air-gap, and URL helpers."""
     del validation_kek_env
-    _patch_seed_unwrap(api_env, monkeypatch)
     ws_admin = await make_user("helper_branch_admin", workspace_role="WORKSPACE_ADMIN")
     del as_principal
     await _as_aal2(api_env, ws_admin)
@@ -2086,6 +2045,7 @@ async def test_kan557_service_helpers_and_kek_branches(
         settings=SimpleNamespace(air_gap_mode=True, public_base_url="https://kb.test"),
         key_material=load_key_material(),
         kek_provider=None,
+        agent_runtime_session_factory=asgi_app.state.agent_runtime_session_factory,
     )
     async with _seed_opener() as rls_sess:
         caller_ctx = PrincipalContext(principal_id=ws_admin.id, workspace_id=wid, aal_level=2)
@@ -2101,9 +2061,11 @@ async def test_kan557_service_helpers_and_kek_branches(
     svc_bad_kek = val_svc_mod.AgentValidationService(
         kek_provider=StaticKekProvider({"wrong-kid": b"x" * 32}, current="wrong-kid")
     )
-    assert (await svc_bad_kek.validate(ag_gem_row, session_opener=_seed_opener)).error_code == (
-        "ENVELOPE_INTEGRITY_ERROR"
-    )
+    assert (
+        await svc_bad_kek.validate(
+            ag_gem_row, session_opener=_seed_opener, app_state=asgi_app.state
+        )
+    ).error_code == ("ENVELOPE_INTEGRITY_ERROR")
 
     await api_env.seed.execute(
         text(
@@ -2116,5 +2078,7 @@ async def test_kan557_service_helpers_and_kek_branches(
     await api_env.seed.commit()
     svc_default_check = val_svc_mod.AgentValidationService()
     assert (
-        await svc_default_check.validate(ag_gem_row, session_opener=_seed_opener)
+        await svc_default_check.validate(
+            ag_gem_row, session_opener=_seed_opener, app_state=asgi_app.state
+        )
     ).error_code == "PROVIDER_CONFIG_INVALID"

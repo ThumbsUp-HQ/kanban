@@ -1,0 +1,3672 @@
+diff --git a/Makefile b/Makefile
+index dfb84eb06..dc053d969 100644
+--- a/Makefile
++++ b/Makefile
+@@ -50,16 +50,18 @@ hadolint:
+ 	docker run --rm -i hadolint/hadolint@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d < Dockerfile
+ 
+ compose-check:
+-	@created_dir=0; created_pg=0; created_pg_app=0; created_pg_mig=0; created_pg_relay=0; created_vk_srv=0; created_app=0; created_mig=0; created_relay=0; created_agent=0; created_valkey=0; created_kek=0; created_pepper=0; created_hmac=0; created_gw=0; \
++	@created_dir=0; created_pg=0; created_pg_app=0; created_pg_mig=0; created_pg_relay=0; created_pg_agrt=0; created_vk_srv=0; created_app=0; created_mig=0; created_relay=0; created_agrt=0; created_agent=0; created_valkey=0; created_kek=0; created_pepper=0; created_hmac=0; created_gw=0; \
+ 	if [ ! -d deploy/secrets ]; then install -d -m 0700 deploy/secrets; created_dir=1; fi; \
+ 	if [ ! -f deploy/secrets/postgres_password.txt ]; then echo "placeholder_postgres_password" > deploy/secrets/postgres_password.txt; chmod 0600 deploy/secrets/postgres_password.txt; created_pg=1; fi; \
+ 	if [ ! -f deploy/secrets/postgres_kanban_app_password.txt ]; then echo "placeholder_kanban_app_password" > deploy/secrets/postgres_kanban_app_password.txt; chmod 0600 deploy/secrets/postgres_kanban_app_password.txt; created_pg_app=1; fi; \
+ 	if [ ! -f deploy/secrets/postgres_kanban_migrator_password.txt ]; then echo "placeholder_kanban_migrator_password" > deploy/secrets/postgres_kanban_migrator_password.txt; chmod 0600 deploy/secrets/postgres_kanban_migrator_password.txt; created_pg_mig=1; fi; \
+ 	if [ ! -f deploy/secrets/postgres_kanban_relay_password.txt ]; then echo "placeholder_kanban_relay_password" > deploy/secrets/postgres_kanban_relay_password.txt; chmod 0600 deploy/secrets/postgres_kanban_relay_password.txt; created_pg_relay=1; fi; \
++	if [ ! -f deploy/secrets/postgres_kanban_agent_runtime_password.txt ]; then echo "placeholder_kanban_agent_runtime_password" > deploy/secrets/postgres_kanban_agent_runtime_password.txt; chmod 0600 deploy/secrets/postgres_kanban_agent_runtime_password.txt; created_pg_agrt=1; fi; \
+ 	if [ ! -f deploy/secrets/valkey_server_acl.txt ]; then echo "user default on >placeholder_valkey_acl_password ~* &* +@all" > deploy/secrets/valkey_server_acl.txt; chmod 0600 deploy/secrets/valkey_server_acl.txt; created_vk_srv=1; fi; \
+ 	if [ ! -f deploy/secrets/kanban_app_password.txt ]; then echo "placeholder_kanban_app_password" > deploy/secrets/kanban_app_password.txt; chmod 0600 deploy/secrets/kanban_app_password.txt; created_app=1; fi; \
+ 	if [ ! -f deploy/secrets/kanban_migrator_password.txt ]; then echo "placeholder_kanban_migrator_password" > deploy/secrets/kanban_migrator_password.txt; chmod 0600 deploy/secrets/kanban_migrator_password.txt; created_mig=1; fi; \
+ 	if [ ! -f deploy/secrets/kanban_relay_password.txt ]; then echo "placeholder_kanban_relay_password" > deploy/secrets/kanban_relay_password.txt; chmod 0600 deploy/secrets/kanban_relay_password.txt; created_relay=1; fi; \
++	if [ ! -f deploy/secrets/kanban_agent_runtime_password.txt ]; then echo "placeholder_kanban_agent_runtime_password" > deploy/secrets/kanban_agent_runtime_password.txt; chmod 0600 deploy/secrets/kanban_agent_runtime_password.txt; created_agrt=1; fi; \
+ 	if [ ! -f deploy/secrets/agent_runtime_key.txt ]; then echo "placeholder_agent_runtime_key_32b" > deploy/secrets/agent_runtime_key.txt; chmod 0600 deploy/secrets/agent_runtime_key.txt; created_agent=1; fi; \
+ 	if [ ! -f deploy/secrets/valkey_acl.txt ]; then echo "user default on >placeholder_valkey_acl_password ~* &* +@all" > deploy/secrets/valkey_acl.txt; chmod 0600 deploy/secrets/valkey_acl.txt; created_valkey=1; fi; \
+ 	if [ ! -f deploy/secrets/master_kek.txt ]; then echo "placeholder_master_kek_32_bytes_long" > deploy/secrets/master_kek.txt; chmod 0600 deploy/secrets/master_kek.txt; created_kek=1; fi; \
+@@ -71,10 +73,12 @@ compose-check:
+ 		[ "$$created_pg_app" -eq 1 ] && rm -f deploy/secrets/postgres_kanban_app_password.txt || true; \
+ 		[ "$$created_pg_mig" -eq 1 ] && rm -f deploy/secrets/postgres_kanban_migrator_password.txt || true; \
+ 		[ "$$created_pg_relay" -eq 1 ] && rm -f deploy/secrets/postgres_kanban_relay_password.txt || true; \
++		[ "$$created_pg_agrt" -eq 1 ] && rm -f deploy/secrets/postgres_kanban_agent_runtime_password.txt || true; \
+ 		[ "$$created_vk_srv" -eq 1 ] && rm -f deploy/secrets/valkey_server_acl.txt || true; \
+ 		[ "$$created_app" -eq 1 ] && rm -f deploy/secrets/kanban_app_password.txt || true; \
+ 		[ "$$created_mig" -eq 1 ] && rm -f deploy/secrets/kanban_migrator_password.txt || true; \
+ 		[ "$$created_relay" -eq 1 ] && rm -f deploy/secrets/kanban_relay_password.txt || true; \
++		[ "$$created_agrt" -eq 1 ] && rm -f deploy/secrets/kanban_agent_runtime_password.txt || true; \
+ 		[ "$$created_agent" -eq 1 ] && rm -f deploy/secrets/agent_runtime_key.txt || true; \
+ 		[ "$$created_valkey" -eq 1 ] && rm -f deploy/secrets/valkey_acl.txt || true; \
+ 		[ "$$created_kek" -eq 1 ] && rm -f deploy/secrets/master_kek.txt || true; \
+diff --git a/agent/cli_commands/run_gate_worker.py b/agent/cli_commands/run_gate_worker.py
+index c8dd79a20..f7c880fa1 100644
+--- a/agent/cli_commands/run_gate_worker.py
++++ b/agent/cli_commands/run_gate_worker.py
+@@ -15,6 +15,7 @@ import uuid
+ from typing import TYPE_CHECKING, Any
+ 
+ import httpx
++from sqlalchemy import text
+ from sqlalchemy.ext.asyncio import create_async_engine
+ 
+ from agent.cli_report import (
+@@ -29,7 +30,8 @@ from agent.context.transition_context import RepoContext
+ from agent.gates.runner import GateWorkerRunner
+ from agent.gates.worker import GateWorker, HarnessRegistry
+ from agent.testing.fixtures import Cassette, CassetteMatcher, FixtureLLMProvider
+-from database.session import RLSSessionFactory
++from database.dsn import resolve_agent_runtime_database_dsn
++from database.session import RLSRoleViolationError, RLSSessionFactory
+ from kanban.security.service_auth import (
+     INTERNAL_AUTH_HEADER,
+     create_internal_service_auth_header,
+@@ -557,6 +559,70 @@ def _install_stop_signal_handlers(stop_event: asyncio.Event) -> None:
+             loop.add_signal_handler(sig, stop_event.set)
+ 
+ 
++async def _run_direct_db_gate_worker(
++    args: argparse.Namespace,
++    db_url: str,
++) -> tuple[ValidationReport, ExitCode]:
++    """Run direct-DB gate worker with isolated kanban_agent_runtime secret pool."""
++    engine = create_async_engine(db_url, pool_pre_ping=True)
++    sf = RLSSessionFactory(engine)
++    secret_engine = None
++    secret_sf: RLSSessionFactory | None = None
++    agent_rt_dsn = resolve_agent_runtime_database_dsn()
++    if agent_rt_dsn:
++        secret_engine = create_async_engine(
++            agent_rt_dsn,
++            pool_size=2,
++            max_overflow=2,
++            pool_pre_ping=True,
++        )
++        secret_sf = RLSSessionFactory(secret_engine)
++    db_runner = GateWorkerRunner(
++        session_factory=sf,
++        secret_session_factory=secret_sf,
++        poll_interval_s=args.poll_interval,
++    )
++    try:
++        if secret_sf is not None and secret_engine is not None:
++            await secret_sf.verify_non_bypass_role()
++            async with secret_engine.connect() as rt_conn:
++                cur_user = (await rt_conn.execute(text("SELECT current_user"))).scalar_one()
++                if str(cur_user) != "kanban_agent_runtime":
++                    msg = (
++                        f"agent_runtime_engine connected as {str(cur_user)!r}; "
++                        "must connect strictly as 'kanban_agent_runtime'"
++                    )
++                    raise RLSRoleViolationError(msg)
++        if args.once:
++            count = await db_runner.poll_once()
++            report = ValidationReport(
++                command="run-gate-worker",
++                rendered_context=f"Processed {count} gate dispatches.",
++                tool_trace=(),
++                metrics=ReportMetrics(total_latency_ms=0.0),
++                schema_status=SchemaStatus(valid=True, status="passed"),
++            )
++            return report, ExitCode.OK
++
++        stop_event = asyncio.Event()
++        _install_stop_signal_handlers(stop_event)
++        with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
++            await db_runner.run(stop_event)
++    finally:
++        if secret_engine is not None:
++            await secret_engine.dispose()
++        await engine.dispose()
++
++    report = ValidationReport(
++        command="run-gate-worker",
++        rendered_context="Gate worker runner stopped cleanly.",
++        tool_trace=(),
++        metrics=ReportMetrics(total_latency_ms=0.0),
++        schema_status=SchemaStatus(valid=True, status="passed"),
++    )
++    return report, ExitCode.OK
++
++
+ async def handle_run_gate_worker(
+     args: argparse.Namespace,
+     *,
+@@ -610,36 +676,7 @@ async def handle_run_gate_worker(
+         return report, ExitCode.OK
+ 
+     if db_url and not explicit_api_url:
+-        engine = create_async_engine(db_url, pool_pre_ping=True)
+-        sf = RLSSessionFactory(engine)
+-        db_runner = GateWorkerRunner(session_factory=sf, poll_interval_s=args.poll_interval)
+-        try:
+-            if args.once:
+-                count = await db_runner.poll_once()
+-                report = ValidationReport(
+-                    command="run-gate-worker",
+-                    rendered_context=f"Processed {count} gate dispatches.",
+-                    tool_trace=(),
+-                    metrics=ReportMetrics(total_latency_ms=0.0),
+-                    schema_status=SchemaStatus(valid=True, status="passed"),
+-                )
+-                return report, ExitCode.OK
+-
+-            stop_event = asyncio.Event()
+-            _install_stop_signal_handlers(stop_event)
+-            with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
+-                await db_runner.run(stop_event)
+-        finally:
+-            await engine.dispose()
+-
+-        report = ValidationReport(
+-            command="run-gate-worker",
+-            rendered_context="Gate worker runner stopped cleanly.",
+-            tool_trace=(),
+-            metrics=ReportMetrics(total_latency_ms=0.0),
+-            schema_status=SchemaStatus(valid=True, status="passed"),
+-        )
+-        return report, ExitCode.OK
++        return await _run_direct_db_gate_worker(args, db_url)
+ 
+     # Default 5-network Compose mode: DATABASE_URL unset -> HTTP internal service dispatch
+     api_base_url = explicit_api_url or os.environ.get("KANBAN_API_BASE_URL", DEFAULT_API_BASE_URL)
+diff --git a/agent/gates/runner.py b/agent/gates/runner.py
+index 9b372909c..de87a0091 100644
+--- a/agent/gates/runner.py
++++ b/agent/gates/runner.py
+@@ -706,9 +706,11 @@ class GateWorkerRunner:
+         worker_id: str | None = None,
+         heartbeat_interval_s: float = 20.0,
+         lease_ttl_s: float = 60.0,
++        secret_session_factory: RLSSessionFactory | None = None,
+     ) -> None:
+         """Initialize runner with session factory, harness registry, and poll interval."""
+         self.session_factory = session_factory
++        self.secret_session_factory = secret_session_factory
+         self.registry = harness_registry or HarnessRegistry()
+         self.poll_interval_s = poll_interval_s
+         self.workspace_id = workspace_id
+@@ -759,6 +761,14 @@ class GateWorkerRunner:
+                         row = res.first()
+                         if row is not None:
+                             admin_pid = row[0]
++                    if admin_pid is None and ws_id is not None:
++                        res = await conn.execute(
++                            text("SELECT kb_auth.resolve_gate_worker_principal(:ws_id)"),
++                            {"ws_id": ws_id},
++                        )
++                        resolved_pid = res.scalar_one_or_none()
++                        if isinstance(resolved_pid, uuid.UUID):
++                            admin_pid = resolved_pid
+             except Exception as exc:  # noqa: BLE001
+                 logger.debug("Could not resolve workspace/admin from DB: %s", exc)
+ 
+@@ -1199,9 +1209,39 @@ class GateWorkerRunner:
+                         if has_wrapped_key:
+                             from kanban.ai_config.service import AIProviderConfigService  # noqa: PLC0415
+ 
+-                            cfg_svc = AIProviderConfigService(session)
++                            secret_rls_ctx = admin_ctx
++                            with contextlib.suppress(Exception):
++                                svc_rt_res = await session.execute(
++                                    text(
++                                        "SELECT id FROM principals "
++                                        "WHERE workspace_id = :ws "
++                                        "  AND principal_type = 'SERVICE_PRINCIPAL' "
++                                        "  AND display_name = 'svc-agent-runtime' "
++                                        "  AND status = 'ACTIVE' "
++                                        "ORDER BY created_at ASC LIMIT 1"
++                                    ),
++                                    {"ws": ws_id},
++                                )
++                                svc_rt_pid = svc_rt_res.scalar_one_or_none()
++                                if isinstance(svc_rt_pid, uuid.UUID):
++                                    secret_rls_ctx = RLSContext(
++                                        principal_id=svc_rt_pid,
++                                        workspace_id=ws_id,
++                                        token_scopes=("session",),
++                                        aal_level=2,
++                                        read_only=True,
++                                    )
++
++                            cfg_svc = AIProviderConfigService(
++                                session,
++                                secret_session_factory=self.secret_session_factory,
++                            )
++                            key_bytes: bytearray | bytes | None = None
+                             try:
+-                                key_bytes = await cfg_svc.unwrap_api_key(provider_row.id)
++                                key_bytes = await cfg_svc.unwrap_api_key(
++                                    provider_row.id,
++                                    rls_context=secret_rls_ctx,
++                                )
+                                 api_key_str = key_bytes.decode("utf-8")
+                             except Exception as unwrap_err:  # noqa: BLE001
+                                 logger.warning(
+@@ -1209,6 +1249,10 @@ class GateWorkerRunner:
+                                     provider_row.id,
+                                     unwrap_err,
+                                 )
++                            finally:
++                                if isinstance(key_bytes, bytearray):
++                                    for idx in range(len(key_bytes)):
++                                        key_bytes[idx] = 0
+ 
+                         from pydantic import HttpUrl, SecretStr  # noqa: PLC0415
+ 
+@@ -1672,16 +1716,22 @@ async def start_gate_worker(
+     session_target: RLSSessionFactory | None = None,
+     workspace_id: uuid.UUID | None = None,
+     admin_principal_id: uuid.UUID | None = None,
++    *,
++    secret_session_factory: RLSSessionFactory | None = None,
+ ) -> tuple[asyncio.Task[None], asyncio.Event]:
+     """Start background gate worker task during application lifespan."""
+     stop_event = asyncio.Event()
+     sf = session_target
+     if sf is None and hasattr(app, "state"):
+         sf = getattr(app.state, "session_factory", None)
++    secret_sf = secret_session_factory
++    if secret_sf is None and hasattr(app, "state"):
++        secret_sf = getattr(app.state, "agent_runtime_session_factory", None)
+     runner = GateWorkerRunner(
+         session_factory=sf,
+         workspace_id=workspace_id,
+         admin_principal_id=admin_principal_id,
++        secret_session_factory=secret_sf,
+     )
+     task = asyncio.create_task(runner.run(stop_event))
+     return task, stop_event
+diff --git a/agent/tests/cli/test_run_gate_worker.py b/agent/tests/cli/test_run_gate_worker.py
+index 664395e46..db8ebddfa 100644
+--- a/agent/tests/cli/test_run_gate_worker.py
++++ b/agent/tests/cli/test_run_gate_worker.py
+@@ -914,3 +914,89 @@ async def test_run_gate_worker_loop_modes_and_heartbeat_and_error_recovery(  # n
+         assert handled_err == 0
+     finally:
+         await err_runner.aclose()
++
++
++@pytest.mark.asyncio
++async def test_db_mode_wires_isolated_agent_runtime_pool_and_verifies_role(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Direct-DB mode resolves KANBAN_AGENT_RUNTIME_DATABASE_URL, verifies role, and disposes."""
++    from database.session import RLSRoleViolationError  # noqa: PLC0415
++
++    parser = argparse.ArgumentParser()
++    configure_run_gate_worker_parser(parser)
++    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://kanban_app:pw@localhost/kanban")
++    monkeypatch.setenv(
++        "KANBAN_AGENT_RUNTIME_DATABASE_URL",
++        "postgresql+asyncpg://kanban_agent_runtime:pw@localhost/kanban",
++    )
++    args_db = parser.parse_args(["--once"])
++
++    fake_app_engine = MagicMock()
++    fake_app_engine.dispose = AsyncMock()
++    fake_rt_res = MagicMock()
++    fake_rt_res.scalar_one.return_value = "kanban_agent_runtime"
++    fake_rt_conn = AsyncMock()
++    fake_rt_conn.execute = AsyncMock(return_value=fake_rt_res)
++
++    class _ConnCtx:
++        async def __aenter__(self) -> AsyncMock:
++            return fake_rt_conn
++
++        async def __aexit__(self, *args: object) -> None:
++            pass
++
++    fake_rt_engine = MagicMock()
++    fake_rt_engine.connect.return_value = _ConnCtx()
++    fake_rt_engine.dispose = AsyncMock()
++
++    created_urls: list[str] = []
++
++    def _fake_engine(url: str, **_kw: object) -> MagicMock:
++        created_urls.append(url)
++        return fake_rt_engine if "kanban_agent_runtime" in url else fake_app_engine
++
++    captured_secret_sfs: list[object] = []
++
++    def _capture_runner(*_a: object, **kw: object) -> MagicMock:
++        captured_secret_sfs.append(kw.get("secret_session_factory"))
++        m = MagicMock()
++        m.poll_once = AsyncMock(return_value=0)
++        return m
++
++    with (
++        patch("agent.cli_commands.run_gate_worker.create_async_engine", side_effect=_fake_engine),
++        patch(
++            "database.session.RLSSessionFactory.verify_non_bypass_role",
++            new=AsyncMock(),
++        ) as mock_verify,
++        patch("agent.cli_commands.run_gate_worker.GateWorkerRunner", side_effect=_capture_runner),
++    ):
++        report_ok, code_ok = await handle_run_gate_worker(args_db)
++
++    assert code_ok == ExitCode.OK
++    assert "Processed 0 gate dispatches." in report_ok.rendered_context
++    assert len(created_urls) == 2
++    assert len(captured_secret_sfs) == 1
++    assert captured_secret_sfs[0] is not None
++    mock_verify.assert_awaited_once()
++    fake_app_engine.dispose.assert_awaited_once()
++    fake_rt_engine.dispose.assert_awaited_once()
++
++    # Fail closed if agent_runtime pool does not connect as kanban_agent_runtime
++    fake_app_engine.dispose.reset_mock()
++    fake_rt_engine.dispose.reset_mock()
++    fake_rt_res.scalar_one.return_value = "kanban_app"
++    with (
++        patch("agent.cli_commands.run_gate_worker.create_async_engine", side_effect=_fake_engine),
++        patch(
++            "database.session.RLSSessionFactory.verify_non_bypass_role",
++            new=AsyncMock(),
++        ),
++        pytest.raises(
++            RLSRoleViolationError, match="must connect strictly as 'kanban_agent_runtime'"
++        ),
++    ):
++        await handle_run_gate_worker(args_db)
++    fake_app_engine.dispose.assert_awaited_once()
++    fake_rt_engine.dispose.assert_awaited_once()
+diff --git a/agent/tests/gates/test_gate_runner.py b/agent/tests/gates/test_gate_runner.py
+index d45d3742b..2ab6fa185 100644
+--- a/agent/tests/gates/test_gate_runner.py
++++ b/agent/tests/gates/test_gate_runner.py
+@@ -1379,3 +1379,140 @@ async def test_worker_helpers_and_payload_proof_fallback() -> None:
+         reg_missing = HarnessRegistry(register_defaults=True)
+         assert reg_missing.get("cli_pipe") is None
+         assert reg_missing.get("remote_runner") is None
++
++
++@pytest.mark.asyncio
++async def test_gate_worker_runner_principal_fallback() -> None:
++    """Verify start_gate_worker forwards secret pool and _resolve_workspace_and_admin fallback."""
++    ws_id = uuid.uuid4()
++    rt_id = uuid.uuid4()
++    app = MagicMock()
++    app.state.db_session_factory = MagicMock()
++    secret_sf = MagicMock()
++    app.state.agent_runtime_session_factory = secret_sf
++    app.state.kek_provider = MagicMock()
++
++    with patch.object(GateWorkerRunner, "run", new=AsyncMock()):
++        task, stop_event = await start_gate_worker(app)
++        stop_event.set()
++        await asyncio.gather(task, return_exceptions=True)
++
++    mock_conn = AsyncMock()
++    res_ws = MagicMock()
++    res_ws.scalar.return_value = ws_id
++    res_no_admin = MagicMock()
++    res_no_admin.first.return_value = None
++    res_fb = MagicMock()
++    res_fb.scalar_one_or_none.return_value = rt_id
++    mock_conn.execute.side_effect = [res_ws, res_no_admin, res_fb]
++
++    class _ConnCtx:
++        async def __aenter__(self) -> AsyncMock:
++            return mock_conn
++
++        async def __aexit__(self, *args: object) -> None:
++            pass
++
++    mock_sf = MagicMock()
++    mock_sf.engine = MagicMock()
++    mock_sf.engine.connect.return_value = _ConnCtx()
++    runner = GateWorkerRunner(session_factory=mock_sf, secret_session_factory=secret_sf)
++    resolved_ws, resolved_admin = await runner._resolve_workspace_and_admin()  # noqa: SLF001
++    assert resolved_ws == ws_id
++    assert resolved_admin == rt_id
++
++
++@pytest.mark.asyncio
++async def test_gate_worker_runner_agent_runtime_pool_and_zeroize() -> None:
++    """Verify _load_entities forwards secret_session_factory, svc-agent-runtime, and zeroizes."""
++    ws_id = uuid.uuid4()
++    rt_id = uuid.uuid4()
++    secret_sf = MagicMock()
++    exec_id = uuid.uuid4()
++    hook_id = uuid.uuid4()
++    cfg_id = uuid.uuid4()
++    agent_def_id = uuid.uuid4()
++    mock_exec = MagicMock(
++        id=exec_id,
++        issue_id=None,
++        project_id=uuid.uuid4(),
++        from_state_id=uuid.uuid4(),
++        to_state_id=uuid.uuid4(),
++        invoking_principal_id=uuid.uuid4(),
++    )
++    mock_hook = MagicMock(
++        id=hook_id,
++        agent_definition_id=agent_def_id,
++        allowed_mutable_fields=(),
++    )
++    mock_agent = MagicMock(
++        slug="live-openai",
++        harness_kind="in_app_sdk",
++        provider_kind="openai",
++        model_id="gpt-4o",
++        timeout_ms=30000,
++        repo_access_mode="none",
++        cli_binary_allowlist_id=None,
++        system_instructions_md="Check",
++        mcp_allowed_tools=[],
++        reality_checker=False,
++    )
++    mock_cfg = MagicMock(
++        spec=AIProviderConfig,
++        id=cfg_id,
++        workspace_id=ws_id,
++        provider_kind="openai",
++        base_url="https://api.openai.com/v1",
++        is_enabled=True,
++        model_allowlist=["gpt-4o"],
++        settings_json={},
++        dek_kid="kek-v1",
++    )
++    sess = AsyncMock()
++    sess.info = {}
++    sess.get.side_effect = lambda cls, _k: (
++        mock_exec
++        if cls is WorkflowTransitionExecution
++        else (
++            mock_hook
++            if cls is WorkflowTransitionHook
++            else (mock_agent if cls is AgentDefinition else None)
++        )
++    )
++    prov_res = MagicMock()
++    prov_res.scalar_one_or_none.return_value = mock_cfg
++    rt_res = MagicMock()
++    rt_res.scalar_one_or_none.return_value = rt_id
++    sess.execute.side_effect = [prov_res, rt_res]
++
++    buf = bytearray(b"ephemeral-gate-secret")
++    captured_svc_kwargs: list[object] = []
++    captured_rls_ctxs: list[object] = []
++
++    class _FakeAIConfigSvc:
++        def __init__(self, _s: object, **kw: object) -> None:
++            captured_svc_kwargs.append(kw.get("secret_session_factory"))
++
++        async def unwrap_api_key(self, *_a: object, **kw: object) -> bytearray:
++            captured_rls_ctxs.append(kw.get("rls_context"))
++            return buf
++
++    runner2 = GateWorkerRunner(
++        session_factory=MockSessionFactory(sess),  # type: ignore[arg-type]
++        secret_session_factory=secret_sf,
++        workspace_id=ws_id,
++    )
++    with (
++        patch("kanban.ai_config.service.AIProviderConfigService", _FakeAIConfigSvc),
++        patch(
++            "agent.providers.registry.build_provider",
++            return_value=MagicMock(spec=OpenAIProvider),
++        ),
++    ):
++        _ed, _id, _ad, _rc, _mcp = await runner2._load_entities(  # noqa: SLF001
++            {"execution_id": str(exec_id), "hook_id": str(hook_id)}
++        )
++    assert captured_svc_kwargs == [secret_sf]
++    assert len(captured_rls_ctxs) == 1
++    assert getattr(captured_rls_ctxs[0], "principal_id", None) == rt_id
++    assert buf == bytearray(len(buf))
+diff --git a/agent/validation/service.py b/agent/validation/service.py
+index 19a09b592..484cd6ebb 100644
+--- a/agent/validation/service.py
++++ b/agent/validation/service.py
+@@ -81,6 +81,7 @@ if TYPE_CHECKING:
+     from sqlalchemy.ext.asyncio import AsyncSession
+ 
+     from database.models.agent_definition import AgentDefinition
++    from database.session import RLSSessionFactory
+     from kanban.security.envelope import KekProvider
+ 
+ __all__ = [
+@@ -637,6 +638,7 @@ class AgentValidationService:
+         kek_provider: KekProvider | None = None,
+         mcp_agent_url: str | None = None,
+         default_fixture_cassette: Path | str | Cassette | None = None,
++        secret_session_factory: RLSSessionFactory | None = None,
+     ) -> None:
+         """Initialize validation service with optional test or runtime dependency hooks."""
+         self._provider_factory = provider_factory
+@@ -648,6 +650,7 @@ class AgentValidationService:
+         self._kek_provider = kek_provider
+         self._mcp_agent_url = mcp_agent_url
+         self._default_fixture_cassette = default_fixture_cassette
++        self._secret_session_factory = secret_session_factory
+ 
+     async def prepare(
+         self,
+@@ -1070,7 +1073,16 @@ class AgentValidationService:
+             config.dek_kid is not None or config.__dict__.get("wrapped_api_key") is not None
+         )
+         if has_wrapped_key:
+-            cfg_svc = AIProviderConfigService(session, kek_provider=kek)
++            secret_sf = self._secret_session_factory or (
++                getattr(app_state, "agent_runtime_session_factory", None)
++                if app_state is not None
++                else None
++            )
++            cfg_svc = AIProviderConfigService(
++                session,
++                kek_provider=kek,
++                secret_session_factory=secret_sf,
++            )
+             try:
+                 api_key_ba = await cfg_svc.unwrap_api_key(config.id)
+             except (EnvelopeIntegrityError, AIConfigNotFoundError, RuntimeError) as err:
+diff --git a/database/AGENTS.md b/database/AGENTS.md
+index ee712992c..ade3c91ca 100644
+--- a/database/AGENTS.md
++++ b/database/AGENTS.md
+@@ -19,7 +19,7 @@ None. This is the foundational leaf module in the workspace dependency hierarchy
+ 
+ ## Outbound Contracts
+ - database.models: 101 typed SQLAlchemy 2.0 DeclarativeBase models matching the Universal Object Graph (spine, principals, projects, issues, knowledge, activity, outbox, embeddings, auth, ratelimit, sessions, agent_definitions, attachments, local_admin_credentials, oidc_auth_requests, comment_reactions, totp_factors, recovery_codes, mcp_api_keys, ldap_group_mappings, notifications, webauthn_credentials, webauthn_challenges, custom_field_definitions, custom_field_values, issue_custom_field_values, custom_field_approvals, user_identities, identity_link_intents, setup_claim_tokens, oauth_clients, oauth_grants, oauth_authorization_codes, oauth_refresh_tokens, oauth_revoked_jtis, oauth_device_codes, import_entity_mappings, ai_provider_configs, ai_token_ledgers, system_settings, project_public_shares, issue_leases, issue_workpads, approved_wasm_modules, workload_identity_policies, workload_jti_replays, workspace_settings, report_templates, achievement_definitions), custom LtreeType, and 5 PostgreSQL StrEnums.
+-- database.migrations: Alembic migrations through current head `p6_68_fake_env_decoy_settings` (adding `fake_env_decoy_enabled` and `fake_env_decoy_salt` on `system_settings`), `p6_67_project_benchmark_fixture_flag` (`projects.is_benchmark_fixture`), `p6_66_ephemeral_mcp_token_ttl_3600s`, `p6_65_raise_gate_timeout_ceiling_60m` (`timeout_ms` CHECK ceiling `3600000` ms / 60m and default `1800000` ms / 30m for `agency-reality-checker-done-gate`), plus earlier revisions (`p6_31`..`p4_16`).
++- database.migrations: Alembic migrations through current head `p6_70_wire_agent_runtime_secret_role` (provisioning/hardening dedicated read-only `kanban_agent_runtime` role, direct `ai_provider_secret(UUID)` grant with safe GUC cast guards, and `kb_auth.resolve_gate_worker_principal`), `p6_69_harden_system_settings_and_rls_gucs`, `p6_68_fake_env_decoy_settings` (adding `fake_env_decoy_enabled` and `fake_env_decoy_salt` on `system_settings`), `p6_67_project_benchmark_fixture_flag` (`projects.is_benchmark_fixture`), `p6_66_ephemeral_mcp_token_ttl_3600s`, `p6_65_raise_gate_timeout_ceiling_60m` (`timeout_ms` CHECK ceiling `3600000` ms / 60m and default `1800000` ms / 30m for `agency-reality-checker-done-gate`), plus earlier revisions (`p6_31`..`p4_16`).
+ - database.dsn: Centralized PostgreSQL and Valkey DSN builders with `*_FILE` secret-pointer resolution (`resolve_cli_database_dsn`, `resolve_tcp_dsn_from_password_file`, `resolve_valkey_url_from_acl_file`, `read_secret_file` enforcing `O_NOFOLLOW` and `MAX_SECRET_FILE_BYTES=4096`).
+ - database.session: RLSContext, bind_rls_context, bind_rls_context_sync, next_rls_tx_epoch, RLSSessionFactory, create_rls_engine, monotonic `rls_tx_epoch` lifecycle tracking across top-level checkout and nested `SAVEPOINT` rollback rotation (`_after_nested_begin`, `_after_soft_rollback`, `_after_transaction_end` with dict-keyed `_rls_ended_sp_snaps` matching SQLAlchemy 2.x event ordering), and fail-closed security exceptions (RLSContextError, UnboundRLSSessionError, RLSRoleViolationError).
+ - database.rls.catalog_inspector: Read-only PostgreSQL RLS governance inspector (`inspect_rls_catalog`, `RlsCatalogSnapshot`, `RlsTableSnapshot`, `RlsPolicyEntry`, `RlsRoleSnapshot`, `SecurityDefinerFuncSnapshot`, `RlsExposedViewSnapshot`, `is_pinned_safe_search_path`, `EXPECTED_RLS_GUCS`, `EXEMPT_RLS_TABLES`) excluding `kb_harness` and maintaining zero `kanban`/`mcp`/`agent` imports, paired with migration `p6_57_restrictive_rls_and_secdef_hardening` enforcing `AS RESTRICTIVE` workspace guards and `SECURITY DEFINER` `PUBLIC` revocation. Consumed by `kanban.security.lemmas.rls_prover` (catalog-only under runtime `kanban_app` in Admin REST `/api/v1/admin/security/lemmas*`, and role-aware with `SAVEPOINT` equivalence probes under `kanban_migrator`/superuser in `kanban-ctl lemmas verify --include-rls`). Unencrypted hash-chained `activity_records` events (`LEMMA_VERIFICATION_EXECUTED`, `LEMMA_POLICY_DENIED`, `LEMMA_WITNESS_VIOLATION`) store scrubbed `kb-lemma-receipt/v1` payloads (`<= 4,096` UTF-8 bytes) with zero schema changes.
+diff --git a/database/bootstrap/roles.sql b/database/bootstrap/roles.sql
+index f7da74ada..ef295b8ea 100644
+--- a/database/bootstrap/roles.sql
++++ b/database/bootstrap/roles.sql
+@@ -8,6 +8,8 @@ BEGIN
+     CREATE ROLE app_rls_reader LOGIN; END IF;
+   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_relay') THEN
+     CREATE ROLE kanban_relay LOGIN; END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime') THEN
++    CREATE ROLE kanban_agent_runtime LOGIN; END IF;
+   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kb_infra_owner') THEN
+     CREATE ROLE kb_infra_owner NOLOGIN NOINHERIT NOBYPASSRLS; END IF;
+ END $$;
+@@ -17,13 +19,16 @@ ALTER ROLE kanban_app      NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOB
+ ALTER ROLE app_rls_reader  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ ALTER ROLE app_rls_reader  SET default_transaction_read_only = on;
+ ALTER ROLE kanban_relay    NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
++ALTER ROLE kanban_agent_runtime NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
++ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on;
+ ALTER ROLE kb_infra_owner  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ GRANT kb_infra_owner TO kanban_migrator;
+ GRANT USAGE, CREATE ON SCHEMA public TO kb_infra_owner;
+-GRANT USAGE ON SCHEMA public TO kanban_relay;
++GRANT USAGE ON SCHEMA public TO kanban_relay, kanban_agent_runtime;
+ 
+ DO $$
+ BEGIN
+     EXECUTE format('GRANT CREATE, TEMPORARY ON DATABASE %I TO kanban_migrator', current_database());
++    EXECUTE format('GRANT CONNECT ON DATABASE %I TO kanban_agent_runtime', current_database());
+ END
+ $$;
+diff --git a/database/dsn.py b/database/dsn.py
+index d139c4732..2c997a8cb 100644
+--- a/database/dsn.py
++++ b/database/dsn.py
+@@ -25,6 +25,7 @@ __all__ = [
+     "build_asyncpg_socket_dsn",
+     "build_asyncpg_tcp_dsn",
+     "read_secret_file",
++    "resolve_agent_runtime_database_dsn",
+     "resolve_cli_database_dsn",
+     "resolve_socket_dir",
+     "resolve_tcp_dsn_from_password_file",
+@@ -464,6 +465,58 @@ def resolve_tcp_dsn_from_password_file(  # noqa: PLR0913
+     )
+ 
+ 
++def resolve_agent_runtime_database_dsn() -> str | None:
++    """Resolve the isolated PostgreSQL DSN for kanban_agent_runtime secret unwrapping.
++
++    Never falls back to DATABASE_URL, KANBAN_DB_USER, KANBAN_DB_PASSWORD_FILE,
++    KANBAN_DB_PASSWORD, or PGPASSWORD. Returns None when no agent-runtime credential
++    or URL is configured.
++    """
++    for env_key in ("KANBAN_AGENT_RUNTIME_DATABASE_URL", "KB_AGENT_RUNTIME_DATABASE_URL"):
++        raw_explicit = _reject_control_chars(os.environ.get(env_key, ""), label=env_key)
++        explicit = raw_explicit.strip()
++        if explicit:
++            return explicit
++
++    pw_file = _reject_control_chars(
++        os.environ.get("KANBAN_AGENT_RUNTIME_PASSWORD_FILE", ""),
++        label="KANBAN_AGENT_RUNTIME_PASSWORD_FILE",
++    ).strip()
++    pw_env = _reject_control_chars(
++        os.environ.get("KANBAN_AGENT_RUNTIME_PASSWORD", ""),
++        label="KANBAN_AGENT_RUNTIME_PASSWORD",
++    ).strip()
++    if not pw_file and not pw_env:
++        return None
++
++    tcp_dsn = resolve_tcp_dsn_from_password_file(
++        default_user="kanban_agent_runtime",
++        password_file_envs=("KANBAN_AGENT_RUNTIME_PASSWORD_FILE",),
++        fallback_password_envs=("KANBAN_AGENT_RUNTIME_PASSWORD",),
++        user_env="KANBAN_AGENT_RUNTIME_DB_USER",
++    )
++    if tcp_dsn is not None:
++        return tcp_dsn
++
++    password = (
++        read_secret_file(pw_file, label="KANBAN_AGENT_RUNTIME_PASSWORD_FILE") if pw_file else pw_env
++    )
++    _reject_control_chars(password, label="KANBAN_AGENT_RUNTIME_PASSWORD_FILE")
++    raw_user = _reject_control_chars(
++        os.environ.get("KANBAN_AGENT_RUNTIME_DB_USER", ""),
++        label="KANBAN_AGENT_RUNTIME_DB_USER",
++    )
++    username = raw_user.strip() or "kanban_agent_runtime"
++    raw_db = _reject_control_chars(os.environ.get("KANBAN_DB_NAME", ""), label="KANBAN_DB_NAME")
++    database = raw_db.strip() or "kanban"
++    return build_asyncpg_socket_dsn(
++        database,
++        username=username,
++        socket_dir=resolve_socket_dir(),
++        password=password,
++    )
++
++
+ def _parse_valkey_credentials(content: str, *, label: str) -> tuple[str, str]:
+     """Extract (username, password) from the first meaningful line of a Valkey ACL file.
+ 
+diff --git a/database/rls/catalog_inspector.py b/database/rls/catalog_inspector.py
+index e3f7ccb7d..df778006a 100644
+--- a/database/rls/catalog_inspector.py
++++ b/database/rls/catalog_inspector.py
+@@ -48,6 +48,7 @@ AUDITED_DB_ROLES: Final[tuple[str, ...]] = (
+     "kanban_app",
+     "app_rls_reader",
+     "kanban_relay",
++    "kanban_agent_runtime",
+     "kb_auth_owner",
+     "kb_infra_owner",
+     "kanban_migrator",
+@@ -200,6 +201,7 @@ class RlsTableSnapshot:
+     app_rls_reader_privileges: tuple[str, ...]
+     policies: tuple[RlsPolicyEntry, ...]
+     kanban_relay_privileges: tuple[str, ...] = ()
++    kanban_agent_runtime_privileges: tuple[str, ...] = ()
+ 
+ 
+ @dataclass(frozen=True, slots=True)
+@@ -594,7 +596,23 @@ SELECT
+     has_table_privilege('kanban_relay', c.oid, 'SELECT') AS rel_sel,
+     has_table_privilege('kanban_relay', c.oid, 'INSERT') AS rel_ins,
+     has_table_privilege('kanban_relay', c.oid, 'UPDATE') AS rel_upd,
+-    has_table_privilege('kanban_relay', c.oid, 'DELETE') AS rel_del
++    has_table_privilege('kanban_relay', c.oid, 'DELETE') AS rel_del,
++    CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime')
++         THEN has_table_privilege('kanban_agent_runtime', c.oid, 'SELECT')
++         ELSE FALSE
++    END AS ag_rt_sel,
++    CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime')
++         THEN has_table_privilege('kanban_agent_runtime', c.oid, 'INSERT')
++         ELSE FALSE
++    END AS ag_rt_ins,
++    CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime')
++         THEN has_table_privilege('kanban_agent_runtime', c.oid, 'UPDATE')
++         ELSE FALSE
++    END AS ag_rt_upd,
++    CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime')
++         THEN has_table_privilege('kanban_agent_runtime', c.oid, 'DELETE')
++         ELSE FALSE
++    END AS ag_rt_del
+ FROM pg_class c
+ JOIN pg_namespace n ON n.oid = c.relnamespace
+ LEFT JOIN pg_inherits inh ON inh.inhrelid = c.oid
+@@ -644,6 +662,7 @@ WHERE r.rolname IN (
+     'kanban_app',
+     'app_rls_reader',
+     'kanban_relay',
++    'kanban_agent_runtime',
+     'kb_auth_owner',
+     'kb_infra_owner',
+     'kanban_migrator'
+@@ -667,6 +686,10 @@ SELECT
+     has_function_privilege('kanban_app', p.oid, 'EXECUTE') AS exec_kanban_app,
+     has_function_privilege('app_rls_reader', p.oid, 'EXECUTE') AS exec_app_rls_reader,
+     has_function_privilege('kanban_relay', p.oid, 'EXECUTE') AS exec_kanban_relay,
++    CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime')
++         THEN has_function_privilege('kanban_agent_runtime', p.oid, 'EXECUTE')
++         ELSE FALSE
++    END AS exec_kanban_agent_runtime,
+     has_function_privilege('kb_auth_owner', p.oid, 'EXECUTE') AS exec_kb_auth_owner,
+     has_function_privilege('kb_infra_owner', p.oid, 'EXECUTE') AS exec_kb_infra_owner,
+     has_function_privilege('kanban_migrator', p.oid, 'EXECUTE') AS exec_kanban_migrator
+@@ -702,6 +725,10 @@ SELECT
+         has_table_privilege('kanban_app', c.oid, 'SELECT')
+         OR has_table_privilege('app_rls_reader', c.oid, 'SELECT')
+         OR has_table_privilege('kanban_relay', c.oid, 'SELECT')
++        OR (
++            EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime')
++            AND has_table_privilege('kanban_agent_runtime', c.oid, 'SELECT')
++        )
+     ) AS app_accessible
+ FROM pg_class c
+ JOIN pg_namespace n ON n.oid = c.relnamespace
+@@ -784,6 +811,7 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
+                 app_rls_reader_privileges=_collect_privs(row_dict, "rdr"),
+                 policies=tuple(policies_by_table.get(tbl_name, ())),
+                 kanban_relay_privileges=_collect_privs(row_dict, "rel"),
++                kanban_agent_runtime_privileges=_collect_privs(row_dict, "ag_rt"),
+             )
+         )
+ 
+diff --git a/database/tests/conftest.py b/database/tests/conftest.py
+index e2b7bdb16..f17f894a5 100644
+--- a/database/tests/conftest.py
++++ b/database/tests/conftest.py
+@@ -1,11 +1,16 @@
+ """Database test configuration and role-bound fixtures."""
+ 
++import os
+ import uuid
++from collections.abc import AsyncIterator
+ from uuid import UUID
+ 
+ import pytest
+ from sqlalchemy import text
+-from sqlalchemy.ext.asyncio import AsyncSession
++from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
++
++from database.session import RLSSessionFactory
++from database.testing.pg_harness import build_dsn
+ 
+ 
+ async def bind_ctx(
+@@ -120,3 +125,37 @@ async def app_session(db_session: AsyncSession) -> AsyncSession:
+     """Provide session switched to least-privilege kanban_app role."""
+     await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
+     return db_session
++
++
++@pytest.fixture
++async def agent_runtime_session(db_session: AsyncSession) -> AsyncSession:
++    """Provide session switched to least-privilege kanban_agent_runtime role."""
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
++    return db_session
++
++
++@pytest.fixture
++async def agent_runtime_engine(
++    pg_worker_db: AsyncEngine,
++) -> AsyncIterator[AsyncEngine]:
++    """Provide dedicated AsyncEngine connected as kanban_agent_runtime."""
++    db_name = pg_worker_db.url.database or "kanban_test"
++    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    engine = create_async_engine(
++        build_dsn(database=db_name, host=socket_dir, user="kanban_agent_runtime"),
++        pool_size=2,
++        max_overflow=2,
++        pool_pre_ping=True,
++    )
++    try:
++        yield engine
++    finally:
++        await engine.dispose()
++
++
++@pytest.fixture
++def agent_runtime_session_factory(
++    agent_runtime_engine: AsyncEngine,
++) -> RLSSessionFactory:
++    """Provide RLSSessionFactory backed by the dedicated kanban_agent_runtime engine."""
++    return RLSSessionFactory(agent_runtime_engine)
+diff --git a/database/tests/test_dsn_file.py b/database/tests/test_dsn_file.py
+index 428e1e1f8..1a72c1e3c 100644
+--- a/database/tests/test_dsn_file.py
++++ b/database/tests/test_dsn_file.py
+@@ -17,6 +17,7 @@ from sqlalchemy.engine import make_url
+ from database.dsn import (
+     SecretFileError,
+     read_secret_file,
++    resolve_agent_runtime_database_dsn,
+     resolve_tcp_dsn_from_password_file,
+     resolve_valkey_url_from_acl_file,
+ )
+@@ -36,6 +37,12 @@ _ENV_KEYS = (
+     "KANBAN_RELAY_PASSWORD_FILE",
+     "KANBAN_RELAY_PASSWORD",
+     "KANBAN_RELAY_DATABASE_URL",
++    "KANBAN_AGENT_RUNTIME_DB_USER",
++    "KANBAN_AGENT_RUNTIME_PASSWORD_FILE",
++    "KANBAN_AGENT_RUNTIME_PASSWORD",
++    "KANBAN_AGENT_RUNTIME_DATABASE_URL",
++    "KB_AGENT_RUNTIME_DATABASE_URL",
++    "DATABASE_URL",
+     "KANBAN_VALKEY_ACL_FILE",
+     "KANBAN_VALKEY_HOST",
+     "KANBAN_VALKEY_PORT",
+@@ -404,3 +411,70 @@ async def test_relay_main_wires_valkey_client_from_acl_file(
+     mock_broker.close.assert_awaited_once()
+     mock_vk_client.close.assert_awaited_once()
+     mock_engine.dispose.assert_awaited_once()
++
++
++def test_agent_runtime_dsn_resolution_and_fail_closed(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """Verify resolve_agent_runtime_database_dsn isolation and *_FILE secret loading."""
++    # 1. Never falls back to kanban_app DATABASE_URL / KANBAN_DB_PASSWORD_FILE
++    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://kanban_app:secret@pg:5432/kanban")
++    monkeypatch.setenv("KANBAN_DB_USER", "kanban_app")
++    monkeypatch.setenv("KANBAN_DB_HOST", "pg")
++    monkeypatch.setenv("KANBAN_DB_PASSWORD_FILE", _write(tmp_path / "app_pw", _secret()))
++    assert resolve_agent_runtime_database_dsn() is None
++
++    # 2. Explicit KANBAN_AGENT_RUNTIME_DATABASE_URL and KB_AGENT_RUNTIME_DATABASE_URL alias
++    monkeypatch.setenv(
++        "KB_AGENT_RUNTIME_DATABASE_URL",
++        "postgresql+asyncpg://kanban_agent_runtime:pw1@pg:5432/kanban",
++    )
++    assert (
++        resolve_agent_runtime_database_dsn()
++        == "postgresql+asyncpg://kanban_agent_runtime:pw1@pg:5432/kanban"
++    )
++    monkeypatch.delenv("KB_AGENT_RUNTIME_DATABASE_URL", raising=False)
++
++    monkeypatch.setenv(
++        "KANBAN_AGENT_RUNTIME_DATABASE_URL",
++        " postgresql+asyncpg://kanban_agent_runtime:pw2@pg:5432/kanban ",
++    )
++    assert (
++        resolve_agent_runtime_database_dsn()
++        == "postgresql+asyncpg://kanban_agent_runtime:pw2@pg:5432/kanban"
++    )
++    monkeypatch.delenv("KANBAN_AGENT_RUNTIME_DATABASE_URL", raising=False)
++
++    # 3. TCP host + KANBAN_AGENT_RUNTIME_PASSWORD_FILE + custom user
++    rt_pw = f"{_secret()}@#%"
++    rt_pw_file = _write(tmp_path / "rt_pw", f"{rt_pw}\n")
++    monkeypatch.setenv("KANBAN_AGENT_RUNTIME_PASSWORD_FILE", rt_pw_file)
++    monkeypatch.setenv("KANBAN_AGENT_RUNTIME_DB_USER", "kanban_agent_runtime_custom")
++    tcp_dsn = resolve_agent_runtime_database_dsn()
++    assert tcp_dsn is not None
++    parsed_tcp = make_url(tcp_dsn)
++    assert parsed_tcp.username == "kanban_agent_runtime_custom"
++    assert parsed_tcp.password == rt_pw
++    assert parsed_tcp.host == "pg"
++
++    # 4. Unix socket resolution when KANBAN_DB_HOST is unset
++    monkeypatch.delenv("KANBAN_DB_HOST", raising=False)
++    monkeypatch.delenv("KANBAN_AGENT_RUNTIME_DB_USER", raising=False)
++    monkeypatch.setenv("KB_TEST_PGHOST", "/var/run/kb-rt")
++    sock_dsn = resolve_agent_runtime_database_dsn()
++    assert sock_dsn is not None
++    parsed_sock = make_url(sock_dsn)
++    assert parsed_sock.username == "kanban_agent_runtime"
++    assert parsed_sock.password == rt_pw
++    assert parsed_sock.query["host"] == "/var/run/kb-rt"
++
++    # 5. Symlink or missing password file fails closed with SecretFileError
++    link_path = tmp_path / "rt_link"
++    link_path.symlink_to(tmp_path / "rt_pw")
++    monkeypatch.setenv("KANBAN_AGENT_RUNTIME_PASSWORD_FILE", str(link_path))
++    with pytest.raises(SecretFileError):
++        resolve_agent_runtime_database_dsn()
++
++    monkeypatch.setenv("KANBAN_AGENT_RUNTIME_PASSWORD_FILE", str(tmp_path / "missing_rt_pw"))
++    with pytest.raises(SecretFileError):
++        resolve_agent_runtime_database_dsn()
+diff --git a/database/tests/test_sec_dbrls_006.py b/database/tests/test_sec_dbrls_006.py
+index 0b4ebcb4c..f4dda7794 100644
+--- a/database/tests/test_sec_dbrls_006.py
++++ b/database/tests/test_sec_dbrls_006.py
+@@ -26,7 +26,9 @@ from database.tests.test_p1_14_rls_policies import (
+ )
+ 
+ if TYPE_CHECKING:
+-    from sqlalchemy.ext.asyncio import AsyncSession
++    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
++
++    from database.session import RLSSessionFactory
+ 
+ 
+ async def _bind_gucs(  # noqa: PLR0913
+@@ -183,9 +185,8 @@ async def test_01_authorized_agent_runtime_and_admin_access(
+ 
+     cfg_openai = await _seed_provider_config(db_session, ws_id, with_secret=True)
+ 
+-    # 1a. Dedicated LOGIN role kanban_agent_runtime assumes "agent-runtime" via SET LOCAL ROLE
++    # 1a. Dedicated LOGIN role kanban_agent_runtime executes ai_provider_secret directly
+     await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
+-    await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
+     await _bind_gucs(db_session, principal_id=agent_rt_pid, workspace_id=ws_id)
+     row = (
+         await db_session.execute(
+@@ -199,7 +200,7 @@ async def test_01_authorized_agent_runtime_and_admin_access(
+     assert bytes(row.wrapped_api_key) == b"\x01wrapped-key"
+     assert row.dek_kid == "kek-v1"
+ 
+-    # 1b. Admin principal under "agent-runtime" role also authorized
++    # 1b. Admin principal under kanban_agent_runtime also authorized
+     await _bind_gucs(db_session, principal_id=admin_uid, workspace_id=ws_id, aal_level=2)
+     admin_row = (
+         await db_session.execute(
+@@ -256,7 +257,6 @@ async def test_02b_ai_provider_secret_blocks_unbound_spoofed_and_low_priv_caller
+     cfg_victim = await _seed_provider_config(db_session, ws_victim, with_secret=True)
+ 
+     await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
+-    await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
+ 
+     async def _query_secret() -> list[object]:
+         res = await db_session.execute(
+@@ -303,7 +303,6 @@ async def test_02b_ai_provider_secret_blocks_unbound_spoofed_and_low_priv_caller
+         {"id": active_rt, "ws": ws_victim},
+     )
+     await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
+-    await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
+     await _bind_gucs(
+         db_session,
+         principal_id=active_rt,
+@@ -335,7 +334,6 @@ async def test_03_credential_boundary_and_role_acl_parity(
+     cfg_proj_a = await _seed_provider_config(db_session, ws_id, project_id=proj_a, with_secret=True)
+ 
+     await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
+-    await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
+ 
+     # 3a. Ephemeral project context blocks all secret extraction
+     await _bind_gucs(
+@@ -414,7 +412,6 @@ async def test_04_null_disabled_keyless_and_savepoint_boundaries(
+     cfg_keyless = await _seed_provider_config(db_session, ws_id, is_enabled=True, with_secret=False)
+ 
+     await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
+-    await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
+     await _bind_gucs(db_session, principal_id=rt_pid, workspace_id=ws_id)
+ 
+     for target_id in (None, uuid.uuid4(), cfg_disabled, cfg_keyless):
+@@ -425,3 +422,103 @@ async def test_04_null_disabled_keyless_and_savepoint_boundaries(
+             )
+         ).all()
+         assert rows == []
++
++    # Literal 'NONE' credential_projects & malformed capability_mask fail closed with 0 rows
++    await db_session.execute(text("RESET SESSION AUTHORIZATION"))
++    cfg_enabled = await _seed_provider_config(
++        db_session, ws_id, project_id=None, is_enabled=True, with_secret=True
++    )
++    await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
++    for bad_cp, bad_cmask in (
++        ("NONE", ""),
++        ("not-a-uuid", ""),
++        ("", "not-an-int"),
++        ("", "999"),
++    ):
++        await _bind_gucs(
++            db_session,
++            principal_id=rt_pid,
++            workspace_id=ws_id,
++            credential_projects=bad_cp,
++            credential_capability_mask=bad_cmask,
++        )
++        bad_rows = (
++            await db_session.execute(
++                text("SELECT * FROM ai_provider_secret(:cid)"),
++                {"cid": cfg_enabled},
++            )
++        ).all()
++        assert bad_rows == []
++
++    # Zero table SELECT on ai_provider_configs and forbidden SET ROLE "agent-runtime"
++    with pytest.raises(DBAPIError) as exc_tbl:
++        async with db_session.begin_nested():
++            await db_session.execute(text("SELECT id FROM public.ai_provider_configs LIMIT 1"))
++    assert "permission denied" in str(exc_tbl.value).lower()
++
++    with pytest.raises(DBAPIError) as exc_role:
++        async with db_session.begin_nested():
++            await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
++    assert "permission denied" in str(exc_role.value).lower()
++
++
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_05_agent_runtime_session_factory_read_only_and_secret_unwrap(
++    committed_db_session: AsyncSession,
++    pg_worker_db: AsyncEngine,
++    agent_runtime_session_factory: RLSSessionFactory,
++) -> None:
++    """Dedicated kanban_agent_runtime engine enforces non-bypass, read-only, and scoped unwrap."""
++    ws_id = await _create_workspace(
++        committed_db_session, slug=f"sec006-pool-{uuid.uuid4().hex[:6]}"
++    )
++    other_ws = await _create_workspace(
++        committed_db_session, slug=f"sec006-other-{uuid.uuid4().hex[:6]}"
++    )
++    rt_pid = await _seed_agent_runtime_principal(committed_db_session, ws_id)
++    cfg_id = await _seed_provider_config(
++        committed_db_session, ws_id, is_enabled=True, with_secret=True
++    )
++    await committed_db_session.commit()
++
++    # Verify non-bypass role check passes for kanban_agent_runtime
++    await agent_runtime_session_factory.verify_non_bypass_role()
++
++    assert pg_worker_db is not None
++    rt_ctx = RLSContext(
++        principal_id=rt_pid,
++        workspace_id=ws_id,
++        read_only=True,
++        credential_workspaces=frozenset({ws_id}),
++    )
++    async with agent_runtime_session_factory.session(rt_ctx) as rt_sess:
++        assert await rt_sess.scalar(text("SELECT current_user")) == "kanban_agent_runtime"
++        assert await rt_sess.scalar(text("SHOW transaction_read_only")) == "on"
++        rows = (
++            await rt_sess.execute(
++                text("SELECT * FROM public.ai_provider_secret(:cid)"), {"cid": cfg_id}
++            )
++        ).all()
++        assert len(rows) == 1
++
++        with pytest.raises(DBAPIError) as exc_sel:
++            await rt_sess.execute(text("SELECT id FROM public.ai_provider_configs LIMIT 1"))
++        assert "permission denied" in str(exc_sel.value).lower()
++
++    # Narrowing via empty credential_projects / cross-workspace returns 0 rows
++    narrowed_ctx = RLSContext(
++        principal_id=rt_pid,
++        workspace_id=other_ws,
++        read_only=True,
++        credential_workspaces=frozenset({other_ws}),
++        credential_projects=frozenset(),
++        credential_capability_mask=0,
++    )
++    async with agent_runtime_session_factory.session(narrowed_ctx) as rt_sess_narrow:
++        rows_narrow = (
++            await rt_sess_narrow.execute(
++                text("SELECT * FROM public.ai_provider_secret(:cid)"), {"cid": cfg_id}
++            )
++        ).all()
++        assert rows_narrow == []
+diff --git a/deploy/compose/docker-compose.yml b/deploy/compose/docker-compose.yml
+index c3ee9ce25..521fded90 100644
+--- a/deploy/compose/docker-compose.yml
++++ b/deploy/compose/docker-compose.yml
+@@ -85,6 +85,8 @@ services:
+       KANBAN_DB_NAME: "kanban"
+       KANBAN_DB_USER: "kanban_app"
+       KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_app_password"
++      KANBAN_AGENT_RUNTIME_DB_USER: "kanban_agent_runtime"
++      KANBAN_AGENT_RUNTIME_PASSWORD_FILE: "/run/secrets/kanban_agent_runtime_password"
+       KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
+       KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
+       KANBAN_AUTH_PEPPER_FILE: "/run/secrets/auth_pepper"
+@@ -100,6 +102,7 @@ services:
+       KANBAN_IMPORTS_DIR: "/var/lib/kanban/data/imports"
+     secrets:
+       - kanban_app_password
++      - kanban_agent_runtime_password
+       - valkey_acl
+       - master_kek
+       - auth_pepper
+@@ -286,6 +289,7 @@ services:
+       KANBAN_DB_PASSWORD_FILE: "/run/secrets/postgres_kanban_app_password"
+       KANBAN_MIGRATOR_PASSWORD_FILE: "/run/secrets/postgres_kanban_migrator_password"
+       KANBAN_RELAY_PASSWORD_FILE: "/run/secrets/postgres_kanban_relay_password"
++      KANBAN_AGENT_RUNTIME_PASSWORD_FILE: "/run/secrets/postgres_kanban_agent_runtime_password"
+     networks:
+       - data_net
+     secrets:
+@@ -293,6 +297,7 @@ services:
+       - postgres_kanban_app_password
+       - postgres_kanban_migrator_password
+       - postgres_kanban_relay_password
++      - postgres_kanban_agent_runtime_password
+     healthcheck:
+       test: ["CMD-SHELL", "pg_isready -U postgres"]
+       interval: 5s
+@@ -356,6 +361,8 @@ secrets:
+     file: ../secrets/postgres_kanban_migrator_password.txt
+   postgres_kanban_relay_password:
+     file: ../secrets/postgres_kanban_relay_password.txt
++  postgres_kanban_agent_runtime_password:
++    file: ../secrets/postgres_kanban_agent_runtime_password.txt
+   valkey_server_acl:
+     file: ../secrets/valkey_server_acl.txt
+   kanban_app_password:
+@@ -364,6 +371,8 @@ secrets:
+     file: ../secrets/kanban_migrator_password.txt
+   kanban_relay_password:
+     file: ../secrets/kanban_relay_password.txt
++  kanban_agent_runtime_password:
++    file: ../secrets/kanban_agent_runtime_password.txt
+   agent_runtime_key:
+     file: ../secrets/agent_runtime_key.txt
+   valkey_acl:
+diff --git a/deploy/compose/init-db-roles.sh b/deploy/compose/init-db-roles.sh
+index 40fbabbfe..be10e3a4e 100755
+--- a/deploy/compose/init-db-roles.sh
++++ b/deploy/compose/init-db-roles.sh
+@@ -8,6 +8,7 @@ set -euo pipefail
+ APP_PW_FILE="${KANBAN_DB_PASSWORD_FILE:-/run/secrets/kanban_app_password}"
+ MIGRATOR_PW_FILE="${KANBAN_MIGRATOR_PASSWORD_FILE:-/run/secrets/kanban_migrator_password}"
+ RELAY_PW_FILE="${KANBAN_RELAY_PASSWORD_FILE:-/run/secrets/kanban_relay_password}"
++AGENT_RT_PW_FILE="${KANBAN_AGENT_RUNTIME_PASSWORD_FILE:-/run/secrets/kanban_agent_runtime_password}"
+ 
+ if [ ! -r "${APP_PW_FILE}" ]; then
+   echo "init-db-roles.sh: missing readable secret file ${APP_PW_FILE}" >&2
+@@ -21,11 +22,16 @@ if [ ! -r "${RELAY_PW_FILE}" ]; then
+   echo "init-db-roles.sh: missing readable secret file ${RELAY_PW_FILE}" >&2
+   exit 1
+ fi
++if [ ! -r "${AGENT_RT_PW_FILE}" ]; then
++  echo "init-db-roles.sh: missing readable secret file ${AGENT_RT_PW_FILE}" >&2
++  exit 1
++fi
+ 
+ APP_PW="$(tr -d '\r\n' < "${APP_PW_FILE}")"
+ MIGRATOR_PW="$(tr -d '\r\n' < "${MIGRATOR_PW_FILE}")"
+ RELAY_PW="$(tr -d '\r\n' < "${RELAY_PW_FILE}")"
+-if [ -z "${APP_PW}" ] || [ -z "${MIGRATOR_PW}" ] || [ -z "${RELAY_PW}" ]; then
++AGENT_RT_PW="$(tr -d '\r\n' < "${AGENT_RT_PW_FILE}")"
++if [ -z "${APP_PW}" ] || [ -z "${MIGRATOR_PW}" ] || [ -z "${RELAY_PW}" ] || [ -z "${AGENT_RT_PW}" ]; then
+   echo "init-db-roles.sh: role password secret files must not be empty" >&2
+   exit 1
+ fi
+@@ -33,7 +39,8 @@ fi
+ psql -v ON_ERROR_STOP=1 --username "${POSTGRES_USER}" --dbname "${POSTGRES_DB}" \
+   -v app_pw="${APP_PW}" \
+   -v migrator_pw="${MIGRATOR_PW}" \
+-  -v relay_pw="${RELAY_PW}" <<'EOSQL'
++  -v relay_pw="${RELAY_PW}" \
++  -v agent_rt_pw="${AGENT_RT_PW}" <<'EOSQL'
+ -- Keep role passwords out of the server log and force SCRAM verifiers.
+ SET log_statement = 'none';
+ SET password_encryption = 'scram-sha-256';
+@@ -55,6 +62,9 @@ BEGIN
+   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_relay') THEN
+     CREATE ROLE kanban_relay LOGIN;
+   END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime') THEN
++    CREATE ROLE kanban_agent_runtime LOGIN;
++  END IF;
+   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_rls_reader') THEN
+     CREATE ROLE app_rls_reader LOGIN;
+   END IF;
+@@ -66,6 +76,8 @@ END $$;
+ ALTER ROLE kanban_migrator NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION BYPASSRLS PASSWORD :'migrator_pw';
+ ALTER ROLE kanban_app      NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'app_pw';
+ ALTER ROLE kanban_relay    NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'relay_pw';
++ALTER ROLE kanban_agent_runtime NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD :'agent_rt_pw';
++ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on;
+ ALTER ROLE app_rls_reader  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ ALTER ROLE app_rls_reader  SET default_transaction_read_only = on;
+ ALTER ROLE kb_infra_owner  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+@@ -74,12 +86,12 @@ GRANT kb_infra_owner TO kanban_migrator;
+ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+ GRANT USAGE, CREATE ON SCHEMA public TO kanban_migrator WITH GRANT OPTION;
+ GRANT USAGE, CREATE ON SCHEMA public TO kb_infra_owner;
+-GRANT USAGE ON SCHEMA public TO kanban_app, app_rls_reader, kanban_relay;
++GRANT USAGE ON SCHEMA public TO kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+ 
+ DO $$
+ BEGIN
+   EXECUTE format('GRANT CREATE, TEMPORARY ON DATABASE %I TO kanban_migrator', current_database());
+   EXECUTE format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO kanban_app', current_database());
+-  EXECUTE format('GRANT CONNECT ON DATABASE %I TO kanban_relay, app_rls_reader', current_database());
++  EXECUTE format('GRANT CONNECT ON DATABASE %I TO kanban_relay, app_rls_reader, kanban_agent_runtime', current_database());
+ END $$;
+ EOSQL
+diff --git a/deploy/standalone/entrypoint.py b/deploy/standalone/entrypoint.py
+index 6287feea5..614dba83f 100644
+--- a/deploy/standalone/entrypoint.py
++++ b/deploy/standalone/entrypoint.py
+@@ -260,6 +260,9 @@ def bootstrap_database(
+       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_relay') THEN
+         CREATE ROLE kanban_relay LOGIN;
+       END IF;
++      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime') THEN
++        CREATE ROLE kanban_agent_runtime LOGIN;
++      END IF;
+       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kb_infra_owner') THEN
+         CREATE ROLE kb_infra_owner NOLOGIN NOINHERIT NOBYPASSRLS;
+       END IF;
+@@ -270,6 +273,9 @@ def bootstrap_database(
+     ALTER ROLE app_rls_reader  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+     ALTER ROLE app_rls_reader  SET default_transaction_read_only = on;
+     ALTER ROLE kanban_relay    NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
++    ALTER ROLE kanban_agent_runtime
++        NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
++    ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on;
+     ALTER ROLE kb_infra_owner  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+     GRANT kb_infra_owner TO kanban_migrator WITH ADMIN OPTION, INHERIT TRUE, SET TRUE;
+     GRANT USAGE, CREATE ON SCHEMA public TO kb_infra_owner;
+@@ -314,9 +320,9 @@ def bootstrap_database(
+     REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+     GRANT USAGE, CREATE ON SCHEMA public TO kanban_migrator WITH GRANT OPTION;
+     GRANT USAGE, CREATE ON SCHEMA public TO kb_infra_owner;
+-    GRANT USAGE ON SCHEMA public TO kanban_app, app_rls_reader, kanban_relay;
++    GRANT USAGE ON SCHEMA public TO kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+     GRANT CREATE, TEMPORARY ON DATABASE kanban TO kanban_migrator;
+-    GRANT CONNECT ON DATABASE kanban TO kanban_relay;
++    GRANT CONNECT ON DATABASE kanban TO kanban_relay, kanban_agent_runtime;
+     ALTER ROLE kanban_migrator LOGIN;
+     DO $$
+     DECLARE
+@@ -540,6 +546,112 @@ def ensure_relay_role_and_grants(
+         log_phase("relay_role", f"Warning: ensure_relay_role_and_grants failed: {exc}")
+ 
+ 
++def generate_ephemeral_agent_runtime_password() -> str:
++    """Mint an ephemeral per-boot 256-bit CSPRNG password for kanban_agent_runtime."""
++    return base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
++
++
++def _find_pg_hba_insert_index(lines: list[str], target_role: str) -> tuple[bool, int | None]:
++    """Return (already_present, insert_index) for a local kanban scram-sha-256 rule."""
++    min_rule_tokens = 4
++    min_anchor_tokens = 3
++    insert_idx: int | None = None
++    reject_idx: int | None = None
++    for idx, line in enumerate(lines):
++        stripped = line.strip()
++        if not stripped or stripped.startswith("#"):
++            continue
++        tokens = stripped.split()
++        if (
++            len(tokens) >= min_rule_tokens
++            and tokens[0] == "local"
++            and tokens[1] == "kanban"
++            and tokens[2] == target_role
++            and tokens[3] == "scram-sha-256"
++        ):
++            return True, None
++        if len(tokens) >= min_anchor_tokens and tokens[0] == "local":
++            if tokens[2] in ("kanban_relay", "kanban_app"):
++                insert_idx = idx + 1
++            elif reject_idx is None and stripped.endswith("reject"):
++                reject_idx = idx
++    return False, insert_idx if insert_idx is not None else reject_idx
++
++
++def ensure_agent_runtime_pg_hba(pgdata: Path) -> bool:
++    """Ensure pg_hba.conf permits local scram-sha-256 auth for kanban_agent_runtime."""
++    hba_conf = pgdata / "pg_hba.conf"
++    if not hba_conf.is_file():
++        return False
++    lines = hba_conf.read_text(encoding="utf-8").splitlines()
++    present, insert_idx = _find_pg_hba_insert_index(lines, "kanban_agent_runtime")
++    if present:
++        return False
++
++    agent_rt_line = "local  kanban  kanban_agent_runtime             scram-sha-256"
++    if insert_idx is None:
++        lines.append(agent_rt_line)
++    else:
++        lines.insert(insert_idx, agent_rt_line)
++    hba_conf.write_text("\n".join(lines) + "\n", encoding="utf-8")
++    log_phase("pg_hba", "updated pg_hba.conf to include kanban_agent_runtime scram-sha-256")
++    return True
++
++
++def ensure_agent_runtime_role_and_grants(
++    run_dir: str = DEFAULT_RUN_DIR,
++    *,
++    agent_runtime_password: str | None = None,
++) -> None:
++    """Idempotently provision least-privilege kanban_agent_runtime role, password, and grants."""
++    pw_clause = (
++        f" PASSWORD '{compute_scram_sha256_verifier(agent_runtime_password)}'"
++        if agent_runtime_password
++        else ""
++    )
++    alter_sql = (
++        "ALTER ROLE kanban_agent_runtime LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE "
++        f"NOREPLICATION NOBYPASSRLS{pw_clause};\n"
++        "ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on;\n"
++    )
++    agent_rt_sql = (
++        "DO $$\n"
++        "BEGIN\n"
++        "  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime') THEN\n"
++        "    CREATE ROLE kanban_agent_runtime LOGIN NOINHERIT;\n"
++        "  END IF;\n"
++        "END\n"
++        "$$;\n"
++        "GRANT USAGE ON SCHEMA public TO kanban_agent_runtime;\n"
++        "GRANT CONNECT ON DATABASE kanban TO kanban_agent_runtime;\n"
++        "DO $$\n"
++        "BEGIN\n"
++        "  IF to_regclass('public.ai_provider_configs') IS NOT NULL THEN\n"
++        "    REVOKE ALL ON TABLE public.ai_provider_configs FROM kanban_agent_runtime;\n"
++        "  END IF;\n"
++        "  IF to_regprocedure('public.ai_provider_secret(uuid)') IS NOT NULL THEN\n"
++        "    GRANT EXECUTE ON FUNCTION public.ai_provider_secret(uuid) "
++        "TO kanban_agent_runtime;\n"
++        "  END IF;\n"
++        "END\n"
++        "$$;\n"
++    )
++    try:
++        run_psql_script(agent_rt_sql, dbname="kanban", run_dir=run_dir)
++        run_psql_script(alter_sql, dbname="kanban", run_dir=run_dir)
++        log_phase(
++            "agent_runtime_role",
++            "ensured least-privilege kanban_agent_runtime role and secret RPC grants",
++        )
++    except Exception as exc:
++        log_phase(
++            "agent_runtime_role",
++            f"ensure_agent_runtime_role_and_grants failed: {exc}",
++            level="ERROR",
++        )
++        raise
++
++
+ MAX_OPS_PAYLOAD_SIZE: int = 1_048_576
+ OPS_SOCKET_TIMEOUT_SEC: float = 30.0
+ OPS_MAX_WORKERS: int = 4
+@@ -1292,9 +1404,29 @@ _PASSTHROUGH_ENV_VARS: tuple[str, ...] = (
+     "KANBAN_RUN_DIR",
+     "KANBAN_RELAY_DATABASE_URL",
+     "KB_RELAY_DATABASE_URL",
++    "KANBAN_AGENT_RUNTIME_DATABASE_URL",
++    "KB_AGENT_RUNTIME_DATABASE_URL",
++    "KANBAN_AGENT_RUNTIME_PASSWORD_FILE",
++    "KANBAN_AGENT_RUNTIME_DB_USER",
+ )
+ 
+ 
++def _resolve_role_socket_dsn(
++    role: str,
++    explicit_url: str | None,
++    password: str | None,
++    db_url: str | None,
++    run_dir: str,
++) -> str | None:
++    if explicit_url:
++        return explicit_url
++    if password and not db_url:
++        encoded_pw = quote(password, safe="")
++        encoded_dir = quote(run_dir, safe="")
++        return f"postgresql+asyncpg://{role}:{encoded_pw}@/kanban?host={encoded_dir}"
++    return None
++
++
+ def build_child_env(  # noqa: PLR0913
+     keyring: Keyring | None = None,
+     db_url: str | None = None,
+@@ -1303,6 +1435,8 @@ def build_child_env(  # noqa: PLR0913
+     ops_token: str | None = None,
+     relay_password: str | None = None,
+     relay_db_url: str | None = None,
++    agent_runtime_password: str | None = None,
++    agent_runtime_db_url: str | None = None,
+ ) -> dict[str, str]:
+     """Build the explicit allowlist child environment for Uvicorn."""
+     from kanban.storage_contracts import resolve_attachments_dir  # noqa: PLC0415
+@@ -1331,14 +1465,17 @@ def build_child_env(  # noqa: PLR0913
+         if var_name in os.environ:
+             env[var_name] = os.environ[var_name]
+ 
+-    if relay_db_url:
+-        env["KANBAN_RELAY_DATABASE_URL"] = relay_db_url
+-    elif relay_password and not db_url:
+-        encoded_relay_pw = quote(relay_password, safe="")
+-        encoded_dir = quote(run_dir, safe="")
+-        env["KANBAN_RELAY_DATABASE_URL"] = (
+-            f"postgresql+asyncpg://kanban_relay:{encoded_relay_pw}@/kanban?host={encoded_dir}"
+-        )
++    relay_url = _resolve_role_socket_dsn(
++        "kanban_relay", relay_db_url, relay_password, db_url, run_dir
++    )
++    if relay_url:
++        env["KANBAN_RELAY_DATABASE_URL"] = relay_url
++
++    agent_rt_url = _resolve_role_socket_dsn(
++        "kanban_agent_runtime", agent_runtime_db_url, agent_runtime_password, db_url, run_dir
++    )
++    if agent_rt_url:
++        env["KANBAN_AGENT_RUNTIME_DATABASE_URL"] = agent_rt_url
+ 
+     if keyring is not None:
+         env["KB_MASTER_KEK_B64"] = keyring.master_kek_b64
+@@ -1631,6 +1768,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
+     is_warm = (pgdata / "PG_VERSION").is_file() and migrations_current and keyring_path.is_file()
+     ops_token = secrets.token_urlsafe(32)
+     relay_password = generate_ephemeral_relay_password()
++    agent_runtime_password = generate_ephemeral_agent_runtime_password()
+ 
+     if is_warm:
+         # Storage probe & status write before spawning Uvicorn to avoid race condition
+@@ -1652,13 +1790,17 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
+         log_phase("migrations", "migrations up to date, skipping alembic upgrade")
+ 
+         # Update pg_hba.conf before starting PostgreSQL on warm upgrades, then start PostgreSQL
+-        # and ensure kanban_relay exists with fresh SCRAM credentials before Uvicorn starts.
++        # and ensure kanban_relay & kanban_agent_runtime exist with fresh SCRAM credentials.
+         if not (pgdata / "conf.d" / "kanban.conf").is_file():
+             configure_postgres(pgdata, run_dir=run_dir)
+         ensure_relay_pg_hba(pgdata)
++        ensure_agent_runtime_pg_hba(pgdata)
+         start_postgres(pgdata, run_dir=run_dir)
+         ensure_backup_grants(run_dir=run_dir)
+         ensure_relay_role_and_grants(run_dir=run_dir, relay_password=relay_password)
++        ensure_agent_runtime_role_and_grants(
++            run_dir=run_dir, agent_runtime_password=agent_runtime_password
++        )
+ 
+         log_phase("uvicorn_spawn", "spawning uvicorn as UID 65532")
+         uvicorn_cmd = build_uvicorn_command()
+@@ -1667,6 +1809,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
+             run_dir=run_dir,
+             ops_token=ops_token,
+             relay_password=relay_password,
++            agent_runtime_password=agent_runtime_password,
+         )
+         uvicorn_proc = subprocess.Popen(  # noqa: S603
+             uvicorn_cmd,
+@@ -1698,6 +1841,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
+         # Write configuration
+         configure_postgres(pgdata, run_dir=run_dir)
+         ensure_relay_pg_hba(pgdata)
++        ensure_agent_runtime_pg_hba(pgdata)
+ 
+         # Start PostgreSQL
+         start_postgres(pgdata, run_dir=run_dir)
+@@ -1707,6 +1851,9 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
+         run_migrations(pgdata, alembic_ini, run_dir=run_dir)
+         ensure_backup_grants(run_dir=run_dir)
+         ensure_relay_role_and_grants(run_dir=run_dir, relay_password=relay_password)
++        ensure_agent_runtime_role_and_grants(
++            run_dir=run_dir, agent_runtime_password=agent_runtime_password
++        )
+         ops_server = OpsSocketServer(run_dir=run_dir, keyring=keyring, auth_token=ops_token)
+         ops_server.start()
+         if current_digest:
+@@ -1721,6 +1868,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
+             run_dir=run_dir,
+             ops_token=ops_token,
+             relay_password=relay_password,
++            agent_runtime_password=agent_runtime_password,
+         )
+         uvicorn_proc = subprocess.Popen(  # noqa: S603
+             uvicorn_cmd,
+diff --git a/deploy/standalone/pg_config.py b/deploy/standalone/pg_config.py
+index 4c127dcc2..e2ffc8655 100644
+--- a/deploy/standalone/pg_config.py
++++ b/deploy/standalone/pg_config.py
+@@ -18,6 +18,7 @@ local  all     postgres                         peer
+ local  kanban  kanban_migrator                  peer map=kanban_map
+ local  kanban  kanban_app                       scram-sha-256
+ local  kanban  kanban_relay                     scram-sha-256
++local  kanban  kanban_agent_runtime             scram-sha-256
+ """
+ 
+ PG_IDENT_CONTENT = """\
+@@ -77,6 +78,7 @@ def generate_role_passwords_sql(
+     app_scram: str,
+     mig_scram: str,
+     relay_scram: str | None = None,
++    agent_runtime_scram: str | None = None,
+ ) -> str:
+     """Generate ALTER ROLE statements with pre-computed SCRAM-SHA-256 verifiers."""
+     lines = [
+@@ -85,4 +87,6 @@ def generate_role_passwords_sql(
+     ]
+     if relay_scram is not None:
+         lines.append(f"ALTER ROLE kanban_relay PASSWORD '{relay_scram}';")
++    if agent_runtime_scram is not None:
++        lines.append(f"ALTER ROLE kanban_agent_runtime PASSWORD '{agent_runtime_scram}';")
+     return "\n".join(lines) + "\n"
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 92c9db77e..5f29cda41 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -65,6 +65,8 @@ services:
+       KANBAN_DB_NAME: "kanban"
+       KANBAN_DB_USER: "kanban_app"
+       KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_app_password"
++      KANBAN_AGENT_RUNTIME_DB_USER: "kanban_agent_runtime"
++      KANBAN_AGENT_RUNTIME_PASSWORD_FILE: "/run/secrets/kanban_agent_runtime_password"
+       KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
+       KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
+       KANBAN_AUTH_PEPPER_FILE: "/run/secrets/auth_pepper"
+@@ -100,6 +102,7 @@ services:
+         condition: service_healthy
+     secrets:
+       - kanban_app_password
++      - kanban_agent_runtime_password
+       - valkey_acl
+       - master_kek
+       - auth_pepper
+@@ -286,6 +289,7 @@ services:
+       KANBAN_DB_PASSWORD_FILE: "/run/secrets/postgres_kanban_app_password"
+       KANBAN_MIGRATOR_PASSWORD_FILE: "/run/secrets/postgres_kanban_migrator_password"
+       KANBAN_RELAY_PASSWORD_FILE: "/run/secrets/postgres_kanban_relay_password"
++      KANBAN_AGENT_RUNTIME_PASSWORD_FILE: "/run/secrets/postgres_kanban_agent_runtime_password"
+     networks:
+       - data_net
+     secrets:
+@@ -293,6 +297,7 @@ services:
+       - postgres_kanban_app_password
+       - postgres_kanban_migrator_password
+       - postgres_kanban_relay_password
++      - postgres_kanban_agent_runtime_password
+     healthcheck:
+       test: ["CMD-SHELL", "pg_isready -U postgres"]
+       interval: 5s
+@@ -356,6 +361,8 @@ secrets:
+     file: ./deploy/secrets/postgres_kanban_migrator_password.txt
+   postgres_kanban_relay_password:
+     file: ./deploy/secrets/postgres_kanban_relay_password.txt
++  postgres_kanban_agent_runtime_password:
++    file: ./deploy/secrets/postgres_kanban_agent_runtime_password.txt
+   valkey_server_acl:
+     file: ./deploy/secrets/valkey_server_acl.txt
+   kanban_app_password:
+@@ -364,6 +371,8 @@ secrets:
+     file: ./deploy/secrets/kanban_migrator_password.txt
+   kanban_relay_password:
+     file: ./deploy/secrets/kanban_relay_password.txt
++  kanban_agent_runtime_password:
++    file: ./deploy/secrets/kanban_agent_runtime_password.txt
+   agent_runtime_key:
+     file: ./deploy/secrets/agent_runtime_key.txt
+   valkey_acl:
+diff --git a/kanban/ai_config/service.py b/kanban/ai_config/service.py
+index 290146cf9..8cb9ba5d4 100644
+--- a/kanban/ai_config/service.py
++++ b/kanban/ai_config/service.py
+@@ -18,6 +18,12 @@ import httpx
+ from sqlalchemy import delete, select, text
+ 
+ from database.models.ai import AIProviderConfig, AITokenLedger
++from database.session import (
++    RLSContext,
++    RLSContextError,
++    RLSSessionFactory,
++    UnboundRLSSessionError,
++)
+ from kanban.ai_config.model_capabilities import (
+     MIN_CONTEXT_TOKENS_LOWER,
+     ParsedModelMetadata,
+@@ -58,6 +64,8 @@ from kanban.security.scrubber import scrub_text
+ logger = logging.getLogger(__name__)
+ 
+ if TYPE_CHECKING:
++    from collections.abc import Mapping
++
+     from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ _ALLOWED_PROVIDER_KINDS: Final[frozenset[str]] = frozenset(
+@@ -371,11 +379,13 @@ class AIProviderConfigService:
+ 
+     def __init__(
+         self,
+-        session: AsyncSession,
++        session: AsyncSession | None,
+         kek_provider: KekProvider | None = None,
+         resolver: Resolver | None = None,
++        *,
++        secret_session_factory: RLSSessionFactory | None = None,
+     ) -> None:
+-        """Initialize service with active database session and KEK provider."""
++        """Initialize service with active database session, KEK provider, and secret pool."""
+         self._session = session
+         if kek_provider is None:
+             try:
+@@ -390,6 +400,7 @@ class AIProviderConfigService:
+                 kek_provider = None
+         self._kek = kek_provider
+         self._resolver = resolver
++        self._secret_session_factory = secret_session_factory
+ 
+     @staticmethod
+     def _seal_key_material(
+@@ -522,8 +533,9 @@ class AIProviderConfigService:
+             is_enabled=is_enabled,
+         )
+ 
+-        self._session.add(config)
+-        await self._session.flush()
++        app_session = self._require_app_session()
++        app_session.add(config)
++        await app_session.flush()
+         return config
+ 
+     async def update_config(  # noqa: C901, PLR0912, PLR0913
+@@ -616,7 +628,8 @@ class AIProviderConfigService:
+             config.wrapped_dek = wrapped_dek
+             config.dek_kid = dek_kid
+ 
+-        await self._session.flush()
++        app_session = self._require_app_session()
++        await app_session.flush()
+         return config
+ 
+     async def disable_config(self, config_id: uuid.UUID) -> AIProviderConfig:
+@@ -625,14 +638,16 @@ class AIProviderConfigService:
+ 
+     async def delete_config(self, config_id: uuid.UUID) -> None:
+         """Delete an AI provider configuration row and cascaded ledgers."""
++        app_session = self._require_app_session()
+         stmt = delete(AIProviderConfig).where(AIProviderConfig.id == config_id)
+-        await self._session.execute(stmt)
+-        await self._session.flush()
++        await app_session.execute(stmt)
++        await app_session.flush()
+ 
+     async def get_config(self, config_id: uuid.UUID) -> AIProviderConfig | None:
+         """Retrieve configuration row by primary key."""
++        app_session = self._require_app_session()
+         stmt = select(AIProviderConfig).where(AIProviderConfig.id == config_id)
+-        result = await self._session.execute(stmt)
++        result = await app_session.execute(stmt)
+         return result.scalars().first()
+ 
+     async def list_configs(
+@@ -643,13 +658,14 @@ class AIProviderConfigService:
+         include_projects: bool = True,
+     ) -> list[AIProviderConfig]:
+         """List provider configurations for workspace, optionally filtered by project."""
++        app_session = self._require_app_session()
+         stmt = select(AIProviderConfig).where(AIProviderConfig.workspace_id == workspace_id)
+         if project_id is not None:
+             stmt = stmt.where(AIProviderConfig.project_id == project_id)
+         elif not include_projects:
+             stmt = stmt.where(AIProviderConfig.project_id.is_(None))
+         stmt = stmt.order_by(AIProviderConfig.priority.asc(), AIProviderConfig.created_at.asc())
+-        result = await self._session.execute(stmt)
++        result = await app_session.execute(stmt)
+         return list(result.scalars().all())
+ 
+     def to_public_dict(self, config: AIProviderConfig) -> dict[str, Any]:
+@@ -671,32 +687,99 @@ class AIProviderConfigService:
+             "updated_at": config.updated_at.isoformat(),
+         }
+ 
++    @staticmethod
++    def _build_secret_read_only_context(caller_ctx: RLSContext) -> RLSContext:
++        """Clone caller RLSContext with read_only=True and all narrowing fields intact."""
++        ws_allow = (
++            frozenset()
++            if getattr(caller_ctx, "_deny_all_workspaces", False)
++            else caller_ctx.credential_workspaces
++        )
++        proj_allow = (
++            frozenset()
++            if getattr(caller_ctx, "_deny_all_projects", False)
++            else caller_ctx.credential_projects
++        )
++        return RLSContext(
++            principal_id=caller_ctx.principal_id,
++            workspace_id=caller_ctx.workspace_id,
++            token_scopes=caller_ctx.token_scopes,
++            aal_level=caller_ctx.aal_level,
++            user_access_hash=caller_ctx.user_access_hash,
++            agent_principal_id=caller_ctx.agent_principal_id,
++            ephemeral_project_id=caller_ctx.ephemeral_project_id,
++            read_only=True,
++            credential_workspaces=ws_allow,
++            credential_projects=proj_allow,
++            credential_capability_mask=caller_ctx.credential_capability_mask,
++            credential_boundary=caller_ctx.credential_boundary,
++        )
++
++    def _require_app_session(self) -> AsyncSession:
++        """Return active app-role AsyncSession or fail closed."""
++        if self._session is None:
++            msg = "An active RLS database session is required for this operation"
++            raise UnboundRLSSessionError(msg)
++        return self._session
++
+     async def unwrap_api_key(
+         self,
+         config_id: uuid.UUID,
+         *,
+         secret_override: tuple[bytes, bytes, bytes, str] | None = None,
++        rls_context: RLSContext | None = None,
++        preloaded_meta: tuple[uuid.UUID, str] | None = None,
+     ) -> bytearray:
+-        """Unwrap envelope-encrypted API key via security definer function."""
+-        if secret_override is not None:
+-            wrapped_key, nonce, wrapped_dek, dek_kid = secret_override
++        """Unwrap envelope-encrypted API key via isolated kanban_agent_runtime secret pool."""
++        if preloaded_meta is not None:
++            ws_id, kind = preloaded_meta
++        else:
++            app_session = self._require_app_session()
+             cfg_stmt = text(
+                 "SELECT workspace_id, provider_kind FROM ai_provider_configs WHERE id = :cid"
+             )
+-            cfg_res = await self._session.execute(cfg_stmt, {"cid": config_id})
++            cfg_res = await app_session.execute(cfg_stmt, {"cid": config_id})
+             cfg_row = cfg_res.mappings().first()
+             if cfg_row is None:
+-                msg = f"AI provider config {config_id} not found"
++                if secret_override is None:
++                    msg = f"No secret or configuration found for config {config_id}"
++                else:
++                    msg = f"AI provider config {config_id} not found"
+                 raise AIConfigNotFoundError(msg)
+             ws_id = cfg_row["workspace_id"]
+-            kind = cfg_row["provider_kind"]
++            kind = str(cfg_row["provider_kind"])
++
++        if secret_override is not None:
++            wrapped_key, nonce, wrapped_dek, dek_kid = secret_override
+         else:
+             fn_stmt = text(
+                 "SELECT wrapped_api_key, api_key_nonce, wrapped_dek, dek_kid "
+-                "FROM ai_provider_secret(:cid)"
++                "FROM public.ai_provider_secret(:cid)"
+             )
+-            res = await self._session.execute(fn_stmt, {"cid": config_id})
+-            row = res.mappings().first()
++            if self._secret_session_factory is not None:
++                caller_ctx = (
++                    rls_context
++                    if rls_context is not None
++                    else (self._session.info.get("rls_context") if self._session else None)
++                )
++                if not isinstance(caller_ctx, RLSContext):
++                    msg = (
++                        "Caller RLSContext is required for isolated kanban_agent_runtime "
++                        "secret unwrap"
++                    )
++                    raise UnboundRLSSessionError(msg)
++                if caller_ctx.workspace_id != ws_id:
++                    msg = "RLSContext workspace_id does not match AI provider config workspace"
++                    raise RLSContextError(msg)
++                secret_ctx = self._build_secret_read_only_context(caller_ctx)
++                async with self._secret_session_factory.session(secret_ctx) as secret_session:
++                    res = await secret_session.execute(fn_stmt, {"cid": config_id})
++                    row = res.mappings().first()
++            else:
++                app_session = self._require_app_session()
++                res = await app_session.execute(fn_stmt, {"cid": config_id})
++                row = res.mappings().first()
++
+             if row is None or row["wrapped_api_key"] is None:
+                 msg = f"No secret or configuration found for config {config_id}"
+                 raise AIConfigNotFoundError(msg)
+@@ -706,17 +789,6 @@ class AIProviderConfigService:
+             wrapped_dek = bytes(row["wrapped_dek"])
+             dek_kid = str(row["dek_kid"])
+ 
+-            cfg_stmt = text(
+-                "SELECT workspace_id, provider_kind FROM ai_provider_configs WHERE id = :cid"
+-            )
+-            cfg_res = await self._session.execute(cfg_stmt, {"cid": config_id})
+-            cfg_row = cfg_res.mappings().first()
+-            if cfg_row is None:
+-                msg = f"AI provider config {config_id} not found"
+-                raise AIConfigNotFoundError(msg)
+-            ws_id = cfg_row["workspace_id"]
+-            kind = cfg_row["provider_kind"]
+-
+         return self._unwrap_key_material(
+             config_id=config_id,
+             workspace_id=ws_id,
+@@ -734,11 +806,12 @@ class AIProviderConfigService:
+         project_id: uuid.UUID | None = None,
+     ) -> list[AITokenLedger]:
+         """List active and historical token ledger rows for provider config."""
++        app_session = self._require_app_session()
+         stmt = select(AITokenLedger).where(AITokenLedger.provider_config_id == provider_config_id)
+         if project_id is not None:
+             stmt = stmt.where(AITokenLedger.project_id == project_id)
+         stmt = stmt.order_by(AITokenLedger.period_start.desc(), AITokenLedger.period_kind.asc())
+-        result = await self._session.execute(stmt)
++        result = await app_session.execute(stmt)
+         return list(result.scalars().all())
+ 
+     async def set_budget(  # noqa: PLR0912, PLR0913
+@@ -752,6 +825,7 @@ class AIProviderConfigService:
+         now_dt: datetime | None = None,
+     ) -> AITokenLedger:
+         """Upsert current-period token ledger cap for daily or monthly period."""
++        app_session = self._require_app_session()
+         if period_kind not in ("daily", "monthly"):
+             msg = f"period_kind must be 'daily' or 'monthly' (got {period_kind!r})"
+             raise AIConfigValidationError(msg)
+@@ -776,7 +850,7 @@ class AIProviderConfigService:
+         else:
+             stmt = stmt.where(AITokenLedger.project_id.is_(None))
+ 
+-        res = await self._session.execute(stmt)
++        res = await app_session.execute(stmt)
+         existing = res.scalars().first()
+ 
+         if existing is not None:
+@@ -800,7 +874,7 @@ class AIProviderConfigService:
+                 tokens_reserved=0,
+                 tokens_used=0,
+             )
+-            self._session.add(ledger)
++            app_session.add(ledger)
+ 
+         future_stmt = select(AITokenLedger).where(
+             AITokenLedger.workspace_id == workspace_id,
+@@ -813,12 +887,12 @@ class AIProviderConfigService:
+         else:
+             future_stmt = future_stmt.where(AITokenLedger.project_id.is_(None))
+ 
+-        fut_res = await self._session.execute(future_stmt)
++        fut_res = await app_session.execute(future_stmt)
+         for fut in fut_res.scalars().all():
+             if token_cap >= fut.tokens_used + fut.tokens_reserved:
+                 fut.token_cap = token_cap
+ 
+-        await self._session.flush()
++        await app_session.flush()
+         return ledger
+ 
+     @staticmethod
+@@ -1294,6 +1368,8 @@ class AIProviderConfigService:
+         resolver: Resolver | None = None,
+         timeout_ms: int | None = None,
+         settings_json: dict[str, Any] | None = None,
++        preloaded_config: Mapping[str, Any] | None = None,
++        rls_context: RLSContext | None = None,
+     ) -> dict[str, Any]:
+         """Probe upstream provider models and latency with zeroize key cleanup and SSRF defense."""
+         norm_kind = provider_kind.strip().lower()
+@@ -1430,12 +1506,15 @@ class AIProviderConfigService:
+             if api_key is not None and api_key.strip():
+                 key_material = bytearray(api_key.encode("utf-8"))
+             elif config_id is not None:
+-                cfg_meta_stmt = text(
+-                    "SELECT provider_kind, base_url, settings_json, dek_kid "
+-                    "FROM ai_provider_configs WHERE id = :cid"
+-                )
+-                cfg_meta_res = await self._session.execute(cfg_meta_stmt, {"cid": config_id})
+-                cfg_meta = cfg_meta_res.mappings().first()
++                cfg_meta: Mapping[str, Any] | None = preloaded_config
++                if cfg_meta is None and self._session is not None:
++                    cfg_meta_stmt = text(
++                        "SELECT workspace_id, provider_kind, base_url, settings_json, dek_kid "
++                        "FROM ai_provider_configs WHERE id = :cid"
++                    )
++                    cfg_meta_res = await self._session.execute(cfg_meta_stmt, {"cid": config_id})
++                    raw_meta = cfg_meta_res.mappings().first()
++                    cfg_meta = {str(k): v for k, v in raw_meta.items()} if raw_meta else None
+                 if cfg_meta is not None:
+                     if settings_json is None and cfg_meta.get("settings_json"):
+                         settings_json = dict(cfg_meta["settings_json"])
+@@ -1456,14 +1535,24 @@ class AIProviderConfigService:
+                                     "base_url origin"
+                                 ),
+                             }
++                        ws_meta = cfg_meta.get("workspace_id")
++                        preloaded_meta = (
++                            (ws_meta, str(cfg_meta["provider_kind"]))
++                            if isinstance(ws_meta, uuid.UUID)
++                            else None
++                        )
+                         try:
+-                            key_material = await self.unwrap_api_key(config_id)
++                            key_material = await self.unwrap_api_key(
++                                config_id,
++                                rls_context=rls_context,
++                                preloaded_meta=preloaded_meta,
++                            )
+                         except AIConfigNotFoundError:
+                             key_material = None
+ 
+             active_key = key_material.decode("utf-8") if key_material is not None else ""
+ 
+-            if settings_json is None and config_id is not None:
++            if settings_json is None and config_id is not None and self._session is not None:
+                 cfg_stmt = text("SELECT settings_json FROM ai_provider_configs WHERE id = :cid")
+                 cfg_res = await self._session.execute(cfg_stmt, {"cid": config_id})
+                 row = cfg_res.first()
+diff --git a/kanban/api/v1/admin/ai_providers.py b/kanban/api/v1/admin/ai_providers.py
+index 0ff2117b9..938e4a05e 100644
+--- a/kanban/api/v1/admin/ai_providers.py
++++ b/kanban/api/v1/admin/ai_providers.py
+@@ -7,7 +7,7 @@ from __future__ import annotations
+ import logging
+ import os
+ import uuid
+-from typing import Annotated, Literal, cast
++from typing import TYPE_CHECKING, Annotated, Literal, cast
+ 
+ from fastapi import APIRouter, Depends, Query, Request, Response, status
+ from sqlalchemy import select, text
+@@ -35,11 +35,15 @@ from kanban.api.v1.admin.ai_schemas import (
+     ProviderReorderRequest,
+     SavedProviderProbeRequest,
+ )
++from kanban.api.v1.agent_definitions import _open_rls_session
+ from kanban.auth.mfa.policy import AAL2_LEVEL, require_admin_aal2
+ from kanban.security.envelope import KekProvider, StaticKekProvider
+ from kanban.security.keys import KeyMaterial  # noqa: TC001
+ from kanban.services.activity import ActivityEventType, record_activity
+ 
++if TYPE_CHECKING:
++    from database.session import RLSSessionFactory
++
+ logger = logging.getLogger(__name__)
+ 
+ router = APIRouter(
+@@ -52,6 +56,14 @@ Caller = Annotated[PrincipalContext, Depends(require_admin_aal2)]
+ Session = Annotated[AsyncSession, Depends(get_rls_session)]
+ 
+ 
++def _get_secret_session_factory(request: Request) -> RLSSessionFactory | None:
++    """Return optional isolated kanban_agent_runtime RLSSessionFactory from app state."""
++    return cast(
++        "RLSSessionFactory | None",
++        getattr(request.app.state, "agent_runtime_session_factory", None),
++    )
++
++
+ def _get_kek_provider(request: Request) -> KekProvider:
+     """Resolve or construct KekProvider from app state, refusing static fallback."""
+     kek: KekProvider | None = getattr(request.app.state, "kek_provider", None)
+@@ -181,29 +193,83 @@ async def _execute_provider_update(
+ 
+ async def _execute_saved_provider_probe(
+     *,
+-    config: AIProviderConfig,
+-    workspace_id: uuid.UUID,
+-    session: AsyncSession,
++    provider_id: uuid.UUID,
++    caller: PrincipalContext,
++    workspace_ref: str | None = None,
+     request: Request,
+     body: SavedProviderProbeRequest | None,
+ ) -> ProviderProbeResult:
+-    """Execute saved-provider probe using persisted origin-bound configuration."""
+-    service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
+-    is_air_gap = await _is_air_gap_active(session, workspace_id)
++    """Execute saved-provider probe, releasing kanban_app & runtime DB sessions before httpx."""
++    async with _open_rls_session(request, caller) as phase1_session:
++        if workspace_ref is not None:
++            await _verify_workspace(phase1_session, caller, workspace_ref)
++        stmt = select(AIProviderConfig).where(AIProviderConfig.id == provider_id)
++        loaded = (await phase1_session.execute(stmt)).scalar_one_or_none()
++        if loaded is None:
++            not_found()
++        await _assert_admin_for_scope(phase1_session, caller, loaded.project_id)
++        preloaded_config: dict[str, object] = {
++            "id": loaded.id,
++            "workspace_id": loaded.workspace_id,
++            "provider_kind": loaded.provider_kind,
++            "base_url": loaded.base_url,
++            "settings_json": dict(loaded.settings_json or {}),
++            "dek_kid": loaded.dek_kid,
++        }
++        is_air_gap = await _is_air_gap_active(phase1_session, caller.workspace_id)
++        rls_ctx = phase1_session.info.get("rls_context")
++
++    service = AIProviderConfigService(
++        None,
++        kek_provider=_get_kek_provider(request),
++        secret_session_factory=_get_secret_session_factory(request),
++    )
+     api_key_str = (
+         body.api_key.get_secret_value() if body is not None and body.api_key is not None else None
+     )
+     probe_res = await service.probe_provider(
+-        provider_kind=config.provider_kind,
+-        base_url=config.base_url,
++        provider_kind=str(preloaded_config["provider_kind"]),
++        base_url=cast("str | None", preloaded_config["base_url"]),
+         api_key=api_key_str,
+-        config_id=config.id,
++        config_id=cast("uuid.UUID", preloaded_config["id"]),
+         air_gap_mode=is_air_gap,
+         settings_json=body.settings_json if body is not None else None,
++        preloaded_config=preloaded_config,
++        rls_context=rls_ctx,
+     )
+     return ProviderProbeResult.model_validate(probe_res)
+ 
+ 
++async def _execute_draft_provider_probe(
++    *,
++    body: ProviderProbeRequest,
++    caller: PrincipalContext,
++    request: Request,
++    workspace_ref: str | None = None,
++) -> ProviderProbeResult:
++    """Authorize draft provider probe in short RLS session, release DB, then probe via httpx."""
++    async with _open_rls_session(request, caller) as phase1_session:
++        if workspace_ref is not None:
++            await _verify_workspace(phase1_session, caller, workspace_ref)
++        await _assert_admin_for_scope(phase1_session, caller, body.project_id)
++        is_air_gap = await _is_air_gap_active(phase1_session, caller.workspace_id)
++
++    service = AIProviderConfigService(
++        None,
++        kek_provider=_get_kek_provider(request),
++        secret_session_factory=_get_secret_session_factory(request),
++    )
++    api_key_str = body.api_key.get_secret_value() if body.api_key is not None else None
++    res = await service.probe_provider(
++        provider_kind=body.provider_kind,
++        base_url=body.base_url,
++        api_key=api_key_str,
++        air_gap_mode=is_air_gap,
++        settings_json=body.settings_json,
++    )
++    return ProviderProbeResult.model_validate(res)
++
++
+ async def _is_air_gap_active(session: AsyncSession, workspace_id: uuid.UUID) -> bool:
+     """Evaluate whether air-gap mode is active via environment or workspace settings."""
+     env_val = os.environ.get("KANBAN_AIR_GAP_MODE") or os.environ.get("KB_AIR_GAP_MODE", "")
+@@ -407,23 +473,11 @@ async def reorder_providers(
+ async def probe_provider_models(
+     body: ProviderProbeRequest,
+     caller: Caller,
+-    session: Session,
+     request: Request,
+ ) -> ProviderProbeResult:
+     """Probe models for an unsaved AI provider draft configuration."""
+     async with timing_floor(floor_ms=25.0):
+-        await _assert_admin_for_scope(session, caller, body.project_id)
+-        service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
+-        is_air_gap = await _is_air_gap_active(session, caller.workspace_id)
+-        api_key_str = body.api_key.get_secret_value() if body.api_key is not None else None
+-        res = await service.probe_provider(
+-            provider_kind=body.provider_kind,
+-            base_url=body.base_url,
+-            api_key=api_key_str,
+-            air_gap_mode=is_air_gap,
+-            settings_json=body.settings_json,
+-        )
+-        return ProviderProbeResult.model_validate(res)
++        return await _execute_draft_provider_probe(body=body, caller=caller, request=request)
+ 
+ 
+ @router.post(
+@@ -434,23 +488,11 @@ async def probe_provider_models(
+ async def check_provider_connection(
+     body: ProviderProbeRequest,
+     caller: Caller,
+-    session: Session,
+     request: Request,
+ ) -> ProviderProbeResult:
+     """Test connectivity, auth, and model listing for an unsaved AI provider configuration."""
+     async with timing_floor(floor_ms=25.0):
+-        await _assert_admin_for_scope(session, caller, body.project_id)
+-        service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
+-        is_air_gap = await _is_air_gap_active(session, caller.workspace_id)
+-        api_key_str = body.api_key.get_secret_value() if body.api_key is not None else None
+-        res = await service.probe_provider(
+-            provider_kind=body.provider_kind,
+-            base_url=body.base_url,
+-            api_key=api_key_str,
+-            air_gap_mode=is_air_gap,
+-            settings_json=body.settings_json,
+-        )
+-        return ProviderProbeResult.model_validate(res)
++        return await _execute_draft_provider_probe(body=body, caller=caller, request=request)
+ 
+ 
+ @router.post(
+@@ -461,23 +503,14 @@ async def check_provider_connection(
+ async def probe_saved_provider_models(
+     provider_id: uuid.UUID,
+     caller: Caller,
+-    session: Session,
+     request: Request,
+     body: SavedProviderProbeRequest | None = None,
+ ) -> ProviderProbeResult:
+     """Probe models for a saved AI provider configuration using stored envelope key."""
+     async with timing_floor(floor_ms=25.0):
+-        stmt = select(AIProviderConfig).where(AIProviderConfig.id == provider_id)
+-        res = await session.execute(stmt)
+-        config = res.scalar_one_or_none()
+-        if config is None:
+-            not_found()
+-        await _assert_admin_for_scope(session, caller, config.project_id)
+-
+         return await _execute_saved_provider_probe(
+-            config=config,
+-            workspace_id=caller.workspace_id,
+-            session=session,
++            provider_id=provider_id,
++            caller=caller,
+             request=request,
+             body=body,
+         )
+@@ -491,23 +524,14 @@ async def probe_saved_provider_models(
+ async def check_saved_provider_connection(
+     provider_id: uuid.UUID,
+     caller: Caller,
+-    session: Session,
+     request: Request,
+     body: SavedProviderProbeRequest | None = None,
+ ) -> ProviderProbeResult:
+     """Test connectivity, auth, and model listing for a saved AI provider configuration."""
+     async with timing_floor(floor_ms=25.0):
+-        stmt = select(AIProviderConfig).where(AIProviderConfig.id == provider_id)
+-        res = await session.execute(stmt)
+-        config = res.scalar_one_or_none()
+-        if config is None:
+-            not_found()
+-        await _assert_admin_for_scope(session, caller, config.project_id)
+-
+         return await _execute_saved_provider_probe(
+-            config=config,
+-            workspace_id=caller.workspace_id,
+-            session=session,
++            provider_id=provider_id,
++            caller=caller,
+             request=request,
+             body=body,
+         )
+@@ -1040,24 +1064,13 @@ async def workspace_probe_provider_models(
+     workspace: str,
+     body: ProviderProbeRequest,
+     caller: WorkspaceCaller,
+-    session: Session,
+     request: Request,
+ ) -> ProviderProbeResult:
+     """Probe models for an unsaved AI provider draft configuration."""
+     async with timing_floor(floor_ms=25.0):
+-        await _verify_workspace(session, caller, workspace)
+-        await _assert_admin_for_scope(session, caller, body.project_id)
+-        service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
+-        is_air_gap = await _is_air_gap_active(session, caller.workspace_id)
+-        api_key_str = body.api_key.get_secret_value() if body.api_key is not None else None
+-        res = await service.probe_provider(
+-            provider_kind=body.provider_kind,
+-            base_url=body.base_url,
+-            api_key=api_key_str,
+-            air_gap_mode=is_air_gap,
+-            settings_json=body.settings_json,
++        return await _execute_draft_provider_probe(
++            body=body, caller=caller, request=request, workspace_ref=workspace
+         )
+-        return ProviderProbeResult.model_validate(res)
+ 
+ 
+ @workspace_router.post(
+@@ -1069,24 +1082,13 @@ async def workspace_check_provider_connection(
+     workspace: str,
+     body: ProviderProbeRequest,
+     caller: WorkspaceCaller,
+-    session: Session,
+     request: Request,
+ ) -> ProviderProbeResult:
+     """Test connectivity, auth, and model listing for an unsaved AI provider configuration."""
+     async with timing_floor(floor_ms=25.0):
+-        await _verify_workspace(session, caller, workspace)
+-        await _assert_admin_for_scope(session, caller, body.project_id)
+-        service = AIProviderConfigService(session, kek_provider=_get_kek_provider(request))
+-        is_air_gap = await _is_air_gap_active(session, caller.workspace_id)
+-        api_key_str = body.api_key.get_secret_value() if body.api_key is not None else None
+-        res = await service.probe_provider(
+-            provider_kind=body.provider_kind,
+-            base_url=body.base_url,
+-            api_key=api_key_str,
+-            air_gap_mode=is_air_gap,
+-            settings_json=body.settings_json,
++        return await _execute_draft_provider_probe(
++            body=body, caller=caller, request=request, workspace_ref=workspace
+         )
+-        return ProviderProbeResult.model_validate(res)
+ 
+ 
+ @workspace_router.get(
+@@ -1366,28 +1368,19 @@ async def workspace_disable_provider(
+     response_model=ProviderProbeResult,
+     summary="Probe upstream models for saved AI provider configuration",
+ )
+-async def workspace_probe_saved_provider_models(  # noqa: PLR0913, PLR0917
++async def workspace_probe_saved_provider_models(
+     workspace: str,
+     provider_id: uuid.UUID,
+     caller: WorkspaceCaller,
+-    session: Session,
+     request: Request,
+     body: SavedProviderProbeRequest | None = None,
+ ) -> ProviderProbeResult:
+     """Probe models for a saved AI provider configuration using stored envelope key."""
+     async with timing_floor(floor_ms=25.0):
+-        await _verify_workspace(session, caller, workspace)
+-        stmt = select(AIProviderConfig).where(AIProviderConfig.id == provider_id)
+-        res = await session.execute(stmt)
+-        config = res.scalar_one_or_none()
+-        if config is None:
+-            not_found()
+-        await _assert_admin_for_scope(session, caller, config.project_id)
+-
+         return await _execute_saved_provider_probe(
+-            config=config,
+-            workspace_id=caller.workspace_id,
+-            session=session,
++            provider_id=provider_id,
++            caller=caller,
++            workspace_ref=workspace,
+             request=request,
+             body=body,
+         )
+@@ -1398,28 +1391,19 @@ async def workspace_probe_saved_provider_models(  # noqa: PLR0913, PLR0917
+     response_model=ProviderProbeResult,
+     summary="Test connection to saved AI provider configuration",
+ )
+-async def workspace_check_saved_provider_connection(  # noqa: PLR0913, PLR0917
++async def workspace_check_saved_provider_connection(
+     workspace: str,
+     provider_id: uuid.UUID,
+     caller: WorkspaceCaller,
+-    session: Session,
+     request: Request,
+     body: SavedProviderProbeRequest | None = None,
+ ) -> ProviderProbeResult:
+     """Test connectivity, auth, and model listing for a saved AI provider configuration."""
+     async with timing_floor(floor_ms=25.0):
+-        await _verify_workspace(session, caller, workspace)
+-        stmt = select(AIProviderConfig).where(AIProviderConfig.id == provider_id)
+-        res = await session.execute(stmt)
+-        config = res.scalar_one_or_none()
+-        if config is None:
+-            not_found()
+-        await _assert_admin_for_scope(session, caller, config.project_id)
+-
+         return await _execute_saved_provider_probe(
+-            config=config,
+-            workspace_id=caller.workspace_id,
+-            session=session,
++            provider_id=provider_id,
++            caller=caller,
++            workspace_ref=workspace,
+             request=request,
+             body=body,
+         )
+diff --git a/kanban/app.py b/kanban/app.py
+index 96f36efad..7feca93ad 100644
+--- a/kanban/app.py
++++ b/kanban/app.py
+@@ -38,7 +38,7 @@ from database.seeds.achievement_catalog import (
+     seed_achievement_definitions,
+     seed_achievement_definitions_from_url,
+ )
+-from database.session import RLSSessionFactory
++from database.session import RLSRoleViolationError, RLSSessionFactory
+ from kanban.achievements.evaluator import AchievementEvaluatorWorker
+ from kanban.api.deps import DenyAllResolver
+ from kanban.api.internal.mcp_ephemeral import router as mcp_ephemeral_router
+@@ -296,6 +296,26 @@ async def verify_schema_head(session_factory: RLSSessionFactory) -> None:
+         logger.debug("Database schema head check skipped or failed: %s", exc)
+ 
+ 
++def _bootstrap_agent_runtime_state(app: FastAPI) -> AsyncEngine | None:
++    """Initialize bounded kanban_agent_runtime AsyncEngine and RLSSessionFactory when configured."""
++    if getattr(app.state, "agent_runtime_session_factory", None) is not None:
++        return None
++    app_settings = getattr(app.state, "settings", None)
++    rt_url = (getattr(app_settings, "agent_runtime_database_url", None) or "").strip()
++    if not rt_url:
++        return None
++    rt_engine = create_async_engine(
++        rt_url,
++        pool_size=2,
++        max_overflow=2,
++        pool_pre_ping=True,
++    )
++    app.state.agent_runtime_engine = rt_engine
++    app.state.agent_runtime_session_factory = RLSSessionFactory(rt_engine)
++    app.state._owned_agent_runtime_engine = rt_engine  # noqa: SLF001
++    return rt_engine
++
++
+ def _bootstrap_runtime_state(app: FastAPI) -> AsyncEngine | None:
+     """Initialize RLSSessionFactory and auth state from settings when not pre-configured."""
+     app_settings = getattr(app.state, "settings", None)
+@@ -345,6 +365,7 @@ def _bootstrap_runtime_state(app: FastAPI) -> AsyncEngine | None:
+ 
+     session_target = getattr(app.state, "session_factory", None)
+     _bootstrap_realtime_state(app, app_settings, session_target)
++    _bootstrap_agent_runtime_state(app)
+     return owned_engine
+ 
+ 
+@@ -507,6 +528,21 @@ async def _seed_achievement_catalog_on_startup(session_target: object) -> None:
+ 
+ 
+ async def _run_startup_checks(app: FastAPI, session_target: object | None) -> None:
++    agent_runtime_sf = getattr(app.state, "agent_runtime_session_factory", None)
++    if type(RLSSessionFactory) is type and isinstance(agent_runtime_sf, RLSSessionFactory):
++        await agent_runtime_sf.verify_non_bypass_role()
++        rt_engine = getattr(agent_runtime_sf, "engine", None) or getattr(
++            agent_runtime_sf, "_engine", None
++        )
++        if rt_engine is not None:
++            async with rt_engine.connect() as rt_conn:
++                cur_user = (await rt_conn.execute(text("SELECT current_user"))).scalar_one()
++                if str(cur_user) != "kanban_agent_runtime":
++                    msg = (
++                        f"agent_runtime_engine connected as {str(cur_user)!r}; "
++                        "must connect strictly as 'kanban_agent_runtime'"
++                    )
++                    raise RLSRoleViolationError(msg)
+     if session_target is None:
+         return
+     if type(RLSSessionFactory) is type and isinstance(session_target, RLSSessionFactory):
+@@ -722,6 +758,36 @@ def _mount_fake_env_decoy_route(app: FastAPI) -> None:
+         )
+ 
+ 
++async def _dispose_lifespan_resources(
++    app: FastAPI,
++    *,
++    owned_engine: AsyncEngine | None,
++    owned_rate_limiter: object | None,
++) -> None:
++    """Close owned stream, rate-limiter, and database engine resources on shutdown."""
++    owned_valkey_client = getattr(app.state, "valkey_stream_client", None)
++    if owned_valkey_client is not None:
++        app.state.valkey_stream_client = None
++        with contextlib.suppress(Exception):
++            await owned_valkey_client.close()
++    close_rl = getattr(owned_rate_limiter, "close", None)
++    if callable(close_rl):
++        with contextlib.suppress(Exception):
++            await close_rl()
++    if owned_engine is not None:
++        await owned_engine.dispose()
++    owned_relay_engine = getattr(app.state, "relay_engine", None)
++    if owned_relay_engine is not None:
++        app.state.relay_engine = None
++        await owned_relay_engine.dispose()
++    owned_agent_runtime_engine = getattr(app.state, "_owned_agent_runtime_engine", None)
++    if owned_agent_runtime_engine is not None:
++        app.state._owned_agent_runtime_engine = None  # noqa: SLF001
++        app.state.agent_runtime_engine = None
++        app.state.agent_runtime_session_factory = None
++        await owned_agent_runtime_engine.dispose()
++
++
+ @asynccontextmanager
+ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+     """Manage application lifespan, starting background workers and draining on shutdown."""
+@@ -767,21 +833,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+         hub = getattr(app.state, "realtime_hub", None)
+         if hub is not None:
+             await hub.drain(timeout_seconds=3.0)
+-        owned_valkey_client = getattr(app.state, "valkey_stream_client", None)
+-        if owned_valkey_client is not None:
+-            app.state.valkey_stream_client = None
+-            with contextlib.suppress(Exception):
+-                await owned_valkey_client.close()
+-        close_rl = getattr(owned_rate_limiter, "close", None)
+-        if callable(close_rl):
+-            with contextlib.suppress(Exception):
+-                await close_rl()
+-        if owned_engine is not None:
+-            await owned_engine.dispose()
+-        owned_relay_engine = getattr(app.state, "relay_engine", None)
+-        if owned_relay_engine is not None:
+-            app.state.relay_engine = None
+-            await owned_relay_engine.dispose()
++        await _dispose_lifespan_resources(
++            app,
++            owned_engine=owned_engine,
++            owned_rate_limiter=owned_rate_limiter,
++        )
+ 
+ 
+ def create_internal_app(owner_app: FastAPI | None = None) -> FastAPI:
+@@ -1026,6 +1082,8 @@ def create_app(  # noqa: PLR0915
+     app.state.principal_resolver = DenyAllResolver()
+     app.state.identity_resolver = DatabaseIdentityResolver()
+     app.state.session_factory = None
++    app.state.agent_runtime_engine = None
++    app.state.agent_runtime_session_factory = None
+     app.state.session_service = None
+     app.state.broker = None
+     app.state.realtime_hub = None
+diff --git a/kanban/ops/compose_export.py b/kanban/ops/compose_export.py
+index d597f49e8..fd0b99f92 100644
+--- a/kanban/ops/compose_export.py
++++ b/kanban/ops/compose_export.py
+@@ -161,6 +161,8 @@ def _get_compose_template() -> str:
+       KANBAN_DB_NAME: "kanban"
+       KANBAN_DB_USER: "kanban_app"
+       KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_app_password"
++      KANBAN_AGENT_RUNTIME_DB_USER: "kanban_agent_runtime"
++      KANBAN_AGENT_RUNTIME_PASSWORD_FILE: "/run/secrets/kanban_agent_runtime_password"
+       KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
+       KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
+       KANBAN_AUTH_PEPPER_FILE: "/run/secrets/auth_pepper"
+@@ -196,6 +198,7 @@ def _get_compose_template() -> str:
+         condition: service_healthy
+     secrets:
+       - kanban_app_password
++      - kanban_agent_runtime_password
+       - valkey_acl
+       - master_kek
+       - auth_pepper
+@@ -382,11 +385,13 @@ def _get_compose_template() -> str:
+       KANBAN_DB_PASSWORD_FILE: "/run/secrets/postgres_kanban_app_password"
+       KANBAN_MIGRATOR_PASSWORD_FILE: "/run/secrets/postgres_kanban_migrator_password"
+       KANBAN_RELAY_PASSWORD_FILE: "/run/secrets/postgres_kanban_relay_password"
++      KANBAN_AGENT_RUNTIME_PASSWORD_FILE: "/run/secrets/postgres_kanban_agent_runtime_password"
+     secrets:
+       - postgres_password
+       - postgres_kanban_app_password
+       - postgres_kanban_migrator_password
+       - postgres_kanban_relay_password
++      - postgres_kanban_agent_runtime_password
+     networks:
+       - data_net
+     healthcheck:
+@@ -453,6 +458,8 @@ secrets:
+     file: ./secrets/postgres_kanban_migrator_password.txt
+   postgres_kanban_relay_password:
+     file: ./secrets/postgres_kanban_relay_password.txt
++  postgres_kanban_agent_runtime_password:
++    file: ./secrets/postgres_kanban_agent_runtime_password.txt
+   valkey_server_acl:
+     file: ./secrets/valkey_server_acl.txt
+   kanban_app_password:
+@@ -461,6 +468,8 @@ secrets:
+     file: ./secrets/kanban_migrator_password.txt
+   kanban_relay_password:
+     file: ./secrets/kanban_relay_password.txt
++  kanban_agent_runtime_password:
++    file: ./secrets/kanban_agent_runtime_password.txt
+   agent_runtime_key:
+     file: ./secrets/agent_runtime_key.txt
+   mcp_gateway_key:
+@@ -843,8 +852,9 @@ set -euo pipefail
+ APP_PW_FILE="${KANBAN_DB_PASSWORD_FILE:-/run/secrets/kanban_app_password}"
+ MIGRATOR_PW_FILE="${KANBAN_MIGRATOR_PASSWORD_FILE:-/run/secrets/kanban_migrator_password}"
+ RELAY_PW_FILE="${KANBAN_RELAY_PASSWORD_FILE:-/run/secrets/kanban_relay_password}"
++AGENT_RT_PW_FILE="${KANBAN_AGENT_RUNTIME_PASSWORD_FILE:-/run/secrets/kanban_agent_runtime_password}"
+ 
+-for pw_file in "${APP_PW_FILE}" "${MIGRATOR_PW_FILE}" "${RELAY_PW_FILE}"; do
++for pw_file in "${APP_PW_FILE}" "${MIGRATOR_PW_FILE}" "${RELAY_PW_FILE}" "${AGENT_RT_PW_FILE}"; do
+   if [ ! -r "${pw_file}" ]; then
+     echo "init-db-roles.sh: missing readable secret file ${pw_file}" >&2
+     exit 1
+@@ -854,7 +864,9 @@ done
+ APP_PW="$(tr -d '\\r\\n' < "${APP_PW_FILE}")"
+ MIGRATOR_PW="$(tr -d '\\r\\n' < "${MIGRATOR_PW_FILE}")"
+ RELAY_PW="$(tr -d '\\r\\n' < "${RELAY_PW_FILE}")"
+-if [ -z "${APP_PW}" ] || [ -z "${MIGRATOR_PW}" ] || [ -z "${RELAY_PW}" ]; then
++AGENT_RT_PW="$(tr -d '\\r\\n' < "${AGENT_RT_PW_FILE}")"
++if [ -z "${APP_PW}" ] || [ -z "${MIGRATOR_PW}" ] \\
++   || [ -z "${RELAY_PW}" ] || [ -z "${AGENT_RT_PW}" ]; then
+   echo "init-db-roles.sh: role password secret files must not be empty" >&2
+   exit 1
+ fi
+@@ -862,7 +874,8 @@ fi
+ psql -v ON_ERROR_STOP=1 --username "${POSTGRES_USER}" --dbname "${POSTGRES_DB}" \\
+   -v app_pw="${APP_PW}" \\
+   -v migrator_pw="${MIGRATOR_PW}" \\
+-  -v relay_pw="${RELAY_PW}" <<'EOSQL'
++  -v relay_pw="${RELAY_PW}" \\
++  -v agent_rt_pw="${AGENT_RT_PW}" <<'EOSQL'
+ -- Keep role passwords out of the server log and force SCRAM verifiers.
+ SET log_statement = 'none';
+ SET password_encryption = 'scram-sha-256';
+@@ -884,6 +897,9 @@ BEGIN
+   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_relay') THEN
+     CREATE ROLE kanban_relay LOGIN;
+   END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime') THEN
++    CREATE ROLE kanban_agent_runtime LOGIN;
++  END IF;
+   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_rls_reader') THEN
+     CREATE ROLE app_rls_reader LOGIN;
+   END IF;
+@@ -898,6 +914,9 @@ ALTER ROLE kanban_app
+   NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'app_pw';
+ ALTER ROLE kanban_relay
+   NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'relay_pw';
++ALTER ROLE kanban_agent_runtime
++  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD :'agent_rt_pw';
++ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on;
+ ALTER ROLE app_rls_reader  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ ALTER ROLE app_rls_reader  SET default_transaction_read_only = on;
+ ALTER ROLE kb_infra_owner  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+@@ -906,14 +925,14 @@ GRANT kb_infra_owner TO kanban_migrator;
+ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+ GRANT USAGE, CREATE ON SCHEMA public TO kanban_migrator WITH GRANT OPTION;
+ GRANT USAGE, CREATE ON SCHEMA public TO kb_infra_owner;
+-GRANT USAGE ON SCHEMA public TO kanban_app, app_rls_reader, kanban_relay;
++GRANT USAGE ON SCHEMA public TO kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+ 
+ DO $$
+ BEGIN
+   EXECUTE format('GRANT CREATE, TEMPORARY ON DATABASE %I TO kanban_migrator', current_database());
+   EXECUTE format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO kanban_app', current_database());
+   EXECUTE format(
+-    'GRANT CONNECT ON DATABASE %I TO kanban_relay, app_rls_reader',
++    'GRANT CONNECT ON DATABASE %I TO kanban_relay, app_rls_reader, kanban_agent_runtime',
+     current_database()
+   );
+ END $$;
+@@ -985,10 +1004,12 @@ def export_production_bundle(
+         secrets_dir / "postgres_kanban_app_password.txt",
+         secrets_dir / "postgres_kanban_migrator_password.txt",
+         secrets_dir / "postgres_kanban_relay_password.txt",
++        secrets_dir / "postgres_kanban_agent_runtime_password.txt",
+         secrets_dir / "valkey_server_acl.txt",
+         secrets_dir / "kanban_app_password.txt",
+         secrets_dir / "kanban_migrator_password.txt",
+         secrets_dir / "kanban_relay_password.txt",
++        secrets_dir / "kanban_agent_runtime_password.txt",
+         secrets_dir / "agent_runtime_key.txt",
+         secrets_dir / "valkey_acl.txt",
+         secrets_dir / "mcp_gateway_key.txt",
+@@ -1016,6 +1037,7 @@ def export_production_bundle(
+     fresh_app_password = _generate_secret_b64url()
+     fresh_migrator_password = _generate_secret_b64url()
+     fresh_relay_password = _generate_secret_b64url()
++    fresh_agent_runtime_password = _generate_secret_b64url()
+     fresh_valkey_password = _generate_secret_b64url()
+     valkey_acl_line = f"user default on >{fresh_valkey_password} ~* &* +@all"
+ 
+@@ -1039,10 +1061,12 @@ def export_production_bundle(
+             fresh_app_password,
+             fresh_migrator_password,
+             fresh_relay_password,
++            fresh_agent_runtime_password,
+             valkey_acl_line,
+             fresh_app_password,
+             fresh_migrator_password,
+             fresh_relay_password,
++            fresh_agent_runtime_password,
+             agent_service_key_b64,
+             valkey_acl_line,
+             mcp_gateway_key_b64,
+diff --git a/kanban/security/lemmas/rls_prover.py b/kanban/security/lemmas/rls_prover.py
+index 03a7ae013..2e06ad388 100644
+--- a/kanban/security/lemmas/rls_prover.py
++++ b/kanban/security/lemmas/rls_prover.py
+@@ -152,7 +152,7 @@ __all__ = [
+ 
+ PGRLS_REPORT_SCHEMA_VERSION: Final[str] = "kb-pgrls-audit/v1"
+ _APP_TARGET_ROLES: Final[frozenset[str]] = frozenset(
+-    {"public", "kanban_app", "app_rls_reader", "kanban_relay"}
++    {"public", "kanban_app", "app_rls_reader", "kanban_relay", "kanban_agent_runtime"}
+ )
+ _ISOLATED_OWNER_ROLES: Final[frozenset[str]] = frozenset({"kb_auth_owner", "kb_infra_owner"})
+ _PRIVILEGED_VIEW_OWNERS: Final[frozenset[str]] = frozenset(
+@@ -183,17 +183,26 @@ _ALL_REQUIRED_DB_ROLES: Final[tuple[str, ...]] = (
+     "kanban_app",
+     "app_rls_reader",
+     "kanban_relay",
++    "kanban_agent_runtime",
+     "kb_auth_owner",
+     "kb_infra_owner",
+     "kanban_migrator",
+ )
+ _NON_BYPASS_DB_ROLES: Final[frozenset[str]] = frozenset(
+-    {"kanban_app", "app_rls_reader", "kanban_relay", "kb_auth_owner", "kb_infra_owner"}
++    {
++        "kanban_app",
++        "app_rls_reader",
++        "kanban_relay",
++        "kanban_agent_runtime",
++        "kb_auth_owner",
++        "kb_infra_owner",
++    }
+ )
+ _ALLOWED_ROLE_MEMBERSHIPS: Final[dict[str, frozenset[str]]] = {
+     "kanban_app": frozenset({"app_rls_reader"}),
+     "app_rls_reader": frozenset(),
+     "kanban_relay": frozenset(),
++    "kanban_agent_runtime": frozenset(),
+     "kb_auth_owner": frozenset(),
+     "kb_infra_owner": frozenset(),
+ }
+@@ -1612,6 +1621,13 @@ def _evaluate_single_table(
+         )
+ 
+     relay_privs: tuple[str, ...] = getattr(table, "kanban_relay_privileges", ())
++    ag_rt_privs: tuple[str, ...] = getattr(table, "kanban_agent_runtime_privileges", ())
++    if ag_rt_privs:
++        verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
++        reasons.append(
++            "secret-unwrap role kanban_agent_runtime holds forbidden table privilege(s): "
++            f"{list(ag_rt_privs)}"
++        )
+     app_policies = [p for p in effective_policies if set(p.roles) & _APP_TARGET_ROLES]
+     restrictive_policies = [p for p in app_policies if not p.permissive]
+     permissive_policies = [p for p in app_policies if p.permissive]
+@@ -1640,6 +1656,7 @@ def _evaluate_single_table(
+         and not table.kanban_app_privileges
+         and not table.app_rls_reader_privileges
+         and not relay_privs
++        and not ag_rt_privs
+     )
+     if is_isolated_owner:
+         if permissive_policies and not has_restrictive:
+@@ -1778,6 +1795,34 @@ def _audit_secdef_secret_exposure(fn: _SecDefSnapshotProto, sig: str) -> list[st
+     return violations
+ 
+ 
++def _audit_secdef_single_fn(
++    fn: _SecDefSnapshotProto,
++) -> tuple[RlsVerdict, list[str]]:
++    verdict = RlsVerdict.PROVEN
++    violations: list[str] = []
++    sig = f"{fn.schema_name}.{fn.func_name}({fn.identity_args})"
++    if not fn.pinned_search_path:
++        violations.append(f"{sig}: missing safe pinned search_path")
++        verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
++    if fn.public_can_execute:
++        violations.append(f"{sig}: PUBLIC retains EXECUTE privilege")
++        verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
++    secret_violations = _audit_secdef_secret_exposure(fn, sig)
++    if secret_violations:
++        violations.extend(secret_violations)
++        verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
++    exec_roles = set(getattr(fn, "execute_roles", ()))
++    if "kanban_agent_runtime" in exec_roles and (fn.schema_name, fn.func_name) != (
++        "public",
++        "ai_provider_secret",
++    ):
++        violations.append(
++            f"{sig}: secret-unwrap role kanban_agent_runtime granted unexpected EXECUTE"
++        )
++        verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
++    return verdict, violations
++
++
+ def _audit_secdef_and_views(
+     snapshot: _CatalogSnapshotProto,
+ ) -> tuple[RlsVerdict, list[str], list[str]]:
+@@ -1785,17 +1830,9 @@ def _audit_secdef_and_views(
+     secdef_violations: list[str] = []
+     view_violations: list[str] = []
+     for fn in snapshot.security_definer_functions:
+-        sig = f"{fn.schema_name}.{fn.func_name}({fn.identity_args})"
+-        if not fn.pinned_search_path:
+-            secdef_violations.append(f"{sig}: missing safe pinned search_path")
+-            verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+-        if fn.public_can_execute:
+-            secdef_violations.append(f"{sig}: PUBLIC retains EXECUTE privilege")
+-            verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+-        secret_violations = _audit_secdef_secret_exposure(fn, sig)
+-        if secret_violations:
+-            secdef_violations.extend(secret_violations)
+-            verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
++        fn_verdict, fn_violations = _audit_secdef_single_fn(fn)
++        secdef_violations.extend(fn_violations)
++        verdict = _worst_verdict(verdict, fn_verdict)
+ 
+     for vw in snapshot.views:
+         if not vw.app_accessible:
+@@ -2392,7 +2429,7 @@ async def _run_savepoint_equivalence_probes(
+         await session.begin()
+ 
+     cur_role = str((await session.execute(text("SELECT current_user"))).scalar_one())
+-    if cur_role in ("kanban_app", "app_rls_reader", "kanban_relay"):
++    if cur_role in ("kanban_app", "app_rls_reader", "kanban_relay", "kanban_agent_runtime"):
+         msg = (
+             "Live --equivalence probes require KANBAN_MIGRATOR_DATABASE_URL or superuser DSN "
+             "(use --no-equivalence for read-only catalog inspection under runtime roles)."
+diff --git a/kanban/settings.py b/kanban/settings.py
+index 58e9c30cc..d01deeb8f 100644
+--- a/kanban/settings.py
++++ b/kanban/settings.py
+@@ -171,6 +171,15 @@ class Settings(BaseSettings):
+             "DATABASE_URL",
+         ),
+     )
++    agent_runtime_database_url: str | None = Field(
++        default=None,
++        repr=False,
++        validation_alias=AliasChoices(
++            "KANBAN_AGENT_RUNTIME_DATABASE_URL",
++            "KB_AGENT_RUNTIME_DATABASE_URL",
++            "agent_runtime_database_url",
++        ),
++    )
+     valkey_url: str | None = Field(
+         default=None,
+         repr=False,
+@@ -560,6 +569,10 @@ class Settings(BaseSettings):
+             )
+             if file_dsn is not None:
+                 object.__setattr__(self, "database_url", file_dsn)
++        if "agent_runtime_database_url" not in self.model_fields_set:
++            agent_rt_dsn = _database_dsn_module().resolve_agent_runtime_database_dsn()
++            if agent_rt_dsn is not None:
++                object.__setattr__(self, "agent_runtime_database_url", agent_rt_dsn)
+         if "valkey_url" not in self.model_fields_set:
+             acl_url = _database_dsn_module().resolve_valkey_url_from_acl_file()
+             if acl_url is not None:
+diff --git a/kanban/standalone/compose_export.py b/kanban/standalone/compose_export.py
+index 3e7e29fec..b9fd78445 100644
+--- a/kanban/standalone/compose_export.py
++++ b/kanban/standalone/compose_export.py
+@@ -156,10 +156,12 @@ def export_production_bundle(
+         secrets_dir / "postgres_kanban_app_password.txt",
+         secrets_dir / "postgres_kanban_migrator_password.txt",
+         secrets_dir / "postgres_kanban_relay_password.txt",
++        secrets_dir / "postgres_kanban_agent_runtime_password.txt",
+         secrets_dir / "valkey_server_acl.txt",
+         secrets_dir / "kanban_app_password.txt",
+         secrets_dir / "kanban_migrator_password.txt",
+         secrets_dir / "kanban_relay_password.txt",
++        secrets_dir / "kanban_agent_runtime_password.txt",
+         secrets_dir / "agent_runtime_key.txt",
+         secrets_dir / "valkey_acl.txt",
+         secrets_dir / "mcp_gateway_key.txt",
+@@ -196,6 +198,7 @@ def export_production_bundle(
+     fresh_app_password = _generate_secret_b64url()
+     fresh_migrator_password = _generate_secret_b64url()
+     fresh_relay_password = _generate_secret_b64url()
++    fresh_agent_runtime_password = _generate_secret_b64url()
+     fresh_session_key_b64 = _generate_secret_b64url()
+     fresh_valkey_password = _generate_secret_b64url()
+     valkey_acl_line = f"user default on >{fresh_valkey_password} ~* &* +@all"
+@@ -221,10 +224,12 @@ def export_production_bundle(
+         fresh_app_password,
+         fresh_migrator_password,
+         fresh_relay_password,
++        fresh_agent_runtime_password,
+         valkey_acl_line,
+         fresh_app_password,
+         fresh_migrator_password,
+         fresh_relay_password,
++        fresh_agent_runtime_password,
+         agent_service_key_b64,
+         valkey_acl_line,
+         mcp_gateway_key_b64,
+diff --git a/kanban/standalone/export_service.py b/kanban/standalone/export_service.py
+index e75c49c58..a76a19769 100644
+--- a/kanban/standalone/export_service.py
++++ b/kanban/standalone/export_service.py
+@@ -539,6 +539,8 @@ services:
+       KANBAN_DB_NAME: "kanban"
+       KANBAN_DB_USER: "kanban_app"
+       KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_app_password"
++      KANBAN_AGENT_RUNTIME_DB_USER: "kanban_agent_runtime"
++      KANBAN_AGENT_RUNTIME_PASSWORD_FILE: "/run/secrets/kanban_agent_runtime_password"
+       KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
+       KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
+       KANBAN_AUTH_PEPPER_FILE: "/run/secrets/auth_pepper"
+@@ -561,6 +563,7 @@ services:
+         condition: service_healthy
+     secrets:
+       - kanban_app_password
++      - kanban_agent_runtime_password
+       - valkey_acl
+       - master_kek
+       - auth_pepper
+@@ -748,6 +751,7 @@ services:
+       KANBAN_DB_PASSWORD_FILE: "/run/secrets/postgres_kanban_app_password"
+       KANBAN_MIGRATOR_PASSWORD_FILE: "/run/secrets/postgres_kanban_migrator_password"
+       KANBAN_RELAY_PASSWORD_FILE: "/run/secrets/postgres_kanban_relay_password"
++      KANBAN_AGENT_RUNTIME_PASSWORD_FILE: "/run/secrets/postgres_kanban_agent_runtime_password"
+     volumes:
+       - pgdata:/var/lib/postgresql/data
+       - ./init-db-roles.sh:/docker-entrypoint-initdb.d/01-kanban-roles.sh:ro
+@@ -756,6 +760,7 @@ services:
+       - postgres_kanban_app_password
+       - postgres_kanban_migrator_password
+       - postgres_kanban_relay_password
++      - postgres_kanban_agent_runtime_password
+     networks:
+       - data_net
+     healthcheck:
+@@ -821,6 +826,8 @@ secrets:
+     file: ./secrets/postgres_kanban_migrator_password.txt
+   postgres_kanban_relay_password:
+     file: ./secrets/postgres_kanban_relay_password.txt
++  postgres_kanban_agent_runtime_password:
++    file: ./secrets/postgres_kanban_agent_runtime_password.txt
+   valkey_server_acl:
+     file: ./secrets/valkey_server_acl.txt
+   kanban_app_password:
+@@ -829,6 +836,8 @@ secrets:
+     file: ./secrets/kanban_migrator_password.txt
+   kanban_relay_password:
+     file: ./secrets/kanban_relay_password.txt
++  kanban_agent_runtime_password:
++    file: ./secrets/kanban_agent_runtime_password.txt
+   valkey_acl:
+     file: ./secrets/valkey_acl.txt
+   master_kek:
+@@ -861,9 +870,11 @@ volumes:
+ # keys in .env; populate mode-0600/0400 per-UID files under ./secrets/*.txt:
+ #   - UID 999:999 (postgres/valkey): postgres_password.txt,
+ #     postgres_kanban_app_password.txt, postgres_kanban_migrator_password.txt,
+-#     postgres_kanban_relay_password.txt, valkey_server_acl.txt
++#     postgres_kanban_relay_password.txt,
++#     postgres_kanban_agent_runtime_password.txt, valkey_server_acl.txt
+ #   - UID 65532:65532 (app services): kanban_app_password.txt,
+-#     kanban_migrator_password.txt, kanban_relay_password.txt, valkey_acl.txt,
++#     kanban_migrator_password.txt, kanban_relay_password.txt,
++#     kanban_agent_runtime_password.txt, valkey_acl.txt,
+ #     master_kek.txt, auth_pepper.txt, session_hmac_key.txt,
+ #     agent_runtime_key.txt, mcp_gateway_key.txt
+ #
+@@ -931,7 +942,12 @@ vk_acl = f'user default on >{vk_pw} ~* &* +@all\\n'
+ open('secrets/valkey_acl.txt', 'w').write(vk_acl)
+ open('secrets/valkey_server_acl.txt', 'w').write(vk_acl)
+ open('secrets/postgres_password.txt', 'w').write(secrets.token_hex(24) + '\\n')
+-for name in ('kanban_app_password', 'kanban_migrator_password', 'kanban_relay_password'):
++for name in (
++    'kanban_app_password',
++    'kanban_migrator_password',
++    'kanban_relay_password',
++    'kanban_agent_runtime_password',
++):
+     pw = secrets.token_hex(24) + '\\n'
+     open(f'secrets/{name}.txt', 'w').write(pw)
+     open(f'secrets/postgres_{name}.txt', 'w').write(pw)
+@@ -971,7 +987,8 @@ docker compose exec postgres pg_isready -U postgres -d kanban
+ docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d kanban \
+   -v app_pw="${KANBAN_APP_DB_PASSWORD}" \
+   -v migrator_pw="${KANBAN_MIGRATOR_DB_PASSWORD}" \
+-  -v relay_pw="${KANBAN_RELAY_DB_PASSWORD}" <<'EOSQL'
++  -v relay_pw="${KANBAN_RELAY_DB_PASSWORD}" \
++  -v agent_rt_pw="${KANBAN_AGENT_RUNTIME_DB_PASSWORD}" <<'EOSQL'
+ DO $$ BEGIN
+   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_migrator') THEN
+     CREATE ROLE kanban_migrator LOGIN;
+@@ -982,6 +999,9 @@ DO $$ BEGIN
+   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_relay') THEN
+     CREATE ROLE kanban_relay LOGIN;
+   END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime') THEN
++    CREATE ROLE kanban_agent_runtime LOGIN;
++  END IF;
+ END $$;
+ ALTER ROLE kanban_migrator
+   NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION BYPASSRLS PASSWORD :'migrator_pw';
+@@ -989,6 +1009,9 @@ ALTER ROLE kanban_app
+   NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'app_pw';
+ ALTER ROLE kanban_relay
+   NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'relay_pw';
++ALTER ROLE kanban_agent_runtime
++  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD :'agent_rt_pw';
++ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on;
+ EOSQL
+ 
+ # Restore database, attachments, and entity icons from .kbbak (or pg_restore for .kbkp)
+diff --git a/kanban/tests/agents/test_agent_definitions_api.py b/kanban/tests/agents/test_agent_definitions_api.py
+index cda738e6b..9404a9852 100644
+--- a/kanban/tests/agents/test_agent_definitions_api.py
++++ b/kanban/tests/agents/test_agent_definitions_api.py
+@@ -1670,52 +1670,15 @@ async def test_kan557_policy_ssrf_and_airgap_guards(
+         asgi_app.state.agent_validation_service = None
+ 
+ 
+-def _patch_fixture_unwrap(monkeypatch: pytest.MonkeyPatch, api_key: bytes) -> None:
+-    """Stub AIProviderConfigService.unwrap_api_key for kanban_app tests under KAN-786."""
+-
+-    async def _fake_unwrap(_self: object, _cid: object) -> bytearray:
+-        return bytearray(api_key)
+-
+-    monkeypatch.setattr(
+-        "kanban.ai_config.service.AIProviderConfigService.unwrap_api_key",
+-        _fake_unwrap,
+-    )
+-
+-
+-def _patch_seed_unwrap(api_env: ApiEnv, monkeypatch: pytest.MonkeyPatch) -> None:
+-    """Delegate unwrap_api_key to real Envelope cipher using seed-fetched secret columns."""
+-    from kanban.ai_config.service import AIProviderConfigService  # noqa: PLC0415
+-
+-    orig_unwrap = AIProviderConfigService.unwrap_api_key
+-
+-    async def _seed_unwrap(self: AIProviderConfigService, config_id: uuid.UUID) -> bytearray:
+-        row = (
+-            await api_env.seed.execute(
+-                text(
+-                    "SELECT wrapped_api_key, api_key_nonce, wrapped_dek, dek_kid "
+-                    "FROM ai_provider_configs WHERE id = :cid"
+-                ),
+-                {"cid": config_id},
+-            )
+-        ).first()
+-        assert row is not None
+-        secret_tuple = (bytes(row[0]), bytes(row[1]), bytes(row[2]), str(row[3]))
+-        return await orig_unwrap(self, config_id, secret_override=secret_tuple)
+-
+-    monkeypatch.setattr(AIProviderConfigService, "unwrap_api_key", _seed_unwrap)
+-
+-
+ @pytest.mark.asyncio
+ async def test_kan557_key_zeroization_and_budget_reserve_settle_release(
+     api_env: ApiEnv,
+     make_user: Callable[..., Awaitable[SeededUser]],
+     as_principal: Callable[..., httpx.AsyncClient],
+-    monkeypatch: pytest.MonkeyPatch,
+     validation_kek_env: None,
+ ) -> None:
+     """Test API key bytearray zeroization and budget reserve/settle/release/exceeded."""
+     del validation_kek_env
+-    _patch_fixture_unwrap(monkeypatch, b"AIzaSyZeroizeFixtureKey1234567890")
+     ws_admin = await make_user("budget_ws_admin", workspace_role="WORKSPACE_ADMIN")
+     del as_principal
+     await _as_aal2(api_env, ws_admin)
+@@ -1802,12 +1765,10 @@ async def test_kan557_probe_provider_error_outcomes(
+     api_env: ApiEnv,
+     make_user: Callable[..., Awaitable[SeededUser]],
+     as_principal: Callable[..., httpx.AsyncClient],
+-    monkeypatch: pytest.MonkeyPatch,
+     validation_kek_env: None,
+ ) -> None:
+     """Test TOOL_CALLING_UNSUPPORTED, WRONG_TOOL_CALLED, and runtime crashes."""
+     del validation_kek_env
+-    _patch_fixture_unwrap(monkeypatch, b"sk-proj-ProbeFixtureKey1234567890")
+     ws_admin = await make_user("probe_err_admin", workspace_role="WORKSPACE_ADMIN")
+     del as_principal
+     await _as_aal2(api_env, ws_admin)
+@@ -1997,12 +1958,10 @@ async def test_kan557_service_helpers_and_kek_branches(
+     api_env: ApiEnv,
+     make_user: Callable[..., Awaitable[SeededUser]],
+     as_principal: Callable[..., httpx.AsyncClient],
+-    monkeypatch: pytest.MonkeyPatch,
+     validation_kek_env: None,
+ ) -> None:
+     """Exercise _default_build_provider, KEK errors, local OpenAI air-gap, and URL helpers."""
+     del validation_kek_env
+-    _patch_seed_unwrap(api_env, monkeypatch)
+     ws_admin = await make_user("helper_branch_admin", workspace_role="WORKSPACE_ADMIN")
+     del as_principal
+     await _as_aal2(api_env, ws_admin)
+@@ -2086,6 +2045,7 @@ async def test_kan557_service_helpers_and_kek_branches(
+         settings=SimpleNamespace(air_gap_mode=True, public_base_url="https://kb.test"),
+         key_material=load_key_material(),
+         kek_provider=None,
++        agent_runtime_session_factory=asgi_app.state.agent_runtime_session_factory,
+     )
+     async with _seed_opener() as rls_sess:
+         caller_ctx = PrincipalContext(principal_id=ws_admin.id, workspace_id=wid, aal_level=2)
+@@ -2101,9 +2061,11 @@ async def test_kan557_service_helpers_and_kek_branches(
+     svc_bad_kek = val_svc_mod.AgentValidationService(
+         kek_provider=StaticKekProvider({"wrong-kid": b"x" * 32}, current="wrong-kid")
+     )
+-    assert (await svc_bad_kek.validate(ag_gem_row, session_opener=_seed_opener)).error_code == (
+-        "ENVELOPE_INTEGRITY_ERROR"
+-    )
++    assert (
++        await svc_bad_kek.validate(
++            ag_gem_row, session_opener=_seed_opener, app_state=asgi_app.state
++        )
++    ).error_code == ("ENVELOPE_INTEGRITY_ERROR")
+ 
+     await api_env.seed.execute(
+         text(
+@@ -2116,5 +2078,7 @@ async def test_kan557_service_helpers_and_kek_branches(
+     await api_env.seed.commit()
+     svc_default_check = val_svc_mod.AgentValidationService()
+     assert (
+-        await svc_default_check.validate(ag_gem_row, session_opener=_seed_opener)
++        await svc_default_check.validate(
++            ag_gem_row, session_opener=_seed_opener, app_state=asgi_app.state
++        )
+     ).error_code == "PROVIDER_CONFIG_INVALID"
+diff --git a/kanban/tests/ai_config/test_service.py b/kanban/tests/ai_config/test_service.py
+index 14f228608..04ff9db64 100644
+--- a/kanban/tests/ai_config/test_service.py
++++ b/kanban/tests/ai_config/test_service.py
+@@ -14,6 +14,9 @@ import httpx
+ import pytest
+ from sqlalchemy import text
+ 
++from database.rls.context import RLSContext, bind_rls_context
++from database.session import RLSContextError, RLSSessionFactory, UnboundRLSSessionError
++from database.testing.pg_harness import build_dsn
+ from database.tests.conftest import bootstrap_workspace_admin
+ from kanban.ai_config.model_capabilities import (
+     compute_ollama_effective_ctx,
+@@ -36,10 +39,10 @@ from kanban.ai_config.service import (
+     validate_base_url,
+ )
+ from kanban.security.envelope import StaticKekProvider
+-from kanban.tests.security.helpers import create_project
++from kanban.tests.security.helpers import create_project, rebuild_era
+ 
+ if TYPE_CHECKING:
+-    from sqlalchemy.ext.asyncio import AsyncSession
++    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+ 
+ 
+ @pytest.fixture
+@@ -1620,3 +1623,145 @@ async def test_probe_provider_openai_error_paths_and_daily_budget(
+     assert ledger.period_kind == "daily"
+     proj_ledgers = await service.get_budgets(cfg.id, project_id=uuid.uuid4())
+     assert proj_ledgers == []
++
++
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_unwrap_and_probe_via_isolated_agent_runtime_pool(
++    committed_db_session: AsyncSession,
++    pg_worker_db: AsyncEngine,
++    kek_provider: StaticKekProvider,
++) -> None:
++    """Verify dual-pool unwrap + probe_provider isolation, fail-closed guards, and zeroization."""
++    import os  # noqa: PLC0415
++
++    from sqlalchemy.ext.asyncio import create_async_engine  # noqa: PLC0415
++
++    rt_engine = create_async_engine(
++        build_dsn(
++            database=pg_worker_db.url.database or "kanban_test",
++            host=os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock"),
++            user="kanban_agent_runtime",
++        ),
++        pool_size=2,
++        max_overflow=2,
++        pool_pre_ping=True,
++    )
++    agent_runtime_session_factory = RLSSessionFactory(rt_engine)
++    try:
++        ws_id, admin_id = await bootstrap_workspace_admin(committed_db_session)
++        proj_id = await create_project(
++            committed_db_session, ws_id, identifier="RTPOOL", created_by_id=admin_id
++        )
++        service = AIProviderConfigService(
++            committed_db_session,
++            kek_provider,
++            secret_session_factory=agent_runtime_session_factory,
++        )
++        cfg = await service.create_config(
++            workspace_id=ws_id,
++            project_id=proj_id,
++            provider_kind="openai",
++            display_name="Isolated Pool OpenAI",
++            base_url="https://api.openai.com/v1",
++            model_allowlist=["gpt-4o"],
++            api_key="provider-secret-value-kan922",
++        )
++        # Seed explicit active svc-agent-runtime principal + commit so runtime pool sees rows
++        rt_pid = uuid.uuid4()
++        await committed_db_session.execute(
++            text(
++                "INSERT INTO principals (id, workspace_id, principal_type, display_name, status) "
++                "VALUES (:pid, :ws, 'SERVICE_PRINCIPAL', 'svc-agent-runtime', 'ACTIVE')"
++            ),
++            {"pid": rt_pid, "ws": ws_id},
++        )
++        await rebuild_era(committed_db_session, ws_id)
++        await committed_db_session.commit()
++
++        # 1. Fail closed when RLSContext is missing from both call & session.info
++        committed_db_session.info.pop("rls_context", None)
++        with pytest.raises(UnboundRLSSessionError, match="Caller RLSContext is required"):
++            await service.unwrap_api_key(cfg.id)
++
++        # 2. Fail closed on cross-workspace caller RLSContext
++        wrong_ws_ctx = RLSContext(principal_id=admin_id, workspace_id=uuid.uuid4())
++        with pytest.raises(RLSContextError, match="does not match AI provider config workspace"):
++            await service.unwrap_api_key(cfg.id, rls_context=wrong_ws_ctx)
++
++        # 3. Empty credential_projects narrows away project-scoped secret cleanly
++        narrowed_ctx = RLSContext(
++            principal_id=admin_id,
++            workspace_id=ws_id,
++            credential_projects=frozenset(),
++            credential_capability_mask=0,
++        )
++        with pytest.raises(AIConfigNotFoundError, match="No secret or configuration found"):
++            await service.unwrap_api_key(cfg.id, rls_context=narrowed_ctx)
++
++        # 4. Authorized unwrap via kanban_app -> meta + kanban_agent_runtime -> READ ONLY RPC
++        await committed_db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
++        caller_ctx = RLSContext(
++            principal_id=admin_id,
++            workspace_id=ws_id,
++            credential_workspaces=frozenset({ws_id}),
++            credential_projects=frozenset({proj_id}),
++            credential_capability_mask=0xFF,
++        )
++        await bind_rls_context(committed_db_session, caller_ctx)
++        unwrapped = await service.unwrap_api_key(cfg.id)
++        assert unwrapped == bytearray(b"provider-secret-value-kan922")
++
++        # 5. probe_provider with preloaded_config + secret_session_factory closes DB before httpx
++        async def ok_models(_url: str, **_kwargs: object) -> mock.MagicMock:
++            return _fake_httpx_resp(200, json_data={"data": [{"id": "gpt-4o"}]})
++
++        probe_svc = AIProviderConfigService(
++            None,
++            kek_provider,
++            secret_session_factory=agent_runtime_session_factory,
++        )
++        with pytest.raises(UnboundRLSSessionError, match="active RLS database session"):
++            await probe_svc.get_config(cfg.id)
++        preloaded_row: dict[str, object] = {
++            "id": cfg.id,
++            "workspace_id": ws_id,
++            "provider_kind": "openai",
++            "base_url": "https://api.openai.com/v1",
++            "is_enabled": True,
++        }
++        rt_ctx = RLSContext(
++            principal_id=rt_pid,
++            workspace_id=ws_id,
++            ephemeral_project_id=proj_id,
++        )
++        with (
++            mock.patch(
++                "kanban.ai_config.service.resolve_and_pin",
++                new_callable=mock.AsyncMock,
++                return_value=ipaddress.ip_address("93.184.216.34"),
++            ),
++            mock.patch.object(httpx.AsyncClient, "get", side_effect=ok_models),
++        ):
++            probe_res = await probe_svc.probe_provider(
++                provider_kind="openai",
++                config_id=cfg.id,
++                preloaded_config=preloaded_row,
++                rls_context=rt_ctx,
++            )
++        assert probe_res["ok"] is True
++        assert probe_res["models"] == ["gpt-4o"]
++
++        # 6. Build secret read-only context preserves _deny_all_workspaces=True
++        deny_ws_ctx = RLSContext(
++            principal_id=rt_pid,
++            workspace_id=ws_id,
++            credential_workspaces=frozenset(),
++            credential_projects=frozenset(),
++        )
++        ro_ctx = service._build_secret_read_only_context(deny_ws_ctx)  # noqa: SLF001
++        assert ro_ctx.read_only is True
++        assert getattr(ro_ctx, "_deny_all_workspaces", False) is True
++        assert getattr(ro_ctx, "_deny_all_projects", False) is True
++    finally:
++        await rt_engine.dispose()
+diff --git a/kanban/tests/api/conftest.py b/kanban/tests/api/conftest.py
+index 84996ac1a..bf92dec79 100644
+--- a/kanban/tests/api/conftest.py
++++ b/kanban/tests/api/conftest.py
+@@ -99,9 +99,17 @@ async def api_env(
+         pool_size=5,
+         max_overflow=0,
+     )
++    agent_runtime_engine = create_async_engine(
++        build_dsn(database=db_name, host=socket_dir, user="kanban_agent_runtime"),
++        pool_size=2,
++        max_overflow=2,
++        pool_pre_ping=True,
++    )
+     resolver = _MutableResolver()
+     app = create_app()
+     app.state.session_factory = RLSSessionFactory(app_engine)
++    app.state.agent_runtime_engine = agent_runtime_engine
++    app.state.agent_runtime_session_factory = RLSSessionFactory(agent_runtime_engine)
+     app.state.rate_limiter = build_rate_limiter(engine=app_engine)
+     app.state.principal_resolver = resolver
+     transport = httpx.ASGITransport(app=app)
+@@ -115,6 +123,7 @@ async def api_env(
+         ) as client:
+             yield ApiEnv(client, resolver, committed_db_session, workspace_id)
+     finally:
++        await agent_runtime_engine.dispose()
+         await app_engine.dispose()
+ 
+ 
+diff --git a/kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py b/kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py
+index e0623154f..19611cf3e 100644
+--- a/kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py
++++ b/kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py
+@@ -80,6 +80,14 @@ def _clean_six_roles() -> tuple[RlsRoleSnapshot, ...]:
+             can_create_db=False,
+             member_of=(),
+         ),
++        RlsRoleSnapshot(
++            role_name="kanban_agent_runtime",
++            is_superuser=False,
++            can_bypass_rls=False,
++            can_create_role=False,
++            can_create_db=False,
++            member_of=(),
++        ),
+         RlsRoleSnapshot(
+             role_name="kb_auth_owner",
+             is_superuser=False,
+@@ -670,8 +678,8 @@ def test_attachments_capability_gating_and_p6_62_view_bit_symmetry() -> None:
+ 
+ 
+ def test_six_roles_reader_write_privs_grandparent_partitions_views_and_secret_secdefs() -> None:
+-    """Verify 6-role invariants, reader write leaks, 3-level partitions, views, and secret RPCs."""
+-    assert len(AUDITED_DB_ROLES) == 6
++    """Verify 7-role invariants, reader write leaks, 3-level partitions, views, and secret RPCs."""
++    assert len(AUDITED_DB_ROLES) == 7
+ 
+     # 1. Role audit catches kb_auth_owner bypassrls & kanban_migrator superuser/host membership
+     mutated_roles = tuple(
+@@ -880,6 +888,40 @@ def test_six_roles_reader_write_privs_grandparent_partitions_views_and_secret_se
+     assert secdef_rep.overall_verdict == RlsVerdict.LEAK
+     assert len(secdef_rep.secdef_violations) >= 4
+ 
++    # 7. kanban_agent_runtime granted direct table SELECT or unexpected SECDEF EXECUTE -> LEAK!
++    rt_tbl = replace(
++        _make_base_table("widgets", policies=valid_pols),
++        kanban_agent_runtime_privileges=("SELECT",),
++    )
++    _, rt_tbl_verdict, rt_tbl_reasons = _eval_single_table(rt_tbl)
++    assert rt_tbl_verdict == RlsVerdict.LEAK
++    assert any("kanban_agent_runtime" in r for r in rt_tbl_reasons)
++
++    rt_secdef_rep = evaluate_catalog_snapshot(
++        RlsCatalogSnapshot(
++            tables=(),
++            roles=_clean_six_roles(),
++            security_definer_functions=(
++                SecurityDefinerFuncSnapshot(
++                    schema_name="kb_auth",
++                    func_name="unexpected_rt_rpc",
++                    identity_args="",
++                    owner_role="kb_auth_owner",
++                    is_trigger=False,
++                    proconfig=("search_path=pg_catalog, public",),
++                    pinned_search_path=True,
++                    public_can_execute=False,
++                    execute_roles=("kanban_agent_runtime",),
++                    return_columns=("id",),
++                    secret_return_columns=(),
++                    prosrc_has_auth_guard=True,
++                ),
++            ),
++            views=(),
++        )
++    )
++    assert rt_secdef_rep.overall_verdict == RlsVerdict.LEAK
++
+     failed_probe_rep = RlsEquivalenceReport(
+         overall_verdict=RlsVerdict.LEAK,
+         all_proven=False,
+diff --git a/kanban/tests/standalone/test_compose_export.py b/kanban/tests/standalone/test_compose_export.py
+index 03bc1b314..26f6f7db5 100644
+--- a/kanban/tests/standalone/test_compose_export.py
++++ b/kanban/tests/standalone/test_compose_export.py
+@@ -257,10 +257,12 @@ def test_compose_export_without_keyring(tmp_path: Path) -> None:
+         "postgres_kanban_app_password.txt",
+         "postgres_kanban_migrator_password.txt",
+         "postgres_kanban_relay_password.txt",
++        "postgres_kanban_agent_runtime_password.txt",
+         "valkey_server_acl.txt",
+         "kanban_app_password.txt",
+         "kanban_migrator_password.txt",
+         "kanban_relay_password.txt",
++        "kanban_agent_runtime_password.txt",
+         "agent_runtime_key.txt",
+         "mcp_gateway_key.txt",
+         "valkey_acl.txt",
+diff --git a/kanban/tests/standalone/test_entrypoint_env.py b/kanban/tests/standalone/test_entrypoint_env.py
+index f1d247a72..8c521fabb 100644
+--- a/kanban/tests/standalone/test_entrypoint_env.py
++++ b/kanban/tests/standalone/test_entrypoint_env.py
+@@ -792,6 +792,8 @@ def test_entrypoint_main_flows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
+         patch("deploy.standalone.entrypoint.bootstrap_database"),
+         patch("deploy.standalone.entrypoint.run_migrations"),
+         patch("deploy.standalone.entrypoint.ensure_backup_grants"),
++        patch("deploy.standalone.entrypoint.ensure_relay_role_and_grants"),
++        patch("deploy.standalone.entrypoint.ensure_agent_runtime_role_and_grants") as mock_cold_ag,
+         patch("deploy.standalone.entrypoint.OpsSocketServer") as mock_ops_srv,
+         patch("subprocess.Popen") as mock_popen,
+         patch("deploy.standalone.entrypoint.supervisor_loop", return_value=0),
+@@ -800,6 +802,7 @@ def test_entrypoint_main_flows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
+         mock_ops_srv.return_value = mock_ops_instance
+         ret_cold = entrypoint_main()
+         assert ret_cold == 0
++        assert mock_cold_ag.called
+         assert mock_ops_instance.start.called
+         assert mock_ops_instance.stop.called
+ 
+@@ -820,6 +823,8 @@ def test_entrypoint_main_flows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
+         patch("deploy.standalone.entrypoint.write_standalone_status"),
+         patch("deploy.standalone.entrypoint.start_postgres"),
+         patch("deploy.standalone.entrypoint.ensure_backup_grants"),
++        patch("deploy.standalone.entrypoint.ensure_relay_role_and_grants"),
++        patch("deploy.standalone.entrypoint.ensure_agent_runtime_role_and_grants") as mock_warm_ag,
+         patch("deploy.standalone.entrypoint.OpsSocketServer") as mock_ops_warm,
+         patch("subprocess.Popen"),
+         patch("deploy.standalone.entrypoint.supervisor_loop", return_value=0),
+@@ -828,6 +833,7 @@ def test_entrypoint_main_flows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
+         mock_ops_warm.return_value = mock_warm_instance
+         ret_warm = entrypoint_main()
+         assert ret_warm == 0
++        assert mock_warm_ag.called
+         assert mock_warm_instance.start.called
+ 
+     # 6. Test handle_signal invocation
+@@ -840,6 +846,8 @@ def test_entrypoint_main_flows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
+         patch("deploy.standalone.entrypoint.write_standalone_status"),
+         patch("deploy.standalone.entrypoint.start_postgres"),
+         patch("deploy.standalone.entrypoint.ensure_backup_grants"),
++        patch("deploy.standalone.entrypoint.ensure_relay_role_and_grants"),
++        patch("deploy.standalone.entrypoint.ensure_agent_runtime_role_and_grants"),
+         patch("deploy.standalone.entrypoint.OpsSocketServer") as mock_ops_sig,
+         patch("subprocess.Popen"),
+         patch("signal.signal") as mock_signal,
+@@ -873,6 +881,8 @@ def test_entrypoint_main_flows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
+         patch("deploy.standalone.entrypoint.configure_postgres") as mock_cfg,
+         patch("deploy.standalone.entrypoint.start_postgres"),
+         patch("deploy.standalone.entrypoint.ensure_backup_grants"),
++        patch("deploy.standalone.entrypoint.ensure_relay_role_and_grants"),
++        patch("deploy.standalone.entrypoint.ensure_agent_runtime_role_and_grants"),
+         patch("deploy.standalone.entrypoint.OpsSocketServer", return_value=MagicMock()),
+         patch("subprocess.Popen"),
+         patch("deploy.standalone.entrypoint.supervisor_loop", return_value=0),
+@@ -974,3 +984,76 @@ def test_standalone_relay_provisioning_and_env(tmp_path: Path) -> None:
+         env_explicit_relay["KANBAN_RELAY_DATABASE_URL"]
+         == "postgresql+asyncpg://kanban_relay:x@pg:5432/kanban"
+     )
++
++
++def test_standalone_agent_runtime_provisioning_and_env(tmp_path: Path) -> None:
++    """Verify ephemeral kanban_agent_runtime provisioning, pg_hba parsing, and child env."""
++    from deploy.standalone.entrypoint import (
++        ensure_agent_runtime_pg_hba,
++        ensure_agent_runtime_role_and_grants,
++        generate_ephemeral_agent_runtime_password,
++    )
++    from deploy.standalone.pg_config import PG_HBA_CONTENT, generate_role_passwords_sql
++
++    assert "local  kanban  kanban_agent_runtime             scram-sha-256" in PG_HBA_CONTENT
++    sql = generate_role_passwords_sql(
++        "SCRAM-SHA-256$4096:salt$a:b",
++        "SCRAM-SHA-256$4096:salt$c:d",
++        agent_runtime_scram="SCRAM-SHA-256$4096:salt$g:h",
++    )
++    assert "ALTER ROLE kanban_agent_runtime PASSWORD" in sql
++
++    pgdata = tmp_path / "pgdata"
++    pgdata.mkdir()
++    hba = pgdata / "pg_hba.conf"
++    # Comment mentioning kanban_agent_runtime must NOT skip insertion
++    hba.write_text(
++        "# local kanban kanban_agent_runtime scram-sha-256\n"
++        "local  kanban  kanban_app  scram-sha-256\n"
++        "local  all  all  reject\n",
++        encoding="utf-8",
++    )
++    assert ensure_agent_runtime_pg_hba(pgdata) is True
++    updated_hba = hba.read_text(encoding="utf-8")
++    assert updated_hba.index("local  kanban  kanban_agent_runtime") < updated_hba.index(
++        "local  all  all  reject"
++    )
++    assert ensure_agent_runtime_pg_hba(pgdata) is False
++
++    pw = generate_ephemeral_agent_runtime_password()
++    assert len(pw) >= 32
++    with patch("deploy.standalone.entrypoint.run_psql_script") as mock_psql:
++        ensure_agent_runtime_role_and_grants(run_dir=str(tmp_path), agent_runtime_password=pw)
++        assert mock_psql.call_count == 2
++
++    with (
++        patch("deploy.standalone.entrypoint.run_psql_script", side_effect=RuntimeError("boom")),
++        pytest.raises(RuntimeError, match="boom"),
++    ):
++        ensure_agent_runtime_role_and_grants(run_dir=str(tmp_path), agent_runtime_password=pw)
++
++    env_local = build_child_env(
++        db_url=None, keyring=None, run_dir=str(tmp_path), agent_runtime_password="pw!"
++    )
++    assert env_local["KANBAN_AGENT_RUNTIME_DATABASE_URL"].startswith(
++        "postgresql+asyncpg://kanban_agent_runtime:pw%21@/kanban"
++    )
++    # External db_url suppresses implicit standalone socket URL unless explicitly configured
++    env_ext = build_child_env(
++        db_url="postgresql+asyncpg://kanban_app:x@pg:5432/kanban",
++        keyring=None,
++        run_dir=str(tmp_path),
++        agent_runtime_password="pw!",
++    )
++    assert "KANBAN_AGENT_RUNTIME_DATABASE_URL" not in env_ext
++
++    env_explicit = build_child_env(
++        db_url="postgresql+asyncpg://kanban_app:x@pg:5432/kanban",
++        keyring=None,
++        run_dir=str(tmp_path),
++        agent_runtime_db_url="postgresql+asyncpg://kanban_agent_runtime:y@pg:5432/kanban",
++    )
++    assert (
++        env_explicit["KANBAN_AGENT_RUNTIME_DATABASE_URL"]
++        == "postgresql+asyncpg://kanban_agent_runtime:y@pg:5432/kanban"
++    )
+diff --git a/kanban/tests/test_app.py b/kanban/tests/test_app.py
+index 5e5d51e9b..7f0210f59 100644
+--- a/kanban/tests/test_app.py
++++ b/kanban/tests/test_app.py
+@@ -16,6 +16,7 @@ from database.dsn import SecretFileError
+ from database.session import RLSRoleViolationError, RLSSessionFactory
+ from kanban.api.v1.oauth import OAuth2Error
+ from kanban.app import (
++    _bootstrap_agent_runtime_state,
+     _bootstrap_runtime_state,
+     _mount_mcp_surfaces,
+     _run_startup_checks,
+@@ -503,3 +504,121 @@ def test_resolve_valkey_url_and_dedicated_relay_engine(test_settings: Settings)
+             is None
+         )
+         assert "RuntimeError" in (app_ded.state.outbox_relay_error or "")
++
++
++def test_settings_agent_runtime_database_url(
++    test_settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """Verify Settings loads agent_runtime_database_url and masks secrets in repr()."""
++    monkeypatch.setenv(
++        "KB_AGENT_RUNTIME_DATABASE_URL",
++        "postgresql+asyncpg://kanban_agent_runtime:secretpw922@pg:5432/kanban",
++    )
++    s_env = Settings(web_dist=test_settings.web_dist, deployment_mode="production")
++    assert (
++        s_env.agent_runtime_database_url
++        == "postgresql+asyncpg://kanban_agent_runtime:secretpw922@pg:5432/kanban"
++    )
++    assert "secretpw922" not in repr(s_env)
++
++    monkeypatch.delenv("KB_AGENT_RUNTIME_DATABASE_URL", raising=False)
++    pw_file = tmp_path / "rt_pw.txt"
++    pw_file.write_text("filepw922\n", encoding="utf-8")
++    pw_file.chmod(0o600)
++    monkeypatch.setenv("KANBAN_DB_HOST", "pg")
++    monkeypatch.setenv("KANBAN_AGENT_RUNTIME_PASSWORD_FILE", str(pw_file))
++    s_file = Settings(web_dist=test_settings.web_dist, deployment_mode="production")
++    assert s_file.agent_runtime_database_url is not None
++    assert "filepw922" in s_file.agent_runtime_database_url
++    assert "filepw922" not in repr(s_file)
++
++
++@pytest.mark.asyncio
++async def test_bootstrap_agent_runtime_state_and_startup_role_check(
++    test_settings: Settings, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """Verify isolated agent_runtime pool bootstrap, startup role check, and lifespan dispose."""
++    # 1. Unconfigured agent_runtime_database_url -> stays None
++    s_none = Settings(
++        web_dist=test_settings.web_dist,
++        deployment_mode="production",
++        database_url=None,
++        agent_runtime_database_url=None,
++    )
++    app_none = create_app(s_none)
++    _bootstrap_agent_runtime_state(app_none)
++    assert app_none.state.agent_runtime_engine is None
++    assert app_none.state.agent_runtime_session_factory is None
++
++    # 2. Configured agent_runtime_database_url -> builds engine + session_factory + checks role
++    monkeypatch.setenv("MASTER_KEK", "00" * 32)
++    monkeypatch.setenv("SESSION_HMAC_KEY", "11" * 32)
++    monkeypatch.setenv("KB_AUTH_PEPPER", "22" * 32)
++    s_rt = Settings(
++        web_dist=test_settings.web_dist,
++        deployment_mode="production",
++        database_url="postgresql+asyncpg://kanban_app:pw@localhost/kanban",
++        agent_runtime_database_url="postgresql+asyncpg://kanban_agent_runtime:pw@localhost/kanban",
++    )
++    app_rt = create_app(s_rt)
++
++    app_sf = _make_mock_session_factory()
++    app_sf.verify_non_bypass_role = AsyncMock()
++    app_rt.state.session_factory = app_sf
++
++    fake_rt_conn = AsyncMock()
++    fake_rt_res = MagicMock()
++    fake_rt_res.scalar_one.return_value = "kanban_agent_runtime"
++    fake_rt_conn.execute = AsyncMock(return_value=fake_rt_res)
++
++    class _RtConnCtx:
++        async def __aenter__(self) -> AsyncMock:
++            return fake_rt_conn
++
++        async def __aexit__(self, *args: object) -> None:
++            pass
++
++    fake_rt_engine = MagicMock()
++    fake_rt_engine.connect.return_value = _RtConnCtx()
++    fake_rt_engine.dispose = AsyncMock()
++    fake_rt_sf = MagicMock(spec=RLSSessionFactory)
++    fake_rt_sf.engine = fake_rt_engine
++    fake_rt_sf.verify_non_bypass_role = AsyncMock()
++
++    with patch("kanban.app.create_async_engine", return_value=fake_rt_engine) as mock_cae:
++        _bootstrap_agent_runtime_state(app_rt)
++        assert app_rt.state.agent_runtime_engine is fake_rt_engine
++        assert isinstance(app_rt.state.agent_runtime_session_factory, RLSSessionFactory)
++        assert mock_cae.call_args.kwargs["pool_size"] == 2
++        assert mock_cae.call_args.kwargs["max_overflow"] == 2
++        assert _bootstrap_agent_runtime_state(app_rt) is None
++
++    app_rt.state.agent_runtime_session_factory = fake_rt_sf
++    with (
++        patch("kanban.app.verify_schema_head", new_callable=AsyncMock),
++        patch("kanban.app._seed_achievement_catalog_on_startup", new_callable=AsyncMock),
++        patch("kanban.app.mint_setup_token_if_uninitialized", new_callable=AsyncMock),
++    ):
++        await _run_startup_checks(app_rt, app_sf)
++        fake_rt_sf.verify_non_bypass_role.assert_awaited_once()
++        fake_rt_conn.execute.assert_awaited()
++
++        # Wrong role triggers RLSRoleViolationError
++        fake_rt_res.scalar_one.return_value = "kanban_app"
++        with pytest.raises(
++            RLSRoleViolationError, match="must connect strictly as 'kanban_agent_runtime'"
++        ):
++            await _run_startup_checks(app_rt, app_sf)
++
++    # Lifespan disposes agent_runtime_engine on exit
++    fake_rt_res.scalar_one.return_value = "kanban_agent_runtime"
++    with (
++        patch("kanban.app._bootstrap_runtime_state", return_value=None),
++        patch("kanban.app._bootstrap_agent_runtime_state", return_value=None),
++        patch("kanban.app._run_startup_checks", new=AsyncMock()),
++    ):
++        app_life = create_app(s_rt)
++        app_life.state._owned_agent_runtime_engine = fake_rt_engine  # noqa: SLF001
++        async with lifespan(app_life):
++            pass
++    fake_rt_engine.dispose.assert_awaited_once()
+diff --git a/tests/deploy/test_sec_infra_008.py b/tests/deploy/test_sec_infra_008.py
+index 7e1cf2418..9ffdb0372 100644
+--- a/tests/deploy/test_sec_infra_008.py
++++ b/tests/deploy/test_sec_infra_008.py
+@@ -60,7 +60,7 @@ def _install_fake_psql(tmp_path: Path) -> tuple[Path, Path, Path]:
+ # -----------------------------------------------------------------------------
+ # Case 1: Authorized Happy-Path Non-Regression (Positive)
+ # -----------------------------------------------------------------------------
+-def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> None:
++def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> None:  # noqa: PLR0915
+     """Compose services receive role-scoped secrets and valid initdb role provisioning."""
+     for compose_path in COMPOSE_FILES:
+         data = _load_compose(compose_path)
+@@ -70,17 +70,27 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
+             "kanban_app_password",
+             "kanban_migrator_password",
+             "kanban_relay_password",
++            "kanban_agent_runtime_password",
+             "master_kek",
+         ):
+             assert req_secret in top_secrets, f"{compose_path} missing secret {req_secret}"
+ 
+         services = data["services"]
+         api_svc = services["kanban-api"]
+-        assert {"kanban_app_password", "master_kek"}.issubset(set(api_svc["secrets"]))
++        assert {
++            "kanban_app_password",
++            "kanban_agent_runtime_password",
++            "master_kek",
++        }.issubset(set(api_svc["secrets"]))
+         assert api_svc["environment"]["KANBAN_DB_USER"] == "kanban_app"
+         assert (
+             api_svc["environment"]["KANBAN_DB_PASSWORD_FILE"] == "/run/secrets/kanban_app_password"
+         )
++        assert api_svc["environment"]["KANBAN_AGENT_RUNTIME_DB_USER"] == "kanban_agent_runtime"
++        assert (
++            api_svc["environment"]["KANBAN_AGENT_RUNTIME_PASSWORD_FILE"]
++            == "/run/secrets/kanban_agent_runtime_password"
++        )
+ 
+         mig_svc = services["kanban-migrate"]
+         assert set(mig_svc["secrets"]) == {"kanban_migrator_password"}
+@@ -106,6 +116,7 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
+             "postgres_kanban_app_password",
+             "postgres_kanban_migrator_password",
+             "postgres_kanban_relay_password",
++            "postgres_kanban_agent_runtime_password",
+         }
+         assert (
+             pg_svc["environment"]["KANBAN_DB_PASSWORD_FILE"]
+@@ -119,6 +130,10 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
+             pg_svc["environment"]["KANBAN_RELAY_PASSWORD_FILE"]
+             == "/run/secrets/postgres_kanban_relay_password"
+         )
++        assert (
++            pg_svc["environment"]["KANBAN_AGENT_RUNTIME_PASSWORD_FILE"]
++            == "/run/secrets/postgres_kanban_agent_runtime_password"
++        )
+         assert any(
+             str(vol).endswith(":/docker-entrypoint-initdb.d/01-kanban-roles.sh:ro")
+             for vol in pg_svc["volumes"]
+@@ -129,9 +144,11 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
+     app_pw = tmp_path / "app.pw"
+     mig_pw = tmp_path / "mig.pw"
+     relay_pw = tmp_path / "relay.pw"
++    ag_rt_pw = tmp_path / "ag_rt.pw"
+     app_pw.write_text("strong-app-pass'quote!\n", encoding="utf-8")
+     mig_pw.write_text("strong-mig-pass'quote!\n", encoding="utf-8")
+     relay_pw.write_text("strong-relay-pass'quote!\n", encoding="utf-8")
++    ag_rt_pw.write_text("strong-agrt-pass'quote!\n", encoding="utf-8")
+ 
+     env = {
+         "PATH": f"{fake_bin}:/usr/bin:/bin",
+@@ -140,6 +157,7 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
+         "KANBAN_DB_PASSWORD_FILE": str(app_pw),
+         "KANBAN_MIGRATOR_PASSWORD_FILE": str(mig_pw),
+         "KANBAN_RELAY_PASSWORD_FILE": str(relay_pw),
++        "KANBAN_AGENT_RUNTIME_PASSWORD_FILE": str(ag_rt_pw),
+     }
+     proc = subprocess.run(
+         [str(INIT_ROLES_SCRIPT)],
+@@ -154,9 +172,11 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
+     assert "app_pw=strong-app-pass'quote!" in args_text
+     assert "migrator_pw=strong-mig-pass'quote!" in args_text
+     assert "relay_pw=strong-relay-pass'quote!" in args_text
++    assert "agent_rt_pw=strong-agrt-pass'quote!" in args_text
+     assert "strong-app-pass" not in sql_text
+     assert "strong-mig-pass" not in sql_text
+     assert "strong-relay-pass" not in sql_text
++    assert "strong-agrt-pass" not in sql_text
+     assert "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS" in sql_text
+ 
+ 
+@@ -197,6 +217,10 @@ def test_sec_infra_008_parity_with_bootstrap_roles_and_compose_network_policy()
+         "ALTER ROLE kanban_app      NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
+         "ALTER ROLE app_rls_reader  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
+         "ALTER ROLE kanban_relay    NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
++        (
++            "ALTER ROLE kanban_agent_runtime "
++            "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT"
++        ),
+         "ALTER ROLE kb_infra_owner  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
+     ):
+         assert role_line in bootstrap_sql
+@@ -226,6 +250,7 @@ def test_sec_infra_008_initdb_fails_closed_on_missing_or_empty_secrets(tmp_path:
+         "KANBAN_DB_PASSWORD_FILE": str(tmp_path / "missing_app.pw"),
+         "KANBAN_MIGRATOR_PASSWORD_FILE": str(valid_pw),
+         "KANBAN_RELAY_PASSWORD_FILE": str(valid_pw),
++        "KANBAN_AGENT_RUNTIME_PASSWORD_FILE": str(valid_pw),
+     }
+     p_missing = subprocess.run(
+         [str(INIT_ROLES_SCRIPT)],

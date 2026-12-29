@@ -99,9 +99,17 @@ async def api_env(
         pool_size=5,
         max_overflow=0,
     )
+    agent_runtime_engine = create_async_engine(
+        build_dsn(database=db_name, host=socket_dir, user="kanban_agent_runtime"),
+        pool_size=2,
+        max_overflow=2,
+        pool_pre_ping=True,
+    )
     resolver = _MutableResolver()
     app = create_app()
     app.state.session_factory = RLSSessionFactory(app_engine)
+    app.state.agent_runtime_engine = agent_runtime_engine
+    app.state.agent_runtime_session_factory = RLSSessionFactory(agent_runtime_engine)
     app.state.rate_limiter = build_rate_limiter(engine=app_engine)
     app.state.principal_resolver = resolver
     transport = httpx.ASGITransport(app=app)
@@ -115,6 +123,7 @@ async def api_env(
         ) as client:
             yield ApiEnv(client, resolver, committed_db_session, workspace_id)
     finally:
+        await agent_runtime_engine.dispose()
         await app_engine.dispose()
 
 

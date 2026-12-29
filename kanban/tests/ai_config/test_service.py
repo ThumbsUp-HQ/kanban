@@ -14,6 +14,9 @@ import httpx
 import pytest
 from sqlalchemy import text
 
+from database.rls.context import RLSContext, bind_rls_context
+from database.session import RLSContextError, RLSSessionFactory, UnboundRLSSessionError
+from database.testing.pg_harness import build_dsn
 from database.tests.conftest import bootstrap_workspace_admin
 from kanban.ai_config.model_capabilities import (
     compute_ollama_effective_ctx,
@@ -36,10 +39,10 @@ from kanban.ai_config.service import (
     validate_base_url,
 )
 from kanban.security.envelope import StaticKekProvider
-from kanban.tests.security.helpers import create_project
+from kanban.tests.security.helpers import create_project, rebuild_era
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 
 @pytest.fixture
@@ -1620,3 +1623,145 @@ async def test_probe_provider_openai_error_paths_and_daily_budget(
     assert ledger.period_kind == "daily"
     proj_ledgers = await service.get_budgets(cfg.id, project_id=uuid.uuid4())
     assert proj_ledgers == []
+
+
+@pytest.mark.committed_db
+@pytest.mark.asyncio
+async def test_unwrap_and_probe_via_isolated_agent_runtime_pool(
+    committed_db_session: AsyncSession,
+    pg_worker_db: AsyncEngine,
+    kek_provider: StaticKekProvider,
+) -> None:
+    """Verify dual-pool unwrap + probe_provider isolation, fail-closed guards, and zeroization."""
+    import os  # noqa: PLC0415
+
+    from sqlalchemy.ext.asyncio import create_async_engine  # noqa: PLC0415
+
+    rt_engine = create_async_engine(
+        build_dsn(
+            database=pg_worker_db.url.database or "kanban_test",
+            host=os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock"),
+            user="kanban_agent_runtime",
+        ),
+        pool_size=2,
+        max_overflow=2,
+        pool_pre_ping=True,
+    )
+    agent_runtime_session_factory = RLSSessionFactory(rt_engine)
+    try:
+        ws_id, admin_id = await bootstrap_workspace_admin(committed_db_session)
+        proj_id = await create_project(
+            committed_db_session, ws_id, identifier="RTPOOL", created_by_id=admin_id
+        )
+        service = AIProviderConfigService(
+            committed_db_session,
+            kek_provider,
+            secret_session_factory=agent_runtime_session_factory,
+        )
+        cfg = await service.create_config(
+            workspace_id=ws_id,
+            project_id=proj_id,
+            provider_kind="openai",
+            display_name="Isolated Pool OpenAI",
+            base_url="https://api.openai.com/v1",
+            model_allowlist=["gpt-4o"],
+            api_key="provider-secret-value-kan922",
+        )
+        # Seed explicit active svc-agent-runtime principal + commit so runtime pool sees rows
+        rt_pid = uuid.uuid4()
+        await committed_db_session.execute(
+            text(
+                "INSERT INTO principals (id, workspace_id, principal_type, display_name, status) "
+                "VALUES (:pid, :ws, 'SERVICE_PRINCIPAL', 'svc-agent-runtime', 'ACTIVE')"
+            ),
+            {"pid": rt_pid, "ws": ws_id},
+        )
+        await rebuild_era(committed_db_session, ws_id)
+        await committed_db_session.commit()
+
+        # 1. Fail closed when RLSContext is missing from both call & session.info
+        committed_db_session.info.pop("rls_context", None)
+        with pytest.raises(UnboundRLSSessionError, match="Caller RLSContext is required"):
+            await service.unwrap_api_key(cfg.id)
+
+        # 2. Fail closed on cross-workspace caller RLSContext
+        wrong_ws_ctx = RLSContext(principal_id=admin_id, workspace_id=uuid.uuid4())
+        with pytest.raises(RLSContextError, match="does not match AI provider config workspace"):
+            await service.unwrap_api_key(cfg.id, rls_context=wrong_ws_ctx)
+
+        # 3. Empty credential_projects narrows away project-scoped secret cleanly
+        narrowed_ctx = RLSContext(
+            principal_id=admin_id,
+            workspace_id=ws_id,
+            credential_projects=frozenset(),
+            credential_capability_mask=0,
+        )
+        with pytest.raises(AIConfigNotFoundError, match="No secret or configuration found"):
+            await service.unwrap_api_key(cfg.id, rls_context=narrowed_ctx)
+
+        # 4. Authorized unwrap via kanban_app -> meta + kanban_agent_runtime -> READ ONLY RPC
+        await committed_db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
+        caller_ctx = RLSContext(
+            principal_id=admin_id,
+            workspace_id=ws_id,
+            credential_workspaces=frozenset({ws_id}),
+            credential_projects=frozenset({proj_id}),
+            credential_capability_mask=0xFF,
+        )
+        await bind_rls_context(committed_db_session, caller_ctx)
+        unwrapped = await service.unwrap_api_key(cfg.id)
+        assert unwrapped == bytearray(b"provider-secret-value-kan922")
+
+        # 5. probe_provider with preloaded_config + secret_session_factory closes DB before httpx
+        async def ok_models(_url: str, **_kwargs: object) -> mock.MagicMock:
+            return _fake_httpx_resp(200, json_data={"data": [{"id": "gpt-4o"}]})
+
+        probe_svc = AIProviderConfigService(
+            None,
+            kek_provider,
+            secret_session_factory=agent_runtime_session_factory,
+        )
+        with pytest.raises(UnboundRLSSessionError, match="active RLS database session"):
+            await probe_svc.get_config(cfg.id)
+        preloaded_row: dict[str, object] = {
+            "id": cfg.id,
+            "workspace_id": ws_id,
+            "provider_kind": "openai",
+            "base_url": "https://api.openai.com/v1",
+            "is_enabled": True,
+        }
+        rt_ctx = RLSContext(
+            principal_id=rt_pid,
+            workspace_id=ws_id,
+            ephemeral_project_id=proj_id,
+        )
+        with (
+            mock.patch(
+                "kanban.ai_config.service.resolve_and_pin",
+                new_callable=mock.AsyncMock,
+                return_value=ipaddress.ip_address("93.184.216.34"),
+            ),
+            mock.patch.object(httpx.AsyncClient, "get", side_effect=ok_models),
+        ):
+            probe_res = await probe_svc.probe_provider(
+                provider_kind="openai",
+                config_id=cfg.id,
+                preloaded_config=preloaded_row,
+                rls_context=rt_ctx,
+            )
+        assert probe_res["ok"] is True
+        assert probe_res["models"] == ["gpt-4o"]
+
+        # 6. Build secret read-only context preserves _deny_all_workspaces=True
+        deny_ws_ctx = RLSContext(
+            principal_id=rt_pid,
+            workspace_id=ws_id,
+            credential_workspaces=frozenset(),
+            credential_projects=frozenset(),
+        )
+        ro_ctx = service._build_secret_read_only_context(deny_ws_ctx)  # noqa: SLF001
+        assert ro_ctx.read_only is True
+        assert getattr(ro_ctx, "_deny_all_workspaces", False) is True
+        assert getattr(ro_ctx, "_deny_all_projects", False) is True
+    finally:
+        await rt_engine.dispose()

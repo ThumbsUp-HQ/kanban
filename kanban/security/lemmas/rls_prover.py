@@ -152,7 +152,7 @@ __all__ = [
 
 PGRLS_REPORT_SCHEMA_VERSION: Final[str] = "kb-pgrls-audit/v1"
 _APP_TARGET_ROLES: Final[frozenset[str]] = frozenset(
-    {"public", "kanban_app", "app_rls_reader", "kanban_relay"}
+    {"public", "kanban_app", "app_rls_reader", "kanban_relay", "kanban_agent_runtime"}
 )
 _ISOLATED_OWNER_ROLES: Final[frozenset[str]] = frozenset({"kb_auth_owner", "kb_infra_owner"})
 _PRIVILEGED_VIEW_OWNERS: Final[frozenset[str]] = frozenset(
@@ -183,17 +183,26 @@ _ALL_REQUIRED_DB_ROLES: Final[tuple[str, ...]] = (
     "kanban_app",
     "app_rls_reader",
     "kanban_relay",
+    "kanban_agent_runtime",
     "kb_auth_owner",
     "kb_infra_owner",
     "kanban_migrator",
 )
 _NON_BYPASS_DB_ROLES: Final[frozenset[str]] = frozenset(
-    {"kanban_app", "app_rls_reader", "kanban_relay", "kb_auth_owner", "kb_infra_owner"}
+    {
+        "kanban_app",
+        "app_rls_reader",
+        "kanban_relay",
+        "kanban_agent_runtime",
+        "kb_auth_owner",
+        "kb_infra_owner",
+    }
 )
 _ALLOWED_ROLE_MEMBERSHIPS: Final[dict[str, frozenset[str]]] = {
     "kanban_app": frozenset({"app_rls_reader"}),
     "app_rls_reader": frozenset(),
     "kanban_relay": frozenset(),
+    "kanban_agent_runtime": frozenset(),
     "kb_auth_owner": frozenset(),
     "kb_infra_owner": frozenset(),
 }
@@ -1612,6 +1621,13 @@ def _evaluate_single_table(
         )
 
     relay_privs: tuple[str, ...] = getattr(table, "kanban_relay_privileges", ())
+    ag_rt_privs: tuple[str, ...] = getattr(table, "kanban_agent_runtime_privileges", ())
+    if ag_rt_privs:
+        verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+        reasons.append(
+            "secret-unwrap role kanban_agent_runtime holds forbidden table privilege(s): "
+            f"{list(ag_rt_privs)}"
+        )
     app_policies = [p for p in effective_policies if set(p.roles) & _APP_TARGET_ROLES]
     restrictive_policies = [p for p in app_policies if not p.permissive]
     permissive_policies = [p for p in app_policies if p.permissive]
@@ -1640,6 +1656,7 @@ def _evaluate_single_table(
         and not table.kanban_app_privileges
         and not table.app_rls_reader_privileges
         and not relay_privs
+        and not ag_rt_privs
     )
     if is_isolated_owner:
         if permissive_policies and not has_restrictive:
@@ -1778,6 +1795,34 @@ def _audit_secdef_secret_exposure(fn: _SecDefSnapshotProto, sig: str) -> list[st
     return violations
 
 
+def _audit_secdef_single_fn(
+    fn: _SecDefSnapshotProto,
+) -> tuple[RlsVerdict, list[str]]:
+    verdict = RlsVerdict.PROVEN
+    violations: list[str] = []
+    sig = f"{fn.schema_name}.{fn.func_name}({fn.identity_args})"
+    if not fn.pinned_search_path:
+        violations.append(f"{sig}: missing safe pinned search_path")
+        verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+    if fn.public_can_execute:
+        violations.append(f"{sig}: PUBLIC retains EXECUTE privilege")
+        verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+    secret_violations = _audit_secdef_secret_exposure(fn, sig)
+    if secret_violations:
+        violations.extend(secret_violations)
+        verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+    exec_roles = set(getattr(fn, "execute_roles", ()))
+    if "kanban_agent_runtime" in exec_roles and (fn.schema_name, fn.func_name) != (
+        "public",
+        "ai_provider_secret",
+    ):
+        violations.append(
+            f"{sig}: secret-unwrap role kanban_agent_runtime granted unexpected EXECUTE"
+        )
+        verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+    return verdict, violations
+
+
 def _audit_secdef_and_views(
     snapshot: _CatalogSnapshotProto,
 ) -> tuple[RlsVerdict, list[str], list[str]]:
@@ -1785,17 +1830,9 @@ def _audit_secdef_and_views(
     secdef_violations: list[str] = []
     view_violations: list[str] = []
     for fn in snapshot.security_definer_functions:
-        sig = f"{fn.schema_name}.{fn.func_name}({fn.identity_args})"
-        if not fn.pinned_search_path:
-            secdef_violations.append(f"{sig}: missing safe pinned search_path")
-            verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
-        if fn.public_can_execute:
-            secdef_violations.append(f"{sig}: PUBLIC retains EXECUTE privilege")
-            verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
-        secret_violations = _audit_secdef_secret_exposure(fn, sig)
-        if secret_violations:
-            secdef_violations.extend(secret_violations)
-            verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+        fn_verdict, fn_violations = _audit_secdef_single_fn(fn)
+        secdef_violations.extend(fn_violations)
+        verdict = _worst_verdict(verdict, fn_verdict)
 
     for vw in snapshot.views:
         if not vw.app_accessible:
@@ -2392,7 +2429,7 @@ async def _run_savepoint_equivalence_probes(
         await session.begin()
 
     cur_role = str((await session.execute(text("SELECT current_user"))).scalar_one())
-    if cur_role in ("kanban_app", "app_rls_reader", "kanban_relay"):
+    if cur_role in ("kanban_app", "app_rls_reader", "kanban_relay", "kanban_agent_runtime"):
         msg = (
             "Live --equivalence probes require KANBAN_MIGRATOR_DATABASE_URL or superuser DSN "
             "(use --no-equivalence for read-only catalog inspection under runtime roles)."

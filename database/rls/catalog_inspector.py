@@ -48,6 +48,7 @@ AUDITED_DB_ROLES: Final[tuple[str, ...]] = (
     "kanban_app",
     "app_rls_reader",
     "kanban_relay",
+    "kanban_agent_runtime",
     "kb_auth_owner",
     "kb_infra_owner",
     "kanban_migrator",
@@ -200,6 +201,7 @@ class RlsTableSnapshot:
     app_rls_reader_privileges: tuple[str, ...]
     policies: tuple[RlsPolicyEntry, ...]
     kanban_relay_privileges: tuple[str, ...] = ()
+    kanban_agent_runtime_privileges: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -594,7 +596,23 @@ SELECT
     has_table_privilege('kanban_relay', c.oid, 'SELECT') AS rel_sel,
     has_table_privilege('kanban_relay', c.oid, 'INSERT') AS rel_ins,
     has_table_privilege('kanban_relay', c.oid, 'UPDATE') AS rel_upd,
-    has_table_privilege('kanban_relay', c.oid, 'DELETE') AS rel_del
+    has_table_privilege('kanban_relay', c.oid, 'DELETE') AS rel_del,
+    CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime')
+         THEN has_table_privilege('kanban_agent_runtime', c.oid, 'SELECT')
+         ELSE FALSE
+    END AS ag_rt_sel,
+    CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime')
+         THEN has_table_privilege('kanban_agent_runtime', c.oid, 'INSERT')
+         ELSE FALSE
+    END AS ag_rt_ins,
+    CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime')
+         THEN has_table_privilege('kanban_agent_runtime', c.oid, 'UPDATE')
+         ELSE FALSE
+    END AS ag_rt_upd,
+    CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime')
+         THEN has_table_privilege('kanban_agent_runtime', c.oid, 'DELETE')
+         ELSE FALSE
+    END AS ag_rt_del
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 LEFT JOIN pg_inherits inh ON inh.inhrelid = c.oid
@@ -644,6 +662,7 @@ WHERE r.rolname IN (
     'kanban_app',
     'app_rls_reader',
     'kanban_relay',
+    'kanban_agent_runtime',
     'kb_auth_owner',
     'kb_infra_owner',
     'kanban_migrator'
@@ -667,6 +686,10 @@ SELECT
     has_function_privilege('kanban_app', p.oid, 'EXECUTE') AS exec_kanban_app,
     has_function_privilege('app_rls_reader', p.oid, 'EXECUTE') AS exec_app_rls_reader,
     has_function_privilege('kanban_relay', p.oid, 'EXECUTE') AS exec_kanban_relay,
+    CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime')
+         THEN has_function_privilege('kanban_agent_runtime', p.oid, 'EXECUTE')
+         ELSE FALSE
+    END AS exec_kanban_agent_runtime,
     has_function_privilege('kb_auth_owner', p.oid, 'EXECUTE') AS exec_kb_auth_owner,
     has_function_privilege('kb_infra_owner', p.oid, 'EXECUTE') AS exec_kb_infra_owner,
     has_function_privilege('kanban_migrator', p.oid, 'EXECUTE') AS exec_kanban_migrator
@@ -702,6 +725,10 @@ SELECT
         has_table_privilege('kanban_app', c.oid, 'SELECT')
         OR has_table_privilege('app_rls_reader', c.oid, 'SELECT')
         OR has_table_privilege('kanban_relay', c.oid, 'SELECT')
+        OR (
+            EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime')
+            AND has_table_privilege('kanban_agent_runtime', c.oid, 'SELECT')
+        )
     ) AS app_accessible
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -784,6 +811,7 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
                 app_rls_reader_privileges=_collect_privs(row_dict, "rdr"),
                 policies=tuple(policies_by_table.get(tbl_name, ())),
                 kanban_relay_privileges=_collect_privs(row_dict, "rel"),
+                kanban_agent_runtime_privileges=_collect_privs(row_dict, "ag_rt"),
             )
         )
 

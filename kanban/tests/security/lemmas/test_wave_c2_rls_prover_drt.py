@@ -81,6 +81,14 @@ def _clean_six_roles() -> tuple[RlsRoleSnapshot, ...]:
             member_of=(),
         ),
         RlsRoleSnapshot(
+            role_name="kanban_agent_runtime",
+            is_superuser=False,
+            can_bypass_rls=False,
+            can_create_role=False,
+            can_create_db=False,
+            member_of=(),
+        ),
+        RlsRoleSnapshot(
             role_name="kb_auth_owner",
             is_superuser=False,
             can_bypass_rls=False,
@@ -670,8 +678,8 @@ def test_attachments_capability_gating_and_p6_62_view_bit_symmetry() -> None:
 
 
 def test_six_roles_reader_write_privs_grandparent_partitions_views_and_secret_secdefs() -> None:
-    """Verify 6-role invariants, reader write leaks, 3-level partitions, views, and secret RPCs."""
-    assert len(AUDITED_DB_ROLES) == 6
+    """Verify 7-role invariants, reader write leaks, 3-level partitions, views, and secret RPCs."""
+    assert len(AUDITED_DB_ROLES) == 7
 
     # 1. Role audit catches kb_auth_owner bypassrls & kanban_migrator superuser/host membership
     mutated_roles = tuple(
@@ -879,6 +887,40 @@ def test_six_roles_reader_write_privs_grandparent_partitions_views_and_secret_se
     )
     assert secdef_rep.overall_verdict == RlsVerdict.LEAK
     assert len(secdef_rep.secdef_violations) >= 4
+
+    # 7. kanban_agent_runtime granted direct table SELECT or unexpected SECDEF EXECUTE -> LEAK!
+    rt_tbl = replace(
+        _make_base_table("widgets", policies=valid_pols),
+        kanban_agent_runtime_privileges=("SELECT",),
+    )
+    _, rt_tbl_verdict, rt_tbl_reasons = _eval_single_table(rt_tbl)
+    assert rt_tbl_verdict == RlsVerdict.LEAK
+    assert any("kanban_agent_runtime" in r for r in rt_tbl_reasons)
+
+    rt_secdef_rep = evaluate_catalog_snapshot(
+        RlsCatalogSnapshot(
+            tables=(),
+            roles=_clean_six_roles(),
+            security_definer_functions=(
+                SecurityDefinerFuncSnapshot(
+                    schema_name="kb_auth",
+                    func_name="unexpected_rt_rpc",
+                    identity_args="",
+                    owner_role="kb_auth_owner",
+                    is_trigger=False,
+                    proconfig=("search_path=pg_catalog, public",),
+                    pinned_search_path=True,
+                    public_can_execute=False,
+                    execute_roles=("kanban_agent_runtime",),
+                    return_columns=("id",),
+                    secret_return_columns=(),
+                    prosrc_has_auth_guard=True,
+                ),
+            ),
+            views=(),
+        )
+    )
+    assert rt_secdef_rep.overall_verdict == RlsVerdict.LEAK
 
     failed_probe_rep = RlsEquivalenceReport(
         overall_verdict=RlsVerdict.LEAK,

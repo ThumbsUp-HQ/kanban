@@ -16,6 +16,7 @@ from database.dsn import SecretFileError
 from database.session import RLSRoleViolationError, RLSSessionFactory
 from kanban.api.v1.oauth import OAuth2Error
 from kanban.app import (
+    _bootstrap_agent_runtime_state,
     _bootstrap_runtime_state,
     _mount_mcp_surfaces,
     _run_startup_checks,
@@ -503,3 +504,121 @@ def test_resolve_valkey_url_and_dedicated_relay_engine(test_settings: Settings) 
             is None
         )
         assert "RuntimeError" in (app_ded.state.outbox_relay_error or "")
+
+
+def test_settings_agent_runtime_database_url(
+    test_settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify Settings loads agent_runtime_database_url and masks secrets in repr()."""
+    monkeypatch.setenv(
+        "KB_AGENT_RUNTIME_DATABASE_URL",
+        "postgresql+asyncpg://kanban_agent_runtime:secretpw922@pg:5432/kanban",
+    )
+    s_env = Settings(web_dist=test_settings.web_dist, deployment_mode="production")
+    assert (
+        s_env.agent_runtime_database_url
+        == "postgresql+asyncpg://kanban_agent_runtime:secretpw922@pg:5432/kanban"
+    )
+    assert "secretpw922" not in repr(s_env)
+
+    monkeypatch.delenv("KB_AGENT_RUNTIME_DATABASE_URL", raising=False)
+    pw_file = tmp_path / "rt_pw.txt"
+    pw_file.write_text("filepw922\n", encoding="utf-8")
+    pw_file.chmod(0o600)
+    monkeypatch.setenv("KANBAN_DB_HOST", "pg")
+    monkeypatch.setenv("KANBAN_AGENT_RUNTIME_PASSWORD_FILE", str(pw_file))
+    s_file = Settings(web_dist=test_settings.web_dist, deployment_mode="production")
+    assert s_file.agent_runtime_database_url is not None
+    assert "filepw922" in s_file.agent_runtime_database_url
+    assert "filepw922" not in repr(s_file)
+
+
+@pytest.mark.asyncio
+async def test_bootstrap_agent_runtime_state_and_startup_role_check(
+    test_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify isolated agent_runtime pool bootstrap, startup role check, and lifespan dispose."""
+    # 1. Unconfigured agent_runtime_database_url -> stays None
+    s_none = Settings(
+        web_dist=test_settings.web_dist,
+        deployment_mode="production",
+        database_url=None,
+        agent_runtime_database_url=None,
+    )
+    app_none = create_app(s_none)
+    _bootstrap_agent_runtime_state(app_none)
+    assert app_none.state.agent_runtime_engine is None
+    assert app_none.state.agent_runtime_session_factory is None
+
+    # 2. Configured agent_runtime_database_url -> builds engine + session_factory + checks role
+    monkeypatch.setenv("MASTER_KEK", "00" * 32)
+    monkeypatch.setenv("SESSION_HMAC_KEY", "11" * 32)
+    monkeypatch.setenv("KB_AUTH_PEPPER", "22" * 32)
+    s_rt = Settings(
+        web_dist=test_settings.web_dist,
+        deployment_mode="production",
+        database_url="postgresql+asyncpg://kanban_app:pw@localhost/kanban",
+        agent_runtime_database_url="postgresql+asyncpg://kanban_agent_runtime:pw@localhost/kanban",
+    )
+    app_rt = create_app(s_rt)
+
+    app_sf = _make_mock_session_factory()
+    app_sf.verify_non_bypass_role = AsyncMock()
+    app_rt.state.session_factory = app_sf
+
+    fake_rt_conn = AsyncMock()
+    fake_rt_res = MagicMock()
+    fake_rt_res.scalar_one.return_value = "kanban_agent_runtime"
+    fake_rt_conn.execute = AsyncMock(return_value=fake_rt_res)
+
+    class _RtConnCtx:
+        async def __aenter__(self) -> AsyncMock:
+            return fake_rt_conn
+
+        async def __aexit__(self, *args: object) -> None:
+            pass
+
+    fake_rt_engine = MagicMock()
+    fake_rt_engine.connect.return_value = _RtConnCtx()
+    fake_rt_engine.dispose = AsyncMock()
+    fake_rt_sf = MagicMock(spec=RLSSessionFactory)
+    fake_rt_sf.engine = fake_rt_engine
+    fake_rt_sf.verify_non_bypass_role = AsyncMock()
+
+    with patch("kanban.app.create_async_engine", return_value=fake_rt_engine) as mock_cae:
+        _bootstrap_agent_runtime_state(app_rt)
+        assert app_rt.state.agent_runtime_engine is fake_rt_engine
+        assert isinstance(app_rt.state.agent_runtime_session_factory, RLSSessionFactory)
+        assert mock_cae.call_args.kwargs["pool_size"] == 2
+        assert mock_cae.call_args.kwargs["max_overflow"] == 2
+        assert _bootstrap_agent_runtime_state(app_rt) is None
+
+    app_rt.state.agent_runtime_session_factory = fake_rt_sf
+    with (
+        patch("kanban.app.verify_schema_head", new_callable=AsyncMock),
+        patch("kanban.app._seed_achievement_catalog_on_startup", new_callable=AsyncMock),
+        patch("kanban.app.mint_setup_token_if_uninitialized", new_callable=AsyncMock),
+    ):
+        await _run_startup_checks(app_rt, app_sf)
+        fake_rt_sf.verify_non_bypass_role.assert_awaited_once()
+        fake_rt_conn.execute.assert_awaited()
+
+        # Wrong role triggers RLSRoleViolationError
+        fake_rt_res.scalar_one.return_value = "kanban_app"
+        with pytest.raises(
+            RLSRoleViolationError, match="must connect strictly as 'kanban_agent_runtime'"
+        ):
+            await _run_startup_checks(app_rt, app_sf)
+
+    # Lifespan disposes agent_runtime_engine on exit
+    fake_rt_res.scalar_one.return_value = "kanban_agent_runtime"
+    with (
+        patch("kanban.app._bootstrap_runtime_state", return_value=None),
+        patch("kanban.app._bootstrap_agent_runtime_state", return_value=None),
+        patch("kanban.app._run_startup_checks", new=AsyncMock()),
+    ):
+        app_life = create_app(s_rt)
+        app_life.state._owned_agent_runtime_engine = fake_rt_engine  # noqa: SLF001
+        async with lifespan(app_life):
+            pass
+    fake_rt_engine.dispose.assert_awaited_once()

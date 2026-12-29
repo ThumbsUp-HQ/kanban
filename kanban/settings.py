@@ -171,6 +171,15 @@ class Settings(BaseSettings):
             "DATABASE_URL",
         ),
     )
+    agent_runtime_database_url: str | None = Field(
+        default=None,
+        repr=False,
+        validation_alias=AliasChoices(
+            "KANBAN_AGENT_RUNTIME_DATABASE_URL",
+            "KB_AGENT_RUNTIME_DATABASE_URL",
+            "agent_runtime_database_url",
+        ),
+    )
     valkey_url: str | None = Field(
         default=None,
         repr=False,
@@ -560,6 +569,10 @@ class Settings(BaseSettings):
             )
             if file_dsn is not None:
                 object.__setattr__(self, "database_url", file_dsn)
+        if "agent_runtime_database_url" not in self.model_fields_set:
+            agent_rt_dsn = _database_dsn_module().resolve_agent_runtime_database_dsn()
+            if agent_rt_dsn is not None:
+                object.__setattr__(self, "agent_runtime_database_url", agent_rt_dsn)
         if "valkey_url" not in self.model_fields_set:
             acl_url = _database_dsn_module().resolve_valkey_url_from_acl_file()
             if acl_url is not None:
