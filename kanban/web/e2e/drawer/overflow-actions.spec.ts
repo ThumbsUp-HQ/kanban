@@ -373,18 +373,20 @@ test.describe('Ticket Header & Overflow Actions E2E & Visual Proofs (KB-P3-43)',
 
     // Blast radius summary counts
     const summaryText = page.locator('[data-testid="blast-radius-summary-text"]');
-    await expect(summaryText).toContainText('2 sub-issues unparented, 3 inbound object_links flagged');
+    await expect(summaryText).toContainText(
+      '2 child work items unparented, 3 inbound links will be flagged',
+    );
 
     // Soft-trash retention notice
     const retentionNotice = page.locator('[data-testid="soft-trash-retention-notice"]');
     await expect(retentionNotice).toHaveText(
-      'Moved to trash for 30 days before permanent audited purge.',
+      'Items stay in Trash for 30 days before permanent audited purge.',
     );
 
     // Destructive confirm button
     const confirmBtn = page.locator('[data-testid="confirm-delete-btn"]');
     await expect(confirmBtn).toBeVisible();
-    await expect(confirmBtn).toContainText('Move KAN-142 to trash');
+    await expect(confirmBtn).toContainText('Move KAN-142 to Trash');
 
     await annotatedScreenshot(page, testInfo, {
       name: '05-delete-blast-radius-modal',

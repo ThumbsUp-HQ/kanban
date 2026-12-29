@@ -56,7 +56,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
       outbound_links: 1,
       comments: 5,
       attachments: 2,
-      summary_text: '2 sub-issues unparented, 3 inbound object_links flagged',
+      summary_text: '2 child work items unparented, 3 inbound links will be flagged',
       blast_hash: '5e1c000000000000000000000000000000000000000000000000000000000001',
       retention_days: 30,
     });
@@ -71,10 +71,13 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
     renderComponent({ open: true, onClose });
 
     const summaryText = await screen.findByTestId('blast-radius-summary-text');
-    expect(summaryText.textContent).toContain('2 sub-issues unparented, 3 inbound object_links flagged');
+    expect(summaryText.textContent).toContain(
+      '2 child work items unparented, 3 inbound links will be flagged',
+    );
+    expect(summaryText.textContent).not.toContain('object_link');
 
     expect(screen.getByTestId('soft-trash-retention-notice').textContent).toContain(
-      'Moved to trash for 30 days before permanent audited purge.',
+      'Items stay in Trash for 30 days before permanent audited purge.',
     );
 
     const deleteBtn = screen.getByTestId('confirm-delete-btn');
@@ -86,7 +89,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
         '5e1c000000000000000000000000000000000000000000000000000000000001',
       );
       expect(announceSpy).toHaveBeenCalledWith(
-        'KAN-142 moved to trash (restorable for 30 days)',
+        'KAN-142 moved to Trash (restorable for 30 days)',
       );
       expect(onClose).toHaveBeenCalled();
     });
@@ -100,7 +103,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
       outbound_links: 1,
       comments: 5,
       attachments: 2,
-      summary_text: '2 sub-issues unparented, 3 inbound object_links flagged',
+      summary_text: '2 child work items unparented, 3 inbound links will be flagged',
       blast_hash: 'hash-initial',
       retention_days: 30,
     });
@@ -112,7 +115,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
       outbound_links: 1,
       comments: 5,
       attachments: 2,
-      summary_text: '2 sub-issues unparented, 4 inbound object_links flagged',
+      summary_text: '2 child work items unparented, 4 inbound links will be flagged',
       blast_hash: 'hash-updated',
       retention_days: 30,
     };
@@ -145,7 +148,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
         'Blast radius changed since you opened this dialog. Review the updated counts and confirm again.',
       );
       expect(screen.getByTestId('blast-radius-summary-text').textContent).toContain(
-        '4 inbound object_links flagged',
+        '4 inbound links will be flagged',
       );
       expect(onClose).not.toHaveBeenCalled();
     });
@@ -167,7 +170,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
       outbound_links: 0,
       comments: 0,
       attachments: 0,
-      summary_text: '0 sub-issues unparented, 0 inbound object_links flagged',
+      summary_text: '0 child work items unparented, 0 inbound links will be flagged',
       blast_hash: 'hash-full',
       retention_days: 14,
     });
@@ -234,7 +237,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
       outbound_links: 0,
       comments: 0,
       attachments: 0,
-      summary_text: '0 sub-issues unparented, 0 inbound object_links flagged',
+      summary_text: '0 child work items unparented, 0 inbound links will be flagged',
       blast_hash: 'hash-0',
       retention_days: 30,
     });
@@ -269,7 +272,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
       outbound_links: 0,
       comments: 0,
       attachments: 0,
-      summary_text: '1 sub-issue unparented',
+      summary_text: '1 child work item unparented, 1 inbound link will be flagged',
       blast_hash: 'hash-test',
       retention_days: 14,
     });
@@ -289,7 +292,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
     fireEvent.click(deleteBtn);
 
     await waitFor(() => {
-      expect(deleteBtn.textContent).toBe('Moving to trash...');
+      expect(deleteBtn.textContent).toBe('Moving to Trash...');
       expect((deleteBtn as HTMLButtonElement).disabled).toBe(true);
     });
 
@@ -391,7 +394,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('blast-radius-summary-text').textContent).toContain(
-        '9 sub-issues unparented, 8 inbound object_links flagged',
+        '9 child work items unparented, 8 inbound links will be flagged',
       );
     });
   });
@@ -424,14 +427,95 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
     });
   });
 
-  it('renders loading state when preview is loading', () => {
+  it('renders Counting... loading state instead of 0 comments when preview is loading', () => {
     vi.spyOn(actionsApi, 'fetchDeletePreview').mockReturnValue(new Promise<never>(() => {
       // Intentionally pending
     }));
     const onClose = vi.fn();
     renderComponent({ open: true, onClose });
 
-    expect(screen.getByText('Calculating blast radius...')).toBeDefined();
+    expect(screen.getByTestId('blast-radius-loading').textContent).toBe('Counting...');
+    expect(screen.queryByText('0 comments')).toBeNull();
+    expect(screen.queryByText(/0 child work items/)).toBeNull();
+  });
+
+  it('renders Counts unavailable instead of 0 fallback when preview request fails', async () => {
+    vi.spyOn(actionsApi, 'fetchDeletePreview').mockRejectedValue(new Error('network error'));
+    const onClose = vi.fn();
+    renderComponent({ open: true, onClose });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('blast-radius-loading').textContent).toBe('Counts unavailable');
+    });
+    expect(screen.queryByText('0 comments')).toBeNull();
+  });
+
+  it('uses singular grammar for 1 comment, 1 child work item, 1 inbound/outbound link, and 1 attachment with zero DB jargon', async () => {
+    vi.spyOn(actionsApi, 'fetchDeletePreview').mockResolvedValue({
+      issue_key: 'KAN-142',
+      sub_issues_unparented: 1,
+      inbound_links_flagged: 1,
+      outbound_links: 1,
+      comments: 1,
+      attachments: 1,
+      summary_text: '1 child work item unparented, 1 inbound link will be flagged',
+      blast_hash: 'hash-singular',
+      retention_days: 30,
+    });
+    const onClose = vi.fn();
+    renderComponent({ open: true, onClose });
+
+    const summary = await screen.findByTestId('blast-radius-summary-text');
+    expect(summary.textContent).toBe(
+      '1 child work item unparented, 1 inbound link will be flagged',
+    );
+
+    const modal = screen.getByTestId('delete-blast-radius-modal');
+    expect(modal.textContent).toContain('1 outbound link');
+    expect(modal.textContent).not.toContain('1 outbound links');
+    expect(modal.textContent).toContain('1 comment');
+    expect(modal.textContent).not.toContain('1 comments');
+    expect(modal.textContent).toContain('1 attachment');
+    expect(modal.textContent).not.toContain('1 attachments');
+    expect(modal.textContent).not.toContain('object_link');
+    expect(modal.textContent).not.toContain('sub-issue');
+  });
+
+  it('renders consistent Trash casing and [Cancel] [Move <KEY> to Trash] button order for multi-item blast radius', async () => {
+    vi.spyOn(actionsApi, 'fetchDeletePreview').mockResolvedValue({
+      issue_key: 'KAN-142',
+      sub_issues_unparented: 2,
+      inbound_links_flagged: 2,
+      outbound_links: 3,
+      comments: 2,
+      attachments: 0,
+      summary_text: '2 child work items unparented, 2 inbound links will be flagged',
+      blast_hash: 'hash-edge-casing',
+      retention_days: 30,
+    });
+    const onClose = vi.fn();
+    renderComponent({ open: true, onClose });
+
+    await screen.findByTestId('blast-radius-summary-text');
+
+    expect(screen.getByRole('heading', { name: 'Move KAN-142 to Trash?' })).toBeDefined();
+    expect(screen.getByTestId('soft-trash-retention-notice').textContent).toBe(
+      'Items stay in Trash for 30 days before permanent audited purge.',
+    );
+
+    const modal = screen.getByTestId('delete-blast-radius-modal');
+    expect(modal.textContent).toContain('2 child work items unparented, 2 inbound links will be flagged');
+    expect(modal.textContent).toContain('3 outbound links');
+    expect(modal.textContent).toContain('0 attachments');
+    expect(modal.textContent).not.toContain('object_link');
+
+    const actions = modal.querySelector('.modal-actions');
+    expect(actions).not.toBeNull();
+    const buttons = Array.from(actions?.querySelectorAll('button') ?? []);
+    expect(buttons.map((b) => b.textContent.trim())).toEqual([
+      'Cancel',
+      'Move KAN-142 to Trash',
+    ]);
   });
 
   describe('KAN-491 FieldHelpHint and close button standardization', () => {
@@ -475,17 +559,17 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
       const hintTrigger = screen.getByTestId('soft-trash-help-hint');
       expect(hintTrigger).toBeDefined();
       expect(hintTrigger.getAttribute('aria-label')).toBe(
-        'Learn about soft-trash retention and permanent cryptographic purge',
+        'Learn about Trash retention and permanent cryptographic purge',
       );
 
       fireEvent.click(hintTrigger);
 
       await waitFor(() => {
-        expect(screen.getByText('Soft-Trash Retention & Purge Policy')).toBeDefined();
+        expect(screen.getByText('Trash Retention & Purge Policy')).toBeDefined();
         expect(
-          screen.getByText(/Items moved to trash remain restorable by workspace administrators during the 30-day retention window/i),
+          screen.getByText(/Items moved to Trash remain restorable by workspace administrators during the 30-day retention window/i),
         ).toBeDefined();
-        expect(screen.getByText(/After 30 days, the item and all associated object links undergo a permanent cryptographic purge/i)).toBeDefined();
+        expect(screen.getByText(/After 30 days, the item and all associated links undergo a permanent cryptographic purge/i)).toBeDefined();
       });
 
       const docLink = screen.getByRole('link', { name: /more info/i });
@@ -562,7 +646,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
       fireEvent.click(deleteBtn);
 
       await waitFor(() => {
-        expect(announceSpy).toHaveBeenCalledWith('KAN-142 moved to trash (restorable for 30 days)');
+        expect(announceSpy).toHaveBeenCalledWith('KAN-142 moved to Trash (restorable for 30 days)');
       });
       unmount();
 

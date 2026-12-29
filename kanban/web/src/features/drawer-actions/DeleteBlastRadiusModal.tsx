@@ -76,7 +76,7 @@ export function DeleteBlastRadiusModal({
     onSuccess: () => {
       const activeBlast = currentBlast ?? previewData;
       const retention = activeBlast?.retention_days ?? 30;
-      announce(`${issue.key} moved to trash (restorable for ${String(retention)} days)`);
+      announce(`${issue.key} moved to Trash (restorable for ${String(retention)} days)`);
 
       void queryClient.invalidateQueries({ queryKey: qk.project(issue.project_key) });
       handleClose();
@@ -144,12 +144,6 @@ export function DeleteBlastRadiusModal({
   const blastHash = blast?.blast_hash ?? '';
   const retentionDays = blast?.retention_days ?? 30;
 
-  const subIssuesCount = blast ? blast.sub_issues_unparented : 0;
-  const inboundCount = blast ? blast.inbound_links_flagged : 0;
-  const outboundCount = blast ? blast.outbound_links : 0;
-  const commentsCount = blast ? blast.comments : 0;
-  const attachmentsCount = blast ? blast.attachments : 0;
-
   function handleConfirmDelete(e: React.SyntheticEvent): void {
     e.preventDefault();
     deleteMutation.mutate(blastHash);
@@ -195,20 +189,34 @@ export function DeleteBlastRadiusModal({
         )}
 
         <div className="blast-radius-summary">
-          {isPreviewLoading && !blast ? (
-            <div className="copy-notice">Calculating blast radius...</div>
+          {!blast ? (
+            <div className="copy-notice" data-testid="blast-radius-loading">
+              {isPreviewLoading ? 'Counting...' : 'Counts unavailable'}
+            </div>
           ) : (
             <>
               <div className="blast-radius-text" data-testid="blast-radius-summary-text">
-                {subIssuesCount} sub-issues unparented,{' '}
-                {inboundCount} inbound object_links flagged
+                {blast.sub_issues_unparented}{' '}
+                {blast.sub_issues_unparented === 1 ? 'child work item' : 'child work items'}{' '}
+                unparented,{' '}
+                {blast.inbound_links_flagged}{' '}
+                {blast.inbound_links_flagged === 1 ? 'inbound link' : 'inbound links'}{' '}
+                will be flagged
               </div>
               <div className="blast-radius-counts">
-                <span>{outboundCount} outbound links</span>
+                <span>
+                  {blast.outbound_links}{' '}
+                  {blast.outbound_links === 1 ? 'outbound link' : 'outbound links'}
+                </span>
                 <span>•</span>
-                <span>{commentsCount} comments</span>
+                <span>
+                  {blast.comments} {blast.comments === 1 ? 'comment' : 'comments'}
+                </span>
                 <span>•</span>
-                <span>{attachmentsCount} attachments</span>
+                <span>
+                  {blast.attachments}{' '}
+                  {blast.attachments === 1 ? 'attachment' : 'attachments'}
+                </span>
               </div>
             </>
           )}
@@ -216,15 +224,15 @@ export function DeleteBlastRadiusModal({
 
         <div className="soft-trash-notice-row">
           <p className="soft-trash-notice" data-testid="soft-trash-retention-notice">
-            Moved to trash for {retentionDays} days before permanent audited purge.
+            Items stay in Trash for {retentionDays} days before permanent audited purge.
           </p>
           <FieldHelpHint
-            title="Soft-Trash Retention & Purge Policy"
-            summary={`Items moved to trash remain restorable by workspace administrators during the ${String(retentionDays)}-day retention window. After ${String(retentionDays)} days, the item and all associated object links undergo a permanent cryptographic purge.`}
+            title="Trash Retention & Purge Policy"
+            summary={`Items moved to Trash remain restorable by workspace administrators during the ${String(retentionDays)}-day retention window. After ${String(retentionDays)} days, the item and all associated links undergo a permanent cryptographic purge.`}
             defaultValue={`${String(retentionDays)} days`}
             docHref="/docs/ticket-screen-and-work-item-features#blast-radius-deletion-warning-modal"
             testId="soft-trash-help-hint"
-            ariaLabel="Learn about soft-trash retention and permanent cryptographic purge"
+            ariaLabel="Learn about Trash retention and permanent cryptographic purge"
           />
         </div>
 
@@ -244,7 +252,7 @@ export function DeleteBlastRadiusModal({
             disabled={isPreviewLoading || !blastHash || deleteMutation.isPending}
             data-testid="confirm-delete-btn"
           >
-            {deleteMutation.isPending ? 'Moving to trash...' : `Move ${issue.key} to trash`}
+            {deleteMutation.isPending ? 'Moving to Trash...' : `Move ${issue.key} to Trash`}
           </button>
         </div>
       </div>

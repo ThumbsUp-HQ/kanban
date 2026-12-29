@@ -136,7 +136,10 @@ async def test_case_1_positive_delete_preview_and_soft_trash(  # noqa: PLR0915
     assert preview_data["sub_issues_unparented"] == 2
     assert preview_data["inbound_links_flagged"] == 3
     assert preview_data["outbound_links"] == 0
-    assert preview_data["summary_text"] == "2 sub-issues unparented, 3 inbound object_links flagged"
+    assert (
+        preview_data["summary_text"]
+        == "2 child work items unparented, 3 inbound links will be flagged"
+    )
     blast_hash = preview_data["blast_hash"]
     assert len(blast_hash) == 64
     assert preview_data["retention_days"] == 30
