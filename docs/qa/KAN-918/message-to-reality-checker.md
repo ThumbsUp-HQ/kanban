@@ -1,6 +1,6 @@
 # KAN-918 Verification Handoff (Round 3)
 
-**Call `repo_read_file` in parallel on ONLY the 6 compact rows below so every DoD clause, SQL predicate, and all 4 integration test bodies are verified end-to-end in Turn-1.**
+**Call `repo_read_file` in parallel on the 6 compact rows below so every DoD clause, SQL predicate, and all 4 integration test bodies are verified end-to-end in Turn-1.**
 
 Ticket: `KAN-918`
 Branch: `feat/kan-918-r3`
@@ -22,7 +22,7 @@ Full scoped diff: `docs/qa/KAN-918/git-diff.patch` (`L1-L259`, zero `docs/qa/` h
 Specialist reviews: `docs/qa/KAN-918/api-specialist-review.md` and `docs/qa/KAN-918/ui-specialist-review.md` (`N/A - Non-UI Auth Policy Ticket`).
 
 <details>
-<summary>Manifest index only (do not open in Turn-1)</summary>
+<summary>Additional manifest paths</summary>
 
 - `kanban/auth/mfa/policy.py`
 - `kanban/api/v1/auth_mfa.py`

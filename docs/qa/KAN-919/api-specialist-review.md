@@ -3,12 +3,12 @@
 - **Ticket:** `KAN-919`
 - **Reviewer:** Backend Architect (read-only post-implementation review)
 - **Artifacts Reviewed:**
-  - `docs/qa/KAN-919/git-diff.patch` (`L1-L3230`, backend & frontend slices)
-  - `docs/qa/KAN-919/unit-test-results.txt` (`L1-L226`)
-  - `docs/qa/KAN-919/build-check.txt` (`L1-L50`)
-  - `docs/qa/KAN-919/message-to-reality-checker.md` (`L1-L31`)
-  - `kanban/services/realtime_outbox.py` (`L1-L720`)
-  - `kanban/workflows/async_gate.py` (`L100-L260`, `L575-L710`, `L1150-L1215`, `L1450-L1560`, `L1820-L2050`)
+  - `docs/qa/KAN-919/git-diff.patch` (commit-scoped diff, backend & frontend slices)
+  - `docs/qa/KAN-919/unit-test-results.txt` (`L1-L49`)
+  - `docs/qa/KAN-919/build-check.txt` (`L1-L53`)
+  - `docs/qa/KAN-919/message-to-reality-checker.md` (`L1-L27`)
+  - `kanban/services/realtime_outbox.py` (`L1-L733`)
+  - `kanban/workflows/async_gate.py` (`L100-L260`, `L575-L760`, `L1150-L1215`, `L1450-L1575`, `L1820-L2050`)
 
 ## Backend Contract & Security Verification
 
@@ -54,5 +54,7 @@
 - `unit-test-results.txt` reports branch coverage for `realtime_outbox.py` (`96%`) and runs `test_async_gate.py` (`19 passed`) without a separate `--cov` line for `async_gate.py`.
 
 ## Verdict
+
+Round 3 re-confirmation (`backend-architect`): confirmed explicit `WORK_COMPLETED` `verification_proof` compaction in `kanban/services/realtime_outbox.py:L697-L708`, the 6 literal `activity_event_type` kwargs in `kanban/workflows/async_gate.py` (`L745, L1178, L1296, L1560, L1907, L2025`), and `kanban/tests/realtime/test_board_activity_outbox_events.py:L722-L735`.
 
 APPROVED

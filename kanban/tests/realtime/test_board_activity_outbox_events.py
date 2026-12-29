@@ -718,6 +718,23 @@ async def test_realtime_outbox_unit_helpers_and_compaction_edges() -> None:
     assert params["payload"]["to_state_id"] == str(state_id)
     assert params["payload"]["to_state_name"] == "Done"
 
+    # Explicit WORK_COMPLETED verification_proof compaction branch
+    await handle_activity_event(
+        sess_im,
+        ActivityEnvelope(
+            activity_id=uuid.uuid4(),
+            workspace_id=uuid.uuid4(),
+            object_id=issue_id,
+            actor_principal_id=uid,
+            event_type=ActivityEventType.WORK_COMPLETED,
+            category=ActivityCategory.HISTORY,
+            payload={"verification_proof": {"summary": "x" * 9000, "items": list(range(10))}},
+        ),
+    )
+    vp_params = sess_im.execute.call_args_list[-1][0][0].compile().params
+    assert vp_params["payload"]["truncated"] is True
+    assert _serialized_ascii_len(vp_params["payload"]) <= MAX_PAYLOAD_BYTES
+
     # Sticky, purged, and project lookup helpers
     sess_helpers = AsyncMock()
     sess_helpers.identity_map = {}

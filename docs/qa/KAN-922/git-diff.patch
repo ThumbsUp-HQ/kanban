@@ -167,10 +167,114 @@ index c8dd79a20..f7c880fa1 100644
      # Default 5-network Compose mode: DATABASE_URL unset -> HTTP internal service dispatch
      api_base_url = explicit_api_url or os.environ.get("KANBAN_API_BASE_URL", DEFAULT_API_BASE_URL)
 diff --git a/agent/gates/runner.py b/agent/gates/runner.py
-index 9b372909c..de87a0091 100644
+index 9b372909c..e2b5c347e 100644
 --- a/agent/gates/runner.py
 +++ b/agent/gates/runner.py
-@@ -706,9 +706,11 @@ class GateWorkerRunner:
+@@ -647,7 +647,8 @@ async def _load_latest_verification_proof(
+     session: Any,  # noqa: ANN401
+     issue_id: uuid.UUID,
+ ) -> dict[str, Any] | None:
+-    """Load the latest WORK_COMPLETED verification_proof payload for an issue, if any."""
++    """Load the pending or latest WORK_COMPLETED verification_proof payload for an issue."""
++    act_proof: dict[str, Any] | None = None
+     try:
+         res = await session.execute(
+             select(ActivityRecord)
+@@ -655,42 +656,67 @@ async def _load_latest_verification_proof(
+                 ActivityRecord.object_id == issue_id,
+                 ActivityRecord.event_type == "WORK_COMPLETED",
+             )
+-            .order_by(ActivityRecord.recorded_at.desc())
++            .order_by(ActivityRecord.recorded_at.desc(), ActivityRecord.chain_seq.desc())
+             .limit(1)
+         )
+         row = res.scalar_one_or_none()
+     except Exception as exc:  # noqa: BLE001
+         logger.debug("Could not load WORK_COMPLETED proof for issue %s: %s", issue_id, exc)
+-        return None
++        row = None
+ 
+-    if row is None or (
+-        not isinstance(row, ActivityRecord) and getattr(row, "event_type", None) != "WORK_COMPLETED"
++    if row is not None and (
++        isinstance(row, ActivityRecord) or getattr(row, "event_type", None) == "WORK_COMPLETED"
+     ):
+-        return None
++        payload: object
++        if getattr(row, "encryption_ver", 0) == 1:
++            try:
++                from database.models.activity_key import ActivityRecordKey  # noqa: PLC0415
++                from kanban.services.crypto_shred import unwrap_activity_payload  # noqa: PLC0415
+ 
+-    payload: object
+-    if getattr(row, "encryption_ver", 0) == 1:
+-        try:
+-            from database.models.activity_key import ActivityRecordKey  # noqa: PLC0415
+-            from kanban.services.crypto_shred import unwrap_activity_payload  # noqa: PLC0415
++                key_row = (
++                    await session.execute(
++                        select(ActivityRecordKey).where(ActivityRecordKey.activity_id == row.id)
++                    )
++                ).scalar_one_or_none()
++                payload = unwrap_activity_payload(row, key_row)
++            except Exception as exc:  # noqa: BLE001
++                logger.debug("Could not unwrap encrypted WORK_COMPLETED payload: %s", exc)
++                payload = None
++        else:
++            payload = getattr(row, "payload", None)
+ 
+-            key_row = (
+-                await session.execute(
+-                    select(ActivityRecordKey).where(ActivityRecordKey.activity_id == row.id)
+-                )
+-            ).scalar_one_or_none()
+-            payload = unwrap_activity_payload(row, key_row)
+-        except Exception as exc:  # noqa: BLE001
+-            logger.debug("Could not unwrap encrypted WORK_COMPLETED payload: %s", exc)
+-            return None
+-    else:
+-        payload = getattr(row, "payload", None)
++        if isinstance(payload, dict) and any(
++            k in payload for k in ("artifacts", "reality_checker", "qa_dir")
++        ):
++            act_proof = dict(payload)
+ 
+-    if isinstance(payload, dict) and any(
+-        k in payload for k in ("artifacts", "reality_checker", "qa_dir")
+-    ):
+-        return dict(payload)
+-    return None
++    try:
++        exec_res = await session.execute(
++            select(WorkflowTransitionExecution)
++            .where(
++                WorkflowTransitionExecution.issue_id == issue_id,
++                WorkflowTransitionExecution.status == "pending_async",
++            )
++            .order_by(WorkflowTransitionExecution.created_at.desc())
++            .limit(1)
++        )
++        pending_exec = exec_res.scalar_one_or_none()
++        if pending_exec is not None and (
++            isinstance(pending_exec, WorkflowTransitionExecution)
++            or hasattr(pending_exec, "verdict_json")
++        ):
++            verdict = getattr(pending_exec, "verdict_json", None)
++            if isinstance(verdict, dict) and verdict.get("pending_complete_work"):
++                vp = verdict.get("verification_proof")
++                if isinstance(vp, dict) and any(
++                    k in vp for k in ("artifacts", "reality_checker", "qa_dir")
++                ):
++                    return dict(vp)
++                return None
++    except Exception as exc:  # noqa: BLE001
++        logger.debug("Could not check pending_complete_work proof for issue %s: %s", issue_id, exc)
++
++    return act_proof
+ 
+ 
+ class GateWorkerRunner:
+@@ -706,9 +732,11 @@ class GateWorkerRunner:
          worker_id: str | None = None,
          heartbeat_interval_s: float = 20.0,
          lease_ttl_s: float = 60.0,
@@ -182,7 +286,7 @@ index 9b372909c..de87a0091 100644
          self.registry = harness_registry or HarnessRegistry()
          self.poll_interval_s = poll_interval_s
          self.workspace_id = workspace_id
-@@ -759,6 +761,14 @@ class GateWorkerRunner:
+@@ -759,6 +787,14 @@ class GateWorkerRunner:
                          row = res.first()
                          if row is not None:
                              admin_pid = row[0]
@@ -197,7 +301,7 @@ index 9b372909c..de87a0091 100644
              except Exception as exc:  # noqa: BLE001
                  logger.debug("Could not resolve workspace/admin from DB: %s", exc)
  
-@@ -1199,9 +1209,39 @@ class GateWorkerRunner:
+@@ -1199,9 +1235,39 @@ class GateWorkerRunner:
                          if has_wrapped_key:
                              from kanban.ai_config.service import AIProviderConfigService  # noqa: PLC0415
  
@@ -239,7 +343,7 @@ index 9b372909c..de87a0091 100644
                                  api_key_str = key_bytes.decode("utf-8")
                              except Exception as unwrap_err:  # noqa: BLE001
                                  logger.warning(
-@@ -1209,6 +1249,10 @@ class GateWorkerRunner:
+@@ -1209,6 +1275,10 @@ class GateWorkerRunner:
                                      provider_row.id,
                                      unwrap_err,
                                  )
@@ -250,7 +354,7 @@ index 9b372909c..de87a0091 100644
  
                          from pydantic import HttpUrl, SecretStr  # noqa: PLC0415
  
-@@ -1672,16 +1716,22 @@ async def start_gate_worker(
+@@ -1672,16 +1742,22 @@ async def start_gate_worker(
      session_target: RLSSessionFactory | None = None,
      workspace_id: uuid.UUID | None = None,
      admin_principal_id: uuid.UUID | None = None,
@@ -368,10 +472,59 @@ index 664395e46..db8ebddfa 100644
 +    fake_app_engine.dispose.assert_awaited_once()
 +    fake_rt_engine.dispose.assert_awaited_once()
 diff --git a/agent/tests/gates/test_gate_runner.py b/agent/tests/gates/test_gate_runner.py
-index d45d3742b..2ab6fa185 100644
+index d45d3742b..49a6fa887 100644
 --- a/agent/tests/gates/test_gate_runner.py
 +++ b/agent/tests/gates/test_gate_runner.py
-@@ -1379,3 +1379,140 @@ async def test_worker_helpers_and_payload_proof_fallback() -> None:
+@@ -1279,6 +1279,48 @@ async def test_load_latest_verification_proof_edge_branches() -> None:
+         assert await _load_latest_verification_proof(sess_enc, uid) is None
+ 
+ 
++@pytest.mark.asyncio
++async def test_load_latest_verification_proof_pending_complete_work() -> None:
++    """Pending complete_work execution supersedes stale WORK_COMPLETED proof."""
++    from agent.gates.runner import _load_latest_verification_proof  # noqa: PLC0415
++    from database.models.activity import ActivityRecord  # noqa: PLC0415
++    from database.models.workflow import WorkflowTransitionExecution  # noqa: PLC0415
++
++    uid = uuid.uuid4()
++    pending_proof = {
++        "qa_dir": "docs/qa/KAN-921",
++        "artifacts": ["docs/qa/KAN-921/unit-test-results.txt"],
++    }
++    stale_act = MagicMock(spec=ActivityRecord)
++    stale_act.event_type = "WORK_COMPLETED"
++    stale_act.encryption_ver = 0
++    stale_act.payload = {"qa_dir": "docs/qa/STALE"}
++
++    pending_exec = MagicMock(spec=WorkflowTransitionExecution)
++    pending_exec.verdict_json = {
++        "pending_complete_work": True,
++        "verification_proof": pending_proof,
++    }
++
++    res_act_stale = MagicMock()
++    res_act_stale.scalar_one_or_none.return_value = stale_act
++    res_pending = MagicMock()
++    res_pending.scalar_one_or_none.return_value = pending_exec
++
++    sess_pending = AsyncMock()
++    sess_pending.execute.side_effect = [res_act_stale, res_pending]
++    assert await _load_latest_verification_proof(sess_pending, uid) == pending_proof
++
++    # Empty pending proof returns None instead of falling back to stale WORK_COMPLETED
++    empty_pending_exec = MagicMock(spec=WorkflowTransitionExecution)
++    empty_pending_exec.verdict_json = {"pending_complete_work": True, "verification_proof": {}}
++    res_empty_pending = MagicMock()
++    res_empty_pending.scalar_one_or_none.return_value = empty_pending_exec
++    sess_empty = AsyncMock()
++    sess_empty.execute.side_effect = [res_act_stale, res_empty_pending]
++    assert await _load_latest_verification_proof(sess_empty, uid) is None
++
++
+ @pytest.mark.asyncio
+ async def test_worker_helpers_and_payload_proof_fallback() -> None:
+     """Cover GateWorker helper edge branches and payload verification_proof fallback."""
+@@ -1379,3 +1421,140 @@ async def test_worker_helpers_and_payload_proof_fallback() -> None:
          reg_missing = HarnessRegistry(register_defaults=True)
          assert reg_missing.get("cli_pipe") is None
          assert reg_missing.get("remote_runner") is None
@@ -513,7 +666,7 @@ index d45d3742b..2ab6fa185 100644
 +    assert getattr(captured_rls_ctxs[0], "principal_id", None) == rt_id
 +    assert buf == bytearray(len(buf))
 diff --git a/agent/validation/service.py b/agent/validation/service.py
-index 19a09b592..484cd6ebb 100644
+index 19a09b592..0d74f81d2 100644
 --- a/agent/validation/service.py
 +++ b/agent/validation/service.py
 @@ -81,6 +81,7 @@ if TYPE_CHECKING:
@@ -540,15 +693,20 @@ index 19a09b592..484cd6ebb 100644
  
      async def prepare(
          self,
-@@ -1070,7 +1073,16 @@ class AgentValidationService:
+@@ -1070,7 +1073,21 @@ class AgentValidationService:
              config.dek_kid is not None or config.__dict__.get("wrapped_api_key") is not None
          )
          if has_wrapped_key:
 -            cfg_svc = AIProviderConfigService(session, kek_provider=kek)
-+            secret_sf = self._secret_session_factory or (
++            _app_secret_sf = (
 +                getattr(app_state, "agent_runtime_session_factory", None)
 +                if app_state is not None
 +                else None
++            )
++            secret_sf = (
++                self._secret_session_factory
++                if self._secret_session_factory is not None
++                else _app_secret_sf
 +            )
 +            cfg_svc = AIProviderConfigService(
 +                session,
@@ -673,6 +831,469 @@ index d139c4732..2c997a8cb 100644
  def _parse_valkey_credentials(content: str, *, label: str) -> tuple[str, str]:
      """Extract (username, password) from the first meaningful line of a Valkey ACL file.
  
+diff --git a/database/migrations/sql/p6_70_wire_agent_runtime_secret_role.down.sql b/database/migrations/sql/p6_70_wire_agent_runtime_secret_role.down.sql
+new file mode 100644
+index 000000000..b5fe7d5b9
+--- /dev/null
++++ b/database/migrations/sql/p6_70_wire_agent_runtime_secret_role.down.sql
+@@ -0,0 +1,115 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++-- Revert p6_70_wire_agent_runtime_secret_role back to p6_69 / p6_43 state.
++-- Cluster-global role kanban_agent_runtime is left intact to avoid cross-database
++-- role drop errors in test harnesses.
++
++DROP FUNCTION IF EXISTS kb_auth.resolve_gate_worker_principal(UUID);
++
++CREATE OR REPLACE FUNCTION public.ai_provider_secret(p_config_id UUID)
++RETURNS TABLE (
++    wrapped_api_key BYTEA,
++    api_key_nonce BYTEA,
++    wrapped_dek BYTEA,
++    dek_kid TEXT
++)
++LANGUAGE plpgsql
++STABLE SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_caller_ws UUID;
++    v_caller_pid UUID;
++    v_eph_proj TEXT;
++    v_cred_projs TEXT;
++    v_is_agent_runtime BOOLEAN := FALSE;
++BEGIN
++    IF p_config_id IS NULL THEN
++        RETURN;
++    END IF;
++
++    v_eph_proj := NULLIF(current_setting('app.ephemeral_project_id', true), '');
++    IF v_eph_proj IS NOT NULL THEN
++        RETURN;
++    END IF;
++
++    v_caller_ws := public.app_current_workspace_id();
++    IF v_caller_ws IS NULL THEN
++        RETURN;
++    END IF;
++
++    v_caller_pid := public.app_current_principal_id();
++    IF v_caller_pid IS NULL THEN
++        RETURN;
++    END IF;
++
++    SELECT EXISTS (
++        SELECT 1
++        FROM public.principals p
++        WHERE p.id = v_caller_pid
++          AND p.workspace_id = v_caller_ws
++          AND p.principal_type = 'SERVICE_PRINCIPAL'
++          AND p.display_name = 'svc-agent-runtime'
++          AND p.status = 'ACTIVE'
++    ) INTO v_is_agent_runtime;
++
++    v_cred_projs := NULLIF(current_setting('app.credential_projects', true), '');
++
++    RETURN QUERY
++    SELECT c.wrapped_api_key, c.api_key_nonce, c.wrapped_dek, c.dek_kid
++    FROM public.ai_provider_configs c
++    WHERE c.id = p_config_id
++      AND c.workspace_id = v_caller_ws
++      AND c.is_enabled = TRUE
++      AND c.wrapped_api_key IS NOT NULL
++      AND (
++          v_cred_projs IS NULL
++          OR (
++              c.project_id IS NOT NULL
++              AND c.project_id = ANY (string_to_array(v_cred_projs, ',')::uuid[])
++          )
++      )
++      AND (
++          (
++              v_is_agent_runtime
++              AND (
++                  NULLIF(current_setting('app.credential_capability_mask', true), '') IS NULL
++                  OR current_setting('app.credential_capability_mask', true)::integer > 0
++              )
++          )
++          OR (
++              c.project_id IS NULL
++              AND (
++                  public.app_has_object_capability(c.workspace_id, 64)
++                  OR public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++              )
++          )
++          OR (
++              c.project_id IS NOT NULL
++              AND (
++                  public.app_has_object_capability(c.project_id, 64)
++                  OR public.app_has_object_capability(c.workspace_id, 64)
++                  OR public.app_principal_has_role(
++                      c.project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']
++                  )
++              )
++          )
++      );
++END;
++$$;
++
++ALTER FUNCTION public.ai_provider_secret(UUID) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.ai_provider_secret(UUID)
++    FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
++GRANT EXECUTE ON FUNCTION public.ai_provider_secret(UUID)
++    TO "agent-runtime", kanban_migrator;
++
++DO $$
++BEGIN
++    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime') THEN
++        ALTER ROLE kanban_agent_runtime RESET default_transaction_read_only;
++        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'agent-runtime') THEN
++            GRANT "agent-runtime" TO kanban_agent_runtime WITH SET TRUE;
++        END IF;
++    END IF;
++END $$;
+diff --git a/database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql b/database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql
+new file mode 100644
+index 000000000..1bb54de0f
+--- /dev/null
++++ b/database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql
+@@ -0,0 +1,302 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++-- KAN-922 (SEC-DBRLS-006-WIRE):
++--   1. Provision and force-harden dedicated read-only LOGIN role kanban_agent_runtime
++--      (LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS,
++--      default_transaction_read_only = on).
++--   2. Revoke any "agent-runtime" / kanban_agent_runtime memberships from kanban_app,
++--      app_rls_reader, kanban_relay, and revoke "agent-runtime" from kanban_agent_runtime
++--      so RLSSessionFactory.verify_non_bypass_role() holds strictly without exemptions.
++--   3. Harden public.ai_provider_secret(UUID) GUC cast parsing (e.g. 'NONE' / invalid
++--      credential_projects or credential_capability_mask) and grant EXECUTE directly to
++--      kanban_agent_runtime, "agent-runtime", and kanban_migrator with zero table SELECT.
++--   4. Provide kb_auth.resolve_gate_worker_principal(UUID) fallback for GateWorkerRunner
++--      when a local 'admin' credential row is absent.
++
++-- 1. Ensure kanban_agent_runtime exists and force-harden attributes
++DO $$
++DECLARE
++    v_is_super BOOLEAN;
++    v_createdb BOOLEAN;
++    v_replication BOOLEAN;
++BEGIN
++    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_agent_runtime') THEN
++        CREATE ROLE kanban_agent_runtime
++            WITH LOGIN NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
++    ELSE
++        SELECT rolsuper, rolcreatedb, rolreplication
++        INTO v_is_super, v_createdb, v_replication
++        FROM pg_roles
++        WHERE rolname = 'kanban_agent_runtime';
++        IF COALESCE(v_is_super, TRUE)
++           OR COALESCE(v_createdb, TRUE)
++           OR COALESCE(v_replication, TRUE) THEN
++            RAISE EXCEPTION
++                'Existing role kanban_agent_runtime must be NOSUPERUSER NOCREATEDB NOREPLICATION';
++        END IF;
++    END IF;
++    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'agent-runtime') THEN
++        CREATE ROLE "agent-runtime" WITH NOLOGIN NOINHERIT NOBYPASSRLS;
++    END IF;
++END $$;
++
++ALTER ROLE kanban_agent_runtime LOGIN NOINHERIT NOCREATEROLE NOBYPASSRLS;
++ALTER ROLE kanban_agent_runtime SET default_transaction_read_only = on;
++
++-- 2. Revoke "agent-runtime" / kanban_agent_runtime memberships from unprivileged roles
++--    and revoke "agent-runtime" from kanban_agent_runtime (direct EXECUTE grant below).
++DO $$
++DECLARE
++    v_grantor TEXT;
++    v_role TEXT;
++    v_member TEXT;
++BEGIN
++    FOR v_role IN SELECT unnest(ARRAY['agent-runtime', 'kanban_agent_runtime']) LOOP
++        FOR v_member IN SELECT unnest(ARRAY['kanban_app', 'app_rls_reader', 'kanban_relay']) LOOP
++            FOR v_grantor IN
++                SELECT g.rolname
++                FROM pg_auth_members am
++                JOIN pg_roles r ON r.oid = am.roleid
++                JOIN pg_roles m ON m.oid = am.member
++                JOIN pg_roles g ON g.oid = am.grantor
++                WHERE r.rolname = v_role
++                  AND m.rolname = v_member
++                  AND pg_has_role(CURRENT_USER, g.rolname, 'MEMBER')
++            LOOP
++                EXECUTE format(
++                    'REVOKE %I FROM %I GRANTED BY %I',
++                    v_role,
++                    v_member,
++                    v_grantor
++                );
++            END LOOP;
++        END LOOP;
++    END LOOP;
++
++    FOR v_grantor IN
++        SELECT g.rolname
++        FROM pg_auth_members am
++        JOIN pg_roles r ON r.oid = am.roleid
++        JOIN pg_roles m ON m.oid = am.member
++        JOIN pg_roles g ON g.oid = am.grantor
++        WHERE r.rolname = 'agent-runtime'
++          AND m.rolname = 'kanban_agent_runtime'
++          AND pg_has_role(CURRENT_USER, g.rolname, 'MEMBER')
++    LOOP
++        EXECUTE format(
++            'REVOKE "agent-runtime" FROM kanban_agent_runtime GRANTED BY %I',
++            v_grantor
++        );
++    END LOOP;
++END $$;
++
++-- 3. Schema/DB CONNECT grants and zero table privileges on public.ai_provider_configs
++DO $$
++BEGIN
++    EXECUTE format('GRANT CONNECT ON DATABASE %I TO kanban_agent_runtime', current_database());
++END $$;
++GRANT USAGE ON SCHEMA public TO kanban_agent_runtime, "agent-runtime";
++REVOKE ALL ON TABLE public.ai_provider_configs FROM kanban_agent_runtime, "agent-runtime";
++
++-- 4. Harden public.ai_provider_secret(UUID) GUC cast parsing and grant direct EXECUTE
++CREATE OR REPLACE FUNCTION public.ai_provider_secret(p_config_id UUID)
++RETURNS TABLE (
++    wrapped_api_key BYTEA,
++    api_key_nonce BYTEA,
++    wrapped_dek BYTEA,
++    dek_kid TEXT
++)
++LANGUAGE plpgsql
++STABLE SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_caller_ws UUID;
++    v_caller_pid UUID;
++    v_eph_proj TEXT;
++    v_cred_projs_str TEXT;
++    v_cred_projs UUID[];
++    v_cred_mask_str TEXT;
++    v_cred_mask INTEGER;
++    v_is_agent_runtime BOOLEAN := FALSE;
++BEGIN
++    IF p_config_id IS NULL THEN
++        RETURN;
++    END IF;
++
++    -- Fail closed for ephemeral project tokens (public shares / scoped scripts)
++    v_eph_proj := NULLIF(btrim(COALESCE(current_setting('app.ephemeral_project_id', true), '')), '');
++    IF v_eph_proj IS NOT NULL THEN
++        RETURN;
++    END IF;
++
++    -- Enforce credential_workspaces allowlist via app_current_workspace_id()
++    v_caller_ws := public.app_current_workspace_id();
++    IF v_caller_ws IS NULL THEN
++        RETURN;
++    END IF;
++
++    v_caller_pid := public.app_current_principal_id();
++    IF v_caller_pid IS NULL THEN
++        RETURN;
++    END IF;
++
++    v_cred_mask_str := NULLIF(
++        btrim(COALESCE(current_setting('app.credential_capability_mask', true), '')),
++        ''
++    );
++    IF v_cred_mask_str IS NOT NULL THEN
++        BEGIN
++            v_cred_mask := v_cred_mask_str::integer;
++        EXCEPTION
++            WHEN OTHERS THEN
++                RETURN;
++        END;
++        IF v_cred_mask <= 0 OR v_cred_mask > 255 THEN
++            RETURN;
++        END IF;
++    END IF;
++
++    v_cred_projs_str := NULLIF(
++        btrim(COALESCE(current_setting('app.credential_projects', true), '')),
++        ''
++    );
++    IF v_cred_projs_str IS NOT NULL THEN
++        IF v_cred_projs_str = 'NONE' THEN
++            RETURN;
++        END IF;
++        BEGIN
++            v_cred_projs := ARRAY(
++                SELECT btrim(elem)::uuid
++                FROM unnest(string_to_array(v_cred_projs_str, ',')) AS elem
++            );
++        EXCEPTION
++            WHEN OTHERS THEN
++                RETURN;
++        END;
++        IF cardinality(v_cred_projs) = 0 THEN
++            RETURN;
++        END IF;
++    END IF;
++
++    -- Verify caller principal is an active svc-agent-runtime SERVICE_PRINCIPAL in v_caller_ws
++    SELECT EXISTS (
++        SELECT 1
++        FROM public.principals p
++        WHERE p.id = v_caller_pid
++          AND p.workspace_id = v_caller_ws
++          AND p.principal_type = 'SERVICE_PRINCIPAL'
++          AND p.display_name = 'svc-agent-runtime'
++          AND p.status = 'ACTIVE'
++    ) INTO v_is_agent_runtime;
++
++    RETURN QUERY
++    SELECT c.wrapped_api_key, c.api_key_nonce, c.wrapped_dek, c.dek_kid
++    FROM public.ai_provider_configs c
++    WHERE c.id = p_config_id
++      AND c.workspace_id = v_caller_ws
++      AND c.is_enabled = TRUE
++      AND c.wrapped_api_key IS NOT NULL
++      AND (
++          v_cred_projs IS NULL
++          OR (
++              c.project_id IS NOT NULL
++              AND c.project_id = ANY (v_cred_projs)
++          )
++      )
++      AND (
++          v_is_agent_runtime
++          OR (
++              c.project_id IS NULL
++              AND (
++                  public.app_has_object_capability(c.workspace_id, 64)
++                  OR public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN'])
++              )
++          )
++          OR (
++              c.project_id IS NOT NULL
++              AND (
++                  public.app_has_object_capability(c.project_id, 64)
++                  OR public.app_has_object_capability(c.workspace_id, 64)
++                  OR public.app_principal_has_role(
++                      c.project_id, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN']
++                  )
++              )
++          )
++      );
++END;
++$$;
++
++ALTER FUNCTION public.ai_provider_secret(UUID) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.ai_provider_secret(UUID)
++    FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay;
++GRANT EXECUTE ON FUNCTION public.ai_provider_secret(UUID)
++    TO kanban_agent_runtime, "agent-runtime", kanban_migrator;
++
++-- 5. Fallback gate-worker principal resolver when local 'admin' credential row is absent
++SELECT set_config('app._p6_70_prev_role', current_user, true);
++SET LOCAL ROLE kb_auth_owner;
++
++CREATE OR REPLACE FUNCTION kb_auth.resolve_gate_worker_principal(p_workspace_id UUID)
++RETURNS UUID
++LANGUAGE plpgsql
++STABLE SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_caller_role TEXT;
++    v_pid UUID;
++BEGIN
++    IF p_workspace_id IS NULL THEN
++        RETURN NULL;
++    END IF;
++
++    v_caller_role := COALESCE(
++        NULLIF(NULLIF(current_setting('role', true), ''), 'none'),
++        session_user
++    );
++    IF v_caller_role IN ('app_rls_reader', 'kanban_relay', 'kanban_agent_runtime') THEN
++        RETURN NULL;
++    END IF;
++
++    SELECT rb.principal_id INTO v_pid
++    FROM public.role_bindings rb
++    JOIN public.principals p ON p.id = rb.principal_id
++    WHERE rb.workspace_id = p_workspace_id
++      AND p.workspace_id = p_workspace_id
++      AND p.status = 'ACTIVE'
++      AND rb.role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN')
++    ORDER BY (rb.role = 'SERVER_ADMIN') DESC, rb.created_at ASC
++    LIMIT 1;
++
++    IF v_pid IS NOT NULL THEN
++        RETURN v_pid;
++    END IF;
++
++    SELECT p.id INTO v_pid
++    FROM public.principals p
++    WHERE p.workspace_id = p_workspace_id
++      AND p.principal_type = 'SERVICE_PRINCIPAL'
++      AND p.display_name = 'svc-agent-runtime'
++      AND p.status = 'ACTIVE'
++    ORDER BY p.created_at ASC
++    LIMIT 1;
++
++    RETURN v_pid;
++END;
++$$;
++
++ALTER FUNCTION kb_auth.resolve_gate_worker_principal(UUID) OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.resolve_gate_worker_principal(UUID)
++    FROM PUBLIC, app_rls_reader, kanban_relay, kanban_agent_runtime;
++GRANT EXECUTE ON FUNCTION kb_auth.resolve_gate_worker_principal(UUID)
++    TO kanban_app, kanban_migrator;
++
++DO $$
++DECLARE
++    v_prev_role TEXT := NULLIF(current_setting('app._p6_70_prev_role', true), '');
++BEGIN
++    IF v_prev_role IS NOT NULL AND v_prev_role <> current_user THEN
++        EXECUTE format('SET LOCAL ROLE %I', v_prev_role);
++    END IF;
++END $$;
+diff --git a/database/migrations/versions/p6_70_wire_agent_runtime_secret_role.py b/database/migrations/versions/p6_70_wire_agent_runtime_secret_role.py
+new file mode 100644
+index 000000000..18936d553
+--- /dev/null
++++ b/database/migrations/versions/p6_70_wire_agent_runtime_secret_role.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""wire_agent_runtime_secret_role.
++
++Revision ID: p6_70_wire_agent_runtime_secret_role
++Revises: p6_69_harden_system_settings_and_rls_gucs
++Create Date: 2026-12-28 23:48:27.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_70_wire_agent_runtime_secret_role"
++down_revision: str | None = "p6_69_harden_system_settings_and_rls_gucs"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_70_wire_agent_runtime_secret_role migration."""
++    execute_sql_file("p6_70_wire_agent_runtime_secret_role.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_70_wire_agent_runtime_secret_role migration."""
++    execute_sql_file("p6_70_wire_agent_runtime_secret_role.down.sql")
 diff --git a/database/rls/catalog_inspector.py b/database/rls/catalog_inspector.py
 index e3f7ccb7d..df778006a 100644
 --- a/database/rls/catalog_inspector.py
@@ -816,6 +1437,120 @@ index e2b7bdb16..f17f894a5 100644
 +) -> RLSSessionFactory:
 +    """Provide RLSSessionFactory backed by the dedicated kanban_agent_runtime engine."""
 +    return RLSSessionFactory(agent_runtime_engine)
+diff --git a/database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py b/database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py
+new file mode 100644
+index 000000000..8998a4436
+--- /dev/null
++++ b/database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py
+@@ -0,0 +1,108 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle test for p6_70_wire_agent_runtime_secret_role."""
++
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_70_wire_agent_runtime_secret_role_migration_lifecycle() -> None:
++    """Verify p6_70 upgrade, role/ACL hardening, downgrade, and re-upgrade parity."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_70_wire_agent_runtime_secret_role")
++        assert prev_rev == "p6_69_harden_system_settings_and_rls_gucs"
++
++        async def _assert_p6_70_state() -> None:
++            role_row = (
++                await harness.fetch(
++                    "SELECT rolcanlogin, rolinherit, rolsuper, rolbypassrls, "
++                    "       rolcreaterole, rolcreatedb, rolconfig "
++                    "FROM pg_roles WHERE rolname = 'kanban_agent_runtime'"
++                )
++            )[0]
++            assert role_row["rolcanlogin"] is True
++            assert role_row["rolinherit"] is False
++            assert role_row["rolsuper"] is False
++            assert role_row["rolbypassrls"] is False
++            assert role_row["rolcreaterole"] is False
++            assert role_row["rolcreatedb"] is False
++            rolconfig = list(role_row["rolconfig"] or ())
++            assert "default_transaction_read_only=on" in rolconfig
++
++            sig = "public.ai_provider_secret(uuid)"
++            priv = (
++                await harness.fetch(
++                    "SELECT "
++                    "  pg_has_role('kanban_app', 'agent-runtime', 'MEMBER') AS app_ag, "
++                    "  pg_has_role('kanban_app', 'kanban_agent_runtime', 'MEMBER') AS app_rt, "
++                    "  pg_has_role('app_rls_reader', 'agent-runtime', 'MEMBER') AS rdr_ag, "
++                    "  pg_has_role('kanban_relay', 'agent-runtime', 'MEMBER') AS rel_ag, "
++                    "  pg_has_role('kanban_agent_runtime', 'agent-runtime', 'MEMBER') AS rt_ag, "
++                    "  has_function_privilege('public', $1, 'EXECUTE') AS pub_exec, "
++                    "  has_function_privilege('kanban_app', $1, 'EXECUTE') AS app_exec, "
++                    "  has_function_privilege('app_rls_reader', $1, 'EXECUTE') AS rls_exec, "
++                    "  has_function_privilege('kanban_relay', $1, 'EXECUTE') AS relay_exec, "
++                    "  has_function_privilege('kanban_agent_runtime', $1, 'EXECUTE') AS rt_exec, "
++                    "  has_function_privilege('kanban_migrator', $1, 'EXECUTE') AS mig_exec, "
++                    "  has_table_privilege("
++                    "    'kanban_agent_runtime', 'public.ai_provider_configs', 'SELECT'"
++                    "  ) AS rt_tbl_sel",
++                    sig,
++                )
++            )[0]
++            assert priv["app_ag"] is False
++            assert priv["app_rt"] is False
++            assert priv["rdr_ag"] is False
++            assert priv["rel_ag"] is False
++            assert priv["rt_ag"] is False
++            assert priv["pub_exec"] is False
++            assert priv["app_exec"] is False
++            assert priv["rls_exec"] is False
++            assert priv["relay_exec"] is False
++            assert priv["rt_exec"] is True
++            assert priv["mig_exec"] is True
++            assert priv["rt_tbl_sel"] is False
++
++            gate_fn_sig = "kb_auth.resolve_gate_worker_principal(uuid)"
++            gate_priv = (
++                await harness.fetch(
++                    "SELECT "
++                    "  has_function_privilege('public', $1, 'EXECUTE') AS pub_exec, "
++                    "  has_function_privilege('kanban_app', $1, 'EXECUTE') AS app_exec, "
++                    "  has_function_privilege('app_rls_reader', $1, 'EXECUTE') AS rls_exec, "
++                    "  has_function_privilege('kanban_relay', $1, 'EXECUTE') AS relay_exec, "
++                    "  has_function_privilege('kanban_agent_runtime', $1, 'EXECUTE') AS rt_exec",
++                    gate_fn_sig,
++                )
++            )[0]
++            assert gate_priv["pub_exec"] is False
++            assert gate_priv["app_exec"] is True
++            assert gate_priv["rls_exec"] is False
++            assert gate_priv["relay_exec"] is False
++            assert gate_priv["rt_exec"] is False
++
++        # 1. Upgrade to p6_70_wire_agent_runtime_secret_role
++        await harness.upgrade("p6_70_wire_agent_runtime_secret_role")
++        await _assert_p6_70_state()
++
++        # 2. Downgrade to p6_69
++        await harness.downgrade(prev_rev)
++        down_priv = (
++            await harness.fetch(
++                "SELECT "
++                "  pg_has_role('kanban_agent_runtime', 'agent-runtime', 'MEMBER') AS rt_ag, "
++                "  has_function_privilege("
++                "    'kanban_agent_runtime', 'public.ai_provider_secret(uuid)', 'EXECUTE'"
++                "  ) AS rt_exec, "
++                "  to_regprocedure('kb_auth.resolve_gate_worker_principal(uuid)') AS gate_fn"
++            )
++        )[0]
++        assert down_priv["rt_ag"] is True
++        assert down_priv["rt_exec"] is False
++        assert down_priv["gate_fn"] is None
++
++        # 3. Re-upgrade to head
++        await harness.upgrade("p6_70_wire_agent_runtime_secret_role")
++        await _assert_p6_70_state()
 diff --git a/database/tests/test_dsn_file.py b/database/tests/test_dsn_file.py
 index 428e1e1f8..1a72c1e3c 100644
 --- a/database/tests/test_dsn_file.py

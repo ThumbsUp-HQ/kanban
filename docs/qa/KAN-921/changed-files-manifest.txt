@@ -1,14 +1,16 @@
-3b386a1e3e2d2fdeb6bc3354782ddeb0a24a59ee1b158dfa883d7bba33d36274  agent/gates/runner.py
-8d48f24534ab51fe3198857f2c0ce3762ab3b97b440f900c597a23d6e61122f5  agent/tests/gates/test_gate_runner.py
+3dfa69e48d6381cbede39dd24ba92085fc15c15a935c57e792b611c456a02ab9  agent/gates/runner.py
+67a2ed2e5c4589b70162f9b2f15c281a2a45fa45e35a476d57904ab32d045108  agent/tests/gates/test_gate_runner.py
+f7d5253244c905243ad373bb421258cf1feb59a2dac740779166cd8a588324f4  docs/qa/KAN-921/api-specialist-review.md
 736e3620dba95f10a52582b8b7e1097a8f1f39dd880dd18da6f715e55d5d4169  docs/qa/KAN-921/build-check.txt
 36d86c427483d807dcca837f381baaba2f52845e384dc0cbf701d9d9b2a2cba2  docs/qa/KAN-921/git-diff.patch
-04e068d955337e54553a0f1ebb224b507216faeecd96ca9b5a53229a7c0e5ed4  docs/qa/KAN-921/message-to-reality-checker.md
+ab20c07e4e2d61f67228c09261e12b3ea40c60d62e9644d79817f221f2b3f6d9  docs/qa/KAN-921/message-to-reality-checker.md
 457c56ff0a01009b96f137a20db958767b357aaf9499113ff0857ee5d4cbcc8e  docs/qa/KAN-921/screenshots/01-all-light-desktop.png
 449616705932ff0fe79edaed172c14350d65bea1af28462e170aafbfd897c310  docs/qa/KAN-921/screenshots/01-all-light-mobile.png
 1940748639d5fc5ece076510075ec88131944117a4598e277ca655447d4c946b  docs/qa/KAN-921/screenshots/01-all-light-tablet.png
 f613f97eb31a0d5534b820261ce8b2be7c1a70057b3208b361999f5314429930  docs/qa/KAN-921/screenshots/02-history-dark-desktop.png
 aefe4d940ac04fafa54ff91a75af77f0011983717c4eb24282539a30e23690dc  docs/qa/KAN-921/screenshots/02-history-dark-mobile.png
 9113d733481e330a3bb98ff20ce9dd5da4528e4071a93064d7c9a35fd8bde6ac  docs/qa/KAN-921/screenshots/02-history-dark-tablet.png
+9ab4569f39c3419badd4a142510ff353c6843f58a242898ed23863bd8a7dcb08  docs/qa/KAN-921/ui-specialist-review.md
 20f4e8b443cab418d0d57eb573ae0d9caf4394f42f0fc818407e3a0174fd8706  docs/qa/KAN-921/unit-test-results.txt
 1d3ed8ffa08ab7cc8e80a0bfc843d5879cf0aa23e301e953b801e4aad63855f3  kanban/api/internal/gate_worker.py
 bc7725410d341c99818fbc6f284870c6429f005900fbffa017fd707efaaad78a  kanban/api/v1/activity.py
@@ -25,4 +27,4 @@ f6a3c062dd36a516955fd84dfc9787d99409a2432a42ea8fa892dd54e6eebf65  kanban/web/src
 667004fd3fbfc13f85ebe814b56e9017c73ee1ff31ce2f0728366963290f3acd  kanban/web/src/features/activity/activityApi.ts
 a8b264a49c7bf824d42697de1a787603c127a0e257aad5e32998fec3cb2777e6  kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx
 809fc0cf46e84f4e0072a02a412b44825e2946dee851226091115f28754fb214  kanban/web/src/features/gates/useGateRealtimeSync.ts
-95fc4e6f75fd84e2b8c78066ea85743d4abe0b53d4a11e23f58d504d9f80ae5a  kanban/workflows/async_gate.py
+7efa29e38ff98e9e16e9430c87078180aa5f185ecd3d7e01ff92ab952ac111eb  kanban/workflows/async_gate.py

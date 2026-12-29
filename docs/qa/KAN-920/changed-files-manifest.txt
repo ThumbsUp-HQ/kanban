@@ -1,7 +1,7 @@
 06be703ab5e7eccfc0d847f485703a6b057b686ef6739fa52488df1bc00dab4e  docs/qa/KAN-920/api-specialist-review.md
 b973b979287cc5ae086defe99727add269edf993f4bdecca39255ca701d340df  docs/qa/KAN-920/build-check.txt
 370cdfbb3de97277354f62339f580b5eb1d27182a0050f3906fbb1629aa34082  docs/qa/KAN-920/git-diff.patch
-128c9ea3155d4ba750d2fd1cd727a0722f4903bbcc8698152b0d66b65e0c1dbb  docs/qa/KAN-920/message-to-reality-checker.md
+0f91bcbb38d5d089a5e2e0aeaf35edfeb6f681a7a1a8b3057d57c6e8c44a86cd  docs/qa/KAN-920/message-to-reality-checker.md
 18e2aaf51092425df7fc5545234961c19453d2229a48185a0f30174aaa025e27  docs/qa/KAN-920/screenshots/01-board-live-sweep-light-desktop.png
 7a10698ea0a17457dfe7b386d1ceae9074183efe684274ac532fbec8ef500574  docs/qa/KAN-920/screenshots/02-board-live-sweep-dark-desktop.png
 327d4711c4fef56c40e13bd6fd2cd6e226f929d11b1c2248e0ee3936b79d18bb  docs/qa/KAN-920/screenshots/03-board-live-sweep-light-tablet.png

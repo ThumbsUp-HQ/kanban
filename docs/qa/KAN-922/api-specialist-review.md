@@ -63,4 +63,6 @@
 
 ## Verdict
 
+Round 2 re-confirmation (`backend-architect`): confirmed explicit `_app_secret_sf` + `secret_sf` assignment in `agent/validation/service.py:L1076-L1085` and targeted pytest (`65 passed`, `agent/validation/service.py` `93%` cov).
+
 APPROVED

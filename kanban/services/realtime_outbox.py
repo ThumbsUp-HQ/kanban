@@ -694,6 +694,19 @@ async def handle_activity_event(
     if to_state_name is not None:
         outbox_payload["to_state_name"] = to_state_name
 
+    if (
+        ev_type == ActivityEventType.WORK_COMPLETED.value
+        and "verification_proof" in outbox_payload
+        and _json_ascii_size(outbox_payload) > MAX_PAYLOAD_BYTES
+    ):
+        outbox_payload["verification_proof"] = _compact_value(
+            outbox_payload["verification_proof"],
+            max_str_bytes=256,
+            max_list_items=3,
+            depth=0,
+        )
+        outbox_payload["truncated"] = True
+
     await enqueue_outbox_event(
         session,
         workspace_id=workspace_id,

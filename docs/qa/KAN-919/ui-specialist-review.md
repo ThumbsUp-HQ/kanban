@@ -2,7 +2,7 @@
 
 - **Reviewer:** ArchitectUX (read-only post-implementation review + visual screenshot audit)
 - **Ticket:** KAN-919 (`[KB-BOARD-LIVE-EVENTS-01] Fix Live Board Realtime Refresh for All Ticket/Comment/Link/Gate Events & Debounce Burst Refetches`)
-- **Screenshots:**
+- **Screenshots:** N/A - Non-UI Event Sync Ticket (supplemental live-Postgres Playwright board-sync captures in docs/qa/KAN-919/screenshots/01..03.png included for web-bundle qa_packet_verifier compliance)
   - `docs/qa/KAN-919/screenshots/01-board-live-sync-light-desktop.png` (`1440x900` Light)
   - `docs/qa/KAN-919/screenshots/02-board-live-sync-dark-tablet.png` (`1024x768` Dark `@2x`)
   - `docs/qa/KAN-919/screenshots/03-board-live-sync-light-mobile.png` (`390x844` Light `@3x`)

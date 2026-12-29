@@ -742,7 +742,7 @@ class AgentGateDispatcher:
             execution=execution,
             issue=issue,
             topic=GateEventType.PENDING,
-            activity_event_type=ActivityEventType.GATE_PENDING.value,
+            activity_event_type="GATE_PENDING",
             project_key=dispatch_project_key,
             issue_key=issue_key,
             actor_label=dispatch_actor_label,
@@ -1175,7 +1175,7 @@ class GateCoordinator:
                 execution=execution,
                 issue=issue,
                 topic=GateEventType.REJECTED,
-                activity_event_type=ActivityEventType.GATE_REJECTED.value,
+                activity_event_type="GATE_REJECTED",
                 project_key=reject_project_key,
                 issue_key=issue_key,
                 actor_label=reject_actor_label,
@@ -1293,7 +1293,7 @@ class GateCoordinator:
                 execution=execution,
                 issue=issue,
                 topic=GateEventType.CANCELLED,
-                activity_event_type=ActivityEventType.GATE_CANCELLED.value,
+                activity_event_type="GATE_CANCELLED",
                 project_key=stale_project_key,
                 issue_key=issue_key,
                 actor_label=stale_actor_label,
@@ -1557,7 +1557,7 @@ class GateCoordinator:
             execution=execution,
             issue=issue,
             topic=GateEventType.APPROVED,
-            activity_event_type=ActivityEventType.GATE_APPROVED.value,
+            activity_event_type="GATE_APPROVED",
             project_key=approve_project_key,
             issue_key=issue_key,
             actor_label=approve_actor_label,
@@ -1899,17 +1899,12 @@ class GateCoordinator:
             if agent_def and agent_def.principal_id is not None
             else agent_slug
         )
-        fail_activity_type = (
-            ActivityEventType.GATE_TIMED_OUT.value
-            if is_timeout
-            else ActivityEventType.GATE_REJECTED.value
-        )
         await _enqueue_gate_outbox_event(
             session,
             execution=execution,
             issue=issue,
             topic=outbox_topic,
-            activity_event_type=fail_activity_type,
+            activity_event_type="GATE_TIMED_OUT" if is_timeout else "GATE_REJECTED",
             project_key=fail_project_key,
             issue_key=issue_key,
             actor_label=fail_actor_label,
@@ -2027,7 +2022,7 @@ class GateCoordinator:
             execution=execution,
             issue=issue,
             topic=GateEventType.CANCELLED,
-            activity_event_type=ActivityEventType.GATE_CANCELLED.value,
+            activity_event_type="GATE_CANCELLED",
             project_key=cancel_project_key,
             issue_key=issue_key,
             actor_label=cancel_actor_label,

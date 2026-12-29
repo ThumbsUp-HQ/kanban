@@ -1,6 +1,6 @@
 # Verification Proof Packet: KAN-920
 
-**IMPORTANT: Call `repo_read_file` / `repo_view_image` in parallel on the 6 rows below to verify KAN-920 within Turn 1.**
+**Call `repo_read_file` / `repo_view_image` in parallel on the compact primary source and test slices below to verify KAN-920.**
 
 ## Turn-1 Primary Source Files
 
@@ -10,6 +10,9 @@
 | `kanban/web/src/features/board/useBoardRealtimeActivity.ts` | `L655-L760` | Bulk storm guard (`>8` cards / `250ms` + `resync_required`), self-echo suppression (`1500ms`), and lock-and-trailing-replay coalescing (`pendingNote`) |
 | `kanban/web/src/features/board/BoardCard.tsx` | `L370-L472` | Dual `animationend` flip guard (`kb-board-card-flip*` / `kb-card-arrive` / `kb-card-sweep*`), `.board-card-sweep-layer` (`z-index: 0`), zero `[style]` attrs |
 | `kanban/web/src/features/board/board.css` | `L920-L1079` | Option A 900ms GPU sweep (`kb-card-sweep-a`/`-b`), 260ms arrival settle (`kb-card-arrive`), solid `--surface-card` pill backing, `prefers-reduced-motion` static fallback |
+| `kanban/web/src/features/board/__tests__/useBoardRealtimeActivity.test.tsx` | `L53-L130` | Lock-and-trailing-replay exact sequence (`t=0/100/200/300/900ms`), highest-severity tint coalescing, idempotent unlock, and unmount cleanup |
+| `kanban/web/src/features/board/BoardView.test.tsx` | `L1193-L1265` | Live color wash sweep, micro-pill, and cross-column arrival without replaying after virtualized scroll |
+| `kanban/web/src/features/board/BoardCard.test.tsx` | `L679-L755` | Zero inline `[style]` attributes and dual `animationend` `animationName` routing (`kb-board-card-flip*`, `kb-card-arrive`, `kb-card-sweep*`) |
 | `docs/qa/KAN-920/unit-test-results.txt` | `L1-L40` | 7 Vitest suites (`103 passed, 0 failed`), coverage `99.63%` stmts / `95.11%` branch / `99.30%` funcs / `99.87%` lines (`useBoardRealtimeActivity.ts` `99.41%` / `99.7%`) |
 | `docs/qa/KAN-920/build-check.txt` | `L1-L40` | `ALL_GATES_PASSED: typecheck=0 lint=0 build=0 no_dashes=0 secret_scan=0` (`GATE_PASSED:` per command) |
 
@@ -21,9 +24,6 @@
 - `kanban/web/src/features/board/BoardView.tsx`
 - `kanban/web/src/features/board/BoardColumn.tsx`
 - `kanban/web/src/styles/theme.css`
-- `kanban/web/src/features/board/__tests__/useBoardRealtimeActivity.test.tsx`
-- `kanban/web/src/features/board/BoardView.test.tsx`
-- `kanban/web/src/features/board/BoardCard.test.tsx`
 - `docs/qa/KAN-920/git-diff.patch`
 - `docs/qa/KAN-920/api-specialist-review.md`
 - `docs/qa/KAN-920/screenshots/01-board-live-sweep-light-desktop.png`
@@ -45,7 +45,7 @@
 ## Specialist Reviews & QA Artifacts
 
 - `docs/qa/KAN-920/api-specialist-review.md` (`N/A - Non-API Frontend Board Animation Ticket`)
-- `docs/qa/KAN-920/ui-specialist-review.md` (Coordinator UI Specialist Gate review)
+- `docs/qa/KAN-920/ui-specialist-review.md` (native ux-architect APPROVED review + 6-viewport visual audit)
 - `docs/qa/KAN-920/git-diff.patch`
 - `docs/qa/KAN-920/unit-test-results.txt`
 - `docs/qa/KAN-920/build-check.txt`

@@ -12,6 +12,8 @@
 | `kanban/workflows/async_gate.py` | `L1418-L1545` | `GateCoordinator.record_decision` approve branch: extracts `pending_complete_work` + `verification_proof` and preserves attestation keys before `verdict_json` overwrite, emits `WORK_COMPLETED` after `ISSUE_STATE_CHANGED` |
 | `kanban/services/activity_feed.py` | `L65-L155` | `encode_activity_cursor` / `decode_activity_cursor`: v2 exact integer microsecond + `chain_seq` keyset cursor (zero float64 loss, zero random UUID tie-breaking); defaults `get_issue_activity` & `get_project_activity` to `order="asc"` |
 | `kanban/web/src/features/activity/ActivitySection.tsx` | `L310-L455` | `order="asc"` query, ledger `chain_seq` + `created_at` inheritance onto hydrated `CommentCard` entries, active-only `COMMENT_CREATED` deduplication, defensive ASC sorting across tabs, and `"Load newer activity"` page accumulation |
+| `kanban/tests/api/test_activity_causal_order.py` | `L146-L220` | Gated `complete_work` causal `chain_seq` order (`COMMENT_CREATED` -> `GATE_PENDING`), zero premature `WORK_COMPLETED`, and pending proof retrieval |
+| `kanban/web/src/features/activity/ActivitySection.test.tsx` | `L727-L805` | Strict oldest-first interleaved `All` timeline, ledger `chain_seq` inheritance, active-only `COMMENT_CREATED` deduplication, and `"Load newer activity"` |
 | `docs/qa/KAN-921/unit-test-results.txt` | `L1-L117` | `78 passed` backend pytest (`-W error`, 100% modified line coverage), `87 passed` Vitest (`4` files), `6 passed` Playwright multi-viewport checks |
 | `docs/qa/KAN-921/build-check.txt` | `L1-L76` | All 11 static & build gates `EXIT=0` (`ruff`, `ruff format`, `mypy`, `lint-imports --no-logo`, `check_no_dashes`, `check_docs_taxonomy`, `check-migrations`, `secret_scan_gate`, `typecheck`, `lint`, `build`) |
 
@@ -26,11 +28,9 @@
 - `kanban/api/v1/activity.py` (`order="asc"` default on issue and project endpoints)
 - `kanban/api/v1/schemas/activity.py` (`chain_seq: int` on `ActivityItemResponse`)
 - `kanban/services/public_share_service.py` (`list_public_issue_history` tie-breaking on `chain_seq ASC`)
-- `kanban/tests/api/test_activity_causal_order.py`
 - `kanban/tests/api/test_activity_feed.py`
 - `kanban/web/src/features/activity/activityApi.ts`
 - `kanban/web/src/features/activity/activityApi.test.ts`
-- `kanban/web/src/features/activity/ActivitySection.test.tsx`
 - `kanban/web/src/features/gates/useGateRealtimeSync.ts`
 - `kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx`
 - `kanban/web/e2e/qa/kan-921-screenshots.spec.ts`

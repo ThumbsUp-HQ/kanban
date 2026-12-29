@@ -1073,10 +1073,15 @@ class AgentValidationService:
             config.dek_kid is not None or config.__dict__.get("wrapped_api_key") is not None
         )
         if has_wrapped_key:
-            secret_sf = self._secret_session_factory or (
+            _app_secret_sf = (
                 getattr(app_state, "agent_runtime_session_factory", None)
                 if app_state is not None
                 else None
+            )
+            secret_sf = (
+                self._secret_session_factory
+                if self._secret_session_factory is not None
+                else _app_secret_sf
             )
             cfg_svc = AIProviderConfigService(
                 session,

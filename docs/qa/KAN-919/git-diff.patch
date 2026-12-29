@@ -1,5 +1,5 @@
 diff --git a/kanban/services/realtime_outbox.py b/kanban/services/realtime_outbox.py
-index 67292ad78..6693af70e 100644
+index 67292ad78..b6c3e7532 100644
 --- a/kanban/services/realtime_outbox.py
 +++ b/kanban/services/realtime_outbox.py
 @@ -8,14 +8,18 @@ Ensures zero mutation of Issue.updated_at or resource versions.
@@ -423,7 +423,7 @@ index 67292ad78..6693af70e 100644
          )
          return
  
-@@ -311,13 +660,39 @@ async def handle_activity_event(
+@@ -311,13 +660,52 @@ async def handle_activity_event(
          if issue_key and "-" in issue_key
          else _extract_string(raw_payload, "project_key", "projectKey") or ""
      )
@@ -462,10 +462,23 @@ index 67292ad78..6693af70e 100644
 +        outbox_payload["to_state_id"] = to_state_id
 +    if to_state_name is not None:
 +        outbox_payload["to_state_name"] = to_state_name
++
++    if (
++        ev_type == ActivityEventType.WORK_COMPLETED.value
++        and "verification_proof" in outbox_payload
++        and _json_ascii_size(outbox_payload) > MAX_PAYLOAD_BYTES
++    ):
++        outbox_payload["verification_proof"] = _compact_value(
++            outbox_payload["verification_proof"],
++            max_str_bytes=256,
++            max_list_items=3,
++            depth=0,
++        )
++        outbox_payload["truncated"] = True
  
      await enqueue_outbox_event(
          session,
-@@ -325,7 +700,7 @@ async def handle_activity_event(
+@@ -325,7 +713,7 @@ async def handle_activity_event(
          project_id=project_id,
          object_id=outbox_object_id,
          topic=topic,
@@ -476,10 +489,10 @@ index 67292ad78..6693af70e 100644
  
 diff --git a/kanban/tests/realtime/test_board_activity_outbox_events.py b/kanban/tests/realtime/test_board_activity_outbox_events.py
 new file mode 100644
-index 000000000..f32d25959
+index 000000000..e7a45b7c4
 --- /dev/null
 +++ b/kanban/tests/realtime/test_board_activity_outbox_events.py
-@@ -0,0 +1,873 @@
+@@ -0,0 +1,890 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +# ruff: noqa: E501, PLR0915
@@ -1200,6 +1213,23 @@ index 000000000..f32d25959
 +    assert params["payload"]["to_state_id"] == str(state_id)
 +    assert params["payload"]["to_state_name"] == "Done"
 +
++    # Explicit WORK_COMPLETED verification_proof compaction branch
++    await handle_activity_event(
++        sess_im,
++        ActivityEnvelope(
++            activity_id=uuid.uuid4(),
++            workspace_id=uuid.uuid4(),
++            object_id=issue_id,
++            actor_principal_id=uid,
++            event_type=ActivityEventType.WORK_COMPLETED,
++            category=ActivityCategory.HISTORY,
++            payload={"verification_proof": {"summary": "x" * 9000, "items": list(range(10))}},
++        ),
++    )
++    vp_params = sess_im.execute.call_args_list[-1][0][0].compile().params
++    assert vp_params["payload"]["truncated"] is True
++    assert _serialized_ascii_len(vp_params["payload"]) <= MAX_PAYLOAD_BYTES
++
 +    # Sticky, purged, and project lookup helpers
 +    sess_helpers = AsyncMock()
 +    sess_helpers.identity_map = {}
@@ -1852,7 +1882,7 @@ index ffdb5bb42..af8d87a2a 100644
      }
  
 diff --git a/kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx b/kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx
-index 8b38451f6..40479816e 100644
+index 8b38451f6..edba7a0a0 100644
 --- a/kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx
 +++ b/kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx
 @@ -2,17 +2,24 @@
@@ -1881,7 +1911,47 @@ index 8b38451f6..40479816e 100644
  import { qk } from '../../../api/queryKeys';
  import * as clientModule from '../../../api/client';
  
-@@ -708,4 +715,365 @@ describe('useGateRealtimeSync & handleGateEvent (KB-P5-25)', () => {
+@@ -171,6 +178,39 @@ describe('useGateRealtimeSync & handleGateEvent (KB-P5-25)', () => {
+         qk.activity('KAN-8', 'gates'),
+       );
+       expect(activityAfterDup?.items.length).toBe(1);
++
++      // KAN-921: optimistic gate activity appends/sorts ASC instead of prepending
++      const existingOlder: ActivityResponse = {
++        items: [
++          {
++            id: 'act-older',
++            chain_seq: 10,
++            category: 'AGENT_GATE',
++            event_type: 'GATE_PENDING',
++            actor: { type: 'USER', display_name: 'Alice' },
++            created_at: '2026-11-14T00:00:00Z',
++          },
++        ],
++        counts: { all: 1, comments: 0, history: 0, gates: 1 },
++        next_cursor: null,
++      };
++      queryClient.setQueryData(qk.activity('KAN-8', 'all'), existingOlder);
++      handleGateEvent(
++        'workflow.gate.approved',
++        {
++          ...payload,
++          execution_id: 'exec-asc-2',
++          verdict_sha256: 'deadbeef921',
++          completed_at: '2026-11-14T00:05:00Z',
++        },
++        queryClient,
++        { projectKey: 'KAN' },
++      );
++      const allAfterAppend = queryClient.getQueryData<ActivityResponse>(qk.activity('KAN-8', 'all'));
++      expect(allAfterAppend?.items.map((it) => it.event_type)).toEqual([
++        'GATE_PENDING',
++        'GATE_APPROVED',
++      ]);
+     });
+ 
+     it('handles workflow.gate.rejected, reverts state, and announces polite veto', () => {
+@@ -708,4 +748,365 @@ describe('useGateRealtimeSync & handleGateEvent (KB-P5-25)', () => {
        );
      });
    });
@@ -2248,7 +2318,7 @@ index 8b38451f6..40479816e 100644
 +  });
  });
 diff --git a/kanban/web/src/features/gates/useGateRealtimeSync.ts b/kanban/web/src/features/gates/useGateRealtimeSync.ts
-index 6cd0beff2..ef8f56679 100644
+index 6cd0beff2..0ebaec52b 100644
 --- a/kanban/web/src/features/gates/useGateRealtimeSync.ts
 +++ b/kanban/web/src/features/gates/useGateRealtimeSync.ts
 @@ -41,36 +41,93 @@ export interface CachedStateLike {
@@ -2505,6 +2575,33 @@ index 6cd0beff2..ef8f56679 100644
        };
      }
      return oldIssue;
+@@ -397,9 +472,25 @@ export function handleGateEvent(
+           gates: oldActivity.counts.gates + 1,
+         };
+ 
++        const nextItems = [
++          ...oldActivity.items,
++          newActivityItem as unknown as ActivityResponse['items'][number],
++        ].sort((a, b) => {
++          const ta = Date.parse(a.created_at);
++          const tb = Date.parse(b.created_at);
++          const safeTa = Number.isNaN(ta) ? Number.MAX_SAFE_INTEGER : ta;
++          const safeTb = Number.isNaN(tb) ? Number.MAX_SAFE_INTEGER : tb;
++          if (safeTa !== safeTb) {
++            return safeTa - safeTb;
++          }
++          const sa = a.chain_seq ?? Number.MAX_SAFE_INTEGER;
++          const sb = b.chain_seq ?? Number.MAX_SAFE_INTEGER;
++          return sa - sb;
++        });
++
+         return {
+           ...oldActivity,
+-          items: [newActivityItem as unknown as ActivityResponse['items'][number], ...oldActivity.items],
++          items: nextItems,
+           counts,
+         };
+       },
 diff --git a/kanban/web/src/features/views/viewRegistry.tsx b/kanban/web/src/features/views/viewRegistry.tsx
 index 299cb269a..6c069e61c 100644
 --- a/kanban/web/src/features/views/viewRegistry.tsx
@@ -2832,7 +2929,7 @@ index 299cb269a..6c069e61c 100644
              }
              const msg = err instanceof Error ? err.message : 'Failed to transition state';
 diff --git a/kanban/workflows/async_gate.py b/kanban/workflows/async_gate.py
-index d1a452164..0de787ca2 100644
+index d1a452164..c1d5b9ad3 100644
 --- a/kanban/workflows/async_gate.py
 +++ b/kanban/workflows/async_gate.py
 @@ -27,13 +27,19 @@ from database.models.workflow import (
@@ -2992,7 +3089,7 @@ index d1a452164..0de787ca2 100644
 +            execution=execution,
 +            issue=issue,
              topic=GateEventType.PENDING,
-+            activity_event_type=ActivityEventType.GATE_PENDING.value,
++            activity_event_type="GATE_PENDING",
 +            project_key=dispatch_project_key,
 +            issue_key=issue_key,
 +            actor_label=dispatch_actor_label,
@@ -3031,7 +3128,7 @@ index d1a452164..0de787ca2 100644
 +                execution=execution,
 +                issue=issue,
                  topic=GateEventType.REJECTED,
-+                activity_event_type=ActivityEventType.GATE_REJECTED.value,
++                activity_event_type="GATE_REJECTED",
 +                project_key=reject_project_key,
 +                issue_key=issue_key,
 +                actor_label=reject_actor_label,
@@ -3065,7 +3162,7 @@ index d1a452164..0de787ca2 100644
 +                execution=execution,
 +                issue=issue,
                  topic=GateEventType.CANCELLED,
-+                activity_event_type=ActivityEventType.GATE_CANCELLED.value,
++                activity_event_type="GATE_CANCELLED",
 +                project_key=stale_project_key,
 +                issue_key=issue_key,
 +                actor_label=stale_actor_label,
@@ -3085,8 +3182,42 @@ index d1a452164..0de787ca2 100644
                      "started_at": execution.created_at.isoformat(),
                      "completed_at": now.isoformat(),
                      "reason_preview": "STALE_SNAPSHOT: Issue modified concurrently",
-@@ -1427,15 +1523,22 @@ class GateCoordinator:
+@@ -1317,8 +1413,22 @@ class GateCoordinator:
+             issue.rework_rejection_streak = 0
+             issue.rework_tripped_at = None
+ 
++        prior_verdict = dict(execution.verdict_json or {})
++        pending_complete_work = bool(prior_verdict.get("pending_complete_work"))
++        pending_verification_proof = (
++            dict(prior_verdict["verification_proof"])
++            if isinstance(prior_verdict.get("verification_proof"), dict)
++            else {}
++        )
++        preserved_attestations: dict[str, Any] = {
++            k: prior_verdict[k]
++            for k in ("commit_attestation", "slsa_provenance", "ci_check_run")
++            if k in prior_verdict
++        }
++
+         execution.status = "approved"
+         execution.verdict_json = {
++            **preserved_attestations,
+             "decision": "approve",
+             "hook_name": hook.name,
+             "verdict_sha256": verdict_hex,
+@@ -1425,17 +1535,33 @@ class GateCoordinator:
+                     "transition_execution_id": str(execution.id),
+                 },
              )
++            if pending_complete_work:
++                await record_activity(
++                    session=session,
++                    workspace_id=execution.workspace_id,
++                    object_id=issue.id,
++                    actor_principal_id=execution.invoking_principal_id,
++                    event_type=ActivityEventType.WORK_COMPLETED,
++                    payload=pending_verification_proof,
++                )
  
          # Emit workflow.gate.approved outbox event
 -        await enqueue_outbox_event(
@@ -3105,7 +3236,7 @@ index d1a452164..0de787ca2 100644
 +            execution=execution,
 +            issue=issue,
              topic=GateEventType.APPROVED,
-+            activity_event_type=ActivityEventType.GATE_APPROVED.value,
++            activity_event_type="GATE_APPROVED",
 +            project_key=approve_project_key,
 +            issue_key=issue_key,
 +            actor_label=approve_actor_label,
@@ -3115,7 +3246,7 @@ index d1a452164..0de787ca2 100644
                  "execution_id": str(execution.id),
                  "hook_name": hook.name,
                  "agent_slug": agent_slug,
-@@ -1443,12 +1546,14 @@ class GateCoordinator:
+@@ -1443,12 +1569,14 @@ class GateCoordinator:
                  "harness_label": harness_label,
                  "from_state": from_name,
                  "to_state": to_name,
@@ -3130,7 +3261,7 @@ index d1a452164..0de787ca2 100644
              },
          )
  
-@@ -1765,15 +1870,27 @@ class GateCoordinator:
+@@ -1765,15 +1893,22 @@ class GateCoordinator:
              )
  
          outbox_topic = GateEventType.TIMED_OUT if is_timeout else GateEventType.REJECTED
@@ -3145,17 +3276,12 @@ index d1a452164..0de787ca2 100644
 +            if agent_def and agent_def.principal_id is not None
 +            else agent_slug
 +        )
-+        fail_activity_type = (
-+            ActivityEventType.GATE_TIMED_OUT.value
-+            if is_timeout
-+            else ActivityEventType.GATE_REJECTED.value
-+        )
 +        await _enqueue_gate_outbox_event(
 +            session,
 +            execution=execution,
 +            issue=issue,
              topic=outbox_topic,
-+            activity_event_type=fail_activity_type,
++            activity_event_type="GATE_TIMED_OUT" if is_timeout else "GATE_REJECTED",
 +            project_key=fail_project_key,
 +            issue_key=issue_key,
 +            actor_label=fail_actor_label,
@@ -3165,7 +3291,7 @@ index d1a452164..0de787ca2 100644
                  "execution_id": str(execution.id),
                  "hook_name": hook.name,
                  "agent_slug": agent_slug,
-@@ -1781,9 +1898,12 @@ class GateCoordinator:
+@@ -1781,9 +1916,12 @@ class GateCoordinator:
                  "harness_label": harness_label,
                  "from_state": from_name,
                  "to_state": to_name,
@@ -3179,7 +3305,7 @@ index d1a452164..0de787ca2 100644
              },
          )
  
-@@ -1868,19 +1988,39 @@ class GateCoordinator:
+@@ -1868,19 +2006,39 @@ class GateCoordinator:
              },
          )
  
@@ -3204,7 +3330,7 @@ index d1a452164..0de787ca2 100644
 +            execution=execution,
 +            issue=issue,
              topic=GateEventType.CANCELLED,
-+            activity_event_type=ActivityEventType.GATE_CANCELLED.value,
++            activity_event_type="GATE_CANCELLED",
 +            project_key=cancel_project_key,
 +            issue_key=issue_key,
 +            actor_label=cancel_actor_label,
