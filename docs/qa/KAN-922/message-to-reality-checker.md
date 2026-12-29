@@ -18,11 +18,13 @@ Wired the isolated, read-only PostgreSQL `kanban_agent_runtime` secret-unwrap ro
 | `kanban/security/lemmas/rls_prover.py` | `L198-L235` | `_ALLOWED_ROLE_MEMBERSHIPS["kanban_agent_runtime"] = frozenset()` |
 | `kanban/ai_config/service.py` | `L758-L795` | Fail-closed `UnboundRLSSessionError` / `RLSContextError` checks when `rls_context` is absent or mismatched in `unwrap_api_key` |
 | `kanban/ai_config/service.py` | `L1720-L1763` | Lock-free `probe_provider` releasing DB before network call and `finally:` `bytearray` key zeroization |
-| `database/tests/test_sec_dbrls_006.py` | `L467-L524` | `test_05_agent_runtime_session_factory_read_only_and_secret_unwrap` verifying `kanban_agent_runtime`, `read_only`, and table denial |
+| `database/tests/test_sec_dbrls_006.py` | `L218-L266` | `_assert_insufficient_privilege` + `test_02a` verifying `asyncpg.exceptions.InsufficientPrivilegeError` (`sqlstate == "42501"`) across all 3 `kanban_app` negative probes (`ai_provider_secret`, `SET LOCAL ROLE "agent-runtime"`, `SET LOCAL ROLE kanban_agent_runtime`) |
+| `database/tests/test_sec_dbrls_006.py` | `L489-L546` | `test_05_agent_runtime_session_factory_read_only_and_secret_unwrap` verifying `kanban_agent_runtime`, `read_only`, and table denial |
 | `kanban/tests/agents/test_agent_definitions_api.py` | `L1330-L1389` | `test_kan557_db_lock_free_phase_isolation` exercising live unwrap without fixture mocks (`_patch_fixture_unwrap` removed) |
-| `docs/qa/KAN-922/changed-files-manifest.txt` | `L1-L44` | Verified SHA-256 manifest across all 44 KAN-922 source, test, and QA artifacts |
-| `docs/qa/KAN-922/unit-test-results.txt` | `L1-L45` | `PASSED: 65/65 targeted pytest (-W error) + 371/371 full matrix, mod_lines=332/337 98.5% (EXIT=0)` |
-| `docs/qa/KAN-922/build-check.txt` | `L1-L55` | `PASSED ALL 9 GATES (EXIT=0)` + `ls -1 docs/qa/KAN-922/` proof file list |
+| `agent/tests/validation/test_validation_service_coverage.py` | `L1-L280` | Targeted unit tests for `cli_pipe` policy errors, `remote_runner` offline/online lifecycle, `_check_sdk_network_policy`, and helper branches lifting `agent/validation/service.py` to `99%` branch coverage |
+| `docs/qa/KAN-922/changed-files-manifest.txt` | `L1-L45` | Verified SHA-256 manifest across all 45 KAN-922 source, test, and QA artifacts |
+| `docs/qa/KAN-922/unit-test-results.txt` | `L1-L88` | `PASSED: 99/99 targeted pytest (-W error) + 371/371 matrix, agent.validation.service=99% branch cov (EXIT=0)` across DB, validation+API (`coverage run --branch`), and gate runner (`35 passed`, zero `CoverageWarning`) |
+| `docs/qa/KAN-922/build-check.txt` | `L1-L60` | `PASSED ALL 9 GATES (EXIT=0)` + `ls -1 docs/qa/KAN-922/` proof file list |
 
 ### Additional Modified and Test Files
 

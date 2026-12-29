@@ -65,4 +65,9 @@
 
 Round 2 re-confirmation (`backend-architect`): confirmed explicit `_app_secret_sf` + `secret_sf` assignment in `agent/validation/service.py:L1076-L1085` and targeted pytest (`65 passed`, `agent/validation/service.py` `93%` cov).
 
+Round 4 re-confirmation (`backend-architect`, `APPROVED`):
+- `database/tests/test_sec_dbrls_006.py:L218-L266`: `_assert_insufficient_privilege` + `test_02a` now assert `asyncpg.exceptions.InsufficientPrivilegeError` with `sqlstate == "42501"` on all 3 `kanban_app` negative probes (`SELECT * FROM ai_provider_secret(:cid)`, `SET LOCAL ROLE "agent-runtime"`, `SET LOCAL ROLE kanban_agent_runtime`).
+- `agent/tests/validation/test_validation_service_coverage.py:L1-L280`: lifted `agent/validation/service.py` full-module branch coverage to `99%` (`425` stmts, `2` miss, `110` branches, `6` partial) across `47 passed` (`agent/tests/validation/` + `kanban/tests/agents/test_agent_definitions_api.py`, `-W error`).
+- Refreshed DB (`17 passed` across `test_sec_dbrls_006.py`, `test_p6_70_wire_agent_runtime_secret_role_migration.py`, `test_p1_14_rls_catalog.py`, `test_p1_17_models.py`) and gate suites (`35 passed` across `test_gate_runner.py` + `test_run_gate_worker.py`, zero `CoverageWarning`), for `99/99` targeted tests passing (`EXIT=0`).
+
 APPROVED

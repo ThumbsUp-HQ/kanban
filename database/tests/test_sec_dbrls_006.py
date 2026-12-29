@@ -14,6 +14,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Literal
 
+import asyncpg  # type: ignore[import-untyped]
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
@@ -214,6 +215,21 @@ async def test_01_authorized_agent_runtime_and_admin_access(
 # ---------------------------------------------------------------------------
 # 2. Exploit / Bypass Closure (SEC-DBRLS-006 Negative Security Invariant)
 # ---------------------------------------------------------------------------
+def _assert_insufficient_privilege(exc: DBAPIError) -> None:
+    """Walk SQLAlchemy/asyncpg exception chain and assert InsufficientPrivilegeError (42501)."""
+    assert "permission denied" in str(exc).lower()
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, asyncpg.exceptions.InsufficientPrivilegeError):
+            assert cur.sqlstate == "42501"
+            return
+        nxt = getattr(cur, "orig", None)
+        cur = nxt if isinstance(nxt, BaseException) else (cur.__cause__ or cur.__context__)
+    pytest.fail(f"Expected asyncpg InsufficientPrivilegeError (42501), got {exc!r}")
+
+
 @pytest.mark.asyncio
 async def test_02a_kanban_app_cannot_invoke_or_assume_agent_runtime(
     db_session: AsyncSession,
@@ -227,20 +243,26 @@ async def test_02a_kanban_app_cannot_invoke_or_assume_agent_runtime(
     await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
     await _bind_gucs(db_session, principal_id=admin_uid, workspace_id=ws_id, aal_level=2)
 
-    # 1. Direct call as kanban_app fails permission denied
+    # 1. Direct call as kanban_app fails permission denied (SQLSTATE 42501)
     with pytest.raises(DBAPIError) as exc_exec:
         async with db_session.begin_nested():
             await db_session.execute(
                 text("SELECT * FROM ai_provider_secret(:cid)"),
                 {"cid": cfg_id},
             )
-    assert "permission denied" in str(exc_exec.value).lower()
+    _assert_insufficient_privilege(exc_exec.value)
 
-    # 2. SET ROLE "agent-runtime" as kanban_app fails permission denied
+    # 2. SET ROLE "agent-runtime" as kanban_app fails permission denied (SQLSTATE 42501)
     with pytest.raises(DBAPIError) as exc_role:
         async with db_session.begin_nested():
             await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
-    assert "permission denied" in str(exc_role.value).lower()
+    _assert_insufficient_privilege(exc_role.value)
+
+    # 3. SET ROLE kanban_agent_runtime as kanban_app fails permission denied (SQLSTATE 42501)
+    with pytest.raises(DBAPIError) as exc_login_role:
+        async with db_session.begin_nested():
+            await db_session.execute(text("SET LOCAL ROLE kanban_agent_runtime"))
+    _assert_insufficient_privilege(exc_login_role.value)
 
 
 @pytest.mark.asyncio

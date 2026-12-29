@@ -1,37 +1,42 @@
-PASSED ALL 9 GATES (EXIT=0): ruff=0 fmt=0 mypy=0 lint_imports=0 mig=0 lemmas=PROVEN compose=0 sec=0
-# [PASSED] ruff check (EXIT=0)
+PASSED ALL 9 GATES (EXIT=0): ruff=0 fmt=0 mypy=0 lint_imports=0 dashes=0 docs=0 mig=0 compose=0 sec=0 lemmas=PROVEN
+# [PASSED] make check (ruff check, ruff format --check, mypy, lint-imports, check_no_dashes, check_docs_taxonomy, check-migrations) (EXIT=0)
+uv run ruff check .
 All checks passed!
-GATE PASSED: ruff_check EXIT=0
-# [PASSED] ruff format --check (EXIT=0)
-4812 files already formatted
-GATE PASSED: ruff_format EXIT=0
-# [PASSED] mypy (EXIT=0)
-Success: no issues found in 1920 source files
-GATE PASSED: mypy EXIT=0
-# [PASSED] lint-imports --no-logo (EXIT=0)
+uv run ruff format --check .
+4830 files already formatted
+uv run mypy
+Success: no issues found in 1943 source files
+uv run lint-imports
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
 
 ---------
 Contracts
 ---------
 
-Analyzed 1701 files, 7776 dependencies.
+Analyzed 1705 files, 7819 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
 mcp forbidden from importing database KEPT (106 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-GATE PASSED: lint_imports EXIT=0
-# [PASSED] check_no_dashes --all (EXIT=0)
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan922-7d0d1a11/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-GATE PASSED: check_no_dashes EXIT=0
-# [PASSED] check_docs_taxonomy (EXIT=0)
-Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan922-7d0d1a11/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+uv run python -m scripts.check_docs_taxonomy
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/kanban/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
 OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
-GATE PASSED: check_docs_taxonomy EXIT=0
-# [PASSED] kanban-ctl db check-migrations --static-only (EXIT=0)
+uv run python -m database.migrations.cli check-migrations --static-only
 OK: All 137 migrations valid. Single head: p6_70_wire_agent_runtime_secret_role
-GATE PASSED: check_migrations EXIT=0
+GATE PASSED: make_check EXIT=0
 # [PASSED] make compose-check (EXIT=0)
 PASS: Docker Compose network isolation and hardening policies verified.
 GATE PASSED: compose_check EXIT=0

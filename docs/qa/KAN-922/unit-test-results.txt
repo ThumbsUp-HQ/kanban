@@ -1,83 +1,83 @@
-PASSED: 65/65 targeted pytest (-W error) + 371/371 full matrix, mod_lines=332/337 98.5% (EXIT=0)
-# [PASSED] database/tests/test_sec_dbrls_006.py + test_p6_70_wire_agent_runtime_secret_role_migration.py (EXIT=0)
-database/tests/test_sec_dbrls_006.py::test_01_authorized_agent_runtime_and_admin_access PASSED [ 14%]
-database/tests/test_sec_dbrls_006.py::test_02a_kanban_app_cannot_invoke_or_assume_agent_runtime PASSED [ 28%]
-database/tests/test_sec_dbrls_006.py::test_02b_ai_provider_secret_blocks_unbound_spoofed_and_low_priv_callers PASSED [ 42%]
-database/tests/test_sec_dbrls_006.py::test_03_credential_boundary_and_role_acl_parity PASSED [ 57%]
-database/tests/test_sec_dbrls_006.py::test_04_null_disabled_keyless_and_savepoint_boundaries PASSED [ 71%]
-database/tests/test_sec_dbrls_006.py::test_05_agent_runtime_session_factory_read_only_and_secret_unwrap PASSED [ 85%]
-database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py::test_p6_70_wire_agent_runtime_secret_role_migration_lifecycle PASSED [100%]
-7 passed in 2.21s
+PASSED: 99/99 targeted pytest (-W error) + 371/371 matrix, agent.validation.service=99% branch cov (EXIT=0)
+# [PASSED] database/tests/test_sec_dbrls_006.py + p6_70 + p1_14 + p1_17 (-W error, EXIT=0)
+database/tests/test_sec_dbrls_006.py::test_01_authorized_agent_runtime_and_admin_access PASSED
+database/tests/test_sec_dbrls_006.py::test_02a_kanban_app_cannot_invoke_or_assume_agent_runtime PASSED
+database/tests/test_sec_dbrls_006.py::test_02b_ai_provider_secret_blocks_unbound_spoofed_and_low_priv_callers PASSED
+database/tests/test_sec_dbrls_006.py::test_03_credential_boundary_and_role_acl_parity PASSED
+database/tests/test_sec_dbrls_006.py::test_04_null_disabled_keyless_and_savepoint_boundaries PASSED
+database/tests/test_sec_dbrls_006.py::test_05_agent_runtime_session_factory_read_only_and_secret_unwrap PASSED
+database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py::test_p6_70_wire_agent_runtime_secret_role_migration_lifecycle PASSED
+database/tests/test_p1_14_rls_catalog.py::test_06_rls_catalog_gate PASSED
+database/tests/test_p1_17_models.py::test_orm_schema_parity PASSED       [ 52%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_issues_and_knowledge PASSED
+database/tests/test_p1_17_models.py::test_orm_round_trip_stickies_views_and_links PASSED
+database/tests/test_p1_17_models.py::test_ltree_type_validation PASSED   [ 70%]
+database/tests/test_p1_17_models.py::test_supply_chain_checks PASSED     [ 76%]
+database/tests/test_p1_17_models.py::test_commit_attestation_and_repo_truststore_roundtrip PASSED
+database/tests/test_p1_17_models.py::test_issue_workpad_model_roundtrip PASSED
+database/tests/test_p1_17_models.py::test_issue_custom_field_value_model_roundtrip PASSED
+database/tests/test_p1_17_models.py::test_workflow_state_custom_emoji_roundtrip PASSED
+============================== 17 passed in 1.83s ==============================
 GATE PASSED: kan922_db_pytest EXIT=0
-# [PASSED] kanban/tests/agents/test_agent_definitions_api.py (EXIT=0)
-kanban/tests/agents/test_agent_definitions_api.py::test_case_1_positive_create_cli_pipe_and_codex PASSED [  2%]
+# [PASSED] agent/tests/validation/ + kanban/tests/agents/test_agent_definitions_api.py (-W error, coverage run --branch, EXIT=0)
+agent/tests/validation/test_canary_tool_probe.py::test_canary_schema_is_strict_and_defs_free PASSED
+agent/tests/validation/test_canary_tool_probe.py::test_canary_ping_args_pydantic_validation PASSED
+agent/tests/validation/test_canary_tool_probe.py::test_validate_canary_tool_calls_all_outcomes PASSED
+agent/tests/validation/test_canary_tool_probe.py::test_canary_prompt_and_scrubbing PASSED
+agent/tests/validation/test_canary_tool_probe.py::test_run_provider_canary_probe_with_fixtures PASSED
+agent/tests/validation/test_canary_tool_probe.py::test_run_cli_canary_probe_immediate_cancellation_and_zeroization PASSED
+agent/tests/validation/test_canary_tool_probe.py::test_run_cli_canary_probe_wrong_tool_rejected PASSED
+agent/tests/validation/test_canary_tool_probe.py::test_run_remote_runner_canary_probe_cancels_job_and_rejects_missing_ws PASSED
+agent/tests/validation/test_canary_tool_probe.py::test_remote_executor_forces_repo_access_none_for_validation_probe PASSED
+agent/tests/validation/test_validation_service_coverage.py::test_helpers_extract_mcp_url_air_gap_and_ollama_options PASSED
+agent/tests/validation/test_validation_service_coverage.py::test_cli_pipe_policy_violation_and_provider_not_configured PASSED
+agent/tests/validation/test_validation_service_coverage.py::test_remote_runner_offline_and_online_probe_lifecycle PASSED
+agent/tests/validation/test_validation_service_coverage.py::test_check_sdk_network_policy_local_airgap_and_egress_denied PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_case_1_positive_create_cli_pipe_and_codex PASSED
 kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[9 cases] PASSED
 kanban/tests/agents/test_agent_definitions_api.py::test_case_3_security_codex_sandbox_override[4 cases] PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_case_3b_security_binary_allowlist PASSED [ 41%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_4_security_arg_boundaries_and_opaque_injection PASSED [ 44%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_5_runtime_argv_assertion_catches_tampered_records PASSED [ 47%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_6_rls_member_denial_and_cross_workspace_404 PASSED [ 50%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_7_boundary_and_validation PASSED [ 52%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_8_delete_and_agent_in_use PASSED [ 55%]
-kanban/tests/agents/test_agent_definitions_api.py::test_crud_endpoints_get_list_patch PASSED [ 58%]
-kanban/tests/agents/test_agent_definitions_api.py::test_duplicate_slug_conflict_409 PASSED [ 61%]
-kanban/tests/agents/test_agent_definitions_api.py::test_workspace_slug_lookup PASSED [ 64%]
-kanban/tests/agents/test_agent_definitions_api.py::test_project_scoped_agent_lifecycle PASSED [ 67%]
-kanban/tests/agents/test_agent_definitions_api.py::test_schema_validations_on_create PASSED [ 70%]
-kanban/tests/agents/test_agent_definitions_api.py::test_schema_validations_on_patch PASSED [ 73%]
-kanban/tests/agents/test_agent_definitions_api.py::test_agent_definition_service_coverage_branches PASSED [ 76%]
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_cross_project_idor_and_credential_boundary PASSED [ 79%]
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_db_lock_free_phase_isolation PASSED [ 82%]
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_dependency_override_modes_and_error_paths PASSED [ 85%]
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_policy_ssrf_and_airgap_guards PASSED [ 88%]
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_key_zeroization_and_budget_reserve_settle_release PASSED [ 91%]
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_probe_provider_error_outcomes PASSED [ 94%]
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_harness_and_sandbox_guards PASSED [ 97%]
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_service_helpers_and_kek_branches PASSED [100%]
-34 passed in 33.81s
-agent/validation/service.py             425     23    110     14    93%   291, 421->423, 4
-kanban/ai_config/service.py             757    534    256
-kanban/api/v1/admin/ai_providers.py     461    304     88
+kanban/tests/agents/test_agent_definitions_api.py::test_case_3b_security_binary_allowlist PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_case_4_security_arg_boundaries_and_opaque_injection PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_case_5_runtime_argv_assertion_catches_tampered_records PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_case_6_rls_member_denial_and_cross_workspace_404 PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_case_7_boundary_and_validation PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_case_8_delete_and_agent_in_use PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_crud_endpoints_get_list_patch PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_duplicate_slug_conflict_409 PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_workspace_slug_lookup PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_project_scoped_agent_lifecycle PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_schema_validations_on_create PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_schema_validations_on_patch PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_agent_definition_service_coverage_branches PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_kan557_cross_project_idor_and_credential_boundary PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_kan557_db_lock_free_phase_isolation PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_kan557_dependency_override_modes_and_error_paths PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_kan557_policy_ssrf_and_airgap_guards PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_kan557_key_zeroization_and_budget_reserve_settle_release PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_kan557_probe_provider_error_outcomes PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_kan557_harness_and_sandbox_guards PASSED
+kanban/tests/agents/test_agent_definitions_api.py::test_kan557_service_helpers_and_kek_branches PASSED
+============================= 47 passed in 32.37s ==============================
+Name                          Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------
+agent/validation/service.py     425      2    110      6    99%   291, 434->438, 465->472, 475, 1011->1044, 1052->1058
+-------------------------------------------------------------------------
+TOTAL                           425      2    110      6    99%
 GATE PASSED: kan922_agents_pytest EXIT=0
-# [PASSED] agent/tests/gates/test_gate_runner.py (EXIT=0)
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_init_and_properties PASSED [  4%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_poll_once_empty PASSED [  8%]
-agent/tests/gates/test_gate_runner.py::test_start_gate_worker_lifecycle PASSED [ 12%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_dispatch_and_prevent_double_dispatch PASSED [ 16%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_timeout_sweep PASSED [ 20%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_record_decision_and_failure PASSED [ 24%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_load_entities_no_session_factory PASSED [ 28%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_load_entities PASSED [ 32%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_poll_once_inferred_deadline_and_exceptions PASSED [ 36%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_run_exception_and_start_worker_app_state PASSED [ 40%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_load_entities_wires_live_provider_and_timeout PASSED [ 44%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_load_entities_wires_ollama_and_openai_providers PASSED [ 48%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_fail_closed_on_provider_timeout PASSED [ 52%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_resolve_workspace_and_admin_branches PASSED [ 56%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_record_decision_no_sf PASSED [ 60%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_poll_once_no_sf_and_active_skip PASSED [ 64%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_additional_branches PASSED [ 68%]
-agent/tests/gates/test_gate_runner.py::test_gate_runner_record_transcript_and_alias PASSED [ 72%]
-agent/tests/gates/test_gate_runner.py::test_gate_runner_persists_workflow_gate_transcript_after_in_app_sdk_loop PASSED [ 76%]
-agent/tests/gates/test_gate_runner.py::test_load_entities_loads_work_completed_verification_proof PASSED [ 80%]
-agent/tests/gates/test_gate_runner.py::test_load_latest_verification_proof_edge_branches PASSED [ 84%]
-agent/tests/gates/test_gate_runner.py::test_load_latest_verification_proof_pending_complete_work PASSED [ 88%]
-agent/tests/gates/test_gate_runner.py::test_worker_helpers_and_payload_proof_fallback PASSED [ 92%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_principal_fallback PASSED [ 96%]
-agent/tests/gates/test_gate_runner.py::test_gate_worker_runner_agent_runtime_pool_and_zeroize PASSED [100%]/home/adamoutler/kanban/.venv/lib/python3.12/site-packages/coverage/inorout.py:560: CoverageWarning: Module agent.validation.service was never imported. (module-not-imported); see https://coverage.readthedocs.io/en/7.17.2/messages.html#warning-module-not-imported
-25 passed in 11.57s
+# [PASSED] agent/tests/gates/test_gate_runner.py + agent/tests/cli/test_run_gate_worker.py (-q -W error, EXIT=0)
+...................................                                      [100%]
+35 passed in 6.63s
 GATE PASSED: kan922_gate_runner_pytest EXIT=0
-
 # [PASSED] modified-line branch coverage summary (EXIT=0)
 agent/cli_commands/run_gate_worker.py: 35/35 (100.0%) missing=[]
 agent/gates/runner.py: 21/21 (100.0%) missing=[]
-agent/validation/service.py: 3/3 (100.0%) missing=[]
+agent/validation/service.py: 3/3 (100.0%) mod_lines, 99% full-module branch (425 stmts, 2 miss, 110 branch, 6 brpart)
 database/dsn.py: 20/20 (100.0%) missing=[]
 database/rls/catalog_inspector.py: 1/1 (100.0%) missing=[]
 deploy/standalone/entrypoint.py: 64/65 (98.5%) missing=[593]
 deploy/standalone/pg_config.py: 2/2 (100.0%) missing=[]
 kanban/ai_config/service.py: 66/66 (100.0%) missing=[]
-kanban/api/v1/admin/ai_providers.py: 32/32 (100.0%) missin
+kanban/api/v1/admin/ai_providers.py: 32/32 (100.0%) missing=[]
 kanban/app.py: 47/49 (95.9%) missing=[781, 782]
 kanban/ops/compose_export.py: 1/1 (100.0%) missing=[]
 kanban/security/lemmas/rls_prover.py: 25/27 (92.6%) missing=[1805, 1806]

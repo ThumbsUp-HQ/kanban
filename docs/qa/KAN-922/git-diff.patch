@@ -665,6 +665,292 @@ index d45d3742b..49a6fa887 100644
 +    assert len(captured_rls_ctxs) == 1
 +    assert getattr(captured_rls_ctxs[0], "principal_id", None) == rt_id
 +    assert buf == bytearray(len(buf))
+diff --git a/agent/tests/validation/test_validation_service_coverage.py b/agent/tests/validation/test_validation_service_coverage.py
+new file mode 100644
+index 000000000..fd829b0a6
+--- /dev/null
++++ b/agent/tests/validation/test_validation_service_coverage.py
+@@ -0,0 +1,280 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Focused unit tests covering remaining branches in agent.validation.service."""
++
++from __future__ import annotations
++
++import asyncio
++import base64
++import json
++import uuid
++from contextlib import asynccontextmanager
++from dataclasses import dataclass, field
++from types import SimpleNamespace
++from typing import TYPE_CHECKING
++from unittest.mock import AsyncMock, MagicMock
++
++import pytest
++import yaml
++
++if TYPE_CHECKING:
++    from collections.abc import AsyncIterator, Awaitable, Callable
++
++from agent.harnesses.remote_runner import RemoteRunnerHarness
++from agent.validation import VALIDATION_CANARY_TOOL_NAME
++from agent.validation.service import (
++    AgentValidationService,
++    _build_ollama_provider,
++    _extract_mcp_agent_url,
++    _is_air_gap_active,
++)
++from kanban.ai_config.net_guard import EgressDeniedError
++from kanban.runners.hub import RunnerWssHub
++from kanban.security.validation_mcp_tokens import ValidationProbeStore
++
++
++@dataclass
++class _FakeWs:
++    """Minimal WebSocket stub matching RunnerWssHub dispatch expectations."""
++
++    sent_frames: list[dict[str, object]] = field(default_factory=list)
++    on_dispatch: Callable[[dict[str, object]], Awaitable[None]] | None = None
++
++    async def send_text(self, text_data: str) -> None:
++        frame = json.loads(text_data)
++        self.sent_frames.append(frame)
++        if frame.get("type") == "job.dispatch" and self.on_dispatch is not None:
++            await self.on_dispatch(frame)
++
++
++@asynccontextmanager
++async def _noop_session_opener() -> AsyncIterator[MagicMock]:
++    yield MagicMock()
++
++
++def _make_agent_def(**overrides: object) -> SimpleNamespace:
++    defaults: dict[str, object] = {
++        "id": uuid.uuid4(),
++        "workspace_id": uuid.uuid4(),
++        "project_id": None,
++        "principal_id": uuid.uuid4(),
++        "slug": "cov-probe-agent",
++        "harness_kind": "in_app_sdk",
++        "provider_kind": "fixture",
++        "model_id": "fixture-canary",
++        "cli_binary_allowlist_id": None,
++        "cli_args_json": [],
++        "remote_runner_pool_slug": None,
++        "system_instructions_md": "Be concise.",
++        "timeout_ms": 5000,
++    }
++    defaults.update(overrides)
++    return SimpleNamespace(**defaults)
++
++
++@pytest.mark.asyncio
++async def test_helpers_extract_mcp_url_air_gap_and_ollama_options() -> None:
++    """Cover _extract_mcp_agent_url, _is_air_gap_active, and _build_ollama_provider flags."""
++    app_state = SimpleNamespace(
++        settings=SimpleNamespace(
++            public_base_url="https://kanban.example.com/",
++            air_gap_mode=True,
++        )
++    )
++    assert _extract_mcp_agent_url(app_state, None) == "https://kanban.example.com/mcp/agent"
++    assert _extract_mcp_agent_url(SimpleNamespace(settings=None), None) == ""
++
++    session = MagicMock()
++    assert await _is_air_gap_active(session, uuid.uuid4(), app_state) is True
++
++    cfg = SimpleNamespace(
++        provider_kind="ollama",
++        base_url="http://127.0.0.1:11434",
++        model_allowlist=["llama3.2"],
++        settings_json={"num_ctx": 4096},
++    )
++    provider = _build_ollama_provider(
++        cfg,  # type: ignore[arg-type]
++        "ollama-optional-key",
++        timeout_s=5.0,
++        max_ctx_val=8192,
++        resolver=None,
++    )
++    assert provider is not None
++
++
++@pytest.mark.asyncio
++async def test_cli_pipe_policy_violation_and_provider_not_configured() -> None:
++    """Cover CliPolicyError in _prepare_cli_pipe and missing provider config in SDK prepare."""
++    svc = AgentValidationService()
++
++    cli_agent = _make_agent_def(
++        harness_kind="cli_pipe",
++        provider_kind=None,
++        model_id=None,
++        cli_binary_allowlist_id="disallowed-binary",
++        cli_args_json=["--dangerously-skip-permissions"],
++    )
++    cli_outcome = await svc.validate(
++        cli_agent,  # type: ignore[arg-type]
++        session_opener=_noop_session_opener,
++        initial_session=MagicMock(),
++    )
++    assert cli_outcome.status == "policy_violation"
++    assert cli_outcome.valid is False
++
++    empty_result = MagicMock()
++    empty_result.scalar_one_or_none.return_value = None
++    db_sess = MagicMock()
++    db_sess.execute = AsyncMock(return_value=empty_result)
++
++    sdk_agent = _make_agent_def(
++        harness_kind="in_app_sdk",
++        provider_kind="openai",
++        model_id="gpt-4o-mini",
++    )
++    sdk_outcome = await svc.validate(
++        sdk_agent,  # type: ignore[arg-type]
++        session_opener=_noop_session_opener,
++        initial_session=db_sess,
++    )
++    assert sdk_outcome.error_code == "PROVIDER_NOT_CONFIGURED"
++    assert sdk_outcome.valid is False
++
++
++@pytest.mark.asyncio
++async def test_remote_runner_offline_and_online_probe_lifecycle() -> None:
++    """Cover remote_runner offline rejection and online canary completion."""
++    hub = RunnerWssHub()
++    store = ValidationProbeStore()
++    ws_id = uuid.uuid4()
++
++    offline_svc = AgentValidationService(probe_store=store, runner_hub=hub)
++    offline_agent = _make_agent_def(
++        harness_kind="remote_runner",
++        provider_kind=None,
++        model_id=None,
++        remote_runner_pool_slug="missing-pool",
++    )
++    offline_outcome = await offline_svc.validate(
++        offline_agent,  # type: ignore[arg-type]
++        session_opener=_noop_session_opener,
++        initial_session=MagicMock(),
++    )
++    assert offline_outcome.error_code == "RUNNER_OFFLINE"
++    assert offline_outcome.status == "error"
++
++    async def _simulate_canary(frame: dict[str, object]) -> None:
++        tok = str(frame["ephemeral_mcp_token"])
++        ctx_b64 = str(frame["context_yaml_b64"])
++        ctx_data = yaml.safe_load(base64.b64decode(ctx_b64))
++        nonce = ctx_data["challenge_nonce"]
++        asyncio.get_running_loop().call_soon(
++            lambda: store.consume_and_record(
++                tok,
++                tool_name=VALIDATION_CANARY_TOOL_NAME,
++                arguments={"echo_nonce": nonce, "probe_status": "ready"},
++                surface="agent",
++            )
++        )
++
++    fake_ws = _FakeWs(on_dispatch=_simulate_canary)
++    hub.register_runner(
++        runner_id=uuid.uuid4(),
++        workspace_id=ws_id,
++        pool_slug="online-pool",
++        hostname="runner-cov-1",
++        websocket=fake_ws,  # type: ignore[arg-type]
++    )
++
++    online_svc = AgentValidationService(
++        probe_store=store,
++        runner_hub=hub,
++        remote_harness_factory=lambda h, _spec, _timeout: RemoteRunnerHarness(hub=h),
++    )
++    online_agent = _make_agent_def(
++        workspace_id=ws_id,
++        harness_kind="remote_runner",
++        provider_kind=None,
++        model_id=None,
++        remote_runner_pool_slug="online-pool",
++    )
++    online_outcome = await online_svc.validate(
++        online_agent,  # type: ignore[arg-type]
++        session_opener=_noop_session_opener,
++        initial_session=MagicMock(),
++    )
++    assert online_outcome.valid is True
++    assert online_outcome.session_killed_cleanly is True
++
++
++@pytest.mark.asyncio
++async def test_check_sdk_network_policy_local_airgap_and_egress_denied(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Cover _check_sdk_network_policy branches for air-gap, local CIDR, and EgressDeniedError."""
++    svc = AgentValidationService()
++    pin_calls: list[dict[str, object]] = []
++
++    async def _fake_pin(
++        host: str,
++        port: int,
++        *,
++        allowed_cidrs: object = None,
++        allow_private_ips: bool = False,
++        resolver: object = None,
++    ) -> None:
++        pin_calls.append(
++            {
++                "host": host,
++                "port": port,
++                "allowed_cidrs": allowed_cidrs,
++                "allow_private_ips": allow_private_ips,
++                "resolver": resolver,
++            }
++        )
++        if host == "169.254.169.254":
++            blocked_msg = "Link-local metadata IP blocked"
++            raise EgressDeniedError(blocked_msg)
++
++    monkeypatch.setattr("agent.validation.service.resolve_and_pin_egress", _fake_pin)
++
++    airgap_cfg = SimpleNamespace(
++        provider_kind="openai",
++        base_url="http://127.0.0.1:8080/v1",
++        settings_json={},
++    )
++    res_airgap = await svc._check_sdk_network_policy(  # noqa: SLF001
++        airgap_cfg,  # type: ignore[arg-type]
++        air_gap_active=True,
++        rendered_ctx="Provider: openai | Model: local",
++    )
++    assert res_airgap is None
++    assert pin_calls[-1]["allow_private_ips"] is True
++
++    public_cfg = SimpleNamespace(
++        provider_kind="openai",
++        base_url="http://127.0.0.1:8080/v1",
++        settings_json={},
++    )
++    res_local = await svc._check_sdk_network_policy(  # noqa: SLF001
++        public_cfg,  # type: ignore[arg-type]
++        air_gap_active=False,
++        rendered_ctx="Provider: openai | Model: local",
++    )
++    assert res_local is None
++    assert pin_calls[-1]["allow_private_ips"] is True
++
++    blocked_cfg = SimpleNamespace(
++        provider_kind="openai",
++        base_url="http://169.254.169.254/latest",
++        settings_json={},
++    )
++    res_blocked = await svc._check_sdk_network_policy(  # noqa: SLF001
++        blocked_cfg,  # type: ignore[arg-type]
++        air_gap_active=False,
++        rendered_ctx="Provider: openai | Model: blocked",
++    )
++    assert res_blocked is not None
++    assert res_blocked.status == "policy_violation"
++    assert res_blocked.valid is False
 diff --git a/agent/validation/service.py b/agent/validation/service.py
 index 19a09b592..0d74f81d2 100644
 --- a/agent/validation/service.py
@@ -1648,10 +1934,18 @@ index 428e1e1f8..1a72c1e3c 100644
 +    with pytest.raises(SecretFileError):
 +        resolve_agent_runtime_database_dsn()
 diff --git a/database/tests/test_sec_dbrls_006.py b/database/tests/test_sec_dbrls_006.py
-index 0b4ebcb4c..f4dda7794 100644
+index 0b4ebcb4c..3a0bb22be 100644
 --- a/database/tests/test_sec_dbrls_006.py
 +++ b/database/tests/test_sec_dbrls_006.py
-@@ -26,7 +26,9 @@ from database.tests.test_p1_14_rls_policies import (
+@@ -14,6 +14,7 @@ from __future__ import annotations
+ import uuid
+ from typing import TYPE_CHECKING, Literal
+ 
++import asyncpg  # type: ignore[import-untyped]
+ import pytest
+ from sqlalchemy import text
+ from sqlalchemy.exc import DBAPIError
+@@ -26,7 +27,9 @@ from database.tests.test_p1_14_rls_policies import (
  )
  
  if TYPE_CHECKING:
@@ -1662,7 +1956,7 @@ index 0b4ebcb4c..f4dda7794 100644
  
  
  async def _bind_gucs(  # noqa: PLR0913
-@@ -183,9 +185,8 @@ async def test_01_authorized_agent_runtime_and_admin_access(
+@@ -183,9 +186,8 @@ async def test_01_authorized_agent_runtime_and_admin_access(
  
      cfg_openai = await _seed_provider_config(db_session, ws_id, with_secret=True)
  
@@ -1673,7 +1967,7 @@ index 0b4ebcb4c..f4dda7794 100644
      await _bind_gucs(db_session, principal_id=agent_rt_pid, workspace_id=ws_id)
      row = (
          await db_session.execute(
-@@ -199,7 +200,7 @@ async def test_01_authorized_agent_runtime_and_admin_access(
+@@ -199,7 +201,7 @@ async def test_01_authorized_agent_runtime_and_admin_access(
      assert bytes(row.wrapped_api_key) == b"\x01wrapped-key"
      assert row.dek_kid == "kek-v1"
  
@@ -1682,7 +1976,60 @@ index 0b4ebcb4c..f4dda7794 100644
      await _bind_gucs(db_session, principal_id=admin_uid, workspace_id=ws_id, aal_level=2)
      admin_row = (
          await db_session.execute(
-@@ -256,7 +257,6 @@ async def test_02b_ai_provider_secret_blocks_unbound_spoofed_and_low_priv_caller
+@@ -213,6 +215,21 @@ async def test_01_authorized_agent_runtime_and_admin_access(
+ # ---------------------------------------------------------------------------
+ # 2. Exploit / Bypass Closure (SEC-DBRLS-006 Negative Security Invariant)
+ # ---------------------------------------------------------------------------
++def _assert_insufficient_privilege(exc: DBAPIError) -> None:
++    """Walk SQLAlchemy/asyncpg exception chain and assert InsufficientPrivilegeError (42501)."""
++    assert "permission denied" in str(exc).lower()
++    seen: set[int] = set()
++    cur: BaseException | None = exc
++    while cur is not None and id(cur) not in seen:
++        seen.add(id(cur))
++        if isinstance(cur, asyncpg.exceptions.InsufficientPrivilegeError):
++            assert cur.sqlstate == "42501"
++            return
++        nxt = getattr(cur, "orig", None)
++        cur = nxt if isinstance(nxt, BaseException) else (cur.__cause__ or cur.__context__)
++    pytest.fail(f"Expected asyncpg InsufficientPrivilegeError (42501), got {exc!r}")
++
++
+ @pytest.mark.asyncio
+ async def test_02a_kanban_app_cannot_invoke_or_assume_agent_runtime(
+     db_session: AsyncSession,
+@@ -226,20 +243,26 @@ async def test_02a_kanban_app_cannot_invoke_or_assume_agent_runtime(
+     await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
+     await _bind_gucs(db_session, principal_id=admin_uid, workspace_id=ws_id, aal_level=2)
+ 
+-    # 1. Direct call as kanban_app fails permission denied
++    # 1. Direct call as kanban_app fails permission denied (SQLSTATE 42501)
+     with pytest.raises(DBAPIError) as exc_exec:
+         async with db_session.begin_nested():
+             await db_session.execute(
+                 text("SELECT * FROM ai_provider_secret(:cid)"),
+                 {"cid": cfg_id},
+             )
+-    assert "permission denied" in str(exc_exec.value).lower()
++    _assert_insufficient_privilege(exc_exec.value)
+ 
+-    # 2. SET ROLE "agent-runtime" as kanban_app fails permission denied
++    # 2. SET ROLE "agent-runtime" as kanban_app fails permission denied (SQLSTATE 42501)
+     with pytest.raises(DBAPIError) as exc_role:
+         async with db_session.begin_nested():
+             await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
+-    assert "permission denied" in str(exc_role.value).lower()
++    _assert_insufficient_privilege(exc_role.value)
++
++    # 3. SET ROLE kanban_agent_runtime as kanban_app fails permission denied (SQLSTATE 42501)
++    with pytest.raises(DBAPIError) as exc_login_role:
++        async with db_session.begin_nested():
++            await db_session.execute(text("SET LOCAL ROLE kanban_agent_runtime"))
++    _assert_insufficient_privilege(exc_login_role.value)
+ 
+ 
+ @pytest.mark.asyncio
+@@ -256,7 +279,6 @@ async def test_02b_ai_provider_secret_blocks_unbound_spoofed_and_low_priv_caller
      cfg_victim = await _seed_provider_config(db_session, ws_victim, with_secret=True)
  
      await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
@@ -1690,7 +2037,7 @@ index 0b4ebcb4c..f4dda7794 100644
  
      async def _query_secret() -> list[object]:
          res = await db_session.execute(
-@@ -303,7 +303,6 @@ async def test_02b_ai_provider_secret_blocks_unbound_spoofed_and_low_priv_caller
+@@ -303,7 +325,6 @@ async def test_02b_ai_provider_secret_blocks_unbound_spoofed_and_low_priv_caller
          {"id": active_rt, "ws": ws_victim},
      )
      await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
@@ -1698,7 +2045,7 @@ index 0b4ebcb4c..f4dda7794 100644
      await _bind_gucs(
          db_session,
          principal_id=active_rt,
-@@ -335,7 +334,6 @@ async def test_03_credential_boundary_and_role_acl_parity(
+@@ -335,7 +356,6 @@ async def test_03_credential_boundary_and_role_acl_parity(
      cfg_proj_a = await _seed_provider_config(db_session, ws_id, project_id=proj_a, with_secret=True)
  
      await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
@@ -1706,7 +2053,7 @@ index 0b4ebcb4c..f4dda7794 100644
  
      # 3a. Ephemeral project context blocks all secret extraction
      await _bind_gucs(
-@@ -414,7 +412,6 @@ async def test_04_null_disabled_keyless_and_savepoint_boundaries(
+@@ -414,7 +434,6 @@ async def test_04_null_disabled_keyless_and_savepoint_boundaries(
      cfg_keyless = await _seed_provider_config(db_session, ws_id, is_enabled=True, with_secret=False)
  
      await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_agent_runtime"))
@@ -1714,7 +2061,7 @@ index 0b4ebcb4c..f4dda7794 100644
      await _bind_gucs(db_session, principal_id=rt_pid, workspace_id=ws_id)
  
      for target_id in (None, uuid.uuid4(), cfg_disabled, cfg_keyless):
-@@ -425,3 +422,103 @@ async def test_04_null_disabled_keyless_and_savepoint_boundaries(
+@@ -425,3 +444,103 @@ async def test_04_null_disabled_keyless_and_savepoint_boundaries(
              )
          ).all()
          assert rows == []
