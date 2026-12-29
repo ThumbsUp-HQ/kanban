@@ -318,6 +318,7 @@
 }
 
 .board-card {
+  position: relative;
   --card-state-accent: var(--state-unstarted-fg, #3b82f6);
   --card-priority-accent: var(--fg-muted, #94a3b8);
   padding: var(--card-pad, 16px 18px);
@@ -482,6 +483,8 @@
 }
 
 .board-card-top {
+  position: relative;
+  z-index: 1;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -623,6 +626,8 @@
 }
 
 .board-card-summary-link {
+  position: relative;
+  z-index: 1;
   text-decoration: none;
   color: inherit;
   display: block;
@@ -646,6 +651,8 @@
 }
 
 .board-card-meta {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -875,8 +882,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   .board-card,
+  .board-card--arrived,
   .board-card--flipping-forward,
   .board-card--flipping-reverse,
+  .board-card-sweep-sheen,
+  .board-card-sweep-sheen--a,
+  .board-card-sweep-sheen--b,
   .swimlane-card,
   .board-card:hover {
     animation: none !important;
@@ -885,6 +896,9 @@
     transition: none !important;
     transition-duration: 0.01ms !important;
     transform: none !important;
+  }
+  .board-card-sweep-sheen {
+    display: none;
   }
   .board-card-wrapper,
   .board-column,
@@ -898,4 +912,168 @@
     transition: none !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Live Board Activity Color Wash Sweep, Micro-Pill & Cross-Column Arrival (KAN-920) */
+.board-card.board-card--sweep-tint-update {
+  --kb-sweep-tint: var(--card-state-accent);
+}
+
+.board-card.board-card--sweep-tint-created {
+  --kb-sweep-tint: var(--callout-info-accent);
+}
+
+.board-card.board-card--sweep-tint-gate-pending {
+  --kb-sweep-tint: var(--callout-warning-accent);
+}
+
+.board-card.board-card--sweep-tint-gate-approved {
+  --kb-sweep-tint: var(--callout-tip-accent);
+}
+
+.board-card.board-card--sweep-tint-gate-rejected {
+  --kb-sweep-tint: var(--callout-danger-accent);
+}
+
+.board-card[class*='board-card--sweep-tint-']:not(.board-card--active) {
+  border-left-color: var(--kb-sweep-tint, var(--card-state-accent));
+}
+
+.board-card-sweep-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.board-card-sweep-sheen {
+  position: absolute;
+  inset: 0;
+  width: 140%;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--kb-sweep-tint, var(--card-state-accent)) 42%,
+    var(--kb-sweep-tint, var(--card-state-accent)) 58%,
+    transparent 100%
+  );
+  opacity: 0;
+  transform: translate3d(-100%, 0, 0);
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+@keyframes kb-card-sweep-a {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+    opacity: 0;
+  }
+  18% {
+    opacity: var(--kb-sweep-max-opacity, 0.15);
+  }
+  72% {
+    opacity: var(--kb-sweep-max-opacity, 0.15);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes kb-card-sweep-b {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+    opacity: 0;
+  }
+  18% {
+    opacity: var(--kb-sweep-max-opacity, 0.15);
+  }
+  72% {
+    opacity: var(--kb-sweep-max-opacity, 0.15);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+    opacity: 0;
+  }
+}
+
+.board-card-sweep-sheen--a {
+  animation: kb-card-sweep-a 900ms cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
+}
+
+.board-card-sweep-sheen--b {
+  animation: kb-card-sweep-b 900ms cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
+}
+
+@keyframes kb-card-arrive {
+  0% {
+    transform: translate3d(0, -6px, 0) scale(0.985);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+.board-card.board-card--arrived:not([data-dragging='true']):not(.board-card--touch-lifted):not(.board-card--flipping-forward):not(.board-card--flipping-reverse) {
+  will-change: transform, opacity;
+  animation: kb-card-arrive 260ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+.board-card-live-pill {
+  position: absolute;
+  right: 10px;
+  bottom: -4px;
+  z-index: 2;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 20px);
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background-color: var(--surface-card);
+  background-image: linear-gradient(var(--kb-live-pill-update-bg), var(--kb-live-pill-update-bg));
+  border: 1px solid var(--kb-live-pill-update-border);
+  color: var(--kb-live-pill-update-fg);
+  box-shadow: var(--kb-live-pill-shadow);
+}
+
+.board-card-live-pill--created {
+  background-color: var(--surface-card);
+  background-image: linear-gradient(var(--callout-info-bg), var(--callout-info-bg));
+  border-color: var(--callout-info-border);
+  color: var(--callout-info-fg);
+}
+
+.board-card-live-pill--gate-pending {
+  background-color: var(--surface-card);
+  background-image: linear-gradient(var(--callout-warning-bg), var(--callout-warning-bg));
+  border-color: var(--callout-warning-border);
+  color: var(--callout-warning-fg);
+}
+
+.board-card-live-pill--gate-approved {
+  background-color: var(--surface-card);
+  background-image: linear-gradient(var(--callout-tip-bg), var(--callout-tip-bg));
+  border-color: var(--callout-tip-border);
+  color: var(--callout-tip-fg);
+}
+
+.board-card-live-pill--gate-rejected {
+  background-color: var(--surface-card);
+  background-image: linear-gradient(var(--callout-danger-bg), var(--callout-danger-bg));
+  border-color: var(--callout-danger-border);
+  color: var(--callout-danger-fg);
 }

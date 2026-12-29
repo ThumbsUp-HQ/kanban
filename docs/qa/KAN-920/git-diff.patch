@@ -1,0 +1,2648 @@
+diff --git a/kanban/web/src/features/board/BoardCard.test.tsx b/kanban/web/src/features/board/BoardCard.test.tsx
+index a0a48e069..0d72ecad8 100644
+--- a/kanban/web/src/features/board/BoardCard.test.tsx
++++ b/kanban/web/src/features/board/BoardCard.test.tsx
+@@ -7,6 +7,13 @@ import {
+ import { BoardCard, getCardDragData, getCardDropData } from './BoardCard.tsx';
+ import type { BoardIssue, BoardPriority } from './boardApi.ts';
+ 
++function fireAnimationEnd(el: Element, animationName: string, eventType: 'animationend' | 'webkitAnimationEnd' = 'animationend'): void {
++  const ev = Object.assign(new Event(eventType, { bubbles: true }), {
++    animationName,
++  });
++  fireEvent(el, ev);
++}
++
+ const baseIssue: BoardIssue = {
+   id: 'iss-1',
+   key: 'KAN-142',
+@@ -87,6 +94,11 @@ describe('BoardCard Component', () => {
+     );
+ 
+     const card = screen.getByTestId('board-card-KAN-142');
++    const stateBtn = screen.getByTestId('board-card-state-btn-KAN-142');
++
++    // Enter on child button does not trigger card open peek
++    fireEvent.keyDown(stateBtn, { key: 'Enter' });
++    expect(onOpenPeek).not.toHaveBeenCalled();
+ 
+     fireEvent.keyDown(card, { key: 'Enter' });
+     expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
+@@ -454,11 +466,15 @@ describe('BoardCard Component', () => {
+       expect(card.getAttribute('data-flip-direction')).toBe('forward');
+ 
+       // Child animationEnd bubbling does NOT clear flipping prematurely
+-      fireEvent.animationEnd(summaryLink);
++      fireAnimationEnd(summaryLink, 'kb-board-card-flip-y');
++      expect(card.className).toContain('board-card--flipping-forward');
++
++      // Non-flip animationEnd (e.g. arrival or unrelated) does NOT clear flipping
++      fireAnimationEnd(card, 'kb-card-arrive');
+       expect(card.className).toContain('board-card--flipping-forward');
+ 
+-      // Self animationEnd clears flipping
+-      fireEvent.animationEnd(card);
++      // Self flip animationEnd clears flipping
++      fireAnimationEnd(card, 'kb-board-card-flip-y');
+       expect(card.className).not.toContain('board-card--flipping');
+       expect(card.getAttribute('data-flip-direction')).toBeNull();
+ 
+@@ -467,14 +483,14 @@ describe('BoardCard Component', () => {
+       fireEvent.click(keyLink);
+       expect(onOpenPeek).toHaveBeenCalledTimes(1);
+       expect(card.className).toContain('board-card--flipping-forward');
+-      fireEvent.animationEnd(card);
++      fireAnimationEnd(card, 'kb-board-card-flip-y');
+       expect(card.className).not.toContain('board-card--flipping');
+ 
+       onOpenPeek.mockClear();
+       fireEvent.click(summaryLink);
+       expect(onOpenPeek).toHaveBeenCalledTimes(1);
+       expect(card.className).toContain('board-card--flipping-forward');
+-      fireEvent.animationEnd(card);
++      fireAnimationEnd(card, 'kb-board-card-flip-y');
+       expect(card.className).not.toContain('board-card--flipping');
+ 
+       // 3. Enter and Space keydown
+@@ -482,7 +498,7 @@ describe('BoardCard Component', () => {
+       fireEvent.keyDown(card, { key: 'Enter' });
+       expect(onOpenPeek).toHaveBeenCalledTimes(1);
+       expect(card.className).toContain('board-card--flipping-forward');
+-      fireEvent.animationEnd(card);
++      fireAnimationEnd(card, 'kb-board-card-flip-y');
+       expect(card.className).not.toContain('board-card--flipping');
+ 
+       onOpenPeek.mockClear();
+@@ -490,7 +506,7 @@ describe('BoardCard Component', () => {
+       expect(onOpenPeek).toHaveBeenCalledTimes(1);
+       expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
+       expect(card.className).toContain('board-card--flipping-forward');
+-      fireEvent.animationEnd(card);
++      fireAnimationEnd(card, 'kb-board-card-flip-y');
+       expect(card.className).not.toContain('board-card--flipping');
+     });
+ 
+@@ -518,7 +534,7 @@ describe('BoardCard Component', () => {
+       expect(card.className).toContain('board-card--flipping-reverse');
+       expect(card.getAttribute('data-flip-direction')).toBe('reverse');
+       expect(document.activeElement).toBe(card);
+-      fireEvent.animationEnd(card);
++      fireAnimationEnd(card, 'kb-board-card-flip-y-reverse');
+       expect(card.className).not.toContain('board-card--flipping-reverse');
+       expect(card.getAttribute('data-flip-direction')).toBeNull();
+ 
+@@ -528,27 +544,27 @@ describe('BoardCard Component', () => {
+       expect(onOpenPeek).toHaveBeenCalledWith(null);
+       expect(card.className).toContain('board-card--flipping-reverse');
+       expect(document.activeElement).toBe(card);
+-      fireEvent.animationEnd(card);
++      fireAnimationEnd(card, 'kb-board-card-flip-y-reverse');
+ 
+       onOpenPeek.mockClear();
+       fireEvent.click(summaryLink);
+       expect(onOpenPeek).toHaveBeenCalledWith(null);
+       expect(card.className).toContain('board-card--flipping-reverse');
+       expect(document.activeElement).toBe(card);
+-      fireEvent.animationEnd(card);
++      fireAnimationEnd(card, 'kb-board-card-flip-y-reverse');
+ 
+       // 3. Active card Enter and Space keydown
+       onOpenPeek.mockClear();
+       fireEvent.keyDown(card, { key: 'Enter' });
+       expect(onOpenPeek).toHaveBeenCalledWith(null);
+       expect(card.className).toContain('board-card--flipping-reverse');
+-      fireEvent.animationEnd(card);
++      fireAnimationEnd(card, 'kb-board-card-flip-y-reverse');
+ 
+       onOpenPeek.mockClear();
+       fireEvent.keyDown(card, { key: ' ' });
+       expect(onOpenPeek).toHaveBeenCalledWith(null);
+       expect(card.className).toContain('board-card--flipping-reverse');
+-      fireEvent.animationEnd(card);
++      fireAnimationEnd(card, 'kb-board-card-flip-y-reverse');
+     });
+ 
+     it('clears peek URL with suppressAutoPeek when active card is clicked without onOpenPeek (KAN-581)', () => {
+@@ -659,4 +675,127 @@ describe('BoardCard Component', () => {
+       expect(card.getAttribute('aria-current')).toBeNull();
+     });
+   });
++
++  describe('Live Activity Sweep, Micro-Pill & Arrival Guard (KAN-920)', () => {
++    it('renders sweep layer, micro-pill, and arrival class with zero inline style attributes and routes animationEnd by animationName', () => {
++      const onSweepComplete = vi.fn();
++      const onArrivalComplete = vi.fn();
++      const onOpenPeek = vi.fn();
++
++      const { container, rerender } = render(
++        <BoardCard
++          issue={baseIssue}
++          stateGroup="started"
++          onOpenPeek={onOpenPeek}
++          onSweepComplete={onSweepComplete}
++          onArrivalComplete={onArrivalComplete}
++          liveActivity={{
++            sweepSeq: 1,
++            sweepPhase: 'a',
++            tint: 'gate_approved',
++            pillLabel: 'Gate passed',
++            arrived: true,
++            isTtlActive: true,
++          }}
++        />,
++      );
++
++      const card = screen.getByTestId('board-card-KAN-142');
++      const sweepLayer = screen.getByTestId('board-card-sweep-KAN-142');
++      const sheen = sweepLayer.querySelector<HTMLElement>('.board-card-sweep-sheen');
++      if (!sheen) throw new Error('missing sheen');
++      const pill = screen.getByTestId('board-card-live-pill-KAN-142');
++
++      expect(card.className).toContain('board-card--sweep-tint-gate-approved');
++      expect(card.className).toContain('board-card--arrived');
++      expect(card.getAttribute('data-arrived')).toBe('true');
++      expect(sweepLayer.getAttribute('data-sweep-seq')).toBe('1');
++      expect(sweepLayer.getAttribute('data-sweep-phase')).toBe('a');
++      expect(sweepLayer.getAttribute('data-sweep-tint')).toBe('gate_approved');
++      expect(sheen.className).toContain('board-card-sweep-sheen--a');
++      expect(pill.textContent).toBe('Gate passed');
++      expect(pill.className).toContain('board-card-live-pill--gate-approved');
++
++      // Zero inline style attributes on card, sweep layer, sheen, or live pill
++      expect(container.querySelectorAll('.board-card[style], .board-card-sweep-layer[style], .board-card-sweep-sheen[style], .board-card-live-pill[style]').length).toBe(0);
++
++      // Start a flip and verify sweep/arrival animationEnd does NOT clear flipDirection
++      fireEvent.click(card);
++      expect(card.className).toContain('board-card--flipping-forward');
++      // Arrival class is suppressed while flipping
++      expect(card.className).not.toContain('board-card--arrived');
++
++      // Non-matching sheen animationName does not notify sweep completion
++      fireAnimationEnd(sheen, 'unrelated');
++      expect(onSweepComplete).not.toHaveBeenCalled();
++
++      // Matching sweep animationEnd notifies onSweepComplete and keeps flip active
++      fireAnimationEnd(sheen, 'kb-card-sweep-a');
++      expect(onSweepComplete).toHaveBeenCalledWith('KAN-142', 1);
++      expect(card.className).toContain('board-card--flipping-forward');
++
++      // Arrival animationEnd calls onArrivalComplete without clearing flip
++      fireAnimationEnd(card, 'kb-card-arrive');
++      expect(onArrivalComplete).toHaveBeenCalledWith('KAN-142');
++      expect(card.className).toContain('board-card--flipping-forward');
++
++      // Flip animationEnd clears flip
++      fireAnimationEnd(card, 'kb-board-card-flip-y');
++      expect(card.className).not.toContain('board-card--flipping-forward');
++
++      // Alternating phase b renders kb-card-sweep-b class and preserves active card distinguishability
++      rerender(
++        <BoardCard
++          issue={baseIssue}
++          stateGroup="started"
++          isActive={true}
++          onSweepComplete={onSweepComplete}
++          liveActivity={{
++            sweepSeq: 2,
++            sweepPhase: 'b',
++            tint: 'gate_rejected',
++            pillLabel: 'Gate vetoed - Moved to Todo',
++            arrived: false,
++            isTtlActive: true,
++          }}
++        />,
++      );
++      expect(card.className).toContain('board-card--active');
++      expect(card.className).toContain('board-card--sweep-tint-gate-rejected');
++      expect(screen.getByTestId('board-card-sweep-KAN-142').querySelector('.board-card-sweep-sheen--b')).not.toBeNull();
++      expect(screen.getByTestId('board-card-live-pill-KAN-142').textContent).toBe('Gate vetoed - Moved to Todo');
++
++      // Exercise React synthetic onAnimationEnd path (webkitAnimationEnd in jsdom) for sheen, arrival, and flip
++      onSweepComplete.mockClear();
++      onArrivalComplete.mockClear();
++      const sheenB = screen.getByTestId('board-card-sweep-KAN-142').querySelector<HTMLElement>('.board-card-sweep-sheen');
++      if (!sheenB) throw new Error('missing sheenB');
++      fireAnimationEnd(sheenB, 'kb-card-sweep-b', 'webkitAnimationEnd');
++      expect(onSweepComplete).toHaveBeenCalledWith('KAN-142', 2);
++
++      rerender(
++        <BoardCard
++          issue={baseIssue}
++          stateGroup="started"
++          isActive={false}
++          onOpenPeek={onOpenPeek}
++          onArrivalComplete={onArrivalComplete}
++          liveActivity={{
++            sweepSeq: null,
++            sweepPhase: null,
++            tint: 'update',
++            pillLabel: null,
++            arrived: true,
++            isTtlActive: false,
++          }}
++        />,
++      );
++      fireAnimationEnd(card, 'kb-card-arrive', 'webkitAnimationEnd');
++      expect(onArrivalComplete).toHaveBeenCalledWith('KAN-142');
++      fireEvent.click(card);
++      expect(card.className).toContain('board-card--flipping-forward');
++      fireAnimationEnd(card, 'kb-board-card-flip-y', 'webkitAnimationEnd');
++      expect(card.className).not.toContain('board-card--flipping-forward');
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/board/BoardCard.tsx b/kanban/web/src/features/board/BoardCard.tsx
+index 2388ab4aa..82de0c3ea 100644
+--- a/kanban/web/src/features/board/BoardCard.tsx
++++ b/kanban/web/src/features/board/BoardCard.tsx
+@@ -13,6 +13,7 @@ import { useTouchDragSensor } from '../views/useTouchDragSensor.ts';
+ import { TouchReorderPopover } from '../views/TouchReorderPopover.tsx';
+ import type { IssueItem } from '../views/viewsApi.ts';
+ import type { BoardAssignee, BoardIssue, BoardPriority, BoardWorkflowState, StateGroup } from './boardApi.ts';
++import type { CardLiveVisualState } from './useBoardRealtimeActivity.ts';
+ 
+ export interface BoardCardProps {
+   issue: BoardIssue;
+@@ -35,6 +36,9 @@ export interface BoardCardProps {
+   columnP85AgeHours?: number | undefined;
+   ageInCurrentStateHours?: number | undefined;
+   isAgingWarning?: boolean | undefined;
++  liveActivity?: CardLiveVisualState | undefined;
++  onSweepComplete?: ((issueKey: string, seq: number) => void) | undefined;
++  onArrivalComplete?: ((issueKey: string) => void) | undefined;
+ }
+ 
+ export function getCardDragData(issue: BoardIssue) {
+@@ -117,6 +121,9 @@ export function BoardCard({
+   columnP85AgeHours,
+   ageInCurrentStateHours,
+   isAgingWarning,
++  liveActivity,
++  onSweepComplete,
++  onArrivalComplete,
+ }: BoardCardProps): JSX.Element {
+   const cardRef = useRef<HTMLDivElement | null>(null);
+   const isGatePending = issue.gate_status === 'pending' || Boolean(issue.pending_gate);
+@@ -195,6 +202,28 @@ export function BoardCard({
+     }
+   };
+ 
++  const sweepSeq = liveActivity?.sweepSeq ?? null;
++  const sweepPhase = liveActivity?.sweepPhase ?? null;
++  const liveTint = liveActivity?.tint ?? null;
++  const livePillLabel = liveActivity?.pillLabel ?? null;
++  const isLiveTtlActive = Boolean(liveActivity?.isTtlActive);
++
++  const liveActivityRef = useRef({
++    issueKey: issue.key,
++    sweepSeq,
++    onSweepComplete,
++    onArrivalComplete,
++  });
++
++  useEffect(() => {
++    liveActivityRef.current = {
++      issueKey: issue.key,
++      sweepSeq,
++      onSweepComplete,
++      onArrivalComplete,
++    };
++  }, [issue.key, sweepSeq, onSweepComplete, onArrivalComplete]);
++
+   // Synchronize custom state color accent on card container (KAN-383)
+   useLayoutEffect(() => {
+     const el = cardRef.current;
+@@ -233,8 +262,19 @@ export function BoardCard({
+     });
+ 
+     const onNativeAnimationEnd = (e: Event): void => {
+-      if (e.target === e.currentTarget) {
++      const animName = (e as AnimationEvent).animationName || '';
++      if (e.target === e.currentTarget && animName.startsWith('kb-board-card-flip')) {
+         setFlipDirection(null);
++      } else if (e.target === e.currentTarget && animName === 'kb-card-arrive') {
++        liveActivityRef.current.onArrivalComplete?.(liveActivityRef.current.issueKey);
++      } else if (
++        animName.startsWith('kb-card-sweep') &&
++        liveActivityRef.current.sweepSeq !== null
++      ) {
++        liveActivityRef.current.onSweepComplete?.(
++          liveActivityRef.current.issueKey,
++          liveActivityRef.current.sweepSeq,
++        );
+       }
+     };
+     el.addEventListener('animationend', onNativeAnimationEnd);
+@@ -334,9 +374,15 @@ export function BoardCard({
+   const handleAnimationEnd = (
+     e: React.AnimationEvent<HTMLDivElement>,
+   ): void => {
+-    /* v8 ignore next 3 */
++    const nativeAnimName =
++      (e.nativeEvent as unknown as { animationName?: string }).animationName ?? '';
++    const animName = e.animationName.length > 0 ? e.animationName : nativeAnimName;
+     if (e.target === e.currentTarget) {
+-      setFlipDirection(null);
++      if (animName.startsWith('kb-board-card-flip')) {
++        setFlipDirection(null);
++      } else if (animName === 'kb-card-arrive') {
++        onArrivalComplete?.(issue.key);
++      }
+     }
+   };
+ 
+@@ -348,12 +394,25 @@ export function BoardCard({
+         ? 'board-card--flipping-forward'
+         : '';
+ 
++  const showArrived = Boolean(
++    liveActivity?.arrived &&
++      !isDragging &&
++      !isTouchLifted &&
++      !activeFlipDirection,
++  );
++  const tintSlug = liveTint ? liveTint.replace('_', '-') : null;
++  const sweepTintClass =
++    tintSlug && (sweepSeq !== null || isLiveTtlActive)
++      ? `board-card--sweep-tint-${tintSlug}`
++      : '';
++  const arrivedClass = showArrived ? 'board-card--arrived' : '';
++
+   return (
+     <div
+       ref={cardRef}
+       role="button"
+       tabIndex={0}
+-      className={`board-card board-card--state-${stateGroup} ${isGatePending ? 'board-card--pending-gate' : ''} ${isTouchLifted ? 'board-card--touch-lifted' : ''} ${isActive ? 'board-card--active' : ''} ${flipClassName}`}
++      className={`board-card board-card--state-${stateGroup} ${isGatePending ? 'board-card--pending-gate' : ''} ${isTouchLifted ? 'board-card--touch-lifted' : ''} ${isActive ? 'board-card--active' : ''} ${flipClassName} ${sweepTintClass} ${arrivedClass}`}
+       data-testid={`board-card-${issue.key}`}
+       data-issue-key={issue.key}
+       data-state-group={stateGroup}
+@@ -364,6 +423,7 @@ export function BoardCard({
+       data-dragging={isDragging ? 'true' : undefined}
+       data-active={isActive ? 'true' : undefined}
+       data-flip-direction={activeFlipDirection ?? undefined}
++      data-arrived={showArrived ? 'true' : undefined}
+       aria-current={isActive ? 'true' : undefined}
+       aria-expanded={isActive ? 'true' : 'false'}
+       data-drop-target={dropEdge ?? undefined}
+@@ -374,6 +434,29 @@ export function BoardCard({
+       aria-label={`${issue.key} ${issue.summary}`.trim()}
+       {...touchHandlers}
+     >
++      {sweepSeq !== null && sweepPhase !== null && (
++        <div
++          className="board-card-sweep-layer"
++          aria-hidden="true"
++          data-testid={`board-card-sweep-${issue.key}`}
++          data-sweep-seq={String(sweepSeq)}
++          data-sweep-phase={sweepPhase}
++          data-sweep-tint={liveTint ?? 'update'}
++        >
++          <div
++            className={`board-card-sweep-sheen board-card-sweep-sheen--${sweepPhase}`}
++            onAnimationEnd={(e) => {
++              const nativeAnimName =
++                (e.nativeEvent as unknown as { animationName?: string }).animationName ?? '';
++              const animName = e.animationName.length > 0 ? e.animationName : nativeAnimName;
++              if (animName.startsWith('kb-card-sweep')) {
++                e.stopPropagation();
++                onSweepComplete?.(issue.key, sweepSeq);
++              }
++            }}
++          />
++        </div>
++      )}
+       <div className="board-card-top">
+         <a
+           href={canonicalHref}
+@@ -590,6 +673,16 @@ export function BoardCard({
+           }}
+         />
+       )}
++      {livePillLabel && (
++        <span
++          className={`board-card-live-pill ${tintSlug ? `board-card-live-pill--${tintSlug}` : ''}`}
++          data-testid={`board-card-live-pill-${issue.key}`}
++          data-live-tint={liveTint ?? 'update'}
++          aria-hidden="true"
++        >
++          {livePillLabel}
++        </span>
++      )}
+     </div>
+   );
+ }
+diff --git a/kanban/web/src/features/board/BoardColumn.tsx b/kanban/web/src/features/board/BoardColumn.tsx
+index 6bc20669b..de08733a5 100644
+--- a/kanban/web/src/features/board/BoardColumn.tsx
++++ b/kanban/web/src/features/board/BoardColumn.tsx
+@@ -5,6 +5,7 @@ import { EmojiHint } from '../../components/emoji/EmojiHint.tsx';
+ import { StateBadge } from '../../components/state/StateBadge.tsx';
+ import { BoardCard } from './BoardCard.tsx';
+ import type { BoardIssue, BoardWorkflowState, StateGroup } from './boardApi.ts';
++import type { CardLiveVisualState } from './useBoardRealtimeActivity.ts';
+ 
+ export interface BoardColumnProps {
+   state: BoardWorkflowState;
+@@ -26,6 +27,9 @@ export interface BoardColumnProps {
+   onStateTransition?: ((issueKey: string, targetStateId: string) => void) | undefined;
+   projectStates?: BoardWorkflowState[] | undefined;
+   currentUserCapabilities?: string[] | undefined;
++  liveActivityByKey?: ReadonlyMap<string, CardLiveVisualState> | undefined;
++  onSweepComplete?: ((issueKey: string, seq: number) => void) | undefined;
++  onArrivalComplete?: ((issueKey: string) => void) | undefined;
+ }
+ 
+ export function getColumnDropData(stateId: string) {
+@@ -103,6 +107,9 @@ export function BoardColumn({
+   onStateTransition,
+   projectStates,
+   currentUserCapabilities,
++  liveActivityByKey,
++  onSweepComplete,
++  onArrivalComplete,
+ }: BoardColumnProps): JSX.Element {
+   const pathMatch = /(?:\/projects\/|\/p\/)([^/]+)/.exec(window.location.pathname);
+   const projectKey = propProjectKey ?? pathMatch?.[1] ?? 'KAN';
+@@ -289,6 +296,9 @@ export function BoardColumn({
+                   onStateTransition={onStateTransition}
+                   projectStates={projectStates}
+                   currentUserCapabilities={currentUserCapabilities}
++                  liveActivity={liveActivityByKey?.get(issue.key)}
++                  onSweepComplete={onSweepComplete}
++                  onArrivalComplete={onArrivalComplete}
+                 />
+               </VirtualCardWrapper>
+             );
+diff --git a/kanban/web/src/features/board/BoardView.test.tsx b/kanban/web/src/features/board/BoardView.test.tsx
+index 0c96ff0d9..f1b98606b 100644
+--- a/kanban/web/src/features/board/BoardView.test.tsx
++++ b/kanban/web/src/features/board/BoardView.test.tsx
+@@ -1189,4 +1189,227 @@ describe('BoardView Component', () => {
+     );
+     expect(screen.getByTestId('board-card-KAN-2').classList.contains('board-card--active')).toBe(false);
+   });
++
++  it('KAN-920: renders live color wash sweep, micro-pill, and cross-column arrival without replaying after virtualized scroll', () => {
++    vi.useFakeTimers();
++    try {
++      const listeners = new Set<(event: unknown) => void>();
++      const mockRealtimeClient = {
++        onEvent: (cb: (event: unknown) => void) => {
++          listeners.add(cb);
++          return () => {
++            listeners.delete(cb);
++          };
++        },
++        subscribe: vi.fn(() => () => undefined),
++        isConnected: () => true,
++      };
++      const emit = (event: unknown) => {
++        for (const listener of listeners) {
++          listener(event);
++        }
++      };
++
++      const issues = generateIssues(40, 'st-todo');
++      const client = new QueryClient({
++        defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
++      });
++
++      const { container, rerender, unmount } = render(
++        <QueryClientProvider client={client}>
++          <BoardView
++            projectKey="KAN"
++            states={mockStates}
++            issues={issues}
++            realtimeClient={mockRealtimeClient as never}
++          />
++        </QueryClientProvider>,
++      );
++
++      // Emit remote comment event -> sweep seq=1 ('a') and micro-pill 'Comment'
++      act(() => {
++        emit({
++          id: 'evt-sweep-1',
++          channel: 'project:KAN',
++          type: 'comment.created',
++          payload: { issue_key: 'KAN-1', project_key: 'KAN', activity_event_type: 'COMMENT_CREATED' },
++        });
++      });
++
++      const sweepLayer = screen.getByTestId('board-card-sweep-KAN-1');
++      expect(sweepLayer.getAttribute('data-sweep-seq')).toBe('1');
++      expect(sweepLayer.getAttribute('data-sweep-phase')).toBe('a');
++      expect(screen.getByTestId('board-card-live-pill-KAN-1').textContent).toBe('Comment');
++      // Zero inline style attributes on cards, sweep layers, or pills
++      expect(
++        container.querySelectorAll(
++          '.board-card[style], .board-card-sweep-layer[style], .board-card-sweep-sheen[style], .board-card-live-pill[style]',
++        ).length,
++      ).toBe(0);
++
++      // Complete sweep via animationEnd
++      const sheen = sweepLayer.querySelector<HTMLElement>('.board-card-sweep-sheen');
++      if (!sheen) throw new Error('missing sheen');
++      act(() => {
++        const ev = Object.assign(new Event('animationend', { bubbles: true }), {
++          animationName: 'kb-card-sweep-a',
++        });
++        fireEvent(sheen, ev);
++      });
++      expect(screen.queryByTestId('board-card-sweep-KAN-1')).toBeNull();
++
++      // Virtualized scroll down (unmounts KAN-1) and scroll back up (remounts KAN-1): zero replay
++      const scrollArea = screen.getByTestId('scroll-area-st-todo');
++      act(() => {
++        scrollArea.scrollTop = 2400;
++        fireEvent.scroll(scrollArea);
++      });
++      act(() => {
++        scrollArea.scrollTop = 0;
++        fireEvent.scroll(scrollArea);
++      });
++      expect(screen.queryByTestId('board-card-sweep-KAN-1')).toBeNull();
++      expect(screen.getByTestId('board-card-live-pill-KAN-1').textContent).toBe('Comment');
++
++      // Cross-column move of KAN-2 into st-progress triggers arrival settle + animationEnd cleanup
++      rerender(
++        <QueryClientProvider client={client}>
++          <BoardView
++            projectKey="KAN"
++            states={mockStates}
++            issues={issues.map((it) => (it.key === 'KAN-2' ? { ...it, state_id: 'st-progress' } : it))}
++            realtimeClient={mockRealtimeClient as never}
++          />
++        </QueryClientProvider>,
++      );
++      const card2 = screen.getByTestId('board-card-KAN-2');
++      expect(card2.classList.contains('board-card--arrived')).toBe(true);
++      expect(card2.getAttribute('data-arrived')).toBe('true');
++      act(() => {
++        const ev = Object.assign(new Event('animationend', { bubbles: true }), {
++          animationName: 'kb-card-arrive',
++        });
++        fireEvent(card2, ev);
++      });
++      expect(card2.classList.contains('board-card--arrived')).toBe(false);
++
++      unmount();
++      expect(vi.getTimerCount()).toBe(0);
++    } finally {
++      vi.useRealTimers();
++    }
++  });
++
++  it('KAN-920: suppresses self-echo sweeps across Alt+Arrow, state btn, touch reorder, drag drop, and Hard WIP override', async () => {
++    vi.spyOn(boardApiModule, 'moveIssueApi').mockResolvedValue({
++      issue_key: 'KAN-1',
++      state_id: 'st-progress',
++      board_rank: 'rank-new',
++      rebalance_scheduled: false,
++    });
++
++    let capturedMonitor: MonitorArgs | null = null;
++    const mockMonitor: typeof monitorForElements = (args) => {
++      capturedMonitor = args;
++      return () => undefined;
++    };
++
++    const listeners = new Set<(event: unknown) => void>();
++    const mockRealtimeClient = {
++      onEvent: (cb: (event: unknown) => void) => {
++        listeners.add(cb);
++        return () => {
++          listeners.delete(cb);
++        };
++      },
++      subscribe: vi.fn(() => () => undefined),
++      isConnected: () => true,
++    };
++    const emit = (event: unknown) => {
++      for (const listener of listeners) {
++        listener(event);
++      }
++    };
++
++    const issues: BoardIssue[] = [
++      { id: 'i1', key: 'KAN-1', summary: 'Item 1', state_id: 'st-todo', board_rank: '01' },
++      { id: 'i2', key: 'KAN-2', summary: 'Item 2', state_id: 'st-todo', board_rank: '02' },
++      { id: 'i3', key: 'KAN-3', summary: 'Item 3', state_id: 'st-review', board_rank: '03' },
++      { id: 'i4', key: 'KAN-4', summary: 'Item 4', state_id: 'st-review', board_rank: '04' },
++      { id: 'i5', key: 'KAN-5', summary: 'Item 5', state_id: 'st-review', board_rank: '05' },
++      { id: 'i6', key: 'KAN-6', summary: 'Item 6', state_id: 'st-backlog', board_rank: '06' },
++    ];
++
++    renderWithClient(
++      <BoardView
++        projectKey="KAN"
++        states={mockStates}
++        issues={issues}
++        currentUserCapabilities={['ADMIN', 'TRANSITION']}
++        realtimeClient={mockRealtimeClient as never}
++        monitorFactory={mockMonitor}
++      />,
++    );
++
++    // 1. Alt+ArrowRight on KAN-1 -> self-echo suppressed
++    fireEvent.keyDown(screen.getByTestId('board-card-KAN-1'), { key: 'ArrowRight', altKey: true });
++    act(() => {
++      emit({
++        id: 'echo-kbd',
++        channel: 'project:KAN',
++        type: 'issue.transitioned',
++        payload: { issue_key: 'KAN-1', project_key: 'KAN', to_state_id: 'st-progress' },
++      });
++    });
++    expect(screen.queryByTestId('board-card-sweep-KAN-1')).toBeNull();
++
++    // 2. State button + Hard WIP override modal on KAN-2 -> self-echo suppressed
++    fireEvent.click(screen.getByTestId('board-card-state-btn-KAN-2'));
++    fireEvent.click(screen.getByRole('option', { name: 'In Review' }));
++    const textarea = screen.getByRole('textbox');
++    fireEvent.change(textarea, { target: { value: 'Urgent production override' } });
++    fireEvent.click(screen.getByRole('button', { name: /Override & move/i }));
++    await waitFor(() => {
++      expect(boardApiModule.moveIssueApi).toHaveBeenCalled();
++    });
++    act(() => {
++      emit({
++        id: 'echo-wip',
++        channel: 'project:KAN',
++        type: 'issue.transitioned',
++        payload: { issue_key: 'KAN-2', project_key: 'KAN', to_state_id: 'st-review' },
++      });
++    });
++    expect(screen.queryByTestId('board-card-sweep-KAN-2')).toBeNull();
++
++    // 3. Touch action button reorder on KAN-3 -> self-echo suppressed
++    fireEvent.click(screen.getByTestId('board-card-touch-action-KAN-3'));
++    fireEvent.click(screen.getByTestId('touch-state-option-st-done'));
++    act(() => {
++      emit({
++        id: 'echo-touch',
++        channel: 'project:KAN',
++        type: 'issue.moved',
++        payload: { issue_key: 'KAN-3', project_key: 'KAN', to_state_id: 'st-done' },
++      });
++    });
++    expect(screen.queryByTestId('board-card-sweep-KAN-3')).toBeNull();
++
++    // 4. Pragmatic DnD drag-drop on KAN-6 -> self-echo suppressed
++    act(() => {
++      capturedMonitor?.onDrop?.({
++        source: { data: { type: 'card', issueKey: 'KAN-6' } },
++        location: { current: { dropTargets: [{ data: { type: 'column', stateId: 'st-todo' } }] } },
++      } as never);
++    });
++    act(() => {
++      emit({
++        id: 'echo-dnd',
++        channel: 'project:KAN',
++        type: 'issue.moved',
++        payload: { issue_key: 'KAN-6', project_key: 'KAN', to_state_id: 'st-todo' },
++      });
++    });
++    expect(screen.queryByTestId('board-card-sweep-KAN-6')).toBeNull();
++  });
+ });
+diff --git a/kanban/web/src/features/board/BoardView.tsx b/kanban/web/src/features/board/BoardView.tsx
+index 907833f61..c1cc027a6 100644
+--- a/kanban/web/src/features/board/BoardView.tsx
++++ b/kanban/web/src/features/board/BoardView.tsx
+@@ -20,6 +20,7 @@ import {
+   type IssueMoveResponse,
+ } from './boardApi.ts';
+ import { midpointRank } from './fractionalRank.ts';
++import { useBoardRealtimeActivity } from './useBoardRealtimeActivity.ts';
+ import './board.css';
+ 
+ export interface BoardViewProps {
+@@ -176,6 +177,18 @@ export function BoardView({
+     );
+   }, [currentUserCapabilities]);
+ 
++  const {
++    activityByKey,
++    markLocalMove,
++    notifySweepComplete,
++    notifyArrivalComplete,
++  } = useBoardRealtimeActivity({
++    projectKey,
++    issues,
++    states,
++    realtimeClient: effectiveRealtimeClient,
++  });
++
+   gates.useGateRealtimeSync({
+     client: effectiveRealtimeClient,
+     queryClient,
+@@ -287,6 +300,7 @@ export function BoardView({
+ 
+   const executeMove = useCallback(
+     async (moveParams: IssueMoveParams) => {
++      markLocalMove(moveParams.issueKey);
+       // Record card position before optimistic state shift
+       const cardEl = document.querySelector<HTMLElement>(`[data-issue-key="${moveParams.issueKey}"]`);
+       snapBack.recordPosition(moveParams.issueKey, cardEl);
+@@ -356,7 +370,7 @@ export function BoardView({
+         setLocalIssues(previousIssues);
+       }
+     },
+-    [issues, moveMutation, onMoveSuccess, projectKey, queryClient, snapBack, states],
++    [issues, markLocalMove, moveMutation, onMoveSuccess, projectKey, queryClient, snapBack, states],
+   );
+ 
+   const handlePerformMove = useCallback(
+@@ -572,6 +586,7 @@ export function BoardView({
+     }
+     const { params } = pendingHardWipMove;
+     setPendingHardWipMove(null);
++    markLocalMove(params.issueKey);
+ 
+     void executeMove({
+       ...params,
+@@ -623,6 +638,9 @@ export function BoardView({
+               onStateTransition={handleCardStateTransition}
+               projectStates={sortedStates}
+               currentUserCapabilities={currentUserCapabilities}
++              liveActivityByKey={activityByKey}
++              onSweepComplete={notifySweepComplete}
++              onArrivalComplete={notifyArrivalComplete}
+             />
+           );
+         })}
+diff --git a/kanban/web/src/features/board/__tests__/useBoardRealtimeActivity.test.tsx b/kanban/web/src/features/board/__tests__/useBoardRealtimeActivity.test.tsx
+new file mode 100644
+index 000000000..059566e31
+--- /dev/null
++++ b/kanban/web/src/features/board/__tests__/useBoardRealtimeActivity.test.tsx
+@@ -0,0 +1,658 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import { act, renderHook } from '@testing-library/react';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import type { IssueUpdatedEventDetail, RealtimeClient, RealtimeEvent, RealtimeEventHandler } from '../../../api/realtime.ts';
++import type { BoardIssue, BoardWorkflowState } from '../boardApi.ts';
++import {
++  ARRIVAL_DURATION_MS,
++  BULK_STORM_THRESHOLD,
++  LOCAL_MOVE_WINDOW_MS,
++  PILL_TTL_MS,
++  SWEEP_DURATION_MS,
++  useBoardRealtimeActivity,
++} from '../useBoardRealtimeActivity.ts';
++
++const mockStates: BoardWorkflowState[] = [
++  { id: 'st-backlog', name: 'Backlog', group: 'backlog', sort_order: 1 },
++  { id: 'st-todo', name: 'Todo', group: 'unstarted', sort_order: 2 },
++  { id: 'st-progress', name: 'In Progress', group: 'started', sort_order: 3 },
++  { id: 'st-review', name: 'In Review', group: 'started', sort_order: 4 },
++  { id: 'st-done', name: 'Done', group: 'completed', sort_order: 5 },
++];
++
++function createMockRealtime(): {
++  client: RealtimeClient;
++  emit: (event: RealtimeEvent) => void;
++} {
++  const handlers = new Set<RealtimeEventHandler>();
++  const client = {
++    state: 'open' as const,
++    onEvent: vi.fn((handler: RealtimeEventHandler) => {
++      handlers.add(handler);
++      return () => {
++        handlers.delete(handler);
++      };
++    }),
++  } as unknown as RealtimeClient;
++  return {
++    client,
++    emit: (event: RealtimeEvent) => {
++      for (const h of handlers) {
++        h(event);
++      }
++    },
++  };
++}
++
++function dispatchIssueUpdated(detail: Partial<IssueUpdatedEventDetail>) {
++  window.dispatchEvent(new CustomEvent('kb:issue-updated', { detail }));
++}
++
++describe('useBoardRealtimeActivity (KAN-920)', () => {
++  beforeEach(() => {
++    vi.useFakeTimers();
++    vi.setSystemTime(new Date('2026-12-29T00:00:00.000Z'));
++  });
++
++  afterEach(() => {
++    vi.useRealTimers();
++    vi.restoreAllMocks();
++  });
++
++  it('enforces exact lock-and-trailing-replay timeline t=0/100/200/300/900ms with highest-severity tint and idempotent unlock', () => {
++    const { client, emit } = createMockRealtime();
++    const initialIssues: BoardIssue[] = [
++      { id: 'i1', key: 'KAN-1', summary: 'One', state_id: 'st-review', board_rank: '01' },
++    ];
++
++    const { result, unmount } = renderHook(() =>
++      useBoardRealtimeActivity({
++        projectKey: 'KAN',
++        issues: initialIssues,
++        states: mockStates,
++        realtimeClient: client,
++      }),
++    );
++
++    // t = 0ms: initial event starts sweep seq=1 ('a'), locked
++    act(() => {
++      emit({
++        id: 'ev-0',
++        channel: 'project:KAN',
++        type: 'comment.created',
++        payload: { issue_key: 'KAN-1', project_key: 'KAN', activity_event_type: 'COMMENT_CREATED' },
++      });
++    });
++    expect(result.current.activityByKey.get('KAN-1')).toEqual({
++      sweepSeq: 1,
++      sweepPhase: 'a',
++      tint: 'update',
++      pillLabel: 'Comment',
++      arrived: false,
++      isTtlActive: true,
++    });
++    expect(vi.getTimerCount()).toBe(1);
++
++    // t = 100ms: intervening link event does NOT restart or stack animation
++    act(() => {
++      vi.advanceTimersByTime(100);
++      emit({
++        id: 'ev-100',
++        channel: 'project:KAN',
++        type: 'link.created',
++        payload: { issue_key: 'KAN-1', project_key: 'KAN', activity_event_type: 'LINK_CREATED' },
++      });
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.sweepSeq).toBe(1);
++    expect(result.current.activityByKey.get('KAN-1')?.sweepPhase).toBe('a');
++
++    // t = 200ms: intervening gate veto (highest severity danger) recorded in pendingNote
++    act(() => {
++      vi.advanceTimersByTime(100);
++      emit({
++        id: 'ev-200',
++        channel: 'project:KAN',
++        type: 'workflow.gate.rejected',
++        payload: {
++          issue_key: 'KAN-1',
++          project_key: 'KAN',
++          activity_event_type: 'GATE_REJECTED',
++          from_state_id: 'st-todo',
++          from_state: 'Todo',
++        },
++      });
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.sweepSeq).toBe(1);
++
++    // t = 300ms: intervening transition to Todo + lower-severity update keeps danger tint and coalesces label
++    act(() => {
++      vi.advanceTimersByTime(100);
++      emit({
++        id: 'ev-300a',
++        channel: 'project:KAN',
++        type: 'issue.transitioned',
++        payload: {
++          issue_key: 'KAN-1',
++          project_key: 'KAN',
++          activity_event_type: 'ISSUE_STATE_CHANGED',
++          to_state_id: 'st-todo',
++          to_state_name: 'Todo',
++        },
++      });
++      emit({
++        id: 'ev-300b',
++        channel: 'project:KAN',
++        type: 'issue.updated',
++        payload: { issue_key: 'KAN-1', project_key: 'KAN' },
++      });
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.sweepSeq).toBe(1);
++    expect(vi.getTimerCount()).toBe(1);
++
++    // t = 900ms: animationend unlocks seq=1 and triggers ONE trailing sweep seq=2 ('b')
++    act(() => {
++      vi.advanceTimersByTime(600);
++      result.current.notifySweepComplete('KAN-1', 1);
++    });
++    expect(result.current.activityByKey.get('KAN-1')).toEqual({
++      sweepSeq: 2,
++      sweepPhase: 'b',
++      tint: 'gate_rejected',
++      pillLabel: 'Gate vetoed - Moved to Todo',
++      arrived: false,
++      isTtlActive: true,
++    });
++
++    // Idempotent duplicate notifySweepComplete(KAN-1, 1) is a no-op
++    act(() => {
++      result.current.notifySweepComplete('KAN-1', 1);
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.sweepSeq).toBe(2);
++
++    // Reaper unlocks seq=2 after 900ms while pill remains for TTL
++    act(() => {
++      vi.advanceTimersByTime(SWEEP_DURATION_MS);
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.sweepSeq).toBeNull();
++    expect(result.current.activityByKey.get('KAN-1')?.pillLabel).toBe('Gate vetoed - Moved to Todo');
++    expect(result.current.activityByKey.get('KAN-1')?.isTtlActive).toBe(true);
++
++    // Pill expires at PILL_TTL_MS from t=900ms (remaining = 2500 - 900 = 1600ms)
++    act(() => {
++      vi.advanceTimersByTime(PILL_TTL_MS - SWEEP_DURATION_MS);
++    });
++    expect(result.current.activityByKey.size).toBe(0);
++    expect(vi.getTimerCount()).toBe(0);
++
++    // Forward cross-column arrival settles after ARRIVAL_DURATION_MS (260ms)
++    act(() => {
++      emit({
++        id: 'ev-forward-move',
++        channel: 'project:KAN',
++        type: 'issue.transitioned',
++        payload: {
++          issue_key: 'KAN-1',
++          project_key: 'KAN',
++          to_state_id: 'st-progress',
++          to_state_name: 'In Progress',
++        },
++      });
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.arrived).toBe(true);
++    act(() => {
++      vi.advanceTimersByTime(ARRIVAL_DURATION_MS);
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.arrived).toBe(false);
++
++    unmount();
++    expect(vi.getTimerCount()).toBe(0);
++  });
++
++  it('coalesces 5 link events into "+5 links" and cleans timers unconditionally on unmount', () => {
++    const { client, emit } = createMockRealtime();
++    const issues: BoardIssue[] = [
++      { id: 'i1', key: 'KAN-1', summary: 'One', state_id: 'st-todo', board_rank: '01' },
++    ];
++
++    const { result, unmount } = renderHook(() =>
++      useBoardRealtimeActivity({
++        projectKey: 'KAN',
++        issues,
++        states: mockStates,
++        realtimeClient: client,
++      }),
++    );
++
++    act(() => {
++      emit({
++        id: 'ev-start',
++        channel: 'project:KAN',
++        type: 'comment.created',
++        payload: { issue_key: 'KAN-1', project_key: 'KAN' },
++      });
++      for (let i = 0; i < 5; i++) {
++        emit({
++          id: `ev-link-${String(i)}`,
++          channel: 'project:KAN',
++          type: 'link.created',
++          payload: { issue_key: 'KAN-1', project_key: 'KAN' },
++        });
++      }
++    });
++
++    // At t=900ms reaper promotes coalesced "+5 links"
++    act(() => {
++      vi.advanceTimersByTime(SWEEP_DURATION_MS);
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.pillLabel).toBe('+5 links');
++    expect(result.current.activityByKey.get('KAN-1')?.sweepSeq).toBe(2);
++
++    // Unmount mid-flight leaves zero dangling timers
++    unmount();
++    expect(vi.getTimerCount()).toBe(0);
++  });
++
++  it('covers all 5 event tint classes, gate labels, and coalesced comments/updates', () => {
++    const { client, emit } = createMockRealtime();
++    const issues: BoardIssue[] = [
++      { id: 'i1', key: 'KAN-1', summary: 'One', state_id: 'st-todo', board_rank: '01' },
++      { id: 'i2', key: 'KAN-2', summary: 'Two', state_id: 'st-todo', board_rank: '02' },
++      { id: 'i3', key: 'KAN-3', summary: 'Three', state_id: 'st-todo', board_rank: '03' },
++      { id: 'i4', key: 'KAN-4', summary: 'Four', state_id: 'st-todo', board_rank: '04' },
++    ];
++
++    const { result } = renderHook(() =>
++      useBoardRealtimeActivity({
++        projectKey: 'KAN',
++        issues,
++        states: mockStates,
++        realtimeClient: client,
++      }),
++    );
++
++    act(() => {
++      emit({
++        id: 'e-created',
++        channel: 'project:KAN',
++        type: 'issue.created',
++        payload: { issue_key: 'KAN-1', project_key: 'KAN', to_state_id: 'st-todo' },
++      });
++      emit({
++        id: 'e-pending',
++        channel: 'project:KAN',
++        type: 'workflow.gate.pending',
++        payload: { issue_key: 'KAN-2', project_key: 'KAN', to_state_id: 'st-review' },
++      });
++      emit({
++        id: 'e-approved',
++        channel: 'project:KAN',
++        type: 'workflow.gate.approved',
++        payload: { issue_key: 'KAN-3', project_key: 'KAN', to_state_id: 'st-done' },
++      });
++      emit({
++        id: 'e-timeout',
++        channel: 'project:KAN',
++        type: 'workflow.gate.timed_out',
++        payload: { issue_key: 'KAN-4', project_key: 'KAN' },
++      });
++    });
++
++    expect(result.current.activityByKey.get('KAN-1')).toMatchObject({ tint: 'created', pillLabel: 'Created', arrived: true });
++    expect(result.current.activityByKey.get('KAN-2')).toMatchObject({ tint: 'gate_pending', pillLabel: 'Gate running', arrived: true });
++    expect(result.current.activityByKey.get('KAN-3')).toMatchObject({ tint: 'gate_approved', pillLabel: 'Gate passed', arrived: true });
++    expect(result.current.activityByKey.get('KAN-4')).toMatchObject({ tint: 'gate_rejected', pillLabel: 'Gate timed out', arrived: false });
++
++    // Coalesce multiple comments on KAN-1 and multiple generic updates on KAN-4
++    act(() => {
++      emit({ id: 'c1', channel: 'project:KAN', type: 'comment.created', payload: { issue_key: 'KAN-1' } });
++      emit({ id: 'c2', channel: 'project:KAN', type: 'comment.updated', payload: { issue_key: 'KAN-1' } });
++      emit({ id: 'u1', channel: 'project:KAN', type: 'issue.updated', payload: { issue_key: 'KAN-4' } });
++      emit({ id: 'u2', channel: 'project:KAN', type: 'issue.updated', payload: { issue_key: 'KAN-4' } });
++      vi.advanceTimersByTime(SWEEP_DURATION_MS);
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.pillLabel).toBe('+2 comments');
++    expect(result.current.activityByKey.get('KAN-4')?.pillLabel).toBe('+2 updates');
++
++    // Explicit notifyArrivalComplete
++    act(() => {
++      emit({
++        id: 'c-cancel',
++        channel: 'project:KAN',
++        type: 'workflow.gate.cancelled',
++        payload: { issue_key: 'KAN-2', activity_event_type: 'GATE_ABORTED_STALE' },
++      });
++      result.current.notifyArrivalComplete('KAN-1');
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.arrived).toBe(false);
++    // Repeated notifyArrivalComplete is safe no-op
++    act(() => {
++      result.current.notifyArrivalComplete('KAN-1');
++    });
++  });
++
++  it('seeds initial state map only after non-empty hydration settles (not on empty issues=[])', () => {
++    const initialEmpty: BoardIssue[] = [];
++    const hydratedIssues: BoardIssue[] = [
++      { id: 'i1', key: 'KAN-1', summary: 'One', state_id: 'st-todo', board_rank: '01' },
++      { id: 'i2', key: 'KAN-2', summary: 'Two', state_id: 'st-progress', board_rank: '02' },
++    ];
++
++    const { result, rerender } = renderHook(
++      ({ issues }: { issues: BoardIssue[] }) =>
++        useBoardRealtimeActivity({
++          projectKey: 'KAN',
++          issues,
++          states: mockStates,
++        }),
++      { initialProps: { issues: initialEmpty } },
++    );
++
++    expect(result.current.activityByKey.size).toBe(0);
++
++    // First non-empty render seeds quietly with zero sweeps/arrivals
++    rerender({ issues: hydratedIssues });
++    expect(result.current.activityByKey.size).toBe(0);
++
++    // Subsequent remote addition + state change triggers created + moved arrivals
++    rerender({
++      issues: [
++        { id: 'i1', key: 'KAN-1', summary: 'One', state_id: 'st-progress', board_rank: '01' },
++        { id: 'i2', key: 'KAN-2', summary: 'Two', state_id: 'st-todo', board_rank: '02', gate_status: 'rejected' },
++        { id: 'i3', key: 'KAN-3', summary: 'Three', state_id: 'st-backlog', board_rank: '03' },
++      ],
++    });
++
++    expect(result.current.activityByKey.get('KAN-1')).toMatchObject({
++      tint: 'update',
++      pillLabel: 'Moved to In Progress',
++      arrived: true,
++    });
++    expect(result.current.activityByKey.get('KAN-2')).toMatchObject({
++      tint: 'gate_rejected',
++      pillLabel: 'Gate vetoed - Moved to Todo',
++      arrived: false,
++    });
++    expect(result.current.activityByKey.get('KAN-3')).toMatchObject({
++      tint: 'created',
++      pillLabel: 'Created',
++      arrived: true,
++    });
++  });
++
++  it('suppresses self-echoes within 1500ms of markLocalMove and resumes after window expires', () => {
++    const { client, emit } = createMockRealtime();
++    const baseIssues: BoardIssue[] = [
++      { id: 'i1', key: 'KAN-1', summary: 'One', state_id: 'st-todo', board_rank: '01' },
++    ];
++
++    const { result, rerender } = renderHook(
++      ({ issues }: { issues: BoardIssue[] }) =>
++        useBoardRealtimeActivity({
++          projectKey: 'KAN',
++          issues,
++          states: mockStates,
++          realtimeClient: client,
++        }),
++      { initialProps: { issues: baseIssues } },
++    );
++
++    act(() => {
++      result.current.markLocalMove('KAN-1');
++    });
++
++    // Local optimistic prop change and server echo within 1500ms are suppressed
++    rerender({
++      issues: [{ id: 'i1', key: 'KAN-1', summary: 'One', state_id: 'st-progress', board_rank: '01' }],
++    });
++    act(() => {
++      vi.advanceTimersByTime(200);
++      emit({
++        id: 'echo-1',
++        channel: 'project:KAN',
++        type: 'issue.transitioned',
++        payload: { issue_key: 'KAN-1', project_key: 'KAN', to_state_id: 'st-progress' },
++      });
++      emit({
++        id: 'echo-2',
++        channel: 'project:KAN',
++        type: 'issue.updated',
++        payload: { issue_key: 'KAN-1', project_key: 'KAN' },
++      });
++    });
++    expect(result.current.activityByKey.size).toBe(0);
++
++    // After 1500ms window expires, remote transitions animate normally
++    act(() => {
++      vi.advanceTimersByTime(LOCAL_MOVE_WINDOW_MS);
++      emit({
++        id: 'remote-1',
++        channel: 'project:KAN',
++        type: 'issue.transitioned',
++        payload: { issue_key: 'KAN-1', project_key: 'KAN', to_state_id: 'st-done', to_state_name: 'Done' },
++      });
++    });
++    expect(result.current.activityByKey.get('KAN-1')).toMatchObject({
++      tint: 'update',
++      pillLabel: 'Moved to Done',
++      arrived: true,
++    });
++  });
++
++  it('activates bulk storm guard for > 8 distinct cards in 250ms, resync_required, and deduplicates shared payload objects', () => {
++    const { client, emit } = createMockRealtime();
++    const issues: BoardIssue[] = Array.from({ length: 12 }, (_, idx) => ({
++      id: `i-${String(idx)}`,
++      key: `KAN-${String(idx + 1)}`,
++      summary: `Card ${String(idx + 1)}`,
++      state_id: 'st-todo',
++      board_rank: String(idx).padStart(4, '0'),
++    }));
++
++    const { result, rerender } = renderHook(
++      ({ projectKey, items }: { projectKey: string; items: BoardIssue[] }) =>
++        useBoardRealtimeActivity({
++          projectKey,
++          issues: items,
++          states: mockStates,
++          realtimeClient: client,
++        }),
++      { initialProps: { projectKey: 'KAN', items: issues } },
++    );
++
++    // Cross-project event is ignored
++    act(() => {
++      dispatchIssueUpdated({
++        issue_key: 'OTHER-1',
++        project_key: 'OTHER',
++        topic: 'comment.created',
++        payload: { issue_key: 'OTHER-1', project_key: 'OTHER' },
++      });
++    });
++    expect(result.current.activityByKey.size).toBe(0);
++
++    // Same payload reference delivered to both onEvent and kb:issue-updated is processed once
++    const sharedPayload = { issue_key: 'KAN-1', project_key: 'KAN' };
++    act(() => {
++      emit({
++        id: 'dup-1',
++        channel: 'project:KAN',
++        type: 'comment.created',
++        payload: sharedPayload,
++      });
++      dispatchIssueUpdated({
++        issue_key: 'KAN-1',
++        project_key: 'KAN',
++        topic: 'comment.created',
++        payload: sharedPayload,
++      });
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.sweepSeq).toBe(1);
++    act(() => {
++      vi.advanceTimersByTime(SWEEP_DURATION_MS);
++    });
++    // Must not have queued a trailing sweep seq=2 from duplicate delivery
++    expect(result.current.activityByKey.get('KAN-1')?.sweepSeq).toBeNull();
++
++    // Clear TTL before storm test
++    act(() => {
++      vi.advanceTimersByTime(PILL_TTL_MS);
++    });
++    expect(result.current.activityByKey.size).toBe(0);
++
++    // Bulk storm (> 8 distinct cards in 250ms): 9th..12th suppressed
++    act(() => {
++      for (let i = 1; i <= BULK_STORM_THRESHOLD + 4; i++) {
++        emit({
++          id: `storm-${String(i)}`,
++          channel: 'project:KAN',
++          type: 'issue.updated',
++          payload: { issue_key: `KAN-${String(i)}`, project_key: 'KAN' },
++        });
++      }
++    });
++    expect(result.current.activityByKey.size).toBe(BULK_STORM_THRESHOLD);
++    expect(result.current.activityByKey.has('KAN-9')).toBe(false);
++    expect(result.current.activityByKey.has('KAN-12')).toBe(false);
++
++    // resync_required suppresses sweeps and clears pending queues
++    act(() => {
++      vi.advanceTimersByTime(300);
++      dispatchIssueUpdated({
++        resync_required: true,
++        topic: 'resync_required',
++        payload: {},
++      });
++      emit({
++        id: 'post-resync',
++        channel: 'project:KAN',
++        type: 'comment.created',
++        payload: { issue_key: 'KAN-10', project_key: 'KAN' },
++      });
++    });
++    expect(result.current.activityByKey.has('KAN-10')).toBe(false);
++
++    // Bulk prop state change (> 8 cards at once) suppresses sweeps
++    rerender({
++      projectKey: 'KAN',
++      items: issues.map((it) => ({ ...it, state_id: 'st-done' })),
++    });
++    expect(result.current.activityByKey.has('KAN-11')).toBe(false);
++
++    // Switching projectKey resets map and clears timers
++    rerender({ projectKey: 'PROJ2', items: [] });
++    expect(result.current.activityByKey.size).toBe(0);
++    expect(vi.getTimerCount()).toBe(0);
++  });
++
++  it('covers notifySweepComplete without pendingNote, edge-case payloads, coalesced gate+comment, and local-move diff suppression', () => {
++    const { client, emit } = createMockRealtime();
++    const initialIssues: BoardIssue[] = [
++      { id: 'i1', key: 'KAN-1', summary: 'One', state_id: 'st-todo', board_rank: '01' },
++    ];
++
++    const { result, rerender } = renderHook(
++      ({ items }: { items: BoardIssue[] }) =>
++        useBoardRealtimeActivity({
++          projectKey: 'KAN',
++          issues: items,
++          states: mockStates,
++          realtimeClient: client,
++        }),
++      { initialProps: { items: initialIssues } },
++    );
++
++    // Ignored / malformed signals
++    act(() => {
++      window.dispatchEvent(new Event('kb:issue-updated'));
++      dispatchIssueUpdated('bad-detail' as unknown as Partial<IssueUpdatedEventDetail>);
++      dispatchIssueUpdated({ topic: 'sticky.created', payload: { issue_key: 'KAN-1', project_key: 'KAN' } });
++      emit({ id: 'no-key', channel: 'project:KAN', type: 'issue.updated', payload: { project_key: 'KAN' } });
++      result.current.notifyArrivalComplete('KAN-MISSING');
++      result.current.notifySweepComplete('KAN-MISSING', 1);
++    });
++    expect(result.current.activityByKey.size).toBe(0);
++
++    // Standalone sweep unlock via notifySweepComplete when pendingNote is null
++    act(() => {
++      emit({ id: 'g-upd', channel: 'project:KAN', type: 'gate.updated', payload: { issue_key: 'KAN-1' } });
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.pillLabel).toBe('Updated');
++    act(() => {
++      result.current.notifySweepComplete('KAN-1', 1);
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.sweepSeq).toBeNull();
++
++    // Coalesce gate_pending + comment -> "Gate running (+1)", and move without state name -> "Moved"
++    act(() => {
++      emit({ id: 's-1', channel: 'project:KAN', type: 'issue.transitioned', payload: { issue_key: 'KAN-1' } });
++      emit({ id: 's-2', channel: 'project:KAN', type: 'workflow.gate.pending', payload: { issue_key: 'KAN-1' } });
++      emit({ id: 's-3', channel: 'project:KAN', type: 'comment.created', payload: { issue_key: 'KAN-1' } });
++      vi.advanceTimersByTime(SWEEP_DURATION_MS);
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.pillLabel).toBe('Gate running (+1)');
++
++    // Move-only pending note coalesced label ("Moved to Done")
++    act(() => {
++      emit({
++        id: 'm-1',
++        channel: 'project:KAN',
++        type: 'issue.transitioned',
++        payload: { issue_key: 'KAN-1', to_state_id: 'st-done' },
++      });
++      vi.advanceTimersByTime(SWEEP_DURATION_MS);
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.pillLabel).toBe('Moved to Done');
++
++    // Local move suppresses newly created card in issues diff within 1500ms
++    act(() => {
++      result.current.markLocalMove('KAN-LOCAL-NEW');
++    });
++    rerender({
++      items: [
++        ...initialIssues,
++        { id: 'i-new', key: 'KAN-LOCAL-NEW', summary: 'Local new', state_id: 'st-todo', board_rank: '02' },
++      ],
++    });
++    expect(result.current.activityByKey.has('KAN-LOCAL-NEW')).toBe(false);
++
++    // Lower-severity gate_approved after gate_pending preserves higher-severity warning tint
++    act(() => {
++      emit({ id: 'lock-start', channel: 'project:KAN', type: 'comment.created', payload: { issue_key: 'KAN-1' } });
++      emit({ id: 'g-pend', channel: 'project:KAN', type: 'workflow.gate.pending', payload: { issue_key: 'KAN-1' } });
++      emit({ id: 'g-app', channel: 'project:KAN', type: 'workflow.gate.approved', payload: { issue_key: 'KAN-1' } });
++      vi.advanceTimersByTime(SWEEP_DURATION_MS);
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.tint).toBe('gate_pending');
++
++    // Duplicate payload delivered to kb:issue-updated first, then onEvent is deduplicated
++    const reverseOrderPayload = { issue_key: 'KAN-1', project_key: 'KAN' };
++    act(() => {
++      vi.advanceTimersByTime(SWEEP_DURATION_MS + PILL_TTL_MS);
++      dispatchIssueUpdated({
++        issue_key: 'KAN-1',
++        project_key: 'KAN',
++        topic: 'comment.created',
++        payload: reverseOrderPayload,
++      });
++      emit({
++        id: 'dup-rev',
++        channel: 'project:KAN',
++        type: 'comment.created',
++        payload: reverseOrderPayload,
++      });
++      vi.advanceTimersByTime(SWEEP_DURATION_MS);
++    });
++    expect(result.current.activityByKey.get('KAN-1')?.sweepSeq).toBeNull();
++
++    // Jumping system time past TTL without firing timer causes buildVisualSnapshot to omit expired entry
++    act(() => {
++      emit({ id: 'jump-1', channel: 'project:KAN', type: 'comment.created', payload: { issue_key: 'KAN-1' } });
++      vi.setSystemTime(Date.now() + PILL_TTL_MS + 1000);
++      emit({ id: 'jump-2', channel: 'project:KAN', type: 'comment.created', payload: { issue_key: 'KAN-LOCAL-NEW' } });
++    });
++    expect(result.current.activityByKey.has('KAN-1')).toBe(false);
++    expect(result.current.activityByKey.has('KAN-LOCAL-NEW')).toBe(true);
++  });
++});
+diff --git a/kanban/web/src/features/board/board.css b/kanban/web/src/features/board/board.css
+index 7f34dd61e..09cbd310b 100644
+--- a/kanban/web/src/features/board/board.css
++++ b/kanban/web/src/features/board/board.css
+@@ -318,6 +318,7 @@
+ }
+ 
+ .board-card {
++  position: relative;
+   --card-state-accent: var(--state-unstarted-fg, #3b82f6);
+   --card-priority-accent: var(--fg-muted, #94a3b8);
+   padding: var(--card-pad, 16px 18px);
+@@ -482,6 +483,8 @@
+ }
+ 
+ .board-card-top {
++  position: relative;
++  z-index: 1;
+   min-width: 0;
+   display: flex;
+   align-items: center;
+@@ -623,6 +626,8 @@
+ }
+ 
+ .board-card-summary-link {
++  position: relative;
++  z-index: 1;
+   text-decoration: none;
+   color: inherit;
+   display: block;
+@@ -646,6 +651,8 @@
+ }
+ 
+ .board-card-meta {
++  position: relative;
++  z-index: 1;
+   display: flex;
+   flex-wrap: wrap;
+   align-items: center;
+@@ -875,8 +882,12 @@
+ 
+ @media (prefers-reduced-motion: reduce) {
+   .board-card,
++  .board-card--arrived,
+   .board-card--flipping-forward,
+   .board-card--flipping-reverse,
++  .board-card-sweep-sheen,
++  .board-card-sweep-sheen--a,
++  .board-card-sweep-sheen--b,
+   .swimlane-card,
+   .board-card:hover {
+     animation: none !important;
+@@ -886,6 +897,9 @@
+     transition-duration: 0.01ms !important;
+     transform: none !important;
+   }
++  .board-card-sweep-sheen {
++    display: none;
++  }
+   .board-card-wrapper,
+   .board-column,
+   .board-card-state-btn,
+@@ -899,3 +913,167 @@
+     transition-duration: 0.01ms !important;
+   }
+ }
++
++/* Live Board Activity Color Wash Sweep, Micro-Pill & Cross-Column Arrival (KAN-920) */
++.board-card.board-card--sweep-tint-update {
++  --kb-sweep-tint: var(--card-state-accent);
++}
++
++.board-card.board-card--sweep-tint-created {
++  --kb-sweep-tint: var(--callout-info-accent);
++}
++
++.board-card.board-card--sweep-tint-gate-pending {
++  --kb-sweep-tint: var(--callout-warning-accent);
++}
++
++.board-card.board-card--sweep-tint-gate-approved {
++  --kb-sweep-tint: var(--callout-tip-accent);
++}
++
++.board-card.board-card--sweep-tint-gate-rejected {
++  --kb-sweep-tint: var(--callout-danger-accent);
++}
++
++.board-card[class*='board-card--sweep-tint-']:not(.board-card--active) {
++  border-left-color: var(--kb-sweep-tint, var(--card-state-accent));
++}
++
++.board-card-sweep-layer {
++  position: absolute;
++  inset: 0;
++  border-radius: inherit;
++  overflow: hidden;
++  pointer-events: none;
++  z-index: 0;
++}
++
++.board-card-sweep-sheen {
++  position: absolute;
++  inset: 0;
++  width: 140%;
++  height: 100%;
++  background: linear-gradient(
++    90deg,
++    transparent 0%,
++    var(--kb-sweep-tint, var(--card-state-accent)) 42%,
++    var(--kb-sweep-tint, var(--card-state-accent)) 58%,
++    transparent 100%
++  );
++  opacity: 0;
++  transform: translate3d(-100%, 0, 0);
++  will-change: transform, opacity;
++  pointer-events: none;
++}
++
++@keyframes kb-card-sweep-a {
++  0% {
++    transform: translate3d(-100%, 0, 0);
++    opacity: 0;
++  }
++  18% {
++    opacity: var(--kb-sweep-max-opacity, 0.15);
++  }
++  72% {
++    opacity: var(--kb-sweep-max-opacity, 0.15);
++  }
++  100% {
++    transform: translate3d(100%, 0, 0);
++    opacity: 0;
++  }
++}
++
++@keyframes kb-card-sweep-b {
++  0% {
++    transform: translate3d(-100%, 0, 0);
++    opacity: 0;
++  }
++  18% {
++    opacity: var(--kb-sweep-max-opacity, 0.15);
++  }
++  72% {
++    opacity: var(--kb-sweep-max-opacity, 0.15);
++  }
++  100% {
++    transform: translate3d(100%, 0, 0);
++    opacity: 0;
++  }
++}
++
++.board-card-sweep-sheen--a {
++  animation: kb-card-sweep-a 900ms cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
++}
++
++.board-card-sweep-sheen--b {
++  animation: kb-card-sweep-b 900ms cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
++}
++
++@keyframes kb-card-arrive {
++  0% {
++    transform: translate3d(0, -6px, 0) scale(0.985);
++    opacity: 0.92;
++  }
++  100% {
++    transform: translate3d(0, 0, 0) scale(1);
++    opacity: 1;
++  }
++}
++
++.board-card.board-card--arrived:not([data-dragging='true']):not(.board-card--touch-lifted):not(.board-card--flipping-forward):not(.board-card--flipping-reverse) {
++  will-change: transform, opacity;
++  animation: kb-card-arrive 260ms cubic-bezier(0.22, 1, 0.36, 1) 1;
++}
++
++.board-card-live-pill {
++  position: absolute;
++  right: 10px;
++  bottom: -4px;
++  z-index: 2;
++  pointer-events: none;
++  display: inline-flex;
++  align-items: center;
++  gap: 4px;
++  max-width: calc(100% - 20px);
++  padding: 2px 8px;
++  border-radius: 9999px;
++  font-size: 0.6875rem;
++  font-weight: 600;
++  line-height: 1.35;
++  font-variant-numeric: tabular-nums;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  background-color: var(--surface-card);
++  background-image: linear-gradient(var(--kb-live-pill-update-bg), var(--kb-live-pill-update-bg));
++  border: 1px solid var(--kb-live-pill-update-border);
++  color: var(--kb-live-pill-update-fg);
++  box-shadow: var(--kb-live-pill-shadow);
++}
++
++.board-card-live-pill--created {
++  background-color: var(--surface-card);
++  background-image: linear-gradient(var(--callout-info-bg), var(--callout-info-bg));
++  border-color: var(--callout-info-border);
++  color: var(--callout-info-fg);
++}
++
++.board-card-live-pill--gate-pending {
++  background-color: var(--surface-card);
++  background-image: linear-gradient(var(--callout-warning-bg), var(--callout-warning-bg));
++  border-color: var(--callout-warning-border);
++  color: var(--callout-warning-fg);
++}
++
++.board-card-live-pill--gate-approved {
++  background-color: var(--surface-card);
++  background-image: linear-gradient(var(--callout-tip-bg), var(--callout-tip-bg));
++  border-color: var(--callout-tip-border);
++  color: var(--callout-tip-fg);
++}
++
++.board-card-live-pill--gate-rejected {
++  background-color: var(--surface-card);
++  background-image: linear-gradient(var(--callout-danger-bg), var(--callout-danger-bg));
++  border-color: var(--callout-danger-border);
++  color: var(--callout-danger-fg);
++}
+diff --git a/kanban/web/src/features/board/useBoardRealtimeActivity.ts b/kanban/web/src/features/board/useBoardRealtimeActivity.ts
+new file mode 100644
+index 000000000..804aad2eb
+--- /dev/null
++++ b/kanban/web/src/features/board/useBoardRealtimeActivity.ts
+@@ -0,0 +1,927 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import { useCallback, useEffect, useRef, useState } from 'react';
++import type { IssueUpdatedEventDetail, RealtimeClient, RealtimeEvent } from '../../api/realtime.ts';
++import type { BoardIssue, BoardWorkflowState } from './boardApi.ts';
++
++export const SWEEP_DURATION_MS = 900;
++export const PILL_TTL_MS = 2500;
++export const ARRIVAL_DURATION_MS = 260;
++export const LOCAL_MOVE_WINDOW_MS = 1500;
++export const BULK_STORM_WINDOW_MS = 250;
++export const BULK_STORM_THRESHOLD = 8;
++
++export type LiveSweepTint =
++  | 'update'
++  | 'created'
++  | 'gate_pending'
++  | 'gate_approved'
++  | 'gate_rejected';
++
++const TINT_SEVERITY: Record<LiveSweepTint, number> = {
++  gate_rejected: 5,
++  gate_pending: 4,
++  gate_approved: 3,
++  created: 2,
++  update: 1,
++};
++
++export interface PendingActivityNote {
++  tint: LiveSweepTint;
++  label: string;
++  count: number;
++  arrived: boolean;
++  gateLabel?: string | undefined;
++  movedToStateName?: string | undefined;
++  linkCount: number;
++  commentCount: number;
++  lastPrimaryLabel: string;
++}
++
++export interface ActiveCardSweep {
++  seq: number;
++  tint: LiveSweepTint;
++  startedAt: number;
++  endsAt: number;
++}
++
++export interface CardRealtimeActivity {
++  issueKey: string;
++  locked: boolean;
++  active: ActiveCardSweep | null;
++  pendingNote: PendingActivityNote | null;
++  seq: number;
++  tint: LiveSweepTint;
++  pillLabel: string;
++  expiresAt: number;
++  arrived: boolean;
++  arrivedExpiresAt: number;
++}
++
++export interface CardLiveVisualState {
++  sweepSeq: number | null;
++  sweepPhase: 'a' | 'b' | null;
++  tint: LiveSweepTint;
++  pillLabel: string | null;
++  arrived: boolean;
++  isTtlActive: boolean;
++}
++
++export interface UseBoardRealtimeActivityOptions {
++  projectKey: string;
++  issues: readonly BoardIssue[];
++  states: readonly BoardWorkflowState[];
++  realtimeClient?: RealtimeClient | null | undefined;
++}
++
++export interface UseBoardRealtimeActivityResult {
++  activityByKey: ReadonlyMap<string, CardLiveVisualState>;
++  markLocalMove: (issueKey: string) => void;
++  notifySweepComplete: (issueKey: string, seq: number) => void;
++  notifyArrivalComplete: (issueKey: string) => void;
++}
++
++type ParsedEventKind = 'gate' | 'move' | 'created' | 'link' | 'comment' | 'update';
++
++interface ClassifiedActivityEvent {
++  issueKey: string;
++  tint: LiveSweepTint;
++  label: string;
++  kind: ParsedEventKind;
++  isGateRevert: boolean;
++  isSelfEchoEligible: boolean;
++  forceArrival?: boolean | undefined;
++  toStateId?: string | undefined;
++  toStateName?: string | undefined;
++}
++
++const SELF_ECHO_ELIGIBLE_TOPICS = new Set<string>([
++  'issue.updated',
++  'issue.moved',
++  'issue.transitioned',
++  'workflow.gate.pending',
++  'workflow.gate.dispatch',
++  'gate.pending',
++]);
++
++const GATE_REJECTED_TOPICS = new Set<string>([
++  'issue.transition_rejected',
++  'workflow.gate.rejected',
++  'workflow.gate.vetoed',
++  'workflow.gate.timed_out',
++  'workflow.gate.failed',
++  'workflow.gate.cancelled',
++  'gate.rejected',
++  'gate.vetoed',
++  'gate.timed_out',
++  'gate.failed',
++  'gate.cancelled',
++]);
++
++const GATE_APPROVED_TOPICS = new Set<string>([
++  'workflow.gate.approved',
++  'workflow.gate.completed',
++  'gate.approved',
++]);
++
++const GATE_PENDING_TOPICS = new Set<string>([
++  'workflow.gate.pending',
++  'workflow.gate.dispatch',
++  'workflow.gate.started',
++  'gate.pending',
++]);
++
++function readString(obj: Record<string, unknown> | null | undefined, ...keys: string[]): string | undefined {
++  if (!obj) {
++    return undefined;
++  }
++  for (const key of keys) {
++    const val = obj[key];
++    if (typeof val === 'string' && val.length > 0) {
++      return val;
++    }
++  }
++  return undefined;
++}
++
++function asRecord(val: unknown): Record<string, unknown> | null {
++  return val !== null && typeof val === 'object' && !Array.isArray(val)
++    ? (val as Record<string, unknown>)
++    : null;
++}
++
++function deriveProjectKeyFromIssueKey(issueKey: string): string | undefined {
++  const idx = issueKey.indexOf('-');
++  return idx > 0 ? issueKey.slice(0, idx) : undefined;
++}
++
++function resolveStateName(
++  states: readonly BoardWorkflowState[],
++  stateId: string | undefined,
++  fallbackName: string | undefined,
++): string | undefined {
++  if (stateId) {
++    const matched = states.find((s) => s.id === stateId);
++    if (matched) {
++      return matched.name;
++    }
++  }
++  return fallbackName;
++}
++
++function classifyEvent(
++  topicRaw: string,
++  payload: Record<string, unknown>,
++  detail: Partial<IssueUpdatedEventDetail> | null,
++  states: readonly BoardWorkflowState[],
++): ClassifiedActivityEvent | null {
++  const topic = topicRaw.toLowerCase();
++  const issueKey =
++    detail?.issue_key ??
++    readString(payload, 'issue_key', 'issueKey', 'key');
++  if (!issueKey) {
++    return null;
++  }
++
++  const activityEventType = (
++    detail?.activity_event_type ??
++    readString(payload, 'activity_event_type', 'activityEventType') ??
++    ''
++  ).toUpperCase();
++
++  const isSelfEchoEligible = SELF_ECHO_ELIGIBLE_TOPICS.has(topic);
++
++  if (
++    GATE_REJECTED_TOPICS.has(topic) ||
++    activityEventType === 'GATE_REJECTED' ||
++    activityEventType === 'GATE_TIMED_OUT' ||
++    activityEventType === 'GATE_FAILED' ||
++    activityEventType === 'GATE_ABORTED_STALE' ||
++    activityEventType === 'GATE_CANCELLED'
++  ) {
++    const fromStateId = readString(payload, 'from_state_id', 'fromStateId');
++    const fromStateName = resolveStateName(
++      states,
++      fromStateId,
++      readString(payload, 'from_state', 'from_state_name', 'fromStateName', 'fromState'),
++    );
++    let label = 'Gate vetoed';
++    if (topic.includes('timed_out') || activityEventType === 'GATE_TIMED_OUT') {
++      label = 'Gate timed out';
++    } else if (topic.includes('cancelled') || activityEventType === 'GATE_ABORTED_STALE' || activityEventType === 'GATE_CANCELLED') {
++      label = 'Gate cancelled';
++    }
++    return {
++      issueKey,
++      tint: 'gate_rejected',
++      label,
++      kind: 'gate',
++      isGateRevert: true,
++      isSelfEchoEligible: false,
++      toStateId: fromStateId,
++      toStateName: fromStateName,
++    };
++  }
++
++  if (GATE_APPROVED_TOPICS.has(topic) || activityEventType === 'GATE_APPROVED') {
++    const toStateId = detail?.to_state_id ?? readString(payload, 'to_state_id', 'toStateId');
++    const toStateName = resolveStateName(
++      states,
++      toStateId,
++      detail?.to_state_name ?? readString(payload, 'to_state_name', 'to_state', 'toStateName', 'toState'),
++    );
++    return {
++      issueKey,
++      tint: 'gate_approved',
++      label: 'Gate passed',
++      kind: 'gate',
++      isGateRevert: false,
++      isSelfEchoEligible: false,
++      toStateId,
++      toStateName,
++    };
++  }
++
++  if (GATE_PENDING_TOPICS.has(topic) || activityEventType === 'GATE_PENDING' || activityEventType === 'GATE_DISPATCHED') {
++    const toStateId = detail?.to_state_id ?? readString(payload, 'to_state_id', 'toStateId');
++    const toStateName = resolveStateName(
++      states,
++      toStateId,
++      detail?.to_state_name ?? readString(payload, 'to_state_name', 'to_state', 'toStateName', 'toState'),
++    );
++    return {
++      issueKey,
++      tint: 'gate_pending',
++      label: 'Gate running',
++      kind: 'gate',
++      isGateRevert: false,
++      isSelfEchoEligible,
++      toStateId,
++      toStateName,
++    };
++  }
++
++  if (topic === 'issue.created' || activityEventType === 'ISSUE_CREATED') {
++    const toStateId = detail?.to_state_id ?? readString(payload, 'to_state_id', 'toStateId', 'state_id');
++    const toStateName = resolveStateName(
++      states,
++      toStateId,
++      detail?.to_state_name ?? readString(payload, 'to_state_name', 'to_state', 'toStateName'),
++    );
++    return {
++      issueKey,
++      tint: 'created',
++      label: 'Created',
++      kind: 'created',
++      isGateRevert: false,
++      isSelfEchoEligible: false,
++      toStateId,
++      toStateName,
++    };
++  }
++
++  if (
++    topic === 'link.created' ||
++    topic === 'link.deleted' ||
++    activityEventType === 'LINK_CREATED' ||
++    activityEventType === 'LINK_DELETED'
++  ) {
++    return {
++      issueKey,
++      tint: 'update',
++      label: '1 link',
++      kind: 'link',
++      isGateRevert: false,
++      isSelfEchoEligible: false,
++    };
++  }
++
++  if (
++    topic === 'comment.created' ||
++    topic === 'comment.updated' ||
++    topic === 'comment.deleted' ||
++    activityEventType === 'COMMENT_CREATED' ||
++    activityEventType === 'COMMENT_UPDATED' ||
++    activityEventType === 'COMMENT_DELETED'
++  ) {
++    return {
++      issueKey,
++      tint: 'update',
++      label: 'Comment',
++      kind: 'comment',
++      isGateRevert: false,
++      isSelfEchoEligible: false,
++    };
++  }
++
++  if (
++    topic === 'issue.transitioned' ||
++    topic === 'issue.moved' ||
++    activityEventType === 'ISSUE_STATE_CHANGED' ||
++    activityEventType === 'WORK_COMPLETED'
++  ) {
++    const toStateId = detail?.to_state_id ?? readString(payload, 'to_state_id', 'toStateId', 'state_id');
++    const toStateName = resolveStateName(
++      states,
++      toStateId,
++      detail?.to_state_name ?? readString(payload, 'to_state_name', 'to_state', 'toStateName', 'toState'),
++    );
++    return {
++      issueKey,
++      tint: 'update',
++      label: toStateName ? `Moved to ${toStateName}` : 'Moved',
++      kind: 'move',
++      isGateRevert: false,
++      isSelfEchoEligible: true,
++      toStateId,
++      toStateName,
++    };
++  }
++
++  if (topic === 'issue.updated' || topic === 'gate.updated') {
++    const toStateId = detail?.to_state_id ?? readString(payload, 'to_state_id', 'toStateId');
++    const toStateName = resolveStateName(
++      states,
++      toStateId,
++      detail?.to_state_name ?? readString(payload, 'to_state_name', 'to_state', 'toStateName', 'toState'),
++    );
++    return {
++      issueKey,
++      tint: 'update',
++      label: 'Updated',
++      kind: 'update',
++      isGateRevert: false,
++      isSelfEchoEligible,
++      toStateId,
++      toStateName,
++    };
++  }
++
++  return null;
++}
++
++function formatCoalescedLabel(note: Omit<PendingActivityNote, 'label'>): string {
++  if (note.gateLabel && note.movedToStateName) {
++    return `${note.gateLabel} - Moved to ${note.movedToStateName}`;
++  }
++  if (note.gateLabel) {
++    return note.count > 1 && note.linkCount + note.commentCount > 0
++      ? `${note.gateLabel} (+${String(note.count - 1)})`
++      : note.gateLabel;
++  }
++  if (note.movedToStateName) {
++    return `Moved to ${note.movedToStateName}`;
++  }
++  if (note.linkCount > 1 && note.linkCount === note.count) {
++    return `+${String(note.linkCount)} links`;
++  }
++  if (note.commentCount > 1 && note.commentCount === note.count) {
++    return `+${String(note.commentCount)} comments`;
++  }
++  if (note.count > 1) {
++    return `+${String(note.count)} updates`;
++  }
++  return note.lastPrimaryLabel;
++}
++
++function mergePendingNote(
++  prev: PendingActivityNote | null,
++  event: ClassifiedActivityEvent,
++  arrived: boolean,
++): PendingActivityNote {
++  const prevTint = prev?.tint ?? event.tint;
++  const nextTint =
++    TINT_SEVERITY[event.tint] >= TINT_SEVERITY[prevTint] ? event.tint : prevTint;
++
++  const count = (prev?.count ?? 0) + 1;
++  const linkCount = (prev?.linkCount ?? 0) + (event.kind === 'link' ? 1 : 0);
++  const commentCount = (prev?.commentCount ?? 0) + (event.kind === 'comment' ? 1 : 0);
++
++  let gateLabel = prev?.gateLabel;
++  if (event.kind === 'gate') {
++    if (!prev?.gateLabel || TINT_SEVERITY[event.tint] >= TINT_SEVERITY[prevTint]) {
++      gateLabel = event.label;
++    }
++  }
++
++  const movedToStateName =
++    event.kind === 'move' || (event.toStateName && arrived)
++      ? (event.toStateName ?? prev?.movedToStateName)
++      : prev?.movedToStateName;
++
++  const draft: Omit<PendingActivityNote, 'label'> = {
++    tint: nextTint,
++    count,
++    arrived: (prev?.arrived ?? false) || arrived,
++    gateLabel,
++    movedToStateName,
++    linkCount,
++    commentCount,
++    lastPrimaryLabel: event.label,
++  };
++
++  return {
++    ...draft,
++    label: formatCoalescedLabel(draft),
++  };
++}
++
++function buildVisualSnapshot(
++  entries: Map<string, CardRealtimeActivity>,
++  consumedSeqs: Map<string, number>,
++  now: number,
++): Map<string, CardLiveVisualState> {
++  const snapshot = new Map<string, CardLiveVisualState>();
++  for (const [key, entry] of entries) {
++    const consumed = consumedSeqs.get(key) ?? 0;
++    const activeSweep = entry.active && consumed < entry.active.seq ? entry.active : null;
++    const sweepSeq = activeSweep ? activeSweep.seq : null;
++    const sweepPhase =
++      sweepSeq === null ? null : sweepSeq % 2 === 1 ? 'a' : 'b';
++    const isTtlActive = now < entry.expiresAt;
++    const isArrived = entry.arrived && now < entry.arrivedExpiresAt;
++
++    if (sweepSeq === null && !isTtlActive && !isArrived) {
++      continue;
++    }
++
++    snapshot.set(key, {
++      sweepSeq,
++      sweepPhase,
++      tint: activeSweep ? activeSweep.tint : entry.tint,
++      pillLabel: isTtlActive ? entry.pillLabel : null,
++      arrived: isArrived,
++      isTtlActive,
++    });
++  }
++  return snapshot;
++}
++
++/**
++ * Virtualization-safe lock-and-trailing-replay board activity coordinator (KAN-920).
++ *
++ * Hoists all animation sequences, coalesced pending notes, consumed sweep guards,
++ * self-echo suppression, bulk-storm suppression, and a single shared setTimeout reaper
++ * inside BoardView so virtualized BoardCard instances contain zero timers and zero
++ * animation stacking or scroll-remount replays.
++ */
++export function useBoardRealtimeActivity({
++  projectKey,
++  issues,
++  states,
++  realtimeClient,
++}: UseBoardRealtimeActivityOptions): UseBoardRealtimeActivityResult {
++  const entriesRef = useRef<Map<string, CardRealtimeActivity>>(new Map());
++  const consumedSweepSeqRef = useRef<Map<string, number>>(new Map());
++  const recentLocalMoveRef = useRef<Map<string, number>>(new Map());
++  const prevIssueStateMapRef = useRef<Map<string, string>>(new Map());
++  const hasHydratedRef = useRef<boolean>(false);
++  const handledPayloadsRef = useRef<WeakSet<object>>(new WeakSet());
++  const stormWindowRef = useRef<Map<string, number>>(new Map());
++  const stormSuppressedUntilRef = useRef<number>(0);
++  const reaperTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
++  const scheduleNextReapRef = useRef<() => void>(() => undefined);
++  const statesRef = useRef(states);
++  const projectKeyRef = useRef(projectKey);
++
++  useEffect(() => {
++    statesRef.current = states;
++    projectKeyRef.current = projectKey;
++  }, [states, projectKey]);
++
++  const [prevProjectKey, setPrevProjectKey] = useState(projectKey);
++  const [activityByKey, setActivityByKey] = useState<ReadonlyMap<string, CardLiveVisualState>>(
++    () => new Map(),
++  );
++
++  if (prevProjectKey !== projectKey) {
++    setPrevProjectKey(projectKey);
++    setActivityByKey(new Map());
++  }
++
++  const publishSnapshot = useCallback((now: number) => {
++    setActivityByKey(buildVisualSnapshot(entriesRef.current, consumedSweepSeqRef.current, now));
++  }, []);
++
++  const completeSweepEntry = useCallback(
++    (issueKey: string, seq: number, now: number): boolean => {
++      const entry = entriesRef.current.get(issueKey);
++      if (!entry || !entry.locked || entry.active?.seq !== seq) {
++        return false;
++      }
++
++      const prevConsumed = consumedSweepSeqRef.current.get(issueKey) ?? 0;
++      if (seq > prevConsumed) {
++        consumedSweepSeqRef.current.set(issueKey, seq);
++      }
++
++      if (entry.pendingNote) {
++        const pending = entry.pendingNote;
++        entry.pendingNote = null;
++        const nextSeq = entry.seq + 1;
++        entry.seq = nextSeq;
++        entry.locked = true;
++        entry.tint = pending.tint;
++        entry.pillLabel = pending.label;
++        entry.expiresAt = now + PILL_TTL_MS;
++        entry.active = {
++          seq: nextSeq,
++          tint: pending.tint,
++          startedAt: now,
++          endsAt: now + SWEEP_DURATION_MS,
++        };
++        if (pending.arrived) {
++          entry.arrived = true;
++          entry.arrivedExpiresAt = now + ARRIVAL_DURATION_MS;
++        }
++      } else {
++        entry.locked = false;
++        entry.active = null;
++      }
++      return true;
++    },
++    [],
++  );
++
++  const scheduleNextReap = useCallback(() => {
++    if (reaperTimerRef.current !== null) {
++      clearTimeout(reaperTimerRef.current);
++      reaperTimerRef.current = null;
++    }
++
++    let nextDeadline = Infinity;
++    for (const entry of entriesRef.current.values()) {
++      if (entry.locked && entry.active) {
++        nextDeadline = Math.min(nextDeadline, entry.active.endsAt);
++      }
++      if (entry.arrived) {
++        nextDeadline = Math.min(nextDeadline, entry.arrivedExpiresAt);
++      }
++      if (entry.pillLabel) {
++        nextDeadline = Math.min(nextDeadline, entry.expiresAt);
++      }
++    }
++
++    if (!Number.isFinite(nextDeadline)) {
++      return;
++    }
++
++    const delay = Math.max(0, nextDeadline - Date.now());
++    reaperTimerRef.current = setTimeout(() => {
++      reaperTimerRef.current = null;
++      const now = Date.now();
++      let changed = false;
++
++      for (const [key, entry] of entriesRef.current.entries()) {
++        if (entry.arrived && now >= entry.arrivedExpiresAt) {
++          entry.arrived = false;
++          changed = true;
++        }
++        if (entry.locked && entry.active && now >= entry.active.endsAt) {
++          if (completeSweepEntry(key, entry.active.seq, now)) {
++            changed = true;
++          }
++        }
++        if (!entry.locked && !entry.arrived && now >= entry.expiresAt) {
++          entriesRef.current.delete(key);
++          changed = true;
++        }
++      }
++
++      if (changed) {
++        publishSnapshot(now);
++      }
++      scheduleNextReapRef.current();
++    }, delay);
++  }, [completeSweepEntry, publishSnapshot]);
++
++  useEffect(() => {
++    scheduleNextReapRef.current = scheduleNextReap;
++  }, [scheduleNextReap]);
++
++  // Reset per-project hydration state when projectKey changes
++  useEffect(() => {
++    hasHydratedRef.current = false;
++    prevIssueStateMapRef.current.clear();
++    entriesRef.current.clear();
++    consumedSweepSeqRef.current.clear();
++    recentLocalMoveRef.current.clear();
++    stormWindowRef.current.clear();
++    stormSuppressedUntilRef.current = 0;
++    if (reaperTimerRef.current !== null) {
++      clearTimeout(reaperTimerRef.current);
++      reaperTimerRef.current = null;
++    }
++  }, [projectKey]);
++
++  // Unconditional unmount cleanup
++  useEffect(() => {
++    return () => {
++      if (reaperTimerRef.current !== null) {
++        clearTimeout(reaperTimerRef.current);
++        reaperTimerRef.current = null;
++      }
++    };
++  }, []);
++
++  const isRecentLocalMove = useCallback((issueKey: string, now: number): boolean => {
++    const expiresAt = recentLocalMoveRef.current.get(issueKey);
++    if (expiresAt === undefined) {
++      return false;
++    }
++    if (now >= expiresAt) {
++      recentLocalMoveRef.current.delete(issueKey);
++      return false;
++    }
++    return true;
++  }, []);
++
++  const recordStormCardAndCheckSuppressed = useCallback((issueKey: string, now: number): boolean => {
++    for (const [k, ts] of stormWindowRef.current.entries()) {
++      if (now - ts > BULK_STORM_WINDOW_MS) {
++        stormWindowRef.current.delete(k);
++      }
++    }
++    stormWindowRef.current.set(issueKey, now);
++
++    if (now < stormSuppressedUntilRef.current) {
++      return true;
++    }
++    if (stormWindowRef.current.size > BULK_STORM_THRESHOLD) {
++      stormSuppressedUntilRef.current = now + BULK_STORM_WINDOW_MS;
++      // Clear pending trailing queues so storm waves cannot replay
++      for (const entry of entriesRef.current.values()) {
++        entry.pendingNote = null;
++      }
++      return true;
++    }
++    return false;
++  }, []);
++
++  const applyEventForCard = useCallback(
++    (event: ClassifiedActivityEvent, now: number) => {
++      if (event.isSelfEchoEligible && isRecentLocalMove(event.issueKey, now)) {
++        if (event.toStateId) {
++          prevIssueStateMapRef.current.set(event.issueKey, event.toStateId);
++        }
++        return;
++      }
++
++      const prevTrackedStateId = prevIssueStateMapRef.current.get(event.issueKey);
++      const isCrossColumnMove =
++        Boolean(event.toStateId) &&
++        prevTrackedStateId !== undefined &&
++        prevTrackedStateId !== event.toStateId;
++
++      if (event.toStateId) {
++        prevIssueStateMapRef.current.set(event.issueKey, event.toStateId);
++        hasHydratedRef.current = true;
++      }
++
++      if (recordStormCardAndCheckSuppressed(event.issueKey, now)) {
++        return;
++      }
++
++      const shouldArrive =
++        !event.isGateRevert &&
++        (Boolean(event.forceArrival) || isCrossColumnMove || event.kind === 'created');
++
++      const existing = entriesRef.current.get(event.issueKey);
++
++      if (existing?.locked) {
++        existing.pendingNote = mergePendingNote(existing.pendingNote, event, shouldArrive);
++        if (shouldArrive) {
++          existing.arrived = true;
++          existing.arrivedExpiresAt = now + ARRIVAL_DURATION_MS;
++        }
++        publishSnapshot(now);
++        scheduleNextReap();
++        return;
++      }
++
++      const nextSeq = (existing?.seq ?? 0) + 1;
++      const entry: CardRealtimeActivity = {
++        issueKey: event.issueKey,
++        locked: true,
++        active: {
++          seq: nextSeq,
++          tint: event.tint,
++          startedAt: now,
++          endsAt: now + SWEEP_DURATION_MS,
++        },
++        pendingNote: null,
++        seq: nextSeq,
++        tint: event.tint,
++        pillLabel: event.label,
++        expiresAt: now + PILL_TTL_MS,
++        arrived: shouldArrive,
++        arrivedExpiresAt: shouldArrive ? now + ARRIVAL_DURATION_MS : 0,
++      };
++      entriesRef.current.set(event.issueKey, entry);
++      publishSnapshot(now);
++      scheduleNextReap();
++    },
++    [isRecentLocalMove, publishSnapshot, recordStormCardAndCheckSuppressed, scheduleNextReap],
++  );
++
++  const handleIncomingSignal = useCallback(
++    (
++      topic: string,
++      payload: Record<string, unknown>,
++      detail: Partial<IssueUpdatedEventDetail> | null,
++    ) => {
++      const now = Date.now();
++      const lowerTopic = topic.toLowerCase();
++
++      if (detail?.resync_required === true || lowerTopic === 'resync_required') {
++        stormSuppressedUntilRef.current = now + BULK_STORM_WINDOW_MS;
++        for (const entry of entriesRef.current.values()) {
++          entry.pendingNote = null;
++        }
++        return;
++      }
++
++      const currentProjectKey = projectKeyRef.current;
++      const explicitProjectKey =
++        detail?.project_key ??
++        readString(payload, 'project_key', 'projectKey');
++      const issueKeyHint =
++        detail?.issue_key ??
++        readString(payload, 'issue_key', 'issueKey', 'key');
++      const eventProjectKey =
++        explicitProjectKey ?? (issueKeyHint ? deriveProjectKeyFromIssueKey(issueKeyHint) : undefined);
++
++      if (currentProjectKey && eventProjectKey && eventProjectKey !== currentProjectKey) {
++        return;
++      }
++
++      const classified = classifyEvent(topic, payload, detail, statesRef.current);
++      if (!classified) {
++        return;
++      }
++
++      applyEventForCard(classified, now);
++    },
++    [applyEventForCard],
++  );
++
++  // Listen to window kb:issue-updated CustomEvents (from bindQueryInvalidation, TableView, IssueSurface, tests)
++  useEffect(() => {
++    const onIssueUpdated = (event: Event): void => {
++      if (!(event instanceof CustomEvent) || event.detail == null) {
++        return;
++      }
++      const detailRecord = asRecord(event.detail);
++      if (!detailRecord) {
++        return;
++      }
++      const detail = detailRecord as Partial<IssueUpdatedEventDetail>;
++      const payload = asRecord(detail.payload) ?? detailRecord;
++      if (detail.payload && typeof detail.payload === 'object') {
++        if (handledPayloadsRef.current.has(detail.payload)) {
++          return;
++        }
++        handledPayloadsRef.current.add(detail.payload);
++      }
++
++      const topic =
++        readString(detailRecord, 'topic', 'type') ??
++        (detail.resync_required ? 'resync_required' : 'issue.updated');
++      handleIncomingSignal(topic, payload, detail);
++    };
++
++    window.addEventListener('kb:issue-updated', onIssueUpdated);
++    return () => {
++      window.removeEventListener('kb:issue-updated', onIssueUpdated);
++    };
++  }, [handleIncomingSignal]);
++
++  // Listen directly to realtimeClient when passed to BoardView without RealtimeProvider
++  useEffect(() => {
++    if (!realtimeClient) {
++      return undefined;
++    }
++    return realtimeClient.onEvent((event: RealtimeEvent) => {
++      const payloadObj = asRecord(event.payload);
++      if (payloadObj) {
++        if (handledPayloadsRef.current.has(payloadObj)) {
++          return;
++        }
++        handledPayloadsRef.current.add(payloadObj);
++      }
++      handleIncomingSignal(event.type, payloadObj ?? {}, null);
++    });
++  }, [realtimeClient, handleIncomingSignal]);
++
++  // Detect issue creation or cross-column state shifts from issues prop/query updates post-hydration
++  useEffect(() => {
++    if (!hasHydratedRef.current) {
++      if (issues.length > 0) {
++        const seeded = new Map<string, string>();
++        for (const issue of issues) {
++          seeded.set(issue.key, issue.state_id);
++        }
++        prevIssueStateMapRef.current = seeded;
++        hasHydratedRef.current = true;
++      }
++      return;
++    }
++
++    const now = Date.now();
++    const prevMap = prevIssueStateMapRef.current;
++    const nextMap = new Map<string, string>();
++    const pendingEvents: ClassifiedActivityEvent[] = [];
++
++    for (const issue of issues) {
++      nextMap.set(issue.key, issue.state_id);
++      const prevStateId = prevMap.get(issue.key);
++      if (prevStateId === undefined) {
++        if (!isRecentLocalMove(issue.key, now)) {
++          const stName = resolveStateName(statesRef.current, issue.state_id, issue.state?.name);
++          pendingEvents.push({
++            issueKey: issue.key,
++            tint: 'created',
++            label: 'Created',
++            kind: 'created',
++            isGateRevert: false,
++            isSelfEchoEligible: false,
++            toStateId: issue.state_id,
++            toStateName: stName,
++          });
++        }
++      } else if (prevStateId !== issue.state_id) {
++        if (!isRecentLocalMove(issue.key, now)) {
++          const stName = resolveStateName(statesRef.current, issue.state_id, issue.state?.name);
++          const isGateRevert =
++            issue.gate_status === 'rejected' ||
++            issue.latest_gate_verdict?.decision === 'reject';
++          pendingEvents.push({
++            issueKey: issue.key,
++            tint: isGateRevert ? 'gate_rejected' : 'update',
++            label: isGateRevert
++              ? (stName ? `Gate vetoed - Moved to ${stName}` : 'Gate vetoed')
++              : (stName ? `Moved to ${stName}` : 'Moved'),
++            kind: isGateRevert ? 'gate' : 'move',
++            isGateRevert,
++            isSelfEchoEligible: !isGateRevert,
++            forceArrival: !isGateRevert,
++            toStateId: issue.state_id,
++            toStateName: stName,
++          });
++        }
++      }
++    }
++
++    // Apply prevIssueStateMapRef first before storm check so cards always stay synced
++    prevIssueStateMapRef.current = nextMap;
++
++    if (pendingEvents.length > BULK_STORM_THRESHOLD) {
++      stormSuppressedUntilRef.current = now + BULK_STORM_WINDOW_MS;
++      for (const entry of entriesRef.current.values()) {
++        entry.pendingNote = null;
++      }
++      return;
++    }
++
++    for (const ev of pendingEvents) {
++      applyEventForCard(ev, now);
++    }
++  }, [issues, applyEventForCard, isRecentLocalMove]);
++
++  const markLocalMove = useCallback((issueKey: string) => {
++    const now = Date.now();
++    recentLocalMoveRef.current.set(issueKey, now + LOCAL_MOVE_WINDOW_MS);
++  }, []);
++
++  const notifySweepComplete = useCallback(
++    (issueKey: string, seq: number) => {
++      const now = Date.now();
++      if (completeSweepEntry(issueKey, seq, now)) {
++        publishSnapshot(now);
++        scheduleNextReap();
++      }
++    },
++    [completeSweepEntry, publishSnapshot, scheduleNextReap],
++  );
++
++  const notifyArrivalComplete = useCallback(
++    (issueKey: string) => {
++      const entry = entriesRef.current.get(issueKey);
++      if (!entry?.arrived) {
++        return;
++      }
++      entry.arrived = false;
++      publishSnapshot(Date.now());
++      scheduleNextReap();
++    },
++    [publishSnapshot, scheduleNextReap],
++  );
++
++  return {
++    activityByKey,
++    markLocalMove,
++    notifySweepComplete,
++    notifyArrivalComplete,
++  };
++}
+diff --git a/kanban/web/src/styles/theme.css b/kanban/web/src/styles/theme.css
+index 0dfa12a68..95a044db0 100644
+--- a/kanban/web/src/styles/theme.css
++++ b/kanban/web/src/styles/theme.css
+@@ -146,6 +146,13 @@
+   --sticky-orange: #ffedd5;
+   --sticky-pink: #fce7f3;
+   --sticky-fg: #0f172a;
++
++  /* Board Live Activity Sweep & Micro-Pill Tokens (KAN-920) */
++  --kb-sweep-max-opacity: 0.15;
++  --kb-live-pill-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
++  --kb-live-pill-update-bg: rgba(59, 130, 246, 0.08);
++  --kb-live-pill-update-border: #cbd5e1;
++  --kb-live-pill-update-fg: #1e293b;
+ }
+ 
+ [data-theme="dark"] {
+@@ -299,6 +306,13 @@
+   --sticky-orange: #7c2d12;
+   --sticky-pink: #831843;
+   --sticky-fg: #f9fafb;
++
++  /* Board Live Activity Sweep & Micro-Pill Tokens (Dark, KAN-920) */
++  --kb-sweep-max-opacity: 0.21;
++  --kb-live-pill-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
++  --kb-live-pill-update-bg: rgba(148, 163, 184, 0.14);
++  --kb-live-pill-update-border: rgba(148, 163, 184, 0.42);
++  --kb-live-pill-update-fg: #e2e8f0;
+ }
+ 
+ @media (prefers-color-scheme: dark) {
+@@ -463,6 +477,13 @@
+     --sticky-orange: #7c2d12;
+     --sticky-pink: #831843;
+     --sticky-fg: #f9fafb;
++
++    /* Board Live Activity Sweep & Micro-Pill Tokens (System Dark, KAN-920) */
++    --kb-sweep-max-opacity: 0.21;
++    --kb-live-pill-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
++    --kb-live-pill-update-bg: rgba(148, 163, 184, 0.14);
++    --kb-live-pill-update-border: rgba(148, 163, 184, 0.42);
++    --kb-live-pill-update-fg: #e2e8f0;
+   }
+ }
+ 

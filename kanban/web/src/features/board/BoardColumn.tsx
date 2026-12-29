@@ -5,6 +5,7 @@ import { EmojiHint } from '../../components/emoji/EmojiHint.tsx';
 import { StateBadge } from '../../components/state/StateBadge.tsx';
 import { BoardCard } from './BoardCard.tsx';
 import type { BoardIssue, BoardWorkflowState, StateGroup } from './boardApi.ts';
+import type { CardLiveVisualState } from './useBoardRealtimeActivity.ts';
 
 export interface BoardColumnProps {
   state: BoardWorkflowState;
@@ -26,6 +27,9 @@ export interface BoardColumnProps {
   onStateTransition?: ((issueKey: string, targetStateId: string) => void) | undefined;
   projectStates?: BoardWorkflowState[] | undefined;
   currentUserCapabilities?: string[] | undefined;
+  liveActivityByKey?: ReadonlyMap<string, CardLiveVisualState> | undefined;
+  onSweepComplete?: ((issueKey: string, seq: number) => void) | undefined;
+  onArrivalComplete?: ((issueKey: string) => void) | undefined;
 }
 
 export function getColumnDropData(stateId: string) {
@@ -103,6 +107,9 @@ export function BoardColumn({
   onStateTransition,
   projectStates,
   currentUserCapabilities,
+  liveActivityByKey,
+  onSweepComplete,
+  onArrivalComplete,
 }: BoardColumnProps): JSX.Element {
   const pathMatch = /(?:\/projects\/|\/p\/)([^/]+)/.exec(window.location.pathname);
   const projectKey = propProjectKey ?? pathMatch?.[1] ?? 'KAN';
@@ -289,6 +296,9 @@ export function BoardColumn({
                   onStateTransition={onStateTransition}
                   projectStates={projectStates}
                   currentUserCapabilities={currentUserCapabilities}
+                  liveActivity={liveActivityByKey?.get(issue.key)}
+                  onSweepComplete={onSweepComplete}
+                  onArrivalComplete={onArrivalComplete}
                 />
               </VirtualCardWrapper>
             );
