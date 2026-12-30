@@ -84,17 +84,18 @@ def test_json_limits_default_2mib_ceiling() -> None:
 
 
 def test_json_limits_large_upload_routes_allow_up_to_25mib() -> None:
-    """Attachments and imports routes allow up to 25 MiB."""
+    """Attachments and imports routes allow up to 25 MiB for multipart/form-data only."""
     client = TestClient(_create_test_app())
 
-    # 1. Payload > 2 MiB but < 25 MiB allowed on /attachments and /imports
+    # 1. Multipart payload > 2 MiB and < 25 MiB allowed on /attachments and /imports
     mid_bytes = 3 * 1024 * 1024  # 3 MiB
     chunk = b"A" * mid_bytes
+    mp_ct = "multipart/form-data; boundary=testboundary"
 
     res_att = client.post(
         "/api/v1/attachments/upload",
         content=chunk,
-        headers={"Content-Type": "application/octet-stream"},
+        headers={"Content-Type": mp_ct},
     )
     assert res_att.status_code == 200
     assert res_att.json()["bytes_len"] == mid_bytes
@@ -102,7 +103,7 @@ def test_json_limits_large_upload_routes_allow_up_to_25mib() -> None:
     res_imp = client.post(
         "/api/v1/admin/imports/plane",
         content=chunk,
-        headers={"Content-Type": "application/octet-stream"},
+        headers={"Content-Type": mp_ct},
     )
     assert res_imp.status_code == 200
     assert res_imp.json()["bytes_len"] == mid_bytes
@@ -112,7 +113,7 @@ def test_json_limits_large_upload_routes_allow_up_to_25mib() -> None:
     res_huge = client.post(
         "/api/v1/attachments/upload",
         content=b"X",
-        headers={"Content-Type": "application/octet-stream", "Content-Length": str(over_limit)},
+        headers={"Content-Type": mp_ct, "Content-Length": str(over_limit)},
     )
     assert res_huge.status_code == 413
     assert res_huge.json()["code"] == "PAYLOAD_TOO_LARGE"
@@ -301,14 +302,15 @@ async def test_json_limits_asgi_edge_cases() -> None:
     await mw({"type": "lifespan"}, None, None)  # type: ignore[arg-type]
     assert called is True
 
-    # 2. Non-digit Content-Length is ignored
+    # 2. Non-digit Content-Length is rejected with 400 INVALID_HEADER
     client = TestClient(_create_test_app())
     res_bad_cl = client.post(
         "/api/v1/echo",
         content=b'{"ok": true}',
         headers={"Content-Type": "application/json", "Content-Length": "not-an-int"},
     )
-    assert res_bad_cl.status_code == 200
+    assert res_bad_cl.status_code == 400
+    assert res_bad_cl.json()["code"] == "INVALID_HEADER"
 
     # 3. Non-UTF-8 bytes return 422 INVALID_JSON
     res_bad_utf8 = client.post(
