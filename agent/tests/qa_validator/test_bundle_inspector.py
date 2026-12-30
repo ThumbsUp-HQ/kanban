@@ -629,3 +629,55 @@ def test_parse_ticket_file_rejects_parent_symlink_and_raw_secret(tmp_path: Path)
     for step in bundle.tool_steps:
         assert fake_tok not in str(step.args)
         assert fake_tok not in str(step.result)
+
+
+@pytest.mark.parametrize("secret_name", [".env", "secrets.yaml", ".direnv/ticket.yaml"])
+def test_parse_ticket_file_rejects_secret_ticket_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    secret_name: str,
+) -> None:
+    """Verify parse_ticket_file rejects secret-matching ticket paths fail-closed."""
+    secret_path = tmp_path / secret_name
+    secret_path.parent.mkdir(parents=True, exist_ok=True)
+    secret_path.write_text("id: SECRET\ntitle: Secret\n", encoding="utf-8")
+
+    with pytest.raises(ProofInspectionError) as abs_exc:
+        parse_ticket_file(secret_path if "/" not in secret_name else secret_path.parent / ".env")
+    assert abs_exc.value.code == "PROOF_SECRET_PATH_DENIED"
+
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ProofInspectionError) as rel_exc:
+        parse_ticket_file(Path(secret_name))
+    assert rel_exc.value.code == "PROOF_SECRET_PATH_DENIED"
+
+
+def test_check_no_raw_secrets_catches_age_key_and_transcript_scrubs_artifacts(
+    tmp_path: Path,
+) -> None:
+    """Verify Check 7 catches zero-echo AGE keys and scrubs transcript/header vectors."""
+    fake_age = "AGE-SECRET-" + "KEY-1" + ("Q" * 58)
+    proof_dir = tmp_path / "proof"
+    proof_dir.mkdir()
+    (proof_dir / "git-diff.patch").write_text(f"+{fake_age}\n", encoding="utf-8")
+    (proof_dir / "unit-test-results.txt").write_text(
+        (
+            "1 passed\nAuthorization: Basic dXNlcjpwYXNz\n"
+            "Cookie: sid=abc123\n\x1b[31mred\x1b[0m\u202e\n"
+        ),
+        encoding="utf-8",
+    )
+    (proof_dir / "build-check.txt").write_text("clean\n", encoding="utf-8")
+
+    ticket_file = tmp_path / "ticket.yaml"
+    ticket_file.write_text("id: AGE-1\ntitle: Age Key Check\n", encoding="utf-8")
+
+    bundle = inspect_proof_directory(ticket_file, proof_dir)
+    checks = {c.check_id: c for c in bundle.deterministic_checks}
+    assert checks["NO_RAW_SECRETS_IN_PROOF"].passed is False
+    assert fake_age not in (bundle.files["git-diff.patch"].scrubbed_content or "")
+    ut_scrubbed = bundle.files["unit-test-results.txt"].scrubbed_content or ""
+    assert "dXNlcjpwYXNz" not in ut_scrubbed
+    assert "sid=abc123" not in ut_scrubbed
+    assert "\x1b[" not in ut_scrubbed
+    assert "\u202e" not in ut_scrubbed

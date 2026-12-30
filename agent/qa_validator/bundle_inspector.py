@@ -42,6 +42,7 @@ from kanban.ops.qa_packet_verifier import (
     collect_packet_files,
     inspect_png_bytes,
     is_secret_repo_path,
+    scan_text_for_zero_echo_secrets,
 )
 from kanban.ops.qa_packet_verifier import (
     inspect_png_file as _shared_inspect_png_file,
@@ -65,6 +66,7 @@ __all__ = [
     "ProofBundle",
     "ProofFileEntry",
     "ProofInspectionError",
+    "check_no_parent_symlink_segments",
     "inspect_png_file",
     "inspect_proof_directory",
     "parse_ticket_file",
@@ -199,7 +201,11 @@ def _read_regular_file_bounded(file_path: Path, max_bytes: int) -> str:
 
 def parse_ticket_file(ticket_path: Path) -> TicketSpecInput:
     """Parse ticket specification from either YAML file or Markdown with frontmatter."""
-    _check_no_parent_symlink_segments(ticket_path, label="ticket_file")
+    check_no_parent_symlink_segments(ticket_path, label="ticket_file")
+    rel_check = ticket_path.name if ticket_path.is_absolute() else ticket_path.as_posix()
+    if is_secret_repo_path(ticket_path.name) or is_secret_repo_path(rel_check):
+        msg = f"Secret ticket file path rejected: {ticket_path.name}"
+        raise ProofInspectionError(_CODE_SECRET_PATH_DENIED, msg)
     raw_text = _read_regular_file_bounded(ticket_path, MAX_FILE_BYTES)
     frontmatter_dict, body_markdown = _extract_frontmatter_and_body(raw_text)
 
@@ -468,6 +474,23 @@ def _check_dependency_evaluation(
     )
 
 
+def _redact_surviving_zero_echo_lines(rel_path: str, text: str) -> str:
+    """Redact any line still matching scan_text_for_zero_echo_secrets after scrubbing."""
+    surviving = scan_text_for_zero_echo_secrets(rel_path, text)
+    if not surviving:
+        return text
+    by_line: dict[int, list[str]] = {}
+    for finding in surviving:
+        by_line.setdefault(finding.line_number, []).append(finding.rule_id)
+    lines = text.splitlines(keepends=True)
+    for line_no, rules in by_line.items():
+        idx = line_no - 1
+        if 0 <= idx < len(lines):
+            eol = "\n" if lines[idx].endswith("\n") else ""
+            lines[idx] = f"[REDACTED:{','.join(sorted(set(rules)))}]{eol}"
+    return "".join(lines)
+
+
 def _check_no_raw_secrets(
     files: dict[str, ProofFileEntry],
     *,
@@ -475,8 +498,9 @@ def _check_no_raw_secrets(
 ) -> tuple[DeterministicCheckResult, dict[str, ProofFileEntry]]:
     """Check 7: NO_RAW_SECRETS_IN_PROOF.
 
-    Scans ticket raw text and text artifacts with outbound_secret_scrubber, fails if
-    raw secrets appear, and returns updated entries with scrubbed_content populated.
+    Scans ticket raw text and text artifacts with outbound_secret_scrubber and
+    scan_text_for_zero_echo_secrets, fails if raw secrets appear, and returns
+    updated entries with transcript-scrubbed content populated.
     """
     total_findings = 0
     detected_kinds: set[str] = set()
@@ -484,9 +508,11 @@ def _check_no_raw_secrets(
 
     if ticket_raw_text:
         ticket_res = outbound_secret_scrubber(ticket_raw_text)
-        if ticket_res.redacted:
-            total_findings += ticket_res.count
+        ticket_ze = scan_text_for_zero_echo_secrets("ticket_file", ticket_raw_text)
+        if ticket_res.redacted or ticket_ze:
+            total_findings += max(ticket_res.count, len(ticket_ze))
             detected_kinds.update(f.kind.value for f in ticket_res.findings)
+            detected_kinds.update(f.rule_id for f in ticket_ze)
 
     for rel_path, entry in files.items():
         if entry.is_png or entry.content is None:
@@ -494,10 +520,14 @@ def _check_no_raw_secrets(
             continue
 
         res = outbound_secret_scrubber(entry.content)
-        scrubbed = res.text
-        if res.redacted:
-            total_findings += res.count
+        ze_findings = scan_text_for_zero_echo_secrets(rel_path, entry.content)
+        scrubbed = scrub_transcript_text(entry.content)
+        if ze_findings:
+            scrubbed = _redact_surviving_zero_echo_lines(rel_path, scrubbed)
+        if res.redacted or ze_findings:
+            total_findings += max(res.count, len(ze_findings))
             detected_kinds.update(f.kind.value for f in res.findings)
+            detected_kinds.update(f.rule_id for f in ze_findings)
 
         updated_files[rel_path] = ProofFileEntry(
             rel_path=entry.rel_path,
@@ -532,7 +562,7 @@ def _check_no_raw_secrets(
     )
 
 
-def _check_no_parent_symlink_segments(path: Path, *, label: str) -> None:
+def check_no_parent_symlink_segments(path: Path, *, label: str) -> None:
     """Reject symlinks in every parent directory segment and the target path itself."""
     try:
         if path.is_absolute():
@@ -598,7 +628,7 @@ def inspect_proof_directory(ticket_file: Path, proof_dir: Path) -> ProofBundle:
     """Inspect proof directory and ticket file passively without executing commands."""
     ticket = parse_ticket_file(ticket_file)
 
-    _check_no_parent_symlink_segments(proof_dir, label="proof_dir")
+    check_no_parent_symlink_segments(proof_dir, label="proof_dir")
     if not proof_dir.exists():
         msg = f"Proof directory does not exist: {proof_dir}"
         raise FileNotFoundError(msg)

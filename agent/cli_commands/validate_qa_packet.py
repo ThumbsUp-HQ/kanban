@@ -33,6 +33,7 @@ from agent.qa_validator.auditor import run_qa_packet_audit
 from agent.qa_validator.bundle_inspector import (
     ProofBundle,
     ProofInspectionError,
+    check_no_parent_symlink_segments,
     inspect_proof_directory,
 )
 from agent.qa_validator.schemas import DodItemAudit, QaPacketVerdict
@@ -480,17 +481,35 @@ async def _handle_llm_audit(
     return report, exit_code
 
 
-async def handle_validate_qa_packet(
-    args: argparse.Namespace,
-    *,
-    scrubber: ContextScrubber = default_context_scrubber,
-) -> tuple[ValidationReport, ExitCode]:
-    """Execute reality-checker forensic QA audit over proof directory and ticket file."""
-    t0 = time.perf_counter()
-    ticket_file = Path(args.ticket_file)
-    proof_dir = Path(args.proof_dir)
+def _preflight_validate_paths(
+    ticket_file: Path,
+    proof_dir: Path,
+    t0: float,
+    scrubber: ContextScrubber,
+) -> tuple[ValidationReport, ExitCode] | None:
+    """Reject symlink escapes and missing inputs before opening proof files."""
+    try:
+        check_no_parent_symlink_segments(ticket_file, label="ticket_file")
+        check_no_parent_symlink_segments(proof_dir, label="proof_dir")
+    except ProofInspectionError as err:
+        total_ms = (time.perf_counter() - t0) * 1000.0
+        return ValidationReport(
+            command="validate-qa-packet",
+            rendered_context=_scrub_str(
+                f"Proof inspection failed: {err.code} - {err.detail}",
+                scrubber,
+            ),
+            tool_trace=(),
+            metrics=ReportMetrics(total_latency_ms=total_ms),
+            schema_status=SchemaStatus(
+                valid=False,
+                status="failed",
+                error_code=err.code,
+                detail=_scrub_str(err.detail, scrubber),
+            ),
+        ), ExitCode.SCHEMA_OR_POLICY_VIOLATION
 
-    if not ticket_file.exists():  # noqa: ASYNC240
+    if not ticket_file.exists():
         total_ms = (time.perf_counter() - t0) * 1000.0
         return ValidationReport(
             command="validate-qa-packet",
@@ -505,7 +524,7 @@ async def handle_validate_qa_packet(
             ),
         ), ExitCode.RUNTIME_ERROR
 
-    if not proof_dir.exists() or not proof_dir.is_dir():  # noqa: ASYNC240
+    if not proof_dir.exists() or not proof_dir.is_dir():
         total_ms = (time.perf_counter() - t0) * 1000.0
         return ValidationReport(
             command="validate-qa-packet",
@@ -522,6 +541,23 @@ async def handle_validate_qa_packet(
                 ),
             ),
         ), ExitCode.RUNTIME_ERROR
+
+    return None
+
+
+async def handle_validate_qa_packet(
+    args: argparse.Namespace,
+    *,
+    scrubber: ContextScrubber = default_context_scrubber,
+) -> tuple[ValidationReport, ExitCode]:
+    """Execute reality-checker forensic QA audit over proof directory and ticket file."""
+    t0 = time.perf_counter()
+    ticket_file = Path(args.ticket_file)
+    proof_dir = Path(args.proof_dir)
+
+    preflight_error = _preflight_validate_paths(ticket_file, proof_dir, t0, scrubber)
+    if preflight_error is not None:
+        return preflight_error
 
     try:
         bundle: ProofBundle = inspect_proof_directory(ticket_file, proof_dir)

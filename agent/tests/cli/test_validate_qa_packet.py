@@ -638,3 +638,44 @@ async def test_validate_qa_packet_scrubs_report_fields(
     assert fake_tok not in dumped
     assert report.schema_status.detail is not None
     assert fake_tok not in report.schema_status.detail
+
+
+def test_dangling_symlink_ticket_and_proof_dir_exit_2(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify dangling symlinks for --ticket-file and --proof-dir exit 2 before exists()."""
+    valid_ticket = tmp_path / "valid_ticket.yaml"
+    valid_ticket.write_text("id: SYM-DAN\ntitle: Dangling Symlink\n", encoding="utf-8")
+    valid_proof = tmp_path / "valid_proof"
+    valid_proof.mkdir()
+
+    dangling_ticket = tmp_path / "dangling_ticket.yaml"
+    dangling_ticket.symlink_to(tmp_path / "missing_ticket.yaml")
+    code_ticket = main(
+        [
+            "validate-qa-packet",
+            "--ticket-file",
+            str(dangling_ticket),
+            "--proof-dir",
+            str(valid_proof),
+            "--deterministic-only",
+        ]
+    )
+    assert code_ticket == 2
+    assert "PROOF_SYMLINK_ESCAPE" in capsys.readouterr().out
+
+    dangling_proof = tmp_path / "dangling_proof"
+    dangling_proof.symlink_to(tmp_path / "missing_proof")
+    code_proof = main(
+        [
+            "validate-qa-packet",
+            "--ticket-file",
+            str(valid_ticket),
+            "--proof-dir",
+            str(dangling_proof),
+            "--deterministic-only",
+        ]
+    )
+    assert code_proof == 2
+    assert "PROOF_SYMLINK_ESCAPE" in capsys.readouterr().out

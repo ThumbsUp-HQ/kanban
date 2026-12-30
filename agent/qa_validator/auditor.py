@@ -33,6 +33,19 @@ __all__ = [
 
 _MAX_DIFF_PROMPT_LINES: Final[int] = 500
 _PREVIEW_LINES: Final[int] = 450
+_EVIDENCE_DELIMITER_PREFIX: Final[str] = "<<<UNTRUSTED_QA_EVIDENCE_"
+_NEUTRALIZED_DELIMITER: Final[str] = "[NEUTRALIZED_DELIMITER_PREFIX]"
+
+
+def _neutralize_delimiter(text: str) -> str:
+    """Neutralize spoofed evidence delimiter prefixes inside untrusted text."""
+    return text.replace(_EVIDENCE_DELIMITER_PREFIX, _NEUTRALIZED_DELIMITER)
+
+
+def _sanitize_untrusted(text: str) -> str:
+    """Scrub secrets/control chars and neutralize spoofed evidence delimiters."""
+    return _neutralize_delimiter(scrub_transcript_text(text))
+
 
 PASSIVE_FORENSIC_OVERRIDE: Final[str] = """
 
@@ -66,8 +79,8 @@ def _format_deterministic_checks(checks: list[DeterministicCheckResult]) -> list
     section = ["", "=== DETERMINISTIC PRE-CHECK RESULTS ==="]
     for check in checks:
         status_label = "PASS" if check.passed else "FAIL"
-        check_id = scrub_transcript_text(check.check_id)
-        detail = scrub_transcript_text(check.detail)
+        check_id = _sanitize_untrusted(check.check_id)
+        detail = _sanitize_untrusted(check.detail)
         section.append(f"  - [{status_label}] {check_id}: {detail}")
     return section
 
@@ -76,7 +89,7 @@ def build_audit_prompt(ticket: TicketSpecInput, bundle: ProofBundle) -> tuple[st
     """Construct system prompt and delimiter-spotlighted evidence user prompt."""
     system_prompt = load_reality_checker_system_prompt()
 
-    delimiter = f"<<<UNTRUSTED_QA_EVIDENCE_{secrets.token_hex(8)}>>>"
+    delimiter = f"{_EVIDENCE_DELIMITER_PREFIX}{secrets.token_hex(8)}>>>"
 
     lines: list[str] = [
         "Audit the following ticket proof bundle against the ticket's Definition of Done.",
@@ -84,27 +97,27 @@ def build_audit_prompt(ticket: TicketSpecInput, bundle: ProofBundle) -> tuple[st
         "",
         delimiter,
         "=== TICKET SPECIFICATION ===",
-        f"ID: {scrub_transcript_text(ticket.id)}",
-        f"Title: {scrub_transcript_text(ticket.title)}",
+        f"ID: {_sanitize_untrusted(ticket.id)}",
+        f"Title: {_sanitize_untrusted(ticket.title)}",
     ]
     if ticket.epic:
-        lines.append(f"Epic: {scrub_transcript_text(ticket.epic)}")
+        lines.append(f"Epic: {_sanitize_untrusted(ticket.epic)}")
     gates_str = (
-        ", ".join(scrub_transcript_text(g) for g in ticket.gates) if ticket.gates else "(none)"
+        ", ".join(_sanitize_untrusted(g) for g in ticket.gates) if ticket.gates else "(none)"
     )
     lines.append(f"Gates: {gates_str}")
     deps_str = (
-        ", ".join(scrub_transcript_text(d) for d in ticket.new_dependencies)
+        ", ".join(_sanitize_untrusted(d) for d in ticket.new_dependencies)
         if ticket.new_dependencies
         else "(none)"
     )
     lines.append(f"New Dependencies: {deps_str}")
     lines.append("Definition of Done Criteria:")
     for idx, dod in enumerate(ticket.definition_of_done, start=1):
-        lines.append(f"  {idx}. {scrub_transcript_text(dod)}")
+        lines.append(f"  {idx}. {_sanitize_untrusted(dod)}")
 
     if ticket.body_markdown:
-        lines.extend(["", "--- TICKET BODY ---", scrub_transcript_text(ticket.body_markdown)])
+        lines.extend(["", "--- TICKET BODY ---", _sanitize_untrusted(ticket.body_markdown)])
 
     lines.extend(_format_deterministic_checks(bundle.deterministic_checks))
 
@@ -114,9 +127,9 @@ def build_audit_prompt(ticket: TicketSpecInput, bundle: ProofBundle) -> tuple[st
     message_entry = bundle.files.get("message-to-reality-checker.md")
     if message_entry and message_entry.content:
         message_content = (
-            message_entry.scrubbed_content
+            _neutralize_delimiter(message_entry.scrubbed_content)
             if message_entry.scrubbed_content is not None
-            else scrub_transcript_text(message_entry.content)
+            else _sanitize_untrusted(message_entry.content)
         )
         lines.extend(
             [
@@ -129,7 +142,7 @@ def build_audit_prompt(ticket: TicketSpecInput, bundle: ProofBundle) -> tuple[st
     for rel_path, entry in sorted(bundle.files.items()):
         if rel_path == "message-to-reality-checker.md":
             continue
-        safe_rel_path = scrub_transcript_text(rel_path)
+        safe_rel_path = _sanitize_untrusted(rel_path)
         if entry.is_png:
             dim = entry.png_dimensions
             dim_str = f"{dim[0]}x{dim[1]}" if dim else "unknown"
@@ -146,9 +159,9 @@ def build_audit_prompt(ticket: TicketSpecInput, bundle: ProofBundle) -> tuple[st
             )
         elif entry.content is not None:
             content_to_show = (
-                entry.scrubbed_content
+                _neutralize_delimiter(entry.scrubbed_content)
                 if entry.scrubbed_content is not None
-                else scrub_transcript_text(entry.content)
+                else _sanitize_untrusted(entry.content)
             )
             # Truncate giant patches in prompt if > _MAX_DIFF_PROMPT_LINES
             file_lines = content_to_show.splitlines()
