@@ -1,7 +1,7 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { PropertiesRail, runIfAllowed } from './PropertiesRail';
 import type { IssueDetail } from '../drawer/slots';
 import type { ProjectMetadata } from './railApi';
@@ -89,6 +89,13 @@ const mockMetadata: ProjectMetadata = {
 };
 
 describe('PropertiesRail', () => {
+  afterEach(async () => {
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(railApi.fetchProjectMetadata).mockResolvedValue(mockMetadata);
@@ -118,10 +125,14 @@ describe('PropertiesRail', () => {
     vi.mocked(railApi.createProjectLabel).mockResolvedValue({ id: 'lbl-new', name: 'security' });
   });
 
-  it('renders all 8 rows in proper order and trailing custom-fields slot', () => {
+  it('renders all 8 rows in proper order and trailing custom-fields slot', async () => {
     const { container, rerender } = render(
       <PropertiesRail issue={mockIssue} projectMetadata={mockMetadata} />,
     );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').options.length).toBeGreaterThan(1);
+    });
 
     const rail = container.querySelector('.surface__rail');
     expect(rail).toBeDefined();
@@ -313,7 +324,7 @@ describe('PropertiesRail', () => {
     });
   });
 
-  it('unmounts modules row when initialMetadata.modules_enabled is false', () => {
+  it('unmounts modules row when initialMetadata.modules_enabled is false', async () => {
     const noModulesMeta: ProjectMetadata = {
       ...mockMetadata,
       modules_enabled: false,
@@ -322,6 +333,10 @@ describe('PropertiesRail', () => {
     const { container } = render(
       <PropertiesRail issue={mockIssue} projectMetadata={noModulesMeta} />,
     );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').options.length).toBeGreaterThan(1);
+    });
 
     expect(container.querySelector('[data-prop="modules"]')).toBeNull();
   });
@@ -537,6 +552,9 @@ describe('PropertiesRail', () => {
 
     // Priority change to custom_tier (tests found?.name fallback and found?.icon fallback)
     const prioSelect = screen.getByLabelText<HTMLSelectElement>('Priority');
+    await waitFor(() => {
+      expect(Array.from(prioSelect.options).some((o) => o.value === 'custom_tier')).toBe(true);
+    });
     fireEvent.change(prioSelect, { target: { value: 'custom_tier' } });
 
     await waitFor(() => {
@@ -628,7 +646,7 @@ describe('PropertiesRail', () => {
     });
   });
 
-  it('handles initialIssue prop change and projectKey resolution edge cases', () => {
+  it('handles initialIssue prop change and projectKey resolution edge cases', async () => {
     const handleUpdate = vi.fn();
     const { rerender } = render(
       <PropertiesRail issue={mockIssue} onIssueUpdate={handleUpdate} />
@@ -640,6 +658,10 @@ describe('PropertiesRail', () => {
       <PropertiesRail issue={updatedIssue} onIssueUpdate={handleUpdate} />
     );
 
+    await waitFor(() => {
+      expect(railApi.fetchProjectMetadata).toHaveBeenCalledWith('KAN');
+    });
+
     // Test projectKey resolution fallbacks
     // 1. project_key is undefined, key has hyphen -> resolves to 'FALLBACK'
     const noProjectKeyIssue = {
@@ -648,6 +670,9 @@ describe('PropertiesRail', () => {
       project_key: undefined,
     } as unknown as IssueDetail;
     const { unmount: unmount1 } = render(<PropertiesRail issue={noProjectKeyIssue} />);
+    await waitFor(() => {
+      expect(railApi.fetchProjectMetadata).toHaveBeenCalledWith('FALLBACK');
+    });
     unmount1();
 
     // 2. project_key is 'undefined', key has no hyphen -> resolves to '' and triggers loadAux early return
@@ -664,6 +689,11 @@ describe('PropertiesRail', () => {
     vi.mocked(railApi.fetchProjectLabels).mockResolvedValueOnce([]);
     vi.mocked(railApi.fetchProjectCycles).mockResolvedValueOnce([]);
     const { unmount: unmount3 } = render(<PropertiesRail issue={mockIssue} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     unmount3();
   });
 
@@ -742,10 +772,14 @@ describe('PropertiesRail', () => {
   });
 
   describe('Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368)', () => {
-    it('Required Test Case 1 (Positive / Properties Progressive Disclosure): renders AdvancedSection collapsed by default and reveals CreatedByRow and custom-fields when expanded', () => {
+    it('Required Test Case 1 (Positive / Properties Progressive Disclosure): renders AdvancedSection collapsed by default and reveals CreatedByRow and custom-fields when expanded', async () => {
       render(
         <PropertiesRail issue={mockIssue} projectMetadata={mockMetadata} />
       );
+
+      await waitFor(() => {
+        expect(screen.getByLabelText<HTMLSelectElement>('Cycle').options.length).toBeGreaterThan(1);
+      });
 
       const toggle = screen.getByTestId('properties-rail-advanced-toggle');
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
@@ -768,7 +802,7 @@ describe('PropertiesRail', () => {
       expect(screen.getByRole('button', { name: 'Change...' })).toBeDefined();
     });
 
-    it('Required Test Case 2 (Active Overrides Badge & defaultAdvancedOpen): displays badge when provenance is overridden and custom fields exist, supports defaultAdvancedOpen', () => {
+    it('Required Test Case 2 (Active Overrides Badge & defaultAdvancedOpen): displays badge when provenance is overridden and custom fields exist, supports defaultAdvancedOpen', async () => {
       const issueWithOverrides: IssueDetail = {
         ...mockIssue,
         provenance: {
@@ -798,6 +832,10 @@ describe('PropertiesRail', () => {
         />
       );
 
+      await waitFor(() => {
+        expect(screen.getByLabelText<HTMLSelectElement>('Cycle').options.length).toBeGreaterThan(1);
+      });
+
       const details = screen.getByTestId('properties-rail-advanced');
       expect(details.hasAttribute('open')).toBe(true);
 
@@ -806,10 +844,14 @@ describe('PropertiesRail', () => {
       expect(badge.textContent).toBe('4 custom settings active');
     });
 
-    it('Required Test Case 3 (Keyboard Navigation & Toggling): toggles collapsed and expanded state with Enter and Space keys', () => {
+    it('Required Test Case 3 (Keyboard Navigation & Toggling): toggles collapsed and expanded state with Enter and Space keys', async () => {
       render(
         <PropertiesRail issue={mockIssue} projectMetadata={mockMetadata} />
       );
+
+      await waitFor(() => {
+        expect(screen.getByLabelText<HTMLSelectElement>('Cycle').options.length).toBeGreaterThan(1);
+      });
 
       const toggle = screen.getByTestId('properties-rail-advanced-toggle');
       const details = screen.getByTestId('properties-rail-advanced');
@@ -833,11 +875,12 @@ describe('PropertiesRail', () => {
       ['VIEW only', ['VIEW'] as string[]],
       ['empty array', [] as string[]],
       ['undefined', undefined],
-    ])('disables all rail mutation controls when capabilities is %s', (_label, caps) => {
+    ])('renders static read-only text/chips with zero selects or inputs when capabilities is %s', async (_label, caps) => {
       const readonlyIssue: IssueDetail = {
         ...mockIssue,
         capabilities: caps,
         parent: null,
+        assignees: [],
       };
       const { container } = render(
         <PropertiesRail
@@ -847,12 +890,16 @@ describe('PropertiesRail', () => {
         />,
       );
 
-      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(true);
-      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
-      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(true);
-      expect(screen.getByLabelText<HTMLInputElement>('Due date').disabled).toBe(true);
-      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(true);
-      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(true);
+      await waitFor(() => {
+        expect(screen.getByTestId('prop-modules-readonly').textContent).toContain('Auth Module');
+        expect(screen.getByTestId('prop-cycle-readonly').textContent).toContain('Sprint 1');
+      });
+
+      expect(screen.getByTestId('prop-state-readonly').textContent).toContain('To Do');
+      expect(screen.getByTestId('prop-priority-readonly').textContent).toContain('High');
+      expect(screen.getByTestId('prop-assignees-readonly').textContent).toBe('Unassigned');
+      expect(screen.getByTestId('prop-start-date-readonly').textContent).toBe('2026-11-01');
+      expect(screen.getByTestId('prop-due-date-readonly').textContent).toBe('2026-11-20');
 
       expect(screen.queryByLabelText('Add assignee')).toBeNull();
       expect(screen.queryByRole('button', { name: 'Remove @maya' })).toBeNull();
@@ -861,60 +908,86 @@ describe('PropertiesRail', () => {
       expect(screen.queryByRole('button', { name: 'Remove label type:feature' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Change...' })).toBeNull();
 
-      // Zero enabled inputs, selects, or mutation buttons inside the rail
-      const enabledInputs = container.querySelectorAll('input:not([disabled]), select:not([disabled])');
-      expect(enabledInputs.length).toBe(0);
+      // Zero inputs or selects anywhere inside the read-only rail
+      const controls = container.querySelectorAll('input, select');
+      expect(controls.length).toBe(0);
     });
 
-    it('hides Change and Clear parent controls when VIEWER views an issue with a parent', () => {
+    it('hides Change and Clear parent controls when VIEWER views an issue with a parent', async () => {
       const viewerWithParent: IssueDetail = {
         ...mockIssue,
         capabilities: ['VIEW', 'COMMENT'],
       };
       render(<PropertiesRail issue={viewerWithParent} projectMetadata={mockMetadata} />);
 
+      await waitFor(() => {
+        expect(screen.getByTestId('prop-cycle-readonly').textContent).toContain('Sprint 1');
+      });
+
       expect(screen.getByText('[KAN-100 Parent Epic]')).toBeDefined();
       expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
     });
 
-    it('enables only State when caller holds VIEW + TRANSITION without EDIT', () => {
+    it('enables only State select when caller holds VIEW + TRANSITION without EDIT', async () => {
       const transitionOnlyIssue: IssueDetail = {
         ...mockIssue,
         capabilities: ['VIEW', 'TRANSITION'],
         parent: null,
       };
-      render(<PropertiesRail issue={transitionOnlyIssue} projectMetadata={mockMetadata} />);
+      const { container } = render(
+        <PropertiesRail issue={transitionOnlyIssue} projectMetadata={mockMetadata} />,
+      );
 
-      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(false);
-      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
-      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(true);
-      expect(screen.getByLabelText<HTMLInputElement>('Due date').disabled).toBe(true);
-      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(true);
-      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(true);
+      await waitFor(() => {
+        expect(screen.getByTestId('prop-cycle-readonly').textContent).toContain('Sprint 1');
+      });
+
+      const stateSelect = screen.getByLabelText<HTMLSelectElement>('State');
+      expect(stateSelect.disabled).toBe(false);
+      fireEvent.change(stateSelect, { target: { value: 's-done' } });
+      await waitFor(() => {
+        expect(railApi.patchIssue).toHaveBeenCalledWith(
+          'KAN-142',
+          { state_id: 's-done' },
+          '"etag-142"',
+        );
+      });
+
+      expect(screen.getByTestId('prop-priority-readonly').textContent).toContain('High');
+      expect(screen.getByTestId('prop-start-date-readonly').textContent).toBe('2026-11-01');
+      expect(screen.getByTestId('prop-due-date-readonly').textContent).toBe('2026-11-20');
+      expect(screen.getByTestId('prop-modules-readonly').textContent).toContain('Auth Module');
       expect(screen.queryByLabelText('Add assignee')).toBeNull();
       expect(screen.queryByRole('button', { name: '+ Add Parent' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Add label' })).toBeNull();
+      expect(container.querySelectorAll('input, select').length).toBe(1);
     });
 
-    it('respects explicit empty editable_fields over legacy EDIT capability and fails closed on non-array capabilities', () => {
+    it('respects explicit empty editable_fields over legacy EDIT capability and fails closed on non-array capabilities', async () => {
       const restrictedFieldsIssue: IssueDetail = {
         ...mockIssue,
         capabilities: ['VIEW', 'EDIT'],
         editable_fields: [],
         parent: null,
       };
-      const { unmount } = render(
+      const { container: restrictedContainer, unmount } = render(
         <PropertiesRail issue={restrictedFieldsIssue} projectMetadata={mockMetadata} />,
       );
 
-      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
-      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(true);
-      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(true);
-      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(true);
+      await waitFor(() => {
+        expect(screen.getByTestId('prop-cycle-readonly').textContent).toContain('Sprint 1');
+      });
+
+      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(false);
+      expect(screen.getByTestId('prop-priority-readonly')).toBeDefined();
+      expect(screen.getByTestId('prop-start-date-readonly')).toBeDefined();
+      expect(screen.getByTestId('prop-modules-readonly')).toBeDefined();
       expect(screen.queryByLabelText('Add assignee')).toBeNull();
       expect(screen.queryByRole('button', { name: '+ Add Parent' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Add label' })).toBeNull();
+      // Only State select remains (EDIT without explicit issue_permissions still allows transition)
+      expect(restrictedContainer.querySelectorAll('input, select').length).toBe(1);
       unmount();
 
       const malformedCapsIssue: IssueDetail = {
@@ -922,51 +995,125 @@ describe('PropertiesRail', () => {
         capabilities: 'EDIT' as unknown as string[],
         parent: null,
       };
-      render(
+      const { container: malformedContainer } = render(
         <PropertiesRail
           issue={malformedCapsIssue}
           projectMetadata={mockMetadata}
           defaultAdvancedOpen={true}
         />,
       );
-      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(true);
-      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('prop-cycle-readonly').textContent).toContain('Sprint 1');
+      });
+
+      expect(screen.getByTestId('prop-state-readonly')).toBeDefined();
+      expect(screen.getByTestId('prop-priority-readonly')).toBeDefined();
       expect(screen.queryByRole('button', { name: 'Change...' })).toBeNull();
+      expect(malformedContainer.querySelectorAll('input, select').length).toBe(0);
     });
 
-    it('does not let editable_fields state bypass explicit issue_permissions denying issue:transition', () => {
+    it('renders read-only Priority select when priority editable but transition denied, and honors issue_permissions', async () => {
       const deniedTransitionIssue: IssueDetail = {
         ...mockIssue,
         capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
         issue_permissions: ['issue:view', 'issue:comment'],
         editable_fields: ['state'],
       };
-      render(<PropertiesRail issue={deniedTransitionIssue} projectMetadata={mockMetadata} />);
+      const { unmount } = render(
+        <PropertiesRail issue={deniedTransitionIssue} projectMetadata={mockMetadata} />,
+      );
 
-      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(true);
+      await waitFor(() => {
+        expect(screen.getByTestId('prop-cycle-readonly').textContent).toContain('Sprint 1');
+      });
+      expect(screen.getByTestId('prop-state-readonly').textContent).toContain('To Do');
+      unmount();
+
+      const priorityOnlyIssue: IssueDetail = {
+        ...mockIssue,
+        capabilities: ['VIEW', 'EDIT'],
+        issue_permissions: ['issue:view'],
+        editable_fields: ['priority'],
+        state: { id: 's-review', name: 'In Review', group: 'started', emoji: '👀' },
+        pending_gate: {
+          execution_id: 'exec-1',
+          hook_name: 'QA Gate',
+          agent_slug: 'reality-checker',
+          harness_label: 'CLI Pipe',
+          started_at: '2026-11-01T00:00:00Z',
+        },
+        start_date: null,
+        due_date: '2020-01-01',
+        module_id: undefined,
+        module_ids: [],
+        cycle_id: null,
+      };
+      const { rerender: rerenderPrio } = render(
+        <PropertiesRail issue={priorityOnlyIssue} projectMetadata={mockMetadata} />,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('prop-modules-readonly').textContent).toBe('None');
+      });
+      expect(screen.getByTestId('prop-state-readonly').textContent).toContain('In Review');
+      expect(screen.getByTestId('drawer-gate-pending')).toBeDefined();
+      expect(screen.getByTestId('prop-start-date-readonly').textContent).toBe('None');
+      expect(screen.getByTestId('prop-due-date-readonly').textContent).toBe('2020-01-01');
+      expect(screen.getByTestId('overdue-badge')).toBeDefined();
+      expect(screen.getByTestId('prop-cycle-readonly').textContent).toBe('None');
+
+      const prioSelect = screen.getByLabelText<HTMLSelectElement>('Priority');
+      expect(prioSelect.disabled).toBe(false);
+      fireEvent.change(prioSelect, { target: { value: 'urgent' } });
+      await waitFor(() => {
+        expect(railApi.patchIssue).toHaveBeenCalledWith(
+          'KAN-142',
+          { priority: 'urgent' },
+          '"etag-142"',
+        );
+      });
+      rerenderPrio(
+        <PropertiesRail
+          issue={{ ...priorityOnlyIssue, priority: null }}
+          projectMetadata={mockMetadata}
+        />,
+      );
+      expect(screen.getByLabelText<HTMLSelectElement>('Priority')).toBeDefined();
     });
 
-    it('blocks direct mutation events on disabled controls and skips runIfAllowed when denied', async () => {
-      const viewerIssue: IssueDetail = {
+    it('renders gate verdict badges and skips runIfAllowed when denied', async () => {
+      const rejectedIssue: IssueDetail = {
         ...mockIssue,
         capabilities: ['VIEW', 'COMMENT'],
+        latest_gate_verdict: {
+          decision: 'reject',
+          hook_name: 'QA Gate',
+          reason_preview: 'Needs work',
+          completed_at: '2026-11-02T00:00:00Z',
+        },
       };
-      render(<PropertiesRail issue={viewerIssue} projectMetadata={mockMetadata} />);
+      const { unmount } = render(
+        <PropertiesRail issue={rejectedIssue} projectMetadata={mockMetadata} />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId('drawer-gate-vetoed')).toBeDefined();
+      });
+      unmount();
 
-      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('State'), {
-        target: { value: 's-done' },
-      });
-      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('Priority'), {
-        target: { value: 'urgent' },
-      });
-      fireEvent.change(screen.getByLabelText<HTMLInputElement>('Start date'), {
-        target: { value: '2026-12-01' },
-      });
-      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('Modules'), {
-        target: { value: 'mod-1' },
-      });
-      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('Cycle'), {
-        target: { value: 'cyc-1' },
+      const approvedIssue: IssueDetail = {
+        ...mockIssue,
+        capabilities: ['VIEW', 'COMMENT'],
+        latest_gate_verdict: {
+          decision: 'approve',
+          hook_name: 'QA Gate',
+          reason_preview: 'Looks good',
+          completed_at: '2026-11-02T00:00:00Z',
+        },
+      };
+      render(<PropertiesRail issue={approvedIssue} projectMetadata={mockMetadata} />);
+      await waitFor(() => {
+        expect(screen.getByTestId('drawer-gate-approved')).toBeDefined();
       });
 
       const deniedAction = vi.fn().mockResolvedValue('nope');
@@ -977,7 +1124,61 @@ describe('PropertiesRail', () => {
       expect(railApi.updateIssueModules).not.toHaveBeenCalled();
     });
 
-    it('enables all controls for MEMBER/PROJECT_ADMIN with explicit VIEW, EDIT, TRANSITION, DELETE, ADMIN', () => {
+    it('covers read-only unset state/priority/module/cycle formatting and disabled feature flags', async () => {
+      vi.spyOn(railApi, 'fetchProjectWorkflowStates').mockResolvedValueOnce([
+        { id: 's-wf', name: 'Workflow', group: 'started' },
+      ]);
+      const bareReadonly: IssueDetail = {
+        ...mockIssue,
+        capabilities: ['VIEW'],
+        state: null,
+        priority: null,
+        module_id: undefined,
+        module_ids: undefined,
+        modules: [{ id: 'm-ui', name: 'UI Kit' }],
+        cycle_id: undefined,
+        cycle: { id: 'c-plain', name: 'Sprint Plain' },
+        start_date: null,
+        due_date: null,
+      };
+      const { unmount } = render(
+        <PropertiesRail
+          issue={bareReadonly}
+          projectMetadata={{ ...mockMetadata, states: [] }}
+        />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId('prop-modules-readonly').textContent).toBe('🧩 UI Kit');
+        expect(railApi.fetchProjectWorkflowStates).toHaveBeenCalledWith('KAN');
+      });
+      expect(screen.getByTestId('prop-state-readonly').textContent).toBe('Unset');
+      expect(screen.getByTestId('prop-priority-readonly').textContent).toBe('None');
+      expect(screen.getByTestId('prop-cycle-readonly').textContent).toBe('Sprint Plain');
+      unmount();
+
+      const disabledFeaturesMeta: ProjectMetadata = {
+        ...mockMetadata,
+        modules_enabled: false,
+        effective_features: { modules: false, cycles: false },
+      };
+      render(
+        <PropertiesRail
+          issue={{ ...mockIssue, capabilities: ['VIEW', 'TRANSITION'], state: { id: 's-em', name: 'Review', group: 'started', emoji: '🔍' } }}
+          projectMetadata={{
+            ...disabledFeaturesMeta,
+            states: [{ id: 's-em', name: 'Review', group: 'started', emoji: '🔍' }],
+          }}
+        />,
+      );
+      await waitFor(() => {
+        expect(railApi.fetchProjectLabels).toHaveBeenCalled();
+      });
+      expect(screen.queryByTestId('prop-modules-readonly')).toBeNull();
+      expect(screen.queryByTestId('prop-cycle-readonly')).toBeNull();
+      expect(screen.getByLabelText<HTMLSelectElement>('State').textContent).toContain('🔍 Review');
+    });
+
+    it('enables all controls for MEMBER/PROJECT_ADMIN with explicit VIEW, EDIT, TRANSITION, DELETE, ADMIN', async () => {
       const adminIssue: IssueDetail = {
         ...mockIssue,
         capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'DELETE', 'ADMIN'],
@@ -989,6 +1190,10 @@ describe('PropertiesRail', () => {
           defaultAdvancedOpen={true}
         />,
       );
+
+      await waitFor(() => {
+        expect(screen.getByLabelText<HTMLSelectElement>('Cycle').options.length).toBeGreaterThan(1);
+      });
 
       expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(false);
       expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(false);
@@ -1060,7 +1265,7 @@ describe('PropertiesRail', () => {
       expect(pillIconBlock).toContain('flex-shrink: 0;');
     });
 
-    it('renders long email-as-handle assignee and State cell without duplicate badge inside PropertiesRail', () => {
+    it('renders long email-as-handle assignee and State cell without duplicate badge inside PropertiesRail', async () => {
       const emailIssue: IssueDetail = {
         ...mockIssue,
         assignees: [
@@ -1078,6 +1283,10 @@ describe('PropertiesRail', () => {
       };
 
       render(<PropertiesRail issue={emailIssue} projectMetadata={mockMetadata} />);
+
+      await waitFor(() => {
+        expect(screen.getByLabelText<HTMLSelectElement>('Cycle').options.length).toBeGreaterThan(1);
+      });
 
       const pill = screen.getByTestId('assignee-principal-adamoutler@gmail.com');
       expect(pill.querySelector('.assignee-pill__text')?.textContent).toBe('Adam Outler');
