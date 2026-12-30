@@ -9,7 +9,7 @@ Commit-Scoped Diff: [git-diff.patch](./git-diff.patch)
 
 ## Turn-1 Primary Source Files
 
-Summed Turn-1 line count: `334` lines (`<= 420` cap).
+Summed Turn-1 line count: `337` lines (`<= 420` cap).
 
 | File | Range | Lines | DoD Clause & Verified Implementation |
 | --- | --- | ---: | --- |
@@ -18,8 +18,8 @@ Summed Turn-1 line count: `334` lines (`<= 420` cap).
 | `kanban/web/src/features/drawer-rail/PropertiesRail.tsx` | `L589-L597` | 9 | Renders static read-only Priority chip (`data-testid="prop-priority-readonly"`, single icon, zero duplicate `EmojiHint`, zero `<select>` chevron) when `!canEditPriority`. |
 | `kanban/web/src/features/drawer-rail/PropertiesRail.tsx` | `L607-L617` | 11 | Renders static read-only `Unassigned` text (`data-testid="prop-assignees-readonly"`) when `!canEditAssignees && !hasAssignees`. |
 | `kanban/web/src/features/drawer-rail/PropertiesRail.tsx` | `L644-L712` | 69 | Renders static read-only Start date, Due date (with Overdue badge), Modules (when enabled), and Cycle (when enabled) text spans with zero `<input>` borders or `<select>` chevrons when `!canEditDatesCycles`. |
-| `kanban/web/src/features/drawer-rail/PropertiesRail.css` | `L157-L182` | 26 | Adds `.properties-rail__readonly-value` (borderless static text), `--chip` (flat non-editable pill), and `--muted` styles with `cursor: default` and safe wrapping. |
-| `kanban/web/src/features/drawer-actions/drawerActions.css` | `L294-L308` | 15 | Raises `.overflow-menu` to `z-index: 300`, adds `top: calc(100% + 8px)`, `max-width: calc(100vw - 24px)`, `padding: var(--space-2, 8px) 0`, and elevation shadow so menu floats cleanly above the rail at `1024px` and `1440px`. |
+| `kanban/web/src/features/drawer-rail/PropertiesRail.css` | `L158-L185` | 28 | Adds `.properties-rail__readonly-value` (borderless static text), `--chip` (flat non-editable pill), and `--muted` styles with `cursor: default` and safe wrapping. |
+| `kanban/web/src/features/drawer-actions/drawerActions.css` | `L295-L310` | 16 | Raises `.overflow-menu` to `z-index: 300` with `min-width: 180px; width: max-content; max-width: min(260px, calc(100vw - 24px))`, `top: calc(100% + 8px)`, `padding: var(--space-2, 8px) 0`, and elevation shadow so single-item `VIEWER` menus stay compact and multi-item `MEMBER` menus wrap cleanly above the rail. |
 | `kanban/web/src/features/drawer-actions/IssueOverflowMenu.tsx` | `L42-L46` | 5 | Replaces fail-open fallback with `Array.isArray(issue.capabilities) ? issue.capabilities : []`; gates `canCopy`, `canArchive`, and `canDelete` via `hasIssuePermission`. |
 | `kanban/web/src/features/drawer-actions/LinkGraphAction.tsx` | `L61-L62` | 2 | Replaces fail-open fallback with `Array.isArray(issue.capabilities) ? issue.capabilities : []`; gates `canEdit` via `hasIssuePermission(..., 'issue:link')`. |
 | `kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx` | `L872-L915` | 44 | Verifies `VIEWER` (`['VIEW', 'COMMENT']`), `['VIEW']`, `[]`, and `undefined` render static read-only text/chips with `container.querySelectorAll('input, select').length === 0`. |
@@ -30,21 +30,24 @@ Summed Turn-1 line count: `334` lines (`<= 420` cap).
 
 ## Turn-2 Visual Proof Screenshots
 
-All 8 screenshots were captured against a hermetic local Vite preview build with mocked API routes and mocked `/ws` WebSocket (zero `"Reconnecting..."` banner, zero app/API/page errors).
+All 11 screenshots were captured against a hermetic local Vite preview build with mocked API routes and mocked `/ws` WebSocket (zero `"Reconnecting..."` banner, zero app/API/page errors).
 
-- `docs/qa/KAN-925/screenshots/viewer-readonly-desktop-light.png` (`1440x900` Light: `VIEWER` rail renders static text/chips with `0` `<select>`/`<input>`, single Priority icon, and read-only overflow menu elevated at `z-index: 300`)
-- `docs/qa/KAN-925/screenshots/viewer-readonly-desktop-dark.png` (`1440x900` Dark: `VIEWER` rail static text/chips, read-only overflow menu)
-- `docs/qa/KAN-925/screenshots/viewer-readonly-tablet-light.png` (`1024x768` Tablet Light: `VIEWER` rail static text/chips, read-only overflow menu cleanly elevated above rail without viewport clipping)
-- `docs/qa/KAN-925/screenshots/viewer-readonly-tablet-dark.png` (`1024x768` Tablet Dark: `VIEWER` rail static text/chips, read-only overflow menu)
+- `docs/qa/KAN-925/screenshots/viewer-readonly-desktop-light.png` (`1440x900` Light, menu closed: unobstructed `VIEWER` rail from `State` `prop-state-readonly` through `Advanced Properties` with `0` `<select>`/`<input>` and single Priority icon)
+- `docs/qa/KAN-925/screenshots/viewer-readonly-desktop-dark.png` (`1440x900` Dark, menu closed: unobstructed `VIEWER` rail static text/chips)
+- `docs/qa/KAN-925/screenshots/viewer-readonly-tablet-light.png` (`1024x768` Tablet Light, menu closed: unobstructed `VIEWER` rail static text/chips)
+- `docs/qa/KAN-925/screenshots/viewer-readonly-tablet-dark.png` (`1024x768` Tablet Dark, menu closed: unobstructed `VIEWER` rail static text/chips)
 - `docs/qa/KAN-925/screenshots/viewer-readonly-mobile-light.png` (`390x844` Mobile Light: full expanded Properties Rail element capture proving static text/chip read-only rendering with zero `<select>`/`<input>`)
 - `docs/qa/KAN-925/screenshots/viewer-readonly-mobile-dark.png` (`390x844` Mobile Dark: full expanded Properties Rail element capture proving static text/chip read-only rendering with zero `<select>`/`<input>`)
+- `docs/qa/KAN-925/screenshots/member-editable-desktop-light.png` (`1440x900` Light, menu closed: unobstructed `MEMBER`/`PROJECT_ADMIN` editable rail showing `#prop-state-select`, `#prop-priority-select`, `Assignees`, date pickers, `Modules`, `Cycle`, `+ Add Parent`, and `+ Label`)
+- `docs/qa/KAN-925/screenshots/viewer-overflow-menu-desktop-light.png` (`1440x900` Light, menu open: compact `180px` read-only `VIEWER` overflow menu at `z-index: 300` showing only `Return to side panel`)
+- `docs/qa/KAN-925/screenshots/viewer-overflow-menu-tablet-light.png` (`1024x768` Tablet Light, menu open: compact `180px` read-only `VIEWER` overflow menu at `z-index: 300` with zero viewport clipping)
+- `docs/qa/KAN-925/screenshots/member-overflow-menu-desktop-light.png` (`1440x900` Light, menu open: `260px` full `MEMBER`/`PROJECT_ADMIN` overflow menu with `Make a copy`, `Return to side panel`, rule-explained disabled `Archive`, and `Delete...`)
 - `docs/qa/KAN-925/screenshots/viewer-link-graph-desktop-light.png` (`1440x900` Light: `VIEWER` Object Graph popover showing `Copy URL`, `Copy [KEY](url)`, `BLOCKS KAN-200`, and `RELATES_TO KAN-100` with zero add-link form and zero delete buttons)
-- `docs/qa/KAN-925/screenshots/member-editable-desktop-light.png` (`1440x900` Light: `MEMBER`/`PROJECT_ADMIN` editable rail with `<select>`/`<input>`, `+ Add Parent`, `+ Label`, and full overflow menu including `Make a copy`, `Archive`, and `Delete...`)
 
 ## Additional Proof Artifacts
 
 - `docs/qa/KAN-925/git-diff.patch`: remediation diff against base commit `69eecb809` covering `PropertiesRail.tsx`, `PropertiesRail.css`, `drawerActions.css`, and `PropertiesRail.test.tsx`.
-- `kanban/web/src/features/drawer-rail/PropertiesRail.tsx`: `L36-L70` pure label-formatting helpers (`formatStateLabel`, `formatPriorityLabel`, `formatModuleLabel`, `formatCycleLabel`), `L318-L468` `runIfAllowed` guards across all mutation handlers.
+- `kanban/web/src/features/drawer-rail/PropertiesRail.tsx`: `L39-L93` read-only fallback constants and pure label-formatting helpers (`formatStateLabel`, `formatPriorityLabel`, `formatModuleLabel`, `formatCycleLabel`), `L318-L468` `runIfAllowed` guards across all mutation handlers.
 - `kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx`: `L917-L1205` additional fail-closed cases (`VIEW + TRANSITION`, empty `editable_fields`, malformed non-array `capabilities`, `issue_permissions` transition denial, priority-only edit mode, gate status pills, unset readonly formatting, disabled feature flags, full `ADMIN` mode).
 - `kanban/web/src/features/drawer-actions/IssueOverflowMenu.tsx`: `L120-L129` `handleArchiveClick` guard and `L236-L247` modal gating.
 - `kanban/web/src/features/drawer-actions/LinkGraphAction.tsx`: `L130-L185` mutation guards.

@@ -1,5 +1,5 @@
 diff --git a/kanban/web/src/features/drawer-actions/drawerActions.css b/kanban/web/src/features/drawer-actions/drawerActions.css
-index cc1bf420b..4d38ac1d6 100644
+index cc1bf420b..cf70a1fed 100644
 --- a/kanban/web/src/features/drawer-actions/drawerActions.css
 +++ b/kanban/web/src/features/drawer-actions/drawerActions.css
 @@ -72,7 +72,7 @@
@@ -38,15 +38,17 @@ index cc1bf420b..4d38ac1d6 100644
    display: flex;
    flex-direction: column;
    gap: var(--space-3, 12px);
-@@ -294,15 +294,16 @@
+@@ -294,15 +294,17 @@
  
  .overflow-menu {
    position: absolute;
 -  top: calc(100% + 4px);
 +  top: calc(100% + 8px);
    right: 0;
-   width: 240px;
-+  max-width: calc(100vw - 24px);
+-  width: 240px;
++  min-width: 180px;
++  width: max-content;
++  max-width: min(260px, calc(100vw - 24px));
    background: var(--bg-surface-raised, #1e293b);
    border: 1px solid var(--border-strong);
    border-radius: var(--radius-md, 8px);

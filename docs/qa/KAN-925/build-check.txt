@@ -24,19 +24,19 @@ rendering chunks...
 computing gzip size...
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
-dist/assets/index-DxF7BStT.css            959.94 kB │ gzip:   134.47 kB
-dist/assets/index-CMydpk4g.js           3,727.76 kB │ gzip: 1,023.12 kB
+dist/assets/index-CFUSyrsw.css            959.97 kB │ gzip:   134.48 kB
+dist/assets/index-DAECM4cm.js           3,727.76 kB │ gzip: 1,023.12 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.66s
+✓ built in 1.74s
 EXIT_CODE: 0
 
 $ uv run python -m scripts.check_no_dashes --all
-Uninstalled 4 packages in 0.73ms
+Uninstalled 4 packages in 0.69ms
 Installed 4 packages in 2ms
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan925-fix-e42570a7/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 EXIT_CODE: 0
