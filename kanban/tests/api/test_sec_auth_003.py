@@ -267,7 +267,12 @@ async def test_sec_auth_003_authorized_happy_path_non_regression(  # noqa: PLR09
     assert r_dev.status_code == 200
     r_act = await client.post(
         "/api/v1/oauth/device/activate",
-        json={"user_code": r_dev.json()["user_code"], "approved": True, "scopes": ["admin:read"]},
+        json={
+            "user_code": r_dev.json()["user_code"],
+            "approved": True,
+            "scopes": ["admin:read"],
+            "scope_tier_opt_in": "workspace",
+        },
     )
     assert r_act.status_code == 200
     assert r_act.json()["status"] == "approved"
@@ -509,6 +514,9 @@ async def test_sec_auth_003_exploit_and_bypass_closure(  # noqa: PLR0915
             code_challenge=challenge,
             state="na-dec",
             surface="admin",
+            resource="http://test/mcp/admin",
+            code_challenge_method="S256",
+            requested_scopes=["admin:read"],
         )
         r_na_dec = await client.post(
             "/oauth/authorize/decision",
@@ -578,6 +586,9 @@ async def test_sec_auth_003_exploit_and_bypass_closure(  # noqa: PLR0915
         code_challenge=challenge,
         state="stale-dec",
         surface="admin",
+        resource="http://test/mcp/admin",
+        code_challenge_method="S256",
+        requested_scopes=["admin:read"],
     )
     r_st_dec = await client.post(
         "/oauth/authorize/decision",

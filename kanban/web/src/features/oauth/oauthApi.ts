@@ -12,6 +12,10 @@ export interface DeviceCodeInfoResponse {
   requested_scopes: string[];
   allowed_projects: string[] | null;
   expires_at: string;
+  scope_tier?: 'project' | 'workspace' | 'server' | undefined;
+  can_opt_in_workspace_tier?: boolean | undefined;
+  can_opt_in_server_tier?: boolean | undefined;
+  requires_aal2?: boolean | undefined;
 }
 
 export interface DeviceActivateRequest {
@@ -19,6 +23,7 @@ export interface DeviceActivateRequest {
   approved: boolean;
   scopes?: string[] | undefined;
   allowed_projects?: string[] | undefined;
+  scope_tier_opt_in?: 'workspace' | 'server' | undefined;
 }
 
 export interface DeviceActivateResponse {

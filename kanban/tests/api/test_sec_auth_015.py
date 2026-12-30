@@ -294,6 +294,7 @@ async def _create_and_approve_device_code(
             "user_code": user_code,
             "approved": True,
             "scopes": scopes or ["agent:read"],
+            "scope_tier_opt_in": "workspace",
         },
     )
     assert r_act.status_code == 200, r_act.text
@@ -909,7 +910,12 @@ async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(  
     )
     r_act = await api_env.client.post(
         "/api/v1/oauth/device/activate",
-        json={"user_code": user_code, "approved": True, "scopes": ["agent:read"]},
+        json={
+            "user_code": user_code,
+            "approved": True,
+            "scopes": ["agent:read"],
+            "scope_tier_opt_in": "workspace",
+        },
     )
     assert r_act.status_code == 200
     api_env.resolver.principal = None
@@ -1010,18 +1016,39 @@ async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(  
     api_env.seed.add(cross_client)
     await api_env.seed.commit()
 
-    cross_dev_code, cross_user_code = await _create_and_approve_device_code(
-        api_env,
-        user,
-        client_id=cross_client.client_id,
-        resource=ws_resource,
+    r_cross_dev = await api_env.client.post(
+        "/oauth/device/authorize",
+        data={"client_id": cross_client.client_id, "resource": ws_resource},
     )
+    assert r_cross_dev.status_code == 200
+    cross_dev_code = r_cross_dev.json()["device_code"]
+    cross_user_code = r_cross_dev.json()["user_code"]
     await api_env.seed.execute(
         update(OAuthDeviceCode)
         .where(OAuthDeviceCode.user_code == cross_user_code)
         .values(workspace_id=user.workspace_id)
     )
     await api_env.seed.commit()
+    dev_sid = uuid.uuid4()
+    _bind_dev_csrf(api_env, dev_sid)
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=user.id,
+        workspace_id=user.workspace_id,
+        token_scopes=("session",),
+        aal_level=2,
+        session_id=dev_sid,
+    )
+    r_cross_act = await api_env.client.post(
+        "/api/v1/oauth/device/activate",
+        json={
+            "user_code": cross_user_code,
+            "approved": True,
+            "scopes": ["agent:read"],
+            "scope_tier_opt_in": "workspace",
+        },
+    )
+    assert r_cross_act.status_code == 200, r_cross_act.text
+    api_env.resolver.principal = None
     r_cross_bad = await api_env.client.post(
         "/oauth/token",
         data={
@@ -1398,6 +1425,8 @@ async def test_sec_auth_015_pg_for_update_row_locks_and_boundary_cases(  # noqa:
         approved=True,
         allowed_scopes=None,
         allowed_projects=None,
+        scope_tier_opt_in="server",
+        is_server_admin=True,
         rate_limit_key="m_k4",
     )
     assert grant_srv is not None
@@ -1746,6 +1775,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
         code_challenge="a" * 43,
         state="st",
         surface="agent",
+        resource="http://test/mcp/agent",
     )
     req_dec.body = AsyncMock(  # type: ignore[method-assign]
         return_value=(
@@ -2183,6 +2213,7 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
         code_challenge="a" * 43,
         state="st",
         surface="agent",
+        resource="http://test/mcp/agent",
     )
     cli_patch.status = "active"
     res_cli_active = MagicMock()
@@ -2200,13 +2231,24 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
     assert "invalid_scope" in resp_empty_sc.headers["location"]
 
     # _resolve_target_scope raises OAuth2Error -> redirect access_denied
+    csrf_tok_ws = generate_consent_csrf_token(
+        session_hmac_key=b"s" * 32,
+        session_id=caller.session_id,
+        client_id="p_cli",
+        redirect_uri="https://b.example/cb",
+        code_challenge="a" * 43,
+        state="st",
+        surface="agent",
+        resource="http://test/mcp/agent/w/no-ws",
+        requested_scopes=["agent:read"],
+    )
     sess_dec2 = AsyncMock()
     sess_dec2.execute.side_effect = [res_cli_active, MagicMock(), res_none]
     req_dec.body = AsyncMock(  # type: ignore[method-assign]
         return_value=(
             f"client_id=p_cli&redirect_uri=https://b.example/cb"
             f"&resource=http://test/mcp/agent/w/no-ws"
-            f"&code_challenge={'a' * 43}&state=st&action=approve&csrf_token={csrf_tok}"
+            f"&code_challenge={'a' * 43}&state=st&action=approve&csrf_token={csrf_tok_ws}"
             f"&scopes=agent:read"
         ).encode()
     )

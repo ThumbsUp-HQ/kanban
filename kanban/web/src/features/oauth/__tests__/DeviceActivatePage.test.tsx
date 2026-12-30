@@ -76,17 +76,24 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
     expect(projBox.checked).toBe(false);
     expect(approveBtn.disabled).toBe(true);
 
-    // Explicit opt-in of read-only scope and project
+    // Explicit opt-in of read-only scope alone still keeps approve disabled without a project
     fireEvent.click(scopeRead);
+    expect(approveBtn.disabled).toBe(true);
+    expect(approveBtn.getAttribute('aria-describedby')).toBe('device-approve-validation');
+    expect(screen.getByTestId('approve-validation-message').textContent).toContain(
+      'Select at least one project',
+    );
+
+    // Toggle project using valid UUID -> now approve becomes enabled
+    fireEvent.click(projBox); // Check project
+    expect(projBox.checked).toBe(true);
     expect(approveBtn.disabled).toBe(false);
+    expect(approveBtn.getAttribute('aria-describedby')).toBeNull();
+
     fireEvent.click(scopeRead); // Uncheck read to confirm approve disables again
     expect(approveBtn.disabled).toBe(true);
     fireEvent.click(scopeRead); // Re-check read
     expect(approveBtn.disabled).toBe(false);
-
-    // Toggle project using valid UUID
-    fireEvent.click(projBox); // Check project
-    expect(projBox.checked).toBe(true);
 
     fireEvent.click(approveBtn);
 
@@ -290,6 +297,9 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
       requested_scopes: ['admin:read'],
       allowed_projects: null,
       expires_at: new Date().toISOString(),
+      scope_tier: 'workspace',
+      can_opt_in_workspace_tier: true,
+      requires_aal2: true,
     };
 
     vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockResolvedValue(mockAdminInfo);
@@ -310,7 +320,11 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
       expect(screen.getByTestId('aal2-banner')).not.toBeNull();
     });
 
+    expect(screen.getByTestId('tier-warning-callout').textContent).toContain(
+      'Workspace-tier access spans all accessible projects',
+    );
     fireEvent.click(screen.getByTestId('scope-checkbox-admin:read'));
+    fireEvent.click(screen.getByTestId('tier-optin-workspace'));
     fireEvent.click(screen.getByTestId('approve-button'));
 
     await waitFor(() => {
@@ -406,6 +420,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
     });
 
     fireEvent.click(screen.getByTestId('scope-checkbox-agent:read'));
+    fireEvent.click(screen.getByTestId('project-checkbox-01a1f738-f55e-77f8-94bd-4a5c7960f807'));
     fireEvent.click(screen.getByTestId('approve-button'));
 
     await waitFor(() => {
@@ -848,6 +863,337 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
 
       expect(contrastRatio(lumWhite, lumBlueLight)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(lumDarkBg, lumBlueDark)).toBeGreaterThanOrEqual(4.5);
+    });
+  });
+
+  describe('KAN-967 Scope Tier Opt-In, Error Recovery & Accessibility', () => {
+    it('shows inline error + Retry when /api/v1/projects fails and recovers on retry', async () => {
+      const PROJ_ID = '01a1f738-f55e-77f8-94bd-4a5c7960f899';
+      vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockResolvedValue({
+        user_code: 'WDJB-MJHT',
+        client_name: 'Retry CLI',
+        client_id: 'client_retry',
+        resource: 'https://kanban.example.com/mcp/agent',
+        surface: 'agent',
+        requested_scopes: ['agent:read'],
+        allowed_projects: null,
+        expires_at: 'not-a-valid-date',
+        scope_tier: 'workspace',
+      });
+
+      let projectCall = 0;
+      const fetchMock = vi.fn().mockImplementation((url: string) => {
+        if (url.includes('/api/v1/setup/status')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ initialized: true }) });
+        }
+        if (url.includes('/api/v1/auth/session')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ authenticated: true, mfa_pending: false }),
+          });
+        }
+        projectCall += 1;
+        if (projectCall === 1) {
+          return Promise.resolve({ ok: false, status: 503 });
+        }
+        if (projectCall === 2) {
+          return Promise.reject(new Error('Unable to load workspace projects'));
+        }
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ items: [{ id: PROJ_ID, identifier: 'RETRY' }] }),
+        });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      render(
+        <MemoryRouter initialEntries={['/activate?user_code=WDJB-MJHT']}>
+          <DeviceActivatePage />
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(screen.getByTestId('lookup-button'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('projects-error-banner').textContent).toContain('HTTP 503');
+      });
+      // Invalid date string renders safely without crashing
+      expect(screen.getByTestId('code-expires-at').textContent).toBe('not-a-valid-date');
+
+      // First retry hits non-Error rejection fallback
+      fireEvent.click(screen.getByTestId('projects-retry-button'));
+      await waitFor(() => {
+        expect(screen.getByTestId('projects-error-banner').textContent).toContain(
+          'Unable to load workspace projects',
+        );
+      });
+
+      // Second retry succeeds and clears banner
+      fireEvent.click(screen.getByTestId('projects-retry-button'));
+      await waitFor(() => {
+        expect(screen.queryByTestId('projects-error-banner')).toBeNull();
+        expect(screen.getByTestId(`project-checkbox-${PROJ_ID}`)).not.toBeNull();
+      });
+
+      vi.unstubAllGlobals();
+    });
+
+    it('enforces mutual exclusivity for workspace/server tier opt-ins and submits explicit tier', async () => {
+      const PROJ_ID = '01a1f738-f55e-77f8-94bd-4a5c7960f888';
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue({
+          ok: true,
+          json: () => Promise.resolve({ items: [{ id: PROJ_ID, identifier: 'CORE' }] }),
+        }),
+      );
+      vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockResolvedValue({
+        user_code: 'WDJB-MJHT',
+        client_name: 'Admin OptIn CLI',
+        client_id: 'client_optin',
+        resource: 'https://kanban.example.com/mcp/admin',
+        surface: 'admin',
+        requested_scopes: ['agent:read', 'admin:write', 'admin:destructive'],
+        allowed_projects: null,
+        expires_at: new Date(Date.now() + 600_000).toISOString(),
+        scope_tier: 'server',
+        can_opt_in_workspace_tier: true,
+        can_opt_in_server_tier: true,
+        requires_aal2: true,
+      });
+      const submitSpy = vi
+        .spyOn(oauthApi, 'submitDeviceActivation')
+        .mockResolvedValue({ status: 'approved' });
+
+      render(
+        <MemoryRouter initialEntries={['/activate?user_code=WDJB-MJHT']}>
+          <DeviceActivatePage />
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(screen.getByTestId('lookup-button'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('tier-optin-server')).not.toBeNull();
+      });
+
+      // Destructive badge & warning rendered + aria-describedby linked
+      expect(screen.getByTestId('scope-badge-admin:destructive').textContent).toBe('Destructive');
+      expect(screen.getByTestId('scope-warning-admin:destructive').textContent).toContain(
+        'permanent deletion',
+      );
+      expect(
+        screen.getByTestId('scope-checkbox-admin:destructive').getAttribute('aria-describedby'),
+      ).toBe('scope-warn-admin:destructive');
+      expect(screen.getByTestId('scope-badge-admin:write').textContent).toBe('Elevated');
+
+      // Read-Only chip updates aria-pressed
+      const readOnlyBtn = screen.getByTestId('select-readonly-scopes-button');
+      expect(readOnlyBtn.getAttribute('aria-pressed')).toBe('false');
+      fireEvent.click(readOnlyBtn);
+      expect(readOnlyBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(screen.getByTestId('scopes-selected-count').textContent).toContain('1 of 3 selected');
+
+      // Select project first, then switch to server tier opt-in -> clears project
+      const projBox = screen.getByTestId<HTMLInputElement>(`project-checkbox-${PROJ_ID}`);
+      const serverBox = screen.getByTestId<HTMLInputElement>('tier-optin-server');
+      fireEvent.click(projBox);
+      expect(projBox.checked).toBe(true);
+      expect(screen.getByTestId('effective-scope-tier').textContent).toBe('PROJECT (1 selected)');
+
+      fireEvent.click(serverBox);
+      expect(serverBox.checked).toBe(true);
+      expect(projBox.checked).toBe(false);
+      expect(screen.getByTestId('effective-scope-tier').textContent).toContain('SERVER');
+      expect(screen.getByTestId('tier-warning-callout').textContent).toContain(
+        'Server-tier access spans all workspaces',
+      );
+
+      // Toggle off and back on to exercise uncheck branch
+      fireEvent.click(serverBox);
+      expect(serverBox.checked).toBe(false);
+      fireEvent.click(serverBox);
+      expect(serverBox.checked).toBe(true);
+
+      fireEvent.click(screen.getByTestId('approve-button'));
+
+      await waitFor(() => {
+        expect(submitSpy).toHaveBeenCalledWith({
+          user_code: 'WDJB-MJHT',
+          approved: true,
+          scopes: ['agent:read'],
+          allowed_projects: undefined,
+          scope_tier_opt_in: 'server',
+        });
+        const completionBox = screen.getByTestId('completion-approved');
+        expect(completionBox.getAttribute('role')).toBe('status');
+        expect(completionBox.getAttribute('aria-live')).toBe('polite');
+      });
+
+      vi.unstubAllGlobals();
+    });
+
+    it('supports "Use a different code" reset and returns focus to code input', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockResolvedValue({
+        user_code: 'WDJB-MJHT',
+        client_name: 'Reset CLI',
+        client_id: 'client_reset',
+        resource: 'https://kanban.example.com/mcp/agent',
+        surface: 'agent',
+        requested_scopes: ['agent:read'],
+        allowed_projects: ['01a1f738-f55e-77f8-94bd-4a5c7960f807'],
+        expires_at: new Date(Date.now() + 600_000).toISOString(),
+        scope_tier: 'project',
+      });
+
+      render(
+        <MemoryRouter initialEntries={['/activate?user_code=WDJB-MJHT']}>
+          <DeviceActivatePage />
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(screen.getByTestId('lookup-button'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('use-different-code-button')).not.toBeNull();
+      });
+
+      fireEvent.click(screen.getByTestId('use-different-code-button'));
+      act(() => {
+        vi.runAllTimers();
+      });
+
+      const input = screen.getByTestId<HTMLInputElement>('user-code-input');
+      expect(input.value).toBe('');
+      expect(document.activeElement).toBe(input);
+      expect(screen.queryByTestId('consent-section')).toBeNull();
+
+      vi.useRealTimers();
+    });
+
+    it('hides tier opt-in fieldset for unauthorized callers and ignores unmount during projects retry', async () => {
+      let rejectRetry!: (err: unknown) => void;
+      vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockResolvedValue({
+        user_code: 'WDJB-MJHT',
+        client_name: 'No OptIn CLI',
+        client_id: 'client_no_optin',
+        resource: 'https://kanban.example.com/mcp/admin',
+        surface: 'admin',
+        requested_scopes: ['admin:read'],
+        allowed_projects: null,
+        expires_at: new Date(Date.now() + 600_000).toISOString(),
+        scope_tier: 'workspace',
+        can_opt_in_workspace_tier: false,
+        can_opt_in_server_tier: false,
+      });
+      let projectCall = 0;
+      const fetchMock = vi.fn().mockImplementation((url: string) => {
+        if (url.includes('/api/v1/setup/status')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ initialized: true }) });
+        }
+        if (url.includes('/api/v1/auth/session')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ authenticated: true, mfa_pending: false }),
+          });
+        }
+        projectCall += 1;
+        if (projectCall === 1) {
+          return Promise.reject(new Error('HTTP 500'));
+        }
+        return new Promise((_resolve, reject) => {
+          rejectRetry = reject;
+        });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const { unmount } = render(
+        <MemoryRouter initialEntries={['/activate?user_code=WDJB-MJHT']}>
+          <DeviceActivatePage />
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(screen.getByTestId('lookup-button'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('projects-error-banner')).not.toBeNull();
+      });
+      expect(screen.queryByTestId('tier-optin-workspace')).toBeNull();
+      expect(screen.queryByTestId('tier-optin-server')).toBeNull();
+
+      // Trigger retry then unmount before rejection settles
+      fireEvent.click(screen.getByTestId('projects-retry-button'));
+      unmount();
+      await act(async () => {
+        rejectRetry(new Error('After unmount'));
+        await Promise.resolve();
+      });
+
+      vi.unstubAllGlobals();
+    });
+
+    it('handles projects loading resolving after unmount without throwing', async () => {
+      let resolveRetry!: (val: unknown) => void;
+      vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockResolvedValue({
+        user_code: 'WDJB-MJHT',
+        client_name: 'Unmount Retry CLI',
+        client_id: 'client_unmount_retry',
+        resource: 'https://kanban.example.com/mcp/agent',
+        surface: 'agent',
+        requested_scopes: ['agent:read'],
+        allowed_projects: null,
+        expires_at: new Date(Date.now() + 600_000).toISOString(),
+        scope_tier: 'workspace',
+      });
+      let projectCall = 0;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockImplementation((url: string) => {
+          if (url.includes('/api/v1/setup/status')) {
+            return Promise.resolve({
+              ok: true,
+              json: () => Promise.resolve({ initialized: true }),
+            });
+          }
+          if (url.includes('/api/v1/auth/session')) {
+            return Promise.resolve({
+              ok: true,
+              status: 200,
+              json: () => Promise.resolve({ authenticated: true, mfa_pending: false }),
+            });
+          }
+          projectCall += 1;
+          if (projectCall === 1) {
+            return Promise.resolve({ ok: false, status: 500 });
+          }
+          return new Promise((resolve) => {
+            resolveRetry = resolve;
+          });
+        }),
+      );
+
+      const { unmount } = render(
+        <MemoryRouter initialEntries={['/activate?user_code=WDJB-MJHT']}>
+          <DeviceActivatePage />
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(screen.getByTestId('lookup-button'));
+      await waitFor(() => {
+        expect(screen.getByTestId('projects-retry-button')).not.toBeNull();
+      });
+
+      fireEvent.click(screen.getByTestId('projects-retry-button'));
+      unmount();
+      await act(async () => {
+        resolveRetry({ ok: true, json: () => Promise.resolve({ items: [] }) });
+        await Promise.resolve();
+      });
+
+      vi.unstubAllGlobals();
     });
   });
 });
