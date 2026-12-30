@@ -1,0 +1,363 @@
+diff --git a/kanban/web/src/editor/clipboard/trustedTypes.test.ts b/kanban/web/src/editor/clipboard/trustedTypes.test.ts
+index b92ac9a1b..126f13ff3 100644
+--- a/kanban/web/src/editor/clipboard/trustedTypes.test.ts
++++ b/kanban/web/src/editor/clipboard/trustedTypes.test.ts
+@@ -2,7 +2,7 @@
+  * Unit Tests for Trusted Types Policies (KB-P3-46, SEC-WEBUI-005).
+  */
+ 
+-import { describe, it, expect, afterEach } from 'vitest';
++import { describe, it, expect, afterEach, vi } from 'vitest';
+ import {
+   ensureTrustedTypesPolicies,
+   createSanitizedTrustedHtml,
+@@ -176,4 +176,70 @@ describe('trustedTypes', () => {
+       });
+     }
+   });
++
++  it('sanitizes SVG via Trusted Types policy with zero USE_PROFILES warnings and strict allowlist', () => {
++    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
++    const originalTT = (window as unknown as { trustedTypes?: unknown }).trustedTypes;
++    const fakeTrustedTypes = {
++      createPolicy: (
++        name: string,
++        rules: { createHTML?: (s: string) => string; createScriptURL?: (u: string) => string },
++      ) => ({
++        name,
++        ...(rules.createHTML ? { createHTML: rules.createHTML } : {}),
++        ...(rules.createScriptURL ? { createScriptURL: rules.createScriptURL } : {}),
++      }),
++    };
++
++    try {
++      (window as unknown as { trustedTypes: unknown }).trustedTypes = fakeTrustedTypes;
++      const { sanitizerPolicy } = ensureTrustedTypesPolicies();
++      expect(sanitizerPolicy).not.toBeNull();
++      if (!sanitizerPolicy) return;
++
++      const validOut = sanitizerPolicy.createHTML(
++        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 24 24"><defs><linearGradient id="lg1" gradientUnits="userSpaceOnUse" gradientTransform="rotate(45)"><stop offset="0%" stop-color="#000"/></linearGradient><radialGradient id="rg1"></radialGradient><clipPath id="cp1"><rect width="10" height="10"/></clipPath><path id="p" d="M0 0h24v24H0z"/></defs><use href="#p" xlink:href="#p" data-style="solid"/></svg>',
++      );
++      expect(validOut).toContain('<path');
++      expect(validOut).toContain('viewBox="0 0 24 24"');
++      expect(validOut).toContain('linearGradient');
++      expect(validOut).toContain('radialGradient');
++      expect(validOut).toContain('clipPath');
++      expect(validOut).toContain('gradientUnits="userSpaceOnUse"');
++      expect(validOut).toContain('gradientTransform="rotate(45)"');
++      expect(validOut).toContain('href="#p"');
++      expect(validOut).toContain('xlink:href="#p"');
++      expect(validOut).toContain('data-style="solid"');
++
++      const hostileOut = sanitizerPolicy.createHTML(
++        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" onload="alert(1)" action="https://evil.test" src="https://evil.test/s" srcdoc="<b>x</b>" begin="0s" dur="1s" repeatCount="indefinite" attributeName="href"><script>alert(1)</script><foreignObject><div>bad</div></foreignObject><filter><feGaussianBlur stdDeviation="4"/><feImage href="https://evil.test/x"/></filter><use href="https://evil.test/ext.svg#x" xlink:href="javascript:alert(2)"/><use href="data:image/svg+xml;base64,PHN2Zz4=" /><circle cx="12" cy="12" r="8"/></svg>',
++      );
++      const lower = hostileOut.toLowerCase();
++      expect(lower).not.toContain('<script');
++      expect(lower).not.toContain('<foreignobject');
++      expect(lower).not.toContain('<filter');
++      expect(lower).not.toContain('<fegaussianblur');
++      expect(lower).not.toContain('<feimage');
++      expect(lower).not.toContain('onload');
++      expect(lower).not.toContain('action=');
++      expect(lower).not.toContain('src=');
++      expect(lower).not.toContain('srcdoc=');
++      expect(lower).not.toContain('begin=');
++      expect(lower).not.toContain('dur=');
++      expect(lower).not.toContain('repeatcount=');
++      expect(lower).not.toContain('attributename=');
++      expect(lower).not.toContain('javascript:');
++      expect(lower).not.toContain('data:image');
++      expect(lower).not.toContain('https://evil.test');
++      expect(lower).toContain('<circle');
++
++      const useProfilesWarnings = warnSpy.mock.calls.filter((args) =>
++        args.some((arg) => String(arg).includes('USE_PROFILES')),
++      );
++      expect(useProfilesWarnings).toHaveLength(0);
++    } finally {
++      (window as unknown as { trustedTypes?: unknown }).trustedTypes = originalTT;
++      warnSpy.mockRestore();
++    }
++  });
+ });
+diff --git a/kanban/web/src/editor/clipboard/trustedTypes.ts b/kanban/web/src/editor/clipboard/trustedTypes.ts
+index 8742c1b66..e7bb71a8e 100644
+--- a/kanban/web/src/editor/clipboard/trustedTypes.ts
++++ b/kanban/web/src/editor/clipboard/trustedTypes.ts
+@@ -39,6 +39,110 @@ export const ALLOWED_SVG_TAGS: readonly string[] = Object.freeze([
+   'desc',
+ ]);
+ 
++export const SVG_LOCAL_FRAGMENT_URI_REGEXP = /^#[A-Za-z0-9_.:-]+$/;
++
++export const ALLOWED_SVG_ATTR: readonly string[] = Object.freeze([
++  'id',
++  'class',
++  'xmlns',
++  'xmlns:xlink',
++  'xml:space',
++  'xml:id',
++  'lang',
++  'role',
++  'title',
++  'version',
++  'preserveAspectRatio',
++  'viewBox',
++  'x',
++  'y',
++  'x1',
++  'y1',
++  'x2',
++  'y2',
++  'cx',
++  'cy',
++  'r',
++  'rx',
++  'ry',
++  'dx',
++  'dy',
++  'width',
++  'height',
++  'd',
++  'points',
++  'pathLength',
++  'transform',
++  'transform-origin',
++  'rotate',
++  'overflow',
++  'fill',
++  'fill-opacity',
++  'fill-rule',
++  'stroke',
++  'stroke-dasharray',
++  'stroke-dashoffset',
++  'stroke-linecap',
++  'stroke-linejoin',
++  'stroke-miterlimit',
++  'stroke-opacity',
++  'stroke-width',
++  'opacity',
++  'color',
++  'vector-effect',
++  'shape-rendering',
++  'paint-order',
++  'display',
++  'visibility',
++  'clip-path',
++  'clip-rule',
++  'clipPathUnits',
++  'marker',
++  'marker-start',
++  'marker-mid',
++  'marker-end',
++  'markerHeight',
++  'markerUnits',
++  'markerWidth',
++  'refX',
++  'refY',
++  'orient',
++  'gradientUnits',
++  'gradientTransform',
++  'spreadMethod',
++  'fx',
++  'fy',
++  'offset',
++  'stop-color',
++  'stop-opacity',
++  'font-family',
++  'font-size',
++  'font-size-adjust',
++  'font-stretch',
++  'font-style',
++  'font-variant',
++  'font-weight',
++  'letter-spacing',
++  'word-spacing',
++  'text-anchor',
++  'text-decoration',
++  'text-rendering',
++  'textLength',
++  'lengthAdjust',
++  'dominant-baseline',
++  'alignment-baseline',
++  'baseline-shift',
++  'direction',
++  'writing-mode',
++  'href',
++  'xlink:href',
++  'xlink:title',
++]);
++
++export const SVG_URI_SAFE_ATTR: readonly string[] = Object.freeze(
++  ALLOWED_SVG_ATTR.filter((attr) => attr !== 'href' && attr !== 'xlink:href'),
++);
++
+ export const FORBIDDEN_SVG_TAGS: readonly string[] = Object.freeze([
+   'script',
+   'foreignObject',
+@@ -110,13 +214,13 @@ function sanitizeHtmlOrSvg(markup: string): string {
+   const purify = getDomPurify();
+   if (SVG_DOC_PREFIX_PATTERN.test(markup)) {
+     return purify.sanitize(markup, {
+-      PARSER_MEDIA_TYPE: 'image/svg+xml' as never,
+-      USE_PROFILES: { svg: true, svgFilters: false },
+       ALLOWED_TAGS: ALLOWED_SVG_TAGS as unknown as string[],
++      ALLOWED_ATTR: ALLOWED_SVG_ATTR as unknown as string[],
++      ADD_URI_SAFE_ATTR: SVG_URI_SAFE_ATTR as unknown as string[],
++      ALLOW_DATA_ATTR: true,
++      ALLOWED_URI_REGEXP: SVG_LOCAL_FRAGMENT_URI_REGEXP,
+       FORBID_TAGS: FORBIDDEN_SVG_TAGS as unknown as string[],
+       FORBID_ATTR: ['style'],
+-      ADD_TAGS: ['use'],
+-      ADD_ATTR: ['href', 'xlink:href'],
+       RETURN_TRUSTED_TYPE: false,
+     });
+   }
+diff --git a/kanban/web/src/editor/media/safeSvg.test.ts b/kanban/web/src/editor/media/safeSvg.test.ts
+index 8e72f2952..0a0207901 100644
+--- a/kanban/web/src/editor/media/safeSvg.test.ts
++++ b/kanban/web/src/editor/media/safeSvg.test.ts
+@@ -417,8 +417,91 @@ describe('safeSvg Sanitizer & DAG Guard', () => {
+       );
+       expect(() => toTrustedScriptUrl('https://example.com/script.js')).toThrow(TypeError);
+     } finally {
+-      (window as unknown as { trustedTypes: unknown }).trustedTypes = originalTrustedTypes;
++      (window as unknown as { trustedTypes?: unknown }).trustedTypes = originalTrustedTypes;
+       _resetPolicyForTesting();
+     }
+   });
++
++  it('sanitizes valid SVG with zero DOMPurify USE_PROFILES console warnings', () => {
++    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
++    try {
++      const validSvg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 120 80">
++        <title>Safe diagram</title>
++        <defs>
++          <linearGradient id="grad1" gradientUnits="userSpaceOnUse" gradientTransform="rotate(45)" x1="0%" y1="0%" x2="100%" y2="0%">
++            <stop offset="0%" stop-color="#111111" />
++            <stop offset="100%" stop-color="#555555" />
++          </linearGradient>
++          <radialGradient id="rad1"></radialGradient>
++          <clipPath id="clip1"><rect width="40" height="40" /></clipPath>
++          <rect id="box" x="10" y="10" width="40" height="40" rx="4" fill="url(#grad1)" />
++        </defs>
++        <g><use href="#box" /><circle cx="90" cy="40" r="20" stroke="#222" /></g>
++      </svg>`;
++      const result = createSafeSvgBlobUrl(validSvg);
++      expect(result.ok).toBe(true);
++      if (!result.ok) return;
++      expect(result.cleanSvg).toContain('<rect');
++      expect(result.cleanSvg).toContain('<circle');
++      expect(result.cleanSvg).toContain('<title>Safe diagram</title>');
++      expect(result.cleanSvg).toContain('viewBox="0 0 120 80"');
++      expect(result.cleanSvg).toContain('linearGradient');
++      expect(result.cleanSvg).toContain('radialGradient');
++      expect(result.cleanSvg).toContain('clipPath');
++      expect(result.cleanSvg).toContain('gradientUnits="userSpaceOnUse"');
++      expect(result.cleanSvg).toContain('gradientTransform="rotate(45)"');
++      expect(result.cleanSvg).toContain('href="#box"');
++
++      const useProfilesWarnings = warnSpy.mock.calls.filter((args) =>
++        args.some((arg) => String(arg).includes('USE_PROFILES')),
++      );
++      expect(useProfilesWarnings).toHaveLength(0);
++      result.revoke();
++    } finally {
++      warnSpy.mockRestore();
++    }
++  });
++
++  it('enforces explicit ALLOWED_TAGS and ALLOWED_SVG_ATTR against hostile tags, attrs, URIs, and filters', () => {
++    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
++    try {
++      const hostileAndFilterSvg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 100" onload="alert(1)" action="https://evil.test" formaction="https://evil.test" srcdoc="x">
++        <script>alert(1)</script>
++        <foreignObject width="50" height="50"><div xmlns="http://www.w3.org/1999/xhtml">html</div></foreignObject>
++        <defs>
++          <filter id="f1">
++            <feGaussianBlur in="SourceGraphic" stdDeviation="5" />
++            <feImage href="https://evil.test/img.png" xlink:href="javascript:alert(2)" />
++          </filter>
++        </defs>
++        <use href="https://evil.test/ext.svg#x" xlink:href="javascript:alert(3)" begin="0s" dur="1s" repeatCount="indefinite" />
++        <use href="data:image/svg+xml;base64,PHN2Zz4=" />
++        <rect x="0" y="0" width="20" height="20" fill="#00f" />
++      </svg>`;
++      const result = createSafeSvgBlobUrl(hostileAndFilterSvg);
++      expect(result.ok).toBe(true);
++      if (!result.ok) return;
++      const lower = result.cleanSvg.toLowerCase();
++      expect(lower).not.toContain('<script');
++      expect(lower).not.toContain('<foreignobject');
++      expect(lower).not.toContain('<filter');
++      expect(lower).not.toContain('<fegaussianblur');
++      expect(lower).not.toContain('<feimage');
++      expect(lower).not.toContain('onload');
++      expect(lower).not.toContain('action=');
++      expect(lower).not.toContain('formaction=');
++      expect(lower).not.toContain('srcdoc=');
++      expect(lower).not.toContain('begin=');
++      expect(lower).not.toContain('dur=');
++      expect(lower).not.toContain('repeatcount=');
++      expect(lower).not.toContain('javascript:');
++      expect(lower).not.toContain('data:image');
++      expect(lower).not.toContain('https://evil.test');
++      expect(lower).toContain('<rect');
++      expect(warnSpy.mock.calls.flat().join(' ')).not.toContain('USE_PROFILES');
++      result.revoke();
++    } finally {
++      warnSpy.mockRestore();
++    }
++  });
+ });
+diff --git a/kanban/web/src/editor/media/safeSvg.ts b/kanban/web/src/editor/media/safeSvg.ts
+index 5ebaafc56..4a4d3d3e4 100644
+--- a/kanban/web/src/editor/media/safeSvg.ts
++++ b/kanban/web/src/editor/media/safeSvg.ts
+@@ -1,19 +1,22 @@
+ /**
+  * Safe SVG Blob Sanitizer & Acyclic Local <use> DAG Guard (KB-P3-48, S5.4).
+- * Dual-layer client sanitization: DOMPurify SVG profile + local <use> DAG
++ * Dual-layer client sanitization: DOMPurify explicit SVG allowlist + local <use> DAG
+  * cycle/depth/expansion guard emitting sandboxed blob: URLs for <img>.
+  */
+ 
+ import {
++  ALLOWED_SVG_ATTR,
+   ALLOWED_SVG_TAGS,
+   FORBIDDEN_SVG_TAGS,
++  SVG_LOCAL_FRAGMENT_URI_REGEXP,
++  SVG_URI_SAFE_ATTR,
+   _resetPolicyForTesting,
+   createMermaidWorkerScriptUrl,
+   createSanitizedTrustedHtml,
+   getDomPurify,
+ } from '../clipboard/trustedTypes';
+ 
+-export { ALLOWED_SVG_TAGS, FORBIDDEN_SVG_TAGS, _resetPolicyForTesting };
++export { ALLOWED_SVG_ATTR, ALLOWED_SVG_TAGS, FORBIDDEN_SVG_TAGS, _resetPolicyForTesting };
+ 
+ export const MAX_CLIENT_SVG_BYTES = 2097152; // 2 MiB
+ export const MAX_SVG_USE_DEPTH = 4;
+@@ -182,14 +185,15 @@ export function createSafeSvgBlobUrl(rawSvg: string): SafeSvgResult {
+   const preSerializer = new XMLSerializer();
+   const preSanitizedSvg = preSerializer.serializeToString(rawDoc);
+ 
+-  // 3. DOMPurify sanitize under strict SVG profile, retaining local <use>
++  // 3. DOMPurify sanitize under strict explicit SVG allowlist, retaining local <use>
+   const sanitizedMarkup = getDomPurify().sanitize(preSanitizedSvg, {
+-    USE_PROFILES: { svg: true, svgFilters: false },
+     ALLOWED_TAGS: ALLOWED_SVG_TAGS as unknown as string[],
++    ALLOWED_ATTR: ALLOWED_SVG_ATTR as unknown as string[],
++    ADD_URI_SAFE_ATTR: SVG_URI_SAFE_ATTR as unknown as string[],
++    ALLOW_DATA_ATTR: true,
++    ALLOWED_URI_REGEXP: SVG_LOCAL_FRAGMENT_URI_REGEXP,
+     FORBID_TAGS: FORBIDDEN_SVG_TAGS as unknown as string[],
+     FORBID_ATTR: ['style'],
+-    ADD_TAGS: ['use'],
+-    ADD_ATTR: ['href', 'xlink:href'],
+     RETURN_DOM_FRAGMENT: false,
+     RETURN_TRUSTED_TYPE: false,
+   });

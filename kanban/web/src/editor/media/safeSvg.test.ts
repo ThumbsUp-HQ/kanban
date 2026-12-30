@@ -417,8 +417,91 @@ describe('safeSvg Sanitizer & DAG Guard', () => {
       );
       expect(() => toTrustedScriptUrl('https://example.com/script.js')).toThrow(TypeError);
     } finally {
-      (window as unknown as { trustedTypes: unknown }).trustedTypes = originalTrustedTypes;
+      (window as unknown as { trustedTypes?: unknown }).trustedTypes = originalTrustedTypes;
       _resetPolicyForTesting();
+    }
+  });
+
+  it('sanitizes valid SVG with zero DOMPurify USE_PROFILES console warnings', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const validSvg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 120 80">
+        <title>Safe diagram</title>
+        <defs>
+          <linearGradient id="grad1" gradientUnits="userSpaceOnUse" gradientTransform="rotate(45)" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#111111" />
+            <stop offset="100%" stop-color="#555555" />
+          </linearGradient>
+          <radialGradient id="rad1"></radialGradient>
+          <clipPath id="clip1"><rect width="40" height="40" /></clipPath>
+          <rect id="box" x="10" y="10" width="40" height="40" rx="4" fill="url(#grad1)" />
+        </defs>
+        <g><use href="#box" /><circle cx="90" cy="40" r="20" stroke="#222" /></g>
+      </svg>`;
+      const result = createSafeSvgBlobUrl(validSvg);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.cleanSvg).toContain('<rect');
+      expect(result.cleanSvg).toContain('<circle');
+      expect(result.cleanSvg).toContain('<title>Safe diagram</title>');
+      expect(result.cleanSvg).toContain('viewBox="0 0 120 80"');
+      expect(result.cleanSvg).toContain('linearGradient');
+      expect(result.cleanSvg).toContain('radialGradient');
+      expect(result.cleanSvg).toContain('clipPath');
+      expect(result.cleanSvg).toContain('gradientUnits="userSpaceOnUse"');
+      expect(result.cleanSvg).toContain('gradientTransform="rotate(45)"');
+      expect(result.cleanSvg).toContain('href="#box"');
+
+      const useProfilesWarnings = warnSpy.mock.calls.filter((args) =>
+        args.some((arg) => String(arg).includes('USE_PROFILES')),
+      );
+      expect(useProfilesWarnings).toHaveLength(0);
+      result.revoke();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('enforces explicit ALLOWED_TAGS and ALLOWED_SVG_ATTR against hostile tags, attrs, URIs, and filters', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const hostileAndFilterSvg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 100" onload="alert(1)" action="https://evil.test" formaction="https://evil.test" srcdoc="x">
+        <script>alert(1)</script>
+        <foreignObject width="50" height="50"><div xmlns="http://www.w3.org/1999/xhtml">html</div></foreignObject>
+        <defs>
+          <filter id="f1">
+            <feGaussianBlur in="SourceGraphic" stdDeviation="5" />
+            <feImage href="https://evil.test/img.png" xlink:href="javascript:alert(2)" />
+          </filter>
+        </defs>
+        <use href="https://evil.test/ext.svg#x" xlink:href="javascript:alert(3)" begin="0s" dur="1s" repeatCount="indefinite" />
+        <use href="data:image/svg+xml;base64,PHN2Zz4=" />
+        <rect x="0" y="0" width="20" height="20" fill="#00f" />
+      </svg>`;
+      const result = createSafeSvgBlobUrl(hostileAndFilterSvg);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const lower = result.cleanSvg.toLowerCase();
+      expect(lower).not.toContain('<script');
+      expect(lower).not.toContain('<foreignobject');
+      expect(lower).not.toContain('<filter');
+      expect(lower).not.toContain('<fegaussianblur');
+      expect(lower).not.toContain('<feimage');
+      expect(lower).not.toContain('onload');
+      expect(lower).not.toContain('action=');
+      expect(lower).not.toContain('formaction=');
+      expect(lower).not.toContain('srcdoc=');
+      expect(lower).not.toContain('begin=');
+      expect(lower).not.toContain('dur=');
+      expect(lower).not.toContain('repeatcount=');
+      expect(lower).not.toContain('javascript:');
+      expect(lower).not.toContain('data:image');
+      expect(lower).not.toContain('https://evil.test');
+      expect(lower).toContain('<rect');
+      expect(warnSpy.mock.calls.flat().join(' ')).not.toContain('USE_PROFILES');
+      result.revoke();
+    } finally {
+      warnSpy.mockRestore();
     }
   });
 });

@@ -1,19 +1,22 @@
 /**
  * Safe SVG Blob Sanitizer & Acyclic Local <use> DAG Guard (KB-P3-48, S5.4).
- * Dual-layer client sanitization: DOMPurify SVG profile + local <use> DAG
+ * Dual-layer client sanitization: DOMPurify explicit SVG allowlist + local <use> DAG
  * cycle/depth/expansion guard emitting sandboxed blob: URLs for <img>.
  */
 
 import {
+  ALLOWED_SVG_ATTR,
   ALLOWED_SVG_TAGS,
   FORBIDDEN_SVG_TAGS,
+  SVG_LOCAL_FRAGMENT_URI_REGEXP,
+  SVG_URI_SAFE_ATTR,
   _resetPolicyForTesting,
   createMermaidWorkerScriptUrl,
   createSanitizedTrustedHtml,
   getDomPurify,
 } from '../clipboard/trustedTypes';
 
-export { ALLOWED_SVG_TAGS, FORBIDDEN_SVG_TAGS, _resetPolicyForTesting };
+export { ALLOWED_SVG_ATTR, ALLOWED_SVG_TAGS, FORBIDDEN_SVG_TAGS, _resetPolicyForTesting };
 
 export const MAX_CLIENT_SVG_BYTES = 2097152; // 2 MiB
 export const MAX_SVG_USE_DEPTH = 4;
@@ -182,14 +185,15 @@ export function createSafeSvgBlobUrl(rawSvg: string): SafeSvgResult {
   const preSerializer = new XMLSerializer();
   const preSanitizedSvg = preSerializer.serializeToString(rawDoc);
 
-  // 3. DOMPurify sanitize under strict SVG profile, retaining local <use>
+  // 3. DOMPurify sanitize under strict explicit SVG allowlist, retaining local <use>
   const sanitizedMarkup = getDomPurify().sanitize(preSanitizedSvg, {
-    USE_PROFILES: { svg: true, svgFilters: false },
     ALLOWED_TAGS: ALLOWED_SVG_TAGS as unknown as string[],
+    ALLOWED_ATTR: ALLOWED_SVG_ATTR as unknown as string[],
+    ADD_URI_SAFE_ATTR: SVG_URI_SAFE_ATTR as unknown as string[],
+    ALLOW_DATA_ATTR: true,
+    ALLOWED_URI_REGEXP: SVG_LOCAL_FRAGMENT_URI_REGEXP,
     FORBID_TAGS: FORBIDDEN_SVG_TAGS as unknown as string[],
     FORBID_ATTR: ['style'],
-    ADD_TAGS: ['use'],
-    ADD_ATTR: ['href', 'xlink:href'],
     RETURN_DOM_FRAGMENT: false,
     RETURN_TRUSTED_TYPE: false,
   });
