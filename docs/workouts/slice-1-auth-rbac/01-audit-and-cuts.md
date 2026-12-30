@@ -258,17 +258,17 @@ Phase 3 (`KAN-408`) executes live end-to-end workout tests against real authenti
    - Image: `rroemhild/test-openldap` or `osixia/openldap:latest`
    - Ports: `10389:389` (plain/StartTLS), `10636:636` (LDAPS)
    - Pre-seeded Domain Base: `dc=planetexpress,dc=com`
-   - Pre-seeded Admin: `cn=admin,dc=planetexpress,dc=com` (Password: `GoodNewsEveryone`)
+   - Pre-seeded Admin: `cn=admin,dc=planetexpress,dc=com` (Password: `<REDACTED>`)
    - Pre-seeded Test Users:
-     - `hermes` (UID: `hermes`, Password: `hermespassword`, Group: `bureaucrats`)
-     - `fry` (UID: `fry`, Password: `frypassword`, Group: `delivery`)
+     - `hermes` (UID: `hermes`, Password: `<REDACTED>`, Group: `bureaucrats`)
+     - `fry` (UID: `fry`, Password: `<REDACTED>`, Group: `delivery`)
      - `leela` (UID: `leela`, Password: `leelapassword`, Group: `pilots`)
 2. **Local Keycloak / Mock OIDC Container:**
    - Image: `quay.io/keycloak/keycloak:latest` or lightweight local OIDC provider
    - Ports: `18080:8080`
    - Realm: `kanban-test`
    - Client ID: `kanban-app`
-   - Client Secret: `kanban-test-secret-12345`
+   - Client Secret: `<REDACTED>`
 
 ### 5.2 External Provider Staging (Optional / User-Supplied Only)
 - If the user explicitly requests testing against live corporate Active Directory or Google/GitHub OAuth, the following credentials must be supplied via environment variables without committing secrets to git:
@@ -277,7 +277,7 @@ Phase 3 (`KAN-408`) executes live end-to-end workout tests against real authenti
   - `TEST_GOOGLE_CLIENT_ID` and `TEST_GOOGLE_CLIENT_SECRET`: Google OAuth application credentials.
 
 ### 5.3 Non-Destructive Live Protection Invariant
-- Under NO circumstance may tests or workouts run destructively against `https://k.hackedyour.info` / `192.168.1.101`. All workouts run in isolated local containers or dedicated test workspaces.
+- Under NO circumstance may tests or workouts run destructively against `https://<PREPROD_FQDN>` / `<LAN_IP>`. All workouts run in isolated local containers or dedicated test workspaces.
 
 ---
 

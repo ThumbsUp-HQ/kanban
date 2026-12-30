@@ -295,7 +295,7 @@ The following tasks are assigned to Phase 2 (`KAN-422`):
 Prerequisites and safety invariants for the Phase 3 live workout (`KAN-423`):
 
 1. **Zero-Mutation Guard for Protected Instances:**
-   - **STRICT INVARIANT:** Zero mutating, destructive, or administrative actions permitted against `192.168.1.101` or `k.hackedyour.info`.
+   - **STRICT INVARIANT:** Zero mutating, destructive, or administrative actions permitted against `<LAN_IP>` or `<PREPROD_FQDN>`.
    - All Phase 3 workouts must run against an isolated local container stack (`docker run` or `make testdb-up`).
 2. **Local Staging Environment Setup:**
    - Standalone Container: Launch isolated `thumbs-up-kanban:latest` container on port `18080` with named volume `kanban_workout_data`.

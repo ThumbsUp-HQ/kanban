@@ -161,7 +161,7 @@ In accordance with the approved `KAN-421` audit and simplification directives, P
 This plan defines the concrete execution script for the Phase 3 Live Workout agent (`b-kan423` under `KAN-423`).
 
 #### Critical Guardrails
-1. **STRICT ZERO-MUTATION GUARD**: Never execute any destructive or administrative actions against `192.168.1.101` or `k.hackedyour.info`. All Phase 3 workouts must execute exclusively against an isolated local container instance or local test harness.
+1. **STRICT ZERO-MUTATION GUARD**: Never execute any destructive or administrative actions against `<LAN_IP>` or `<PREPROD_FQDN>`. All Phase 3 workouts must execute exclusively against an isolated local container instance or local test harness.
 2. **Hermetic Test Port & Directory**: Bind the isolated workout container to port `18080` (`http://localhost:18080`) using persistent volume `kanban_workout_data`.
 
 #### Step-by-Step Execution Script

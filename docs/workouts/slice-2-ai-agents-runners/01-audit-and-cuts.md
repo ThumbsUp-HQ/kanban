@@ -284,7 +284,7 @@ This checklist defines the exact implementation tasks for Phase 2 (`KAN-412`), d
 
 ## 5. Phase 3 (KAN-413) Credential & Container Checklist
 
-Phase 3 executes live workouts on isolated local TLS staging without destructive mutations on `k.hackedyour.info`. The following prerequisites and credentials must be prepared:
+Phase 3 executes live workouts on isolated local TLS staging without destructive mutations on `<PREPROD_FQDN>`. The following prerequisites and credentials must be prepared:
 
 ### 5.1 Cloud & Local AI Credentials
 1. **Google Gemini API Key:**
@@ -303,7 +303,7 @@ Phase 3 executes live workouts on isolated local TLS staging without destructive
    - Run local application server on test port (e.g. `http://127.0.0.1:8080`).
    - Dedicated mTLS port (default: `8444`) for remote runner WebSocket hub.
 2. **Strict Invariant on Protected Instances:**
-   - **Zero Destructive Actions on `k.hackedyour.info` / `192.168.1.101`:** Do not alter existing provider configurations, reset database state, or delete production runners.
+   - **Zero Destructive Actions on `<PREPROD_FQDN>` / `<LAN_IP>`:** Do not alter existing provider configurations, reset database state, or delete production runners.
    - All tests and screenshots must run against local fixtures or strictly non-destructive workspace scopes.
 
 ### 5.3 Remote Runner Daemon Test Node

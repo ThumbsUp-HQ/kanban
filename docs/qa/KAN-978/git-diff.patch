@@ -1,0 +1,1192 @@
+diff --git a/docs/qa/KAN-408/workout-transcript.txt b/docs/qa/KAN-408/workout-transcript.txt
+index 640187202..e6df870b1 100644
+--- a/docs/qa/KAN-408/workout-transcript.txt
++++ b/docs/qa/KAN-408/workout-transcript.txt
+@@ -5,5 +5,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"authenticated":false,"principal_id":null,"workspace_id":null,"session_id":null,"aal_level":0,"mfa_pending":false,"csrf_token":"<REDACTED_OLD>","idle_expires_at":null,"absolute_expires_at":null,"remember_me":false,"aal2_active":false,"aal2_expires_at":null}
++{"authenticated":false,"principal_id":null,"workspace_id":null,"session_id":null,"aal_level":0,"mfa_pending":false,"csrf_token":"<REDACTED>","idle_expires_at":null,"absolute_expires_at":null,"remember_me":false,"aal2_active":false,"aal2_expires_at":null}
+ 
+@@ -14,5 +14,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"username":"admin","password":"<REDACTED_OLD>"}
++{"username":"admin","password":"<REDACTED>"}
+ 
+@@ -20,5 +20,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"authenticated":true,"status":"mfa_required","challenge_id":"74fc2d31-2c8e-4e08-8bfa-cd9b1431b25f","methods":["webauthn","totp","recovery"],"preferred_method":"totp","session_id":"74fc2d31-2c8e-4e08-8bfa-cd9b1431b25f","aal_level":1,"mfa_pending":true,"csrf_token":"<REDACTED_OLD>"}
++{"authenticated":true,"status":"mfa_required","challenge_id":"74fc2d31-2c8e-4e08-8bfa-cd9b1431b25f","methods":["webauthn","totp","recovery"],"preferred_method":"totp","session_id":"74fc2d31-2c8e-4e08-8bfa-cd9b1431b25f","aal_level":1,"mfa_pending":true,"csrf_token":"<REDACTED>"}
+ 
+@@ -29,3 +29,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -43,3 +43,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -49,5 +49,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"verified":true,"aal_level":2,"session_id":"01a215ce-59a5-73b7-bbf1-034566de14da","csrf_token":"<REDACTED_OLD>","credential_id":"01a215ce-5998-7b15-a0ba-3ec8183afdad","nickname":"Workout Admin Passkey","recovery_codes":["<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>"]}
++{"verified":true,"aal_level":2,"session_id":"01a215ce-59a5-73b7-bbf1-034566de14da","csrf_token":"<REDACTED>","credential_id":"01a215ce-5998-7b15-a0ba-3ec8183afdad","nickname":"Workout Admin Passkey","recovery_codes":["<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>"]}
+ 
+@@ -57,3 +57,3 @@ POST /api/v1/auth/webauthn/authenticate/options HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -69,3 +69,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -75,5 +75,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"verified":true,"aal_level":2,"session_id":"01a215ce-59c1-7622-98cc-a76c46e6bccf","csrf_token":"<REDACTED_OLD>","credential_id":"01a215ce-5998-7b15-a0ba-3ec8183afdad"}
++{"verified":true,"aal_level":2,"session_id":"01a215ce-59c1-7622-98cc-a76c46e6bccf","csrf_token":"<REDACTED>","credential_id":"01a215ce-5998-7b15-a0ba-3ec8183afdad"}
+ 
+@@ -83,3 +83,3 @@ POST /api/v1/auth/mfa/totp/enroll HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -88,3 +88,3 @@ Content-Type: application/json
+ 
+-{"otpauth_uri":"<REDACTED_OLD>","secret":"<REDACTED_OLD>","secret_base32":"<REDACTED_OLD>"}
++{"otpauth_uri":"<REDACTED>","secret":"<REDACTED>","secret_base32":"<REDACTED>"}
+ 
+@@ -95,5 +95,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"code":"<REDACTED_OLD>","enrollment_id":"setup"}
++{"code":"<REDACTED>","enrollment_id":"setup"}
+ 
+@@ -101,5 +101,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"confirmed":true,"status":"enrolled","verified":true,"aal_level":2,"session_id":"01a215ce-59d2-72b4-b0a5-414f76f76306","csrf_token":"<REDACTED_OLD>","recovery_codes":["<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>"]}
++{"confirmed":true,"status":"enrolled","verified":true,"aal_level":2,"session_id":"01a215ce-59d2-72b4-b0a5-414f76f76306","csrf_token":"<REDACTED>","recovery_codes":["<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>"]}
+ 
+@@ -110,5 +110,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"method":"recovery","code":"<REDACTED_OLD>"}
++{"method":"recovery","code":"<REDACTED>"}
+ 
+@@ -116,5 +116,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"verified":true,"status":"authenticated","aal_level":2,"session_id":"01a215ce-59e2-7c32-8f4b-5d22f70298f7","csrf_token":"<REDACTED_OLD>"}
++{"verified":true,"status":"authenticated","aal_level":2,"session_id":"01a215ce-59e2-7c32-8f4b-5d22f70298f7","csrf_token":"<REDACTED>"}
+ 
+@@ -124,3 +124,3 @@ POST /api/v1/auth/mfa/recovery/regenerate HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -129,3 +129,3 @@ Content-Type: application/json
+ 
+-{"status":"enrolled","recovery_codes":["<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>"]}
++{"status":"enrolled","recovery_codes":["<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>"]}
+ 
+@@ -135,3 +135,3 @@ POST /api/v1/admin/auth-cards/local-admin/disable HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -147,5 +147,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"LDAP","slug":"untrusted-ca-ldap","display_name":"Untrusted CA LDAP","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIICwjCCAaqgAwIBAgICJw8wDQYJKoZIhvcNAQELBQAwJDEiMCAGA1UEAwwZVW50\ncnVzdGVkIFdvcmtvdXQgUm9vdCBDQTAeFw0yNjExMjYwMjAyNTRaFw0yNjExMjcw\nMzAyNTRaMCQxIjAgBgNVBAMMGVVudHJ1c3RlZCBXb3Jrb3V0IFJvb3QgQ0EwggEi\nMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDf7YKa0e+pSjVm4VjnoUUCiNgV\njQBHkJFKBTdi3ldUnhNPksvWG+DcLHwhiqydIOTQd347nyueBaRMrsOzbreUtv/m\nvfod5/1DSFzSUlbTrRCbOvPLyu8AWU1FICYVHvWfRuObMopqaESXRkQC7TGrKyQk\nKszmN0txv7zXm3SiMAUBC4OCGkNsBhwfo6UYOhGRwAzTUWfSfx42RAyWtI1J8kRG\nNwIxLITr69O6aeC6mVBcRv/TF9zgk2CduqIW6VRUuElLT8FmqaLNpg75AtJp2vGC\nPaTQ1yCQj1XoPLOPRePKm6r3NZpHTRSckZZe7vocPtrIUPbPQBu4Ztl/wqxXAgMB\nAAEwDQYJKoZIhvcNAQELBQADggEBACXPAii5knqvkEbMVI184o8WnbtXtU/mlnXB\nsiPuF3Rl+5zhaYQSMCXGnk3YxuwIrkkhnSTctV/faKKkH5125+2lH/Qw4g/fKlsv\nw2x4Rtzmf32cq7S4dzF6x8KPIcLqLSVa5VXnDMRAc5ugj1vBRn+A06/mKGhzLeuS\n55m8y5rqX//gC7+yQ+1h5GSGCDFXkBMKV8s71nACsZauY4tZYWfoqMgrTHBDL72c\n6KcbWc7heYZxnXOKiu0RSd0l2Qk3/RtfdR9ow8Ms7Nurn54r8tzy9IzhTEinUYF9\nelHEnQkja/Hvg0UcT8ZTXK3ZNNJyfDaRI5eKAljSZXWx/13CxOc=\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED_OLD>\"}"}
++{"provider_kind":"LDAP","slug":"untrusted-ca-ldap","display_name":"Untrusted CA LDAP","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIICwjCCAaqgAwIBAgICJw8wDQYJKoZIhvcNAQELBQAwJDEiMCAGA1UEAwwZVW50\ncnVzdGVkIFdvcmtvdXQgUm9vdCBDQTAeFw0yNjExMjYwMjAyNTRaFw0yNjExMjcw\nMzAyNTRaMCQxIjAgBgNVBAMMGVVudHJ1c3RlZCBXb3Jrb3V0IFJvb3QgQ0EwggEi\nMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDf7YKa0e+pSjVm4VjnoUUCiNgV\njQBHkJFKBTdi3ldUnhNPksvWG+DcLHwhiqydIOTQd347nyueBaRMrsOzbreUtv/m\nvfod5/1DSFzSUlbTrRCbOvPLyu8AWU1FICYVHvWfRuObMopqaESXRkQC7TGrKyQk\nKszmN0txv7zXm3SiMAUBC4OCGkNsBhwfo6UYOhGRwAzTUWfSfx42RAyWtI1J8kRG\nNwIxLITr69O6aeC6mVBcRv/TF9zgk2CduqIW6VRUuElLT8FmqaLNpg75AtJp2vGC\nPaTQ1yCQj1XoPLOPRePKm6r3NZpHTRSckZZe7vocPtrIUPbPQBu4Ztl/wqxXAgMB\nAAEwDQYJKoZIhvcNAQELBQADggEBACXPAii5knqvkEbMVI184o8WnbtXtU/mlnXB\nsiPuF3Rl+5zhaYQSMCXGnk3YxuwIrkkhnSTctV/faKKkH5125+2lH/Qw4g/fKlsv\nw2x4Rtzmf32cq7S4dzF6x8KPIcLqLSVa5VXnDMRAc5ugj1vBRn+A06/mKGhzLeuS\n55m8y5rqX//gC7+yQ+1h5GSGCDFXkBMKV8s71nACsZauY4tZYWfoqMgrTHBDL72c\n6KcbWc7heYZxnXOKiu0RSd0l2Qk3/RtfdR9ow8Ms7Nurn54r8tzy9IzhTEinUYF9\nelHEnQkja/Hvg0UcT8ZTXK3ZNNJyfDaRI5eKAljSZXWx/13CxOc=\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
+ 
+@@ -161,5 +161,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"LDAP","slug":"starttls-ldap","display_name":"Planet Express StartTLS","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldap://127.0.0.1:10389","transport_mode":"starttls","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED_OLD>\"}"}
++{"provider_kind":"LDAP","slug":"starttls-ldap","display_name":"Planet Express StartTLS","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldap://127.0.0.1:10389","transport_mode":"starttls","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
+ 
+@@ -175,5 +175,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"LDAP","slug":"bad-ldap","display_name":"Bad LDAP","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED_OLD>\"}"}
++{"provider_kind":"LDAP","slug":"bad-ldap","display_name":"Bad LDAP","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
+ 
+@@ -189,5 +189,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"LDAP","slug":"planetexpress-ldap","display_name":"Planet Express LDAPS","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["ccd5ab3c8a309659c8dbb48d7e0302dcebbed3cf99e96c5954e1fbc96ffd0557"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}},"secret":"{\"bind_dn_password\": \"<REDACTED_OLD>\"}"}
++{"provider_kind":"LDAP","slug":"planetexpress-ldap","display_name":"Planet Express LDAPS","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["ccd5ab3c8a309659c8dbb48d7e0302dcebbed3cf99e96c5954e1fbc96ffd0557"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
+ 
+@@ -203,5 +203,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"LDAP","slug":"planetexpress-ldap","display_name":"Planet Express LDAPS","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["ccd5ab3c8a309659c8dbb48d7e0302dcebbed3cf99e96c5954e1fbc96ffd0557"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}},"secret":"{\"bind_dn_password\": \"<REDACTED_OLD>\"}"}
++{"provider_kind":"LDAP","slug":"planetexpress-ldap","display_name":"Planet Express LDAPS","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["ccd5ab3c8a309659c8dbb48d7e0302dcebbed3cf99e96c5954e1fbc96ffd0557"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
+ 
+@@ -219,5 +219,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"authenticated":false,"principal_id":null,"workspace_id":null,"session_id":null,"aal_level":0,"mfa_pending":false,"csrf_token":"<REDACTED_OLD>","idle_expires_at":null,"absolute_expires_at":null,"remember_me":false,"aal2_active":false,"aal2_expires_at":null}
++{"authenticated":false,"principal_id":null,"workspace_id":null,"session_id":null,"aal_level":0,"mfa_pending":false,"csrf_token":"<REDACTED>","idle_expires_at":null,"absolute_expires_at":null,"remember_me":false,"aal2_active":false,"aal2_expires_at":null}
+ 
+@@ -228,5 +228,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"username":"hermes","password":"<REDACTED_OLD>"}
++{"username":"hermes","password":"<REDACTED>"}
+ 
+@@ -234,5 +234,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"status":"authenticated","card_id":"04c48c74-cd94-4890-92c5-f44cfaf1a421","subject":"01a21408-0001-7000-8000-000000000001","email":"hermes@planetexpress.com","display_name":"Hermes Conrad","groups":["Delivery Subteam"],"principal_id":"01a215ce-5aec-7f06-aa61-7be457a58634","workspace_id":"01931000-0000-7000-8000-000000000001","aal_level":1,"session_id":"c45fb0e3-ec35-4a2d-9f9c-100352ab7ec6","csrf_token":"<REDACTED_OLD>"}
++{"status":"authenticated","card_id":"04c48c74-cd94-4890-92c5-f44cfaf1a421","subject":"01a21408-0001-7000-8000-000000000001","email":"hermes@planetexpress.com","display_name":"Hermes Conrad","groups":["Delivery Subteam"],"principal_id":"01a215ce-5aec-7f06-aa61-7be457a58634","workspace_id":"01931000-0000-7000-8000-000000000001","aal_level":1,"session_id":"c45fb0e3-ec35-4a2d-9f9c-100352ab7ec6","csrf_token":"<REDACTED>"}
+ 
+@@ -243,3 +243,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -257,5 +257,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"method":"recovery","code":"<REDACTED_OLD>"}
++{"method":"recovery","code":"<REDACTED>"}
+ 
+@@ -263,5 +263,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"verified":true,"status":"authenticated","aal_level":2,"session_id":"01a215ce-5b72-755e-98c4-0f31814e6b2e","csrf_token":"<REDACTED_OLD>"}
++{"verified":true,"status":"authenticated","aal_level":2,"session_id":"01a215ce-5b72-755e-98c4-0f31814e6b2e","csrf_token":"<REDACTED>"}
+ 
+@@ -272,3 +272,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -286,5 +286,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"OIDC","slug":"test-oidc","display_name":"Test OIDC IdP","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"OIDC","issuer":"https://127.0.0.1:18081","client_id":"kanban-test","client_auth":"client_secret_basic","scopes":["openid","profile","email"],"allowed_algs":["RS256"]},"secret":"<REDACTED_OLD>"}
++{"provider_kind":"OIDC","slug":"test-oidc","display_name":"Test OIDC IdP","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"OIDC","issuer":"https://127.0.0.1:18081","client_id":"kanban-test","client_auth":"client_secret_basic","scopes":["openid","profile","email"],"allowed_algs":["RS256"]},"secret":"<REDACTED>"}
+ 
+@@ -301,4 +301,4 @@ Host: 127.0.0.1:18408
+ HTTP/1.1 302 Found
+-Location: https://127.0.0.1:18081/oauth/authorize?response_type=code&client_id=kanban-test&redirect_uri=http%3A%2F%2F127.0.0.1%3A18408%2Fapi%2Fv1%2Fauth%2Foidc%2Ftest-oidc%2Fcallback&scope=openid+profile+email&state=<REDACTED_OLD>&code_challenge=AHmaLcMRq6P2JsyerQ3taPcuEp9xvqFq_ajlu8uYzww&code_challenge_method=S256&nonce=FNSRmnM5DOSQ4hr04RkSew
+-Set-Cookie: [REDACTED:COOKIE]
++Location: https://127.0.0.1:18081/oauth/authorize?response_type=code&client_id=kanban-test&redirect_uri=http%3A%2F%2F127.0.0.1%3A18408%2Fapi%2Fv1%2Fauth%2Foidc%2Ftest-oidc%2Fcallback&scope=openid+profile+email&state=<REDACTED>&code_challenge=AHmaLcMRq6P2JsyerQ3taPcuEp9xvqFq_ajlu8uYzww&code_challenge_method=S256&nonce=FNSRmnM5DOSQ4hr04RkSew
++Set-Cookie: [REDACTED:COOKIE]
+ 
+@@ -306,3 +306,3 @@ Set-Cookie: [REDACTED:COOKIE]
+ 
+-GET /oauth/authorize?response_type=code&client_id=kanban-test&redirect_uri=http%3A%2F%2F127.0.0.1%3A18408%2Fapi%2Fv1%2Fauth%2Foidc%2Ftest-oidc%2Fcallback&scope=openid+profile+email&state=<REDACTED_OLD>&code_challenge=AHmaLcMRq6P2JsyerQ3taPcuEp9xvqFq_ajlu8uYzww&code_challenge_method=S256&nonce=FNSRmnM5DOSQ4hr04RkSew HTTP/1.1
++GET /oauth/authorize?response_type=code&client_id=kanban-test&redirect_uri=http%3A%2F%2F127.0.0.1%3A18408%2Fapi%2Fv1%2Fauth%2Foidc%2Ftest-oidc%2Fcallback&scope=openid+profile+email&state=<REDACTED>&code_challenge=AHmaLcMRq6P2JsyerQ3taPcuEp9xvqFq_ajlu8uYzww&code_challenge_method=S256&nonce=FNSRmnM5DOSQ4hr04RkSew HTTP/1.1
+ Host: 127.0.0.1:18081
+@@ -310,3 +310,3 @@ Host: 127.0.0.1:18081
+ HTTP/1.1 302 Found
+-Location: http://127.0.0.1:18408/api/v1/auth/oidc/test-oidc/callback?code=<REDACTED_OLD>&state=<REDACTED_OLD>
++Location: http://127.0.0.1:18408/api/v1/auth/oidc/test-oidc/callback?code=<REDACTED>&state=<REDACTED>
+ 
+@@ -314,3 +314,3 @@ Location: http://127.0.0.1:18408/api/v1/auth/oidc/test-oidc/callback?code=<REDACTED_OLD>
+ 
+-GET /api/v1/auth/oidc/test-oidc/callback?code=<REDACTED_OLD>&state=<REDACTED_OLD> HTTP/1.1
++GET /api/v1/auth/oidc/test-oidc/callback?code=<REDACTED>&state=<REDACTED> HTTP/1.1
+ Host: 127.0.0.1:18408
+@@ -319,3 +319,3 @@ HTTP/1.1 302 Found
+ Location: /
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+@@ -327,4 +327,4 @@ Host: 127.0.0.1:18408
+ HTTP/1.1 302 Found
+-Location: https://127.0.0.1:18081/oauth/authorize?response_type=code&client_id=kanban-test&redirect_uri=http%3A%2F%2F127.0.0.1%3A18408%2Fapi%2Fv1%2Fauth%2Foidc%2Ftest-oidc%2Fcallback&scope=openid+profile+email&state=<REDACTED_OLD>&code_challenge=kealtYED9rIq3Rntt3kQa3-SqVF68XEty_X_L1ZFjys&code_challenge_method=S256&nonce=uJ0I1KHLJzotUtYaJUgB-w
+-Set-Cookie: [REDACTED:COOKIE]
++Location: https://127.0.0.1:18081/oauth/authorize?response_type=code&client_id=kanban-test&redirect_uri=http%3A%2F%2F127.0.0.1%3A18408%2Fapi%2Fv1%2Fauth%2Foidc%2Ftest-oidc%2Fcallback&scope=openid+profile+email&state=<REDACTED>&code_challenge=kealtYED9rIq3Rntt3kQa3-SqVF68XEty_X_L1ZFjys&code_challenge_method=S256&nonce=uJ0I1KHLJzotUtYaJUgB-w
++Set-Cookie: [REDACTED:COOKIE]
+ 
+@@ -332,3 +332,3 @@ Set-Cookie: [REDACTED:COOKIE]
+ 
+-GET /oauth/authorize?response_type=code&client_id=kanban-test&redirect_uri=http%3A%2F%2F127.0.0.1%3A18408%2Fapi%2Fv1%2Fauth%2Foidc%2Ftest-oidc%2Fcallback&scope=openid+profile+email&state=<REDACTED_OLD>&code_challenge=kealtYED9rIq3Rntt3kQa3-SqVF68XEty_X_L1ZFjys&code_challenge_method=S256&nonce=uJ0I1KHLJzotUtYaJUgB-w HTTP/1.1
++GET /oauth/authorize?response_type=code&client_id=kanban-test&redirect_uri=http%3A%2F%2F127.0.0.1%3A18408%2Fapi%2Fv1%2Fauth%2Foidc%2Ftest-oidc%2Fcallback&scope=openid+profile+email&state=<REDACTED>&code_challenge=kealtYED9rIq3Rntt3kQa3-SqVF68XEty_X_L1ZFjys&code_challenge_method=S256&nonce=uJ0I1KHLJzotUtYaJUgB-w HTTP/1.1
+ Host: 127.0.0.1:18081
+@@ -336,3 +336,3 @@ Host: 127.0.0.1:18081
+ HTTP/1.1 302 Found
+-Location: http://127.0.0.1:18408/api/v1/auth/oidc/test-oidc/callback?code=<REDACTED_OLD>&state=<REDACTED_OLD>
++Location: http://127.0.0.1:18408/api/v1/auth/oidc/test-oidc/callback?code=<REDACTED>&state=<REDACTED>
+ 
+@@ -340,3 +340,3 @@ Location: http://127.0.0.1:18408/api/v1/auth/oidc/test-oidc/callback?code=<REDACTED_OLD>
+ 
+-GET /api/v1/auth/oidc/test-oidc/callback?code=<REDACTED_OLD>&state=<REDACTED_OLD> HTTP/1.1
++GET /api/v1/auth/oidc/test-oidc/callback?code=<REDACTED>&state=<REDACTED> HTTP/1.1
+ Host: 127.0.0.1:18408
+@@ -353,3 +353,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -367,3 +367,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -381,3 +381,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -395,3 +395,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -412,5 +412,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"authenticated":false,"principal_id":null,"workspace_id":null,"session_id":null,"aal_level":0,"mfa_pending":false,"csrf_token":"<REDACTED_OLD>","idle_expires_at":null,"absolute_expires_at":null,"remember_me":false,"aal2_active":false,"aal2_expires_at":null}
++{"authenticated":false,"principal_id":null,"workspace_id":null,"session_id":null,"aal_level":0,"mfa_pending":false,"csrf_token":"<REDACTED>","idle_expires_at":null,"absolute_expires_at":null,"remember_me":false,"aal2_active":false,"aal2_expires_at":null}
+ 
+@@ -421,5 +421,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"username":"fry","password":"<REDACTED_OLD>"}
++{"username":"fry","password":"<REDACTED>"}
+ 
+@@ -427,5 +427,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"authenticated":true,"status":"authenticated","challenge_id":"08f89d2a-22be-4517-a24b-59246662ebd2","methods":["webauthn","totp","recovery"],"preferred_method":"totp","session_id":"08f89d2a-22be-4517-a24b-59246662ebd2","aal_level":1,"mfa_pending":false,"csrf_token":"<REDACTED_OLD>"}
++{"authenticated":true,"status":"authenticated","challenge_id":"08f89d2a-22be-4517-a24b-59246662ebd2","methods":["webauthn","totp","recovery"],"preferred_method":"totp","session_id":"08f89d2a-22be-4517-a24b-59246662ebd2","aal_level":1,"mfa_pending":false,"csrf_token":"<REDACTED>"}
+ 
+@@ -435,3 +435,3 @@ GET /api/v1/auth/me HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -446,3 +446,3 @@ GET /api/v1/issues/KAN-1 HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -458,3 +458,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -472,3 +472,3 @@ GET /api/v1/issues/KAN-1/delete-preview HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -483,3 +483,3 @@ DELETE /api/v1/issues/KAN-1 HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ Kb-Blast-Hash: 0000000000000000000000000000000000000000000000000000000000000000
+@@ -496,3 +496,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+diff --git a/docs/qa/KAN-418/workout-transcript.txt b/docs/qa/KAN-418/workout-transcript.txt
+index e7b23b0f2..2d842b027 100644
+--- a/docs/qa/KAN-418/workout-transcript.txt
++++ b/docs/qa/KAN-418/workout-transcript.txt
+@@ -14,6 +14,6 @@
+ --- Running Workout 1: Scoped kb_* MCP Keys, CIDR & 2-Stage Confirm ---
+-  [1.1] Minted project key: kb_agt_<REDACTED_OLD> (mask=7)
+-  [1.2] Minted workspace docs key: kb_doc_<REDACTED_OLD> (mask=15)
+-  [1.3] Minted server admin key: kb_adm_<REDACTED_OLD> (mask=255)
+-  [1.4] Minted deny-all key (mask=0): kb_agt_<REDACTED_OLD>
++  [1.1] Minted project key: kb_agt_<REDACTED> (mask=7)
++  [1.2] Minted workspace docs key: kb_doc_<REDACTED> (mask=15)
++  [1.3] Minted server admin key: kb_adm_<REDACTED> (mask=255)
++  [1.4] Minted deny-all key (mask=0): kb_agt_<REDACTED>
+   [1.5] Minted CIDR-restricted keys (10.0.0.1/32 and 127.0.0.1/32)
+@@ -23,3 +23,3 @@
+   [1.8] /mcp/admin tools/list verified: 12 tools including destructive_lifecycle
+-  [1.8] destructive_lifecycle Stage 1 (request_delete) verified: token=kb_del_<REDACTED_OLD>, phrase='TRASH ISSUE KAN-5'
++  [1.8] destructive_lifecycle Stage 1 (request_delete) verified: token=kb_del_<REDACTED>, phrase='TRASH ISSUE KAN-5'
+   [1.8] destructive_lifecycle Stage 2 (execute_delete) verified: status=executed
+@@ -47,3 +47,3 @@
+ --- Running Workout 3: RFC 8628 Device Authorization Flow ---
+-  [3.1] Device code issued: user_code=<REDACTED_OLD>, verification_uri=http://127.0.0.1:18418/activate
++  [3.1] Device code issued: user_code=<REDACTED>, verification_uri=http://127.0.0.1:18418/activate
+   [3.1] Verified user_code Base20 format (XXXX-XXXX)
+diff --git a/docs/workouts/slice-1-auth-rbac/01-audit-and-cuts.md b/docs/workouts/slice-1-auth-rbac/01-audit-and-cuts.md
+index f73ef567f..7039f379a 100644
+--- a/docs/workouts/slice-1-auth-rbac/01-audit-and-cuts.md
++++ b/docs/workouts/slice-1-auth-rbac/01-audit-and-cuts.md
+@@ -260,6 +260,6 @@ Phase 3 (`KAN-408`) executes live end-to-end workout tests against real authenti
+    - Pre-seeded Domain Base: `dc=planetexpress,dc=com`
+-   - Pre-seeded Admin: `cn=admin,dc=planetexpress,dc=com` (Password: `<REDACTED_OLD>`)
++   - Pre-seeded Admin: `cn=admin,dc=planetexpress,dc=com` (Password: `<REDACTED>`)
+    - Pre-seeded Test Users:
+-     - `hermes` (UID: `hermes`, Password: `<REDACTED_OLD>`, Group: `bureaucrats`)
+-     - `fry` (UID: `fry`, Password: `<REDACTED_OLD>`, Group: `delivery`)
++     - `hermes` (UID: `hermes`, Password: `<REDACTED>`, Group: `bureaucrats`)
++     - `fry` (UID: `fry`, Password: `<REDACTED>`, Group: `delivery`)
+      - `leela` (UID: `leela`, Password: `leelapassword`, Group: `pilots`)
+@@ -270,3 +270,3 @@ Phase 3 (`KAN-408`) executes live end-to-end workout tests against real authenti
+    - Client ID: `kanban-app`
+-   - Client Secret: `<REDACTED_OLD>`
++   - Client Secret: `<REDACTED>`
+ 
+@@ -279,3 +279,3 @@ Phase 3 (`KAN-408`) executes live end-to-end workout tests against real authenti
+ ### 5.3 Non-Destructive Live Protection Invariant
+-- Under NO circumstance may tests or workouts run destructively against `https://<OLD_PREPROD_FQDN>` / `<OLD_LAN_IP>`. All workouts run in isolated local containers or dedicated test workspaces.
++- Under NO circumstance may tests or workouts run destructively against `https://<PREPROD_FQDN>` / `<LAN_IP>`. All workouts run in isolated local containers or dedicated test workspaces.
+ 
+diff --git a/docs/workouts/slice-1-auth-rbac/02-implemented-changes.md b/docs/workouts/slice-1-auth-rbac/02-implemented-changes.md
+index 8c2c27be0..efaaf4e57 100644
+--- a/docs/workouts/slice-1-auth-rbac/02-implemented-changes.md
++++ b/docs/workouts/slice-1-auth-rbac/02-implemented-changes.md
+@@ -143,3 +143,3 @@ docker run -d --name kanban-test-ldap \
+   -e LDAP_DOMAIN="planetexpress.com" \
+-  -e LDAP_ADMIN_PASSWORD="<REDACTED_OLD>" \
++  -e LDAP_ADMIN_PASSWORD="<REDACTED>" \
+   -e LDAP_TLS_VERIFY_CLIENT="never" \
+@@ -148,4 +148,4 @@ docker run -d --name kanban-test-ldap \
+ Pre-seed users:
+-- `hermes` (DN: `cn=hermes,ou=users,dc=planetexpress,dc=com`, Password: `<REDACTED_OLD>`, Group: `bureaucrats`)
+-- `fry` (DN: `cn=fry,ou=users,dc=planetexpress,dc=com`, Password: `<REDACTED_OLD>`, Group: `delivery`)
++- `hermes` (DN: `cn=hermes,ou=users,dc=planetexpress,dc=com`, Password: `<REDACTED>`, Group: `bureaucrats`)
++- `fry` (DN: `cn=fry,ou=users,dc=planetexpress,dc=com`, Password: `<REDACTED>`, Group: `delivery`)
+ 
+@@ -163,3 +163,3 @@ OIDC Configuration:
+ - Client ID: `kanban-app`
+-- Client Secret: `<REDACTED_OLD>`
++- Client Secret: `<REDACTED>`
+ - Issuer URL: `http://localhost:18080/realms/kanban-test`
+@@ -225,3 +225,3 @@ OIDC Configuration:
+ 
+-All workouts in Phase 3 MUST run strictly against local hermetic test fixtures or isolated companion containers. Do NOT execute destructive mutations against `https://<OLD_PREPROD_FQDN>` / `<OLD_LAN_IP>`. After workout completion, stop and prune companion containers:
++All workouts in Phase 3 MUST run strictly against local hermetic test fixtures or isolated companion containers. Do NOT execute destructive mutations against `https://<PREPROD_FQDN>` / `<LAN_IP>`. After workout completion, stop and prune companion containers:
+ ```bash
+diff --git a/docs/workouts/slice-1-auth-rbac/03-live-workout-report.md b/docs/workouts/slice-1-auth-rbac/03-live-workout-report.md
+index 6c64f2738..fd30620e5 100644
+--- a/docs/workouts/slice-1-auth-rbac/03-live-workout-report.md
++++ b/docs/workouts/slice-1-auth-rbac/03-live-workout-report.md
+@@ -18,3 +18,3 @@ Key results:
+ 3. **OIDC PKCE Login + Account Linking + Unverified Email Block (403):** Executed OIDC PKCE S256 login with verified email auto-provisioning and identity linking. Proved unverified email assertion (email_verified: false) is rejected with HTTP 403 EMAIL_NOT_VERIFIED.
+-4. **Custom RBAC Policy Builder & Capability Enforcement:** Created custom role "Quality Auditor Lead" (#10b981) granting issue:view and issue:comment. Philip J. Fry logged in: reading issue KAN-1 (HTTP 200 OK) and posting comment (HTTP 201 Created) succeeded; delete-preview (HTTP 403 INSUFFICIENT_CAPABILITY), deletion (HTTP 403 INSUFFICIENT_CAPABILITY), and administrative role creation (HTTP 403 FORBIDDEN) were strictly blocked.
++4. **Custom RBAC Policy Builder & Capability Enforcement:** Created custom role "Quality Auditor Lead" (#10b981) granting `issue:view` and `issue:comment`. Philip J. Fry logged in: reading issue KAN-1 (HTTP 200 OK) and posting comment (HTTP 201 Created) succeeded; delete-preview (HTTP 403 INSUFFICIENT_CAPABILITY), deletion (HTTP 403 INSUFFICIENT_CAPABILITY), and administrative role creation (HTTP 403 FORBIDDEN) were strictly blocked. Note: Fry also held the built-in `WORKSPACE_MEMBER` role binding, so his effective unioned `KAN-1` permissions still included `EDIT`, `TRANSITION`, `LINK`, and `issue:create` (see Security Audit Reconciliation below).
+ 5. **Zero-Mock Screenshots:** Captured all 11 multi-viewport screenshots across 5 standard viewports (1440x900 light/dark, 1024x768, 768x1024, 390x844) with 0 console errors, 0 page errors, and 0 server 5xx errors.
+@@ -41,3 +41,3 @@ Key results:
+ 
+-The following wire exchanges were recorded via httpx event hooks during live execution and scrubbed via `kanban.security.scrubber.scrub_text`. Full transcript is preserved in `docs/qa/KAN-408/workout-transcript.txt`.
++The following wire exchanges were recorded via httpx event hooks during live execution. An earlier revision of this report inaccurately stated that `kanban.security.scrubber.scrub_text` had automatically redacted the full transcript. In reality, while `KAN-963` hardened `kanban/security/scrubber.py` (evasion stripping, terminated OSC scanning, RFC 7617 Basic Auth checks, cookie header/KV guards, signed-URL parameter guards including `otpauth://` `?secret=`, env assignments, and push protection), `scrub_text` does not automatically redact structured JSON/header fields such as `password`, escaped `bind_dn_password`, `secret_base32`, JSON `secret` / `client_secret`, 6-digit TOTP `code`, MFA recovery codes, `X-Csrf-Token`, JSON `csrf_token`, `kb_del_*` confirmation tokens, or OAuth `code`/`state` query parameters. All of those values (plus internal host identifiers) were manually scrubbed to `<REDACTED>`, `<LAN_IP>`, `<HOST>`, and `<PREPROD_FQDN>` under `KAN-978`, and runtime scrubber coverage for the remaining structured fields requires dedicated follow-up hardening. Full scrubbed transcript is preserved in `docs/qa/KAN-408/workout-transcript.txt`.
+ 
+@@ -50,5 +50,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"username":"admin","password":"<REDACTED_OLD>"}
++{"username":"admin","password":"<REDACTED>"}
+ 
+@@ -56,5 +56,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"authenticated":true,"status":"mfa_required","challenge_id":"74fc2d31-2c8e-4e08-8bfa-cd9b1431b25f","methods":["webauthn","totp","recovery"],"preferred_method":"totp","session_id":"74fc2d31-2c8e-4e08-8bfa-cd9b1431b25f","aal_level":1,"mfa_pending":true,"csrf_token":"<REDACTED_OLD>"}
++{"authenticated":true,"status":"mfa_required","challenge_id":"74fc2d31-2c8e-4e08-8bfa-cd9b1431b25f","methods":["webauthn","totp","recovery"],"preferred_method":"totp","session_id":"74fc2d31-2c8e-4e08-8bfa-cd9b1431b25f","aal_level":1,"mfa_pending":true,"csrf_token":"<REDACTED>"}
+ ```
+@@ -66,3 +66,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -81,3 +81,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -87,5 +87,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"verified":true,"aal_level":2,"session_id":"01a215ce-59a5-73b7-bbf1-034566de14da","csrf_token":"<REDACTED_OLD>","credential_id":"01a215ce-5998-7b15-a0ba-3ec8183afdad","nickname":"Workout Admin Passkey","recovery_codes":["<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>"]}
++{"verified":true,"aal_level":2,"session_id":"01a215ce-59a5-73b7-bbf1-034566de14da","csrf_token":"<REDACTED>","credential_id":"01a215ce-5998-7b15-a0ba-3ec8183afdad","nickname":"Workout Admin Passkey","recovery_codes":["<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>"]}
+ ```
+@@ -96,3 +96,3 @@ POST /api/v1/auth/webauthn/authenticate/options HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -109,3 +109,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -115,5 +115,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"verified":true,"aal_level":2,"session_id":"01a215ce-59c1-7622-98cc-a76c46e6bccf","csrf_token":"<REDACTED_OLD>","credential_id":"01a215ce-5998-7b15-a0ba-3ec8183afdad"}
++{"verified":true,"aal_level":2,"session_id":"01a215ce-59c1-7622-98cc-a76c46e6bccf","csrf_token":"<REDACTED>","credential_id":"01a215ce-5998-7b15-a0ba-3ec8183afdad"}
+ ```
+@@ -124,3 +124,3 @@ POST /api/v1/auth/mfa/totp/enroll HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -129,3 +129,3 @@ Content-Type: application/json
+ 
+-{"otpauth_uri":"<REDACTED_OLD>","secret":"<REDACTED_OLD>","secret_base32":"<REDACTED_OLD>"}
++{"otpauth_uri":"<REDACTED>","secret":"<REDACTED>","secret_base32":"<REDACTED>"}
+ ```
+@@ -137,5 +137,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"code":"<REDACTED_OLD>","enrollment_id":"setup"}
++{"code":"<REDACTED>","enrollment_id":"setup"}
+ 
+@@ -143,5 +143,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"confirmed":true,"status":"enrolled","verified":true,"aal_level":2,"session_id":"01a215ce-59d2-72b4-b0a5-414f76f76306","csrf_token":"<REDACTED_OLD>","recovery_codes":["<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>"]}
++{"confirmed":true,"status":"enrolled","verified":true,"aal_level":2,"session_id":"01a215ce-59d2-72b4-b0a5-414f76f76306","csrf_token":"<REDACTED>","recovery_codes":["<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>"]}
+ ```
+@@ -153,5 +153,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"method":"recovery","code":"<REDACTED_OLD>"}
++{"method":"recovery","code":"<REDACTED>"}
+ 
+@@ -159,5 +159,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"verified":true,"status":"authenticated","aal_level":2,"session_id":"01a215ce-59e2-7c32-8f4b-5d22f70298f7","csrf_token":"<REDACTED_OLD>"}
++{"verified":true,"status":"authenticated","aal_level":2,"session_id":"01a215ce-59e2-7c32-8f4b-5d22f70298f7","csrf_token":"<REDACTED>"}
+ ```
+@@ -168,3 +168,3 @@ POST /api/v1/auth/mfa/recovery/regenerate HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -173,3 +173,3 @@ Content-Type: application/json
+ 
+-{"status":"enrolled","recovery_codes":["<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>"]}
++{"status":"enrolled","recovery_codes":["<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>"]}
+ ```
+@@ -180,3 +180,3 @@ POST /api/v1/admin/auth-cards/local-admin/disable HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -195,5 +195,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"LDAP","slug":"untrusted-ca-ldap","display_name":"Untrusted CA LDAP","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIICwjCCAaqgAwIBAgICJw8wDQYJKoZIhvcNAQELBQAwJDEiMCAGA1UEAwwZVW50\ncnVzdGVkIFdvcmtvdXQgUm9vdCBDQTAeFw0yNjExMjYwMjAyNTRaFw0yNjExMjcw\nMzAyNTRaMCQxIjAgBgNVBAMMGVVudHJ1c3RlZCBXb3Jrb3V0IFJvb3QgQ0EwggEi\nMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDf7YKa0e+pSjVm4VjnoUUCiNgV\njQBHkJFKBTdi3ldUnhNPksvWG+DcLHwhiqydIOTQd347nyueBaRMrsOzbreUtv/m\nvfod5/1DSFzSUlbTrRCbOvPLyu8AWU1FICYVHvWfRuObMopqaESXRkQC7TGrKyQk\nKszmN0txv7zXm3SiMAUBC4OCGkNsBhwfo6UYOhGRwAzTUWfSfx42RAyWtI1J8kRG\nNwIxLITr69O6aeC6mVBcRv/TF9zgk2CduqIW6VRUuElLT8FmqaLNpg75AtJp2vGC\nPaTQ1yCQj1XoPLOPRePKm6r3NZpHTRSckZZe7vocPtrIUPbPQBu4Ztl/wqxXAgMB\nAAEwDQYJKoZIhvcNAQELBQADggEBACXPAii5knqvkEbMVI184o8WnbtXtU/mlnXB\nsiPuF3Rl+5zhaYQSMCXGnk3YxuwIrkkhnSTctV/faKKkH5125+2lH/Qw4g/fKlsv\nw2x4Rtzmf32cq7S4dzF6x8KPIcLqLSVa5VXnDMRAc5ugj1vBRn+A06/mKGhzLeuS\n55m8y5rqX//gC7+yQ+1h5GSGCDFXkBMKV8s71nACsZauY4tZYWfoqMgrTHBDL72c\n6KcbWc7heYZxnXOKiu0RSd0l2Qk3/RtfdR9ow8Ms7Nurn54r8tzy9IzhTEinUYF9\nelHEnQkja/Hvg0UcT8ZTXK3ZNNJyfDaRI5eKAljSZXWx/13CxOc=\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED_OLD>\"}"}
++{"provider_kind":"LDAP","slug":"untrusted-ca-ldap","display_name":"Untrusted CA LDAP","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIICwjCCAaqgAwIBAgICJw8wDQYJKoZIhvcNAQELBQAwJDEiMCAGA1UEAwwZVW50\ncnVzdGVkIFdvcmtvdXQgUm9vdCBDQTAeFw0yNjExMjYwMjAyNTRaFw0yNjExMjcw\nMzAyNTRaMCQxIjAgBgNVBAMMGVVudHJ1c3RlZCBXb3Jrb3V0IFJvb3QgQ0EwggEi\nMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDf7YKa0e+pSjVm4VjnoUUCiNgV\njQBHkJFKBTdi3ldUnhNPksvWG+DcLHwhiqydIOTQd347nyueBaRMrsOzbreUtv/m\nvfod5/1DSFzSUlbTrRCbOvPLyu8AWU1FICYVHvWfRuObMopqaESXRkQC7TGrKyQk\nKszmN0txv7zXm3SiMAUBC4OCGkNsBhwfo6UYOhGRwAzTUWfSfx42RAyWtI1J8kRG\nNwIxLITr69O6aeC6mVBcRv/TF9zgk2CduqIW6VRUuElLT8FmqaLNpg75AtJp2vGC\nPaTQ1yCQj1XoPLOPRePKm6r3NZpHTRSckZZe7vocPtrIUPbPQBu4Ztl/wqxXAgMB\nAAEwDQYJKoZIhvcNAQELBQADggEBACXPAii5knqvkEbMVI184o8WnbtXtU/mlnXB\nsiPuF3Rl+5zhaYQSMCXGnk3YxuwIrkkhnSTctV/faKKkH5125+2lH/Qw4g/fKlsv\nw2x4Rtzmf32cq7S4dzF6x8KPIcLqLSVa5VXnDMRAc5ugj1vBRn+A06/mKGhzLeuS\n55m8y5rqX//gC7+yQ+1h5GSGCDFXkBMKV8s71nACsZauY4tZYWfoqMgrTHBDL72c\n6KcbWc7heYZxnXOKiu0RSd0l2Qk3/RtfdR9ow8Ms7Nurn54r8tzy9IzhTEinUYF9\nelHEnQkja/Hvg0UcT8ZTXK3ZNNJyfDaRI5eKAljSZXWx/13CxOc=\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
+ 
+@@ -210,5 +210,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"LDAP","slug":"starttls-ldap","display_name":"Planet Express StartTLS","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldap://127.0.0.1:10389","transport_mode":"starttls","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED_OLD>\"}"}
++{"provider_kind":"LDAP","slug":"starttls-ldap","display_name":"Planet Express StartTLS","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldap://127.0.0.1:10389","transport_mode":"starttls","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
+ 
+@@ -225,5 +225,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"LDAP","slug":"bad-ldap","display_name":"Bad LDAP","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED_OLD>\"}"}
++{"provider_kind":"LDAP","slug":"bad-ldap","display_name":"Bad LDAP","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
+ 
+@@ -240,5 +240,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"LDAP","slug":"planetexpress-ldap","display_name":"Planet Express LDAPS","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["ccd5ab3c8a309659c8dbb48d7e0302dcebbed3cf99e96c5954e1fbc96ffd0557"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}},"secret":"{\"bind_dn_password\": \"<REDACTED_OLD>\"}"}
++{"provider_kind":"LDAP","slug":"planetexpress-ldap","display_name":"Planet Express LDAPS","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["ccd5ab3c8a309659c8dbb48d7e0302dcebbed3cf99e96c5954e1fbc96ffd0557"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
+ 
+@@ -255,5 +255,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"LDAP","slug":"planetexpress-ldap","display_name":"Planet Express LDAPS","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["ccd5ab3c8a309659c8dbb48d7e0302dcebbed3cf99e96c5954e1fbc96ffd0557"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}},"secret":"{\"bind_dn_password\": \"<REDACTED_OLD>\"}"}
++{"provider_kind":"LDAP","slug":"planetexpress-ldap","display_name":"Planet Express LDAPS","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["ccd5ab3c8a309659c8dbb48d7e0302dcebbed3cf99e96c5954e1fbc96ffd0557"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
+ 
+@@ -270,5 +270,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"username":"hermes","password":"<REDACTED_OLD>"}
++{"username":"hermes","password":"<REDACTED>"}
+ 
+@@ -276,5 +276,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"status":"authenticated","card_id":"04c48c74-cd94-4890-92c5-f44cfaf1a421","subject":"01a21408-0001-7000-8000-000000000001","email":"hermes@planetexpress.com","display_name":"Hermes Conrad","groups":["Delivery Subteam"],"principal_id":"01a215ce-5aec-7f06-aa61-7be457a58634","workspace_id":"01931000-0000-7000-8000-000000000001","aal_level":1,"session_id":"c45fb0e3-ec35-4a2d-9f9c-100352ab7ec6","csrf_token":"<REDACTED_OLD>"}
++{"status":"authenticated","card_id":"04c48c74-cd94-4890-92c5-f44cfaf1a421","subject":"01a21408-0001-7000-8000-000000000001","email":"hermes@planetexpress.com","display_name":"Hermes Conrad","groups":["Delivery Subteam"],"principal_id":"01a215ce-5aec-7f06-aa61-7be457a58634","workspace_id":"01931000-0000-7000-8000-000000000001","aal_level":1,"session_id":"c45fb0e3-ec35-4a2d-9f9c-100352ab7ec6","csrf_token":"<REDACTED>"}
+ ```
+@@ -286,3 +286,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -301,5 +301,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"method":"recovery","code":"<REDACTED_OLD>"}
++{"method":"recovery","code":"<REDACTED>"}
+ 
+@@ -307,5 +307,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"verified":true,"status":"authenticated","aal_level":2,"session_id":"01a215ce-5b72-755e-98c4-0f31814e6b2e","csrf_token":"<REDACTED_OLD>"}
++{"verified":true,"status":"authenticated","aal_level":2,"session_id":"01a215ce-5b72-755e-98c4-0f31814e6b2e","csrf_token":"<REDACTED>"}
+ ```
+@@ -317,3 +317,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -334,5 +334,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"OIDC","slug":"test-oidc","display_name":"Test OIDC IdP","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"OIDC","issuer":"https://127.0.0.1:18081","client_id":"kanban-test","client_auth":"client_secret_basic","scopes":["openid","profile","email"],"allowed_algs":["RS256"]},"secret":"<REDACTED_OLD>"}
++{"provider_kind":"OIDC","slug":"test-oidc","display_name":"Test OIDC IdP","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"OIDC","issuer":"https://127.0.0.1:18081","client_id":"kanban-test","client_auth":"client_secret_basic","scopes":["openid","profile","email"],"allowed_algs":["RS256"]},"secret":"<REDACTED>"}
+ 
+@@ -346,3 +346,3 @@ Content-Type: application/json
+ ```http
+-GET /api/v1/auth/oidc/test-oidc/callback?code=<REDACTED_OLD>&state=<REDACTED_OLD> HTTP/1.1
++GET /api/v1/auth/oidc/test-oidc/callback?code=<REDACTED>&state=<REDACTED> HTTP/1.1
+ Host: 127.0.0.1:18408
+@@ -351,3 +351,3 @@ HTTP/1.1 302 Found
+ Location: /
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ ```
+@@ -356,3 +356,3 @@ Set-Cookie: [REDACTED:COOKIE]
+ ```http
+-GET /api/v1/auth/oidc/test-oidc/callback?code=<REDACTED_OLD>&state=<REDACTED_OLD> HTTP/1.1
++GET /api/v1/auth/oidc/test-oidc/callback?code=<REDACTED>&state=<REDACTED> HTTP/1.1
+ Host: 127.0.0.1:18408
+@@ -372,3 +372,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -387,3 +387,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -402,3 +402,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -417,3 +417,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -433,5 +433,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"username":"fry","password":"<REDACTED_OLD>"}
++{"username":"fry","password":"<REDACTED>"}
+ 
+@@ -439,5 +439,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"authenticated":true,"status":"authenticated","challenge_id":"08f89d2a-22be-4517-a24b-59246662ebd2","methods":["webauthn","totp","recovery"],"preferred_method":"totp","session_id":"08f89d2a-22be-4517-a24b-59246662ebd2","aal_level":1,"mfa_pending":false,"csrf_token":"<REDACTED_OLD>"}
++{"authenticated":true,"status":"authenticated","challenge_id":"08f89d2a-22be-4517-a24b-59246662ebd2","methods":["webauthn","totp","recovery"],"preferred_method":"totp","session_id":"08f89d2a-22be-4517-a24b-59246662ebd2","aal_level":1,"mfa_pending":false,"csrf_token":"<REDACTED>"}
+ ```
+@@ -448,3 +448,3 @@ GET /api/v1/auth/me HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -460,3 +460,3 @@ GET /api/v1/issues/KAN-1 HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -473,3 +473,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -488,3 +488,3 @@ GET /api/v1/issues/KAN-1/delete-preview HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -500,3 +500,3 @@ DELETE /api/v1/issues/KAN-1 HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ Kb-Blast-Hash: 0000000000000000000000000000000000000000000000000000000000000000
+@@ -514,3 +514,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -607,2 +607,19 @@ Zero temporary companion containers or orphaned processes remain running. Ports
+ 
++### Security Audit Reconciliation & Follow-Ups (`SEC-SECDOCS-005` / `KAN-978`)
++
++1. **Transcript Redaction Accuracy & `KAN-963` Cross-Reference:**
++   - The original `KAN-408` report committed unredacted synthetic workout credentials (`password`, escaped `bind_dn_password`, `__Host-kb_session`/`kb_session`, `__Host-kb_csrf`/`kb_csrf`/`X-Csrf-Token`/JSON `csrf_token`, `otpauth://` URI + Base32 TOTP seed + 6-digit code, all 32 MFA recovery codes and prefix sample, OIDC `secret`, and OAuth `code`/`state`). Those values are now replaced with `<REDACTED>` under `KAN-978`.
++   - `KAN-963` hardened `kanban/security/scrubber.py` and `kanban/security/push_protection.py` for cookie headers/KV pairs, evasion stripping, signed URLs (including `otpauth://` `?secret=`), RFC 7617 Basic Auth, and uppercase env assignments. Structured JSON/header credentials listed above remain outside `scrub_text`'s automatic rules and should be tracked in a dedicated runtime scrubber ticket if automatic transcript scrubbing of structured HTTP bodies is required.
++2. **Fry `WORKSPACE_MEMBER` RBAC Reconciliation:**
++   - Workout 4 claimed `Quality Auditor Lead` (`issue:view`, `issue:comment`) proved read-only/comment-only restriction, but the captured `GET /api/v1/issues/KAN-1` response shows Fry holding `capabilities: ["VIEW","COMMENT","EDIT","TRANSITION","LINK"]` and `issue_permissions` including `issue:create`, `issue:link`, `issue:move_rank`, `issue:transition`, and `issue:copy`.
++   - Root cause in code: Fry already held the built-in `WORKSPACE_MEMBER` binding. `_RBAC_ROLE_CAPABILITY_MAP["WORKSPACE_MEMBER"]` (`kanban/security/access_manifest.py:323-330`) grants `VIEW | COMMENT | EDIT | TRANSITION | LINK`, and `DEFAULT_BUILTIN_ROLE_PERMISSIONS["WORKSPACE_MEMBER"]` (`kanban/security/granular_permissions.py:149-160,292-294`) unions `issue:create`, `issue:view`, `issue:comment`, `issue:transition`, `issue:move_rank`, `issue:link`, `issue:copy`, and `FIELD_PERMISSIONS` with any custom role `ALLOW` grants. Only `DELETE`, `SHARE`, and `ADMIN` were absent, explaining the HTTP `403` responses on delete-preview, delete, and admin role creation.
++3. **Runtime Verification Follow-Ups:**
++   - **Cookie `Secure` Flag Guard (`kanban/auth/sessions/cookies.py:369-388`):** `allow_insecure_http_cookies` fails closed when `deployment_mode == "production"` unless `KB_ALLOW_INSECURE_HTTP_COOKIES=1` (`opt_in is True`) is explicitly set. Verify production deployments never enable `opt_in=True` on plain HTTP.
++   - **WebAuthn User Verification (`kanban/auth/mfa/webauthn.py:251,323,378,458,668`, `kanban/api/v1/auth_webauthn.py:397-415`):** `WebAuthnService` defaults to `UserVerificationRequirement.REQUIRED` / `require_user_verification=True`, and `_resolve_uv_policy` enforces `REQUIRED` for admins (and for all users when `webauthn_allow_non_admin_up_only` is `False`), while returning `PREFERRED` / `False` for non-admins when `webauthn_allow_non_admin_up_only` defaults to `True`. Verify intended non-admin UV posture during runtime audits.
++   - **Custom-Role Clamping (`kanban/security/permissions.py` / `KAN-968`):** Verify custom role permission assignment enforces tier clamping so non-admin roles cannot escalate beyond their target scope tier or bypass built-in admin boundaries (tracked under `KAN-968`).
++4. **Git History Purge (`git filter-repo`) - Operator Decision:**
++   - Scrubbing working-tree files does not remove old workout fixture credentials or internal host literals from historical commits (or from historical QA patches). Executing `git filter-repo` to rewrite Git history and coordinate force-pushes across remotes/mirrors is explicitly an **operator decision** and was not performed under `KAN-978`.
++
++---
++
+ ### Phase 4 Handoff Directives
+diff --git a/docs/workouts/slice-1-auth-rbac/workout-results.json b/docs/workouts/slice-1-auth-rbac/workout-results.json
+index 1a1379495..a56a05943 100644
+--- a/docs/workouts/slice-1-auth-rbac/workout-results.json
++++ b/docs/workouts/slice-1-auth-rbac/workout-results.json
+@@ -25,3 +25,3 @@
+       "count": 10,
+-      "code_sample_format": "<REDACTED_OLD>",
++      "code_sample_format": "<REDACTED>",
+       "stepup_status": 200,
+@@ -103,2 +103,2 @@
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/workouts/slice-1-auth-rbac/workout-transcript.txt b/docs/workouts/slice-1-auth-rbac/workout-transcript.txt
+index cf4be876a..a6ded499e 100644
+--- a/docs/workouts/slice-1-auth-rbac/workout-transcript.txt
++++ b/docs/workouts/slice-1-auth-rbac/workout-transcript.txt
+@@ -5,5 +5,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"authenticated":false,"principal_id":null,"workspace_id":null,"session_id":null,"aal_level":0,"mfa_pending":false,"csrf_token":"<REDACTED_OLD>","idle_expires_at":null,"absolute_expires_at":null,"remember_me":false,"aal2_active":false,"aal2_expires_at":null}
++{"authenticated":false,"principal_id":null,"workspace_id":null,"session_id":null,"aal_level":0,"mfa_pending":false,"csrf_token":"<REDACTED>","idle_expires_at":null,"absolute_expires_at":null,"remember_me":false,"aal2_active":false,"aal2_expires_at":null}
+ 
+@@ -14,5 +14,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"username":"admin","password":"<REDACTED_OLD>"}
++{"username":"admin","password":"<REDACTED>"}
+ 
+@@ -20,5 +20,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"authenticated":true,"status":"mfa_required","challenge_id":"809d7992-63ff-433e-9c6c-ad4db1ae8482","methods":["webauthn","totp","recovery"],"preferred_method":"totp","session_id":"809d7992-63ff-433e-9c6c-ad4db1ae8482","aal_level":1,"mfa_pending":true,"csrf_token":"<REDACTED_OLD>"}
++{"authenticated":true,"status":"mfa_required","challenge_id":"809d7992-63ff-433e-9c6c-ad4db1ae8482","methods":["webauthn","totp","recovery"],"preferred_method":"totp","session_id":"809d7992-63ff-433e-9c6c-ad4db1ae8482","aal_level":1,"mfa_pending":true,"csrf_token":"<REDACTED>"}
+ 
+@@ -29,3 +29,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -43,3 +43,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -49,5 +49,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"verified":true,"aal_level":2,"session_id":"01a21595-e47e-7f40-98a9-d03445b4888e","csrf_token":"<REDACTED_OLD>","credential_id":"01a21595-e470-7361-a9a6-d8f695111ba2","nickname":"Workout Admin Passkey","recovery_codes":["<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>"]}
++{"verified":true,"aal_level":2,"session_id":"01a21595-e47e-7f40-98a9-d03445b4888e","csrf_token":"<REDACTED>","credential_id":"01a21595-e470-7361-a9a6-d8f695111ba2","nickname":"Workout Admin Passkey","recovery_codes":["<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>"]}
+ 
+@@ -57,3 +57,3 @@ POST /api/v1/auth/webauthn/authenticate/options HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -69,3 +69,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -75,5 +75,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"verified":true,"aal_level":2,"session_id":"01a21595-e49b-7f4f-9b6b-c80f63c313d4","csrf_token":"<REDACTED_OLD>","credential_id":"01a21595-e470-7361-a9a6-d8f695111ba2"}
++{"verified":true,"aal_level":2,"session_id":"01a21595-e49b-7f4f-9b6b-c80f63c313d4","csrf_token":"<REDACTED>","credential_id":"01a21595-e470-7361-a9a6-d8f695111ba2"}
+ 
+@@ -83,3 +83,3 @@ POST /api/v1/auth/mfa/totp/enroll HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -88,3 +88,3 @@ Content-Type: application/json
+ 
+-{"otpauth_uri":"<REDACTED_OLD>","secret":"<REDACTED_OLD>","secret_base32":"<REDACTED_OLD>"}
++{"otpauth_uri":"<REDACTED>","secret":"<REDACTED>","secret_base32":"<REDACTED>"}
+ 
+@@ -95,5 +95,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"code":"<REDACTED_OLD>","enrollment_id":"setup"}
++{"code":"<REDACTED>","enrollment_id":"setup"}
+ 
+@@ -101,5 +101,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"confirmed":true,"status":"enrolled","verified":true,"aal_level":2,"session_id":"01a21595-e4ae-7d33-97cf-2b127acfb3e7","csrf_token":"<REDACTED_OLD>","recovery_codes":["<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>"]}
++{"confirmed":true,"status":"enrolled","verified":true,"aal_level":2,"session_id":"01a21595-e4ae-7d33-97cf-2b127acfb3e7","csrf_token":"<REDACTED>","recovery_codes":["<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>"]}
+ 
+@@ -110,5 +110,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"method":"recovery","code":"<REDACTED_OLD>"}
++{"method":"recovery","code":"<REDACTED>"}
+ 
+@@ -116,5 +116,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"verified":true,"status":"authenticated","aal_level":2,"session_id":"01a21595-e4bd-7b10-b571-151d8c090076","csrf_token":"<REDACTED_OLD>"}
++{"verified":true,"status":"authenticated","aal_level":2,"session_id":"01a21595-e4bd-7b10-b571-151d8c090076","csrf_token":"<REDACTED>"}
+ 
+@@ -124,3 +124,3 @@ POST /api/v1/auth/mfa/recovery/regenerate HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -129,3 +129,3 @@ Content-Type: application/json
+ 
+-{"status":"enrolled","recovery_codes":["<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>","<REDACTED_OLD>"]}
++{"status":"enrolled","recovery_codes":["<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>"]}
+ 
+@@ -135,3 +135,3 @@ POST /api/v1/admin/auth-cards/local-admin/disable HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -147,5 +147,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"LDAP","slug":"untrusted-ca-ldap","display_name":"Untrusted CA LDAP","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIICwjCCAaqgAwIBAgICJw8wDQYJKoZIhvcNAQELBQAwJDEiMCAGA1UEAwwZVW50\ncnVzdGVkIFdvcmtvdXQgUm9vdCBDQTAeFw0yNjExMjYwMTAxMTRaFw0yNjExMjcw\nMjAxMTRaMCQxIjAgBgNVBAMMGVVudHJ1c3RlZCBXb3Jrb3V0IFJvb3QgQ0EwggEi\nMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDYWjLRDjze+bTKEniFMh+OCW+A\nTKXWSbK6KKdoIRJn5/Hm7i6qZ8olXVut0Yu/EZoAm7pAdXFOuTkblDW3tGTbC+qb\nEIZRSJQs8xn/XA3OeQqBxhGbBAQ60MrRQYwJeTjlz3beLhn+8ykzmRWa8c6PlNjv\noRQ7tsS7mdEaxRKT7s2NWOYQeuTHO9TNqBQhLJIYtezorUzHKKCOKih38EZtwLJl\n1IDKlkZ/wTxji2PjPbnDB9peWlJtAYUWkPvwoVWr1wl6KlA5+lDytf9CV/ZZCxsb\ne5xIGxmoRMgf3fBJkQATfsPK9xKqLWbtxnGVjtK3hSPjypo3W3nCRxPqrlHXAgMB\nAAEwDQYJKoZIhvcNAQELBQADggEBAIt2YBAIqQPk9cOVK1QUfFGMUujlpozqIgxW\nOquOP3aSLG7OFh/smxZZ02VOVq1NFok0fAx+P90HkFZ15LzgXqYgfMCJyMirOSPu\nSdA95Yqap8MbjBmnwOVSz662DtMgpGFzQypMg/dxlFXVoNnx3cuhMGoa4lddDKBE\nzjesEmaSBVDJ/xLwNvfn7h28l4ThUByWRpDFM6Nn3bxn3e+tTtRjmg03CMmMrZ7x\nOI4LFpo5qkfifShA+Gis+rJ3YtNzXF56ZRoyGLqhuAA0ofhA4CZB07Y759Ip55Io\nxRGvYzyioCVkMtHIHcbQuedyblBM4THTNnCn+yOhaXlRkBZRpMk=\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED_OLD>\"}"}
++{"provider_kind":"LDAP","slug":"untrusted-ca-ldap","display_name":"Untrusted CA LDAP","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIICwjCCAaqgAwIBAgICJw8wDQYJKoZIhvcNAQELBQAwJDEiMCAGA1UEAwwZVW50\ncnVzdGVkIFdvcmtvdXQgUm9vdCBDQTAeFw0yNjExMjYwMTAxMTRaFw0yNjExMjcw\nMjAxMTRaMCQxIjAgBgNVBAMMGVVudHJ1c3RlZCBXb3Jrb3V0IFJvb3QgQ0EwggEi\nMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDYWjLRDjze+bTKEniFMh+OCW+A\nTKXWSbK6KKdoIRJn5/Hm7i6qZ8olXVut0Yu/EZoAm7pAdXFOuTkblDW3tGTbC+qb\nEIZRSJQs8xn/XA3OeQqBxhGbBAQ60MrRQYwJeTjlz3beLhn+8ykzmRWa8c6PlNjv\noRQ7tsS7mdEaxRKT7s2NWOYQeuTHO9TNqBQhLJIYtezorUzHKKCOKih38EZtwLJl\n1IDKlkZ/wTxji2PjPbnDB9peWlJtAYUWkPvwoVWr1wl6KlA5+lDytf9CV/ZZCxsb\ne5xIGxmoRMgf3fBJkQATfsPK9xKqLWbtxnGVjtK3hSPjypo3W3nCRxPqrlHXAgMB\nAAEwDQYJKoZIhvcNAQELBQADggEBAIt2YBAIqQPk9cOVK1QUfFGMUujlpozqIgxW\nOquOP3aSLG7OFh/smxZZ02VOVq1NFok0fAx+P90HkFZ15LzgXqYgfMCJyMirOSPu\nSdA95Yqap8MbjBmnwOVSz662DtMgpGFzQypMg/dxlFXVoNnx3cuhMGoa4lddDKBE\nzjesEmaSBVDJ/xLwNvfn7h28l4ThUByWRpDFM6Nn3bxn3e+tTtRjmg03CMmMrZ7x\nOI4LFpo5qkfifShA+Gis+rJ3YtNzXF56ZRoyGLqhuAA0ofhA4CZB07Y759Ip55Io\nxRGvYzyioCVkMtHIHcbQuedyblBM4THTNnCn+yOhaXlRkBZRpMk=\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
+ 
+@@ -161,5 +161,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"LDAP","slug":"starttls-ldap","display_name":"Planet Express StartTLS","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldap://127.0.0.1:10389","transport_mode":"starttls","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAxMDExM1oXDTI2MTIwMzAyMDEx\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBAMJ4MEbrpZSU5HEXUurb9IbSjdikjLnfBZV4\nT9wCupGHlyW48dUS6TOA4lKN0EGwvOAHePdSiN9zrTpxODE7PKj25UxK4vLhCA20\nSYuPtP5b0ZohrhbaQ8zZQTJLxk/ZSeKB6ocVCZAv4PngVkREYt+1x0ZYyAzAsuNS\nCq1h8RpQiSPpFR7c2FQdPcq0upmdmDiiBnMyoancFW1xP/XZkYNtX/SwNMnYEpJt\nwi6GAuwS9fDPQXgs4txe6ezHH+099AJpNUZyERyL+Hw6yit7L61wH7qIawLze0Mm\nlQ3e5rEpsGeDJ5m1/y2xgtLlHrj5KlksZDXr330TGWPNC/nPpTsCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAc8NVOBTHhPcgxXWE\n9c9aCT+mgxijGGFuznicswaokRVNRpwb2ft5gaFll0UTYYG0C2hV8mlm1HJQS+Zd\n8l6Kb66brfpv0g3a0TIbnnGI2hFn+OlxZcBRt7zPMJq5aZPD40J7TxedeL8DmdyF\nMWTcmzUbGeMHT733jkGILy/Tq45gbDU3j3AYDtovzqfdWa+iR3fUd0eFJgbdql+H\nl5/rz0G4nFfmzr1It4lAV67CSzdL8Z+kk1UC4B3WbW2jjRuU/MGCstFZjX6wL1UK\n+v9GYYqGAY/26PuYQt8bVwZIy+e7iW1vb1bOq6esisFJPPEzKelQx/I04KBBzbq7\naFg17w==\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED_OLD>\"}"}
++{"provider_kind":"LDAP","slug":"starttls-ldap","display_name":"Planet Express StartTLS","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldap://127.0.0.1:10389","transport_mode":"starttls","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAxMDExM1oXDTI2MTIwMzAyMDEx\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBAMJ4MEbrpZSU5HEXUurb9IbSjdikjLnfBZV4\nT9wCupGHlyW48dUS6TOA4lKN0EGwvOAHePdSiN9zrTpxODE7PKj25UxK4vLhCA20\nSYuPtP5b0ZohrhbaQ8zZQTJLxk/ZSeKB6ocVCZAv4PngVkREYt+1x0ZYyAzAsuNS\nCq1h8RpQiSPpFR7c2FQdPcq0upmdmDiiBnMyoancFW1xP/XZkYNtX/SwNMnYEpJt\nwi6GAuwS9fDPQXgs4txe6ezHH+099AJpNUZyERyL+Hw6yit7L61wH7qIawLze0Mm\nlQ3e5rEpsGeDJ5m1/y2xgtLlHrj5KlksZDXr330TGWPNC/nPpTsCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAc8NVOBTHhPcgxXWE\n9c9aCT+mgxijGGFuznicswaokRVNRpwb2ft5gaFll0UTYYG0C2hV8mlm1HJQS+Zd\n8l6Kb66brfpv0g3a0TIbnnGI2hFn+OlxZcBRt7zPMJq5aZPD40J7TxedeL8DmdyF\nMWTcmzUbGeMHT733jkGILy/Tq45gbDU3j3AYDtovzqfdWa+iR3fUd0eFJgbdql+H\nl5/rz0G4nFfmzr1It4lAV67CSzdL8Z+kk1UC4B3WbW2jjRuU/MGCstFZjX6wL1UK\n+v9GYYqGAY/26PuYQt8bVwZIy+e7iW1vb1bOq6esisFJPPEzKelQx/I04KBBzbq7\naFg17w==\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
+ 
+@@ -175,5 +175,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"LDAP","slug":"bad-ldap","display_name":"Bad LDAP","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAxMDExM1oXDTI2MTIwMzAyMDEx\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBAMJ4MEbrpZSU5HEXUurb9IbSjdikjLnfBZV4\nT9wCupGHlyW48dUS6TOA4lKN0EGwvOAHePdSiN9zrTpxODE7PKj25UxK4vLhCA20\nSYuPtP5b0ZohrhbaQ8zZQTJLxk/ZSeKB6ocVCZAv4PngVkREYt+1x0ZYyAzAsuNS\nCq1h8RpQiSPpFR7c2FQdPcq0upmdmDiiBnMyoancFW1xP/XZkYNtX/SwNMnYEpJt\nwi6GAuwS9fDPQXgs4txe6ezHH+099AJpNUZyERyL+Hw6yit7L61wH7qIawLze0Mm\nlQ3e5rEpsGeDJ5m1/y2xgtLlHrj5KlksZDXr330TGWPNC/nPpTsCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAc8NVOBTHhPcgxXWE\n9c9aCT+mgxijGGFuznicswaokRVNRpwb2ft5gaFll0UTYYG0C2hV8mlm1HJQS+Zd\n8l6Kb66brfpv0g3a0TIbnnGI2hFn+OlxZcBRt7zPMJq5aZPD40J7TxedeL8DmdyF\nMWTcmzUbGeMHT733jkGILy/Tq45gbDU3j3AYDtovzqfdWa+iR3fUd0eFJgbdql+H\nl5/rz0G4nFfmzr1It4lAV67CSzdL8Z+kk1UC4B3WbW2jjRuU/MGCstFZjX6wL1UK\n+v9GYYqGAY/26PuYQt8bVwZIy+e7iW1vb1bOq6esisFJPPEzKelQx/I04KBBzbq7\naFg17w==\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED_OLD>\"}"}
++{"provider_kind":"LDAP","slug":"bad-ldap","display_name":"Bad LDAP","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAxMDExM1oXDTI2MTIwMzAyMDEx\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBAMJ4MEbrpZSU5HEXUurb9IbSjdikjLnfBZV4\nT9wCupGHlyW48dUS6TOA4lKN0EGwvOAHePdSiN9zrTpxODE7PKj25UxK4vLhCA20\nSYuPtP5b0ZohrhbaQ8zZQTJLxk/ZSeKB6ocVCZAv4PngVkREYt+1x0ZYyAzAsuNS\nCq1h8RpQiSPpFR7c2FQdPcq0upmdmDiiBnMyoancFW1xP/XZkYNtX/SwNMnYEpJt\nwi6GAuwS9fDPQXgs4txe6ezHH+099AJpNUZyERyL+Hw6yit7L61wH7qIawLze0Mm\nlQ3e5rEpsGeDJ5m1/y2xgtLlHrj5KlksZDXr330TGWPNC/nPpTsCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAc8NVOBTHhPcgxXWE\n9c9aCT+mgxijGGFuznicswaokRVNRpwb2ft5gaFll0UTYYG0C2hV8mlm1HJQS+Zd\n8l6Kb66brfpv0g3a0TIbnnGI2hFn+OlxZcBRt7zPMJq5aZPD40J7TxedeL8DmdyF\nMWTcmzUbGeMHT733jkGILy/Tq45gbDU3j3AYDtovzqfdWa+iR3fUd0eFJgbdql+H\nl5/rz0G4nFfmzr1It4lAV67CSzdL8Z+kk1UC4B3WbW2jjRuU/MGCstFZjX6wL1UK\n+v9GYYqGAY/26PuYQt8bVwZIy+e7iW1vb1bOq6esisFJPPEzKelQx/I04KBBzbq7\naFg17w==\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
+ 
+@@ -189,5 +189,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"LDAP","slug":"planetexpress-ldap","display_name":"Planet Express LDAPS","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAxMDExM1oXDTI2MTIwMzAyMDEx\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBAMJ4MEbrpZSU5HEXUurb9IbSjdikjLnfBZV4\nT9wCupGHlyW48dUS6TOA4lKN0EGwvOAHePdSiN9zrTpxODE7PKj25UxK4vLhCA20\nSYuPtP5b0ZohrhbaQ8zZQTJLxk/ZSeKB6ocVCZAv4PngVkREYt+1x0ZYyAzAsuNS\nCq1h8RpQiSPpFR7c2FQdPcq0upmdmDiiBnMyoancFW1xP/XZkYNtX/SwNMnYEpJt\nwi6GAuwS9fDPQXgs4txe6ezHH+099AJpNUZyERyL+Hw6yit7L61wH7qIawLze0Mm\nlQ3e5rEpsGeDJ5m1/y2xgtLlHrj5KlksZDXr330TGWPNC/nPpTsCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAc8NVOBTHhPcgxXWE\n9c9aCT+mgxijGGFuznicswaokRVNRpwb2ft5gaFll0UTYYG0C2hV8mlm1HJQS+Zd\n8l6Kb66brfpv0g3a0TIbnnGI2hFn+OlxZcBRt7zPMJq5aZPD40J7TxedeL8DmdyF\nMWTcmzUbGeMHT733jkGILy/Tq45gbDU3j3AYDtovzqfdWa+iR3fUd0eFJgbdql+H\nl5/rz0G4nFfmzr1It4lAV67CSzdL8Z+kk1UC4B3WbW2jjRuU/MGCstFZjX6wL1UK\n+v9GYYqGAY/26PuYQt8bVwZIy+e7iW1vb1bOq6esisFJPPEzKelQx/I04KBBzbq7\naFg17w==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["2ae1582f4173441ddca194b19e2dcf79c1c195e2b5b0a69f5689364886ac4ee3"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}},"secret":"{\"bind_dn_password\": \"<REDACTED_OLD>\"}"}
++{"provider_kind":"LDAP","slug":"planetexpress-ldap","display_name":"Planet Express LDAPS","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAxMDExM1oXDTI2MTIwMzAyMDEx\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBAMJ4MEbrpZSU5HEXUurb9IbSjdikjLnfBZV4\nT9wCupGHlyW48dUS6TOA4lKN0EGwvOAHePdSiN9zrTpxODE7PKj25UxK4vLhCA20\nSYuPtP5b0ZohrhbaQ8zZQTJLxk/ZSeKB6ocVCZAv4PngVkREYt+1x0ZYyAzAsuNS\nCq1h8RpQiSPpFR7c2FQdPcq0upmdmDiiBnMyoancFW1xP/XZkYNtX/SwNMnYEpJt\nwi6GAuwS9fDPQXgs4txe6ezHH+099AJpNUZyERyL+Hw6yit7L61wH7qIawLze0Mm\nlQ3e5rEpsGeDJ5m1/y2xgtLlHrj5KlksZDXr330TGWPNC/nPpTsCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAc8NVOBTHhPcgxXWE\n9c9aCT+mgxijGGFuznicswaokRVNRpwb2ft5gaFll0UTYYG0C2hV8mlm1HJQS+Zd\n8l6Kb66brfpv0g3a0TIbnnGI2hFn+OlxZcBRt7zPMJq5aZPD40J7TxedeL8DmdyF\nMWTcmzUbGeMHT733jkGILy/Tq45gbDU3j3AYDtovzqfdWa+iR3fUd0eFJgbdql+H\nl5/rz0G4nFfmzr1It4lAV67CSzdL8Z+kk1UC4B3WbW2jjRuU/MGCstFZjX6wL1UK\n+v9GYYqGAY/26PuYQt8bVwZIy+e7iW1vb1bOq6esisFJPPEzKelQx/I04KBBzbq7\naFg17w==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["2ae1582f4173441ddca194b19e2dcf79c1c195e2b5b0a69f5689364886ac4ee3"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
+ 
+@@ -203,5 +203,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"LDAP","slug":"planetexpress-ldap","display_name":"Planet Express LDAPS","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAxMDExM1oXDTI2MTIwMzAyMDEx\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBAMJ4MEbrpZSU5HEXUurb9IbSjdikjLnfBZV4\nT9wCupGHlyW48dUS6TOA4lKN0EGwvOAHePdSiN9zrTpxODE7PKj25UxK4vLhCA20\nSYuPtP5b0ZohrhbaQ8zZQTJLxk/ZSeKB6ocVCZAv4PngVkREYt+1x0ZYyAzAsuNS\nCq1h8RpQiSPpFR7c2FQdPcq0upmdmDiiBnMyoancFW1xP/XZkYNtX/SwNMnYEpJt\nwi6GAuwS9fDPQXgs4txe6ezHH+099AJpNUZyERyL+Hw6yit7L61wH7qIawLze0Mm\nlQ3e5rEpsGeDJ5m1/y2xgtLlHrj5KlksZDXr330TGWPNC/nPpTsCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAc8NVOBTHhPcgxXWE\n9c9aCT+mgxijGGFuznicswaokRVNRpwb2ft5gaFll0UTYYG0C2hV8mlm1HJQS+Zd\n8l6Kb66brfpv0g3a0TIbnnGI2hFn+OlxZcBRt7zPMJq5aZPD40J7TxedeL8DmdyF\nMWTcmzUbGeMHT733jkGILy/Tq45gbDU3j3AYDtovzqfdWa+iR3fUd0eFJgbdql+H\nl5/rz0G4nFfmzr1It4lAV67CSzdL8Z+kk1UC4B3WbW2jjRuU/MGCstFZjX6wL1UK\n+v9GYYqGAY/26PuYQt8bVwZIy+e7iW1vb1bOq6esisFJPPEzKelQx/I04KBBzbq7\naFg17w==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["2ae1582f4173441ddca194b19e2dcf79c1c195e2b5b0a69f5689364886ac4ee3"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}},"secret":"{\"bind_dn_password\": \"<REDACTED_OLD>\"}"}
++{"provider_kind":"LDAP","slug":"planetexpress-ldap","display_name":"Planet Express LDAPS","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAxMDExM1oXDTI2MTIwMzAyMDEx\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBAMJ4MEbrpZSU5HEXUurb9IbSjdikjLnfBZV4\nT9wCupGHlyW48dUS6TOA4lKN0EGwvOAHePdSiN9zrTpxODE7PKj25UxK4vLhCA20\nSYuPtP5b0ZohrhbaQ8zZQTJLxk/ZSeKB6ocVCZAv4PngVkREYt+1x0ZYyAzAsuNS\nCq1h8RpQiSPpFR7c2FQdPcq0upmdmDiiBnMyoancFW1xP/XZkYNtX/SwNMnYEpJt\nwi6GAuwS9fDPQXgs4txe6ezHH+099AJpNUZyERyL+Hw6yit7L61wH7qIawLze0Mm\nlQ3e5rEpsGeDJ5m1/y2xgtLlHrj5KlksZDXr330TGWPNC/nPpTsCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAc8NVOBTHhPcgxXWE\n9c9aCT+mgxijGGFuznicswaokRVNRpwb2ft5gaFll0UTYYG0C2hV8mlm1HJQS+Zd\n8l6Kb66brfpv0g3a0TIbnnGI2hFn+OlxZcBRt7zPMJq5aZPD40J7TxedeL8DmdyF\nMWTcmzUbGeMHT733jkGILy/Tq45gbDU3j3AYDtovzqfdWa+iR3fUd0eFJgbdql+H\nl5/rz0G4nFfmzr1It4lAV67CSzdL8Z+kk1UC4B3WbW2jjRuU/MGCstFZjX6wL1UK\n+v9GYYqGAY/26PuYQt8bVwZIy+e7iW1vb1bOq6esisFJPPEzKelQx/I04KBBzbq7\naFg17w==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["2ae1582f4173441ddca194b19e2dcf79c1c195e2b5b0a69f5689364886ac4ee3"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
+ 
+@@ -219,5 +219,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"authenticated":false,"principal_id":null,"workspace_id":null,"session_id":null,"aal_level":0,"mfa_pending":false,"csrf_token":"<REDACTED_OLD>","idle_expires_at":null,"absolute_expires_at":null,"remember_me":false,"aal2_active":false,"aal2_expires_at":null}
++{"authenticated":false,"principal_id":null,"workspace_id":null,"session_id":null,"aal_level":0,"mfa_pending":false,"csrf_token":"<REDACTED>","idle_expires_at":null,"absolute_expires_at":null,"remember_me":false,"aal2_active":false,"aal2_expires_at":null}
+ 
+@@ -228,5 +228,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"username":"hermes","password":"<REDACTED_OLD>"}
++{"username":"hermes","password":"<REDACTED>"}
+ 
+@@ -234,5 +234,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"status":"authenticated","card_id":"908d3836-f0d5-4e6e-8d55-a8c1b3ac1549","subject":"01a21408-0001-7000-8000-000000000001","email":"hermes@planetexpress.com","display_name":"Hermes Conrad","groups":["Delivery Subteam"],"principal_id":"01a21595-e619-7cc8-93da-dc52b95d94a0","workspace_id":"01931000-0000-7000-8000-000000000001","aal_level":1,"session_id":"fec9c24e-0485-4c25-9999-268311543820","csrf_token":"<REDACTED_OLD>"}
++{"status":"authenticated","card_id":"908d3836-f0d5-4e6e-8d55-a8c1b3ac1549","subject":"01a21408-0001-7000-8000-000000000001","email":"hermes@planetexpress.com","display_name":"Hermes Conrad","groups":["Delivery Subteam"],"principal_id":"01a21595-e619-7cc8-93da-dc52b95d94a0","workspace_id":"01931000-0000-7000-8000-000000000001","aal_level":1,"session_id":"fec9c24e-0485-4c25-9999-268311543820","csrf_token":"<REDACTED>"}
+ 
+@@ -243,3 +243,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -257,5 +257,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"method":"recovery","code":"<REDACTED_OLD>"}
++{"method":"recovery","code":"<REDACTED>"}
+ 
+@@ -263,5 +263,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"verified":true,"status":"authenticated","aal_level":2,"session_id":"01a21595-e6a2-7a9d-af4e-6f328ba59775","csrf_token":"<REDACTED_OLD>"}
++{"verified":true,"status":"authenticated","aal_level":2,"session_id":"01a21595-e6a2-7a9d-af4e-6f328ba59775","csrf_token":"<REDACTED>"}
+ 
+@@ -272,3 +272,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -286,5 +286,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"provider_kind":"OIDC","slug":"test-oidc","display_name":"Test OIDC IdP","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"OIDC","issuer":"https://127.0.0.1:18081","client_id":"kanban-test","client_auth":"client_secret_basic","scopes":["openid","profile","email"],"allowed_algs":["RS256"]},"secret":"<REDACTED_OLD>"}
++{"provider_kind":"OIDC","slug":"test-oidc","display_name":"Test OIDC IdP","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"OIDC","issuer":"https://127.0.0.1:18081","client_id":"kanban-test","client_auth":"client_secret_basic","scopes":["openid","profile","email"],"allowed_algs":["RS256"]},"secret":"<REDACTED>"}
+ 
+@@ -301,4 +301,4 @@ Host: 127.0.0.1:18408
+ HTTP/1.1 302 Found
+-Location: https://127.0.0.1:18081/oauth/authorize?response_type=code&client_id=kanban-test&redirect_uri=http%3A%2F%2F127.0.0.1%3A18408%2Fapi%2Fv1%2Fauth%2Foidc%2Ftest-oidc%2Fcallback&scope=openid+profile+email&state=<REDACTED_OLD>&code_challenge=61fA4swrYAtxucdHqyj0iHgZ9Newbq3za-F4jYMQ74Q&code_challenge_method=S256&nonce=_GfaoEAoDbGq2t82HDSxwg
+-Set-Cookie: [REDACTED:COOKIE]
++Location: https://127.0.0.1:18081/oauth/authorize?response_type=code&client_id=kanban-test&redirect_uri=http%3A%2F%2F127.0.0.1%3A18408%2Fapi%2Fv1%2Fauth%2Foidc%2Ftest-oidc%2Fcallback&scope=openid+profile+email&state=<REDACTED>&code_challenge=61fA4swrYAtxucdHqyj0iHgZ9Newbq3za-F4jYMQ74Q&code_challenge_method=S256&nonce=_GfaoEAoDbGq2t82HDSxwg
++Set-Cookie: [REDACTED:COOKIE]
+ 
+@@ -306,3 +306,3 @@ Set-Cookie: [REDACTED:COOKIE]
+ 
+-GET /oauth/authorize?response_type=code&client_id=kanban-test&redirect_uri=http%3A%2F%2F127.0.0.1%3A18408%2Fapi%2Fv1%2Fauth%2Foidc%2Ftest-oidc%2Fcallback&scope=openid+profile+email&state=<REDACTED_OLD>&code_challenge=61fA4swrYAtxucdHqyj0iHgZ9Newbq3za-F4jYMQ74Q&code_challenge_method=S256&nonce=_GfaoEAoDbGq2t82HDSxwg HTTP/1.1
++GET /oauth/authorize?response_type=code&client_id=kanban-test&redirect_uri=http%3A%2F%2F127.0.0.1%3A18408%2Fapi%2Fv1%2Fauth%2Foidc%2Ftest-oidc%2Fcallback&scope=openid+profile+email&state=<REDACTED>&code_challenge=61fA4swrYAtxucdHqyj0iHgZ9Newbq3za-F4jYMQ74Q&code_challenge_method=S256&nonce=_GfaoEAoDbGq2t82HDSxwg HTTP/1.1
+ Host: 127.0.0.1:18081
+@@ -310,3 +310,3 @@ Host: 127.0.0.1:18081
+ HTTP/1.1 302 Found
+-Location: http://127.0.0.1:18408/api/v1/auth/oidc/test-oidc/callback?code=<REDACTED_OLD>&state=<REDACTED_OLD>
++Location: http://127.0.0.1:18408/api/v1/auth/oidc/test-oidc/callback?code=<REDACTED>&state=<REDACTED>
+ 
+@@ -314,3 +314,3 @@ Location: http://127.0.0.1:18408/api/v1/auth/oidc/test-oidc/callback?code=<REDACTED_OLD>
+ 
+-GET /api/v1/auth/oidc/test-oidc/callback?code=<REDACTED_OLD>&state=<REDACTED_OLD> HTTP/1.1
++GET /api/v1/auth/oidc/test-oidc/callback?code=<REDACTED>&state=<REDACTED> HTTP/1.1
+ Host: 127.0.0.1:18408
+@@ -319,3 +319,3 @@ HTTP/1.1 302 Found
+ Location: /
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+@@ -327,4 +327,4 @@ Host: 127.0.0.1:18408
+ HTTP/1.1 302 Found
+-Location: https://127.0.0.1:18081/oauth/authorize?response_type=code&client_id=kanban-test&redirect_uri=http%3A%2F%2F127.0.0.1%3A18408%2Fapi%2Fv1%2Fauth%2Foidc%2Ftest-oidc%2Fcallback&scope=openid+profile+email&state=<REDACTED_OLD>&code_challenge=CLYXrXd4j-zKPxKdCdyUfesKDNwHHi_zPnF2aoXM5XU&code_challenge_method=S256&nonce=1JgZT2VTauPY3qumON_Iww
+-Set-Cookie: [REDACTED:COOKIE]
++Location: https://127.0.0.1:18081/oauth/authorize?response_type=code&client_id=kanban-test&redirect_uri=http%3A%2F%2F127.0.0.1%3A18408%2Fapi%2Fv1%2Fauth%2Foidc%2Ftest-oidc%2Fcallback&scope=openid+profile+email&state=<REDACTED>&code_challenge=CLYXrXd4j-zKPxKdCdyUfesKDNwHHi_zPnF2aoXM5XU&code_challenge_method=S256&nonce=1JgZT2VTauPY3qumON_Iww
++Set-Cookie: [REDACTED:COOKIE]
+ 
+@@ -332,3 +332,3 @@ Set-Cookie: [REDACTED:COOKIE]
+ 
+-GET /oauth/authorize?response_type=code&client_id=kanban-test&redirect_uri=http%3A%2F%2F127.0.0.1%3A18408%2Fapi%2Fv1%2Fauth%2Foidc%2Ftest-oidc%2Fcallback&scope=openid+profile+email&state=<REDACTED_OLD>&code_challenge=CLYXrXd4j-zKPxKdCdyUfesKDNwHHi_zPnF2aoXM5XU&code_challenge_method=S256&nonce=1JgZT2VTauPY3qumON_Iww HTTP/1.1
++GET /oauth/authorize?response_type=code&client_id=kanban-test&redirect_uri=http%3A%2F%2F127.0.0.1%3A18408%2Fapi%2Fv1%2Fauth%2Foidc%2Ftest-oidc%2Fcallback&scope=openid+profile+email&state=<REDACTED>&code_challenge=CLYXrXd4j-zKPxKdCdyUfesKDNwHHi_zPnF2aoXM5XU&code_challenge_method=S256&nonce=1JgZT2VTauPY3qumON_Iww HTTP/1.1
+ Host: 127.0.0.1:18081
+@@ -336,3 +336,3 @@ Host: 127.0.0.1:18081
+ HTTP/1.1 302 Found
+-Location: http://127.0.0.1:18408/api/v1/auth/oidc/test-oidc/callback?code=<REDACTED_OLD>&state=<REDACTED_OLD>
++Location: http://127.0.0.1:18408/api/v1/auth/oidc/test-oidc/callback?code=<REDACTED>&state=<REDACTED>
+ 
+@@ -340,3 +340,3 @@ Location: http://127.0.0.1:18408/api/v1/auth/oidc/test-oidc/callback?code=<REDACTED_OLD>
+ 
+-GET /api/v1/auth/oidc/test-oidc/callback?code=<REDACTED_OLD>&state=<REDACTED_OLD> HTTP/1.1
++GET /api/v1/auth/oidc/test-oidc/callback?code=<REDACTED>&state=<REDACTED> HTTP/1.1
+ Host: 127.0.0.1:18408
+@@ -353,3 +353,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -367,3 +367,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -381,3 +381,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -395,3 +395,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -412,5 +412,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"authenticated":false,"principal_id":null,"workspace_id":null,"session_id":null,"aal_level":0,"mfa_pending":false,"csrf_token":"<REDACTED_OLD>","idle_expires_at":null,"absolute_expires_at":null,"remember_me":false,"aal2_active":false,"aal2_expires_at":null}
++{"authenticated":false,"principal_id":null,"workspace_id":null,"session_id":null,"aal_level":0,"mfa_pending":false,"csrf_token":"<REDACTED>","idle_expires_at":null,"absolute_expires_at":null,"remember_me":false,"aal2_active":false,"aal2_expires_at":null}
+ 
+@@ -421,5 +421,5 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+-{"username":"fry","password":"<REDACTED_OLD>"}
++{"username":"fry","password":"<REDACTED>"}
+ 
+@@ -427,5 +427,5 @@ HTTP/1.1 200 OK
+ Content-Type: application/json
+-Set-Cookie: [REDACTED:COOKIE]
++Set-Cookie: [REDACTED:COOKIE]
+ 
+-{"authenticated":true,"status":"authenticated","challenge_id":"099c9976-098f-41af-86e1-e7e6aa287bd6","methods":["webauthn","totp","recovery"],"preferred_method":"totp","session_id":"099c9976-098f-41af-86e1-e7e6aa287bd6","aal_level":1,"mfa_pending":false,"csrf_token":"<REDACTED_OLD>"}
++{"authenticated":true,"status":"authenticated","challenge_id":"099c9976-098f-41af-86e1-e7e6aa287bd6","methods":["webauthn","totp","recovery"],"preferred_method":"totp","session_id":"099c9976-098f-41af-86e1-e7e6aa287bd6","aal_level":1,"mfa_pending":false,"csrf_token":"<REDACTED>"}
+ 
+@@ -435,3 +435,3 @@ GET /api/v1/auth/me HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -446,3 +446,3 @@ GET /api/v1/issues/KAN-1 HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -458,3 +458,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -472,3 +472,3 @@ GET /api/v1/issues/KAN-1/delete-preview HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+@@ -483,3 +483,3 @@ DELETE /api/v1/issues/KAN-1 HTTP/1.1
+ Host: 127.0.0.1:18408
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ Kb-Blast-Hash: 0000000000000000000000000000000000000000000000000000000000000000
+@@ -496,3 +496,3 @@ Host: 127.0.0.1:18408
+ Content-Type: application/json
+-X-Csrf-Token: <REDACTED_OLD>
++X-Csrf-Token: <REDACTED>
+ 
+diff --git a/docs/workouts/slice-2-ai-agents-runners/01-audit-and-cuts.md b/docs/workouts/slice-2-ai-agents-runners/01-audit-and-cuts.md
+index 95aba5a66..57b081cf0 100644
+--- a/docs/workouts/slice-2-ai-agents-runners/01-audit-and-cuts.md
++++ b/docs/workouts/slice-2-ai-agents-runners/01-audit-and-cuts.md
+@@ -286,3 +286,3 @@ This checklist defines the exact implementation tasks for Phase 2 (`KAN-412`), d
+ 
+-Phase 3 executes live workouts on isolated local TLS staging without destructive mutations on `<OLD_PREPROD_FQDN>`. The following prerequisites and credentials must be prepared:
++Phase 3 executes live workouts on isolated local TLS staging without destructive mutations on `<PREPROD_FQDN>`. The following prerequisites and credentials must be prepared:
+ 
+@@ -305,3 +305,3 @@ Phase 3 executes live workouts on isolated local TLS staging without destructive
+ 2. **Strict Invariant on Protected Instances:**
+-   - **Zero Destructive Actions on `<OLD_PREPROD_FQDN>` / `<OLD_LAN_IP>`:** Do not alter existing provider configurations, reset database state, or delete production runners.
++   - **Zero Destructive Actions on `<PREPROD_FQDN>` / `<LAN_IP>`:** Do not alter existing provider configurations, reset database state, or delete production runners.
+    - All tests and screenshots must run against local fixtures or strictly non-destructive workspace scopes.
+diff --git a/docs/workouts/slice-2-ai-agents-runners/02-implemented-changes.md b/docs/workouts/slice-2-ai-agents-runners/02-implemented-changes.md
+index 9e0cfb213..ef0b53316 100644
+--- a/docs/workouts/slice-2-ai-agents-runners/02-implemented-changes.md
++++ b/docs/workouts/slice-2-ai-agents-runners/02-implemented-changes.md
+@@ -186,3 +186,3 @@ This plan defines the concrete execution script for the Phase 3 Live Workout age
+ #### Critical Guardrails
+-1. **STRICT ZERO-MUTATION GUARD**: Never execute any destructive or administrative actions against `<OLD_LAN_IP>` or `<OLD_PREPROD_FQDN>`. All Phase 3 workouts must execute exclusively against an isolated local container instance or local test harness.
++1. **STRICT ZERO-MUTATION GUARD**: Never execute any destructive or administrative actions against `<LAN_IP>` or `<PREPROD_FQDN>`. All Phase 3 workouts must execute exclusively against an isolated local container instance or local test harness.
+ 2. **Hermetic Test Port & Directory**: Bind the isolated workout container to port `18080` (`http://localhost:18080`) with dedicated mTLS port `8444`.
+diff --git a/docs/workouts/slice-2-ai-agents-runners/03-live-workout-report.md b/docs/workouts/slice-2-ai-agents-runners/03-live-workout-report.md
+index dff876ddc..3a6af0d0f 100644
+--- a/docs/workouts/slice-2-ai-agents-runners/03-live-workout-report.md
++++ b/docs/workouts/slice-2-ai-agents-runners/03-live-workout-report.md
+@@ -14,3 +14,3 @@
+ - **Strict Verification Invariants:**
+-  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against an isolated local PostgreSQL container (`kan413-pg-test-1`), local companion fixture HTTP server (`127.0.0.1:11435`), and dedicated local Kanban HTTP server (`127.0.0.1:18413`). Zero requests routed to `<OLD_LAN_IP>`, `<OLD_HOST>`, or `<OLD_PREPROD_FQDN>`.
++  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against an isolated local PostgreSQL container (`kan413-pg-test-1`), local companion fixture HTTP server (`127.0.0.1:11435`), and dedicated local Kanban HTTP server (`127.0.0.1:18413`). Zero requests routed to `<LAN_IP>`, `<HOST>`, or `<PREPROD_FQDN>`.
+   - **Zero-Mock Playwright Evidence:** All 22 captured multi-viewport screenshots were driven by real Playwright Chromium against the live running server (`http://127.0.0.1:18413`) with zero `page.route` or API mock interventions.
+diff --git a/docs/workouts/slice-3-mcp-oauth/01-audit-and-cuts.md b/docs/workouts/slice-3-mcp-oauth/01-audit-and-cuts.md
+index eff300a88..f7af83f75 100644
+--- a/docs/workouts/slice-3-mcp-oauth/01-audit-and-cuts.md
++++ b/docs/workouts/slice-3-mcp-oauth/01-audit-and-cuts.md
+@@ -296,3 +296,3 @@ The Phase 3 live workout (`KAN-418`) must execute end-to-end integration tests a
+ ### 5.3 Non-Destructive Live Protection Invariant
+-Under zero circumstances may any workout, script, or automated test perform mutating or destructive operations against the pre-production `👍kanban` instance at `<OLD_LAN_IP>` (`<OLD_PREPROD_FQDN>`). All live validation is confined strictly to local hermetic test containers.
++Under zero circumstances may any workout, script, or automated test perform mutating or destructive operations against the pre-production `👍kanban` instance at `<LAN_IP>` (`<PREPROD_FQDN>`). All live validation is confined strictly to local hermetic test containers.
+ 
+diff --git a/docs/workouts/slice-3-mcp-oauth/03-live-workout-report.md b/docs/workouts/slice-3-mcp-oauth/03-live-workout-report.md
+index 14ef33da4..abc0f3af2 100644
+--- a/docs/workouts/slice-3-mcp-oauth/03-live-workout-report.md
++++ b/docs/workouts/slice-3-mcp-oauth/03-live-workout-report.md
+@@ -13,3 +13,3 @@
+ - **Strict Verification Invariants:**
+-  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against isolated local processes and containers (`kan418-pg-test-1` with database `kanban_workout` and socket `/tmp/kb-pgsock-kan418`). Zero requests or connections were made to `<OLD_PREPROD_FQDN>`, `<OLD_LAN_IP>`, or `<OLD_HOST>`.
++  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against isolated local processes and containers (`kan418-pg-test-1` with database `kanban_workout` and socket `/tmp/kb-pgsock-kan418`). Zero requests or connections were made to `<PREPROD_FQDN>`, `<LAN_IP>`, or `<HOST>`.
+   - **Disjoint Host Ports:** All processes bound strictly to `127.0.0.1` on ports `18418` (Kanban Uvicorn HTTP standalone) and `18083` (HTTPS OIDC JWKS companion).
+@@ -215,3 +215,3 @@ client_id=client_OtUJ4E4js4UM0ckTk6J_pQ&resource=http%3A%2F%2F127.0.0.1%3A18418%
+ HTTP/1.1 200 OK
+-{"device_code": "[REDACTED]", "user_code": "<REDACTED_OLD>", "verification_uri": "http://127.0.0.1:18418/activate", "expires_in": 600, "interval": 5}
++{"device_code": "[REDACTED]", "user_code": "<REDACTED>", "verification_uri": "http://127.0.0.1:18418/activate", "expires_in": 600, "interval": 5}
+ ```
+diff --git a/docs/workouts/slice-4-ops-backups-imports/01-audit-and-cuts.md b/docs/workouts/slice-4-ops-backups-imports/01-audit-and-cuts.md
+index 41698161e..2ea21d73d 100644
+--- a/docs/workouts/slice-4-ops-backups-imports/01-audit-and-cuts.md
++++ b/docs/workouts/slice-4-ops-backups-imports/01-audit-and-cuts.md
+@@ -297,3 +297,3 @@ Prerequisites and safety invariants for the Phase 3 live workout (`KAN-423`):
+ 1. **Zero-Mutation Guard for Protected Instances:**
+-   - **STRICT INVARIANT:** Zero mutating, destructive, or administrative actions permitted against `<OLD_LAN_IP>` or `<OLD_PREPROD_FQDN>`.
++   - **STRICT INVARIANT:** Zero mutating, destructive, or administrative actions permitted against `<LAN_IP>` or `<PREPROD_FQDN>`.
+    - All Phase 3 workouts must run against an isolated local container stack (`docker run` or `make testdb-up`).
+diff --git a/docs/workouts/slice-4-ops-backups-imports/02-implemented-changes.md b/docs/workouts/slice-4-ops-backups-imports/02-implemented-changes.md
+index a8a52ae59..e8c0b8ed2 100644
+--- a/docs/workouts/slice-4-ops-backups-imports/02-implemented-changes.md
++++ b/docs/workouts/slice-4-ops-backups-imports/02-implemented-changes.md
+@@ -163,3 +163,3 @@ This plan defines the concrete execution script for the Phase 3 Live Workout age
+ #### Critical Guardrails
+-1. **STRICT ZERO-MUTATION GUARD**: Never execute any destructive or administrative actions against `<OLD_LAN_IP>` or `<OLD_PREPROD_FQDN>`. All Phase 3 workouts must execute exclusively against an isolated local container instance or local test harness.
++1. **STRICT ZERO-MUTATION GUARD**: Never execute any destructive or administrative actions against `<LAN_IP>` or `<PREPROD_FQDN>`. All Phase 3 workouts must execute exclusively against an isolated local container instance or local test harness.
+ 2. **Hermetic Test Port & Directory**: Bind the isolated workout container to port `18080` (`http://localhost:18080`) using persistent volume `kanban_workout_data`.
+diff --git a/docs/workouts/slice-4-ops-backups-imports/03-live-workout-report.md b/docs/workouts/slice-4-ops-backups-imports/03-live-workout-report.md
+index 4711f6667..1fa3d82ac 100644
+--- a/docs/workouts/slice-4-ops-backups-imports/03-live-workout-report.md
++++ b/docs/workouts/slice-4-ops-backups-imports/03-live-workout-report.md
+@@ -15,3 +15,3 @@
+ - **Strict Verification Invariants:**
+-  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against an isolated local standalone Docker container (`kanban-s4-workout-qa`, volume `kanban_s4_workout_qa_vol`) bound to port `18923:8080`. No requests were routed to `<OLD_LAN_IP>` or `<OLD_PREPROD_FQDN>`.
++  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against an isolated local standalone Docker container (`kanban-s4-workout-qa`, volume `kanban_s4_workout_qa_vol`) bound to port `18923:8080`. No requests were routed to `<LAN_IP>` or `<PREPROD_FQDN>`.
+   - **Zero-Mock Playwright Evidence:** All 24 captured screenshots were driven by real Playwright Chromium against the live running container (`http://127.0.0.1:18923`) with zero `page.route` or API mock interventions.
+diff --git a/docs/workouts/slice-5-workspace-project-workflows/01-audit-and-cuts.md b/docs/workouts/slice-5-workspace-project-workflows/01-audit-and-cuts.md
+index 6b751332a..3664748a8 100644
+--- a/docs/workouts/slice-5-workspace-project-workflows/01-audit-and-cuts.md
++++ b/docs/workouts/slice-5-workspace-project-workflows/01-audit-and-cuts.md
+@@ -369,3 +369,3 @@ The following prerequisites, environment configurations, and test fixtures are r
+ ### 5.4 Safety Guard on Protected Pre-Production Instance
+-- **Strict Non-Destructive Guard:** Do NOT alter configuration, mutate projects, or execute destructive testing on `https://<OLD_PREPROD_FQDN>` / `<OLD_LAN_IP>`. All workouts run in isolated local containers.
++- **Strict Non-Destructive Guard:** Do NOT alter configuration, mutate projects, or execute destructive testing on `https://<PREPROD_FQDN>` / `<LAN_IP>`. All workouts run in isolated local containers.
+ 
+diff --git a/docs/workouts/slice-5-workspace-project-workflows/03-live-workout-report.md b/docs/workouts/slice-5-workspace-project-workflows/03-live-workout-report.md
+index 33442aec4..43aa7823c 100644
+--- a/docs/workouts/slice-5-workspace-project-workflows/03-live-workout-report.md
++++ b/docs/workouts/slice-5-workspace-project-workflows/03-live-workout-report.md
+@@ -15,3 +15,3 @@
+ - **Strict Verification Invariants:**
+-  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against isolated local processes and test PostgreSQL database (kanban_slice5_workout) bound strictly to 127.0.0.1:18428 on socket /tmp/kb-pgsock-kan428. Zero requests were routed to <OLD_LAN_IP> or <OLD_PREPROD_FQDN>.
++  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against isolated local processes and test PostgreSQL database (kanban_slice5_workout) bound strictly to 127.0.0.1:18428 on socket /tmp/kb-pgsock-kan428. Zero requests were routed to <LAN_IP> or <PREPROD_FQDN>.
+   - **Zero-Mock Playwright Evidence:** All 43 captured screenshots were driven by real Playwright Chromium against the live running server (http://127.0.0.1:18428) with zero page.route or API mock interventions across all 5 viewports (1440x900 light/dark, 1024x768, 768x1024, 390x844).
+@@ -235,3 +235,3 @@ Phase 3 (KAN-428) executes end-to-end live container/process verification, in-fl
+   "confirm_phrase": "TRASH PROJECT DISP",
+-  "confirmation_token": "<REDACTED_OLD>",
++  "confirmation_token": "<REDACTED>",
+   "expires_in_sec": 300

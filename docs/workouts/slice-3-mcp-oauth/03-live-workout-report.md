@@ -11,7 +11,7 @@
   - `docs/workouts/slice-3-mcp-oauth/01-audit-and-cuts.md` (Phase 1 Audit & Cuts)
   - `docs/workouts/slice-3-mcp-oauth/02-implemented-changes.md` (Phase 2 Implementations)
 - **Strict Verification Invariants:**
-  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against isolated local processes and containers (`kan418-pg-test-1` with database `kanban_workout` and socket `/tmp/kb-pgsock-kan418`). Zero requests or connections were made to `k.hackedyour.info`, `192.168.1.101`, or `inferrence1`.
+  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against isolated local processes and containers (`kan418-pg-test-1` with database `kanban_workout` and socket `/tmp/kb-pgsock-kan418`). Zero requests or connections were made to `<PREPROD_FQDN>`, `<LAN_IP>`, or `<HOST>`.
   - **Disjoint Host Ports:** All processes bound strictly to `127.0.0.1` on ports `18418` (Kanban Uvicorn HTTP standalone) and `18083` (HTTPS OIDC JWKS companion).
   - **Zero-Mock Playwright Evidence:** All 7 captured screenshots were executed against the live application server (`http://127.0.0.1:18418`) with real session authentication cookies and exactly 0 `page.route` / 0 `mockApi` interventions.
   - **Zero Unicode Dashes:** Plain ASCII hyphens only (`-`). Verified via `python3 scripts/check_no_dashes.py --all` exiting with status code 0.
@@ -213,7 +213,7 @@ Content-Type: application/x-www-form-urlencoded
 client_id=client_OtUJ4E4js4UM0ckTk6J_pQ&resource=http%3A%2F%2F127.0.0.1%3A18418%2Fmcp%2Fagent&scope=agent%3Aread+agent%3Awrite
 
 HTTP/1.1 200 OK
-{"device_code": "[REDACTED]", "user_code": "NRSG-CJHB", "verification_uri": "http://127.0.0.1:18418/activate", "expires_in": 600, "interval": 5}
+{"device_code": "[REDACTED]", "user_code": "<REDACTED>", "verification_uri": "http://127.0.0.1:18418/activate", "expires_in": 600, "interval": 5}
 ```
 - **Base20 Format Validation:** User code `NRSG-CJHB` matches `^[BCDFGHJKLMNPQRSTVWXZ0-9]{4}-[BCDFGHJKLMNPQRSTVWXZ0-9]{4}$`.
 - **User Approval:** `POST /api/v1/oauth/device/activate` approved by authenticated user with scopes `["agent:read", "agent:write"]` (HTTP 200).

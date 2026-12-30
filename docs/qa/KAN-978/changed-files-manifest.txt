@@ -1,0 +1,8 @@
+16367723b17ae9473fc6a7de4b67af37e7b3baa99ea224d2eec96317b3a89ab3  docs/qa/KAN-978/api-specialist-review.md
+0c7cf0679fd5a49dd678156dcf394b9fecf73417d39e99a7e4054a3724b36f18  docs/qa/KAN-978/build-check.txt
+c7543854baab38653ff75a16e0978eabfa4e7b73fbbb7a17468ec353c7ab90fd  docs/qa/KAN-978/git-diff.patch
+5b875493367ed0c1c08a849bc2c3b60426b79d96b9277c1aa22097041c49f532  docs/qa/KAN-978/message-to-reality-checker.md
+776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-978/ui-specialist-review.md
+7d0bf24bd72f29730467f6247cf85589be1d265d5a059190bdadb2d3c5f5497e  docs/qa/KAN-978/unit-test-results.txt
+6d1c2fbb9eb813dadb434baa5aa1720e100aa09615fab311b0c5c71d11cf4daa  docs/workouts/slice-1-auth-rbac/03-live-workout-report.md
+23de4fad037e31c8876e3c97d363b5a0245cfd7965763a61e85ef441adcb2297  docs/workouts/slice-1-auth-rbac/workout-results.json

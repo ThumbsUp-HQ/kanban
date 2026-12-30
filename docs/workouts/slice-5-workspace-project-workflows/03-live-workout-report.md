@@ -13,7 +13,7 @@
   - docs/workouts/slice-5-workspace-project-workflows/01-audit-and-cuts.md (Phase 1 Audit & Cuts)
   - docs/workouts/slice-5-workspace-project-workflows/02-implemented-changes.md (Phase 2 Implemented Changes)
 - **Strict Verification Invariants:**
-  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against isolated local processes and test PostgreSQL database (kanban_slice5_workout) bound strictly to 127.0.0.1:18428 on socket /tmp/kb-pgsock-kan428. Zero requests were routed to 192.168.1.101 or k.hackedyour.info.
+  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against isolated local processes and test PostgreSQL database (kanban_slice5_workout) bound strictly to 127.0.0.1:18428 on socket /tmp/kb-pgsock-kan428. Zero requests were routed to <LAN_IP> or <PREPROD_FQDN>.
   - **Zero-Mock Playwright Evidence:** All 43 captured screenshots were driven by real Playwright Chromium against the live running server (http://127.0.0.1:18428) with zero page.route or API mock interventions across all 5 viewports (1440x900 light/dark, 1024x768, 768x1024, 390x844).
   - **Zero Unicode Dashes:** Plain ASCII hyphens only. Verified by python3 scripts/check_no_dashes.py --all exiting with status code 0.
   - **Secret Sanitization:** All credentials, tokens, cookies, and keys scrubbed through kanban.security.scrubber.scrub_text.
@@ -233,7 +233,7 @@ Phase 3 (KAN-428) executes end-to-end live container/process verification, in-fl
   "blast_summary": "3 issues, 0 docs, 0 pages, 0 cycles, 0 modules to be removed",
   "blast_hash": "a59c3d45bf9852fee3a8f58eae71ae34be5eae44c030666b5887904a259573e0",
   "confirm_phrase": "TRASH PROJECT DISP",
-  "confirmation_token": "kb_del_NLvAThnZjsqK84cZoagDxmpuQyQ_RLDAJj7Z0dgBwSs",
+  "confirmation_token": "<REDACTED>",
   "expires_in_sec": 300
 }
 ```
