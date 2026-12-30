@@ -1,10 +1,7 @@
-=== ruff check ===
+$ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run lint-imports && uv run python -m scripts.check_no_dashes --all
 All checks passed!
-=== ruff format --check ===
-11 files already formatted
-=== mypy ===
-Success: no issues found in 6 source files
-=== lint-imports ===
+4928 files already formatted
+Success: no issues found in 1940 source files
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -27,6 +24,5 @@ Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored
 mcp forbidden from importing database KEPT (106 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-=== check_no_dashes --all ===
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan957-fix-3cd80da2/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 EXIT_CODE=0

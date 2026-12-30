@@ -15,3 +15,28 @@ kanban/ops/qa_packet_verifier.py             890     26    354     18    96%   5
 TOTAL                                       1494     37    530     31    97%
 135 passed in 8.45s
 EXIT_CODE=0
+
+$ uv run kanban-agent validate-qa-packet --ticket-file examples/tickets/kan-142.yaml --proof-dir examples/qa_packets/kan-142-ready --deterministic-only
+👍 === 1. RENDERED CONTEXT ===
+👍 Ticket: KAN-142 ([UI] Harden Multi-Card OIDC & LDAPS Auth Studio)
+Proof Directory: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan957-fix-3cd80da2/examples/qa_packets/kan-142-ready
+Files Inspected: 8
+Deterministic Checks: 7/7 passed
+  - [PASS] CORE_ARTIFACTS_PRESENT: Core artifacts git-diff.patch, unit-test-results.txt, and build-check.txt present.
+  - [PASS] UNIT_TESTS_EXIT_ZERO: Unit tests executed cleanly with zero failures and verified passing summary.
+  - [PASS] BUILD_CHECK_CLEAN: Build, typecheck, and linter checks executed cleanly with zero error exit markers.
+  - [PASS] UI_SPECIALIST_GATE: UI specialist review approved with 3 responsive screenshots (desktop, tablet, mobile).
+  - [PASS] API_SPECIALIST_GATE: N/A - Ticket does not require API specialist gate.
+  - [PASS] DEPENDENCY_EVALUATION_GATE: N/A - No new dependencies declared on ticket.
+  - [PASS] NO_RAW_SECRETS_IN_PROOF: Zero raw secrets detected in proof bundle text artifacts.
+👍
+👍 === 2. TOOL TRACE ===
+👍 Calls: 15; Tools: deterministic_check, deterministic_check, deterministic_check, deterministic_check, deterministic_check, deterministic_check, deterministic_check, inspect_file, inspect_file, inspect_file, inspect_file, inspect_file, inspect_file, inspect_file, inspect_file
+👍
+👍 === 3. LATENCY & TOKENS ===
+👍 TTFT: N/A | Total: 7.9ms | Tokens: 0 in, 0 out
+👍
+👍 === 4. SCHEMA & POLICY STATUS ===
+👍 Valid: true (valid: true) | Status: DETERMINISTIC_CHECKS_PASSED
+👍 Detail: Deterministic pre-checks passed (7/7). Non-certifying: LLM forensic audit was not executed.
+EXIT_CODE=0

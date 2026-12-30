@@ -7,7 +7,7 @@
 ## Specialist Gate Status
 
 - **API Specialist Review:** `docs/qa/KAN-957/api-specialist-review.md` - APPROVED (note: Round 2 dropped `.strip()` at `agent/qa_validator/auditor.py:72`)
-- **UI Specialist Review:** `docs/qa/KAN-957/ui-specialist-review.md` - N/A - Non-UI Backend/Agent Security Ticket
+- **UI Specialist Review:** `docs/qa/KAN-957/ui-specialist-review.md` - N/A - Non-UI Ticket
 
 ## Turn-1 Primary Source Files
 
@@ -29,18 +29,18 @@ Summed line count: **244 lines** (strictly <= 280 to prevent context compression
 
 1. **Removed `.strip()` at `agent/qa_validator/auditor.py:72`:** Concatenates `CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD` character-for-character verbatim. `kanban/agents/reality_checker_persona.py` SHA-256 matches pre-KAN-957 `5950ee3f` (`372137e9669ba713aa66854b37d38fdb3993c9f1adc07e45cb60e15b7c19f82f`).
 2. **Eliminated Context Compression:** Added `docs/qa/KAN-957/bundle_inspector-containment.md` (< 65 lines) with verbatim line-numbered excerpts, and trimmed Turn-1 citations above to 244 summed lines.
-3. **Unfiltered `-W error` Pytest (`docs/qa/KAN-957/unit-test-results.txt`):** Literal `uv run pytest -W error ...` with zero warning-ignore flags; 135 passed, >=95% coverage across all 4 modules (`validate_qa_packet.py`: 100%, `auditor.py`: 99%, `bundle_inspector.py`: 95%, `qa_packet_verifier.py`: 96%, total: 97%), explicit `EXIT_CODE=0`.
+3. **Unfiltered `-W error` Pytest + Deterministic CLI (`docs/qa/KAN-957/unit-test-results.txt:L1-L42`):** Literal `uv run pytest -W error ...` with zero warning-ignore flags; 135 passed, >=95% coverage across all 4 modules (`validate_qa_packet.py`: 100%, `auditor.py`: 99%, `bundle_inspector.py`: 95%, `qa_packet_verifier.py`: 96%, total: 97%), plus unedited `uv run kanban-agent validate-qa-packet --ticket-file examples/tickets/kan-142.yaml --proof-dir examples/qa_packets/kan-142-ready --deterministic-only` (`DETERMINISTIC_CHECKS_PASSED`, zero `READY`/Grade `A`), ending with `EXIT_CODE=0`.
 4. **`kanban/tests/ops/test_qa_packet_verifier.py` Committed & Cited:** All 3 cases verified (`L75-L105`, `L116-L147`; plus CLI cases in `agent/tests/cli/test_validate_qa_packet.py`: Case 1 `L29-L61`, Case 2 `L64-L121`, Case 3 `L162-L190`).
-5. **Fixed `docs/qa/KAN-957/build-check.txt`:** Ran `ruff check`, `ruff format --check`, `mypy`, `lint-imports` (`2 kept, 0 broken`), and `python -m scripts.check_no_dashes --all` ending with explicit `EXIT_CODE=0` (32 lines).
-6. **Full 8-File Proof Packet:** `git-diff.patch` regenerated against pre-KAN-957 base `5950ee3f` across all 8 KAN-957 files (excluding `docs/qa/`); `ui-specialist-review.md` is literal `N/A - Non-UI Backend/Agent Security Ticket`.
+5. **Fixed `docs/qa/KAN-957/build-check.txt:L1-L28`:** Literal full-workspace `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run lint-imports && uv run python -m scripts.check_no_dashes --all` (`4928` formatted, `1940` mypy clean, `2 kept, 0 broken`) ending with `EXIT_CODE=0`.
+6. **Full 8-File Proof Packet:** `git-diff.patch` regenerated against pre-KAN-957 base `5950ee3f` across all 8 KAN-957 files (excluding `docs/qa/`); `ui-specialist-review.md` is literal `N/A - Non-UI Ticket`.
 
 ## Proof Artifacts in `docs/qa/KAN-957/`
 
-- `bundle_inspector-containment.md` - Verbatim line-numbered containment excerpts (< 65 lines)
-- `git-diff.patch` - Full KAN-957 diff vs `5950ee3f` across 8 source/test files
-- `unit-test-results.txt` - Unfiltered `-W error` pytest + coverage (`EXIT_CODE=0`)
-- `build-check.txt` - Static checks + `check_no_dashes --all` (`EXIT_CODE=0`)
-- `api-specialist-review.md` - APPROVED (`backend-architect`)
-- `ui-specialist-review.md` - `N/A - Non-UI Backend/Agent Security Ticket`
+- `bundle_inspector-containment.md` (`L1-L62`) - Verbatim line-numbered containment excerpts (< 65 lines)
+- `git-diff.patch` (`L1-L1839`) - Full KAN-957 diff vs `5950ee3f` across 8 source/test files
+- `unit-test-results.txt` (`L1-L42`) - Unfiltered `-W error` pytest + coverage + `--deterministic-only` CLI (`EXIT_CODE=0`)
+- `build-check.txt` (`L1-L28`) - Full-workspace static checks + `check_no_dashes --all` (`EXIT_CODE=0`)
+- `api-specialist-review.md` (`L1-L52`) - APPROVED (`backend-architect`)
+- `ui-specialist-review.md` (`L1-L1`) - `N/A - Non-UI Ticket`
 - `changed-files-manifest.txt` - Refreshed SHA-256 manifest
 - `message-to-reality-checker.md` - This summary
