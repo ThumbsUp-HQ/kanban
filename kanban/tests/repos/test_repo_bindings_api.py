@@ -30,11 +30,13 @@ def fake_mirror_manager(tmp_path: Path) -> MirrorManager:
     """Provide a MirrorManager wired to a FakeGitCommandRunner."""
     runner = FakeGitCommandRunner(
         responses=[
-            GitResult(0, "cloned", ""),
+            GitResult(0, "initialized", ""),
+            GitResult(0, "fetched", ""),
             GitResult(0, "0123456789abcdef0123456789abcdef01234567\n", ""),
             GitResult(0, "fetched", ""),
             GitResult(0, "abcdef0123456789abcdef0123456789abcdef01\n", ""),
-            GitResult(0, "cloned", ""),
+            GitResult(0, "initialized", ""),
+            GitResult(0, "fetched", ""),
             GitResult(0, "0123456789abcdef0123456789abcdef01234567\n", ""),
         ]
     )

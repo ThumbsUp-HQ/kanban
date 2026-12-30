@@ -55,6 +55,12 @@ __all__ = [
 _MAX_MIRROR_SIZE_BYTES: Final[int] = 2 * 1024 * 1024 * 1024  # 2 GiB
 _DEFAULT_TIMEOUT_SECONDS: Final[float] = 120.0
 _COMMIT_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+_SAFE_FETCH_REFSPECS: Final[tuple[str, ...]] = (
+    "+refs/heads/*:refs/heads/*",
+    "+refs/tags/*:refs/tags/*",
+)
+_ASCII_SPACE: Final[int] = 32
+_ASCII_DEL: Final[int] = 127
 _VIRTUAL_PROXY_PORT: Final[int] = 18080
 _VIRTUAL_SSH_PORT: Final[int] = 2222
 _PROXY_HEADER_MAX_BYTES: Final[int] = 8192
@@ -228,6 +234,27 @@ class GitExecutionError(RuntimeError):
 def _reject_pinned_ip(reason: str, detail: str) -> NoReturn:
     """Raise RepoUrlRejectedError with structured reason and detail."""
     raise RepoUrlRejectedError(reason, detail)
+
+
+def _validate_default_ref(default_ref: str) -> str:
+    """Validate binding default_ref against option injection, control chars, and refs/replace."""
+    if not default_ref or not default_ref.strip():
+        _reject_pinned_ip("INVALID_DEFAULT_REF", "default_ref cannot be empty")
+    clean_ref = default_ref.strip()
+    if clean_ref.startswith("-"):
+        _reject_pinned_ip(
+            "INVALID_DEFAULT_REF",
+            "Leading option characters in default_ref are rejected",
+        )
+    if any(ch.isspace() or ord(ch) < _ASCII_SPACE or ord(ch) == _ASCII_DEL for ch in clean_ref):
+        _reject_pinned_ip(
+            "INVALID_DEFAULT_REF",
+            "Whitespace or control characters in default_ref are rejected",
+        )
+    lowered = clean_ref.lower()
+    if lowered == "refs/replace" or lowered.startswith("refs/replace/"):
+        _reject_pinned_ip("INVALID_DEFAULT_REF", "refs/replace references are forbidden")
+    return clean_ref
 
 
 def _ensure_pinned_ip_allowed(
@@ -593,6 +620,7 @@ class MirrorManager:
         allow_file = self.policy.allow_file_protocol if self.policy else False
         return [
             "git",
+            "--no-replace-objects",
             "-c",
             "http.followRedirects=false",
             "-c",
@@ -620,6 +648,7 @@ class MirrorManager:
         env = {
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_NO_REPLACE_OBJECTS": "1",
             "GIT_TERMINAL_PROMPT": "0",
             "GIT_ALLOW_PROTOCOL": "https:ssh:file" if allow_file else "https:ssh",
             "HOME": tmp_dir,
@@ -670,6 +699,7 @@ class MirrorManager:
         resolver: Callable[[str], Sequence[str] | Awaitable[Sequence[str]]] | None = None,
     ) -> None:
         """Clone bare mirror or fetch updates under strict sandbox isolation."""
+        clean_default_ref = _validate_default_ref(binding.default_ref)
         allow_file = self.policy.allow_file_protocol if self.policy else False
         validated: ValidatedRemoteUrl | None = None
         dns_resolver: Callable[[str], Sequence[str] | Awaitable[Sequence[str]]] | None = (
@@ -820,39 +850,59 @@ class MirrorManager:
                     base_env = self._build_env(tmp_dir)
                     clone_env = self._build_env(tmp_dir, extra_env=https_cred_env)
                     is_existing_mirror = (target_path / "HEAD").exists()
+                    if is_existing_mirror:
+                        replace_dir = target_path / "refs" / "replace"
+                        if replace_dir.is_symlink() or replace_dir.is_file():
+                            replace_dir.unlink(missing_ok=True)
+                        elif replace_dir.is_dir():
+                            shutil.rmtree(replace_dir, ignore_errors=True)
 
                     fetch_url = validated.normalized_url if validated else binding.remote_url
-                    if is_existing_mirror:
-                        argv = [
+                    if not is_existing_mirror:
+                        init_argv = [
                             *self._build_base_argv(),
-                            *extra_c_flags,
-                            f"--git-dir={target_path}",
-                            "fetch",
-                            "--prune",
-                            "--no-tags",
+                            "init",
+                            "--bare",
                             "--",
-                            fetch_url,
-                            "+refs/*:refs/*",
-                        ]
-                    else:
-                        remote_url = validated.normalized_url if validated else binding.remote_url
-                        argv = [
-                            *self._build_base_argv(),
-                            *extra_c_flags,
-                            "clone",
-                            "--mirror",
-                            "--no-local",
-                            "--no-hardlinks",
-                            "--",
-                            remote_url,
                             str(target_path),
                         ]
+                        try:
+                            init_res = await runner.run(
+                                init_argv, base_env, timeout_seconds=_DEFAULT_TIMEOUT_SECONDS
+                            )
+                        except TimeoutError:
+                            shutil.rmtree(target_path, ignore_errors=True)
+                            binding.last_fetch_error = "MIRROR_TIMEOUT"
+                            msg_timeout = "Git operation timed out after 120s"
+                            raise MirrorTimeoutError(msg_timeout) from None
+                        if init_res.returncode != 0:
+                            shutil.rmtree(target_path, ignore_errors=True)
+                            err_snip = init_res.stderr.strip()[:200]
+                            binding.last_fetch_error = scrub_text(
+                                f"GIT_EXIT_{init_res.returncode}: {err_snip}"
+                            )
+                            msg_err = scrub_text(f"Git command failed: {init_res.stderr.strip()}")
+                            raise GitExecutionError(msg_err)
+
+                    argv = [
+                        *self._build_base_argv(),
+                        *extra_c_flags,
+                        f"--git-dir={target_path}",
+                        "fetch",
+                        "--prune",
+                        "--no-tags",
+                        "--",
+                        fetch_url,
+                        *_SAFE_FETCH_REFSPECS,
+                    ]
 
                     try:
                         res = await runner.run(
                             argv, clone_env, timeout_seconds=_DEFAULT_TIMEOUT_SECONDS
                         )
                     except TimeoutError:
+                        if not is_existing_mirror:
+                            shutil.rmtree(target_path, ignore_errors=True)
                         binding.last_fetch_error = "MIRROR_TIMEOUT"
                         msg_timeout = "Git operation timed out after 120s"
                         raise MirrorTimeoutError(msg_timeout) from None
@@ -861,6 +911,8 @@ class MirrorManager:
                         clone_env.pop("GIT_CONFIG_VALUE_0", None)
 
                 if res.returncode != 0:
+                    if not is_existing_mirror:
+                        shutil.rmtree(target_path, ignore_errors=True)
                     err_snip = res.stderr.strip()[:200]
                     binding.last_fetch_error = scrub_text(f"GIT_EXIT_{res.returncode}: {err_snip}")
                     msg_err = scrub_text(f"Git command failed: {res.stderr.strip()}")
@@ -881,7 +933,7 @@ class MirrorManager:
                     "rev-parse",
                     "--verify",
                     "--end-of-options",
-                    f"{binding.default_ref}^{{commit}}",
+                    f"{clean_default_ref}^{{commit}}",
                 ]
                 rev_res = await runner.run(
                     rev_argv, base_env, timeout_seconds=_DEFAULT_TIMEOUT_SECONDS

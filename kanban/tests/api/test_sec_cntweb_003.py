@@ -111,30 +111,42 @@ async def test_1_authorized_happy_path_ssh_and_gpg_with_hardened_git_args(
     # 2. Fake runner confirms exact hardened argv and --end-of-options for SSH & GPG tags
     fake_gpg_dir = tmp_path / "gpg_repo"
     fake_gpg_dir.mkdir()
+    trusted_fpr = "AABBCCDDEEFF00112233445566778899"
     gpg_tag_cat = "object 111\ntag v1.0\n-----BEGIN PGP SIGNATURE-----\n..."
     gpg_ok = (
         "[GNUPG:] GOODSIG 1234567890ABCDEF Release <rel@example.com>\n"
-        "[GNUPG:] VALIDSIG AABBCCDDEEFF00112233445566778899 2026-12-07 ...\n"
+        f"[GNUPG:] VALIDSIG {trusted_fpr} 2026-12-07 ...\n"
     )
     runner = FakeGitCommandRunner(
         responses=[
             GitResult(returncode=0, stdout="a" * 40 + "\n", stderr=""),
             GitResult(returncode=0, stdout=gpg_tag_cat, stderr=""),
-            GitResult(returncode=0, stdout=gpg_ok, stderr=""),
+            GitResult(returncode=0, stdout="", stderr=gpg_ok),
         ]
     )
-    res_gpg_tag = await verify_tag_signature(
-        repo_path=fake_gpg_dir,
-        tag_name="v1.0",
-        gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n",
-        runner=runner,
-    )
+
+    async def _fake_bounded(argv: list[str], env: dict[str, str], **kwargs: object) -> GitResult:
+        del env, kwargs
+        if "--import" in argv:
+            return GitResult(0, "", "")
+        return GitResult(0, f"fpr:::::::::{trusted_fpr}:\n", "")
+
+    with patch(
+        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_fake_bounded
+    ):
+        res_gpg_tag = await verify_tag_signature(
+            repo_path=fake_gpg_dir,
+            tag_name="v1.0",
+            gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n",
+            runner=runner,
+        )
     assert res_gpg_tag.verified is True
     assert res_gpg_tag.sig_scheme == "gpg"
     assert res_gpg_tag.signer_identity == "Release <rel@example.com>"
-    assert res_gpg_tag.key_fingerprint == "AABBCCDDEEFF00112233445566778899"
+    assert res_gpg_tag.key_fingerprint == trusted_fpr
 
     for argv, _env in runner.calls:
+        assert argv[1] == "--no-replace-objects"
         assert "core.hooksPath=/dev/null" in argv
         assert "core.fsmonitor=false" in argv
         assert "--end-of-options" in argv
@@ -212,75 +224,90 @@ async def test_2b_gpg_nonzero_exit_and_missing_goodsig_bypass_closed(tmp_path: P
     """GPG rejects non-zero exit codes with VALIDSIG, missing GOODSIG, and REVKEYSIG/EXPSIG."""
     repo_dir = tmp_path / "gpg_bypass"
     repo_dir.mkdir()
+    trusted_fpr = "AABBCCDD"
     gpg_cat = "tree 1111\ngpgsig -----BEGIN PGP SIGNATURE-----\n...\n-----END PGP SIGNATURE-----\n"
     armored = "-----BEGIN PGP PUBLIC KEY BLOCK-----\nkeydata\n-----END PGP PUBLIC KEY BLOCK-----\n"
 
-    # 1. Non-zero exit code with VALIDSIG + GOODSIG MUST fail closed (was verified=True via OR bug)
-    runner_rc1 = FakeGitCommandRunner(
-        responses=[
-            GitResult(returncode=0, stdout=gpg_cat, stderr=""),
-            GitResult(
-                returncode=1,
-                stdout=(
-                    "[GNUPG:] GOODSIG 1234567890ABCDEF Attacker <a@example.com>\n"
-                    "[GNUPG:] VALIDSIG AABBCCDD 2026-12-07\n"
+    async def _fake_bounded(argv: list[str], env: dict[str, str], **kwargs: object) -> GitResult:
+        del env, kwargs
+        if "--import" in argv:
+            return GitResult(0, "", "")
+        return GitResult(0, f"fpr:::::::::{trusted_fpr}:\n", "")
+
+    with patch(
+        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_fake_bounded
+    ):
+        # 1. Non-zero exit code with VALIDSIG + GOODSIG MUST fail closed
+        runner_rc1 = FakeGitCommandRunner(
+            responses=[
+                GitResult(returncode=0, stdout=gpg_cat, stderr=""),
+                GitResult(
+                    returncode=1,
+                    stdout="",
+                    stderr=(
+                        "[GNUPG:] GOODSIG 1234567890ABCDEF Attacker <a@example.com>\n"
+                        f"[GNUPG:] VALIDSIG {trusted_fpr} 2026-12-07\n"
+                        "expired or revoked\n"
+                    ),
                 ),
-                stderr="expired or revoked",
-            ),
-        ]
-    )
-    res_rc1 = await CommitSignatureVerifier(runner=runner_rc1).verify_commit(
-        repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
-    )
-    assert res_rc1.verified is False
-    assert res_rc1.error_code == "SIGNATURE_INVALID"
+            ]
+        )
+        res_rc1 = await CommitSignatureVerifier(runner=runner_rc1).verify_commit(
+            repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
+        )
+        assert res_rc1.verified is False
+        assert res_rc1.error_code == "SIGNATURE_INVALID"
 
-    # 2. Exit 0 with VALIDSIG but missing GOODSIG fails closed
-    runner_no_goodsig = FakeGitCommandRunner(
-        responses=[
-            GitResult(returncode=0, stdout=gpg_cat, stderr=""),
-            GitResult(returncode=0, stdout="[GNUPG:] VALIDSIG AABBCCDD 2026-12-07\n", stderr=""),
-        ]
-    )
-    res_no_goodsig = await CommitSignatureVerifier(runner=runner_no_goodsig).verify_commit(
-        repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
-    )
-    assert res_no_goodsig.verified is False
-    assert res_no_goodsig.error_code == "SIGNATURE_INVALID"
-
-    # 3. REVKEYSIG / EXPSIG / ERRSIG alongside VALIDSIG fails closed even if returncode=0
-    runner_revoked = FakeGitCommandRunner(
-        responses=[
-            GitResult(returncode=0, stdout=gpg_cat, stderr=""),
-            GitResult(
-                returncode=0,
-                stdout=(
-                    "[GNUPG:] REVKEYSIG 1234567890ABCDEF Revoked <r@example.com>\n"
-                    "[GNUPG:] GOODSIG 1234567890ABCDEF Revoked <r@example.com>\n"
-                    "[GNUPG:] VALIDSIG AABBCCDD 2026-12-07\n"
+        # 2. Exit 0 with VALIDSIG but missing GOODSIG fails closed
+        runner_no_goodsig = FakeGitCommandRunner(
+            responses=[
+                GitResult(returncode=0, stdout=gpg_cat, stderr=""),
+                GitResult(
+                    returncode=0,
+                    stdout="",
+                    stderr=f"[GNUPG:] VALIDSIG {trusted_fpr} 2026-12-07\n",
                 ),
-                stderr="",
-            ),
-        ]
-    )
-    res_rev = await CommitSignatureVerifier(runner=runner_revoked).verify_commit(
-        repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
-    )
-    assert res_rev.verified is False
-    assert res_rev.error_code == "SIGNATURE_INVALID"
+            ]
+        )
+        res_no_goodsig = await CommitSignatureVerifier(runner=runner_no_goodsig).verify_commit(
+            repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
+        )
+        assert res_no_goodsig.verified is False
+        assert res_no_goodsig.error_code == "SIGNATURE_INVALID"
 
-    # 4. NO_PUBKEY maps to UNTRUSTED_SIGNER
-    runner_nopub = FakeGitCommandRunner(
-        responses=[
-            GitResult(returncode=0, stdout=gpg_cat, stderr=""),
-            GitResult(returncode=2, stdout="[GNUPG:] NO_PUBKEY 12345678\n", stderr=""),
-        ]
-    )
-    res_nopub = await CommitSignatureVerifier(runner=runner_nopub).verify_commit(
-        repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
-    )
-    assert res_nopub.verified is False
-    assert res_nopub.error_code == "UNTRUSTED_SIGNER"
+        # 3. REVKEYSIG / EXPSIG / ERRSIG alongside VALIDSIG fails closed even if returncode=0
+        runner_revoked = FakeGitCommandRunner(
+            responses=[
+                GitResult(returncode=0, stdout=gpg_cat, stderr=""),
+                GitResult(
+                    returncode=0,
+                    stdout="",
+                    stderr=(
+                        "[GNUPG:] REVKEYSIG 1234567890ABCDEF Revoked <r@example.com>\n"
+                        "[GNUPG:] GOODSIG 1234567890ABCDEF Revoked <r@example.com>\n"
+                        f"[GNUPG:] VALIDSIG {trusted_fpr} 2026-12-07\n"
+                    ),
+                ),
+            ]
+        )
+        res_rev = await CommitSignatureVerifier(runner=runner_revoked).verify_commit(
+            repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
+        )
+        assert res_rev.verified is False
+        assert res_rev.error_code == "SIGNATURE_INVALID"
+
+        # 4. NO_PUBKEY maps to UNTRUSTED_SIGNER
+        runner_nopub = FakeGitCommandRunner(
+            responses=[
+                GitResult(returncode=0, stdout=gpg_cat, stderr=""),
+                GitResult(returncode=2, stdout="", stderr="[GNUPG:] NO_PUBKEY 12345678\n"),
+            ]
+        )
+        res_nopub = await CommitSignatureVerifier(runner=runner_nopub).verify_commit(
+            repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
+        )
+        assert res_nopub.verified is False
+        assert res_nopub.error_code == "UNTRUSTED_SIGNER"
 
 
 @pytest.mark.asyncio
@@ -376,7 +403,7 @@ async def test_3_sha256_mode_and_tag_parity(tmp_path: Path) -> None:
     runner = FakeGitCommandRunner(
         responses=[
             GitResult(returncode=0, stdout=ssh_cat, stderr=""),
-            GitResult(returncode=0, stdout=ssh_good, stderr=""),
+            GitResult(returncode=0, stdout="", stderr=ssh_good),
         ]
     )
     res_256 = await verify_commit_signature(
@@ -423,8 +450,9 @@ async def test_4_boundary_limits_and_helper_contracts(tmp_path: Path) -> None:
 
     assert _is_valid_tag_name("v1.2.3-rc_1") is True
     assert _is_valid_tag_name("--evil") is False
-    assert _hardened_git_prefix(repo_dir, "gpg.format=ssh")[:6] == [
+    assert _hardened_git_prefix(repo_dir, "gpg.format=ssh")[:7] == [
         "git",
+        "--no-replace-objects",
         "-C",
         str(repo_dir),
         "-c",
@@ -432,6 +460,7 @@ async def test_4_boundary_limits_and_helper_contracts(tmp_path: Path) -> None:
         "-c",
     ]
     assert _build_sanitized_git_env()["LC_ALL"] == "C"
+    assert _build_sanitized_git_env()["GIT_NO_REPLACE_OBJECTS"] == "1"
 
     class _ExplodingRunner:
         async def run(self, *_args: Any, **_kw: Any) -> GitResult:  # noqa: ANN401

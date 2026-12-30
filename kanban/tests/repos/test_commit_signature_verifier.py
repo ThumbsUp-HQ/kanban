@@ -17,6 +17,7 @@ import os
 import subprocess
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -201,29 +202,39 @@ async def test_gpg_signature_verification_flows(tmp_path: Path) -> None:
     """GPG verify flow handles GOODSIG/VALIDSIG and bad signatures via fake runner."""
     repo_dir = tmp_path / "gpg_repo"
     repo_dir.mkdir()
+    trusted_fpr = "99887766554433221100FFEEDDCCBBAA"
+
+    async def _fake_bounded(argv: list[str], env: dict[str, str], **kwargs: object) -> GitResult:
+        del env, kwargs
+        if "--import" in argv:
+            return GitResult(0, "", "")
+        return GitResult(0, f"fpr:::::::::{trusted_fpr}:\n", "")
 
     # 1. Successful GPG verification
     gpg_cat_out = "tree 1111\ngpgsig -----BEGIN PGP SIGNATURE-----\nVersion: GnuPG\n...\n-----END PGP SIGNATURE-----\n"
     gpg_raw_good = (
         "[GNUPG:] GOODSIG 1234567890ABCDEF Core Lead <lead@example.com>\n"
-        "[GNUPG:] VALIDSIG 99887766554433221100FFEEDDCCBBAA 2026-11-22 ...\n"
+        f"[GNUPG:] VALIDSIG {trusted_fpr} 2026-11-22 ...\n"
     )
     runner_good = FakeGitCommandRunner(
         responses=[
             GitResult(returncode=0, stdout=gpg_cat_out, stderr=""),
-            GitResult(returncode=0, stdout=gpg_raw_good, stderr=""),
+            GitResult(returncode=0, stdout="", stderr=gpg_raw_good),
         ]
     )
     v_gpg = CommitSignatureVerifier(runner=runner_good)
-    res_good = await v_gpg.verify_commit(
-        repo_path=repo_dir,
-        commit_sha="b" * 40,
-        gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkeydata\n-----END PGP PUBLIC KEY BLOCK-----\n",
-    )
+    with patch(
+        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_fake_bounded
+    ):
+        res_good = await v_gpg.verify_commit(
+            repo_path=repo_dir,
+            commit_sha="b" * 40,
+            gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkeydata\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        )
     assert res_good.verified is True
     assert res_good.sig_scheme == "gpg"
     assert res_good.signer_identity == "Core Lead <lead@example.com>"
-    assert res_good.key_fingerprint == "99887766554433221100FFEEDDCCBBAA"
+    assert res_good.key_fingerprint == trusted_fpr
 
     # 2. Missing armored keys
     runner_no_keys = FakeGitCommandRunner(
@@ -245,15 +256,18 @@ async def test_gpg_signature_verification_flows(tmp_path: Path) -> None:
     runner_bad = FakeGitCommandRunner(
         responses=[
             GitResult(returncode=0, stdout=gpg_cat_out, stderr=""),
-            GitResult(returncode=1, stdout=gpg_raw_bad, stderr="bad signature"),
+            GitResult(returncode=1, stdout="", stderr=gpg_raw_bad),
         ]
     )
     v_bad = CommitSignatureVerifier(runner=runner_bad)
-    res_bad = await v_bad.verify_commit(
-        repo_path=repo_dir,
-        commit_sha="b" * 40,
-        gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n-----END PGP PUBLIC KEY BLOCK-----\n",
-    )
+    with patch(
+        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_fake_bounded
+    ):
+        res_bad = await v_bad.verify_commit(
+            repo_path=repo_dir,
+            commit_sha="b" * 40,
+            gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        )
     assert res_bad.verified is False
     assert res_bad.error_code == "SIGNATURE_INVALID"
 
@@ -357,26 +371,37 @@ async def test_signature_verifier_boundary_error_branches(tmp_path: Path) -> Non
     assert res_tag_unsig.error_code == "SIGNATURE_NOT_FOUND"
 
     # 5. GPG signed tag object -> verified via verify_tag
+    trusted_fpr = "99887766554433221100FFEEDDCCBBAA"
     gpg_tag_cat = (
         "object 111\ntype commit\ntag v2.0\n-----BEGIN PGP SIGNATURE-----\nVersion: GnuPG\n"
     )
     gpg_raw_good = (
         "[GNUPG:] GOODSIG 1234567890ABCDEF Release Bot <bot@example.com>\n"
-        "[GNUPG:] VALIDSIG 99887766554433221100FFEEDDCCBBAA 2026-11-22 ...\n"
+        f"[GNUPG:] VALIDSIG {trusted_fpr} 2026-11-22 ...\n"
     )
     runner_gpg_tag = FakeGitCommandRunner(
         responses=[
             GitResult(returncode=0, stdout="f" * 40 + "\n", stderr=""),  # rev-parse
             GitResult(returncode=0, stdout=gpg_tag_cat, stderr=""),  # cat-file
-            GitResult(returncode=0, stdout=gpg_raw_good, stderr=""),  # verify-tag
+            GitResult(returncode=0, stdout="", stderr=gpg_raw_good),  # verify-tag
         ]
     )
+
+    async def _fake_bounded(argv: list[str], env: dict[str, str], **kwargs: object) -> GitResult:
+        del env, kwargs
+        if "--import" in argv:
+            return GitResult(0, "", "")
+        return GitResult(0, f"fpr:::::::::{trusted_fpr}:\n", "")
+
     v_gpg_tag = CommitSignatureVerifier(runner=runner_gpg_tag)
-    res_gpg_tag = await v_gpg_tag.verify_tag(
-        repo_dir,
-        "v2.0",
-        gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n-----END PGP PUBLIC KEY BLOCK-----\n",
-    )
+    with patch(
+        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_fake_bounded
+    ):
+        res_gpg_tag = await v_gpg_tag.verify_tag(
+            repo_dir,
+            "v2.0",
+            gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        )
     assert res_gpg_tag.verified is True
     assert res_gpg_tag.sig_scheme == "gpg"
 

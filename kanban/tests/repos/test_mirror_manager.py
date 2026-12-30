@@ -70,7 +70,8 @@ async def test_fake_runner_records_calls_and_isolated_env(tmp_path: Path) -> Non
     """Fake runner captures exact hardened argv flags and isolated environment."""
     fake_runner = FakeGitCommandRunner(
         responses=[
-            GitResult(0, "cloned\n", ""),
+            GitResult(0, "initialized\n", ""),
+            GitResult(0, "fetched\n", ""),
             GitResult(0, "0123456789abcdef0123456789abcdef01234567\n", ""),
         ]
     )
@@ -83,10 +84,20 @@ async def test_fake_runner_records_calls_and_isolated_env(tmp_path: Path) -> Non
     binding = _create_binding(remote_url="https://github.com/org/repo.git")
     await manager.clone_or_fetch(binding, pinned_ip="140.82.121.3")
 
-    assert len(fake_runner.calls) == 2
-    clone_argv, clone_env = fake_runner.calls[0]
+    assert len(fake_runner.calls) == 3
+    init_argv, init_env = fake_runner.calls[0]
+    clone_argv, clone_env = fake_runner.calls[1]
 
-    # Verify security flags
+    # Verify init --bare runs hardened without clone --mirror or credentials
+    assert init_argv[:2] == ["git", "--no-replace-objects"]
+    assert "init" in init_argv
+    assert "--bare" in init_argv
+    assert "clone" not in init_argv
+    assert "--mirror" not in init_argv
+    assert init_env["GIT_NO_REPLACE_OBJECTS"] == "1"
+
+    # Verify security flags on fetch
+    assert clone_argv[:2] == ["git", "--no-replace-objects"]
     assert "core.hooksPath=/dev/null" in clone_argv
     assert "protocol.file.allow=never" in clone_argv
     assert "protocol.ext.allow=never" in clone_argv
@@ -95,21 +106,24 @@ async def test_fake_runner_records_calls_and_isolated_env(tmp_path: Path) -> Non
     assert "transfer.fsckObjects=true" in clone_argv
     assert not any(arg.startswith("http.curloptResolve=") for arg in clone_argv)
     assert any(arg.startswith("http.proxy=http://127.0.0.1:") for arg in clone_argv)
-    assert "clone" in clone_argv
-    assert "--mirror" in clone_argv
-    assert "--no-local" in clone_argv
-    assert "--no-hardlinks" in clone_argv
+    assert "fetch" in clone_argv
+    assert "--prune" in clone_argv
+    assert "--no-tags" in clone_argv
+    assert "+refs/heads/*:refs/heads/*" in clone_argv
+    assert "+refs/tags/*:refs/tags/*" in clone_argv
+    assert "+refs/*:refs/*" not in clone_argv
 
     # Verify clean replaced environment (no leakage of OS env)
     assert clone_env["GIT_CONFIG_NOSYSTEM"] == "1"
     assert clone_env["GIT_CONFIG_GLOBAL"] == "/dev/null"
+    assert clone_env["GIT_NO_REPLACE_OBJECTS"] == "1"
     assert clone_env["GIT_TERMINAL_PROMPT"] == "0"
     assert clone_env["GIT_ALLOW_PROTOCOL"] == "https:ssh"
     assert "PATH" in clone_env
     assert "HOME" in clone_env
 
     # Rev-parse call verified
-    rev_argv, _ = fake_runner.calls[1]
+    rev_argv, _ = fake_runner.calls[2]
     assert "rev-parse" in rev_argv
     assert "--verify" in rev_argv
     assert "--end-of-options" in rev_argv
@@ -168,13 +182,15 @@ async def test_credential_decryption_and_zeroization_https(tmp_path: Path) -> No
     )
 
     await manager.clone_or_fetch(binding, pinned_ip="140.82.121.5")
-    argv, clone_env = fake_runner.calls[0]
+    _, init_env = fake_runner.calls[0]
+    assert "GIT_CONFIG_VALUE_0" not in init_env
+    argv, clone_env = fake_runner.calls[1]
     assert not any("include.path=" in arg for arg in argv)
     assert clone_env["GIT_CONFIG_COUNT"] == "1"
     assert clone_env["GIT_CONFIG_KEY_0"] == "http.extraHeader"
     assert clone_env["GIT_CONFIG_VALUE_0"] == "Authorization: Bearer ghp_secret_access_token_12345"
     # rev-parse call must not receive the bearer token in env
-    _, rev_env = fake_runner.calls[1]
+    _, rev_env = fake_runner.calls[2]
     assert "GIT_CONFIG_VALUE_0" not in rev_env
     # No credential INI file written to HOME
     assert not (Path(clone_env["HOME"]) / "git-cred.conf").exists()
@@ -200,7 +216,7 @@ async def test_credential_decryption_and_zeroization_ssh(tmp_path: Path) -> None
     )
 
     await manager.clone_or_fetch(binding, pinned_ip="140.82.121.6")
-    argv, _ = fake_runner.calls[0]
+    argv, _ = fake_runner.calls[1]
     ssh_flag = next((arg for arg in argv if "core.sshCommand=" in arg), None)
     assert ssh_flag is not None
     assert "-o BatchMode=yes" in ssh_flag
