@@ -27,4 +27,4 @@
 ## Non-Blocking Follow-Up Notes
 - **Exclude-list drift risk (`agent/tools/repo_tools.py:98-137`):** `_SECRET_PATH_EXCLUDES` is still hardcoded separately from `SECRET_PATH_PATTERNS`. Current coverage matches (no bypass today); deriving excludes or adding a parity test prevents future drift.
 - **Direct caller containment (`agent/tools/repo_tools.py:609`):** `BareGitRepoToolkit.__init__` only checks `allowed_mirror_root` when not `None`. `in_app_sdk.py` no longer passes `None`, so this is safe for the harness path.
-- **Coverage report (`docs/qa/KAN-958/unit-test-results.txt:302`):** `kanban/runners/hub.py` shows 67% in the non-DB run (89% total across listed files). Ensure CI's DB-backed suite keeps `hub.py` >=95% with the new error-handling tests.
+- **Coverage report (`docs/qa/KAN-958/unit-test-results.txt:320-335`):** Updated with full DB-backed runner suites (`KB_TEST_DB_PREFIX=kb_k958`): `repo_path_guard.py` 98%, `cli_pipe.py` 97%, `hub.py` 97%, `repo_snapshot.py` 95%, `repo_tools.py` 95%, TOTAL 96% (`312 passed in 39.86s`, `-v -W error`).

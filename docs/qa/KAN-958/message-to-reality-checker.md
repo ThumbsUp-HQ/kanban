@@ -29,7 +29,8 @@
 - `agent/runners/cli_pipe.py`: 97%
 - `agent/runners/repo_snapshot.py`: 95%
 - `agent/tools/repo_tools.py`: 95%
-- `kanban/runners/hub.py`: 67% (non-DB run; 100% of new base64 decode/scrub lines are covered, and remaining uncovered lines are unrelated `RunnerRevocationListener` PostgreSQL `LISTEN/NOTIFY` paths in `committed_db`-marked `test_wss_hub.py`).
+- `kanban/runners/hub.py`: 97% (DB-backed runner suite included via `KB_TEST_DB_PREFIX=kb_k958`; 100% of new base64 decode/scrub lines covered).
+- `TOTAL` across all 5 core modified modules: **96%** (`312 passed in 39.86s`, `-v -W error`, 0 warnings, 0 failures).
 - Static checks: `ruff check .`, `ruff format --check .`, `mypy` (1927 source files), `lint-imports` (2 kept, 0 broken), and `scripts.check_no_dashes --all` all exited `0`.
 - CLI checks: `uv run kanban-agent validate-tool-call --verbose-tools` exited `0`, and pathspec magic probes (`:!secret`, `./:!/secret`, `./:(glob).env`, `/workspace/repo/:(top).env`, `^secret`, `./^secret`) all raised `REPO_PATH_INVALID`.
 - Zero-echo secret scan on `docs/qa/KAN-958/unit-test-results.txt` and `docs/qa/KAN-958/build-check.txt`: 0 findings.
@@ -54,6 +55,6 @@
 | `agent/tests/tools/test_repo_path_guard.py` | `L95-L201` | `.env*`/`.direnv*`, single-source-of-truth, and `:`, `^` pathspec magic tests |
 | `agent/tests/runners/test_repo_snapshot.py` | `L250-L376` | Unified `SECRET_PATH_PATTERNS` whiteout and `validate_mirror_containment` tests |
 | `kanban/tests/runners/test_hub.py` | `L1-L318` | Strict base64 decode, byte-cap, UTF-8, scrub-after-decode, expansion, and future-failure tests |
-| `docs/qa/KAN-958/unit-test-results.txt` | `L280-L333` | Coverage table (280 passed, `-W error`), `validate-tool-call`, pathspec magic probes |
+| `docs/qa/KAN-958/unit-test-results.txt` | `L312-L365` | Coverage table (all 5 modules >=95%, TOTAL 96%, 312 passed, `-W error`), `validate-tool-call`, pathspec magic probes |
 | `docs/qa/KAN-958/build-check.txt` | `L1-L28` | Raw `ruff check`, `ruff format`, `mypy`, `lint-imports`, and `check_no_dashes --all` output |
 | `docs/qa/KAN-958/ui-specialist-review.md` | `L1-L1` | `N/A - Non-UI Ticket` |
