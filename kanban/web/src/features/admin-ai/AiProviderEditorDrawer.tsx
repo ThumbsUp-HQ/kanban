@@ -685,6 +685,7 @@ function AiProviderEditorContent({
         data-form-type="other"
         onSubmit={(e) => { void handleSubmit(e); }}
       >
+        <div className="kb-drawer-body" data-testid="provider-drawer-body">
         {/* 1. Protocol & Provider Engine */}
         <div className="kb-form-group">
           <div className="kb-form-label-row">
@@ -1448,6 +1449,7 @@ function AiProviderEditorContent({
             </div>
           </div>
         </AdvancedSection>
+        </div>
 
         {testStatus.kind !== 'idle' && testStatus.message && (
           <div

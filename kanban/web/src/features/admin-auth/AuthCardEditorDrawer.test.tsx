@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import React from 'react';
 import { AuthCardEditorDrawer, type AuthCardEditorDrawerProps } from './AuthCardEditorDrawer';
@@ -3096,6 +3098,26 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
         expect(current?.classList.contains('field-help-hint')).toBe(false);
       }
       expect(current?.id).toBe('card-provider-kind');
+    });
+
+    it('equalizes primary and secondary button box metrics inside .auth-editor-actions (KAN-935)', () => {
+      const cssPath = path.resolve(import.meta.dirname, './adminAuth.css');
+      const css = fs.readFileSync(cssPath, 'utf8');
+
+      expect(css).toMatch(/\.auth-studio-add-btn\s*\{[^}]*border:\s*1px solid transparent;/);
+      expect(css).toMatch(/\.auth-studio-add-btn\s*\{[^}]*box-sizing:\s*border-box;/);
+      expect(css).toMatch(/\.auth-studio-add-btn\s*\{[^}]*min-height:\s*36px;/);
+      expect(css).toMatch(/\.auth-btn-secondary\s*\{[^}]*box-sizing:\s*border-box;/);
+
+      expect(css).toMatch(/\.auth-editor-actions\s*\{[^}]*background:\s*var\(--surface-overlay\);/);
+      expect(css).toMatch(/\.auth-editor-actions\s*\{[^}]*border-top:\s*1px solid var\(--border-overlay\);/);
+      expect(css).toMatch(
+        /\.auth-editor-actions\s+\.auth-studio-add-btn,\s*\.auth-editor-actions\s+\.auth-btn-secondary\s*\{[^}]*height:\s*38px;[^}]*min-height:\s*38px;[^}]*box-sizing:\s*border-box;[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;/,
+      );
+      expect(css).toMatch(/\.auth-editor-actions\s+\.auth-studio-add-btn\s*\{[^}]*border:\s*1px solid transparent;/);
+      expect(css).toMatch(/\.auth-modal-dialog\s*>\s*form\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/);
+      expect(css).toMatch(/\.auth-modal-body\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/);
+      expect(css).toMatch(/\.auth-modal-footer\s*\{[^}]*flex-shrink:\s*0;/);
     });
   });
 });

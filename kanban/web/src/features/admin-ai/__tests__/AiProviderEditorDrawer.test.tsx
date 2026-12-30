@@ -2,6 +2,8 @@
 // Apache-2.0 License. See LICENSE for details.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import React from 'react';
 import {
@@ -2601,6 +2603,65 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         expect(chip32k.disabled).toBe(false);
         expect(chip64k.disabled).toBe(true);
         expect(chip128k.disabled).toBe(true);
+      });
+    });
+
+    describe('KAN-935: Pinned flex-column header/body/footer drawer shell', () => {
+      it('wraps scrollable fields in .kb-drawer-body as a sibling to the pinned footer with zero inline styles', () => {
+        const { container } = render(
+          <AiProviderEditorDrawer
+            isOpen={true}
+            onClose={vi.fn()}
+            provider={null}
+            airGapMode={false}
+            onSaved={vi.fn()}
+          />,
+        );
+
+        const card = container.querySelector('.kb-modal-card');
+        const header = card?.querySelector(':scope > .kb-modal-header');
+        const form = card?.querySelector(':scope > form');
+        const body = form?.querySelector(':scope > .kb-drawer-body');
+        const footer = form?.querySelector(':scope > .kb-modal-footer.kb-drawer-footer');
+
+        expect(card).not.toBeNull();
+        expect(header).not.toBeNull();
+        expect(form).not.toBeNull();
+        expect(body).not.toBeNull();
+        expect(footer).not.toBeNull();
+
+        expect(card?.getAttribute('style')).toBeNull();
+        expect(header?.getAttribute('style')).toBeNull();
+        expect(form?.getAttribute('style')).toBeNull();
+        expect(body?.getAttribute('style')).toBeNull();
+        expect(footer?.getAttribute('style')).toBeNull();
+
+        expect(body?.contains(screen.getByTestId('provider-kind-select'))).toBe(true);
+        expect(body?.contains(screen.getByTestId('advanced-settings-details'))).toBe(true);
+        expect(body?.contains(screen.getByTestId('save-provider-btn'))).toBe(false);
+        expect(footer?.contains(screen.getByTestId('save-provider-btn'))).toBe(true);
+      });
+
+      it('declares pinned flex-column shell and overlay tokens in aiStudio.css with zero raw hexes', () => {
+        const cssPath = path.resolve(import.meta.dirname, '../aiStudio.css');
+        const css = fs.readFileSync(cssPath, 'utf8');
+
+        expect(css).toMatch(/\.kb-modal-card\s*\{[^}]*display:\s*flex;/);
+        expect(css).toMatch(/\.kb-modal-card\s*\{[^}]*flex-direction:\s*column;/);
+        expect(css).toMatch(/\.kb-modal-card\s*\{[^}]*max-height:\s*min\(90dvh,\s*calc\(100dvh - 32px\)\);/);
+        expect(css).toMatch(/\.kb-modal-card\s*\{[^}]*overflow:\s*hidden;/);
+        expect(css).toMatch(/\.kb-modal-card\s*\{[^}]*background-color:\s*var\(--surface-overlay\);/);
+        expect(css).toMatch(/\.kb-modal-card\s*\{[^}]*border:\s*1px solid var\(--border-overlay\);/);
+        expect(css).toMatch(/\.kb-modal-card\s*\{[^}]*box-shadow:\s*var\(--shadow-overlay\);/);
+
+        expect(css).toMatch(/\.kb-modal-card\s*>\s*form\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/);
+        expect(css).toMatch(/\.kb-drawer-body\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/);
+        expect(css).toMatch(/\.kb-modal-header\s*\{[^}]*flex-shrink:\s*0;/);
+        expect(css).toMatch(/\.kb-modal-header\s*\{[^}]*background-color:\s*var\(--surface-overlay\);/);
+        expect(css).toMatch(/\.kb-drawer-footer,\s*\.kb-modal-footer\s*\{[^}]*flex-shrink:\s*0;/);
+        expect(css).toMatch(/\.kb-drawer-footer,\s*\.kb-modal-footer\s*\{[^}]*background-color:\s*var\(--surface-overlay\);/);
+        expect(css).toMatch(/\.kb-drawer-footer,\s*\.kb-modal-footer\s*\{[^}]*border-top:\s*1px solid var\(--border-overlay\);/);
+        expect(css).toMatch(/\.kb-budget-modal-card\s*\{[^}]*max-height:\s*min\(90dvh,\s*calc\(100dvh - 32px\)\);/);
       });
     });
   });
