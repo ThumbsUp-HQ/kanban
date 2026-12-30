@@ -45,12 +45,6 @@ from kanban.runners.hub import (
 )
 
 
-@pytest.fixture(autouse=True)
-def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
-    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
-
-
 class WsAdapter:
     """Adapter wrapping websockets connection for RunnerWssHub."""
 
@@ -747,3 +741,90 @@ async def test_daemon_internal_branches(tmp_path: Path) -> None:
     await daemon_task
     server.close()
     await server.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_executor_strips_hostile_allowed_mirror_root_and_pins_mount_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """KAN-958: RunnerJobExecutor ignores WSS allowed_mirror_root and pins to mount_root."""
+    from kanban.runners.hub import JobDispatchFrame
+
+    unrelated_mirrors = tmp_path / "unrelated-mirrors"
+    unrelated_mirrors.mkdir()
+    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(unrelated_mirrors))
+
+    mounts_parent = tmp_path / "mounts"
+    repo_dir = mounts_parent / "repo.git"
+    repo_dir.mkdir(parents=True)
+    key_file = tmp_path / "client.key"
+    key_file.write_text("key", encoding="utf-8")
+    key_file.chmod(0o600)
+    ca_file = tmp_path / "ca.crt"
+    ca_file.write_text("ca", encoding="utf-8")
+    cert_file = tmp_path / "client.crt"
+    cert_file.write_text("cert", encoding="utf-8")
+
+    cfg = RunnerConfig(
+        server_url="https://127.0.0.1:8921",
+        ca_cert_path=ca_file,
+        client_cert_path=cert_file,
+        client_key_path=key_file,
+        repo_mounts={"test-repo": repo_dir},
+    )
+
+    seen_specs: list[dict[str, Any]] = []
+
+    class _RecordingInApp:
+        last_tool_traces: tuple[Any, ...] = ()
+
+        async def run(self, _ctx: Any, agent_def: dict[str, Any]) -> bytes:
+            seen_specs.append(dict(agent_def))
+            return b'{"decision":"approve"}'
+
+    class _RecordingCli:
+        async def run(
+            self,
+            _ctx: Any,
+            agent_def: dict[str, Any],
+            *,
+            repo_context: Any = None,
+        ) -> bytes:
+            seen_specs.append(dict(agent_def))
+            return b'{"decision":"approve"}'
+
+    executor = RunnerJobExecutor(
+        config=cfg,
+        in_app_harness_factory=_RecordingInApp,
+        cli_pipe_harness_factory=_RecordingCli,
+    )
+
+    ctx_b64 = base64.b64encode(yaml.safe_dump({"verdict_nonce": "n" * 32}).encode("utf-8")).decode(
+        "ascii"
+    )
+    for harness_kind in ("in_app_sdk", "cli_pipe"):
+        dispatch = JobDispatchFrame(
+            job_id=f"job-{harness_kind}",
+            execution_id=str(uuid.uuid4()),
+            agent_spec={
+                "slug": "hostile-spec",
+                "harness_kind": harness_kind,
+                "cli_binary_allowlist_id": "agy",
+                "cli_args_json": ["-p"],
+                "repo_access_mode": "bare_git_tools",
+                "repo_slug": "test-repo",
+                "allowed_mirror_root": "/",
+            },
+            context_yaml_b64=ctx_b64,
+            ephemeral_mcp_token="tok",
+            head_commit="HEAD",
+        )
+        res = await executor.execute_job(dispatch)
+        assert res.status == "ok", f"{harness_kind}: {res}"
+
+    assert len(seen_specs) == 2
+    for spec in seen_specs:
+        assert spec["allowed_mirror_root"] == str(mounts_parent.resolve())
+        assert spec["allowed_mirror_root"] != "/"
+        assert spec["allowed_mirror_root"] != str(unrelated_mirrors.resolve())

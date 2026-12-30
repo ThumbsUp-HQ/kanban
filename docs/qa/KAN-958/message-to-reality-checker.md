@@ -19,7 +19,9 @@
    - Updated `dispatch_job` to use `_decode_b64_strict` with `MAX_POST_SCRUB_STREAM_BYTES = MAX_DECODED_STREAM_BYTES * 4` so valid streams near `MAX_DECODED_STREAM_BYTES` that expand on redaction (e.g. `PASSWORD=abc` -> `PASSWORD=[REDACTED:ENV_SECRET]`) succeed cleanly.
    - Caught `RemoteRunnerExecutionError` in `kanban/api/v1/remote_runners.py:986-993` (logging the sanitized error code and closing the WebSocket cleanly with `4401`) so malformed `job.result` frames never escape as unhandled ASGI exceptions.
 4. **Affected Test Fixtures Updated (`agent/tests/`):**
-   - Updated existing `tmp_path` test suites (`test_repo_snapshot.py`, `test_cli_pipe.py`, `test_repo_tools.py`, `test_sec_runnr_002/003/007/008`, `test_in_app_sdk.py`, plus 19 harness/CLI/provider test modules) to pass `allowed_mirror_root` or configure `KB_GIT_MIRRORS_DIR` (`TMPDIR`/`tempfile.tempdir` for `test_benchmark_gatelab.py`) strictly within pytest `tmp_path`, keeping production containment fail-closed.
+   - Updated `RunnerJobExecutor.execute_job` (`agent/remote_runner/executor.py:97-99, 194-228`) to strip any untrusted `allowed_mirror_root` arriving over WSS in `dispatch.agent_spec` and pin `sanitized_spec["allowed_mirror_root"] = str(mount_root)` for both `cli_pipe` and `in_app_sdk` execution paths when `resolved_repo_path is not None`.
+   - Updated `handle_validate_transition` (`agent/cli_commands/validate_transition.py:1675-1677, 1712-1720, 1834-1838, 1953-1959`) to resolve `resolved_cli_repo = repo_path.resolve(strict=True)` when `--repo-path` is explicitly provided and `setdefault("allowed_mirror_root", str(resolved_cli_repo))` on both `in_app_sdk` and `cli_pipe` configs (preserving explicit mismatches so they still fail closed).
+   - Removed masking `_allow_tmp_git_mirrors` fixtures from `test_daemon_e2e.py`, `test_validate_transition.py`, `test_validate_transition_forensics.py`, and `test_benchmark_gatelab.py`, and added `test_executor_strips_hostile_allowed_mirror_root_and_pins_mount_root` (`test_daemon_e2e.py:742-830`).
    - Added `kanban/tests/runners/test_hub.py` covering strict base64 validation, decode-before-scrubbing, byte caps, invalid UTF-8, non-corruption round-trip, and pending-future fail-closed behavior.
    - Zero destructive probes or modifications performed against `k.hackedyour.info` or `192.168.1.101`.
 
@@ -27,10 +29,10 @@
 
 - `agent/tools/repo_path_guard.py`: 98%
 - `agent/runners/cli_pipe.py`: 97%
-- `agent/runners/repo_snapshot.py`: 95%
+- `agent/runners/repo_snapshot.py`: 96%
 - `agent/tools/repo_tools.py`: 95%
 - `kanban/runners/hub.py`: 97% (DB-backed runner suite included via `KB_TEST_DB_PREFIX=kb_k958`; 100% of new base64 decode/scrub lines covered).
-- `TOTAL` across all 5 core modified modules: **96%** (`312 passed in 39.86s`, `-v -W error`, 0 warnings, 0 failures).
+- `TOTAL` across all 5 core modified modules: **96%** (`357 passed in 52.60s`, `-v -W error`, 0 warnings, 0 failures).
 - Static checks: `ruff check .`, `ruff format --check .`, `mypy` (1927 source files), `lint-imports` (2 kept, 0 broken), and `scripts.check_no_dashes --all` all exited `0`.
 - CLI checks: `uv run kanban-agent validate-tool-call --verbose-tools` exited `0`, and pathspec magic probes (`:!secret`, `./:!/secret`, `./:(glob).env`, `/workspace/repo/:(top).env`, `^secret`, `./^secret`) all raised `REPO_PATH_INVALID`.
 - Zero-echo secret scan on `docs/qa/KAN-958/unit-test-results.txt` and `docs/qa/KAN-958/build-check.txt`: 0 findings.
@@ -52,9 +54,12 @@
 | `kanban/runners/hub.py` | `L690-L735` | `_handle_job_result` decode-before-scrub and pending-future fail-closed cleanup |
 | `kanban/runners/hub.py` | `L850-L876` | `dispatch_job` strict base64 decoding with `MAX_POST_SCRUB_STREAM_BYTES` |
 | `kanban/api/v1/remote_runners.py` | `L980-L997` | Catches `RemoteRunnerExecutionError`, logs sanitized code, closes WS with `4401` |
+| `agent/remote_runner/executor.py` | `L194-L228` | Strips untrusted WSS `allowed_mirror_root` and pins `mount_root` for `cli_pipe` and `in_app_sdk` |
+| `agent/cli_commands/validate_transition.py` | `L1712-L1720` | Resolves `--repo-path` for `setdefault("allowed_mirror_root", ...)` on CLI invocations |
+| `agent/tests/remote_runner/test_daemon_e2e.py` | `L742-L830` | Proves `RunnerJobExecutor` strips hostile `allowed_mirror_root="/"` and pins `mount_root` |
 | `agent/tests/tools/test_repo_path_guard.py` | `L95-L201` | `.env*`/`.direnv*`, single-source-of-truth, and `:`, `^` pathspec magic tests |
 | `agent/tests/runners/test_repo_snapshot.py` | `L250-L376` | Unified `SECRET_PATH_PATTERNS` whiteout and `validate_mirror_containment` tests |
 | `kanban/tests/runners/test_hub.py` | `L1-L318` | Strict base64 decode, byte-cap, UTF-8, scrub-after-decode, expansion, and future-failure tests |
-| `docs/qa/KAN-958/unit-test-results.txt` | `L312-L365` | Coverage table (all 5 modules >=95%, TOTAL 96%, 312 passed, `-W error`), `validate-tool-call`, pathspec magic probes |
+| `docs/qa/KAN-958/unit-test-results.txt` | `L357-L410` | Coverage table (all 5 modules >=95%, TOTAL 96%, 357 passed, `-W error`), `validate-tool-call`, pathspec magic probes |
 | `docs/qa/KAN-958/build-check.txt` | `L1-L28` | Raw `ruff check`, `ruff format`, `mypy`, `lint-imports`, and `check_no_dashes --all` output |
 | `docs/qa/KAN-958/ui-specialist-review.md` | `L1-L1` | `N/A - Non-UI Ticket` |

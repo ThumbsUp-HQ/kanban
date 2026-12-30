@@ -1674,6 +1674,7 @@ async def handle_validate_transition(
     repo_ctx: RepoContext | None = None
     head_commit: str | None = None
     repo_path: Path | None = None
+    resolved_cli_repo: Path | None = None
 
     if repo_access_mode != "none":
         if not getattr(args, "repo_path", None):
@@ -1709,10 +1710,15 @@ async def handle_validate_transition(
                 ),
             ), ExitCode.RUNTIME_ERROR
 
-        git_dir = repo_path / ".git" if (repo_path / ".git").exists() else repo_path
-        head_commit = _resolve_head_commit(repo_path, getattr(args, "head_ref", "HEAD"))
+        resolved_cli_repo = repo_path.resolve(strict=True)
+        git_dir = (
+            resolved_cli_repo / ".git"
+            if (resolved_cli_repo / ".git").exists()
+            else resolved_cli_repo
+        )
+        head_commit = _resolve_head_commit(resolved_cli_repo, getattr(args, "head_ref", "HEAD"))
         repo_ctx = RepoContext(
-            mount_path=str(repo_path),
+            mount_path=str(resolved_cli_repo),
             mirror_path=str(git_dir),
             access="read-only",
             head_commit=head_commit,
@@ -1831,6 +1837,8 @@ async def handle_validate_transition(
                     mcp_transport = _build_mcp_fixture_transport(mcp_data)
 
                 run_agent_config = dict(agent_config)
+                if resolved_cli_repo is not None:
+                    run_agent_config.setdefault("allowed_mirror_root", str(resolved_cli_repo))
                 if isinstance(run_agent_config.get("provider"), str):
                     run_agent_config.setdefault("provider_kind", run_agent_config.pop("provider"))
                 run_agent_config.setdefault("to_state", execution["to_state"])
@@ -1946,8 +1954,11 @@ async def handle_validate_transition(
                     runner = ExplicitFixtureCLIRunner(cas)
                     ttft_ms = cas.simulated_ttft_ms
 
+                cli_agent_config = dict(agent_config)
+                if resolved_cli_repo is not None:
+                    cli_agent_config.setdefault("allowed_mirror_root", str(resolved_cli_repo))
                 cli_harness = CliPipeHarness(runner=runner)
-                raw_bytes = await cli_harness.run(ctx, agent_config, repo_context=repo_ctx)
+                raw_bytes = await cli_harness.run(ctx, cli_agent_config, repo_context=repo_ctx)
 
             elif harness_kind == "remote_runner":
                 if getattr(args, "remote_loopback", False):

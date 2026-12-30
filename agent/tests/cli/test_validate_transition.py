@@ -23,12 +23,6 @@ _EXAMPLES_TICKETS = _REPO_ROOT / "examples" / "tickets"
 _SCHEMA_PATH = _REPO_ROOT / "agent" / "schemas" / "kb-validate-transition-report-v1.json"
 
 
-@pytest.fixture(autouse=True)
-def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
-    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
-
-
 @pytest.fixture
 def tmp_git_repo(tmp_path: Path) -> Path:
     """Create a temporary initialized Git repository with clean commits."""

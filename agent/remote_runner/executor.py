@@ -95,6 +95,7 @@ class RunnerJobExecutor:
 
         # 3. Read-only repo mount verification
         resolved_repo_path: Path | None = None
+        mount_root: Path | None = None
         if repo_access_mode != "none":
             repo_slug = str(
                 agent_spec.get("repo_slug")
@@ -191,6 +192,10 @@ class RunnerJobExecutor:
                 ctx.mcp_access = mcp_access_model
 
             # 5. Execution dispatch based on harness_kind
+            # Strip any untrusted allowed_mirror_root arriving over WSS in dispatch.agent_spec.
+            sanitized_spec = {k: v for k, v in agent_spec.items() if k != "allowed_mirror_root"}
+            if resolved_repo_path is not None and mount_root is not None:
+                sanitized_spec["allowed_mirror_root"] = str(mount_root)
             raw_output: bytes
             if harness_kind == "cli_pipe":
                 cli_harness = self._cli_pipe_harness_factory()
@@ -207,7 +212,7 @@ class RunnerJobExecutor:
                     if resolved_repo_path is not None
                     else None
                 )
-                agent_spec_with_exec = {**agent_spec, "execution_id": safe_exec_id}
+                agent_spec_with_exec = {**sanitized_spec, "execution_id": safe_exec_id}
                 raw_output = await cli_harness.run(
                     ctx,
                     agent_spec_with_exec,
@@ -215,7 +220,7 @@ class RunnerJobExecutor:
                 )
             else:
                 in_app_harness = self._in_app_harness_factory()
-                raw_output = await in_app_harness.run(ctx, agent_spec)
+                raw_output = await in_app_harness.run(ctx, sanitized_spec)
 
                 # Stream tool traces if on_tool_event callback provided
                 if on_tool_event is not None:

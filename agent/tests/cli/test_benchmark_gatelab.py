@@ -36,13 +36,6 @@ from agent.cli_report import ExitCode, ReportMetrics, SchemaStatus, ValidationRe
 from agent.testing.fixtures import load_cassette
 
 
-@pytest.fixture(autouse=True)
-def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
-    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
-    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
-
-
 def _init_git_repo(repo_dir: Path, *, message: str = "init") -> str:
     repo_dir.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "init", "-b", "main", str(repo_dir)], check=True, capture_output=True)
