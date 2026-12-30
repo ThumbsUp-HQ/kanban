@@ -308,4 +308,56 @@ describe('WebSudoModalHost StudioDocLink Integration (KAN-474)', () => {
       expect(screen.queryByTestId('websudo-stepup-modal')).toBeNull();
     });
   });
+
+  it('renders crisp SVG header close button with aria-label="Close dialog" and dismisses modal cleanly resolving step-up promise false (KAN-948)', async () => {
+    let registeredHandler: ((challenge: { challengeId?: string; methods?: string[] }) => Promise<boolean>) | null = null;
+    const origRegister = await import('../../api/client');
+    const regSpy = vi.spyOn(origRegister, 'registerAal2StepUpHandler').mockImplementation((handler) => {
+      registeredHandler = handler;
+    });
+
+    render(<WebSudoModalHost />);
+    expect(registeredHandler).not.toBeNull();
+
+    let stepUpPromise: Promise<boolean> | null = null;
+    act(() => {
+      if (registeredHandler) {
+        stepUpPromise = registeredHandler({ challengeId: 'ch-close-test', methods: ['webauthn', 'totp'] });
+      }
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('websudo-stepup-modal')).toBeDefined();
+    });
+
+    const closeBtn = screen.getByRole('button', { name: 'Close dialog' });
+    expect(closeBtn.getAttribute('data-testid')).toBe('websudo-close-btn');
+    expect(closeBtn.hasAttribute('disabled')).toBe(false);
+    expect(closeBtn.getAttribute('style')).toBeNull();
+
+    const svg = closeBtn.querySelector('svg');
+    expect(svg).not.toBeNull();
+    expect(svg?.getAttribute('aria-hidden')).toBe('true');
+    expect(svg?.getAttribute('style')).toBeNull();
+    expect(svg?.querySelectorAll('line').length).toBe(2);
+
+    fireEvent.click(closeBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('websudo-stepup-modal')).toBeNull();
+    });
+    expect(stepUpPromise).not.toBeNull();
+    const resolved = await (stepUpPromise as Promise<boolean> | null);
+    expect(resolved).toBe(false);
+    regSpy.mockRestore();
+  });
+
+  it('verifies CSS rules for header close button in ErrorHelpHint.css (KAN-948)', () => {
+    const cssPath = path.resolve(__dirname, 'ErrorHelpHint.css');
+    const css = fs.readFileSync(cssPath, 'utf8');
+
+    expect(css).toContain('.kb-websudo-modal-close-btn');
+    expect(css).toContain('.kb-websudo-modal-close-icon');
+    expect(css).toContain('padding-right: 40px');
+  });
 });

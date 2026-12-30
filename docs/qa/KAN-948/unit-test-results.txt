@@ -1,0 +1,91 @@
+$ cd kanban/web && NO_COLOR=1 npx vitest run --coverage --coverage.include='src/components/help/WebSudoModalHost.tsx' --coverage.include='src/features/auth/SecondFactorStep.tsx' src/components/help/WebSudoModalHost.test.tsx src/features/auth/SecondFactorStep.test.tsx src/components/help/ErrorHelpHint.test.tsx src/features/auth/LoginPage.test.tsx src/features/auth/__tests__/AuthA11yAudit.test.tsx src/api/__tests__/websudoReplay.test.tsx src/features/docs-center/__tests__/DocsA11yAudit.test.tsx src/styles/__tests__/cssTokensAudit.test.ts
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan948-9e14c789/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (10 tests) 47ms
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/components/help/ErrorHelpHint.test.tsx (15 tests) 258ms
+ ✓ src/components/help/WebSudoModalHost.test.tsx (10 tests) 454ms
+stderr | src/features/auth/SecondFactorStep.test.tsx > SecondFactorStep (KB-P3-35) > prevents multiple concurrent submissions when isVerifying is active
+An update to SecondFactorStep inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/auth/SecondFactorStep.test.tsx > SecondFactorStep (KB-P3-35) > prevents concurrent recovery code submission when isVerifying is true
+An update to SecondFactorStep inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/auth/SecondFactorStep.test.tsx > SecondFactorStep (KB-P3-35) > prevents concurrent passkey assertions when isVerifying is already true
+An update to SecondFactorStep inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/auth/__tests__/AuthA11yAudit.test.tsx (5 tests) 766ms
+   ✓ KAN-908 WCAG 2.2 AA Auth & Target Size Remediation (5)
+     ✓ AuthCardButton exposes visible display name, subtext, and Primary badge without contradicting aria-label (WCAG 2.5.3) 323ms
+stderr | src/features/auth/LoginPage.test.tsx > LoginPage (KB-P3-35) > copies emergency unlock command to clipboard
+An update to LoginPage inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/auth/SecondFactorStep.test.tsx (32 tests) 1504ms
+ ✓ src/api/__tests__/websudoReplay.test.tsx (32 tests) 2225ms
+   ✓ AdminStudioSubnav Sudo Pill (KAN-404) (14)
+     ✓ formats remaining seconds under 1 minute as seconds and handles inactive session 1123ms
+ ✓ src/features/docs-center/__tests__/DocsA11yAudit.test.tsx (12 tests) 2674ms
+   ✓ KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Remediation (Docs & Shell) (12)
+     ✓ renders single content <h1> and removes contradicting aria-label on a.kb-docs-logo 345ms
+     ✓ implements WAI-ARIA 1.2 combobox and keyboard navigation on DocsCenterPage search 978ms
+     ✓ covers ResizeObserver header measurement, resize fallback, table ResizeObserver, depth cap, and combobox re-focus 757ms
+ ✓ src/features/auth/LoginPage.test.tsx (41 tests) 3306ms
+   ✓ LoginPage (KB-P3-35) (41)
+     ✓ renders 3 top buttons in API order, Primary badge only on first, and Local Admin only in disclosure (Mandatory Test Case 1) 400ms
+     ✓ expands LDAP card on click, submits credentials, and transitions to MFA step 326ms
+
+ Test Files  8 passed (8)
+      Tests  157 passed (157)
+   Start at  20:22:07
+   Duration  5.28s (tests 48%, environment 37%, import 10%, transform 3%, worker 2%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   99.56 |    95.34 |     100 |     100 |                   
+ components/help   |     100 |      100 |     100 |     100 |                   
+  ...ModalHost.tsx |     100 |      100 |     100 |     100 |                   
+ features/auth     |   99.41 |    94.66 |     100 |     100 |                   
+  ...actorStep.tsx |   99.41 |    94.66 |     100 |     100 | ...08,320,328,350 
+-------------------|---------|----------|---------|---------|-------------------
+EXIT_CODE: 0
