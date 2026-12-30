@@ -11,6 +11,7 @@ import secrets
 import stat
 import struct
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Final
 
@@ -20,15 +21,51 @@ _PNG_IHDR_DATA_LEN: Final[int] = 13
 _MAX_PNG_DIMENSION: Final[int] = 0x7FFFFFFF
 _MAX_TEXT_BYTES: Final[int] = 8 * 1024 * 1024
 _MAX_IMAGE_BYTES: Final[int] = 25 * 1024 * 1024
+_ASCII_SPACE_CODE: Final[int] = 0x20
+_ASCII_DEL_CODE: Final[int] = 0x7F
 _ALLOWED_IMAGE_SUFFIXES: Final[frozenset[str]] = frozenset(
     {".png", ".svg", ".jpg", ".jpeg", ".webp"}
 )
-_UNSAFE_SVG_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?is)<\s*(?:script|foreignobject|iframe|object|embed)\b"
-    r"|<!(?:doctype|entity)\b"
-    r"|(?<![A-Za-z0-9_:-])on[a-z]+\s*="
-    r"|\b(?:javascript|vbscript)\s*:"
-    r"|\bdata\s*:\s*text/html"
+_SVG_DTD_RE: Final[re.Pattern[str]] = re.compile(r"(?i)<!\s*(?:doctype|entity)\b")
+_SVG_BOMS: Final[tuple[bytes, ...]] = (
+    b"\xff\xfe",
+    b"\xfe\xff",
+    b"\x00\x00\xfe\xff",
+    b"\xff\xfe\x00\x00",
+)
+_UNSAFE_SVG_TAGS: Final[frozenset[str]] = frozenset(
+    {
+        "script",
+        "foreignobject",
+        "iframe",
+        "object",
+        "embed",
+        "applet",
+        "meta",
+        "base",
+        "link",
+        "audio",
+        "video",
+        "canvas",
+        "form",
+        "input",
+        "button",
+        "textarea",
+        "select",
+        "set",
+        "animate",
+        "animatemotion",
+        "animatetransform",
+        "animatecolor",
+        "feimage",
+        "handler",
+        "listener",
+    }
+)
+_SVG_URI_ATTRS: Final[frozenset[str]] = frozenset({"href", "src", "action", "formaction", "poster"})
+_SVG_CSS_COMMENT_RE: Final[re.Pattern[str]] = re.compile(r"/\*.*?\*/", re.DOTALL)
+_UNSAFE_SVG_STYLE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?is)@import\b|expression\s*\(|javascript\s*:|vbscript\s*:|data\s*:|url\s*\(\s*(?!['\"]?#)"
 )
 _REPO_ROOT_ANCHOR: Final[Path] = Path(__file__).resolve().parents[1]
 
@@ -111,12 +148,66 @@ def _write_bytes_nofollow_atomic(path: Path, payload: bytes, *, label: str) -> N
         raise
 
 
-def _validate_svg_bytes(svg_bytes: bytes, *, path: Path) -> None:
-    """Reject active script/handler/entity payloads inside SVG assets copied to public dir."""
-    decoded = svg_bytes.decode("utf-8", errors="replace")
-    if _UNSAFE_SVG_RE.search(decoded):
+def _xml_local_name(name: str) -> str:
+    """Return namespace-stripped lowercase XML element or attribute local name."""
+    return name.rsplit("}", 1)[-1].split(":", 1)[-1].lower()
+
+
+def _validate_svg_style(style_text: str, *, path: Path) -> None:
+    """Reject dangerous CSS directives or non-fragment url() references in SVG styles."""
+    cleaned = _SVG_CSS_COMMENT_RE.sub("", style_text)
+    if _UNSAFE_SVG_STYLE_RE.search(cleaned):
         msg = f"Unsafe active content rejected in SVG asset: {path}"
         raise ValueError(msg)
+
+
+def _validate_svg_element(elem: ET.Element, *, path: Path) -> None:
+    """Reject unsafe SVG elements, event handlers, non-fragment URIs, and unsafe styles."""
+    local_tag = _xml_local_name(elem.tag)
+    if local_tag in _UNSAFE_SVG_TAGS:
+        msg = f"Unsafe active content rejected in SVG asset: {path}"
+        raise ValueError(msg)
+    for attr_name, attr_val in elem.attrib.items():
+        local_attr = _xml_local_name(attr_name)
+        if local_attr.startswith("on"):
+            msg = f"Unsafe active content rejected in SVG asset: {path}"
+            raise ValueError(msg)
+        if local_attr in _SVG_URI_ATTRS:
+            stripped = "".join(
+                ch for ch in attr_val if _ASCII_SPACE_CODE < ord(ch) != _ASCII_DEL_CODE
+            )
+            if not stripped.startswith("#"):
+                msg = f"Unsafe active content rejected in SVG asset: {path}"
+                raise ValueError(msg)
+        elif local_attr == "style":
+            _validate_svg_style(attr_val, path=path)
+    if local_tag == "style" and elem.text:
+        _validate_svg_style(elem.text, path=path)
+
+
+def _validate_svg_bytes(svg_bytes: bytes, *, path: Path) -> None:
+    """Parse SVG strictly and reject scripts, DTD/entities, handlers, and external URIs."""
+    if b"\x00" in svg_bytes or svg_bytes.startswith(_SVG_BOMS):
+        msg = f"Unsafe active content rejected in SVG asset: {path}"
+        raise ValueError(msg)
+    try:
+        decoded = svg_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        msg = f"Unsafe active content rejected in SVG asset: {path}"
+        raise ValueError(msg) from exc
+    if _SVG_DTD_RE.search(decoded):
+        msg = f"Unsafe active content rejected in SVG asset: {path}"
+        raise ValueError(msg)
+    try:
+        root = ET.fromstring(decoded)  # noqa: S314 - DTD/ENTITY rejected; stdlib-only parser
+    except ET.ParseError as exc:
+        msg = f"Unsafe active content rejected in SVG asset: {path}"
+        raise ValueError(msg) from exc
+    if _xml_local_name(root.tag) != "svg":
+        msg = f"Unsafe active content rejected in SVG asset: {path}"
+        raise ValueError(msg)
+    for elem in root.iter():
+        _validate_svg_element(elem, path=path)
 
 
 def git_common_repo_root(repo_root: Path) -> Path | None:

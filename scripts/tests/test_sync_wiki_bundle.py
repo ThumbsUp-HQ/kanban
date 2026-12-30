@@ -448,15 +448,37 @@ def test_svg_and_nofollow_edge_cases(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
     svg_wiki = tmp_path / "svg_wiki"
     (svg_wiki / "images").mkdir(parents=True)
-    (svg_wiki / "images" / "evil.svg").write_text(
-        "<svg><script>alert(1)</script></svg>", encoding="utf-8"
-    )
-    with pytest.raises(ValueError, match="Unsafe active content"):
-        sync_wiki_bundle.sync_wiki_images(svg_wiki, tmp_path / "p_svg")
+    evil_svgs: list[tuple[str, bytes]] = [
+        ("script.svg", b"<svg><script>alert(1)</script></svg>"),
+        ("utf16.svg", "<svg><script>alert(1)</script></svg>".encode("utf-16")),
+        ("ns.svg", b'<svg xmlns:svg="http://www.w3.org/2000/svg"><svg:script>1</svg:script></svg>'),
+        (
+            "ent.svg",
+            b'<svg xmlns="http://www.w3.org/2000/svg"><a href="&#x6a;avascript:alert(1)"/></svg>',
+        ),
+        ("set.svg", b'<svg><set attributeName="onload" to="alert(1)"/></svg>'),
+        ("on.svg", b'<svg onclick="alert(1)"/>'),
+        ("dtd.svg", b'<!DOCTYPE svg [<!ENTITY x "1">]><svg/>'),
+        ("badxml.svg", b"<svg><unclosed></svg>"),
+        ("notsvg.svg", b"<html/>"),
+        ("badutf8.svg", b"\x80\x81"),
+        ("css.svg", b'<svg><style>rect{fill:url("https://evil.example/x")}</style></svg>'),
+        ("styleattr.svg", b'<svg style="background:url(https://evil.example/x)"/>'),
+    ]
+    for name, payload in evil_svgs:
+        svg_file = svg_wiki / "images" / name
+        svg_file.write_bytes(payload)
+        with pytest.raises(ValueError, match="Unsafe active content"):
+            sync_wiki_bundle.sync_wiki_images(svg_wiki, tmp_path / "p_svg")
+        svg_file.unlink()
 
-    (svg_wiki / "images" / "evil.svg").unlink()
     (svg_wiki / "images" / "clean.svg").write_text(
-        '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>', encoding="utf-8"
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+        '<defs><linearGradient id="g"/></defs>'
+        "<style>rect{fill:url(#g)}</style>"
+        '<rect width="10" height="10" style="fill:url(#g)"/>'
+        '<a href="#g"><circle cx="5" cy="5" r="2"/></a></svg>',
+        encoding="utf-8",
     )
     assert sync_wiki_bundle.sync_wiki_images(svg_wiki, tmp_path / "p_svg_ok") == 1
     assert (tmp_path / "p_svg_ok" / "docs-images" / "clean.svg").is_file()

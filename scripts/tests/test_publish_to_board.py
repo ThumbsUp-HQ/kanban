@@ -68,6 +68,10 @@ def test_validate_server_url_and_workspace_slug() -> None:
         ("ftp://kanban.example.com", "Unsupported server URL scheme"),
         ("https://", "must include a hostname"),
         ("https://user" + ":pass@kanban.example.com", "must not embed credentials"),
+        ("https://kanban.example.com?a=1", "query or fragment"),
+        ("https://kanban.example.com#frag", "query or fragment"),
+        ("https://kanban.example.com:99999", "invalid port"),
+        ("https://kanban.example.com:notaport", "invalid port"),
         ("http://example.com", "only allowed for loopback"),
         ("http://192.168.1.101:8921", "only allowed for loopback"),
     ):

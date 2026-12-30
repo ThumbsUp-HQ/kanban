@@ -167,6 +167,14 @@ def validate_server_url(raw_url: str) -> str:
     if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
         msg = "Server URL must not embed credentials."
         raise ValueError(msg)
+    if parsed.query or parsed.fragment:
+        msg = "Server URL must not include query or fragment components."
+        raise ValueError(msg)
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        msg = "Server URL contains an invalid port."
+        raise ValueError(msg) from exc
     host_lower = parsed.hostname.lower().strip("[]")
     if parsed.scheme == "http" and host_lower not in LOOPBACK_HOSTS:
         msg = (
@@ -243,7 +251,9 @@ def markdown_to_html(md: str) -> str:
     return proc.stdout.decode("utf-8").strip() or "<p></p>"
 
 
-def load_all_tickets() -> tuple[dict[str, tuple[dict, str]], dict[str, tuple[dict, str]], list[list[str]]]:
+def load_all_tickets() -> tuple[
+    dict[str, tuple[dict, str]], dict[str, tuple[dict, str]], list[list[str]]
+]:
     epics: dict[str, tuple[dict, str]] = {}
     tickets: dict[str, tuple[dict, str]] = {}
     for path in sorted(TICKETS_DIR.glob("KB-*.md")):
@@ -298,7 +308,9 @@ def render_final_markdown(local_id: str, real_key: str, body: str, mapping: dict
         return ref
 
     rendered = re.sub(r"\bKB-(?:E\d+|P\d+-\d+[ab]?)\b", repl_kb, rendered)
-    header = f"> **Architect Spec ID:** `{local_id}` | **Source File:** `docs/tickets/{local_id}.md`\n\n"
+    header = (
+        f"> **Architect Spec ID:** `{local_id}` | **Source File:** `docs/tickets/{local_id}.md`\n\n"
+    )
     return header + rendered
 
 
@@ -347,7 +359,9 @@ class PlaneClient:
     def _redact(self, text: str) -> str:
         return redact_secret(text, self.api_key)
 
-    def call(self, endpoint: str, method: str = "GET", data: dict[str, Any] | None = None) -> dict[str, Any]:
+    def call(
+        self, endpoint: str, method: str = "GET", data: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         url = f"{self.base}/{endpoint.lstrip('/')}"
         headers = {
             "x-api-key": self.api_key,
@@ -394,7 +408,10 @@ class PlaneClient:
         self.actual_identifier = self.project_ident
         res = self.call("projects/")
         for proj in res.get("results", []):
-            if proj.get("identifier") == self.project_ident or proj.get("name") == self.project_ident:
+            if (
+                proj.get("identifier") == self.project_ident
+                or proj.get("name") == self.project_ident
+            ):
                 self.project_id = proj["id"]
                 self.actual_identifier = str(proj["identifier"])
                 break
@@ -510,7 +527,11 @@ def main() -> int:
     backlog_state = client.states.get("backlog") or next(iter(client.states.values()), None)
 
     last_seq = max(
-        (int(info["key"].rsplit("-", 1)[-1]) for info in mapping.values() if "-" in info.get("key", "")),
+        (
+            int(info["key"].rsplit("-", 1)[-1])
+            for info in mapping.values()
+            if "-" in info.get("key", "")
+        ),
         default=0,
     )
 
@@ -521,16 +542,23 @@ def main() -> int:
         fm, body = epics[local_id] if local_id in epics else tickets[local_id]
         title = fm["title"]
         state_id = client.states.get(str(fm.get("state", "Backlog")).lower(), backlog_state)
-        predicted_key = f"{client.actual_identifier}-{last_seq + 1}" if last_seq > 0 else "<TICKET_ID>"
+        predicted_key = (
+            f"{client.actual_identifier}-{last_seq + 1}" if last_seq > 0 else "<TICKET_ID>"
+        )
         initial_md = render_final_markdown(local_id, predicted_key, body, mapping)
-        create_payload: dict[str, Any] = {"name": title, "description_html": markdown_to_html(initial_md)}
+        create_payload: dict[str, Any] = {
+            "name": title,
+            "description_html": markdown_to_html(initial_md),
+        }
         if state_id:
             create_payload["state"] = state_id
         epic_id = fm.get("epic")
         if epic_id and epic_id in mapping:
             create_payload["parent"] = mapping[epic_id]["uuid"]
 
-        created = client.call(f"projects/{client.project_id}/issues/", method="POST", data=create_payload)
+        created = client.call(
+            f"projects/{client.project_id}/issues/", method="POST", data=create_payload
+        )
         actual_seq = int(created["sequence_id"])
         last_seq = actual_seq
         real_key = f"{client.actual_identifier}-{actual_seq}"

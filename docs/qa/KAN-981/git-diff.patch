@@ -1,5 +1,5 @@
 diff --git a/docs/tickets/publish_to_board.py b/docs/tickets/publish_to_board.py
-index 645f5147e..200636178 100755
+index 645f5147e..fbab99577 100755
 --- a/docs/tickets/publish_to_board.py
 +++ b/docs/tickets/publish_to_board.py
 @@ -5,12 +5,15 @@ Usage:
@@ -42,7 +42,7 @@ index 645f5147e..200636178 100755
  import urllib.request
  import yaml
  
-@@ -40,46 +48,193 @@ TICKETS_DIR = Path(__file__).resolve().parent
+@@ -40,46 +48,201 @@ TICKETS_DIR = Path(__file__).resolve().parent
  REPO_ROOT = TICKETS_DIR.parent.parent
  MAPPING_FILE = TICKETS_DIR / "board_mapping.json"
  INDEX_FILE = TICKETS_DIR / "INDEX.md"
@@ -166,6 +166,14 @@ index 645f5147e..200636178 100755
 +    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
 +        msg = "Server URL must not embed credentials."
 +        raise ValueError(msg)
++    if parsed.query or parsed.fragment:
++        msg = "Server URL must not include query or fragment components."
++        raise ValueError(msg)
++    try:
++        _ = parsed.port
++    except ValueError as exc:
++        msg = "Server URL contains an invalid port."
++        raise ValueError(msg) from exc
 +    host_lower = parsed.hostname.lower().strip("[]")
 +    if parsed.scheme == "http" and host_lower not in LOOPBACK_HOSTS:
 +        msg = (
@@ -256,7 +264,14 @@ index 645f5147e..200636178 100755
          input=md.encode("utf-8"),
          capture_output=True,
          timeout=10,
-@@ -92,7 +247,7 @@ def load_all_tickets() -> tuple[dict[str, tuple[dict, str]], dict[str, tuple[dic
+@@ -88,11 +251,13 @@ def markdown_to_html(md: str) -> str:
+     return proc.stdout.decode("utf-8").strip() or "<p></p>"
+ 
+ 
+-def load_all_tickets() -> tuple[dict[str, tuple[dict, str]], dict[str, tuple[dict, str]], list[list[str]]]:
++def load_all_tickets() -> tuple[
++    dict[str, tuple[dict, str]], dict[str, tuple[dict, str]], list[list[str]]
++]:
      epics: dict[str, tuple[dict, str]] = {}
      tickets: dict[str, tuple[dict, str]] = {}
      for path in sorted(TICKETS_DIR.glob("KB-*.md")):
@@ -265,7 +280,14 @@ index 645f5147e..200636178 100755
          m = re.match(r"^---\n(.*?)\n---\n(.*)$", raw, re.S)
          if not m:
              raise ValueError(f"Missing YAML frontmatter in {path}")
-@@ -147,16 +302,52 @@ def render_final_markdown(local_id: str, real_key: str, body: str, mapping: dict
+@@ -143,20 +308,60 @@ def render_final_markdown(local_id: str, real_key: str, body: str, mapping: dict
+         return ref
+ 
+     rendered = re.sub(r"\bKB-(?:E\d+|P\d+-\d+[ab]?)\b", repl_kb, rendered)
+-    header = f"> **Architect Spec ID:** `{local_id}` | **Source File:** `docs/tickets/{local_id}.md`\n\n"
++    header = (
++        f"> **Architect Spec ID:** `{local_id}` | **Source File:** `docs/tickets/{local_id}.md`\n\n"
++    )
      return header + rendered
  
  
@@ -311,16 +333,18 @@ index 645f5147e..200636178 100755
          self.actual_identifier: str = project_ident
          self.states: dict[str, str] = {}
 +        self.opener = urllib.request.build_opener(NoRedirectHandler())
- 
--    def call(self, endpoint: str, method: str = "GET", data: dict | None = None) -> dict:
++
 +    def _redact(self, text: str) -> str:
 +        return redact_secret(text, self.api_key)
-+
-+    def call(self, endpoint: str, method: str = "GET", data: dict[str, Any] | None = None) -> dict[str, Any]:
+ 
+-    def call(self, endpoint: str, method: str = "GET", data: dict | None = None) -> dict:
++    def call(
++        self, endpoint: str, method: str = "GET", data: dict[str, Any] | None = None
++    ) -> dict[str, Any]:
          url = f"{self.base}/{endpoint.lstrip('/')}"
          headers = {
              "x-api-key": self.api_key,
-@@ -167,39 +358,63 @@ class PlaneClient:
+@@ -167,39 +372,66 @@ class PlaneClient:
          for attempt in range(12):
              req = urllib.request.Request(url, data=payload, headers=headers, method=method)
              try:
@@ -368,7 +392,11 @@ index 645f5147e..200636178 100755
 +        self.actual_identifier = self.project_ident
          res = self.call("projects/")
          for proj in res.get("results", []):
-             if proj.get("identifier") == self.project_ident or proj.get("name") == self.project_ident:
+-            if proj.get("identifier") == self.project_ident or proj.get("name") == self.project_ident:
++            if (
++                proj.get("identifier") == self.project_ident
++                or proj.get("name") == self.project_ident
++            ):
                  self.project_id = proj["id"]
 -                self.actual_identifier = proj["identifier"]
 +                self.actual_identifier = str(proj["identifier"])
@@ -396,7 +424,7 @@ index 645f5147e..200636178 100755
      for local_id, info in mapping.items():
          key = info["key"]
          txt = re.sub(
-@@ -207,20 +422,34 @@ def update_index_md(mapping: dict[str, dict]) -> None:
+@@ -207,20 +439,34 @@ def update_index_md(mapping: dict[str, dict]) -> None:
              rf"\1`{key}`",
              txt,
          )
@@ -440,7 +468,7 @@ index 645f5147e..200636178 100755
      epics, tickets, waves = load_all_tickets()
      ordered_ids = sorted(epics.keys()) + [tid for wave in waves for tid in wave]
  
-@@ -231,21 +460,53 @@ def main() -> int:
+@@ -231,25 +477,61 @@ def main() -> int:
              f"({len(ordered_ids)} total items across {len(waves)} parallel waves). "
              f"Pandoc HTML check passed ({len(sample_html)} bytes)."
          )
@@ -504,16 +532,43 @@ index 645f5147e..200636178 100755
      backlog_state = client.states.get("backlog") or next(iter(client.states.values()), None)
  
      last_seq = max(
-@@ -262,7 +523,7 @@ def main() -> int:
+-        (int(info["key"].rsplit("-", 1)[-1]) for info in mapping.values() if "-" in info.get("key", "")),
++        (
++            int(info["key"].rsplit("-", 1)[-1])
++            for info in mapping.values()
++            if "-" in info.get("key", "")
++        ),
+         default=0,
+     )
+ 
+@@ -260,16 +542,23 @@ def main() -> int:
+         fm, body = epics[local_id] if local_id in epics else tickets[local_id]
+         title = fm["title"]
          state_id = client.states.get(str(fm.get("state", "Backlog")).lower(), backlog_state)
-         predicted_key = f"{client.actual_identifier}-{last_seq + 1}" if last_seq > 0 else "<TICKET_ID>"
+-        predicted_key = f"{client.actual_identifier}-{last_seq + 1}" if last_seq > 0 else "<TICKET_ID>"
++        predicted_key = (
++            f"{client.actual_identifier}-{last_seq + 1}" if last_seq > 0 else "<TICKET_ID>"
++        )
          initial_md = render_final_markdown(local_id, predicted_key, body, mapping)
 -        create_payload: dict = {"name": title, "description_html": markdown_to_html(initial_md)}
-+        create_payload: dict[str, Any] = {"name": title, "description_html": markdown_to_html(initial_md)}
++        create_payload: dict[str, Any] = {
++            "name": title,
++            "description_html": markdown_to_html(initial_md),
++        }
          if state_id:
              create_payload["state"] = state_id
          epic_id = fm.get("epic")
-@@ -284,7 +545,11 @@ def main() -> int:
+         if epic_id and epic_id in mapping:
+             create_payload["parent"] = mapping[epic_id]["uuid"]
+ 
+-        created = client.call(f"projects/{client.project_id}/issues/", method="POST", data=create_payload)
++        created = client.call(
++            f"projects/{client.project_id}/issues/", method="POST", data=create_payload
++        )
+         actual_seq = int(created["sequence_id"])
+         last_seq = actual_seq
+         real_key = f"{client.actual_identifier}-{actual_seq}"
+@@ -284,7 +573,11 @@ def main() -> int:
                  method="PATCH",
                  data={"description_html": markdown_to_html(final_md)},
              )
@@ -771,10 +826,10 @@ index 7f81f506a..6cf725888 100644
              f"Overnight gate-queue drain for {ticket_key} "
              f"(artifacts: {len(filtered_artifacts)} under docs/qa/{ticket_key}/)."
 diff --git a/scripts/sync_wiki_bundle.py b/scripts/sync_wiki_bundle.py
-index 4112184e8..362601778 100644
+index 4112184e8..27141d252 100644
 --- a/scripts/sync_wiki_bundle.py
 +++ b/scripts/sync_wiki_bundle.py
-@@ -3,13 +3,14 @@
+@@ -3,13 +3,15 @@
  from __future__ import annotations
  
  import argparse
@@ -788,24 +843,61 @@ index 4112184e8..362601778 100644
  import struct
  import sys
 -import tempfile
++import xml.etree.ElementTree as ET
  from pathlib import Path
  from typing import Any, Final
  
-@@ -17,13 +18,111 @@ _PNG_SIGNATURE: Final[bytes] = b"\x89PNG\r\n\x1a\n"
+@@ -17,13 +19,201 @@ _PNG_SIGNATURE: Final[bytes] = b"\x89PNG\r\n\x1a\n"
  _PNG_IHDR_HEADER_LEN: Final[int] = 24
  _PNG_IHDR_DATA_LEN: Final[int] = 13
  _MAX_PNG_DIMENSION: Final[int] = 0x7FFFFFFF
 +_MAX_TEXT_BYTES: Final[int] = 8 * 1024 * 1024
 +_MAX_IMAGE_BYTES: Final[int] = 25 * 1024 * 1024
++_ASCII_SPACE_CODE: Final[int] = 0x20
++_ASCII_DEL_CODE: Final[int] = 0x7F
 +_ALLOWED_IMAGE_SUFFIXES: Final[frozenset[str]] = frozenset(
 +    {".png", ".svg", ".jpg", ".jpeg", ".webp"}
 +)
-+_UNSAFE_SVG_RE: Final[re.Pattern[str]] = re.compile(
-+    r"(?is)<\s*(?:script|foreignobject|iframe|object|embed)\b"
-+    r"|<!(?:doctype|entity)\b"
-+    r"|(?<![A-Za-z0-9_:-])on[a-z]+\s*="
-+    r"|\b(?:javascript|vbscript)\s*:"
-+    r"|\bdata\s*:\s*text/html"
++_SVG_DTD_RE: Final[re.Pattern[str]] = re.compile(r"(?i)<!\s*(?:doctype|entity)\b")
++_SVG_BOMS: Final[tuple[bytes, ...]] = (
++    b"\xff\xfe",
++    b"\xfe\xff",
++    b"\x00\x00\xfe\xff",
++    b"\xff\xfe\x00\x00",
++)
++_UNSAFE_SVG_TAGS: Final[frozenset[str]] = frozenset(
++    {
++        "script",
++        "foreignobject",
++        "iframe",
++        "object",
++        "embed",
++        "applet",
++        "meta",
++        "base",
++        "link",
++        "audio",
++        "video",
++        "canvas",
++        "form",
++        "input",
++        "button",
++        "textarea",
++        "select",
++        "set",
++        "animate",
++        "animatemotion",
++        "animatetransform",
++        "animatecolor",
++        "feimage",
++        "handler",
++        "listener",
++    }
++)
++_SVG_URI_ATTRS: Final[frozenset[str]] = frozenset({"href", "src", "action", "formaction", "poster"})
++_SVG_CSS_COMMENT_RE: Final[re.Pattern[str]] = re.compile(r"/\*.*?\*/", re.DOTALL)
++_UNSAFE_SVG_STYLE_RE: Final[re.Pattern[str]] = re.compile(
++    r"(?is)@import\b|expression\s*\(|javascript\s*:|vbscript\s*:|data\s*:|url\s*\(\s*(?!['\"]?#)"
 +)
  _REPO_ROOT_ANCHOR: Final[Path] = Path(__file__).resolve().parents[1]
  
@@ -888,12 +980,66 @@ index 4112184e8..362601778 100644
 +        raise
 +
 +
-+def _validate_svg_bytes(svg_bytes: bytes, *, path: Path) -> None:
-+    """Reject active script/handler/entity payloads inside SVG assets copied to public dir."""
-+    decoded = svg_bytes.decode("utf-8", errors="replace")
-+    if _UNSAFE_SVG_RE.search(decoded):
++def _xml_local_name(name: str) -> str:
++    """Return namespace-stripped lowercase XML element or attribute local name."""
++    return name.rsplit("}", 1)[-1].split(":", 1)[-1].lower()
++
++
++def _validate_svg_style(style_text: str, *, path: Path) -> None:
++    """Reject dangerous CSS directives or non-fragment url() references in SVG styles."""
++    cleaned = _SVG_CSS_COMMENT_RE.sub("", style_text)
++    if _UNSAFE_SVG_STYLE_RE.search(cleaned):
 +        msg = f"Unsafe active content rejected in SVG asset: {path}"
 +        raise ValueError(msg)
++
++
++def _validate_svg_element(elem: ET.Element, *, path: Path) -> None:
++    """Reject unsafe SVG elements, event handlers, non-fragment URIs, and unsafe styles."""
++    local_tag = _xml_local_name(elem.tag)
++    if local_tag in _UNSAFE_SVG_TAGS:
++        msg = f"Unsafe active content rejected in SVG asset: {path}"
++        raise ValueError(msg)
++    for attr_name, attr_val in elem.attrib.items():
++        local_attr = _xml_local_name(attr_name)
++        if local_attr.startswith("on"):
++            msg = f"Unsafe active content rejected in SVG asset: {path}"
++            raise ValueError(msg)
++        if local_attr in _SVG_URI_ATTRS:
++            stripped = "".join(
++                ch for ch in attr_val if _ASCII_SPACE_CODE < ord(ch) != _ASCII_DEL_CODE
++            )
++            if not stripped.startswith("#"):
++                msg = f"Unsafe active content rejected in SVG asset: {path}"
++                raise ValueError(msg)
++        elif local_attr == "style":
++            _validate_svg_style(attr_val, path=path)
++    if local_tag == "style" and elem.text:
++        _validate_svg_style(elem.text, path=path)
++
++
++def _validate_svg_bytes(svg_bytes: bytes, *, path: Path) -> None:
++    """Parse SVG strictly and reject scripts, DTD/entities, handlers, and external URIs."""
++    if b"\x00" in svg_bytes or svg_bytes.startswith(_SVG_BOMS):
++        msg = f"Unsafe active content rejected in SVG asset: {path}"
++        raise ValueError(msg)
++    try:
++        decoded = svg_bytes.decode("utf-8")
++    except UnicodeDecodeError as exc:
++        msg = f"Unsafe active content rejected in SVG asset: {path}"
++        raise ValueError(msg) from exc
++    if _SVG_DTD_RE.search(decoded):
++        msg = f"Unsafe active content rejected in SVG asset: {path}"
++        raise ValueError(msg)
++    try:
++        root = ET.fromstring(decoded)  # noqa: S314 - DTD/ENTITY rejected; stdlib-only parser
++    except ET.ParseError as exc:
++        msg = f"Unsafe active content rejected in SVG asset: {path}"
++        raise ValueError(msg) from exc
++    if _xml_local_name(root.tag) != "svg":
++        msg = f"Unsafe active content rejected in SVG asset: {path}"
++        raise ValueError(msg)
++    for elem in root.iter():
++        _validate_svg_element(elem, path=path)
 +
 +
  def git_common_repo_root(repo_root: Path) -> Path | None:
@@ -904,7 +1050,7 @@ index 4112184e8..362601778 100644
          return None
      try:
          raw = dot_git.read_text(encoding="utf-8").strip()
-@@ -1004,35 +1103,65 @@ def build_config_chapter(order_idx: int) -> dict[str, Any]:
+@@ -1004,35 +1194,65 @@ def build_config_chapter(order_idx: int) -> dict[str, Any]:
  
  
  def sync_wiki_images(wiki_path: Path, public_dir: Path) -> int:
@@ -970,9 +1116,9 @@ index 4112184e8..362601778 100644
          return None
 +    finally:
 +        os.close(fd)
++
  
 -    if len(header) < _PNG_IHDR_HEADER_LEN or not header.startswith(_PNG_SIGNATURE):
-+
 +def parse_png_dimensions(png_path: Path) -> dict[str, int] | None:
 +    """Parse width and height from a PNG file's 24-byte signature + IHDR chunk using stdlib."""
 +    header = _read_png_header(png_path)
@@ -984,7 +1130,7 @@ index 4112184e8..362601778 100644
          return None
  
      chunk_len, chunk_type, width, height = struct.unpack(">I4sII", header[8:_PNG_IHDR_HEADER_LEN])
-@@ -1050,11 +1179,11 @@ def parse_png_dimensions(png_path: Path) -> dict[str, int] | None:
+@@ -1050,11 +1270,11 @@ def parse_png_dimensions(png_path: Path) -> dict[str, int] | None:
  
  def collect_image_dimensions(docs_images_dir: Path) -> dict[str, dict[str, int]]:
      """Scan docs-images/*.png headers and return deterministic filename -> {width, height} map."""
@@ -998,7 +1144,7 @@ index 4112184e8..362601778 100644
              continue
          parsed = parse_png_dimensions(img_path)
          if parsed is not None:
-@@ -1178,10 +1307,14 @@ def load_chapters_from_wiki(
+@@ -1178,10 +1398,14 @@ def load_chapters_from_wiki(
      sidebar_categories: list[dict[str, Any]] | None = None,
  ) -> list[dict[str, Any]]:
      """Scan and parse markdown files from the wiki directory in reading-journey order."""
@@ -1016,7 +1162,7 @@ index 4112184e8..362601778 100644
      }
      alias_map = _build_slug_alias_map()
      ordered_slots = _collect_sidebar_ordered_slugs(files_by_slug, sidebar_categories, alias_map)
-@@ -1194,7 +1327,7 @@ def load_chapters_from_wiki(
+@@ -1194,7 +1418,7 @@ def load_chapters_from_wiki(
  
          md_file = files_by_slug[slug]
          name = md_file.stem
@@ -1025,7 +1171,7 @@ index 4112184e8..362601778 100644
          clean_content = sanitize_dashes(raw_content)
  
          sections, extracted_title, summary = extract_sections_and_summary(clean_content)
-@@ -1373,15 +1506,18 @@ def _check_raw_cli_text(raw_path: str, *, label: str) -> None:
+@@ -1373,15 +1597,18 @@ def _check_raw_cli_text(raw_path: str, *, label: str) -> None:
  
  def _resolve_allowed_cli_path(raw_path: str, *, label: str) -> Path:
      _check_raw_cli_text(raw_path, label=label)
@@ -1051,7 +1197,7 @@ index 4112184e8..362601778 100644
      for root_dir in allowed_roots:
          if real_target == root_dir or real_target.startswith(root_dir + os.sep):
              return Path(real_target)
-@@ -1405,8 +1541,11 @@ def sync_wiki(
+@@ -1405,8 +1632,11 @@ def sync_wiki(
  
      sidebar_file = wiki_path / "_Sidebar.md"
      sidebar_content = ""
@@ -1064,7 +1210,7 @@ index 4112184e8..362601778 100644
  
      categories_spec, file_to_cat = parse_sidebar(sidebar_content)
  
-@@ -1423,8 +1562,7 @@ def sync_wiki(
+@@ -1423,8 +1653,7 @@ def sync_wiki(
          image_dimensions=image_dimensions,
      )
  
@@ -1202,10 +1348,10 @@ index bfff3de29..564830897 100644
          mod.main(
 diff --git a/scripts/tests/test_publish_to_board.py b/scripts/tests/test_publish_to_board.py
 new file mode 100644
-index 000000000..28f09b3c0
+index 000000000..95a8d14b9
 --- /dev/null
 +++ b/scripts/tests/test_publish_to_board.py
-@@ -0,0 +1,531 @@
+@@ -0,0 +1,535 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Unit tests for docs/tickets/publish_to_board.py security hardening (KAN-981)."""
@@ -1276,6 +1422,10 @@ index 000000000..28f09b3c0
 +        ("ftp://kanban.example.com", "Unsupported server URL scheme"),
 +        ("https://", "must include a hostname"),
 +        ("https://user" + ":pass@kanban.example.com", "must not embed credentials"),
++        ("https://kanban.example.com?a=1", "query or fragment"),
++        ("https://kanban.example.com#frag", "query or fragment"),
++        ("https://kanban.example.com:99999", "invalid port"),
++        ("https://kanban.example.com:notaport", "invalid port"),
 +        ("http://example.com", "only allowed for loopback"),
 +        ("http://192.168.1.101:8921", "only allowed for loopback"),
 +    ):
@@ -1738,7 +1888,7 @@ index 000000000..28f09b3c0
 +    # Re-run skips already-mapped items cleanly
 +    assert mod.main() == 0
 diff --git a/scripts/tests/test_sync_wiki_bundle.py b/scripts/tests/test_sync_wiki_bundle.py
-index 40ed6e783..327eb6f4a 100644
+index 40ed6e783..c2584c70d 100644
 --- a/scripts/tests/test_sync_wiki_bundle.py
 +++ b/scripts/tests/test_sync_wiki_bundle.py
 @@ -2,7 +2,9 @@
@@ -1791,7 +1941,7 @@ index 40ed6e783..327eb6f4a 100644
      no_sidebar_wiki = tmp_path / "no_sidebar_wiki"
      no_sidebar_wiki.mkdir()
      (no_sidebar_wiki / "Home.md").write_text("# Home\n\nBody.\n", encoding="utf-8")
-@@ -358,6 +379,164 @@ def test_path_safety_and_missing_images_branches(
+@@ -358,6 +379,186 @@ def test_path_safety_and_missing_images_branches(
      assert out_ts.is_file()
  
  
@@ -1864,15 +2014,37 @@ index 40ed6e783..327eb6f4a 100644
 +
 +    svg_wiki = tmp_path / "svg_wiki"
 +    (svg_wiki / "images").mkdir(parents=True)
-+    (svg_wiki / "images" / "evil.svg").write_text(
-+        "<svg><script>alert(1)</script></svg>", encoding="utf-8"
-+    )
-+    with pytest.raises(ValueError, match="Unsafe active content"):
-+        sync_wiki_bundle.sync_wiki_images(svg_wiki, tmp_path / "p_svg")
++    evil_svgs: list[tuple[str, bytes]] = [
++        ("script.svg", b"<svg><script>alert(1)</script></svg>"),
++        ("utf16.svg", "<svg><script>alert(1)</script></svg>".encode("utf-16")),
++        ("ns.svg", b'<svg xmlns:svg="http://www.w3.org/2000/svg"><svg:script>1</svg:script></svg>'),
++        (
++            "ent.svg",
++            b'<svg xmlns="http://www.w3.org/2000/svg"><a href="&#x6a;avascript:alert(1)"/></svg>',
++        ),
++        ("set.svg", b'<svg><set attributeName="onload" to="alert(1)"/></svg>'),
++        ("on.svg", b'<svg onclick="alert(1)"/>'),
++        ("dtd.svg", b'<!DOCTYPE svg [<!ENTITY x "1">]><svg/>'),
++        ("badxml.svg", b"<svg><unclosed></svg>"),
++        ("notsvg.svg", b"<html/>"),
++        ("badutf8.svg", b"\x80\x81"),
++        ("css.svg", b'<svg><style>rect{fill:url("https://evil.example/x")}</style></svg>'),
++        ("styleattr.svg", b'<svg style="background:url(https://evil.example/x)"/>'),
++    ]
++    for name, payload in evil_svgs:
++        svg_file = svg_wiki / "images" / name
++        svg_file.write_bytes(payload)
++        with pytest.raises(ValueError, match="Unsafe active content"):
++            sync_wiki_bundle.sync_wiki_images(svg_wiki, tmp_path / "p_svg")
++        svg_file.unlink()
 +
-+    (svg_wiki / "images" / "evil.svg").unlink()
 +    (svg_wiki / "images" / "clean.svg").write_text(
-+        '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>', encoding="utf-8"
++        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
++        '<defs><linearGradient id="g"/></defs>'
++        "<style>rect{fill:url(#g)}</style>"
++        '<rect width="10" height="10" style="fill:url(#g)"/>'
++        '<a href="#g"><circle cx="5" cy="5" r="2"/></a></svg>',
++        encoding="utf-8",
 +    )
 +    assert sync_wiki_bundle.sync_wiki_images(svg_wiki, tmp_path / "p_svg_ok") == 1
 +    assert (tmp_path / "p_svg_ok" / "docs-images" / "clean.svg").is_file()
@@ -1956,7 +2128,7 @@ index 40ed6e783..327eb6f4a 100644
  def test_generate_manifest_ts_category_merging() -> None:
      """Verify generate_manifest_ts handles both Track 2 append and new track creation."""
      chapters = [
-@@ -413,6 +592,7 @@ def test_sync_wiki_end_to_end_and_cli_main(
+@@ -413,6 +614,7 @@ def test_sync_wiki_end_to_end_and_cli_main(
      tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
  ) -> None:
      """Verify sync_wiki error exit on missing dir and full CLI execution via main()."""
@@ -1964,7 +2136,7 @@ index 40ed6e783..327eb6f4a 100644
      with pytest.raises(SystemExit) as exc_info:
          sync_wiki_bundle.sync_wiki(
              str(tmp_path / "missing_wiki"),
-@@ -462,7 +642,9 @@ def _make_png_header(
+@@ -462,7 +664,9 @@ def _make_png_header(
      return signature + ihdr + b"\x08\x06\x00\x00\x00"
  
  
@@ -1975,7 +2147,7 @@ index 40ed6e783..327eb6f4a 100644
      """Verify pure-stdlib PNG IHDR parser handles valid, malformed, non-PNG, and missing files."""
      docs_images = tmp_path / "docs-images"
      docs_images.mkdir()
-@@ -509,6 +691,7 @@ def test_parse_png_dimensions_and_collect_image_dimensions(tmp_path: Path) -> No
+@@ -509,6 +713,7 @@ def test_parse_png_dimensions_and_collect_image_dimensions(tmp_path: Path) -> No
      }
  
      # End-to-end sync_wiki emits IMAGE_DIMENSIONS in generated wikiManifest.ts
