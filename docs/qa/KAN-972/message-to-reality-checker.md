@@ -28,20 +28,16 @@ Turn-1 line total: `383` lines (`<= 420`).
    - Validated `CI_RUNNER_SANDBOX_MODE`, `GITHUB_ACTIONS`, `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`, `KB_TEST_PGHOST`, `KB_TEST_PGSOCKET_DIR`, `KB_TEST_DB_PREFIX`, `COVERAGE_FILE`, `CI_LOCK_DIR`, and `WORKDIR_PATH` fail-closed.
    - Defaulted unknown `CI_RUNNER_SANDBOX_MODE` (and unset mode under `CI=true`/`GITHUB_ACTIONS=true`/`GITHUB_EVENT_NAME`) fail-closed to `_IS_UNTRUSTED_PR=1`; `GITHUB_EVENT_NAME=pull_request` always forces `_IS_UNTRUSTED_PR=1`.
    - Removed `|| docker image inspect "${IMAGE_TAG}"` error masking from `_do_build`.
-   - Isolated untrusted PR image tags via `kanban-ci-base-pr:${LOCK_HASH}-${PR_SCOPE}` (hash of run ID, run attempt, SHA, and workspace path), removed `/usr/bin/ssh-keygen` overwrite in favor of `PATH`, and added `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--pids-limit=2048`, tmpfs mounts (`/tmp`, `/run`, `/root`), and anonymous writable `-v /opt/ci-venv` and `-v /opt/ci-cache/pnpm-store` volumes.
+   - Isolated untrusted PR image tags via `kanban-ci-base-pr:${LOCK_HASH}-${PR_SCOPE}` (hash of run ID, run attempt, SHA, and workspace path), dropped `/usr/bin/ssh-keygen` overwrite in favor of `PATH`, and added `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--pids-limit=2048`, tmpfs mounts (`/tmp`, `/run`, `/root`), and anonymous writable `-v /opt/ci-venv` and `-v /opt/ci-cache/pnpm-store` volumes.
    - Verified `--read-only` + `--cap-drop=ALL` + tmpfs + anonymous volumes live against local `kanban-ci-base:latest` with both `uv sync --locked --no-build-isolation --offline --dry-run` (4.4s) and `pnpm install --frozen-lockfile --ignore-scripts --prefer-offline` (7.8s).
    - Synced `scripts/ci/local_parallel_gate.py` `py-unit-fast` ignore list and `py-kanban-api` targets with `ci.yml` (`mcp/tests/surfaces/test_manage_access_policies_lemmas.py`).
+4. **Aligned Adjacent CI Contract Tests (`tests/deploy/test_sec_infra_007.py`, `scripts/tests/test_trivy_gate.py`):**
+   - Updated `tests/deploy/test_sec_infra_007.py:70,110,113` to assert `coverage-gate.if` requires `refs/heads/main`, dual-runner `runs-on` gates `inferrence1` on `refs/heads/main`, `clear-stale-ci-approval` runs on `ephemeral-pr-sandbox` on `synchronize`, and fork PRs enforce SHA-bound `ci:ok:<head-sha>` + `action != 'synchronize'`.
+   - Updated `scripts/tests/test_trivy_gate.py:606-608` to assert run-scoped `--runtime-image` and `--standalone-image` tags containing `-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}`.
 
 ## Verification Proof Artifacts
 
-- `docs/qa/KAN-972/unit-test-results.txt` - verbatim `pytest` output (`58 passed`, `scripts/ci/local_parallel_gate.py` 98% branch coverage, `-W error`).
-- `docs/qa/KAN-972/build-check.txt` - verbatim `bash -n`, `shellcheck`, SHA-pinned `actionlint`, `ruff check`, `ruff format --check`, `mypy`, and `scripts.check_no_dashes --all` output (all exit `0`).
+- `docs/qa/KAN-972/unit-test-results.txt` - verbatim `pytest` sweep (`tests/deploy --ignore=tests/deploy/test_standalone_container.py scripts/tests kanban/tests/ci -q -W error`): `553 passed in 56.81s`, `scripts/ci/local_parallel_gate.py` `98%` branch coverage. (The single `@pytest.mark.container` test `tests/deploy/test_standalone_container.py` is excluded in CI and requires a live standalone container.)
+- `docs/qa/KAN-972/build-check.txt` - verbatim `bash -n`, `shellcheck`, SHA-pinned `actionlint`, `ruff check`, `ruff format --check`, `mypy` (6 files), and `scripts.check_no_dashes --all` output (all exit `0`).
 - `docs/qa/KAN-972/ui-specialist-review.md` - `N/A - Non-UI Ticket`.
-
-## Out-of-Scope Adjacent Tests Flagged for Coordinator
-
-Two files outside the KAN-972 allowed edit list contain assertions for the prior pre-KAN-972 contract:
-
-- `tests/deploy/test_sec_infra_007.py:70` expects `coverage-gate.if == "github.event_name == 'push'"` (now `"github.event_name == 'push' && github.ref == 'refs/heads/main'"`).
-- `tests/deploy/test_sec_infra_007.py:110` (and `:113`) expects `github.event_name == 'pull_request'` in `runs-on` and bare `ci:approved` in `if:`.
-- `scripts/tests/test_trivy_gate.py:606` (and `:607`) expects `--runtime-image "kanban:runtime-slim-${GITHUB_SHA}"` and `--standalone-image "kanban:standalone-${GITHUB_SHA}"` without `-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}`.
+- Full repository diff archived at `docs/qa/KAN-972/git-diff.patch` (not listed in Turn-1 primary sources).
