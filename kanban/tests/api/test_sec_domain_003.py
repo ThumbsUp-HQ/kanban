@@ -610,9 +610,6 @@ async def test_case_4_boundary_and_worker_edge_cases(
 
     def fake_setrlimit(res_id: int, limits: tuple[int, int]) -> None:
         recorded_limits.append((res_id, limits[0], limits[1]))
-        if res_id == resource.RLIMIT_CORE:
-            err_msg = "simulated-limit-error"
-            raise OSError(err_msg)
 
     monkeypatch.setattr(resource, "getrlimit", fake_getrlimit)
     monkeypatch.setattr(resource, "setrlimit", fake_setrlimit)
@@ -627,6 +624,23 @@ async def test_case_4_boundary_and_worker_edge_cases(
     assert len(recorded_limits) == 5
     _apply_posix_rlimit("RLIMIT_NOFILE", 32)
     _set_sandbox_rlimits()
+
+    # Fail-closed check: OSError from setrlimit raises RuntimeError and worker exits non-zero
+    def failing_setrlimit(res_id: int, limits: tuple[int, int]) -> None:
+        recorded_limits.append((res_id, limits[0], limits[1]))
+        if res_id == resource.RLIMIT_CORE:
+            err_msg = "simulated-limit-error"
+            raise OSError(err_msg)
+
+    monkeypatch.setattr(resource, "setrlimit", failing_setrlimit)
+    with pytest.raises(RuntimeError, match="Failed to enforce sandbox resource limit RLIMIT_CORE"):
+        _apply_posix_rlimit("RLIMIT_CORE", 0)
+    rc_lim_fail, _, err_lim_fail = run_worker(
+        '{"template_str":"Hi","max_output_size":100,"context":{"issues":[]}}',
+        apply_limits=True,
+    )
+    assert rc_lim_fail == 4
+    assert b"RuntimeError" in err_lim_fail
     monkeypatch.undo()
 
     rc_sec, _, err_sec = run_worker(
@@ -717,10 +731,13 @@ async def test_case_4_boundary_and_worker_edge_cases(
         )
     with pytest.raises(ValueError, match="signal 9"):
         _raise_worker_failure(b"", -9)
-    with pytest.raises(ValueError, match="raw failure"):
-        _raise_worker_failure(b"raw failure", 1)
-    with pytest.raises(ValueError, match="not-json"):
+    with pytest.raises(ValueError, match="failed with exit status 1") as raw_exc:
+        _raise_worker_failure(b"raw failure /home/secret/path", 1)
+    assert "raw failure" not in str(raw_exc.value)
+    assert "/home/secret/path" not in str(raw_exc.value)
+    with pytest.raises(ValueError, match="failed with exit status 2") as bad_json_exc:
         _raise_worker_failure(b"KANBAN_SANDBOX_ERROR:{not-json\n", 2)
+    assert "not-json" not in str(bad_json_exc.value)
     with pytest.raises(ValueError, match="failed with exit status 2"):
         _raise_worker_failure(b"", 2)
 

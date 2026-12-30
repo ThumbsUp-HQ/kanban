@@ -1,0 +1,12 @@
+$ KB_TEST_DB_PREFIX=kan965_test uv run python -c "import numpy, pytest; raise SystemExit(pytest.main(['-W', 'error', '-q', '--cov=kanban.reports.sandbox', '--cov=kanban.api.v1.reports', '--cov-report=term-missing', 'kanban/tests/reports/test_sandbox_hardening.py', 'kanban/tests/api/test_reports_security.py', 'kanban/tests/api/test_sec_domain_003.py', 'kanban/tests/test_jinja_reports.py']))"
+..............................................                           [100%]
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                        Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------
+kanban/api/v1/reports.py      413     10    146     15    96%   89, 96, 124, 208->216, 212, 220->223, 410, 428, 431, 463, 697->704, 755->757, 809-814, 879->885, 1022->1025, 1138->1141
+kanban/reports/sandbox.py     498      2    144      6    99%   409, 485, 757->755, 766->769, 830->832, 955->958
+-----------------------------------------------------------------------
+TOTAL                         911     12    290     21    97%
+46 passed in 58.40s
