@@ -52,7 +52,7 @@
 - `mcp` suite (pure unfiltered `-W error`): `308 passed in 38.12s`, 0 failures, 0 warnings.
 - Combined branch coverage across all 8 modified source files: `97%` total (`kanban/api/v1/resolve.py` `100%`, `kanban/resolve/service.py` `96%`, `kanban/security/ephemeral_mcp_tokens.py` `95%`, `mcp/auth.py` `98%`, `mcp/metadata.py` `98%`, `mcp/protocol.py` `96%`, `mcp/settings.py` `100%`, `mcp/surfaces/docs/search.py` `97%`).
 - Full-repo static checks (`docs/qa/KAN-969/build-check.txt`, literal unedited command line): `ruff check .`, `ruff format --check .` (`4928 files already formatted`), `mypy` (`1942 source files`), `lint-imports` (`2 kept, 0 broken`, `mcp -/-> database`), and `scripts.check_no_dashes --all` all exited `0`.
-- UI specialist review: `docs/qa/KAN-969/ui-specialist-review.md` (`N/A - Non-UI Ticket`).
+- UI specialist review: `docs/qa/KAN-969/ui-specialist-review.md` (`Verdict: APPROVED`, `ux-architect` SPA & MCP Client Consumption Audit).
 
 ## Known Non-Blocking Out-of-Scope Note
 

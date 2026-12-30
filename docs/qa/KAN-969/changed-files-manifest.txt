@@ -1,7 +1,8 @@
+fc2c2a7bd61f165120d1632601727388aa8f74484b1f0c45ae09d944ec04b69b  docs/qa/KAN-969/api-specialist-review.md
 75f67ec18e38fe4491d806930646b66fd72762d0dacd51cf1aa8a0809f75a6d7  docs/qa/KAN-969/build-check.txt
 79d7c35ca580a60089951527a3bb125f987bb6880da3a93e7cb666147960ae8b  docs/qa/KAN-969/git-diff.patch
-2262f46bcd474523015d025aa50e5d596ffae0567bcd1462e5ad9fe562666d40  docs/qa/KAN-969/message-to-reality-checker.md
-776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-969/ui-specialist-review.md
+1e45db6011aa2a5e1d958a7a5a92fc5ca94259fb2e94b453f77ce2fd4084d63f  docs/qa/KAN-969/message-to-reality-checker.md
+9de844dc299ecd381e77ce56d47cac2f1c60453da871b3eb8f79296b988a1aa7  docs/qa/KAN-969/ui-specialist-review.md
 77bb98434d4e0fa6dcbae86eac840fe2b1647af48f475e5ba3da94534ab97534  docs/qa/KAN-969/unit-test-results.txt
 824a64d47cb3cdc9d5d7ae74773feab10cb9f4b2cd12bc8d946d403c53cc3289  kanban/api/v1/resolve.py
 6fd2aa4d21cf20d0b4bd0e69bb12ce4825f103cb4c7c063741867f217cfe432d  kanban/resolve/service.py
