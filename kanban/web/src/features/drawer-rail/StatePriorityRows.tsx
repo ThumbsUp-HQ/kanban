@@ -3,7 +3,6 @@ import type { IssueDetail } from '../drawer/slots';
 import type { ProjectPriority, ProjectWorkflowState } from './railApi';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
 import type { EmojiKey } from '../../components/emoji/emojiRegistry';
-import { StateBadge } from '../../components/state/StateBadge';
 import { GateStatusPill } from '../gates/GateStatusPill';
 
 export interface StatePriorityRowsProps {
@@ -55,17 +54,6 @@ export function StatePriorityRows({
     projectPriorities && projectPriorities.length > 0 ? projectPriorities : DEFAULT_PRIORITIES;
 
   const currentStateId = issue.state?.id ?? '';
-  const activeStateObj =
-    states.find((s) => s.id === currentStateId) ??
-    (issue.state
-      ? {
-          id: issue.state.id ?? 'state-current',
-          name: issue.state.name,
-          group: issue.state.group,
-          emoji: issue.state.emoji ?? null,
-          color_hex: issue.state.color_hex ?? null,
-        }
-      : states[0]);
   const currentPrioritySlug = issue.priority?.slug ?? 'none';
 
   const handleStateSelect = (e: React.ChangeEvent<HTMLSelectElement>): void => {
@@ -124,11 +112,6 @@ export function StatePriorityRows({
                 testId="drawer-gate-approved"
               />
             )}
-          <StateBadge
-            state={activeStateObj}
-            showLabel={false}
-            testId="prop-state-badge"
-          />
           <select
             id="prop-state-select"
             aria-label="State"

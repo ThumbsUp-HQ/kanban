@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter, Route, Routes, useNavigate, createMemoryRouter, RouterProvider, type NavigateFunction } from 'react-router';
@@ -3385,6 +3387,46 @@ describe('IssueSurface', () => {
       expect(screen.queryByRole('button', { name: 'Edit summary' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Edit description' })).toBeNull();
       expect(screen.queryByTestId('header-state-select')).toBeNull();
+    });
+  });
+
+  describe('Responsive Drawer & Mobile Rail Containment (KAN-932)', () => {
+    it('enforces min-width: 0, overflow-x: hidden, comment action wrapping, and mobile rail reset in IssueSurface.css', () => {
+      const css = readFileSync(resolve(__dirname, 'IssueSurface.css'), 'utf-8');
+
+      const drawerBlock = /\.surface--drawer\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(drawerBlock).toContain('min-width: 0;');
+      expect(drawerBlock).toContain('overflow-x: hidden;');
+
+      const bodyBlock = /\.surface__body\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(bodyBlock).toContain('min-width: 0;');
+      expect(bodyBlock).toContain('overflow-x: hidden;');
+
+      const railBlock = /\.surface__rail\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(railBlock).toContain('min-width: 0;');
+      expect(railBlock).toContain('overflow-x: hidden;');
+
+      const mobileBlock =
+        /@media\s*\(max-width:\s*767px\),\s*\(max-height:\s*540px\)\s*\{[\s\S]*?\n\}/s.exec(css)?.[0] ?? '';
+      const mobileRailBlock = /\.surface__rail\s*\{[^}]*\}/s.exec(mobileBlock)?.[0] ?? '';
+      expect(mobileRailBlock).toContain('width: 100%;');
+      expect(mobileRailBlock).toContain('min-width: 0;');
+
+      const commentHeaderActionsBlock =
+        /:is\(\.surface--drawer,\s*\.surface--full,\s*\.surface--split\)\s+\.comment-card__header-actions\s*\{[^}]*\}/s.exec(
+          css,
+        )?.[0] ?? '';
+      expect(commentHeaderActionsBlock).toContain('flex-wrap: wrap;');
+
+      const commentHeaderBlock =
+        /:is\(\.surface--drawer,\s*\.surface--full,\s*\.surface--split\)\s+\.comment-card__header\s*\{[^}]*\}/s.exec(
+          css,
+        )?.[0] ?? '';
+      expect(commentHeaderBlock).toContain('flex-wrap: wrap;');
+
+      const stateRailValueBlock =
+        /\.surface__rail\s+\.prop-row\[data-prop="state"\]\s+\.prop-row__value\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(stateRailValueBlock).toContain('flex-wrap: wrap;');
     });
   });
 });

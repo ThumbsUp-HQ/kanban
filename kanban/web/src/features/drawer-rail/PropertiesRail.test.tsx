@@ -1,4 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { PropertiesRail, runIfAllowed } from './PropertiesRail';
 import type { IssueDetail } from '../drawer/slots';
@@ -997,6 +999,90 @@ describe('PropertiesRail', () => {
       expect(screen.getByLabelText('Add assignee')).toBeDefined();
       expect(screen.getByRole('button', { name: 'Add label' })).toBeDefined();
       expect(screen.getByRole('button', { name: 'Change...' })).toBeDefined();
+    });
+  });
+
+  describe('Responsive Rail Wrapping & Truncation (KAN-932)', () => {
+    it('wraps property chips, widens label track, truncates long pills, and resets mobile min-width in PropertiesRail.css', () => {
+      const css = readFileSync(resolve(__dirname, 'PropertiesRail.css'), 'utf-8');
+
+      const valueBlock = /\.prop-row__value\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(valueBlock).toContain('flex-wrap: wrap;');
+      expect(valueBlock).toContain('min-width: 0;');
+      expect(valueBlock).toContain('gap: var(--space-2, 8px);');
+
+      const rowBlock = /\.prop-row\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(rowBlock).toContain('grid-template-columns: minmax(96px, 0.8fr) minmax(0, 1.2fr);');
+      expect(rowBlock).toContain('flex: 0 0 auto;');
+
+      const pillTextBlock = /\.assignee-pill__text\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(pillTextBlock).toContain('max-width: 100%;');
+      expect(pillTextBlock).toContain('overflow: hidden;');
+      expect(pillTextBlock).toContain('text-overflow: ellipsis;');
+
+      const removeBtnBlock = /\.assignee-pill__remove\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(removeBtnBlock).toContain('flex-shrink: 0;');
+
+      const customLabelBlock =
+        /\.surface__rail\s+\.prop-row__label\s+\.custom-fields-rail-label-text\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(customLabelBlock).toContain('white-space: normal;');
+      expect(customLabelBlock).toContain('overflow: visible;');
+
+      const stateRowValueBlock =
+        /\.prop-row\[data-prop="state"\]\s+\.prop-row__value\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(stateRowValueBlock).toContain('flex-wrap: wrap;');
+      expect(stateRowValueBlock).not.toContain('flex-wrap: nowrap;');
+
+      const prioritySelectBlock =
+        /\.prop-row\[data-prop="priority"\]\s+\.prop-row__select\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(prioritySelectBlock).toContain('flex: 1 1 0;');
+      expect(prioritySelectBlock).toContain('min-width: 0;');
+
+      // Responsive blocks must not lock min-width: 100%
+      const containerBlock = /@container\s*\(max-width:\s*879px\)\s*\{[\s\S]*?\n\}/s.exec(css)?.[0] ?? '';
+      expect(containerBlock).toContain('min-width: 0;');
+      expect(containerBlock).not.toContain('min-width: 100%;');
+
+      const mediaBlock = /@media\s*\(max-width:\s*879px\)\s*\{[\s\S]*?\n\}/s.exec(css)?.[0] ?? '';
+      expect(mediaBlock).toContain('min-width: 0;');
+      expect(mediaBlock).not.toContain('min-width: 100%;');
+
+      // Dropdowns anchored right to prevent right-edge clipping inside overflow-x: hidden rail
+      const assigneesMenuBlock = /\.assignees-menu\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(assigneesMenuBlock).toContain('right: 0;');
+
+      const idSelectResetBlock = /#prop-state-select,\s*#prop-cycle-select\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(idSelectResetBlock).toContain('min-width: 0;');
+      expect(idSelectResetBlock).toContain('text-overflow: ellipsis;');
+      expect(css).not.toContain('#prop-state-select {\n  min-width: 130px;');
+
+      const pillIconBlock = /\.assignee-pill\s*>\s*:not\(\.assignee-pill__text\)\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(pillIconBlock).toContain('flex-shrink: 0;');
+    });
+
+    it('renders long email-as-handle assignee and State cell without duplicate badge inside PropertiesRail', () => {
+      const emailIssue: IssueDetail = {
+        ...mockIssue,
+        assignees: [
+          {
+            id: 'asg-email',
+            kind: 'principal',
+            principal: {
+              id: 'u-adam',
+              handle: 'adamoutler@gmail.com',
+              display_name: 'Adam Outler',
+              type: 'USER',
+            },
+          },
+        ],
+      };
+
+      render(<PropertiesRail issue={emailIssue} projectMetadata={mockMetadata} />);
+
+      const pill = screen.getByTestId('assignee-principal-adamoutler@gmail.com');
+      expect(pill.querySelector('.assignee-pill__text')?.textContent).toBe('Adam Outler');
+      expect(pill.getAttribute('title')).toBe('Adam Outler (adamoutler@gmail.com)');
+      expect(screen.queryByTestId('prop-state-badge')).toBeNull();
     });
   });
 });

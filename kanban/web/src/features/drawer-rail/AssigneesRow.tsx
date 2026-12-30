@@ -28,6 +28,11 @@ function normalizeHandle(raw: string): string {
   return raw.trim().replace(/^@+/, '');
 }
 
+function formatHandleLabel(cleanHandle: string): string {
+  if (!cleanHandle) return '';
+  return cleanHandle.includes('@') ? cleanHandle : `@${cleanHandle}`;
+}
+
 function isAgentPrincipal(p: { type?: string; is_agent?: boolean }): boolean {
   return p.type === 'AGENT' || p.is_agent === true;
 }
@@ -181,7 +186,9 @@ export function AssigneesRow({
                   content={FREE_TEXT_TOOLTIP}
                   label="External assignee"
                 />
-                <span className="assignee-pill__text">{asg.free_text}</span>
+                <span className="assignee-pill__text" title={asg.free_text}>
+                  {asg.free_text}
+                </span>
                 {canEdit ? (
                   <button
                     type="button"
@@ -198,13 +205,16 @@ export function AssigneesRow({
 
           const isAgent = isAgentPrincipal(asg.principal);
           const cleanHandle = normalizeHandle(asg.principal.handle);
-          const formattedHandle = cleanHandle ? `@${cleanHandle}` : '';
+          const isEmailHandle = cleanHandle.includes('@');
+          const formattedHandle = formatHandleLabel(cleanHandle);
           const displayName = asg.principal.display_name.trim();
           const pillLabel = isAgent
             ? displayName || formattedHandle || 'Agent'
-            : formattedHandle || displayName || 'user';
+            : isEmailHandle
+              ? displayName || formattedHandle
+              : formattedHandle || displayName || 'user';
           const pillTooltip =
-            isAgent && displayName && formattedHandle && displayName !== formattedHandle
+            (isAgent || isEmailHandle) && displayName && formattedHandle && displayName !== formattedHandle
               ? `${displayName} (${formattedHandle})`
               : formattedHandle || displayName || undefined;
           const removeTarget = formattedHandle || pillLabel;
@@ -273,10 +283,13 @@ export function AssigneesRow({
                 {suggestions.map((item) => {
                   const isItemAgent = isAgentPrincipal(item);
                   const cleanItemHandle = normalizeHandle(item.handle);
-                  const formattedItemHandle = cleanItemHandle ? `@${cleanItemHandle}` : '';
+                  const formattedItemHandle = formatHandleLabel(cleanItemHandle);
                   const itemDisplayName = item.display_name.trim();
                   const itemTooltip =
-                    isItemAgent && itemDisplayName && formattedItemHandle && itemDisplayName !== formattedItemHandle
+                    (isItemAgent || cleanItemHandle.includes('@')) &&
+                    itemDisplayName &&
+                    formattedItemHandle &&
+                    itemDisplayName !== formattedItemHandle
                       ? `${itemDisplayName} (${formattedItemHandle})`
                       : undefined;
                   return (

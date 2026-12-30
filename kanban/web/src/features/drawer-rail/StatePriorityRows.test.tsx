@@ -147,5 +147,83 @@ describe('StatePriorityRows', () => {
       />,
     );
     expect(screen.getByRole('option', { name: /💡 Crazy_Ideas/ })).toBeDefined();
+    // KAN-932 Pass 3: no duplicate StateBadge prefix inside the rail State cell
+    expect(screen.queryByTestId('prop-state-badge')).toBeNull();
+  });
+
+  it('omits duplicate prop-state-badge prefix icon so State select retains full width (KAN-932)', () => {
+    const { container } = render(
+      <StatePriorityRows
+        issue={{
+          ...baseIssue,
+          state: { id: 's-inprogress', name: 'In Progress', group: 'started', emoji: '⚡' },
+        }}
+        projectStates={[
+          { id: 's-inprogress', name: 'In Progress', group: 'started', emoji: '⚡' },
+        ]}
+        projectPriorities={mockPriorities}
+        canTransition={true}
+        canEdit={true}
+        onStateChange={vi.fn()}
+        onPriorityChange={vi.fn()}
+      />,
+    );
+
+    const stateRow = container.querySelector('[data-prop="state"]');
+    expect(stateRow).not.toBeNull();
+    expect(screen.queryByTestId('prop-state-badge')).toBeNull();
+    const stateSelect = screen.getByLabelText<HTMLSelectElement>('State');
+    expect(stateSelect.value).toBe('s-inprogress');
+    expect(screen.getByRole('option', { name: '⚡ In Progress' })).toBeDefined();
+  });
+
+  it('renders pending, rejected, and approved gate status pills inside the State rail row', () => {
+    const { rerender } = render(
+      <StatePriorityRows
+        issue={{
+          ...baseIssue,
+          gate_status: 'pending',
+        }}
+        projectStates={mockStates}
+        projectPriorities={mockPriorities}
+        canTransition={true}
+        canEdit={true}
+        onStateChange={vi.fn()}
+        onPriorityChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('drawer-gate-pending')).toBeDefined();
+
+    rerender(
+      <StatePriorityRows
+        issue={{
+          ...baseIssue,
+          gate_status: 'rejected',
+        }}
+        projectStates={mockStates}
+        projectPriorities={mockPriorities}
+        canTransition={true}
+        canEdit={true}
+        onStateChange={vi.fn()}
+        onPriorityChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('drawer-gate-vetoed')).toBeDefined();
+
+    rerender(
+      <StatePriorityRows
+        issue={{
+          ...baseIssue,
+          gate_status: 'approved',
+        }}
+        projectStates={mockStates}
+        projectPriorities={mockPriorities}
+        canTransition={true}
+        canEdit={true}
+        onStateChange={vi.fn()}
+        onPriorityChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('drawer-gate-approved')).toBeDefined();
   });
 });
