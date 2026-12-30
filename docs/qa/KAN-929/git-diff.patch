@@ -1,3 +1,9 @@
+commit 24c3aff6a2b5b8ab5d2e10b55a8d91ded763613b
+Author: Adam Outler <adamoutler@gmail.com>
+Date:   Tue Dec 29 19:30:45 2026 -0500
+
+    fix(ui): WCAG AA Cycles/Modules status pills, Active pill, date wrap, and inline styles (KAN-929)
+
 diff --git a/kanban/web/src/app/AppShell.css b/kanban/web/src/app/AppShell.css
 index 95833f619..4e54ff4f5 100644
 --- a/kanban/web/src/app/AppShell.css
@@ -470,3 +476,263 @@ index 7b43c5c60..76dd36ff0 100644
 +    expect(routesTsx.slice(cyclesStart, modulesEnd)).not.toContain('style={{');
 +  });
  });
+
+# --- KAN-929-fix remediation delta (against main) ---
+diff --git a/kanban/web/src/app/routesEdgeCoverage.test.tsx b/kanban/web/src/app/routesEdgeCoverage.test.tsx
+index f16d7e022..6ee3fad4d 100644
+--- a/kanban/web/src/app/routesEdgeCoverage.test.tsx
++++ b/kanban/web/src/app/routesEdgeCoverage.test.tsx
+@@ -345,6 +345,61 @@ describe('ProjectCyclesView and ProjectModulesView status and date error branche
+     fireEvent.click(screen.getByTestId('delete-module-btn-m-1'));
+   });
+ 
++  it('covers ProjectModulesView null status fallback, non-Error mutation rejections, and edit guards', async () => {
++    vi.spyOn(clientModule, 'apiFetch').mockImplementation((method: string, url: string) => {
++      if (method === 'GET' && url.includes('/modules')) {
++        return Promise.resolve({
++          items: [{ id: 'm-nostatus', name: 'Module Without Status' }],
++        } as never);
++      }
++      if (method === 'POST' && url.includes('/modules')) {
++        // Intentional non-Error rejection to cover fallback error message branch
++        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
++        return Promise.reject('raw string create failure');
++      }
++      if (method === 'PATCH' && url.includes('/modules/')) {
++        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
++        return Promise.reject('raw string update failure');
++      }
++      if (method === 'DELETE' && url.includes('/modules/')) {
++        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
++        return Promise.reject('raw string delete failure');
++      }
++      return Promise.resolve({} as never);
++    });
++
++    wrapWithClient(
++      <ProjectModulesView capabilities={['ADMIN', 'EDIT', 'PROJECT_ADMIN']} />,
++      ['/projects/KAN/modules'],
++    );
++
++    await waitFor(() => {
++      expect(screen.getByText('Module Without Status')).toBeDefined();
++    });
++    expect(screen.getByTestId('module-status-m-nostatus').className).toContain('kb-status-pill--planned');
++
++    // Non-Error create rejection fallback message
++    fireEvent.change(screen.getByTestId('new-module-name-input'), { target: { value: 'New Mod' } });
++    fireEvent.click(screen.getByTestId('create-module-btn'));
++    await waitFor(() => {
++      expect(screen.getByText('Failed to create module')).toBeDefined();
++    });
++
++    // Open edit modal on module with undefined status, verify non-Error update rejection
++    fireEvent.click(screen.getByTestId('edit-module-btn-m-nostatus'));
++    fireEvent.click(screen.getByTestId('save-edit-module-btn'));
++    await waitFor(() => {
++      expect(screen.getByText('Failed to update module')).toBeDefined();
++    });
++    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
++
++    // Non-Error delete rejection fallback message
++    fireEvent.click(screen.getByTestId('delete-module-btn-m-nostatus'));
++    await waitFor(() => {
++      expect(screen.getByText('Failed to delete module')).toBeDefined();
++    });
++  });
++
+   it('publishes draft with live matching state_id and module_ids and handles fallbacks', async () => {
+     saveDraft({
+       id: 'draft-match-test',
+diff --git a/kanban/web/src/features/custom-fields/custom-fields.css b/kanban/web/src/features/custom-fields/custom-fields.css
+index 8c770bb0a..f084c752d 100644
+--- a/kanban/web/src/features/custom-fields/custom-fields.css
++++ b/kanban/web/src/features/custom-fields/custom-fields.css
+@@ -1010,7 +1010,7 @@
+   margin-top: 16px;
+   padding: 12px 16px;
+   background-color: var(--bg-secondary, rgba(2, 132, 199, 0.08));
+-  border: 1px solid var(--accent-primary, #0284c7);
++  border: 1px solid var(--accent-primary);
+   border-radius: var(--radius-md, 6px);
+   color: var(--fg-primary, #111827);
+   font-size: 13px;
+diff --git a/kanban/web/src/features/drawer/IssueSurface.css b/kanban/web/src/features/drawer/IssueSurface.css
+index 9a9a5bed9..eb78e2094 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.css
++++ b/kanban/web/src/features/drawer/IssueSurface.css
+@@ -621,11 +621,11 @@
+ .conflict-banner__overwrite-btn {
+   background: var(--warn-bg, #eab308);
+   color: var(--warn-fg, #1e293b);
+-  border: 1px solid var(--border-warning, #ca8a04);
++  border: 1px solid var(--border-warning);
+ }
+ 
+ .conflict-banner__overwrite-btn:hover {
+-  background: var(--border-warning, #ca8a04);
++  background: var(--border-warning);
+ }
+ 
+ .conflict-banner__discard-btn {
+diff --git a/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts b/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+index e505eb4d6..72c5f036b 100644
+--- a/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
++++ b/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+@@ -336,6 +336,156 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
+     expect(cyclesStart).toBeGreaterThan(-1);
+     expect(modulesEnd).toBeGreaterThan(cyclesStart);
+     expect(routesTsx.slice(cyclesStart, modulesEnd)).not.toContain('style={{');
++
++    // Widen banned-hex guard across ALL app stylesheets under kanban/web/src/
++    const bannedGlobalHits: string[] = [];
++    for (const cssFile of allCssFiles) {
++      const relPath = path.relative(SRC_DIR, cssFile);
++      const cssContent = fs.readFileSync(cssFile, 'utf8').toLowerCase();
++      for (const badHex of ['#ca8a04', '#0284c7']) {
++        if (cssContent.includes(badHex)) {
++          bannedGlobalHits.push(`${relPath}: ${badHex}`);
++        }
++      }
++    }
++    expect(
++      bannedGlobalHits,
++      `Found banned low-contrast hexes in app stylesheets:\n${bannedGlobalHits.join('\n')}`,
++    ).toEqual([]);
++  });
++
++  it('programmatically verifies WCAG 2.2 AA (>= 4.5:1) contrast for all 6 KAN-929 status pills and disabled primary button across Light, Dark, and System Dark', () => {
++    const themeCss = fs
++      .readFileSync(path.join(STYLES_DIR, 'theme.css'), 'utf8')
++      .replace(/\/\*[\s\S]*?\*\//g, '');
++
++    function extractBlockVars(css: string, headerPattern: RegExp): Record<string, string> {
++      const vars: Record<string, string> = {};
++      const globalPattern = new RegExp(headerPattern.source, headerPattern.flags.includes('g') ? headerPattern.flags : `${headerPattern.flags}g`);
++      for (const match of css.matchAll(globalPattern)) {
++        const body = match[1] ?? '';
++        for (const decl of body.matchAll(/(--[a-zA-Z0-9_-]+)\s*:\s*([^;]+);/g)) {
++          const key = decl[1]?.trim();
++          const val = decl[2]?.trim();
++          if (key && val) vars[key] = val;
++        }
++      }
++      return vars;
++    }
++
++    const lightVars = {
++      ...extractBlockVars(themeCss, /(?:^|\n):root\s*\{([^}]*)\}/),
++      ...extractBlockVars(themeCss, /(?:^|\n):root:not\(\[hidden\]\)\s*\{([^}]*)\}/),
++    };
++    const darkVars = {
++      ...extractBlockVars(themeCss, /(?:^|\n)\[data-theme=["']dark["']\]\s*\{([^}]*)\}/),
++      ...extractBlockVars(themeCss, /(?:^|\n)\[data-theme=["']dark["']\]:not\(\[hidden\]\)\s*\{([^}]*)\}/),
++    };
++    const systemDarkVars = {
++      ...extractBlockVars(
++        themeCss,
++        /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme=["']light["']\]\)\s*\{([^}]*)\}/,
++      ),
++      ...extractBlockVars(
++        themeCss,
++        /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme=["']light["']\]\):not\(\[hidden\]\)\s*\{([^}]*)\}/,
++      ),
++    };
++
++    interface Rgba {
++      r: number;
++      g: number;
++      b: number;
++      a: number;
++    }
++
++    function resolveToken(vars: Record<string, string>, token: string, depth = 0): string {
++      expect(depth, `Circular CSS variable reference for ${token}`).toBeLessThan(10);
++      const raw = vars[token];
++      expect(raw, `Missing token ${token} in theme block`).toBeTruthy();
++      const varMatch = /^var\(\s*(--[a-zA-Z0-9_-]+)\s*\)$/.exec(raw ?? '');
++      if (varMatch?.[1]) return resolveToken(vars, varMatch[1], depth + 1);
++      return raw ?? '';
++    }
++
++    function parseColor(input: string): Rgba {
++      const hex = /^#([0-9a-f]{6})$/i.exec(input.trim());
++      if (hex?.[1]) {
++        return {
++          r: Number.parseInt(hex[1].slice(0, 2), 16),
++          g: Number.parseInt(hex[1].slice(2, 4), 16),
++          b: Number.parseInt(hex[1].slice(4, 6), 16),
++          a: 1,
++        };
++      }
++      const rgba = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/i.exec(
++        input.trim(),
++      );
++      if (rgba) {
++        return {
++          r: Number(rgba[1]),
++          g: Number(rgba[2]),
++          b: Number(rgba[3]),
++          a: rgba[4] !== undefined ? Number(rgba[4]) : 1,
++        };
++      }
++      throw new Error(`Unsupported color format in theme.css: ${input}`);
++    }
++
++    function composite(fg: Rgba, bg: Rgba): Rgba {
++      const a = fg.a + bg.a * (1 - fg.a);
++      if (a === 0) return { r: 0, g: 0, b: 0, a: 0 };
++      return {
++        r: Math.round((fg.r * fg.a + bg.r * bg.a * (1 - fg.a)) / a),
++        g: Math.round((fg.g * fg.a + bg.g * bg.a * (1 - fg.a)) / a),
++        b: Math.round((fg.b * fg.a + bg.b * bg.a * (1 - fg.a)) / a),
++        a,
++      };
++    }
++
++    function relativeLuminance(c: Rgba): number {
++      const lin = (channel: number): number => {
++        const s = channel / 255;
++        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
++      };
++      return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
++    }
++
++    function contrastRatio(fg: Rgba, bg: Rgba): number {
++      const l1 = relativeLuminance(fg);
++      const l2 = relativeLuminance(bg);
++      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
++    }
++
++    const pairs: { name: string; fgToken: string; bgToken: string; backdropToken: string }[] = [
++      { name: 'active', fgToken: '--state-completed-fg', bgToken: '--state-completed-bg', backdropToken: '--surface-card' },
++      { name: 'upcoming', fgToken: '--state-unstarted-fg', bgToken: '--state-unstarted-bg', backdropToken: '--surface-card' },
++      { name: 'in-progress', fgToken: '--state-started-fg', bgToken: '--state-started-bg', backdropToken: '--surface-card' },
++      { name: 'backlog', fgToken: '--role-admin-fg', bgToken: '--role-admin-bg', backdropToken: '--surface-card' },
++      { name: 'paused', fgToken: '--state-backlog-fg', bgToken: '--state-backlog-bg', backdropToken: '--surface-card' },
++      { name: 'cancelled', fgToken: '--state-cancelled-fg', bgToken: '--state-cancelled-bg', backdropToken: '--surface-card' },
++      { name: 'disabled-btn-primary', fgToken: '--fg-muted', bgToken: '--surface-well', backdropToken: '--surface-card' },
++    ];
++
++    const themes: { label: string; vars: Record<string, string> }[] = [
++      { label: 'light', vars: lightVars },
++      { label: 'dark', vars: darkVars },
++      { label: 'system-dark', vars: systemDarkVars },
++    ];
++
++    for (const theme of themes) {
++      for (const pair of pairs) {
++        const backdrop = parseColor(resolveToken(theme.vars, pair.backdropToken));
++        const bgRaw = parseColor(resolveToken(theme.vars, pair.bgToken));
++        const bg = composite(bgRaw, backdrop);
++        const fg = composite(parseColor(resolveToken(theme.vars, pair.fgToken)), bg);
++        const ratio = contrastRatio(fg, bg);
++        expect(
++          ratio,
++          `${theme.label} ${pair.name} (${pair.fgToken} on ${pair.bgToken}) contrast ${ratio.toFixed(2)}:1 < 4.5:1`,
++        ).toBeGreaterThanOrEqual(4.5);
++      }
++    }
+   });
+ 
+   it('verifies KAN-931 StateBadge color-mix contrast, Custom Fields semantic active pills, and theme.css dark parity', () => {

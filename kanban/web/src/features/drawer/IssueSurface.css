@@ -621,11 +621,11 @@
 .conflict-banner__overwrite-btn {
   background: var(--warn-bg, #eab308);
   color: var(--warn-fg, #1e293b);
-  border: 1px solid var(--border-warning, #ca8a04);
+  border: 1px solid var(--border-warning);
 }
 
 .conflict-banner__overwrite-btn:hover {
-  background: var(--border-warning, #ca8a04);
+  background: var(--border-warning);
 }
 
 .conflict-banner__discard-btn {
