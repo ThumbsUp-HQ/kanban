@@ -20,7 +20,7 @@ dist/assets/index-68w4kyX-.js           3,734.13 kB │ gzip: 1,024.96 kB
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 2.46s
+✓ built in 1.49s
 exit=0
 
 $ python3 -m scripts.check_no_dashes --all
