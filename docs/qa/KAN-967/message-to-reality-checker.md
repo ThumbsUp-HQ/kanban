@@ -3,6 +3,7 @@
 Block OAuth device empty-project scope escalation, enforce explicit authorized tier opt-in and fresh AAL2 checks, upgrade consent CSRF HMAC to canonical `v2|` JSON encoding binding `resource`, `code_challenge_method`, and `requested_scopes`, and harden `DeviceActivatePage` accessibility and WCAG AA contrast.
 
 Branch: `feat/KAN-967` (forked from `047e3fcd9`). Existing `KAN-962` proxy-aware `resolve_client_ip` and atomic `RateLimiter.hit` behavior are preserved unchanged.
+Specialist Reviews: `docs/qa/KAN-967/api-specialist-review.md` (`Verdict: APPROVED`), `docs/qa/KAN-967/ui-specialist-review.md` (`Verdict: APPROVED`).
 
 ## Turn-1 Primary Source Files
 
