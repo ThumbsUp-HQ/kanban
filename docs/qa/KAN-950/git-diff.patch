@@ -420,3 +420,16 @@ index 677c3190c..1988d4379 100644
        // Move near bottom edge over OPS (bounding-box fallback + auto-scroll down)
        const prevScroll = canvas.scrollTop;
        fireEvent.pointerMove(gateHandle, { pointerType: 'touch', pointerId: 3, clientX: 200, clientY: 515, isPrimary: true });
+diff --git a/kanban/web/src/features/views/hubsCoverageBooster.test.tsx b/kanban/web/src/features/views/hubsCoverageBooster.test.tsx
+index 13ffd1037..bfb1637ec 100644
+--- a/kanban/web/src/features/views/hubsCoverageBooster.test.tsx
++++ b/kanban/web/src/features/views/hubsCoverageBooster.test.tsx
+@@ -2634,7 +2634,7 @@ describe('Hubs Coverage Booster (KANBA-221)', () => {
+         });
+ 
+         expect(screen.queryByText('Custom Fields')).toBeNull();
+-        expect(screen.getByText(/Project workspace for issues/)).toBeDefined();
++        expect(screen.getByText(/No description added yet\./)).toBeDefined();
+ 
+         // Click create project to open modal
+         const createProjBtn = screen.getByTestId('home-create-project-btn');
