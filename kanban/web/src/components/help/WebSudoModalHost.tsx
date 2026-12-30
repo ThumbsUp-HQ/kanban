@@ -163,6 +163,30 @@ export function WebSudoModalHost(): JSX.Element | null {
           onCancel={handleCancel}
           cancelButtonLabel="Cancel"
         />
+        <button
+          type="button"
+          className="kb-websudo-modal-close-btn"
+          onClick={handleCancel}
+          aria-label="Close dialog"
+          data-testid="websudo-close-btn"
+        >
+          <svg
+            className="kb-websudo-modal-close-icon"
+            viewBox="0 0 16 16"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <line x1="3" y1="3" x2="13" y2="13" />
+            <line x1="13" y1="3" x2="3" y2="13" />
+          </svg>
+        </button>
       </div>
     </div>
   );

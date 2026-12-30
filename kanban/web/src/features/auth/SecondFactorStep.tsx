@@ -11,7 +11,6 @@ import {
   base64urlToBuffer,
   serializeAssertionCredential,
   isWebAuthnSupported,
-  isPasskeyPreferred,
   setPasskeyPreferred,
   isWebAuthnCancelError,
 } from './webauthn';
@@ -70,15 +69,62 @@ export function SecondFactorStep({
   const [recoveryCode, setRecoveryCode] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
   const verifyingRef = useRef(false);
-  const autoPasskeyAttemptedRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef(true);
+  const passkeyBtnRef = useRef<HTMLButtonElement | null>(null);
+  const autoFocusedRef = useRef(false);
+
+  const abortPendingAssertion = useCallback(() => {
+    const controller = abortControllerRef.current;
+    abortControllerRef.current = null;
+    if (controller) {
+      controller.abort();
+    }
+    verifyingRef.current = false;
+    if (isMountedRef.current) {
+      setIsVerifying(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      const controller = abortControllerRef.current;
+      abortControllerRef.current = null;
+      if (controller) {
+        controller.abort();
+      }
+      verifyingRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (
+      autoFocusedRef.current ||
+      mfaDomainUnavailable ||
+      selectedMethod !== 'webauthn' ||
+      !supportsWebAuthn
+    ) {
+      return;
+    }
+    autoFocusedRef.current = true;
+    passkeyBtnRef.current?.focus();
+  }, [mfaDomainUnavailable, selectedMethod, supportsWebAuthn]);
 
   const handleAssertion = useCallback(async () => {
     if (verifyingRef.current) return;
     verifyingRef.current = true;
+    const controller = new AbortController();
+    const isAborted = (): boolean => controller.signal.aborted;
+    abortControllerRef.current = controller;
     setIsVerifying(true);
 
     try {
       const { options } = await getWebauthnAssertionOptions({ challenge_id: challengeId });
+      if (isAborted()) {
+        return;
+      }
 
       const requestOptions: PublicKeyCredentialRequestOptions = {
         challenge: base64urlToBuffer(options.challenge),
@@ -98,7 +144,12 @@ export function SecondFactorStep({
 
       const credential = (await navigator.credentials.get({
         publicKey: requestOptions,
+        signal: controller.signal,
       })) as PublicKeyCredential | null;
+
+      if (isAborted()) {
+        return;
+      }
 
       if (!credential) {
         throw new Error('WEBAUTHN_FAILED');
@@ -110,10 +161,14 @@ export function SecondFactorStep({
         credential: serialized,
       });
 
+      if (isAborted()) {
+        return;
+      }
+
       setPasskeyPreferred();
       onSuccess();
     } catch (err: unknown) {
-      if (isWebAuthnCancelError(err)) {
+      if (isAborted() || isWebAuthnCancelError(err)) {
         return;
       }
       const formatted = formatAuthError(err);
@@ -126,24 +181,17 @@ export function SecondFactorStep({
         });
       }
     } finally {
-      verifyingRef.current = false;
-      setIsVerifying(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      if (!isAborted()) {
+        verifyingRef.current = false;
+        if (isMountedRef.current) {
+          setIsVerifying(false);
+        }
+      }
     }
   }, [challengeId, onError, onSessionExpired, onSuccess]);
-
-  useEffect(() => {
-    if (
-      mfaDomainUnavailable ||
-      autoPasskeyAttemptedRef.current ||
-      selectedMethod !== 'webauthn' ||
-      !supportsWebAuthn ||
-      !isPasskeyPreferred()
-    ) {
-      return;
-    }
-    autoPasskeyAttemptedRef.current = true;
-    void handleAssertion();
-  }, [mfaDomainUnavailable, selectedMethod, supportsWebAuthn, handleAssertion]);
 
   if (mfaDomainUnavailable) {
     return (
@@ -270,6 +318,9 @@ export function SecondFactorStep({
             if (nextEnabledIdx !== null) {
               const target = enabledMethods[nextEnabledIdx];
               if (target) {
+                if (target !== 'webauthn') {
+                  abortPendingAssertion();
+                }
                 setSelectedMethod(target);
                 const targetDomIdx = activeMethods.indexOf(target);
                 const buttons =
@@ -297,6 +348,9 @@ export function SecondFactorStep({
               onKeyDown={handleKeyDown}
               onClick={() => {
                 if (!isPasskeyDisabled) {
+                  if (m !== 'webauthn') {
+                    abortPendingAssertion();
+                  }
                   setSelectedMethod(m);
                 }
               }}
@@ -324,6 +378,7 @@ export function SecondFactorStep({
                 Click below to verify your identity using your device Passkey or security key.
               </p>
               <button
+                ref={passkeyBtnRef}
                 type="button"
                 className="auth-submit-btn"
                 data-testid="webauthn-verify-btn"
@@ -333,7 +388,14 @@ export function SecondFactorStep({
                 disabled={isVerifying}
                 aria-busy={isVerifying}
               >
-                {isVerifying ? 'Awaiting Passkey...' : 'Use passkey'}
+                {isVerifying ? (
+                  <>
+                    <span className="auth-spinner" aria-hidden="true" />
+                    <span>Awaiting Passkey...</span>
+                  </>
+                ) : (
+                  'Use passkey'
+                )}
               </button>
               {activeMethods.includes('totp') && (
                 <div className="auth-fallback-action">
@@ -342,9 +404,9 @@ export function SecondFactorStep({
                     className="auth-fallback-btn"
                     data-testid="use-totp-fallback-btn"
                     onClick={() => {
+                      abortPendingAssertion();
                       setSelectedMethod('totp');
                     }}
-                    disabled={isVerifying}
                   >
                     Use 6-digit authenticator code instead
                   </button>
@@ -451,8 +513,10 @@ export function SecondFactorStep({
           <button
             type="button"
             className="auth-copy-btn"
-            onClick={onCancel}
-            disabled={isVerifying}
+            onClick={() => {
+              abortPendingAssertion();
+              onCancel();
+            }}
           >
             {cancelButtonLabel ?? 'Cancel and return to sign-in'}
           </button>

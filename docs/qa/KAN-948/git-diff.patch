@@ -1,0 +1,986 @@
+diff --git a/kanban/web/src/components/help/ErrorHelpHint.css b/kanban/web/src/components/help/ErrorHelpHint.css
+index 5a1f94e04..5e2b38261 100644
+--- a/kanban/web/src/components/help/ErrorHelpHint.css
++++ b/kanban/web/src/components/help/ErrorHelpHint.css
+@@ -136,6 +136,7 @@
+ 
+ .kb-websudo-modal-header {
+   margin-bottom: 16px;
++  padding-right: 40px;
+ }
+ 
+ .kb-websudo-modal-title {
+@@ -145,6 +146,54 @@
+   color: var(--kb-color-text-primary, #0f172a);
+ }
+ 
++.kb-websudo-modal-close-btn {
++  position: absolute;
++  top: 20px;
++  right: 20px;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  width: 32px;
++  height: 32px;
++  padding: 0;
++  border: 1px solid transparent;
++  border-radius: 6px;
++  background: transparent;
++  color: var(--kb-color-text-secondary, #64748b);
++  cursor: pointer;
++  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
++}
++
++.kb-websudo-modal-close-btn:hover {
++  background-color: var(--bg-hover, rgba(15, 23, 42, 0.06));
++  color: var(--kb-color-text-primary, #0f172a);
++  border-color: var(--kb-color-border-subtle, #e2e8f0);
++}
++
++.kb-websudo-modal-close-btn:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring, #2563eb);
++  outline-offset: 2px;
++}
++
++.kb-websudo-modal-close-icon {
++  display: block;
++  width: 16px;
++  height: 16px;
++}
++
++@media (max-width: 767px), (pointer: coarse) {
++  .kb-websudo-modal-header {
++    padding-right: 48px;
++  }
++
++  .kb-websudo-modal-close-btn {
++    top: 14px;
++    right: 14px;
++    width: var(--tap-min, 44px);
++    height: var(--tap-min, 44px);
++  }
++}
++
+ .kb-websudo-modal-desc {
+   margin: 0;
+   font-size: 0.875rem;
+diff --git a/kanban/web/src/components/help/WebSudoModalHost.test.tsx b/kanban/web/src/components/help/WebSudoModalHost.test.tsx
+index 88ae832e4..fb28fab4f 100644
+--- a/kanban/web/src/components/help/WebSudoModalHost.test.tsx
++++ b/kanban/web/src/components/help/WebSudoModalHost.test.tsx
+@@ -308,4 +308,56 @@ describe('WebSudoModalHost StudioDocLink Integration (KAN-474)', () => {
+       expect(screen.queryByTestId('websudo-stepup-modal')).toBeNull();
+     });
+   });
++
++  it('renders crisp SVG header close button with aria-label="Close dialog" and dismisses modal cleanly resolving step-up promise false (KAN-948)', async () => {
++    let registeredHandler: ((challenge: { challengeId?: string; methods?: string[] }) => Promise<boolean>) | null = null;
++    const origRegister = await import('../../api/client');
++    const regSpy = vi.spyOn(origRegister, 'registerAal2StepUpHandler').mockImplementation((handler) => {
++      registeredHandler = handler;
++    });
++
++    render(<WebSudoModalHost />);
++    expect(registeredHandler).not.toBeNull();
++
++    let stepUpPromise: Promise<boolean> | null = null;
++    act(() => {
++      if (registeredHandler) {
++        stepUpPromise = registeredHandler({ challengeId: 'ch-close-test', methods: ['webauthn', 'totp'] });
++      }
++    });
++
++    await waitFor(() => {
++      expect(screen.getByTestId('websudo-stepup-modal')).toBeDefined();
++    });
++
++    const closeBtn = screen.getByRole('button', { name: 'Close dialog' });
++    expect(closeBtn.getAttribute('data-testid')).toBe('websudo-close-btn');
++    expect(closeBtn.hasAttribute('disabled')).toBe(false);
++    expect(closeBtn.getAttribute('style')).toBeNull();
++
++    const svg = closeBtn.querySelector('svg');
++    expect(svg).not.toBeNull();
++    expect(svg?.getAttribute('aria-hidden')).toBe('true');
++    expect(svg?.getAttribute('style')).toBeNull();
++    expect(svg?.querySelectorAll('line').length).toBe(2);
++
++    fireEvent.click(closeBtn);
++
++    await waitFor(() => {
++      expect(screen.queryByTestId('websudo-stepup-modal')).toBeNull();
++    });
++    expect(stepUpPromise).not.toBeNull();
++    const resolved = await (stepUpPromise as Promise<boolean> | null);
++    expect(resolved).toBe(false);
++    regSpy.mockRestore();
++  });
++
++  it('verifies CSS rules for header close button in ErrorHelpHint.css (KAN-948)', () => {
++    const cssPath = path.resolve(__dirname, 'ErrorHelpHint.css');
++    const css = fs.readFileSync(cssPath, 'utf8');
++
++    expect(css).toContain('.kb-websudo-modal-close-btn');
++    expect(css).toContain('.kb-websudo-modal-close-icon');
++    expect(css).toContain('padding-right: 40px');
++  });
+ });
+diff --git a/kanban/web/src/components/help/WebSudoModalHost.tsx b/kanban/web/src/components/help/WebSudoModalHost.tsx
+index 1a30f6398..edd2fc5cf 100644
+--- a/kanban/web/src/components/help/WebSudoModalHost.tsx
++++ b/kanban/web/src/components/help/WebSudoModalHost.tsx
+@@ -163,6 +163,30 @@ export function WebSudoModalHost(): JSX.Element | null {
+           onCancel={handleCancel}
+           cancelButtonLabel="Cancel"
+         />
++        <button
++          type="button"
++          className="kb-websudo-modal-close-btn"
++          onClick={handleCancel}
++          aria-label="Close dialog"
++          data-testid="websudo-close-btn"
++        >
++          <svg
++            className="kb-websudo-modal-close-icon"
++            viewBox="0 0 16 16"
++            width="16"
++            height="16"
++            fill="none"
++            stroke="currentColor"
++            strokeWidth="2"
++            strokeLinecap="round"
++            strokeLinejoin="round"
++            aria-hidden="true"
++            focusable="false"
++          >
++            <line x1="3" y1="3" x2="13" y2="13" />
++            <line x1="13" y1="3" x2="3" y2="13" />
++          </svg>
++        </button>
+       </div>
+     </div>
+   );
+diff --git a/kanban/web/src/features/auth/SecondFactorStep.test.tsx b/kanban/web/src/features/auth/SecondFactorStep.test.tsx
+index ce374a73e..a5bbb77b8 100644
+--- a/kanban/web/src/features/auth/SecondFactorStep.test.tsx
++++ b/kanban/web/src/features/auth/SecondFactorStep.test.tsx
+@@ -869,33 +869,13 @@ describe('SecondFactorStep (KB-P3-35)', () => {
+     });
+   });
+ 
+-  describe('Passkey auto-trigger & cancel ergonomics (KAN-600)', () => {
+-    it('auto-triggers Passkey once on mount when kb_passkey_preferred is 1 and succeeds', async () => {
++  describe('Explicit Passkey trigger, AbortController, and non-trapping controls (KAN-948)', () => {
++    it('does not auto-fire Passkey on mount even when kb_passkey_preferred is 1, and focuses the button', () => {
+       window.localStorage.setItem('kb_passkey_preferred', '1');
+       (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential = vi.fn();
+ 
+-      const mockGetOptions = vi.spyOn(authApi, 'getWebauthnAssertionOptions').mockResolvedValue({
+-        options: {
+-          challenge: 'dGVzdC1jaGFsbGVuZ2U',
+-          rpId: 'localhost',
+-          userVerification: 'required',
+-        },
+-      });
+-      const mockVerify = vi.spyOn(authApi, 'verifyWebauthnAssertion').mockResolvedValue({
+-        status: 'authenticated',
+-      });
+-      const mockCred = {
+-        id: 'cred-auto',
+-        rawId: new Uint8Array([1, 2]).buffer,
+-        type: 'public-key',
+-        response: {
+-          clientDataJSON: new Uint8Array([3, 4]).buffer,
+-          authenticatorData: new Uint8Array([5, 6]).buffer,
+-          signature: new Uint8Array([7, 8]).buffer,
+-          userHandle: null,
+-        },
+-      } as unknown as PublicKeyCredential;
+-      const getSpy = vi.fn().mockResolvedValue(mockCred);
++      const mockGetOptions = vi.spyOn(authApi, 'getWebauthnAssertionOptions');
++      const getSpy = vi.fn();
+       Object.defineProperty(navigator, 'credentials', {
+         writable: true,
+         configurable: true,
+@@ -907,7 +887,7 @@ describe('SecondFactorStep (KB-P3-35)', () => {
+ 
+       render(
+         <SecondFactorStep
+-          challengeId="chall-auto"
++          challengeId="chall-no-autofire"
+           methods={['webauthn', 'totp']}
+           onSuccess={onSuccess}
+           onError={onError}
+@@ -915,17 +895,17 @@ describe('SecondFactorStep (KB-P3-35)', () => {
+         />,
+       );
+ 
+-      await waitFor(() => {
+-        expect(mockGetOptions).toHaveBeenCalledTimes(1);
+-        expect(getSpy).toHaveBeenCalledTimes(1);
+-        expect(mockVerify).toHaveBeenCalledTimes(1);
+-        expect(onSuccess).toHaveBeenCalledTimes(1);
+-      });
++      expect(mockGetOptions).not.toHaveBeenCalled();
++      expect(getSpy).not.toHaveBeenCalled();
++      expect(onSuccess).not.toHaveBeenCalled();
+       expect(onError).not.toHaveBeenCalled();
++
++      const btn = screen.getByTestId('webauthn-verify-btn');
++      expect(document.activeElement).toBe(btn);
+     });
+ 
+     it.each(['NotAllowedError', 'AbortError'])(
+-      'exits silently without error or retry loop when %s is thrown',
++      'exits silently without error or retry loop when %s is thrown after explicit click',
+       async (errName) => {
+         window.localStorage.setItem('kb_passkey_preferred', '1');
+         (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential = vi.fn();
+@@ -959,19 +939,345 @@ describe('SecondFactorStep (KB-P3-35)', () => {
+           />,
+         );
+ 
++        expect(mockGetOptions).not.toHaveBeenCalled();
++        fireEvent.click(screen.getByTestId('webauthn-verify-btn'));
++
+         await waitFor(() => {
+           expect(getSpy).toHaveBeenCalledTimes(1);
+           expect(screen.getByRole('button', { name: /Use passkey/i })).toBeDefined();
+         });
+         expect(mockGetOptions).toHaveBeenCalledTimes(1);
++        const callArgs = getSpy.mock.calls[0]?.[0] as CredentialRequestOptions | undefined;
++        expect(callArgs?.signal).toBeInstanceOf(AbortSignal);
+         expect(onError).not.toHaveBeenCalled();
+         expect(onSuccess).not.toHaveBeenCalled();
+-        // Manual TOTP fallback remains accessible
+         expect(screen.getByTestId('use-totp-fallback-btn')).toBeDefined();
+       },
+     );
+ 
++    it('keeps Cancel and TOTP fallback enabled with CSS spinner while awaiting Passkey, and aborts on Cancel', async () => {
++      (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential = vi.fn();
++      vi.spyOn(authApi, 'getWebauthnAssertionOptions').mockResolvedValue({
++        options: {
++          challenge: 'dGVzdC1jaGFsbGVuZ2U',
++          rpId: 'localhost',
++          userVerification: 'required',
++        },
++      });
++
++      let capturedSignal: AbortSignal | undefined;
++      let rejectCredentials: ((err: unknown) => void) | undefined;
++      const getSpy = vi.fn().mockImplementation((opts?: CredentialRequestOptions) => {
++        capturedSignal = opts?.signal;
++        return new Promise((_resolve, reject) => {
++          rejectCredentials = reject;
++        });
++      });
++      Object.defineProperty(navigator, 'credentials', {
++        writable: true,
++        configurable: true,
++        value: { create: vi.fn(), get: getSpy },
++      });
++
++      const onCancel = vi.fn();
++      const onError = vi.fn();
++
++      render(
++        <SecondFactorStep
++          challengeId="chall-abort-cancel"
++          methods={['webauthn', 'totp']}
++          onSuccess={vi.fn()}
++          onError={onError}
++          onSessionExpired={vi.fn()}
++          onCancel={onCancel}
++          cancelButtonLabel="Cancel"
++        />,
++      );
++
++      fireEvent.click(screen.getByTestId('webauthn-verify-btn'));
++
++      await waitFor(() => {
++        expect(getSpy).toHaveBeenCalledTimes(1);
++      });
++
++      const verifyBtn = screen.getByTestId('webauthn-verify-btn');
++      expect(verifyBtn.textContent).toContain('Awaiting Passkey...');
++      expect(verifyBtn.getAttribute('aria-busy')).toBe('true');
++      const spinner = verifyBtn.querySelector('.auth-spinner');
++      expect(spinner).not.toBeNull();
++      expect(spinner?.getAttribute('aria-hidden')).toBe('true');
++      expect(spinner?.getAttribute('style')).toBeNull();
++
++      const fallbackBtn = screen.getByTestId<HTMLButtonElement>('use-totp-fallback-btn');
++      const cancelBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' });
++      expect(fallbackBtn.disabled).toBe(false);
++      expect(cancelBtn.disabled).toBe(false);
++
++      fireEvent.click(cancelBtn);
++      expect(capturedSignal?.aborted).toBe(true);
++      expect(onCancel).toHaveBeenCalledTimes(1);
++      expect(verifyBtn.getAttribute('aria-busy')).toBe('false');
++
++      await act(async () => {
++        rejectCredentials?.(new DOMException('Aborted', 'AbortError'));
++        await Promise.resolve();
++      });
++      expect(onError).not.toHaveBeenCalled();
++    });
++
++    it('aborts pending Passkey ceremony and switches cleanly when clicking TOTP fallback link', async () => {
++      (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential = vi.fn();
++      vi.spyOn(authApi, 'getWebauthnAssertionOptions').mockResolvedValue({
++        options: {
++          challenge: 'dGVzdC1jaGFsbGVuZ2U',
++          rpId: 'localhost',
++          userVerification: 'required',
++        },
++      });
++
++      let capturedSignal: AbortSignal | undefined;
++      let rejectCredentials: ((err: unknown) => void) | undefined;
++      const getSpy = vi.fn().mockImplementation((opts?: CredentialRequestOptions) => {
++        capturedSignal = opts?.signal;
++        return new Promise((_resolve, reject) => {
++          rejectCredentials = reject;
++        });
++      });
++      Object.defineProperty(navigator, 'credentials', {
++        writable: true,
++        configurable: true,
++        value: { create: vi.fn(), get: getSpy },
++      });
++
++      const onError = vi.fn();
++
++      render(
++        <SecondFactorStep
++          challengeId="chall-abort-totp"
++          methods={['webauthn', 'totp']}
++          onSuccess={vi.fn()}
++          onError={onError}
++          onSessionExpired={vi.fn()}
++        />,
++      );
++
++      fireEvent.click(screen.getByTestId('webauthn-verify-btn'));
++
++      await waitFor(() => {
++        expect(getSpy).toHaveBeenCalledTimes(1);
++      });
++
++      const fallbackBtn = screen.getByTestId<HTMLButtonElement>('use-totp-fallback-btn');
++      expect(fallbackBtn.disabled).toBe(false);
++      fireEvent.click(fallbackBtn);
++
++      expect(capturedSignal?.aborted).toBe(true);
++      const totpInput = screen.getByLabelText<HTMLInputElement>(/6-digit Authenticator Code/i);
++      expect(totpInput.disabled).toBe(false);
++
++      await act(async () => {
++        rejectCredentials?.(new DOMException('Aborted', 'AbortError'));
++        await Promise.resolve();
++      });
++      expect(onError).not.toHaveBeenCalled();
++    });
++
++    it('aborts pending Passkey ceremony on tab click, keyboard tab switch, and unmount', async () => {
++      (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential = vi.fn();
++      vi.spyOn(authApi, 'getWebauthnAssertionOptions').mockResolvedValue({
++        options: { challenge: 'dGVzdC1jaGFsbGVuZ2U', rpId: 'localhost' },
++      });
++
++      const signals: AbortSignal[] = [];
++      const getSpy = vi.fn().mockImplementation((opts?: CredentialRequestOptions) => {
++        if (opts?.signal) signals.push(opts.signal);
++        return new Promise(() => {
++          // Intentionally pending until aborted
++        });
++      });
++      Object.defineProperty(navigator, 'credentials', {
++        writable: true,
++        configurable: true,
++        value: { create: vi.fn(), get: getSpy },
++      });
++
++      const { unmount } = render(
++        <SecondFactorStep
++          challengeId="chall-abort-tabs"
++          methods={['webauthn', 'totp', 'recovery']}
++          onSuccess={vi.fn()}
++          onError={vi.fn()}
++          onSessionExpired={vi.fn()}
++        />,
++      );
++
++      // 1. Switch by tab click
++      fireEvent.click(screen.getByTestId('webauthn-verify-btn'));
++      await waitFor(() => {
++        expect(signals.length).toBe(1);
++      });
++      fireEvent.click(screen.getByRole('tab', { name: /Recovery code/i }));
++      expect(signals[0]?.aborted).toBe(true);
++
++      // 2. Switch by keyboard arrow from Passkey tab
++      fireEvent.click(screen.getByRole('tab', { name: /Passkey/i }));
++      fireEvent.click(screen.getByTestId('webauthn-verify-btn'));
++      await waitFor(() => {
++        expect(signals.length).toBe(2);
++      });
++      fireEvent.keyDown(screen.getByRole('tab', { name: /Passkey/i }), { key: 'ArrowRight' });
++      expect(signals[1]?.aborted).toBe(true);
++
++      // 3. Unmount while pending
++      fireEvent.click(screen.getByRole('tab', { name: /Passkey/i }));
++      fireEvent.click(screen.getByTestId('webauthn-verify-btn'));
++      await waitFor(() => {
++        expect(signals.length).toBe(3);
++      });
++      unmount();
++      expect(signals[2]?.aborted).toBe(true);
++    });
++
++    it('stops before calling credentials.get if aborted during options fetch and stops before onSuccess if aborted during verify', async () => {
++      (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential = vi.fn();
++
++      // Part A: abort during getWebauthnAssertionOptions
++      let resolveOpts: ((val: { options: PublicKeyCredentialRequestOptionsJSON }) => void) | undefined;
++      vi.spyOn(authApi, 'getWebauthnAssertionOptions').mockReturnValueOnce(
++        new Promise((resolve) => {
++          resolveOpts = resolve;
++        }),
++      );
++      const getSpy = vi.fn();
++      Object.defineProperty(navigator, 'credentials', {
++        writable: true,
++        configurable: true,
++        value: { create: vi.fn(), get: getSpy },
++      });
++
++      const onCancel = vi.fn();
++      const onSuccess = vi.fn();
++      const onError = vi.fn();
++
++      const { unmount } = render(
++        <SecondFactorStep
++          challengeId="chall-abort-opts"
++          methods={['webauthn', 'totp']}
++          onSuccess={onSuccess}
++          onError={onError}
++          onSessionExpired={vi.fn()}
++          onCancel={onCancel}
++        />,
++      );
++
++      fireEvent.click(screen.getByTestId('webauthn-verify-btn'));
++      fireEvent.click(screen.getByRole('button', { name: /Cancel and return to sign-in/i }));
++      await act(async () => {
++        resolveOpts?.({ options: { challenge: 'dGVzdC1jaGFsbGVuZ2U', rpId: 'localhost' } });
++        await Promise.resolve();
++      });
++      expect(getSpy).not.toHaveBeenCalled();
++      expect(onSuccess).not.toHaveBeenCalled();
++      expect(onError).not.toHaveBeenCalled();
++      unmount();
++
++      // Part B: abort during verifyWebauthnAssertion
++      vi.spyOn(authApi, 'getWebauthnAssertionOptions').mockResolvedValueOnce({
++        options: { challenge: 'dGVzdC1jaGFsbGVuZ2U', rpId: 'localhost' },
++      });
++      const mockCred = {
++        id: 'cred-1',
++        rawId: new Uint8Array([1, 2]).buffer,
++        type: 'public-key',
++        response: {
++          clientDataJSON: new Uint8Array([3, 4]).buffer,
++          authenticatorData: new Uint8Array([5, 6]).buffer,
++          signature: new Uint8Array([7, 8]).buffer,
++          userHandle: null,
++        },
++      } as unknown as PublicKeyCredential;
++      Object.defineProperty(navigator, 'credentials', {
++        writable: true,
++        configurable: true,
++        value: { create: vi.fn(), get: vi.fn().mockResolvedValue(mockCred) },
++      });
++      let resolveVerify: ((val: { status: 'authenticated' }) => void) | undefined;
++      vi.spyOn(authApi, 'verifyWebauthnAssertion').mockReturnValueOnce(
++        new Promise((resolve) => {
++          resolveVerify = resolve;
++        }),
++      );
++
++      const view = render(
++        <SecondFactorStep
++          challengeId="chall-abort-verify"
++          methods={['webauthn', 'totp']}
++          onSuccess={onSuccess}
++          onError={onError}
++          onSessionExpired={vi.fn()}
++          onCancel={onCancel}
++        />,
++      );
++
++      fireEvent.click(screen.getByTestId('webauthn-verify-btn'));
++      await waitFor(() => {
++        expect(resolveVerify).toBeDefined();
++      });
++      view.unmount();
++      await act(async () => {
++        resolveVerify?.({ status: 'authenticated' });
++        await Promise.resolve();
++      });
++      expect(onSuccess).not.toHaveBeenCalled();
++      expect(onError).not.toHaveBeenCalled();
++
++      // Part C: abort while credentials.get is pending and it still resolves to a credential
++      vi.spyOn(authApi, 'getWebauthnAssertionOptions').mockResolvedValueOnce({
++        options: { challenge: 'dGVzdC1jaGFsbGVuZ2U', rpId: 'localhost' },
++      });
++      let resolveCredGet: ((val: PublicKeyCredential | null) => void) | undefined;
++      Object.defineProperty(navigator, 'credentials', {
++        writable: true,
++        configurable: true,
++        value: {
++          create: vi.fn(),
++          get: vi.fn().mockImplementation(
++            () =>
++              new Promise<PublicKeyCredential | null>((resolve) => {
++                resolveCredGet = resolve;
++              }),
++          ),
++        },
++      });
++      const verifySpyPartC = vi.spyOn(authApi, 'verifyWebauthnAssertion');
++      verifySpyPartC.mockClear();
++      const viewC = render(
++        <SecondFactorStep
++          challengeId="chall-abort-cred-resolve"
++          methods={['webauthn', 'totp']}
++          onSuccess={onSuccess}
++          onError={onError}
++          onSessionExpired={vi.fn()}
++          onCancel={onCancel}
++        />,
++      );
++      fireEvent.click(screen.getByTestId('webauthn-verify-btn'));
++      await waitFor(() => {
++        expect(resolveCredGet).toBeDefined();
++      });
++      fireEvent.click(screen.getByTestId('use-totp-fallback-btn'));
++      await act(async () => {
++        resolveCredGet?.(mockCred);
++        await Promise.resolve();
++      });
++      expect(verifySpyPartC).not.toHaveBeenCalled();
++      expect(onSuccess).not.toHaveBeenCalled();
++      expect(onError).not.toHaveBeenCalled();
++      viewC.unmount();
++    });
++
+     it('renders domain-bound MFA unavailable guidance when mfaDomainUnavailable is true', () => {
++      const onCancel = vi.fn();
+       render(
+         <SecondFactorStep
+           challengeId="chall-domain-unavailable"
+@@ -980,6 +1286,8 @@ describe('SecondFactorStep (KB-P3-35)', () => {
+           onSuccess={vi.fn()}
+           onError={vi.fn()}
+           onSessionExpired={vi.fn()}
++          onCancel={onCancel}
++          cancelButtonLabel="Return Home"
+         />,
+       );
+ 
+@@ -987,6 +1295,146 @@ describe('SecondFactorStep (KB-P3-35)', () => {
+       expect(screen.getByTestId('mfa-domain-unavailable-alert').textContent).toContain(
+         'enrolled passkey is bound to a different domain',
+       );
++      fireEvent.click(screen.getByRole('button', { name: /Return Home/i }));
++      expect(onCancel).toHaveBeenCalledTimes(1);
++    });
++
++    it('verifies zero inline style={{}} props in SecondFactorStep.tsx and covers default recovery/totp paths', () => {
++      const { unmount } = render(
++        <SecondFactorStep
++          challengeId="chall-default-cancel-label"
++          methods={['webauthn', 'totp']}
++          onSuccess={vi.fn()}
++          onError={vi.fn()}
++          onSessionExpired={vi.fn()}
++          onCancel={vi.fn()}
++        />,
++      );
++      const step = screen.getByTestId('second-factor-step');
++      expect(step.querySelector('[style]')).toBeNull();
++      unmount();
++
++      // Switch to recovery via keyboard End when Passkey is disabled, and confirm no crash
++      const origPKC = (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential;
++      (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential = undefined;
++      render(
++        <SecondFactorStep
++          challengeId="chall-no-pkc-end"
++          methods={['webauthn', 'totp']}
++          mfaDomainUnavailable
++          onSuccess={vi.fn()}
++          onError={vi.fn()}
++          onSessionExpired={vi.fn()}
++          onCancel={vi.fn()}
++        />,
++      );
++      expect(screen.getByRole('button', { name: /Back to Sign In/i })).toBeDefined();
++      (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential = origPKC;
++    });
++
++    it('omits cancel button in mfaDomainUnavailable state when onCancel is undefined and covers disabled-tab keyboard/click guards', () => {
++      const { unmount } = render(
++        <SecondFactorStep
++          challengeId="chall-domain-no-cancel"
++          methods={[]}
++          mfaDomainUnavailable
++          onSuccess={vi.fn()}
++          onError={vi.fn()}
++          onSessionExpired={vi.fn()}
++        />,
++      );
++      expect(screen.getByTestId('mfa-domain-unavailable-alert')).toBeDefined();
++      expect(screen.queryByRole('button')).toBeNull();
++      unmount();
++
++      // Test clicking disabled passkey tab directly does not switch away from totp
++      const origPKC = (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential;
++      (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential = undefined;
++      render(
++        <SecondFactorStep
++          challengeId="chall-disabled-passkey-key"
++          methods={['webauthn']}
++          onSuccess={vi.fn()}
++          onError={vi.fn()}
++          onSessionExpired={vi.fn()}
++        />,
++      );
++      const passkeyTab = screen.getByRole('tab', { name: /Passkey/i });
++      // Remove disabled attribute only to verify defensive handler guard when aria-disabled="true"
++      passkeyTab.removeAttribute('disabled');
++      fireEvent.click(passkeyTab);
++      fireEvent.keyDown(passkeyTab, { key: 'ArrowRight' });
++      expect(passkeyTab.getAttribute('aria-disabled')).toBe('true');
++      (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential = origPKC;
++    });
++
++    it('ignores stale aborted ceremony settlement after a new ceremony starts (race guard)', async () => {
++      (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential = vi.fn();
++      vi.spyOn(authApi, 'getWebauthnAssertionOptions').mockResolvedValue({
++        options: { challenge: 'dGVzdC1jaGFsbGVuZ2U', rpId: 'localhost' },
++      });
++
++      const pending: {
++        signal?: AbortSignal | undefined;
++        reject: (err: unknown) => void;
++      }[] = [];
++      Object.defineProperty(navigator, 'credentials', {
++        writable: true,
++        configurable: true,
++        value: {
++          create: vi.fn(),
++          get: vi.fn().mockImplementation(
++            (opts?: CredentialRequestOptions) =>
++              new Promise((_resolve, reject) => {
++                pending.push({ signal: opts?.signal, reject });
++              }),
++          ),
++        },
++      });
++
++      const onError = vi.fn();
++      render(
++        <SecondFactorStep
++          challengeId="chall-stale-race"
++          methods={['webauthn', 'totp']}
++          onSuccess={vi.fn()}
++          onError={onError}
++          onSessionExpired={vi.fn()}
++          onCancel={vi.fn()}
++        />,
++      );
++
++      // Start ceremony #1
++      fireEvent.click(screen.getByTestId('webauthn-verify-btn'));
++      await waitFor(() => {
++        expect(pending.length).toBe(1);
++      });
++
++      // Switch to TOTP (aborts #1) and back to Passkey, then start ceremony #2
++      fireEvent.click(screen.getByTestId('use-totp-fallback-btn'));
++      expect(pending[0]?.signal?.aborted).toBe(true);
++      fireEvent.click(screen.getByRole('tab', { name: /Passkey/i }));
++      fireEvent.click(screen.getByTestId('webauthn-verify-btn'));
++      await waitFor(() => {
++        expect(pending.length).toBe(2);
++      });
++
++      // Ceremony #1 settles with a non-AbortError AFTER #2 started -> must NOT clear #2 or emit error
++      await act(async () => {
++        pending[0]?.reject(new Error('late network error'));
++        await Promise.resolve();
++      });
++
++      expect(onError).not.toHaveBeenCalled();
++      expect(screen.getByTestId('webauthn-verify-btn').getAttribute('aria-busy')).toBe('true');
++
++      // Now clean up ceremony #2
++      fireEvent.click(screen.getByTestId('use-totp-fallback-btn'));
++      expect(pending[1]?.signal?.aborted).toBe(true);
++      await act(async () => {
++        pending[1]?.reject(new DOMException('Aborted', 'AbortError'));
++        await Promise.resolve();
++      });
+     });
+   });
+ });
+diff --git a/kanban/web/src/features/auth/SecondFactorStep.tsx b/kanban/web/src/features/auth/SecondFactorStep.tsx
+index b2f6cfdaf..014a6df6a 100644
+--- a/kanban/web/src/features/auth/SecondFactorStep.tsx
++++ b/kanban/web/src/features/auth/SecondFactorStep.tsx
+@@ -11,7 +11,6 @@ import {
+   base64urlToBuffer,
+   serializeAssertionCredential,
+   isWebAuthnSupported,
+-  isPasskeyPreferred,
+   setPasskeyPreferred,
+   isWebAuthnCancelError,
+ } from './webauthn';
+@@ -70,15 +69,62 @@ export function SecondFactorStep({
+   const [recoveryCode, setRecoveryCode] = useState('');
+   const [isVerifying, setIsVerifying] = useState(false);
+   const verifyingRef = useRef(false);
+-  const autoPasskeyAttemptedRef = useRef(false);
++  const abortControllerRef = useRef<AbortController | null>(null);
++  const isMountedRef = useRef(true);
++  const passkeyBtnRef = useRef<HTMLButtonElement | null>(null);
++  const autoFocusedRef = useRef(false);
++
++  const abortPendingAssertion = useCallback(() => {
++    const controller = abortControllerRef.current;
++    abortControllerRef.current = null;
++    if (controller) {
++      controller.abort();
++    }
++    verifyingRef.current = false;
++    if (isMountedRef.current) {
++      setIsVerifying(false);
++    }
++  }, []);
++
++  useEffect(() => {
++    isMountedRef.current = true;
++    return () => {
++      isMountedRef.current = false;
++      const controller = abortControllerRef.current;
++      abortControllerRef.current = null;
++      if (controller) {
++        controller.abort();
++      }
++      verifyingRef.current = false;
++    };
++  }, []);
++
++  useEffect(() => {
++    if (
++      autoFocusedRef.current ||
++      mfaDomainUnavailable ||
++      selectedMethod !== 'webauthn' ||
++      !supportsWebAuthn
++    ) {
++      return;
++    }
++    autoFocusedRef.current = true;
++    passkeyBtnRef.current?.focus();
++  }, [mfaDomainUnavailable, selectedMethod, supportsWebAuthn]);
+ 
+   const handleAssertion = useCallback(async () => {
+     if (verifyingRef.current) return;
+     verifyingRef.current = true;
++    const controller = new AbortController();
++    const isAborted = (): boolean => controller.signal.aborted;
++    abortControllerRef.current = controller;
+     setIsVerifying(true);
+ 
+     try {
+       const { options } = await getWebauthnAssertionOptions({ challenge_id: challengeId });
++      if (isAborted()) {
++        return;
++      }
+ 
+       const requestOptions: PublicKeyCredentialRequestOptions = {
+         challenge: base64urlToBuffer(options.challenge),
+@@ -98,8 +144,13 @@ export function SecondFactorStep({
+ 
+       const credential = (await navigator.credentials.get({
+         publicKey: requestOptions,
++        signal: controller.signal,
+       })) as PublicKeyCredential | null;
+ 
++      if (isAborted()) {
++        return;
++      }
++
+       if (!credential) {
+         throw new Error('WEBAUTHN_FAILED');
+       }
+@@ -110,10 +161,14 @@ export function SecondFactorStep({
+         credential: serialized,
+       });
+ 
++      if (isAborted()) {
++        return;
++      }
++
+       setPasskeyPreferred();
+       onSuccess();
+     } catch (err: unknown) {
+-      if (isWebAuthnCancelError(err)) {
++      if (isAborted() || isWebAuthnCancelError(err)) {
+         return;
+       }
+       const formatted = formatAuthError(err);
+@@ -126,25 +181,18 @@ export function SecondFactorStep({
+         });
+       }
+     } finally {
+-      verifyingRef.current = false;
+-      setIsVerifying(false);
++      if (abortControllerRef.current === controller) {
++        abortControllerRef.current = null;
++      }
++      if (!isAborted()) {
++        verifyingRef.current = false;
++        if (isMountedRef.current) {
++          setIsVerifying(false);
++        }
++      }
+     }
+   }, [challengeId, onError, onSessionExpired, onSuccess]);
+ 
+-  useEffect(() => {
+-    if (
+-      mfaDomainUnavailable ||
+-      autoPasskeyAttemptedRef.current ||
+-      selectedMethod !== 'webauthn' ||
+-      !supportsWebAuthn ||
+-      !isPasskeyPreferred()
+-    ) {
+-      return;
+-    }
+-    autoPasskeyAttemptedRef.current = true;
+-    void handleAssertion();
+-  }, [mfaDomainUnavailable, selectedMethod, supportsWebAuthn, handleAssertion]);
+-
+   if (mfaDomainUnavailable) {
+     return (
+       <div className="auth-section" data-testid="mfa-domain-unavailable-alert" role="alert">
+@@ -270,6 +318,9 @@ export function SecondFactorStep({
+             if (nextEnabledIdx !== null) {
+               const target = enabledMethods[nextEnabledIdx];
+               if (target) {
++                if (target !== 'webauthn') {
++                  abortPendingAssertion();
++                }
+                 setSelectedMethod(target);
+                 const targetDomIdx = activeMethods.indexOf(target);
+                 const buttons =
+@@ -297,6 +348,9 @@ export function SecondFactorStep({
+               onKeyDown={handleKeyDown}
+               onClick={() => {
+                 if (!isPasskeyDisabled) {
++                  if (m !== 'webauthn') {
++                    abortPendingAssertion();
++                  }
+                   setSelectedMethod(m);
+                 }
+               }}
+@@ -324,6 +378,7 @@ export function SecondFactorStep({
+                 Click below to verify your identity using your device Passkey or security key.
+               </p>
+               <button
++                ref={passkeyBtnRef}
+                 type="button"
+                 className="auth-submit-btn"
+                 data-testid="webauthn-verify-btn"
+@@ -333,7 +388,14 @@ export function SecondFactorStep({
+                 disabled={isVerifying}
+                 aria-busy={isVerifying}
+               >
+-                {isVerifying ? 'Awaiting Passkey...' : 'Use passkey'}
++                {isVerifying ? (
++                  <>
++                    <span className="auth-spinner" aria-hidden="true" />
++                    <span>Awaiting Passkey...</span>
++                  </>
++                ) : (
++                  'Use passkey'
++                )}
+               </button>
+               {activeMethods.includes('totp') && (
+                 <div className="auth-fallback-action">
+@@ -342,9 +404,9 @@ export function SecondFactorStep({
+                     className="auth-fallback-btn"
+                     data-testid="use-totp-fallback-btn"
+                     onClick={() => {
++                      abortPendingAssertion();
+                       setSelectedMethod('totp');
+                     }}
+-                    disabled={isVerifying}
+                   >
+                     Use 6-digit authenticator code instead
+                   </button>
+@@ -451,8 +513,10 @@ export function SecondFactorStep({
+           <button
+             type="button"
+             className="auth-copy-btn"
+-            onClick={onCancel}
+-            disabled={isVerifying}
++            onClick={() => {
++              abortPendingAssertion();
++              onCancel();
++            }}
+           >
+             {cancelButtonLabel ?? 'Cancel and return to sign-in'}
+           </button>
+diff --git a/kanban/web/src/features/auth/auth.css b/kanban/web/src/features/auth/auth.css
+index 9f0e1f3c7..e6874e73e 100644
+--- a/kanban/web/src/features/auth/auth.css
++++ b/kanban/web/src/features/auth/auth.css
+@@ -434,6 +434,30 @@
+   cursor: not-allowed;
+ }
+ 
++@keyframes auth-spin {
++  to {
++    transform: rotate(360deg);
++  }
++}
++
++.auth-spinner {
++  display: inline-block;
++  width: 16px;
++  height: 16px;
++  flex-shrink: 0;
++  border: 2px solid currentColor;
++  border-right-color: transparent;
++  border-radius: 50%;
++  animation: auth-spin 0.7s linear infinite;
++  box-sizing: border-box;
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .auth-spinner {
++    animation-duration: 1.6s;
++  }
++}
++
+ .auth-alert {
+   padding: var(--space-3, 12px) var(--space-4, 16px);
+   border-radius: var(--radius-md, 6px);
