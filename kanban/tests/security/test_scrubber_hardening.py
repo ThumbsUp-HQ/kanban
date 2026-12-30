@@ -144,12 +144,64 @@ def test_outbound_scrubber_synced_rules_and_idempotence() -> None:
         assert res2.text == res.text
 
     # Prose guards, code-expression guards, and non-bypass of partial [REDACTED: marker
-    assert outbound_secret_scrubber("Basic authentication is enabled").redacted is False
-    assert outbound_secret_scrubber("Only basic email/password authentication.").redacted is False
-    assert outbound_secret_scrubber("NORMAL_VAR=hello_world").redacted is False
-    assert outbound_secret_scrubber("SECRET_SCAN_EXIT=0").redacted is False
-    assert outbound_secret_scrubber("token_body = match.group(1)").redacted is False
-    assert outbound_secret_scrubber('HIGH_ENTROPY_SECRET = "HIGH_ENTROPY_SECRET"').redacted is False
+    for benign_basic in (
+        "Basic authentication is enabled",
+        "Only basic email/password authentication.",
+        "Basic WebSocket support",
+        "Basic PostgreSQL setup",
+        "Basic TypeScript types",
+        "Basic Playwright test",
+        "Basic OAuth2/OIDC flow",
+    ):
+        assert outbound_secret_scrubber(benign_basic).redacted is False, benign_basic
+        assert scrub_transcript_text(benign_basic) == benign_basic, benign_basic
+
+    for benign_env in (
+        "NORMAL_VAR=hello_world",
+        "SECRET_SCAN_EXIT=0",
+        "token_body = match.group(1)",
+        'HIGH_ENTROPY_SECRET = "HIGH_ENTROPY_SECRET"',
+        "token = None",
+        'password = ""',
+        "fencing_token = 1",
+        "eff_token = resolve_fencing_token(body)",
+        'api_key = os.environ["API_KEY"]',
+        'PASSWORD = "placeholder"',
+        'PASSWORD = ""',
+        'API_KEY = os.environ["API_KEY"]',
+        "TOKEN = settings.token",
+        'TOKEN = cfg["token"]',
+        "DB_PASSWORD = 01965a8e-7c12-7000-8000-112233445566",
+        "SECRET_MODE = DEFAULT_SECRET_MODE",
+    ):
+        assert outbound_secret_scrubber(benign_env).redacted is False, benign_env
+
+    for benign_url in (
+        "https://k.example/issues?key=KANBA-205",
+        "https://k.example/issues?key=01965a8e-7c12-7000-8000-112233445566",
+        "https://k.example/issues?key=att_01965a8e-7c12-7000-8000-112233445566",
+        "https://k.example/issues?key=sort_order",
+        "https://k.example/login?auth=oauth",
+        "https://k.example/docs?token=placeholder",
+    ):
+        assert outbound_secret_scrubber(benign_url).redacted is False, benign_url
+
+    # Real generic key=/auth= signed URL secrets and quoted uppercase env secrets still redact
+    assert (
+        outbound_secret_scrubber(
+            _syn_signed_url("https://x.example/f", "k" + "ey", "aB3dE5gH7jK9mN1pQ3")
+        ).redacted
+        is True
+    )
+    assert (
+        outbound_secret_scrubber(
+            _syn_signed_url("https://x.example/f", "au" + "th", "aB3dE5gH7jK9mN1pQ3")
+        ).redacted
+        is True
+    )
+    assert outbound_secret_scrubber('DB_PASSWORD="sup3rS3cretPw!"').redacted is True
+    assert outbound_secret_scrubber(f"standalone {basic}").redacted is True
+
     bypass = "DB_PASSWORD=myRealSecret99[REDACTED:ENV_SECRET]"
     bypass_res = outbound_secret_scrubber(bypass)
     assert bypass_res.redacted is True
@@ -213,14 +265,21 @@ def test_scrub_recursive_max_depth_and_cycles_and_shared_dag() -> None:
     assert res_img["self"] == "[REDACTED:CYCLE]"
     assert ghp not in repr(res_img)
 
-    # 6. contains_lone_surrogates handles cycles and max_depth safely
+    # 6. contains_lone_surrogates handles cycles and fails closed at max_depth
     cyc_s: list[object] = []
     cyc_s.append(cyc_s)
     assert contains_lone_surrogates(cyc_s) is False
     deep_s: object = "\ud800"
     for _ in range(5):
         deep_s = [deep_s]
-    assert contains_lone_surrogates(deep_s, max_depth=3) is False
+    assert contains_lone_surrogates(deep_s, max_depth=3) is True
+    deep_clean: object = "ok"
+    for _ in range(5):
+        deep_clean = [deep_clean]
+    assert contains_lone_surrogates(deep_clean, max_depth=3) is True
+    assert contains_lone_surrogates(None, max_depth=0) is False
+    assert contains_lone_surrogates(42, max_depth=0) is False
+    assert contains_lone_surrogates("ok", max_depth=0) is False
 
 
 def test_scrubber_performance_and_redos_sla() -> None:
@@ -319,4 +378,39 @@ def test_connection_uri_edge_cases_in_scrubber() -> None:
     assert (
         outbound_secret_scrubber(_syn_uri("postgres", "u", "p/a", "b:notport/c?k=v@d")).redacted
         is False
+    )
+
+    # KAN-963 security-engineer audit regressions:
+    # (1) Terminated 7-bit/C1 OSC title & OSC 8 hyperlink embedded secrets
+    ghp = _syn_ghp()
+    sig_hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    osc_url = _syn_signed_url("https://s3.example.com/obj", "X-Amz-" + "Signature", sig_hex)
+    osc8 = f"\x1b]8;;{osc_url}\x07Click\x1b]8;;\x07"
+    osc8_res = outbound_secret_scrubber(osc8)
+    assert osc8_res.redacted is True
+    assert sig_hex not in osc8_res.text
+    assert "[REDACTED:SIGNED_URL_SECRET]" in osc8_res.text
+
+    osc_title = f"\x1b]0;{ghp}\x07Hello"
+    assert ghp not in outbound_secret_scrubber(osc_title).text
+    c1_osc_title = f"\u009d0;{ghp}\u009cHello"
+    assert ghp not in outbound_secret_scrubber(c1_osc_title).text
+
+    # (2a) Embedded DSN inside query parameter of outer URL
+    embedded_dsn = "https://example.com:8443/cb?dsn=" + _syn_uri(
+        "postgres", "svc", "Sup3rS3cretPw!", "db.internal:5432/app"
+    )
+    emb_res = outbound_secret_scrubber(embedded_dsn)
+    assert emb_res.redacted is True
+    assert "Sup3rS3cretPw!" not in emb_res.text
+    assert "[REDACTED:CONNECTION_URI]" in emb_res.text
+
+    # (2b) Empty password with invisible char emits no zero-length inverted finding
+    empty_pw_zw = "postgres" + "://user:\u200b@localhost:5432/db"
+    assert outbound_secret_scrubber(empty_pw_zw).redacted is False
+
+    # (2c) Web URL with port and '@' in path is NOT flagged as a DSN password
+    assert outbound_secret_scrubber("http://localhost:3000/packages/@kanban/web").redacted is False
+    assert (
+        outbound_secret_scrubber("https://app.example.com:8443/docs/@team/page").redacted is False
     )

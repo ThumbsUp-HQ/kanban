@@ -37,12 +37,13 @@ from kanban.security.scrubber import (
     _RE_SLACK_TOKEN,
     _RE_STRIPE_KEY,
     SecretKind,
+    _is_exempt_signed_url_param,
     _is_likely_basic_auth_credential,
     _is_redacted_placeholder,
     _scan_connection_uris,
     _scan_pem_private_keys,
     _split_signed_url_trailing,
-    _strip_evasion_chars_with_map,
+    _strip_evasion_chars_and_osc_bodies,
 )
 
 if TYPE_CHECKING:
@@ -483,12 +484,18 @@ def _map_finding_to_original(
     original_text: str,
     finding: SecretFinding,
     orig_indices: list[int] | None,
+    *,
+    base_offset: int = 0,
 ) -> SecretFinding:
     """Map finding offsets from evasion-stripped scan text back onto original_text."""
-    if orig_indices is None:
+    if finding.end <= finding.start:
         return finding
-    orig_start = orig_indices[finding.start]
-    orig_end = orig_indices[finding.end - 1] + 1
+    if orig_indices is not None:
+        orig_start = base_offset + orig_indices[finding.start]
+        orig_end = base_offset + orig_indices[finding.end - 1] + 1
+    else:
+        orig_start = base_offset + finding.start
+        orig_end = base_offset + finding.end
     return SecretFinding(
         rule_id=finding.rule_id,
         kind=finding.kind,
@@ -500,25 +507,10 @@ def _map_finding_to_original(
     )
 
 
-def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
-    text: str,
-    *,
-    allow_markers: bool = False,
+def _collect_push_protection_candidates(  # noqa: C901, PLR0912, PLR0915
+    scan_text: str,
 ) -> list[SecretFinding]:
-    """Scan untrusted text synchronously for secrets using signatures and Shannon entropy.
-
-    Strips ANSI (7-bit and C1), BiDi overrides, zero-width, Plane-14 tag, lone
-    surrogates, and C0/C1 control characters prior to scanning so obfuscated
-    secrets cannot bypass detection. Returns non-overlapping SecretFinding
-    objects ordered left-to-right with offsets mapped back to ``text``.
-    """
-    if not text:
-        return []
-
-    scan_text, orig_indices = _strip_evasion_chars_with_map(text)
-    if not scan_text:
-        return []
-
+    """Collect candidate secret findings on a single evasion-stripped text segment."""
     candidates: list[SecretFinding] = []
 
     # 1. PEM Private Key Blocks
@@ -783,10 +775,8 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
     if "=" in scan_text and ("?" in scan_text or "&" in scan_text):
         for match in _RE_SIGNED_URL_SECRET.finditer(scan_text):
             val, _trailing = _split_signed_url_trailing(match.group(2))
-            if (
-                len(val) >= _MIN_SECRET_LENGTH
-                and not _is_redacted_placeholder(val)
-                and val.lower() not in _EXEMPT_WORDS
+            if len(val) >= _MIN_SECRET_LENGTH and not _is_exempt_signed_url_param(
+                match.group(1), val
             ):
                 candidates.append(
                     SecretFinding(
@@ -894,10 +884,44 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                 )
             )
 
-    if not candidates:
+    return candidates
+
+
+def scan_text_for_secrets(
+    text: str,
+    *,
+    allow_markers: bool = False,
+) -> list[SecretFinding]:
+    """Scan untrusted text synchronously for secrets using signatures and Shannon entropy.
+
+    Strips ANSI (7-bit and C1), BiDi overrides, zero-width, Plane-14 tag, lone
+    surrogates, and C0/C1 control characters prior to scanning so obfuscated
+    secrets cannot bypass detection. Also scans interior payloads of terminated
+    OSC sequences so secrets hidden inside OSC titles/OSC 8 links are caught.
+    """
+    if not text:
         return []
 
-    mapped = [_map_finding_to_original(text, c, orig_indices) for c in candidates]
+    scan_text, orig_indices, osc_bodies = _strip_evasion_chars_and_osc_bodies(text)
+    mapped: list[SecretFinding] = []
+    if scan_text:
+        mapped.extend(
+            _map_finding_to_original(text, c, orig_indices)
+            for c in _collect_push_protection_candidates(scan_text)
+            if c.end > c.start
+        )
+    for osc_start, osc_end in osc_bodies:
+        osc_raw = text[osc_start:osc_end]
+        osc_scan, osc_idx, _ = _strip_evasion_chars_and_osc_bodies(osc_raw)
+        if osc_scan:
+            mapped.extend(
+                _map_finding_to_original(text, c, osc_idx, base_offset=osc_start)
+                for c in _collect_push_protection_candidates(osc_scan)
+                if c.end > c.start
+            )
+
+    if not mapped:
+        return []
 
     # Filter out single-line findings on allowlisted lines only when markers are permitted
     if allow_markers:

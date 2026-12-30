@@ -219,6 +219,17 @@ def test_single_case_digit_tokens_in_paths_caught_while_benign_paths_pass() -> N
         "https://docs.example.com/api/v1/guides/security",
         "Basic authentication is enabled for legacy clients",
         "Only supports basic email/password authentication.",
+        "Basic WebSocket support",
+        "Basic PostgreSQL setup",
+        "Basic TypeScript types",
+        "Basic Playwright test",
+        "Basic OAuth2/OIDC flow",
+        "https://k.example/issues?key=KANBA-205",
+        "https://k.example/issues?key=01965a8e-7c12-7000-8000-112233445566",
+        f"https://k.example/issues?key={att_uuid}",
+        "https://k.example/issues?key=sort_order",
+        "https://k.example/login?auth=oauth",
+        "https://k.example/docs?token=placeholder",
         "PASS: QuickFieldPopover opens cleanly",
         _syn_cookie("sess" + "ion_id", "c8fdfc04-5fea-4094-a90a-d4d7c02c3840"),
         'PASSWORD = "alllowercase"',
@@ -309,3 +320,33 @@ def test_connection_uri_edge_cases_and_pem_evasion() -> None:
     # Prefixed UUID is exempt in standalone and assignment positions
     assert is_exempt_token("att_01965a8e-7c12-7000-8000-112233445566") is True
     assert scan_text_for_secrets("TOKEN=att_01965a8e-7c12-7000-8000-112233445566") == []
+
+    # KAN-963 security-engineer audit regressions:
+    # (1) Terminated 7-bit/C1 OSC title & OSC 8 hyperlink embedded secrets
+    ghp = _syn_ghp()
+    sig_hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    osc_url = _syn_signed_url("https://s3.example.com/obj", "X-Amz-" + "Signature", sig_hex)
+    osc8 = f"\x1b]8;;{osc_url}\x07Click\x1b]8;;\x07"
+    osc8_findings = scan_text_for_secrets(osc8)
+    assert any(f.rule_id == "SIGNED_URL_SECRET" for f in osc8_findings)
+    assert sig_hex not in redact_text_findings(osc8, osc8_findings)
+
+    osc_title = f"\x1b]0;{ghp}\x07Hello"
+    assert any(f.rule_id == "GITHUB_TOKEN" for f in scan_text_for_secrets(osc_title))
+    c1_osc_title = f"\u009d0;{ghp}\u009cHello"
+    assert any(f.rule_id == "GITHUB_TOKEN" for f in scan_text_for_secrets(c1_osc_title))
+
+    # (2a) Embedded DSN inside query parameter of outer URL
+    embedded_dsn = "https://example.com:8443/cb?dsn=" + _syn_uri(
+        "postgres", "svc", "Sup3rS3cretPw!", "db.internal:5432/app"
+    )
+    emb_findings = scan_text_for_secrets(embedded_dsn)
+    assert [f.secret_value for f in emb_findings] == ["Sup3rS3cretPw!"]
+
+    # (2b) Empty password with invisible char emits no zero-length inverted finding
+    empty_pw_zw = "postgres" + "://user:\u200b@localhost:5432/db"
+    assert scan_text_for_secrets(empty_pw_zw) == []
+
+    # (2c) Web URL with port and '@' in path is NOT flagged as a DSN password
+    assert scan_text_for_secrets("http://localhost:3000/packages/@kanban/web") == []
+    assert scan_text_for_secrets("https://app.example.com:8443/docs/@team/page") == []
