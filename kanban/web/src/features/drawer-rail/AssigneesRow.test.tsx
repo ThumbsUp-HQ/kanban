@@ -45,7 +45,9 @@ describe('AssigneesRow', () => {
     expect(mayaPill.textContent).toContain('@maya');
 
     const agentPill = screen.getByTestId('assignee-principal-kb-bot');
-    expect(agentPill.textContent).toContain('@kb-bot');
+    expect(agentPill.textContent).toContain('KB Bot');
+    expect(agentPill.getAttribute('title')).toBe('KB Bot (@kb-bot)');
+    expect(agentPill.textContent).not.toContain('@@');
 
     const externalPill = screen.getByTestId('assignee-freetext-vendor-contact@example.com');
     expect(externalPill.className).toContain('assignee-pill--external');
@@ -243,6 +245,7 @@ describe('AssigneesRow', () => {
     fireEvent.change(input, { target: { value: '' } });
 
     fireEvent.mouseDown(document.body);
+    fireEvent.mouseUp(document.body);
     expect(screen.queryByRole('list')).toBeNull();
   });
 
@@ -444,5 +447,193 @@ describe('AssigneesRow', () => {
     fireEvent.change(input, { target: { value: 'first' } });
     fireEvent.change(input, { target: { value: 'second' } });
     unmount();
+  });
+
+  it('KAN-926 normalizes @alex_rivera, @@double_at, plain_user, and string @@handles', () => {
+    const issue: IssueDetail = {
+      ...baseIssue,
+      assignees: [
+        {
+          id: 'asg-alex',
+          kind: 'principal',
+          principal: {
+            id: 'u-alex',
+            handle: '@alex_rivera',
+            display_name: 'Alex Rivera',
+            type: 'USER',
+          },
+        },
+        {
+          id: 'asg-double',
+          kind: 'principal',
+          principal: {
+            id: 'u-double',
+            handle: '@@double_at',
+            display_name: 'Double At',
+            type: 'USER',
+          },
+        },
+        {
+          id: 'asg-plain',
+          kind: 'principal',
+          principal: {
+            id: 'u-plain',
+            handle: 'plain_user',
+            display_name: 'Plain User',
+            type: 'USER',
+          },
+        },
+        {
+          id: 'asg-empty-handle',
+          kind: 'principal',
+          principal: {
+            id: 'u-empty',
+            handle: '@@',
+            display_name: 'Name Only',
+            type: 'USER',
+          },
+        },
+      ],
+    };
+
+    const { container, rerender } = render(
+      <AssigneesRow
+        issue={issue}
+        projectKey="KAN"
+        canEdit={true}
+        onAddAssignee={vi.fn()}
+        onRemoveAssignee={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('assignee-principal-alex_rivera').textContent).toContain('@alex_rivera');
+    expect(screen.getByRole('button', { name: 'Remove @alex_rivera' })).toBeDefined();
+    expect(screen.getByTestId('assignee-principal-double_at').textContent).toContain('@double_at');
+    expect(screen.getByRole('button', { name: 'Remove @double_at' })).toBeDefined();
+    expect(screen.getByTestId('assignee-principal-plain_user').textContent).toContain('@plain_user');
+    expect(screen.getByRole('button', { name: 'Remove @plain_user' })).toBeDefined();
+    expect(screen.getByTestId('assignee-principal-u-empty').textContent).toContain('Name Only');
+    expect(screen.getByTestId('assignee-principal-u-empty').getAttribute('data-testid')).not.toContain('@@');
+    expect(container.textContent).not.toContain('@@');
+
+    // String assignee with double leading @
+    rerender(
+      <AssigneesRow
+        issue={{ ...baseIssue, assignees: ['@@string_double'] as never }}
+        projectKey="KAN"
+        canEdit={true}
+        onAddAssignee={vi.fn()}
+        onRemoveAssignee={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('assignee-principal-string_double').textContent).toContain('@string_double');
+    expect(screen.getByRole('button', { name: 'Remove @string_double' })).toBeDefined();
+    expect(container.textContent).not.toContain('@@');
+  });
+
+  it('KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting', async () => {
+    const onAddAssignee = vi.fn().mockResolvedValue(undefined);
+    const agentIssue: IssueDetail = {
+      ...baseIssue,
+      assignees: [
+        {
+          id: 'asg-agent',
+          kind: 'principal',
+          principal: {
+            id: 'a-qa',
+            handle: '@qasentinelbot',
+            display_name: 'QA Sentinel Bot',
+            type: 'AGENT',
+          },
+        },
+        {
+          id: 'asg-agent-noname',
+          kind: 'principal',
+          principal: {
+            id: 'a-noname',
+            handle: '@@bot_noname',
+            display_name: '   ',
+            type: 'AGENT',
+          },
+        },
+        {
+          id: 'asg-agent-blank',
+          kind: 'principal',
+          principal: {
+            id: 'a-blank',
+            handle: '@@',
+            display_name: '',
+            type: 'AGENT',
+          },
+        },
+        {
+          id: 'asg-agent-flag',
+          kind: 'principal',
+          principal: {
+            id: 'a-flag',
+            handle: '@@flag_bot',
+            display_name: 'Flag Bot',
+            type: 'USER',
+            is_agent: true,
+          } as { id: string; handle: string; display_name: string; type: string; is_agent?: boolean },
+        },
+      ],
+    };
+
+    const { container } = render(
+      <AssigneesRow
+        issue={agentIssue}
+        projectKey="KAN"
+        canEdit={true}
+        onAddAssignee={onAddAssignee}
+        onRemoveAssignee={vi.fn()}
+        fetchSuggestions={vi.fn().mockResolvedValue([
+          { id: 'a-sugg', handle: '@@sugg_bot', display_name: 'Sugg Bot', type: 'AGENT' },
+          { id: 'a-nohandle', handle: '@@', display_name: 'Handleless Bot', type: 'AGENT' },
+          { id: 'u-sugg', handle: '@sugg_user', display_name: 'Sugg User', type: 'USER' },
+          { id: 'u-nohandle', handle: '@@', display_name: 'Handleless User', type: 'USER' },
+        ])}
+      />,
+    );
+
+    const qaPill = screen.getByTestId('assignee-principal-qasentinelbot');
+    expect(qaPill.textContent).toContain('QA Sentinel Bot');
+    expect(qaPill.getAttribute('title')).toBe('QA Sentinel Bot (@qasentinelbot)');
+    expect(screen.getByRole('button', { name: 'Remove @qasentinelbot' })).toBeDefined();
+    expect(screen.getByTestId('assignee-principal-bot_noname').textContent).toContain('@bot_noname');
+    expect(screen.getByTestId('assignee-principal-a-blank').textContent).toContain('Agent');
+    expect(screen.getByTestId('assignee-principal-flag_bot').textContent).toContain('Flag Bot');
+    expect(screen.getByTestId('assignee-principal-flag_bot').getAttribute('title')).toBe('Flag Bot (@flag_bot)');
+    expect(container.textContent).not.toContain('@@');
+    expect(container.innerHTML).not.toContain('assignee-principal-@@');
+
+    const input = screen.getByRole('combobox');
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '@sugg' } });
+
+    const agentOption = await screen.findByRole('button', { name: /Sugg Bot/i });
+    expect(agentOption.textContent).toContain('@sugg_bot');
+    expect(agentOption.textContent).not.toContain('@@');
+    expect(agentOption.getAttribute('title')).toBe('Sugg Bot (@sugg_bot)');
+
+    const userOption = await screen.findByRole('button', { name: /@sugg_user/i });
+    expect(userOption.textContent).not.toContain('@@');
+
+    const handlelessUser = await screen.findByRole('button', { name: 'Handleless User' });
+    expect(handlelessUser.textContent).toBe('HUHandleless User');
+
+    fireEvent.click(agentOption);
+    await waitFor(() => {
+      expect(onAddAssignee).toHaveBeenCalledWith({ principal: 'sugg_bot' });
+    });
+
+    // Reopen and verify empty-after-strip handle suggestion falls back to item.id instead of leaking @@
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'Handleless' } });
+    const handlelessUser2 = await screen.findByRole('button', { name: 'Handleless User' });
+    fireEvent.click(handlelessUser2);
+    await waitFor(() => {
+      expect(onAddAssignee).toHaveBeenCalledWith({ principal: 'u-nohandle' });
+    });
   });
 });

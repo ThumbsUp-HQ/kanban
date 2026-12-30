@@ -234,4 +234,114 @@ describe('CreatedByRow', () => {
     );
     expect(screen.getByTestId('creator-handle').textContent).toContain('Unknown');
   });
+
+  it('KAN-926 normalizes @alex_rivera, @@double_at, plain_user, and strips @@ on override', async () => {
+    const onOverrideCreator = vi.fn().mockResolvedValue(undefined);
+    const { container, rerender } = render(
+      <CreatedByRow
+        issue={{ ...baseIssue, provenance: { created_by: { handle: '@alex_rivera' } } }}
+        isAdmin={true}
+        onOverrideCreator={onOverrideCreator}
+      />,
+    );
+    expect(screen.getByTestId('creator-handle').textContent).toBe('@alex_rivera');
+    expect(container.textContent).not.toContain('@@');
+
+    rerender(
+      <CreatedByRow
+        issue={{ ...baseIssue, provenance: { created_by: { handle: '@@double_at' } } }}
+        isAdmin={true}
+        onOverrideCreator={onOverrideCreator}
+      />,
+    );
+    expect(screen.getByTestId('creator-handle').textContent).toBe('@double_at');
+    expect(container.textContent).not.toContain('@@');
+
+    rerender(
+      <CreatedByRow
+        issue={{ ...baseIssue, provenance: { created_by: 'plain_user' as never } }}
+        isAdmin={true}
+        onOverrideCreator={onOverrideCreator}
+      />,
+    );
+    expect(screen.getByTestId('creator-handle').textContent).toBe('@plain_user');
+
+    rerender(
+      <CreatedByRow
+        issue={{ ...baseIssue, provenance: { created_by: '@@string_double' as never } }}
+        isAdmin={true}
+        onOverrideCreator={onOverrideCreator}
+      />,
+    );
+    expect(screen.getByTestId('creator-handle').textContent).toBe('@string_double');
+    expect(container.textContent).not.toContain('@@');
+
+    rerender(
+      <CreatedByRow
+        issue={{ ...baseIssue, provenance: { created_by: '   @@   ' as never } }}
+        isAdmin={true}
+        onOverrideCreator={onOverrideCreator}
+      />,
+    );
+    expect(screen.getByTestId('creator-handle').textContent).toBe('Unknown');
+
+    // Override modal strips multiple leading @ characters
+    fireEvent.click(screen.getByRole('button', { name: 'Change...' }));
+    fireEvent.change(screen.getByLabelText(/New Creator/i), { target: { value: '@@sarah' } });
+    fireEvent.change(screen.getByLabelText(/Administrative Reason/i), {
+      target: { value: 'Valid reason with at least ten chars.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Override' }));
+
+    await waitFor(() => {
+      expect(onOverrideCreator).toHaveBeenCalledWith({
+        created_by: 'sarah',
+        reason: 'Valid reason with at least ten chars.',
+      });
+    });
+  });
+
+  it('KAN-926 renders AGENT creator display_name with normalized @handle tooltip and zero @@', () => {
+    const { container, rerender } = render(
+      <CreatedByRow
+        issue={{
+          ...baseIssue,
+          provenance: {
+            created_by: {
+              id: 'a-qa',
+              handle: '@qasentinelbot',
+              display_name: 'QA Sentinel Bot',
+              type: 'AGENT',
+            } as never,
+          },
+        }}
+        isAdmin={false}
+        onOverrideCreator={vi.fn()}
+      />,
+    );
+
+    const creatorEl = screen.getByTestId('creator-handle');
+    expect(creatorEl.textContent).toBe('QA Sentinel Bot');
+    expect(creatorEl.getAttribute('title')).toBe('QA Sentinel Bot (@qasentinelbot)');
+    expect(container.textContent).not.toContain('@@');
+
+    rerender(
+      <CreatedByRow
+        issue={{
+          ...baseIssue,
+          provenance: {
+            created_by: {
+              id: 'a-only-handle',
+              handle: '@@bot_only',
+              is_agent: true,
+            } as never,
+          },
+        }}
+        isAdmin={false}
+        onOverrideCreator={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('creator-handle').textContent).toBe('@bot_only');
+    expect(container.textContent).not.toContain('@@');
+  });
 });

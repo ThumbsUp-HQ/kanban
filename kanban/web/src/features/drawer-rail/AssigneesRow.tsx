@@ -24,6 +24,14 @@ const MAX_FREE_TEXT_ASSIGNEES = 10;
 const FREE_TEXT_TOOLTIP =
   'External free-text label - grants zero access and sends zero notifications';
 
+function normalizeHandle(raw: string): string {
+  return raw.trim().replace(/^@+/, '');
+}
+
+function isAgentPrincipal(p: { type?: string; is_agent?: boolean }): boolean {
+  return p.type === 'AGENT' || p.is_agent === true;
+}
+
 export function AssigneesRow({
   issue,
   projectKey,
@@ -45,14 +53,16 @@ export function AssigneesRow({
   const rawAssignees = issue.assignees ?? [];
   const assignees: AssigneeItem[] = rawAssignees.map((a, idx) => {
     if (typeof a === 'string') {
-      if (a.startsWith('@')) {
+      const trimmed = a.trim();
+      if (trimmed.startsWith('@')) {
+        const cleanHandle = normalizeHandle(trimmed);
         return {
           id: `asg-${String(idx)}`,
           kind: 'principal',
           principal: {
             id: `user-${String(idx)}`,
-            handle: a.slice(1),
-            display_name: a.slice(1),
+            handle: cleanHandle,
+            display_name: cleanHandle,
             type: 'USER',
           },
         };
@@ -118,7 +128,8 @@ export function AssigneesRow({
     }
     setErrorMessage(null);
     try {
-      await onAddAssignee({ principal: item.handle });
+      const normalized = normalizeHandle(item.handle);
+      await onAddAssignee({ principal: normalized || item.id });
       setQuery('');
       setSuggestions([]);
       setIsOpen(false);
@@ -148,9 +159,10 @@ export function AssigneesRow({
   };
 
   const trimmedQuery = query.trim();
-  const hasExactMatch = suggestions.some(
-    (s) => s.handle.toLowerCase() === trimmedQuery.toLowerCase(),
-  );
+  const normalizedQuery = normalizeHandle(trimmedQuery).toLowerCase();
+  const hasExactMatch =
+    normalizedQuery.length > 0 &&
+    suggestions.some((s) => normalizeHandle(s.handle).toLowerCase() === normalizedQuery);
 
   return (
     <div className="prop-row" data-prop="assignees">
@@ -184,30 +196,42 @@ export function AssigneesRow({
             );
           }
 
-          const isAgent = asg.principal.type === 'AGENT';
+          const isAgent = isAgentPrincipal(asg.principal);
+          const cleanHandle = normalizeHandle(asg.principal.handle);
+          const formattedHandle = cleanHandle ? `@${cleanHandle}` : '';
+          const displayName = asg.principal.display_name.trim();
+          const pillLabel = isAgent
+            ? displayName || formattedHandle || 'Agent'
+            : formattedHandle || displayName || 'user';
+          const pillTooltip =
+            isAgent && displayName && formattedHandle && displayName !== formattedHandle
+              ? `${displayName} (${formattedHandle})`
+              : formattedHandle || displayName || undefined;
+          const removeTarget = formattedHandle || pillLabel;
           return (
             <span
               key={asg.id}
               className="assignee-pill assignee-pill--principal"
-              data-testid={`assignee-principal-${asg.principal.handle}`}
+              data-testid={`assignee-principal-${cleanHandle || asg.principal.id}`}
+              title={pillTooltip}
             >
               {isAgent ? (
-                <EmojiHint kind="agent" label="Autonomous agent" />
+                <EmojiHint kind="agent" label={pillTooltip ?? 'Autonomous agent'} />
               ) : (
                 <UserAvatar
                   size="xs"
                   avatarUrl={asg.principal.avatar_url}
                   displayName={asg.principal.display_name}
-                  handle={asg.principal.handle}
+                  handle={cleanHandle || undefined}
                   principalId={asg.principal.id}
                 />
               )}
-              <span className="assignee-pill__text">@{asg.principal.handle}</span>
+              <span className="assignee-pill__text">{pillLabel}</span>
               {canEdit ? (
                 <button
                   type="button"
                   className="assignee-pill__remove"
-                  aria-label={`Remove @${asg.principal.handle}`}
+                  aria-label={`Remove ${removeTarget}`}
                   onClick={() => void onRemoveAssignee(asg.id)}
                 >
                   ×
@@ -246,37 +270,63 @@ export function AssigneesRow({
                   </li>
                 ) : null}
 
-                {suggestions.map((item) => (
-                  <li key={item.id}>
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      className="assignees-menu__item-btn"
-                      onClick={() => void handleSelectSuggestion(item)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          void handleSelectSuggestion(item);
-                        }
-                      }}
-                    >
-                      {item.type === 'AGENT' ? (
-                        <EmojiHint kind="agent" label="Autonomous agent" />
-                      ) : (
-                        <UserAvatar
-                          size="sm"
-                          avatarUrl={item.avatar_url}
-                          displayName={item.display_name}
-                          handle={item.handle}
-                          principalId={item.id}
-                        />
-                      )}
-                      <span>@{item.handle}</span>
-                      <span className="assignees-menu__item-name">
-                        {item.display_name}
-                      </span>
-                    </div>
-                  </li>
-                ))}
+                {suggestions.map((item) => {
+                  const isItemAgent = isAgentPrincipal(item);
+                  const cleanItemHandle = normalizeHandle(item.handle);
+                  const formattedItemHandle = cleanItemHandle ? `@${cleanItemHandle}` : '';
+                  const itemDisplayName = item.display_name.trim();
+                  const itemTooltip =
+                    isItemAgent && itemDisplayName && formattedItemHandle && itemDisplayName !== formattedItemHandle
+                      ? `${itemDisplayName} (${formattedItemHandle})`
+                      : undefined;
+                  return (
+                    <li key={item.id}>
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        className="assignees-menu__item-btn"
+                        title={itemTooltip}
+                        onClick={() => void handleSelectSuggestion(item)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            void handleSelectSuggestion(item);
+                          }
+                        }}
+                      >
+                        {isItemAgent ? (
+                          <EmojiHint kind="agent" label="Autonomous agent" />
+                        ) : (
+                          <UserAvatar
+                            size="sm"
+                            avatarUrl={item.avatar_url}
+                            displayName={item.display_name}
+                            handle={cleanItemHandle || undefined}
+                            principalId={item.id}
+                          />
+                        )}
+                        {isItemAgent && itemDisplayName ? (
+                          <>
+                            <span>{itemDisplayName}</span>
+                            {formattedItemHandle ? (
+                              <span className="assignees-menu__item-name">
+                                {formattedItemHandle}
+                              </span>
+                            ) : null}
+                          </>
+                        ) : formattedItemHandle ? (
+                          <>
+                            <span>{formattedItemHandle}</span>
+                            <span className="assignees-menu__item-name">
+                              {item.display_name}
+                            </span>
+                          </>
+                        ) : (
+                          <span>{itemDisplayName}</span>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
 
                 {trimmedQuery.length > 0 && !hasExactMatch ? (
                   <li className={suggestions.length > 0 ? 'assignees-menu__divider' : undefined}>

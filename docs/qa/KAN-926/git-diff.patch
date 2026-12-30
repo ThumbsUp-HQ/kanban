@@ -1,0 +1,911 @@
+diff --git a/kanban/web/src/features/board/BoardCard.test.tsx b/kanban/web/src/features/board/BoardCard.test.tsx
+index 0d72ecad8..7d59fd643 100644
+--- a/kanban/web/src/features/board/BoardCard.test.tsx
++++ b/kanban/web/src/features/board/BoardCard.test.tsx
+@@ -5,7 +5,7 @@ import {
+   dropTargetForElements,
+ } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
+ import { BoardCard, getCardDragData, getCardDropData } from './BoardCard.tsx';
+-import type { BoardIssue, BoardPriority } from './boardApi.ts';
++import type { BoardAssignee, BoardIssue, BoardPriority } from './boardApi.ts';
+ 
+ function fireAnimationEnd(el: Element, animationName: string, eventType: 'animationend' | 'webkitAnimationEnd' = 'animationend'): void {
+   const ev = Object.assign(new Event(eventType, { bubbles: true }), {
+@@ -798,4 +798,170 @@ describe('BoardCard Component', () => {
+       expect(card.className).not.toContain('board-card--flipping-forward');
+     });
+   });
++
++  describe('KAN-926 handle normalization and unified agent display', () => {
++    it('normalizes @alex_rivera, @@double_at, and plain_user handles without double-@ prefix', () => {
++      const normalizedIssue: BoardIssue = {
++        ...baseIssue,
++        key: 'KAN-926',
++        assignees: [
++          { id: 'u-alex', handle: '@alex_rivera' },
++          { id: 'u-double', handle: '@@double_at' },
++          { id: 'u-plain', handle: 'plain_user' },
++          { id: 'u-empty-at', handle: '   @@   ' },
++          { id: 'u-empty-at-name', handle: '   @@   ', display_name: 'Recovered Name' },
++        ],
++      };
++
++      const { container } = render(<BoardCard issue={normalizedIssue} stateGroup="started" />);
++
++      expect(screen.getByText('@alex_rivera')).toBeDefined();
++      expect(screen.getByText('@double_at')).toBeDefined();
++      expect(screen.getByText('@plain_user')).toBeDefined();
++      expect(screen.getByText('@user')).toBeDefined();
++      expect(screen.getByText('@Recovered Name')).toBeDefined();
++      expect(container.textContent).not.toContain('@@');
++    });
++
++    it('renders AGENT display_name with normalized @handle tooltip and zero @@', () => {
++      const agentIssue: BoardIssue = {
++        ...baseIssue,
++        key: 'KAN-926A',
++        assignees: [
++          {
++            id: 'a-qa',
++            is_agent: true,
++            display_name: 'QA Sentinel Bot',
++            handle: '@qasentinelbot',
++          },
++          {
++            id: 'a-only-handle',
++            is_agent: true,
++            handle: '@@bot_only',
++          },
++          {
++            id: 'a-same-handle',
++            is_agent: true,
++            name: '@bot_same',
++            handle: '@bot_same',
++          },
++          {
++            id: 'a-typed-agent',
++            type: 'AGENT',
++            display_name: 'Typed Sentinel',
++            handle: '@@typed_sentinel',
++          } as BoardAssignee,
++        ],
++      };
++
++      const { container } = render(<BoardCard issue={agentIssue} stateGroup="started" />);
++
++      const qaChipText = screen.getByText('QA Sentinel Bot');
++      expect(qaChipText).toBeDefined();
++      expect(qaChipText.closest('.board-card-chip')?.getAttribute('title')).toBe(
++        'QA Sentinel Bot (@qasentinelbot)',
++      );
++      expect(screen.getByText('@bot_only')).toBeDefined();
++      expect(screen.getByText('@bot_same')).toBeDefined();
++      const typedChipText = screen.getByText('Typed Sentinel');
++      expect(typedChipText.closest('.board-card-chip')?.getAttribute('title')).toBe(
++        'Typed Sentinel (@typed_sentinel)',
++      );
++      expect(container.textContent).not.toContain('@@');
++    });
++
++    it('applies valid custom state accent color and supports touch reorder popover actions', () => {
++      const onStateTransition = vi.fn();
++      const onKeyboardMove = vi.fn();
++      const accentedIssue: BoardIssue = {
++        ...baseIssue,
++        state: {
++          id: 'state-started',
++          name: 'In Progress',
++          group: 'started',
++          color_hex: '#12AB34',
++        },
++      };
++
++      render(
++        <BoardCard
++          issue={accentedIssue}
++          stateGroup="started"
++          onStateTransition={onStateTransition}
++          onKeyboardMove={onKeyboardMove}
++          projectStates={[
++            { id: 'state-todo', name: 'To Do', group: 'unstarted', sort_order: 1 },
++            { id: 'state-started', name: 'In Progress', group: 'started', sort_order: 2 },
++          ]}
++        />,
++      );
++
++      const card = screen.getByTestId('board-card-KAN-142');
++      expect(card.style.getPropertyValue('--card-state-accent')).toBe('#12AB34');
++
++      // Open touch popover via quick move button
++      fireEvent.click(screen.getByTestId('board-card-touch-action-KAN-142'));
++      expect(screen.getByTestId('touch-reorder-popover')).toBeDefined();
++
++      // Close via close button
++      fireEvent.click(screen.getByTestId('touch-reorder-close-btn'));
++      expect(screen.queryByTestId('touch-reorder-popover')).toBeNull();
++
++      // Reopen and select a state (triggers onSelectState and onApplyMove)
++      fireEvent.click(screen.getByTestId('board-card-touch-action-KAN-142'));
++      const todoBtn = screen.getByRole('radio', { name: /To Do/i });
++      fireEvent.click(todoBtn);
++      expect(onStateTransition).toHaveBeenCalledWith('KAN-142', 'state-todo');
++      expect(onKeyboardMove).toHaveBeenCalledWith(accentedIssue, 'down');
++
++      // Exercise issue-level aging WIP fields and default projectStates fallback in touch popover
++      const agingIssue: BoardIssue = {
++        ...baseIssue,
++        age_in_current_state_hours: 72,
++        column_p85_age_hours: 24,
++      };
++      render(
++        <BoardCard
++          issue={agingIssue}
++          stateGroup="started"
++          onStateTransition={onStateTransition}
++          onKeyboardMove={onKeyboardMove}
++        />,
++      );
++      expect(screen.getByTestId('aging-wip-KAN-142')).toBeDefined();
++      const touchBtns = screen.getAllByTestId('board-card-touch-action-KAN-142');
++      const secondTouchBtn = touchBtns[1];
++      if (!secondTouchBtn) throw new Error('Missing second touch action button');
++      fireEvent.click(secondTouchBtn);
++      fireEvent.click(screen.getByTestId('touch-rank-top'));
++      fireEvent.click(screen.getByTestId('touch-reorder-apply-btn'));
++      expect(onKeyboardMove).toHaveBeenCalledWith(agingIssue, 'up');
++
++      // Exercise aging warning without hours and state popover fallback branches
++      render(
++        <BoardCard
++          issue={{
++            id: 'iss-bare',
++            key: 'KAN-BARE',
++            summary: 'Bare card',
++            state_id: 'state-started',
++            board_rank: '0000000000000003',
++          }}
++          stateGroup="started"
++          isAgingWarning={true}
++          liveActivity={{
++            sweepSeq: null,
++            sweepPhase: null,
++            tint: 'update',
++            pillLabel: 'Updated',
++            arrived: false,
++            isTtlActive: false,
++          }}
++        />,
++      );
++      expect(screen.getByTestId('aging-wip-KAN-BARE').textContent).toContain('Aging WIP');
++      expect(screen.getByTestId('board-card-live-pill-KAN-BARE').textContent).toBe('Updated');
++      fireEvent.click(screen.getByTestId('board-card-state-btn-KAN-BARE'));
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/board/BoardCard.tsx b/kanban/web/src/features/board/BoardCard.tsx
+index 82de0c3ea..8a8502fc7 100644
+--- a/kanban/web/src/features/board/BoardCard.tsx
++++ b/kanban/web/src/features/board/BoardCard.tsx
+@@ -89,12 +89,27 @@ function getPriorityEmojiKind(priority: BoardPriority | null | undefined): Emoji
+   return 'priorityMedium';
+ }
+ 
++function normalizeHandle(raw: string): string {
++  return raw.trim().replace(/^@+/, '');
++}
++
+ function getAssigneeLabel(a: BoardAssignee): string {
+-  return a.name ?? a.handle ?? 'Agent';
++  const display = a.display_name?.trim();
++  if (display) return display;
++  const name = a.name?.trim();
++  if (name) return name;
++  const cleanHandle = a.handle ? normalizeHandle(a.handle) : '';
++  return cleanHandle ? `@${cleanHandle}` : 'Agent';
+ }
+ 
+ function getUserHandle(a: BoardAssignee): string {
+-  return a.handle ?? a.display_name ?? a.name ?? 'user';
++  for (const candidate of [a.handle, a.display_name, a.name]) {
++    if (typeof candidate === 'string') {
++      const clean = normalizeHandle(candidate);
++      if (clean) return clean;
++    }
++  }
++  return 'user';
+ }
+ 
+ /**
+@@ -560,11 +575,19 @@ export function BoardCard({
+ 
+         {issue.assignees?.map((a, idx) => {
+           const chipKey = a.id || String(idx);
+-          if (a.is_agent) {
++          const isAgent =
++            a.is_agent === true || (a as BoardAssignee & { type?: string }).type === 'AGENT';
++          if (isAgent) {
+             const agentName = getAssigneeLabel(a);
++            const cleanHandle = a.handle ? normalizeHandle(a.handle) : '';
++            const normalizedHandle = cleanHandle ? `@${cleanHandle}` : '';
++            const agentTooltip =
++              normalizedHandle && normalizedHandle !== agentName
++                ? `${agentName} (${normalizedHandle})`
++                : agentName;
+             return (
+-              <span key={chipKey} className="board-card-chip">
+-                <EmojiHint kind="agent" label={agentName} />
++              <span key={chipKey} className="board-card-chip" title={agentTooltip}>
++                <EmojiHint kind="agent" label={agentTooltip} />
+                 <span>{agentName}</span>
+               </span>
+             );
+@@ -581,16 +604,17 @@ export function BoardCard({
+               </span>
+             );
+           }
++          const userHandle = getUserHandle(a);
+           return (
+             <span key={chipKey} className="board-card-chip">
+               <UserAvatar
+                 size="xs"
+                 avatarUrl={a.avatar_url}
+                 displayName={a.display_name ?? a.name}
+-                handle={a.handle}
++                handle={a.handle ? normalizeHandle(a.handle) || undefined : undefined}
+                 principalId={a.id}
+               />
+-              <span>@{getUserHandle(a)}</span>
++              <span>@{userHandle}</span>
+             </span>
+           );
+         })}
+diff --git a/kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx b/kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx
+index 1ec868edd..f513c2b6d 100644
+--- a/kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx
++++ b/kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx
+@@ -45,7 +45,9 @@ describe('AssigneesRow', () => {
+     expect(mayaPill.textContent).toContain('@maya');
+ 
+     const agentPill = screen.getByTestId('assignee-principal-kb-bot');
+-    expect(agentPill.textContent).toContain('@kb-bot');
++    expect(agentPill.textContent).toContain('KB Bot');
++    expect(agentPill.getAttribute('title')).toBe('KB Bot (@kb-bot)');
++    expect(agentPill.textContent).not.toContain('@@');
+ 
+     const externalPill = screen.getByTestId('assignee-freetext-vendor-contact@example.com');
+     expect(externalPill.className).toContain('assignee-pill--external');
+@@ -243,6 +245,7 @@ describe('AssigneesRow', () => {
+     fireEvent.change(input, { target: { value: '' } });
+ 
+     fireEvent.mouseDown(document.body);
++    fireEvent.mouseUp(document.body);
+     expect(screen.queryByRole('list')).toBeNull();
+   });
+ 
+@@ -445,4 +448,192 @@ describe('AssigneesRow', () => {
+     fireEvent.change(input, { target: { value: 'second' } });
+     unmount();
+   });
++
++  it('KAN-926 normalizes @alex_rivera, @@double_at, plain_user, and string @@handles', () => {
++    const issue: IssueDetail = {
++      ...baseIssue,
++      assignees: [
++        {
++          id: 'asg-alex',
++          kind: 'principal',
++          principal: {
++            id: 'u-alex',
++            handle: '@alex_rivera',
++            display_name: 'Alex Rivera',
++            type: 'USER',
++          },
++        },
++        {
++          id: 'asg-double',
++          kind: 'principal',
++          principal: {
++            id: 'u-double',
++            handle: '@@double_at',
++            display_name: 'Double At',
++            type: 'USER',
++          },
++        },
++        {
++          id: 'asg-plain',
++          kind: 'principal',
++          principal: {
++            id: 'u-plain',
++            handle: 'plain_user',
++            display_name: 'Plain User',
++            type: 'USER',
++          },
++        },
++        {
++          id: 'asg-empty-handle',
++          kind: 'principal',
++          principal: {
++            id: 'u-empty',
++            handle: '@@',
++            display_name: 'Name Only',
++            type: 'USER',
++          },
++        },
++      ],
++    };
++
++    const { container, rerender } = render(
++      <AssigneesRow
++        issue={issue}
++        projectKey="KAN"
++        canEdit={true}
++        onAddAssignee={vi.fn()}
++        onRemoveAssignee={vi.fn()}
++      />,
++    );
++
++    expect(screen.getByTestId('assignee-principal-alex_rivera').textContent).toContain('@alex_rivera');
++    expect(screen.getByRole('button', { name: 'Remove @alex_rivera' })).toBeDefined();
++    expect(screen.getByTestId('assignee-principal-double_at').textContent).toContain('@double_at');
++    expect(screen.getByRole('button', { name: 'Remove @double_at' })).toBeDefined();
++    expect(screen.getByTestId('assignee-principal-plain_user').textContent).toContain('@plain_user');
++    expect(screen.getByRole('button', { name: 'Remove @plain_user' })).toBeDefined();
++    expect(screen.getByTestId('assignee-principal-u-empty').textContent).toContain('Name Only');
++    expect(screen.getByTestId('assignee-principal-u-empty').getAttribute('data-testid')).not.toContain('@@');
++    expect(container.textContent).not.toContain('@@');
++
++    // String assignee with double leading @
++    rerender(
++      <AssigneesRow
++        issue={{ ...baseIssue, assignees: ['@@string_double'] as never }}
++        projectKey="KAN"
++        canEdit={true}
++        onAddAssignee={vi.fn()}
++        onRemoveAssignee={vi.fn()}
++      />,
++    );
++    expect(screen.getByTestId('assignee-principal-string_double').textContent).toContain('@string_double');
++    expect(screen.getByRole('button', { name: 'Remove @string_double' })).toBeDefined();
++    expect(container.textContent).not.toContain('@@');
++  });
++
++  it('KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting', async () => {
++    const onAddAssignee = vi.fn().mockResolvedValue(undefined);
++    const agentIssue: IssueDetail = {
++      ...baseIssue,
++      assignees: [
++        {
++          id: 'asg-agent',
++          kind: 'principal',
++          principal: {
++            id: 'a-qa',
++            handle: '@qasentinelbot',
++            display_name: 'QA Sentinel Bot',
++            type: 'AGENT',
++          },
++        },
++        {
++          id: 'asg-agent-noname',
++          kind: 'principal',
++          principal: {
++            id: 'a-noname',
++            handle: '@@bot_noname',
++            display_name: '   ',
++            type: 'AGENT',
++          },
++        },
++        {
++          id: 'asg-agent-blank',
++          kind: 'principal',
++          principal: {
++            id: 'a-blank',
++            handle: '@@',
++            display_name: '',
++            type: 'AGENT',
++          },
++        },
++        {
++          id: 'asg-agent-flag',
++          kind: 'principal',
++          principal: {
++            id: 'a-flag',
++            handle: '@@flag_bot',
++            display_name: 'Flag Bot',
++            type: 'USER',
++            is_agent: true,
++          } as { id: string; handle: string; display_name: string; type: string; is_agent?: boolean },
++        },
++      ],
++    };
++
++    const { container } = render(
++      <AssigneesRow
++        issue={agentIssue}
++        projectKey="KAN"
++        canEdit={true}
++        onAddAssignee={onAddAssignee}
++        onRemoveAssignee={vi.fn()}
++        fetchSuggestions={vi.fn().mockResolvedValue([
++          { id: 'a-sugg', handle: '@@sugg_bot', display_name: 'Sugg Bot', type: 'AGENT' },
++          { id: 'a-nohandle', handle: '@@', display_name: 'Handleless Bot', type: 'AGENT' },
++          { id: 'u-sugg', handle: '@sugg_user', display_name: 'Sugg User', type: 'USER' },
++          { id: 'u-nohandle', handle: '@@', display_name: 'Handleless User', type: 'USER' },
++        ])}
++      />,
++    );
++
++    const qaPill = screen.getByTestId('assignee-principal-qasentinelbot');
++    expect(qaPill.textContent).toContain('QA Sentinel Bot');
++    expect(qaPill.getAttribute('title')).toBe('QA Sentinel Bot (@qasentinelbot)');
++    expect(screen.getByRole('button', { name: 'Remove @qasentinelbot' })).toBeDefined();
++    expect(screen.getByTestId('assignee-principal-bot_noname').textContent).toContain('@bot_noname');
++    expect(screen.getByTestId('assignee-principal-a-blank').textContent).toContain('Agent');
++    expect(screen.getByTestId('assignee-principal-flag_bot').textContent).toContain('Flag Bot');
++    expect(screen.getByTestId('assignee-principal-flag_bot').getAttribute('title')).toBe('Flag Bot (@flag_bot)');
++    expect(container.textContent).not.toContain('@@');
++    expect(container.innerHTML).not.toContain('assignee-principal-@@');
++
++    const input = screen.getByRole('combobox');
++    fireEvent.focus(input);
++    fireEvent.change(input, { target: { value: '@sugg' } });
++
++    const agentOption = await screen.findByRole('button', { name: /Sugg Bot/i });
++    expect(agentOption.textContent).toContain('@sugg_bot');
++    expect(agentOption.textContent).not.toContain('@@');
++    expect(agentOption.getAttribute('title')).toBe('Sugg Bot (@sugg_bot)');
++
++    const userOption = await screen.findByRole('button', { name: /@sugg_user/i });
++    expect(userOption.textContent).not.toContain('@@');
++
++    const handlelessUser = await screen.findByRole('button', { name: 'Handleless User' });
++    expect(handlelessUser.textContent).toBe('HUHandleless User');
++
++    fireEvent.click(agentOption);
++    await waitFor(() => {
++      expect(onAddAssignee).toHaveBeenCalledWith({ principal: 'sugg_bot' });
++    });
++
++    // Reopen and verify empty-after-strip handle suggestion falls back to item.id instead of leaking @@
++    fireEvent.focus(input);
++    fireEvent.change(input, { target: { value: 'Handleless' } });
++    const handlelessUser2 = await screen.findByRole('button', { name: 'Handleless User' });
++    fireEvent.click(handlelessUser2);
++    await waitFor(() => {
++      expect(onAddAssignee).toHaveBeenCalledWith({ principal: 'u-nohandle' });
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/drawer-rail/AssigneesRow.tsx b/kanban/web/src/features/drawer-rail/AssigneesRow.tsx
+index a6467cc77..845acaf39 100644
+--- a/kanban/web/src/features/drawer-rail/AssigneesRow.tsx
++++ b/kanban/web/src/features/drawer-rail/AssigneesRow.tsx
+@@ -24,6 +24,14 @@ const MAX_FREE_TEXT_ASSIGNEES = 10;
+ const FREE_TEXT_TOOLTIP =
+   'External free-text label - grants zero access and sends zero notifications';
+ 
++function normalizeHandle(raw: string): string {
++  return raw.trim().replace(/^@+/, '');
++}
++
++function isAgentPrincipal(p: { type?: string; is_agent?: boolean }): boolean {
++  return p.type === 'AGENT' || p.is_agent === true;
++}
++
+ export function AssigneesRow({
+   issue,
+   projectKey,
+@@ -45,14 +53,16 @@ export function AssigneesRow({
+   const rawAssignees = issue.assignees ?? [];
+   const assignees: AssigneeItem[] = rawAssignees.map((a, idx) => {
+     if (typeof a === 'string') {
+-      if (a.startsWith('@')) {
++      const trimmed = a.trim();
++      if (trimmed.startsWith('@')) {
++        const cleanHandle = normalizeHandle(trimmed);
+         return {
+           id: `asg-${String(idx)}`,
+           kind: 'principal',
+           principal: {
+             id: `user-${String(idx)}`,
+-            handle: a.slice(1),
+-            display_name: a.slice(1),
++            handle: cleanHandle,
++            display_name: cleanHandle,
+             type: 'USER',
+           },
+         };
+@@ -118,7 +128,8 @@ export function AssigneesRow({
+     }
+     setErrorMessage(null);
+     try {
+-      await onAddAssignee({ principal: item.handle });
++      const normalized = normalizeHandle(item.handle);
++      await onAddAssignee({ principal: normalized || item.id });
+       setQuery('');
+       setSuggestions([]);
+       setIsOpen(false);
+@@ -148,9 +159,10 @@ export function AssigneesRow({
+   };
+ 
+   const trimmedQuery = query.trim();
+-  const hasExactMatch = suggestions.some(
+-    (s) => s.handle.toLowerCase() === trimmedQuery.toLowerCase(),
+-  );
++  const normalizedQuery = normalizeHandle(trimmedQuery).toLowerCase();
++  const hasExactMatch =
++    normalizedQuery.length > 0 &&
++    suggestions.some((s) => normalizeHandle(s.handle).toLowerCase() === normalizedQuery);
+ 
+   return (
+     <div className="prop-row" data-prop="assignees">
+@@ -184,30 +196,42 @@ export function AssigneesRow({
+             );
+           }
+ 
+-          const isAgent = asg.principal.type === 'AGENT';
++          const isAgent = isAgentPrincipal(asg.principal);
++          const cleanHandle = normalizeHandle(asg.principal.handle);
++          const formattedHandle = cleanHandle ? `@${cleanHandle}` : '';
++          const displayName = asg.principal.display_name.trim();
++          const pillLabel = isAgent
++            ? displayName || formattedHandle || 'Agent'
++            : formattedHandle || displayName || 'user';
++          const pillTooltip =
++            isAgent && displayName && formattedHandle && displayName !== formattedHandle
++              ? `${displayName} (${formattedHandle})`
++              : formattedHandle || displayName || undefined;
++          const removeTarget = formattedHandle || pillLabel;
+           return (
+             <span
+               key={asg.id}
+               className="assignee-pill assignee-pill--principal"
+-              data-testid={`assignee-principal-${asg.principal.handle}`}
++              data-testid={`assignee-principal-${cleanHandle || asg.principal.id}`}
++              title={pillTooltip}
+             >
+               {isAgent ? (
+-                <EmojiHint kind="agent" label="Autonomous agent" />
++                <EmojiHint kind="agent" label={pillTooltip ?? 'Autonomous agent'} />
+               ) : (
+                 <UserAvatar
+                   size="xs"
+                   avatarUrl={asg.principal.avatar_url}
+                   displayName={asg.principal.display_name}
+-                  handle={asg.principal.handle}
++                  handle={cleanHandle || undefined}
+                   principalId={asg.principal.id}
+                 />
+               )}
+-              <span className="assignee-pill__text">@{asg.principal.handle}</span>
++              <span className="assignee-pill__text">{pillLabel}</span>
+               {canEdit ? (
+                 <button
+                   type="button"
+                   className="assignee-pill__remove"
+-                  aria-label={`Remove @${asg.principal.handle}`}
++                  aria-label={`Remove ${removeTarget}`}
+                   onClick={() => void onRemoveAssignee(asg.id)}
+                 >
+                   ×
+@@ -246,37 +270,63 @@ export function AssigneesRow({
+                   </li>
+                 ) : null}
+ 
+-                {suggestions.map((item) => (
+-                  <li key={item.id}>
+-                    <div
+-                      role="button"
+-                      tabIndex={0}
+-                      className="assignees-menu__item-btn"
+-                      onClick={() => void handleSelectSuggestion(item)}
+-                      onKeyDown={(e) => {
+-                        if (e.key === 'Enter' || e.key === ' ') {
+-                          void handleSelectSuggestion(item);
+-                        }
+-                      }}
+-                    >
+-                      {item.type === 'AGENT' ? (
+-                        <EmojiHint kind="agent" label="Autonomous agent" />
+-                      ) : (
+-                        <UserAvatar
+-                          size="sm"
+-                          avatarUrl={item.avatar_url}
+-                          displayName={item.display_name}
+-                          handle={item.handle}
+-                          principalId={item.id}
+-                        />
+-                      )}
+-                      <span>@{item.handle}</span>
+-                      <span className="assignees-menu__item-name">
+-                        {item.display_name}
+-                      </span>
+-                    </div>
+-                  </li>
+-                ))}
++                {suggestions.map((item) => {
++                  const isItemAgent = isAgentPrincipal(item);
++                  const cleanItemHandle = normalizeHandle(item.handle);
++                  const formattedItemHandle = cleanItemHandle ? `@${cleanItemHandle}` : '';
++                  const itemDisplayName = item.display_name.trim();
++                  const itemTooltip =
++                    isItemAgent && itemDisplayName && formattedItemHandle && itemDisplayName !== formattedItemHandle
++                      ? `${itemDisplayName} (${formattedItemHandle})`
++                      : undefined;
++                  return (
++                    <li key={item.id}>
++                      <div
++                        role="button"
++                        tabIndex={0}
++                        className="assignees-menu__item-btn"
++                        title={itemTooltip}
++                        onClick={() => void handleSelectSuggestion(item)}
++                        onKeyDown={(e) => {
++                          if (e.key === 'Enter' || e.key === ' ') {
++                            void handleSelectSuggestion(item);
++                          }
++                        }}
++                      >
++                        {isItemAgent ? (
++                          <EmojiHint kind="agent" label="Autonomous agent" />
++                        ) : (
++                          <UserAvatar
++                            size="sm"
++                            avatarUrl={item.avatar_url}
++                            displayName={item.display_name}
++                            handle={cleanItemHandle || undefined}
++                            principalId={item.id}
++                          />
++                        )}
++                        {isItemAgent && itemDisplayName ? (
++                          <>
++                            <span>{itemDisplayName}</span>
++                            {formattedItemHandle ? (
++                              <span className="assignees-menu__item-name">
++                                {formattedItemHandle}
++                              </span>
++                            ) : null}
++                          </>
++                        ) : formattedItemHandle ? (
++                          <>
++                            <span>{formattedItemHandle}</span>
++                            <span className="assignees-menu__item-name">
++                              {item.display_name}
++                            </span>
++                          </>
++                        ) : (
++                          <span>{itemDisplayName}</span>
++                        )}
++                      </div>
++                    </li>
++                  );
++                })}
+ 
+                 {trimmedQuery.length > 0 && !hasExactMatch ? (
+                   <li className={suggestions.length > 0 ? 'assignees-menu__divider' : undefined}>
+diff --git a/kanban/web/src/features/drawer-rail/CreatedByRow.test.tsx b/kanban/web/src/features/drawer-rail/CreatedByRow.test.tsx
+index ab0485499..e87a65395 100644
+--- a/kanban/web/src/features/drawer-rail/CreatedByRow.test.tsx
++++ b/kanban/web/src/features/drawer-rail/CreatedByRow.test.tsx
+@@ -234,4 +234,114 @@ describe('CreatedByRow', () => {
+     );
+     expect(screen.getByTestId('creator-handle').textContent).toContain('Unknown');
+   });
++
++  it('KAN-926 normalizes @alex_rivera, @@double_at, plain_user, and strips @@ on override', async () => {
++    const onOverrideCreator = vi.fn().mockResolvedValue(undefined);
++    const { container, rerender } = render(
++      <CreatedByRow
++        issue={{ ...baseIssue, provenance: { created_by: { handle: '@alex_rivera' } } }}
++        isAdmin={true}
++        onOverrideCreator={onOverrideCreator}
++      />,
++    );
++    expect(screen.getByTestId('creator-handle').textContent).toBe('@alex_rivera');
++    expect(container.textContent).not.toContain('@@');
++
++    rerender(
++      <CreatedByRow
++        issue={{ ...baseIssue, provenance: { created_by: { handle: '@@double_at' } } }}
++        isAdmin={true}
++        onOverrideCreator={onOverrideCreator}
++      />,
++    );
++    expect(screen.getByTestId('creator-handle').textContent).toBe('@double_at');
++    expect(container.textContent).not.toContain('@@');
++
++    rerender(
++      <CreatedByRow
++        issue={{ ...baseIssue, provenance: { created_by: 'plain_user' as never } }}
++        isAdmin={true}
++        onOverrideCreator={onOverrideCreator}
++      />,
++    );
++    expect(screen.getByTestId('creator-handle').textContent).toBe('@plain_user');
++
++    rerender(
++      <CreatedByRow
++        issue={{ ...baseIssue, provenance: { created_by: '@@string_double' as never } }}
++        isAdmin={true}
++        onOverrideCreator={onOverrideCreator}
++      />,
++    );
++    expect(screen.getByTestId('creator-handle').textContent).toBe('@string_double');
++    expect(container.textContent).not.toContain('@@');
++
++    rerender(
++      <CreatedByRow
++        issue={{ ...baseIssue, provenance: { created_by: '   @@   ' as never } }}
++        isAdmin={true}
++        onOverrideCreator={onOverrideCreator}
++      />,
++    );
++    expect(screen.getByTestId('creator-handle').textContent).toBe('Unknown');
++
++    // Override modal strips multiple leading @ characters
++    fireEvent.click(screen.getByRole('button', { name: 'Change...' }));
++    fireEvent.change(screen.getByLabelText(/New Creator/i), { target: { value: '@@sarah' } });
++    fireEvent.change(screen.getByLabelText(/Administrative Reason/i), {
++      target: { value: 'Valid reason with at least ten chars.' },
++    });
++    fireEvent.click(screen.getByRole('button', { name: 'Override' }));
++
++    await waitFor(() => {
++      expect(onOverrideCreator).toHaveBeenCalledWith({
++        created_by: 'sarah',
++        reason: 'Valid reason with at least ten chars.',
++      });
++    });
++  });
++
++  it('KAN-926 renders AGENT creator display_name with normalized @handle tooltip and zero @@', () => {
++    const { container, rerender } = render(
++      <CreatedByRow
++        issue={{
++          ...baseIssue,
++          provenance: {
++            created_by: {
++              id: 'a-qa',
++              handle: '@qasentinelbot',
++              display_name: 'QA Sentinel Bot',
++              type: 'AGENT',
++            } as never,
++          },
++        }}
++        isAdmin={false}
++        onOverrideCreator={vi.fn()}
++      />,
++    );
++
++    const creatorEl = screen.getByTestId('creator-handle');
++    expect(creatorEl.textContent).toBe('QA Sentinel Bot');
++    expect(creatorEl.getAttribute('title')).toBe('QA Sentinel Bot (@qasentinelbot)');
++    expect(container.textContent).not.toContain('@@');
++
++    rerender(
++      <CreatedByRow
++        issue={{
++          ...baseIssue,
++          provenance: {
++            created_by: {
++              id: 'a-only-handle',
++              handle: '@@bot_only',
++              is_agent: true,
++            } as never,
++          },
++        }}
++        isAdmin={false}
++        onOverrideCreator={vi.fn()}
++      />,
++    );
++    expect(screen.getByTestId('creator-handle').textContent).toBe('@bot_only');
++    expect(container.textContent).not.toContain('@@');
++  });
+ });
+diff --git a/kanban/web/src/features/drawer-rail/CreatedByRow.tsx b/kanban/web/src/features/drawer-rail/CreatedByRow.tsx
+index 271506ff1..262608ad5 100644
+--- a/kanban/web/src/features/drawer-rail/CreatedByRow.tsx
++++ b/kanban/web/src/features/drawer-rail/CreatedByRow.tsx
+@@ -10,15 +10,43 @@ export interface CreatedByRowProps {
+   onOverrideCreator: (payload: { created_by: string; reason: string }) => Promise<void>;
+ }
+ 
++function normalizeHandle(raw: string): string {
++  return raw.trim().replace(/^@+/, '');
++}
++
++function isAgentPrincipal(p?: CreatorSummary | string | null): boolean {
++  if (!p || typeof p === 'string') return false;
++  const candidate = p as CreatorSummary & { type?: string; is_agent?: boolean };
++  return candidate.type === 'AGENT' || candidate.is_agent === true;
++}
++
++function formatPrincipalHandle(p?: CreatorSummary | string | null): string {
++  if (!p) return 'Unknown';
++  if (typeof p === 'string') {
++    const clean = normalizeHandle(p);
++    return clean ? `@${clean}` : 'Unknown';
++  }
++  if (p.redacted) {
++    return p.label ?? '1 External Collaborator';
++  }
++  const clean = p.handle ? normalizeHandle(p.handle) : '';
++  return clean ? `@${clean}` : 'Unknown';
++}
++
+ function formatPrincipal(p?: CreatorSummary | string | null): string {
+   if (!p) return 'Unknown';
+   if (typeof p === 'string') {
+-    return p.startsWith('@') ? p : `@${p}`;
++    const clean = normalizeHandle(p);
++    return clean ? `@${clean}` : 'Unknown';
+   }
+   if (p.redacted) {
+     return p.label ?? '1 External Collaborator';
+   }
+-  return p.handle ? `@${p.handle}` : 'Unknown';
++  if (isAgentPrincipal(p) && p.display_name?.trim()) {
++    return p.display_name.trim();
++  }
++  const clean = p.handle ? normalizeHandle(p.handle) : '';
++  return clean ? `@${clean}` : 'Unknown';
+ }
+ 
+ export function CreatedByRow({
+@@ -36,6 +64,11 @@ export function CreatedByRow({
+   const isOverridden = prov?.overridden ?? false;
+ 
+   const currentCreatorStr = formatPrincipal(prov?.created_by);
++  const currentCreatorHandle = formatPrincipalHandle(prov?.created_by);
++  const currentCreatorTooltip =
++    isAgentPrincipal(prov?.created_by) && currentCreatorHandle !== 'Unknown' && currentCreatorHandle !== currentCreatorStr
++      ? `${currentCreatorStr} (${currentCreatorHandle})`
++      : undefined;
+   const origCreatorStr = formatPrincipal(prov?.original_created_by ?? prov?.created_by);
+   const modifierStr = formatPrincipal(prov?.creator_modified_by);
+   const modifiedAt = prov?.creator_modified_at ?? '';
+@@ -47,7 +80,7 @@ export function CreatedByRow({
+ 
+   const handleSubmit = async (e: React.SyntheticEvent): Promise<void> => {
+     e.preventDefault();
+-    const trimmedUser = newCreator.trim().replace(/^@/, '');
++    const trimmedUser = normalizeHandle(newCreator);
+     const trimmedReason = reason.trim();
+ 
+     if (!trimmedUser) {
+@@ -94,18 +127,26 @@ export function CreatedByRow({
+       <div className="prop-row__value">
+         <div className="creator-row__container">
+           {prov?.created_by && typeof prov.created_by === 'object' ? (
+-            <UserAvatar
+-              size="sm"
+-              avatarUrl={(prov.created_by as { avatar_url?: string | null }).avatar_url}
+-              displayName={(prov.created_by as { display_name?: string | null }).display_name}
+-              handle={prov.created_by.handle}
+-              principalId={prov.created_by.id}
+-              redacted={prov.created_by.redacted}
+-            />
++            isAgentPrincipal(prov.created_by) ? (
++              <EmojiHint kind="agent" label={currentCreatorTooltip ?? 'Autonomous agent'} />
++            ) : (
++              <UserAvatar
++                size="sm"
++                avatarUrl={(prov.created_by as { avatar_url?: string | null }).avatar_url}
++                displayName={(prov.created_by as { display_name?: string | null }).display_name}
++                handle={prov.created_by.handle ? normalizeHandle(prov.created_by.handle) || undefined : undefined}
++                principalId={prov.created_by.id}
++                redacted={prov.created_by.redacted}
++              />
++            )
+           ) : typeof prov?.created_by === 'string' ? (
+-            <UserAvatar size="sm" handle={prov.created_by} />
++            <UserAvatar size="sm" handle={normalizeHandle(prov.created_by) || undefined} />
+           ) : null}
+-          <span className="creator-name" data-testid="creator-handle">
++          <span
++            className="creator-name"
++            data-testid="creator-handle"
++            title={currentCreatorTooltip}
++          >
+             {currentCreatorStr}
+           </span>
+ 
