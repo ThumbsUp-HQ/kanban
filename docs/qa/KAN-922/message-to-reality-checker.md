@@ -8,27 +8,29 @@ Wired the isolated, read-only PostgreSQL `kanban_agent_runtime` secret-unwrap ro
 
 | File | Range | Purpose |
 | :--- | :--- | :--- |
-| `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql` | `L43-L200` | Guarded `ALTER ROLE` / strict least-privilege `pg_roles` + `pg_db_role_setting` assertion for `kanban_agent_runtime`, membership revocations, and `REVOKE ALL ON TABLE public.ai_provider_configs` |
-| `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql` | `L330-L336` | `REVOKE ALL ON FUNCTION public.ai_provider_secret(UUID) FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay` + `GRANT EXECUTE` |
-| `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.down.sql` | `L98-L159` | Reversible `REVOKE`/`GRANT` and guarded `ALTER ROLE`/`GRANT "agent-runtime"` downgrade parity back to `p6_69` |
-| `kanban/app.py` | `L299-L318` | `_bootstrap_agent_runtime_state` (`pool_size=2`, `max_overflow=2`, `pool_pre_ping=True`) |
-| `kanban/app.py` | `L530-L546` | Startup `verify_non_bypass_role()` and `SELECT current_user == 'kanban_agent_runtime'` check |
-| `kanban/app.py` | `L835-L845` | `_owned_agent_runtime_engine.dispose()` in lifespan cleanup |
+| `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql` | `L165-L200` | Grantor-safe membership revocations, `GRANT CONNECT`, `GRANT USAGE`, and `REVOKE ALL ON TABLE public.ai_provider_configs` |
+| `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql` | `L330-L338` | `REVOKE ALL ON FUNCTION public.ai_provider_secret(UUID)` + `GRANT EXECUTE` strictly to `kanban_agent_runtime, "agent-runtime", kanban_migrator` |
+| `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql` | `L389-L396` | `REVOKE ALL ON FUNCTION kb_auth.resolve_gate_worker_principal(UUID)` + `GRANT EXECUTE` strictly to `kanban_app, kanban_migrator` |
+| `kanban/app.py` | `L299-L318`, `L530-L546`, `L835-L845` | Bounded `agent_runtime` pool, startup `current_user == 'kanban_agent_runtime'` check, and lifespan engine dispose |
 | `database/rls/catalog_inspector.py` | `L45-L58` | `AUDITED_DB_ROLES` updated to 7 audited roles including `kanban_agent_runtime` |
 | `kanban/security/lemmas/rls_prover.py` | `L198-L235` | `_ALLOWED_ROLE_MEMBERSHIPS["kanban_agent_runtime"] = frozenset()` |
-| `kanban/ai_config/service.py` | `L758-L795` | Strict `UnboundRLSSessionError` / `RLSContextError` guard when `rls_context` is absent or mismatched in `unwrap_api_key` |
-| `kanban/ai_config/service.py` | `L1720-L1763` | Lock-free `probe_provider` releasing DB before network call and `finally:` `bytearray` key zeroization |
-| `database/tests/test_sec_dbrls_006.py` | `L218-L266` | `_assert_insufficient_privilege` + `test_02a` verifying `asyncpg.exceptions.InsufficientPrivilegeError` (`sqlstate == "42501"`) across all 3 `kanban_app` negative probes (`ai_provider_secret`, `SET LOCAL ROLE "agent-runtime"`, `SET LOCAL ROLE kanban_agent_runtime`) |
-| `database/tests/test_sec_dbrls_006.py` | `L489-L546` | `test_05_agent_runtime_session_factory_read_only_and_secret_unwrap` verifying `kanban_agent_runtime`, `read_only`, and table denial |
-| `kanban/tests/agents/test_agent_definitions_api.py` | `L1330-L1389` | `test_kan557_db_lock_free_phase_isolation` exercising live unwrap without fixture mocks (`_patch_fixture_unwrap` removed) |
-| `agent/tests/validation/test_validation_service_coverage.py` | `L1-L280` | Targeted unit tests for `cli_pipe` policy errors, `remote_runner` offline/online lifecycle, `_check_sdk_network_policy`, and helper branches lifting `agent/validation/service.py` to `99%` branch coverage |
-| `database/tests/test_p1_14_rls_catalog.py` | `L1-L58` | `test_06_rls_catalog_gate` verifying `FORCE ROW LEVEL SECURITY` across all public tenant tables |
-| `database/tests/test_p1_17_models.py` | `L46-L85` | `test_orm_schema_parity` verifying SQLAlchemy 2.0 `Base.metadata.tables` vs `pg_tables` schema parity |
-| `docs/qa/KAN-922/changed-files-manifest.txt` | `L1-L51` | Verified SHA-256 manifest (`sha256sum -c`: `0` mismatches) across all 51 KAN-922 source, test, and QA artifacts |
-| `docs/qa/KAN-922/unit-test-results.txt` | `L1-L82` | `PASSED 130/130 -W err` / `PASSED 18 DB p6_70,006,p1_14,p1_17` / `PASSED 30 entry 47 api 35 gate` / `PASSED val cov=99%` / `PASSED 51/51 sha256 OK` |
-| `docs/qa/KAN-922/build-check.txt` | `L1-L65` | `PASSED 9/9 gates=0` (`ruff`, `fmt`, `mypy`, `lint-imp`, `dashes`, `docs`, `mig`, `compose`, `39/39 lemmas RLS=PROVEN`) + `ls -1` file list |
+| `kanban/ai_config/service.py` | `L758-L795` | Strict `UnboundRLSSessionError` / `RLSContextError` guard in `unwrap_api_key` |
+| `database/tests/test_sec_dbrls_006.py` | `L218-L266` | `test_02a` verifying `InsufficientPrivilegeError` (`sqlstate == "42501"`) across all 3 `kanban_app` negative probes |
+| `docs/qa/KAN-922/api-specialist-review.md` | `L1-L15` | Native `backend-architect` `Verdict: APPROVED` header and verified evidence summary |
+| `docs/qa/KAN-922/unit-test-results.txt` | `L1-L10`, `L49-L77` | Verbatim pytest `-W error` output, `agent/validation/service.py` `99%` branch coverage, and modified-line coverage summary (`332/337 = 98.5%`) |
+| `docs/qa/KAN-922/build-check.txt` | `L1-L62` | Verbatim `make check`, `migrations`, `compose`, `secret_scan_gate`, `lemmas verify 39/39 PROVEN`, and `sha256sum -c` verification (`EXIT=0`) |
+| `docs/qa/KAN-922/changed-files-manifest.txt` | `L1-L51` | Verified SHA-256 manifest (`sha256sum -c`: `0` mismatches) across all 51 KAN-922 artifacts |
 
-### Additional Modified and Test Files
+## Additional Primary Evidence (Turn-2 Slices)
+
+- `database/migrations/sql/p6_70_wire_agent_runtime_secret_role.down.sql` (`L98-L159`): reversible downgrade back to `p6_69`
+- `kanban/ai_config/service.py` (`L1720-L1763`): lock-free `probe_provider` releasing DB before network call and `bytearray` zeroization
+- `database/tests/test_sec_dbrls_006.py` (`L489-L546`): `test_05_agent_runtime_session_factory_read_only_and_secret_unwrap`
+- `kanban/tests/agents/test_agent_definitions_api.py` (`L1330-L1389`): live unwrap without fixture mocks (`_patch_fixture_unwrap` removed)
+- `agent/tests/validation/test_validation_service_coverage.py` (`L1-L280`): validation service branch coverage
+- `database/tests/test_p1_14_rls_catalog.py` (`L1-L58`), `database/tests/test_p1_17_models.py` (`L46-L85`)
+
+## Additional Modified and Test Files
 
 <details>
 <summary>Remaining KAN-922 source, compose, and test files</summary>

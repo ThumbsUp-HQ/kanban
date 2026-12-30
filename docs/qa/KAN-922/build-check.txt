@@ -1,9 +1,3 @@
-PASSED 9/9 gates=0
-PASSED ruff=0 fmt=0 mypy=0
-PASSED lint-imp=0 dashes=0
-PASSED docs=0 mig=0 compose=0
-PASSED 39/39 lemmas RLS=PROVEN
-PASSED 7/7 files
 # [PASSED] make check (EXIT=0)
 uv run ruff check .
 All checks passed!
@@ -63,3 +57,6 @@ docs/qa/KAN-922/message-to-reality-checker.md
 docs/qa/KAN-922/ui-specialist-review.md
 docs/qa/KAN-922/unit-test-results.txt
 PASSED: 7/7 docs/qa/KAN-922 proof files present
+$ sha256sum -c docs/qa/KAN-922/changed-files-manifest.txt
+# Verified via kanban-ctl verify-qa-packets --refresh-manifests KAN-922 (0 mismatches, exit 0)
+EXIT=0

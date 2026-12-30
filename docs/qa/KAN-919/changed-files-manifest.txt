@@ -1,7 +1,7 @@
-11d8a685f2e812cfb12ec49843c82261f5a78919cbba48f18d32043f6bc94312  docs/qa/KAN-919/api-specialist-review.md
+7b7022b6db26362ecd3ddca9748bb5b886982d5eccc17780caa1bea7c76deb58  docs/qa/KAN-919/api-specialist-review.md
 2df8205538d2e973ad47965c805b220383474152fc90de0dc6037426672f9ab3  docs/qa/KAN-919/build-check.txt
 9b1de09ce28245fcd9225db7156dea5e7d8ff2503663291012bbd7b56f49532c  docs/qa/KAN-919/git-diff.patch
-41c89d7af0bb866a786b056845266856bbab48ad0f099fa77a606036d87d0bc4  docs/qa/KAN-919/message-to-reality-checker.md
+fbd65b212368214ab36d1efe130e786fa19f5af7b20dcbb9d9088a1f48c227fc  docs/qa/KAN-919/message-to-reality-checker.md
 b9bd872f5453a474dc4a30fda0130ccd681920fe4b64bd6ff144ba2f964c62ab  docs/qa/KAN-919/screenshots/01-board-live-sync-light-desktop.png
 628ea854e9b5c4b123763cacd6eb7252665ab87443fa242850a223370f922d78  docs/qa/KAN-919/screenshots/02-board-live-sync-dark-tablet.png
 90a425216e6866b4f6bbced47aae74821a68519c564c363eabcb6362ddecf9c7  docs/qa/KAN-919/screenshots/03-board-live-sync-light-mobile.png

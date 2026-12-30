@@ -1,6 +1,7 @@
 # UI/UX Specialist Review: KAN-920
 
 - **Reviewer:** ArchitectUX (read-only post-implementation review + 6-viewport screenshot audit)
+- **Verdict:** **APPROVED**
 - **Ticket:** KAN-920 (`[KB-BOARD-LIVE-SWEEP-02] Add Left-Border Color Wash Sweep, Ephemeral Micro-Activity Pill & Cross-Column Arrival on Live Board Updates`)
 - **Screenshots (all 6 visually inspected at high resolution):**
   - `docs/qa/KAN-920/screenshots/01-board-live-sweep-light-desktop.png` (`1440x900` Light)

@@ -1,8 +1,3 @@
-PASSED 130/130 -W err
-PASSED 18 DB p6_70,006,p1_14,p1_17
-PASSED 30 entry 47 api 35 gate
-PASSED val cov=99%
-PASSED 51/51 sha256 OK
 # [PASSED] database/tests/migrations/test_p6_70 + test_sec_dbrls_006 + p1_14 + p1_17 (-W error, EXIT=0)
 database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py::test_p6_70_wire_agent_runtime_secret_role_migration_lifecycle PASSED
 database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py::test_p6_70_least_privilege_migrator_without_admin_option PASSED

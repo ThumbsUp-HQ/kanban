@@ -17,7 +17,7 @@
 | `docs/qa/KAN-920/unit-test-results.txt` | `L1-L39` | Full raw Vitest + coverage output (`7/7` suites, `103/103` passing, cov `99.63%` stmts, `95.11%` branch, `EXIT=0`) |
 | `docs/qa/KAN-920/build-check.txt` | `L1-L53` | Full raw `typecheck`, `lint`, `build`, `no_dashes`, `secret_scan` (`EXIT=0`) + `ls -1` file list |
 
-### Additional Modified and Test Files
+## Additional Modified and Test Files
 
 <details>
 <summary>Complete manifest of modified/added KAN-920 source, test, and QA files</summary>

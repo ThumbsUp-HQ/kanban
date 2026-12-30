@@ -8,7 +8,7 @@ b010d20a2e794ab7486513427d40b89af43d4b3b8c5747dccae29c5a6ba88674  docs/qa/KAN-92
 f613f97eb31a0d5534b820261ce8b2be7c1a70057b3208b361999f5314429930  docs/qa/KAN-921/screenshots/02-history-dark-desktop.png
 aefe4d940ac04fafa54ff91a75af77f0011983717c4eb24282539a30e23690dc  docs/qa/KAN-921/screenshots/02-history-dark-mobile.png
 9113d733481e330a3bb98ff20ce9dd5da4528e4071a93064d7c9a35fd8bde6ac  docs/qa/KAN-921/screenshots/02-history-dark-tablet.png
-9ab4569f39c3419badd4a142510ff353c6843f58a242898ed23863bd8a7dcb08  docs/qa/KAN-921/ui-specialist-review.md
+cc7cc56735438333ef680263b8d52ef075564da603267f05c80e9702b0680e3c  docs/qa/KAN-921/ui-specialist-review.md
 6e7a3fe8a35d15cedd1699cae45681452a3a7c98603b3fbb78776cc0237e3eee  docs/qa/KAN-921/unit-test-results.txt
 bc7725410d341c99818fbc6f284870c6429f005900fbffa017fd707efaaad78a  kanban/api/v1/activity.py
 033fcd82cc267f83ef93b651e41c1420d8752273d888012741c423f5cef42c63  kanban/issues/workflow_service.py

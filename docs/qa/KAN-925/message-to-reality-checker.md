@@ -26,7 +26,7 @@ Commit-Scoped Diff: [git-diff.patch](./git-diff.patch)
 | `docs/qa/KAN-925/build-check.txt` | `L1-L40` | Raw verbatim `typecheck`, `lint` (`eslint . --max-warnings 0`), `build`, and `check_no_dashes --all` output (all `EXIT_CODE: 0`). |
 | `docs/qa/KAN-925/git-diff.patch` | `L1-L680` | Full commit-scoped diff covering the 6 modified source and test files (`git diff main..HEAD -- . ':!docs/qa'`). |
 
-### Additional Proof Artifacts (Multi-Viewport Screenshots)
+## Turn-2 Visual Proof Screenshots (Additional Proof Artifacts)
 
 All 6 screenshots were captured against a hermetic local Vite preview build with mocked API routes and mocked `/ws` WebSocket (zero `"Reconnecting..."` toast, zero console/page errors). The ephemeral `e2e/kan925-capture.spec.ts` spec was removed prior to commit.
 

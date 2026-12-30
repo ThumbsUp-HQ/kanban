@@ -30,7 +30,7 @@
 | `docs/qa/KAN-919/unit-test-results.txt` | `L1-L113` | Raw verbatim `pytest` (outbox 96% branch cov, `-W error`, 22/22 async gate) and `vitest` (3 files, 97/97) stdout |
 | `docs/qa/KAN-919/build-check.txt` | `L1-L70` | Raw verbatim `ruff`, `format`, `mypy`, `lint-imports`, `typecheck`, `eslint`, `vite build`, `check_no_dashes`, `secret_scan_gate`, `ls -1` stdout |
 
-### Additional Proof Artifacts
+## Additional Proof Artifacts (Turn-2 Screenshots)
 
 - `docs/qa/KAN-919/api-specialist-review.md` (native `backend-architect` `APPROVED`)
 - `docs/qa/KAN-919/ui-specialist-review.md` (native `ux-architect` `APPROVED`, `N/A - Non-UI Event Sync Ticket`)
