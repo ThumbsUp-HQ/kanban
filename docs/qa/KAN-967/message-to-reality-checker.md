@@ -6,11 +6,12 @@ Branch: `feat/KAN-967` (forked from `047e3fcd9`). Existing `KAN-962` proxy-aware
 
 ## Turn-1 Primary Source Files
 
-- `kanban/oauth/server.py` (L220-L368) - 149 lines: `CRYP-03`-preserving `v2|` canonical JSON consent CSRF HMAC (`_build_consent_csrf_message`, `parse_consent_csrf_scopes`, `generate_consent_csrf_token`, `verify_consent_csrf_token`).
-- `kanban/oauth/device.py` (L1005-L1165) - 161 lines: `_validate_device_projects_and_tier` enforcing non-empty `allowed_projects`, conflict rejection, workspace ownership checks, and `SERVER_ADMIN` / `WORKSPACE_ADMIN` dominance (never `PROJECT_ADMIN` for workspace-tier `/mcp/admin` or `admin:destructive`).
-- `kanban/api/v1/oauth.py` (L3115-L3205) - 91 lines: `get_device_info` role-derived tier opt-in flags (`scope_tier`, `can_opt_in_workspace_tier`, `can_opt_in_server_tier`, `requires_aal2`) and `activate_device` explicit `verify_same_origin_request` check.
+- `kanban/oauth/server.py` (L220-L367) - 148 lines: `CRYP-03`-preserving `v2|` canonical JSON consent CSRF HMAC (`_build_consent_csrf_message`, `parse_consent_csrf_scopes`, `generate_consent_csrf_token`, `verify_consent_csrf_token`).
+- `kanban/oauth/device.py` (L997-L1047) - 51 lines: `_enforce_admin_project_roles` blocking `PROJECT_ADMIN` on `admin:destructive` and verifying per-project `ADMIN` dominance across every requested project.
+- `kanban/oauth/device.py` (L1199-L1262) - 64 lines: workspace and server tier opt-in dominance (`SERVER_ADMIN` for `server`, `WORKSPACE_ADMIN`/`SERVER_ADMIN` for workspace-tier `/mcp/admin` and `admin:destructive`, and `WORKSPACE_MEMBER`/`WORKSPACE_ADMIN`/`SERVER_ADMIN` for non-admin workspace-tier grants).
+- `kanban/api/v1/oauth.py` (L3220-L3330) - 111 lines: `activate_device` `has_destructive_scope` check (including omitted `scopes=None`), `per_project_admin_check` deferral for non-destructive project-scoped `/mcp/admin`, and per-project `ADMIN` verification across `eff_projs`.
 
-Total Turn-1 primary source lines: 401 (`<= 420`, all `Lend <= wc -l`).
+Total Turn-1 primary source lines: 374 (`<= 420`, all `Lend <= wc -l`).
 
 ## Turn-2 Supporting Evidence Files
 
@@ -34,7 +35,8 @@ Total Turn-1 primary source lines: 401 (`<= 420`, all `Lend <= wc -l`).
 1. **Backend Scope, Tier, AAL2 & Race Hardening (`kanban/oauth/device.py`, `kanban/api/v1/oauth.py`):**
    - Rejects empty `allowed_scopes: []` (`422 INVALID_SCOPE`) and empty `allowed_projects: []` (`422 INVALID_PROJECT_SCOPE`) with zero falsy fallback to `requested_scopes` or all-project grants.
    - Strictly intersects approved scopes with `SURFACE_SCOPES[surface]` and `code_record.requested_scopes`.
-   - Requires explicit `scope_tier_opt_in="workspace"|"server"` for all-project grants, verified against caller role dominance (`SERVER_ADMIN` for `server`; `WORKSPACE_ADMIN`/`SERVER_ADMIN` and never `PROJECT_ADMIN` for workspace-tier `/mcp/admin` and `admin:destructive`).
+   - Requires explicit `scope_tier_opt_in="workspace"|"server"` for all-project grants, verified against caller role dominance (`SERVER_ADMIN` for `server`; `WORKSPACE_ADMIN`/`SERVER_ADMIN` and never `PROJECT_ADMIN` for workspace-tier `/mcp/admin` and `admin:destructive`; `WORKSPACE_MEMBER`/`WORKSPACE_ADMIN`/`SERVER_ADMIN` for non-admin workspace-tier grants).
+   - Enforces `_enforce_admin_project_roles` on all project-tier approvals: blocks `PROJECT_ADMIN` on `admin:destructive` (including omitted `scopes=None` falling back to `code_row.requested_scopes`) and requires `ADMIN` dominance on every requested project UUID for `/mcp/admin`. In `activate_device`, `per_project_admin_check` defers role verification from workspace-level to the per-project loop when `not has_destructive_scope`, `target_proj_id is None`, `body.scope_tier_opt_in is None`, and `eff_projs` is non-empty, allowing a `PROJECT_ADMIN` to approve non-destructive `admin:read` strictly on their own project.
    - Enforces fresh AAL2 via `kb_auth.session_touch_aal2` inside `activate_device_code` (plus stateless timestamp fallback) for `/mcp/admin` and `admin:destructive`.
    - Serializes concurrent activations using transaction-scoped `pg_advisory_xact_lock` + re-read + `SELECT ... FOR UPDATE` + conditional `UPDATE ... WHERE status = 'pending'` + checked boolean return from `update_oauth_device_code_state`.
    - Rejects cross-workspace device code activation (`403 FORBIDDEN`) and verifies every UUID in `allowed_projects` belongs to `workspace_id`.

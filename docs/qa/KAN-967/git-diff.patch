@@ -1,5 +1,5 @@
 diff --git a/kanban/api/v1/oauth.py b/kanban/api/v1/oauth.py
-index 1a20e11fd..caf2390a8 100644
+index 1a20e11fd..6804a1f75 100644
 --- a/kanban/api/v1/oauth.py
 +++ b/kanban/api/v1/oauth.py
 @@ -65,6 +65,7 @@ from kanban.oauth.server import (
@@ -117,7 +117,7 @@ index 1a20e11fd..caf2390a8 100644
  
      # 10. Bind effective target workspace & principal RLS context on session
      await session.execute(
-@@ -1371,8 +1412,26 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
+@@ -1371,12 +1412,30 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
          },
      )
  
@@ -146,6 +146,11 @@ index 1a20e11fd..caf2390a8 100644
          admin_err = await _check_admin_oauth_access(
              session,
              caller,
+-            project_id=target_proj_id,
++            project_id=None if has_destructive_scope else target_proj_id,
+             check_role=True,
+         )
+         if admin_err is not None:
 @@ -1387,6 +1446,18 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
              }
              return _redirect_with_params(registered_redirect_uri, params)
@@ -238,6 +243,15 @@ index 1a20e11fd..caf2390a8 100644
          }
      )
  
+@@ -3067,7 +3181,7 @@ async def get_device_info(
+     "/oauth/device/activate",
+     summary="Activate or deny RFC 8628 device code",
+ )
+-async def activate_device(
++async def activate_device(  # noqa: C901, PLR0912
+     request: Request,
+     body: DeviceActivateRequest,
+     caller: Caller,
 @@ -3081,6 +3195,14 @@ async def activate_device(
      across all surfaces (agent, docs, admin). This prevents headless tokens from
      self-approving persistent refresh grants without changing browser-based interaction.
@@ -253,7 +267,15 @@ index 1a20e11fd..caf2390a8 100644
      client_ip = _resolve_oauth_client_ip(request)
      rate_limiter, session_hmac_key = _get_oauth_rate_limit_deps(request)
      await enforce_device_rate_limit(
-@@ -3108,7 +3230,11 @@ async def activate_device(
+@@ -3104,11 +3226,19 @@ async def activate_device(
+         )
+     if body.approved:
+         code_row = await lookup_device_code_for_activation(session, body.user_code)
++        has_destructive_scope = code_row is not None and (
++            (body.scopes is not None and "admin:destructive" in body.scopes)
++            or (body.scopes is None and "admin:destructive" in (code_row.requested_scopes or ()))
++        )
+         if (
              code_row is not None
              and code_row.status == "pending"
              and code_row.expires_at > datetime.now(UTC)
@@ -261,12 +283,58 @@ index 1a20e11fd..caf2390a8 100644
 +            and (
 +                code_row.surface == "admin"
 +                or "/mcp/admin" in (code_row.resource or "")
-+                or (body.scopes is not None and "admin:destructive" in body.scopes)
++                or has_destructive_scope
 +            )
          ):
              _t_surf, _t_ws, t_proj_key = parse_resource_target(code_row.resource or "")
              eff_projs = (
-@@ -3178,6 +3304,9 @@ async def activate_device(
+@@ -3133,11 +3263,18 @@ async def activate_device(
+                         if isinstance(raw_proj_id, uuid.UUID)
+                         else uuid.UUID(str(raw_proj_id))
+                     )
++            per_project_admin_check = (
++                not has_destructive_scope
++                and target_proj_id is None
++                and body.scope_tier_opt_in is None
++                and bool(eff_projs)
++                and _is_real_pg_session(session)
++            )
+             admin_err = await _check_admin_oauth_access(
+                 session,
+                 caller,
+-                project_id=target_proj_id,
+-                check_role=not missing_target_proj,
++                project_id=None if has_destructive_scope else target_proj_id,
++                check_role=not missing_target_proj and not per_project_admin_check,
+             )
+             if admin_err is not None:
+                 err_code, err_detail = admin_err
+@@ -3154,6 +3291,24 @@ async def activate_device(
+                     title="Admin Authorization Denied",
+                     detail="Target project in device authorization resource was not found.",
+                 )
++            if per_project_admin_check and eff_projs:
++                for pid in eff_projs:
++                    proj_admin_err = await _check_admin_oauth_access(
++                        session,
++                        caller,
++                        project_id=pid,
++                        check_role=True,
++                    )
++                    if proj_admin_err is not None:
++                        raise ProblemException(
++                            code=proj_admin_err[0],
++                            status=403,
++                            title="Admin Authorization Denied",
++                            detail=(
++                                "Admin device approval requires ADMIN dominance on every "
++                                "requested project."
++                            ),
++                        )
+             if (
+                 target_proj_id is not None
+                 and eff_projs is not None
+@@ -3178,6 +3333,9 @@ async def activate_device(
          approved=body.approved,
          allowed_scopes=body.scopes,
          allowed_projects=body.allowed_projects,
@@ -277,7 +345,7 @@ index 1a20e11fd..caf2390a8 100644
          is_aal2=is_aal2,
      )
 diff --git a/kanban/oauth/device.py b/kanban/oauth/device.py
-index 08ef49058..a58ba68ca 100644
+index 08ef49058..3e124a024 100644
 --- a/kanban/oauth/device.py
 +++ b/kanban/oauth/device.py
 @@ -7,7 +7,7 @@ from __future__ import annotations
@@ -453,7 +521,7 @@ index 08ef49058..a58ba68ca 100644
          code_record = SimpleNamespace(
              id=u_row[0],
              user_code=u_row[1],
-@@ -856,23 +851,403 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
+@@ -856,23 +851,496 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
              client_id=u_row[3],
              client_name=u_row[4],
          )
@@ -608,6 +676,59 @@ index 08ef49058..a58ba68ca 100644
 +        )
 +
 +
++async def _enforce_admin_project_roles(  # noqa: PLR0913
++    session: AsyncSession,
++    *,
++    is_pg: bool,
++    project_ids: list[uuid.UUID],
++    is_admin_target: bool,
++    final_scopes: list[str],
++    is_workspace_admin: bool | None = None,
++) -> None:
++    """Enforce admin role dominance for project-tier admin or destructive device approvals."""
++    has_destructive = "admin:destructive" in final_scopes
++    if has_destructive:
++        has_ws_admin = (
++            is_workspace_admin
++            if is_workspace_admin is not None
++            else await _caller_has_any_role(
++                session,
++                is_pg=is_pg,
++                roles=["SERVER_ADMIN", "WORKSPACE_ADMIN"],
++            )
++        )
++        if not has_ws_admin:
++            raise ProblemException(
++                code="FORBIDDEN",
++                status=403,
++                title="Workspace Admin Required",
++                detail=(
++                    "Approving admin:destructive requires WORKSPACE_ADMIN or SERVER_ADMIN "
++                    "(never PROJECT_ADMIN)."
++                ),
++            )
++        return
++
++    if is_admin_target and is_pg:
++        for pid in project_ids:
++            has_proj_admin = await _caller_has_any_role(
++                session,
++                is_pg=True,
++                roles=["SERVER_ADMIN", "WORKSPACE_ADMIN", "PROJECT_ADMIN"],
++                project_id=pid,
++            )
++            if not has_proj_admin:
++                raise ProblemException(
++                    code="FORBIDDEN",
++                    status=403,
++                    title="Project Admin Required",
++                    detail=(
++                        "Approving /mcp/admin for a project requires ADMIN dominance on every "
++                        "requested project."
++                    ),
++                )
++
++
 +async def _validate_device_projects_and_tier(  # noqa: C901, PLR0912, PLR0913
 +    session: AsyncSession,
 +    *,
@@ -698,6 +819,14 @@ index 08ef49058..a58ba68ca 100644
 +            workspace_id=workspace_id,
 +            project_ids=deduped_projects,
 +        )
++        await _enforce_admin_project_roles(
++            session,
++            is_pg=is_pg,
++            project_ids=deduped_projects,
++            is_admin_target=is_admin_target,
++            final_scopes=final_scopes,
++            is_workspace_admin=is_workspace_admin,
++        )
 +        return deduped_projects, "project"
 +
 +    if code_projects is not None:
@@ -721,6 +850,14 @@ index 08ef49058..a58ba68ca 100644
 +            workspace_id=workspace_id,
 +            project_ids=code_projects,
 +        )
++        await _enforce_admin_project_roles(
++            session,
++            is_pg=is_pg,
++            project_ids=code_projects,
++            is_admin_target=is_admin_target,
++            final_scopes=final_scopes,
++            is_workspace_admin=is_workspace_admin,
++        )
 +        return code_projects, "project"
 +
 +    if target_proj_id is not None:
@@ -731,6 +868,14 @@ index 08ef49058..a58ba68ca 100644
 +                title="Conflicting Scope Selection",
 +                detail="Project-targeted device codes cannot be widened via scope_tier_opt_in.",
 +            )
++        await _enforce_admin_project_roles(
++            session,
++            is_pg=is_pg,
++            project_ids=[target_proj_id],
++            is_admin_target=is_admin_target,
++            final_scopes=final_scopes,
++            is_workspace_admin=is_workspace_admin,
++        )
 +        return [target_proj_id], "project"
 +
 +    if scope_tier_opt_in is None:
@@ -778,6 +923,22 @@ index 08ef49058..a58ba68ca 100644
 +                detail=(
 +                    "Workspace-tier /mcp/admin and admin:destructive grants require "
 +                    "WORKSPACE_ADMIN or SERVER_ADMIN."
++                ),
++            )
++    elif is_pg:
++        has_ws_member = await _caller_has_any_role(
++            session,
++            is_pg=True,
++            roles=["SERVER_ADMIN", "WORKSPACE_ADMIN", "WORKSPACE_MEMBER"],
++        )
++        if not has_ws_member:
++            raise ProblemException(
++                code="FORBIDDEN",
++                status=403,
++                title="Workspace Member Required",
++                detail=(
++                    "Workspace-tier all-project device grants require WORKSPACE_MEMBER, "
++                    "WORKSPACE_ADMIN, or SERVER_ADMIN."
 +                ),
 +            )
 +    return None, "workspace"
@@ -867,7 +1028,7 @@ index 08ef49058..a58ba68ca 100644
  
      if code_record.expires_at <= now or code_record.status == "expired":
          if code_record.status != "expired":
-@@ -897,60 +1272,86 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
+@@ -897,60 +1365,86 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
              detail=msg,
          )
  
@@ -996,7 +1157,7 @@ index 08ef49058..a58ba68ca 100644
      grant = OAuthGrant(
          workspace_id=workspace_id,
          principal_id=principal_id,
-@@ -972,16 +1373,50 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
+@@ -972,16 +1466,50 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
          code_record.allowed_projects = final_projects
  
      if is_pg:
@@ -1448,10 +1609,10 @@ index b9f6f4879..089f7aed5 100644
      )
 diff --git a/kanban/tests/oauth/test_device_activation_scoping.py b/kanban/tests/oauth/test_device_activation_scoping.py
 new file mode 100644
-index 000000000..1e8613aaf
+index 000000000..f5c2191b1
 --- /dev/null
 +++ b/kanban/tests/oauth/test_device_activation_scoping.py
-@@ -0,0 +1,1307 @@
+@@ -0,0 +1,1525 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Security & coverage tests for KAN-967 (SEC-OAUTH-002).
@@ -2050,6 +2211,45 @@ index 000000000..1e8613aaf
 +        },
 +    )
 +    assert r_ws_srv.status_code == 403
++
++    # Project-only principal (no WORKSPACE_MEMBER/ADMIN/SERVER_ADMIN) cannot opt into
++    # workspace-tier /mcp/agent grants via direct POST
++    proj_only = await make_user("k967_ponly")
++    await add_role_binding(
++        api_env.seed,
++        srv_admin.workspace_id,
++        proj_only.id,
++        "PROJECT_ADMIN",
++        scope_type="project",
++        project_id=proj,
++    )
++    await api_env.seed.commit()
++    r_agent_dev = await api_env.client.post(
++        "/oauth/device/authorize",
++        data={
++            "client_id": client_id,
++            "resource": "http://test/mcp/agent",
++            "scope": "agent:read",
++        },
++    )
++    agent_ucode = r_agent_dev.json()["user_code"]
++    await _reset_device_bucket(api_env)
++    await _bind_session(api_env, proj_only, aal_level=1)
++    r_po_info = await api_env.client.get(
++        "/api/v1/oauth/device/info", params={"user_code": agent_ucode}
++    )
++    assert r_po_info.json()["can_opt_in_workspace_tier"] is False
++    r_po_ws = await api_env.client.post(
++        "/api/v1/oauth/device/activate",
++        json={
++            "user_code": agent_ucode,
++            "approved": True,
++            "scopes": ["agent:read"],
++            "scope_tier_opt_in": "workspace",
++        },
++    )
++    assert r_po_ws.status_code == 403
++    assert r_po_ws.json()["code"] == "FORBIDDEN"
 +
 +    # SERVER_ADMIN sees both True and can approve server tier grant
 +    await _reset_device_bucket(api_env)
@@ -2759,6 +2959,185 @@ index 000000000..1e8613aaf
 +        )
 +        == "not-a-valid-origin"
 +    )
++
++
++@pytest.mark.asyncio
++@pytest.mark.committed_db
++async def test_project_admin_blocked_on_destructive_and_multi_project_admin(
++    api_env: ApiEnv,
++    make_user: Callable[..., Any],
++) -> None:
++    """Block PROJECT_ADMIN on admin:destructive and require per-project ADMIN for /mcp/admin."""
++    ws_admin = await make_user("k967_pa_ws", workspace_role="WORKSPACE_ADMIN")
++    pa = await make_user("k967_pa_only", workspace_role="WORKSPACE_MEMBER")
++    ws_slug = (
++        await api_env.seed.execute(
++            text("SELECT slug FROM workspaces WHERE id = :id"),
++            {"id": ws_admin.workspace_id},
++        )
++    ).scalar_one()
++    proj_a = await create_project(
++        api_env.seed,
++        ws_admin.workspace_id,
++        identifier="K967PA",
++        name="PA Owned",
++        created_by_id=ws_admin.id,
++    )
++    proj_b = await create_project(
++        api_env.seed,
++        ws_admin.workspace_id,
++        identifier="K967PB",
++        name="Other Project",
++        created_by_id=ws_admin.id,
++    )
++    await add_role_binding(
++        api_env.seed,
++        ws_admin.workspace_id,
++        pa.id,
++        "PROJECT_ADMIN",
++        scope_type="project",
++        project_id=proj_a,
++    )
++    await api_env.seed.commit()
++    client_id, redirect_uri = await _register_client(api_env)
++    pa_sid = await _bind_session(api_env, pa, aal_level=2)
++    await _reset_device_bucket(api_env)
++
++    # 1. PROJECT_ADMIN blocked on project-scoped admin:destructive via oauth_authorize_decision
++    _, ch = _pkce_pair()
++    proj_admin_res = f"http://test/mcp/admin/w/{ws_slug}/p/K967PA"
++    r_auth = await api_env.client.get(
++        "/oauth/authorize",
++        params={
++            "response_type": "code",
++            "client_id": client_id,
++            "redirect_uri": redirect_uri,
++            "code_challenge": ch,
++            "code_challenge_method": "S256",
++            "state": "st-destr",
++            "resource": proj_admin_res,
++            "scope": "admin:read admin:destructive",
++        },
++        follow_redirects=False,
++    )
++    assert r_auth.status_code == 200
++    csrf_d = _extract_hidden(r_auth.text, "csrf_token")
++    r_dec = await api_env.client.post(
++        "/oauth/authorize/decision",
++        data={
++            "client_id": client_id,
++            "redirect_uri": redirect_uri,
++            "resource": proj_admin_res,
++            "code_challenge": ch,
++            "code_challenge_method": "S256",
++            "state": "st-destr",
++            "action": "approve",
++            "csrf_token": csrf_d,
++            "scopes": ["admin:read", "admin:destructive"],
++            "allowed_project_id": str(proj_a),
++        },
++        follow_redirects=False,
++    )
++    assert r_dec.status_code == 302
++    assert "error=access_denied" in r_dec.headers["location"]
++
++    # 2. PROJECT_ADMIN blocked on project-scoped admin:destructive via activate_device HTTP & direct
++    dev_d = await create_device_authorization(
++        api_env.seed,
++        client_id_str=client_id,
++        resource=proj_admin_res,
++        scope_str="admin:read admin:destructive",
++        base_url="http://test",
++    )
++    r_dev_d = await api_env.client.post(
++        "/api/v1/oauth/device/activate",
++        json={
++            "user_code": dev_d.user_code,
++            "approved": True,
++            "scopes": ["admin:destructive"],
++            "allowed_projects": [str(proj_a)],
++        },
++    )
++    assert r_dev_d.status_code == 403
++    assert r_dev_d.json()["code"] == "FORBIDDEN"
++
++    # Also test scopes=None (omitted) falling back to requested_scopes containing admin:destructive
++    r_dev_none = await api_env.client.post(
++        "/api/v1/oauth/device/activate",
++        json={
++            "user_code": dev_d.user_code,
++            "approved": True,
++            "allowed_projects": [str(proj_a)],
++        },
++    )
++    assert r_dev_none.status_code == 403
++
++    with pytest.raises(ProblemException) as exc_direct_d:
++        await activate_device_code(
++            api_env.seed,
++            raw_user_code=dev_d.user_code,
++            principal_id=pa.id,
++            workspace_id=pa.workspace_id,
++            approved=True,
++            allowed_scopes=["admin:destructive"],
++            allowed_projects=[proj_a],
++            rate_limit_key="k967_pa_destr_direct",
++            is_aal2=True,
++            session_id=pa_sid,
++        )
++    assert exc_direct_d.value.code == "FORBIDDEN"
++    await api_env.seed.rollback()
++
++    # 3. PROJECT_ADMIN of proj_a blocked when approving [proj_a, proj_b] on /mcp/admin
++    await _reset_device_bucket(api_env)
++    dev_multi = await create_device_authorization(
++        api_env.seed,
++        client_id_str=client_id,
++        resource="http://test/mcp/admin",
++        scope_str="admin:read",
++        base_url="http://test",
++    )
++    r_multi = await api_env.client.post(
++        "/api/v1/oauth/device/activate",
++        json={
++            "user_code": dev_multi.user_code,
++            "approved": True,
++            "scopes": ["admin:read"],
++            "allowed_projects": [str(proj_a), str(proj_b)],
++        },
++    )
++    assert r_multi.status_code == 403
++    assert r_multi.json()["code"] == "FORBIDDEN"
++
++    with pytest.raises(ProblemException) as exc_direct_multi:
++        await activate_device_code(
++            api_env.seed,
++            raw_user_code=dev_multi.user_code,
++            principal_id=pa.id,
++            workspace_id=pa.workspace_id,
++            approved=True,
++            allowed_scopes=["admin:read"],
++            allowed_projects=[proj_a, proj_b],
++            rate_limit_key="k967_pa_multi_direct",
++            is_aal2=True,
++            session_id=pa_sid,
++        )
++    assert exc_direct_multi.value.code == "FORBIDDEN"
++    await api_env.seed.rollback()
++
++    # 4. Positive: PROJECT_ADMIN CAN approve non-destructive admin:read on proj_a alone
++    await _reset_device_bucket(api_env)
++    r_pa_ok = await api_env.client.post(
++        "/api/v1/oauth/device/activate",
++        json={
++            "user_code": dev_multi.user_code,
++            "approved": True,
++            "scopes": ["admin:read"],
++            "allowed_projects": [str(proj_a)],
++        },
++    )
++    assert r_pa_ok.status_code == 200
++    assert r_pa_ok.json()["status"] == "approved"
 diff --git a/kanban/tests/oauth/test_device_flow.py b/kanban/tests/oauth/test_device_flow.py
 index 4fdbd54c9..649523edf 100644
 --- a/kanban/tests/oauth/test_device_flow.py

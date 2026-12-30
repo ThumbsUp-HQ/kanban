@@ -597,6 +597,45 @@ async def test_device_tier_dominance_and_info_flags(
     )
     assert r_ws_srv.status_code == 403
 
+    # Project-only principal (no WORKSPACE_MEMBER/ADMIN/SERVER_ADMIN) cannot opt into
+    # workspace-tier /mcp/agent grants via direct POST
+    proj_only = await make_user("k967_ponly")
+    await add_role_binding(
+        api_env.seed,
+        srv_admin.workspace_id,
+        proj_only.id,
+        "PROJECT_ADMIN",
+        scope_type="project",
+        project_id=proj,
+    )
+    await api_env.seed.commit()
+    r_agent_dev = await api_env.client.post(
+        "/oauth/device/authorize",
+        data={
+            "client_id": client_id,
+            "resource": "http://test/mcp/agent",
+            "scope": "agent:read",
+        },
+    )
+    agent_ucode = r_agent_dev.json()["user_code"]
+    await _reset_device_bucket(api_env)
+    await _bind_session(api_env, proj_only, aal_level=1)
+    r_po_info = await api_env.client.get(
+        "/api/v1/oauth/device/info", params={"user_code": agent_ucode}
+    )
+    assert r_po_info.json()["can_opt_in_workspace_tier"] is False
+    r_po_ws = await api_env.client.post(
+        "/api/v1/oauth/device/activate",
+        json={
+            "user_code": agent_ucode,
+            "approved": True,
+            "scopes": ["agent:read"],
+            "scope_tier_opt_in": "workspace",
+        },
+    )
+    assert r_po_ws.status_code == 403
+    assert r_po_ws.json()["code"] == "FORBIDDEN"
+
     # SERVER_ADMIN sees both True and can approve server tier grant
     await _reset_device_bucket(api_env)
     await _bind_session(api_env, srv_admin, aal_level=2)
@@ -1305,3 +1344,182 @@ def test_oauth_server_origin_matching_and_csrf_bad_exp() -> None:
         )
         == "not-a-valid-origin"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.committed_db
+async def test_project_admin_blocked_on_destructive_and_multi_project_admin(
+    api_env: ApiEnv,
+    make_user: Callable[..., Any],
+) -> None:
+    """Block PROJECT_ADMIN on admin:destructive and require per-project ADMIN for /mcp/admin."""
+    ws_admin = await make_user("k967_pa_ws", workspace_role="WORKSPACE_ADMIN")
+    pa = await make_user("k967_pa_only", workspace_role="WORKSPACE_MEMBER")
+    ws_slug = (
+        await api_env.seed.execute(
+            text("SELECT slug FROM workspaces WHERE id = :id"),
+            {"id": ws_admin.workspace_id},
+        )
+    ).scalar_one()
+    proj_a = await create_project(
+        api_env.seed,
+        ws_admin.workspace_id,
+        identifier="K967PA",
+        name="PA Owned",
+        created_by_id=ws_admin.id,
+    )
+    proj_b = await create_project(
+        api_env.seed,
+        ws_admin.workspace_id,
+        identifier="K967PB",
+        name="Other Project",
+        created_by_id=ws_admin.id,
+    )
+    await add_role_binding(
+        api_env.seed,
+        ws_admin.workspace_id,
+        pa.id,
+        "PROJECT_ADMIN",
+        scope_type="project",
+        project_id=proj_a,
+    )
+    await api_env.seed.commit()
+    client_id, redirect_uri = await _register_client(api_env)
+    pa_sid = await _bind_session(api_env, pa, aal_level=2)
+    await _reset_device_bucket(api_env)
+
+    # 1. PROJECT_ADMIN blocked on project-scoped admin:destructive via oauth_authorize_decision
+    _, ch = _pkce_pair()
+    proj_admin_res = f"http://test/mcp/admin/w/{ws_slug}/p/K967PA"
+    r_auth = await api_env.client.get(
+        "/oauth/authorize",
+        params={
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "code_challenge": ch,
+            "code_challenge_method": "S256",
+            "state": "st-destr",
+            "resource": proj_admin_res,
+            "scope": "admin:read admin:destructive",
+        },
+        follow_redirects=False,
+    )
+    assert r_auth.status_code == 200
+    csrf_d = _extract_hidden(r_auth.text, "csrf_token")
+    r_dec = await api_env.client.post(
+        "/oauth/authorize/decision",
+        data={
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "resource": proj_admin_res,
+            "code_challenge": ch,
+            "code_challenge_method": "S256",
+            "state": "st-destr",
+            "action": "approve",
+            "csrf_token": csrf_d,
+            "scopes": ["admin:read", "admin:destructive"],
+            "allowed_project_id": str(proj_a),
+        },
+        follow_redirects=False,
+    )
+    assert r_dec.status_code == 302
+    assert "error=access_denied" in r_dec.headers["location"]
+
+    # 2. PROJECT_ADMIN blocked on project-scoped admin:destructive via activate_device HTTP & direct
+    dev_d = await create_device_authorization(
+        api_env.seed,
+        client_id_str=client_id,
+        resource=proj_admin_res,
+        scope_str="admin:read admin:destructive",
+        base_url="http://test",
+    )
+    r_dev_d = await api_env.client.post(
+        "/api/v1/oauth/device/activate",
+        json={
+            "user_code": dev_d.user_code,
+            "approved": True,
+            "scopes": ["admin:destructive"],
+            "allowed_projects": [str(proj_a)],
+        },
+    )
+    assert r_dev_d.status_code == 403
+    assert r_dev_d.json()["code"] == "FORBIDDEN"
+
+    # Also test scopes=None (omitted) falling back to requested_scopes containing admin:destructive
+    r_dev_none = await api_env.client.post(
+        "/api/v1/oauth/device/activate",
+        json={
+            "user_code": dev_d.user_code,
+            "approved": True,
+            "allowed_projects": [str(proj_a)],
+        },
+    )
+    assert r_dev_none.status_code == 403
+
+    with pytest.raises(ProblemException) as exc_direct_d:
+        await activate_device_code(
+            api_env.seed,
+            raw_user_code=dev_d.user_code,
+            principal_id=pa.id,
+            workspace_id=pa.workspace_id,
+            approved=True,
+            allowed_scopes=["admin:destructive"],
+            allowed_projects=[proj_a],
+            rate_limit_key="k967_pa_destr_direct",
+            is_aal2=True,
+            session_id=pa_sid,
+        )
+    assert exc_direct_d.value.code == "FORBIDDEN"
+    await api_env.seed.rollback()
+
+    # 3. PROJECT_ADMIN of proj_a blocked when approving [proj_a, proj_b] on /mcp/admin
+    await _reset_device_bucket(api_env)
+    dev_multi = await create_device_authorization(
+        api_env.seed,
+        client_id_str=client_id,
+        resource="http://test/mcp/admin",
+        scope_str="admin:read",
+        base_url="http://test",
+    )
+    r_multi = await api_env.client.post(
+        "/api/v1/oauth/device/activate",
+        json={
+            "user_code": dev_multi.user_code,
+            "approved": True,
+            "scopes": ["admin:read"],
+            "allowed_projects": [str(proj_a), str(proj_b)],
+        },
+    )
+    assert r_multi.status_code == 403
+    assert r_multi.json()["code"] == "FORBIDDEN"
+
+    with pytest.raises(ProblemException) as exc_direct_multi:
+        await activate_device_code(
+            api_env.seed,
+            raw_user_code=dev_multi.user_code,
+            principal_id=pa.id,
+            workspace_id=pa.workspace_id,
+            approved=True,
+            allowed_scopes=["admin:read"],
+            allowed_projects=[proj_a, proj_b],
+            rate_limit_key="k967_pa_multi_direct",
+            is_aal2=True,
+            session_id=pa_sid,
+        )
+    assert exc_direct_multi.value.code == "FORBIDDEN"
+    await api_env.seed.rollback()
+
+    # 4. Positive: PROJECT_ADMIN CAN approve non-destructive admin:read on proj_a alone
+    await _reset_device_bucket(api_env)
+    r_pa_ok = await api_env.client.post(
+        "/api/v1/oauth/device/activate",
+        json={
+            "user_code": dev_multi.user_code,
+            "approved": True,
+            "scopes": ["admin:read"],
+            "allowed_projects": [str(proj_a)],
+        },
+    )
+    assert r_pa_ok.status_code == 200
+    assert r_pa_ok.json()["status"] == "approved"

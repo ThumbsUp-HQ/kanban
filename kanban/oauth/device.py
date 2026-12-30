@@ -994,6 +994,59 @@ async def _validate_projects_belong_to_workspace(
         )
 
 
+async def _enforce_admin_project_roles(  # noqa: PLR0913
+    session: AsyncSession,
+    *,
+    is_pg: bool,
+    project_ids: list[uuid.UUID],
+    is_admin_target: bool,
+    final_scopes: list[str],
+    is_workspace_admin: bool | None = None,
+) -> None:
+    """Enforce admin role dominance for project-tier admin or destructive device approvals."""
+    has_destructive = "admin:destructive" in final_scopes
+    if has_destructive:
+        has_ws_admin = (
+            is_workspace_admin
+            if is_workspace_admin is not None
+            else await _caller_has_any_role(
+                session,
+                is_pg=is_pg,
+                roles=["SERVER_ADMIN", "WORKSPACE_ADMIN"],
+            )
+        )
+        if not has_ws_admin:
+            raise ProblemException(
+                code="FORBIDDEN",
+                status=403,
+                title="Workspace Admin Required",
+                detail=(
+                    "Approving admin:destructive requires WORKSPACE_ADMIN or SERVER_ADMIN "
+                    "(never PROJECT_ADMIN)."
+                ),
+            )
+        return
+
+    if is_admin_target and is_pg:
+        for pid in project_ids:
+            has_proj_admin = await _caller_has_any_role(
+                session,
+                is_pg=True,
+                roles=["SERVER_ADMIN", "WORKSPACE_ADMIN", "PROJECT_ADMIN"],
+                project_id=pid,
+            )
+            if not has_proj_admin:
+                raise ProblemException(
+                    code="FORBIDDEN",
+                    status=403,
+                    title="Project Admin Required",
+                    detail=(
+                        "Approving /mcp/admin for a project requires ADMIN dominance on every "
+                        "requested project."
+                    ),
+                )
+
+
 async def _validate_device_projects_and_tier(  # noqa: C901, PLR0912, PLR0913
     session: AsyncSession,
     *,
@@ -1084,6 +1137,14 @@ async def _validate_device_projects_and_tier(  # noqa: C901, PLR0912, PLR0913
             workspace_id=workspace_id,
             project_ids=deduped_projects,
         )
+        await _enforce_admin_project_roles(
+            session,
+            is_pg=is_pg,
+            project_ids=deduped_projects,
+            is_admin_target=is_admin_target,
+            final_scopes=final_scopes,
+            is_workspace_admin=is_workspace_admin,
+        )
         return deduped_projects, "project"
 
     if code_projects is not None:
@@ -1107,6 +1168,14 @@ async def _validate_device_projects_and_tier(  # noqa: C901, PLR0912, PLR0913
             workspace_id=workspace_id,
             project_ids=code_projects,
         )
+        await _enforce_admin_project_roles(
+            session,
+            is_pg=is_pg,
+            project_ids=code_projects,
+            is_admin_target=is_admin_target,
+            final_scopes=final_scopes,
+            is_workspace_admin=is_workspace_admin,
+        )
         return code_projects, "project"
 
     if target_proj_id is not None:
@@ -1117,6 +1186,14 @@ async def _validate_device_projects_and_tier(  # noqa: C901, PLR0912, PLR0913
                 title="Conflicting Scope Selection",
                 detail="Project-targeted device codes cannot be widened via scope_tier_opt_in.",
             )
+        await _enforce_admin_project_roles(
+            session,
+            is_pg=is_pg,
+            project_ids=[target_proj_id],
+            is_admin_target=is_admin_target,
+            final_scopes=final_scopes,
+            is_workspace_admin=is_workspace_admin,
+        )
         return [target_proj_id], "project"
 
     if scope_tier_opt_in is None:
@@ -1164,6 +1241,22 @@ async def _validate_device_projects_and_tier(  # noqa: C901, PLR0912, PLR0913
                 detail=(
                     "Workspace-tier /mcp/admin and admin:destructive grants require "
                     "WORKSPACE_ADMIN or SERVER_ADMIN."
+                ),
+            )
+    elif is_pg:
+        has_ws_member = await _caller_has_any_role(
+            session,
+            is_pg=True,
+            roles=["SERVER_ADMIN", "WORKSPACE_ADMIN", "WORKSPACE_MEMBER"],
+        )
+        if not has_ws_member:
+            raise ProblemException(
+                code="FORBIDDEN",
+                status=403,
+                title="Workspace Member Required",
+                detail=(
+                    "Workspace-tier all-project device grants require WORKSPACE_MEMBER, "
+                    "WORKSPACE_ADMIN, or SERVER_ADMIN."
                 ),
             )
     return None, "workspace"

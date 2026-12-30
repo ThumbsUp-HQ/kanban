@@ -1435,7 +1435,7 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
         admin_err = await _check_admin_oauth_access(
             session,
             caller,
-            project_id=target_proj_id,
+            project_id=None if has_destructive_scope else target_proj_id,
             check_role=True,
         )
         if admin_err is not None:
@@ -3181,7 +3181,7 @@ async def get_device_info(
     "/oauth/device/activate",
     summary="Activate or deny RFC 8628 device code",
 )
-async def activate_device(
+async def activate_device(  # noqa: C901, PLR0912
     request: Request,
     body: DeviceActivateRequest,
     caller: Caller,
@@ -3226,6 +3226,10 @@ async def activate_device(
         )
     if body.approved:
         code_row = await lookup_device_code_for_activation(session, body.user_code)
+        has_destructive_scope = code_row is not None and (
+            (body.scopes is not None and "admin:destructive" in body.scopes)
+            or (body.scopes is None and "admin:destructive" in (code_row.requested_scopes or ()))
+        )
         if (
             code_row is not None
             and code_row.status == "pending"
@@ -3233,7 +3237,7 @@ async def activate_device(
             and (
                 code_row.surface == "admin"
                 or "/mcp/admin" in (code_row.resource or "")
-                or (body.scopes is not None and "admin:destructive" in body.scopes)
+                or has_destructive_scope
             )
         ):
             _t_surf, _t_ws, t_proj_key = parse_resource_target(code_row.resource or "")
@@ -3259,11 +3263,18 @@ async def activate_device(
                         if isinstance(raw_proj_id, uuid.UUID)
                         else uuid.UUID(str(raw_proj_id))
                     )
+            per_project_admin_check = (
+                not has_destructive_scope
+                and target_proj_id is None
+                and body.scope_tier_opt_in is None
+                and bool(eff_projs)
+                and _is_real_pg_session(session)
+            )
             admin_err = await _check_admin_oauth_access(
                 session,
                 caller,
-                project_id=target_proj_id,
-                check_role=not missing_target_proj,
+                project_id=None if has_destructive_scope else target_proj_id,
+                check_role=not missing_target_proj and not per_project_admin_check,
             )
             if admin_err is not None:
                 err_code, err_detail = admin_err
@@ -3280,6 +3291,24 @@ async def activate_device(
                     title="Admin Authorization Denied",
                     detail="Target project in device authorization resource was not found.",
                 )
+            if per_project_admin_check and eff_projs:
+                for pid in eff_projs:
+                    proj_admin_err = await _check_admin_oauth_access(
+                        session,
+                        caller,
+                        project_id=pid,
+                        check_role=True,
+                    )
+                    if proj_admin_err is not None:
+                        raise ProblemException(
+                            code=proj_admin_err[0],
+                            status=403,
+                            title="Admin Authorization Denied",
+                            detail=(
+                                "Admin device approval requires ADMIN dominance on every "
+                                "requested project."
+                            ),
+                        )
             if (
                 target_proj_id is not None
                 and eff_projs is not None
