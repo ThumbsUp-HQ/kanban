@@ -140,7 +140,7 @@ def build_ai_provider_aad(
 
 
 def _validate_base_url_host(parsed: urllib.parse.SplitResult) -> None:
-    host = (parsed.hostname or "").strip("[]").lower()
+    host = (parsed.hostname or "").strip("[]").lower().rstrip(".")
     if not host:
         msg = "base_url must contain a valid host"
         raise AIConfigValidationError(msg)
@@ -1416,7 +1416,7 @@ class AIProviderConfigService:
 
         # 3. SSRF defense via resolve_and_pin and target reconstruction
         parsed = urllib.parse.urlsplit(resolved_base_url)
-        host = (parsed.hostname or "").strip("[]")
+        host = (parsed.hostname or "").strip("[]").rstrip(".")
         is_https = parsed.scheme == "https"
         scheme = "https" if is_https else "http"
         default_port = 443 if is_https else 80

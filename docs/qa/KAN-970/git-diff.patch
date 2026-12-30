@@ -1,0 +1,2979 @@
+diff --git a/agent/providers/router.py b/agent/providers/router.py
+index 3b2b6cd83..f3f468837 100644
+--- a/agent/providers/router.py
++++ b/agent/providers/router.py
+@@ -213,11 +213,11 @@ class ProviderRouter:
+         target_tier = required_residency_tier or self.required_residency_tier
+         if target_tier is not None:
+             eligible = [c for c in sorted_candidates if c.residency_tier == target_tier]
+-        elif self.air_gap_mode is True:
++        else:
++            # Always lock failover strictly to primary candidate residency tier regardless
++            # of air_gap_mode so cross-residency cloud failover can never occur.
+             target_residency = first_candidate.residency_tier
+             eligible = [c for c in sorted_candidates if c.residency_tier == target_residency]
+-        else:
+-            eligible = sorted_candidates
+ 
+         if not eligible:
+             msg = "No provider available in residency tier"
+diff --git a/agent/sparkle/pipeline.py b/agent/sparkle/pipeline.py
+index 02b703376..f75c5c147 100644
+--- a/agent/sparkle/pipeline.py
++++ b/agent/sparkle/pipeline.py
+@@ -190,6 +190,8 @@ def _build_request_router(
+     router: Any,  # noqa: ANN401
+     workspace_id: UUID | None,
+     provider_config_id: UUID | None = None,
++    *,
++    air_gap_mode: bool | None = None,
+ ) -> Any:  # noqa: ANN401
+     """Return a request-scoped ProviderRouter copy so shared routers are never mutated."""
+     if not isinstance(router, ProviderRouter):
+@@ -210,16 +212,77 @@ def _build_request_router(
+         )
+ 
+     target_ws_id = workspace_id if workspace_id is not None else router.workspace_id
++    effective_air_gap = (
++        True
++        if router.air_gap_mode is True or air_gap_mode is True
++        else (air_gap_mode if air_gap_mode is not None else router.air_gap_mode)
++    )
+     return ProviderRouter(
+         workspace_id=target_ws_id,
+         candidates=copied_candidates,
+-        air_gap_mode=router.air_gap_mode,
++        air_gap_mode=effective_air_gap,
+         required_residency_tier=router.required_residency_tier,
+         breakers=router._breakers,  # noqa: SLF001
+         clock=router._clock,  # noqa: SLF001
+     )
+ 
+ 
++def _to_budget_rls_context(principal_ctx: PrincipalContext | RLSContext) -> RLSContext:
++    """Build a scoped writable RLSContext preserving all credential and OBO attributes."""
++    from database.session import RLSContext as _RLSContext  # noqa: PLC0415
++
++    if isinstance(principal_ctx, _RLSContext):
++        if not principal_ctx.read_only:
++            return principal_ctx
++        ws_allow = (
++            frozenset()
++            if getattr(principal_ctx, "_deny_all_workspaces", False)
++            else principal_ctx.credential_workspaces
++        )
++        proj_allow = (
++            frozenset()
++            if getattr(principal_ctx, "_deny_all_projects", False)
++            else principal_ctx.credential_projects
++        )
++        return _RLSContext(
++            principal_id=principal_ctx.principal_id,
++            workspace_id=principal_ctx.workspace_id,
++            token_scopes=principal_ctx.token_scopes,
++            aal_level=principal_ctx.aal_level,
++            user_access_hash=principal_ctx.user_access_hash,
++            agent_principal_id=principal_ctx.agent_principal_id,
++            ephemeral_project_id=principal_ctx.ephemeral_project_id,
++            read_only=False,
++            credential_workspaces=ws_allow,
++            credential_projects=proj_allow,
++            credential_capability_mask=principal_ctx.credential_capability_mask,
++            credential_boundary=principal_ctx.credential_boundary,
++        )
++
++    user_access_hash = getattr(principal_ctx, "user_access_hash", None)
++    scopes = tuple(getattr(principal_ctx, "token_scopes", ()))
++    boundary = getattr(principal_ctx, "credential_boundary", None)
++    scoped_proj = getattr(principal_ctx, "scoped_project_id", None)
++    cred_projects: tuple[UUID, ...] = ()
++    if boundary is None and scoped_proj is not None:
++        cred_projects = (scoped_proj,)
++
++    raw_aal = getattr(principal_ctx, "aal_level", 1)
++    aal_level: Literal[1, 2] = 2 if raw_aal == _AAL_LEVEL_MFA else 1
++    return _RLSContext(
++        principal_id=principal_ctx.principal_id,
++        workspace_id=principal_ctx.workspace_id,
++        token_scopes=scopes,
++        aal_level=aal_level,
++        user_access_hash=user_access_hash,
++        agent_principal_id=getattr(principal_ctx, "agent_principal_id", None),
++        ephemeral_project_id=getattr(principal_ctx, "ephemeral_project_id", None),
++        read_only=False,
++        credential_projects=cred_projects,
++        credential_boundary=boundary,
++    )
++
++
+ class _SessionFactoryAdapter:
+     """Adapt sessionmaker or callable factories to RLSSessionFactory.session(ctx)."""
+ 
+@@ -236,11 +299,14 @@ class _SessionFactoryAdapter:
+                 contextlib.nullcontext() if in_tx or not hasattr(sess, "begin") else sess.begin()
+             )
+             async with trans_cm:
+-                if hasattr(sess, "info") and not sess.info.get("rls_bound", False):
+-                    with contextlib.suppress(Exception):
+-                        from database.rls.context import bind_rls_context  # noqa: PLC0415
+-
+-                        await bind_rls_context(sess, rls_ctx)
++                if (
++                    hasattr(sess, "info")
++                    and hasattr(sess, "in_transaction")
++                    and not sess.info.get("rls_bound", False)
++                ):
++                    from database.rls.context import bind_rls_context  # noqa: PLC0415
++
++                    await bind_rls_context(sess, rls_ctx)
+                 yield sess
+ 
+ 
+@@ -369,27 +435,27 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
+     """Execute the end-to-end Sparkle completion pipeline in strict order.
+ 
+     Order of Operations:
+-    1. Truncate prefix/suffix to last 1,500 and first 500 characters.
+-    2. Run outbound_secret_scrubber on prefix and suffix. If ANY credential or
+-       token is detected, return status='secret_scrubbed' immediately with ZERO
+-       embedder, DB, or provider calls.
++    1. Run outbound_secret_scrubber on full unsliced prefix and suffix BEFORE
++       truncation so secrets straddling slice boundaries cannot bypass redaction.
++       If ANY credential or token is detected, return status='secret_scrubbed'
++       immediately with ZERO embedder, DB, or provider calls.
++    2. Truncate scrubbed prefix/suffix to last 1,500 and first 500 characters.
+     3. Embed the last 512 characters of the scrubbed prefix via the local embedder.
+-    4. Retrieve context under app_rls_reader bounded by an 18ms statement_timeout.
+-    5. Stream completion from ProviderRouter bounded by provider-aware budgets
++    4. Retrieve context under app_rls_reader (read_only=True) bounded by an 18ms
++       statement_timeout.
++    5. Run budget check/reservation in a separate writable RLSContext transaction.
++    6. Stream completion from ProviderRouter bounded by provider-aware budgets
+        (1,500ms cloud default, 3,000ms local Ollama default, 115ms/130ms fixture
+        or explicit fast-timeout override hooks).
+-    6. Buffer up to 48 tokens and sanitize through filter_completion().
+-    7. Return SparkleResult with telemetry and route trace.
++    7. Buffer up to 48 tokens, sanitize through filter_completion(), and settle
++       the reservation without refunding consumed tokens on settlement failure.
++    8. Return SparkleResult with telemetry and route trace.
+     """
+     t0 = clock()
+ 
+-    # Step 1: Truncate prefix to last 1,500 chars and suffix to first 500 chars
+-    prefix = req.prefix[-_MAX_PREFIX_CHARS:] if len(req.prefix) > _MAX_PREFIX_CHARS else req.prefix
+-    suffix = req.suffix[:_MAX_SUFFIX_CHARS] if len(req.suffix) > _MAX_SUFFIX_CHARS else req.suffix
+-
+-    # Step 2: Outbound secret scrubber check; zero sockets/calls on redaction
+-    scrub_prefix = outbound_secret_scrubber(prefix)
+-    scrub_suffix = outbound_secret_scrubber(suffix)
++    # Step 1: Outbound secret scrubber on full unsliced input before truncation
++    scrub_prefix = outbound_secret_scrubber(req.prefix)
++    scrub_suffix = outbound_secret_scrubber(req.suffix)
+     if scrub_prefix.redacted or scrub_suffix.redacted:
+         elapsed = (clock() - t0) * 1000.0
+         return SparkleResult(
+@@ -402,8 +468,17 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
+             route_trace=[],
+         )
+ 
+-    clean_prefix = scrub_prefix.text
+-    clean_suffix = scrub_suffix.text
++    # Step 2: Truncate scrubbed prefix to last 1,500 chars and suffix to first 500 chars
++    clean_prefix = (
++        scrub_prefix.text[-_MAX_PREFIX_CHARS:]
++        if len(scrub_prefix.text) > _MAX_PREFIX_CHARS
++        else scrub_prefix.text
++    )
++    clean_suffix = (
++        scrub_suffix.text[:_MAX_SUFFIX_CHARS]
++        if len(scrub_suffix.text) > _MAX_SUFFIX_CHARS
++        else scrub_suffix.text
++    )
+ 
+     # Step 3: Embed last 512 chars of scrubbed prefix
+     query_vector: Sequence[float] = ()
+@@ -450,17 +525,8 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
+                 BudgetExceeded,
+                 get_current_period_dates,
+             )
+-            from database.session import RLSContext  # noqa: PLC0415
+-
+-            raw_aal = getattr(principal_ctx, "aal_level", 1)
+-            aal_level: Literal[1, 2] = 2 if raw_aal == _AAL_LEVEL_MFA else 1
+-            rls_ctx = RLSContext(
+-                principal_id=principal_ctx.principal_id,
+-                workspace_id=principal_ctx.workspace_id,
+-                token_scopes=tuple(getattr(principal_ctx, "token_scopes", ())),
+-                aal_level=aal_level,
+-                credential_boundary=getattr(principal_ctx, "credential_boundary", None),
+-            )
++
++            rls_ctx = _to_budget_rls_context(principal_ctx)
+             budget_enforcer = BudgetEnforcer(
+                 session_factory=_adapt_budget_session_factory(session_factory),
+                 rls_context=rls_ctx,
+@@ -475,11 +541,10 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
+                     else session.begin()
+                 )
+                 async with trans_cm:
+-                    if hasattr(session, "info"):
+-                        with contextlib.suppress(Exception):
+-                            from database.rls.context import bind_rls_context  # noqa: PLC0415
++                    if hasattr(session, "info") and hasattr(session, "in_transaction"):
++                        from database.rls.context import bind_rls_context  # noqa: PLC0415
+ 
+-                            await bind_rls_context(session, rls_ctx)
++                        await bind_rls_context(session, rls_ctx)
+ 
+                     candidates = getattr(router, "_candidates", ())
+                     provider_config_id = await _resolve_active_provider_config_id(
+@@ -678,13 +743,20 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
+                 route_trace=list(getattr(request_router, "last_route_trace", [])),
+             )
+ 
+-        # Step 7: Settle budget and return success
++        # Step 7: Settle budget and return success.
++        # Mark finalized BEFORE calling settle() so a failed settlement NEVER
++        # releases/refunds already-consumed tokens as free in the finally block.
+         if reservation is not None and budget_enforcer is not None:
++            reservation_finalized = True
+             try:
+                 await budget_enforcer.settle(reservation, actual_tokens=token_count)
+-                reservation_finalized = True
+             except Exception:
+-                _logger.exception("Sparkle budget settlement failed")
++                _logger.exception(
++                    "Sparkle budget settlement failed for reservation %s (tokens=%d); "
++                    "keeping reservation held without refund",
++                    reservation.id,
++                    token_count,
++                )
+ 
+         return SparkleResult(
+             status="ok",
+diff --git a/agent/sparkle/retrieval.py b/agent/sparkle/retrieval.py
+index 9c467d6cd..97a3dd869 100644
+--- a/agent/sparkle/retrieval.py
++++ b/agent/sparkle/retrieval.py
+@@ -149,7 +149,8 @@ async def retrieve_context(  # noqa: C901, PLR0912, PLR0915  # Database transact
+     6. Resolves text content through RLS-protected base tables (issues, docs, stickies, pages).
+     7. Catches query timeouts (statement_timeout / 57014), continuing gracefully
+        with zero snippets and status 'timeout'.
+-    8. Caps snippets at 400 characters, re-scrubs with outbound_secret_scrubber,
++    8. Scrubs full raw chunk with outbound_secret_scrubber BEFORE capping at
++       400 characters so secrets straddling slice boundaries are redacted,
+        and wraps in per-request random delimiters <<<UNTRUSTED_CONTEXT_<16 hex>>>>.
+ 
+     Returns:
+@@ -247,9 +248,8 @@ async def retrieve_context(  # noqa: C901, PLR0912, PLR0915  # Database transact
+                 chunks = chunk_markdown(raw_markdown)
+                 if 0 <= chunk_idx < len(chunks):
+                     raw_chunk = chunks[chunk_idx]
+-                    capped_chunk = raw_chunk[:_MAX_SNIPPET_CHARS]
+-                    scrub_result = outbound_secret_scrubber(capped_chunk)
+-                    snippet_text = scrub_result.text
++                    scrub_result = outbound_secret_scrubber(raw_chunk)
++                    snippet_text = scrub_result.text[:_MAX_SNIPPET_CHARS]
+                     snippets.append(f"{delimiter}\n{snippet_text}\n{delimiter}")
+ 
+     except (DBAPIError, Exception) as exc:  # noqa: BLE001  # Catching statement timeouts and driver cancellations
+diff --git a/agent/sparkle/router.py b/agent/sparkle/router.py
+index 427786f4f..c1e5ed269 100644
+--- a/agent/sparkle/router.py
++++ b/agent/sparkle/router.py
+@@ -22,8 +22,9 @@ import hmac
+ import json
+ import logging
+ from collections.abc import (
+-    AsyncIterator,  # noqa: TC003  # Runtime annotation for SSE stream generator
+-    Sequence,  # noqa: TC003  # Runtime annotation for route candidates
++    AsyncIterator,
++    Mapping,
++    Sequence,
+ )
+ from typing import Annotated, Any, Final, Literal
+ from uuid import UUID, uuid4
+@@ -41,8 +42,17 @@ from kanban.achievements.evaluator import mint_sparkle_nonce
+ from kanban.api.deps import PrincipalContext, get_principal
+ from kanban.api.problems import ProblemException, not_found
+ from kanban.api.timing import timing_floor
+-
+-__all__ = ["router", "verify_csrf"]
++from kanban.security.client_ip import resolve_client_ip
++from kanban.security.lemmas.primitives import Capability
++from kanban.security.ratelimit.base import RateLimitPolicy
++from kanban.security.ratelimit.decorator import _derive_rate_limit_key, _resolve_request_limiter
++
++__all__ = [
++    "SPARKLE_COMPLETE_IP_POLICY",
++    "SPARKLE_COMPLETE_PRINCIPAL_POLICY",
++    "router",
++    "verify_csrf",
++]
+ 
+ _logger = logging.getLogger(__name__)
+ 
+@@ -51,6 +61,91 @@ router = APIRouter(prefix="/api/v1/sparkle", tags=["sparkle"])
+ _MAX_BODY_BYTES: Final[int] = 16384  # 16 KiB
+ _AAL_LEVEL_MFA: Final[int] = 2
+ 
++SPARKLE_COMPLETE_PRINCIPAL_POLICY: Final[RateLimitPolicy] = RateLimitPolicy(
++    name="sparkle_complete_principal",
++    limit=30,
++    window_seconds=60,
++    fail_mode="closed",
++)
++SPARKLE_COMPLETE_IP_POLICY: Final[RateLimitPolicy] = RateLimitPolicy(
++    name="sparkle_complete_ip",
++    limit=60,
++    window_seconds=60,
++    fail_mode="closed",
++)
++
++
++def _required_surface_capability(surface: str) -> tuple[int, str]:
++    """Return required write capability bit and name strictly matched to req.surface."""
++    if surface == "comment":
++        return int(Capability.COMMENT), "COMMENT"
++    return int(Capability.EDIT), "EDIT"
++
++
++def _resolve_sparkle_client_ip(request: Request) -> str:
++    """Resolve spoof-resistant client IP from ASGI scope for Sparkle rate limiting."""
++    scope = getattr(request, "scope", None)
++    if not isinstance(scope, Mapping):
++        return "unknown"
++    settings = getattr(getattr(request, "app", None), "state", None)
++    app_settings = getattr(settings, "settings", None)
++    trusted_proxies = getattr(app_settings, "trusted_proxies", None)
++    return resolve_client_ip(scope, trusted_proxies=trusted_proxies)
++
++
++async def _hit_rate_limit_fail_closed(
++    request: Request,
++    limiter: Any,  # noqa: ANN401
++    policy: RateLimitPolicy,
++    parts: list[str],
++) -> None:
++    """Execute one fail-closed rate-limit hit, raising 429 or 503 on denial or error."""
++    key = _derive_rate_limit_key(request, policy, parts, None)
++    try:
++        decision = await limiter.hit(policy, key)
++    except Exception as exc:
++        _logger.warning(
++            "Rate limit backend failure for policy %s; failing closed: %s",
++            policy.name,
++            exc,
++        )
++        raise ProblemException(
++            code="RATE_LIMIT_UNAVAILABLE",
++            status=503,
++            title="Rate Limiter Unavailable",
++            detail="Rate limiting backend is temporarily unavailable",
++        ) from exc
++
++    if not decision.allowed:
++        raise ProblemException(
++            code="RATE_LIMITED",
++            status=429,
++            title="Rate Limit Exceeded",
++            detail=f"Rate limit exceeded for policy '{policy.name}'",
++            headers={"Retry-After": str(decision.retry_after_seconds)},
++        )
++
++
++async def _enforce_sparkle_rate_limits(
++    request: Request,
++    principal: PrincipalContext,
++) -> None:
++    """Enforce fail-closed per-principal and per-IP rate limits on Sparkle completions."""
++    limiter = _resolve_request_limiter(request, None)
++    await _hit_rate_limit_fail_closed(
++        request,
++        limiter,
++        SPARKLE_COMPLETE_PRINCIPAL_POLICY,
++        [str(principal.workspace_id), str(principal.principal_id)],
++    )
++    client_ip = _resolve_sparkle_client_ip(request)
++    await _hit_rate_limit_fail_closed(
++        request,
++        limiter,
++        SPARKLE_COMPLETE_IP_POLICY,
++        [client_ip],
++    )
++
+ 
+ def _to_rls_context(principal: PrincipalContext) -> RLSContext:
+     """Build canonical RLSContext preserving all scoped credential and OBO attributes."""
+@@ -159,10 +254,14 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
+     principal: PrincipalContext,
+     session_factory: Any,  # noqa: ANN401
+ ) -> UUID | None:
+-    """Enforce EDIT capability on object_id AND VIEW capability on project_id.
+-
+-    Rejections use timing-equalized 404 Not Found to prevent resource enumeration.
+-    Fails closed with 503 Service Unavailable if session_factory is None.
++    """Enforce VIEW capability and surface-matched write capability (COMMENT or EDIT).
++
++    - Unreadable or nonexistent resources return timing-equalized 404 Not Found
++      to prevent resource enumeration.
++    - Callers with VIEW access who lack the surface-matched write capability
++      (COMMENT for surface='comment', EDIT for summary/description/sticky/doc)
++      receive 403 Forbidden and never consume AI budgets.
++    - Fails closed with 503 Service Unavailable if session_factory is None.
+     Returns the resolved canonical project UUID if identified.
+     """
+     if session_factory is None:
+@@ -174,6 +273,8 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
+         )
+ 
+     rls_ctx = _to_rls_context(principal)
++    required_cap, required_cap_name = _required_surface_capability(req.surface)
++    view_bit = int(Capability.VIEW)
+ 
+     async with timing_floor():
+         if (
+@@ -181,9 +282,9 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
+             and rls_ctx.workspace_id not in rls_ctx.credential_workspaces
+         ):
+             not_found()
+-        if (
+-            rls_ctx.credential_capability_mask is not None
+-            and rls_ctx.credential_capability_mask <= 0
++        if rls_ctx.credential_capability_mask is not None and (
++            rls_ctx.credential_capability_mask <= 0
++            or (rls_ctx.credential_capability_mask & view_bit) != view_bit
+         ):
+             not_found()
+ 
+@@ -276,48 +377,190 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
+                 ):
+                     not_found()
+ 
+-                if req.object_id is not None:
+-                    # Must have EDIT capability (bit 4) on target object
+-                    stmt_edit = text(
++                if target_proj_id is not None:
++                    # Must have VIEW capability (bit 1) on target project
++                    stmt_view_proj = text(
+                         "SELECT 1 FROM effective_resource_access era "
+-                        "WHERE era.object_id = :obj_id "
++                        "WHERE era.object_id = :proj_id "
+                         "  AND era.principal_id = ANY (app_effective_principal_set()) "
+-                        "  AND (era.allow_mask & 4) = 4 "
+-                        "  AND (era.deny_mask & 4) = 0 "
+-                        "  AND app_has_object_capability(:obj_id, 4)"
++                        "  AND (era.allow_mask & 1) = 1 "
++                        "  AND (era.deny_mask & 1) = 0 "
++                        "  AND app_has_object_capability(:proj_id, 1)"
++                    )
++                    res_view_proj = await session.execute(
++                        stmt_view_proj, {"proj_id": target_proj_id}
+                     )
+-                    res_edit = await session.execute(stmt_edit, {"obj_id": req.object_id})
+-                    if res_edit.scalar_one_or_none() is None:
++                    if res_view_proj.scalar_one_or_none() is None:
+                         not_found()
+ 
+-                if target_proj_id is not None:
+-                    # Must have VIEW capability (bit 1) on target project
+-                    stmt_view = text(
++                if req.object_id is not None:
++                    # Must have VIEW capability (bit 1) on target object (404 if unreadable)
++                    stmt_view_obj = text(
+                         "SELECT 1 FROM effective_resource_access era "
+-                        "WHERE era.object_id = :proj_id "
++                        "WHERE era.object_id = :obj_id "
+                         "  AND era.principal_id = ANY (app_effective_principal_set()) "
+                         "  AND (era.allow_mask & 1) = 1 "
+                         "  AND (era.deny_mask & 1) = 0 "
+-                        "  AND app_has_object_capability(:proj_id, 1)"
++                        "  AND app_has_object_capability(:obj_id, 1)"
+                     )
+-                    res_view = await session.execute(stmt_view, {"proj_id": target_proj_id})
+-                    if res_view.scalar_one_or_none() is None:
++                    res_view_obj = await session.execute(stmt_view_obj, {"obj_id": req.object_id})
++                    if res_view_obj.scalar_one_or_none() is None:
+                         not_found()
+ 
++                # Surface-matched write capability check (COMMENT=2 for comment, EDIT=4 otherwise)
++                if (
++                    rls_ctx.credential_capability_mask is not None
++                    and (rls_ctx.credential_capability_mask & required_cap) != required_cap
++                ):
++                    raise ProblemException(
++                        code="FORBIDDEN",
++                        status=403,
++                        title="Forbidden",
++                        detail=(
++                            f"Missing required {required_cap_name} capability "
++                            f"for Sparkle surface '{req.surface}'"
++                        ),
++                    )
++
++                write_target_id = req.object_id if req.object_id is not None else target_proj_id
++                stmt_write = text(
++                    "SELECT 1 FROM effective_resource_access era "
++                    "WHERE era.object_id = :target_id "
++                    "  AND era.principal_id = ANY (app_effective_principal_set()) "
++                    "  AND (era.allow_mask & :cap_bit) = :cap_bit "
++                    "  AND (era.deny_mask & :cap_bit) = 0 "
++                    "  AND app_has_object_capability(:target_id, :cap_bit)"
++                )
++                res_write = await session.execute(
++                    stmt_write,
++                    {"target_id": write_target_id, "cap_bit": required_cap},
++                )
++                if res_write.scalar_one_or_none() is None:
++                    raise ProblemException(
++                        code="FORBIDDEN",
++                        status=403,
++                        title="Forbidden",
++                        detail=(
++                            f"Missing required {required_cap_name} capability "
++                            f"for Sparkle surface '{req.surface}'"
++                        ),
++                    )
++
+                 return target_proj_id
+ 
+ 
+-def _resolve_provider_router(request: Request, workspace_id: UUID) -> ProviderRouter:
+-    """Resolve or construct workspace ProviderRouter from application state."""
++async def _resolve_workspace_air_gap_mode(
++    request: Request,
++    principal: PrincipalContext,
++    session_factory: Any,  # noqa: ANN401
++) -> bool | None:
++    """Resolve effective air-gap mode combining global state and WorkspaceSettings."""
++    global_air_gap = getattr(request.app.state, "air_gap_mode", None)
++    if global_air_gap is True:
++        return True
++    if session_factory is None:
++        return True
++
++    rls_ctx = _to_rls_context(principal)
++    read_ctx = (
++        rls_ctx
++        if rls_ctx.read_only
++        else RLSContext(
++            principal_id=rls_ctx.principal_id,
++            workspace_id=rls_ctx.workspace_id,
++            token_scopes=rls_ctx.token_scopes,
++            aal_level=rls_ctx.aal_level,
++            user_access_hash=rls_ctx.user_access_hash,
++            agent_principal_id=rls_ctx.agent_principal_id,
++            ephemeral_project_id=rls_ctx.ephemeral_project_id,
++            read_only=True,
++            credential_workspaces=rls_ctx.credential_workspaces,
++            credential_projects=rls_ctx.credential_projects,
++            credential_capability_mask=rls_ctx.credential_capability_mask,
++            credential_boundary=rls_ctx.credential_boundary,
++        )
++    )
++
++    try:
++        sessionmaker_method = getattr(session_factory, "sessionmaker", None)
++        session_method = getattr(session_factory, "session", None)
++        if callable(sessionmaker_method):
++            session_cm = sessionmaker_method()
++        elif callable(session_method):
++            session_cm = session_method(read_ctx)
++        elif callable(session_factory):
++            session_cm = session_factory()
++        else:
++            session_cm = session_factory
++
++        async with session_cm as session:
++            in_tx = hasattr(session, "in_transaction") and session.in_transaction()
++            trans_cm = (
++                contextlib.nullcontext()
++                if in_tx or not hasattr(session, "begin")
++                else session.begin()
++            )
++            async with trans_cm:
++                await _bind_sparkle_rls_context(session, read_ctx)
++                stmt = text(
++                    "SELECT air_gap_mode FROM workspace_settings WHERE workspace_id = :ws_id"
++                )
++                res = await session.execute(stmt, {"ws_id": principal.workspace_id})
++                ws_air_gap = res.scalar_one_or_none()
++    except Exception as exc:  # noqa: BLE001
++        _logger.warning(
++            "Unable to read WorkspaceSettings.air_gap_mode for workspace %s; failing closed: %s",
++            principal.workspace_id,
++            exc,
++        )
++        return True
++
++    if ws_air_gap is True:
++        return True
++    if ws_air_gap is False:
++        return False
++    return global_air_gap if isinstance(global_air_gap, bool) else None
++
++
++def _resolve_provider_router(
++    request: Request,
++    workspace_id: UUID,
++    *,
++    air_gap_mode: bool | None = None,
++) -> ProviderRouter:
++    """Resolve or construct workspace ProviderRouter with effective air-gap mode."""
+     app_router = getattr(request.app.state, "provider_router", None)
+     if isinstance(app_router, ProviderRouter):
+-        return app_router
++        effective_air_gap = (
++            True
++            if app_router.air_gap_mode is True or air_gap_mode is True
++            else (air_gap_mode if air_gap_mode is not None else app_router.air_gap_mode)
++        )
++        if effective_air_gap == app_router.air_gap_mode and app_router.workspace_id == workspace_id:
++            return app_router
++        return ProviderRouter(
++            workspace_id=workspace_id,
++            candidates=list(app_router._candidates),  # noqa: SLF001
++            air_gap_mode=effective_air_gap,
++            required_residency_tier=app_router.required_residency_tier,
++            breakers=app_router._breakers,  # noqa: SLF001
++            clock=app_router._clock,  # noqa: SLF001
++        )
+ 
+     candidates: Sequence[RouteCandidate] = getattr(
+         request.app.state, "sparkle_route_candidates", ()
+     )
+-    air_gap = getattr(request.app.state, "air_gap_mode", None)
+-    return ProviderRouter(workspace_id=workspace_id, candidates=candidates, air_gap_mode=air_gap)
++    global_air_gap = getattr(request.app.state, "air_gap_mode", None)
++    effective_air_gap = (
++        True
++        if global_air_gap is True or air_gap_mode is True
++        else (air_gap_mode if air_gap_mode is not None else global_air_gap)
++    )
++    return ProviderRouter(
++        workspace_id=workspace_id,
++        candidates=candidates,
++        air_gap_mode=effective_air_gap,
++    )
+ 
+ 
+ async def _mint_completion_nonce(
+@@ -343,6 +586,9 @@ async def complete_sparkle(
+     _: Annotated[None, Depends(verify_csrf)],
+ ) -> StreamingResponse:
+     """Stream Sparkle FIM suggestion via Server-Sent Events."""
++    # Enforce fail-closed per-principal and per-IP rate limits before body/DB/LLM work
++    await _enforce_sparkle_rate_limits(request, principal)
++
+     # Enforce streaming request payload size budget (16 KiB)
+     raw_body = await _read_bounded_body(request, _MAX_BODY_BYTES)
+ 
+@@ -361,7 +607,12 @@ async def complete_sparkle(
+     if resolved_proj_id is not None and req.project_id != resolved_proj_id:
+         req = req.model_copy(update={"project_id": resolved_proj_id})
+ 
+-    router_inst = _resolve_provider_router(request, principal.workspace_id)
++    effective_air_gap = await _resolve_workspace_air_gap_mode(request, principal, session_factory)
++    router_inst = _resolve_provider_router(
++        request,
++        principal.workspace_id,
++        air_gap_mode=effective_air_gap,
++    )
+     embedder_inst = getattr(request.app.state, "embedder", None)
+ 
+     # Launch pipeline task to support disconnect cancellation
+diff --git a/agent/tests/sparkle/test_sparkle_security.py b/agent/tests/sparkle/test_sparkle_security.py
+new file mode 100644
+index 000000000..80206dd42
+--- /dev/null
++++ b/agent/tests/sparkle/test_sparkle_security.py
+@@ -0,0 +1,1942 @@
++# Copyright 2026 Kanban Platform Contributors
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++"""Security & branch-coverage tests for KAN-970 Sparkle hardening (SEC-AISPK-001)."""
++
++from __future__ import annotations
++
++import asyncio
++import hashlib
++import uuid
++from contextlib import asynccontextmanager
++from pathlib import Path
++from typing import TYPE_CHECKING, Any, Self
++from unittest.mock import AsyncMock, MagicMock, patch
++
++import pytest
++from httpx import ASGITransport, AsyncClient
++from sqlalchemy import text
++from sqlalchemy.exc import DBAPIError
++from starlette.requests import Request
++
++from agent.asgi import create_agent_app
++from agent.budget import BudgetExceeded
++from agent.providers.base import CompletionRequest, HealthStatus, LLMProvider, StreamChunk
++from agent.providers.errors import (
++    AllProvidersUnavailable,
++    ProviderHTTPError,
++    ProviderTimeout,
++    ProviderUnavailable,
++)
++from agent.providers.router import ProviderRouter, RouteCandidate
++from agent.sparkle.pipeline import (
++    SparkleRequest,
++    _adapt_budget_session_factory,
++    _build_request_router,
++    _classify_router_provider_kind,
++    _open_pipeline_session,
++    _parse_env_timeout_ms,
++    _resolve_active_provider_config_id,
++    _resolve_sparkle_model,
++    _to_budget_rls_context,
++    resolve_sparkle_timeouts,
++    run_sparkle_pipeline,
++)
++from agent.sparkle.retrieval import (
++    _is_context_scope_allowed,
++    _is_timeout_error,
++    _to_rls_context,
++    retrieve_context,
++)
++from agent.sparkle.router import (
++    SPARKLE_COMPLETE_IP_POLICY,
++    SPARKLE_COMPLETE_PRINCIPAL_POLICY,
++    _enforce_sparkle_rate_limits,
++    _mint_completion_nonce,
++    _resolve_provider_router,
++    _resolve_sparkle_client_ip,
++    _resolve_workspace_air_gap_mode,
++    complete_sparkle,
++    verify_csrf,
++    verify_sparkle_access,
++)
++from agent.testing.fixtures import FixtureLLMProvider, load_cassette
++from database.session import RLSContext, RLSSessionFactory
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.auth.sessions.csrf import PRE_SESSION_ID, generate_csrf_token
++from kanban.security.lemmas.primitives import CredentialBoundary
++from kanban.security.ratelimit.base import RateLimitDecision, RateLimitPolicy
++
++if TYPE_CHECKING:
++    from collections.abc import AsyncIterator, Sequence
++    from types import TracebackType
++
++    from sqlalchemy.ext.asyncio import AsyncEngine
++
++_CASSETTES_DIR = Path(__file__).parents[3] / "tests" / "fixtures" / "ai"
++
++
++def _make_csrf() -> str:
++    return generate_csrf_token(PRE_SESSION_ID, b"\x00" * 32)
++
++
++def _dyn_gh_token() -> str:
++    return "ghp_" + ("Ab3Cd4Ef" * 5)
++
++
++def _dyn_sk_token() -> str:
++    return "sk-" + "live-" + ("X9y8Z7w6" * 4)
++
++
++class _DummyEmbedder:
++    """Deterministic local embedder double."""
++
++    def __init__(self, *, fail: bool = False, empty: bool = False) -> None:
++        self.fail = fail
++        self.empty = empty
++        self.call_count = 0
++
++    @property
++    def model_id(self) -> str:
++        return "mock-bge-small"
++
++    @property
++    def dimension(self) -> int:
++        return 384
++
++    async def embed_batch(self, texts: Sequence[str]) -> list[list[float]]:
++        self.call_count += len(texts)
++        if self.fail:
++            msg = "embedder boom"
++            raise RuntimeError(msg)
++        if self.empty:
++            return []
++        vec = [0.0] * 384
++        vec[0] = 0.5
++        return [vec for _ in texts]
++
++
++class _StaticPrincipalResolver:
++    def __init__(self, principal: PrincipalContext) -> None:
++        self.principal = principal
++
++    async def resolve(self, request: object) -> PrincipalContext:
++        del request
++        return self.principal
++
++
++class _FakeRateLimiter:
++    """In-memory deterministic rate limiter for Sparkle security tests."""
++
++    def __init__(
++        self,
++        *,
++        principal_limit: int = 30,
++        ip_limit: int = 60,
++        fail: bool = False,
++    ) -> None:
++        self.principal_limit = principal_limit
++        self.ip_limit = ip_limit
++        self.fail = fail
++        self.counts: dict[tuple[str, bytes], int] = {}
++
++    async def hit(self, policy: RateLimitPolicy, key: bytes) -> RateLimitDecision:
++        if self.fail:
++            msg = "rate limit backend down"
++            raise RuntimeError(msg)
++        bucket = (policy.name, key)
++        count = self.counts.get(bucket, 0) + 1
++        self.counts[bucket] = count
++        cap = (
++            self.principal_limit
++            if policy.name == SPARKLE_COMPLETE_PRINCIPAL_POLICY.name
++            else self.ip_limit
++        )
++        if count > cap:
++            return RateLimitDecision(allowed=False, remaining=0, retry_after_seconds=42)
++        return RateLimitDecision(allowed=True, remaining=cap - count, retry_after_seconds=0)
++
++    async def reset(self, policy: RateLimitPolicy, key: bytes) -> None:
++        self.counts.pop((policy.name, key), None)
++
++
++class _SimpleStreamProvider(LLMProvider):
++    """Minimal provider double for residency lock and error branch testing."""
++
++    def __init__(
++        self,
++        tier: str = "us-east",
++        *,
++        kind: str = "openai",
++        fail_with: Exception | None = None,
++        text_chunks: tuple[str, ...] = ("ok",),
++        base_url: str | None = None,
++    ) -> None:
++        self._tier = tier
++        self.kind = kind
++        self.fail_with = fail_with
++        self._chunks = text_chunks
++        self.call_count = 0
++        self.base_url = base_url
++
++    @property
++    def residency_tier(self) -> str:
++        return self._tier
++
++    async def stream_complete(self, _req: CompletionRequest) -> AsyncIterator[StreamChunk]:
++        self.call_count += 1
++        if self.fail_with is not None:
++            raise self.fail_with
++        for idx, ch in enumerate(self._chunks):
++            yield StreamChunk(delta=ch, index=idx, ttft_ms=1.0 if idx == 0 else None)
++
++    async def generate_structured[TModel](self, _req: Any) -> Any:  # noqa: ANN401
++        msg = "unused"
++        raise NotImplementedError(msg)
++
++    async def embed_batch(self, _req: Any) -> list[list[float]]:  # noqa: ANN401
++        return []
++
++    async def health_probe(self) -> HealthStatus:
++        return HealthStatus(ok=True, latency_ms=1.0)
++
++
++def _make_router(
++    cassette_name: str,
++    ws_id: uuid.UUID,
++    *,
++    air_gap_mode: bool | None = False,
++) -> tuple[ProviderRouter, FixtureLLMProvider]:
++    cas = load_cassette(_CASSETTES_DIR / cassette_name)
++    provider = FixtureLLMProvider([cas])
++    cand = RouteCandidate(
++        provider_config_id=uuid.uuid4(),
++        provider=provider,
++        residency_tier="fixture",
++        priority=1,
++    )
++    return ProviderRouter(ws_id, [cand], air_gap_mode=air_gap_mode), provider
++
++
++def _make_session_cm(execute_fn: Any, *, with_in_transaction: bool = False) -> Any:  # noqa: ANN401
++    class _Sess:
++        def __init__(self) -> None:
++            self.info: dict[str, Any] = {}
++            self.closed = False
++
++        async def __aenter__(self) -> Self:
++            return self
++
++        async def __aexit__(
++            self,
++            exc_type: type[BaseException] | None,
++            exc_val: BaseException | None,
++            exc_tb: TracebackType | None,
++        ) -> None:
++            self.closed = True
++
++        def begin(self) -> Self:
++            return self
++
++        def begin_nested(self) -> Self:
++            return self
++
++        async def execute(self, stmt: object, params: object = None) -> Any:  # noqa: ANN401
++            return await execute_fn(self, stmt, params)
++
++    if with_in_transaction:
++
++        class _TxSess(_Sess):
++            def in_transaction(self) -> bool:
++                return True
++
++        return _TxSess()
++    return _Sess()
++
++
++def _make_mock_app(
++    _ws_id: uuid.UUID,
++    *,
++    session_factory: object,
++    principal: PrincipalContext,
++    router: ProviderRouter | None = None,
++    limiter: _FakeRateLimiter | None = None,
++) -> Any:  # noqa: ANN401
++    app = create_agent_app()
++    app.state.principal_resolver = _StaticPrincipalResolver(principal)
++    app.state.session_factory = session_factory
++    app.state.rate_limiter = limiter or _FakeRateLimiter()
++    if router is not None:
++        app.state.provider_router = router
++    return app
++
++
++# ---------------------------------------------------------------------------
++# 1. Pre-truncation secret scrubbing (pipeline.py & retrieval.py)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_pipeline_scrubs_secrets_straddling_prefix_and_suffix_boundaries() -> None:
++    """Secrets straddling 1500-char prefix or 500-char suffix slices are fully redacted."""
++    ws_id = uuid.uuid4()
++    router, provider = _make_router("sparkle_fim_ok.yaml", ws_id)
++    embedder = _DummyEmbedder()
++    principal = PrincipalContext(principal_id=uuid.uuid4(), workspace_id=ws_id)
++
++    gh_tok = _dyn_gh_token()
++    # Place token with word boundaries so its start is before len-1500 and its tail is inside
++    straddle_prefix = ("a" * 50) + " " + gh_tok + " " + ("b" * (1500 - 15))
++    res_prefix = await run_sparkle_pipeline(
++        SparkleRequest(
++            project_id=uuid.uuid4(),
++            surface="doc",
++            prefix=straddle_prefix,
++            suffix="",
++            client_request_id=uuid.uuid4(),
++        ),
++        principal_ctx=principal,
++        router=router,
++        embedder=embedder,
++        session_factory=None,
++    )
++    assert res_prefix.status == "secret_scrubbed"
++    assert res_prefix.text == ""
++    assert res_prefix.retrieval_status == "skipped"
++    assert embedder.call_count == 0
++    assert len(provider.call_log) == 0
++
++    # Place token straddling the 500-char suffix slice boundary with word boundaries
++    sk_tok = _dyn_sk_token()
++    straddle_suffix = ("c" * (500 - 12)) + " " + sk_tok + " " + ("d" * 40)
++    res_suffix = await run_sparkle_pipeline(
++        SparkleRequest(
++            project_id=uuid.uuid4(),
++            surface="doc",
++            prefix="safe prefix",
++            suffix=straddle_suffix,
++            client_request_id=uuid.uuid4(),
++        ),
++        principal_ctx=principal,
++        router=router,
++        embedder=embedder,
++        session_factory=None,
++    )
++    assert res_suffix.status == "secret_scrubbed"
++    assert embedder.call_count == 0
++    assert len(provider.call_log) == 0
++
++    # Secret completely in truncated-away prefix region still triggers secret_scrubbed
++    early_secret_prefix = sk_tok + " " + ("z" * 1600)
++    res_early = await run_sparkle_pipeline(
++        SparkleRequest(
++            project_id=uuid.uuid4(),
++            surface="doc",
++            prefix=early_secret_prefix,
++            suffix="",
++            client_request_id=uuid.uuid4(),
++        ),
++        principal_ctx=principal,
++        router=router,
++        embedder=embedder,
++        session_factory=None,
++    )
++    assert res_early.status == "secret_scrubbed"
++
++    # Benign overlong prefix/suffix succeed and truncate cleanly
++    benign_prefix = "p" * 1700
++    benign_suffix = "s" * 700
++    res_ok = await run_sparkle_pipeline(
++        SparkleRequest(
++            project_id=uuid.uuid4(),
++            surface="doc",
++            prefix=benign_prefix,
++            suffix=benign_suffix,
++            client_request_id=uuid.uuid4(),
++        ),
++        principal_ctx=principal,
++        router=router,
++        embedder=embedder,
++        session_factory=None,
++    )
++    assert res_ok.status == "ok"
++    assert len(provider.call_log) == 1
++    assert len(provider.call_log[0]["request"]["prompt"]) == 1500
++    assert len(provider.call_log[0]["request"]["suffix"]) == 500
++
++
++@pytest.mark.asyncio
++async def test_retrieval_scrubs_before_400_char_cap_under_kanban_app_rls(
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Secrets straddling _MAX_SNIPPET_CHARS=400 in PG rows are scrubbed before truncation."""
++    ws_id = uuid.uuid4()
++    user_id = uuid.uuid4()
++    secret_tok = _dyn_gh_token()
++    session_factory = RLSSessionFactory(pg_worker_db)
++
++    async with pg_worker_db.begin() as conn:
++        await conn.execute(
++            text("INSERT INTO workspaces (id, slug, name) VALUES (:id, :slug, 'WS-SEC')"),
++            {"id": ws_id, "slug": f"ws-sec-{ws_id.hex[:8]}"},
++        )
++        await conn.execute(
++            text(
++                "SELECT register_object("
++                "  'user'::object_kind, :ws_id, NULL, :ckey, 'Alice', :uid, :uid"
++                ")"
++            ),
++            {"ws_id": ws_id, "ckey": f"u-{user_id.hex[:8]}", "uid": user_id},
++        )
++        await conn.execute(
++            text(
++                "INSERT INTO principals (id, workspace_id, principal_type, display_name) "
++                "VALUES (:id, :ws_id, 'USER', 'Alice')"
++            ),
++            {"id": user_id, "ws_id": ws_id},
++        )
++        await conn.execute(
++            text("INSERT INTO users (id, workspace_id, email) VALUES (:id, :ws_id, :email)"),
++            {"id": user_id, "ws_id": ws_id, "email": f"a-{user_id.hex[:6]}@ex.test"},
++        )
++        proj_id = await conn.scalar(
++            text(
++                "SELECT register_object("
++                "  'project'::object_kind, :ws_id, NULL, 'SRET', 'SecRet', :creator"
++                ")"
++            ),
++            {"ws_id": ws_id, "creator": user_id},
++        )
++        assert isinstance(proj_id, uuid.UUID)
++        await conn.execute(
++            text(
++                "INSERT INTO projects (id, workspace_id, identifier, name) "
++                "VALUES (:id, :ws, 'SRET', 'SecRet')"
++            ),
++            {"id": proj_id, "ws": ws_id},
++        )
++        await conn.execute(
++            text(
++                "INSERT INTO role_bindings "
++                "(workspace_id, principal_id, role, scope_type, project_id) "
++                "VALUES (:ws, :pid, 'MEMBER', 'project', :proj)"
++            ),
++            {"ws": ws_id, "pid": user_id, "proj": proj_id},
++        )
++        state_id = await conn.scalar(
++            text(
++                "SELECT id FROM workflow_states "
++                "WHERE project_id = :pid AND is_default = true LIMIT 1"
++            ),
++            {"pid": proj_id},
++        )
++        prio_id = await conn.scalar(
++            text(
++                "SELECT id FROM project_priorities "
++                "WHERE project_id = :pid AND is_default = true LIMIT 1"
++            ),
++            {"pid": proj_id},
++        )
++
++        # Place secret straddling index 400: starts at 385, ends at 429
++        straddle_body = ("w" * 384) + " " + secret_tok + " tail"
++        seq_id = await conn.scalar(text("SELECT allocate_issue_sequence(:pid)"), {"pid": proj_id})
++        issue_id = await conn.scalar(
++            text(
++                "SELECT register_object(  'issue'::object_kind, :ws, :proj, :ckey, 'Iss', :creator)"
++            ),
++            {"ws": ws_id, "proj": proj_id, "ckey": f"SRET-{seq_id}", "creator": user_id},
++        )
++        assert isinstance(issue_id, uuid.UUID)
++        await conn.execute(
++            text(
++                "INSERT INTO issues ("
++                "  id, workspace_id, project_id, sequence_id, summary, description_markdown, "
++                "  state_id, priority_id, created_by_id, ancestry_path, board_rank"
++                ") VALUES ("
++                "  :id, :ws, :proj, :seq, 'Iss', :body, :sid, :pid, :uid, :anc, '0|hzzzzz:'"
++                ")"
++            ),
++            {
++                "id": issue_id,
++                "ws": ws_id,
++                "proj": proj_id,
++                "seq": seq_id,
++                "body": straddle_body,
++                "sid": state_id,
++                "pid": prio_id,
++                "uid": user_id,
++                "anc": str(seq_id),
++            },
++        )
++
++        doc_id = uuid.uuid4()
++        await conn.execute(
++            text(
++                "SELECT register_object("
++                "  'doc'::object_kind, :ws, :proj, 'SRET-DOC-1', 'Doc', :uid, :id"
++                ")"
++            ),
++            {"ws": ws_id, "proj": proj_id, "uid": user_id, "id": doc_id},
++        )
++        await conn.execute(
++            text(
++                "INSERT INTO docs (id, workspace_id, project_id, title, body_markdown) "
++                "VALUES (:id, :ws, :proj, 'Doc', :body)"
++            ),
++            {"id": doc_id, "ws": ws_id, "proj": proj_id, "body": "Doc safe content"},
++        )
++        sticky_id = uuid.uuid4()
++        await conn.execute(
++            text(
++                "SELECT register_object("
++                "  'sticky'::object_kind, :ws, :proj, 'SRET-STK-1', 'Stk', :uid, :id"
++                ")"
++            ),
++            {"ws": ws_id, "proj": proj_id, "uid": user_id, "id": sticky_id},
++        )
++        await conn.execute(
++            text(
++                "INSERT INTO stickies (id, workspace_id, project_id, body_markdown) "
++                "VALUES (:id, :ws, :proj, 'Sticky safe content')"
++            ),
++            {"id": sticky_id, "ws": ws_id, "proj": proj_id},
++        )
++        page_id = uuid.uuid4()
++        await conn.execute(
++            text(
++                "SELECT register_object("
++                "  'page'::object_kind, :ws, :proj, 'SRET-PG-1', 'Pg', :uid, :id"
++                ")"
++            ),
++            {"ws": ws_id, "proj": proj_id, "uid": user_id, "id": page_id},
++        )
++        await conn.execute(
++            text(
++                "INSERT INTO pages ("
++                "  id, workspace_id, doc_id, title, body_markdown, hierarchy_path"
++                ") VALUES (:id, :ws, :doc, 'Pg', 'Page safe content', CAST(:hp AS ltree))"
++            ),
++            {"id": page_id, "ws": ws_id, "doc": doc_id, "hp": page_id.hex},
++        )
++
++        # Also add unknown kind (project) and missing doc row and out-of-range sticky
++        missing_doc_id = await conn.scalar(
++            text(
++                "SELECT register_object("
++                "  'doc'::object_kind, :ws, :proj, 'SRET-MISS', 'Miss', :uid"
++                ")"
++            ),
++            {"ws": ws_id, "proj": proj_id, "uid": user_id},
++        )
++        assert isinstance(missing_doc_id, uuid.UUID)
++        vec_str = "[" + ",".join("0.0" for _ in range(384)) + "]"
++        for oid, otype, cidx in [
++            (issue_id, "issue", 0),
++            (doc_id, "doc", 0),
++            (sticky_id, "sticky", 0),
++            (page_id, "page", 0),
++        ]:
++            await conn.execute(
++                text(
++                    "INSERT INTO object_embeddings ("
++                    "  object_id, object_type, chunk_index, workspace_id, "
++                    "  project_id, content_sha256, model_id, embedding"
++                    ") VALUES (:oid, CAST(:ot AS object_kind), :ci, :ws, :proj, :h, 'm', "
++                    "CAST(:v AS vector))"
++                ),
++                {
++                    "oid": oid,
++                    "ot": otype,
++                    "ci": cidx,
++                    "ws": ws_id,
++                    "proj": proj_id,
++                    "h": hashlib.sha256(str(oid).encode()).digest(),
++                    "v": vec_str,
++                },
++            )
++        await conn.execute(
++            text("SELECT rebuild_effective_access_for_workspace(:ws)"),
++            {"ws": ws_id},
++        )
++
++    principal = PrincipalContext(principal_id=user_id, workspace_id=ws_id)
++    snippets, status = await retrieve_context(
++        project_id=proj_id,
++        query_vector=[0.0] * 384,
++        principal_ctx=principal,
++        session_factory=session_factory,
++        delimiter_hex="aabbccdd00112233",
++    )
++    assert status == "ok"
++    assert len(snippets) == 4
++    joined = "\n".join(snippets)
++    # Neither full secret nor its prefix fragment before index 400 may survive
++    assert secret_tok not in joined
++    assert secret_tok[:12] not in joined
++    assert "[REDACTED:" in joined
++    for s in snippets:
++        inner = "\n".join(s.strip().split("\n")[1:-1])
++        assert len(inner) <= 400
++
++
++@pytest.mark.asyncio
++async def test_retrieval_branches_and_scopes() -> None:  # noqa: PLR0915
++    """Cover retrieval helpers, scope denials, factory flavors, timeout, and DB errors."""
++    ws_id = uuid.uuid4()
++    proj_id = uuid.uuid4()
++    other_proj = uuid.uuid4()
++    uid = uuid.uuid4()
++
++    # _to_rls_context with RLSContext (read_only=True and False) and PrincipalContext
++    ro_ctx = RLSContext(principal_id=uid, workspace_id=ws_id, read_only=True)
++    assert _to_rls_context(ro_ctx) is ro_ctx
++    rw_ctx = RLSContext(
++        principal_id=uid,
++        workspace_id=ws_id,
++        read_only=False,
++        ephemeral_project_id=proj_id,
++    )
++    converted = _to_rls_context(rw_ctx)
++    assert converted.read_only is True
++    assert converted.ephemeral_project_id == proj_id
++
++    p_scoped = PrincipalContext(principal_id=uid, workspace_id=ws_id, aal_level=2)
++    p_rls = _to_rls_context(p_scoped)
++    assert p_rls.aal_level == 2
++    assert p_rls.user_access_hash is not None
++
++    # Scope denials
++    assert not _is_context_scope_allowed(
++        RLSContext(principal_id=uid, workspace_id=ws_id, ephemeral_project_id=other_proj),
++        proj_id,
++    )
++    assert not _is_context_scope_allowed(
++        RLSContext(
++            principal_id=uid,
++            workspace_id=ws_id,
++            credential_workspaces=frozenset({uuid.uuid4()}),
++        ),
++        proj_id,
++    )
++    assert not _is_context_scope_allowed(
++        RLSContext(
++            principal_id=uid,
++            workspace_id=ws_id,
++            credential_projects=frozenset({other_proj}),
++        ),
++        proj_id,
++    )
++    assert not _is_context_scope_allowed(
++        RLSContext(principal_id=uid, workspace_id=ws_id, credential_capability_mask=0),
++        proj_id,
++    )
++    assert await retrieve_context(
++        project_id=proj_id,
++        query_vector=[0.1],
++        principal_ctx=PrincipalContext(principal_id=uid, workspace_id=ws_id),
++        session_factory=None,
++    ) == ([], "skipped")
++    assert await retrieve_context(
++        project_id=proj_id,
++        query_vector=[0.1],
++        principal_ctx=RLSContext(
++            principal_id=uid, workspace_id=ws_id, ephemeral_project_id=other_proj
++        ),
++        session_factory=MagicMock(),
++    ) == ([], "skipped")
++
++    # _is_timeout_error branches
++    class _Sql57014Error(Exception):
++        sqlstate = "57014"
++
++    class _WrapError(Exception):
++        orig: Exception | None = _Sql57014Error()
++
++    class _WrapOtherError(Exception):
++        orig: Exception | None = ValueError("other")
++
++    assert _is_timeout_error(TimeoutError("t")) is True
++    assert _is_timeout_error(_WrapError("w")) is True
++    assert _is_timeout_error(_WrapOtherError("w")) is False
++    assert _is_timeout_error(Exception("query_canceled")) is True
++    assert _is_timeout_error(ValueError("nope")) is False
++
++    # Factory flavors: sessionmaker, callable, direct, plus row skips
++    doc_id = uuid.uuid4()
++    sticky_id = uuid.uuid4()
++
++    async def _exec_rows(_s: object, stmt: object, _params: object) -> MagicMock:
++        sql = str(stmt)
++        r = MagicMock()
++        if "iterative_scan" in sql:
++            msg = "unsupported guc"
++            raise RuntimeError(msg)
++        if "FROM object_embeddings" in sql:
++            r.fetchall.return_value = [
++                (uuid.uuid4(), "project", 0),
++                (doc_id, "doc", 0),
++                (sticky_id, "sticky", 5),
++            ]
++            return r
++        if "FROM docs" in sql:
++            r.scalar_one_or_none.return_value = None
++            return r
++        if "FROM stickies" in sql:
++            r.scalar_one_or_none.return_value = "one chunk"
++            return r
++        r.fetchall.return_value = []
++        r.scalar_one_or_none.return_value = None
++        return r
++
++    holder = MagicMock()
++    holder.sessionmaker.return_value = _make_session_cm(_exec_rows)
++    assert await retrieve_context(
++        project_id=proj_id,
++        query_vector=[0.1],
++        principal_ctx=p_scoped,
++        session_factory=holder,
++    ) == ([], "empty")
++
++    assert await retrieve_context(
++        project_id=proj_id,
++        query_vector=[0.1],
++        principal_ctx=p_scoped,
++        session_factory=lambda: _make_session_cm(_exec_rows),
++    ) == ([], "empty")
++
++    assert await retrieve_context(
++        project_id=proj_id,
++        query_vector=[0.1],
++        principal_ctx=p_scoped,
++        session_factory=_make_session_cm(_exec_rows),
++    ) == ([], "empty")
++
++    # Timeout and generic DB errors
++    async def _exec_timeout(_s: object, _stmt: object, _params: object) -> object:
++        msg = "canceling statement due to statement timeout"
++        raise DBAPIError(msg, params=None, orig=_Sql57014Error())
++
++    assert await retrieve_context(
++        project_id=proj_id,
++        query_vector=[0.1],
++        principal_ctx=p_scoped,
++        session_factory=_make_session_cm(_exec_timeout),
++    ) == ([], "timeout")
++
++    async def _exec_err(_s: object, _stmt: object, _params: object) -> object:
++        msg = "boom"
++        raise RuntimeError(msg)
++
++    assert await retrieve_context(
++        project_id=proj_id,
++        query_vector=[0.1],
++        principal_ctx=p_scoped,
++        session_factory=_make_session_cm(_exec_err),
++    ) == ([], "empty")
++
++    # Non-object-with-in_transaction vs with-in_transaction bind path
++    with patch("agent.sparkle.retrieval.bind_rls_context", new_callable=AsyncMock) as mock_bind:
++        await retrieve_context(
++            project_id=proj_id,
++            query_vector=[0.1],
++            principal_ctx=p_scoped,
++            session_factory=_make_session_cm(_exec_rows, with_in_transaction=True),
++        )
++        mock_bind.assert_awaited_once()
++
++    # PrincipalContext with scoped_project_id (non-boundary)
++    class _ScopedPrincipal:
++        principal_id = uid
++        workspace_id = ws_id
++        token_scopes = ("read",)
++        aal_level = 1
++        user_access_hash = None
++        agent_principal_id = None
++        ephemeral_project_id = None
++        credential_boundary = None
++        scoped_project_id = proj_id
++
++    scoped_rls = _to_rls_context(_ScopedPrincipal())  # type: ignore[arg-type]
++    assert scoped_rls.credential_projects == (proj_id,)
++
++
++# ---------------------------------------------------------------------------
++# 2. Scoped RLSContext, fail-closed bind_rls_context, no settle refund
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_budget_rls_context_preserves_obo_and_credentials() -> None:
++    """_to_budget_rls_context is writable and preserves boundary, ephemeral, agent, and hash."""
++    ws_id = uuid.uuid4()
++    proj_id = uuid.uuid4()
++    uid = uuid.uuid4()
++    agent_id = uuid.uuid4()
++    uhash = hashlib.sha256(b"u").digest()
++    cb = CredentialBoundary(
++        workspace_allowlist=frozenset({ws_id}),
++        project_allowlist=frozenset({proj_id}),
++        capability_mask=7,
++    )
++
++    ro = RLSContext(
++        principal_id=uid,
++        workspace_id=ws_id,
++        token_scopes=("read",),
++        aal_level=2,
++        user_access_hash=uhash,
++        agent_principal_id=agent_id,
++        ephemeral_project_id=proj_id,
++        read_only=True,
++        credential_boundary=cb,
++    )
++    bw = _to_budget_rls_context(ro)
++    assert bw.read_only is False
++    assert bw.credential_boundary is cb
++    assert bw.ephemeral_project_id == proj_id
++    assert bw.agent_principal_id == agent_id
++    assert bw.user_access_hash == uhash
++    assert bw.credential_workspaces == (ws_id,)
++    assert bw.credential_projects == (proj_id,)
++    assert bw.credential_capability_mask == 7
++    # Already writable returns same instance
++    assert _to_budget_rls_context(bw) is bw
++
++    # Deny-all frozensets preserved across clone
++    deny_ro = RLSContext(
++        principal_id=uid,
++        workspace_id=ws_id,
++        read_only=True,
++        credential_workspaces=frozenset(),
++        credential_projects=frozenset(),
++    )
++    deny_bw = _to_budget_rls_context(deny_ro)
++    assert deny_bw.read_only is False
++    assert getattr(deny_bw, "_deny_all_workspaces", False) is True
++    assert getattr(deny_bw, "_deny_all_projects", False) is True
++
++    # PrincipalContext conversion with scoped_project_id
++    class _ScopedP:
++        principal_id = uid
++        workspace_id = ws_id
++        token_scopes = ("read",)
++        aal_level = 2
++        user_access_hash = uhash
++        agent_principal_id = agent_id
++        ephemeral_project_id = proj_id
++        credential_boundary = None
++        scoped_project_id = proj_id
++
++    bw_p = _to_budget_rls_context(_ScopedP())  # type: ignore[arg-type]
++    assert bw_p.read_only is False
++    assert bw_p.credential_projects == (proj_id,)
++    assert bw_p.user_access_hash == uhash
++    assert bw_p.agent_principal_id == agent_id
++    assert bw_p.ephemeral_project_id == proj_id
++
++
++@pytest.mark.asyncio
++async def test_pipeline_bind_rls_context_failure_fails_closed() -> None:
++    """Failures in bind_rls_context fail closed (never bypass budget or call provider)."""
++    ws_id = uuid.uuid4()
++    router, provider = _make_router("sparkle_fim_ok.yaml", ws_id)
++    principal = PrincipalContext(principal_id=uuid.uuid4(), workspace_id=ws_id)
++
++    async def _noop_exec(_s: object, _stmt: object, _params: object) -> MagicMock:
++        r = MagicMock()
++        r.scalar_one_or_none.return_value = None
++        return r
++
++    class _TxFactory:
++        def sessionmaker(self) -> object:
++            return _make_session_cm(_noop_exec, with_in_transaction=True)
++
++    with patch(
++        "database.rls.context.bind_rls_context",
++        new_callable=AsyncMock,
++        side_effect=RuntimeError("rls bind exploded"),
++    ):
++        # Adapter also fails closed (does not swallow bind_rls_context error)
++        adapter = _adapt_budget_session_factory(_TxFactory())
++        with pytest.raises(RuntimeError, match="rls bind exploded"):
++            async with adapter.session(
++                RLSContext(principal_id=principal.principal_id, workspace_id=ws_id)
++            ):
++                pass
++
++        # Pipeline budget check fails closed -> status='budget', ZERO provider calls
++        res = await run_sparkle_pipeline(
++            SparkleRequest(
++                project_id=uuid.uuid4(),
++                surface="doc",
++                prefix="hello",
++                suffix="",
++                client_request_id=uuid.uuid4(),
++            ),
++            principal_ctx=principal,
++            router=router,
++            embedder=None,
++            session_factory=_TxFactory(),
++        )
++    assert res.status == "budget"
++    assert res.text == ""
++    assert len(provider.call_log) == 0
++
++
++@pytest.mark.asyncio
++async def test_pipeline_settle_failure_does_not_refund_tokens() -> None:
++    """When settle() fails after tokens are produced, release() MUST NOT be called."""
++    ws_id = uuid.uuid4()
++    cfg_id = uuid.uuid4()
++    router, _ = _make_router("sparkle_fim_ok.yaml", ws_id)
++    principal = PrincipalContext(principal_id=uuid.uuid4(), workspace_id=ws_id)
++
++    async def _exec(_s: object, stmt: object, _params: object) -> MagicMock:
++        sql = str(stmt)
++        r = MagicMock()
++        if "FROM ai_provider_configs" in sql:
++            r.scalar_one_or_none.return_value = cfg_id
++        else:
++            r.scalar_one_or_none.return_value = None
++        return r
++
++    class _Factory:
++        @asynccontextmanager
++        async def session(self, _ctx: RLSContext) -> AsyncIterator[Any]:
++            yield _make_session_cm(_exec)
++
++    fake_res = MagicMock(id=uuid.uuid4())
++    with (
++        patch("agent.budget.BudgetEnforcer.reserve", new_callable=AsyncMock, return_value=fake_res),
++        patch(
++            "agent.budget.BudgetEnforcer.settle",
++            new_callable=AsyncMock,
++            side_effect=RuntimeError("db write failed during settle"),
++        ) as mock_settle,
++        patch("agent.budget.BudgetEnforcer.release", new_callable=AsyncMock) as mock_release,
++    ):
++        result = await run_sparkle_pipeline(
++            SparkleRequest(
++                project_id=uuid.uuid4(),
++                surface="doc",
++                prefix="def foo():\n    ",
++                suffix="",
++                client_request_id=uuid.uuid4(),
++            ),
++            principal_ctx=principal,
++            router=router,
++            embedder=None,
++            session_factory=_Factory(),
++        )
++
++    assert result.status == "ok"
++    mock_settle.assert_awaited_once()
++    # CRITICAL KAN-970 invariant: consumed tokens are NOT refunded as free!
++    mock_release.assert_not_awaited()
++
++
++@pytest.mark.asyncio
++async def test_pipeline_helpers_timeouts_and_error_paths(  # noqa: C901, PLR0915
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Cover timeout resolution, env parsing, config lookup, and stream error branches."""
++    ws_id = uuid.uuid4()
++    monkeypatch.setenv("KANBAN_SPARKLE_CLOUD_TIMEOUT_MS", "not-an-int")
++    assert _parse_env_timeout_ms("KANBAN_SPARKLE_CLOUD_TIMEOUT_MS", 1500) == 1500
++    monkeypatch.setenv("KANBAN_SPARKLE_CLOUD_TIMEOUT_MS", "5")
++    assert _parse_env_timeout_ms("KANBAN_SPARKLE_CLOUD_TIMEOUT_MS", 1500) == 1500
++    monkeypatch.setenv("KANBAN_SPARKLE_CLOUD_TIMEOUT_MS", "2200")
++    assert _parse_env_timeout_ms("KANBAN_SPARKLE_CLOUD_TIMEOUT_MS", 1500) == 2200
++    monkeypatch.delenv("KANBAN_SPARKLE_CLOUD_TIMEOUT_MS", raising=False)
++
++    ollama_prov = _SimpleStreamProvider(tier="local", kind="ollama")
++    cloud_prov = _SimpleStreamProvider(tier="cloud", kind="openai")
++    # Provider without .kind attribute exercises class-name fallback
++    no_kind_prov = MagicMock(spec=[])
++    r_ollama = ProviderRouter(ws_id, [RouteCandidate(uuid.uuid4(), ollama_prov, "local", 0)])
++    r_cloud = ProviderRouter(ws_id, [RouteCandidate(uuid.uuid4(), cloud_prov, "cloud", 0)])
++    r_fix, _ = _make_router("sparkle_fim_ok.yaml", ws_id)
++    r_nokind = ProviderRouter(ws_id, [RouteCandidate(uuid.uuid4(), no_kind_prov, "cloud", 0)])
++
++    assert _classify_router_provider_kind(r_ollama) == "ollama"
++    assert _classify_router_provider_kind(r_cloud) == "cloud"
++    assert _classify_router_provider_kind(r_fix) == "fixture"
++    assert _classify_router_provider_kind(r_nokind) == "cloud"
++
++    assert resolve_sparkle_timeouts(r_fix) == (115, 0.130)
++    assert resolve_sparkle_timeouts(r_ollama)[0] == 3000
++    assert resolve_sparkle_timeouts(r_cloud)[0] == 1500
++    assert resolve_sparkle_timeouts(r_cloud, ttft_deadline_ms=100) == (100, 0.115)
++    assert resolve_sparkle_timeouts(r_cloud, ttft_deadline_ms=500, pipeline_timeout_s=0.9) == (
++        500,
++        0.9,
++    )
++    assert resolve_sparkle_timeouts(r_cloud, ttft_deadline_ms=500) == (500, 0.75)
++
++    # _resolve_sparkle_model with settings.model_allowlist and fallback
++    class _WithSettings:
++        _settings = MagicMock(model_allowlist=["gpt-4o-mini"])
++
++    r_model = ProviderRouter(
++        ws_id,
++        [RouteCandidate(uuid.uuid4(), _WithSettings(), "cloud", 0)],  # type: ignore[arg-type]
++    )
++    assert _resolve_sparkle_model(r_model) == "gpt-4o-mini"
++    assert _resolve_sparkle_model(r_cloud) == "cloud"
++
++    # _build_request_router copy & air_gap tightening without mutating original
++    new_cfg = uuid.uuid4()
++    copied = _build_request_router(r_cloud, uuid.uuid4(), new_cfg, air_gap_mode=True)
++    assert copied is not r_cloud
++    assert copied.air_gap_mode is True
++    assert r_cloud.air_gap_mode is None
++    assert _build_request_router("duck", ws_id) == "duck"
++
++    # _adapt_budget_session_factory & _open_pipeline_session flavors
++    class _HasSession:
++        def session(self, _ctx: object) -> str:
++            return "sess"
++
++    hs = _HasSession()
++    assert _adapt_budget_session_factory(hs) is hs
++    assert _open_pipeline_session(hs, MagicMock()) == "sess"
++    assert _adapt_budget_session_factory(123) == 123
++    assert _open_pipeline_session(123, MagicMock()) == 123
++
++    # _resolve_active_provider_config_id branches
++    found_id = uuid.uuid4()
++    for p_name, expected in [("Ollama", "ollama"), ("OpenAI", "openai"), ("Gemini", "gemini")]:
++        prov_cls = type(p_name, (), {})
++        cand = RouteCandidate(uuid.uuid4(), prov_cls(), "t", 0)
++        seen_sqls: list[str] = []
++
++        async def _fake_exec(
++            _s: object,
++            stmt: object,
++            params: object,
++            _seen: list[str] = seen_sqls,
++            _exp: str = expected,
++        ) -> MagicMock:
++            sql = str(stmt)
++            _seen.append(sql)
++            res = MagicMock()
++            if "provider_kind = :kind" in sql:
++                assert isinstance(params, dict)
++                assert params["kind"] == _exp
++                res.scalar_one_or_none.return_value = found_id
++            else:
++                res.scalar_one_or_none.return_value = None
++            return res
++
++        sess = _make_session_cm(_fake_exec)
++        assert await _resolve_active_provider_config_id(sess, ws_id, [cand]) == found_id
++
++    # Fallback active config & fallback candidate config ID
++    async def _exec_none(_s: object, _stmt: object, _params: object) -> MagicMock:
++        r = MagicMock()
++        r.scalar_one_or_none.return_value = None
++        return r
++
++    c0 = RouteCandidate(found_id, cloud_prov, "cloud", 0)
++    assert (
++        await _resolve_active_provider_config_id(_make_session_cm(_exec_none), ws_id, [c0])
++        == found_id
++    )
++
++    # Freeze block (with and without provider_config_id) and BudgetExceeded
++    async def _exec_frozen(_s: object, stmt: object, _params: object) -> MagicMock:
++        r = MagicMock()
++        if "FROM ai_token_ledgers" in str(stmt):
++            r.scalar_one_or_none.return_value = found_id
++        else:
++            r.scalar_one_or_none.return_value = None
++        return r
++
++    res_frozen = await run_sparkle_pipeline(
++        SparkleRequest(
++            project_id=str(uuid.uuid4()),
++            surface="doc",
++            prefix="hello",
++            suffix="",
++            client_request_id=uuid.uuid4(),
++        ),
++        principal_ctx=PrincipalContext(principal_id=uuid.uuid4(), workspace_id=ws_id),
++        router=r_fix,
++        embedder=_DummyEmbedder(fail=True),
++        session_factory=lambda: _make_session_cm(_exec_frozen),
++    )
++    assert res_frozen.status == "budget"
++
++    async def _exec_with_cfg(_s: object, stmt: object, _params: object) -> MagicMock:
++        r = MagicMock()
++        r.scalar_one_or_none.return_value = (
++            found_id if "FROM ai_provider_configs" in str(stmt) else None
++        )
++        return r
++
++    with patch(
++        "agent.budget.BudgetEnforcer.reserve",
++        new_callable=AsyncMock,
++        side_effect=BudgetExceeded("daily", "cap reached"),
++    ):
++        res_exceeded = await run_sparkle_pipeline(
++            SparkleRequest(
++                project_id=uuid.uuid4(),
++                surface="doc",
++                prefix="hello",
++                suffix="",
++                client_request_id=uuid.uuid4(),
++            ),
++            principal_ctx=PrincipalContext(principal_id=uuid.uuid4(), workspace_id=ws_id),
++            router=r_fix,
++            embedder=_DummyEmbedder(empty=True),
++            session_factory=lambda: _make_session_cm(_exec_with_cfg),
++        )
++    assert res_exceeded.status == "budget"
++
++    # Stream timeout, ProviderTimeout cause, unavailable, empty filtered output, release on error
++    class _DirectErrRouter:
++        residency_tier = "fixture"
++        last_route_trace: tuple[str, ...] = ("c1",)
++
++        def __init__(self, exc: Exception) -> None:
++            self._exc = exc
++
++        def stream_complete(self, _req: object) -> object:
++            exc = self._exc
++
++            class _Closable:
++                def __aiter__(self) -> Self:
++                    return self
++
++                async def __anext__(self) -> object:
++                    raise exc
++
++                async def aclose(self) -> None:
++                    return None
++
++            return _Closable()
++
++    principal = PrincipalContext(principal_id=uuid.uuid4(), workspace_id=ws_id)
++    req = SparkleRequest(
++        project_id=uuid.uuid4(), surface="doc", prefix="hi", client_request_id=uuid.uuid4()
++    )
++    assert (
++        await run_sparkle_pipeline(
++            req,
++            principal_ctx=principal,
++            router=_DirectErrRouter(TimeoutError("to")),  # type: ignore[arg-type]
++        )
++    ).status == "timeout"
++    unavail_timeout = AllProvidersUnavailable("ttft breach")
++    unavail_timeout.__cause__ = ProviderTimeout("ttft")
++    assert (
++        await run_sparkle_pipeline(
++            req,
++            principal_ctx=principal,
++            router=_DirectErrRouter(unavail_timeout),  # type: ignore[arg-type]
++        )
++    ).status == "timeout"
++    assert (
++        await run_sparkle_pipeline(
++            req,
++            principal_ctx=principal,
++            router=_DirectErrRouter(ProviderUnavailable("down")),  # type: ignore[arg-type]
++        )
++    ).status == "unavailable"
++    assert (
++        await run_sparkle_pipeline(
++            req,
++            principal_ctx=principal,
++            router=_DirectErrRouter(ProviderHTTPError("503", 503)),  # type: ignore[arg-type]
++        )
++    ).status == "unavailable"
++
++    r_empty, _ = _make_router("sparkle_fim_prompt_override.yaml", ws_id)
++    assert (
++        await run_sparkle_pipeline(req, principal_ctx=principal, router=r_empty)
++    ).status == "empty"
++
++    # Non-ok outcome triggers release() cleanly (even if release raises)
++    fake_res = MagicMock(id=uuid.uuid4())
++    with (
++        patch("agent.budget.BudgetEnforcer.reserve", new_callable=AsyncMock, return_value=fake_res),
++        patch(
++            "agent.budget.BudgetEnforcer.release",
++            new_callable=AsyncMock,
++            side_effect=RuntimeError("release boom"),
++        ) as mock_rel,
++    ):
++        r_unav = await run_sparkle_pipeline(
++            req,
++            principal_ctx=principal,
++            router=_DirectErrRouter(ProviderUnavailable("down")),  # type: ignore[arg-type]
++            session_factory=lambda: _make_session_cm(_exec_with_cfg),
++        )
++    assert r_unav.status == "unavailable"
++    mock_rel.assert_awaited_once()
++
++    # CancelledError during release propagates cleanly
++    with (
++        patch("agent.budget.BudgetEnforcer.reserve", new_callable=AsyncMock, return_value=fake_res),
++        patch(
++            "agent.budget.BudgetEnforcer.release",
++            new_callable=AsyncMock,
++            side_effect=asyncio.CancelledError(),
++        ),
++        pytest.raises(asyncio.CancelledError),
++    ):
++        await run_sparkle_pipeline(
++            req,
++            principal_ctx=principal,
++            router=_DirectErrRouter(ProviderUnavailable("down")),  # type: ignore[arg-type]
++            session_factory=lambda: _make_session_cm(_exec_with_cfg),
++        )
++
++
++# ---------------------------------------------------------------------------
++# 3. Residency lock & per-workspace air-gap enforcement
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize("air_gap_mode", [False, None, True])
++async def test_provider_router_locks_residency_regardless_of_air_gap_mode(
++    air_gap_mode: bool | None,  # noqa: FBT001
++) -> None:
++    """Primary candidate failure never fails over across residency tiers."""
++    ws_id = uuid.uuid4()
++    primary = _SimpleStreamProvider(
++        tier="local-eu",
++        kind="ollama",
++        fail_with=ProviderHTTPError("503", status=503),
++    )
++    same_tier = _SimpleStreamProvider(tier="local-eu", kind="ollama", text_chunks=("same",))
++    other_tier_cloud = _SimpleStreamProvider(
++        tier="cloud-us", kind="openai", text_chunks=("leaked",)
++    )
++
++    # First verify cross-residency candidate is NEVER chosen when same-tier candidate is absent
++    router_blocked = ProviderRouter(
++        ws_id,
++        [
++            RouteCandidate(uuid.uuid4(), primary, "local-eu", 0),
++            RouteCandidate(uuid.uuid4(), other_tier_cloud, "cloud-us", 1),
++        ],
++        air_gap_mode=air_gap_mode,
++    )
++    with pytest.raises(AllProvidersUnavailable):
++        async for _ in router_blocked.stream_complete(CompletionRequest(model="m", prompt="hi")):
++            pass
++    assert primary.call_count == 1
++    assert other_tier_cloud.call_count == 0
++
++    # Same-residency failover succeeds while cross-residency candidate stays untouched
++    primary2 = _SimpleStreamProvider(
++        tier="local-eu",
++        kind="ollama",
++        fail_with=ProviderHTTPError("503", status=503),
++    )
++    router_same = ProviderRouter(
++        ws_id,
++        [
++            RouteCandidate(uuid.uuid4(), primary2, "local-eu", 0),
++            RouteCandidate(uuid.uuid4(), same_tier, "local-eu", 1),
++            RouteCandidate(uuid.uuid4(), other_tier_cloud, "cloud-us", 2),
++        ],
++        air_gap_mode=air_gap_mode,
++    )
++    out = [
++        c.delta
++        async for c in router_same.stream_complete(CompletionRequest(model="m", prompt="hi"))
++    ]
++    assert "".join(out) == "same"
++    assert other_tier_cloud.call_count == 0
++
++
++@pytest.mark.asyncio
++async def test_sparkle_reads_workspace_air_gap_mode_and_fails_closed(  # noqa: PLR0915
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Sparkle enforces WorkspaceSettings.air_gap_mode=True even if app router is air_gap=False."""
++    ws_id = uuid.uuid4()
++    user_id = uuid.uuid4()
++    session_factory = RLSSessionFactory(pg_worker_db)
++
++    async with pg_worker_db.begin() as conn:
++        await conn.execute(
++            text("INSERT INTO workspaces (id, slug, name) VALUES (:id, :slug, 'WS-AG')"),
++            {"id": ws_id, "slug": f"ws-ag-{ws_id.hex[:8]}"},
++        )
++        await conn.execute(
++            text(
++                "INSERT INTO workspace_settings (workspace_id, air_gap_mode) "
++                "VALUES (:ws, true) "
++                "ON CONFLICT (workspace_id) DO UPDATE SET air_gap_mode = true"
++            ),
++            {"ws": ws_id},
++        )
++        await conn.execute(
++            text(
++                "INSERT INTO principals (id, workspace_id, principal_type, display_name) "
++                "VALUES (:id, :ws, 'USER', 'Alice')"
++            ),
++            {"id": user_id, "ws": ws_id},
++        )
++        proj_id = await conn.scalar(
++            text(
++                "SELECT register_object("
++                "  'project'::object_kind, :ws, NULL, 'AGP', 'AirGapProj', :uid"
++                ")"
++            ),
++            {"ws": ws_id, "uid": user_id},
++        )
++        assert isinstance(proj_id, uuid.UUID)
++        await conn.execute(
++            text(
++                "INSERT INTO projects (id, workspace_id, identifier, name) "
++                "VALUES (:id, :ws, 'AGP', 'AirGapProj')"
++            ),
++            {"id": proj_id, "ws": ws_id},
++        )
++        await conn.execute(
++            text(
++                "INSERT INTO role_bindings "
++                "(workspace_id, principal_id, role, scope_type, project_id) "
++                "VALUES (:ws, :pid, 'MEMBER', 'project', :proj)"
++            ),
++            {"ws": ws_id, "pid": user_id, "proj": proj_id},
++        )
++        await conn.execute(
++            text("SELECT rebuild_effective_access_for_workspace(:ws)"),
++            {"ws": ws_id},
++        )
++
++    cloud_prov = _SimpleStreamProvider(
++        tier="cloud", kind="openai", base_url="https://api.openai.com/v1"
++    )
++    shared_router = ProviderRouter(
++        ws_id,
++        [RouteCandidate(uuid.uuid4(), cloud_prov, "cloud", 0)],
++        air_gap_mode=False,
++    )
++    principal = PrincipalContext(principal_id=user_id, workspace_id=ws_id)
++    app = _make_mock_app(
++        ws_id,
++        session_factory=session_factory,
++        principal=principal,
++        router=shared_router,
++    )
++    csrf = _make_csrf()
++
++    async with AsyncClient(
++        transport=ASGITransport(app=app),
++        base_url="http://test",
++        cookies={"__Host-kb_csrf": csrf},
++    ) as client:
++        res = await client.post(
++            "/api/v1/sparkle/complete",
++            json={
++                "project_id": str(proj_id),
++                "surface": "doc",
++                "prefix": "suggest",
++                "suffix": "",
++                "client_request_id": str(uuid.uuid4()),
++            },
++            headers={"X-CSRF-Token": csrf},
++        )
++
++    assert res.status_code == 200
++    assert "event: completion\n" not in res.text
++    assert '"status": "unavailable"' in res.text
++    assert cloud_prov.call_count == 0
++    # Shared router was NOT mutated
++    assert shared_router.air_gap_mode is False
++
++    # Global air_gap_mode=True wins and DB errors fail closed to True
++    mock_req = MagicMock(spec=Request)
++    mock_req.app.state.air_gap_mode = True
++    assert await _resolve_workspace_air_gap_mode(mock_req, principal, None) is True
++    mock_req.app.state.air_gap_mode = False
++    assert await _resolve_workspace_air_gap_mode(mock_req, principal, None) is True
++
++    async def _exec_false(_s: object, _stmt: object, _params: object) -> MagicMock:
++        r = MagicMock()
++        r.scalar_one_or_none.return_value = False
++        return r
++
++    async def _exec_boom(_s: object, _stmt: object, _params: object) -> object:
++        msg = "db read failed"
++        raise RuntimeError(msg)
++
++    assert (
++        await _resolve_workspace_air_gap_mode(
++            mock_req, principal, lambda: _make_session_cm(_exec_false)
++        )
++        is False
++    )
++    assert (
++        await _resolve_workspace_air_gap_mode(
++            mock_req, principal, lambda: _make_session_cm(_exec_boom)
++        )
++        is True
++    )
++
++    class _SessFactory:
++        @asynccontextmanager
++        async def session(self, _ctx: RLSContext) -> AsyncIterator[Any]:
++            yield _make_session_cm(_exec_false)
++
++    assert await _resolve_workspace_air_gap_mode(mock_req, principal, _SessFactory()) is False
++
++    # Direct session object and sessionmaker flavors
++    holder = MagicMock()
++    holder.sessionmaker.return_value = _make_session_cm(_exec_false)
++    assert await _resolve_workspace_air_gap_mode(mock_req, principal, holder) is False
++    assert (
++        await _resolve_workspace_air_gap_mode(mock_req, principal, _make_session_cm(_exec_false))
++        is False
++    )
++
++    # _resolve_provider_router with app_router matching vs fallback candidates
++    mock_req.app.state.provider_router = shared_router
++    assert _resolve_provider_router(mock_req, ws_id, air_gap_mode=False) is shared_router
++    tightened = _resolve_provider_router(mock_req, ws_id, air_gap_mode=True)
++    assert tightened is not shared_router
++    assert tightened.air_gap_mode is True
++    mock_req.app.state.provider_router = None
++    mock_req.app.state.sparkle_route_candidates = ()
++    mock_req.app.state.air_gap_mode = False
++    fallback_r = _resolve_provider_router(mock_req, ws_id, air_gap_mode=None)
++    assert fallback_r.air_gap_mode is False
++
++
++# ---------------------------------------------------------------------------
++# 4. Rate limits & surface-matched capability checks (COMMENT vs EDIT vs VIEW)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sparkle_rate_limits_principal_ip_and_fail_closed() -> None:
++    """Enforce fail-closed per-principal and per-IP 429 limits plus 503 on limiter failure."""
++    ws_id = uuid.uuid4()
++    principal = PrincipalContext(principal_id=uuid.uuid4(), workspace_id=ws_id)
++    router, _ = _make_router("sparkle_fim_ok.yaml", ws_id)
++
++    async def _auth_exec(_s: object, stmt: object, _params: object) -> MagicMock:
++        r = MagicMock()
++        r.scalar_one_or_none.return_value = 1 if "effective_resource_access" in str(stmt) else None
++        return r
++
++    class _AuthSF:
++        def sessionmaker(self) -> object:
++            return _make_session_cm(_auth_exec)
++
++    sf = _AuthSF()
++
++    # 1. Per-principal 429
++    app_p = _make_mock_app(
++        ws_id,
++        session_factory=sf,
++        principal=principal,
++        router=router,
++        limiter=_FakeRateLimiter(principal_limit=1, ip_limit=10),
++    )
++    csrf = _make_csrf()
++    body = {
++        "project_id": str(uuid.uuid4()),
++        "surface": "doc",
++        "prefix": "hi",
++        "suffix": "",
++        "client_request_id": str(uuid.uuid4()),
++    }
++    async with AsyncClient(
++        transport=ASGITransport(app=app_p),
++        base_url="http://test",
++        cookies={"__Host-kb_csrf": csrf},
++    ) as client:
++        r1 = await client.post(
++            "/api/v1/sparkle/complete", json=body, headers={"X-CSRF-Token": csrf}
++        )
++        r2 = await client.post(
++            "/api/v1/sparkle/complete", json=body, headers={"X-CSRF-Token": csrf}
++        )
++    assert SPARKLE_COMPLETE_IP_POLICY.fail_mode == "closed"
++    assert SPARKLE_COMPLETE_PRINCIPAL_POLICY.fail_mode == "closed"
++    assert r1.status_code == 200
++    assert r2.status_code == 429
++    assert r2.json()["code"] == "RATE_LIMITED"
++    assert r2.headers.get("Retry-After") == "42"
++
++    # 2. Per-IP 429 across distinct principals sharing same client IP
++    shared_ip_limiter = _FakeRateLimiter(principal_limit=10, ip_limit=1)
++    p2 = PrincipalContext(principal_id=uuid.uuid4(), workspace_id=ws_id)
++    app_ip = _make_mock_app(
++        ws_id,
++        session_factory=sf,
++        principal=principal,
++        router=router,
++        limiter=shared_ip_limiter,
++    )
++    async with AsyncClient(
++        transport=ASGITransport(app=app_ip),
++        base_url="http://test",
++        cookies={"__Host-kb_csrf": csrf},
++    ) as client:
++        r_ip1 = await client.post(
++            "/api/v1/sparkle/complete", json=body, headers={"X-CSRF-Token": csrf}
++        )
++        app_ip.state.principal_resolver = _StaticPrincipalResolver(p2)
++        r_ip2 = await client.post(
++            "/api/v1/sparkle/complete", json=body, headers={"X-CSRF-Token": csrf}
++        )
++    assert r_ip1.status_code == 200
++    assert r_ip2.status_code == 429
++    assert r_ip2.json()["code"] == "RATE_LIMITED"
++
++    # 3. Backend failure fails closed with 503 RATE_LIMIT_UNAVAILABLE
++    app_fail = _make_mock_app(
++        ws_id,
++        session_factory=sf,
++        principal=principal,
++        router=router,
++        limiter=_FakeRateLimiter(fail=True),
++    )
++    async with AsyncClient(
++        transport=ASGITransport(app=app_fail),
++        base_url="http://test",
++        cookies={"__Host-kb_csrf": csrf},
++    ) as client:
++        r_fail = await client.post(
++            "/api/v1/sparkle/complete", json=body, headers={"X-CSRF-Token": csrf}
++        )
++    assert r_fail.status_code == 503
++    assert r_fail.json()["code"] == "RATE_LIMIT_UNAVAILABLE"
++
++    # Non-mapping scope returns "unknown"
++    no_scope_req = MagicMock(spec=Request)
++    no_scope_req.scope = None
++    assert _resolve_sparkle_client_ip(no_scope_req) == "unknown"
++
++
++@pytest.mark.asyncio
++async def test_sparkle_surface_matched_capabilities_real_rls(  # noqa: PLR0915
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """VIEWER gets 403 (0 budget), COMMENTER passes comment only, MEMBER passes all."""
++    ws_id = uuid.uuid4()
++    viewer_id = uuid.uuid4()
++    commenter_id = uuid.uuid4()
++    member_id = uuid.uuid4()
++    session_factory = RLSSessionFactory(pg_worker_db)
++
++    async with pg_worker_db.begin() as conn:
++        await conn.execute(
++            text("INSERT INTO workspaces (id, slug, name) VALUES (:id, :slug, 'WS-CAP')"),
++            {"id": ws_id, "slug": f"ws-cap-{ws_id.hex[:8]}"},
++        )
++        for pid, name in [
++            (viewer_id, "Viewer"),
++            (commenter_id, "Commenter"),
++            (member_id, "Member"),
++        ]:
++            await conn.execute(
++                text(
++                    "INSERT INTO principals (id, workspace_id, principal_type, display_name) "
++                    "VALUES (:id, :ws, 'USER', :name)"
++                ),
++                {"id": pid, "ws": ws_id, "name": name},
++            )
++        proj_id = await conn.scalar(
++            text(
++                "SELECT register_object("
++                "  'project'::object_kind, :ws, NULL, 'CAP', 'CapProj', :uid"
++                ")"
++            ),
++            {"ws": ws_id, "uid": member_id},
++        )
++        assert isinstance(proj_id, uuid.UUID)
++        await conn.execute(
++            text(
++                "INSERT INTO projects (id, workspace_id, identifier, name) "
++                "VALUES (:id, :ws, 'CAP', 'CapProj')"
++            ),
++            {"id": proj_id, "ws": ws_id},
++        )
++        sticky_id = uuid.uuid4()
++        await conn.execute(
++            text(
++                "SELECT register_object("
++                "  'sticky'::object_kind, :ws, :proj, 'CAP-STK-1', 'Stk', :uid, :id"
++                ")"
++            ),
++            {"ws": ws_id, "proj": proj_id, "uid": member_id, "id": sticky_id},
++        )
++        await conn.execute(
++            text(
++                "INSERT INTO stickies (id, workspace_id, project_id, body_markdown) "
++                "VALUES (:id, :ws, :proj, 'hi')"
++            ),
++            {"id": sticky_id, "ws": ws_id, "proj": proj_id},
++        )
++        # Viewer: VIEW only via role_bindings; Member: MEMBER role
++        await conn.execute(
++            text(
++                "INSERT INTO role_bindings "
++                "(workspace_id, principal_id, role, scope_type, project_id) "
++                "VALUES (:ws, :pid, 'VIEWER', 'project', :proj)"
++            ),
++            {"ws": ws_id, "pid": viewer_id, "proj": proj_id},
++        )
++        await conn.execute(
++            text(
++                "INSERT INTO role_bindings "
++                "(workspace_id, principal_id, role, scope_type, project_id) "
++                "VALUES (:ws, :pid, 'MEMBER', 'project', :proj)"
++            ),
++            {"ws": ws_id, "pid": member_id, "proj": proj_id},
++        )
++        # Commenter: VIEW + COMMENT (mask=3) on project and sticky, NO EDIT (4)
++        await conn.execute(
++            text(
++                "INSERT INTO role_bindings "
++                "(workspace_id, principal_id, role, scope_type, project_id) "
++                "VALUES (:ws, :pid, 'VIEWER', 'project', :proj)"
++            ),
++            {"ws": ws_id, "pid": commenter_id, "proj": proj_id},
++        )
++        for oid in (proj_id, sticky_id):
++            await conn.execute(
++                text(
++                    "INSERT INTO resource_acl_entries "
++                    "(workspace_id, object_id, principal_id, effect, "
++                    "capability_mask, created_by_id) "
++                    "VALUES (:ws, :oid, :pid, 'ALLOW', 3, :admin)"
++                ),
++                {"ws": ws_id, "oid": oid, "pid": commenter_id, "admin": member_id},
++            )
++        # Add DENY mask=6 (COMMENT|EDIT) for a strict VIEW-only ACL caller
++        view_only_id = uuid.uuid4()
++        await conn.execute(
++            text(
++                "INSERT INTO principals (id, workspace_id, principal_type, display_name) "
++                "VALUES (:id, :ws, 'USER', 'StrictViewOnly')"
++            ),
++            {"id": view_only_id, "ws": ws_id},
++        )
++        await conn.execute(
++            text(
++                "INSERT INTO role_bindings "
++                "(workspace_id, principal_id, role, scope_type, project_id) "
++                "VALUES (:ws, :pid, 'VIEWER', 'project', :proj)"
++            ),
++            {"ws": ws_id, "pid": view_only_id, "proj": proj_id},
++        )
++        for oid in (proj_id, sticky_id):
++            await conn.execute(
++                text(
++                    "INSERT INTO resource_acl_entries "
++                    "(workspace_id, object_id, principal_id, effect, "
++                    "capability_mask, created_by_id) "
++                    "VALUES (:ws, :oid, :pid, 'DENY', 6, :admin)"
++                ),
++                {"ws": ws_id, "oid": oid, "pid": view_only_id, "admin": member_id},
++            )
++        await conn.execute(
++            text("SELECT rebuild_effective_access_for_workspace(:ws)"),
++            {"ws": ws_id},
++        )
++
++    router, provider = _make_router("sparkle_fim_ok.yaml", ws_id)
++    csrf = _make_csrf()
++
++    async def _post_as(
++        p: PrincipalContext,
++        surface: str,
++        *,
++        project_id: str | None = None,
++        object_id: str | None = None,
++    ) -> Any:  # noqa: ANN401
++        app = _make_mock_app(ws_id, session_factory=session_factory, principal=p, router=router)
++        payload: dict[str, Any] = {
++            "surface": surface,
++            "prefix": "hi",
++            "suffix": "",
++            "client_request_id": str(uuid.uuid4()),
++        }
++        if project_id is not None:
++            payload["project_id"] = project_id
++        if object_id is not None:
++            payload["object_id"] = object_id
++        async with AsyncClient(
++            transport=ASGITransport(app=app),
++            base_url="http://test",
++            cookies={"__Host-kb_csrf": csrf},
++        ) as client:
++            return await client.post(
++                "/api/v1/sparkle/complete", json=payload, headers={"X-CSRF-Token": csrf}
++            )
++
++    p_viewer = PrincipalContext(principal_id=viewer_id, workspace_id=ws_id)
++    p_strict_view = PrincipalContext(principal_id=view_only_id, workspace_id=ws_id)
++    p_commenter = PrincipalContext(principal_id=commenter_id, workspace_id=ws_id)
++    p_member = PrincipalContext(principal_id=member_id, workspace_id=ws_id)
++
++    # Strict VIEW-only caller denied with 403 on ALL 5 surfaces (including comment), 0 LLM calls
++    for surf in ("doc", "sticky", "summary", "description", "comment"):
++        res_v = await _post_as(p_strict_view, surf, project_id=str(proj_id))
++        assert res_v.status_code == 403
++        assert res_v.json()["code"] == "FORBIDDEN"
++    res_v_obj = await _post_as(
++        p_strict_view, "sticky", project_id=str(proj_id), object_id=str(sticky_id)
++    )
++    assert res_v_obj.status_code == 403
++    # RBAC VIEWER role (VIEW|COMMENT) is denied 403 on EDIT surfaces, allowed on comment
++    assert (await _post_as(p_viewer, "doc", project_id=str(proj_id))).status_code == 403
++    assert len(provider.call_log) == 0
++
++    # COMMENTER allowed on comment, denied 403 on EDIT surfaces
++    res_c_ok = await _post_as(
++        p_commenter, "comment", project_id=str(proj_id), object_id=str(sticky_id)
++    )
++    assert res_c_ok.status_code == 200
++    assert "event: completion\n" in res_c_ok.text
++    res_c_deny = await _post_as(
++        p_commenter, "sticky", project_id=str(proj_id), object_id=str(sticky_id)
++    )
++    assert res_c_deny.status_code == 403
++
++    # MEMBER allowed on EDIT and COMMENT, plus project key string lookup
++    res_m_key = await _post_as(p_member, "doc", project_id="CAP")
++    assert res_m_key.status_code == 200
++    res_m_obj = await _post_as(p_member, "sticky", object_id=str(sticky_id))
++    assert res_m_obj.status_code == 200
++
++    # CredentialBoundary: mask=1 -> 403, mask=3 comment -> 200, mask=3 doc -> 403, mask=0 -> 404
++    p_cb_view = PrincipalContext(
++        principal_id=member_id,
++        workspace_id=ws_id,
++        credential_boundary=CredentialBoundary(
++            workspace_allowlist=frozenset({ws_id}),
++            project_allowlist=frozenset({proj_id}),
++            capability_mask=1,
++        ),
++    )
++    assert (await _post_as(p_cb_view, "doc", project_id=str(proj_id))).status_code == 403
++
++    p_cb_comment = PrincipalContext(
++        principal_id=member_id,
++        workspace_id=ws_id,
++        credential_boundary=CredentialBoundary(
++            workspace_allowlist=frozenset({ws_id}),
++            project_allowlist=frozenset({proj_id}),
++            capability_mask=3,
++        ),
++    )
++    assert (await _post_as(p_cb_comment, "comment", project_id=str(proj_id))).status_code == 200
++    assert (await _post_as(p_cb_comment, "doc", project_id=str(proj_id))).status_code == 403
++
++    p_cb_zero = PrincipalContext(
++        principal_id=member_id,
++        workspace_id=ws_id,
++        credential_boundary=CredentialBoundary(capability_mask=0),
++    )
++    assert (await _post_as(p_cb_zero, "doc", project_id=str(proj_id))).status_code in (403, 404)
++    with pytest.raises(ProblemException) as e_zero:
++        await verify_sparkle_access(
++            SparkleRequest(
++                project_id=proj_id, surface="doc", prefix="hi", client_request_id=uuid.uuid4()
++            ),
++            p_cb_zero,
++            session_factory,
++        )
++    assert e_zero.value.status == 404
++
++    # Unknown project key, wrong workspace, ephemeral project mismatch, object mismatch, empty req
++    assert (await _post_as(p_member, "doc", project_id="NOPE")).status_code == 404
++    assert (await _post_as(p_member, "doc")).status_code == 404
++    assert (
++        await _post_as(p_member, "doc", project_id=str(uuid.uuid4()), object_id=str(sticky_id))
++    ).status_code == 404
++
++    p_wrong_ws = PrincipalContext(
++        principal_id=member_id,
++        workspace_id=ws_id,
++        credential_boundary=CredentialBoundary(workspace_allowlist=frozenset({uuid.uuid4()})),
++    )
++    with pytest.raises(ProblemException) as e_wws:
++        await verify_sparkle_access(
++            SparkleRequest(
++                project_id=proj_id, surface="doc", prefix="hi", client_request_id=uuid.uuid4()
++            ),
++            p_wrong_ws,
++            session_factory,
++        )
++    assert e_wws.value.status == 404
++
++    p_eph = PrincipalContext(
++        principal_id=member_id,
++        workspace_id=ws_id,
++        ephemeral_project_id=uuid.uuid4(),
++    )
++    assert (await _post_as(p_eph, "doc", project_id=str(proj_id))).status_code == 404
++
++
++@pytest.mark.asyncio
++async def test_sparkle_router_edge_branches() -> None:  # noqa: PLR0915
++    """Cover CSRF, 413, 422, 503, disconnect, cancellation, nonce, and session flavors."""
++    ws_id = uuid.uuid4()
++    uid = uuid.uuid4()
++    principal = PrincipalContext(principal_id=uid, workspace_id=ws_id)
++    router, _ = _make_router("sparkle_fim_ok.yaml", ws_id)
++
++    # verify_csrf branches
++    req0 = Request({"type": "http", "method": "POST", "headers": []})
++    with pytest.raises(ProblemException) as e_miss:
++        await verify_csrf(req0, None, None)
++    assert e_miss.value.code == "CSRF_TOKEN_MISSING"
++    with pytest.raises(ProblemException) as e_bad:
++        await verify_csrf(req0, "a", "b")
++    assert e_bad.value.code == "CSRF_TOKEN_INVALID"
++    await verify_csrf(req0, "same", "same")
++
++    # verify_sparkle_access with None session_factory -> 503
++    sreq = SparkleRequest(
++        project_id=uuid.uuid4(), surface="doc", prefix="hi", client_request_id=uuid.uuid4()
++    )
++    with pytest.raises(ProblemException) as e_503:
++        await verify_sparkle_access(sreq, principal, None)
++    assert e_503.value.status == 503
++
++    # verify_sparkle_access with missing project key raising SQLAlchemyError in fallback
++    async def _exec_key_err(_s: object, stmt: object, _params: object) -> MagicMock:
++        if "resolve_project_id_by_key_or_id" in str(stmt):
++            msg = "no fn"
++            raise RuntimeError(msg)
++        r = MagicMock()
++        r.scalar_one_or_none.return_value = None
++        return r
++
++    with pytest.raises(ProblemException) as e_nf:
++        await verify_sparkle_access(
++            SparkleRequest(
++                project_id="MISSING", surface="doc", prefix="hi", client_request_id=uuid.uuid4()
++            ),
++            principal,
++            lambda: _make_session_cm(_exec_key_err),
++        )
++    assert e_nf.value.status == 404
++
++    # verify_sparkle_access factory flavors: direct, .session(), with_in_transaction
++    async def _exec_ok(_s: object, stmt: object, _params: object) -> MagicMock:
++        r = MagicMock()
++        r.scalar_one_or_none.return_value = 1 if "effective_resource_access" in str(stmt) else None
++        return r
++
++    class _SessFact:
++        def session(self, _ctx: RLSContext) -> object:
++            return _make_session_cm(_exec_ok, with_in_transaction=True)
++
++    await verify_sparkle_access(sreq, principal, _SessFact())
++    await verify_sparkle_access(sreq, principal, _make_session_cm(_exec_ok))
++
++    # _mint_completion_nonce: no session attr, success, failure
++    await _mint_completion_nonce(None, principal, "c1")
++    with patch("agent.sparkle.router.mint_sparkle_nonce", new_callable=AsyncMock) as mock_mint:
++        await _mint_completion_nonce(_SessFact(), principal, "c1")
++        mock_mint.assert_awaited_once()
++    with patch(
++        "agent.sparkle.router.mint_sparkle_nonce",
++        new_callable=AsyncMock,
++        side_effect=RuntimeError("nonce fail"),
++    ):
++        await _mint_completion_nonce(_SessFact(), principal, "c1")
++
++    # 413 (header & streaming) and 422 validation failure
++    csrf = _make_csrf()
++    app = _make_mock_app(ws_id, session_factory=_SessFact(), principal=principal, router=router)
++    async with AsyncClient(
++        transport=ASGITransport(app=app),
++        base_url="http://test",
++        cookies={"__Host-kb_csrf": csrf},
++    ) as client:
++        r_413 = await client.post(
++            "/api/v1/sparkle/complete",
++            json={
++                "project_id": str(uuid.uuid4()),
++                "surface": "doc",
++                "prefix": "x" * 17000,
++                "suffix": "",
++                "client_request_id": str(uuid.uuid4()),
++            },
++            headers={"X-CSRF-Token": csrf},
++        )
++        assert r_413.status_code == 413
++        r_422 = await client.post(
++            "/api/v1/sparkle/complete",
++            content=b"{bad json",
++            headers={"X-CSRF-Token": csrf, "Content-Type": "application/json"},
++        )
++        assert r_422.status_code == 422
++
++    # Disconnect & CancelledError branches inside complete_sparkle
++    body_bytes = (
++        b'{"project_id":"'
++        + str(uuid.uuid4()).encode()
++        + b'","surface":"doc","prefix":"hi","suffix":"","client_request_id":"'
++        + str(uuid.uuid4()).encode()
++        + b'"}'
++    )
++
++    def _stream(chunks: list[bytes]) -> object:
++        async def _g() -> AsyncIterator[bytes]:
++            for c in chunks:
++                yield c
++
++        return _g()
++
++    mreq = MagicMock(spec=Request)
++    mreq.headers = {}
++    mreq.scope = None
++    mreq.app.state.key_material = None
++    mreq.app.state.rate_limiter = _FakeRateLimiter()
++    mreq.app.state.session_factory = _SessFact()
++    mreq.app.state.provider_router = router
++    mreq.app.state.air_gap_mode = False
++    mreq.stream = MagicMock(side_effect=lambda: _stream([body_bytes]))
++    mreq.is_disconnected = AsyncMock(side_effect=[True, True])
++    resp_d1 = await complete_sparkle(mreq, principal=principal, _=None)
++    assert [c async for c in resp_d1.body_iterator] == []
++
++    mreq.is_disconnected = AsyncMock(side_effect=[False, True])
++    resp_d2 = await complete_sparkle(mreq, principal=principal, _=None)
++    items_d2 = [c async for c in resp_d2.body_iterator]
++    assert len(items_d2) == 1
++
++    # Streaming payload exceeding 16 KiB without Content-Length header
++    mreq.stream = MagicMock(side_effect=lambda: _stream([b"a" * 9000, b"b" * 9000]))
++    with pytest.raises(ProblemException) as e_stream413:
++        await complete_sparkle(mreq, principal=principal, _=None)
++    assert e_stream413.value.status == 413
++
++    mreq.stream = MagicMock(side_effect=lambda: _stream([body_bytes]))
++    with patch("agent.sparkle.router.run_sparkle_pipeline", side_effect=asyncio.CancelledError):
++        resp_c = await complete_sparkle(mreq, principal=principal, _=None)
++        with pytest.raises(asyncio.CancelledError):
++            async for _ in resp_c.body_iterator:
++                pass
++
++    # _enforce_sparkle_rate_limits called cleanly via mock request
++    await _enforce_sparkle_rate_limits(mreq, principal)
+diff --git a/kanban/ai_config/net_guard.py b/kanban/ai_config/net_guard.py
+index 1b04dd933..bca03443c 100644
+--- a/kanban/ai_config/net_guard.py
++++ b/kanban/ai_config/net_guard.py
+@@ -10,11 +10,17 @@ import re
+ import urllib.parse
+ from typing import TYPE_CHECKING, Any
+ 
++from kanban.security.ssrf import (
++    HARD_DENIED_METADATA_NETWORKS,
++    is_hard_denied_metadata_ip,
++)
++
+ if TYPE_CHECKING:
+     from collections.abc import Awaitable, Callable, Sequence
+     from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
+ 
+ __all__ = [
++    "HARD_DENIED_METADATA_NETWORKS",
+     "HARD_DENIED_NETWORKS",
+     "IPV6_ULA_NETWORKS",
+     "LOCAL_AND_PRIVATE_CIDRS",
+@@ -27,6 +33,7 @@ __all__ = [
+     "SSRFBlockedError",
+     "enforce_local_private_egress",
+     "is_hard_denied",
++    "is_hard_denied_metadata_ip",
+     "is_local_base_url",
+     "is_local_or_private_ip",
+     "is_private_lan_hostname",
+@@ -40,10 +47,9 @@ _NAT64_LOCAL_PREFIX: IPv6Network = ipaddress.IPv6Network("64:ff9b:1::/48")
+ 
+ # Hard-denied network ranges protecting cloud metadata, link-local, reserved, and multicast
+ HARD_DENIED_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
+-    ipaddress.ip_network("169.254.0.0/16"),
++    *HARD_DENIED_METADATA_NETWORKS,
+     ipaddress.ip_network("fe80::/10"),
+     ipaddress.ip_network("100.64.0.0/10"),
+-    ipaddress.ip_network("fd00:ec2::254/128"),
+     ipaddress.ip_network("0.0.0.0/8"),
+     ipaddress.ip_network("::/128"),
+     ipaddress.ip_network("198.18.0.0/15"),
+@@ -124,7 +130,7 @@ def _unwrap_nat64_ip(ip: IPv4Address | IPv6Address) -> IPv4Address | None:
+ 
+ def is_hard_denied(ip: IPv4Address | IPv6Address) -> bool:
+     """Check if an IP address belongs to any unconditionally denied metadata/link-local network."""
+-    if any(ip in network for network in HARD_DENIED_NETWORKS):
++    if is_hard_denied_metadata_ip(ip) or any(ip in network for network in HARD_DENIED_NETWORKS):
+         return True
+ 
+     if isinstance(ip, ipaddress.IPv6Address):
+@@ -132,6 +138,14 @@ def is_hard_denied(ip: IPv4Address | IPv6Address) -> bool:
+             ip.ipv4_mapped in network for network in HARD_DENIED_NETWORKS
+         ):
+             return True
++        if ip.sixtofour is not None and any(
++            ip.sixtofour in network for network in HARD_DENIED_NETWORKS
++        ):
++            return True
++        if ip.teredo is not None and any(
++            addr in network for addr in ip.teredo for network in HARD_DENIED_NETWORKS
++        ):
++            return True
+         nat64_v4 = _unwrap_nat64_ip(ip)
+         if nat64_v4 is not None and (
+             ip in _NAT64_LOCAL_PREFIX
+@@ -227,7 +241,7 @@ def is_local_base_url(url: str | None) -> bool:
+         parsed = urllib.parse.urlsplit(trimmed)
+     except ValueError:
+         return False
+-    host = (parsed.hostname or "").strip("[]").lower()
++    host = (parsed.hostname or "").strip("[]").lower().rstrip(".")
+     if (
+         parsed.scheme.lower() not in ("http", "https")
+         or parsed.username is not None
+@@ -278,8 +292,9 @@ def _check_literal_ip(
+     host: str,
+     allowed_cidrs: Sequence[IPv4Network | IPv6Network] | None,
+ ) -> IPv4Address | IPv6Address | None:
++    cleaned = host.strip("[]").rstrip(".")
+     try:
+-        literal_ip = ipaddress.ip_address(host)
++        literal_ip = ipaddress.ip_address(cleaned)
+     except ValueError:
+         return None
+ 
+@@ -385,7 +400,7 @@ async def enforce_local_private_egress(
+         msg = "Air-gap egress denied: base_url must not contain userinfo"
+         raise EgressDeniedError(msg, code="AIR_GAP_EGRESS_DENIED")
+ 
+-    host = (parsed.hostname or "").strip("[]").lower()
++    host = (parsed.hostname or "").strip("[]").lower().rstrip(".")
+     if not host:
+         msg = "Air-gap egress denied: provider base_url lacks hostname"
+         raise EgressDeniedError(msg, code="AIR_GAP_EGRESS_DENIED")
+diff --git a/kanban/ai_config/service.py b/kanban/ai_config/service.py
+index 8cb9ba5d4..bd004721f 100644
+--- a/kanban/ai_config/service.py
++++ b/kanban/ai_config/service.py
+@@ -140,7 +140,7 @@ def build_ai_provider_aad(
+ 
+ 
+ def _validate_base_url_host(parsed: urllib.parse.SplitResult) -> None:
+-    host = (parsed.hostname or "").strip("[]").lower()
++    host = (parsed.hostname or "").strip("[]").lower().rstrip(".")
+     if not host:
+         msg = "base_url must contain a valid host"
+         raise AIConfigValidationError(msg)
+@@ -1416,7 +1416,7 @@ class AIProviderConfigService:
+ 
+         # 3. SSRF defense via resolve_and_pin and target reconstruction
+         parsed = urllib.parse.urlsplit(resolved_base_url)
+-        host = (parsed.hostname or "").strip("[]")
++        host = (parsed.hostname or "").strip("[]").rstrip(".")
+         is_https = parsed.scheme == "https"
+         scheme = "https" if is_https else "http"
+         default_port = 443 if is_https else 80
+diff --git a/kanban/tests/ai_config/test_service.py b/kanban/tests/ai_config/test_service.py
+index 04ff9db64..db893d75f 100644
+--- a/kanban/tests/ai_config/test_service.py
++++ b/kanban/tests/ai_config/test_service.py
+@@ -1765,3 +1765,225 @@ async def test_unwrap_and_probe_via_isolated_agent_runtime_pool(
+         assert getattr(ro_ctx, "_deny_all_projects", False) is True
+     finally:
+         await rt_engine.dispose()
++
++
++@pytest.mark.asyncio
++async def test_kan970_ollama_metadata_ssrf_and_net_guard_branches(  # noqa: C901, PLR0915
++    db_session: AsyncSession,
++    kek_provider: StaticKekProvider,
++) -> None:
++    """KAN-970: Unconditional metadata IP / NAT64 / 6to4 / Teredo blocking on ollama routes."""
++    from kanban.ai_config.net_guard import (  # noqa: PLC0415
++        LOCAL_AND_PRIVATE_CIDRS,
++        SSRFBlockedError,
++        _extract_ip,
++        enforce_local_private_egress,
++        is_hard_denied,
++        is_local_base_url,
++        is_local_or_private_ip,
++        is_private_lan_hostname,
++        resolve_and_pin,
++    )
++
++    await bootstrap_workspace_admin(db_session)
++    service = AIProviderConfigService(db_session, kek_provider)
++
++    metadata_ips = [
++        "169.254.169.254",
++        "100.100.100.200",
++        "fd00:ec2::254",
++        "64:ff9b:1::1",
++        "64:ff9b:1::a9fe:a9fe",
++        "168.63.129.16",
++        "::ffff:169.254.169.254",
++        "::ffff:168.63.129.16",
++        "::ffff:100.100.100.200",
++        "64:ff9b::169.254.169.254",
++        "64:ff9b::168.63.129.16",
++        "64:ff9b::10.0.0.1",
++        "2002:a9fe:a9fe::1",  # 6to4 -> 169.254.169.254
++        "2002:a83f:8110::1",  # 6to4 -> 168.63.129.16
++        "2002:6464:64c8::1",  # 6to4 -> 100.100.100.200
++        "2001:0000:4136:e378:8000:63bf:5601:5601",  # Teredo client -> 169.254.169.254
++        "2001:0000:4136:e378:8000:63bf:57c0:7eef",  # Teredo client -> 168.63.129.16
++    ]
++
++    with mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get:
++        for raw in metadata_ips:
++            ip = ipaddress.ip_address(raw)
++            assert is_hard_denied(ip) is True, raw
++            assert is_local_or_private_ip(ip) is False, raw
++            host_fmt = f"[{raw}]" if ":" in raw else raw
++            for scheme in ("http", "https"):
++                url = f"{scheme}://{host_fmt}:11434"
++                with pytest.raises(AIConfigValidationError):
++                    validate_base_url(url)
++                probe_res = await service.probe_provider(provider_kind="ollama", base_url=url)
++                assert probe_res["ok"] is False
++                assert probe_res["error_code"] == "INVALID_BASE_URL"
++
++        # Trailing-dot bypass closed on validate_base_url and probe_provider
++        for td_url in ("http://169.254.169.254.:11434", "https://168.63.129.16.:11434"):
++            with pytest.raises(AIConfigValidationError):
++                validate_base_url(td_url)
++            res_td = await service.probe_provider(provider_kind="ollama", base_url=td_url)
++            assert res_td["ok"] is False
++            assert res_td["error_code"] == "INVALID_BASE_URL"
++
++        # DNS rebinding to metadata IP blocked even over HTTPS on ollama
++        for rebind_ip in (
++            "169.254.169.254",
++            "100.100.100.200",
++            "fd00:ec2::254",
++            "64:ff9b:1::1",
++            "168.63.129.16",
++            "2002:a9fe:a9fe::1",
++        ):
++
++            async def _rebind(_host: str, _port: int, _ip: str = rebind_ip) -> list[str]:
++                return [_ip]
++
++            for scheme in ("http", "https"):
++                target = f"{scheme}://ollama.internal:11434"
++                res_rb = await service.probe_provider(
++                    provider_kind="ollama",
++                    base_url=target,
++                    resolver=_rebind,
++                )
++                assert res_rb["ok"] is False
++                assert res_rb["error_code"] == "OLLAMA_METADATA_DENIED"
++
++        # ZERO HTTP sockets opened across all SSRF probes
++        mock_get.assert_not_called()
++
++    # Additional net_guard coverage branches
++    assert is_hard_denied(ipaddress.ip_address("2002:6440:0001::1")) is True  # 6to4 -> 100.64.0.1
++    assert is_hard_denied(ipaddress.ip_address("2001:0000:4136:e378:8000:63bf:9bbf:fffe")) is True
++    assert is_hard_denied(ipaddress.ip_address("64:ff9b::192.168.1.1")) is True  # NAT64 -> RFC1918
++    assert is_local_or_private_ip(ipaddress.ip_address("192.168.1.5")) is True
++    assert is_local_or_private_ip(ipaddress.ip_address("::ffff:10.0.0.1")) is True
++    assert is_local_or_private_ip(ipaddress.ip_address("93.184.216.34")) is False
++
++    assert is_private_lan_hostname("localhost.") is True
++    assert is_private_lan_hostname("ollama.lan") is True
++    assert is_private_lan_hostname("2852039166") is False  # decimal integer IP
++    assert is_private_lan_hostname("0xa9fea9fe") is False  # hex integer IP
++    assert is_private_lan_hostname("0xzzzz") is True  # invalid hex falls back to DNS label
++    assert is_private_lan_hostname("0x") is True
++    assert is_private_lan_hostname("[::2") is False
++    assert is_private_lan_hostname("a..b") is False
++
++    assert is_local_base_url(None) is False
++    assert is_local_base_url("http://[::1") is False
++    assert is_local_base_url("ftp://127.0.0.1") is False
++    assert is_local_base_url("http://" + "user" + ":pass" + "@127.0.0.1:11434") is False
++    assert is_local_base_url("http://127.0.0.1:11434") is True
++    assert is_local_base_url("http://ollama.lan:11434") is True
++    assert is_local_base_url("http://168.63.129.16:11434") is False
++
++    assert _extract_ip(ipaddress.ip_address("10.0.0.1")) == ipaddress.ip_address("10.0.0.1")
++    assert _extract_ip("10.0.0.2") == ipaddress.ip_address("10.0.0.2")
++    assert _extract_ip((2, 1, 6, "", ("10.0.0.3", 80))) == ipaddress.ip_address("10.0.0.3")
++    with pytest.raises(ValueError, match="Unable to parse IP address"):
++        _extract_ip(12345)
++
++    # Literal IP + metadata + CIDR checks + default getaddrinfo + DNS timeout + empty response
++    with pytest.raises(EgressDeniedError) as e_meta:
++        await resolve_and_pin("168.63.129.16.", 11434, LOCAL_AND_PRIVATE_CIDRS)
++    assert e_meta.value.code == "OLLAMA_METADATA_DENIED"
++    with pytest.raises(EgressDeniedError) as e_cidr:
++        await resolve_and_pin("93.184.216.34", 11434, LOCAL_AND_PRIVATE_CIDRS)
++    assert e_cidr.value.code == "OLLAMA_CIDR_DENIED"
++
++    async def _fake_gai(_host: str, _port: int) -> list[tuple[object, ...]]:
++        return [(2, 1, 6, "", ("127.0.0.1", 11434))]
++
++    fake_loop = mock.MagicMock()
++    fake_loop.getaddrinfo = _fake_gai
++    with mock.patch("kanban.ai_config.net_guard.asyncio.get_running_loop", return_value=fake_loop):
++        assert (
++            str(await resolve_and_pin("local.lan", 11434, LOCAL_AND_PRIVATE_CIDRS)) == "127.0.0.1"
++        )
++
++    async def _empty_res(_h: str, _p: int) -> list[str]:
++        return []
++
++    with pytest.raises(EgressDeniedError) as e_empty:
++        await resolve_and_pin("empty.lan", 11434, LOCAL_AND_PRIVATE_CIDRS, resolver=_empty_res)
++    assert e_empty.value.code == "OLLAMA_CIDR_DENIED"
++
++    async def _pub_res(_h: str, _p: int) -> list[str]:
++        return ["93.184.216.34"]
++
++    with pytest.raises(EgressDeniedError) as e_pub:
++        await resolve_and_pin("pub.lan", 11434, LOCAL_AND_PRIVATE_CIDRS, resolver=_pub_res)
++    assert e_pub.value.code == "OLLAMA_CIDR_DENIED"
++
++    async def _slow_res(_h: str, _p: int) -> list[str]:
++        import asyncio  # noqa: PLC0415
++
++        await asyncio.sleep(3.0)
++        return ["127.0.0.1"]
++
++    with (
++        mock.patch("kanban.ai_config.net_guard._DNS_RESOLVE_TIMEOUT_SECONDS", 0.01),
++        pytest.raises(SSRFBlockedError) as e_to,
++    ):
++        await resolve_and_pin("slow.lan", 11434, LOCAL_AND_PRIVATE_CIDRS, resolver=_slow_res)
++    assert e_to.value.code == "SSRF_BLOCKED"
++
++    # enforce_local_private_egress edge branches
++    for bad in (
++        None,
++        "  ",
++        "http://[::1]:badport",
++        "ftp://127.0.0.1",
++        "http://" + "user" + ":pass" + "@127.0.0.1",
++        "http://:80",
++    ):
++        with pytest.raises(EgressDeniedError) as e_ag:
++            await enforce_local_private_egress(bad)
++        assert e_ag.value.code == "AIR_GAP_EGRESS_DENIED"
++    with pytest.raises(EgressDeniedError) as e_ag_meta:
++        await enforce_local_private_egress("http://168.63.129.16:11434")
++    assert e_ag_meta.value.code == "AIR_GAP_EGRESS_DENIED"
++    assert str(await enforce_local_private_egress("http://127.0.0.1:11434")) == "127.0.0.1"
++
++    # Additional service.py branch coverage (base_path, pinned IP, scrub helpers, include_projects)
++    from kanban.ai_config.service import (  # noqa: PLC0415
++        _default_base_url,
++        _scrub_probe_snippet,
++        _scrub_probe_text,
++        _validate_and_rebuild_base_path,
++        _validate_pinned_ip,
++    )
++
++    assert _default_base_url("ollama") == "http://127.0.0.1:11434"
++    assert _scrub_probe_text("", active_key="abcd+ef") == ""
++    assert _scrub_probe_text("err abcd%2Bef", active_key="abcd+ef") == "err [REDACTED:API_KEY]"
++    assert _scrub_probe_snippet("", active_key="abcd+ef") == ""
++    assert _validate_and_rebuild_base_path("/") == ""
++    for bad_path in ("/a%20b", "/a//b", "/" + "/".join(["s"] * 9), "/a/../b"):
++        with pytest.raises(AIConfigValidationError):
++            _validate_and_rebuild_base_path(bad_path)
++    for bad_pin in ("not-an-ip", 12345, "168.63.129.16"):
++        with pytest.raises(EgressDeniedError):
++            _validate_pinned_ip(bad_pin, "ollama.internal")
++    assert (await service.probe_provider("ollama", base_url="ftp://127.0.0.1"))[
++        "error_code"
++    ] == "INVALID_BASE_URL"
++    assert (await service.probe_provider("ollama", base_url="http://127.0.0.1:99999"))[
++        "error_code"
++    ] == "INVALID_BASE_URL"
++    assert (await service.probe_provider("ollama", base_url="http://127.0.0.1:11434/a/../b"))[
++        "error_code"
++    ] == "INVALID_BASE_URL"
++    assert (await service.probe_provider("ollama", base_url="http://127.0.0.1:badport"))[
++        "error_code"
++    ] == "INVALID_BASE_URL"
++    assert await service.list_configs(uuid.uuid4(), include_projects=False) == []
++    svc_nokek = AIProviderConfigService(db_session, None)
++    with pytest.raises(RuntimeError, match="No KEK provider"):
++        svc_nokek._unwrap_key_material(  # noqa: SLF001
++            uuid.uuid4(), uuid.uuid4(), "openai", b"w", b"n" * 12, b"d", "kid", None
++        )
