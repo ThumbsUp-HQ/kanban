@@ -8,8 +8,8 @@
 | :--- | :--- | :--- |
 | `kanban/web/src/features/board/useBoardRealtimeActivity.ts` | `L500-L618` | Hoisted `entriesRef`, `consumedSweepSeqRef`, idempotent `completeSweepEntry`, and single shared `setTimeout` reaper with unconditional unmount `clearTimeout` |
 | `kanban/web/src/features/board/useBoardRealtimeActivity.ts` | `L655-L760` | Bulk storm guard (`>8` cards / `250ms` + `resync_required`), self-echo suppression (`1500ms`), and lock-and-trailing-replay coalescing (`pendingNote`) |
-| `kanban/web/src/features/board/BoardCard.tsx` | `L275-L295`, `L390-L475` | Dual `animationend` flip guard (`kb-board-card-flip*` / `kb-card-arrive` / `kb-card-sweep*`), `.board-card-sweep-layer` (`z-index: 0`), zero `[style]` attrs |
-| `kanban/web/src/features/board/board.css` | `L920-L1079` | Option A 900ms GPU sweep (`kb-card-sweep-a`/`-b`), 260ms arrival settle (`kb-card-arrive`), solid `--surface-card` pill backing, `prefers-reduced-motion` static fallback |
+| `kanban/web/src/features/board/BoardCard.tsx` | `L318-L338`, `L432-L515` | Dual `animationend` flip guard (`kb-board-card-flip*` / `kb-card-arrive` / `kb-card-sweep*`), `.board-card-sweep-layer` (`z-index: 0`), zero `[style]` attrs |
+| `kanban/web/src/features/board/board.css` | `L907-L1103` | Option A 900ms GPU sweep (`kb-card-sweep-a`/`-b`), 260ms arrival settle (`kb-card-arrive`), solid `--surface-card` pill backing, `prefers-reduced-motion` static fallback |
 | `kanban/web/src/features/board/__tests__/useBoardRealtimeActivity.test.tsx` | `L53-L130` | Lock-and-trailing-replay exact sequence (`t=0/100/200/300/900ms`), highest-severity tint coalescing, idempotent unlock, and unmount cleanup |
 | `kanban/web/src/features/board/BoardView.test.tsx` | `L1193-L1265` | Live color wash sweep, micro-pill, and cross-column arrival without replaying after virtualized scroll |
 | `kanban/web/src/features/board/BoardCard.test.tsx` | `L679-L755` | Zero inline `[style]` attributes and dual `animationend` `animationName` routing (`kb-board-card-flip*`, `kb-card-arrive`, `kb-card-sweep*`) |

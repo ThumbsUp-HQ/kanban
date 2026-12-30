@@ -4,7 +4,7 @@ Ticket: **KAN-928** (`[DESIGN-AUDIT-05] Fix Board + Workflow contrast, WCAG AA p
 Branch: `feat/KAN-928`
 Specialist Reviews:
 - API Specialist (`docs/qa/KAN-928/api-specialist-review.md`): `N/A - UI-Only Ticket`
-- UI Specialist: pending coordinator review gate (screenshots ready in `docs/qa/KAN-928/screenshots/`)
+- UI Specialist (`docs/qa/KAN-928/ui-specialist-review.md`): **APPROVED** (screenshots ready in `docs/qa/KAN-928/screenshots/`)
 
 ## Turn-1 Primary Source Files
 
@@ -21,7 +21,7 @@ Specialist Reviews:
 | `docs/qa/KAN-928/build-check.txt` | `L1-L28` | Verbatim `tsc -b --noEmit`, `eslint` on touched files (`--max-warnings 0`), `vite build`, and `scripts.check_no_dashes --all` (`exit=0` each). |
 | `docs/qa/KAN-928/git-diff.patch` | `L1-L545` | Commit-scoped diff strictly against the 7 target files (`git diff main..HEAD -- . ':!docs/qa'`). |
 
-### Additional Proof Artifacts
+## Additional Proof Artifacts
 
 - `docs/qa/KAN-928/screenshots/01-board-1440x900-light.png` (Desktop `1440x900` Light: `+ Workflow` `17.74:1`, all 4 priority pills `>= 6.16:1`, Soft WIP `(WIP 3 / max 5)` calm tint vs Hard WIP edge)
 - `docs/qa/KAN-928/screenshots/02-board-1440x900-dark.png` (Desktop `1440x900` Dark: `+ Workflow` `16.98:1`, all 4 priority pills `>= 8.15:1`, Soft WIP calm tint vs Hard WIP edge)

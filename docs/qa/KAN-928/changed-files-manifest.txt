@@ -1,0 +1,17 @@
+673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-928/api-specialist-review.md
+1db9512561e16ad5f14ac9618a343a654d5e73a171a725767c433133645fc8e2  docs/qa/KAN-928/build-check.txt
+288b3d166a9ac98a8425a19fe4b384c0c5da6b34ccb9d6e1c349cc28d4522cc6  docs/qa/KAN-928/git-diff.patch
+0189329200cb85ddceb956fe696169cb32fc25bab612936c2b1bf72da04fe6e9  docs/qa/KAN-928/message-to-reality-checker.md
+c1bbd78f98f574bfe8be34aee7d201ebd36faee4b6bfd1076b022e70718f47bf  docs/qa/KAN-928/screenshots/01-board-1440x900-light.png
+dd499096b9af43bb86eeaea2ccfbb02e253b3aab0e880a6dd66bc1d2e4fe3b04  docs/qa/KAN-928/screenshots/02-board-1440x900-dark.png
+291b3e6b1cdef77531b769a46d0bd965caf9cba9438a2ac538666ee08e498730  docs/qa/KAN-928/screenshots/03-board-1024x768-tablet.png
+bda7c599c8b754c545aa8dcb8dd0977667f8e0be109f14076d5dd958d338c8f7  docs/qa/KAN-928/screenshots/04-board-390x844-mobile.png
+f60dfd964b853d609a18f6f7910443b4afd55bbfe4b187ba6bb0f20e4fe270f8  docs/qa/KAN-928/ui-specialist-review.md
+c28768a9550777c1760072b46d090e2338afcee9d537a7ea44acfc6e2018fc73  docs/qa/KAN-928/unit-test-results.txt
+121072a26c064b339a8a64b6dd2ef122a9277e3516d4cfe0c286ad465142ae98  kanban/web/src/features/board/BoardCard.test.tsx
+3e6ce29662eeb75ca5086182f58fcf717eade59c8d8a34bcbc8a068524aabd47  kanban/web/src/features/board/BoardCard.tsx
+279cf9fb5e141a7297fdc75c0441878babfd20316bb6b14f8d242bb3b1d86b8a  kanban/web/src/features/board/BoardColumn.test.tsx
+0bc87eebc06746223d00ce48233cc98f987a96e8e1e5d4ad8f41317522e1530d  kanban/web/src/features/board/BoardColumn.tsx
+ff252ed3a3999bb045a12a661e68a0372440be3987f034736119b7692b5d0952  kanban/web/src/features/board/board.css
+a428e38d3c6ee84a11cecdb9a99ad85669559b0b32c1b940d0d73579817fc0e3  kanban/web/src/styles/theme.css
+eb6cb0bee8c2a89609d8162b39d2ae51e1177e5290a56c919616feb6516bcfc1  kanban/web/src/styles/theme.test.ts
