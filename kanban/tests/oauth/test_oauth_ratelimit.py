@@ -331,7 +331,7 @@ async def test_device_valid_code_does_not_reset_ip_brute_force_bucket() -> None:
         cast("AsyncSession", sess_hit),
         raw_user_code=valid_code,
         principal_id=uuid.uuid4(),
-        workspace_id=uuid.uuid4(),
+        workspace_id=code_rec.workspace_id,
         approved=False,
         allowed_scopes=None,
         allowed_projects=None,
