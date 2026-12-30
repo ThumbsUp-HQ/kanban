@@ -1,0 +1,370 @@
+diff --git a/kanban/web/src/editor/MarkdownEditor.css b/kanban/web/src/editor/MarkdownEditor.css
+index 81403c0ec..7ff81fc12 100644
+--- a/kanban/web/src/editor/MarkdownEditor.css
++++ b/kanban/web/src/editor/MarkdownEditor.css
+@@ -319,12 +319,29 @@ pre.kb-code-block code {
+   gap: 4px;
+   padding: 4px 8px;
+   margin-bottom: 8px;
++  min-width: 0;
+   background-color: var(--bg-hover, rgba(255, 255, 255, 0.04));
+   border: 1px solid var(--border-subtle);
+   border-radius: 6px;
+   user-select: none;
+ }
+ 
++@media (max-width: 640px) {
++  .kb-editor__toolbar {
++    flex-wrap: nowrap;
++    overflow-x: auto;
++    gap: 2px;
++    padding: 4px;
++    min-width: 0;
++  }
++
++  .kb-editor__toolbar .kb-editor__tool-btn {
++    flex-shrink: 0;
++    min-width: 26px;
++    padding: 2px 4px;
++  }
++}
++
+ .kb-editor__tool-btn {
+   display: inline-flex;
+   align-items: center;
+diff --git a/kanban/web/src/features/stickies/StickiesGrid.css b/kanban/web/src/features/stickies/StickiesGrid.css
+index b6d65c157..6b56dc007 100644
+--- a/kanban/web/src/features/stickies/StickiesGrid.css
++++ b/kanban/web/src/features/stickies/StickiesGrid.css
+@@ -50,6 +50,7 @@
+ .stickies-grid {
+   display: grid;
+   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
++  align-items: start;
+   gap: var(--space-5, 20px);
+   width: 100%;
+   box-sizing: border-box;
+@@ -298,23 +299,65 @@
+ /* Editor Wrapper */
+ .sticky-card__editor-wrapper {
+   flex: 1 1 auto;
++  min-width: 0;
+   min-height: 140px;
+ }
+ 
+-.sticky-card .kb-markdown-editor {
++.sticky-card .kb-editor {
+   background: transparent;
+   border: none;
++  color: var(--sticky-fg, var(--fg-primary));
++  min-width: 0;
++}
++
++.sticky-card .kb-editor--compact {
++  padding: 0;
++}
++
++.sticky-card .kb-editor__toolbar {
++  flex-wrap: nowrap;
++  overflow-x: auto;
++  gap: 2px;
++  padding: 4px;
++  min-width: 0;
++  background-color: rgba(0, 0, 0, 0.06);
++  border-color: rgba(0, 0, 0, 0.12);
++}
++
++[data-theme="dark"] .sticky-card .kb-editor__toolbar {
++  background-color: rgba(255, 255, 255, 0.08);
++  border-color: rgba(255, 255, 255, 0.18);
++}
++
++.sticky-card .kb-editor__tool-btn {
++  flex-shrink: 0;
++  min-width: 26px;
++  padding: 2px 4px;
++  color: var(--sticky-fg, var(--fg-primary));
+ }
+ 
+-.sticky-card .kb-editor-surface {
++.sticky-card .kb-editor__surface {
+   background: transparent;
+   padding: 0;
+   min-height: 120px;
+   color: var(--sticky-fg, var(--fg-primary));
+ }
+ 
++.sticky-card .kb-editor__surface .ProseMirror,
++.sticky-card .ProseMirror {
++  min-height: 120px;
++  color: var(--sticky-fg, var(--fg-primary));
++}
++
++.sticky-card .kb-editor__raw {
++  background: transparent;
++  border: none;
++  padding: 0;
++  color: var(--sticky-fg, var(--fg-primary));
++}
++
+ .sticky-card textarea,
+-.sticky-card .kb-editor-surface p {
++.sticky-card .kb-editor__surface p {
+   color: var(--sticky-fg, var(--fg-primary));
+ }
+ 
+@@ -341,7 +384,7 @@
+ .sticky-promotion-banner__label {
+   font-size: var(--text-xs, 0.75rem);
+   font-weight: 600;
+-  color: var(--fg-primary);
++  color: var(--sticky-fg, var(--fg-primary));
+ }
+ 
+ .sticky-promotion-banner__actions {
+@@ -372,13 +415,17 @@
+   align-items: center;
+   padding: 4px 8px;
+   font-size: var(--text-xs, 0.75rem);
+-  color: var(--fg-muted, #64748b);
++  color: var(--sticky-fg, var(--fg-primary));
+   background: none;
+   border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.15));
+   border-radius: var(--radius-sm, 4px);
+   cursor: pointer;
+ }
+ 
++[data-theme="dark"] .sticky-promotion-banner__snooze-btn {
++  border-color: rgba(255, 255, 255, 0.32);
++}
++
+ .sticky-promotion-banner__snooze-btn:hover {
+   background-color: rgba(0, 0, 0, 0.05);
+ }
+diff --git a/kanban/web/src/features/stickies/StickiesGrid.test.tsx b/kanban/web/src/features/stickies/StickiesGrid.test.tsx
+index b548d0664..5a1232e29 100644
+--- a/kanban/web/src/features/stickies/StickiesGrid.test.tsx
++++ b/kanban/web/src/features/stickies/StickiesGrid.test.tsx
+@@ -2,6 +2,8 @@
+  * Unit Tests for StickiesGrid Component (KB-P3-51, S8.1, S8.2).
+  */
+ 
++import fs from 'node:fs';
++import path from 'node:path';
+ import React from 'react';
+ import { describe, it, expect, vi } from 'vitest';
+ import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
+@@ -172,4 +174,53 @@ describe('StickiesGrid', () => {
+       expect(announcement.textContent).toContain('Promoted sticky to Doc');
+     });
+   });
++
++  it('prevents vertical card stretching via align-items: start while preserving DOM tab order', () => {
++    const css = fs.readFileSync(path.resolve(__dirname, 'StickiesGrid.css'), 'utf-8');
++    const gridRuleMatch = /\.stickies-grid\s*\{([^}]*)\}/.exec(css);
++    expect(gridRuleMatch).not.toBeNull();
++    expect(gridRuleMatch?.[1]).toContain('align-items: start;');
++
++    const baseSticky = mockStickies[0];
++    const promotedStub = mockStickies[1];
++    if (!baseSticky || !promotedStub) {
++      throw new Error('Expected mockStickies fixtures to be defined');
++    }
++
++    const tallAndShort: StickyItem[] = [
++      {
++        ...baseSticky,
++        id: 's-short',
++        body_markdown: 'Short note',
++      },
++      {
++        ...baseSticky,
++        id: 's-tall',
++        body_markdown: '# Tall spec\n\n' + 'Line of content\n'.repeat(30),
++        color_token: 'mint',
++        sort_rank: '1',
++      },
++      promotedStub,
++    ];
++
++    render(
++      <StickiesGrid
++        stickies={tallAndShort}
++        projectKey="KAN"
++        onUpdateSticky={vi.fn()}
++        onDeleteSticky={vi.fn()}
++        onPromoteSticky={vi.fn()}
++        onUnarchiveCopy={vi.fn()}
++      />,
++    );
++
++    const grid = screen.getByTestId('stickies-grid');
++    expect(grid.getAttribute('style')).toBeNull();
++    const childIds = Array.from(grid.children).map((el) => el.getAttribute('data-testid'));
++    expect(childIds).toEqual([
++      'sticky-card-s-short',
++      'sticky-card-s-tall',
++      'promoted-sticky-stub-s-2',
++    ]);
++  });
+ });
+diff --git a/kanban/web/src/features/stickies/StickyCard.test.tsx b/kanban/web/src/features/stickies/StickyCard.test.tsx
+index 0a3f87a30..1f565c7e0 100644
+--- a/kanban/web/src/features/stickies/StickyCard.test.tsx
++++ b/kanban/web/src/features/stickies/StickyCard.test.tsx
+@@ -2,6 +2,8 @@
+  * Unit Tests for StickyCard Component (KB-P3-51, S8.1, S8.2).
+  */
+ 
++import fs from 'node:fs';
++import path from 'node:path';
+ import React from 'react';
+ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+ import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
+@@ -529,4 +531,84 @@ describe('StickyCard', () => {
+       vi.useFakeTimers();
+     }
+   });
++
++  it('targets real .kb-editor and .kb-editor__surface selectors with seamless surface and single-line toolbar', () => {
++    const stickiesCss = fs.readFileSync(path.resolve(__dirname, 'StickiesGrid.css'), 'utf-8');
++    const editorCss = fs.readFileSync(path.resolve(__dirname, '../../editor/MarkdownEditor.css'), 'utf-8');
++
++    // Stale selectors removed
++    expect(stickiesCss).not.toContain('.kb-markdown-editor');
++    expect(stickiesCss).not.toContain('.kb-editor-surface');
++
++    // Real seamless editor selectors present
++    const editorRule = /\.sticky-card \.kb-editor\s*\{([^}]*)\}/.exec(stickiesCss);
++    expect(editorRule).not.toBeNull();
++    expect(editorRule?.[1]).toContain('background: transparent;');
++    expect(editorRule?.[1]).toContain('border: none;');
++    expect(editorRule?.[1]).toContain('min-width: 0;');
++
++    const surfaceRule = /\.sticky-card \.kb-editor__surface\s*\{([^}]*)\}/.exec(stickiesCss);
++    expect(surfaceRule).not.toBeNull();
++    expect(surfaceRule?.[1]).toContain('background: transparent;');
++    expect(surfaceRule?.[1]).toContain('padding: 0;');
++
++    const proseMirrorRule = /\.sticky-card \.ProseMirror\s*\{([^}]*)\}/.exec(stickiesCss);
++    expect(proseMirrorRule).not.toBeNull();
++    expect(proseMirrorRule?.[1]).toContain('color: var(--sticky-fg, var(--fg-primary));');
++
++    const rawRule = /\.sticky-card \.kb-editor__raw\s*\{([^}]*)\}/.exec(stickiesCss);
++    expect(rawRule).not.toBeNull();
++    expect(rawRule?.[1]).toContain('background: transparent;');
++    expect(rawRule?.[1]).toContain('border: none;');
++    expect(rawRule?.[1]).toContain('color: var(--sticky-fg, var(--fg-primary));');
++
++    // Single-line compact toolbar inside .sticky-card
++    const stickyToolbarRule = /\.sticky-card \.kb-editor__toolbar\s*\{([^}]*)\}/.exec(stickiesCss);
++    expect(stickyToolbarRule).not.toBeNull();
++    expect(stickyToolbarRule?.[1]).toContain('flex-wrap: nowrap;');
++    expect(stickyToolbarRule?.[1]).toContain('overflow-x: auto;');
++    expect(stickyToolbarRule?.[1]).toContain('gap: 2px;');
++    expect(stickyToolbarRule?.[1]).toContain('min-width: 0;');
++
++    const stickyToolBtnRule = /\.sticky-card \.kb-editor__tool-btn\s*\{([^}]*)\}/.exec(stickiesCss);
++    expect(stickyToolBtnRule).not.toBeNull();
++    expect(stickyToolBtnRule?.[1]).toContain('flex-shrink: 0;');
++    expect(stickyToolBtnRule?.[1]).toContain('color: var(--sticky-fg, var(--fg-primary));');
++
++    // Mobile compact width toolbar rule in MarkdownEditor.css
++    const mobileBlock = /@media\s*\(max-width:\s*640px\)\s*\{\s*\.kb-editor__toolbar\s*\{([^}]*)\}/.exec(editorCss);
++    expect(mobileBlock).not.toBeNull();
++    expect(mobileBlock?.[1]).toContain('flex-wrap: nowrap;');
++    expect(mobileBlock?.[1]).toContain('overflow-x: auto;');
++    expect(mobileBlock?.[1]).toContain('gap: 2px;');
++    expect(mobileBlock?.[1]).toContain('min-width: 0;');
++
++    // Verify DOM matches selectors with zero inline styles and 8 toolbar buttons
++    const { container } = render(
++      <StickyCard
++        sticky={baseSticky}
++        onUpdate={vi.fn()}
++        onDelete={vi.fn()}
++        onPromote={vi.fn()}
++      />,
++    );
++
++    const card = screen.getByTestId('sticky-card-sticky-1');
++    const editor = container.querySelector('.sticky-card .kb-editor');
++    const surface = container.querySelector('.sticky-card .kb-editor__surface');
++    const toolbar = container.querySelector('.sticky-card .kb-editor__toolbar');
++    const toolButtons = toolbar?.querySelectorAll('.kb-editor__tool-btn') ?? [];
++
++    expect(card.getAttribute('style')).toBeNull();
++    expect(editor).not.toBeNull();
++    expect(editor?.getAttribute('style')).toBeNull();
++    expect(surface).not.toBeNull();
++    expect(surface?.getAttribute('style')).toBeNull();
++    expect(toolbar).not.toBeNull();
++    expect(toolbar?.getAttribute('style')).toBeNull();
++    expect(toolButtons).toHaveLength(8);
++    toolButtons.forEach((btn) => {
++      expect(btn.getAttribute('style')).toBeNull();
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/stickies/StickyPromotionBanner.test.tsx b/kanban/web/src/features/stickies/StickyPromotionBanner.test.tsx
+index 994074da7..54d0dd784 100644
+--- a/kanban/web/src/features/stickies/StickyPromotionBanner.test.tsx
++++ b/kanban/web/src/features/stickies/StickyPromotionBanner.test.tsx
+@@ -2,6 +2,8 @@
+  * Unit Tests for StickyPromotionBanner (KB-P3-51, S8.2).
+  */
+ 
++import fs from 'node:fs';
++import path from 'node:path';
+ import React from 'react';
+ import { describe, it, expect, vi } from 'vitest';
+ import { render, screen, fireEvent } from '@testing-library/react';
+@@ -65,4 +67,48 @@ describe('StickyPromotionBanner', () => {
+     const snoozeBtn = screen.getByRole('button', { name: 'Snooze promotion' });
+     expect(snoozeBtn.hasAttribute('disabled')).toBe(true);
+   });
++
++  it('uses var(--sticky-fg) on Snooze button for WCAG AA contrast on dark Amber without inline styles', () => {
++    const css = fs.readFileSync(path.resolve(__dirname, 'StickiesGrid.css'), 'utf-8');
++    const labelRuleMatch = /\.sticky-promotion-banner__label\s*\{([^}]*)\}/.exec(css);
++    expect(labelRuleMatch).not.toBeNull();
++    expect(labelRuleMatch?.[1] ?? '').toContain('color: var(--sticky-fg, var(--fg-primary));');
++
++    const snoozeRuleMatch = /\.sticky-promotion-banner__snooze-btn\s*\{([^}]*)\}/.exec(css);
++    expect(snoozeRuleMatch).not.toBeNull();
++    const snoozeBody = snoozeRuleMatch?.[1] ?? '';
++    expect(snoozeBody).toContain('color: var(--sticky-fg, var(--fg-primary));');
++    expect(snoozeBody).not.toContain('var(--fg-muted');
++
++    // Verify WCAG 2.2 AA contrast >= 4.5:1 on both dark (#78350f) and light (#fef3c7) Amber
++    // including the rgba(0, 0, 0, 0.06) banner overlay tint.
++    const toLinear = (channel: number): number => {
++      const s = channel / 255;
++      return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
++    };
++    const relLum = (rgb: [number, number, number]): number =>
++      0.2126 * toLinear(rgb[0]) + 0.7152 * toLinear(rgb[1]) + 0.0722 * toLinear(rgb[2]);
++    const contrast = (fg: [number, number, number], bg: [number, number, number]): number => {
++      const l1 = relLum(fg);
++      const l2 = relLum(bg);
++      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
++    };
++    const darkAmberBannerBg: [number, number, number] = [120 * 0.94, 53 * 0.94, 15 * 0.94];
++    const lightAmberBannerBg: [number, number, number] = [254 * 0.94, 243 * 0.94, 199 * 0.94];
++    expect(contrast([249, 250, 251], darkAmberBannerBg)).toBeGreaterThanOrEqual(4.5);
++    expect(contrast([15, 23, 42], lightAmberBannerBg)).toBeGreaterThanOrEqual(4.5);
++
++    render(
++      <StickyPromotionBanner
++        reasons={['650 chars (> 600)']}
++        onPromote={vi.fn()}
++        onSnooze={vi.fn()}
++      />,
++    );
++
++    const banner = screen.getByTestId('sticky-promotion-banner');
++    const snoozeBtn = screen.getByTestId('snooze-promotion-btn');
++    expect(banner.getAttribute('style')).toBeNull();
++    expect(snoozeBtn.getAttribute('style')).toBeNull();
++  });
+ });

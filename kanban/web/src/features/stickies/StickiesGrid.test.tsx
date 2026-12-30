@@ -2,6 +2,8 @@
  * Unit Tests for StickiesGrid Component (KB-P3-51, S8.1, S8.2).
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
@@ -171,5 +173,54 @@ describe('StickiesGrid', () => {
     await waitFor(() => {
       expect(announcement.textContent).toContain('Promoted sticky to Doc');
     });
+  });
+
+  it('prevents vertical card stretching via align-items: start while preserving DOM tab order', () => {
+    const css = fs.readFileSync(path.resolve(__dirname, 'StickiesGrid.css'), 'utf-8');
+    const gridRuleMatch = /\.stickies-grid\s*\{([^}]*)\}/.exec(css);
+    expect(gridRuleMatch).not.toBeNull();
+    expect(gridRuleMatch?.[1]).toContain('align-items: start;');
+
+    const baseSticky = mockStickies[0];
+    const promotedStub = mockStickies[1];
+    if (!baseSticky || !promotedStub) {
+      throw new Error('Expected mockStickies fixtures to be defined');
+    }
+
+    const tallAndShort: StickyItem[] = [
+      {
+        ...baseSticky,
+        id: 's-short',
+        body_markdown: 'Short note',
+      },
+      {
+        ...baseSticky,
+        id: 's-tall',
+        body_markdown: '# Tall spec\n\n' + 'Line of content\n'.repeat(30),
+        color_token: 'mint',
+        sort_rank: '1',
+      },
+      promotedStub,
+    ];
+
+    render(
+      <StickiesGrid
+        stickies={tallAndShort}
+        projectKey="KAN"
+        onUpdateSticky={vi.fn()}
+        onDeleteSticky={vi.fn()}
+        onPromoteSticky={vi.fn()}
+        onUnarchiveCopy={vi.fn()}
+      />,
+    );
+
+    const grid = screen.getByTestId('stickies-grid');
+    expect(grid.getAttribute('style')).toBeNull();
+    const childIds = Array.from(grid.children).map((el) => el.getAttribute('data-testid'));
+    expect(childIds).toEqual([
+      'sticky-card-s-short',
+      'sticky-card-s-tall',
+      'promoted-sticky-stub-s-2',
+    ]);
   });
 });

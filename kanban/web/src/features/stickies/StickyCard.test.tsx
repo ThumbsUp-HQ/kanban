@@ -2,6 +2,8 @@
  * Unit Tests for StickyCard Component (KB-P3-51, S8.1, S8.2).
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
@@ -528,5 +530,85 @@ describe('StickyCard', () => {
     } finally {
       vi.useFakeTimers();
     }
+  });
+
+  it('targets real .kb-editor and .kb-editor__surface selectors with seamless surface and single-line toolbar', () => {
+    const stickiesCss = fs.readFileSync(path.resolve(__dirname, 'StickiesGrid.css'), 'utf-8');
+    const editorCss = fs.readFileSync(path.resolve(__dirname, '../../editor/MarkdownEditor.css'), 'utf-8');
+
+    // Stale selectors removed
+    expect(stickiesCss).not.toContain('.kb-markdown-editor');
+    expect(stickiesCss).not.toContain('.kb-editor-surface');
+
+    // Real seamless editor selectors present
+    const editorRule = /\.sticky-card \.kb-editor\s*\{([^}]*)\}/.exec(stickiesCss);
+    expect(editorRule).not.toBeNull();
+    expect(editorRule?.[1]).toContain('background: transparent;');
+    expect(editorRule?.[1]).toContain('border: none;');
+    expect(editorRule?.[1]).toContain('min-width: 0;');
+
+    const surfaceRule = /\.sticky-card \.kb-editor__surface\s*\{([^}]*)\}/.exec(stickiesCss);
+    expect(surfaceRule).not.toBeNull();
+    expect(surfaceRule?.[1]).toContain('background: transparent;');
+    expect(surfaceRule?.[1]).toContain('padding: 0;');
+
+    const proseMirrorRule = /\.sticky-card \.ProseMirror\s*\{([^}]*)\}/.exec(stickiesCss);
+    expect(proseMirrorRule).not.toBeNull();
+    expect(proseMirrorRule?.[1]).toContain('color: var(--sticky-fg, var(--fg-primary));');
+
+    const rawRule = /\.sticky-card \.kb-editor__raw\s*\{([^}]*)\}/.exec(stickiesCss);
+    expect(rawRule).not.toBeNull();
+    expect(rawRule?.[1]).toContain('background: transparent;');
+    expect(rawRule?.[1]).toContain('border: none;');
+    expect(rawRule?.[1]).toContain('color: var(--sticky-fg, var(--fg-primary));');
+
+    // Single-line compact toolbar inside .sticky-card
+    const stickyToolbarRule = /\.sticky-card \.kb-editor__toolbar\s*\{([^}]*)\}/.exec(stickiesCss);
+    expect(stickyToolbarRule).not.toBeNull();
+    expect(stickyToolbarRule?.[1]).toContain('flex-wrap: nowrap;');
+    expect(stickyToolbarRule?.[1]).toContain('overflow-x: auto;');
+    expect(stickyToolbarRule?.[1]).toContain('gap: 2px;');
+    expect(stickyToolbarRule?.[1]).toContain('min-width: 0;');
+
+    const stickyToolBtnRule = /\.sticky-card \.kb-editor__tool-btn\s*\{([^}]*)\}/.exec(stickiesCss);
+    expect(stickyToolBtnRule).not.toBeNull();
+    expect(stickyToolBtnRule?.[1]).toContain('flex-shrink: 0;');
+    expect(stickyToolBtnRule?.[1]).toContain('color: var(--sticky-fg, var(--fg-primary));');
+
+    // Mobile compact width toolbar rule in MarkdownEditor.css
+    const mobileBlock = /@media\s*\(max-width:\s*640px\)\s*\{\s*\.kb-editor__toolbar\s*\{([^}]*)\}/.exec(editorCss);
+    expect(mobileBlock).not.toBeNull();
+    expect(mobileBlock?.[1]).toContain('flex-wrap: nowrap;');
+    expect(mobileBlock?.[1]).toContain('overflow-x: auto;');
+    expect(mobileBlock?.[1]).toContain('gap: 2px;');
+    expect(mobileBlock?.[1]).toContain('min-width: 0;');
+
+    // Verify DOM matches selectors with zero inline styles and 8 toolbar buttons
+    const { container } = render(
+      <StickyCard
+        sticky={baseSticky}
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        onPromote={vi.fn()}
+      />,
+    );
+
+    const card = screen.getByTestId('sticky-card-sticky-1');
+    const editor = container.querySelector('.sticky-card .kb-editor');
+    const surface = container.querySelector('.sticky-card .kb-editor__surface');
+    const toolbar = container.querySelector('.sticky-card .kb-editor__toolbar');
+    const toolButtons = toolbar?.querySelectorAll('.kb-editor__tool-btn') ?? [];
+
+    expect(card.getAttribute('style')).toBeNull();
+    expect(editor).not.toBeNull();
+    expect(editor?.getAttribute('style')).toBeNull();
+    expect(surface).not.toBeNull();
+    expect(surface?.getAttribute('style')).toBeNull();
+    expect(toolbar).not.toBeNull();
+    expect(toolbar?.getAttribute('style')).toBeNull();
+    expect(toolButtons).toHaveLength(8);
+    toolButtons.forEach((btn) => {
+      expect(btn.getAttribute('style')).toBeNull();
+    });
   });
 });
