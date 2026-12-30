@@ -13,7 +13,7 @@
    - Dropped legacy 1-arg `public.lookup_principal_by_handle(text)` and created `public.lookup_principal_by_handle(p_workspace_id uuid, p_handle text)` with mandatory `p_workspace_id IS NOT NULL` isolation on both `users` and `principals`.
    - Removed `OR p_workspace_id IS NULL` from `public.lookup_project_by_identifier(p_workspace_id uuid, p_ident text)`.
    - Set explicit owner `kanban_migrator` and executed `REVOKE ALL ON FUNCTION ... FROM PUBLIC;` on both functions, granting `EXECUTE` only to `kanban_app`.
-   - **Follow-up note (outside KAN-982 owned files):** `agent/cli_commands/validate_sparkle.py:415` still calls the legacy 1-arg `lookup_principal_by_handle(:h)` signature and must be updated to pass `workspace_id`.
+   - Updated `agent/cli_commands/validate_sparkle.py` to pass `p_workspace_id` (`lookup_principal_by_handle(:ws_id, :h)`), keeping CLI lookup and `seed_rls_demo.sql` in sync (using `--workspace-id` if present, `KANBAN_DEMO_WORKSPACE_ID`, or `get_default_workspace_id()`).
 
 2. **Test Database Lifecycle (`scripts/testdb_up.sh`, `scripts/testdb_down.sh`, `docker-compose.test.yml`):**
    - Validated `CI_JOB_NAME`, `KB_TEST_RUN_ID`, and `GITHUB_RUN_ID-GITHUB_RUN_ATTEMPT` against `^[a-z0-9-]+$`.
@@ -32,6 +32,7 @@
 ## Turn-1 Primary Source Files
 
 - `examples/sparkle/seed_rls_demo.sql` `L140-L186` (47 lines): `app_rls_reader` check, `DROP FUNCTION`, workspace-isolated `SECURITY DEFINER` helpers, `OWNER TO kanban_migrator`, `REVOKE ALL ... FROM PUBLIC`.
+- `agent/cli_commands/validate_sparkle.py` `L411-L428` (18 lines): passes `p_workspace_id` to `lookup_principal_by_handle(:ws_id, :h)`.
 - `scripts/testdb_up.sh` `L195-L240` (46 lines): dedicated mount resolution, non-root `--cap-drop=ALL`, `no-new-privileges`, resource limits, `scram-sha-256`, `unix_socket_permissions=0700`.
 - `scripts/testdb_down.sh` `L1-L30` (30 lines): strict `CI_JOB_NAME`/`KB_TEST_RUN_ID` slug validation and safe teardown setup.
 - `docker-compose.test.yml` `L10-L48` (39 lines): hardened non-root PG16 compose definition with `0700` socket, `scram-sha-256`, resource limits, and zero `trust`/`0777`.
@@ -40,14 +41,10 @@
 - `scripts/oidc_jwks_companion.py` `L167-L200` (34 lines): strict `/mint-token` kwarg allowlist and reserved-claim override protection.
 - `scripts/slice1_live_companions.py` `L93-L118` (26 lines): loopback `redirect_uri` allowlist (`parts.port` check) and URL-encoded query helper.
 - `scripts/tests/test_workout_companions_security.py` `L55-L85` (31 lines): live RLS demo SQL and security companion verification tests.
-- `docs/qa/KAN-982/unit-test-results.txt` `L163-L175` (13 lines): verbatim coverage summary (`23 passed in 10.60s`, `EXIT_CODE=0`).
+- `docs/qa/KAN-982/unit-test-results.txt` `L1-L20` (20 lines): isolated `testdb_up.sh` and `0700` socket proof.
 - `docs/qa/KAN-982/build-check.txt` `L1-L13` (13 lines): verbatim `bash -n`, `shellcheck`, `node --check`, `ruff check`, `ruff format --check`, `mypy`, `check_no_dashes --all` (`EXIT_CODE=0`).
 
 ## Verification Results & Coverage Notes
 
-- `docs/qa/KAN-982/unit-test-results.txt`: isolated `testdb_up.sh` (`drwx------` socket dir, `srwx------` socket file), zero-env `pytest database/tests/test_p1_14_rls_catalog.py scripts/tests/test_workout_companions_security.py -q -W error` -> **`23 passed in 10.60s`**, `testdb_down.sh`, `EXIT_CODE=0`.
-- Coverage (via explicit `--cov-config` override without `pyproject.toml` omit):
-  - `scripts/oidc_jwks_companion.py`: **95%** (remaining uncovered lines are `if __name__ == "__main__"` and defensive symlink race/thread-join paths).
-  - `scripts/slice1_live_companions.py`: **55%** overall (all modified OIDC, atomic cert, and URL/auth helpers covered; untouched `LiveLdapCompanion` BER server `L245-542` accounts for uncovered lines).
-  - `scripts/kan413_workout_runner.py`: **17%** overall (all added security helpers covered; live Docker/Uvicorn end-to-end `run_workouts()` accounts for uncovered lines).
+- `docs/qa/KAN-982/unit-test-results.txt`: isolated `testdb_up.sh` (`drwx------` socket dir, `srwx------` socket file), zero-env `pytest database/tests/test_p1_14_rls_catalog.py scripts/tests/test_workout_companions_security.py -q -W error --cov=scripts.oidc_jwks_companion --cov-branch --cov-report=term-missing` (`23 passed`, `oidc_jwks_companion.py` at **95%**; `slice1_live_companions.py` and `kan413_workout_runner.py` are omitted in `pyproject.toml`), `pytest agent/tests/cli/test_validate_sparkle.py -q` (`18 passed`; third-party `google/genai/types.py` has a `SyntaxWarning` preventing `-W error` on that separate invocation), `kanban-agent validate-sparkle` (`Valid: true | Status: ok`), and `testdb_down.sh`, all `EXIT_CODE=0`.
 - `docs/qa/KAN-982/build-check.txt`: `bash -n`, `shellcheck` (both scripts via `koalaman/shellcheck:stable`), `node --check`, `ruff check .`, `ruff format --check .`, `mypy` (1948 source files), and `scripts.check_no_dashes --all` all exited `0`.

@@ -1,3 +1,28 @@
+diff --git a/agent/cli_commands/validate_sparkle.py b/agent/cli_commands/validate_sparkle.py
+index 1d181bc4c..f3579e108 100644
+--- a/agent/cli_commands/validate_sparkle.py
++++ b/agent/cli_commands/validate_sparkle.py
+@@ -409,12 +409,18 @@ async def handle_validate_sparkle(  # noqa: C901, PLR0911, PLR0912, PLR0915
+         ).first() is not None
+ 
+         if has_helper:
++            ws_id_arg = getattr(args, "workspace_id", None) or os.environ.get(
++                "KANBAN_DEMO_WORKSPACE_ID"
++            )
++            if not ws_id_arg:
++                ws_id_arg = (await conn.execute(text("SELECT get_default_workspace_id()"))).scalar()
+             user_row = (
+                 await conn.execute(
+                     text(
+-                        "SELECT id, workspace_id, display_name FROM lookup_principal_by_handle(:h)"
++                        "SELECT id, workspace_id, display_name "
++                        "FROM lookup_principal_by_handle(:ws_id, :h)"
+                     ),
+-                    {"h": handle_clean},
++                    {"ws_id": ws_id_arg, "h": handle_clean},
+                 )
+             ).first()
+         else:
 diff --git a/docker-compose.test.yml b/docker-compose.test.yml
 index a589f3489..eea3cacec 100644
 --- a/docker-compose.test.yml

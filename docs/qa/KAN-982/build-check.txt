@@ -5,7 +5,7 @@ $ node --check scripts/capture_kan413_screenshots.mjs
 $ uv run --no-sync ruff check .
 All checks passed!
 $ uv run --no-sync ruff format --check .
-4950 files already formatted
+4952 files already formatted
 $ uv run --no-sync mypy
 Success: no issues found in 1948 source files
 $ uv run --no-sync python -m scripts.check_no_dashes --all
