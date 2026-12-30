@@ -13,7 +13,7 @@
   - `docs/workouts/slice-4-ops-backups-imports/01-audit-and-cuts.md` (Phase 1 Audit & Dispositions)
   - `docs/workouts/slice-4-ops-backups-imports/02-implemented-changes.md` (Phase 2 Implementations)
 - **Strict Verification Invariants:**
-  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against an isolated local standalone Docker container (`kanban-s4-workout-qa`, volume `kanban_s4_workout_qa_vol`) bound to port `18923:8080`. No requests were routed to `192.168.1.101` or `k.hackedyour.info`.
+  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against an isolated local standalone Docker container (`kanban-s4-workout-qa`, volume `kanban_s4_workout_qa_vol`) bound to port `18923:8080`. No requests were routed to `<LAN_IP>` or `<PREPROD_FQDN>`.
   - **Zero-Mock Playwright Evidence:** All 24 captured screenshots were driven by real Playwright Chromium against the live running container (`http://127.0.0.1:18923`) with zero `page.route` or API mock interventions.
   - **Zero Unicode Dashes:** Plain ASCII hyphens only. Verified by `python3 scripts/check_no_dashes.py --all` exiting with status code 0.
   - **Secret Sanitization:** All credentials, tokens, cookies, and encryption keys scrubbed through `kanban.security.scrubber.scrub_text`.

@@ -367,7 +367,7 @@ The following prerequisites, environment configurations, and test fixtures are r
    - Local Ollama instance (`http://localhost:11434`) or Gemini test API key configured to test Agent-based workflow transition hooks without incurring third-party network costs.
 
 ### 5.4 Safety Guard on Protected Pre-Production Instance
-- **Strict Non-Destructive Guard:** Do NOT alter configuration, mutate projects, or execute destructive testing on `https://k.hackedyour.info` / `192.168.1.101`. All workouts run in isolated local containers.
+- **Strict Non-Destructive Guard:** Do NOT alter configuration, mutate projects, or execute destructive testing on `https://<PREPROD_FQDN>` / `<LAN_IP>`. All workouts run in isolated local containers.
 
 ---
 

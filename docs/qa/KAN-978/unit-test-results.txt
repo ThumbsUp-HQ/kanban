@@ -1,0 +1,16 @@
+=== Expanded Regex Sweep: docs/workouts/slice-1..5/* & docs/qa/*/workout-transcript.txt (excl KAN-9*) ===
+SCANNED_FILES=26
+TOTAL_HITS=0
+REGEX_SWEEP_EXIT=0
+
+=== JSON Validation: docs/workouts/slice-*/workout-results.json ===
+docs/workouts/slice-1-auth-rbac/workout-results.json JSON_TOOL_EXIT=0
+
+=== Secret Scan Gate (--staged) ===
+SECRET GATE PASSED (staged diff): 0 un-allowlisted secrets detected.
+SECRET_SCAN_STAGED_EXIT=0
+
+=== Scrubber Reference Tests (KAN-963 baseline) ===
+.......................                                                  [100%]
+23 passed in 0.37s
+PYTEST_SCRUBBER_EXIT=0

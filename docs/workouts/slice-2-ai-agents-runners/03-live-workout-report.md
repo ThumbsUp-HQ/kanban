@@ -12,7 +12,7 @@
   - `docs/workouts/slice-2-ai-agents-runners/02-implemented-changes.md`
   - `docs/workouts/slice-4-ops-backups-imports/03-live-workout-report.md` (Reference Grade-A template)
 - **Strict Verification Invariants:**
-  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against an isolated local PostgreSQL container (`kan413-pg-test-1`), local companion fixture HTTP server (`127.0.0.1:11435`), and dedicated local Kanban HTTP server (`127.0.0.1:18413`). Zero requests routed to `192.168.1.101`, `inferrence1`, or `k.hackedyour.info`.
+  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against an isolated local PostgreSQL container (`kan413-pg-test-1`), local companion fixture HTTP server (`127.0.0.1:11435`), and dedicated local Kanban HTTP server (`127.0.0.1:18413`). Zero requests routed to `<LAN_IP>`, `<HOST>`, or `<PREPROD_FQDN>`.
   - **Zero-Mock Playwright Evidence:** All 22 captured multi-viewport screenshots were driven by real Playwright Chromium against the live running server (`http://127.0.0.1:18413`) with zero `page.route` or API mock interventions.
   - **Zero Password Inputs in DOM:** Enforced invariant of 0 `input[type="password"]` elements in the AI provider drawer DOM.
   - **Zero Unicode Dashes:** Plain ASCII hyphens only. Verified by `python3 scripts/check_no_dashes.py --all` exiting with status code 0.

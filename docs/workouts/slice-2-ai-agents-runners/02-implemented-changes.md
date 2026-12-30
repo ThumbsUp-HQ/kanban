@@ -184,7 +184,7 @@ All PNGs stored in `docs/qa/KAN-412/screenshots/` and visually verified.
 This plan defines the concrete execution script for the Phase 3 Live Workout agent (`b-kan413` under `KAN-413`).
 
 #### Critical Guardrails
-1. **STRICT ZERO-MUTATION GUARD**: Never execute any destructive or administrative actions against `192.168.1.101` or `k.hackedyour.info`. All Phase 3 workouts must execute exclusively against an isolated local container instance or local test harness.
+1. **STRICT ZERO-MUTATION GUARD**: Never execute any destructive or administrative actions against `<LAN_IP>` or `<PREPROD_FQDN>`. All Phase 3 workouts must execute exclusively against an isolated local container instance or local test harness.
 2. **Hermetic Test Port & Directory**: Bind the isolated workout container to port `18080` (`http://localhost:18080`) with dedicated mTLS port `8444`.
 
 #### Step-by-Step Execution Script
@@ -197,7 +197,7 @@ docker run -d \
   -p 18444:8444 \
   -e KANBAN_STANDALONE=1 \
   -e KANBAN_SERVER_ADMIN_EMAIL=workout-admin@example.com \
-  -e KANBAN_SERVER_ADMIN_PASSWORD=WorkoutAdmin2026!Secure \
+  -e KANBAN_SERVER_ADMIN_PASSWORD=<REDACTED> \
   -v kanban_s2_workout_data:/var/lib/kanban/data \
   thumbs-up-kanban:latest
 ```
