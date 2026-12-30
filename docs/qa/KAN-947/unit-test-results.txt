@@ -1,0 +1,31 @@
+$ pnpm --dir kanban/web exec vitest run --coverage --coverage.provider=v8 --coverage.include='src/app/HeaderPills.tsx' --coverage.reporter=text src/app/HeaderPills.test.tsx src/app/Topbar.test.tsx src/app/__tests__/LayoutSwitcherOverflow.test.tsx src/features/settings/__tests__/ProjectPublicSharePanel.test.tsx src/styles/__tests__/cssTokensAudit.test.ts
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan947-6fa04a9f/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (10 tests) 44ms
+ ✓ src/app/HeaderPills.test.tsx (14 tests) 597ms
+ ✓ src/app/__tests__/LayoutSwitcherOverflow.test.tsx (15 tests) 664ms
+ ✓ src/features/settings/__tests__/ProjectPublicSharePanel.test.tsx (14 tests) 1820ms
+   ✓ ProjectPublicSharePanel & CreatePublicShareModal (KAN-605) (14)
+     ✓ renders Workspace Admin multi-link table, optional chips, filter toggle, revoked disclosure, rotate, revoke, and revoke-all 378ms
+     ✓ CreatePublicShareModal enforces feature toggles, default_view reassignment, reactions lock, acknowledgement, and submit 323ms
+     ✓ ProjectPublicSharePanel supports full Create and Edit modal flows and empty revoked state 376ms
+ ✓ src/app/Topbar.test.tsx (29 tests) 4187ms
+   ✓ Topbar (29)
+     ✓ renders breadcrumb, search trigger, header pills, and avatar menu 368ms
+     ✓ navigates via avatar menu admin links and closes menu on click 1386ms
+     ✓ closes avatar menu when clicking navigation links or clicking outside 399ms
+
+ Test Files  5 passed (5)
+      Tests  82 passed (82)
+   Start at  20:16:06
+   Duration  6.18s (tests 45%, environment 34%, import 14%, transform 6%, worker 2%)
+
+ % Coverage report from v8
+-----------------|---------|----------|---------|---------|-------------------
+File             | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-----------------|---------|----------|---------|---------|-------------------
+All files        |     100 |    96.92 |     100 |     100 |                   
+ HeaderPills.tsx |     100 |    96.92 |     100 |     100 | 136,185           
+-----------------|---------|----------|---------|---------|-------------------

@@ -1,0 +1,548 @@
+diff --git a/kanban/web/src/app/HeaderPills.test.tsx b/kanban/web/src/app/HeaderPills.test.tsx
+index 460c8b5c5..7102503ad 100644
+--- a/kanban/web/src/app/HeaderPills.test.tsx
++++ b/kanban/web/src/app/HeaderPills.test.tsx
+@@ -1,11 +1,13 @@
+-import { describe, it, expect, vi, beforeEach } from 'vitest';
+-import { render, screen, act, fireEvent } from '@testing-library/react';
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++import { render, screen, act, fireEvent, waitFor } from '@testing-library/react';
+ import React from 'react';
++import { MemoryRouter } from 'react-router';
+ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+ import { HeaderPills } from './HeaderPills';
+ import { ShellPanelsProvider } from './shellPanels';
+ import * as ShellPanelsModule from './shellPanels';
+ import type { SystemStatus } from './useSystemStatus';
++import { PUBLIC_SHARES_CHANGED_EVENT } from '../features/public-share/publicShareApi';
+ 
+ describe('HeaderPills', () => {
+   let queryClient: QueryClient;
+@@ -16,6 +18,10 @@ describe('HeaderPills', () => {
+     });
+   });
+ 
++  afterEach(() => {
++    vi.restoreAllMocks();
++  });
++
+   it('renders ⚠️ warning pill only in standalone mode with exact copy and ephemeral warning', () => {
+     const standaloneStatus: SystemStatus = {
+       deployment_mode: 'standalone_embedded_pg',
+@@ -340,4 +346,232 @@ describe('HeaderPills', () => {
+     getItemSpy.mockRestore();
+     setItemSpy.mockRestore();
+   });
++
++  describe('KAN-947: Compact responsive public share pill', () => {
++    const prodStatus: SystemStatus = {
++      deployment_mode: 'multi_container',
++      persistent_volume: true,
++      air_gap_mode: false,
++      local_llm_endpoint_host: null,
++    };
++
++    it('renders Link in router with compact icon/count spans, responsive label span, singular aria-label, and zero inline styles', () => {
++      const { container } = render(
++        <QueryClientProvider client={queryClient}>
++          <MemoryRouter>
++            <ShellPanelsProvider>
++              <HeaderPills
++                systemStatus={prodStatus}
++                projectKey="KAN"
++                activePublicShareCount={1}
++              />
++            </ShellPanelsProvider>
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      const pill = screen.getByTestId('header-public-share-pill');
++      expect(pill.tagName).toBe('A');
++      expect(pill.getAttribute('href')).toBe('/projects/KAN/settings?tab=public-share');
++      expect(pill.getAttribute('aria-label')).toBe('1 public link active');
++      expect(pill.getAttribute('title')).toBe('1 public link active');
++      expect(pill.textContent).toBe('🌐 1 Public Link Active');
++
++      const icon = pill.querySelector('.kb-header-public-share-pill-icon');
++      const count = pill.querySelector('.kb-header-public-share-pill-count');
++      const label = pill.querySelector('.kb-header-public-share-pill-label');
++      expect(icon?.getAttribute('aria-hidden')).toBe('true');
++      expect(icon?.textContent).toBe('🌐');
++      expect(count?.textContent).toBe('1');
++      expect(label?.textContent).toBe(' Public Link Active');
++      expect(container.querySelectorAll('[style]').length).toBe(0);
++    });
++
++    it('renders plural anchor outside router and status span without projectKey', () => {
++      const { rerender, container } = render(
++        <QueryClientProvider client={queryClient}>
++          <ShellPanelsProvider>
++            <HeaderPills
++              systemStatus={prodStatus}
++              projectKey="SEC TEAM"
++              activePublicShareCount={3}
++            />
++          </ShellPanelsProvider>
++        </QueryClientProvider>,
++      );
++
++      const anchor = screen.getByTestId('header-public-share-pill');
++      expect(anchor.tagName).toBe('A');
++      expect(anchor.getAttribute('href')).toBe('/projects/SEC%20TEAM/settings?tab=public-share');
++      expect(anchor.getAttribute('aria-label')).toBe('3 public links active');
++      expect(anchor.textContent).toBe('🌐 3 Public Links Active');
++      expect(anchor.querySelector('.kb-header-public-share-pill-count')?.textContent).toBe('3');
++      expect(anchor.querySelector('.kb-header-public-share-pill-label')?.textContent).toBe(
++        ' Public Links Active',
++      );
++      expect(container.querySelectorAll('[style]').length).toBe(0);
++
++      rerender(
++        <QueryClientProvider client={queryClient}>
++          <ShellPanelsProvider>
++            <HeaderPills systemStatus={prodStatus} activePublicShareCount={3} />
++          </ShellPanelsProvider>
++        </QueryClientProvider>,
++      );
++
++      const span = screen.getByTestId('header-public-share-pill');
++      expect(span.tagName).toBe('SPAN');
++      expect(span.getAttribute('role')).toBe('status');
++      expect(span.getAttribute('aria-label')).toBe('3 public links active');
++      expect(span.textContent).toBe('🌐 3 Public Links Active');
++      expect(container.querySelectorAll('[style]').length).toBe(0);
++    });
++
++    it('fetches active public shares for project admins and handles live updates and failures', async () => {
++      vi.spyOn(window, 'fetch').mockImplementation((input) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++        if (url.includes('/public-shares')) {
++          return Promise.resolve(
++            new Response(JSON.stringify({ active_count: 2 }), {
++              status: 200,
++              headers: { 'Content-Type': 'application/json' },
++            }),
++          );
++        }
++        return Promise.resolve(
++          new Response(JSON.stringify({ deployment_mode: 'multi_container', persistent_volume: true }), {
++            status: 200,
++            headers: { 'Content-Type': 'application/json' },
++          }),
++        );
++      });
++
++      render(
++        <QueryClientProvider client={queryClient}>
++          <MemoryRouter>
++            <ShellPanelsProvider>
++              <HeaderPills
++                systemStatus={prodStatus}
++                projectKey="KAN"
++                isProjectAdmin={true}
++              />
++            </ShellPanelsProvider>
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      const pill = await screen.findByTestId('header-public-share-pill');
++      expect(pill.getAttribute('aria-label')).toBe('2 public links active');
++
++      // Ignore event for another project
++      act(() => {
++        window.dispatchEvent(
++          new CustomEvent(PUBLIC_SHARES_CHANGED_EVENT, {
++            detail: { projectKey: 'OTHER', activeCount: 9 },
++          }),
++        );
++      });
++      expect(screen.getByTestId('header-public-share-pill').getAttribute('aria-label')).toBe(
++        '2 public links active',
++      );
++
++      // Update for matching project
++      act(() => {
++        window.dispatchEvent(
++          new CustomEvent(PUBLIC_SHARES_CHANGED_EVENT, {
++            detail: { projectKey: 'KAN', activeCount: 1 },
++          }),
++        );
++      });
++      await waitFor(() => {
++        expect(screen.getByTestId('header-public-share-pill').getAttribute('aria-label')).toBe(
++          '1 public link active',
++        );
++      });
++
++      // Update to 0 hides pill
++      act(() => {
++        window.dispatchEvent(
++          new CustomEvent(PUBLIC_SHARES_CHANGED_EVENT, {
++            detail: { projectKey: 'KAN', activeCount: 0 },
++          }),
++        );
++      });
++      await waitFor(() => {
++        expect(screen.queryByTestId('header-public-share-pill')).toBeNull();
++      });
++
++      // Non-OK response resolves to 0
++      const qcFail = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      vi.spyOn(window, 'fetch').mockImplementation((input) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++        if (url.includes('/public-shares')) {
++          return Promise.resolve(new Response('{}', { status: 500 }));
++        }
++        return Promise.resolve(
++          new Response(JSON.stringify({ deployment_mode: 'multi_container', persistent_volume: true }), {
++            status: 200,
++          }),
++        );
++      });
++      render(
++        <QueryClientProvider client={qcFail}>
++          <ShellPanelsProvider>
++            <HeaderPills systemStatus={prodStatus} projectKey="ERR" isProjectAdmin={true} />
++          </ShellPanelsProvider>
++        </QueryClientProvider>,
++      );
++      await waitFor(() => {
++        expect(screen.queryByTestId('header-public-share-pill')).toBeNull();
++      });
++
++      // Zero active_count response resolves to 0
++      const qcZero = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      vi.spyOn(window, 'fetch').mockImplementation((input) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++        if (url.includes('/public-shares')) {
++          return Promise.resolve(new Response(JSON.stringify({ active_count: 0 }), { status: 200 }));
++        }
++        return Promise.resolve(
++          new Response(JSON.stringify({ deployment_mode: 'multi_container', persistent_volume: true }), {
++            status: 200,
++          }),
++        );
++      });
++      render(
++        <QueryClientProvider client={qcZero}>
++          <ShellPanelsProvider>
++            <HeaderPills systemStatus={prodStatus} projectKey="ZER" isProjectAdmin={true} />
++          </ShellPanelsProvider>
++        </QueryClientProvider>,
++      );
++      await waitFor(() => {
++        expect(screen.queryByTestId('header-public-share-pill')).toBeNull();
++      });
++
++      // Network error resolves to 0
++      const qcNet = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      vi.spyOn(window, 'fetch').mockImplementation((input) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++        if (url.includes('/public-shares')) {
++          return Promise.reject(new Error('network error'));
++        }
++        return Promise.resolve(
++          new Response(JSON.stringify({ deployment_mode: 'multi_container', persistent_volume: true }), {
++            status: 200,
++          }),
++        );
++      });
++      render(
++        <QueryClientProvider client={qcNet}>
++          <ShellPanelsProvider>
++            <HeaderPills systemStatus={prodStatus} projectKey="NET" isProjectAdmin={true} />
++          </ShellPanelsProvider>
++        </QueryClientProvider>,
++      );
++      await waitFor(() => {
++        expect(screen.queryByTestId('header-public-share-pill')).toBeNull();
++      });
++    });
++  });
+ });
+diff --git a/kanban/web/src/app/HeaderPills.tsx b/kanban/web/src/app/HeaderPills.tsx
+index 048a25650..9fc462993 100644
+--- a/kanban/web/src/app/HeaderPills.tsx
++++ b/kanban/web/src/app/HeaderPills.tsx
+@@ -51,10 +51,22 @@ function PublicShareHeaderLink({
+   count: number;
+ }): JSX.Element {
+   const inRouter = useInRouterContext();
+-  const label = `🌐 ${String(count)} Public ${count === 1 ? 'Link' : 'Links'} Active`;
++  const unitLabel = count === 1 ? 'Link' : 'Links';
++  const ariaLabel = `${String(count)} public ${count === 1 ? 'link' : 'links'} active`;
+   const href = projectKey
+     ? `/projects/${encodeURIComponent(projectKey)}/settings?tab=public-share`
+     : undefined;
++  const content = (
++    <>
++      <span className="kb-header-public-share-pill-icon" aria-hidden="true">
++        🌐
++      </span>{' '}
++      <span className="kb-header-public-share-pill-count">{String(count)}</span>
++      <span className="kb-header-public-share-pill-label">
++        {` Public ${unitLabel} Active`}
++      </span>
++    </>
++  );
+ 
+   if (href && inRouter) {
+     return (
+@@ -62,9 +74,10 @@ function PublicShareHeaderLink({
+         to={href}
+         className="kb-header-public-share-pill"
+         data-testid="header-public-share-pill"
+-        aria-label={`${String(count)} active public share ${count === 1 ? 'link' : 'links'} for this project. Open Public Share settings.`}
++        aria-label={ariaLabel}
++        title={ariaLabel}
+       >
+-        {label}
++        {content}
+       </Link>
+     );
+   }
+@@ -75,9 +88,10 @@ function PublicShareHeaderLink({
+         href={href}
+         className="kb-header-public-share-pill"
+         data-testid="header-public-share-pill"
+-        aria-label={`${String(count)} active public share ${count === 1 ? 'link' : 'links'} for this project. Open Public Share settings.`}
++        aria-label={ariaLabel}
++        title={ariaLabel}
+       >
+-        {label}
++        {content}
+       </a>
+     );
+   }
+@@ -87,8 +101,10 @@ function PublicShareHeaderLink({
+       className="kb-header-public-share-pill"
+       data-testid="header-public-share-pill"
+       role="status"
++      aria-label={ariaLabel}
++      title={ariaLabel}
+     >
+-      {label}
++      {content}
+     </span>
+   );
+ }
+diff --git a/kanban/web/src/app/Topbar.css b/kanban/web/src/app/Topbar.css
+index 4fd11777a..175b5f18e 100644
+--- a/kanban/web/src/app/Topbar.css
++++ b/kanban/web/src/app/Topbar.css
+@@ -1,5 +1,8 @@
+ .kb-topbar {
+   height: var(--topbar-h, 52px);
++  width: 100%;
++  max-width: 100%;
++  min-width: 0;
+   padding: 0 var(--space-6, 24px);
+   display: flex;
+   align-items: center;
+@@ -178,10 +181,18 @@
+   -webkit-user-select: none;
+ }
+ 
++.kb-header-pills {
++  display: inline-flex;
++  align-items: center;
++  gap: 4px;
++  flex-shrink: 0;
++  min-width: 0;
++}
++
+ .kb-header-public-share-pill {
+   display: inline-flex;
+   align-items: center;
+-  gap: 6px;
++  gap: 4px;
+   height: 28px;
+   padding: 0 10px;
+   border-radius: var(--radius-full, 9999px);
+@@ -196,6 +207,12 @@
+   flex-shrink: 0;
+ }
+ 
++.kb-header-public-share-pill-icon,
++.kb-header-public-share-pill-count,
++.kb-header-public-share-pill-label {
++  display: inline;
++}
++
+ .kb-header-public-share-pill:hover {
+   filter: brightness(0.95);
+   text-decoration: underline;
+@@ -208,6 +225,7 @@
+ 
+ .kb-avatar-wrapper {
+   position: relative;
++  flex-shrink: 0;
+ }
+ 
+ .kb-avatar-silent-dot {
+@@ -251,6 +269,7 @@
+   font-weight: 600;
+   padding: 0;
+   outline: none;
++  flex-shrink: 0;
+ }
+ 
+ .kb-avatar-button:hover,
+@@ -652,6 +671,41 @@
+   }
+ }
+ 
++@media (max-width: 639px) {
++  .kb-topbar-views {
++    flex: 0 1 auto;
++    min-width: 0;
++  }
++
++  .kb-topbar-views .kb-layout-switcher,
++  .kb-topbar-views .kb-layout-switcher-mobile {
++    min-width: 0;
++    max-width: 100%;
++  }
++
++  .kb-topbar-views .kb-layout-switcher-mobile-btn {
++    min-width: 44px;
++    max-width: 100%;
++    overflow: hidden;
++  }
++
++  .kb-topbar-views .kb-layout-switcher-mobile-label {
++    min-width: 0;
++    overflow: hidden;
++    text-overflow: ellipsis;
++    white-space: nowrap;
++  }
++
++  .kb-header-public-share-pill {
++    gap: 4px;
++    padding: 0 8px;
++  }
++
++  .kb-header-public-share-pill-label {
++    display: none;
++  }
++}
++
+ @media (max-width: 480px) {
+   .kb-topbar,
+   .topbar {
+@@ -671,6 +725,7 @@
+     font-size: 16px;
+     min-width: 44px;
+     min-height: 44px;
++    flex-shrink: 0;
+   }
+ 
+   .kb-topbar-right,
+@@ -681,6 +736,7 @@
+ 
+   .kb-avatar-button {
+     font-size: 12px;
++    flex-shrink: 0;
+   }
+ }
+ 
+diff --git a/kanban/web/src/app/Topbar.test.tsx b/kanban/web/src/app/Topbar.test.tsx
+index 8e8544602..8fc2e6bc2 100644
+--- a/kanban/web/src/app/Topbar.test.tsx
++++ b/kanban/web/src/app/Topbar.test.tsx
+@@ -1,6 +1,8 @@
+-import { describe, it, expect, vi, beforeEach } from 'vitest';
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+ import { render, screen, act, fireEvent } from '@testing-library/react';
+ import React from 'react';
++import fs from 'node:fs';
++import path from 'node:path';
+ import { MemoryRouter } from 'react-router';
+ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+ import { Topbar, resolveDisplayHandle } from './Topbar';
+@@ -21,6 +23,10 @@ describe('Topbar', () => {
+     });
+   });
+ 
++  afterEach(() => {
++    vi.restoreAllMocks();
++  });
++
+   it('renders breadcrumb, search trigger, header pills, and avatar menu', () => {
+     const onOpenPalette = vi.fn();
+     const onToggleSidebar = vi.fn();
+@@ -1197,5 +1203,72 @@ describe('Topbar', () => {
+       expect(screen.queryByTestId('topbar-trophy-silent-dot')).toBeNull();
+       expect(screen.queryByTestId('topbar-settings-silent-dot')).toBeNull();
+     });
++
++    it('KAN-947: enforces bounded topbar flex rules, compact mobile public share pill, and unclipped dropdown menus', async () => {
++      const topbarCss = fs.readFileSync(path.resolve(import.meta.dirname, 'Topbar.css'), 'utf8');
++
++      // Base bounds and non-shrinking outer controls (preserving overflow: visible for dropdowns)
++      expect(topbarCss).toMatch(/\.kb-topbar\s*\{[^}]*max-width:\s*100%;/);
++      expect(topbarCss).toMatch(/\.kb-topbar\s*\{[^}]*min-width:\s*0;/);
++      expect(topbarCss).toMatch(/\.kb-topbar\s*\{[^}]*box-sizing:\s*border-box;/);
++      expect(topbarCss).toMatch(/\.kb-topbar-hamburger\s*\{[^}]*flex-shrink:\s*0;/);
++      expect(topbarCss).toMatch(/\.kb-avatar-wrapper\s*\{[^}]*flex-shrink:\s*0;/);
++      expect(topbarCss).toMatch(/\.kb-avatar-button\s*\{[^}]*flex-shrink:\s*0;/);
++
++      // Mobile <= 639px hides verbose pill label and allows center switcher label truncation
++      const mobile639Match = /@media\s*\(max-width:\s*639px\)\s*\{([\s\S]*?)\n@media/.exec(topbarCss);
++      expect(mobile639Match).not.toBeNull();
++      const mobile639Css = mobile639Match?.[1] ?? '';
++      expect(mobile639Css).toMatch(/\.kb-header-public-share-pill-label\s*\{[^}]*display:\s*none;/);
++      expect(mobile639Css).toMatch(/\.kb-topbar-views\s*\{[^}]*min-width:\s*0;/);
++      expect(mobile639Css).toMatch(
++        /\.kb-topbar-views\s+\.kb-layout-switcher-mobile-label\s*\{[^}]*overflow:\s*hidden;/,
++      );
++
++      // Active public share pill renders cleanly inside Topbar alongside open avatar menu
++      vi.spyOn(window, 'fetch').mockImplementation((input) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++        if (url.includes('/public-shares')) {
++          return Promise.resolve(
++            new Response(JSON.stringify({ items: [], active_count: 1 }), {
++              status: 200,
++              headers: { 'Content-Type': 'application/json' },
++            }),
++          );
++        }
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({ deployment_mode: 'multi_container', persistent_volume: true }),
++            { status: 200, headers: { 'Content-Type': 'application/json' } },
++          ),
++        );
++      });
++
++      const { container } = render(
++        <QueryClientProvider client={queryClient}>
++          <ThemeProvider>
++            <ShellPanelsProvider>
++              <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++                <Topbar
++                  projectKey="KAN"
++                  projectName="kanban"
++                  user={{ display_name: 'Admin User', is_server_admin: true, is_workspace_admin: true }}
++                />
++              </MemoryRouter>
++            </ShellPanelsProvider>
++          </ThemeProvider>
++        </QueryClientProvider>,
++      );
++
++      const pill = await screen.findByTestId('header-public-share-pill');
++      expect(pill.getAttribute('aria-label')).toBe('1 public link active');
++      expect(pill.querySelector('.kb-header-public-share-pill-label')?.textContent).toBe(
++        ' Public Link Active',
++      );
++      expect(container.querySelectorAll('[style]').length).toBe(0);
++
++      fireEvent.click(screen.getByTestId('topbar-avatar-button'));
++      expect(screen.getByRole('menu', { name: 'User settings' })).toBeDefined();
++    });
+   });
+ });

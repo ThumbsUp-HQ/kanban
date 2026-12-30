@@ -1,6 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act, fireEvent } from '@testing-library/react';
 import React from 'react';
+import fs from 'node:fs';
+import path from 'node:path';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Topbar, resolveDisplayHandle } from './Topbar';
@@ -19,6 +21,10 @@ describe('Topbar', () => {
     queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('renders breadcrumb, search trigger, header pills, and avatar menu', () => {
@@ -1196,6 +1202,73 @@ describe('Topbar', () => {
       });
       expect(screen.queryByTestId('topbar-trophy-silent-dot')).toBeNull();
       expect(screen.queryByTestId('topbar-settings-silent-dot')).toBeNull();
+    });
+
+    it('KAN-947: enforces bounded topbar flex rules, compact mobile public share pill, and unclipped dropdown menus', async () => {
+      const topbarCss = fs.readFileSync(path.resolve(import.meta.dirname, 'Topbar.css'), 'utf8');
+
+      // Base bounds and non-shrinking outer controls (preserving overflow: visible for dropdowns)
+      expect(topbarCss).toMatch(/\.kb-topbar\s*\{[^}]*max-width:\s*100%;/);
+      expect(topbarCss).toMatch(/\.kb-topbar\s*\{[^}]*min-width:\s*0;/);
+      expect(topbarCss).toMatch(/\.kb-topbar\s*\{[^}]*box-sizing:\s*border-box;/);
+      expect(topbarCss).toMatch(/\.kb-topbar-hamburger\s*\{[^}]*flex-shrink:\s*0;/);
+      expect(topbarCss).toMatch(/\.kb-avatar-wrapper\s*\{[^}]*flex-shrink:\s*0;/);
+      expect(topbarCss).toMatch(/\.kb-avatar-button\s*\{[^}]*flex-shrink:\s*0;/);
+
+      // Mobile <= 639px hides verbose pill label and allows center switcher label truncation
+      const mobile639Match = /@media\s*\(max-width:\s*639px\)\s*\{([\s\S]*?)\n@media/.exec(topbarCss);
+      expect(mobile639Match).not.toBeNull();
+      const mobile639Css = mobile639Match?.[1] ?? '';
+      expect(mobile639Css).toMatch(/\.kb-header-public-share-pill-label\s*\{[^}]*display:\s*none;/);
+      expect(mobile639Css).toMatch(/\.kb-topbar-views\s*\{[^}]*min-width:\s*0;/);
+      expect(mobile639Css).toMatch(
+        /\.kb-topbar-views\s+\.kb-layout-switcher-mobile-label\s*\{[^}]*overflow:\s*hidden;/,
+      );
+
+      // Active public share pill renders cleanly inside Topbar alongside open avatar menu
+      vi.spyOn(window, 'fetch').mockImplementation((input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/public-shares')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ items: [], active_count: 1 }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ deployment_mode: 'multi_container', persistent_volume: true }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      });
+
+      const { container } = render(
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <ShellPanelsProvider>
+              <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+                <Topbar
+                  projectKey="KAN"
+                  projectName="kanban"
+                  user={{ display_name: 'Admin User', is_server_admin: true, is_workspace_admin: true }}
+                />
+              </MemoryRouter>
+            </ShellPanelsProvider>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      const pill = await screen.findByTestId('header-public-share-pill');
+      expect(pill.getAttribute('aria-label')).toBe('1 public link active');
+      expect(pill.querySelector('.kb-header-public-share-pill-label')?.textContent).toBe(
+        ' Public Link Active',
+      );
+      expect(container.querySelectorAll('[style]').length).toBe(0);
+
+      fireEvent.click(screen.getByTestId('topbar-avatar-button'));
+      expect(screen.getByRole('menu', { name: 'User settings' })).toBeDefined();
     });
   });
 });
