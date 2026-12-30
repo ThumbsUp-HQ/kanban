@@ -21,7 +21,7 @@ KAN-970 (`[SEC-AISPK-001] Scrub Secrets Pre-Truncation in Sparkle and Enforce Ai
   - `kanban/ai_config/net_guard.py`: **96%** (200 stmts, 5 miss, 92 branches, 4 partial)
   - `kanban/ai_config/service.py`: **95%** (757 stmts, 25 miss, 256 branches, 18 partial)
 - `docs/qa/KAN-970/build-check.txt`: `ruff check .` (0), `ruff format --check .` (0, 4941 files), `mypy` (0, 1944 files), `lint-imports` (2 kept, 0 broken, 0), `scripts.check_no_dashes --all` (0), `EXIT_CODE=0`.
-- Known legacy test conflicts (outside KAN-970 test scope, unchanged): `agent/tests/test_sec_agent_002.py:788` (asserted old token refund on settle failure), `agent/tests/test_sec_agent_003.py:527` (asserted 404 instead of 403 for VIEW-only credential boundary), and `agent/tests/providers/test_router.py:267` (asserted cross-residency failover when `air_gap_mode=False`).
+- Updated legacy and companion tests (`agent/tests/test_sec_agent_002.py`, `agent/tests/test_sec_agent_003.py`, `agent/tests/providers/test_router.py`, `agent/tests/cli/test_validate_tool_call.py`, `agent/tests/sparkle/test_router_endpoint.py`) to match KAN-970 hardened invariants (no refund on settle failure, `403` for VIEW-only callers, strict residency lock with `air_gap_mode=False`, fail-closed rate limiter mock on isolated unit apps). Companion + offline `test_validate_sparkle.py` CLI run appended to `docs/qa/KAN-970/unit-test-results.txt` (**77 passed, `LEGACY_AND_CLI_EXIT=0`**).
 
 ## Turn-1 Primary Source Files
 - `agent/sparkle/pipeline.py` (L230-L258)

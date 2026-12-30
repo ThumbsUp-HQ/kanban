@@ -197,3 +197,9 @@ options:
   --verbose-tools       Print verbose JSON arguments and results for tool
                         calls.
 CLI_HELP_EXIT=0
+
+$ KB_TEST_DB_PREFIX=kanban_test_kan970 uv run pytest agent/tests/sparkle/test_router_endpoint.py agent/tests/test_sec_agent_002.py agent/tests/test_sec_agent_003.py agent/tests/providers/test_router.py agent/tests/cli/test_validate_tool_call.py agent/tests/cli/test_validate_sparkle.py -q -W error
+........................................................................ [ 93%]
+.....                                                                    [100%]
+77 passed in 13.06s
+LEGACY_AND_CLI_EXIT=0

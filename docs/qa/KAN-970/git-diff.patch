@@ -682,6 +682,141 @@ index 427786f4f..c1e5ed269 100644
      embedder_inst = getattr(request.app.state, "embedder", None)
  
      # Launch pipeline task to support disconnect cancellation
+diff --git a/agent/tests/cli/test_validate_tool_call.py b/agent/tests/cli/test_validate_tool_call.py
+index 2ae790a84..16c3360cf 100644
+--- a/agent/tests/cli/test_validate_tool_call.py
++++ b/agent/tests/cli/test_validate_tool_call.py
+@@ -204,7 +204,8 @@ def test_validate_tool_call_router_and_air_gap(
+                 "json",
+             ]
+         )
+-        == ExitCode.OK.value
++        # Strict residency lock (KAN-970): ollama 503 never fails over across tiers
++        == ExitCode.RUNTIME_ERROR.value
+     )
+     capsys.readouterr()
+ 
+diff --git a/agent/tests/providers/test_router.py b/agent/tests/providers/test_router.py
+index b33699958..a02287251 100644
+--- a/agent/tests/providers/test_router.py
++++ b/agent/tests/providers/test_router.py
+@@ -265,7 +265,7 @@ async def test_case_12_max_8_attempts_with_10_eligible_failing_candidates() -> N
+ 
+ @pytest.mark.asyncio
+ async def test_cross_tier_failover_5_providers() -> None:
+-    """Verify 5+ cross-tier failover evaluates providers across residency tiers."""
++    """Verify strict residency lock prevents cross-tier failover even when air_gap_mode=False."""
+     err_503 = ProviderHTTPError("503", status=503)
+     p1 = MockStreamProvider(residency_tier="tier-1", kind="ollama", fail_with=err_503)
+     p2 = MockStreamProvider(residency_tier="tier-2", kind="openai", fail_with=err_503)
+@@ -284,14 +284,16 @@ async def test_cross_tier_failover_5_providers() -> None:
+     router = ProviderRouter(uuid4(), candidates, air_gap_mode=False)
+     req = CompletionRequest(model="test-model", prompt="hello")
+ 
+-    chunks = [c.delta async for c in router.stream_complete(req)]
+-    assert "".join(chunks) == "Hello World"
++    with pytest.raises(AllProvidersUnavailable) as exc_info:
++        async for _ in router.stream_complete(req):
++            pass
++    assert exc_info.value.code == "NO_PROVIDER_IN_RESIDENCY_TIER"
+     assert p1.call_count == 1
+-    assert p2.call_count == 1
+-    assert p3.call_count == 1
+-    assert p4.call_count == 1
+-    assert p5.call_count == 1
+-    assert len(router.last_route_trace) == 5
++    assert p2.call_count == 0
++    assert p3.call_count == 0
++    assert p4.call_count == 0
++    assert p5.call_count == 0
++    assert len(router.last_route_trace) == 1
+ 
+ 
+ @pytest.mark.asyncio
+diff --git a/agent/tests/sparkle/test_router_endpoint.py b/agent/tests/sparkle/test_router_endpoint.py
+index 4df3d77ec..66cbf798a 100644
+--- a/agent/tests/sparkle/test_router_endpoint.py
++++ b/agent/tests/sparkle/test_router_endpoint.py
+@@ -97,12 +97,25 @@ class _AuthorizedMockSessionFactory:
+         return self._Sess()
+ 
+ 
++class _AllowAllRateLimiter:
++    """In-memory allow-all limiter for isolated mock router endpoint tests."""
++
++    async def hit(self, _policy: object, _key: bytes) -> object:
++        from kanban.security.ratelimit.base import RateLimitDecision  # noqa: PLC0415
++
++        return RateLimitDecision(allowed=True, remaining=99, retry_after_seconds=0)
++
++    async def reset(self, _policy: object, _key: bytes) -> None:
++        return None
++
++
+ def _setup_app_with_cassette(cassette_name: str, workspace_id: uuid.UUID) -> FastAPI:
+     app = create_agent_app()
+     principal_id = uuid.uuid4()
+     principal = PrincipalContext(principal_id=principal_id, workspace_id=workspace_id)
+     app.state.principal_resolver = _StaticPrincipalResolver(principal)
+     app.state.session_factory = _AuthorizedMockSessionFactory()
++    app.state.rate_limiter = _AllowAllRateLimiter()
+ 
+     cas = load_cassette(_CASSETTES_DIR / cassette_name)
+     provider = FixtureLLMProvider([cas])
+@@ -151,20 +164,17 @@ async def test_csrf_validation_missing_and_mismatch() -> None:
+         assert res_no_cookie.json()["code"] in ("CSRF_TOKEN_MISSING", "CSRF_REJECTED")
+ 
+         # 3. Missing header token
+-        res_no_header = await client.post(
+-            "/api/v1/sparkle/complete",
+-            json=payload,
+-            cookies={"__Host-kb_csrf": "test-token"},
+-        )
++        client.cookies.set("__Host-kb_csrf", "test-token")
++        res_no_header = await client.post("/api/v1/sparkle/complete", json=payload)
+         assert res_no_header.status_code == 403
+         assert res_no_header.json()["code"] in ("CSRF_TOKEN_MISSING", "CSRF_REJECTED")
+ 
+         # 4. Token mismatch (constant-time check fails)
++        client.cookies.set("__Host-kb_csrf", "token-b")
+         res_mismatch = await client.post(
+             "/api/v1/sparkle/complete",
+             json=payload,
+             headers={"X-CSRF-Token": "token-a"},
+-            cookies={"__Host-kb_csrf": "token-b"},
+         )
+         assert res_mismatch.status_code == 403
+         assert res_mismatch.json()["code"] in ("CSRF_TOKEN_INVALID", "CSRF_REJECTED")
+@@ -617,6 +627,9 @@ async def test_complete_sparkle_disconnect_and_cancellation() -> None:
+     # 1. Disconnect before completion event
+     mock_req_disc = MagicMock(spec=Request)
+     mock_req_disc.headers = {}
++    mock_req_disc.scope = None
++    mock_req_disc.app.state.key_material = None
++    mock_req_disc.app.state.rate_limiter = _AllowAllRateLimiter()
+     mock_req_disc.app.state.session_factory = _AuthorizedMockSessionFactory()
+     mock_req_disc.app.state.provider_router = None
+     mock_req_disc.app.state.sparkle_route_candidates = []
+@@ -637,6 +650,9 @@ async def test_complete_sparkle_disconnect_and_cancellation() -> None:
+     # 2. Disconnect before done event
+     mock_req_disc2 = MagicMock(spec=Request)
+     mock_req_disc2.headers = {}
++    mock_req_disc2.scope = None
++    mock_req_disc2.app.state.key_material = None
++    mock_req_disc2.app.state.rate_limiter = _AllowAllRateLimiter()
+     mock_req_disc2.app.state.session_factory = _AuthorizedMockSessionFactory()
+     mock_req_disc2.app.state.provider_router = None
+     mock_req_disc2.app.state.sparkle_route_candidates = []
+@@ -651,6 +667,9 @@ async def test_complete_sparkle_disconnect_and_cancellation() -> None:
+     # 3. Pipeline task cancelled
+     mock_req_canc = MagicMock(spec=Request)
+     mock_req_canc.headers = {}
++    mock_req_canc.scope = None
++    mock_req_canc.app.state.key_material = None
++    mock_req_canc.app.state.rate_limiter = _AllowAllRateLimiter()
+     mock_req_canc.app.state.session_factory = _AuthorizedMockSessionFactory()
+     mock_req_canc.app.state.provider_router = None
+     mock_req_canc.app.state.sparkle_route_candidates = []
 diff --git a/agent/tests/sparkle/test_sparkle_security.py b/agent/tests/sparkle/test_sparkle_security.py
 new file mode 100644
 index 000000000..80206dd42
@@ -2630,6 +2765,72 @@ index 000000000..80206dd42
 +
 +    # _enforce_sparkle_rate_limits called cleanly via mock request
 +    await _enforce_sparkle_rate_limits(mreq, principal)
+diff --git a/agent/tests/test_sec_agent_002.py b/agent/tests/test_sec_agent_002.py
+index cf3b46cd7..758a76b53 100644
+--- a/agent/tests/test_sec_agent_002.py
++++ b/agent/tests/test_sec_agent_002.py
+@@ -760,7 +760,7 @@ async def test_sec_agent_002_factory_flavors_and_duck_typed_router_parity() -> N
+     assert _adapt_budget_session_factory(sentinel_cm) is sentinel_cm
+     assert _open_pipeline_session(sentinel_cm, MagicMock()) is sentinel_cm
+ 
+-    # 5. Settle failure triggers safe fallback release without crashing ok response
++    # 5. Settle failure holds reservation without refunding consumed tokens as free (KAN-970)
+     class _SettleFailingFactory(_StrictPerCallSessionFactory):
+         def __init__(self, c_id: uuid.UUID, *, fail_release: bool = False) -> None:
+             super().__init__(c_id)
+@@ -785,9 +785,10 @@ async def test_sec_agent_002_factory_flavors_and_duck_typed_router_parity() -> N
+         session_factory=fail_settle_factory,
+     )
+     assert res_sf.status == "ok"
+-    assert fail_settle_factory.state["reserved"] == 0
++    assert fail_settle_factory.state["reserved"] > 0
++    assert fail_settle_factory.state["release_sessions"] == []
+ 
+-    # 6. Both settle and release failing logs cleanly and still returns ok result
++    # 6. Repeated settle failure logs cleanly, returns ok result, and never calls release
+     fail_both_factory = _SettleFailingFactory(cfg_id, fail_release=True)
+     router_sb, _ = _make_fixture_router("sparkle_fim_ok.yaml", ws_id, cfg_id)
+     res_sb = await run_sparkle_pipeline(
+@@ -797,6 +798,7 @@ async def test_sec_agent_002_factory_flavors_and_duck_typed_router_parity() -> N
+         session_factory=fail_both_factory,
+     )
+     assert res_sb.status == "ok"
++    assert fail_both_factory.state["release_sessions"] == []
+ 
+ 
+ @pytest.mark.asyncio
+diff --git a/agent/tests/test_sec_agent_003.py b/agent/tests/test_sec_agent_003.py
+index 08a50d987..65de8c383 100644
+--- a/agent/tests/test_sec_agent_003.py
++++ b/agent/tests/test_sec_agent_003.py
+@@ -522,7 +522,7 @@ async def test_sec_agent_003_scoped_credentials_ephemeral_and_obo_enforced(
+             p_view_only,
+             sf,
+         )
+-    assert exc_edit.value.status == 404
++    assert exc_edit.value.status == 403
+ 
+     # 3. capability_mask=0 and workspace_allowlist mismatch reject both access and retrieval
+     p_zero_mask = PrincipalContext(
+@@ -664,8 +664,18 @@ async def test_sec_agent_003_fail_closed_when_session_factory_none() -> None:
+     assert exc_info.value.status == 503
+     assert exc_info.value.code == "SERVICE_UNAVAILABLE"
+ 
++    class _AllowAllRateLimiter:
++        async def hit(self, _policy: object, _key: bytes) -> object:
++            from kanban.security.ratelimit.base import RateLimitDecision  # noqa: PLC0415
++
++            return RateLimitDecision(allowed=True, remaining=99, retry_after_seconds=0)
++
++        async def reset(self, _policy: object, _key: bytes) -> None:
++            return None
++
+     app = create_agent_app()
+     app.state.session_factory = None
++    app.state.rate_limiter = _AllowAllRateLimiter()
+     app.state.principal_resolver = _StaticPrincipalResolver(principal)
+     csrf = _make_csrf_token()
+ 
 diff --git a/kanban/ai_config/net_guard.py b/kanban/ai_config/net_guard.py
 index 1b04dd933..bca03443c 100644
 --- a/kanban/ai_config/net_guard.py
