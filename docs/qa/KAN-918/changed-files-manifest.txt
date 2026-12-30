@@ -3,9 +3,9 @@ b1a9878e758136347f536e50fb4857f30a5f4ee18db467893a8e7b5ba92e9087  database/migra
 e8f68e3386787b7f185691e4f6067ce4ad27bb639c6d3bf6e0114b6b9273dc8d  docs/qa/KAN-918/api-specialist-review.md
 0df141bfd8b34330e4212d203e43d1eb1cd0652564933b4f0509f10fd74b1571  docs/qa/KAN-918/build-check.txt
 279969e07f571695d11071d3b8e26224e0347e29a05d1cedfe974c96ac80cae0  docs/qa/KAN-918/git-diff.patch
-d9fd0d1933c4344c62710d3f430d5e0165108c5d39003e5fcb83fe3f5e53ccba  docs/qa/KAN-918/message-to-reality-checker.md
+30f0383f18859e2232f7f88e1204c731fe8c529ad0205da8ecf5e0715ccedf67  docs/qa/KAN-918/message-to-reality-checker.md
 b9cbcb9b540f64c0718d09146efb6194f4a4d4523b3102a2f6b4e6afb43ff8f9  docs/qa/KAN-918/ui-specialist-review.md
 dfa4d66d84ea4b53117260aa4fe3aaa78ad9e2ff4c0e3ec6554270ff09dc44bd  docs/qa/KAN-918/unit-test-results.txt
-5510b01976926590bef6fb8c50ca0798acf7f834538043e8b048170b05b68a10  kanban/api/v1/auth_mfa.py
+d051ae210420b48f453ca9662fd9cb92e2d5fee9b33450c22bdb7c82a84969d0  kanban/api/v1/auth_mfa.py
 0dbc43726e7922a33c4d3bb4c2941ec38cf0c8584b5b5d7aad94b7e942e3c1fc  kanban/auth/mfa/policy.py
 dd05a2f3140a9931927be6d88a5a63c4b5283b589f6de304ddbcb9d1a72470d9  kanban/tests/auth/test_require_admin_aal2_groups.py

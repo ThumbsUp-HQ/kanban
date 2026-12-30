@@ -11,7 +11,7 @@ Pre-KAN-918 Base Commit: `dbbcbff03` (`1dec9f879~1`)
 | File | Range | Focus |
 | :--- | :--- | :--- |
 | `kanban/auth/mfa/policy.py` | `L450-L476` | Full `require_admin_aal2` query showing `app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])` OR `EXISTS (SELECT 1 FROM role_bindings WHERE (principal_id = :p_id OR principal_id = ANY(app_effective_principal_set())) AND ((role = 'SERVER_ADMIN' AND scope_type = 'server') OR role IN ('WORKSPACE_ADMIN', 'PROJECT_ADMIN'))) LIMIT 1` plus `FORBIDDEN` fail-closed handling |
-| `kanban/api/v1/auth_mfa.py` | `L190-L220`, `L694-L718` | Full `_has_admin_role_binding` aligned identically with `policy.py` and `DELETE /api/v1/auth/mfa/totp` caller enforcing `409 LAST_FACTOR` |
+| `kanban/api/v1/auth_mfa.py` | `L227-L257`, `L731-L775` | Full `_has_admin_role_binding` aligned identically with `policy.py` and `DELETE /api/v1/auth/mfa/totp` caller enforcing `409 LAST_FACTOR` |
 | `database/migrations/sql/p6_45_harden_workspace_null_rls.up.sql` | `L122-L145`, `L308-L312` | `app_principal_has_role` `'SERVER_ADMIN'` check across direct + active `principal_group_closure` ancestors with `scope_type = 'server'` when `p_project_id` is `NULL`, plus `GRANT EXECUTE` to `kanban_app` at `L311` |
 | `database/migrations/sql/p6_57_restrictive_rls_and_secdef_hardening.up.sql` | `L275-L287` | Latest `app_effective_principal_set()` (`STABLE PARALLEL SAFE SECURITY DEFINER`) + `GRANT EXECUTE` |
 | `kanban/tests/auth/test_require_admin_aal2_groups.py` | `L127-L167`, `L243-L290` | Non-bypass `kanban_app` `FORCE RLS` checks, group admin AAL1/AAL2 enforcement, and differential test (`_PRE_FIX_POL` vs `_POL`) |
@@ -50,7 +50,7 @@ Pre-KAN-918 Base Commit: `dbbcbff03` (`1dec9f879~1`)
         is_admin = admin_res.scalar_one_or_none() is not None
 ```
 
-2. `kanban/api/v1/auth_mfa.py` (`L191-L206`, `_has_admin_role_binding`):
+2. `kanban/api/v1/auth_mfa.py` (`L227-L243`, `_has_admin_role_binding`):
 
 ```python
 async def _has_admin_role_binding(session: AsyncSession, principal: PrincipalContext) -> bool:
