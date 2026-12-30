@@ -114,7 +114,7 @@ def _make_slsa_bundle(head_sha: str) -> dict[str, Any]:
     stmt = {
         "_type": "https://in-toto.io/Statement/v1",
         "predicateType": "https://slsa.dev/provenance/v1",
-        "subject": [{"name": "repo", "digest": {"sha1": head_sha}}],
+        "subject": [{"name": "repo", "digest": {"sha256": head_sha}}],
         "predicate": {
             "buildDefinition": {"buildType": "https://slsa.dev/offline/v1"},
             "runDetails": {"builder": {"id": "https://kanban.local/offline"}},

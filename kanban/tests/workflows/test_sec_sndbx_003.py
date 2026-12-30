@@ -25,7 +25,7 @@ import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed25519, padding, rsa
-from cryptography.x509.oid import NameOID
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from sqlalchemy import select
 
 from database.models.issues import Issue
@@ -107,7 +107,7 @@ def _make_statement(head_sha: str, *, v02: bool = False) -> dict[str, Any]:
         return {
             "_type": "https://in-toto.io/Statement/v1",
             "predicateType": "https://slsa.dev/provenance/v0.2",
-            "subject": [{"name": "repo", "digest": {"sha1": head_sha}}],
+            "subject": [{"name": "repo", "digest": {"sha256": head_sha}}],
             "predicate": {
                 "builder": {"id": "https://github.com/slsa-framework/slsa-github-generator"},
                 "buildType": "https://slsa.dev/provenance/v0.2",
@@ -117,7 +117,7 @@ def _make_statement(head_sha: str, *, v02: bool = False) -> dict[str, Any]:
         "_type": "https://in-toto.io/Statement/v1",
         "predicateType": "https://slsa.dev/provenance/v1",
         "subject": [
-            {"name": "git+https://github.com/example/kanban", "digest": {"sha1": head_sha}}
+            {"name": "git+https://github.com/example/kanban", "digest": {"sha256": head_sha}}
         ],
         "predicate": {
             "buildDefinition": {"buildType": "https://actions.github.com/buildtypes/runner/v1"},
@@ -206,6 +206,20 @@ def _build_fulcio_pki(
         .not_valid_before(now - dt.timedelta(days=1))
         .not_valid_after(now + dt.timedelta(days=30))
         .add_extension(x509.BasicConstraints(ca=True, path_length=1), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=True,
+                crl_sign=True,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
         .sign(root_key, hashes.SHA256())
     )
 
@@ -220,6 +234,20 @@ def _build_fulcio_pki(
         .not_valid_before(now - dt.timedelta(days=1))
         .not_valid_after(now + dt.timedelta(days=15))
         .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=True,
+                crl_sign=True,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
         .sign(root_key, hashes.SHA256())
     )
 
@@ -236,6 +264,24 @@ def _build_fulcio_pki(
         .not_valid_before(nb)
         .not_valid_after(na)
         .add_extension(x509.BasicConstraints(ca=leaf_is_ca, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=False,
+                crl_sign=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(
+            x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CODE_SIGNING]),
+            critical=False,
+        )
         .add_extension(
             x509.SubjectAlternativeName([x509.UniformResourceIdentifier(subject_uri)]),
             critical=False,
@@ -883,7 +929,7 @@ def test_case_4_boundary_malformed_inputs() -> None:
     )
     assert res_cert_long.verified is True
 
-    # 4f. sig_entry["cert"] PEM (without verificationMaterial) + root direct leaf + empty oidc_rules
+    # 4f. sig_entry["cert"] PEM without oidc_rules / EKU fails closed (KAN-959)
     now = dt.datetime.now(dt.UTC)
     direct_root_key = ec.generate_private_key(ec.SECP256R1())
     direct_root_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Direct Root")])
@@ -919,7 +965,8 @@ def test_case_4_boundary_malformed_inputs() -> None:
         sha,
         trusted_keys=[direct_root.public_bytes(serialization.Encoding.PEM).decode("ascii")],
     )
-    assert res_direct.verified is True
+    assert res_direct.verified is False
+    assert res_direct.error_code == "SLSA_SIGNATURE_INVALID"
 
     # Leaf without Fulcio/SAN extensions fails when trusted_identities requires OIDC match
     res_missing_ext = verify_slsa_provenance(
@@ -1017,7 +1064,7 @@ def test_case_4_boundary_malformed_inputs() -> None:
         "subject": [
             "not-a-dict",
             {"name": "bad", "digest": "not-a-dict"},
-            {"name": "ok", "digest": {"sha1": sha}},
+            {"name": "ok", "digest": {"sha256": sha}},
         ],
         "predicate": {"buildDefinition": {"buildType": "https://slsa.dev/offline/v1"}},
     }

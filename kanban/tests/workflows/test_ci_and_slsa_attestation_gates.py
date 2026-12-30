@@ -90,8 +90,7 @@ def make_slsa_v1_envelope(
             {
                 "name": "git+https://github.com/example/kanban",
                 "digest": {
-                    "sha1": clean_sha if len(clean_sha) == 40 else "a" * 40,
-                    "sha256": clean_sha if len(clean_sha) == 64 else "b" * 64,
+                    "sha256": clean_sha,
                 },
             }
         ],

@@ -1,0 +1,54 @@
+# Verification Packet for KAN-959 (SEC-GITSCM-001)
+
+Ticket: `KAN-959` - Fix Attestation Gate CI Short-Circuit, Unverified Rekor `integratedTime`, and Empty `oidc_rules` Fail-Open.
+
+## Summary of Hardening Changes
+
+1. **All-Sibling CI Evaluation & Anchored URL Parsing (`kanban/workflows/attestation_gate.py`, `kanban/issues/proof.py`):**
+   - `_evaluate_github_response` / `_evaluate_github_check_runs` require non-empty `check_runs` dict entries, reject truncated pagination (`total_count > len(raw_runs)`), reject any mismatched `head_sha` sibling, and require `status == "completed"` and `conclusion == "success"` for every check run (and for single workflow-run JSON).
+   - `_evaluate_forgejo_response` / `_parse_forgejo_status_sort_key` reject empty lists and malformed entries, enforce exact `clean_sha` match on every status entry, deduplicate statuses by `context` (latest by parsed ISO/numeric timestamp and integer/ASCII-digit `id`, failing closed on unorderable ties with non-success state), and require every latest context to equal `"success"`.
+   - `_RE_GITHUB_ACTIONS_RUN`, `_RE_GITHUB_CHECK_RUN`, and `_RE_GITLAB_PIPELINE` are anchored with `\A...\Z`.
+   - `_resolve_ci_target` rejects SaaS GitHub/GitLab fallthrough to `_resolve_forgejo_target` when ports differ from `443`, query/fragment are present, or regexes fail to fullmatch.
+   - `_parse_validated_port` rejects passwords, `%40` in `netloc`, non-SSH usernames, `ValueError` from `parsed.port`, and ports outside `1..65535` (preserving legitimate `git@host:org/repo.git` SCP SSH remotes).
+   - `_validate_target_and_binding` catches `ValueError` from `validate_ci_run_url` and returns a structured `CiCheckRunResult(verified=False, error_code="CI_CHECK_RUN_FAILED")` so `TransitionEngine` returns `409` instead of `500`.
+   - `validate_ci_run_url` / `_validate_ci_url_chars` (`proof.py`) reject backslashes, control characters (`<= 0x20` or `0x7F`), UTF-16 surrogates, credentials (`username`/`password`/`@`/`%40`), invalid ports (`ValueError`), and ports outside `1..65535` while keeping valid Forgejo/GitHub/Jenkins HTTPS URLs (including custom HTTPS ports `1..65535`).
+2. **Unverified Rekor `integratedTime`, Strict DER Bounds, and X.509 KeyUsage/EKU (`kanban/workflows/attestation_gate.py`):**
+   - `_resolve_bundle_check_time` ignores untrusted `verificationMaterial.tlogEntries[0].integratedTime` unless `rekor_proof_verified=True` is cryptographically established, always falling back to current UTC time.
+   - `_parse_rekor_integrated_time` rejects `bool`, Unicode digits (enforces `isascii() and isdigit()`), negative/overflowing epochs, and catches `(ValueError, OverflowError, OSError)`.
+   - `_decode_der_utf8_payload` / `_extract_fulcio_issuer` enforce strict DER UTF8String tag/length bounds (rejecting indefinite length, `>4` length octets, leading `0x00`, non-minimal long form, truncation, and trailing bytes), strict UTF-8 decoding, and NUL-free non-empty issuer strings.
+   - `_ca_has_cert_sign_usage` requires CA `BasicConstraints ca=True` and `KeyUsage.key_cert_sign=True`; `_leaf_has_code_signing_usage` requires leaf `KeyUsage.digital_signature=True`, `key_cert_sign=False`, and `ExtendedKeyUsageOID.CODE_SIGNING`.
+3. **Fail-Closed `oidc_rules` & SLSA Provenance Binding (`kanban/workflows/attestation_gate.py`):**
+   - `_parse_trust_material` and `_matches_oidc_identities` both require non-empty `issuer` AND non-empty `subject`; empty `oidc_rules` or blank rule fields return `False`.
+   - `verify_slsa_provenance` enforces `_RE_COMMIT_SHA.fullmatch(clean_sha)`.
+   - `_find_matching_subject` allowlists `sha256` and `sha512` only (rejects `md5` and `sha1`).
+   - `_validate_in_toto_statement` rejects non-dict `predicate` with `SLSA_STATEMENT_INVALID` and guards `runDetails` / `builder` / `buildDefinition` types to prevent `AttributeError`.
+4. **Updated Pre-Audit Test Fixtures (Coordinator Option A):**
+   - Updated stale pre-audit fixtures in `test_ci_and_slsa_attestation_gates.py`, `test_sec_sndbx_002.py`, and `test_sec_sndbx_003.py` (`sha256` digests, CA/leaf `KeyUsage` + leaf `ExtendedKeyUsage.CODE_SIGNING`, and `4f` asserting fail-closed `verified is False` on empty `oidc_rules`).
+   - Added dedicated unit test suite `kanban/tests/workflows/test_attestation_gate.py` and expanded `kanban/tests/issues/test_proof.py`.
+
+## Environment & Safety Note
+
+- All tests ran hermetically against local fixtures (`KB_TEST_DB_PREFIX=kb_k959`). Zero destructive or administrative probes were performed against `k.hackedyour.info` or `192.168.1.101`.
+- Zero modifications were made to Reality Checker instructions.
+
+## Turn-1 Primary Source Files
+
+| File | Exact Line Range | Purpose |
+| :--- | :--- | :--- |
+| `kanban/workflows/attestation_gate.py` | `L167-L260` | `_parse_validated_port`, `_extract_repo_identity`, `_resolve_ci_target` |
+| `kanban/workflows/attestation_gate.py` | `L342-L460` | `_evaluate_github_check_runs`, `_evaluate_github_response` |
+| `kanban/workflows/attestation_gate.py` | `L543-L680` | `_parse_forgejo_status_sort_key`, `_evaluate_forgejo_response` |
+| `kanban/workflows/attestation_gate.py` | `L800-L835` | `_validate_target_and_binding` structured `ValueError` handling |
+| `kanban/workflows/attestation_gate.py` | `L1125-L1330` | Strict DER, CA/leaf KU/EKU, Rekor time, fail-closed `_matches_oidc_identities` |
+| `kanban/workflows/attestation_gate.py` | `L1420-L1627` | `_find_matching_subject`, `_validate_in_toto_statement`, `verify_slsa_provenance` |
+| `kanban/issues/proof.py` | `L101-L160` | `_validate_ci_url_chars`, `validate_ci_run_url` hardening |
+| `docs/qa/KAN-959/unit-test-results.txt` | `L1-L2, L73-L82` | Command header, 63 passed, branch coverage (`proof.py` 97%, `attestation_gate.py` 96%) |
+| `docs/qa/KAN-959/build-check.txt` | `L1-L28` | `ruff check`, `ruff format --check`, `mypy` (1928 files), `lint-imports`, `check_no_dashes` (`EXIT_CODE=0`) |
+| `docs/qa/KAN-959/ui-specialist-review.md` | `L1-L1` | `N/A - Non-UI Ticket` |
+| `docs/qa/KAN-959/git-diff.patch` | `L1-L1599` | Full commit-scoped diff excluding `docs/qa/` |
+
+## Additional Proof Artifacts
+
+- `kanban/tests/workflows/test_attestation_gate.py` (`L1-L598`): KAN-959 dedicated security regression tests.
+- `kanban/tests/issues/test_proof.py` (`L1-L154`): `validate_ci_run_url` positive/negative/boundary tests.
+- `kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py`, `kanban/tests/workflows/test_sec_sndbx_002.py`, `kanban/tests/workflows/test_sec_sndbx_003.py`: updated pre-audit fixtures.
