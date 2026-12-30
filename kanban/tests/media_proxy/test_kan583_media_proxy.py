@@ -440,8 +440,21 @@ def test_kan583_redirect_target_validation_edge_cases() -> None:
         _resolve_and_validate_redirect_target(origin, "http://internal.lan/a.jpg")
     assert exc_downgrade.value.code == "MEDIA_REDIRECT_BLOCKED"
 
+    # HTTPS -> HTTP downgrade MUST be blocked even when target is allowlisted.
+    with pytest.raises(ProblemException) as exc_downgrade_allowed:
+        _resolve_and_validate_redirect_target(
+            origin,
+            "http://git.adamoutler.com:3000/img.jpg?raw=1",
+            allowed_hosts=frozenset({"git.adamoutler.com:3000"}),
+        )
+    assert exc_downgrade_allowed.value.code == "MEDIA_REDIRECT_BLOCKED"
+
+    # HTTP -> HTTP to an explicitly allowlisted host:port remains permitted.
+    http_origin = _HopTarget(
+        scheme="http", host="git.adamoutler.com", port=3000, path_and_query="/a.jpg"
+    )
     allowed_hop = _resolve_and_validate_redirect_target(
-        origin,
+        http_origin,
         "http://git.adamoutler.com:3000/img.jpg?raw=1",
         allowed_hosts=frozenset({"git.adamoutler.com:3000"}),
     )
@@ -774,6 +787,7 @@ async def test_kan583_settings_and_deps_branch_parity() -> None:
     # get_rls_session slug lookup branch
     resolved_ws = uuid.uuid4()
     mock_db_session = AsyncMock()
+    mock_db_session.info = {}
     mock_result = MagicMock()
     mock_result.scalar_one_or_none.return_value = resolved_ws
     mock_db_session.execute = AsyncMock(return_value=mock_result)
