@@ -15,7 +15,7 @@
 | `kanban/web/src/editor/media/safeSvg.test.ts` | `L425-L507` | Positive, negative, and boundary tests verifying valid SVG with `viewBox`, `linearGradient`, `radialGradient`, `clipPath`, `gradientUnits`, `gradientTransform`, local `href="#box"`, zero `USE_PROFILES` `console.warn` calls, and strict stripping of `<script>`, `<foreignObject>`, `<filter>`, `<feGaussianBlur>`, `<feImage>`, `onload`, `action`, `formaction`, `srcdoc`, SMIL timing attrs, and external/data/`javascript:` URIs |
 | `docs/qa/KAN-923/unit-test-results.txt` | `L1-L51` | `PASSED 4/4 vitest 39/39` (`99.59%` Stmts, `96.4%` Branch, `100%` Funcs, `99.59%` Lines; `trustedTypes.ts` 100/98.38/100/100, `safeSvg.ts` 99.38/95.23/100/99.37) + consumer suite `3/3 58/58`, `use_profiles_warnings=0`, `EXIT=0` |
 | `docs/qa/KAN-923/build-check.txt` | `L1-L43` | `PASSED 5/5 gates=0` (`typecheck`, `eslint --max-warnings 0` on all 4 touched files, `build`, `check_no_dashes --all`, `secret_scan_gate.py --full-history`) |
-| `docs/qa/KAN-923/browser-console-log.txt` | `L1-L7` | `PASSED browser=chromium viewports=2 zero_mock=true bypassCSP=false`, `use_profiles_warnings=0`, `dompurify_warnings=0`, `page_errors=0`, `Total console warnings: 0`, `Total console errors: 0` |
+| `docs/qa/KAN-923/browser-console-log.txt` | `L1-L7` | `PASSED browser=chromium viewports=4 zero_mock=true bypassCSP=false`, `use_profiles_warnings=0`, `dompurify_warnings=0`, `page_errors=0`, `Total console warnings: 0`, `Total console errors: 0` |
 
 ## Definition of Done Mapping
 
@@ -26,7 +26,7 @@
 | Preserve `data-*` attributes and camelCase SVG tags/attrs (`linearGradient`, `radialGradient`, `clipPath`, `viewBox`, `gradientUnits`, `gradientTransform`) | DONE | `ALLOW_DATA_ATTR: true`, `SVG_URI_SAFE_ATTR`, verified in `trustedTypes.test.ts:200-213` and `safeSvg.test.ts:66-80,425-463` |
 | Remove invalid `PARSER_MEDIA_TYPE: 'image/svg+xml' as never` and block non-fragment `href`/`xlink:href` at DOMPurify layer | DONE | `trustedTypes.ts:42,213-231`, `safeSvg.ts:190-199` |
 | Unit tests >= 95% coverage, 0 failures, `console.warn` spy asserts 0 `USE_PROFILES` warnings | DONE | `docs/qa/KAN-923/unit-test-results.txt` (`99.59%` stmts, `96.4%` branch, `100%` funcs, `99.59%` lines, 39/39 + 58/58 passed) |
-| Zero-mock Desktop 1440x900 Light & Dark PNG screenshots of `KAN-1` drawer with 0 DOMPurify warnings | DONE | `docs/qa/KAN-923/screenshots/01-kan1-drawer-light-desktop.png`, `docs/qa/KAN-923/screenshots/02-kan1-drawer-dark-desktop.png`, `docs/qa/KAN-923/browser-console-log.txt` |
+| Zero-mock Desktop 1440x900 Light/Dark, Tablet 1024x768 Light, and Mobile 390x844 Dark PNG screenshots of `KAN-1` drawer with 0 DOMPurify warnings | DONE | `docs/qa/KAN-923/screenshots/01-kan1-drawer-light-desktop.png`, `02-kan1-drawer-dark-desktop.png`, `03-kan1-drawer-light-tablet.png`, `04-kan1-drawer-dark-mobile.png`, `docs/qa/KAN-923/browser-console-log.txt` |
 | `typecheck`, `lint`, `build`, `check_no_dashes --all`, and `secret_scan_gate.py --full-history` exit 0 | DONE | `docs/qa/KAN-923/build-check.txt` |
 | Specialist reviews and commit-scoped diff patch | DONE | `docs/qa/KAN-923/ui-specialist-review.md` (APPROVED), `docs/qa/KAN-923/api-specialist-review.md` (`N/A - UI-Only Ticket`), `docs/qa/KAN-923/git-diff.patch` |
 
@@ -36,6 +36,8 @@ Captured against a live local standalone `kanban.app:create_app` instance backed
 
 - `docs/qa/KAN-923/screenshots/01-kan1-drawer-light-desktop.png` (1440x900 Light, `blobImgs=1`, 0 console warnings, 0 console errors, 0 page errors)
 - `docs/qa/KAN-923/screenshots/02-kan1-drawer-dark-desktop.png` (1440x900 Dark, `blobImgs=1`, 0 console warnings, 0 console errors, 0 page errors)
+- `docs/qa/KAN-923/screenshots/03-kan1-drawer-light-tablet.png` (1024x768 Tablet Light, `blobImgs=1`, 0 console warnings, 0 console errors, 0 page errors)
+- `docs/qa/KAN-923/screenshots/04-kan1-drawer-dark-mobile.png` (390x844 Mobile Dark, `blobImgs=1`, 0 console warnings, 0 console errors, 0 page errors)
 
 ## Specialist Reviews & Diff Artifacts
 
