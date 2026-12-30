@@ -1,15 +1,21 @@
-=== typecheck ===
+$ pnpm --dir kanban/web run typecheck && pnpm --dir kanban/web run lint && pnpm --dir kanban/web run build && uv run python -m scripts.check_no_dashes --all
+
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan926-fix-20f1f511/kanban/web
 > tsc -b --noEmit
 
-=== lint ===
-pnpm --filter @kanban/web lint: eslint . --max-warnings 0 -> exit 0
-=== build ===
+
+> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan926-fix-20f1f511/kanban/web
 > eslint . --max-warnings 0
+
 
 > @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan926-fix-20f1f511/kanban/web
 > tsc -b && vite build
 
 vite v8.3.8 building client environment for production...
+transforming...
+✓ 837 modules transformed.
+rendering chunks...
+computing gzip size...
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
 dist/assets/index-DX7XKNsh.css            966.79 kB │ gzip:   135.41 kB
@@ -20,7 +26,6 @@ dist/assets/index-DP3w8zhD.js           3,733.92 kB │ gzip: 1,024.87 kB
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.81s
-=== check_no_dashes ===
+✓ built in 2.62s
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan926-fix-20f1f511/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-exit_code=0
+EXIT_CODE: 0

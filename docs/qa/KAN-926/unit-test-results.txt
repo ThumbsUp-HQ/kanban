@@ -1,20 +1,21 @@
+$ NO_COLOR=1 pnpm --dir kanban/web exec vitest run --coverage --coverage.include=src/features/board/BoardCard.tsx --coverage.include=src/features/drawer-rail/AssigneesRow.tsx --coverage.include=src/features/drawer-rail/CreatedByRow.tsx src/features/board/BoardCard.test.tsx src/features/drawer-rail/AssigneesRow.test.tsx src/features/drawer-rail/CreatedByRow.test.tsx
 
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan926-fix-20f1f511/kanban/web
       Coverage enabled with v8
 
- ✓ src/features/drawer-rail/CreatedByRow.test.tsx (9 tests) 594ms
+ ✓ src/features/drawer-rail/CreatedByRow.test.tsx (9 tests) 499ms
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
- ✓ src/features/board/BoardCard.test.tsx (24 tests) 879ms
- ✓ src/features/drawer-rail/AssigneesRow.test.tsx (18 tests) 2514ms
+ ✓ src/features/board/BoardCard.test.tsx (24 tests) 688ms
+ ✓ src/features/drawer-rail/AssigneesRow.test.tsx (18 tests) 2292ms
    ✓ AssigneesRow (18)
-     ✓ fetches suggestions with debounce, adds assignee via click and keyboard Enter 505ms
-     ✓ KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting 372ms
+     ✓ fetches suggestions with debounce, adds assignee via click and keyboard Enter 470ms
+     ✓ KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting 356ms
 
  Test Files  3 passed (3)
       Tests  51 passed (51)
-   Start at  21:40:35
-   Duration  4.03s (tests 53%, environment 35%, import 9%, worker 2%, transform 1%)
+   Start at  21:53:59
+   Duration  3.61s (tests 53%, environment 37%, import 7%, worker 2%, transform 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|---------------------------------------------------------------------
@@ -27,3 +28,4 @@ All files          |     100 |    95.48 |     100 |     100 |
   AssigneesRow.tsx |     100 |    98.26 |     100 |     100 | 109,215                                                             
   CreatedByRow.tsx |     100 |    97.89 |     100 |     100 | 108,137                                                             
 -------------------|---------|----------|---------|---------|---------------------------------------------------------------------
+EXIT_CODE: 0
