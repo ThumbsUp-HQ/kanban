@@ -88,7 +88,7 @@ async def test_case_1_authorized_human_session_happy_path_non_regression(
     user = await make_user("sec-dom1-ok")
     sess_id = uuid.uuid4()
     as_principal(user, aal_level=1)
-    headers = _apply_principal_and_csrf(
+    _apply_principal_and_csrf(
         api_env,
         PrincipalContext(
             principal_id=user.id,
@@ -121,11 +121,43 @@ async def test_case_1_authorized_human_session_happy_path_non_regression(
     assert r_del_av.status_code == 200
     assert r_del_av.json()["avatar_url"] is None
 
-    # 4. POST /auth/me/password
+    # 4. POST /auth/me/password (KAN-961: fresh AAL2/WebSudo required when cred is None)
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    now_utc = datetime.now(UTC)
+    await api_env.seed.execute(
+        text(
+            "INSERT INTO sessions (id, token_sha256, principal_id, workspace_id, aal_level, "
+            "aal2_verified_at, aal2_last_active_at, idle_expires_at, absolute_expires_at, "
+            "is_persistent) VALUES (:sid, :tok, :pid, :wid, 2, :now, :now, "
+            "clock_timestamp() + interval '1 hour', clock_timestamp() + interval '1 day', true)"
+        ),
+        {
+            "sid": sess_id,
+            "tok": b"\x99" * 32,
+            "pid": user.id,
+            "wid": user.workspace_id,
+            "now": now_utc,
+        },
+    )
+    await api_env.seed.commit()
+    pw_headers = _apply_principal_and_csrf(
+        api_env,
+        PrincipalContext(
+            principal_id=user.id,
+            workspace_id=user.workspace_id,
+            token_scopes=("session",),
+            aal_level=2,
+            aal2_verified_at=now_utc,
+            aal2_last_active_at=now_utc,
+            session_id=sess_id,
+            principal_type="USER",
+        ),
+    )
     r_pw = await api_env.client.post(
         "/api/v1/auth/me/password",
         json={"new_password": "ValidUserPassword123!"},
-        headers=headers,
+        headers=pw_headers,
     )
     assert r_pw.status_code == 200
     assert r_pw.json()["success"] is True

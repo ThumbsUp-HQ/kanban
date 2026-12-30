@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import uuid  # Required at runtime for dataclass field validation
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Annotated, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Annotated, Final, Literal, Protocol, cast
 
 from fastapi import Depends
 from sqlalchemy import text
@@ -114,6 +114,84 @@ class DenyAllResolver:
         return None
 
 
+# Exact canonical (HTTP_METHOD, path) allowlist for mfa_pending sessions (SEC-AUTH-001 / KAN-961).
+# Permits ONLY session status/profile hydration, logout, second-factor login verification and
+# challenges, and initial-bootstrap factor enrollment (endpoints enforce zero global factors).
+MFA_PENDING_ALLOWED_ROUTES: Final[frozenset[tuple[str, str]]] = frozenset(
+    {
+        ("GET", "/api/v1/auth/session"),
+        ("GET", "/api/v1/auth/me"),
+        ("GET", "/api/v1/auth/mfa/status"),
+        ("POST", "/api/v1/auth/logout"),
+        ("POST", "/api/v1/auth/mfa/verify"),
+        ("POST", "/api/v1/auth/totp/verify"),
+        ("POST", "/api/v1/auth/recovery/verify"),
+        ("POST", "/api/v1/auth/webauthn/authenticate/options"),
+        ("POST", "/api/v1/auth/webauthn/assert/options"),
+        ("POST", "/api/v1/auth/webauthn/assertion/options"),
+        ("POST", "/api/v1/auth/webauthn/authenticate/verify"),
+        ("POST", "/api/v1/auth/webauthn/assert/verify"),
+        ("POST", "/api/v1/auth/webauthn/assertion/verify"),
+        ("POST", "/api/v1/auth/mfa/totp/enroll"),
+        ("POST", "/api/v1/auth/mfa/totp/confirm"),
+        ("POST", "/api/v1/auth/mfa/totp/verify"),
+        ("POST", "/api/v1/auth/totp/enroll"),
+        ("POST", "/api/v1/auth/totp/enroll/verify"),
+        ("POST", "/api/v1/auth/webauthn/register/options"),
+        ("POST", "/api/v1/auth/webauthn/registration/options"),
+        ("POST", "/api/v1/auth/webauthn/register/verify"),
+        ("POST", "/api/v1/auth/webauthn/registration/verify"),
+    }
+)
+
+
+def is_mfa_pending_route_allowed(request: Request) -> bool:
+    """Return True only when request is explicitly permitted for mfa_pending sessions.
+
+    Fails closed on trailing-slash, double-slash, dot-segment, backslash, percent-encoded,
+    or ASGI raw_path normalization mismatches before consulting endpoint flags or the
+    canonical exact (HTTP_METHOD, path) allowlist.
+    """
+    raw_url = getattr(request, "url", None)
+    raw_url_path = getattr(raw_url, "path", None)
+    path = raw_url_path if isinstance(raw_url_path, str) else ""
+
+    raw_scope = getattr(request, "scope", None)
+    if isinstance(raw_scope, dict):
+        method_val = raw_scope.get("method", "")
+        method = method_val.upper() if isinstance(method_val, str) else ""
+        raw_path = raw_scope.get("raw_path")
+        if isinstance(raw_path, bytes):
+            try:
+                decoded_raw = raw_path.decode("ascii")
+            except UnicodeDecodeError:
+                return False
+            if decoded_raw != path:
+                return False
+    else:
+        method = ""
+
+    if path and (
+        (len(path) > 1 and path.endswith("/"))
+        or "//" in path
+        or "\\" in path
+        or "/./" in path
+        or "/../" in path
+        or path.endswith(("/.", "/.."))
+        or "%" in path
+    ):
+        return False
+
+    if getattr(request.state, "allow_mfa_pending", False):
+        return True
+
+    endpoint = raw_scope.get("endpoint") if isinstance(raw_scope, dict) else None
+    if endpoint and getattr(endpoint, "allow_mfa_pending", False):
+        return True
+
+    return (method, path) in MFA_PENDING_ALLOWED_ROUTES
+
+
 async def get_principal(request: Request) -> PrincipalContext:
     """Resolve and enforce the authenticated principal context for the active request.
 
@@ -143,21 +221,7 @@ async def get_principal(request: Request) -> PrincipalContext:
         ),
     )
 
-    allow_mfa = getattr(request.state, "allow_mfa_pending", False)
-    endpoint = request.scope.get("endpoint")
-    if endpoint and getattr(endpoint, "allow_mfa_pending", False):
-        allow_mfa = True
-
-    path = request.url.path
-    if path.startswith(("/api/v1/auth/mfa", "/api/v1/auth/webauthn", "/api/v1/mfa")) or path in (
-        "/api/v1/auth/session",
-        "/api/v1/auth/logout",
-        "/api/v1/auth/totp/enroll",
-        "/api/v1/auth/totp/enroll/verify",
-        "/api/v1/auth/totp/verify",
-        "/api/v1/auth/recovery/verify",
-    ):
-        allow_mfa = True
+    allow_mfa = is_mfa_pending_route_allowed(request)
 
     if principal.mfa_pending and not allow_mfa:
         raise ProblemException(
@@ -203,10 +267,7 @@ async def get_optional_principal(request: Request) -> PrincipalContext | None:
         ),
     )
 
-    allow_mfa = getattr(request.state, "allow_mfa_pending", False)
-    endpoint = request.scope.get("endpoint")
-    if endpoint and getattr(endpoint, "allow_mfa_pending", False):
-        allow_mfa = True
+    allow_mfa = is_mfa_pending_route_allowed(request)
 
     if principal.mfa_pending and not allow_mfa:
         request.state.mfa_pending_principal = True

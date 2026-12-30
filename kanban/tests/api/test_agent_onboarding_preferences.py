@@ -625,8 +625,29 @@ async def test_user_settings_new_local_admin_credential_create(
     user = await make_user("new_cred_user")
     await api_env.seed.commit()
 
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    from sqlalchemy import text  # noqa: PLC0415
+
+    now_utc = datetime.now(UTC)
     session_id = uuid.uuid4()
-    client = as_principal(user)
+    await api_env.seed.execute(
+        text(
+            "INSERT INTO sessions (id, token_sha256, principal_id, workspace_id, aal_level, "
+            "aal2_verified_at, aal2_last_active_at, idle_expires_at, absolute_expires_at, "
+            "is_persistent) VALUES (:sid, :tok, :pid, :wid, 2, :now, :now, "
+            "clock_timestamp() + interval '1 hour', clock_timestamp() + interval '1 day', true)"
+        ),
+        {
+            "sid": session_id,
+            "tok": b"\x71" * 32,
+            "pid": user.id,
+            "wid": user.workspace_id,
+            "now": now_utc,
+        },
+    )
+    await api_env.seed.commit()
+    client = as_principal(user, aal_level=2)
     if api_env.resolver.principal is not None:
         api_env.resolver.principal = dataclasses.replace(
             api_env.resolver.principal, session_id=session_id
@@ -647,9 +668,24 @@ async def test_user_settings_new_local_admin_credential_create(
     # Test short display name (< 3 chars, e.g. "a") and record_activity exception
     # (covers lines 765, 791-792)
     user_short = await make_user("a")
-    await api_env.seed.commit()
-    client_short = as_principal(user_short)
     session_id_short = uuid.uuid4()
+    await api_env.seed.execute(
+        text(
+            "INSERT INTO sessions (id, token_sha256, principal_id, workspace_id, aal_level, "
+            "aal2_verified_at, aal2_last_active_at, idle_expires_at, absolute_expires_at, "
+            "is_persistent) VALUES (:sid, :tok, :pid, :wid, 2, :now, :now, "
+            "clock_timestamp() + interval '1 hour', clock_timestamp() + interval '1 day', true)"
+        ),
+        {
+            "sid": session_id_short,
+            "tok": b"\x72" * 32,
+            "pid": user_short.id,
+            "wid": user_short.workspace_id,
+            "now": now_utc,
+        },
+    )
+    await api_env.seed.commit()
+    client_short = as_principal(user_short, aal_level=2)
     if api_env.resolver.principal is not None:
         api_env.resolver.principal = dataclasses.replace(
             api_env.resolver.principal, session_id=session_id_short

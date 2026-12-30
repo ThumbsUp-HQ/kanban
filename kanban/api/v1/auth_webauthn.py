@@ -24,6 +24,8 @@ from kanban.api.request_id import format_log_actor, set_log_user
 from kanban.api.v1.auth_mfa import (
     _get_auth_pepper,
     _has_admin_role_binding,
+    _reject_mfa_pending,
+    _require_human_session,
 )
 from kanban.api.v1.auth_mfa import (
     _get_session_hmac_key as _mfa_get_session_hmac_key,
@@ -305,7 +307,7 @@ async def _assert_can_register(
     if not has_totp and global_webauthn_count == 0:
         return True
 
-    if principal.aal_level < AAL2_ELEVATED_LEVEL:
+    if getattr(principal, "mfa_pending", False) or principal.aal_level < AAL2_ELEVATED_LEVEL:
         raise ProblemException(
             code="AAL2_REQUIRED",
             status=403,
@@ -492,6 +494,7 @@ async def register_options(
             title="Unauthorized",
             detail="Session id is required for WebAuthn challenge binding.",
         )
+    _require_human_session(principal)
 
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
     if session_factory is None:
@@ -576,6 +579,7 @@ async def register_verify(
             title="Unauthorized",
             detail="Session id is required for WebAuthn challenge binding.",
         )
+    _require_human_session(principal)
 
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
     if session_factory is None:
@@ -976,6 +980,7 @@ async def list_credentials(
     principal: Annotated[PrincipalContext, Depends(get_principal)],
 ) -> JSONResponse:
     """List registered WebAuthn credentials for authenticated principal."""
+    _reject_mfa_pending(principal)
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
     if session_factory is None:
         msg = "Session factory is not configured on app.state.session_factory"
@@ -1031,6 +1036,7 @@ async def rename_credential(
     principal: Annotated[PrincipalContext, Depends(get_principal)],
 ) -> JSONResponse:
     """Rename a registered WebAuthn passkey credential."""
+    _reject_mfa_pending(principal)
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
     if session_factory is None:
         msg = "Session factory is not configured on app.state.session_factory"
@@ -1106,6 +1112,7 @@ async def delete_credential(
     ],
 ) -> JSONResponse:
     """Delete a registered WebAuthn credential. Refuses deleting last factor of admin."""
+    _reject_mfa_pending(principal)
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
     if session_factory is None:
         msg = "Session factory is not configured on app.state.session_factory"

@@ -489,6 +489,14 @@ async def test_confirm_enrollment_id_and_recovery_fallback(monkeypatch: pytest.M
     assert res_elev.status_code == 200
     assert "X-KB-AAL2-Expires-At" in res_elev.headers
 
-    # 3. regenerate_recovery_codes swallows non-fatal activity write error
-    res_rec = await regenerate_recovery_codes(req, principal)
+    # 3. regenerate_recovery_codes swallows non-fatal activity write error (requires AAL2)
+    elevated_principal = PrincipalContext(
+        principal_id=principal.principal_id,
+        workspace_id=principal.workspace_id,
+        aal_level=2,
+        mfa_pending=False,
+        session_id=issued.session_id,
+        aal2_verified_at=now,
+    )
+    res_rec = await regenerate_recovery_codes(req, elevated_principal)
     assert res_rec.status_code == 200
