@@ -2209,6 +2209,11 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
       ];
 
       const promptSpy = vi.spyOn(window, 'prompt');
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qc.setQueryData(['states', 'KAN'], [
+        { id: 'state-todo', name: 'Todo', group: 'unstarted', sort_order: 1 },
+        { id: 'state-in-review', name: 'In Review', group: 'started', sort_order: 2, wip_hard_limit: 3 },
+      ]);
 
       render(
         <IssuesWorkspaceRoute
@@ -2216,6 +2221,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
           initialLayout="list"
           initialIssues={testIssues}
           isProjectAdmin={true}
+          queryClient={qc}
         />
       );
 
@@ -3702,6 +3708,203 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
       } finally {
         globalThis.fetch = originalFetch;
       }
+    });
+  });
+
+  describe('KAN-949 Authoritative Board WIP Limits & Pagination Hydration', () => {
+    const originalFetch = globalThis.fetch;
+
+    afterEach(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    it('renders neutral columns without fake WIP 3 badges when projectStates have not loaded yet', () => {
+      const preLoadIssues: IssueItem[] = Array.from({ length: 4 }, (_, i) => ({
+        id: `pre-${String(i)}`,
+        key: `KAN-PRE-${String(i + 1)}`,
+        summary: `Preload item ${String(i + 1)}`,
+        state: {
+          id: i < 2 ? 'state-in-progress' : 'state-in-review',
+          name: i < 2 ? 'In Progress' : 'In Review',
+          group: 'started',
+        },
+        priority: { slug: 'medium', label: 'Medium' },
+      }));
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { container } = render(
+        <IssuesWorkspaceRoute
+          projectKey="KAN"
+          initialLayout="board"
+          initialIssues={preLoadIssues}
+          queryClient={qc}
+        />,
+      );
+
+      expect(container.querySelectorAll('.board-column-wip').length).toBe(0);
+      expect(container.querySelectorAll('.board-column--warn').length).toBe(0);
+      expect(screen.queryByTestId('wip-warning-state-in-progress')).toBeNull();
+      expect(screen.queryByTestId('wip-warning-state-in-review')).toBeNull();
+    });
+
+    it('displays no WIP badge or warning border when server returns null limits for state-in-progress and state-in-review', async () => {
+      const nullLimitStates = [
+        { id: 'state-in-progress', name: 'In Progress', group: 'started', sort_order: 1, wip_soft_limit: null, wip_hard_limit: null, issue_count: 5 },
+        { id: 'state-in-review', name: 'In Review', group: 'started', sort_order: 2, wip_soft_limit: null, wip_hard_limit: null, issue_count: 4 },
+      ];
+      const serverIssues = Array.from({ length: 5 }, (_, i) => ({
+        id: `null-${String(i)}`,
+        key: `KAN-NULL-${String(i + 1)}`,
+        summary: `Null WIP issue ${String(i + 1)}`,
+        state: { id: 'state-in-progress', name: 'In Progress', group: 'started' },
+        priority: { slug: 'low', label: 'Low' },
+      }));
+
+      globalThis.fetch = vi.fn().mockImplementation((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith('/states')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ items: nullLimitStates }),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ items: serverIssues, next_cursor: null, total: 5 }),
+        });
+      });
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { container } = render(
+        <IssuesWorkspaceRoute projectKey="KAN" initialLayout="board" queryClient={qc} />,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('board-column-state-in-progress')).toBeDefined();
+      });
+      await waitFor(() => {
+        expect(screen.getByText('5')).toBeDefined();
+      });
+
+      expect(container.querySelectorAll('.board-column-wip').length).toBe(0);
+      expect(container.querySelectorAll('.board-column--warn').length).toBe(0);
+      expect(screen.queryByTestId('wip-warning-state-in-progress')).toBeNull();
+      expect(screen.queryByTestId('wip-warning-state-in-review')).toBeNull();
+    });
+
+    it('preserves authoritative WIP warning badge and count across staged pagination pages', async () => {
+      let resolvePage2: ((value: unknown) => void) | undefined;
+      const page2Promise = new Promise((resolve) => {
+        resolvePage2 = resolve;
+      });
+
+      const authStates = [
+        {
+          id: 'st-auth-progress',
+          name: 'In Progress',
+          group: 'started',
+          sort_order: 1,
+          wip_soft_limit: 3,
+          wip_hard_limit: null,
+          issue_count: 5,
+        },
+        {
+          id: 'st-auth-done',
+          name: 'Done',
+          group: 'completed',
+          sort_order: 2,
+          wip_soft_limit: null,
+          wip_hard_limit: null,
+          issue_count: 0,
+        },
+      ];
+      const page1Issues = [
+        {
+          id: 'pg-1',
+          key: 'KAN-PG-1',
+          summary: 'Page 1 Issue A',
+          state: { id: 'st-auth-progress', name: 'In Progress', group: 'started' },
+          priority: { slug: 'high', label: 'High' },
+        },
+        {
+          id: 'pg-2',
+          key: 'KAN-PG-2',
+          summary: 'Page 1 Issue B',
+          state: { id: 'st-auth-progress', name: 'In Progress', group: 'started' },
+          priority: { slug: 'medium', label: 'Medium' },
+        },
+      ];
+      const page2Issues = [
+        {
+          id: 'pg-3',
+          key: 'KAN-PG-3',
+          summary: 'Page 2 Issue C',
+          state: { id: 'st-auth-progress', name: 'In Progress', group: 'started' },
+          priority: { slug: 'medium', label: 'Medium' },
+        },
+        {
+          id: 'pg-4',
+          key: 'KAN-PG-4',
+          summary: 'Page 2 Issue D',
+          state: { id: 'st-auth-progress', name: 'In Progress', group: 'started' },
+          priority: { slug: 'low', label: 'Low' },
+        },
+        {
+          id: 'pg-5',
+          key: 'KAN-PG-5',
+          summary: 'Page 2 Issue E',
+          state: { id: 'st-auth-progress', name: 'In Progress', group: 'started' },
+          priority: { slug: 'low', label: 'Low' },
+        },
+      ];
+
+      globalThis.fetch = vi.fn().mockImplementation((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith('/states')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ items: authStates }),
+          });
+        }
+        if (url.includes('cursor=page-2')) {
+          return page2Promise;
+        }
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ items: page1Issues, next_cursor: 'page-2', total: 5 }),
+        });
+      });
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <IssuesWorkspaceRoute projectKey="KAN" initialLayout="board" queryClient={qc} />,
+      );
+
+      // During page 1 (only 2 issues loaded), authoritative states immediately show WIP 3 warning with count 5
+      await waitFor(() => {
+        expect(screen.getByTestId('wip-warning-st-auth-progress')).toBeDefined();
+      });
+      const col = screen.getByTestId('board-column-st-auth-progress');
+      expect(col.classList.contains('board-column--wip-soft')).toBe(true);
+      expect(within(col).getByText('(WIP 3)')).toBeDefined();
+      expect(within(col).getByText('5')).toBeDefined();
+
+      // Finish pagination page 2 (all 5 issues loaded) - WIP warning badge MUST remain visible
+      await act(async () => {
+        resolvePage2?.({
+          ok: true,
+          json: () => Promise.resolve({ items: page2Issues, next_cursor: null, total: 5 }),
+        });
+        await Promise.resolve();
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByTestId('issues-staged-loading-indicator')).toBeNull();
+      });
+      expect(screen.getByTestId('wip-warning-st-auth-progress')).toBeDefined();
+      expect(col.classList.contains('board-column--wip-soft')).toBe(true);
+      expect(within(col).getByText('(WIP 3)')).toBeDefined();
+      expect(within(col).getByText('5')).toBeDefined();
     });
   });
 });

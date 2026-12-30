@@ -373,4 +373,63 @@ describe('BoardColumn Component', () => {
     expect(col.classList.contains('board-column--wip-hard')).toBe(false);
     expect(screen.getByText('(WIP 3 / max 5)')).toBeDefined();
   });
+
+  it('keeps authoritative WIP warning visible across pagination using totalCount and state.issue_count (KAN-949)', () => {
+    const softState: BoardWorkflowState = {
+      ...baseState,
+      wip_soft_limit: 3,
+      wip_hard_limit: null,
+    };
+    const { rerender } = render(
+      <BoardColumn state={softState} issues={generateIssues(2)} totalCount={5} />,
+    );
+    const col = screen.getByTestId('board-column-state-started');
+    expect(col.classList.contains('board-column--warn')).toBe(true);
+    expect(col.classList.contains('board-column--wip-soft')).toBe(true);
+    expect(screen.getByText('(WIP 3)')).toBeDefined();
+    expect(screen.getByText('5')).toBeDefined();
+    expect(screen.getByTestId('wip-warning-state-started')).toBeDefined();
+
+    // Pagination page 2 adds more loaded issues (4 loaded, still 5 total)
+    rerender(<BoardColumn state={softState} issues={generateIssues(4)} totalCount={5} />);
+    expect(col.classList.contains('board-column--warn')).toBe(true);
+    expect(col.classList.contains('board-column--wip-soft')).toBe(true);
+    expect(screen.getByText('(WIP 3)')).toBeDefined();
+    expect(screen.getByText('5')).toBeDefined();
+    expect(screen.getByTestId('wip-warning-state-started')).toBeDefined();
+
+    // Authoritative server issue_count fallback when totalCount prop is omitted
+    const stateWithIssueCount = {
+      ...softState,
+      issue_count: 5,
+    } as BoardWorkflowState;
+    rerender(<BoardColumn state={stateWithIssueCount} issues={generateIssues(2)} />);
+    expect(col.classList.contains('board-column--warn')).toBe(true);
+    expect(col.classList.contains('board-column--wip-soft')).toBe(true);
+    expect(screen.getByText('(WIP 3)')).toBeDefined();
+    expect(screen.getByText('5')).toBeDefined();
+    expect(screen.getByTestId('wip-warning-state-started')).toBeDefined();
+
+    // Loaded issues exceeding stale issue_count uses Math.max(issue_count, issues.length)
+    rerender(<BoardColumn state={stateWithIssueCount} issues={generateIssues(6)} />);
+    expect(screen.getByText('6')).toBeDefined();
+    expect(col.classList.contains('board-column--warn')).toBe(true);
+  });
+
+  it('displays no WIP badge and no warning border tint when both WIP limits are null (KAN-949)', () => {
+    const nullLimitState: BoardWorkflowState = {
+      ...baseState,
+      wip_soft_limit: null,
+      wip_hard_limit: null,
+    };
+    const { container } = render(
+      <BoardColumn state={nullLimitState} issues={generateIssues(10)} totalCount={10} />,
+    );
+    const col = screen.getByTestId('board-column-state-started');
+    expect(col.classList.contains('board-column--warn')).toBe(false);
+    expect(col.classList.contains('board-column--wip-soft')).toBe(false);
+    expect(col.classList.contains('board-column--wip-hard')).toBe(false);
+    expect(container.querySelector('.board-column-wip')).toBeNull();
+    expect(screen.queryByTestId('wip-warning-state-started')).toBeNull();
+  });
 });
