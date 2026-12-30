@@ -1,0 +1,908 @@
+diff --git a/kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx b/kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx
+index f513c2b6d..3eb633cae 100644
+--- a/kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx
++++ b/kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx
+@@ -1,5 +1,5 @@
+ import { describe, expect, it, vi } from 'vitest';
+-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
++import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+ import { AssigneesRow } from './AssigneesRow';
+ import type { AssigneeItem, AssigneeSuggestionItem } from './railApi';
+ import type { IssueDetail } from '../drawer/slots';
+@@ -636,4 +636,96 @@ describe('AssigneesRow', () => {
+       expect(onAddAssignee).toHaveBeenCalledWith({ principal: 'u-nohandle' });
+     });
+   });
++
++  it('KAN-932 renders email-as-handle principals compactly without leading @ and preserves full email tooltip', async () => {
++    const emailIssue: IssueDetail = {
++      ...baseIssue,
++      assignees: [
++        {
++          id: 'asg-email-named',
++          kind: 'principal',
++          principal: {
++            id: 'u-adam',
++            handle: 'adamoutler@gmail.com',
++            display_name: 'Adam Outler',
++            type: 'USER',
++          },
++        },
++        {
++          id: 'asg-email-bare',
++          kind: 'principal',
++          principal: {
++            id: 'u-bare',
++            handle: '@ops.engineer@example.org',
++            display_name: 'ops.engineer@example.org',
++            type: 'USER',
++          },
++        },
++        {
++          id: 'asg-email-empty-name',
++          kind: 'principal',
++          principal: {
++            id: 'u-noname',
++            handle: 'noname@example.org',
++            display_name: '   ',
++            type: 'USER',
++          },
++        },
++        {
++          id: 'asg-ext-long',
++          kind: 'free_text',
++          free_text: 'external-contractor-long-address@example.com',
++        },
++      ],
++    };
++
++    const { container } = render(
++      <AssigneesRow
++        issue={emailIssue}
++        projectKey="KAN"
++        canEdit={true}
++        onAddAssignee={vi.fn()}
++        onRemoveAssignee={vi.fn()}
++        fetchSuggestions={vi.fn().mockResolvedValue([
++          {
++            id: 'u-adam-sugg',
++            handle: 'adamoutler@gmail.com',
++            display_name: 'Adam Outler',
++            type: 'USER',
++          },
++        ])}
++      />,
++    );
++
++    const adamPill = screen.getByTestId('assignee-principal-adamoutler@gmail.com');
++    expect(adamPill.querySelector('.assignee-pill__text')?.textContent).toBe('Adam Outler');
++    expect(adamPill.getAttribute('title')).toBe('Adam Outler (adamoutler@gmail.com)');
++    expect(screen.getByRole('button', { name: 'Remove adamoutler@gmail.com' })).toBeDefined();
++
++    const barePill = screen.getByTestId('assignee-principal-ops.engineer@example.org');
++    expect(barePill.querySelector('.assignee-pill__text')?.textContent).toBe('ops.engineer@example.org');
++    expect(barePill.getAttribute('title')).toBe('ops.engineer@example.org');
++    expect(screen.getByRole('button', { name: 'Remove ops.engineer@example.org' })).toBeDefined();
++
++    const noNamePill = screen.getByTestId('assignee-principal-noname@example.org');
++    expect(noNamePill.querySelector('.assignee-pill__text')?.textContent).toBe('noname@example.org');
++    expect(noNamePill.getAttribute('title')).toBe('noname@example.org');
++
++    const extText = screen
++      .getByTestId('assignee-freetext-external-contractor-long-address@example.com')
++      .querySelector('.assignee-pill__text');
++    expect(extText?.getAttribute('title')).toBe('external-contractor-long-address@example.com');
++
++    expect(container.textContent).not.toContain('@adamoutler@gmail.com');
++    expect(container.textContent).not.toContain('@ops.engineer@example.org');
++
++    const input = screen.getByRole('combobox');
++    fireEvent.focus(input);
++    fireEvent.change(input, { target: { value: 'adam' } });
++
++    const menu = await screen.findByRole('list');
++    const suggestion = await within(menu).findByRole('button', { name: /adamoutler@gmail\.com/i });
++    expect(suggestion.textContent).not.toContain('@adamoutler@gmail.com');
++    expect(suggestion.getAttribute('title')).toBe('Adam Outler (adamoutler@gmail.com)');
++  });
+ });
+diff --git a/kanban/web/src/features/drawer-rail/AssigneesRow.tsx b/kanban/web/src/features/drawer-rail/AssigneesRow.tsx
+index 845acaf39..d5b53a8f1 100644
+--- a/kanban/web/src/features/drawer-rail/AssigneesRow.tsx
++++ b/kanban/web/src/features/drawer-rail/AssigneesRow.tsx
+@@ -28,6 +28,11 @@ function normalizeHandle(raw: string): string {
+   return raw.trim().replace(/^@+/, '');
+ }
+ 
++function formatHandleLabel(cleanHandle: string): string {
++  if (!cleanHandle) return '';
++  return cleanHandle.includes('@') ? cleanHandle : `@${cleanHandle}`;
++}
++
+ function isAgentPrincipal(p: { type?: string; is_agent?: boolean }): boolean {
+   return p.type === 'AGENT' || p.is_agent === true;
+ }
+@@ -181,7 +186,9 @@ export function AssigneesRow({
+                   content={FREE_TEXT_TOOLTIP}
+                   label="External assignee"
+                 />
+-                <span className="assignee-pill__text">{asg.free_text}</span>
++                <span className="assignee-pill__text" title={asg.free_text}>
++                  {asg.free_text}
++                </span>
+                 {canEdit ? (
+                   <button
+                     type="button"
+@@ -198,13 +205,16 @@ export function AssigneesRow({
+ 
+           const isAgent = isAgentPrincipal(asg.principal);
+           const cleanHandle = normalizeHandle(asg.principal.handle);
+-          const formattedHandle = cleanHandle ? `@${cleanHandle}` : '';
++          const isEmailHandle = cleanHandle.includes('@');
++          const formattedHandle = formatHandleLabel(cleanHandle);
+           const displayName = asg.principal.display_name.trim();
+           const pillLabel = isAgent
+             ? displayName || formattedHandle || 'Agent'
+-            : formattedHandle || displayName || 'user';
++            : isEmailHandle
++              ? displayName || formattedHandle
++              : formattedHandle || displayName || 'user';
+           const pillTooltip =
+-            isAgent && displayName && formattedHandle && displayName !== formattedHandle
++            (isAgent || isEmailHandle) && displayName && formattedHandle && displayName !== formattedHandle
+               ? `${displayName} (${formattedHandle})`
+               : formattedHandle || displayName || undefined;
+           const removeTarget = formattedHandle || pillLabel;
+@@ -273,10 +283,13 @@ export function AssigneesRow({
+                 {suggestions.map((item) => {
+                   const isItemAgent = isAgentPrincipal(item);
+                   const cleanItemHandle = normalizeHandle(item.handle);
+-                  const formattedItemHandle = cleanItemHandle ? `@${cleanItemHandle}` : '';
++                  const formattedItemHandle = formatHandleLabel(cleanItemHandle);
+                   const itemDisplayName = item.display_name.trim();
+                   const itemTooltip =
+-                    isItemAgent && itemDisplayName && formattedItemHandle && itemDisplayName !== formattedItemHandle
++                    (isItemAgent || cleanItemHandle.includes('@')) &&
++                    itemDisplayName &&
++                    formattedItemHandle &&
++                    itemDisplayName !== formattedItemHandle
+                       ? `${itemDisplayName} (${formattedItemHandle})`
+                       : undefined;
+                   return (
+diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.css b/kanban/web/src/features/drawer-rail/PropertiesRail.css
+index 656c0bb9e..e2c14559e 100644
+--- a/kanban/web/src/features/drawer-rail/PropertiesRail.css
++++ b/kanban/web/src/features/drawer-rail/PropertiesRail.css
+@@ -4,8 +4,10 @@
+ 
+ .surface__rail {
+   width: 320px;
+-  min-width: 320px;
++  min-width: 0;
++  max-width: 100%;
+   box-sizing: border-box;
++  overflow-x: hidden;
+   padding: var(--space-6, 24px);
+   border-left: 1px solid var(--border-subtle, #334155);
+   background-color: var(--bg-surface, #0f172a);
+@@ -16,13 +18,19 @@
+ 
+ .prop-row {
+   display: grid;
+-  grid-template-columns: 96px minmax(0, 1fr);
++  grid-template-columns: minmax(96px, 0.8fr) minmax(0, 1.2fr);
+   column-gap: var(--space-3, 12px);
+   min-height: var(--prop-row-h, 38px);
++  min-width: 0;
++  flex: 0 0 auto;
+   align-items: center;
+   box-sizing: border-box;
+ }
+ 
++.surface__rail > * {
++  flex-shrink: 0;
++}
++
+ .prop-row__label {
+   font-size: var(--text-sm, 13px);
+   color: var(--fg-secondary);
+@@ -31,46 +39,81 @@
+   display: flex;
+   align-items: center;
+   gap: 4px;
++  min-width: 0;
++  line-height: 1.25;
++  overflow-wrap: break-word;
++}
++
++.surface__rail .prop-row--custom-field .prop-row__label {
++  min-width: 0;
++  overflow: visible;
++}
++
++.surface__rail .prop-row__label .custom-fields-rail-label-text {
++  white-space: normal;
++  overflow-wrap: break-word;
++  word-break: normal;
++  text-overflow: clip;
++  overflow: visible;
++  min-width: 0;
+ }
+ 
+ .prop-row__value {
+   display: flex;
+-  flex-wrap: nowrap;
++  flex-wrap: wrap;
+   align-items: center;
+-  gap: var(--card-gap, 12px);
++  gap: var(--space-2, 8px);
+   min-height: var(--prop-row-h, 38px);
+   min-width: 0;
++  max-width: 100%;
++  box-sizing: border-box;
+ }
+ 
+ .prop-row__select {
+   width: 100%;
++  min-width: 0;
++  max-width: 100%;
+   height: 30px;
+-  padding: 2px 8px;
++  padding: 2px 6px;
+   border-radius: var(--radius-sm, 4px);
+   border: 1px solid var(--border-subtle, #334155);
+   background-color: var(--bg-surface-raised, #1e293b);
+   color: var(--fg-primary);
+   font-size: var(--text-sm, 13px);
++  box-sizing: border-box;
+ }
+ 
+ .prop-row[data-prop="state"] .prop-row__value {
+-  flex-wrap: nowrap;
++  flex-wrap: wrap;
+   gap: 6px;
+   min-width: 0;
+-  overflow: visible;
++  overflow: hidden;
+ }
+ 
+ .prop-row[data-prop="state"] .prop-row__select {
+-  min-width: 130px;
++  min-width: 0;
+   max-width: 100%;
+-  width: auto;
+-  flex: 1 1 auto;
++  width: 100%;
++  flex: 1 1 120px;
+   padding: 2px 6px;
+   box-sizing: border-box;
+ }
+ 
+-#prop-state-select {
+-  min-width: 130px;
++#prop-state-select,
++#prop-cycle-select {
++  min-width: 0;
++  max-width: 100%;
++  flex: 1 1 96px;
++  box-sizing: border-box;
++  text-overflow: ellipsis;
++}
++
++.prop-row[data-prop="priority"] .prop-row__select {
++  width: auto;
++  flex: 1 1 0;
++  min-width: 0;
++  max-width: 100%;
++  padding: 2px 6px;
+ }
+ 
+ .prop-row__select:focus {
+@@ -85,6 +128,8 @@
+ 
+ .prop-row__input {
+   height: 30px;
++  min-width: 0;
++  max-width: 100%;
+   padding: 2px 8px;
+   border-radius: var(--radius-sm, 4px);
+   border: 1px solid var(--border-subtle, #334155);
+@@ -94,6 +139,12 @@
+   box-sizing: border-box;
+ }
+ 
++.prop-row[data-prop="start-date"] .prop-row__input,
++.prop-row[data-prop="due-date"] .prop-row__input {
++  flex: 1 1 120px;
++  width: 100%;
++}
++
+ .prop-row__input:focus {
+   outline: 2px solid var(--accent-primary);
+   outline-offset: 1px;
+@@ -120,6 +171,21 @@
+   border-radius: var(--radius-sm, 4px);
+   font-size: var(--text-xs, 12px);
+   line-height: 1.2;
++  max-width: 100%;
++  min-width: 0;
++  box-sizing: border-box;
++}
++
++.assignee-pill > :not(.assignee-pill__text) {
++  flex-shrink: 0;
++}
++
++.assignee-pill__text {
++  min-width: 0;
++  max-width: 100%;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
+ }
+ 
+ .assignee-pill--principal {
+@@ -144,6 +210,7 @@
+   line-height: 1;
+   display: inline-flex;
+   align-items: center;
++  flex-shrink: 0;
+ }
+ 
+ .assignee-pill__remove:hover {
+@@ -156,6 +223,8 @@
+   align-items: center;
+   gap: 6px;
+   flex-wrap: wrap;
++  max-width: 100%;
++  min-width: 0;
+ }
+ 
+ .creator-row__change-btn {
+@@ -288,10 +357,14 @@
+ .assignees-combobox {
+   position: relative;
+   display: inline-block;
++  max-width: 100%;
++  min-width: 0;
+ }
+ 
+ .assignees-combobox__input {
+   width: 130px;
++  max-width: 100%;
++  min-width: 0;
+   height: 26px;
+   font-size: var(--text-xs, 12px);
+ }
+@@ -299,9 +372,11 @@
+ .assignees-menu {
+   position: absolute;
+   top: 100%;
+-  left: 0;
++  left: auto;
++  right: 0;
+   z-index: 200;
+   width: 260px;
++  max-width: min(260px, calc(100vw - 32px));
+   max-height: 220px;
+   overflow-y: auto;
+   background-color: var(--bg-surface-raised, #1e293b);
+@@ -408,20 +483,26 @@
+ /* Parent / Labels dropdown styling */
+ .parent-row__controls {
+   display: flex;
++  flex-wrap: wrap;
+   gap: 4px;
+   align-items: center;
+   width: 100%;
++  min-width: 0;
+ }
+ 
+ .parent-row__input {
+   width: 120px;
++  max-width: 100%;
++  min-width: 0;
+   height: 26px;
+ }
+ 
+ .parent-row__current {
+   display: flex;
++  flex-wrap: wrap;
+   align-items: center;
+   gap: 6px;
++  min-width: 0;
+ }
+ 
+ .parent-row__none {
+@@ -473,9 +554,11 @@
+ .labels-dropdown__menu {
+   position: absolute;
+   top: 100%;
+-  left: 0;
++  left: auto;
++  right: 0;
+   z-index: 200;
+   width: 240px;
++  max-width: min(240px, calc(100vw - 32px));
+   background-color: var(--bg-surface-raised, #1e293b);
+   border: 1px solid var(--border-subtle, #334155);
+   border-radius: var(--radius-sm, 4px);
+@@ -549,6 +632,9 @@
+   border: 1px solid var(--border-subtle, #334155);
+   background-color: var(--bg-surface-raised, #1e293b);
+   color: var(--fg-primary);
++  max-width: 100%;
++  min-width: 0;
++  box-sizing: border-box;
+ }
+ 
+ .label-pill__dot {
+@@ -573,7 +659,8 @@
+ @container (max-width: 879px) {
+   .surface__rail {
+     width: 100%;
+-    min-width: 100%;
++    min-width: 0;
++    max-width: 100%;
+     border-left: none;
+     border-top: 1px solid var(--border-subtle, #334155);
+     padding: var(--space-4, 16px);
+@@ -583,7 +670,8 @@
+ @media (max-width: 879px) {
+   .surface__rail {
+     width: 100%;
+-    min-width: 100%;
++    min-width: 0;
++    max-width: 100%;
+     border-left: none;
+     border-top: 1px solid var(--border-subtle, #334155);
+     padding: var(--space-4, 16px);
+diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx b/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
+index a8b48574d..4ee31e059 100644
+--- a/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
++++ b/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
+@@ -1,4 +1,6 @@
+ import { describe, expect, it, vi, beforeEach } from 'vitest';
++import { readFileSync } from 'node:fs';
++import { resolve } from 'node:path';
+ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+ import { PropertiesRail, runIfAllowed } from './PropertiesRail';
+ import type { IssueDetail } from '../drawer/slots';
+@@ -999,4 +1001,88 @@ describe('PropertiesRail', () => {
+       expect(screen.getByRole('button', { name: 'Change...' })).toBeDefined();
+     });
+   });
++
++  describe('Responsive Rail Wrapping & Truncation (KAN-932)', () => {
++    it('wraps property chips, widens label track, truncates long pills, and resets mobile min-width in PropertiesRail.css', () => {
++      const css = readFileSync(resolve(__dirname, 'PropertiesRail.css'), 'utf-8');
++
++      const valueBlock = /\.prop-row__value\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(valueBlock).toContain('flex-wrap: wrap;');
++      expect(valueBlock).toContain('min-width: 0;');
++      expect(valueBlock).toContain('gap: var(--space-2, 8px);');
++
++      const rowBlock = /\.prop-row\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(rowBlock).toContain('grid-template-columns: minmax(96px, 0.8fr) minmax(0, 1.2fr);');
++      expect(rowBlock).toContain('flex: 0 0 auto;');
++
++      const pillTextBlock = /\.assignee-pill__text\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(pillTextBlock).toContain('max-width: 100%;');
++      expect(pillTextBlock).toContain('overflow: hidden;');
++      expect(pillTextBlock).toContain('text-overflow: ellipsis;');
++
++      const removeBtnBlock = /\.assignee-pill__remove\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(removeBtnBlock).toContain('flex-shrink: 0;');
++
++      const customLabelBlock =
++        /\.surface__rail\s+\.prop-row__label\s+\.custom-fields-rail-label-text\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(customLabelBlock).toContain('white-space: normal;');
++      expect(customLabelBlock).toContain('overflow: visible;');
++
++      const stateRowValueBlock =
++        /\.prop-row\[data-prop="state"\]\s+\.prop-row__value\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(stateRowValueBlock).toContain('flex-wrap: wrap;');
++      expect(stateRowValueBlock).not.toContain('flex-wrap: nowrap;');
++
++      const prioritySelectBlock =
++        /\.prop-row\[data-prop="priority"\]\s+\.prop-row__select\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(prioritySelectBlock).toContain('flex: 1 1 0;');
++      expect(prioritySelectBlock).toContain('min-width: 0;');
++
++      // Responsive blocks must not lock min-width: 100%
++      const containerBlock = /@container\s*\(max-width:\s*879px\)\s*\{[\s\S]*?\n\}/s.exec(css)?.[0] ?? '';
++      expect(containerBlock).toContain('min-width: 0;');
++      expect(containerBlock).not.toContain('min-width: 100%;');
++
++      const mediaBlock = /@media\s*\(max-width:\s*879px\)\s*\{[\s\S]*?\n\}/s.exec(css)?.[0] ?? '';
++      expect(mediaBlock).toContain('min-width: 0;');
++      expect(mediaBlock).not.toContain('min-width: 100%;');
++
++      // Dropdowns anchored right to prevent right-edge clipping inside overflow-x: hidden rail
++      const assigneesMenuBlock = /\.assignees-menu\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(assigneesMenuBlock).toContain('right: 0;');
++
++      const idSelectResetBlock = /#prop-state-select,\s*#prop-cycle-select\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(idSelectResetBlock).toContain('min-width: 0;');
++      expect(idSelectResetBlock).toContain('text-overflow: ellipsis;');
++      expect(css).not.toContain('#prop-state-select {\n  min-width: 130px;');
++
++      const pillIconBlock = /\.assignee-pill\s*>\s*:not\(\.assignee-pill__text\)\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(pillIconBlock).toContain('flex-shrink: 0;');
++    });
++
++    it('renders long email-as-handle assignee and State cell without duplicate badge inside PropertiesRail', () => {
++      const emailIssue: IssueDetail = {
++        ...mockIssue,
++        assignees: [
++          {
++            id: 'asg-email',
++            kind: 'principal',
++            principal: {
++              id: 'u-adam',
++              handle: 'adamoutler@gmail.com',
++              display_name: 'Adam Outler',
++              type: 'USER',
++            },
++          },
++        ],
++      };
++
++      render(<PropertiesRail issue={emailIssue} projectMetadata={mockMetadata} />);
++
++      const pill = screen.getByTestId('assignee-principal-adamoutler@gmail.com');
++      expect(pill.querySelector('.assignee-pill__text')?.textContent).toBe('Adam Outler');
++      expect(pill.getAttribute('title')).toBe('Adam Outler (adamoutler@gmail.com)');
++      expect(screen.queryByTestId('prop-state-badge')).toBeNull();
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/drawer-rail/StatePriorityRows.test.tsx b/kanban/web/src/features/drawer-rail/StatePriorityRows.test.tsx
+index f6f7f9aaa..a44122cec 100644
+--- a/kanban/web/src/features/drawer-rail/StatePriorityRows.test.tsx
++++ b/kanban/web/src/features/drawer-rail/StatePriorityRows.test.tsx
+@@ -147,5 +147,83 @@ describe('StatePriorityRows', () => {
+       />,
+     );
+     expect(screen.getByRole('option', { name: /💡 Crazy_Ideas/ })).toBeDefined();
++    // KAN-932 Pass 3: no duplicate StateBadge prefix inside the rail State cell
++    expect(screen.queryByTestId('prop-state-badge')).toBeNull();
++  });
++
++  it('omits duplicate prop-state-badge prefix icon so State select retains full width (KAN-932)', () => {
++    const { container } = render(
++      <StatePriorityRows
++        issue={{
++          ...baseIssue,
++          state: { id: 's-inprogress', name: 'In Progress', group: 'started', emoji: '⚡' },
++        }}
++        projectStates={[
++          { id: 's-inprogress', name: 'In Progress', group: 'started', emoji: '⚡' },
++        ]}
++        projectPriorities={mockPriorities}
++        canTransition={true}
++        canEdit={true}
++        onStateChange={vi.fn()}
++        onPriorityChange={vi.fn()}
++      />,
++    );
++
++    const stateRow = container.querySelector('[data-prop="state"]');
++    expect(stateRow).not.toBeNull();
++    expect(screen.queryByTestId('prop-state-badge')).toBeNull();
++    const stateSelect = screen.getByLabelText<HTMLSelectElement>('State');
++    expect(stateSelect.value).toBe('s-inprogress');
++    expect(screen.getByRole('option', { name: '⚡ In Progress' })).toBeDefined();
++  });
++
++  it('renders pending, rejected, and approved gate status pills inside the State rail row', () => {
++    const { rerender } = render(
++      <StatePriorityRows
++        issue={{
++          ...baseIssue,
++          gate_status: 'pending',
++        }}
++        projectStates={mockStates}
++        projectPriorities={mockPriorities}
++        canTransition={true}
++        canEdit={true}
++        onStateChange={vi.fn()}
++        onPriorityChange={vi.fn()}
++      />,
++    );
++    expect(screen.getByTestId('drawer-gate-pending')).toBeDefined();
++
++    rerender(
++      <StatePriorityRows
++        issue={{
++          ...baseIssue,
++          gate_status: 'rejected',
++        }}
++        projectStates={mockStates}
++        projectPriorities={mockPriorities}
++        canTransition={true}
++        canEdit={true}
++        onStateChange={vi.fn()}
++        onPriorityChange={vi.fn()}
++      />,
++    );
++    expect(screen.getByTestId('drawer-gate-vetoed')).toBeDefined();
++
++    rerender(
++      <StatePriorityRows
++        issue={{
++          ...baseIssue,
++          gate_status: 'approved',
++        }}
++        projectStates={mockStates}
++        projectPriorities={mockPriorities}
++        canTransition={true}
++        canEdit={true}
++        onStateChange={vi.fn()}
++        onPriorityChange={vi.fn()}
++      />,
++    );
++    expect(screen.getByTestId('drawer-gate-approved')).toBeDefined();
+   });
+ });
+diff --git a/kanban/web/src/features/drawer-rail/StatePriorityRows.tsx b/kanban/web/src/features/drawer-rail/StatePriorityRows.tsx
+index d42ea1d6b..19b2a11c4 100644
+--- a/kanban/web/src/features/drawer-rail/StatePriorityRows.tsx
++++ b/kanban/web/src/features/drawer-rail/StatePriorityRows.tsx
+@@ -3,7 +3,6 @@ import type { IssueDetail } from '../drawer/slots';
+ import type { ProjectPriority, ProjectWorkflowState } from './railApi';
+ import { EmojiHint } from '../../components/emoji/EmojiHint';
+ import type { EmojiKey } from '../../components/emoji/emojiRegistry';
+-import { StateBadge } from '../../components/state/StateBadge';
+ import { GateStatusPill } from '../gates/GateStatusPill';
+ 
+ export interface StatePriorityRowsProps {
+@@ -55,17 +54,6 @@ export function StatePriorityRows({
+     projectPriorities && projectPriorities.length > 0 ? projectPriorities : DEFAULT_PRIORITIES;
+ 
+   const currentStateId = issue.state?.id ?? '';
+-  const activeStateObj =
+-    states.find((s) => s.id === currentStateId) ??
+-    (issue.state
+-      ? {
+-          id: issue.state.id ?? 'state-current',
+-          name: issue.state.name,
+-          group: issue.state.group,
+-          emoji: issue.state.emoji ?? null,
+-          color_hex: issue.state.color_hex ?? null,
+-        }
+-      : states[0]);
+   const currentPrioritySlug = issue.priority?.slug ?? 'none';
+ 
+   const handleStateSelect = (e: React.ChangeEvent<HTMLSelectElement>): void => {
+@@ -124,11 +112,6 @@ export function StatePriorityRows({
+                 testId="drawer-gate-approved"
+               />
+             )}
+-          <StateBadge
+-            state={activeStateObj}
+-            showLabel={false}
+-            testId="prop-state-badge"
+-          />
+           <select
+             id="prop-state-select"
+             aria-label="State"
+diff --git a/kanban/web/src/features/drawer/IssueSurface.css b/kanban/web/src/features/drawer/IssueSurface.css
+index fb252eea9..0b7430e2f 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.css
++++ b/kanban/web/src/features/drawer/IssueSurface.css
+@@ -4,6 +4,9 @@
+   right: 0;
+   bottom: 0;
+   width: var(--drawer-w); /* min(960px, 68vw): 960px @1440, 696px @1024 */
++  min-width: 0;
++  overflow-x: hidden;
++  box-sizing: border-box;
+   background: var(--bg-surface);
+   border-left: 1px solid var(--border-subtle);
+   container-type: inline-size;
+@@ -45,6 +48,8 @@
+ .surface__body {
+   display: grid;
+   grid-template-columns: minmax(0, 640px) 320px;
++  min-width: 0;
++  overflow-x: hidden;
+   overflow-y: auto;
+   flex: 1 1 auto;
+ }
+@@ -60,6 +65,9 @@
+   row-gap: var(--section-gap); /* 32px */
+   font-size: var(--text-body);
+   line-height: var(--leading-prose); /* 15px / 25.95px */
++  min-width: 0;
++  overflow-x: hidden;
++  box-sizing: border-box;
+ }
+ 
+ .surface__prose-inner {
+@@ -67,6 +75,7 @@
+   flex-direction: column;
+   row-gap: var(--section-gap);
+   width: 100%;
++  min-width: 0;
+ }
+ 
+ .surface--full .surface__prose-inner {
+@@ -77,6 +86,35 @@
+ .surface__rail {
+   padding: var(--space-6);
+   border-left: 1px solid var(--border-subtle);
++  min-width: 0;
++  overflow-x: hidden;
++  box-sizing: border-box;
++}
++
++:is(.surface--drawer, .surface--full, .surface--split) .comment-card__header {
++  flex-wrap: wrap;
++  gap: var(--space-2, 8px);
++  min-width: 0;
++}
++
++:is(.surface--drawer, .surface--full, .surface--split) .comment-card__author-info {
++  flex-wrap: wrap;
++  min-width: 0;
++  row-gap: 2px;
++}
++
++:is(.surface--drawer, .surface--full, .surface--split) .comment-card__header-actions {
++  flex-wrap: wrap;
++  gap: 4px;
++  min-width: 0;
++  max-width: 100%;
++  margin-left: auto;
++}
++
++:is(.surface--drawer, .surface--full, .surface--split) .comment-card__delete-confirm {
++  flex-wrap: wrap;
++  gap: var(--space-2, 8px);
++  min-width: 0;
+ }
+ 
+ .surface--drawer,
+@@ -254,8 +292,13 @@
+   .surface--drawer .surface__body,
+   .surface--full .surface__body {
+     grid-template-columns: minmax(0, 1fr);
++    grid-auto-rows: max-content;
+   }
+   .surface__rail {
++    width: 100%;
++    min-width: 0;
++    max-width: 100%;
++    box-sizing: border-box;
+     border-left: 0;
+     border-top: 1px solid var(--border-subtle);
+   }
+@@ -285,8 +328,13 @@
+   .surface--full .surface__body,
+   .surface--split .surface__body {
+     grid-template-columns: minmax(0, 1fr);
++    grid-auto-rows: max-content;
+   }
+   .surface__rail {
++    width: 100%;
++    min-width: 0;
++    max-width: 100%;
++    box-sizing: border-box;
+     border-left: 0;
+     border-top: 1px solid var(--border-subtle);
+   }
+@@ -326,9 +374,13 @@
+ 
+ @container issue-surface (max-width: 600px) {
+   .surface--split .surface__body {
+-    grid-template-columns: 1fr;
++    grid-template-columns: minmax(0, 1fr);
+   }
+   .surface--split .surface__rail {
++    width: 100%;
++    min-width: 0;
++    max-width: 100%;
++    box-sizing: border-box;
+     border-left: none;
+     border-top: 1px solid var(--border-subtle, #333842);
+     padding: var(--space-4, 16px);
+@@ -337,9 +389,13 @@
+ 
+ @media (max-width: 1024px) {
+   .surface--split .surface__body {
+-    grid-template-columns: 1fr;
++    grid-template-columns: minmax(0, 1fr);
+   }
+   .surface--split .surface__rail {
++    width: 100%;
++    min-width: 0;
++    max-width: 100%;
++    box-sizing: border-box;
+     border-left: none;
+     border-top: 1px solid var(--border-subtle, #333842);
+     padding: var(--space-4, 16px);
+@@ -388,18 +444,22 @@
+ }
+ 
+ .surface__rail .prop-row[data-prop="state"] .prop-row__value {
++  flex-wrap: wrap;
+   gap: 6px;
+   min-width: 0;
+-  overflow: visible;
++  overflow: hidden;
+ }
+ 
+-.surface__rail .prop-row[data-prop="state"] .prop-row__select {
+-  min-width: 130px;
++.surface__rail .prop-row[data-prop="state"] .prop-row__select,
++.surface__rail #prop-state-select,
++.surface__rail #prop-cycle-select {
++  min-width: 0;
+   max-width: 100%;
+-  width: auto;
+-  flex: 1 1 auto;
++  width: 100%;
++  flex: 1 1 96px;
+   padding: 2px 6px;
+   box-sizing: border-box;
++  text-overflow: ellipsis;
+ }
+ .issue-header__new-tab-link {
+   display: inline-flex;
+diff --git a/kanban/web/src/features/drawer/IssueSurface.test.tsx b/kanban/web/src/features/drawer/IssueSurface.test.tsx
+index a2041426a..2cd01b8ac 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.test.tsx
++++ b/kanban/web/src/features/drawer/IssueSurface.test.tsx
+@@ -1,4 +1,6 @@
+ import { describe, it, expect, vi, beforeEach } from 'vitest';
++import { readFileSync } from 'node:fs';
++import { resolve } from 'node:path';
+ import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
+ import React from 'react';
+ import { MemoryRouter, Route, Routes, useNavigate, createMemoryRouter, RouterProvider, type NavigateFunction } from 'react-router';
+@@ -3387,4 +3389,44 @@ describe('IssueSurface', () => {
+       expect(screen.queryByTestId('header-state-select')).toBeNull();
+     });
+   });
++
++  describe('Responsive Drawer & Mobile Rail Containment (KAN-932)', () => {
++    it('enforces min-width: 0, overflow-x: hidden, comment action wrapping, and mobile rail reset in IssueSurface.css', () => {
++      const css = readFileSync(resolve(__dirname, 'IssueSurface.css'), 'utf-8');
++
++      const drawerBlock = /\.surface--drawer\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(drawerBlock).toContain('min-width: 0;');
++      expect(drawerBlock).toContain('overflow-x: hidden;');
++
++      const bodyBlock = /\.surface__body\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(bodyBlock).toContain('min-width: 0;');
++      expect(bodyBlock).toContain('overflow-x: hidden;');
++
++      const railBlock = /\.surface__rail\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(railBlock).toContain('min-width: 0;');
++      expect(railBlock).toContain('overflow-x: hidden;');
++
++      const mobileBlock =
++        /@media\s*\(max-width:\s*767px\),\s*\(max-height:\s*540px\)\s*\{[\s\S]*?\n\}/s.exec(css)?.[0] ?? '';
++      const mobileRailBlock = /\.surface__rail\s*\{[^}]*\}/s.exec(mobileBlock)?.[0] ?? '';
++      expect(mobileRailBlock).toContain('width: 100%;');
++      expect(mobileRailBlock).toContain('min-width: 0;');
++
++      const commentHeaderActionsBlock =
++        /:is\(\.surface--drawer,\s*\.surface--full,\s*\.surface--split\)\s+\.comment-card__header-actions\s*\{[^}]*\}/s.exec(
++          css,
++        )?.[0] ?? '';
++      expect(commentHeaderActionsBlock).toContain('flex-wrap: wrap;');
++
++      const commentHeaderBlock =
++        /:is\(\.surface--drawer,\s*\.surface--full,\s*\.surface--split\)\s+\.comment-card__header\s*\{[^}]*\}/s.exec(
++          css,
++        )?.[0] ?? '';
++      expect(commentHeaderBlock).toContain('flex-wrap: wrap;');
++
++      const stateRailValueBlock =
++        /\.surface__rail\s+\.prop-row\[data-prop="state"\]\s+\.prop-row__value\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(stateRailValueBlock).toContain('flex-wrap: wrap;');
++    });
++  });
+ });

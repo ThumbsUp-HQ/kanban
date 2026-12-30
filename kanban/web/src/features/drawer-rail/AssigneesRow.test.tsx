@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { AssigneesRow } from './AssigneesRow';
 import type { AssigneeItem, AssigneeSuggestionItem } from './railApi';
 import type { IssueDetail } from '../drawer/slots';
@@ -635,5 +635,97 @@ describe('AssigneesRow', () => {
     await waitFor(() => {
       expect(onAddAssignee).toHaveBeenCalledWith({ principal: 'u-nohandle' });
     });
+  });
+
+  it('KAN-932 renders email-as-handle principals compactly without leading @ and preserves full email tooltip', async () => {
+    const emailIssue: IssueDetail = {
+      ...baseIssue,
+      assignees: [
+        {
+          id: 'asg-email-named',
+          kind: 'principal',
+          principal: {
+            id: 'u-adam',
+            handle: 'adamoutler@gmail.com',
+            display_name: 'Adam Outler',
+            type: 'USER',
+          },
+        },
+        {
+          id: 'asg-email-bare',
+          kind: 'principal',
+          principal: {
+            id: 'u-bare',
+            handle: '@ops.engineer@example.org',
+            display_name: 'ops.engineer@example.org',
+            type: 'USER',
+          },
+        },
+        {
+          id: 'asg-email-empty-name',
+          kind: 'principal',
+          principal: {
+            id: 'u-noname',
+            handle: 'noname@example.org',
+            display_name: '   ',
+            type: 'USER',
+          },
+        },
+        {
+          id: 'asg-ext-long',
+          kind: 'free_text',
+          free_text: 'external-contractor-long-address@example.com',
+        },
+      ],
+    };
+
+    const { container } = render(
+      <AssigneesRow
+        issue={emailIssue}
+        projectKey="KAN"
+        canEdit={true}
+        onAddAssignee={vi.fn()}
+        onRemoveAssignee={vi.fn()}
+        fetchSuggestions={vi.fn().mockResolvedValue([
+          {
+            id: 'u-adam-sugg',
+            handle: 'adamoutler@gmail.com',
+            display_name: 'Adam Outler',
+            type: 'USER',
+          },
+        ])}
+      />,
+    );
+
+    const adamPill = screen.getByTestId('assignee-principal-adamoutler@gmail.com');
+    expect(adamPill.querySelector('.assignee-pill__text')?.textContent).toBe('Adam Outler');
+    expect(adamPill.getAttribute('title')).toBe('Adam Outler (adamoutler@gmail.com)');
+    expect(screen.getByRole('button', { name: 'Remove adamoutler@gmail.com' })).toBeDefined();
+
+    const barePill = screen.getByTestId('assignee-principal-ops.engineer@example.org');
+    expect(barePill.querySelector('.assignee-pill__text')?.textContent).toBe('ops.engineer@example.org');
+    expect(barePill.getAttribute('title')).toBe('ops.engineer@example.org');
+    expect(screen.getByRole('button', { name: 'Remove ops.engineer@example.org' })).toBeDefined();
+
+    const noNamePill = screen.getByTestId('assignee-principal-noname@example.org');
+    expect(noNamePill.querySelector('.assignee-pill__text')?.textContent).toBe('noname@example.org');
+    expect(noNamePill.getAttribute('title')).toBe('noname@example.org');
+
+    const extText = screen
+      .getByTestId('assignee-freetext-external-contractor-long-address@example.com')
+      .querySelector('.assignee-pill__text');
+    expect(extText?.getAttribute('title')).toBe('external-contractor-long-address@example.com');
+
+    expect(container.textContent).not.toContain('@adamoutler@gmail.com');
+    expect(container.textContent).not.toContain('@ops.engineer@example.org');
+
+    const input = screen.getByRole('combobox');
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'adam' } });
+
+    const menu = await screen.findByRole('list');
+    const suggestion = await within(menu).findByRole('button', { name: /adamoutler@gmail\.com/i });
+    expect(suggestion.textContent).not.toContain('@adamoutler@gmail.com');
+    expect(suggestion.getAttribute('title')).toBe('Adam Outler (adamoutler@gmail.com)');
   });
 });
