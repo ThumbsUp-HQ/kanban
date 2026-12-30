@@ -1,0 +1,9 @@
+0116f9d61172fe4d702f93a804f08d2e400d69174cb8b18c0d889c823d823667  docs/qa/KAN-964/api-specialist-review.md
+dbdc6210595db3885267393c1ca570429c823b8cc57b44d80de71088a91a983b  docs/qa/KAN-964/build-check.txt
+dfeaf463b419d47a2995a8addd394572c96cb449b81d7697b1e6244e5b36c149  docs/qa/KAN-964/git-diff.patch
+5e0f6a6f9a0d653e4b3751c15b7f08bd7f1bb869f797db95e6cb54f180aabede  docs/qa/KAN-964/message-to-reality-checker.md
+ba83f9e1f152acfea3b225014d7a70cabac27c108d6d5467678094db1a557f2b  docs/qa/KAN-964/ui-specialist-review.md
+b6985d1f50e4af851f1908e8c42d1e601779d0fcc7101e7443c5070662fdcfc6  docs/qa/KAN-964/unit-test-results.txt
+8269ad5aeb5a8803f3bfc599a1995b52c77c841bd145b4255fe8fcb2545db568  kanban/api/middleware/json_limits.py
+39faab56de570c7f80919dcf5a835449c828210cb870f53a560d83fec7ffc79b  kanban/app.py
+50cab8c042b8198d43e4a147b9684f87b2f558aff1f8595929b8f90e6009e3d2  kanban/tests/api/middleware/test_json_limits_hardening.py

@@ -4,7 +4,8 @@ Ticket: **KAN-964** (`[SEC-DEPLOY-001] Restrict JsonLimitsMiddleware 25 MiB Ceil
 Branch: `feat/KAN-964`
 Environment Safety: All tests ran hermetically in-process via Starlette/FastAPI `TestClient` and `httpx.ASGITransport`. Zero destructive probes or mutations were executed against `k.hackedyour.info` or `192.168.1.101`.
 Specialist Reviews:
-- UI Specialist (`docs/qa/KAN-964/ui-specialist-review.md`): `N/A - Non-UI Ticket`
+- API Specialist (`docs/qa/KAN-964/api-specialist-review.md`): `Verdict: APPROVED`
+- UI Specialist (`docs/qa/KAN-964/ui-specialist-review.md`): `Verdict: APPROVED`
 
 ## Turn-1 Primary Source Files
 

@@ -656,7 +656,7 @@ async def test_verify_schema_head_and_bootstrap_fallback_branches(tmp_path: Path
 
     # _bootstrap_runtime_state wires kek/session/resolver and skips cleanly on generic error
     app_ok = FastAPI()
-    app_ok.state.settings = Settings(database_url="postgresql+asyncpg://u:p@localhost/db")
+    app_ok.state.settings = Settings(database_url="postgresql+asyncpg://u@localhost/db")
     app_ok.state.session_factory = None
     app_ok.state.key_material = MagicMock(
         master_kek_kid="kid-1",
@@ -676,7 +676,7 @@ async def test_verify_schema_head_and_bootstrap_fallback_branches(tmp_path: Path
         assert app_ok.state.enable_background_jobs is True
 
     app_err = FastAPI()
-    app_err.state.settings = Settings(database_url="postgresql+asyncpg://u:p@localhost/db")
+    app_err.state.settings = Settings(database_url="postgresql+asyncpg://u@localhost/db")
     app_err.state.session_factory = None
     app_err.state.key_material = app_ok.state.key_material
     with patch("kanban.app.create_async_engine", side_effect=RuntimeError("boom")):
@@ -688,7 +688,7 @@ async def test_verify_schema_head_and_bootstrap_fallback_branches(tmp_path: Path
     rt_app.state.realtime_hub = None
     rt_app.state.session_service = None
     valkey_settings = Settings(
-        database_url="postgresql+asyncpg://u:p@localhost/db",
+        database_url="postgresql+asyncpg://u@localhost/db",
         valkey_url="redis://localhost:6379/0",
     )
     with (
@@ -696,7 +696,7 @@ async def test_verify_schema_head_and_bootstrap_fallback_branches(tmp_path: Path
         patch("kanban.app.RealtimeHub", side_effect=RuntimeError("hub down")),
     ):
         _bootstrap_realtime_state(rt_app, valkey_settings, MagicMock())
-    pg_settings = Settings(database_url="postgresql+asyncpg://u:p@localhost/db")
+    pg_settings = Settings(database_url="postgresql+asyncpg://u@localhost/db")
     with patch("kanban.app.build_realtime_broker", side_effect=RuntimeError("pg down")):
         _bootstrap_realtime_state(rt_app, pg_settings, None)
     assert rt_app.state.broker is None
@@ -715,7 +715,7 @@ async def test_startup_relay_and_gate_error_paths() -> None:
     from kanban.app import _start_gate_worker_if_enabled, _start_outbox_relay  # noqa: PLC0415
 
     app_r = FastAPI()
-    app_r.state.settings = Settings(database_url="postgresql+asyncpg://u:p@localhost/db")
+    app_r.state.settings = Settings(database_url="postgresql+asyncpg://u@localhost/db")
     app_r.state.broker = MagicMock()
     with patch("kanban.app._resolve_relay_engine", return_value=None):
         t_none, _ = _start_outbox_relay(app_r, MagicMock())
@@ -781,7 +781,7 @@ async def test_warmup_fake_env_dispatcher_and_mcp_proxy_edges() -> None:
     app_w.state.session_factory = MagicMock()
     app_w.state.session_factory.session.side_effect = RuntimeError("warmup db fail")
     with (
-        patch.dict("os.environ", {"KANBAN_MIGRATOR_DATABASE_URL": "postgresql://u:p@h/db"}),
+        patch.dict("os.environ", {"KANBAN_MIGRATOR_DATABASE_URL": "postgresql://u@h/db"}),
         patch("kanban.app.create_async_engine", side_effect=RuntimeError("boot fail")),
     ):
         await _warmup_origin_policy_cache(app_w)
