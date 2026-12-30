@@ -389,8 +389,8 @@ def test_sec_pubshr_006_unit_safe_user_and_option_shapes() -> None:
     assert sanitized == {
         "display_name": "Alice Smith",
         "kind": "member",
-        "avatar_url": f"/api/v1/attachments/{att_id}",
     }
+    assert "avatar_url" not in str(sanitized)
     assert "email" not in str(sanitized)
     assert "password_hash" not in str(sanitized)
     assert "principal_id" not in str(sanitized)
@@ -1001,13 +1001,14 @@ def test_sec_pubshr_006_service_sanitizer_handles_malformed_and_oversized_inputs
         is svc._OMIT_CUSTOM_FIELD  # noqa: SLF001
     )
 
-    # Non-principal hostile dict: oversized keys, sensitive key, nested objs, attachment URI
+    # Non-principal hostile dict: oversized keys, non-allowlisted key, nested objs, attachment URI
     hostile_dict: dict[object, Any] = {
         "": "ignored-empty-key",
         "secret": "drop-secret",
+        "custom_unlisted_key": "drop-unlisted",
         "nested": {"inner": f"attachment://att_{att_id}"},
         "nested_list": [f"/api/v1/attachments/{att_id}"],
-        "safe": f"keep https://example.com/ok attachment://att_{att_id}",
+        "label": f"keep https://example.com/ok attachment://att_{att_id}",
     }
     for i in range(50):
         hostile_dict[f"extra_{i}"] = i
@@ -1027,7 +1028,9 @@ def test_sec_pubshr_006_service_sanitizer_handles_malformed_and_oversized_inputs
     assert len(dto_d.value) <= MAX_PUBLIC_CUSTOM_FIELD_DICT_KEYS
     assert str(att_id) not in str(dto_d.value)
     assert "drop-secret" not in str(dto_d.value)
-    assert dto_d.value["safe"] == "keep https://example.com/ok "
+    assert "drop-unlisted" not in str(dto_d.value)
+    assert "custom_unlisted_key" not in dto_d.value
+    assert dto_d.value["label"] == "keep https://example.com/ok "
 
     # Deep nested lists + oversized list + arbitrary Python object
     hostile_list: list[Any] = [

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 import math
 import posixpath
 import re
@@ -74,7 +75,10 @@ from kanban.api.v1.schemas.public_share import (
     MAX_PUBLIC_CUSTOM_FIELD_DICT_KEY_LEN,
     MAX_PUBLIC_CUSTOM_FIELD_DICT_KEYS,
     MAX_PUBLIC_CUSTOM_FIELD_LIST_ITEMS,
+    MAX_PUBLIC_CUSTOM_FIELD_STRING_BYTES,
     MAX_PUBLIC_CUSTOM_FIELD_STRING_LEN,
+    MAX_PUBLIC_CUSTOM_FIELD_VALUE_BYTES,
+    MAX_PUBLIC_ISSUE_CUSTOM_FIELDS_BYTES,
     PublicCustomFieldPrimitive,
     PublicCustomFieldValueType,
     PublicShareAdminListResponse,
@@ -118,6 +122,7 @@ from kanban.api.v1.schemas.public_share import (
     PublicShareUpdateRequest,
     PublicShareViewKey,
     PublicShareWorkflowState,
+    estimate_public_cf_utf8_bytes,
 )
 from kanban.attachments.reference_guard import extract_attachment_ids
 from kanban.auth.mfa.policy import AAL2_LEVEL, require_aal2_freshness
@@ -183,6 +188,7 @@ PUBLIC_SHARE_ANALYTICS_MAX_TRIALS: Final[int] = 5000
 PUBLIC_SHARE_ANALYTICS_DEFAULT_TRIALS: Final[int] = 2000
 PUBLIC_SHARE_ANALYTICS_CACHE_TTL_SECONDS: Final[float] = 30.0
 PUBLIC_SHARE_ANALYTICS_CACHE_MAX_ENTRIES: Final[int] = 256
+PUBLIC_SHARE_ANALYTICS_CACHE_MAX_ENTRIES_PER_WORKSPACE: Final[int] = 64
 
 _PUBLIC_ANALYTICS_CACHE: OrderedDict[
     tuple[Any, ...],
@@ -215,11 +221,29 @@ _ALLOWED_FIELD_CHANGE_KEYS: Final[frozenset[str]] = frozenset(
 
 # Inline attachment stripping regexes when show_attachments=False
 _ATTACHMENT_URL_ATTRS: Final[frozenset[str]] = frozenset(
-    {"src", "href", "poster", "data", "data-src", "xlink:href"}
+    {"src", "href", "poster", "data", "data-src", "xlink:href", "background", "formaction"}
+)
+_MEDIA_ATTACHMENT_TAGS: Final[frozenset[str]] = frozenset(
+    {
+        "img",
+        "source",
+        "video",
+        "audio",
+        "iframe",
+        "embed",
+        "track",
+        "object",
+        "area",
+        "link",
+        "image",
+        "use",
+        "feimage",
+    }
 )
 _MD_LINK_LOOKBACK_LIMIT: Final[int] = 2048
 _MD_LINK_TARGET_LIMIT: Final[int] = 4096
 _MAX_PERCENT_DECODE_PASSES: Final[int] = 3
+_MAX_HTML_UNESCAPE_PASSES: Final[int] = 3
 
 _RE_MD_ATTACHMENT_IMAGE: Final[re.Pattern[str]] = re.compile(
     r"!\[[^\]]*\]\(\s*(?:attachment://(?:att_)?[0-9a-fA-F-]{8,64}|/api/v1/attachments/(?:att_)?[0-9a-fA-F-]{8,64}[^)]*)\s*\)",
@@ -250,17 +274,33 @@ _RE_NORMALIZED_ATTACHMENT_URI: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _RE_HTML_TAG_TOKEN: Final[re.Pattern[str]] = re.compile(
-    r"<(/?)(a|img|source|video|audio|iframe|embed|track|object|area|link|image)\b([^<>]{0,4096})>",
+    r"<(/?)([a-zA-Z][a-zA-Z0-9:-]{0,63})\b([^<>]{0,4096})>",
     re.IGNORECASE,
 )
 _RE_HTML_ATTR: Final[re.Pattern[str]] = re.compile(
     r"""([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""",
 )
+_RE_CSS_HEX_ESCAPE: Final[re.Pattern[str]] = re.compile(r"\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?")
+_RE_CSS_URL: Final[re.Pattern[str]] = re.compile(
+    r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s"')]+))\s*\)""",
+    re.IGNORECASE,
+)
+_RE_MD_REF_DEF: Final[re.Pattern[str]] = re.compile(r"^[ ]{0,3}\[([^\]]+)\]:[ \t]*(.*?)[ \t]*$")
+_RE_MD_AUTOLINK: Final[re.Pattern[str]] = re.compile(r"<([^<>\s]{1,2048})>")
+_RE_MD_REF_IMAGE_EXPLICIT: Final[re.Pattern[str]] = re.compile(r"!\[[^\]]*\]\[([^\]]*)\]")
+_RE_MD_REF_LINK_EXPLICIT: Final[re.Pattern[str]] = re.compile(r"\[([^\]]+)\]\[([^\]]*)\]")
+_RE_MD_REF_IMAGE_SHORTCUT: Final[re.Pattern[str]] = re.compile(r"!\[([^\]]+)\](?![(\[:])")
+_RE_MD_REF_LINK_SHORTCUT: Final[re.Pattern[str]] = re.compile(r"\[([^\]]+)\](?![(\[:])")
 _RE_BARE_CANDIDATE_URI: Final[re.Pattern[str]] = re.compile(
     r"(?:"
-    r"(?<![A-Za-z0-9_%])(?:[a-z0-9%]{1,36}+)://[^\s<>\"')\]`]+"
+    r"(?<![A-Za-z0-9_%&])(?:[a-zA-Z0-9%]|&#x?[0-9a-fA-F]{1,6};){1,64}"
+    r"(?::|%3a|&#x3a;|&#58;)"
+    r"(?://|%2f%2f|&#x2f;&#x2f;|&#47;&#47;)"
+    r"[^\s<>\"')\]`]+"
     r"|"
-    r"(?<![A-Za-z0-9_./])/(?!/)[A-Za-z0-9_.%?=&/#+-]{8,2048}"
+    r"(?<![A-Za-z0-9_./:])//[^\s<>\"')\]`]+"
+    r"|"
+    r"(?<![A-Za-z0-9_./])(?:/|%2f|&#x2f;|&#47;)(?:[A-Za-z0-9_.%?=&/#+-]|&#x?[0-9a-fA-F]{1,6};){8,2048}"
     r")",
     re.IGNORECASE,
 )
@@ -277,9 +317,36 @@ def public_not_found() -> NoReturn:
     )
 
 
+def invalidate_public_analytics_cache(
+    *,
+    workspace_id: uuid.UUID | None = None,
+    project_id: uuid.UUID | None = None,
+    share_id: uuid.UUID | None = None,
+) -> int:
+    """Remove cached public analytics entries matching the supplied tenant/share scope."""
+    if workspace_id is None and project_id is None and share_id is None:
+        count = len(_PUBLIC_ANALYTICS_CACHE)
+        _PUBLIC_ANALYTICS_CACHE.clear()
+        return count
+    to_drop: list[tuple[Any, ...]] = []
+    for key in _PUBLIC_ANALYTICS_CACHE:
+        if len(key) < 3:  # noqa: PLR2004
+            continue
+        if workspace_id is not None and key[0] != workspace_id:
+            continue
+        if project_id is not None and key[1] != project_id:
+            continue
+        if share_id is not None and key[2] != share_id:
+            continue
+        to_drop.append(key)
+    for key in to_drop:
+        _PUBLIC_ANALYTICS_CACHE.pop(key, None)
+    return len(to_drop)
+
+
 def clear_public_analytics_cache() -> None:
     """Clear the short-lived server-side public analytics response cache."""
-    _PUBLIC_ANALYTICS_CACHE.clear()
+    invalidate_public_analytics_cache()
 
 
 def _validate_list_pagination(
@@ -378,31 +445,67 @@ def parse_metadata_policy(raw: Mapping[str, Any] | None) -> PublicShareMetadataP
     )
 
 
-def _is_attachment_uri(raw_uri: str) -> bool:
-    """Return True if raw_uri resolves to an attachment:// or /api/v1/attachments/ URI."""
-    candidate = _RE_ASCII_CTRL.sub("", html.unescape(raw_uri)).strip()
+def _decode_bounded_html_and_percent(raw_uri: str) -> str:
+    """Apply bounded HTML-entity and percent decoding while removing ASCII control chars."""
+    candidate = raw_uri
+    for _ in range(_MAX_HTML_UNESCAPE_PASSES):
+        unescaped = html.unescape(candidate)
+        if unescaped == candidate:
+            break
+        candidate = unescaped
+    candidate = _RE_ASCII_CTRL.sub("", candidate).strip()
     if not candidate:
-        return False
+        return ""
     for _ in range(_MAX_PERCENT_DECODE_PASSES):
         decoded = unquote(candidate)
         if decoded == candidate:
             break
-        candidate = decoded
-    candidate = _RE_ASCII_CTRL.sub("", candidate).strip()
+        candidate = _RE_ASCII_CTRL.sub("", decoded)
+    return _RE_ASCII_CTRL.sub("", candidate).strip()
+
+
+def _normalize_path_for_attachment_check(path: str, suffix: str) -> bool:
+    """Collapse slashes, resolve dot-segments via posixpath.normpath, and match URI-02."""
+    collapsed = _RE_MULTI_SLASH.sub("/", path.replace("\\", "/"))
+    normalized_path = posixpath.normpath(collapsed)
+    return bool(_RE_NORMALIZED_ATTACHMENT_URI.match(normalized_path + suffix))
+
+
+def _is_attachment_uri(raw_uri: str) -> bool:
+    """Return True if raw_uri resolves to an attachment:// or /api/v1/attachments/ URI."""
+    candidate = _decode_bounded_html_and_percent(raw_uri)
     if not candidate:
+        return False
+
+    lower = candidate.lower()
+    if lower.startswith("attachment://"):
+        split_indices = [idx for idx in (candidate.find("?"), candidate.find("#")) if idx != -1]
+        cut_idx = min(split_indices) if split_indices else len(candidate)
+        base, suffix = candidate[:cut_idx], candidate[cut_idx:]
+        return bool(_RE_NORMALIZED_ATTACHMENT_URI.match(base + suffix))
+
+    # Absolute http(s) URLs and protocol-relative URLs (//host/path)
+    if lower.startswith(("http://", "https://")) or (
+        candidate.startswith("//") and not candidate.startswith("///")
+    ):
+        parsed = urlsplit(candidate)
+        if parsed.path:
+            suffix = ""
+            if parsed.query:
+                suffix += f"?{parsed.query}"
+            if parsed.fragment:
+                suffix += f"#{parsed.fragment}"
+            path = _decode_bounded_html_and_percent(parsed.path)
+            if path.startswith("/") and _normalize_path_for_attachment_check(path, suffix):
+                return True
         return False
 
     split_indices = [idx for idx in (candidate.find("?"), candidate.find("#")) if idx != -1]
     cut_idx = min(split_indices) if split_indices else len(candidate)
     base, suffix = candidate[:cut_idx], candidate[cut_idx:]
 
-    if base.lower().startswith("attachment://"):
-        return bool(_RE_NORMALIZED_ATTACHMENT_URI.match(base + suffix))
-
     if base.startswith("/") and (not base.startswith("//") or base.startswith("///")):
-        collapsed = _RE_MULTI_SLASH.sub("/", base)
-        normalized_path = posixpath.normpath(collapsed)
-        return bool(_RE_NORMALIZED_ATTACHMENT_URI.match(normalized_path + suffix))
+        return _normalize_path_for_attachment_check(base, suffix)
 
     return False
 
@@ -422,9 +525,28 @@ def _extract_markdown_link_url(raw_target: str) -> str:
     return without_title.split(maxsplit=1)[0]
 
 
+def _find_angle_target_close(text: str, start: int, limit: int) -> int | None:
+    """Return closing ')' index when a Markdown link target starts with '<...>', else None."""
+    first_non_ws = start
+    while first_non_ws < limit and text[first_non_ws] in " \t":
+        first_non_ws += 1
+    if first_non_ws >= limit or text[first_non_ws] != "<":
+        return None
+    gt_idx = text.find(">", first_non_ws + 1, limit)
+    if gt_idx == -1:
+        return -1
+    close_after_gt = text.find(")", gt_idx + 1, limit)
+    if close_after_gt != -1 and text.find("\n\n", start, close_after_gt) == -1:
+        return close_after_gt
+    return -1
+
+
 def _find_closing_paren(text: str, start: int) -> int:
     """Find matching closing ')' for a Markdown link target, or -1 if unmatched."""
     limit = min(len(text), start + _MD_LINK_TARGET_LIMIT)
+    angle_close = _find_angle_target_close(text, start, limit)
+    if angle_close is not None:
+        return angle_close
     first_close = text.find(")", start, limit)
     if first_close == -1 or text.find("\n\n", start, first_close) != -1:
         return -1
@@ -434,6 +556,7 @@ def _find_closing_paren(text: str, start: int) -> int:
         return -1
     depth = 1
     idx = start
+    result = -1
     while idx < limit:
         ch = text[idx]
         if ch == "(":
@@ -441,11 +564,12 @@ def _find_closing_paren(text: str, start: int) -> int:
         elif ch == ")":
             depth -= 1
             if depth == 0:
-                return idx
+                result = idx
+                break
         elif ch == "\n" and idx + 1 < limit and text[idx + 1] == "\n":
-            return -1
+            break
         idx += 1
-    return -1
+    return result
 
 
 def _is_unescaped_char(buf: str, idx: int) -> bool:
@@ -527,8 +651,126 @@ def _strip_markdown_attachment_links(text: str) -> str:
     return "".join(flushed) + tail
 
 
+def _normalize_md_ref_label(label: str) -> str:
+    """Normalize a Markdown link reference label per CommonMark folding rules."""
+    return " ".join(label.strip().lower().split())
+
+
+def _replace_stripped_md_refs(text: str, stripped_labels: set[str]) -> str:
+    """Drop image refs and unwrap link refs targeting stripped attachment labels."""
+
+    def _replace_ref_image(m: re.Match[str]) -> str:
+        raw_lbl = m.group(1)
+        label = raw_lbl or m.group(0)[2:-3]
+        return "" if _normalize_md_ref_label(label) in stripped_labels else m.group(0)
+
+    def _replace_ref_link(m: re.Match[str]) -> str:
+        link_text, raw_lbl = m.group(1), m.group(2)
+        lookup = raw_lbl or link_text
+        return link_text if _normalize_md_ref_label(lookup) in stripped_labels else m.group(0)
+
+    def _replace_shortcut_image(m: re.Match[str]) -> str:
+        return "" if _normalize_md_ref_label(m.group(1)) in stripped_labels else m.group(0)
+
+    def _replace_shortcut_link(m: re.Match[str]) -> str:
+        return m.group(1) if _normalize_md_ref_label(m.group(1)) in stripped_labels else m.group(0)
+
+    cleaned = _RE_MD_REF_IMAGE_EXPLICIT.sub(_replace_ref_image, text)
+    cleaned = _RE_MD_REF_LINK_EXPLICIT.sub(_replace_ref_link, cleaned)
+    cleaned = _RE_MD_REF_IMAGE_SHORTCUT.sub(_replace_shortcut_image, cleaned)
+    return _RE_MD_REF_LINK_SHORTCUT.sub(_replace_shortcut_link, cleaned)
+
+
+def _strip_markdown_reference_links(text: str) -> str:
+    """Strip Markdown reference link definitions targeting attachments and unwrap usages."""
+    if "]:" not in text:
+        return text
+    lines = text.splitlines(keepends=True)
+    kept_lines: list[str] = []
+    stripped_labels: set[str] = set()
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx]
+        match = _RE_MD_REF_DEF.match(line.rstrip("\r\n"))
+        if match is not None:
+            rhs = match.group(2)
+            consumed_next = False
+            if not rhs and idx + 1 < len(lines) and lines[idx + 1].strip():
+                rhs = lines[idx + 1].strip()
+                consumed_next = True
+            target_url = _extract_markdown_link_url(rhs)
+            if target_url and _is_attachment_uri(target_url):
+                stripped_labels.add(_normalize_md_ref_label(match.group(1)))
+                idx += 2 if consumed_next else 1
+                continue
+        kept_lines.append(line)
+        idx += 1
+
+    if not stripped_labels:
+        return text
+    return _replace_stripped_md_refs("".join(kept_lines), stripped_labels)
+
+
+def _strip_markdown_autolinks(text: str) -> str:
+    """Strip Markdown autolinks like <attachment://...> or <https://host/api/v1/attachments/...>."""
+    if "<" not in text:
+        return text
+
+    def _replace_autolink(match: re.Match[str]) -> str:
+        if _is_attachment_uri(match.group(1)):
+            return ""
+        return match.group(0)
+
+    return _RE_MD_AUTOLINK.sub(_replace_autolink, text)
+
+
+def _unescape_css_escapes(value: str) -> str:
+    r"""Decode bounded CSS hex escapes such as \2f before URL inspection."""
+    if "\\" not in value:
+        return value
+
+    def _repl(match: re.Match[str]) -> str:
+        codepoint = int(match.group(1), 16)
+        if 0 < codepoint <= 0x10FFFF and not (0xD800 <= codepoint <= 0xDFFF):  # noqa: PLR2004
+            return chr(codepoint)
+        return ""
+
+    return _RE_CSS_HEX_ESCAPE.sub(_repl, value)
+
+
+def _style_attr_has_attachment_uri(style_val: str) -> bool:
+    """Return True if a CSS style attribute contains url(...) referencing an attachment URI."""
+    decoded = _unescape_css_escapes(_decode_bounded_html_and_percent(style_val))
+    if "url(" not in decoded.lower():
+        return False
+    for match in _RE_CSS_URL.finditer(decoded):
+        url_val = (
+            match.group(1)
+            if match.group(1) is not None
+            else (match.group(2) if match.group(2) is not None else (match.group(3) or ""))
+        )
+        if _is_attachment_uri(url_val):
+            return True
+    return False
+
+
+def _attr_value_has_attachment_uri(attr_name: str, attr_val: str) -> bool:
+    """Return True if a single HTML attribute value references a URI-02 attachment."""
+    if attr_name in _ATTACHMENT_URL_ATTRS:
+        return _is_attachment_uri(attr_val)
+    if attr_name == "srcset":
+        for entry in attr_val.split(","):
+            parts = entry.strip().split()
+            if parts and _is_attachment_uri(parts[0]):
+                return True
+        return False
+    if attr_name == "style":
+        return _style_attr_has_attachment_uri(attr_val)
+    return False
+
+
 def _html_tag_has_attachment_uri(attrs_text: str) -> bool:
-    """Return True if an HTML tag's anchor/source/media attributes reference an attachment."""
+    """Return True if an HTML tag's URL/srcset/style attributes reference an attachment."""
     for match in _RE_HTML_ATTR.finditer(attrs_text):
         attr_name = match.group(1).lower()
         attr_val = (
@@ -536,19 +778,34 @@ def _html_tag_has_attachment_uri(attrs_text: str) -> bool:
             if match.group(2) is not None
             else (match.group(3) if match.group(3) is not None else (match.group(4) or ""))
         )
-        if attr_name in _ATTACHMENT_URL_ATTRS:
-            if _is_attachment_uri(attr_val):
-                return True
-        elif attr_name == "srcset":
-            for entry in attr_val.split(","):
-                parts = entry.strip().split()
-                if parts and _is_attachment_uri(parts[0]):
-                    return True
+        if _attr_value_has_attachment_uri(attr_name, attr_val):
+            return True
     return False
 
 
+def _strip_attachment_attrs_from_tag(tag_name: str, attrs_text: str) -> str:
+    """Remove only offending URL/srcset/style attributes from a non-media HTML tag."""
+    pieces: list[str] = []
+    pos = 0
+    for match in _RE_HTML_ATTR.finditer(attrs_text):
+        attr_name = match.group(1).lower()
+        attr_val = (
+            match.group(2)
+            if match.group(2) is not None
+            else (match.group(3) if match.group(3) is not None else (match.group(4) or ""))
+        )
+        if _attr_value_has_attachment_uri(attr_name, attr_val):
+            pieces.append(attrs_text[pos : match.start()])
+            pos = match.end()
+    pieces.append(attrs_text[pos:])
+    cleaned_attrs = "".join(pieces).strip()
+    if cleaned_attrs:
+        return f"<{tag_name} {cleaned_attrs}>"
+    return f"<{tag_name}>"
+
+
 def _strip_html_attachment_tags(text: str) -> str:
-    """Strip HTML media/source tags and unwrap anchor tags pointing to attachments."""
+    """Strip HTML media/embed tags, unwrap anchors, and prune offending attrs on other tags."""
     if "<" not in text:
         return text
     parts: list[str] = []
@@ -574,15 +831,14 @@ def _strip_html_attachment_tags(text: str) -> str:
             continue
         if not is_closing and _html_tag_has_attachment_uri(attrs_text):
             parts.append(text[last_idx:start])
+            if tag_name not in _MEDIA_ATTACHMENT_TAGS:
+                parts.append(_strip_attachment_attrs_from_tag(match.group(2), attrs_text))
             last_idx = end
-    if last_idx == 0:
-        return text
-    parts.append(text[last_idx:])
-    return "".join(parts)
+    return text if last_idx == 0 else "".join(parts) + text[last_idx:]
 
 
 def _strip_bare_attachment_uris(text: str) -> str:
-    """Strip bare attachment:// and normalized /api/v1/attachments/ URIs."""
+    """Strip bare attachment://, absolute http(s), protocol-relative, and encoded URIs."""
 
     def _replace_bare(match: re.Match[str]) -> str:
         token = match.group(0)
@@ -596,10 +852,12 @@ def _strip_bare_attachment_uris(text: str) -> str:
 
 
 def strip_inline_attachments(markdown: str) -> str:
-    """Strip inline attachment:// and /api/v1/attachments/ URIs when show_attachments=False."""
+    """Strip all URI-02 attachment references across Markdown and HTML when disabled."""
     if not markdown:
         return markdown
-    cleaned = _strip_markdown_attachment_links(markdown)
+    cleaned = _strip_markdown_reference_links(markdown)
+    cleaned = _strip_markdown_attachment_links(cleaned)
+    cleaned = _strip_markdown_autolinks(cleaned)
     cleaned = _strip_html_attachment_tags(cleaned)
     return _strip_bare_attachment_uris(cleaned)
 
@@ -654,32 +912,28 @@ _PRINCIPAL_DICT_MARKERS: Final[frozenset[str]] = frozenset(
 _PRINCIPAL_KIND_VALUES: Final[frozenset[str]] = frozenset(
     {"member", "external", "user", "principal", "assignee"}
 )
-_SENSITIVE_DICT_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "email",
-        "user_email",
-        "mail",
-        "principal_id",
-        "user_id",
-        "assignee_id",
-        "member_id",
-        "oauth_subject",
-        "sub",
-        "password_hash",
-        "hashed_password",
-        "ldap_dn",
-        "totp_secret",
-        "recovery_codes",
-        "salt",
-        "token",
-        "secret",
-        "api_key",
-        "private_key",
-        "session_id",
-    }
-)
 _PUBLIC_USER_DICT_KEYS: Final[frozenset[str]] = frozenset(
-    {"display_name", "name", "kind", "avatar_url", "initials", "color_token"}
+    {"display_name", "name", "kind", "initials", "color_token"}
+)
+_PUBLIC_DISPLAY_DICT_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "value",
+        "label",
+        "color_token",
+        "color_hex",
+        "color",
+        "name",
+        "title",
+        "href",
+        "url",
+        "text",
+        "status",
+        "kind",
+        "emoji",
+        "icon",
+        "display_name",
+        "initials",
+    }
 )
 _RE_HTTP_ATTACHMENT_URL: Final[re.Pattern[str]] = re.compile(
     r"https?://[^\s<>\"')\]`]+", re.IGNORECASE
@@ -688,6 +942,14 @@ _RE_EMAIL_ADDR: Final[re.Pattern[str]] = re.compile(
     r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
 )
 _OMIT_CUSTOM_FIELD: Final[object] = object()
+
+
+def _truncate_utf8_bytes(text: str, max_bytes: int) -> str:
+    """Truncate text to at most max_bytes in UTF-8 without splitting multibyte codepoints."""
+    encoded = text.encode("utf-8", errors="replace")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
 
 
 def _strip_http_attachment_urls(text: str) -> str:
@@ -719,8 +981,8 @@ def _scrub_public_cf_string(text: str, policy: PublicShareMetadataPolicy) -> str
         cleaned = strip_inline_attachments(cleaned)
         cleaned = _strip_http_attachment_urls(cleaned)
     if len(cleaned) > MAX_PUBLIC_CUSTOM_FIELD_STRING_LEN:
-        return cleaned[:MAX_PUBLIC_CUSTOM_FIELD_STRING_LEN]
-    return cleaned
+        cleaned = cleaned[:MAX_PUBLIC_CUSTOM_FIELD_STRING_LEN]
+    return _truncate_utf8_bytes(cleaned, MAX_PUBLIC_CUSTOM_FIELD_STRING_BYTES)
 
 
 def _is_principal_dict(raw: Mapping[object, object]) -> bool:
@@ -759,31 +1021,78 @@ def _sanitize_cf_dict(
     policy: PublicShareMetadataPolicy,
     is_user_field: bool,
 ) -> dict[str, PublicCustomFieldPrimitive] | object:
-    """Normalize and scrub a custom field mapping to bounded safe primitives."""
+    """Normalize and scrub a custom field mapping using strict positive key allowlists."""
     is_principal = is_user_field or _is_principal_dict(raw)
     if is_principal and not policy.show_assignees:
         return _OMIT_CUSTOM_FIELD
 
+    allowed_keys = _PUBLIC_USER_DICT_KEYS if is_principal else _PUBLIC_DISPLAY_DICT_KEYS
     cleaned: dict[str, PublicCustomFieldPrimitive] = {}
+    used_bytes = 2
     for k, v in raw.items():
         if len(cleaned) >= MAX_PUBLIC_CUSTOM_FIELD_DICT_KEYS:
             break
-        key_str = str(k).strip()[:MAX_PUBLIC_CUSTOM_FIELD_DICT_KEY_LEN]
-        if not key_str:
+        if not isinstance(k, str):
             continue
-        key_lower = key_str.lower()
-        if is_principal:
-            if key_lower not in _PUBLIC_USER_DICT_KEYS:
-                continue
-        elif key_lower in _SENSITIVE_DICT_KEYS:
+        raw_key = k.strip()
+        if not raw_key:
+            continue
+        scrubbed_key = _truncate_utf8_bytes(
+            _scrub_public_cf_string(raw_key, policy),
+            MAX_PUBLIC_CUSTOM_FIELD_DICT_KEY_LEN,
+        )
+        if not scrubbed_key or scrubbed_key.lower() not in allowed_keys:
             continue
         if isinstance(v, (dict, list)):
             continue
-        cleaned[key_str] = _sanitize_cf_primitive(v, policy=policy)
+        safe_val = _sanitize_cf_primitive(v, policy=policy)
+        entry_bytes = (
+            len(scrubbed_key.encode("utf-8", errors="replace"))
+            + 5
+            + estimate_public_cf_utf8_bytes(safe_val)
+        )
+        if used_bytes + entry_bytes > MAX_PUBLIC_CUSTOM_FIELD_VALUE_BYTES:
+            break
+        cleaned[scrubbed_key] = safe_val
+        used_bytes += entry_bytes
 
     if is_principal and not cleaned:
         return _OMIT_CUSTOM_FIELD
     return cleaned
+
+
+def _sanitize_cf_list(
+    raw_value: list[object],
+    *,
+    policy: PublicShareMetadataPolicy,
+    is_user_field: bool,
+) -> list[PublicCustomFieldPrimitive | dict[str, PublicCustomFieldPrimitive]] | object:
+    """Normalize and byte-bound a custom field list value."""
+    items: list[PublicCustomFieldPrimitive | dict[str, PublicCustomFieldPrimitive]] = []
+    omitted_principal = False
+    used_bytes = 2
+    for item in raw_value:
+        if len(items) >= MAX_PUBLIC_CUSTOM_FIELD_LIST_ITEMS:
+            break
+        safe_item: PublicCustomFieldPrimitive | dict[str, PublicCustomFieldPrimitive]
+        if isinstance(item, dict):
+            clean_dict = _sanitize_cf_dict(item, policy=policy, is_user_field=is_user_field)
+            if clean_dict is _OMIT_CUSTOM_FIELD:
+                omitted_principal = True
+                continue
+            safe_item = cast("dict[str, PublicCustomFieldPrimitive]", clean_dict)
+        elif isinstance(item, list):
+            continue
+        else:
+            safe_item = _sanitize_cf_primitive(item, policy=policy)
+        item_bytes = estimate_public_cf_utf8_bytes(safe_item) + (1 if items else 0)
+        if used_bytes + item_bytes > MAX_PUBLIC_CUSTOM_FIELD_VALUE_BYTES:
+            break
+        items.append(safe_item)
+        used_bytes += item_bytes
+    if omitted_principal and not items:
+        return _OMIT_CUSTOM_FIELD
+    return items
 
 
 def _sanitize_public_custom_field_value(
@@ -796,30 +1105,10 @@ def _sanitize_public_custom_field_value(
     is_user_field = output_format.strip().lower() in _USER_CUSTOM_FIELD_FORMATS
     if is_user_field and not policy.show_assignees:
         return _OMIT_CUSTOM_FIELD
-
     if isinstance(raw_value, dict):
         return _sanitize_cf_dict(raw_value, policy=policy, is_user_field=is_user_field)
-
     if isinstance(raw_value, list):
-        items: list[PublicCustomFieldPrimitive | dict[str, PublicCustomFieldPrimitive]] = []
-        omitted_principal = False
-        for item in raw_value:
-            if len(items) >= MAX_PUBLIC_CUSTOM_FIELD_LIST_ITEMS:
-                break
-            if isinstance(item, dict):
-                clean_dict = _sanitize_cf_dict(item, policy=policy, is_user_field=is_user_field)
-                if clean_dict is _OMIT_CUSTOM_FIELD:
-                    omitted_principal = True
-                    continue
-                items.append(cast("dict[str, PublicCustomFieldPrimitive]", clean_dict))
-            elif isinstance(item, list):
-                continue
-            else:
-                items.append(_sanitize_cf_primitive(item, policy=policy))
-        if omitted_principal and not items:
-            return _OMIT_CUSTOM_FIELD
-        return items
-
+        return _sanitize_cf_list(raw_value, policy=policy, is_user_field=is_user_field)
     return _sanitize_cf_primitive(raw_value, policy=policy)
 
 
@@ -1373,6 +1662,11 @@ async def update_project_public_share(  # noqa: C901, PLR0913
             "metadata_policy": row.metadata_policy_json,
         },
     )
+    invalidate_public_analytics_cache(
+        workspace_id=project.workspace_id,
+        project_id=project.id,
+        share_id=row.id,
+    )
 
     return _serialize_admin_share(row, kek=kek, base_url=base_url)
 
@@ -1439,6 +1733,11 @@ async def rotate_project_public_share(  # noqa: PLR0913
             "name": row.name,
         },
     )
+    invalidate_public_analytics_cache(
+        workspace_id=project.workspace_id,
+        project_id=project.id,
+        share_id=row.id,
+    )
 
     return _serialize_admin_share(row, kek=kek, base_url=base_url, known_token=new_token)
 
@@ -1484,6 +1783,11 @@ async def revoke_project_public_share(
                 "share_id": str(row.id),
                 "name": row.name,
             },
+        )
+        invalidate_public_analytics_cache(
+            workspace_id=project.workspace_id,
+            project_id=project.id,
+            share_id=row.id,
         )
 
     return _serialize_admin_share(row, kek=None, base_url="")
@@ -1535,6 +1839,10 @@ async def revoke_all_project_public_shares(
                     "bulk_revoke": True,
                 },
             )
+        invalidate_public_analytics_cache(
+            workspace_id=project.workspace_id,
+            project_id=project.id,
+        )
 
     return PublicShareRevokeAllResponse(revoked_count=len(rows))
 
@@ -1917,6 +2225,7 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
 
     # Static editable custom fields ONLY (NEVER scripted CustomFieldValue!)
     cf_by_issue: dict[uuid.UUID, list[PublicShareCustomFieldValue]] = {}
+    cf_bytes_by_issue: dict[uuid.UUID, int] = {}
     if policy.show_fields:
         cf_rows = (
             await session.execute(
@@ -1947,11 +2256,24 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
             )
             if sanitized_val is _OMIT_CUSTOM_FIELD:
                 continue
+            slug_str = str(slug)
+            name_str = str(fname)
+            fmt_str = str(out_fmt)
+            entry_bytes = (
+                len(slug_str.encode("utf-8", errors="replace"))
+                + len(name_str.encode("utf-8", errors="replace"))
+                + len(fmt_str.encode("utf-8", errors="replace"))
+                + estimate_public_cf_utf8_bytes(sanitized_val)
+            )
+            used_issue_bytes = cf_bytes_by_issue.get(iid, 0)
+            if used_issue_bytes + entry_bytes > MAX_PUBLIC_ISSUE_CUSTOM_FIELDS_BYTES:
+                continue
+            cf_bytes_by_issue[iid] = used_issue_bytes + entry_bytes
             cf_by_issue.setdefault(iid, []).append(
                 PublicShareCustomFieldValue(
-                    slug=str(slug),
-                    name=str(fname),
-                    output_format=str(out_fmt),
+                    slug=slug_str,
+                    name=name_str,
+                    output_format=fmt_str,
                     value=cast("PublicCustomFieldValueType", sanitized_val),
                 )
             )
@@ -2387,6 +2709,44 @@ def _lookup_name_by_uuid_str(mapping: Mapping[str, str], raw_val: object) -> str
     return mapping.get(s)
 
 
+def _scrub_history_str(
+    val: object,
+    *,
+    policy: PublicShareMetadataPolicy,
+) -> str | None:
+    """Scrub secrets, emails, and disabled attachment URIs from a history string value."""
+    if val is None or not isinstance(val, str):
+        return None
+    cleaned = scrub_text(val) if val else val
+    if cleaned:
+        cleaned = _RE_EMAIL_ADDR.sub("[REDACTED:EMAIL]", cleaned)
+    if not policy.show_attachments and cleaned:
+        cleaned = strip_inline_attachments(cleaned)
+        cleaned = _strip_http_attachment_urls(cleaned)
+    return cleaned
+
+
+def _scrub_history_payload(
+    summary_fields: dict[str, Any],
+    *,
+    policy: PublicShareMetadataPolicy,
+) -> dict[str, str | list[str] | None]:
+    """Run scrub_text, email redaction, and attachment stripping across history payloads."""
+    out: dict[str, str | list[str] | None] = {}
+    for k, v in summary_fields.items():
+        if v is None:
+            out[k] = None
+        elif isinstance(v, str):
+            out[k] = _scrub_history_str(v, policy=policy)
+        elif isinstance(v, list):
+            out[k] = [
+                cleaned
+                for item in v
+                if (cleaned := _scrub_history_str(item, policy=policy)) is not None
+            ]
+    return out
+
+
 def _sanitize_history_record(  # noqa: C901, PLR0911, PLR0912, PLR0913
     rec: ActivityRecord,
     *,
@@ -2398,39 +2758,56 @@ def _sanitize_history_record(  # noqa: C901, PLR0911, PLR0912, PLR0913
     label_names: Mapping[str, str],
     cycle_names: Mapping[str, str],
     principal_names: Mapping[str, str],
-) -> tuple[str, dict[str, Any]] | None:
+) -> tuple[str, dict[str, str | list[str] | None]] | None:
     """Filter and scrub an ActivityRecord against the positive public allowlist."""
     ev = rec.event_type
     payload: dict[str, Any] = dict(rec.payload) if rec.payload else {}
 
+    def _finish(
+        event_type: str, fields: dict[str, Any]
+    ) -> tuple[str, dict[str, str | list[str] | None]]:
+        return event_type, _scrub_history_payload(fields, policy=policy)
+
     if ev == "ISSUE_CREATED":
-        return "ISSUE_CREATED", {"key": issue_key}
+        return _finish("ISSUE_CREATED", {"key": issue_key})
 
     if ev in ("ISSUE_STATE_CHANGED", "STATE_CHANGED"):
         from_name = (
-            payload.get("from_state_name")
+            (
+                payload.get("from_state_name")
+                if isinstance(payload.get("from_state_name"), str)
+                else None
+            )
             or _lookup_name_by_uuid_str(state_names, payload.get("from_state_id"))
             or _lookup_name_by_uuid_str(state_names, payload.get("old"))
         )
         to_name = (
-            payload.get("to_state_name")
+            (
+                payload.get("to_state_name")
+                if isinstance(payload.get("to_state_name"), str)
+                else None
+            )
             or _lookup_name_by_uuid_str(state_names, payload.get("to_state_id"))
             or _lookup_name_by_uuid_str(state_names, payload.get("new"))
         )
-        return "STATE_CHANGED", {"from_state": from_name, "to_state": to_name}
+        return _finish("STATE_CHANGED", {"from_state": from_name, "to_state": to_name})
 
     if ev == "PRIORITY_CHANGED":
         from_p = (
-            payload.get("from_priority")
+            (
+                payload.get("from_priority")
+                if isinstance(payload.get("from_priority"), str)
+                else None
+            )
             or _lookup_name_by_uuid_str(priority_names, payload.get("from_priority_id"))
             or _lookup_name_by_uuid_str(priority_names, payload.get("old"))
         )
         to_p = (
-            payload.get("to_priority")
+            (payload.get("to_priority") if isinstance(payload.get("to_priority"), str) else None)
             or _lookup_name_by_uuid_str(priority_names, payload.get("to_priority_id"))
             or _lookup_name_by_uuid_str(priority_names, payload.get("new"))
         )
-        return "PRIORITY_CHANGED", {"from_priority": from_p, "to_priority": to_p}
+        return _finish("PRIORITY_CHANGED", {"from_priority": from_p, "to_priority": to_p})
 
     if ev == "ISSUE_FIELD_CHANGED":
         field = str(payload.get("field", ""))
@@ -2439,10 +2816,10 @@ def _sanitize_history_record(  # noqa: C901, PLR0911, PLR0912, PLR0913
         if field in ("priority_id", "priority"):
             from_p = _lookup_name_by_uuid_str(priority_names, payload.get("old"))
             to_p = _lookup_name_by_uuid_str(priority_names, payload.get("new"))
-            return "PRIORITY_CHANGED", {"from_priority": from_p, "to_priority": to_p}
+            return _finish("PRIORITY_CHANGED", {"from_priority": from_p, "to_priority": to_p})
         from_s = _lookup_name_by_uuid_str(state_names, payload.get("old"))
         to_s = _lookup_name_by_uuid_str(state_names, payload.get("new"))
-        return "STATE_CHANGED", {"from_state": from_s, "to_state": to_s}
+        return _finish("STATE_CHANGED", {"from_state": from_s, "to_state": to_s})
 
     if ev in ("ISSUE_LABELS_CHANGED", "LABEL_ADDED", "LABEL_REMOVED"):
         added_raw = payload.get("added")
@@ -2461,17 +2838,17 @@ def _sanitize_history_record(  # noqa: C901, PLR0911, PLR0912, PLR0913
             single = _lookup_name_by_uuid_str(label_names, payload.get("label_id"))
             if single and single not in added:
                 added.append(single)
-            return "LABEL_ADDED", {"added": added}
+            return _finish("LABEL_ADDED", {"added": added})
         if ev == "LABEL_REMOVED":
             single = _lookup_name_by_uuid_str(label_names, payload.get("label_id"))
             if single and single not in removed:
                 removed.append(single)
-            return "LABEL_REMOVED", {"removed": removed}
+            return _finish("LABEL_REMOVED", {"removed": removed})
         if added and not removed:
-            return "LABEL_ADDED", {"added": added}
+            return _finish("LABEL_ADDED", {"added": added})
         if removed and not added:
-            return "LABEL_REMOVED", {"removed": removed}
-        return "LABEL_ADDED", {"added": added, "removed": removed}
+            return _finish("LABEL_REMOVED", {"removed": removed})
+        return _finish("LABEL_ADDED", {"added": added, "removed": removed})
 
     if ev == "ISSUE_CYCLE_CHANGED":
         if not cycles_enabled:
@@ -2482,17 +2859,19 @@ def _sanitize_history_record(  # noqa: C901, PLR0911, PLR0912, PLR0913
         to_c = _lookup_name_by_uuid_str(
             cycle_names, payload.get("to_cycle_id") or payload.get("new")
         )
-        return "ISSUE_CYCLE_CHANGED", {"from_cycle": from_c, "to_cycle": to_c}
+        return _finish("ISSUE_CYCLE_CHANGED", {"from_cycle": from_c, "to_cycle": to_c})
 
     if ev in ("ASSIGNEE_ADDED", "ASSIGNEE_REMOVED"):
         if not policy.show_assignees:
             return None
+        free_text = payload.get("free_text_assignee")
+        disp_val = payload.get("display_name")
         assignee_name = (
             _lookup_name_by_uuid_str(principal_names, payload.get("principal_id"))
-            or payload.get("free_text_assignee")
-            or payload.get("display_name")
+            or (free_text if isinstance(free_text, str) else None)
+            or (disp_val if isinstance(disp_val, str) else None)
         )
-        return ev, {"assignee_display_name": str(assignee_name) if assignee_name else None}
+        return _finish(ev, {"assignee_display_name": assignee_name})
 
     return None
 
@@ -2626,7 +3005,8 @@ async def list_public_issue_history(
         norm_event_type, summary_fields = sanitized
         actor_name = REDACTED_ACTOR_NAME
         if policy.show_assignees and rec.actor_id is not None:
-            actor_name = principal_names.get(str(rec.actor_id), REDACTED_ACTOR_NAME)
+            raw_actor = principal_names.get(str(rec.actor_id), REDACTED_ACTOR_NAME)
+            actor_name = _scrub_history_str(raw_actor, policy=policy) or REDACTED_ACTOR_NAME
 
         items.append(
             PublicShareHistoryItem(
@@ -2962,13 +3342,19 @@ def _sanitize_public_group_axis(
     return axis if axis in allowed else None
 
 
-def _sanitize_public_view_filters(
+def _sanitize_public_view_filters(  # noqa: PLR0913
     raw_filters: object,
     raw_display: object,
     *,
     effective_views: tuple[PublicShareViewKey, ...],
+    policy: PublicShareMetadataPolicy | None = None,
+    allowed_state_ids: frozenset[uuid.UUID] = frozenset(),
+    allowed_priority_ids: frozenset[uuid.UUID] = frozenset(),
+    allowed_label_ids: frozenset[uuid.UUID] = frozenset(),
+    allowed_cycle_ids: frozenset[uuid.UUID] = frozenset(),
+    allowed_module_ids: frozenset[uuid.UUID] = frozenset(),
 ) -> PublicShareSavedViewFilters:
-    """Scrub saved-view filters against strict positive allowlist (zero principal UUIDs)."""
+    """Scrub saved-view filters against strict positive allowlists and project UUID sets."""
     merged: dict[str, Any] = {}
     if isinstance(raw_display, dict) and isinstance(raw_display.get("full_filters"), dict):
         merged.update(raw_display["full_filters"])
@@ -2990,18 +3376,32 @@ def _sanitize_public_view_filters(
     )
     overdue_val = merged.get("overdue_only")
     blocked_val = merged.get("blocked")
+    raw_search = _coerce_str_bound(merged.get("search_query"), max_len=200)
+    search_query: str | None = raw_search
+    if raw_search is not None:
+        cleaned_q = scrub_text(raw_search)
+        cleaned_q = _RE_EMAIL_ADDR.sub("[REDACTED:EMAIL]", cleaned_q)
+        if policy is not None and not policy.show_attachments:
+            cleaned_q = strip_inline_attachments(cleaned_q)
+        search_query = cleaned_q[:200] or None
 
     return PublicShareSavedViewFilters(
-        state_ids=_coerce_uuid_list(merged.get("state_ids")),
+        state_ids=[u for u in _coerce_uuid_list(merged.get("state_ids")) if u in allowed_state_ids],
         state_groups=state_groups,
-        priority_ids=_coerce_uuid_list(merged.get("priority_ids")),
-        label_ids=_coerce_uuid_list(merged.get("label_ids")),
+        priority_ids=[
+            u for u in _coerce_uuid_list(merged.get("priority_ids")) if u in allowed_priority_ids
+        ],
+        label_ids=[u for u in _coerce_uuid_list(merged.get("label_ids")) if u in allowed_label_ids],
         label_match=label_match,
         cycle_ids=(
-            _coerce_uuid_list(merged.get("cycle_ids")) if "cycles" in effective_views else []
+            [u for u in _coerce_uuid_list(merged.get("cycle_ids")) if u in allowed_cycle_ids]
+            if "cycles" in effective_views
+            else []
         ),
         module_ids=(
-            _coerce_uuid_list(merged.get("module_ids")) if "modules" in effective_views else []
+            [u for u in _coerce_uuid_list(merged.get("module_ids")) if u in allowed_module_ids]
+            if "modules" in effective_views
+            else []
         ),
         start_date=_coerce_str_bound(merged.get("start_date"), max_len=64),
         due_date=_coerce_str_bound(merged.get("due_date"), max_len=64),
@@ -3011,7 +3411,7 @@ def _sanitize_public_view_filters(
         due_date_to=_coerce_str_bound(merged.get("due_date_to"), max_len=64),
         overdue_only=overdue_val if isinstance(overdue_val, bool) else None,
         blocked=blocked_val if isinstance(blocked_val, bool) else None,
-        search_query=_coerce_str_bound(merged.get("search_query"), max_len=200),
+        search_query=search_query,
     )
 
 
@@ -3076,7 +3476,9 @@ async def list_public_views(
                 select(View)
                 .join(ObjectRecord, ObjectRecord.id == View.id)
                 .where(
+                    View.workspace_id == bundle.share.workspace_id,
                     View.project_id == bundle.project.id,
+                    ObjectRecord.project_id == bundle.project.id,
                     View.visibility.in_(_ALLOWED_PUBLIC_VIEW_VISIBILITIES),
                     ObjectRecord.deleted_at.is_(None),
                     ObjectRecord.archived_at.is_(None),
@@ -3089,6 +3491,45 @@ async def list_public_views(
         .scalars()
         .all()
     )
+
+    state_dtos, priority_dtos, label_dtos = await _load_project_taxonomies(
+        bundle.session, bundle.project.id
+    )
+    allowed_state_ids = frozenset(s.id for s in state_dtos)
+    allowed_priority_ids = frozenset(p.id for p in priority_dtos)
+    allowed_label_ids = frozenset(lbl.id for lbl in label_dtos)
+
+    allowed_cycle_ids: frozenset[uuid.UUID] = frozenset()
+    if view_rows and "cycles" in bundle.effective_views:
+        cycle_id_rows = (
+            await bundle.session.execute(
+                select(Cycle.id)
+                .join(ObjectRecord, ObjectRecord.id == Cycle.id)
+                .where(
+                    Cycle.project_id == bundle.project.id,
+                    ObjectRecord.project_id == bundle.project.id,
+                    ObjectRecord.deleted_at.is_(None),
+                    ObjectRecord.archived_at.is_(None),
+                )
+            )
+        ).scalars()
+        allowed_cycle_ids = frozenset(cycle_id_rows)
+
+    allowed_module_ids: frozenset[uuid.UUID] = frozenset()
+    if view_rows and "modules" in bundle.effective_views:
+        module_id_rows = (
+            await bundle.session.execute(
+                select(Module.id)
+                .join(ObjectRecord, ObjectRecord.id == Module.id)
+                .where(
+                    Module.project_id == bundle.project.id,
+                    ObjectRecord.project_id == bundle.project.id,
+                    ObjectRecord.deleted_at.is_(None),
+                    ObjectRecord.archived_at.is_(None),
+                )
+            )
+        ).scalars()
+        allowed_module_ids = frozenset(module_id_rows)
 
     items: list[PublicShareSavedView] = []
     for vw in view_rows:
@@ -3111,6 +3552,12 @@ async def list_public_views(
                     vw.filters_json,
                     vw.display_props_json,
                     effective_views=bundle.effective_views,
+                    policy=policy,
+                    allowed_state_ids=allowed_state_ids,
+                    allowed_priority_ids=allowed_priority_ids,
+                    allowed_label_ids=allowed_label_ids,
+                    allowed_cycle_ids=allowed_cycle_ids,
+                    allowed_module_ids=allowed_module_ids,
                 ),
                 display_props=_sanitize_public_view_display_props(
                     vw.display_props_json,
@@ -3158,6 +3605,25 @@ def _validate_public_analytics_params(
 _REDACTED_ANALYTICS_TITLE: Final[str] = "Redacted"
 
 
+def _build_public_analytics_policy_hash(
+    *,
+    policy: PublicShareMetadataPolicy,
+    effective_views: tuple[PublicShareViewKey, ...],
+    issue_views_enabled: bool,
+) -> str:
+    """Compute deterministic SHA-256 digest of share metadata policy and effective views."""
+    canonical = json.dumps(
+        {
+            "metadata_policy": policy.model_dump(),
+            "effective_views": sorted(effective_views),
+            "issue_views_enabled": issue_views_enabled,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _prune_public_analytics_cache(now_mono: float) -> None:
     """Evict expired entries from the bounded public analytics cache."""
     expired_keys = [
@@ -3165,6 +3631,25 @@ def _prune_public_analytics_cache(now_mono: float) -> None:
     ]
     for k in expired_keys:
         _PUBLIC_ANALYTICS_CACHE.pop(k, None)
+
+
+def _evict_public_analytics_cache_for_insert(workspace_id: Any) -> None:  # noqa: ANN401
+    """Enforce per-workspace and global LRU bounds so noisy tenants cannot evict others."""
+    ws_keys = [k for k in _PUBLIC_ANALYTICS_CACHE if k and k[0] == workspace_id]
+    while len(ws_keys) >= PUBLIC_SHARE_ANALYTICS_CACHE_MAX_ENTRIES_PER_WORKSPACE:
+        oldest_ws_key = ws_keys.pop(0)
+        _PUBLIC_ANALYTICS_CACHE.pop(oldest_ws_key, None)
+
+    while len(_PUBLIC_ANALYTICS_CACHE) >= PUBLIC_SHARE_ANALYTICS_CACHE_MAX_ENTRIES:
+        counts_by_ws: dict[Any, int] = {}
+        for k in _PUBLIC_ANALYTICS_CACHE:
+            tenant = k[0] if k else k
+            counts_by_ws[tenant] = counts_by_ws.get(tenant, 0) + 1
+        heaviest_tenant = max(counts_by_ws, key=lambda t: counts_by_ws[t])
+        evict_key = next(
+            k for k in _PUBLIC_ANALYTICS_CACHE if (k[0] if k else k) == heaviest_tenant
+        )
+        _PUBLIC_ANALYTICS_CACHE.pop(evict_key, None)
 
 
 def _build_public_analytics_items(
@@ -3240,16 +3725,18 @@ async def get_public_analytics(  # noqa: PLR0913
 
     now_mono = time.monotonic()
     _prune_public_analytics_cache(now_mono)
+    policy_hash = _build_public_analytics_policy_hash(
+        policy=bundle.share.metadata_policy,
+        effective_views=bundle.effective_views,
+        issue_views_enabled=issue_views_enabled,
+    )
+    query_params = (window_days, horizon_days, target_items, trials, seed)
     cache_key = (
         bundle.share.workspace_id,
         bundle.project.id,
         bundle.share.id,
-        issue_views_enabled,
-        window_days,
-        horizon_days,
-        target_items,
-        trials,
-        seed,
+        policy_hash,
+        query_params,
     )
     cached = _PUBLIC_ANALYTICS_CACHE.get(cache_key)
     if cached is not None and cached[0] > now_mono:
@@ -3311,8 +3798,7 @@ async def get_public_analytics(  # noqa: PLR0913
         ),
         monte_carlo=metrics.monte_carlo,
     )
-    if len(_PUBLIC_ANALYTICS_CACHE) >= PUBLIC_SHARE_ANALYTICS_CACHE_MAX_ENTRIES:
-        _PUBLIC_ANALYTICS_CACHE.popitem(last=False)
+    _evict_public_analytics_cache_for_insert(bundle.share.workspace_id)
     _PUBLIC_ANALYTICS_CACHE[cache_key] = (
         time.monotonic() + PUBLIC_SHARE_ANALYTICS_CACHE_TTL_SECONDS,
         result.model_copy(deep=True),

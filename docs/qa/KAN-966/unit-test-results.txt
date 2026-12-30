@@ -1,0 +1,11 @@
+$ COVERAGE_CORE=ctrace KB_TEST_DB_PREFIX=kanban_test_kan966 KB_TEST_PGHOST=/tmp/kb-pgsock KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock uv run --no-sync coverage run --include="kanban/services/public_share_service.py,kanban/api/v1/schemas/public_share.py,kanban/api/v1/public_shares.py" -m pytest -W error -q kanban/tests/services/test_public_share_sanitization.py kanban/tests/security/test_public_shares_rls_and_scrubbing.py kanban/tests/api/test_public_shares_api.py kanban/tests/api/test_public_share_pagination_and_filters.py kanban/tests/api/test_sec_pubshr_001.py kanban/tests/api/test_sec_pubshr_002.py kanban/tests/api/test_sec_pubshr_003.py kanban/tests/api/test_sec_pubshr_004.py kanban/tests/api/test_sec_pubshr_005.py kanban/tests/api/test_sec_pubshr_006.py kanban/tests/api/test_sec_pubshr_007.py kanban/tests/api/test_sec_pubshr_008.py kanban/tests/api/test_sec_pubshr_009.py kanban/tests/contracts/test_storage_and_url_contracts.py && uv run --no-sync coverage report -m
+........................................................................ [ 60%]
+...............................................                          [100%]
+119 passed in 216.81s (0:03:36)
+Name                                      Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------
+kanban/api/v1/public_shares.py              289     18     46      4    91%   108-109, 122, 204->206, 807-813, 826-828, 849-850, 899-900, 909
+kanban/api/v1/schemas/public_share.py       498     15     88     10    96%   172, 177-178, 191-192, 218, 229, 234-235, 244, 252-253, 450, 538-542
+kanban/services/public_share_service.py    1548     47    666     47    96%   334, 340, 451->456, 497, 537, 541, 673, 676, 699-700, 702->706, 710, 732-738, 745, 752->746, 754, 797->790, 803, 978->980, 1010, 1034, 1047, 1055, 1179-1180, 1321->1325, 1518-1519, 1621->1619, 1643-1644, 1955, 2089, 2092->2095, 2142->2141, 2221->2216, 2286, 2487, 2491, 2603, 2631, 2719, 2721->2723, 2741->2736, 2839->2841, 2844->2846, 2894-2895, 2923-2924, 2926, 3004, 3150->3152, 3361->3364, 3384->3386, 3426, 3633, 4018, 4115
+-------------------------------------------------------------------------------------
+TOTAL                                      2335     80    800     61    95%
