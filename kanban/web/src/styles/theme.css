@@ -202,6 +202,9 @@
   --state-started-border: rgba(245, 158, 11, 0.45);
   --state-completed-border: rgba(16, 185, 129, 0.45);
   --state-cancelled-border: rgba(239, 68, 68, 0.45);
+  --state-custom-fg: #c4b5fd;
+  --state-custom-bg: rgba(139, 92, 246, 0.16);
+  --state-custom-border: rgba(167, 139, 250, 0.45);
 
   /* Settings Page Semantic Aliases (Dark Mode) */
   --border-color: #2d333f;
@@ -375,6 +378,9 @@
     --state-started-border: rgba(245, 158, 11, 0.45);
     --state-completed-border: rgba(16, 185, 129, 0.45);
     --state-cancelled-border: rgba(239, 68, 68, 0.45);
+    --state-custom-fg: #c4b5fd;
+    --state-custom-bg: rgba(139, 92, 246, 0.16);
+    --state-custom-border: rgba(167, 139, 250, 0.45);
     --bg-accent-subtle: rgba(37, 99, 235, 0.2);
     --bg-surface-selected: rgba(37, 99, 235, 0.25);
     --border-accent-subtle: rgba(96, 165, 250, 0.4);
@@ -394,22 +400,12 @@
     --brand-primary-hover: #1d4ed8;
 
     /* Settings & Studio Semantic Aliases (System Dark Preference) */
-    --border-color: #374151;
+    --border-color: #2d333f;
     --text-primary: #f9fafb;
-    --text-secondary: #d1d5db;
+    --text-secondary: #9ca3af;
     --text-muted: var(--fg-muted);
     --bg-card: var(--surface-card);
     --bg-card-subtle: rgba(15, 23, 42, 0.5);
-    --bg-danger-subtle: #4c0519;
-    --text-danger: #fecdd3;
-    --border-danger: #3f4756;
-    --bg-warning-subtle: #713f12;
-    --text-warning: #fef08a;
-    --border-warning: #854d0e;
-    --bg-success-subtle: #064e3b;
-    --text-success: #34d399;
-    --border-success: #065f46;
-    --bg-input: #1f232b;
     --ok-bg: #047857;
     --ok-hover: #065f46;
     --brand-purple: #8b5cf6;
@@ -544,6 +540,10 @@
   --state-cancelled-fg: #991b1b;
   --state-cancelled-bg: #fef2f2;
   --state-cancelled-border: #fecaca;
+
+  --state-custom-fg: #7c3aed;
+  --state-custom-bg: rgba(124, 58, 237, 0.12);
+  --state-custom-border: rgba(124, 58, 237, 0.28);
 }
 
 [data-theme="dark"]:not([hidden]) {
@@ -566,6 +566,10 @@
   --state-cancelled-fg: #fca5a5;
   --state-cancelled-bg: rgba(239, 68, 68, 0.16);
   --state-cancelled-border: rgba(239, 68, 68, 0.45);
+
+  --state-custom-fg: #c4b5fd;
+  --state-custom-bg: rgba(139, 92, 246, 0.16);
+  --state-custom-border: rgba(167, 139, 250, 0.45);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -589,5 +593,9 @@
     --state-cancelled-fg: #fca5a5;
     --state-cancelled-bg: rgba(239, 68, 68, 0.16);
     --state-cancelled-border: rgba(239, 68, 68, 0.45);
+
+    --state-custom-fg: #c4b5fd;
+    --state-custom-bg: rgba(139, 92, 246, 0.16);
+    --state-custom-border: rgba(167, 139, 250, 0.45);
   }
 }

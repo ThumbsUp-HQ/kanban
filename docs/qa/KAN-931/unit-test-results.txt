@@ -1,0 +1,25 @@
+$ pnpm --dir kanban/web exec vitest run src/styles/theme.test.ts src/features/custom-fields/__tests__/PresetGallery.test.tsx src/styles/__tests__/cssTokensAudit.test.ts
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan931-d5a75d3d/kanban/web
+
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (10 tests) 35ms
+ ✓ src/styles/theme.test.ts (24 tests) 20ms
+ ✓ src/features/custom-fields/__tests__/PresetGallery.test.tsx (9 tests) 308ms
+
+ Test Files  3 passed (3)
+      Tests  43 passed (43)
+   Start at  19:51:55
+   Duration  1.90s (environment 81%, tests 9%, import 5%, transform 3%, worker 1%)
+
+
+$ pnpm --dir kanban/web exec vitest run src/components/state/StateBadge.test.tsx
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan931-d5a75d3d/kanban/web
+
+ ✓ src/components/state/StateBadge.test.tsx (9 tests) 128ms
+
+ Test Files  1 passed (1)
+      Tests  9 passed (9)
+   Start at  19:51:58
+   Duration  1.39s (environment 73%, tests 12%, import 11%, transform 4%, worker 1%)
+

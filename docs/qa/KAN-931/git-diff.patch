@@ -1,0 +1,364 @@
+diff --git a/kanban/web/src/components/state/StateBadge.css b/kanban/web/src/components/state/StateBadge.css
+index 3e91cc88e..80f656041 100644
+--- a/kanban/web/src/components/state/StateBadge.css
++++ b/kanban/web/src/components/state/StateBadge.css
+@@ -51,12 +51,33 @@
+ 
+ .state-badge--custom {
+   color: var(--state-custom-fg);
++  color: color-mix(in srgb, var(--state-custom-fg) 65%, var(--fg-primary));
+   border-color: var(--state-custom-border);
+   border-color: color-mix(in srgb, var(--state-custom-fg) 28%, transparent);
+   background-color: var(--state-custom-bg);
+   background-color: color-mix(in srgb, var(--state-custom-fg) 12%, transparent);
+ }
+ 
++[data-theme="dark"] .state-badge--custom {
++  color: var(--state-custom-fg);
++  color: color-mix(in srgb, var(--state-custom-fg) 65%, var(--fg-primary));
++  border-color: var(--state-custom-border);
++  border-color: color-mix(in srgb, var(--state-custom-fg) 45%, transparent);
++  background-color: var(--state-custom-bg);
++  background-color: color-mix(in srgb, var(--state-custom-fg) 16%, transparent);
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .state-badge--custom {
++    color: var(--state-custom-fg);
++    color: color-mix(in srgb, var(--state-custom-fg) 65%, var(--fg-primary));
++    border-color: var(--state-custom-border);
++    border-color: color-mix(in srgb, var(--state-custom-fg) 45%, transparent);
++    background-color: var(--state-custom-bg);
++    background-color: color-mix(in srgb, var(--state-custom-fg) 16%, transparent);
++  }
++}
++
+ .state-badge__emoji {
+   line-height: 1;
+   font-size: 0.8125rem;
+diff --git a/kanban/web/src/features/custom-fields/__tests__/PresetGallery.test.tsx b/kanban/web/src/features/custom-fields/__tests__/PresetGallery.test.tsx
+index 492f32bc5..779ccc6ab 100644
+--- a/kanban/web/src/features/custom-fields/__tests__/PresetGallery.test.tsx
++++ b/kanban/web/src/features/custom-fields/__tests__/PresetGallery.test.tsx
+@@ -186,4 +186,27 @@ describe('PresetGallery Component (KAN-15, KB-P3-AUDIT-09)', () => {
+     const gitPrBtn = screen.getByTestId<HTMLButtonElement>('use-preset-btn-git-pr-link');
+     expect(gitPrBtn.disabled).toBe(false);
+   });
++
++  it('applies active pill modifier class strictly without inline style attributes (KAN-931)', () => {
++    const handleApply = vi.fn();
++    render(<PresetGallery onApplyPreset={handleApply} />);
++
++    const allBtn = screen.getByTestId('preset-filter-all');
++    const formulaBtn = screen.getByTestId('preset-filter-formula');
++    const wasmBtn = screen.getByTestId('preset-filter-wasm');
++
++    expect(allBtn.className).toContain('preset-gallery-filter-btn--active');
++    expect(formulaBtn.className).not.toContain('preset-gallery-filter-btn--active');
++    expect(allBtn.getAttribute('style')).toBeNull();
++    expect(formulaBtn.getAttribute('style')).toBeNull();
++    expect(wasmBtn.getAttribute('style')).toBeNull();
++
++    act(() => {
++      fireEvent.click(wasmBtn);
++    });
++
++    expect(wasmBtn.className).toContain('preset-gallery-filter-btn--active');
++    expect(allBtn.className).not.toContain('preset-gallery-filter-btn--active');
++    expect(wasmBtn.getAttribute('style')).toBeNull();
++  });
+ });
+diff --git a/kanban/web/src/features/custom-fields/custom-fields.css b/kanban/web/src/features/custom-fields/custom-fields.css
+index e27e1ee01..8c770bb0a 100644
+--- a/kanban/web/src/features/custom-fields/custom-fields.css
++++ b/kanban/web/src/features/custom-fields/custom-fields.css
+@@ -790,8 +790,8 @@
+ }
+ 
+ .custom-field-status-chip--approved {
+-  background-color: #ecfdf5;
+-  color: #047857;
++  background-color: var(--bg-success-subtle);
++  color: var(--text-success);
+ }
+ 
+ .custom-field-status-chip--pending,
+@@ -1396,9 +1396,9 @@ pre.custom-field-test-logs,
+ }
+ 
+ .preset-gallery-filter-btn--active {
+-  background-color: var(--fg-primary);
+-  color: var(--bg-surface);
+-  border-color: var(--fg-primary);
++  background-color: var(--accent-primary);
++  color: var(--accent-primary-fg);
++  border-color: var(--accent-primary);
+ }
+ 
+ /* Undo Strip */
+diff --git a/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts b/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+index 76dd36ff0..e505eb4d6 100644
+--- a/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
++++ b/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+@@ -337,4 +337,63 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
+     expect(modulesEnd).toBeGreaterThan(cyclesStart);
+     expect(routesTsx.slice(cyclesStart, modulesEnd)).not.toContain('style={{');
+   });
++
++  it('verifies KAN-931 StateBadge color-mix contrast, Custom Fields semantic active pills, and theme.css dark parity', () => {
++    const stateBadgeCss = fs.readFileSync(
++      path.join(SRC_DIR, 'components/state/StateBadge.css'),
++      'utf8',
++    );
++    const customStateBlock =
++      /\.state-badge--custom\s*\{([^}]*)\}/.exec(stateBadgeCss)?.[1] ?? '';
++    expect(customStateBlock).toContain(
++      'color: color-mix(in srgb, var(--state-custom-fg) 65%, var(--fg-primary));',
++    );
++    expect(stateBadgeCss).toMatch(
++      /\[data-theme=["']dark["']\]\s+\.state-badge--custom\s*\{[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 65%, var\(--fg-primary\)\)[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 45%, transparent\)[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 16%, transparent\)/s,
++    );
++    expect(stateBadgeCss).toMatch(
++      /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme=["']light["']\]\)\s+\.state-badge--custom\s*\{[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 65%, var\(--fg-primary\)\)[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 45%, transparent\)[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 16%, transparent\)/s,
++    );
++
++    const customFieldsCss = fs.readFileSync(
++      path.join(SRC_DIR, 'features/custom-fields/custom-fields.css'),
++      'utf8',
++    );
++    const approvedChipBlock =
++      /\.custom-field-status-chip--approved\s*\{([^}]*)\}/.exec(customFieldsCss)?.[1] ?? '';
++    expect(approvedChipBlock).toContain('background-color: var(--bg-success-subtle);');
++    expect(approvedChipBlock).toContain('color: var(--text-success);');
++    expect(approvedChipBlock).not.toContain('#ecfdf5');
++
++    const activeFilterBlock =
++      /\.preset-gallery-filter-btn--active\s*\{([^}]*)\}/.exec(customFieldsCss)?.[1] ?? '';
++    expect(activeFilterBlock).toContain('background-color: var(--accent-primary);');
++    expect(activeFilterBlock).toContain('color: var(--accent-primary-fg);');
++    expect(activeFilterBlock).toContain('border-color: var(--accent-primary);');
++    expect(activeFilterBlock).not.toContain('var(--fg-primary)');
++    expect(activeFilterBlock).not.toContain('var(--bg-surface)');
++
++    const presetGalleryTsx = fs.readFileSync(
++      path.join(SRC_DIR, 'features/custom-fields/PresetGallery.tsx'),
++      'utf8',
++    );
++    expect(presetGalleryTsx).not.toContain('style={{');
++
++    const themeCss = fs.readFileSync(path.join(STYLES_DIR, 'theme.css'), 'utf8');
++    const systemDarkMatch =
++      /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme=["']light["']\]\)\s*\{([^}]*)\}/.exec(
++        themeCss,
++      );
++    expect(systemDarkMatch).toBeTruthy();
++    const systemDarkBody = (systemDarkMatch?.[1] ?? '').replace(/\/\*[\s\S]*?\*\//g, '');
++    const seen = new Set<string>();
++    const duplicates: string[] = [];
++    for (const m of systemDarkBody.matchAll(/(--[a-z0-9-]+)\s*:/g)) {
++      const prop = m[1];
++      if (!prop) continue;
++      if (seen.has(prop)) duplicates.push(prop);
++      else seen.add(prop);
++    }
++    expect(duplicates).toEqual([]);
++  });
+ });
+diff --git a/kanban/web/src/styles/theme.css b/kanban/web/src/styles/theme.css
+index 2d0024416..da37da490 100644
+--- a/kanban/web/src/styles/theme.css
++++ b/kanban/web/src/styles/theme.css
+@@ -202,6 +202,9 @@
+   --state-started-border: rgba(245, 158, 11, 0.45);
+   --state-completed-border: rgba(16, 185, 129, 0.45);
+   --state-cancelled-border: rgba(239, 68, 68, 0.45);
++  --state-custom-fg: #c4b5fd;
++  --state-custom-bg: rgba(139, 92, 246, 0.16);
++  --state-custom-border: rgba(167, 139, 250, 0.45);
+ 
+   /* Settings Page Semantic Aliases (Dark Mode) */
+   --border-color: #2d333f;
+@@ -375,6 +378,9 @@
+     --state-started-border: rgba(245, 158, 11, 0.45);
+     --state-completed-border: rgba(16, 185, 129, 0.45);
+     --state-cancelled-border: rgba(239, 68, 68, 0.45);
++    --state-custom-fg: #c4b5fd;
++    --state-custom-bg: rgba(139, 92, 246, 0.16);
++    --state-custom-border: rgba(167, 139, 250, 0.45);
+     --bg-accent-subtle: rgba(37, 99, 235, 0.2);
+     --bg-surface-selected: rgba(37, 99, 235, 0.25);
+     --border-accent-subtle: rgba(96, 165, 250, 0.4);
+@@ -394,22 +400,12 @@
+     --brand-primary-hover: #1d4ed8;
+ 
+     /* Settings & Studio Semantic Aliases (System Dark Preference) */
+-    --border-color: #374151;
++    --border-color: #2d333f;
+     --text-primary: #f9fafb;
+-    --text-secondary: #d1d5db;
++    --text-secondary: #9ca3af;
+     --text-muted: var(--fg-muted);
+     --bg-card: var(--surface-card);
+     --bg-card-subtle: rgba(15, 23, 42, 0.5);
+-    --bg-danger-subtle: #4c0519;
+-    --text-danger: #fecdd3;
+-    --border-danger: #3f4756;
+-    --bg-warning-subtle: #713f12;
+-    --text-warning: #fef08a;
+-    --border-warning: #854d0e;
+-    --bg-success-subtle: #064e3b;
+-    --text-success: #34d399;
+-    --border-success: #065f46;
+-    --bg-input: #1f232b;
+     --ok-bg: #047857;
+     --ok-hover: #065f46;
+     --brand-purple: #8b5cf6;
+@@ -544,6 +540,10 @@
+   --state-cancelled-fg: #991b1b;
+   --state-cancelled-bg: #fef2f2;
+   --state-cancelled-border: #fecaca;
++
++  --state-custom-fg: #7c3aed;
++  --state-custom-bg: rgba(124, 58, 237, 0.12);
++  --state-custom-border: rgba(124, 58, 237, 0.28);
+ }
+ 
+ [data-theme="dark"]:not([hidden]) {
+@@ -566,6 +566,10 @@
+   --state-cancelled-fg: #fca5a5;
+   --state-cancelled-bg: rgba(239, 68, 68, 0.16);
+   --state-cancelled-border: rgba(239, 68, 68, 0.45);
++
++  --state-custom-fg: #c4b5fd;
++  --state-custom-bg: rgba(139, 92, 246, 0.16);
++  --state-custom-border: rgba(167, 139, 250, 0.45);
+ }
+ 
+ @media (prefers-color-scheme: dark) {
+@@ -589,5 +593,9 @@
+     --state-cancelled-fg: #fca5a5;
+     --state-cancelled-bg: rgba(239, 68, 68, 0.16);
+     --state-cancelled-border: rgba(239, 68, 68, 0.45);
++
++    --state-custom-fg: #c4b5fd;
++    --state-custom-bg: rgba(139, 92, 246, 0.16);
++    --state-custom-border: rgba(167, 139, 250, 0.45);
+   }
+ }
+diff --git a/kanban/web/src/styles/theme.test.ts b/kanban/web/src/styles/theme.test.ts
+index 6a18cf645..2b6a9493b 100644
+--- a/kanban/web/src/styles/theme.test.ts
++++ b/kanban/web/src/styles/theme.test.ts
+@@ -244,4 +244,112 @@ describe('Semantic Theme and Color Contrast (theme.css)', () => {
+       expect(softWipBlock).toContain('var(--callout-warning-border)');
+     });
+   });
++
++  describe('Dark --state-custom-* & Token Parity (KAN-931)', () => {
++    function findDuplicateCustomProperties(block: string): string[] {
++      const stripped = block.replace(/\/\*[\s\S]*?\*\//g, '');
++      const seen = new Set<string>();
++      const duplicates: string[] = [];
++      for (const m of stripped.matchAll(/(--[a-z0-9-]+)\s*:/g)) {
++        const prop = m[1];
++        if (!prop) continue;
++        if (seen.has(prop)) {
++          duplicates.push(prop);
++        } else {
++          seen.add(prop);
++        }
++      }
++      return duplicates;
++    }
++
++    function mixHex(hex1: string, hex2: string, weight1: number): string {
++      const [r1, g1, b1] = hexToRgb(hex1);
++      const [r2, g2, b2] = hexToRgb(hex2);
++      const r = Math.round(r1 * weight1 + r2 * (1 - weight1));
++      const g = Math.round(g1 * weight1 + g2 * (1 - weight1));
++      const b = Math.round(b1 * weight1 + b2 * (1 - weight1));
++      return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
++    }
++
++    const lightNotHiddenMatch = /:root:not\(\[hidden\]\)\s*\{([^}]*)\}/.exec(themeCss);
++    const darkNotHiddenMatch = /\[data-theme=["']dark["']\]:not\(\[hidden\]\)\s*\{([^}]*)\}/.exec(
++      themeCss,
++    );
++    const systemDarkNotHiddenMatch =
++      /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme=["']light["']\]\):not\(\[hidden\]\)\s*\{([^}]*)\}/.exec(
++        themeCss,
++      );
++
++    it('declares matching --state-custom-{fg,bg,border} tokens across all dark blocks and maintains :not([hidden]) key parity', () => {
++      expect(lightNotHiddenMatch).toBeTruthy();
++      expect(darkNotHiddenMatch).toBeTruthy();
++      expect(systemDarkNotHiddenMatch).toBeTruthy();
++      const lightNotHiddenProps = parseCssCustomProperties(lightNotHiddenMatch?.[1] ?? '');
++      const darkNotHiddenProps = parseCssCustomProperties(darkNotHiddenMatch?.[1] ?? '');
++      const systemDarkNotHiddenProps = parseCssCustomProperties(
++        systemDarkNotHiddenMatch?.[1] ?? '',
++      );
++
++      expect(lightNotHiddenProps['--state-custom-fg']).toBe('#7c3aed');
++      expect(lightNotHiddenProps['--state-custom-bg']).toBe('rgba(124, 58, 237, 0.12)');
++      expect(lightNotHiddenProps['--state-custom-border']).toBe('rgba(124, 58, 237, 0.28)');
++      expect(Object.keys(darkNotHiddenProps).sort()).toEqual(
++        Object.keys(lightNotHiddenProps).sort(),
++      );
++      expect(Object.keys(systemDarkNotHiddenProps).sort()).toEqual(
++        Object.keys(lightNotHiddenProps).sort(),
++      );
++
++      for (const props of [darkProps, systemDarkProps, darkNotHiddenProps, systemDarkNotHiddenProps]) {
++        expect(props['--state-custom-fg']).toBe('#c4b5fd');
++        expect(props['--state-custom-bg']).toBe('rgba(139, 92, 246, 0.16)');
++        expect(props['--state-custom-border']).toBe('rgba(167, 139, 250, 0.45)');
++      }
++    });
++
++    it('reconciles --text-secondary and --border-color parity between explicit dark and system dark blocks', () => {
++      expect(systemDarkProps['--text-secondary']).toBe(darkProps['--text-secondary']);
++      expect(systemDarkProps['--border-color']).toBe(darkProps['--border-color']);
++      expect(darkProps['--text-secondary']).toBe('#9ca3af');
++      expect(darkProps['--border-color']).toBe('#2d333f');
++    });
++
++    it('contains zero duplicate custom property declarations in root, explicit dark, and system dark blocks', () => {
++      expect(findDuplicateCustomProperties(rootMatch?.[1] ?? '')).toEqual([]);
++      expect(findDuplicateCustomProperties(darkMatch?.[1] ?? '')).toEqual([]);
++      expect(findDuplicateCustomProperties(systemDarkMatch?.[1] ?? '')).toEqual([]);
++    });
++
++    it('ensures --state-custom-fg and color-mixed dark Indigo #4f46e5 meet >= 4.5:1 WCAG AA contrast', () => {
++      expect(getPairRatio(darkProps, '--state-custom-fg', '--bg-surface')).toBeGreaterThanOrEqual(
++        4.5,
++      );
++      expect(
++        getPairRatio(systemDarkProps, '--state-custom-fg', '--bg-surface'),
++      ).toBeGreaterThanOrEqual(4.5);
++
++      const darkSurface = resolvePropValue(darkProps, '--surface-card') ?? '#151820';
++      const darkFgPrimary = resolvePropValue(darkProps, '--fg-primary') ?? '#f9fafb';
++      const lightSurface = resolvePropValue(lightProps, '--surface-card') ?? '#ffffff';
++      const lightFgPrimary = resolvePropValue(lightProps, '--fg-primary') ?? '#111827';
++
++      const darkIndigoFg = mixHex('#4f46e5', darkFgPrimary, 0.65);
++      const darkIndigoBg = mixHex('#4f46e5', darkSurface, 0.12);
++      expect(contrastRatio(darkIndigoFg, darkIndigoBg)).toBeGreaterThanOrEqual(4.5);
++
++      const lightIndigoFg = mixHex('#4f46e5', lightFgPrimary, 0.65);
++      const lightIndigoBg = mixHex('#4f46e5', lightSurface, 0.12);
++      expect(contrastRatio(lightIndigoFg, lightIndigoBg)).toBeGreaterThanOrEqual(4.5);
++
++      expect(getPairRatio(lightProps, '--text-success', '--bg-success-subtle')).toBeGreaterThanOrEqual(
++        4.5,
++      );
++      expect(getPairRatio(darkProps, '--text-success', '--bg-success-subtle')).toBeGreaterThanOrEqual(
++        4.5,
++      );
++      expect(
++        getPairRatio(systemDarkProps, '--text-success', '--bg-success-subtle'),
++      ).toBeGreaterThanOrEqual(4.5);
++    });
++  });
+ });

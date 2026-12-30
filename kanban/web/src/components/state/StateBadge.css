@@ -51,10 +51,31 @@
 
 .state-badge--custom {
   color: var(--state-custom-fg);
+  color: color-mix(in srgb, var(--state-custom-fg) 65%, var(--fg-primary));
   border-color: var(--state-custom-border);
   border-color: color-mix(in srgb, var(--state-custom-fg) 28%, transparent);
   background-color: var(--state-custom-bg);
   background-color: color-mix(in srgb, var(--state-custom-fg) 12%, transparent);
+}
+
+[data-theme="dark"] .state-badge--custom {
+  color: var(--state-custom-fg);
+  color: color-mix(in srgb, var(--state-custom-fg) 65%, var(--fg-primary));
+  border-color: var(--state-custom-border);
+  border-color: color-mix(in srgb, var(--state-custom-fg) 45%, transparent);
+  background-color: var(--state-custom-bg);
+  background-color: color-mix(in srgb, var(--state-custom-fg) 16%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .state-badge--custom {
+    color: var(--state-custom-fg);
+    color: color-mix(in srgb, var(--state-custom-fg) 65%, var(--fg-primary));
+    border-color: var(--state-custom-border);
+    border-color: color-mix(in srgb, var(--state-custom-fg) 45%, transparent);
+    background-color: var(--state-custom-bg);
+    background-color: color-mix(in srgb, var(--state-custom-fg) 16%, transparent);
+  }
 }
 
 .state-badge__emoji {

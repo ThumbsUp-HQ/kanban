@@ -337,4 +337,63 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
     expect(modulesEnd).toBeGreaterThan(cyclesStart);
     expect(routesTsx.slice(cyclesStart, modulesEnd)).not.toContain('style={{');
   });
+
+  it('verifies KAN-931 StateBadge color-mix contrast, Custom Fields semantic active pills, and theme.css dark parity', () => {
+    const stateBadgeCss = fs.readFileSync(
+      path.join(SRC_DIR, 'components/state/StateBadge.css'),
+      'utf8',
+    );
+    const customStateBlock =
+      /\.state-badge--custom\s*\{([^}]*)\}/.exec(stateBadgeCss)?.[1] ?? '';
+    expect(customStateBlock).toContain(
+      'color: color-mix(in srgb, var(--state-custom-fg) 65%, var(--fg-primary));',
+    );
+    expect(stateBadgeCss).toMatch(
+      /\[data-theme=["']dark["']\]\s+\.state-badge--custom\s*\{[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 65%, var\(--fg-primary\)\)[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 45%, transparent\)[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 16%, transparent\)/s,
+    );
+    expect(stateBadgeCss).toMatch(
+      /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme=["']light["']\]\)\s+\.state-badge--custom\s*\{[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 65%, var\(--fg-primary\)\)[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 45%, transparent\)[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 16%, transparent\)/s,
+    );
+
+    const customFieldsCss = fs.readFileSync(
+      path.join(SRC_DIR, 'features/custom-fields/custom-fields.css'),
+      'utf8',
+    );
+    const approvedChipBlock =
+      /\.custom-field-status-chip--approved\s*\{([^}]*)\}/.exec(customFieldsCss)?.[1] ?? '';
+    expect(approvedChipBlock).toContain('background-color: var(--bg-success-subtle);');
+    expect(approvedChipBlock).toContain('color: var(--text-success);');
+    expect(approvedChipBlock).not.toContain('#ecfdf5');
+
+    const activeFilterBlock =
+      /\.preset-gallery-filter-btn--active\s*\{([^}]*)\}/.exec(customFieldsCss)?.[1] ?? '';
+    expect(activeFilterBlock).toContain('background-color: var(--accent-primary);');
+    expect(activeFilterBlock).toContain('color: var(--accent-primary-fg);');
+    expect(activeFilterBlock).toContain('border-color: var(--accent-primary);');
+    expect(activeFilterBlock).not.toContain('var(--fg-primary)');
+    expect(activeFilterBlock).not.toContain('var(--bg-surface)');
+
+    const presetGalleryTsx = fs.readFileSync(
+      path.join(SRC_DIR, 'features/custom-fields/PresetGallery.tsx'),
+      'utf8',
+    );
+    expect(presetGalleryTsx).not.toContain('style={{');
+
+    const themeCss = fs.readFileSync(path.join(STYLES_DIR, 'theme.css'), 'utf8');
+    const systemDarkMatch =
+      /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme=["']light["']\]\)\s*\{([^}]*)\}/.exec(
+        themeCss,
+      );
+    expect(systemDarkMatch).toBeTruthy();
+    const systemDarkBody = (systemDarkMatch?.[1] ?? '').replace(/\/\*[\s\S]*?\*\//g, '');
+    const seen = new Set<string>();
+    const duplicates: string[] = [];
+    for (const m of systemDarkBody.matchAll(/(--[a-z0-9-]+)\s*:/g)) {
+      const prop = m[1];
+      if (!prop) continue;
+      if (seen.has(prop)) duplicates.push(prop);
+      else seen.add(prop);
+    }
+    expect(duplicates).toEqual([]);
+  });
 });
