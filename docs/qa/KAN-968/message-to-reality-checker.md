@@ -3,7 +3,7 @@
 Ticket: `KAN-968` (`[SEC-RBACRLS-001] Harden RLS GUC Helpers, Drop Email Auto-Merge on Workspace Switch, and Fix ERA Triggers`)
 Branch: `feat/KAN-968`
 Migration Head: `p6_71_harden_rls_gucs_switch_and_era` (revises `p6_70_wire_agent_runtime_secret_role`)
-UI Review: `docs/qa/KAN-968/ui-specialist-review.md` (`N/A - Non-UI Ticket`)
+UI Review: `docs/qa/KAN-968/ui-specialist-review.md` (`N/A - Non-UI Database/RLS Security Ticket`)
 
 ## Summary of Scoped Security Hardening
 
@@ -42,7 +42,7 @@ UI Review: `docs/qa/KAN-968/ui-specialist-review.md` (`N/A - Non-UI Ticket`)
 
 ## Additional Proof Artifacts
 
-- `docs/qa/KAN-968/ui-specialist-review.md` (`N/A - Non-UI Ticket`)
+- `docs/qa/KAN-968/ui-specialist-review.md` (`N/A - Non-UI Database/RLS Security Ticket`)
 - `docs/qa/KAN-968/git-diff.patch` (`L1-L4827`)
 - `docs/qa/KAN-968/changed-files-manifest.txt`
 - `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql` (`L1-L2084`)
