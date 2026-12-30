@@ -6,6 +6,7 @@
  */
 
 import React, { useCallback, useEffect, useState, type JSX } from 'react';
+import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { qk } from '../../api/queryKeys';
@@ -43,19 +44,25 @@ export function DeleteBlastRadiusModal({
   const [concurrencyAlert, setConcurrencyAlert] = useState<string | null>(null);
   const [generalError, setGeneralError] = useState<string | null>(null);
 
-  const { data: previewData, isLoading: isPreviewLoading } = useQuery<BlastRadiusResponse>({
+  const {
+    data: previewData,
+    isLoading: isPreviewLoading,
+    isFetching: isPreviewFetching,
+  } = useQuery<BlastRadiusResponse>({
     queryKey: qk.deletePreview(issue.key),
     queryFn: () => fetchDeletePreview(issue.key),
     enabled: open,
     staleTime: 0, // always fresh
+    gcTime: 0, // never flash stale counts on re-open
   });
 
   const handleClose = useCallback(() => {
     setCurrentBlast(null);
     setConcurrencyAlert(null);
     setGeneralError(null);
+    queryClient.removeQueries({ queryKey: qk.deletePreview(issue.key) });
     onClose();
-  }, [onClose]);
+  }, [onClose, queryClient, issue.key]);
 
   useEffect(() => {
     if (!open) return;
@@ -143,13 +150,14 @@ export function DeleteBlastRadiusModal({
   const blast = currentBlast ?? previewData;
   const blastHash = blast?.blast_hash ?? '';
   const retentionDays = blast?.retention_days ?? 30;
+  const isCounting = !blast || (isPreviewFetching && !currentBlast);
 
   function handleConfirmDelete(e: React.SyntheticEvent): void {
     e.preventDefault();
     deleteMutation.mutate(blastHash);
   }
 
-  return (
+  const modalContent = (
     <div className="modal-backdrop" data-testid="delete-blast-backdrop" {...backdropDismissProps}>
       <div
         className="modal-card blast-radius-modal"
@@ -189,9 +197,9 @@ export function DeleteBlastRadiusModal({
         )}
 
         <div className="blast-radius-summary">
-          {!blast ? (
+          {isCounting ? (
             <div className="copy-notice" data-testid="blast-radius-loading">
-              {isPreviewLoading ? 'Counting...' : 'Counts unavailable'}
+              {isPreviewLoading || isPreviewFetching ? 'Counting...' : 'Counts unavailable'}
             </div>
           ) : (
             <>
@@ -249,7 +257,9 @@ export function DeleteBlastRadiusModal({
             type="button"
             className="btn-danger"
             onClick={handleConfirmDelete}
-            disabled={isPreviewLoading || !blastHash || deleteMutation.isPending}
+            disabled={
+              isPreviewLoading || isPreviewFetching || !blastHash || deleteMutation.isPending
+            }
             data-testid="confirm-delete-btn"
           >
             {deleteMutation.isPending ? 'Moving to Trash...' : `Move ${issue.key} to Trash`}
@@ -258,4 +268,6 @@ export function DeleteBlastRadiusModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

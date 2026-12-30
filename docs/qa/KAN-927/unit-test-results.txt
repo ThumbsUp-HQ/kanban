@@ -1,10 +1,10 @@
 KAN-927 Unit Test Results
-PASSED: Vitest DeleteBlastRadiusModal.test.tsx (20 passed, 100% Stmts/Branch/Funcs/Lines coverage)
+PASSED: Vitest DeleteBlastRadiusModal.test.tsx (21 passed, 100% Stmts / 98.73% Branch / 100% Funcs / 100% Lines coverage)
 PASSED: Pytest -W error kanban/tests/issues/test_issue_delete_blast_radius.py kanban/tests/api/test_issue_delete.py (11 passed, 95% coverage on kanban/services/issue_delete.py)
 ========================================================================
 
---- VITEST + BUILD ---
-Duration: 1m42s
+--- VITEST + BUILD + SCREENSHOTS ---
+Duration: 1m10s
 Command exited with code 0.
 
 Command output:
@@ -13,94 +13,83 @@ Command output:
       Coverage enabled with v8
 
 
+ ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx [queued]
+
  Test Files 0 passed (1)
       Tests 0 passed (0)
-   Start at 18:55:45
+   Start at 19:07:54
+   Duration 802ms
+
+ ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx [queued]
+
+ Test Files 0 passed (1)
+      Tests 0 passed (0)
+   Start at 19:07:54
    Duration 902ms
 
- ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx 0/20
+ ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx 1/21
 
  Test Files 0 passed (1)
-      Tests 0 passed (20)
-   Start at 18:55:45
+      Tests 1 passed (21)
+   Start at 19:07:54
+   Duration 1.10s
+
+ ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx 2/21
+
+ Test Files 0 passed (1)
+      Tests 2 passed (21)
+   Start at 19:07:54
    Duration 1.30s
 
- ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx 1/20
+ ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx 6/21
 
  Test Files 0 passed (1)
-      Tests 1 passed (20)
-   Start at 18:55:45
+      Tests 6 passed (21)
+   Start at 19:07:54
    Duration 1.40s
 
- ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx 2/20
+ ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx 16/21
 
  Test Files 0 passed (1)
-      Tests 2 passed (20)
-   Start at 18:55:45
+      Tests 16 passed (21)
+   Start at 19:07:54
    Duration 1.50s
-
- ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx 4/20
-
- Test Files 0 passed (1)
-      Tests 4 passed (20)
-   Start at 18:55:45
-   Duration 1.70s
-
- ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx 6/20
-
- Test Files 0 passed (1)
-      Tests 6 passed (20)
-   Start at 18:55:45
-   Duration 1.80s
-
- ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx 14/20
-
- Test Files 0 passed (1)
-      Tests 14 passed (20)
-   Start at 18:55:45
-   Duration 1.90s
-
- ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx 20/20
-
- Test Files 0 passed (1)
-      Tests 20 passed (20)
-   Start at 18:55:45
-   Duration 2.10s
- ✓ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx (20 tests) 750ms
-   ✓ DeleteBlastRadiusModal (KB-P3-43, S7.2 8q) (20)
-     ✓ does not render when open is false 47ms
-     ✓ renders blast radius counts, soft trash retention notice, and sends Kb-Blast-Hash 103ms
-     ✓ handles 412 BLAST_RADIUS_CHANGED: updates counts in-place and sends new blast_hash on second confirm 29ms
-     ✓ navigates to project route when deleted from full screen view 65ms
-     ✓ renders general error alert on non-412 failure 21ms
-     ✓ closes modal on Escape key or backdrop click 175ms
-     ✓ handles 412 without updated preview, string error fallback, and isPending state 22ms
-     ✓ handles primitive string error fallback and empty blastHash submit 9ms
-     ✓ handles detail field in error 15ms
-     ✓ handles 412 with root current_preview 14ms
-     ✓ handles 412 with empty data object and empty error object 18ms
-     ✓ renders Counting... loading state instead of 0 comments when preview is loading 8ms
-     ✓ renders Counts unavailable instead of 0 fallback when preview request fails 11ms
-     ✓ uses singular grammar for 1 comment, 1 child work item, 1 inbound/outbound link, and 1 attachment with zero DB jargon 12ms
-     ✓ renders consistent Trash casing and [Cancel] [Move <KEY> to Trash] button order for multi-item blast radius 29ms
+ ✓ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx (21 tests) 514ms
+   ✓ DeleteBlastRadiusModal (KB-P3-43, S7.2 8q) (21)
+     ✓ does not render when open is false 45ms
+     ✓ renders blast radius counts, soft trash retention notice, and sends Kb-Blast-Hash 53ms
+     ✓ handles 412 BLAST_RADIUS_CHANGED: updates counts in-place and sends new blast_hash on second confirm 26ms
+     ✓ navigates to project route when deleted from full screen view 15ms
+     ✓ renders general error alert on non-412 failure 17ms
+     ✓ closes modal on Escape key or backdrop click 140ms
+     ✓ handles 412 without updated preview, string error fallback, and isPending state 17ms
+     ✓ handles primitive string error fallback and empty blastHash submit 8ms
+     ✓ handles detail field in error 12ms
+     ✓ handles 412 with root current_preview 10ms
+     ✓ handles 412 with empty data object and empty error object 12ms
+     ✓ renders Counting... loading state instead of 0 comments when preview is loading 6ms
+     ✓ clears cached preview on reopen (gcTime: 0) and shows Counting... instead of stale counts 15ms
+     ✓ renders Counts unavailable instead of 0 fallback when preview request fails 9ms
+     ✓ uses singular grammar for 1 comment, 1 child work item, 1 inbound/outbound link, and 1 attachment with zero DB jargon 11ms
+     ✓ renders consistent Trash casing and [Cancel] [Move <KEY> to Trash] button order for multi-item blast radius 23ms
      ✓ KAN-491 FieldHelpHint and close button standardization (5)
-       ✓ standardizes close button glyph to ✕ and closes on click 29ms
-       ✓ renders FieldHelpHint on soft-trash notice and opens popover with correct details 38ms
-       ✓ enforces HTML 4.10.4: zero FieldHelpHint nested inside label or button 6ms
+       ✓ standardizes close button glyph to ✕ and closes on click 18ms
+       ✓ renders FieldHelpHint on soft-trash notice and opens popover with correct details 29ms
+       ✓ enforces HTML 4.10.4: zero FieldHelpHint nested inside label or button 5ms
        ✓ verifies static source AST invariants: zero inline style={{}} props in DeleteBlastRadiusModal.tsx 1ms
-       ✓ covers all branch fallbacks for deletion and error handling 93ms
+       ✓ covers all branch fallbacks for deletion and error handling 35ms
 
  Test Files  1 passed (1)
-      Tests  20 passed (20)
-   Start at  18:55:45
-   Duration  2.20s (environment 40%, tests 40%, import 12%, transform 6%, worker 2%)
+      Tests  21 passed (21)
+   Start at  19:07:54
+   Duration  1.68s (environment 43%, tests 36%, import 13%, transform 6%, worker 2%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |     100 |      100 |     100 |     100 |                   
- ...adiusModal.tsx |     100 |      100 |     100 |     100 |                   
+All files          |     100 |    98.73 |     100 |     100 |                   
+ ...adiusModal.tsx |     100 |    98.73 |     100 |     100 | 272               
 -------------------|---------|----------|---------|---------|-------------------
 
 > @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan927-6e91fc89/kanban/web
@@ -119,16 +108,17 @@ computing gzip size...
 
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
-dist/assets/index-DtVP8N2M.css            948.01 kB │ gzip:   132.99 kB
-dist/assets/index-B5hc_qhA.js           3,715.98 kB │ gzip: 1,020.00 kB
+dist/assets/index-CNDss8Am.css            948.01 kB │ gzip:   132.99 kB
+dist/assets/index-GbuO_5fb.js           3,716.15 kB │ gzip: 1,020.10 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.89s
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan927-6e91fc89/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+✓ built in 1.68s
+Captured /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan927-6e91fc89/docs/qa/KAN-927/screenshots/delete-modal-light-1440x900.png | btn={"disabled":false,"opacity":"1","bg":"rgb(220, 38, 38)"} | backdrop={"parent":"BODY","zIndex":"1200"} | tab="Comments (1)" | summary="1 child work item unparented, 1 inbound link will be flagged"
+Captured /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan927-6e91fc89/docs/qa/KAN-927/screenshots/delete-modal-dark-1440x900.png | btn={"disabled":false,"opacity":"1","bg":"rgb(220, 38, 38)"} | backdrop={"parent":"BODY","zIndex":"1200"} | tab="Comments (1)" | summary="1 child work item unparented, 1 inbound link will be flagged"
 
 --- PYTEST (-W error, non-superuser kanban_app RLS) ---
 ============================= test session starts ==============================

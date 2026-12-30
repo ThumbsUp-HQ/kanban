@@ -437,6 +437,68 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
     expect(screen.getByTestId('blast-radius-loading').textContent).toBe('Counting...');
     expect(screen.queryByText('0 comments')).toBeNull();
     expect(screen.queryByText(/0 child work items/)).toBeNull();
+    // Rendered via portal directly under document.body above sticky topbar
+    expect(screen.getByTestId('delete-blast-backdrop').parentElement).toBe(document.body);
+  });
+
+  it('clears cached preview on reopen (gcTime: 0) and shows Counting... instead of stale counts', async () => {
+    const fetchSpy = vi
+      .spyOn(actionsApi, 'fetchDeletePreview')
+      .mockResolvedValueOnce({
+        issue_key: 'KAN-142',
+        sub_issues_unparented: 2,
+        inbound_links_flagged: 3,
+        outbound_links: 1,
+        comments: 4,
+        attachments: 0,
+        summary_text: '2 child work items unparented, 3 inbound links will be flagged',
+        blast_hash: 'hash-first-open',
+        retention_days: 30,
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise<never>(() => {
+            // Keep second open pending
+          }),
+      );
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/projects/KAN?peek=KAN-142']}>
+          <DeleteBlastRadiusModal issue={mockIssue} open={true} onClose={onClose} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect((await screen.findByTestId('blast-radius-summary-text')).textContent).toContain(
+      '2 child work items unparented, 3 inbound links will be flagged',
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/projects/KAN?peek=KAN-142']}>
+          <DeleteBlastRadiusModal issue={mockIssue} open={false} onClose={onClose} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/projects/KAN?peek=KAN-142']}>
+          <DeleteBlastRadiusModal issue={mockIssue} open={true} onClose={onClose} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('blast-radius-loading').textContent).toBe('Counting...');
+    });
+    expect(screen.queryByText(/4 comments/)).toBeNull();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
   it('renders Counts unavailable instead of 0 fallback when preview request fails', async () => {

@@ -377,7 +377,7 @@ index 0ec66a90c..481b856a8 100644
    "retention_days": 30
  }
 diff --git a/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx b/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx
-index 5b1c0329c..588ab9ceb 100644
+index 5b1c0329c..d09894dd0 100644
 --- a/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx
 +++ b/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx
 @@ -56,7 +56,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
@@ -486,7 +486,7 @@ index 5b1c0329c..588ab9ceb 100644
        );
      });
    });
-@@ -424,14 +427,95 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+@@ -424,14 +427,157 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
      });
    });
  
@@ -502,6 +502,68 @@ index 5b1c0329c..588ab9ceb 100644
 +    expect(screen.getByTestId('blast-radius-loading').textContent).toBe('Counting...');
 +    expect(screen.queryByText('0 comments')).toBeNull();
 +    expect(screen.queryByText(/0 child work items/)).toBeNull();
++    // Rendered via portal directly under document.body above sticky topbar
++    expect(screen.getByTestId('delete-blast-backdrop').parentElement).toBe(document.body);
++  });
++
++  it('clears cached preview on reopen (gcTime: 0) and shows Counting... instead of stale counts', async () => {
++    const fetchSpy = vi
++      .spyOn(actionsApi, 'fetchDeletePreview')
++      .mockResolvedValueOnce({
++        issue_key: 'KAN-142',
++        sub_issues_unparented: 2,
++        inbound_links_flagged: 3,
++        outbound_links: 1,
++        comments: 4,
++        attachments: 0,
++        summary_text: '2 child work items unparented, 3 inbound links will be flagged',
++        blast_hash: 'hash-first-open',
++        retention_days: 30,
++      })
++      .mockImplementationOnce(
++        () =>
++          new Promise<never>(() => {
++            // Keep second open pending
++          }),
++      );
++
++    const queryClient = new QueryClient({
++      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
++    });
++    const onClose = vi.fn();
++    const { rerender } = render(
++      <QueryClientProvider client={queryClient}>
++        <MemoryRouter initialEntries={['/projects/KAN?peek=KAN-142']}>
++          <DeleteBlastRadiusModal issue={mockIssue} open={true} onClose={onClose} />
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    expect((await screen.findByTestId('blast-radius-summary-text')).textContent).toContain(
++      '2 child work items unparented, 3 inbound links will be flagged',
++    );
++    expect(fetchSpy).toHaveBeenCalledTimes(1);
++
++    rerender(
++      <QueryClientProvider client={queryClient}>
++        <MemoryRouter initialEntries={['/projects/KAN?peek=KAN-142']}>
++          <DeleteBlastRadiusModal issue={mockIssue} open={false} onClose={onClose} />
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++    rerender(
++      <QueryClientProvider client={queryClient}>
++        <MemoryRouter initialEntries={['/projects/KAN?peek=KAN-142']}>
++          <DeleteBlastRadiusModal issue={mockIssue} open={true} onClose={onClose} />
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('blast-radius-loading').textContent).toBe('Counting...');
++    });
++    expect(screen.queryByText(/4 comments/)).toBeNull();
++    expect(fetchSpy).toHaveBeenCalledTimes(2);
 +  });
 +
 +  it('renders Counts unavailable instead of 0 fallback when preview request fails', async () => {
@@ -584,7 +646,7 @@ index 5b1c0329c..588ab9ceb 100644
    });
  
    describe('KAN-491 FieldHelpHint and close button standardization', () => {
-@@ -475,17 +559,17 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+@@ -475,17 +621,17 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
        const hintTrigger = screen.getByTestId('soft-trash-help-hint');
        expect(hintTrigger).toBeDefined();
        expect(hintTrigger.getAttribute('aria-label')).toBe(
@@ -606,7 +668,7 @@ index 5b1c0329c..588ab9ceb 100644
        });
  
        const docLink = screen.getByRole('link', { name: /more info/i });
-@@ -562,7 +646,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+@@ -562,7 +708,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
        fireEvent.click(deleteBtn);
  
        await waitFor(() => {
@@ -616,10 +678,46 @@ index 5b1c0329c..588ab9ceb 100644
        unmount();
  
 diff --git a/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.tsx b/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.tsx
-index d8a878fb9..84c7555a0 100644
+index d8a878fb9..54fd8862d 100644
 --- a/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.tsx
 +++ b/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.tsx
-@@ -76,7 +76,7 @@ export function DeleteBlastRadiusModal({
+@@ -6,6 +6,7 @@
+  */
+ 
+ import React, { useCallback, useEffect, useState, type JSX } from 'react';
++import { createPortal } from 'react-dom';
+ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+ import { useLocation, useNavigate, useSearchParams } from 'react-router';
+ import { qk } from '../../api/queryKeys';
+@@ -43,19 +44,25 @@ export function DeleteBlastRadiusModal({
+   const [concurrencyAlert, setConcurrencyAlert] = useState<string | null>(null);
+   const [generalError, setGeneralError] = useState<string | null>(null);
+ 
+-  const { data: previewData, isLoading: isPreviewLoading } = useQuery<BlastRadiusResponse>({
++  const {
++    data: previewData,
++    isLoading: isPreviewLoading,
++    isFetching: isPreviewFetching,
++  } = useQuery<BlastRadiusResponse>({
+     queryKey: qk.deletePreview(issue.key),
+     queryFn: () => fetchDeletePreview(issue.key),
+     enabled: open,
+     staleTime: 0, // always fresh
++    gcTime: 0, // never flash stale counts on re-open
+   });
+ 
+   const handleClose = useCallback(() => {
+     setCurrentBlast(null);
+     setConcurrencyAlert(null);
+     setGeneralError(null);
++    queryClient.removeQueries({ queryKey: qk.deletePreview(issue.key) });
+     onClose();
+-  }, [onClose]);
++  }, [onClose, queryClient, issue.key]);
+ 
+   useEffect(() => {
+     if (!open) return;
+@@ -76,7 +83,7 @@ export function DeleteBlastRadiusModal({
      onSuccess: () => {
        const activeBlast = currentBlast ?? previewData;
        const retention = activeBlast?.retention_days ?? 30;
@@ -628,28 +726,37 @@ index d8a878fb9..84c7555a0 100644
  
        void queryClient.invalidateQueries({ queryKey: qk.project(issue.project_key) });
        handleClose();
-@@ -144,12 +144,6 @@ export function DeleteBlastRadiusModal({
+@@ -143,19 +150,14 @@ export function DeleteBlastRadiusModal({
+   const blast = currentBlast ?? previewData;
    const blastHash = blast?.blast_hash ?? '';
    const retentionDays = blast?.retention_days ?? 30;
- 
+-
 -  const subIssuesCount = blast ? blast.sub_issues_unparented : 0;
 -  const inboundCount = blast ? blast.inbound_links_flagged : 0;
 -  const outboundCount = blast ? blast.outbound_links : 0;
 -  const commentsCount = blast ? blast.comments : 0;
 -  const attachmentsCount = blast ? blast.attachments : 0;
--
++  const isCounting = !blast || (isPreviewFetching && !currentBlast);
+ 
    function handleConfirmDelete(e: React.SyntheticEvent): void {
      e.preventDefault();
      deleteMutation.mutate(blastHash);
-@@ -195,20 +189,34 @@ export function DeleteBlastRadiusModal({
+   }
+ 
+-  return (
++  const modalContent = (
+     <div className="modal-backdrop" data-testid="delete-blast-backdrop" {...backdropDismissProps}>
+       <div
+         className="modal-card blast-radius-modal"
+@@ -195,20 +197,34 @@ export function DeleteBlastRadiusModal({
          )}
  
          <div className="blast-radius-summary">
 -          {isPreviewLoading && !blast ? (
 -            <div className="copy-notice">Calculating blast radius...</div>
-+          {!blast ? (
++          {isCounting ? (
 +            <div className="copy-notice" data-testid="blast-radius-loading">
-+              {isPreviewLoading ? 'Counting...' : 'Counts unavailable'}
++              {isPreviewLoading || isPreviewFetching ? 'Counting...' : 'Counts unavailable'}
 +            </div>
            ) : (
              <>
@@ -683,7 +790,7 @@ index d8a878fb9..84c7555a0 100644
                </div>
              </>
            )}
-@@ -216,15 +224,15 @@ export function DeleteBlastRadiusModal({
+@@ -216,15 +232,15 @@ export function DeleteBlastRadiusModal({
  
          <div className="soft-trash-notice-row">
            <p className="soft-trash-notice" data-testid="soft-trash-retention-notice">
@@ -703,8 +810,14 @@ index d8a878fb9..84c7555a0 100644
            />
          </div>
  
-@@ -244,7 +252,7 @@ export function DeleteBlastRadiusModal({
-             disabled={isPreviewLoading || !blastHash || deleteMutation.isPending}
+@@ -241,13 +257,17 @@ export function DeleteBlastRadiusModal({
+             type="button"
+             className="btn-danger"
+             onClick={handleConfirmDelete}
+-            disabled={isPreviewLoading || !blastHash || deleteMutation.isPending}
++            disabled={
++              isPreviewLoading || isPreviewFetching || !blastHash || deleteMutation.isPending
++            }
              data-testid="confirm-delete-btn"
            >
 -            {deleteMutation.isPending ? 'Moving to trash...' : `Move ${issue.key} to trash`}
@@ -712,3 +825,21 @@ index d8a878fb9..84c7555a0 100644
            </button>
          </div>
        </div>
+     </div>
+   );
++
++  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
+ }
+diff --git a/kanban/web/src/features/drawer-actions/drawerActions.css b/kanban/web/src/features/drawer-actions/drawerActions.css
+index ff90f8b1d..cc1bf420b 100644
+--- a/kanban/web/src/features/drawer-actions/drawerActions.css
++++ b/kanban/web/src/features/drawer-actions/drawerActions.css
+@@ -365,7 +365,7 @@
+   display: flex;
+   align-items: center;
+   justify-content: center;
+-  z-index: 100;
++  z-index: 1200;
+   padding: var(--space-4, 16px);
+ }
+ 
