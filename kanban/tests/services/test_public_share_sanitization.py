@@ -34,7 +34,10 @@ from database.models import (
     ActivityRecord,
     CustomFieldDefinition,
     Issue,
+    IssueAssignee,
+    IssueComment,
     IssueCustomFieldValue,
+    Module,
     ProjectPriority,
     View,
     ViewLayout,
@@ -433,6 +436,16 @@ def test_strip_inline_attachments_comprehensive_uri02_vectors() -> None:
         f"Bare //k.example.com/api/v1/./attachments/{att}",
         f"Bare attachment%3a%2f%2fatt_{att}",
         f"Bare &#x61;ttachment://att_{att}",
+        f"Bare &#0000097;ttachment://att_{att}",
+        f"Bare &sol;api&sol;v1&sol;attachments&sol;{att}",
+        f"Bare attachment&colon;&sol;&sol;att_{att}",
+        f"Bare attachment%3a//%26%23x61%3btt_{att}",
+        f"Bare /api/v1/public/shares/{_synthetic_share_token()}/attachments/{att}",
+        f"Bare https://k.example.com/api/v1/./public/shares/{_synthetic_share_token()}/attachments/{att}",
+        f'<div style="background: url(\\/api\\/v1\\/attachments\\/{att})">CssEsc</div>',
+        f'<div style="background: u/**/rl(/api/v1/attachments/{att})">CssCmt</div>',
+        f'<div style="background: u\\rl(/api/v1/attachments/{att})">CssBack</div>',
+        f"<div style=\"background-image: image-set('/api/v1/attachments/{att}' 1x)\">ImgSet</div>",
     ]
     for sample in vectors:
         cleaned = svc.strip_inline_attachments(sample)
@@ -452,6 +465,13 @@ def test_strip_inline_attachments_comprehensive_uri02_vectors() -> None:
     )
     benign = "See [docs](https://example.org/docs/guide) and <https://example.org/api/v1/issues/1>."
     assert svc.strip_inline_attachments(benign) == benign
+    # Also verify non-empty prose survives CSS/image-set stripping
+    assert "CssEsc" in svc.strip_inline_attachments(
+        f'<div style="background: url(\\/api\\/v1\\/attachments\\/{att})">CssEsc</div>'
+    )
+    assert "ImgSet" in svc.strip_inline_attachments(
+        f"<div style=\"background-image: image-set('/api/v1/attachments/{att}' 1x)\">ImgSet</div>"
+    )
 
 
 def test_analytics_cache_policy_hash_and_tenant_anti_eviction() -> None:
@@ -559,7 +579,7 @@ async def test_rls_saved_views_aggregate_cf_bytes_and_cache_invalidation(  # noq
     admin = await make_user("san_admin", workspace_role="WORKSPACE_ADMIN")
     await _enroll_totp(api_env, admin)
 
-    proj_a = await make_project("SANA", created_by=admin)
+    proj_a = await make_project("SANA", created_by=admin, modules_enabled=True)
     proj_b = await make_project("SANB", created_by=admin)
 
     state_a = (
@@ -696,15 +716,92 @@ async def test_rls_saved_views_aggregate_cf_bytes_and_cache_invalidation(  # noq
             filters_json={},
         )
     )
+    # Seed external free_text assignee, comment author/body, and module lead with secrets/emails
+    att_hidden = uuid.uuid4()
+    api_env.seed.add(
+        IssueAssignee(
+            workspace_id=api_env.workspace_id,
+            issue_id=iss_a,
+            principal_id=None,
+            free_text_assignee=f"ext@vendor.test {gh_tok} attachment://att_{att_hidden}",
+        )
+    )
+    api_env.seed.add(
+        IssueAssignee(
+            workspace_id=api_env.workspace_id,
+            issue_id=iss_a,
+            principal_id=None,
+            free_text_assignee=f"attachment://att_{att_hidden}",
+        )
+    )
+    api_env.seed.add(
+        IssueComment(
+            workspace_id=api_env.workspace_id,
+            issue_id=iss_a,
+            author_id=admin.id,
+            body_markdown="clean comment",
+        )
+    )
+    mod_a = await create_registered_object(
+        api_env.seed,
+        api_env.workspace_id,
+        kind="module",
+        key="SANA/modules/m1",
+        title="Scrub Module",
+        project_id=proj_a,
+        created_by_id=admin.id,
+    )
+    api_env.seed.add(
+        Module(
+            id=mod_a,
+            workspace_id=api_env.workspace_id,
+            project_id=proj_a,
+            name="Scrub Module",
+            status="in_progress",
+            lead_principal_id=admin.id,
+        )
+    )
+    await api_env.seed.execute(
+        text("UPDATE principals SET display_name = :d WHERE id = :pid"),
+        {"d": f"Lead {gh_tok} lead@corp.test", "pid": admin.id},
+    )
     await rebuild_era(api_env.seed, api_env.workspace_id)
     await api_env.seed.commit()
 
-    share_id, token = await _create_share(as_principal(admin, aal_level=2), "SANA", name="San A")
+    share_id, token = await _create_share(
+        as_principal(admin, aal_level=2),
+        "SANA",
+        name="San A",
+        show_assignees=True,
+        show_comments=True,
+        show_attachments=False,
+    )
     api_env.resolver.principal = None
 
     # 1. Verify aggregate UTF-8 byte cap keeps response valid & <= 64 KiB
     r_issue = await api_env.client.get(f"/api/v1/public/shares/{token}/issues/SANA-{seq_a}")
     assert r_issue.status_code == 200, r_issue.text
+    # Verify assignee display names and free_text_assignee are scrubbed and empty entries omitted
+    assignees = r_issue.json()["assignees"]
+    assert len(assignees) == 1
+    assert assignees[0]["kind"] == "external"
+    assert gh_tok not in r_issue.text
+    assert "ext@vendor.test" not in r_issue.text
+    assert str(att_hidden) not in r_issue.text
+
+    r_comments = await api_env.client.get(
+        f"/api/v1/public/shares/{token}/issues/SANA-{seq_a}/comments"
+    )
+    assert r_comments.status_code == 200, r_comments.text
+    assert gh_tok not in r_comments.text
+    assert "lead@corp.test" not in r_comments.text
+    assert "REDACTED:GITHUB_TOKEN" in r_comments.json()["items"][0]["author_display_name"]
+
+    r_mods = await api_env.client.get(f"/api/v1/public/shares/{token}/modules")
+    assert r_mods.status_code == 200, r_mods.text
+    assert gh_tok not in r_mods.text
+    assert "lead@corp.test" not in r_mods.text
+    assert "REDACTED:GITHUB_TOKEN" in r_mods.json()["items"][0]["lead_display_name"]
     cfs = r_issue.json()["custom_fields"]
     total_bytes = sum(
         len(cf["slug"].encode("utf-8"))

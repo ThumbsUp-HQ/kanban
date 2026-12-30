@@ -269,7 +269,7 @@ _RE_NORMALIZED_ATTACHMENT_URI: Final[re.Pattern[str]] = re.compile(
     r"^(?:"
     r"attachment://(?:att_)?[0-9a-z_-]{3,128}(?:[/?#].*)?"
     r"|"
-    r"/api/v1/attachments/(?:att_)?[0-9a-z_.-]{3,128}(?:[/?#].*)?"
+    r"/api/v1/(?:public/shares/[^/?#\s]+/)?attachments/(?:att_)?[0-9a-z_.-]{3,128}(?:[/?#].*)?"
     r")$",
     re.IGNORECASE,
 )
@@ -280,27 +280,34 @@ _RE_HTML_TAG_TOKEN: Final[re.Pattern[str]] = re.compile(
 _RE_HTML_ATTR: Final[re.Pattern[str]] = re.compile(
     r"""([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""",
 )
+_RE_CSS_COMMENT: Final[re.Pattern[str]] = re.compile(r"/\*[^*]*\*+(?:[^/*][^*]*\*+)*/")
 _RE_CSS_HEX_ESCAPE: Final[re.Pattern[str]] = re.compile(r"\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?")
+_RE_CSS_CHAR_ESCAPE: Final[re.Pattern[str]] = re.compile(r"\\([^\r\n\f0-9a-fA-F])")
 _RE_CSS_URL: Final[re.Pattern[str]] = re.compile(
     r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s"')]+))\s*\)""",
     re.IGNORECASE,
 )
+_RE_CSS_QUOTED_STR: Final[re.Pattern[str]] = re.compile(r""""([^"]*)"|'([^']*)'""")
 _RE_MD_REF_DEF: Final[re.Pattern[str]] = re.compile(r"^[ ]{0,3}\[([^\]]+)\]:[ \t]*(.*?)[ \t]*$")
 _RE_MD_AUTOLINK: Final[re.Pattern[str]] = re.compile(r"<([^<>\s]{1,2048})>")
 _RE_MD_REF_IMAGE_EXPLICIT: Final[re.Pattern[str]] = re.compile(r"!\[[^\]]*\]\[([^\]]*)\]")
 _RE_MD_REF_LINK_EXPLICIT: Final[re.Pattern[str]] = re.compile(r"\[([^\]]+)\]\[([^\]]*)\]")
 _RE_MD_REF_IMAGE_SHORTCUT: Final[re.Pattern[str]] = re.compile(r"!\[([^\]]+)\](?![(\[:])")
 _RE_MD_REF_LINK_SHORTCUT: Final[re.Pattern[str]] = re.compile(r"\[([^\]]+)\](?![(\[:])")
+_HTML_ENTITY_PATTERN: Final[str] = (
+    r"&(?:#0*[0-9]{1,7}|#x0*[0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,15});?"
+)
 _RE_BARE_CANDIDATE_URI: Final[re.Pattern[str]] = re.compile(
     r"(?:"
-    r"(?<![A-Za-z0-9_%&])(?:[a-zA-Z0-9%]|&#x?[0-9a-fA-F]{1,6};){1,64}"
-    r"(?::|%3a|&#x3a;|&#58;)"
-    r"(?://|%2f%2f|&#x2f;&#x2f;|&#47;&#47;)"
+    r"(?<![A-Za-z0-9_%&])(?:[a-zA-Z0-9%]|" + _HTML_ENTITY_PATTERN + r"){1,64}"
+    r"(?::|%3a|&(?:#0*58|#x0*3a|colon);?)"
+    r"(?://|%2f%2f|(?:&(?:#0*47|#x0*2f|sol);?){2})"
     r"[^\s<>\"')\]`]+"
     r"|"
     r"(?<![A-Za-z0-9_./:])//[^\s<>\"')\]`]+"
     r"|"
-    r"(?<![A-Za-z0-9_./])(?:/|%2f|&#x2f;|&#47;)(?:[A-Za-z0-9_.%?=&/#+-]|&#x?[0-9a-fA-F]{1,6};){8,2048}"
+    r"(?<![A-Za-z0-9_./])(?:/|%2f|&(?:#0*47|#x0*2f|sol);?)"
+    r"(?:[A-Za-z0-9_.%?=/#+-]|" + _HTML_ENTITY_PATTERN + r"|&){8,2048}"
     r")",
     re.IGNORECASE,
 )
@@ -446,21 +453,13 @@ def parse_metadata_policy(raw: Mapping[str, Any] | None) -> PublicShareMetadataP
 
 
 def _decode_bounded_html_and_percent(raw_uri: str) -> str:
-    """Apply bounded HTML-entity and percent decoding while removing ASCII control chars."""
+    """Apply interleaved bounded HTML-entity and percent decoding, removing control chars."""
     candidate = raw_uri
-    for _ in range(_MAX_HTML_UNESCAPE_PASSES):
-        unescaped = html.unescape(candidate)
-        if unescaped == candidate:
+    for _ in range(max(_MAX_HTML_UNESCAPE_PASSES, _MAX_PERCENT_DECODE_PASSES)):
+        nxt = _RE_ASCII_CTRL.sub("", unquote(html.unescape(candidate)))
+        if nxt == candidate:
             break
-        candidate = unescaped
-    candidate = _RE_ASCII_CTRL.sub("", candidate).strip()
-    if not candidate:
-        return ""
-    for _ in range(_MAX_PERCENT_DECODE_PASSES):
-        decoded = unquote(candidate)
-        if decoded == candidate:
-            break
-        candidate = _RE_ASCII_CTRL.sub("", decoded)
+        candidate = nxt
     return _RE_ASCII_CTRL.sub("", candidate).strip()
 
 
@@ -725,9 +724,10 @@ def _strip_markdown_autolinks(text: str) -> str:
 
 
 def _unescape_css_escapes(value: str) -> str:
-    r"""Decode bounded CSS hex escapes such as \2f before URL inspection."""
-    if "\\" not in value:
+    r"""Strip CSS comments and decode hex/non-hex backslash escapes such as \2f and \/."""
+    if "\\" not in value and "/*" not in value:
         return value
+    cleaned = _RE_CSS_COMMENT.sub("", value)
 
     def _repl(match: re.Match[str]) -> str:
         codepoint = int(match.group(1), 16)
@@ -735,22 +735,30 @@ def _unescape_css_escapes(value: str) -> str:
             return chr(codepoint)
         return ""
 
-    return _RE_CSS_HEX_ESCAPE.sub(_repl, value)
+    cleaned = _RE_CSS_HEX_ESCAPE.sub(_repl, cleaned)
+    return _RE_CSS_CHAR_ESCAPE.sub(r"\1", cleaned)
 
 
 def _style_attr_has_attachment_uri(style_val: str) -> bool:
-    """Return True if a CSS style attribute contains url(...) referencing an attachment URI."""
+    """Return True if a CSS style attribute contains url()/image-set() referencing an attachment."""
     decoded = _unescape_css_escapes(_decode_bounded_html_and_percent(style_val))
-    if "url(" not in decoded.lower():
+    decoded_lower = decoded.lower()
+    if "url(" not in decoded_lower and "image-set(" not in decoded_lower:
         return False
-    for match in _RE_CSS_URL.finditer(decoded):
-        url_val = (
-            match.group(1)
-            if match.group(1) is not None
-            else (match.group(2) if match.group(2) is not None else (match.group(3) or ""))
-        )
-        if _is_attachment_uri(url_val):
-            return True
+    if "url(" in decoded_lower:
+        for match in _RE_CSS_URL.finditer(decoded):
+            url_val = (
+                match.group(1)
+                if match.group(1) is not None
+                else (match.group(2) if match.group(2) is not None else (match.group(3) or ""))
+            )
+            if _is_attachment_uri(url_val):
+                return True
+    if "image-set(" in decoded_lower:
+        for match in _RE_CSS_QUOTED_STR.finditer(decoded):
+            quoted_val = match.group(1) if match.group(1) is not None else (match.group(2) or "")
+            if _is_attachment_uri(quoted_val):
+                return True
     return False
 
 
@@ -2215,13 +2223,17 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
         ).all()
         for iid, pid, free_text, disp_name in a_rows:
             if pid is not None and disp_name:
-                assignees_by_issue.setdefault(iid, []).append(
-                    PublicShareAssignee(display_name=str(disp_name), kind="member")
-                )
+                clean_disp = _scrub_history_str(str(disp_name), policy=policy)
+                if clean_disp:
+                    assignees_by_issue.setdefault(iid, []).append(
+                        PublicShareAssignee(display_name=clean_disp, kind="member")
+                    )
             elif free_text:
-                assignees_by_issue.setdefault(iid, []).append(
-                    PublicShareAssignee(display_name=str(free_text), kind="external")
-                )
+                clean_ext = _scrub_history_str(str(free_text), policy=policy)
+                if clean_ext:
+                    assignees_by_issue.setdefault(iid, []).append(
+                        PublicShareAssignee(display_name=clean_ext, kind="external")
+                    )
 
     # Static editable custom fields ONLY (NEVER scripted CustomFieldValue!)
     cf_by_issue: dict[uuid.UUID, list[PublicShareCustomFieldValue]] = {}
@@ -2685,7 +2697,9 @@ async def list_public_issue_comments(
     items: list[PublicShareComment] = []
     for comment, disp_name in comment_rows:
         author_name = (
-            str(disp_name) if (policy.show_assignees and disp_name) else REDACTED_ACTOR_NAME
+            (_scrub_history_str(str(disp_name), policy=policy) or REDACTED_ACTOR_NAME)
+            if (policy.show_assignees and disp_name)
+            else REDACTED_ACTOR_NAME
         )
         items.append(
             PublicShareComment(
@@ -3152,7 +3166,9 @@ async def list_public_modules(
         lead_name: str | None = None
         if mod.lead_principal_id is not None:
             lead_name = (
-                str(lead_disp) if (policy.show_assignees and lead_disp) else REDACTED_ACTOR_NAME
+                (_scrub_history_str(str(lead_disp), policy=policy) or REDACTED_ACTOR_NAME)
+                if (policy.show_assignees and lead_disp)
+                else REDACTED_ACTOR_NAME
             )
         items.append(
             PublicShareModule(

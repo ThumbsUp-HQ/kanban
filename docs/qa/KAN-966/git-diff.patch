@@ -179,7 +179,7 @@ index 21c2e1de5..3d23cab03 100644
  class PublicShareHistoryListResponse(BaseModel):
      """List of allowlisted history events for a public shared issue."""
 diff --git a/kanban/services/public_share_service.py b/kanban/services/public_share_service.py
-index 12160f64c..25fab6b26 100644
+index 12160f64c..9b94f6574 100644
 --- a/kanban/services/public_share_service.py
 +++ b/kanban/services/public_share_service.py
 @@ -20,6 +20,7 @@ from __future__ import annotations
@@ -248,7 +248,13 @@ index 12160f64c..25fab6b26 100644
  
  _RE_MD_ATTACHMENT_IMAGE: Final[re.Pattern[str]] = re.compile(
      r"!\[[^\]]*\]\(\s*(?:attachment://(?:att_)?[0-9a-fA-F-]{8,64}|/api/v1/attachments/(?:att_)?[0-9a-fA-F-]{8,64}[^)]*)\s*\)",
-@@ -250,17 +274,33 @@ _RE_NORMALIZED_ATTACHMENT_URI: Final[re.Pattern[str]] = re.compile(
+@@ -245,22 +269,45 @@ _RE_NORMALIZED_ATTACHMENT_URI: Final[re.Pattern[str]] = re.compile(
+     r"^(?:"
+     r"attachment://(?:att_)?[0-9a-z_-]{3,128}(?:[/?#].*)?"
+     r"|"
+-    r"/api/v1/attachments/(?:att_)?[0-9a-z_.-]{3,128}(?:[/?#].*)?"
++    r"/api/v1/(?:public/shares/[^/?#\s]+/)?attachments/(?:att_)?[0-9a-z_.-]{3,128}(?:[/?#].*)?"
+     r")$",
      re.IGNORECASE,
  )
  _RE_HTML_TAG_TOKEN: Final[re.Pattern[str]] = re.compile(
@@ -259,33 +265,40 @@ index 12160f64c..25fab6b26 100644
  _RE_HTML_ATTR: Final[re.Pattern[str]] = re.compile(
      r"""([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""",
  )
++_RE_CSS_COMMENT: Final[re.Pattern[str]] = re.compile(r"/\*[^*]*\*+(?:[^/*][^*]*\*+)*/")
 +_RE_CSS_HEX_ESCAPE: Final[re.Pattern[str]] = re.compile(r"\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?")
++_RE_CSS_CHAR_ESCAPE: Final[re.Pattern[str]] = re.compile(r"\\([^\r\n\f0-9a-fA-F])")
 +_RE_CSS_URL: Final[re.Pattern[str]] = re.compile(
 +    r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s"')]+))\s*\)""",
 +    re.IGNORECASE,
 +)
++_RE_CSS_QUOTED_STR: Final[re.Pattern[str]] = re.compile(r""""([^"]*)"|'([^']*)'""")
 +_RE_MD_REF_DEF: Final[re.Pattern[str]] = re.compile(r"^[ ]{0,3}\[([^\]]+)\]:[ \t]*(.*?)[ \t]*$")
 +_RE_MD_AUTOLINK: Final[re.Pattern[str]] = re.compile(r"<([^<>\s]{1,2048})>")
 +_RE_MD_REF_IMAGE_EXPLICIT: Final[re.Pattern[str]] = re.compile(r"!\[[^\]]*\]\[([^\]]*)\]")
 +_RE_MD_REF_LINK_EXPLICIT: Final[re.Pattern[str]] = re.compile(r"\[([^\]]+)\]\[([^\]]*)\]")
 +_RE_MD_REF_IMAGE_SHORTCUT: Final[re.Pattern[str]] = re.compile(r"!\[([^\]]+)\](?![(\[:])")
 +_RE_MD_REF_LINK_SHORTCUT: Final[re.Pattern[str]] = re.compile(r"\[([^\]]+)\](?![(\[:])")
++_HTML_ENTITY_PATTERN: Final[str] = (
++    r"&(?:#0*[0-9]{1,7}|#x0*[0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,15});?"
++)
  _RE_BARE_CANDIDATE_URI: Final[re.Pattern[str]] = re.compile(
      r"(?:"
 -    r"(?<![A-Za-z0-9_%])(?:[a-z0-9%]{1,36}+)://[^\s<>\"')\]`]+"
-+    r"(?<![A-Za-z0-9_%&])(?:[a-zA-Z0-9%]|&#x?[0-9a-fA-F]{1,6};){1,64}"
-+    r"(?::|%3a|&#x3a;|&#58;)"
-+    r"(?://|%2f%2f|&#x2f;&#x2f;|&#47;&#47;)"
++    r"(?<![A-Za-z0-9_%&])(?:[a-zA-Z0-9%]|" + _HTML_ENTITY_PATTERN + r"){1,64}"
++    r"(?::|%3a|&(?:#0*58|#x0*3a|colon);?)"
++    r"(?://|%2f%2f|(?:&(?:#0*47|#x0*2f|sol);?){2})"
 +    r"[^\s<>\"')\]`]+"
 +    r"|"
 +    r"(?<![A-Za-z0-9_./:])//[^\s<>\"')\]`]+"
      r"|"
 -    r"(?<![A-Za-z0-9_./])/(?!/)[A-Za-z0-9_.%?=&/#+-]{8,2048}"
-+    r"(?<![A-Za-z0-9_./])(?:/|%2f|&#x2f;|&#47;)(?:[A-Za-z0-9_.%?=&/#+-]|&#x?[0-9a-fA-F]{1,6};){8,2048}"
++    r"(?<![A-Za-z0-9_./])(?:/|%2f|&(?:#0*47|#x0*2f|sol);?)"
++    r"(?:[A-Za-z0-9_.%?=/#+-]|" + _HTML_ENTITY_PATTERN + r"|&){8,2048}"
      r")",
      re.IGNORECASE,
  )
-@@ -277,9 +317,36 @@ def public_not_found() -> NoReturn:
+@@ -277,9 +324,36 @@ def public_not_found() -> NoReturn:
      )
  
  
@@ -323,32 +336,18 @@ index 12160f64c..25fab6b26 100644
  
  
  def _validate_list_pagination(
-@@ -378,31 +445,67 @@ def parse_metadata_policy(raw: Mapping[str, Any] | None) -> PublicShareMetadataP
+@@ -378,31 +452,59 @@ def parse_metadata_policy(raw: Mapping[str, Any] | None) -> PublicShareMetadataP
      )
  
  
--def _is_attachment_uri(raw_uri: str) -> bool:
--    """Return True if raw_uri resolves to an attachment:// or /api/v1/attachments/ URI."""
--    candidate = _RE_ASCII_CTRL.sub("", html.unescape(raw_uri)).strip()
 +def _decode_bounded_html_and_percent(raw_uri: str) -> str:
-+    """Apply bounded HTML-entity and percent decoding while removing ASCII control chars."""
++    """Apply interleaved bounded HTML-entity and percent decoding, removing control chars."""
 +    candidate = raw_uri
-+    for _ in range(_MAX_HTML_UNESCAPE_PASSES):
-+        unescaped = html.unescape(candidate)
-+        if unescaped == candidate:
++    for _ in range(max(_MAX_HTML_UNESCAPE_PASSES, _MAX_PERCENT_DECODE_PASSES)):
++        nxt = _RE_ASCII_CTRL.sub("", unquote(html.unescape(candidate)))
++        if nxt == candidate:
 +            break
-+        candidate = unescaped
-+    candidate = _RE_ASCII_CTRL.sub("", candidate).strip()
-     if not candidate:
--        return False
-+        return ""
-     for _ in range(_MAX_PERCENT_DECODE_PASSES):
-         decoded = unquote(candidate)
-         if decoded == candidate:
-             break
--        candidate = decoded
--    candidate = _RE_ASCII_CTRL.sub("", candidate).strip()
-+        candidate = _RE_ASCII_CTRL.sub("", decoded)
++        candidate = nxt
 +    return _RE_ASCII_CTRL.sub("", candidate).strip()
 +
 +
@@ -359,12 +358,20 @@ index 12160f64c..25fab6b26 100644
 +    return bool(_RE_NORMALIZED_ATTACHMENT_URI.match(normalized_path + suffix))
 +
 +
-+def _is_attachment_uri(raw_uri: str) -> bool:
-+    """Return True if raw_uri resolves to an attachment:// or /api/v1/attachments/ URI."""
+ def _is_attachment_uri(raw_uri: str) -> bool:
+     """Return True if raw_uri resolves to an attachment:// or /api/v1/attachments/ URI."""
+-    candidate = _RE_ASCII_CTRL.sub("", html.unescape(raw_uri)).strip()
 +    candidate = _decode_bounded_html_and_percent(raw_uri)
      if not candidate:
          return False
- 
+-    for _ in range(_MAX_PERCENT_DECODE_PASSES):
+-        decoded = unquote(candidate)
+-        if decoded == candidate:
+-            break
+-        candidate = decoded
+-    candidate = _RE_ASCII_CTRL.sub("", candidate).strip()
+-    if not candidate:
++
 +    lower = candidate.lower()
 +    if lower.startswith("attachment://"):
 +        split_indices = [idx for idx in (candidate.find("?"), candidate.find("#")) if idx != -1]
@@ -386,8 +393,8 @@ index 12160f64c..25fab6b26 100644
 +            path = _decode_bounded_html_and_percent(parsed.path)
 +            if path.startswith("/") and _normalize_path_for_attachment_check(path, suffix):
 +                return True
-+        return False
-+
+         return False
+ 
      split_indices = [idx for idx in (candidate.find("?"), candidate.find("#")) if idx != -1]
      cut_idx = min(split_indices) if split_indices else len(candidate)
      base, suffix = candidate[:cut_idx], candidate[cut_idx:]
@@ -403,7 +410,7 @@ index 12160f64c..25fab6b26 100644
  
      return False
  
-@@ -422,9 +525,28 @@ def _extract_markdown_link_url(raw_target: str) -> str:
+@@ -422,9 +524,28 @@ def _extract_markdown_link_url(raw_target: str) -> str:
      return without_title.split(maxsplit=1)[0]
  
  
@@ -432,7 +439,7 @@ index 12160f64c..25fab6b26 100644
      first_close = text.find(")", start, limit)
      if first_close == -1 or text.find("\n\n", start, first_close) != -1:
          return -1
-@@ -434,6 +556,7 @@ def _find_closing_paren(text: str, start: int) -> int:
+@@ -434,6 +555,7 @@ def _find_closing_paren(text: str, start: int) -> int:
          return -1
      depth = 1
      idx = start
@@ -440,7 +447,7 @@ index 12160f64c..25fab6b26 100644
      while idx < limit:
          ch = text[idx]
          if ch == "(":
-@@ -441,11 +564,12 @@ def _find_closing_paren(text: str, start: int) -> int:
+@@ -441,11 +563,12 @@ def _find_closing_paren(text: str, start: int) -> int:
          elif ch == ")":
              depth -= 1
              if depth == 0:
@@ -456,7 +463,7 @@ index 12160f64c..25fab6b26 100644
  
  
  def _is_unescaped_char(buf: str, idx: int) -> bool:
-@@ -527,8 +651,126 @@ def _strip_markdown_attachment_links(text: str) -> str:
+@@ -527,8 +650,135 @@ def _strip_markdown_attachment_links(text: str) -> str:
      return "".join(flushed) + tail
  
  
@@ -534,9 +541,10 @@ index 12160f64c..25fab6b26 100644
 +
 +
 +def _unescape_css_escapes(value: str) -> str:
-+    r"""Decode bounded CSS hex escapes such as \2f before URL inspection."""
-+    if "\\" not in value:
++    r"""Strip CSS comments and decode hex/non-hex backslash escapes such as \2f and \/."""
++    if "\\" not in value and "/*" not in value:
 +        return value
++    cleaned = _RE_CSS_COMMENT.sub("", value)
 +
 +    def _repl(match: re.Match[str]) -> str:
 +        codepoint = int(match.group(1), 16)
@@ -544,22 +552,30 @@ index 12160f64c..25fab6b26 100644
 +            return chr(codepoint)
 +        return ""
 +
-+    return _RE_CSS_HEX_ESCAPE.sub(_repl, value)
++    cleaned = _RE_CSS_HEX_ESCAPE.sub(_repl, cleaned)
++    return _RE_CSS_CHAR_ESCAPE.sub(r"\1", cleaned)
 +
 +
 +def _style_attr_has_attachment_uri(style_val: str) -> bool:
-+    """Return True if a CSS style attribute contains url(...) referencing an attachment URI."""
++    """Return True if a CSS style attribute contains url()/image-set() referencing an attachment."""
 +    decoded = _unescape_css_escapes(_decode_bounded_html_and_percent(style_val))
-+    if "url(" not in decoded.lower():
++    decoded_lower = decoded.lower()
++    if "url(" not in decoded_lower and "image-set(" not in decoded_lower:
 +        return False
-+    for match in _RE_CSS_URL.finditer(decoded):
-+        url_val = (
-+            match.group(1)
-+            if match.group(1) is not None
-+            else (match.group(2) if match.group(2) is not None else (match.group(3) or ""))
-+        )
-+        if _is_attachment_uri(url_val):
-+            return True
++    if "url(" in decoded_lower:
++        for match in _RE_CSS_URL.finditer(decoded):
++            url_val = (
++                match.group(1)
++                if match.group(1) is not None
++                else (match.group(2) if match.group(2) is not None else (match.group(3) or ""))
++            )
++            if _is_attachment_uri(url_val):
++                return True
++    if "image-set(" in decoded_lower:
++        for match in _RE_CSS_QUOTED_STR.finditer(decoded):
++            quoted_val = match.group(1) if match.group(1) is not None else (match.group(2) or "")
++            if _is_attachment_uri(quoted_val):
++                return True
 +    return False
 +
 +
@@ -584,7 +600,7 @@ index 12160f64c..25fab6b26 100644
      for match in _RE_HTML_ATTR.finditer(attrs_text):
          attr_name = match.group(1).lower()
          attr_val = (
-@@ -536,19 +778,34 @@ def _html_tag_has_attachment_uri(attrs_text: str) -> bool:
+@@ -536,19 +786,34 @@ def _html_tag_has_attachment_uri(attrs_text: str) -> bool:
              if match.group(2) is not None
              else (match.group(3) if match.group(3) is not None else (match.group(4) or ""))
          )
@@ -628,7 +644,7 @@ index 12160f64c..25fab6b26 100644
      if "<" not in text:
          return text
      parts: list[str] = []
-@@ -574,15 +831,14 @@ def _strip_html_attachment_tags(text: str) -> str:
+@@ -574,15 +839,14 @@ def _strip_html_attachment_tags(text: str) -> str:
              continue
          if not is_closing and _html_tag_has_attachment_uri(attrs_text):
              parts.append(text[last_idx:start])
@@ -648,7 +664,7 @@ index 12160f64c..25fab6b26 100644
  
      def _replace_bare(match: re.Match[str]) -> str:
          token = match.group(0)
-@@ -596,10 +852,12 @@ def _strip_bare_attachment_uris(text: str) -> str:
+@@ -596,10 +860,12 @@ def _strip_bare_attachment_uris(text: str) -> str:
  
  
  def strip_inline_attachments(markdown: str) -> str:
@@ -663,7 +679,7 @@ index 12160f64c..25fab6b26 100644
      cleaned = _strip_html_attachment_tags(cleaned)
      return _strip_bare_attachment_uris(cleaned)
  
-@@ -654,33 +912,29 @@ _PRINCIPAL_DICT_MARKERS: Final[frozenset[str]] = frozenset(
+@@ -654,33 +920,29 @@ _PRINCIPAL_DICT_MARKERS: Final[frozenset[str]] = frozenset(
  _PRINCIPAL_KIND_VALUES: Final[frozenset[str]] = frozenset(
      {"member", "external", "user", "principal", "assignee"}
  )
@@ -717,7 +733,7 @@ index 12160f64c..25fab6b26 100644
  _RE_HTTP_ATTACHMENT_URL: Final[re.Pattern[str]] = re.compile(
      r"https?://[^\s<>\"')\]`]+", re.IGNORECASE
  )
-@@ -690,6 +944,14 @@ _RE_EMAIL_ADDR: Final[re.Pattern[str]] = re.compile(
+@@ -690,6 +952,14 @@ _RE_EMAIL_ADDR: Final[re.Pattern[str]] = re.compile(
  _OMIT_CUSTOM_FIELD: Final[object] = object()
  
  
@@ -732,7 +748,7 @@ index 12160f64c..25fab6b26 100644
  def _strip_http_attachment_urls(text: str) -> str:
      """Strip http(s) URLs whose path targets /api/v1/attachments/... when show_attachments=False."""
      if "http" not in text.lower():
-@@ -719,8 +981,8 @@ def _scrub_public_cf_string(text: str, policy: PublicShareMetadataPolicy) -> str
+@@ -719,8 +989,8 @@ def _scrub_public_cf_string(text: str, policy: PublicShareMetadataPolicy) -> str
          cleaned = strip_inline_attachments(cleaned)
          cleaned = _strip_http_attachment_urls(cleaned)
      if len(cleaned) > MAX_PUBLIC_CUSTOM_FIELD_STRING_LEN:
@@ -743,7 +759,7 @@ index 12160f64c..25fab6b26 100644
  
  
  def _is_principal_dict(raw: Mapping[object, object]) -> bool:
-@@ -759,33 +1021,80 @@ def _sanitize_cf_dict(
+@@ -759,33 +1029,80 @@ def _sanitize_cf_dict(
      policy: PublicShareMetadataPolicy,
      is_user_field: bool,
  ) -> dict[str, PublicCustomFieldPrimitive] | object:
@@ -833,7 +849,7 @@ index 12160f64c..25fab6b26 100644
  def _sanitize_public_custom_field_value(
      raw_value: object,
      *,
-@@ -796,30 +1105,10 @@ def _sanitize_public_custom_field_value(
+@@ -796,30 +1113,10 @@ def _sanitize_public_custom_field_value(
      is_user_field = output_format.strip().lower() in _USER_CUSTOM_FIELD_FORMATS
      if is_user_field and not policy.show_assignees:
          return _OMIT_CUSTOM_FIELD
@@ -865,7 +881,7 @@ index 12160f64c..25fab6b26 100644
      return _sanitize_cf_primitive(raw_value, policy=policy)
  
  
-@@ -1373,6 +1662,11 @@ async def update_project_public_share(  # noqa: C901, PLR0913
+@@ -1373,6 +1670,11 @@ async def update_project_public_share(  # noqa: C901, PLR0913
              "metadata_policy": row.metadata_policy_json,
          },
      )
@@ -877,7 +893,7 @@ index 12160f64c..25fab6b26 100644
  
      return _serialize_admin_share(row, kek=kek, base_url=base_url)
  
-@@ -1439,6 +1733,11 @@ async def rotate_project_public_share(  # noqa: PLR0913
+@@ -1439,6 +1741,11 @@ async def rotate_project_public_share(  # noqa: PLR0913
              "name": row.name,
          },
      )
@@ -889,7 +905,7 @@ index 12160f64c..25fab6b26 100644
  
      return _serialize_admin_share(row, kek=kek, base_url=base_url, known_token=new_token)
  
-@@ -1485,6 +1784,11 @@ async def revoke_project_public_share(
+@@ -1485,6 +1792,11 @@ async def revoke_project_public_share(
                  "name": row.name,
              },
          )
@@ -901,7 +917,7 @@ index 12160f64c..25fab6b26 100644
  
      return _serialize_admin_share(row, kek=None, base_url="")
  
-@@ -1535,6 +1839,10 @@ async def revoke_all_project_public_shares(
+@@ -1535,6 +1847,10 @@ async def revoke_all_project_public_shares(
                      "bulk_revoke": True,
                  },
              )
@@ -912,7 +928,27 @@ index 12160f64c..25fab6b26 100644
  
      return PublicShareRevokeAllResponse(revoked_count=len(rows))
  
-@@ -1917,6 +2225,7 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
+@@ -1907,16 +2223,21 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
+         ).all()
+         for iid, pid, free_text, disp_name in a_rows:
+             if pid is not None and disp_name:
+-                assignees_by_issue.setdefault(iid, []).append(
+-                    PublicShareAssignee(display_name=str(disp_name), kind="member")
+-                )
++                clean_disp = _scrub_history_str(str(disp_name), policy=policy)
++                if clean_disp:
++                    assignees_by_issue.setdefault(iid, []).append(
++                        PublicShareAssignee(display_name=clean_disp, kind="member")
++                    )
+             elif free_text:
+-                assignees_by_issue.setdefault(iid, []).append(
+-                    PublicShareAssignee(display_name=str(free_text), kind="external")
+-                )
++                clean_ext = _scrub_history_str(str(free_text), policy=policy)
++                if clean_ext:
++                    assignees_by_issue.setdefault(iid, []).append(
++                        PublicShareAssignee(display_name=clean_ext, kind="external")
++                    )
  
      # Static editable custom fields ONLY (NEVER scripted CustomFieldValue!)
      cf_by_issue: dict[uuid.UUID, list[PublicShareCustomFieldValue]] = {}
@@ -920,7 +956,7 @@ index 12160f64c..25fab6b26 100644
      if policy.show_fields:
          cf_rows = (
              await session.execute(
-@@ -1947,11 +2256,24 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
+@@ -1947,11 +2268,24 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
              )
              if sanitized_val is _OMIT_CUSTOM_FIELD:
                  continue
@@ -948,7 +984,18 @@ index 12160f64c..25fab6b26 100644
                      value=cast("PublicCustomFieldValueType", sanitized_val),
                  )
              )
-@@ -2387,6 +2709,44 @@ def _lookup_name_by_uuid_str(mapping: Mapping[str, str], raw_val: object) -> str
+@@ -2363,7 +2697,9 @@ async def list_public_issue_comments(
+     items: list[PublicShareComment] = []
+     for comment, disp_name in comment_rows:
+         author_name = (
+-            str(disp_name) if (policy.show_assignees and disp_name) else REDACTED_ACTOR_NAME
++            (_scrub_history_str(str(disp_name), policy=policy) or REDACTED_ACTOR_NAME)
++            if (policy.show_assignees and disp_name)
++            else REDACTED_ACTOR_NAME
+         )
+         items.append(
+             PublicShareComment(
+@@ -2387,6 +2723,44 @@ def _lookup_name_by_uuid_str(mapping: Mapping[str, str], raw_val: object) -> str
      return mapping.get(s)
  
  
@@ -993,7 +1040,7 @@ index 12160f64c..25fab6b26 100644
  def _sanitize_history_record(  # noqa: C901, PLR0911, PLR0912, PLR0913
      rec: ActivityRecord,
      *,
-@@ -2398,39 +2758,56 @@ def _sanitize_history_record(  # noqa: C901, PLR0911, PLR0912, PLR0913
+@@ -2398,39 +2772,56 @@ def _sanitize_history_record(  # noqa: C901, PLR0911, PLR0912, PLR0913
      label_names: Mapping[str, str],
      cycle_names: Mapping[str, str],
      principal_names: Mapping[str, str],
@@ -1058,7 +1105,7 @@ index 12160f64c..25fab6b26 100644
  
      if ev == "ISSUE_FIELD_CHANGED":
          field = str(payload.get("field", ""))
-@@ -2439,10 +2816,10 @@ def _sanitize_history_record(  # noqa: C901, PLR0911, PLR0912, PLR0913
+@@ -2439,10 +2830,10 @@ def _sanitize_history_record(  # noqa: C901, PLR0911, PLR0912, PLR0913
          if field in ("priority_id", "priority"):
              from_p = _lookup_name_by_uuid_str(priority_names, payload.get("old"))
              to_p = _lookup_name_by_uuid_str(priority_names, payload.get("new"))
@@ -1071,7 +1118,7 @@ index 12160f64c..25fab6b26 100644
  
      if ev in ("ISSUE_LABELS_CHANGED", "LABEL_ADDED", "LABEL_REMOVED"):
          added_raw = payload.get("added")
-@@ -2461,17 +2838,17 @@ def _sanitize_history_record(  # noqa: C901, PLR0911, PLR0912, PLR0913
+@@ -2461,17 +2852,17 @@ def _sanitize_history_record(  # noqa: C901, PLR0911, PLR0912, PLR0913
              single = _lookup_name_by_uuid_str(label_names, payload.get("label_id"))
              if single and single not in added:
                  added.append(single)
@@ -1094,7 +1141,7 @@ index 12160f64c..25fab6b26 100644
  
      if ev == "ISSUE_CYCLE_CHANGED":
          if not cycles_enabled:
-@@ -2482,17 +2859,19 @@ def _sanitize_history_record(  # noqa: C901, PLR0911, PLR0912, PLR0913
+@@ -2482,17 +2873,19 @@ def _sanitize_history_record(  # noqa: C901, PLR0911, PLR0912, PLR0913
          to_c = _lookup_name_by_uuid_str(
              cycle_names, payload.get("to_cycle_id") or payload.get("new")
          )
@@ -1118,7 +1165,7 @@ index 12160f64c..25fab6b26 100644
  
      return None
  
-@@ -2626,7 +3005,8 @@ async def list_public_issue_history(
+@@ -2626,7 +3019,8 @@ async def list_public_issue_history(
          norm_event_type, summary_fields = sanitized
          actor_name = REDACTED_ACTOR_NAME
          if policy.show_assignees and rec.actor_id is not None:
@@ -1128,7 +1175,18 @@ index 12160f64c..25fab6b26 100644
  
          items.append(
              PublicShareHistoryItem(
-@@ -2962,13 +3342,19 @@ def _sanitize_public_group_axis(
+@@ -2772,7 +3166,9 @@ async def list_public_modules(
+         lead_name: str | None = None
+         if mod.lead_principal_id is not None:
+             lead_name = (
+-                str(lead_disp) if (policy.show_assignees and lead_disp) else REDACTED_ACTOR_NAME
++                (_scrub_history_str(str(lead_disp), policy=policy) or REDACTED_ACTOR_NAME)
++                if (policy.show_assignees and lead_disp)
++                else REDACTED_ACTOR_NAME
+             )
+         items.append(
+             PublicShareModule(
+@@ -2962,13 +3358,19 @@ def _sanitize_public_group_axis(
      return axis if axis in allowed else None
  
  
@@ -1150,7 +1208,7 @@ index 12160f64c..25fab6b26 100644
      merged: dict[str, Any] = {}
      if isinstance(raw_display, dict) and isinstance(raw_display.get("full_filters"), dict):
          merged.update(raw_display["full_filters"])
-@@ -2990,18 +3376,32 @@ def _sanitize_public_view_filters(
+@@ -2990,18 +3392,32 @@ def _sanitize_public_view_filters(
      )
      overdue_val = merged.get("overdue_only")
      blocked_val = merged.get("blocked")
@@ -1188,7 +1246,7 @@ index 12160f64c..25fab6b26 100644
          ),
          start_date=_coerce_str_bound(merged.get("start_date"), max_len=64),
          due_date=_coerce_str_bound(merged.get("due_date"), max_len=64),
-@@ -3011,7 +3411,7 @@ def _sanitize_public_view_filters(
+@@ -3011,7 +3427,7 @@ def _sanitize_public_view_filters(
          due_date_to=_coerce_str_bound(merged.get("due_date_to"), max_len=64),
          overdue_only=overdue_val if isinstance(overdue_val, bool) else None,
          blocked=blocked_val if isinstance(blocked_val, bool) else None,
@@ -1197,7 +1255,7 @@ index 12160f64c..25fab6b26 100644
      )
  
  
-@@ -3076,7 +3476,9 @@ async def list_public_views(
+@@ -3076,7 +3492,9 @@ async def list_public_views(
                  select(View)
                  .join(ObjectRecord, ObjectRecord.id == View.id)
                  .where(
@@ -1207,7 +1265,7 @@ index 12160f64c..25fab6b26 100644
                      View.visibility.in_(_ALLOWED_PUBLIC_VIEW_VISIBILITIES),
                      ObjectRecord.deleted_at.is_(None),
                      ObjectRecord.archived_at.is_(None),
-@@ -3090,6 +3492,45 @@ async def list_public_views(
+@@ -3090,6 +3508,45 @@ async def list_public_views(
          .all()
      )
  
@@ -1253,7 +1311,7 @@ index 12160f64c..25fab6b26 100644
      items: list[PublicShareSavedView] = []
      for vw in view_rows:
          summary_md: str | None = None
-@@ -3111,6 +3552,12 @@ async def list_public_views(
+@@ -3111,6 +3568,12 @@ async def list_public_views(
                      vw.filters_json,
                      vw.display_props_json,
                      effective_views=bundle.effective_views,
@@ -1266,7 +1324,7 @@ index 12160f64c..25fab6b26 100644
                  ),
                  display_props=_sanitize_public_view_display_props(
                      vw.display_props_json,
-@@ -3158,6 +3605,25 @@ def _validate_public_analytics_params(
+@@ -3158,6 +3621,25 @@ def _validate_public_analytics_params(
  _REDACTED_ANALYTICS_TITLE: Final[str] = "Redacted"
  
  
@@ -1292,7 +1350,7 @@ index 12160f64c..25fab6b26 100644
  def _prune_public_analytics_cache(now_mono: float) -> None:
      """Evict expired entries from the bounded public analytics cache."""
      expired_keys = [
-@@ -3167,6 +3633,25 @@ def _prune_public_analytics_cache(now_mono: float) -> None:
+@@ -3167,6 +3649,25 @@ def _prune_public_analytics_cache(now_mono: float) -> None:
          _PUBLIC_ANALYTICS_CACHE.pop(k, None)
  
  
@@ -1318,7 +1376,7 @@ index 12160f64c..25fab6b26 100644
  def _build_public_analytics_items(
      *,
      points: list[Any],
-@@ -3240,16 +3725,18 @@ async def get_public_analytics(  # noqa: PLR0913
+@@ -3240,16 +3741,18 @@ async def get_public_analytics(  # noqa: PLR0913
  
      now_mono = time.monotonic()
      _prune_public_analytics_cache(now_mono)
@@ -1343,7 +1401,7 @@ index 12160f64c..25fab6b26 100644
      )
      cached = _PUBLIC_ANALYTICS_CACHE.get(cache_key)
      if cached is not None and cached[0] > now_mono:
-@@ -3311,8 +3798,7 @@ async def get_public_analytics(  # noqa: PLR0913
+@@ -3311,8 +3814,7 @@ async def get_public_analytics(  # noqa: PLR0913
          ),
          monte_carlo=metrics.monte_carlo,
      )
@@ -1554,10 +1612,10 @@ index bbdd4cdfa..696b2d335 100644
          )
 diff --git a/kanban/tests/services/test_public_share_sanitization.py b/kanban/tests/services/test_public_share_sanitization.py
 new file mode 100644
-index 000000000..36df66585
+index 000000000..85271ee8e
 --- /dev/null
 +++ b/kanban/tests/services/test_public_share_sanitization.py
-@@ -0,0 +1,769 @@
+@@ -0,0 +1,866 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Comprehensive security and sanitization tests for public project shares (KAN-966).
@@ -1594,7 +1652,10 @@ index 000000000..36df66585
 +    ActivityRecord,
 +    CustomFieldDefinition,
 +    Issue,
++    IssueAssignee,
++    IssueComment,
 +    IssueCustomFieldValue,
++    Module,
 +    ProjectPriority,
 +    View,
 +    ViewLayout,
@@ -1993,6 +2054,16 @@ index 000000000..36df66585
 +        f"Bare //k.example.com/api/v1/./attachments/{att}",
 +        f"Bare attachment%3a%2f%2fatt_{att}",
 +        f"Bare &#x61;ttachment://att_{att}",
++        f"Bare &#0000097;ttachment://att_{att}",
++        f"Bare &sol;api&sol;v1&sol;attachments&sol;{att}",
++        f"Bare attachment&colon;&sol;&sol;att_{att}",
++        f"Bare attachment%3a//%26%23x61%3btt_{att}",
++        f"Bare /api/v1/public/shares/{_synthetic_share_token()}/attachments/{att}",
++        f"Bare https://k.example.com/api/v1/./public/shares/{_synthetic_share_token()}/attachments/{att}",
++        f'<div style="background: url(\\/api\\/v1\\/attachments\\/{att})">CssEsc</div>',
++        f'<div style="background: u/**/rl(/api/v1/attachments/{att})">CssCmt</div>',
++        f'<div style="background: u\\rl(/api/v1/attachments/{att})">CssBack</div>',
++        f"<div style=\"background-image: image-set('/api/v1/attachments/{att}' 1x)\">ImgSet</div>",
 +    ]
 +    for sample in vectors:
 +        cleaned = svc.strip_inline_attachments(sample)
@@ -2012,6 +2083,13 @@ index 000000000..36df66585
 +    )
 +    benign = "See [docs](https://example.org/docs/guide) and <https://example.org/api/v1/issues/1>."
 +    assert svc.strip_inline_attachments(benign) == benign
++    # Also verify non-empty prose survives CSS/image-set stripping
++    assert "CssEsc" in svc.strip_inline_attachments(
++        f'<div style="background: url(\\/api\\/v1\\/attachments\\/{att})">CssEsc</div>'
++    )
++    assert "ImgSet" in svc.strip_inline_attachments(
++        f"<div style=\"background-image: image-set('/api/v1/attachments/{att}' 1x)\">ImgSet</div>"
++    )
 +
 +
 +def test_analytics_cache_policy_hash_and_tenant_anti_eviction() -> None:
@@ -2119,7 +2197,7 @@ index 000000000..36df66585
 +    admin = await make_user("san_admin", workspace_role="WORKSPACE_ADMIN")
 +    await _enroll_totp(api_env, admin)
 +
-+    proj_a = await make_project("SANA", created_by=admin)
++    proj_a = await make_project("SANA", created_by=admin, modules_enabled=True)
 +    proj_b = await make_project("SANB", created_by=admin)
 +
 +    state_a = (
@@ -2256,15 +2334,92 @@ index 000000000..36df66585
 +            filters_json={},
 +        )
 +    )
++    # Seed external free_text assignee, comment author/body, and module lead with secrets/emails
++    att_hidden = uuid.uuid4()
++    api_env.seed.add(
++        IssueAssignee(
++            workspace_id=api_env.workspace_id,
++            issue_id=iss_a,
++            principal_id=None,
++            free_text_assignee=f"ext@vendor.test {gh_tok} attachment://att_{att_hidden}",
++        )
++    )
++    api_env.seed.add(
++        IssueAssignee(
++            workspace_id=api_env.workspace_id,
++            issue_id=iss_a,
++            principal_id=None,
++            free_text_assignee=f"attachment://att_{att_hidden}",
++        )
++    )
++    api_env.seed.add(
++        IssueComment(
++            workspace_id=api_env.workspace_id,
++            issue_id=iss_a,
++            author_id=admin.id,
++            body_markdown="clean comment",
++        )
++    )
++    mod_a = await create_registered_object(
++        api_env.seed,
++        api_env.workspace_id,
++        kind="module",
++        key="SANA/modules/m1",
++        title="Scrub Module",
++        project_id=proj_a,
++        created_by_id=admin.id,
++    )
++    api_env.seed.add(
++        Module(
++            id=mod_a,
++            workspace_id=api_env.workspace_id,
++            project_id=proj_a,
++            name="Scrub Module",
++            status="in_progress",
++            lead_principal_id=admin.id,
++        )
++    )
++    await api_env.seed.execute(
++        text("UPDATE principals SET display_name = :d WHERE id = :pid"),
++        {"d": f"Lead {gh_tok} lead@corp.test", "pid": admin.id},
++    )
 +    await rebuild_era(api_env.seed, api_env.workspace_id)
 +    await api_env.seed.commit()
 +
-+    share_id, token = await _create_share(as_principal(admin, aal_level=2), "SANA", name="San A")
++    share_id, token = await _create_share(
++        as_principal(admin, aal_level=2),
++        "SANA",
++        name="San A",
++        show_assignees=True,
++        show_comments=True,
++        show_attachments=False,
++    )
 +    api_env.resolver.principal = None
 +
 +    # 1. Verify aggregate UTF-8 byte cap keeps response valid & <= 64 KiB
 +    r_issue = await api_env.client.get(f"/api/v1/public/shares/{token}/issues/SANA-{seq_a}")
 +    assert r_issue.status_code == 200, r_issue.text
++    # Verify assignee display names and free_text_assignee are scrubbed and empty entries omitted
++    assignees = r_issue.json()["assignees"]
++    assert len(assignees) == 1
++    assert assignees[0]["kind"] == "external"
++    assert gh_tok not in r_issue.text
++    assert "ext@vendor.test" not in r_issue.text
++    assert str(att_hidden) not in r_issue.text
++
++    r_comments = await api_env.client.get(
++        f"/api/v1/public/shares/{token}/issues/SANA-{seq_a}/comments"
++    )
++    assert r_comments.status_code == 200, r_comments.text
++    assert gh_tok not in r_comments.text
++    assert "lead@corp.test" not in r_comments.text
++    assert "REDACTED:GITHUB_TOKEN" in r_comments.json()["items"][0]["author_display_name"]
++
++    r_mods = await api_env.client.get(f"/api/v1/public/shares/{token}/modules")
++    assert r_mods.status_code == 200, r_mods.text
++    assert gh_tok not in r_mods.text
++    assert "lead@corp.test" not in r_mods.text
++    assert "REDACTED:GITHUB_TOKEN" in r_mods.json()["items"][0]["lead_display_name"]
 +    cfs = r_issue.json()["custom_fields"]
 +    total_bytes = sum(
 +        len(cf["slug"].encode("utf-8"))

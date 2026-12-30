@@ -1,6 +1,6 @@
 $ uv run --no-sync ruff check . && uv run --no-sync ruff format --check . && uv run --no-sync mypy && uv run --no-sync lint-imports && uv run --no-sync python -m scripts.check_no_dashes --all
 All checks passed!
-4900 files already formatted
+4901 files already formatted
 Success: no issues found in 1930 source files
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
