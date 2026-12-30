@@ -1,0 +1,62 @@
+[01-cycles-light-desktop.png] 1440x900 theme=light pills=7 min_contrast=6.16:1 pill_pass=true disabled_btn_contrast=6.51:1 form_row_align=flow-end btn_bottom_delta_px=0 reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false warnings=0 errors=0 page_errors=0
+  pill "Completed" (kb-status-pill kb-status-pill--completed): 7.29:1 white-space=nowrap
+  pill "Active" (kb-status-pill kb-status-pill--active): 7.29:1 white-space=nowrap
+  pill "Upcoming" (kb-status-pill kb-status-pill--upcoming): 6.16:1 white-space=nowrap
+  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): 6.37:1 white-space=nowrap
+  pill "Backlog" (kb-status-pill kb-status-pill--backlog): 7.57:1 white-space=nowrap
+  pill "Paused" (kb-status-pill kb-status-pill--paused): 9.45:1 white-space=nowrap
+  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): 7.6:1 white-space=nowrap
+[02-cycles-dark-desktop.png] 1440x900 theme=dark pills=7 min_contrast=7.54:1 pill_pass=true disabled_btn_contrast=7.31:1 form_row_align=flow-end btn_bottom_delta_px=0 reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false warnings=0 errors=0 page_errors=0
+  pill "Completed" (kb-status-pill kb-status-pill--completed): 9.04:1 white-space=nowrap
+  pill "Active" (kb-status-pill kb-status-pill--active): 9.04:1 white-space=nowrap
+  pill "Upcoming" (kb-status-pill kb-status-pill--upcoming): 7.54:1 white-space=nowrap
+  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): 10.72:1 white-space=nowrap
+  pill "Backlog" (kb-status-pill kb-status-pill--backlog): 9.93:1 white-space=nowrap
+  pill "Paused" (kb-status-pill kb-status-pill--paused): 9.14:1 white-space=nowrap
+  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): 7.95:1 white-space=nowrap
+[03-modules-light-desktop.png] 1440x900 theme=light pills=6 min_contrast=6.16:1 pill_pass=true disabled_btn_contrast=6.51:1 form_row_align=flow-end btn_bottom_delta_px=N/A reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false warnings=0 errors=0 page_errors=0
+  pill "Completed" (kb-status-pill kb-status-pill--completed): 7.29:1 white-space=nowrap
+  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): 6.37:1 white-space=nowrap
+  pill "Planned" (kb-status-pill kb-status-pill--planned): 6.16:1 white-space=nowrap
+  pill "Backlog" (kb-status-pill kb-status-pill--backlog): 7.57:1 white-space=nowrap
+  pill "Paused" (kb-status-pill kb-status-pill--paused): 9.45:1 white-space=nowrap
+  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): 7.6:1 white-space=nowrap
+[04-modules-dark-desktop.png] 1440x900 theme=dark pills=6 min_contrast=7.54:1 pill_pass=true disabled_btn_contrast=7.31:1 form_row_align=flow-end btn_bottom_delta_px=N/A reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false warnings=0 errors=0 page_errors=0
+  pill "Completed" (kb-status-pill kb-status-pill--completed): 9.04:1 white-space=nowrap
+  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): 10.72:1 white-space=nowrap
+  pill "Planned" (kb-status-pill kb-status-pill--planned): 7.54:1 white-space=nowrap
+  pill "Backlog" (kb-status-pill kb-status-pill--backlog): 9.93:1 white-space=nowrap
+  pill "Paused" (kb-status-pill kb-status-pill--paused): 9.14:1 white-space=nowrap
+  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): 7.95:1 white-space=nowrap
+[05-cycles-light-mobile.png] 390x844 theme=light pills=7 min_contrast=6.16:1 pill_pass=true disabled_btn_contrast=6.51:1 form_row_align=stretch btn_bottom_delta_px=50 reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false warnings=0 errors=0 page_errors=0
+  pill "Completed" (kb-status-pill kb-status-pill--completed): 7.29:1 white-space=nowrap
+  pill "Active" (kb-status-pill kb-status-pill--active): 7.29:1 white-space=nowrap
+  pill "Upcoming" (kb-status-pill kb-status-pill--upcoming): 6.16:1 white-space=nowrap
+  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): 6.37:1 white-space=nowrap
+  pill "Backlog" (kb-status-pill kb-status-pill--backlog): 7.57:1 white-space=nowrap
+  pill "Paused" (kb-status-pill kb-status-pill--paused): 9.45:1 white-space=nowrap
+  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): 7.6:1 white-space=nowrap
+[06-cycles-dark-mobile.png] 390x844 theme=dark pills=7 min_contrast=7.54:1 pill_pass=true disabled_btn_contrast=7.31:1 form_row_align=stretch btn_bottom_delta_px=50 reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false warnings=0 errors=0 page_errors=0
+  pill "Completed" (kb-status-pill kb-status-pill--completed): 9.04:1 white-space=nowrap
+  pill "Active" (kb-status-pill kb-status-pill--active): 9.04:1 white-space=nowrap
+  pill "Upcoming" (kb-status-pill kb-status-pill--upcoming): 7.54:1 white-space=nowrap
+  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): 10.72:1 white-space=nowrap
+  pill "Backlog" (kb-status-pill kb-status-pill--backlog): 9.93:1 white-space=nowrap
+  pill "Paused" (kb-status-pill kb-status-pill--paused): 9.14:1 white-space=nowrap
+  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): 7.95:1 white-space=nowrap
+[07-modules-light-mobile.png] 390x844 theme=light pills=6 min_contrast=6.16:1 pill_pass=true disabled_btn_contrast=6.51:1 form_row_align=stretch btn_bottom_delta_px=N/A reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false warnings=0 errors=0 page_errors=0
+  pill "Completed" (kb-status-pill kb-status-pill--completed): 7.29:1 white-space=nowrap
+  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): 6.37:1 white-space=nowrap
+  pill "Planned" (kb-status-pill kb-status-pill--planned): 6.16:1 white-space=nowrap
+  pill "Backlog" (kb-status-pill kb-status-pill--backlog): 7.57:1 white-space=nowrap
+  pill "Paused" (kb-status-pill kb-status-pill--paused): 9.45:1 white-space=nowrap
+  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): 7.6:1 white-space=nowrap
+[08-modules-dark-mobile.png] 390x844 theme=dark pills=6 min_contrast=7.54:1 pill_pass=true disabled_btn_contrast=7.31:1 form_row_align=stretch btn_bottom_delta_px=N/A reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false warnings=0 errors=0 page_errors=0
+  pill "Completed" (kb-status-pill kb-status-pill--completed): 9.04:1 white-space=nowrap
+  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): 10.72:1 white-space=nowrap
+  pill "Planned" (kb-status-pill kb-status-pill--planned): 7.54:1 white-space=nowrap
+  pill "Backlog" (kb-status-pill kb-status-pill--backlog): 9.93:1 white-space=nowrap
+  pill "Paused" (kb-status-pill kb-status-pill--paused): 9.14:1 white-space=nowrap
+  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): 7.95:1 white-space=nowrap
+
+SUMMARY: captures=8 all_contrast_passed=true total_warnings=0 total_errors=0 total_page_errors=0

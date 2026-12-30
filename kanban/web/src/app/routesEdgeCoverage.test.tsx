@@ -148,6 +148,7 @@ describe('ProjectCyclesView and ProjectModulesView status and date error branche
       { id: 'c-7', name: 'Cycle Cancelled', status: 'cancelled' },
       { id: 'c-8', name: 'Cycle Custom', status: 'custom_state' },
       { id: 'c-9', name: 'Cycle Empty', status: '' },
+      { id: 'c-10', name: 'Cycle Active', status: 'active', start_date: '2026-12-01', end_date: '2026-12-15' },
     ];
 
     vi.spyOn(clientModule, 'apiFetch').mockImplementation((method, path) => {
@@ -178,6 +179,11 @@ describe('ProjectCyclesView and ProjectModulesView status and date error branche
     expect(screen.getByText('Paused')).toBeDefined();
     expect(screen.getByText('Cancelled')).toBeDefined();
     expect(screen.getByText('Custom state')).toBeDefined();
+    expect(screen.getByText('Active')).toBeDefined();
+    expect(screen.getByTestId('cycle-status-c-10').className).toContain('kb-status-pill--active');
+    const cycleLink = screen.getAllByRole('link', { name: /Filter work items/i })[0];
+    expect(cycleLink?.className).toContain('kb-inline-action-link');
+    expect(cycleLink?.getAttribute('style')).toBeNull();
 
     // Trigger date order error in create form
     const nameInput = screen.getByTestId('new-cycle-name-input');
@@ -221,6 +227,9 @@ describe('ProjectCyclesView and ProjectModulesView status and date error branche
     await waitFor(() => {
       expect(screen.getByText('Module Alpha')).toBeDefined();
     });
+    const moduleLink = screen.getAllByRole('link', { name: /View module work items/i })[0];
+    expect(moduleLink?.className).toContain('kb-inline-action-link');
+    expect(moduleLink?.getAttribute('style')).toBeNull();
 
     // Trigger target date error in create form
     const nameInput = screen.getByTestId('new-module-name-input');
@@ -314,6 +323,9 @@ describe('ProjectCyclesView and ProjectModulesView status and date error branche
     await waitFor(() => {
       expect(screen.getByText('Module Alpha')).toBeDefined();
     });
+    const moduleLink = screen.getAllByRole('link', { name: /View module work items/i })[0];
+    expect(moduleLink?.className).toContain('kb-inline-action-link');
+    expect(moduleLink?.getAttribute('style')).toBeNull();
 
     // Invert edit target date
     fireEvent.click(screen.getByTestId('edit-module-btn-m-1'));

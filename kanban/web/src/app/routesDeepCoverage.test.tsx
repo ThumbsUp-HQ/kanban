@@ -219,6 +219,13 @@ describe('routesDeepCoverage', () => {
           name: 'Sprint Theta',
           status: '',
         },
+        {
+          id: 'c-9',
+          name: 'Sprint Iota',
+          status: 'active',
+          start_date: '2026-02-01',
+          end_date: '2026-02-14',
+        },
       ];
 
       vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
@@ -301,6 +308,11 @@ describe('routesDeepCoverage', () => {
       expect(screen.getByText('Cancelled')).toBeDefined();
       expect(screen.getByText('Custom state')).toBeDefined();
       expect(screen.getByText('Upcoming')).toBeDefined();
+      expect(screen.getByText('Active')).toBeDefined();
+      expect(screen.getByTestId('cycle-status-c-9').className).toContain('kb-status-pill--active');
+      const cycleFilterLinks = screen.getAllByRole('link', { name: /Filter work items/i });
+      expect(cycleFilterLinks[0]?.className).toContain('kb-inline-action-link');
+      expect(cycleFilterLinks[0]?.getAttribute('style')).toBeNull();
 
       // 1. Create cycle with invalid date order
       fireEvent.change(screen.getByTestId('new-cycle-name-input'), { target: { value: 'Inverted Sprint' } });
@@ -420,6 +432,9 @@ describe('routesDeepCoverage', () => {
       await waitFor(() => {
         expect(screen.getByText('Auth Module')).toBeDefined();
       });
+      const moduleFilterLink = screen.getByRole('link', { name: /View module work items/i });
+      expect(moduleFilterLink.className).toContain('kb-inline-action-link');
+      expect(moduleFilterLink.getAttribute('style')).toBeNull();
 
       // 1. Create with invalid date order (start_date > target_date)
       fireEvent.change(screen.getByTestId('new-module-name-input'), { target: { value: 'Billing' } });

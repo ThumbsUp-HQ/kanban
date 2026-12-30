@@ -1420,7 +1420,7 @@ function ProjectCyclesViewInner({
               </div>
             )}
             <form onSubmit={handleEditSubmit}>
-              <div className="kb-form-field" style={{ marginBottom: 12 }}>
+              <div className="kb-form-field kb-modal-field">
                 <span className="kb-form-label">Cycle Name</span>
                 <input
                   type="text"
@@ -1431,7 +1431,7 @@ function ProjectCyclesViewInner({
                   required
                 />
               </div>
-              <div className="kb-form-field" style={{ marginBottom: 12 }}>
+              <div className="kb-form-field kb-modal-field">
                 <span className="kb-form-label">Start Date</span>
                 <input
                   type="date"
@@ -1441,7 +1441,7 @@ function ProjectCyclesViewInner({
                   onChange={(e) => { setEditStartDate(e.target.value); }}
                 />
               </div>
-              <div className="kb-form-field" style={{ marginBottom: 16 }}>
+              <div className="kb-form-field kb-modal-field--last">
                 <span className="kb-form-label">End Date</span>
                 <input
                   type="date"
@@ -1479,7 +1479,7 @@ function ProjectCyclesViewInner({
         <div className="kb-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="complete-cycle-modal-title">
           <div className="kb-modal" data-testid="complete-cycle-modal">
             <h2 id="complete-cycle-modal-title">Complete Cycle ({completingCycle.name})</h2>
-            <p style={{ fontSize: 13, color: 'var(--fg-secondary)', marginBottom: 16 }}>
+            <p className="kb-modal-desc">
               Select a target cycle to roll over any unfinished issues, or send them to the backlog.
             </p>
             {completeErrorMsg && (
@@ -1488,7 +1488,7 @@ function ProjectCyclesViewInner({
               </div>
             )}
             <form onSubmit={handleCompleteSubmit}>
-              <div className="kb-form-field" style={{ marginBottom: 16 }}>
+              <div className="kb-form-field kb-modal-field--last">
                 <span className="kb-form-label">Rollover Unfinished Issues To</span>
                 <select
                   className="kb-form-input"
@@ -1557,7 +1557,7 @@ function ProjectCyclesViewInner({
                   </span>
                 </div>
                 <div className="kb-cycle-actions">
-                  <Link to={`/projects/${key}/issues?cycle=${cyc.id}`} style={{ marginRight: 8, fontSize: 13 }}>
+                  <Link to={`/projects/${key}/issues?cycle=${cyc.id}`} className="kb-inline-action-link">
                     Filter work items &rarr;
                   </Link>
                   <button
@@ -1945,7 +1945,7 @@ function ProjectModulesViewInner({
               </div>
             )}
             <form onSubmit={handleEditSubmit}>
-              <div className="kb-form-field" style={{ marginBottom: 12 }}>
+              <div className="kb-form-field kb-modal-field">
                 <span className="kb-form-label">Module Name</span>
                 <input
                   type="text"
@@ -1956,7 +1956,7 @@ function ProjectModulesViewInner({
                   required
                 />
               </div>
-              <div className="kb-form-field" style={{ marginBottom: 12 }}>
+              <div className="kb-form-field kb-modal-field">
                 <span className="kb-form-label">Status</span>
                 <select
                   className="kb-form-input"
@@ -1972,7 +1972,7 @@ function ProjectModulesViewInner({
                   <option value="cancelled">Cancelled</option>
                 </select>
               </div>
-              <div className="kb-form-field" style={{ marginBottom: 12 }}>
+              <div className="kb-form-field kb-modal-field">
                 <span className="kb-form-label">Start Date</span>
                 <input
                   type="date"
@@ -1982,7 +1982,7 @@ function ProjectModulesViewInner({
                   onChange={(e) => { setEditStartDate(e.target.value); }}
                 />
               </div>
-              <div className="kb-form-field" style={{ marginBottom: 12 }}>
+              <div className="kb-form-field kb-modal-field">
                 <span className="kb-form-label">Target Date</span>
                 <input
                   type="date"
@@ -1992,7 +1992,7 @@ function ProjectModulesViewInner({
                   onChange={(e) => { setEditTargetDate(e.target.value); }}
                 />
               </div>
-              <div className="kb-form-field" style={{ marginBottom: 16 }}>
+              <div className="kb-form-field kb-modal-field--last">
                 <span className="kb-form-label">Description</span>
                 <input
                   type="text"
@@ -2055,7 +2055,7 @@ function ProjectModulesViewInner({
                   )}
                 </div>
                 <div className="kb-module-actions">
-                  <Link to={`/projects/${key}/issues?module=${mod.id}`} style={{ marginRight: 8, fontSize: 13 }}>
+                  <Link to={`/projects/${key}/issues?module=${mod.id}`} className="kb-inline-action-link">
                     View module work items &rarr;
                   </Link>
                   {canCreate && (
