@@ -6,12 +6,12 @@
 
 ## Specialist Gate Status
 
-- **API Specialist Review:** `docs/qa/KAN-957/api-specialist-review.md` - APPROVED (note: Round 2 dropped `.strip()` at `agent/qa_validator/auditor.py:72`)
+- **API Specialist Review:** `docs/qa/KAN-957/api-specialist-review.md` - APPROVED (`backend-architect`, `527b0744f`)
 - **UI Specialist Review:** `docs/qa/KAN-957/ui-specialist-review.md` - N/A - Non-UI Ticket
 
 ## Turn-1 Primary Source Files
 
-Summed line count: **244 lines** (strictly <= 280 to prevent context compression).
+Summed line count: **274 lines** (strictly <= 280 to prevent context compression).
 
 - `agent/qa_validator/auditor.py:L65-L75` - Verbatim `CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD` concatenation (no `.strip()`).
 - `kanban/agents/reality_checker_persona.py:L1-L30` - Upstream canonical Reality Checker persona docstring and exports (unmodified from `5950ee3f`).
@@ -24,6 +24,9 @@ Summed line count: **244 lines** (strictly <= 280 to prevent context compression
 - `agent/tests/qa_validator/test_auditor.py:L37-L68` - Verbatim canonical prompt equality and hostile file ignore tests.
 - `kanban/tests/ops/test_qa_packet_verifier.py:L75-L105` - Case 1/2: `.envrc`/`.env_*`/`.env-*`/`.direnv/*` patterns and secret rejection without `repo_root`.
 - `kanban/tests/ops/test_qa_packet_verifier.py:L116-L147` - Case 3: parent symlink block and `O_NOFOLLOW`/`fstat` symlink and FIFO rejection.
+- `agent/cli_commands/validate_qa_packet.py:L319-L328` - `_handle_deterministic_only` non-certifying handler entry.
+- `agent/tests/cli/test_validate_qa_packet.py:L29-L38` - CLI Case 1 positive run (`validate-qa-packet`).
+- `agent/tests/qa_validator/test_bundle_inspector.py:L477-L486` - Parent-directory symlink escape rejection test.
 
 ## Round-2 Remediation Summary (All 6 Bounce Findings)
 
