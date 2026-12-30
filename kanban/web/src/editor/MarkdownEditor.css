@@ -319,10 +319,27 @@ pre.kb-code-block code {
   gap: 4px;
   padding: 4px 8px;
   margin-bottom: 8px;
+  min-width: 0;
   background-color: var(--bg-hover, rgba(255, 255, 255, 0.04));
   border: 1px solid var(--border-subtle);
   border-radius: 6px;
   user-select: none;
+}
+
+@media (max-width: 640px) {
+  .kb-editor__toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 2px;
+    padding: 4px;
+    min-width: 0;
+  }
+
+  .kb-editor__toolbar .kb-editor__tool-btn {
+    flex-shrink: 0;
+    min-width: 26px;
+    padding: 2px 4px;
+  }
 }
 
 .kb-editor__tool-btn {
