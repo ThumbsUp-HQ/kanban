@@ -1820,6 +1820,14 @@ def _audit_secdef_single_fn(
             f"{sig}: secret-unwrap role kanban_agent_runtime granted unexpected EXECUTE"
         )
         verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+    if bool(getattr(fn, "is_trigger", False)):
+        runtime_trg_roles = sorted(exec_roles & _APP_TARGET_ROLES)
+        if runtime_trg_roles:
+            violations.append(
+                f"{sig}: SECURITY DEFINER trigger grants EXECUTE to runtime roles "
+                f"{runtime_trg_roles}"
+            )
+            verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
     return verdict, violations
 
 
@@ -2412,6 +2420,49 @@ async def _run_extended_security_probes(
             detail=(
                 f"non_admin_len={len(non_admin_salt)} "
                 f"reader_denied={reader_denied} sa_aal2_len={len(sa_aal2_salt)}"
+            ),
+        )
+    )
+
+    # 13. app_try_parse_uuid & app_current_token_scopes fail-closed + narrowed SA scope redaction
+    await bind_rls_context(
+        session,
+        RLSContext(
+            principal_id=ids["server_admin_b"],
+            workspace_id=ids["ws_b"],
+            token_scopes=("read",),
+            aal_level=2,
+        ),
+    )
+    uuid_none = await session.scalar(text("SELECT public.app_try_parse_uuid('NONE')"))
+    uuid_bad = await session.scalar(text("SELECT public.app_try_parse_uuid('not-a-uuid')"))
+    sa_read_role = bool(
+        await session.scalar(
+            text("SELECT public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
+        )
+    )
+    sa_read_salt = str(
+        await session.scalar(text("SELECT fake_env_decoy_salt FROM kb_auth.system_settings_get()"))
+    )
+    await session.execute(text("SELECT set_config('app.token_scopes', 'NONE', true)"))
+    norm_scopes = list(await session.scalar(text("SELECT public.app_current_token_scopes()")) or [])
+    p671_ok = (
+        uuid_none is None
+        and uuid_bad is None
+        and not sa_read_role
+        and sa_read_salt == ""
+        and norm_scopes == []
+    )
+    extra.append(
+        RlsEquivalenceProbeResult(
+            probe_name="p6_71_try_parse_uuid_scopes_and_sa_redaction",
+            passed=p671_ok,
+            sql_visible=not p671_ok,
+            python_has_view=False,
+            detail=(
+                f"uuid_none={uuid_none} uuid_bad={uuid_bad} "
+                f"sa_read_role={sa_read_role} sa_read_salt_len={len(sa_read_salt)} "
+                f"norm_scopes={norm_scopes}"
             ),
         )
     )

@@ -150,6 +150,7 @@ async def _set_gucs(  # noqa: PLR0913
     credential_projects: str = "",
     credential_capability_mask: str = "",
     agent_principal_id: uuid.UUID | None = None,
+    token_scopes: str = "",
 ) -> None:
     """Bind all security GUCs transaction-locally via set_config."""
     await session.execute(
@@ -161,7 +162,8 @@ async def _set_gucs(  # noqa: PLR0913
             "set_config('app.credential_workspaces', :c_ws, true), "
             "set_config('app.credential_projects', :c_proj, true), "
             "set_config('app.credential_capability_mask', :c_mask, true), "
-            "set_config('app.agent_principal_id', :agent, true)"
+            "set_config('app.agent_principal_id', :agent, true), "
+            "set_config('app.token_scopes', :scopes, true)"
         ),
         {
             "p_id": str(principal_id) if principal_id is not None else "",
@@ -172,6 +174,7 @@ async def _set_gucs(  # noqa: PLR0913
             "c_proj": credential_projects,
             "c_mask": credential_capability_mask,
             "agent": str(agent_principal_id) if agent_principal_id is not None else "",
+            "scopes": token_scopes,
         },
     )
 
@@ -366,6 +369,7 @@ async def test_01_authorized_happy_path_non_regression(app_session: AsyncSession
         principal_id=ids["server_admin"],
         workspace_id=ids["ws_a"],
         agent_principal_id=admin_agent,
+        token_scopes="session",  # noqa: S106
     )
     assert (
         await app_session.scalar(
