@@ -1,0 +1,146 @@
+KAN-927 Unit Test Results
+PASSED: Vitest DeleteBlastRadiusModal.test.tsx (21 passed, 100% Stmts / 98.73% Branch / 100% Funcs / 100% Lines coverage)
+PASSED: Pytest -W error kanban/tests/issues/test_issue_delete_blast_radius.py kanban/tests/api/test_issue_delete.py (11 passed, 95% coverage on kanban/services/issue_delete.py)
+========================================================================
+
+--- VITEST + BUILD + SCREENSHOTS ---
+Duration: 1m10s
+Command exited with code 0.
+
+Command output:
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan927-6e91fc89/kanban/web
+      Coverage enabled with v8
+
+
+ ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx [queued]
+
+ Test Files 0 passed (1)
+      Tests 0 passed (0)
+   Start at 19:07:54
+   Duration 802ms
+
+ ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx [queued]
+
+ Test Files 0 passed (1)
+      Tests 0 passed (0)
+   Start at 19:07:54
+   Duration 902ms
+
+ ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx 1/21
+
+ Test Files 0 passed (1)
+      Tests 1 passed (21)
+   Start at 19:07:54
+   Duration 1.10s
+
+ ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx 2/21
+
+ Test Files 0 passed (1)
+      Tests 2 passed (21)
+   Start at 19:07:54
+   Duration 1.30s
+
+ ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx 6/21
+
+ Test Files 0 passed (1)
+      Tests 6 passed (21)
+   Start at 19:07:54
+   Duration 1.40s
+
+ ❯ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx 16/21
+
+ Test Files 0 passed (1)
+      Tests 16 passed (21)
+   Start at 19:07:54
+   Duration 1.50s
+ ✓ src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx (21 tests) 514ms
+   ✓ DeleteBlastRadiusModal (KB-P3-43, S7.2 8q) (21)
+     ✓ does not render when open is false 45ms
+     ✓ renders blast radius counts, soft trash retention notice, and sends Kb-Blast-Hash 53ms
+     ✓ handles 412 BLAST_RADIUS_CHANGED: updates counts in-place and sends new blast_hash on second confirm 26ms
+     ✓ navigates to project route when deleted from full screen view 15ms
+     ✓ renders general error alert on non-412 failure 17ms
+     ✓ closes modal on Escape key or backdrop click 140ms
+     ✓ handles 412 without updated preview, string error fallback, and isPending state 17ms
+     ✓ handles primitive string error fallback and empty blastHash submit 8ms
+     ✓ handles detail field in error 12ms
+     ✓ handles 412 with root current_preview 10ms
+     ✓ handles 412 with empty data object and empty error object 12ms
+     ✓ renders Counting... loading state instead of 0 comments when preview is loading 6ms
+     ✓ clears cached preview on reopen (gcTime: 0) and shows Counting... instead of stale counts 15ms
+     ✓ renders Counts unavailable instead of 0 fallback when preview request fails 9ms
+     ✓ uses singular grammar for 1 comment, 1 child work item, 1 inbound/outbound link, and 1 attachment with zero DB jargon 11ms
+     ✓ renders consistent Trash casing and [Cancel] [Move <KEY> to Trash] button order for multi-item blast radius 23ms
+     ✓ KAN-491 FieldHelpHint and close button standardization (5)
+       ✓ standardizes close button glyph to ✕ and closes on click 18ms
+       ✓ renders FieldHelpHint on soft-trash notice and opens popover with correct details 29ms
+       ✓ enforces HTML 4.10.4: zero FieldHelpHint nested inside label or button 5ms
+       ✓ verifies static source AST invariants: zero inline style={{}} props in DeleteBlastRadiusModal.tsx 1ms
+       ✓ covers all branch fallbacks for deletion and error handling 35ms
+
+ Test Files  1 passed (1)
+      Tests  21 passed (21)
+   Start at  19:07:54
+   Duration  1.68s (environment 43%, tests 36%, import 13%, transform 6%, worker 2%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |     100 |    98.73 |     100 |     100 |                   
+ ...adiusModal.tsx |     100 |    98.73 |     100 |     100 | 272               
+-------------------|---------|----------|---------|---------|-------------------
+
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan927-6e91fc89/kanban/web
+> tsc -b --noEmit
+
+
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan927-6e91fc89/kanban/web
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+
+✓ 835 modules transformed.
+
+rendering chunks (1)...
+computing gzip size...
+
+dist/index.html                             1.10 kB │ gzip:     0.57 kB
+dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
+dist/assets/index-CNDss8Am.css            948.01 kB │ gzip:   132.99 kB
+dist/assets/index-GbuO_5fb.js           3,716.15 kB │ gzip: 1,020.10 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1.68s
+Captured /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan927-6e91fc89/docs/qa/KAN-927/screenshots/delete-modal-light-1440x900.png | btn={"disabled":false,"opacity":"1","bg":"rgb(220, 38, 38)"} | backdrop={"parent":"BODY","zIndex":"1200"} | tab="Comments (1)" | summary="1 child work item unparented, 1 inbound link will be flagged"
+Captured /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan927-6e91fc89/docs/qa/KAN-927/screenshots/delete-modal-dark-1440x900.png | btn={"disabled":false,"opacity":"1","bg":"rgb(220, 38, 38)"} | backdrop={"parent":"BODY","zIndex":"1200"} | tab="Comments (1)" | summary="1 child work item unparented, 1 inbound link will be flagged"
+
+--- PYTEST (-W error, non-superuser kanban_app RLS) ---
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan927-6e91fc89
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... 
+collecting 11 items                                                            
+collected 11 items                                                             
+
+kanban/tests/issues/test_issue_delete_blast_radius.py ...                [ 27%]
+kanban/tests/api/test_issue_delete.py ........                           [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                              Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------
+kanban/services/issue_delete.py     171      3     42      7    95%   142, 269, 355->365, 357->365, 366->374, 368->374, 493
+-----------------------------------------------------------------------------
+TOTAL                               171      3     42      7    95%
+============================= 11 passed in 24.20s ==============================
+

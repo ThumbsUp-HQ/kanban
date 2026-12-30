@@ -5,7 +5,7 @@
   "outbound_links": 1,
   "comments": 5,
   "attachments": 2,
-  "summary_text": "2 sub-issues unparented, 3 inbound object_links flagged",
+  "summary_text": "2 child work items unparented, 3 inbound links will be flagged",
   "blast_hash": "5e1c000000000000000000000000000000000000000000000000000000000001",
   "retention_days": 30
 }

@@ -8,10 +8,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from database.models import (
     Issue,
+    IssueComment,
     ObjectKind,
     ObjectRecord,
     Project,
@@ -88,9 +89,9 @@ async def compute_blast_radius(
 
     Counts:
         - sub_issues_unparented: direct children (parent_issue_id = issue_id)
-        - inbound_links_flagged: ACTIVE object_links with target_id = issue_id
-        - outbound_links: ACTIVE object_links with source_id = issue_id
-        - comments: issue_comments count
+        - inbound_links_flagged: ACTIVE inbound links with target_id = issue_id
+        - outbound_links: ACTIVE outbound links with source_id = issue_id
+        - comments: active non-deleted issue_comments count
         - attachments: attachments count
     """
     if for_update:
@@ -136,10 +137,22 @@ async def compute_blast_radius(
         child_ids = tuple(priv_res[0])
         inbound_link_ids = tuple(priv_res[1])
         outbound_link_ids = tuple(priv_res[2])
-        comment_count = int(priv_res[3])
         attachment_count = int(priv_res[4])
     else:
         not_found()
+
+    # Reconcile comment count against active non-deleted issue_comments rows so
+    # delete previews match the Activity Comments (N) view without double-counting
+    # COMMENT_EDITED or COMMENT_DELETED events. Legacy
+    # get_issue_blast_radius_privileged joins issue_comments to objects, which
+    # drops comment rows because issue_comments has no objects spine row.
+    active_comments_stmt = select(func.count(IssueComment.id)).where(
+        IssueComment.issue_id == issue_id,
+        IssueComment.workspace_id == issue.workspace_id,
+        IssueComment.deleted_at.is_(None),
+    )
+    active_comment_count = int((await session.execute(active_comments_stmt)).scalar_one() or 0)
+    comment_count = max(int(priv_res[3]), active_comment_count)
 
     ws = await session.get(Workspace, issue.workspace_id)
     retention_days = (
@@ -167,10 +180,10 @@ async def compute_blast_radius(
     inbound_links_flagged = len(inbound_link_ids)
     outbound_links = len(outbound_link_ids)
 
-    sub_plural = "s" if sub_issues_unparented != 1 else ""
-    in_plural = "s" if inbound_links_flagged != 1 else ""
-    sub_part = f"{sub_issues_unparented} sub-issue{sub_plural} unparented"
-    in_part = f"{inbound_links_flagged} inbound object_link{in_plural} flagged"
+    sub_noun = "child work item" if sub_issues_unparented == 1 else "child work items"
+    in_noun = "inbound link" if inbound_links_flagged == 1 else "inbound links"
+    sub_part = f"{sub_issues_unparented} {sub_noun} unparented"
+    in_part = f"{inbound_links_flagged} {in_noun} will be flagged"
     summary_text = f"{sub_part}, {in_part}"
 
     return BlastRadius(

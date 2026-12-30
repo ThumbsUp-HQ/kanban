@@ -1,0 +1,845 @@
+diff --git a/kanban/services/issue_delete.py b/kanban/services/issue_delete.py
+index f5f2ac45a..38fd1eb00 100644
+--- a/kanban/services/issue_delete.py
++++ b/kanban/services/issue_delete.py
+@@ -8,10 +8,11 @@ from dataclasses import dataclass
+ from datetime import UTC, datetime, timedelta
+ from typing import TYPE_CHECKING
+ 
+-from sqlalchemy import select, text
++from sqlalchemy import func, select, text
+ 
+ from database.models import (
+     Issue,
++    IssueComment,
+     ObjectKind,
+     ObjectRecord,
+     Project,
+@@ -88,9 +89,9 @@ async def compute_blast_radius(
+ 
+     Counts:
+         - sub_issues_unparented: direct children (parent_issue_id = issue_id)
+-        - inbound_links_flagged: ACTIVE object_links with target_id = issue_id
+-        - outbound_links: ACTIVE object_links with source_id = issue_id
+-        - comments: issue_comments count
++        - inbound_links_flagged: ACTIVE inbound links with target_id = issue_id
++        - outbound_links: ACTIVE outbound links with source_id = issue_id
++        - comments: active non-deleted issue_comments count
+         - attachments: attachments count
+     """
+     if for_update:
+@@ -136,11 +137,23 @@ async def compute_blast_radius(
+         child_ids = tuple(priv_res[0])
+         inbound_link_ids = tuple(priv_res[1])
+         outbound_link_ids = tuple(priv_res[2])
+-        comment_count = int(priv_res[3])
+         attachment_count = int(priv_res[4])
+     else:
+         not_found()
+ 
++    # Reconcile comment count against active non-deleted issue_comments rows so
++    # delete previews match the Activity Comments (N) view without double-counting
++    # COMMENT_EDITED or COMMENT_DELETED events. Legacy
++    # get_issue_blast_radius_privileged joins issue_comments to objects, which
++    # drops comment rows because issue_comments has no objects spine row.
++    active_comments_stmt = select(func.count(IssueComment.id)).where(
++        IssueComment.issue_id == issue_id,
++        IssueComment.workspace_id == issue.workspace_id,
++        IssueComment.deleted_at.is_(None),
++    )
++    active_comment_count = int((await session.execute(active_comments_stmt)).scalar_one() or 0)
++    comment_count = max(int(priv_res[3]), active_comment_count)
++
+     ws = await session.get(Workspace, issue.workspace_id)
+     retention_days = (
+         ws.trash_retention_days
+@@ -167,10 +180,10 @@ async def compute_blast_radius(
+     inbound_links_flagged = len(inbound_link_ids)
+     outbound_links = len(outbound_link_ids)
+ 
+-    sub_plural = "s" if sub_issues_unparented != 1 else ""
+-    in_plural = "s" if inbound_links_flagged != 1 else ""
+-    sub_part = f"{sub_issues_unparented} sub-issue{sub_plural} unparented"
+-    in_part = f"{inbound_links_flagged} inbound object_link{in_plural} flagged"
++    sub_noun = "child work item" if sub_issues_unparented == 1 else "child work items"
++    in_noun = "inbound link" if inbound_links_flagged == 1 else "inbound links"
++    sub_part = f"{sub_issues_unparented} {sub_noun} unparented"
++    in_part = f"{inbound_links_flagged} {in_noun} will be flagged"
+     summary_text = f"{sub_part}, {in_part}"
+ 
+     return BlastRadius(
+diff --git a/kanban/tests/api/test_issue_delete.py b/kanban/tests/api/test_issue_delete.py
+index 247569144..3e2703e21 100644
+--- a/kanban/tests/api/test_issue_delete.py
++++ b/kanban/tests/api/test_issue_delete.py
+@@ -136,7 +136,10 @@ async def test_case_1_positive_delete_preview_and_soft_trash(  # noqa: PLR0915
+     assert preview_data["sub_issues_unparented"] == 2
+     assert preview_data["inbound_links_flagged"] == 3
+     assert preview_data["outbound_links"] == 0
+-    assert preview_data["summary_text"] == "2 sub-issues unparented, 3 inbound object_links flagged"
++    assert (
++        preview_data["summary_text"]
++        == "2 child work items unparented, 3 inbound links will be flagged"
++    )
+     blast_hash = preview_data["blast_hash"]
+     assert len(blast_hash) == 64
+     assert preview_data["retention_days"] == 30
+diff --git a/kanban/tests/issues/test_issue_delete_blast_radius.py b/kanban/tests/issues/test_issue_delete_blast_radius.py
+new file mode 100644
+index 000000000..c3cdff2ce
+--- /dev/null
++++ b/kanban/tests/issues/test_issue_delete_blast_radius.py
+@@ -0,0 +1,245 @@
++"""KAN-927: Issue delete blast radius comment parity and humanized summary_text tests."""
++
++from __future__ import annotations
++
++import uuid
++from typing import TYPE_CHECKING
++
++import pytest
++
++from database.models import LinkKind, ObjectKind, ObjectLink
++from kanban.tests.security.helpers import add_role_binding, rebuild_era
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++async def _make_link(  # noqa: PLR0913, PLR0917
++    seed: AsyncSession,
++    ws_id: uuid.UUID,
++    source_id: uuid.UUID,
++    source_key: str,
++    target_id: uuid.UUID,
++    target_key: str,
++    creator_id: uuid.UUID,
++    link_type: LinkKind = LinkKind.RELATES_TO,
++) -> uuid.UUID:
++    """Create an ACTIVE link row directly in the seed session."""
++    link_id = uuid.uuid4()
++    seed.add(
++        ObjectLink(
++            id=link_id,
++            workspace_id=ws_id,
++            source_id=source_id,
++            source_type=ObjectKind.ISSUE,
++            target_id=target_id,
++            target_type=ObjectKind.ISSUE,
++            link_type=link_type,
++            link_state="ACTIVE",
++            source_key_snapshot=source_key,
++            target_key_snapshot=target_key,
++            created_by_id=creator_id,
++        )
++    )
++    await seed.commit()
++    return link_id
++
++
++async def test_kan927_comment_count_parity_and_singular_humanized_copy(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Delete preview matches Activity comments count and avoids object_links jargon."""
++    admin = await make_user("k927_admin", workspace_role="WORKSPACE_ADMIN")
++    await make_project("K927A", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    client = as_principal(admin)
++
++    parent_resp = await client.post(
++        "/api/v1/projects/K927A/issues",
++        json={"summary": "Parent work item", "description_markdown": "Desc"},
++    )
++    assert parent_resp.status_code == 201
++    parent_key = parent_resp.json()["key"]
++    parent_id = uuid.UUID(parent_resp.json()["id"])
++
++    child_resp = await client.post(
++        "/api/v1/projects/K927A/issues",
++        json={"summary": "Single child item", "parent": parent_key},
++    )
++    assert child_resp.status_code == 201
++
++    other_resp = await client.post(
++        "/api/v1/projects/K927A/issues",
++        json={"summary": "Inbound source item"},
++    )
++    assert other_resp.status_code == 201
++    await _make_link(
++        seed=api_env.seed,
++        ws_id=api_env.workspace_id,
++        source_id=uuid.UUID(other_resp.json()["id"]),
++        source_key=other_resp.json()["key"],
++        target_id=parent_id,
++        target_key=parent_key,
++        creator_id=admin.id,
++    )
++
++    comment_resp = await client.post(
++        f"/api/v1/issues/{parent_key}/comments",
++        json={"body_markdown": "First active comment"},
++    )
++    assert comment_resp.status_code == 201
++
++    activity_resp = await client.get(f"/api/v1/issues/{parent_key}/activity?tab=comments")
++    assert activity_resp.status_code == 200
++    activity_comment_count = activity_resp.json()["counts"]["comments"]
++    assert activity_comment_count == 1
++
++    preview_resp = await client.get(f"/api/v1/issues/{parent_key}/delete-preview")
++    assert preview_resp.status_code == 200
++    preview = preview_resp.json()
++    assert preview["comments"] == 1
++    assert preview["comments"] == activity_comment_count
++    assert preview["sub_issues_unparented"] == 1
++    assert preview["inbound_links_flagged"] == 1
++    assert preview["summary_text"] == "1 child work item unparented, 1 inbound link will be flagged"
++    assert "object_link" not in preview["summary_text"]
++    assert "sub-issue" not in preview["summary_text"]
++
++
++async def test_kan927_edited_and_deleted_comments_do_not_double_count(
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Editing a comment keeps count at 1; deleting it drops count to 0 and rotates blast_hash."""
++    admin = await make_user("k927_edit_admin", workspace_role="WORKSPACE_ADMIN")
++    await make_project("K927B", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    client = as_principal(admin)
++
++    issue_resp = await client.post(
++        "/api/v1/projects/K927B/issues",
++        json={"summary": "Comment lifecycle item"},
++    )
++    assert issue_resp.status_code == 201
++    issue_key = issue_resp.json()["key"]
++
++    before_preview = (await client.get(f"/api/v1/issues/{issue_key}/delete-preview")).json()
++    assert before_preview["comments"] == 0
++    assert (
++        before_preview["summary_text"]
++        == "0 child work items unparented, 0 inbound links will be flagged"
++    )
++
++    c1_resp = await client.post(
++        f"/api/v1/issues/{issue_key}/comments",
++        json={"body_markdown": "Initial comment"},
++    )
++    assert c1_resp.status_code == 201
++    c1_id = c1_resp.json()["id"]
++    c1_etag = c1_resp.headers["ETag"]
++
++    after_create = (await client.get(f"/api/v1/issues/{issue_key}/delete-preview")).json()
++    assert after_create["comments"] == 1
++    assert after_create["blast_hash"] != before_preview["blast_hash"]
++
++    edit_resp = await client.patch(
++        f"/api/v1/comments/{c1_id}",
++        headers={"If-Match": c1_etag},
++        json={"body_markdown": "Edited comment body"},
++    )
++    assert edit_resp.status_code == 200
++
++    after_edit = (await client.get(f"/api/v1/issues/{issue_key}/delete-preview")).json()
++    assert after_edit["comments"] == 1
++    assert after_edit["blast_hash"] == after_create["blast_hash"]
++
++    del_resp = await client.delete(f"/api/v1/comments/{c1_id}")
++    assert del_resp.status_code in (200, 204)
++
++    after_delete = (await client.get(f"/api/v1/issues/{issue_key}/delete-preview")).json()
++    assert after_delete["comments"] == 0
++    assert after_delete["blast_hash"] == before_preview["blast_hash"]
++
++
++async def test_kan927_rls_non_superuser_comment_count_and_plural_summary(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Under non-superuser kanban_app RLS, delete preview counts active comments accurately."""
++    admin = await make_user("k927_rls_admin", workspace_role="WORKSPACE_ADMIN")
++    deleter = await make_user("k927_rls_deleter")
++    proj_id = await make_project("K927C", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++
++    await add_role_binding(
++        api_env.seed,
++        api_env.workspace_id,
++        deleter.id,
++        role="PROJECT_ADMIN",
++        scope_type="project",
++        project_id=proj_id,
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    admin_client = as_principal(admin)
++    parent_resp = await admin_client.post(
++        "/api/v1/projects/K927C/issues",
++        json={"summary": "RLS parent"},
++    )
++    assert parent_resp.status_code == 201
++    parent_key = parent_resp.json()["key"]
++    parent_id = uuid.UUID(parent_resp.json()["id"])
++
++    for idx in range(2):
++        r_child = await admin_client.post(
++            "/api/v1/projects/K927C/issues",
++            json={"summary": f"Child {idx + 1}", "parent": parent_key},
++        )
++        assert r_child.status_code == 201
++
++    for idx in range(2):
++        r_in = await admin_client.post(
++            "/api/v1/projects/K927C/issues",
++            json={"summary": f"Inbound {idx + 1}"},
++        )
++        assert r_in.status_code == 201
++        await _make_link(
++            seed=api_env.seed,
++            ws_id=api_env.workspace_id,
++            source_id=uuid.UUID(r_in.json()["id"]),
++            source_key=r_in.json()["key"],
++            target_id=parent_id,
++            target_key=parent_key,
++            creator_id=admin.id,
++        )
++
++    for idx in range(2):
++        r_comment = await admin_client.post(
++            f"/api/v1/issues/{parent_key}/comments",
++            json={"body_markdown": f"Active comment {idx + 1}"},
++        )
++        assert r_comment.status_code == 201
++
++    deleter_client = as_principal(deleter)
++    preview_resp = await deleter_client.get(f"/api/v1/issues/{parent_key}/delete-preview")
++    assert preview_resp.status_code == 200
++    preview = preview_resp.json()
++    assert preview["comments"] == 2
++    assert preview["sub_issues_unparented"] == 2
++    assert preview["inbound_links_flagged"] == 2
++    assert (
++        preview["summary_text"] == "2 child work items unparented, 2 inbound links will be flagged"
++    )
++    assert "object_link" not in preview["summary_text"]
++    assert "sub-issue" not in preview["summary_text"]
+diff --git a/kanban/web/e2e/drawer/overflow-actions.spec.ts b/kanban/web/e2e/drawer/overflow-actions.spec.ts
+index 3b9e09d8a..1a97fc568 100644
+--- a/kanban/web/e2e/drawer/overflow-actions.spec.ts
++++ b/kanban/web/e2e/drawer/overflow-actions.spec.ts
+@@ -373,18 +373,20 @@ test.describe('Ticket Header & Overflow Actions E2E & Visual Proofs (KB-P3-43)',
+ 
+     // Blast radius summary counts
+     const summaryText = page.locator('[data-testid="blast-radius-summary-text"]');
+-    await expect(summaryText).toContainText('2 sub-issues unparented, 3 inbound object_links flagged');
++    await expect(summaryText).toContainText(
++      '2 child work items unparented, 3 inbound links will be flagged',
++    );
+ 
+     // Soft-trash retention notice
+     const retentionNotice = page.locator('[data-testid="soft-trash-retention-notice"]');
+     await expect(retentionNotice).toHaveText(
+-      'Moved to trash for 30 days before permanent audited purge.',
++      'Items stay in Trash for 30 days before permanent audited purge.',
+     );
+ 
+     // Destructive confirm button
+     const confirmBtn = page.locator('[data-testid="confirm-delete-btn"]');
+     await expect(confirmBtn).toBeVisible();
+-    await expect(confirmBtn).toContainText('Move KAN-142 to trash');
++    await expect(confirmBtn).toContainText('Move KAN-142 to Trash');
+ 
+     await annotatedScreenshot(page, testInfo, {
+       name: '05-delete-blast-radius-modal',
+diff --git a/kanban/web/e2e/fixtures/delete-preview-kan-142.json b/kanban/web/e2e/fixtures/delete-preview-kan-142.json
+index 0ec66a90c..481b856a8 100644
+--- a/kanban/web/e2e/fixtures/delete-preview-kan-142.json
++++ b/kanban/web/e2e/fixtures/delete-preview-kan-142.json
+@@ -5,7 +5,7 @@
+   "outbound_links": 1,
+   "comments": 5,
+   "attachments": 2,
+-  "summary_text": "2 sub-issues unparented, 3 inbound object_links flagged",
++  "summary_text": "2 child work items unparented, 3 inbound links will be flagged",
+   "blast_hash": "5e1c000000000000000000000000000000000000000000000000000000000001",
+   "retention_days": 30
+ }
+diff --git a/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx b/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx
+index 5b1c0329c..d09894dd0 100644
+--- a/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx
++++ b/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx
+@@ -56,7 +56,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+       outbound_links: 1,
+       comments: 5,
+       attachments: 2,
+-      summary_text: '2 sub-issues unparented, 3 inbound object_links flagged',
++      summary_text: '2 child work items unparented, 3 inbound links will be flagged',
+       blast_hash: '5e1c000000000000000000000000000000000000000000000000000000000001',
+       retention_days: 30,
+     });
+@@ -71,10 +71,13 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+     renderComponent({ open: true, onClose });
+ 
+     const summaryText = await screen.findByTestId('blast-radius-summary-text');
+-    expect(summaryText.textContent).toContain('2 sub-issues unparented, 3 inbound object_links flagged');
++    expect(summaryText.textContent).toContain(
++      '2 child work items unparented, 3 inbound links will be flagged',
++    );
++    expect(summaryText.textContent).not.toContain('object_link');
+ 
+     expect(screen.getByTestId('soft-trash-retention-notice').textContent).toContain(
+-      'Moved to trash for 30 days before permanent audited purge.',
++      'Items stay in Trash for 30 days before permanent audited purge.',
+     );
+ 
+     const deleteBtn = screen.getByTestId('confirm-delete-btn');
+@@ -86,7 +89,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+         '5e1c000000000000000000000000000000000000000000000000000000000001',
+       );
+       expect(announceSpy).toHaveBeenCalledWith(
+-        'KAN-142 moved to trash (restorable for 30 days)',
++        'KAN-142 moved to Trash (restorable for 30 days)',
+       );
+       expect(onClose).toHaveBeenCalled();
+     });
+@@ -100,7 +103,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+       outbound_links: 1,
+       comments: 5,
+       attachments: 2,
+-      summary_text: '2 sub-issues unparented, 3 inbound object_links flagged',
++      summary_text: '2 child work items unparented, 3 inbound links will be flagged',
+       blast_hash: 'hash-initial',
+       retention_days: 30,
+     });
+@@ -112,7 +115,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+       outbound_links: 1,
+       comments: 5,
+       attachments: 2,
+-      summary_text: '2 sub-issues unparented, 4 inbound object_links flagged',
++      summary_text: '2 child work items unparented, 4 inbound links will be flagged',
+       blast_hash: 'hash-updated',
+       retention_days: 30,
+     };
+@@ -145,7 +148,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+         'Blast radius changed since you opened this dialog. Review the updated counts and confirm again.',
+       );
+       expect(screen.getByTestId('blast-radius-summary-text').textContent).toContain(
+-        '4 inbound object_links flagged',
++        '4 inbound links will be flagged',
+       );
+       expect(onClose).not.toHaveBeenCalled();
+     });
+@@ -167,7 +170,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+       outbound_links: 0,
+       comments: 0,
+       attachments: 0,
+-      summary_text: '0 sub-issues unparented, 0 inbound object_links flagged',
++      summary_text: '0 child work items unparented, 0 inbound links will be flagged',
+       blast_hash: 'hash-full',
+       retention_days: 14,
+     });
+@@ -234,7 +237,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+       outbound_links: 0,
+       comments: 0,
+       attachments: 0,
+-      summary_text: '0 sub-issues unparented, 0 inbound object_links flagged',
++      summary_text: '0 child work items unparented, 0 inbound links will be flagged',
+       blast_hash: 'hash-0',
+       retention_days: 30,
+     });
+@@ -269,7 +272,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+       outbound_links: 0,
+       comments: 0,
+       attachments: 0,
+-      summary_text: '1 sub-issue unparented',
++      summary_text: '1 child work item unparented, 1 inbound link will be flagged',
+       blast_hash: 'hash-test',
+       retention_days: 14,
+     });
+@@ -289,7 +292,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+     fireEvent.click(deleteBtn);
+ 
+     await waitFor(() => {
+-      expect(deleteBtn.textContent).toBe('Moving to trash...');
++      expect(deleteBtn.textContent).toBe('Moving to Trash...');
+       expect((deleteBtn as HTMLButtonElement).disabled).toBe(true);
+     });
+ 
+@@ -391,7 +394,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+ 
+     await waitFor(() => {
+       expect(screen.getByTestId('blast-radius-summary-text').textContent).toContain(
+-        '9 sub-issues unparented, 8 inbound object_links flagged',
++        '9 child work items unparented, 8 inbound links will be flagged',
+       );
+     });
+   });
+@@ -424,14 +427,157 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+     });
+   });
+ 
+-  it('renders loading state when preview is loading', () => {
++  it('renders Counting... loading state instead of 0 comments when preview is loading', () => {
+     vi.spyOn(actionsApi, 'fetchDeletePreview').mockReturnValue(new Promise<never>(() => {
+       // Intentionally pending
+     }));
+     const onClose = vi.fn();
+     renderComponent({ open: true, onClose });
+ 
+-    expect(screen.getByText('Calculating blast radius...')).toBeDefined();
++    expect(screen.getByTestId('blast-radius-loading').textContent).toBe('Counting...');
++    expect(screen.queryByText('0 comments')).toBeNull();
++    expect(screen.queryByText(/0 child work items/)).toBeNull();
++    // Rendered via portal directly under document.body above sticky topbar
++    expect(screen.getByTestId('delete-blast-backdrop').parentElement).toBe(document.body);
++  });
++
++  it('clears cached preview on reopen (gcTime: 0) and shows Counting... instead of stale counts', async () => {
++    const fetchSpy = vi
++      .spyOn(actionsApi, 'fetchDeletePreview')
++      .mockResolvedValueOnce({
++        issue_key: 'KAN-142',
++        sub_issues_unparented: 2,
++        inbound_links_flagged: 3,
++        outbound_links: 1,
++        comments: 4,
++        attachments: 0,
++        summary_text: '2 child work items unparented, 3 inbound links will be flagged',
++        blast_hash: 'hash-first-open',
++        retention_days: 30,
++      })
++      .mockImplementationOnce(
++        () =>
++          new Promise<never>(() => {
++            // Keep second open pending
++          }),
++      );
++
++    const queryClient = new QueryClient({
++      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
++    });
++    const onClose = vi.fn();
++    const { rerender } = render(
++      <QueryClientProvider client={queryClient}>
++        <MemoryRouter initialEntries={['/projects/KAN?peek=KAN-142']}>
++          <DeleteBlastRadiusModal issue={mockIssue} open={true} onClose={onClose} />
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    expect((await screen.findByTestId('blast-radius-summary-text')).textContent).toContain(
++      '2 child work items unparented, 3 inbound links will be flagged',
++    );
++    expect(fetchSpy).toHaveBeenCalledTimes(1);
++
++    rerender(
++      <QueryClientProvider client={queryClient}>
++        <MemoryRouter initialEntries={['/projects/KAN?peek=KAN-142']}>
++          <DeleteBlastRadiusModal issue={mockIssue} open={false} onClose={onClose} />
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++    rerender(
++      <QueryClientProvider client={queryClient}>
++        <MemoryRouter initialEntries={['/projects/KAN?peek=KAN-142']}>
++          <DeleteBlastRadiusModal issue={mockIssue} open={true} onClose={onClose} />
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('blast-radius-loading').textContent).toBe('Counting...');
++    });
++    expect(screen.queryByText(/4 comments/)).toBeNull();
++    expect(fetchSpy).toHaveBeenCalledTimes(2);
++  });
++
++  it('renders Counts unavailable instead of 0 fallback when preview request fails', async () => {
++    vi.spyOn(actionsApi, 'fetchDeletePreview').mockRejectedValue(new Error('network error'));
++    const onClose = vi.fn();
++    renderComponent({ open: true, onClose });
++
++    await waitFor(() => {
++      expect(screen.getByTestId('blast-radius-loading').textContent).toBe('Counts unavailable');
++    });
++    expect(screen.queryByText('0 comments')).toBeNull();
++  });
++
++  it('uses singular grammar for 1 comment, 1 child work item, 1 inbound/outbound link, and 1 attachment with zero DB jargon', async () => {
++    vi.spyOn(actionsApi, 'fetchDeletePreview').mockResolvedValue({
++      issue_key: 'KAN-142',
++      sub_issues_unparented: 1,
++      inbound_links_flagged: 1,
++      outbound_links: 1,
++      comments: 1,
++      attachments: 1,
++      summary_text: '1 child work item unparented, 1 inbound link will be flagged',
++      blast_hash: 'hash-singular',
++      retention_days: 30,
++    });
++    const onClose = vi.fn();
++    renderComponent({ open: true, onClose });
++
++    const summary = await screen.findByTestId('blast-radius-summary-text');
++    expect(summary.textContent).toBe(
++      '1 child work item unparented, 1 inbound link will be flagged',
++    );
++
++    const modal = screen.getByTestId('delete-blast-radius-modal');
++    expect(modal.textContent).toContain('1 outbound link');
++    expect(modal.textContent).not.toContain('1 outbound links');
++    expect(modal.textContent).toContain('1 comment');
++    expect(modal.textContent).not.toContain('1 comments');
++    expect(modal.textContent).toContain('1 attachment');
++    expect(modal.textContent).not.toContain('1 attachments');
++    expect(modal.textContent).not.toContain('object_link');
++    expect(modal.textContent).not.toContain('sub-issue');
++  });
++
++  it('renders consistent Trash casing and [Cancel] [Move <KEY> to Trash] button order for multi-item blast radius', async () => {
++    vi.spyOn(actionsApi, 'fetchDeletePreview').mockResolvedValue({
++      issue_key: 'KAN-142',
++      sub_issues_unparented: 2,
++      inbound_links_flagged: 2,
++      outbound_links: 3,
++      comments: 2,
++      attachments: 0,
++      summary_text: '2 child work items unparented, 2 inbound links will be flagged',
++      blast_hash: 'hash-edge-casing',
++      retention_days: 30,
++    });
++    const onClose = vi.fn();
++    renderComponent({ open: true, onClose });
++
++    await screen.findByTestId('blast-radius-summary-text');
++
++    expect(screen.getByRole('heading', { name: 'Move KAN-142 to Trash?' })).toBeDefined();
++    expect(screen.getByTestId('soft-trash-retention-notice').textContent).toBe(
++      'Items stay in Trash for 30 days before permanent audited purge.',
++    );
++
++    const modal = screen.getByTestId('delete-blast-radius-modal');
++    expect(modal.textContent).toContain('2 child work items unparented, 2 inbound links will be flagged');
++    expect(modal.textContent).toContain('3 outbound links');
++    expect(modal.textContent).toContain('0 attachments');
++    expect(modal.textContent).not.toContain('object_link');
++
++    const actions = modal.querySelector('.modal-actions');
++    expect(actions).not.toBeNull();
++    const buttons = Array.from(actions?.querySelectorAll('button') ?? []);
++    expect(buttons.map((b) => b.textContent.trim())).toEqual([
++      'Cancel',
++      'Move KAN-142 to Trash',
++    ]);
+   });
+ 
+   describe('KAN-491 FieldHelpHint and close button standardization', () => {
+@@ -475,17 +621,17 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+       const hintTrigger = screen.getByTestId('soft-trash-help-hint');
+       expect(hintTrigger).toBeDefined();
+       expect(hintTrigger.getAttribute('aria-label')).toBe(
+-        'Learn about soft-trash retention and permanent cryptographic purge',
++        'Learn about Trash retention and permanent cryptographic purge',
+       );
+ 
+       fireEvent.click(hintTrigger);
+ 
+       await waitFor(() => {
+-        expect(screen.getByText('Soft-Trash Retention & Purge Policy')).toBeDefined();
++        expect(screen.getByText('Trash Retention & Purge Policy')).toBeDefined();
+         expect(
+-          screen.getByText(/Items moved to trash remain restorable by workspace administrators during the 30-day retention window/i),
++          screen.getByText(/Items moved to Trash remain restorable by workspace administrators during the 30-day retention window/i),
+         ).toBeDefined();
+-        expect(screen.getByText(/After 30 days, the item and all associated object links undergo a permanent cryptographic purge/i)).toBeDefined();
++        expect(screen.getByText(/After 30 days, the item and all associated links undergo a permanent cryptographic purge/i)).toBeDefined();
+       });
+ 
+       const docLink = screen.getByRole('link', { name: /more info/i });
+@@ -562,7 +708,7 @@ describe('DeleteBlastRadiusModal (KB-P3-43, S7.2 8q)', () => {
+       fireEvent.click(deleteBtn);
+ 
+       await waitFor(() => {
+-        expect(announceSpy).toHaveBeenCalledWith('KAN-142 moved to trash (restorable for 30 days)');
++        expect(announceSpy).toHaveBeenCalledWith('KAN-142 moved to Trash (restorable for 30 days)');
+       });
+       unmount();
+ 
+diff --git a/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.tsx b/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.tsx
+index d8a878fb9..54fd8862d 100644
+--- a/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.tsx
++++ b/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.tsx
+@@ -6,6 +6,7 @@
+  */
+ 
+ import React, { useCallback, useEffect, useState, type JSX } from 'react';
++import { createPortal } from 'react-dom';
+ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+ import { useLocation, useNavigate, useSearchParams } from 'react-router';
+ import { qk } from '../../api/queryKeys';
+@@ -43,19 +44,25 @@ export function DeleteBlastRadiusModal({
+   const [concurrencyAlert, setConcurrencyAlert] = useState<string | null>(null);
+   const [generalError, setGeneralError] = useState<string | null>(null);
+ 
+-  const { data: previewData, isLoading: isPreviewLoading } = useQuery<BlastRadiusResponse>({
++  const {
++    data: previewData,
++    isLoading: isPreviewLoading,
++    isFetching: isPreviewFetching,
++  } = useQuery<BlastRadiusResponse>({
+     queryKey: qk.deletePreview(issue.key),
+     queryFn: () => fetchDeletePreview(issue.key),
+     enabled: open,
+     staleTime: 0, // always fresh
++    gcTime: 0, // never flash stale counts on re-open
+   });
+ 
+   const handleClose = useCallback(() => {
+     setCurrentBlast(null);
+     setConcurrencyAlert(null);
+     setGeneralError(null);
++    queryClient.removeQueries({ queryKey: qk.deletePreview(issue.key) });
+     onClose();
+-  }, [onClose]);
++  }, [onClose, queryClient, issue.key]);
+ 
+   useEffect(() => {
+     if (!open) return;
+@@ -76,7 +83,7 @@ export function DeleteBlastRadiusModal({
+     onSuccess: () => {
+       const activeBlast = currentBlast ?? previewData;
+       const retention = activeBlast?.retention_days ?? 30;
+-      announce(`${issue.key} moved to trash (restorable for ${String(retention)} days)`);
++      announce(`${issue.key} moved to Trash (restorable for ${String(retention)} days)`);
+ 
+       void queryClient.invalidateQueries({ queryKey: qk.project(issue.project_key) });
+       handleClose();
+@@ -143,19 +150,14 @@ export function DeleteBlastRadiusModal({
+   const blast = currentBlast ?? previewData;
+   const blastHash = blast?.blast_hash ?? '';
+   const retentionDays = blast?.retention_days ?? 30;
+-
+-  const subIssuesCount = blast ? blast.sub_issues_unparented : 0;
+-  const inboundCount = blast ? blast.inbound_links_flagged : 0;
+-  const outboundCount = blast ? blast.outbound_links : 0;
+-  const commentsCount = blast ? blast.comments : 0;
+-  const attachmentsCount = blast ? blast.attachments : 0;
++  const isCounting = !blast || (isPreviewFetching && !currentBlast);
+ 
+   function handleConfirmDelete(e: React.SyntheticEvent): void {
+     e.preventDefault();
+     deleteMutation.mutate(blastHash);
+   }
+ 
+-  return (
++  const modalContent = (
+     <div className="modal-backdrop" data-testid="delete-blast-backdrop" {...backdropDismissProps}>
+       <div
+         className="modal-card blast-radius-modal"
+@@ -195,20 +197,34 @@ export function DeleteBlastRadiusModal({
+         )}
+ 
+         <div className="blast-radius-summary">
+-          {isPreviewLoading && !blast ? (
+-            <div className="copy-notice">Calculating blast radius...</div>
++          {isCounting ? (
++            <div className="copy-notice" data-testid="blast-radius-loading">
++              {isPreviewLoading || isPreviewFetching ? 'Counting...' : 'Counts unavailable'}
++            </div>
+           ) : (
+             <>
+               <div className="blast-radius-text" data-testid="blast-radius-summary-text">
+-                {subIssuesCount} sub-issues unparented,{' '}
+-                {inboundCount} inbound object_links flagged
++                {blast.sub_issues_unparented}{' '}
++                {blast.sub_issues_unparented === 1 ? 'child work item' : 'child work items'}{' '}
++                unparented,{' '}
++                {blast.inbound_links_flagged}{' '}
++                {blast.inbound_links_flagged === 1 ? 'inbound link' : 'inbound links'}{' '}
++                will be flagged
+               </div>
+               <div className="blast-radius-counts">
+-                <span>{outboundCount} outbound links</span>
++                <span>
++                  {blast.outbound_links}{' '}
++                  {blast.outbound_links === 1 ? 'outbound link' : 'outbound links'}
++                </span>
+                 <span>•</span>
+-                <span>{commentsCount} comments</span>
++                <span>
++                  {blast.comments} {blast.comments === 1 ? 'comment' : 'comments'}
++                </span>
+                 <span>•</span>
+-                <span>{attachmentsCount} attachments</span>
++                <span>
++                  {blast.attachments}{' '}
++                  {blast.attachments === 1 ? 'attachment' : 'attachments'}
++                </span>
+               </div>
+             </>
+           )}
+@@ -216,15 +232,15 @@ export function DeleteBlastRadiusModal({
+ 
+         <div className="soft-trash-notice-row">
+           <p className="soft-trash-notice" data-testid="soft-trash-retention-notice">
+-            Moved to trash for {retentionDays} days before permanent audited purge.
++            Items stay in Trash for {retentionDays} days before permanent audited purge.
+           </p>
+           <FieldHelpHint
+-            title="Soft-Trash Retention & Purge Policy"
+-            summary={`Items moved to trash remain restorable by workspace administrators during the ${String(retentionDays)}-day retention window. After ${String(retentionDays)} days, the item and all associated object links undergo a permanent cryptographic purge.`}
++            title="Trash Retention & Purge Policy"
++            summary={`Items moved to Trash remain restorable by workspace administrators during the ${String(retentionDays)}-day retention window. After ${String(retentionDays)} days, the item and all associated links undergo a permanent cryptographic purge.`}
+             defaultValue={`${String(retentionDays)} days`}
+             docHref="/docs/ticket-screen-and-work-item-features#blast-radius-deletion-warning-modal"
+             testId="soft-trash-help-hint"
+-            ariaLabel="Learn about soft-trash retention and permanent cryptographic purge"
++            ariaLabel="Learn about Trash retention and permanent cryptographic purge"
+           />
+         </div>
+ 
+@@ -241,13 +257,17 @@ export function DeleteBlastRadiusModal({
+             type="button"
+             className="btn-danger"
+             onClick={handleConfirmDelete}
+-            disabled={isPreviewLoading || !blastHash || deleteMutation.isPending}
++            disabled={
++              isPreviewLoading || isPreviewFetching || !blastHash || deleteMutation.isPending
++            }
+             data-testid="confirm-delete-btn"
+           >
+-            {deleteMutation.isPending ? 'Moving to trash...' : `Move ${issue.key} to trash`}
++            {deleteMutation.isPending ? 'Moving to Trash...' : `Move ${issue.key} to Trash`}
+           </button>
+         </div>
+       </div>
+     </div>
+   );
++
++  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
+ }
+diff --git a/kanban/web/src/features/drawer-actions/drawerActions.css b/kanban/web/src/features/drawer-actions/drawerActions.css
+index ff90f8b1d..cc1bf420b 100644
+--- a/kanban/web/src/features/drawer-actions/drawerActions.css
++++ b/kanban/web/src/features/drawer-actions/drawerActions.css
+@@ -365,7 +365,7 @@
+   display: flex;
+   align-items: center;
+   justify-content: center;
+-  z-index: 100;
++  z-index: 1200;
+   padding: var(--space-4, 16px);
+ }
+ 
