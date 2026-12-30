@@ -117,7 +117,13 @@ FORBIDDEN_PLACEHOLDER_PHRASES: Final[tuple[str, ...]] = (
 SECRET_PATH_PATTERNS: Final[tuple[str, ...]] = (
     ".env",
     ".env.*",
+    ".env_*",
+    ".env-*",
+    ".envrc",
     "*.env",
+    ".direnv",
+    ".direnv/*",
+    "*/.direnv/*",
     "*.pem",
     "*.key",
     "*.p12",
@@ -712,7 +718,11 @@ def _verify_collected_regular_entry(
         if is_secret_repo_path(repo_rel):
             msg = f"Secret repository path refused inside packet: {repo_rel}"
             raise QAPacketContainmentError(CODE_SECRET_PATH_DENIED, msg)
-    return resolved_entry.relative_to(resolved_packet_dir).as_posix(), resolved_entry
+    packet_rel = resolved_entry.relative_to(resolved_packet_dir).as_posix()
+    if is_secret_repo_path(packet_rel):
+        msg = f"Secret file rejected inside packet: {packet_rel}"
+        raise QAPacketContainmentError(CODE_SECRET_PATH_DENIED, msg)
+    return packet_rel, resolved_entry
 
 
 def collect_packet_files(
@@ -743,6 +753,10 @@ def collect_packet_files(
                 msg = f"Symlink refused inside packet directory: {entry_path}"
                 raise QAPacketContainmentError(CODE_SYMLINK_ESCAPE, msg)
             if stat.S_ISDIR(st.st_mode):
+                dir_rel = entry_path.relative_to(resolved_packet_dir).as_posix()
+                if is_secret_repo_path(dir_rel):
+                    msg = f"Secret directory rejected inside packet: {dir_rel}"
+                    raise QAPacketContainmentError(CODE_SECRET_PATH_DENIED, msg)
                 _walk(entry_path)
                 continue
             if not stat.S_ISREG(st.st_mode):
