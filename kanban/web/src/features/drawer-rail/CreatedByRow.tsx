@@ -10,15 +10,43 @@ export interface CreatedByRowProps {
   onOverrideCreator: (payload: { created_by: string; reason: string }) => Promise<void>;
 }
 
-function formatPrincipal(p?: CreatorSummary | string | null): string {
+function normalizeHandle(raw: string): string {
+  return raw.trim().replace(/^@+/, '');
+}
+
+function isAgentPrincipal(p?: CreatorSummary | string | null): boolean {
+  if (!p || typeof p === 'string') return false;
+  const candidate = p as CreatorSummary & { type?: string; is_agent?: boolean };
+  return candidate.type === 'AGENT' || candidate.is_agent === true;
+}
+
+function formatPrincipalHandle(p?: CreatorSummary | string | null): string {
   if (!p) return 'Unknown';
   if (typeof p === 'string') {
-    return p.startsWith('@') ? p : `@${p}`;
+    const clean = normalizeHandle(p);
+    return clean ? `@${clean}` : 'Unknown';
   }
   if (p.redacted) {
     return p.label ?? '1 External Collaborator';
   }
-  return p.handle ? `@${p.handle}` : 'Unknown';
+  const clean = p.handle ? normalizeHandle(p.handle) : '';
+  return clean ? `@${clean}` : 'Unknown';
+}
+
+function formatPrincipal(p?: CreatorSummary | string | null): string {
+  if (!p) return 'Unknown';
+  if (typeof p === 'string') {
+    const clean = normalizeHandle(p);
+    return clean ? `@${clean}` : 'Unknown';
+  }
+  if (p.redacted) {
+    return p.label ?? '1 External Collaborator';
+  }
+  if (isAgentPrincipal(p) && p.display_name?.trim()) {
+    return p.display_name.trim();
+  }
+  const clean = p.handle ? normalizeHandle(p.handle) : '';
+  return clean ? `@${clean}` : 'Unknown';
 }
 
 export function CreatedByRow({
@@ -36,6 +64,11 @@ export function CreatedByRow({
   const isOverridden = prov?.overridden ?? false;
 
   const currentCreatorStr = formatPrincipal(prov?.created_by);
+  const currentCreatorHandle = formatPrincipalHandle(prov?.created_by);
+  const currentCreatorTooltip =
+    isAgentPrincipal(prov?.created_by) && currentCreatorHandle !== 'Unknown' && currentCreatorHandle !== currentCreatorStr
+      ? `${currentCreatorStr} (${currentCreatorHandle})`
+      : undefined;
   const origCreatorStr = formatPrincipal(prov?.original_created_by ?? prov?.created_by);
   const modifierStr = formatPrincipal(prov?.creator_modified_by);
   const modifiedAt = prov?.creator_modified_at ?? '';
@@ -47,7 +80,7 @@ export function CreatedByRow({
 
   const handleSubmit = async (e: React.SyntheticEvent): Promise<void> => {
     e.preventDefault();
-    const trimmedUser = newCreator.trim().replace(/^@/, '');
+    const trimmedUser = normalizeHandle(newCreator);
     const trimmedReason = reason.trim();
 
     if (!trimmedUser) {
@@ -94,18 +127,26 @@ export function CreatedByRow({
       <div className="prop-row__value">
         <div className="creator-row__container">
           {prov?.created_by && typeof prov.created_by === 'object' ? (
-            <UserAvatar
-              size="sm"
-              avatarUrl={(prov.created_by as { avatar_url?: string | null }).avatar_url}
-              displayName={(prov.created_by as { display_name?: string | null }).display_name}
-              handle={prov.created_by.handle}
-              principalId={prov.created_by.id}
-              redacted={prov.created_by.redacted}
-            />
+            isAgentPrincipal(prov.created_by) ? (
+              <EmojiHint kind="agent" label={currentCreatorTooltip ?? 'Autonomous agent'} />
+            ) : (
+              <UserAvatar
+                size="sm"
+                avatarUrl={(prov.created_by as { avatar_url?: string | null }).avatar_url}
+                displayName={(prov.created_by as { display_name?: string | null }).display_name}
+                handle={prov.created_by.handle ? normalizeHandle(prov.created_by.handle) || undefined : undefined}
+                principalId={prov.created_by.id}
+                redacted={prov.created_by.redacted}
+              />
+            )
           ) : typeof prov?.created_by === 'string' ? (
-            <UserAvatar size="sm" handle={prov.created_by} />
+            <UserAvatar size="sm" handle={normalizeHandle(prov.created_by) || undefined} />
           ) : null}
-          <span className="creator-name" data-testid="creator-handle">
+          <span
+            className="creator-name"
+            data-testid="creator-handle"
+            title={currentCreatorTooltip}
+          >
             {currentCreatorStr}
           </span>
 

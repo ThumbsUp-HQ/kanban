@@ -89,12 +89,27 @@ function getPriorityEmojiKind(priority: BoardPriority | null | undefined): Emoji
   return 'priorityMedium';
 }
 
+function normalizeHandle(raw: string): string {
+  return raw.trim().replace(/^@+/, '');
+}
+
 function getAssigneeLabel(a: BoardAssignee): string {
-  return a.name ?? a.handle ?? 'Agent';
+  const display = a.display_name?.trim();
+  if (display) return display;
+  const name = a.name?.trim();
+  if (name) return name;
+  const cleanHandle = a.handle ? normalizeHandle(a.handle) : '';
+  return cleanHandle ? `@${cleanHandle}` : 'Agent';
 }
 
 function getUserHandle(a: BoardAssignee): string {
-  return a.handle ?? a.display_name ?? a.name ?? 'user';
+  for (const candidate of [a.handle, a.display_name, a.name]) {
+    if (typeof candidate === 'string') {
+      const clean = normalizeHandle(candidate);
+      if (clean) return clean;
+    }
+  }
+  return 'user';
 }
 
 /**
@@ -560,11 +575,19 @@ export function BoardCard({
 
         {issue.assignees?.map((a, idx) => {
           const chipKey = a.id || String(idx);
-          if (a.is_agent) {
+          const isAgent =
+            a.is_agent === true || (a as BoardAssignee & { type?: string }).type === 'AGENT';
+          if (isAgent) {
             const agentName = getAssigneeLabel(a);
+            const cleanHandle = a.handle ? normalizeHandle(a.handle) : '';
+            const normalizedHandle = cleanHandle ? `@${cleanHandle}` : '';
+            const agentTooltip =
+              normalizedHandle && normalizedHandle !== agentName
+                ? `${agentName} (${normalizedHandle})`
+                : agentName;
             return (
-              <span key={chipKey} className="board-card-chip">
-                <EmojiHint kind="agent" label={agentName} />
+              <span key={chipKey} className="board-card-chip" title={agentTooltip}>
+                <EmojiHint kind="agent" label={agentTooltip} />
                 <span>{agentName}</span>
               </span>
             );
@@ -581,16 +604,17 @@ export function BoardCard({
               </span>
             );
           }
+          const userHandle = getUserHandle(a);
           return (
             <span key={chipKey} className="board-card-chip">
               <UserAvatar
                 size="xs"
                 avatarUrl={a.avatar_url}
                 displayName={a.display_name ?? a.name}
-                handle={a.handle}
+                handle={a.handle ? normalizeHandle(a.handle) || undefined : undefined}
                 principalId={a.id}
               />
-              <span>@{getUserHandle(a)}</span>
+              <span>@{userHandle}</span>
             </span>
           );
         })}

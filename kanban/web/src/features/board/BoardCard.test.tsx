@@ -5,7 +5,7 @@ import {
   dropTargetForElements,
 } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 import { BoardCard, getCardDragData, getCardDropData } from './BoardCard.tsx';
-import type { BoardIssue, BoardPriority } from './boardApi.ts';
+import type { BoardAssignee, BoardIssue, BoardPriority } from './boardApi.ts';
 
 function fireAnimationEnd(el: Element, animationName: string, eventType: 'animationend' | 'webkitAnimationEnd' = 'animationend'): void {
   const ev = Object.assign(new Event(eventType, { bubbles: true }), {
@@ -796,6 +796,172 @@ describe('BoardCard Component', () => {
       expect(card.className).toContain('board-card--flipping-forward');
       fireAnimationEnd(card, 'kb-board-card-flip-y', 'webkitAnimationEnd');
       expect(card.className).not.toContain('board-card--flipping-forward');
+    });
+  });
+
+  describe('KAN-926 handle normalization and unified agent display', () => {
+    it('normalizes @alex_rivera, @@double_at, and plain_user handles without double-@ prefix', () => {
+      const normalizedIssue: BoardIssue = {
+        ...baseIssue,
+        key: 'KAN-926',
+        assignees: [
+          { id: 'u-alex', handle: '@alex_rivera' },
+          { id: 'u-double', handle: '@@double_at' },
+          { id: 'u-plain', handle: 'plain_user' },
+          { id: 'u-empty-at', handle: '   @@   ' },
+          { id: 'u-empty-at-name', handle: '   @@   ', display_name: 'Recovered Name' },
+        ],
+      };
+
+      const { container } = render(<BoardCard issue={normalizedIssue} stateGroup="started" />);
+
+      expect(screen.getByText('@alex_rivera')).toBeDefined();
+      expect(screen.getByText('@double_at')).toBeDefined();
+      expect(screen.getByText('@plain_user')).toBeDefined();
+      expect(screen.getByText('@user')).toBeDefined();
+      expect(screen.getByText('@Recovered Name')).toBeDefined();
+      expect(container.textContent).not.toContain('@@');
+    });
+
+    it('renders AGENT display_name with normalized @handle tooltip and zero @@', () => {
+      const agentIssue: BoardIssue = {
+        ...baseIssue,
+        key: 'KAN-926A',
+        assignees: [
+          {
+            id: 'a-qa',
+            is_agent: true,
+            display_name: 'QA Sentinel Bot',
+            handle: '@qasentinelbot',
+          },
+          {
+            id: 'a-only-handle',
+            is_agent: true,
+            handle: '@@bot_only',
+          },
+          {
+            id: 'a-same-handle',
+            is_agent: true,
+            name: '@bot_same',
+            handle: '@bot_same',
+          },
+          {
+            id: 'a-typed-agent',
+            type: 'AGENT',
+            display_name: 'Typed Sentinel',
+            handle: '@@typed_sentinel',
+          } as BoardAssignee,
+        ],
+      };
+
+      const { container } = render(<BoardCard issue={agentIssue} stateGroup="started" />);
+
+      const qaChipText = screen.getByText('QA Sentinel Bot');
+      expect(qaChipText).toBeDefined();
+      expect(qaChipText.closest('.board-card-chip')?.getAttribute('title')).toBe(
+        'QA Sentinel Bot (@qasentinelbot)',
+      );
+      expect(screen.getByText('@bot_only')).toBeDefined();
+      expect(screen.getByText('@bot_same')).toBeDefined();
+      const typedChipText = screen.getByText('Typed Sentinel');
+      expect(typedChipText.closest('.board-card-chip')?.getAttribute('title')).toBe(
+        'Typed Sentinel (@typed_sentinel)',
+      );
+      expect(container.textContent).not.toContain('@@');
+    });
+
+    it('applies valid custom state accent color and supports touch reorder popover actions', () => {
+      const onStateTransition = vi.fn();
+      const onKeyboardMove = vi.fn();
+      const accentedIssue: BoardIssue = {
+        ...baseIssue,
+        state: {
+          id: 'state-started',
+          name: 'In Progress',
+          group: 'started',
+          color_hex: '#12AB34',
+        },
+      };
+
+      render(
+        <BoardCard
+          issue={accentedIssue}
+          stateGroup="started"
+          onStateTransition={onStateTransition}
+          onKeyboardMove={onKeyboardMove}
+          projectStates={[
+            { id: 'state-todo', name: 'To Do', group: 'unstarted', sort_order: 1 },
+            { id: 'state-started', name: 'In Progress', group: 'started', sort_order: 2 },
+          ]}
+        />,
+      );
+
+      const card = screen.getByTestId('board-card-KAN-142');
+      expect(card.style.getPropertyValue('--card-state-accent')).toBe('#12AB34');
+
+      // Open touch popover via quick move button
+      fireEvent.click(screen.getByTestId('board-card-touch-action-KAN-142'));
+      expect(screen.getByTestId('touch-reorder-popover')).toBeDefined();
+
+      // Close via close button
+      fireEvent.click(screen.getByTestId('touch-reorder-close-btn'));
+      expect(screen.queryByTestId('touch-reorder-popover')).toBeNull();
+
+      // Reopen and select a state (triggers onSelectState and onApplyMove)
+      fireEvent.click(screen.getByTestId('board-card-touch-action-KAN-142'));
+      const todoBtn = screen.getByRole('radio', { name: /To Do/i });
+      fireEvent.click(todoBtn);
+      expect(onStateTransition).toHaveBeenCalledWith('KAN-142', 'state-todo');
+      expect(onKeyboardMove).toHaveBeenCalledWith(accentedIssue, 'down');
+
+      // Exercise issue-level aging WIP fields and default projectStates fallback in touch popover
+      const agingIssue: BoardIssue = {
+        ...baseIssue,
+        age_in_current_state_hours: 72,
+        column_p85_age_hours: 24,
+      };
+      render(
+        <BoardCard
+          issue={agingIssue}
+          stateGroup="started"
+          onStateTransition={onStateTransition}
+          onKeyboardMove={onKeyboardMove}
+        />,
+      );
+      expect(screen.getByTestId('aging-wip-KAN-142')).toBeDefined();
+      const touchBtns = screen.getAllByTestId('board-card-touch-action-KAN-142');
+      const secondTouchBtn = touchBtns[1];
+      if (!secondTouchBtn) throw new Error('Missing second touch action button');
+      fireEvent.click(secondTouchBtn);
+      fireEvent.click(screen.getByTestId('touch-rank-top'));
+      fireEvent.click(screen.getByTestId('touch-reorder-apply-btn'));
+      expect(onKeyboardMove).toHaveBeenCalledWith(agingIssue, 'up');
+
+      // Exercise aging warning without hours and state popover fallback branches
+      render(
+        <BoardCard
+          issue={{
+            id: 'iss-bare',
+            key: 'KAN-BARE',
+            summary: 'Bare card',
+            state_id: 'state-started',
+            board_rank: '0000000000000003',
+          }}
+          stateGroup="started"
+          isAgingWarning={true}
+          liveActivity={{
+            sweepSeq: null,
+            sweepPhase: null,
+            tint: 'update',
+            pillLabel: 'Updated',
+            arrived: false,
+            isTtlActive: false,
+          }}
+        />,
+      );
+      expect(screen.getByTestId('aging-wip-KAN-BARE').textContent).toContain('Aging WIP');
+      expect(screen.getByTestId('board-card-live-pill-KAN-BARE').textContent).toBe('Updated');
+      fireEvent.click(screen.getByTestId('board-card-state-btn-KAN-BARE'));
     });
   });
 });
