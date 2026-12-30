@@ -75,11 +75,15 @@ _RE_GITLAB_PIPELINE: Final[re.Pattern[str]] = re.compile(
     r"\Ahttps://gitlab\.com/(?P<path>.+)/-/pipelines/(?P<pipeline_id>\d+)\Z"
 )
 _RE_SCP_REMOTE: Final[re.Pattern[str]] = re.compile(
-    r"^([A-Za-z0-9._-]+)@([A-Za-z0-9.-]+):([A-Za-z0-9._/~-]+)$"
+    r"\A([A-Za-z0-9._-]+)@([A-Za-z0-9.-]+):([A-Za-z0-9._/~-]+)\Z"
 )
-_RE_SAFE_SEGMENT: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._-]+$")
-_RE_COMMIT_SHA: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{7,64}$")
-_RE_B64_URLSAFE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
+_RE_SAFE_SEGMENT: Final[re.Pattern[str]] = re.compile(r"\A[A-Za-z0-9._-]+\Z")
+_RE_COMMIT_SHA: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{7,64}\Z")
+_RE_SLSA_DIGEST: Final[re.Pattern[str]] = re.compile(r"\A(?:[0-9a-f]{7,64}|[0-9a-f]{128})\Z")
+_RE_B64_URLSAFE: Final[re.Pattern[str]] = re.compile(r"\A[A-Za-z0-9_-]+={0,2}\Z")
+_SHA512_HEX_LEN: Final[int] = 128
+_ASCII_CTRL_MAX: Final[int] = 0x20
+_ASCII_DEL: Final[int] = 0x7F
 _SSH_KEY_PREFIXES: Final[tuple[str, ...]] = ("ssh-", "ecdsa-sha2-", "sk-")
 _ECDSA_P384_BITS: Final[int] = 384
 _ECDSA_P521_BITS: Final[int] = 500
@@ -199,7 +203,7 @@ def _extract_repo_identity(repo_url: str) -> _RepoIdentity | None:
     parsed = urllib.parse.urlsplit(normalized)
     scheme = parsed.scheme.lower()
     host = (parsed.hostname or "").strip("[]").strip().lower()
-    if scheme not in ("https", "ssh") or not host:
+    if scheme not in ("https", "ssh") or not host or parsed.query or parsed.fragment:
         return None
     port = _parse_validated_port(
         parsed,
@@ -1168,7 +1172,7 @@ def _extract_fulcio_issuer(cert: x509.Certificate) -> str:
             issuer = payload.decode("utf-8", errors="strict").strip()
         except UnicodeDecodeError:
             continue
-        if issuer and "\x00" not in issuer:
+        if issuer and not any(ord(ch) < _ASCII_CTRL_MAX or ord(ch) == _ASCII_DEL for ch in issuer):
             return issuer
     return ""
 
@@ -1430,10 +1434,14 @@ def _find_matching_subject(
         if not isinstance(digests, dict):
             continue
         for algo, val in digests.items():
-            clean_algo = str(algo).strip().lower()
-            clean_val = str(val).strip().lower()
+            if not isinstance(algo, str) or not isinstance(val, str):
+                continue
+            clean_algo = algo.strip().lower()
+            clean_val = val.strip().lower()
             all_digests.append(f"{clean_algo}:{clean_val}")
             if clean_algo not in _ALLOWED_SLSA_DIGEST_ALGOS:
+                continue
+            if clean_algo == "sha512" and len(clean_val) != _SHA512_HEX_LEN:
                 continue
             if clean_val and clean_val == clean_sha:
                 return s, all_digests
@@ -1605,11 +1613,11 @@ def verify_slsa_provenance(
 ) -> SlsaProvenanceResult:
     """Verify signed DSSE / Sigstore in-toto SLSA v1.0 provenance and digest against head_sha."""
     clean_sha = head_sha.strip().lower()
-    if not _RE_COMMIT_SHA.fullmatch(clean_sha):
+    if not _RE_SLSA_DIGEST.fullmatch(clean_sha):
         return SlsaProvenanceResult(
             verified=False,
             error_code="SLSA_STATEMENT_INVALID",
-            error_detail="head_sha must be a 7-to-64 character hexadecimal commit SHA",
+            error_detail="head_sha must be a 7-to-64 or 128 character hexadecimal digest",
         )
 
     parsed_or_err = _parse_json_envelope(statement_or_envelope)

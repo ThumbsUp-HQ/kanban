@@ -50,7 +50,7 @@ _OID_FULCIO_V1 = x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.1")
 _OID_FULCIO_V2 = x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.8")
 _SHA40 = "a" * 40
 _SHA256 = "b" * 64
-_SHA512 = "c" * 64
+_SHA512 = "c" * 128
 
 
 def _der_utf8(text: str) -> bytes:
@@ -402,6 +402,10 @@ def test_url_regex_anchoring_userinfo_and_port_bounds() -> None:
         assert _resolve_ci_target(bad_url, _SHA40) is None
         assert _extract_repo_identity(bad_url) is None
 
+    # Repo binding URLs with query or fragment must be rejected
+    assert _extract_repo_identity("https://github.com/org/repo.git?ref=main") is None
+    assert _extract_repo_identity("https://github.com/org/repo.git#frag") is None
+
 
 # ---------------------------------------------------------------------------
 # 4. Unverified Rekor integratedTime & strict epoch parser
@@ -493,6 +497,13 @@ def test_der_bounds_and_fulcio_issuer_strictness() -> None:
     _, bad_v1_utf8, _ = _build_leaf(raw_issuer_ext=(_OID_FULCIO_V1, b"\xff\xfe"))
     assert _extract_fulcio_issuer(bad_v1_utf8) == ""
 
+    # ASCII control characters (e.g. ESC, CR, NUL, DEL) inside issuer rejected
+    for ctrl in ("\x00", "\x1b", "\x7f"):
+        _, bad_ctrl, _ = _build_leaf(
+            raw_issuer_ext=(_OID_FULCIO_V2, _der_utf8(f"https://issuer.example/{ctrl}x"))
+        )
+        assert _extract_fulcio_issuer(bad_ctrl) == ""
+
 
 def test_leaf_key_usage_and_eku_required() -> None:
     """Leaf cert missing KeyUsage, digital_signature, EKU, or CODE_SIGNING is rejected."""
@@ -560,7 +571,7 @@ def test_verify_slsa_provenance_sha_digest_and_predicate_guards() -> None:
         assert res_weak.verified is False
         assert res_weak.error_code == "SLSA_DIGEST_MISMATCH"
 
-    # sha512 allowed
+    # Real 128-hex sha512 allowed
     sha512_stmt = {
         "_type": "https://in-toto.io/Statement/v1",
         "predicateType": "https://slsa.dev/provenance/v1",
@@ -570,6 +581,32 @@ def test_verify_slsa_provenance_sha_digest_and_predicate_guards() -> None:
     res_512 = verify_slsa_provenance(_sign_dsse(sha512_stmt, priv), _SHA512, trusted_keys=[pub_pem])
     assert res_512.verified is True
     assert res_512.builder_id == "builder-512"
+
+    # 64-hex digest claimed under sha512 rejected (must be exactly 128 hex chars)
+    short_512_stmt = {
+        "_type": "https://in-toto.io/Statement/v1",
+        "predicateType": "https://slsa.dev/provenance/v1",
+        "subject": [{"name": "pkg", "digest": {"sha512": _SHA256}}],
+        "predicate": {"runDetails": {"builder": {"id": "builder-512"}}},
+    }
+    res_short_512 = verify_slsa_provenance(
+        _sign_dsse(short_512_stmt, priv), _SHA256, trusted_keys=[pub_pem]
+    )
+    assert res_short_512.verified is False
+    assert res_short_512.error_code == "SLSA_DIGEST_MISMATCH"
+
+    # Non-string digest value ignored safely without matching
+    nonstr_stmt = {
+        "_type": "https://in-toto.io/Statement/v1",
+        "predicateType": "https://slsa.dev/provenance/v1",
+        "subject": [{"name": "pkg", "digest": {"sha256": 12345}}],
+        "predicate": {"runDetails": {"builder": {"id": "b"}}},
+    }
+    res_nonstr = verify_slsa_provenance(
+        _sign_dsse(nonstr_stmt, priv), _SHA256, trusted_keys=[pub_pem]
+    )
+    assert res_nonstr.verified is False
+    assert res_nonstr.error_code == "SLSA_DIGEST_MISMATCH"
 
     # Non-dict predicate fails closed cleanly
     bad_pred_stmt = {

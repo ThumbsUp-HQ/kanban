@@ -15,12 +15,12 @@ Ticket: `KAN-959` - Fix Attestation Gate CI Short-Circuit, Unverified Rekor `int
 2. **Unverified Rekor `integratedTime`, Strict DER Bounds, and X.509 KeyUsage/EKU (`kanban/workflows/attestation_gate.py`):**
    - `_resolve_bundle_check_time` ignores untrusted `verificationMaterial.tlogEntries[0].integratedTime` unless `rekor_proof_verified=True` is cryptographically established, always falling back to current UTC time.
    - `_parse_rekor_integrated_time` rejects `bool`, Unicode digits (enforces `isascii() and isdigit()`), negative/overflowing epochs, and catches `(ValueError, OverflowError, OSError)`.
-   - `_decode_der_utf8_payload` / `_extract_fulcio_issuer` enforce strict DER UTF8String tag/length bounds (rejecting indefinite length, `>4` length octets, leading `0x00`, non-minimal long form, truncation, and trailing bytes), strict UTF-8 decoding, and NUL-free non-empty issuer strings.
+   - `_decode_der_utf8_payload` / `_extract_fulcio_issuer` enforce strict DER UTF8String tag/length bounds (rejecting indefinite length, `>4` length octets, leading `0x00`, non-minimal long form, truncation, and trailing bytes), strict UTF-8 decoding, and reject all ASCII control characters (`< 0x20` or `0x7F`) in issuer strings.
    - `_ca_has_cert_sign_usage` requires CA `BasicConstraints ca=True` and `KeyUsage.key_cert_sign=True`; `_leaf_has_code_signing_usage` requires leaf `KeyUsage.digital_signature=True`, `key_cert_sign=False`, and `ExtendedKeyUsageOID.CODE_SIGNING`.
 3. **Fail-Closed `oidc_rules` & SLSA Provenance Binding (`kanban/workflows/attestation_gate.py`):**
    - `_parse_trust_material` and `_matches_oidc_identities` both require non-empty `issuer` AND non-empty `subject`; empty `oidc_rules` or blank rule fields return `False`.
-   - `verify_slsa_provenance` enforces `_RE_COMMIT_SHA.fullmatch(clean_sha)`.
-   - `_find_matching_subject` allowlists `sha256` and `sha512` only (rejects `md5` and `sha1`).
+   - `verify_slsa_provenance` enforces `_RE_SLSA_DIGEST.fullmatch(clean_sha)` (`7..64` or `128` hex chars) while `_RE_COMMIT_SHA` (`\A[0-9a-f]{7,64}\Z`) remains enforced for `verify_live_ci_check_run`. `_RE_SCP_REMOTE`, `_RE_SAFE_SEGMENT`, `_RE_COMMIT_SHA`, and `_RE_B64_URLSAFE` use `\A...\Z`, and `_extract_repo_identity` rejects non-empty `query` or `fragment`.
+   - `_find_matching_subject` requires `isinstance(algo, str)` and `isinstance(val, str)`, allowlists `sha256` and `sha512` only (rejects `md5` and `sha1`), and requires exact 128-hex length for `sha512`.
    - `_validate_in_toto_statement` rejects non-dict `predicate` with `SLSA_STATEMENT_INVALID` and guards `runDetails` / `builder` / `buildDefinition` types to prevent `AttributeError`.
 4. **Updated Pre-Audit Test Fixtures (Coordinator Option A):**
    - Updated stale pre-audit fixtures in `test_ci_and_slsa_attestation_gates.py`, `test_sec_sndbx_002.py`, and `test_sec_sndbx_003.py` (`sha256` digests, CA/leaf `KeyUsage` + leaf `ExtendedKeyUsage.CODE_SIGNING`, and `4f` asserting fail-closed `verified is False` on empty `oidc_rules`).
@@ -40,15 +40,15 @@ Ticket: `KAN-959` - Fix Attestation Gate CI Short-Circuit, Unverified Rekor `int
 | `kanban/workflows/attestation_gate.py` | `L543-L680` | `_parse_forgejo_status_sort_key`, `_evaluate_forgejo_response` |
 | `kanban/workflows/attestation_gate.py` | `L800-L835` | `_validate_target_and_binding` structured `ValueError` handling |
 | `kanban/workflows/attestation_gate.py` | `L1125-L1330` | Strict DER, CA/leaf KU/EKU, Rekor time, fail-closed `_matches_oidc_identities` |
-| `kanban/workflows/attestation_gate.py` | `L1420-L1627` | `_find_matching_subject`, `_validate_in_toto_statement`, `verify_slsa_provenance` |
+| `kanban/workflows/attestation_gate.py` | `L1420-L1635` | `_find_matching_subject`, `_validate_in_toto_statement`, `verify_slsa_provenance` |
 | `kanban/issues/proof.py` | `L101-L160` | `_validate_ci_url_chars`, `validate_ci_run_url` hardening |
 | `docs/qa/KAN-959/unit-test-results.txt` | `L1-L2, L73-L82` | Command header, 63 passed, branch coverage (`proof.py` 97%, `attestation_gate.py` 96%) |
 | `docs/qa/KAN-959/build-check.txt` | `L1-L28` | `ruff check`, `ruff format --check`, `mypy` (1928 files), `lint-imports`, `check_no_dashes` (`EXIT_CODE=0`) |
 | `docs/qa/KAN-959/ui-specialist-review.md` | `L1-L1` | `N/A - Non-UI Ticket` |
-| `docs/qa/KAN-959/git-diff.patch` | `L1-L1599` | Full commit-scoped diff excluding `docs/qa/` |
+| `docs/qa/KAN-959/git-diff.patch` | `L1-L1655` | Full commit-scoped diff excluding `docs/qa/` |
 
 ## Additional Proof Artifacts
 
-- `kanban/tests/workflows/test_attestation_gate.py` (`L1-L598`): KAN-959 dedicated security regression tests.
+- `kanban/tests/workflows/test_attestation_gate.py` (`L1-L635`): KAN-959 dedicated security regression tests.
 - `kanban/tests/issues/test_proof.py` (`L1-L154`): `validate_ci_run_url` positive/negative/boundary tests.
 - `kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py`, `kanban/tests/workflows/test_sec_sndbx_002.py`, `kanban/tests/workflows/test_sec_sndbx_003.py`: updated pre-audit fixtures.
