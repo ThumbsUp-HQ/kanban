@@ -790,8 +790,8 @@
 }
 
 .custom-field-status-chip--approved {
-  background-color: #ecfdf5;
-  color: #047857;
+  background-color: var(--bg-success-subtle);
+  color: var(--text-success);
 }
 
 .custom-field-status-chip--pending,
@@ -1396,9 +1396,9 @@ pre.custom-field-test-logs,
 }
 
 .preset-gallery-filter-btn--active {
-  background-color: var(--fg-primary);
-  color: var(--bg-surface);
-  border-color: var(--fg-primary);
+  background-color: var(--accent-primary);
+  color: var(--accent-primary-fg);
+  border-color: var(--accent-primary);
 }
 
 /* Undo Strip */

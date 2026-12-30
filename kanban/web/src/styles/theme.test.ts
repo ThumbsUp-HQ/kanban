@@ -244,4 +244,112 @@ describe('Semantic Theme and Color Contrast (theme.css)', () => {
       expect(softWipBlock).toContain('var(--callout-warning-border)');
     });
   });
+
+  describe('Dark --state-custom-* & Token Parity (KAN-931)', () => {
+    function findDuplicateCustomProperties(block: string): string[] {
+      const stripped = block.replace(/\/\*[\s\S]*?\*\//g, '');
+      const seen = new Set<string>();
+      const duplicates: string[] = [];
+      for (const m of stripped.matchAll(/(--[a-z0-9-]+)\s*:/g)) {
+        const prop = m[1];
+        if (!prop) continue;
+        if (seen.has(prop)) {
+          duplicates.push(prop);
+        } else {
+          seen.add(prop);
+        }
+      }
+      return duplicates;
+    }
+
+    function mixHex(hex1: string, hex2: string, weight1: number): string {
+      const [r1, g1, b1] = hexToRgb(hex1);
+      const [r2, g2, b2] = hexToRgb(hex2);
+      const r = Math.round(r1 * weight1 + r2 * (1 - weight1));
+      const g = Math.round(g1 * weight1 + g2 * (1 - weight1));
+      const b = Math.round(b1 * weight1 + b2 * (1 - weight1));
+      return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+    }
+
+    const lightNotHiddenMatch = /:root:not\(\[hidden\]\)\s*\{([^}]*)\}/.exec(themeCss);
+    const darkNotHiddenMatch = /\[data-theme=["']dark["']\]:not\(\[hidden\]\)\s*\{([^}]*)\}/.exec(
+      themeCss,
+    );
+    const systemDarkNotHiddenMatch =
+      /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme=["']light["']\]\):not\(\[hidden\]\)\s*\{([^}]*)\}/.exec(
+        themeCss,
+      );
+
+    it('declares matching --state-custom-{fg,bg,border} tokens across all dark blocks and maintains :not([hidden]) key parity', () => {
+      expect(lightNotHiddenMatch).toBeTruthy();
+      expect(darkNotHiddenMatch).toBeTruthy();
+      expect(systemDarkNotHiddenMatch).toBeTruthy();
+      const lightNotHiddenProps = parseCssCustomProperties(lightNotHiddenMatch?.[1] ?? '');
+      const darkNotHiddenProps = parseCssCustomProperties(darkNotHiddenMatch?.[1] ?? '');
+      const systemDarkNotHiddenProps = parseCssCustomProperties(
+        systemDarkNotHiddenMatch?.[1] ?? '',
+      );
+
+      expect(lightNotHiddenProps['--state-custom-fg']).toBe('#7c3aed');
+      expect(lightNotHiddenProps['--state-custom-bg']).toBe('rgba(124, 58, 237, 0.12)');
+      expect(lightNotHiddenProps['--state-custom-border']).toBe('rgba(124, 58, 237, 0.28)');
+      expect(Object.keys(darkNotHiddenProps).sort()).toEqual(
+        Object.keys(lightNotHiddenProps).sort(),
+      );
+      expect(Object.keys(systemDarkNotHiddenProps).sort()).toEqual(
+        Object.keys(lightNotHiddenProps).sort(),
+      );
+
+      for (const props of [darkProps, systemDarkProps, darkNotHiddenProps, systemDarkNotHiddenProps]) {
+        expect(props['--state-custom-fg']).toBe('#c4b5fd');
+        expect(props['--state-custom-bg']).toBe('rgba(139, 92, 246, 0.16)');
+        expect(props['--state-custom-border']).toBe('rgba(167, 139, 250, 0.45)');
+      }
+    });
+
+    it('reconciles --text-secondary and --border-color parity between explicit dark and system dark blocks', () => {
+      expect(systemDarkProps['--text-secondary']).toBe(darkProps['--text-secondary']);
+      expect(systemDarkProps['--border-color']).toBe(darkProps['--border-color']);
+      expect(darkProps['--text-secondary']).toBe('#9ca3af');
+      expect(darkProps['--border-color']).toBe('#2d333f');
+    });
+
+    it('contains zero duplicate custom property declarations in root, explicit dark, and system dark blocks', () => {
+      expect(findDuplicateCustomProperties(rootMatch?.[1] ?? '')).toEqual([]);
+      expect(findDuplicateCustomProperties(darkMatch?.[1] ?? '')).toEqual([]);
+      expect(findDuplicateCustomProperties(systemDarkMatch?.[1] ?? '')).toEqual([]);
+    });
+
+    it('ensures --state-custom-fg and color-mixed dark Indigo #4f46e5 meet >= 4.5:1 WCAG AA contrast', () => {
+      expect(getPairRatio(darkProps, '--state-custom-fg', '--bg-surface')).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(
+        getPairRatio(systemDarkProps, '--state-custom-fg', '--bg-surface'),
+      ).toBeGreaterThanOrEqual(4.5);
+
+      const darkSurface = resolvePropValue(darkProps, '--surface-card') ?? '#151820';
+      const darkFgPrimary = resolvePropValue(darkProps, '--fg-primary') ?? '#f9fafb';
+      const lightSurface = resolvePropValue(lightProps, '--surface-card') ?? '#ffffff';
+      const lightFgPrimary = resolvePropValue(lightProps, '--fg-primary') ?? '#111827';
+
+      const darkIndigoFg = mixHex('#4f46e5', darkFgPrimary, 0.65);
+      const darkIndigoBg = mixHex('#4f46e5', darkSurface, 0.12);
+      expect(contrastRatio(darkIndigoFg, darkIndigoBg)).toBeGreaterThanOrEqual(4.5);
+
+      const lightIndigoFg = mixHex('#4f46e5', lightFgPrimary, 0.65);
+      const lightIndigoBg = mixHex('#4f46e5', lightSurface, 0.12);
+      expect(contrastRatio(lightIndigoFg, lightIndigoBg)).toBeGreaterThanOrEqual(4.5);
+
+      expect(getPairRatio(lightProps, '--text-success', '--bg-success-subtle')).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(getPairRatio(darkProps, '--text-success', '--bg-success-subtle')).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(
+        getPairRatio(systemDarkProps, '--text-success', '--bg-success-subtle'),
+      ).toBeGreaterThanOrEqual(4.5);
+    });
+  });
 });

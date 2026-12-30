@@ -186,4 +186,27 @@ describe('PresetGallery Component (KAN-15, KB-P3-AUDIT-09)', () => {
     const gitPrBtn = screen.getByTestId<HTMLButtonElement>('use-preset-btn-git-pr-link');
     expect(gitPrBtn.disabled).toBe(false);
   });
+
+  it('applies active pill modifier class strictly without inline style attributes (KAN-931)', () => {
+    const handleApply = vi.fn();
+    render(<PresetGallery onApplyPreset={handleApply} />);
+
+    const allBtn = screen.getByTestId('preset-filter-all');
+    const formulaBtn = screen.getByTestId('preset-filter-formula');
+    const wasmBtn = screen.getByTestId('preset-filter-wasm');
+
+    expect(allBtn.className).toContain('preset-gallery-filter-btn--active');
+    expect(formulaBtn.className).not.toContain('preset-gallery-filter-btn--active');
+    expect(allBtn.getAttribute('style')).toBeNull();
+    expect(formulaBtn.getAttribute('style')).toBeNull();
+    expect(wasmBtn.getAttribute('style')).toBeNull();
+
+    act(() => {
+      fireEvent.click(wasmBtn);
+    });
+
+    expect(wasmBtn.className).toContain('preset-gallery-filter-btn--active');
+    expect(allBtn.className).not.toContain('preset-gallery-filter-btn--active');
+    expect(wasmBtn.getAttribute('style')).toBeNull();
+  });
 });
