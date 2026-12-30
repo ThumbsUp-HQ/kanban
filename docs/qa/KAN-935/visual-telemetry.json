@@ -1,0 +1,778 @@
+{
+  "ai-provider-drawer-light-desktop.png": {
+    "innerWidth": 1440,
+    "innerHeight": 900,
+    "drawerRect": {
+      "top": 27,
+      "bottom": 873,
+      "height": 846
+    },
+    "headerRect": {
+      "top": 44,
+      "bottom": 111,
+      "height": 67
+    },
+    "bodyMetrics": {
+      "clientHeight": 662,
+      "scrollHeight": 1541,
+      "top": 121,
+      "bottom": 783,
+      "overflowY": "auto",
+      "flex": "1 1 auto",
+      "minHeight": "0px"
+    },
+    "footerRect": {
+      "top": 793,
+      "bottom": 856,
+      "height": 63
+    },
+    "footerPinnedInsideViewport": true,
+    "drawerStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "overflow": "hidden",
+      "maxHeight": "846px",
+      "backgroundColor": "rgb(255, 255, 255)",
+      "borderColor": "rgba(15, 23, 42, 0.14)",
+      "boxShadow": "rgba(0, 0, 0, 0.25) 0px 20px 25px -5px"
+    },
+    "formStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "minHeight": "0px",
+      "overflow": "hidden"
+    },
+    "headerStyles": {
+      "flexShrink": "0",
+      "backgroundColor": "rgb(255, 255, 255)"
+    },
+    "footerStyles": {
+      "flexShrink": "0",
+      "position": "static",
+      "backgroundColor": "rgb(255, 255, 255)",
+      "borderTopColor": "rgba(15, 23, 42, 0.14)"
+    }
+  },
+  "agent-definition-drawer-light-desktop.png": {
+    "innerWidth": 1440,
+    "innerHeight": 900,
+    "drawerRect": {
+      "top": 27,
+      "bottom": 873,
+      "height": 846
+    },
+    "headerRect": {
+      "top": 44,
+      "bottom": 111,
+      "height": 67
+    },
+    "bodyMetrics": {
+      "clientHeight": 662,
+      "scrollHeight": 1184,
+      "top": 121,
+      "bottom": 783,
+      "overflowY": "auto",
+      "flex": "1 1 auto",
+      "minHeight": "0px"
+    },
+    "footerRect": {
+      "top": 793,
+      "bottom": 856,
+      "height": 63
+    },
+    "footerPinnedInsideViewport": true,
+    "drawerStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "overflow": "hidden",
+      "maxHeight": "846px",
+      "backgroundColor": "rgb(255, 255, 255)",
+      "borderColor": "rgba(15, 23, 42, 0.14)",
+      "boxShadow": "rgba(0, 0, 0, 0.25) 0px 20px 25px -5px"
+    },
+    "formStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "minHeight": "0px",
+      "overflow": "hidden"
+    },
+    "headerStyles": {
+      "flexShrink": "0",
+      "backgroundColor": "rgb(255, 255, 255)"
+    },
+    "footerStyles": {
+      "flexShrink": "0",
+      "position": "static",
+      "backgroundColor": "rgb(255, 255, 255)",
+      "borderTopColor": "rgba(15, 23, 42, 0.14)"
+    }
+  },
+  "auth-card-drawer-light-desktop.png": {
+    "innerWidth": 1440,
+    "innerHeight": 900,
+    "drawerRect": {
+      "top": 0,
+      "bottom": 900,
+      "height": 900
+    },
+    "headerRect": {
+      "top": -88,
+      "bottom": -52,
+      "height": 36
+    },
+    "bodyMetrics": null,
+    "footerRect": {
+      "top": 837,
+      "bottom": 900,
+      "height": 63
+    },
+    "footerPinnedInsideViewport": true,
+    "drawerStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "overflow": "auto",
+      "maxHeight": "none",
+      "backgroundColor": "rgb(255, 255, 255)",
+      "borderColor": "rgb(17, 24, 39)",
+      "boxShadow": "rgba(0, 0, 0, 0.15) -4px 0px 24px 0px"
+    },
+    "formStyles": {
+      "display": "block",
+      "flexDirection": "row",
+      "minHeight": "auto",
+      "overflow": "visible"
+    },
+    "headerStyles": {
+      "flexShrink": "1",
+      "backgroundColor": "rgba(0, 0, 0, 0)"
+    },
+    "footerStyles": {
+      "flexShrink": "1",
+      "position": "sticky",
+      "backgroundColor": "rgb(255, 255, 255)",
+      "borderTopColor": "rgba(15, 23, 42, 0.14)"
+    },
+    "buttons": {
+      "buttons": [
+        {
+          "text": "Test Handshake",
+          "className": "auth-btn-secondary",
+          "top": 850,
+          "bottom": 888,
+          "height": 38,
+          "boxSizing": "border-box",
+          "borderTopWidth": "1px",
+          "borderBottomWidth": "1px"
+        },
+        {
+          "text": "Create Card",
+          "className": "auth-studio-add-btn",
+          "top": 850,
+          "bottom": 888,
+          "height": 38,
+          "boxSizing": "border-box",
+          "borderTopWidth": "1px",
+          "borderBottomWidth": "1px"
+        },
+        {
+          "text": "Cancel",
+          "className": "auth-btn-secondary",
+          "top": 850,
+          "bottom": 888,
+          "height": 38,
+          "boxSizing": "border-box",
+          "borderTopWidth": "1px",
+          "borderBottomWidth": "1px"
+        }
+      ],
+      "primaryVsCancelHeightDelta": 0,
+      "primaryVsCancelTopDelta": 0,
+      "primaryVsCancelBottomDelta": 0,
+      "primaryVsHandshakeHeightDelta": 0,
+      "primaryVsHandshakeTopDelta": 0,
+      "primaryVsHandshakeBottomDelta": 0
+    }
+  },
+  "ai-provider-drawer-dark-desktop.png": {
+    "innerWidth": 1440,
+    "innerHeight": 900,
+    "drawerRect": {
+      "top": 27,
+      "bottom": 873,
+      "height": 846
+    },
+    "headerRect": {
+      "top": 44,
+      "bottom": 111,
+      "height": 67
+    },
+    "bodyMetrics": {
+      "clientHeight": 662,
+      "scrollHeight": 1541,
+      "top": 121,
+      "bottom": 783,
+      "overflowY": "auto",
+      "flex": "1 1 auto",
+      "minHeight": "0px"
+    },
+    "footerRect": {
+      "top": 793,
+      "bottom": 856,
+      "height": 63
+    },
+    "footerPinnedInsideViewport": true,
+    "drawerStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "overflow": "hidden",
+      "maxHeight": "846px",
+      "backgroundColor": "rgb(31, 41, 55)",
+      "borderColor": "rgb(55, 65, 81)",
+      "boxShadow": "rgba(0, 0, 0, 0.65) 0px 16px 40px -4px, rgba(0, 0, 0, 0.45) 0px 4px 14px -2px, rgba(255, 255, 255, 0.04) 0px 0px 0px 1px"
+    },
+    "formStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "minHeight": "0px",
+      "overflow": "hidden"
+    },
+    "headerStyles": {
+      "flexShrink": "0",
+      "backgroundColor": "rgb(30, 35, 46)"
+    },
+    "footerStyles": {
+      "flexShrink": "0",
+      "position": "static",
+      "backgroundColor": "rgb(30, 35, 46)",
+      "borderTopColor": "rgb(51, 59, 77)"
+    }
+  },
+  "agent-definition-drawer-dark-desktop.png": {
+    "innerWidth": 1440,
+    "innerHeight": 900,
+    "drawerRect": {
+      "top": 27,
+      "bottom": 873,
+      "height": 846
+    },
+    "headerRect": {
+      "top": 44,
+      "bottom": 111,
+      "height": 67
+    },
+    "bodyMetrics": {
+      "clientHeight": 662,
+      "scrollHeight": 1184,
+      "top": 121,
+      "bottom": 783,
+      "overflowY": "auto",
+      "flex": "1 1 auto",
+      "minHeight": "0px"
+    },
+    "footerRect": {
+      "top": 793,
+      "bottom": 856,
+      "height": 63
+    },
+    "footerPinnedInsideViewport": true,
+    "drawerStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "overflow": "hidden",
+      "maxHeight": "846px",
+      "backgroundColor": "rgb(31, 41, 55)",
+      "borderColor": "rgb(55, 65, 81)",
+      "boxShadow": "rgba(0, 0, 0, 0.65) 0px 16px 40px -4px, rgba(0, 0, 0, 0.45) 0px 4px 14px -2px, rgba(255, 255, 255, 0.04) 0px 0px 0px 1px"
+    },
+    "formStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "minHeight": "0px",
+      "overflow": "hidden"
+    },
+    "headerStyles": {
+      "flexShrink": "0",
+      "backgroundColor": "rgb(30, 35, 46)"
+    },
+    "footerStyles": {
+      "flexShrink": "0",
+      "position": "static",
+      "backgroundColor": "rgb(30, 35, 46)",
+      "borderTopColor": "rgb(51, 59, 77)"
+    }
+  },
+  "auth-card-drawer-dark-desktop.png": {
+    "innerWidth": 1440,
+    "innerHeight": 900,
+    "drawerRect": {
+      "top": 0,
+      "bottom": 900,
+      "height": 900
+    },
+    "headerRect": {
+      "top": -88,
+      "bottom": -52,
+      "height": 36
+    },
+    "bodyMetrics": null,
+    "footerRect": {
+      "top": 837,
+      "bottom": 900,
+      "height": 63
+    },
+    "footerPinnedInsideViewport": true,
+    "drawerStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "overflow": "auto",
+      "maxHeight": "none",
+      "backgroundColor": "rgb(21, 24, 32)",
+      "borderColor": "rgb(249, 250, 251)",
+      "boxShadow": "rgba(0, 0, 0, 0.15) -4px 0px 24px 0px"
+    },
+    "formStyles": {
+      "display": "block",
+      "flexDirection": "row",
+      "minHeight": "auto",
+      "overflow": "visible"
+    },
+    "headerStyles": {
+      "flexShrink": "1",
+      "backgroundColor": "rgba(0, 0, 0, 0)"
+    },
+    "footerStyles": {
+      "flexShrink": "1",
+      "position": "sticky",
+      "backgroundColor": "rgb(30, 35, 46)",
+      "borderTopColor": "rgb(51, 59, 77)"
+    },
+    "buttons": {
+      "buttons": [
+        {
+          "text": "Test Handshake",
+          "className": "auth-btn-secondary",
+          "top": 850,
+          "bottom": 888,
+          "height": 38,
+          "boxSizing": "border-box",
+          "borderTopWidth": "1px",
+          "borderBottomWidth": "1px"
+        },
+        {
+          "text": "Create Card",
+          "className": "auth-studio-add-btn",
+          "top": 850,
+          "bottom": 888,
+          "height": 38,
+          "boxSizing": "border-box",
+          "borderTopWidth": "1px",
+          "borderBottomWidth": "1px"
+        },
+        {
+          "text": "Cancel",
+          "className": "auth-btn-secondary",
+          "top": 850,
+          "bottom": 888,
+          "height": 38,
+          "boxSizing": "border-box",
+          "borderTopWidth": "1px",
+          "borderBottomWidth": "1px"
+        }
+      ],
+      "primaryVsCancelHeightDelta": 0,
+      "primaryVsCancelTopDelta": 0,
+      "primaryVsCancelBottomDelta": 0,
+      "primaryVsHandshakeHeightDelta": 0,
+      "primaryVsHandshakeTopDelta": 0,
+      "primaryVsHandshakeBottomDelta": 0
+    }
+  },
+  "ai-provider-drawer-light-tablet.png": {
+    "innerWidth": 1024,
+    "innerHeight": 768,
+    "drawerRect": {
+      "top": 23,
+      "bottom": 745,
+      "height": 722
+    },
+    "headerRect": {
+      "top": 40,
+      "bottom": 107,
+      "height": 67
+    },
+    "bodyMetrics": {
+      "clientHeight": 538,
+      "scrollHeight": 1541,
+      "top": 117,
+      "bottom": 655,
+      "overflowY": "auto",
+      "flex": "1 1 auto",
+      "minHeight": "0px"
+    },
+    "footerRect": {
+      "top": 665,
+      "bottom": 728,
+      "height": 63
+    },
+    "footerPinnedInsideViewport": true,
+    "drawerStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "overflow": "hidden",
+      "maxHeight": "721.92px",
+      "backgroundColor": "rgb(255, 255, 255)",
+      "borderColor": "rgba(15, 23, 42, 0.14)",
+      "boxShadow": "rgba(0, 0, 0, 0.25) 0px 20px 25px -5px"
+    },
+    "formStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "minHeight": "0px",
+      "overflow": "hidden"
+    },
+    "headerStyles": {
+      "flexShrink": "0",
+      "backgroundColor": "rgb(255, 255, 255)"
+    },
+    "footerStyles": {
+      "flexShrink": "0",
+      "position": "static",
+      "backgroundColor": "rgb(255, 255, 255)",
+      "borderTopColor": "rgba(15, 23, 42, 0.14)"
+    }
+  },
+  "agent-definition-drawer-light-tablet.png": {
+    "innerWidth": 1024,
+    "innerHeight": 768,
+    "drawerRect": {
+      "top": 23,
+      "bottom": 745,
+      "height": 722
+    },
+    "headerRect": {
+      "top": 40,
+      "bottom": 107,
+      "height": 67
+    },
+    "bodyMetrics": {
+      "clientHeight": 538,
+      "scrollHeight": 1184,
+      "top": 117,
+      "bottom": 655,
+      "overflowY": "auto",
+      "flex": "1 1 auto",
+      "minHeight": "0px"
+    },
+    "footerRect": {
+      "top": 665,
+      "bottom": 728,
+      "height": 63
+    },
+    "footerPinnedInsideViewport": true,
+    "drawerStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "overflow": "hidden",
+      "maxHeight": "721.92px",
+      "backgroundColor": "rgb(255, 255, 255)",
+      "borderColor": "rgba(15, 23, 42, 0.14)",
+      "boxShadow": "rgba(0, 0, 0, 0.25) 0px 20px 25px -5px"
+    },
+    "formStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "minHeight": "0px",
+      "overflow": "hidden"
+    },
+    "headerStyles": {
+      "flexShrink": "0",
+      "backgroundColor": "rgb(255, 255, 255)"
+    },
+    "footerStyles": {
+      "flexShrink": "0",
+      "position": "static",
+      "backgroundColor": "rgb(255, 255, 255)",
+      "borderTopColor": "rgba(15, 23, 42, 0.14)"
+    }
+  },
+  "auth-card-drawer-light-tablet.png": {
+    "innerWidth": 1024,
+    "innerHeight": 768,
+    "drawerRect": {
+      "top": 0,
+      "bottom": 768,
+      "height": 768
+    },
+    "headerRect": {
+      "top": -220,
+      "bottom": -184,
+      "height": 36
+    },
+    "bodyMetrics": null,
+    "footerRect": {
+      "top": 705,
+      "bottom": 768,
+      "height": 63
+    },
+    "footerPinnedInsideViewport": true,
+    "drawerStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "overflow": "auto",
+      "maxHeight": "none",
+      "backgroundColor": "rgb(255, 255, 255)",
+      "borderColor": "rgb(17, 24, 39)",
+      "boxShadow": "rgba(0, 0, 0, 0.15) -4px 0px 24px 0px"
+    },
+    "formStyles": {
+      "display": "block",
+      "flexDirection": "row",
+      "minHeight": "auto",
+      "overflow": "visible"
+    },
+    "headerStyles": {
+      "flexShrink": "1",
+      "backgroundColor": "rgba(0, 0, 0, 0)"
+    },
+    "footerStyles": {
+      "flexShrink": "1",
+      "position": "sticky",
+      "backgroundColor": "rgb(255, 255, 255)",
+      "borderTopColor": "rgba(15, 23, 42, 0.14)"
+    },
+    "buttons": {
+      "buttons": [
+        {
+          "text": "Test Handshake",
+          "className": "auth-btn-secondary",
+          "top": 718,
+          "bottom": 756,
+          "height": 38,
+          "boxSizing": "border-box",
+          "borderTopWidth": "1px",
+          "borderBottomWidth": "1px"
+        },
+        {
+          "text": "Create Card",
+          "className": "auth-studio-add-btn",
+          "top": 718,
+          "bottom": 756,
+          "height": 38,
+          "boxSizing": "border-box",
+          "borderTopWidth": "1px",
+          "borderBottomWidth": "1px"
+        },
+        {
+          "text": "Cancel",
+          "className": "auth-btn-secondary",
+          "top": 718,
+          "bottom": 756,
+          "height": 38,
+          "boxSizing": "border-box",
+          "borderTopWidth": "1px",
+          "borderBottomWidth": "1px"
+        }
+      ],
+      "primaryVsCancelHeightDelta": 0,
+      "primaryVsCancelTopDelta": 0,
+      "primaryVsCancelBottomDelta": 0,
+      "primaryVsHandshakeHeightDelta": 0,
+      "primaryVsHandshakeTopDelta": 0,
+      "primaryVsHandshakeBottomDelta": 0
+    }
+  },
+  "ai-provider-drawer-dark-tablet.png": {
+    "innerWidth": 1024,
+    "innerHeight": 768,
+    "drawerRect": {
+      "top": 23,
+      "bottom": 745,
+      "height": 722
+    },
+    "headerRect": {
+      "top": 40,
+      "bottom": 107,
+      "height": 67
+    },
+    "bodyMetrics": {
+      "clientHeight": 538,
+      "scrollHeight": 1541,
+      "top": 117,
+      "bottom": 655,
+      "overflowY": "auto",
+      "flex": "1 1 auto",
+      "minHeight": "0px"
+    },
+    "footerRect": {
+      "top": 665,
+      "bottom": 728,
+      "height": 63
+    },
+    "footerPinnedInsideViewport": true,
+    "drawerStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "overflow": "hidden",
+      "maxHeight": "721.92px",
+      "backgroundColor": "rgb(31, 41, 55)",
+      "borderColor": "rgb(55, 65, 81)",
+      "boxShadow": "rgba(0, 0, 0, 0.65) 0px 16px 40px -4px, rgba(0, 0, 0, 0.45) 0px 4px 14px -2px, rgba(255, 255, 255, 0.04) 0px 0px 0px 1px"
+    },
+    "formStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "minHeight": "0px",
+      "overflow": "hidden"
+    },
+    "headerStyles": {
+      "flexShrink": "0",
+      "backgroundColor": "rgb(30, 35, 46)"
+    },
+    "footerStyles": {
+      "flexShrink": "0",
+      "position": "static",
+      "backgroundColor": "rgb(30, 35, 46)",
+      "borderTopColor": "rgb(51, 59, 77)"
+    }
+  },
+  "agent-definition-drawer-dark-tablet.png": {
+    "innerWidth": 1024,
+    "innerHeight": 768,
+    "drawerRect": {
+      "top": 23,
+      "bottom": 745,
+      "height": 722
+    },
+    "headerRect": {
+      "top": 40,
+      "bottom": 107,
+      "height": 67
+    },
+    "bodyMetrics": {
+      "clientHeight": 538,
+      "scrollHeight": 1184,
+      "top": 117,
+      "bottom": 655,
+      "overflowY": "auto",
+      "flex": "1 1 auto",
+      "minHeight": "0px"
+    },
+    "footerRect": {
+      "top": 665,
+      "bottom": 728,
+      "height": 63
+    },
+    "footerPinnedInsideViewport": true,
+    "drawerStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "overflow": "hidden",
+      "maxHeight": "721.92px",
+      "backgroundColor": "rgb(31, 41, 55)",
+      "borderColor": "rgb(55, 65, 81)",
+      "boxShadow": "rgba(0, 0, 0, 0.65) 0px 16px 40px -4px, rgba(0, 0, 0, 0.45) 0px 4px 14px -2px, rgba(255, 255, 255, 0.04) 0px 0px 0px 1px"
+    },
+    "formStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "minHeight": "0px",
+      "overflow": "hidden"
+    },
+    "headerStyles": {
+      "flexShrink": "0",
+      "backgroundColor": "rgb(30, 35, 46)"
+    },
+    "footerStyles": {
+      "flexShrink": "0",
+      "position": "static",
+      "backgroundColor": "rgb(30, 35, 46)",
+      "borderTopColor": "rgb(51, 59, 77)"
+    }
+  },
+  "auth-card-drawer-dark-tablet.png": {
+    "innerWidth": 1024,
+    "innerHeight": 768,
+    "drawerRect": {
+      "top": 0,
+      "bottom": 768,
+      "height": 768
+    },
+    "headerRect": {
+      "top": -220,
+      "bottom": -184,
+      "height": 36
+    },
+    "bodyMetrics": null,
+    "footerRect": {
+      "top": 705,
+      "bottom": 768,
+      "height": 63
+    },
+    "footerPinnedInsideViewport": true,
+    "drawerStyles": {
+      "display": "flex",
+      "flexDirection": "column",
+      "overflow": "auto",
+      "maxHeight": "none",
+      "backgroundColor": "rgb(21, 24, 32)",
+      "borderColor": "rgb(249, 250, 251)",
+      "boxShadow": "rgba(0, 0, 0, 0.15) -4px 0px 24px 0px"
+    },
+    "formStyles": {
+      "display": "block",
+      "flexDirection": "row",
+      "minHeight": "auto",
+      "overflow": "visible"
+    },
+    "headerStyles": {
+      "flexShrink": "1",
+      "backgroundColor": "rgba(0, 0, 0, 0)"
+    },
+    "footerStyles": {
+      "flexShrink": "1",
+      "position": "sticky",
+      "backgroundColor": "rgb(30, 35, 46)",
+      "borderTopColor": "rgb(51, 59, 77)"
+    },
+    "buttons": {
+      "buttons": [
+        {
+          "text": "Test Handshake",
+          "className": "auth-btn-secondary",
+          "top": 718,
+          "bottom": 756,
+          "height": 38,
+          "boxSizing": "border-box",
+          "borderTopWidth": "1px",
+          "borderBottomWidth": "1px"
+        },
+        {
+          "text": "Create Card",
+          "className": "auth-studio-add-btn",
+          "top": 718,
+          "bottom": 756,
+          "height": 38,
+          "boxSizing": "border-box",
+          "borderTopWidth": "1px",
+          "borderBottomWidth": "1px"
+        },
+        {
+          "text": "Cancel",
+          "className": "auth-btn-secondary",
+          "top": 718,
+          "bottom": 756,
+          "height": 38,
+          "boxSizing": "border-box",
+          "borderTopWidth": "1px",
+          "borderBottomWidth": "1px"
+        }
+      ],
+      "primaryVsCancelHeightDelta": 0,
+      "primaryVsCancelTopDelta": 0,
+      "primaryVsCancelBottomDelta": 0,
+      "primaryVsHandshakeHeightDelta": 0,
+      "primaryVsHandshakeTopDelta": 0,
+      "primaryVsHandshakeBottomDelta": 0
+    }
+  }
+}

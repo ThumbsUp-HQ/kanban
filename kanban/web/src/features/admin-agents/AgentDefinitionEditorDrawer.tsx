@@ -331,6 +331,7 @@ function AgentDefinitionEditorContent({
       )}
 
       <form noValidate onSubmit={(e) => { void handleSubmit(e); }}>
+        <div className="kb-drawer-body" data-testid="agent-drawer-body">
         <div className="kb-form-group">
           <div className="kb-form-label-row">
             <label htmlFor="agent-slug-input" className="kb-form-label">
@@ -731,6 +732,7 @@ function AgentDefinitionEditorContent({
             />
           </div>
         </AdvancedSection>
+        </div>
 
         <div className="kb-modal-footer kb-drawer-footer">
           <div className="kb-drawer-footer-actions-right">
