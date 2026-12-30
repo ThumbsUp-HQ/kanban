@@ -17,6 +17,7 @@ permissions:
 env:
   GITHUB_EVENT_NAME: ${{ github.event_name }}
   CI_RUNNER_SANDBOX_MODE: trusted-push
+  CI_WORKFLOW_ID: release.yml
 
 concurrency:
   group: release-${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
