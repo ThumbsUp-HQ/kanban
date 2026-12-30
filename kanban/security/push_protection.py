@@ -39,6 +39,7 @@ from kanban.security.scrubber import (
     SecretKind,
     _is_exempt_signed_url_param,
     _is_likely_basic_auth_credential,
+    _is_likely_standalone_cookie_value,
     _is_redacted_placeholder,
     _scan_connection_uris,
     _scan_pem_private_keys,
@@ -754,20 +755,17 @@ def _collect_push_protection_candidates(  # noqa: C901, PLR0912, PLR0915
     ):
         for match in _RE_COOKIE_KV.finditer(scan_text):
             val = match.group(2)
-            if (
-                not _is_redacted_placeholder(val)
-                and val.lower() not in _EXEMPT_WORDS
-                and not _RE_UUID.match(val)
-            ):
+            if _is_likely_standalone_cookie_value(scan_text, match):
+                cleaned_val = val.rstrip(",);]")
                 candidates.append(
                     SecretFinding(
                         rule_id="COOKIE_VALUE",
                         kind=SecretKind.COOKIE,
                         start=match.start(2),
-                        end=match.end(2),
+                        end=match.start(2) + len(cleaned_val),
                         line=_get_line_number(scan_text, match.start(2)),
-                        fingerprint=mask_fingerprint(val),
-                        secret_value=val,
+                        fingerprint=mask_fingerprint(cleaned_val),
+                        secret_value=cleaned_val,
                     )
                 )
 
