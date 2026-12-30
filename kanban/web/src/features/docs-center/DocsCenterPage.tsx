@@ -49,7 +49,7 @@ export function DocsCenterPage(): JSX.Element {
     title: 'Documentation',
     category: 'informational',
     track: 'Overview',
-    subtrack: 'Overview',
+    subtrack: '',
     audience: 'All Users',
     order: 1,
     summary: 'System documentation overview.',
@@ -483,15 +483,24 @@ export function DocsCenterPage(): JSX.Element {
                   >
                     <div className="kb-docs-search-item-title">
                       {renderWithBrandNoWrap(res.title, `search-title-${String(idx)}`)}
-                      {res.matchedSection &&
-                        ` > ${res.matchedSection.title}`}
+                      {res.matchedSection && (
+                        <>
+                          {' > '}
+                          {renderWithBrandNoWrap(
+                            res.matchedSection.title,
+                            `search-sec-${String(idx)}`,
+                          )}
+                        </>
+                      )}
                     </div>
                     <div className="kb-docs-search-item-cat">
                       <span className={`kb-docs-badge-pill kb-badge-${res.category.toLowerCase()}`}>
                         {formatCategoryBadge(res.category)}
                       </span>
                     </div>
-                    <div className="kb-docs-search-item-snippet">{res.snippet}</div>
+                    <div className="kb-docs-search-item-snippet">
+                      {renderWithBrandNoWrap(res.snippet, `search-snippet-${String(idx)}`)}
+                    </div>
                   </Link>
                 );
               })}
@@ -664,9 +673,10 @@ export function DocsCenterPage(): JSX.Element {
                 {formatCategoryBadge(chapter.category)}
               </span>
               <span className="kb-docs-meta-track">{chapter.track}</span>
-              {chapter.subtrack && (
-                <span className="kb-docs-meta-subtrack">{chapter.subtrack}</span>
-              )}
+              {chapter.subtrack &&
+                chapter.subtrack.trim().toLowerCase() !== chapter.track.trim().toLowerCase() && (
+                  <span className="kb-docs-meta-subtrack">{chapter.subtrack}</span>
+                )}
               <span className="kb-docs-meta-audience">{chapter.audience}</span>
               <span className="kb-docs-meta-order">
                 Chapter {chapter.order} of {WIKI_CHAPTERS.length}

@@ -2,6 +2,8 @@
 // Apache-2.0 License. See LICENSE for details.
 
 import React, { useState, type JSX } from 'react';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router';
@@ -2561,6 +2563,58 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it('KAN-951: deduplicates identical track/subtrack breadcrumbs, stacks sidebar badges, and wraps brand name in search', () => {
+      const { container } = render(
+        <MemoryRouter initialEntries={['/docs/home']}>
+          <DocsCenterPage />
+        </MemoryRouter>,
+      );
+
+      // Home chapter has track="Overview" and subtrack="Overview"; render single breadcrumb
+      const metaBar = screen.getByTestId('docs-meta-bar');
+      expect(metaBar.querySelector('.kb-docs-meta-track')?.textContent).toBe('Overview');
+      expect(metaBar.querySelector('.kb-docs-meta-subtrack')).toBeNull();
+      expect(container.querySelectorAll('[style]').length).toBe(0);
+
+      // Distinct track/subtrack chapters keep their subtrack breadcrumb
+      const { unmount: unmountDistinct } = render(
+        <MemoryRouter initialEntries={['/docs/getting-started']}>
+          <Routes>
+            <Route path="/docs/:slug" element={<DocsCenterPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      const distinctMetaBars = screen.getAllByTestId('docs-meta-bar');
+      const distinctMetaBar = distinctMetaBars[distinctMetaBars.length - 1];
+      expect(distinctMetaBar?.querySelector('.kb-docs-meta-track')?.textContent).toBe(
+        'Getting Started & Switching',
+      );
+      expect(distinctMetaBar?.querySelector('.kb-docs-meta-subtrack')?.textContent).toBe(
+        'Quickstart',
+      );
+      unmountDistinct();
+
+      // Search results wrap brand name in .kb-brand-nowrap (title + snippet + matchedSection)
+      const searchInput = screen.getByTestId('docs-search-input');
+      fireEvent.change(searchInput, { target: { value: 'kanban' } });
+      const searchResults = screen.getByTestId('docs-search-results');
+      expect(searchResults.querySelectorAll('.kb-brand-nowrap').length).toBeGreaterThan(0);
+
+      // Sidebar nav links stack full-width chapter title above secondary badge line
+      const cssPath = path.resolve(__dirname, '../DocsCenterPage.css');
+      const cssContent = fs.readFileSync(cssPath, 'utf-8');
+      const navLinkMatch = /\.kb-docs-nav-link\s*\{([^}]*)\}/.exec(cssContent);
+      expect(navLinkMatch).not.toBeNull();
+      const navLinkRule = navLinkMatch?.[1] ?? '';
+      expect(navLinkRule).toContain('flex-direction: column;');
+      expect(navLinkRule).toContain('align-items: flex-start;');
+
+      const navTextMatch = /\.kb-docs-nav-link-text\s*\{([^}]*)\}/.exec(cssContent);
+      expect(navTextMatch).not.toBeNull();
+      const navTextRule = navTextMatch?.[1] ?? '';
+      expect(navTextRule).toContain('width: 100%;');
     });
   });
 });

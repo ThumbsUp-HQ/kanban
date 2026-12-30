@@ -342,7 +342,12 @@ export function MediaViewport({
   ].join(' ');
 
   return (
-    <div className={containerClasses} data-testid={testId} data-kind={kind}>
+    <figure
+      className={containerClasses}
+      data-testid={testId}
+      data-kind={kind}
+      aria-label={alt.trim() || undefined}
+    >
       {/* Canvas Area */}
       <div
         ref={canvasRef}
@@ -402,14 +407,17 @@ export function MediaViewport({
         )}
       </div>
 
-      {/* Optional Alt text badge */}
+      {/* Screen-reader-only alt caption (moved off visual diagram canvas) */}
       {alt && alt.trim().length > 0 && (
-        <div className="media-alt-badge" title={alt} data-testid={`${testId}-alt-badge`}>
-          Alt: {alt.length > 24 ? `${alt.slice(0, 24)}...` : alt}
-        </div>
+        <figcaption
+          className="sr-only media-alt-badge"
+          data-testid={`${testId}-alt-badge`}
+        >
+          Alt: {alt}
+        </figcaption>
       )}
 
-      {/* Floating Controls Bar (hidden when media fails to load) */}
+      {/* Docked Footer Controls Bar (hidden when media fails to load) */}
       {!hasError && (
         <div className="media-viewport__controls" data-testid={`${testId}-controls`}>
           {/* Contrast Backdrop Toggle */}
@@ -528,6 +536,6 @@ export function MediaViewport({
           triggerRef={triggerRef}
         />
       )}
-    </div>
+    </figure>
   );
 }

@@ -3,6 +3,8 @@
  */
 
 import React from 'react';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import {
@@ -172,7 +174,7 @@ describe('MediaViewport & Lightbox Components', () => {
     });
   });
 
-  it('renders truncated alt badge for long descriptions and handles image load event', () => {
+  it('renders full alt text in sr-only figcaption off canvas and handles image load event', () => {
     const longAlt = 'This is an exceedingly long description of a diagram that exceeds 24 characters';
     render(
       <MediaViewport
@@ -182,12 +184,60 @@ describe('MediaViewport & Lightbox Components', () => {
       />,
     );
 
+    const viewportEl = screen.getByTestId('test-alt-truncate');
+    expect(viewportEl.tagName.toLowerCase()).toBe('figure');
+    expect(viewportEl.getAttribute('aria-label')).toBe(longAlt);
+
     const badge = screen.getByTestId('test-alt-truncate-alt-badge');
-    expect(badge.textContent).toBe('Alt: This is an exceedingly l...');
+    expect(badge.tagName.toLowerCase()).toBe('figcaption');
+    expect(badge.className).toContain('sr-only');
+    expect(badge.className).toContain('media-alt-badge');
+    expect(badge.textContent).toBe(`Alt: ${longAlt}`);
 
     const img = screen.getByTestId('test-alt-truncate-img');
     fireEvent.load(img);
     expect(img.className).not.toContain('media-viewport__img--loading');
+  });
+
+  it('KAN-951: docks controls footer bar statically across all viewports and hides alt badge visually', () => {
+    const cssPath = path.resolve(__dirname, 'MediaViewport.css');
+    const cssContent = fs.readFileSync(cssPath, 'utf-8');
+
+    const controlsMatch = /\.media-viewport__controls\s*\{([^}]*)\}/.exec(cssContent);
+    expect(controlsMatch).not.toBeNull();
+    const controlsRule = controlsMatch?.[1] ?? '';
+    expect(controlsRule).toContain('position: static;');
+    expect(controlsRule).toContain('flex-shrink: 0;');
+    expect(controlsRule).toContain('border-top: 1px solid var(--border-subtle);');
+    expect(controlsRule).toContain('var(--surface-well');
+    expect(controlsRule).not.toContain('position: absolute;');
+    expect(controlsRule).not.toContain('bottom: 12px;');
+
+    const lightboxCanvasMatch = /\.media-viewport--lightbox\s+\.media-viewport__canvas\s*\{([^}]*)\}/.exec(cssContent);
+    expect(lightboxCanvasMatch?.[1] ?? '').toContain('min-height: 0;');
+
+    const altMatch = /\.media-alt-badge\s*\{([^}]*)\}/.exec(cssContent);
+    expect(altMatch).not.toBeNull();
+    const altRule = altMatch?.[1] ?? '';
+    expect(altRule).toContain('width: 1px;');
+    expect(altRule).toContain('height: 1px;');
+    expect(altRule).toContain('overflow: hidden;');
+    expect(altRule).toContain('clip-path: inset(50%);');
+    expect(altRule).toContain('pointer-events: none;');
+
+    const { container } = render(
+      <MediaViewport
+        src={SAMPLE_BLOB}
+        alt="Mermaid diagram"
+        testId="test-kan951"
+      />,
+    );
+    expect(container.querySelector('[data-testid="test-kan951"]')?.hasAttribute('style')).toBe(false);
+    expect(container.querySelector('[data-testid="test-kan951-controls"]')?.hasAttribute('style')).toBe(false);
+    expect(container.querySelector('[data-testid="test-kan951-alt-badge"]')?.hasAttribute('style')).toBe(false);
+    // Only the <img> element receives CSSOM transform for pan/zoom
+    const styledEls = Array.from(container.querySelectorAll('[style]'));
+    expect(styledEls.every((el) => el.getAttribute('data-testid') === 'test-kan951-img')).toBe(true);
   });
 
   it('renders lightbox variant without expand button and propagates backdrop change', () => {
