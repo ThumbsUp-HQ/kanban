@@ -190,6 +190,8 @@ def _build_request_router(
     router: Any,  # noqa: ANN401
     workspace_id: UUID | None,
     provider_config_id: UUID | None = None,
+    *,
+    air_gap_mode: bool | None = None,
 ) -> Any:  # noqa: ANN401
     """Return a request-scoped ProviderRouter copy so shared routers are never mutated."""
     if not isinstance(router, ProviderRouter):
@@ -210,13 +212,74 @@ def _build_request_router(
         )
 
     target_ws_id = workspace_id if workspace_id is not None else router.workspace_id
+    effective_air_gap = (
+        True
+        if router.air_gap_mode is True or air_gap_mode is True
+        else (air_gap_mode if air_gap_mode is not None else router.air_gap_mode)
+    )
     return ProviderRouter(
         workspace_id=target_ws_id,
         candidates=copied_candidates,
-        air_gap_mode=router.air_gap_mode,
+        air_gap_mode=effective_air_gap,
         required_residency_tier=router.required_residency_tier,
         breakers=router._breakers,  # noqa: SLF001
         clock=router._clock,  # noqa: SLF001
+    )
+
+
+def _to_budget_rls_context(principal_ctx: PrincipalContext | RLSContext) -> RLSContext:
+    """Build a scoped writable RLSContext preserving all credential and OBO attributes."""
+    from database.session import RLSContext as _RLSContext  # noqa: PLC0415
+
+    if isinstance(principal_ctx, _RLSContext):
+        if not principal_ctx.read_only:
+            return principal_ctx
+        ws_allow = (
+            frozenset()
+            if getattr(principal_ctx, "_deny_all_workspaces", False)
+            else principal_ctx.credential_workspaces
+        )
+        proj_allow = (
+            frozenset()
+            if getattr(principal_ctx, "_deny_all_projects", False)
+            else principal_ctx.credential_projects
+        )
+        return _RLSContext(
+            principal_id=principal_ctx.principal_id,
+            workspace_id=principal_ctx.workspace_id,
+            token_scopes=principal_ctx.token_scopes,
+            aal_level=principal_ctx.aal_level,
+            user_access_hash=principal_ctx.user_access_hash,
+            agent_principal_id=principal_ctx.agent_principal_id,
+            ephemeral_project_id=principal_ctx.ephemeral_project_id,
+            read_only=False,
+            credential_workspaces=ws_allow,
+            credential_projects=proj_allow,
+            credential_capability_mask=principal_ctx.credential_capability_mask,
+            credential_boundary=principal_ctx.credential_boundary,
+        )
+
+    user_access_hash = getattr(principal_ctx, "user_access_hash", None)
+    scopes = tuple(getattr(principal_ctx, "token_scopes", ()))
+    boundary = getattr(principal_ctx, "credential_boundary", None)
+    scoped_proj = getattr(principal_ctx, "scoped_project_id", None)
+    cred_projects: tuple[UUID, ...] = ()
+    if boundary is None and scoped_proj is not None:
+        cred_projects = (scoped_proj,)
+
+    raw_aal = getattr(principal_ctx, "aal_level", 1)
+    aal_level: Literal[1, 2] = 2 if raw_aal == _AAL_LEVEL_MFA else 1
+    return _RLSContext(
+        principal_id=principal_ctx.principal_id,
+        workspace_id=principal_ctx.workspace_id,
+        token_scopes=scopes,
+        aal_level=aal_level,
+        user_access_hash=user_access_hash,
+        agent_principal_id=getattr(principal_ctx, "agent_principal_id", None),
+        ephemeral_project_id=getattr(principal_ctx, "ephemeral_project_id", None),
+        read_only=False,
+        credential_projects=cred_projects,
+        credential_boundary=boundary,
     )
 
 
@@ -236,11 +299,14 @@ class _SessionFactoryAdapter:
                 contextlib.nullcontext() if in_tx or not hasattr(sess, "begin") else sess.begin()
             )
             async with trans_cm:
-                if hasattr(sess, "info") and not sess.info.get("rls_bound", False):
-                    with contextlib.suppress(Exception):
-                        from database.rls.context import bind_rls_context  # noqa: PLC0415
+                if (
+                    hasattr(sess, "info")
+                    and hasattr(sess, "in_transaction")
+                    and not sess.info.get("rls_bound", False)
+                ):
+                    from database.rls.context import bind_rls_context  # noqa: PLC0415
 
-                        await bind_rls_context(sess, rls_ctx)
+                    await bind_rls_context(sess, rls_ctx)
                 yield sess
 
 
@@ -369,27 +435,27 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
     """Execute the end-to-end Sparkle completion pipeline in strict order.
 
     Order of Operations:
-    1. Truncate prefix/suffix to last 1,500 and first 500 characters.
-    2. Run outbound_secret_scrubber on prefix and suffix. If ANY credential or
-       token is detected, return status='secret_scrubbed' immediately with ZERO
-       embedder, DB, or provider calls.
+    1. Run outbound_secret_scrubber on full unsliced prefix and suffix BEFORE
+       truncation so secrets straddling slice boundaries cannot bypass redaction.
+       If ANY credential or token is detected, return status='secret_scrubbed'
+       immediately with ZERO embedder, DB, or provider calls.
+    2. Truncate scrubbed prefix/suffix to last 1,500 and first 500 characters.
     3. Embed the last 512 characters of the scrubbed prefix via the local embedder.
-    4. Retrieve context under app_rls_reader bounded by an 18ms statement_timeout.
-    5. Stream completion from ProviderRouter bounded by provider-aware budgets
+    4. Retrieve context under app_rls_reader (read_only=True) bounded by an 18ms
+       statement_timeout.
+    5. Run budget check/reservation in a separate writable RLSContext transaction.
+    6. Stream completion from ProviderRouter bounded by provider-aware budgets
        (1,500ms cloud default, 3,000ms local Ollama default, 115ms/130ms fixture
        or explicit fast-timeout override hooks).
-    6. Buffer up to 48 tokens and sanitize through filter_completion().
-    7. Return SparkleResult with telemetry and route trace.
+    7. Buffer up to 48 tokens, sanitize through filter_completion(), and settle
+       the reservation without refunding consumed tokens on settlement failure.
+    8. Return SparkleResult with telemetry and route trace.
     """
     t0 = clock()
 
-    # Step 1: Truncate prefix to last 1,500 chars and suffix to first 500 chars
-    prefix = req.prefix[-_MAX_PREFIX_CHARS:] if len(req.prefix) > _MAX_PREFIX_CHARS else req.prefix
-    suffix = req.suffix[:_MAX_SUFFIX_CHARS] if len(req.suffix) > _MAX_SUFFIX_CHARS else req.suffix
-
-    # Step 2: Outbound secret scrubber check; zero sockets/calls on redaction
-    scrub_prefix = outbound_secret_scrubber(prefix)
-    scrub_suffix = outbound_secret_scrubber(suffix)
+    # Step 1: Outbound secret scrubber on full unsliced input before truncation
+    scrub_prefix = outbound_secret_scrubber(req.prefix)
+    scrub_suffix = outbound_secret_scrubber(req.suffix)
     if scrub_prefix.redacted or scrub_suffix.redacted:
         elapsed = (clock() - t0) * 1000.0
         return SparkleResult(
@@ -402,8 +468,17 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
             route_trace=[],
         )
 
-    clean_prefix = scrub_prefix.text
-    clean_suffix = scrub_suffix.text
+    # Step 2: Truncate scrubbed prefix to last 1,500 chars and suffix to first 500 chars
+    clean_prefix = (
+        scrub_prefix.text[-_MAX_PREFIX_CHARS:]
+        if len(scrub_prefix.text) > _MAX_PREFIX_CHARS
+        else scrub_prefix.text
+    )
+    clean_suffix = (
+        scrub_suffix.text[:_MAX_SUFFIX_CHARS]
+        if len(scrub_suffix.text) > _MAX_SUFFIX_CHARS
+        else scrub_suffix.text
+    )
 
     # Step 3: Embed last 512 chars of scrubbed prefix
     query_vector: Sequence[float] = ()
@@ -450,17 +525,8 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
                 BudgetExceeded,
                 get_current_period_dates,
             )
-            from database.session import RLSContext  # noqa: PLC0415
 
-            raw_aal = getattr(principal_ctx, "aal_level", 1)
-            aal_level: Literal[1, 2] = 2 if raw_aal == _AAL_LEVEL_MFA else 1
-            rls_ctx = RLSContext(
-                principal_id=principal_ctx.principal_id,
-                workspace_id=principal_ctx.workspace_id,
-                token_scopes=tuple(getattr(principal_ctx, "token_scopes", ())),
-                aal_level=aal_level,
-                credential_boundary=getattr(principal_ctx, "credential_boundary", None),
-            )
+            rls_ctx = _to_budget_rls_context(principal_ctx)
             budget_enforcer = BudgetEnforcer(
                 session_factory=_adapt_budget_session_factory(session_factory),
                 rls_context=rls_ctx,
@@ -475,11 +541,10 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
                     else session.begin()
                 )
                 async with trans_cm:
-                    if hasattr(session, "info"):
-                        with contextlib.suppress(Exception):
-                            from database.rls.context import bind_rls_context  # noqa: PLC0415
+                    if hasattr(session, "info") and hasattr(session, "in_transaction"):
+                        from database.rls.context import bind_rls_context  # noqa: PLC0415
 
-                            await bind_rls_context(session, rls_ctx)
+                        await bind_rls_context(session, rls_ctx)
 
                     candidates = getattr(router, "_candidates", ())
                     provider_config_id = await _resolve_active_provider_config_id(
@@ -678,13 +743,20 @@ async def run_sparkle_pipeline(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR091
                 route_trace=list(getattr(request_router, "last_route_trace", [])),
             )
 
-        # Step 7: Settle budget and return success
+        # Step 7: Settle budget and return success.
+        # Mark finalized BEFORE calling settle() so a failed settlement NEVER
+        # releases/refunds already-consumed tokens as free in the finally block.
         if reservation is not None and budget_enforcer is not None:
+            reservation_finalized = True
             try:
                 await budget_enforcer.settle(reservation, actual_tokens=token_count)
-                reservation_finalized = True
             except Exception:
-                _logger.exception("Sparkle budget settlement failed")
+                _logger.exception(
+                    "Sparkle budget settlement failed for reservation %s (tokens=%d); "
+                    "keeping reservation held without refund",
+                    reservation.id,
+                    token_count,
+                )
 
         return SparkleResult(
             status="ok",

@@ -1765,3 +1765,269 @@ async def test_unwrap_and_probe_via_isolated_agent_runtime_pool(
         assert getattr(ro_ctx, "_deny_all_projects", False) is True
     finally:
         await rt_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_kan970_ollama_metadata_ssrf_and_net_guard_branches(  # noqa: C901, PLR0915
+    db_session: AsyncSession,
+    kek_provider: StaticKekProvider,
+) -> None:
+    """KAN-970: Unconditional metadata IP / NAT64 / 6to4 / Teredo blocking on ollama routes."""
+    from kanban.ai_config.net_guard import (  # noqa: PLC0415
+        LOCAL_AND_PRIVATE_CIDRS,
+        SSRFBlockedError,
+        _extract_ip,
+        enforce_local_private_egress,
+        is_hard_denied,
+        is_local_base_url,
+        is_local_or_private_ip,
+        is_private_lan_hostname,
+        resolve_and_pin,
+    )
+
+    await bootstrap_workspace_admin(db_session)
+    service = AIProviderConfigService(db_session, kek_provider)
+
+    metadata_ips = [
+        "169.254.169.254",
+        "100.100.100.200",
+        "fd00:ec2::254",
+        "64:ff9b:1::1",
+        "64:ff9b:1::a9fe:a9fe",
+        "168.63.129.16",
+        "::ffff:169.254.169.254",
+        "::ffff:168.63.129.16",
+        "::ffff:100.100.100.200",
+        "64:ff9b::169.254.169.254",
+        "64:ff9b::168.63.129.16",
+        "64:ff9b::10.0.0.1",
+        "2002:a9fe:a9fe::1",  # 6to4 -> 169.254.169.254
+        "2002:a83f:8110::1",  # 6to4 -> 168.63.129.16
+        "2002:6464:64c8::1",  # 6to4 -> 100.100.100.200
+        "2001:0000:4136:e378:8000:63bf:5601:5601",  # Teredo client -> 169.254.169.254
+        "2001:0000:4136:e378:8000:63bf:57c0:7eef",  # Teredo client -> 168.63.129.16
+    ]
+
+    with mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get:
+        for raw in metadata_ips:
+            ip = ipaddress.ip_address(raw)
+            assert is_hard_denied(ip) is True, raw
+            assert is_local_or_private_ip(ip) is False, raw
+            host_fmt = f"[{raw}]" if ":" in raw else raw
+            for scheme in ("http", "https"):
+                url = f"{scheme}://{host_fmt}:11434"
+                with pytest.raises(AIConfigValidationError):
+                    validate_base_url(url)
+                probe_res = await service.probe_provider(provider_kind="ollama", base_url=url)
+                assert probe_res["ok"] is False
+                assert probe_res["error_code"] == "INVALID_BASE_URL"
+
+        # Trailing-dot bypass closed on validate_base_url and probe_provider
+        for td_url in ("http://169.254.169.254.:11434", "https://168.63.129.16.:11434"):
+            with pytest.raises(AIConfigValidationError):
+                validate_base_url(td_url)
+            res_td = await service.probe_provider(provider_kind="ollama", base_url=td_url)
+            assert res_td["ok"] is False
+            assert res_td["error_code"] == "INVALID_BASE_URL"
+
+        # DNS rebinding to metadata IP blocked even over HTTPS on ollama
+        for rebind_ip in (
+            "169.254.169.254",
+            "100.100.100.200",
+            "fd00:ec2::254",
+            "64:ff9b:1::1",
+            "168.63.129.16",
+            "2002:a9fe:a9fe::1",
+        ):
+
+            async def _rebind(_host: str, _port: int, _ip: str = rebind_ip) -> list[str]:
+                return [_ip]
+
+            for scheme in ("http", "https"):
+                target = f"{scheme}://ollama.internal:11434"
+                res_rb = await service.probe_provider(
+                    provider_kind="ollama",
+                    base_url=target,
+                    resolver=_rebind,
+                )
+                assert res_rb["ok"] is False
+                assert res_rb["error_code"] == "OLLAMA_METADATA_DENIED"
+
+        # DNS rebinding to public IP blocked on HTTPS ollama and air_gap_mode=True HTTPS vLLM
+        async def _rebind_public(_host: str, _port: int) -> list[str]:
+            return ["93.184.216.34"]
+
+        res_ollama_https_pub = await service.probe_provider(
+            provider_kind="ollama",
+            base_url="https://ollama.lan:11434",
+            resolver=_rebind_public,
+        )
+        assert res_ollama_https_pub["ok"] is False
+        assert res_ollama_https_pub["error_code"] == "OLLAMA_CIDR_DENIED"
+
+        res_ag_https_pub = await service.probe_provider(
+            provider_kind="openai",
+            base_url="https://vllm.lan:8443",
+            air_gap_mode=True,
+            resolver=_rebind_public,
+        )
+        assert res_ag_https_pub["ok"] is False
+        assert res_ag_https_pub["error_code"] == "AIR_GAP_EGRESS_DENIED"
+
+        # Air-gap ollama rejects non-local public URL on create/update/probe
+        with pytest.raises(AirGapViolation) as e_ag_oll:
+            await service.create_config(
+                workspace_id=uuid.uuid4(),
+                provider_kind="ollama",
+                display_name="Public Ollama",
+                model_allowlist=["llama3"],
+                base_url="https://public-ollama.example.com:11434",
+                air_gap_mode=True,
+            )
+        assert e_ag_oll.value.code == "AIR_GAP_EGRESS_DENIED"
+        res_ag_oll_probe = await service.probe_provider(
+            provider_kind="ollama",
+            base_url="https://public-ollama.example.com:11434",
+            air_gap_mode=True,
+        )
+        assert res_ag_oll_probe["ok"] is False
+        assert res_ag_oll_probe["error_code"] == "AIR_GAP_EGRESS_DENIED"
+
+        # ZERO HTTP sockets opened across all SSRF probes
+        mock_get.assert_not_called()
+
+    # Additional net_guard coverage branches (including 6to4/Teredo private-LAN unwrapping)
+    assert is_hard_denied(ipaddress.ip_address("2002:6440:0001::1")) is True  # 6to4 -> 100.64.0.1
+    assert is_hard_denied(ipaddress.ip_address("2002:7f00:0001::1")) is True  # 6to4 -> 127.0.0.1
+    assert is_hard_denied(ipaddress.ip_address("2002:0a00:0001::1")) is True  # 6to4 -> 10.0.0.1
+    assert is_local_or_private_ip(ipaddress.ip_address("2002:7f00:0001::1")) is False
+    assert is_local_or_private_ip(ipaddress.ip_address("2002:0a00:0001::1")) is False
+    assert is_hard_denied(ipaddress.ip_address("2001:0000:4136:e378:8000:63bf:9bbf:fffe")) is True
+    assert is_hard_denied(ipaddress.ip_address("64:ff9b::192.168.1.1")) is True  # NAT64 -> RFC1918
+    assert is_local_or_private_ip(ipaddress.ip_address("192.168.1.5")) is True
+    assert is_local_or_private_ip(ipaddress.ip_address("::ffff:10.0.0.1")) is True
+    assert is_local_or_private_ip(ipaddress.ip_address("93.184.216.34")) is False
+
+    assert is_private_lan_hostname("localhost.") is True
+    assert is_private_lan_hostname("ollama.lan") is True
+    assert is_private_lan_hostname("2852039166") is False  # decimal integer IP
+    assert is_private_lan_hostname("0xa9fea9fe") is False  # hex integer IP
+    assert is_private_lan_hostname("0xzzzz") is True  # invalid hex falls back to DNS label
+    assert is_private_lan_hostname("0x") is True
+    assert is_private_lan_hostname("[::2") is False
+    assert is_private_lan_hostname("a..b") is False
+
+    assert is_local_base_url(None) is False
+    assert is_local_base_url("http://[::1") is False
+    assert is_local_base_url("ftp://127.0.0.1") is False
+    assert is_local_base_url("http://" + "user" + ":pass" + "@127.0.0.1:11434") is False
+    assert is_local_base_url("http://127.0.0.1:11434") is True
+    assert is_local_base_url("http://ollama.lan:11434") is True
+    assert is_local_base_url("http://168.63.129.16:11434") is False
+
+    assert _extract_ip(ipaddress.ip_address("10.0.0.1")) == ipaddress.ip_address("10.0.0.1")
+    assert _extract_ip("10.0.0.2") == ipaddress.ip_address("10.0.0.2")
+    assert _extract_ip((2, 1, 6, "", ("10.0.0.3", 80))) == ipaddress.ip_address("10.0.0.3")
+    with pytest.raises(ValueError, match="Unable to parse IP address"):
+        _extract_ip(12345)
+
+    # Literal IP + metadata + CIDR checks + default getaddrinfo + DNS timeout + empty response
+    with pytest.raises(EgressDeniedError) as e_meta:
+        await resolve_and_pin("168.63.129.16.", 11434, LOCAL_AND_PRIVATE_CIDRS)
+    assert e_meta.value.code == "OLLAMA_METADATA_DENIED"
+    with pytest.raises(EgressDeniedError) as e_cidr:
+        await resolve_and_pin("93.184.216.34", 11434, LOCAL_AND_PRIVATE_CIDRS)
+    assert e_cidr.value.code == "OLLAMA_CIDR_DENIED"
+
+    async def _fake_gai(_host: str, _port: int) -> list[tuple[object, ...]]:
+        return [(2, 1, 6, "", ("127.0.0.1", 11434))]
+
+    fake_loop = mock.MagicMock()
+    fake_loop.getaddrinfo = _fake_gai
+    with mock.patch("kanban.ai_config.net_guard.asyncio.get_running_loop", return_value=fake_loop):
+        assert (
+            str(await resolve_and_pin("local.lan", 11434, LOCAL_AND_PRIVATE_CIDRS)) == "127.0.0.1"
+        )
+
+    async def _empty_res(_h: str, _p: int) -> list[str]:
+        return []
+
+    with pytest.raises(EgressDeniedError) as e_empty:
+        await resolve_and_pin("empty.lan", 11434, LOCAL_AND_PRIVATE_CIDRS, resolver=_empty_res)
+    assert e_empty.value.code == "OLLAMA_CIDR_DENIED"
+
+    async def _pub_res(_h: str, _p: int) -> list[str]:
+        return ["93.184.216.34"]
+
+    with pytest.raises(EgressDeniedError) as e_pub:
+        await resolve_and_pin("pub.lan", 11434, LOCAL_AND_PRIVATE_CIDRS, resolver=_pub_res)
+    assert e_pub.value.code == "OLLAMA_CIDR_DENIED"
+
+    async def _slow_res(_h: str, _p: int) -> list[str]:
+        import asyncio  # noqa: PLC0415
+
+        await asyncio.sleep(3.0)
+        return ["127.0.0.1"]
+
+    with (
+        mock.patch("kanban.ai_config.net_guard._DNS_RESOLVE_TIMEOUT_SECONDS", 0.01),
+        pytest.raises(SSRFBlockedError) as e_to,
+    ):
+        await resolve_and_pin("slow.lan", 11434, LOCAL_AND_PRIVATE_CIDRS, resolver=_slow_res)
+    assert e_to.value.code == "SSRF_BLOCKED"
+
+    # enforce_local_private_egress edge branches
+    for bad in (
+        None,
+        "  ",
+        "http://[::1]:badport",
+        "ftp://127.0.0.1",
+        "http://" + "user" + ":pass" + "@127.0.0.1",
+        "http://:80",
+    ):
+        with pytest.raises(EgressDeniedError) as e_ag:
+            await enforce_local_private_egress(bad)
+        assert e_ag.value.code == "AIR_GAP_EGRESS_DENIED"
+    with pytest.raises(EgressDeniedError) as e_ag_meta:
+        await enforce_local_private_egress("http://168.63.129.16:11434")
+    assert e_ag_meta.value.code == "AIR_GAP_EGRESS_DENIED"
+    assert str(await enforce_local_private_egress("http://127.0.0.1:11434")) == "127.0.0.1"
+
+    # Additional service.py branch coverage (base_path, pinned IP, scrub helpers, include_projects)
+    from kanban.ai_config.service import (  # noqa: PLC0415
+        _default_base_url,
+        _scrub_probe_snippet,
+        _scrub_probe_text,
+        _validate_and_rebuild_base_path,
+        _validate_pinned_ip,
+    )
+
+    assert _default_base_url("ollama") == "http://127.0.0.1:11434"
+    assert _scrub_probe_text("", active_key="abcd+ef") == ""
+    assert _scrub_probe_text("err abcd%2Bef", active_key="abcd+ef") == "err [REDACTED:API_KEY]"
+    assert _scrub_probe_snippet("", active_key="abcd+ef") == ""
+    assert _validate_and_rebuild_base_path("/") == ""
+    for bad_path in ("/a%20b", "/a//b", "/" + "/".join(["s"] * 9), "/a/../b"):
+        with pytest.raises(AIConfigValidationError):
+            _validate_and_rebuild_base_path(bad_path)
+    for bad_pin in ("not-an-ip", 12345, "168.63.129.16"):
+        with pytest.raises(EgressDeniedError):
+            _validate_pinned_ip(bad_pin, "ollama.internal")
+    assert (await service.probe_provider("ollama", base_url="ftp://127.0.0.1"))[
+        "error_code"
+    ] == "INVALID_BASE_URL"
+    assert (await service.probe_provider("ollama", base_url="http://127.0.0.1:99999"))[
+        "error_code"
+    ] == "INVALID_BASE_URL"
+    assert (await service.probe_provider("ollama", base_url="http://127.0.0.1:11434/a/../b"))[
+        "error_code"
+    ] == "INVALID_BASE_URL"
+    assert (await service.probe_provider("ollama", base_url="http://127.0.0.1:badport"))[
+        "error_code"
+    ] == "INVALID_BASE_URL"
+    assert await service.list_configs(uuid.uuid4(), include_projects=False) == []
+    svc_nokek = AIProviderConfigService(db_session, None)
+    with pytest.raises(RuntimeError, match="No KEK provider"):
+        svc_nokek._unwrap_key_material(  # noqa: SLF001
+            uuid.uuid4(), uuid.uuid4(), "openai", b"w", b"n" * 12, b"d", "kid", None
+        )
