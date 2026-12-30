@@ -1,8 +1,11 @@
 7b7022b6db26362ecd3ddca9748bb5b886982d5eccc17780caa1bea7c76deb58  docs/qa/KAN-919/api-specialist-review.md
 6d364f91246d37d33863af882189a70556fe4b80fbcc053ab2667b536ed852a6  docs/qa/KAN-919/build-check.txt
 885a29bf9490f66935eeccc2a252ec2adf3e3f9fd8b62bb2c6cd8f8bf04bb6d6  docs/qa/KAN-919/git-diff.patch
-4e969f58531fdd7ac0624eb18f6f9f05c66137cf1d0d7c5d246aeef703c47b47  docs/qa/KAN-919/message-to-reality-checker.md
+65b2fcde3dd8310e0bf76c05df84d31492d80bf99edabbaf8c0d5b4173d40ed3  docs/qa/KAN-919/message-to-reality-checker.md
 96f7a7ec98bf159a7e30d4728354619f8215c0279480319f14f252ff7a9233f2  docs/qa/KAN-919/primary-source-excerpts.md
+8d9dfb976e6fb619b5c15b62c6f1e98241e053980fcf44cd54c4624e652d06ea  docs/qa/KAN-919/screenshots/01-pre-burst-backlog.png
+d2e1e19c8f1072d7b18f492b1cd3f167e7bdce3e100b6f27c676798eb77dfcaa  docs/qa/KAN-919/screenshots/02-mid-burst-immediate-move.png
+4b985fc37745110b417a35082962d2f152531320e2753a5b5a01ecd802705ab7  docs/qa/KAN-919/screenshots/03-post-trailing-reconciled.png
 da93406bca51fcb7a3a70cfc589cc3d1fc0b19c389b7517e5819ae726f57c6f8  docs/qa/KAN-919/ui-specialist-review.md
 5c130d90ebb8ae11d956e780151bff35511d2f45cb43f10bc49334d3b79ef115  docs/qa/KAN-919/unit-test-results.txt
 5e4b6e47d3545c5285f98809e794d7155b4f85fdebca21b1ea731437eeff38d2  kanban/services/realtime_outbox.py

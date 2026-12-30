@@ -31,7 +31,10 @@
 - `docs/qa/KAN-919/api-specialist-review.md` (native `backend-architect` `APPROVED`)
 - `docs/qa/KAN-919/ui-specialist-review.md` (native `ux-architect` `APPROVED`, `N/A - Non-UI Event Sync Ticket`)
 - `docs/qa/KAN-919/changed-files-manifest.txt` (SHA-256 manifest covering all 8 target/test files and QA packet artifacts)
-- **Screenshots:** `N/A - Non-UI Event Sync Ticket` (3 unrequested PNGs in `docs/qa/KAN-919/screenshots/` removed in Round 5 per gate feedback)
+- **Burst-Sequence Screenshots (`1440x900` Light, local `kanban/web/dist`, WS/SSE mocked `OPEN`, zero `Reconnecting...` toast; unlisted from Turn 1):**
+  - `docs/qa/KAN-919/screenshots/01-pre-burst-backlog.png` (`fetchCount=1`, `aborted=0`: `DEGEN-1` in `Backlog 1`, `Done 0`)
+  - `docs/qa/KAN-919/screenshots/02-mid-burst-immediate-move.png` (`fetchCount=2`, `aborted=0`: foreign `OTHER-42` ignored; 9-event burst moves `DEGEN-1` immediately to `Done 1` with `completed` emerald border & `Updated` chip while fetch #2 is still in flight)
+  - `docs/qa/KAN-919/screenshots/03-post-trailing-reconciled.png` (`fetchCount=3`, `aborted=0`: single trailing refresh settles with `DEGEN-1` in `Done 1` showing approved gate badge & `Updated` chip)
 
 ## Extra Bounded Ranges (Optional Follow-Up)
 
