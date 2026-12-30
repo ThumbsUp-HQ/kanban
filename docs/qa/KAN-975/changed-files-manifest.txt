@@ -1,0 +1,9 @@
+d282843663b35692cfca561f83a6bd7656eaa2a6a3ad4b99d74b8feb5a885a34  docs/qa/KAN-975/build-check.txt
+88fb8b28f0405f66d28aafab45397bcacf1214cb81b45d13db9ae02e6696702e  docs/qa/KAN-975/git-diff.patch
+78135138ccfe1e3a2881c9b799e5abf2677d908dd143aab0dbc6d8b070271684  docs/qa/KAN-975/message-to-reality-checker.md
+776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-975/ui-specialist-review.md
+5d307e5beb2f4cd2a4bbc4288136715737f39de6739e033611cb20db9e67d983  docs/qa/KAN-975/unit-test-results.txt
+b482dfe4ed949e3ddcf05168e607d14648e96f92cbe8c972a9e6e7597f003d6c  scripts/ci/bin/ssh-keygen
+de736b93b0c5dfd3d9c41c56ac2aef6e113a7f94be37e774583304b8922c92ef  scripts/ci/run_sonar_scan.py
+a8c3388556aa2bebc8fdcb5c76bec7d0d410317c693a323ceea8231946be4938  scripts/ci/run_trivy_gate.py
+aff22349534484b751f4c2965a414c649eaf31404465e8cbc46097a8e5efb5e2  security/openvex.json

@@ -1,0 +1,14 @@
+............................................                             [100%]
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                             Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------
+scripts/ci/python_dep_audit.py     742     10    288     12    98%   22, 442, 447, 650, 744->746, 747->753, 761, 772, 775-776, 836->832, 1076->1078, 1219, 1292
+scripts/ci/run_sonar_scan.py       346      5    118      8    97%   112->111, 119-120, 131, 299, 426->431, 434->exit, 443, 599->601, 601->606
+scripts/ci/run_trivy_gate.py       585     10    188      6    98%   193, 195->197, 219-220, 247, 264-265, 643-645, 794
+----------------------------------------------------------------------------
+TOTAL                             1673     25    594     26    98%
+44 passed in 5.10s
+OpenVEX v0.2.0 validation passed: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan975-29acdb27/security/openvex.json (1 statements)
+uv.lock and OpenVEX validation passed (122 external packages)

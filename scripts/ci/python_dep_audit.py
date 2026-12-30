@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -25,7 +26,12 @@ from scripts.ci.run_trivy_gate import (  # noqa: E402
     OpenVexValidationError,
     SubprocessRunner,
     TrivyGateError,
+    is_ci_environment,
+    load_trusted_pr_openvex_bytes,
+    norm_abs_path,
+    read_file_no_symlinks,
     resolve_sandbox_mode,
+    validate_openvex_document,
     validate_openvex_file,
 )
 
@@ -44,9 +50,9 @@ DEFAULT_LOCKFILE_REL: Final[Path] = Path("uv.lock")
 DEFAULT_REQUIREMENTS_REL: Final[Path] = Path(".ci-tmp/py-dep-audit/requirements.txt")
 PYPI_SIMPLE_REGISTRY: Final[str] = "https://pypi.org/simple"
 CONTAINER_WORKSPACE_DIR: Final[str] = "/workspace"
-CONTAINER_TMPFS_SPEC: Final[str] = "/tmp:rw,noexec,nosuid,size=64m"  # noqa: S108
+CONTAINER_TMPFS_SPEC: Final[str] = "/tmp:rw,noexec,nosuid,nodev,size=64m"  # noqa: S108
 CONTAINER_HOME_ENV: Final[str] = "HOME=/tmp"
-CONTAINER_PIDS_LIMIT: Final[str] = "256"
+CONTAINER_PIDS_LIMIT: Final[str] = "512"
 MAX_INPUT_BYTES: Final[int] = 16 * 1024 * 1024
 DEFAULT_SUBPROCESS_TIMEOUT_SECONDS: Final[int] = 300
 
@@ -59,8 +65,9 @@ _C1_HIGH: Final[int] = 0x9F
 _UNICODE_LINE_SEPARATORS: Final[frozenset[int]] = frozenset({0x2028, 0x2029})
 
 _SHA256_PINNED_IMAGE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^[a-z0-9][a-z0-9./_-]*@sha256:[0-9a-f]{64}$"
+    r"^ghcr\.io/google/osv-scanner@sha256:[0-9a-f]{64}$"
 )
+_SAFE_VULN_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$")
 _SHA256_HASH_RE: Final[re.Pattern[str]] = re.compile(r"^sha256:[0-9a-f]{64}$")
 _PEP508_NAME_RE: Final[re.Pattern[str]] = re.compile(
     r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$"
@@ -165,34 +172,42 @@ def validate_clean_string(value: str, *, label: str, allow_newlines: bool = Fals
     return value
 
 
-def _read_clean_text(path: Path, *, label: str) -> str:
-    if not path.is_file():
+def _read_clean_text(path: Path, *, label: str, repo_root: Path | None = None) -> str:
+    try:
+        raw_bytes = read_file_no_symlinks(
+            path,
+            repo_root=repo_root,
+            label=label,
+            max_bytes=MAX_INPUT_BYTES,
+        )
+        raw = raw_bytes.decode("utf-8", errors="strict")
+    except FileNotFoundError as exc:
         msg = f"{label} not found: {path}"
-        raise PythonDepAuditError(msg)
-    try:
-        size = path.stat().st_size
-    except OSError as exc:
-        msg = f"Failed to stat {label} {path}: {exc}"
         raise PythonDepAuditError(msg) from exc
-    if size > MAX_INPUT_BYTES:
-        msg = f"{label} exceeds maximum allowed size ({MAX_INPUT_BYTES} bytes): {path}"
-        raise PythonDepAuditError(msg)
-    try:
-        raw = path.read_bytes().decode("utf-8", errors="strict")
     except (OSError, UnicodeDecodeError) as exc:
         msg = f"Failed to read UTF-8 {label} {path}: {exc}"
+        raise PythonDepAuditError(msg) from exc
+    except ValueError as exc:
+        msg = f"Rejected unsafe {label} {path}: {exc}"
         raise PythonDepAuditError(msg) from exc
     return validate_clean_string(raw, label=label, allow_newlines=True)
 
 
-def validate_pinned_osv_image(image: str) -> str:
-    """Verify the OSV-Scanner image reference is pinned to a 64-char SHA256 digest."""
+def validate_pinned_osv_image(
+    image: str,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> str:
+    """Verify OSV-Scanner image is pinned to ghcr.io/google/osv-scanner@sha256:<64-hex>."""
     normalized = image.strip()
     if not _SHA256_PINNED_IMAGE_RE.fullmatch(normalized):
         msg = (
             "OSV-Scanner image must be SHA256-pinned "
-            f"(<registry>/<repo>@sha256:<64-hex>); got {image!r}"
+            f"(ghcr.io/google/osv-scanner@sha256:<64-hex>); got {image!r}"
         )
+        raise PythonDepAuditError(msg)
+    if env is not None and is_ci_environment(env) and normalized != OSV_SCANNER_IMAGE:
+        msg = "Overriding --osv-image is forbidden in CI."
         raise PythonDepAuditError(msg)
     return normalized
 
@@ -440,9 +455,9 @@ def _collect_required_non_dev(
     return frozenset(seen_pkgs - workspace_members)
 
 
-def parse_and_validate_uv_lock(lock_path: Path) -> UvLockData:
+def parse_and_validate_uv_lock(lock_path: Path, *, repo_root: Path | None = None) -> UvLockData:
     """Parse and strictly validate uv.lock v1, PyPI origins, hashes, and workspace members."""
-    raw_text = _read_clean_text(lock_path, label="uv.lock")
+    raw_text = _read_clean_text(lock_path, label="uv.lock", repo_root=repo_root)
     try:
         parsed = tomllib.loads(raw_text)
     except tomllib.TOMLDecodeError as exc:
@@ -562,9 +577,13 @@ def _validate_requirement_line(line: str, *, line_no: int) -> RequirementEntry:
     )
 
 
-def parse_and_validate_requirements(req_path: Path) -> list[RequirementEntry]:
+def parse_and_validate_requirements(
+    req_path: Path,
+    *,
+    repo_root: Path | None = None,
+) -> list[RequirementEntry]:
     """Parse and strictly validate pinned requirements.txt exported from uv.lock."""
-    raw_text = _read_clean_text(req_path, label="requirements.txt")
+    raw_text = _read_clean_text(req_path, label="requirements.txt", repo_root=repo_root)
     entries: list[RequirementEntry] = []
     seen_names: set[str] = set()
 
@@ -619,19 +638,31 @@ def cross_check_lock_and_requirements(
         raise PythonDepAuditError(msg)
 
 
-def _should_use_volumes_from(env: Mapping[str, str], *, override: bool | None = None) -> bool:
+def _should_use_volumes_from(
+    env: Mapping[str, str],
+    *,
+    override: bool | None = None,
+    sandbox_mode: str = "ephemeral-pr",
+) -> bool:
+    if sandbox_mode != "trusted-push":
+        return False
     if override is not None:
         return override
     return DOCKERENV_PATH.is_file() and env.get("CI", "").strip() == "true"
 
 
 def _resolve_contained_path(path: Path, *, repo_root: Path, label: str) -> Path:
-    resolved_root = repo_root.resolve()
-    resolved_target = path.resolve()
-    if not resolved_target.is_relative_to(resolved_root):
+    abs_root = norm_abs_path(repo_root)
+    abs_target = norm_abs_path(path)
+    if not abs_target.is_relative_to(abs_root):
         msg = f"{label} {path} must live inside repository root {repo_root}."
         raise PythonDepAuditError(msg)
-    return resolved_target
+    real_root = abs_root.resolve()
+    real_target = abs_target.resolve()
+    if not real_target.is_relative_to(real_root):
+        msg = f"{label} {path} must live inside repository root {repo_root}."
+        raise PythonDepAuditError(msg)
+    return abs_target
 
 
 def build_osv_scan_cmd(
@@ -694,7 +725,7 @@ def build_osv_scan_cmd(
 
 def _parse_pypi_purl(purl: str) -> tuple[str, str] | None:
     stripped = purl.strip()
-    if not stripped.startswith("pkg:pypi/"):
+    if not stripped.startswith("pkg:pypi/") or "*" in stripped:
         return None
     body = stripped.removeprefix("pkg:pypi/").split("?", 1)[0].split("#", 1)[0]
     if "@" not in body:
@@ -702,7 +733,7 @@ def _parse_pypi_purl(purl: str) -> tuple[str, str] | None:
     raw_pkg, raw_ver = body.split("@", 1)
     pkg_name = raw_pkg.strip()
     pkg_ver = raw_ver.strip()
-    if not pkg_name or not pkg_ver:
+    if not pkg_name or not pkg_ver or any(ch.isspace() for ch in body):
         return None
     return (normalize_package_name(pkg_name), pkg_ver)
 
@@ -710,33 +741,51 @@ def _parse_pypi_purl(purl: str) -> tuple[str, str] | None:
 def _statement_vuln_ids(vuln: Mapping[str, Any]) -> set[str]:
     vuln_ids: set[str] = set()
     vuln_name = vuln.get("name")
-    if isinstance(vuln_name, str) and vuln_name.strip():
+    if isinstance(vuln_name, str) and _SAFE_VULN_ID_RE.fullmatch(vuln_name.strip()):
         vuln_ids.add(vuln_name.strip())
     aliases = vuln.get("aliases", [])
     if isinstance(aliases, list):
         vuln_ids.update(
-            alias.strip() for alias in aliases if isinstance(alias, str) and alias.strip()
+            alias.strip()
+            for alias in aliases
+            if isinstance(alias, str) and _SAFE_VULN_ID_RE.fullmatch(alias.strip())
         )
     return vuln_ids
 
 
 def _product_pypi_targets(prod: Mapping[str, Any]) -> list[tuple[str, str]]:
-    candidates: list[str] = []
-    if isinstance(prod.get("@id"), str):
-        candidates.append(prod["@id"])
+    prod_id = prod.get("@id")
     identifiers = prod.get("identifiers")
-    if isinstance(identifiers, dict) and isinstance(identifiers.get("purl"), str):
-        candidates.append(identifiers["purl"])
-    targets: list[tuple[str, str]] = []
-    for cand in candidates:
-        parsed = _parse_pypi_purl(cand)
-        if parsed is not None:
-            targets.append(parsed)
-    return targets
+    purl = identifiers.get("purl") if isinstance(identifiers, dict) else None
+    if not isinstance(prod_id, str) or not isinstance(purl, str):
+        return []
+    prod_id_clean = prod_id.strip()
+    purl_clean = purl.strip()
+    if not prod_id_clean or prod_id_clean != purl_clean:
+        return []
+    parsed = _parse_pypi_purl(purl_clean)
+    return [parsed] if parsed is not None else []
 
 
-def extract_not_affected_waivers(openvex_doc: Mapping[str, Any]) -> set[tuple[str, str, str]]:
-    """Extract exact (vuln_id, normalized_package, version) tuples for not_affected statements."""
+def _is_future_expiration(value: object, *, now: datetime) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return False
+    if parsed.tzinfo is None:
+        return False
+    return parsed > now
+
+
+def extract_not_affected_waivers(
+    openvex_doc: Mapping[str, Any],
+    *,
+    now: datetime | None = None,
+) -> set[tuple[str, str, str]]:
+    """Extract exact (vuln_id, normalized_package, version) tuples for unexpired waivers."""
+    ref_now = datetime.now(UTC) if now is None else now
     waivers: set[tuple[str, str, str]] = set()
     statements = openvex_doc.get("statements", [])
     if not isinstance(statements, list):
@@ -744,6 +793,8 @@ def extract_not_affected_waivers(openvex_doc: Mapping[str, Any]) -> set[tuple[st
 
     for stmt in statements:
         if not isinstance(stmt, dict) or stmt.get("status") != "not_affected":
+            continue
+        if not _is_future_expiration(stmt.get("expiration"), now=ref_now):
             continue
         vuln = stmt.get("vulnerability")
         products = stmt.get("products")
@@ -937,17 +988,13 @@ def filter_findings_with_openvex(
     findings: Sequence[OsvFinding],
     waivers: AbstractSet[tuple[str, str, str]],
 ) -> list[OsvFinding]:
-    """Return findings NOT waived by an exact (ID, package, version) OpenVEX not_affected rule."""
+    """Return findings NOT waived by an exact (vuln_id, package, version) OpenVEX rule."""
     unwaived: list[OsvFinding] = []
     for finding in findings:
         if finding.ecosystem.lower() != "pypi":
             unwaived.append(finding)
             continue
-        candidate_ids = (finding.vuln_id, *finding.aliases)
-        is_waived = any(
-            (vid, finding.normalized_package, finding.version) in waivers for vid in candidate_ids
-        )
-        if not is_waived:
+        if (finding.vuln_id, finding.normalized_package, finding.version) not in waivers:
             unwaived.append(finding)
     return unwaived
 
@@ -1037,6 +1084,7 @@ def run_python_dep_audit(
     *,
     env: Mapping[str, str] | None = None,
     runner: SubprocessRunner | None = None,
+    openvex_doc_override: Mapping[str, Any] | None = None,
 ) -> int:
     """Validate lockfile/requirements/OpenVEX and execute OSV-Scanner vulnerability audit."""
     active_env = dict(os.environ if env is None else env)
@@ -1048,7 +1096,7 @@ def run_python_dep_audit(
         )
         raise TrivyGateError(msg)
 
-    resolved_root = config.repo_root.resolve()
+    resolved_root = norm_abs_path(config.repo_root)
     if not resolved_root.is_dir():
         msg = f"Repository root directory not found: {config.repo_root}"
         raise PythonDepAuditError(msg)
@@ -1056,19 +1104,22 @@ def run_python_dep_audit(
     lock_path = _resolve_contained_path(
         config.lock_path, repo_root=resolved_root, label="lock_path"
     )
-    openvex_path = _resolve_contained_path(
-        config.openvex_path, repo_root=resolved_root, label="openvex_path"
-    )
-    openvex_doc = validate_openvex_file(openvex_path)
-    osv_image = validate_pinned_osv_image(config.osv_image)
-    lock_data = parse_and_validate_uv_lock(lock_path)
+    if openvex_doc_override is not None:
+        openvex_doc: dict[str, Any] = validate_openvex_document(dict(openvex_doc_override))
+    else:
+        openvex_path = _resolve_contained_path(
+            config.openvex_path, repo_root=resolved_root, label="openvex_path"
+        )
+        openvex_doc = validate_openvex_file(openvex_path, repo_root=resolved_root)
+    osv_image = validate_pinned_osv_image(config.osv_image, env=active_env)
+    lock_data = parse_and_validate_uv_lock(lock_path, repo_root=resolved_root)
 
     req_path: Path | None = None
     if config.requirements_path is not None:
         req_path = _resolve_contained_path(
             config.requirements_path, repo_root=resolved_root, label="requirements_path"
         )
-        requirements = parse_and_validate_requirements(req_path)
+        requirements = parse_and_validate_requirements(req_path, repo_root=resolved_root)
         cross_check_lock_and_requirements(lock_data, requirements)
 
     if config.validate_lock_only:
@@ -1085,7 +1136,11 @@ def run_python_dep_audit(
         findings = parse_osv_json_findings(raw_json)
         return _evaluate_findings(findings, openvex_doc=openvex_doc)
 
-    use_volumes_from = _should_use_volumes_from(active_env, override=config.use_volumes_from)
+    use_volumes_from = _should_use_volumes_from(
+        active_env,
+        override=config.use_volumes_from,
+        sandbox_mode=config.sandbox_mode,
+    )
     cmd = build_osv_scan_cmd(
         repo_root=resolved_root,
         requirements_path=req_path,
@@ -1154,6 +1209,35 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(list(argv) if argv is not None else None)
 
 
+def _resolve_cli_openvex(
+    *,
+    args: argparse.Namespace,
+    repo_root: Path,
+    active_env: Mapping[str, str],
+) -> tuple[Path, dict[str, Any] | None]:
+    if args.openvex is not None:
+        return (norm_abs_path(args.openvex), None)
+    trusted_bytes = load_trusted_pr_openvex_bytes(repo_root=repo_root, env=active_env)
+    if trusted_bytes is not None:
+        try:
+            parsed_vex = json.loads(trusted_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            msg = f"Failed to parse trusted PR OpenVEX JSON: {exc}"
+            raise OpenVexValidationError(msg) from exc
+        return (
+            norm_abs_path(repo_root / DEFAULT_OPENVEX_REL),
+            validate_openvex_document(parsed_vex),
+        )
+    if (
+        active_env.get("GITHUB_EVENT_NAME", "").strip() == "pull_request"
+        and is_ci_environment(active_env)
+        and not args.validate_lock_only
+    ):
+        msg = "PR mode in CI requires explicit --openvex or PR_BASE_SHA."
+        raise PythonDepAuditError(msg)
+    return (norm_abs_path(repo_root / DEFAULT_OPENVEX_REL), None)
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -1162,25 +1246,27 @@ def main(
 ) -> int:
     """CLI entrypoint for Forgejo Python dependency vulnerability audit gate."""
     args = parse_args(argv)
-    repo_root = args.repo_root.resolve()
-    lock_path = (
-        args.lockfile if args.lockfile is not None else repo_root / DEFAULT_LOCKFILE_REL
-    ).resolve()
-    openvex_path = (
-        args.openvex if args.openvex is not None else repo_root / DEFAULT_OPENVEX_REL
-    ).resolve()
+    repo_root = norm_abs_path(args.repo_root)
+    lock_target = args.lockfile if args.lockfile is not None else repo_root / DEFAULT_LOCKFILE_REL
+    lock_path = norm_abs_path(lock_target)
     if args.requirements is not None:
-        requirements_path: Path | None = args.requirements.resolve()
+        requirements_path: Path | None = norm_abs_path(args.requirements)
     elif args.validate_lock_only:
         requirements_path = None
     else:
-        requirements_path = (repo_root / DEFAULT_REQUIREMENTS_REL).resolve()
+        requirements_path = norm_abs_path(repo_root / DEFAULT_REQUIREMENTS_REL)
 
-    offline_json = args.offline_json.resolve() if args.offline_json is not None else None
+    offline_json = norm_abs_path(args.offline_json) if args.offline_json is not None else None
 
     try:
         active_env = dict(os.environ if env is None else env)
         sandbox_mode = resolve_sandbox_mode(active_env)
+        validate_pinned_osv_image(args.osv_image, env=active_env)
+        openvex_path, openvex_doc_override = _resolve_cli_openvex(
+            args=args,
+            repo_root=repo_root,
+            active_env=active_env,
+        )
         config = PythonDepAuditConfig(
             repo_root=repo_root,
             lock_path=lock_path,
@@ -1191,7 +1277,12 @@ def main(
             offline_json=offline_json,
             validate_lock_only=bool(args.validate_lock_only),
         )
-        return run_python_dep_audit(config, env=active_env, runner=runner)
+        return run_python_dep_audit(
+            config,
+            env=active_env,
+            runner=runner,
+            openvex_doc_override=openvex_doc_override,
+        )
     except (OpenVexValidationError, TrivyGateError, PythonDepAuditError) as exc:
         sys.stderr.write(f"python_dep_audit: {exc}\n")
         return 1

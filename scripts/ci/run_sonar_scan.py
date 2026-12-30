@@ -377,26 +377,35 @@ def build_docker_command(
     use_volumes_from = (
         opts.use_volumes_from
         if opts.use_volumes_from is not None
-        else Path("/.dockerenv").is_file() and os.environ.get("CI") == "true"
+        else Path("/.dockerenv").is_file()
+        and os.environ.get("CI") == "true"
+        and os.environ.get("CI_RUNNER_SANDBOX_MODE") == "trusted-push"
     )
 
     cmd: list[str] = [
         resolved_docker,
         "run",
         "--rm",
+        "--cap-drop=ALL",
         "--security-opt=no-new-privileges:true",
+        "--pids-limit=512",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,nodev",  # noqa: S108
         "-e",
         "SONAR_TOKEN",
     ]
     if use_volumes_from:
-        cmd.extend(["--volumes-from", socket.gethostname(), "-w", resolved_root])
+        cmd.extend(["--volumes-from", f"{socket.gethostname()}:ro", "-w", resolved_root])
     else:
-        cmd.extend(["-v", f"{resolved_root}:/usr/src", "-w", "/usr/src"])
+        cmd.extend(["-v", f"{resolved_root}:/usr/src:ro", "-w", "/usr/src"])
 
     cmd.extend(
         [
             opts.scanner_image,
             f"-Dsonar.host.url={SONAR_HOST_URL}",
+            "-Dsonar.working.directory=/tmp/scannerwork",
+            "-Dsonar.userHome=/tmp/.sonar",
             f"-Dsonar.python.coverage.reportPaths={safe_cov_xml}",
             f"-Dsonar.javascript.lcov.reportPaths={safe_lcov}",
         ]
