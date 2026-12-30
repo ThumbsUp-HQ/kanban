@@ -1,8 +1,4 @@
-PASSED 3/3 py outbox=96% -W err
-PASSED 3 files 97/97 vitest
-PASSED 9-event 0 abort 1 trail
-PASSED 3 live PNGs
-# [PASSED] KB_TEST_DB_PREFIX=kb_b7 uv run pytest -o log_cli=false -v -W error kanban/tests/realtime/test_board_activity_outbox_events.py --cov=kanban.services.realtime_outbox --cov-branch --cov-report=term-missing (EXIT=0)
+$ KB_TEST_DB_PREFIX=kb_b7 uv run pytest -o log_cli=false -v -W error kanban/tests/realtime/test_board_activity_outbox_events.py --cov=kanban.services.realtime_outbox --cov-branch --cov-report=term-missing
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
 hypothesis profile 'default'
@@ -26,7 +22,7 @@ kanban/services/realtime_outbox.py     349      3    190     16    96%   154->15
 TOTAL                                  349      3    190     16    96%
 ============================== 3 passed in 1.52s ===============================
 EXIT=0
-# [PASSED] KB_TEST_DB_PREFIX=kb_b7 uv run pytest -o log_cli=false -v -W error kanban/tests/realtime/test_board_activity_outbox_events.py kanban/tests/workflows/test_async_gate.py (EXIT=0)
+$ KB_TEST_DB_PREFIX=kb_b7 uv run pytest -o log_cli=false -v -W error kanban/tests/realtime/test_board_activity_outbox_events.py kanban/tests/workflows/test_async_gate.py
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
 hypothesis profile 'default'
@@ -61,7 +57,7 @@ kanban/tests/workflows/test_async_gate.py::test_kan561_done_gate_releases_issue_
 
 ============================= 22 passed in 10.04s ==============================
 EXIT=0
-# [PASSED] pnpm --dir kanban/web exec vitest run src/api/__tests__/realtime.test.ts src/features/gates/__tests__/useGateRealtimeSync.test.tsx src/features/views/viewRegistry.test.tsx (EXIT=0)
+$ pnpm --dir kanban/web exec vitest run src/api/__tests__/realtime.test.ts src/features/gates/__tests__/useGateRealtimeSync.test.tsx src/features/views/viewRegistry.test.tsx
 RUN  v5.1.0 /home/adamoutler/kanban/kanban/web
 
  ✓ src/api/__tests__/realtime.test.ts (10 tests) 43ms
