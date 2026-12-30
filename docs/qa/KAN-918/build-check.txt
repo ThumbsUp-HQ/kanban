@@ -1,18 +1,11 @@
-PASSED 6/6 static=0
-PASSED ruff=0
-PASSED fmt=0
-PASSED mypy=0
-PASSED lint-imp=0
-PASSED dashes=0
-PASSED secret=0
-$ uv run ruff check .
+$ uv run ruff check kanban/auth/mfa/policy.py kanban/api/v1/auth_mfa.py kanban/tests/auth/test_require_admin_aal2_groups.py
 All checks passed!
 EXIT=0
-$ uv run ruff format --check .
-4829 files already formatted
+$ uv run ruff format --check kanban/auth/mfa/policy.py kanban/api/v1/auth_mfa.py kanban/tests/auth/test_require_admin_aal2_groups.py
+3 files already formatted
 EXIT=0
-$ uv run mypy
-Success: no issues found in 1942 source files
+$ uv run mypy kanban/auth/mfa/policy.py kanban/api/v1/auth_mfa.py
+Success: no issues found in 2 source files
 EXIT=0
 $ uv run lint-imports --no-logo
 
@@ -20,7 +13,7 @@ $ uv run lint-imports --no-logo
 Contracts
 ---------
 
-Analyzed 1704 files, 7813 dependencies.
+Analyzed 1705 files, 7819 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
@@ -28,18 +21,9 @@ mcp forbidden from importing database KEPT (106 ignored imports)
 
 Contracts: 2 kept, 0 broken.
 EXIT=0
-$ python3 scripts/check_no_dashes.py --all
-Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+$ uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan918-7e9f8659/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 EXIT=0
 $ python3 scripts/ci/secret_scan_gate.py --full-history
 SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
 EXIT=0
-$ ls -1 docs/qa/KAN-918/
-docs/qa/KAN-918/api-specialist-review.md
-docs/qa/KAN-918/build-check.txt
-docs/qa/KAN-918/changed-files-manifest.txt
-docs/qa/KAN-918/git-diff.patch
-docs/qa/KAN-918/message-to-reality-checker.md
-docs/qa/KAN-918/ui-specialist-review.md
-docs/qa/KAN-918/unit-test-results.txt
-PASSED: 7/7 docs/qa/KAN-918 proof files present

@@ -38,6 +38,11 @@ _POL = (
     "OR principal_id = ANY(app_effective_principal_set())) AND ((role = 'SERVER_ADMIN' "
     "AND scope_type = 'server') OR role IN ('WORKSPACE_ADMIN', 'PROJECT_ADMIN'))) LIMIT 1"
 )
+_PRE_FIX_POL = (
+    "SELECT 1 WHERE app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) "
+    "OR EXISTS (SELECT 1 FROM role_bindings WHERE principal_id = :p_id "
+    "AND role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN')) LIMIT 1"
+)
 _RC, _PC, _CB = RLSContext, PrincipalContext, CredentialBoundary
 _EMPTY: frozenset[uuid.UUID] = frozenset()
 _BP, _TOTP = "/api/v1/admin/projects/{}/blueprint".format, "/api/v1/auth/mfa/totp"
@@ -232,3 +237,54 @@ async def test_credential_boundary_guc_parity_across_policy_and_auth_mfa(env: _E
         u.id, hw, ("agent",), 2, ephemeral_project_id=hp, credential_boundary=be
     )
     assert (await cg.get(ai)).json()["code"] == "AAL2_REQUIRED"
+
+
+@pytest.mark.parametrize("case", _CASES)
+async def test_differential_prefix_vs_kan918_predicate_for_group_admins(
+    env: _Env, case: tuple[str, str, bool]
+) -> None:
+    """Differential test: pre-fix predicate misses group bindings that KAN-918 admits under RLS."""
+    role, scope, nested = case
+    own, usr = await env.mk_u(f"do_{role[:3]}"), await env.mk_u(f"da_{role[:3]}")
+    ws = usr.workspace_id
+    pid = await env.mk_p(f"DIF{role[:4]}", created_by=own)
+    spec = (role, scope, pid if scope == "project" else None, nested)
+    groups = await env.seed_grp(ws, usr.id, spec)
+    group_with_binding = groups[0]
+    ctx = _RC(usr.id, ws, aal_level=2)
+    async with env.fac.session(ctx) as rs:
+        role_row = (
+            await rs.execute(
+                text(
+                    "SELECT current_user, rolsuper, rolbypassrls "
+                    "FROM pg_roles WHERE rolname = current_user"
+                )
+            )
+        ).one()
+        assert role_row == ("kanban_app", False, False)
+        force_rls = (
+            await rs.execute(
+                text("SELECT relforcerowsecurity FROM pg_class WHERE relname = 'role_bindings'")
+            )
+        ).scalar_one()
+        assert force_rls is True
+        direct_cnt = (
+            await rs.execute(
+                text("SELECT count(*) FROM role_bindings WHERE principal_id = :p_id"),
+                {"p_id": usr.id},
+            )
+        ).scalar_one()
+        group_cnt = (
+            await rs.execute(
+                text("SELECT count(*) FROM role_bindings WHERE principal_id = :g_id"),
+                {"g_id": group_with_binding},
+            )
+        ).scalar_one()
+        assert direct_cnt == 0
+        assert group_cnt >= 1
+        assert (await rs.execute(text(_SA))).scalar_one() is False
+        pre_fix_hit = (await rs.execute(text(_PRE_FIX_POL), {"p_id": usr.id})).scalar()
+        kan918_hit = (await rs.execute(text(_POL), {"p_id": usr.id})).scalar()
+        assert pre_fix_hit is None
+        assert kan918_hit == 1
+    assert await env.has_adm(ctx, _PC(usr.id, ws, ("session",), 2)) is True
