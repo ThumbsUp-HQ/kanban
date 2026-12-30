@@ -13,13 +13,13 @@ Specialist Reviews:
 | `kanban/web/src/features/views/listTable.css` | `L864-L870`, `L918-L945` | Raises split-layout lock to `min-width: 1280px`; adds neutral `scrollbar-width: thin` and `var(--border-strong)` / `var(--surface-well)` scrollbar rules on `.kb-split-list-pane` and `.list-rail__scroll`. |
 | `kanban/web/src/features/views/listTable.css` | `L1011-L1032`, `L1265-L1324`, `L1330-L1336` | Collapses `.kb-split-layout` to block and `.kb-split-list-pane` to `width: 100%` at `max-width: 1279px`; hides `.kb-split-resizer, .issue-rail-width-control` at `max-width: 1279px`; styles `.issue-rail-width-slider` with neutral `var(--surface-well)` track and `var(--border-strong)` thumb (zero `var(--accent-primary)`). |
 | `kanban/web/src/features/drawer/IssueSurface.css` | `L342-L388` | Neutral scrollbar rules on `.surface__body`, `.surface__main`, `.surface__rail`; `@media (max-width: 1279px), (max-height: 540px)` full-width `.surface--split` overlay keeping KAN-932 `767px` rule intact. |
-| `kanban/web/src/features/drawer/IssueSurface.css` | `L421-L472`, `L1113-L1164` | Raises `@container issue-surface` to `679px`, adds tablet `min-width: 360px` floor on `.split-main-col`, raises `.surface--split .surface__body` and `.split-body-grid` collapse breakpoints to `max-width: 1279px`, stacks `.split-right-column` full-width below body, adds neutral scrollbar tokens on `.surface__body--split`. |
-| `kanban/web/src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx` | `L862-L892` | Contract test asserting `1279px` overlay/collapse, `679px` container collapse, `360px` tablet body floor, neutral scrollbars, and KAN-932 mobile rules preserved. |
-| `kanban/web/src/features/views/viewRegistry.test.tsx` | `L3516-L3546` | Contract test asserting `1280px`/`1279px` lockstep breakpoints, `.list-rail__scroll` neutral scrollbars, and neutral `.issue-rail-width-slider` styling. |
+| `kanban/web/src/features/drawer/IssueSurface.css` | `L421-L473`, `L1113-L1164` | Raises `@container issue-surface` to `679px`, adds tablet `min-width: 360px` floor on `.split-main-col`, raises `.surface--split .surface__body` and `.split-body-grid` collapse breakpoints to `max-width: 1279px`, stacks `.split-right-column` full-width below body, adds neutral scrollbar tokens on `.surface__body--split`. |
+| `kanban/web/src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx` | `L862-L891` | Contract test asserting `1279px` overlay/collapse, `679px` container collapse, `360px` tablet body floor, neutral scrollbars, and KAN-932 mobile rules preserved. |
+| `kanban/web/src/features/views/viewRegistry.test.tsx` | `L3516-L3543` | Contract test asserting `1280px`/`1279px` lockstep breakpoints, `.list-rail__scroll` neutral scrollbars, and neutral `.issue-rail-width-slider` styling. |
 | `docs/qa/KAN-946/unit-test-results.txt` | `L1-L3`, `L637-L646` | Raw Vitest output starting with `$ pnpm exec vitest run ...` and summary (`4 passed (4)`, `172 passed (172)`, `Duration 18.78s`; full 646-line log on disk). |
 | `docs/qa/KAN-946/build-check.txt` | `L1-L36` | Full exit-0 output for `pnpm typecheck`, `pnpm lint` (`--max-warnings 0`), `pnpm build` (`1.53s`), and `scripts.check_no_dashes --all`. |
 
-*(Turn-1 Primary Source Line Sum: `7 + 28 + 22 + 60 + 7 + 47 + 52 + 52 + 31 + 31 + 13 + 36 = 386` lines, strictly `<= 400` lines.)*
+*(Turn-1 Primary Source Line Sum: `7 + 28 + 22 + 60 + 7 + 47 + 53 + 52 + 30 + 28 + 13 + 36 = 383` lines, strictly `<= 400` lines.)*
 
 ## Additional Proof Artifacts
 
