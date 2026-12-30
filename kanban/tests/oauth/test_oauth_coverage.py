@@ -14,7 +14,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from starlette.requests import Request
+from starlette.requests import Request as _StarletteRequest
 
 import kanban.api.v1.oauth as oauth_mod
 import kanban.auth.local.hashing as local_hashing
@@ -50,6 +50,20 @@ from kanban.api.v1.oauth import (
 )
 from kanban.oauth.device import activate_device_code, poll_device_code
 from kanban.oauth.server import OAuth2Error, hash_client_secret
+from kanban.security.ratelimit.valkey import ValkeyRateLimiter
+from kanban.tests.security.fakes import FakeValkey
+
+
+def Request(scope: dict[str, Any]) -> _StarletteRequest:  # noqa: N802
+    """Wrap Starlette Request with an in-memory FakeValkey rate limiter for bare unit scopes."""
+    if "app" not in scope:
+        state = MagicMock(
+            rate_limiter=ValkeyRateLimiter(FakeValkey()),
+            key_material=MagicMock(session_hmac_key=b"s" * 32),
+            settings=MagicMock(trusted_proxies=""),
+        )
+        scope = {**scope, "app": MagicMock(state=state)}
+    return _StarletteRequest(scope)
 
 
 def _b64(b: bytes) -> str:

@@ -49,6 +49,9 @@ from kanban.oauth.server import (
     verify_consent_csrf_token,
     verify_pkce_s256,
 )
+from kanban.security.ratelimit.base import RateLimitPolicy
+from kanban.security.ratelimit.valkey import ValkeyRateLimiter
+from kanban.tests.security.fakes import FakeValkey
 
 
 def _b64(b: bytes) -> str:
@@ -156,19 +159,26 @@ def test_client_secret_generation_hashing_and_verification() -> None:
     assert verify_client_secret("", None) is False
 
 
-def test_registration_rate_limiter() -> None:
-    """Rate limiter enforces sliding window per IP."""
-    limiter = RegistrationRateLimiter(limit=2, window_s=10.0)
-    assert limiter.check("1.2.3.4")
-    assert limiter.check("1.2.3.4")
-    assert not limiter.check("1.2.3.4")
+@pytest.mark.asyncio
+async def test_registration_rate_limiter() -> None:
+    """Rate limiter enforces atomic sliding window per IP and fails closed without backend."""
+    hmac_key = b"r" * 32
+    policy = RateLimitPolicy(name="reg_unit_test", limit=2, window_seconds=10, fail_mode="closed")
+    limiter = RegistrationRateLimiter(
+        ValkeyRateLimiter(FakeValkey()),
+        policy,
+        session_hmac_key=hmac_key,
+    )
+    assert (await limiter.check("1.2.3.4")).allowed
+    assert (await limiter.check("1.2.3.4")).allowed
+    with pytest.raises(OAuth2Error) as exc_lim:
+        await limiter.check("1.2.3.4")
+    assert exc_lim.value.status_code == 429
 
-    # Helper function raises 429
-    for _ in range(100):
-        check_registration_rate_limit("192.168.1.50")
+    # Legacy sync helper fails closed (503) instead of using unbounded in-memory dict
     with pytest.raises(OAuth2Error) as exc:
         check_registration_rate_limit("192.168.1.50")
-    assert exc.value.status_code == 429
+    assert exc.value.status_code == 503
 
 
 def test_parse_surface_from_resource() -> None:

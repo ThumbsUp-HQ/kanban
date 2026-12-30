@@ -34,6 +34,11 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
     from starlette.requests import Request
 
+    from kanban.security.ratelimit.base import RateLimitDecision, RateLimiter, RateLimitPolicy
+
+from kanban.security.client_ip import _is_trusted, _parse_trusted_networks
+from kanban.security.ratelimit.base import OAUTH_REGISTER_IP, make_key
+
 _logger: Final[logging.Logger] = logging.getLogger(__name__)
 
 CODE_TTL_SECONDS: Final[int] = 300
@@ -421,10 +426,8 @@ def validate_registration_redirect_uris(uris: list[str]) -> None:
         )
 
 
-def _is_trusted_proxy_peer(  # noqa: PLR0911
-    request: Request, trusted_proxies: str | None = None
-) -> bool:
-    """Return True if request peer IP is in trusted_proxies (or synthetic test scope)."""
+def _is_trusted_proxy_peer(request: Request, trusted_proxies: str | None = None) -> bool:
+    """Return True if request peer IP is in trusted_proxies (rejecting wildcards and /0)."""
     import ipaddress  # noqa: PLC0415
 
     scope = getattr(request, "scope", None)
@@ -433,7 +436,7 @@ def _is_trusted_proxy_peer(  # noqa: PLR0911
     client = scope.get("client")
     if not client:
         return True
-    peer_ip_str = str(client[0]).strip()
+    peer_ip_str = str(client[0]).strip().strip("[]")
     if peer_ip_str in ("testclient", "localhost"):
         return True
     raw_proxies = (
@@ -443,22 +446,16 @@ def _is_trusted_proxy_peer(  # noqa: PLR0911
         or os.environ.get("KB_FORWARDED_ALLOW_IPS")
         or "127.0.0.1/32,::1/128"
     ).strip()
-    if raw_proxies == "*":
-        return True
+    trusted_nets = _parse_trusted_networks(raw_proxies)
+    if not trusted_nets:
+        return False
     try:
         peer_ip = ipaddress.ip_address(peer_ip_str)
     except ValueError:
         return False
-    for token in raw_proxies.split(","):
-        cand = token.strip()
-        if not cand:
-            continue
-        try:
-            if peer_ip in ipaddress.ip_network(cand, strict=False):
-                return True
-        except ValueError:
-            continue
-    return False
+    if isinstance(peer_ip, ipaddress.IPv6Address) and peer_ip.ipv4_mapped is not None:
+        peer_ip = peer_ip.ipv4_mapped
+    return _is_trusted(peer_ip, trusted_nets)
 
 
 def _extract_request_origin_candidate(
@@ -623,43 +620,98 @@ def parse_surface_from_resource(resource: str, base_url: str | None = None) -> s
     return surface
 
 
+async def enforce_oauth_rate_limit(
+    rate_limiter: RateLimiter | None,
+    policy: RateLimitPolicy,
+    client_ip: str,
+    *,
+    session_hmac_key: bytes | None = None,
+) -> RateLimitDecision:
+    """Atomically enforce an OAuth RateLimitPolicy, failing closed on missing/errored backend."""
+    err_unavail = "temporarily_unavailable"
+    desc_unavail = "Rate limiting backend is temporarily unavailable."
+    if rate_limiter is None:
+        _logger.warning(
+            "Rate limiter is not configured; failing closed for policy %s",
+            policy.name,
+        )
+        raise OAuth2Error(err_unavail, desc_unavail, 503)
+
+    try:
+        # CASCADING CONTRACT [CRYP-03]: Rate-limit keys derive via ratelimit/key HMAC subkey.
+        bucket_key = make_key(policy, client_ip, session_hmac_key=session_hmac_key)
+        decision = await rate_limiter.hit(policy, bucket_key)
+    except Exception as exc:
+        _logger.warning(
+            "OAuth rate limit backend failure for policy %s; failing closed: %s",
+            policy.name,
+            type(exc).__name__,
+        )
+        raise OAuth2Error(err_unavail, desc_unavail, 503) from exc
+
+    if not decision.allowed:
+        retry_s = max(1, decision.retry_after_seconds)
+        err_limited = "rate_limit_exceeded"
+        desc_limited = f"Rate limit exceeded for this IP. Retry after {retry_s} seconds."
+        raise OAuth2Error(
+            err_limited,
+            desc_limited,
+            429,
+            headers={"Retry-After": str(retry_s)},
+        )
+    return decision
+
+
+async def enforce_registration_rate_limit(
+    rate_limiter: RateLimiter | None,
+    client_ip: str,
+    *,
+    session_hmac_key: bytes | None = None,
+) -> RateLimitDecision:
+    """Atomically enforce dynamic client registration IP rate limit (fail-closed)."""
+    return await enforce_oauth_rate_limit(
+        rate_limiter,
+        OAUTH_REGISTER_IP,
+        client_ip,
+        session_hmac_key=session_hmac_key,
+    )
+
+
 class RegistrationRateLimiter:
-    """In-memory rate limiter for dynamic client registration (100/IP/hr)."""
+    """Atomic RateLimiter-backed dynamic client registration limiter (no in-memory dict)."""
 
     def __init__(
         self,
-        limit: int = MAX_REGISTRATIONS_PER_IP_HOUR,
-        window_s: float = 3600.0,
+        rate_limiter: RateLimiter | None = None,
+        policy: RateLimitPolicy = OAUTH_REGISTER_IP,
+        *,
+        session_hmac_key: bytes | None = None,
     ) -> None:
-        """Initialize registration sliding window rate limiter."""
-        self._limit = limit
-        self._window_s = window_s
-        self._history: dict[str, list[float]] = {}
+        """Initialize registration rate limiter backed by an atomic RateLimiter."""
+        self._rate_limiter = rate_limiter
+        self._policy = policy
+        self._session_hmac_key = session_hmac_key
 
-    def check(self, ip: str) -> bool:
-        """Check if inbound client IP is within registration rate budget."""
-        now = time.time()
-        cutoff = now - self._window_s
-        timestamps = self._history.setdefault(ip, [])
-        self._history[ip] = [t for t in timestamps if t > cutoff]
-        if len(self._history[ip]) >= self._limit:
-            return False
-        self._history[ip].append(now)
-        return True
-
-
-_registration_limiter = RegistrationRateLimiter()
+    async def check(self, ip: str) -> RateLimitDecision:
+        """Atomically record and check an inbound client IP against the configured policy."""
+        return await enforce_oauth_rate_limit(
+            self._rate_limiter,
+            self._policy,
+            ip,
+            session_hmac_key=self._session_hmac_key,
+        )
 
 
 def check_registration_rate_limit(ip: str) -> None:
-    """Check IP registration rate limit or raise 429."""
-    if not _registration_limiter.check(ip):
-        err = "rate_limit_exceeded"
-        raise OAuth2Error(
-            err,
-            "Registration rate limit exceeded for this IP. Retry in 1 hour.",
-            429,
-        )
+    """Legacy synchronous entrypoint fails closed; callers must use async RateLimiter backend."""
+    del ip
+    err = "temporarily_unavailable"
+    raise OAuth2Error(
+        err,
+        "Synchronous in-memory registration rate limiter is disabled; "
+        "use enforce_registration_rate_limit with an atomic RateLimiter backend.",
+        503,
+    )
 
 
 async def revoke_grant_family(

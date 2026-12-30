@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+import unicodedata
 import uuid
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, cast
 
@@ -38,6 +39,7 @@ from kanban.auth.sessions.cookies import (
     extract_session_cookie,
 )
 from kanban.logging import sanitize_log_arg
+from kanban.security.client_ip import resolve_client_ip
 from kanban.security.envelope import SealedSecret, StaticKekProvider, open_card_secret
 from kanban.security.keys import load_key_material
 from kanban.security.ratelimit import AUTH_LOGIN_ACCOUNT, AUTH_LOGIN_IP
@@ -48,7 +50,7 @@ if TYPE_CHECKING:
 
     from database.session import RLSSessionFactory
     from kanban.security.envelope import KekProvider
-    from kanban.security.ratelimit.base import RateLimiter
+    from kanban.security.ratelimit.base import RateLimiter, RateLimitPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +123,98 @@ def _raise_invalid_credentials() -> NoReturn:
     )
 
 
+_SURROGATE_MIN = 0xD800
+_SURROGATE_MAX = 0xDFFF
+_ASCII_CTRL_MAX = 0x20
+_ASCII_DEL_ORD = 0x7F
+
+
+def _resolve_trusted_proxies_setting(request: Request) -> str | None:
+    """Return configured trusted_proxies from app.state.settings, or None to use env/defaults."""
+    settings = getattr(request.app.state, "settings", None)
+    if settings is not None:
+        raw = getattr(settings, "trusted_proxies", None)
+        if isinstance(raw, str) and raw.strip():
+            return raw
+    return None
+
+
+def _normalize_ldap_username(raw_username: str) -> str:
+    """Normalize LDAP username via NFKC + strip + casefold, rejecting surrogates and controls."""
+    normalized = unicodedata.normalize("NFKC", raw_username)
+    for ch in normalized:
+        code_pt = ord(ch)
+        if _SURROGATE_MIN <= code_pt <= _SURROGATE_MAX:
+            raise ProblemException(
+                code="INVALID_UTF8_SURROGATE",
+                status=400,
+                title="Invalid Username Encoding",
+                detail="Username contains forbidden UTF-16 lone surrogate character.",
+            )
+        if (
+            code_pt == 0
+            or code_pt < _ASCII_CTRL_MAX
+            or code_pt == _ASCII_DEL_ORD
+            or unicodedata.category(ch) == "Cc"
+        ):
+            raise ProblemException(
+                code="VALIDATION_ERROR",
+                status=400,
+                title="Invalid Username",
+                detail="Username contains forbidden control characters.",
+            )
+
+    folded = normalized.strip().casefold()
+    if not folded:
+        _raise_invalid_credentials()
+    return folded
+
+
+def _raise_rate_limit_unavailable() -> NoReturn:
+    """Raise 503 RATE_LIMIT_UNAVAILABLE when the rate-limit backend is missing or fails."""
+    raise ProblemException(
+        code="RATE_LIMIT_UNAVAILABLE",
+        status=503,
+        title="Rate Limiter Unavailable",
+        detail="Rate limiting backend is temporarily unavailable",
+    )
+
+
+async def _enforce_ldap_rate_limit(
+    rate_limiter: RateLimiter,
+    policy: RateLimitPolicy,
+    *parts: str,
+    session_hmac_key: bytes | None,
+) -> None:
+    """Atomically hit an LDAP rate-limit bucket, failing closed (503/429)."""
+    try:
+        bucket_key = make_key(policy, *parts, session_hmac_key=session_hmac_key)
+        decision = await rate_limiter.hit(policy, bucket_key)
+    except Exception as exc:
+        logger.warning(
+            "LDAP rate limit backend failure for %s; failing closed: %s",
+            policy.name,
+            type(exc).__name__,
+        )
+        raise ProblemException(
+            code="RATE_LIMIT_UNAVAILABLE",
+            status=503,
+            title="Rate Limiter Unavailable",
+            detail="Rate limiting backend is temporarily unavailable",
+        ) from exc
+
+    if not decision.allowed:
+        retry_s = max(1, decision.retry_after_seconds)
+        raise ProblemException(
+            code="RATE_LIMITED",
+            status=429,
+            title="Too Many Requests",
+            detail=f"Rate limit exceeded. Retry after {retry_s} seconds.",
+            headers={"Retry-After": str(retry_s)},
+            retry_after_seconds=retry_s,
+        )
+
+
 async def _handle_ldap_login(
     slug: str,
     payload: LdapLoginRequest,
@@ -128,43 +222,34 @@ async def _handle_ldap_login(
     session: AsyncSession,
     service: LdapAuthService,
 ) -> Response:
-    """Handle LDAP authentication with rate limiting and timing equalization."""
-    clean_username = payload.username.strip()
-
-    # Rate limiting enforcement
+    """Handle LDAP authentication with fail-closed rate limiting and timing equalization."""
     rate_limiter: RateLimiter | None = getattr(request.app.state, "rate_limiter", None)
-    client_ip = request.client.host if request.client else "127.0.0.1"
+    if rate_limiter is None:
+        logger.warning("Rate limiter is not configured on app.state; failing closed for LDAP login")
+        _raise_rate_limit_unavailable()
+
+    client_ip = resolve_client_ip(
+        request.scope,
+        trusted_proxies=_resolve_trusted_proxies_setting(request),
+    )
 
     key_mat = getattr(request.app.state, "key_material", None)
     session_hmac_key: bytes | None = key_mat.session_hmac_key if key_mat else None
 
-    if rate_limiter is not None:
-        ip_key = make_key(AUTH_LOGIN_IP, client_ip, session_hmac_key=session_hmac_key)
-        ip_decision = await rate_limiter.hit(AUTH_LOGIN_IP, ip_key)
-        if not ip_decision.allowed:
-            retry_s = ip_decision.retry_after_seconds
-            raise ProblemException(
-                code="RATE_LIMITED",
-                status=429,
-                title="Too Many Requests",
-                detail=f"Rate limit exceeded. Retry after {retry_s} seconds.",
-                headers={"Retry-After": str(retry_s)},
-                retry_after_seconds=retry_s,
-            )
-        acct_key = make_key(
-            AUTH_LOGIN_ACCOUNT, slug, clean_username.lower(), session_hmac_key=session_hmac_key
-        )
-        acct_decision = await rate_limiter.hit(AUTH_LOGIN_ACCOUNT, acct_key)
-        if not acct_decision.allowed:
-            acct_retry_s = acct_decision.retry_after_seconds
-            raise ProblemException(
-                code="RATE_LIMITED",
-                status=429,
-                title="Too Many Requests",
-                detail=f"Rate limit exceeded. Retry after {acct_retry_s} seconds.",
-                headers={"Retry-After": str(acct_retry_s)},
-                retry_after_seconds=acct_retry_s,
-            )
+    await _enforce_ldap_rate_limit(
+        rate_limiter, AUTH_LOGIN_IP, client_ip, session_hmac_key=session_hmac_key
+    )
+
+    norm_username = _normalize_ldap_username(payload.username)
+    clean_username = payload.username.strip()
+
+    await _enforce_ldap_rate_limit(
+        rate_limiter,
+        AUTH_LOGIN_ACCOUNT,
+        slug,
+        norm_username,
+        session_hmac_key=session_hmac_key,
+    )
 
     async with timing_floor(floor_ms=120.0):
         # Reject empty password prior to network I/O

@@ -8,6 +8,7 @@ fallback, missing client scope fail-open defaults, and IPv6 subnet rotation.
 from __future__ import annotations
 
 import ipaddress
+import logging
 import os
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
 from typing import TYPE_CHECKING, Any, Final
@@ -20,6 +21,12 @@ if TYPE_CHECKING:
     from kanban.settings import Settings
 
 _UNKNOWN_CLIENT_IP: Final[str] = "unknown"
+_logger: Final[logging.Logger] = logging.getLogger(__name__)
+
+
+def _is_overbroad_network(network: IPv4Network | IPv6Network) -> bool:
+    """Return True for /0 networks (0.0.0.0/0, ::/0) that would trust every peer."""
+    return network.prefixlen == 0
 
 
 def _get_raw_trusted_proxies(
@@ -56,15 +63,25 @@ def _parse_trusted_networks(
     parsed_list: list[IPv4Network | IPv6Network] = []
     for item in entries:
         if isinstance(item, (IPv4Network, IPv6Network)):
+            if _is_overbroad_network(item):
+                _logger.warning("Ignoring overbroad trusted proxy CIDR %s", item)
+                continue
             parsed_list.append(item)
             continue
         token = item.strip()
         if not token:
             continue
+        if "*" in token:
+            _logger.warning("Ignoring wildcard trusted proxy entry %r", token)
+            continue
         try:
-            parsed_list.append(ipaddress.ip_network(token, strict=False))
+            net = ipaddress.ip_network(token, strict=False)
         except ValueError:
             continue
+        if _is_overbroad_network(net):
+            _logger.warning("Ignoring overbroad trusted proxy CIDR %s", net)
+            continue
+        parsed_list.append(net)
     return tuple(parsed_list)
 
 

@@ -389,8 +389,10 @@ async def test_validate_workload_jwt_atomic_jti_replay_defense(
 async def test_oauth_token_exchange_endpoint(
     api_env: ApiEnv,
     fake_idp: FakeIdP,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify POST /oauth/token token-exchange grant type and discovery metadata."""
+    monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
     ws_id = api_env.workspace_id
     policy = WorkloadIdentityPolicy(
         workspace_id=ws_id,
