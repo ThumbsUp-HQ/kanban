@@ -607,8 +607,14 @@ Here is **bold text**, *italic text*, \`inline code\`, and a [TOC Anchor](#my-an
 
       const headerLeft = header?.querySelector('.kb-docs-header-left');
       expect(headerLeft).toBeDefined();
-      expect(headerLeft?.textContent).toContain('Kanban Docs');
+      const brandMark = screen.getByTestId('docs-brand-mark');
+      expect(brandMark.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+      expect(brandMark.textContent).toBe('kanban');
+      expect(headerLeft?.textContent).toContain('kanban');
+      expect(headerLeft?.textContent).toContain('Docs');
       expect(headerLeft?.textContent).toContain('Offline Center');
+      expect(headerLeft?.innerHTML).not.toContain('&#128077;');
+      expect(headerLeft?.textContent).not.toContain('👍');
       // Secondary tools must be removed from the left group
       expect(headerLeft?.querySelector('[data-testid="docs-llms-txt-link"]')).toBeNull();
       expect(headerLeft?.querySelector('[data-testid="docs-copy-agent-prompt-btn"]')).toBeNull();

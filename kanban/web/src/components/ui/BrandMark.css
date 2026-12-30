@@ -1,0 +1,53 @@
+/* Copyright 2026 Kanban Platform Contributors */
+/* Apache-2.0 License. See LICENSE for details. */
+
+.kb-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1;
+  color: var(--fg-primary);
+}
+
+.kb-brand-mark__icon {
+  display: block;
+  flex-shrink: 0;
+  color: var(--accent-primary-fg, #ffffff);
+}
+
+.kb-brand-mark__bg {
+  fill: var(--accent-primary);
+}
+
+.kb-brand-mark--sm .kb-brand-mark__icon {
+  width: 20px;
+  height: 20px;
+}
+
+.kb-brand-mark--md .kb-brand-mark__icon {
+  width: 24px;
+  height: 24px;
+}
+
+.kb-brand-mark--lg .kb-brand-mark__icon {
+  width: 28px;
+  height: 28px;
+}
+
+.kb-brand-mark__wordmark {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+@media (forced-colors: active) {
+  .kb-brand-mark__bg {
+    fill: Highlight;
+  }
+
+  .kb-brand-mark__icon {
+    color: HighlightText;
+  }
+}
