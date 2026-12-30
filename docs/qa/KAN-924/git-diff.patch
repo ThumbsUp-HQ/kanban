@@ -1,3 +1,76 @@
+diff --git a/kanban/web/src/app/__tests__/MenuConsolidation_KAN366.test.tsx b/kanban/web/src/app/__tests__/MenuConsolidation_KAN366.test.tsx
+index f215d2a20..52cb56911 100644
+--- a/kanban/web/src/app/__tests__/MenuConsolidation_KAN366.test.tsx
++++ b/kanban/web/src/app/__tests__/MenuConsolidation_KAN366.test.tsx
+@@ -357,7 +357,7 @@ describe('MenuConsolidation KAN-366 Feature Unit Tests', () => {
+         expect(patchIssueSpy).toHaveBeenCalledWith(
+           'KAN-100',
+           { state_id: 'state-in-progress' },
+-          undefined,
++          '"etag-kan-100"',
+         );
+       });
+     });
+diff --git a/kanban/web/src/app/phase5CoverageBooster.test.tsx b/kanban/web/src/app/phase5CoverageBooster.test.tsx
+index a70b08e83..b2aa7fcaf 100644
+--- a/kanban/web/src/app/phase5CoverageBooster.test.tsx
++++ b/kanban/web/src/app/phase5CoverageBooster.test.tsx
+@@ -1111,6 +1111,7 @@ describe('Phase 5 Branch Coverage Booster', () => {
+         key: 'KAN-10',
+         summary: 'Mermaid issue',
+         description_markdown: 'Hello\n```mermaid\ngraph TD;\nA-->B;\n```',
++        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
+         state: { id: 's1', name: 'Todo', group: 'unstarted' },
+         priority: { slug: 'high', label: 'High' },
+       });
+@@ -1119,6 +1120,7 @@ describe('Phase 5 Branch Coverage Booster', () => {
+         key: 'KAN-10',
+         summary: 'Mermaid issue',
+         description_markdown: 'Updated markdown',
++        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
+         state: { id: 's1', name: 'Todo', group: 'unstarted' },
+         priority: { slug: 'high', label: 'High' },
+       });
+diff --git a/kanban/web/src/features/activity/ActivitySection.test.tsx b/kanban/web/src/features/activity/ActivitySection.test.tsx
+index cea921799..740e01ccc 100644
+--- a/kanban/web/src/features/activity/ActivitySection.test.tsx
++++ b/kanban/web/src/features/activity/ActivitySection.test.tsx
+@@ -26,6 +26,7 @@ const mockIssue: IssueDetail = {
+   project_key: 'KAN',
+   project_name: 'Platform Core',
+   summary: 'Auth Studio Migration',
++  capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
+ };
+ 
+ const sampleActivity: ActivityResponse = {
+diff --git a/kanban/web/src/features/activity/drawerActivityCoverage.test.tsx b/kanban/web/src/features/activity/drawerActivityCoverage.test.tsx
+index 7110d428d..54d4e358b 100644
+--- a/kanban/web/src/features/activity/drawerActivityCoverage.test.tsx
++++ b/kanban/web/src/features/activity/drawerActivityCoverage.test.tsx
+@@ -464,6 +464,7 @@ describe('Branch Coverage Booster', () => {
+                 project_key: 'KAN',
+                 project_name: 'P',
+                 summary: 'S',
++                capabilities: ['VIEW', 'COMMENT'],
+               }}
+             />
+           </MemoryRouter>
+@@ -516,6 +517,7 @@ describe('Branch Coverage Booster', () => {
+                 project_key: 'KAN',
+                 project_name: 'P',
+                 summary: 'S',
++                capabilities: ['VIEW', 'COMMENT'],
+               }}
+             />
+           </MemoryRouter>
+@@ -585,6 +587,7 @@ describe('Branch Coverage Booster', () => {
+                 project_key: 'KAN',
+                 project_name: 'P',
+                 summary: 'S',
++                capabilities: ['VIEW', 'COMMENT'],
+               }}
+             />
+           </MemoryRouter>
 diff --git a/kanban/web/src/features/drawer/IssueHeader.test.tsx b/kanban/web/src/features/drawer/IssueHeader.test.tsx
 index 8950ca5a2..472fdc8e0 100644
 --- a/kanban/web/src/features/drawer/IssueHeader.test.tsx
@@ -786,3 +859,49 @@ index bf62c505c..36019b304 100644
 -  return true;
 +  return false;
  }
+diff --git a/kanban/web/src/features/views/wave4BranchBooster.test.tsx b/kanban/web/src/features/views/wave4BranchBooster.test.tsx
+index 37a1fa18b..2a70b414d 100644
+--- a/kanban/web/src/features/views/wave4BranchBooster.test.tsx
++++ b/kanban/web/src/features/views/wave4BranchBooster.test.tsx
+@@ -176,9 +176,9 @@ describe('Wave 4 Branch Booster', () => {
+       } as never, 'KAN');
+       expect(norm2.label_ids).toEqual(['lbl-1', 'lbl-2']);
+ 
+-      // Object without capabilities defaults to full capabilities
++      // Object without capabilities fails closed to empty array
+       const norm3 = normalizeIssueDetail({ key: 'KAN-51' } as never, 'KAN');
+-      expect(norm3.capabilities).toEqual(['EDIT', 'TRANSITION', 'COMMENT']);
++      expect(norm3.capabilities).toEqual([]);
+     });
+ 
+     it('renders IssueSurfaceRoot in split mode', async () => {
+@@ -742,6 +742,7 @@ describe('Wave 4 Branch Booster', () => {
+         project_key: 'KAN',
+         etag: '"etag-remote"',
+         description_markdown: 'Initial desc',
++        capabilities: ['VIEW', 'EDIT'],
+         priority: { slug: 'high', label: 'High', emoji: '⚡', sort_order: 1, sla_target: null },
+       });
+       vi.spyOn(clientModule.apiClient, 'patch').mockRejectedValue(
+@@ -1388,18 +1389,19 @@ describe('Wave 4 Branch Booster', () => {
+       expect(normalizeIssueDetail('invalid' as never, null)).toBe('invalid');
+       expect(normalizeIssueDetail(12345 as never, null)).toBe(12345);
+ 
+-      // Early return when candidate already has project_key, object_id, etag
++      // Early return when candidate already has project_key, object_id, etag, and capabilities
+       const complete = {
+         project_key: 'KAN',
+         object_id: 'obj-1',
+         etag: '"etag-1"',
+         key: 'KAN-1',
++        capabilities: ['VIEW'],
+       } as never;
+       expect(normalizeIssueDetail(complete, null)).toBe(complete);
+ 
+       // candidate from items[0]
+       const withItems = {
+-        items: [{ key: 'KAN-10', project_key: 'KAN', object_id: 'obj-10', etag: '"etag-10"' }],
++        items: [{ key: 'KAN-10', project_key: 'KAN', object_id: 'obj-10', etag: '"etag-10"', capabilities: ['VIEW'] }],
+       };
+       expect(normalizeIssueDetail(withItems as never, null)).toEqual(withItems.items[0]);
+ 

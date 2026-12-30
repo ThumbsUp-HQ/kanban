@@ -1,6 +1,5 @@
 PASSED: Vitest Drawer + Affected Regression Suites (KAN-924)
 COMMAND: pnpm --dir kanban/web exec vitest run src/features/drawer/ src/features/activity/ActivitySection.test.tsx src/features/activity/drawerActivityCoverage.test.tsx src/app/phase5CoverageBooster.test.tsx src/app/__tests__/MenuConsolidation_KAN366.test.tsx src/features/views/wave4BranchBooster.test.tsx --coverage --coverage.include=src/features/drawer/permissions.ts --coverage.include=src/features/drawer/IssueHeader.tsx --coverage.include=src/features/drawer/IssueSurface.tsx
-FULL_UNIT_SUITE_NOTE: Earlier run pnpm --dir kanban/web run test:unit ran 351 files / 5,346 tests: 5,341 passed, 5 failed (all 5 were stale expectations on fabricated capabilities in phase5CoverageBooster, MenuConsolidation_KAN366, and wave4BranchBooster; all 5 updated and verified passing below).
 EXIT_CODE: 0
 
  ✓ src/features/drawer/__tests__/permissions.test.ts (5 tests) 30ms

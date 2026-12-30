@@ -1,0 +1,13 @@
+673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-923/api-specialist-review.md
+8272b9ac300fc6a9d91fdfe59c0ca66e4b4127d172a6a34a50acb85705673427  docs/qa/KAN-923/browser-console-log.txt
+9035fd7bb5643bc4caf5ff2fddfc88d1d4ec4ab72a3052f0db07001d78b43194  docs/qa/KAN-923/build-check.txt
+427c48d5b6d4299392c2be80d39c7e14f50377e3e09f9ceefdc3b697a4d830e9  docs/qa/KAN-923/git-diff.patch
+650aca66b601e4663c77e2f5ff44f4f415b228a81e6d02b80bbbffda12f8a153  docs/qa/KAN-923/message-to-reality-checker.md
+c4163128e3f3f01fc6108c5c3f60a6df2889ea3fc4d6248dea78de4d1cb3ce08  docs/qa/KAN-923/screenshots/01-kan1-drawer-light-desktop.png
+0d948000f2e8f33c8bde4f70de6f701da02016ab544483a59f433d799856d564  docs/qa/KAN-923/screenshots/02-kan1-drawer-dark-desktop.png
+46236f16524b63e933dcea8f9655418e2cce0bbd264adfda7b6e56555675357b  docs/qa/KAN-923/ui-specialist-review.md
+7402757cfc7c3f234ab83079660a84033d443e5eef49704f09274cf78d3c58a3  docs/qa/KAN-923/unit-test-results.txt
+e6418aa5555985ed305d1fa922968f7467af69f328db93fe10ea5746b233e392  kanban/web/src/editor/clipboard/trustedTypes.test.ts
+1dd3d8e111f292b70145f07c7c7568b04f0ffd12efa4ebda00514e639aaff045  kanban/web/src/editor/clipboard/trustedTypes.ts
+ae1b4ed279278ff5bfe0fa3575f8f742a13aa62371de7ac7332e8643f403d2d4  kanban/web/src/editor/media/safeSvg.test.ts
+06cb1a90d5dc4a20503513b869fe02a116ced4549bb080515479427a969e8419  kanban/web/src/editor/media/safeSvg.ts

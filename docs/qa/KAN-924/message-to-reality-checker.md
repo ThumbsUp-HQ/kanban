@@ -8,20 +8,24 @@ Unit Test Results: [unit-test-results.txt](./unit-test-results.txt) (17/17 files
 Build & Lint Results: [build-check.txt](./build-check.txt)
 Commit-Scoped Diff: [git-diff.patch](./git-diff.patch)
 
-## Turn-1 File:Line Verification Table
+## Turn-1 Primary Source Files
 
-| DoD Clause | File & Exact Lines | Verified Implementation |
+| File | Range | DoD Clause & Verified Implementation |
 | --- | --- | --- |
-| Fail-closed `canModifyIssueField` | `kanban/web/src/features/drawer/permissions.ts:23-38` | Returns `false` at lines 27 (`!issue`) and 37 (neither `editable_fields` nor `capabilities` array permits mutation). |
-| Fail-closed `hasIssuePermission` + `VIEWER` read alias | `kanban/web/src/features/drawer/permissions.ts:48-80` | Includes `'VIEWER'` alongside `'VIEW'` and `'EDIT'` for `issue:view` / `field:view*` (lines 60-66); returns `false` at lines 52 and 79 when neither `issue_permissions` nor `capabilities` permits. |
-| Remove fabricated capabilities in `normalizeIssueDetail` (both early-return and normalized paths) | `kanban/web/src/features/drawer/IssueSurface.tsx:210-249` | Early return requires `Array.isArray(candidate.capabilities)` (line 214); normalized path defaults `capabilities` to `[]` (line 248). |
-| Remove fabricated capabilities & bypass in `IssueSurface` mutation checks | `kanban/web/src/features/drawer/IssueSurface.tsx:1126-1129` | Derives `canTransition`, `canEdit`, `canComment`, and `canAssign` strictly from `hasIssuePermission` and `canModifyIssueField`. |
-| Gate all Drawer/Full/Split edit, transition, assign, comment, and rework reset controls | `kanban/web/src/features/drawer/IssueSurface.tsx:1217,1310,1556,1777,1846,1894,2130,2211,2252,2271,2391` | `Edit description` (1556, 2130), `split-edit-btn` (1777), `rework-reset-btn` (1217, 1846), `quick-props-state-select` (1310, 1894), `split-state-select` (2252), `split-add-comment-btn` (2211), `split-assign-btn` (2271), and `split-assign-to-me-btn` (2391) all gated cleanly; static `<StateBadge>` and read-only text rendered when denied. |
-| Remove `currentUserCapabilities` bypass from `<IssueHeader>` call | `kanban/web/src/features/drawer/IssueSurface.tsx:1819-1826` | `<IssueHeader>` evaluates `issue.issue_permissions` and `issue.capabilities` directly via `hasIssuePermission`. |
-| Remove `['EDIT', 'TRANSITION']` fallback in `IssueHeader` | `kanban/web/src/features/drawer/IssueHeader.tsx:53-59,209` | Defaults missing capabilities to `[]`, delegates `canTransition` unconditionally through `hasIssuePermission(..., 'issue:transition')`, and renders static `<StateBadge>` when `!canTransition`. |
-| Static read-only summary when `!canEdit` | `kanban/web/src/features/drawer/SummaryField.tsx:205` | Already gated on `canModifyIssueField(issue, 'summary')`; automatically fails closed without modifying `SummaryField.tsx`. |
-| Unit tests: Positive (`['VIEW', 'COMMENT', 'EDIT', 'TRANSITION']`), Negative (`['VIEW', 'COMMENT']`), Security (`undefined`), Edge (`['VIEW']`-only), cached placeholderData | `kanban/web/src/features/drawer/__tests__/permissions.test.ts:21-90`, `kanban/web/src/features/drawer/IssueHeader.test.tsx:634-713`, `kanban/web/src/features/drawer/IssueSurface.test.tsx:359-367,3182-3390` | Verified 100% passing (17/17 files, 327/327 tests; `permissions.ts` 100% across all metrics, `IssueHeader.tsx` 100%/99.12%/100%/100%, `IssueSurface.tsx` 98.83%/94.59%/99.34%/99.54%). |
-| Visual Screenshot Proofs (Desktop 1440x900 & Mobile 390x844, Light & Dark) | `docs/qa/KAN-924/screenshots/` | 8 hermetic local Playwright PNGs comparing `VIEWER` (`['VIEW', 'COMMENT']`) read-only drawer (static `Backlog` badge, zero edit pencil, zero `Edit description`) vs `MEMBER` (`['VIEW', 'COMMENT', 'EDIT', 'TRANSITION']`) editable drawer. |
+| `kanban/web/src/features/drawer/permissions.ts` | `L23-L38` | Fail-closed `canModifyIssueField`: returns `false` at lines 27 (`!issue`) and 37 (neither `editable_fields` nor `capabilities` array permits mutation). |
+| `kanban/web/src/features/drawer/permissions.ts` | `L48-L80` | Fail-closed `hasIssuePermission` + `VIEWER` read alias: includes `'VIEWER'` alongside `'VIEW'` and `'EDIT'` for `issue:view` / `field:view*` (lines 60-66); returns `false` at lines 52 and 79 when neither `issue_permissions` nor `capabilities` permits. |
+| `kanban/web/src/features/drawer/IssueSurface.tsx` | `L210-L249` | `normalizeIssueDetail`: early return requires `Array.isArray(candidate.capabilities)` (line 214); normalized path defaults `capabilities` to `[]` (line 248). |
+| `kanban/web/src/features/drawer/IssueSurface.tsx` | `L1126-L1129` | Derives `canTransition`, `canEdit`, `canComment`, and `canAssign` strictly from `hasIssuePermission` and `canModifyIssueField` (removes fabricated capabilities and bypass). |
+| `kanban/web/src/features/drawer/IssueSurface.tsx` | `L1217-L2391` | Gates `Edit description` (1556, 2130), `split-edit-btn` (1777), `rework-reset-btn` (1217, 1846), `quick-props-state-select` (1310, 1894), `split-state-select` (2252), `split-add-comment-btn` (2211), `split-assign-btn` (2271), and `split-assign-to-me-btn` (2391); static `<StateBadge>` and read-only text rendered when denied. |
+| `kanban/web/src/features/drawer/IssueSurface.tsx` | `L1819-L1826` | Removes `currentUserCapabilities` bypass from `<IssueHeader>` call so it evaluates `issue.issue_permissions` and `issue.capabilities` directly. |
+| `kanban/web/src/features/drawer/IssueHeader.tsx` | `L53-L59`, `L209-L215` | Defaults missing capabilities to `[]`, delegates `canTransition` unconditionally through `hasIssuePermission(..., 'issue:transition')`, and renders static `<StateBadge>` when `!canTransition`. |
+| `kanban/web/src/features/drawer/SummaryField.tsx` | `L205-L215` | Already gated on `canModifyIssueField(issue, 'summary')`; automatically fails closed without modifying `SummaryField.tsx`. |
+| `kanban/web/src/features/drawer/__tests__/permissions.test.ts` | `L21-L90` | Unit tests for positive, negative, security (`undefined`), and edge cases (100% coverage). |
+| `kanban/web/src/features/drawer/IssueHeader.test.tsx` | `L634-L713` | Unit tests for header transition gating and explicit `issue_permissions` precedence (100%/99.12%/100%/100%). |
+| `kanban/web/src/features/drawer/IssueSurface.test.tsx` | `L359-L367`, `L3182-L3390` | Unit tests for `VIEWER`, `['VIEW']`-only, omitted `capabilities: undefined`, and cached `placeholderData` fail-closed paths (98.83%/94.59%/99.34%/99.54%). |
+| `docs/qa/KAN-924/unit-test-results.txt` | `L1-L89` | Raw Vitest output and v8 coverage summary (`EXIT_CODE: 0`, 17/17 files, 327/327 tests passed). |
+| `docs/qa/KAN-924/build-check.txt` | `L1-L32` | Raw `typecheck`, `lint`, `build`, and `check_no_dashes --all` output. |
+| `docs/qa/KAN-924/git-diff.patch` | `L1-L907` | Full commit-scoped diff covering all 14 modified source and test files (`git diff main..feat/KAN-924 -- . ':!docs/qa'`). |
 
 ## Scope Notes
 
