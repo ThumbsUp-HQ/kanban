@@ -13,7 +13,7 @@
 | `docs/workouts/slice-1-auth-rbac/workout-results.json` | `L1-L104` | Valid JSON workout results with `recovery_codes.code_sample_format` redacted to `<REDACTED>` |
 | `docs/qa/KAN-978/unit-test-results.txt` | `L1-L16` | Expanded regex sweep across 26 files incl. `Password:`, `*_PASSWORD=`, backup `passphrase`, and prose Base20 `user_code` (`TOTAL_HITS=0`, `REGEX_SWEEP_EXIT=0`), `json.tool` validation (`JSON_TOOL_EXIT=0`), `secret_scan_gate.py --staged` (`SECRET_SCAN_STAGED_EXIT=0`), and `KAN-963` scrubber baseline (`23 passed in 0.37s`, `PYTEST_SCRUBBER_EXIT=0`) |
 | `docs/qa/KAN-978/build-check.txt` | `L1-L8` | `scripts.check_no_dashes --all` (`CHECK_NO_DASHES_EXIT=0`) and `scripts.check_docs_taxonomy` (`CHECK_DOCS_TAXONOMY_EXIT=0`) |
-| `docs/qa/KAN-978/api-specialist-review.md` | `L1-L1` | `N/A - Non-API Ticket` |
+| `docs/qa/KAN-978/api-specialist-review.md` | `L1-L35` | `Verdict: APPROVED` (`security-engineer`) |
 | `docs/qa/KAN-978/ui-specialist-review.md` | `L1-L1` | `N/A - Non-UI Ticket` |
 
 Total Turn-1 Primary Source Lines: 151 (within 350-line Turn-1 budget).

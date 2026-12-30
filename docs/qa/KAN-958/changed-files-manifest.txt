@@ -5,7 +5,7 @@ e577917b651e9311f0b2befa918bfd24dfd6eeb9d85634bf4b155754d78c9cf7  agent/tests/ru
 b595db78e2840837d7d1b236e719e1b5fdcfc8f0c2f5a25e31db5331132383c9  agent/tests/tools/test_repo_path_guard.py
 339e89444e2d19649283619be7b3201aeee97e0198ef85985114f3dfba19211a  agent/tools/repo_path_guard.py
 042f3ba3dce0271789445c8619958fb19cf19303c11fc92c9798713b0f12db9a  agent/tools/repo_tools.py
-69e29f322641afcc28cf5c0b05736e8aa6e691861fee034742731298119824e9  docs/qa/KAN-958/api-specialist-review.md
+7ee7b092ce155f9cdde93ce3f19202f03615c153019855f970fc0fc79657fe41  docs/qa/KAN-958/api-specialist-review.md
 e5eeae5fc528f0ba1fb1363da813d341e39e971669dc0437d0dd75f0162b8eaf  docs/qa/KAN-958/build-check.txt
 6ddcb5139083b312b2a12a3aaddde401faec08654a8be7b623d16a046e72d463  docs/qa/KAN-958/git-diff.patch
 e5636b317755a08291b7df53bf5341678347d2375661579db85273b6b8418fec  docs/qa/KAN-958/message-to-reality-checker.md
