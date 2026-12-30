@@ -340,6 +340,52 @@
   }
 }
 
+.surface__body,
+.surface__main,
+.surface__rail {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.surface__body::-webkit-scrollbar,
+.surface__main::-webkit-scrollbar,
+.surface__rail::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.surface__body::-webkit-scrollbar-track,
+.surface__main::-webkit-scrollbar-track,
+.surface__rail::-webkit-scrollbar-track {
+  background: var(--surface-well);
+}
+
+.surface__body::-webkit-scrollbar-thumb,
+.surface__main::-webkit-scrollbar-thumb,
+.surface__rail::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: var(--radius-full, 9999px);
+}
+
+@media (max-width: 1279px), (max-height: 540px) {
+  .surface--split {
+    position: fixed;
+    top: var(--topbar-h, 52px);
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100vw;
+    max-width: 100%;
+    height: calc(100dvh - var(--topbar-h, 52px));
+    min-height: calc(100dvh - var(--topbar-h, 52px));
+    z-index: 100;
+    border-left: none;
+    border-top: none;
+    box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.2);
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), env(keyboard-inset-height, 0px), var(--keyboard-inset-height, 0px));
+  }
+}
+
 /* ==========================================================================
    3-Pane Split View Docked Surface (KANBA-174)
    ========================================================================== */
@@ -372,7 +418,7 @@
   word-break: normal;
 }
 
-@container issue-surface (max-width: 600px) {
+@container issue-surface (max-width: 679px) {
   .surface--split .surface__body {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -385,9 +431,33 @@
     border-top: 1px solid var(--border-subtle, #333842);
     padding: var(--space-4, 16px);
   }
+  .split-body-grid {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+    min-height: 100%;
+  }
+  .split-main-col {
+    min-width: 0;
+    overflow-y: visible;
+  }
+  .split-right-column {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    border-left: none;
+    border-top: 1px solid var(--border-subtle, #333842);
+    overflow-y: visible;
+  }
 }
 
-@media (max-width: 1024px) {
+@media (min-width: 768px) and (max-width: 1279px) {
+  .surface--split .split-main-col {
+    min-width: 360px;
+  }
+}
+
+@media (max-width: 1279px) {
   .surface--split .surface__body {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1043,7 +1113,23 @@
 .surface__body--split {
   display: block;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) var(--surface-well);
   flex: 1 1 auto;
+}
+
+.surface__body--split::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.surface__body--split::-webkit-scrollbar-track {
+  background: var(--surface-well);
+}
+
+.surface__body--split::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: var(--radius-full, 9999px);
 }
 
 .split-body-grid {
@@ -1052,14 +1138,25 @@
   height: 100%;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1279px) {
   .split-body-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     height: auto;
     min-height: 100%;
   }
 
   .split-main-col {
+    min-width: 0;
+    overflow-y: visible;
+  }
+
+  .split-right-column {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    border-left: none;
+    border-top: 1px solid var(--border-subtle, #333842);
     overflow-y: visible;
   }
 }
@@ -1106,6 +1203,7 @@
 
 .split-main-col {
   padding: var(--space-4, 16px);
+  min-width: 0;
   overflow-y: auto;
 }
 
