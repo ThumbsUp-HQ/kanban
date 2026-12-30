@@ -15,4 +15,4 @@ cb93f403851aa02bcd019b9858f7f339a7d327190698b9ed2f3a6c6aa8304c5f  kanban/web/e2e
 8286e523e175f6297a632db0736633612fd04411b2976b8521318200b6ed86d1  kanban/web/e2e/fixtures/delete-preview-kan-142.json
 6abbb610f750a805bf1e62d2b1c47557561c7f36dba84654ec59c7b80334cd2f  kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx
 2e979923499f3c036bb68f49e5ab240ff7bc11019bf27442aae0f6d3b6d7fa1e  kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.tsx
-ff801f2b38eaa8b6561d14b9445c8c27268d0d5066a5d1be6eeca84070f26150  kanban/web/src/features/drawer-actions/drawerActions.css
+f0e17d92db88a0a79ad4245eef8e47d1ceeda132fe39ea5f18a3fa991e4c4068  kanban/web/src/features/drawer-actions/drawerActions.css

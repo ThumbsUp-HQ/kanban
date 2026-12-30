@@ -13,7 +13,7 @@ f252955377255962fe396c90b90153284529c9050549c4ae098fa99fac506fa4  docs/qa/KAN-92
 a77e457c4f88d21c51e1d8986f4c3157761037d49050b7ebf57e42379b25ec40  docs/qa/KAN-925/screenshots/viewer-readonly-mobile-light.png
 a30ea38251f1b7b3950511ca0c387cede4844325a593a119d07ce86d42218c70  docs/qa/KAN-925/screenshots/viewer-readonly-tablet-dark.png
 09cd19a3b803aaff6135cc47bb38f89ad4cb2723bb4f2e079c6222baa6e1a38d  docs/qa/KAN-925/screenshots/viewer-readonly-tablet-light.png
-9150638dd41094afbde1c6fac79ad88560395ff6bcb1a988e7ff6fcfea6f70b7  docs/qa/KAN-925/ui-specialist-review.md
+c360c0c025a8a08cd5459d9aed10ab607d2bd76c531c3bf6e13746d8ad49f637  docs/qa/KAN-925/ui-specialist-review.md
 0795e3ab297924bff38b4b1dc525153558543d9c8aae5d7d652aedf6c5923b46  docs/qa/KAN-925/unit-test-results.txt
 d2056467341f26d18c63f5d5d5e06a42317be5187da4070d90053284e42d7988  kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx
 17e2a0f872f643253d4eb9a59b398be82a01d6a4eefc2ba177d7551447dd2c0c  kanban/web/src/features/drawer-actions/IssueOverflowMenu.tsx
