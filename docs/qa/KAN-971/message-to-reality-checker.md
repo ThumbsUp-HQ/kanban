@@ -43,4 +43,4 @@ Summed targeted line count: **409 lines** (strictly `<= 420` lines; targeted sou
 4. **Tests, Coverage & Full-Workspace Static Checks:**
    - `337 passed in 20.26s` under `-W error` (0 failures, 0 warnings); `hidden_dom.py` 96%, `normalize.py` 96%, `unicode_guard.py` 96%, `client.py` 97%, `media_proxy/ssrf.py` 97%, `security/ssrf.py` 100%, `TOTAL` 97%.
    - Full-workspace `ruff check .`, `ruff format --check .` (`4927` files), `mypy` (`1941` files), `lint-imports` (`2` kept, `0` broken), and `python -m scripts.check_no_dashes --all` all exited `0`.
-   - `docs/qa/KAN-971/ui-specialist-review.md` records `N/A - Non-UI Ticket`.
+   - `docs/qa/KAN-971/ui-specialist-review.md` records `Verdict: APPROVED` (`ux-architect` Frontend/UX Consumption Audit).
