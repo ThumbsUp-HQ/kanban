@@ -12,6 +12,7 @@ import { apiClient } from '../../api/client';
 import { ApiProblem } from '../../api/problem';
 import { qk } from '../../api/queryKeys';
 import { IssueSurfaceSlotsContext, type IssueDetail } from './slots';
+import { hasIssuePermission } from './permissions';
 import * as breakpoints from '../../styles/breakpoints';
 import * as autoConvertPasteMod from '../../editor/clipboard/autoConvertPaste';
 import * as hiddenDomPrunerMod from '../../editor/clipboard/hiddenDomPruner';
@@ -3182,7 +3183,7 @@ describe('IssueSurface', () => {
   });
 
   describe('Fail-closed RBAC capabilities (KAN-924)', () => {
-    it('positive: user with [VIEW, COMMENT, EDIT, TRANSITION] retains editable title, description, and state controls', async () => {
+    it('Case 1 (positive): [VIEW, COMMENT, EDIT, TRANSITION] retains editable title, description, and state controls', async () => {
       const fullAccessIssue: IssueDetail = {
         ...validIssue,
         key: 'KAN-924',
@@ -3210,7 +3211,7 @@ describe('IssueSurface', () => {
       expect(screen.getByTestId('quick-props-state-select')).toBeDefined();
     });
 
-    it('negative: VIEWER ([VIEW, COMMENT]) renders zero edit summary, edit description, or state transition controls', async () => {
+    it('Case 2 (negative): VIEWER ([VIEW, COMMENT]) renders zero edit summary, edit description, or state transition controls', async () => {
       const viewerIssue: IssueDetail = {
         ...validIssue,
         key: 'KAN-924',
@@ -3241,7 +3242,7 @@ describe('IssueSurface', () => {
       expect(screen.getByTestId('header-state-badge')).toBeDefined();
     });
 
-    it('security: omitted capabilities (undefined) fails closed with zero edit or transition controls', async () => {
+    it('Case 2 (security): omitted capabilities (undefined) fails closed with zero edit or transition controls', async () => {
       const missingCapsIssue: IssueDetail = {
         key: 'KAN-924',
         object_id: '92400000-0000-0000-0000-000000000924',
@@ -3277,7 +3278,7 @@ describe('IssueSurface', () => {
       expect(screen.getByTestId('split-state-badge')).toBeDefined();
     });
 
-    it('edge: [VIEW]-only user sees read-only drawer without comment composer or mutation affordances', async () => {
+    it('Case 3 (edge): [VIEW]-only user sees read-only drawer without comment composer or mutation affordances', async () => {
       const viewOnlyIssue: IssueDetail = {
         ...validIssue,
         key: 'KAN-924',
@@ -3291,8 +3292,14 @@ describe('IssueSurface', () => {
 
       const ActivityMock = ({ issue }: { issue: IssueDetail }) => (
         <div data-testid="activity-mock">
-          {issue.capabilities?.includes('COMMENT') && (
-            <textarea data-testid="comment-composer" aria-label="Add a comment" />
+          {hasIssuePermission(issue, 'issue:comment') ? (
+            <textarea
+              data-testid="comment-composer"
+              placeholder="Add a comment..."
+              aria-label="Add a comment"
+            />
+          ) : (
+            <div data-testid="activity-readonly-banner">Read-only access</div>
           )}
         </div>
       );
@@ -3302,7 +3309,7 @@ describe('IssueSurface', () => {
         <QueryClientProvider client={queryClient}>
           <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-924']}>
             <IssueSurfaceSlotsContext.Provider value={{ activity: ActivityMock }}>
-              <IssueSurfaceRoot mode="split" issueKey="KAN-924" projectKey="KAN" />
+              <IssueSurfaceRoot mode="drawer" issueKey="KAN-924" projectKey="KAN" />
             </IssueSurfaceSlotsContext.Provider>
           </MemoryRouter>
         </QueryClientProvider>,
@@ -3313,13 +3320,13 @@ describe('IssueSurface', () => {
         expect(screen.getByText('Strict read-only body.')).toBeDefined();
       });
       expect(screen.getByTestId('rework-tripped-banner')).toBeDefined();
+      expect(screen.getByTestId('header-state-badge')).toBeDefined();
+      expect(screen.getByTestId('activity-readonly-banner')).toBeDefined();
       expect(screen.queryByTestId('rework-reset-btn')).toBeNull();
       expect(screen.queryByTestId('comment-composer')).toBeNull();
-      expect(screen.queryByTestId('split-add-comment-btn')).toBeNull();
-      expect(screen.queryByTestId('split-edit-btn')).toBeNull();
-      expect(screen.queryByTestId('split-state-select')).toBeNull();
-      expect(screen.queryByTestId('split-assign-btn')).toBeNull();
-      expect(screen.queryByTestId('split-assign-to-me-btn')).toBeNull();
+      expect(screen.queryByPlaceholderText(/add a comment/i)).toBeNull();
+      expect(screen.queryByTestId('header-state-select')).toBeNull();
+      expect(screen.queryByTestId('quick-props-state-select')).toBeNull();
       expect(screen.queryByRole('button', { name: 'Edit summary' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Edit description' })).toBeNull();
     });
@@ -3327,25 +3334,25 @@ describe('IssueSurface', () => {
     it('security: cached issues list placeholderData without capabilities fails closed until full payload loads', async () => {
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       queryClient.setQueryData(['me'], { id: 'u-viewer' });
+      queryClient.setQueryData(['issues', 'KAN', 'empty'], null);
       queryClient.setQueryData(['issues', 'KAN', 'list'], [
         {
-          id: '92400000-0000-0000-0000-000000000925',
-          key: 'KAN-925',
-          summary: 'Cached list placeholder',
+          id: '92400000-0000-0000-0000-000000000998',
+          key: 'KAN-998',
+          summary: 'Non-matching cached list item',
           state: { id: 'state-todo', name: 'Todo', group: 'unstarted' },
         },
       ]);
       queryClient.setQueryData(['issues', 'KAN', 'paged'], {
         items: [
           {
-            id: '92400000-0000-0000-0000-000000000926',
-            key: 'KAN-926',
-            summary: 'Paged placeholder',
+            id: '92400000-0000-0000-0000-000000000925',
+            key: 'KAN-925',
+            summary: 'Cached list placeholder',
             state: { id: 'state-todo', name: 'Todo', group: 'unstarted' },
           },
         ],
       });
-      queryClient.setQueryData(['issues', 'KAN', 'empty'], null);
 
       let resolveFull!: (val: IssueDetail) => void;
       vi.spyOn(apiClient, 'get').mockImplementation(
