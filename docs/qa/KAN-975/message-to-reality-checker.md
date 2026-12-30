@@ -6,15 +6,21 @@ Branch: `feat/KAN-975` (forked from `630b52503`)
 ## Turn-1 Primary Source Files
 
 - `security/openvex.json` (L1-L31)
-- `scripts/ci/run_sonar_scan.py` (L375-L420)
+- `scripts/ci/bin/ssh-keygen` (L115-L131)
+- `scripts/ci/bin/ssh-keygen` (L156-L200)
 - `scripts/ci/run_trivy_gate.py` (L66-L86)
 - `scripts/ci/run_trivy_gate.py` (L228-L270)
-- `scripts/ci/run_trivy_gate.py` (L670-L750)
-- `scripts/ci/run_trivy_gate.py` (L755-L830)
-- `scripts/ci/bin/ssh-keygen` (L115-L131)
-- `scripts/ci/bin/ssh-keygen` (L156-L210)
+- `scripts/ci/run_trivy_gate.py` (L930-L958)
+- `scripts/ci/python_dep_audit.py` (L196-L212)
+- `scripts/ci/python_dep_audit.py` (L782-L810)
+- `scripts/ci/python_dep_audit.py` (L987-L1002)
+- `scripts/ci/run_sonar_scan.py` (L375-L420)
+- `scripts/tests/test_trivy_gate.py` (L913-L936)
+- `scripts/tests/test_python_dep_audit.py` (L1575-L1598)
+- `scripts/tests/test_sonar_scan.py` (L130-L148)
+- `scripts/tests/test_ci_ssh_keygen.py` (L107-L120)
 
-Turn-1 line total: `370` lines (`<= 380`).
+Turn-1 line total: `375` lines (`<= 380`).
 
 ## Summary of Changes
 
@@ -36,7 +42,7 @@ Turn-1 line total: `370` lines (`<= 380`).
 
 ## Verification Proof Artifacts
 
-- `docs/qa/KAN-975/unit-test-results.txt` - unedited output of `uv run pytest scripts/tests/test_trivy_gate.py scripts/tests/test_python_dep_audit.py scripts/tests/test_sonar_scan.py scripts/tests/test_ci_ssh_keygen.py -q -W error --cov=scripts.ci.run_trivy_gate --cov=scripts.ci.python_dep_audit --cov=scripts.ci.run_sonar_scan --cov-branch --cov-report=term-missing` (`44 passed in 5.10s`, `TOTAL 98%`: `python_dep_audit.py` `98%`, `run_sonar_scan.py` `97%`, `run_trivy_gate.py` `98%`), plus `--validate-openvex` (`1 statements`) and `--validate-lock-only` (`122 external packages`). Separate branch coverage run on extensionless `scripts/ci/bin/ssh-keygen` via `coverage run --branch --include='*/scripts/ci/bin/ssh-keygen'` reported `96%` (`7 passed`, `16` missed lines out of `517`). Adjacent workflow/security tests (`kanban/tests/security/test_pillow_imagemath_forbidden.py`, `scripts/tests/test_ci_workflow.py`) passed `30 passed in 6.81s`.
-- `docs/qa/KAN-975/build-check.txt` - unedited full-repo `uv run ruff check .` (`All checks passed!`), `uv run ruff format --check .` (`4940 files already formatted`), `uv run mypy` (`Success: no issues found in 1944 source files`), and `uv run python -m scripts.check_no_dashes --all` (exit `0`). Separate `uv run ruff check scripts/ci/bin/ssh-keygen && uv run ruff format --check scripts/ci/bin/ssh-keygen` passed cleanly.
+- `docs/qa/KAN-975/unit-test-results.txt` - unedited output with `$ uv run ...` command headers and trailing `EXIT_CODE=0`: `pytest` (`44 passed in 5.04s`, `-W error`, `TOTAL 98%`: `python_dep_audit.py` `98%`, `run_sonar_scan.py` `97%`, `run_trivy_gate.py` `98%`), verbatim `coverage report -m` on `scripts/ci/bin/ssh-keygen` (`8 passed in 1.91s`, `96%`), `--validate-openvex` (`1 statements`), and `--validate-lock-only` (`122 external packages`). Adjacent workflow/security tests (`kanban/tests/security/test_pillow_imagemath_forbidden.py`, `scripts/tests/test_ci_workflow.py`) passed `30 passed in 6.81s`.
+- `docs/qa/KAN-975/build-check.txt` - unedited output starting with `$ uv run ruff check . scripts/ci/bin/ssh-keygen && uv run ruff format --check . scripts/ci/bin/ssh-keygen && uv run mypy && uv run python -m scripts.check_no_dashes --all` and ending with `EXIT_CODE=0` (`All checks passed!`, `4943 files already formatted`, `Success: no issues found in 1944 source files`).
 - `docs/qa/KAN-975/ui-specialist-review.md` - literal `N/A - Non-UI Ticket`.
 - `docs/qa/KAN-975/git-diff.patch` - full commit-scoped diff excluding `docs/qa/` (`3821` lines; not listed in Turn-1 primary sources).

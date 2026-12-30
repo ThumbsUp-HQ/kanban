@@ -1,4 +1,6 @@
+$ uv run ruff check . scripts/ci/bin/ssh-keygen && uv run ruff format --check . scripts/ci/bin/ssh-keygen && uv run mypy && uv run python -m scripts.check_no_dashes --all
 All checks passed!
-4940 files already formatted
+4943 files already formatted
 Success: no issues found in 1944 source files
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan975-29acdb27/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT_CODE=0
