@@ -1,0 +1,8 @@
+1c955ef5167ffe86d04e944e10a0db9d39744d37d61495f31568eb1e5df33e26  Dockerfile
+1cd45194ddbf6dac4006fa9e41d8c263e787602054e3506477f760b6809e2cb1  docs/qa/KAN-960/build-check.txt
+8e6d6aa88764a4c49bab539398a172d04df914ba779a42cfef21f01b6adc3eac  docs/qa/KAN-960/git-diff.patch
+2aecb28f24e4d76a34cbe52242489a82f159c49bd8855a1760122796860aba4d  docs/qa/KAN-960/message-to-reality-checker.md
+776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-960/ui-specialist-review.md
+c1b8ceaef83d41dd1a66a4f142a5c2bffa37d4848ac3f86c22bf31abf7ae2be6  docs/qa/KAN-960/unit-test-results.txt
+ec48fc5d8cec9a37d37fa3aafbf1264cb9a4748453e7c6969b1e9e138062967a  kanban/repos/mirror.py
+a6dc4f5cddc75d06d29e7c0f0fc9a0f0b48b08f2d33b61d7503fea9ba87c8495  kanban/repos/signature_verifier.py

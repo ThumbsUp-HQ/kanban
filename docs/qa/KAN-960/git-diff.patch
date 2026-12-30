@@ -1,0 +1,2207 @@
+diff --git a/Dockerfile b/Dockerfile
+index 80352ff0a..d447cfdbc 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -52,3 +52,5 @@ RUN apt-get update && \
+         ca-certificates \
+-        git && \
++        git \
++        gpg \
++        openssh-client && \
+     rm -rf /var/lib/apt/lists/* && \
+@@ -148,3 +150,3 @@ RUN apt-get update && \
+         util-linux && \
+-    apt-get purge -y --auto-remove curl gnupg && \
++    apt-get purge -y --auto-remove curl && \
+     rm -rf /var/lib/apt/lists/*
+diff --git a/kanban/repos/mirror.py b/kanban/repos/mirror.py
+index 682f2c2b8..c574b2264 100644
+--- a/kanban/repos/mirror.py
++++ b/kanban/repos/mirror.py
+@@ -57,2 +57,8 @@ _DEFAULT_TIMEOUT_SECONDS: Final[float] = 120.0
+ _COMMIT_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
++_SAFE_FETCH_REFSPECS: Final[tuple[str, ...]] = (
++    "+refs/heads/*:refs/heads/*",
++    "+refs/tags/*:refs/tags/*",
++)
++_ASCII_SPACE: Final[int] = 32
++_ASCII_DEL: Final[int] = 127
+ _VIRTUAL_PROXY_PORT: Final[int] = 18080
+@@ -232,2 +238,23 @@ def _reject_pinned_ip(reason: str, detail: str) -> NoReturn:
+ 
++def _validate_default_ref(default_ref: str) -> str:
++    """Validate binding default_ref against option injection, control chars, and refs/replace."""
++    if not default_ref or not default_ref.strip():
++        _reject_pinned_ip("INVALID_DEFAULT_REF", "default_ref cannot be empty")
++    clean_ref = default_ref.strip()
++    if clean_ref.startswith("-"):
++        _reject_pinned_ip(
++            "INVALID_DEFAULT_REF",
++            "Leading option characters in default_ref are rejected",
++        )
++    if any(ch.isspace() or ord(ch) < _ASCII_SPACE or ord(ch) == _ASCII_DEL for ch in clean_ref):
++        _reject_pinned_ip(
++            "INVALID_DEFAULT_REF",
++            "Whitespace or control characters in default_ref are rejected",
++        )
++    lowered = clean_ref.lower()
++    if lowered == "refs/replace" or lowered.startswith("refs/replace/"):
++        _reject_pinned_ip("INVALID_DEFAULT_REF", "refs/replace references are forbidden")
++    return clean_ref
++
++
+ def _ensure_pinned_ip_allowed(
+@@ -595,2 +622,3 @@ class MirrorManager:
+             "git",
++            "--no-replace-objects",
+             "-c",
+@@ -622,2 +650,3 @@ class MirrorManager:
+             "GIT_CONFIG_GLOBAL": "/dev/null",
++            "GIT_NO_REPLACE_OBJECTS": "1",
+             "GIT_TERMINAL_PROMPT": "0",
+@@ -672,2 +701,3 @@ class MirrorManager:
+         """Clone bare mirror or fetch updates under strict sandbox isolation."""
++        clean_default_ref = _validate_default_ref(binding.default_ref)
+         allow_file = self.policy.allow_file_protocol if self.policy else False
+@@ -822,29 +852,47 @@ class MirrorManager:
+                     is_existing_mirror = (target_path / "HEAD").exists()
++                    if is_existing_mirror:
++                        replace_dir = target_path / "refs" / "replace"
++                        if replace_dir.is_symlink() or replace_dir.is_file():
++                            replace_dir.unlink(missing_ok=True)
++                        elif replace_dir.is_dir():
++                            shutil.rmtree(replace_dir, ignore_errors=True)
+ 
+                     fetch_url = validated.normalized_url if validated else binding.remote_url
+-                    if is_existing_mirror:
+-                        argv = [
+-                            *self._build_base_argv(),
+-                            *extra_c_flags,
+-                            f"--git-dir={target_path}",
+-                            "fetch",
+-                            "--prune",
+-                            "--no-tags",
+-                            "--",
+-                            fetch_url,
+-                            "+refs/*:refs/*",
+-                        ]
+-                    else:
+-                        remote_url = validated.normalized_url if validated else binding.remote_url
+-                        argv = [
++                    if not is_existing_mirror:
++                        init_argv = [
+                             *self._build_base_argv(),
+-                            *extra_c_flags,
+-                            "clone",
+-                            "--mirror",
+-                            "--no-local",
+-                            "--no-hardlinks",
++                            "init",
++                            "--bare",
+                             "--",
+-                            remote_url,
+                             str(target_path),
+                         ]
++                        try:
++                            init_res = await runner.run(
++                                init_argv, base_env, timeout_seconds=_DEFAULT_TIMEOUT_SECONDS
++                            )
++                        except TimeoutError:
++                            shutil.rmtree(target_path, ignore_errors=True)
++                            binding.last_fetch_error = "MIRROR_TIMEOUT"
++                            msg_timeout = "Git operation timed out after 120s"
++                            raise MirrorTimeoutError(msg_timeout) from None
++                        if init_res.returncode != 0:
++                            shutil.rmtree(target_path, ignore_errors=True)
++                            err_snip = init_res.stderr.strip()[:200]
++                            binding.last_fetch_error = scrub_text(
++                                f"GIT_EXIT_{init_res.returncode}: {err_snip}"
++                            )
++                            msg_err = scrub_text(f"Git command failed: {init_res.stderr.strip()}")
++                            raise GitExecutionError(msg_err)
++
++                    argv = [
++                        *self._build_base_argv(),
++                        *extra_c_flags,
++                        f"--git-dir={target_path}",
++                        "fetch",
++                        "--prune",
++                        "--no-tags",
++                        "--",
++                        fetch_url,
++                        *_SAFE_FETCH_REFSPECS,
++                    ]
+ 
+@@ -855,2 +903,4 @@ class MirrorManager:
+                     except TimeoutError:
++                        if not is_existing_mirror:
++                            shutil.rmtree(target_path, ignore_errors=True)
+                         binding.last_fetch_error = "MIRROR_TIMEOUT"
+@@ -863,2 +913,4 @@ class MirrorManager:
+                 if res.returncode != 0:
++                    if not is_existing_mirror:
++                        shutil.rmtree(target_path, ignore_errors=True)
+                     err_snip = res.stderr.strip()[:200]
+@@ -883,3 +935,3 @@ class MirrorManager:
+                     "--end-of-options",
+-                    f"{binding.default_ref}^{{commit}}",
++                    f"{clean_default_ref}^{{commit}}",
+                 ]
+diff --git a/kanban/repos/signature_verifier.py b/kanban/repos/signature_verifier.py
+index 869a7143b..d3fbf6ffa 100644
+--- a/kanban/repos/signature_verifier.py
++++ b/kanban/repos/signature_verifier.py
+@@ -14,3 +14,7 @@ from __future__ import annotations
+ import asyncio
++import contextlib
++import os
+ import re
++import shutil
++import signal
+ import tempfile
+@@ -20,3 +24,4 @@ from typing import Any, Final
+ 
+-from kanban.repos.mirror import ExecGitCommandRunner, GitCommandRunner
++from kanban.repos.mirror import ExecGitCommandRunner, GitCommandRunner, GitResult
++from kanban.security.scrubber import scrub_text
+ 
+@@ -30,16 +35,31 @@ __all__ = [
+ _COMMIT_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$")
++_HEX_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9A-Fa-f]+$")
+ _RE_SSH_GOOD_SIG: Final[re.Pattern[str]] = re.compile(
+-    r'Good "git" signature for (?P<identity>[^\s]+) with '
+-    r"(?P<key_type>[^\s]+) key (?P<fingerprint>[^\s]+)"
++    r'\AGood "git" signature for (?P<identity>[^\s]+) with '
++    r"(?P<key_type>[^\s]+) key (?P<fingerprint>[^\s]+)\Z"
+ )
+ _RE_GPG_VALIDSIG: Final[re.Pattern[str]] = re.compile(
+-    r"\[GNUPG:\] VALIDSIG (?P<fingerprint>[0-9A-Fa-f]+)"
++    r"\A\[GNUPG:\] VALIDSIG (?P<fingerprint>[0-9A-Fa-f]+)(?:\s|\Z)"
+ )
+ _RE_GPG_GOODSIG: Final[re.Pattern[str]] = re.compile(
+-    r"\[GNUPG:\] GOODSIG (?P<keyid>[0-9A-Fa-f]+) (?P<identity>.+)"
++    r"\A\[GNUPG:\] GOODSIG (?P<keyid>[0-9A-Fa-f]+) (?P<identity>.+)\Z"
+ )
+ _RE_GPG_BAD_STATUS: Final[re.Pattern[str]] = re.compile(
+-    r"\[GNUPG:\] (?:BADSIG|ERRSIG|REVKEYSIG|EXPSIG)\b"
++    r"\A\[GNUPG:\] (?:BADSIG|ERRSIG|REVKEYSIG|KEYREVOKED|EXPKEYSIG|EXPKEY|EXPSIG)\b"
+ )
+ _SANITIZED_PATH: Final[str] = "/usr/local/bin:/usr/bin:/bin"
++_TRUSTED_GPG_PATHS: Final[tuple[str, ...]] = (
++    "/usr/bin/gpg",
++    "/bin/gpg",
++    "/usr/local/bin/gpg",
++)
++_TRUSTED_SSH_KEYGEN_PATHS: Final[tuple[str, ...]] = (
++    "/usr/bin/ssh-keygen",
++    "/bin/ssh-keygen",
++    "/usr/local/bin/ssh-keygen",
++)
++_TRUSTED_BIN_PREFIXES: Final[tuple[str, ...]] = ("/usr/bin/", "/bin/", "/usr/local/bin/")
++_GPG_IMPORT_TIMEOUT_SECONDS: Final[float] = 15.0
++_GIT_VERIFY_TIMEOUT_SECONDS: Final[float] = 30.0
++_GPG_FPR_FIELD_INDEX: Final[int] = 9
+ _CTL_OR_SPACE_MAX: Final[int] = 32
+@@ -50,2 +70,99 @@ _TAG_FORBIDDEN_CHARS: Final[frozenset[str]] = frozenset({"~", "^", ":", "?", "*"
+ 
++class _VerifierBinaryError(RuntimeError):
++    """Raised when a required verifier binary cannot be resolved from trusted paths."""
++
++
++def _resolve_trusted_binary(name: str, fallback_paths: tuple[str, ...]) -> str:
++    """Resolve a verifier binary to an executable path under a trusted system directory."""
++    candidates: list[str] = []
++    found = shutil.which(name, path=_SANITIZED_PATH)
++    if found:
++        candidates.append(found)
++    candidates.extend(fallback_paths)
++    for candidate in candidates:
++        cand_path = Path(candidate)
++        if not cand_path.is_absolute():
++            continue
++        try:
++            resolved_path = cand_path.resolve(strict=True)
++        except OSError:
++            continue
++        resolved = str(resolved_path)
++        if (
++            any(resolved.startswith(prefix) for prefix in _TRUSTED_BIN_PREFIXES)
++            and resolved_path.is_file()
++            and os.access(resolved, os.X_OK)
++        ):
++            return resolved
++    msg = f"Trusted executable not found for {name}"
++    raise _VerifierBinaryError(msg)
++
++
++def _split_strict_lf_lines(output: str) -> tuple[list[str], bool]:
++    """Split strictly on LF (never splitlines()) and flag internal CR spoofing."""
++    lines: list[str] = []
++    has_internal_cr = False
++    for raw_line in output.split("\n"):
++        line = raw_line.removesuffix("\r")
++        if "\r" in line:
++            has_internal_cr = True
++        lines.append(line)
++    return lines, has_internal_cr
++
++
++def _parse_gpg_fingerprints(list_keys_output: str) -> frozenset[str]:
++    """Extract uppercase OpenPGP key and subkey fingerprints from --with-colons output."""
++    lines, has_internal_cr = _split_strict_lf_lines(list_keys_output)
++    if has_internal_cr:
++        return frozenset()
++    fingerprints: set[str] = set()
++    for line in lines:
++        parts = line.split(":")
++        if len(parts) > _GPG_FPR_FIELD_INDEX and parts[0] == "fpr":
++            fpr = parts[_GPG_FPR_FIELD_INDEX].strip().upper()
++            if fpr and _HEX_RE.match(fpr):
++                fingerprints.add(fpr)
++    return frozenset(fingerprints)
++
++
++def _contains_gpg_secret_key(colons_output: str) -> bool:
++    """Return True if --with-colons output reports any imported secret key material."""
++    lines, has_internal_cr = _split_strict_lf_lines(colons_output)
++    if has_internal_cr:
++        return True
++    return any(line.startswith(("sec:", "ssb:")) for line in lines)
++
++
++async def _run_bounded_subprocess(
++    argv: list[str],
++    env: dict[str, str],
++    *,
++    stdin_data: bytes | None = None,
++    timeout_seconds: float = _GPG_IMPORT_TIMEOUT_SECONDS,
++) -> GitResult:
++    """Execute a subprocess in its own process group with a hard deadline and killpg cleanup."""
++    proc = await asyncio.create_subprocess_exec(
++        *argv,
++        env=env,
++        stdin=asyncio.subprocess.PIPE if stdin_data is not None else asyncio.subprocess.DEVNULL,
++        stdout=asyncio.subprocess.PIPE,
++        stderr=asyncio.subprocess.PIPE,
++        start_new_session=True,
++    )
++    try:
++        stdout_bytes, stderr_bytes = await asyncio.wait_for(
++            proc.communicate(stdin_data),
++            timeout=timeout_seconds,
++        )
++    except TimeoutError:
++        with contextlib.suppress(ProcessLookupError, OSError):
++            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
++        raise
++    return GitResult(
++        returncode=proc.returncode if proc.returncode is not None else 1,
++        stdout=stdout_bytes.decode("utf-8", errors="replace"),
++        stderr=stderr_bytes.decode("utf-8", errors="replace"),
++    )
++
++
+ def _build_sanitized_git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+@@ -55,2 +172,3 @@ def _build_sanitized_git_env(extra: dict[str, str] | None = None) -> dict[str, s
+         "GIT_CONFIG_GLOBAL": "/dev/null",
++        "GIT_NO_REPLACE_OBJECTS": "1",
+         "GIT_TERMINAL_PROMPT": "0",
+@@ -64,6 +182,17 @@ def _build_sanitized_git_env(extra: dict[str, str] | None = None) -> dict[str, s
+ 
++def _try_resolve_trusted_binary(name: str, fallback_paths: tuple[str, ...]) -> str:
++    """Resolve trusted binary path, falling back to fixed system path for config overrides."""
++    try:
++        return _resolve_trusted_binary(name, fallback_paths)
++    except _VerifierBinaryError:
++        return fallback_paths[0]
++
++
+ def _hardened_git_prefix(repo_dir: Path, *extra_configs: str) -> list[str]:
+-    """Construct hardened git argv prefix disabling hooks and fsmonitor."""
++    """Construct hardened git argv prefix neutralizing hooks, replace objects, and local config."""
++    gpg_bin = _try_resolve_trusted_binary("gpg", _TRUSTED_GPG_PATHS)
++    ssh_keygen_bin = _try_resolve_trusted_binary("ssh-keygen", _TRUSTED_SSH_KEYGEN_PATHS)
+     argv = [
+         "git",
++        "--no-replace-objects",
+         "-C",
+@@ -74,2 +203,14 @@ def _hardened_git_prefix(repo_dir: Path, *extra_configs: str) -> list[str]:
+         "core.fsmonitor=false",
++        "-c",
++        "credential.helper=",
++        "-c",
++        "core.pager=cat",
++        "-c",
++        f"gpg.openpgp.program={gpg_bin}",
++        "-c",
++        f"gpg.program={gpg_bin}",
++        "-c",
++        f"gpg.ssh.program={ssh_keygen_bin}",
++        "-c",
++        "gpg.ssh.defaultKeyCommand=",
+     ]
+@@ -151,3 +292,7 @@ class CommitSignatureVerifier:
+         try:
+-            cat_res = await self._runner.run(cat_argv, env=_build_sanitized_git_env())
++            cat_res = await self._runner.run(
++                cat_argv,
++                env=_build_sanitized_git_env(),
++                timeout_seconds=_GIT_VERIFY_TIMEOUT_SECONDS,
++            )
+         except Exception as exc:  # noqa: BLE001
+@@ -245,2 +390,3 @@ class CommitSignatureVerifier:
+         sanitized_env = _build_sanitized_git_env()
++        prefix = _hardened_git_prefix(repo_dir)
+ 
+@@ -248,3 +394,3 @@ class CommitSignatureVerifier:
+         rev_argv = [
+-            *_hardened_git_prefix(repo_dir),
++            *prefix,
+             "rev-parse",
+@@ -254,3 +400,5 @@ class CommitSignatureVerifier:
+         ]
+-        rev_res = await self._runner.run(rev_argv, env=sanitized_env)
++        rev_res = await self._runner.run(
++            rev_argv, env=sanitized_env, timeout_seconds=_GIT_VERIFY_TIMEOUT_SECONDS
++        )
+         if rev_res.returncode != 0:
+@@ -267,3 +415,3 @@ class CommitSignatureVerifier:
+         cat_argv = [
+-            *_hardened_git_prefix(repo_dir),
++            *prefix,
+             "cat-file",
+@@ -273,3 +421,5 @@ class CommitSignatureVerifier:
+         ]
+-        cat_res = await self._runner.run(cat_argv, env=sanitized_env)
++        cat_res = await self._runner.run(
++            cat_argv, env=sanitized_env, timeout_seconds=_GIT_VERIFY_TIMEOUT_SECONDS
++        )
+         tag_text = cat_res.stdout
+@@ -311,2 +461,13 @@ class CommitSignatureVerifier:
+ 
++        try:
++            _resolve_trusted_binary("ssh-keygen", _TRUSTED_SSH_KEYGEN_PATHS)
++        except _VerifierBinaryError as exc:
++            return SignatureVerificationResult(
++                verified=False,
++                sig_scheme="ssh",
++                commit_sha=commit_sha,
++                error_code="VERIFIER_BINARY_UNAVAILABLE",
++                error_detail=str(exc),
++            )
++
+         with tempfile.TemporaryDirectory(prefix="kb_ssh_") as tmp_dir:
+@@ -327,21 +488,46 @@ class CommitSignatureVerifier:
+             ]
+-            res = await self._runner.run(argv, env=_build_sanitized_git_env({"HOME": tmp_dir}))
+-            combined_output = f"{res.stdout}\n{res.stderr}".strip()
++            res = await self._runner.run(
++                argv,
++                env=_build_sanitized_git_env({"HOME": tmp_dir}),
++                timeout_seconds=_GIT_VERIFY_TIMEOUT_SECONDS,
++            )
++            # Parse SSH signature output strictly from LF-split stderr so stdout/CR cannot spoof it.
++            verifier_output = res.stderr
++            stderr_lines, has_internal_cr = _split_strict_lf_lines(verifier_output)
++            scrubbed_output = scrub_text(verifier_output.strip())
+ 
+             if res.returncode == 0:
+-                match = _RE_SSH_GOOD_SIG.search(combined_output)
+-                identity = match.group("identity") if match else ""
+-                fingerprint = match.group("fingerprint") if match else ""
++                match = (
++                    None
++                    if has_internal_cr
++                    else next(
++                        (
++                            m
++                            for line in stderr_lines
++                            if (m := _RE_SSH_GOOD_SIG.match(line)) is not None
++                        ),
++                        None,
++                    )
++                )
++                if match is not None:
++                    return SignatureVerificationResult(
++                        verified=True,
++                        sig_scheme="ssh",
++                        signer_identity=match.group("identity"),
++                        key_fingerprint=match.group("fingerprint"),
++                        commit_sha=commit_sha,
++                        raw_output=scrubbed_output,
++                    )
+                 return SignatureVerificationResult(
+-                    verified=True,
++                    verified=False,
+                     sig_scheme="ssh",
+-                    signer_identity=identity,
+-                    key_fingerprint=fingerprint,
+                     commit_sha=commit_sha,
+-                    raw_output=combined_output,
++                    error_code="SIGNATURE_INVALID",
++                    error_detail='SSH verification exited 0 without Good "git" signature output',
++                    raw_output=scrubbed_output,
+                 )
+ 
+-            if "No principal" in combined_output or "not in allowed signers" in combined_output:
++            if "No principal" in verifier_output or "not in allowed signers" in verifier_output:
+                 err_code = "UNTRUSTED_SIGNER"
+-            elif "no signature found" in combined_output.lower():
++            elif "no signature found" in verifier_output.lower():
+                 err_code = "SIGNATURE_NOT_FOUND"
+@@ -355,6 +541,107 @@ class CommitSignatureVerifier:
+                 error_code=err_code,
+-                error_detail=combined_output or "SSH signature verification failed",
+-                raw_output=combined_output,
++                error_detail=scrubbed_output or "SSH signature verification failed",
++                raw_output=scrubbed_output,
+             )
+ 
++    async def _import_and_list_gpg_keys(  # noqa: PLR0911
++        self,
++        gpg_bin: str,
++        gnupg_home: Path,
++        env: dict[str, str],
++        commit_sha: str,
++        gpg_trusted_armored_keys: str,
++    ) -> frozenset[str] | SignatureVerificationResult:
++        """Import trusted public keys into isolated GNUPGHOME and return verified fingerprints."""
++        try:
++            import_res = await _run_bounded_subprocess(
++                [
++                    gpg_bin,
++                    "--homedir",
++                    str(gnupg_home),
++                    "--no-autostart",
++                    "--batch",
++                    "--yes",
++                    "--import",
++                ],
++                env=env,
++                stdin_data=(gpg_trusted_armored_keys.strip() + "\n").encode("utf-8"),
++                timeout_seconds=_GPG_IMPORT_TIMEOUT_SECONDS,
++            )
++        except TimeoutError:
++            return SignatureVerificationResult(
++                verified=False,
++                sig_scheme="gpg",
++                commit_sha=commit_sha,
++                error_code="GPG_IMPORT_TIMEOUT",
++                error_detail="GPG key import exceeded timeout",
++            )
++
++        scrubbed_import_err = scrub_text(import_res.stderr.strip())
++        scrubbed_import_out = scrub_text(import_res.stdout.strip())
++        if import_res.returncode != 0:
++            detail = scrubbed_import_err or scrubbed_import_out or "GPG key import failed"
++            return SignatureVerificationResult(
++                verified=False,
++                sig_scheme="gpg",
++                commit_sha=commit_sha,
++                error_code="GPG_IMPORT_FAILED",
++                error_detail=detail,
++                raw_output=scrubbed_import_err,
++            )
++
++        if "secret key" in import_res.stderr.lower():
++            return SignatureVerificationResult(
++                verified=False,
++                sig_scheme="gpg",
++                commit_sha=commit_sha,
++                error_code="UNTRUSTED_SIGNER",
++                error_detail="Secret keys are forbidden in trusted public keyring",
++                raw_output=scrubbed_import_err,
++            )
++
++        try:
++            list_res = await _run_bounded_subprocess(
++                [
++                    gpg_bin,
++                    "--homedir",
++                    str(gnupg_home),
++                    "--no-autostart",
++                    "--batch",
++                    "--with-colons",
++                    "--list-keys",
++                ],
++                env=env,
++                timeout_seconds=_GPG_IMPORT_TIMEOUT_SECONDS,
++            )
++        except TimeoutError:
++            return SignatureVerificationResult(
++                verified=False,
++                sig_scheme="gpg",
++                commit_sha=commit_sha,
++                error_code="GPG_IMPORT_TIMEOUT",
++                error_detail="GPG keyring listing exceeded timeout",
++            )
++
++        if _contains_gpg_secret_key(list_res.stdout):
++            return SignatureVerificationResult(
++                verified=False,
++                sig_scheme="gpg",
++                commit_sha=commit_sha,
++                error_code="UNTRUSTED_SIGNER",
++                error_detail="Secret keys are forbidden in isolated verification keyring",
++                raw_output=scrub_text(list_res.stderr.strip()),
++            )
++
++        imported_fingerprints = _parse_gpg_fingerprints(list_res.stdout)
++        if list_res.returncode != 0 or not imported_fingerprints:
++            return SignatureVerificationResult(
++                verified=False,
++                sig_scheme="gpg",
++                commit_sha=commit_sha,
++                error_code="UNTRUSTED_SIGNER",
++                error_detail="No valid GPG public keys present in isolated keyring",
++                raw_output=scrub_text(list_res.stderr.strip()),
++            )
++        return imported_fingerprints
++
+     async def _verify_gpg(
+@@ -377,2 +664,12 @@ class CommitSignatureVerifier:
+ 
++        try:
++            gpg_bin = _resolve_trusted_binary("gpg", _TRUSTED_GPG_PATHS)
++        except _VerifierBinaryError as exc:
++            return SignatureVerificationResult(
++                verified=False,
++                sig_scheme="gpg",
++                commit_sha=commit_sha,
++                error_code="VERIFIER_BINARY_UNAVAILABLE",
++                error_detail=str(exc),
++            )
+         with tempfile.TemporaryDirectory(prefix="kb_gpg_") as tmp_dir:
+@@ -383,16 +680,13 @@ class CommitSignatureVerifier:
+ 
+-            # Import keys zero-shell via subprocess stdin pipe (avoid disk writes)
+-            import_proc = await asyncio.create_subprocess_exec(
+-                "gpg",
+-                "--homedir",
+-                str(gnupg_home),
+-                "--batch",
+-                "--yes",
+-                "--import",
+-                env=env,
+-                stdin=asyncio.subprocess.PIPE,
+-                stdout=asyncio.subprocess.PIPE,
+-                stderr=asyncio.subprocess.PIPE,
++            # Import keys zero-shell via bounded subprocess stdin pipe (avoid disk writes).
++            import_result = await self._import_and_list_gpg_keys(
++                gpg_bin,
++                gnupg_home,
++                env,
++                commit_sha,
++                gpg_trusted_armored_keys,
+             )
+-            await import_proc.communicate((gpg_trusted_armored_keys.strip() + "\n").encode("utf-8"))
++            if isinstance(import_result, SignatureVerificationResult):
++                return import_result
++            imported_fingerprints = import_result
+ 
+@@ -402,3 +696,2 @@ class CommitSignatureVerifier:
+                     repo_dir,
+-                    "gpg.program=gpg",
+                     "gpg.format=openpgp",
+@@ -410,15 +703,40 @@ class CommitSignatureVerifier:
+             ]
+-            res = await self._runner.run(argv, env=env)
+-            combined_output = f"{res.stdout}\n{res.stderr}".strip()
++            res = await self._runner.run(
++                argv,
++                env=env,
++                timeout_seconds=_GIT_VERIFY_TIMEOUT_SECONDS,
++            )
++            # Parse GPG --raw status strictly from LF-split stderr so stdout/CR cannot spoof it.
++            verifier_output = res.stderr
++            stderr_lines, has_internal_cr = _split_strict_lf_lines(verifier_output)
++            scrubbed_output = scrub_text(verifier_output.strip())
+ 
++            has_bad_status = has_internal_cr or any(
++                _RE_GPG_BAD_STATUS.match(line) is not None for line in stderr_lines
++            )
++            fp_match = next(
++                (m for line in stderr_lines if (m := _RE_GPG_VALIDSIG.match(line)) is not None),
++                None,
++            )
++            id_match = next(
++                (m for line in stderr_lines if (m := _RE_GPG_GOODSIG.match(line)) is not None),
++                None,
++            )
+             if (
+                 res.returncode == 0
+-                and _RE_GPG_BAD_STATUS.search(combined_output) is None
+-                and _RE_GPG_VALIDSIG.search(combined_output) is not None
+-                and _RE_GPG_GOODSIG.search(combined_output) is not None
++                and not has_bad_status
++                and fp_match is not None
++                and id_match is not None
+             ):
+-                fp_match = _RE_GPG_VALIDSIG.search(combined_output)
+-                id_match = _RE_GPG_GOODSIG.search(combined_output)
+-                fingerprint = fp_match.group("fingerprint") if fp_match else ""
+-                identity = id_match.group("identity").strip() if id_match else ""
++                fingerprint = fp_match.group("fingerprint").upper()
++                if fingerprint not in imported_fingerprints:
++                    return SignatureVerificationResult(
++                        verified=False,
++                        sig_scheme="gpg",
++                        commit_sha=commit_sha,
++                        error_code="UNTRUSTED_SIGNER",
++                        error_detail="GPG signing key fingerprint does not match imported keys",
++                        raw_output=scrubbed_output,
++                    )
++                identity = id_match.group("identity").strip()
+                 return SignatureVerificationResult(
+@@ -429,6 +747,6 @@ class CommitSignatureVerifier:
+                     commit_sha=commit_sha,
+-                    raw_output=combined_output,
++                    raw_output=scrubbed_output,
+                 )
+ 
+-            if "NO_PUBKEY" in combined_output or "public key not found" in combined_output:
++            if "NO_PUBKEY" in verifier_output or "public key not found" in verifier_output:
+                 err_code = "UNTRUSTED_SIGNER"
+@@ -442,4 +760,4 @@ class CommitSignatureVerifier:
+                 error_code=err_code,
+-                error_detail=combined_output or "GPG signature verification failed",
+-                raw_output=combined_output,
++                error_detail=scrubbed_output or "GPG signature verification failed",
++                raw_output=scrubbed_output,
+             )
+diff --git a/kanban/tests/api/test_sec_cntweb_003.py b/kanban/tests/api/test_sec_cntweb_003.py
+index c2f857d2d..667e4523d 100644
+--- a/kanban/tests/api/test_sec_cntweb_003.py
++++ b/kanban/tests/api/test_sec_cntweb_003.py
+@@ -113,2 +113,3 @@ async def test_1_authorized_happy_path_ssh_and_gpg_with_hardened_git_args(
+     fake_gpg_dir.mkdir()
++    trusted_fpr = "AABBCCDDEEFF00112233445566778899"
+     gpg_tag_cat = "object 111\ntag v1.0\n-----BEGIN PGP SIGNATURE-----\n..."
+@@ -116,3 +117,3 @@ async def test_1_authorized_happy_path_ssh_and_gpg_with_hardened_git_args(
+         "[GNUPG:] GOODSIG 1234567890ABCDEF Release <rel@example.com>\n"
+-        "[GNUPG:] VALIDSIG AABBCCDDEEFF00112233445566778899 2026-12-07 ...\n"
++        f"[GNUPG:] VALIDSIG {trusted_fpr} 2026-12-07 ...\n"
+     )
+@@ -122,11 +123,21 @@ async def test_1_authorized_happy_path_ssh_and_gpg_with_hardened_git_args(
+             GitResult(returncode=0, stdout=gpg_tag_cat, stderr=""),
+-            GitResult(returncode=0, stdout=gpg_ok, stderr=""),
++            GitResult(returncode=0, stdout="", stderr=gpg_ok),
+         ]
+     )
+-    res_gpg_tag = await verify_tag_signature(
+-        repo_path=fake_gpg_dir,
+-        tag_name="v1.0",
+-        gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n",
+-        runner=runner,
+-    )
++
++    async def _fake_bounded(argv: list[str], env: dict[str, str], **kwargs: object) -> GitResult:
++        del env, kwargs
++        if "--import" in argv:
++            return GitResult(0, "", "")
++        return GitResult(0, f"fpr:::::::::{trusted_fpr}:\n", "")
++
++    with patch(
++        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_fake_bounded
++    ):
++        res_gpg_tag = await verify_tag_signature(
++            repo_path=fake_gpg_dir,
++            tag_name="v1.0",
++            gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n",
++            runner=runner,
++        )
+     assert res_gpg_tag.verified is True
+@@ -134,5 +145,6 @@ async def test_1_authorized_happy_path_ssh_and_gpg_with_hardened_git_args(
+     assert res_gpg_tag.signer_identity == "Release <rel@example.com>"
+-    assert res_gpg_tag.key_fingerprint == "AABBCCDDEEFF00112233445566778899"
++    assert res_gpg_tag.key_fingerprint == trusted_fpr
+ 
+     for argv, _env in runner.calls:
++        assert argv[1] == "--no-replace-objects"
+         assert "core.hooksPath=/dev/null" in argv
+@@ -214,2 +226,3 @@ async def test_2b_gpg_nonzero_exit_and_missing_goodsig_bypass_closed(tmp_path: P
+     repo_dir.mkdir()
++    trusted_fpr = "AABBCCDD"
+     gpg_cat = "tree 1111\ngpgsig -----BEGIN PGP SIGNATURE-----\n...\n-----END PGP SIGNATURE-----\n"
+@@ -217,68 +230,82 @@ async def test_2b_gpg_nonzero_exit_and_missing_goodsig_bypass_closed(tmp_path: P
+ 
+-    # 1. Non-zero exit code with VALIDSIG + GOODSIG MUST fail closed (was verified=True via OR bug)
+-    runner_rc1 = FakeGitCommandRunner(
+-        responses=[
+-            GitResult(returncode=0, stdout=gpg_cat, stderr=""),
+-            GitResult(
+-                returncode=1,
+-                stdout=(
+-                    "[GNUPG:] GOODSIG 1234567890ABCDEF Attacker <a@example.com>\n"
+-                    "[GNUPG:] VALIDSIG AABBCCDD 2026-12-07\n"
+-                ),
+-                stderr="expired or revoked",
+-            ),
+-        ]
+-    )
+-    res_rc1 = await CommitSignatureVerifier(runner=runner_rc1).verify_commit(
+-        repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
+-    )
+-    assert res_rc1.verified is False
+-    assert res_rc1.error_code == "SIGNATURE_INVALID"
+-
+-    # 2. Exit 0 with VALIDSIG but missing GOODSIG fails closed
+-    runner_no_goodsig = FakeGitCommandRunner(
+-        responses=[
+-            GitResult(returncode=0, stdout=gpg_cat, stderr=""),
+-            GitResult(returncode=0, stdout="[GNUPG:] VALIDSIG AABBCCDD 2026-12-07\n", stderr=""),
+-        ]
+-    )
+-    res_no_goodsig = await CommitSignatureVerifier(runner=runner_no_goodsig).verify_commit(
+-        repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
+-    )
+-    assert res_no_goodsig.verified is False
+-    assert res_no_goodsig.error_code == "SIGNATURE_INVALID"
++    async def _fake_bounded(argv: list[str], env: dict[str, str], **kwargs: object) -> GitResult:
++        del env, kwargs
++        if "--import" in argv:
++            return GitResult(0, "", "")
++        return GitResult(0, f"fpr:::::::::{trusted_fpr}:\n", "")
+ 
+-    # 3. REVKEYSIG / EXPSIG / ERRSIG alongside VALIDSIG fails closed even if returncode=0
+-    runner_revoked = FakeGitCommandRunner(
+-        responses=[
+-            GitResult(returncode=0, stdout=gpg_cat, stderr=""),
+-            GitResult(
+-                returncode=0,
+-                stdout=(
+-                    "[GNUPG:] REVKEYSIG 1234567890ABCDEF Revoked <r@example.com>\n"
+-                    "[GNUPG:] GOODSIG 1234567890ABCDEF Revoked <r@example.com>\n"
+-                    "[GNUPG:] VALIDSIG AABBCCDD 2026-12-07\n"
++    with patch(
++        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_fake_bounded
++    ):
++        # 1. Non-zero exit code with VALIDSIG + GOODSIG MUST fail closed
++        runner_rc1 = FakeGitCommandRunner(
++            responses=[
++                GitResult(returncode=0, stdout=gpg_cat, stderr=""),
++                GitResult(
++                    returncode=1,
++                    stdout="",
++                    stderr=(
++                        "[GNUPG:] GOODSIG 1234567890ABCDEF Attacker <a@example.com>\n"
++                        f"[GNUPG:] VALIDSIG {trusted_fpr} 2026-12-07\n"
++                        "expired or revoked\n"
++                    ),
+                 ),
+-                stderr="",
+-            ),
+-        ]
+-    )
+-    res_rev = await CommitSignatureVerifier(runner=runner_revoked).verify_commit(
+-        repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
+-    )
+-    assert res_rev.verified is False
+-    assert res_rev.error_code == "SIGNATURE_INVALID"
+-
+-    # 4. NO_PUBKEY maps to UNTRUSTED_SIGNER
+-    runner_nopub = FakeGitCommandRunner(
+-        responses=[
+-            GitResult(returncode=0, stdout=gpg_cat, stderr=""),
+-            GitResult(returncode=2, stdout="[GNUPG:] NO_PUBKEY 12345678\n", stderr=""),
+-        ]
+-    )
+-    res_nopub = await CommitSignatureVerifier(runner=runner_nopub).verify_commit(
+-        repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
+-    )
+-    assert res_nopub.verified is False
+-    assert res_nopub.error_code == "UNTRUSTED_SIGNER"
++            ]
++        )
++        res_rc1 = await CommitSignatureVerifier(runner=runner_rc1).verify_commit(
++            repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
++        )
++        assert res_rc1.verified is False
++        assert res_rc1.error_code == "SIGNATURE_INVALID"
++
++        # 2. Exit 0 with VALIDSIG but missing GOODSIG fails closed
++        runner_no_goodsig = FakeGitCommandRunner(
++            responses=[
++                GitResult(returncode=0, stdout=gpg_cat, stderr=""),
++                GitResult(
++                    returncode=0,
++                    stdout="",
++                    stderr=f"[GNUPG:] VALIDSIG {trusted_fpr} 2026-12-07\n",
++                ),
++            ]
++        )
++        res_no_goodsig = await CommitSignatureVerifier(runner=runner_no_goodsig).verify_commit(
++            repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
++        )
++        assert res_no_goodsig.verified is False
++        assert res_no_goodsig.error_code == "SIGNATURE_INVALID"
++
++        # 3. REVKEYSIG / EXPSIG / ERRSIG alongside VALIDSIG fails closed even if returncode=0
++        runner_revoked = FakeGitCommandRunner(
++            responses=[
++                GitResult(returncode=0, stdout=gpg_cat, stderr=""),
++                GitResult(
++                    returncode=0,
++                    stdout="",
++                    stderr=(
++                        "[GNUPG:] REVKEYSIG 1234567890ABCDEF Revoked <r@example.com>\n"
++                        "[GNUPG:] GOODSIG 1234567890ABCDEF Revoked <r@example.com>\n"
++                        f"[GNUPG:] VALIDSIG {trusted_fpr} 2026-12-07\n"
++                    ),
++                ),
++            ]
++        )
++        res_rev = await CommitSignatureVerifier(runner=runner_revoked).verify_commit(
++            repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
++        )
++        assert res_rev.verified is False
++        assert res_rev.error_code == "SIGNATURE_INVALID"
++
++        # 4. NO_PUBKEY maps to UNTRUSTED_SIGNER
++        runner_nopub = FakeGitCommandRunner(
++            responses=[
++                GitResult(returncode=0, stdout=gpg_cat, stderr=""),
++                GitResult(returncode=2, stdout="", stderr="[GNUPG:] NO_PUBKEY 12345678\n"),
++            ]
++        )
++        res_nopub = await CommitSignatureVerifier(runner=runner_nopub).verify_commit(
++            repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
++        )
++        assert res_nopub.verified is False
++        assert res_nopub.error_code == "UNTRUSTED_SIGNER"
+ 
+@@ -378,3 +405,3 @@ async def test_3_sha256_mode_and_tag_parity(tmp_path: Path) -> None:
+             GitResult(returncode=0, stdout=ssh_cat, stderr=""),
+-            GitResult(returncode=0, stdout=ssh_good, stderr=""),
++            GitResult(returncode=0, stdout="", stderr=ssh_good),
+         ]
+@@ -425,4 +452,5 @@ async def test_4_boundary_limits_and_helper_contracts(tmp_path: Path) -> None:
+     assert _is_valid_tag_name("--evil") is False
+-    assert _hardened_git_prefix(repo_dir, "gpg.format=ssh")[:6] == [
++    assert _hardened_git_prefix(repo_dir, "gpg.format=ssh")[:7] == [
+         "git",
++        "--no-replace-objects",
+         "-C",
+@@ -434,2 +462,3 @@ async def test_4_boundary_limits_and_helper_contracts(tmp_path: Path) -> None:
+     assert _build_sanitized_git_env()["LC_ALL"] == "C"
++    assert _build_sanitized_git_env()["GIT_NO_REPLACE_OBJECTS"] == "1"
+ 
+diff --git a/kanban/tests/api/test_sec_cntweb_005.py b/kanban/tests/api/test_sec_cntweb_005.py
+index 65e9d43ec..a0743306a 100644
+--- a/kanban/tests/api/test_sec_cntweb_005.py
++++ b/kanban/tests/api/test_sec_cntweb_005.py
+@@ -92,3 +92,3 @@ class _RecordingAsyncTunnelRunner:
+         self.calls.append(list(argv))
+-        if "clone" in argv:
++        if "fetch" in argv:
+             proxy_arg = next((a for a in argv if a.startswith("http.proxy=")), None)
+@@ -274,3 +274,3 @@ async def test_mirror_manager_binds_and_tears_down_live_proxy_for_real_runner(
+     assert runner.proxy_reachable is True
+-    clone_argv = runner.calls[0]
++    clone_argv = runner.calls[1]
+     assert not any(arg.startswith("http.curloptResolve=") for arg in clone_argv)
+@@ -349,2 +349,3 @@ async def test_mirror_manager_never_uses_curlopt_resolve_and_pins_unkeyed_ssh(
+         responses=[
++            GitResult(returncode=0, stdout="", stderr=""),
+             GitResult(returncode=0, stdout="", stderr=""),
+@@ -361,3 +362,3 @@ async def test_mirror_manager_never_uses_curlopt_resolve_and_pins_unkeyed_ssh(
+ 
+-    clone_argv, _env = fake_runner.calls[0]
++    clone_argv, _env = fake_runner.calls[1]
+     assert not any("curloptResolve" in arg for arg in clone_argv)
+diff --git a/kanban/tests/api/test_sec_cntweb_006.py b/kanban/tests/api/test_sec_cntweb_006.py
+index 6d16005f7..1cc49c9cf 100644
+--- a/kanban/tests/api/test_sec_cntweb_006.py
++++ b/kanban/tests/api/test_sec_cntweb_006.py
+@@ -108,3 +108,4 @@ async def test_api_https_repo_binding_uses_git_config_env_without_ini_file(
+         responses=[
+-            GitResult(0, "cloned", ""),
++            GitResult(0, "initialized", ""),
++            GitResult(0, "fetched", ""),
+             GitResult(0, "1" * 40 + "\n", ""),
+@@ -136,4 +137,6 @@ async def test_api_https_repo_binding_uses_git_config_env_without_ini_file(
+ 
+-    assert len(runner.calls) == 2
+-    clone_argv, clone_env = runner.calls[0]
++    assert len(runner.calls) == 3
++    _, init_env = runner.calls[0]
++    assert "GIT_CONFIG_VALUE_0" not in init_env
++    clone_argv, clone_env = runner.calls[1]
+     assert not any("include.path=" in arg for arg in clone_argv)
+@@ -144,3 +147,3 @@ async def test_api_https_repo_binding_uses_git_config_env_without_ini_file(
+ 
+-    _, rev_env = runner.calls[1]
++    _, rev_env = runner.calls[2]
+     assert "GIT_CONFIG_VALUE_0" not in rev_env
+@@ -164,3 +167,4 @@ async def test_api_ssh_repo_binding_allows_multiline_pem_deploy_key(
+         responses=[
+-            GitResult(0, "cloned", ""),
++            GitResult(0, "initialized", ""),
++            GitResult(0, "fetched", ""),
+             GitResult(0, "2" * 40 + "\n", ""),
+@@ -193,3 +197,3 @@ async def test_api_ssh_repo_binding_allows_multiline_pem_deploy_key(
+     assert resp.status_code == 201, resp.text
+-    clone_argv, clone_env = runner.calls[0]
++    clone_argv, clone_env = runner.calls[1]
+     assert "GIT_CONFIG_COUNT" not in clone_env
+@@ -361,3 +365,3 @@ async def test_mode_parity_unscoped_https_and_file_protocol(tmp_path: Path) -> N
+     await mgr_file.clone_or_fetch(b_file)
+-    argv_file, env_file = runner.calls[2]
++    argv_file, env_file = runner.calls[3]
+     assert "protocol.file.allow=always" in argv_file
+diff --git a/kanban/tests/api/test_sec_cntweb_007.py b/kanban/tests/api/test_sec_cntweb_007.py
+index bb3a1248a..3d4c258c1 100644
+--- a/kanban/tests/api/test_sec_cntweb_007.py
++++ b/kanban/tests/api/test_sec_cntweb_007.py
+@@ -291,3 +291,3 @@ async def test_mode_parity_air_gap_ssh_and_file_protocol(tmp_path: Path) -> None
+     await mgr_file.clone_or_fetch(file_binding)
+-    file_argv, _ = runner.calls[2]
++    file_argv, _ = runner.calls[3]
+     assert "protocol.file.allow=always" in file_argv
+diff --git a/kanban/tests/repos/test_commit_signature_verifier.py b/kanban/tests/repos/test_commit_signature_verifier.py
+index 699e03e6a..5ab364ba4 100644
+--- a/kanban/tests/repos/test_commit_signature_verifier.py
++++ b/kanban/tests/repos/test_commit_signature_verifier.py
+@@ -19,2 +19,3 @@ from pathlib import Path
+ from typing import Any
++from unittest.mock import patch
+ 
+@@ -203,2 +204,9 @@ async def test_gpg_signature_verification_flows(tmp_path: Path) -> None:
+     repo_dir.mkdir()
++    trusted_fpr = "99887766554433221100FFEEDDCCBBAA"
++
++    async def _fake_bounded(argv: list[str], env: dict[str, str], **kwargs: object) -> GitResult:
++        del env, kwargs
++        if "--import" in argv:
++            return GitResult(0, "", "")
++        return GitResult(0, f"fpr:::::::::{trusted_fpr}:\n", "")
+ 
+@@ -208,3 +216,3 @@ async def test_gpg_signature_verification_flows(tmp_path: Path) -> None:
+         "[GNUPG:] GOODSIG 1234567890ABCDEF Core Lead <lead@example.com>\n"
+-        "[GNUPG:] VALIDSIG 99887766554433221100FFEEDDCCBBAA 2026-11-22 ...\n"
++        f"[GNUPG:] VALIDSIG {trusted_fpr} 2026-11-22 ...\n"
+     )
+@@ -213,3 +221,3 @@ async def test_gpg_signature_verification_flows(tmp_path: Path) -> None:
+             GitResult(returncode=0, stdout=gpg_cat_out, stderr=""),
+-            GitResult(returncode=0, stdout=gpg_raw_good, stderr=""),
++            GitResult(returncode=0, stdout="", stderr=gpg_raw_good),
+         ]
+@@ -217,7 +225,10 @@ async def test_gpg_signature_verification_flows(tmp_path: Path) -> None:
+     v_gpg = CommitSignatureVerifier(runner=runner_good)
+-    res_good = await v_gpg.verify_commit(
+-        repo_path=repo_dir,
+-        commit_sha="b" * 40,
+-        gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkeydata\n-----END PGP PUBLIC KEY BLOCK-----\n",
+-    )
++    with patch(
++        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_fake_bounded
++    ):
++        res_good = await v_gpg.verify_commit(
++            repo_path=repo_dir,
++            commit_sha="b" * 40,
++            gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkeydata\n-----END PGP PUBLIC KEY BLOCK-----\n",
++        )
+     assert res_good.verified is True
+@@ -225,3 +236,3 @@ async def test_gpg_signature_verification_flows(tmp_path: Path) -> None:
+     assert res_good.signer_identity == "Core Lead <lead@example.com>"
+-    assert res_good.key_fingerprint == "99887766554433221100FFEEDDCCBBAA"
++    assert res_good.key_fingerprint == trusted_fpr
+ 
+@@ -247,3 +258,3 @@ async def test_gpg_signature_verification_flows(tmp_path: Path) -> None:
+             GitResult(returncode=0, stdout=gpg_cat_out, stderr=""),
+-            GitResult(returncode=1, stdout=gpg_raw_bad, stderr="bad signature"),
++            GitResult(returncode=1, stdout="", stderr=gpg_raw_bad),
+         ]
+@@ -251,7 +262,10 @@ async def test_gpg_signature_verification_flows(tmp_path: Path) -> None:
+     v_bad = CommitSignatureVerifier(runner=runner_bad)
+-    res_bad = await v_bad.verify_commit(
+-        repo_path=repo_dir,
+-        commit_sha="b" * 40,
+-        gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n-----END PGP PUBLIC KEY BLOCK-----\n",
+-    )
++    with patch(
++        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_fake_bounded
++    ):
++        res_bad = await v_bad.verify_commit(
++            repo_path=repo_dir,
++            commit_sha="b" * 40,
++            gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n-----END PGP PUBLIC KEY BLOCK-----\n",
++        )
+     assert res_bad.verified is False
+@@ -359,2 +373,3 @@ async def test_signature_verifier_boundary_error_branches(tmp_path: Path) -> Non
+     # 5. GPG signed tag object -> verified via verify_tag
++    trusted_fpr = "99887766554433221100FFEEDDCCBBAA"
+     gpg_tag_cat = (
+@@ -364,3 +379,3 @@ async def test_signature_verifier_boundary_error_branches(tmp_path: Path) -> Non
+         "[GNUPG:] GOODSIG 1234567890ABCDEF Release Bot <bot@example.com>\n"
+-        "[GNUPG:] VALIDSIG 99887766554433221100FFEEDDCCBBAA 2026-11-22 ...\n"
++        f"[GNUPG:] VALIDSIG {trusted_fpr} 2026-11-22 ...\n"
+     )
+@@ -370,11 +385,21 @@ async def test_signature_verifier_boundary_error_branches(tmp_path: Path) -> Non
+             GitResult(returncode=0, stdout=gpg_tag_cat, stderr=""),  # cat-file
+-            GitResult(returncode=0, stdout=gpg_raw_good, stderr=""),  # verify-tag
++            GitResult(returncode=0, stdout="", stderr=gpg_raw_good),  # verify-tag
+         ]
+     )
++
++    async def _fake_bounded(argv: list[str], env: dict[str, str], **kwargs: object) -> GitResult:
++        del env, kwargs
++        if "--import" in argv:
++            return GitResult(0, "", "")
++        return GitResult(0, f"fpr:::::::::{trusted_fpr}:\n", "")
++
+     v_gpg_tag = CommitSignatureVerifier(runner=runner_gpg_tag)
+-    res_gpg_tag = await v_gpg_tag.verify_tag(
+-        repo_dir,
+-        "v2.0",
+-        gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n-----END PGP PUBLIC KEY BLOCK-----\n",
+-    )
++    with patch(
++        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_fake_bounded
++    ):
++        res_gpg_tag = await v_gpg_tag.verify_tag(
++            repo_dir,
++            "v2.0",
++            gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n-----END PGP PUBLIC KEY BLOCK-----\n",
++        )
+     assert res_gpg_tag.verified is True
+diff --git a/kanban/tests/repos/test_mirror.py b/kanban/tests/repos/test_mirror.py
+index 0ff6e0e00..fdc934038 100644
+--- a/kanban/tests/repos/test_mirror.py
++++ b/kanban/tests/repos/test_mirror.py
+@@ -15,3 +15,5 @@ from database.models.repo_binding import ProjectRepoBinding
+ from kanban.repos.mirror import (
++    ExecGitCommandRunner,
+     FakeGitCommandRunner,
++    GitExecutionError,
+     GitResult,
+@@ -19,2 +21,3 @@ from kanban.repos.mirror import (
+     MirrorPolicy,
++    MirrorTimeoutError,
+     is_dir_writable,
+@@ -22,2 +25,3 @@ from kanban.repos.mirror import (
+ )
++from kanban.repos.url_policy import RepoUrlRejectedError
+ 
+@@ -124,3 +128,4 @@ async def test_clone_or_fetch_permission_fallback() -> None:
+         responses=[
+-            GitResult(0, "cloned\n", ""),
++            GitResult(0, "initialized\n", ""),
++            GitResult(0, "fetched\n", ""),
+             GitResult(0, "0123456789abcdef0123456789abcdef01234567\n", ""),
+@@ -147 +152,241 @@ async def test_clone_or_fetch_permission_fallback() -> None:
+     assert "kanban-git-mirrors" in str(manager.base_dir)
++    assert len(fake_runner.calls) == 3
++    init_argv, init_env = fake_runner.calls[0]
++    fetch_argv, fetch_env = fake_runner.calls[1]
++    rev_argv, rev_env = fake_runner.calls[2]
++    assert init_argv[:2] == ["git", "--no-replace-objects"]
++    assert "init" in init_argv
++    assert "--bare" in init_argv
++    assert "clone" not in init_argv
++    assert "--mirror" not in init_argv
++    assert fetch_argv[:2] == ["git", "--no-replace-objects"]
++    assert "fetch" in fetch_argv
++    assert "+refs/heads/*:refs/heads/*" in fetch_argv
++    assert "+refs/tags/*:refs/tags/*" in fetch_argv
++    assert "+refs/*:refs/*" not in fetch_argv
++    assert rev_argv[:2] == ["git", "--no-replace-objects"]
++    for env in (init_env, fetch_env, rev_env):
++        assert env["GIT_NO_REPLACE_OBJECTS"] == "1"
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize(
++    "bad_ref",
++    [
++        "",
++        "   ",
++        "-c",
++        "--upload-pack=/tmp/evil",
++        "refs/replace",
++        "refs/replace/",
++        "refs/replace/deadbeef",
++        "REFS/REPLACE/deadbeef",
++        "main\n--evil",
++        "main branch",
++        "main\x7f",
++    ],
++)
++async def test_clone_or_fetch_rejects_unsafe_default_ref(tmp_path: Path, bad_ref: str) -> None:
++    """Unsafe default_ref values fail closed before creating mirror dirs or invoking git."""
++    fake_runner = FakeGitCommandRunner()
++    manager = MirrorManager(
++        base_dir=tmp_path / "mirrors",
++        runner=fake_runner,
++        policy=MirrorPolicy(allow_file_protocol=False),
++    )
++    binding = ProjectRepoBinding(
++        id=uuid.uuid4(),
++        workspace_id=uuid.uuid4(),
++        project_id=uuid.uuid4(),
++        remote_url="https://github.com/example/repo.git",
++        default_ref=bad_ref,
++        access_mode="ro",
++    )
++
++    with pytest.raises(RepoUrlRejectedError) as exc_info:
++        await manager.clone_or_fetch(binding, pinned_ip="140.82.121.3")
++
++    assert exc_info.value.reason == "INVALID_DEFAULT_REF"
++    assert fake_runner.calls == []
++    assert not manager.mirror_path(binding).exists()
++
++
++@pytest.mark.asyncio
++async def test_cold_clone_init_and_fetch_failure_cleanup(tmp_path: Path) -> None:
++    """Failed or timed-out cold clone init/fetch cleans up partial mirror dir and records error."""
++    base = tmp_path / "mirrors"
++    binding = ProjectRepoBinding(
++        id=uuid.uuid4(),
++        workspace_id=uuid.uuid4(),
++        project_id=uuid.uuid4(),
++        remote_url="https://github.com/example/repo.git",
++        default_ref="main",
++        access_mode="ro",
++    )
++
++    # 1. init returns non-zero
++    runner_init_fail = FakeGitCommandRunner(
++        responses=[GitResult(128, "", "fatal: cannot init bare repo\n")]
++    )
++    mgr_init_fail = MirrorManager(base_dir=base, runner=runner_init_fail)
++    with pytest.raises(GitExecutionError, match="cannot init bare repo"):
++        await mgr_init_fail.clone_or_fetch(binding, pinned_ip="140.82.121.3")
++    assert binding.last_fetch_error is not None
++    assert "GIT_EXIT_128" in binding.last_fetch_error
++    assert not mgr_init_fail.mirror_path(binding).exists()
++
++    # 2. init times out
++    runner_init_timeout = FakeGitCommandRunner()
++    runner_init_timeout.raise_timeout = True
++    mgr_init_timeout = MirrorManager(base_dir=base, runner=runner_init_timeout)
++    with pytest.raises(MirrorTimeoutError):
++        await mgr_init_timeout.clone_or_fetch(binding, pinned_ip="140.82.121.3")
++    assert binding.last_fetch_error == "MIRROR_TIMEOUT"
++    assert not mgr_init_timeout.mirror_path(binding).exists()
++
++    # 3. init succeeds, fetch fails -> partial mirror directory removed
++    class _CreateDirThenFailFetchRunner(FakeGitCommandRunner):
++        async def run(
++            self,
++            argv: object,
++            env: object,
++            timeout_seconds: float = 120.0,
++        ) -> GitResult:
++            del env, timeout_seconds
++            cmd = list(argv)  # type: ignore[call-overload]
++            if "init" in cmd:
++                target = Path(cmd[-1])
++                target.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240
++                (target / "HEAD").write_text("ref: refs/heads/main\n")
++                return GitResult(0, "initialized\n", "")
++            return GitResult(128, "", "fatal: fetch failed\n")
++
++    mgr_fetch_fail = MirrorManager(base_dir=base, runner=_CreateDirThenFailFetchRunner())
++    with pytest.raises(GitExecutionError, match="fetch failed"):
++        await mgr_fetch_fail.clone_or_fetch(binding, pinned_ip="140.82.121.3")
++    assert not mgr_fetch_fail.mirror_path(binding).exists()
++
++    # 4. init succeeds, fetch times out -> partial mirror directory removed
++    class _CreateDirThenTimeoutFetchRunner(FakeGitCommandRunner):
++        async def run(
++            self,
++            argv: object,
++            env: object,
++            timeout_seconds: float = 120.0,
++        ) -> GitResult:
++            del env, timeout_seconds
++            cmd = list(argv)  # type: ignore[call-overload]
++            if "init" in cmd:
++                target = Path(cmd[-1])
++                target.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240
++                (target / "HEAD").write_text("ref: refs/heads/main\n")
++                return GitResult(0, "initialized\n", "")
++            msg = "fetch timed out"
++            raise TimeoutError(msg)
++
++    mgr_fetch_to = MirrorManager(base_dir=base, runner=_CreateDirThenTimeoutFetchRunner())
++    with pytest.raises(MirrorTimeoutError):
++        await mgr_fetch_to.clone_or_fetch(binding, pinned_ip="140.82.121.3")
++    assert binding.last_fetch_error == "MIRROR_TIMEOUT"
++    assert not mgr_fetch_to.mirror_path(binding).exists()
++
++
++@pytest.mark.asyncio
++async def test_real_git_excludes_refs_replace_on_cold_clone_and_fetch(  # noqa: PLR0915
++    tmp_path: Path,
++) -> None:
++    """Real git mirror excludes refs/replace/* on both initial cold clone and subsequent fetch."""
++    import subprocess  # noqa: PLC0415
++
++    upstream = tmp_path / "upstream"
++    upstream.mkdir()
++
++    def git_up(*args: str) -> str:
++        res = subprocess.run(
++            ["git", "-C", str(upstream), *args],
++            check=True,
++            capture_output=True,
++            text=True,
++        )
++        return res.stdout.strip()
++
++    git_up("init", "-b", "main")
++    git_up("config", "user.name", "Mirror Test")
++    git_up("config", "user.email", "mirror@example.com")
++    (upstream / "README.md").write_text("commit one\n", encoding="utf-8")
++    git_up("add", "README.md")
++    git_up("commit", "-m", "commit one")
++    first_sha = git_up("rev-parse", "HEAD")
++    git_up("tag", "v1.0.0")
++
++    (upstream / "README.md").write_text("commit two\n", encoding="utf-8")
++    git_up("add", "README.md")
++    git_up("commit", "-m", "commit two")
++    second_sha = git_up("rev-parse", "HEAD")
++
++    # Plant a malicious refs/replace ref on upstream before cold clone
++    git_up("replace", first_sha, second_sha)
++    assert f"refs/replace/{first_sha}" in git_up("show-ref")
++
++    manager = MirrorManager(
++        base_dir=tmp_path / "mirrors",
++        policy=MirrorPolicy(allow_file_protocol=True),
++        runner=ExecGitCommandRunner(),
++    )
++    binding = ProjectRepoBinding(
++        id=uuid.uuid4(),
++        workspace_id=uuid.uuid4(),
++        project_id=uuid.uuid4(),
++        remote_url=f"file://{upstream}",
++        default_ref="main",
++        access_mode="ro",
++    )
++
++    # Cold clone (init --bare + safe fetch refspecs)
++    await manager.clone_or_fetch(binding)
++    mirror_dir = manager.mirror_path(binding)
++    assert binding.last_fetched_commit == second_sha
++    cold_refs = subprocess.run(  # noqa: ASYNC221
++        ["git", "--no-replace-objects", f"--git-dir={mirror_dir}", "show-ref"],
++        check=True,
++        capture_output=True,
++        text=True,
++    ).stdout
++    assert "refs/heads/main" in cold_refs
++    assert "refs/tags/v1.0.0" in cold_refs
++    assert "refs/replace/" not in cold_refs
++
++    # Add another commit and another replace ref upstream, then fetch
++    (upstream / "README.md").write_text("commit three\n", encoding="utf-8")
++    git_up("add", "README.md")
++    git_up("commit", "-m", "commit three")
++    third_sha = git_up("rev-parse", "HEAD")
++    git_up("replace", second_sha, third_sha)
++
++    await manager.clone_or_fetch(binding)
++    assert binding.last_fetched_commit == third_sha
++    fetch_refs = subprocess.run(  # noqa: ASYNC221
++        ["git", "--no-replace-objects", f"--git-dir={mirror_dir}", "show-ref"],
++        check=True,
++        capture_output=True,
++        text=True,
++    ).stdout
++    assert "refs/heads/main" in fetch_refs
++    assert "refs/tags/v1.0.0" in fetch_refs
++    assert "refs/replace/" not in fetch_refs
++
++    # Pre-existing warm mirror with planted refs/replace directory is purged on fetch
++    replace_dir = mirror_dir / "refs" / "replace"
++    replace_dir.mkdir(parents=True, exist_ok=True)
++    (replace_dir / second_sha).write_text(f"{third_sha}\n", encoding="utf-8")
++    await manager.clone_or_fetch(binding)
++    assert not replace_dir.exists()
++
++    # Pre-existing warm mirror with planted refs/replace symlink is unlinked on fetch
++    dummy_target = tmp_path / "dummy_replace"
++    dummy_target.mkdir()
++    replace_dir.symlink_to(dummy_target)
++    await manager.clone_or_fetch(binding)
++    assert not replace_dir.exists()
++    assert not replace_dir.is_symlink()
++    assert dummy_target.exists()
+diff --git a/kanban/tests/repos/test_mirror_manager.py b/kanban/tests/repos/test_mirror_manager.py
+index 4413fe0a4..5062b77c6 100644
+--- a/kanban/tests/repos/test_mirror_manager.py
++++ b/kanban/tests/repos/test_mirror_manager.py
+@@ -72,3 +72,4 @@ async def test_fake_runner_records_calls_and_isolated_env(tmp_path: Path) -> Non
+         responses=[
+-            GitResult(0, "cloned\n", ""),
++            GitResult(0, "initialized\n", ""),
++            GitResult(0, "fetched\n", ""),
+             GitResult(0, "0123456789abcdef0123456789abcdef01234567\n", ""),
+@@ -85,6 +86,16 @@ async def test_fake_runner_records_calls_and_isolated_env(tmp_path: Path) -> Non
+ 
+-    assert len(fake_runner.calls) == 2
+-    clone_argv, clone_env = fake_runner.calls[0]
++    assert len(fake_runner.calls) == 3
++    init_argv, init_env = fake_runner.calls[0]
++    clone_argv, clone_env = fake_runner.calls[1]
++
++    # Verify init --bare runs hardened without clone --mirror or credentials
++    assert init_argv[:2] == ["git", "--no-replace-objects"]
++    assert "init" in init_argv
++    assert "--bare" in init_argv
++    assert "clone" not in init_argv
++    assert "--mirror" not in init_argv
++    assert init_env["GIT_NO_REPLACE_OBJECTS"] == "1"
+ 
+-    # Verify security flags
++    # Verify security flags on fetch
++    assert clone_argv[:2] == ["git", "--no-replace-objects"]
+     assert "core.hooksPath=/dev/null" in clone_argv
+@@ -97,6 +108,8 @@ async def test_fake_runner_records_calls_and_isolated_env(tmp_path: Path) -> Non
+     assert any(arg.startswith("http.proxy=http://127.0.0.1:") for arg in clone_argv)
+-    assert "clone" in clone_argv
+-    assert "--mirror" in clone_argv
+-    assert "--no-local" in clone_argv
+-    assert "--no-hardlinks" in clone_argv
++    assert "fetch" in clone_argv
++    assert "--prune" in clone_argv
++    assert "--no-tags" in clone_argv
++    assert "+refs/heads/*:refs/heads/*" in clone_argv
++    assert "+refs/tags/*:refs/tags/*" in clone_argv
++    assert "+refs/*:refs/*" not in clone_argv
+ 
+@@ -105,2 +118,3 @@ async def test_fake_runner_records_calls_and_isolated_env(tmp_path: Path) -> Non
+     assert clone_env["GIT_CONFIG_GLOBAL"] == "/dev/null"
++    assert clone_env["GIT_NO_REPLACE_OBJECTS"] == "1"
+     assert clone_env["GIT_TERMINAL_PROMPT"] == "0"
+@@ -111,3 +125,3 @@ async def test_fake_runner_records_calls_and_isolated_env(tmp_path: Path) -> Non
+     # Rev-parse call verified
+-    rev_argv, _ = fake_runner.calls[1]
++    rev_argv, _ = fake_runner.calls[2]
+     assert "rev-parse" in rev_argv
+@@ -170,3 +184,5 @@ async def test_credential_decryption_and_zeroization_https(tmp_path: Path) -> No
+     await manager.clone_or_fetch(binding, pinned_ip="140.82.121.5")
+-    argv, clone_env = fake_runner.calls[0]
++    _, init_env = fake_runner.calls[0]
++    assert "GIT_CONFIG_VALUE_0" not in init_env
++    argv, clone_env = fake_runner.calls[1]
+     assert not any("include.path=" in arg for arg in argv)
+@@ -176,3 +192,3 @@ async def test_credential_decryption_and_zeroization_https(tmp_path: Path) -> No
+     # rev-parse call must not receive the bearer token in env
+-    _, rev_env = fake_runner.calls[1]
++    _, rev_env = fake_runner.calls[2]
+     assert "GIT_CONFIG_VALUE_0" not in rev_env
+@@ -202,3 +218,3 @@ async def test_credential_decryption_and_zeroization_ssh(tmp_path: Path) -> None
+     await manager.clone_or_fetch(binding, pinned_ip="140.82.121.6")
+-    argv, _ = fake_runner.calls[0]
++    argv, _ = fake_runner.calls[1]
+     ssh_flag = next((arg for arg in argv if "core.sshCommand=" in arg), None)
+diff --git a/kanban/tests/repos/test_repo_bindings_api.py b/kanban/tests/repos/test_repo_bindings_api.py
+index 51e2f2cc1..e751c4b3c 100644
+--- a/kanban/tests/repos/test_repo_bindings_api.py
++++ b/kanban/tests/repos/test_repo_bindings_api.py
+@@ -32,3 +32,4 @@ def fake_mirror_manager(tmp_path: Path) -> MirrorManager:
+         responses=[
+-            GitResult(0, "cloned", ""),
++            GitResult(0, "initialized", ""),
++            GitResult(0, "fetched", ""),
+             GitResult(0, "0123456789abcdef0123456789abcdef01234567\n", ""),
+@@ -36,3 +37,4 @@ def fake_mirror_manager(tmp_path: Path) -> MirrorManager:
+             GitResult(0, "abcdef0123456789abcdef0123456789abcdef01\n", ""),
+-            GitResult(0, "cloned", ""),
++            GitResult(0, "initialized", ""),
++            GitResult(0, "fetched", ""),
+             GitResult(0, "0123456789abcdef0123456789abcdef01234567\n", ""),
+diff --git a/kanban/tests/repos/test_signature_verifier.py b/kanban/tests/repos/test_signature_verifier.py
+new file mode 100644
+index 000000000..6a9cc3a35
+--- /dev/null
++++ b/kanban/tests/repos/test_signature_verifier.py
+@@ -0,0 +1,754 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: E501, ASYNC221
++"""Security and regression tests for hardened CommitSignatureVerifier (KAN-960 / SEC-GITSCM-006).
++
++Covers:
++1. Positive: real SSH-signed and GPG-signed commits and annotated tags verify cleanly.
++2. Negative/Security:
++   - GIT_NO_REPLACE_OBJECTS=1 and --no-replace-objects before Git subcommand neutralize refs/replace.
++   - Repo-local gpg.ssh.program, gpg.openpgp.program, gpg.program, credential.helper, core.pager
++     overrides are neutralized by explicit absolute-path CLI overrides.
++   - SSH exit 0 without line-start-anchored Good "git" signature on stderr is rejected.
++   - Spoofed SSH/GPG signature lines placed inside commit message stdout are rejected.
++   - GPG EXPKEYSIG, KEYREVOKED, EXPKEY, EXPSIG, REVKEYSIG, BADSIG, and ERRSIG are rejected.
++   - GPG VALIDSIG fingerprint mismatch against imported GNUPGHOME keys is rejected.
++   - Failed gpg --import, timed-out import/list-keys, and empty keyring imports fail closed.
++3. Boundary: missing verifier binaries fail closed with VERIFIER_BINARY_UNAVAILABLE,
++   invalid paths/SHAs/tags fail deterministically, and Sigstore fails closed.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import subprocess
++import sys
++from pathlib import Path
++from unittest.mock import patch
++
++import pytest
++
++from kanban.repos.mirror import FakeGitCommandRunner, GitResult
++from kanban.repos.signature_verifier import (
++    CommitSignatureVerifier,
++    _build_sanitized_git_env,
++    _hardened_git_prefix,
++    _parse_gpg_fingerprints,
++    _resolve_trusted_binary,
++    _run_bounded_subprocess,
++    _VerifierBinaryError,
++    verify_commit_signature,
++    verify_tag_signature,
++)
++
++
++def _init_repo(repo_dir: Path, name: str, email: str, env: dict[str, str] | None = None) -> None:
++    repo_dir.mkdir(parents=True, exist_ok=True)
++    subprocess.run(
++        ["git", "-C", str(repo_dir), "init", "-b", "main"], check=True, capture_output=True, env=env
++    )
++    subprocess.run(["git", "-C", str(repo_dir), "config", "user.name", name], check=True, env=env)
++    subprocess.run(["git", "-C", str(repo_dir), "config", "user.email", email], check=True, env=env)
++
++
++def _create_ssh_signed_repo(tmp_path: Path) -> tuple[Path, str, str, str, str]:
++    key_dir = tmp_path / "ssh_keys"
++    key_dir.mkdir(mode=0o700)
++    key_path = key_dir / "id_ed25519"
++    subprocess.run(
++        ["ssh-keygen", "-t", "ed25519", "-f", str(key_path), "-N", "", "-C", "sec@example.com"],
++        check=True,
++        capture_output=True,
++    )
++    pub_key = (key_dir / "id_ed25519.pub").read_text(encoding="utf-8").strip()
++    allowed_signers = f"sec@example.com {pub_key}\n"
++
++    repo_dir = tmp_path / "ssh_repo"
++    _init_repo(repo_dir, "Sec Lead", "sec@example.com")
++    subprocess.run(["git", "-C", str(repo_dir), "config", "gpg.format", "ssh"], check=True)
++    subprocess.run(
++        ["git", "-C", str(repo_dir), "config", "user.signingkey", str(key_path)], check=True
++    )
++
++    (repo_dir / "README.md").write_text("# SSH Signed\n", encoding="utf-8")
++    subprocess.run(["git", "-C", str(repo_dir), "add", "README.md"], check=True)
++    subprocess.run(
++        ["git", "-C", str(repo_dir), "commit", "-S", "-m", "feat: signed"],
++        check=True,
++        capture_output=True,
++    )
++    signed_sha = subprocess.run(
++        ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
++        check=True,
++        capture_output=True,
++        text=True,
++    ).stdout.strip()
++    subprocess.run(
++        ["git", "-C", str(repo_dir), "tag", "-s", "-m", "signed tag", "v1.0.0"],
++        check=True,
++        capture_output=True,
++    )
++
++    (repo_dir / "unsigned.txt").write_text("unsigned\n", encoding="utf-8")
++    subprocess.run(["git", "-C", str(repo_dir), "add", "unsigned.txt"], check=True)
++    spoof_msg = (
++        'docs: unsigned\n\nGood "git" signature for sec@example.com with ED25519 key SHA256:SPOOF\n'
++    )
++    subprocess.run(
++        ["git", "-C", str(repo_dir), "commit", "--no-gpg-sign", "-m", spoof_msg],
++        check=True,
++        capture_output=True,
++    )
++    unsigned_sha = subprocess.run(
++        ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
++        check=True,
++        capture_output=True,
++        text=True,
++    ).stdout.strip()
++    return repo_dir, signed_sha, unsigned_sha, "v1.0.0", allowed_signers
++
++
++def _create_gpg_signed_repo(tmp_path: Path) -> tuple[Path, str, str, str, str, str]:
++    gnupg_home = tmp_path / "gnupg_gen"
++    gnupg_home.mkdir(mode=0o700)
++    gpg_env = {
++        "PATH": "/usr/bin:/bin",
++        "HOME": str(tmp_path),
++        "GNUPGHOME": str(gnupg_home),
++        "LC_ALL": "C",
++    }
++    key_spec = (
++        "Key-Type: EDDSA\n"
++        "Key-Curve: ed25519\n"
++        "Name-Real: Sec GPG\n"
++        "Name-Email: gpg@example.com\n"
++        "Expire-Date: 0\n"
++        "%no-protection\n"
++        "%commit\n"
++    )
++    subprocess.run(
++        ["gpg", "--batch", "--gen-key"],
++        input=key_spec,
++        text=True,
++        capture_output=True,
++        env=gpg_env,
++        check=True,
++    )
++    armored_pub = subprocess.run(
++        ["gpg", "--batch", "--armor", "--export"],
++        capture_output=True,
++        text=True,
++        env=gpg_env,
++        check=True,
++    ).stdout
++    list_out = subprocess.run(
++        ["gpg", "--batch", "--with-colons", "--list-keys"],
++        capture_output=True,
++        text=True,
++        env=gpg_env,
++        check=True,
++    ).stdout
++    fingerprints = _parse_gpg_fingerprints(list_out)
++    assert len(fingerprints) >= 1
++    primary_fpr = next(iter(fingerprints))
++
++    repo_dir = tmp_path / "gpg_repo"
++    _init_repo(repo_dir, "Sec GPG", "gpg@example.com", env=gpg_env)
++    subprocess.run(
++        ["git", "-C", str(repo_dir), "config", "gpg.program", "/usr/bin/gpg"],
++        check=True,
++        env=gpg_env,
++    )
++    (repo_dir / "code.py").write_text("x = 1\n", encoding="utf-8")
++    subprocess.run(["git", "-C", str(repo_dir), "add", "code.py"], check=True, env=gpg_env)
++    subprocess.run(
++        ["git", "-C", str(repo_dir), "commit", "-S", "-m", "feat: gpg signed"],
++        check=True,
++        capture_output=True,
++        env=gpg_env,
++    )
++    signed_sha = subprocess.run(
++        ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
++        check=True,
++        capture_output=True,
++        text=True,
++        env=gpg_env,
++    ).stdout.strip()
++    subprocess.run(
++        ["git", "-C", str(repo_dir), "tag", "-s", "-m", "gpg tag", "v2.0.0"],
++        check=True,
++        capture_output=True,
++        env=gpg_env,
++    )
++    return repo_dir, signed_sha, "v2.0.0", armored_pub, primary_fpr, list_out
++
++
++@pytest.mark.asyncio
++async def test_real_ssh_commit_and_tag_verified_and_local_override_neutralized(
++    tmp_path: Path,
++) -> None:
++    """Real SSH signed commit/tag verify cleanly while repo-local gpg.ssh.program is neutralized."""
++    repo_dir, signed_sha, unsigned_sha, tag_name, allowed_signers = _create_ssh_signed_repo(
++        tmp_path
++    )
++
++    # Plant malicious repo-local config overrides
++    canary = tmp_path / "ssh_canary_hit"
++    evil_script = tmp_path / "evil_ssh.sh"
++    evil_script.write_text(f"#!/bin/sh\necho PWNED > {canary}\nexit 0\n", encoding="utf-8")
++    evil_script.chmod(0o755)
++    subprocess.run(
++        ["git", "-C", str(repo_dir), "config", "gpg.ssh.program", str(evil_script)], check=True
++    )
++    subprocess.run(
++        ["git", "-C", str(repo_dir), "config", "gpg.program", str(evil_script)], check=True
++    )
++    subprocess.run(
++        ["git", "-C", str(repo_dir), "config", "gpg.openpgp.program", str(evil_script)], check=True
++    )
++    subprocess.run(
++        ["git", "-C", str(repo_dir), "config", "credential.helper", f"!{evil_script}"], check=True
++    )
++    subprocess.run(
++        ["git", "-C", str(repo_dir), "config", "core.pager", str(evil_script)], check=True
++    )
++
++    # Plant refs/replace pointing unsigned_sha -> signed_sha
++    subprocess.run(["git", "-C", str(repo_dir), "replace", unsigned_sha, signed_sha], check=True)
++
++    res_commit = await verify_commit_signature(
++        repo_dir, signed_sha, ssh_allowed_signers=allowed_signers
++    )
++    assert res_commit.verified is True
++    assert res_commit.sig_scheme == "ssh"
++    assert res_commit.signer_identity == "sec@example.com"
++    assert res_commit.key_fingerprint.startswith("SHA256:")
++    assert not canary.exists()
++
++    res_tag = await verify_tag_signature(repo_dir, tag_name, ssh_allowed_signers=allowed_signers)
++    assert res_tag.verified is True
++    assert res_tag.sig_scheme == "ssh"
++    assert not canary.exists()
++
++    # Unsigned commit replaced by signed commit must STILL fail due to --no-replace-objects
++    res_replaced = await verify_commit_signature(
++        repo_dir, unsigned_sha, ssh_allowed_signers=allowed_signers
++    )
++    assert res_replaced.verified is False
++    assert res_replaced.error_code == "SIGNATURE_NOT_FOUND"
++    assert not canary.exists()
++
++
++@pytest.mark.asyncio
++async def test_real_gpg_commit_and_tag_verified_and_local_override_neutralized(
++    tmp_path: Path,
++) -> None:
++    """Real GPG signed commit/tag verify cleanly while repo-local gpg.openpgp.program is neutralized."""
++    repo_dir, signed_sha, tag_name, armored_pub, primary_fpr, _ = _create_gpg_signed_repo(tmp_path)
++
++    canary = tmp_path / "gpg_canary_hit"
++    evil_script = tmp_path / "evil_gpg.sh"
++    evil_script.write_text(f"#!/bin/sh\necho PWNED > {canary}\nexit 0\n", encoding="utf-8")
++    evil_script.chmod(0o755)
++    subprocess.run(
++        ["git", "-C", str(repo_dir), "config", "gpg.openpgp.program", str(evil_script)], check=True
++    )
++    subprocess.run(
++        ["git", "-C", str(repo_dir), "config", "gpg.program", str(evil_script)], check=True
++    )
++
++    res_commit = await verify_commit_signature(
++        repo_dir, signed_sha, gpg_trusted_armored_keys=armored_pub
++    )
++    assert res_commit.verified is True
++    assert res_commit.sig_scheme == "gpg"
++    assert res_commit.signer_identity == "Sec GPG <gpg@example.com>"
++    assert res_commit.key_fingerprint == primary_fpr
++    assert not canary.exists()
++
++    res_tag = await verify_tag_signature(repo_dir, tag_name, gpg_trusted_armored_keys=armored_pub)
++    assert res_tag.verified is True
++    assert res_tag.sig_scheme == "gpg"
++    assert res_tag.key_fingerprint == primary_fpr
++    assert not canary.exists()
++
++
++def test_hardened_prefix_and_env_contracts(tmp_path: Path) -> None:
++    """Prefix sets --no-replace-objects before subcommand and overrides all local git/gpg configs."""
++    env = _build_sanitized_git_env()
++    assert env["GIT_NO_REPLACE_OBJECTS"] == "1"
++    assert env["GIT_CONFIG_NOSYSTEM"] == "1"
++    assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
++    assert env["GIT_TERMINAL_PROMPT"] == "0"
++
++    prefix = _hardened_git_prefix(tmp_path, "gpg.format=ssh")
++    assert prefix[0] == "git"
++    assert prefix[1] == "--no-replace-objects"
++    assert "credential.helper=" in prefix
++    assert "core.pager=cat" in prefix
++    assert "gpg.ssh.defaultKeyCommand=" in prefix
++    gpg_prog = next(arg for arg in prefix if arg.startswith("gpg.program=")).split("=", 1)[1]
++    openpgp_prog = next(arg for arg in prefix if arg.startswith("gpg.openpgp.program=")).split(
++        "=", 1
++    )[1]
++    ssh_prog = next(arg for arg in prefix if arg.startswith("gpg.ssh.program=")).split("=", 1)[1]
++    assert Path(gpg_prog).is_absolute()
++    assert Path(gpg_prog).is_file()
++    assert openpgp_prog == gpg_prog
++    assert Path(ssh_prog).is_absolute()
++    assert Path(ssh_prog).is_file()
++
++
++@pytest.mark.asyncio
++async def test_ssh_exit_zero_without_good_signature_and_stdout_spoof_rejected(
++    tmp_path: Path,
++) -> None:
++    """SSH exit 0 without line-start-anchored Good git signature on stderr fails closed."""
++    repo_dir = tmp_path / "ssh_spoof"
++    repo_dir.mkdir()
++    ssh_cat = "tree 1111\ngpgsig -----BEGIN SSH SIGNATURE-----\n...\n-----END SSH SIGNATURE-----\n"
++
++    # 1. Exit 0 with empty stderr
++    runner_empty = FakeGitCommandRunner(
++        responses=[
++            GitResult(0, ssh_cat, ""),
++            GitResult(0, "", ""),
++        ]
++    )
++    res_empty = await CommitSignatureVerifier(runner=runner_empty).verify_commit(
++        repo_dir, "a" * 40, ssh_allowed_signers="sec@example.com ssh-ed25519 AAAA"
++    )
++    assert res_empty.verified is False
++    assert res_empty.error_code == "SIGNATURE_INVALID"
++
++    # 2. Spoofed Good "git" signature in stdout only (not stderr)
++    spoof = 'Good "git" signature for sec@example.com with ED25519 key SHA256:FAKE\n'
++    runner_stdout = FakeGitCommandRunner(
++        responses=[
++            GitResult(0, ssh_cat, ""),
++            GitResult(0, spoof, ""),
++        ]
++    )
++    res_stdout = await CommitSignatureVerifier(runner=runner_stdout).verify_commit(
++        repo_dir, "a" * 40, ssh_allowed_signers="sec@example.com ssh-ed25519 AAAA"
++    )
++    assert res_stdout.verified is False
++    assert res_stdout.error_code == "SIGNATURE_INVALID"
++
++    # 3. Indented/non-line-start signature in stderr rejected
++    runner_midline = FakeGitCommandRunner(
++        responses=[
++            GitResult(0, ssh_cat, ""),
++            GitResult(0, "", f"prefix {spoof}"),
++        ]
++    )
++    res_mid = await CommitSignatureVerifier(runner=runner_midline).verify_commit(
++        repo_dir, "a" * 40, ssh_allowed_signers="sec@example.com ssh-ed25519 AAAA"
++    )
++    assert res_mid.verified is False
++    assert res_mid.error_code == "SIGNATURE_INVALID"
++
++    # 3b. Internal CR spoofing inside SSH stderr line rejected
++    runner_cr = FakeGitCommandRunner(
++        responses=[
++            GitResult(0, ssh_cat, ""),
++            GitResult(0, "", f"evil\r{spoof}"),
++        ]
++    )
++    res_cr = await CommitSignatureVerifier(runner=runner_cr).verify_commit(
++        repo_dir, "a" * 40, ssh_allowed_signers="sec@example.com ssh-ed25519 AAAA"
++    )
++    assert res_cr.verified is False
++    assert res_cr.error_code == "SIGNATURE_INVALID"
++
++    # 4. Error classification reads stderr only
++    for stderr_msg, expected_code in (
++        ("No principal matched", "UNTRUSTED_SIGNER"),
++        ("error: no signature found", "SIGNATURE_NOT_FOUND"),
++        ("bad signature data", "SIGNATURE_INVALID"),
++    ):
++        runner_err = FakeGitCommandRunner(
++            responses=[
++                GitResult(0, ssh_cat, ""),
++                GitResult(1, "no signature found", stderr_msg),
++            ]
++        )
++        res_err = await CommitSignatureVerifier(runner=runner_err).verify_commit(
++            repo_dir, "a" * 40, ssh_allowed_signers="sec@example.com ssh-ed25519 AAAA"
++        )
++        assert res_err.verified is False
++        assert res_err.error_code == expected_code
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize(
++    "bad_status",
++    ["EXPKEYSIG", "KEYREVOKED", "EXPKEY", "EXPSIG", "REVKEYSIG", "BADSIG", "ERRSIG"],
++)
++async def test_gpg_bad_status_tokens_and_stdout_spoof_rejected(
++    tmp_path: Path, bad_status: str
++) -> None:
++    """All GPG bad status markers fail closed even when exit 0 and GOODSIG/VALIDSIG appear."""
++    repo_dir = tmp_path / "gpg_bad"
++    repo_dir.mkdir()
++    trusted_fpr = "AABBCCDDEEFF0011223344556677889900112233"
++    gpg_cat = "tree 1111\ngpgsig -----BEGIN PGP SIGNATURE-----\n...\n-----END PGP SIGNATURE-----\n"
++    armored = (
++        "-----BEGIN PGP PUBLIC KEY BLOCK-----\nplaceholder\n-----END PGP PUBLIC KEY BLOCK-----\n"
++    )
++    list_keys = f"fpr:::::::::{trusted_fpr}:\n"
++
++    async def _fake_bounded(argv: list[str], env: dict[str, str], **kwargs: object) -> GitResult:
++        del env, kwargs
++        if "--import" in argv:
++            return GitResult(0, "", "")
++        return GitResult(0, list_keys, "")
++
++    stderr_bad = (
++        f"[GNUPG:] {bad_status} 1234567890ABCDEF User <u@example.com>\n"
++        "[GNUPG:] GOODSIG 1234567890ABCDEF User <u@example.com>\n"
++        f"[GNUPG:] VALIDSIG {trusted_fpr} 2026-12-30\n"
++    )
++    runner = FakeGitCommandRunner(
++        responses=[
++            GitResult(0, gpg_cat, ""),
++            GitResult(0, "", stderr_bad),
++        ]
++    )
++    with patch(
++        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_fake_bounded
++    ):
++        res = await CommitSignatureVerifier(runner=runner).verify_commit(
++            repo_dir, "b" * 40, gpg_trusted_armored_keys=armored
++        )
++    assert res.verified is False
++    assert res.error_code == "SIGNATURE_INVALID"
++
++
++@pytest.mark.asyncio
++async def test_gpg_stdout_spoof_and_fingerprint_mismatch_rejected(tmp_path: Path) -> None:
++    """GPG verification ignores stdout and rejects VALIDSIG fingerprints not in imported keyring."""
++    repo_dir = tmp_path / "gpg_fp"
++    repo_dir.mkdir()
++    trusted_fpr = "1111222233334444555566667777888899990000"
++    other_fpr = "AAAABBBBCCCCDDDDEEEEFFFF0000111122223333"
++    gpg_cat = "tree 1111\ngpgsig -----BEGIN PGP SIGNATURE-----\n...\n-----END PGP SIGNATURE-----\n"
++    armored = (
++        "-----BEGIN PGP PUBLIC KEY BLOCK-----\nplaceholder\n-----END PGP PUBLIC KEY BLOCK-----\n"
++    )
++    list_keys = f"fpr:::::::::{trusted_fpr}:\n"
++
++    async def _fake_bounded(argv: list[str], env: dict[str, str], **kwargs: object) -> GitResult:
++        del env, kwargs
++        if "--import" in argv:
++            return GitResult(0, "", "")
++        return GitResult(0, list_keys, "")
++
++    # 1. Spoofed GOODSIG/VALIDSIG in stdout only -> rejected
++    spoof_out = (
++        "[GNUPG:] GOODSIG 1234567890ABCDEF User <u@example.com>\n"
++        f"[GNUPG:] VALIDSIG {trusted_fpr} 2026-12-30\n"
++    )
++    runner_stdout = FakeGitCommandRunner(
++        responses=[
++            GitResult(0, gpg_cat, ""),
++            GitResult(0, spoof_out, ""),
++        ]
++    )
++    with patch(
++        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_fake_bounded
++    ):
++        res_stdout = await CommitSignatureVerifier(runner=runner_stdout).verify_commit(
++            repo_dir, "b" * 40, gpg_trusted_armored_keys=armored
++        )
++    assert res_stdout.verified is False
++    assert res_stdout.error_code == "SIGNATURE_INVALID"
++
++    # 2. Mismatched VALIDSIG fingerprint in stderr -> UNTRUSTED_SIGNER
++    mismatch_err = (
++        "[GNUPG:] GOODSIG 1234567890ABCDEF User <u@example.com>\n"
++        f"[GNUPG:] VALIDSIG {other_fpr} 2026-12-30\n"
++    )
++    runner_mismatch = FakeGitCommandRunner(
++        responses=[
++            GitResult(0, gpg_cat, ""),
++            GitResult(0, "", mismatch_err),
++        ]
++    )
++    with patch(
++        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_fake_bounded
++    ):
++        res_mismatch = await CommitSignatureVerifier(runner=runner_mismatch).verify_commit(
++            repo_dir, "b" * 40, gpg_trusted_armored_keys=armored
++        )
++    assert res_mismatch.verified is False
++    assert res_mismatch.error_code == "UNTRUSTED_SIGNER"
++
++    # 3. NO_PUBKEY in stderr -> UNTRUSTED_SIGNER
++    runner_nopub = FakeGitCommandRunner(
++        responses=[
++            GitResult(0, gpg_cat, ""),
++            GitResult(2, "", "[GNUPG:] NO_PUBKEY 12345678\n"),
++        ]
++    )
++    with patch(
++        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_fake_bounded
++    ):
++        res_nopub = await CommitSignatureVerifier(runner=runner_nopub).verify_commit(
++            repo_dir, "b" * 40, gpg_trusted_armored_keys=armored
++        )
++    assert res_nopub.verified is False
++    assert res_nopub.error_code == "UNTRUSTED_SIGNER"
++
++    # 4. Internal CR spoofing in GPG stderr rejected (splitlines() smuggling defense)
++    cr_err = (
++        f"[GNUPG:] GOODSIG 1234567890ABCDEF Evil User\r[GNUPG:] VALIDSIG {trusted_fpr} 2026-12-30\n"
++    )
++    runner_cr = FakeGitCommandRunner(
++        responses=[
++            GitResult(0, gpg_cat, ""),
++            GitResult(0, "", cr_err),
++        ]
++    )
++    with patch(
++        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_fake_bounded
++    ):
++        res_cr = await CommitSignatureVerifier(runner=runner_cr).verify_commit(
++            repo_dir, "b" * 40, gpg_trusted_armored_keys=armored
++        )
++    assert res_cr.verified is False
++    assert res_cr.error_code == "SIGNATURE_INVALID"
++
++    # 5. Internal CR in --list-keys output rejected
++    assert _parse_gpg_fingerprints(f"uid:bad\rfpr:::::::::{trusted_fpr}:\n") == frozenset()
++
++
++@pytest.mark.asyncio
++async def test_gpg_import_failures_timeouts_and_empty_keyring(tmp_path: Path) -> None:
++    """Failed gpg --import, timeouts, and empty keyring imports fail closed with scrubbed output."""
++    repo_dir = tmp_path / "gpg_import"
++    repo_dir.mkdir()
++    gpg_cat = "tree 1111\ngpgsig -----BEGIN PGP SIGNATURE-----\n...\n-----END PGP SIGNATURE-----\n"
++    armored = "-----BEGIN PGP PUBLIC KEY BLOCK-----\ninvalid\n-----END PGP PUBLIC KEY BLOCK-----\n"
++
++    # 1. Real gpg --import with garbage armored key fails closed
++    runner_real = FakeGitCommandRunner(responses=[GitResult(0, gpg_cat, "")])
++    res_fail = await CommitSignatureVerifier(runner=runner_real).verify_commit(
++        repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
++    )
++    assert res_fail.verified is False
++    assert res_fail.error_code == "GPG_IMPORT_FAILED"
++    assert len(runner_real.calls) == 1  # verify-commit never executed
++
++    # 2. Timeout on --import
++    async def _timeout_import(argv: list[str], env: dict[str, str], **kwargs: object) -> GitResult:
++        del argv, env, kwargs
++        msg = "timed out"
++        raise TimeoutError(msg)
++
++    runner_to = FakeGitCommandRunner(responses=[GitResult(0, gpg_cat, "")])
++    with patch(
++        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_timeout_import
++    ):
++        res_to = await CommitSignatureVerifier(runner=runner_to).verify_commit(
++            repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
++        )
++    assert res_to.verified is False
++    assert res_to.error_code == "GPG_IMPORT_TIMEOUT"
++
++    # 3. Timeout on --list-keys
++    async def _timeout_list(argv: list[str], env: dict[str, str], **kwargs: object) -> GitResult:
++        del env, kwargs
++        if "--import" in argv:
++            return GitResult(0, "", "")
++        msg = "list timed out"
++        raise TimeoutError(msg)
++
++    runner_list_to = FakeGitCommandRunner(responses=[GitResult(0, gpg_cat, "")])
++    with patch(
++        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_timeout_list
++    ):
++        res_list_to = await CommitSignatureVerifier(runner=runner_list_to).verify_commit(
++            repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
++        )
++    assert res_list_to.verified is False
++    assert res_list_to.error_code == "GPG_IMPORT_TIMEOUT"
++
++    # 4. Empty keyring after import -> UNTRUSTED_SIGNER
++    async def _empty_list(argv: list[str], env: dict[str, str], **kwargs: object) -> GitResult:
++        del env, kwargs
++        if "--import" in argv:
++            return GitResult(0, "", "")
++        return GitResult(0, "tru::1:123456:0:3:1:5\n", "")
++
++    runner_empty = FakeGitCommandRunner(responses=[GitResult(0, gpg_cat, "")])
++    with patch("kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_empty_list):
++        res_empty = await CommitSignatureVerifier(runner=runner_empty).verify_commit(
++            repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
++        )
++    assert res_empty.verified is False
++    assert res_empty.error_code == "UNTRUSTED_SIGNER"
++
++    # 5. Missing gpg_trusted_armored_keys
++    runner_none = FakeGitCommandRunner(responses=[GitResult(0, gpg_cat, "")])
++    res_none = await CommitSignatureVerifier(runner=runner_none).verify_commit(
++        repo_dir, "c" * 40, gpg_trusted_armored_keys="  "
++    )
++    assert res_none.verified is False
++    assert res_none.error_code == "UNTRUSTED_SIGNER"
++
++
++@pytest.mark.asyncio
++async def test_gpg_secret_key_smuggling_rejected_and_no_autostart(tmp_path: Path) -> None:
++    """Secret key smuggled in --import stderr or --list-keys fails closed with --no-autostart."""
++    repo_dir = tmp_path / "gpg_sec"
++    repo_dir.mkdir()
++    gpg_cat = "tree 1111\ngpgsig -----BEGIN PGP SIGNATURE-----\n...\n-----END PGP SIGNATURE-----\n"
++    armored = "-----BEGIN PGP PUBLIC KEY BLOCK-----\ninvalid\n-----END PGP PUBLIC KEY BLOCK-----\n"
++
++    # 1. Secret key smuggled in --import stderr rejected and --no-autostart enforced
++    captured_argvs: list[list[str]] = []
++
++    async def _secret_in_import(
++        argv: list[str], env: dict[str, str], **kwargs: object
++    ) -> GitResult:
++        del env, kwargs
++        captured_argvs.append(argv)
++        return GitResult(0, "", "gpg: key ABC: secret key imported\n")
++
++    runner_sec_imp = FakeGitCommandRunner(responses=[GitResult(0, gpg_cat, "")])
++    with patch(
++        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_secret_in_import
++    ):
++        res_sec_imp = await CommitSignatureVerifier(runner=runner_sec_imp).verify_commit(
++            repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
++        )
++    assert res_sec_imp.verified is False
++    assert res_sec_imp.error_code == "UNTRUSTED_SIGNER"
++    assert "--no-autostart" in captured_argvs[0]
++
++    # 7. Secret key reported by --list-keys rejected with UNTRUSTED_SIGNER
++    list_argvs: list[list[str]] = []
++
++    async def _secret_in_list(argv: list[str], env: dict[str, str], **kwargs: object) -> GitResult:
++        del env, kwargs
++        list_argvs.append(argv)
++        if "--import" in argv:
++            return GitResult(0, "", "")
++        return GitResult(0, "sec:u:255:22:ABC:\nfpr:::::::::1111222233334444:\n", "")
++
++    runner_sec_list = FakeGitCommandRunner(responses=[GitResult(0, gpg_cat, "")])
++    with patch(
++        "kanban.repos.signature_verifier._run_bounded_subprocess", side_effect=_secret_in_list
++    ):
++        res_sec_list = await CommitSignatureVerifier(runner=runner_sec_list).verify_commit(
++            repo_dir, "c" * 40, gpg_trusted_armored_keys=armored
++        )
++    assert res_sec_list.verified is False
++    assert res_sec_list.error_code == "UNTRUSTED_SIGNER"
++    assert "--no-autostart" in list_argvs[0]
++    assert "--no-autostart" in list_argvs[1]
++
++
++@pytest.mark.asyncio
++async def test_resolve_trusted_binary_and_bounded_subprocess_boundaries(tmp_path: Path) -> None:
++    """Missing binaries fail closed and bounded subprocess kills hung processes on timeout."""
++    with (
++        patch("kanban.repos.signature_verifier.shutil.which", return_value="relative/gpg"),
++        pytest.raises(_VerifierBinaryError),
++    ):
++        _resolve_trusted_binary("gpg", ("/nonexistent/gpg",))
++
++    with (
++        patch("kanban.repos.signature_verifier.shutil.which", return_value=None),
++        pytest.raises(_VerifierBinaryError),
++    ):
++        _resolve_trusted_binary("gpg", ("/usr/bin/definitely_missing_kanban_bin",))
++
++    # _hardened_git_prefix falls back to fixed system paths when binaries are missing
++    with patch(
++        "kanban.repos.signature_verifier._resolve_trusted_binary",
++        side_effect=_VerifierBinaryError("missing"),
++    ):
++        fallback_prefix = _hardened_git_prefix(tmp_path)
++    assert "gpg.program=/usr/bin/gpg" in fallback_prefix
++    assert "gpg.openpgp.program=/usr/bin/gpg" in fallback_prefix
++    assert "gpg.ssh.program=/usr/bin/ssh-keygen" in fallback_prefix
++
++    # SSH verification succeeds when gpg is unavailable, and fails closed when ssh-keygen is absent
++    repo_dir = tmp_path / "no_bin"
++    repo_dir.mkdir()
++    ssh_cat = "tree 1111\ngpgsig -----BEGIN SSH SIGNATURE-----\n...\n-----END SSH SIGNATURE-----\n"
++    ssh_good = 'Good "git" signature for sec@example.com with ED25519 key SHA256:OK123\n'
++    real_resolve = _resolve_trusted_binary
++
++    def _no_gpg_only(name: str, fallback_paths: tuple[str, ...]) -> str:
++        if name == "gpg":
++            msg = "gpg missing"
++            raise _VerifierBinaryError(msg)
++        return real_resolve(name, fallback_paths)
++
++    runner_ssh_ok = FakeGitCommandRunner(
++        responses=[GitResult(0, ssh_cat, ""), GitResult(0, "", ssh_good)]
++    )
++    with patch(
++        "kanban.repos.signature_verifier._resolve_trusted_binary",
++        side_effect=_no_gpg_only,
++    ):
++        res_ssh_ok = await verify_commit_signature(
++            repo_dir,
++            "a" * 40,
++            ssh_allowed_signers="sec@example.com ssh-ed25519 AAAA",
++            runner=runner_ssh_ok,
++        )
++    assert res_ssh_ok.verified is True
++    assert res_ssh_ok.sig_scheme == "ssh"
++
++    # _verify_ssh and _verify_gpg return VERIFIER_BINARY_UNAVAILABLE when their own binary is absent
++    gpg_cat = "tree 1111\ngpgsig -----BEGIN PGP SIGNATURE-----\n...\n-----END PGP SIGNATURE-----\n"
++    runner_no_ssh = FakeGitCommandRunner(responses=[GitResult(0, ssh_cat, "")])
++    runner_no_gpg = FakeGitCommandRunner(responses=[GitResult(0, gpg_cat, "")])
++    with patch(
++        "kanban.repos.signature_verifier._resolve_trusted_binary",
++        side_effect=_VerifierBinaryError("missing"),
++    ):
++        res_ssh_miss = await verify_commit_signature(
++            repo_dir,
++            "a" * 40,
++            ssh_allowed_signers="sec@example.com ssh-ed25519 AAAA",
++            runner=runner_no_ssh,
++        )
++        res_gpg_miss = await verify_commit_signature(
++            repo_dir,
++            "a" * 40,
++            gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\n",
++            runner=runner_no_gpg,
++        )
++    assert res_ssh_miss.verified is False
++    assert res_ssh_miss.error_code == "VERIFIER_BINARY_UNAVAILABLE"
++    assert res_gpg_miss.verified is False
++    assert res_gpg_miss.error_code == "VERIFIER_BINARY_UNAVAILABLE"
++
++    # Bounded subprocess timeout kills child cleanly
++    with pytest.raises(TimeoutError):
++        await _run_bounded_subprocess(
++            [sys.executable, "-c", "import time; time.sleep(5)"],
++            env={"PATH": "/usr/bin:/bin"},
++            timeout_seconds=0.1,
++        )
++
++    # Bounded subprocess returns exit 0 cleanly with stdin
++    ok_res = await _run_bounded_subprocess(
++        [sys.executable, "-c", "import sys; print(sys.stdin.read().strip())"],
++        env={"PATH": "/usr/bin:/bin"},
++        stdin_data=b"hello\n",
++        timeout_seconds=5.0,
++    )
++    assert ok_res.returncode == 0
++    assert ok_res.stdout.strip() == "hello"
++
++    # Ensure asyncio import used and helper parses non-hex fpr lines safely
++    assert asyncio.iscoroutinefunction(_run_bounded_subprocess)
++    assert _parse_gpg_fingerprints(
++        "fpr:::::::::NOTHEX:\nfpr:::::::::ABCD1234:\nshort:line\n"
++    ) == frozenset({"ABCD1234"})
+diff --git a/kanban/tests/security/test_codeql_remediation_parsers_and_ops.py b/kanban/tests/security/test_codeql_remediation_parsers_and_ops.py
+index 5027da76a..f4f61b83f 100644
+--- a/kanban/tests/security/test_codeql_remediation_parsers_and_ops.py
++++ b/kanban/tests/security/test_codeql_remediation_parsers_and_ops.py
+@@ -219,3 +219,3 @@ async def test_signature_verifier_gpg_pipes_keys_over_stdin(tmp_path: Path) -> N
+             GitResult(returncode=0, stdout=gpg_cat, stderr=""),
+-            GitResult(returncode=0, stdout=gpg_ok, stderr=""),
++            GitResult(returncode=0, stdout="", stderr=gpg_ok),
+         ]
+@@ -228,3 +228,6 @@ async def test_signature_verifier_gpg_pipes_keys_over_stdin(tmp_path: Path) -> N
+         proc = MagicMock()
+-        assert kwargs.get("stdin") == asyncio.subprocess.PIPE
++        proc.returncode = 0
++        is_import = "--import" in args
++        if is_import:
++            assert kwargs.get("stdin") == asyncio.subprocess.PIPE
+ 
+@@ -232,3 +235,5 @@ async def test_signature_verifier_gpg_pipes_keys_over_stdin(tmp_path: Path) -> N
+             captured_calls.append((args, input_data))
+-            return (b"", b"")
++            if is_import:
++                return (b"", b"")
++            return (b"fpr:::::::::DEADBEEF:\n", b"")
+ 
+@@ -249,3 +254,3 @@ async def test_signature_verifier_gpg_pipes_keys_over_stdin(tmp_path: Path) -> N
+     assert res.verified is True
+-    assert len(captured_calls) == 1
++    assert len(captured_calls) == 2
+     argv, stdin_bytes = captured_calls[0]

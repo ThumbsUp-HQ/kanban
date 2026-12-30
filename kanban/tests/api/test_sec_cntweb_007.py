@@ -289,7 +289,7 @@ async def test_mode_parity_air_gap_ssh_and_file_protocol(tmp_path: Path) -> None
     )
     file_binding = _make_binding(remote_url="file:///srv/local/repo.git")
     await mgr_file.clone_or_fetch(file_binding)
-    file_argv, _ = runner.calls[2]
+    file_argv, _ = runner.calls[3]
     assert "protocol.file.allow=always" in file_argv
 
 

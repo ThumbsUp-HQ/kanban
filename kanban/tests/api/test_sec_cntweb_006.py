@@ -106,7 +106,8 @@ async def test_api_https_repo_binding_uses_git_config_env_without_ini_file(
 
     runner = FakeGitCommandRunner(
         responses=[
-            GitResult(0, "cloned", ""),
+            GitResult(0, "initialized", ""),
+            GitResult(0, "fetched", ""),
             GitResult(0, "1" * 40 + "\n", ""),
         ]
     )
@@ -134,15 +135,17 @@ async def test_api_https_repo_binding_uses_git_config_env_without_ini_file(
     assert body["slug"] == "https-env-ok"
     assert "credential" not in body
 
-    assert len(runner.calls) == 2
-    clone_argv, clone_env = runner.calls[0]
+    assert len(runner.calls) == 3
+    _, init_env = runner.calls[0]
+    assert "GIT_CONFIG_VALUE_0" not in init_env
+    clone_argv, clone_env = runner.calls[1]
     assert not any("include.path=" in arg for arg in clone_argv)
     assert clone_env["GIT_CONFIG_COUNT"] == "1"
     assert clone_env["GIT_CONFIG_KEY_0"] == "http.extraHeader"
     expected_header = "Authorization: Bearer ghp_legit_single_line_token_006"
     assert clone_env["GIT_CONFIG_VALUE_0"] == expected_header
 
-    _, rev_env = runner.calls[1]
+    _, rev_env = runner.calls[2]
     assert "GIT_CONFIG_VALUE_0" not in rev_env
     assert "GIT_CONFIG_COUNT" not in rev_env
 
@@ -162,7 +165,8 @@ async def test_api_ssh_repo_binding_allows_multiline_pem_deploy_key(
 
     runner = FakeGitCommandRunner(
         responses=[
-            GitResult(0, "cloned", ""),
+            GitResult(0, "initialized", ""),
+            GitResult(0, "fetched", ""),
             GitResult(0, "2" * 40 + "\n", ""),
         ]
     )
@@ -191,7 +195,7 @@ async def test_api_ssh_repo_binding_allows_multiline_pem_deploy_key(
         },
     )
     assert resp.status_code == 201, resp.text
-    clone_argv, clone_env = runner.calls[0]
+    clone_argv, clone_env = runner.calls[1]
     assert "GIT_CONFIG_COUNT" not in clone_env
     assert any(arg.startswith("core.sshCommand=") for arg in clone_argv)
 
@@ -359,7 +363,7 @@ async def test_mode_parity_unscoped_https_and_file_protocol(tmp_path: Path) -> N
         kek_provider=kek,
     )
     await mgr_file.clone_or_fetch(b_file)
-    argv_file, env_file = runner.calls[2]
+    argv_file, env_file = runner.calls[3]
     assert "protocol.file.allow=always" in argv_file
     assert "GIT_CONFIG_COUNT" not in env_file
 

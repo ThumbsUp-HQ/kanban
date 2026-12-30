@@ -90,7 +90,7 @@ class _RecordingAsyncTunnelRunner:
         timeout_seconds: float = 120.0,  # noqa: ARG002
     ) -> GitResult:
         self.calls.append(list(argv))
-        if "clone" in argv:
+        if "fetch" in argv:
             proxy_arg = next((a for a in argv if a.startswith("http.proxy=")), None)
             if proxy_arg is not None:
                 port = int(proxy_arg.rsplit(":", 1)[1])
@@ -272,7 +272,7 @@ async def test_mirror_manager_binds_and_tears_down_live_proxy_for_real_runner(
     await manager.clone_or_fetch(binding, resolver=lambda _h: ["140.82.121.3"])
 
     assert runner.proxy_reachable is True
-    clone_argv = runner.calls[0]
+    clone_argv = runner.calls[1]
     assert not any(arg.startswith("http.curloptResolve=") for arg in clone_argv)
     proxy_arg = next(a for a in clone_argv if a.startswith("http.proxy="))
     port = int(proxy_arg.rsplit(":", 1)[1])
@@ -348,6 +348,7 @@ async def test_mirror_manager_never_uses_curlopt_resolve_and_pins_unkeyed_ssh(
     fake_runner = FakeGitCommandRunner(
         responses=[
             GitResult(returncode=0, stdout="", stderr=""),
+            GitResult(returncode=0, stdout="", stderr=""),
             GitResult(returncode=0, stdout="b" * 40 + "\n", stderr=""),
         ]
     )
@@ -359,7 +360,7 @@ async def test_mirror_manager_never_uses_curlopt_resolve_and_pins_unkeyed_ssh(
 
     await manager.clone_or_fetch(binding, resolver=lambda _h: ["140.82.121.4"])
 
-    clone_argv, _env = fake_runner.calls[0]
+    clone_argv, _env = fake_runner.calls[1]
     assert not any("curloptResolve" in arg for arg in clone_argv)
     ssh_flag = next((arg for arg in clone_argv if arg.startswith("core.sshCommand=")), None)
     assert ssh_flag is not None

@@ -217,7 +217,7 @@ async def test_signature_verifier_gpg_pipes_keys_over_stdin(tmp_path: Path) -> N
     runner = FakeGitCommandRunner(
         responses=[
             GitResult(returncode=0, stdout=gpg_cat, stderr=""),
-            GitResult(returncode=0, stdout=gpg_ok, stderr=""),
+            GitResult(returncode=0, stdout="", stderr=gpg_ok),
         ]
     )
     verifier = CommitSignatureVerifier(runner=runner)
@@ -226,11 +226,16 @@ async def test_signature_verifier_gpg_pipes_keys_over_stdin(tmp_path: Path) -> N
 
     async def _fake_exec(*args: object, **kwargs: object) -> MagicMock:
         proc = MagicMock()
-        assert kwargs.get("stdin") == asyncio.subprocess.PIPE
+        proc.returncode = 0
+        is_import = "--import" in args
+        if is_import:
+            assert kwargs.get("stdin") == asyncio.subprocess.PIPE
 
         async def _comm(input_data: bytes | None = None) -> tuple[bytes, bytes]:
             captured_calls.append((args, input_data))
-            return (b"", b"")
+            if is_import:
+                return (b"", b"")
+            return (b"fpr:::::::::DEADBEEF:\n", b"")
 
         proc.communicate = _comm
         return proc
@@ -247,7 +252,7 @@ async def test_signature_verifier_gpg_pipes_keys_over_stdin(tmp_path: Path) -> N
         )
 
     assert res.verified is True
-    assert len(captured_calls) == 1
+    assert len(captured_calls) == 2
     argv, stdin_bytes = captured_calls[0]
     assert not any("keys.asc" in str(part) for part in argv)
     assert stdin_bytes is not None
