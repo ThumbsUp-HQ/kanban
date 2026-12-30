@@ -1,0 +1,20 @@
+$ KB_TEST_DB_PREFIX=kanban_test_kan962 uv run pytest -W error kanban/tests/auth/test_ldap_ratelimit.py kanban/tests/oauth/test_oauth_ratelimit.py kanban/tests/oauth/test_oauth_unit.py kanban/tests/oauth/test_oauth_coverage.py kanban/tests/security/test_client_ip.py kanban/tests/security/test_headers.py kanban/tests/security/test_sec_perim_002.py kanban/tests/security/test_sec_perim_009.py kanban/tests/security/test_ratelimit_valkey.py kanban/tests/security/test_ratelimit_decorator.py kanban/tests/auth/test_ldap_tls_and_bind.py kanban/tests/test_extra_public_origins.py --cov=kanban.security.client_ip --cov=kanban.security.ratelimit.base --cov=kanban.security.ratelimit.valkey --cov=kanban.auth.ldap.router --cov=kanban.oauth.device --cov=kanban.oauth.server --cov-report= -q && KB_TEST_DB_PREFIX=kanban_test_kan962 uv run pytest -W error kanban/tests/oauth/test_device_flow.py kanban/tests/api/test_sec_auth_015.py kanban/tests/contracts/test_storage_and_url_contracts.py --cov=kanban.security.client_ip --cov=kanban.security.ratelimit.base --cov=kanban.security.ratelimit.valkey --cov=kanban.auth.ldap.router --cov=kanban.oauth.device --cov=kanban.oauth.server --cov-append --cov-report=term-missing -q
+........................................................................ [ 39%]
+........................................................................ [ 79%]
+.....................................                                    [100%]
+181 passed in 14.66s
+............................                                             [100%]
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                  Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------
+kanban/auth/ldap/router.py              202     13     56      8    91%   95-98, 178, 380-381, 410->431, 412->431, 451-452, 454-455, 460-461
+kanban/oauth/device.py                  357      5    146     10    97%   367->372, 554->561, 570->572, 578->580, 701->706, 703->705, 756, 881, 912-913, 941
+kanban/oauth/server.py                  310     13    102      9    95%   261, 351, 354, 435, 441, 454-455, 457, 488, 504-505, 508->515, 511-512, 885->887
+kanban/security/client_ip.py            126      1     60      1    99%   104
+kanban/security/ratelimit/base.py        77      2     22      2    96%   97, 130
+kanban/security/ratelimit/valkey.py     256      5     76      3    98%   263-264, 303, 330-331
+---------------------------------------------------------------------------------
+TOTAL                                  1328     39    462     33    96%
+28 passed in 43.42s

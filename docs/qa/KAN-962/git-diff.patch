@@ -1,0 +1,2090 @@
+diff --git a/kanban/api/v1/oauth.py b/kanban/api/v1/oauth.py
+index 1e787c4b5..36593e27b 100644
+--- a/kanban/api/v1/oauth.py
++++ b/kanban/api/v1/oauth.py
+@@ -42,6 +42,7 @@ from kanban.logging import sanitize_log_arg
+ from kanban.oauth.device import (
+     activate_device_code,
+     create_device_authorization,
++    enforce_device_rate_limit,
+     get_device_code_info,
+     lookup_device_code_for_activation,
+     poll_device_code,
+@@ -57,7 +58,8 @@ from kanban.oauth.server import (
+     REFRESH_TOKEN_TTL_DAYS,
+     SURFACE_SCOPES,
+     OAuth2Error,
+-    check_registration_rate_limit,
++    enforce_oauth_rate_limit,
++    enforce_registration_rate_limit,
+     generate_client_secret,
+     generate_consent_csrf_token,
+     hash_client_secret,
+@@ -74,7 +76,14 @@ from kanban.oauth.server import (
+     verify_consent_csrf_token,
+     verify_pkce_s256,
+ )
++from kanban.security.client_ip import resolve_client_ip
+ from kanban.security.keys import KeyMaterialError, load_key_material
++from kanban.security.ratelimit.base import (
++    OAUTH_DEVICE_AUTHORIZE_IP,
++    OAUTH_REVOKE_IP,
++    OAUTH_TOKEN_IP,
++    RateLimiter,
++)
+ from kanban.services.activity import ActivityEventType, record_activity
+ 
+ 
+@@ -551,12 +560,42 @@ async def oauth_jwks(request: Request) -> JSONResponse:
+     )
+ 
+ 
++def _get_request_app_state(request: Request) -> object:
++    """Safely retrieve app.state from a Request without failing on bare ASGI scopes."""
++    scope = getattr(request, "scope", None)
++    app_obj = scope.get("app") if isinstance(scope, dict) else getattr(request, "app", None)
++    return getattr(app_obj, "state", None) if app_obj is not None else None
++
++
++def _resolve_oauth_client_ip(request: Request) -> str:
++    """Resolve spoof-resistant client IP for OAuth routes using trusted_proxies policy."""
++    state = _get_request_app_state(request)
++    settings = getattr(state, "settings", None) if state is not None else None
++    trusted_proxies: str | None = None
++    if settings is not None:
++        raw = getattr(settings, "trusted_proxies", None)
++        if isinstance(raw, str) and raw.strip():
++            trusted_proxies = raw
++    return resolve_client_ip(request.scope, trusted_proxies=trusted_proxies)
++
++
++def _get_oauth_rate_limit_deps(request: Request) -> tuple[RateLimiter | None, bytes | None]:
++    """Return (rate_limiter, session_hmac_key) from request.app.state."""
++    state = _get_request_app_state(request)
++    rate_limiter: RateLimiter | None = getattr(state, "rate_limiter", None) if state else None
++    key_mat = getattr(state, "key_material", None) if state else None
++    session_hmac_key: bytes | None = (
++        getattr(key_mat, "session_hmac_key", None) if key_mat is not None else None
++    )
++    return rate_limiter, session_hmac_key
++
++
+ @oauth_root_router.post(
+     "/oauth/register",
+     status_code=status.HTTP_201_CREATED,
+     summary="Dynamic Client Registration (RFC 7591)",
+ )
+-async def oauth_register_client(
++async def oauth_register_client(  # noqa: PLR0915
+     request: Request,
+     payload: OAuthClientRegisterRequest,
+     session: UnauthSession,
+@@ -564,9 +603,14 @@ async def oauth_register_client(
+     """Register public or confidential OAuth 2.1 client with strict validation."""
+     _check_no_token_in_query(request)
+ 
+-    # 1. IP rate limiting (100/hr)
+-    client_ip = request.client.host if request.client else "127.0.0.1"
+-    check_registration_rate_limit(client_ip)
++    # 1. Atomic fail-closed IP rate limiting (100/hr)
++    client_ip = _resolve_oauth_client_ip(request)
++    rate_limiter, session_hmac_key = _get_oauth_rate_limit_deps(request)
++    await enforce_registration_rate_limit(
++        rate_limiter,
++        client_ip,
++        session_hmac_key=session_hmac_key,
++    )
+ 
+     # 2. Redirect URI validation with structured rejection logging
+     safe_ip = sanitize_log_arg(client_ip)
+@@ -719,6 +763,15 @@ async def oauth_device_authorize(
+     session: UnauthSession,
+ ) -> JSONResponse:
+     """Initiate RFC 8628 Device Authorization Flow for headless clients."""
++    client_ip = _resolve_oauth_client_ip(request)
++    rate_limiter, session_hmac_key = _get_oauth_rate_limit_deps(request)
++    await enforce_oauth_rate_limit(
++        rate_limiter,
++        OAUTH_DEVICE_AUTHORIZE_IP,
++        client_ip,
++        session_hmac_key=session_hmac_key,
++    )
++
+     form = await _parse_request_payload(request)
+     client_id = str(form.get("client_id", ""))
+     resource = str(form.get("resource", ""))
+@@ -1540,6 +1593,15 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+     """Exchange authorization code or refresh token for ES256 JWT access token."""
+     _check_no_token_in_query(request)
+ 
++    client_ip = _resolve_oauth_client_ip(request)
++    rate_limiter, session_hmac_key = _get_oauth_rate_limit_deps(request)
++    await enforce_oauth_rate_limit(
++        rate_limiter,
++        OAUTH_TOKEN_IP,
++        client_ip,
++        session_hmac_key=session_hmac_key,
++    )
++
+     form = await _parse_request_payload(request)
+     eff_grant_type = str(form.get("grant_type", ""))
+     err_inv_client = "invalid_client"
+@@ -2036,20 +2098,17 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+         if matched_policy.allowed_cidrs:
+             import ipaddress  # noqa: PLC0415
+ 
+-            from kanban.security.client_ip import resolve_client_ip  # noqa: PLC0415
+-
+-            trusted_proxies = (
+-                os.environ.get("KANBAN_TRUSTED_PROXIES")
+-                or os.environ.get("KB_TRUSTED_PROXIES")
+-                or "127.0.0.1/32,::1/128"
+-            )
+-            client_ip = resolve_client_ip(request.scope, trusted_proxies=trusted_proxies)
+-            if not client_ip:
++            workload_client_ip = _resolve_oauth_client_ip(request)
++            if not workload_client_ip:
+                 err = "invalid_grant"
+                 desc = "Could not resolve client IP for policy CIDR enforcement"
+                 raise OAuth2Error(err, desc, 403)
+ 
+-            clean_ip = client_ip.split("/")[0] if "/" in client_ip else client_ip
++            clean_ip = (
++                workload_client_ip.split("/")[0]
++                if "/" in workload_client_ip
++                else workload_client_ip
++            )
+             try:
+                 ip_obj = ipaddress.ip_address(clean_ip)
+                 cidr_allowed = any(
+@@ -2062,7 +2121,8 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+             if not cidr_allowed:
+                 err = "invalid_grant"
+                 desc = (
+-                    f"Client IP {client_ip!r} is not permitted by workload policy CIDR restrictions"
++                    f"Client IP {workload_client_ip!r} is not permitted by workload policy "
++                    "CIDR restrictions"
+                 )
+                 raise OAuth2Error(err, desc, 403)
+ 
+@@ -2273,6 +2333,15 @@ async def oauth_revoke_endpoint(
+     """Revoke an access token or refresh token per RFC 7009."""
+     _check_no_token_in_query(request)
+ 
++    client_ip = _resolve_oauth_client_ip(request)
++    rate_limiter, session_hmac_key = _get_oauth_rate_limit_deps(request)
++    await enforce_oauth_rate_limit(
++        rate_limiter,
++        OAUTH_REVOKE_IP,
++        client_ip,
++        session_hmac_key=session_hmac_key,
++    )
++
+     form = await _parse_request_payload(request)
+     eff_token = str(form.get("token", ""))
+ 
+@@ -2971,7 +3040,13 @@ async def get_device_info(
+     user_code: Annotated[str, Query(description="User code in format XXXX-XXXX")],
+ ) -> JSONResponse:
+     """Retrieve metadata for a pending device authorization request."""
+-    client_ip = request.client.host if request.client else "unknown"
++    client_ip = _resolve_oauth_client_ip(request)
++    rate_limiter, session_hmac_key = _get_oauth_rate_limit_deps(request)
++    await enforce_device_rate_limit(
++        rate_limiter,
++        client_ip,
++        session_hmac_key=session_hmac_key,
++    )
+     info = await get_device_code_info(session, user_code, rate_limit_key=client_ip)
+     return JSONResponse(
+         {
+@@ -3007,6 +3082,13 @@ async def activate_device(
+     across all surfaces (agent, docs, admin). This prevents headless tokens from
+     self-approving persistent refresh grants without changing browser-based interaction.
+     """
++    client_ip = _resolve_oauth_client_ip(request)
++    rate_limiter, session_hmac_key = _get_oauth_rate_limit_deps(request)
++    await enforce_device_rate_limit(
++        rate_limiter,
++        client_ip,
++        session_hmac_key=session_hmac_key,
++    )
+     if (
+         caller.is_mcp_credential
+         or caller.session_id is None
+@@ -3021,7 +3103,6 @@ async def activate_device(
+                 "(RFC 8628 Section 3.3 / 5.4)."
+             ),
+         )
+-    client_ip = request.client.host if request.client else "unknown"
+     if body.approved:
+         code_row = await lookup_device_code_for_activation(session, body.user_code)
+         if (
+diff --git a/kanban/auth/ldap/router.py b/kanban/auth/ldap/router.py
+index 36c9ee240..c2e6d04cd 100644
+--- a/kanban/auth/ldap/router.py
++++ b/kanban/auth/ldap/router.py
+@@ -7,6 +7,7 @@ from __future__ import annotations
+ import json
+ import logging
+ import time
++import unicodedata
+ import uuid
+ from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, cast
+ 
+@@ -38,6 +39,7 @@ from kanban.auth.sessions.cookies import (
+     extract_session_cookie,
+ )
+ from kanban.logging import sanitize_log_arg
++from kanban.security.client_ip import resolve_client_ip
+ from kanban.security.envelope import SealedSecret, StaticKekProvider, open_card_secret
+ from kanban.security.keys import load_key_material
+ from kanban.security.ratelimit import AUTH_LOGIN_ACCOUNT, AUTH_LOGIN_IP
+@@ -48,7 +50,7 @@ if TYPE_CHECKING:
+ 
+     from database.session import RLSSessionFactory
+     from kanban.security.envelope import KekProvider
+-    from kanban.security.ratelimit.base import RateLimiter
++    from kanban.security.ratelimit.base import RateLimiter, RateLimitPolicy
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -121,6 +123,112 @@ def _raise_invalid_credentials() -> NoReturn:
+     )
+ 
+ 
++_SURROGATE_MIN = 0xD800
++_SURROGATE_MAX = 0xDFFF
++_ASCII_CTRL_MAX = 0x20
++_ASCII_DEL_ORD = 0x7F
++
++
++def _resolve_trusted_proxies_setting(request: Request) -> str | None:
++    """Return configured trusted_proxies from app.state.settings, or None to use env/defaults."""
++    settings = getattr(request.app.state, "settings", None)
++    if settings is not None:
++        raw = getattr(settings, "trusted_proxies", None)
++        if isinstance(raw, str) and raw.strip():
++            return raw
++    return None
++
++
++def _normalize_ldap_username(raw_username: str) -> str:
++    """Normalize LDAP username via NFKC + strip + casefold, rejecting surrogates and controls."""
++    for ch in raw_username:
++        code_pt = ord(ch)
++        if _SURROGATE_MIN <= code_pt <= _SURROGATE_MAX:
++            raise ProblemException(
++                code="INVALID_UTF8_SURROGATE",
++                status=400,
++                title="Invalid Username Encoding",
++                detail="Username contains forbidden UTF-16 lone surrogate character.",
++            )
++        if (
++            code_pt == 0
++            or code_pt < _ASCII_CTRL_MAX
++            or code_pt == _ASCII_DEL_ORD
++            or unicodedata.category(ch) == "Cc"
++        ):
++            raise ProblemException(
++                code="VALIDATION_ERROR",
++                status=400,
++                title="Invalid Username",
++                detail="Username contains forbidden control characters.",
++            )
++
++    normalized = unicodedata.normalize("NFKC", raw_username).strip().casefold()
++    if not normalized:
++        _raise_invalid_credentials()
++
++    for ch in normalized:
++        code_pt = ord(ch)
++        if (
++            code_pt == 0
++            or code_pt < _ASCII_CTRL_MAX
++            or code_pt == _ASCII_DEL_ORD
++            or unicodedata.category(ch) == "Cc"
++        ):
++            raise ProblemException(
++                code="VALIDATION_ERROR",
++                status=400,
++                title="Invalid Username",
++                detail="Username contains forbidden control characters.",
++            )
++    return normalized
++
++
++def _raise_rate_limit_unavailable() -> NoReturn:
++    """Raise 503 RATE_LIMIT_UNAVAILABLE when the rate-limit backend is missing or fails."""
++    raise ProblemException(
++        code="RATE_LIMIT_UNAVAILABLE",
++        status=503,
++        title="Rate Limiter Unavailable",
++        detail="Rate limiting backend is temporarily unavailable",
++    )
++
++
++async def _enforce_ldap_rate_limit(
++    rate_limiter: RateLimiter,
++    policy: RateLimitPolicy,
++    *parts: str,
++    session_hmac_key: bytes | None,
++) -> None:
++    """Atomically hit an LDAP rate-limit bucket, failing closed (503/429)."""
++    try:
++        bucket_key = make_key(policy, *parts, session_hmac_key=session_hmac_key)
++        decision = await rate_limiter.hit(policy, bucket_key)
++    except Exception as exc:
++        logger.warning(
++            "LDAP rate limit backend failure for %s; failing closed: %s",
++            policy.name,
++            type(exc).__name__,
++        )
++        raise ProblemException(
++            code="RATE_LIMIT_UNAVAILABLE",
++            status=503,
++            title="Rate Limiter Unavailable",
++            detail="Rate limiting backend is temporarily unavailable",
++        ) from exc
++
++    if not decision.allowed:
++        retry_s = decision.retry_after_seconds
++        raise ProblemException(
++            code="RATE_LIMITED",
++            status=429,
++            title="Too Many Requests",
++            detail=f"Rate limit exceeded. Retry after {retry_s} seconds.",
++            headers={"Retry-After": str(retry_s)},
++            retry_after_seconds=retry_s,
++        )
++
++
+ async def _handle_ldap_login(
+     slug: str,
+     payload: LdapLoginRequest,
+@@ -128,43 +236,34 @@ async def _handle_ldap_login(
+     session: AsyncSession,
+     service: LdapAuthService,
+ ) -> Response:
+-    """Handle LDAP authentication with rate limiting and timing equalization."""
+-    clean_username = payload.username.strip()
+-
+-    # Rate limiting enforcement
++    """Handle LDAP authentication with fail-closed rate limiting and timing equalization."""
+     rate_limiter: RateLimiter | None = getattr(request.app.state, "rate_limiter", None)
+-    client_ip = request.client.host if request.client else "127.0.0.1"
++    if rate_limiter is None:
++        logger.warning("Rate limiter is not configured on app.state; failing closed for LDAP login")
++        _raise_rate_limit_unavailable()
++
++    client_ip = resolve_client_ip(
++        request.scope,
++        trusted_proxies=_resolve_trusted_proxies_setting(request),
++    )
+ 
+     key_mat = getattr(request.app.state, "key_material", None)
+     session_hmac_key: bytes | None = key_mat.session_hmac_key if key_mat else None
+ 
+-    if rate_limiter is not None:
+-        ip_key = make_key(AUTH_LOGIN_IP, client_ip, session_hmac_key=session_hmac_key)
+-        ip_decision = await rate_limiter.hit(AUTH_LOGIN_IP, ip_key)
+-        if not ip_decision.allowed:
+-            retry_s = ip_decision.retry_after_seconds
+-            raise ProblemException(
+-                code="RATE_LIMITED",
+-                status=429,
+-                title="Too Many Requests",
+-                detail=f"Rate limit exceeded. Retry after {retry_s} seconds.",
+-                headers={"Retry-After": str(retry_s)},
+-                retry_after_seconds=retry_s,
+-            )
+-        acct_key = make_key(
+-            AUTH_LOGIN_ACCOUNT, slug, clean_username.lower(), session_hmac_key=session_hmac_key
+-        )
+-        acct_decision = await rate_limiter.hit(AUTH_LOGIN_ACCOUNT, acct_key)
+-        if not acct_decision.allowed:
+-            acct_retry_s = acct_decision.retry_after_seconds
+-            raise ProblemException(
+-                code="RATE_LIMITED",
+-                status=429,
+-                title="Too Many Requests",
+-                detail=f"Rate limit exceeded. Retry after {acct_retry_s} seconds.",
+-                headers={"Retry-After": str(acct_retry_s)},
+-                retry_after_seconds=acct_retry_s,
+-            )
++    await _enforce_ldap_rate_limit(
++        rate_limiter, AUTH_LOGIN_IP, client_ip, session_hmac_key=session_hmac_key
++    )
++
++    norm_username = _normalize_ldap_username(payload.username)
++    clean_username = payload.username.strip()
++
++    await _enforce_ldap_rate_limit(
++        rate_limiter,
++        AUTH_LOGIN_ACCOUNT,
++        slug,
++        norm_username,
++        session_hmac_key=session_hmac_key,
++    )
+ 
+     async with timing_floor(floor_ms=120.0):
+         # Reject empty password prior to network I/O
+diff --git a/kanban/oauth/device.py b/kanban/oauth/device.py
+index c87c60b25..08ef49058 100644
+--- a/kanban/oauth/device.py
++++ b/kanban/oauth/device.py
+@@ -7,7 +7,6 @@ from __future__ import annotations
+ import logging
+ import re
+ import secrets
+-import time
+ import uuid  # noqa: TC003  # Runtime import required for Pydantic / dataclass type annotations
+ from dataclasses import dataclass
+ from datetime import UTC, datetime, timedelta
+@@ -30,10 +29,13 @@ from kanban.oauth.server import (
+     parse_surface_from_resource,
+     verify_client_secret,
+ )
++from kanban.security.ratelimit.base import OAUTH_DEVICE_VERIFY_IP, make_key
+ 
+ if TYPE_CHECKING:
+     from sqlalchemy.ext.asyncio import AsyncSession
+ 
++    from kanban.security.ratelimit.base import RateLimitDecision, RateLimiter, RateLimitPolicy
++
+ _logger: Final[logging.Logger] = logging.getLogger(__name__)
+ 
+ # Base-20 consonant-safe alphabet (RFC 8628 section 6.1 recommendation)
+@@ -49,9 +51,6 @@ DEFAULT_POLL_INTERVAL_SECONDS: Final[int] = 5
+ MAX_INVALID_ATTEMPTS: Final[int] = 5
+ RATE_LIMIT_WINDOW_SECONDS: Final[int] = 300
+ 
+-# In-memory rate limiting tracking for invalid user code submissions: key -> timestamps
+-_failed_attempts: Final[dict[str, list[float]]] = {}
+-
+ 
+ def generate_device_code() -> str:
+     """Generate a high-entropy URL-safe device code."""
+@@ -73,30 +72,58 @@ def normalize_user_code(raw_code: str) -> str:
+     return raw_code.strip().upper()
+ 
+ 
+-def is_rate_limited(key: str) -> bool:
+-    """Check if the given IP/session key has exceeded 5 failed attempts in the last 300s."""
+-    now = time.time()
+-    attempts = _failed_attempts.setdefault(key, [])
+-    attempts[:] = [t for t in attempts if now - t < RATE_LIMIT_WINDOW_SECONDS]
+-    return len(attempts) >= MAX_INVALID_ATTEMPTS
+-
+-
+-def record_failed_attempt(key: str) -> None:
+-    """Record a failed user code attempt for brute-force defense."""
+-    now = time.time()
+-    attempts = _failed_attempts.setdefault(key, [])
+-    attempts[:] = [t for t in attempts if now - t < RATE_LIMIT_WINDOW_SECONDS]
+-    attempts.append(now)
+-
++def reset_rate_limits() -> None:
++    """Backward-compatibility no-op; device rate limits use atomic RateLimiter backends."""
+ 
+-def clear_failed_attempts(key: str) -> None:
+-    """Reset failed attempts upon successful code verification."""
+-    _failed_attempts.pop(key, None)
+ 
++async def enforce_device_rate_limit(
++    rate_limiter: RateLimiter | None,
++    rate_limit_key: str,
++    *,
++    policy: RateLimitPolicy = OAUTH_DEVICE_VERIFY_IP,
++    session_hmac_key: bytes | None = None,
++) -> RateLimitDecision:
++    """Atomically enforce device verification rate limit, failing closed on errors."""
++    if rate_limiter is None:
++        _logger.warning(
++            "Rate limiter is not configured; failing closed for policy %s",
++            policy.name,
++        )
++        raise ProblemException(
++            code="RATE_LIMIT_UNAVAILABLE",
++            status=503,
++            title="Rate Limiter Unavailable",
++            detail="Rate limiting backend is temporarily unavailable",
++        )
+ 
+-def reset_rate_limits() -> None:
+-    """Reset all rate limiting state (used for testing)."""
+-    _failed_attempts.clear()
++    try:
++        # CASCADING CONTRACT [CRYP-03]: Rate-limit keys derive via ratelimit/key HMAC subkey.
++        bucket_key = make_key(policy, rate_limit_key, session_hmac_key=session_hmac_key)
++        decision = await rate_limiter.hit(policy, bucket_key)
++    except Exception as exc:
++        _logger.warning(
++            "Device rate limit backend failure for policy %s; failing closed: %s",
++            policy.name,
++            type(exc).__name__,
++        )
++        raise ProblemException(
++            code="RATE_LIMIT_UNAVAILABLE",
++            status=503,
++            title="Rate Limiter Unavailable",
++            detail="Rate limiting backend is temporarily unavailable",
++        ) from exc
++
++    if not decision.allowed:
++        retry_s = max(1, decision.retry_after_seconds)
++        raise ProblemException(
++            code="RATE_LIMIT_EXCEEDED",
++            status=429,
++            title="Too Many Attempts",
++            detail=(f"Too many device code verification attempts. Retry after {retry_s} seconds."),
++            headers={"Retry-After": str(retry_s)},
++            retry_after_seconds=retry_s,
++        )
++    return decision
+ 
+ 
+ @dataclass(frozen=True, slots=True)
+@@ -594,20 +621,19 @@ async def get_device_code_info(
+     raw_user_code: str,
+     *,
+     rate_limit_key: str,
++    rate_limiter: RateLimiter | None = None,
++    session_hmac_key: bytes | None = None,
+ ) -> DeviceCodeInfo:
+     """Validate user code and retrieve metadata for the consent screen."""
+-    if is_rate_limited(rate_limit_key):
+-        msg = "Too many invalid code verification attempts. Please wait 5 minutes."
+-        raise ProblemException(
+-            code="RATE_LIMIT_EXCEEDED",
+-            status=429,
+-            title="Too Many Attempts",
+-            detail=msg,
++    if rate_limiter is not None:
++        await enforce_device_rate_limit(
++            rate_limiter,
++            rate_limit_key,
++            session_hmac_key=session_hmac_key,
+         )
+ 
+     norm_code = normalize_user_code(raw_user_code)
+     if not USER_CODE_PATTERN.match(norm_code):
+-        record_failed_attempt(rate_limit_key)
+         msg = "User code must match format XXXX-XXXX using consonant alphabet."
+         raise ProblemException(
+             code="INVALID_USER_CODE",
+@@ -632,7 +658,6 @@ async def get_device_code_info(
+             )
+         ).first()
+         if u_row is None:
+-            record_failed_attempt(rate_limit_key)
+             msg = "No device authorization request found for this code."
+             raise ProblemException(
+                 code="NOT_FOUND",
+@@ -662,7 +687,6 @@ async def get_device_code_info(
+         )
+         res_info = (await session.execute(stmt_info)).first()
+         if res_info is None:
+-            record_failed_attempt(rate_limit_key)
+             msg = "No device authorization request found for this code."
+             raise ProblemException(
+                 code="NOT_FOUND",
+@@ -763,20 +787,19 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
+     allowed_projects: list[uuid.UUID] | None,
+     rate_limit_key: str,
+     is_aal2: bool = False,
++    rate_limiter: RateLimiter | None = None,
++    session_hmac_key: bytes | None = None,
+ ) -> OAuthGrant | None:
+     """Process user consent decision on the /activate screen."""
+-    if is_rate_limited(rate_limit_key):
+-        msg = "Too many invalid code verification attempts. Please wait 5 minutes."
+-        raise ProblemException(
+-            code="RATE_LIMIT_EXCEEDED",
+-            status=429,
+-            title="Too Many Attempts",
+-            detail=msg,
++    if rate_limiter is not None:
++        await enforce_device_rate_limit(
++            rate_limiter,
++            rate_limit_key,
++            session_hmac_key=session_hmac_key,
+         )
+ 
+     norm_code = normalize_user_code(raw_user_code)
+     if not USER_CODE_PATTERN.match(norm_code):
+-        record_failed_attempt(rate_limit_key)
+         msg = "User code must match format XXXX-XXXX using consonant alphabet."
+         raise ProblemException(
+             code="INVALID_USER_CODE",
+@@ -803,7 +826,6 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
+             )
+         ).first()
+         if u_row is None:
+-            record_failed_attempt(rate_limit_key)
+             msg = "No device authorization request found for this code."
+             raise ProblemException(
+                 code="NOT_FOUND",
+@@ -842,7 +864,6 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
+         )
+         res = (await session.execute(stmt)).first()
+         if res is None:
+-            record_failed_attempt(rate_limit_key)
+             msg = "No device authorization request found for this code."
+             raise ProblemException(
+                 code="NOT_FOUND",
+@@ -876,8 +897,7 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
+             detail=msg,
+         )
+ 
+-    # Success: clear failed attempts
+-    clear_failed_attempts(rate_limit_key)
++    # Do NOT reset the IP rate-limit bucket on valid code lookup/submission.
+ 
+     if not approved:
+         code_record.status = "denied"
+diff --git a/kanban/oauth/server.py b/kanban/oauth/server.py
+index 8329e4b22..ade0c6b1f 100644
+--- a/kanban/oauth/server.py
++++ b/kanban/oauth/server.py
+@@ -34,6 +34,11 @@ if TYPE_CHECKING:
+     from sqlalchemy.ext.asyncio import AsyncSession
+     from starlette.requests import Request
+ 
++    from kanban.security.ratelimit.base import RateLimitDecision, RateLimiter, RateLimitPolicy
++
++from kanban.security.client_ip import _is_trusted, _parse_trusted_networks
++from kanban.security.ratelimit.base import OAUTH_REGISTER_IP, make_key
++
+ _logger: Final[logging.Logger] = logging.getLogger(__name__)
+ 
+ CODE_TTL_SECONDS: Final[int] = 300
+@@ -421,10 +426,8 @@ def validate_registration_redirect_uris(uris: list[str]) -> None:
+         )
+ 
+ 
+-def _is_trusted_proxy_peer(  # noqa: PLR0911
+-    request: Request, trusted_proxies: str | None = None
+-) -> bool:
+-    """Return True if request peer IP is in trusted_proxies (or synthetic test scope)."""
++def _is_trusted_proxy_peer(request: Request, trusted_proxies: str | None = None) -> bool:
++    """Return True if request peer IP is in trusted_proxies (rejecting wildcards and /0)."""
+     import ipaddress  # noqa: PLC0415
+ 
+     scope = getattr(request, "scope", None)
+@@ -433,7 +436,7 @@ def _is_trusted_proxy_peer(  # noqa: PLR0911
+     client = scope.get("client")
+     if not client:
+         return True
+-    peer_ip_str = str(client[0]).strip()
++    peer_ip_str = str(client[0]).strip().strip("[]")
+     if peer_ip_str in ("testclient", "localhost"):
+         return True
+     raw_proxies = (
+@@ -443,22 +446,16 @@ def _is_trusted_proxy_peer(  # noqa: PLR0911
+         or os.environ.get("KB_FORWARDED_ALLOW_IPS")
+         or "127.0.0.1/32,::1/128"
+     ).strip()
+-    if raw_proxies == "*":
+-        return True
++    trusted_nets = _parse_trusted_networks(raw_proxies)
++    if not trusted_nets:
++        return False
+     try:
+         peer_ip = ipaddress.ip_address(peer_ip_str)
+     except ValueError:
+         return False
+-    for token in raw_proxies.split(","):
+-        cand = token.strip()
+-        if not cand:
+-            continue
+-        try:
+-            if peer_ip in ipaddress.ip_network(cand, strict=False):
+-                return True
+-        except ValueError:
+-            continue
+-    return False
++    if isinstance(peer_ip, ipaddress.IPv6Address) and peer_ip.ipv4_mapped is not None:
++        peer_ip = peer_ip.ipv4_mapped
++    return _is_trusted(peer_ip, trusted_nets)
+ 
+ 
+ def _extract_request_origin_candidate(
+@@ -623,43 +620,98 @@ def parse_surface_from_resource(resource: str, base_url: str | None = None) -> s
+     return surface
+ 
+ 
++async def enforce_oauth_rate_limit(
++    rate_limiter: RateLimiter | None,
++    policy: RateLimitPolicy,
++    client_ip: str,
++    *,
++    session_hmac_key: bytes | None = None,
++) -> RateLimitDecision:
++    """Atomically enforce an OAuth RateLimitPolicy, failing closed on missing/errored backend."""
++    err_unavail = "temporarily_unavailable"
++    desc_unavail = "Rate limiting backend is temporarily unavailable."
++    if rate_limiter is None:
++        _logger.warning(
++            "Rate limiter is not configured; failing closed for policy %s",
++            policy.name,
++        )
++        raise OAuth2Error(err_unavail, desc_unavail, 503)
++
++    try:
++        # CASCADING CONTRACT [CRYP-03]: Rate-limit keys derive via ratelimit/key HMAC subkey.
++        bucket_key = make_key(policy, client_ip, session_hmac_key=session_hmac_key)
++        decision = await rate_limiter.hit(policy, bucket_key)
++    except Exception as exc:
++        _logger.warning(
++            "OAuth rate limit backend failure for policy %s; failing closed: %s",
++            policy.name,
++            type(exc).__name__,
++        )
++        raise OAuth2Error(err_unavail, desc_unavail, 503) from exc
++
++    if not decision.allowed:
++        retry_s = max(1, decision.retry_after_seconds)
++        err_limited = "rate_limit_exceeded"
++        desc_limited = f"Rate limit exceeded for this IP. Retry after {retry_s} seconds."
++        raise OAuth2Error(
++            err_limited,
++            desc_limited,
++            429,
++            headers={"Retry-After": str(retry_s)},
++        )
++    return decision
++
++
++async def enforce_registration_rate_limit(
++    rate_limiter: RateLimiter | None,
++    client_ip: str,
++    *,
++    session_hmac_key: bytes | None = None,
++) -> RateLimitDecision:
++    """Atomically enforce dynamic client registration IP rate limit (fail-closed)."""
++    return await enforce_oauth_rate_limit(
++        rate_limiter,
++        OAUTH_REGISTER_IP,
++        client_ip,
++        session_hmac_key=session_hmac_key,
++    )
++
++
+ class RegistrationRateLimiter:
+-    """In-memory rate limiter for dynamic client registration (100/IP/hr)."""
++    """Atomic RateLimiter-backed dynamic client registration limiter (no in-memory dict)."""
+ 
+     def __init__(
+         self,
+-        limit: int = MAX_REGISTRATIONS_PER_IP_HOUR,
+-        window_s: float = 3600.0,
++        rate_limiter: RateLimiter | None = None,
++        policy: RateLimitPolicy = OAUTH_REGISTER_IP,
++        *,
++        session_hmac_key: bytes | None = None,
+     ) -> None:
+-        """Initialize registration sliding window rate limiter."""
+-        self._limit = limit
+-        self._window_s = window_s
+-        self._history: dict[str, list[float]] = {}
+-
+-    def check(self, ip: str) -> bool:
+-        """Check if inbound client IP is within registration rate budget."""
+-        now = time.time()
+-        cutoff = now - self._window_s
+-        timestamps = self._history.setdefault(ip, [])
+-        self._history[ip] = [t for t in timestamps if t > cutoff]
+-        if len(self._history[ip]) >= self._limit:
+-            return False
+-        self._history[ip].append(now)
+-        return True
+-
+-
+-_registration_limiter = RegistrationRateLimiter()
++        """Initialize registration rate limiter backed by an atomic RateLimiter."""
++        self._rate_limiter = rate_limiter
++        self._policy = policy
++        self._session_hmac_key = session_hmac_key
++
++    async def check(self, ip: str) -> RateLimitDecision:
++        """Atomically record and check an inbound client IP against the configured policy."""
++        return await enforce_oauth_rate_limit(
++            self._rate_limiter,
++            self._policy,
++            ip,
++            session_hmac_key=self._session_hmac_key,
++        )
+ 
+ 
+ def check_registration_rate_limit(ip: str) -> None:
+-    """Check IP registration rate limit or raise 429."""
+-    if not _registration_limiter.check(ip):
+-        err = "rate_limit_exceeded"
+-        raise OAuth2Error(
+-            err,
+-            "Registration rate limit exceeded for this IP. Retry in 1 hour.",
+-            429,
+-        )
++    """Legacy synchronous entrypoint fails closed; callers must use async RateLimiter backend."""
++    del ip
++    err = "temporarily_unavailable"
++    raise OAuth2Error(
++        err,
++        "Synchronous in-memory registration rate limiter is disabled; "
++        "use enforce_registration_rate_limit with an atomic RateLimiter backend.",
++        503,
++    )
+ 
+ 
+ async def revoke_grant_family(
+diff --git a/kanban/security/client_ip.py b/kanban/security/client_ip.py
+index 826e64927..fe7e1cccf 100644
+--- a/kanban/security/client_ip.py
++++ b/kanban/security/client_ip.py
+@@ -8,6 +8,7 @@ fallback, missing client scope fail-open defaults, and IPv6 subnet rotation.
+ from __future__ import annotations
+ 
+ import ipaddress
++import logging
+ import os
+ from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
+ from typing import TYPE_CHECKING, Any, Final
+@@ -20,6 +21,12 @@ if TYPE_CHECKING:
+     from kanban.settings import Settings
+ 
+ _UNKNOWN_CLIENT_IP: Final[str] = "unknown"
++_logger: Final[logging.Logger] = logging.getLogger(__name__)
++
++
++def _is_overbroad_network(network: IPv4Network | IPv6Network) -> bool:
++    """Return True for /0 networks (0.0.0.0/0, ::/0) that would trust every peer."""
++    return network.prefixlen == 0
+ 
+ 
+ def _get_raw_trusted_proxies(
+@@ -56,15 +63,25 @@ def _parse_trusted_networks(
+     parsed_list: list[IPv4Network | IPv6Network] = []
+     for item in entries:
+         if isinstance(item, (IPv4Network, IPv6Network)):
++            if _is_overbroad_network(item):
++                _logger.warning("Ignoring overbroad trusted proxy CIDR %s", item)
++                continue
+             parsed_list.append(item)
+             continue
+         token = item.strip()
+         if not token:
+             continue
++        if "*" in token:
++            _logger.warning("Ignoring wildcard trusted proxy entry %r", token)
++            continue
+         try:
+-            parsed_list.append(ipaddress.ip_network(token, strict=False))
++            net = ipaddress.ip_network(token, strict=False)
+         except ValueError:
+             continue
++        if _is_overbroad_network(net):
++            _logger.warning("Ignoring overbroad trusted proxy CIDR %s", net)
++            continue
++        parsed_list.append(net)
+     return tuple(parsed_list)
+ 
+ 
+diff --git a/kanban/security/ratelimit/base.py b/kanban/security/ratelimit/base.py
+index 894681faa..ee78e55fc 100644
+--- a/kanban/security/ratelimit/base.py
++++ b/kanban/security/ratelimit/base.py
+@@ -140,3 +140,39 @@ def make_key(
+     subkey = derive_subkey(root_key, "ratelimit/key")
+     payload = b"".join(_frame_part(item) for item in (policy.name, *parts))
+     return hmac.new(subkey, payload, hashlib.sha256).digest()
++
++
++OAUTH_REGISTER_IP = RateLimitPolicy(
++    name="oauth_register_ip",
++    limit=100,
++    window_seconds=3600,
++    fail_mode="closed",
++)
++
++OAUTH_DEVICE_AUTHORIZE_IP = RateLimitPolicy(
++    name="oauth_device_authorize_ip",
++    limit=30,
++    window_seconds=300,
++    fail_mode="closed",
++)
++
++OAUTH_DEVICE_VERIFY_IP = RateLimitPolicy(
++    name="oauth_device_verify_ip",
++    limit=5,
++    window_seconds=300,
++    fail_mode="closed",
++)
++
++OAUTH_TOKEN_IP = RateLimitPolicy(
++    name="oauth_token_ip",
++    limit=120,
++    window_seconds=60,
++    fail_mode="closed",
++)
++
++OAUTH_REVOKE_IP = RateLimitPolicy(
++    name="oauth_revoke_ip",
++    limit=60,
++    window_seconds=60,
++    fail_mode="closed",
++)
+diff --git a/kanban/security/ratelimit/valkey.py b/kanban/security/ratelimit/valkey.py
+index 5cf4da3d7..729a53302 100644
+--- a/kanban/security/ratelimit/valkey.py
++++ b/kanban/security/ratelimit/valkey.py
+@@ -424,13 +424,41 @@ class ValkeyRateLimiter:
+         curr_key, prev_key, _next_key = self.build_window_keys(policy, key, window_idx)
+ 
+         args: list[Any] = [str(policy.limit), str(policy.window_seconds), f"{now_sec:.6f}"]
+-        res: Sequence[int] = await self._client.eval(
+-            SLIDING_WINDOW_LUA, 2, curr_key, prev_key, *args
+-        )
++        try:
++            res: Sequence[int] = await self._client.eval(
++                SLIDING_WINDOW_LUA, 2, curr_key, prev_key, *args
++            )
++        except ValkeyClientError:
++            raise
++        except Exception as exc:
++            if policy.fail_mode == "closed":
++                msg = (
++                    f"Valkey rate limit backend failure for policy {policy.name!r}: "
++                    f"{type(exc).__name__}"
++                )
++                raise ValkeyClientError(msg) from exc
++            raise
++
++        if not isinstance(res, (list, tuple)) or len(res) < _EVAL_RESULT_MIN_LEN:
++            actual = len(res) if isinstance(res, (list, tuple)) else type(res).__name__
++            msg = (
++                f"Unexpected EVAL response from Valkey for policy {policy.name!r}: "
++                f"expected at least {_EVAL_RESULT_MIN_LEN} items, got {actual}"
++            )
++            raise ValkeyClientError(msg)
++
++        try:
++            allowed = bool(int(res[0]))
++            remaining = max(0, int(res[1]))
++            retry_after = max(0, int(res[2]))
++        except (TypeError, ValueError) as exc:
++            msg = f"Malformed integer values in Valkey EVAL response for policy {policy.name!r}"
++            raise ValkeyClientError(msg) from exc
++
+         return RateLimitDecision(
+-            allowed=bool(res[0]),
+-            remaining=int(res[1]),
+-            retry_after_seconds=int(res[2]),
++            allowed=allowed,
++            remaining=remaining,
++            retry_after_seconds=retry_after,
+         )
+ 
+     async def reset(
+diff --git a/kanban/tests/api/test_sec_auth_015.py b/kanban/tests/api/test_sec_auth_015.py
+index 7b0aa6ed6..b9f6f4879 100644
+--- a/kanban/tests/api/test_sec_auth_015.py
++++ b/kanban/tests/api/test_sec_auth_015.py
+@@ -104,9 +104,22 @@ from kanban.oauth.server import (
+     hash_client_secret,
+     hash_token,
+ )
++from kanban.security.ratelimit.valkey import ValkeyRateLimiter
++from kanban.tests.security.fakes import FakeValkey
+ from kanban.tests.security.helpers import create_workspace
+ 
+ 
++def _rl_app() -> MagicMock:
++    """Return a mock FastAPI app carrying an isolated FakeValkey rate limiter."""
++    return MagicMock(
++        state=MagicMock(
++            rate_limiter=ValkeyRateLimiter(FakeValkey()),
++            key_material=MagicMock(session_hmac_key=b"s" * 32),
++            settings=MagicMock(trusted_proxies=""),
++        )
++    )
++
++
+ def _bind_dev_csrf(api_env: ApiEnv, sid: uuid.UUID) -> None:
+     csrf = generate_csrf_token(sid, b"\x00" * 32)
+     api_env.client.headers[CSRF_HEADER_NAME] = csrf
+@@ -1618,6 +1631,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
+             "type": "http",
+             "method": "POST",
+             "path": "/oauth/authorize",
++            "app": _rl_app(),
+             "client": ("10.1.2.3", 1234),
+             "query_string": b"",
+             "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
+@@ -1759,6 +1773,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
+                 "type": "http",
+                 "method": "POST",
+                 "path": "/oauth/token",
++                "app": _rl_app(),
+                 "query_string": b"",
+                 "headers": [
+                     (b"content-type", b"application/x-www-form-urlencoded"),
+@@ -1776,6 +1791,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
+             "type": "http",
+             "method": "POST",
+             "path": "/oauth/token",
++            "app": _rl_app(),
+             "query_string": b"",
+             "headers": [
+                 (b"content-type", b"application/x-www-form-urlencoded"),
+@@ -1793,6 +1809,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
+             "type": "http",
+             "method": "POST",
+             "path": "/oauth/token",
++            "app": _rl_app(),
+             "query_string": b"",
+             "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
+         }
+@@ -1849,6 +1866,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
+             "type": "http",
+             "method": "POST",
+             "path": "/oauth/revoke",
++            "app": _rl_app(),
+             "query_string": b"",
+             "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
+         }
+@@ -1860,6 +1878,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
+     ):
+         req_rev.body = AsyncMock(return_value=rev_body)  # type: ignore[method-assign]
+         sess_rev = AsyncMock()
++        sess_rev.add = MagicMock()
+         res_rev_none = MagicMock()
+         res_rev_none.scalar_one_or_none.return_value = None
+         sess_rev.execute.return_value = res_rev_none
+@@ -1876,6 +1895,7 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
+             "type": "http",
+             "method": "POST",
+             "path": "/oauth/token",
++            "app": _rl_app(),
+             "client": ("127.0.0.1", 8080),
+             "query_string": b"",
+             "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
+@@ -2041,6 +2061,7 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
+             "type": "http",
+             "method": "POST",
+             "path": "/oauth/revoke",
++            "app": _rl_app(),
+             "query_string": b"",
+             "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
+         }
+@@ -2053,6 +2074,7 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
+     mock_nested.__aenter__ = AsyncMock(return_value=None)
+     mock_nested.__aexit__ = AsyncMock(return_value=None)
+     sess_adm = AsyncMock()
++    sess_adm.info = {}
+     sess_adm.begin_nested = MagicMock(return_value=mock_nested)
+     res_grant_hit = MagicMock()
+     res_grant_hit.scalar_one_or_none.return_value = MagicMock(
+diff --git a/kanban/tests/auth/test_ldap_ratelimit.py b/kanban/tests/auth/test_ldap_ratelimit.py
+new file mode 100644
+index 000000000..be307d0d7
+--- /dev/null
++++ b/kanban/tests/auth/test_ldap_ratelimit.py
+@@ -0,0 +1,330 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Unit and integration tests for LDAP proxy-aware IP and fail-closed rate limits (KAN-962)."""
++
++from __future__ import annotations
++
++import asyncio
++import ipaddress
++from types import SimpleNamespace
++from typing import TYPE_CHECKING, Any, cast
++from unittest.mock import AsyncMock, MagicMock
++
++import httpx
++import pytest
++from fastapi import FastAPI
++
++from kanban.api.problems import ProblemException, problem_exception_handler
++from kanban.auth.ldap.router import (
++    _normalize_ldap_username,
++    get_auth_session,
++    get_ldap_service,
++)
++from kanban.auth.ldap.router import (
++    router as auth_ldap_router,
++)
++from kanban.security.client_ip import _parse_trusted_networks, resolve_client_ip
++from kanban.security.ratelimit import AUTH_LOGIN_ACCOUNT, AUTH_LOGIN_IP
++from kanban.security.ratelimit.base import RateLimitDecision, RateLimiter, RateLimitPolicy, make_key
++from kanban.security.ratelimit.valkey import ValkeyClientError, ValkeyRateLimiter
++from kanban.tests.security.fakes import FakeValkey
++
++if TYPE_CHECKING:
++    from collections.abc import AsyncIterator, Sequence
++
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++_HMAC_KEY = b"h" * 32
++
++
++class _RecordingValkey(FakeValkey):
++    """FakeValkey tracking observed key hashes for CRYP-03 verification."""
++
++    def __init__(self) -> None:
++        super().__init__()
++        self.observed_keys: list[str] = []
++
++    async def eval(self, script: str, numkeys: int, *args: object) -> list[int]:
++        if numkeys >= 1:
++            self.observed_keys.append(str(args[0]))
++        return await super().eval(script, numkeys, *args)
++
++
++class _BrokenValkey:
++    """Valkey double raising connection errors or returning malformed Lua replies."""
++
++    def __init__(self, *, exc: Exception | None = None, reply: object = None) -> None:
++        self._exc = exc
++        self._reply = reply
++
++    async def eval(self, script: str, numkeys: int, *args: object) -> list[int]:
++        del script, numkeys, args
++        if self._exc is not None:
++            raise self._exc
++        return cast("list[int]", self._reply)
++
++
++def _build_ldap_app(
++    *,
++    rate_limiter: RateLimiter | None,
++    trusted_proxies: str = "",
++) -> FastAPI:
++    app = FastAPI()
++    app.add_exception_handler(ProblemException, cast("Any", problem_exception_handler))
++    app.include_router(auth_ldap_router, prefix="/api/v1")
++    app.state.rate_limiter = rate_limiter
++    app.state.key_material = SimpleNamespace(session_hmac_key=_HMAC_KEY)
++    app.state.settings = SimpleNamespace(trusted_proxies=trusted_proxies)
++
++    fake_session = AsyncMock()
++    mock_result = MagicMock()
++    mock_result.scalars.return_value.first.return_value = None
++    fake_session.execute.return_value = mock_result
++
++    async def _override_session() -> AsyncIterator[AsyncSession]:
++        yield cast("AsyncSession", fake_session)
++
++    mock_service = AsyncMock()
++
++    async def _override_service() -> AsyncMock:
++        return mock_service
++
++    app.dependency_overrides[get_auth_session] = _override_session
++    app.dependency_overrides[get_ldap_service] = _override_service
++    return app
++
++
++def _make_client_app(
++    app: FastAPI,
++    *,
++    peer_ip: str,
++) -> httpx.AsyncClient:
++    transport = httpx.ASGITransport(app=app, client=(peer_ip, 44444))
++    return httpx.AsyncClient(transport=transport, base_url="https://testserver")
++
++
++def test_parse_trusted_networks_rejects_wildcards_and_zero_prefix() -> None:
++    """Reject *, partial wildcards, 0.0.0.0/0, ::/0, and /0 network objects."""
++    assert _parse_trusted_networks("*") == ()
++    assert _parse_trusted_networks("0.0.0.0/0") == ()
++    assert _parse_trusted_networks("::/0") == ()
++    assert _parse_trusted_networks("1.2.3.4/0") == ()
++    assert _parse_trusted_networks("10.*") == ()
++    assert _parse_trusted_networks([ipaddress.IPv4Network("0.0.0.0/0")]) == ()
++    assert _parse_trusted_networks([ipaddress.IPv6Network("::/0")]) == ()
++
++    mixed = _parse_trusted_networks("*, 0.0.0.0/0, ::/0, 10.0.0.0/8, 127.0.0.1/32")
++    assert mixed == (
++        ipaddress.IPv4Network("10.0.0.0/8"),
++        ipaddress.IPv4Network("127.0.0.1/32"),
++    )
++
++    spoof_scope = {
++        "type": "http",
++        "client": ("203.0.113.50", 12345),
++        "headers": [(b"x-forwarded-for", b"198.51.100.7")],
++    }
++    assert resolve_client_ip(spoof_scope, trusted_proxies="*") == "203.0.113.50"
++    assert resolve_client_ip(spoof_scope, trusted_proxies="0.0.0.0/0") == "203.0.113.50"
++    assert resolve_client_ip(spoof_scope, trusted_proxies="::/0") == "203.0.113.50"
++
++
++def test_normalize_ldap_username_nfkc_and_hostile_chars() -> None:
++    """NFKC + strip + casefold collapses variants and rejects surrogates and controls."""
++    assert _normalize_ldap_username("  Alice  ") == "alice"
++    assert _normalize_ldap_username("\uff21\uff4c\uff49\uff43\uff45") == "alice"
++    assert _normalize_ldap_username("\ufb01lter") == "filter"
++    assert _normalize_ldap_username("Stra\u00dfe") == "strasse"
++
++    for bad_surr in ("\ud800", "alice\udfff", "\ud83d"):
++        with pytest.raises(ProblemException) as exc:
++            _normalize_ldap_username(bad_surr)
++        assert exc.value.status == 400
++        assert exc.value.code == "INVALID_UTF8_SURROGATE"
++
++    for bad_ctrl in ("alice\x00", "alice\n", "alice\r", "\x07alice", "alice\x7f", "a\x1fb"):
++        with pytest.raises(ProblemException) as exc:
++            _normalize_ldap_username(bad_ctrl)
++        assert exc.value.status == 400
++        assert exc.value.code == "VALIDATION_ERROR"
++
++    with pytest.raises(ProblemException) as exc_empty:
++        _normalize_ldap_username("  \u3000  ")
++    assert exc_empty.value.status == 401
++    assert exc_empty.value.code == "INVALID_CREDENTIALS"
++
++
++@pytest.mark.asyncio
++async def test_ldap_trusted_proxy_and_spoofed_xff_rejection() -> None:
++    """Trusted proxy XFF selects distinct IP buckets; untrusted peers cannot spoof XFF."""
++    fake_vk = _RecordingValkey()
++    limiter = ValkeyRateLimiter(fake_vk)
++    app = _build_ldap_app(rate_limiter=limiter, trusted_proxies="10.0.0.0/8")
++
++    # 1. Untrusted peer cannot evade AUTH_LOGIN_IP (20/900s) by rotating X-Forwarded-For
++    async with _make_client_app(app, peer_ip="203.0.113.9") as client:
++        for i in range(20):
++            resp = await client.post(
++                "/api/v1/auth/ldap/corp/login",
++                json={"username": f"user{i}", "password": "wrong"},
++                headers={"X-Forwarded-For": f"198.51.100.{i}"},
++            )
++            assert resp.status_code == 401
++        blocked = await client.post(
++            "/api/v1/auth/ldap/corp/login",
++            json={"username": "user99", "password": "wrong"},
++            headers={"X-Forwarded-For": "198.51.100.99"},
++        )
++        assert blocked.status_code == 429
++        assert blocked.json()["code"] == "RATE_LIMITED"
++        assert "Retry-After" in blocked.headers
++
++    # 2. Trusted proxy extracts real client IP (separate clients get separate buckets)
++    async with _make_client_app(app, peer_ip="10.1.2.3") as client:
++        resp_a = await client.post(
++            "/api/v1/auth/ldap/corp/login",
++            json={"username": "real_a", "password": "wrong"},
++            headers={"X-Forwarded-For": "192.0.2.10, 10.1.2.4"},
++        )
++        assert resp_a.status_code == 401
++
++        expected_a = make_key(AUTH_LOGIN_IP, "192.0.2.10", session_hmac_key=_HMAC_KEY).hex()
++        assert any(expected_a in k for k in fake_vk.observed_keys)
++        assert all("192.0.2.10" not in k for k in fake_vk.observed_keys)
++        assert all("real_a" not in k for k in fake_vk.observed_keys)
++
++
++@pytest.mark.asyncio
++async def test_ldap_nfkc_bucket_equivalence_and_alias_route() -> None:
++    """NFKC/case variants share one AUTH_LOGIN_ACCOUNT HMAC bucket across both routes."""
++    fake_vk = _RecordingValkey()
++    limiter = ValkeyRateLimiter(fake_vk)
++    app = _build_ldap_app(rate_limiter=limiter, trusted_proxies="10.0.0.0/8")
++
++    variants = [
++        "alice",
++        "Alice",
++        "\uff21\uff4c\uff49\uff43\uff45",
++        "  ALICE  ",
++        "\uff41\uff4c\uff49\uff43\uff45",
++    ]
++    async with _make_client_app(app, peer_ip="10.0.0.1") as client:
++        for idx, name in enumerate(variants):
++            route = (
++                "/api/v1/auth/ldap/corp/login"
++                if idx % 2 == 0
++                else "/api/v1/auth/cards/corp/ldap-login"
++            )
++            resp = await client.post(
++                route,
++                json={"username": name, "password": "wrong"},
++                headers={"X-Forwarded-For": f"198.51.100.{idx + 1}"},
++            )
++            assert resp.status_code == 401
++
++        resp6 = await client.post(
++            "/api/v1/auth/ldap/corp/login",
++            json={"username": "\uff21\uff2c\uff29\uff23\uff25", "password": "wrong"},
++            headers={"X-Forwarded-For": "198.51.100.200"},
++        )
++        assert resp6.status_code == 429
++        assert resp6.json()["code"] == "RATE_LIMITED"
++
++    expected_acct = make_key(AUTH_LOGIN_ACCOUNT, "corp", "alice", session_hmac_key=_HMAC_KEY).hex()
++    assert any(expected_acct in k for k in fake_vk.observed_keys)
++
++
++@pytest.mark.asyncio
++async def test_ldap_missing_limiter_and_valkey_outage_fail_closed() -> None:
++    """Missing app.state.rate_limiter, backend errors, and short Lua replies fail closed 503."""
++    # 1. Missing rate limiter
++    app_none = _build_ldap_app(rate_limiter=None)
++    async with _make_client_app(app_none, peer_ip="198.51.100.1") as client:
++        resp = await client.post(
++            "/api/v1/auth/ldap/corp/login",
++            json={"username": "alice", "password": "pwd"},
++        )
++        assert resp.status_code == 503
++        assert resp.json()["code"] == "RATE_LIMIT_UNAVAILABLE"
++
++    # 2. Valkey connection failure
++    app_err = _build_ldap_app(
++        rate_limiter=ValkeyRateLimiter(_BrokenValkey(exc=ConnectionError("down")))
++    )
++    async with _make_client_app(app_err, peer_ip="198.51.100.1") as client:
++        resp = await client.post(
++            "/api/v1/auth/ldap/corp/login",
++            json={"username": "alice", "password": "pwd"},
++        )
++        assert resp.status_code == 503
++        assert resp.json()["code"] == "RATE_LIMIT_UNAVAILABLE"
++
++    # 3. Short / malformed Lua replies
++    bad_replies: Sequence[object] = [[], [1], [1, 2], None, ["bad", 0, 0]]
++    for bad in bad_replies:
++        vk_lim = ValkeyRateLimiter(_BrokenValkey(reply=bad))
++        bad_key = make_key(AUTH_LOGIN_IP, "1.2.3.4", session_hmac_key=_HMAC_KEY)
++        with pytest.raises(ValkeyClientError):
++            await vk_lim.hit(AUTH_LOGIN_IP, bad_key)
++
++        app_short = _build_ldap_app(rate_limiter=vk_lim)
++        async with _make_client_app(app_short, peer_ip="198.51.100.1") as client:
++            resp = await client.post(
++                "/api/v1/auth/ldap/corp/login",
++                json={"username": "alice", "password": "pwd"},
++            )
++            assert resp.status_code == 503
++            assert resp.json()["code"] == "RATE_LIMIT_UNAVAILABLE"
++
++
++@pytest.mark.asyncio
++async def test_ldap_hostile_username_rejected_with_400() -> None:
++    """Lone surrogates and control chars return 400 on LDAP login."""
++    limiter = ValkeyRateLimiter(FakeValkey())
++    app = _build_ldap_app(rate_limiter=limiter)
++    async with _make_client_app(app, peer_ip="198.51.100.1") as client:
++        r_ctrl = await client.post(
++            "/api/v1/auth/ldap/corp/login",
++            json={"username": "alice\x00bob", "password": "pwd"},
++        )
++        assert r_ctrl.status_code == 400
++        assert r_ctrl.json()["code"] == "VALIDATION_ERROR"
++
++
++@pytest.mark.asyncio
++async def test_ldap_concurrent_async_burst_atomicity() -> None:
++    """Concurrent burst across NFKC variants permits strictly 5 requests and blocks 15 with 429."""
++    fake_vk = FakeValkey()
++    limiter = ValkeyRateLimiter(fake_vk)
++    app = _build_ldap_app(rate_limiter=limiter, trusted_proxies="10.0.0.0/8")
++
++    variants = ["alice", "Alice", "\uff21\uff4c\uff49\uff43\uff45", "ALICE"]
++    async with _make_client_app(app, peer_ip="10.0.0.5") as client:
++        tasks = [
++            client.post(
++                "/api/v1/auth/ldap/corp/login",
++                json={"username": variants[i % len(variants)], "password": "wrong"},
++                headers={"X-Forwarded-For": f"198.51.100.{i + 1}"},
++            )
++            for i in range(20)
++        ]
++        responses = await asyncio.gather(*tasks)
++
++    statuses = [r.status_code for r in responses]
++    assert statuses.count(401) == 5
++    assert statuses.count(429) == 15
++
++
++@pytest.mark.asyncio
++async def test_valkey_fail_open_preserves_backend_exception() -> None:
++    """fail_mode='open' propagates raw backend exception for decorator handling."""
++    policy = RateLimitPolicy(name="vk_open_test", limit=5, window_seconds=60, fail_mode="open")
++    limiter = ValkeyRateLimiter(_BrokenValkey(exc=RuntimeError("boom")))
++    with pytest.raises(RuntimeError, match="boom"):
++        await limiter.hit(policy, make_key(policy, "x", session_hmac_key=_HMAC_KEY))
++
++    # Sanity check direct RateLimitDecision type
++    vk_ok = ValkeyRateLimiter(FakeValkey())
++    dec = await vk_ok.hit(policy, make_key(policy, "x", session_hmac_key=_HMAC_KEY))
++    assert isinstance(dec, RateLimitDecision)
++    assert dec.allowed is True
+diff --git a/kanban/tests/auth/test_ldap_tls_and_bind.py b/kanban/tests/auth/test_ldap_tls_and_bind.py
+index dc32ce16f..e0e3b28ac 100644
+--- a/kanban/tests/auth/test_ldap_tls_and_bind.py
++++ b/kanban/tests/auth/test_ldap_tls_and_bind.py
+@@ -1024,6 +1024,7 @@ async def test_ldap_alias_endpoint(
+         app.include_router(auth_ldap_router, prefix="/api/v1")
+         app.state.key_material = key_material
+         app.state.kek_provider = kek_provider
++        app.state.rate_limiter = InMemoryRateLimiter()
+         app.state.ldap_unix_socket_path = server.sock_path
+ 
+         async def override_session() -> AsyncIterator[AsyncSession]:
+@@ -1682,8 +1683,13 @@ async def test_extra_coverage_for_client_router_ber(
+         )
+         assert r_ip.status_code == 429
+ 
+-        # Whitespace password rejected with 401
+-        app.state.rate_limiter = None
++        # Whitespace password rejected with 401 (with an allow-all rate limiter)
++        class AllowAllRateLimiter:
++            async def hit(self, policy: RateLimitPolicy, key: bytes) -> RateLimitDecision:
++                del policy, key
++                return RateLimitDecision(allowed=True, remaining=10, retry_after_seconds=0)
++
++        app.state.rate_limiter = AllowAllRateLimiter()
+         r_empty_pwd = await client_http.post(
+             "/api/v1/auth/ldap/ldap-router-cov/login",
+             json={"username": "alice", "password": "   "},
+@@ -2035,6 +2041,7 @@ async def test_b5_session_issuance_and_csrf_cookie(
+         app.include_router(auth_ldap_router, prefix="/api/v1")
+         app.state.key_material = key_material
+         app.state.kek_provider = kek_provider
++        app.state.rate_limiter = InMemoryRateLimiter()
+         app.state.ldap_unix_socket_path = server.sock_path
+         app.state.session_service = SessionService(key_material.session_hmac_key)
+ 
+@@ -2109,6 +2116,7 @@ async def test_ui_b3_csrf_protection_with_csrf_middleware(
+         app.add_middleware(CsrfMiddleware, session_hmac_key=key_material.session_hmac_key)
+         app.state.key_material = key_material
+         app.state.kek_provider = kek_provider
++        app.state.rate_limiter = InMemoryRateLimiter()
+         app.state.ldap_unix_socket_path = server.sock_path
+ 
+         async def override_session() -> AsyncIterator[AsyncSession]:
+@@ -2189,6 +2197,7 @@ async def test_ui_b2_byte_identical_401_responses(
+         app.include_router(auth_ldap_router, prefix="/api/v1")
+         app.state.key_material = key_material
+         app.state.kek_provider = kek_provider
++        app.state.rate_limiter = InMemoryRateLimiter()
+         app.state.ldap_unix_socket_path = server.sock_path
+ 
+         async def override_session() -> AsyncIterator[AsyncSession]:
+diff --git a/kanban/tests/oauth/test_device_flow.py b/kanban/tests/oauth/test_device_flow.py
+index c2e1c9fa1..4fdbd54c9 100644
+--- a/kanban/tests/oauth/test_device_flow.py
++++ b/kanban/tests/oauth/test_device_flow.py
+@@ -27,19 +27,20 @@ from kanban.oauth.device import (
+     BASE20_ALPHABET,
+     USER_CODE_PATTERN,
+     activate_device_code,
+-    clear_failed_attempts,
+     create_device_authorization,
++    enforce_device_rate_limit,
+     generate_user_code,
+     get_device_code_info,
+-    is_rate_limited,
+     normalize_user_code,
+     poll_device_code,
+-    record_failed_attempt,
+     reset_rate_limits,
+ )
+ from kanban.oauth.jwt import verify_access_token
+ from kanban.oauth.server import OAuth2Error
+ from kanban.security.boundary import CredentialBoundary
++from kanban.security.ratelimit.base import OAUTH_DEVICE_VERIFY_IP, make_key
++from kanban.security.ratelimit.valkey import ValkeyRateLimiter
++from kanban.tests.security.fakes import FakeValkey
+ 
+ 
+ def _bind_interactive_session(api_env: ApiEnv) -> uuid.UUID:
+@@ -53,6 +54,16 @@ def _bind_interactive_session(api_env: ApiEnv) -> uuid.UUID:
+     return sid
+ 
+ 
++async def _reset_device_ip_bucket(api_env: ApiEnv, ip: str = "127.0.0.1") -> None:
++    """Reset the DB-backed OAUTH_DEVICE_VERIFY_IP bucket for deterministic test isolation."""
++    transport = getattr(api_env.client, "_transport")  # noqa: B009
++    app_state = transport.app.state
++    key_mat = getattr(app_state, "key_material", None)
++    hmac_key = getattr(key_mat, "session_hmac_key", None) if key_mat is not None else None
++    rl_key = make_key(OAUTH_DEVICE_VERIFY_IP, ip, session_hmac_key=hmac_key)
++    await app_state.rate_limiter.reset(OAUTH_DEVICE_VERIFY_IP, rl_key)
++
++
+ if TYPE_CHECKING:
+     from collections.abc import Callable
+ 
+@@ -98,21 +109,26 @@ async def test_user_code_generator_and_normalizer() -> None:
+ 
+ 
+ async def test_rate_limiting_helpers() -> None:
+-    """Verify in-memory sliding window rate limiter tracks and clears failed attempts."""
++    """Verify atomic RateLimiter-backed device rate limiting fails closed after 5 hits."""
++    hmac_key = b"d" * 32
++    limiter = ValkeyRateLimiter(FakeValkey())
+     test_key = f"ip-{uuid.uuid4()}"
+-    assert not is_rate_limited(test_key)
+ 
+-    for _ in range(4):
+-        record_failed_attempt(test_key)
+-        assert not is_rate_limited(test_key)
++    for _ in range(5):
++        decision = await enforce_device_rate_limit(limiter, test_key, session_hmac_key=hmac_key)
++        assert decision.allowed is True
+ 
+-    # 5th attempt triggers rate limit
+-    record_failed_attempt(test_key)
+-    assert is_rate_limited(test_key)
++    # 6th attempt triggers 429 RATE_LIMIT_EXCEEDED
++    with pytest.raises(ProblemException) as exc:
++        await enforce_device_rate_limit(limiter, test_key, session_hmac_key=hmac_key)
++    assert exc.value.status == 429
++    assert exc.value.code == "RATE_LIMIT_EXCEEDED"
+ 
+-    # Clear resets
+-    clear_failed_attempts(test_key)
+-    assert not is_rate_limited(test_key)
++    # Missing limiter fails closed with 503
++    with pytest.raises(ProblemException) as exc_unavail:
++        await enforce_device_rate_limit(None, test_key, session_hmac_key=hmac_key)
++    assert exc_unavail.value.status == 503
++    assert exc_unavail.value.code == "RATE_LIMIT_UNAVAILABLE"
+ 
+ 
+ # =========================================================================
+@@ -308,6 +324,7 @@ async def test_case_2_device_flow_abuse_and_security(  # noqa: PLR0915
+     # 3. Brute-force invalid user_code triggers 429
+     user = await make_user("charlie", workspace_role="WORKSPACE_MEMBER")
+     as_principal(user)
++    await _reset_device_ip_bucket(api_env)
+ 
+     for _ in range(5):
+         resp_bad = await client.get(
+@@ -324,8 +341,8 @@ async def test_case_2_device_flow_abuse_and_security(  # noqa: PLR0915
+     assert resp_limited.status_code == 429
+     assert resp_limited.json()["code"] == "RATE_LIMIT_EXCEEDED"
+ 
+-    # Reset rate limit for user
+-    reset_rate_limits()
++    # Reset rate limit bucket for user (DB-backed atomic limiter)
++    await _reset_device_ip_bucket(api_env)
+     _bind_interactive_session(api_env)
+ 
+     # 4. User Denies authorization
+@@ -933,6 +950,7 @@ async def test_rfc8628_device_activate_rejects_non_interactive_credentials(  # n
+             ),
+         ]
+ 
++        await _reset_device_ip_bucket(api_env)
+         for bad_principal, auth_header in bad_cases:
+             api_env.resolver.principal = bad_principal
+             client.headers.pop("Authorization", None)
+@@ -972,6 +990,7 @@ async def test_rfc8628_device_activate_rejects_non_interactive_credentials(  # n
+ 
+         # Positive interactive browser activation + token exchange for docs surface
+         if surface == "docs":
++            await _reset_device_ip_bucket(api_env)
+             interactive_sid = uuid.uuid4()
+             api_env.resolver.principal = PrincipalContext(
+                 principal_id=user.id,
+diff --git a/kanban/tests/oauth/test_oauth_coverage.py b/kanban/tests/oauth/test_oauth_coverage.py
+index 2100e050b..449a351de 100644
+--- a/kanban/tests/oauth/test_oauth_coverage.py
++++ b/kanban/tests/oauth/test_oauth_coverage.py
+@@ -14,7 +14,7 @@ from typing import Any
+ from unittest.mock import AsyncMock, MagicMock
+ 
+ import pytest
+-from starlette.requests import Request
++from starlette.requests import Request as _StarletteRequest
+ 
+ import kanban.api.v1.oauth as oauth_mod
+ import kanban.auth.local.hashing as local_hashing
+@@ -50,6 +50,20 @@ from kanban.api.v1.oauth import (
+ )
+ from kanban.oauth.device import activate_device_code, poll_device_code
+ from kanban.oauth.server import OAuth2Error, hash_client_secret
++from kanban.security.ratelimit.valkey import ValkeyRateLimiter
++from kanban.tests.security.fakes import FakeValkey
++
++
++def Request(scope: dict[str, Any]) -> _StarletteRequest:  # noqa: N802
++    """Wrap Starlette Request with an in-memory FakeValkey rate limiter for bare unit scopes."""
++    if "app" not in scope:
++        state = MagicMock(
++            rate_limiter=ValkeyRateLimiter(FakeValkey()),
++            key_material=MagicMock(session_hmac_key=b"s" * 32),
++            settings=MagicMock(trusted_proxies=""),
++        )
++        scope = {**scope, "app": MagicMock(state=state)}
++    return _StarletteRequest(scope)
+ 
+ 
+ def _b64(b: bytes) -> str:
+diff --git a/kanban/tests/oauth/test_oauth_ratelimit.py b/kanban/tests/oauth/test_oauth_ratelimit.py
+new file mode 100644
+index 000000000..823659731
+--- /dev/null
++++ b/kanban/tests/oauth/test_oauth_ratelimit.py
+@@ -0,0 +1,406 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Unit and integration tests for OAuth proxy-aware IP and atomic fail-closed limits (KAN-962)."""
++
++from __future__ import annotations
++
++import asyncio
++import uuid
++from datetime import UTC, datetime, timedelta
++from types import SimpleNamespace
++from typing import TYPE_CHECKING, Any, cast
++from unittest.mock import AsyncMock, MagicMock
++
++import httpx
++import pytest
++from fastapi import FastAPI
++from fastapi.responses import JSONResponse
++from starlette.requests import Request
++
++import kanban.oauth.device as device_mod
++from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
++from kanban.api.problems import ProblemException, problem_exception_handler
++from kanban.api.v1.oauth import (
++    OAuth2Error,
++    get_db_session,
++    oauth_root_router,
++    oauth_v1_router,
++)
++from kanban.oauth.device import (
++    activate_device_code,
++    enforce_device_rate_limit,
++    get_device_code_info,
++    reset_rate_limits,
++)
++from kanban.oauth.server import (
++    RegistrationRateLimiter,
++    _is_trusted_proxy_peer,
++    check_registration_rate_limit,
++    enforce_registration_rate_limit,
++)
++from kanban.security.ratelimit.base import (
++    OAUTH_DEVICE_AUTHORIZE_IP,
++    OAUTH_DEVICE_VERIFY_IP,
++    OAUTH_REGISTER_IP,
++    OAUTH_REVOKE_IP,
++    OAUTH_TOKEN_IP,
++    RateLimiter,
++    RateLimitPolicy,
++    make_key,
++)
++from kanban.security.ratelimit.valkey import ValkeyRateLimiter
++from kanban.tests.security.fakes import FakeValkey
++
++if TYPE_CHECKING:
++    from collections.abc import AsyncIterator
++
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++_HMAC_KEY = b"o" * 32
++
++
++class _RecordingValkey(FakeValkey):
++    """FakeValkey recording bucket keys for CRYP-03 inspection."""
++
++    def __init__(self) -> None:
++        super().__init__()
++        self.observed_keys: list[str] = []
++
++    async def eval(self, script: str, numkeys: int, *args: object) -> list[int]:
++        if numkeys >= 1:
++            self.observed_keys.append(str(args[0]))
++        return await super().eval(script, numkeys, *args)
++
++
++class _FailingValkey:
++    """Valkey test double raising errors or returning short Lua replies."""
++
++    def __init__(self, *, exc: Exception | None = None, reply: object = None) -> None:
++        self._exc = exc
++        self._reply = reply
++
++    async def eval(self, script: str, numkeys: int, *args: object) -> list[int]:
++        del script, numkeys, args
++        if self._exc is not None:
++            raise self._exc
++        return cast("list[int]", self._reply)
++
++
++def _make_session_returning(first_row: object = None) -> AsyncMock:
++    session = AsyncMock()
++    res = MagicMock()
++    res.first.return_value = first_row
++    res.scalar_one_or_none.return_value = None
++    session.execute.return_value = res
++    session.add = MagicMock()
++    return session
++
++
++def _build_oauth_app(
++    *,
++    rate_limiter: RateLimiter | None,
++    trusted_proxies: str = "",
++    session_override: AsyncMock | None = None,
++) -> FastAPI:
++    app = FastAPI()
++    app.add_exception_handler(ProblemException, cast("Any", problem_exception_handler))
++
++    @app.exception_handler(OAuth2Error)
++    async def _oauth_err(_req: Request, exc: OAuth2Error) -> JSONResponse:
++        return JSONResponse(
++            {"error": exc.error, "error_description": exc.description},
++            status_code=exc.status_code,
++            headers=dict(exc.headers or {}),
++        )
++
++    app.include_router(oauth_root_router)
++    app.include_router(oauth_v1_router, prefix="/api/v1")
++    app.state.rate_limiter = rate_limiter
++    app.state.key_material = SimpleNamespace(session_hmac_key=_HMAC_KEY)
++    app.state.settings = SimpleNamespace(trusted_proxies=trusted_proxies)
++
++    sess = session_override or _make_session_returning()
++
++    async def _override_unauth() -> AsyncIterator[AsyncSession]:
++        yield cast("AsyncSession", sess)
++
++    async def _override_rls() -> AsyncIterator[AsyncSession]:
++        yield cast("AsyncSession", sess)
++
++    def _override_principal() -> PrincipalContext:
++        return PrincipalContext(
++            principal_id=uuid.uuid4(),
++            workspace_id=uuid.uuid4(),
++            aal_level=2,
++            session_id=uuid.uuid4(),
++        )
++
++    app.dependency_overrides[get_db_session] = _override_unauth
++    app.dependency_overrides[get_rls_session] = _override_rls
++    app.dependency_overrides[get_principal] = _override_principal
++    return app
++
++
++def _client(app: FastAPI, peer_ip: str) -> httpx.AsyncClient:
++    return httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app, client=(peer_ip, 50000)),
++        base_url="https://testserver",
++    )
++
++
++def test_no_unbounded_in_memory_dicts_remain() -> None:
++    """Confirm legacy unbounded _history and _failed_attempts dicts are removed."""
++    assert not hasattr(device_mod, "_failed_attempts")
++    assert not hasattr(device_mod, "is_rate_limited")
++    assert not hasattr(device_mod, "record_failed_attempt")
++    assert not hasattr(device_mod, "clear_failed_attempts")
++
++    limiter = RegistrationRateLimiter()
++    assert not hasattr(limiter, "_history")
++
++    # reset_rate_limits stays a safe compatibility no-op
++    reset_rate_limits()
++
++    # Legacy sync check_registration_rate_limit fails closed (503)
++    with pytest.raises(OAuth2Error) as exc:
++        check_registration_rate_limit("192.0.2.1")
++    assert exc.value.status_code == 503
++    assert exc.value.error == "temporarily_unavailable"
++
++
++def test_oauth_is_trusted_proxy_peer_rejects_wildcards_and_zero_prefix() -> None:
++    """_is_trusted_proxy_peer must reject * and /0 CIDRs."""
++    req = Request(
++        {
++            "type": "http",
++            "method": "GET",
++            "path": "/",
++            "client": ("203.0.113.42", 1234),
++            "headers": [],
++        }
++    )
++    assert _is_trusted_proxy_peer(req, trusted_proxies="*") is False
++    assert _is_trusted_proxy_peer(req, trusted_proxies="0.0.0.0/0") is False
++    assert _is_trusted_proxy_peer(req, trusted_proxies="::/0") is False
++    assert _is_trusted_proxy_peer(req, trusted_proxies="203.0.113.0/24") is True
++
++
++@pytest.mark.asyncio
++async def test_all_six_oauth_routes_fail_closed_when_limiter_missing_or_broken() -> None:
++    """All 6 OAuth routes return 503 when rate_limiter is None, raises, or returns short reply."""
++    cases: list[Any] = [
++        None,
++        ValkeyRateLimiter(_FailingValkey(exc=ConnectionError("valkey down"))),
++        ValkeyRateLimiter(_FailingValkey(reply=[1, 2])),
++    ]
++    for rl in cases:
++        app = _build_oauth_app(rate_limiter=rl, trusted_proxies="10.0.0.0/8")
++        async with _client(app, "10.0.0.2") as c:
++            r_reg = await c.post(
++                "/oauth/register",
++                json={"client_name": "c", "redirect_uris": ["https://app.example/cb"]},
++            )
++            assert r_reg.status_code == 503
++
++            r_dev_auth = await c.post(
++                "/oauth/device/authorize",
++                data={"client_id": "cid", "resource": "https://testserver/mcp/agent"},
++            )
++            assert r_dev_auth.status_code == 503
++
++            r_dev_info = await c.get(
++                "/api/v1/oauth/device/info",
++                params={"user_code": "BBBB-BBBB"},
++            )
++            assert r_dev_info.status_code == 503
++
++            r_dev_act = await c.post(
++                "/api/v1/oauth/device/activate",
++                json={"user_code": "BBBB-BBBB", "approved": True},
++            )
++            assert r_dev_act.status_code == 503
++
++            r_tok = await c.post(
++                "/oauth/token",
++                data={
++                    "grant_type": "authorization_code",
++                    "code": "x",
++                    "redirect_uri": "https://a/b",
++                },
++            )
++            assert r_tok.status_code == 503
++
++            r_rev = await c.post("/oauth/revoke", data={"token": "tok"})
++            assert r_rev.status_code == 503
++
++
++@pytest.mark.asyncio
++async def test_all_six_oauth_routes_use_trusted_proxy_ip_and_cryp03_keys() -> None:
++    """All 6 OAuth routes derive CRYP-03 HMAC keys from resolve_client_ip."""
++    fake_vk = _RecordingValkey()
++    limiter = ValkeyRateLimiter(fake_vk)
++    app = _build_oauth_app(rate_limiter=limiter, trusted_proxies="10.0.0.0/8")
++
++    client_ip = "198.51.100.77"
++    hdrs = {"X-Forwarded-For": f"{client_ip}, 10.0.0.9"}
++    async with _client(app, "10.0.0.1") as c:
++        await c.post(
++            "/oauth/register",
++            json={"client_name": "c", "redirect_uris": ["https://app.example/cb"]},
++            headers=hdrs,
++        )
++        await c.post(
++            "/oauth/device/authorize",
++            data={"client_id": "cid", "resource": "https://testserver/mcp/agent"},
++            headers=hdrs,
++        )
++        await c.get("/api/v1/oauth/device/info", params={"user_code": "BBBB-BBBB"}, headers=hdrs)
++        await c.post(
++            "/api/v1/oauth/device/activate",
++            json={"user_code": "BBBB-BBBB", "approved": False},
++            headers=hdrs,
++        )
++        await c.post(
++            "/oauth/token",
++            data={"grant_type": "authorization_code", "code": "x", "redirect_uri": "https://a/b"},
++            headers=hdrs,
++        )
++        await c.post("/oauth/revoke", data={"token": "tok"}, headers=hdrs)
++
++    for policy in (
++        OAUTH_REGISTER_IP,
++        OAUTH_DEVICE_AUTHORIZE_IP,
++        OAUTH_DEVICE_VERIFY_IP,
++        OAUTH_TOKEN_IP,
++        OAUTH_REVOKE_IP,
++    ):
++        expected_hex = make_key(policy, client_ip, session_hmac_key=_HMAC_KEY).hex()
++        assert any(expected_hex in k for k in fake_vk.observed_keys), f"missing {policy.name}"
++
++    assert all(client_ip not in k for k in fake_vk.observed_keys)
++
++
++@pytest.mark.asyncio
++async def test_device_valid_code_does_not_reset_ip_brute_force_bucket() -> None:
++    """Looking up or denying/approving a valid device code must NEVER reset the IP bucket."""
++    fake_vk = FakeValkey()
++    limiter = ValkeyRateLimiter(fake_vk)
++    valid_code = "BCDF-GHJK"
++    now = datetime.now(UTC)
++
++    code_rec = SimpleNamespace(
++        id=uuid.uuid4(),
++        user_code=valid_code,
++        client_id=uuid.uuid4(),
++        workspace_id=uuid.uuid4(),
++        resource="https://testserver/mcp/agent",
++        surface="agent",
++        requested_scopes=["agent:read"],
++        allowed_projects=None,
++        approved_grant_id=None,
++        approved_by_user_id=None,
++        approved_scopes=None,
++        status="pending",
++        created_at=now,
++        expires_at=now + timedelta(minutes=10),
++        last_polled_at=None,
++        interval_sec=5,
++    )
++    client_rec = SimpleNamespace(id=code_rec.client_id, client_id="cid", client_name="CLI")
++
++    sess_miss = _make_session_returning(None)
++    for _ in range(4):
++        with pytest.raises(ProblemException) as exc:
++            await get_device_code_info(
++                cast("AsyncSession", sess_miss),
++                "BBBB-BBBB",
++                rate_limit_key="198.51.100.5",
++                rate_limiter=limiter,
++                session_hmac_key=_HMAC_KEY,
++            )
++        assert exc.value.status == 404
++
++    # 5th hit uses a VALID device code and denies it (previously cleared _failed_attempts!)
++    sess_hit = _make_session_returning((code_rec, client_rec))
++    await activate_device_code(
++        cast("AsyncSession", sess_hit),
++        raw_user_code=valid_code,
++        principal_id=uuid.uuid4(),
++        workspace_id=uuid.uuid4(),
++        approved=False,
++        allowed_scopes=None,
++        allowed_projects=None,
++        rate_limit_key="198.51.100.5",
++        rate_limiter=limiter,
++        session_hmac_key=_HMAC_KEY,
++    )
++
++    # 6th hit MUST be 429 RATE_LIMIT_EXCEEDED (bucket was NOT reset!)
++    with pytest.raises(ProblemException) as exc_lim:
++        await get_device_code_info(
++            cast("AsyncSession", sess_miss),
++            "BBBB-BBBB",
++            rate_limit_key="198.51.100.5",
++            rate_limiter=limiter,
++            session_hmac_key=_HMAC_KEY,
++        )
++    assert exc_lim.value.status == 429
++    assert exc_lim.value.code == "RATE_LIMIT_EXCEEDED"
++    assert exc_lim.value.headers is not None
++    assert "Retry-After" in exc_lim.value.headers
++
++
++@pytest.mark.asyncio
++async def test_device_spoofed_xff_and_concurrent_burst_atomicity() -> None:
++    """Untrusted peer cannot rotate XFF; concurrent burst allows strictly 5 hits."""
++    fake_vk = FakeValkey()
++    limiter = ValkeyRateLimiter(fake_vk)
++    app = _build_oauth_app(rate_limiter=limiter, trusted_proxies="10.0.0.0/8")
++
++    async with _client(app, "203.0.113.88") as c:
++        tasks = [
++            c.get(
++                "/api/v1/oauth/device/info",
++                params={"user_code": "BBBB-BBBB"},
++                headers={"X-Forwarded-For": f"198.51.100.{i + 1}"},
++            )
++            for i in range(15)
++        ]
++        responses = await asyncio.gather(*tasks)
++
++    statuses = [r.status_code for r in responses]
++    assert statuses.count(404) == 5
++    assert statuses.count(429) == 10
++
++
++@pytest.mark.asyncio
++async def test_registration_rate_limiter_atomic_burst_and_fail_closed() -> None:
++    """RegistrationRateLimiter enforces atomic limits and fails closed without backend."""
++    # Missing backend -> 503
++    with pytest.raises(OAuth2Error) as exc_none:
++        await enforce_registration_rate_limit(None, "192.0.2.5", session_hmac_key=_HMAC_KEY)
++    assert exc_none.value.status_code == 503
++
++    with pytest.raises(ProblemException) as exc_dev_none:
++        await enforce_device_rate_limit(None, "192.0.2.5", session_hmac_key=_HMAC_KEY)
++    assert exc_dev_none.value.status == 503
++
++    tight_policy = RateLimitPolicy(
++        name="oauth_reg_test", limit=5, window_seconds=60, fail_mode="closed"
++    )
++    reg_lim = RegistrationRateLimiter(
++        ValkeyRateLimiter(FakeValkey()),
++        tight_policy,
++        session_hmac_key=_HMAC_KEY,
++    )
++
++    async def _attempt() -> int:
++        try:
++            await reg_lim.check("192.0.2.9")
++        except OAuth2Error as exc:
++            return exc.status_code
++        return 200
++
++    results = await asyncio.gather(*[_attempt() for _ in range(20)])
++    assert results.count(200) == 5
++    assert results.count(429) == 15
+diff --git a/kanban/tests/oauth/test_oauth_unit.py b/kanban/tests/oauth/test_oauth_unit.py
+index f0ee8d5ce..ed1ab652e 100644
+--- a/kanban/tests/oauth/test_oauth_unit.py
++++ b/kanban/tests/oauth/test_oauth_unit.py
+@@ -49,6 +49,9 @@ from kanban.oauth.server import (
+     verify_consent_csrf_token,
+     verify_pkce_s256,
+ )
++from kanban.security.ratelimit.base import RateLimitPolicy
++from kanban.security.ratelimit.valkey import ValkeyRateLimiter
++from kanban.tests.security.fakes import FakeValkey
+ 
+ 
+ def _b64(b: bytes) -> str:
+@@ -156,19 +159,26 @@ def test_client_secret_generation_hashing_and_verification() -> None:
+     assert verify_client_secret("", None) is False
+ 
+ 
+-def test_registration_rate_limiter() -> None:
+-    """Rate limiter enforces sliding window per IP."""
+-    limiter = RegistrationRateLimiter(limit=2, window_s=10.0)
+-    assert limiter.check("1.2.3.4")
+-    assert limiter.check("1.2.3.4")
+-    assert not limiter.check("1.2.3.4")
++@pytest.mark.asyncio
++async def test_registration_rate_limiter() -> None:
++    """Rate limiter enforces atomic sliding window per IP and fails closed without backend."""
++    hmac_key = b"r" * 32
++    policy = RateLimitPolicy(name="reg_unit_test", limit=2, window_seconds=10, fail_mode="closed")
++    limiter = RegistrationRateLimiter(
++        ValkeyRateLimiter(FakeValkey()),
++        policy,
++        session_hmac_key=hmac_key,
++    )
++    assert (await limiter.check("1.2.3.4")).allowed
++    assert (await limiter.check("1.2.3.4")).allowed
++    with pytest.raises(OAuth2Error) as exc_lim:
++        await limiter.check("1.2.3.4")
++    assert exc_lim.value.status_code == 429
+ 
+-    # Helper function raises 429
+-    for _ in range(100):
+-        check_registration_rate_limit("192.168.1.50")
++    # Legacy sync helper fails closed (503) instead of using unbounded in-memory dict
+     with pytest.raises(OAuth2Error) as exc:
+         check_registration_rate_limit("192.168.1.50")
+-    assert exc.value.status_code == 429
++    assert exc.value.status_code == 503
+ 
+ 
+ def test_parse_surface_from_resource() -> None:
