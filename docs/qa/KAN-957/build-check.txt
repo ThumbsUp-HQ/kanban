@@ -1,7 +1,7 @@
 === ruff check ===
 All checks passed!
 === ruff format --check ===
-4832 files already formatted
+4833 files already formatted
 === mypy ===
 Success: no issues found in 1925 source files
 === lint-imports ===
