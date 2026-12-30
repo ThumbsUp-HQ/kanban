@@ -14,6 +14,7 @@ const mockIssue: IssueDetail = {
   project_key: 'KAN',
   project_name: 'Kanban Platform',
   summary: 'Harden OAuth and MCP token security',
+  capabilities: ['VIEW', 'EDIT', 'ADMIN'],
 };
 
 function renderComponent(issue = mockIssue) {
@@ -773,6 +774,81 @@ describe('LinkGraphAction (KB-P3-43, S7.2 8m)', () => {
       fireEvent.click(screen.getByTestId('copy-markdown-btn'));
       expect(writeTextMock).toHaveBeenCalledWith('[KAN-142]()');
       expect(pendingResolve).toBeTypeOf('function');
+    });
+  });
+
+  describe('Fail-Closed Capabilities (KAN-925)', () => {
+    it.each([
+      ['VIEWER (VIEW + COMMENT)', ['VIEW', 'COMMENT'] as string[]],
+      ['VIEW only', ['VIEW'] as string[]],
+      ['empty array', [] as string[]],
+      ['undefined', undefined],
+      ['malformed non-array', 'ADMIN' as unknown as string[]],
+    ])('omits add-link form and delete buttons when capabilities is %s', async (_label, caps) => {
+      vi.spyOn(actionsApi, 'fetchCanonicalUrl').mockResolvedValue({
+        url: 'https://kanban.example/KAN-142',
+        markdown: '[KAN-142](https://kanban.example/KAN-142)',
+      });
+      vi.spyOn(actionsApi, 'fetchObjectLinks').mockResolvedValue({
+        outbound: [
+          {
+            id: 'link-ro-1',
+            link_type: 'BLOCKS',
+            link_state: 'ACTIVE',
+            target: { id: 'obj-ro', type: 'issue', key: 'KAN-555', title: 'Read Only Target' },
+          },
+        ],
+        inbound: [],
+      });
+
+      renderComponent({ ...mockIssue, capabilities: caps });
+      fireEvent.click(screen.getByTestId('link-graph-trigger'));
+
+      await screen.findByText('KAN-555');
+      expect(screen.getByTestId('copy-canonical-url-btn')).toBeDefined();
+      expect(screen.getByTestId('copy-markdown-btn')).toBeDefined();
+      expect(screen.queryByTestId('link-type-select')).toBeNull();
+      expect(screen.queryByTestId('link-target-input')).toBeNull();
+      expect(screen.queryByTestId('add-link-submit-btn')).toBeNull();
+      expect(screen.queryByTestId('delete-link-link-ro-1')).toBeNull();
+    });
+
+    it('honors granular issue_permissions for issue:link', async () => {
+      vi.spyOn(actionsApi, 'fetchCanonicalUrl').mockResolvedValue({
+        url: 'https://kanban.example/KAN-142',
+        markdown: '[KAN-142](https://kanban.example/KAN-142)',
+      });
+      vi.spyOn(actionsApi, 'fetchObjectLinks').mockResolvedValue({
+        outbound: [
+          {
+            id: 'link-perm-1',
+            link_type: 'RELATES_TO',
+            link_state: 'ACTIVE',
+            target: { id: 'obj-perm', type: 'issue', key: 'KAN-777', title: 'Linked Target' },
+          },
+        ],
+        inbound: [],
+      });
+
+      const { unmount } = renderComponent({
+        ...mockIssue,
+        capabilities: ['VIEW', 'EDIT'],
+        issue_permissions: ['issue:view', 'issue:comment'],
+      });
+      fireEvent.click(screen.getByTestId('link-graph-trigger'));
+      await screen.findByText('KAN-777');
+      expect(screen.queryByTestId('add-link-submit-btn')).toBeNull();
+      expect(screen.queryByTestId('delete-link-link-perm-1')).toBeNull();
+      unmount();
+
+      renderComponent({
+        ...mockIssue,
+        capabilities: ['VIEW'],
+        issue_permissions: ['issue:view', 'issue:link'],
+      });
+      fireEvent.click(screen.getByTestId('link-graph-trigger'));
+      await screen.findByTestId('add-link-submit-btn');
+      expect(screen.getByTestId('delete-link-link-perm-1')).toBeDefined();
     });
   });
 });

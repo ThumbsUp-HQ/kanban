@@ -1,0 +1,680 @@
+diff --git a/kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx b/kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx
+index c560f23c3..734baaaf4 100644
+--- a/kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx
++++ b/kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx
+@@ -237,7 +237,7 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
+     expect(screen.queryByTestId('issue-overflow-menu')).toBeNull();
+   });
+ 
+-  it('allows archive when state group is cancelled and handles missing state / capabilities', () => {
++  it('allows archive when state group is cancelled and fails closed when capabilities is missing', () => {
+     const cancelledIssue: IssueDetail = {
+       ...doneIssue,
+       state: { name: 'Canceled', group: 'cancelled' },
+@@ -249,7 +249,7 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
+     expect(archiveBtn.getAttribute('aria-disabled')).toBe('false');
+     unmount();
+ 
+-    // Missing state and capabilities
++    // Missing state and capabilities must fail closed (read-only fullscreen action only)
+     const bareIssue: IssueDetail = {
+       key: 'KAN-999',
+       object_id: '018f0000-0000-7000-8000-000000000999',
+@@ -259,7 +259,63 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
+     };
+     const { unmount: unmountBare } = renderComponent({ issue: bareIssue });
+     fireEvent.click(screen.getByTestId('issue-overflow-trigger'));
+-    expect(screen.getByTestId('overflow-delete-btn')).toBeDefined();
++    expect(screen.queryByTestId('overflow-make-copy-btn')).toBeNull();
++    expect(screen.queryByTestId('overflow-archive-btn')).toBeNull();
++    expect(screen.queryByTestId('overflow-delete-btn')).toBeNull();
++    expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
+     unmountBare();
+   });
++
++  describe('Fail-Closed Capabilities (KAN-925)', () => {
++    it.each([
++      ['VIEWER (VIEW + COMMENT)', ['VIEW', 'COMMENT'] as string[]],
++      ['VIEW only', ['VIEW'] as string[]],
++      ['empty array', [] as string[]],
++      ['undefined', undefined],
++      ['malformed non-array', 'EDIT' as unknown as string[]],
++    ])('omits Make a copy, Archive, and Delete when capabilities is %s', (_label, caps) => {
++      const viewerIssue: IssueDetail = {
++        ...doneIssue,
++        capabilities: caps,
++      };
++      renderComponent({ issue: viewerIssue });
++      fireEvent.click(screen.getByTestId('issue-overflow-trigger'));
++
++      expect(screen.queryByTestId('overflow-make-copy-btn')).toBeNull();
++      expect(screen.queryByTestId('overflow-archive-btn')).toBeNull();
++      expect(screen.queryByTestId('overflow-delete-btn')).toBeNull();
++      expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
++    });
++
++    it('shows Make a copy and enabled Archive on completed issue with VIEW + EDIT but omits Delete', () => {
++      const editorIssue: IssueDetail = {
++        ...doneIssue,
++        capabilities: ['VIEW', 'EDIT'],
++      };
++      renderComponent({ issue: editorIssue });
++      fireEvent.click(screen.getByTestId('issue-overflow-trigger'));
++
++      expect(screen.getByTestId('overflow-make-copy-btn')).toBeDefined();
++      const archiveBtn = screen.getByTestId('overflow-archive-btn');
++      expect(archiveBtn).toBeDefined();
++      expect(archiveBtn.getAttribute('aria-disabled')).toBe('false');
++      expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
++      expect(screen.queryByTestId('overflow-delete-btn')).toBeNull();
++    });
++
++    it('honors granular issue_permissions over legacy capabilities', () => {
++      const copyOnlyIssue: IssueDetail = {
++        ...doneIssue,
++        capabilities: ['VIEW', 'EDIT', 'DELETE'],
++        issue_permissions: ['issue:view', 'issue:copy'],
++      };
++      renderComponent({ issue: copyOnlyIssue });
++      fireEvent.click(screen.getByTestId('issue-overflow-trigger'));
++
++      expect(screen.getByTestId('overflow-make-copy-btn')).toBeDefined();
++      expect(screen.queryByTestId('overflow-archive-btn')).toBeNull();
++      expect(screen.queryByTestId('overflow-delete-btn')).toBeNull();
++      expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/drawer-actions/IssueOverflowMenu.tsx b/kanban/web/src/features/drawer-actions/IssueOverflowMenu.tsx
+index 2ce7784f9..efc69d24f 100644
+--- a/kanban/web/src/features/drawer-actions/IssueOverflowMenu.tsx
++++ b/kanban/web/src/features/drawer-actions/IssueOverflowMenu.tsx
+@@ -13,6 +13,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
+ import { qk } from '../../api/queryKeys';
+ import { announce } from '../../api/RealtimeStatus';
+ import type { IssueDetail } from '../drawer/slots';
++import { hasIssuePermission } from '../drawer/permissions';
+ import { DeleteBlastRadiusModal } from './DeleteBlastRadiusModal';
+ import { MakeCopyDialog } from './MakeCopyDialog';
+ import { archiveIssue, unarchiveIssue } from './actionsApi';
+@@ -38,11 +39,11 @@ export function IssueOverflowMenu({
+   const containerRef = useRef<HTMLDivElement>(null);
+   const menuRef = useRef<HTMLDivElement>(null);
+ 
+-  const capabilities = (issue.capabilities && Array.isArray(issue.capabilities))
+-    ? issue.capabilities
+-    : ['VIEW', 'EDIT', 'DELETE'];
+-  const canEdit = capabilities.includes('EDIT') || capabilities.includes('ADMIN');
+-  const canDelete = capabilities.includes('DELETE') || capabilities.includes('ADMIN');
++  const capabilities = Array.isArray(issue.capabilities) ? issue.capabilities : [];
++  const normalizedIssue = { ...issue, capabilities };
++  const canCopy = hasIssuePermission(normalizedIssue, 'issue:copy');
++  const canArchive = hasIssuePermission(normalizedIssue, 'issue:archive');
++  const canDelete = hasIssuePermission(normalizedIssue, 'issue:delete');
+ 
+   const stateGroup = (issue.state && typeof issue.state.group === 'string')
+     ? issue.state.group.toLowerCase()
+@@ -117,6 +118,9 @@ export function IssueOverflowMenu({
+   });
+ 
+   function handleArchiveClick(): void {
++    if (!canArchive) {
++      return;
++    }
+     if (!isArchiveEligible && !isArchived) {
+       // Disallowed: 0 network calls
+       return;
+@@ -148,7 +152,7 @@ export function IssueOverflowMenu({
+           data-testid="issue-overflow-menu"
+         >
+           {/* 1. Make a copy */}
+-          {canEdit && (
++          {canCopy && (
+             <button
+               type="button"
+               className="overflow-menu__item"
+@@ -186,7 +190,7 @@ export function IssueOverflowMenu({
+           </button>
+ 
+           {/* 3. Archive / Unarchive */}
+-          {canEdit && (
++          {canArchive && (
+             <button
+               type="button"
+               className="overflow-menu__item"
+@@ -231,14 +235,14 @@ export function IssueOverflowMenu({
+       {/* Make a Copy Dialog */}
+       <MakeCopyDialog
+         issue={issue}
+-        open={copyDialogOpen}
++        open={canCopy && copyDialogOpen}
+         onClose={() => { setCopyDialogOpen(false); }}
+       />
+ 
+       {/* Delete Blast Radius Modal */}
+       <DeleteBlastRadiusModal
+         issue={issue}
+-        open={deleteModalOpen}
++        open={canDelete && deleteModalOpen}
+         onClose={() => { setDeleteModalOpen(false); }}
+       />
+     </div>
+diff --git a/kanban/web/src/features/drawer-actions/LinkGraphAction.test.tsx b/kanban/web/src/features/drawer-actions/LinkGraphAction.test.tsx
+index 47ceb947e..e7aa9249d 100644
+--- a/kanban/web/src/features/drawer-actions/LinkGraphAction.test.tsx
++++ b/kanban/web/src/features/drawer-actions/LinkGraphAction.test.tsx
+@@ -14,6 +14,7 @@ const mockIssue: IssueDetail = {
+   project_key: 'KAN',
+   project_name: 'Kanban Platform',
+   summary: 'Harden OAuth and MCP token security',
++  capabilities: ['VIEW', 'EDIT', 'ADMIN'],
+ };
+ 
+ function renderComponent(issue = mockIssue) {
+@@ -775,4 +776,79 @@ describe('LinkGraphAction (KB-P3-43, S7.2 8m)', () => {
+       expect(pendingResolve).toBeTypeOf('function');
+     });
+   });
++
++  describe('Fail-Closed Capabilities (KAN-925)', () => {
++    it.each([
++      ['VIEWER (VIEW + COMMENT)', ['VIEW', 'COMMENT'] as string[]],
++      ['VIEW only', ['VIEW'] as string[]],
++      ['empty array', [] as string[]],
++      ['undefined', undefined],
++      ['malformed non-array', 'ADMIN' as unknown as string[]],
++    ])('omits add-link form and delete buttons when capabilities is %s', async (_label, caps) => {
++      vi.spyOn(actionsApi, 'fetchCanonicalUrl').mockResolvedValue({
++        url: 'https://kanban.example/KAN-142',
++        markdown: '[KAN-142](https://kanban.example/KAN-142)',
++      });
++      vi.spyOn(actionsApi, 'fetchObjectLinks').mockResolvedValue({
++        outbound: [
++          {
++            id: 'link-ro-1',
++            link_type: 'BLOCKS',
++            link_state: 'ACTIVE',
++            target: { id: 'obj-ro', type: 'issue', key: 'KAN-555', title: 'Read Only Target' },
++          },
++        ],
++        inbound: [],
++      });
++
++      renderComponent({ ...mockIssue, capabilities: caps });
++      fireEvent.click(screen.getByTestId('link-graph-trigger'));
++
++      await screen.findByText('KAN-555');
++      expect(screen.getByTestId('copy-canonical-url-btn')).toBeDefined();
++      expect(screen.getByTestId('copy-markdown-btn')).toBeDefined();
++      expect(screen.queryByTestId('link-type-select')).toBeNull();
++      expect(screen.queryByTestId('link-target-input')).toBeNull();
++      expect(screen.queryByTestId('add-link-submit-btn')).toBeNull();
++      expect(screen.queryByTestId('delete-link-link-ro-1')).toBeNull();
++    });
++
++    it('honors granular issue_permissions for issue:link', async () => {
++      vi.spyOn(actionsApi, 'fetchCanonicalUrl').mockResolvedValue({
++        url: 'https://kanban.example/KAN-142',
++        markdown: '[KAN-142](https://kanban.example/KAN-142)',
++      });
++      vi.spyOn(actionsApi, 'fetchObjectLinks').mockResolvedValue({
++        outbound: [
++          {
++            id: 'link-perm-1',
++            link_type: 'RELATES_TO',
++            link_state: 'ACTIVE',
++            target: { id: 'obj-perm', type: 'issue', key: 'KAN-777', title: 'Linked Target' },
++          },
++        ],
++        inbound: [],
++      });
++
++      const { unmount } = renderComponent({
++        ...mockIssue,
++        capabilities: ['VIEW', 'EDIT'],
++        issue_permissions: ['issue:view', 'issue:comment'],
++      });
++      fireEvent.click(screen.getByTestId('link-graph-trigger'));
++      await screen.findByText('KAN-777');
++      expect(screen.queryByTestId('add-link-submit-btn')).toBeNull();
++      expect(screen.queryByTestId('delete-link-link-perm-1')).toBeNull();
++      unmount();
++
++      renderComponent({
++        ...mockIssue,
++        capabilities: ['VIEW'],
++        issue_permissions: ['issue:view', 'issue:link'],
++      });
++      fireEvent.click(screen.getByTestId('link-graph-trigger'));
++      await screen.findByTestId('add-link-submit-btn');
++      expect(screen.getByTestId('delete-link-link-perm-1')).toBeDefined();
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/drawer-actions/LinkGraphAction.tsx b/kanban/web/src/features/drawer-actions/LinkGraphAction.tsx
+index 13357043a..cab8db206 100644
+--- a/kanban/web/src/features/drawer-actions/LinkGraphAction.tsx
++++ b/kanban/web/src/features/drawer-actions/LinkGraphAction.tsx
+@@ -13,6 +13,7 @@ import { announce } from '../../api/RealtimeStatus';
+ import { EmojiHint } from '../../components/emoji/EmojiHint';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
+ import type { IssueDetail } from '../drawer/slots';
++import { hasIssuePermission } from '../drawer/permissions';
+ import {
+   USER_CREATABLE_LINK_TYPES,
+   createObjectLink,
+@@ -57,10 +58,8 @@ export function LinkGraphAction({ issue }: LinkGraphActionProps): JSX.Element {
+   const [linkError, setLinkError] = useState<string | null>(null);
+   const containerRef = useRef<HTMLDivElement>(null);
+ 
+-  const capabilities = (issue.capabilities && Array.isArray(issue.capabilities))
+-    ? issue.capabilities
+-    : ['EDIT', 'ADMIN'];
+-  const canEdit = capabilities.includes('EDIT') || capabilities.includes('ADMIN');
++  const capabilities = Array.isArray(issue.capabilities) ? issue.capabilities : [];
++  const canEdit = hasIssuePermission({ ...issue, capabilities }, 'issue:link');
+ 
+   const { data: canonical } = useQuery<CanonicalUrlResponse>({
+     queryKey: qk.canonicalUrl(issue.key),
+@@ -130,6 +129,9 @@ export function LinkGraphAction({ issue }: LinkGraphActionProps): JSX.Element {
+ 
+   const addLinkMutation = useMutation({
+     mutationFn: async () => {
++      if (!canEdit) {
++        throw new Error('Forbidden: link creation requires edit permission.');
++      }
+       setLinkError(null);
+       return await createObjectLink(issue.key, targetRef.trim(), linkType);
+     },
+@@ -150,6 +152,7 @@ export function LinkGraphAction({ issue }: LinkGraphActionProps): JSX.Element {
+ 
+   const deleteLinkMutation = useMutation({
+     mutationFn: async (linkId: string) => {
++      if (!canEdit) return;
+       await deleteObjectLink(linkId);
+     },
+     onSuccess: () => {
+@@ -177,7 +180,7 @@ export function LinkGraphAction({ issue }: LinkGraphActionProps): JSX.Element {
+ 
+   function handleAddLinkSubmit(e: React.SyntheticEvent): void {
+     e.preventDefault();
+-    if (!targetRef.trim()) return;
++    if (!canEdit || !targetRef.trim()) return;
+     addLinkMutation.mutate();
+   }
+ 
+diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx b/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
+index 9c6d60806..a8b48574d 100644
+--- a/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
++++ b/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
+@@ -1,6 +1,6 @@
+ import { describe, expect, it, vi, beforeEach } from 'vitest';
+ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+-import { PropertiesRail } from './PropertiesRail';
++import { PropertiesRail, runIfAllowed } from './PropertiesRail';
+ import type { IssueDetail } from '../drawer/slots';
+ import type { ProjectMetadata } from './railApi';
+ import * as railApi from './railApi';
+@@ -360,7 +360,7 @@ describe('PropertiesRail', () => {
+ 
+     const issueNoCaps: IssueDetail = {
+       ...mockIssue,
+-      capabilities: undefined,
++      capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
+       parent: null,
+     };
+ 
+@@ -824,4 +824,179 @@ describe('PropertiesRail', () => {
+       expect(toggle.getAttribute('aria-expanded')).toBe('false');
+     });
+   });
++
++  describe('Fail-Closed Capabilities (KAN-925)', () => {
++    it.each([
++      ['VIEWER (VIEW + COMMENT)', ['VIEW', 'COMMENT'] as string[]],
++      ['VIEW only', ['VIEW'] as string[]],
++      ['empty array', [] as string[]],
++      ['undefined', undefined],
++    ])('disables all rail mutation controls when capabilities is %s', (_label, caps) => {
++      const readonlyIssue: IssueDetail = {
++        ...mockIssue,
++        capabilities: caps,
++        parent: null,
++      };
++      const { container } = render(
++        <PropertiesRail
++          issue={readonlyIssue}
++          projectMetadata={mockMetadata}
++          defaultAdvancedOpen={true}
++        />,
++      );
++
++      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(true);
++      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
++      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(true);
++      expect(screen.getByLabelText<HTMLInputElement>('Due date').disabled).toBe(true);
++      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(true);
++      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(true);
++
++      expect(screen.queryByLabelText('Add assignee')).toBeNull();
++      expect(screen.queryByRole('button', { name: 'Remove @maya' })).toBeNull();
++      expect(screen.queryByRole('button', { name: '+ Add Parent' })).toBeNull();
++      expect(screen.queryByRole('button', { name: 'Add label' })).toBeNull();
++      expect(screen.queryByRole('button', { name: 'Remove label type:feature' })).toBeNull();
++      expect(screen.queryByRole('button', { name: 'Change...' })).toBeNull();
++
++      // Zero enabled inputs, selects, or mutation buttons inside the rail
++      const enabledInputs = container.querySelectorAll('input:not([disabled]), select:not([disabled])');
++      expect(enabledInputs.length).toBe(0);
++    });
++
++    it('hides Change and Clear parent controls when VIEWER views an issue with a parent', () => {
++      const viewerWithParent: IssueDetail = {
++        ...mockIssue,
++        capabilities: ['VIEW', 'COMMENT'],
++      };
++      render(<PropertiesRail issue={viewerWithParent} projectMetadata={mockMetadata} />);
++
++      expect(screen.getByText('[KAN-100 Parent Epic]')).toBeDefined();
++      expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
++      expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
++    });
++
++    it('enables only State when caller holds VIEW + TRANSITION without EDIT', () => {
++      const transitionOnlyIssue: IssueDetail = {
++        ...mockIssue,
++        capabilities: ['VIEW', 'TRANSITION'],
++        parent: null,
++      };
++      render(<PropertiesRail issue={transitionOnlyIssue} projectMetadata={mockMetadata} />);
++
++      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(false);
++      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
++      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(true);
++      expect(screen.getByLabelText<HTMLInputElement>('Due date').disabled).toBe(true);
++      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(true);
++      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(true);
++      expect(screen.queryByLabelText('Add assignee')).toBeNull();
++      expect(screen.queryByRole('button', { name: '+ Add Parent' })).toBeNull();
++      expect(screen.queryByRole('button', { name: 'Add label' })).toBeNull();
++    });
++
++    it('respects explicit empty editable_fields over legacy EDIT capability and fails closed on non-array capabilities', () => {
++      const restrictedFieldsIssue: IssueDetail = {
++        ...mockIssue,
++        capabilities: ['VIEW', 'EDIT'],
++        editable_fields: [],
++        parent: null,
++      };
++      const { unmount } = render(
++        <PropertiesRail issue={restrictedFieldsIssue} projectMetadata={mockMetadata} />,
++      );
++
++      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
++      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(true);
++      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(true);
++      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(true);
++      expect(screen.queryByLabelText('Add assignee')).toBeNull();
++      expect(screen.queryByRole('button', { name: '+ Add Parent' })).toBeNull();
++      expect(screen.queryByRole('button', { name: 'Add label' })).toBeNull();
++      unmount();
++
++      const malformedCapsIssue: IssueDetail = {
++        ...mockIssue,
++        capabilities: 'EDIT' as unknown as string[],
++        parent: null,
++      };
++      render(
++        <PropertiesRail
++          issue={malformedCapsIssue}
++          projectMetadata={mockMetadata}
++          defaultAdvancedOpen={true}
++        />,
++      );
++      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(true);
++      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
++      expect(screen.queryByRole('button', { name: 'Change...' })).toBeNull();
++    });
++
++    it('does not let editable_fields state bypass explicit issue_permissions denying issue:transition', () => {
++      const deniedTransitionIssue: IssueDetail = {
++        ...mockIssue,
++        capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
++        issue_permissions: ['issue:view', 'issue:comment'],
++        editable_fields: ['state'],
++      };
++      render(<PropertiesRail issue={deniedTransitionIssue} projectMetadata={mockMetadata} />);
++
++      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(true);
++    });
++
++    it('blocks direct mutation events on disabled controls and skips runIfAllowed when denied', async () => {
++      const viewerIssue: IssueDetail = {
++        ...mockIssue,
++        capabilities: ['VIEW', 'COMMENT'],
++      };
++      render(<PropertiesRail issue={viewerIssue} projectMetadata={mockMetadata} />);
++
++      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('State'), {
++        target: { value: 's-done' },
++      });
++      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('Priority'), {
++        target: { value: 'urgent' },
++      });
++      fireEvent.change(screen.getByLabelText<HTMLInputElement>('Start date'), {
++        target: { value: '2026-12-01' },
++      });
++      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('Modules'), {
++        target: { value: 'mod-1' },
++      });
++      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('Cycle'), {
++        target: { value: 'cyc-1' },
++      });
++
++      const deniedAction = vi.fn().mockResolvedValue('nope');
++      expect(await runIfAllowed(false, deniedAction)).toBeUndefined();
++      expect(deniedAction).not.toHaveBeenCalled();
++
++      expect(railApi.patchIssue).not.toHaveBeenCalled();
++      expect(railApi.updateIssueModules).not.toHaveBeenCalled();
++    });
++
++    it('enables all controls for MEMBER/PROJECT_ADMIN with explicit VIEW, EDIT, TRANSITION, DELETE, ADMIN', () => {
++      const adminIssue: IssueDetail = {
++        ...mockIssue,
++        capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'DELETE', 'ADMIN'],
++      };
++      render(
++        <PropertiesRail
++          issue={adminIssue}
++          projectMetadata={mockMetadata}
++          defaultAdvancedOpen={true}
++        />,
++      );
++
++      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(false);
++      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(false);
++      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(false);
++      expect(screen.getByLabelText<HTMLInputElement>('Due date').disabled).toBe(false);
++      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(false);
++      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(false);
++      expect(screen.getByLabelText('Add assignee')).toBeDefined();
++      expect(screen.getByRole('button', { name: 'Add label' })).toBeDefined();
++      expect(screen.getByRole('button', { name: 'Change...' })).toBeDefined();
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.tsx b/kanban/web/src/features/drawer-rail/PropertiesRail.tsx
+index 7203041f2..32c957c6c 100644
+--- a/kanban/web/src/features/drawer-rail/PropertiesRail.tsx
++++ b/kanban/web/src/features/drawer-rail/PropertiesRail.tsx
+@@ -33,6 +33,14 @@ import { useProjectRouteContext } from '../../app/ProjectRouteContext';
+ import { AdvancedSection } from '../../ui/AdvancedSection';
+ import './PropertiesRail.css';
+ 
++export function runIfAllowed<T>(
++  allowed: boolean,
++  fn: () => Promise<T>,
++): Promise<T | undefined> {
++  if (!allowed) return Promise.resolve(undefined);
++  return fn();
++}
++
+ export interface PropertiesRailProps {
+   issue: IssueDetail;
+   projectMetadata?: ProjectMetadata | undefined;
+@@ -67,18 +75,26 @@ export function PropertiesRail({
+     rawProject && rawProject !== 'undefined'
+       ? rawProject
+       : (currentIssue.key.includes('-') ? (currentIssue.key.split('-')[0] ?? '') : '');
+-  const capabilities = currentIssue.capabilities ?? ['EDIT', 'TRANSITION'];
+-  const canEdit = capabilities.includes('EDIT') || capabilities.includes('ADMIN');
+-  const canTransition = hasIssuePermission(currentIssue, 'issue:transition') || canModifyIssueField(currentIssue, 'state');
++  const capabilities = Array.isArray(currentIssue.capabilities) ? currentIssue.capabilities : [];
++  const normalizedIssue = { ...currentIssue, capabilities };
++  const canTransition = Array.isArray(normalizedIssue.issue_permissions)
++    ? hasIssuePermission(normalizedIssue, 'issue:transition')
++    : hasIssuePermission(normalizedIssue, 'issue:transition') ||
++      canModifyIssueField(normalizedIssue, 'state');
+   const isAdmin = capabilities.includes('ADMIN');
+-  const canEditPriority = canModifyIssueField(currentIssue, 'priority');
+-  const canEditAssignees = canModifyIssueField(currentIssue, 'assignees');
+-  const canEditDatesCycles = canModifyIssueField(currentIssue, 'dates') || canModifyIssueField(currentIssue, 'cycle_id') || canModifyIssueField(currentIssue, 'modules') || canEdit;
+-  const canEditParentLabels = canModifyIssueField(currentIssue, 'parent_id') || canModifyIssueField(currentIssue, 'label_ids') || canEdit;
++  const canEditPriority = canModifyIssueField(normalizedIssue, 'priority');
++  const canEditAssignees = canModifyIssueField(normalizedIssue, 'assignees');
++  const canEditDatesCycles =
++    canModifyIssueField(normalizedIssue, 'dates') ||
++    canModifyIssueField(normalizedIssue, 'cycle_id') ||
++    canModifyIssueField(normalizedIssue, 'modules');
++  const canEditParentLabels =
++    canModifyIssueField(normalizedIssue, 'parent_id') ||
++    canModifyIssueField(normalizedIssue, 'label_ids');
+   const isIssueEditLocked =
+     Boolean(currentIssue.archived_at) || Boolean(currentIssue.pending_gate);
+   const canEditCustomFields =
+-    canModifyIssueField(currentIssue, 'custom_fields') && canEdit && !isIssueEditLocked;
++    canModifyIssueField(normalizedIssue, 'custom_fields') && !isIssueEditLocked;
+ 
+   const routeCtx = useProjectRouteContext();
+   const modulesEnabled =
+@@ -197,6 +213,7 @@ export function PropertiesRail({
+     workflowStates.length > 0 ? workflowStates : metadata?.states;
+ 
+   const handleStateChange = async (stateId: string): Promise<void> => {
++    if (!canTransition) return;
+     const selectedState = effectiveStates?.find((s) => s.id === stateId);
+     updateLocalIssue({
+       state: selectedState
+@@ -217,6 +234,7 @@ export function PropertiesRail({
+   };
+ 
+   const handlePriorityChange = async (prioritySlug: string): Promise<void> => {
++    if (!canEditPriority) return;
+     const found = priorities.find((p) => p.slug === prioritySlug);
+     updateLocalIssue({
+       priority: {
+@@ -234,25 +252,31 @@ export function PropertiesRail({
+   };
+ 
+   const handleAddAssignee = async (payload: { principal?: string; free_text?: string }): Promise<void> => {
+-    const res = await addAssignee(currentIssue.key, payload);
+-    const existing: AssigneeItem[] = currentIssue.assignees as AssigneeItem[];
+-    updateLocalIssue({ assignees: [...existing, res] });
++    await runIfAllowed(canEditAssignees, async () => {
++      const res = await addAssignee(currentIssue.key, payload);
++      const existing: AssigneeItem[] = currentIssue.assignees as AssigneeItem[];
++      updateLocalIssue({ assignees: [...existing, res] });
++    });
+   };
+ 
+   const handleRemoveAssignee = async (assigneeId: string): Promise<void> => {
+-    await removeAssignee(currentIssue.key, assigneeId);
+-    const existing: AssigneeItem[] = currentIssue.assignees as AssigneeItem[];
+-    updateLocalIssue({ assignees: existing.filter((a) => a.id !== assigneeId) });
++    await runIfAllowed(canEditAssignees, async () => {
++      await removeAssignee(currentIssue.key, assigneeId);
++      const existing: AssigneeItem[] = currentIssue.assignees as AssigneeItem[];
++      updateLocalIssue({ assignees: existing.filter((a) => a.id !== assigneeId) });
++    });
+   };
+ 
+   const handleOverrideCreator = async (payload: { created_by: string; reason: string }): Promise<void> => {
+-    const updated = await overrideCreator(currentIssue.key, payload);
+-    updateLocalIssue({
+-      provenance: updated.provenance ?? {
+-        created_by: { handle: payload.created_by },
+-        overridden: true,
+-        reason: payload.reason,
+-      },
++    await runIfAllowed(isAdmin, async () => {
++      const updated = await overrideCreator(currentIssue.key, payload);
++      updateLocalIssue({
++        provenance: updated.provenance ?? {
++          created_by: { handle: payload.created_by },
++          overridden: true,
++          reason: payload.reason,
++        },
++      });
+     });
+   };
+ 
+@@ -260,6 +284,7 @@ export function PropertiesRail({
+     start_date?: string | null | undefined;
+     due_date?: string | null | undefined;
+   }): Promise<void> => {
++    if (!canEditDatesCycles) return;
+     updateLocalIssue({
+       start_date: dates.start_date ?? null,
+       due_date: dates.due_date ?? null,
+@@ -275,6 +300,7 @@ export function PropertiesRail({
+   };
+ 
+   const handleUpdateModules = async (moduleIds: string[]): Promise<void> => {
++    if (!canEditDatesCycles) return;
+     const selectedMods = modules.filter((m) => moduleIds.includes(m.id));
+     updateLocalIssue({
+       module_ids: moduleIds,
+@@ -288,6 +314,7 @@ export function PropertiesRail({
+   };
+ 
+   const handleUpdateCycle = async (cycleId: string | null): Promise<void> => {
++    if (!canEditDatesCycles) return;
+     const foundCycle = cycles.find((c) => c.id === cycleId);
+     updateLocalIssue({
+       cycle_id: cycleId,
+@@ -304,19 +331,28 @@ export function PropertiesRail({
+   };
+ 
+   const handleUpdateParent = async (parentKey: string | null): Promise<void> => {
+-    updateLocalIssue({
+-      parent: parentKey ? { key: parentKey, restricted: false } : null,
++    await runIfAllowed(canEditParentLabels, async () => {
++      updateLocalIssue({
++        parent: parentKey ? { key: parentKey, restricted: false } : null,
++      });
++      await patchIssue(currentIssue.key, { parent: parentKey }, currentIssue.etag);
+     });
+-    await patchIssue(currentIssue.key, { parent: parentKey }, currentIssue.etag);
+   };
+ 
+   const handleUpdateLabels = async (labelIds: string[]): Promise<void> => {
+-    updateLocalIssue({ label_ids: labelIds });
+-    await patchIssue(currentIssue.key, { label_ids: labelIds }, currentIssue.etag);
++    await runIfAllowed(canEditParentLabels, async () => {
++      updateLocalIssue({ label_ids: labelIds });
++      await patchIssue(currentIssue.key, { label_ids: labelIds }, currentIssue.etag);
++    });
+   };
+ 
+   const handleCreateLabel = async (name: string, colorHex = '#3b82f6'): Promise<ProjectLabel> => {
+-    const created = await createProjectLabel(projectKey, { name, color_hex: colorHex });
++    const created = await runIfAllowed(canEditParentLabels, () =>
++      createProjectLabel(projectKey, { name, color_hex: colorHex }),
++    );
++    if (!created) {
++      throw new Error('Forbidden: label creation requires edit permission.');
++    }
+     setLabels((prev) => [...prev, created]);
+     return created;
+   };

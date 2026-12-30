@@ -13,6 +13,7 @@ import { announce } from '../../api/RealtimeStatus';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import type { IssueDetail } from '../drawer/slots';
+import { hasIssuePermission } from '../drawer/permissions';
 import {
   USER_CREATABLE_LINK_TYPES,
   createObjectLink,
@@ -57,10 +58,8 @@ export function LinkGraphAction({ issue }: LinkGraphActionProps): JSX.Element {
   const [linkError, setLinkError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const capabilities = (issue.capabilities && Array.isArray(issue.capabilities))
-    ? issue.capabilities
-    : ['EDIT', 'ADMIN'];
-  const canEdit = capabilities.includes('EDIT') || capabilities.includes('ADMIN');
+  const capabilities = Array.isArray(issue.capabilities) ? issue.capabilities : [];
+  const canEdit = hasIssuePermission({ ...issue, capabilities }, 'issue:link');
 
   const { data: canonical } = useQuery<CanonicalUrlResponse>({
     queryKey: qk.canonicalUrl(issue.key),
@@ -130,6 +129,9 @@ export function LinkGraphAction({ issue }: LinkGraphActionProps): JSX.Element {
 
   const addLinkMutation = useMutation({
     mutationFn: async () => {
+      if (!canEdit) {
+        throw new Error('Forbidden: link creation requires edit permission.');
+      }
       setLinkError(null);
       return await createObjectLink(issue.key, targetRef.trim(), linkType);
     },
@@ -150,6 +152,7 @@ export function LinkGraphAction({ issue }: LinkGraphActionProps): JSX.Element {
 
   const deleteLinkMutation = useMutation({
     mutationFn: async (linkId: string) => {
+      if (!canEdit) return;
       await deleteObjectLink(linkId);
     },
     onSuccess: () => {
@@ -177,7 +180,7 @@ export function LinkGraphAction({ issue }: LinkGraphActionProps): JSX.Element {
 
   function handleAddLinkSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
-    if (!targetRef.trim()) return;
+    if (!canEdit || !targetRef.trim()) return;
     addLinkMutation.mutate();
   }
 

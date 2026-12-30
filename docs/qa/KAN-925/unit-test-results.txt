@@ -1,0 +1,1204 @@
+$ pnpm --dir kanban/web exec vitest run --coverage --coverage.include=src/features/drawer-rail/PropertiesRail.tsx --coverage.include=src/features/drawer-actions/IssueOverflowMenu.tsx --coverage.include=src/features/drawer-actions/LinkGraphAction.tsx src/features/drawer-rail/PropertiesRail.test.tsx src/features/drawer-actions/IssueOverflowMenu.test.tsx src/features/drawer-actions/LinkGraphAction.test.tsx src/features/views/wave4BranchBooster.test.tsx src/features/views/hubsCoverageBooster.test.tsx src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx src/app/__tests__/MenuConsolidation.test.tsx src/app/__tests__/MenuConsolidation_KAN366.test.tsx
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan925-97d158e7/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > archive rule: disabled on started issue with exact reason sub-label and zero network calls 73ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > archive rule: enabled on completed issue and calls archiveIssue 21ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > triggers Markdown link copy on Ctrl+Shift+C shortcut and announces 77ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > unarchive rule: on archived issue, button displays Unarchive and calls unarchiveIssue 12ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > open in full screen: toggles fullscreen callback preserving data-mount-id 9ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > in full screen mode: displays Return to side panel 7ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > make a copy: omitted from DOM when caller lacks EDIT capability 6ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > delete button: hidden when caller lacks DELETE capability, shown and clickable when caller has DELETE 42ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > make a copy opens dialog and closes on backdrop click 21ms
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > renders all 8 rows in proper order and trailing custom-fields slot
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > renders all 8 rows in proper order and trailing custom-fields slot
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > menu keyboard navigation: ArrowDown, ArrowUp, Home, End, Escape 168ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > closes menu on click outside and ignores other keys 16ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > allows archive when state group is cancelled and fails closed when capabilities is missing 12ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > Fail-Closed Capabilities (KAN-925) > omits Make a copy, Archive, and Delete when capabilities is VIEWER (VIEW + COMMENT) 8ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > Fail-Closed Capabilities (KAN-925) > omits Make a copy, Archive, and Delete when capabilities is VIEW only 7ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > Fail-Closed Capabilities (KAN-925) > omits Make a copy, Archive, and Delete when capabilities is empty array 7ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > Fail-Closed Capabilities (KAN-925) > omits Make a copy, Archive, and Delete when capabilities is undefined 6ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > Fail-Closed Capabilities (KAN-925) > omits Make a copy, Archive, and Delete when capabilities is malformed non-array 6ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > Fail-Closed Capabilities (KAN-925) > shows Make a copy and enabled Archive on completed issue with VIEW + EDIT but omits Delete 8ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx > IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q) > Fail-Closed Capabilities (KAN-925) > honors granular issue_permissions over legacy capabilities 6ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > renders masked restricted target (🔒) with zero links or keys 275ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > renders FLAGGED_INVALID link with brokenLink emoji hint (🕸️⚠️) 27ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > select dropdown only contains the 6 user-creatable kinds and never PROMOTED_TO_DOC 18ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > submits new link creation and deletes outbound link 40ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > renders all 8 rows in proper order and trailing custom-fields slot 130ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > fetches auxiliary project metadata when projectMetadata is omitted, handles network error 63ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > renders hostile script title as safe literal text without execution 21ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > clicking copy buttons in popover copies URL and Markdown link to clipboard and announces 17ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > displays error message when add link fails 25ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > closes popover on Escape or clicking outside 28ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > select dropdown onChange updates link type 26ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > handles empty targetRef submit, message error fallback, and string error fallback 65ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > ignores Cmd+Shift+C when active element is an input and handles metaKey 13ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 1: Split-pane IssueSurface Action Bar Parity > renders Subscribe, Link Graph, and Overflow action slots inside split-action-toolbar 148ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 1: Split-pane IssueSurface Action Bar Parity > renders default concrete slot components (SubscribeAction, LinkGraphAction, IssueOverflowMenu) in split mode 52ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 2: Deduplication and Disambiguation of Action Controls > visually and semantically distinguishes copy-issue-link-btn from LinkGraphAction 37ms
+stderr | src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 3: Action Slots Mutations in Split Mode > executes state transitions via split-state-select and updates issue state
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > renders normal unrestricted inbound links and copies when canonical is empty 43ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > tests textarea, select, contenteditable, and missing clipboard in shortcut handler 8ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > StudioDocLink Header Integration and HelpDrawer Invariants (KAN-492) > renders StudioDocLink in popover header with required attributes and styling 10ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > StudioDocLink Header Integration and HelpDrawer Invariants (KAN-492) > opens HelpDrawer when StudioDocLink is clicked inside ShellPanelsProvider without closing popover 21ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > StudioDocLink Header Integration and HelpDrawer Invariants (KAN-492) > coordinates Escape and outside click events when HelpDrawer is active 25ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > StudioDocLink Header Integration and HelpDrawer Invariants (KAN-492) > handles read-only issue capabilities without edit or delete controls 29ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > optimistically updates state and patches issue, handling API error 48ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > optimistically updates priority and patches issue, handling API error 33ms
+stderr | src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 3: Action Slots Mutations in Split Mode > executes state transitions via split-state-select and updates issue state
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 2: Deduplication and Disambiguation of Action Controls > renders consistent fullscreen toggle ergonomics between IssueHeader and IssueOverflowMenu 32ms
+stderr | src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 3: Action Slots Mutations in Split Mode > executes 1-click self-assignment via split-assign-btn
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 3: Action Slots Mutations in Split Mode > executes 1-click self-assignment via split-assign-btn
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > StudioDocLink Header Integration and HelpDrawer Invariants (KAN-492) > covers error handling fallbacks and clipboard catch in actions 31ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > StudioDocLink Header Integration and HelpDrawer Invariants (KAN-492) > covers null activeElement and undefined canonical markdown copy 11ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > Fail-Closed Capabilities (KAN-925) > omits add-link form and delete buttons when capabilities is VIEWER (VIEW + COMMENT) 23ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > Fail-Closed Capabilities (KAN-925) > omits add-link form and delete buttons when capabilities is VIEW only 18ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > Fail-Closed Capabilities (KAN-925) > omits add-link form and delete buttons when capabilities is empty array 20ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > Fail-Closed Capabilities (KAN-925) > omits add-link form and delete buttons when capabilities is undefined 23ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 3: Action Slots Mutations in Split Mode > executes state transitions via split-state-select and updates issue state 115ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 3: Action Slots Mutations in Split Mode > executes 1-click self-assignment via split-assign-btn 80ms
+stderr | src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 3: Action Slots Mutations in Split Mode > toggles issue favorite state in localStorage and updates button label
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 3: Action Slots Mutations in Split Mode > toggles issue favorite state in localStorage and updates button label
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > Fail-Closed Capabilities (KAN-925) > omits add-link form and delete buttons when capabilities is malformed non-array 25ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx > LinkGraphAction (KB-P3-43, S7.2 8m) > Fail-Closed Capabilities (KAN-925) > honors granular issue_permissions for issue:link 37ms
+stderr | src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 3: Action Slots Mutations in Split Mode > executes Object Graph link creation via LinkGraphAction slot
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > handles adding and removing assignees 363ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 3: Action Slots Mutations in Split Mode > toggles issue favorite state in localStorage and updates button label 54ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 3: Action Slots Mutations in Split Mode > executes Object Graph link creation via LinkGraphAction slot 72ms
+stderr | src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 3: Action Slots Mutations in Split Mode > triggers fullscreen transition from split-pane overflow menu slot
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 3: Action Slots Mutations in Split Mode > triggers fullscreen transition from split-pane overflow menu slot 49ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > handles creator override submission and fallback provenance 145ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > handles dates, modules, and cycle updates 57ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > draftsStore edge branches > handles localStorage throwing errors gracefully on save and delete 8ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > draftsStore edge branches > creates draft with explicit input.id when id is not in existing drafts 1ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > draftsStore edge branches > handles empty and non-array storage parses 1ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > railApi edge branches > returns empty fallbacks when projectKey is empty or undefined 1ms
+ ✓ src/app/__tests__/MenuConsolidation.test.tsx > Menu & Navigation Consolidation Suite (KAN-318) > 1. AdminStudioSubnav Component > renders all 8 administrative studio tabs with correct test IDs when isServerAdmin is true 63ms
+ ✓ src/app/__tests__/MenuConsolidation.test.tsx > Menu & Navigation Consolidation Suite (KAN-318) > 1. AdminStudioSubnav Component > highlights activeTab and sets aria-current=page 10ms
+ ✓ src/app/__tests__/MenuConsolidation.test.tsx > Menu & Navigation Consolidation Suite (KAN-318) > 1. AdminStudioSubnav Component > derives active state from pathname when activeTab prop is omitted 9ms
+ ✓ src/app/__tests__/MenuConsolidation.test.tsx > Menu & Navigation Consolidation Suite (KAN-318) > 1. AdminStudioSubnav Component > filters out server-admin-only tabs when isServerAdmin is false 4ms
+ ✓ src/app/__tests__/MenuConsolidation.test.tsx > Menu & Navigation Consolidation Suite (KAN-318) > 1. AdminStudioSubnav Component > defaults to fail-closed filtering (isServerAdmin = false) when isServerAdmin prop is omitted 4ms
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > unmounts modules row when initialMetadata.modules_enabled is false
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx > KAN-602 Configurable Workspace & Project Feature Toggles > normalizes workspace/project feature models, tri-state overrides, and getDefaultProjectRoute 9ms
+ ✓ src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx > KAN-602 Configurable Workspace & Project Feature Toggles > renders FeatureDisabledBanner with role="note" and dismisses cleanly 51ms
+ ✓ src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx > KAN-602 Configurable Workspace & Project Feature Toggles > hydrates useCurrentWorkspaceFeatures from /api/v1/workspaces and falls back outside QueryClient 28ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > handles parent update and label creation 128ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > unmounts modules row when initialMetadata.modules_enabled is false 16ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > does not fire fetchProjectModules when initialMetadata has modules_enabled: undefined and resolved metadata has modules_enabled: false 21ms
+ ✓ src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx > KAN-602 Configurable Workspace & Project Feature Toggles > renders WorkspaceSettingsPage Features tab with grouped toggles, locked Issues badge, and PATCH persistence 110ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > PropertiesRail edge branches > renders with minimal capabilities and undefined project key 88ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > IssueSurface normalization & root edge branches > covers normalizeIssueDetail corner cases 1ms
+ ✓ src/app/__tests__/MenuConsolidation.test.tsx > Menu & Navigation Consolidation Suite (KAN-318) > 2. AdminMcpRedirect Route > redirects /admin/mcp to /admin/mcp with preserved query parameters 11ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > YourWorkView edge branches > handles projects fetch failure, notifications failure, and issue fetch failure 224ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > YourWorkView edge branches > covers peek link click, search query filtering, and issue without state/priority 53ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > handles fallbacks for unknown state, unknown priority, default capabilities, and error handling 181ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > IssueSurface normalization & root edge branches > renders IssueSurfaceRoot in split mode 224ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > FilterDisplayBar grouping & search branches > triggers all group-by and sub-group-by options 22ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > SwimlaneBoardGrid subGroupBy branches > renders with subGroupBy cycle and module and collapses swimlanes 55ms
+ ✓ src/app/__tests__/MenuConsolidation.test.tsx > Menu & Navigation Consolidation Suite (KAN-318) > 3. Topbar Avatar Menu Consolidation > renders server admin studio navigation entries including OAuth, Imports, and Diagnostics 236ms
+ ✓ src/app/__tests__/MenuConsolidation.test.tsx > Menu & Navigation Consolidation Suite (KAN-318) > 3. Topbar Avatar Menu Consolidation > hides privileged admin links for standard workspace members 60ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > covers issue prop changes, undefined metadata, empty auxiliary lists, and undefined onIssueUpdate 30ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > covers fallback projectKey derivation, initialMetadata omitted, priority name/icon fallbacks, and patch error 38ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > YourWorkView edge branches > covers empty projects, email/handle/free_text assignees, created_by_handle, subscribed tab, and inspect peek 97ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > YourWorkView edge branches > handles zero projects gracefully 28ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > YourWorkView edge branches > renders static fallback when rendered outside QueryClientProvider 12ms
+ ✓ src/app/__tests__/MenuConsolidation.test.tsx > Menu & Navigation Consolidation Suite (KAN-318) > 4. IssueSurface Split-Mode Action Parity > renders Subscribe, Link Graph, and Overflow action slots in split view mode 71ms
+ ✓ src/app/__tests__/MenuConsolidation.test.tsx > Menu & Navigation Consolidation Suite (KAN-318) > 5. LinkGraphAction Icon Disambiguation > renders distinct 🕸️ glyph to differentiate from copy link 🔗 icon 4ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > SwimlaneBoardGrid subGroupBy branches > renders with subGroupBy module 30ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > QuickCreateIssueModal synchronous and failure branches > handles synchronous onCreate return and renders post create pill 86ms
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > handles initialIssue prop change and projectKey resolution edge cases
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > handles initialIssue prop change and projectKey resolution edge cases
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > handles patch and module update rejections gracefully and updates etag when returned 65ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > clears parent when clear button is clicked 49ms
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ProjectCyclesView lifecycle & date validation branches > renders cycles list and handles edit, complete rollover, and delete modals
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ProjectCyclesView lifecycle & date validation branches > renders cycles list and handles edit, complete rollover, and delete modals
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > QuickCreateIssueModal synchronous and failure branches > handles asynchronous onCreate rejection and displays error message 70ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > DraftsWorkspaceView branches > renders empty drafts notice 7ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > DraftsWorkspaceView branches > renders drafts and publishes to board with states and modules resolution 26ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > DraftsWorkspaceView branches > deletes draft when delete button clicked 7ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ProjectCyclesView lifecycle & date validation branches > validates start and end dates on cycle creation and triggers error 35ms
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 1 (Positive / Properties Progressive Disclosure): renders AdvancedSection collapsed by default and reveals CreatedByRow and custom-fields when expanded
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 1 (Positive / Properties Progressive Disclosure): renders AdvancedSection collapsed by default and reveals CreatedByRow and custom-fields when expanded
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > handles initialIssue prop change and projectKey resolution edge cases 52ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > covers updated.etag on dates and cycle updates and priority name/icon fallbacks 84ms
+ ✓ src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx > KAN-602 Configurable Workspace & Project Feature Toggles > renders ProjectSettingsPage Standard -> Features sub-tab with 3-state Inherit (On/Off) | Enabled | Disabled controls 84ms
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 2 (Active Overrides Badge & defaultAdvancedOpen): displays badge when provenance is overridden and custom fields exist, supports defaultAdvancedOpen
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 2 (Active Overrides Badge & defaultAdvancedOpen): displays badge when provenance is overridden and custom fields exist, supports defaultAdvancedOpen
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 3 (Keyboard Navigation & Toggling): toggles collapsed and expanded state with Enter and Space keys
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 3 (Keyboard Navigation & Toggling): toggles collapsed and expanded state with Enter and Space keys
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ProjectModulesView lifecycle & date validation branches > renders modules list and handles edit and delete modals
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ProjectModulesView lifecycle & date validation branches > renders modules list and handles edit and delete modals
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is VIEWER (VIEW + COMMENT)
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is VIEWER (VIEW + COMMENT)
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TableView inline editing & capability edge branches > covers inline state Cancelled/In Review, cycle clear, date clear, start_date and created_by sorting, and empty state
+An update to TableView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to TableView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TableView inline editing & capability edge branches > covers issue.capabilities containing VIEWER-only when project has ADMIN, and onOpenPeek clicks 131ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TableView inline editing & capability edge branches > covers issue.capabilities containing VIEWER but overridden by ADMIN, and unassigning me 87ms
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > StickyCard & Promote Preview branches > handles promote rejection in StickyCard and dispatches access inspector
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ProjectCyclesView lifecycle & date validation branches > renders cycles list and handles edit, complete rollover, and delete modals 58ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ProjectModulesView lifecycle & date validation branches > validates start and target dates on module creation 29ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ProjectModulesView lifecycle & date validation branches > renders modules list and handles edit and delete modals 34ms
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is VIEW only
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is VIEW only
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 1 (Positive / Properties Progressive Disclosure): renders AdvancedSection collapsed by default and reveals CreatedByRow and custom-fields when expanded 48ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 2 (Active Overrides Badge & defaultAdvancedOpen): displays badge when provenance is overridden and custom fields exist, supports defaultAdvancedOpen 12ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 3 (Keyboard Navigation & Toggling): toggles collapsed and expanded state with Enter and Space keys 14ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is VIEWER (VIEW + COMMENT) 40ms
+ ✓ src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx > KAN-602 Configurable Workspace & Project Feature Toggles > prunes Sidebar, LayoutSwitcher, Topbar, Breadcrumb, PropertiesRail, FilterDisplayBar, IssueNavigatorBar, and CommandPalette 412ms
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is empty array
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is empty array
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is undefined
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is undefined
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TableView inline editing & capability edge branches > covers inline state Cancelled/In Review, cycle clear, date clear, start_date and created_by sorting, and empty state 184ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > SaveViewModal edge branches > clears error on name typing and covers none grouping, null search query, and non-Error throw 46ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TimelineView fallback branches > covers scrollTo fallback scrollLeft and priority kinds 31ms
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > hides Change and Clear parent controls when VIEWER views an issue with a parent
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > hides Change and Clear parent controls when VIEWER views an issue with a parent
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is VIEW only 39ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is empty array 38ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is undefined 36ms
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > enables only State when caller holds VIEW + TRANSITION without EDIT
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > enables only State when caller holds VIEW + TRANSITION without EDIT
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > StickyCard & Promote Preview branches > handles promote rejection in StickyCard and dispatches access inspector 38ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > StickyCard & Promote Preview branches > allows editing markdown preview in StickyPromotePreviewModal 14ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > routes.tsx Wave 4 route renders > renders FullScreenIssueRoute and sets document title 11ms
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > respects explicit empty editable_fields over legacy EDIT capability and fails closed on non-array capabilities
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > respects explicit empty editable_fields over legacy EDIT capability and fails closed on non-array capabilities
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > does not let editable_fields state bypass explicit issue_permissions denying issue:transition
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > does not let editable_fields state bypass explicit issue_permissions denying issue:transition
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > hides Change and Clear parent controls when VIEWER views an issue with a parent 27ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > enables only State when caller holds VIEW + TRANSITION without EDIT 33ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > respects explicit empty editable_fields over legacy EDIT capability and fails closed on non-array capabilities 57ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TimelineView fallback branches > covers quarter scale headers and unrecognized priority slug 25ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > ViewsApi & UUID edge branches > covers fetchProjectStates empty/undefined guards 1ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > ViewsApi & UUID edge branches > fails closed when safeRandomUUID lacks crypto.getRandomValues 2ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > YourWorkView more edge branches > covers multiple projects where one throws, user email matching, handle matching, created_by matching, and all priority slugs 50ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > YourWorkView more edge branches > covers edge branches: missing assignees, missing userHandle, missing priority/state, and projectKey split 22ms
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > blocks direct mutation events on disabled controls and skips runIfAllowed when denied
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > blocks direct mutation events on disabled controls and skips runIfAllowed when denied
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > enables all controls for MEMBER/PROJECT_ADMIN with explicit VIEW, EDIT, TRANSITION, DELETE, ADMIN
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > enables all controls for MEMBER/PROJECT_ADMIN with explicit VIEW, EDIT, TRANSITION, DELETE, ADMIN
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > does not let editable_fields state bypass explicit issue_permissions denying issue:transition 13ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > blocks direct mutation events on disabled controls and skips runIfAllowed when denied 23ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > enables all controls for MEMBER/PROJECT_ADMIN with explicit VIEW, EDIT, TRANSITION, DELETE, ADMIN 52ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > AuthCardEditorDrawer branches > handles Google JSON parse error when pasting invalid JSON 156ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TableView Viewer and Cycle branches > covers viewer-only mode with cycle, start_date, and due_date pills, and custom cycle select in edit mode 66ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > SaveViewModal transitions and callbacks > covers isOpen transition from false to true to false, and onSaved callback 19ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TimelineView BLOCKS arrows routing > covers BLOCKS arrow routing between issues with start and due dates 22ms
+ ✓ src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx > KAN-602 Configurable Workspace & Project Feature Toggles > redirects disabled project and workspace deep links cleanly with dismissible info notice 390ms
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > YourWorkView fallback branches > covers non-array data, issue key without hyphen, identifier project key, and non-matching assignees
+Encountered two children with the same key, `NOHYPHEN`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted - the behavior is unsupported and could change in a future version.
+
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > AuthCardEditorDrawer branches > submits valid OIDC card creation payload 383ms
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TableView cycle and date fallback branches > covers unlisted cycle ID fallback and non-editable date/cycle cells
+Each child in a list should have a unique "key" prop.
+
+Check the render method of `div`. It was passed a child from TableView. See https://react.dev/link/warning-keys for more information.
+
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > IssuesWorkspaceRoute SaveViewModal integration > opens and closes SaveViewModal from FilterDisplayBar onSaveView 325ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TransitionRuleCard edge branches > covers empty hooks, purple/green badges, and singular active hook label 22ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > useIssueKeyboardMap comprehensive keyboard navigation > exercises keyboard shortcuts, modifier checks, and row selection 21ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > YourWorkView fallback branches > covers non-array data, issue key without hyphen, identifier project key, and non-matching assignees 34ms
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > IssuesWorkspaceRoute bulk action and field selection branches > executes batch update state for done and todo and updates priority
+An update to FilterDisplayBar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > AuthCardEditorDrawer branches > renders fallback handshake messages when check_summary is missing 137ms
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > IssueSurface 428 precondition branch > catches 428 Precondition Required conflict and renders 428 message
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TableView cycle and date fallback branches > covers unlisted cycle ID fallback and non-editable date/cycle cells 88ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TimelineView scroll and link fallback branches > handles issue link click without onOpenPeek and scroll when scrollTo is defined or undefined 30ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Barrels and utility coverage > verifies exports in realtime and ListView barrels, and safeRandomUUID / safeCopyToClipboard fallbacks 5ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Barrels and utility coverage > covers safeRandomUUID fallback when crypto.randomUUID throws 2ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > QuickCreateIssueModal branch coverage > covers all state groups, priority emojis, description markdown, and module selection 60ms
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > IssueSurface 428 precondition branch > catches 428 Precondition Required conflict and renders 428 message
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > IssuesWorkspaceRoute bulk action and field selection branches > executes batch update state for done and todo and updates priority 115ms
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > StickyCard error handling branches > sets inline error fallback when onUpdate rejects with a non-Error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > StickyCard error handling branches > sets inline error fallback when onUpdate rejects with a non-Error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > StickyCard error handling branches > sets inline error fallback when onPromote rejects with a non-Error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > StickyCard error handling branches > sets inline error fallback when onPromote rejects with a non-Error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > StickyCard error handling branches > sets inline error fallback when onPromote rejects with a non-Error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > IssueSurface 428 precondition branch > catches 428 Precondition Required conflict and renders 428 message 124ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > WorkspaceSettings formatHandle branches > covers all branch permutations of formatHandle 1ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > FilterDisplayBar edge branches > exercises cycle fallback, module fallback, and assignee fallback when display_name is empty 10ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > StickyCard error handling branches > sets inline error fallback when onUpdate rejects with a non-Error 25ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > QuickCreateIssueModal branch coverage > covers sync onCreate returning empty object, non-Error string rejection, and priority slugs 38ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > QuickCreateIssueModal branch coverage > covers async onCreate returning promise resolving empty object, and state-done 47ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > QuickCreateIssueModal branch coverage > covers state-progress, priority low, and draft discard 48ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > StickyCard error handling branches > sets inline error fallback when onPromote rejects with a non-Error 77ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > StickyPromotePreviewModal fallback title branches > extracts title when body has no heading and falls back when body is empty 17ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > TransitionRuleCard keyboard reordering branches > handles out-of-bounds keyboard move and non-Error reorder failure 73ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > SwimlaneBoardGrid branch coverage > renders with groupBy=cycle and subGroupBy=cycle and toggles lane collapse 62ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > SwimlaneBoardGrid branch coverage > renders with groupBy=module and subGroupBy=module and modulesEnabled=true 14ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > SwimlaneBoardGrid branch coverage > renders with groupBy=priority and subGroupBy=assignee, and tests card clicks / selection 28ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > SwimlaneBoardGrid branch coverage > renders with subGroupBy=state fallback single swimlane 15ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > viewsApi branch coverage > createProjectIssue handles optional fields, module filtering, and error status 1ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > viewsApi branch coverage > patchProjectIssue handles ifMatch header and error status 1ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > viewsApi branch coverage > deleteProjectIssue handles success and error status 1ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > stickiesApi branch coverage > handles fetchProjectStickies array vs object response, and error detail 1ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > stickiesApi branch coverage > handles fetchWorkspaceStickies with signal and error without detail 1ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > stickiesApi branch coverage > handles CSRF token extraction and cache reset 4ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > TransitionRuleCard keyboard reordering branches > renders explicit Error message on reorder error 50ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > TransitionRuleCard keyboard reordering branches > covers TransitionRuleCard out-of-bounds keyboard move and drop reorder edge cases 65ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > StickyPromotePreviewModal full resolution and unmount branches > populates preview from successful API response and preserves original SHA 16ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > StickyPromotePreviewModal full resolution and unmount branches > safely handles early unmount while previewStickyPromotion is in flight 3ms
+Not implemented: navigation to another Document
+ ✓ src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx > KAN-602 Configurable Workspace & Project Feature Toggles > covers LayoutSwitcher path navigation & non-router fallback, CommandPalette create actions, and ?layout= query redirects 952ms
+Not implemented: navigation to another Document
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > StickyCard edge branches > covers color key down Arrow navigation and onUpdate error fallback
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > StickyCard edge branches > covers color key down Arrow navigation and onUpdate error fallback
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TransitionRuleCard edge branches > handles boundary keyboard moves and non-Error reorder failure 107ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > ProjectOverviewView fallback branches > renders with route context defaults and query client 4ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > CreateWorkspaceModal branch coverage > handles nested detail object and non-Error exception 87ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > stickiesApi snooze and promote branch coverage > covers snoozeStickyPromotion fallback to updateSticky and promoteStickyToDoc 1ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > StickyPromotePreviewModal full resolution and unmount branches > validates empty title and handles non-Error rejection on confirm 17ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ComposeExportTab fallback filename and error handling branches > falls back to default docker-compose.yml filename when filename is empty 20ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ComposeExportTab fallback filename and error handling branches > sets Download failed message when download throws a non-Error object 20ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > ComposeExportTab fallback filename and error handling branches > downloads single container compose and copies env template to clipboard 47ms
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > StickyCard edge branches > covers snooze and promote error fallbacks
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > StickyCard edge branches > covers snooze and promote error fallbacks
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TransitionRuleCard drop reorder and out-of-bounds branches > covers handleDropReorder valid drop, same id drop, and invalid id drop
+An update to TransitionRuleCard inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to TransitionRuleCard inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > TimelineView quarter zoom and error fallback branches > renders month name label in quarter zoom mode and handles schedule error fallback 15ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > formatHandle, normalizeIssueDetail, Outline Rail & PropertiesRail booster > covers formatHandle edge branches 0ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > formatHandle, normalizeIssueDetail, Outline Rail & PropertiesRail booster > covers all normalizeIssueDetail edge and fallback branches 1ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > formatHandle, normalizeIssueDetail, Outline Rail & PropertiesRail booster > covers OutlineAndVersionsRail markdown and diff utilities 2ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx > Wave 4 Branch Booster > formatHandle, normalizeIssueDetail, Outline Rail & PropertiesRail booster > covers PropertiesRail capabilities, undefined project key, and disabled modules 11ms
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > StickyCard blur and promote non-Error failure > covers editor blur and onPromote throwing non-Error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > StickyCard edge branches > covers color key down Arrow navigation and onUpdate error fallback 67ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > StickyCard edge branches > covers snooze and promote error fallbacks 64ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > StickyPromotePreviewModal edge branches > covers getInitialTitle with no heading and preview fields 11ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > WorkspaceStickiesView fallback branches > covers workspace stickies rendering 5ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > TransitionRuleCard drop reorder and out-of-bounds branches > covers handleDropReorder valid drop, same id drop, and invalid id drop 11ms
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > StickyCard blur and promote non-Error failure > covers editor blur and onPromote throwing non-Error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > StickyCard blur and promote non-Error failure > covers editor blur and onPromote throwing non-Error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > StickyPromotePreviewModal empty fields > covers preview response with undefined rendered_markdown and original_sha256
+An update to StickyPromotePreviewModal inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > IssuesWorkspaceRoute bulk action and keyboard shortcuts integration > covers keyboard navigation and bulk state/priority updates
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["issue","KAN-140"]
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["issue","KAN-141"]
+
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > StickyCard blur and promote non-Error failure > covers editor blur and onPromote throwing non-Error 149ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > StickyPromotePreviewModal empty fields > covers preview response with undefined rendered_markdown and original_sha256 6ms
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers PropertiesRail early return with empty or undefined projectKey
+An update to PropertiesRail inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers IssuesWorkspaceRoute with viewer capabilities (canEdit false)
+An update to FilterDisplayBar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: ["issue","KAN-140"]
+An update to FilterDisplayBar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to FilterDisplayBar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > IssuesWorkspaceRoute bulk action and keyboard shortcuts integration > covers keyboard navigation and bulk state/priority updates 227ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers PropertiesRail early return with empty or undefined projectKey 23ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers ProjectViewsRedirect with and without projectKey param 3ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers IssuesWorkspaceRoute with viewer capabilities (canEdit false) 59ms
+ ✓ src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx > KAN-602 Configurable Workspace & Project Feature Toggles > covers Breadcrumb switcher fallback, Sidebar prop workspace fallback, and Settings error rollback branches 661ms
+ ✓ src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx > KAN-602 Configurable Workspace & Project Feature Toggles > supports roving tabIndex arrow-key navigation in ProjectSettingsPage Features radiogroup, General <-> Features sync, and zero 404 background fetches on disabled routes 232ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers BulkActionBar with all completed issues to trigger todo batch update 14ms
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers ProjectIssuesRoute using ProjectRouteContext fallback when projectKey param missing
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx > KAN-602 Configurable Workspace & Project Feature Toggles > covers Breadcrumb switcher remote search/create and viewRegistry split-resizer, board gate status, saved-views URL hydration, query mode, and remote peek branches
+An update to ListView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssueSurfaceContent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx > KAN-602 Configurable Workspace & Project Feature Toggles > covers Breadcrumb switcher remote search/create and viewRegistry split-resizer, board gate status, saved-views URL hydration, query mode, and remote peek branches 524ms
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > exercises all inline field state and priority changes in TableView
+An update to TableView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to TableView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to TableView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to TableView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers CommandPalette selecting all static navigation commands 474ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers Topbar outside click, arrow navigation, and email initial fallback 59ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers NotFoundView outside Router and return button click 5ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers FullScreenIssueRoute without issueKey param 2ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers ProjectRouteContainer with invalid issue key returning NotFoundView 7ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > covers ProjectIssuesRoute using ProjectRouteContext fallback when projectKey param missing 20ms
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectCyclesView static and interactive inner routes with full CRUD
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectCyclesView static and interactive inner routes with full CRUD
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Global Branch Booster Sweep > exercises all inline field state and priority changes in TableView 431ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers WorkspaceHomeView static fallback 6ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers WorkspaceHomeView live project grid with admin custom fields link 36ms
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectModulesView static and interactive inner routes with full CRUD
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectModulesView static and interactive inner routes with full CRUD
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectModulesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectCyclesView static and interactive inner routes with full CRUD 83ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectModulesView static and interactive inner routes with full CRUD 56ms
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectCyclesView error banners on create, edit, complete, delete failure
+An update to ProjectCyclesViewInner inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers DraftsWorkspaceView empty state and draft resume/publish and delete
+An update to DraftsWorkspaceView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to MemoryRouter inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers ProjectCyclesView error banners on create, edit, complete, delete failure 49ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx > Hubs Coverage Booster (KANBA-221) > Routes Extra Views Coverage (KANBA-221) > covers DraftsWorkspaceView empty state and draft resume/publish and delete 15ms
+
+ Test Files  8 passed (8)
+      Tests  219 passed (219)
+   Start at  19:32:59
+   Duration  6.81s (tests 48%, environment 23%, import 21%, transform 6%, worker 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   97.19 |    95.33 |   98.83 |   98.28 |                   
+ drawer-actions    |   97.46 |    97.27 |     100 |   98.63 |                   
+  ...rflowMenu.tsx |   97.01 |    96.77 |     100 |   98.43 | 122               
+  ...aphAction.tsx |    97.8 |    97.64 |     100 |   98.78 | 133               
+ drawer-rail       |   96.93 |    93.46 |   97.29 |   97.94 |                   
+  ...rtiesRail.tsx |   96.93 |    93.46 |   97.29 |   97.94 | 158,354,410       
+-------------------|---------|----------|---------|---------|-------------------
+EXIT_CODE: 0
