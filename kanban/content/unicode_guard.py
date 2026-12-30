@@ -6,6 +6,9 @@ and strips zero-width, BiDi override, Plane-14 tag, and C0/C1 control characters
 
 from __future__ import annotations
 
+import html
+import re
+
 # Code point constants for invisible / zero-width characters
 SOFT_HYPHEN = 0x00AD
 ZW_MIN = 0x200B
@@ -109,3 +112,77 @@ def strip_invisible_and_control_chars(
         out_chars.append(char)
 
     return "".join(out_chars), zero_width_count, control_count
+
+
+_HTML_ENTITY_RE = re.compile(
+    r"&(?:#[xX]([0-9a-fA-F]{1,8})|#([0-9]{1,10})|([a-zA-Z][a-zA-Z0-9]{1,31}));"
+)
+
+
+def _classify_decoded_entity(decoded: str) -> tuple[bool, int, int]:
+    """Return (all_invisible_or_control, zw_count, ctrl_count) for a decoded named entity."""
+    if not decoded:
+        return False, 0, 0
+    local_zw = 0
+    local_ctrl = 0
+    for ch in decoded:
+        cp = ord(ch)
+        if is_zero_width_or_invisible(cp):
+            local_zw += 1
+        elif is_c0_c1_control(cp):
+            local_ctrl += 1
+        else:
+            return False, 0, 0
+    return True, local_zw, local_ctrl
+
+
+def _replace_numeric_entity(
+    hex_digits: str | None, dec_digits: str | None
+) -> tuple[bool, int, int]:
+    """Evaluate a numeric charref; raise on lone surrogate, return (strip, zw, ctrl)."""
+    cp = int(hex_digits, 16) if hex_digits is not None else int(dec_digits or "0", 10)
+    if SURROGATE_MIN <= cp <= SURROGATE_MAX:
+        surr_code = "INVALID_UTF8_SURROGATE"
+        raise ContentNormalizeError(surr_code)
+    if is_zero_width_or_invisible(cp):
+        return True, 1, 0
+    if is_c0_c1_control(cp):
+        return True, 0, 1
+    return False, 0, 0
+
+
+def strip_invisible_html_entities(text: str) -> tuple[str, int, int]:
+    """Strip HTML entities that decode to invisible, BiDi, or control characters.
+
+    Raises ContentNormalizeError('INVALID_UTF8_SURROGATE') when numeric character
+    references encode UTF-16 lone surrogates (U+D800..U+DFFF). Preserves U+FE0F
+    (variation selector-16 required by emoji sequences such as heart reactions)
+    and leaves structural or printable entities untouched.
+    """
+    if "&" not in text:
+        return text, 0, 0
+
+    zw_count = 0
+    ctrl_count = 0
+
+    def _replace_entity(match: re.Match[str]) -> str:
+        nonlocal zw_count, ctrl_count
+        hex_digits = match.group(1)
+        dec_digits = match.group(2)
+        if hex_digits is not None or dec_digits is not None:
+            should_strip, zw_hit, ctrl_hit = _replace_numeric_entity(hex_digits, dec_digits)
+        else:
+            raw = match.group(0)
+            decoded = html.unescape(raw)
+            if decoded == raw:
+                return raw
+            should_strip, zw_hit, ctrl_hit = _classify_decoded_entity(decoded)
+
+        if should_strip:
+            zw_count += zw_hit
+            ctrl_count += ctrl_hit
+            return ""
+        return match.group(0)
+
+    cleaned = _HTML_ENTITY_RE.sub(_replace_entity, text)
+    return cleaned, zw_count, ctrl_count

@@ -135,10 +135,35 @@ def _decode_css_hex_match(match: re.Match[str]) -> str:
     return "\ufffd"
 
 
+def _strip_css_comments(css: str) -> str:
+    """Strip CSS comments via single-pass non-regex scan.
+
+    Unclosed ``/*`` comments are stripped fail-closed to EOF to prevent
+    ``/*/**/`` comment-opener reconstruction bypasses.
+    """
+    if "/*" not in css:
+        return css
+    out: list[str] = []
+    idx = 0
+    while True:
+        start = css.find("/*", idx)
+        if start == -1:
+            out.append(css[idx:])
+            break
+        out.append(css[idx:start])
+        out.append(" ")
+        end = css.find("*/", start + 2)
+        if end == -1:
+            # Unclosed comment: discard fail-closed to EOF.
+            break
+        idx = end + 2
+    return "".join(out)
+
+
 def decode_css_escapes(css: str) -> str:
     """Strip CSS comments and decode CSS hex escapes and punctuation escapes."""
-    # 1. Strip CSS comments /* ... */
-    css = re.sub(r"/\*.*?\*/", " ", css, flags=re.DOTALL)
+    # 1. Strip CSS comments /* ... */ (unclosed /* stripped fail-closed to EOF)
+    css = _strip_css_comments(css)
     # 2. Decode hex escapes: \h{1,6}\s? safely bounded to valid Unicode scalar values
     css = re.sub(r"\\([0-9a-fA-F]{1,6})\s?", _decode_css_hex_match, css)
     # 3. Decode escaped punctuation and characters

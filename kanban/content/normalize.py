@@ -31,6 +31,7 @@ from kanban.content.unicode_guard import (
     SURROGATE_MIN,
     ContentNormalizeError,
     strip_invisible_and_control_chars,
+    strip_invisible_html_entities,
 )
 
 __all__ = [
@@ -316,20 +317,44 @@ def _normalize_plain(text: str, max_input_bytes: int) -> tuple[str, int, int, in
 
 def _normalize_html_content(
     clean_text: str,
-) -> tuple[str, int, list[str], int]:
+    *,
+    max_input_bytes: int = DEFAULT_MAX_INPUT_BYTES,
+) -> tuple[str, int, list[str], int, int, int]:
     """Process HTML content through Step A pruner, IDE check, nh3, and GFM serialization."""
     pruned_html, pruned_records = prune_hidden_dom(clean_text)
     hidden_count = len(pruned_records)
     reasons = [r["reason"] for r in pruned_records]
 
+    pruned_html, zw_ent, ctrl_ent = strip_invisible_html_entities(pruned_html)
+
     is_ide, fenced_code = _detect_and_bypass_ide_wrapper(pruned_html)
     if is_ide:
-        disarmed_ide, ide_disarmed = disarm_dangerous_markdown_links(fenced_code)
-        return disarmed_ide, hidden_count, reasons, ide_disarmed
+        clean_ide, zw_post, ctrl_post = strip_invisible_and_control_chars(
+            fenced_code, max_input_bytes=max_input_bytes
+        )
+        disarmed_ide, ide_disarmed = disarm_dangerous_markdown_links(clean_ide)
+        return (
+            disarmed_ide,
+            hidden_count,
+            reasons,
+            ide_disarmed,
+            zw_ent + zw_post,
+            ctrl_ent + ctrl_post,
+        )
 
     gfm = nh3_sanitize_and_serialize_gfm(pruned_html)
-    disarmed_gfm, disarmed_count = disarm_dangerous_markdown_links(gfm)
-    return disarmed_gfm, hidden_count, reasons, disarmed_count
+    clean_gfm, zw_post, ctrl_post = strip_invisible_and_control_chars(
+        gfm, max_input_bytes=max_input_bytes
+    )
+    disarmed_gfm, disarmed_count = disarm_dangerous_markdown_links(clean_gfm)
+    return (
+        disarmed_gfm,
+        hidden_count,
+        reasons,
+        disarmed_count,
+        zw_ent + zw_post,
+        ctrl_ent + ctrl_post,
+    )
 
 
 def _make_unique_sentinel(text: str, prefix: str) -> str:
@@ -462,12 +487,29 @@ def _mask_bare_angles(text: str, lt_token: str, gt_token: str) -> str:
     return "".join(out)
 
 
+def _restore_sentinels(text: str, prefix: str, values: list[str]) -> str:
+    """Restore indexed sentinel tokens in a single linear O(N) regex pass."""
+    if not values:
+        return text
+    pattern = re.compile(rf"{re.escape(prefix)}(\d+)X")
+
+    def _replace(match: re.Match[str]) -> str:
+        idx = int(match.group(1))
+        return values[idx] if idx < len(values) else match.group(0)
+
+    return pattern.sub(_replace, text)
+
+
 def _process_markdown_segment(
     segment: str,
-) -> tuple[str, int, list[str], int]:
+    *,
+    max_input_bytes: int = DEFAULT_MAX_INPUT_BYTES,
+) -> tuple[str, int, list[str], int, int, int]:
     """Sanitize embedded HTML tags and disarm dangerous links within a markdown segment."""
     hidden_count = 0
     reasons: list[str] = []
+    zw_extra = 0
+    ctrl_extra = 0
     text = segment
 
     if "<" in text:
@@ -496,14 +538,24 @@ def _process_markdown_segment(
                 if not has_reformed:
                     break
             else:
-                current = nh3_clean_html(current)
+                # Pass-5 fallback must NEVER skip prune_hidden_dom before nh3_clean_html.
+                pruned_fallback, fallback_records = prune_hidden_dom(current)
+                hidden_count += len(fallback_records)
+                reasons.extend(r["reason"] for r in fallback_records)
+                current = nh3_clean_html(pruned_fallback)
 
-            for idx, link in enumerate(autolinks):
-                current = current.replace(f"{autolink_prefix}{idx}X", link)
+            current = _restore_sentinels(current, autolink_prefix, autolinks)
             text = current
 
+    text, zw_ent, ctrl_ent = strip_invisible_html_entities(text)
+    text, zw_post, ctrl_post = strip_invisible_and_control_chars(
+        text, max_input_bytes=max_input_bytes
+    )
+    zw_extra += zw_ent + zw_post
+    ctrl_extra += ctrl_ent + ctrl_post
+
     disarmed_text, disarmed_count = disarm_dangerous_markdown_links(text)
-    return disarmed_text, hidden_count, reasons, disarmed_count
+    return disarmed_text, hidden_count, reasons, disarmed_count, zw_extra, ctrl_extra
 
 
 def _mask_inline_code_line(line: str, code_prefix: str, spans: list[str]) -> str:
@@ -544,10 +596,14 @@ def _mask_inline_code_line(line: str, code_prefix: str, spans: list[str]) -> str
     return "".join(out)
 
 
-def _process_markdown_block(block_lines: list[str]) -> tuple[list[str], int, list[str], int]:
+def _process_markdown_block(
+    block_lines: list[str],
+    *,
+    max_input_bytes: int = DEFAULT_MAX_INPUT_BYTES,
+) -> tuple[list[str], int, list[str], int, int, int]:
     """Sanitize a multi-line non-code Markdown block preserving per-line inline code spans."""
     if not block_lines:
-        return [], 0, [], 0
+        return [], 0, [], 0, 0, 0
 
     block_text = "\n".join(block_lines)
     code_prefix = _make_unique_sentinel(block_text, "KBCODESPAN")
@@ -555,11 +611,12 @@ def _process_markdown_block(block_lines: list[str]) -> tuple[list[str], int, lis
     masked_lines = [_mask_inline_code_line(line, code_prefix, spans) for line in block_lines]
     masked_block = "\n".join(masked_lines)
 
-    seg_out, h_cnt, seg_reasons, d_cnt = _process_markdown_segment(masked_block)
-    for idx, raw_span in enumerate(spans):
-        seg_out = seg_out.replace(f"{code_prefix}{idx}X", raw_span)
+    seg_out, h_cnt, seg_reasons, d_cnt, zw_extra, ctrl_extra = _process_markdown_segment(
+        masked_block, max_input_bytes=max_input_bytes
+    )
+    seg_out = _restore_sentinels(seg_out, code_prefix, spans)
 
-    return seg_out.split("\n"), h_cnt, seg_reasons, d_cnt
+    return seg_out.split("\n"), h_cnt, seg_reasons, d_cnt, zw_extra, ctrl_extra
 
 
 def _sanitize_details_open_tag(raw_tag: str) -> str:
@@ -607,6 +664,8 @@ class _MdNormState:
     pruned_details_depth: int = 0
     total_hidden: int = 0
     total_disarmed: int = 0
+    total_zw_extra: int = 0
+    total_ctrl_extra: int = 0
 
 
 def _open_details_line(
@@ -681,21 +740,29 @@ def _flush_markdown_block(
     state: _MdNormState,
     out_lines: list[str],
     total_reasons: list[str],
+    *,
+    max_input_bytes: int = DEFAULT_MAX_INPUT_BYTES,
 ) -> None:
     """Process and flush buffered non-code multi-line markdown lines."""
     if not block_lines:
         return
-    processed_lines, h_cnt, reasons, d_cnt = _process_markdown_block(block_lines)
+    processed_lines, h_cnt, reasons, d_cnt, zw_extra, ctrl_extra = _process_markdown_block(
+        block_lines, max_input_bytes=max_input_bytes
+    )
     state.total_hidden += h_cnt
     total_reasons.extend(reasons)
     state.total_disarmed += d_cnt
+    state.total_zw_extra += zw_extra
+    state.total_ctrl_extra += ctrl_extra
     out_lines.extend(processed_lines)
     block_lines.clear()
 
 
 def _normalize_markdown_content(
     clean_text: str,
-) -> tuple[str, int, list[str], int]:
+    *,
+    max_input_bytes: int = DEFAULT_MAX_INPUT_BYTES,
+) -> tuple[str, int, list[str], int, int, int]:
     """Process markdown input preserving code fences/spans across multi-line HTML blocks."""
     out_lines: list[str] = []
     block_lines: list[str] = []
@@ -711,7 +778,9 @@ def _normalize_markdown_content(
             fence_len=state.fence_len,
         )
         if is_fence or state.in_code_block:
-            _flush_markdown_block(block_lines, state, out_lines, total_reasons)
+            _flush_markdown_block(
+                block_lines, state, out_lines, total_reasons, max_input_bytes=max_input_bytes
+            )
             if state.pruned_details_depth == 0:
                 out_lines.append(line)
             continue
@@ -722,16 +791,31 @@ def _normalize_markdown_content(
             or (state.details_depth > 0 and DETAILS_CLOSE_LINE_RE.match(stripped))
             or (state.details_depth > 0 and SUMMARY_LINE_RE.match(stripped))
         ):
-            _flush_markdown_block(block_lines, state, out_lines, total_reasons)
+            _flush_markdown_block(
+                block_lines, state, out_lines, total_reasons, max_input_bytes=max_input_bytes
+            )
             _try_handle_details_line(stripped, state, out_lines, total_reasons)
             continue
 
         block_lines.append(line)
 
-    _flush_markdown_block(block_lines, state, out_lines, total_reasons)
+    _flush_markdown_block(
+        block_lines, state, out_lines, total_reasons, max_input_bytes=max_input_bytes
+    )
     assembled = "\n".join(out_lines)
-    normalized = re.sub(r"\n{3,}", "\n\n", assembled).strip()
-    return normalized, state.total_hidden, total_reasons, state.total_disarmed
+    clean_assembled, zw_ent, ctrl_ent = strip_invisible_html_entities(assembled)
+    clean_assembled, zw_post, ctrl_post = strip_invisible_and_control_chars(
+        clean_assembled, max_input_bytes=max_input_bytes
+    )
+    normalized = re.sub(r"\n{3,}", "\n\n", clean_assembled).strip()
+    return (
+        normalized,
+        state.total_hidden,
+        total_reasons,
+        state.total_disarmed,
+        state.total_zw_extra + zw_ent + zw_post,
+        state.total_ctrl_extra + ctrl_ent + ctrl_post,
+    )
 
 
 def normalize_inspect(
@@ -788,16 +872,20 @@ def normalize_inspect(
         effective_kind = "markdown"
 
     if effective_kind == "html":
-        out_md, hid, reasons, disarmed = _normalize_html_content(clean_text)
+        out_md, hid, reasons, disarmed, zw2, ctrl2 = _normalize_html_content(
+            clean_text, max_input_bytes=max_input_bytes
+        )
     else:
-        out_md, hid, reasons, disarmed = _normalize_markdown_content(clean_text)
+        out_md, hid, reasons, disarmed, zw2, ctrl2 = _normalize_markdown_content(
+            clean_text, max_input_bytes=max_input_bytes
+        )
 
     return NormalizationReport(
         input_kind=effective_kind,
         input_bytes=input_bytes,
         output_bytes=len(out_md.encode("utf-8")),
-        zero_width_stripped=zw,
-        control_chars_stripped=ctrl,
+        zero_width_stripped=zw + zw2,
+        control_chars_stripped=ctrl + ctrl2,
         hidden_nodes_pruned=hid,
         pruned_reasons=reasons,
         links_disarmed=disarmed,

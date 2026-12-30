@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import ipaddress
+import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, NoReturn
 from urllib.parse import SplitResult, urljoin, urlsplit
@@ -12,6 +13,7 @@ from urllib.parse import SplitResult, urljoin, urlsplit
 from kanban.api.problems import ProblemException
 from kanban.media_proxy.ssrf import (
     AsyncHostResolver,
+    is_allowed_split_horizon_ip,
     is_allowlisted_target_allowed,
     is_media_host_allowlisted,
     is_public_global_ip,
@@ -20,11 +22,14 @@ from kanban.media_proxy.ssrf import (
 from kanban.security.ssrf import (
     DefaultPinnedConnectionTransport,
     PinnedConnectionTransport,
+    _sanitize_log_value,
     validate_not_redirect,
 )
 
 if TYPE_CHECKING:
     from ipaddress import IPv4Address, IPv6Address
+
+logger = logging.getLogger(__name__)
 
 MAX_PROXY_BYTES: Final[int] = 10_485_760  # 10 MiB
 MAX_REDIRECT_HOPS: Final[int] = 3
@@ -125,7 +130,8 @@ def _parse_status_code(
 ) -> int:
     """Parse HTTP status line and validate 200 or followable redirect status."""
     if not status_line_bytes:
-        msg = f"Empty response received from media host '{original_host}'"
+        logger.warning("Media proxy empty response: host=%s", _sanitize_log_value(original_host))
+        msg = "Upstream media host returned an invalid response"
         raise ProblemException(
             code="MEDIA_UPSTREAM_ERROR",
             status=502,
@@ -136,7 +142,12 @@ def _parse_status_code(
     status_line = status_line_bytes.decode("latin1", errors="replace").strip()
     parts = status_line.split(" ", 2)
     if len(parts) < _STATUS_LINE_MIN_PARTS:
-        msg = f"Malformed status line from media host '{original_host}': {status_line!r}"
+        logger.warning(
+            "Media proxy malformed status line: host=%s banner=%s",
+            _sanitize_log_value(original_host),
+            _sanitize_log_value(status_line),
+        )
+        msg = "Upstream media host returned an invalid response"
         raise ProblemException(
             code="MEDIA_UPSTREAM_ERROR",
             status=502,
@@ -147,7 +158,12 @@ def _parse_status_code(
     try:
         status_code = int(parts[1])
     except ValueError:
-        msg = f"Invalid status code from media host '{original_host}': {parts[1]!r}"
+        logger.warning(
+            "Media proxy invalid status code: host=%s token=%s",
+            _sanitize_log_value(original_host),
+            _sanitize_log_value(parts[1]),
+        )
+        msg = "Upstream media host returned an invalid response"
         raise ProblemException(
             code="MEDIA_UPSTREAM_ERROR",
             status=502,
@@ -163,10 +179,16 @@ def _parse_status_code(
         original_host,
         error_code="MEDIA_REDIRECT_BLOCKED",
         error_title="Media Redirect Blocked",
+        detail="Upstream media host attempted a disallowed redirect",
     )
 
     if status_code != _HTTP_OK:
-        msg = f"Upstream media host '{original_host}' returned HTTP {status_code}"
+        logger.warning(
+            "Media proxy upstream non-200 status: host=%s status=%d",
+            _sanitize_log_value(original_host),
+            status_code,
+        )
+        msg = "Upstream media host returned an error response"
         raise ProblemException(
             code="MEDIA_UPSTREAM_ERROR",
             status=502,
@@ -198,24 +220,29 @@ def _parse_redirect_url(current: _HopTarget, location: str) -> tuple[SplitResult
     """Validate raw Location header, resolve against current URL, and parse components."""
     cleaned_loc = location.strip()
     if not cleaned_loc or any(ch in cleaned_loc for ch in ("\r", "\n", "\x00")):
-        _fail_redirect_blocked(
-            f"Upstream host '{current.host}' returned empty or invalid redirect Location header"
+        logger.warning(
+            "Media proxy redirect blocked: invalid Location header host=%s",
+            _sanitize_log_value(current.host),
         )
+        _fail_redirect_blocked("Redirect target URL is invalid")
 
     next_url = urljoin(current.canonical_url, cleaned_loc)
     if len(next_url) > _MAX_URL_LENGTH:
         _fail_redirect_blocked("Redirect target URL exceeds maximum allowed length")
 
     if not _is_safe_ascii_request_token(next_url):
-        _fail_redirect_blocked(
-            "Redirect target URL contains disallowed whitespace, control, or non-ASCII characters"
-        )
+        _fail_redirect_blocked("Redirect target URL contains disallowed characters")
 
     try:
         parsed = urlsplit(next_url)
         raw_port = parsed.port
     except ValueError as err:
-        _fail_redirect_blocked(f"Malformed redirect target URL: {err}", cause=err)
+        logger.warning(
+            "Media proxy redirect blocked: malformed URL host=%s err=%s",
+            _sanitize_log_value(current.host),
+            _sanitize_log_value(err),
+        )
+        _fail_redirect_blocked("Redirect target URL is malformed", cause=err)
 
     if parsed.username is not None or parsed.password is not None or parsed.fragment:
         _fail_redirect_blocked("Redirect target URL must not include credentials or fragments")
@@ -234,9 +261,19 @@ def _resolve_and_validate_redirect_target(
 
     next_scheme = parsed.scheme.lower()
     if next_scheme not in ("https", "http"):
-        _fail_redirect_blocked(
-            f"Disallowed redirect scheme '{parsed.scheme}'; only http/https are supported"
+        logger.warning(
+            "Media proxy redirect blocked: disallowed scheme=%s",
+            _sanitize_log_value(parsed.scheme),
         )
+        _fail_redirect_blocked("Redirect target scheme is not allowed")
+
+    if current.scheme == "https" and next_scheme == "http":
+        logger.warning(
+            "Media proxy redirect downgrade blocked: host=%s target=%s",
+            _sanitize_log_value(current.host),
+            _sanitize_log_value(parsed.hostname or ""),
+        )
+        _fail_redirect_blocked("HTTPS to HTTP redirect downgrade is not allowed")
 
     next_host = parsed.hostname or ""
     if not next_host or len(next_host) > _MAX_HOST_LENGTH:
@@ -244,33 +281,44 @@ def _resolve_and_validate_redirect_target(
 
     host_allowlisted = is_media_host_allowlisted(next_host, allowed_hosts=allowed_hosts)
     if next_scheme != "https" and not host_allowlisted:
-        msg = (
-            f"Blocked non-HTTPS redirect from '{current.host}' "
-            f"to non-allowlisted host '{next_host}'"
+        logger.warning(
+            "Media proxy redirect blocked: non-HTTPS target host=%s target=%s",
+            _sanitize_log_value(current.host),
+            _sanitize_log_value(next_host),
         )
-        _fail_redirect_blocked(msg)
+        _fail_redirect_blocked("Redirect target requires HTTPS")
 
     default_port = _HTTPS_PORT if next_scheme == "https" else _HTTP_PORT
     next_port = raw_port if raw_port is not None else default_port
     if not host_allowlisted and next_port != default_port:
-        _fail_redirect_blocked(
-            f"Disallowed redirect port '{next_port}' for non-allowlisted host '{next_host}'"
+        logger.warning(
+            "Media proxy redirect blocked: disallowed port=%d target=%s",
+            next_port,
+            _sanitize_log_value(next_host),
         )
+        _fail_redirect_blocked("Redirect target port is not allowed")
     if host_allowlisted and not is_allowlisted_target_allowed(
         next_host,
         next_port,
         scheme=next_scheme,
         allowed_hosts=allowed_hosts,
     ):
-        _fail_redirect_blocked(
-            f"Disallowed redirect port '{next_port}' for allowlisted host '{next_host}'"
+        logger.warning(
+            "Media proxy redirect blocked: disallowed allowlisted port=%d target=%s",
+            next_port,
+            _sanitize_log_value(next_host),
         )
+        _fail_redirect_blocked("Redirect target port is not allowed")
 
     stripped_ip_candidate = next_host.strip("[]")
     with contextlib.suppress(ValueError):
         ip_literal = ipaddress.ip_address(stripped_ip_candidate)
         if not is_public_global_ip(ip_literal):
-            msg = f"Redirect target literal IP '{next_host}' is in a blocked range"
+            logger.warning(
+                "Media proxy redirect blocked: literal IP=%s",
+                _sanitize_log_value(next_host),
+            )
+            msg = "Media host is blocked by egress policy"
             raise ProblemException(
                 code="MEDIA_HOST_BLOCKED",
                 status=403,
@@ -300,7 +348,12 @@ async def _readline_bounded(
     try:
         line = await asyncio.wait_for(reader.readline(), timeout=_READ_TIMEOUT)
     except (asyncio.LimitOverrunError, ValueError) as err:
-        msg = f"Upstream media host '{original_host}' sent oversized HTTP line"
+        logger.warning(
+            "Media proxy oversized HTTP line: host=%s err=%s",
+            _sanitize_log_value(original_host),
+            _sanitize_log_value(err),
+        )
+        msg = "Upstream media host returned an invalid response"
         raise ProblemException(
             code="MEDIA_UPSTREAM_ERROR",
             status=502,
@@ -309,7 +362,13 @@ async def _readline_bounded(
         ) from err
 
     if len(line) > max_bytes:
-        msg = f"Upstream media host '{original_host}' exceeded {max_bytes}-byte HTTP line limit"
+        logger.warning(
+            "Media proxy line exceeded cap: host=%s len=%d max=%d",
+            _sanitize_log_value(original_host),
+            len(line),
+            max_bytes,
+        )
+        msg = "Upstream media host returned an invalid response"
         raise ProblemException(
             code="MEDIA_UPSTREAM_ERROR",
             status=502,
@@ -334,7 +393,13 @@ async def _read_http_headers(
         header_count += 1
         total_header_bytes += len(header_line_bytes)
         if header_count > _MAX_HEADER_COUNT or total_header_bytes > _MAX_HEADER_BYTES:
-            msg = f"Upstream media host '{original_host}' exceeded HTTP response header limits"
+            logger.warning(
+                "Media proxy header limit exceeded: host=%s count=%d bytes=%d",
+                _sanitize_log_value(original_host),
+                header_count,
+                total_header_bytes,
+            )
+            msg = "Upstream media host returned an invalid response"
             raise ProblemException(
                 code="MEDIA_UPSTREAM_ERROR",
                 status=502,
@@ -440,6 +505,26 @@ class PinnedTlsMediaClient:
             port=effective_port,
             allowed_hosts=active_allowed,
         )
+        host_allowlisted = is_media_host_allowlisted(original_host, allowed_hosts=active_allowed)
+        ip_allowed = (
+            is_allowed_split_horizon_ip(pinned_ip)
+            if host_allowlisted
+            else is_public_global_ip(pinned_ip)
+        )
+        if not ip_allowed:
+            logger.warning(
+                "Media proxy blocked initial_ip: host=%s ip=%s allowlisted=%s",
+                _sanitize_log_value(original_host),
+                _sanitize_log_value(pinned_ip),
+                host_allowlisted,
+            )
+            msg = "Media host is blocked by egress policy"
+            raise ProblemException(
+                code="MEDIA_HOST_BLOCKED",
+                status=403,
+                title="Media Host Blocked",
+                detail=msg,
+            )
         initial_target = _HopTarget(
             scheme=norm_scheme,
             host=original_host,
@@ -517,7 +602,14 @@ class PinnedTlsMediaClient:
                 connect_timeout=_CONNECT_TIMEOUT,
             )
         except Exception as err:
-            msg = f"Failed to connect to media host '{target.host}': {err}"
+            logger.warning(
+                "Media proxy connect failed: host=%s port=%d err_type=%s err=%s",
+                _sanitize_log_value(target.host),
+                target.port,
+                type(err).__name__,
+                _sanitize_log_value(err),
+            )
+            msg = "Failed to connect to upstream media host"
             raise ProblemException(
                 code="MEDIA_UPSTREAM_ERROR",
                 status=502,
@@ -545,10 +637,12 @@ class PinnedTlsMediaClient:
                 return body_result
 
             if hop_idx >= max_redirects:
-                _fail_redirect_blocked(
-                    f"Upstream host '{current_target.host}' exceeded maximum of "
-                    f"{max_redirects} media redirects"
+                logger.warning(
+                    "Media proxy redirect limit exceeded: host=%s max=%d",
+                    _sanitize_log_value(current_target.host),
+                    max_redirects,
                 )
+                _fail_redirect_blocked("Exceeded maximum media redirects")
 
             next_target = _resolve_and_validate_redirect_target(
                 current_target,
@@ -669,7 +763,11 @@ class PinnedTlsMediaClient:
         """Parse hex chunk length and enforce non-negative and remaining byte budget bounds."""
         chunk_size_str = size_line.decode("ascii", errors="replace").split(";")[0].strip()
         if not chunk_size_str or chunk_size_str.startswith(("+", "-")):
-            msg = f"Invalid chunk size hex: {chunk_size_str!r}"
+            logger.warning(
+                "Media proxy invalid chunk size: token=%s",
+                _sanitize_log_value(chunk_size_str),
+            )
+            msg = "Upstream media host returned an invalid response"
             raise ProblemException(
                 code="MEDIA_UPSTREAM_ERROR",
                 status=502,
@@ -679,7 +777,11 @@ class PinnedTlsMediaClient:
         try:
             chunk_len = int(chunk_size_str, 16)
         except ValueError as err:
-            msg = f"Invalid chunk size hex: {chunk_size_str!r}"
+            logger.warning(
+                "Media proxy invalid chunk size hex: token=%s",
+                _sanitize_log_value(chunk_size_str),
+            )
+            msg = "Upstream media host returned an invalid response"
             raise ProblemException(
                 code="MEDIA_UPSTREAM_ERROR",
                 status=502,
@@ -704,7 +806,8 @@ class PinnedTlsMediaClient:
             trailer = await _readline_bounded(reader, "chunk-trailer")
             if not trailer or trailer in (b"\r\n", b"\n"):
                 return
-        msg = "Chunked response exceeded maximum trailer header lines"
+        logger.warning("Media proxy exceeded maximum chunk trailer lines")
+        msg = "Upstream media host returned an invalid response"
         raise ProblemException(
             code="MEDIA_UPSTREAM_ERROR",
             status=502,
@@ -728,7 +831,8 @@ class PinnedTlsMediaClient:
 
             chunk_count += 1
             if chunk_count > _MAX_CHUNKS:
-                msg = f"Chunked response exceeded maximum of {_MAX_CHUNKS} chunks"
+                logger.warning("Media proxy exceeded maximum chunk count: max=%d", _MAX_CHUNKS)
+                msg = "Upstream media host returned an invalid response"
                 raise ProblemException(
                     code="MEDIA_UPSTREAM_ERROR",
                     status=502,
@@ -741,7 +845,7 @@ class PinnedTlsMediaClient:
                     reader.readexactly(chunk_len), timeout=_READ_TIMEOUT
                 )
             except asyncio.IncompleteReadError as err:
-                msg = "Upstream closed connection prematurely mid-chunk"
+                msg = "Upstream media host closed connection prematurely"
                 raise ProblemException(
                     code="MEDIA_UPSTREAM_ERROR",
                     status=502,

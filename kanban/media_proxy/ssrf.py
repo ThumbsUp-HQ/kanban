@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import os
+import re
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
 from typing import TYPE_CHECKING
 
@@ -17,11 +19,14 @@ from kanban.api.problems import ProblemException
 from kanban.security.ssrf import (
     _BLOCKED_NETWORKS,
     _NAT64_PREFIX,
+    HARD_DENIED_METADATA_NETWORKS,
     AsyncHostResolver,
     DefaultAsyncHostResolver,
     SSRFBlockedError,
     _execute_resolution,
+    _sanitize_log_value,
     _unwrap_ip,
+    is_hard_denied_metadata_ip,
     is_public_global_ip,
 )
 from kanban.security.ssrf import (
@@ -31,6 +36,8 @@ from kanban.settings import Settings, get_settings
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+
+logger = logging.getLogger(__name__)
 
 _SPLIT_HORIZON_INTERNAL_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
     ipaddress.ip_network("10.0.0.0/8"),
@@ -42,11 +49,14 @@ _SPLIT_HORIZON_INTERNAL_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
 
 _MIN_TCP_PORT = 1
 _MAX_TCP_PORT = 65535
+_MAX_HOSTNAME_LENGTH = 253
+_ASCII_LDH_LABEL_RE = re.compile(r"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
 _STANDARD_WEB_PORTS = frozenset({80, 443})
 _HTTP_DEFAULT_PORT = 80
 _HTTPS_DEFAULT_PORT = 443
 
 __all__ = [
+    "HARD_DENIED_METADATA_NETWORKS",
     "_BLOCKED_NETWORKS",
     "_NAT64_PREFIX",
     "AsyncHostResolver",
@@ -75,10 +85,12 @@ def _is_ip_literal(value: str) -> bool:
 
 
 def _is_valid_allowlist_hostname(host: str) -> bool:
-    """Return True if normalized hostname contains only hostname chars and is not an IP literal."""
-    return (
-        bool(host) and all(ch.isalnum() or ch in ".-" for ch in host) and not _is_ip_literal(host)
-    )
+    """Return True iff host is a strict ASCII LDH DNS hostname and not an IP literal."""
+    if not host or len(host) > _MAX_HOSTNAME_LENGTH or not host.isascii():
+        return False
+    if _is_ip_literal(host):
+        return False
+    return all(_ASCII_LDH_LABEL_RE.fullmatch(label) for label in host.split("."))
 
 
 def _normalize_single_allowlist_entry(raw_item: str) -> str | None:
@@ -88,11 +100,11 @@ def _normalize_single_allowlist_entry(raw_item: str) -> str | None:
         return None
 
     if ":" not in token:
-        host = token.rstrip(".")
+        host = token.removesuffix(".")
         return host if _is_valid_allowlist_hostname(host) else None
 
     host_part, port_part = token.rsplit(":", 1)
-    host_part = host_part.rstrip(".")
+    host_part = host_part.removesuffix(".")
     if not _is_valid_allowlist_hostname(host_part) or not port_part.isdigit():
         return None
     port_num = int(port_part)
@@ -200,6 +212,10 @@ def is_allowed_split_horizon_ip(addr: str | IPv4Address | IPv6Address) -> bool:
         raw_ip = addr
 
     ip = _unwrap_ip(raw_ip)
+    # Cloud metadata and RFC 8215 local-NAT64 ranges are never bypassed by allowlists.
+    if is_hard_denied_metadata_ip(ip):
+        return False
+
     if is_public_global_ip(ip):
         return True
 
@@ -235,7 +251,12 @@ async def resolve_and_select_pinned_ip(
     try:
         records = await _execute_resolution(active_resolver, host, timeout)
     except TimeoutError as err:
-        msg = f"DNS resolution timed out for host '{host}'"
+        logger.warning(
+            "Media proxy DNS resolution timed out: host=%s timeout=%s",
+            _sanitize_log_value(host),
+            timeout,
+        )
+        msg = "Media host DNS resolution timed out"
         raise SSRFBlockedError(
             code="MEDIA_HOST_BLOCKED",
             status=403,
@@ -245,7 +266,13 @@ async def resolve_and_select_pinned_ip(
     except ProblemException:
         raise
     except Exception as err:
-        msg = f"DNS resolution failed for host '{host}': {err}"
+        logger.warning(
+            "Media proxy DNS resolution failed: host=%s err_type=%s err=%s",
+            _sanitize_log_value(host),
+            type(err).__name__,
+            _sanitize_log_value(err),
+        )
+        msg = "Media host DNS resolution failed"
         raise SSRFBlockedError(
             code="MEDIA_HOST_BLOCKED",
             status=403,
@@ -254,7 +281,11 @@ async def resolve_and_select_pinned_ip(
         ) from err
 
     if not records:
-        msg = f"DNS resolution returned zero records for host '{host}'"
+        logger.warning(
+            "Media proxy DNS returned zero records: host=%s",
+            _sanitize_log_value(host),
+        )
+        msg = "Media host DNS resolution returned zero records"
         raise SSRFBlockedError(
             code="MEDIA_HOST_BLOCKED",
             status=403,
@@ -264,10 +295,12 @@ async def resolve_and_select_pinned_ip(
 
     for rec in records:
         if not is_allowed_split_horizon_ip(rec):
-            msg = (
-                f"Allowlisted host '{host}' resolved to forbidden loopback, unspecified, "
-                f"or link-local/metadata IP address '{rec}' (SSRF guard)"
+            logger.warning(
+                "Media proxy allowlisted host resolved to forbidden IP: host=%s ip=%s",
+                _sanitize_log_value(host),
+                _sanitize_log_value(rec),
             )
+            msg = "Media host is blocked by egress policy"
             raise SSRFBlockedError(
                 code="MEDIA_HOST_BLOCKED",
                 status=403,
