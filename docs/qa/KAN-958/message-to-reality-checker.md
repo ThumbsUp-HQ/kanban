@@ -60,6 +60,6 @@
 | `agent/tests/tools/test_repo_path_guard.py` | `L95-L201` | `.env*`/`.direnv*`, single-source-of-truth, and `:`, `^` pathspec magic tests |
 | `agent/tests/runners/test_repo_snapshot.py` | `L250-L376` | Unified `SECRET_PATH_PATTERNS` whiteout and `validate_mirror_containment` tests |
 | `kanban/tests/runners/test_hub.py` | `L1-L318` | Strict base64 decode, byte-cap, UTF-8, scrub-after-decode, expansion, and future-failure tests |
-| `docs/qa/KAN-958/unit-test-results.txt` | `L357-L410` | Coverage table (all 5 modules >=95%, TOTAL 96%, 357 passed, `-W error`), `validate-tool-call`, pathspec magic probes |
+| `docs/qa/KAN-958/unit-test-results.txt` | `L1-L2`, `L369-L410` | Command header, coverage table (all 5 modules >=95%, TOTAL 96%, 357 passed, `-W error`), `validate-tool-call`, pathspec magic probes |
 | `docs/qa/KAN-958/build-check.txt` | `L1-L28` | Raw `ruff check`, `ruff format`, `mypy`, `lint-imports`, and `check_no_dashes --all` output |
 | `docs/qa/KAN-958/ui-specialist-review.md` | `L1-L1` | `N/A - Non-UI Ticket` |

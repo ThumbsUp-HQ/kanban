@@ -1,9 +1,3 @@
-PASSED 78/78 py -W err
-PASSED 4/4 vitest 87/87
-PASSED 6/6 playwright
-PASSED chain_seq ASC
-PASSED 0 WORK_COMP rej
-
 $ uv run coverage run -m pytest kanban/tests/api/test_activity_causal_order.py kanban/tests/api/test_activity_feed.py kanban/tests/api/test_issue_workflow.py kanban/tests/issues/test_workflow_complete_work.py kanban/tests/workflows/test_async_gate.py kanban/tests/security/test_public_shares_rls_and_scrubbing.py agent/tests/gates/test_gate_runner.py -v -W error
 ============================= test session starts ==============================
 kanban/tests/api/test_activity_causal_order.py::test_gated_complete_work_causal_order_and_deferred_work_completed PASSED [  1%]

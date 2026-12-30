@@ -23,9 +23,16 @@
 | `kanban/web/src/features/activity/ActivitySection.test.tsx` | `L760-L785` | Identical `2026-12-28T14:40:00.000Z` comment vs event setup (`chain_seq: 11` vs `10`) |
 | `kanban/web/src/features/activity/ActivitySection.test.tsx` | `L860-L914` | Strict oldest-first interleaved `All` timeline and `chain_seq` tie-break assertions |
 | `docs/qa/KAN-921/ui-specialist-review.md` | `L1-L55` | Signed native `ux-architect` `APPROVED` review |
-| `docs/qa/KAN-921/unit-test-results.txt` | `L1-L333` | `PASSED 78/78 py -W err` / `PASSED 4/4 vitest 87/87` / `PASSED 6/6 playwright` / `PASSED chain_seq ASC` / `PASSED 0 WORK_COMP rej` (`EXIT=0`) |
-| `docs/qa/KAN-921/build-check.txt` | `L1-L84` | `PASSED 11/11 gates=0` (`ruff`, `fmt`, `mypy`, `lint-imp`, `dashes`, `tax`, `mig`, `sec`, `ts/lint/build`) + `ls -1` file list |
+| `docs/qa/KAN-921/unit-test-results.txt` | `L1-L2`, `L81-L82`, `L131-L132`, `L315-L327` | Command header and raw verbatim passing summaries (`78 passed`, `22 passed`, Vitest `4/4` `87/87`, Playwright `6/6`, all `EXIT=0`; full 327-line log on disk) |
+| `docs/qa/KAN-921/build-check.txt` | `L1-L78` | Raw verbatim exit-0 output (`ruff`, `fmt`, `mypy`, `lint-imp`, `dashes`, `tax`, `mig`, `sec`, `ts/lint/build`) + `ls -1` file list |
 | `docs/qa/KAN-921/git-diff.patch` | `L1-L200` | Commit-scoped `KAN-921` diff relative to `dbbcbff03` (zero `docs/qa/` hunks) |
+
+## Turn-2 Visual Proof Screenshots
+
+Call `repo_view_image` on these 4 multi-viewport PNG captures in Turn 2 (kept separate from Turn 1 to keep Turn-1 prefill compact):
+
+| Screenshot | Tool | Viewport & Content Verified |
+| :--- | :--- | :--- |
 | `docs/qa/KAN-921/screenshots/01-all-light-desktop.png` | `repo_view_image` | Desktop `1440x900` Light `All` tab chronological ASC progression |
 | `docs/qa/KAN-921/screenshots/01-all-light-mobile.png` | `repo_view_image` | Mobile `390x844` Light `All` tab (`>=44px` tabs, `scrollWidth <= innerWidth`) |
 | `docs/qa/KAN-921/screenshots/02-history-dark-desktop.png` | `repo_view_image` | Desktop `1440x900` Dark `History` tab chronological ASC progression |

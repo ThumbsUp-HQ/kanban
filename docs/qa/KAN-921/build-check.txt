@@ -1,9 +1,3 @@
-PASSED 11/11 gates=0
-PASSED ruff=0 fmt=0 mypy=0
-PASSED lint-imp=0 dashes=0
-PASSED tax=0 mig=0 sec=0
-PASSED ts/lint/build=0
-PASSED 13/13 files
 $ uv run ruff check .
 All checks passed!
 EXIT=0
