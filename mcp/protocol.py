@@ -39,6 +39,7 @@ from mcp.context import (
 )
 from mcp.errors import KbMcpError, McpErrorCode, build_cross_scope_taint_error
 from mcp.help import build_help
+from mcp.metadata import is_production_mode
 from mcp.registry import Surface, ToolSpec
 from mcp.yaml_out import dump_yaml
 
@@ -962,6 +963,9 @@ class McpProtocolHandler:
         self.registry: Final[ToolRegistry] = registry
         self.session_store: Final[SessionStore] = session_store
         self.settings: Final[McpSettings] = settings
+        if not self.settings.auth_enabled and is_production_mode(self.settings):
+            msg = "auth_enabled=False is forbidden in production deployment modes"
+            raise ValueError(msg)
         self.internal_client: Final[KanbanApiClient | None] = internal_client
         self._fallback_rate_limit_hmac_key: bytes | None = None
 
@@ -1374,7 +1378,7 @@ class McpProtocolHandler:
                     and 1 <= raw_ctx_aal <= 3  # noqa: PLR2004
                 ):
                     aal_level = raw_ctx_aal
-            elif not self.settings.auth_enabled:
+            elif not self.settings.auth_enabled and not is_production_mode(self.settings):
                 if caller_scopes is None and "x-kb-scopes" in request.headers:
                     caller_scopes = frozenset(
                         s.strip() for s in request.headers["x-kb-scopes"].split(",") if s.strip()
@@ -1798,7 +1802,7 @@ class McpProtocolHandler:
                         or (
                             s.name == "search"
                             and bool(
-                                {"search", "search_knowledge", "read_doc"}.intersection(
+                                {"search", "search_knowledge"}.intersection(
                                     auth_context.allowed_tools
                                 )
                             )
@@ -2198,9 +2202,7 @@ class McpProtocolHandler:
                 or (
                     tool_name == "search"
                     and bool(
-                        {"search", "search_knowledge", "read_doc"}.intersection(
-                            auth_context.allowed_tools
-                        )
+                        {"search", "search_knowledge"}.intersection(auth_context.allowed_tools)
                     )
                 )
             )
@@ -2230,12 +2232,6 @@ class McpProtocolHandler:
                 if self.surface == Surface.DOCS and tool_name == "search":
                     if auth_context.allowed_tools and "search" in auth_context.allowed_tools:
                         introspect_tool = "search"
-                    elif (
-                        auth_context.allowed_tools
-                        and "read_doc" in auth_context.allowed_tools
-                        and "search_knowledge" not in auth_context.allowed_tools
-                    ):
-                        introspect_tool = "read_doc"
                     else:
                         introspect_tool = "search_knowledge"
                 try:

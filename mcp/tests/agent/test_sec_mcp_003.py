@@ -631,7 +631,7 @@ async def test_case_3_environment_and_mode_compatibility_parity(
     assert app_proxy._is_trusted_proxy_peer(None) is False  # noqa: SLF001
     assert app_proxy._is_trusted_proxy_peer({"client": ("testclient", 1)}) is False  # noqa: SLF001
     monkeypatch.setenv("KB_TRUSTED_PROXIES", "*")
-    assert app_proxy._is_trusted_proxy_peer({"client": ("198.51.100.1", 1)}) is True  # noqa: SLF001
+    assert app_proxy._is_trusted_proxy_peer({"client": ("198.51.100.1", 1)}) is False  # noqa: SLF001
     monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
     assert app_proxy._is_trusted_proxy_peer({"client": ("bad-ip", 1)}) is False  # noqa: SLF001
     assert app_proxy._resolve_jwt_expected_origin(headers=None, scope=None).startswith(  # noqa: SLF001

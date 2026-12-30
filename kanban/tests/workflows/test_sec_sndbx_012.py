@@ -229,7 +229,7 @@ async def test_case_1_positive_active_gate_consumes_and_hookless_untouched(
         invoking_principal_id=admin.id,
         agent_principal_id=agent_p.id,
         project_id=proj_id,
-        allowed_tools=["read_ticket", "read_doc"],
+        allowed_tools=["read_ticket", "search_knowledge"],
         ttl_seconds=60,
         max_calls=2,
     )

@@ -1046,8 +1046,8 @@ async def test_case_6_kan18_ephemeral_docs_tools_and_security(
     )
     await committed_db_session.commit()
 
-    # Test direct introspection for each token on surface='docs'
-    for tok, label in [(tok_search, "search"), (tok_sk, "search_knowledge"), (tok_rd, "read_doc")]:
+    # Test direct introspection for search-capable tokens on surface='docs'
+    for tok, label in [(tok_search, "search"), (tok_sk, "search_knowledge")]:
         # Non-consuming check (tools/list)
         res_list = await introspect_and_consume_ephemeral_token(
             committed_db_session,
@@ -1056,6 +1056,7 @@ async def test_case_6_kan18_ephemeral_docs_tools_and_security(
             consume_call=False,
         )
         assert res_list.active is True, f"Failed on {label}"
+        assert res_list.scopes == ["docs:read"]
         assert res_list.allowed_tools is not None
         assert "search" in res_list.allowed_tools, f"search missing in allowed_tools for {label}"
 
@@ -1068,6 +1069,7 @@ async def test_case_6_kan18_ephemeral_docs_tools_and_security(
             tool_name="search",
         )
         assert res_call.active is True, f"Consume failed for {label}"
+        assert res_call.scopes == ["docs:read"]
         assert res_call.calls_used == 1
 
         # Attempting create or update MUST be blocked
@@ -1090,6 +1092,26 @@ async def test_case_6_kan18_ephemeral_docs_tools_and_security(
         )
         assert res_update.active is False
         assert res_update.reason == "EPHEMERAL_TOOL_FORBIDDEN"
+
+    # KAN-969: read_doc-only ephemeral token MUST NOT expand to unified 'search'
+    res_rd_list = await introspect_and_consume_ephemeral_token(
+        committed_db_session,
+        token=tok_rd,
+        surface="docs",
+        consume_call=False,
+    )
+    assert res_rd_list.active is True
+    assert res_rd_list.scopes == ["docs:read"]
+    assert res_rd_list.allowed_tools == []
+    res_rd_search = await introspect_and_consume_ephemeral_token(
+        committed_db_session,
+        token=tok_rd,
+        surface="docs",
+        consume_call=True,
+        tool_name="search",
+    )
+    assert res_rd_search.active is False
+    assert res_rd_search.reason == "EPHEMERAL_TOOL_FORBIDDEN"
 
     # Test over HTTP via create_mcp_app with real introspect router
     agent_reg, docs_reg, admin_reg = _build_test_registries()
