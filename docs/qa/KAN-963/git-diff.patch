@@ -44,7 +44,7 @@ index a84992b00..b1e248cb7 100644
 +
      now = datetime.now(UTC)
 diff --git a/kanban/security/push_protection.py b/kanban/security/push_protection.py
-index f95b21d0c..6ff55e1b7 100644
+index f95b21d0c..0d42e4c1b 100644
 --- a/kanban/security/push_protection.py
 +++ b/kanban/security/push_protection.py
 @@ -24,3 +24,6 @@ from kanban.security.scrubber import (
@@ -60,17 +60,18 @@ index f95b21d0c..6ff55e1b7 100644
 +    _RE_REDACTED_PLACEHOLDER,
 +    _RE_SIGNED_URL_SECRET,
      _RE_SLACK_TOKEN,
-@@ -33,3 +39,9 @@ from kanban.security.scrubber import (
+@@ -33,3 +39,10 @@ from kanban.security.scrubber import (
      SecretKind,
 +    _is_exempt_signed_url_param,
 +    _is_likely_basic_auth_credential,
++    _is_likely_standalone_cookie_value,
 +    _is_redacted_placeholder,
 +    _scan_connection_uris,
      _scan_pem_private_keys,
 +    _split_signed_url_trailing,
 +    _strip_evasion_chars_and_osc_bodies,
  )
-@@ -57,34 +69,59 @@ PUSH_PROTECTION_CODE_ALIAS: Final[str] = "SECRET_DETECTED_PUSH_PROTECTION"
+@@ -57,34 +70,59 @@ PUSH_PROTECTION_CODE_ALIAS: Final[str] = "SECRET_DETECTED_PUSH_PROTECTION"
  
 -# Regexes for structured key-value assignment scanning
 +# Linear-time possessive regex for structured key-value assignment scanning.
@@ -158,7 +159,7 @@ index f95b21d0c..6ff55e1b7 100644
 +    "_REDIS_URL",
 +    "_VALKEY_URL",
  )
-@@ -98,6 +135,22 @@ _RULE14_PREFILTER_KEYWORDS: Final[tuple[str, ...]] = (
+@@ -98,6 +136,22 @@ _RULE14_PREFILTER_KEYWORDS: Final[tuple[str, ...]] = (
      "API_KEY",
 +    "APIKEY",
      "API_SECRET",
@@ -181,13 +182,13 @@ index f95b21d0c..6ff55e1b7 100644
 +
 +
  # Exemption matchers
-@@ -106,2 +159,5 @@ _RE_UUID: Final[re.Pattern[str]] = re.compile(
+@@ -106,2 +160,5 @@ _RE_UUID: Final[re.Pattern[str]] = re.compile(
  )
 +_RE_PREFIXED_UUID: Final[re.Pattern[str]] = re.compile(
 +    r"^[a-zA-Z]{2,12}[-_][0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 +)
  _RE_HEX_DIGEST: Final[re.Pattern[str]] = re.compile(r"^[0-9a-fA-F]{32,128}$")
-@@ -203,5 +259,12 @@ def mask_fingerprint(secret: str) -> str:
+@@ -203,5 +260,12 @@ def mask_fingerprint(secret: str) -> str:
          "kb_eat_",
 +        "kb_agt_eph_",
 +        "kb_agt_val_",
@@ -200,7 +201,7 @@ index f95b21d0c..6ff55e1b7 100644
          "kb_",
 +        "shr_",
          "AKIA",
-@@ -237,2 +300,36 @@ _SLASH_SEGMENT_ENTROPY: Final[float] = 3.5
+@@ -237,2 +301,36 @@ _SLASH_SEGMENT_ENTROPY: Final[float] = 3.5
  
 +_MIN_SINGLE_CLASS_SEGMENT_ENTROPY: Final[float] = 3.8
 +_RE_TRAILING_VIEWPORT: Final[re.Pattern[str]] = re.compile(r"-\d{2,5}x\d{2,5}$")
@@ -237,7 +238,7 @@ index f95b21d0c..6ff55e1b7 100644
 +
 +
  def _is_benign_segment(seg: str) -> bool:
-@@ -247,7 +344,9 @@ def _is_benign_segment(seg: str) -> bool:
+@@ -247,7 +345,9 @@ def _is_benign_segment(seg: str) -> bool:
          or seg.lower().endswith(_SAFE_EXTENSIONS)
 -        or seg.islower()
 -        or seg.isupper()
@@ -250,7 +251,7 @@ index f95b21d0c..6ff55e1b7 100644
 +        return True
 +    return sum(c.isdigit() for c in seg) <= _MAX_BENIGN_DIGITS and seg.isalnum()
  
-@@ -262,2 +361,20 @@ def _is_mixed_class(seg: str) -> bool:
+@@ -262,2 +362,20 @@ def _is_mixed_class(seg: str) -> bool:
  
 +def _is_alpha_digit_secret_segment(seg: str) -> bool:
 +    """Detect mixed-class or high-entropy lower/upper+digit segments."""
@@ -271,7 +272,7 @@ index f95b21d0c..6ff55e1b7 100644
 +
 +
  def _is_chunked_slash_secret(parts: list[str], full_token: str) -> bool:
-@@ -266,3 +383,8 @@ def _is_chunked_slash_secret(parts: list[str], full_token: str) -> bool:
+@@ -266,3 +384,8 @@ def _is_chunked_slash_secret(parts: list[str], full_token: str) -> bool:
      sus = [p for p in parts if not _is_benign_segment(p) and len(p) >= _MIN_CHUNK_LENGTH]
 -    sus = [p for p in sus if _is_mixed_class(p)]
 +    sus = [
@@ -281,12 +282,12 @@ index f95b21d0c..6ff55e1b7 100644
 +        or (any(c.isalpha() for c in p) and sum(c.isdigit() for c in p) >= _MIN_SEGMENTS_CHUNKED)
 +    ]
      if len(sus) < _MIN_SEGMENTS_CHUNKED:
-@@ -281,3 +403,3 @@ def _slash_token_has_secret(token: str) -> bool:
+@@ -281,3 +404,3 @@ def _slash_token_has_secret(token: str) -> bool:
              continue
 -        if _is_mixed_class(seg) and calculate_shannon_entropy(seg) >= _SLASH_SEGMENT_ENTROPY:
 +        if _is_alpha_digit_secret_segment(seg):
              return True
-@@ -286,2 +408,20 @@ def _slash_token_has_secret(token: str) -> bool:
+@@ -286,2 +409,20 @@ def _slash_token_has_secret(token: str) -> bool:
  
 +def _is_exempt_assigned_value(val: str) -> bool:
 +    """Exempt technical values in Rule 13/14 WITHOUT ever exempting '/' path characters."""
@@ -307,7 +308,7 @@ index f95b21d0c..6ff55e1b7 100644
 +
 +
  def is_exempt_token(token: str) -> bool:
-@@ -290,3 +430,8 @@ def is_exempt_token(token: str) -> bool:
+@@ -290,3 +431,8 @@ def is_exempt_token(token: str) -> bool:
          return True
 -    if _RE_UUID.match(token) or _RE_HEX_DIGEST.match(token) or _RE_BASE62_RANK.match(token):
 +    if (
@@ -317,7 +318,7 @@ index f95b21d0c..6ff55e1b7 100644
 +        or _RE_BASE62_RANK.match(token)
 +    ):
          return True
-@@ -325,3 +470,6 @@ def _get_line_number(text: str, index: int) -> int:
+@@ -325,3 +471,6 @@ def _get_line_number(text: str, index: int) -> int:
  def _is_line_allowlisted(text: str, start: int, end: int) -> bool:
 -    """Check if the line containing the finding has an explicit test allowlist marker."""
 +    """Check if a single-line finding carries an explicit test allowlist marker."""
@@ -325,7 +326,7 @@ index f95b21d0c..6ff55e1b7 100644
 +    if "\n" in span or "\r" in span:
 +        return False
      line_start = text.rfind("\n", 0, start)
-@@ -334,14 +482,33 @@ def _is_line_allowlisted(text: str, start: int, end: int) -> bool:
+@@ -334,14 +483,33 @@ def _is_line_allowlisted(text: str, start: int, end: int) -> bool:
  
 -def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
 -    text: str,
@@ -368,7 +369,7 @@ index f95b21d0c..6ff55e1b7 100644
 +) -> list[SecretFinding]:
 +    """Collect candidate secret findings on a single evasion-stripped text segment."""
      candidates: list[SecretFinding] = []
-@@ -349,5 +516,5 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -349,5 +517,5 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
      # 1. PEM Private Key Blocks
 -    if "-----BEGIN " in text:
 -        for p_start, p_end, p_kind, _, _ in _scan_pem_private_keys(text):
@@ -377,12 +378,12 @@ index f95b21d0c..6ff55e1b7 100644
 +        for p_start, p_end, p_kind, _, _ in _scan_pem_private_keys(scan_text):
 +            val = scan_text[p_start:p_end]
              candidates.append(
-@@ -358,3 +525,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -358,3 +526,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                      end=p_end,
 -                    line=_get_line_number(text, p_start),
 +                    line=_get_line_number(scan_text, p_start),
                      fingerprint=mask_fingerprint(val),
-@@ -364,5 +531,5 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -364,5 +532,5 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
  
 -    # 2. Kanban Platform Tokens
 -    if "kb_" in text:
@@ -391,7 +392,7 @@ index f95b21d0c..6ff55e1b7 100644
 +    if "kb_" in scan_text:
 +        for match in _RE_KANBAN_KEY.finditer(scan_text):
              val = match.group(0)
-@@ -374,3 +541,17 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -374,3 +542,17 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                      end=match.end(),
 -                    line=_get_line_number(text, match.start()),
 +                    line=_get_line_number(scan_text, match.start()),
@@ -410,103 +411,103 @@ index f95b21d0c..6ff55e1b7 100644
 +                    end=match.end(),
 +                    line=_get_line_number(scan_text, match.start()),
                      fingerprint=mask_fingerprint(val),
-@@ -381,4 +562,4 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -381,4 +563,4 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
      # 3. GitHub Tokens
 -    if "gh" in text or "git" in text:
 -        for match in _RE_GITHUB_TOKEN.finditer(text):
 +    if "gh" in scan_text or "git" in scan_text:
 +        for match in _RE_GITHUB_TOKEN.finditer(scan_text):
              val = match.group(0)
-@@ -390,3 +571,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -390,3 +572,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                      end=match.end(),
 -                    line=_get_line_number(text, match.start()),
 +                    line=_get_line_number(scan_text, match.start()),
                      fingerprint=mask_fingerprint(val),
-@@ -397,4 +578,4 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -397,4 +579,4 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
      # 4. GitLab Personal Access Tokens
 -    if "glpat-" in text:
 -        for match in _RE_GITLAB_TOKEN.finditer(text):
 +    if "glpat-" in scan_text:
 +        for match in _RE_GITLAB_TOKEN.finditer(scan_text):
              val = match.group(0)
-@@ -406,3 +587,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -406,3 +588,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                      end=match.end(),
 -                    line=_get_line_number(text, match.start()),
 +                    line=_get_line_number(scan_text, match.start()),
                      fingerprint=mask_fingerprint(val),
-@@ -413,4 +594,4 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -413,4 +595,4 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
      # 5. AWS Access Keys
 -    if "AKIA" in text or "ASIA" in text:
 -        for match in _RE_AWS_ACCESS_KEY.finditer(text):
 +    if "AKIA" in scan_text or "ASIA" in scan_text:
 +        for match in _RE_AWS_ACCESS_KEY.finditer(scan_text):
              val = match.group(0)
-@@ -422,3 +603,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -422,3 +604,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                      end=match.end(),
 -                    line=_get_line_number(text, match.start()),
 +                    line=_get_line_number(scan_text, match.start()),
                      fingerprint=mask_fingerprint(val),
-@@ -429,4 +610,4 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -429,4 +611,4 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
      # 6. Slack Tokens
 -    if "xox" in text:
 -        for match in _RE_SLACK_TOKEN.finditer(text):
 +    if "xox" in scan_text:
 +        for match in _RE_SLACK_TOKEN.finditer(scan_text):
              val = match.group(0)
-@@ -438,3 +619,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -438,3 +620,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                      end=match.end(),
 -                    line=_get_line_number(text, match.start()),
 +                    line=_get_line_number(scan_text, match.start()),
                      fingerprint=mask_fingerprint(val),
-@@ -445,4 +626,4 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -445,4 +627,4 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
      # 7. Google API Keys
 -    if "AIza" in text:
 -        for match in _RE_GOOGLE_KEY.finditer(text):
 +    if "AIza" in scan_text:
 +        for match in _RE_GOOGLE_KEY.finditer(scan_text):
              val = match.group(0)
-@@ -454,3 +635,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -454,3 +636,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                      end=match.end(),
 -                    line=_get_line_number(text, match.start()),
 +                    line=_get_line_number(scan_text, match.start()),
                      fingerprint=mask_fingerprint(val),
-@@ -461,4 +642,4 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -461,4 +643,4 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
      # 8. Stripe Secret & Restricted Keys
 -    if "sk_" in text or "rk_" in text:
 -        for match in _RE_STRIPE_KEY.finditer(text):
 +    if "sk_" in scan_text or "rk_" in scan_text:
 +        for match in _RE_STRIPE_KEY.finditer(scan_text):
              val = match.group(0)
-@@ -470,3 +651,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -470,3 +652,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                      end=match.end(),
 -                    line=_get_line_number(text, match.start()),
 +                    line=_get_line_number(scan_text, match.start()),
                      fingerprint=mask_fingerprint(val),
-@@ -477,4 +658,4 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -477,4 +659,4 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
      # 9. OpenAI / Anthropic Provider sk-* Keys
 -    if "sk-" in text:
 -        for match in _RE_API_KEY.finditer(text):
 +    if "sk-" in scan_text:
 +        for match in _RE_API_KEY.finditer(scan_text):
              token_body = match.group(1)
-@@ -492,3 +673,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -492,3 +674,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                          end=match.end(),
 -                        line=_get_line_number(text, match.start()),
 +                        line=_get_line_number(scan_text, match.start()),
                          fingerprint=mask_fingerprint(val),
-@@ -499,4 +680,4 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -499,4 +681,4 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
      # 10. Google Gemini / Vertex AQ.* Keys
 -    if "AQ." in text:
 -        for match in _RE_AQ_KEY.finditer(text):
 +    if "AQ." in scan_text:
 +        for match in _RE_AQ_KEY.finditer(scan_text):
              val = match.group(0)
-@@ -508,3 +689,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -508,3 +690,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                      end=match.end(),
 -                    line=_get_line_number(text, match.start()),
 +                    line=_get_line_number(scan_text, match.start()),
                      fingerprint=mask_fingerprint(val),
-@@ -514,5 +695,7 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -514,5 +696,7 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
  
 +    lower_text = scan_text.lower()
 +
@@ -516,12 +517,12 @@ index f95b21d0c..6ff55e1b7 100644
 +    if "bearer" in lower_text:
 +        for match in _RE_BEARER_TOKEN.finditer(scan_text):
              val = match.group(0)
-@@ -524,3 +707,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -524,3 +708,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                      end=match.end(),
 -                    line=_get_line_number(text, match.start()),
 +                    line=_get_line_number(scan_text, match.start()),
                      fingerprint=mask_fingerprint(val),
-@@ -530,5 +713,84 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -530,5 +714,81 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
  
 +    # 11b. HTTP Basic Authorization Credentials
 +    if "basic" in lower_text:
@@ -566,20 +567,17 @@ index f95b21d0c..6ff55e1b7 100644
 +    ):
 +        for match in _RE_COOKIE_KV.finditer(scan_text):
 +            val = match.group(2)
-+            if (
-+                not _is_redacted_placeholder(val)
-+                and val.lower() not in _EXEMPT_WORDS
-+                and not _RE_UUID.match(val)
-+            ):
++            if _is_likely_standalone_cookie_value(scan_text, match):
++                cleaned_val = val.rstrip(",);]")
 +                candidates.append(
 +                    SecretFinding(
 +                        rule_id="COOKIE_VALUE",
 +                        kind=SecretKind.COOKIE,
 +                        start=match.start(2),
-+                        end=match.end(2),
++                        end=match.start(2) + len(cleaned_val),
 +                        line=_get_line_number(scan_text, match.start(2)),
-+                        fingerprint=mask_fingerprint(val),
-+                        secret_value=val,
++                        fingerprint=mask_fingerprint(cleaned_val),
++                        secret_value=cleaned_val,
 +                    )
 +                )
 +
@@ -608,12 +606,12 @@ index f95b21d0c..6ff55e1b7 100644
 +    if "eyJ" in scan_text:
 +        for match in _RE_JWT.finditer(scan_text):
              val = match.group(0)
-@@ -540,3 +802,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -540,3 +800,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                      end=match.end(),
 -                    line=_get_line_number(text, match.start()),
 +                    line=_get_line_number(scan_text, match.start()),
                      fingerprint=mask_fingerprint(val),
-@@ -546,26 +808,36 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -546,26 +806,36 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
  
 -    # 13. Connection URIs with Passwords (DSNs)
 -    if "://" in text and "@" in text:
@@ -671,7 +669,7 @@ index f95b21d0c..6ff55e1b7 100644
 -            if not is_exempt_token(val):
 +            if not _is_exempt_assigned_value(val):
                  entropy = calculate_shannon_entropy(val)
-@@ -574,2 +846,9 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -574,2 +844,9 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                  has_punct = any(not c.isalnum() for c in val)
 +                # Avoid flagging QA status prose like "PASS: QuickFieldPopover"
 +                if (
@@ -681,12 +679,12 @@ index f95b21d0c..6ff55e1b7 100644
 +                ):
 +                    continue
                  if entropy >= _MIN_ENTROPY_ASSIGNMENT or (has_num and (has_mixed or has_punct)):
-@@ -581,3 +860,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -581,3 +858,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                              end=match.end("val"),
 -                            line=_get_line_number(text, match.start("val")),
 +                            line=_get_line_number(scan_text, match.start("val")),
                              fingerprint=mask_fingerprint(val),
-@@ -588,9 +867,6 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -588,9 +865,6 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
      # 15. Standalone High Shannon Entropy Tokens (H >= 4.5 bits/char)
 -    # Check words that are not already covered by specific signatures
 -    for match in _RE_CANDIDATE_TOKEN.finditer(text):
@@ -698,12 +696,12 @@ index f95b21d0c..6ff55e1b7 100644
 -            )
 +            hit = _slash_token_has_secret(token)
          else:
-@@ -604,3 +880,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -604,3 +878,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
                      end=match.end(),
 -                    line=_get_line_number(text, match.start()),
 +                    line=_get_line_number(scan_text, match.start()),
                      fingerprint=mask_fingerprint(token),
-@@ -610,11 +886,66 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -610,11 +884,66 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
  
 -    if not candidates:
 +    return candidates
@@ -722,11 +720,8 @@ index f95b21d0c..6ff55e1b7 100644
 +    OSC sequences so secrets hidden inside OSC titles/OSC 8 links are caught.
 +    """
 +    if not text:
-         return []
- 
--    # Filter out findings on allowlisted lines if markers are permitted
--    if allow_markers:
--        candidates = [c for c in candidates if not _is_line_allowlisted(text, c.start, c.end)]
++        return []
++
 +    scan_text, orig_indices, osc_bodies = _strip_evasion_chars_and_osc_bodies(text)
 +    mapped: list[SecretFinding] = []
 +    if scan_text:
@@ -746,12 +741,15 @@ index f95b21d0c..6ff55e1b7 100644
 +            )
 +
 +    if not mapped:
-+        return []
+         return []
  
+-    # Filter out findings on allowlisted lines if markers are permitted
++    # Filter out single-line findings on allowlisted lines only when markers are permitted
+     if allow_markers:
+-        candidates = [c for c in candidates if not _is_line_allowlisted(text, c.start, c.end)]
+-
 -    # Non-overlapping left-to-right span resolution (longest span wins on ties)
 -    candidates.sort(key=lambda c: (c.start, -(c.end - c.start)))
-+    # Filter out single-line findings on allowlisted lines only when markers are permitted
-+    if allow_markers:
 +        mapped = [c for c in mapped if not _is_line_allowlisted(text, c.start, c.end)]
 +
 +    # Deterministic findings always take precedence over generic Shannon-entropy
@@ -776,13 +774,13 @@ index f95b21d0c..6ff55e1b7 100644
 +        )
 +    )
  
-@@ -622,3 +953,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
+@@ -622,3 +951,3 @@ def scan_text_for_secrets(  # noqa: C901, PLR0912, PLR0915
      last_end = 0
 -    for finding in candidates:
 +    for finding in mapped:
          if finding.start >= last_end:
 diff --git a/kanban/security/scrubber.py b/kanban/security/scrubber.py
-index 5358f2e23..bb15aca2a 100644
+index 5358f2e23..c657c6711 100644
 --- a/kanban/security/scrubber.py
 +++ b/kanban/security/scrubber.py
 @@ -16,2 +16,27 @@ from typing import TYPE_CHECKING, Any, Final
@@ -1050,9 +1048,10 @@ index 5358f2e23..bb15aca2a 100644
 +                9,
 +            )
 +            for match in _RE_COOKIE_KV.finditer(text)
-+            if not _is_redacted_placeholder(match.group(2))
-+        )
-+
++            if _is_likely_standalone_cookie_value(text, match)
+         )
+ 
+-    if not candidates:
 +    # Rule 10: Signed URL query secrets (outbound false-positive guarded)
 +    if "=" in text and ("?" in text or "&" in text):
 +        for match in _RE_SIGNED_URL_SECRET.finditer(text):
@@ -1079,9 +1078,8 @@ index 5358f2e23..bb15aca2a 100644
 +                11,
 +            )
 +            for val_start, val_end in _scan_env_secrets(text, outbound_safe=True)
-         )
- 
--    if not candidates:
++        )
++
 +    return candidates
 +
 +
@@ -1153,7 +1151,7 @@ index 5358f2e23..bb15aca2a 100644
 -            last_end = end
 +            last_end = orig_end
  
-@@ -377,9 +644,34 @@ def scrub_text(text: str) -> str:
+@@ -377,10 +644,80 @@ def scrub_text(text: str) -> str:
  _RE_BASIC_AUTH: Final[re.Pattern[str]] = re.compile(
 -    r"(?i)\b(Basic)(\s+)[A-Za-z0-9+/=]{8,1024}(?![A-Za-z0-9+/=])"
 +    r"(?i)\b(Basic)([ \t]++)([A-Za-z0-9+/=]{8,1024})(?![A-Za-z0-9+/=])"
@@ -1191,12 +1189,58 @@ index 5358f2e23..bb15aca2a 100644
 -    r"(?i)\b(__Host-[A-Za-z0-9_.-]+|session(?:_id)?|csrftoken|auth_token)=([^;\s\"']{8,512})"
 +    r"(?i)\b(__Host-[A-Za-z0-9_.-]++|session(?:_id)?|csrftoken|auth_token)=([^;\s\"'`,]{8,512})"
  )
-@@ -388,3 +680,3 @@ _RE_SIGNED_URL_SECRET: Final[re.Pattern[str]] = re.compile(
++_RE_COOKIE_HEADER_ON_LINE: Final[re.Pattern[str]] = re.compile(
++    r"(?i)\b(?:set-cookie|cookie)[ \t]*+:"
++)
++_RE_DOTTED_CODE_EXPR: Final[re.Pattern[str]] = re.compile(
++    r"^[A-Za-z_][A-Za-z0-9_]*+(?:\.[A-Za-z_][A-Za-z0-9_]*+)++$"
++)
++_RE_PLAIN_SNAKE_IDENT: Final[re.Pattern[str]] = re.compile(r"^[a-z_][a-z0-9_]*$")
++_RE_PLAIN_CAMEL_IDENT: Final[re.Pattern[str]] = re.compile(r"^[a-z]+(?:[A-Z][a-z]+)+$")
++_MIN_STANDALONE_COOKIE_LEN: Final[int] = 16
++
++
++def _is_likely_standalone_cookie_value(text: str, match: re.Match[str]) -> bool:
++    """Return False for plain Python/JS identifiers/attrs when no Cookie header is present."""
++    raw_val = match.group(2)
++    val = raw_val.rstrip(",);]")
++    if (
++        not val
++        or _is_redacted_placeholder(val)
++        or val.lower() in _COMMON_EXEMPT_WORDS
++        or _RE_PURE_NUMBER.fullmatch(val)
++        or _RE_UUID_LIKE.fullmatch(val)
++    ):
++        return False
++    line_start = text.rfind("\n", 0, match.start())
++    line_prefix = text[0 if line_start == -1 else line_start + 1 : match.start()]
++    if _RE_COOKIE_HEADER_ON_LINE.search(line_prefix):
++        return True
++    if (
++        _RE_DOTTED_CODE_EXPR.fullmatch(val)
++        or _RE_PLAIN_SNAKE_IDENT.fullmatch(val)
++        or _RE_PLAIN_CAMEL_IDENT.fullmatch(val)
++        or _RE_UPPER_SNAKE_ALPHA_CONST.fullmatch(val)
++    ):
++        return False
++    if val.startswith(("eyJ", "kb_", "shr_", "ghp_", "gho_")):
++        return True
++    if len(val) < _MIN_STANDALONE_COOKIE_LEN:
++        return False
++    has_upper = any(c.isupper() for c in val)
++    has_lower = any(c.islower() for c in val)
++    has_digit = any(c.isdigit() for c in val)
++    has_punct = any(not c.isalnum() for c in val)
++    return (has_upper and has_lower) or (has_digit and (has_upper or has_lower or has_punct))
++
++
+ _RE_SIGNED_URL_SECRET: Final[re.Pattern[str]] = re.compile(
+@@ -388,3 +725,3 @@ _RE_SIGNED_URL_SECRET: Final[re.Pattern[str]] = re.compile(
      r"X-Goog-Signature|sig|signature|token|access_token|secret|api_key|apikey|"
 -    r"key|password|passwd|auth)=)([^&#\s\"'`<>]+)"
 +    r"key|password|passwd|auth)=)([^&#\s\"'`<>]++)"
  )
-@@ -392,2 +684,30 @@ _RE_SIGNED_URL_SECRET: Final[re.Pattern[str]] = re.compile(
+@@ -392,2 +729,30 @@ _RE_SIGNED_URL_SECRET: Final[re.Pattern[str]] = re.compile(
  
 +_RE_REDACTED_PLACEHOLDER: Final[re.Pattern[str]] = re.compile(r"\[REDACTED:[A-Z0-9_]+\]")
 +
@@ -1227,7 +1271,7 @@ index 5358f2e23..bb15aca2a 100644
 +
 +
  def _replace_signed_url_secret(match: re.Match[str]) -> str:
-@@ -395,16 +715,5 @@ def _replace_signed_url_secret(match: re.Match[str]) -> str:
+@@ -395,16 +760,5 @@ def _replace_signed_url_secret(match: re.Match[str]) -> str:
      prefix = match.group(1)
 -    val = match.group(2)
 -    trailing_chars: list[str] = []
@@ -1247,7 +1291,7 @@ index 5358f2e23..bb15aca2a 100644
 +    if _is_redacted_placeholder(val):
 +        return match.group(0)
      return f"{prefix}[REDACTED:SIGNED_URL_SECRET]{trailing}"
-@@ -412,18 +721,210 @@ def _replace_signed_url_secret(match: re.Match[str]) -> str:
+@@ -412,18 +766,210 @@ def _replace_signed_url_secret(match: re.Match[str]) -> str:
  
 -_RE_ENV_SECRET: Final[re.Pattern[str]] = re.compile(
 -    r"(?im)^(\s*(?:export\s+)?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|PWD|"
@@ -1335,7 +1379,7 @@ index 5358f2e23..bb15aca2a 100644
 +        "value",
 +        "string",
 +    }
-+)
+ )
 +_GENERIC_SIGNED_URL_PARAMS: Final[frozenset[str]] = frozenset({"key", "auth"})
 +_MIN_GENERIC_URL_PARAM_LEN: Final[int] = 16
 +
@@ -1361,7 +1405,7 @@ index 5358f2e23..bb15aca2a 100644
 +
 +_RE_ENV_LINE: Final[re.Pattern[str]] = re.compile(
 +    r"(?im)^([ \t]*+(?:export[ \t]++)?([A-Z0-9_]++)[ \t]*+=[ \t]*+)([^\r\n]+)$"
- )
++)
 +_RE_ENV_SECRET: Final[re.Pattern[str]] = _RE_ENV_LINE
 +
 +
@@ -1469,7 +1513,7 @@ index 5358f2e23..bb15aca2a 100644
 +    """Return end index after a CSI sequence body starting at body_start, or None if malformed."""
 +    j = body_start
      while j < n and text[j] in "0123456789;?":
-@@ -437,13 +938,37 @@ def _consume_ansi_csi(text: str, esc: int, n: int) -> int | None:
+@@ -437,13 +983,37 @@ def _consume_ansi_csi(text: str, esc: int, n: int) -> int | None:
  
 -def _consume_ansi_osc(text: str, esc: int, n: int) -> int:
 -    """Return end index after an OSC sequence starting at esc (falling back to 2-byte ESC])."""
@@ -1518,14 +1562,14 @@ index 5358f2e23..bb15aca2a 100644
 +        end = _consume_ansi_osc(text, pos + 1, n)
 +    return end
  
-@@ -451,4 +976,4 @@ def _consume_ansi_osc(text: str, esc: int, n: int) -> int:
+@@ -451,4 +1021,4 @@ def _consume_ansi_osc(text: str, esc: int, n: int) -> int:
  def _strip_ansi_escapes(text: str) -> str:
 -    """Strip ANSI CSI, OSC, and 2-byte ESC sequences in O(N) time without regex backtracking."""
 -    if "\x1b" not in text:
 +    """Strip 7-bit ESC and 8-bit C1 ANSI CSI/OSC sequences in O(N) time."""
 +    if "\x1b" not in text and "\x9b" not in text and "\x9d" not in text:
          return text
-@@ -458,26 +983,15 @@ def _strip_ansi_escapes(text: str) -> str:
+@@ -458,26 +1028,15 @@ def _strip_ansi_escapes(text: str) -> str:
      while pos < n:
 -        esc = text.find("\x1b", pos)
 -        if esc == -1:
@@ -1563,7 +1607,7 @@ index 5358f2e23..bb15aca2a 100644
 +        out.append(text[esc_pos])
 +        pos = esc_pos + 1
      return "".join(out)
-@@ -485,12 +999,133 @@ def _strip_ansi_escapes(text: str) -> str:
+@@ -485,12 +1044,133 @@ def _strip_ansi_escapes(text: str) -> str:
  
 -def contains_lone_surrogates(value: Any) -> bool:  # noqa: ANN401
 -    """Return True if value recursively contains any UTF-16 lone surrogate code point."""
@@ -1705,7 +1749,7 @@ index 5358f2e23..bb15aca2a 100644
 +    if isinstance(value, (dict, list, tuple)):
 +        return _container_has_lone_surrogates(value, max_depth, _depth, _seen)
      return False
-@@ -539,7 +1174,4 @@ def scrub_transcript_text(
+@@ -539,7 +1219,4 @@ def scrub_transcript_text(
  
 -    # Strip NUL bytes, lone UTF-16 surrogates, ANSI escapes, and BiDi overrides
 -    cleaned = text.replace("\x00", "")
@@ -1715,7 +1759,7 @@ index 5358f2e23..bb15aca2a 100644
 +    # Strip ANSI (7-bit/C1), surrogates, zero-width, BiDi, Plane-14 tags, and C0/C1 controls
 +    cleaned = _strip_evasion_chars(text)
  
-@@ -562,7 +1194,15 @@ def scrub_transcript_text(
+@@ -562,7 +1239,15 @@ def scrub_transcript_text(
  
 -    # Run core outbound secret scrubber (PEM, kb_*, API keys, Bearer, JWT, DSN passwords)
 +    # Run core outbound secret scrubber (PEM, kb_*, shr_*, API keys, Bearer, Basic, JWT,
@@ -1734,16 +1778,16 @@ index 5358f2e23..bb15aca2a 100644
 +        cleaned,
 +    )
      cleaned = _RE_COOKIE_HEADER.sub(r"\1[REDACTED:COOKIE]", cleaned)
-@@ -570,3 +1210,3 @@ def scrub_transcript_text(
+@@ -570,3 +1255,3 @@ def scrub_transcript_text(
      cleaned = _RE_SIGNED_URL_SECRET.sub(_replace_signed_url_secret, cleaned)
 -    return _RE_ENV_SECRET.sub(r"\1[REDACTED:ENV_SECRET]", cleaned)
 +    return _redact_env_secrets(cleaned)
  
-@@ -587,2 +1227,3 @@ def scrub_transcript_payload(
+@@ -587,2 +1272,3 @@ def scrub_transcript_payload(
      extra_secrets: Sequence[str] = (),
 +    max_depth: int = _DEFAULT_MAX_SCRUB_DEPTH,
  ) -> Any:  # noqa: ANN401
-@@ -596,3 +1237,9 @@ def scrub_transcript_payload(
+@@ -596,3 +1282,9 @@ def scrub_transcript_payload(
  
 -    return _scrub_recursive(payload, tuple(secrets_list))
 +    return _scrub_recursive(
@@ -1754,19 +1798,19 @@ index 5358f2e23..bb15aca2a 100644
 +        seen=set(),
 +    )
  
-@@ -604,3 +1251,3 @@ _IMAGE_BLOB_KEYS: Final[frozenset[str]] = frozenset(
+@@ -604,3 +1296,3 @@ _IMAGE_BLOB_KEYS: Final[frozenset[str]] = frozenset(
  
 -def _scrub_image_payload_dict(
 +def _scrub_image_payload_dict(  # noqa: PLR0913
      value: dict[Any, Any],
-@@ -609,2 +1256,6 @@ def _scrub_image_payload_dict(
+@@ -609,2 +1301,6 @@ def _scrub_image_payload_dict(
      extra_secrets: tuple[str, ...],
 +    *,
 +    depth: int,
 +    max_depth: int,
 +    seen: set[int],
  ) -> dict[str, Any]:
-@@ -638,3 +1289,9 @@ def _scrub_image_payload_dict(
+@@ -638,3 +1334,9 @@ def _scrub_image_payload_dict(
      cleaned_dict: dict[str, Any] = {
 -        _scrub_recursive(str(k), extra_secrets): _scrub_recursive(v, extra_secrets)
 +        scrub_transcript_text(str(k), extra_secrets=extra_secrets): _scrub_recursive(
@@ -1777,7 +1821,7 @@ index 5358f2e23..bb15aca2a 100644
 +            seen=seen,
 +        )
          for k, v in value.items()
-@@ -650,5 +1307,65 @@ def _scrub_image_payload_dict(
+@@ -650,5 +1352,65 @@ def _scrub_image_payload_dict(
  
 -def _scrub_recursive(value: Any, extra_secrets: tuple[str, ...]) -> Any:  # noqa: ANN401, PLR0911
 +def _scrub_dict(
@@ -1844,7 +1888,7 @@ index 5358f2e23..bb15aca2a 100644
 +    if depth >= max_depth:
 +        return _REDACTED_MAX_DEPTH
      if isinstance(value, str):
-@@ -659,28 +1376,29 @@ def _scrub_recursive(value: Any, extra_secrets: tuple[str, ...]) -> Any:  # noqa
+@@ -659,28 +1421,29 @@ def _scrub_recursive(value: Any, extra_secrets: tuple[str, ...]) -> Any:  # noqa
          )
 -    if isinstance(value, tuple):
 -        return [_scrub_recursive(item, extra_secrets) for item in value]
@@ -2158,10 +2202,10 @@ index f4f61b83f..bd1d5a9f4 100644
  
 diff --git a/kanban/tests/security/test_push_protection_hardening.py b/kanban/tests/security/test_push_protection_hardening.py
 new file mode 100644
-index 000000000..bca79078d
+index 000000000..5afaa035c
 --- /dev/null
 +++ b/kanban/tests/security/test_push_protection_hardening.py
-@@ -0,0 +1,358 @@
+@@ -0,0 +1,361 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Hardening and regression tests for push_protection.py (KAN-963 / SEC-PROV-001).
@@ -2396,6 +2440,9 @@ index 000000000..bca79078d
 +        "https://k.example/docs?token=placeholder",
 +        "PASS: QuickFieldPopover opens cleanly",
 +        _syn_cookie("sess" + "ion_id", "c8fdfc04-5fea-4094-a90a-d4d7c02c3840"),
++        _syn_cookie("sess" + "ion", "api_env.seed,"),
++        "OpsSocketServer(run_dir=run_dir, keyring=keyring, "
++        + _syn_cookie("auth_" + "token", "ops_token)"),
 +        'PASSWORD = "alllowercase"',
 +        "ENUM_VALUE_CONSTANT = SOME_UPPER_SNAKE_CONSTANT",
 +        "DB_PASSWORD=[REDACTED:ENV_SECRET]",
@@ -2522,10 +2569,10 @@ index 000000000..bca79078d
 +    assert scan_text_for_secrets("https://app.example.com:8443/docs/@team/page") == []
 diff --git a/kanban/tests/security/test_scrubber_hardening.py b/kanban/tests/security/test_scrubber_hardening.py
 new file mode 100644
-index 000000000..5f4223003
+index 000000000..a733e7a8e
 --- /dev/null
 +++ b/kanban/tests/security/test_scrubber_hardening.py
-@@ -0,0 +1,428 @@
+@@ -0,0 +1,432 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Hardening and regression tests for scrubber.py (KAN-963 / SEC-PROV-001).
@@ -2711,6 +2758,10 @@ index 000000000..5f4223003
 +        "https://k.example/issues?key=sort_order",
 +        "https://k.example/login?auth=oauth",
 +        "https://k.example/docs?token=placeholder",
++        _syn_cookie("sess" + "ion", "api_env.seed,"),
++        "OpsSocketServer(run_dir=run_dir, keyring=keyring, "
++        + _syn_cookie("auth_" + "token", "ops_token)"),
++        _syn_cookie("sess" + "ion_id", "c8fdfc04-5fea-4094-a90a-d4d7c02c3840"),
 +    ):
 +        assert outbound_secret_scrubber(benign_url).redacted is False, benign_url
 +

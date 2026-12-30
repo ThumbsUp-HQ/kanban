@@ -183,6 +183,10 @@ def test_outbound_scrubber_synced_rules_and_idempotence() -> None:
         "https://k.example/issues?key=sort_order",
         "https://k.example/login?auth=oauth",
         "https://k.example/docs?token=placeholder",
+        _syn_cookie("sess" + "ion", "api_env.seed,"),
+        "OpsSocketServer(run_dir=run_dir, keyring=keyring, "
+        + _syn_cookie("auth_" + "token", "ops_token)"),
+        _syn_cookie("sess" + "ion_id", "c8fdfc04-5fea-4094-a90a-d4d7c02c3840"),
     ):
         assert outbound_secret_scrubber(benign_url).redacted is False, benign_url
 

@@ -232,6 +232,9 @@ def test_single_case_digit_tokens_in_paths_caught_while_benign_paths_pass() -> N
         "https://k.example/docs?token=placeholder",
         "PASS: QuickFieldPopover opens cleanly",
         _syn_cookie("sess" + "ion_id", "c8fdfc04-5fea-4094-a90a-d4d7c02c3840"),
+        _syn_cookie("sess" + "ion", "api_env.seed,"),
+        "OpsSocketServer(run_dir=run_dir, keyring=keyring, "
+        + _syn_cookie("auth_" + "token", "ops_token)"),
         'PASSWORD = "alllowercase"',
         "ENUM_VALUE_CONSTANT = SOME_UPPER_SNAKE_CONSTANT",
         "DB_PASSWORD=[REDACTED:ENV_SECRET]",

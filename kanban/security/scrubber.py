@@ -519,7 +519,7 @@ def _collect_secret_candidates(  # noqa: C901, PLR0912  # Multi-secret detector 
                 9,
             )
             for match in _RE_COOKIE_KV.finditer(text)
-            if not _is_redacted_placeholder(match.group(2))
+            if _is_likely_standalone_cookie_value(text, match)
         )
 
     # Rule 10: Signed URL query secrets (outbound false-positive guarded)
@@ -675,6 +675,51 @@ _RE_COOKIE_HEADER: Final[re.Pattern[str]] = re.compile(
 _RE_COOKIE_KV: Final[re.Pattern[str]] = re.compile(
     r"(?i)\b(__Host-[A-Za-z0-9_.-]++|session(?:_id)?|csrftoken|auth_token)=([^;\s\"'`,]{8,512})"
 )
+_RE_COOKIE_HEADER_ON_LINE: Final[re.Pattern[str]] = re.compile(
+    r"(?i)\b(?:set-cookie|cookie)[ \t]*+:"
+)
+_RE_DOTTED_CODE_EXPR: Final[re.Pattern[str]] = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_]*+(?:\.[A-Za-z_][A-Za-z0-9_]*+)++$"
+)
+_RE_PLAIN_SNAKE_IDENT: Final[re.Pattern[str]] = re.compile(r"^[a-z_][a-z0-9_]*$")
+_RE_PLAIN_CAMEL_IDENT: Final[re.Pattern[str]] = re.compile(r"^[a-z]+(?:[A-Z][a-z]+)+$")
+_MIN_STANDALONE_COOKIE_LEN: Final[int] = 16
+
+
+def _is_likely_standalone_cookie_value(text: str, match: re.Match[str]) -> bool:
+    """Return False for plain Python/JS identifiers/attrs when no Cookie header is present."""
+    raw_val = match.group(2)
+    val = raw_val.rstrip(",);]")
+    if (
+        not val
+        or _is_redacted_placeholder(val)
+        or val.lower() in _COMMON_EXEMPT_WORDS
+        or _RE_PURE_NUMBER.fullmatch(val)
+        or _RE_UUID_LIKE.fullmatch(val)
+    ):
+        return False
+    line_start = text.rfind("\n", 0, match.start())
+    line_prefix = text[0 if line_start == -1 else line_start + 1 : match.start()]
+    if _RE_COOKIE_HEADER_ON_LINE.search(line_prefix):
+        return True
+    if (
+        _RE_DOTTED_CODE_EXPR.fullmatch(val)
+        or _RE_PLAIN_SNAKE_IDENT.fullmatch(val)
+        or _RE_PLAIN_CAMEL_IDENT.fullmatch(val)
+        or _RE_UPPER_SNAKE_ALPHA_CONST.fullmatch(val)
+    ):
+        return False
+    if val.startswith(("eyJ", "kb_", "shr_", "ghp_", "gho_")):
+        return True
+    if len(val) < _MIN_STANDALONE_COOKIE_LEN:
+        return False
+    has_upper = any(c.isupper() for c in val)
+    has_lower = any(c.islower() for c in val)
+    has_digit = any(c.isdigit() for c in val)
+    has_punct = any(not c.isalnum() for c in val)
+    return (has_upper and has_lower) or (has_digit and (has_upper or has_lower or has_punct))
+
+
 _RE_SIGNED_URL_SECRET: Final[re.Pattern[str]] = re.compile(
     r"(?i)([?&](?:X-Amz-Signature|X-Amz-Security-Token|X-Amz-Credential|"
     r"X-Goog-Signature|sig|signature|token|access_token|secret|api_key|apikey|"
