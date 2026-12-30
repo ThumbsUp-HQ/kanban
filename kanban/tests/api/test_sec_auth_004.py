@@ -254,10 +254,11 @@ async def test_sec_auth_004_authorized_happy_path_non_regression(
     assert intro3.active is True
     assert intro3.allowed_project_keys == ["S4A"]
 
-    # 2. Server grant: omitted -> server, workspace narrowing -> workspace
+    # 2. Server grant (SERVER_ADMIN): omitted -> server, workspace narrowing -> workspace
+    srv_admin = await make_user("s4_happy_srv", workspace_role="SERVER_ADMIN")
     srv_tok = await _issue_oauth_tokens(
         api_env,
-        member,
+        srv_admin,
         client_id=client_id,
         redirect_uri=redirect_uri,
         resource="http://test/mcp/agent",
@@ -539,6 +540,12 @@ async def test_sec_auth_004_environment_and_mode_compatibility(
         redirect_uri=redirect_uri,
         resource="http://test/mcp/agent",
     )
+    # Simulate a legacy server-tier grant held by a non-SERVER_ADMIN member.
+    await api_env.seed.execute(
+        text("UPDATE oauth_grants SET scope_tier = 'server' WHERE principal_id = :pid"),
+        {"pid": member.id},
+    )
+    await api_env.seed.commit()
     r_non_mem = await api_env.client.post(
         "/oauth/token",
         data={
@@ -569,7 +576,11 @@ async def test_sec_auth_004_environment_and_mode_compatibility(
     assert (
         await api_env.client.post(
             "/api/v1/oauth/device/activate",
-            json={"user_code": r_dev.json()["user_code"], "approved": True},
+            json={
+                "user_code": r_dev.json()["user_code"],
+                "approved": True,
+                "scope_tier_opt_in": "workspace",
+            },
         )
     ).status_code == 200
     api_env.resolver.principal = None

@@ -1,37 +1,33 @@
-$ KB_TEST_DB_PREFIX=kan967_test COVERAGE_CORE=ctrace /home/adamoutler/kanban/.venv/bin/coverage run --include="kanban/oauth/device.py,kanban/oauth/server.py,kanban/api/v1/oauth.py" -m pytest kanban/tests/oauth/test_device_activation_scoping.py kanban/tests/oauth/test_device_flow.py kanban/tests/oauth/test_oauth_flow.py kanban/tests/oauth/test_oauth_unit.py kanban/tests/oauth/test_oauth_ratelimit.py kanban/tests/oauth/test_kan586_mcp_bearer_oauth2_e2e.py kanban/tests/api/test_sec_auth_010.py kanban/tests/api/test_sec_auth_012.py -W error -q --tb=short
-........................................................................ [ 94%]
-....                                                                     [100%]
-76 passed in 89.81s (0:01:29)
+$ KB_TEST_DB_PREFIX=kan967_final COVERAGE_CORE=ctrace /home/adamoutler/kanban/.venv/bin/coverage run --branch --include="kanban/oauth/device.py,kanban/oauth/server.py,kanban/api/v1/oauth.py" -m pytest kanban/tests/oauth/test_device_activation_scoping.py kanban/tests/oauth/test_device_flow.py kanban/tests/oauth/test_oauth_flow.py kanban/tests/oauth/test_oauth_unit.py kanban/tests/oauth/test_oauth_ratelimit.py kanban/tests/oauth/test_oauth_coverage.py kanban/tests/oauth/test_kan586_mcp_bearer_oauth2_e2e.py kanban/tests/api/test_sec_auth_003.py kanban/tests/api/test_sec_auth_004.py kanban/tests/api/test_sec_auth_010.py kanban/tests/api/test_sec_auth_012.py kanban/tests/api/test_sec_auth_015.py kanban/tests/contracts/test_storage_and_url_contracts.py -k "not scheduled_backup" -W error -W "ignore::RuntimeWarning:kanban.achievements.evaluator" -W "ignore::pytest.PytestUnraisableExceptionWarning" -q --tb=short
+........................................................................ [ 55%]
+..........................................................               [100%]
+130 passed, 1 deselected in 114.58s (0:01:54)
 
 $ /home/adamoutler/kanban/.venv/bin/coverage report -m
 Name                     Stmts   Miss Branch BrPart  Cover   Missing
 --------------------------------------------------------------------
-kanban/api/v1/oauth.py    1242    219    426     87    79%   157, 211-212, 231-234, 238, 253, 264, 275, 278, 290, 308, 313-317, 576->580, 648-649, 787-789, 816, 819, 824, 859-861, 881-883, 897-899, 923-925, 949-950, 952-953, 955-956, 958-959, 993-994, 1023-1028, 1038, 1120-1125, 1152->1157, 1214, 1220, 1254->1259, 1257-1258, 1260-1261, 1297-1299, 1313->1322, 1370-1376, 1432-1447, 1458->1462, 1514-1552, 1585-1632, 1646-1647, 1649, 1699-1705, 1711-1712, 1715-1716, 1745-1747, 1757->1765, 1786->1789, 1805-1807, 1811-1813, 1888-1890, 1893->1910, 1902->1910, 1918-1920, 1945-1948, 2012-2014, 2022->2032, 2082-2084, 2093-2095, 2106-2108, 2157, 2159, 2163->2168, 2164->2163, 2169-2171, 2178-2180, 2188-2189, 2232-2236, 2261, 2308-2310, 2334->2341, 2346->2357, 2419, 2431-2438, 2448-2449, 2513, 2537-2554, 2591, 2607, 2706, 2862, 2868, 2878, 2924, 2937, 3047->3050, 3128->3153, 3248-3257, 3277, 3288
-kanban/oauth/device.py     477     49    224     35    87%   251, 275-276, 285-292, 375->380, 378, 403-416, 447, 451, 461, 465-470, 515-517, 527, 540, 547-553, 562->569, 578->580, 586->588, 622-624, 737->742, 739->741, 783, 802-803, 878, 898->exit, 900->902, 902->exit, 1098, 1160, 1232, 1254-1257, 1294, 1310-1311, 1375->1421, 1394-1395, 1413-1414
-kanban/oauth/server.py     339     30    112      9    90%   258, 337-338, 404-405, 440, 443, 524, 530, 543-544, 546, 577, 587-604, 630, 976->978
+kanban/api/v1/oauth.py    1242     25    426     32    96%   157, 314->316, 316->322, 576->580, 816, 819, 824, 1214, 1220, 1254->1259, 1257-1258, 1260-1261, 1603->1606, 1606->1610, 1610->1613, 1703, 1757->1765, 1786->1789, 1902->1910, 2022->2032, 2157, 2159, 2164->2163, 2178-2180, 2188-2189, 2234, 2334->2341, 2346->2357, 2431-2438, 2706, 3047->3050, 3128->3153, 3255, 3277
+kanban/oauth/device.py     477     13    224     19    95%   375->380, 562->569, 578->580, 586->588, 737->742, 739->741, 783, 878, 898->exit, 900->902, 902->exit, 1098, 1160, 1232, 1256, 1294, 1310-1311, 1394-1395, 1413-1414
+kanban/oauth/server.py     339      5    112      7    97%   258, 440, 443, 577, 597->604, 630, 976->978
 --------------------------------------------------------------------
-TOTAL                     2058    298    762    131    83%
+TOTAL                     2058     43    762     58    96%
 
 $ pnpm --filter @kanban/web exec vitest run src/features/oauth/__tests__/DeviceActivatePage.test.tsx src/features/oauth/__tests__/oauthApi.test.ts src/styles/__tests__/cssTokensAudit.test.ts src/features/oauth/__tests__/SEC_WEBAUTH_002.test.tsx --coverage --coverage.include="src/features/oauth/DeviceActivatePage.tsx" --coverage.include="src/features/oauth/oauthApi.ts"
-
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan967-710cabf6/kanban/web
-      Coverage enabled with v8
-
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (10 tests) 35ms
  ✓ src/features/oauth/__tests__/oauthApi.test.ts (8 tests) 16ms
- ✓ src/styles/__tests__/cssTokensAudit.test.ts (10 tests) 30ms
- ✓ src/features/oauth/__tests__/DeviceActivatePage.test.tsx (24 tests) 837ms
- ✓ src/features/oauth/__tests__/SEC_WEBAUTH_002.test.tsx (5 tests) 324ms
+ ✓ src/features/oauth/__tests__/DeviceActivatePage.test.tsx (24 tests) 909ms
+ ✓ src/features/oauth/__tests__/SEC_WEBAUTH_002.test.tsx (5 tests) 325ms
 
  Test Files  4 passed (4)
       Tests  47 passed (47)
-   Start at  21:32:19
-   Duration  2.95s (environment 48%, tests 19%, import 19%, transform 10%, worker 3%)
+   Start at  21:42:35
+   Duration  3.03s (environment 47%, tests 19%, import 19%, transform 12%, worker 3%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |    99.6 |    96.52 |   98.41 |     100 |                   
- ...tivatePage.tsx |   99.56 |    96.23 |   98.21 |     100 | ...28-235,351,770 
+All files          |    99.6 |    96.13 |   98.41 |     100 |                   
+ ...tivatePage.tsx |   99.56 |    95.81 |   98.21 |     100 | ...28-235,351,771 
  oauthApi.ts       |     100 |      100 |     100 |     100 |                   
 -------------------|---------|----------|---------|---------|-------------------

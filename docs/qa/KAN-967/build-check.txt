@@ -1,8 +1,8 @@
-$ /home/adamoutler/kanban/.venv/bin/ruff check kanban/oauth/device.py kanban/oauth/server.py kanban/api/v1/oauth.py kanban/tests/oauth/test_device_activation_scoping.py kanban/tests/oauth/test_device_flow.py kanban/tests/oauth/test_oauth_ratelimit.py
+$ /home/adamoutler/kanban/.venv/bin/ruff check kanban/oauth/device.py kanban/oauth/server.py kanban/api/v1/oauth.py kanban/tests/oauth/test_device_activation_scoping.py kanban/tests/oauth/test_device_flow.py kanban/tests/oauth/test_oauth_ratelimit.py kanban/tests/api/test_sec_auth_003.py kanban/tests/api/test_sec_auth_004.py kanban/tests/api/test_sec_auth_015.py
 All checks passed!
 
-$ /home/adamoutler/kanban/.venv/bin/ruff format --check kanban/oauth/device.py kanban/oauth/server.py kanban/api/v1/oauth.py kanban/tests/oauth/test_device_activation_scoping.py kanban/tests/oauth/test_device_flow.py kanban/tests/oauth/test_oauth_ratelimit.py
-6 files already formatted
+$ /home/adamoutler/kanban/.venv/bin/ruff format --check kanban/oauth/device.py kanban/oauth/server.py kanban/api/v1/oauth.py kanban/tests/oauth/test_device_activation_scoping.py kanban/tests/oauth/test_device_flow.py kanban/tests/oauth/test_oauth_ratelimit.py kanban/tests/api/test_sec_auth_003.py kanban/tests/api/test_sec_auth_004.py kanban/tests/api/test_sec_auth_015.py
+9 files already formatted
 
 $ /home/adamoutler/kanban/.venv/bin/mypy kanban/oauth/device.py kanban/oauth/server.py kanban/api/v1/oauth.py kanban/tests/oauth/test_device_activation_scoping.py
 Success: no issues found in 4 source files
@@ -40,6 +40,12 @@ $ pnpm --filter @kanban/web typecheck
 > tsc -b --noEmit
 
 
+$ pnpm --filter @kanban/web lint
+
+> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan967-710cabf6/kanban/web
+> eslint . --max-warnings 0
+
+
 $ pnpm --filter @kanban/web build
 
 > @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan967-710cabf6/kanban/web
@@ -53,11 +59,11 @@ computing gzip size...
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
 dist/assets/index-BJo879kq.css            971.62 kB │ gzip:   135.80 kB
-dist/assets/index-DTHM6VTo.js           3,740.25 kB │ gzip: 1,026.35 kB
+dist/assets/index-hdp9wiUO.js           3,740.26 kB │ gzip: 1,026.36 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 4.31s
+✓ built in 1.34s

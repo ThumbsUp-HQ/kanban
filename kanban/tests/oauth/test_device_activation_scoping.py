@@ -1168,3 +1168,94 @@ async def test_device_project_targeted_resource_and_direct_csrf_guard(
     )
     ws_info = await get_device_code_info(api_env.seed, dev_ws.user_code, rate_limit_key="k967_ws_i")
     assert ws_info.scope_tier == "workspace"
+
+
+def test_oauth_server_origin_matching_and_csrf_bad_exp() -> None:
+    """Cover _match_configured_oauth_origin, _is_trusted_proxy_peer edge cases, and bad CSRF exp."""
+    from starlette.requests import Request  # noqa: PLC0415
+
+    from kanban.oauth.server import (  # noqa: PLC0415
+        _is_trusted_proxy_peer,
+        _match_configured_oauth_origin,
+    )
+
+    # Non-integer exp in 3-part token fails cleanly
+    assert (
+        verify_consent_csrf_token(
+            "notanint.W10.sig",
+            _TEST_HMAC_KEY,
+            uuid.uuid4(),
+            "c",
+            "https://app.example/cb",
+            "ch",
+            "st",
+            "agent",
+        )
+        is False
+    )
+
+    # _is_trusted_proxy_peer edge cases: bad IP, IPv4-mapped IPv6, empty proxies, missing scope
+    class _Bare:
+        pass
+
+    assert _is_trusted_proxy_peer(_Bare()) is False  # type: ignore[arg-type]
+    req_localhost = Request(
+        {"type": "http", "method": "GET", "path": "/", "headers": [], "client": ("localhost", 1)}
+    )
+    assert _is_trusted_proxy_peer(req_localhost) is True
+    req_bad_ip = Request(
+        {"type": "http", "method": "GET", "path": "/", "headers": [], "client": ("not-an-ip", 1)}
+    )
+    assert _is_trusted_proxy_peer(req_bad_ip, trusted_proxies="127.0.0.1/32") is False
+    assert _is_trusted_proxy_peer(req_bad_ip, trusted_proxies="*") is False
+    req_v4map = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": [],
+            "client": ("::ffff:127.0.0.1", 1),
+        }
+    )
+    assert _is_trusted_proxy_peer(req_v4map, trusted_proxies="127.0.0.1/32") is True
+
+    # _match_configured_oauth_origin matches authorized extra origin and falls back on unknown
+    req_extra = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": [
+                (b"x-forwarded-proto", b"https"),
+                (b"x-forwarded-host", b"alt.example.com"),
+            ],
+            "client": ("127.0.0.1", 1),
+        }
+    )
+    assert (
+        _match_configured_oauth_origin(
+            "https://primary.example.com",
+            ("https://alt.example.com",),
+            req_extra,
+            "127.0.0.1/32",
+        )
+        == "https://alt.example.com"
+    )
+    req_bad_origin = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": [(b"host", b"evil host with spaces")],
+            "client": ("127.0.0.1", 1),
+        }
+    )
+    assert (
+        _match_configured_oauth_origin(
+            "not-a-valid-origin",
+            ("https://alt.example.com",),
+            req_bad_origin,
+            "127.0.0.1/32",
+        )
+        == "not-a-valid-origin"
+    )

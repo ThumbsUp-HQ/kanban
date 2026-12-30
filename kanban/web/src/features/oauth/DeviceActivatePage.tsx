@@ -396,8 +396,9 @@ export function DeviceActivatePage(): JSX.Element {
     if (selectedProjects.length > 0) {
       return `PROJECT (${String(selectedProjects.length)} selected)`;
     }
-    if (hasAuthorizedTierOptIn && scopeTierOptIn !== null) {
-      return `${scopeTierOptIn.toUpperCase()} (all accessible projects)`;
+    if (hasAuthorizedTierOptIn) {
+      const activeTier = scopeTierOptIn === 'server' ? 'SERVER' : 'WORKSPACE';
+      return `${activeTier} (all accessible projects)`;
     }
     const baseTier = info?.scope_tier ?? 'project';
     return `${baseTier.toUpperCase()} (selection required)`;

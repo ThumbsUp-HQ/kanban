@@ -898,7 +898,7 @@ describe('DeviceActivatePage (KB-P4-16)', () => {
           return Promise.resolve({ ok: false, status: 503 });
         }
         if (projectCall === 2) {
-          return Promise.reject({});
+          return Promise.reject(new Error('Unable to load workspace projects'));
         }
         return Promise.resolve({
           ok: true,

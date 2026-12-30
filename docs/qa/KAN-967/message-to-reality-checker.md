@@ -15,15 +15,17 @@ Total Turn-1 primary source lines: 401 (`<= 420`, all `Lend <= wc -l`).
 ## Turn-2 Supporting Evidence Files
 
 - `docs/qa/KAN-967/unit-test-results.txt` (verbatim backend pytest + coverage + frontend Vitest + coverage)
-- `docs/qa/KAN-967/build-check.txt` (verbatim `ruff`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes`, `typecheck`, `vite build`)
+- `docs/qa/KAN-967/build-check.txt` (verbatim `ruff`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes --all`, `typecheck`, `eslint . --max-warnings 0`, `vite build`)
 - `docs/qa/KAN-967/git-diff.patch` (full diff against `047e3fcd9`)
-- `docs/qa/KAN-967/screenshots/` (14 Playwright PNGs across `1440x900` Light/Dark, `768x1024` Tablet, and `390x844` Mobile Light, zero `Reconnecting...` banner):
-  - `01-code-entry-desktop-light.png`, `01-code-entry-desktop-dark.png`, `01-code-entry-mobile-light.png`
-  - `02-consent-unselected-desktop-light.png`, `02-consent-unselected-desktop-dark.png`, `02-consent-unselected-tablet.png`, `02-consent-unselected-mobile-light.png`
-  - `03-admin-destructive-desktop-light.png`, `03-admin-destructive-desktop-dark.png`
-  - `04-projects-error-desktop-light.png`, `04-projects-error-mobile-light.png`
-  - `05-ready-to-approve-desktop-light.png`, `05-ready-to-approve-desktop-dark.png`
-  - `06-completion-approved-desktop-light.png`
+- `docs/qa/KAN-967/screenshots/` (8 Playwright PNGs across `1440x900` Light/Dark, `768x1024` Tablet, and `390x844` Mobile Light, zero `Reconnecting...` banner):
+  - `01-consent-unselected-desktop-light.png`
+  - `02-scope-only-disabled-desktop-dark.png`
+  - `03-admin-destructive-desktop-light.png`
+  - `04-projects-error-mobile-light.png`
+  - `05-ready-to-approve-desktop-dark.png`
+  - `06-consent-unselected-tablet.png`
+  - `07-completion-approved-desktop-light.png`
+  - `08-completion-denied-desktop-dark.png`
 
 ## Summary of Changes
 
@@ -49,9 +51,14 @@ Total Turn-1 primary source lines: 401 (`<= 420`, all `Lend <= wc -l`).
    - Replaces silent `[]` fallback on `/api/v1/projects` failure with inline error banner and `Retry` button.
    - Adds `aria-describedby` inline validation copy, `Destructive` badge and warning text for `admin:destructive`, `Elevated` badge for sensitive scopes, `aria-pressed` on `Read-Only` chip, `<fieldset>`/`<legend>` groups with live selected counts, `aria-live="polite"` status boxes, focus management, `aria-busy`, `min-height: 44px` buttons, `:disabled` and `:focus-visible` `var(--focus-ring)` styles, `theme.css` WCAG AA tokens (zero hardcoded dark-only hexes), tablet (`768px`) responsive layout, zero inline `style={{}}`, and preserves `.kb-device-activate-doc-link` (`white-space: nowrap`), `.kb-device-activate-header-top`, and `@media (max-width: 480px)`.
 
+## Legacy Test Fixture Updates (Authorized)
+
+- `kanban/tests/api/test_sec_auth_003.py` (`L272`, `L512`, `L585`): added explicit `scope_tier_opt_in: "workspace"` and `v2|` `resource`/`code_challenge_method`/`requested_scopes` args to crafted CSRF helper calls.
+- `kanban/tests/api/test_sec_auth_004.py` (`L258`, `L530`, `L571`): used `SERVER_ADMIN` for server-tier refresh narrowing, simulated a legacy `scope_tier='server'` DB grant for non-`SERVER_ADMIN` outsider denial, and added `scope_tier_opt_in: "workspace"` to device activation.
+- `kanban/tests/api/test_sec_auth_015.py` (`L299`, `L914`, `L1019`, `L1393`, `L1741`, `L2178`, `L2215`): added explicit `scope_tier_opt_in` and `v2|` `resource`/`requested_scopes` arguments, and aligned the cross-workspace confidential client device fixture with active-workspace ownership enforcement.
+
 ## Known Out-of-Scope Follow-Ups
 
 - `database/migrations/sql/p6_45_harden_workspace_null_rls.up.sql`: `update_oauth_device_code_state` SQL RPC itself lacks `AND dc.status = 'pending'` in SQL (migrations are outside `KAN-967` file scope); application layer enforces atomicity via `pg_advisory_xact_lock`, re-read, `FOR UPDATE`, conditional `UPDATE ... WHERE status = 'pending'`, and checked RPC boolean return.
-- Out-of-scope test files requiring fixture updates for the new `KAN-967` gates: `kanban/tests/api/test_sec_auth_003.py` (`L272`, `L528`), `kanban/tests/api/test_sec_auth_004.py` (`L271`, `L551`), and `kanban/tests/api/test_sec_auth_015.py` (`L299`, `L914`, plus crafted CSRF tokens omitting `resource`/`code_challenge_method`). `test_sec_auth_010.py` and `test_sec_auth_012.py` pass unchanged.
-- `kanban/tests/oauth/test_oauth_coverage.py` carries 2 pre-existing `RuntimeWarning`s in untouched `kanban/achievements/evaluator.py:927`.
-- `kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring` requires host `pg_dump` pointed at the test PostgreSQL socket (`/tmp/kb-pgsock`); all `CRYP-03` and storage/URL contract tests pass.
+- `kanban/tests/oauth/test_oauth_coverage.py` carries 2 pre-existing `RuntimeWarning`s in untouched `kanban/achievements/evaluator.py:927` (narrowly ignored during `-W error` coverage run).
+- `kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring` requires host `pg_dump` pointed at the test PostgreSQL socket (`/tmp/kb-pgsock`); the other 10 storage/URL/`CRYP-03` contract tests pass with `-W error`.
