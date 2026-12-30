@@ -35,6 +35,8 @@ _LARGE_UPLOAD_PATH_RE: Final[re.Pattern[str]] = re.compile(
 _BACKUP_UPLOAD_PATH_RE: Final[re.Pattern[str]] = re.compile(
     r"^/api/v1/admin/standalone/(?:restore|backup/verify)$"
 )
+_ENCODED_DOT_DOT_RE: Final[re.Pattern[str]] = re.compile(r"(?:%2e%2e|%2e\.|\.%2e)", re.IGNORECASE)
+_CONTENT_LENGTH_RE: Final[re.Pattern[str]] = re.compile(r"[0-9]+")
 _JSON_MEDIA_TYPES: Final[frozenset[str]] = frozenset(
     {"application/json", "text/json", "application/x-json"}
 )
@@ -133,33 +135,46 @@ class InvalidHeaderLimitError(JsonLimitError):
         )
 
 
+def _has_path_traversal(path: str) -> bool:
+    """Return True if path contains a '..' segment or percent-encoded dot-dot sequence."""
+    return ".." in path.split("/") or _ENCODED_DOT_DOT_RE.search(path) is not None
+
+
 def is_large_upload_path(path: str) -> bool:
     """Check if request path matches anchored attachment or import upload routes."""
-    if ".." in path.split("/"):
+    if _has_path_traversal(path):
         return False
     return _LARGE_UPLOAD_PATH_RE.match(path) is not None
 
 
 def is_icon_upload_path(path: str) -> bool:
     """Check if request path matches workspace/project icon or user avatar upload routes."""
+    if _has_path_traversal(path):
+        return False
     return _ICON_UPLOAD_PATH_RE.match(path) is not None
 
 
 def is_backup_upload_path(path: str) -> bool:
     """Check if request path matches standalone backup verify or restore upload routes."""
-    if ".." in path.split("/"):
+    if _has_path_traversal(path):
         return False
     return _BACKUP_UPLOAD_PATH_RE.match(path) is not None
 
 
 def max_body_bytes_for_path(path: str, *, media_type: str | None = None) -> int:
-    """Return the streaming request body byte ceiling for ``path``."""
-    if is_large_upload_path(path):
-        return LARGE_UPLOAD_MAX_BODY_BYTES
-    if is_icon_upload_path(path):
-        return ICON_MAX_BODY_BYTES
-    if is_backup_upload_path(path) and media_type == "multipart/form-data":
-        return BACKUP_UPLOAD_MAX_BODY_BYTES
+    """Return the streaming request body byte ceiling for ``path``.
+
+    Elevated upload ceilings apply only to ``multipart/form-data`` requests.
+    Raw binary ``image/png|jpeg|webp`` avatar uploads up to 2 MiB remain within
+    ``DEFAULT_MAX_BODY_BYTES`` (2 MiB).
+    """
+    if media_type == "multipart/form-data":
+        if is_large_upload_path(path):
+            return LARGE_UPLOAD_MAX_BODY_BYTES
+        if is_icon_upload_path(path):
+            return ICON_MAX_BODY_BYTES
+        if is_backup_upload_path(path):
+            return BACKUP_UPLOAD_MAX_BODY_BYTES
     return DEFAULT_MAX_BODY_BYTES
 
 
@@ -345,10 +360,11 @@ def _make_first_message_replay_receive(first_msg: Message, receive: Receive) -> 
 
 
 def _extract_request_headers(scope: Scope) -> tuple[str, int | None]:
-    """Extract first Content-Type and Content-Length, rejecting duplicate Content-Type."""
+    """Extract Content-Type and Content-Length, rejecting duplicates or invalid values."""
     content_type = ""
     content_type_count = 0
     content_length: int | None = None
+    content_length_count = 0
     for raw_k, raw_v in scope.get("headers", []):
         k_lower = raw_k.lower()
         if k_lower == b"content-type":
@@ -358,10 +374,19 @@ def _extract_request_headers(scope: Scope) -> tuple[str, int | None]:
                 raise InvalidHeaderLimitError(dup_msg)
             content_type = raw_v.decode("latin1", errors="replace").strip().lower()
         elif k_lower == b"content-length":
+            content_length_count += 1
+            if content_length_count > 1:
+                dup_cl_msg = "Duplicate Content-Length headers are not permitted"
+                raise InvalidHeaderLimitError(dup_cl_msg)
             try:
-                content_length = int(raw_v.decode("ascii").strip())
-            except ValueError:
-                content_length = None
+                cl_text = raw_v.decode("ascii").strip()
+            except UnicodeDecodeError as err:
+                invalid_cl_enc_msg = "Malformed Content-Length header encoding"
+                raise InvalidHeaderLimitError(invalid_cl_enc_msg) from err
+            if not _CONTENT_LENGTH_RE.fullmatch(cl_text):
+                invalid_cl_msg = "Content-Length header must be a non-negative integer"
+                raise InvalidHeaderLimitError(invalid_cl_msg)
+            content_length = int(cl_text)
     return content_type, content_length
 
 
@@ -372,28 +397,32 @@ class JsonLimitsMiddleware:
         """Initialize middleware wrapping next ASGI application."""
         self.app = app
 
-    async def _handle_streaming_non_json(
+    async def _handle_streaming_non_json(  # noqa: C901
         self, scope: Scope, receive: Receive, send: Send, max_bytes: int
     ) -> None:
         """Stream explicit non-JSON bodies with byte cap and response-started guard."""
         bytes_received = 0
         response_started = False
+        overflow_error: PayloadTooLargeLimitError | None = None
 
         async def limited_streaming_receive() -> Message:
-            nonlocal bytes_received
+            nonlocal bytes_received, overflow_error
             msg = await receive()
-            if msg["type"] == "http.request":
-                chunk = msg.get("body", b"")
-                bytes_received += len(chunk)
-                if bytes_received > max_bytes:
-                    stream_msg = (
-                        f"Streaming request body exceeded maximum limit of {max_bytes} bytes"
-                    )
-                    raise PayloadTooLargeLimitError(stream_msg)
+            if msg["type"] != "http.request":
+                return msg
+            bytes_received += len(msg.get("body", b""))
+            if bytes_received > max_bytes:
+                stream_msg = f"Streaming request body exceeded maximum limit of {max_bytes} bytes"
+                overflow_error = PayloadTooLargeLimitError(stream_msg)
+                raise overflow_error
             return msg
 
         async def guarded_send(message: Message) -> None:
             nonlocal response_started
+            if overflow_error is not None and not response_started:
+                # Suppress downstream error responses (e.g. ServerErrorMiddleware 500)
+                # triggered when the streaming limit exception interrupts body reading.
+                return
             if message["type"] == "http.response.start":
                 response_started = True
             await send(message)
@@ -401,9 +430,13 @@ class JsonLimitsMiddleware:
         try:
             await self.app(scope, limited_streaming_receive, guarded_send)
         except PayloadTooLargeLimitError as err:
-            if not response_started:
-                resp = _make_problem_response(err)
-                await resp(scope, receive, send)
+            overflow_error = overflow_error or err
+        except Exception:
+            if overflow_error is None:
+                raise
+
+        if overflow_error is not None and not response_started:
+            await _make_problem_response(overflow_error)(scope, receive, send)
 
     async def __call__(  # noqa: C901, PLR0911
         self, scope: Scope, receive: Receive, send: Send
@@ -423,8 +456,8 @@ class JsonLimitsMiddleware:
             return
 
         media_type = content_type.split(";")[0].strip()
-        # Grant 512 MiB + 64 KiB on standalone backup verify/restore ONLY for streaming
-        # multipart/form-data; buffered JSON stays capped at DEFAULT_MAX_BODY_BYTES (2 MiB).
+        # Grant elevated upload ceilings ONLY for streaming multipart/form-data;
+        # JSON, raw binary, and missing-Content-Type stay capped at DEFAULT_MAX_BODY_BYTES (2 MiB).
         max_bytes = max_body_bytes_for_path(path, media_type=media_type)
 
         if content_length is not None and content_length > max_bytes:
@@ -436,12 +469,7 @@ class JsonLimitsMiddleware:
             return
 
         is_json = media_type in _JSON_MEDIA_TYPES or media_type.endswith("+json")
-        is_missing_ct_api = (
-            not media_type
-            and path.startswith(("/api/", "/mcp/"))
-            and not is_large_upload_path(path)
-            and not is_icon_upload_path(path)
-        )
+        is_missing_ct_api = not media_type and path.startswith(("/api/", "/mcp/"))
 
         if not is_json and not is_missing_ct_api:
             await self._handle_streaming_non_json(scope, receive, send, max_bytes)

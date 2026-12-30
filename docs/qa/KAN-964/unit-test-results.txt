@@ -1,0 +1,26 @@
+$ uv run pytest -W error --cov=kanban.api.middleware.json_limits --cov=kanban.app --cov-report=term-missing kanban/tests/api/middleware/test_json_limits_hardening.py kanban/tests/api/test_json_limits_middleware.py kanban/tests/security/test_sec_perim_005.py kanban/tests/api/test_entity_icons.py::test_json_limits_icon_upload_paths_and_anchored_regex kanban/tests/api/test_request_id.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan964-09e5d1f9
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 50 items
+
+kanban/tests/api/middleware/test_json_limits_hardening.py .............. [ 28%]
+...............                                                          [ 58%]
+kanban/tests/api/test_json_limits_middleware.py .........                [ 76%]
+kanban/tests/security/test_sec_perim_005.py ......                       [ 88%]
+kanban/tests/api/test_entity_icons.py .                                  [ 90%]
+kanban/tests/api/test_request_id.py .....                                [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                   Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------------
+kanban/api/middleware/json_limits.py     297      8    130      5    97%   224-225, 228->235, 231-234, 257->215, 494-497
+kanban/app.py                            731    457    176      6    32%   134-141, 145-165, 169-179, 184-187, 195-200, 209-218, 222-223, 228, 236-237, 245-246, 254-255, 264-296, 301-316, 321-369, 374-376, 385-414, 419-431, 442-456, 463-509, 514-527, 531-567, 576-585, 591-597, 610-656, 661-675, 680-693, 705-753, 768-788, 794-836, 886-891, 905->923, 919-921, 931-942, 956-958, 961, 974->exit, 978-979, 989-1010, 1022-1026, 1041-1042, 1049-1050, 1055->1058, 1110-1127, 1157-1158, 1183-1184, 1200, 1205, 1221-1224, 1229
+----------------------------------------------------------------------------------
+TOTAL                                   1028    465    306     11    52%
+============================== 50 passed in 2.13s ==============================
