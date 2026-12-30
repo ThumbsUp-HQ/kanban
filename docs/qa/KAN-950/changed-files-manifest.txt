@@ -1,7 +1,7 @@
 673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-950/api-specialist-review.md
 6fb8e186b9e452856d06017d1be5b56d682ba92d6fd3a72df810a34f47ff6291  docs/qa/KAN-950/browser-console-log.txt
 d7a42353135c07b3d24f4aac84c18c2cc03128b4c52735cc48eeb66a80ec6f0b  docs/qa/KAN-950/build-check.txt
-2f3477d372c31305684339908ce46bf245cc28966a4434237161fea249a28268  docs/qa/KAN-950/git-diff.patch
+c0e613b3308b3c7d490a6842e1d1b57b31f9c17506424bbedbdeca2a68fa8ac8  docs/qa/KAN-950/git-diff.patch
 d8a4d1dc56804722a9c2af7d0163817e130bbfc6dc84a45336da95ed01740356  docs/qa/KAN-950/message-to-reality-checker.md
 9fa00a28d167b8513b7d3280c19b54455cb74c171e8497f00fe05437199a5a3c  docs/qa/KAN-950/screenshots/01-workspace-home-desktop-light.png
 a91c3bcdaba4921b8fad6eecd319e40cea68f6c28173ecf6ffc76533a0d9a207  docs/qa/KAN-950/screenshots/02-workspace-home-desktop-dark.png
