@@ -1,9 +1,11 @@
 122c06014494f2ab8cda3af214103c6047becf96b7a643e81fb64b6825456ce9  docs/qa/KAN-927/api-specialist-review.md
 e2b9f94e62f800ee986c60474315e3848ae4ea1d57914645db46272aea2ac606  docs/qa/KAN-927/build-check.txt
 ee7ce24fd7b5d21a6ad2d4dbc132a3561a7c901e8f13a6e6e89bdd1495d00598  docs/qa/KAN-927/git-diff.patch
-f912e87086e5f728d438f6148e6c14ea6255f24d8fd03f58ba2dd2c37352ccc5  docs/qa/KAN-927/message-to-reality-checker.md
+ed1742ece2cf74764139973003819de13ba259b02fbc1c4e95792f7cae781e22  docs/qa/KAN-927/message-to-reality-checker.md
 bd98656d128631a8ada15cf3a390385675dd0e6f07b227a4e07a88c944be274c  docs/qa/KAN-927/screenshots/delete-modal-dark-1440x900.png
 8bb024b65e3de0c78571ddf6e7e70b088630bc537861dbef32224514fa3ee2d6  docs/qa/KAN-927/screenshots/delete-modal-light-1440x900.png
+7e9b8a485b82dab3406aa1fca3b0be7346d55605f08b84b82eba997713df36a2  docs/qa/KAN-927/screenshots/delete-modal-mobile-light-390x844.png
+29a90d1eda165b03e69a69ec2da4021e933f36c610bf774e9c21c2be2090b394  docs/qa/KAN-927/screenshots/delete-modal-tablet-light-1024x768.png
 57bee9539994b943f7327d1fc539fa1fa58873fade1600c26f7f212f3a44a351  docs/qa/KAN-927/ui-specialist-review.md
 d1e03928ac7b466de811902dfd5275f81fea04d638e95d09877c2a70e6bfeb88  docs/qa/KAN-927/unit-test-results.txt
 71a64c3324c86972377eb729736598b3cdcf2b0a17e8d147fdaf4ae7aff84e0d  kanban/services/issue_delete.py

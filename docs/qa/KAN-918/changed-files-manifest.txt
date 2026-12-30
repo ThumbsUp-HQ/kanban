@@ -1,6 +1,6 @@
 b1a9878e758136347f536e50fb4857f30a5f4ee18db467893a8e7b5ba92e9087  database/migrations/sql/p6_45_harden_workspace_null_rls.up.sql
 7483352ac28fe52e3165147eb93187b4c6dc52fad69bdcce995afcad12f7f95e  database/migrations/sql/p6_57_restrictive_rls_and_secdef_hardening.up.sql
-942a524ef0576d7192d76fae5199b3cc159af19d1d75c368930296408b6bc22e  docs/qa/KAN-918/api-specialist-review.md
+e8f68e3386787b7f185691e4f6067ce4ad27bb639c6d3bf6e0114b6b9273dc8d  docs/qa/KAN-918/api-specialist-review.md
 0df141bfd8b34330e4212d203e43d1eb1cd0652564933b4f0509f10fd74b1571  docs/qa/KAN-918/build-check.txt
 279969e07f571695d11071d3b8e26224e0347e29a05d1cedfe974c96ac80cae0  docs/qa/KAN-918/git-diff.patch
 4a96b31b987d5ce162da9d5cc2b3a75d020123251da88b3cf045bfcc45d1c677  docs/qa/KAN-918/message-to-reality-checker.md
