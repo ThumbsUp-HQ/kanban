@@ -17,6 +17,7 @@ from kanban.attachments.reference_guard import guard_and_bind_attachment_referen
 from kanban.content.normalize import ContentNormalizeError, normalize_to_markdown
 from kanban.issues.lease_service import validate_caller_lease_and_fencing
 from kanban.security.permissions import Capability, require_capability
+from kanban.security.push_protection import enforce_secret_push_protection
 from kanban.services.issue_keys import resolve_issue_ref
 
 if TYPE_CHECKING:
@@ -123,12 +124,21 @@ async def put_issue_workpad(  # noqa: PLR0913, PLR0917
     try:
         normalized = normalize_to_markdown(body_markdown, max_input_bytes=MAX_WORKPAD_BYTES)
     except ContentNormalizeError as norm_err:
+        if norm_err.code == "CONTENT_TOO_LARGE":
+            raise ProblemException(
+                code="WORKPAD_PAYLOAD_TOO_LARGE",
+                status=422,
+                title="Payload Too Large",
+                detail=f"Workpad body markdown exceeds maximum limit of {MAX_WORKPAD_BYTES} bytes",
+            ) from norm_err
         raise ProblemException(
             code="INVALID_UTF8_SURROGATE",
             status=422,
             title="Invalid UTF-8 Surrogate",
             detail=f"Content normalization failed: {norm_err}",
         ) from norm_err
+
+    enforce_secret_push_protection(normalized, field="body_markdown")
 
     now = datetime.now(UTC)
 

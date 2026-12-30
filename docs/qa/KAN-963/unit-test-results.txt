@@ -1,0 +1,21 @@
+=== KAN-963 Test Suite (Un-traced, -W error, real PostgreSQL FORCE RLS) ===
+CMD: PYTHONPATH=. KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock KB_TEST_DB_PREFIX=kanban_test_kan963 /home/adamoutler/kanban/.venv/bin/pytest -q -W error -p no:cov kanban/tests/security/test_push_protection.py kanban/tests/security/test_push_protection_hardening.py kanban/tests/security/test_secret_push_protection.py kanban/tests/security/test_scrubber.py kanban/tests/security/test_scrubber_hardening.py kanban/tests/security/test_scrubber_entropy.py kanban/tests/security/test_sec_perim_006.py kanban/tests/security/test_importer_push_protection.py kanban/tests/security/test_public_shares_rls_and_scrubbing.py kanban/tests/security/test_codeql_remediation_parsers_and_ops.py kanban/tests/api/test_sec_cntweb_014.py kanban/tests/issues/test_workpad_push_protection.py kanban/tests/issues/test_issue_workpad.py kanban/tests/api/test_issue_trees.py kanban/tests/workflows/test_gate_transcripts.py
+........................................................................ [ 40%]
+........................................................................ [ 80%]
+...................................                                      [100%]
+179 passed in 14.53s
+PYTEST_UNTRACED_EXIT=0
+
+=== KAN-963 Branch Coverage Report (4 modified modules) ===
+........................................................................ [ 50%]
+........................................................................ [100%]
+144 passed, 4 deselected in 21.47s
+Name                                 Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------------
+kanban/issues/tree_service.py          372     10    152      8    97%   170->exit, 495, 518, 570, 632, 669, 830, 990-992, 995
+kanban/issues/workpad_service.py        70      0     16      0   100%
+kanban/security/push_protection.py     357      6    206      8    98%   318, 321, 330, 414, 423, 492, 737->735, 916->913
+kanban/security/scrubber.py            662     13    302     19    97%   120->122, 130, 163, 170, 182, 283, 439, 566, 573->564, 596->593, 823, 933, 942, 989->991, 1013, 1019, 1046->1052, 1219, 1336->1347
+--------------------------------------------------------------------------------
+TOTAL                                 1461     29    676     35    97%
+COVERAGE_EXIT=0

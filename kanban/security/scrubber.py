@@ -14,6 +14,31 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final
 
+from kanban.content.unicode_guard import (
+    BIDI_ISOLATE_MAX,
+    BIDI_ISOLATE_MIN,
+    BIDI_OVERRIDE_MAX,
+    BIDI_OVERRIDE_MIN,
+    BOM_CHAR,
+    C0_CTRL_MAX,
+    C0_CTRL_MIN,
+    C0_POST_LF,
+    C0_PRE_TAB,
+    C1_CTRL_MAX,
+    C1_CTRL_MIN,
+    MATH_INVISIBLE_MAX,
+    MATH_INVISIBLE_MIN,
+    PLANE_14_TAG_MAX,
+    PLANE_14_TAG_MIN,
+    SOFT_HYPHEN,
+    SURROGATE_MAX,
+    SURROGATE_MIN,
+    ZW_MAX,
+    ZW_MIN,
+    is_c0_c1_control,
+    is_zero_width_or_invisible,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -55,10 +80,134 @@ _RE_JWT: Final[re.Pattern[str]] = re.compile(
 )
 _RE_CONNECTION_URI_PASSWORD: Final[re.Pattern[str]] = re.compile(
     r"""(?i)\b([a-zA-Z][a-zA-Z0-9+.-]++://[^:\s@"',;}\])]*+:)"""
-    r"""((?:[^/\s"',;}\])]|/(?!/))+)@"""
-    r"""((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})"""
-    r"""(?::\d+)?(?![a-zA-Z0-9_.@-]|://)(?:/[^\s"',;}\])]*)?)"""
+    r"""((?:[^/\s"',;}\])]|/(?!/))++)@"""
+    r"""((?:localhost|[a-zA-Z0-9_-]++(?:\.[a-zA-Z0-9_-]++)*+|\d{1,3}(?:\.\d{1,3}){3})"""
+    r"""(?::\d++)?(?![a-zA-Z0-9_.@-]|://)(?:/[^\s"',;}\])]*)?)"""
 )
+_RE_URI_USER_PASS_START: Final[re.Pattern[str]] = re.compile(
+    r"""(?i)\b([a-zA-Z][a-zA-Z0-9+.-]++://[^:/?#\s@"',;}\])]*+:)"""
+)
+_RE_URI_HOST: Final[re.Pattern[str]] = re.compile(
+    r"""(?i)(?:localhost|[a-zA-Z0-9_-]++(?:\.[a-zA-Z0-9_-]++)*+|\d{1,3}(?:\.\d{1,3}){3})(?::\d++)?"""
+)
+_RE_URI_TOKEN_STOP: Final[re.Pattern[str]] = re.compile(r"""[\s"',;}\])<>`]""")
+_RE_URI_DELIM: Final[re.Pattern[str]] = re.compile(r"[/?#]")
+_URI_HOST_TRIM_CHARS: Final[str] = ".!:"
+_URI_SCHEME_CHARS: Final[frozenset[str]] = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-"
+)
+_WEB_SCHEMES: Final[frozenset[str]] = frozenset({"http", "https", "ws", "wss"})
+_MAX_TCP_PORT: Final[int] = 65535
+
+
+def _is_web_port_segment(scheme: str, seg: str) -> bool:
+    """Return True if scheme is http/https/ws/wss and seg is a valid numeric TCP port."""
+    if scheme not in _WEB_SCHEMES or not seg.isdigit():
+        return False
+    port = int(seg)
+    return 1 <= port <= _MAX_TCP_PORT
+
+
+def _probe_fallback_uri_at(text: str, pwd_start: int, search_pos: int, tok_end: int) -> int:
+    """Probe up to 4 '@' candidates after the first delimiter (passwords containing '#' or '/')."""
+    for _ in range(4):
+        at_candidate = text.find("@", search_pos, tok_end)
+        if at_candidate == -1 or at_candidate <= pwd_start:
+            return -1
+        # Do not cross into a query-string parameter (e.g. ?peer=readonly@db2)
+        if "?" in text[pwd_start:at_candidate] and "=" in text[pwd_start:at_candidate]:
+            q_idx = text.find("?", pwd_start, at_candidate)
+            if "=" in text[q_idx:at_candidate]:
+                return -1
+        next_delim = _RE_URI_DELIM.search(text, at_candidate + 1, tok_end)
+        cand_auth_end = next_delim.start() if next_delim else tok_end
+        host_part = text[at_candidate + 1 : cand_auth_end]
+        if cand_auth_end == tok_end:
+            host_part = host_part.rstrip(_URI_HOST_TRIM_CHARS)
+        if host_part and _RE_URI_HOST.fullmatch(host_part):
+            return at_candidate
+        search_pos = at_candidate + 1
+    return -1
+
+
+def _find_uri_password_span(
+    text: str,
+    pwd_start: int,
+    tok_end: int,
+    *,
+    scheme: str = "",
+) -> int:
+    """Return index of the '@' terminating a URI password inside [pwd_start, tok_end), or -1."""
+    delim_m = _RE_URI_DELIM.search(text, pwd_start, tok_end)
+    auth_end = delim_m.start() if delim_m else tok_end
+    at_pos = text.rfind("@", pwd_start, auth_end)
+    if at_pos != -1:
+        host_part = text[at_pos + 1 : auth_end]
+        if auth_end == tok_end:
+            host_part = host_part.rstrip(_URI_HOST_TRIM_CHARS)
+        return (
+            at_pos if at_pos > pwd_start and host_part and _RE_URI_HOST.fullmatch(host_part) else -1
+        )
+    # Do not cross '/' into path segments for http(s)/ws(s) host:port URLs
+    if auth_end < tok_end and _is_web_port_segment(scheme, text[pwd_start:auth_end]):
+        return -1
+    return _probe_fallback_uri_at(text, pwd_start, auth_end, tok_end)
+
+
+def _rewind_embedded_scheme_start(text: str, pwd_start: int, next_scheme: int) -> int:
+    """Rewind from '://' back to the start of an embedded URI scheme (e.g. ?dsn=postgres://)."""
+    scheme_start = next_scheme
+    while scheme_start > pwd_start and text[scheme_start - 1] in _URI_SCHEME_CHARS:
+        scheme_start -= 1
+    while scheme_start < next_scheme and not text[scheme_start].isalpha():
+        scheme_start += 1
+    return scheme_start
+
+
+def _scan_connection_uris(text: str) -> list[tuple[int, int]]:
+    """Locate (password_start, password_end) spans in connection URIs in strict O(N) time."""
+    if "://" not in text or "@" not in text:
+        return []
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    n = len(text)
+    cached_tok_end = -1
+    cached_has_at = False
+    while pos < n:
+        match = _RE_URI_USER_PASS_START.search(text, pos)
+        if not match:
+            break
+        pwd_start = match.end()
+        if pwd_start >= n:
+            break
+        if pwd_start >= cached_tok_end:
+            stop_m = _RE_URI_TOKEN_STOP.search(text, pwd_start)
+            cached_tok_end = stop_m.start() if stop_m else n
+            cached_has_at = text.find("@", pwd_start, cached_tok_end) != -1
+        if not cached_has_at:
+            pos = cached_tok_end if cached_tok_end > pwd_start else pwd_start + 1
+            continue
+
+        next_scheme = text.find("://", pwd_start, cached_tok_end)
+        if next_scheme != -1:
+            scheme_start = _rewind_embedded_scheme_start(text, pwd_start, next_scheme)
+            next_pos = scheme_start if scheme_start > match.start() else next_scheme + 3
+            tok_end = scheme_start if scheme_start > pwd_start else next_scheme
+            if text.find("@", pwd_start, tok_end) == -1:
+                pos = next_pos
+                continue
+        else:
+            tok_end = cached_tok_end
+            next_pos = tok_end if tok_end > pwd_start else pwd_start + 1
+
+        scheme = match.group(1).split("://", 1)[0].lower()
+        at_pos = _find_uri_password_span(text, pwd_start, tok_end, scheme=scheme)
+        if at_pos > pwd_start:
+            spans.append((pwd_start, at_pos))
+            pos = at_pos + 1
+            continue
+        pos = next_pos
+    return spans
 
 
 class SecretKind(StrEnum):
@@ -77,6 +226,10 @@ class SecretKind(StrEnum):
     STRIPE_KEY = "STRIPE_KEY"
     GITLAB_TOKEN = "GITLAB_TOKEN"  # noqa: S105  # Secret class identifier
     CONNECTION_URI = "CONNECTION_URI"
+    BASIC_AUTH = "BASIC_AUTH"  # Secret class identifier
+    COOKIE = "COOKIE"
+    SIGNED_URL_SECRET = "SIGNED_URL_SECRET"  # noqa: S105  # Secret class identifier
+    ENV_SECRET = "ENV_SECRET"  # noqa: S105  # Secret class identifier
     HIGH_ENTROPY_SECRET = "HIGH_ENTROPY_SECRET"  # noqa: S105  # Secret class identifier
     ASSIGNED_SECRET = "ASSIGNED_SECRET"  # noqa: S105  # Secret class identifier
 
@@ -190,22 +343,10 @@ def _scan_pem_private_keys(
     return findings
 
 
-def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912  # Multi-secret detector branches
-    """Scrub sensitive credentials from outbound text payloads.
-
-    Detects API keys, GitHub tokens, AWS keys, PEM private key blocks,
-    Bearer authorization tokens, JWTs, and Kanban platform keys. Redacts
-    matched spans using non-overlapping left-to-right span resolution where
-    longest-span wins on ties.
-
-    Returns:
-        ScrubResult containing the sanitized text, a redacted boolean flag,
-        the count of redacted secrets, and a tuple of ScrubFinding instances.
-
-    """
-    if not text:
-        return ScrubResult(text=text, redacted=False, count=0, findings=())
-
+def _collect_secret_candidates(  # noqa: C901, PLR0912  # Multi-secret detector branches
+    text: str,
+) -> list[tuple[int, int, SecretKind, str, int]]:
+    """Collect candidate secret spans on evasion-stripped text."""
     # Candidate matches: (start, end, kind, placeholder, rule_priority)
     candidates: list[tuple[int, int, SecretKind, str, int]] = []
 
@@ -300,8 +441,10 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912  
             for match in _RE_AQ_KEY.finditer(text)
         )
 
+    lower_text = text.lower()
+
     # Rule 6: HTTP Bearer Authorization Tokens
-    if "bearer" in text.lower():
+    if "bearer" in lower_text:
         candidates.extend(
             (
                 match.start(),
@@ -313,6 +456,20 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912  
             for match in _RE_BEARER_TOKEN.finditer(text)
         )
 
+    # Rule 6b: HTTP Basic Authorization Credentials
+    if "basic" in lower_text:
+        candidates.extend(
+            (
+                match.end(2),
+                match.end(),
+                SecretKind.BASIC_AUTH,
+                "[REDACTED:BASIC_AUTH]",
+                6,
+            )
+            for match in _RE_BASIC_AUTH.finditer(text)
+            if _is_likely_basic_auth_credential(text, match)
+        )
+
     # Rule 7: Standalone 3-Segment JWTs
     if "eyJ" in text:
         candidates.extend(
@@ -320,36 +477,146 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912  
             for match in _RE_JWT.finditer(text)
         )
 
-    # Rule 8: Connection URI Credentials
+    # Rule 8: Connection URI Credentials (linear scanner)
     if "://" in text and "@" in text:
         candidates.extend(
             (
-                match.start(2),
-                match.end(2),
+                pwd_start,
+                pwd_end,
                 SecretKind.CONNECTION_URI,
                 "[REDACTED:CONNECTION_URI]",
                 8,
             )
-            for match in _RE_CONNECTION_URI_PASSWORD.finditer(text)
-            if not match.group(2).startswith("[REDACTED:")
+            for pwd_start, pwd_end in _scan_connection_uris(text)
+            if not _is_redacted_placeholder(text[pwd_start:pwd_end])
         )
 
-    if not candidates:
+    # Rule 9: Cookie / Set-Cookie headers and session cookie KV pairs
+    if "cookie" in lower_text:
+        candidates.extend(
+            (
+                match.start(2),
+                match.end(2),
+                SecretKind.COOKIE,
+                "[REDACTED:COOKIE]",
+                9,
+            )
+            for match in _RE_COOKIE_HEADER.finditer(text)
+            if not _is_redacted_placeholder(match.group(2))
+        )
+    if "=" in text and (
+        "__host-" in lower_text
+        or "session" in lower_text
+        or "csrftoken" in lower_text
+        or "auth_token" in lower_text
+    ):
+        candidates.extend(
+            (
+                match.start(2),
+                match.end(2),
+                SecretKind.COOKIE,
+                "[REDACTED:COOKIE]",
+                9,
+            )
+            for match in _RE_COOKIE_KV.finditer(text)
+            if not _is_redacted_placeholder(match.group(2))
+        )
+
+    # Rule 10: Signed URL query secrets (outbound false-positive guarded)
+    if "=" in text and ("?" in text or "&" in text):
+        for match in _RE_SIGNED_URL_SECRET.finditer(text):
+            val, _trailing = _split_signed_url_trailing(match.group(2))
+            if val and not _is_exempt_signed_url_param(match.group(1), val):
+                candidates.append(
+                    (
+                        match.start(2),
+                        match.start(2) + len(val),
+                        SecretKind.SIGNED_URL_SECRET,
+                        "[REDACTED:SIGNED_URL_SECRET]",
+                        10,
+                    )
+                )
+
+    # Rule 11: Prefixed environment secret assignments (linear scan, false-positive guarded)
+    if "=" in text:
+        candidates.extend(
+            (
+                val_start,
+                val_end,
+                SecretKind.ENV_SECRET,
+                "[REDACTED:ENV_SECRET]",
+                11,
+            )
+            for val_start, val_end in _scan_env_secrets(text, outbound_safe=True)
+        )
+
+    return candidates
+
+
+def _map_candidates_to_original(
+    candidates: list[tuple[int, int, SecretKind, str, int]],
+    orig_indices: list[int] | None,
+    *,
+    base_offset: int = 0,
+) -> list[tuple[int, int, SecretKind, str, int]]:
+    """Map candidate spans from stripped scan text back to original string coordinates."""
+    mapped: list[tuple[int, int, SecretKind, str, int]] = []
+    for start, end, kind, placeholder, priority in candidates:
+        if end <= start:
+            continue
+        if orig_indices is not None:
+            orig_start = base_offset + orig_indices[start]
+            orig_end = base_offset + orig_indices[end - 1] + 1
+        else:
+            orig_start = base_offset + start
+            orig_end = base_offset + end
+        if orig_end > orig_start:
+            mapped.append((orig_start, orig_end, kind, placeholder, priority))
+    return mapped
+
+
+def outbound_secret_scrubber(text: str) -> ScrubResult:
+    """Scrub sensitive credentials from outbound text payloads.
+
+    Strips ANSI (7-bit and 8-bit C1), BiDi, zero-width, Plane-14 tag, lone
+    surrogate, and C0/C1 control characters during pre-scan so obfuscated
+    secrets cannot bypass detection. Also scans interior payloads of terminated
+    OSC sequences so secrets hidden inside OSC titles/OSC 8 links are redacted.
+    """
+    if not text:
+        return ScrubResult(text=text, redacted=False, count=0, findings=())
+
+    scan_text, orig_indices, osc_bodies = _strip_evasion_chars_and_osc_bodies(text)
+    mapped_candidates = _map_candidates_to_original(
+        _collect_secret_candidates(scan_text), orig_indices
+    )
+    for osc_start, osc_end in osc_bodies:
+        osc_raw = text[osc_start:osc_end]
+        osc_scan, osc_idx, _ = _strip_evasion_chars_and_osc_bodies(osc_raw)
+        if osc_scan:
+            mapped_candidates.extend(
+                _map_candidates_to_original(
+                    _collect_secret_candidates(osc_scan),
+                    osc_idx,
+                    base_offset=osc_start,
+                )
+            )
+    if not mapped_candidates:
         return ScrubResult(text=text, redacted=False, count=0, findings=())
 
     # Non-overlapping left-to-right span resolution:
     # Sort primarily by start ascending, then span length descending (longest wins),
     # then rule priority ascending.
-    candidates.sort(key=lambda c: (c[0], -(c[1] - c[0]), c[4]))
+    mapped_candidates.sort(key=lambda c: (c[0], -(c[1] - c[0]), c[4]))
 
     resolved_findings: list[ScrubFinding] = []
     last_end = 0
-    for start, end, kind, placeholder, _ in candidates:
-        if start >= last_end:
+    for orig_start, orig_end, kind, placeholder, _ in mapped_candidates:
+        if orig_start >= last_end:
             resolved_findings.append(
-                ScrubFinding(kind=kind, start=start, end=end, placeholder=placeholder)
+                ScrubFinding(kind=kind, start=orig_start, end=orig_end, placeholder=placeholder)
             )
-            last_end = end
+            last_end = orig_end
 
     # Reconstruct string with non-secret substrings preserved byte-for-byte
     pieces: list[str] = []
@@ -375,57 +642,291 @@ def scrub_text(text: str) -> str:
 
 
 _RE_BASIC_AUTH: Final[re.Pattern[str]] = re.compile(
-    r"(?i)\b(Basic)(\s+)[A-Za-z0-9+/=]{8,1024}(?![A-Za-z0-9+/=])"
+    r"(?i)\b(Basic)([ \t]++)([A-Za-z0-9+/=]{8,1024})(?![A-Za-z0-9+/=])"
 )
+_RE_AUTH_HEADER_PREFIX: Final[re.Pattern[str]] = re.compile(r"(?i)authorization[ \t]*+:[ \t]*+$")
+
+
+def _is_valid_rfc7617_basic_b64(val: str) -> bool:
+    """Return True if val cleanly base64-decodes to printable UTF-8 containing ':'."""
+    padded = val + ("=" * ((4 - len(val) % 4) % 4))
+    try:
+        raw = base64.b64decode(padded.encode("ascii"), validate=True)
+        decoded = raw.decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return False
+    return ":" in decoded and all(ch.isprintable() and ch not in "\r\n" for ch in decoded)
+
+
+def _is_likely_basic_auth_credential(text: str, match: re.Match[str]) -> bool:
+    """Return True if a Basic match is likely RFC 7617 credentials rather than prose."""
+    val = match.group(3)
+    if _is_redacted_placeholder(val) or val.lower() in {"placeholder", "example", "changeme"}:
+        return False
+    prefix_window = text[max(0, match.start() - 32) : match.start()]
+    if _RE_AUTH_HEADER_PREFIX.search(prefix_window):
+        return True
+    return _is_valid_rfc7617_basic_b64(val)
+
+
 _RE_COOKIE_HEADER: Final[re.Pattern[str]] = re.compile(
-    r"(?im)^(\s*(?:Set-Cookie|Cookie)\s*:\s*)(.+)$"
+    r"(?im)^([ \t]*+(?:Set-Cookie|Cookie)[ \t]*+:[ \t]*+)([^\r\n]+)$"
 )
 _RE_COOKIE_KV: Final[re.Pattern[str]] = re.compile(
-    r"(?i)\b(__Host-[A-Za-z0-9_.-]+|session(?:_id)?|csrftoken|auth_token)=([^;\s\"']{8,512})"
+    r"(?i)\b(__Host-[A-Za-z0-9_.-]++|session(?:_id)?|csrftoken|auth_token)=([^;\s\"'`,]{8,512})"
 )
 _RE_SIGNED_URL_SECRET: Final[re.Pattern[str]] = re.compile(
     r"(?i)([?&](?:X-Amz-Signature|X-Amz-Security-Token|X-Amz-Credential|"
     r"X-Goog-Signature|sig|signature|token|access_token|secret|api_key|apikey|"
-    r"key|password|passwd|auth)=)([^&#\s\"'`<>]+)"
+    r"key|password|passwd|auth)=)([^&#\s\"'`<>]++)"
 )
+
+
+_RE_REDACTED_PLACEHOLDER: Final[re.Pattern[str]] = re.compile(r"\[REDACTED:[A-Z0-9_]+\]")
+
+
+def _is_redacted_placeholder(val: str) -> bool:
+    """Return True only for exact redacted placeholders (prevents '[REDACTED:' bypass)."""
+    return bool(_RE_REDACTED_PLACEHOLDER.fullmatch(val.strip()))
+
+
+def _split_signed_url_trailing(raw_val: str) -> tuple[str, str]:
+    """Split a signed URL secret value from trailing punctuation/unmatched delimiters in O(N)."""
+    end = len(raw_val)
+    paren_excess = raw_val.count(")") - raw_val.count("(")
+    bracket_excess = raw_val.count("]") - raw_val.count("[")
+    while end > 1:
+        last = raw_val[end - 1]
+        if last in ".,;:":
+            end -= 1
+        elif last == ")" and paren_excess > 0:
+            paren_excess -= 1
+            end -= 1
+        elif last == "]" and bracket_excess > 0:
+            bracket_excess -= 1
+            end -= 1
+        else:
+            break
+    return raw_val[:end], raw_val[end:]
 
 
 def _replace_signed_url_secret(match: re.Match[str]) -> str:
     """Redact signed URL secret value while peeling trailing unmatched delimiters."""
     prefix = match.group(1)
-    val = match.group(2)
-    trailing_chars: list[str] = []
-    while len(val) > 1:
-        last = val[-1]
-        if (
-            last in ".,;:"
-            or (last == ")" and val.count(")") > val.count("("))
-            or (last == "]" and val.count("]") > val.count("["))
-        ):
-            trailing_chars.append(last)
-            val = val[:-1]
-        else:
-            break
-    trailing = "".join(reversed(trailing_chars))
+    val, trailing = _split_signed_url_trailing(match.group(2))
+    if _is_redacted_placeholder(val):
+        return match.group(0)
     return f"{prefix}[REDACTED:SIGNED_URL_SECRET]{trailing}"
 
 
-_RE_ENV_SECRET: Final[re.Pattern[str]] = re.compile(
-    r"(?im)^(\s*(?:export\s+)?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|PWD|"
-    r"API_KEY|APIKEY|PRIVATE_KEY|ACCESS_KEY|AUTH_KEY|CLIENT_SECRET|"
-    r"DATABASE_URL|DB_URL|REDIS_URL|VALKEY_URL|SIGNING_KEY|ENCRYPTION_KEY|"
-    r"WEBHOOK_SECRET|OAUTH_SECRET|JWT_SECRET)[A-Z0-9_]*\s*=\s*)(.+)$"
+_ENV_SECRET_KEYWORDS: Final[tuple[str, ...]] = (
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+    "PASSWD",
+    "PWD",
+    "API_KEY",
+    "APIKEY",
+    "PRIVATE_KEY",
+    "ACCESS_KEY",
+    "AUTH_KEY",
+    "CLIENT_SECRET",
+    "DATABASE_URL",
+    "DB_URL",
+    "REDIS_URL",
+    "VALKEY_URL",
+    "SIGNING_KEY",
+    "ENCRYPTION_KEY",
+    "WEBHOOK_SECRET",
+    "OAUTH_SECRET",
+    "JWT_SECRET",
 )
+_OUTBOUND_ENV_EXACT_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "PASSWORD",
+        "PASSWD",
+        "SECRET",
+        "SECRET_KEY",
+        "TOKEN",
+        "API_KEY",
+        "APIKEY",
+        "API_SECRET",
+        "AUTH_TOKEN",
+        "PRIVATE_KEY",
+        "ACCESS_TOKEN",
+        "REFRESH_TOKEN",
+        "ACCESS_KEY",
+        "AUTH_KEY",
+        "CLIENT_SECRET",
+        "WEBHOOK_SECRET",
+        "OAUTH_SECRET",
+        "JWT_SECRET",
+        "SIGNING_KEY",
+        "ENCRYPTION_KEY",
+        "DATABASE_URL",
+        "DB_URL",
+        "REDIS_URL",
+        "VALKEY_URL",
+    }
+)
+_OUTBOUND_ENV_SUFFIXES: Final[tuple[str, ...]] = tuple(f"_{k}" for k in _OUTBOUND_ENV_EXACT_KEYS)
+_RE_SELF_ENUM_LITERAL: Final[re.Pattern[str]] = re.compile(r'^["\'][A-Z0-9_]+["\']')
+_RE_PYTHON_EXPR: Final[re.Pattern[str]] = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_]*+(?:(?:\.[A-Za-z_][A-Za-z0-9_]*+)|(?:\([^\r\n]*\))|(?:\[[^\r\n]*\]))"
+)
+_RE_PURE_NUMBER: Final[re.Pattern[str]] = re.compile(r"^-?\d+(?:\.\d+)?$")
+_RE_UPPER_SNAKE_ALPHA_CONST: Final[re.Pattern[str]] = re.compile(r"^[A-Z]+(?:_[A-Z]+)+$")
+_RE_UUID_LIKE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:[a-zA-Z]{2,12}[-_])?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+_RE_TICKET_KEY_VALUE: Final[re.Pattern[str]] = re.compile(r"^[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}$")
+_COMMON_EXEMPT_WORDS: Final[frozenset[str]] = frozenset(
+    {
+        "placeholder",
+        "changeme",
+        "change_me",
+        "example",
+        "none",
+        "null",
+        "true",
+        "false",
+        "undefined",
+        "dummy",
+        "test",
+        "todo",
+        "password",
+        "secret",
+        "token",
+        "value",
+        "string",
+    }
+)
+_GENERIC_SIGNED_URL_PARAMS: Final[frozenset[str]] = frozenset({"key", "auth"})
+_MIN_GENERIC_URL_PARAM_LEN: Final[int] = 16
+
+
+def _is_exempt_signed_url_param(param_prefix: str, val: str) -> bool:
+    """Exempt placeholders, UUIDs, ticket keys, and benign generic key=/auth= URL params."""
+    if not val or _is_redacted_placeholder(val) or val.lower() in _COMMON_EXEMPT_WORDS:
+        return True
+    if _RE_UUID_LIKE.fullmatch(val) or _RE_TICKET_KEY_VALUE.fullmatch(val):
+        return True
+    param_name = param_prefix[1:-1].lower()
+    if param_name in _GENERIC_SIGNED_URL_PARAMS:
+        if len(val) < _MIN_GENERIC_URL_PARAM_LEN:
+            return True
+        has_upper = any(c.isupper() for c in val)
+        has_lower = any(c.islower() for c in val)
+        has_digit = any(c.isdigit() for c in val)
+        has_punct = any(not c.isalnum() for c in val)
+        if not ((has_upper and has_lower) or (has_digit and (has_upper or has_lower or has_punct))):
+            return True
+    return False
+
+
+_RE_ENV_LINE: Final[re.Pattern[str]] = re.compile(
+    r"(?im)^([ \t]*+(?:export[ \t]++)?([A-Z0-9_]++)[ \t]*+=[ \t]*+)([^\r\n]+)$"
+)
+_RE_ENV_SECRET: Final[re.Pattern[str]] = _RE_ENV_LINE
+
+
+def _is_sensitive_env_key(key: str) -> bool:
+    """Return True if an env assignment key contains any sensitive credential keyword."""
+    upper_key = key.upper()
+    return any(kw in upper_key for kw in _ENV_SECRET_KEYWORDS)
+
+
+def _is_outbound_sensitive_env_assignment(key: str, val: str) -> bool:
+    """Strict uppercase exact/suffix env-secret filter for outbound_secret_scrubber."""
+    is_sensitive_key = (
+        key == key.upper()
+        and any(c.isalpha() for c in key)
+        and (key in _OUTBOUND_ENV_EXACT_KEYS or key.endswith(_OUTBOUND_ENV_SUFFIXES))
+    )
+    stripped = val.strip()
+    if not is_sensitive_key or not stripped:
+        return False
+    is_quoted = (
+        len(stripped) >= 2  # noqa: PLR2004
+        and stripped[0] == stripped[-1]
+        and stripped[0] in ("'", '"')
+    )
+    unquoted = stripped[1:-1].strip() if is_quoted else stripped
+    if (
+        not unquoted
+        or unquoted.lower() in _COMMON_EXEMPT_WORDS
+        or _RE_PURE_NUMBER.fullmatch(unquoted)
+        or _RE_UUID_LIKE.fullmatch(unquoted)
+        or _RE_UPPER_SNAKE_ALPHA_CONST.fullmatch(unquoted)
+    ):
+        return False
+    if not is_quoted and "[REDACTED:" not in stripped and _RE_PYTHON_EXPR.match(stripped):
+        return False
+    m_enum = _RE_SELF_ENUM_LITERAL.match(stripped)
+    return not (m_enum is not None and m_enum.group(0)[1:-1] == key)
+
+
+def _scan_env_secrets(text: str, *, outbound_safe: bool = False) -> list[tuple[int, int]]:
+    """Locate (value_start, value_end) spans for sensitive env assignments in O(N) time."""
+    if "=" not in text:
+        return []
+    spans: list[tuple[int, int]] = []
+    for match in _RE_ENV_LINE.finditer(text):
+        key = match.group(2)
+        val = match.group(3)
+        if outbound_safe:
+            if not _is_outbound_sensitive_env_assignment(key, val):
+                continue
+        elif not _is_sensitive_env_key(key):
+            continue
+        if _is_redacted_placeholder(val):
+            continue
+        spans.append((match.start(3), match.end(3)))
+    return spans
+
+
+def _redact_env_secrets(text: str) -> str:
+    """Redact sensitive env assignment values in linear time without backtracking."""
+    spans = _scan_env_secrets(text)
+    if not spans:
+        return text
+    pieces: list[str] = []
+    last_pos = 0
+    for start, end in spans:
+        pieces.append(text[last_pos:start])
+        pieces.append("[REDACTED:ENV_SECRET]")
+        last_pos = end
+    pieces.append(text[last_pos:])
+    return "".join(pieces)
+
+
 _RE_DATA_IMAGE_BASE64: Final[re.Pattern[str]] = re.compile(
-    r"data:(image/[a-zA-Z0-9+.-]+);base64,([A-Za-z0-9+/=\s]{16,})"
+    r"data:(image/[a-zA-Z0-9+.-]++);base64,([A-Za-z0-9+/=\s]{16,})"
 )
-_RE_BIDI_OVERRIDE: Final[re.Pattern[str]] = re.compile(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
-_RE_LONE_SURROGATE: Final[re.Pattern[str]] = re.compile(r"[\ud800-\udfff]")
+_RE_LONE_SURROGATE: Final[re.Pattern[str]] = re.compile(
+    f"[{chr(SURROGATE_MIN)}-{chr(SURROGATE_MAX)}]"
+)
+_RE_OSC_STOP: Final[re.Pattern[str]] = re.compile(r"[\x07\x1b\x9b\x9c\x9d]")
+_RE_EVASION_CHAR: Final[re.Pattern[str]] = re.compile(
+    "["
+    f"{chr(C0_CTRL_MIN)}-{chr(C0_PRE_TAB)}"
+    f"{chr(C0_POST_LF)}-{chr(C0_CTRL_MAX)}"
+    f"{chr(C1_CTRL_MIN)}-{chr(C1_CTRL_MAX)}"
+    f"{chr(SOFT_HYPHEN)}"
+    f"{chr(ZW_MIN)}-{chr(ZW_MAX)}"
+    f"{chr(BIDI_OVERRIDE_MIN)}-{chr(BIDI_OVERRIDE_MAX)}"
+    f"{chr(MATH_INVISIBLE_MIN)}-{chr(MATH_INVISIBLE_MAX)}"
+    f"{chr(BIDI_ISOLATE_MIN)}-{chr(BIDI_ISOLATE_MAX)}"
+    f"{chr(SURROGATE_MIN)}-{chr(SURROGATE_MAX)}"
+    f"{chr(BOM_CHAR)}"
+    f"{chr(PLANE_14_TAG_MIN)}-{chr(PLANE_14_TAG_MAX)}"
+    "]"
+)
 
 
-def _consume_ansi_csi(text: str, esc: int, n: int) -> int | None:
-    """Return end index after a CSI sequence starting at esc, or None if malformed."""
-    j = esc + 2
+def _consume_ansi_csi(text: str, body_start: int, n: int) -> int | None:
+    """Return end index after a CSI sequence body starting at body_start, or None if malformed."""
+    j = body_start
     while j < n and text[j] in "0123456789;?":
         j += 1
     while j < n and " " <= text[j] <= "/":
@@ -435,64 +936,198 @@ def _consume_ansi_csi(text: str, esc: int, n: int) -> int | None:
     return None
 
 
-def _consume_ansi_osc(text: str, esc: int, n: int) -> int:
-    """Return end index after an OSC sequence starting at esc (falling back to 2-byte ESC])."""
-    next_esc = text.find("\x1b", esc + 2)
-    limit = next_esc if next_esc != -1 else n
-    bel = text.find("\x07", esc + 2, limit)
-    if bel != -1:
-        return bel + 1
-    if next_esc != -1 and next_esc + 1 < n and text[next_esc + 1] == "\\":
-        return next_esc + 2
-    # Match 2-byte ESC ']' fallback behavior when OSC is unterminated
-    return esc + 2
+def _consume_ansi_osc(text: str, body_start: int, n: int) -> int:
+    """Return end index after an OSC sequence body starting at body_start (O(N) bounded)."""
+    if body_start < n and text[body_start] in ("\x1b", "\x9b", "\x9d"):
+        return body_start
+    stop = _RE_OSC_STOP.search(text, body_start)
+    if stop is None:
+        return body_start
+    idx = stop.start()
+    ch = text[idx]
+    if ch in ("\x07", "\x9c"):
+        return idx + 1
+    if ch == "\x1b" and idx + 1 < n and text[idx + 1] == "\\":
+        return idx + 2
+    # Unterminated OSC before another escape opener: drop only the opener
+    return body_start
+
+
+def _consume_ansi_at(text: str, pos: int, n: int) -> int | None:
+    """If an ANSI (7-bit ESC or 8-bit C1) sequence begins at pos, return end index."""
+    ch = text[pos]
+    end: int | None = None
+    if ch == "\x1b" and pos + 1 < n:
+        nxt = text[pos + 1]
+        if nxt == "[":
+            end = _consume_ansi_csi(text, pos + 2, n)
+        elif nxt == "]":
+            end = _consume_ansi_osc(text, pos + 2, n)
+        elif ("@" <= nxt <= "Z") or ("\\" <= nxt <= "_"):
+            end = pos + 2
+    elif ch == "\x9b":
+        csi_end = _consume_ansi_csi(text, pos + 1, n)
+        end = csi_end if csi_end is not None else pos + 1
+    elif ch == "\x9d":
+        end = _consume_ansi_osc(text, pos + 1, n)
+    return end
 
 
 def _strip_ansi_escapes(text: str) -> str:
-    """Strip ANSI CSI, OSC, and 2-byte ESC sequences in O(N) time without regex backtracking."""
-    if "\x1b" not in text:
+    """Strip 7-bit ESC and 8-bit C1 ANSI CSI/OSC sequences in O(N) time."""
+    if "\x1b" not in text and "\x9b" not in text and "\x9d" not in text:
         return text
     out: list[str] = []
     pos = 0
     n = len(text)
     while pos < n:
-        esc = text.find("\x1b", pos)
-        if esc == -1:
+        stop = _RE_ANSI_OPEN.search(text, pos)
+        if stop is None:
             out.append(text[pos:])
             break
-        if esc > pos:
-            out.append(text[pos:esc])
-        if esc + 1 >= n:
-            out.append("\x1b")
-            break
-        nxt = text[esc + 1]
-        if nxt == "[":
-            csi_end = _consume_ansi_csi(text, esc, n)
-            if csi_end is not None:
-                pos = csi_end
-                continue
-            out.append("\x1b")
-            pos = esc + 1
-        elif nxt == "]":
-            pos = _consume_ansi_osc(text, esc, n)
-        elif ("@" <= nxt <= "Z") or ("\\" <= nxt <= "_"):
-            pos = esc + 2
-        else:
-            out.append("\x1b")
-            pos = esc + 1
+        esc_pos = stop.start()
+        if esc_pos > pos:
+            out.append(text[pos:esc_pos])
+        end_pos = _consume_ansi_at(text, esc_pos, n)
+        if end_pos is not None:
+            pos = end_pos
+            continue
+        out.append(text[esc_pos])
+        pos = esc_pos + 1
     return "".join(out)
 
 
-def contains_lone_surrogates(value: Any) -> bool:  # noqa: ANN401
-    """Return True if value recursively contains any UTF-16 lone surrogate code point."""
+_RE_ANSI_OPEN: Final[re.Pattern[str]] = re.compile(r"[\x1b\x9b\x9d]")
+
+
+def _extract_osc_body_span(text: str, pos: int, end_pos: int) -> tuple[int, int] | None:
+    """Return interior (body_start, body_end) for a terminated OSC sequence at pos."""
+    ch = text[pos]
+    if ch == "\x1b" and pos + 1 < len(text) and text[pos + 1] == "]":
+        body_start = pos + 2
+    elif ch == "\x9d":
+        body_start = pos + 1
+    else:
+        return None
+    if end_pos <= body_start:
+        return None
+    if text[end_pos - 1] in ("\x07", "\x9c"):
+        body_end = end_pos - 1
+    elif end_pos - 2 >= body_start and text[end_pos - 2 : end_pos] == "\x1b\\":
+        body_end = end_pos - 2
+    else:
+        return None
+    return (body_start, body_end) if body_end > body_start else None
+
+
+def _strip_evasion_chars_and_osc_bodies(
+    text: str,
+) -> tuple[str, list[int] | None, list[tuple[int, int]]]:
+    """Strip ANSI (7-bit/C1), surrogates, invisible/BiDi/tag, and C0/C1 controls with index map.
+
+    Also records interior ``(start, end)`` spans of terminated OSC payloads so
+    scanners inspect embedded OSC titles/links without losing OSC-split reassembly.
+    """
+    if not text:
+        return text, None, []
+    has_ansi = "\x1b" in text or "\x9b" in text or "\x9d" in text
+    if not has_ansi and not _RE_EVASION_CHAR.search(text):
+        return text, None, []
+
+    out_chars: list[str] = []
+    orig_indices: list[int] = []
+    osc_bodies: list[tuple[int, int]] = []
+    pos = 0
+    n = len(text)
+    while pos < n:
+        ch = text[pos]
+        if ch in ("\x1b", "\x9b", "\x9d"):
+            end_pos = _consume_ansi_at(text, pos, n)
+            if end_pos is not None:
+                osc_span = _extract_osc_body_span(text, pos, end_pos)
+                if osc_span is not None:
+                    osc_bodies.append(osc_span)
+                pos = end_pos
+                continue
+        cp = ord(ch)
+        if (
+            SURROGATE_MIN <= cp <= SURROGATE_MAX
+            or is_zero_width_or_invisible(cp)
+            or is_c0_c1_control(cp)
+        ):
+            pos += 1
+            continue
+        out_chars.append(ch)
+        orig_indices.append(pos)
+        pos += 1
+
+    return "".join(out_chars), orig_indices, osc_bodies
+
+
+def _strip_evasion_chars_with_map(text: str) -> tuple[str, list[int] | None]:
+    """Strip ANSI (7-bit/C1), surrogates, invisible/BiDi/tag, and C0/C1 controls with index map.
+
+    Returns ``(text, None)`` on the fast path when no evasion characters exist.
+    """
+    cleaned, orig_indices, _ = _strip_evasion_chars_and_osc_bodies(text)
+    return cleaned, orig_indices
+
+
+def _strip_evasion_chars(text: str) -> str:
+    """Strip ANSI (7-bit/C1), surrogates, invisible/BiDi/tag, and C0/C1 controls."""
+    cleaned, _ = _strip_evasion_chars_with_map(text)
+    return cleaned
+
+
+_DEFAULT_MAX_SCRUB_DEPTH: Final[int] = 64
+_REDACTED_MAX_DEPTH: Final[str] = "[REDACTED:MAX_DEPTH_EXCEEDED]"
+_REDACTED_CYCLE: Final[str] = "[REDACTED:CYCLE]"
+
+
+def _container_has_lone_surrogates(
+    value: dict[Any, Any] | list[Any] | tuple[Any, ...],
+    max_depth: int,
+    depth: int,
+    seen: set[int] | None,
+) -> bool:
+    if depth >= max_depth:
+        return True
+    active_seen = seen if seen is not None else set()
+    obj_id = id(value)
+    if obj_id in active_seen:
+        return False
+    active_seen.add(obj_id)
+    try:
+        if isinstance(value, dict):
+            return any(
+                contains_lone_surrogates(
+                    k, max_depth=max_depth, _depth=depth + 1, _seen=active_seen
+                )
+                or contains_lone_surrogates(
+                    v, max_depth=max_depth, _depth=depth + 1, _seen=active_seen
+                )
+                for k, v in value.items()
+            )
+        return any(
+            contains_lone_surrogates(item, max_depth=max_depth, _depth=depth + 1, _seen=active_seen)
+            for item in value
+        )
+    finally:
+        active_seen.discard(obj_id)
+
+
+def contains_lone_surrogates(
+    value: Any,  # noqa: ANN401
+    *,
+    max_depth: int = _DEFAULT_MAX_SCRUB_DEPTH,
+    _depth: int = 0,
+    _seen: set[int] | None = None,
+) -> bool:
+    """Return True if value contains lone surrogates, failing closed at max_depth."""
     if isinstance(value, str):
         return bool(_RE_LONE_SURROGATE.search(value))
-    if isinstance(value, dict):
-        return any(
-            contains_lone_surrogates(k) or contains_lone_surrogates(v) for k, v in value.items()
-        )
-    if isinstance(value, (list, tuple)):
-        return any(contains_lone_surrogates(item) for item in value)
+    if isinstance(value, (dict, list, tuple)):
+        return _container_has_lone_surrogates(value, max_depth, _depth, _seen)
     return False
 
 
@@ -537,11 +1172,8 @@ def scrub_transcript_text(
     if not text:
         return text
 
-    # Strip NUL bytes, lone UTF-16 surrogates, ANSI escapes, and BiDi overrides
-    cleaned = text.replace("\x00", "")
-    cleaned = _RE_LONE_SURROGATE.sub("", cleaned)
-    cleaned = _strip_ansi_escapes(cleaned)
-    cleaned = _RE_BIDI_OVERRIDE.sub("", cleaned)
+    # Strip ANSI (7-bit/C1), surrogates, zero-width, BiDi, Plane-14 tags, and C0/C1 controls
+    cleaned = _strip_evasion_chars(text)
 
     # Redact caller-supplied ephemeral tokens and verdict nonces
     for secret in extra_secrets:
@@ -560,15 +1192,23 @@ def scrub_transcript_text(
 
     cleaned = _RE_DATA_IMAGE_BASE64.sub(_replace_data_url, cleaned)
 
-    # Run core outbound secret scrubber (PEM, kb_*, API keys, Bearer, JWT, DSN passwords)
+    # Run core outbound secret scrubber (PEM, kb_*, shr_*, API keys, Bearer, Basic, JWT,
+    # DSN passwords, Cookie headers/KV, signed URL secrets, and prefixed env secrets)
     cleaned = outbound_secret_scrubber(cleaned).text
 
-    # Redact Basic auth headers, cookies, signed URL query secrets, and .env secrets
-    cleaned = _RE_BASIC_AUTH.sub(r"\1 [REDACTED:BASIC_AUTH]", cleaned)
+    # Defense-in-depth pass for Basic auth headers, cookies, signed URLs, and env secrets
+    cleaned = _RE_BASIC_AUTH.sub(
+        lambda m: (
+            f"{m.group(1)}{m.group(2)}[REDACTED:BASIC_AUTH]"
+            if _is_likely_basic_auth_credential(m.string, m)
+            else m.group(0)
+        ),
+        cleaned,
+    )
     cleaned = _RE_COOKIE_HEADER.sub(r"\1[REDACTED:COOKIE]", cleaned)
     cleaned = _RE_COOKIE_KV.sub(r"\1=[REDACTED:COOKIE]", cleaned)
     cleaned = _RE_SIGNED_URL_SECRET.sub(_replace_signed_url_secret, cleaned)
-    return _RE_ENV_SECRET.sub(r"\1[REDACTED:ENV_SECRET]", cleaned)
+    return _redact_env_secrets(cleaned)
 
 
 def _decode_secret_arg(val: str | bytes | bytearray | None) -> str | None:
@@ -585,6 +1225,7 @@ def scrub_transcript_payload(
     ephemeral_token: str | bytes | bytearray | None = None,
     verdict_nonce: str | None = None,
     extra_secrets: Sequence[str] = (),
+    max_depth: int = _DEFAULT_MAX_SCRUB_DEPTH,
 ) -> Any:  # noqa: ANN401
     """Recursively scrub dict/list/tuple/str transcript payloads before DB persistence."""
     secrets_list: list[str] = [s for s in extra_secrets if s]
@@ -594,7 +1235,13 @@ def scrub_transcript_payload(
     if verdict_nonce:
         secrets_list.append(verdict_nonce)
 
-    return _scrub_recursive(payload, tuple(secrets_list))
+    return _scrub_recursive(
+        payload,
+        tuple(secrets_list),
+        depth=0,
+        max_depth=max_depth,
+        seen=set(),
+    )
 
 
 _IMAGE_BLOB_KEYS: Final[frozenset[str]] = frozenset(
@@ -602,11 +1249,15 @@ _IMAGE_BLOB_KEYS: Final[frozenset[str]] = frozenset(
 )
 
 
-def _scrub_image_payload_dict(
+def _scrub_image_payload_dict(  # noqa: PLR0913
     value: dict[Any, Any],
     b64_data: str,
     raw_mime: str,
     extra_secrets: tuple[str, ...],
+    *,
+    depth: int,
+    max_depth: int,
+    seen: set[int],
 ) -> dict[str, Any]:
     """Scrub image payload keys, path, and mime metadata before replacing raw base64 pixels."""
     mime = scrub_transcript_text(raw_mime, extra_secrets=extra_secrets)
@@ -636,7 +1287,13 @@ def _scrub_image_payload_dict(
         height=height,
     )
     cleaned_dict: dict[str, Any] = {
-        _scrub_recursive(str(k), extra_secrets): _scrub_recursive(v, extra_secrets)
+        scrub_transcript_text(str(k), extra_secrets=extra_secrets): _scrub_recursive(
+            v,
+            extra_secrets,
+            depth=depth,
+            max_depth=max_depth,
+            seen=seen,
+        )
         for k, v in value.items()
         if k not in _IMAGE_BLOB_KEYS
     }
@@ -648,39 +1305,100 @@ def _scrub_image_payload_dict(
     return cleaned_dict
 
 
-def _scrub_recursive(value: Any, extra_secrets: tuple[str, ...]) -> Any:  # noqa: ANN401, PLR0911
+def _scrub_dict(
+    value: dict[Any, Any],
+    extra_secrets: tuple[str, ...],
+    *,
+    depth: int,
+    max_depth: int,
+    seen: set[int],
+) -> dict[str, Any]:
+    """Scrub a dictionary, converting embedded base64 image payloads to metadata."""
+    b64_key = next(
+        (k for k in ("data_base64", "image_base64", "base64") if isinstance(value.get(k), str)),
+        None,
+    )
+    if b64_key is not None:
+        raw_mime = str(value.get("mime_type") or value.get("media_type") or "image/png")
+        return _scrub_image_payload_dict(
+            value,
+            value[b64_key],
+            raw_mime,
+            extra_secrets,
+            depth=depth,
+            max_depth=max_depth,
+            seen=seen,
+        )
+
+    data_url = value.get("data_url")
+    if isinstance(data_url, str) and data_url.startswith("data:image/"):
+        match = _RE_DATA_IMAGE_BASE64.search(data_url)
+        if match:
+            return _scrub_image_payload_dict(
+                value,
+                match.group(2),
+                match.group(1),
+                extra_secrets,
+                depth=depth,
+                max_depth=max_depth,
+                seen=seen,
+            )
+
+    return {
+        scrub_transcript_text(str(k), extra_secrets=extra_secrets): _scrub_recursive(
+            v,
+            extra_secrets,
+            depth=depth,
+            max_depth=max_depth,
+            seen=seen,
+        )
+        for k, v in value.items()
+    }
+
+
+def _scrub_recursive(  # noqa: PLR0911
+    value: Any,  # noqa: ANN401
+    extra_secrets: tuple[str, ...],
+    *,
+    depth: int = 0,
+    max_depth: int = _DEFAULT_MAX_SCRUB_DEPTH,
+    seen: set[int] | None = None,
+) -> Any:  # noqa: ANN401
     if value is None or isinstance(value, (bool, int, float)):
         return value
+    if depth >= max_depth:
+        return _REDACTED_MAX_DEPTH
     if isinstance(value, str):
         return scrub_transcript_text(value, extra_secrets=extra_secrets)
     if isinstance(value, bytes):
         return scrub_transcript_text(
             value.decode("utf-8", errors="replace"), extra_secrets=extra_secrets
         )
-    if isinstance(value, tuple):
-        return [_scrub_recursive(item, extra_secrets) for item in value]
-    if isinstance(value, list):
-        return [_scrub_recursive(item, extra_secrets) for item in value]
-    if isinstance(value, dict):
-        # Detect image/base64 blob payloads (e.g. repo_view_image results) and replace with metadata
-        b64_key = next(
-            (k for k in ("data_base64", "image_base64", "base64") if isinstance(value.get(k), str)),
-            None,
-        )
-        if b64_key is not None:
-            raw_mime = str(value.get("mime_type") or value.get("media_type") or "image/png")
-            return _scrub_image_payload_dict(value, value[b64_key], raw_mime, extra_secrets)
-
-        data_url = value.get("data_url")
-        if isinstance(data_url, str) and data_url.startswith("data:image/"):
-            match = _RE_DATA_IMAGE_BASE64.search(data_url)
-            if match:
-                return _scrub_image_payload_dict(
-                    value, match.group(2), match.group(1), extra_secrets
-                )
-
-        return {
-            _scrub_recursive(str(k), extra_secrets): _scrub_recursive(v, extra_secrets)
-            for k, v in value.items()
-        }
+    if isinstance(value, (tuple, list, dict)):
+        active_seen = seen if seen is not None else set()
+        obj_id = id(value)
+        if obj_id in active_seen:
+            return _REDACTED_CYCLE
+        active_seen.add(obj_id)
+        try:
+            if isinstance(value, (tuple, list)):
+                return [
+                    _scrub_recursive(
+                        item,
+                        extra_secrets,
+                        depth=depth + 1,
+                        max_depth=max_depth,
+                        seen=active_seen,
+                    )
+                    for item in value
+                ]
+            return _scrub_dict(
+                value,
+                extra_secrets,
+                depth=depth + 1,
+                max_depth=max_depth,
+                seen=active_seen,
+            )
+        finally:
+            active_seen.discard(obj_id)
     return scrub_transcript_text(str(value), extra_secrets=extra_secrets)

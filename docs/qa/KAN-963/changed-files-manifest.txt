@@ -1,0 +1,9 @@
+d65e2226ed3855d8da4aa83793c00e0a3bf7bccb71277dd02ddada206b8bf68c  docs/qa/KAN-963/build-check.txt
+775b3362e66479ea4d7e437ad6c01afa58951090509925c1438586b4ac5ce0d5  docs/qa/KAN-963/git-diff.patch
+b9f24998d098619fe7076f0abad56ff12a3e9dcae806dc8f9fcd0bbcbcff0353  docs/qa/KAN-963/message-to-reality-checker.md
+776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-963/ui-specialist-review.md
+d67bb67dfcb9fea4f2609349d4440016d8e4113af6c446028e219640f938cb89  docs/qa/KAN-963/unit-test-results.txt
+9517036cc3b29c88043163b3ed5836bb32da155e3078b31ac25abd9eb7da753c  kanban/issues/tree_service.py
+e1ffd957607b344d70d4209567063ccebe4c613693325a9bcc5fcbb3fba09830  kanban/issues/workpad_service.py
+eea65002389afe8b96329c417b6df43ca528ceb673cbb485a5b7c85f2665024d  kanban/security/push_protection.py
+d43ccacf0d8f1dceedb52bf73c5871fbfb3001b291f394834a735d9ffed3f0ef  kanban/security/scrubber.py
