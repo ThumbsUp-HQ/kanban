@@ -1,4 +1,4 @@
-PASSED browser=chromium viewports=2 zero_mock=true bypassCSP=false
+PASSED browser=chromium viewports=4 zero_mock=true bypassCSP=false
 PASSED use_profiles_warnings=0 dompurify_warnings=0
 PASSED page_errors=0
 
