@@ -66,6 +66,11 @@ SURFACE_ALLOWED_EPHEMERAL_TOOLS: Final[dict[str, frozenset[str]]] = {
     "docs": frozenset({"search_knowledge", "read_doc", "search"}),
 }
 
+SURFACE_EPHEMERAL_SCOPES: Final[dict[str, tuple[str, ...]]] = {
+    "agent": ("agent:read",),
+    "docs": ("docs:read",),
+}
+
 
 def generate_ephemeral_mcp_token() -> tuple[str, bytes]:
     """Generate high-entropy ephemeral agent token.
@@ -633,11 +638,7 @@ def _compute_surface_tools(surface_key: str, allowed_tools: list[str]) -> list[s
     surface_tools = sorted(t for t in allowed_tools if t in allowed_set)
     if (
         surface_key == "docs"
-        and (
-            "search_knowledge" in allowed_tools
-            or "read_doc" in allowed_tools
-            or "search" in allowed_tools
-        )
+        and ("search_knowledge" in allowed_tools or "search" in allowed_tools)
         and "search" not in surface_tools
     ):
         surface_tools = sorted([*surface_tools, "search"])
@@ -954,7 +955,7 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
             project_id=project_id,
             execution_id=execution_id,
             surface=surface_key,
-            scopes=["agent:read", "docs:read"],
+            scopes=list(SURFACE_EPHEMERAL_SCOPES[surface_key]),
             token_kind="ephemeral",  # noqa: S106
             allowed_tools=surface_tools,
             calls_used=calls_used,
@@ -972,16 +973,31 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
         return McpIntrospectionResult(active=False, reason="EPHEMERAL_TOOL_FORBIDDEN")
 
     # Fail closed before incrementing calls_used if token is revoked/expired,
+    # disallowed (guarding against legacy SQL read_doc -> search alias),
     # execution inactive, or invoking/agent principal disabled.
     pre_stmt = text(
         "SELECT workspace_id, execution_id, invoking_principal_id, agent_principal_id, "
-        "expires_at, revoked_at "
+        "expires_at, revoked_at, allowed_tools "
         "FROM introspect_ephemeral_mcp_token(:digest)"
     )
     pre_row = (await session.execute(pre_stmt, {"digest": digest})).first()
     if pre_row is None:
         return McpIntrospectionResult(active=False, reason="NOT_FOUND")
-    pre_ws_id, pre_exec_id, pre_inv_pid, pre_agent_pid, pre_expires_at, pre_revoked_at = pre_row
+    (
+        pre_ws_id,
+        pre_exec_id,
+        pre_inv_pid,
+        pre_agent_pid,
+        pre_expires_at,
+        pre_revoked_at,
+        pre_allowed_tools,
+    ) = pre_row
+    pre_tools = list(pre_allowed_tools or ())
+    pre_tool_allowed = tool_name in pre_tools or (
+        tool_name == "search" and "search_knowledge" in pre_tools
+    )
+    if not pre_tool_allowed:
+        return McpIntrospectionResult(active=False, reason="EPHEMERAL_TOOL_FORBIDDEN")
     if pre_revoked_at is not None or pre_expires_at <= now:
         return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
     await _bind_ephemeral_principal_workspace(session, pre_ws_id, pre_inv_pid)
@@ -1059,7 +1075,7 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
             project_id=project_id,
             execution_id=execution_id,
             surface=surface_key,
-            scopes=["agent:read", "docs:read"],
+            scopes=list(SURFACE_EPHEMERAL_SCOPES[surface_key]),
             token_kind="ephemeral",  # noqa: S106
             allowed_tools=surface_tools,
             calls_used=calls_used,
@@ -1088,7 +1104,7 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
         rec_exec_id,
     ) = rec
     tool_allowed = tool_name in rec_tools or (
-        tool_name == "search" and ("search_knowledge" in rec_tools or "read_doc" in rec_tools)
+        tool_name == "search" and "search_knowledge" in rec_tools
     )
     if not tool_allowed:
         return McpIntrospectionResult(active=False, reason="EPHEMERAL_TOOL_FORBIDDEN")

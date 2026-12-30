@@ -12,6 +12,7 @@ from starlette.requests import Request
 
 from mcp.app import create_mcp_app
 from mcp.metadata import (
+    UntrustedHostError,
     build_protected_resource_metadata,
     resolve_public_base_url,
 )
@@ -117,10 +118,11 @@ def test_resolve_public_base_url_variations(monkeypatch: pytest.MonkeyPatch) -> 
     assert resolve_public_base_url() == "https://proxy.example.com"
     monkeypatch.delenv("KANBAN_PUBLIC_ORIGIN", raising=False)
 
-    # 2. X-Forwarded-Proto and X-Forwarded-Host from trusted proxy with allowlisted host (rightmost)
+    # 2. X-Forwarded-Proto and X-Forwarded-Host from trusted proxy with allowlisted host
+    # Conflicting multi-value XFH/XFP must be rejected (KAN-969).
     monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
     monkeypatch.setenv("KB_ALLOWED_HOSTS", "k.hackedyour.info")
-    req_fwd = Request(
+    req_fwd_conflict = Request(
         {
             "type": "http",
             "method": "GET",
@@ -131,6 +133,23 @@ def test_resolve_public_base_url_variations(monkeypatch: pytest.MonkeyPatch) -> 
             "headers": [
                 (b"x-forwarded-proto", b"http, https"),
                 (b"x-forwarded-host", b"127.0.0.1, k.hackedyour.info"),
+            ],
+        }
+    )
+    with pytest.raises(UntrustedHostError) as exc_conflict:
+        resolve_public_base_url(req_fwd_conflict)
+    assert exc_conflict.value.status_code == 400
+    req_fwd = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "scheme": "http",
+            "client": ("127.0.0.1", 50000),
+            "server": ("127.0.0.1", 8080),
+            "path": "/",
+            "headers": [
+                (b"x-forwarded-proto", b"https, https"),
+                (b"x-forwarded-host", b"k.hackedyour.info"),
             ],
         }
     )

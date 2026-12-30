@@ -1,0 +1,2171 @@
+diff --git a/kanban/api/v1/resolve.py b/kanban/api/v1/resolve.py
+index 9ce8bf9a2..49240f916 100644
+--- a/kanban/api/v1/resolve.py
++++ b/kanban/api/v1/resolve.py
+@@ -3,14 +3,22 @@
+ 
+ from __future__ import annotations
+ 
+-import uuid  # noqa: TC003
+-from typing import Annotated, Final
++import uuid
++from dataclasses import replace
++from types import SimpleNamespace
++from typing import Annotated, Final, cast
+ 
+ from fastapi import APIRouter, Depends, Query, Request, Response
+ from pydantic import BaseModel, Field
+ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002
+ 
+-from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
++from kanban.api.deps import (
++    PrincipalContext,
++    get_principal,
++    get_rls_session,
++    resolve_scoped_workspace_id,
++)
++from kanban.api.problems import ProblemException
+ from kanban.api.timing import timing_floor
+ from kanban.resolve.service import ResolutionService, ResolvedRef
+ 
+@@ -40,6 +48,57 @@ class ResolvedRefResponse(BaseModel):
+     )
+ 
+ 
++async def _resolve_effective_workspace(
++    request: Request,
++    session: AsyncSession,
++    principal: PrincipalContext,
++    workspace: str | None,
++) -> tuple[uuid.UUID | None, str | None]:
++    """Validate ?workspace= / X-KB-Scope-Workspace without clearing caller_workspace_id."""
++    session_factory = getattr(request.app.state, "session_factory", None)
++    header_ws = request.headers.get("x-kb-scope-workspace")
++    session_info = getattr(session, "info", None)
++    header_scoped_id = (
++        session_info.get("scoped_workspace_id") if isinstance(session_info, dict) else None
++    )
++
++    if workspace is not None and workspace != "":
++        ws_req = cast(
++            "Request",
++            SimpleNamespace(scope={"headers": []}, headers={"x-kb-scope-workspace": workspace}),
++        )
++        if session_factory is not None:
++            query_ws_id = await resolve_scoped_workspace_id(ws_req, principal, session_factory)
++        else:
++            query_ws_id = principal.workspace_id
++        ws_clean = workspace.strip()
++        if ws_clean:
++            if (
++                header_ws
++                and isinstance(header_scoped_id, uuid.UUID)
++                and query_ws_id != header_scoped_id
++            ):
++                raise ProblemException(
++                    code="WORKSPACE_SCOPE_MISMATCH",
++                    status=403,
++                    title="Workspace Scope Mismatch",
++                    detail="Query workspace parameter does not match X-KB-Scope-Workspace header.",
++                )
++            return query_ws_id, ws_clean
++
++    if header_ws and header_ws.strip():
++        if isinstance(header_scoped_id, uuid.UUID):
++            caller_ws_id = header_scoped_id
++        elif session_factory is not None:
++            caller_ws_id = await resolve_scoped_workspace_id(request, principal, session_factory)
++        else:
++            caller_ws_id = principal.workspace_id
++        return caller_ws_id, header_ws.strip()
++
++    caller_ws_id_opt = None if principal.scope_tier == "global" else principal.workspace_id
++    return caller_ws_id_opt, None
++
++
+ @router.get(
+     "/resolve",
+     response_model=ResolvedRefResponse,
+@@ -67,20 +126,48 @@ async def resolve_entity(  # noqa: PLR0913, PLR0917
+ ) -> ResolvedRefResponse:
+     """Resolve an entity key to UUID and metadata with timing equalization anti-enumeration."""
+     service: ResolutionService = getattr(request.app.state, "resolution_service", _SERVICE)
+-    ws_ref = workspace or request.headers.get("x-kb-scope-workspace")
+-    caller_ws_id = (
+-        principal.workspace_id if principal.scope_tier != "global" and not ws_ref else None
++    session_factory = getattr(request.app.state, "session_factory", None)
++    session_info = getattr(session, "info", None)
++    active_ws_id = (
++        session_info.get("scoped_workspace_id") if isinstance(session_info, dict) else None
+     )
++    rls_ctx = session_info.get("rls_context") if isinstance(session_info, dict) else None
++
+     async with timing_floor(floor_ms=25.0):
+-        resolved: ResolvedRef = await service.resolve(
+-            session=session,
+-            kind=kind,
+-            ref=ref,
+-            project_ref=project,
+-            caller_principal_id=principal.principal_id,
+-            caller_workspace_id=caller_ws_id,
+-            workspace_ref=ws_ref,
++        caller_ws_id, ws_ref = await _resolve_effective_workspace(
++            request, session, principal, workspace
+         )
++        if (
++            session_factory is not None
++            and rls_ctx is not None
++            and caller_ws_id is not None
++            and isinstance(active_ws_id, uuid.UUID)
++            and caller_ws_id != active_ws_id
++        ):
++            async with session_factory.session(
++                replace(rls_ctx, workspace_id=caller_ws_id)
++            ) as scoped_session:
++                resolved: ResolvedRef = await service.resolve(
++                    session=scoped_session,
++                    kind=kind,
++                    ref=ref,
++                    project_ref=project,
++                    caller_principal_id=principal.principal_id,
++                    caller_workspace_id=caller_ws_id,
++                    workspace_ref=ws_ref,
++                    credential_boundary=principal.credential_boundary,
++                )
++        else:
++            resolved = await service.resolve(
++                session=session,
++                kind=kind,
++                ref=ref,
++                project_ref=project,
++                caller_principal_id=principal.principal_id,
++                caller_workspace_id=caller_ws_id,
++                workspace_ref=ws_ref,
++                credential_boundary=principal.credential_boundary,
++            )
+         if resolved.is_alias or resolved.canonical_key:
+             canonical = resolved.canonical_key or resolved.key
+             response.headers["X-Kanban-Canonical-Key"] = canonical
+diff --git a/kanban/resolve/service.py b/kanban/resolve/service.py
+index f9be6fce5..4d9fac631 100644
+--- a/kanban/resolve/service.py
++++ b/kanban/resolve/service.py
+@@ -22,6 +22,8 @@ from kanban.services.principals import resolve_workspace_principal
+ if TYPE_CHECKING:
+     from sqlalchemy.ext.asyncio import AsyncSession
+ 
++    from kanban.security.boundary import CredentialBoundary
++
+ __all__ = [
+     "KindProvider",
+     "ResolutionService",
+@@ -104,16 +106,18 @@ class ResolutionService:
+         """Register an external kind resolution provider."""
+         self._providers[kind] = provider
+ 
+-    def _validate_ref(self, ref: str) -> None:
++    def _validate_ref(self, ref: str, *, field_name: str = "ref") -> None:
+         """Validate input length constraints and reject control characters."""
+         if len(ref) > _MAX_REF_LENGTH:
+-            msg = f"Ref exceeds maximum length of {_MAX_REF_LENGTH} characters"
++            msg = (
++                f"{field_name.capitalize()} exceeds maximum length of {_MAX_REF_LENGTH} characters"
++            )
+             raise ProblemException(
+                 code="VALIDATION_FAILED",
+                 status=422,
+                 title="Validation Failed",
+                 detail=msg,
+-                errors=[FieldError(path="ref", message=msg)],
++                errors=[FieldError(path=field_name, message=msg)],
+             )
+ 
+         if any(ord(c) < _ASCII_SPACE or ord(c) == _ASCII_DEL for c in ref):
+@@ -123,9 +127,58 @@ class ResolutionService:
+                 status=422,
+                 title="Validation Failed",
+                 detail=msg,
+-                errors=[FieldError(path="ref", message=msg)],
++                errors=[FieldError(path=field_name, message=msg)],
+             )
+ 
++    async def _resolve_effective_workspace_id(
++        self,
++        session: AsyncSession,
++        *,
++        caller_workspace_id: uuid.UUID | None,
++        workspace_ref: str | None,
++        credential_boundary: CredentialBoundary | None,
++    ) -> uuid.UUID | None:
++        """Validate workspace_ref and enforce caller scope and credential boundary."""
++        effective_ws_id = caller_workspace_id
++        if workspace_ref:
++            self._validate_ref(workspace_ref, field_name="workspace")
++            try:
++                resolved_ws_id: uuid.UUID | None = uuid.UUID(workspace_ref)
++            except ValueError:
++                ws_stmt = select(Workspace.id).where(Workspace.slug == workspace_ref)
++                resolved_ws_id = (await session.execute(ws_stmt)).scalar_one_or_none()
++                if resolved_ws_id is None:
++                    not_found()
++            if credential_boundary is not None and not credential_boundary.allows_workspace(
++                resolved_ws_id
++            ):
++                raise ProblemException(
++                    code="CREDENTIAL_SCOPE_VIOLATION",
++                    status=403,
++                    title="Credential Scope Violation",
++                    detail=f"Workspace '{resolved_ws_id}' is outside allowed workspaces.",
++                )
++            if caller_workspace_id is not None and resolved_ws_id != caller_workspace_id:
++                raise ProblemException(
++                    code="WORKSPACE_SCOPE_MISMATCH",
++                    status=403,
++                    title="Workspace Scope Mismatch",
++                    detail="Requested workspace does not match authorized caller workspace scope.",
++                )
++            effective_ws_id = resolved_ws_id
++        elif (
++            credential_boundary is not None
++            and effective_ws_id is not None
++            and not credential_boundary.allows_workspace(effective_ws_id)
++        ):
++            raise ProblemException(
++                code="CREDENTIAL_SCOPE_VIOLATION",
++                status=403,
++                title="Credential Scope Violation",
++                detail=f"Workspace '{effective_ws_id}' is outside allowed workspaces.",
++            )
++        return effective_ws_id
++
+     async def resolve(  # noqa: PLR0913
+         self,
+         session: AsyncSession,
+@@ -136,19 +189,16 @@ class ResolutionService:
+         caller_principal_id: uuid.UUID | None = None,
+         caller_workspace_id: uuid.UUID | None = None,
+         workspace_ref: str | None = None,
++        credential_boundary: CredentialBoundary | None = None,
+     ) -> ResolvedRef:
+         """Resolve entity reference within scope or raise appropriate ProblemException."""
+         self._validate_ref(ref)
+-
+-        effective_ws_id = caller_workspace_id
+-        if workspace_ref:
+-            try:
+-                effective_ws_id = uuid.UUID(workspace_ref)
+-            except ValueError:
+-                ws_stmt = select(Workspace.id).where(Workspace.slug == workspace_ref)
+-                effective_ws_id = (await session.execute(ws_stmt)).scalar_one_or_none()
+-                if effective_ws_id is None:
+-                    not_found()
++        effective_ws_id = await self._resolve_effective_workspace_id(
++            session,
++            caller_workspace_id=caller_workspace_id,
++            workspace_ref=workspace_ref,
++            credential_boundary=credential_boundary,
++        )
+ 
+         project_context: ResolvedRef | None = None
+         if kind in ("state", "cycle", "module", "label", "repo_binding"):
+@@ -310,6 +360,8 @@ class ResolutionService:
+     ) -> list[ResolvedRef]:
+         if is_uuid and uuid_val is not None:
+             stmt = select(Project).where(Project.id == uuid_val)
++            if workspace_id is not None:
++                stmt = stmt.where(Project.workspace_id == workspace_id)
+             proj = (await session.execute(stmt)).scalar_one_or_none()
+             if proj is not None:
+                 return [
+diff --git a/kanban/security/ephemeral_mcp_tokens.py b/kanban/security/ephemeral_mcp_tokens.py
+index 6a8a0a870..4821df336 100644
+--- a/kanban/security/ephemeral_mcp_tokens.py
++++ b/kanban/security/ephemeral_mcp_tokens.py
+@@ -66,6 +66,11 @@ SURFACE_ALLOWED_EPHEMERAL_TOOLS: Final[dict[str, frozenset[str]]] = {
+     "docs": frozenset({"search_knowledge", "read_doc", "search"}),
+ }
+ 
++SURFACE_EPHEMERAL_SCOPES: Final[dict[str, tuple[str, ...]]] = {
++    "agent": ("agent:read",),
++    "docs": ("docs:read",),
++}
++
+ 
+ def generate_ephemeral_mcp_token() -> tuple[str, bytes]:
+     """Generate high-entropy ephemeral agent token.
+@@ -633,11 +638,7 @@ def _compute_surface_tools(surface_key: str, allowed_tools: list[str]) -> list[s
+     surface_tools = sorted(t for t in allowed_tools if t in allowed_set)
+     if (
+         surface_key == "docs"
+-        and (
+-            "search_knowledge" in allowed_tools
+-            or "read_doc" in allowed_tools
+-            or "search" in allowed_tools
+-        )
++        and ("search_knowledge" in allowed_tools or "search" in allowed_tools)
+         and "search" not in surface_tools
+     ):
+         surface_tools = sorted([*surface_tools, "search"])
+@@ -954,7 +955,7 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
+             project_id=project_id,
+             execution_id=execution_id,
+             surface=surface_key,
+-            scopes=["agent:read", "docs:read"],
++            scopes=list(SURFACE_EPHEMERAL_SCOPES[surface_key]),
+             token_kind="ephemeral",  # noqa: S106
+             allowed_tools=surface_tools,
+             calls_used=calls_used,
+@@ -972,16 +973,31 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
+         return McpIntrospectionResult(active=False, reason="EPHEMERAL_TOOL_FORBIDDEN")
+ 
+     # Fail closed before incrementing calls_used if token is revoked/expired,
++    # disallowed (guarding against legacy SQL read_doc -> search alias),
+     # execution inactive, or invoking/agent principal disabled.
+     pre_stmt = text(
+         "SELECT workspace_id, execution_id, invoking_principal_id, agent_principal_id, "
+-        "expires_at, revoked_at "
++        "expires_at, revoked_at, allowed_tools "
+         "FROM introspect_ephemeral_mcp_token(:digest)"
+     )
+     pre_row = (await session.execute(pre_stmt, {"digest": digest})).first()
+     if pre_row is None:
+         return McpIntrospectionResult(active=False, reason="NOT_FOUND")
+-    pre_ws_id, pre_exec_id, pre_inv_pid, pre_agent_pid, pre_expires_at, pre_revoked_at = pre_row
++    (
++        pre_ws_id,
++        pre_exec_id,
++        pre_inv_pid,
++        pre_agent_pid,
++        pre_expires_at,
++        pre_revoked_at,
++        pre_allowed_tools,
++    ) = pre_row
++    pre_tools = list(pre_allowed_tools or ())
++    pre_tool_allowed = tool_name in pre_tools or (
++        tool_name == "search" and "search_knowledge" in pre_tools
++    )
++    if not pre_tool_allowed:
++        return McpIntrospectionResult(active=False, reason="EPHEMERAL_TOOL_FORBIDDEN")
+     if pre_revoked_at is not None or pre_expires_at <= now:
+         return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
+     await _bind_ephemeral_principal_workspace(session, pre_ws_id, pre_inv_pid)
+@@ -1059,7 +1075,7 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
+             project_id=project_id,
+             execution_id=execution_id,
+             surface=surface_key,
+-            scopes=["agent:read", "docs:read"],
++            scopes=list(SURFACE_EPHEMERAL_SCOPES[surface_key]),
+             token_kind="ephemeral",  # noqa: S106
+             allowed_tools=surface_tools,
+             calls_used=calls_used,
+@@ -1088,7 +1104,7 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
+         rec_exec_id,
+     ) = rec
+     tool_allowed = tool_name in rec_tools or (
+-        tool_name == "search" and ("search_knowledge" in rec_tools or "read_doc" in rec_tools)
++        tool_name == "search" and "search_knowledge" in rec_tools
+     )
+     if not tool_allowed:
+         return McpIntrospectionResult(active=False, reason="EPHEMERAL_TOOL_FORBIDDEN")
+diff --git a/kanban/tests/api/test_resolve_boundary.py b/kanban/tests/api/test_resolve_boundary.py
+new file mode 100644
+index 000000000..3f5ed6099
+--- /dev/null
++++ b/kanban/tests/api/test_resolve_boundary.py
+@@ -0,0 +1,496 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security boundary tests for /api/v1/resolve and ResolutionService (KAN-969 / SEC-MCP-001)."""
++
++from __future__ import annotations
++
++import os
++import uuid
++from types import SimpleNamespace
++from typing import TYPE_CHECKING, Any
++
++import httpx
++import pytest
++from fastapi import FastAPI
++from fastapi.exceptions import RequestValidationError
++from sqlalchemy import text
++from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
++
++from database.session import RLSContext, RLSSessionFactory
++from database.testing.pg_harness import build_dsn
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import (
++    ProblemException,
++    problem_exception_handler,
++    validation_exception_handler,
++)
++from kanban.api.v1.resolve import _resolve_effective_workspace, resolve_router
++from kanban.resolve.service import ResolutionService
++from kanban.security.boundary import CredentialBoundary
++
++if TYPE_CHECKING:
++    from collections.abc import AsyncIterator
++
++
++def _make_kanban_app_engine(pg_worker_db: AsyncEngine) -> AsyncEngine:
++    db_name = pg_worker_db.url.database or "kanban_test"
++    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    return create_async_engine(
++        build_dsn(database=db_name, host=socket_dir, user="kanban_app"),
++        pool_size=4,
++        max_overflow=0,
++    )
++
++
++@pytest.fixture
++async def kanban_app_factory(pg_worker_db: AsyncEngine) -> AsyncIterator[RLSSessionFactory]:
++    """Provide an RLSSessionFactory connected strictly as non-superuser kanban_app."""
++    engine = _make_kanban_app_engine(pg_worker_db)
++    try:
++        yield RLSSessionFactory(engine)
++    finally:
++        await engine.dispose()
++
++
++class _StaticPrincipalResolver:
++    def __init__(self, principal: PrincipalContext) -> None:
++        self._principal = principal
++
++    async def resolve(self, request: Any) -> PrincipalContext | None:  # noqa: ANN401
++        del request
++        return self._principal
++
++
++def _build_app(
++    principal: PrincipalContext,
++    session_factory: RLSSessionFactory | None,
++) -> FastAPI:
++    app = FastAPI(title="KAN-969 Resolve Boundary Test")
++    app.add_exception_handler(ProblemException, problem_exception_handler)  # type: ignore[arg-type]
++    app.add_exception_handler(RequestValidationError, validation_exception_handler)  # type: ignore[arg-type]
++    app.state.principal_resolver = _StaticPrincipalResolver(principal)
++    if session_factory is not None:
++        app.state.session_factory = session_factory
++    app.state.resolution_service = ResolutionService()
++    app.include_router(resolve_router, prefix="/api/v1")
++    return app
++
++
++async def _seed_two_workspaces(session: AsyncSession) -> dict[str, Any]:
++    """Seed two isolated workspaces (ws_a, ws_b) with users, projects, and issues."""
++    ws_a = uuid.uuid4()
++    ws_b = uuid.uuid4()
++    slug_a = f"wsa-{ws_a.hex[:8]}"
++    slug_b = f"wsb-{ws_b.hex[:8]}"
++    await session.execute(
++        text(
++            "INSERT INTO workspaces (id, slug, name) VALUES "
++            "(:wsa, :sa, 'Workspace A'), (:wsb, :sb, 'Workspace B')"
++        ),
++        {"wsa": ws_a, "sa": slug_a, "wsb": ws_b, "sb": slug_b},
++    )
++
++    alice_id = uuid.uuid4()
++    bob_id = uuid.uuid4()
++    multi_id = uuid.uuid4()
++    for pid, ws, name, email in [
++        (alice_id, ws_a, "Alice", f"alice-{alice_id.hex[:6]}@example.com"),
++        (bob_id, ws_b, "Bob", f"bob-{bob_id.hex[:6]}@example.com"),
++        (multi_id, ws_a, "Multi", f"multi-{multi_id.hex[:6]}@example.com"),
++    ]:
++        await session.execute(
++            text(
++                "INSERT INTO principals (id, principal_type, workspace_id, display_name) "
++                "VALUES (:id, 'USER', :ws, :name)"
++            ),
++            {"id": pid, "ws": ws, "name": name},
++        )
++        await session.execute(
++            text(
++                "SELECT register_object('user'::object_kind, :ws, NULL::uuid, "
++                ":ckey, :name, :creator, :id)"
++            ),
++            {"ws": ws, "ckey": f"usr-{pid.hex[:8]}", "name": name, "creator": pid, "id": pid},
++        )
++        await session.execute(
++            text("INSERT INTO users (id, workspace_id, email) VALUES (:id, :ws, :email)"),
++            {"id": pid, "ws": ws, "email": email},
++        )
++
++    proj_a = uuid.uuid4()
++    proj_b = uuid.uuid4()
++    for proj_id, ws, ident, name, creator in [
++        (proj_a, ws_a, "ALPH", "Alpha Core", alice_id),
++        (proj_b, ws_b, "BETA", "Beta Secret", bob_id),
++    ]:
++        await session.execute(
++            text(
++                "SELECT register_object('project'::object_kind, :ws, NULL::uuid, "
++                ":ident, :name, :creator, :id)"
++            ),
++            {"ws": ws, "ident": ident, "name": name, "creator": creator, "id": proj_id},
++        )
++        await session.execute(
++            text(
++                "INSERT INTO projects (id, workspace_id, identifier, name, issue_seq_counter) "
++                "VALUES (:id, :ws, :ident, :name, 1)"
++            ),
++            {"id": proj_id, "ws": ws, "ident": ident, "name": name},
++        )
++
++    iss_a = uuid.uuid4()
++    iss_b = uuid.uuid4()
++    for iss_id, ws, proj_id, key, summary, creator in [
++        (iss_a, ws_a, proj_a, "ALPH-1", "Alpha Issue", alice_id),
++        (iss_b, ws_b, proj_b, "BETA-1", "Beta Secret Issue", bob_id),
++    ]:
++        st_id = (
++            await session.execute(
++                text("SELECT id FROM workflow_states WHERE project_id = :p LIMIT 1"),
++                {"p": proj_id},
++            )
++        ).scalar_one()
++        pr_id = (
++            await session.execute(
++                text("SELECT id FROM project_priorities WHERE project_id = :p LIMIT 1"),
++                {"p": proj_id},
++            )
++        ).scalar_one()
++        await session.execute(
++            text(
++                "SELECT register_object('issue'::object_kind, :ws, :proj, "
++                ":key, :summary, :creator, :id)"
++            ),
++            {
++                "ws": ws,
++                "proj": proj_id,
++                "key": key,
++                "summary": summary,
++                "creator": creator,
++                "id": iss_id,
++            },
++        )
++        await session.execute(
++            text(
++                "INSERT INTO issues (id, workspace_id, project_id, sequence_id, "
++                "state_id, priority_id, summary, created_by_id, board_rank) "
++                "VALUES (:id, :ws, :proj, 1, :st, :pr, :summary, :creator, '0|hzzzzz:')"
++            ),
++            {
++                "id": iss_id,
++                "ws": ws,
++                "proj": proj_id,
++                "st": st_id,
++                "pr": pr_id,
++                "summary": summary,
++                "creator": creator,
++            },
++        )
++
++    for ws, pid, proj in [
++        (ws_a, alice_id, proj_a),
++        (ws_b, bob_id, proj_b),
++        (ws_a, multi_id, proj_a),
++    ]:
++        await session.execute(
++            text(
++                "INSERT INTO role_bindings "
++                "(workspace_id, principal_id, role, scope_type, project_id) "
++                "VALUES (:ws, :p, 'MEMBER', 'project', :proj)"
++            ),
++            {"ws": ws, "p": pid, "proj": proj},
++        )
++
++    # Grant multi_id SERVER_ADMIN (scope_type='server') for cross-workspace access to ws_b
++    await session.execute(
++        text(
++            "INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type) "
++            "VALUES (:ws, :p, 'SERVER_ADMIN', 'server')"
++        ),
++        {"ws": ws_a, "p": multi_id},
++    )
++    await session.execute(text("SELECT rebuild_effective_access_for_workspace(:ws)"), {"ws": ws_a})
++    await session.execute(text("SELECT rebuild_effective_access_for_workspace(:ws)"), {"ws": ws_b})
++
++    return {
++        "ws_a": ws_a,
++        "ws_b": ws_b,
++        "slug_a": slug_a,
++        "slug_b": slug_b,
++        "alice_id": alice_id,
++        "bob_id": bob_id,
++        "multi_id": multi_id,
++        "proj_a": proj_a,
++        "proj_b": proj_b,
++        "iss_a": iss_a,
++        "iss_b": iss_b,
++    }
++
++
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_resolve_query_workspace_enforces_credential_boundary_and_membership(
++    kanban_app_factory: RLSSessionFactory,
++    committed_db_session: AsyncSession,
++) -> None:
++    """Reject cross-workspace ?workspace= and header overrides under kanban_app FORCE RLS."""
++    data = await _seed_two_workspaces(committed_db_session)
++    await committed_db_session.commit()
++
++    factory = kanban_app_factory
++
++    # Verify RLS session operates strictly as non-superuser kanban_app
++    check_ctx = RLSContext(
++        principal_id=data["alice_id"],
++        workspace_id=data["ws_a"],
++        token_scopes=("read",),
++        aal_level=1,
++    )
++    async with factory.session(check_ctx) as rls_sess:
++        role_name = (await rls_sess.execute(text("SELECT current_user"))).scalar_one()
++        assert role_name == "kanban_app"
++
++    # 1. CredentialBoundary locked to ws_a cannot override via ?workspace= or header
++    bounded_alice = PrincipalContext(
++        principal_id=data["alice_id"],
++        workspace_id=data["ws_a"],
++        credential_boundary=CredentialBoundary(
++            workspace_allowlist=frozenset({data["ws_a"]}),
++        ),
++    )
++    app_bounded = _build_app(bounded_alice, factory)
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app_bounded), base_url="http://test"
++    ) as client:
++        for ws_val in (data["slug_b"], str(data["ws_b"])):
++            r_query = await client.get(f"/api/v1/resolve?kind=issue&ref=BETA-1&workspace={ws_val}")
++            assert r_query.status_code == 403
++            assert r_query.json()["code"] == "CREDENTIAL_SCOPE_VIOLATION"
++
++            r_hdr = await client.get(
++                "/api/v1/resolve?kind=issue&ref=BETA-1",
++                headers={"X-KB-Scope-Workspace": ws_val},
++            )
++            assert r_hdr.status_code == 403
++            assert r_hdr.json()["code"] == "CREDENTIAL_SCOPE_VIOLATION"
++
++        # Allowed workspace succeeds
++        r_ok = await client.get(f"/api/v1/resolve?kind=issue&ref=ALPH-1&workspace={data['slug_a']}")
++        assert r_ok.status_code == 200
++        assert r_ok.json()["id"] == str(data["iss_a"])
++
++        # Unknown workspace slug returns 404 (never falls back to ws_a silently)
++        r_missing = await client.get(
++            "/api/v1/resolve?kind=issue&ref=ALPH-1&workspace=no-such-workspace"
++        )
++        assert r_missing.status_code == 404
++
++        # Control characters and oversized workspace param rejected with 400
++        for bad_ws in ("bad\x00ws", "bad\x7fws", "a" * 129):
++            r_bad = await client.get(
++                "/api/v1/resolve",
++                params={"kind": "issue", "ref": "ALPH-1", "workspace": bad_ws},
++            )
++            assert r_bad.status_code == 400
++            assert r_bad.json()["code"] == "VALIDATION_FAILED"
++
++    # 2. Unbounded principal without membership in ws_b rejected by kb_auth_can_access_workspace
++    unbounded_alice = PrincipalContext(
++        principal_id=data["alice_id"],
++        workspace_id=data["ws_a"],
++    )
++    app_unbounded = _build_app(unbounded_alice, factory)
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app_unbounded), base_url="http://test"
++    ) as client:
++        for ws_val in (data["slug_b"], str(data["ws_b"])):
++            r_denied = await client.get(f"/api/v1/resolve?kind=issue&ref=BETA-1&workspace={ws_val}")
++            assert r_denied.status_code == 403
++            assert r_denied.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++    # 3. Multi-workspace authorized member: matching ?workspace= succeeds, mismatch rejected
++    multi_principal = PrincipalContext(
++        principal_id=data["multi_id"],
++        workspace_id=data["ws_a"],
++        credential_boundary=CredentialBoundary(
++            workspace_allowlist=frozenset({data["ws_a"], data["ws_b"]}),
++        ),
++    )
++    app_multi = _build_app(multi_principal, factory)
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app_multi), base_url="http://test"
++    ) as client:
++        # Authorized cross-workspace via ?workspace= opens properly scoped RLS session
++        r_cross = await client.get(
++            f"/api/v1/resolve?kind=issue&ref=BETA-1&workspace={data['slug_b']}"
++        )
++        assert r_cross.status_code == 200
++        assert r_cross.json()["id"] == str(data["iss_b"])
++
++        # Authorized via header only
++        r_hdr_ok = await client.get(
++            "/api/v1/resolve?kind=issue&ref=BETA-1",
++            headers={"X-KB-Scope-Workspace": data["slug_b"]},
++        )
++        assert r_hdr_ok.status_code == 200
++        assert r_hdr_ok.json()["id"] == str(data["iss_b"])
++
++        # Mismatched query ?workspace= vs X-KB-Scope-Workspace header rejected
++        r_mismatch = await client.get(
++            f"/api/v1/resolve?kind=issue&ref=ALPH-1&workspace={data['slug_a']}",
++            headers={"X-KB-Scope-Workspace": data["slug_b"]},
++        )
++        assert r_mismatch.status_code == 403
++        assert r_mismatch.json()["code"] == "WORKSPACE_SCOPE_MISMATCH"
++
++        # Whitespace-only query workspace falls back to header scope
++        r_ws_blank = await client.get(
++            "/api/v1/resolve?kind=issue&ref=BETA-1&workspace=%20%20",
++            headers={"X-KB-Scope-Workspace": data["slug_b"]},
++        )
++        assert r_ws_blank.status_code == 200
++        assert r_ws_blank.json()["id"] == str(data["iss_b"])
++
++
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_resolution_service_defense_in_depth_workspace_checks(
++    kanban_app_factory: RLSSessionFactory,
++    committed_db_session: AsyncSession,
++) -> None:
++    """ResolutionService.resolve validates workspace_ref, boundary, caller scope, and UUIDs."""
++    data = await _seed_two_workspaces(committed_db_session)
++    await committed_db_session.commit()
++
++    factory = kanban_app_factory
++    svc = ResolutionService()
++    ctx_a = RLSContext(
++        principal_id=data["alice_id"],
++        workspace_id=data["ws_a"],
++        token_scopes=("read",),
++        aal_level=1,
++    )
++    async with factory.session(ctx_a) as rls_sess:
++        # Control char / oversized workspace_ref rejected
++        for bad_ws in ("ws\n1", "x" * 201):
++            with pytest.raises(ProblemException) as exc_val:
++                await svc.resolve(rls_sess, "issue", "ALPH-1", workspace_ref=bad_ws)
++            assert exc_val.value.status == 422
++            assert exc_val.value.code == "VALIDATION_FAILED"
++
++        # caller_workspace_id != workspace_ref rejected (never silently overridden)
++        with pytest.raises(ProblemException) as exc_mismatch:
++            await svc.resolve(
++                rls_sess,
++                "issue",
++                "BETA-1",
++                caller_workspace_id=data["ws_a"],
++                workspace_ref=str(data["ws_b"]),
++            )
++        assert exc_mismatch.value.status == 403
++        assert exc_mismatch.value.code == "WORKSPACE_SCOPE_MISMATCH"
++
++        # credential_boundary blocks disallowed workspace_ref
++        boundary_a = CredentialBoundary(workspace_allowlist=frozenset({data["ws_a"]}))
++        with pytest.raises(ProblemException) as exc_bnd:
++            await svc.resolve(
++                rls_sess,
++                "issue",
++                "BETA-1",
++                workspace_ref=str(data["ws_b"]),
++                credential_boundary=boundary_a,
++            )
++        assert exc_bnd.value.status == 403
++        assert exc_bnd.value.code == "CREDENTIAL_SCOPE_VIOLATION"
++
++        # credential_boundary blocks disallowed caller_workspace_id even without workspace_ref
++        with pytest.raises(ProblemException) as exc_bnd_caller:
++            await svc.resolve(
++                rls_sess,
++                "issue",
++                "ALPH-1",
++                caller_workspace_id=data["ws_b"],
++                credential_boundary=boundary_a,
++            )
++        assert exc_bnd_caller.value.status == 403
++        assert exc_bnd_caller.value.code == "CREDENTIAL_SCOPE_VIOLATION"
++
++        # Project lookup by UUID enforces workspace_id filter
++        with pytest.raises(ProblemException) as exc_proj_nf:
++            await svc.resolve(
++                rls_sess,
++                "project",
++                str(data["proj_b"]),
++                caller_workspace_id=data["ws_a"],
++            )
++        assert exc_proj_nf.value.status == 404
++
++        resolved_a = await svc.resolve(
++            rls_sess,
++            "project",
++            str(data["proj_a"]),
++            caller_workspace_id=data["ws_a"],
++            credential_boundary=boundary_a,
++        )
++        assert resolved_a.id == data["proj_a"]
++
++
++@pytest.mark.asyncio
++async def test_resolve_effective_workspace_fallbacks_without_session_factory() -> None:
++    """_resolve_effective_workspace never clears caller_ws_id when session_factory is absent."""
++    ws_id = uuid.uuid4()
++    pid = uuid.uuid4()
++    principal = PrincipalContext(principal_id=pid, workspace_id=ws_id)
++    fake_session: Any = SimpleNamespace(info={})
++
++    # 1. Query ?workspace= with no session_factory stays pinned to principal.workspace_id
++    req_query: Any = SimpleNamespace(
++        app=SimpleNamespace(state=SimpleNamespace()),
++        headers={},
++    )
++    caller_ws, ws_ref = await _resolve_effective_workspace(
++        req_query, fake_session, principal, "other-ws"
++    )
++    assert caller_ws == ws_id
++    assert ws_ref == "other-ws"
++
++    # 2. Header X-KB-Scope-Workspace with no session_factory or scoped_workspace_id
++    req_hdr: Any = SimpleNamespace(
++        app=SimpleNamespace(state=SimpleNamespace()),
++        headers={"x-kb-scope-workspace": "hdr-ws"},
++    )
++    caller_ws2, ws_ref2 = await _resolve_effective_workspace(req_hdr, fake_session, principal, None)
++    assert caller_ws2 == ws_id
++    assert ws_ref2 == "hdr-ws"
++
++    # 3. Header X-KB-Scope-Workspace with session_factory and no scoped_workspace_id in info
++    async def _empty_exec(*_args: object, **_kwargs: object) -> SimpleNamespace:
++        return SimpleNamespace(scalar_one_or_none=lambda: None)
++
++    class _DummyCtx:
++        async def __aenter__(self) -> SimpleNamespace:
++            return SimpleNamespace(execute=_empty_exec)
++
++        async def __aexit__(self, *_exc: object) -> None:
++            return None
++
++    fake_factory: Any = SimpleNamespace(session=lambda _ctx: _DummyCtx())
++    req_hdr_factory: Any = SimpleNamespace(
++        app=SimpleNamespace(state=SimpleNamespace(session_factory=fake_factory)),
++        scope={"headers": []},
++        headers={"x-kb-scope-workspace": "unknown-slug"},
++    )
++    caller_ws3, ws_ref3 = await _resolve_effective_workspace(
++        req_hdr_factory, fake_session, principal, None
++    )
++    assert caller_ws3 == ws_id
++    assert ws_ref3 == "unknown-slug"
++
++    # 4. Header X-KB-Scope-Workspace with pre-bound scoped_workspace_id in session.info
++    bound_ws = uuid.uuid4()
++    bound_session: Any = SimpleNamespace(info={"scoped_workspace_id": bound_ws})
++    caller_ws4, ws_ref4 = await _resolve_effective_workspace(
++        req_hdr, bound_session, principal, None
++    )
++    assert caller_ws4 == bound_ws
++    assert ws_ref4 == "hdr-ws"
+diff --git a/kanban/tests/security/test_ephemeral_mcp_tokens.py b/kanban/tests/security/test_ephemeral_mcp_tokens.py
+index 45974b62e..bfba5a2ad 100644
+--- a/kanban/tests/security/test_ephemeral_mcp_tokens.py
++++ b/kanban/tests/security/test_ephemeral_mcp_tokens.py
+@@ -117,7 +117,7 @@ async def test_case_1_positive_mint_and_token_format(db_session: AsyncSession) -
+     assert intro.active is True
+     assert intro.token_kind == "ephemeral"
+     assert intro.surface == "agent"
+-    assert intro.scopes == ["agent:read", "docs:read"]
++    assert intro.scopes == ["agent:read"]
+     assert intro.principal_id == adam_id
+     assert intro.agent_principal_id == agent_id
+     assert intro.workspace_id == ws_id
+diff --git a/kanban/tests/workflows/test_sec_sndbx_012.py b/kanban/tests/workflows/test_sec_sndbx_012.py
+index da35f0c22..f3a66a205 100644
+--- a/kanban/tests/workflows/test_sec_sndbx_012.py
++++ b/kanban/tests/workflows/test_sec_sndbx_012.py
+@@ -258,12 +258,13 @@ async def test_case_1_positive_active_gate_consumes_and_hookless_untouched(
+         token=token,
+         surface="docs",
+         consume_call=True,
+-        tool_name="search",
++        tool_name="read_doc",
+     )
+     assert call2.active is True
+     assert call2.calls_used == 2
+     assert call2.allowed_tools is not None
+-    assert "search" in call2.allowed_tools
++    assert "read_doc" in call2.allowed_tools
++    assert "search" not in call2.allowed_tools
+ 
+ 
+ # ---------------------------------------------------------------------------
+@@ -728,7 +729,7 @@ async def test_case_3_multi_hook_sequential_parity_and_surface_isolation(
+         invoking_principal_id=admin.id,
+         agent_principal_id=agent1_p.id,
+         project_id=proj_id,
+-        allowed_tools=["read_ticket", "search_knowledge"],
++        allowed_tools=["read_ticket", "read_doc"],
+         max_calls=4,
+     )
+     await api_env.seed.commit()
+@@ -743,13 +744,14 @@ async def test_case_3_multi_hook_sequential_parity_and_surface_isolation(
+     assert s1_call.active is True
+     assert s1_call.calls_used == 1
+ 
+-    # Docs surface exposes 'search' alias while active, admin surface is always rejected
++    # Docs surface preserves 'read_doc' without expanding to 'search'; admin is always rejected
+     s1_docs = await introspect_and_consume_ephemeral_token(
+         api_env.seed, token=token_1, surface="docs", consume_call=False
+     )
+     assert s1_docs.active is True
+     assert s1_docs.allowed_tools is not None
+-    assert "search" in s1_docs.allowed_tools
++    assert "read_doc" in s1_docs.allowed_tools
++    assert "search" not in s1_docs.allowed_tools
+ 
+     s1_admin = await introspect_and_consume_ephemeral_token(
+         api_env.seed, token=token_1, surface="admin", consume_call=False
+diff --git a/mcp/auth.py b/mcp/auth.py
+index 5243cdc22..51e9c5082 100644
+--- a/mcp/auth.py
++++ b/mcp/auth.py
+@@ -303,6 +303,9 @@ class McpAuthMiddleware:
+         self.surface: Final[Surface | None] = surface
+         self.internal_client: Final[KanbanApiClient | None] = internal_client
+         self.settings: Final[McpSettings] = settings or McpSettings()
++        if not self.settings.auth_enabled and is_production_mode(self.settings):
++            msg = "auth_enabled=False is forbidden in production deployment modes"
++            raise ValueError(msg)
+         self.cache: Final[IntrospectionCache] = cache if cache is not None else get_default_cache()
+         self._jwks_cache: JwksKeyCache | None = None
+ 
+@@ -585,6 +588,15 @@ class McpAuthMiddleware:
+             await self.app(scope, receive, send)
+             return
+ 
++        # Unconditionally strip spoofable internal auth headers before any bypass or exit path.
++        initial_headers = scope.get("headers")
++        if initial_headers:
++            scope["headers"] = [
++                (k, v)
++                for k, v in initial_headers
++                if k.lower() not in _UNTRUSTED_CLIENT_AUTH_HEADERS
++            ]
++
+         if not self.settings.auth_enabled:
+             await self.app(scope, receive, send)
+             return
+diff --git a/mcp/metadata.py b/mcp/metadata.py
+index 164e4ba62..ce0cb30d2 100644
+--- a/mcp/metadata.py
++++ b/mcp/metadata.py
+@@ -279,17 +279,13 @@ def is_trusted_proxy_scope(
+     raw_proxies = _resolve_raw_trusted_proxies(trusted_proxies, settings)
+     if not raw_proxies:
+         return False
+-    if raw_proxies == "*":
+-        return True
+ 
+-    for token in raw_proxies.split(","):
+-        cand = token.strip()
+-        if not cand:
+-            continue
+-        with contextlib.suppress(ValueError):
+-            if peer_ip in ipaddress.ip_network(cand, strict=False):
+-                return True
+-    return False
++    from kanban.security.client_ip import _is_trusted, _parse_trusted_networks  # noqa: PLC0415
++
++    trusted_nets = _parse_trusted_networks(raw_proxies)
++    if not trusted_nets:
++        return False
++    return _is_trusted(peer_ip, trusted_nets)
+ 
+ 
+ def _get_request_settings(request: Request | None) -> object | None:
+@@ -462,6 +458,9 @@ def _extract_rightmost_forwarded_value(
+     if not tokens or len(tokens) > _MAX_FORWARDED_HOPS:
+         msg = f"Invalid {header_name} hop list"
+         raise UntrustedHostError(msg, status_code=400, error_code=error_code)
++    if len({tok.lower() for tok in tokens}) > 1:
++        msg = f"Conflicting multiple values in {header_name} header"
++        raise UntrustedHostError(msg, status_code=400, error_code=error_code)
+     return tokens[-1]
+ 
+ 
+diff --git a/mcp/protocol.py b/mcp/protocol.py
+index 0a7062126..f3c9c10a3 100644
+--- a/mcp/protocol.py
++++ b/mcp/protocol.py
+@@ -39,6 +39,7 @@ from mcp.context import (
+ )
+ from mcp.errors import KbMcpError, McpErrorCode, build_cross_scope_taint_error
+ from mcp.help import build_help
++from mcp.metadata import is_production_mode
+ from mcp.registry import Surface, ToolSpec
+ from mcp.yaml_out import dump_yaml
+ 
+@@ -962,6 +963,9 @@ class McpProtocolHandler:
+         self.registry: Final[ToolRegistry] = registry
+         self.session_store: Final[SessionStore] = session_store
+         self.settings: Final[McpSettings] = settings
++        if not self.settings.auth_enabled and is_production_mode(self.settings):
++            msg = "auth_enabled=False is forbidden in production deployment modes"
++            raise ValueError(msg)
+         self.internal_client: Final[KanbanApiClient | None] = internal_client
+         self._fallback_rate_limit_hmac_key: bytes | None = None
+ 
+@@ -1291,7 +1295,11 @@ class McpProtocolHandler:
+             )
+ 
+         if mutate_store and isinstance(self.session_store, InMemorySessionStore):
+-            principal_key = self._resolve_initialize_principal_key(request, current_token_sha256)
++            principal_key = self._resolve_initialize_principal_key(
++                request,
++                current_token_sha256,
++                trusted_proxies=self.settings.trusted_proxies,
++            )
+             activated = self.session_store.get_session(session_id, principal_key=principal_key)
+             if activated is None:
+                 return (
+@@ -1374,7 +1382,7 @@ class McpProtocolHandler:
+                     and 1 <= raw_ctx_aal <= 3  # noqa: PLR2004
+                 ):
+                     aal_level = raw_ctx_aal
+-            elif not self.settings.auth_enabled:
++            elif not self.settings.auth_enabled and not is_production_mode(self.settings):
+                 if caller_scopes is None and "x-kb-scopes" in request.headers:
+                     caller_scopes = frozenset(
+                         s.strip() for s in request.headers["x-kb-scopes"].split(",") if s.strip()
+@@ -1401,7 +1409,9 @@ class McpProtocolHandler:
+             key_id = (
+                 (current_token_sha256.hex() if current_token_sha256 else None)
+                 or session_id
+-                or (request.client.host if request.client else "unknown")
++                or self._resolve_client_ip_for_request(
++                    request, trusted_proxies=self.settings.trusted_proxies
++                )
+             )
+             rl_err = await self._enforce_rate_limit(request, MCP_TOOLS_CALL_RATE_LIMIT, key_id)
+             if rl_err is not None:
+@@ -1500,9 +1510,33 @@ class McpProtocolHandler:
+             return Response("Session not found", status_code=404)
+         return Response(status_code=204)
+ 
++    @staticmethod
++    def _resolve_client_ip_for_request(
++        request: Request, *, trusted_proxies: str | None = None
++    ) -> str:
++        """Resolve spoof-resistant client IP via shared trusted-proxy XFF right-to-left walk."""
++        from kanban.security.client_ip import resolve_client_ip  # noqa: PLC0415
++
++        raw_proxies = trusted_proxies
++        if raw_proxies is None:
++            raw_proxies = (
++                os.environ.get("KB_TRUSTED_PROXIES")
++                or os.environ.get("KANBAN_TRUSTED_PROXIES")
++                or ""
++            )
++        scope = getattr(request, "scope", None)
++        if isinstance(scope, dict):
++            return resolve_client_ip(scope, trusted_proxies=raw_proxies, bucket_ipv6=False)
++        if request.client and request.client.host:
++            return request.client.host
++        return "unknown"
++
+     @staticmethod
+     def _resolve_initialize_principal_key(
+-        request: Request, token_sha256: bytes | None
++        request: Request,
++        token_sha256: bytes | None,
++        *,
++        trusted_proxies: str | None = None,
+     ) -> str | None:
+         """Compute stable caller principal/token/IP identifier for init throttling and quotas."""
+         mcp_auth = getattr(request.state, "mcp_auth", None)
+@@ -1511,8 +1545,11 @@ class McpProtocolHandler:
+             return f"principal:{auth_pid}"
+         if token_sha256 is not None:
+             return f"token:{token_sha256.hex()}"
+-        if request.client and request.client.host:
+-            return f"ip:{request.client.host}"
++        client_ip = McpProtocolHandler._resolve_client_ip_for_request(
++            request, trusted_proxies=trusted_proxies
++        )
++        if client_ip and client_ip != "unknown":
++            return f"ip:{client_ip}"
+         return None
+ 
+     @staticmethod
+@@ -1652,7 +1689,11 @@ class McpProtocolHandler:
+ 
+         principal_key: str | None = None
+         if request is not None:
+-            principal_key = self._resolve_initialize_principal_key(request, token_sha256)
++            principal_key = self._resolve_initialize_principal_key(
++                request,
++                token_sha256,
++                trusted_proxies=self.settings.trusted_proxies,
++            )
+             rl_init_err = await self._enforce_rate_limit(
+                 request,
+                 MCP_INITIALIZE_RATE_LIMIT,
+@@ -2225,16 +2266,43 @@ class McpProtocolHandler:
+                     }
+                 )
+ 
++            is_read_doc_only = bool(
++                self.surface == Surface.DOCS
++                and tool_name == "search"
++                and auth_context.allowed_tools is not None
++                and "read_doc" in auth_context.allowed_tools
++                and "search" not in auth_context.allowed_tools
++                and "search_knowledge" not in auth_context.allowed_tools
++            )
++            if is_read_doc_only:
++                arg_id = arguments.get("id")
++                arg_query = arguments.get("query")
++                if arg_query is not None or not isinstance(arg_id, str) or not arg_id.strip():
++                    err = KbMcpError(
++                        code=McpErrorCode.EPHEMERAL_TOOL_FORBIDDEN,
++                        message=(
++                            "read_doc-only ephemeral tokens cannot invoke search query "
++                            "or list modes"
++                        ),
++                        allowed_tools=allowed_tools,
++                    )
++                    return JSONResponse(
++                        {
++                            "jsonrpc": "2.0",
++                            "id": req_id,
++                            "result": {
++                                "content": [{"type": "text", "text": err.to_yaml()}],
++                                "isError": True,
++                            },
++                        }
++                    )
++
+             if self.internal_client is not None:
+                 introspect_tool = tool_name
+                 if self.surface == Surface.DOCS and tool_name == "search":
+                     if auth_context.allowed_tools and "search" in auth_context.allowed_tools:
+                         introspect_tool = "search"
+-                    elif (
+-                        auth_context.allowed_tools
+-                        and "read_doc" in auth_context.allowed_tools
+-                        and "search_knowledge" not in auth_context.allowed_tools
+-                    ):
++                    elif is_read_doc_only:
+                         introspect_tool = "read_doc"
+                     else:
+                         introspect_tool = "search_knowledge"
+diff --git a/mcp/settings.py b/mcp/settings.py
+index d44ac3894..1498a6794 100644
+--- a/mcp/settings.py
++++ b/mcp/settings.py
+@@ -4,9 +4,9 @@
+ from __future__ import annotations
+ 
+ from pathlib import Path  # noqa: TC003
+-from typing import Literal
++from typing import Literal, Self
+ 
+-from pydantic import Field
++from pydantic import Field, model_validator
+ from pydantic_settings import BaseSettings, SettingsConfigDict
+ 
+ __all__ = [
+@@ -20,6 +20,9 @@ class McpSettings(BaseSettings):
+     model_config = SettingsConfigDict(env_prefix="KB_MCP_", extra="ignore")
+ 
+     mode: Literal["mtls", "internal_hmac", "standalone_inprocess"] = "mtls"
++    deployment_mode: str | None = None
++    public_origin: str | None = None
++    trusted_proxies: str | None = None
+     kanban_api_base_url: str = "https://127.0.0.1:8443"
+     internal_ca_path: Path | None = None
+     client_cert_path: Path | None = None
+@@ -33,3 +36,14 @@ class McpSettings(BaseSettings):
+     response_body_limit_bytes: int = 8388608  # 8 MiB
+ 
+     auth_enabled: bool = True
++
++    @model_validator(mode="after")
++    def _reject_disabled_auth_in_production(self) -> Self:
++        """Fail closed when auth_enabled=False in any production deployment mode."""
++        if not self.auth_enabled:
++            from mcp.metadata import is_production_mode  # noqa: PLC0415
++
++            if is_production_mode(self):
++                msg = "auth_enabled=False is forbidden in production deployment modes"
++                raise ValueError(msg)
++        return self
+diff --git a/mcp/surfaces/docs/search.py b/mcp/surfaces/docs/search.py
+index 6e13d7415..d35011ed5 100644
+--- a/mcp/surfaces/docs/search.py
++++ b/mcp/surfaces/docs/search.py
+@@ -399,6 +399,32 @@ async def _read_doc_or_page(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+     return full_doc
+ 
+ 
++def _enforce_ephemeral_read_doc_restriction(
++    *,
++    identifier: object,
++    query: object,
++) -> None:
++    """Block search(query=...) and list modes for read_doc-only ephemeral callers."""
++    ctx = get_current_mcp_context()
++    if ctx is None:
++        return
++    auth_ctx = getattr(ctx, "auth_context", None)
++    token_kind = getattr(ctx, "token_kind", None) or getattr(auth_ctx, "token_kind", None)
++    if token_kind != "ephemeral":  # noqa: S105
++        return
++    allowed_tools = getattr(ctx, "allowed_tools", None)
++    if allowed_tools is None and auth_ctx is not None:
++        allowed_tools = getattr(auth_ctx, "allowed_tools", None)
++    if allowed_tools is None:
++        return
++    if "search" in allowed_tools or "search_knowledge" in allowed_tools:
++        return
++    if query is None and isinstance(identifier, str) and identifier.strip():
++        return
++    msg = "read_doc-only ephemeral tokens cannot invoke search query or list modes"
++    raise KbMcpError(McpErrorCode.EPHEMERAL_TOOL_FORBIDDEN, msg)
++
++
+ async def search_handler(  # noqa: C901, PLR0911, PLR0912, PLR0915
+     arguments: dict[str, Any],
+     *,
+@@ -408,6 +434,7 @@ async def search_handler(  # noqa: C901, PLR0911, PLR0912, PLR0915
+     """Execute unified search tool invocation."""
+     identifier = arguments.get("id")
+     query = arguments.get("query")
++    _enforce_ephemeral_read_doc_restriction(identifier=identifier, query=query)
+     raw_type = arguments.get("type", "ALL")
+     target_type = str(raw_type).strip().upper() if raw_type else "ALL"
+     if target_type not in ("ALL", "DOC", "STICKY"):
+diff --git a/mcp/tests/agent/test_sec_mcp_003.py b/mcp/tests/agent/test_sec_mcp_003.py
+index 627cad82a..09493673f 100644
+--- a/mcp/tests/agent/test_sec_mcp_003.py
++++ b/mcp/tests/agent/test_sec_mcp_003.py
+@@ -631,7 +631,7 @@ async def test_case_3_environment_and_mode_compatibility_parity(
+     assert app_proxy._is_trusted_proxy_peer(None) is False  # noqa: SLF001
+     assert app_proxy._is_trusted_proxy_peer({"client": ("testclient", 1)}) is False  # noqa: SLF001
+     monkeypatch.setenv("KB_TRUSTED_PROXIES", "*")
+-    assert app_proxy._is_trusted_proxy_peer({"client": ("198.51.100.1", 1)}) is True  # noqa: SLF001
++    assert app_proxy._is_trusted_proxy_peer({"client": ("198.51.100.1", 1)}) is False  # noqa: SLF001
+     monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
+     assert app_proxy._is_trusted_proxy_peer({"client": ("bad-ip", 1)}) is False  # noqa: SLF001
+     assert app_proxy._resolve_jwt_expected_origin(headers=None, scope=None).startswith(  # noqa: SLF001
+diff --git a/mcp/tests/test_docs_kan18_coverage.py b/mcp/tests/test_docs_kan18_coverage.py
+index 42ef7fd4c..5566523fa 100644
+--- a/mcp/tests/test_docs_kan18_coverage.py
++++ b/mcp/tests/test_docs_kan18_coverage.py
+@@ -199,17 +199,25 @@ async def test_protocol_ephemeral_tool_mapping_and_errors() -> None:
+         )
+     )
+ 
+-    auth_read_doc = McpAuthContext(
+-        token="kb_eph_read_doc_token",  # noqa: S106
++    auth_search = McpAuthContext(
++        token="kb_eph_search_token",  # noqa: S106
+         token_sha256=b"1",
+         surface=Surface.DOCS,
+-        scopes=frozenset(),
++        scopes=frozenset({"docs:read"}),
++        token_kind="ephemeral",  # noqa: S106
++        allowed_tools=frozenset(["search_knowledge"]),
++    )
++    auth_read_doc_only = McpAuthContext(
++        token="kb_eph_read_doc_token",  # noqa: S106
++        token_sha256=b"2",
++        surface=Surface.DOCS,
++        scopes=frozenset({"docs:read"}),
+         token_kind="ephemeral",  # noqa: S106
+         allowed_tools=frozenset(["read_doc"]),
+     )
+ 
+     async def mock_introspect_ok(_req: httpx.Request) -> httpx.Response:
+-        return httpx.Response(200, json={"active": True, "token": "kb_eph_read_doc_token"})
++        return httpx.Response(200, json={"active": True, "token": "kb_eph_search_token"})
+ 
+     handler = McpProtocolHandler(
+         surface=Surface.DOCS,
+@@ -221,12 +229,22 @@ async def test_protocol_ephemeral_tool_mapping_and_errors() -> None:
+         ),
+     )
+ 
+-    # 1. Ephemeral read_doc tool mapping
++    # 1. Ephemeral read_doc-only token MUST be blocked from unified search (KAN-969)
++    res_rd = await handler._dispatch_method(  # noqa: SLF001
++        "tools/call",
++        req_id=0,
++        params={"name": "search", "arguments": {}},
++        auth_context=auth_read_doc_only,
++    )
++    assert res_rd.status_code == 200
++    assert "EPHEMERAL_TOOL_FORBIDDEN" in bytes(res_rd.body).decode()
++
++    # 1b. Ephemeral search_knowledge tool mapping
+     res = await handler._dispatch_method(  # noqa: SLF001
+         "tools/call",
+         req_id=1,
+         params={"name": "search", "arguments": {}},
+-        auth_context=auth_read_doc,
++        auth_context=auth_search,
+     )
+     assert res.status_code == 200
+ 
+@@ -246,7 +264,7 @@ async def test_protocol_ephemeral_tool_mapping_and_errors() -> None:
+         "tools/call",
+         req_id=2,
+         params={"name": "search", "arguments": {}},
+-        auth_context=auth_read_doc,
++        auth_context=auth_search,
+     )
+     assert res_err.status_code == 200
+     assert "UPSTREAM_UNAVAILABLE" in bytes(res_err.body).decode()
+@@ -266,7 +284,7 @@ async def test_protocol_ephemeral_tool_mapping_and_errors() -> None:
+         "tools/call",
+         req_id=3,
+         params={"name": "search", "arguments": {}},
+-        auth_context=auth_read_doc,
++        auth_context=auth_search,
+     )
+     assert res_exp.status_code == 200
+     assert "TOKEN_EXPIRED_OR_REVOKED" in bytes(res_exp.body).decode()
+@@ -286,7 +304,7 @@ async def test_protocol_ephemeral_tool_mapping_and_errors() -> None:
+         "tools/call",
+         req_id=4,
+         params={"name": "search", "arguments": {}},
+-        auth_context=auth_read_doc,
++        auth_context=auth_search,
+     )
+     assert res_unk.status_code == 200
+     assert "UNAUTHENTICATED" in bytes(res_unk.body).decode()
+@@ -306,7 +324,7 @@ async def test_protocol_ephemeral_tool_mapping_and_errors() -> None:
+         "tools/call",
+         req_id=5,
+         params={"name": "search", "arguments": {}},
+-        auth_context=auth_read_doc,
++        auth_context=auth_search,
+     )
+     assert res_forbid.status_code == 200
+     assert "EPHEMERAL_TOOL_FORBIDDEN" in bytes(res_forbid.body).decode()
+diff --git a/mcp/tests/test_ephemeral_auth.py b/mcp/tests/test_ephemeral_auth.py
+index df737f451..1fd49d876 100644
+--- a/mcp/tests/test_ephemeral_auth.py
++++ b/mcp/tests/test_ephemeral_auth.py
+@@ -1046,8 +1046,8 @@ async def test_case_6_kan18_ephemeral_docs_tools_and_security(
+     )
+     await committed_db_session.commit()
+ 
+-    # Test direct introspection for each token on surface='docs'
+-    for tok, label in [(tok_search, "search"), (tok_sk, "search_knowledge"), (tok_rd, "read_doc")]:
++    # Test direct introspection for search-capable tokens on surface='docs'
++    for tok, label in [(tok_search, "search"), (tok_sk, "search_knowledge")]:
+         # Non-consuming check (tools/list)
+         res_list = await introspect_and_consume_ephemeral_token(
+             committed_db_session,
+@@ -1056,6 +1056,7 @@ async def test_case_6_kan18_ephemeral_docs_tools_and_security(
+             consume_call=False,
+         )
+         assert res_list.active is True, f"Failed on {label}"
++        assert res_list.scopes == ["docs:read"]
+         assert res_list.allowed_tools is not None
+         assert "search" in res_list.allowed_tools, f"search missing in allowed_tools for {label}"
+ 
+@@ -1068,6 +1069,7 @@ async def test_case_6_kan18_ephemeral_docs_tools_and_security(
+             tool_name="search",
+         )
+         assert res_call.active is True, f"Consume failed for {label}"
++        assert res_call.scopes == ["docs:read"]
+         assert res_call.calls_used == 1
+ 
+         # Attempting create or update MUST be blocked
+@@ -1091,6 +1093,36 @@ async def test_case_6_kan18_ephemeral_docs_tools_and_security(
+         assert res_update.active is False
+         assert res_update.reason == "EPHEMERAL_TOOL_FORBIDDEN"
+ 
++    # KAN-969: read_doc-only ephemeral token MUST NOT expand to unified 'search'
++    res_rd_list = await introspect_and_consume_ephemeral_token(
++        committed_db_session,
++        token=tok_rd,
++        surface="docs",
++        consume_call=False,
++    )
++    assert res_rd_list.active is True
++    assert res_rd_list.scopes == ["docs:read"]
++    assert res_rd_list.allowed_tools == ["read_doc"]
++    res_rd_search = await introspect_and_consume_ephemeral_token(
++        committed_db_session,
++        token=tok_rd,
++        surface="docs",
++        consume_call=True,
++        tool_name="search",
++    )
++    assert res_rd_search.active is False
++    assert res_rd_search.reason == "EPHEMERAL_TOOL_FORBIDDEN"
++    res_rd_direct = await introspect_and_consume_ephemeral_token(
++        committed_db_session,
++        token=tok_rd,
++        surface="docs",
++        consume_call=True,
++        tool_name="read_doc",
++    )
++    assert res_rd_direct.active is True
++    assert res_rd_direct.scopes == ["docs:read"]
++    assert res_rd_direct.calls_used == 1
++
+     # Test over HTTP via create_mcp_app with real introspect router
+     agent_reg, docs_reg, admin_reg = _build_test_registries()
+     settings = McpSettings(mode="standalone_inprocess", auth_enabled=True)
+diff --git a/mcp/tests/test_ephemeral_docs_scoping.py b/mcp/tests/test_ephemeral_docs_scoping.py
+new file mode 100644
+index 000000000..7298048bd
+--- /dev/null
++++ b/mcp/tests/test_ephemeral_docs_scoping.py
+@@ -0,0 +1,358 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression tests preventing read_doc -> search ephemeral token expansion (KAN-969)."""
++
++from __future__ import annotations
++
++import json
++from types import SimpleNamespace
++from typing import TYPE_CHECKING
++from unittest.mock import AsyncMock
++
++import httpx
++import pytest
++from sqlalchemy import text
++
++from kanban.security.ephemeral_mcp_tokens import (
++    SURFACE_ALLOWED_EPHEMERAL_TOOLS,
++    _compute_surface_tools,
++    introspect_and_consume_ephemeral_token,
++    mint_ephemeral_token,
++)
++from kanban.tests.security.helpers import (
++    add_role_binding,
++    create_agent,
++    create_project,
++    create_user,
++    create_workspace,
++    rebuild_era,
++)
++from kanban.tests.security.test_internal_route_isolation import seed_bound_execution
++from mcp.auth import McpAuthContext
++from mcp.context import reset_current_mcp_context, set_current_mcp_context
++from mcp.errors import KbMcpError, McpErrorCode
++from mcp.internal_client import KanbanApiClient
++from mcp.protocol import InMemorySessionStore, McpProtocolHandler
++from mcp.registry import Surface, ToolRegistry, ToolSpec
++from mcp.settings import McpSettings
++from mcp.surfaces.docs.search import search_handler
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++
++def test_surface_allowed_tools_keep_read_doc_without_expanding_to_search() -> None:
++    """_compute_surface_tools keeps read_doc scoped and never expands it into search."""
++    assert SURFACE_ALLOWED_EPHEMERAL_TOOLS["docs"] == frozenset(
++        {"search_knowledge", "read_doc", "search"}
++    )
++    assert _compute_surface_tools("docs", ["read_doc"]) == ["read_doc"]
++    assert _compute_surface_tools("docs", ["search_knowledge"]) == ["search", "search_knowledge"]
++    assert _compute_surface_tools("docs", ["search"]) == ["search"]
++    assert _compute_surface_tools("agent", ["search_tickets", "read_ticket"]) == [
++        "read_ticket",
++        "search_tickets",
++    ]
++
++
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_ephemeral_read_doc_token_cannot_consume_search_or_leak_cross_surface_scopes(
++    committed_db_session: AsyncSession,
++) -> None:
++    """Verify DB parity: read_doc-only token fails search (0 burn), allows read_doc."""
++    ws_id = await create_workspace(committed_db_session, name="WS-KAN969-Eph")
++    user_id = await create_user(
++        committed_db_session, ws_id, handle="@kan969-user", display_name="KAN969 User"
++    )
++    agent_id = await create_agent(committed_db_session, ws_id, display_name="kan969-agent")
++    proj_id = await create_project(
++        committed_db_session, ws_id, identifier="K969", name="KAN969 Docs", created_by_id=user_id
++    )
++    await add_role_binding(
++        committed_db_session, ws_id, user_id, role="WORKSPACE_ADMIN", scope_type="workspace"
++    )
++    exec_id = await seed_bound_execution(
++        committed_db_session,
++        ws_id=ws_id,
++        proj_id=proj_id,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++    )
++    await rebuild_era(committed_db_session, ws_id)
++    await committed_db_session.commit()
++
++    rec_rd, tok_rd = await mint_ephemeral_token(
++        committed_db_session,
++        workspace_id=ws_id,
++        execution_id=exec_id,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++        project_id=proj_id,
++        allowed_tools=["read_doc"],
++        ttl_seconds=60,
++        max_calls=5,
++    )
++    _rec_sk, tok_sk = await mint_ephemeral_token(
++        committed_db_session,
++        workspace_id=ws_id,
++        execution_id=exec_id,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++        project_id=proj_id,
++        allowed_tools=["search_knowledge"],
++        ttl_seconds=60,
++        max_calls=5,
++    )
++    _rec_agt, tok_agt = await mint_ephemeral_token(
++        committed_db_session,
++        workspace_id=ws_id,
++        execution_id=exec_id,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++        project_id=proj_id,
++        allowed_tools=["search_tickets"],
++        ttl_seconds=60,
++        max_calls=5,
++    )
++    await committed_db_session.commit()
++
++    # Non-consuming check on read_doc-only token: docs:read only, no 'search' expansion
++    rd_list = await introspect_and_consume_ephemeral_token(
++        committed_db_session, token=tok_rd, surface="docs", consume_call=False
++    )
++    assert rd_list.active is True
++    assert rd_list.scopes == ["docs:read"]
++    assert rd_list.allowed_tools == ["read_doc"]
++
++    # Consuming 'search' MUST fail closed WITHOUT burning call budget in PG
++    rd_search = await introspect_and_consume_ephemeral_token(
++        committed_db_session,
++        token=tok_rd,
++        surface="docs",
++        consume_call=True,
++        tool_name="search",
++    )
++    assert rd_search.active is False
++    assert rd_search.reason == "EPHEMERAL_TOOL_FORBIDDEN"
++
++    calls_used_after_denied = (
++        await committed_db_session.execute(
++            text("SELECT calls_used FROM mcp_ephemeral_tokens WHERE id = :id"),
++            {"id": rec_rd.id},
++        )
++    ).scalar_one()
++    assert calls_used_after_denied == 0
++
++    # Consuming 'read_doc' succeeds with docs:read scope and consumes exactly 1 call
++    rd_ok = await introspect_and_consume_ephemeral_token(
++        committed_db_session,
++        token=tok_rd,
++        surface="docs",
++        consume_call=True,
++        tool_name="read_doc",
++    )
++    assert rd_ok.active is True
++    assert rd_ok.scopes == ["docs:read"]
++    assert rd_ok.allowed_tools == ["read_doc"]
++    assert rd_ok.calls_used == 1
++
++    # search_knowledge token on docs returns ONLY ["docs:read"]
++    sk_list = await introspect_and_consume_ephemeral_token(
++        committed_db_session, token=tok_sk, surface="docs", consume_call=False
++    )
++    assert sk_list.active is True
++    assert sk_list.scopes == ["docs:read"]
++    assert sk_list.allowed_tools == ["search", "search_knowledge"]
++
++    sk_call = await introspect_and_consume_ephemeral_token(
++        committed_db_session, token=tok_sk, surface="docs", consume_call=True, tool_name="search"
++    )
++    assert sk_call.active is True
++    assert sk_call.scopes == ["docs:read"]
++
++    # agent token on agent returns ONLY ["agent:read"]
++    agt_list = await introspect_and_consume_ephemeral_token(
++        committed_db_session, token=tok_agt, surface="agent", consume_call=False
++    )
++    assert agt_list.active is True
++    assert agt_list.scopes == ["agent:read"]
++
++    agt_call = await introspect_and_consume_ephemeral_token(
++        committed_db_session,
++        token=tok_agt,
++        surface="agent",
++        consume_call=True,
++        tool_name="search_tickets",
++    )
++    assert agt_call.active is True
++    assert agt_call.scopes == ["agent:read"]
++
++
++@pytest.mark.asyncio
++async def test_protocol_and_search_handler_allow_id_read_and_block_query_and_list() -> None:
++    """read_doc-only token reads by id via search(id=...) and blocks query/list with 0 burn."""
++    introspect_calls: list[dict[str, object]] = []
++
++    def _mock_introspect(req: httpx.Request) -> httpx.Response:
++        body = json.loads(req.content.decode("utf-8"))
++        introspect_calls.append(body)
++        return httpx.Response(200, json={"active": True})
++
++    reg = ToolRegistry(Surface.DOCS)
++    reg.register(
++        ToolSpec(
++            name="search",
++            description="Unified docs search",
++            input_schema={"type": "object"},
++            surface=Surface.DOCS,
++            handler=AsyncMock(return_value={"title": "Architecture"}),
++        )
++    )
++    reg.freeze()
++
++    client = KanbanApiClient(
++        McpSettings(mode="standalone_inprocess", auth_enabled=True),
++        transport=httpx.MockTransport(_mock_introspect),
++    )
++    handler = McpProtocolHandler(
++        Surface.DOCS,
++        reg,
++        InMemorySessionStore(),
++        McpSettings(mode="standalone_inprocess", auth_enabled=True),
++        internal_client=client,
++    )
++
++    read_doc_auth = McpAuthContext(
++        token="kb_agt_eph_readdoc",  # noqa: S106
++        token_sha256=b"1" * 32,
++        surface=Surface.DOCS,
++        scopes=frozenset({"docs:read"}),
++        token_kind="ephemeral",  # noqa: S106
++        allowed_tools=frozenset({"read_doc"}),
++    )
++
++    # tools/list exposes search so read_doc-only clients can invoke search(id=...)
++    list_resp = await handler._dispatch_method("tools/list", 1, {}, auth_context=read_doc_auth)  # noqa: SLF001
++    assert b'"search"' in bytes(list_resp.body)
++
++    # Blocked modes return EPHEMERAL_TOOL_FORBIDDEN with ZERO introspect calls (0 burn)
++    for args in (
++        {"query": "secret"},
++        {},
++        {"project": "KAN"},
++        {"id": "   "},
++        {"id": "docs/arch", "query": "secret"},
++    ):
++        call_resp = await handler._dispatch_method(  # noqa: SLF001
++            "tools/call", 2, {"name": "search", "arguments": args}, auth_context=read_doc_auth
++        )
++        assert b"EPHEMERAL_TOOL_FORBIDDEN" in bytes(call_resp.body)
++    assert introspect_calls == []
++
++    # Positive single-doc read routes end-to-end with introspect_tool='read_doc'
++    ok_resp = await handler._dispatch_method(  # noqa: SLF001
++        "tools/call",
++        3,
++        {"name": "search", "arguments": {"id": "docs/arch"}},
++        auth_context=read_doc_auth,
++    )
++    assert b"Architecture" in bytes(ok_resp.body)
++    assert len(introspect_calls) == 1
++    assert introspect_calls[0]["tool_name"] == "read_doc"
++    assert introspect_calls[0]["consume_call"] is True
++
++    # Direct search_handler defense-in-depth guard lives in the next test
++
++
++@pytest.mark.asyncio
++async def test_search_handler_read_doc_defense_in_depth() -> None:
++    """Direct search_handler allows help/id-read and blocks query/list for read_doc-only ctx."""
++    read_doc_auth = McpAuthContext(
++        token="kb_agt_eph_readdoc",  # noqa: S106
++        token_sha256=b"1" * 32,
++        surface=Surface.DOCS,
++        scopes=frozenset({"docs:read"}),
++        token_kind="ephemeral",  # noqa: S106
++        allowed_tools=frozenset({"read_doc"}),
++    )
++    mock_client = KanbanApiClient(
++        McpSettings(mode="standalone_inprocess", auth_enabled=False),
++        transport=httpx.MockTransport(
++            lambda _req: httpx.Response(200, json={"id": "d1", "title": "Doc 1"})
++        ),
++    )
++    ctx_read_doc = SimpleNamespace(
++        token_kind="ephemeral",  # noqa: S106
++        allowed_tools=frozenset({"read_doc"}),
++        auth_context=read_doc_auth,
++        subject_token=None,
++        session_id=None,
++        connection_scope=None,
++    )
++    tok = set_current_mcp_context(ctx_read_doc)  # type: ignore[arg-type]
++    try:
++        help_res = await search_handler({"id": "help"}, client=mock_client)
++        assert help_res["tool"] == "search"
++
++        read_res = await search_handler({"id": "docs/arch"}, client=mock_client)
++        assert read_res["title"] == "Doc 1"
++
++        for blocked_args in (
++            {"query": "secret"},
++            {},
++            {"project": "KAN"},
++            {"id": "docs/a", "query": "x"},
++        ):
++            with pytest.raises(KbMcpError) as exc_info:
++                await search_handler(blocked_args, client=mock_client)
++            assert exc_info.value.code == McpErrorCode.EPHEMERAL_TOOL_FORBIDDEN
++    finally:
++        reset_current_mcp_context(tok)
++
++    # Ephemeral context with allowed_tools=None is unrestricted by this guard
++    ctx_none = SimpleNamespace(
++        token_kind="ephemeral",  # noqa: S106
++        allowed_tools=None,
++        auth_context=None,
++        subject_token=None,
++        session_id=None,
++        connection_scope=None,
++    )
++    tok2 = set_current_mcp_context(ctx_none)  # type: ignore[arg-type]
++    try:
++        help_res2 = await search_handler({"id": "help"}, client=mock_client)
++        assert help_res2["tool"] == "search"
++    finally:
++        reset_current_mcp_context(tok2)
++
++    # Non-ephemeral context is unaffected
++    ctx_key = SimpleNamespace(
++        token_kind="api_key",  # noqa: S106
++        allowed_tools=frozenset({"read_doc"}),
++        subject_token=None,
++        session_id=None,
++        connection_scope=None,
++    )
++    tok3 = set_current_mcp_context(ctx_key)  # type: ignore[arg-type]
++    try:
++        help_res3 = await search_handler({"id": "help"}, client=mock_client)
++        assert help_res3["tool"] == "search"
++    finally:
++        reset_current_mcp_context(tok3)
++
++    # Ephemeral context with search_knowledge is permitted to run query mode
++    ctx_sk = SimpleNamespace(
++        token_kind="ephemeral",  # noqa: S106
++        allowed_tools=frozenset({"search_knowledge"}),
++        auth_context=None,
++        subject_token=None,
++        session_id=None,
++        connection_scope=None,
++    )
++    tok4 = set_current_mcp_context(ctx_sk)  # type: ignore[arg-type]
++    try:
++        q_res = await search_handler({"query": "architecture"}, client=mock_client)
++        assert q_res["mode"] == "lexical"
++    finally:
++        reset_current_mcp_context(tok4)
+diff --git a/mcp/tests/test_metadata.py b/mcp/tests/test_metadata.py
+index 358d0d8ca..85ad07638 100644
+--- a/mcp/tests/test_metadata.py
++++ b/mcp/tests/test_metadata.py
+@@ -12,6 +12,7 @@ from starlette.requests import Request
+ 
+ from mcp.app import create_mcp_app
+ from mcp.metadata import (
++    UntrustedHostError,
+     build_protected_resource_metadata,
+     resolve_public_base_url,
+ )
+@@ -117,10 +118,11 @@ def test_resolve_public_base_url_variations(monkeypatch: pytest.MonkeyPatch) ->
+     assert resolve_public_base_url() == "https://proxy.example.com"
+     monkeypatch.delenv("KANBAN_PUBLIC_ORIGIN", raising=False)
+ 
+-    # 2. X-Forwarded-Proto and X-Forwarded-Host from trusted proxy with allowlisted host (rightmost)
++    # 2. X-Forwarded-Proto and X-Forwarded-Host from trusted proxy with allowlisted host
++    # Conflicting multi-value XFH/XFP must be rejected (KAN-969).
+     monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
+     monkeypatch.setenv("KB_ALLOWED_HOSTS", "k.hackedyour.info")
+-    req_fwd = Request(
++    req_fwd_conflict = Request(
+         {
+             "type": "http",
+             "method": "GET",
+@@ -134,6 +136,23 @@ def test_resolve_public_base_url_variations(monkeypatch: pytest.MonkeyPatch) ->
+             ],
+         }
+     )
++    with pytest.raises(UntrustedHostError) as exc_conflict:
++        resolve_public_base_url(req_fwd_conflict)
++    assert exc_conflict.value.status_code == 400
++    req_fwd = Request(
++        {
++            "type": "http",
++            "method": "GET",
++            "scheme": "http",
++            "client": ("127.0.0.1", 50000),
++            "server": ("127.0.0.1", 8080),
++            "path": "/",
++            "headers": [
++                (b"x-forwarded-proto", b"https, https"),
++                (b"x-forwarded-host", b"k.hackedyour.info"),
++            ],
++        }
++    )
+     assert resolve_public_base_url(req_fwd) == "https://k.hackedyour.info"
+     monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
+ 
+diff --git a/mcp/tests/test_proxy_and_auth_guards.py b/mcp/tests/test_proxy_and_auth_guards.py
+new file mode 100644
+index 000000000..c8cf34c30
+--- /dev/null
++++ b/mcp/tests/test_proxy_and_auth_guards.py
+@@ -0,0 +1,253 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Proxy trust, unconditional header stripping, and prod auth guards (KAN-969)."""
++
++from __future__ import annotations
++
++from typing import Any
++
++import httpx
++import pytest
++from starlette.applications import Starlette
++from starlette.requests import Request
++from starlette.responses import JSONResponse
++from starlette.routing import Route
++
++from kanban.security.client_ip import resolve_client_ip
++from mcp.auth import McpAuthMiddleware
++from mcp.metadata import UntrustedHostError, is_trusted_proxy_scope, resolve_public_base_url
++from mcp.protocol import InMemorySessionStore, McpProtocolHandler
++from mcp.registry import Surface, ToolRegistry
++from mcp.settings import McpSettings
++
++
++async def _echo_headers(request: Request) -> JSONResponse:
++    return JSONResponse({k.lower(): v for k, v in request.headers.items()})
++
++
++@pytest.mark.asyncio
++async def test_untrusted_auth_headers_stripped_before_noauth_and_surface_none() -> None:
++    """Strip x-kb-subject-token, x-kb-aal-level, and x-kb-scopes on every exit path."""
++    inner = Starlette(
++        routes=[
++            Route("/mcp/admin", _echo_headers, methods=["GET", "POST"]),
++            Route("/.well-known/oauth-protected-resource", _echo_headers, methods=["GET"]),
++            Route("/health", _echo_headers, methods=["GET"]),
++        ]
++    )
++    spoofed = {
++        "X-KB-Subject-Token": "spoofed_token",
++        "X-KB-AAL-Level": "2",
++        "X-KB-Scopes": "admin:destructive",
++        "X-Custom-Ok": "keep-me",
++    }
++
++    # 1. auth_enabled=False path (non-prod)
++    app_noauth = McpAuthMiddleware(
++        inner,
++        settings=McpSettings(mode="standalone_inprocess", auth_enabled=False),
++    )
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app_noauth), base_url="http://test"
++    ) as client:
++        r = await client.get("/mcp/admin", headers=spoofed)
++        assert r.status_code == 200
++        hdrs = r.json()
++        assert "x-kb-subject-token" not in hdrs
++        assert "x-kb-aal-level" not in hdrs
++        assert "x-kb-scopes" not in hdrs
++        assert hdrs["x-custom-ok"] == "keep-me"
++
++    # 2. surface is None paths (auth_enabled=True)
++    app_auth = McpAuthMiddleware(
++        inner,
++        settings=McpSettings(mode="standalone_inprocess", auth_enabled=True),
++    )
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app_auth), base_url="http://test"
++    ) as client:
++        for path in ("/.well-known/oauth-protected-resource", "/health"):
++            r = await client.get(path, headers=spoofed)
++            assert r.status_code == 200
++            hdrs = r.json()
++            assert "x-kb-subject-token" not in hdrs
++            assert "x-kb-aal-level" not in hdrs
++            assert "x-kb-scopes" not in hdrs
++            assert hdrs["x-custom-ok"] == "keep-me"
++
++
++@pytest.mark.parametrize(
++    "prod_mode",
++    ["production", "prod", "production_multi_container", "multi_container"],
++)
++def test_auth_disabled_fails_closed_in_all_prod_modes(
++    prod_mode: str,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """McpSettings, McpAuthMiddleware, and McpProtocolHandler refuse auth_enabled=False in prod."""
++    with pytest.raises(ValueError, match="auth_enabled=False"):
++        McpSettings(deployment_mode=prod_mode, auth_enabled=False)
++
++    # Pre-construct in non-prod test mode, then flip env var to prod mode
++    monkeypatch.delenv("KB_DEPLOYMENT_MODE", raising=False)
++    pre_built = McpSettings(mode="standalone_inprocess", auth_enabled=False)
++    monkeypatch.setenv("KB_DEPLOYMENT_MODE", prod_mode)
++
++    with pytest.raises(ValueError, match="auth_enabled=False"):
++        McpSettings(auth_enabled=False)
++
++    dummy_app: Any = Starlette()
++    with pytest.raises(ValueError, match="auth_enabled=False"):
++        McpAuthMiddleware(dummy_app, settings=pre_built)
++
++    reg = ToolRegistry(Surface.ADMIN)
++    reg.freeze()
++    with pytest.raises(ValueError, match="auth_enabled=False"):
++        McpProtocolHandler(Surface.ADMIN, reg, InMemorySessionStore(), pre_built)
++
++
++def test_trusted_proxies_rejects_wildcards_and_zero_prefix_cidrs() -> None:
++    """is_trusted_proxy_scope reuses strict client_ip CIDR parsing."""
++    scope_v4: dict[str, Any] = {"client": ("10.2.3.4", 12345)}
++    scope_v6: dict[str, Any] = {"client": ("2001:db8::1", 12345)}
++
++    for bad_proxy in ("*", "0.0.0.0/0", "::/0"):
++        assert is_trusted_proxy_scope(scope_v4, trusted_proxies=bad_proxy) is False
++        assert is_trusted_proxy_scope(scope_v6, trusted_proxies=bad_proxy) is False
++
++    # Wildcard ignored while valid CIDR still applies
++    mixed = "*, 0.0.0.0/0, 10.0.0.0/8"
++    assert is_trusted_proxy_scope(scope_v4, trusted_proxies=mixed) is True
++    assert (
++        is_trusted_proxy_scope({"client": ("192.168.1.5", 12345)}, trusted_proxies=mixed) is False
++    )
++
++
++def test_public_origin_preferred_and_conflicting_forwarded_headers_rejected(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """KB_PUBLIC_ORIGIN wins in prod; conflicting XFH/XFP raise UntrustedHostError(400)."""
++    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "production")
++    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "https://kanban.prod.example")
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "10.0.0.0/8")
++
++    spoofed_req = Request(
++        {
++            "type": "http",
++            "method": "GET",
++            "scheme": "http",
++            "client": ("10.0.0.2", 4444),
++            "path": "/.well-known/oauth-protected-resource",
++            "headers": [
++                (b"host", b"evil.example"),
++                (b"x-forwarded-host", b"evil.example"),
++                (b"x-forwarded-proto", b"http"),
++            ],
++        }
++    )
++    assert resolve_public_base_url(spoofed_req) == "https://kanban.prod.example"
++
++    # Without KB_PUBLIC_ORIGIN, conflicting multi-value XFH or XFP fail closed with 400
++    monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
++    monkeypatch.setenv("KB_ALLOWED_HOSTS", "api.prod.example")
++
++    req_xfh_conflict = Request(
++        {
++            "type": "http",
++            "method": "GET",
++            "scheme": "https",
++            "client": ("10.0.0.2", 4444),
++            "path": "/",
++            "headers": [
++                (b"host", b"internal:8000"),
++                (b"x-forwarded-host", b"evil.example, api.prod.example"),
++                (b"x-forwarded-proto", b"https"),
++            ],
++        }
++    )
++    with pytest.raises(UntrustedHostError) as exc_xfh:
++        resolve_public_base_url(req_xfh_conflict)
++    assert exc_xfh.value.status_code == 400
++
++    req_xfp_conflict = Request(
++        {
++            "type": "http",
++            "method": "GET",
++            "scheme": "https",
++            "client": ("10.0.0.2", 4444),
++            "path": "/",
++            "headers": [
++                (b"host", b"internal:8000"),
++                (b"x-forwarded-host", b"api.prod.example"),
++                (b"x-forwarded-proto", b"http"),
++                (b"x-forwarded-proto", b"https"),
++            ],
++        }
++    )
++    with pytest.raises(UntrustedHostError) as exc_xfp:
++        resolve_public_base_url(req_xfp_conflict)
++    assert exc_xfp.value.status_code == 400
++
++
++def test_right_to_left_xff_client_ip_behind_trusted_proxies(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Protocol client IP resolution walks XFF right-to-left only from trusted proxies."""
++    monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
++    monkeypatch.delenv("KANBAN_TRUSTED_PROXIES", raising=False)
++
++    # Positive: trusted proxy chain (10.0.0.2 -> 10.0.0.3), spoofed leftmost ignored
++    trusted_req = Request(
++        {
++            "type": "http",
++            "method": "POST",
++            "scheme": "https",
++            "client": ("10.0.0.2", 51000),
++            "path": "/mcp/agent",
++            "headers": [
++                (b"x-forwarded-for", b"198.51.100.99, 203.0.113.42, 10.0.0.3"),
++            ],
++        }
++    )
++    assert (
++        resolve_client_ip(trusted_req.scope, trusted_proxies="10.0.0.0/8", bucket_ipv6=False)
++        == "203.0.113.42"
++    )
++    assert (
++        McpProtocolHandler._resolve_initialize_principal_key(  # noqa: SLF001
++            trusted_req, None, trusted_proxies="10.0.0.0/8"
++        )
++        == "ip:203.0.113.42"
++    )
++
++    # Negative: untrusted direct peer cannot spoof X-Forwarded-For
++    untrusted_req = Request(
++        {
++            "type": "http",
++            "method": "POST",
++            "scheme": "https",
++            "client": ("198.51.100.7", 51000),
++            "path": "/mcp/agent",
++            "headers": [
++                (b"x-forwarded-for", b"203.0.113.42"),
++            ],
++        }
++    )
++    assert (
++        McpProtocolHandler._resolve_initialize_principal_key(  # noqa: SLF001
++            untrusted_req, None, trusted_proxies="10.0.0.0/8"
++        )
++        == "ip:198.51.100.7"
++    )
++
++    # Negative: wildcard or /0 trusted_proxies ignored, returns direct peer IP
++    assert (
++        McpProtocolHandler._resolve_client_ip_for_request(  # noqa: SLF001
++            untrusted_req, trusted_proxies="*, 0.0.0.0/0"
++        )
++        == "198.51.100.7"
++    )
++
++    # Fallback: missing client scope returns unknown (and None principal key)
++    no_client_req = Request({"type": "http", "method": "POST", "path": "/mcp/agent", "headers": []})
++    assert McpProtocolHandler._resolve_initialize_principal_key(no_client_req, None) is None  # noqa: SLF001
+diff --git a/mcp/tests/test_sec_mcp_010.py b/mcp/tests/test_sec_mcp_010.py
+index 649e6bdd7..3faf8d970 100644
+--- a/mcp/tests/test_sec_mcp_010.py
++++ b/mcp/tests/test_sec_mcp_010.py
+@@ -85,7 +85,7 @@ def _build_auth_app(
+     mock_transport = httpx.MockTransport(lambda _: httpx.Response(200, json={"active": False}))
+     internal_client = KanbanApiClient(eff_settings, transport=mock_transport)
+     inner_app = create_mcp_app(
+-        McpSettings(mode=eff_settings.mode, auth_enabled=False),
++        eff_settings,
+         internal_client=internal_client,
+     )
+     return McpAuthMiddleware(
+@@ -312,17 +312,42 @@ async def test_case_2_host_and_xfh_reflection_blocked_across_untrusted_peers(
+     with pytest.raises(UntrustedHostError):
+         resolve_public_base_url(req_rightmost_evil)
+ 
+-    # Rightmost allowlisted proxy-appended value wins over attacker-prepended leftmost entry
+-    req_rightmost_ok = _make_request(
++    # Conflicting multi-value XFH / XFP headers are rejected fail-closed (KAN-969)
++    req_conflict_xfh = _make_request(
+         client=("127.0.0.1", 50000),
+         headers=[
+             (b"host", b"localhost:8000"),
+             (b"x-forwarded-host", b"evil.attacker.com"),
+             (b"x-forwarded-host", b"api.example.com"),
++            (b"x-forwarded-proto", b"https"),
++        ],
++    )
++    with pytest.raises(UntrustedHostError) as exc_conflict_xfh:
++        resolve_public_base_url(req_conflict_xfh)
++    assert exc_conflict_xfh.value.status_code == 400
++
++    req_conflict_xfp = _make_request(
++        client=("127.0.0.1", 50000),
++        headers=[
++            (b"host", b"localhost:8000"),
++            (b"x-forwarded-host", b"api.example.com"),
+             (b"x-forwarded-proto", b"http, https"),
+         ],
+     )
+-    assert resolve_public_base_url(req_rightmost_ok) == "https://api.example.com"
++    with pytest.raises(UntrustedHostError) as exc_conflict_xfp:
++        resolve_public_base_url(req_conflict_xfp)
++    assert exc_conflict_xfp.value.status_code == 400
++
++    # Consistent repeated forwarded header values remain accepted
++    req_consistent_xfh = _make_request(
++        client=("127.0.0.1", 50000),
++        headers=[
++            (b"host", b"localhost:8000"),
++            (b"x-forwarded-host", b"api.example.com, API.EXAMPLE.COM"),
++            (b"x-forwarded-proto", b"https, https"),
++        ],
++    )
++    assert resolve_public_base_url(req_consistent_xfh) == "https://api.example.com"
+ 
+     # _resolve_jwt_expected_origin never accepts evil.attacker.com (trusted or untrusted peer)
+     assert (
+@@ -576,7 +601,11 @@ async def test_case_4_boundary_limits_and_header_smuggling(
+     assert is_trusted_proxy_scope({"client": ()}) is False
+     assert is_trusted_proxy_scope({"client": ("", 1)}) is False
+     assert is_trusted_proxy_scope({"client": ("::ffff:127.0.0.1", 1)}) is True
+-    assert is_trusted_proxy_scope({"client": ("127.0.0.1", 1)}, trusted_proxies="*") is True
++    assert is_trusted_proxy_scope({"client": ("127.0.0.1", 1)}, trusted_proxies="*") is False
++    assert (
++        is_trusted_proxy_scope({"client": ("127.0.0.1", 1)}, trusted_proxies="0.0.0.0/0") is False
++    )
++    assert is_trusted_proxy_scope({"client": ("::1", 1)}, trusted_proxies="::/0") is False
+     assert is_trusted_proxy_scope({"client": ("127.0.0.1", 1)}, trusted_proxies="") is False
+     assert is_trusted_proxy_scope({"client": ("127.0.0.1", 1)}, trusted_proxies="bad") is False
+     assert _parse_metadata_path("/.well-known/oauth-protected-resource/mcp") == (

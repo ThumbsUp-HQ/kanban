@@ -199,17 +199,25 @@ async def test_protocol_ephemeral_tool_mapping_and_errors() -> None:
         )
     )
 
-    auth_read_doc = McpAuthContext(
-        token="kb_eph_read_doc_token",  # noqa: S106
+    auth_search = McpAuthContext(
+        token="kb_eph_search_token",  # noqa: S106
         token_sha256=b"1",
         surface=Surface.DOCS,
-        scopes=frozenset(),
+        scopes=frozenset({"docs:read"}),
+        token_kind="ephemeral",  # noqa: S106
+        allowed_tools=frozenset(["search_knowledge"]),
+    )
+    auth_read_doc_only = McpAuthContext(
+        token="kb_eph_read_doc_token",  # noqa: S106
+        token_sha256=b"2",
+        surface=Surface.DOCS,
+        scopes=frozenset({"docs:read"}),
         token_kind="ephemeral",  # noqa: S106
         allowed_tools=frozenset(["read_doc"]),
     )
 
     async def mock_introspect_ok(_req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"active": True, "token": "kb_eph_read_doc_token"})
+        return httpx.Response(200, json={"active": True, "token": "kb_eph_search_token"})
 
     handler = McpProtocolHandler(
         surface=Surface.DOCS,
@@ -221,12 +229,22 @@ async def test_protocol_ephemeral_tool_mapping_and_errors() -> None:
         ),
     )
 
-    # 1. Ephemeral read_doc tool mapping
+    # 1. Ephemeral read_doc-only token MUST be blocked from unified search (KAN-969)
+    res_rd = await handler._dispatch_method(  # noqa: SLF001
+        "tools/call",
+        req_id=0,
+        params={"name": "search", "arguments": {}},
+        auth_context=auth_read_doc_only,
+    )
+    assert res_rd.status_code == 200
+    assert "EPHEMERAL_TOOL_FORBIDDEN" in bytes(res_rd.body).decode()
+
+    # 1b. Ephemeral search_knowledge tool mapping
     res = await handler._dispatch_method(  # noqa: SLF001
         "tools/call",
         req_id=1,
         params={"name": "search", "arguments": {}},
-        auth_context=auth_read_doc,
+        auth_context=auth_search,
     )
     assert res.status_code == 200
 
@@ -246,7 +264,7 @@ async def test_protocol_ephemeral_tool_mapping_and_errors() -> None:
         "tools/call",
         req_id=2,
         params={"name": "search", "arguments": {}},
-        auth_context=auth_read_doc,
+        auth_context=auth_search,
     )
     assert res_err.status_code == 200
     assert "UPSTREAM_UNAVAILABLE" in bytes(res_err.body).decode()
@@ -266,7 +284,7 @@ async def test_protocol_ephemeral_tool_mapping_and_errors() -> None:
         "tools/call",
         req_id=3,
         params={"name": "search", "arguments": {}},
-        auth_context=auth_read_doc,
+        auth_context=auth_search,
     )
     assert res_exp.status_code == 200
     assert "TOKEN_EXPIRED_OR_REVOKED" in bytes(res_exp.body).decode()
@@ -286,7 +304,7 @@ async def test_protocol_ephemeral_tool_mapping_and_errors() -> None:
         "tools/call",
         req_id=4,
         params={"name": "search", "arguments": {}},
-        auth_context=auth_read_doc,
+        auth_context=auth_search,
     )
     assert res_unk.status_code == 200
     assert "UNAUTHENTICATED" in bytes(res_unk.body).decode()
@@ -306,7 +324,7 @@ async def test_protocol_ephemeral_tool_mapping_and_errors() -> None:
         "tools/call",
         req_id=5,
         params={"name": "search", "arguments": {}},
-        auth_context=auth_read_doc,
+        auth_context=auth_search,
     )
     assert res_forbid.status_code == 200
     assert "EPHEMERAL_TOOL_FORBIDDEN" in bytes(res_forbid.body).decode()

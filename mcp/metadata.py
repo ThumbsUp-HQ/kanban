@@ -279,17 +279,13 @@ def is_trusted_proxy_scope(
     raw_proxies = _resolve_raw_trusted_proxies(trusted_proxies, settings)
     if not raw_proxies:
         return False
-    if raw_proxies == "*":
-        return True
 
-    for token in raw_proxies.split(","):
-        cand = token.strip()
-        if not cand:
-            continue
-        with contextlib.suppress(ValueError):
-            if peer_ip in ipaddress.ip_network(cand, strict=False):
-                return True
-    return False
+    from kanban.security.client_ip import _is_trusted, _parse_trusted_networks  # noqa: PLC0415
+
+    trusted_nets = _parse_trusted_networks(raw_proxies)
+    if not trusted_nets:
+        return False
+    return _is_trusted(peer_ip, trusted_nets)
 
 
 def _get_request_settings(request: Request | None) -> object | None:
@@ -461,6 +457,9 @@ def _extract_rightmost_forwarded_value(
                 tokens.append(cleaned)
     if not tokens or len(tokens) > _MAX_FORWARDED_HOPS:
         msg = f"Invalid {header_name} hop list"
+        raise UntrustedHostError(msg, status_code=400, error_code=error_code)
+    if len({tok.lower() for tok in tokens}) > 1:
+        msg = f"Conflicting multiple values in {header_name} header"
         raise UntrustedHostError(msg, status_code=400, error_code=error_code)
     return tokens[-1]
 
