@@ -162,7 +162,7 @@ def test_reject_unreferenced_orphan_images() -> None:
     assert not orphans, f"Found unreferenced orphan images in {wiki_images_dir}: {sorted(orphans)}"
 
 
-def test_sync_wiki_bundle_execution(tmp_path: Path) -> None:
+def test_sync_wiki_bundle_execution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify sync_wiki_bundle module functions execute cleanly and generate valid manifest."""
     wiki_dir, _, _ = get_wiki_and_public_paths()
     if not wiki_dir.is_dir():
@@ -182,6 +182,7 @@ def test_sync_wiki_bundle_execution(tmp_path: Path) -> None:
     temp_public_dir = tmp_path / "public"
     temp_public_dir.mkdir(parents=True)
 
+    monkeypatch.chdir(tmp_path)
     sync_wiki_bundle.sync_wiki(
         wiki_dir_str=str(wiki_input),
         out_file_str=str(temp_out_manifest),

@@ -1,0 +1,1985 @@
+diff --git a/docs/tickets/publish_to_board.py b/docs/tickets/publish_to_board.py
+index 645f5147e..200636178 100755
+--- a/docs/tickets/publish_to_board.py
++++ b/docs/tickets/publish_to_board.py
+@@ -5,12 +5,15 @@ Usage:
+   1. Dry-run verification (zero network calls):
+        python3 docs/tickets/publish_to_board.py --dry-run
+ 
+-  2. Publish to Plane (reads KANBAN_SERVER, KANBAN_WORKSPACE, KANBAN_PROJECT,
+-     KANBAN_API_KEY from ~/.gemini/config/mcp_config.json or CLI/env):
+-       python3 docs/tickets/publish_to_board.py --workspace kanban --project KANBA
++  2. Publish to Plane (reads KANBAN_SERVER, KANBAN_WORKSPACE, KANBAN_PROJECT from
++     env or ~/.gemini/config/mcp_config.json, and reads the API key strictly from
++     KANBAN_API_KEY env var or KANBAN_API_KEY_FILE secret file pointer):
++       KANBAN_API_KEY=... python3 docs/tickets/publish_to_board.py --workspace kanban --project KANBA
+ 
+ Safety guarantees:
+-  - Hard-blocks publishing if target project is 'NETALERTXN'.
++  - Hard-blocks publishing if target project resolves to canonical key 'NETALERTXN'.
++  - Rejects non-HTTPS server URLs (except loopback HTTP) and refuses all redirects
++    so API keys are never leaked across redirects.
+   - Publishes Epics (KB-E0..KB-E6) first, then all 144 granular tickets in
+     strict Kahn topological order so every dependency already has a real board key.
+   - Immediately PATCHes each created ticket's description so `<TICKET_ID>` is
+@@ -25,14 +28,19 @@ from __future__ import annotations
+ 
+ import argparse
+ from collections import defaultdict
++import errno
+ import json
+ import os
+ from pathlib import Path
+ import re
++import secrets
++import stat
+ import subprocess
+ import sys
+ import time
++from typing import Any
+ import urllib.error
++import urllib.parse
+ import urllib.request
+ import yaml
+ 
+@@ -40,46 +48,193 @@ TICKETS_DIR = Path(__file__).resolve().parent
+ REPO_ROOT = TICKETS_DIR.parent.parent
+ MAPPING_FILE = TICKETS_DIR / "board_mapping.json"
+ INDEX_FILE = TICKETS_DIR / "INDEX.md"
+-PROJECT_GEMINI_SETTINGS = REPO_ROOT / ".gemini" / "settings.json"
+ MCP_CONFIG_PATH = Path.home() / ".gemini" / "config" / "mcp_config.json"
+ 
++LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
++MAX_RESPONSE_BYTES = 4 * 1024 * 1024
++MAX_ERROR_BYTES = 16 * 1024
++MAX_SECRET_FILE_BYTES = 4096
++MAX_RETRY_AFTER_SECONDS = 60.0
++_ASCII_INT_RE = re.compile(r"\A[0-9]+\Z")
++_WORKSPACE_SLUG_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
++_SURROGATE_MIN = 0xD800
++_SURROGATE_MAX = 0xDFFF
++
++
++def _has_surrogates_or_controls(value: str) -> bool:
++    """Return True if value contains ASCII/C1 controls, DEL, or UTF-16 surrogates."""
++    for ch in value:
++        code = ord(ch)
++        if code < 0x20 or (0x7F <= code <= 0x9F) or (_SURROGATE_MIN <= code <= _SURROGATE_MAX):
++            return True
++    return False
++
++
++def redact_secret(text: str, secret: str) -> str:
++    """Scrub any occurrence of secret from diagnostic text."""
++    if not secret:
++        return text
++    return text.replace(secret, "[REDACTED]")
++
++
++def _reject_symlink_path(path: Path, *, label: str) -> None:
++    """Refuse symlinks on the target path or any existing parent component."""
++    if path.is_symlink():
++        msg = f"Symlink refused for {label}: {path}"
++        raise RuntimeError(msg)
++    for parent in path.parents:
++        if parent in {Path(), Path(parent.anchor)}:
++            continue
++        if parent.is_symlink():
++            msg = f"Symlink parent directory refused for {label}: {parent}"
++            raise RuntimeError(msg)
++
++
++def _read_text_nofollow(path: Path, *, label: str, max_bytes: int = MAX_RESPONSE_BYTES) -> str:
++    """Open path with O_NOFOLLOW, verify regular file, and read bounded UTF-8 text."""
++    _reject_symlink_path(path, label=label)
++    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
++    try:
++        fd = os.open(path, flags)
++    except OSError as exc:
++        if exc.errno == errno.ELOOP:
++            msg = f"Symlink refused for {label}: {path}"
++            raise RuntimeError(msg) from exc
++        msg = f"Unable to read {label}: {exc}"
++        raise RuntimeError(msg) from exc
++    try:
++        st = os.fstat(fd)
++        if not stat.S_ISREG(st.st_mode):
++            msg = f"{label} is not a regular file: {path}"
++            raise RuntimeError(msg)
++        chunks: list[bytes] = []
++        total = 0
++        while True:
++            chunk = os.read(fd, 65536)
++            if not chunk:
++                break
++            total += len(chunk)
++            if total > max_bytes:
++                msg = f"{label} exceeds maximum allowed size ({max_bytes} bytes)"
++                raise RuntimeError(msg)
++            chunks.append(chunk)
++    finally:
++        os.close(fd)
++    return b"".join(chunks).decode("utf-8")
++
++
++def _write_text_nofollow_atomic(path: Path, content: str, *, label: str) -> None:
++    """Atomically write UTF-8 text using O_NOFOLLOW temp creation and symlink checks."""
++    _reject_symlink_path(path, label=label)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    parent_st = os.lstat(path.parent)
++    if stat.S_ISLNK(parent_st.st_mode) or not stat.S_ISDIR(parent_st.st_mode):
++        msg = f"Invalid parent directory for {label}: {path.parent}"
++        raise RuntimeError(msg)
++    tmp_path = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
++    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
++    fd = os.open(tmp_path, flags, 0o600)
++    fd_owned = False
++    try:
++        handle = os.fdopen(fd, "w", encoding="utf-8")
++        fd_owned = True
++        with handle:
++            handle.write(content)
++            handle.flush()
++            os.fsync(handle.fileno())
++        _reject_symlink_path(path, label=label)
++        tmp_path.replace(path)
++    except BaseException:
++        if not fd_owned:
++            os.close(fd)
++        tmp_path.unlink(missing_ok=True)
++        raise
++
++
++def validate_server_url(raw_url: str) -> str:
++    """Require HTTPS URLs (or loopback-only HTTP) with no embedded credentials."""
++    clean = raw_url.strip()
++    if not clean or _has_surrogates_or_controls(clean):
++        msg = "Invalid server URL."
++        raise ValueError(msg)
++    parsed = urllib.parse.urlsplit(clean)
++    if parsed.scheme not in {"http", "https"}:
++        msg = f"Unsupported server URL scheme: {parsed.scheme or '<empty>'}"
++        raise ValueError(msg)
++    if not parsed.netloc or not parsed.hostname:
++        msg = "Server URL must include a hostname."
++        raise ValueError(msg)
++    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
++        msg = "Server URL must not embed credentials."
++        raise ValueError(msg)
++    host_lower = parsed.hostname.lower().strip("[]")
++    if parsed.scheme == "http" and host_lower not in LOOPBACK_HOSTS:
++        msg = (
++            "Insecure http:// server URL is only allowed for loopback hosts "
++            f"(127.0.0.1, localhost, ::1), got: {host_lower}"
++        )
++        raise ValueError(msg)
++    return clean.rstrip("/")
++
++
++def validate_workspace_slug(raw_workspace: str) -> str:
++    """Validate workspace slug against path traversal and URL injection."""
++    clean = raw_workspace.strip()
++    if not _WORKSPACE_SLUG_RE.fullmatch(clean):
++        msg = f"Invalid workspace slug: {clean!r}"
++        raise ValueError(msg)
++    return clean
++
++
++def load_api_key() -> str:
++    """Load API key strictly from KANBAN_API_KEY_FILE pointer or KANBAN_API_KEY env var."""
++    key_file = os.environ.get("KANBAN_API_KEY_FILE", "").strip()
++    if key_file:
++        if _has_surrogates_or_controls(key_file):
++            msg = "Invalid KANBAN_API_KEY_FILE path."
++            raise ValueError(msg)
++        raw = _read_text_nofollow(
++            Path(key_file),
++            label="KANBAN_API_KEY_FILE",
++            max_bytes=MAX_SECRET_FILE_BYTES,
++        ).strip()
++        if not raw or _has_surrogates_or_controls(raw) or any(ch.isspace() for ch in raw):
++            msg = "KANBAN_API_KEY_FILE must contain a single non-empty key token."
++            raise ValueError(msg)
++        return raw
++    env_key = os.environ.get("KANBAN_API_KEY", "").strip()
++    if env_key and (_has_surrogates_or_controls(env_key) or any(ch.isspace() for ch in env_key)):
++        msg = "KANBAN_API_KEY contains invalid control or whitespace characters."
++        raise ValueError(msg)
++    return env_key
++
+ 
+ def load_mcp_defaults() -> dict[str, str]:
++    """Load non-secret target defaults from env or user MCP config (never repo-local settings)."""
+     defaults = {
+-        "server": os.environ.get("KANBAN_SERVER", "https://kanban.hackedyour.info"),
++        "server": os.environ.get("KANBAN_SERVER", ""),
+         "workspace": os.environ.get("KANBAN_WORKSPACE", ""),
+         "project": os.environ.get("KANBAN_PROJECT", ""),
+-        "api_key": os.environ.get("KANBAN_API_KEY", ""),
+     }
+-    if PROJECT_GEMINI_SETTINGS.exists():
+-        proj_cfg = json.loads(PROJECT_GEMINI_SETTINGS.read_text())
+-        kb = proj_cfg.get("mcpServers", {}).get("kanban", {})
+-        hdrs = kb.get("headers", {})
+-        auth = hdrs.get("Authorization", "")
+-        ws = hdrs.get("X-Workspace-slug") or hdrs.get("X-Workspace-Slug") or ""
+-        if not defaults["api_key"] and auth.startswith("Bearer "):
+-            defaults["api_key"] = auth[len("Bearer "):].strip()
+-        if not defaults["workspace"] and ws:
+-            defaults["workspace"] = ws
+-        if not defaults["project"] and ws == "kanban":
+-            defaults["project"] = "KANBA"
+-    if MCP_CONFIG_PATH.exists():
+-        cfg = json.loads(MCP_CONFIG_PATH.read_text())
++    if MCP_CONFIG_PATH.exists() and not MCP_CONFIG_PATH.is_symlink():
++        cfg = json.loads(MCP_CONFIG_PATH.read_text(encoding="utf-8"))
+         env = cfg.get("mcpServers", {}).get("kanban", {}).get("env", {})
+         for k, env_k in [
+             ("server", "KANBAN_SERVER"),
+             ("workspace", "KANBAN_WORKSPACE"),
+             ("project", "KANBAN_PROJECT"),
+-            ("api_key", "KANBAN_API_KEY"),
+         ]:
+             if not defaults[k] and env.get(env_k):
+-                defaults[k] = env[env_k]
++                defaults[k] = str(env[env_k])
++    if not defaults["server"]:
++        defaults["server"] = "https://kanban.hackedyour.info"
+     return defaults
+ 
+ 
+ def markdown_to_html(md: str) -> str:
++    """Render GFM markdown to HTML via sandboxed pandoc."""
+     proc = subprocess.run(
+-        ["/usr/bin/pandoc", "-f", "gfm", "-t", "html", "--no-highlight"],
++        ["/usr/bin/pandoc", "--sandbox", "-f", "gfm", "-t", "html", "--no-highlight"],
+         input=md.encode("utf-8"),
+         capture_output=True,
+         timeout=10,
+@@ -92,7 +247,7 @@ def load_all_tickets() -> tuple[dict[str, tuple[dict, str]], dict[str, tuple[dic
+     epics: dict[str, tuple[dict, str]] = {}
+     tickets: dict[str, tuple[dict, str]] = {}
+     for path in sorted(TICKETS_DIR.glob("KB-*.md")):
+-        raw = path.read_text(encoding="utf-8")
++        raw = _read_text_nofollow(path, label=path.name)
+         m = re.match(r"^---\n(.*?)\n---\n(.*)$", raw, re.S)
+         if not m:
+             raise ValueError(f"Missing YAML frontmatter in {path}")
+@@ -147,16 +302,52 @@ def render_final_markdown(local_id: str, real_key: str, body: str, mapping: dict
+     return header + rendered
+ 
+ 
++class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
++    """Refuse all HTTP redirects so x-api-key headers are never forwarded cross-origin."""
++
++    def redirect_request(  # type: ignore[override]
++        self,
++        req: urllib.request.Request,
++        fp: Any,
++        code: int,
++        msg: str,
++        headers: Any,
++        newurl: str,
++    ) -> urllib.request.Request | None:
++        del req, fp, headers, newurl
++        err_msg = f"HTTP redirect ({code} {msg}) refused for security"
++        raise RuntimeError(err_msg)
++
++
++def _parse_retry_after_seconds(raw_header: str | None, attempt: int) -> float:
++    """Parse strict ASCII integer Retry-After capped at MAX_RETRY_AFTER_SECONDS."""
++    if raw_header is not None:
++        cleaned = raw_header.strip()
++        if _ASCII_INT_RE.fullmatch(cleaned):
++            if len(cleaned) > 6:
++                return MAX_RETRY_AFTER_SECONDS
++            return min(MAX_RETRY_AFTER_SECONDS, float(int(cleaned)) + 1.0)
++    return min(MAX_RETRY_AFTER_SECONDS, 15.0 * (attempt + 1))
++
++
+ class PlaneClient:
++    """Minimal hardened Plane REST API client."""
++
+     def __init__(self, server: str, workspace: str, project_ident: str, api_key: str) -> None:
+-        self.base = f"{server.rstrip('/')}/api/v1/workspaces/{workspace}"
++        safe_server = validate_server_url(server)
++        safe_workspace = validate_workspace_slug(workspace)
++        self.base = f"{safe_server}/api/v1/workspaces/{safe_workspace}"
+         self.project_ident = project_ident
+         self.api_key = api_key
+         self.project_id: str | None = None
+         self.actual_identifier: str = project_ident
+         self.states: dict[str, str] = {}
++        self.opener = urllib.request.build_opener(NoRedirectHandler())
+ 
+-    def call(self, endpoint: str, method: str = "GET", data: dict | None = None) -> dict:
++    def _redact(self, text: str) -> str:
++        return redact_secret(text, self.api_key)
++
++    def call(self, endpoint: str, method: str = "GET", data: dict[str, Any] | None = None) -> dict[str, Any]:
+         url = f"{self.base}/{endpoint.lstrip('/')}"
+         headers = {
+             "x-api-key": self.api_key,
+@@ -167,39 +358,63 @@ class PlaneClient:
+         for attempt in range(12):
+             req = urllib.request.Request(url, data=payload, headers=headers, method=method)
+             try:
+-                with urllib.request.urlopen(req, timeout=20) as resp:
+-                    raw = resp.read().decode("utf-8")
++                with self.opener.open(req, timeout=20) as resp:
++                    raw_bytes = resp.read(MAX_RESPONSE_BYTES + 1)
++                    if len(raw_bytes) > MAX_RESPONSE_BYTES:
++                        raise RuntimeError(
++                            self._redact(
++                                f"Response exceeded {MAX_RESPONSE_BYTES} bytes on {method} {url}"
++                            )
++                        )
++                    raw = raw_bytes.decode("utf-8")
+                     return json.loads(raw) if raw else {}
+             except urllib.error.HTTPError as exc:
+                 if exc.code == 429 and attempt < 11:
+-                    retry_after = exc.headers.get("Retry-After")
+-                    wait_s = float(retry_after) + 1.0 if (retry_after and retry_after.isdigit()) else min(62.0, 15.0 * (attempt + 1))
+-                    print(f"  [rate-limit 429] sleeping {wait_s:.1f}s before retry {attempt + 1}/11...", flush=True)
++                    retry_after = exc.headers.get("Retry-After") if exc.headers else None
++                    exc.close()
++                    wait_s = _parse_retry_after_seconds(retry_after, attempt)
++                    print(
++                        f"  [rate-limit 429] sleeping {wait_s:.1f}s before retry {attempt + 1}/11...",
++                        flush=True,
++                    )
+                     time.sleep(wait_s)
+                     continue
+-                err = exc.read().decode("utf-8", errors="replace")
+-                raise RuntimeError(f"HTTP {exc.code} on {method} {url}: {err}") from exc
+-        raise RuntimeError(f"Exhausted retries on {method} {url}")
++                err_bytes = exc.read(MAX_ERROR_BYTES + 1)
++                exc.close()
++                err = err_bytes[:MAX_ERROR_BYTES].decode("utf-8", errors="replace")
++                msg = self._redact(f"HTTP {exc.code} on {method} {url}: {err}")
++                raise RuntimeError(msg) from None
++            except urllib.error.URLError as exc:
++                msg = self._redact(f"Network error on {method} {url}: {exc.reason}")
++                raise RuntimeError(msg) from None
++        raise RuntimeError(self._redact(f"Exhausted retries on {method} {url}"))
+ 
+     def resolve_project_and_states(self) -> None:
++        self.project_id = None
++        self.actual_identifier = self.project_ident
+         res = self.call("projects/")
+         for proj in res.get("results", []):
+             if proj.get("identifier") == self.project_ident or proj.get("name") == self.project_ident:
+                 self.project_id = proj["id"]
+-                self.actual_identifier = proj["identifier"]
++                self.actual_identifier = str(proj["identifier"])
+                 break
+         if not self.project_id:
+             avail = [(p.get("identifier"), p.get("name")) for p in res.get("results", [])]
+             raise RuntimeError(f"Project '{self.project_ident}' not found. Available: {avail}")
++        if self.actual_identifier.strip().upper() == "NETALERTXN":
++            self.project_id = None
++            raise RuntimeError(
++                "ABORTED: Refusing to publish Kanban platform tickets into project 'NETALERTXN'."
++            )
+         st_res = self.call(f"projects/{self.project_id}/states/")
+         for st in st_res.get("results", []):
+             self.states[st["name"].strip().lower()] = st["id"]
+ 
+ 
+-def update_index_md(mapping: dict[str, dict]) -> None:
+-    if not INDEX_FILE.exists():
++def update_index_md(mapping: dict[str, dict[str, Any]]) -> None:
++    if not INDEX_FILE.exists() and not INDEX_FILE.is_symlink():
+         return
+-    txt = INDEX_FILE.read_text(encoding="utf-8")
++    txt = _read_text_nofollow(INDEX_FILE, label="INDEX_FILE")
+     for local_id, info in mapping.items():
+         key = info["key"]
+         txt = re.sub(
+@@ -207,20 +422,34 @@ def update_index_md(mapping: dict[str, dict]) -> None:
+             rf"\1`{key}`",
+             txt,
+         )
+-    INDEX_FILE.write_text(txt, encoding="utf-8")
++    _write_text_nofollow_atomic(INDEX_FILE, txt, label="INDEX_FILE")
+ 
+ 
+ def main() -> int:
+-    defaults = load_mcp_defaults()
+-    parser = argparse.ArgumentParser(description="Bulk-publish drafted Kanban tickets in topological order.")
+-    parser.add_argument("--server", default=defaults["server"])
+-    parser.add_argument("--workspace", default=defaults["workspace"])
+-    parser.add_argument("--project", default=defaults["project"])
+-    parser.add_argument("--api-key", default=defaults["api_key"])
+-    parser.add_argument("--dry-run", action="store_true", help="Validate DAG, pandoc HTML rendering, and order without API calls.")
+-    parser.add_argument("--delay-ms", type=int, default=1080, help="Polite inter-request pacing in ms (Plane limit is 60 req/min).")
++    parser = argparse.ArgumentParser(
++        description="Bulk-publish drafted Kanban tickets in topological order."
++    )
++    parser.add_argument("--server", default=None)
++    parser.add_argument("--workspace", default=None)
++    parser.add_argument("--project", default=None)
++    parser.add_argument(
++        "--dry-run",
++        action="store_true",
++        help="Validate DAG, pandoc HTML rendering, and order without API calls.",
++    )
++    parser.add_argument(
++        "--delay-ms",
++        type=int,
++        default=1080,
++        help="Polite inter-request pacing in ms (Plane limit is 60 req/min).",
++    )
+     args = parser.parse_args()
+ 
++    defaults = load_mcp_defaults()
++    server = args.server if args.server is not None else defaults["server"]
++    workspace = args.workspace if args.workspace is not None else defaults["workspace"]
++    project = args.project if args.project is not None else defaults["project"]
++
+     epics, tickets, waves = load_all_tickets()
+     ordered_ids = sorted(epics.keys()) + [tid for wave in waves for tid in wave]
+ 
+@@ -231,21 +460,53 @@ def main() -> int:
+             f"({len(ordered_ids)} total items across {len(waves)} parallel waves). "
+             f"Pandoc HTML check passed ({len(sample_html)} bytes)."
+         )
+-        print(f"Configured target: server={args.server} workspace={args.workspace!r} project={args.project!r}")
+-        if args.project.upper() == "NETALERTXN":
+-            print("NOTE: Target project is still 'NETALERTXN' - repoint KANBAN_WORKSPACE/KANBAN_PROJECT before live run.")
++        print(f"Configured target: server={server} workspace={workspace!r} project={project!r}")
++        if project.strip().upper() == "NETALERTXN":
++            print(
++                "NOTE: Target project is still 'NETALERTXN' - repoint "
++                "KANBAN_WORKSPACE/KANBAN_PROJECT before live run."
++            )
+         return 0
+ 
+-    if not args.workspace or not args.project or not args.api_key:
+-        print("ERROR: --workspace, --project, and --api-key (or MCP config env) are required.", file=sys.stderr)
++    try:
++        api_key = load_api_key()
++        safe_server = validate_server_url(server)
++        safe_workspace = validate_workspace_slug(workspace) if workspace else ""
++    except (ValueError, RuntimeError) as exc:
++        print(f"ERROR: {exc}", file=sys.stderr)
+         return 2
+-    if args.project.upper() == "NETALERTXN":
+-        print("ABORTED: Refusing to publish Kanban platform tickets into project 'NETALERTXN'.", file=sys.stderr)
++
++    if not safe_workspace or not project or not api_key:
++        print(
++            "ERROR: --workspace, --project, and KANBAN_API_KEY (or KANBAN_API_KEY_FILE) "
++            "are required.",
++            file=sys.stderr,
++        )
++        return 2
++    if project.strip().upper() == "NETALERTXN":
++        print(
++            "ABORTED: Refusing to publish Kanban platform tickets into project 'NETALERTXN'.",
++            file=sys.stderr,
++        )
+         return 2
+ 
+-    mapping: dict[str, dict] = json.loads(MAPPING_FILE.read_text()) if MAPPING_FILE.exists() else {}
+-    client = PlaneClient(args.server, args.workspace, args.project, args.api_key)
+-    client.resolve_project_and_states()
++    mapping: dict[str, dict[str, Any]] = (
++        json.loads(_read_text_nofollow(MAPPING_FILE, label="MAPPING_FILE"))
++        if (MAPPING_FILE.exists() or MAPPING_FILE.is_symlink())
++        else {}
++    )
++    client = PlaneClient(safe_server, safe_workspace, project, api_key)
++    try:
++        client.resolve_project_and_states()
++    except RuntimeError as exc:
++        print(str(exc), file=sys.stderr)
++        return 2
++    if client.actual_identifier.strip().upper() == "NETALERTXN":
++        print(
++            "ABORTED: Refusing to publish Kanban platform tickets into project 'NETALERTXN'.",
++            file=sys.stderr,
++        )
++        return 2
+     backlog_state = client.states.get("backlog") or next(iter(client.states.values()), None)
+ 
+     last_seq = max(
+@@ -262,7 +523,7 @@ def main() -> int:
+         state_id = client.states.get(str(fm.get("state", "Backlog")).lower(), backlog_state)
+         predicted_key = f"{client.actual_identifier}-{last_seq + 1}" if last_seq > 0 else "<TICKET_ID>"
+         initial_md = render_final_markdown(local_id, predicted_key, body, mapping)
+-        create_payload: dict = {"name": title, "description_html": markdown_to_html(initial_md)}
++        create_payload: dict[str, Any] = {"name": title, "description_html": markdown_to_html(initial_md)}
+         if state_id:
+             create_payload["state"] = state_id
+         epic_id = fm.get("epic")
+@@ -284,7 +545,11 @@ def main() -> int:
+                 method="PATCH",
+                 data={"description_html": markdown_to_html(final_md)},
+             )
+-        MAPPING_FILE.write_text(json.dumps(mapping, indent=2, sort_keys=True) + "\n", encoding="utf-8")
++        _write_text_nofollow_atomic(
++            MAPPING_FILE,
++            json.dumps(mapping, indent=2, sort_keys=True) + "\n",
++            label="MAPPING_FILE",
++        )
+         print(f"[{idx}/{len(ordered_ids)}] CREATED {local_id} -> {real_key}: {title}", flush=True)
+         time.sleep(args.delay_ms / 1000.0)
+ 
+diff --git a/kanban/tests/test_wiki_bundle_sync.py b/kanban/tests/test_wiki_bundle_sync.py
+index 3c8a118a6..845cd12fc 100644
+--- a/kanban/tests/test_wiki_bundle_sync.py
++++ b/kanban/tests/test_wiki_bundle_sync.py
+@@ -162,7 +162,7 @@ def test_reject_unreferenced_orphan_images() -> None:
+     assert not orphans, f"Found unreferenced orphan images in {wiki_images_dir}: {sorted(orphans)}"
+ 
+ 
+-def test_sync_wiki_bundle_execution(tmp_path: Path) -> None:
++def test_sync_wiki_bundle_execution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+     """Verify sync_wiki_bundle module functions execute cleanly and generate valid manifest."""
+     wiki_dir, _, _ = get_wiki_and_public_paths()
+     if not wiki_dir.is_dir():
+@@ -182,6 +182,7 @@ def test_sync_wiki_bundle_execution(tmp_path: Path) -> None:
+     temp_public_dir = tmp_path / "public"
+     temp_public_dir.mkdir(parents=True)
+ 
++    monkeypatch.chdir(tmp_path)
+     sync_wiki_bundle.sync_wiki(
+         wiki_dir_str=str(wiki_input),
+         out_file_str=str(temp_out_manifest),
+diff --git a/scripts/capture_qa_screenshots.mjs b/scripts/capture_qa_screenshots.mjs
+index 9486a3f5f..a7e73e29b 100644
+--- a/scripts/capture_qa_screenshots.mjs
++++ b/scripts/capture_qa_screenshots.mjs
+@@ -3,8 +3,59 @@ import fs from "node:fs";
+ import path from "node:path";
+ import { chromium } from "/home/adamoutler/kanban/kanban/web/node_modules/@playwright/test/index.mjs";
+ 
+-const BASE_URL = process.env.BASE_URL || "http://127.0.0.1:18970";
+-const SESSION_COOKIE = process.env.SESSION_COOKIE || "<REDACTED_LEGACY_COOKIE>";
++const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
++const RAW_BASE_URL = process.env.BASE_URL || "http://127.0.0.1:18970";
++const RAW_SESSION_COOKIE = process.env.SESSION_COOKIE || "";
++
++function validateConfig(rawBaseUrl, rawSessionCookie) {
++  let parsedUrl;
++  try {
++    parsedUrl = new URL(rawBaseUrl);
++  } catch {
++    throw new Error(`Invalid BASE_URL: ${rawBaseUrl}`);
++  }
++  if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
++    throw new Error(`Unsupported BASE_URL scheme: ${parsedUrl.protocol}`);
++  }
++  if (parsedUrl.username || parsedUrl.password) {
++    throw new Error("BASE_URL must not contain embedded credentials");
++  }
++  const normalizedHost = parsedUrl.hostname.replace(/^\[|\]$/g, "").toLowerCase();
++  if (!normalizedHost) {
++    throw new Error("BASE_URL must include a hostname");
++  }
++  if (parsedUrl.protocol === "http:" && !LOOPBACK_HOSTS.has(normalizedHost)) {
++    throw new Error(
++      `Refusing to inject session cookie over plaintext HTTP host '${normalizedHost}'. ` +
++        "Use HTTPS or a loopback host (127.0.0.1, localhost, [::1]).",
++    );
++  }
++  const sessionCookie = rawSessionCookie.trim();
++  if (!sessionCookie) {
++    throw new Error(
++      "SESSION_COOKIE environment variable is required and must be non-empty.",
++    );
++  }
++  if (/[\x00-\x20\x7f]/.test(sessionCookie)) {
++    throw new Error("SESSION_COOKIE contains invalid control or whitespace characters.");
++  }
++  return {
++    baseUrl: parsedUrl.origin,
++    cookieDomain: normalizedHost,
++    cookieSecure: parsedUrl.protocol === "https:",
++    sessionCookie,
++  };
++}
++
++let CONFIG;
++try {
++  CONFIG = validateConfig(RAW_BASE_URL, RAW_SESSION_COOKIE);
++} catch (err) {
++  console.error(`Configuration error: ${err.message}`);
++  process.exit(1);
++}
++
++const BASE_URL = CONFIG.baseUrl;
+ 
+ const VIEWPORTS = [
+   { name: "1440x900-desktop-light", width: 1440, height: 900, theme: "light" },
+@@ -72,11 +123,23 @@ const TARGETS = [
+ ];
+ 
+ async function run() {
++  // Keep Chromium's sandbox enabled by default. Only opt into --no-sandbox
++  // inside unprivileged Linux containers targeting local loopback QA fixtures
++  // by explicitly setting ALLOW_CHROME_NO_SANDBOX=1.
++  const launchArgs = ["--disable-gpu", "--disable-dev-shm-usage"];
++  if (process.env.ALLOW_CHROME_NO_SANDBOX === "1") {
++    if (!LOOPBACK_HOSTS.has(CONFIG.cookieDomain)) {
++      throw new Error(
++        "ALLOW_CHROME_NO_SANDBOX=1 is restricted to loopback BASE_URL targets.",
++      );
++    }
++    launchArgs.push("--no-sandbox");
++  }
+   console.log(`Starting Playwright screenshot capture against ${BASE_URL}...`);
+   const browser = await chromium.launch({
+     executablePath: "/usr/bin/google-chrome",
+     headless: true,
+-    args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"],
++    args: launchArgs,
+   });
+ 
+   for (const target of TARGETS) {
+@@ -89,14 +152,15 @@ async function run() {
+         deviceScaleFactor: 1,
+       });
+ 
+-      // Inject session cookie
++      // Inject session cookie scoped to the validated BASE_URL origin
+       await context.addCookies([
+         {
+           name: "kb_session",
+-          value: SESSION_COOKIE,
+-          domain: "127.0.0.1",
++          value: CONFIG.sessionCookie,
++          domain: CONFIG.cookieDomain,
+           path: "/",
+           httpOnly: true,
++          secure: CONFIG.cookieSecure,
+           sameSite: "Lax",
+         },
+       ]);
+diff --git a/scripts/drain_cancelled_gate_queue.py b/scripts/drain_cancelled_gate_queue.py
+index 7f81f506a..6cf725888 100644
+--- a/scripts/drain_cancelled_gate_queue.py
++++ b/scripts/drain_cancelled_gate_queue.py
+@@ -140,13 +140,22 @@ _RC_CONTRADICTION_RE: Final[re.Pattern[str]] = re.compile(
+     r"(?i)\b(?:"
+     r"NEEDS[\s_-]*WORK"
+     r"|NOT[\s_-]*READY"
+-    r"|FAILED"
+-    r"|REJECT(?:ED)?"
++    r"|NOT[\s_-]*APPROVED"
++    r"|FAIL(?:ED|URES?|ING)?(?!(?:-(?:closed|safe)(?![A-Za-z0-9_-])))"
++    r"|ERROR(?:S)?"
++    r"|BROKEN"
++    r"|VETO(?:ED)?"
++    r"|DENIED"
++    r"|UNVERIFIED"
++    r"|INCOMPLETE"
++    r"|REJECT(?:ED|ING)?"
+     r"|HOLD"
+-    r"|BLOCKED"
+-    r"|FAIL(?!(?:-(?:closed|safe)(?![A-Za-z0-9_-])))"
++    r"|BLOCK(?:ED|ING)"
+     r")\b"
+ )
++_BENIGN_ZERO_METRIC_RE: Final[re.Pattern[str]] = re.compile(
++    r"(?im)(?<!\bnot )(?<!\bnever )\b(?:no|zero|0)[ \t]+(?:blocking|errors?|failures?)\b"
++)
+ _PROOF_GRADE_RE: Final[re.Pattern[str]] = re.compile(
+     r"(?:(?i:grade|overall\s+quality\s+rating|rating)\*{0,2}\s*[:=]\s*\*{0,2}\s*"
+     r"([A-F][+-]?)(?![A-Za-z0-9+-])"
+@@ -161,9 +170,10 @@ _EXTENDED_GRADE_RE: Final[re.Pattern[str]] = re.compile(
+     re.MULTILINE,
+ )
+ _STRUCTURED_READY_RE: Final[re.Pattern[str]] = re.compile(
+-    r"(?m)(?:(?i:verdict|production\s+readiness|deployment\s+status|status)"
+-    r"\*{0,2}\s*[:=]\s*\*{0,2}\s*READY\b"
+-    r"|^\s*(?:[-*]\s*)?READY\b)"
++    r"(?m)(?:^[ \t]*(?:[-*][ \t]+)?\*{0,2}"
++    r"(?i:verdict|production[ \t]+readiness|deployment[ \t]+status|status)"
++    r"\*{0,2}[ \t]*[:=][ \t]*\*{0,2}READY\*{0,2}[.!]*[ \t]*$"
++    r"|^[ \t]*(?:[-*][ \t]+)?\*{0,2}READY\*{0,2}[.!]*[ \t]*$)"
+ )
+ _INT_RE: Final[re.Pattern[str]] = re.compile(r"\A-?(?:0|[1-9][0-9]*)\Z")
+ _FLOAT_RE: Final[re.Pattern[str]] = re.compile(r"\A-?(?:0|[1-9][0-9]*)\.[0-9]+\Z")
+@@ -408,20 +418,24 @@ def _validate_contained_cli_path(
+ ) -> Path:
+     """Validate a CLI path against traversal, symlinks, control chars, and escapes."""
+     clean = _validate_clean_text(raw_path, label=label)
+-    if ".." in clean:
++    path_obj = Path(clean)
++    if ".." in path_obj.parts:
+         msg = f"Directory traversal '..' rejected in {label}: {clean}"
+         raise ConfigValidationError(msg)
+-    path_obj = Path(clean)
+     base_dir = cwd if cwd is not None else Path.cwd()
+     candidate = path_obj if path_obj.is_absolute() else base_dir / path_obj
+     _reject_symlink_components(candidate, label=label)
+-    if not path_obj.is_absolute():
+-        real_base = Path(os.path.realpath(base_dir))
+-        probe = candidate.parent if check_parent_for_containment else candidate
+-        real_probe = Path(os.path.realpath(probe))
+-        if real_probe != real_base and real_base not in real_probe.parents:
+-            msg = f"{label} escapes working directory: {clean}"
+-            raise ConfigValidationError(msg)
++    real_base = Path(os.path.realpath(base_dir))
++    allowed_roots: tuple[Path, ...] = (real_base,)
++    if cwd is None:
++        real_repo = Path(os.path.realpath(Path(__file__).resolve().parents[1]))
++        if real_repo != real_base:
++            allowed_roots = (real_base, real_repo)
++    probe = candidate.parent if check_parent_for_containment else candidate
++    real_probe = Path(os.path.realpath(probe))
++    if not any(real_probe == root or root in real_probe.parents for root in allowed_roots):
++        msg = f"{label} escapes allowed root directory: {clean}"
++        raise ConfigValidationError(msg)
+     return candidate
+ 
+ 
+@@ -597,13 +611,19 @@ def parse_ready_rc_report(markdown: str) -> dict[str, str] | None:
+     if sections is None:
+         return None
+ 
++    all_sections_text = "\n".join(
++        line for header in CANONICAL_RC_H2_HEADERS for line in sections[header]
++    )
++    sanitized_for_contradiction = _BENIGN_ZERO_METRIC_RE.sub("clean", all_sections_text)
+     combined = "\n".join(
+         [
+             *sections["Realistic Quality Certification"],
+             *sections["Deployment Readiness Assessment"],
+         ]
+     )
+-    if _RC_CONTRADICTION_RE.search(combined) or not _STRUCTURED_READY_RE.search(combined):
++    if _RC_CONTRADICTION_RE.search(sanitized_for_contradiction) or not _STRUCTURED_READY_RE.search(
++        combined
++    ):
+         return None
+ 
+     proof_grades = [m.group(1) or m.group(2) for m in _PROOF_GRADE_RE.finditer(combined)]
+@@ -2133,8 +2153,10 @@ def _build_complete_work_args(*, ticket_key: str, qa_root: Path) -> dict[str, An
+         else [item for item in artifacts if not item.lower().endswith("/reality-checker-report.md")]
+     )
+     summary_text = (
+-        rc_body
+-        if has_valid_rc and rc_body is not None
++        f"Overnight gate-queue drain for {ticket_key}: validated Reality Checker report "
++        f"(verdict={rc_info['verdict']}, grade={rc_info['grade']}; "
++        f"artifacts: {len(filtered_artifacts)} under docs/qa/{ticket_key}/)."
++        if has_valid_rc and rc_info is not None
+         else (
+             f"Overnight gate-queue drain for {ticket_key} "
+             f"(artifacts: {len(filtered_artifacts)} under docs/qa/{ticket_key}/)."
+diff --git a/scripts/sync_wiki_bundle.py b/scripts/sync_wiki_bundle.py
+index 4112184e8..362601778 100644
+--- a/scripts/sync_wiki_bundle.py
++++ b/scripts/sync_wiki_bundle.py
+@@ -3,13 +3,14 @@
+ from __future__ import annotations
+ 
+ import argparse
++import errno
+ import json
+ import os
+ import re
+-import shutil
++import secrets
++import stat
+ import struct
+ import sys
+-import tempfile
+ from pathlib import Path
+ from typing import Any, Final
+ 
+@@ -17,13 +18,111 @@ _PNG_SIGNATURE: Final[bytes] = b"\x89PNG\r\n\x1a\n"
+ _PNG_IHDR_HEADER_LEN: Final[int] = 24
+ _PNG_IHDR_DATA_LEN: Final[int] = 13
+ _MAX_PNG_DIMENSION: Final[int] = 0x7FFFFFFF
++_MAX_TEXT_BYTES: Final[int] = 8 * 1024 * 1024
++_MAX_IMAGE_BYTES: Final[int] = 25 * 1024 * 1024
++_ALLOWED_IMAGE_SUFFIXES: Final[frozenset[str]] = frozenset(
++    {".png", ".svg", ".jpg", ".jpeg", ".webp"}
++)
++_UNSAFE_SVG_RE: Final[re.Pattern[str]] = re.compile(
++    r"(?is)<\s*(?:script|foreignobject|iframe|object|embed)\b"
++    r"|<!(?:doctype|entity)\b"
++    r"|(?<![A-Za-z0-9_:-])on[a-z]+\s*="
++    r"|\b(?:javascript|vbscript)\s*:"
++    r"|\bdata\s*:\s*text/html"
++)
+ _REPO_ROOT_ANCHOR: Final[Path] = Path(__file__).resolve().parents[1]
+ 
+ 
++def _reject_symlink_path(path: Path, *, label: str) -> None:
++    """Reject symlinks on the target path or any existing parent component."""
++    if path.is_symlink():
++        msg = f"Symlink refused for {label}: {path}"
++        raise ValueError(msg)
++    for parent in path.parents:
++        if parent in {Path(), Path(parent.anchor)}:
++            continue
++        if parent.is_symlink():
++            msg = f"Symlink parent directory refused for {label}: {parent}"
++            raise ValueError(msg)
++
++
++def _read_bytes_nofollow(path: Path, *, label: str, max_bytes: int) -> bytes:
++    """Open path with O_NOFOLLOW, verify regular file, and read bounded bytes."""
++    _reject_symlink_path(path, label=label)
++    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
++    try:
++        fd = os.open(path, flags)
++    except OSError as exc:
++        if exc.errno == errno.ELOOP:
++            msg = f"Symlink refused for {label}: {path}"
++            raise ValueError(msg) from exc
++        raise
++    try:
++        st = os.fstat(fd)
++        if not stat.S_ISREG(st.st_mode):
++            msg = f"Non-regular file refused for {label}: {path}"
++            raise ValueError(msg)
++        chunks: list[bytes] = []
++        total = 0
++        while True:
++            chunk = os.read(fd, 65536)
++            if not chunk:
++                break
++            total += len(chunk)
++            if total > max_bytes:
++                msg = f"{label} exceeds maximum size of {max_bytes} bytes: {path}"
++                raise ValueError(msg)
++            chunks.append(chunk)
++    finally:
++        os.close(fd)
++    return b"".join(chunks)
++
++
++def _read_text_nofollow(path: Path, *, label: str) -> str:
++    """Read bounded UTF-8 text from a regular non-symlink file using O_NOFOLLOW."""
++    return _read_bytes_nofollow(path, label=label, max_bytes=_MAX_TEXT_BYTES).decode("utf-8")
++
++
++def _write_bytes_nofollow_atomic(path: Path, payload: bytes, *, label: str) -> None:
++    """Atomically write bytes with O_NOFOLLOW temp creation and symlink re-verification."""
++    _reject_symlink_path(path, label=label)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    parent_st = os.lstat(path.parent)
++    if stat.S_ISLNK(parent_st.st_mode) or not stat.S_ISDIR(parent_st.st_mode):
++        msg = f"Invalid parent directory for {label}: {path.parent}"
++        raise ValueError(msg)
++    tmp_path = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
++    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
++    fd = os.open(tmp_path, flags, 0o644)
++    fd_owned = False
++    try:
++        handle = os.fdopen(fd, "wb")
++        fd_owned = True
++        with handle:
++            handle.write(payload)
++            handle.flush()
++            os.fsync(handle.fileno())
++        _reject_symlink_path(path, label=label)
++        tmp_path.replace(path)
++    except BaseException:
++        if not fd_owned:
++            os.close(fd)
++        tmp_path.unlink(missing_ok=True)
++        raise
++
++
++def _validate_svg_bytes(svg_bytes: bytes, *, path: Path) -> None:
++    """Reject active script/handler/entity payloads inside SVG assets copied to public dir."""
++    decoded = svg_bytes.decode("utf-8", errors="replace")
++    if _UNSAFE_SVG_RE.search(decoded):
++        msg = f"Unsafe active content rejected in SVG asset: {path}"
++        raise ValueError(msg)
++
++
+ def git_common_repo_root(repo_root: Path) -> Path | None:
+     """Resolve parent checkout root when running inside a linked git worktree."""
+     dot_git = repo_root / ".git"
+-    if not dot_git.is_file():
++    if dot_git.is_symlink() or not dot_git.is_file():
+         return None
+     try:
+         raw = dot_git.read_text(encoding="utf-8").strip()
+@@ -1004,35 +1103,65 @@ def build_config_chapter(order_idx: int) -> dict[str, Any]:
+ 
+ 
+ def sync_wiki_images(wiki_path: Path, public_dir: Path) -> int:
+-    """Copy wiki image assets into public/docs-images directory."""
++    """Copy verified non-symlink wiki image assets into public/docs-images safely."""
++    _reject_symlink_path(wiki_path, label="--wiki-dir")
++    _reject_symlink_path(public_dir, label="--public-dir")
+     images_src = wiki_path / "images"
++    if images_src.is_symlink():
++        msg = f"Symlink refused for wiki images directory: {images_src}"
++        raise ValueError(msg)
+     if not images_src.exists() or not images_src.is_dir():
+-        fallback = _REPO_ROOT_ANCHOR / "thumbs-up-kanban.wiki" / "images"
+-        if fallback.exists() and fallback.is_dir():
+-            images_src = fallback
+-        else:
+-            return 0
++        return 0
+ 
+     docs_images_dir = public_dir / "docs-images"
++    if docs_images_dir.is_symlink():
++        msg = f"Symlink refused for docs-images output directory: {docs_images_dir}"
++        raise ValueError(msg)
+     docs_images_dir.mkdir(parents=True, exist_ok=True)
+ 
+     copied = 0
+     for img in sorted(images_src.iterdir()):
+-        if img.is_file() and img.suffix.lower() in {".png", ".svg", ".jpg", ".jpeg", ".webp"}:
+-            shutil.copy2(img, docs_images_dir / img.name)
+-            copied += 1
++        if img.is_symlink():
++            msg = f"Symlink refused for wiki image asset: {img}"
++            raise ValueError(msg)
++        if not img.is_file() or img.suffix.lower() not in _ALLOWED_IMAGE_SUFFIXES:
++            continue
++        payload = _read_bytes_nofollow(img, label=img.name, max_bytes=_MAX_IMAGE_BYTES)
++        if img.suffix.lower() == ".svg":
++            _validate_svg_bytes(payload, path=img)
++        dest = docs_images_dir / img.name
++        _write_bytes_nofollow_atomic(dest, payload, label=f"docs-images/{img.name}")
++        copied += 1
+     return copied
+ 
+ 
+-def parse_png_dimensions(png_path: Path) -> dict[str, int] | None:
+-    """Parse width and height from a PNG file's 24-byte signature + IHDR chunk using stdlib."""
++def _read_png_header(png_path: Path) -> bytes | None:
++    """Open a regular non-symlink PNG with O_NOFOLLOW and read its 24-byte header."""
++    if png_path.is_symlink():
++        return None
++    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
++    try:
++        fd = os.open(png_path, flags)
++    except OSError:
++        return None
+     try:
+-        with png_path.open("rb") as fh:
+-            header = fh.read(_PNG_IHDR_HEADER_LEN)
++        if not stat.S_ISREG(os.fstat(fd).st_mode):
++            return None
++        return os.read(fd, _PNG_IHDR_HEADER_LEN)
+     except OSError:
+         return None
++    finally:
++        os.close(fd)
+ 
+-    if len(header) < _PNG_IHDR_HEADER_LEN or not header.startswith(_PNG_SIGNATURE):
++
++def parse_png_dimensions(png_path: Path) -> dict[str, int] | None:
++    """Parse width and height from a PNG file's 24-byte signature + IHDR chunk using stdlib."""
++    header = _read_png_header(png_path)
++    if (
++        header is None
++        or len(header) < _PNG_IHDR_HEADER_LEN
++        or not header.startswith(_PNG_SIGNATURE)
++    ):
+         return None
+ 
+     chunk_len, chunk_type, width, height = struct.unpack(">I4sII", header[8:_PNG_IHDR_HEADER_LEN])
+@@ -1050,11 +1179,11 @@ def parse_png_dimensions(png_path: Path) -> dict[str, int] | None:
+ 
+ def collect_image_dimensions(docs_images_dir: Path) -> dict[str, dict[str, int]]:
+     """Scan docs-images/*.png headers and return deterministic filename -> {width, height} map."""
+-    if not docs_images_dir.is_dir():
++    if docs_images_dir.is_symlink() or not docs_images_dir.is_dir():
+         return {}
+     dimensions: dict[str, dict[str, int]] = {}
+     for img_path in sorted(docs_images_dir.iterdir(), key=lambda p: p.name):
+-        if not img_path.is_file() or img_path.suffix.lower() != ".png":
++        if img_path.is_symlink() or not img_path.is_file() or img_path.suffix.lower() != ".png":
+             continue
+         parsed = parse_png_dimensions(img_path)
+         if parsed is not None:
+@@ -1178,10 +1307,14 @@ def load_chapters_from_wiki(
+     sidebar_categories: list[dict[str, Any]] | None = None,
+ ) -> list[dict[str, Any]]:
+     """Scan and parse markdown files from the wiki directory in reading-journey order."""
++    _reject_symlink_path(wiki_path, label="--wiki-dir")
++    md_files = sorted(wiki_path.glob("*.md"))
++    for md_file in md_files:
++        if md_file.is_symlink():
++            msg = f"Symlink refused for wiki markdown file: {md_file}"
++            raise ValueError(msg)
+     files_by_slug = {
+-        md_file.stem.lower(): md_file
+-        for md_file in sorted(wiki_path.glob("*.md"))
+-        if not md_file.stem.startswith("_")
++        md_file.stem.lower(): md_file for md_file in md_files if not md_file.stem.startswith("_")
+     }
+     alias_map = _build_slug_alias_map()
+     ordered_slots = _collect_sidebar_ordered_slugs(files_by_slug, sidebar_categories, alias_map)
+@@ -1194,7 +1327,7 @@ def load_chapters_from_wiki(
+ 
+         md_file = files_by_slug[slug]
+         name = md_file.stem
+-        raw_content = md_file.read_text(encoding="utf-8")
++        raw_content = _read_text_nofollow(md_file, label=md_file.name)
+         clean_content = sanitize_dashes(raw_content)
+ 
+         sections, extracted_title, summary = extract_sections_and_summary(clean_content)
+@@ -1373,15 +1506,18 @@ def _check_raw_cli_text(raw_path: str, *, label: str) -> None:
+ 
+ def _resolve_allowed_cli_path(raw_path: str, *, label: str) -> Path:
+     _check_raw_cli_text(raw_path, label=label)
+-    real_target = os.path.realpath(raw_path)
+-    allowed_roots = [
++    raw_obj = Path(raw_path)
++    if ".." in raw_obj.parts:
++        msg = f"Directory traversal '..' rejected in {label}: {raw_path}"
++        raise ValueError(msg)
++    _reject_symlink_path(raw_obj, label=label)
++    candidate = raw_obj if raw_obj.is_absolute() else Path.cwd() / raw_obj
++    _reject_symlink_path(candidate, label=label)
++    real_target = os.path.realpath(candidate)
++    allowed_roots = (
+         os.path.realpath(_REPO_ROOT_ANCHOR),
+         os.path.realpath(Path.cwd()),
+-        os.path.realpath(tempfile.gettempdir()),
+-    ]
+-    common_root = git_common_repo_root(_REPO_ROOT_ANCHOR)
+-    if common_root is not None:
+-        allowed_roots.append(os.path.realpath(common_root))
++    )
+     for root_dir in allowed_roots:
+         if real_target == root_dir or real_target.startswith(root_dir + os.sep):
+             return Path(real_target)
+@@ -1405,8 +1541,11 @@ def sync_wiki(
+ 
+     sidebar_file = wiki_path / "_Sidebar.md"
+     sidebar_content = ""
++    if sidebar_file.is_symlink():
++        msg = f"Symlink refused for _Sidebar.md: {sidebar_file}"
++        raise ValueError(msg)
+     if sidebar_file.exists():
+-        sidebar_content = sidebar_file.read_text(encoding="utf-8")
++        sidebar_content = _read_text_nofollow(sidebar_file, label="_Sidebar.md")
+ 
+     categories_spec, file_to_cat = parse_sidebar(sidebar_content)
+ 
+@@ -1423,8 +1562,7 @@ def sync_wiki(
+         image_dimensions=image_dimensions,
+     )
+ 
+-    out_path.parent.mkdir(parents=True, exist_ok=True)
+-    out_path.write_text(ts_code, encoding="utf-8")
++    _write_bytes_nofollow_atomic(out_path, ts_code.encode("utf-8"), label="--out-file")
+     count = len(chapters)
+     size = len(ts_code)
+     sys.stdout.write(
+diff --git a/scripts/tests/test_drain_cancelled_gate_queue.py b/scripts/tests/test_drain_cancelled_gate_queue.py
+index bfff3de29..564830897 100644
+--- a/scripts/tests/test_drain_cancelled_gate_queue.py
++++ b/scripts/tests/test_drain_cancelled_gate_queue.py
+@@ -168,6 +168,62 @@ def test_rc_report_validation_parity_with_kanban_proof() -> None:
+     assert mod.is_valid_rc_report_body(_VALID_RC_REPORT) is True
+     assert mod.parse_ready_rc_report(_VALID_RC_REPORT) == {"verdict": "READY", "grade": "A"}
+ 
++    # Broadened contradiction tokens rejected across H2 sections 1-4 (not just 5-6)
++    for early_bad in (
++        "FAILURES",
++        "FAILING",
++        "ERROR",
++        "BROKEN",
++        "VETO",
++        "DENIED",
++        "NOT APPROVED",
++        "UNVERIFIED",
++        "INCOMPLETE",
++        "REJECTING",
++        "BLOCKING",
++    ):
++        poisoned_early = _VALID_RC_REPORT.replace(
++            "All checks passed across unit, integration, and security gates.",
++            f"Note: {early_bad} detected during review.",
++        )
++        assert mod.is_valid_rc_report_body(poisoned_early) is False, (
++            f"Failed to reject section-1 contradiction {early_bad!r}"
++        )
++
++    # Conditional or negated READY lines must NOT satisfy _STRUCTURED_READY_RE
++    for bad_ready in (
++        "Verdict: READY if CI passes",
++        "Verdict: READY (conditional)",
++        "Status: READY pending review",
++        "READY, after fixes",
++        "READY?",
++    ):
++        bad_ready_doc = _VALID_RC_REPORT.replace("Verdict: READY", bad_ready).replace(
++            "Production Readiness: READY", "Deployment notes only."
++        )
++        assert mod.is_valid_rc_report_body(bad_ready_doc) is False, (
++            f"Failed to reject conditional READY line {bad_ready!r}"
++        )
++
++    # Benign negated counts ("No blocking...", "0 failures", "zero errors") remain valid
++    assert (
++        mod.is_valid_rc_report_body(
++            _VALID_RC_REPORT.replace(
++                "24 passed with 0 warnings.", "24 passed with 0 warnings, 0 failures, zero errors."
++            )
++        )
++        is True
++    )
++    # "not no blocking" must still be rejected
++    assert (
++        mod.is_valid_rc_report_body(
++            _VALID_RC_REPORT.replace(
++                "No blocking or medium issues remain.", "not no blocking issue."
++            )
++        )
++        is False
++    )
++
+     # Emoji H2 headings, bolded fields, HTML comments, and 3-char fences (proof.py parity)
+     rich_parity_valid = """# Integration Agent Reality-Based Report
+ 
+@@ -353,6 +409,22 @@ def test_nested_rc_ignored_and_ci_url_hardening(tmp_path: Path) -> None:
+     )
+     assert proof["ci_run_url"] == "https://github.com/ThumbsUp-HQ/kanban/actions/runs/987654321"
+ 
++    # Valid top-level RC report MUST NOT forward raw unstripped rc_body as summary
++    (qa_root / "KAN-23").mkdir(parents=True)
++    (qa_root / "KAN-23" / "reality-checker-report.md").write_text(
++        _VALID_RC_REPORT, encoding="utf-8"
++    )
++    (qa_root / "KAN-23" / "unit-test-results.txt").write_text(
++        "CI: https://github.com/ThumbsUp-HQ/kanban/actions/runs/123456\n", encoding="utf-8"
++    )
++    cw_valid_rc = mod._build_complete_work_args(ticket_key="KAN-23", qa_root=qa_root)  # noqa: SLF001
++    assert "# Integration Agent Reality-Based Report" not in cw_valid_rc["summary"]
++    assert "verdict=READY, grade=A" in cw_valid_rc["summary"]
++    assert cw_valid_rc["verification_proof"]["reality_checker"] == {
++        "verdict": "READY",
++        "grade": "A",
++    }
++
+     # Overlong (>2048 chars), credentialed, and bare homepage URLs are rejected without fabrication
+     (qa_root / "KAN-21").mkdir(parents=True)
+     overlong = "https://dash.hackedyour.info/runs/" + ("1" * 2030)
+@@ -465,8 +537,18 @@ def test_state_file_and_qa_root_reject_traversal_symlinks_and_surrogates(
+     """--state-file and --qa-root reject .., symlinks, control/C1 chars, and surrogates."""
+     with pytest.raises(mod.ConfigValidationError):
+         mod.validate_state_file_path("../escape.json", cwd=tmp_path)
++    # Double dots inside a directory name (not a '..' segment) are allowed when contained
++    assert mod.validate_state_file_path("sub..dir/state.json", cwd=tmp_path) == (
++        tmp_path / "sub..dir" / "state.json"
++    )
++    # Absolute paths escaping allowed root are rejected
++    with pytest.raises(mod.ConfigValidationError):
++        mod.validate_state_file_path("/etc/passwd", cwd=tmp_path)
+     with pytest.raises(mod.ConfigValidationError):
+-        mod.validate_state_file_path("sub..dir/state.json", cwd=tmp_path)
++        mod.validate_qa_root("/etc", cwd=tmp_path)
++    # Absolute path inside allowed root succeeds
++    inside_state = tmp_path / "state.json"
++    assert mod.validate_state_file_path(str(inside_state), cwd=tmp_path) == inside_state
+     with pytest.raises(mod.ConfigValidationError):
+         mod.validate_qa_root("docs/../../etc", cwd=tmp_path)
+     with pytest.raises(mod.ConfigValidationError):
+@@ -1219,6 +1301,7 @@ def test_hermetic_loopback_http_server_cli_dry_run(
+     thread = threading.Thread(target=server.serve_forever, daemon=True)
+     thread.start()
+     try:
++        monkeypatch.chdir(tmp_path)
+         monkeypatch.setenv("TEST_LOOPBACK_TOKEN", expected_token)
+         rc = mod.main(
+             [
+@@ -1262,6 +1345,7 @@ def test_main_cli_missing_or_crlf_token_invalid_config_and_error_redaction(
+     assert mod.main(["--token-env", "TEST_GATE_TOKEN", "--dry-run"]) == 2
+     assert "TEST_GATE_TOKEN" in capsys.readouterr().err
+ 
++    monkeypatch.chdir(tmp_path)
+     monkeypatch.setenv("TEST_GATE_TOKEN", "bad_tok_val\r\nX-Evil: 1")
+     assert (
+         mod.main(
+diff --git a/scripts/tests/test_publish_to_board.py b/scripts/tests/test_publish_to_board.py
+new file mode 100644
+index 000000000..28f09b3c0
+--- /dev/null
++++ b/scripts/tests/test_publish_to_board.py
+@@ -0,0 +1,531 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Unit tests for docs/tickets/publish_to_board.py security hardening (KAN-981)."""
++
++from __future__ import annotations
++
++import email.message
++import errno
++import io
++import json
++import os
++import subprocess
++import sys
++import time
++import urllib.error
++import urllib.request
++from typing import TYPE_CHECKING, Literal, Self
++
++import pytest
++
++from docs.tickets import publish_to_board as mod
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++
++class _FakeResp:
++    """Minimal urllib response context manager."""
++
++    def __init__(self, body: bytes) -> None:
++        self._body = body
++
++    def read(self, amt: int = -1) -> bytes:
++        return self._body if amt < 0 else self._body[:amt]
++
++    def __enter__(self) -> Self:
++        return self
++
++    def __exit__(self, *_args: object) -> Literal[False]:
++        return False
++
++
++def _http_error(
++    url: str,
++    code: int,
++    msg: str,
++    body: bytes = b"",
++    headers: dict[str, str] | None = None,
++) -> urllib.error.HTTPError:
++    hdrs = email.message.Message()
++    for k, v in (headers or {}).items():
++        hdrs[k] = v
++    return urllib.error.HTTPError(url, code, msg, hdrs, io.BytesIO(body))
++
++
++def test_validate_server_url_and_workspace_slug() -> None:
++    """Require HTTPS or loopback HTTP without credentials; reject bad workspace slugs."""
++    assert mod.validate_server_url("https://kanban.example.com/") == "https://kanban.example.com"
++    assert mod.validate_server_url("http://127.0.0.1:8080") == "http://127.0.0.1:8080"
++    assert mod.validate_server_url("http://localhost:8080/") == "http://localhost:8080"
++    assert mod.validate_server_url("http://[::1]:8080") == "http://[::1]:8080"
++
++    for bad_url, pattern in (
++        ("", "Invalid server URL"),
++        ("https://kanban.example.com/\x00bad", "Invalid server URL"),
++        ("https://kanban.example.com/\x85bad", "Invalid server URL"),
++        ("https://kanban.example.com/\ud800", "Invalid server URL"),
++        ("ftp://kanban.example.com", "Unsupported server URL scheme"),
++        ("https://", "must include a hostname"),
++        ("https://user" + ":pass@kanban.example.com", "must not embed credentials"),
++        ("http://example.com", "only allowed for loopback"),
++        ("http://192.168.1.101:8921", "only allowed for loopback"),
++    ):
++        with pytest.raises(ValueError, match=pattern):
++            mod.validate_server_url(bad_url)
++
++    assert mod.validate_workspace_slug("kanban") == "kanban"
++    assert mod.validate_workspace_slug("my_ws.1-2") == "my_ws.1-2"
++    for bad_ws in ("", "../etc", "a/b", "ws?x=1", "ws#frag"):
++        with pytest.raises(ValueError, match="Invalid workspace slug"):
++            mod.validate_workspace_slug(bad_ws)
++
++
++def test_load_api_key_strict_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Read API key strictly from KANBAN_API_KEY_FILE pointer or KANBAN_API_KEY env var."""
++    monkeypatch.delenv("KANBAN_API_KEY", raising=False)
++    monkeypatch.delenv("KANBAN_API_KEY_FILE", raising=False)
++    assert mod.load_api_key() == ""
++
++    monkeypatch.setenv("KANBAN_API_KEY", "env-key-123")
++    assert mod.load_api_key() == "env-key-123"
++
++    monkeypatch.setenv("KANBAN_API_KEY", "bad key")
++    with pytest.raises(ValueError, match="invalid control or whitespace"):
++        mod.load_api_key()
++
++    secret_file = tmp_path / "api_key.txt"
++    secret_file.write_text("file-key-456\n", encoding="utf-8")
++    monkeypatch.setenv("KANBAN_API_KEY_FILE", str(secret_file))
++    assert mod.load_api_key() == "file-key-456"
++
++    bad_file = tmp_path / "bad_key.txt"
++    bad_file.write_text("   \n", encoding="utf-8")
++    monkeypatch.setenv("KANBAN_API_KEY_FILE", str(bad_file))
++    with pytest.raises(ValueError, match="single non-empty key token"):
++        mod.load_api_key()
++
++    symlink_key = tmp_path / "link_key.txt"
++    symlink_key.symlink_to(secret_file)
++    monkeypatch.setenv("KANBAN_API_KEY_FILE", str(symlink_key))
++    with pytest.raises(RuntimeError, match="Symlink refused"):
++        mod.load_api_key()
++
++    monkeypatch.setenv("KANBAN_API_KEY_FILE", "bad\x85path")
++    with pytest.raises(ValueError, match="Invalid KANBAN_API_KEY_FILE"):
++        mod.load_api_key()
++
++
++def test_load_mcp_defaults_ignores_repo_local_settings_and_api_key(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """Never auto-load repo-local .gemini/settings.json or API keys from mcp_config.json."""
++    assert not hasattr(mod, "PROJECT_GEMINI_SETTINGS")
++    fake_cfg = tmp_path / "mcp_config.json"
++    fake_cfg.write_text(
++        json.dumps(
++            {
++                "mcpServers": {
++                    "kanban": {
++                        "env": {
++                            "KANBAN_SERVER": "https://cfg.example.com",
++                            "KANBAN_WORKSPACE": "cfg-ws",
++                            "KANBAN_PROJECT": "CFG",
++                            "KANBAN_API_KEY": "should-never-load",
++                        }
++                    }
++                }
++            }
++        ),
++        encoding="utf-8",
++    )
++    monkeypatch.delenv("KANBAN_SERVER", raising=False)
++    monkeypatch.delenv("KANBAN_WORKSPACE", raising=False)
++    monkeypatch.delenv("KANBAN_PROJECT", raising=False)
++    monkeypatch.setattr(mod, "MCP_CONFIG_PATH", fake_cfg)
++    defaults = mod.load_mcp_defaults()
++    assert defaults == {
++        "server": "https://cfg.example.com",
++        "workspace": "cfg-ws",
++        "project": "CFG",
++    }
++    assert "api_key" not in defaults
++
++    # Symlinked mcp_config.json is ignored and server falls back to default
++    link_cfg = tmp_path / "link_mcp.json"
++    link_cfg.symlink_to(fake_cfg)
++    monkeypatch.setattr(mod, "MCP_CONFIG_PATH", link_cfg)
++    fallback = mod.load_mcp_defaults()
++    assert fallback["workspace"] == ""
++    assert fallback["server"] == "https://kanban.hackedyour.info"
++
++
++def test_nofollow_helpers_and_symlink_rejection(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """Reject symlinks, parent symlinks, ELOOP, non-regular files, and oversized reads."""
++    target = tmp_path / "real.txt"
++    target.write_text("hello", encoding="utf-8")
++    assert mod._read_text_nofollow(target, label="test") == "hello"  # noqa: SLF001
++
++    link_file = tmp_path / "link.txt"
++    link_file.symlink_to(target)
++    with pytest.raises(RuntimeError, match="Symlink refused"):
++        mod._read_text_nofollow(link_file, label="test")  # noqa: SLF001
++
++    real_dir = tmp_path / "real_dir"
++    real_dir.mkdir()
++    link_dir = tmp_path / "link_dir"
++    link_dir.symlink_to(real_dir)
++    with pytest.raises(RuntimeError, match="Symlink parent directory refused"):
++        mod._read_text_nofollow(link_dir / "x.txt", label="test")  # noqa: SLF001
++
++    with pytest.raises(RuntimeError, match="not a regular file"):
++        mod._read_text_nofollow(real_dir, label="dir")  # noqa: SLF001
++
++    with pytest.raises(RuntimeError, match="exceeds maximum allowed size"):
++        mod._read_text_nofollow(target, label="big", max_bytes=2)  # noqa: SLF001
++
++    with pytest.raises(RuntimeError, match="Unable to read"):
++        mod._read_text_nofollow(tmp_path / "missing.txt", label="missing")  # noqa: SLF001
++
++    out = tmp_path / "out" / "data.json"
++    mod._write_text_nofollow_atomic(out, '{"ok": true}\n', label="out")  # noqa: SLF001
++    assert out.read_text(encoding="utf-8") == '{"ok": true}\n'
++
++    with pytest.raises(RuntimeError, match="Symlink refused"):
++        mod._write_text_nofollow_atomic(link_file, "clobber", label="out")  # noqa: SLF001
++
++    with pytest.raises(RuntimeError, match="Symlink parent directory refused"):
++        mod._write_text_nofollow_atomic(link_dir / "x.txt", "clobber", label="out")  # noqa: SLF001
++
++    def raise_eloop(*_args: object, **_kwargs: object) -> int:
++        raise OSError(errno.ELOOP, "Too many levels of symbolic links")
++
++    monkeypatch.setattr(os, "open", raise_eloop)
++    with pytest.raises(RuntimeError, match="Symlink refused"):
++        mod._read_text_nofollow(target, label="eloop")  # noqa: SLF001
++
++
++def test_markdown_to_html_passes_sandbox(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Invoke /usr/bin/pandoc with --sandbox flag."""
++    seen_cmd: list[str] = []
++
++    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
++        seen_cmd.extend(cmd)
++        return subprocess.CompletedProcess(cmd, 0, stdout=b"<p>hi</p>\n", stderr=b"")
++
++    monkeypatch.setattr(subprocess, "run", fake_run)
++    assert mod.markdown_to_html("hi") == "<p>hi</p>"
++    assert seen_cmd == ["/usr/bin/pandoc", "--sandbox", "-f", "gfm", "-t", "html", "--no-highlight"]
++
++
++def test_retry_after_strict_ascii_and_cap() -> None:
++    """Accept only strict ASCII digits for Retry-After and cap at MAX_RETRY_AFTER_SECONDS."""
++    assert mod._parse_retry_after_seconds("5", 0) == 6.0  # noqa: SLF001
++    assert mod._parse_retry_after_seconds("999", 0) == mod.MAX_RETRY_AFTER_SECONDS  # noqa: SLF001
++    assert mod._parse_retry_after_seconds("9" * 20, 0) == mod.MAX_RETRY_AFTER_SECONDS  # noqa: SLF001
++    # Unicode digit must fall back instead of passing .isdigit()
++    assert mod._parse_retry_after_seconds("\u0662", 0) == 15.0  # noqa: SLF001
++    assert mod._parse_retry_after_seconds("Wed, 21 Oct 2015 07:28:00 GMT", 1) == 30.0  # noqa: SLF001
++    assert mod._parse_retry_after_seconds(None, 5) == mod.MAX_RETRY_AFTER_SECONDS  # noqa: SLF001
++
++
++def test_no_redirect_and_project_resolution_guards(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Block redirects and enforce NETALERTXN guard on canonical identifier after lookup."""
++    handler = mod.NoRedirectHandler()
++    req = urllib.request.Request("https://kanban.example.com/api/v1/workspaces/ws/projects/")
++    with pytest.raises(RuntimeError, match="HTTP redirect"):
++        handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example.com/")
++
++    secret = "super-secret-api-key-value"
++    assert mod.redact_secret(f"err {secret}", secret) == "err [REDACTED]"
++    assert mod.redact_secret("err", "") == "err"
++
++    client = mod.PlaneClient("https://kanban.example.com", "kanban", "AliasName", secret)
++    monkeypatch.setattr(
++        client.opener,
++        "open",
++        lambda *_a, **_kw: _FakeResp(
++            json.dumps(
++                {"results": [{"id": "u1", "identifier": "NETALERTXN", "name": "AliasName"}]}
++            ).encode("utf-8")
++        ),
++    )
++    with pytest.raises(RuntimeError, match="NETALERTXN"):
++        client.resolve_project_and_states()
++
++    monkeypatch.setattr(
++        client.opener,
++        "open",
++        lambda *_a, **_kw: _FakeResp(json.dumps({"results": []}).encode("utf-8")),
++    )
++    with pytest.raises(RuntimeError, match="not found"):
++        client.resolve_project_and_states()
++
++    responses = iter(
++        [
++            _FakeResp(
++                json.dumps(
++                    {"results": [{"id": "p1", "identifier": "KANBA", "name": "AliasName"}]}
++                ).encode("utf-8")
++            ),
++            _FakeResp(json.dumps({"results": [{"id": "s1", "name": " Backlog "}]}).encode("utf-8")),
++        ]
++    )
++    monkeypatch.setattr(client.opener, "open", lambda *_a, **_kw: next(responses))
++    client.resolve_project_and_states()
++    assert client.actual_identifier == "KANBA"
++    assert client.states == {"backlog": "s1"}
++
++
++def test_plane_client_bounds_retries_and_secret_redaction(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Bound response/error reads, scrub secrets from errors, and honor 429 Retry-After."""
++    secret = "super-secret-api-key-value"
++    client = mod.PlaneClient("https://kanban.example.com", "kanban", "KANBA", secret)
++    err_url = "https://kanban.example.com/x"
++
++    monkeypatch.setattr(
++        client.opener,
++        "open",
++        lambda *_a, **_kw: _FakeResp(b"x" * (mod.MAX_RESPONSE_BYTES + 1)),
++    )
++    with pytest.raises(RuntimeError, match="exceeded"):
++        client.call("projects/")
++
++    def raise_500(*_a: object, **_kw: object) -> _FakeResp:
++        raise _http_error(
++            err_url,
++            500,
++            "Internal Server Error",
++            body=(f"leak={secret} " + "A" * (mod.MAX_ERROR_BYTES + 100)).encode("utf-8"),
++        )
++
++    monkeypatch.setattr(client.opener, "open", raise_500)
++    with pytest.raises(RuntimeError) as exc_info:
++        client.call("projects/")
++    assert secret not in str(exc_info.value)
++    assert "[REDACTED]" in str(exc_info.value)
++    assert len(str(exc_info.value)) < mod.MAX_ERROR_BYTES + 200
++
++    sleeps: list[float] = []
++    monkeypatch.setattr(time, "sleep", sleeps.append)
++    calls = {"n": 0}
++
++    def retry_once(*_a: object, **_kw: object) -> _FakeResp:
++        calls["n"] += 1
++        if calls["n"] == 1:
++            raise _http_error(err_url, 429, "Too Many Requests", headers={"Retry-After": "2"})
++        return _FakeResp(b"")
++
++    monkeypatch.setattr(client.opener, "open", retry_once)
++    assert client.call("projects/") == {}
++    assert sleeps == [3.0]
++
++    def raise_url_err(*_a: object, **_kw: object) -> _FakeResp:
++        msg = f"boom {secret}"
++        raise urllib.error.URLError(msg)
++
++    monkeypatch.setattr(client.opener, "open", raise_url_err)
++    with pytest.raises(RuntimeError) as url_exc:
++        client.call("projects/")
++    assert secret not in str(url_exc.value)
++    assert "[REDACTED]" in str(url_exc.value)
++
++    def always_429(*_a: object, **_kw: object) -> _FakeResp:
++        raise _http_error(err_url, 429, "Too Many Requests")
++
++    monkeypatch.setattr(client.opener, "open", always_429)
++    with pytest.raises(RuntimeError, match="HTTP 429"):
++        client.call("projects/")
++
++
++def test_load_tickets_render_and_update_index(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """Validate DAG loading, cycle/unknown/frontmatter errors, rendering, and index update."""
++    tickets_dir = tmp_path / "tickets"
++    tickets_dir.mkdir()
++    monkeypatch.setattr(mod, "TICKETS_DIR", tickets_dir)
++    monkeypatch.setattr(mod, "INDEX_FILE", tickets_dir / "INDEX.md")
++
++    (tickets_dir / "KB-E0.md").write_text(
++        "---\nid: KB-E0\ntitle: Epic 0\n---\nEpic referencing KB-P0-01 and <TICKET_ID>.\n",
++        encoding="utf-8",
++    )
++    (tickets_dir / "KB-P0-01.md").write_text(
++        "---\nid: KB-P0-01\ntitle: Ticket 1\nepic: KB-E0\n---\n"
++        "Body for <TICKET_ID> and KB-P0-01.\n",
++        encoding="utf-8",
++    )
++    (tickets_dir / "KB-P0-02.md").write_text(
++        "---\nid: KB-P0-02\ntitle: Ticket 2\nepic: KB-E0\ndepends_on: [KB-P0-01]\n---\n"
++        "Needs KB-P0-01 and KB-P9-99.\n",
++        encoding="utf-8",
++    )
++    epics, tickets, waves = mod.load_all_tickets()
++    assert list(epics.keys()) == ["KB-E0"]
++    assert waves == [["KB-P0-01"], ["KB-P0-02"]]
++    assert "KAN-1" in mod.render_final_markdown(
++        "KB-P0-02", "KAN-2", tickets["KB-P0-02"][1], {"KB-P0-01": {"key": "KAN-1"}}
++    )
++    assert "KAN-2 (KB-P0-02)" in mod.render_final_markdown("KB-P0-02", "KAN-2", "KB-P0-02", {})
++
++    mod.update_index_md({"KB-P0-01": {"key": "KAN-1"}})
++    idx_file = tickets_dir / "INDEX.md"
++    idx_file.write_text("| `KB-P0-01` | `TBD` |\n", encoding="utf-8")
++    mod.update_index_md({"KB-P0-01": {"key": "KAN-1"}})
++    assert "| `KB-P0-01` | `KAN-1` |" in idx_file.read_text(encoding="utf-8")
++
++    real_idx = tickets_dir / "real_index.md"
++    real_idx.write_text("x", encoding="utf-8")
++    idx_file.unlink()
++    idx_file.symlink_to(real_idx)
++    with pytest.raises(RuntimeError, match="Symlink refused"):
++        mod.update_index_md({"KB-P0-01": {"key": "KAN-1"}})
++
++    bad_dir = tmp_path / "bad_tickets"
++    bad_dir.mkdir()
++    monkeypatch.setattr(mod, "TICKETS_DIR", bad_dir)
++    (bad_dir / "KB-P0-01.md").write_text("no frontmatter", encoding="utf-8")
++    with pytest.raises(ValueError, match="Missing YAML frontmatter"):
++        mod.load_all_tickets()
++
++    (bad_dir / "KB-P0-01.md").write_text(
++        "---\nid: KB-P0-01\ndepends_on: [KB-P9-99]\n---\nx\n", encoding="utf-8"
++    )
++    with pytest.raises(ValueError, match="unknown"):
++        mod.load_all_tickets()
++
++    (bad_dir / "KB-P0-01.md").write_text(
++        "---\nid: KB-P0-01\ndepends_on: [KB-P0-02]\n---\nx\n", encoding="utf-8"
++    )
++    (bad_dir / "KB-P0-02.md").write_text(
++        "---\nid: KB-P0-02\ndepends_on: [KB-P0-01]\n---\nx\n", encoding="utf-8"
++    )
++    with pytest.raises(ValueError, match="Cycle detected"):
++        mod.load_all_tickets()
++
++
++def test_main_rejects_api_key_flag_and_runs_hardened_publish(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
++) -> None:
++    """Reject --api-key CLI flag, dry-run cleanly, guard NETALERTXN, and publish end-to-end."""
++    tickets_dir = tmp_path / "tickets"
++    tickets_dir.mkdir()
++    (tickets_dir / "KB-E0.md").write_text(
++        "---\nid: KB-E0\ntitle: Epic\n---\nEpic body.\n", encoding="utf-8"
++    )
++    (tickets_dir / "KB-P0-01.md").write_text(
++        "---\nid: KB-P0-01\ntitle: First\nepic: KB-E0\n---\nTicket body <TICKET_ID>.\n",
++        encoding="utf-8",
++    )
++    (tickets_dir / "INDEX.md").write_text("| `KB-P0-01` | `TBD` |\n", encoding="utf-8")
++
++    monkeypatch.setattr(mod, "TICKETS_DIR", tickets_dir)
++    monkeypatch.setattr(mod, "MAPPING_FILE", tickets_dir / "board_mapping.json")
++    monkeypatch.setattr(mod, "INDEX_FILE", tickets_dir / "INDEX.md")
++    monkeypatch.setattr(mod, "MCP_CONFIG_PATH", tmp_path / "no_mcp.json")
++    monkeypatch.setattr(time, "sleep", lambda _s: None)
++    monkeypatch.setattr(mod, "markdown_to_html", lambda md: f"<p>{md}</p>")
++
++    monkeypatch.setattr(sys, "argv", ["publish_to_board.py", "--api-key", "secret"])
++    with pytest.raises(SystemExit) as exc:
++        mod.main()
++    assert exc.value.code == 2
++
++    monkeypatch.setattr(
++        sys,
++        "argv",
++        ["publish_to_board.py", "--dry-run", "--workspace", "ws", "--project", "NETALERTXN"],
++    )
++    assert mod.main() == 0
++    assert "NETALERTXN" in capsys.readouterr().out
++
++    monkeypatch.setenv("KANBAN_API_KEY", "test-key")
++    monkeypatch.setattr(
++        sys,
++        "argv",
++        [
++            "publish_to_board.py",
++            "--server",
++            "http://evil.example.com",
++            "--workspace",
++            "ws",
++            "--project",
++            "KAN",
++        ],
++    )
++    assert mod.main() == 2
++
++    monkeypatch.delenv("KANBAN_API_KEY", raising=False)
++    monkeypatch.delenv("KANBAN_API_KEY_FILE", raising=False)
++    monkeypatch.setattr(
++        sys, "argv", ["publish_to_board.py", "--workspace", "ws", "--project", "KAN"]
++    )
++    assert mod.main() == 2
++
++    monkeypatch.setenv("KANBAN_API_KEY", "test-key")
++    monkeypatch.setattr(
++        sys,
++        "argv",
++        [
++            "publish_to_board.py",
++            "--server",
++            "https://k.example.com",
++            "--workspace",
++            "ws",
++            "--project",
++            "NETALERTXN",
++        ],
++    )
++    assert mod.main() == 2
++
++    seq = {"n": 0}
++    alias_mode = {"netalert": True}
++
++    def fake_open(req: urllib.request.Request, **_kw: object) -> _FakeResp:
++        url = req.full_url
++        method = req.get_method()
++        if url.endswith("/projects/"):
++            ident = "NETALERTXN" if alias_mode["netalert"] else "KAN"
++            payload = {"results": [{"id": "p1", "identifier": ident, "name": "Alias"}]}
++            return _FakeResp(json.dumps(payload).encode())
++        if url.endswith("/states/"):
++            return _FakeResp(json.dumps({"results": [{"id": "s1", "name": "Backlog"}]}).encode())
++        if method == "POST" and url.endswith("/issues/"):
++            seq["n"] += 1
++            return _FakeResp(json.dumps({"id": f"u-{seq['n']}", "sequence_id": seq["n"]}).encode())
++        return _FakeResp(b"{}")
++
++    monkeypatch.setattr(
++        urllib.request.OpenerDirector, "open", lambda _s, req, **kw: fake_open(req, **kw)
++    )
++    monkeypatch.setattr(
++        sys,
++        "argv",
++        [
++            "publish_to_board.py",
++            "--server",
++            "https://k.example.com",
++            "--workspace",
++            "ws",
++            "--project",
++            "Alias",
++            "--delay-ms",
++            "0",
++        ],
++    )
++    assert mod.main() == 2
++    assert "NETALERTXN" in capsys.readouterr().err
++
++    alias_mode["netalert"] = False
++    assert mod.main() == 0
++    mapping = json.loads((tickets_dir / "board_mapping.json").read_text(encoding="utf-8"))
++    assert mapping["KB-E0"]["key"] == "KAN-1"
++    assert mapping["KB-P0-01"]["key"] == "KAN-2"
++
++    # Re-run skips already-mapped items cleanly
++    assert mod.main() == 0
+diff --git a/scripts/tests/test_sync_wiki_bundle.py b/scripts/tests/test_sync_wiki_bundle.py
+index 40ed6e783..327eb6f4a 100644
+--- a/scripts/tests/test_sync_wiki_bundle.py
++++ b/scripts/tests/test_sync_wiki_bundle.py
+@@ -2,7 +2,9 @@
+ 
+ from __future__ import annotations
+ 
++import errno
+ import json
++import os
+ import re
+ import struct
+ import sys
+@@ -339,17 +341,36 @@ def test_taxonomy_alias_resolution_and_bounded_cycles(
+ def test_path_safety_and_missing_images_branches(
+     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+ ) -> None:
+-    """Verify CLI path validation guards and sync_wiki_images missing fallback handling."""
++    """Verify CLI path validation, symlink rejection, SVG safety, and no silent fallback."""
++    monkeypatch.chdir(tmp_path)
+     with pytest.raises(ValueError, match="Invalid --wiki-dir"):
+         sync_wiki_bundle.sync_wiki("bad\x00path", str(tmp_path / "out.ts"))
+ 
+     with pytest.raises(ValueError, match="escapes allowed roots"):
+         sync_wiki_bundle.sync_wiki(str(tmp_path), "/etc/passwd")
+ 
+-    monkeypatch.setattr(sync_wiki_bundle, "_REPO_ROOT_ANCHOR", tmp_path / "no_repo")
++    with pytest.raises(ValueError, match="Directory traversal"):
++        sync_wiki_bundle.sync_wiki("../escape", str(tmp_path / "out.ts"))
++
++    # tempfile.gettempdir() must NOT be implicitly allowed when cwd is elsewhere
++    other_root = tmp_path / "workspace"
++    other_root.mkdir()
++    outside = tmp_path / "outside_dir"
++    outside.mkdir()
++    monkeypatch.chdir(other_root)
++    with pytest.raises(ValueError, match="escapes allowed roots"):
++        sync_wiki_bundle.sync_wiki(str(outside), str(other_root / "out.ts"), str(other_root / "p"))
++    monkeypatch.chdir(tmp_path)
++
++    # Silent repo-root fallback must NOT trigger when wiki/images is missing
++    fake_repo = tmp_path / "fake_repo"
++    fallback_imgs = fake_repo / "thumbs-up-kanban.wiki" / "images"
++    fallback_imgs.mkdir(parents=True)
++    (fallback_imgs / "should-not-copy.png").write_bytes(b"png")
++    monkeypatch.setattr(sync_wiki_bundle, "_REPO_ROOT_ANCHOR", fake_repo)
+     assert sync_wiki_bundle.sync_wiki_images(tmp_path / "no_images", tmp_path / "pub") == 0
++    assert not (tmp_path / "pub" / "docs-images" / "should-not-copy.png").exists()
+ 
+-    # sync_wiki without _Sidebar.md works cleanly
+     no_sidebar_wiki = tmp_path / "no_sidebar_wiki"
+     no_sidebar_wiki.mkdir()
+     (no_sidebar_wiki / "Home.md").write_text("# Home\n\nBody.\n", encoding="utf-8")
+@@ -358,6 +379,164 @@ def test_path_safety_and_missing_images_branches(
+     assert out_ts.is_file()
+ 
+ 
++def test_symlink_nofollow_and_svg_safety(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Reject symlinks across wiki inputs/outputs, validate SVGs, and enforce O_NOFOLLOW."""
++    monkeypatch.chdir(tmp_path)
++    outside = tmp_path / "outside_dir"
++    outside.mkdir()
++    outside_secret = tmp_path / "secret.md"
++    outside_secret.write_text("# Secret\n", encoding="utf-8")
++    fallback_imgs = tmp_path / "real_imgs"
++    fallback_imgs.mkdir()
++    (fallback_imgs / "img.png").write_bytes(b"png")
++
++    sym_wiki = tmp_path / "sym_wiki"
++    sym_wiki.symlink_to(outside)
++    with pytest.raises(ValueError, match="Symlink refused"):
++        sync_wiki_bundle.sync_wiki(str(sym_wiki), str(tmp_path / "out.ts"), str(tmp_path / "p"))
++
++    wiki_sym_sb = tmp_path / "wiki_sym_sb"
++    wiki_sym_sb.mkdir()
++    (wiki_sym_sb / "_Sidebar.md").symlink_to(outside_secret)
++    with pytest.raises(ValueError, match="Symlink refused"):
++        sync_wiki_bundle.sync_wiki(str(wiki_sym_sb), str(tmp_path / "out.ts"), str(tmp_path / "p"))
++
++    wiki_sym_md = tmp_path / "wiki_sym_md"
++    wiki_sym_md.mkdir()
++    (wiki_sym_md / "Home.md").symlink_to(outside_secret)
++    with pytest.raises(ValueError, match="Symlink refused"):
++        sync_wiki_bundle.load_chapters_from_wiki(wiki_sym_md, {})
++
++    wiki_sym_imgs = tmp_path / "wiki_sym_imgs"
++    wiki_sym_imgs.mkdir()
++    (wiki_sym_imgs / "images").symlink_to(fallback_imgs)
++    with pytest.raises(ValueError, match="Symlink refused"):
++        sync_wiki_bundle.sync_wiki_images(wiki_sym_imgs, tmp_path / "p_sym")
++
++    wiki_sym_file = tmp_path / "wiki_sym_file"
++    (wiki_sym_file / "images").mkdir(parents=True)
++    (wiki_sym_file / "images" / "bad.png").symlink_to(fallback_imgs / "img.png")
++    with pytest.raises(ValueError, match="Symlink refused"):
++        sync_wiki_bundle.sync_wiki_images(wiki_sym_file, tmp_path / "p_sym2")
++
++    pub_sym_docs = tmp_path / "pub_sym_docs"
++    pub_sym_docs.mkdir()
++    (pub_sym_docs / "docs-images").symlink_to(fallback_imgs)
++    good_img_wiki = tmp_path / "good_img_wiki"
++    (good_img_wiki / "images").mkdir(parents=True)
++    (good_img_wiki / "images" / "ok.png").write_bytes(b"png")
++    with pytest.raises(ValueError, match="Symlink refused"):
++        sync_wiki_bundle.sync_wiki_images(good_img_wiki, pub_sym_docs)
++
++    pub_dest_sym = tmp_path / "pub_dest_sym"
++    (pub_dest_sym / "docs-images").mkdir(parents=True)
++    (pub_dest_sym / "docs-images" / "ok.png").symlink_to(outside_secret)
++    with pytest.raises(ValueError, match="Symlink refused"):
++        sync_wiki_bundle.sync_wiki_images(good_img_wiki, pub_dest_sym)
++
++
++def test_svg_and_nofollow_edge_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Validate SVG active-content rejection, safe SVG copy, and O_NOFOLLOW bounds."""
++    monkeypatch.chdir(tmp_path)
++    outside = tmp_path / "outside_dir"
++    outside.mkdir()
++    outside_secret = tmp_path / "secret.md"
++    outside_secret.write_text("# Secret\n", encoding="utf-8")
++    fallback_imgs = tmp_path / "real_imgs"
++    fallback_imgs.mkdir()
++    (fallback_imgs / "img.png").write_bytes(b"png")
++
++    svg_wiki = tmp_path / "svg_wiki"
++    (svg_wiki / "images").mkdir(parents=True)
++    (svg_wiki / "images" / "evil.svg").write_text(
++        "<svg><script>alert(1)</script></svg>", encoding="utf-8"
++    )
++    with pytest.raises(ValueError, match="Unsafe active content"):
++        sync_wiki_bundle.sync_wiki_images(svg_wiki, tmp_path / "p_svg")
++
++    (svg_wiki / "images" / "evil.svg").unlink()
++    (svg_wiki / "images" / "clean.svg").write_text(
++        '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>', encoding="utf-8"
++    )
++    assert sync_wiki_bundle.sync_wiki_images(svg_wiki, tmp_path / "p_svg_ok") == 1
++    assert (tmp_path / "p_svg_ok" / "docs-images" / "clean.svg").is_file()
++
++    sym_out = tmp_path / "out_link.ts"
++    sym_out.symlink_to(outside_secret)
++    no_sidebar_wiki = tmp_path / "ok_wiki"
++    no_sidebar_wiki.mkdir()
++    (no_sidebar_wiki / "Home.md").write_text("# Home\n\nBody.\n", encoding="utf-8")
++    with pytest.raises(ValueError, match="Symlink refused"):
++        sync_wiki_bundle.sync_wiki(str(no_sidebar_wiki), str(sym_out), str(tmp_path / "pub2"))
++
++
++def test_nofollow_and_gitdir_edge_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Verify O_NOFOLLOW bounds, atomic temp cleanup, and gitdir symlink/format rejection."""
++    monkeypatch.chdir(tmp_path)
++    outside = tmp_path / "outside_dir"
++    outside.mkdir()
++    outside_secret = tmp_path / "secret.md"
++    outside_secret.write_text("# Secret\n", encoding="utf-8")
++    fallback_imgs = tmp_path / "real_imgs"
++    fallback_imgs.mkdir()
++    (fallback_imgs / "img.png").write_bytes(b"png")
++
++    # PNG dimension reader skips symlinks and non-regular files cleanly
++    sym_png = tmp_path / "sym.png"
++    sym_png.symlink_to(fallback_imgs / "img.png")
++    assert sync_wiki_bundle.parse_png_dimensions(sym_png) is None
++    assert sync_wiki_bundle.parse_png_dimensions(fallback_imgs) is None
++
++    # Oversized read and non-regular read rejected by _read_bytes_nofollow
++    with pytest.raises(ValueError, match="Non-regular file"):
++        sync_wiki_bundle._read_bytes_nofollow(fallback_imgs, label="dir", max_bytes=1024)  # noqa: SLF001
++    with pytest.raises(ValueError, match="exceeds maximum size"):
++        sync_wiki_bundle._read_bytes_nofollow(outside_secret, label="big", max_bytes=2)  # noqa: SLF001
++
++    # Symlink parent rejected by _reject_symlink_path
++    sym_parent = tmp_path / "sym_parent"
++    sym_parent.symlink_to(outside)
++    with pytest.raises(ValueError, match="Symlink parent directory refused"):
++        sync_wiki_bundle._reject_symlink_path(sym_parent / "x.md", label="test")  # noqa: SLF001
++
++    # Symlinked .git file ignored by git_common_repo_root
++    sym_git_dir = tmp_path / "sym_git_repo"
++    sym_git_dir.mkdir()
++    (sym_git_dir / ".git").symlink_to(outside_secret)
++    assert sync_wiki_bundle.git_common_repo_root(sym_git_dir) is None
++
++    # Non-gitdir .git file returns None
++    plain_git_dir = tmp_path / "plain_git_repo"
++    plain_git_dir.mkdir()
++    (plain_git_dir / ".git").write_text("not-a-gitdir\n", encoding="utf-8")
++    assert sync_wiki_bundle.git_common_repo_root(plain_git_dir) is None
++
++    # ELOOP in _read_bytes_nofollow and _read_png_header OSError
++    real_open = os.open
++
++    def raise_eloop(*_a: object, **_kw: object) -> int:
++        raise OSError(errno.ELOOP, "Too many levels of symbolic links")
++
++    monkeypatch.setattr(os, "open", raise_eloop)
++    with pytest.raises(ValueError, match="Symlink refused"):
++        sync_wiki_bundle._read_bytes_nofollow(outside_secret, label="eloop", max_bytes=1024)  # noqa: SLF001
++    assert sync_wiki_bundle.parse_png_dimensions(fallback_imgs / "img.png") is None
++    monkeypatch.setattr(os, "open", real_open)
++
++    # _write_bytes_nofollow_atomic cleans up temp file when replace fails
++    bad_parent_target = tmp_path / "bad_replace_dir"
++    bad_parent_target.mkdir()
++    with pytest.raises(IsADirectoryError):
++        sync_wiki_bundle._write_bytes_nofollow_atomic(bad_parent_target, b"x", label="bad")  # noqa: SLF001
++    assert list(tmp_path.glob(".*.tmp")) == []
++
++    # Invalid gitdir target (does not match .git/worktrees/*)
++    other_git_dir = tmp_path / "other_git_repo"
++    other_git_dir.mkdir()
++    (other_git_dir / ".git").write_text(f"gitdir: {outside}\n", encoding="utf-8")
++    assert sync_wiki_bundle.git_common_repo_root(other_git_dir) is None
++
++
+ def test_generate_manifest_ts_category_merging() -> None:
+     """Verify generate_manifest_ts handles both Track 2 append and new track creation."""
+     chapters = [
+@@ -413,6 +592,7 @@ def test_sync_wiki_end_to_end_and_cli_main(
+     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+ ) -> None:
+     """Verify sync_wiki error exit on missing dir and full CLI execution via main()."""
++    monkeypatch.chdir(tmp_path)
+     with pytest.raises(SystemExit) as exc_info:
+         sync_wiki_bundle.sync_wiki(
+             str(tmp_path / "missing_wiki"),
+@@ -462,7 +642,9 @@ def _make_png_header(
+     return signature + ihdr + b"\x08\x06\x00\x00\x00"
+ 
+ 
+-def test_parse_png_dimensions_and_collect_image_dimensions(tmp_path: Path) -> None:
++def test_parse_png_dimensions_and_collect_image_dimensions(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
+     """Verify pure-stdlib PNG IHDR parser handles valid, malformed, non-PNG, and missing files."""
+     docs_images = tmp_path / "docs-images"
+     docs_images.mkdir()
+@@ -509,6 +691,7 @@ def test_parse_png_dimensions_and_collect_image_dimensions(tmp_path: Path) -> No
+     }
+ 
+     # End-to-end sync_wiki emits IMAGE_DIMENSIONS in generated wikiManifest.ts
++    monkeypatch.chdir(tmp_path)
+     wiki_dir = tmp_path / "wiki_img"
+     (wiki_dir / "images").mkdir(parents=True)
+     (wiki_dir / "images" / "hero.png").write_bytes(_make_png_header(1280, 720))

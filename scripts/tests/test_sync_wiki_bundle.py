@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import re
 import struct
 import sys
@@ -339,23 +341,200 @@ def test_taxonomy_alias_resolution_and_bounded_cycles(
 def test_path_safety_and_missing_images_branches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Verify CLI path validation guards and sync_wiki_images missing fallback handling."""
+    """Verify CLI path validation, symlink rejection, SVG safety, and no silent fallback."""
+    monkeypatch.chdir(tmp_path)
     with pytest.raises(ValueError, match="Invalid --wiki-dir"):
         sync_wiki_bundle.sync_wiki("bad\x00path", str(tmp_path / "out.ts"))
 
     with pytest.raises(ValueError, match="escapes allowed roots"):
         sync_wiki_bundle.sync_wiki(str(tmp_path), "/etc/passwd")
 
-    monkeypatch.setattr(sync_wiki_bundle, "_REPO_ROOT_ANCHOR", tmp_path / "no_repo")
-    assert sync_wiki_bundle.sync_wiki_images(tmp_path / "no_images", tmp_path / "pub") == 0
+    with pytest.raises(ValueError, match="Directory traversal"):
+        sync_wiki_bundle.sync_wiki("../escape", str(tmp_path / "out.ts"))
 
-    # sync_wiki without _Sidebar.md works cleanly
+    # tempfile.gettempdir() must NOT be implicitly allowed when cwd is elsewhere
+    other_root = tmp_path / "workspace"
+    other_root.mkdir()
+    outside = tmp_path / "outside_dir"
+    outside.mkdir()
+    monkeypatch.chdir(other_root)
+    with pytest.raises(ValueError, match="escapes allowed roots"):
+        sync_wiki_bundle.sync_wiki(str(outside), str(other_root / "out.ts"), str(other_root / "p"))
+    monkeypatch.chdir(tmp_path)
+
+    # Silent repo-root fallback must NOT trigger when wiki/images is missing
+    fake_repo = tmp_path / "fake_repo"
+    fallback_imgs = fake_repo / "thumbs-up-kanban.wiki" / "images"
+    fallback_imgs.mkdir(parents=True)
+    (fallback_imgs / "should-not-copy.png").write_bytes(b"png")
+    monkeypatch.setattr(sync_wiki_bundle, "_REPO_ROOT_ANCHOR", fake_repo)
+    assert sync_wiki_bundle.sync_wiki_images(tmp_path / "no_images", tmp_path / "pub") == 0
+    assert not (tmp_path / "pub" / "docs-images" / "should-not-copy.png").exists()
+
     no_sidebar_wiki = tmp_path / "no_sidebar_wiki"
     no_sidebar_wiki.mkdir()
     (no_sidebar_wiki / "Home.md").write_text("# Home\n\nBody.\n", encoding="utf-8")
     out_ts = tmp_path / "out.ts"
     sync_wiki_bundle.sync_wiki(str(no_sidebar_wiki), str(out_ts), str(tmp_path / "pub2"))
     assert out_ts.is_file()
+
+
+def test_symlink_nofollow_and_svg_safety(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reject symlinks across wiki inputs/outputs, validate SVGs, and enforce O_NOFOLLOW."""
+    monkeypatch.chdir(tmp_path)
+    outside = tmp_path / "outside_dir"
+    outside.mkdir()
+    outside_secret = tmp_path / "secret.md"
+    outside_secret.write_text("# Secret\n", encoding="utf-8")
+    fallback_imgs = tmp_path / "real_imgs"
+    fallback_imgs.mkdir()
+    (fallback_imgs / "img.png").write_bytes(b"png")
+
+    sym_wiki = tmp_path / "sym_wiki"
+    sym_wiki.symlink_to(outside)
+    with pytest.raises(ValueError, match="Symlink refused"):
+        sync_wiki_bundle.sync_wiki(str(sym_wiki), str(tmp_path / "out.ts"), str(tmp_path / "p"))
+
+    wiki_sym_sb = tmp_path / "wiki_sym_sb"
+    wiki_sym_sb.mkdir()
+    (wiki_sym_sb / "_Sidebar.md").symlink_to(outside_secret)
+    with pytest.raises(ValueError, match="Symlink refused"):
+        sync_wiki_bundle.sync_wiki(str(wiki_sym_sb), str(tmp_path / "out.ts"), str(tmp_path / "p"))
+
+    wiki_sym_md = tmp_path / "wiki_sym_md"
+    wiki_sym_md.mkdir()
+    (wiki_sym_md / "Home.md").symlink_to(outside_secret)
+    with pytest.raises(ValueError, match="Symlink refused"):
+        sync_wiki_bundle.load_chapters_from_wiki(wiki_sym_md, {})
+
+    wiki_sym_imgs = tmp_path / "wiki_sym_imgs"
+    wiki_sym_imgs.mkdir()
+    (wiki_sym_imgs / "images").symlink_to(fallback_imgs)
+    with pytest.raises(ValueError, match="Symlink refused"):
+        sync_wiki_bundle.sync_wiki_images(wiki_sym_imgs, tmp_path / "p_sym")
+
+    wiki_sym_file = tmp_path / "wiki_sym_file"
+    (wiki_sym_file / "images").mkdir(parents=True)
+    (wiki_sym_file / "images" / "bad.png").symlink_to(fallback_imgs / "img.png")
+    with pytest.raises(ValueError, match="Symlink refused"):
+        sync_wiki_bundle.sync_wiki_images(wiki_sym_file, tmp_path / "p_sym2")
+
+    pub_sym_docs = tmp_path / "pub_sym_docs"
+    pub_sym_docs.mkdir()
+    (pub_sym_docs / "docs-images").symlink_to(fallback_imgs)
+    good_img_wiki = tmp_path / "good_img_wiki"
+    (good_img_wiki / "images").mkdir(parents=True)
+    (good_img_wiki / "images" / "ok.png").write_bytes(b"png")
+    with pytest.raises(ValueError, match="Symlink refused"):
+        sync_wiki_bundle.sync_wiki_images(good_img_wiki, pub_sym_docs)
+
+    pub_dest_sym = tmp_path / "pub_dest_sym"
+    (pub_dest_sym / "docs-images").mkdir(parents=True)
+    (pub_dest_sym / "docs-images" / "ok.png").symlink_to(outside_secret)
+    with pytest.raises(ValueError, match="Symlink refused"):
+        sync_wiki_bundle.sync_wiki_images(good_img_wiki, pub_dest_sym)
+
+
+def test_svg_and_nofollow_edge_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Validate SVG active-content rejection, safe SVG copy, and O_NOFOLLOW bounds."""
+    monkeypatch.chdir(tmp_path)
+    outside = tmp_path / "outside_dir"
+    outside.mkdir()
+    outside_secret = tmp_path / "secret.md"
+    outside_secret.write_text("# Secret\n", encoding="utf-8")
+    fallback_imgs = tmp_path / "real_imgs"
+    fallback_imgs.mkdir()
+    (fallback_imgs / "img.png").write_bytes(b"png")
+
+    svg_wiki = tmp_path / "svg_wiki"
+    (svg_wiki / "images").mkdir(parents=True)
+    (svg_wiki / "images" / "evil.svg").write_text(
+        "<svg><script>alert(1)</script></svg>", encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="Unsafe active content"):
+        sync_wiki_bundle.sync_wiki_images(svg_wiki, tmp_path / "p_svg")
+
+    (svg_wiki / "images" / "evil.svg").unlink()
+    (svg_wiki / "images" / "clean.svg").write_text(
+        '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>', encoding="utf-8"
+    )
+    assert sync_wiki_bundle.sync_wiki_images(svg_wiki, tmp_path / "p_svg_ok") == 1
+    assert (tmp_path / "p_svg_ok" / "docs-images" / "clean.svg").is_file()
+
+    sym_out = tmp_path / "out_link.ts"
+    sym_out.symlink_to(outside_secret)
+    no_sidebar_wiki = tmp_path / "ok_wiki"
+    no_sidebar_wiki.mkdir()
+    (no_sidebar_wiki / "Home.md").write_text("# Home\n\nBody.\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Symlink refused"):
+        sync_wiki_bundle.sync_wiki(str(no_sidebar_wiki), str(sym_out), str(tmp_path / "pub2"))
+
+
+def test_nofollow_and_gitdir_edge_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify O_NOFOLLOW bounds, atomic temp cleanup, and gitdir symlink/format rejection."""
+    monkeypatch.chdir(tmp_path)
+    outside = tmp_path / "outside_dir"
+    outside.mkdir()
+    outside_secret = tmp_path / "secret.md"
+    outside_secret.write_text("# Secret\n", encoding="utf-8")
+    fallback_imgs = tmp_path / "real_imgs"
+    fallback_imgs.mkdir()
+    (fallback_imgs / "img.png").write_bytes(b"png")
+
+    # PNG dimension reader skips symlinks and non-regular files cleanly
+    sym_png = tmp_path / "sym.png"
+    sym_png.symlink_to(fallback_imgs / "img.png")
+    assert sync_wiki_bundle.parse_png_dimensions(sym_png) is None
+    assert sync_wiki_bundle.parse_png_dimensions(fallback_imgs) is None
+
+    # Oversized read and non-regular read rejected by _read_bytes_nofollow
+    with pytest.raises(ValueError, match="Non-regular file"):
+        sync_wiki_bundle._read_bytes_nofollow(fallback_imgs, label="dir", max_bytes=1024)  # noqa: SLF001
+    with pytest.raises(ValueError, match="exceeds maximum size"):
+        sync_wiki_bundle._read_bytes_nofollow(outside_secret, label="big", max_bytes=2)  # noqa: SLF001
+
+    # Symlink parent rejected by _reject_symlink_path
+    sym_parent = tmp_path / "sym_parent"
+    sym_parent.symlink_to(outside)
+    with pytest.raises(ValueError, match="Symlink parent directory refused"):
+        sync_wiki_bundle._reject_symlink_path(sym_parent / "x.md", label="test")  # noqa: SLF001
+
+    # Symlinked .git file ignored by git_common_repo_root
+    sym_git_dir = tmp_path / "sym_git_repo"
+    sym_git_dir.mkdir()
+    (sym_git_dir / ".git").symlink_to(outside_secret)
+    assert sync_wiki_bundle.git_common_repo_root(sym_git_dir) is None
+
+    # Non-gitdir .git file returns None
+    plain_git_dir = tmp_path / "plain_git_repo"
+    plain_git_dir.mkdir()
+    (plain_git_dir / ".git").write_text("not-a-gitdir\n", encoding="utf-8")
+    assert sync_wiki_bundle.git_common_repo_root(plain_git_dir) is None
+
+    # ELOOP in _read_bytes_nofollow and _read_png_header OSError
+    real_open = os.open
+
+    def raise_eloop(*_a: object, **_kw: object) -> int:
+        raise OSError(errno.ELOOP, "Too many levels of symbolic links")
+
+    monkeypatch.setattr(os, "open", raise_eloop)
+    with pytest.raises(ValueError, match="Symlink refused"):
+        sync_wiki_bundle._read_bytes_nofollow(outside_secret, label="eloop", max_bytes=1024)  # noqa: SLF001
+    assert sync_wiki_bundle.parse_png_dimensions(fallback_imgs / "img.png") is None
+    monkeypatch.setattr(os, "open", real_open)
+
+    # _write_bytes_nofollow_atomic cleans up temp file when replace fails
+    bad_parent_target = tmp_path / "bad_replace_dir"
+    bad_parent_target.mkdir()
+    with pytest.raises(IsADirectoryError):
+        sync_wiki_bundle._write_bytes_nofollow_atomic(bad_parent_target, b"x", label="bad")  # noqa: SLF001
+    assert list(tmp_path.glob(".*.tmp")) == []
+
+    # Invalid gitdir target (does not match .git/worktrees/*)
+    other_git_dir = tmp_path / "other_git_repo"
+    other_git_dir.mkdir()
+    (other_git_dir / ".git").write_text(f"gitdir: {outside}\n", encoding="utf-8")
+    assert sync_wiki_bundle.git_common_repo_root(other_git_dir) is None
 
 
 def test_generate_manifest_ts_category_merging() -> None:
@@ -413,6 +592,7 @@ def test_sync_wiki_end_to_end_and_cli_main(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Verify sync_wiki error exit on missing dir and full CLI execution via main()."""
+    monkeypatch.chdir(tmp_path)
     with pytest.raises(SystemExit) as exc_info:
         sync_wiki_bundle.sync_wiki(
             str(tmp_path / "missing_wiki"),
@@ -462,7 +642,9 @@ def _make_png_header(
     return signature + ihdr + b"\x08\x06\x00\x00\x00"
 
 
-def test_parse_png_dimensions_and_collect_image_dimensions(tmp_path: Path) -> None:
+def test_parse_png_dimensions_and_collect_image_dimensions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Verify pure-stdlib PNG IHDR parser handles valid, malformed, non-PNG, and missing files."""
     docs_images = tmp_path / "docs-images"
     docs_images.mkdir()
@@ -509,6 +691,7 @@ def test_parse_png_dimensions_and_collect_image_dimensions(tmp_path: Path) -> No
     }
 
     # End-to-end sync_wiki emits IMAGE_DIMENSIONS in generated wikiManifest.ts
+    monkeypatch.chdir(tmp_path)
     wiki_dir = tmp_path / "wiki_img"
     (wiki_dir / "images").mkdir(parents=True)
     (wiki_dir / "images" / "hero.png").write_bytes(_make_png_header(1280, 720))

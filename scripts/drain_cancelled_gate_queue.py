@@ -140,12 +140,21 @@ _RC_CONTRADICTION_RE: Final[re.Pattern[str]] = re.compile(
     r"(?i)\b(?:"
     r"NEEDS[\s_-]*WORK"
     r"|NOT[\s_-]*READY"
-    r"|FAILED"
-    r"|REJECT(?:ED)?"
+    r"|NOT[\s_-]*APPROVED"
+    r"|FAIL(?:ED|URES?|ING)?(?!(?:-(?:closed|safe)(?![A-Za-z0-9_-])))"
+    r"|ERROR(?:S)?"
+    r"|BROKEN"
+    r"|VETO(?:ED)?"
+    r"|DENIED"
+    r"|UNVERIFIED"
+    r"|INCOMPLETE"
+    r"|REJECT(?:ED|ING)?"
     r"|HOLD"
-    r"|BLOCKED"
-    r"|FAIL(?!(?:-(?:closed|safe)(?![A-Za-z0-9_-])))"
+    r"|BLOCK(?:ED|ING)"
     r")\b"
+)
+_BENIGN_ZERO_METRIC_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?im)(?<!\bnot )(?<!\bnever )\b(?:no|zero|0)[ \t]+(?:blocking|errors?|failures?)\b"
 )
 _PROOF_GRADE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:(?i:grade|overall\s+quality\s+rating|rating)\*{0,2}\s*[:=]\s*\*{0,2}\s*"
@@ -161,9 +170,10 @@ _EXTENDED_GRADE_RE: Final[re.Pattern[str]] = re.compile(
     re.MULTILINE,
 )
 _STRUCTURED_READY_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?m)(?:(?i:verdict|production\s+readiness|deployment\s+status|status)"
-    r"\*{0,2}\s*[:=]\s*\*{0,2}\s*READY\b"
-    r"|^\s*(?:[-*]\s*)?READY\b)"
+    r"(?m)(?:^[ \t]*(?:[-*][ \t]+)?\*{0,2}"
+    r"(?i:verdict|production[ \t]+readiness|deployment[ \t]+status|status)"
+    r"\*{0,2}[ \t]*[:=][ \t]*\*{0,2}READY\*{0,2}[.!]*[ \t]*$"
+    r"|^[ \t]*(?:[-*][ \t]+)?\*{0,2}READY\*{0,2}[.!]*[ \t]*$)"
 )
 _INT_RE: Final[re.Pattern[str]] = re.compile(r"\A-?(?:0|[1-9][0-9]*)\Z")
 _FLOAT_RE: Final[re.Pattern[str]] = re.compile(r"\A-?(?:0|[1-9][0-9]*)\.[0-9]+\Z")
@@ -408,20 +418,24 @@ def _validate_contained_cli_path(
 ) -> Path:
     """Validate a CLI path against traversal, symlinks, control chars, and escapes."""
     clean = _validate_clean_text(raw_path, label=label)
-    if ".." in clean:
+    path_obj = Path(clean)
+    if ".." in path_obj.parts:
         msg = f"Directory traversal '..' rejected in {label}: {clean}"
         raise ConfigValidationError(msg)
-    path_obj = Path(clean)
     base_dir = cwd if cwd is not None else Path.cwd()
     candidate = path_obj if path_obj.is_absolute() else base_dir / path_obj
     _reject_symlink_components(candidate, label=label)
-    if not path_obj.is_absolute():
-        real_base = Path(os.path.realpath(base_dir))
-        probe = candidate.parent if check_parent_for_containment else candidate
-        real_probe = Path(os.path.realpath(probe))
-        if real_probe != real_base and real_base not in real_probe.parents:
-            msg = f"{label} escapes working directory: {clean}"
-            raise ConfigValidationError(msg)
+    real_base = Path(os.path.realpath(base_dir))
+    allowed_roots: tuple[Path, ...] = (real_base,)
+    if cwd is None:
+        real_repo = Path(os.path.realpath(Path(__file__).resolve().parents[1]))
+        if real_repo != real_base:
+            allowed_roots = (real_base, real_repo)
+    probe = candidate.parent if check_parent_for_containment else candidate
+    real_probe = Path(os.path.realpath(probe))
+    if not any(real_probe == root or root in real_probe.parents for root in allowed_roots):
+        msg = f"{label} escapes allowed root directory: {clean}"
+        raise ConfigValidationError(msg)
     return candidate
 
 
@@ -597,13 +611,19 @@ def parse_ready_rc_report(markdown: str) -> dict[str, str] | None:
     if sections is None:
         return None
 
+    all_sections_text = "\n".join(
+        line for header in CANONICAL_RC_H2_HEADERS for line in sections[header]
+    )
+    sanitized_for_contradiction = _BENIGN_ZERO_METRIC_RE.sub("clean", all_sections_text)
     combined = "\n".join(
         [
             *sections["Realistic Quality Certification"],
             *sections["Deployment Readiness Assessment"],
         ]
     )
-    if _RC_CONTRADICTION_RE.search(combined) or not _STRUCTURED_READY_RE.search(combined):
+    if _RC_CONTRADICTION_RE.search(sanitized_for_contradiction) or not _STRUCTURED_READY_RE.search(
+        combined
+    ):
         return None
 
     proof_grades = [m.group(1) or m.group(2) for m in _PROOF_GRADE_RE.finditer(combined)]
@@ -2133,8 +2153,10 @@ def _build_complete_work_args(*, ticket_key: str, qa_root: Path) -> dict[str, An
         else [item for item in artifacts if not item.lower().endswith("/reality-checker-report.md")]
     )
     summary_text = (
-        rc_body
-        if has_valid_rc and rc_body is not None
+        f"Overnight gate-queue drain for {ticket_key}: validated Reality Checker report "
+        f"(verdict={rc_info['verdict']}, grade={rc_info['grade']}; "
+        f"artifacts: {len(filtered_artifacts)} under docs/qa/{ticket_key}/)."
+        if has_valid_rc and rc_info is not None
         else (
             f"Overnight gate-queue drain for {ticket_key} "
             f"(artifacts: {len(filtered_artifacts)} under docs/qa/{ticket_key}/)."

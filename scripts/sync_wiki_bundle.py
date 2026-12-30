@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import re
-import shutil
+import secrets
+import stat
 import struct
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any, Final
 
@@ -17,13 +18,111 @@ _PNG_SIGNATURE: Final[bytes] = b"\x89PNG\r\n\x1a\n"
 _PNG_IHDR_HEADER_LEN: Final[int] = 24
 _PNG_IHDR_DATA_LEN: Final[int] = 13
 _MAX_PNG_DIMENSION: Final[int] = 0x7FFFFFFF
+_MAX_TEXT_BYTES: Final[int] = 8 * 1024 * 1024
+_MAX_IMAGE_BYTES: Final[int] = 25 * 1024 * 1024
+_ALLOWED_IMAGE_SUFFIXES: Final[frozenset[str]] = frozenset(
+    {".png", ".svg", ".jpg", ".jpeg", ".webp"}
+)
+_UNSAFE_SVG_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?is)<\s*(?:script|foreignobject|iframe|object|embed)\b"
+    r"|<!(?:doctype|entity)\b"
+    r"|(?<![A-Za-z0-9_:-])on[a-z]+\s*="
+    r"|\b(?:javascript|vbscript)\s*:"
+    r"|\bdata\s*:\s*text/html"
+)
 _REPO_ROOT_ANCHOR: Final[Path] = Path(__file__).resolve().parents[1]
+
+
+def _reject_symlink_path(path: Path, *, label: str) -> None:
+    """Reject symlinks on the target path or any existing parent component."""
+    if path.is_symlink():
+        msg = f"Symlink refused for {label}: {path}"
+        raise ValueError(msg)
+    for parent in path.parents:
+        if parent in {Path(), Path(parent.anchor)}:
+            continue
+        if parent.is_symlink():
+            msg = f"Symlink parent directory refused for {label}: {parent}"
+            raise ValueError(msg)
+
+
+def _read_bytes_nofollow(path: Path, *, label: str, max_bytes: int) -> bytes:
+    """Open path with O_NOFOLLOW, verify regular file, and read bounded bytes."""
+    _reject_symlink_path(path, label=label)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            msg = f"Symlink refused for {label}: {path}"
+            raise ValueError(msg) from exc
+        raise
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            msg = f"Non-regular file refused for {label}: {path}"
+            raise ValueError(msg)
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                msg = f"{label} exceeds maximum size of {max_bytes} bytes: {path}"
+                raise ValueError(msg)
+            chunks.append(chunk)
+    finally:
+        os.close(fd)
+    return b"".join(chunks)
+
+
+def _read_text_nofollow(path: Path, *, label: str) -> str:
+    """Read bounded UTF-8 text from a regular non-symlink file using O_NOFOLLOW."""
+    return _read_bytes_nofollow(path, label=label, max_bytes=_MAX_TEXT_BYTES).decode("utf-8")
+
+
+def _write_bytes_nofollow_atomic(path: Path, payload: bytes, *, label: str) -> None:
+    """Atomically write bytes with O_NOFOLLOW temp creation and symlink re-verification."""
+    _reject_symlink_path(path, label=label)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    parent_st = os.lstat(path.parent)
+    if stat.S_ISLNK(parent_st.st_mode) or not stat.S_ISDIR(parent_st.st_mode):
+        msg = f"Invalid parent directory for {label}: {path.parent}"
+        raise ValueError(msg)
+    tmp_path = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp_path, flags, 0o644)
+    fd_owned = False
+    try:
+        handle = os.fdopen(fd, "wb")
+        fd_owned = True
+        with handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        _reject_symlink_path(path, label=label)
+        tmp_path.replace(path)
+    except BaseException:
+        if not fd_owned:
+            os.close(fd)
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _validate_svg_bytes(svg_bytes: bytes, *, path: Path) -> None:
+    """Reject active script/handler/entity payloads inside SVG assets copied to public dir."""
+    decoded = svg_bytes.decode("utf-8", errors="replace")
+    if _UNSAFE_SVG_RE.search(decoded):
+        msg = f"Unsafe active content rejected in SVG asset: {path}"
+        raise ValueError(msg)
 
 
 def git_common_repo_root(repo_root: Path) -> Path | None:
     """Resolve parent checkout root when running inside a linked git worktree."""
     dot_git = repo_root / ".git"
-    if not dot_git.is_file():
+    if dot_git.is_symlink() or not dot_git.is_file():
         return None
     try:
         raw = dot_git.read_text(encoding="utf-8").strip()
@@ -1004,35 +1103,65 @@ def build_config_chapter(order_idx: int) -> dict[str, Any]:
 
 
 def sync_wiki_images(wiki_path: Path, public_dir: Path) -> int:
-    """Copy wiki image assets into public/docs-images directory."""
+    """Copy verified non-symlink wiki image assets into public/docs-images safely."""
+    _reject_symlink_path(wiki_path, label="--wiki-dir")
+    _reject_symlink_path(public_dir, label="--public-dir")
     images_src = wiki_path / "images"
+    if images_src.is_symlink():
+        msg = f"Symlink refused for wiki images directory: {images_src}"
+        raise ValueError(msg)
     if not images_src.exists() or not images_src.is_dir():
-        fallback = _REPO_ROOT_ANCHOR / "thumbs-up-kanban.wiki" / "images"
-        if fallback.exists() and fallback.is_dir():
-            images_src = fallback
-        else:
-            return 0
+        return 0
 
     docs_images_dir = public_dir / "docs-images"
+    if docs_images_dir.is_symlink():
+        msg = f"Symlink refused for docs-images output directory: {docs_images_dir}"
+        raise ValueError(msg)
     docs_images_dir.mkdir(parents=True, exist_ok=True)
 
     copied = 0
     for img in sorted(images_src.iterdir()):
-        if img.is_file() and img.suffix.lower() in {".png", ".svg", ".jpg", ".jpeg", ".webp"}:
-            shutil.copy2(img, docs_images_dir / img.name)
-            copied += 1
+        if img.is_symlink():
+            msg = f"Symlink refused for wiki image asset: {img}"
+            raise ValueError(msg)
+        if not img.is_file() or img.suffix.lower() not in _ALLOWED_IMAGE_SUFFIXES:
+            continue
+        payload = _read_bytes_nofollow(img, label=img.name, max_bytes=_MAX_IMAGE_BYTES)
+        if img.suffix.lower() == ".svg":
+            _validate_svg_bytes(payload, path=img)
+        dest = docs_images_dir / img.name
+        _write_bytes_nofollow_atomic(dest, payload, label=f"docs-images/{img.name}")
+        copied += 1
     return copied
+
+
+def _read_png_header(png_path: Path) -> bytes | None:
+    """Open a regular non-symlink PNG with O_NOFOLLOW and read its 24-byte header."""
+    if png_path.is_symlink():
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(png_path, flags)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        return os.read(fd, _PNG_IHDR_HEADER_LEN)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
 
 
 def parse_png_dimensions(png_path: Path) -> dict[str, int] | None:
     """Parse width and height from a PNG file's 24-byte signature + IHDR chunk using stdlib."""
-    try:
-        with png_path.open("rb") as fh:
-            header = fh.read(_PNG_IHDR_HEADER_LEN)
-    except OSError:
-        return None
-
-    if len(header) < _PNG_IHDR_HEADER_LEN or not header.startswith(_PNG_SIGNATURE):
+    header = _read_png_header(png_path)
+    if (
+        header is None
+        or len(header) < _PNG_IHDR_HEADER_LEN
+        or not header.startswith(_PNG_SIGNATURE)
+    ):
         return None
 
     chunk_len, chunk_type, width, height = struct.unpack(">I4sII", header[8:_PNG_IHDR_HEADER_LEN])
@@ -1050,11 +1179,11 @@ def parse_png_dimensions(png_path: Path) -> dict[str, int] | None:
 
 def collect_image_dimensions(docs_images_dir: Path) -> dict[str, dict[str, int]]:
     """Scan docs-images/*.png headers and return deterministic filename -> {width, height} map."""
-    if not docs_images_dir.is_dir():
+    if docs_images_dir.is_symlink() or not docs_images_dir.is_dir():
         return {}
     dimensions: dict[str, dict[str, int]] = {}
     for img_path in sorted(docs_images_dir.iterdir(), key=lambda p: p.name):
-        if not img_path.is_file() or img_path.suffix.lower() != ".png":
+        if img_path.is_symlink() or not img_path.is_file() or img_path.suffix.lower() != ".png":
             continue
         parsed = parse_png_dimensions(img_path)
         if parsed is not None:
@@ -1178,10 +1307,14 @@ def load_chapters_from_wiki(
     sidebar_categories: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Scan and parse markdown files from the wiki directory in reading-journey order."""
+    _reject_symlink_path(wiki_path, label="--wiki-dir")
+    md_files = sorted(wiki_path.glob("*.md"))
+    for md_file in md_files:
+        if md_file.is_symlink():
+            msg = f"Symlink refused for wiki markdown file: {md_file}"
+            raise ValueError(msg)
     files_by_slug = {
-        md_file.stem.lower(): md_file
-        for md_file in sorted(wiki_path.glob("*.md"))
-        if not md_file.stem.startswith("_")
+        md_file.stem.lower(): md_file for md_file in md_files if not md_file.stem.startswith("_")
     }
     alias_map = _build_slug_alias_map()
     ordered_slots = _collect_sidebar_ordered_slugs(files_by_slug, sidebar_categories, alias_map)
@@ -1194,7 +1327,7 @@ def load_chapters_from_wiki(
 
         md_file = files_by_slug[slug]
         name = md_file.stem
-        raw_content = md_file.read_text(encoding="utf-8")
+        raw_content = _read_text_nofollow(md_file, label=md_file.name)
         clean_content = sanitize_dashes(raw_content)
 
         sections, extracted_title, summary = extract_sections_and_summary(clean_content)
@@ -1373,15 +1506,18 @@ def _check_raw_cli_text(raw_path: str, *, label: str) -> None:
 
 def _resolve_allowed_cli_path(raw_path: str, *, label: str) -> Path:
     _check_raw_cli_text(raw_path, label=label)
-    real_target = os.path.realpath(raw_path)
-    allowed_roots = [
+    raw_obj = Path(raw_path)
+    if ".." in raw_obj.parts:
+        msg = f"Directory traversal '..' rejected in {label}: {raw_path}"
+        raise ValueError(msg)
+    _reject_symlink_path(raw_obj, label=label)
+    candidate = raw_obj if raw_obj.is_absolute() else Path.cwd() / raw_obj
+    _reject_symlink_path(candidate, label=label)
+    real_target = os.path.realpath(candidate)
+    allowed_roots = (
         os.path.realpath(_REPO_ROOT_ANCHOR),
         os.path.realpath(Path.cwd()),
-        os.path.realpath(tempfile.gettempdir()),
-    ]
-    common_root = git_common_repo_root(_REPO_ROOT_ANCHOR)
-    if common_root is not None:
-        allowed_roots.append(os.path.realpath(common_root))
+    )
     for root_dir in allowed_roots:
         if real_target == root_dir or real_target.startswith(root_dir + os.sep):
             return Path(real_target)
@@ -1405,8 +1541,11 @@ def sync_wiki(
 
     sidebar_file = wiki_path / "_Sidebar.md"
     sidebar_content = ""
+    if sidebar_file.is_symlink():
+        msg = f"Symlink refused for _Sidebar.md: {sidebar_file}"
+        raise ValueError(msg)
     if sidebar_file.exists():
-        sidebar_content = sidebar_file.read_text(encoding="utf-8")
+        sidebar_content = _read_text_nofollow(sidebar_file, label="_Sidebar.md")
 
     categories_spec, file_to_cat = parse_sidebar(sidebar_content)
 
@@ -1423,8 +1562,7 @@ def sync_wiki(
         image_dimensions=image_dimensions,
     )
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(ts_code, encoding="utf-8")
+    _write_bytes_nofollow_atomic(out_path, ts_code.encode("utf-8"), label="--out-file")
     count = len(chapters)
     size = len(ts_code)
     sys.stdout.write(

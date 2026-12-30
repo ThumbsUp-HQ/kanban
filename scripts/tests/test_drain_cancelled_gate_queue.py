@@ -168,6 +168,62 @@ def test_rc_report_validation_parity_with_kanban_proof() -> None:
     assert mod.is_valid_rc_report_body(_VALID_RC_REPORT) is True
     assert mod.parse_ready_rc_report(_VALID_RC_REPORT) == {"verdict": "READY", "grade": "A"}
 
+    # Broadened contradiction tokens rejected across H2 sections 1-4 (not just 5-6)
+    for early_bad in (
+        "FAILURES",
+        "FAILING",
+        "ERROR",
+        "BROKEN",
+        "VETO",
+        "DENIED",
+        "NOT APPROVED",
+        "UNVERIFIED",
+        "INCOMPLETE",
+        "REJECTING",
+        "BLOCKING",
+    ):
+        poisoned_early = _VALID_RC_REPORT.replace(
+            "All checks passed across unit, integration, and security gates.",
+            f"Note: {early_bad} detected during review.",
+        )
+        assert mod.is_valid_rc_report_body(poisoned_early) is False, (
+            f"Failed to reject section-1 contradiction {early_bad!r}"
+        )
+
+    # Conditional or negated READY lines must NOT satisfy _STRUCTURED_READY_RE
+    for bad_ready in (
+        "Verdict: READY if CI passes",
+        "Verdict: READY (conditional)",
+        "Status: READY pending review",
+        "READY, after fixes",
+        "READY?",
+    ):
+        bad_ready_doc = _VALID_RC_REPORT.replace("Verdict: READY", bad_ready).replace(
+            "Production Readiness: READY", "Deployment notes only."
+        )
+        assert mod.is_valid_rc_report_body(bad_ready_doc) is False, (
+            f"Failed to reject conditional READY line {bad_ready!r}"
+        )
+
+    # Benign negated counts ("No blocking...", "0 failures", "zero errors") remain valid
+    assert (
+        mod.is_valid_rc_report_body(
+            _VALID_RC_REPORT.replace(
+                "24 passed with 0 warnings.", "24 passed with 0 warnings, 0 failures, zero errors."
+            )
+        )
+        is True
+    )
+    # "not no blocking" must still be rejected
+    assert (
+        mod.is_valid_rc_report_body(
+            _VALID_RC_REPORT.replace(
+                "No blocking or medium issues remain.", "not no blocking issue."
+            )
+        )
+        is False
+    )
+
     # Emoji H2 headings, bolded fields, HTML comments, and 3-char fences (proof.py parity)
     rich_parity_valid = """# Integration Agent Reality-Based Report
 
@@ -353,6 +409,22 @@ def test_nested_rc_ignored_and_ci_url_hardening(tmp_path: Path) -> None:
     )
     assert proof["ci_run_url"] == "https://github.com/ThumbsUp-HQ/kanban/actions/runs/987654321"
 
+    # Valid top-level RC report MUST NOT forward raw unstripped rc_body as summary
+    (qa_root / "KAN-23").mkdir(parents=True)
+    (qa_root / "KAN-23" / "reality-checker-report.md").write_text(
+        _VALID_RC_REPORT, encoding="utf-8"
+    )
+    (qa_root / "KAN-23" / "unit-test-results.txt").write_text(
+        "CI: https://github.com/ThumbsUp-HQ/kanban/actions/runs/123456\n", encoding="utf-8"
+    )
+    cw_valid_rc = mod._build_complete_work_args(ticket_key="KAN-23", qa_root=qa_root)  # noqa: SLF001
+    assert "# Integration Agent Reality-Based Report" not in cw_valid_rc["summary"]
+    assert "verdict=READY, grade=A" in cw_valid_rc["summary"]
+    assert cw_valid_rc["verification_proof"]["reality_checker"] == {
+        "verdict": "READY",
+        "grade": "A",
+    }
+
     # Overlong (>2048 chars), credentialed, and bare homepage URLs are rejected without fabrication
     (qa_root / "KAN-21").mkdir(parents=True)
     overlong = "https://dash.hackedyour.info/runs/" + ("1" * 2030)
@@ -465,8 +537,18 @@ def test_state_file_and_qa_root_reject_traversal_symlinks_and_surrogates(
     """--state-file and --qa-root reject .., symlinks, control/C1 chars, and surrogates."""
     with pytest.raises(mod.ConfigValidationError):
         mod.validate_state_file_path("../escape.json", cwd=tmp_path)
+    # Double dots inside a directory name (not a '..' segment) are allowed when contained
+    assert mod.validate_state_file_path("sub..dir/state.json", cwd=tmp_path) == (
+        tmp_path / "sub..dir" / "state.json"
+    )
+    # Absolute paths escaping allowed root are rejected
     with pytest.raises(mod.ConfigValidationError):
-        mod.validate_state_file_path("sub..dir/state.json", cwd=tmp_path)
+        mod.validate_state_file_path("/etc/passwd", cwd=tmp_path)
+    with pytest.raises(mod.ConfigValidationError):
+        mod.validate_qa_root("/etc", cwd=tmp_path)
+    # Absolute path inside allowed root succeeds
+    inside_state = tmp_path / "state.json"
+    assert mod.validate_state_file_path(str(inside_state), cwd=tmp_path) == inside_state
     with pytest.raises(mod.ConfigValidationError):
         mod.validate_qa_root("docs/../../etc", cwd=tmp_path)
     with pytest.raises(mod.ConfigValidationError):
@@ -1219,6 +1301,7 @@ def test_hermetic_loopback_http_server_cli_dry_run(
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
+        monkeypatch.chdir(tmp_path)
         monkeypatch.setenv("TEST_LOOPBACK_TOKEN", expected_token)
         rc = mod.main(
             [
@@ -1262,6 +1345,7 @@ def test_main_cli_missing_or_crlf_token_invalid_config_and_error_redaction(
     assert mod.main(["--token-env", "TEST_GATE_TOKEN", "--dry-run"]) == 2
     assert "TEST_GATE_TOKEN" in capsys.readouterr().err
 
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("TEST_GATE_TOKEN", "bad_tok_val\r\nX-Evil: 1")
     assert (
         mod.main(

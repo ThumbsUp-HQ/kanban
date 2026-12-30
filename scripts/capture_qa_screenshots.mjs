@@ -3,8 +3,59 @@ import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "/home/adamoutler/kanban/kanban/web/node_modules/@playwright/test/index.mjs";
 
-const BASE_URL = process.env.BASE_URL || "http://127.0.0.1:18970";
-const SESSION_COOKIE = process.env.SESSION_COOKIE || "8he88j3caSZNFWU2ktkmGF7L87BH32rHQJSvGw-_JwY.O0T3UR_uw5OgTWALPTJh88wdvuTd6GoOPE-zkrNenN8";
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
+const RAW_BASE_URL = process.env.BASE_URL || "http://127.0.0.1:18970";
+const RAW_SESSION_COOKIE = process.env.SESSION_COOKIE || "";
+
+function validateConfig(rawBaseUrl, rawSessionCookie) {
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(rawBaseUrl);
+  } catch {
+    throw new Error(`Invalid BASE_URL: ${rawBaseUrl}`);
+  }
+  if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+    throw new Error(`Unsupported BASE_URL scheme: ${parsedUrl.protocol}`);
+  }
+  if (parsedUrl.username || parsedUrl.password) {
+    throw new Error("BASE_URL must not contain embedded credentials");
+  }
+  const normalizedHost = parsedUrl.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!normalizedHost) {
+    throw new Error("BASE_URL must include a hostname");
+  }
+  if (parsedUrl.protocol === "http:" && !LOOPBACK_HOSTS.has(normalizedHost)) {
+    throw new Error(
+      `Refusing to inject session cookie over plaintext HTTP host '${normalizedHost}'. ` +
+        "Use HTTPS or a loopback host (127.0.0.1, localhost, [::1]).",
+    );
+  }
+  const sessionCookie = rawSessionCookie.trim();
+  if (!sessionCookie) {
+    throw new Error(
+      "SESSION_COOKIE environment variable is required and must be non-empty.",
+    );
+  }
+  if (/[\x00-\x20\x7f]/.test(sessionCookie)) {
+    throw new Error("SESSION_COOKIE contains invalid control or whitespace characters.");
+  }
+  return {
+    baseUrl: parsedUrl.origin,
+    cookieDomain: normalizedHost,
+    cookieSecure: parsedUrl.protocol === "https:",
+    sessionCookie,
+  };
+}
+
+let CONFIG;
+try {
+  CONFIG = validateConfig(RAW_BASE_URL, RAW_SESSION_COOKIE);
+} catch (err) {
+  console.error(`Configuration error: ${err.message}`);
+  process.exit(1);
+}
+
+const BASE_URL = CONFIG.baseUrl;
 
 const VIEWPORTS = [
   { name: "1440x900-desktop-light", width: 1440, height: 900, theme: "light" },
@@ -72,11 +123,23 @@ const TARGETS = [
 ];
 
 async function run() {
+  // Keep Chromium's sandbox enabled by default. Only opt into --no-sandbox
+  // inside unprivileged Linux containers targeting local loopback QA fixtures
+  // by explicitly setting ALLOW_CHROME_NO_SANDBOX=1.
+  const launchArgs = ["--disable-gpu", "--disable-dev-shm-usage"];
+  if (process.env.ALLOW_CHROME_NO_SANDBOX === "1") {
+    if (!LOOPBACK_HOSTS.has(CONFIG.cookieDomain)) {
+      throw new Error(
+        "ALLOW_CHROME_NO_SANDBOX=1 is restricted to loopback BASE_URL targets.",
+      );
+    }
+    launchArgs.push("--no-sandbox");
+  }
   console.log(`Starting Playwright screenshot capture against ${BASE_URL}...`);
   const browser = await chromium.launch({
     executablePath: "/usr/bin/google-chrome",
     headless: true,
-    args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"],
+    args: launchArgs,
   });
 
   for (const target of TARGETS) {
@@ -89,14 +152,15 @@ async function run() {
         deviceScaleFactor: 1,
       });
 
-      // Inject session cookie
+      // Inject session cookie scoped to the validated BASE_URL origin
       await context.addCookies([
         {
           name: "kb_session",
-          value: SESSION_COOKIE,
-          domain: "127.0.0.1",
+          value: CONFIG.sessionCookie,
+          domain: CONFIG.cookieDomain,
           path: "/",
           httpOnly: true,
+          secure: CONFIG.cookieSecure,
           sameSite: "Lax",
         },
       ]);
