@@ -1,0 +1,2217 @@
+diff --git a/kanban/api/deps.py b/kanban/api/deps.py
+index d0fc1ca03..56c54cd0a 100644
+--- a/kanban/api/deps.py
++++ b/kanban/api/deps.py
+@@ -5,7 +5,7 @@ from __future__ import annotations
+ import hashlib
+ import uuid  # Required at runtime for dataclass field validation
+ from dataclasses import dataclass, replace
+-from typing import TYPE_CHECKING, Annotated, Literal, Protocol, cast
++from typing import TYPE_CHECKING, Annotated, Final, Literal, Protocol, cast
+ 
+ from fastapi import Depends
+ from sqlalchemy import text
+@@ -114,6 +114,84 @@ class DenyAllResolver:
+         return None
+ 
+ 
++# Exact canonical (HTTP_METHOD, path) allowlist for mfa_pending sessions (SEC-AUTH-001 / KAN-961).
++# Permits ONLY session status/profile hydration, logout, second-factor login verification and
++# challenges, and initial-bootstrap factor enrollment (endpoints enforce zero global factors).
++MFA_PENDING_ALLOWED_ROUTES: Final[frozenset[tuple[str, str]]] = frozenset(
++    {
++        ("GET", "/api/v1/auth/session"),
++        ("GET", "/api/v1/auth/me"),
++        ("GET", "/api/v1/auth/mfa/status"),
++        ("POST", "/api/v1/auth/logout"),
++        ("POST", "/api/v1/auth/mfa/verify"),
++        ("POST", "/api/v1/auth/totp/verify"),
++        ("POST", "/api/v1/auth/recovery/verify"),
++        ("POST", "/api/v1/auth/webauthn/authenticate/options"),
++        ("POST", "/api/v1/auth/webauthn/assert/options"),
++        ("POST", "/api/v1/auth/webauthn/assertion/options"),
++        ("POST", "/api/v1/auth/webauthn/authenticate/verify"),
++        ("POST", "/api/v1/auth/webauthn/assert/verify"),
++        ("POST", "/api/v1/auth/webauthn/assertion/verify"),
++        ("POST", "/api/v1/auth/mfa/totp/enroll"),
++        ("POST", "/api/v1/auth/mfa/totp/confirm"),
++        ("POST", "/api/v1/auth/mfa/totp/verify"),
++        ("POST", "/api/v1/auth/totp/enroll"),
++        ("POST", "/api/v1/auth/totp/enroll/verify"),
++        ("POST", "/api/v1/auth/webauthn/register/options"),
++        ("POST", "/api/v1/auth/webauthn/registration/options"),
++        ("POST", "/api/v1/auth/webauthn/register/verify"),
++        ("POST", "/api/v1/auth/webauthn/registration/verify"),
++    }
++)
++
++
++def is_mfa_pending_route_allowed(request: Request) -> bool:
++    """Return True only when request is explicitly permitted for mfa_pending sessions.
++
++    Fails closed on trailing-slash, double-slash, dot-segment, backslash, percent-encoded,
++    or ASGI raw_path normalization mismatches before consulting endpoint flags or the
++    canonical exact (HTTP_METHOD, path) allowlist.
++    """
++    raw_url = getattr(request, "url", None)
++    raw_url_path = getattr(raw_url, "path", None)
++    path = raw_url_path if isinstance(raw_url_path, str) else ""
++
++    raw_scope = getattr(request, "scope", None)
++    if isinstance(raw_scope, dict):
++        method_val = raw_scope.get("method", "")
++        method = method_val.upper() if isinstance(method_val, str) else ""
++        raw_path = raw_scope.get("raw_path")
++        if isinstance(raw_path, bytes):
++            try:
++                decoded_raw = raw_path.decode("ascii")
++            except UnicodeDecodeError:
++                return False
++            if decoded_raw != path:
++                return False
++    else:
++        method = ""
++
++    if path and (
++        (len(path) > 1 and path.endswith("/"))
++        or "//" in path
++        or "\\" in path
++        or "/./" in path
++        or "/../" in path
++        or path.endswith(("/.", "/.."))
++        or "%" in path
++    ):
++        return False
++
++    if getattr(request.state, "allow_mfa_pending", False):
++        return True
++
++    endpoint = raw_scope.get("endpoint") if isinstance(raw_scope, dict) else None
++    if endpoint and getattr(endpoint, "allow_mfa_pending", False):
++        return True
++
++    return (method, path) in MFA_PENDING_ALLOWED_ROUTES
++
++
+ async def get_principal(request: Request) -> PrincipalContext:
+     """Resolve and enforce the authenticated principal context for the active request.
+ 
+@@ -143,21 +221,7 @@ async def get_principal(request: Request) -> PrincipalContext:
+         ),
+     )
+ 
+-    allow_mfa = getattr(request.state, "allow_mfa_pending", False)
+-    endpoint = request.scope.get("endpoint")
+-    if endpoint and getattr(endpoint, "allow_mfa_pending", False):
+-        allow_mfa = True
+-
+-    path = request.url.path
+-    if path.startswith(("/api/v1/auth/mfa", "/api/v1/auth/webauthn", "/api/v1/mfa")) or path in (
+-        "/api/v1/auth/session",
+-        "/api/v1/auth/logout",
+-        "/api/v1/auth/totp/enroll",
+-        "/api/v1/auth/totp/enroll/verify",
+-        "/api/v1/auth/totp/verify",
+-        "/api/v1/auth/recovery/verify",
+-    ):
+-        allow_mfa = True
++    allow_mfa = is_mfa_pending_route_allowed(request)
+ 
+     if principal.mfa_pending and not allow_mfa:
+         raise ProblemException(
+@@ -203,10 +267,7 @@ async def get_optional_principal(request: Request) -> PrincipalContext | None:
+         ),
+     )
+ 
+-    allow_mfa = getattr(request.state, "allow_mfa_pending", False)
+-    endpoint = request.scope.get("endpoint")
+-    if endpoint and getattr(endpoint, "allow_mfa_pending", False):
+-        allow_mfa = True
++    allow_mfa = is_mfa_pending_route_allowed(request)
+ 
+     if principal.mfa_pending and not allow_mfa:
+         request.state.mfa_pending_principal = True
+diff --git a/kanban/api/v1/auth_mfa.py b/kanban/api/v1/auth_mfa.py
+index ec8c27ea1..78e0aa153 100644
+--- a/kanban/api/v1/auth_mfa.py
++++ b/kanban/api/v1/auth_mfa.py
+@@ -53,6 +53,42 @@ logger = logging.getLogger(__name__)
+ router = APIRouter(prefix="/auth/mfa", tags=["auth", "mfa"])
+ 
+ AAL2_ELEVATED_LEVEL: Final[int] = 2
++_NON_HUMAN_PRINCIPAL_TYPES: Final[frozenset[str]] = frozenset(
++    {"AGENT", "SERVICE_PRINCIPAL", "SCRIPT_EPHEMERAL"}
++)
++
++
++def _reject_mfa_pending(principal: PrincipalContext) -> None:
++    """Reject mfa_pending sessions from credential management and status endpoints."""
++    if getattr(principal, "mfa_pending", False):
++        raise ProblemException(
++            code="MFA_REQUIRED",
++            status=401,
++            title="Multi-Factor Authentication Required",
++            detail="Session requires second-factor verification before accessing this resource.",
++        )
++
++
++def _require_human_session(principal: PrincipalContext) -> None:
++    """Reject agent, token-auth, MCP, ephemeral, OBO, and read-only callers on MFA enrollment."""
++    principal_type = (getattr(principal, "principal_type", None) or "").upper()
++    if (
++        getattr(principal, "is_agent", False)
++        or getattr(principal, "is_token_auth", False)
++        or getattr(principal, "is_agent_or_mcp_caller", False)
++        or getattr(principal, "agent_principal_id", None) is not None
++        or getattr(principal, "ephemeral_project_id", None) is not None
++        or getattr(principal, "is_mcp_credential", False)
++        or getattr(principal, "credential_boundary", None) is not None
++        or getattr(principal, "read_only", False)
++        or principal_type in _NON_HUMAN_PRINCIPAL_TYPES
++    ):
++        raise ProblemException(
++            code="HUMAN_SESSION_REQUIRED",
++            status=403,
++            title="Human Session Required",
++            detail="MFA factor enrollment requires an interactive human browser session.",
++        )
+ 
+ 
+ class TotpConfirmRequest(BaseModel):
+@@ -312,15 +348,29 @@ async def _enrolled_methods_from_session(
+             "primary_rp_id": primary_rp_id,
+         },
+     )
+-    status_row = status_res.mappings().first()
+-    if not status_row:
+-        return [], "totp"
++    _, _, methods, preferred = _methods_from_status_row(status_res.mappings().first())
++    return methods, preferred
++
++
++def _methods_from_status_row(
++    status_row: object,
++) -> tuple[bool, int, list[str], str]:
++    """Compute global MFA presence and per-domain step-up options from an mfa_status row."""
++    from collections.abc import Mapping  # noqa: PLC0415
++
++    if not isinstance(status_row, Mapping):
++        return False, 0, [], "totp"
++    has_totp = bool(status_row.get("has_active_totp", False))
++    global_webauthn = int(status_row.get("webauthn_credential_count", 0))
++    domain_webauthn = int(status_row.get("domain_webauthn_credential_count", 0))
++    unused_recovery = int(status_row.get("unused_recovery_codes", 0))
++
+     methods: list[str] = []
+-    if int(status_row.get("domain_webauthn_credential_count", 0)) > 0:
++    if domain_webauthn > 0:
+         methods.append("webauthn")
+-    if bool(status_row.get("has_active_totp", False)):
++    if has_totp:
+         methods.append("totp")
+-    if int(status_row.get("unused_recovery_codes", 0)) > 0:
++    if unused_recovery > 0:
+         methods.append("recovery")
+     if "webauthn" in methods:
+         preferred = "webauthn"
+@@ -330,7 +380,7 @@ async def _enrolled_methods_from_session(
+         preferred = "recovery"
+     else:
+         preferred = "totp"
+-    return methods, preferred
++    return has_totp, global_webauthn, methods, preferred
+ 
+ 
+ async def _assert_fresh_aal2_for_totp_overwrite(
+@@ -341,9 +391,28 @@ async def _assert_fresh_aal2_for_totp_overwrite(
+     rp_id: str | None = None,
+     primary_rp_id: str | None = None,
+ ) -> None:
+-    """Deny active TOTP overwrite unless caller holds a fresh, non-pending AAL2 session."""
+-    has_active = await service.has_active_factor(session, principal.principal_id)
+-    if not has_active:
++    """Deny MFA factor enrollment/overwrite unless zero global factors exist or AAL2 is fresh.
++
++    Parity with WebAuthn ``_assert_can_register``: checks global TOTP AND global WebAuthn
++    credentials across all relying-party domains so an AAL1 or mfa_pending session cannot
++    enroll a rogue TOTP factor onto a passkey-protected account.
++    """
++    status_res = await session.execute(
++        text("SELECT * FROM kb_auth.mfa_status(:p_id, :rp_id, :primary_rp_id)"),
++        {
++            "p_id": principal.principal_id,
++            "rp_id": rp_id,
++            "primary_rp_id": primary_rp_id,
++        },
++    )
++    status_row = status_res.mappings().first()
++    has_totp_global, global_webauthn_count, methods, preferred = _methods_from_status_row(
++        status_row
++    )
++    has_active_totp = has_totp_global or await service.has_active_factor(
++        session, principal.principal_id
++    )
++    if not has_active_totp and global_webauthn_count == 0:
+         return
+ 
+     if getattr(principal, "mfa_pending", False) or principal.aal_level < AAL2_ELEVATED_LEVEL:
+@@ -355,16 +424,12 @@ async def _assert_fresh_aal2_for_totp_overwrite(
+                 "Cannot overwrite or re-enroll MFA factor from an MFA-pending "
+                 "or un-elevated session when MFA is already active."
+             ),
++            methods=methods,
++            preferred_method=preferred,
+         )
+ 
+     verified_at = getattr(principal, "aal2_verified_at", None)
+     if verified_at is None:
+-        methods, preferred = await _enrolled_methods_from_session(
+-            session,
+-            principal.principal_id,
+-            rp_id=rp_id,
+-            primary_rp_id=primary_rp_id,
+-        )
+         raise ProblemException(
+             code="AAL2_STALE",
+             status=status.HTTP_403_FORBIDDEN,
+@@ -383,12 +448,6 @@ async def _assert_fresh_aal2_for_totp_overwrite(
+         verified_at = verified_at.replace(tzinfo=UTC)
+     age = (datetime.now(UTC) - verified_at).total_seconds()
+     if age > ADMIN_AAL2_MAX_AGE_SECONDS:
+-        methods, preferred = await _enrolled_methods_from_session(
+-            session,
+-            principal.principal_id,
+-            rp_id=rp_id,
+-            primary_rp_id=primary_rp_id,
+-        )
+         raise ProblemException(
+             code="AAL2_STALE",
+             status=status.HTTP_403_FORBIDDEN,
+@@ -410,6 +469,7 @@ async def enroll_totp(
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
+ ) -> JSONResponse:
+     """Enroll a new pending TOTP factor for the authenticated principal."""
++    _require_human_session(principal)
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+     if session_factory is None:
+         msg = "Session factory is not configured on app.state.session_factory"
+@@ -527,6 +587,7 @@ async def confirm_totp(
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
+ ) -> JSONResponse:
+     """Confirm a pending TOTP factor using a valid 6-digit code."""
++    _require_human_session(principal)
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+     if session_factory is None:
+         msg = "Session factory is not configured on app.state.session_factory"
+@@ -612,7 +673,7 @@ async def get_mfa_status(
+     request: Request,
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
+ ) -> JSONResponse:
+-    """Return active MFA status for authenticated principal."""
++    """Return active aggregate MFA status counts for authenticated or mfa_pending principal."""
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+     if session_factory is None:
+         msg = "Session factory is not configured on app.state.session_factory"
+@@ -675,6 +736,7 @@ async def delete_totp(
+     ],
+ ) -> JSONResponse:
+     """Revoke active TOTP factor for authenticated principal (requires AAL2)."""
++    _reject_mfa_pending(principal)
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+     if session_factory is None:
+         msg = "Session factory is not configured on app.state.session_factory"
+@@ -882,6 +944,7 @@ async def regenerate_recovery_codes(
+     ],
+ ) -> JSONResponse:
+     """Regenerate 10 one-time recovery codes (requires active AAL2 session)."""
++    _reject_mfa_pending(principal)
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+     if session_factory is None:
+         msg = "Session factory is not configured on app.state.session_factory"
+diff --git a/kanban/api/v1/auth_webauthn.py b/kanban/api/v1/auth_webauthn.py
+index a3bc30be5..2fcac604f 100644
+--- a/kanban/api/v1/auth_webauthn.py
++++ b/kanban/api/v1/auth_webauthn.py
+@@ -24,6 +24,8 @@ from kanban.api.request_id import format_log_actor, set_log_user
+ from kanban.api.v1.auth_mfa import (
+     _get_auth_pepper,
+     _has_admin_role_binding,
++    _reject_mfa_pending,
++    _require_human_session,
+ )
+ from kanban.api.v1.auth_mfa import (
+     _get_session_hmac_key as _mfa_get_session_hmac_key,
+@@ -305,7 +307,7 @@ async def _assert_can_register(
+     if not has_totp and global_webauthn_count == 0:
+         return True
+ 
+-    if principal.aal_level < AAL2_ELEVATED_LEVEL:
++    if getattr(principal, "mfa_pending", False) or principal.aal_level < AAL2_ELEVATED_LEVEL:
+         raise ProblemException(
+             code="AAL2_REQUIRED",
+             status=403,
+@@ -492,6 +494,7 @@ async def register_options(
+             title="Unauthorized",
+             detail="Session id is required for WebAuthn challenge binding.",
+         )
++    _require_human_session(principal)
+ 
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+     if session_factory is None:
+@@ -576,6 +579,7 @@ async def register_verify(
+             title="Unauthorized",
+             detail="Session id is required for WebAuthn challenge binding.",
+         )
++    _require_human_session(principal)
+ 
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+     if session_factory is None:
+@@ -976,6 +980,7 @@ async def list_credentials(
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
+ ) -> JSONResponse:
+     """List registered WebAuthn credentials for authenticated principal."""
++    _reject_mfa_pending(principal)
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+     if session_factory is None:
+         msg = "Session factory is not configured on app.state.session_factory"
+@@ -1031,6 +1036,7 @@ async def rename_credential(
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
+ ) -> JSONResponse:
+     """Rename a registered WebAuthn passkey credential."""
++    _reject_mfa_pending(principal)
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+     if session_factory is None:
+         msg = "Session factory is not configured on app.state.session_factory"
+@@ -1106,6 +1112,7 @@ async def delete_credential(
+     ],
+ ) -> JSONResponse:
+     """Delete a registered WebAuthn credential. Refuses deleting last factor of admin."""
++    _reject_mfa_pending(principal)
+     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
+     if session_factory is None:
+         msg = "Session factory is not configured on app.state.session_factory"
+diff --git a/kanban/api/v1/user_settings.py b/kanban/api/v1/user_settings.py
+index 6e84eb50f..c8dacf900 100644
+--- a/kanban/api/v1/user_settings.py
++++ b/kanban/api/v1/user_settings.py
+@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
+ from fastapi import APIRouter, Depends, Response
+ from pydantic import BaseModel, ConfigDict, Field, field_validator
+ from sqlalchemy import select, text
+-from sqlalchemy.exc import SQLAlchemyError
++from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002  # Required at runtime by FastAPI
+ from starlette.requests import Request  # noqa: TC002  # Required at runtime by FastAPI
+ from starlette.responses import JSONResponse
+@@ -39,6 +39,7 @@ from kanban.attachments.storage import (
+     compute_storage_key,
+ )
+ from kanban.auth.local.hashing import get_auth_pepper, hash_password, verify_password
++from kanban.auth.mfa.policy import ADMIN_AAL2_MAX_AGE_SECONDS, require_aal2_freshness
+ from kanban.content.unicode_guard import strip_invisible_and_control_chars
+ from kanban.ops.llms_txt import (
+     ExecutionTopology,
+@@ -54,6 +55,8 @@ from kanban.security.granular_permissions import (
+     evaluate_granular_permissions,
+ )
+ from kanban.security.mcp_keys import revoke_mcp_api_key
++from kanban.security.ratelimit.base import RateLimitPolicy, make_key
++from kanban.security.ratelimit.decorator import build_rate_limiter
+ from kanban.services.activity import ActivityEventType, record_activity
+ from kanban.storage_contracts import resolve_attachments_dir
+ 
+@@ -63,6 +66,7 @@ if TYPE_CHECKING:
+     from sqlalchemy.engine import RowMapping
+ 
+     from database.session import RLSSessionFactory
++    from kanban.security.ratelimit.base import RateLimiter
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -77,6 +81,12 @@ AAL2_REQUIRED_LEVEL: Final[int] = 2
+ ADMIN_MIN_PASSWORD_LENGTH: Final[int] = 14
+ USER_MIN_PASSWORD_LENGTH: Final[int] = 12
+ _MIN_AUTO_USERNAME_LENGTH: Final[int] = 3
++PASSWORD_CHANGE_VERIFY: Final[RateLimitPolicy] = RateLimitPolicy(
++    name="auth_password_change_verify",
++    limit=5,
++    window_seconds=900,
++    fail_mode="closed",
++)
+ ALLOWED_AVATAR_TYPES: Final[frozenset[str]] = frozenset({"image/png", "image/jpeg", "image/webp"})
+ _NON_HUMAN_PRINCIPAL_TYPES: Final[frozenset[str]] = frozenset(
+     {"AGENT", "SERVICE_PRINCIPAL", "SCRIPT_EPHEMERAL"}
+@@ -876,6 +886,171 @@ async def _revoke_bootstrap_keys_for_principal(
+         )
+ 
+ 
++def _get_password_change_rate_limiter(request: Request) -> RateLimiter:
++    """Resolve or build the rate limiter instance used for password verification throttling."""
++    limiter: RateLimiter | None = getattr(request.app.state, "rate_limiter", None)
++    if limiter is not None:
++        return limiter
++    engine = getattr(request.app.state, "engine", None)
++    if engine is None and hasattr(request.app.state, "session_factory"):
++        engine = request.app.state.session_factory.engine
++    built = build_rate_limiter(engine=engine)
++    request.app.state.rate_limiter = built
++    return built
++
++
++def _get_password_change_hmac_key(request: Request, pepper: bytes) -> bytes:
++    """Resolve HMAC key for password-change rate limiting using session key or CRYP-02 pepper."""
++    session_service = getattr(request.app.state, "session_service", None)
++    svc_key = getattr(session_service, "session_hmac_key", None)
++    if isinstance(svc_key, bytes) and len(svc_key) >= 16:  # noqa: PLR2004
++        return svc_key
++    km = getattr(request.app.state, "key_material", None)
++    km_key = getattr(km, "session_hmac_key", None)
++    if isinstance(km_key, bytes) and len(km_key) >= 16:  # noqa: PLR2004
++        return km_key
++    # Domain-separated derivation from configured CRYP-02 auth pepper (zero hardcoded secret).
++    return hashlib.sha256(b"kb:pw_change_ratelimit:" + pepper).digest()
++
++
++async def _enforce_password_change_rate_limit(
++    request: Request,
++    principal: PrincipalContext,
++    pepper: bytes,
++) -> tuple[RateLimiter, bytes]:
++    """Throttle current_password verification attempts to prevent brute-force guessing."""
++    limiter = _get_password_change_rate_limiter(request)
++    limit_key = make_key(
++        PASSWORD_CHANGE_VERIFY,
++        str(principal.principal_id),
++        session_hmac_key=_get_password_change_hmac_key(request, pepper),
++    )
++    decision = await limiter.hit(PASSWORD_CHANGE_VERIFY, limit_key)
++    if not decision.allowed:
++        raise ProblemException(
++            code="RATE_LIMITED",
++            status=429,
++            title="Rate Limit Exceeded",
++            detail="Rate limit exceeded for password verification attempts.",
++            headers={"Retry-After": str(decision.retry_after_seconds)},
++        )
++    return limiter, limit_key
++
++
++async def _create_local_credential_no_overwrite(
++    db_session: AsyncSession,
++    principal: PrincipalContext,
++    new_hash: str,
++) -> None:
++    """Create initial local credential safely under advisory locks, returning 409 on conflict."""
++    p_res = await db_session.execute(
++        text("SELECT display_name FROM principals WHERE id = :p_id"),
++        {"p_id": principal.principal_id},
++    )
++    dname = p_res.scalar_one_or_none() or f"user-{principal.principal_id.hex[:8]}"
++    clean_username = re.sub(r"[^a-z0-9._-]", "_", dname.lower())[:32]
++    if len(clean_username) < _MIN_AUTO_USERNAME_LENGTH:
++        clean_username = f"user-{principal.principal_id.hex[:8]}"
++
++    await db_session.execute(
++        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
++        {"lock_key": f"local_cred_create:{principal.principal_id}"},
++    )
++    await db_session.execute(
++        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
++        {"lock_key": f"local_cred_username:{clean_username}"},
++    )
++
++    existing_principal_cred = await db_session.execute(
++        text("SELECT 1 FROM kb_auth.local_get_credential_by_principal(:p_id)"),
++        {"p_id": principal.principal_id},
++    )
++    if existing_principal_cred.scalar_one_or_none() is not None:
++        raise ProblemException(
++            code="CREDENTIAL_ALREADY_EXISTS",
++            status=409,
++            title="Credential Already Exists",
++            detail="A local password credential already exists for this account.",
++        )
++
++    existing_username_cred = await db_session.execute(
++        text("SELECT principal_id FROM kb_auth.local_get_credential(:username)"),
++        {"username": clean_username},
++    )
++    if existing_username_cred.scalar_one_or_none() is not None:
++        raise ProblemException(
++            code="USERNAME_CONFLICT",
++            status=409,
++            title="Username Conflict",
++            detail="A local credential with this username already exists.",
++        )
++
++    try:
++        async with db_session.begin_nested():
++            await db_session.execute(
++                text("SELECT kb_auth.local_admin_create(:p_id, :username, :hash)"),
++                {
++                    "p_id": principal.principal_id,
++                    "username": clean_username,
++                    "hash": new_hash,
++                },
++            )
++    except IntegrityError as exc:
++        raise ProblemException(
++            code="CREDENTIAL_ALREADY_EXISTS",
++            status=409,
++            title="Credential Already Exists",
++            detail="A concurrent request already created a local credential for this account.",
++        ) from exc
++
++
++async def _enforce_password_change_aal2_policy(
++    db_session: AsyncSession,
++    principal: PrincipalContext,
++    *,
++    is_admin: bool,
++    has_mfa: bool,
++    has_existing_cred: bool,
++) -> None:
++    """Enforce fresh AAL2 for admin/MFA accounts and re-auth for passwordless SSO accounts."""
++    if is_admin or has_mfa:
++        if principal.aal_level < AAL2_REQUIRED_LEVEL:
++            raise ProblemException(
++                code="AAL2_REQUIRED",
++                status=403,
++                title="AAL2 Authentication Required",
++                detail="Second-factor authentication is required to change password.",
++            )
++        await require_aal2_freshness(
++            db_session,
++            principal,
++            max_age_seconds=ADMIN_AAL2_MAX_AGE_SECONDS,
++            aal2_required_detail="Second-factor authentication is required to change password.",
++        )
++        return
++
++    if not has_existing_cred:
++        # Prevent stale AAL1 SSO sessions from planting a persistent local password
++        if principal.aal_level < AAL2_REQUIRED_LEVEL:
++            raise ProblemException(
++                code="REAUTH_REQUIRED",
++                status=403,
++                title="Recent Re-Authentication Required",
++                detail=(
++                    "Setting a local password on an account without an existing password "
++                    "requires recent re-authentication or an active WebSudo (AAL2) session."
++                ),
++            )
++        await require_aal2_freshness(
++            db_session,
++            principal,
++            max_age_seconds=ADMIN_AAL2_MAX_AGE_SECONDS,
++            aal2_required_detail=(
++                "Setting a local password requires an active WebSudo (AAL2) session."
++            ),
++        )
++
++
+ @router.post("/auth/me/password")
+ async def change_password(
+     body: ChangePasswordRequest,
+@@ -883,7 +1058,15 @@ async def change_password(
+     principal: Annotated[PrincipalContext, Depends(get_principal)],
+     session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
+ ) -> JSONResponse:
+-    """Change own local password with length validation, AAL2 check, and session revocation."""
++    """Change own local password with fresh AAL2, re-auth, rate limits, and session revocation."""
++    if getattr(principal, "mfa_pending", False):
++        raise ProblemException(
++            code="MFA_REQUIRED",
++            status=401,
++            title="Multi-Factor Authentication Required",
++            detail="Session requires second-factor verification before changing password.",
++        )
++
+     async with _resolve_account_rls_session(request, principal, session) as db_session:
+         admin_res = await db_session.execute(
+             text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
+@@ -924,6 +1107,25 @@ async def change_password(
+         )
+         cred = cred_res.mappings().first()
+ 
++        status_res = await db_session.execute(
++            text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
++            {"p_id": principal.principal_id},
++        )
++        mfa_row = status_res.mappings().first()
++        has_active_totp = bool(mfa_row and mfa_row["has_active_totp"])
++        webauthn_count = int(mfa_row["webauthn_credential_count"]) if mfa_row else 0
++        has_mfa = has_active_totp or (webauthn_count > 0)
++
++        # Enforce fresh AAL2 (session_touch_aal2(..., FALSE), <= 900s) before password oracle checks
++        await _enforce_password_change_aal2_policy(
++            db_session,
++            principal,
++            is_admin=is_admin,
++            has_mfa=has_mfa,
++            has_existing_cred=cred is not None,
++        )
++
++        # CASCADING CONTRACT [CRYP-02]: KB_AUTH_PEPPER backs Argon2id password verification/hashing.
+         pepper = _resolve_auth_pepper(request)
+ 
+         if cred is not None and cred["password_hash"]:
+@@ -934,6 +1136,9 @@ async def change_password(
+                     title="Current Password Required",
+                     detail="Current password is required to change password.",
+                 )
++            limiter, limit_key = await _enforce_password_change_rate_limit(
++                request, principal, pepper
++            )
+             is_valid = await verify_password(
+                 cred["password_hash"], body.current_password, pepper=pepper
+             )
+@@ -944,23 +1149,7 @@ async def change_password(
+                     title="Invalid Current Password",
+                     detail="Current password is incorrect.",
+                 )
+-
+-        status_res = await db_session.execute(
+-            text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
+-            {"p_id": principal.principal_id},
+-        )
+-        mfa_row = status_res.mappings().first()
+-        has_active_totp = bool(mfa_row and mfa_row["has_active_totp"])
+-        webauthn_count = int(mfa_row["webauthn_credential_count"]) if mfa_row else 0
+-        has_mfa = has_active_totp or (webauthn_count > 0)
+-
+-        if (is_admin or has_mfa) and principal.aal_level < AAL2_REQUIRED_LEVEL:
+-            raise ProblemException(
+-                code="AAL2_REQUIRED",
+-                status=403,
+-                title="AAL2 Authentication Required",
+-                detail="Second-factor authentication is required to change password.",
+-            )
++            await limiter.reset(PASSWORD_CHANGE_VERIFY, limit_key)
+ 
+         new_hash = await hash_password(body.new_password, pepper=pepper)
+ 
+@@ -974,22 +1163,7 @@ async def change_password(
+                 },
+             )
+         else:
+-            p_res = await db_session.execute(
+-                text("SELECT display_name FROM principals WHERE id = :p_id"),
+-                {"p_id": principal.principal_id},
+-            )
+-            dname = p_res.scalar_one_or_none() or f"user-{principal.principal_id.hex[:8]}"
+-            clean_username = re.sub(r"[^a-z0-9._-]", "_", dname.lower())[:32]
+-            if len(clean_username) < _MIN_AUTO_USERNAME_LENGTH:
+-                clean_username = f"user-{principal.principal_id.hex[:8]}"
+-            await db_session.execute(
+-                text("SELECT kb_auth.local_admin_create(:p_id, :username, :hash)"),
+-                {
+-                    "p_id": principal.principal_id,
+-                    "username": clean_username,
+-                    "hash": new_hash,
+-                },
+-            )
++            await _create_local_credential_no_overwrite(db_session, principal, new_hash)
+ 
+         await db_session.execute(
+             text("SELECT kb_auth.session_revoke_all_except(:p_id, :s_id)"),
+diff --git a/kanban/tests/api/test_agent_onboarding_preferences.py b/kanban/tests/api/test_agent_onboarding_preferences.py
+index ce84f9677..6d1dcd798 100644
+--- a/kanban/tests/api/test_agent_onboarding_preferences.py
++++ b/kanban/tests/api/test_agent_onboarding_preferences.py
+@@ -625,8 +625,29 @@ async def test_user_settings_new_local_admin_credential_create(
+     user = await make_user("new_cred_user")
+     await api_env.seed.commit()
+ 
++    from datetime import UTC, datetime  # noqa: PLC0415
++
++    from sqlalchemy import text  # noqa: PLC0415
++
++    now_utc = datetime.now(UTC)
+     session_id = uuid.uuid4()
+-    client = as_principal(user)
++    await api_env.seed.execute(
++        text(
++            "INSERT INTO sessions (id, token_sha256, principal_id, workspace_id, aal_level, "
++            "aal2_verified_at, aal2_last_active_at, idle_expires_at, absolute_expires_at, "
++            "is_persistent) VALUES (:sid, :tok, :pid, :wid, 2, :now, :now, "
++            "clock_timestamp() + interval '1 hour', clock_timestamp() + interval '1 day', true)"
++        ),
++        {
++            "sid": session_id,
++            "tok": b"\x71" * 32,
++            "pid": user.id,
++            "wid": user.workspace_id,
++            "now": now_utc,
++        },
++    )
++    await api_env.seed.commit()
++    client = as_principal(user, aal_level=2)
+     if api_env.resolver.principal is not None:
+         api_env.resolver.principal = dataclasses.replace(
+             api_env.resolver.principal, session_id=session_id
+@@ -647,9 +668,24 @@ async def test_user_settings_new_local_admin_credential_create(
+     # Test short display name (< 3 chars, e.g. "a") and record_activity exception
+     # (covers lines 765, 791-792)
+     user_short = await make_user("a")
+-    await api_env.seed.commit()
+-    client_short = as_principal(user_short)
+     session_id_short = uuid.uuid4()
++    await api_env.seed.execute(
++        text(
++            "INSERT INTO sessions (id, token_sha256, principal_id, workspace_id, aal_level, "
++            "aal2_verified_at, aal2_last_active_at, idle_expires_at, absolute_expires_at, "
++            "is_persistent) VALUES (:sid, :tok, :pid, :wid, 2, :now, :now, "
++            "clock_timestamp() + interval '1 hour', clock_timestamp() + interval '1 day', true)"
++        ),
++        {
++            "sid": session_id_short,
++            "tok": b"\x72" * 32,
++            "pid": user_short.id,
++            "wid": user_short.workspace_id,
++            "now": now_utc,
++        },
++    )
++    await api_env.seed.commit()
++    client_short = as_principal(user_short, aal_level=2)
+     if api_env.resolver.principal is not None:
+         api_env.resolver.principal = dataclasses.replace(
+             api_env.resolver.principal, session_id=session_id_short
+diff --git a/kanban/tests/api/test_auth_mfa_pending_routes.py b/kanban/tests/api/test_auth_mfa_pending_routes.py
+new file mode 100644
+index 000000000..e752539cb
+--- /dev/null
++++ b/kanban/tests/api/test_auth_mfa_pending_routes.py
+@@ -0,0 +1,686 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security tests for exact allow_mfa_pending allowlist and enrollment parity (KAN-961)."""
++
++from __future__ import annotations
++
++import base64
++import dataclasses
++import os
++import uuid
++from datetime import UTC, datetime, timedelta
++from types import SimpleNamespace
++from typing import TYPE_CHECKING, Any
++from unittest.mock import MagicMock
++
++import pytest
++from fastapi import FastAPI
++from sqlalchemy import text
++from sqlalchemy.ext.asyncio import create_async_engine
++from starlette.requests import Request
++
++from database.session import RLSContext, RLSSessionFactory
++from database.testing.pg_harness import build_dsn
++from kanban.api.deps import (
++    MFA_PENDING_ALLOWED_ROUTES,
++    PrincipalContext,
++    get_optional_principal,
++    get_principal,
++    is_mfa_pending_route_allowed,
++)
++from kanban.api.problems import ProblemException
++from kanban.api.v1 import auth_mfa, auth_webauthn
++from kanban.app import create_app
++from kanban.auth.sessions.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, generate_csrf_token
++from kanban.security.boundary import CredentialBoundary
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++    from sqlalchemy.ext.asyncio import AsyncEngine
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++
++def _b64(raw: bytes) -> str:
++    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
++
++
++def _configure_env_keys(monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.delenv("KB_KEYRING_PATH", raising=False)
++    monkeypatch.setenv("KANBAN_MASTER_KEK", _b64(b"k" * 32))
++    monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
++    monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
++
++
++class _StaticResolver:
++    def __init__(self, principal: PrincipalContext) -> None:
++        self._principal = principal
++
++    async def resolve(self, request: Request) -> PrincipalContext | None:
++        del request
++        return self._principal
++
++
++def _make_request(
++    method: str,
++    path: str,
++    principal: PrincipalContext,
++    *,
++    raw_path: bytes | None = None,
++    endpoint: object = None,
++) -> Request:
++    app = FastAPI()
++    app.state.principal_resolver = _StaticResolver(principal)
++    scope: dict[str, Any] = {
++        "type": "http",
++        "method": method,
++        "path": path,
++        "headers": [],
++        "query_string": b"",
++        "app": app,
++    }
++    if raw_path is not None:
++        scope["raw_path"] = raw_path
++    if endpoint is not None:
++        scope["endpoint"] = endpoint
++    return Request(scope)
++
++
++async def _assert_kanban_app_force_rls(
++    pg_worker_db: AsyncEngine,
++    workspace_id: uuid.UUID,
++    user_id: uuid.UUID,
++) -> AsyncEngine:
++    """Create a non-superuser kanban_app engine and assert FORCE RLS is active."""
++    db_name = pg_worker_db.url.database or "kanban_test"
++    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    app_engine = create_async_engine(
++        build_dsn(database=db_name, host=socket_dir, user="kanban_app"),
++        pool_size=2,
++        max_overflow=0,
++    )
++    app_factory = RLSSessionFactory(app_engine)
++    ctx = RLSContext(principal_id=user_id, workspace_id=workspace_id, aal_level=2)
++    async with app_factory.session(ctx) as s:
++        role_row = (
++            (
++                await s.execute(
++                    text(
++                        "SELECT current_user AS cur_user, r.rolsuper, r.rolbypassrls "
++                        "FROM pg_roles r WHERE r.rolname = current_user"
++                    )
++                )
++            )
++            .mappings()
++            .one()
++        )
++        assert role_row["cur_user"] == "kanban_app"
++        assert role_row["rolsuper"] is False
++        assert role_row["rolbypassrls"] is False
++
++        for tbl in ("role_bindings", "webauthn_credentials", "local_admin_credentials"):
++            force_rls = (
++                await s.execute(
++                    text(
++                        "SELECT relforcerowsecurity FROM pg_class "
++                        "WHERE relname = :tbl AND relnamespace = 'public'::regnamespace"
++                    ),
++                    {"tbl": tbl},
++                )
++            ).scalar_one()
++            assert force_rls is True, f"{tbl} must enforce FORCE ROW LEVEL SECURITY"
++    return app_engine
++
++
++@pytest.mark.asyncio
++async def test_mfa_pending_exact_allowlist_and_path_variant_bypass_blocked() -> None:
++    """Verify exact (METHOD, path) allowlist and fail-closed path-variant handling."""
++    pending = PrincipalContext(
++        principal_id=uuid.uuid4(),
++        workspace_id=uuid.uuid4(),
++        session_id=uuid.uuid4(),
++        token_scopes=("session",),
++        aal_level=1,
++        mfa_pending=True,
++    )
++
++    # Every explicitly allowlisted (method, path) passes get_principal & get_optional_principal.
++    for method, path in sorted(MFA_PENDING_ALLOWED_ROUTES):
++        req = _make_request(method, path, pending, raw_path=path.encode("ascii"))
++        assert is_mfa_pending_route_allowed(req) is True, f"{method} {path} should be allowed"
++        assert await get_principal(req) is pending
++        assert await get_optional_principal(req) is pending
++
++    cred_id = uuid.uuid4()
++    blocked_cases: list[tuple[str, str, bytes | None]] = [
++        # Wrong HTTP methods on allowlisted paths
++        ("GET", "/api/v1/auth/mfa/verify", None),
++        ("DELETE", "/api/v1/auth/mfa/verify", None),
++        ("GET", "/api/v1/auth/totp/enroll", None),
++        ("GET", "/api/v1/auth/logout", None),
++        ("POST", "/api/v1/auth/session", None),
++        ("DELETE", "/api/v1/auth/me", None),
++        # Removed broad prefix routes
++        ("GET", "/api/v1/mfa/status", None),
++        ("GET", "/api/v1/mfa/verify-view", None),
++        ("POST", "/api/v1/auth/mfa/status", None),
++        ("GET", "/api/v1/auth/mfa/status/", None),
++        ("DELETE", "/api/v1/auth/mfa/totp", None),
++        ("POST", "/api/v1/auth/mfa/recovery/regenerate", None),
++        ("POST", "/api/v1/auth/mfa/recovery-codes/generate", None),
++        ("GET", "/api/v1/auth/webauthn/credentials", None),
++        ("PATCH", f"/api/v1/auth/webauthn/credentials/{cred_id}", None),
++        ("DELETE", f"/api/v1/auth/webauthn/credentials/{cred_id}", None),
++        ("POST", "/api/v1/auth/me/password", None),
++        ("POST", "/api/v1/auth/aal2/touch", None),
++        ("POST", "/api/v1/auth/aal2/drop", None),
++        # Trailing-slash, double-slash, dot-segment, backslash, and encoded variants
++        ("POST", "/api/v1/auth/mfa/verify/", None),
++        ("POST", "/api/v1/auth/mfa//verify", None),
++        ("POST", "/api/v1/auth/mfa/./verify", None),
++        ("POST", "/api/v1/auth/mfa/status/../verify", None),
++        ("POST", "/api/v1/auth/mfa/verify/..", None),
++        ("POST", "/api/v1/auth/mfa/verify/.", None),
++        ("POST", "/api/v1/auth/mfa\\verify", None),
++        ("POST", "/api/v1/auth/mfa/%76erify", None),
++        ("POST", "/api/v1/auth/mfa/verify", b"/api/v1/auth/mfa/%76erify"),
++        ("POST", "/api/v1/auth/mfa/verify", b"/api/v1/auth/mfa/\xffverify"),
++        ("GET", "/api/v1/auth/session/", None),
++        ("POST", "/api/v1/auth/webauthn/register/options/", None),
++    ]
++
++    for method, path, raw_path in blocked_cases:
++        req = _make_request(method, path, pending, raw_path=raw_path)
++        assert is_mfa_pending_route_allowed(req) is False, f"{method} {path} must fail closed"
++        with pytest.raises(ProblemException) as exc_info:
++            await get_principal(req)
++        assert exc_info.value.status == 401
++        assert exc_info.value.code == "MFA_REQUIRED"
++
++        opt_req = _make_request(method, path, pending, raw_path=raw_path)
++        assert await get_optional_principal(opt_req) is None
++        assert getattr(opt_req.state, "mfa_pending_principal", False) is True
++
++
++def _collect_route_methods(
++    found: list[tuple[str, str, object]],
++    path: str,
++    methods: object,
++    endpoint: object,
++) -> None:
++    for method in methods or set():  # type: ignore[attr-defined]
++        m_upper = str(method).upper()
++        if m_upper not in {"HEAD", "OPTIONS"}:
++            found.append((m_upper, path, endpoint))
++
++
++def _iter_app_routes(app: FastAPI) -> list[tuple[str, str, object]]:
++    """Collect (METHOD, path, endpoint) across top-level and _IncludedRouter entries."""
++    found: list[tuple[str, str, object]] = []
++
++    def _walk(routes: object, prefix: str = "") -> None:
++        for route in routes:  # type: ignore[attr-defined]
++            if hasattr(route, "effective_route_contexts") and callable(
++                route.effective_route_contexts
++            ):
++                for ctx in route.effective_route_contexts():
++                    _collect_route_methods(
++                        found,
++                        f"{prefix}{getattr(ctx, 'path', '')}",
++                        getattr(ctx, "methods", set()),
++                        getattr(ctx, "endpoint", None),
++                    )
++                continue
++            full_path = f"{prefix}{getattr(route, 'path', '')}"
++            sub_routes = getattr(route, "routes", None)
++            if sub_routes:
++                _walk(sub_routes, full_path)
++                continue
++            inner_routes = getattr(getattr(route, "app", None), "routes", None)
++            if inner_routes is not None and not hasattr(route, "methods"):
++                _walk(inner_routes, full_path)
++                continue
++            _collect_route_methods(
++                found,
++                full_path,
++                getattr(route, "methods", set()),
++                getattr(route, "endpoint", None),
++            )
++
++    _walk(app.routes)
++    return found
++
++
++def test_app_route_inventory_no_management_or_admin_route_allows_mfa_pending() -> None:
++    """Audit live FastAPI routes so no admin/delete/rename/disable route allows mfa_pending."""
++    app = create_app()
++    registered_pairs: set[tuple[str, str]] = set()
++    forbidden_allowed: list[tuple[str, str, str]] = []
++
++    for m_upper, path, endpoint in _iter_app_routes(app):
++        pair = (m_upper, path)
++        registered_pairs.add(pair)
++        ep_allows = bool(endpoint and getattr(endpoint, "allow_mfa_pending", False))
++        in_allowlist = pair in MFA_PENDING_ALLOWED_ROUTES
++        if not (ep_allows or in_allowlist):
++            continue
++
++        is_forbidden = (
++            path.startswith(("/api/v1/admin", "/api/v1/auth/aal2"))
++            or m_upper in {"DELETE", "PATCH", "PUT"}
++            or "/credentials" in path
++            or path == "/api/v1/auth/me/password"
++            or "recovery/regenerate" in path
++            or "recovery-codes/generate" in path
++        )
++        if is_forbidden:
++            reason = "endpoint_flag" if ep_allows else "allowlist"
++            forbidden_allowed.append((m_upper, path, reason))
++
++    assert forbidden_allowed == [], f"Forbidden routes permit mfa_pending: {forbidden_allowed}"
++
++    missing_from_app = MFA_PENDING_ALLOWED_ROUTES - registered_pairs
++    assert missing_from_app == set(), f"Stale allowlist entries not registered: {missing_from_app}"
++
++
++def _csrf_headers(client: httpx.AsyncClient, session_id: uuid.UUID) -> dict[str, str]:
++    tok = generate_csrf_token(session_id, b"\x00" * 32)
++    client.cookies.set(CSRF_COOKIE_NAME, tok)
++    return {CSRF_HEADER_NAME: tok}
++
++
++@pytest.mark.committed_db
++async def test_mfa_pending_http_blocked_on_credential_management_under_kanban_app_rls(  # noqa: PLR0915
++    api_env: ApiEnv,
++    pg_worker_db: AsyncEngine,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """mfa_pending sessions receive 401/403 on all management and re-enroll routes."""
++    _configure_env_keys(monkeypatch)
++    user = await make_user("pending_guard_user")
++    cred_pk_id = uuid.uuid4()
++    session_id = uuid.uuid4()
++
++    # Seed 1 active TOTP factor and 1 WebAuthn credential under migrator/superuser session.
++    await api_env.seed.execute(
++        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'test-kid-1')"),
++        {"p_id": user.id, "blob": b"\x01" + b"\x00" * 28, "dek": b"\x01" + b"\x00" * 44},
++    )
++    pending_totp = (
++        (
++            await api_env.seed.execute(
++                text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"), {"p_id": user.id}
++            )
++        )
++        .mappings()
++        .first()
++    )
++    assert pending_totp is not None
++    await api_env.seed.execute(
++        text("SELECT kb_auth.totp_confirm(:fid, 100)"), {"fid": pending_totp["id"]}
++    )
++    await api_env.seed.execute(
++        text(
++            "INSERT INTO webauthn_credentials "
++            "(id, principal_id, credential_id, public_key, sign_count, rp_id) "
++            "VALUES (:id, :p_id, :cred_id, :pub_key, 0, 'testserver')"
++        ),
++        {
++            "id": cred_pk_id,
++            "p_id": user.id,
++            "cred_id": uuid.uuid4().bytes,
++            "pub_key": b"\xa5\x01\x02",
++        },
++    )
++    await api_env.seed.commit()
++
++    app_engine = await _assert_kanban_app_force_rls(pg_worker_db, user.workspace_id, user.id)
++    app = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++    prev_factory = app.state.session_factory
++    app.state.session_factory = RLSSessionFactory(app_engine)
++    try:
++        client = as_principal(user, aal_level=1)
++        assert api_env.resolver.principal is not None
++        api_env.resolver.principal = dataclasses.replace(
++            api_env.resolver.principal,
++            session_id=session_id,
++            mfa_pending=True,
++            aal_level=1,
++        )
++
++        headers = _csrf_headers(client, session_id)
++        # Credential listing, rename, delete, status, recovery regen, password change -> 401
++        blocked_requests: list[tuple[str, str, dict[str, object] | None, dict[str, str] | None]] = [
++            ("GET", "/api/v1/auth/webauthn/credentials", None, None),
++            (
++                "PATCH",
++                f"/api/v1/auth/webauthn/credentials/{cred_pk_id}",
++                {"nickname": "Renamed"},
++                headers,
++            ),
++            ("DELETE", f"/api/v1/auth/webauthn/credentials/{cred_pk_id}", None, headers),
++            ("DELETE", "/api/v1/auth/mfa/totp", None, headers),
++            ("POST", "/api/v1/auth/mfa/recovery/regenerate", None, headers),
++            ("POST", "/api/v1/auth/mfa/recovery-codes/generate", None, headers),
++            ("POST", "/api/v1/auth/me/password", {"new_password": "NewPassword12345!"}, headers),
++        ]
++        for method, url, payload_opt, hdrs in blocked_requests:
++            res = await client.request(method, url, json=payload_opt, headers=hdrs)
++            assert res.status_code == 401, f"{method} {url} -> {res.status_code}: {res.text}"
++            assert res.json()["code"] == "MFA_REQUIRED"
++
++        # Aggregate MFA status remains accessible while mfa_pending (zero credential IDs/secrets).
++        st_res = await client.get("/api/v1/auth/mfa/status")
++        assert st_res.status_code == 200, st_res.text
++        assert st_res.json()["totp_enabled"] is True
++        assert st_res.json()["passkeys_count"] == 1
++
++        # Trailing-slash variants fail closed (404 from router or 401 MFA_REQUIRED from deps).
++        slash_requests: list[tuple[str, str, dict[str, object] | None, dict[str, str] | None]] = [
++            ("GET", "/api/v1/auth/webauthn/credentials/", None, None),
++            ("POST", "/api/v1/auth/mfa/verify/", {"method": "totp", "code": "000000"}, headers),
++        ]
++        for method, url, payload_opt, hdrs in slash_requests:
++            res = await client.request(method, url, json=payload_opt, headers=hdrs)
++            assert res.status_code in (401, 404), f"{method} {url} -> {res.status_code}"
++            if res.status_code == 401:
++                assert res.json()["code"] == "MFA_REQUIRED"
++
++        # Re-enrollment over an already-enrolled account -> 403 AAL2_REQUIRED
++        from kanban.auth.sessions.service import SessionService  # noqa: PLC0415
++
++        prev_ss = getattr(app.state, "session_service", None)
++        app.state.session_service = SessionService(b"s" * 32)
++        try:
++            for url, payload in (
++                ("/api/v1/auth/mfa/totp/enroll", {}),
++                ("/api/v1/auth/webauthn/register/options", {}),
++                (
++                    "/api/v1/auth/webauthn/register/verify",
++                    {"credential": {"id": "fake", "rawId": "fake", "type": "public-key"}},
++                ),
++            ):
++                res = await client.post(url, json=payload, headers=headers)
++                assert res.status_code == 403, f"POST {url} -> {res.status_code}: {res.text}"
++                assert res.json()["code"] == "AAL2_REQUIRED"
++        finally:
++            app.state.session_service = prev_ss
++
++        # Direct handler defense-in-depth rejects mfa_pending without relying on get_principal.
++        pending_principal = api_env.resolver.principal
++        req = _make_request("GET", "/api/v1/auth/mfa/status", pending_principal)
++        for coro in (
++            auth_mfa.delete_totp(req, pending_principal),
++            auth_mfa.regenerate_recovery_codes(req, pending_principal),
++            auth_webauthn.list_credentials(req, pending_principal),
++            auth_webauthn.rename_credential(
++                cred_pk_id,
++                auth_webauthn.WebauthnRenameRequest(nickname="x"),
++                req,
++                pending_principal,
++            ),
++            auth_webauthn.delete_credential(cred_pk_id, req, pending_principal),
++        ):
++            with pytest.raises(ProblemException) as exc_info:
++                await coro
++            assert exc_info.value.status == 401
++            assert exc_info.value.code == "MFA_REQUIRED"
++    finally:
++        app.state.session_factory = prev_factory
++        await app_engine.dispose()
++
++
++@pytest.mark.committed_db
++async def test_totp_enrollment_blocked_when_webauthn_already_enrolled_global_parity(
++    api_env: ApiEnv,
++    pg_worker_db: AsyncEngine,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """TOTP enrollment enforces global MFA existence parity with WebAuthn cross-domain guard."""
++    _configure_env_keys(monkeypatch)
++    user = await make_user("cross_domain_totp_guard")
++    session_id = uuid.uuid4()
++
++    # Enroll ONLY a WebAuthn passkey on a DIFFERENT rp_id (zero TOTP factors).
++    await api_env.seed.execute(
++        text(
++            "INSERT INTO webauthn_credentials "
++            "(id, principal_id, credential_id, public_key, sign_count, rp_id) "
++            "VALUES (:id, :p_id, :cred_id, :pub_key, 0, 'other.example.invalid')"
++        ),
++        {
++            "id": uuid.uuid4(),
++            "p_id": user.id,
++            "cred_id": uuid.uuid4().bytes,
++            "pub_key": b"\xa5\x01\x02",
++        },
++    )
++    await api_env.seed.commit()
++
++    app_engine = await _assert_kanban_app_force_rls(pg_worker_db, user.workspace_id, user.id)
++    app = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++    prev_factory = app.state.session_factory
++    app.state.session_factory = RLSSessionFactory(app_engine)
++    try:
++        client = as_principal(user, aal_level=1)
++        assert api_env.resolver.principal is not None
++
++        headers = _csrf_headers(client, session_id)
++        # 1. mfa_pending=True, AAL1 -> 403 AAL2_REQUIRED (cannot add rogue TOTP!)
++        api_env.resolver.principal = dataclasses.replace(
++            api_env.resolver.principal,
++            session_id=session_id,
++            mfa_pending=True,
++            aal_level=1,
++        )
++        r_pending = await client.post("/api/v1/auth/mfa/totp/enroll", headers=headers)
++        assert r_pending.status_code == 403
++        assert r_pending.json()["code"] == "AAL2_REQUIRED"
++
++        # 2. AAL2 with missing aal2_verified_at -> 403 AAL2_STALE
++        api_env.resolver.principal = dataclasses.replace(
++            api_env.resolver.principal,
++            mfa_pending=False,
++            aal_level=2,
++            aal2_verified_at=None,
++        )
++        r_missing_ts = await client.post("/api/v1/auth/mfa/totp/enroll", headers=headers)
++        assert r_missing_ts.status_code == 403
++        assert r_missing_ts.json()["code"] == "AAL2_STALE"
++
++        # 3. AAL2 with stale aal2_verified_at (> 900s) -> 403 AAL2_STALE
++        api_env.resolver.principal = dataclasses.replace(
++            api_env.resolver.principal,
++            aal2_verified_at=datetime.now(UTC) - timedelta(seconds=1000),
++        )
++        r_stale = await client.post("/api/v1/auth/mfa/totp/enroll", headers=headers)
++        assert r_stale.status_code == 403
++        assert r_stale.json()["code"] == "AAL2_STALE"
++
++        # 4. AAL2 with fresh aal2_verified_at -> 200 OK
++        api_env.resolver.principal = dataclasses.replace(
++            api_env.resolver.principal,
++            aal2_verified_at=datetime.now(UTC),
++        )
++        r_ok = await client.post("/api/v1/auth/mfa/totp/enroll", headers=headers)
++        assert r_ok.status_code == 200
++        assert "otpauth_uri" in r_ok.json()
++    finally:
++        app.state.session_factory = prev_factory
++        await app_engine.dispose()
++
++
++@pytest.mark.asyncio
++async def test_human_session_required_on_totp_and_webauthn_enrollment() -> None:
++    """Reject agent, token-auth, MCP, OBO, ephemeral, read-only, and sessionless callers."""
++    ws_id = uuid.uuid4()
++    pid = uuid.uuid4()
++    sid = uuid.uuid4()
++    boundary = CredentialBoundary(
++        scope_tier="workspace",
++        surface="agent",
++        workspace_allowlist=frozenset({ws_id}),
++        capability_mask=1,
++        has_aal2_provenance=False,
++    )
++    bad_principals: list[Any] = [
++        SimpleNamespace(
++            principal_id=pid,
++            workspace_id=ws_id,
++            session_id=sid,
++            is_agent=True,
++            is_token_auth=False,
++            is_agent_or_mcp_caller=False,
++            principal_type="USER",
++        ),
++        SimpleNamespace(
++            principal_id=pid,
++            workspace_id=ws_id,
++            session_id=sid,
++            is_agent=False,
++            is_token_auth=True,
++            is_agent_or_mcp_caller=False,
++            principal_type="USER",
++        ),
++        PrincipalContext(
++            principal_id=pid,
++            workspace_id=ws_id,
++            session_id=sid,
++            principal_type="AGENT",
++        ),
++        PrincipalContext(
++            principal_id=pid,
++            workspace_id=ws_id,
++            session_id=sid,
++            principal_type="SERVICE_PRINCIPAL",
++        ),
++        PrincipalContext(
++            principal_id=pid,
++            workspace_id=ws_id,
++            session_id=sid,
++            agent_principal_id=uuid.uuid4(),
++        ),
++        PrincipalContext(
++            principal_id=pid,
++            workspace_id=ws_id,
++            session_id=sid,
++            ephemeral_project_id=uuid.uuid4(),
++        ),
++        PrincipalContext(
++            principal_id=pid,
++            workspace_id=ws_id,
++            session_id=sid,
++            is_mcp_credential=True,
++            credential_boundary=boundary,
++        ),
++        PrincipalContext(
++            principal_id=pid,
++            workspace_id=ws_id,
++            session_id=sid,
++            read_only=True,
++        ),
++    ]
++
++    for bad in bad_principals:
++        req = MagicMock()
++        for coro in (
++            auth_mfa.enroll_totp(req, bad),
++            auth_mfa.confirm_totp(req, auth_mfa.TotpConfirmRequest(code="123456"), bad),
++            auth_webauthn.register_options(req, bad),
++            auth_webauthn.register_verify(req, bad),
++        ):
++            with pytest.raises(ProblemException) as exc_info:
++                await coro
++            assert exc_info.value.status == 403
++            assert exc_info.value.code == "HUMAN_SESSION_REQUIRED"
++
++    # Sessionless human principal fails closed with 401 on session-bound WebAuthn enrollment.
++    sessionless = PrincipalContext(principal_id=pid, workspace_id=ws_id, session_id=None)
++    req_sl = MagicMock()
++    for coro in (
++        auth_webauthn.register_options(req_sl, sessionless),
++        auth_webauthn.register_verify(req_sl, sessionless),
++    ):
++        with pytest.raises(ProblemException) as exc_info:
++            await coro
++        assert exc_info.value.status == 401
++        assert exc_info.value.code == "UNAUTHENTICATED"
++
++
++@pytest.mark.asyncio
++async def test_validate_enrollment_id_binding_and_status_branches() -> None:
++    """Cover _validate_enrollment_id_binding and _methods_from_status_row fail-closed paths."""
++    sid = uuid.uuid4()
++    pid = uuid.uuid4()
++    pending = PrincipalContext(
++        principal_id=pid,
++        workspace_id=uuid.uuid4(),
++        session_id=sid,
++        aal_level=1,
++        mfa_pending=True,
++    )
++
++    class _FakeResult:
++        def __init__(self, row: object) -> None:
++            self._row = row
++
++        def mappings(self) -> _FakeResult:
++            return self
++
++        def first(self) -> object:
++            return self._row
++
++        def scalar_one_or_none(self) -> object:
++            return self._row
++
++    class _FakeDb:
++        def __init__(self, results: list[object]) -> None:
++            self._results = iter(results)
++
++        async def execute(self, *_args: object, **_kwargs: object) -> _FakeResult:
++            return _FakeResult(next(self._results))
++
++    for eid in ("", "x" * 65, "not-a-uuid", str(uuid.uuid4())):
++        with pytest.raises(ProblemException) as exc_info:
++            await auth_mfa._validate_enrollment_id_binding(  # noqa: SLF001
++                _FakeDb([]),  # type: ignore[arg-type]
++                pending,
++                eid,
++            )
++        assert exc_info.value.code == "INVALID_ENROLLMENT_ID"
++
++    # Real DB session meta missing or already elevated -> 403 INVALID_ENROLLMENT_ID
++    for db_results in ([None], [{"id": sid, "aal_level": 2}], [{"id": sid, "aal_level": 1}, None]):
++        with pytest.raises(ProblemException) as exc_info:
++            await auth_mfa._validate_enrollment_id_binding(  # noqa: SLF001
++                _FakeDb(db_results),  # type: ignore[arg-type]
++                pending,
++                str(sid),
++            )
++        assert exc_info.value.code == "INVALID_ENROLLMENT_ID"
++
++    # Valid pending session + pending TOTP factor passes cleanly
++    await auth_mfa._validate_enrollment_id_binding(  # noqa: SLF001
++        _FakeDb([{"id": sid, "aal_level": 1}, uuid.uuid4()]),  # type: ignore[arg-type]
++        pending,
++        str(sid),
++    )
++
++    # _methods_from_status_row handles recovery-only and empty rows cleanly
++    assert auth_mfa._methods_from_status_row(  # noqa: SLF001
++        {
++            "has_active_totp": False,
++            "webauthn_credential_count": 0,
++            "domain_webauthn_credential_count": 0,
++            "unused_recovery_codes": 3,
++        }
++    ) == (False, 0, ["recovery"], "recovery")
++    assert auth_mfa._methods_from_status_row(None) == (False, 0, [], "totp")  # noqa: SLF001
+diff --git a/kanban/tests/api/test_sec_auth_008.py b/kanban/tests/api/test_sec_auth_008.py
+index 5d4814e68..cb1787831 100644
+--- a/kanban/tests/api/test_sec_auth_008.py
++++ b/kanban/tests/api/test_sec_auth_008.py
+@@ -489,6 +489,14 @@ async def test_confirm_enrollment_id_and_recovery_fallback(monkeypatch: pytest.M
+     assert res_elev.status_code == 200
+     assert "X-KB-AAL2-Expires-At" in res_elev.headers
+ 
+-    # 3. regenerate_recovery_codes swallows non-fatal activity write error
+-    res_rec = await regenerate_recovery_codes(req, principal)
++    # 3. regenerate_recovery_codes swallows non-fatal activity write error (requires AAL2)
++    elevated_principal = PrincipalContext(
++        principal_id=principal.principal_id,
++        workspace_id=principal.workspace_id,
++        aal_level=2,
++        mfa_pending=False,
++        session_id=issued.session_id,
++        aal2_verified_at=now,
++    )
++    res_rec = await regenerate_recovery_codes(req, elevated_principal)
+     assert res_rec.status_code == 200
+diff --git a/kanban/tests/api/test_sec_domain_001.py b/kanban/tests/api/test_sec_domain_001.py
+index 2310093cb..560262832 100644
+--- a/kanban/tests/api/test_sec_domain_001.py
++++ b/kanban/tests/api/test_sec_domain_001.py
+@@ -88,7 +88,7 @@ async def test_case_1_authorized_human_session_happy_path_non_regression(
+     user = await make_user("sec-dom1-ok")
+     sess_id = uuid.uuid4()
+     as_principal(user, aal_level=1)
+-    headers = _apply_principal_and_csrf(
++    _apply_principal_and_csrf(
+         api_env,
+         PrincipalContext(
+             principal_id=user.id,
+@@ -121,11 +121,43 @@ async def test_case_1_authorized_human_session_happy_path_non_regression(
+     assert r_del_av.status_code == 200
+     assert r_del_av.json()["avatar_url"] is None
+ 
+-    # 4. POST /auth/me/password
++    # 4. POST /auth/me/password (KAN-961: fresh AAL2/WebSudo required when cred is None)
++    from datetime import UTC, datetime  # noqa: PLC0415
++
++    now_utc = datetime.now(UTC)
++    await api_env.seed.execute(
++        text(
++            "INSERT INTO sessions (id, token_sha256, principal_id, workspace_id, aal_level, "
++            "aal2_verified_at, aal2_last_active_at, idle_expires_at, absolute_expires_at, "
++            "is_persistent) VALUES (:sid, :tok, :pid, :wid, 2, :now, :now, "
++            "clock_timestamp() + interval '1 hour', clock_timestamp() + interval '1 day', true)"
++        ),
++        {
++            "sid": sess_id,
++            "tok": b"\x99" * 32,
++            "pid": user.id,
++            "wid": user.workspace_id,
++            "now": now_utc,
++        },
++    )
++    await api_env.seed.commit()
++    pw_headers = _apply_principal_and_csrf(
++        api_env,
++        PrincipalContext(
++            principal_id=user.id,
++            workspace_id=user.workspace_id,
++            token_scopes=("session",),
++            aal_level=2,
++            aal2_verified_at=now_utc,
++            aal2_last_active_at=now_utc,
++            session_id=sess_id,
++            principal_type="USER",
++        ),
++    )
+     r_pw = await api_env.client.post(
+         "/api/v1/auth/me/password",
+         json={"new_password": "ValidUserPassword123!"},
+-        headers=headers,
++        headers=pw_headers,
+     )
+     assert r_pw.status_code == 200
+     assert r_pw.json()["success"] is True
+diff --git a/kanban/tests/api/test_sec_rbac_009.py b/kanban/tests/api/test_sec_rbac_009.py
+index 611c70a7c..b36dbbedb 100644
+--- a/kanban/tests/api/test_sec_rbac_009.py
++++ b/kanban/tests/api/test_sec_rbac_009.py
+@@ -597,7 +597,9 @@ async def test_cat5_deps_optional_principal_and_bound_workspace_fallback() -> No
+         req.state = MagicMock()
+         req.state.optional_principal_resolved = False
+         req.state.allow_mfa_pending = False
+-        req.scope = {"endpoint": endpoint} if endpoint is not None else {}
++        req.scope = (
++            {"method": "GET", "endpoint": endpoint} if endpoint is not None else {"method": "GET"}
++        )
+         req.url.path = path
+         req.app.state.principal_resolver = resolver
+         return req
+diff --git a/kanban/tests/api/test_user_personal_settings.py b/kanban/tests/api/test_user_personal_settings.py
+index 8fe6dd634..e68c3e718 100644
+--- a/kanban/tests/api/test_user_personal_settings.py
++++ b/kanban/tests/api/test_user_personal_settings.py
+@@ -182,11 +182,12 @@ async def test_password_change_policy_and_session_revocation(
+     await api_env.seed.execute(
+         text(
+             "INSERT INTO sessions (id, token_sha256, principal_id, workspace_id, aal_level, "
+-            "idle_expires_at, absolute_expires_at, is_persistent) "
+-            "VALUES (:s1, :t1, :p_id, :w_id, 2, clock_timestamp() + interval '1 hour', "
+-            "clock_timestamp() + interval '1 day', true), "
+-            "(:s2, :t2, :p_id, :w_id, 2, clock_timestamp() + interval '1 hour', "
+-            "clock_timestamp() + interval '1 day', true)"
++            "aal2_verified_at, aal2_last_active_at, idle_expires_at, absolute_expires_at, "
++            "is_persistent) "
++            "VALUES (:s1, :t1, :p_id, :w_id, 2, clock_timestamp(), clock_timestamp(), "
++            "clock_timestamp() + interval '1 hour', clock_timestamp() + interval '1 day', true), "
++            "(:s2, :t2, :p_id, :w_id, 2, clock_timestamp(), clock_timestamp(), "
++            "clock_timestamp() + interval '1 hour', clock_timestamp() + interval '1 day', true)"
+         ),
+         {
+             "s1": current_session_id,
+diff --git a/kanban/tests/api/test_user_settings_security.py b/kanban/tests/api/test_user_settings_security.py
+new file mode 100644
+index 000000000..35747bd5a
+--- /dev/null
++++ b/kanban/tests/api/test_user_settings_security.py
+@@ -0,0 +1,581 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security tests for password change fresh AAL2, re-auth, rate limits, and 409 conflicts."""
++
++from __future__ import annotations
++
++import base64
++import dataclasses
++import os
++import uuid
++from datetime import UTC, datetime, timedelta
++from typing import TYPE_CHECKING
++from unittest.mock import AsyncMock, MagicMock
++
++import pytest
++from sqlalchemy import text
++from sqlalchemy.exc import IntegrityError
++from sqlalchemy.ext.asyncio import create_async_engine
++
++from database.session import RLSContext, RLSSessionFactory
++from database.testing.pg_harness import build_dsn
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.api.v1 import user_settings
++from kanban.auth.local.hashing import hash_password_sync, verify_password_sync
++from kanban.auth.sessions.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, generate_csrf_token
++from kanban.security.ratelimit.pg import PgRateLimiter
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++    from sqlalchemy.ext.asyncio import AsyncEngine
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++
++def _b64(raw: bytes) -> str:
++    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
++
++
++def _clear_pepper_env(monkeypatch: pytest.MonkeyPatch) -> bytes:
++    pepper = b"p" * 32
++    for name in (
++        "KANBAN_KEYRING_FILE",
++        "KB_KEYRING_PATH",
++        "KANBAN_AUTH_PEPPER",
++        "KB_AUTH_PEPPER",
++        "KB_AUTH_PEPPER_B64",
++        "KANBAN_SESSION_HMAC_KEY",
++        "KB_AUTH_SESSION_HMAC_KEY",
++    ):
++        monkeypatch.delenv(name, raising=False)
++    monkeypatch.setenv("KB_AUTH_PEPPER", _b64(pepper))
++    return pepper
++
++
++async def _open_kanban_app_engine(
++    pg_worker_db: AsyncEngine,
++    workspace_id: uuid.UUID,
++    user_id: uuid.UUID,
++) -> AsyncEngine:
++    """Create a non-superuser kanban_app engine and assert FORCE RLS is active."""
++    db_name = pg_worker_db.url.database or "kanban_test"
++    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    app_engine = create_async_engine(
++        build_dsn(database=db_name, host=socket_dir, user="kanban_app"),
++        pool_size=2,
++        max_overflow=0,
++    )
++    app_factory = RLSSessionFactory(app_engine)
++    ctx = RLSContext(principal_id=user_id, workspace_id=workspace_id, aal_level=2)
++    async with app_factory.session(ctx) as s:
++        row = (
++            (
++                await s.execute(
++                    text(
++                        "SELECT current_user AS cur_user, r.rolsuper, r.rolbypassrls "
++                        "FROM pg_roles r WHERE r.rolname = current_user"
++                    )
++                )
++            )
++            .mappings()
++            .one()
++        )
++        assert row["cur_user"] == "kanban_app"
++        assert row["rolsuper"] is False
++        assert row["rolbypassrls"] is False
++
++        force_rls = (
++            await s.execute(
++                text(
++                    "SELECT relforcerowsecurity FROM pg_class "
++                    "WHERE relname = 'local_admin_credentials' "
++                    "AND relnamespace = 'public'::regnamespace"
++                )
++            )
++        ).scalar_one()
++        assert force_rls is True
++    return app_engine
++
++
++async def _seed_session(  # noqa: PLR0913
++    api_env: ApiEnv,
++    *,
++    session_id: uuid.UUID,
++    principal_id: uuid.UUID,
++    workspace_id: uuid.UUID,
++    aal_level: int,
++    aal2_verified_at: datetime | None,
++    aal2_last_active_at: datetime | None,
++    token_byte: int,
++) -> None:
++    await api_env.seed.execute(
++        text(
++            "INSERT INTO sessions (id, token_sha256, principal_id, workspace_id, aal_level, "
++            "aal2_verified_at, aal2_last_active_at, idle_expires_at, absolute_expires_at, "
++            "is_persistent) VALUES (:sid, :tok, :pid, :wid, :aal, :v_at, :la_at, "
++            "clock_timestamp() + interval '2 hours', clock_timestamp() + interval '1 day', true)"
++        ),
++        {
++            "sid": session_id,
++            "tok": bytes([token_byte]) * 32,
++            "pid": principal_id,
++            "wid": workspace_id,
++            "aal": aal_level,
++            "v_at": aal2_verified_at,
++            "la_at": aal2_last_active_at,
++        },
++    )
++
++
++def _csrf_headers(client: httpx.AsyncClient, session_id: uuid.UUID) -> dict[str, str]:
++    tok = generate_csrf_token(session_id, b"\x00" * 32)
++    client.cookies.set(CSRF_COOKIE_NAME, tok)
++    return {CSRF_HEADER_NAME: tok}
++
++
++@pytest.mark.committed_db
++async def test_change_password_rejects_mfa_pending_and_stale_aal2_under_kanban_app_rls(  # noqa: PLR0915
++    api_env: ApiEnv,
++    pg_worker_db: AsyncEngine,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """MFA-enrolled users need fresh AAL2 (<=900s) and non-pending sessions to change password."""
++    pepper = _clear_pepper_env(monkeypatch)
++    user = await make_user("mfa_pw_guard")
++    current_pw = "CurrentStrongPassword123!"
++    new_pw = "RotatedStrongPassword456!"
++    pw_hash = hash_password_sync(current_pw, pepper)
++
++    now = datetime.now(UTC)
++    fresh_sid = uuid.uuid4()
++    stale_sid = uuid.uuid4()
++    null_ts_sid = uuid.uuid4()
++
++    await api_env.seed.execute(text("SET LOCAL app.is_setup_claim = 'true'"))
++    await api_env.seed.execute(
++        text("SELECT kb_auth.local_admin_create(:p_id, 'mfa-pw-guard', :hash)"),
++        {"p_id": user.id, "hash": pw_hash},
++    )
++    await api_env.seed.execute(
++        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'test-kid-1')"),
++        {"p_id": user.id, "blob": b"\x01" + b"\x00" * 28, "dek": b"\x01" + b"\x00" * 44},
++    )
++    pending_totp = (
++        (
++            await api_env.seed.execute(
++                text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"), {"p_id": user.id}
++            )
++        )
++        .mappings()
++        .first()
++    )
++    assert pending_totp is not None
++    await api_env.seed.execute(
++        text("SELECT kb_auth.totp_confirm(:fid, 100)"), {"fid": pending_totp["id"]}
++    )
++    await _seed_session(
++        api_env,
++        session_id=fresh_sid,
++        principal_id=user.id,
++        workspace_id=user.workspace_id,
++        aal_level=2,
++        aal2_verified_at=now,
++        aal2_last_active_at=now,
++        token_byte=1,
++    )
++    await _seed_session(
++        api_env,
++        session_id=stale_sid,
++        principal_id=user.id,
++        workspace_id=user.workspace_id,
++        aal_level=2,
++        aal2_verified_at=now - timedelta(seconds=1000),
++        aal2_last_active_at=now - timedelta(seconds=1000),
++        token_byte=2,
++    )
++    await _seed_session(
++        api_env,
++        session_id=null_ts_sid,
++        principal_id=user.id,
++        workspace_id=user.workspace_id,
++        aal_level=2,
++        aal2_verified_at=None,
++        aal2_last_active_at=None,
++        token_byte=3,
++    )
++    await api_env.seed.commit()
++
++    app_engine = await _open_kanban_app_engine(pg_worker_db, user.workspace_id, user.id)
++    app = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++    prev_factory = app.state.session_factory
++    prev_limiter = getattr(app.state, "rate_limiter", None)
++    app.state.session_factory = RLSSessionFactory(app_engine)
++    app.state.rate_limiter = PgRateLimiter(app_engine)
++    try:
++        # 1. mfa_pending=True rejected directly with 401 MFA_REQUIRED
++        pending_principal = PrincipalContext(
++            principal_id=user.id,
++            workspace_id=user.workspace_id,
++            session_id=fresh_sid,
++            token_scopes=("session",),
++            aal_level=1,
++            mfa_pending=True,
++        )
++        with pytest.raises(ProblemException) as exc_pending:
++            await user_settings.change_password(
++                user_settings.ChangePasswordRequest(
++                    current_password=current_pw, new_password=new_pw
++                ),
++                MagicMock(),
++                pending_principal,
++            )
++        assert exc_pending.value.status == 401
++        assert exc_pending.value.code == "MFA_REQUIRED"
++
++        client = as_principal(user, aal_level=1)
++        assert api_env.resolver.principal is not None
++
++        # 2. AAL1 on MFA-enrolled user -> 403 AAL2_REQUIRED (before password oracle check)
++        api_env.resolver.principal = dataclasses.replace(
++            api_env.resolver.principal, session_id=fresh_sid, aal_level=1, mfa_pending=False
++        )
++        r_aal1 = await client.post(
++            "/api/v1/auth/me/password",
++            json={"current_password": "WrongPassword123!", "new_password": new_pw},
++            headers=_csrf_headers(client, fresh_sid),
++        )
++        assert r_aal1.status_code == 403
++        assert r_aal1.json()["code"] == "AAL2_REQUIRED"
++
++        # 3. Stale AAL2 session (> 900s) -> 403 AAL2_STALE via session_touch_aal2(..., FALSE)
++        api_env.resolver.principal = dataclasses.replace(
++            api_env.resolver.principal,
++            session_id=stale_sid,
++            aal_level=2,
++            aal2_verified_at=now - timedelta(seconds=1000),
++            aal2_last_active_at=now - timedelta(seconds=1000),
++        )
++        r_stale = await client.post(
++            "/api/v1/auth/me/password",
++            json={"current_password": current_pw, "new_password": new_pw},
++            headers=_csrf_headers(client, stale_sid),
++        )
++        assert r_stale.status_code == 403
++        assert r_stale.json()["code"] == "AAL2_STALE"
++
++        # 4. Null aal2_verified_at session -> 403 AAL2_STALE
++        api_env.resolver.principal = dataclasses.replace(
++            api_env.resolver.principal,
++            session_id=null_ts_sid,
++            aal_level=2,
++            aal2_verified_at=None,
++            aal2_last_active_at=None,
++        )
++        r_null = await client.post(
++            "/api/v1/auth/me/password",
++            json={"current_password": current_pw, "new_password": new_pw},
++            headers=_csrf_headers(client, null_ts_sid),
++        )
++        assert r_null.status_code == 403
++        assert r_null.json()["code"] == "AAL2_STALE"
++
++        # 5. Fresh AAL2 session (<= 900s) -> 200 OK and CRYP-02 KB_AUTH_PEPPER preserved
++        api_env.resolver.principal = dataclasses.replace(
++            api_env.resolver.principal,
++            session_id=fresh_sid,
++            aal_level=2,
++            aal2_verified_at=now,
++            aal2_last_active_at=now,
++        )
++        r_ok = await client.post(
++            "/api/v1/auth/me/password",
++            json={"current_password": current_pw, "new_password": new_pw},
++            headers=_csrf_headers(client, fresh_sid),
++        )
++        assert r_ok.status_code == 200
++        assert r_ok.json()["success"] is True
++
++        stored_hash = (
++            await api_env.seed.execute(
++                text("SELECT password_hash FROM local_admin_credentials WHERE principal_id = :pid"),
++                {"pid": user.id},
++            )
++        ).scalar_one()
++        assert verify_password_sync(stored_hash, new_pw, pepper=pepper) is True
++        assert verify_password_sync(stored_hash, current_pw, pepper=pepper) is False
++
++        rev_rows = (
++            (
++                await api_env.seed.execute(
++                    text("SELECT id, revoked_at FROM sessions WHERE principal_id = :pid"),
++                    {"pid": user.id},
++                )
++            )
++            .mappings()
++            .all()
++        )
++        for row in rev_rows:
++            if row["id"] == fresh_sid:
++                assert row["revoked_at"] is None
++            else:
++                assert row["revoked_at"] is not None
++    finally:
++        app.state.session_factory = prev_factory
++        app.state.rate_limiter = prev_limiter
++        await app_engine.dispose()
++
++
++@pytest.mark.committed_db
++async def test_change_password_sso_aal1_no_cred_blocked_and_rate_limited(  # noqa: PLR0915
++    api_env: ApiEnv,
++    pg_worker_db: AsyncEngine,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Prevent stale AAL1 SSO password planting and throttle rapid current_password guesses."""
++    pepper = _clear_pepper_env(monkeypatch)
++    sso_user = await make_user("sso_no_cred")
++    pw_user = await make_user("rl_pw_user")
++    current_pw = "CurrentUserPassword123!"
++    new_pw = "BrandNewUserPassword456!"
++    pw_hash = hash_password_sync(current_pw, pepper)
++
++    now = datetime.now(UTC)
++    sso_stale_sid = uuid.uuid4()
++    rl_sid = uuid.uuid4()
++
++    await api_env.seed.execute(text("SET LOCAL app.is_setup_claim = 'true'"))
++    await api_env.seed.execute(
++        text("SELECT kb_auth.local_admin_create(:p_id, 'rl-pw-user', :hash)"),
++        {"p_id": pw_user.id, "hash": pw_hash},
++    )
++    await _seed_session(
++        api_env,
++        session_id=sso_stale_sid,
++        principal_id=sso_user.id,
++        workspace_id=sso_user.workspace_id,
++        aal_level=2,
++        aal2_verified_at=now - timedelta(seconds=1200),
++        aal2_last_active_at=now - timedelta(seconds=1200),
++        token_byte=11,
++    )
++    await api_env.seed.commit()
++
++    app_engine = await _open_kanban_app_engine(pg_worker_db, pw_user.workspace_id, pw_user.id)
++    app = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
++    prev_factory = app.state.session_factory
++    prev_limiter = getattr(app.state, "rate_limiter", None)
++    prev_km = getattr(app.state, "key_material", None)
++    prev_svc = getattr(app.state, "session_service", None)
++    app.state.session_factory = RLSSessionFactory(app_engine)
++    app.state.rate_limiter = PgRateLimiter(app_engine)
++    app.state.key_material = None
++    app.state.session_service = None
++    try:
++        # 1. AAL1 SSO user (cred is None) -> 403 REAUTH_REQUIRED
++        sso_client = as_principal(sso_user, aal_level=1)
++        assert api_env.resolver.principal is not None
++        api_env.resolver.principal = dataclasses.replace(
++            api_env.resolver.principal, session_id=sso_stale_sid, aal_level=1
++        )
++        r_sso_aal1 = await sso_client.post(
++            "/api/v1/auth/me/password",
++            json={"new_password": new_pw},
++            headers=_csrf_headers(sso_client, sso_stale_sid),
++        )
++        assert r_sso_aal1.status_code == 403
++        assert r_sso_aal1.json()["code"] == "REAUTH_REQUIRED"
++
++        # 2. SSO user (cred is None) with stale AAL2 -> 403 AAL2_STALE
++        api_env.resolver.principal = dataclasses.replace(
++            api_env.resolver.principal,
++            session_id=sso_stale_sid,
++            aal_level=2,
++            aal2_verified_at=now - timedelta(seconds=1200),
++        )
++        r_sso_stale = await sso_client.post(
++            "/api/v1/auth/me/password",
++            json={"new_password": new_pw},
++            headers=_csrf_headers(sso_client, sso_stale_sid),
++        )
++        assert r_sso_stale.status_code == 403
++        assert r_sso_stale.json()["code"] == "AAL2_STALE"
++
++        # 3. Rate-limit current_password guesses (attempts 1..5 -> 401, attempt 6 -> 429)
++        pw_client = as_principal(pw_user, aal_level=1)
++        api_env.resolver.principal = dataclasses.replace(
++            api_env.resolver.principal, session_id=rl_sid, aal_level=1
++        )
++        headers = _csrf_headers(pw_client, rl_sid)
++        for attempt in range(5):
++            r_bad = await pw_client.post(
++                "/api/v1/auth/me/password",
++                json={"current_password": f"WrongPass{attempt}!", "new_password": new_pw},
++                headers=headers,
++            )
++            assert r_bad.status_code == 401
++            assert r_bad.json()["code"] == "INVALID_CREDENTIALS"
++
++        r_rl = await pw_client.post(
++            "/api/v1/auth/me/password",
++            json={"current_password": current_pw, "new_password": new_pw},
++            headers=headers,
++        )
++        assert r_rl.status_code == 429
++        assert r_rl.json()["code"] == "RATE_LIMITED"
++        assert int(r_rl.headers["Retry-After"]) >= 1
++
++        # 4. Reset limiter and confirm valid change succeeds using CRYP-02 KB_AUTH_PEPPER only.
++        from kanban.security.ratelimit.base import make_key  # noqa: PLC0415
++
++        rl_key = make_key(
++            user_settings.PASSWORD_CHANGE_VERIFY,
++            str(pw_user.id),
++            session_hmac_key=user_settings._get_password_change_hmac_key(  # noqa: SLF001
++                MagicMock(app=app), pepper
++            ),
++        )
++        await app.state.rate_limiter.reset(user_settings.PASSWORD_CHANGE_VERIFY, rl_key)
++        r_ok = await pw_client.post(
++            "/api/v1/auth/me/password",
++            json={"current_password": current_pw, "new_password": new_pw},
++            headers=headers,
++        )
++        assert r_ok.status_code == 200
++        assert r_ok.json()["success"] is True
++    finally:
++        app.state.session_factory = prev_factory
++        app.state.rate_limiter = prev_limiter
++        app.state.key_material = prev_km
++        app.state.session_service = prev_svc
++        await app_engine.dispose()
++
++
++@pytest.mark.committed_db
++async def test_create_local_credential_no_overwrite_and_409_on_conflict(  # noqa: PLR0915
++    api_env: ApiEnv,
++    pg_worker_db: AsyncEngine,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Concurrent or colliding credential creation returns 409 without overwriting."""
++    pepper = _clear_pepper_env(monkeypatch)
++    existing_user = await make_user("conflict_owner")
++    victim_name_user = await make_user("shared_uname_target")
++    new_user = await make_user("fresh_sso_user")
++
++    orig_hash = hash_password_sync("OriginalPassword123!", pepper)
++    other_hash = hash_password_sync("OtherUserPassword123!", pepper)
++    attacker_hash = hash_password_sync("AttackerPassword123!", pepper)
++
++    # Set victim_name_user display_name identical to new_user to test username collision.
++    await api_env.seed.execute(
++        text("UPDATE principals SET display_name = 'shared_uname' WHERE id IN (:u1, :u2)"),
++        {"u1": victim_name_user.id, "u2": new_user.id},
++    )
++    await api_env.seed.execute(text("SET LOCAL app.is_setup_claim = 'true'"))
++    await api_env.seed.execute(
++        text("SELECT kb_auth.local_admin_create(:p_id, 'conflict-owner', :hash)"),
++        {"p_id": existing_user.id, "hash": orig_hash},
++    )
++    await api_env.seed.execute(
++        text("SELECT kb_auth.local_admin_create(:p_id, 'shared_uname', :hash)"),
++        {"p_id": victim_name_user.id, "hash": other_hash},
++    )
++    await api_env.seed.commit()
++
++    app_engine = await _open_kanban_app_engine(
++        pg_worker_db, existing_user.workspace_id, existing_user.id
++    )
++    app_factory = RLSSessionFactory(app_engine)
++    try:
++        # 1. Existing credential for same principal -> 409 CREDENTIAL_ALREADY_EXISTS
++        p_existing = PrincipalContext(
++            principal_id=existing_user.id,
++            workspace_id=existing_user.workspace_id,
++            token_scopes=("session",),
++            aal_level=2,
++        )
++        ctx1 = RLSContext(
++            principal_id=existing_user.id, workspace_id=existing_user.workspace_id, aal_level=2
++        )
++        async with app_factory.session(ctx1) as db_session:
++            with pytest.raises(ProblemException) as exc_exists:
++                await user_settings._create_local_credential_no_overwrite(  # noqa: SLF001
++                    db_session, p_existing, attacker_hash
++                )
++            assert exc_exists.value.status == 409
++            assert exc_exists.value.code == "CREDENTIAL_ALREADY_EXISTS"
++
++        # 2. Username already owned by another principal -> 409 USERNAME_CONFLICT
++        p_new = PrincipalContext(
++            principal_id=new_user.id,
++            workspace_id=new_user.workspace_id,
++            token_scopes=("session",),
++            aal_level=2,
++        )
++        ctx2 = RLSContext(principal_id=new_user.id, workspace_id=new_user.workspace_id, aal_level=2)
++        async with app_factory.session(ctx2) as db_session:
++            with pytest.raises(ProblemException) as exc_uname:
++                await user_settings._create_local_credential_no_overwrite(  # noqa: SLF001
++                    db_session, p_new, attacker_hash
++                )
++            assert exc_uname.value.status == 409
++            assert exc_uname.value.code == "USERNAME_CONFLICT"
++
++        # Confirm neither existing credential was overwritten or deleted.
++        h1 = (
++            await api_env.seed.execute(
++                text("SELECT password_hash FROM local_admin_credentials WHERE principal_id = :pid"),
++                {"pid": existing_user.id},
++            )
++        ).scalar_one()
++        h2 = (
++            await api_env.seed.execute(
++                text("SELECT password_hash FROM local_admin_credentials WHERE principal_id = :pid"),
++                {"pid": victim_name_user.id},
++            )
++        ).scalar_one()
++        assert h1 == orig_hash
++        assert h2 == other_hash
++    finally:
++        await app_engine.dispose()
++
++    # 3. Simulated IntegrityError race inside local_admin_create -> 409 CREDENTIAL_ALREADY_EXISTS
++    mock_session = AsyncMock()
++    res_dname = MagicMock()
++    res_dname.scalar_one_or_none.return_value = "race_user"
++    res_empty = MagicMock()
++    res_empty.scalar_one_or_none.return_value = None
++    mock_nested = MagicMock()
++    mock_nested.__aenter__ = AsyncMock(return_value=mock_nested)
++    mock_nested.__aexit__ = AsyncMock(return_value=False)
++    mock_session.begin_nested = MagicMock(return_value=mock_nested)
++    mock_session.execute = AsyncMock(
++        side_effect=[
++            res_dname,
++            MagicMock(),
++            MagicMock(),
++            res_empty,
++            res_empty,
++            IntegrityError("INSERT", {}, Exception("duplicate key")),
++        ]
++    )
++    p_race = PrincipalContext(
++        principal_id=uuid.uuid4(),
++        workspace_id=uuid.uuid4(),
++        token_scopes=("session",),
++        aal_level=2,
++    )
++    with pytest.raises(ProblemException) as exc_race:
++        await user_settings._create_local_credential_no_overwrite(  # noqa: SLF001
++            mock_session, p_race, attacker_hash
++        )
++    assert exc_race.value.status == 409
++    assert exc_race.value.code == "CREDENTIAL_ALREADY_EXISTS"
+diff --git a/kanban/tests/auth/test_local_login.py b/kanban/tests/auth/test_local_login.py
+index 1b5f8a548..6d42a90f8 100644
+--- a/kanban/tests/auth/test_local_login.py
++++ b/kanban/tests/auth/test_local_login.py
+@@ -193,13 +193,15 @@ def _build_test_app(
+     ) -> JSONResponse:
+         return JSONResponse({"status": "ok", "principal_id": str(principal.principal_id)})
+ 
+-    # Sample route permitting mfa_pending
++    # Sample route permitting mfa_pending (explicitly flagged post-KAN-961)
+     @app.get("/api/v1/mfa/status")
+     async def mfa_status_view(
+         principal: Annotated[PrincipalContext, Depends(get_principal)],
+     ) -> JSONResponse:
+         return JSONResponse({"status": "mfa_pending", "mfa_pending": principal.mfa_pending})
+ 
++    mfa_status_view.allow_mfa_pending = True  # type: ignore[attr-defined]
++
+     app.add_middleware(CsrfMiddleware, session_hmac_key=key_material.session_hmac_key)
+     app.add_middleware(RequestIdMiddleware)
+ 
+diff --git a/kanban/tests/auth/test_sessions.py b/kanban/tests/auth/test_sessions.py
+index 07ef1a896..f170792d0 100644
+--- a/kanban/tests/auth/test_sessions.py
++++ b/kanban/tests/auth/test_sessions.py
+@@ -137,13 +137,15 @@ def _build_test_app(
+     ) -> JSONResponse:
+         return JSONResponse({"status": "ok", "principal_id": str(principal.principal_id)})
+ 
+-    # Route permitting mfa_pending
++    # Route permitting mfa_pending (explicitly flagged post-KAN-961)
+     @app.get("/api/v1/mfa/verify-view")
+     async def mfa_view(
+         principal: Annotated[PrincipalContext, Depends(get_principal)],
+     ) -> JSONResponse:
+         return JSONResponse({"status": "mfa_portal", "mfa_pending": principal.mfa_pending})
+ 
++    mfa_view.allow_mfa_pending = True  # type: ignore[attr-defined]
++
+     app.add_middleware(CsrfMiddleware, session_hmac_key=key_material.session_hmac_key)
+     app.add_middleware(RequestIdMiddleware)
+ 
