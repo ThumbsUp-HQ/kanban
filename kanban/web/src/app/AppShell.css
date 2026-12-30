@@ -53,7 +53,7 @@
 .kb-form-row {
   display: flex;
   gap: 0.75rem;
-  align-items: center;
+  align-items: flex-end;
   flex-wrap: wrap;
   max-width: 100%;
 }
@@ -711,7 +711,9 @@
   margin: var(--space-2, 8px) 0 var(--space-3, 12px) 0;
 }
 
-.kb-form-row {
+.kb-form-row,
+.kb-cycles-create-form .kb-form-row,
+.kb-modules-create-form .kb-form-row {
   display: flex;
   gap: 12px;
   align-items: flex-end;
@@ -771,9 +773,12 @@
 }
 
 .kb-btn-primary:disabled {
-  opacity: 0.7;
+  background: var(--surface-well);
+  color: var(--fg-muted);
+  border-color: var(--border-subtle);
   cursor: not-allowed;
-  filter: contrast(110%);
+  opacity: 1;
+  filter: none;
 }
 
 .kb-btn-secondary {
@@ -821,39 +826,46 @@
   padding: 2px 8px;
   border-radius: 9999px;
   line-height: 1.4;
+  white-space: nowrap;
 }
 
 .kb-status-pill--upcoming,
 .kb-status-pill--planned {
-  background: rgba(56, 189, 248, 0.15);
-  color: #0284c7;
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: var(--state-unstarted-bg);
+  color: var(--state-unstarted-fg);
+  border: 1px solid var(--state-unstarted-border);
 }
 
 .kb-status-pill--in-progress,
 .kb-status-pill--in_progress {
-  background: rgba(234, 179, 8, 0.15);
-  color: #ca8a04;
-  border: 1px solid rgba(234, 179, 8, 0.3);
+  background: var(--state-started-bg);
+  color: var(--state-started-fg);
+  border: 1px solid var(--state-started-border);
 }
 
+.kb-status-pill--active,
 .kb-status-pill--completed {
-  background: rgba(34, 197, 94, 0.15);
-  color: #16a34a;
-  border: 1px solid rgba(34, 197, 94, 0.3);
+  background: var(--state-completed-bg);
+  color: var(--state-completed-fg);
+  border: 1px solid var(--state-completed-border);
 }
 
-.kb-status-pill--cancelled,
+.kb-status-pill--cancelled {
+  background: var(--state-cancelled-bg);
+  color: var(--state-cancelled-fg);
+  border: 1px solid var(--state-cancelled-border);
+}
+
 .kb-status-pill--paused {
-  background: rgba(148, 163, 184, 0.15);
-  color: #64748b;
-  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: var(--state-backlog-bg);
+  color: var(--state-backlog-fg);
+  border: 1px solid var(--state-backlog-border);
 }
 
 .kb-status-pill--backlog {
-  background: rgba(168, 85, 247, 0.15);
-  color: #9333ea;
-  border: 1px solid rgba(168, 85, 247, 0.3);
+  background: var(--role-admin-bg);
+  color: var(--role-admin-fg);
+  border: 1px solid var(--role-admin-border);
 }
 
 .kb-modal-backdrop {
@@ -893,11 +905,33 @@
   margin-top: 20px;
 }
 
+.kb-modal-field {
+  margin-bottom: 12px;
+}
+
+.kb-modal-field--last {
+  margin-bottom: 16px;
+}
+
+.kb-modal-desc {
+  font-size: 13px;
+  color: var(--fg-secondary);
+  margin-bottom: 16px;
+}
+
 .kb-cycle-actions,
 .kb-module-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+.kb-inline-action-link {
+  margin-right: 8px;
+  font-size: 13px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .kb-cycle-dates,
@@ -906,6 +940,8 @@
   color: var(--fg-muted);
   display: flex;
   gap: 8px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .kb-cycles-list,
@@ -923,6 +959,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md, 6px);
@@ -933,7 +971,9 @@
 .kb-module-info {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
+  min-width: 0;
 }
 
 .kb-cycle-status-badge,
@@ -944,11 +984,6 @@
   background: var(--bg-hover);
   color: var(--fg-secondary);
   text-transform: uppercase;
-}
-
-.kb-cycle-dates {
-  font-size: 12px;
-  color: var(--fg-muted);
 }
 
 .kb-module-desc {
@@ -1075,7 +1110,9 @@
     box-sizing: border-box;
     overflow-x: hidden;
   }
-  .kb-form-row {
+  .kb-form-row,
+  .kb-cycles-create-form .kb-form-row,
+  .kb-modules-create-form .kb-form-row {
     flex-direction: column;
     align-items: stretch;
   }

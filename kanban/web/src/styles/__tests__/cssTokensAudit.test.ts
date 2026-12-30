@@ -258,4 +258,83 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
       );
     }
   });
+
+  it('verifies KAN-929 Cycles/Modules WCAG AA status pills, Active pill, date alignment, disabled button tokens, and inline link class', () => {
+    const appShellCss = fs.readFileSync(path.join(SRC_DIR, 'app/AppShell.css'), 'utf8');
+
+    // No hardcoded low-contrast hex colors in status pill rules
+    const statusPillStart = appShellCss.indexOf('.kb-status-pill {');
+    const statusPillEnd = appShellCss.indexOf('.kb-modal-backdrop {', statusPillStart);
+    expect(statusPillStart).toBeGreaterThan(-1);
+    expect(statusPillEnd).toBeGreaterThan(statusPillStart);
+    const statusPillCss = appShellCss.slice(statusPillStart, statusPillEnd);
+    for (const badHex of ['#0284c7', '#ca8a04', '#16a34a', '#64748b', '#9333ea']) {
+      expect(statusPillCss, `Status pill rules must not hardcode ${badHex}`).not.toContain(badHex);
+    }
+
+    // .kb-status-pill prevents wrapping
+    expect(statusPillCss).toMatch(/\.kb-status-pill\s*\{[^}]*white-space:\s*nowrap;/);
+
+    // Semantic tokens for all pill states including missing Active
+    expect(statusPillCss).toMatch(
+      /\.kb-status-pill--upcoming,\s*\.kb-status-pill--planned\s*\{[^}]*var\(--state-unstarted-bg\)[^}]*var\(--state-unstarted-fg\)[^}]*var\(--state-unstarted-border\)/s,
+    );
+    expect(statusPillCss).toMatch(
+      /\.kb-status-pill--in-progress,\s*\.kb-status-pill--in_progress\s*\{[^}]*var\(--state-started-bg\)[^}]*var\(--state-started-fg\)[^}]*var\(--state-started-border\)/s,
+    );
+    expect(statusPillCss).toMatch(
+      /\.kb-status-pill--active,\s*\.kb-status-pill--completed\s*\{[^}]*var\(--state-completed-bg\)[^}]*var\(--state-completed-fg\)[^}]*var\(--state-completed-border\)/s,
+    );
+    expect(statusPillCss).toMatch(
+      /\.kb-status-pill--cancelled\s*\{[^}]*var\(--state-cancelled-bg\)[^}]*var\(--state-cancelled-fg\)[^}]*var\(--state-cancelled-border\)/s,
+    );
+    expect(statusPillCss).toMatch(
+      /\.kb-status-pill--paused\s*\{[^}]*var\(--state-backlog-bg\)[^}]*var\(--state-backlog-fg\)[^}]*var\(--state-backlog-border\)/s,
+    );
+    expect(statusPillCss).toMatch(
+      /\.kb-status-pill--backlog\s*\{[^}]*var\(--role-admin-bg\)[^}]*var\(--role-admin-fg\)[^}]*var\(--role-admin-border\)/s,
+    );
+
+    // Disabled primary button uses muted tokens
+    expect(appShellCss).toMatch(
+      /\.kb-btn-primary:disabled\s*\{[^}]*background:\s*var\(--surface-well\);[^}]*color:\s*var\(--fg-muted\);/s,
+    );
+
+    // Date and inline action link wrapping + tabular numerals
+    expect(appShellCss).toMatch(
+      /\.kb-inline-action-link\s*\{[^}]*white-space:\s*nowrap;[^}]*font-variant-numeric:\s*tabular-nums;/s,
+    );
+    expect(appShellCss).toMatch(
+      /\.kb-cycle-dates,\s*\.kb-module-dates\s*\{[^}]*white-space:\s*nowrap;[^}]*font-variant-numeric:\s*tabular-nums;/s,
+    );
+
+    // Cycle item spacing and wrap
+    expect(appShellCss).toMatch(
+      /\.kb-cycle-item,\s*\.kb-module-item\s*\{[^}]*gap:\s*var\(--space-3\);[^}]*flex-wrap:\s*wrap;/s,
+    );
+
+    // Desktop form row bottom alignment (exclude mobile @media stack override)
+    // Scoped selector beats ProjectSettingsPage.css global .kb-form-row { align-items: center }
+    expect(appShellCss).toMatch(
+      /\.kb-cycles-create-form\s+\.kb-form-row,\s*\.kb-modules-create-form\s+\.kb-form-row\s*\{[^}]*align-items:\s*flex-end;/s,
+    );
+    const formRowBlocks = [...appShellCss.matchAll(/\.kb-form-row\s*\{([^}]*)\}/g)]
+      .map((match) => match[1] ?? '')
+      .filter((body) => !body.includes('flex-direction: column'));
+    expect(formRowBlocks.length).toBeGreaterThanOrEqual(2);
+    for (const body of formRowBlocks) {
+      expect(body).not.toContain('align-items: center');
+      expect(body).toContain('align-items: flex-end');
+    }
+
+    // Inline styles replaced with .kb-inline-action-link and .kb-modal-* in Cycles/Modules views
+    const routesTsx = fs.readFileSync(path.join(SRC_DIR, 'app/routes.tsx'), 'utf8');
+    expect(routesTsx).not.toContain('style={{ marginRight: 8, fontSize: 13 }}');
+    expect(routesTsx).toContain('className="kb-inline-action-link"');
+    const cyclesStart = routesTsx.indexOf('data-testid="project-cycles-view"');
+    const modulesEnd = routesTsx.indexOf('data-testid="project-modules-view"', cyclesStart);
+    expect(cyclesStart).toBeGreaterThan(-1);
+    expect(modulesEnd).toBeGreaterThan(cyclesStart);
+    expect(routesTsx.slice(cyclesStart, modulesEnd)).not.toContain('style={{');
+  });
 });
