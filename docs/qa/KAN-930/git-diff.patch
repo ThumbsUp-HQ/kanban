@@ -1,0 +1,459 @@
+diff --git a/kanban/web/src/components/emoji/EmojiHint.css b/kanban/web/src/components/emoji/EmojiHint.css
+index 8e261b023..41617f8c1 100644
+--- a/kanban/web/src/components/emoji/EmojiHint.css
++++ b/kanban/web/src/components/emoji/EmojiHint.css
+@@ -41,6 +41,7 @@
+ /* Inner glyph wrapper */
+ .emoji-hint-glyph {
+   display: inline-block;
++  font-family: var(--font-emoji);
+   line-height: 1;
+   pointer-events: none;
+ }
+diff --git a/kanban/web/src/components/ui/BrandMark.css b/kanban/web/src/components/ui/BrandMark.css
+new file mode 100644
+index 000000000..87e0d357a
+--- /dev/null
++++ b/kanban/web/src/components/ui/BrandMark.css
+@@ -0,0 +1,53 @@
++/* Copyright 2026 Kanban Platform Contributors */
++/* Apache-2.0 License. See LICENSE for details. */
++
++.kb-brand-mark {
++  display: inline-flex;
++  align-items: center;
++  gap: 0.45em;
++  white-space: nowrap;
++  flex-shrink: 0;
++  line-height: 1;
++  color: var(--fg-primary);
++}
++
++.kb-brand-mark__icon {
++  display: block;
++  flex-shrink: 0;
++  color: var(--accent-primary-fg, #ffffff);
++}
++
++.kb-brand-mark__bg {
++  fill: var(--accent-primary);
++}
++
++.kb-brand-mark--sm .kb-brand-mark__icon {
++  width: 20px;
++  height: 20px;
++}
++
++.kb-brand-mark--md .kb-brand-mark__icon {
++  width: 24px;
++  height: 24px;
++}
++
++.kb-brand-mark--lg .kb-brand-mark__icon {
++  width: 28px;
++  height: 28px;
++}
++
++.kb-brand-mark__wordmark {
++  font-weight: 700;
++  letter-spacing: -0.02em;
++  white-space: nowrap;
++}
++
++@media (forced-colors: active) {
++  .kb-brand-mark__bg {
++    fill: Highlight;
++  }
++
++  .kb-brand-mark__icon {
++    color: HighlightText;
++  }
++}
+diff --git a/kanban/web/src/components/ui/BrandMark.tsx b/kanban/web/src/components/ui/BrandMark.tsx
+new file mode 100644
+index 000000000..6e8089b37
+--- /dev/null
++++ b/kanban/web/src/components/ui/BrandMark.tsx
+@@ -0,0 +1,65 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import type { JSX } from 'react';
++import './BrandMark.css';
++
++export type BrandMarkSize = 'sm' | 'md' | 'lg';
++
++const BRAND_MARK_PX: Record<BrandMarkSize, number> = {
++  sm: 20,
++  md: 24,
++  lg: 28,
++};
++
++export interface BrandMarkProps {
++  /** Visual icon scale preset. Defaults to `'md'` (24x24px icon). */
++  size?: BrandMarkSize;
++  /** Whether to display the lowercase `kanban` wordmark beside the SVG mark. Defaults to `true`. */
++  showWordmark?: boolean;
++  /** Optional extra CSS class name(s) appended to the root container. */
++  className?: string;
++  /** Optional `data-testid` override. Defaults to `'brand-mark'`. */
++  testId?: string;
++}
++
++/**
++ * Shared crisp inline SVG thumbs-up brand mark paired with the lowercase `kanban` wordmark.
++ * Zero inline styles (CSP `style-src 'self'`) and zero reliance on OS emoji webfonts.
++ */
++export function BrandMark({
++  size = 'md',
++  showWordmark = true,
++  className,
++  testId = 'brand-mark',
++}: BrandMarkProps): JSX.Element {
++  const iconPx = BRAND_MARK_PX[size];
++  const rootClassName = className
++    ? `kb-brand-mark kb-brand-mark--${size} ${className}`
++    : `kb-brand-mark kb-brand-mark--${size}`;
++
++  return (
++    <span className={rootClassName} data-testid={testId}>
++      <svg
++        className="kb-brand-mark__icon"
++        width={iconPx}
++        height={iconPx}
++        viewBox="0 0 28 28"
++        fill="none"
++        xmlns="http://www.w3.org/2000/svg"
++        aria-hidden="true"
++        focusable="false"
++      >
++        <rect className="kb-brand-mark__bg" width="28" height="28" rx="7" />
++        <path
++          className="kb-brand-mark__glyph"
++          d="M9.25 13.5V20.5H7.25C6.69772 20.5 6.25 20.0523 6.25 19.5V14.5C6.25 13.9477 6.69772 13.5 7.25 13.5H9.25ZM11.25 13.1V20.5H18.12C19.04 20.5 19.83 19.88 20.05 18.99L21.37 13.79C21.65 12.69 20.82 11.62 19.68 11.62H16.25L16.77 8.85C16.95 7.91 16.38 6.99 15.46 6.72C15.01 6.59 14.52 6.79 14.28 7.19L11.25 13.1Z"
++          fill="currentColor"
++        />
++      </svg>
++      {showWordmark ? (
++        <span className="kb-brand-mark__wordmark">kanban</span>
++      ) : null}
++    </span>
++  );
++}
+diff --git a/kanban/web/src/features/auth/LoginPage.test.tsx b/kanban/web/src/features/auth/LoginPage.test.tsx
+index 8b164685f..864738667 100644
+--- a/kanban/web/src/features/auth/LoginPage.test.tsx
++++ b/kanban/web/src/features/auth/LoginPage.test.tsx
+@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
+ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+ import React from 'react';
+ import { LoginPage } from './LoginPage';
++import { BrandMark } from '../../components/ui/BrandMark';
+ import * as authApi from './authApi';
+ import { resolveSafeNext, parseRetryAfter, formatAuthError, type AuthCard } from './authApi';
+ import { emitAuthStateChanged, subscribeAuthStateChanged, AUTH_SYNC_STORAGE_KEY } from './authBroadcast';
+@@ -1311,5 +1312,49 @@ describe('LoginPage (KB-P3-35)', () => {
+         expect(copySpy).toHaveBeenCalledTimes(2);
+       });
+     });
++
++    it('renders inline SVG BrandMark and balanced Workspace Sign-in heading (KAN-930)', async () => {
++      const sessionSpy = vi
++        .spyOn(authApi, 'fetchSessionInfo')
++        .mockResolvedValue({ authenticated: false });
++      const { container } = render(<LoginPage initialCards={mock4Cards} />);
++      await waitFor(() => {
++        expect(sessionSpy).toHaveBeenCalledTimes(1);
++      });
++      const heading = screen.getByRole('heading', { level: 1 });
++      expect(heading.textContent.replace(/\s+/g, ' ').trim()).toBe('kanban Workspace Sign-in');
++
++      const loginBrand = screen.getByTestId('login-brand-mark');
++      expect(loginBrand.classList.contains('kb-brand-mark--lg')).toBe(true);
++      const loginSvg = loginBrand.querySelector('svg');
++      expect(loginSvg).not.toBeNull();
++      expect(loginSvg?.getAttribute('aria-hidden')).toBe('true');
++      expect(loginSvg?.getAttribute('focusable')).toBe('false');
++      expect(loginSvg?.getAttribute('width')).toBe('28');
++      expect(loginSvg?.getAttribute('height')).toBe('28');
++      expect(loginBrand.textContent).toBe('kanban');
++
++      const nowrapSpan = heading.querySelector('.auth-title-nowrap');
++      expect(nowrapSpan?.textContent).toBe('Sign-in');
++      expect(container.querySelectorAll('[style]').length).toBe(0);
++
++      // Exercise BrandMark variants directly (default, sm, icon-only, custom className)
++      const { unmount } = render(
++        <>
++          <BrandMark testId="bm-default" />
++          <BrandMark size="sm" showWordmark={false} className="extra-brand" testId="bm-sm-icon" />
++        </>,
++      );
++      const bmDefault = screen.getByTestId('bm-default');
++      expect(bmDefault.classList.contains('kb-brand-mark--md')).toBe(true);
++      expect(bmDefault.textContent).toBe('kanban');
++
++      const bmIcon = screen.getByTestId('bm-sm-icon');
++      expect(bmIcon.classList.contains('kb-brand-mark--sm')).toBe(true);
++      expect(bmIcon.classList.contains('extra-brand')).toBe(true);
++      expect(bmIcon.textContent).toBe('');
++      expect(bmIcon.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
++      unmount();
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/auth/LoginPage.tsx b/kanban/web/src/features/auth/LoginPage.tsx
+index 223c2a68d..94e463e59 100644
+--- a/kanban/web/src/features/auth/LoginPage.tsx
++++ b/kanban/web/src/features/auth/LoginPage.tsx
+@@ -1,5 +1,6 @@
+ import React, { useCallback, useEffect, useState, useRef, type JSX } from 'react';
+ import { EmojiHint } from '../../components/emoji/EmojiHint';
++import { BrandMark } from '../../components/ui/BrandMark';
+ import {
+   fetchAuthCards,
+   fetchSessionInfo,
+@@ -416,14 +417,17 @@ export function LoginPage({
+         <div className="auth-panel">
+         <header className="auth-header">
+           <div className="auth-header-title-row">
++            <h1 id="login-title" className="auth-title">
++              <BrandMark size="lg" testId="login-brand-mark" />{' '}
++              <span className="auth-title-text">
++                Workspace <span className="auth-title-nowrap">Sign-in</span>
++              </span>
++            </h1>
+             <EmojiHint
+               kind="access"
+               label="About sign-in security"
+               content="Sign-in cards are listed in the order set by your Server Admin. Accounts link by card and subject ID only, never by matching email."
+             />
+-            <h1 id="login-title" className="auth-title">
+-              Kanban Workspace Sign-in
+-            </h1>
+           </div>
+           <p className="auth-subtitle">
+             Sign in to access your workspace tickets, docs, and projects.
+diff --git a/kanban/web/src/features/auth/auth.css b/kanban/web/src/features/auth/auth.css
+index 3c7860842..9f0e1f3c7 100644
+--- a/kanban/web/src/features/auth/auth.css
++++ b/kanban/web/src/features/auth/auth.css
+@@ -100,16 +100,30 @@
+ 
+ .auth-header-title-row {
+   display: flex;
+-  align-items: center;
++  align-items: flex-start;
++  justify-content: space-between;
+   gap: var(--space-3, 12px);
+ }
+ 
+ .auth-title {
+   margin: 0;
++  display: flex;
++  flex-direction: column;
++  align-items: flex-start;
++  gap: var(--space-2, 8px);
+   font-size: 1.5rem;
+   font-weight: 700;
+   color: var(--fg-primary, #0f172a);
+   line-height: 1.25;
++  text-wrap: balance;
++}
++
++.auth-title-text {
++  display: block;
++}
++
++.auth-title-nowrap {
++  white-space: nowrap;
+ }
+ 
+ .auth-subtitle {
+@@ -576,7 +590,7 @@
+ 
+ /* Responsive Overrides (Action 12) */
+ @media (max-width: 767px) {
+-  .auth-panel {
++  .auth-container > .auth-panel {
+     padding: var(--space-6, 24px);
+     border-radius: var(--radius-md, 6px);
+   }
+diff --git a/kanban/web/src/features/docs-center/DocsCenterPage.css b/kanban/web/src/features/docs-center/DocsCenterPage.css
+index 4c3d7c79f..ba6a1f1cf 100644
+--- a/kanban/web/src/features/docs-center/DocsCenterPage.css
++++ b/kanban/web/src/features/docs-center/DocsCenterPage.css
+@@ -8,7 +8,7 @@
+   min-height: 100dvh;
+   background: var(--bg-canvas);
+   color: var(--fg-primary);
+-  font-family: 'Inter Variable', 'Inter Fallback', -apple-system, BlinkMacSystemFont, sans-serif;
++  font-family: var(--font-sans);
+   overflow-x: clip;
+   max-width: 100vw;
+   scrollbar-gutter: stable;
+@@ -47,9 +47,15 @@
+   font-weight: 700;
+   color: var(--fg-primary);
+   text-decoration: none;
+-  display: flex;
++  display: inline-flex;
+   align-items: center;
+-  gap: 0.5rem;
++  gap: 0.45rem;
++  white-space: nowrap;
++}
++
++.kb-docs-logo-label {
++  font-weight: 500;
++  color: var(--fg-secondary);
+   white-space: nowrap;
+ }
+ 
+diff --git a/kanban/web/src/features/docs-center/DocsCenterPage.tsx b/kanban/web/src/features/docs-center/DocsCenterPage.tsx
+index c3ef3efe2..1f945ef90 100644
+--- a/kanban/web/src/features/docs-center/DocsCenterPage.tsx
++++ b/kanban/web/src/features/docs-center/DocsCenterPage.tsx
+@@ -23,6 +23,7 @@ import {
+   type WikiChapterCategory,
+ } from './docsService';
+ import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
++import { BrandMark } from '../../components/ui/BrandMark';
+ import { useFocusTrap } from '../drawer/useFocusTrap';
+ import { buildAgentOnboardingPrompt } from '../settings/agentOnboardingPrompt';
+ import { copyToClipboard } from '../../utils/clipboard';
+@@ -392,8 +393,8 @@ export function DocsCenterPage(): JSX.Element {
+         <div className="kb-docs-header-row-1">
+           <div className="kb-docs-header-left">
+             <Link to="/" className="kb-docs-logo">
+-              <span aria-hidden="true">&#128077;</span>{' '}
+-              Kanban Docs
++              <BrandMark size="md" testId="docs-brand-mark" />
++              <span className="kb-docs-logo-label">Docs</span>
+               <span className="sr-only"> (Return to Board)</span>
+             </Link>
+             <span className="kb-docs-badge">Offline Center</span>
+diff --git a/kanban/web/src/features/docs-center/__tests__/DocsA11yAudit.test.tsx b/kanban/web/src/features/docs-center/__tests__/DocsA11yAudit.test.tsx
+index 188c42289..edd8400f9 100644
+--- a/kanban/web/src/features/docs-center/__tests__/DocsA11yAudit.test.tsx
++++ b/kanban/web/src/features/docs-center/__tests__/DocsA11yAudit.test.tsx
+@@ -76,7 +76,9 @@ describe('KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Reme
+     const logoLink = container.querySelector<HTMLAnchorElement>('a.kb-docs-logo');
+     expect(logoLink).not.toBeNull();
+     expect(logoLink?.getAttribute('aria-label')).toBeNull();
+-    expect(logoLink?.textContent).toContain('Kanban Docs');
++    expect(logoLink?.querySelector('[data-testid="docs-brand-mark"] svg[aria-hidden="true"]')).not.toBeNull();
++    expect(logoLink?.textContent).toContain('kanban');
++    expect(logoLink?.textContent).toContain('Docs');
+   });
+ 
+   it('implements WAI-ARIA 1.2 combobox and keyboard navigation on DocsCenterPage search', async () => {
+diff --git a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+index 16c75c586..487a0aee8 100644
+--- a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
++++ b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+@@ -607,8 +607,14 @@ Here is **bold text**, *italic text*, \`inline code\`, and a [TOC Anchor](#my-an
+ 
+       const headerLeft = header?.querySelector('.kb-docs-header-left');
+       expect(headerLeft).toBeDefined();
+-      expect(headerLeft?.textContent).toContain('Kanban Docs');
++      const brandMark = screen.getByTestId('docs-brand-mark');
++      expect(brandMark.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
++      expect(brandMark.textContent).toBe('kanban');
++      expect(headerLeft?.textContent).toContain('kanban');
++      expect(headerLeft?.textContent).toContain('Docs');
+       expect(headerLeft?.textContent).toContain('Offline Center');
++      expect(headerLeft?.innerHTML).not.toContain('&#128077;');
++      expect(headerLeft?.textContent).not.toContain('👍');
+       // Secondary tools must be removed from the left group
+       expect(headerLeft?.querySelector('[data-testid="docs-llms-txt-link"]')).toBeNull();
+       expect(headerLeft?.querySelector('[data-testid="docs-copy-agent-prompt-btn"]')).toBeNull();
+diff --git a/kanban/web/src/styles/base.css b/kanban/web/src/styles/base.css
+index 3a402106f..4e1f97bdc 100644
+--- a/kanban/web/src/styles/base.css
++++ b/kanban/web/src/styles/base.css
+@@ -29,7 +29,7 @@ body {
+   overflow-x: clip;
+   background: var(--bg-canvas);
+   color: var(--fg-primary);
+-  font-family: 'Inter Variable', 'Inter Fallback', -apple-system, BlinkMacSystemFont, sans-serif;
++  font-family: var(--font-sans);
+   font-size: var(--text-body);
+   line-height: var(--leading-prose);
+   -webkit-font-smoothing: antialiased;
+diff --git a/kanban/web/src/styles/tokens.css b/kanban/web/src/styles/tokens.css
+index 0a5e07b3b..e09c168e9 100644
+--- a/kanban/web/src/styles/tokens.css
++++ b/kanban/web/src/styles/tokens.css
+@@ -1,7 +1,8 @@
+ :root {
+   /* Typography: Readable technical prose + aligned tabular issue keys */
+-  --font-sans: 'Inter Variable', -apple-system, BlinkMacSystemFont, sans-serif;
++  --font-sans: 'Inter Variable', 'Inter Fallback', -apple-system, BlinkMacSystemFont, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
+   --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
++  --font-emoji: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
+   --text-body: 0.9375rem;         /* 15px comfortable prose base */
+   --leading-prose: 1.73;          /* 26px generous breathable line-height */
+ 
+diff --git a/kanban/web/src/styles/tokens.test.ts b/kanban/web/src/styles/tokens.test.ts
+index b2b2a82bb..00b5bcf2e 100644
+--- a/kanban/web/src/styles/tokens.test.ts
++++ b/kanban/web/src/styles/tokens.test.ts
+@@ -3,8 +3,10 @@ import fs from 'node:fs';
+ import path from 'node:path';
+ 
+ const EXPECTED_S61_TOKENS: Record<string, string> = {
+-  '--font-sans': "'Inter Variable', -apple-system, BlinkMacSystemFont, sans-serif",
++  '--font-sans':
++    "'Inter Variable', 'Inter Fallback', -apple-system, BlinkMacSystemFont, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif",
+   '--font-mono': "'JetBrains Mono Variable', ui-monospace, monospace",
++  '--font-emoji': "'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif",
+   '--text-body': '0.9375rem',
+   '--leading-prose': '1.73',
+   '--sidebar-w': '256px',
+@@ -27,7 +29,7 @@ describe('S6.1 Design Tokens (tokens.css)', () => {
+   const tokensCssPath = path.join(STYLES_DIR, 'tokens.css');
+   const tokensCssContent = fs.readFileSync(tokensCssPath, 'utf8');
+ 
+-  it('contains exactly the 16 S6.1 token names with exact declared values', () => {
++  it('contains exactly the 17 S6.1 + emoji token names with exact declared values', () => {
+     // Strip comments
+     const stripped = tokensCssContent.replace(/\/\*[\s\S]*?\*\//g, '');
+     const rootMatch = /:root\s*\{([^}]*)\}/.exec(stripped);
+@@ -47,8 +49,8 @@ describe('S6.1 Design Tokens (tokens.css)', () => {
+     const foundKeys = Object.keys(foundTokens);
+     const expectedKeys = Object.keys(EXPECTED_S61_TOKENS);
+ 
+-    // Exact count: 16
+-    expect(foundKeys.length).toBe(16);
++    // Exact count: 17 (16 S6.1 + --font-emoji)
++    expect(foundKeys.length).toBe(17);
+     expect(foundKeys.sort()).toEqual(expectedKeys.sort());
+ 
+     for (const [name, expectedVal] of Object.entries(EXPECTED_S61_TOKENS)) {
+@@ -104,4 +106,25 @@ describe('S6.1 Design Tokens (tokens.css)', () => {
+       expect(content).not.toMatch(/compact/i);
+     }
+   });
++
++  it('appends color emoji fallbacks in tokens.css, base.css, DocsCenterPage.css, and EmojiHint.css (KAN-930)', () => {
++    const expectedEmojiStack = "'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji'";
++    expect(tokensCssContent).toContain(`--font-sans: 'Inter Variable', 'Inter Fallback', -apple-system, BlinkMacSystemFont, ${expectedEmojiStack}, sans-serif;`);
++    expect(tokensCssContent).toContain(`--font-emoji: ${expectedEmojiStack}, sans-serif;`);
++
++    const baseCss = fs.readFileSync(path.join(STYLES_DIR, 'base.css'), 'utf8');
++    expect(baseCss).toMatch(/body\s*\{[^}]*font-family:\s*var\(--font-sans\);/);
++
++    const docsCenterCss = fs.readFileSync(
++      path.resolve(STYLES_DIR, '../features/docs-center/DocsCenterPage.css'),
++      'utf8',
++    );
++    expect(docsCenterCss).toMatch(/\.kb-docs-page\s*\{[^}]*font-family:\s*var\(--font-sans\);/);
++
++    const emojiHintCss = fs.readFileSync(
++      path.resolve(STYLES_DIR, '../components/emoji/EmojiHint.css'),
++      'utf8',
++    );
++    expect(emojiHintCss).toMatch(/\.emoji-hint-glyph\s*\{[^}]*font-family:\s*var\(--font-emoji\);/);
++  });
+ });
