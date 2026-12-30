@@ -5,11 +5,11 @@ Branch: `feat/KAN-972` (forked from `047e3fcd9`)
 
 ## Turn-1 Primary Source Files
 
-- `scripts/ci/with_ci_base.sh:1-224`
-- `.github/actionlint.yaml:1-5`
-- `.forgejo/workflows/ci.yml:1-47`
-- `.forgejo/workflows/ci.yml:72-115`
-- `.forgejo/workflows/ci.yml:588-658`
+- `scripts/ci/with_ci_base.sh` (L1-L224)
+- `.github/actionlint.yaml` (L1-L5)
+- `.forgejo/workflows/ci.yml` (L1-L47)
+- `.forgejo/workflows/ci.yml` (L72-L115)
+- `.forgejo/workflows/ci.yml` (L588-L658)
 
 Turn-1 line total: `391` lines (`<= 420`).
 
@@ -38,5 +38,5 @@ Turn-1 line total: `391` lines (`<= 420`).
 
 - `docs/qa/KAN-972/unit-test-results.txt` - verbatim `pytest` sweep (`tests/deploy --ignore=tests/deploy/test_standalone_container.py scripts/tests kanban/tests/ci -q -W error --cov=scripts.ci.local_parallel_gate --cov-branch --cov-report=term-missing`): `553 passed in 52.16s`, `scripts/ci/local_parallel_gate.py` `98%` branch coverage. (The single `@pytest.mark.container` test `tests/deploy/test_standalone_container.py` is excluded in CI and requires a live standalone container.)
 - `docs/qa/KAN-972/build-check.txt` - verbatim `bash -n`, `shellcheck`, SHA-pinned `actionlint`, full-workspace `uv run ruff check .`, `uv run ruff format --check .` (`4926` files), `uv run mypy` (`1940` source files), and `uv run python -m scripts.check_no_dashes --all` output (all exit `0`).
-- `docs/qa/KAN-972/ui-specialist-review.md` - `N/A - Non-UI Ticket`.
+- `docs/qa/KAN-972/ui-specialist-review.md` - `N/A - Non-UI CI/CD Infrastructure Security Ticket`.
 - Full repository diff archived at `docs/qa/KAN-972/git-diff.patch` (`1406` lines; not listed in Turn-1 primary sources).
