@@ -8,6 +8,7 @@
 569cbf9d8edf12e99ac208630e6e7fdeb2f34cf320d31c1388133e6ccceccf69  agent/tests/sparkle/test_sparkle_security.py
 30fbc51861eda6d3a5041d753b6215f3a42f912b971581ed9e1b24bf236f5d03  agent/tests/test_sec_agent_002.py
 c60ea3efec4e9ed6b7f4f70175b1f3db84cb66f5ed5d671d332b65b1e796c4ae  agent/tests/test_sec_agent_003.py
+202ef0fd10a12712bf8243a410aa77f83b5b3f40466ffa60f0b9c56b2039f525  docs/qa/KAN-970/api-specialist-review.md
 697605ad3d876917d2f8daca43a469718275031a8088ba8f802bd3b36384eae8  docs/qa/KAN-970/build-check.txt
 a5946fb088f68eceadfdcee058d2ed7b58ae91b744fb11c1f0bd5224c9d1c63c  docs/qa/KAN-970/git-diff.patch
 ece70b4f13de71411e25ac15ebfc42c35111ffcb4ed920c44febc739ac3d4300  docs/qa/KAN-970/message-to-reality-checker.md
