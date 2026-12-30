@@ -1,39 +1,44 @@
-$ KB_TEST_PGHOST=/tmp/kb-pgsock-kan968 KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock-kan968 uv run pytest -W error database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py database/tests/test_p1_14_rls_catalog.py database/tests/test_p1_17_models.py database/tests/test_p1_17_rls_session.py database/tests/test_sec_dbrls_001.py database/tests/test_sec_dbrls_004.py database/tests/test_sec_dbrls_008.py database/tests/test_sec_dbrls_011.py database/tests/test_rls_credential_boundary.py kanban/tests/auth/test_admin_auth_cards_access.py kanban/tests/contracts/test_storage_and_url_contracts.py kanban/tests/security/lemmas/test_rls_equivalence_prover.py kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py --cov=database.session --cov=kanban.security.lemmas.rls_prover --cov-report=term-missing
+$ KB_TEST_PGHOST=/tmp/kb-pgsock-kan968-cov KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock-kan968-cov uv run pytest -W error database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py database/tests/test_p1_14_rls_catalog.py database/tests/test_p1_17_models.py database/tests/test_p1_17_rls_session.py database/tests/test_rls_session_rebegin.py database/tests/test_sessions_boundary.py database/tests/test_sec_dbrls_001.py database/tests/test_sec_dbrls_004.py database/tests/test_sec_dbrls_008.py database/tests/test_sec_dbrls_011.py database/tests/test_rls_credential_boundary.py kanban/tests/auth/test_admin_auth_cards_access.py kanban/tests/contracts/test_storage_and_url_contracts.py kanban/tests/security/lemmas/test_rls_equivalence_prover.py kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py kanban/tests/security/lemmas/test_witness_and_guards.py kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py --cov=database.session --cov=kanban.security.lemmas.rls_prover --cov-report=term-missing
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
 rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan968-0a351436
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collected 131 items
+collected 153 items
 
 database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py . [  0%]
-                                                                         [  0%]
+.                                                                        [  1%]
 database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py . [  1%]
                                                                          [  1%]
 database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py . [  2%]
 .                                                                        [  3%]
 database/tests/test_p1_14_rls_catalog.py .                               [  3%]
-database/tests/test_p1_17_models.py .........                            [ 10%]
-database/tests/test_p1_17_rls_session.py ....                            [ 13%]
-database/tests/test_sec_dbrls_001.py ......                              [ 18%]
-database/tests/test_sec_dbrls_004.py ......                              [ 22%]
+database/tests/test_p1_17_models.py .........                            [  9%]
+database/tests/test_p1_17_rls_session.py ....                            [ 12%]
+database/tests/test_rls_session_rebegin.py .                             [ 13%]
+database/tests/test_sessions_boundary.py ....                            [ 15%]
+database/tests/test_sec_dbrls_001.py ......                              [ 19%]
+database/tests/test_sec_dbrls_004.py ......                              [ 23%]
 database/tests/test_sec_dbrls_008.py .....                               [ 26%]
 database/tests/test_sec_dbrls_011.py ....                                [ 29%]
-database/tests/test_rls_credential_boundary.py .....                     [ 33%]
-kanban/tests/auth/test_admin_auth_cards_access.py .....                  [ 37%]
-kanban/tests/contracts/test_storage_and_url_contracts.py ...........     [ 45%]
-kanban/tests/security/lemmas/test_rls_equivalence_prover.py ........     [ 51%]
-kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py ............ [ 61%]
-...................................................                      [100%]
+database/tests/test_rls_credential_boundary.py .....                     [ 32%]
+kanban/tests/auth/test_admin_auth_cards_access.py .....                  [ 35%]
+kanban/tests/contracts/test_storage_and_url_contracts.py ...........     [ 43%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py ........     [ 48%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py ............ [ 56%]
+...................................................                      [ 89%]
+kanban/tests/security/lemmas/test_witness_and_guards.py .......          [ 94%]
+kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py . [ 94%]
+........                                                                 [100%]
 
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
 Name                                   Stmts   Miss Branch BrPart  Cover   Missing
 ----------------------------------------------------------------------------------
-database/session.py                      145     20     46      8    80%   76->exit, 87-108, 121->exit, 123->exit, 127->exit, 168, 262, 288->290, 292->295
+database/session.py                      145      2     46      3    97%   168, 262, 288->290, 292->295
 kanban/security/lemmas/rls_prover.py    1097     31    430     25    96%   534, 568-569, 645-646, 651-652, 798, 842, 844, 847, 857, 889, 910, 977, 1010, 1047-1048, 1127, 1227, 1304, 1370, 1373-1374, 1407, 1434, 1785->1795, 1826-1830, 1847, 2480, 2526, 2796->2832
 ----------------------------------------------------------------------------------
-TOTAL                                   1242     51    476     33    95%
-============================= 131 passed in 53.93s =============================
+TOTAL                                   1242     33    476     28    96%
+============================= 153 passed in 52.71s =============================

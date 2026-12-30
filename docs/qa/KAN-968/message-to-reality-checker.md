@@ -26,7 +26,7 @@ UI Review: `docs/qa/KAN-968/ui-specialist-review.md` (`N/A - Non-UI Ticket`)
 
 ## Turn-1 Primary Source Files
 
-- `docs/qa/KAN-968/unit-test-results.txt` (`L1-L39`)
+- `docs/qa/KAN-968/unit-test-results.txt` (`L1-L44`)
 - `docs/qa/KAN-968/build-check.txt` (`L1-L39`)
 - `database/migrations/versions/p6_71_harden_rls_gucs_switch_and_era.py` (`L1-L28`)
 - `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql` (`L26-L65`)
@@ -43,13 +43,13 @@ UI Review: `docs/qa/KAN-968/ui-specialist-review.md` (`N/A - Non-UI Ticket`)
 - `docs/qa/KAN-968/ui-specialist-review.md` (`N/A - Non-UI Ticket`)
 - `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql` (`L1-L2006`)
 - `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.down.sql` (`L1-L1580`)
-- `database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py` (`L1-L704`)
+- `database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py` (`L1-L772`)
 - `database/tests/test_sec_dbrls_001.py` (`L137-L175`, `L365-L374`)
 - `database/AGENTS.md` (`L22`)
 
 ## Verification Summary
 
-- `pytest -W error`: `131 passed in 53.93s`, `0` failures, `0` warnings; coverage `kanban/security/lemmas/rls_prover.py` `96%`, `database/session.py` `80%`, `TOTAL` `95%`.
+- `pytest -W error`: `153 passed in 52.71s`, `0` failures, `0` warnings; coverage `database/session.py` `97%`, `kanban/security/lemmas/rls_prover.py` `96%`, `TOTAL` `96%`.
 - `ruff check`, `ruff format --check`, `mypy` (1941 files), `lint-imports` (2 kept, 0 broken), `scripts.check_no_dashes --all`, `kanban-ctl db check-migrations --static-only` (138 migrations, single head `p6_71_harden_rls_gucs_switch_and_era`): all exit `0`.
 - `kanban-ctl lemmas verify --include-rls --require-equivalence-probes`: `Lemmas: 39/39 PROVEN | Canaries killed: 50/50 | DRT samples: 2048 (mismatches: 0) | RLS (catalog_and_equivalence_probes): PROVEN (all_proven=True) | Overall: PASS (exit_code=0)`.
 - `test_p6_71_harden_rls_gucs_switch_and_era_migration.py`: verified `upgrade -> downgrade -> upgrade` lifecycle from `p6_70`, dropping to non-superuser `kanban_app` with `FORCE RLS` active, zero `22P02` cast errors, zero email matching in `kb_auth_switch_workspace`, scope dominance on direct and group-inherited labels, `SECURITY DEFINER` trigger hardening, `DO`-block cross-workspace rebuild denial, and cross-workspace `allow_mask` purge on `SERVER_ADMIN` revocation.

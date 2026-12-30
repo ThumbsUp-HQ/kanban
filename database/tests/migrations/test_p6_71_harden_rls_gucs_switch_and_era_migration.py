@@ -6,10 +6,18 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from unittest.mock import AsyncMock, MagicMock
 
 import asyncpg  # type: ignore[import-untyped]  # asyncpg lacks PEP 561 py.typed marker
 import pytest
 
+from database.session import (
+    RLSRoleViolationError,
+    RLSSessionFactory,
+    _after_nested_begin,
+    _after_soft_rollback,
+    _after_transaction_end,
+)
 from database.tests.migration_harness import MigrationHarness
 
 _REV = "p6_71_harden_rls_gucs_switch_and_era"
@@ -702,3 +710,63 @@ async def test_p6_71_harden_rls_gucs_switch_and_era_migration_lifecycle() -> Non
             "WHERE n.nspname = 'public' AND p.proname = 'app_try_parse_uuid'"
         )
         assert back_fn == "app_try_parse_uuid"
+
+
+async def test_rls_session_forbids_agent_runtime_inheritance_and_guards_snapshots() -> None:
+    """Verify kanban_agent_runtime inheritance rejection and defensive session snapshot guards."""
+    assert "kanban_agent_runtime" in RLSSessionFactory._FORBIDDEN_INHERITED_ROLES  # noqa: SLF001
+
+    mock_result = MagicMock()
+    mock_result.all.return_value = [
+        ("kanban_app", False, False, False),
+        ("kanban_agent_runtime", False, False, False),
+    ]
+    mock_conn = AsyncMock()
+    mock_conn.execute.return_value = mock_result
+    mock_ctx = AsyncMock()
+    mock_ctx.__aenter__.return_value = mock_conn
+    mock_ctx.__aexit__.return_value = False
+    mock_engine = MagicMock()
+    mock_engine.connect.return_value = mock_ctx
+
+    factory = RLSSessionFactory(mock_engine)
+    assert factory.sessionmaker is not None
+    with pytest.raises(RLSRoleViolationError, match="kanban_agent_runtime"):
+        await factory.verify_non_bypass_role()
+
+    # Defensive snapshot-container guards (non-dict info values and missing rollback snapshots)
+    nested_tx = MagicMock()
+    nested_tx.parent = MagicMock()
+
+    sess_bad_snap = MagicMock()
+    sess_bad_snap.info = {"_rls_savepoint_snapshots": "not-a-dict"}
+    _after_nested_begin(sess_bad_snap, nested_tx)
+    _after_transaction_end(sess_bad_snap, nested_tx)
+
+    sess_ended_bad = MagicMock()
+    sess_ended_bad.info = {
+        "_rls_savepoint_snapshots": {id(nested_tx): (True, object(), 1)},
+        "_rls_ended_sp_snaps": "not-a-dict",
+    }
+    _after_transaction_end(sess_ended_bad, nested_tx)
+
+    sess_no_snap = MagicMock()
+    sess_no_snap.info = {"_rls_ended_sp_snaps": "not-a-dict"}
+    _after_soft_rollback(sess_no_snap, nested_tx)
+
+    sess_missing_ended = MagicMock()
+    sess_missing_ended.info = {"_rls_ended_sp_snaps": {}}
+    _after_soft_rollback(sess_missing_ended, nested_tx)
+
+    sess_same_epoch = MagicMock()
+    sess_same_epoch.info = {
+        "_rls_savepoint_snapshots": {id(nested_tx): (True, object(), 7)},
+        "rls_bound": True,
+        "rls_tx_epoch": 7,
+    }
+    _after_soft_rollback(sess_same_epoch, nested_tx)
+    assert sess_same_epoch.info["rls_tx_epoch"] == 7
+
+    sess_empty_dict = MagicMock()
+    sess_empty_dict.info = {"_rls_savepoint_snapshots": {}}
+    _after_transaction_end(sess_empty_dict, nested_tx)
