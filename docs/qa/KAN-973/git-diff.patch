@@ -1,0 +1,1255 @@
+diff --git a/.forgejo/workflows/release.yml b/.forgejo/workflows/release.yml
+index 7d03ebfbb..4b0b3e078 100644
+--- a/.forgejo/workflows/release.yml
++++ b/.forgejo/workflows/release.yml
+@@ -17,6 +17,7 @@ permissions:
+ env:
+   GITHUB_EVENT_NAME: ${{ github.event_name }}
+   CI_RUNNER_SANDBOX_MODE: trusted-push
++  CI_WORKFLOW_ID: release.yml
+ 
+ concurrency:
+   group: release-${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+diff --git a/scripts/ci/run_and_log.sh b/scripts/ci/run_and_log.sh
+index 8b2a66636..188bfd4c0 100755
+--- a/scripts/ci/run_and_log.sh
++++ b/scripts/ci/run_and_log.sh
+@@ -7,6 +7,8 @@
+ # Contract:
+ #   - <logname> must match ^[a-z0-9-]+$ (else exit 64, nothing written).
+ #   - Log directory is $CI_LOG_DIR (default: ci-logs/${CI_JOB_NAME:-default}).
++#   - Rejects traversal ('..'), control chars, root '/', and symlinked segments.
++#   - Refuses symlinks/non-regular targets for .log and .exit; creates both 0600.
+ #   - Exit status is the wrapped command's exit status (pipefail semantics).
+ #   - No eval, no shell re-parsing: the command is executed as an argv vector.
+ set -euo pipefail
+@@ -24,13 +26,165 @@ if ! [[ "$logname" =~ ^[a-z0-9-]+$ ]]; then
+   exit 64
+ fi
+ 
++_validate_log_dir() {
++  local dir="$1"
++  if [[ -z "$dir" ]] || [[ "$dir" =~ [[:cntrl:]] ]]; then
++    echo "run_and_log.sh: invalid CI_LOG_DIR" >&2
++    exit 64
++  fi
++  local trimmed="$dir"
++  while [[ "$trimmed" == */ ]] && [[ "$trimmed" != "/" ]]; do
++    trimmed="${trimmed%/}"
++  done
++  if [[ "$trimmed" == "/" ]]; then
++    echo "run_and_log.sh: invalid CI_LOG_DIR (cannot be root directory)" >&2
++    exit 64
++  fi
++  local rest="$trimmed"
++  local cur=""
++  if [[ "$rest" == /* ]]; then
++    cur="/"
++    rest="${rest#/}"
++  fi
++  local seg=""
++  local -a parts=()
++  IFS='/' read -r -a parts <<< "$rest"
++  for seg in "${parts[@]}"; do
++    if [[ -z "$seg" ]] || [[ "$seg" == "." ]]; then
++      continue
++    fi
++    if [[ "$seg" == ".." ]]; then
++      echo "run_and_log.sh: invalid CI_LOG_DIR (traversal '..' rejected)" >&2
++      exit 64
++    fi
++    if [[ -z "$cur" ]]; then
++      cur="$seg"
++    elif [[ "$cur" == "/" ]]; then
++      cur="/$seg"
++    else
++      cur="$cur/$seg"
++    fi
++    if [[ -L "$cur" ]]; then
++      echo "run_and_log.sh: refusing symlinked log directory component: $cur" >&2
++      exit 64
++    fi
++  done
++  if [[ -e "$trimmed" ]] && [[ ! -d "$trimmed" ]]; then
++    echo "run_and_log.sh: CI_LOG_DIR exists and is not a directory: $trimmed" >&2
++    exit 64
++  fi
++}
++
+ log_dir="${CI_LOG_DIR:-ci-logs/${CI_JOB_NAME:-default}}"
+-mkdir -p -- "$log_dir"
++_validate_log_dir "$log_dir"
++while [[ "$log_dir" == */ ]] && [[ "$log_dir" != "/" ]]; do
++  log_dir="${log_dir%/}"
++done
++
+ log_file="$log_dir/$logname.log"
+ exit_file="$log_dir/$logname.exit"
+ 
++if [[ -L "$log_file" ]] || [[ -L "$exit_file" ]]; then
++  echo "run_and_log.sh: refusing symlink target for log or exit file" >&2
++  exit 64
++fi
++if { [[ -e "$log_file" ]] && [[ ! -f "$log_file" ]]; } || { [[ -e "$exit_file" ]] && [[ ! -f "$exit_file" ]]; }; then
++  echo "run_and_log.sh: refusing non-regular target for log or exit file" >&2
++  exit 64
++fi
++
++mkdir -p -- "$log_dir"
++if [[ -L "$log_dir" ]] || [[ ! -d "$log_dir" ]]; then
++  echo "run_and_log.sh: log directory is invalid or symlinked: $log_dir" >&2
++  exit 64
++fi
++
++# Atomic O_NOFOLLOW + 0600 (umask 077) tee without altering the wrapped command's umask.
+ rc=0
+-"$@" 2>&1 | tee -- "$log_file" || rc=$?
+-# pipefail makes the pipeline status the command's status; tee failure also surfaces here.
+-printf '%s\n' "$rc" > "$exit_file"
++"$@" 2>&1 | (
++  umask 077
++  exec python3 -c '
++import errno, os, stat, sys
++
++log_dir, file_name = sys.argv[1], sys.argv[2]
++dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW
++file_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
++try:
++    dfd = os.open(log_dir, dir_flags)
++except OSError as exc:
++    sys.stderr.write(f"run_and_log.sh: refusing log dir ({exc})\n")
++    sys.exit(64)
++try:
++    try:
++        lfd = os.open(file_name, file_flags, 0o600, dir_fd=dfd)
++    except OSError as exc:
++        if exc.errno == errno.ELOOP:
++            sys.stderr.write(f"run_and_log.sh: refusing symlink {file_name}\n")
++        else:
++            sys.stderr.write(f"run_and_log.sh: failed to open {file_name} ({exc})\n")
++        sys.exit(64)
++    try:
++        if not stat.S_ISREG(os.fstat(lfd).st_mode):
++            sys.stderr.write(f"run_and_log.sh: refusing non-regular file {file_name}\n")
++            sys.exit(64)
++        os.fchmod(lfd, 0o600)
++        while True:
++            chunk = os.read(0, 65536)
++            if not chunk:
++                break
++            view = memoryview(chunk)
++            sent = 0
++            while sent < len(chunk):
++                sent += os.write(1, view[sent:])
++            sent = 0
++            while sent < len(chunk):
++                sent += os.write(lfd, view[sent:])
++    finally:
++        os.close(lfd)
++finally:
++    os.close(dfd)
++' "$log_dir" "$logname.log"
++) || rc=$?
++
++# Write exit code atomically without following symlinks and enforcing mode 0600.
++if ! (
++  umask 077
++  exec python3 -c '
++import errno, os, stat, sys
++
++log_dir, file_name, rc_val = sys.argv[1], sys.argv[2], sys.argv[3]
++dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW
++file_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
++try:
++    dfd = os.open(log_dir, dir_flags)
++except OSError as exc:
++    sys.stderr.write(f"run_and_log.sh: refusing log dir ({exc})\n")
++    sys.exit(64)
++try:
++    try:
++        efd = os.open(file_name, file_flags, 0o600, dir_fd=dfd)
++    except OSError as exc:
++        if exc.errno == errno.ELOOP:
++            sys.stderr.write(f"run_and_log.sh: refusing symlink {file_name}\n")
++        else:
++            sys.stderr.write(f"run_and_log.sh: failed to open {file_name} ({exc})\n")
++        sys.exit(64)
++    try:
++        if not stat.S_ISREG(os.fstat(efd).st_mode):
++            sys.stderr.write(f"run_and_log.sh: refusing non-regular file {file_name}\n")
++            sys.exit(64)
++        os.fchmod(efd, 0o600)
++        data = f"{rc_val}\n".encode("ascii")
++        view = memoryview(data)
++        sent = 0
++        while sent < len(data):
++            sent += os.write(efd, view[sent:])
++    finally:
++        os.close(efd)
++finally:
++    os.close(dfd)
++' "$log_dir" "$logname.exit" "$rc"
++); then
++  exit 64
++fi
+ exit "$rc"
+diff --git a/scripts/ci/upload_dash_log.sh b/scripts/ci/upload_dash_log.sh
+index 0c3a35c24..b488fd6ca 100755
+--- a/scripts/ci/upload_dash_log.sh
++++ b/scripts/ci/upload_dash_log.sh
+@@ -15,12 +15,98 @@
+ #   CI_LOCK_TIMEOUT Lock wait timeout in seconds (default: 120).
+ #
+ # Contract:
+-#   - Always exits 0: a Dash outage must never turn a green job red.
++#   - Always exits 0 on Dash outages/lock failures: never turns a green job red.
++#   - Exits 64 on invalid job name, token format, endpoint, workflow ID, timeout, or log dir.
+ #   - Jobs run in parallel and Dash keeps one log per (repo, sha), so the read-append-POST
+ #     sequence is serialized via flock (using -v kanban-ci-locks:/locks in CI).
++#   - Fails closed without overwriting prior logs on lock failure or non-404 GET errors.
++#   - Rejects/skips symlinks on log dirs, *.log, *.exit, and lock dirs/files.
+ #   - Certificate verification stays ON (no curl -k).
+ set -uo pipefail
+ 
++_DASH_BODY_FILE=""
++_DASH_GET_FILE=""
++_DASH_CURL_CFG=""
++_DASH_TMP_FIFO=""
++_DASH_LOCK_FD_OPEN=0
++_DASH_MAX_EXISTING_BYTES=16777216
++
++_cleanup_dash_temp() {
++  if [[ "${_DASH_LOCK_FD_OPEN}" -eq 1 ]]; then
++    exec 8>&- 2>/dev/null || true
++    _DASH_LOCK_FD_OPEN=0
++  fi
++  if [[ -n "${_DASH_BODY_FILE}" ]]; then
++    rm -f -- "${_DASH_BODY_FILE}"
++    _DASH_BODY_FILE=""
++  fi
++  if [[ -n "${_DASH_GET_FILE}" ]]; then
++    rm -f -- "${_DASH_GET_FILE}"
++    _DASH_GET_FILE=""
++  fi
++  if [[ -n "${_DASH_CURL_CFG}" ]]; then
++    rm -f -- "${_DASH_CURL_CFG}"
++    _DASH_CURL_CFG=""
++  fi
++  if [[ -n "${_DASH_TMP_FIFO}" ]]; then
++    rm -rf -- "${_DASH_TMP_FIFO}"
++    _DASH_TMP_FIFO=""
++  fi
++}
++
++trap '_cleanup_dash_temp' EXIT
++trap '_cleanup_dash_temp; exit 130' INT
++trap '_cleanup_dash_temp; exit 143' TERM
++
++_validate_log_dir() {
++  local dir="$1"
++  if [[ -z "$dir" ]] || [[ "$dir" =~ [[:cntrl:]] ]]; then
++    echo "upload_dash_log.sh: invalid CI_LOG_DIR" >&2
++    exit 64
++  fi
++  local trimmed="$dir"
++  while [[ "$trimmed" == */ ]] && [[ "$trimmed" != "/" ]]; do
++    trimmed="${trimmed%/}"
++  done
++  if [[ "$trimmed" == "/" ]]; then
++    echo "upload_dash_log.sh: invalid CI_LOG_DIR (cannot be root directory)" >&2
++    exit 64
++  fi
++  local rest="$trimmed"
++  local cur=""
++  if [[ "$rest" == /* ]]; then
++    cur="/"
++    rest="${rest#/}"
++  fi
++  local seg=""
++  local -a parts=()
++  IFS='/' read -r -a parts <<< "$rest"
++  for seg in "${parts[@]}"; do
++    if [[ -z "$seg" ]] || [[ "$seg" == "." ]]; then
++      continue
++    fi
++    if [[ "$seg" == ".." ]]; then
++      echo "upload_dash_log.sh: invalid CI_LOG_DIR (traversal '..' rejected)" >&2
++      exit 64
++    fi
++    if [[ -z "$cur" ]]; then
++      cur="$seg"
++    elif [[ "$cur" == "/" ]]; then
++      cur="/$seg"
++    else
++      cur="$cur/$seg"
++    fi
++    if [[ -L "$cur" ]]; then
++      echo "upload_dash_log.sh: refusing symlinked log directory component: $cur" >&2
++      exit 64
++    fi
++  done
++  if [[ -e "$trimmed" ]] && [[ ! -d "$trimmed" ]]; then
++    echo "upload_dash_log.sh: CI_LOG_DIR exists and is not a directory: $trimmed" >&2
++    exit 64
++  fi
++}
++
+ job="${1:-}"
+ if ! [[ "$job" =~ ^[a-z0-9-]+$ ]]; then
+   echo "upload_dash_log.sh: invalid job name (must match ^[a-z0-9-]+\$)" >&2
+@@ -52,8 +138,21 @@ if ! [[ "$workflow_id" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+ fi
+ 
+ log_dir="${CI_LOG_DIR:-ci-logs/$job}"
++_validate_log_dir "$log_dir"
++while [[ "$log_dir" == */ ]] && [[ "$log_dir" != "/" ]]; do
++  log_dir="${log_dir%/}"
++done
++
+ shopt -s nullglob
+-logs=("$log_dir"/*.log)
++raw_logs=("$log_dir"/*.log)
++logs=()
++for candidate in "${raw_logs[@]}"; do
++  if [[ -L "$candidate" ]] || [[ ! -f "$candidate" ]]; then
++    echo "Notice: skipping symlink or non-regular log entry: $candidate" >&2
++    continue
++  fi
++  logs+=("$candidate")
++done
+ if [[ "${#logs[@]}" -eq 0 ]]; then
+   echo "Notice: no $log_dir/*.log files to upload"
+   exit 0
+@@ -68,16 +167,83 @@ fi
+ 
+ lock_name="dash-upload-${safe_sha}.lock"
+ lock_timeout="${CI_LOCK_TIMEOUT:-120}"
+-if ! [[ "$lock_timeout" =~ ^[0-9]+$ ]] || [[ "$lock_timeout" -lt 1 ]]; then
++if ! [[ "$lock_timeout" =~ ^[0-9]+$ ]] || (( 10#$lock_timeout < 1 )); then
+   echo "upload_dash_log.sh: invalid CI_LOCK_TIMEOUT (must be positive integer)" >&2
+   exit 64
+ fi
+ LOCK_IMAGE="python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df"
+ 
+-_scrub_log_stream() {
++_scrub_and_append_one_log() {
++  local log_path="$1"
++  local exit_path="$2"
+   python3 -c '
+-import os, re, sys
+-text = sys.stdin.read()
++import base64, errno, json, os, re, stat, sys, urllib.parse
++
++log_path, exit_path = sys.argv[1], sys.argv[2]
++max_log_bytes = 32 * 1024 * 1024
++
++def _open_regular_nofollow(path):
++    flags = os.O_RDONLY | os.O_NOFOLLOW
++    fd = os.open(path, flags)
++    try:
++        st = os.fstat(fd)
++        if not stat.S_ISREG(st.st_mode):
++            os.close(fd)
++            return None
++        return fd
++    except Exception:
++        os.close(fd)
++        raise
++
++try:
++    lfd = _open_regular_nofollow(log_path)
++except OSError as exc:
++    if exc.errno == errno.ELOOP:
++        sys.stderr.write(f"Notice: skipping symlinked log file: {log_path}\n")
++    else:
++        sys.stderr.write(f"Notice: unable to open log file: {log_path}\n")
++    sys.exit(0)
++if lfd is None:
++    sys.stderr.write(f"Notice: skipping non-regular log file: {log_path}\n")
++    sys.exit(0)
++
++truncated = False
++chunks = []
++remaining = max_log_bytes + 1
++try:
++    while remaining > 0:
++        chunk = os.read(lfd, min(65536, remaining))
++        if not chunk:
++            break
++        chunks.append(chunk)
++        remaining -= len(chunk)
++finally:
++    os.close(lfd)
++raw_log = b"".join(chunks)
++if len(raw_log) > max_log_bytes:
++    raw_log = raw_log[:max_log_bytes]
++    truncated = True
++
++exit_code = "?"
++try:
++    efd = _open_regular_nofollow(exit_path)
++except OSError:
++    efd = None
++if efd is not None:
++    try:
++        raw_exit = os.read(efd, 16)
++    except OSError:
++        raw_exit = b""
++    finally:
++        os.close(efd)
++    try:
++        candidate = raw_exit.decode("ascii").strip(" \t\r\n")
++    except UnicodeDecodeError:
++        candidate = ""
++    if re.fullmatch(r"(?:[0-9]{1,3}|\?)", candidate):
++        exit_code = candidate
++
++text = raw_log.decode("utf-8", errors="replace")
+ pem_begin = "-----BEGIN "
+ pem_end = "-----END "
+ pem_suffix = "PRIVATE KEY" + "-----"
+@@ -85,12 +251,12 @@ pem_re = re.compile(
+     pem_begin + r"[A-Z0-9 ]*" + pem_suffix + r"[\s\S]*?" + pem_end + r"[A-Z0-9 ]*" + pem_suffix
+ )
+ text = pem_re.sub("[REDACTED]", text)
++# DOCKERHUB_USERNAME is intentionally excluded so public repo slugs are not mangled.
+ secret_vars = (
+     "COSIGN_PRIVATE_KEY",
+     "COSIGN_PASSWORD",
+     "DOCKERHUB_README_TOKEN",
+     "DOCKERHUB_TOKEN",
+-    "DOCKERHUB_USERNAME",
+     "SONAR_TOKEN",
+     "GITHUB_RELEASE_TOKEN",
+     "GITHUB_TOKEN",
+@@ -98,127 +264,288 @@ secret_vars = (
+     "MASTER_KEK",
+     "KB_AUTH_PEPPER",
+     "KB_OPS_TOKEN",
++    "KANBAN_DB_PASSWORD",
+ )
+-secrets = []
++secrets = set()
++
++def _add_encoded_variants(val):
++    raw_bytes = val.encode("utf-8")
++    q_up = urllib.parse.quote(val, safe="")
++    if q_up != val:
++        secrets.add(q_up)
++        secrets.add(re.sub(r"%[0-9A-Fa-f]{2}", lambda m: m.group(0).lower(), q_up))
++    qp = urllib.parse.quote_plus(val)
++    if qp != val:
++        secrets.add(qp)
++        secrets.add(re.sub(r"%[0-9A-Fa-f]{2}", lambda m: m.group(0).lower(), qp))
++    b64_std = base64.b64encode(raw_bytes).decode("ascii")
++    b64_url = base64.urlsafe_b64encode(raw_bytes).decode("ascii")
++    for b64_val in (b64_std, b64_std.rstrip("="), b64_url, b64_url.rstrip("=")):
++        if b64_val:
++            secrets.add(b64_val)
++            b64_q = urllib.parse.quote(b64_val, safe="")
++            if b64_q != b64_val:
++                secrets.add(b64_q)
++                secrets.add(re.sub(r"%[0-9A-Fa-f]{2}", lambda m: m.group(0).lower(), b64_q))
++    json_esc = json.dumps(val)[1:-1]
++    if json_esc != val:
++        secrets.add(json_esc)
++
+ for var in secret_vars:
+     val = os.environ.get(var, "")
+-    if val:
+-        secrets.append(val)
+-        stripped = val.strip()
+-        if stripped:
+-            secrets.append(stripped)
+-        lf_norm = val.replace("\r\n", "\n")
+-        if lf_norm != val:
+-            secrets.append(lf_norm)
+-        escaped = lf_norm.replace("\n", "\\n")
+-        if escaped != lf_norm:
+-            secrets.append(escaped)
+-for secret in sorted(set(secrets), key=len, reverse=True):
++    if not val:
++        continue
++    bases = [val]
++    stripped = val.strip()
++    if stripped and stripped != val:
++        bases.append(stripped)
++    lf_norm = val.replace("\r\n", "\n")
++    if lf_norm != val:
++        bases.append(lf_norm)
++    escaped = lf_norm.replace("\n", "\\n")
++    if escaped != lf_norm:
++        bases.append(escaped)
++    for base in bases:
++        secrets.add(base)
++        if len(base) >= 4:
++            _add_encoded_variants(base)
++
++for secret in sorted(secrets, key=len, reverse=True):
+     text = text.replace(secret, "[REDACTED]")
+-text = re.sub(r"(?i)((?:authorization:\s*)?bearer\s+)[^\s\"]+", r"\1[REDACTED]", text)
++text = re.sub(r"(?i)((?:authorization:\s*)?bearer(?:\s+|%20))[^\s\"\x27]+", r"\1[REDACTED]", text)
++text = re.sub(r"(?i)(authorization:\s*basic(?:\s+|%20))[A-Za-z0-9+/=_-]+", r"\1[REDACTED]", text)
+ text = re.sub(
+     r"\b(?:ghp|gho|ghu|ghs|ghr|glpat|xoxb|xoxp|AKIA)[A-Za-z0-9_=-]{8,}\b"
+     r"|\bgithub_pat_[A-Za-z0-9_]{8,}\b"
+     r"|\bdckr_pat_[A-Za-z0-9_-]{8,}\b"
+     r"|\bsqu_[A-Za-z0-9_-]{8,}\b"
+-    r"|\bkb_(?:pat|eat|agt|runner)_[A-Za-z0-9_-]{8,}\b",
++    r"|\bkb_(?:pat|eat|agt|runner|adm|doc|setup|del|rnr_enroll)_[A-Za-z0-9_-]{8,}\b",
+     "[REDACTED]",
+     text,
+ )
++sys.stdout.write(f"=== {log_path} (exit {exit_code}) ===\n")
+ sys.stdout.write(text)
+-'
++if text and not text.endswith("\n"):
++    sys.stdout.write("\n")
++if truncated:
++    sys.stdout.write("[truncated: log exceeded 32 MiB]\n")
++' "$log_path" "$exit_path"
+ }
+ 
+ _read_append_post() {
+-  local body curl_cfg
+-  body="$(umask 077 && mktemp)"
+-  curl_cfg="$(umask 077 && mktemp)"
+-  chmod 0600 -- "$body" "$curl_cfg"
++  _DASH_BODY_FILE="$(umask 077 && mktemp)"
++  _DASH_GET_FILE="$(umask 077 && mktemp)"
++  _DASH_CURL_CFG="$(umask 077 && mktemp)"
++  chmod 0600 -- "${_DASH_BODY_FILE}" "${_DASH_GET_FILE}" "${_DASH_CURL_CFG}"
+   local escaped_token="${DASH_TOKEN//\\/\\\\}"
+-  printf 'header = "Authorization: Bearer %s"\n' "$escaped_token" > "$curl_cfg"
++  escaped_token="${escaped_token//\"/\\\"}"
++  printf 'header = "Authorization: Bearer %s"\n' "$escaped_token" > "${_DASH_CURL_CFG}"
+ 
+-  local existing
+-  existing="$(curl -s --max-time 20 --max-redirs 0 -K "$curl_cfg" \
+-    "${dash_url}/api/logs?${query}" 2>/dev/null \
+-    | python3 -c 'import json,sys
+-try:
+-    log = json.load(sys.stdin).get("log", "")
+-    if "Forgejo/Gitea logs are not natively available" not in log:
+-        print(log, end="")
+-except Exception:
+-    pass' 2>/dev/null || true)"
+-  if [[ -n "$existing" ]]; then
+-    printf '%s\n' "$existing" > "$body"
++  local http_code="" curl_rc=0
++  http_code="$(curl -sS --max-time 20 --max-redirs 0 \
++    --max-filesize "${_DASH_MAX_EXISTING_BYTES}" \
++    -K "${_DASH_CURL_CFG}" \
++    -o "${_DASH_GET_FILE}" \
++    -w '%{http_code}' \
++    "${dash_url}/api/logs?${query}" 2>/dev/null)" || curl_rc=$?
++
++  if [[ "$curl_rc" -ne 0 ]]; then
++    echo "Notice: failed to fetch existing Dash log (curl exit ${curl_rc}); aborting upload to avoid overwriting" >&2
++    _cleanup_dash_temp
++    return 0
+   fi
+ 
++  case "$http_code" in
++    404)
++      : > "${_DASH_BODY_FILE}"
++      ;;
++    200)
++      if ! python3 -c '
++import json, sys
++
++max_bytes = int(sys.argv[1])
++get_path = sys.argv[2]
++body_path = sys.argv[3]
++with open(get_path, "rb") as fh:
++    raw = fh.read(max_bytes + 1)
++if len(raw) > max_bytes:
++    sys.stderr.write("Notice: existing Dash log exceeded size cap; aborting upload\n")
++    sys.exit(1)
++try:
++    payload = json.loads(raw.decode("utf-8"))
++except (UnicodeDecodeError, json.JSONDecodeError):
++    sys.stderr.write("Notice: invalid JSON from Dash GET /api/logs; aborting upload\n")
++    sys.exit(1)
++if not isinstance(payload, dict) or not isinstance(payload.get("log"), str):
++    sys.stderr.write("Notice: unexpected Dash GET /api/logs schema; aborting upload\n")
++    sys.exit(1)
++existing = payload["log"]
++with open(body_path, "wb") as out:
++    if existing:
++        encoded = existing.encode("utf-8")
++        out.write(encoded)
++        if not existing.endswith("\n"):
++            out.write(b"\n")
++' "${_DASH_MAX_EXISTING_BYTES}" "${_DASH_GET_FILE}" "${_DASH_BODY_FILE}"; then
++        echo "Notice: aborting Dash upload to avoid overwriting existing log" >&2
++        _cleanup_dash_temp
++        return 0
++      fi
++      ;;
++    *)
++      echo "Notice: unexpected HTTP ${http_code} fetching existing Dash log; aborting upload to avoid overwriting" >&2
++      _cleanup_dash_temp
++      return 0
++      ;;
++  esac
++
+   {
+     printf '##### job: %s #####\n' "$job"
+     for f in "${logs[@]}"; do
+-      printf '=== %s (exit %s) ===\n' "$f" "$(cat "${f%.log}.exit" 2>/dev/null || echo '?')"
+-      _scrub_log_stream < "$f"
++      _scrub_and_append_one_log "$f" "${f%.log}.exit"
+     done
+-  } >> "$body"
++  } >> "${_DASH_BODY_FILE}"
+ 
+   echo "Uploading $job logs to Dash..."
+   curl -s --max-time 60 --max-redirs 0 -X POST "${dash_url}/api/logs?${query}" \
+-    -K "$curl_cfg" \
++    -K "${_DASH_CURL_CFG}" \
+     -H "Content-Type: text/plain" \
+-    --data-binary @"$body" >/dev/null || echo "Notice: Dash upload failed"
+-  rm -f -- "$body" "$curl_cfg"
++    --data-binary @"${_DASH_BODY_FILE}" >/dev/null || echo "Notice: Dash upload failed"
++  _cleanup_dash_temp
++}
++
++_verify_lock_dir() {
++  local lock_dir="$1"
++  local strict_mode="$2"
++  if [[ -z "$lock_dir" ]] || [[ "$lock_dir" =~ [[:cntrl:]] ]]; then
++    echo "Notice: invalid lock directory; aborting Dash upload" >&2
++    return 1
++  fi
++  local rest="$lock_dir"
++  local cur=""
++  if [[ "$rest" == /* ]]; then
++    cur="/"
++    rest="${rest#/}"
++  fi
++  local seg=""
++  local -a parts=()
++  IFS='/' read -r -a parts <<< "$rest"
++  for seg in "${parts[@]}"; do
++    if [[ -z "$seg" ]] || [[ "$seg" == "." ]]; then
++      continue
++    fi
++    if [[ "$seg" == ".." ]]; then
++      echo "Notice: traversal in lock directory; aborting Dash upload" >&2
++      return 1
++    fi
++    if [[ -z "$cur" ]]; then
++      cur="$seg"
++    elif [[ "$cur" == "/" ]]; then
++      cur="/$seg"
++    else
++      cur="$cur/$seg"
++    fi
++    if [[ -L "$cur" ]]; then
++      echo "Notice: refusing symlinked lock directory component: $cur" >&2
++      return 1
++    fi
++  done
++  if [[ ! -d "$lock_dir" ]]; then
++    if ! (umask 077 && mkdir -p -- "$lock_dir" 2>/dev/null); then
++      echo "Notice: unable to create lock directory $lock_dir; aborting Dash upload" >&2
++      return 1
++    fi
++  fi
++  if ! python3 -c '
++import os, stat, sys
++
++lock_dir = sys.argv[1]
++strict_mode = sys.argv[2] == "1"
++st = os.lstat(lock_dir)
++if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
++    sys.exit(1)
++if strict_mode:
++    if st.st_uid != os.getuid():
++        sys.exit(2)
++    if (st.st_mode & 0o022) != 0:
++        sys.exit(3)
++' "$lock_dir" "$strict_mode"; then
++    echo "Notice: unsafe lock directory $lock_dir (owner/mode/symlink check failed); aborting Dash upload" >&2
++    return 1
++  fi
++  return 0
+ }
+ 
+ _run_with_local_flock() {
+   local lock_dir="$1"
+-  mkdir -p -- "$lock_dir" 2>/dev/null || true
+-  if command -v flock >/dev/null 2>&1; then
+-    (
+-      exec 9>"${lock_dir}/${lock_name}"
+-      if ! flock -w "$lock_timeout" 9; then
+-        echo "Notice: Dash upload lock timed out; proceeding best-effort"
+-      fi
+-      _read_append_post
+-    )
+-  else
+-    _read_append_post
++  local strict_mode="$2"
++  if ! _verify_lock_dir "$lock_dir" "$strict_mode"; then
++    return 0
+   fi
++  if ! command -v flock >/dev/null 2>&1; then
++    echo "Notice: flock unavailable; aborting Dash upload to avoid overwriting" >&2
++    return 0
++  fi
++  local lock_file="${lock_dir}/${lock_name}"
++  if [[ -L "$lock_file" ]] || { [[ -e "$lock_file" ]] && [[ ! -f "$lock_file" ]]; }; then
++    echo "Notice: refusing symlink or non-regular lock file: $lock_file" >&2
++    return 0
++  fi
++  (
++    trap '_cleanup_dash_temp' EXIT
++    trap '_cleanup_dash_temp; exit 130' INT
++    trap '_cleanup_dash_temp; exit 143' TERM
++    umask 077
++    exec 9>"$lock_file"
++    if ! flock -w "$lock_timeout" 9; then
++      echo "Notice: Dash upload lock timed out; aborting upload to avoid overwriting" >&2
++      exit 0
++    fi
++    _read_append_post
++  )
+ }
+ 
+ _run_with_docker_flock() {
+   local lock_img="$LOCK_IMAGE"
+-  local tmp_fifo
+-  tmp_fifo="$(mktemp -d)"
+-  mkfifo "${tmp_fifo}/in" "${tmp_fifo}/out"
+-  docker run --rm -i -v kanban-ci-locks:/locks "$lock_img" \
+-    bash -c 'exec 9>"/locks/$1" && flock -w "$2" 9 && printf "READY\n" && read -r _' \
++  _DASH_TMP_FIFO="$(umask 077 && mktemp -d)"
++  mkfifo "${_DASH_TMP_FIFO}/in" "${_DASH_TMP_FIFO}/out"
++  docker run --rm -i \
++    --security-opt=no-new-privileges:true \
++    --cap-drop=ALL \
++    -v kanban-ci-locks:/locks \
++    "$lock_img" \
++    bash -c '[[ ! -L "/locks/$1" ]] && exec 9>"/locks/$1" && flock -w "$2" 9 && printf "READY\n" && read -r _' \
+     _ "${lock_name}" "${lock_timeout}" \
+-    < "${tmp_fifo}/in" > "${tmp_fifo}/out" 2>/dev/null &
++    < "${_DASH_TMP_FIFO}/in" > "${_DASH_TMP_FIFO}/out" 2>/dev/null &
+   local lock_pid=$!
+-  exec 8>"${tmp_fifo}/in"
++  exec 8>"${_DASH_TMP_FIFO}/in"
++  _DASH_LOCK_FD_OPEN=1
+   local ready_line=""
+-  IFS= read -r ready_line < "${tmp_fifo}/out" || true
++  IFS= read -r ready_line < "${_DASH_TMP_FIFO}/out" || true
+   if [[ "$ready_line" != "READY" ]]; then
+-    exec 8>&-
++    exec 8>&- 2>/dev/null || true
++    _DASH_LOCK_FD_OPEN=0
+     wait "$lock_pid" 2>/dev/null || true
+-    rm -rf -- "$tmp_fifo"
+-    echo "Notice: docker volume lock unavailable; uploading best-effort"
+-    _read_append_post
++    _cleanup_dash_temp
++    echo "Notice: docker volume lock unavailable or timed out; aborting upload to avoid overwriting" >&2
+     return 0
+   fi
+   _read_append_post
+   printf '\n' >&8 || true
+-  exec 8>&-
++  exec 8>&- 2>/dev/null || true
++  _DASH_LOCK_FD_OPEN=0
+   wait "$lock_pid" 2>/dev/null || true
+-  rm -rf -- "$tmp_fifo"
++  _cleanup_dash_temp
+ }
+ 
+ if [[ -n "${CI_LOCK_DIR:-}" ]]; then
+-  _run_with_local_flock "${CI_LOCK_DIR}"
++  _run_with_local_flock "${CI_LOCK_DIR}" "0"
+ elif [[ -d /locks ]]; then
+-  _run_with_local_flock "/locks"
++  _run_with_local_flock "/locks" "0"
+ elif [[ "${CI:-}" == "true" || "${CI_USE_DOCKER_LOCK:-}" == "1" ]] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+   _run_with_docker_flock
+ else
+-  _run_with_local_flock "${TMPDIR:-/tmp}/kanban-ci-locks"
++  _run_with_local_flock "${TMPDIR:-/tmp}/kanban-ci-locks" "1"
+ fi
+ 
+ exit 0
+diff --git a/scripts/tests/test_run_and_log.py b/scripts/tests/test_run_and_log.py
+index 29ef5139a..b1c74f0ae 100644
+--- a/scripts/tests/test_run_and_log.py
++++ b/scripts/tests/test_run_and_log.py
+@@ -1,7 +1,9 @@
+-"""Behavior tests for scripts/ci/run_and_log.sh (KB-P0-06 / KANBA-28)."""
++"""Behavior tests for scripts/ci/run_and_log.sh (KB-P0-06 / KANBA-28 / KAN-973)."""
+ 
+ from __future__ import annotations
+ 
++import os
++import stat
+ import subprocess
+ from pathlib import Path
+ 
+@@ -9,8 +11,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
+ SCRIPT = REPO_ROOT / "scripts" / "ci" / "run_and_log.sh"
+ 
+ 
+-def _run(tmp_path: Path, *args: str, job: str | None = None) -> subprocess.CompletedProcess[str]:
+-    env = {"PATH": "/usr/bin:/bin", "CI_LOG_DIR": str(tmp_path / "logs")}
++def _run(
++    tmp_path: Path,
++    *args: str,
++    job: str | None = None,
++    log_dir: str | None = None,
++) -> subprocess.CompletedProcess[str]:
++    env = {"PATH": "/usr/bin:/bin", "CI_LOG_DIR": log_dir or str(tmp_path / "logs")}
+     if job is not None:
+         env.pop("CI_LOG_DIR")
+         env["CI_JOB_NAME"] = job
+@@ -84,3 +91,83 @@ def test_default_dir_uses_job_name(tmp_path: Path) -> None:
+     result = _run(tmp_path, "ok", "--", "true", job="my-job")
+     assert result.returncode == 0
+     assert (tmp_path / "ci-logs" / "my-job" / "ok.exit").read_text() == "0\n"
++
++
++def test_creates_log_and_exit_with_mode_0600_without_changing_cmd_umask(tmp_path: Path) -> None:
++    """Security: .log and .exit are mode 0600 while wrapped command keeps caller umask."""
++    logs = tmp_path / "logs"
++    logs.mkdir()
++    pre_log = logs / "perm.log"
++    pre_exit = logs / "perm.exit"
++    pre_log.write_text("old\n", encoding="utf-8")
++    pre_exit.write_text("9\n", encoding="utf-8")
++    pre_log.chmod(0o644)
++    pre_exit.chmod(0o644)
++
++    expected_umask = os.umask(0o022)
++    os.umask(expected_umask)
++    try:
++        old_umask = os.umask(0o022)
++        result = _run(tmp_path, "perm", "--", "bash", "-c", "umask")
++    finally:
++        os.umask(old_umask)
++
++    assert result.returncode == 0
++    assert stat.S_IMODE(pre_log.stat().st_mode) == 0o600
++    assert stat.S_IMODE(pre_exit.stat().st_mode) == 0o600
++    assert result.stdout.strip() == "0022"
++
++
++def test_rejects_traversal_and_symlinked_log_dir(tmp_path: Path) -> None:
++    """Security: traversal, root, control chars, symlink dir/parent, or file CI_LOG_DIR fail 64."""
++    real_dir = tmp_path / "real"
++    real_dir.mkdir()
++    sym_dir = tmp_path / "symdir"
++    sym_dir.symlink_to(real_dir)
++    dangling_dir = tmp_path / "dangling"
++    dangling_dir.symlink_to(tmp_path / "missing")
++    not_a_dir = tmp_path / "regular-file"
++    not_a_dir.write_text("x", encoding="utf-8")
++
++    for bad_dir in (
++        "../escape",
++        "sub/../other",
++        f"{tmp_path}/sub/../escape",
++        "/",
++        "bad\ndir",
++        str(sym_dir),
++        str(sym_dir / "nested"),
++        str(dangling_dir),
++        str(not_a_dir),
++    ):
++        res = _run(tmp_path, "ok", "--", "true", log_dir=bad_dir)
++        assert res.returncode == 64, bad_dir
++    assert not list(real_dir.iterdir())
++
++
++def test_refuses_symlink_and_non_regular_log_and_exit_targets(tmp_path: Path) -> None:
++    """Security: symlink or FIFO targets for .log/.exit fail 64 before running command."""
++    logs = tmp_path / "logs"
++    logs.mkdir()
++    victim = tmp_path / "victim.txt"
++    victim.write_text("untouched\n", encoding="utf-8")
++    marker = tmp_path / "should-not-exist"
++
++    (logs / "sym-log.log").symlink_to(victim)
++    res_log = _run(tmp_path, "sym-log", "--", "touch", str(marker))
++    assert res_log.returncode == 64
++    assert victim.read_text(encoding="utf-8") == "untouched\n"
++    assert not marker.exists()
++
++    (logs / "sym-exit.exit").symlink_to(victim)
++    res_exit = _run(tmp_path, "sym-exit", "--", "touch", str(marker))
++    assert res_exit.returncode == 64
++    assert victim.read_text(encoding="utf-8") == "untouched\n"
++    assert not marker.exists()
++
++    (logs / "dangling-log.log").symlink_to(tmp_path / "no-such-file")
++    assert _run(tmp_path, "dangling-log", "--", "true").returncode == 64
++    assert not (tmp_path / "no-such-file").exists()
++
++    os.mkfifo(logs / "fifo-log.log")
++    assert _run(tmp_path, "fifo-log", "--", "true").returncode == 64
+diff --git a/scripts/tests/test_upload_dash_log.py b/scripts/tests/test_upload_dash_log.py
+index 637b26e7b..0ca60a266 100644
+--- a/scripts/tests/test_upload_dash_log.py
++++ b/scripts/tests/test_upload_dash_log.py
+@@ -2,14 +2,21 @@
+ 
+ from __future__ import annotations
+ 
++import base64
++import fcntl
+ import json
++import re
++import shutil
++import stat
+ import subprocess
+ import threading
++import urllib.parse
+ from http.server import BaseHTTPRequestHandler, HTTPServer
+ from pathlib import Path
+-from typing import TYPE_CHECKING, Any
++from typing import TYPE_CHECKING, Any, cast
+ 
+ import pytest
++import yaml
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Iterator
+@@ -22,6 +29,8 @@ TOKEN = "unit-test-token-value"
+ class _State:
+     posts: list[dict[str, Any]]
+     get_log: str
++    get_status: int
++    get_raw_body: bytes | None
+     url: str
+ 
+ 
+@@ -31,14 +40,22 @@ def dash(socket_enabled: None) -> Iterator[_State]:  # noqa: ARG001
+     state = _State()
+     state.posts = []
+     state.get_log = "previous-job-log"
++    state.get_status = 200
++    state.get_raw_body = None
+ 
+     class Handler(BaseHTTPRequestHandler):
+         def do_GET(self) -> None:
+-            payload = json.dumps({"log": state.get_log}).encode()
+-            self.send_response(200)
++            if state.get_raw_body is not None:
++                payload = state.get_raw_body
++            else:
++                payload = json.dumps({"log": state.get_log}).encode()
++            self.send_response(state.get_status)
+             self.send_header("Content-Length", str(len(payload)))
+             self.end_headers()
+-            self.wfile.write(payload)
++            try:
++                self.wfile.write(payload)
++            except (BrokenPipeError, ConnectionResetError):
++                return
+ 
+         def do_POST(self) -> None:
+             length = int(self.headers.get("Content-Length", "0"))
+@@ -70,13 +87,14 @@ def _run(
+     *args: str,
+     token: str | None = TOKEN,
+     url: str = "http://127.0.0.1:1",
++    log_dir: str | None = None,
+     extra_env: dict[str, str] | None = None,
+ ) -> subprocess.CompletedProcess[str]:
+     env = {
+         "PATH": "/usr/bin:/bin:/usr/local/bin",
+         "DASH_URL": url,
+         "GITHUB_SHA": "abc123",
+-        "CI_LOG_DIR": str(tmp_path / "logs"),
++        "CI_LOG_DIR": log_dir or str(tmp_path / "logs"),
+     }
+     if token is not None:
+         env["DASH_TOKEN"] = token
+@@ -174,6 +192,13 @@ def test_dash_endpoint_and_workflow_id_validation(tmp_path: Path, dash: _State)
+     assert "workflow_id=release.yml" in dash.posts[0]["path"]
+ 
+ 
++def test_release_workflow_sets_ci_workflow_id() -> None:
++    """Contract: release.yml pins CI_WORKFLOW_ID=release.yml so logs do not mix into ci.yml."""
++    release_workflow = REPO_ROOT / ".forgejo" / "workflows" / "release.yml"
++    parsed = cast("dict[str, Any]", yaml.safe_load(release_workflow.read_text(encoding="utf-8")))
++    assert parsed["env"]["CI_WORKFLOW_ID"] == "release.yml"
++
++
+ def test_scrubs_all_seven_secrets_and_multiline_pem_before_upload(
+     tmp_path: Path, dash: _State
+ ) -> None:
+@@ -219,3 +244,267 @@ def test_scrubs_all_seven_secrets_and_multiline_pem_before_upload(
+     assert "MIIFLTBXBgkqhkiG9w0BBQ0wSjAp" not in uploaded
+     assert ("ghp_" + "Z" * 36) not in uploaded
+     assert "[REDACTED]" in uploaded
++
++
++def test_scrubs_kb_prefixes_encodings_db_password_and_keeps_dockerhub_username(
++    tmp_path: Path, dash: _State
++) -> None:
++    """Security: redact kb_* prefixes, URL/base64 secrets, DB password; keep repo slug intact."""
++    db_pw = "db+pw/with=special chars!"
++    db_pw_q_up = urllib.parse.quote(db_pw, safe="")
++    db_pw_q_lo = re.sub(r"%[0-9A-Fa-f]{2}", lambda m: m.group(0).lower(), db_pw_q_up)
++    db_pw_qp = urllib.parse.quote_plus(db_pw)
++    db_pw_b64 = base64.b64encode(db_pw.encode("utf-8")).decode("ascii")
++    db_pw_b64_nopad = db_pw_b64.rstrip("=")
++    db_pw_b64_url = base64.urlsafe_b64encode(db_pw.encode("utf-8")).decode("ascii")
++    db_pw_b64_q = urllib.parse.quote(db_pw_b64, safe="")
++
++    kb_tokens = [
++        f"kb_{prefix}_" + "x" * 24
++        for prefix in ("pat", "eat", "agt", "runner", "adm", "doc", "setup", "del", "rnr_enroll")
++    ]
++    basic_hdr = "Authorization: Basic " + base64.b64encode(b"user:pass_val").decode("ascii")
++    log_lines = [
++        "image=myorg/thumbs-up-kanban@sha256:abc123",
++        f"raw={db_pw}",
++        f"qup={db_pw_q_up}",
++        f"qlo={db_pw_q_lo}",
++        f"qp={db_pw_qp}",
++        f"b64={db_pw_b64}",
++        f"b64np={db_pw_b64_nopad}",
++        f"b64url={db_pw_b64_url}",
++        f"b64q={db_pw_b64_q}",
++        basic_hdr,
++        "hdr=bearer%20" + "tokval123456",
++        *kb_tokens,
++    ]
++    _write_log(tmp_path, "scrub", "\n".join(log_lines) + "\n", "0\n")
++    res = _run(
++        tmp_path,
++        "lint-type",
++        url=dash.url,
++        extra_env={
++            "KANBAN_DB_PASSWORD": db_pw,
++            "DOCKERHUB_USERNAME": "myorg",
++            "DOCKERHUB_TOKEN": "dckr_pat_" + "z" * 20,
++        },
++    )
++    assert res.returncode == 0
++    assert len(dash.posts) == 1
++    uploaded = dash.posts[0]["body"]
++    assert "myorg/thumbs-up-kanban@sha256:abc123" in uploaded
++    for forbidden in (
++        db_pw,
++        db_pw_q_up,
++        db_pw_q_lo,
++        db_pw_qp,
++        db_pw_b64,
++        db_pw_b64_nopad,
++        db_pw_b64_url,
++        db_pw_b64_q,
++        base64.b64encode(b"user:pass_val").decode("ascii"),
++        "tokval123456",
++        *kb_tokens,
++    ):
++        assert forbidden not in uploaded
++
++
++def test_rejects_traversal_and_symlinked_log_dir(tmp_path: Path, dash: _State) -> None:
++    """Security: reject traversal, root, symlink dir, and symlinked parent segments."""
++    real_dir = tmp_path / "real"
++    real_dir.mkdir()
++    (real_dir / "a.log").write_text("hi\n", encoding="utf-8")
++    sym_dir = tmp_path / "symdir"
++    sym_dir.symlink_to(real_dir)
++
++    for bad_dir in (
++        "../escape",
++        f"{tmp_path}/a/../real",
++        "/",
++        str(sym_dir),
++        str(sym_dir / "nested"),
++    ):
++        assert _run(tmp_path, "lint-type", url=dash.url, log_dir=bad_dir).returncode == 64
++    assert dash.posts == []
++
++
++def test_skips_symlink_log_and_validates_exit_file(tmp_path: Path, dash: _State) -> None:
++    """Security: skip symlinked .log, ignore symlinked .exit, and validate .exit format."""
++    logs = tmp_path / "logs"
++    logs.mkdir()
++    secret_file = tmp_path / "secret.txt"
++    secret_file.write_text("DO_NOT_LEAK_CONTENT\n", encoding="utf-8")
++
++    (logs / "sym.log").symlink_to(secret_file)
++    res_only_sym = _run(tmp_path, "lint-type", url=dash.url)
++    assert res_only_sym.returncode == 0
++    assert dash.posts == []
++
++    (logs / "ok.log").write_text("safe output\n", encoding="utf-8")
++    (logs / "ok.exit").symlink_to(secret_file)
++    res_sym_exit = _run(tmp_path, "lint-type", url=dash.url)
++    assert res_sym_exit.returncode == 0
++    assert len(dash.posts) == 1
++    body_sym = dash.posts[-1]["body"]
++    assert "DO_NOT_LEAK_CONTENT" not in body_sym
++    assert "ok.log (exit ?)" in body_sym
++
++    (logs / "ok.exit").unlink()
++    for bad_exit in ("0; injected-secret\n", "9999\n", "abc\n", "-1\n"):
++        (logs / "ok.exit").write_text(bad_exit, encoding="utf-8")
++        assert _run(tmp_path, "lint-type", url=dash.url).returncode == 0
++        body_bad = dash.posts[-1]["body"]
++        assert "injected-secret" not in body_bad
++        assert "ok.log (exit ?)" in body_bad
++
++    (logs / "ok.exit").write_text("127\n", encoding="utf-8")
++    assert _run(tmp_path, "lint-type", url=dash.url).returncode == 0
++    assert "ok.log (exit 127)" in dash.posts[-1]["body"]
++
++
++def test_http_404_starts_fresh_while_errors_abort_without_overwrite(
++    tmp_path: Path, dash: _State
++) -> None:
++    """Security: only verified HTTP 404 treats prior log as empty; errors abort fail-closed."""
++    _write_log(tmp_path, "step", "new-line\n", "0\n")
++
++    dash.get_status = 404
++    dash.get_raw_body = b"not found"
++    res_404 = _run(tmp_path, "lint-type", url=dash.url)
++    assert res_404.returncode == 0
++    assert len(dash.posts) == 1
++    assert "new-line" in dash.posts[0]["body"]
++
++    dash.posts.clear()
++    for status in (401, 403, 429, 500, 502, 503):
++        dash.get_status = status
++        dash.get_raw_body = b'{"log":"ignored"}'
++        res = _run(tmp_path, "lint-type", url=dash.url)
++        assert res.returncode == 0
++    assert dash.posts == []
++
++    for bad_body in (
++        b"not-json",
++        b'["list"]',
++        b'{"log": null}',
++        b'{"log": 123}',
++        b'{"missing_key": "x"}',
++        b'{"log": "' + (b"a" * (16 * 1024 * 1024 + 32)) + b'"}',
++    ):
++        dash.get_status = 200
++        dash.get_raw_body = bad_body
++        res = _run(tmp_path, "lint-type", url=dash.url)
++        assert res.returncode == 0
++    assert dash.posts == []
++
++
++def test_prior_log_with_forgejo_notice_substring_is_preserved(tmp_path: Path, dash: _State) -> None:
++    """Correctness: substring match inside prior logs must never wipe earlier job output."""
++    _write_log(tmp_path, "step", "job-two-line\n", "0\n")
++    dash.get_log = (
++        "##### job: job-one #####\n"
++        "note: Forgejo/Gitea logs are not natively available in test fixture\n"
++        "job-one-line\n"
++    )
++    res = _run(tmp_path, "lint-type", url=dash.url)
++    assert res.returncode == 0
++    assert len(dash.posts) == 1
++    uploaded = dash.posts[0]["body"]
++    assert "##### job: job-one #####" in uploaded
++    assert "job-one-line" in uploaded
++    assert "job-two-line" in uploaded
++
++
++def test_lock_dir_safety_timeout_and_temp_cleanup(tmp_path: Path, dash: _State) -> None:
++    """Security: validate TMPDIR fallback dir, abort on lock timeout, clean temp files."""
++    _write_log(tmp_path, "step", "ok\n", "0\n")
++    iso_tmp = tmp_path / "tmp"
++    iso_tmp.mkdir()
++
++    # Fresh fallback lock dir is created 0700 and cleaned of temp files after upload.
++    res_ok = _run(tmp_path, "lint-type", url=dash.url, extra_env={"TMPDIR": str(iso_tmp)})
++    assert res_ok.returncode == 0
++    assert len(dash.posts) == 1
++    fallback = iso_tmp / "kanban-ci-locks"
++    assert fallback.is_dir()
++    assert stat.S_IMODE(fallback.stat().st_mode) == 0o700
++    leftovers = [p.name for p in iso_tmp.iterdir() if p.name != "kanban-ci-locks"]
++    assert leftovers == []
++
++    # Group/world-writable fallback lock dir aborts without POST.
++    dash.posts.clear()
++    for bad_mode in (0o775, 0o777):
++        fallback.chmod(bad_mode)
++        res_mode = _run(tmp_path, "lint-type", url=dash.url, extra_env={"TMPDIR": str(iso_tmp)})
++        assert res_mode.returncode == 0
++    assert dash.posts == []
++
++    # Symlinked fallback lock dir aborts without POST.
++    shutil.rmtree(fallback)
++    real_lock = tmp_path / "real-lock"
++    real_lock.mkdir(mode=0o700)
++    fallback.symlink_to(real_lock)
++    res_sym_dir = _run(tmp_path, "lint-type", url=dash.url, extra_env={"TMPDIR": str(iso_tmp)})
++    assert res_sym_dir.returncode == 0
++    assert dash.posts == []
++
++    # Symlinked lock file aborts without POST.
++    fallback.unlink()
++    fallback.mkdir(mode=0o700)
++    lock_file = fallback / "dash-upload-abc123.lock"
++    victim = tmp_path / "victim.lock"
++    victim.write_text("v", encoding="utf-8")
++    lock_file.symlink_to(victim)
++    res_sym_file = _run(tmp_path, "lint-type", url=dash.url, extra_env={"TMPDIR": str(iso_tmp)})
++    assert res_sym_file.returncode == 0
++    assert dash.posts == []
++
++    # Lock timeout aborts without overwriting prior log.
++    lock_file.unlink()
++    lock_file.touch()
++    with lock_file.open("r+") as fh:
++        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
++        res_timeout = _run(
++            tmp_path,
++            "lint-type",
++            url=dash.url,
++            extra_env={"TMPDIR": str(iso_tmp), "CI_LOCK_TIMEOUT": "1"},
++        )
++    assert res_timeout.returncode == 0
++    assert dash.posts == []
++
++
++def test_docker_lock_hardening_and_failure_abort(tmp_path: Path, dash: _State) -> None:
++    """Security: docker flock runs hardened and aborts upload cleanly on lock unavailability."""
++    script_text = SCRIPT.read_text(encoding="utf-8")
++    assert "--security-opt=no-new-privileges:true" in script_text
++    assert "--cap-drop=ALL" in script_text
++    assert "trap '_cleanup_dash_temp' EXIT" in script_text
++    assert "trap '_cleanup_dash_temp; exit 130' INT" in script_text
++    assert "trap '_cleanup_dash_temp; exit 143' TERM" in script_text
++
++    _write_log(tmp_path, "step", "ok\n", "0\n")
++    iso_tmp = tmp_path / "tmp"
++    iso_tmp.mkdir()
++    fake_bin = tmp_path / "bin"
++    fake_bin.mkdir()
++    docker_stub = fake_bin / "docker"
++    docker_stub.write_text(
++        '#!/usr/bin/env bash\nif [[ "${1:-}" == "info" ]]; then exit 0; fi\nexit 1\n',
++        encoding="utf-8",
++    )
++    docker_stub.chmod(0o700)
++
++    res = _run(
++        tmp_path,
++        "lint-type",
++        url=dash.url,
++        extra_env={
++            "PATH": f"{fake_bin}:/usr/bin:/bin",
++            "TMPDIR": str(iso_tmp),
++            "CI_USE_DOCKER_LOCK": "1",
++        },
++    )
++    assert res.returncode == 0
++    assert dash.posts == []
++    assert list(iso_tmp.iterdir()) == []
