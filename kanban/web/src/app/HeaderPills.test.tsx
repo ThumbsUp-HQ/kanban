@@ -1,11 +1,13 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, act, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, act, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
+import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HeaderPills } from './HeaderPills';
 import { ShellPanelsProvider } from './shellPanels';
 import * as ShellPanelsModule from './shellPanels';
 import type { SystemStatus } from './useSystemStatus';
+import { PUBLIC_SHARES_CHANGED_EVENT } from '../features/public-share/publicShareApi';
 
 describe('HeaderPills', () => {
   let queryClient: QueryClient;
@@ -14,6 +16,10 @@ describe('HeaderPills', () => {
     queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('renders ⚠️ warning pill only in standalone mode with exact copy and ephemeral warning', () => {
@@ -339,5 +345,233 @@ describe('HeaderPills', () => {
 
     getItemSpy.mockRestore();
     setItemSpy.mockRestore();
+  });
+
+  describe('KAN-947: Compact responsive public share pill', () => {
+    const prodStatus: SystemStatus = {
+      deployment_mode: 'multi_container',
+      persistent_volume: true,
+      air_gap_mode: false,
+      local_llm_endpoint_host: null,
+    };
+
+    it('renders Link in router with compact icon/count spans, responsive label span, singular aria-label, and zero inline styles', () => {
+      const { container } = render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter>
+            <ShellPanelsProvider>
+              <HeaderPills
+                systemStatus={prodStatus}
+                projectKey="KAN"
+                activePublicShareCount={1}
+              />
+            </ShellPanelsProvider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      const pill = screen.getByTestId('header-public-share-pill');
+      expect(pill.tagName).toBe('A');
+      expect(pill.getAttribute('href')).toBe('/projects/KAN/settings?tab=public-share');
+      expect(pill.getAttribute('aria-label')).toBe('1 public link active');
+      expect(pill.getAttribute('title')).toBe('1 public link active');
+      expect(pill.textContent).toBe('🌐 1 Public Link Active');
+
+      const icon = pill.querySelector('.kb-header-public-share-pill-icon');
+      const count = pill.querySelector('.kb-header-public-share-pill-count');
+      const label = pill.querySelector('.kb-header-public-share-pill-label');
+      expect(icon?.getAttribute('aria-hidden')).toBe('true');
+      expect(icon?.textContent).toBe('🌐');
+      expect(count?.textContent).toBe('1');
+      expect(label?.textContent).toBe(' Public Link Active');
+      expect(container.querySelectorAll('[style]').length).toBe(0);
+    });
+
+    it('renders plural anchor outside router and status span without projectKey', () => {
+      const { rerender, container } = render(
+        <QueryClientProvider client={queryClient}>
+          <ShellPanelsProvider>
+            <HeaderPills
+              systemStatus={prodStatus}
+              projectKey="SEC TEAM"
+              activePublicShareCount={3}
+            />
+          </ShellPanelsProvider>
+        </QueryClientProvider>,
+      );
+
+      const anchor = screen.getByTestId('header-public-share-pill');
+      expect(anchor.tagName).toBe('A');
+      expect(anchor.getAttribute('href')).toBe('/projects/SEC%20TEAM/settings?tab=public-share');
+      expect(anchor.getAttribute('aria-label')).toBe('3 public links active');
+      expect(anchor.textContent).toBe('🌐 3 Public Links Active');
+      expect(anchor.querySelector('.kb-header-public-share-pill-count')?.textContent).toBe('3');
+      expect(anchor.querySelector('.kb-header-public-share-pill-label')?.textContent).toBe(
+        ' Public Links Active',
+      );
+      expect(container.querySelectorAll('[style]').length).toBe(0);
+
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <ShellPanelsProvider>
+            <HeaderPills systemStatus={prodStatus} activePublicShareCount={3} />
+          </ShellPanelsProvider>
+        </QueryClientProvider>,
+      );
+
+      const span = screen.getByTestId('header-public-share-pill');
+      expect(span.tagName).toBe('SPAN');
+      expect(span.getAttribute('role')).toBe('status');
+      expect(span.getAttribute('aria-label')).toBe('3 public links active');
+      expect(span.textContent).toBe('🌐 3 Public Links Active');
+      expect(container.querySelectorAll('[style]').length).toBe(0);
+    });
+
+    it('fetches active public shares for project admins and handles live updates and failures', async () => {
+      vi.spyOn(window, 'fetch').mockImplementation((input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/public-shares')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ active_count: 2 }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ deployment_mode: 'multi_container', persistent_volume: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      });
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter>
+            <ShellPanelsProvider>
+              <HeaderPills
+                systemStatus={prodStatus}
+                projectKey="KAN"
+                isProjectAdmin={true}
+              />
+            </ShellPanelsProvider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      const pill = await screen.findByTestId('header-public-share-pill');
+      expect(pill.getAttribute('aria-label')).toBe('2 public links active');
+
+      // Ignore event for another project
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(PUBLIC_SHARES_CHANGED_EVENT, {
+            detail: { projectKey: 'OTHER', activeCount: 9 },
+          }),
+        );
+      });
+      expect(screen.getByTestId('header-public-share-pill').getAttribute('aria-label')).toBe(
+        '2 public links active',
+      );
+
+      // Update for matching project
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(PUBLIC_SHARES_CHANGED_EVENT, {
+            detail: { projectKey: 'KAN', activeCount: 1 },
+          }),
+        );
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('header-public-share-pill').getAttribute('aria-label')).toBe(
+          '1 public link active',
+        );
+      });
+
+      // Update to 0 hides pill
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(PUBLIC_SHARES_CHANGED_EVENT, {
+            detail: { projectKey: 'KAN', activeCount: 0 },
+          }),
+        );
+      });
+      await waitFor(() => {
+        expect(screen.queryByTestId('header-public-share-pill')).toBeNull();
+      });
+
+      // Non-OK response resolves to 0
+      const qcFail = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      vi.spyOn(window, 'fetch').mockImplementation((input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/public-shares')) {
+          return Promise.resolve(new Response('{}', { status: 500 }));
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ deployment_mode: 'multi_container', persistent_volume: true }), {
+            status: 200,
+          }),
+        );
+      });
+      render(
+        <QueryClientProvider client={qcFail}>
+          <ShellPanelsProvider>
+            <HeaderPills systemStatus={prodStatus} projectKey="ERR" isProjectAdmin={true} />
+          </ShellPanelsProvider>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => {
+        expect(screen.queryByTestId('header-public-share-pill')).toBeNull();
+      });
+
+      // Zero active_count response resolves to 0
+      const qcZero = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      vi.spyOn(window, 'fetch').mockImplementation((input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/public-shares')) {
+          return Promise.resolve(new Response(JSON.stringify({ active_count: 0 }), { status: 200 }));
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ deployment_mode: 'multi_container', persistent_volume: true }), {
+            status: 200,
+          }),
+        );
+      });
+      render(
+        <QueryClientProvider client={qcZero}>
+          <ShellPanelsProvider>
+            <HeaderPills systemStatus={prodStatus} projectKey="ZER" isProjectAdmin={true} />
+          </ShellPanelsProvider>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => {
+        expect(screen.queryByTestId('header-public-share-pill')).toBeNull();
+      });
+
+      // Network error resolves to 0
+      const qcNet = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      vi.spyOn(window, 'fetch').mockImplementation((input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/public-shares')) {
+          return Promise.reject(new Error('network error'));
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ deployment_mode: 'multi_container', persistent_volume: true }), {
+            status: 200,
+          }),
+        );
+      });
+      render(
+        <QueryClientProvider client={qcNet}>
+          <ShellPanelsProvider>
+            <HeaderPills systemStatus={prodStatus} projectKey="NET" isProjectAdmin={true} />
+          </ShellPanelsProvider>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => {
+        expect(screen.queryByTestId('header-public-share-pill')).toBeNull();
+      });
+    });
   });
 });

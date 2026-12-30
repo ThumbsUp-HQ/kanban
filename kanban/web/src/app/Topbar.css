@@ -1,5 +1,8 @@
 .kb-topbar {
   height: var(--topbar-h, 52px);
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   padding: 0 var(--space-6, 24px);
   display: flex;
   align-items: center;
@@ -178,10 +181,18 @@
   -webkit-user-select: none;
 }
 
+.kb-header-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
 .kb-header-public-share-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   height: 28px;
   padding: 0 10px;
   border-radius: var(--radius-full, 9999px);
@@ -196,6 +207,12 @@
   flex-shrink: 0;
 }
 
+.kb-header-public-share-pill-icon,
+.kb-header-public-share-pill-count,
+.kb-header-public-share-pill-label {
+  display: inline;
+}
+
 .kb-header-public-share-pill:hover {
   filter: brightness(0.95);
   text-decoration: underline;
@@ -208,6 +225,7 @@
 
 .kb-avatar-wrapper {
   position: relative;
+  flex-shrink: 0;
 }
 
 .kb-avatar-silent-dot {
@@ -251,6 +269,7 @@
   font-weight: 600;
   padding: 0;
   outline: none;
+  flex-shrink: 0;
 }
 
 .kb-avatar-button:hover,
@@ -652,6 +671,41 @@
   }
 }
 
+@media (max-width: 639px) {
+  .kb-topbar-views {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .kb-topbar-views .kb-layout-switcher,
+  .kb-topbar-views .kb-layout-switcher-mobile {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .kb-topbar-views .kb-layout-switcher-mobile-btn {
+    min-width: 44px;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  .kb-topbar-views .kb-layout-switcher-mobile-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .kb-header-public-share-pill {
+    gap: 4px;
+    padding: 0 8px;
+  }
+
+  .kb-header-public-share-pill-label {
+    display: none;
+  }
+}
+
 @media (max-width: 480px) {
   .kb-topbar,
   .topbar {
@@ -671,6 +725,7 @@
     font-size: 16px;
     min-width: 44px;
     min-height: 44px;
+    flex-shrink: 0;
   }
 
   .kb-topbar-right,
@@ -681,6 +736,7 @@
 
   .kb-avatar-button {
     font-size: 12px;
+    flex-shrink: 0;
   }
 }
 

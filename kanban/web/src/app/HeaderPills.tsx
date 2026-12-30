@@ -51,10 +51,22 @@ function PublicShareHeaderLink({
   count: number;
 }): JSX.Element {
   const inRouter = useInRouterContext();
-  const label = `🌐 ${String(count)} Public ${count === 1 ? 'Link' : 'Links'} Active`;
+  const unitLabel = count === 1 ? 'Link' : 'Links';
+  const ariaLabel = `${String(count)} public ${count === 1 ? 'link' : 'links'} active`;
   const href = projectKey
     ? `/projects/${encodeURIComponent(projectKey)}/settings?tab=public-share`
     : undefined;
+  const content = (
+    <>
+      <span className="kb-header-public-share-pill-icon" aria-hidden="true">
+        🌐
+      </span>{' '}
+      <span className="kb-header-public-share-pill-count">{String(count)}</span>
+      <span className="kb-header-public-share-pill-label">
+        {` Public ${unitLabel} Active`}
+      </span>
+    </>
+  );
 
   if (href && inRouter) {
     return (
@@ -62,9 +74,10 @@ function PublicShareHeaderLink({
         to={href}
         className="kb-header-public-share-pill"
         data-testid="header-public-share-pill"
-        aria-label={`${String(count)} active public share ${count === 1 ? 'link' : 'links'} for this project. Open Public Share settings.`}
+        aria-label={ariaLabel}
+        title={ariaLabel}
       >
-        {label}
+        {content}
       </Link>
     );
   }
@@ -75,9 +88,10 @@ function PublicShareHeaderLink({
         href={href}
         className="kb-header-public-share-pill"
         data-testid="header-public-share-pill"
-        aria-label={`${String(count)} active public share ${count === 1 ? 'link' : 'links'} for this project. Open Public Share settings.`}
+        aria-label={ariaLabel}
+        title={ariaLabel}
       >
-        {label}
+        {content}
       </a>
     );
   }
@@ -87,8 +101,10 @@ function PublicShareHeaderLink({
       className="kb-header-public-share-pill"
       data-testid="header-public-share-pill"
       role="status"
+      aria-label={ariaLabel}
+      title={ariaLabel}
     >
-      {label}
+      {content}
     </span>
   );
 }
