@@ -262,7 +262,7 @@ Phase 3 (`KAN-408`) executes live end-to-end workout tests against real authenti
    - Pre-seeded Test Users:
      - `hermes` (UID: `hermes`, Password: `<REDACTED>`, Group: `bureaucrats`)
      - `fry` (UID: `fry`, Password: `<REDACTED>`, Group: `delivery`)
-     - `leela` (UID: `leela`, Password: `leelapassword`, Group: `pilots`)
+     - `leela` (UID: `leela`, Password: `<REDACTED>`, Group: `pilots`)
 2. **Local Keycloak / Mock OIDC Container:**
    - Image: `quay.io/keycloak/keycloak:latest` or lightweight local OIDC provider
    - Ports: `18080:8080`

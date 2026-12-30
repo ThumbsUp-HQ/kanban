@@ -215,7 +215,7 @@ client_id=client_OtUJ4E4js4UM0ckTk6J_pQ&resource=http%3A%2F%2F127.0.0.1%3A18418%
 HTTP/1.1 200 OK
 {"device_code": "[REDACTED]", "user_code": "<REDACTED>", "verification_uri": "http://127.0.0.1:18418/activate", "expires_in": 600, "interval": 5}
 ```
-- **Base20 Format Validation:** User code `NRSG-CJHB` matches `^[BCDFGHJKLMNPQRSTVWXZ0-9]{4}-[BCDFGHJKLMNPQRSTVWXZ0-9]{4}$`.
+- **Base20 Format Validation:** User code `<REDACTED>` matches `^[BCDFGHJKLMNPQRSTVWXZ0-9]{4}-[BCDFGHJKLMNPQRSTVWXZ0-9]{4}$`.
 - **User Approval:** `POST /api/v1/oauth/device/activate` approved by authenticated user with scopes `["agent:read", "agent:write"]` (HTTP 200).
 - **Token Exchange:** Exchanged `device_code` at `/oauth/token` for scoped MCP access token (HTTP 200).
 

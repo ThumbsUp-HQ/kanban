@@ -173,7 +173,7 @@ docker run -d \
   -p 18080:8080 \
   -e KANBAN_STANDALONE=1 \
   -e KANBAN_SERVER_ADMIN_EMAIL=workout-admin@example.com \
-  -e KANBAN_SERVER_ADMIN_PASSWORD=WorkoutAdmin2026!Secure \
+  -e KANBAN_SERVER_ADMIN_PASSWORD=<REDACTED> \
   -v kanban_workout_data:/var/lib/kanban/data \
   thumbs-up-kanban:latest
 ```
@@ -198,7 +198,7 @@ docker run -d \
 1. Navigate to `http://localhost:18080/admin/standalone`.
 2. Verify Persistent Volume badge shows active volume on `/var/lib/kanban/data`.
 3. Verify Advanced Technical Details shows `Embedded PostgreSQL 16` and `FORCE RLS Active` (zero SQLite references).
-4. Enter passphrase `WorkoutPassphrase2026!` (>= 16 characters) and click "Download Encrypted Backup".
+4. Enter passphrase `<REDACTED>` (>= 16 characters) and click "Download Encrypted Backup".
 5. Verify downloaded file matches format `kanban-backup-*.kbbak`.
 6. Inspect backup file magic header: verify first 6 bytes match ASCII `KBBAK1`.
 7. Configure automated backup schedule: interval 12 hours, retention 10 snapshots. Click "Save Schedule".

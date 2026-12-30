@@ -366,19 +366,21 @@ index e7b23b0f2..2d842b027 100644
 +  [3.1] Device code issued: user_code=<REDACTED>, verification_uri=http://127.0.0.1:18418/activate
    [3.1] Verified user_code Base20 format (XXXX-XXXX)
 diff --git a/docs/workouts/slice-1-auth-rbac/01-audit-and-cuts.md b/docs/workouts/slice-1-auth-rbac/01-audit-and-cuts.md
-index f73ef567f..7039f379a 100644
+index f73ef567f..12f893ecd 100644
 --- a/docs/workouts/slice-1-auth-rbac/01-audit-and-cuts.md
 +++ b/docs/workouts/slice-1-auth-rbac/01-audit-and-cuts.md
-@@ -260,6 +260,6 @@ Phase 3 (`KAN-408`) executes live end-to-end workout tests against real authenti
+@@ -260,7 +260,7 @@ Phase 3 (`KAN-408`) executes live end-to-end workout tests against real authenti
     - Pre-seeded Domain Base: `dc=planetexpress,dc=com`
 -   - Pre-seeded Admin: `cn=admin,dc=planetexpress,dc=com` (Password: `<REDACTED_OLD>`)
 +   - Pre-seeded Admin: `cn=admin,dc=planetexpress,dc=com` (Password: `<REDACTED>`)
     - Pre-seeded Test Users:
 -     - `hermes` (UID: `hermes`, Password: `<REDACTED_OLD>`, Group: `bureaucrats`)
 -     - `fry` (UID: `fry`, Password: `<REDACTED_OLD>`, Group: `delivery`)
+-     - `leela` (UID: `leela`, Password: `<REDACTED_OLD>`, Group: `pilots`)
 +     - `hermes` (UID: `hermes`, Password: `<REDACTED>`, Group: `bureaucrats`)
 +     - `fry` (UID: `fry`, Password: `<REDACTED>`, Group: `delivery`)
-      - `leela` (UID: `leela`, Password: `leelapassword`, Group: `pilots`)
++     - `leela` (UID: `leela`, Password: `<REDACTED>`, Group: `pilots`)
+ 2. **Local Keycloak / Mock OIDC Container:**
 @@ -270,3 +270,3 @@ Phase 3 (`KAN-408`) executes live end-to-end workout tests against real authenti
     - Client ID: `kanban-app`
 -   - Client Secret: `<REDACTED_OLD>`
@@ -390,7 +392,7 @@ index f73ef567f..7039f379a 100644
 +- Under NO circumstance may tests or workouts run destructively against `https://<PREPROD_FQDN>` / `<LAN_IP>`. All workouts run in isolated local containers or dedicated test workspaces.
  
 diff --git a/docs/workouts/slice-1-auth-rbac/02-implemented-changes.md b/docs/workouts/slice-1-auth-rbac/02-implemented-changes.md
-index 8c2c27be0..efaaf4e57 100644
+index 8c2c27be0..0ad738507 100644
 --- a/docs/workouts/slice-1-auth-rbac/02-implemented-changes.md
 +++ b/docs/workouts/slice-1-auth-rbac/02-implemented-changes.md
 @@ -143,3 +143,3 @@ docker run -d --name kanban-test-ldap \
@@ -405,6 +407,11 @@ index 8c2c27be0..efaaf4e57 100644
 +- `hermes` (DN: `cn=hermes,ou=users,dc=planetexpress,dc=com`, Password: `<REDACTED>`, Group: `bureaucrats`)
 +- `fry` (DN: `cn=fry,ou=users,dc=planetexpress,dc=com`, Password: `<REDACTED>`, Group: `delivery`)
  
+@@ -156,3 +156,3 @@ docker run -d --name kanban-test-oidc \
+   -e KEYCLOAK_ADMIN=admin \
+-  -e KEYCLOAK_ADMIN_PASSWORD=<REDACTED_OLD> \
++  -e KEYCLOAK_ADMIN_PASSWORD=<REDACTED> \
+   quay.io/keycloak/keycloak:latest \
 @@ -163,3 +163,3 @@ OIDC Configuration:
  - Client ID: `kanban-app`
 -- Client Secret: `<REDACTED_OLD>`
@@ -1100,7 +1107,7 @@ index 95aba5a66..57b081cf0 100644
 +   - **Zero Destructive Actions on `<PREPROD_FQDN>` / `<LAN_IP>`:** Do not alter existing provider configurations, reset database state, or delete production runners.
     - All tests and screenshots must run against local fixtures or strictly non-destructive workspace scopes.
 diff --git a/docs/workouts/slice-2-ai-agents-runners/02-implemented-changes.md b/docs/workouts/slice-2-ai-agents-runners/02-implemented-changes.md
-index 9e0cfb213..ef0b53316 100644
+index 9e0cfb213..b72da82fd 100644
 --- a/docs/workouts/slice-2-ai-agents-runners/02-implemented-changes.md
 +++ b/docs/workouts/slice-2-ai-agents-runners/02-implemented-changes.md
 @@ -186,3 +186,3 @@ This plan defines the concrete execution script for the Phase 3 Live Workout age
@@ -1108,6 +1115,11 @@ index 9e0cfb213..ef0b53316 100644
 -1. **STRICT ZERO-MUTATION GUARD**: Never execute any destructive or administrative actions against `<OLD_LAN_IP>` or `<OLD_PREPROD_FQDN>`. All Phase 3 workouts must execute exclusively against an isolated local container instance or local test harness.
 +1. **STRICT ZERO-MUTATION GUARD**: Never execute any destructive or administrative actions against `<LAN_IP>` or `<PREPROD_FQDN>`. All Phase 3 workouts must execute exclusively against an isolated local container instance or local test harness.
  2. **Hermetic Test Port & Directory**: Bind the isolated workout container to port `18080` (`http://localhost:18080`) with dedicated mTLS port `8444`.
+@@ -199,3 +199,3 @@ docker run -d \
+   -e KANBAN_SERVER_ADMIN_EMAIL=workout-admin@example.com \
+-  -e KANBAN_SERVER_ADMIN_PASSWORD=<REDACTED_OLD> \
++  -e KANBAN_SERVER_ADMIN_PASSWORD=<REDACTED> \
+   -v kanban_s2_workout_data:/var/lib/kanban/data \
 diff --git a/docs/workouts/slice-2-ai-agents-runners/03-live-workout-report.md b/docs/workouts/slice-2-ai-agents-runners/03-live-workout-report.md
 index dff876ddc..3a6af0d0f 100644
 --- a/docs/workouts/slice-2-ai-agents-runners/03-live-workout-report.md
@@ -1127,7 +1139,7 @@ index eff300a88..f7af83f75 100644
 +Under zero circumstances may any workout, script, or automated test perform mutating or destructive operations against the pre-production `👍kanban` instance at `<LAN_IP>` (`<PREPROD_FQDN>`). All live validation is confined strictly to local hermetic test containers.
  
 diff --git a/docs/workouts/slice-3-mcp-oauth/03-live-workout-report.md b/docs/workouts/slice-3-mcp-oauth/03-live-workout-report.md
-index 14ef33da4..abc0f3af2 100644
+index 14ef33da4..2a741891a 100644
 --- a/docs/workouts/slice-3-mcp-oauth/03-live-workout-report.md
 +++ b/docs/workouts/slice-3-mcp-oauth/03-live-workout-report.md
 @@ -13,3 +13,3 @@
@@ -1135,13 +1147,16 @@ index 14ef33da4..abc0f3af2 100644
 -  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against isolated local processes and containers (`kan418-pg-test-1` with database `kanban_workout` and socket `/tmp/kb-pgsock-kan418`). Zero requests or connections were made to `<OLD_PREPROD_FQDN>`, `<OLD_LAN_IP>`, or `<OLD_HOST>`.
 +  - **Zero Mutations on Protected Pre-Production:** 100% of live workouts executed against isolated local processes and containers (`kan418-pg-test-1` with database `kanban_workout` and socket `/tmp/kb-pgsock-kan418`). Zero requests or connections were made to `<PREPROD_FQDN>`, `<LAN_IP>`, or `<HOST>`.
    - **Disjoint Host Ports:** All processes bound strictly to `127.0.0.1` on ports `18418` (Kanban Uvicorn HTTP standalone) and `18083` (HTTPS OIDC JWKS companion).
-@@ -215,3 +215,3 @@ client_id=client_OtUJ4E4js4UM0ckTk6J_pQ&resource=http%3A%2F%2F127.0.0.1%3A18418%
+@@ -215,5 +215,5 @@ client_id=client_OtUJ4E4js4UM0ckTk6J_pQ&resource=http%3A%2F%2F127.0.0.1%3A18418%
  HTTP/1.1 200 OK
 -{"device_code": "[REDACTED]", "user_code": "<REDACTED_OLD>", "verification_uri": "http://127.0.0.1:18418/activate", "expires_in": 600, "interval": 5}
 +{"device_code": "[REDACTED]", "user_code": "<REDACTED>", "verification_uri": "http://127.0.0.1:18418/activate", "expires_in": 600, "interval": 5}
  ```
+-- **Base20 Format Validation:** User code `<REDACTED_OLD>` matches `^[BCDFGHJKLMNPQRSTVWXZ0-9]{4}-[BCDFGHJKLMNPQRSTVWXZ0-9]{4}$`.
++- **Base20 Format Validation:** User code `<REDACTED>` matches `^[BCDFGHJKLMNPQRSTVWXZ0-9]{4}-[BCDFGHJKLMNPQRSTVWXZ0-9]{4}$`.
+ - **User Approval:** `POST /api/v1/oauth/device/activate` approved by authenticated user with scopes `["agent:read", "agent:write"]` (HTTP 200).
 diff --git a/docs/workouts/slice-4-ops-backups-imports/01-audit-and-cuts.md b/docs/workouts/slice-4-ops-backups-imports/01-audit-and-cuts.md
-index 41698161e..2ea21d73d 100644
+index 41698161e..e35b8eab7 100644
 --- a/docs/workouts/slice-4-ops-backups-imports/01-audit-and-cuts.md
 +++ b/docs/workouts/slice-4-ops-backups-imports/01-audit-and-cuts.md
 @@ -297,3 +297,3 @@ Prerequisites and safety invariants for the Phase 3 live workout (`KAN-423`):
@@ -1149,8 +1164,13 @@ index 41698161e..2ea21d73d 100644
 -   - **STRICT INVARIANT:** Zero mutating, destructive, or administrative actions permitted against `<OLD_LAN_IP>` or `<OLD_PREPROD_FQDN>`.
 +   - **STRICT INVARIANT:** Zero mutating, destructive, or administrative actions permitted against `<LAN_IP>` or `<PREPROD_FQDN>`.
     - All Phase 3 workouts must run against an isolated local container stack (`docker run` or `make testdb-up`).
+@@ -308,3 +308,3 @@ Prerequisites and safety invariants for the Phase 3 live workout (`KAN-423`):
+ 4. **Encrypted Backup & Restore Test Key Material:**
+-   - Test backup passphrase: `<REDACTED_OLD>` (>= 16 characters).
++   - Test backup passphrase: `<REDACTED>` (>= 16 characters).
+    - Test master KEK: local 32-byte test key.
 diff --git a/docs/workouts/slice-4-ops-backups-imports/02-implemented-changes.md b/docs/workouts/slice-4-ops-backups-imports/02-implemented-changes.md
-index a8a52ae59..e8c0b8ed2 100644
+index a8a52ae59..80b179617 100644
 --- a/docs/workouts/slice-4-ops-backups-imports/02-implemented-changes.md
 +++ b/docs/workouts/slice-4-ops-backups-imports/02-implemented-changes.md
 @@ -163,3 +163,3 @@ This plan defines the concrete execution script for the Phase 3 Live Workout age
@@ -1158,6 +1178,16 @@ index a8a52ae59..e8c0b8ed2 100644
 -1. **STRICT ZERO-MUTATION GUARD**: Never execute any destructive or administrative actions against `<OLD_LAN_IP>` or `<OLD_PREPROD_FQDN>`. All Phase 3 workouts must execute exclusively against an isolated local container instance or local test harness.
 +1. **STRICT ZERO-MUTATION GUARD**: Never execute any destructive or administrative actions against `<LAN_IP>` or `<PREPROD_FQDN>`. All Phase 3 workouts must execute exclusively against an isolated local container instance or local test harness.
  2. **Hermetic Test Port & Directory**: Bind the isolated workout container to port `18080` (`http://localhost:18080`) using persistent volume `kanban_workout_data`.
+@@ -175,3 +175,3 @@ docker run -d \
+   -e KANBAN_SERVER_ADMIN_EMAIL=workout-admin@example.com \
+-  -e KANBAN_SERVER_ADMIN_PASSWORD=<REDACTED_OLD> \
++  -e KANBAN_SERVER_ADMIN_PASSWORD=<REDACTED> \
+   -v kanban_workout_data:/var/lib/kanban/data \
+@@ -200,3 +200,3 @@ docker run -d \
+ 3. Verify Advanced Technical Details shows `Embedded PostgreSQL 16` and `FORCE RLS Active` (zero SQLite references).
+-4. Enter passphrase `<REDACTED_OLD>` (>= 16 characters) and click "Download Encrypted Backup".
++4. Enter passphrase `<REDACTED>` (>= 16 characters) and click "Download Encrypted Backup".
+ 5. Verify downloaded file matches format `kanban-backup-*.kbbak`.
 diff --git a/docs/workouts/slice-4-ops-backups-imports/03-live-workout-report.md b/docs/workouts/slice-4-ops-backups-imports/03-live-workout-report.md
 index 4711f6667..1fa3d82ac 100644
 --- a/docs/workouts/slice-4-ops-backups-imports/03-live-workout-report.md

@@ -197,7 +197,7 @@ docker run -d \
   -p 18444:8444 \
   -e KANBAN_STANDALONE=1 \
   -e KANBAN_SERVER_ADMIN_EMAIL=workout-admin@example.com \
-  -e KANBAN_SERVER_ADMIN_PASSWORD=WorkoutAdmin2026!Secure \
+  -e KANBAN_SERVER_ADMIN_PASSWORD=<REDACTED> \
   -v kanban_s2_workout_data:/var/lib/kanban/data \
   thumbs-up-kanban:latest
 ```

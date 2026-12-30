@@ -306,7 +306,7 @@ Prerequisites and safety invariants for the Phase 3 live workout (`KAN-423`):
    - GitHub Issues test bundle: JSON export with labels and milestone associations.
    - Linear test bundle: JSON/CSV export with issue states and user mappings.
 4. **Encrypted Backup & Restore Test Key Material:**
-   - Test backup passphrase: `WorkoutBackupPassphrase2026!` (>= 16 characters).
+   - Test backup passphrase: `<REDACTED>` (>= 16 characters).
    - Test master KEK: local 32-byte test key.
 5. **Universal Object Graph Link Auditor Test Fixtures:**
    - Seeded dangling links: 1 source missing, 1 target missing, 1 soft-deleted endpoint.
