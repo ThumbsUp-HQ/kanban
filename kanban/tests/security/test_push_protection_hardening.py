@@ -336,12 +336,18 @@ def test_connection_uri_edge_cases_and_pem_evasion() -> None:
     c1_osc_title = f"\u009d0;{ghp}\u009cHello"
     assert any(f.rule_id == "GITHUB_TOKEN" for f in scan_text_for_secrets(c1_osc_title))
 
-    # (2a) Embedded DSN inside query parameter of outer URL
+    # (2a) Embedded DSN inside query parameter of outer URL (including with '@' in outer path)
     embedded_dsn = "https://example.com:8443/cb?dsn=" + _syn_uri(
         "postgres", "svc", "Sup3rS3cretPw!", "db.internal:5432/app"
     )
     emb_findings = scan_text_for_secrets(embedded_dsn)
     assert [f.secret_value for f in emb_findings] == ["Sup3rS3cretPw!"]
+
+    embedded_dsn_with_at = "https://example.com:8443/docs/@team?dsn=" + _syn_uri(
+        "postgres", "svc", "Sup3rS3cretPw!", "db.internal:5432/app"
+    )
+    emb_at_findings = scan_text_for_secrets(embedded_dsn_with_at)
+    assert [f.secret_value for f in emb_at_findings] == ["Sup3rS3cretPw!"]
 
     # (2b) Empty password with invisible char emits no zero-length inverted finding
     empty_pw_zw = "postgres" + "://user:\u200b@localhost:5432/db"

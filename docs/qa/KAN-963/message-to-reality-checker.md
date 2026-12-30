@@ -12,12 +12,12 @@
 | `kanban/issues/workpad_service.py` | `L127-L143` | Maps `CONTENT_TOO_LARGE` to `WORKPAD_PAYLOAD_TOO_LARGE` and invokes `enforce_secret_push_protection(normalized, field="body_markdown")` before DB lock, attachment binding, or persistence |
 | `kanban/issues/tree_service.py` | `L98-L100, L135-L137, L400-L402` | Enforces `enforce_secret_push_protection` after normalization on `summary`, `description_markdown`, and free-text `assignees` (premature raw check removed) |
 | `kanban/security/push_protection.py` | `L259-L269, L300-L350, L361-L426, L470-L481` | Synced `mask_fingerprint` prefixes, tightened slash/kebab/snake path guards without blanket `.islower()`/`.isupper()`, Rule 13/14 non-slash exemption + prefixed UUID exemption, single-line `kb-allow-secret` restriction |
-| `kanban/security/scrubber.py` | `L133-L209, L656-L674, L834-L855, L1354-L1375` | O(N) `_find_uri_password_span`/`_scan_connection_uris` (embedded DSN rewind, empty-pw guard, web-port guard), RFC 7617 Basic Auth decoder, uppercase/expression-guarded outbound env filter, and `_scrub_recursive` `max_depth`/cycle safety |
-| `docs/qa/KAN-963/unit-test-results.txt` | `L1-L21` | Full raw un-traced `-W error` pytest output (`179 passed in 15.76s`, `PYTEST_UNTRACED_EXIT=0`) and branch coverage table (`workpad_service.py` 100%, `push_protection.py` 98%, `tree_service.py` 97%, `scrubber.py` 97%, TOTAL 97%, `COVERAGE_EXIT=0`) |
+| `kanban/security/scrubber.py` | `L133-L214, L661-L679, L839-L860, L1359-L1380` | O(N) `_find_uri_password_span`/`_scan_connection_uris` (upfront embedded-scheme rewind on all exit paths, empty-pw guard, web-port guard), RFC 7617 Basic Auth decoder, uppercase/expression-guarded outbound env filter, and `_scrub_recursive` `max_depth`/cycle safety |
+| `docs/qa/KAN-963/unit-test-results.txt` | `L1-L21` | Full raw un-traced `-W error` pytest output (`179 passed in 14.53s`, `PYTEST_UNTRACED_EXIT=0`) and branch coverage table (`workpad_service.py` 100%, `push_protection.py` 98%, `tree_service.py` 97%, `scrubber.py` 97%, TOTAL 97%, `COVERAGE_EXIT=0`) |
 | `docs/qa/KAN-963/build-check.txt` | `L1-L44` | Full raw `ruff check .`, `ruff format --check .`, `mypy` (8 files), `lint-imports`, `scripts.check_no_dashes --all`, and `scripts/ci/secret_scan_gate.py --full-history` (all `EXIT=0`) |
 | `docs/qa/KAN-963/ui-specialist-review.md` | `L1-L1` | `N/A - Non-UI Ticket` |
 
-Total Turn-1 Primary Source Lines: 373 (within 400-line Turn-1 budget).
+Total Turn-1 Primary Source Lines: 378 (within 400-line Turn-1 budget).
 
 ## Additional Proof Artifacts
 

@@ -782,7 +782,7 @@ index f95b21d0c..6ff55e1b7 100644
 +    for finding in mapped:
          if finding.start >= last_end:
 diff --git a/kanban/security/scrubber.py b/kanban/security/scrubber.py
-index 5358f2e23..48d54c705 100644
+index 5358f2e23..bb15aca2a 100644
 --- a/kanban/security/scrubber.py
 +++ b/kanban/security/scrubber.py
 @@ -16,2 +16,27 @@ from typing import TYPE_CHECKING, Any, Final
@@ -813,7 +813,7 @@ index 5358f2e23..48d54c705 100644
 +)
 +
  if TYPE_CHECKING:
-@@ -57,6 +82,125 @@ _RE_CONNECTION_URI_PASSWORD: Final[re.Pattern[str]] = re.compile(
+@@ -57,6 +82,130 @@ _RE_CONNECTION_URI_PASSWORD: Final[re.Pattern[str]] = re.compile(
      r"""(?i)\b([a-zA-Z][a-zA-Z0-9+.-]++://[^:\s@"',;}\])]*+:)"""
 -    r"""((?:[^/\s"',;}\])]|/(?!/))+)@"""
 -    r"""((?:localhost|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*|\d{1,3}(?:\.\d{1,3}){3})"""
@@ -927,11 +927,16 @@ index 5358f2e23..48d54c705 100644
 +            continue
 +
 +        next_scheme = text.find("://", pwd_start, cached_tok_end)
-+        tok_end = next_scheme if next_scheme != -1 else cached_tok_end
-+        if next_scheme != -1 and text.find("@", pwd_start, tok_end) == -1:
++        if next_scheme != -1:
 +            scheme_start = _rewind_embedded_scheme_start(text, pwd_start, next_scheme)
-+            pos = scheme_start if scheme_start > match.start() else next_scheme + 3
-+            continue
++            next_pos = scheme_start if scheme_start > match.start() else next_scheme + 3
++            tok_end = scheme_start if scheme_start > pwd_start else next_scheme
++            if text.find("@", pwd_start, tok_end) == -1:
++                pos = next_pos
++                continue
++        else:
++            tok_end = cached_tok_end
++            next_pos = tok_end if tok_end > pwd_start else pwd_start + 1
 +
 +        scheme = match.group(1).split("://", 1)[0].lower()
 +        at_pos = _find_uri_password_span(text, pwd_start, tok_end, scheme=scheme)
@@ -939,17 +944,17 @@ index 5358f2e23..48d54c705 100644
 +            spans.append((pwd_start, at_pos))
 +            pos = at_pos + 1
 +            continue
-+        pos = tok_end if tok_end > pwd_start else pwd_start + 1
++        pos = next_pos
 +    return spans
  
-@@ -79,2 +223,6 @@ class SecretKind(StrEnum):
+@@ -79,2 +228,6 @@ class SecretKind(StrEnum):
      CONNECTION_URI = "CONNECTION_URI"
 +    BASIC_AUTH = "BASIC_AUTH"  # Secret class identifier
 +    COOKIE = "COOKIE"
 +    SIGNED_URL_SECRET = "SIGNED_URL_SECRET"  # noqa: S105  # Secret class identifier
 +    ENV_SECRET = "ENV_SECRET"  # noqa: S105  # Secret class identifier
      HIGH_ENTROPY_SECRET = "HIGH_ENTROPY_SECRET"  # noqa: S105  # Secret class identifier
-@@ -192,18 +340,6 @@ def _scan_pem_private_keys(
+@@ -192,18 +345,6 @@ def _scan_pem_private_keys(
  
 -def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912  # Multi-secret detector branches
 -    """Scrub sensitive credentials from outbound text payloads.
@@ -972,7 +977,7 @@ index 5358f2e23..48d54c705 100644
 +) -> list[tuple[int, int, SecretKind, str, int]]:
 +    """Collect candidate secret spans on evasion-stripped text."""
      # Candidate matches: (start, end, kind, placeholder, rule_priority)
-@@ -302,4 +438,6 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912
+@@ -302,4 +443,6 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912
  
 +    lower_text = text.lower()
 +
@@ -980,7 +985,7 @@ index 5358f2e23..48d54c705 100644
 -    if "bearer" in text.lower():
 +    if "bearer" in lower_text:
          candidates.extend(
-@@ -315,2 +453,16 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912
+@@ -315,2 +458,16 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912
  
 +    # Rule 6b: HTTP Basic Authorization Credentials
 +    if "basic" in lower_text:
@@ -997,19 +1002,19 @@ index 5358f2e23..48d54c705 100644
 +        )
 +
      # Rule 7: Standalone 3-Segment JWTs
-@@ -322,3 +474,3 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912
+@@ -322,3 +479,3 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912
  
 -    # Rule 8: Connection URI Credentials
 +    # Rule 8: Connection URI Credentials (linear scanner)
      if "://" in text and "@" in text:
-@@ -326,4 +478,4 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912
+@@ -326,4 +483,4 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912
              (
 -                match.start(2),
 -                match.end(2),
 +                pwd_start,
 +                pwd_end,
                  SecretKind.CONNECTION_URI,
-@@ -332,7 +484,117 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912
+@@ -332,7 +489,117 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912
              )
 -            for match in _RE_CONNECTION_URI_PASSWORD.finditer(text)
 -            if not match.group(2).startswith("[REDACTED:")
@@ -1130,12 +1135,12 @@ index 5358f2e23..48d54c705 100644
 +            )
 +    if not mapped_candidates:
          return ScrubResult(text=text, redacted=False, count=0, findings=())
-@@ -342,3 +604,3 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912
+@@ -342,3 +609,3 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912
      # then rule priority ascending.
 -    candidates.sort(key=lambda c: (c[0], -(c[1] - c[0]), c[4]))
 +    mapped_candidates.sort(key=lambda c: (c[0], -(c[1] - c[0]), c[4]))
  
-@@ -346,8 +608,8 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912
+@@ -346,8 +613,8 @@ def outbound_secret_scrubber(text: str) -> ScrubResult:  # noqa: C901, PLR0912
      last_end = 0
 -    for start, end, kind, placeholder, _ in candidates:
 -        if start >= last_end:
@@ -1148,7 +1153,7 @@ index 5358f2e23..48d54c705 100644
 -            last_end = end
 +            last_end = orig_end
  
-@@ -377,9 +639,34 @@ def scrub_text(text: str) -> str:
+@@ -377,9 +644,34 @@ def scrub_text(text: str) -> str:
  _RE_BASIC_AUTH: Final[re.Pattern[str]] = re.compile(
 -    r"(?i)\b(Basic)(\s+)[A-Za-z0-9+/=]{8,1024}(?![A-Za-z0-9+/=])"
 +    r"(?i)\b(Basic)([ \t]++)([A-Za-z0-9+/=]{8,1024})(?![A-Za-z0-9+/=])"
@@ -1186,12 +1191,12 @@ index 5358f2e23..48d54c705 100644
 -    r"(?i)\b(__Host-[A-Za-z0-9_.-]+|session(?:_id)?|csrftoken|auth_token)=([^;\s\"']{8,512})"
 +    r"(?i)\b(__Host-[A-Za-z0-9_.-]++|session(?:_id)?|csrftoken|auth_token)=([^;\s\"'`,]{8,512})"
  )
-@@ -388,3 +675,3 @@ _RE_SIGNED_URL_SECRET: Final[re.Pattern[str]] = re.compile(
+@@ -388,3 +680,3 @@ _RE_SIGNED_URL_SECRET: Final[re.Pattern[str]] = re.compile(
      r"X-Goog-Signature|sig|signature|token|access_token|secret|api_key|apikey|"
 -    r"key|password|passwd|auth)=)([^&#\s\"'`<>]+)"
 +    r"key|password|passwd|auth)=)([^&#\s\"'`<>]++)"
  )
-@@ -392,2 +679,30 @@ _RE_SIGNED_URL_SECRET: Final[re.Pattern[str]] = re.compile(
+@@ -392,2 +684,30 @@ _RE_SIGNED_URL_SECRET: Final[re.Pattern[str]] = re.compile(
  
 +_RE_REDACTED_PLACEHOLDER: Final[re.Pattern[str]] = re.compile(r"\[REDACTED:[A-Z0-9_]+\]")
 +
@@ -1222,7 +1227,7 @@ index 5358f2e23..48d54c705 100644
 +
 +
  def _replace_signed_url_secret(match: re.Match[str]) -> str:
-@@ -395,16 +710,5 @@ def _replace_signed_url_secret(match: re.Match[str]) -> str:
+@@ -395,16 +715,5 @@ def _replace_signed_url_secret(match: re.Match[str]) -> str:
      prefix = match.group(1)
 -    val = match.group(2)
 -    trailing_chars: list[str] = []
@@ -1242,7 +1247,7 @@ index 5358f2e23..48d54c705 100644
 +    if _is_redacted_placeholder(val):
 +        return match.group(0)
      return f"{prefix}[REDACTED:SIGNED_URL_SECRET]{trailing}"
-@@ -412,18 +716,210 @@ def _replace_signed_url_secret(match: re.Match[str]) -> str:
+@@ -412,18 +721,210 @@ def _replace_signed_url_secret(match: re.Match[str]) -> str:
  
 -_RE_ENV_SECRET: Final[re.Pattern[str]] = re.compile(
 -    r"(?im)^(\s*(?:export\s+)?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|PWD|"
@@ -1464,7 +1469,7 @@ index 5358f2e23..48d54c705 100644
 +    """Return end index after a CSI sequence body starting at body_start, or None if malformed."""
 +    j = body_start
      while j < n and text[j] in "0123456789;?":
-@@ -437,13 +933,37 @@ def _consume_ansi_csi(text: str, esc: int, n: int) -> int | None:
+@@ -437,13 +938,37 @@ def _consume_ansi_csi(text: str, esc: int, n: int) -> int | None:
  
 -def _consume_ansi_osc(text: str, esc: int, n: int) -> int:
 -    """Return end index after an OSC sequence starting at esc (falling back to 2-byte ESC])."""
@@ -1513,14 +1518,14 @@ index 5358f2e23..48d54c705 100644
 +        end = _consume_ansi_osc(text, pos + 1, n)
 +    return end
  
-@@ -451,4 +971,4 @@ def _consume_ansi_osc(text: str, esc: int, n: int) -> int:
+@@ -451,4 +976,4 @@ def _consume_ansi_osc(text: str, esc: int, n: int) -> int:
  def _strip_ansi_escapes(text: str) -> str:
 -    """Strip ANSI CSI, OSC, and 2-byte ESC sequences in O(N) time without regex backtracking."""
 -    if "\x1b" not in text:
 +    """Strip 7-bit ESC and 8-bit C1 ANSI CSI/OSC sequences in O(N) time."""
 +    if "\x1b" not in text and "\x9b" not in text and "\x9d" not in text:
          return text
-@@ -458,26 +978,15 @@ def _strip_ansi_escapes(text: str) -> str:
+@@ -458,26 +983,15 @@ def _strip_ansi_escapes(text: str) -> str:
      while pos < n:
 -        esc = text.find("\x1b", pos)
 -        if esc == -1:
@@ -1558,7 +1563,7 @@ index 5358f2e23..48d54c705 100644
 +        out.append(text[esc_pos])
 +        pos = esc_pos + 1
      return "".join(out)
-@@ -485,12 +994,133 @@ def _strip_ansi_escapes(text: str) -> str:
+@@ -485,12 +999,133 @@ def _strip_ansi_escapes(text: str) -> str:
  
 -def contains_lone_surrogates(value: Any) -> bool:  # noqa: ANN401
 -    """Return True if value recursively contains any UTF-16 lone surrogate code point."""
@@ -1700,7 +1705,7 @@ index 5358f2e23..48d54c705 100644
 +    if isinstance(value, (dict, list, tuple)):
 +        return _container_has_lone_surrogates(value, max_depth, _depth, _seen)
      return False
-@@ -539,7 +1169,4 @@ def scrub_transcript_text(
+@@ -539,7 +1174,4 @@ def scrub_transcript_text(
  
 -    # Strip NUL bytes, lone UTF-16 surrogates, ANSI escapes, and BiDi overrides
 -    cleaned = text.replace("\x00", "")
@@ -1710,7 +1715,7 @@ index 5358f2e23..48d54c705 100644
 +    # Strip ANSI (7-bit/C1), surrogates, zero-width, BiDi, Plane-14 tags, and C0/C1 controls
 +    cleaned = _strip_evasion_chars(text)
  
-@@ -562,7 +1189,15 @@ def scrub_transcript_text(
+@@ -562,7 +1194,15 @@ def scrub_transcript_text(
  
 -    # Run core outbound secret scrubber (PEM, kb_*, API keys, Bearer, JWT, DSN passwords)
 +    # Run core outbound secret scrubber (PEM, kb_*, shr_*, API keys, Bearer, Basic, JWT,
@@ -1729,16 +1734,16 @@ index 5358f2e23..48d54c705 100644
 +        cleaned,
 +    )
      cleaned = _RE_COOKIE_HEADER.sub(r"\1[REDACTED:COOKIE]", cleaned)
-@@ -570,3 +1205,3 @@ def scrub_transcript_text(
+@@ -570,3 +1210,3 @@ def scrub_transcript_text(
      cleaned = _RE_SIGNED_URL_SECRET.sub(_replace_signed_url_secret, cleaned)
 -    return _RE_ENV_SECRET.sub(r"\1[REDACTED:ENV_SECRET]", cleaned)
 +    return _redact_env_secrets(cleaned)
  
-@@ -587,2 +1222,3 @@ def scrub_transcript_payload(
+@@ -587,2 +1227,3 @@ def scrub_transcript_payload(
      extra_secrets: Sequence[str] = (),
 +    max_depth: int = _DEFAULT_MAX_SCRUB_DEPTH,
  ) -> Any:  # noqa: ANN401
-@@ -596,3 +1232,9 @@ def scrub_transcript_payload(
+@@ -596,3 +1237,9 @@ def scrub_transcript_payload(
  
 -    return _scrub_recursive(payload, tuple(secrets_list))
 +    return _scrub_recursive(
@@ -1749,19 +1754,19 @@ index 5358f2e23..48d54c705 100644
 +        seen=set(),
 +    )
  
-@@ -604,3 +1246,3 @@ _IMAGE_BLOB_KEYS: Final[frozenset[str]] = frozenset(
+@@ -604,3 +1251,3 @@ _IMAGE_BLOB_KEYS: Final[frozenset[str]] = frozenset(
  
 -def _scrub_image_payload_dict(
 +def _scrub_image_payload_dict(  # noqa: PLR0913
      value: dict[Any, Any],
-@@ -609,2 +1251,6 @@ def _scrub_image_payload_dict(
+@@ -609,2 +1256,6 @@ def _scrub_image_payload_dict(
      extra_secrets: tuple[str, ...],
 +    *,
 +    depth: int,
 +    max_depth: int,
 +    seen: set[int],
  ) -> dict[str, Any]:
-@@ -638,3 +1284,9 @@ def _scrub_image_payload_dict(
+@@ -638,3 +1289,9 @@ def _scrub_image_payload_dict(
      cleaned_dict: dict[str, Any] = {
 -        _scrub_recursive(str(k), extra_secrets): _scrub_recursive(v, extra_secrets)
 +        scrub_transcript_text(str(k), extra_secrets=extra_secrets): _scrub_recursive(
@@ -1772,7 +1777,7 @@ index 5358f2e23..48d54c705 100644
 +            seen=seen,
 +        )
          for k, v in value.items()
-@@ -650,5 +1302,65 @@ def _scrub_image_payload_dict(
+@@ -650,5 +1307,65 @@ def _scrub_image_payload_dict(
  
 -def _scrub_recursive(value: Any, extra_secrets: tuple[str, ...]) -> Any:  # noqa: ANN401, PLR0911
 +def _scrub_dict(
@@ -1839,7 +1844,7 @@ index 5358f2e23..48d54c705 100644
 +    if depth >= max_depth:
 +        return _REDACTED_MAX_DEPTH
      if isinstance(value, str):
-@@ -659,28 +1371,29 @@ def _scrub_recursive(value: Any, extra_secrets: tuple[str, ...]) -> Any:  # noqa
+@@ -659,28 +1376,29 @@ def _scrub_recursive(value: Any, extra_secrets: tuple[str, ...]) -> Any:  # noqa
          )
 -    if isinstance(value, tuple):
 -        return [_scrub_recursive(item, extra_secrets) for item in value]
@@ -2153,10 +2158,10 @@ index f4f61b83f..bd1d5a9f4 100644
  
 diff --git a/kanban/tests/security/test_push_protection_hardening.py b/kanban/tests/security/test_push_protection_hardening.py
 new file mode 100644
-index 000000000..de953f043
+index 000000000..bca79078d
 --- /dev/null
 +++ b/kanban/tests/security/test_push_protection_hardening.py
-@@ -0,0 +1,352 @@
+@@ -0,0 +1,358 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Hardening and regression tests for push_protection.py (KAN-963 / SEC-PROV-001).
@@ -2495,12 +2500,18 @@ index 000000000..de953f043
 +    c1_osc_title = f"\u009d0;{ghp}\u009cHello"
 +    assert any(f.rule_id == "GITHUB_TOKEN" for f in scan_text_for_secrets(c1_osc_title))
 +
-+    # (2a) Embedded DSN inside query parameter of outer URL
++    # (2a) Embedded DSN inside query parameter of outer URL (including with '@' in outer path)
 +    embedded_dsn = "https://example.com:8443/cb?dsn=" + _syn_uri(
 +        "postgres", "svc", "Sup3rS3cretPw!", "db.internal:5432/app"
 +    )
 +    emb_findings = scan_text_for_secrets(embedded_dsn)
 +    assert [f.secret_value for f in emb_findings] == ["Sup3rS3cretPw!"]
++
++    embedded_dsn_with_at = "https://example.com:8443/docs/@team?dsn=" + _syn_uri(
++        "postgres", "svc", "Sup3rS3cretPw!", "db.internal:5432/app"
++    )
++    emb_at_findings = scan_text_for_secrets(embedded_dsn_with_at)
++    assert [f.secret_value for f in emb_at_findings] == ["Sup3rS3cretPw!"]
 +
 +    # (2b) Empty password with invisible char emits no zero-length inverted finding
 +    empty_pw_zw = "postgres" + "://user:\u200b@localhost:5432/db"
@@ -2511,10 +2522,10 @@ index 000000000..de953f043
 +    assert scan_text_for_secrets("https://app.example.com:8443/docs/@team/page") == []
 diff --git a/kanban/tests/security/test_scrubber_hardening.py b/kanban/tests/security/test_scrubber_hardening.py
 new file mode 100644
-index 000000000..14f4b2c46
+index 000000000..5f4223003
 --- /dev/null
 +++ b/kanban/tests/security/test_scrubber_hardening.py
-@@ -0,0 +1,416 @@
+@@ -0,0 +1,428 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Hardening and regression tests for scrubber.py (KAN-963 / SEC-PROV-001).
@@ -2897,7 +2908,11 @@ index 000000000..14f4b2c46
 +        is False
 +    )
 +
-+    # KAN-963 security-engineer audit regressions:
++    # KAN-963 security-engineer audit regressions
++
++
++def test_scrubber_osc_and_embedded_dsn_regressions() -> None:
++    """Cover OSC-embedded secrets, embedded DSNs (with/without '@'), empty pw, and web ports."""
 +    # (1) Terminated 7-bit/C1 OSC title & OSC 8 hyperlink embedded secrets
 +    ghp = _syn_ghp()
 +    sig_hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -2913,7 +2928,7 @@ index 000000000..14f4b2c46
 +    c1_osc_title = f"\u009d0;{ghp}\u009cHello"
 +    assert ghp not in outbound_secret_scrubber(c1_osc_title).text
 +
-+    # (2a) Embedded DSN inside query parameter of outer URL
++    # (2a) Embedded DSN inside query parameter of outer URL (including with '@' in outer path)
 +    embedded_dsn = "https://example.com:8443/cb?dsn=" + _syn_uri(
 +        "postgres", "svc", "Sup3rS3cretPw!", "db.internal:5432/app"
 +    )
@@ -2921,6 +2936,14 @@ index 000000000..14f4b2c46
 +    assert emb_res.redacted is True
 +    assert "Sup3rS3cretPw!" not in emb_res.text
 +    assert "[REDACTED:CONNECTION_URI]" in emb_res.text
++
++    embedded_dsn_with_at = "https://example.com:8443/docs/@team?dsn=" + _syn_uri(
++        "postgres", "svc", "Sup3rS3cretPw!", "db.internal:5432/app"
++    )
++    emb_at_res = outbound_secret_scrubber(embedded_dsn_with_at)
++    assert emb_at_res.redacted is True
++    assert "Sup3rS3cretPw!" not in emb_at_res.text
++    assert "[REDACTED:CONNECTION_URI]" in emb_at_res.text
 +
 +    # (2b) Empty password with invisible char emits no zero-length inverted finding
 +    empty_pw_zw = "postgres" + "://user:\u200b@localhost:5432/db"

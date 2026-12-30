@@ -189,11 +189,16 @@ def _scan_connection_uris(text: str) -> list[tuple[int, int]]:
             continue
 
         next_scheme = text.find("://", pwd_start, cached_tok_end)
-        tok_end = next_scheme if next_scheme != -1 else cached_tok_end
-        if next_scheme != -1 and text.find("@", pwd_start, tok_end) == -1:
+        if next_scheme != -1:
             scheme_start = _rewind_embedded_scheme_start(text, pwd_start, next_scheme)
-            pos = scheme_start if scheme_start > match.start() else next_scheme + 3
-            continue
+            next_pos = scheme_start if scheme_start > match.start() else next_scheme + 3
+            tok_end = scheme_start if scheme_start > pwd_start else next_scheme
+            if text.find("@", pwd_start, tok_end) == -1:
+                pos = next_pos
+                continue
+        else:
+            tok_end = cached_tok_end
+            next_pos = tok_end if tok_end > pwd_start else pwd_start + 1
 
         scheme = match.group(1).split("://", 1)[0].lower()
         at_pos = _find_uri_password_span(text, pwd_start, tok_end, scheme=scheme)
@@ -201,7 +206,7 @@ def _scan_connection_uris(text: str) -> list[tuple[int, int]]:
             spans.append((pwd_start, at_pos))
             pos = at_pos + 1
             continue
-        pos = tok_end if tok_end > pwd_start else pwd_start + 1
+        pos = next_pos
     return spans
 
 

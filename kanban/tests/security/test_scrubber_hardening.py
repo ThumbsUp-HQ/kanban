@@ -380,7 +380,11 @@ def test_connection_uri_edge_cases_in_scrubber() -> None:
         is False
     )
 
-    # KAN-963 security-engineer audit regressions:
+    # KAN-963 security-engineer audit regressions
+
+
+def test_scrubber_osc_and_embedded_dsn_regressions() -> None:
+    """Cover OSC-embedded secrets, embedded DSNs (with/without '@'), empty pw, and web ports."""
     # (1) Terminated 7-bit/C1 OSC title & OSC 8 hyperlink embedded secrets
     ghp = _syn_ghp()
     sig_hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -396,7 +400,7 @@ def test_connection_uri_edge_cases_in_scrubber() -> None:
     c1_osc_title = f"\u009d0;{ghp}\u009cHello"
     assert ghp not in outbound_secret_scrubber(c1_osc_title).text
 
-    # (2a) Embedded DSN inside query parameter of outer URL
+    # (2a) Embedded DSN inside query parameter of outer URL (including with '@' in outer path)
     embedded_dsn = "https://example.com:8443/cb?dsn=" + _syn_uri(
         "postgres", "svc", "Sup3rS3cretPw!", "db.internal:5432/app"
     )
@@ -404,6 +408,14 @@ def test_connection_uri_edge_cases_in_scrubber() -> None:
     assert emb_res.redacted is True
     assert "Sup3rS3cretPw!" not in emb_res.text
     assert "[REDACTED:CONNECTION_URI]" in emb_res.text
+
+    embedded_dsn_with_at = "https://example.com:8443/docs/@team?dsn=" + _syn_uri(
+        "postgres", "svc", "Sup3rS3cretPw!", "db.internal:5432/app"
+    )
+    emb_at_res = outbound_secret_scrubber(embedded_dsn_with_at)
+    assert emb_at_res.redacted is True
+    assert "Sup3rS3cretPw!" not in emb_at_res.text
+    assert "[REDACTED:CONNECTION_URI]" in emb_at_res.text
 
     # (2b) Empty password with invisible char emits no zero-length inverted finding
     empty_pw_zw = "postgres" + "://user:\u200b@localhost:5432/db"
