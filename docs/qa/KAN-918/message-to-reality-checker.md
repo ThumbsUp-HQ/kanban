@@ -11,17 +11,18 @@ Pre-KAN-918 Base Commit: `dbbcbff03` (`1dec9f879~1`)
 | File | Range | Focus |
 | :--- | :--- | :--- |
 | `kanban/auth/mfa/policy.py` | `L450-L476` | Full `require_admin_aal2` query showing `app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])` OR `EXISTS (SELECT 1 FROM role_bindings WHERE (principal_id = :p_id OR principal_id = ANY(app_effective_principal_set())) AND ((role = 'SERVER_ADMIN' AND scope_type = 'server') OR role IN ('WORKSPACE_ADMIN', 'PROJECT_ADMIN'))) LIMIT 1` plus `FORBIDDEN` fail-closed handling |
-| `kanban/api/v1/auth_mfa.py` | `L190-L220` | Full `_has_admin_role_binding` function aligned identically with `policy.py` (`app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])` AND `OR EXISTS (... principal_id = ANY(app_effective_principal_set()) ...)`) |
-| `kanban/api/v1/auth_mfa.py` | `L694-L718` | `DELETE /api/v1/auth/mfa/totp` caller invoking `is_admin = await _has_admin_role_binding(session, principal)` and enforcing `409 LAST_FACTOR` |
-| `database/migrations/sql/p6_45_harden_workspace_null_rls.up.sql` | `L55-L201` | Latest `CREATE OR REPLACE FUNCTION app_principal_has_role(p_project_id uuid, p_roles text[])` (`STABLE SECURITY DEFINER`, no `public.` prefix). Lines `L122-L145` prove `'SERVER_ADMIN'` checks direct + active `principal_group_closure` ancestors with `scope_type = 'server'` even when `p_project_id` is `NULL` |
-| `database/migrations/sql/p6_45_harden_workspace_null_rls.up.sql` | `L308-L312` | `GRANT EXECUTE ON FUNCTION app_principal_has_role(uuid, text[]) TO kanban_app, app_rls_reader, kanban_migrator;` at `L311` |
-| `database/migrations/sql/p6_57_restrictive_rls_and_secdef_hardening.up.sql` | `L275-L287` | Latest `CREATE OR REPLACE FUNCTION public.app_effective_principal_set()` (`STABLE PARALLEL SAFE SECURITY DEFINER`) + `GRANT EXECUTE ... TO kanban_app, app_rls_reader, kb_auth_owner, kanban_migrator` |
-| `kanban/tests/auth/test_require_admin_aal2_groups.py` | `L1-L290` | Complete 290-line test file containing all 6 test functions (`8/8` parametrized cases) including non-bypass `kanban_app` `FORCE RLS` checks and the explicit differential test (`_PRE_FIX_POL` vs `_POL`) |
-| `docs/qa/KAN-918/unit-test-results.txt` | `L1-L207` | Full raw verbatim stdout: `17/17` `-v -W error` run on `test_require_admin_aal2_groups.py` + `test_auth_mfa_fail_closed.py` (`EXIT=0`) plus full 17-file `coverage run --branch` run (`155 passed`, `EXIT=0`, `auth_mfa.py=96%`, `policy.py=99%`, `TOTAL=97%`, `REPORT_EXIT=0`) |
+| `kanban/api/v1/auth_mfa.py` | `L190-L220`, `L694-L718` | Full `_has_admin_role_binding` aligned identically with `policy.py` and `DELETE /api/v1/auth/mfa/totp` caller enforcing `409 LAST_FACTOR` |
+| `database/migrations/sql/p6_45_harden_workspace_null_rls.up.sql` | `L122-L145`, `L308-L312` | `app_principal_has_role` `'SERVER_ADMIN'` check across direct + active `principal_group_closure` ancestors with `scope_type = 'server'` when `p_project_id` is `NULL`, plus `GRANT EXECUTE` to `kanban_app` at `L311` |
+| `database/migrations/sql/p6_57_restrictive_rls_and_secdef_hardening.up.sql` | `L275-L287` | Latest `app_effective_principal_set()` (`STABLE PARALLEL SAFE SECURITY DEFINER`) + `GRANT EXECUTE` |
+| `kanban/tests/auth/test_require_admin_aal2_groups.py` | `L127-L167`, `L243-L290` | Non-bypass `kanban_app` `FORCE RLS` checks, group admin AAL1/AAL2 enforcement, and differential test (`_PRE_FIX_POL` vs `_POL`) |
+| `docs/qa/KAN-918/unit-test-results.txt` | `L1-L2`, `L29-L30`, `L198-L207` | Verbatim `17/17` `-v -W error` + `155 passed` coverage run summaries (`auth_mfa.py=96%`, `policy.py=99%`, `TOTAL=97%`, `EXIT=0`; full 207-line log on disk) |
 | `docs/qa/KAN-918/build-check.txt` | `L1-L29` | Full raw verbatim stdout and `EXIT=0` for all 6 gates: `ruff check`, `ruff format --check`, `mypy`, `lint-imports --no-logo`, `scripts.check_no_dashes --all`, and `scripts/ci/secret_scan_gate.py --full-history` |
 | `docs/qa/KAN-918/api-specialist-review.md` | `L1-L34` | Backend/API specialist audit (`Verdict: APPROVED`) |
 
 ## Additional References
+
+- `database/migrations/sql/p6_45_harden_workspace_null_rls.up.sql` (`L55-L201`): Complete `app_principal_has_role` definition.
+- `kanban/tests/auth/test_require_admin_aal2_groups.py` (`L1-L126`, `L168-L242`): Full helper setup and tests 3-5.
 
 - `docs/qa/KAN-918/git-diff.patch` (`L1-L341`, generated via `git diff dbbcbff03 -- kanban/auth/mfa/policy.py kanban/api/v1/auth_mfa.py kanban/tests/auth/test_require_admin_aal2_groups.py`; zero `docs/qa/` hunks)
 - `docs/qa/KAN-918/ui-specialist-review.md` (`N/A - Non-UI Auth Policy Ticket`)

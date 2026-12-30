@@ -1,7 +1,7 @@
 673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-928/api-specialist-review.md
 1db9512561e16ad5f14ac9618a343a654d5e73a171a725767c433133645fc8e2  docs/qa/KAN-928/build-check.txt
 288b3d166a9ac98a8425a19fe4b384c0c5da6b34ccb9d6e1c349cc28d4522cc6  docs/qa/KAN-928/git-diff.patch
-02ef9a99383b02af40538c281c73819156926eb248b32a817de38f67641471cd  docs/qa/KAN-928/message-to-reality-checker.md
+10102bdcbf0ad68ed86b86058d3e75fe72f1a753950845193a71d292c5e9f508  docs/qa/KAN-928/message-to-reality-checker.md
 c1bbd78f98f574bfe8be34aee7d201ebd36faee4b6bfd1076b022e70718f47bf  docs/qa/KAN-928/screenshots/01-board-1440x900-light.png
 dd499096b9af43bb86eeaea2ccfbb02e253b3aab0e880a6dd66bc1d2e4fe3b04  docs/qa/KAN-928/screenshots/02-board-1440x900-dark.png
 291b3e6b1cdef77531b769a46d0bd965caf9cba9438a2ac538666ee08e498730  docs/qa/KAN-928/screenshots/03-board-1024x768-tablet.png

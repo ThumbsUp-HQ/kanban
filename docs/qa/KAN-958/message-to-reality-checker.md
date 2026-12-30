@@ -41,25 +41,25 @@
 
 | File | Exact Line Range | Purpose |
 | :--- | :--- | :--- |
-| `agent/tools/repo_path_guard.py` | `L1-L176` | Imports unified `SECRET_PATH_PATTERNS`, rejects leading `:` and `^` before and after prefix stripping |
-| `agent/tools/repo_tools.py` | `L98-L152` | Adds `.direnv*` excludes, sets `GIT_LITERAL_PATHSPECS=1` in `_CLEAN_GIT_ENV` and defines `_EXCLUDE_GIT_ENV` |
-| `agent/tools/repo_tools.py` | `L640-L680` | `_exec_git` `literal_pathspecs` env selection |
-| `agent/tools/repo_tools.py` | `L895-L1018` | `:(literal){norm_path}` + `literal_pathspecs=False` on `grep`/`log`/`diff` |
-| `agent/runners/repo_snapshot.py` | `L205-L265` | `validate_mirror_containment` enforcing `STOR-03` via `resolve_git_mirrors_dir` |
-| `agent/runners/repo_snapshot.py` | `L505-L612` | Unified `discover_whiteout_targets` and `RoRepoSnapshotManager.materialize` containment |
+| `agent/tools/repo_path_guard.py` | `L80-L130` | Imports unified `SECRET_PATH_PATTERNS`, rejects leading `:` and `^` before and after prefix stripping |
+| `agent/tools/repo_tools.py` | `L135-L152` | Sets `GIT_LITERAL_PATHSPECS=1` in `_CLEAN_GIT_ENV` and defines `_EXCLUDE_GIT_ENV` |
+| `agent/runners/repo_snapshot.py` | `L209-L250` | `validate_mirror_containment` enforcing `STOR-03` via `resolve_git_mirrors_dir` |
+| `agent/runners/repo_snapshot.py` | `L505-L550` | Unified `discover_whiteout_targets` via `is_secret_repo_path` |
 | `agent/runners/cli_pipe.py` | `L638-L660` | Removes untrusted `ctx.yaml_bytes` `repo_context` fallback; resolves `allowed_mirror_root` |
-| `agent/runners/cli_pipe.py` | `L705-L716` | Passes `allowed_mirror_root` into `snapshot_manager_factory` |
 | `agent/harnesses/in_app_sdk.py` | `L2474-L2496` | Enforces `allowed_mirror_root` for dict and ORM `AgentDefinition` objects |
-| `kanban/runners/hub.py` | `L265-L330` | `_decode_b64_strict` and `_decode_validate_and_scrub_b64` |
-| `kanban/runners/hub.py` | `L690-L735` | `_handle_job_result` decode-before-scrub and pending-future fail-closed cleanup |
-| `kanban/runners/hub.py` | `L850-L876` | `dispatch_job` strict base64 decoding with `MAX_POST_SCRUB_STREAM_BYTES` |
+| `kanban/runners/hub.py` | `L269-L322` | `_decode_b64_strict` and `_decode_validate_and_scrub_b64` |
+| `kanban/runners/hub.py` | `L692-L729` | `_handle_job_result` decode-before-scrub and pending-future fail-closed cleanup |
 | `kanban/api/v1/remote_runners.py` | `L980-L997` | Catches `RemoteRunnerExecutionError`, logs sanitized code, closes WS with `4401` |
 | `agent/remote_runner/executor.py` | `L194-L228` | Strips untrusted WSS `allowed_mirror_root` and pins `mount_root` for `cli_pipe` and `in_app_sdk` |
 | `agent/cli_commands/validate_transition.py` | `L1712-L1720` | Resolves `--repo-path` for `setdefault("allowed_mirror_root", ...)` on CLI invocations |
-| `agent/tests/remote_runner/test_daemon_e2e.py` | `L742-L830` | Proves `RunnerJobExecutor` strips hostile `allowed_mirror_root="/"` and pins `mount_root` |
-| `agent/tests/tools/test_repo_path_guard.py` | `L95-L201` | `.env*`/`.direnv*`, single-source-of-truth, and `:`, `^` pathspec magic tests |
-| `agent/tests/runners/test_repo_snapshot.py` | `L250-L376` | Unified `SECRET_PATH_PATTERNS` whiteout and `validate_mirror_containment` tests |
-| `kanban/tests/runners/test_hub.py` | `L1-L318` | Strict base64 decode, byte-cap, UTF-8, scrub-after-decode, expansion, and future-failure tests |
-| `docs/qa/KAN-958/unit-test-results.txt` | `L1-L2`, `L369-L410` | Command header, coverage table (all 5 modules >=95%, TOTAL 96%, 357 passed, `-W error`), `validate-tool-call`, pathspec magic probes |
+| `docs/qa/KAN-958/unit-test-results.txt` | `L1-L2`, `L369-L382` | Command header and coverage table (all 5 modules >=95%, TOTAL 96%, 357 passed, `-W error`) |
 | `docs/qa/KAN-958/build-check.txt` | `L1-L28` | Raw `ruff check`, `ruff format`, `mypy`, `lint-imports`, and `check_no_dashes --all` output |
 | `docs/qa/KAN-958/ui-specialist-review.md` | `L1-L1` | `N/A - Non-UI Ticket` |
+
+## Additional Proof Artifacts
+
+- `kanban/runners/hub.py` (`L850-L876`): `dispatch_job` strict base64 decoding with `MAX_POST_SCRUB_STREAM_BYTES`.
+- `agent/tools/repo_tools.py` (`L640-L680`, `L895-L1018`): `:(literal){norm_path}` + `literal_pathspecs=False` on `grep`/`log`/`diff`.
+- `agent/tests/remote_runner/test_daemon_e2e.py` (`L742-L830`), `agent/tests/tools/test_repo_path_guard.py` (`L95-L201`), `agent/tests/runners/test_repo_snapshot.py` (`L250-L376`), `kanban/tests/runners/test_hub.py` (`L1-L318`).
+- `docs/qa/KAN-958/unit-test-results.txt` (`L383-L410`): `validate-tool-call` and pathspec magic probes.
+- `docs/qa/KAN-958/git-diff.patch`: Full commit-scoped diff excluding `docs/qa/`.

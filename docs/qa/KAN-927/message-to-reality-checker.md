@@ -8,14 +8,19 @@
 ## Turn-1 Primary Source Files
 
 - `kanban/services/issue_delete.py:L144-L188` (file length: 513 lines) - Active non-deleted `issue_comments` count reconciliation (`max(int(priv_res[3]), active_comment_count)`), canonical `blast_hash` including `comment_count`, and humanized `summary_text` with zero `object_link` / `sub-issue` jargon.
-- `kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.tsx:L47-L65` (file length: 273 lines) - `staleTime: 0`, `gcTime: 0`, `isFetching` tracking, and `queryClient.removeQueries` on close so re-opening never flashes stale counts.
-- `kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.tsx:L150-L273` (file length: 273 lines) - Portal render via `createPortal(..., document.body)`, `Counting...` / `Counts unavailable` loading states, humanized singular/plural copy, consistent `Trash` casing, and `[Cancel] [Move <KEY> to Trash]` CTA disabled while loading/fetching/missing hash.
+- `kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.tsx:L47-L65,L150-L245` (file length: 273 lines) - `staleTime: 0`, `gcTime: 0`, `isFetching` tracking, `queryClient.removeQueries` on close, portal render via `createPortal(..., document.body)`, `Counting...` / `Counts unavailable` loading states, humanized singular/plural copy, and consistent `Trash` casing.
 - `kanban/web/src/features/drawer-actions/drawerActions.css:L360-L370` (file length: 658 lines) - Raises `.modal-backdrop` `z-index` from `100` to `1200` so `.kb-topbar` (`z-index: 300`) is cleanly dimmed behind the modal scrim.
-- `kanban/tests/issues/test_issue_delete_blast_radius.py:L1-L245` (file length: 245 lines) - Backend RLS non-superuser tests for comment parity, edit/delete non-double-counting, `blast_hash` rotation, and humanized `summary_text`.
+- `kanban/tests/issues/test_issue_delete_blast_radius.py:L173-L245` (file length: 245 lines) - Backend RLS non-superuser test for comment parity and plural humanized `summary_text`.
 - `kanban/tests/api/test_issue_delete.py:L138-L143` (file length: 715 lines) - Updated existing API preview assertion to humanized `summary_text`.
-- `kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx:L1-L751` (file length: 751 lines) - 21 unit tests including portal mount, `gcTime: 0` reopen `Counting...`, unavailable fallback, singular/plural grammar, zero DB jargon, `Trash` casing, button order, and CSS token invariants.
+- `kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx:L430-L545` (file length: 751 lines) - Loading (`Counting...`), reopen cache clear (`gcTime: 0`), `Counts unavailable`, and singular grammar with zero DB jargon.
 - `kanban/web/e2e/fixtures/delete-preview-kan-142.json:L1-L11` (file length: 11 lines) - Updated E2E preview fixture `summary_text`.
 - `kanban/web/e2e/drawer/overflow-actions.spec.ts:L374-L390` (file length: 416 lines) - Updated E2E assertions for humanized copy and `Trash` casing.
+
+## Additional Proof Artifacts
+
+- `docs/qa/KAN-927/git-diff.patch`: Commit-scoped diff (`git diff main..HEAD -- . ':!docs/qa'`).
+- `kanban/tests/issues/test_issue_delete_blast_radius.py:L55-L172`: Singular parity and edit/delete non-double-counting tests.
+- `kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.test.tsx:L546-L751`: `Trash` casing, button order, help hint, and zero-inline-style AST tests.
 
 ## Turn-1 File:Line Verification Table
 

@@ -7,8 +7,7 @@ c16231abcf4cd8521140ebc840f114c240f5a081e6b5ccfce181bf22d63da44e  agent/tests/qa
 951400a6d71dda6160e7a703eb86d47037e8802f3a149068780a50ed3f23a234  docs/qa/KAN-957/api-specialist-review.md
 853e6528bacf520d59b64d7dc3605662f2d7fa62be333f16c3aa036ae234d263  docs/qa/KAN-957/build-check.txt
 9ca65b29ebb7c1e9ddc8879f14e50afb11a2f9ddf20a1e2e96c48eb84a9bc28f  docs/qa/KAN-957/git-diff.patch
-e7ebcd7bc72bdedd35215e5924cbfe948637926bb3d6165566b980a6c5ac0abc  docs/qa/KAN-957/message-to-reality-checker.md
+fed43c6d587b5d521ac7bc8af1fc60f37e9a7d90169bbafa51d99e9d0dccf551  docs/qa/KAN-957/message-to-reality-checker.md
 1f78252c612dcc453452b82e7e843ef32eb991e934b0034bdda064d3d3d2dcaf  docs/qa/KAN-957/ui-specialist-review.md
 41be69f479f28ac0e7224bb0c435bbc4aa5d5af13b2def58365772ee2e0914fd  docs/qa/KAN-957/unit-test-results.txt
 6ed8d73bf3c8db43ce4ff782a06d5653884fe5626f7f1cea51f0ad7307193759  kanban/ops/qa_packet_verifier.py
-6e5ff59ef16e45d1c24cb0d3016a53dff7110edc563c9e50db215fdc99b3db3c  kanban/tests/ops/test_qa_packet_verifier.py

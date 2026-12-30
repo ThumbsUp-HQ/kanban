@@ -11,14 +11,18 @@
 
 ## Turn-1 Primary Source Files
 
-- `agent/qa_validator/auditor.py` (L40-L220)
-- `agent/qa_validator/bundle_inspector.py` (L1-L722)
-- `agent/cli_commands/validate_qa_packet.py` (L250-L600)
-- `kanban/ops/qa_packet_verifier.py` (L117-L155, L720-L765)
-- `agent/tests/qa_validator/test_auditor.py`
-- `agent/tests/qa_validator/test_bundle_inspector.py`
-- `agent/tests/cli/test_validate_qa_packet.py`
-- `kanban/tests/ops/test_qa_packet_verifier.py`
+- `agent/qa_validator/auditor.py:L40-L85,L204-L218` - Pinned `load_reality_checker_system_prompt`, delimiter neutralization, fail-closed scrubbing, and anti-fantasy empty `dod_verdicts` block.
+- `agent/qa_validator/bundle_inspector.py:L202-L215,L485-L520,L570-L605` - Secret ticket-path rejection, zero-echo secret scanning, transcript scrubbing, parent symlink checks, and single-fd `O_NOFOLLOW` + `fstat` bounded read.
+- `agent/cli_commands/validate_qa_packet.py:L325-L355,L490-L520` - Non-certifying `--deterministic-only` mode and preflight symlink checks before `.exists()`/`.is_dir()`.
+- `kanban/ops/qa_packet_verifier.py:L117-L155,L723-L750` - Unified `SECRET_PATH_PATTERNS` and unconditional `is_secret_repo_path` enforcement.
+- `agent/tests/qa_validator/test_auditor.py:L37-L75,L262-L280` - Canonical prompt pinning, hostile file ignore, fail-closed scrub, and anti-fantasy tests.
+- `agent/tests/qa_validator/test_bundle_inspector.py:L477-L505` - Parent symlink, secret filename, and non-regular `fstat` rejection tests.
+- `agent/tests/cli/test_validate_qa_packet.py:L124-L150,L643-L665` - Non-certifying JSON mode and dangling symlink exit-2 tests.
+
+## Additional Proof Artifacts
+
+- `agent/tests/qa_validator/test_auditor.py`, `agent/tests/qa_validator/test_bundle_inspector.py`, `agent/tests/cli/test_validate_qa_packet.py`, `kanban/tests/ops/test_qa_packet_verifier.py` (full suites: 135 passed, 97% total coverage).
+- `docs/qa/KAN-957/git-diff.patch`, `docs/qa/KAN-957/unit-test-results.txt`, `docs/qa/KAN-957/build-check.txt`.
 
 ## Definition of Done Verification Table
 
