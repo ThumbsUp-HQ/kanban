@@ -93,4 +93,4 @@ Note on `routes.tsx` coverage transcript: all 21 test files (`351/351` tests) pa
 - `docs/qa/KAN-929/browser-console-log.txt` (raw Playwright telemetry across 13 primary captures including `11`-`15` with resolved hexes, zero warnings/errors/page_errors)
 - `docs/qa/KAN-929/git-diff.patch` (738 lines: cumulative `KAN-929` patch plus `KAN-929-fix` remediation delta)
 - `docs/qa/KAN-929/api-specialist-review.md` (`N/A - UI-Only Ticket`)
-- `docs/qa/KAN-929/ui-specialist-review.md` (prior `APPROVED` audit for original `KAN-929` commit)
+- `docs/qa/KAN-929/ui-specialist-review.md` (`APPROVED` audit for remediated commit `6f021ac47`)

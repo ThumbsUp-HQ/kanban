@@ -3,7 +3,7 @@
 91a829bd6349ac099c4d5feb6b21bc5b23edb22635db404de1b4d80a4efe8e37  docs/qa/KAN-929/build-check.txt
 39691144630bf9ce074a1b7d1c18407cf1576333b5db72bc2c0c650a58fafcdc  docs/qa/KAN-929/contrast-matrix.json
 8a26f834647c6ce51d50c0cb6d4a14ab11bb059bfb210772430cae0783e9e14c  docs/qa/KAN-929/git-diff.patch
-c03e48e4f914cc215c7cbd88ffbb49f55e0cacf4337eb6bfaa643309edad2099  docs/qa/KAN-929/message-to-reality-checker.md
+510cd6888c7278cd34eb241c796fd5d2d555f575b21e7274132a8248c2e0b28c  docs/qa/KAN-929/message-to-reality-checker.md
 14106d2c67a761cb604a4e3c7f30b96308850e1fdcff4aded4dbd8d6e4f3393f  docs/qa/KAN-929/screenshots/01-cycles-light-desktop.png
 0584086580ec25beeff728d0fba279d6357ced4adab98f89c2a1c75e528befc9  docs/qa/KAN-929/screenshots/02-cycles-dark-desktop.png
 67a0f88287da1db7410fa18b3a5ed17ffb42c5278e40fdfa9c7a08b13fa368c6  docs/qa/KAN-929/screenshots/03-modules-light-desktop.png
@@ -19,7 +19,7 @@ c507bb6f1b6ef5f8f9b7abf6a46fa106bdcd2d49ca0703c112dac8e41d8b89fb  docs/qa/KAN-92
 7bf1cec6014ab46a40a5046497bb9cac1cefcb8aed1f6fb68e4ff37eb75299c4  docs/qa/KAN-929/screenshots/13-modules-light-tablet-768.png
 12a1e86f28d6c313b34ab3b29f39ec51b940aae3dbcbbef4d89ae2b98656bcb8  docs/qa/KAN-929/screenshots/14-modules-dark-tablet-768.png
 cb6bb4fd7ff3f958196a5392827e163c130ad6111a06173bf04e53414eb9005e  docs/qa/KAN-929/screenshots/15-cycles-mobile-390-disabled-create.png
-98645fa3d9d4218d29e8fb5e556ba7510ab0b5cb5abb051193c592aac8047624  docs/qa/KAN-929/ui-specialist-review.md
+30f18006b8657fb5d22aaeda7d11daefc99eed7f7f265769e81ac91667370fb3  docs/qa/KAN-929/ui-specialist-review.md
 e5e98cf81ccf1f3280c4302492a1a3b617156f376c202dc1074a46479804da3a  docs/qa/KAN-929/unit-test-results.txt
 4e9b7194dfa9462508118c6c9a67264846096af15ea80c4fbacaaf10f4da5abc  kanban/web/src/app/AppShell.css
 704aafa2a984c603d79f639c35dfc9d53a4340fa908017b5fc72d418e31db614  kanban/web/src/app/routes.tsx
