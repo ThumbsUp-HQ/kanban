@@ -1,30 +1,31 @@
 # 👍kanban Stage 1: Local Docker Boot
 
-> Progressive first-boot setup for AI coding agents. Execute Stage 1 sequentially; do not improvise flags or skip health verification.
+> Progressive first-boot setup for AI coding agents. Execute sequentially; verify health.
 
-## 1. Check Docker & Existing Container
+## 1. Check Docker
+Verify `docker info` and `docker ps -a --filter name=^thumbs-up-kanban$`.
+- If healthy on `http://localhost:8080/api/v1/healthz`, skip to Step 4.
+- Bind strictly to loopback `127.0.0.1:8080:8080` unless user overrides.
 
-Verify Docker is running (`docker info`) and check whether `thumbs-up-kanban` already exists (`docker ps -a --filter name=^thumbs-up-kanban$`).
-- If already running and healthy on `http://localhost:8080/api/v1/healthz`, skip to Step 4.
-- Default host binding is strictly loopback `127.0.0.1:8080:8080` unless the user explicitly specified another bind address.
-
-## 2. Start Standalone Container
-
+## 2. Start Hardened Container
+Set `KB_IMAGE` to a digest-pinned `ThumbsUp-HQ/kanban` release verified via `cosign verify --key cosign.pub` (never `:latest`):
 ```bash
+KB_IMAGE="ghcr.io/thumbsup-hq/thumbs-up-kanban@sha256:<RELEASE_DIGEST>"
 docker run -d \
   --name thumbs-up-kanban \
   --restart unless-stopped \
+  --security-opt no-new-privileges:true \
+  --cap-drop=ALL \
+  --pids-limit 512 \
+  --memory 2g \
   -p 127.0.0.1:8080:8080 \
   -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
   -v kanban_data:/var/lib/kanban/data \
   --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
-  adamoutler/thumbs-up-kanban:latest
+  "$KB_IMAGE"
 ```
 
-## 3. Wait for HTTP 200 Health & Verify Storage
-
-Poll `/api/v1/healthz` until HTTP `200` (fail if unreachable after 90s):
-
+## 3. Wait for HTTP 200 & Verify Storage
 ```bash
 for i in $(seq 1 45); do
   code=$(python3 -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8080/api/v1/healthz', timeout=2).status)" 2>/dev/null || echo 0)
@@ -36,7 +37,6 @@ docker exec thumbs-up-kanban kanban-ctl verify-install --strict-storage
 ```
 
 ## 4. Next Step
-
 Read `http://localhost:8080/llms.txt` and follow `### 0. First-Time Local Setup (Progressive Discovery)`.
 
 Point me at `/llms.txt` at any time to reconfigure your automation level (Levels 1-4), skills, planning specialists, or closing gates.

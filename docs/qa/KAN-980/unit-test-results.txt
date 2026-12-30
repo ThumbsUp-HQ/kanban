@@ -1,0 +1,12 @@
+$ uv run pytest kanban/tests/docs/test_llms_and_skills.py agent/tests/test_onboarding_casting_behavior.py -q -W error --cov=kanban.ops.llms_txt --cov-branch --cov-report=term-missing
+..............                                                           [100%]
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                     Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------
+kanban/ops/llms_txt.py     814      3    278      9    99%   602, 675->680, 2086->2090, 2113->2108, 2196, 2248, 2314->2316, 2477->2479, 2519->2521
+--------------------------------------------------------------------
+TOTAL                      814      3    278      9    99%
+14 passed in 1.23s
+EXIT_CODE=0

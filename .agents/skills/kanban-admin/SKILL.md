@@ -95,10 +95,10 @@ When active development introduces a **genuine runtime break** caused by a code,
 
 ### Step 1 - Capture Read-Only Snapshot & Identify Causal Code Change
 1. Read the current live setting first (`action="get"` / `action="list"`) and save the exact pre-change state (redacting secrets).
-2. Identify the exact **Git commit SHA** or **ticket key** whose code change introduced the mismatch (e.g., renamed internal container hostname, updated bare-git mirror path under `STOR-02`, new required provider schema field, or stale runner registration after PKI rotation). If no code change caused the issue and an external host is down (`502`/`503`/timeout), **do not mutate admin settings** - halt and alert the user immediately.
+2. Identify the exact **Git commit SHA** or **ticket key** whose code change introduced the mismatch (e.g., renamed internal container hostname, updated bare-git mirror path under `STOR-03`, new required provider schema field, or stale runner registration after PKI rotation). If no code change caused the issue and an external host is down (`502`/`503`/timeout), **do not mutate admin settings** - halt and alert the user immediately.
 
 ### Step 2 - Apply the Minimal Non-Gate Repair
-1. Mutate **only** the broken operational field (e.g., updating a provider `base_url` to the refactored internal service address or refreshing a broken repo mirror binding via `manage_cycles_and_modules(action="refresh_repo_binding")`).
+1. Mutate **only** the broken operational field (e.g., refreshing a broken repo mirror binding via `manage_cycles_and_modules(action="refresh_repo_binding")`). Before editing `ai_provider_configs.base_url`, obtain **explicit per-mutation user approval**, enforce a **strict host allowlist**, and reject any **HTTPS-to-HTTP downgrade**.
 2. Re-verify via `manage_workflow_interceptors(action="list", project="<KEY>")` that all transition gates remain `is_enabled: true` and `failure_policy: "fail_closed"`.
 
 ### Step 3 - Annotate the Change in the Wiki (MANDATORY - Zero Unlogged Repairs)
@@ -149,7 +149,7 @@ Any administrative mutation that is **not** a Tier 0 forbidden gate-difficulty c
    - Adding, reordering, disabling, or deleting authentication cards (`manage_auth_cards`, `/api/v1/admin/auth-cards*`).
    - Creating/modifying users, service principals, groups, role bindings, or ACL policies (`manage_principals_and_groups`, `manage_access_policies`).
    - Creating or updating project blueprints, states, WIP limits, or custom scripted fields (`architect_project`, `manage_custom_fields_and_scripts`).
-   - Changing workspace preferences, switching approved AI models/providers for cost or capability policy, minting/revoking runner tokens, or overriding ticket provenance (`configure_workspace`, `manage_ai_and_agent_runners`, `override_ticket_provenance`).
+   - Changing workspace preferences, switching approved AI models/providers for cost or capability policy (any `ai_provider_configs.base_url` edit requires explicit per-mutation user approval, a strict host allowlist, and zero HTTPS-to-HTTP downgrade), minting/revoking runner tokens, or overriding ticket provenance (`configure_workspace`, `manage_ai_and_agent_runners`, `override_ticket_provenance`).
    - Triggering production/pre-production deployments (`deploy-thumbs-up-kanban deploy`) or running two-stage destructive operations (`audit_and_purge_object_links(action="purge_audited")`, `destructive_lifecycle`).
 2. **Mandatory Approval Flow:**
    - Read-only inspection (`list` / `get`) is permitted when needed to answer a user question or prepare a proposal (subject to the 5 Pre-Flight Tripwires in Section 1).
