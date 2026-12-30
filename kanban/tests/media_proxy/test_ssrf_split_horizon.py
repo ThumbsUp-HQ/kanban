@@ -30,6 +30,8 @@ from kanban.media_proxy.ssrf import (
 from kanban.media_proxy.ssrf import (
     _is_valid_allowlist_hostname,
     is_allowed_split_horizon_ip,
+    is_allowlisted_target_allowed,
+    is_media_host_allowlisted,
     normalize_allowed_hosts,
     resolve_and_select_pinned_ip,
 )
@@ -100,6 +102,12 @@ _METADATA_AND_LOCAL_NAT64_IPS: tuple[str, ...] = (
     "64:ff9b::a9fe:aa02",
     "64:ff9b::6464:64c8",
     "64:ff9b::a83f:8110",
+    # 6to4 (2002::/16) metadata variants
+    "2002:a9fe:a9fe::1",
+    "2002:a83f:8110::1",
+    # Teredo (2001:0000::/32) server and client=169.254.169.254 (~0xa9fea9fe=0x56015601)
+    "2001:0000:a9fe:a9fe:0000:0000:a2b3:c4d5",
+    "2001:0000:4136:e378:8000:63bf:5601:5601",
 )
 
 
@@ -181,9 +189,18 @@ def test_strict_allowlist_hostname_validation() -> None:
         "*.example.com",  # wildcard
         "192.168.1.10",  # IPv4 literal
         "::1",  # IPv6 literal
+        "0177.0.0.1",  # octal/numeric-TLD IPv4 trick
+        "127.1",  # short numeric IPv4 trick
+        "0x7f000001",  # single-label hex IPv4 trick
     )
     for host in invalid_hosts:
         assert _is_valid_allowlist_hostname(host) is False, f"Should reject {host!r}"
+
+    # Multi-dot and numeric-TLD rejected directly by is_media_host_allowlisted / target check
+    allowed_set = frozenset({"git.internal.local"})
+    for bad in ("git.internal.local..", "0177.0.0.1", "0x7f000001", "git..internal.local"):
+        assert is_media_host_allowlisted(bad, allowed_hosts=allowed_set) is False
+        assert is_allowlisted_target_allowed(bad, 443, allowed_hosts=allowed_set) is False
 
     normalized = normalize_allowed_hosts(
         "git.internal.local., git..bad, -lead.local, tail-.local, ex\u00e4mple.com, "
@@ -346,6 +363,39 @@ async def test_generic_client_safe_errors_and_sanitized_logs(
         assert "host.example.com" not in str(exc_gai.value.detail)
 
     # Verify CRLF injection characters were sanitized out of server logs.
+    for rec in caplog.records:
+        assert "\r" not in rec.message
+        assert "\n" not in rec.message
+
+
+@pytest.mark.asyncio
+async def test_tunnel_ip_blocks_and_415_content_type_not_reflected(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Block 6to4/Teredo private endpoints and avoid reflecting raw 415 Content-Type."""
+    for tunnel_ip in ("2002:0a00:0001::1", "2002:7f00:0001::1"):
+        assert is_public_global_ip(tunnel_ip) is False
+        assert is_allowed_split_horizon_ip(tunnel_ip) is False
+
+    xss_ct_resp = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Type: text/html; x=<script>alert(1)</script>\r\n"
+        b"Content-Length: 4\r\n\r\ntest"
+    )
+    client_415 = PinnedTlsMediaClient(transport=_RawResponseTransport(xss_ct_resp))
+    with (
+        caplog.at_level(logging.WARNING),
+        pytest.raises(ProblemException) as exc_415,
+    ):
+        await client_415.fetch_media(
+            ipaddress.ip_address("93.184.216.34"),
+            "cdn.example.com",
+            "/evil.png",
+        )
+    assert exc_415.value.status == 415
+    assert exc_415.value.code == "MEDIA_TYPE_DISALLOWED"
+    assert "<script>" not in str(exc_415.value.detail)
+    assert "text/html" not in str(exc_415.value.detail)
     for rec in caplog.records:
         assert "\r" not in rec.message
         assert "\n" not in rec.message

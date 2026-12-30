@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import time
+from typing import Literal
 from unittest.mock import patch
 
 import pytest
@@ -15,6 +16,7 @@ from kanban.content.hidden_dom import (
     prune_hidden_dom,
 )
 from kanban.content.normalize import (
+    _make_unique_sentinel,
     _process_markdown_segment,
     _restore_sentinels,
     normalize_inspect,
@@ -114,10 +116,85 @@ def test_strip_invisible_html_entities_behaviors() -> None:
     assert zw_p == 0
     assert ctrl_p == 0
 
-    # Rejects numeric lone surrogates (hex and decimal)
-    for bad in ("&#xD800;", "&#xdfff;", "&#55296;", "&#57343;"):
+    # Rejects numeric lone surrogates (hex, decimal, leading-zero padded, semicolonless)
+    for bad in ("&#xD800;", "&#xdfff;", "&#55296;", "&#57343;", "&#x00000d800;", "&#xD800"):
         with pytest.raises(ContentNormalizeError) as exc:
             strip_invisible_html_entities(f"prefix {bad} suffix")
+        assert exc.value.code == "INVALID_UTF8_SURROGATE"
+
+    # Leading-zero padded (>8 hex / >10 dec), zero NUL, and semicolon-less named/numeric refs
+    padded = "A&#x00000202e;B&#00000008238;C&#00000000000;D&#x0000;E&#x202e G&shy H"
+    padded_out, padded_zw, padded_ctrl = strip_invisible_html_entities(padded)
+    assert padded_out == "ABCDE G H"
+    assert padded_zw == 4
+    assert padded_ctrl == 2
+    # Huge significant digit counts clamp safely without crashing or huge int conversion
+    huge = "&#x" + ("1" * 30) + ";&#" + ("9" * 30) + ";"
+    huge_out, huge_zw, huge_ctrl = strip_invisible_html_entities(huge)
+    assert huge_out == huge
+    assert huge_zw == 0
+    assert huge_ctrl == 0
+
+
+def test_script_synthesis_sentinel_forgery_and_quoted_css_comment_blocked() -> None:
+    """Prevent entity-decoded <script> synthesis, sentinel forgery, and quoted /* CSS bypass."""
+    for payload in (
+        "<&#8203;script>alert(1)<&#8203;/script>",
+        "<span>x</span> <&#8203;script>alert(1)<&#8203;/script>",
+        "<\u200bscript>alert(1)</script>",
+    ):
+        for mode in ("markdown", "html"):
+            out = normalize_to_markdown(payload, mode=mode)
+            assert "<script" not in out.lower()
+            assert "alert(1)" not in out
+
+    # Entity-encoded sentinel collision forces a distinct sentinel token
+    assert _make_unique_sentinel("&#95;&#95;KBCODESPAN__0X", "KBCODESPAN") != "__KBCODESPAN__"
+
+    # Attribute entity-decoded invisible chars cannot evade hidden-DOM display:none pruning
+    for html_case in (
+        f'<span style="display&#x200b;:none">{CANARY}</span>Visible',
+        f"<span style=\"font-family: '/*'; display: none\">{CANARY}</span>Visible",
+        f"<span style='font-family: \"/*\"; display: none'>{CANARY}</span>Visible",
+        f"<span style=\"font-family: '\\'/*'; display: none\">{CANARY}</span>Visible",
+    ):
+        pruned, records = prune_hidden_dom(html_case)
+        assert CANARY not in pruned, f"Canary leaked for {html_case}"
+        assert "Visible" in pruned
+        assert len(records) >= 1
+
+    # Outside-quote backslash escape and normal CSS comment remain handled
+    assert _strip_css_comments(r"a\/\*b") == r"a\/\*b"
+    assert _strip_css_comments("a/*c*/b") == "a b"
+
+
+def test_markdown_code_spans_and_fences_preserve_literal_entities_while_summary_strips() -> None:
+    """Code spans/fences keep literal entity docs while <summary> HTML strips them."""
+    md_doc = (
+        "Documenting `&#x200b;` and `&#xD800;` inline.\n\n"
+        "```html\n"
+        "<p>&#x202e;&#xD800;&#00000000000;</p>\n"
+        "```\n\n"
+        "<details><summary>Open&#x00000202e;Here</summary>\n"
+        "<summary>Sub&#x200b;Title</summary>\n"
+        "</details>\n"
+    )
+    report = normalize_inspect(md_doc, mode="markdown")
+    assert "`&#x200b;`" in report.output_markdown
+    assert "`&#xD800;`" in report.output_markdown
+    assert "<p>&#x202e;&#xD800;&#00000000000;</p>" in report.output_markdown
+    assert "OpenHere" in report.output_markdown
+    assert "SubTitle" in report.output_markdown
+    assert report.zero_width_stripped >= 2
+
+    # Semicolonless lone surrogate inside HTML tag and <summary> MUST raise
+    surrogate_cases: tuple[tuple[str, Literal["html", "markdown"]], ...] = (
+        ("<p>&#xD800</p>", "html"),
+        ("<details><summary>&#xD800</summary></details>", "markdown"),
+    )
+    for payload, mode in surrogate_cases:
+        with pytest.raises(ContentNormalizeError) as exc:
+            normalize_inspect(payload, mode=mode)
         assert exc.value.code == "INVALID_UTF8_SURROGATE"
 
 

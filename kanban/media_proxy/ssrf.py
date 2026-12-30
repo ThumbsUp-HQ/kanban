@@ -51,6 +51,7 @@ _MIN_TCP_PORT = 1
 _MAX_TCP_PORT = 65535
 _MAX_HOSTNAME_LENGTH = 253
 _ASCII_LDH_LABEL_RE = re.compile(r"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
+_HEX_SINGLE_LABEL_RE = re.compile(r"^0x[0-9a-f]+$", re.IGNORECASE)
 _STANDARD_WEB_PORTS = frozenset({80, 443})
 _HTTP_DEFAULT_PORT = 80
 _HTTPS_DEFAULT_PORT = 443
@@ -90,7 +91,12 @@ def _is_valid_allowlist_hostname(host: str) -> bool:
         return False
     if _is_ip_literal(host):
         return False
-    return all(_ASCII_LDH_LABEL_RE.fullmatch(label) for label in host.split("."))
+    labels = host.split(".")
+    if labels[-1].isdigit():
+        return False
+    if len(labels) == 1 and _HEX_SINGLE_LABEL_RE.fullmatch(labels[0]):
+        return False
+    return all(_ASCII_LDH_LABEL_RE.fullmatch(label) for label in labels)
 
 
 def _normalize_single_allowlist_entry(raw_item: str) -> str | None:
@@ -164,8 +170,8 @@ def is_media_host_allowlisted(
     """Return True iff host matches an allowlisted host or host:port entry."""
     if not host:
         return False
-    candidate = host.strip().lower().rstrip(".")
-    if not candidate or "*" in candidate or _is_ip_literal(candidate):
+    candidate = host.strip().lower().removesuffix(".")
+    if not _is_valid_allowlist_hostname(candidate):
         return False
     active = allowed_hosts if allowed_hosts is not None else get_media_proxy_allowed_hosts()
     if candidate in active:
@@ -184,8 +190,8 @@ def is_allowlisted_target_allowed(
     """Return True iff allowlisted host+port is permitted (80/443 or explicit host:port)."""
     if not host:
         return False
-    candidate = host.strip().lower().rstrip(".")
-    if not candidate or "*" in candidate or _is_ip_literal(candidate):
+    candidate = host.strip().lower().removesuffix(".")
+    if not _is_valid_allowlist_hostname(candidate):
         return False
     active = allowed_hosts if allowed_hosts is not None else get_media_proxy_allowed_hosts()
     default_port = _HTTPS_DEFAULT_PORT if scheme.lower() == "https" else _HTTP_DEFAULT_PORT
@@ -211,15 +217,20 @@ def is_allowed_split_horizon_ip(addr: str | IPv4Address | IPv6Address) -> bool:
     else:
         raw_ip = addr
 
-    ip = _unwrap_ip(raw_ip)
-    # Cloud metadata and RFC 8215 local-NAT64 ranges are never bypassed by allowlists.
-    if is_hard_denied_metadata_ip(ip):
+    # Cloud metadata and RFC 8215 local-NAT64 ranges (incl. 6to4/Teredo) are never allowlisted.
+    if is_hard_denied_metadata_ip(raw_ip):
         return False
 
-    if is_public_global_ip(ip):
+    if is_public_global_ip(raw_ip):
         return True
 
+    ip = _unwrap_ip(raw_ip)
     if ip.is_loopback or ip.is_unspecified or ip.is_link_local or ip.is_multicast:
+        return False
+
+    if isinstance(raw_ip, IPv6Address) and (
+        raw_ip.sixtofour is not None or raw_ip.teredo is not None
+    ):
         return False
 
     return any(ip in net for net in _SPLIT_HORIZON_INTERNAL_NETWORKS)

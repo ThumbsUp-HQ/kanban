@@ -105,9 +105,46 @@ def _unwrap_ip(ip: IPv4Address | IPv6Address) -> IPv4Address | IPv6Address:
     return ip
 
 
+def _iter_ip_candidates(ip: IPv4Address | IPv6Address) -> tuple[IPv4Address | IPv6Address, ...]:
+    """Return raw IP plus any IPv4-mapped, NAT64, 6to4, or Teredo embedded IPv4 addresses."""
+    candidates: list[IPv4Address | IPv6Address] = [ip]
+    if isinstance(ip, IPv6Address):
+        if ip.ipv4_mapped is not None:
+            candidates.append(ip.ipv4_mapped)
+        if ip in _NAT64_PREFIX:
+            candidates.append(ipaddress.IPv4Address(ip.packed[-4:]))
+        if ip.sixtofour is not None:
+            candidates.append(ip.sixtofour)
+        if ip.teredo is not None:
+            teredo_server, teredo_client = ip.teredo
+            candidates.append(teredo_server)
+            candidates.append(teredo_client)
+    return tuple(candidates)
+
+
 def is_hard_denied_metadata_ip(ip: IPv4Address | IPv6Address) -> bool:
-    """Return True if unwrapped IP belongs to HARD_DENIED_METADATA_NETWORKS."""
-    return any(ip in net for net in HARD_DENIED_METADATA_NETWORKS)
+    """Return True if IP or any mapped/NAT64/6to4/Teredo endpoint hits metadata deny ranges."""
+    return any(
+        candidate in net
+        for candidate in _iter_ip_candidates(ip)
+        for net in HARD_DENIED_METADATA_NETWORKS
+    )
+
+
+def _is_single_ip_public_global(ip: IPv4Address | IPv6Address) -> bool:
+    """Return True if a single unwrapped IPv4/IPv6 address is publicly routable global."""
+    if not ip.is_global:
+        return False
+    if (
+        ip.is_loopback
+        or ip.is_private
+        or ip.is_link_local
+        or ip.is_unspecified
+        or ip.is_multicast
+        or ip.is_reserved
+    ):
+        return False
+    return not any(ip in net for net in _BLOCKED_NETWORKS)
 
 
 def is_public_global_ip(addr: str | IPv4Address | IPv6Address) -> bool:
@@ -115,7 +152,7 @@ def is_public_global_ip(addr: str | IPv4Address | IPv6Address) -> bool:
 
     Rejects cloud metadata / local NAT64 ranges, loopback, RFC 1918 private,
     link-local/metadata, CGNAT, IPv6 ULA, multicast, broadcast, documentation,
-    and unwrapped IPv4-mapped or NAT64 addresses.
+    and unwrapped IPv4-mapped, NAT64, 6to4, or Teredo embedded IPv4 addresses.
     """
     if isinstance(addr, str):
         cleaned = addr.strip().strip("[]")
@@ -126,25 +163,14 @@ def is_public_global_ip(addr: str | IPv4Address | IPv6Address) -> bool:
     else:
         raw_ip = addr
 
-    ip = _unwrap_ip(raw_ip)
-
-    if is_hard_denied_metadata_ip(ip):
+    if is_hard_denied_metadata_ip(raw_ip):
         return False
 
-    if not ip.is_global:
-        return False
-
-    if (
-        ip.is_loopback
-        or ip.is_private
-        or ip.is_link_local
-        or ip.is_unspecified
-        or ip.is_multicast
-        or ip.is_reserved
-    ):
-        return False
-
-    return not any(ip in net for net in _BLOCKED_NETWORKS)
+    candidates = _iter_ip_candidates(raw_ip)
+    if len(candidates) > 1:
+        # Check every embedded IPv4 candidate (mapped, NAT64, 6to4, Teredo server+client).
+        return all(_is_single_ip_public_global(candidate) for candidate in candidates[1:])
+    return _is_single_ip_public_global(raw_ip)
 
 
 class AsyncHostResolver(Protocol):

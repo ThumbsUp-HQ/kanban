@@ -14,7 +14,10 @@ import re
 from html.parser import HTMLParser
 from typing import Any
 
-from kanban.content.unicode_guard import ContentNormalizeError
+from kanban.content.unicode_guard import (
+    ContentNormalizeError,
+    strip_invisible_and_control_chars,
+)
 
 VOID_TAGS: frozenset[str] = frozenset(
     {
@@ -135,28 +138,56 @@ def _decode_css_hex_match(match: re.Match[str]) -> str:
     return "\ufffd"
 
 
-def _strip_css_comments(css: str) -> str:
-    """Strip CSS comments via single-pass non-regex scan.
+def _copy_css_quoted_token(css: str, start: int, out: list[str]) -> int:
+    """Copy a single- or double-quoted CSS string starting at start, honoring escapes."""
+    quote = css[start]
+    n = len(css)
+    out.append(quote)
+    i = start + 1
+    while i < n:
+        ch = css[i]
+        out.append(ch)
+        if ch == "\\" and i + 1 < n:
+            out.append(css[i + 1])
+            i += 2
+            continue
+        i += 1
+        if ch == quote:
+            break
+    return i
 
-    Unclosed ``/*`` comments are stripped fail-closed to EOF to prevent
-    ``/*/**/`` comment-opener reconstruction bypasses.
+
+def _strip_css_comments(css: str) -> str:
+    """Strip CSS comments via single-pass lexical scan tracking quotes and escapes.
+
+    ``/*`` only opens a comment outside single- or double-quoted CSS strings,
+    preventing ``font-family: '/*'; display: none`` from swallowing declarations.
+    Unclosed comments outside quotes are stripped fail-closed to EOF.
     """
     if "/*" not in css:
         return css
     out: list[str] = []
-    idx = 0
-    while True:
-        start = css.find("/*", idx)
-        if start == -1:
-            out.append(css[idx:])
-            break
-        out.append(css[idx:start])
-        out.append(" ")
-        end = css.find("*/", start + 2)
-        if end == -1:
-            # Unclosed comment: discard fail-closed to EOF.
-            break
-        idx = end + 2
+    n = len(css)
+    i = 0
+    while i < n:
+        ch = css[i]
+        if ch in ("'", '"'):
+            i = _copy_css_quoted_token(css, i, out)
+            continue
+        if ch == "\\" and i + 1 < n:
+            out.append(ch)
+            out.append(css[i + 1])
+            i += 2
+            continue
+        if ch == "/" and i + 1 < n and css[i + 1] == "*":
+            out.append(" ")
+            end = css.find("*/", i + 2)
+            if end == -1:
+                break
+            i = end + 2
+            continue
+        out.append(ch)
+        i += 1
     return "".join(out)
 
 
@@ -289,7 +320,9 @@ class HiddenDomTreeBuilder(HTMLParser):
         for k, v in attrs:
             lk = k.lower()
             if lk not in attr_dict:
-                attr_dict[lk] = html.unescape(v or "")
+                unescaped_attr = html.unescape(v or "")
+                cleaned_attr, _, _ = strip_invisible_and_control_chars(unescaped_attr)
+                attr_dict[lk] = cleaned_attr
         is_void = t in VOID_TAGS
         self.check_limits(additional_depth=0 if is_void else 1)
 

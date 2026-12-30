@@ -115,8 +115,11 @@ def strip_invisible_and_control_chars(
 
 
 _HTML_ENTITY_RE = re.compile(
-    r"&(?:#[xX]([0-9a-fA-F]{1,8})|#([0-9]{1,10})|([a-zA-Z][a-zA-Z0-9]{1,31}));"
+    r"&(?:#[xX](0*[0-9a-fA-F]+)|#(0*[0-9]+)|([a-zA-Z][a-zA-Z0-9]{1,31}))(;?)"
 )
+_HEX_MAX_SIGNIFICANT_DIGITS = 8
+_DEC_MAX_SIGNIFICANT_DIGITS = 10
+_OUT_OF_RANGE_CP = 0x110000
 
 
 def _classify_decoded_entity(decoded: str) -> tuple[bool, int, int]:
@@ -136,11 +139,28 @@ def _classify_decoded_entity(decoded: str) -> tuple[bool, int, int]:
     return True, local_zw, local_ctrl
 
 
+def _parse_bounded_codepoint(raw_digits: str, *, base: int, max_sig_digits: int) -> int:
+    """Parse numeric entity digits without unbounded integer conversion."""
+    sig = raw_digits.lstrip("0")
+    if not sig:
+        return 0
+    if len(sig) > max_sig_digits:
+        return _OUT_OF_RANGE_CP
+    return int(sig, base)
+
+
 def _replace_numeric_entity(
     hex_digits: str | None, dec_digits: str | None
 ) -> tuple[bool, int, int]:
     """Evaluate a numeric charref; raise on lone surrogate, return (strip, zw, ctrl)."""
-    cp = int(hex_digits, 16) if hex_digits is not None else int(dec_digits or "0", 10)
+    if hex_digits is not None:
+        cp = _parse_bounded_codepoint(
+            hex_digits, base=16, max_sig_digits=_HEX_MAX_SIGNIFICANT_DIGITS
+        )
+    else:
+        cp = _parse_bounded_codepoint(
+            dec_digits or "0", base=10, max_sig_digits=_DEC_MAX_SIGNIFICANT_DIGITS
+        )
     if SURROGATE_MIN <= cp <= SURROGATE_MAX:
         surr_code = "INVALID_UTF8_SURROGATE"
         raise ContentNormalizeError(surr_code)

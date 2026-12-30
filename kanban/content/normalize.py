@@ -303,6 +303,7 @@ def _normalize_plain(text: str, max_input_bytes: int) -> tuple[str, int, int, in
     clean_str, zw_count, ctrl_count = strip_invisible_and_control_chars(
         text, max_input_bytes=max_input_bytes
     )
+    clean_str, zw_ent, ctrl_ent = strip_invisible_html_entities(clean_str)
     pruned_str, pruned_records = prune_hidden_dom(clean_str)
     hidden_count = len(pruned_records)
     reasons = [r["reason"] for r in pruned_records]
@@ -312,7 +313,14 @@ def _normalize_plain(text: str, max_input_bytes: int) -> tuple[str, int, int, in
         unescaped, max_input_bytes=max_input_bytes
     )
     single_line = re.sub(r"\s+", " ", clean_again).strip()
-    return single_line, zw_count + zw2, ctrl_count + ctrl2, hidden_count, reasons, 0
+    return (
+        single_line,
+        zw_count + zw_ent + zw2,
+        ctrl_count + ctrl_ent + ctrl2,
+        hidden_count,
+        reasons,
+        0,
+    )
 
 
 def _normalize_html_content(
@@ -321,11 +329,10 @@ def _normalize_html_content(
     max_input_bytes: int = DEFAULT_MAX_INPUT_BYTES,
 ) -> tuple[str, int, list[str], int, int, int]:
     """Process HTML content through Step A pruner, IDE check, nh3, and GFM serialization."""
+    clean_text, zw_ent, ctrl_ent = strip_invisible_html_entities(clean_text)
     pruned_html, pruned_records = prune_hidden_dom(clean_text)
     hidden_count = len(pruned_records)
     reasons = [r["reason"] for r in pruned_records]
-
-    pruned_html, zw_ent, ctrl_ent = strip_invisible_html_entities(pruned_html)
 
     is_ide, fenced_code = _detect_and_bypass_ide_wrapper(pruned_html)
     if is_ide:
@@ -358,10 +365,11 @@ def _normalize_html_content(
 
 
 def _make_unique_sentinel(text: str, prefix: str) -> str:
-    """Return a deterministic alphanumeric token guaranteed not to appear in text."""
+    """Return a deterministic token absent from both raw text and entity-decoded text."""
+    decoded = html.unescape(text)
     candidate = f"__{prefix}__"
     idx = 0
-    while candidate in text:
+    while candidate in text or candidate in decoded:
         idx += 1
         candidate = f"__{prefix}_{idx}__"
     return candidate
@@ -511,6 +519,14 @@ def _process_markdown_segment(
     zw_extra = 0
     ctrl_extra = 0
     text = segment
+    # Strip entity-encoded invisibles/surrogates BEFORE tag detection so payloads like
+    # <&#8203;script> cannot bypass HTML_TAG_START_RE and synthesize raw <script> tags.
+    text, zw_ent0, ctrl_ent0 = strip_invisible_html_entities(text)
+    text, zw_pre0, ctrl_pre0 = strip_invisible_and_control_chars(
+        text, max_input_bytes=max_input_bytes
+    )
+    zw_extra += zw_ent0 + zw_pre0
+    ctrl_extra += ctrl_ent0 + ctrl_pre0
 
     if "<" in text:
         autolinks: list[str] = []
@@ -533,6 +549,12 @@ def _process_markdown_segment(
                 hidden_count += len(records)
                 reasons.extend(r["reason"] for r in records)
                 cleaned = nh3_clean_html(pruned)
+                cleaned, zw_loop_ent, ctrl_loop_ent = strip_invisible_html_entities(cleaned)
+                cleaned, zw_loop, ctrl_loop = strip_invisible_and_control_chars(
+                    cleaned, max_input_bytes=max_input_bytes
+                )
+                zw_extra += zw_loop_ent + zw_loop
+                ctrl_extra += ctrl_loop_ent + ctrl_loop
                 has_reformed = bool(reformed_tag_re.search(cleaned))
                 current = cleaned.replace(lt_token, "<").replace(gt_token, ">")
                 if not has_reformed:
@@ -543,16 +565,15 @@ def _process_markdown_segment(
                 hidden_count += len(fallback_records)
                 reasons.extend(r["reason"] for r in fallback_records)
                 current = nh3_clean_html(pruned_fallback)
+                current, zw_fb_ent, ctrl_fb_ent = strip_invisible_html_entities(current)
+                current, zw_fb, ctrl_fb = strip_invisible_and_control_chars(
+                    current, max_input_bytes=max_input_bytes
+                )
+                zw_extra += zw_fb_ent + zw_fb
+                ctrl_extra += ctrl_fb_ent + ctrl_fb
 
             current = _restore_sentinels(current, autolink_prefix, autolinks)
             text = current
-
-    text, zw_ent, ctrl_ent = strip_invisible_html_entities(text)
-    text, zw_post, ctrl_post = strip_invisible_and_control_chars(
-        text, max_input_bytes=max_input_bytes
-    )
-    zw_extra += zw_ent + zw_post
-    ctrl_extra += ctrl_ent + ctrl_post
 
     disarmed_text, disarmed_count = disarm_dangerous_markdown_links(text)
     return disarmed_text, hidden_count, reasons, disarmed_count, zw_extra, ctrl_extra
@@ -692,7 +713,11 @@ def _open_details_line(
         pruned_sum, sum_records = prune_hidden_dom(raw_summary)
         state.total_hidden += len(sum_records)
         total_reasons.extend(r["reason"] for r in sum_records)
+        pruned_sum, zw_ent, ctrl_ent = strip_invisible_html_entities(pruned_sum)
         cleaned_sum = nh3_clean_html(pruned_sum)
+        cleaned_sum, zw_post, ctrl_post = strip_invisible_and_control_chars(cleaned_sum)
+        state.total_zw_extra += zw_ent + zw_post
+        state.total_ctrl_extra += ctrl_ent + ctrl_post
     out_lines.append(f"{sanitized_open}{cleaned_sum}" if cleaned_sum else sanitized_open)
 
 
@@ -727,7 +752,11 @@ def _try_handle_details_line(
         pruned_summary, sum_records = prune_hidden_dom(stripped)
         state.total_hidden += len(sum_records)
         total_reasons.extend(r["reason"] for r in sum_records)
+        pruned_summary, zw_ent, ctrl_ent = strip_invisible_html_entities(pruned_summary)
         cleaned_summary = nh3_clean_html(pruned_summary)
+        cleaned_summary, zw_post, ctrl_post = strip_invisible_and_control_chars(cleaned_summary)
+        state.total_zw_extra += zw_ent + zw_post
+        state.total_ctrl_extra += ctrl_ent + ctrl_post
         if cleaned_summary:
             out_lines.append(cleaned_summary)
         return True
@@ -803,9 +832,8 @@ def _normalize_markdown_content(
         block_lines, state, out_lines, total_reasons, max_input_bytes=max_input_bytes
     )
     assembled = "\n".join(out_lines)
-    clean_assembled, zw_ent, ctrl_ent = strip_invisible_html_entities(assembled)
     clean_assembled, zw_post, ctrl_post = strip_invisible_and_control_chars(
-        clean_assembled, max_input_bytes=max_input_bytes
+        assembled, max_input_bytes=max_input_bytes
     )
     normalized = re.sub(r"\n{3,}", "\n\n", clean_assembled).strip()
     return (
@@ -813,8 +841,8 @@ def _normalize_markdown_content(
         state.total_hidden,
         total_reasons,
         state.total_disarmed,
-        state.total_zw_extra + zw_ent + zw_post,
-        state.total_ctrl_extra + ctrl_ent + ctrl_post,
+        state.total_zw_extra + zw_post,
+        state.total_ctrl_extra + ctrl_post,
     )
 
 

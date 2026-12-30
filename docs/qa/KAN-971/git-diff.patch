@@ -1,33 +1,73 @@
 diff --git a/kanban/content/hidden_dom.py b/kanban/content/hidden_dom.py
-index 188e999c3..af15583f7 100644
+index 188e999c3..2aed9df16 100644
 --- a/kanban/content/hidden_dom.py
 +++ b/kanban/content/hidden_dom.py
-@@ -135,10 +135,35 @@ def _decode_css_hex_match(match: re.Match[str]) -> str:
+@@ -14,7 +14,10 @@ import re
+ from html.parser import HTMLParser
+ from typing import Any
+ 
+-from kanban.content.unicode_guard import ContentNormalizeError
++from kanban.content.unicode_guard import (
++    ContentNormalizeError,
++    strip_invisible_and_control_chars,
++)
+ 
+ VOID_TAGS: frozenset[str] = frozenset(
+     {
+@@ -135,10 +138,63 @@ def _decode_css_hex_match(match: re.Match[str]) -> str:
      return "\ufffd"
  
  
-+def _strip_css_comments(css: str) -> str:
-+    """Strip CSS comments via single-pass non-regex scan.
++def _copy_css_quoted_token(css: str, start: int, out: list[str]) -> int:
++    """Copy a single- or double-quoted CSS string starting at start, honoring escapes."""
++    quote = css[start]
++    n = len(css)
++    out.append(quote)
++    i = start + 1
++    while i < n:
++        ch = css[i]
++        out.append(ch)
++        if ch == "\\" and i + 1 < n:
++            out.append(css[i + 1])
++            i += 2
++            continue
++        i += 1
++        if ch == quote:
++            break
++    return i
 +
-+    Unclosed ``/*`` comments are stripped fail-closed to EOF to prevent
-+    ``/*/**/`` comment-opener reconstruction bypasses.
++
++def _strip_css_comments(css: str) -> str:
++    """Strip CSS comments via single-pass lexical scan tracking quotes and escapes.
++
++    ``/*`` only opens a comment outside single- or double-quoted CSS strings,
++    preventing ``font-family: '/*'; display: none`` from swallowing declarations.
++    Unclosed comments outside quotes are stripped fail-closed to EOF.
 +    """
 +    if "/*" not in css:
 +        return css
 +    out: list[str] = []
-+    idx = 0
-+    while True:
-+        start = css.find("/*", idx)
-+        if start == -1:
-+            out.append(css[idx:])
-+            break
-+        out.append(css[idx:start])
-+        out.append(" ")
-+        end = css.find("*/", start + 2)
-+        if end == -1:
-+            # Unclosed comment: discard fail-closed to EOF.
-+            break
-+        idx = end + 2
++    n = len(css)
++    i = 0
++    while i < n:
++        ch = css[i]
++        if ch in ("'", '"'):
++            i = _copy_css_quoted_token(css, i, out)
++            continue
++        if ch == "\\" and i + 1 < n:
++            out.append(ch)
++            out.append(css[i + 1])
++            i += 2
++            continue
++        if ch == "/" and i + 1 < n and css[i + 1] == "*":
++            out.append(" ")
++            end = css.find("*/", i + 2)
++            if end == -1:
++                break
++            i = end + 2
++            continue
++        out.append(ch)
++        i += 1
 +    return "".join(out)
 +
 +
@@ -40,8 +80,19 @@ index 188e999c3..af15583f7 100644
      # 2. Decode hex escapes: \h{1,6}\s? safely bounded to valid Unicode scalar values
      css = re.sub(r"\\([0-9a-fA-F]{1,6})\s?", _decode_css_hex_match, css)
      # 3. Decode escaped punctuation and characters
+@@ -264,7 +320,9 @@ class HiddenDomTreeBuilder(HTMLParser):
+         for k, v in attrs:
+             lk = k.lower()
+             if lk not in attr_dict:
+-                attr_dict[lk] = html.unescape(v or "")
++                unescaped_attr = html.unescape(v or "")
++                cleaned_attr, _, _ = strip_invisible_and_control_chars(unescaped_attr)
++                attr_dict[lk] = cleaned_attr
+         is_void = t in VOID_TAGS
+         self.check_limits(additional_depth=0 if is_void else 1)
+ 
 diff --git a/kanban/content/normalize.py b/kanban/content/normalize.py
-index 96df8c050..0b552f4bc 100644
+index 96df8c050..ddd9ff1b2 100644
 --- a/kanban/content/normalize.py
 +++ b/kanban/content/normalize.py
 @@ -31,6 +31,7 @@ from kanban.content.unicode_guard import (
@@ -52,7 +103,28 @@ index 96df8c050..0b552f4bc 100644
  )
  
  __all__ = [
-@@ -316,20 +317,44 @@ def _normalize_plain(text: str, max_input_bytes: int) -> tuple[str, int, int, in
+@@ -302,6 +303,7 @@ def _normalize_plain(text: str, max_input_bytes: int) -> tuple[str, int, int, in
+     clean_str, zw_count, ctrl_count = strip_invisible_and_control_chars(
+         text, max_input_bytes=max_input_bytes
+     )
++    clean_str, zw_ent, ctrl_ent = strip_invisible_html_entities(clean_str)
+     pruned_str, pruned_records = prune_hidden_dom(clean_str)
+     hidden_count = len(pruned_records)
+     reasons = [r["reason"] for r in pruned_records]
+@@ -311,32 +313,63 @@ def _normalize_plain(text: str, max_input_bytes: int) -> tuple[str, int, int, in
+         unescaped, max_input_bytes=max_input_bytes
+     )
+     single_line = re.sub(r"\s+", " ", clean_again).strip()
+-    return single_line, zw_count + zw2, ctrl_count + ctrl2, hidden_count, reasons, 0
++    return (
++        single_line,
++        zw_count + zw_ent + zw2,
++        ctrl_count + ctrl_ent + ctrl2,
++        hidden_count,
++        reasons,
++        0,
++    )
+ 
  
  def _normalize_html_content(
      clean_text: str,
@@ -61,12 +133,11 @@ index 96df8c050..0b552f4bc 100644
 +    max_input_bytes: int = DEFAULT_MAX_INPUT_BYTES,
 +) -> tuple[str, int, list[str], int, int, int]:
      """Process HTML content through Step A pruner, IDE check, nh3, and GFM serialization."""
++    clean_text, zw_ent, ctrl_ent = strip_invisible_html_entities(clean_text)
      pruned_html, pruned_records = prune_hidden_dom(clean_text)
      hidden_count = len(pruned_records)
      reasons = [r["reason"] for r in pruned_records]
  
-+    pruned_html, zw_ent, ctrl_ent = strip_invisible_html_entities(pruned_html)
-+
      is_ide, fenced_code = _detect_and_bypass_ide_wrapper(pruned_html)
      if is_ide:
 -        disarmed_ide, ide_disarmed = disarm_dangerous_markdown_links(fenced_code)
@@ -102,7 +173,17 @@ index 96df8c050..0b552f4bc 100644
  
  
  def _make_unique_sentinel(text: str, prefix: str) -> str:
-@@ -462,12 +487,29 @@ def _mask_bare_angles(text: str, lt_token: str, gt_token: str) -> str:
+-    """Return a deterministic alphanumeric token guaranteed not to appear in text."""
++    """Return a deterministic token absent from both raw text and entity-decoded text."""
++    decoded = html.unescape(text)
+     candidate = f"__{prefix}__"
+     idx = 0
+-    while candidate in text:
++    while candidate in text or candidate in decoded:
+         idx += 1
+         candidate = f"__{prefix}_{idx}__"
+     return candidate
+@@ -462,13 +495,38 @@ def _mask_bare_angles(text: str, lt_token: str, gt_token: str) -> str:
      return "".join(out)
  
  
@@ -131,38 +212,58 @@ index 96df8c050..0b552f4bc 100644
 +    zw_extra = 0
 +    ctrl_extra = 0
      text = segment
++    # Strip entity-encoded invisibles/surrogates BEFORE tag detection so payloads like
++    # <&#8203;script> cannot bypass HTML_TAG_START_RE and synthesize raw <script> tags.
++    text, zw_ent0, ctrl_ent0 = strip_invisible_html_entities(text)
++    text, zw_pre0, ctrl_pre0 = strip_invisible_and_control_chars(
++        text, max_input_bytes=max_input_bytes
++    )
++    zw_extra += zw_ent0 + zw_pre0
++    ctrl_extra += ctrl_ent0 + ctrl_pre0
  
      if "<" in text:
-@@ -496,14 +538,24 @@ def _process_markdown_segment(
+         autolinks: list[str] = []
+@@ -491,19 +549,34 @@ def _process_markdown_segment(
+                 hidden_count += len(records)
+                 reasons.extend(r["reason"] for r in records)
+                 cleaned = nh3_clean_html(pruned)
++                cleaned, zw_loop_ent, ctrl_loop_ent = strip_invisible_html_entities(cleaned)
++                cleaned, zw_loop, ctrl_loop = strip_invisible_and_control_chars(
++                    cleaned, max_input_bytes=max_input_bytes
++                )
++                zw_extra += zw_loop_ent + zw_loop
++                ctrl_extra += ctrl_loop_ent + ctrl_loop
+                 has_reformed = bool(reformed_tag_re.search(cleaned))
+                 current = cleaned.replace(lt_token, "<").replace(gt_token, ">")
                  if not has_reformed:
                      break
              else:
 -                current = nh3_clean_html(current)
+-
+-            for idx, link in enumerate(autolinks):
+-                current = current.replace(f"{autolink_prefix}{idx}X", link)
 +                # Pass-5 fallback must NEVER skip prune_hidden_dom before nh3_clean_html.
 +                pruned_fallback, fallback_records = prune_hidden_dom(current)
 +                hidden_count += len(fallback_records)
 +                reasons.extend(r["reason"] for r in fallback_records)
 +                current = nh3_clean_html(pruned_fallback)
- 
--            for idx, link in enumerate(autolinks):
--                current = current.replace(f"{autolink_prefix}{idx}X", link)
++                current, zw_fb_ent, ctrl_fb_ent = strip_invisible_html_entities(current)
++                current, zw_fb, ctrl_fb = strip_invisible_and_control_chars(
++                    current, max_input_bytes=max_input_bytes
++                )
++                zw_extra += zw_fb_ent + zw_fb
++                ctrl_extra += ctrl_fb_ent + ctrl_fb
++
 +            current = _restore_sentinels(current, autolink_prefix, autolinks)
              text = current
  
-+    text, zw_ent, ctrl_ent = strip_invisible_html_entities(text)
-+    text, zw_post, ctrl_post = strip_invisible_and_control_chars(
-+        text, max_input_bytes=max_input_bytes
-+    )
-+    zw_extra += zw_ent + zw_post
-+    ctrl_extra += ctrl_ent + ctrl_post
-+
      disarmed_text, disarmed_count = disarm_dangerous_markdown_links(text)
 -    return disarmed_text, hidden_count, reasons, disarmed_count
 +    return disarmed_text, hidden_count, reasons, disarmed_count, zw_extra, ctrl_extra
  
  
  def _mask_inline_code_line(line: str, code_prefix: str, spans: list[str]) -> str:
-@@ -544,10 +596,14 @@ def _mask_inline_code_line(line: str, code_prefix: str, spans: list[str]) -> str
+@@ -544,10 +617,14 @@ def _mask_inline_code_line(line: str, code_prefix: str, spans: list[str]) -> str
      return "".join(out)
  
  
@@ -179,7 +280,7 @@ index 96df8c050..0b552f4bc 100644
  
      block_text = "\n".join(block_lines)
      code_prefix = _make_unique_sentinel(block_text, "KBCODESPAN")
-@@ -555,11 +611,12 @@ def _process_markdown_block(block_lines: list[str]) -> tuple[list[str], int, lis
+@@ -555,11 +632,12 @@ def _process_markdown_block(block_lines: list[str]) -> tuple[list[str], int, lis
      masked_lines = [_mask_inline_code_line(line, code_prefix, spans) for line in block_lines]
      masked_block = "\n".join(masked_lines)
  
@@ -196,7 +297,7 @@ index 96df8c050..0b552f4bc 100644
  
  
  def _sanitize_details_open_tag(raw_tag: str) -> str:
-@@ -607,6 +664,8 @@ class _MdNormState:
+@@ -607,6 +685,8 @@ class _MdNormState:
      pruned_details_depth: int = 0
      total_hidden: int = 0
      total_disarmed: int = 0
@@ -205,7 +306,31 @@ index 96df8c050..0b552f4bc 100644
  
  
  def _open_details_line(
-@@ -681,21 +740,29 @@ def _flush_markdown_block(
+@@ -633,7 +713,11 @@ def _open_details_line(
+         pruned_sum, sum_records = prune_hidden_dom(raw_summary)
+         state.total_hidden += len(sum_records)
+         total_reasons.extend(r["reason"] for r in sum_records)
++        pruned_sum, zw_ent, ctrl_ent = strip_invisible_html_entities(pruned_sum)
+         cleaned_sum = nh3_clean_html(pruned_sum)
++        cleaned_sum, zw_post, ctrl_post = strip_invisible_and_control_chars(cleaned_sum)
++        state.total_zw_extra += zw_ent + zw_post
++        state.total_ctrl_extra += ctrl_ent + ctrl_post
+     out_lines.append(f"{sanitized_open}{cleaned_sum}" if cleaned_sum else sanitized_open)
+ 
+ 
+@@ -668,7 +752,11 @@ def _try_handle_details_line(
+         pruned_summary, sum_records = prune_hidden_dom(stripped)
+         state.total_hidden += len(sum_records)
+         total_reasons.extend(r["reason"] for r in sum_records)
++        pruned_summary, zw_ent, ctrl_ent = strip_invisible_html_entities(pruned_summary)
+         cleaned_summary = nh3_clean_html(pruned_summary)
++        cleaned_summary, zw_post, ctrl_post = strip_invisible_and_control_chars(cleaned_summary)
++        state.total_zw_extra += zw_ent + zw_post
++        state.total_ctrl_extra += ctrl_ent + ctrl_post
+         if cleaned_summary:
+             out_lines.append(cleaned_summary)
+         return True
+@@ -681,21 +769,29 @@ def _flush_markdown_block(
      state: _MdNormState,
      out_lines: list[str],
      total_reasons: list[str],
@@ -237,7 +362,7 @@ index 96df8c050..0b552f4bc 100644
      """Process markdown input preserving code fences/spans across multi-line HTML blocks."""
      out_lines: list[str] = []
      block_lines: list[str] = []
-@@ -711,7 +778,9 @@ def _normalize_markdown_content(
+@@ -711,7 +807,9 @@ def _normalize_markdown_content(
              fence_len=state.fence_len,
          )
          if is_fence or state.in_code_block:
@@ -248,7 +373,7 @@ index 96df8c050..0b552f4bc 100644
              if state.pruned_details_depth == 0:
                  out_lines.append(line)
              continue
-@@ -722,16 +791,31 @@ def _normalize_markdown_content(
+@@ -722,16 +820,30 @@ def _normalize_markdown_content(
              or (state.details_depth > 0 and DETAILS_CLOSE_LINE_RE.match(stripped))
              or (state.details_depth > 0 and SUMMARY_LINE_RE.match(stripped))
          ):
@@ -268,9 +393,8 @@ index 96df8c050..0b552f4bc 100644
      assembled = "\n".join(out_lines)
 -    normalized = re.sub(r"\n{3,}", "\n\n", assembled).strip()
 -    return normalized, state.total_hidden, total_reasons, state.total_disarmed
-+    clean_assembled, zw_ent, ctrl_ent = strip_invisible_html_entities(assembled)
 +    clean_assembled, zw_post, ctrl_post = strip_invisible_and_control_chars(
-+        clean_assembled, max_input_bytes=max_input_bytes
++        assembled, max_input_bytes=max_input_bytes
 +    )
 +    normalized = re.sub(r"\n{3,}", "\n\n", clean_assembled).strip()
 +    return (
@@ -278,13 +402,13 @@ index 96df8c050..0b552f4bc 100644
 +        state.total_hidden,
 +        total_reasons,
 +        state.total_disarmed,
-+        state.total_zw_extra + zw_ent + zw_post,
-+        state.total_ctrl_extra + ctrl_ent + ctrl_post,
++        state.total_zw_extra + zw_post,
++        state.total_ctrl_extra + ctrl_post,
 +    )
  
  
  def normalize_inspect(
-@@ -788,16 +872,20 @@ def normalize_inspect(
+@@ -788,16 +900,20 @@ def normalize_inspect(
          effective_kind = "markdown"
  
      if effective_kind == "html":
@@ -310,7 +434,7 @@ index 96df8c050..0b552f4bc 100644
          pruned_reasons=reasons,
          links_disarmed=disarmed,
 diff --git a/kanban/content/unicode_guard.py b/kanban/content/unicode_guard.py
-index b993493b9..b4a079fbb 100644
+index b993493b9..2c1985ed2 100644
 --- a/kanban/content/unicode_guard.py
 +++ b/kanban/content/unicode_guard.py
 @@ -6,6 +6,9 @@ and strips zero-width, BiDi override, Plane-14 tag, and C0/C1 control characters
@@ -323,15 +447,18 @@ index b993493b9..b4a079fbb 100644
  # Code point constants for invisible / zero-width characters
  SOFT_HYPHEN = 0x00AD
  ZW_MIN = 0x200B
-@@ -109,3 +112,77 @@ def strip_invisible_and_control_chars(
+@@ -109,3 +112,97 @@ def strip_invisible_and_control_chars(
          out_chars.append(char)
  
      return "".join(out_chars), zero_width_count, control_count
 +
 +
 +_HTML_ENTITY_RE = re.compile(
-+    r"&(?:#[xX]([0-9a-fA-F]{1,8})|#([0-9]{1,10})|([a-zA-Z][a-zA-Z0-9]{1,31}));"
++    r"&(?:#[xX](0*[0-9a-fA-F]+)|#(0*[0-9]+)|([a-zA-Z][a-zA-Z0-9]{1,31}))(;?)"
 +)
++_HEX_MAX_SIGNIFICANT_DIGITS = 8
++_DEC_MAX_SIGNIFICANT_DIGITS = 10
++_OUT_OF_RANGE_CP = 0x110000
 +
 +
 +def _classify_decoded_entity(decoded: str) -> tuple[bool, int, int]:
@@ -351,11 +478,28 @@ index b993493b9..b4a079fbb 100644
 +    return True, local_zw, local_ctrl
 +
 +
++def _parse_bounded_codepoint(raw_digits: str, *, base: int, max_sig_digits: int) -> int:
++    """Parse numeric entity digits without unbounded integer conversion."""
++    sig = raw_digits.lstrip("0")
++    if not sig:
++        return 0
++    if len(sig) > max_sig_digits:
++        return _OUT_OF_RANGE_CP
++    return int(sig, base)
++
++
 +def _replace_numeric_entity(
 +    hex_digits: str | None, dec_digits: str | None
 +) -> tuple[bool, int, int]:
 +    """Evaluate a numeric charref; raise on lone surrogate, return (strip, zw, ctrl)."""
-+    cp = int(hex_digits, 16) if hex_digits is not None else int(dec_digits or "0", 10)
++    if hex_digits is not None:
++        cp = _parse_bounded_codepoint(
++            hex_digits, base=16, max_sig_digits=_HEX_MAX_SIGNIFICANT_DIGITS
++        )
++    else:
++        cp = _parse_bounded_codepoint(
++            dec_digits or "0", base=10, max_sig_digits=_DEC_MAX_SIGNIFICANT_DIGITS
++        )
 +    if SURROGATE_MIN <= cp <= SURROGATE_MAX:
 +        surr_code = "INVALID_UTF8_SURROGATE"
 +        raise ContentNormalizeError(surr_code)
@@ -402,7 +546,7 @@ index b993493b9..b4a079fbb 100644
 +    cleaned = _HTML_ENTITY_RE.sub(_replace_entity, text)
 +    return cleaned, zw_count, ctrl_count
 diff --git a/kanban/media_proxy/client.py b/kanban/media_proxy/client.py
-index 6b0c096a1..3381aba54 100644
+index 6b0c096a1..3fec57b56 100644
 --- a/kanban/media_proxy/client.py
 +++ b/kanban/media_proxy/client.py
 @@ -5,6 +5,7 @@ from __future__ import annotations
@@ -649,7 +793,21 @@ index 6b0c096a1..3381aba54 100644
              raise ProblemException(
                  code="MEDIA_UPSTREAM_ERROR",
                  status=502,
-@@ -440,6 +505,26 @@ class PinnedTlsMediaClient:
+@@ -354,8 +419,12 @@ def _validate_content_type_and_length(raw_headers: dict[str, str]) -> str:
+     content_type = content_type_raw.split(";", 1)[0].strip().lower()
+ 
+     if content_type not in _ALLOWED_CONTENT_TYPES:
++        logger.warning(
++            "Media proxy disallowed content-type: content_type=%s",
++            _sanitize_log_value(content_type_raw),
++        )
+         msg = (
+-            f"Disallowed media content type '{content_type_raw}'; "
++            "Disallowed media content type; "
+             "only raster images (PNG, JPEG, WebP, AVIF, GIF) are allowed"
+         )
+         raise ProblemException(
+@@ -440,6 +509,26 @@ class PinnedTlsMediaClient:
              port=effective_port,
              allowed_hosts=active_allowed,
          )
@@ -676,7 +834,7 @@ index 6b0c096a1..3381aba54 100644
          initial_target = _HopTarget(
              scheme=norm_scheme,
              host=original_host,
-@@ -517,7 +602,14 @@ class PinnedTlsMediaClient:
+@@ -517,7 +606,14 @@ class PinnedTlsMediaClient:
                  connect_timeout=_CONNECT_TIMEOUT,
              )
          except Exception as err:
@@ -692,7 +850,7 @@ index 6b0c096a1..3381aba54 100644
              raise ProblemException(
                  code="MEDIA_UPSTREAM_ERROR",
                  status=502,
-@@ -545,10 +637,12 @@ class PinnedTlsMediaClient:
+@@ -545,10 +641,12 @@ class PinnedTlsMediaClient:
                  return body_result
  
              if hop_idx >= max_redirects:
@@ -708,7 +866,7 @@ index 6b0c096a1..3381aba54 100644
  
              next_target = _resolve_and_validate_redirect_target(
                  current_target,
-@@ -669,7 +763,11 @@ class PinnedTlsMediaClient:
+@@ -669,7 +767,11 @@ class PinnedTlsMediaClient:
          """Parse hex chunk length and enforce non-negative and remaining byte budget bounds."""
          chunk_size_str = size_line.decode("ascii", errors="replace").split(";")[0].strip()
          if not chunk_size_str or chunk_size_str.startswith(("+", "-")):
@@ -721,7 +879,7 @@ index 6b0c096a1..3381aba54 100644
              raise ProblemException(
                  code="MEDIA_UPSTREAM_ERROR",
                  status=502,
-@@ -679,7 +777,11 @@ class PinnedTlsMediaClient:
+@@ -679,7 +781,11 @@ class PinnedTlsMediaClient:
          try:
              chunk_len = int(chunk_size_str, 16)
          except ValueError as err:
@@ -734,7 +892,7 @@ index 6b0c096a1..3381aba54 100644
              raise ProblemException(
                  code="MEDIA_UPSTREAM_ERROR",
                  status=502,
-@@ -704,7 +806,8 @@ class PinnedTlsMediaClient:
+@@ -704,7 +810,8 @@ class PinnedTlsMediaClient:
              trailer = await _readline_bounded(reader, "chunk-trailer")
              if not trailer or trailer in (b"\r\n", b"\n"):
                  return
@@ -744,7 +902,7 @@ index 6b0c096a1..3381aba54 100644
          raise ProblemException(
              code="MEDIA_UPSTREAM_ERROR",
              status=502,
-@@ -728,7 +831,8 @@ class PinnedTlsMediaClient:
+@@ -728,7 +835,8 @@ class PinnedTlsMediaClient:
  
              chunk_count += 1
              if chunk_count > _MAX_CHUNKS:
@@ -754,7 +912,7 @@ index 6b0c096a1..3381aba54 100644
                  raise ProblemException(
                      code="MEDIA_UPSTREAM_ERROR",
                      status=502,
-@@ -741,7 +845,7 @@ class PinnedTlsMediaClient:
+@@ -741,7 +849,7 @@ class PinnedTlsMediaClient:
                      reader.readexactly(chunk_len), timeout=_READ_TIMEOUT
                  )
              except asyncio.IncompleteReadError as err:
@@ -764,7 +922,7 @@ index 6b0c096a1..3381aba54 100644
                      code="MEDIA_UPSTREAM_ERROR",
                      status=502,
 diff --git a/kanban/media_proxy/ssrf.py b/kanban/media_proxy/ssrf.py
-index 6dfdd4ac0..afb0c2334 100644
+index 6dfdd4ac0..c3166f0ac 100644
 --- a/kanban/media_proxy/ssrf.py
 +++ b/kanban/media_proxy/ssrf.py
 @@ -9,7 +9,9 @@ from __future__ import annotations
@@ -801,12 +959,13 @@ index 6dfdd4ac0..afb0c2334 100644
  _SPLIT_HORIZON_INTERNAL_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
      ipaddress.ip_network("10.0.0.0/8"),
      ipaddress.ip_network("172.16.0.0/12"),
-@@ -42,11 +49,14 @@ _SPLIT_HORIZON_INTERNAL_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
+@@ -42,11 +49,15 @@ _SPLIT_HORIZON_INTERNAL_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
  
  _MIN_TCP_PORT = 1
  _MAX_TCP_PORT = 65535
 +_MAX_HOSTNAME_LENGTH = 253
 +_ASCII_LDH_LABEL_RE = re.compile(r"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
++_HEX_SINGLE_LABEL_RE = re.compile(r"^0x[0-9a-f]+$", re.IGNORECASE)
  _STANDARD_WEB_PORTS = frozenset({80, 443})
  _HTTP_DEFAULT_PORT = 80
  _HTTPS_DEFAULT_PORT = 443
@@ -816,7 +975,7 @@ index 6dfdd4ac0..afb0c2334 100644
      "_BLOCKED_NETWORKS",
      "_NAT64_PREFIX",
      "AsyncHostResolver",
-@@ -75,10 +85,12 @@ def _is_ip_literal(value: str) -> bool:
+@@ -75,10 +86,17 @@ def _is_ip_literal(value: str) -> bool:
  
  
  def _is_valid_allowlist_hostname(host: str) -> bool:
@@ -829,11 +988,16 @@ index 6dfdd4ac0..afb0c2334 100644
 +        return False
 +    if _is_ip_literal(host):
 +        return False
-+    return all(_ASCII_LDH_LABEL_RE.fullmatch(label) for label in host.split("."))
++    labels = host.split(".")
++    if labels[-1].isdigit():
++        return False
++    if len(labels) == 1 and _HEX_SINGLE_LABEL_RE.fullmatch(labels[0]):
++        return False
++    return all(_ASCII_LDH_LABEL_RE.fullmatch(label) for label in labels)
  
  
  def _normalize_single_allowlist_entry(raw_item: str) -> str | None:
-@@ -88,11 +100,11 @@ def _normalize_single_allowlist_entry(raw_item: str) -> str | None:
+@@ -88,11 +106,11 @@ def _normalize_single_allowlist_entry(raw_item: str) -> str | None:
          return None
  
      if ":" not in token:
@@ -847,18 +1011,54 @@ index 6dfdd4ac0..afb0c2334 100644
      if not _is_valid_allowlist_hostname(host_part) or not port_part.isdigit():
          return None
      port_num = int(port_part)
-@@ -200,6 +212,10 @@ def is_allowed_split_horizon_ip(addr: str | IPv4Address | IPv6Address) -> bool:
+@@ -152,8 +170,8 @@ def is_media_host_allowlisted(
+     """Return True iff host matches an allowlisted host or host:port entry."""
+     if not host:
+         return False
+-    candidate = host.strip().lower().rstrip(".")
+-    if not candidate or "*" in candidate or _is_ip_literal(candidate):
++    candidate = host.strip().lower().removesuffix(".")
++    if not _is_valid_allowlist_hostname(candidate):
+         return False
+     active = allowed_hosts if allowed_hosts is not None else get_media_proxy_allowed_hosts()
+     if candidate in active:
+@@ -172,8 +190,8 @@ def is_allowlisted_target_allowed(
+     """Return True iff allowlisted host+port is permitted (80/443 or explicit host:port)."""
+     if not host:
+         return False
+-    candidate = host.strip().lower().rstrip(".")
+-    if not candidate or "*" in candidate or _is_ip_literal(candidate):
++    candidate = host.strip().lower().removesuffix(".")
++    if not _is_valid_allowlist_hostname(candidate):
+         return False
+     active = allowed_hosts if allowed_hosts is not None else get_media_proxy_allowed_hosts()
+     default_port = _HTTPS_DEFAULT_PORT if scheme.lower() == "https" else _HTTP_DEFAULT_PORT
+@@ -199,13 +217,22 @@ def is_allowed_split_horizon_ip(addr: str | IPv4Address | IPv6Address) -> bool:
+     else:
          raw_ip = addr
  
-     ip = _unwrap_ip(raw_ip)
-+    # Cloud metadata and RFC 8215 local-NAT64 ranges are never bypassed by allowlists.
-+    if is_hard_denied_metadata_ip(ip):
+-    ip = _unwrap_ip(raw_ip)
+-    if is_public_global_ip(ip):
++    # Cloud metadata and RFC 8215 local-NAT64 ranges (incl. 6to4/Teredo) are never allowlisted.
++    if is_hard_denied_metadata_ip(raw_ip):
 +        return False
 +
-     if is_public_global_ip(ip):
++    if is_public_global_ip(raw_ip):
          return True
  
-@@ -235,7 +251,12 @@ async def resolve_and_select_pinned_ip(
++    ip = _unwrap_ip(raw_ip)
+     if ip.is_loopback or ip.is_unspecified or ip.is_link_local or ip.is_multicast:
+         return False
+ 
++    if isinstance(raw_ip, IPv6Address) and (
++        raw_ip.sixtofour is not None or raw_ip.teredo is not None
++    ):
++        return False
++
+     return any(ip in net for net in _SPLIT_HORIZON_INTERNAL_NETWORKS)
+ 
+ 
+@@ -235,7 +262,12 @@ async def resolve_and_select_pinned_ip(
      try:
          records = await _execute_resolution(active_resolver, host, timeout)
      except TimeoutError as err:
@@ -872,7 +1072,7 @@ index 6dfdd4ac0..afb0c2334 100644
          raise SSRFBlockedError(
              code="MEDIA_HOST_BLOCKED",
              status=403,
-@@ -245,7 +266,13 @@ async def resolve_and_select_pinned_ip(
+@@ -245,7 +277,13 @@ async def resolve_and_select_pinned_ip(
      except ProblemException:
          raise
      except Exception as err:
@@ -887,7 +1087,7 @@ index 6dfdd4ac0..afb0c2334 100644
          raise SSRFBlockedError(
              code="MEDIA_HOST_BLOCKED",
              status=403,
-@@ -254,7 +281,11 @@ async def resolve_and_select_pinned_ip(
+@@ -254,7 +292,11 @@ async def resolve_and_select_pinned_ip(
          ) from err
  
      if not records:
@@ -900,7 +1100,7 @@ index 6dfdd4ac0..afb0c2334 100644
          raise SSRFBlockedError(
              code="MEDIA_HOST_BLOCKED",
              status=403,
-@@ -264,10 +295,12 @@ async def resolve_and_select_pinned_ip(
+@@ -264,10 +306,12 @@ async def resolve_and_select_pinned_ip(
  
      for rec in records:
          if not is_allowed_split_horizon_ip(rec):
@@ -917,7 +1117,7 @@ index 6dfdd4ac0..afb0c2334 100644
                  code="MEDIA_HOST_BLOCKED",
                  status=403,
 diff --git a/kanban/security/ssrf.py b/kanban/security/ssrf.py
-index ddcf631bd..abfd9da67 100644
+index ddcf631bd..5b4694f8c 100644
 --- a/kanban/security/ssrf.py
 +++ b/kanban/security/ssrf.py
 @@ -15,6 +15,7 @@ from __future__ import annotations
@@ -973,13 +1173,50 @@ index ddcf631bd..abfd9da67 100644
  
  
  def _unwrap_ip(ip: IPv4Address | IPv6Address) -> IPv4Address | IPv6Address:
-@@ -75,11 +105,17 @@ def _unwrap_ip(ip: IPv4Address | IPv6Address) -> IPv4Address | IPv6Address:
+@@ -75,11 +105,54 @@ def _unwrap_ip(ip: IPv4Address | IPv6Address) -> IPv4Address | IPv6Address:
      return ip
  
  
++def _iter_ip_candidates(ip: IPv4Address | IPv6Address) -> tuple[IPv4Address | IPv6Address, ...]:
++    """Return raw IP plus any IPv4-mapped, NAT64, 6to4, or Teredo embedded IPv4 addresses."""
++    candidates: list[IPv4Address | IPv6Address] = [ip]
++    if isinstance(ip, IPv6Address):
++        if ip.ipv4_mapped is not None:
++            candidates.append(ip.ipv4_mapped)
++        if ip in _NAT64_PREFIX:
++            candidates.append(ipaddress.IPv4Address(ip.packed[-4:]))
++        if ip.sixtofour is not None:
++            candidates.append(ip.sixtofour)
++        if ip.teredo is not None:
++            teredo_server, teredo_client = ip.teredo
++            candidates.append(teredo_server)
++            candidates.append(teredo_client)
++    return tuple(candidates)
++
++
 +def is_hard_denied_metadata_ip(ip: IPv4Address | IPv6Address) -> bool:
-+    """Return True if unwrapped IP belongs to HARD_DENIED_METADATA_NETWORKS."""
-+    return any(ip in net for net in HARD_DENIED_METADATA_NETWORKS)
++    """Return True if IP or any mapped/NAT64/6to4/Teredo endpoint hits metadata deny ranges."""
++    return any(
++        candidate in net
++        for candidate in _iter_ip_candidates(ip)
++        for net in HARD_DENIED_METADATA_NETWORKS
++    )
++
++
++def _is_single_ip_public_global(ip: IPv4Address | IPv6Address) -> bool:
++    """Return True if a single unwrapped IPv4/IPv6 address is publicly routable global."""
++    if not ip.is_global:
++        return False
++    if (
++        ip.is_loopback
++        or ip.is_private
++        or ip.is_link_local
++        or ip.is_unspecified
++        or ip.is_multicast
++        or ip.is_reserved
++    ):
++        return False
++    return not any(ip in net for net in _BLOCKED_NETWORKS)
 +
 +
  def is_public_global_ip(addr: str | IPv4Address | IPv6Address) -> bool:
@@ -989,21 +1226,40 @@ index ddcf631bd..abfd9da67 100644
 -    multicast, broadcast, documentation, and unwrapped IPv4-mapped or NAT64 addresses.
 +    Rejects cloud metadata / local NAT64 ranges, loopback, RFC 1918 private,
 +    link-local/metadata, CGNAT, IPv6 ULA, multicast, broadcast, documentation,
-+    and unwrapped IPv4-mapped or NAT64 addresses.
++    and unwrapped IPv4-mapped, NAT64, 6to4, or Teredo embedded IPv4 addresses.
      """
      if isinstance(addr, str):
          cleaned = addr.strip().strip("[]")
-@@ -92,6 +128,9 @@ def is_public_global_ip(addr: str | IPv4Address | IPv6Address) -> bool:
+@@ -90,22 +163,14 @@ def is_public_global_ip(addr: str | IPv4Address | IPv6Address) -> bool:
+     else:
+         raw_ip = addr
  
-     ip = _unwrap_ip(raw_ip)
- 
-+    if is_hard_denied_metadata_ip(ip):
-+        return False
-+
-     if not ip.is_global:
+-    ip = _unwrap_ip(raw_ip)
+-
+-    if not ip.is_global:
+-        return False
+-
+-    if (
+-        ip.is_loopback
+-        or ip.is_private
+-        or ip.is_link_local
+-        or ip.is_unspecified
+-        or ip.is_multicast
+-        or ip.is_reserved
+-    ):
++    if is_hard_denied_metadata_ip(raw_ip):
          return False
  
-@@ -140,7 +179,12 @@ class DefaultAsyncHostResolver:
+-    return not any(ip in net for net in _BLOCKED_NETWORKS)
++    candidates = _iter_ip_candidates(raw_ip)
++    if len(candidates) > 1:
++        # Check every embedded IPv4 candidate (mapped, NAT64, 6to4, Teredo server+client).
++        return all(_is_single_ip_public_global(candidate) for candidate in candidates[1:])
++    return _is_single_ip_public_global(raw_ip)
+ 
+ 
+ class AsyncHostResolver(Protocol):
+@@ -140,7 +205,12 @@ class DefaultAsyncHostResolver:
                  type=socket.SOCK_STREAM,
              )
          except socket.gaierror as err:
@@ -1017,7 +1273,7 @@ index ddcf631bd..abfd9da67 100644
              raise ProblemException(
                  code=self._error_code,
                  status=403,
-@@ -213,7 +257,12 @@ async def resolve_and_select_pinned_ip(
+@@ -213,7 +283,12 @@ async def resolve_and_select_pinned_ip(
      try:
          records = await _execute_resolution(active_resolver, host, timeout)
      except TimeoutError as err:
@@ -1031,7 +1287,7 @@ index ddcf631bd..abfd9da67 100644
          raise SSRFBlockedError(
              code=error_code,
              status=403,
-@@ -223,7 +272,13 @@ async def resolve_and_select_pinned_ip(
+@@ -223,7 +298,13 @@ async def resolve_and_select_pinned_ip(
      except ProblemException:
          raise
      except Exception as err:
@@ -1046,7 +1302,7 @@ index ddcf631bd..abfd9da67 100644
          raise SSRFBlockedError(
              code=error_code,
              status=403,
-@@ -232,7 +287,8 @@ async def resolve_and_select_pinned_ip(
+@@ -232,7 +313,8 @@ async def resolve_and_select_pinned_ip(
          ) from err
  
      if not records:
@@ -1056,7 +1312,7 @@ index ddcf631bd..abfd9da67 100644
          raise SSRFBlockedError(
              code=error_code,
              status=403,
-@@ -242,10 +298,12 @@ async def resolve_and_select_pinned_ip(
+@@ -242,10 +324,12 @@ async def resolve_and_select_pinned_ip(
  
      for rec in records:
          if not is_public_global_ip(rec):
@@ -1072,7 +1328,7 @@ index ddcf631bd..abfd9da67 100644
              raise SSRFBlockedError(
                  code=error_code,
                  status=403,
-@@ -317,11 +375,23 @@ def validate_not_redirect(
+@@ -317,11 +401,23 @@ def validate_not_redirect(
      *,
      error_code: str = "REDIRECT_BLOCKED",
      error_title: str = "Redirect Blocked",
@@ -1100,10 +1356,10 @@ index ddcf631bd..abfd9da67 100644
              status=502,
 diff --git a/kanban/tests/content/test_normalize_security.py b/kanban/tests/content/test_normalize_security.py
 new file mode 100644
-index 000000000..9297661e8
+index 000000000..2d487beb2
 --- /dev/null
 +++ b/kanban/tests/content/test_normalize_security.py
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,327 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Security tests for hidden-DOM, post-entity Unicode guard, and sentinel perf (KAN-971)."""
@@ -1111,6 +1367,7 @@ index 000000000..9297661e8
 +from __future__ import annotations
 +
 +import time
++from typing import Literal
 +from unittest.mock import patch
 +
 +import pytest
@@ -1121,6 +1378,7 @@ index 000000000..9297661e8
 +    prune_hidden_dom,
 +)
 +from kanban.content.normalize import (
++    _make_unique_sentinel,
 +    _process_markdown_segment,
 +    _restore_sentinels,
 +    normalize_inspect,
@@ -1220,10 +1478,85 @@ index 000000000..9297661e8
 +    assert zw_p == 0
 +    assert ctrl_p == 0
 +
-+    # Rejects numeric lone surrogates (hex and decimal)
-+    for bad in ("&#xD800;", "&#xdfff;", "&#55296;", "&#57343;"):
++    # Rejects numeric lone surrogates (hex, decimal, leading-zero padded, semicolonless)
++    for bad in ("&#xD800;", "&#xdfff;", "&#55296;", "&#57343;", "&#x00000d800;", "&#xD800"):
 +        with pytest.raises(ContentNormalizeError) as exc:
 +            strip_invisible_html_entities(f"prefix {bad} suffix")
++        assert exc.value.code == "INVALID_UTF8_SURROGATE"
++
++    # Leading-zero padded (>8 hex / >10 dec), zero NUL, and semicolon-less named/numeric refs
++    padded = "A&#x00000202e;B&#00000008238;C&#00000000000;D&#x0000;E&#x202e G&shy H"
++    padded_out, padded_zw, padded_ctrl = strip_invisible_html_entities(padded)
++    assert padded_out == "ABCDE G H"
++    assert padded_zw == 4
++    assert padded_ctrl == 2
++    # Huge significant digit counts clamp safely without crashing or huge int conversion
++    huge = "&#x" + ("1" * 30) + ";&#" + ("9" * 30) + ";"
++    huge_out, huge_zw, huge_ctrl = strip_invisible_html_entities(huge)
++    assert huge_out == huge
++    assert huge_zw == 0
++    assert huge_ctrl == 0
++
++
++def test_script_synthesis_sentinel_forgery_and_quoted_css_comment_blocked() -> None:
++    """Prevent entity-decoded <script> synthesis, sentinel forgery, and quoted /* CSS bypass."""
++    for payload in (
++        "<&#8203;script>alert(1)<&#8203;/script>",
++        "<span>x</span> <&#8203;script>alert(1)<&#8203;/script>",
++        "<\u200bscript>alert(1)</script>",
++    ):
++        for mode in ("markdown", "html"):
++            out = normalize_to_markdown(payload, mode=mode)
++            assert "<script" not in out.lower()
++            assert "alert(1)" not in out
++
++    # Entity-encoded sentinel collision forces a distinct sentinel token
++    assert _make_unique_sentinel("&#95;&#95;KBCODESPAN__0X", "KBCODESPAN") != "__KBCODESPAN__"
++
++    # Attribute entity-decoded invisible chars cannot evade hidden-DOM display:none pruning
++    for html_case in (
++        f'<span style="display&#x200b;:none">{CANARY}</span>Visible',
++        f"<span style=\"font-family: '/*'; display: none\">{CANARY}</span>Visible",
++        f"<span style='font-family: \"/*\"; display: none'>{CANARY}</span>Visible",
++        f"<span style=\"font-family: '\\'/*'; display: none\">{CANARY}</span>Visible",
++    ):
++        pruned, records = prune_hidden_dom(html_case)
++        assert CANARY not in pruned, f"Canary leaked for {html_case}"
++        assert "Visible" in pruned
++        assert len(records) >= 1
++
++    # Outside-quote backslash escape and normal CSS comment remain handled
++    assert _strip_css_comments(r"a\/\*b") == r"a\/\*b"
++    assert _strip_css_comments("a/*c*/b") == "a b"
++
++
++def test_markdown_code_spans_and_fences_preserve_literal_entities_while_summary_strips() -> None:
++    """Code spans/fences keep literal entity docs while <summary> HTML strips them."""
++    md_doc = (
++        "Documenting `&#x200b;` and `&#xD800;` inline.\n\n"
++        "```html\n"
++        "<p>&#x202e;&#xD800;&#00000000000;</p>\n"
++        "```\n\n"
++        "<details><summary>Open&#x00000202e;Here</summary>\n"
++        "<summary>Sub&#x200b;Title</summary>\n"
++        "</details>\n"
++    )
++    report = normalize_inspect(md_doc, mode="markdown")
++    assert "`&#x200b;`" in report.output_markdown
++    assert "`&#xD800;`" in report.output_markdown
++    assert "<p>&#x202e;&#xD800;&#00000000000;</p>" in report.output_markdown
++    assert "OpenHere" in report.output_markdown
++    assert "SubTitle" in report.output_markdown
++    assert report.zero_width_stripped >= 2
++
++    # Semicolonless lone surrogate inside HTML tag and <summary> MUST raise
++    surrogate_cases: tuple[tuple[str, Literal["html", "markdown"]], ...] = (
++        ("<p>&#xD800</p>", "html"),
++        ("<details><summary>&#xD800</summary></details>", "markdown"),
++    )
++    for payload, mode in surrogate_cases:
++        with pytest.raises(ContentNormalizeError) as exc:
++            normalize_inspect(payload, mode=mode)
 +        assert exc.value.code == "INVALID_UTF8_SURROGATE"
 +
 +
@@ -1391,10 +1724,10 @@ index 43ed7888f..8bc933de9 100644
      mock_db_session.execute = AsyncMock(return_value=mock_result)
 diff --git a/kanban/tests/media_proxy/test_ssrf_split_horizon.py b/kanban/tests/media_proxy/test_ssrf_split_horizon.py
 new file mode 100644
-index 000000000..5caf0139f
+index 000000000..d1243f1ba
 --- /dev/null
 +++ b/kanban/tests/media_proxy/test_ssrf_split_horizon.py
-@@ -0,0 +1,440 @@
+@@ -0,0 +1,490 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Tests for metadata IP denies, allowlist LDH, downgrades, and generic errors (KAN-971)."""
@@ -1427,6 +1760,8 @@ index 000000000..5caf0139f
 +from kanban.media_proxy.ssrf import (
 +    _is_valid_allowlist_hostname,
 +    is_allowed_split_horizon_ip,
++    is_allowlisted_target_allowed,
++    is_media_host_allowlisted,
 +    normalize_allowed_hosts,
 +    resolve_and_select_pinned_ip,
 +)
@@ -1497,6 +1832,12 @@ index 000000000..5caf0139f
 +    "64:ff9b::a9fe:aa02",
 +    "64:ff9b::6464:64c8",
 +    "64:ff9b::a83f:8110",
++    # 6to4 (2002::/16) metadata variants
++    "2002:a9fe:a9fe::1",
++    "2002:a83f:8110::1",
++    # Teredo (2001:0000::/32) server and client=169.254.169.254 (~0xa9fea9fe=0x56015601)
++    "2001:0000:a9fe:a9fe:0000:0000:a2b3:c4d5",
++    "2001:0000:4136:e378:8000:63bf:5601:5601",
 +)
 +
 +
@@ -1578,9 +1919,18 @@ index 000000000..5caf0139f
 +        "*.example.com",  # wildcard
 +        "192.168.1.10",  # IPv4 literal
 +        "::1",  # IPv6 literal
++        "0177.0.0.1",  # octal/numeric-TLD IPv4 trick
++        "127.1",  # short numeric IPv4 trick
++        "0x7f000001",  # single-label hex IPv4 trick
 +    )
 +    for host in invalid_hosts:
 +        assert _is_valid_allowlist_hostname(host) is False, f"Should reject {host!r}"
++
++    # Multi-dot and numeric-TLD rejected directly by is_media_host_allowlisted / target check
++    allowed_set = frozenset({"git.internal.local"})
++    for bad in ("git.internal.local..", "0177.0.0.1", "0x7f000001", "git..internal.local"):
++        assert is_media_host_allowlisted(bad, allowed_hosts=allowed_set) is False
++        assert is_allowlisted_target_allowed(bad, 443, allowed_hosts=allowed_set) is False
 +
 +    normalized = normalize_allowed_hosts(
 +        "git.internal.local., git..bad, -lead.local, tail-.local, ex\u00e4mple.com, "
@@ -1743,6 +2093,39 @@ index 000000000..5caf0139f
 +        assert "host.example.com" not in str(exc_gai.value.detail)
 +
 +    # Verify CRLF injection characters were sanitized out of server logs.
++    for rec in caplog.records:
++        assert "\r" not in rec.message
++        assert "\n" not in rec.message
++
++
++@pytest.mark.asyncio
++async def test_tunnel_ip_blocks_and_415_content_type_not_reflected(
++    caplog: pytest.LogCaptureFixture,
++) -> None:
++    """Block 6to4/Teredo private endpoints and avoid reflecting raw 415 Content-Type."""
++    for tunnel_ip in ("2002:0a00:0001::1", "2002:7f00:0001::1"):
++        assert is_public_global_ip(tunnel_ip) is False
++        assert is_allowed_split_horizon_ip(tunnel_ip) is False
++
++    xss_ct_resp = (
++        b"HTTP/1.1 200 OK\r\n"
++        b"Content-Type: text/html; x=<script>alert(1)</script>\r\n"
++        b"Content-Length: 4\r\n\r\ntest"
++    )
++    client_415 = PinnedTlsMediaClient(transport=_RawResponseTransport(xss_ct_resp))
++    with (
++        caplog.at_level(logging.WARNING),
++        pytest.raises(ProblemException) as exc_415,
++    ):
++        await client_415.fetch_media(
++            ipaddress.ip_address("93.184.216.34"),
++            "cdn.example.com",
++            "/evil.png",
++        )
++    assert exc_415.value.status == 415
++    assert exc_415.value.code == "MEDIA_TYPE_DISALLOWED"
++    assert "<script>" not in str(exc_415.value.detail)
++    assert "text/html" not in str(exc_415.value.detail)
 +    for rec in caplog.records:
 +        assert "\r" not in rec.message
 +        assert "\n" not in rec.message

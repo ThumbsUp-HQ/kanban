@@ -419,8 +419,12 @@ def _validate_content_type_and_length(raw_headers: dict[str, str]) -> str:
     content_type = content_type_raw.split(";", 1)[0].strip().lower()
 
     if content_type not in _ALLOWED_CONTENT_TYPES:
+        logger.warning(
+            "Media proxy disallowed content-type: content_type=%s",
+            _sanitize_log_value(content_type_raw),
+        )
         msg = (
-            f"Disallowed media content type '{content_type_raw}'; "
+            "Disallowed media content type; "
             "only raster images (PNG, JPEG, WebP, AVIF, GIF) are allowed"
         )
         raise ProblemException(

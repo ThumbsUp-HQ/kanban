@@ -5,37 +5,37 @@ rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-8
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collected 330 items
+collected 337 items
 
 kanban/tests/content/test_coverage_boost.py ..................           [  5%]
 kanban/tests/content/test_hidden_dom_pruner.py .........                 [  8%]
 kanban/tests/content/test_icon_validator.py ............................ [ 16%]
-........................................................................ [ 38%]
-................                                                         [ 43%]
-kanban/tests/content/test_normalize_markdown.py ..............           [ 47%]
-kanban/tests/content/test_normalize_security.py ........                 [ 50%]
-kanban/tests/content/test_sec_cntweb_010.py ..............               [ 54%]
+........................................................................ [ 37%]
+................                                                         [ 42%]
+kanban/tests/content/test_normalize_markdown.py ..............           [ 46%]
+kanban/tests/content/test_normalize_security.py ..........               [ 49%]
+kanban/tests/content/test_sec_cntweb_010.py ..............               [ 53%]
 kanban/tests/content/test_sec_cntweb_011.py ........                     [ 56%]
-kanban/tests/content/test_sec_cntweb_012.py ......                       [ 58%]
-kanban/tests/content/test_sec_cntweb_013.py ......                       [ 60%]
-kanban/tests/content/test_svg_sanitizer.py .....................         [ 66%]
-kanban/tests/content/test_svg_use_dag.py ...................             [ 72%]
-kanban/tests/content/test_unicode_and_links.py .............             [ 76%]
-kanban/tests/media_proxy/test_kan583_media_proxy.py .........            [ 79%]
-kanban/tests/media_proxy/test_media_proxy_api.py .................       [ 84%]
-kanban/tests/media_proxy/test_ssrf_and_rebinding.py .....                [ 85%]
-kanban/tests/media_proxy/test_ssrf_split_horizon.py .................... [ 91%]
-...............                                                          [ 96%]
+kanban/tests/content/test_sec_cntweb_012.py ......                       [ 57%]
+kanban/tests/content/test_sec_cntweb_013.py ......                       [ 59%]
+kanban/tests/content/test_svg_sanitizer.py .....................         [ 65%]
+kanban/tests/content/test_svg_use_dag.py ...................             [ 71%]
+kanban/tests/content/test_unicode_and_links.py .............             [ 75%]
+kanban/tests/media_proxy/test_kan583_media_proxy.py .........            [ 78%]
+kanban/tests/media_proxy/test_media_proxy_api.py .................       [ 83%]
+kanban/tests/media_proxy/test_ssrf_and_rebinding.py .....                [ 84%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py .................... [ 90%]
+....................                                                     [ 96%]
 kanban/tests/security/test_shared_ssrf_transport.py ............         [100%]
 
-============================= 330 passed in 24.41s =============================
+============================= 337 passed in 20.26s =============================
 Name                              Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------------
-kanban/content/hidden_dom.py        347      8    166     11    96%   114-115, 118-120, 122-123, 304->exit, 305->304, 312, 360->367, 369->374, 443->447, 450->447, 464->468, 499->502
-kanban/content/normalize.py         503     10    188     15    96%   157->exit, 158->157, 184, 187->exit, 381->411, 383, 387-388, 427->426, 457, 606, 629, 688, 735, 911
-kanban/content/unicode_guard.py     106      3     38      3    96%   125, 133, 178
-kanban/media_proxy/client.py        355      9    102      6    97%   410->389, 558-561, 575-576, 675-676, 718-719, 826
-kanban/media_proxy/ssrf.py          146      4     60      4    96%   100, 112, 186, 189
-kanban/security/ssrf.py             133      0     40      0   100%
+kanban/content/hidden_dom.py        374      8    178     12    96%   117-118, 121-123, 125-126, 147->157, 337->exit, 338->337, 345, 393->400, 402->407, 476->480, 483->480, 497->501, 532->535
+kanban/content/normalize.py         520     10    188     15    96%   157->exit, 158->157, 184, 187->exit, 389->419, 391, 395-396, 435->434, 465, 627, 650, 709, 764, 939
+kanban/content/unicode_guard.py     118      3     44      3    96%   128, 136, 198
+kanban/media_proxy/client.py        356      9    102      6    97%   410->389, 562-565, 579-580, 679-680, 722-723, 830
+kanban/media_proxy/ssrf.py          154      3     66      3    97%   106, 118, 192
+kanban/security/ssrf.py             151      0     52      0   100%
 -----------------------------------------------------------------------------
-TOTAL                              1590     34    594     39    97%
+TOTAL                              1673     33    630     39    97%
