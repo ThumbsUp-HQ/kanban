@@ -2,7 +2,7 @@ $ uv run ruff check .
 All checks passed!
 RUFF_CHECK_EXIT=0
 $ uv run ruff format --check .
-4941 files already formatted
+4942 files already formatted
 RUFF_FORMAT_EXIT=0
 $ uv run mypy
 Success: no issues found in 1944 source files
@@ -23,7 +23,7 @@ $ uv run lint-imports
 Contracts
 ---------
 
-Analyzed 1724 files, 7947 dependencies.
+Analyzed 1724 files, 7949 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)

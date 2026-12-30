@@ -296,6 +296,11 @@ def _check_air_gap(
     """Enforce air-gap policy: cloud providers are forbidden unless targeting local endpoints."""
     norm_kind = provider_kind.strip().lower()
     if air_gap_mode is True:
+        if norm_kind == "ollama" and base_url is not None and base_url.strip():
+            if not is_local_base_url(base_url):
+                msg = "Air-gap mode is active: ollama base_url must target loopback or private LAN"
+                raise AirGapViolation(msg, code="AIR_GAP_EGRESS_DENIED")
+            return
         if norm_kind == "openai" and is_local_base_url(base_url):
             return
         if norm_kind in _CLOUD_PROVIDER_KINDS:
@@ -1454,7 +1459,8 @@ class AIProviderConfigService:
                 "message": str(exc),
             }
         try:
-            allowed_cidrs = None if is_https else LOCAL_AND_PRIVATE_CIDRS
+            require_local = not is_https or norm_kind == "ollama" or air_gap_mode is True
+            allowed_cidrs = LOCAL_AND_PRIVATE_CIDRS if require_local else None
             active_resolver = resolver if resolver is not None else self._resolver
             raw_pinned: Any = await resolve_and_pin(
                 host,
@@ -1464,19 +1470,28 @@ class AIProviderConfigService:
             )
             pinned_ip = _validate_pinned_ip(raw_pinned, host)
 
-            if not is_https and not is_local_or_private_ip(pinned_ip):
+            if require_local and not is_local_or_private_ip(pinned_ip):
                 msg = (
-                    f"HTTP endpoint '{host}' resolved to public IP '{pinned_ip}'; "
-                    "cleartext HTTP is restricted to local/private addresses"
+                    f"Endpoint '{host}' resolved to public IP '{pinned_ip}'; "
+                    "egress is restricted to local/private addresses"
                 )
                 raise SSRFBlockedError(msg, code="SSRF_BLOCKED")
         except EgressDeniedError as exc:
+            error_code = (
+                "AIR_GAP_EGRESS_DENIED"
+                if (
+                    air_gap_mode is True
+                    and norm_kind != "ollama"
+                    and exc.code == "OLLAMA_CIDR_DENIED"
+                )
+                else exc.code
+            )
             return {
                 "ok": False,
                 "latency_ms": 0.0,
                 "models": [],
                 "model_count": 0,
-                "error_code": exc.code,
+                "error_code": error_code,
                 "message": str(exc),
             }
 

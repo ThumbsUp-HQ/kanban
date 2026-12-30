@@ -1853,11 +1853,55 @@ async def test_kan970_ollama_metadata_ssrf_and_net_guard_branches(  # noqa: C901
                 assert res_rb["ok"] is False
                 assert res_rb["error_code"] == "OLLAMA_METADATA_DENIED"
 
+        # DNS rebinding to public IP blocked on HTTPS ollama and air_gap_mode=True HTTPS vLLM
+        async def _rebind_public(_host: str, _port: int) -> list[str]:
+            return ["93.184.216.34"]
+
+        res_ollama_https_pub = await service.probe_provider(
+            provider_kind="ollama",
+            base_url="https://ollama.lan:11434",
+            resolver=_rebind_public,
+        )
+        assert res_ollama_https_pub["ok"] is False
+        assert res_ollama_https_pub["error_code"] == "OLLAMA_CIDR_DENIED"
+
+        res_ag_https_pub = await service.probe_provider(
+            provider_kind="openai",
+            base_url="https://vllm.lan:8443",
+            air_gap_mode=True,
+            resolver=_rebind_public,
+        )
+        assert res_ag_https_pub["ok"] is False
+        assert res_ag_https_pub["error_code"] == "AIR_GAP_EGRESS_DENIED"
+
+        # Air-gap ollama rejects non-local public URL on create/update/probe
+        with pytest.raises(AirGapViolation) as e_ag_oll:
+            await service.create_config(
+                workspace_id=uuid.uuid4(),
+                provider_kind="ollama",
+                display_name="Public Ollama",
+                model_allowlist=["llama3"],
+                base_url="https://public-ollama.example.com:11434",
+                air_gap_mode=True,
+            )
+        assert e_ag_oll.value.code == "AIR_GAP_EGRESS_DENIED"
+        res_ag_oll_probe = await service.probe_provider(
+            provider_kind="ollama",
+            base_url="https://public-ollama.example.com:11434",
+            air_gap_mode=True,
+        )
+        assert res_ag_oll_probe["ok"] is False
+        assert res_ag_oll_probe["error_code"] == "AIR_GAP_EGRESS_DENIED"
+
         # ZERO HTTP sockets opened across all SSRF probes
         mock_get.assert_not_called()
 
-    # Additional net_guard coverage branches
+    # Additional net_guard coverage branches (including 6to4/Teredo private-LAN unwrapping)
     assert is_hard_denied(ipaddress.ip_address("2002:6440:0001::1")) is True  # 6to4 -> 100.64.0.1
+    assert is_hard_denied(ipaddress.ip_address("2002:7f00:0001::1")) is True  # 6to4 -> 127.0.0.1
+    assert is_hard_denied(ipaddress.ip_address("2002:0a00:0001::1")) is True  # 6to4 -> 10.0.0.1
+    assert is_local_or_private_ip(ipaddress.ip_address("2002:7f00:0001::1")) is False
+    assert is_local_or_private_ip(ipaddress.ip_address("2002:0a00:0001::1")) is False
     assert is_hard_denied(ipaddress.ip_address("2001:0000:4136:e378:8000:63bf:9bbf:fffe")) is True
     assert is_hard_denied(ipaddress.ip_address("64:ff9b::192.168.1.1")) is True  # NAT64 -> RFC1918
     assert is_local_or_private_ip(ipaddress.ip_address("192.168.1.5")) is True

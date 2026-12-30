@@ -2832,7 +2832,7 @@ index 08a50d987..65de8c383 100644
      csrf = _make_csrf_token()
  
 diff --git a/kanban/ai_config/net_guard.py b/kanban/ai_config/net_guard.py
-index 1b04dd933..bca03443c 100644
+index 1b04dd933..d46a3d533 100644
 --- a/kanban/ai_config/net_guard.py
 +++ b/kanban/ai_config/net_guard.py
 @@ -10,11 +10,17 @@ import re
@@ -2882,22 +2882,24 @@ index 1b04dd933..bca03443c 100644
          return True
  
      if isinstance(ip, ipaddress.IPv6Address):
-@@ -132,6 +138,14 @@ def is_hard_denied(ip: IPv4Address | IPv6Address) -> bool:
+@@ -132,6 +138,16 @@ def is_hard_denied(ip: IPv4Address | IPv6Address) -> bool:
              ip.ipv4_mapped in network for network in HARD_DENIED_NETWORKS
          ):
              return True
 +        if ip.sixtofour is not None and any(
-+            ip.sixtofour in network for network in HARD_DENIED_NETWORKS
++            ip.sixtofour in network for network in (*HARD_DENIED_NETWORKS, *PRIVATE_LAN_NETWORKS)
 +        ):
 +            return True
 +        if ip.teredo is not None and any(
-+            addr in network for addr in ip.teredo for network in HARD_DENIED_NETWORKS
++            addr in network
++            for addr in ip.teredo
++            for network in (*HARD_DENIED_NETWORKS, *PRIVATE_LAN_NETWORKS)
 +        ):
 +            return True
          nat64_v4 = _unwrap_nat64_ip(ip)
          if nat64_v4 is not None and (
              ip in _NAT64_LOCAL_PREFIX
-@@ -227,7 +241,7 @@ def is_local_base_url(url: str | None) -> bool:
+@@ -227,7 +243,7 @@ def is_local_base_url(url: str | None) -> bool:
          parsed = urllib.parse.urlsplit(trimmed)
      except ValueError:
          return False
@@ -2906,7 +2908,7 @@ index 1b04dd933..bca03443c 100644
      if (
          parsed.scheme.lower() not in ("http", "https")
          or parsed.username is not None
-@@ -278,8 +292,9 @@ def _check_literal_ip(
+@@ -278,8 +294,9 @@ def _check_literal_ip(
      host: str,
      allowed_cidrs: Sequence[IPv4Network | IPv6Network] | None,
  ) -> IPv4Address | IPv6Address | None:
@@ -2917,7 +2919,7 @@ index 1b04dd933..bca03443c 100644
      except ValueError:
          return None
  
-@@ -385,7 +400,7 @@ async def enforce_local_private_egress(
+@@ -385,7 +402,7 @@ async def enforce_local_private_egress(
          msg = "Air-gap egress denied: base_url must not contain userinfo"
          raise EgressDeniedError(msg, code="AIR_GAP_EGRESS_DENIED")
  
@@ -2927,7 +2929,7 @@ index 1b04dd933..bca03443c 100644
          msg = "Air-gap egress denied: provider base_url lacks hostname"
          raise EgressDeniedError(msg, code="AIR_GAP_EGRESS_DENIED")
 diff --git a/kanban/ai_config/service.py b/kanban/ai_config/service.py
-index 8cb9ba5d4..bd004721f 100644
+index 8cb9ba5d4..26e43a44e 100644
 --- a/kanban/ai_config/service.py
 +++ b/kanban/ai_config/service.py
 @@ -140,7 +140,7 @@ def build_ai_provider_aad(
@@ -2939,7 +2941,19 @@ index 8cb9ba5d4..bd004721f 100644
      if not host:
          msg = "base_url must contain a valid host"
          raise AIConfigValidationError(msg)
-@@ -1416,7 +1416,7 @@ class AIProviderConfigService:
+@@ -296,6 +296,11 @@ def _check_air_gap(
+     """Enforce air-gap policy: cloud providers are forbidden unless targeting local endpoints."""
+     norm_kind = provider_kind.strip().lower()
+     if air_gap_mode is True:
++        if norm_kind == "ollama" and base_url is not None and base_url.strip():
++            if not is_local_base_url(base_url):
++                msg = "Air-gap mode is active: ollama base_url must target loopback or private LAN"
++                raise AirGapViolation(msg, code="AIR_GAP_EGRESS_DENIED")
++            return
+         if norm_kind == "openai" and is_local_base_url(base_url):
+             return
+         if norm_kind in _CLOUD_PROVIDER_KINDS:
+@@ -1416,7 +1421,7 @@ class AIProviderConfigService:
  
          # 3. SSRF defense via resolve_and_pin and target reconstruction
          parsed = urllib.parse.urlsplit(resolved_base_url)
@@ -2948,11 +2962,54 @@ index 8cb9ba5d4..bd004721f 100644
          is_https = parsed.scheme == "https"
          scheme = "https" if is_https else "http"
          default_port = 443 if is_https else 80
+@@ -1454,7 +1459,8 @@ class AIProviderConfigService:
+                 "message": str(exc),
+             }
+         try:
+-            allowed_cidrs = None if is_https else LOCAL_AND_PRIVATE_CIDRS
++            require_local = not is_https or norm_kind == "ollama" or air_gap_mode is True
++            allowed_cidrs = LOCAL_AND_PRIVATE_CIDRS if require_local else None
+             active_resolver = resolver if resolver is not None else self._resolver
+             raw_pinned: Any = await resolve_and_pin(
+                 host,
+@@ -1464,19 +1470,28 @@ class AIProviderConfigService:
+             )
+             pinned_ip = _validate_pinned_ip(raw_pinned, host)
+ 
+-            if not is_https and not is_local_or_private_ip(pinned_ip):
++            if require_local and not is_local_or_private_ip(pinned_ip):
+                 msg = (
+-                    f"HTTP endpoint '{host}' resolved to public IP '{pinned_ip}'; "
+-                    "cleartext HTTP is restricted to local/private addresses"
++                    f"Endpoint '{host}' resolved to public IP '{pinned_ip}'; "
++                    "egress is restricted to local/private addresses"
+                 )
+                 raise SSRFBlockedError(msg, code="SSRF_BLOCKED")
+         except EgressDeniedError as exc:
++            error_code = (
++                "AIR_GAP_EGRESS_DENIED"
++                if (
++                    air_gap_mode is True
++                    and norm_kind != "ollama"
++                    and exc.code == "OLLAMA_CIDR_DENIED"
++                )
++                else exc.code
++            )
+             return {
+                 "ok": False,
+                 "latency_ms": 0.0,
+                 "models": [],
+                 "model_count": 0,
+-                "error_code": exc.code,
++                "error_code": error_code,
+                 "message": str(exc),
+             }
+ 
 diff --git a/kanban/tests/ai_config/test_service.py b/kanban/tests/ai_config/test_service.py
-index 04ff9db64..db893d75f 100644
+index 04ff9db64..9b629e6b3 100644
 --- a/kanban/tests/ai_config/test_service.py
 +++ b/kanban/tests/ai_config/test_service.py
-@@ -1765,3 +1765,225 @@ async def test_unwrap_and_probe_via_isolated_agent_runtime_pool(
+@@ -1765,3 +1765,269 @@ async def test_unwrap_and_probe_via_isolated_agent_runtime_pool(
          assert getattr(ro_ctx, "_deny_all_projects", False) is True
      finally:
          await rt_engine.dispose()
@@ -3044,11 +3101,55 @@ index 04ff9db64..db893d75f 100644
 +                assert res_rb["ok"] is False
 +                assert res_rb["error_code"] == "OLLAMA_METADATA_DENIED"
 +
++        # DNS rebinding to public IP blocked on HTTPS ollama and air_gap_mode=True HTTPS vLLM
++        async def _rebind_public(_host: str, _port: int) -> list[str]:
++            return ["93.184.216.34"]
++
++        res_ollama_https_pub = await service.probe_provider(
++            provider_kind="ollama",
++            base_url="https://ollama.lan:11434",
++            resolver=_rebind_public,
++        )
++        assert res_ollama_https_pub["ok"] is False
++        assert res_ollama_https_pub["error_code"] == "OLLAMA_CIDR_DENIED"
++
++        res_ag_https_pub = await service.probe_provider(
++            provider_kind="openai",
++            base_url="https://vllm.lan:8443",
++            air_gap_mode=True,
++            resolver=_rebind_public,
++        )
++        assert res_ag_https_pub["ok"] is False
++        assert res_ag_https_pub["error_code"] == "AIR_GAP_EGRESS_DENIED"
++
++        # Air-gap ollama rejects non-local public URL on create/update/probe
++        with pytest.raises(AirGapViolation) as e_ag_oll:
++            await service.create_config(
++                workspace_id=uuid.uuid4(),
++                provider_kind="ollama",
++                display_name="Public Ollama",
++                model_allowlist=["llama3"],
++                base_url="https://public-ollama.example.com:11434",
++                air_gap_mode=True,
++            )
++        assert e_ag_oll.value.code == "AIR_GAP_EGRESS_DENIED"
++        res_ag_oll_probe = await service.probe_provider(
++            provider_kind="ollama",
++            base_url="https://public-ollama.example.com:11434",
++            air_gap_mode=True,
++        )
++        assert res_ag_oll_probe["ok"] is False
++        assert res_ag_oll_probe["error_code"] == "AIR_GAP_EGRESS_DENIED"
++
 +        # ZERO HTTP sockets opened across all SSRF probes
 +        mock_get.assert_not_called()
 +
-+    # Additional net_guard coverage branches
++    # Additional net_guard coverage branches (including 6to4/Teredo private-LAN unwrapping)
 +    assert is_hard_denied(ipaddress.ip_address("2002:6440:0001::1")) is True  # 6to4 -> 100.64.0.1
++    assert is_hard_denied(ipaddress.ip_address("2002:7f00:0001::1")) is True  # 6to4 -> 127.0.0.1
++    assert is_hard_denied(ipaddress.ip_address("2002:0a00:0001::1")) is True  # 6to4 -> 10.0.0.1
++    assert is_local_or_private_ip(ipaddress.ip_address("2002:7f00:0001::1")) is False
++    assert is_local_or_private_ip(ipaddress.ip_address("2002:0a00:0001::1")) is False
 +    assert is_hard_denied(ipaddress.ip_address("2001:0000:4136:e378:8000:63bf:9bbf:fffe")) is True
 +    assert is_hard_denied(ipaddress.ip_address("64:ff9b::192.168.1.1")) is True  # NAT64 -> RFC1918
 +    assert is_local_or_private_ip(ipaddress.ip_address("192.168.1.5")) is True

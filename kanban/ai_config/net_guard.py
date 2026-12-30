@@ -139,11 +139,13 @@ def is_hard_denied(ip: IPv4Address | IPv6Address) -> bool:
         ):
             return True
         if ip.sixtofour is not None and any(
-            ip.sixtofour in network for network in HARD_DENIED_NETWORKS
+            ip.sixtofour in network for network in (*HARD_DENIED_NETWORKS, *PRIVATE_LAN_NETWORKS)
         ):
             return True
         if ip.teredo is not None and any(
-            addr in network for addr in ip.teredo for network in HARD_DENIED_NETWORKS
+            addr in network
+            for addr in ip.teredo
+            for network in (*HARD_DENIED_NETWORKS, *PRIVATE_LAN_NETWORKS)
         ):
             return True
         nat64_v4 = _unwrap_nat64_ip(ip)
