@@ -11,7 +11,7 @@ Specialist Reviews:
 | :--- | :--- | :--- |
 | `kanban/web/src/features/drawer-rail/PropertiesRail.css` | `L5-L30`, `L42-L65` | `.surface__rail` `min-width: 0; overflow-x: hidden;`; `.prop-row` `minmax(96px, 0.8fr) minmax(0, 1.2fr)` and `flex: 0 0 auto`; `.prop-row__value` `flex-wrap: wrap`; `.custom-fields-rail-label-text` wrapping. |
 | `kanban/web/src/features/drawer-rail/PropertiesRail.css` | `L165-L215`, `L658-L680` | `.assignee-pill` ellipsis truncation with `flex-shrink: 0` icon/`x`; `@container`/`@media (max-width: 879px)` `.surface__rail` reset. |
-| `kanban/web/src/features/drawer/IssueSurface.css` | `L289-L320`, `L444-L458` | `min-width: 0; overflow-x: hidden;` on drawer/body/prose/rail; mobile `.surface__rail` `width: 100%; min-width: 0;` reset and ID select resets. |
+| `kanban/web/src/features/drawer/IssueSurface.css` | `L289-L320`, `L524-L538` | `min-width: 0; overflow-x: hidden;` on drawer/body/prose/rail; mobile `.surface__rail` `width: 100%; min-width: 0;` reset and ID select resets. |
 | `kanban/web/src/features/drawer-rail/AssigneesRow.tsx` | `L31-L34`, `L206-L238` | `formatHandleLabel` prevents leading `@` on email-as-handle; compact `display_name` with full email tooltip and `Remove adamoutler@gmail.com` `aria-label`. |
 | `kanban/web/src/features/drawer-rail/StatePriorityRows.tsx` | `L80-L120` | Removes duplicate `<StateBadge testId="prop-state-badge" />` inside `State` rail cell while preserving emoji `<option>` labels. |
 | `kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx` | `L640-L680` | Email-as-handle compact `display_name`, bare email fallback, and suggestion formatting without leading `@`. |

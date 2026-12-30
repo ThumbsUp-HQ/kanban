@@ -15,8 +15,8 @@ a39fa5777f1cdb72b0b8a19c984429659b056f033e18c1906e941f1269704d8e  docs/qa/KAN-92
 c507bb6f1b6ef5f8f9b7abf6a46fa106bdcd2d49ca0703c112dac8e41d8b89fb  docs/qa/KAN-929/screenshots/10-modules-light-desktop-scrolled.png
 98645fa3d9d4218d29e8fb5e556ba7510ab0b5cb5abb051193c592aac8047624  docs/qa/KAN-929/ui-specialist-review.md
 0b232a2297fd4aed84ecdda83e80fa8b3a67f48467f43dba661b624add9d0d34  docs/qa/KAN-929/unit-test-results.txt
-fa1d782b6047ba58990f9f68c701a089c3b0677199880534e16c0f523eee81b5  kanban/web/src/app/AppShell.css
+4e9b7194dfa9462508118c6c9a67264846096af15ea80c4fbacaaf10f4da5abc  kanban/web/src/app/AppShell.css
 704aafa2a984c603d79f639c35dfc9d53a4340fa908017b5fc72d418e31db614  kanban/web/src/app/routes.tsx
 9d5a46c3e6cd105c024514fcfd7e1a17a06c43fac1281cf0148eee874e4ec71e  kanban/web/src/app/routesDeepCoverage.test.tsx
 24bbd5bd7646c857224c4e802087ce5d5871e181ef100c365916519d0ca3ec10  kanban/web/src/app/routesEdgeCoverage.test.tsx
-8bcf8898ed560ec178623401b0e0d135f7716492fa305af0b4bd46e68c7ba0f2  kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+439367d26657de57657b78fe6008d697f12d7bbaf9fcd6beb96b0e1863711bb8  kanban/web/src/styles/__tests__/cssTokensAudit.test.ts

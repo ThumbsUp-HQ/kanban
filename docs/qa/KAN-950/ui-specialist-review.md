@@ -1,20 +1,48 @@
-### KAN-950 UI Specialist Review (Read-Only)
+# UI Specialist Review - KAN-950
 
-Reviewed `docs/qa/KAN-950/git-diff.patch`, `docs/qa/KAN-950/browser-console-log.txt`, `AppShell.css`, and all 6 screenshots (`01`..`06`, light/dark at `1440x900`, `1024x768`, `390x844`).
+Verdict: APPROVED
+- **Ticket:** `KAN-950` (`[DESIGN-AUDIT-26] Fix Home project cards raw backticks, 11-line row stretch, DegenerativePixels wrap, and touch reorder pills`)
+- **Reviewer:** `ux-architect` (Native Custom Subagent - UI Specialist Gate)
+- **Commit Audited:** `f39bde9e7460b94be32cbd3d84dde4cf1f52e958` (`feat/KAN-950`)
 
-| # | Criterion | Status | Evidence |
-|---|---|---|---|
-| 1 | Inline backtick `<code>` chips, zero raw ticks on valid spans, inert `<script>`, no `dangerouslySetInnerHTML` | PASS | `renderInlineBackticks` returns React text/`<code className="kb-project-card-code">` nodes only (no `dangerouslySetInnerHTML` in `WorkspaceProjectCard.tsx` except doc comment). Visually verified in `01`..`06`: `complete_work`, `agency-reality-checker-done-gate`, `docs/qa/`, `WebGL2`, `kanban-worker`, `CSP`, `CSRF`, `openapi.json`, `44px`; double-tick ``pnpm `test` `` preserved properly; `secScripts: 0`, `secContainsEscapedScript: true`. |
-| 2 | `.kb-project-card-desc` clamped to 3 lines (`57px`) on Telemetry Hub with ellipsis | PASS | `AppShell.css` sets `-webkit-line-clamp: 3; overflow: hidden; line-height: 1.45`. All 6 captures log `longrunClamp: "3"`, `longrunHeightPx: 57`; `01`/`02` show `...shipping...` and `03`/`04` show `...histogram...`. |
-| 3 | Empty/whitespace fallback `"No description added yet."` + `align-items: start` | PASS | `EMPTY_PROJECT_DESCRIPTION = 'No description added yet.'` with `.trim().length > 0` check. `01`/`02`: `rowHeightsMatch: false` (`GATELAB:168px`, `DEGPIX:149px`, `LONGRUN:168px`); `03`/`04` row 2 `Blank Canvas` is visibly shorter than `Security Hardening` and `API Gateway` (`gridAlignItems: "start"` on all 6 captures). |
-| 4 | `DegenerativePixels` unbroken on one line at `1440`, `1024`, `390` | PASS | Visually unbroken in all 6 screenshots (`01`..`06`). CSS uses `word-break: normal; overflow-wrap: break-word;`. All 6 captures log `degpixClientRects: 1`. |
-| 5 | Balanced footer links on 1 line on Desktop & Mobile (`gap: 6px; padding: 3px 6px; font-size: 12px;`) + flush alignment | PASS | `AppShell.css` matches exact values with `margin-inline: -6px` and `white-space: nowrap`. `01`/`02` (Desktop) and `05`/`06` (Mobile) log `footerLinkRows: 1` with clean left-edge flush alignment against the card title/description. |
-| 6 | Touch reorder pill (`^ v :::`, `44x44`) docked on row 2 opposite key badge at `<= 1024px` | PASS | `03`..`06` show full unbroken titles on row 1, key badge flush left and `^ v :::` pill flush right on row 2 (`headerActionsDir: "row"`, `keyVsControlsSameRow: true`, `touchBtnSize: "44x44"`). Desktop hides touch buttons (`0x0`). |
-| 7 | Zero `style={{}}`, zero `"Reconnecting..."` toast, zero console errors, zero overflow, KAN-929 pills intact | PASS | Zero `style={{}}` in `WorkspaceProjectCard.tsx` and diff. All 6 captures: `hasReconnecting: false`, `hasOffline: false`, `docScrollOverflow: false`, `console_errors=0`, `console_warnings=0`, `page_errors=0`. `.kb-status-pill--active` preserved at `AppShell.css:882`. |
+## 1. Scope & File Audit
 
-**Non-blocking follow-up notes (cosmetic / future polish):**
-1. At Tablet `1024x768` (`03`/`04`), 3 columns with `minmax(min(100%, 300px), 1fr)` yield narrower cards than 1-column Mobile `390px`, causing `Settings` alone to wrap onto row 2 (`footerLinkRows: 2`). With `min-height: 44px` touch links, that lone wrapped link adds ~44px of vertical card whitespace on every row at `1024px` (consider slightly tighter grid min-width, e.g. `320px`, to drop to 2 spacious columns at `1024px` in a follow-up ticket).
-2. On Mobile `Gate Lab` (`05`/`06`), the vertical spacing between the bottom border of the `44px` reorder pill and the bordered `complete_work` `<code>` chip on line 1 is slightly snug (~8px), though readable and non-overlapping.
-3. On Tablet `03`/`04` row 1, all 3 cards naturally wrap to 3 lines (`289px` equal height); `align-items: start` behavior is visually confirmed on row 2 (`Blank Canvas`).
+1. **`kanban/web/src/app/WorkspaceProjectCard.tsx` (628 lines, `L101-L175`, `L579-L585`):**
+   - Introduces `EMPTY_PROJECT_DESCRIPTION = 'No description added yet.'` and replaces the previous boilerplate fallback (`'Project workspace for issues, cycles, and docs.'`) whenever `proj.description_markdown` is empty or whitespace-only (`proj.description_markdown.trim().length > 0`).
+   - Implements `renderInlineBackticks(text)` using a CommonMark-style balanced backtick scanner that emits React `<code key={...} className="kb-project-card-code">` elements alongside plain string segments with **zero `dangerouslySetInnerHTML`** and **zero inline `style={{}}`** props. Unmatched backticks render as literal characters, multi-backtick spans (such as `` `` pnpm `test` `` ``) strip outer single-space padding cleanly, and embedded HTML payloads (`<script>alert(1)</script>`, `<img src=x onerror=...>`) remain inert React-escaped text nodes.
+   - Preserves `.kb-project-card-reorder-controls` (`z-index: 3`) event isolation (`stopPropagation` on `onClick`, `onKeyDown`, `onPointerDown`) above `.kb-project-card-stretched-link::after` (`z-index: 1`).
 
+2. **`kanban/web/src/app/AppShell.css` (1199 lines, `L341-L355`, `L494-L520`, `L550-L635`, `L882`):**
+   - **Balanced Grid & Zero Row Stretch (`L341-L346`):** Sets `.kb-workspace-projects-grid` to `grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 16px; align-items: start;`, preventing tall 3-line cards from stretching concise or empty sibling cards while keeping sub-`300px` narrow viewports overflow-safe via `min(100%, 300px)`.
+   - **Title Wrapping & Header Rhythm (`L494-L520`):** Updates `.kb-project-card-header` (`flex-wrap: wrap; align-items: center; gap: 8px 10px;`), gives `.kb-project-card-identity` `flex: 1 1 170px`, and enforces `overflow-wrap: break-word; word-break: normal;` on `.kb-project-card-title` so single CamelCase project names (`DegenerativePixels`) never fracture mid-word on desktop, tablet, or mobile.
+   - **3-Line Clamp, Theme Code Chips & Footer Spacing (`L550-L605`):** Clamps `.kb-project-card-desc` to 3 lines (`display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; line-height: 1.45;`), styles `.kb-project-card-code` purely via semantic tokens (`var(--font-mono)`, `var(--bg-hover)`, `var(--border-subtle)`, `var(--fg-primary)`), and balances `.kb-project-card-links` (`gap: 6px; margin-inline: -6px; padding: 3px 6px; font-size: 12px; white-space: nowrap;`).
+   - **Touch & Tablet Reorder Docking (`L607-L635`):** Under `@media (max-width: 1024px), (pointer: coarse), (any-pointer: coarse)`, stacks `.kb-project-card-header` vertically (`flex-direction: column; align-items: stretch; gap: 8px;`) so row 1 dedicates 100% width to the project avatar + title, while row 2 docks `.kb-project-card-header-actions` horizontally (`flex-direction: row; justify-content: space-between; width: 100%;`) with the `[KEY]` badge on the left and the `44x44` touch reorder pill (`^`, `v`, `:::`) on the right.
+   - **KAN-929 Regression Check (`L882`):** Confirmed `.kb-status-pill--active` and all WCAG AA status pill rules in `AppShell.css` remain untouched.
+
+## 2. Verification Packet & Test/Build Gate Audit
+
+- **Line-Range Citation Check (`docs/qa/KAN-950/message-to-reality-checker.md`):** Every cited `file:Lstart-Lend` range is strictly within actual file line counts (`WorkspaceProjectCard.tsx` 628, `AppShell.css` 1199, `WorkspaceProjectReorder_KAN623.test.tsx` 1026, `AppShell.test.tsx` 746, `unit-test-results.txt` 188, `build-check.txt` 25, `browser-console-log.txt` 6).
+- **Automated Tests & Coverage (`docs/qa/KAN-950/unit-test-results.txt`):** `3/3` test files (`41/41` tests) passed (`VITEST_EXIT=0`), achieving `99.48%` Statements / `97.26%` Branches / `100%` Functions / `99.48%` Lines on `WorkspaceProjectCard.tsx` (exceeding the `>= 95%` mandate).
+- **Static & Build Checks (`docs/qa/KAN-950/build-check.txt`):** `TYPECHECK_EXIT=0`, `LINT_EXIT=0`, `BUILD_EXIT=0`, and `CHECK_NO_DASHES_EXIT=0`.
+
+## 3. Multi-Viewport Visual Inspection (Light & Dark Themes)
+
+All 6 Playwright PNG captures in `docs/qa/KAN-950/screenshots/` were visually inspected at high resolution alongside `docs/qa/KAN-950/browser-console-log.txt`:
+
+1. **`01-workspace-home-desktop-light.png` & `02-workspace-home-desktop-dark.png` (`1440x900` Light & Dark):**
+   - Renders the 3-column Workspace Home grid with `align-items: start`: `DegenerativePixels` (`149px`) and `Blank Canvas` (`No description added yet.`) sit at their compact natural heights beside `168px` 3-line neighbors (`Gate Lab`, `Telemetry Hub`) with zero forced row stretch.
+   - `DegenerativePixels` renders unbroken on a single line (`degpixClientRects: 1`).
+   - Inline backticks render as crisp themed `<code>` chips (`complete_work`, `agency-reality-checker-done-gate`, `docs/qa/`, `WebGL2`, `kanban-worker`, `CSP`, `CSRF`, ``pnpm `test` ``, `openapi.json`, `44px`), while `<script>alert(1)</script>` in `Security Hardening` renders safely as inert escaped code text (`secScripts: 0`).
+   - `Telemetry Hub`'s 11-line description clamps cleanly at 3 lines (`57px`) with trailing ellipsis, all 5 footer links fit on 1 line (`footerLinkRows: 1`), and zero `Reconnecting...` or `Offline` banners appear.
+
+2. **`03-workspace-home-tablet-light.png` & `04-workspace-home-tablet-dark.png` (`1024x768` Light & Dark):**
+   - Card headers stack cleanly into two structured rows: row 1 gives full width to `[icon] DegenerativePixels` (single unbroken line, `degpixClientRects: 1`), and row 2 places `[DEGPIX]` flush left opposite the `44x44` `[ ^ | v | ::: ]` touch reorder pill flush right (`keyVsControlsSameRow: true`, `touchBtnSize: "44x44"`).
+   - `Blank Canvas` (`No description added yet.`) remains visibly shorter than `Security Hardening` and `API Gateway` on row 2, confirming `align-items: start` on tablet.
+
+3. **`05-workspace-home-mobile-light.png` & `06-workspace-home-mobile-dark.png` (`390x844` Mobile Light & Dark):**
+   - Single-column cards fit cleanly inside `390px` with zero horizontal scroll (`docScrollOverflow: false`), unbroken `DegenerativePixels` on row 1, `[KEY]` left + `44x44` touch reorder pill right on row 2, and all 5 footer links (`Work Items ->`, `Board`, `Stickies`, `Docs`, `Settings`) aligned on 1 row (`footerLinkRows: 1`).
+
+## 4. Final Determination
+
+All UX layout, typography, XSS-safe inline code rendering, WCAG `44x44` touch target ergonomics, zero inline styles, `>= 95%` test coverage, and Light/Dark multi-viewport visual invariants are satisfied.
 Verdict: APPROVED

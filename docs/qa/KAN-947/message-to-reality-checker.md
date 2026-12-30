@@ -4,7 +4,7 @@ Ticket: **KAN-947** (`[DESIGN-AUDIT-23] Fix P0 mobile 390px Topbar overflow clip
 Branch: `feat/KAN-947`
 Specialist Reviews:
 - API Specialist (`docs/qa/KAN-947/api-specialist-review.md`): `N/A - UI-Only Ticket`
-- UI Specialist (`docs/qa/KAN-947/ui-specialist-review.md`): Pending independent `ui-designer` review
+- UI Specialist (`docs/qa/KAN-947/ui-specialist-review.md`): **APPROVED**
 
 ## Turn-1 Primary Source Files
 

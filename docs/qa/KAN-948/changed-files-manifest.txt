@@ -1,0 +1,16 @@
+673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-948/api-specialist-review.md
+39749b2b155e9431f3202c507f2516bd711453cf21ca835b5d4ee1c1574c9705  docs/qa/KAN-948/build-check.txt
+d0c4dc9a29f914063a55b73c58841d356c6b5f489e8b4ad34d07a0930e421858  docs/qa/KAN-948/git-diff.patch
+583eb2470d7cb845e5b49358b5cda860ff3807e9bcffe7826b7a604310c6a404  docs/qa/KAN-948/message-to-reality-checker.md
+d3c57ac38b321d7b24a596872a83641710b9a6fc7ae701f134309ea8dba1822f  docs/qa/KAN-948/screenshots/websudo-awaiting-passkey-desktop-dark.png
+d043873404c46a5ddbbc457a6376c025f23dac5161fd7176e893b11d6997733d  docs/qa/KAN-948/screenshots/websudo-awaiting-passkey-desktop-light.png
+645b84f18a4878a44b6a9e00d6f2ca7fa74a0d190fb2405d9ee4a1ee5337f54d  docs/qa/KAN-948/screenshots/websudo-awaiting-passkey-tablet-dark.png
+6718aa21a9e7716135ef2a7c7bc2b0d44d1e63c65be0afa30d41496a3e7a431d  docs/qa/KAN-948/screenshots/websudo-awaiting-passkey-tablet-light.png
+0de37addbd99fed5e1fcba1d9ded6f04a86d49cb9a64e9b89ea48f21bbce6e36  docs/qa/KAN-948/screenshots/websudo-idle-desktop-light.png
+905ec2cd1130d69475e223c0f91f1ccf53a0439041cc4f9fedc26831b4a2b2e1  docs/qa/KAN-948/screenshots/websudo-totp-switched-desktop-dark.png
+540c7a1b4fec7a014afea2e736cb386e0e8e3b00be7e423b7e9f666542ae776e  docs/qa/KAN-948/ui-specialist-review.md
+b0cc8fb3c3ce3e2e90a8461c13cff1bcf32fa33a091ba114f52a7067d4bab36e  docs/qa/KAN-948/unit-test-results.txt
+8987123db67d66dc586e47659026e403833843a747fdb73ad3d68c0941668640  kanban/web/src/components/help/ErrorHelpHint.css
+2ca0e4617c041fec159245b5dc68ec3e5f934b9776731f8c1c1d106a02d2c484  kanban/web/src/components/help/WebSudoModalHost.tsx
+58cfcb32eb2c5f45c46964376782bca117634d168372d36895784059b6ea3a95  kanban/web/src/features/auth/SecondFactorStep.tsx
+a56e2cef5528bab9b97fc8680d315cce94ec06b0ebbf151115117b212f94cd2a  kanban/web/src/features/auth/auth.css

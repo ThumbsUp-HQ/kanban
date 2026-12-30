@@ -1,39 +1,55 @@
 # UI Specialist Review - KAN-951
 
-Reviewer: `ui-rev-951` (clean-room read-only UI Specialist)
-Source: Swarm board #137 (ASCII dashes normalized for `check_no_dashes` gate)
+Verdict: APPROVED
+- **Ticket:** `KAN-951` (`[DESIGN-AUDIT-27] Fix Docs Center Mermaid zoom/Alt overlay, doubled breadcrumb, and squeezed sidebar badges`)
+- **Reviewer:** `ux-architect` (Native Custom Subagent - UI Specialist Gate)
+- **Commit Audited:** `a99479ce56fbf96e1f8af1a7b6da5bdd03292cd6` (`feat/KAN-951`)
 
-Reviewed `docs/qa/KAN-951/git-diff.patch`, `MediaViewport.{tsx,css}`, `DocsCenterPage.{tsx,css}`, `visual-telemetry.json`, and all 6 screenshots in `docs/qa/KAN-951/screenshots/` (desktop 1440x900 light/dark on `/docs/home` and `/docs/boards-views-and-swimlanes`, tablet 1024x768 light/dark on `/docs/boards-views-and-swimlanes`).
+## 1. Scope & File Audit
 
-## Criteria Evaluation
+1. **`kanban/web/src/editor/media/MediaViewport.tsx` (541 lines, `L343-L353`, `L408-L423`, `L537-L541`):**
+   - Upgrades the `.media-viewport` container to a semantic `<figure aria-label={alt.trim() || undefined}>` and converts `.media-alt-badge` from a visual floating `24`-char truncated overlay `<div>` into an off-canvas `<figcaption className="sr-only media-alt-badge" data-testid="${testId}-alt-badge">Alt: {alt}</figcaption>` exposing the complete untruncated alt description to assistive technologies.
+   - Preserves the S5.4 security invariant of zero `<svg>` elements inside `.media-viewport` DOM (`<img src={resolved.url}>` + text/emoji button glyphs only) and zero inline `style={{}}` JSX attributes (only `imgRef.current.style.transform` is set via CSSOM in `useEffect` for CSP `style-src 'self'` compliance).
 
-1. **Docked footer zoom toolbar (`MediaViewport.css`) - PASS:**
-   - `.media-viewport__controls` is `position: static; transform: none; flex-shrink: 0; border-top: 1px solid var(--border-subtle); background-color: var(--surface-well, var(--bg-surface-raised));` with the `@media (max-width: 640px)` override removed and `.media-viewport--lightbox .media-viewport__canvas { min-height: 0; }` added.
-   - Visually verified across all 4 Mermaid captures (`1440x900` and `1024x768`, light `rgb(241, 245, 249)` and dark `rgb(15, 18, 24)`): toolbar sits cleanly below the diagram canvas with crisp top border and **zero overlap** with any diagram node or connector.
+2. **`kanban/web/src/editor/media/MediaViewport.css` (312 lines, `L10-L16`, `L36-L54`, `L122-L152`, `L189-L206`):**
+   - Resets default figure margin (`margin: 0` on `.media-viewport`), sets `flex: 1 1 auto` on `.media-viewport__canvas`, and adds `.media-viewport--lightbox .media-viewport__canvas { min-height: 0; }` so `100vh` lightbox portals never push the docked footer off-screen.
+   - Converts `.media-viewport__controls` from an absolute bottom-center floating pill (`position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%)`) into a full-width statically docked footer bar (`position: static; transform: none; width: 100%; flex-shrink: 0; padding: 6px 10px; background-color: var(--surface-well, var(--bg-surface-raised)); border-top: 1px solid var(--border-subtle); border-radius: 0; box-shadow: none;`) across all viewport widths, removing the legacy `@media (max-width: 640px)` special case.
+   - Visually clips `.media-alt-badge` (`width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); pointer-events: none;`) while preserving semantic token declarations validated by `MarkdownEditor.test.tsx`.
 
-2. **Sr-only `<figcaption>` alt badge & zero `<svg>` inside `.media-viewport` - PASS:**
-   - Floating top-left `Alt:` badge is replaced with `<figcaption className="sr-only media-alt-badge">` containing full untruncated `Alt: {alt}` (`1x1` rect in telemetry, `clip-path: inset(50%); pointer-events: none;`), wrapped in semantic `<figure aria-label={alt.trim() || undefined}>`.
-   - Zero floating `Alt:` badge appears on any screenshot. Zero `<svg>` elements exist inside `MediaViewport.tsx` (diagram renders as `<img>`, controls use `EmojiHint` Unicode glyph and text/symbol buttons).
+3. **`kanban/web/src/features/docs-center/DocsCenterPage.tsx` (774 lines, `L49-L55`, `L394-L398`, `L483-L506`, `L673-L682`):**
+   - Deduplicates identical `track` / `subtrack` metadata breadcrumbs by clearing `fallbackChapter.subtrack = ''` and guarding `.kb-docs-meta-subtrack` with `chapter.subtrack && chapter.subtrack.trim().toLowerCase() !== chapter.track.trim().toLowerCase()`, eliminating the doubled `Overview` breadcrumb on `/docs/home` while keeping distinct subtracks (such as `Quickstart` under `Getting Started & Switching` and `Boards, Sprints & Docs` subtracks) intact.
+   - Preserves `<BrandMark size="md" testId="docs-brand-mark" />` in `.kb-docs-logo` and extends `renderWithBrandNoWrap` across search dropdown `matchedSection.title` and `snippet` nodes so the `👍kanban` brand string never fractures mid-token across line wraps.
+   - Zero inline `style={{}}` attributes in rendered JSX (`container.querySelectorAll('[style]').length === 0`).
 
-3. **Breadcrumb deduplication - PASS:**
-   - Visually verified on `/docs/home` (light & dark): `[Informational] • Overview • All Roles & Stakeholders • Chapter 1 of 32` - single `Overview` breadcrumb.
-   - `DocsCenterPage.tsx` clears default fallback `subtrack: ''` and guards subtrack rendering with `subtrack.trim().toLowerCase() !== track.trim().toLowerCase()`.
-   - Distinct subtrack on `/docs/boards-views-and-swimlanes` confirmed via `visual-telemetry.json` (`metaTrack: "Boards, Sprints & Docs"`, `metaSubtracks: 1`) and unit test (Mermaid screenshots are scrolled to `5 Built-In Project Views`, so the meta bar is above the fold there).
+4. **`kanban/web/src/features/docs-center/DocsCenterPage.css` (843 lines, `L388-L409`):**
+   - Updates `.kb-docs-nav-link` from horizontal `flex-wrap: wrap; align-items: center; justify-content: space-between;` to vertical `flex-direction: column; align-items: flex-start; padding: 0.5rem 0.625rem; gap: 0.25rem;` with `.kb-docs-nav-link-text { width: 100%; min-width: 0; }`.
+   - Applies uniformly to both the `268px` desktop `.kb-docs-sidebar` and `.kb-docs-mobile-drawer`, giving chapter titles full rail width (`219px` inner text box) and stacking `[Guide]`, `[Informational]`, and `[Architectural]` pills cleanly below each title.
 
-4. **268px rail full-width titles with stacked badges - PASS:**
-   - `.kb-docs-sidebar` is `268px`; `.kb-docs-nav-link` uses `flex-direction: column; align-items: flex-start;` and `.kb-docs-nav-link-text` uses `width: 100%;`.
-   - Verified across all 6 screenshots (light/dark, desktop/tablet): titles use full `219px` inner width (1-3 lines, clean wrapping) with `[Guide]` / `[Informational]` badges stacked neatly below (`stackedBadgesOk: true`).
+## 2. Verification Packet & Test/Build Gate Audit
 
-5. **Preserved `<BrandMark />` & unbroken `👍kanban` spans - PASS:**
-   - `<BrandMark />` renders crisp and intact in the top bar across all 6 captures.
-   - `renderWithBrandNoWrap` wraps `👍kanban` in headings, left rail, main table, right TOC (e.g. `Why Teams Switch to` / `👍kanban` stays intact on desktop), and now search result title, `matchedSection`, and snippet.
+- **Line-Range Citation Check (`docs/qa/KAN-951/message-to-reality-checker.md`):** Every cited `file:Lstart-Lend` range is strictly within actual file line counts (`MediaViewport.tsx` 541, `MediaViewport.css` 312, `DocsCenterPage.tsx` 774, `DocsCenterPage.css` 843, `MediaViewport.test.tsx` 727, `DocsCenter.test.tsx` 2620, `unit-test-results.txt` 184, `build-check.txt` 33).
+- **Automated Tests & Coverage (`docs/qa/KAN-951/unit-test-results.txt`):** `5/5` test suites (`130/130` tests) passed (`vitest_exit=0`), achieving `100%` Statements / `100%` Branches / `100%` Functions / `100%` Lines on `MediaViewport.tsx` and `99.4%` Statements / `95%` Branches / `100%` Functions / `100%` Lines on `DocsCenterPage.tsx` (exceeding the `>= 95%` threshold).
+- **Static & Build Checks (`docs/qa/KAN-951/build-check.txt`):** `pnpm typecheck`, `eslint --max-warnings 0`, `pnpm build`, and `python -m scripts.check_no_dashes --all` all exited `0`.
 
-6. **Zero inline `style={{}}` & zero horizontal overflow - PASS:**
-   - `grep` confirms zero JSX `style=` attributes in `MediaViewport.tsx` and `DocsCenterPage.tsx`; telemetry shows `controlsInlineStyle: false` and `overflowX: false` (`scrollWidth === innerWidth`) across all 6 captures (`1440/1440`, `1024/1024`).
+## 3. Multi-Viewport Visual Inspection (Light & Dark Themes)
 
-## Non-Blocking Polish Notes
-- `.media-alt-badge` in `MediaViewport.css` retains harmless dead declarations (`background-color`, `border`, `color`) despite being visually clipped to `1x1` (kept intentionally for untouched `MarkdownEditor.test.tsx` Invariant 4).
-- `.media-viewport` has `min-height: 180px` while `.media-viewport__canvas` has `min-height: 200px` (minor mismatch, safely handled by flex + lightbox `min-height: 0`).
-- In the Linux headless font, the `⬇` download glyph renders slightly smaller/thinner than adjacent `-`/`+`/`⤢` footer controls (still clear and accessible).
+All 6 Playwright PNG captures in `docs/qa/KAN-951/screenshots/` were visually inspected at high resolution alongside `docs/qa/KAN-951/visual-telemetry.json`:
 
+1. **`docs-home-desktop-light-1440x900.png` & `docs-home-desktop-dark-1440x900.png` (`/docs/home`, `1440x900`):**
+   - Header renders `<BrandMark />` + `Docs` + `Offline Center` cleanly with crisp surface hierarchy in both Light and Dark themes.
+   - Chapter metadata bar displays `[Informational] * Overview * All Roles & Stakeholders * Chapter 1 of 32` with a single `Overview` segment (`metaSubtracks: 0`).
+   - Left `268px` chapter rail renders full-width chapter titles (`219px`, 1 to 3 lines max, `👍kanban` unbroken) with `[Informational]` and `[Guide]` badges stacked neatly beneath each title (`stackedBadgesOk: true`).
+   - Zero horizontal overflow (`scrollWidth: 1440`, `innerWidth: 1440`) and zero console/page errors.
+
+2. **`docs-mermaid-desktop-light-1440x900.png` & `docs-mermaid-desktop-dark-1440x900.png` (`/docs/boards-views-and-swimlanes`, `1440x900`):**
+   - Inside `5 Built-In Project Views`, the `MERMAID` diagram canvas renders the full 5-node architecture flowchart without any bottom control pill collision or top-left `Alt:` badge obstruction.
+   - `.media-viewport__controls` (backdrop cycle, `-`, `100%`, `+`, `Copy`, download, expand) is docked cleanly in its dedicated footer band (`41px` height, `1px` top border, `rgb(241, 245, 249)` in Light / `rgb(15, 18, 24)` in Dark) directly below `.media-viewport__canvas`.
+   - Distinct chapter track/subtrack metadata remains intact (`metaTrack: "Boards, Sprints & Docs"`, `metaSubtracks: 1`).
+
+3. **`docs-mermaid-tablet-light-1024x768.png` & `docs-mermaid-tablet-dark-1024x768.png` (`/docs/boards-views-and-swimlanes`, `1024x768`):**
+   - Right TOC rail collapses cleanly at `<= 1024px`, left `268px` sidebar preserves stacked `[Informational]` / `[Guide]` pills below full-width titles, and the Mermaid diagram + statically docked footer toolbar maintain full legibility and zero horizontal overflow (`scrollWidth: 1024`, `innerWidth: 1024`) in both Light and Dark themes.
+
+## 4. Final Determination
+
+All UX architecture, accessibility (`<figure>` + `sr-only` `<figcaption>`), S5.4 security (`0` `<svg>` nodes inside `.media-viewport`, `0` inline `style={{}}` props), coverage (`>= 95%`), and multi-viewport Light/Dark visual quality invariants are satisfied.
 Verdict: APPROVED

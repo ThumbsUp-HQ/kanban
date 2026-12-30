@@ -1,0 +1,17 @@
+673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-950/api-specialist-review.md
+6fb8e186b9e452856d06017d1be5b56d682ba92d6fd3a72df810a34f47ff6291  docs/qa/KAN-950/browser-console-log.txt
+d7a42353135c07b3d24f4aac84c18c2cc03128b4c52735cc48eeb66a80ec6f0b  docs/qa/KAN-950/build-check.txt
+2f3477d372c31305684339908ce46bf245cc28966a4434237161fea249a28268  docs/qa/KAN-950/git-diff.patch
+d8a4d1dc56804722a9c2af7d0163817e130bbfc6dc84a45336da95ed01740356  docs/qa/KAN-950/message-to-reality-checker.md
+9fa00a28d167b8513b7d3280c19b54455cb74c171e8497f00fe05437199a5a3c  docs/qa/KAN-950/screenshots/01-workspace-home-desktop-light.png
+a91c3bcdaba4921b8fad6eecd319e40cea68f6c28173ecf6ffc76533a0d9a207  docs/qa/KAN-950/screenshots/02-workspace-home-desktop-dark.png
+ee98913b284eec2ca6d0ee97e7a5c734f740fc02ce6297886ada094b164d38f9  docs/qa/KAN-950/screenshots/03-workspace-home-tablet-light.png
+428fbd6a22dc9d3207d081e9608994b999e59dfb425451071797fc023ef1a7b6  docs/qa/KAN-950/screenshots/04-workspace-home-tablet-dark.png
+f37b16bb9b98c441192278ac9608684afe3d5c5c3975e8ce6c3eb7c1288bec85  docs/qa/KAN-950/screenshots/05-workspace-home-mobile-light.png
+317fb601c94d8c646ca24ca5953eb98beec5c1c52cc0929a3a35d8f88af6fc81  docs/qa/KAN-950/screenshots/06-workspace-home-mobile-dark.png
+6968d361847480393a7038a9b88478f3119bd961cb6e4045fff0a01a7c4f7fb5  docs/qa/KAN-950/ui-specialist-review.md
+98a898f6ec28bcb71b8b66ad01bf3743966d0e9586534dcbf3164aaa0caee71c  docs/qa/KAN-950/unit-test-results.txt
+4e9b7194dfa9462508118c6c9a67264846096af15ea80c4fbacaaf10f4da5abc  kanban/web/src/app/AppShell.css
+35aed4187336ea32cf5e97b83cfc39a9036c76bff86ab2ad1cf9ff5d07a7367f  kanban/web/src/app/AppShell.test.tsx
+735f749e40fa37cbdbf9c00295b6bc86b19e57f08dc0afe5b82d94d4777b934a  kanban/web/src/app/WorkspaceProjectCard.tsx
+747e369576552fcbb907e43b73a7c6a14f16f3c914016303d67a69e3c444eeea  kanban/web/src/app/__tests__/WorkspaceProjectReorder_KAN623.test.tsx

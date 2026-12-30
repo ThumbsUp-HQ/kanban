@@ -1,0 +1,16 @@
+673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-947/api-specialist-review.md
+57a18c13aba64457c6fd0f4f2bc4d6fdab9493862f6cf4f760398bcc88dfa58a  docs/qa/KAN-947/build-check.txt
+bb829674c0e042073b91ec38378e4d42a269ce19cf8c383198d1902a9af307c3  docs/qa/KAN-947/git-diff.patch
+63a0346ad2c19477ed440cd7afb6c3c67a2f4839a80ab30e9d65d92464217c96  docs/qa/KAN-947/message-to-reality-checker.md
+0513d79c005b2c4468400df8f6aabf6816098f1f87a3bf0620af621051201e07  docs/qa/KAN-947/screenshots/01-mobile-390x844-light.png
+dbc175b20fa514b6968346eda92ff205f300e65b3d127d59fe12e91d7257ac8e  docs/qa/KAN-947/screenshots/02-mobile-390x844-dark.png
+9f59848c68a9539ef3a2c48845ff6204dd4085c0a124ab32234a7bd2d7782b6d  docs/qa/KAN-947/screenshots/03-desktop-1440x900-light.png
+75879db5ccda45b3de85c6b5f7b9dd1fa0bfefe5c60681b27c508185c2e4ad9b  docs/qa/KAN-947/screenshots/04-desktop-1440x900-dark.png
+a7d35ad348bc27fec6a096ed0de7e1c0e723e8eafdf63f36127d9078ff3e583a  docs/qa/KAN-947/screenshots/05-mobile-390x844-dark-avatar-menu.png
+6058d3a9efea73ca75850d9b52b9210f0f2c40a32807907044e3ecb0b0ba31a8  docs/qa/KAN-947/screenshots/06-mobile-390x844-light-timeline-3links.png
+90d5ad72ea126c26c13ff462a25d3072d5656cc0ca41333209b5546072e9304f  docs/qa/KAN-947/ui-specialist-review.md
+80e35b494f5fc47c0d348f3961dabcb631811dfcc51e3f23b5e69678d9d29558  docs/qa/KAN-947/unit-test-results.txt
+b84d5fad49ce467e782681c2f1e794f646eae01163546bfe6648de47234d1b7c  kanban/web/src/app/HeaderPills.test.tsx
+717b1fb225b712c802a01ceb9965b3dbf363e1fc5c7c9a5909d0c7a82304b0b1  kanban/web/src/app/HeaderPills.tsx
+5553c2726d134f1b6b781b1d7c9a64d50d93930aad3c618480caf5d359b32c98  kanban/web/src/app/Topbar.css
+a8e5341d9eede57a2d2737aaba556d717a97145450cb307d26ab212ddc17004b  kanban/web/src/app/Topbar.test.tsx
