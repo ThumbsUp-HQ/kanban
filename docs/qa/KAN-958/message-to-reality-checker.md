@@ -30,15 +30,15 @@
 
 ## Coverage & Notes
 
-- 4-file targeted command (`-k "not scheduled_backup" -q -W error --cov-branch`): `53 passed, 1 deselected in 12.24s`, `EXIT_CODE=0` (`docs/qa/KAN-958/unit-test-results.txt:L1-L156`).
-- Full 29-file module-coverage command (includes `tests/agent/test_in_app_sdk_multiturn.py`, `-k "not scheduled_backup" -q -W error --cov-branch`): `405 passed, 1 deselected in 55.12s`, `EXIT_CODE=0` (`docs/qa/KAN-958/unit-test-results.txt:L305-L318`):
+- Full unfiltered 39-file module-coverage command (NO `-k` filter, `0 deselected`, includes `test_scheduled_backup`, `agent/tests/harnesses/test_in_app_sdk*.py`, and `tests/agent/test_in_app_sdk_multiturn.py`, `-q -W error --cov-branch`): `505 passed in 67.75s (0:01:07)`, `EXIT_CODE=0` (`docs/qa/KAN-958/unit-test-results.txt:L1-L24`):
   - `agent/tools/repo_path_guard.py`: 98%
   - `agent/runners/cli_pipe.py`: 97%
   - `kanban/runners/hub.py`: 97%
+  - `agent/harnesses/in_app_sdk.py`: 96%
   - `agent/runners/repo_snapshot.py`: 96%
   - `agent/tools/repo_tools.py`: 95%
-  - `TOTAL`: 96% (branch coverage included, 0 warnings, 0 failures)
-- CLI DoD #2 checks: `uv run kanban-agent validate-tool-call --verbose-tools` exited `0` (`Valid: true | Status: ok`), and all 6 pathspec magic probes (`:!secret`, `./:!/secret`, `./:(glob).env`, `/workspace/repo/:(top).env`, `^secret`, `./^secret`) raised `REPO_PATH_INVALID` (`docs/qa/KAN-958/unit-test-results.txt:L320-L346`).
+  - `TOTAL`: 96% (all 6 target modules >=95% branch coverage, 0 warnings, 0 failures, 0 deselected)
+- CLI DoD #2 checks: `uv run kanban-agent validate-tool-call --verbose-tools` exited `0` (`Valid: true | Status: ok`, `docs/qa/KAN-958/unit-test-results.txt:L26-L43`). Because `validate-tool-call` executes strictly in `repo_access_mode=none` canary mode (`kanban_validation_ping` only, no repo path argument), pathspec-magic rejection is exercised via the unedited `uv run python -c '...'` probe calling `normalize_repo_relpath`: all 6 probes (`:!secret`, `./:!/secret`, `./:(glob).env`, `/workspace/repo/:(top).env`, `^secret`, `./^secret`) raised `REPO_PATH_INVALID` (`docs/qa/KAN-958/unit-test-results.txt:L45-L58`, `EXIT_CODE=0`).
 - Full-workspace static checks (`docs/qa/KAN-958/build-check.txt:L1-L28`): `ruff check .`, `ruff format --check .` (4,944 files), `mypy` (1,945 source files), `lint-imports` (1,725 files; 2 kept, 0 broken), and `scripts.check_no_dashes --all` all exited `0` (`EXIT_CODE=0`).
 
 ## Turn-1 Primary Source Files
@@ -59,7 +59,7 @@
 | `tests/agent/test_in_app_sdk_multiturn.py` | `L43-L47` | Pins `KB_GIT_MIRRORS_DIR` to `tmp_path` fixture directory |
 | `tests/workflows/test_e2e_transition_gate_rework_loop.py` | `L70-L76` | Pins `allowed_mirror_root` on `RoRepoSnapshotManager` |
 | `docs/qa/KAN-958/primary-source-excerpts.md` | `L1-L83` | Verbatim line-numbered excerpts of the 6 target files |
-| `docs/qa/KAN-958/unit-test-results.txt` | `L305-L346` | Branch coverage table (TOTAL 96%, 405 passed), `validate-tool-call`, pathspec probes |
+| `docs/qa/KAN-958/unit-test-results.txt` | `L1-L58` | Unfiltered 6-module branch coverage (TOTAL 96%, 505 passed, 0 deselected), `validate-tool-call`, pathspec probes |
 | `docs/qa/KAN-958/build-check.txt` | `L1-L28` | Unedited `ruff`, `mypy`, `lint-imports`, and `check_no_dashes --all` output |
 | `docs/qa/KAN-958/ui-specialist-review.md` | `L1-L1` | `N/A - Non-UI Ticket` |
 
