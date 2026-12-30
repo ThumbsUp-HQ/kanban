@@ -25,6 +25,8 @@ import {
 } from '../workspaceProjectOrder';
 import {
   computeProjectCardDropEdge,
+  EMPTY_PROJECT_DESCRIPTION,
+  renderInlineBackticks,
   WorkspaceProjectCard,
   WORKSPACE_PROJECT_CARD_DND_TYPE,
 } from '../WorkspaceProjectCard';
@@ -304,6 +306,7 @@ describe('WorkspaceProjectCard drag handle, drop edges, keyboard & touch control
     expect(onMoveAction).toHaveBeenNthCalledWith(8, 'KAN', 'later');
     // Tapping pill wrapper padding never bubbles/navigates
     fireEvent.pointerDown(controls);
+    fireEvent.keyDown(controls, { key: 'Enter' });
     fireEvent.click(controls);
     expect(screen.getByTestId('location-probe').textContent).toBe('/');
 
@@ -370,6 +373,88 @@ describe('WorkspaceProjectCard drag handle, drop edges, keyboard & touch control
     expect(card.className).toContain('kb-project-card--drop-after');
     expect(screen.queryByTestId('project-card-reorder-controls-GATELAB')).toBeNull();
     expect(screen.queryByText('Settings')).toBeNull();
+    expect(screen.getByText('No description added yet.')).toBeDefined();
+    expect(screen.queryByText('Project workspace for issues, cycles, and docs.')).toBeNull();
+  });
+
+  it('renders inline backticks as code elements, keeps HTML inert, and handles edge cases (KAN-950)', () => {
+    const desc =
+      'Uses `api/v1/projects`, `` pnpm `test` ``, and `<script>alert(1)</script>` plus <img src=x onerror=alert(2)>';
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <WorkspaceProjectCard
+          proj={{ ...PROJECT_GATELAB, description_markdown: desc }}
+          index={0}
+          total={1}
+          projEffective={DEFAULT_PROJECT_EFFECTIVE_FEATURES}
+          defaultRoute="/projects/GATELAB/board"
+          canSeeSettings={false}
+          isDragging={false}
+          dropEdge={null}
+          onDropEdgeChange={vi.fn()}
+          onMoveAction={vi.fn()}
+          registerHandleRef={vi.fn()}
+          draggableFactory={vi.fn(() => vi.fn()) as never}
+          dropTargetFactory={vi.fn(() => vi.fn()) as never}
+        />
+      </MemoryRouter>,
+    );
+
+    const card = screen.getByTestId('project-card-GATELAB');
+    const descEl = card.querySelector('.kb-project-card-desc');
+    expect(descEl).not.toBeNull();
+
+    const codeEls = Array.from(card.querySelectorAll('code.kb-project-card-code'));
+    expect(codeEls.map((el) => el.textContent)).toEqual([
+      'api/v1/projects',
+      'pnpm `test`',
+      '<script>alert(1)</script>',
+    ]);
+
+    // No raw HTML script or img elements injected
+    expect(card.querySelector('script')).toBeNull();
+    expect(card.querySelector('img[src="x"]')).toBeNull();
+    expect(descEl?.textContent).toContain('<script>alert(1)</script>');
+    expect(descEl?.textContent).toContain('<img src=x onerror=alert(2)>');
+
+    // No literal backticks surrounding parsed single-tick code spans
+    expect(descEl?.textContent).not.toContain('`api/v1/projects`');
+    expect(descEl?.textContent).not.toContain('`<script>alert(1)</script>`');
+  });
+
+  it('replaces whitespace-only description with empty fallback and handles unmatched/longer backticks (KAN-950)', () => {
+    expect(EMPTY_PROJECT_DESCRIPTION).toBe('No description added yet.');
+    expect(renderInlineBackticks('plain text')).toEqual(['plain text']);
+    expect(renderInlineBackticks('unmatched `tick here')).toEqual(['unmatched `', 'tick here']);
+    expect(renderInlineBackticks('skip ``longer`` `ok`')).toHaveLength(4);
+    expect(renderInlineBackticks('single `has `` inside` end')).toHaveLength(3);
+    expect(renderInlineBackticks('empty `` ticks')).toEqual(['empty ``', ' ticks']);
+    expect(renderInlineBackticks('` `')).toHaveLength(1);
+    expect(renderInlineBackticks('` padded `')).toHaveLength(1);
+    expect(renderInlineBackticks('`start` middle')).toHaveLength(2);
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <WorkspaceProjectCard
+          proj={{ ...PROJECT_GATELAB, name: 'DegenerativePixels', description_markdown: '   \n  ' }}
+          index={0}
+          total={1}
+          projEffective={DEFAULT_PROJECT_EFFECTIVE_FEATURES}
+          defaultRoute="/projects/GATELAB/board"
+          canSeeSettings={false}
+          isDragging={false}
+          dropEdge={null}
+          onDropEdgeChange={vi.fn()}
+          onMoveAction={vi.fn()}
+          registerHandleRef={vi.fn()}
+          draggableFactory={vi.fn(() => vi.fn()) as never}
+          dropTargetFactory={vi.fn(() => vi.fn()) as never}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText('No description added yet.')).toBeDefined();
+    expect(screen.getByText('DegenerativePixels')).toBeDefined();
   });
 });
 
@@ -786,6 +871,15 @@ describe('Mobile top-right reorder controls and pointer touch-drag (KAN-633)', (
       // Move out to grid gap (clears active target)
       fireEvent.pointerMove(gateHandle, { pointerType: 'touch', pointerId: 3, clientX: 200, clientY: 210, isPrimary: true });
       expect(onDropEdgeChange).toHaveBeenCalledWith('KAN', null);
+
+      // Re-enter KAN, then move directly to OPS without passing through empty gap
+      fireEvent.pointerMove(gateHandle, { pointerType: 'touch', pointerId: 3, clientX: 200, clientY: 250, isPrimary: true });
+      expect(onDropEdgeChange).toHaveBeenCalledWith('KAN', 'before');
+      fireEvent.pointerMove(gateHandle, { pointerType: 'touch', pointerId: 3, clientX: 200, clientY: 450, isPrimary: true });
+      expect(onDropEdgeChange).toHaveBeenCalledWith('KAN', null);
+
+      // Mismatched pointerId is ignored during active drag
+      fireEvent.pointerUp(gateHandle, { pointerType: 'touch', pointerId: 99, clientX: 200, clientY: 450, isPrimary: true });
 
       // Move near bottom edge over OPS (bounding-box fallback + auto-scroll down)
       const prevScroll = canvas.scrollTop;

@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { render, screen, act, fireEvent } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router';
@@ -698,5 +700,47 @@ describe('AppShell', () => {
     expect(mobileAside.className).toContain('kb-sidebar-overlay');
     uMobile();
     vi.unstubAllGlobals();
+  });
+
+  it('KAN-950: AppShell.css enforces balanced project grid, 3-line desc clamp, unbroken titles, footer spacing, and compact touch header', () => {
+    const css = readFileSync(resolve(import.meta.dirname, 'AppShell.css'), 'utf8');
+
+    // Balanced grid with 300px minimum track and top alignment (no row stretch)
+    expect(css).toMatch(
+      /\.kb-workspace-projects-grid\s*\{[^}]*minmax\(min\(100%,\s*300px\),\s*1fr\)[^}]*align-items:\s*start;/,
+    );
+
+    // Description clamped to 3 lines
+    expect(css).toMatch(
+      /\.kb-project-card-desc\s*\{[^}]*display:\s*-webkit-box;[^}]*-webkit-box-orient:\s*vertical;[^}]*-webkit-line-clamp:\s*3;[^}]*overflow:\s*hidden;/,
+    );
+
+    // Inline code styling uses theme tokens
+    expect(css).toMatch(
+      /\.kb-project-card-code\s*\{[^}]*font-family:\s*var\(--font-mono/,
+    );
+
+    // Title wrapping avoids mid-word break-all
+    const titleBlock = /\.kb-project-card-title\s*\{[^}]*\}/.exec(css)?.[0] ?? '';
+    expect(titleBlock).toContain('overflow-wrap: break-word;');
+    expect(titleBlock).toContain('word-break: normal;');
+    expect(titleBlock).not.toContain('word-break: break-all');
+
+    // Balanced footer links
+    expect(css).toMatch(/\.kb-project-card-links\s*\{[^}]*gap:\s*6px;/);
+    expect(css).toMatch(
+      /\.kb-project-card-primary-link,\s*\.kb-project-card-secondary-link\s*\{[^}]*padding:\s*3px 6px;[^}]*font-size:\s*12px;/,
+    );
+
+    // Touch/tablet header places key badge and reorder controls cleanly on a horizontal row
+    expect(css).toMatch(
+      /@media \(max-width: 1024px\), \(pointer: coarse\), \(any-pointer: coarse\)[\s\S]*?\.kb-project-card-header\s*\{[^}]*flex-direction:\s*column;/,
+    );
+    expect(css).toMatch(
+      /@media \(max-width: 1024px\), \(pointer: coarse\), \(any-pointer: coarse\)[\s\S]*?\.kb-project-card-header-actions\s*\{[^}]*flex-direction:\s*row;[^}]*justify-content:\s*space-between;/,
+    );
+
+    // KAN-929 status pill additions remain intact
+    expect(css).toContain('.kb-status-pill--active');
   });
 });

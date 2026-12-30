@@ -1,0 +1,422 @@
+diff --git a/kanban/web/src/app/AppShell.css b/kanban/web/src/app/AppShell.css
+index 4e54ff4f5..1443c33f5 100644
+--- a/kanban/web/src/app/AppShell.css
++++ b/kanban/web/src/app/AppShell.css
+@@ -340,8 +340,9 @@
+ 
+ .kb-workspace-projects-grid {
+   display: grid;
+-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
++  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+   gap: 16px;
++  align-items: start;
+ }
+ 
+ .kb-project-card {
+@@ -350,7 +351,7 @@
+   color: var(--fg-primary);
+   border: 1px solid var(--border-subtle, #333842);
+   border-radius: 8px;
+-  padding: 18px;
++  padding: 16px;
+   display: flex;
+   flex-direction: column;
+   justify-content: space-between;
+@@ -491,9 +492,10 @@
+ 
+ .kb-project-card-header {
+   display: flex;
+-  align-items: flex-start;
++  flex-wrap: wrap;
++  align-items: center;
+   justify-content: space-between;
+-  gap: 10px;
++  gap: 8px 10px;
+   margin-bottom: 8px;
+ }
+ 
+@@ -502,7 +504,7 @@
+   align-items: center;
+   gap: 10px;
+   min-width: 0;
+-  flex: 1 1 auto;
++  flex: 1 1 170px;
+ }
+ 
+ .kb-project-card-title {
+@@ -513,6 +515,7 @@
+   color: var(--fg-primary);
+   min-width: 0;
+   overflow-wrap: break-word;
++  word-break: normal;
+ }
+ 
+ .kb-project-card-stretched-link {
+@@ -546,33 +549,52 @@
+ .kb-project-card-desc {
+   margin: 0;
+   font-size: 13px;
++  line-height: 1.45;
+   color: var(--fg-secondary, #cbd5e1);
++  display: -webkit-box;
++  -webkit-box-orient: vertical;
++  -webkit-line-clamp: 3;
++  overflow: hidden;
++  overflow-wrap: break-word;
++}
++
++.kb-project-card-code {
++  font-family: var(--font-mono, ui-monospace, monospace);
++  font-size: 0.875em;
++  padding: 1px 4px;
++  border-radius: 4px;
++  background: var(--bg-hover);
++  border: 1px solid var(--border-subtle);
++  color: var(--fg-primary);
+ }
+ 
+ .kb-project-card-links {
+   display: flex;
+   flex-wrap: wrap;
+-  gap: 8px;
++  align-items: center;
++  gap: 6px;
++  margin-inline: -6px;
+ }
+ 
+ .kb-project-card-primary-link,
+ .kb-project-card-secondary-link {
+   position: relative;
+   z-index: 2;
+-  padding: 4px 8px;
++  padding: 3px 6px;
+   border-radius: var(--radius-sm);
++  font-size: 12px;
++  line-height: 1.3;
++  white-space: nowrap;
+   text-decoration: none;
+   transition: background-color 0.15s ease;
+ }
+ 
+ .kb-project-card-primary-link {
+-  font-size: 12px;
+   font-weight: 600;
+   color: var(--badge-fg, #2563eb);
+ }
+ 
+ .kb-project-card-secondary-link {
+-  font-size: 12px;
+   color: var(--fg-secondary, #cbd5e1);
+ }
+ 
+@@ -589,10 +611,24 @@
+     align-items: center;
+   }
+ 
++  .kb-project-card-header {
++    flex-direction: column;
++    align-items: stretch;
++    gap: 8px;
++  }
++
++  .kb-project-card-identity {
++    flex: none;
++    width: 100%;
++  }
++
+   .kb-project-card-header-actions {
+-    flex-direction: column-reverse;
+-    align-items: flex-end;
+-    gap: 6px;
++    flex-direction: row;
++    flex-wrap: wrap;
++    align-items: center;
++    justify-content: space-between;
++    width: 100%;
++    gap: 8px;
+   }
+ 
+   .kb-project-card-drag-handle {
+diff --git a/kanban/web/src/app/AppShell.test.tsx b/kanban/web/src/app/AppShell.test.tsx
+index dec1fe913..8b23a1df9 100644
+--- a/kanban/web/src/app/AppShell.test.tsx
++++ b/kanban/web/src/app/AppShell.test.tsx
+@@ -1,4 +1,6 @@
+ import { describe, it, expect, vi, beforeEach } from 'vitest';
++import { readFileSync } from 'node:fs';
++import { resolve } from 'node:path';
+ import { render, screen, act, fireEvent } from '@testing-library/react';
+ import React from 'react';
+ import { MemoryRouter } from 'react-router';
+@@ -699,4 +701,46 @@ describe('AppShell', () => {
+     uMobile();
+     vi.unstubAllGlobals();
+   });
++
++  it('KAN-950: AppShell.css enforces balanced project grid, 3-line desc clamp, unbroken titles, footer spacing, and compact touch header', () => {
++    const css = readFileSync(resolve(import.meta.dirname, 'AppShell.css'), 'utf8');
++
++    // Balanced grid with 300px minimum track and top alignment (no row stretch)
++    expect(css).toMatch(
++      /\.kb-workspace-projects-grid\s*\{[^}]*minmax\(min\(100%,\s*300px\),\s*1fr\)[^}]*align-items:\s*start;/,
++    );
++
++    // Description clamped to 3 lines
++    expect(css).toMatch(
++      /\.kb-project-card-desc\s*\{[^}]*display:\s*-webkit-box;[^}]*-webkit-box-orient:\s*vertical;[^}]*-webkit-line-clamp:\s*3;[^}]*overflow:\s*hidden;/,
++    );
++
++    // Inline code styling uses theme tokens
++    expect(css).toMatch(
++      /\.kb-project-card-code\s*\{[^}]*font-family:\s*var\(--font-mono/,
++    );
++
++    // Title wrapping avoids mid-word break-all
++    const titleBlock = /\.kb-project-card-title\s*\{[^}]*\}/.exec(css)?.[0] ?? '';
++    expect(titleBlock).toContain('overflow-wrap: break-word;');
++    expect(titleBlock).toContain('word-break: normal;');
++    expect(titleBlock).not.toContain('word-break: break-all');
++
++    // Balanced footer links
++    expect(css).toMatch(/\.kb-project-card-links\s*\{[^}]*gap:\s*6px;/);
++    expect(css).toMatch(
++      /\.kb-project-card-primary-link,\s*\.kb-project-card-secondary-link\s*\{[^}]*padding:\s*3px 6px;[^}]*font-size:\s*12px;/,
++    );
++
++    // Touch/tablet header places key badge and reorder controls cleanly on a horizontal row
++    expect(css).toMatch(
++      /@media \(max-width: 1024px\), \(pointer: coarse\), \(any-pointer: coarse\)[\s\S]*?\.kb-project-card-header\s*\{[^}]*flex-direction:\s*column;/,
++    );
++    expect(css).toMatch(
++      /@media \(max-width: 1024px\), \(pointer: coarse\), \(any-pointer: coarse\)[\s\S]*?\.kb-project-card-header-actions\s*\{[^}]*flex-direction:\s*row;[^}]*justify-content:\s*space-between;/,
++    );
++
++    // KAN-929 status pill additions remain intact
++    expect(css).toContain('.kb-status-pill--active');
++  });
+ });
+diff --git a/kanban/web/src/app/WorkspaceProjectCard.tsx b/kanban/web/src/app/WorkspaceProjectCard.tsx
+index 98a088c58..8993ec362 100644
+--- a/kanban/web/src/app/WorkspaceProjectCard.tsx
++++ b/kanban/web/src/app/WorkspaceProjectCard.tsx
+@@ -98,6 +98,81 @@ function autoScrollCanvasNearEdges(cardEl: HTMLElement | null, clientY: number):
+   }
+ }
+ 
++export const EMPTY_PROJECT_DESCRIPTION = 'No description added yet.';
++
++/**
++ * Safely render inline backtick code spans as React <code> elements without
++ * dangerouslySetInnerHTML. Unmatched backticks stay plain escaped text, and
++ * any HTML tags inside or outside backticks remain inert React text nodes.
++ */
++export function renderInlineBackticks(text: string): React.ReactNode[] {
++  const nodes: React.ReactNode[] = [];
++  let cursor = 0;
++  let partIndex = 0;
++
++  while (cursor < text.length) {
++    const openIdx = text.indexOf('`', cursor);
++    if (openIdx === -1) {
++      nodes.push(text.slice(cursor));
++      break;
++    }
++
++    let tickEnd = openIdx;
++    while (tickEnd < text.length && text[tickEnd] === '`') {
++      tickEnd += 1;
++    }
++    const tickStr = text.slice(openIdx, tickEnd);
++
++    let searchFrom = tickEnd;
++    let closeIdx = -1;
++    while (searchFrom < text.length) {
++      const candidate = text.indexOf(tickStr, searchFrom);
++      if (candidate === -1) {
++        break;
++      }
++      const candidateEnd = candidate + tickStr.length;
++      if (text[candidateEnd] === '`') {
++        let skipEnd = candidateEnd;
++        while (skipEnd < text.length && text[skipEnd] === '`') {
++          skipEnd += 1;
++        }
++        searchFrom = skipEnd;
++        continue;
++      }
++      closeIdx = candidate;
++      break;
++    }
++
++    if (closeIdx === -1) {
++      nodes.push(text.slice(cursor, tickEnd));
++      cursor = tickEnd;
++      continue;
++    }
++
++    if (openIdx > cursor) {
++      nodes.push(text.slice(cursor, openIdx));
++    }
++    const rawCode = text.slice(tickEnd, closeIdx);
++    const codeContent =
++      rawCode.length >= 2 &&
++      rawCode.startsWith(' ') &&
++      rawCode.endsWith(' ') &&
++      rawCode.trim().length > 0
++        ? rawCode.slice(1, -1)
++        : rawCode;
++
++    nodes.push(
++      <code key={`code-${String(partIndex)}`} className="kb-project-card-code">
++        {codeContent}
++      </code>,
++    );
++    partIndex += 1;
++    cursor = closeIdx + tickStr.length;
++  }
++
++  return nodes;
++}
++
+ export interface WorkspaceProjectCardProps {
+   proj: WorkspaceHomeProject;
+   index: number;
+@@ -502,9 +577,9 @@ export function WorkspaceProjectCard({
+           </div>
+         </div>
+         <p className="kb-project-card-desc">
+-          {proj.description_markdown && proj.description_markdown.length > 0
+-            ? proj.description_markdown
+-            : 'Project workspace for issues, cycles, and docs.'}
++          {proj.description_markdown && proj.description_markdown.trim().length > 0
++            ? renderInlineBackticks(proj.description_markdown)
++            : EMPTY_PROJECT_DESCRIPTION}
+         </p>
+       </div>
+ 
+diff --git a/kanban/web/src/app/__tests__/WorkspaceProjectReorder_KAN623.test.tsx b/kanban/web/src/app/__tests__/WorkspaceProjectReorder_KAN623.test.tsx
+index 677c3190c..1988d4379 100644
+--- a/kanban/web/src/app/__tests__/WorkspaceProjectReorder_KAN623.test.tsx
++++ b/kanban/web/src/app/__tests__/WorkspaceProjectReorder_KAN623.test.tsx
+@@ -25,6 +25,8 @@ import {
+ } from '../workspaceProjectOrder';
+ import {
+   computeProjectCardDropEdge,
++  EMPTY_PROJECT_DESCRIPTION,
++  renderInlineBackticks,
+   WorkspaceProjectCard,
+   WORKSPACE_PROJECT_CARD_DND_TYPE,
+ } from '../WorkspaceProjectCard';
+@@ -304,6 +306,7 @@ describe('WorkspaceProjectCard drag handle, drop edges, keyboard & touch control
+     expect(onMoveAction).toHaveBeenNthCalledWith(8, 'KAN', 'later');
+     // Tapping pill wrapper padding never bubbles/navigates
+     fireEvent.pointerDown(controls);
++    fireEvent.keyDown(controls, { key: 'Enter' });
+     fireEvent.click(controls);
+     expect(screen.getByTestId('location-probe').textContent).toBe('/');
+ 
+@@ -370,6 +373,88 @@ describe('WorkspaceProjectCard drag handle, drop edges, keyboard & touch control
+     expect(card.className).toContain('kb-project-card--drop-after');
+     expect(screen.queryByTestId('project-card-reorder-controls-GATELAB')).toBeNull();
+     expect(screen.queryByText('Settings')).toBeNull();
++    expect(screen.getByText('No description added yet.')).toBeDefined();
++    expect(screen.queryByText('Project workspace for issues, cycles, and docs.')).toBeNull();
++  });
++
++  it('renders inline backticks as code elements, keeps HTML inert, and handles edge cases (KAN-950)', () => {
++    const desc =
++      'Uses `api/v1/projects`, `` pnpm `test` ``, and `<script>alert(1)</script>` plus <img src=x onerror=alert(2)>';
++    render(
++      <MemoryRouter initialEntries={['/']}>
++        <WorkspaceProjectCard
++          proj={{ ...PROJECT_GATELAB, description_markdown: desc }}
++          index={0}
++          total={1}
++          projEffective={DEFAULT_PROJECT_EFFECTIVE_FEATURES}
++          defaultRoute="/projects/GATELAB/board"
++          canSeeSettings={false}
++          isDragging={false}
++          dropEdge={null}
++          onDropEdgeChange={vi.fn()}
++          onMoveAction={vi.fn()}
++          registerHandleRef={vi.fn()}
++          draggableFactory={vi.fn(() => vi.fn()) as never}
++          dropTargetFactory={vi.fn(() => vi.fn()) as never}
++        />
++      </MemoryRouter>,
++    );
++
++    const card = screen.getByTestId('project-card-GATELAB');
++    const descEl = card.querySelector('.kb-project-card-desc');
++    expect(descEl).not.toBeNull();
++
++    const codeEls = Array.from(card.querySelectorAll('code.kb-project-card-code'));
++    expect(codeEls.map((el) => el.textContent)).toEqual([
++      'api/v1/projects',
++      'pnpm `test`',
++      '<script>alert(1)</script>',
++    ]);
++
++    // No raw HTML script or img elements injected
++    expect(card.querySelector('script')).toBeNull();
++    expect(card.querySelector('img[src="x"]')).toBeNull();
++    expect(descEl?.textContent).toContain('<script>alert(1)</script>');
++    expect(descEl?.textContent).toContain('<img src=x onerror=alert(2)>');
++
++    // No literal backticks surrounding parsed single-tick code spans
++    expect(descEl?.textContent).not.toContain('`api/v1/projects`');
++    expect(descEl?.textContent).not.toContain('`<script>alert(1)</script>`');
++  });
++
++  it('replaces whitespace-only description with empty fallback and handles unmatched/longer backticks (KAN-950)', () => {
++    expect(EMPTY_PROJECT_DESCRIPTION).toBe('No description added yet.');
++    expect(renderInlineBackticks('plain text')).toEqual(['plain text']);
++    expect(renderInlineBackticks('unmatched `tick here')).toEqual(['unmatched `', 'tick here']);
++    expect(renderInlineBackticks('skip ``longer`` `ok`')).toHaveLength(4);
++    expect(renderInlineBackticks('single `has `` inside` end')).toHaveLength(3);
++    expect(renderInlineBackticks('empty `` ticks')).toEqual(['empty ``', ' ticks']);
++    expect(renderInlineBackticks('` `')).toHaveLength(1);
++    expect(renderInlineBackticks('` padded `')).toHaveLength(1);
++    expect(renderInlineBackticks('`start` middle')).toHaveLength(2);
++
++    render(
++      <MemoryRouter initialEntries={['/']}>
++        <WorkspaceProjectCard
++          proj={{ ...PROJECT_GATELAB, name: 'DegenerativePixels', description_markdown: '   \n  ' }}
++          index={0}
++          total={1}
++          projEffective={DEFAULT_PROJECT_EFFECTIVE_FEATURES}
++          defaultRoute="/projects/GATELAB/board"
++          canSeeSettings={false}
++          isDragging={false}
++          dropEdge={null}
++          onDropEdgeChange={vi.fn()}
++          onMoveAction={vi.fn()}
++          registerHandleRef={vi.fn()}
++          draggableFactory={vi.fn(() => vi.fn()) as never}
++          dropTargetFactory={vi.fn(() => vi.fn()) as never}
++        />
++      </MemoryRouter>,
++    );
++
++    expect(screen.getByText('No description added yet.')).toBeDefined();
++    expect(screen.getByText('DegenerativePixels')).toBeDefined();
+   });
+ });
+ 
+@@ -787,6 +872,15 @@ describe('Mobile top-right reorder controls and pointer touch-drag (KAN-633)', (
+       fireEvent.pointerMove(gateHandle, { pointerType: 'touch', pointerId: 3, clientX: 200, clientY: 210, isPrimary: true });
+       expect(onDropEdgeChange).toHaveBeenCalledWith('KAN', null);
+ 
++      // Re-enter KAN, then move directly to OPS without passing through empty gap
++      fireEvent.pointerMove(gateHandle, { pointerType: 'touch', pointerId: 3, clientX: 200, clientY: 250, isPrimary: true });
++      expect(onDropEdgeChange).toHaveBeenCalledWith('KAN', 'before');
++      fireEvent.pointerMove(gateHandle, { pointerType: 'touch', pointerId: 3, clientX: 200, clientY: 450, isPrimary: true });
++      expect(onDropEdgeChange).toHaveBeenCalledWith('KAN', null);
++
++      // Mismatched pointerId is ignored during active drag
++      fireEvent.pointerUp(gateHandle, { pointerType: 'touch', pointerId: 99, clientX: 200, clientY: 450, isPrimary: true });
++
+       // Move near bottom edge over OPS (bounding-box fallback + auto-scroll down)
+       const prevScroll = canvas.scrollTop;
+       fireEvent.pointerMove(gateHandle, { pointerType: 'touch', pointerId: 3, clientX: 200, clientY: 515, isPrimary: true });

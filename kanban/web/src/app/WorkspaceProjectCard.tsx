@@ -98,6 +98,81 @@ function autoScrollCanvasNearEdges(cardEl: HTMLElement | null, clientY: number):
   }
 }
 
+export const EMPTY_PROJECT_DESCRIPTION = 'No description added yet.';
+
+/**
+ * Safely render inline backtick code spans as React <code> elements without
+ * dangerouslySetInnerHTML. Unmatched backticks stay plain escaped text, and
+ * any HTML tags inside or outside backticks remain inert React text nodes.
+ */
+export function renderInlineBackticks(text: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  let cursor = 0;
+  let partIndex = 0;
+
+  while (cursor < text.length) {
+    const openIdx = text.indexOf('`', cursor);
+    if (openIdx === -1) {
+      nodes.push(text.slice(cursor));
+      break;
+    }
+
+    let tickEnd = openIdx;
+    while (tickEnd < text.length && text[tickEnd] === '`') {
+      tickEnd += 1;
+    }
+    const tickStr = text.slice(openIdx, tickEnd);
+
+    let searchFrom = tickEnd;
+    let closeIdx = -1;
+    while (searchFrom < text.length) {
+      const candidate = text.indexOf(tickStr, searchFrom);
+      if (candidate === -1) {
+        break;
+      }
+      const candidateEnd = candidate + tickStr.length;
+      if (text[candidateEnd] === '`') {
+        let skipEnd = candidateEnd;
+        while (skipEnd < text.length && text[skipEnd] === '`') {
+          skipEnd += 1;
+        }
+        searchFrom = skipEnd;
+        continue;
+      }
+      closeIdx = candidate;
+      break;
+    }
+
+    if (closeIdx === -1) {
+      nodes.push(text.slice(cursor, tickEnd));
+      cursor = tickEnd;
+      continue;
+    }
+
+    if (openIdx > cursor) {
+      nodes.push(text.slice(cursor, openIdx));
+    }
+    const rawCode = text.slice(tickEnd, closeIdx);
+    const codeContent =
+      rawCode.length >= 2 &&
+      rawCode.startsWith(' ') &&
+      rawCode.endsWith(' ') &&
+      rawCode.trim().length > 0
+        ? rawCode.slice(1, -1)
+        : rawCode;
+
+    nodes.push(
+      <code key={`code-${String(partIndex)}`} className="kb-project-card-code">
+        {codeContent}
+      </code>,
+    );
+    partIndex += 1;
+    cursor = closeIdx + tickStr.length;
+  }
+
+  return nodes;
+}
+
 export interface WorkspaceProjectCardProps {
   proj: WorkspaceHomeProject;
   index: number;
@@ -502,9 +577,9 @@ export function WorkspaceProjectCard({
           </div>
         </div>
         <p className="kb-project-card-desc">
-          {proj.description_markdown && proj.description_markdown.length > 0
-            ? proj.description_markdown
-            : 'Project workspace for issues, cycles, and docs.'}
+          {proj.description_markdown && proj.description_markdown.trim().length > 0
+            ? renderInlineBackticks(proj.description_markdown)
+            : EMPTY_PROJECT_DESCRIPTION}
         </p>
       </div>
 
