@@ -17,13 +17,15 @@ Total Turn-1 primary source lines: 401 (`<= 420`, all `Lend <= wc -l`).
 - `docs/qa/KAN-967/unit-test-results.txt` (verbatim backend pytest + coverage + frontend Vitest + coverage)
 - `docs/qa/KAN-967/build-check.txt` (verbatim `ruff`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes --all`, `typecheck`, `eslint . --max-warnings 0`, `vite build`)
 - `docs/qa/KAN-967/git-diff.patch` (full diff against `047e3fcd9`)
-- `docs/qa/KAN-967/screenshots/` (8 Playwright PNGs across `1440x900` Light/Dark, `768x1024` Tablet, and `390x844` Mobile Light, zero `Reconnecting...` banner):
+- `docs/qa/KAN-967/screenshots/` (10 Playwright PNGs across `1440x900` Light/Dark, `768x1024` Tablet, and `390x844` Mobile Light, zero `Reconnecting...` banner):
   - `01-consent-unselected-desktop-light.png`
   - `02-scope-only-disabled-desktop-dark.png`
   - `03-admin-destructive-desktop-light.png`
+  - `03b-admin-tier-optin-checked-desktop-light.png`
   - `04-projects-error-mobile-light.png`
   - `05-ready-to-approve-desktop-dark.png`
   - `06-consent-unselected-tablet.png`
+  - `06b-aal2-required-error-desktop-light.png`
   - `07-completion-approved-desktop-light.png`
   - `08-completion-denied-desktop-dark.png`
 
@@ -60,5 +62,4 @@ Total Turn-1 primary source lines: 401 (`<= 420`, all `Lend <= wc -l`).
 ## Known Out-of-Scope Follow-Ups
 
 - `database/migrations/sql/p6_45_harden_workspace_null_rls.up.sql`: `update_oauth_device_code_state` SQL RPC itself lacks `AND dc.status = 'pending'` in SQL (migrations are outside `KAN-967` file scope); application layer enforces atomicity via `pg_advisory_xact_lock`, re-read, `FOR UPDATE`, conditional `UPDATE ... WHERE status = 'pending'`, and checked RPC boolean return.
-- `kanban/tests/oauth/test_oauth_coverage.py` carries 2 pre-existing `RuntimeWarning`s in untouched `kanban/achievements/evaluator.py:927` (narrowly ignored during `-W error` coverage run).
-- `kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring` requires host `pg_dump` pointed at the test PostgreSQL socket (`/tmp/kb-pgsock`); the other 10 storage/URL/`CRYP-03` contract tests pass with `-W error`.
+- `kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring` requires host `pg_dump` pointed at the test PostgreSQL socket (`/tmp/kb-pgsock`); the other 10 storage/URL/`CRYP-03` contract tests pass with pure unfiltered `-W error`.

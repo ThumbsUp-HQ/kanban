@@ -1,0 +1,17 @@
+5279252947a50a4675c82f9d8a256e628fd69774773d31f07abcb425e8d16bad  docs/qa/KAN-967/build-check.txt
+be4124602a2b97006a104b9021e94be46c0e23c1153d82edda3d93bb3721bbc3  docs/qa/KAN-967/git-diff.patch
+82d6ab92ee6b3c0aa054371d3a06c9c83a9f02137d3ff966b33d2d5d4bb2f33c  docs/qa/KAN-967/message-to-reality-checker.md
+df2107aa69cec6ec3eddcf0a590c09132798aa95394eb3b77f741c9ff4b2eeb8  docs/qa/KAN-967/screenshots/01-consent-unselected-desktop-light.png
+90d469a4cd1a9684afdbebb3b49a86b4912f589d6fd840b75142f9644fae113c  docs/qa/KAN-967/screenshots/02-scope-only-disabled-desktop-dark.png
+d1f09cc5dad127ff1978697cd5538d01c279518175977272409d6cd857577974  docs/qa/KAN-967/screenshots/03-admin-destructive-desktop-light.png
+9784b9e1f5881328b79bfe7a80a749e26dde5553f9f1079307dc8439a3817d36  docs/qa/KAN-967/screenshots/03b-admin-tier-optin-checked-desktop-light.png
+3208c1ab3b7d5628eaa042ccc29be58f08d3a598262e7d25cd11c6722e3eb232  docs/qa/KAN-967/screenshots/04-projects-error-mobile-light.png
+33d20938d04403a122e7751140d010a1ca838e31eb2bbe6246d6f02acb9530bd  docs/qa/KAN-967/screenshots/05-ready-to-approve-desktop-dark.png
+47fdd98c275f1402260d3410060652e2c07281caee3678b0ee2b32d9d25ef45b  docs/qa/KAN-967/screenshots/06-consent-unselected-tablet.png
+52c5293ba9c2c95daafb6d450f4de57e6e423551db2fdae498e18636fed10560  docs/qa/KAN-967/screenshots/06b-aal2-required-error-desktop-light.png
+1d3c0577362c68284f5c6b3f52e934dbd33ed6d1303e800c456b2ea7654a39dc  docs/qa/KAN-967/screenshots/07-completion-approved-desktop-light.png
+1e57caf23d5ec1e99fb54bd1267750b520a210f5c28bd945920c8afc6b9232b4  docs/qa/KAN-967/screenshots/08-completion-denied-desktop-dark.png
+aeaa2e63723900dfa30b0d5e2a0b05cf8f69ba69659c1b2dc9caf832ee565094  docs/qa/KAN-967/unit-test-results.txt
+9cf5fab5a98be2b8849d8b6b5c1da98f54137e254934d5496adc565f2558a722  kanban/api/v1/oauth.py
+d11760347e62de10c852905b9605e17c3a848fd1f1cb0b06f5d423536e5279a5  kanban/oauth/device.py
+4d29dccfedb012bf2a3af40ae502772e49a77818b1a3700ce282bfd6d0c397b0  kanban/oauth/server.py

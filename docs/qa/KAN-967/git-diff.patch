@@ -1448,10 +1448,10 @@ index b9f6f4879..089f7aed5 100644
      )
 diff --git a/kanban/tests/oauth/test_device_activation_scoping.py b/kanban/tests/oauth/test_device_activation_scoping.py
 new file mode 100644
-index 000000000..0d293ff57
+index 000000000..1e8613aaf
 --- /dev/null
 +++ b/kanban/tests/oauth/test_device_activation_scoping.py
-@@ -0,0 +1,1261 @@
+@@ -0,0 +1,1307 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Security & coverage tests for KAN-967 (SEC-OAUTH-002).
@@ -2471,6 +2471,52 @@ index 000000000..0d293ff57
 +    mock_sess.execute.return_value = res_pair
 +    info = await get_device_code_info(mock_sess, "BCDF-GHJK", rate_limit_key="k967_info")
 +    assert info.scope_tier == "project"
++
++
++@pytest.mark.asyncio
++async def test_device_corrupted_state_and_expired_activation() -> None:
++    """Cover poll_device_code invalid status and activate_device_code expired transition."""
++    from kanban.oauth.device import poll_device_code  # noqa: PLC0415
++    from kanban.oauth.server import OAuth2Error  # noqa: PLC0415
++
++    pid1 = uuid.uuid4()
++    fake_dc = MagicMock(spec=OAuthDeviceCode)
++    fake_dc.user_code = "BCDF-GHJK"
++    fake_dc.resource = "http://test/mcp/agent"
++    fake_dc.surface = "agent"
++    fake_dc.requested_scopes = ["agent:read"]
++    fake_dc.allowed_projects = [pid1]
++    fake_dc.expires_at = datetime.now(UTC) + timedelta(minutes=5)
++    fake_dc.status = "corrupted"
++    fake_dc.last_polled_at = None
++    fake_dc.workspace_id = None
++    fake_cli = MagicMock(spec=OAuthClient)
++    fake_cli.client_id = "c1"
++    fake_cli.client_name = "Test"
++    res_pair = MagicMock()
++    res_pair.first.return_value = (fake_dc, fake_cli)
++    mock_sess = AsyncMock()
++    mock_sess.execute.return_value = res_pair
++
++    with pytest.raises(OAuth2Error) as exc_bogus_state:
++        await poll_device_code(mock_sess, device_code="tok123", client_id_str="c1")
++    assert exc_bogus_state.value.error == "invalid_grant"
++
++    fake_dc.status = "pending"
++    fake_dc.expires_at = datetime.now(UTC) - timedelta(seconds=5)
++    with pytest.raises(ProblemException) as exc_exp_act:
++        await activate_device_code(
++            mock_sess,
++            raw_user_code="BCDF-GHJK",
++            principal_id=uuid.uuid4(),
++            workspace_id=uuid.uuid4(),
++            approved=True,
++            allowed_scopes=["agent:read"],
++            allowed_projects=[pid1],
++            rate_limit_key="k967_exp_act",
++        )
++    assert exc_exp_act.value.code == "EXPIRED_CODE"
++    assert fake_dc.status == "expired"
 +
 +
 +@pytest.mark.asyncio
