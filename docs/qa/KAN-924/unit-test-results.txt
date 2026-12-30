@@ -1,88 +1,44 @@
-COMMAND: pnpm --dir kanban/web exec vitest run src/features/drawer/ src/features/activity/ActivitySection.test.tsx src/features/activity/drawerActivityCoverage.test.tsx src/app/phase5CoverageBooster.test.tsx src/app/__tests__/MenuConsolidation_KAN366.test.tsx src/features/views/wave4BranchBooster.test.tsx --coverage --coverage.include=src/features/drawer/permissions.ts --coverage.include=src/features/drawer/IssueHeader.tsx --coverage.include=src/features/drawer/IssueSurface.tsx
-EXIT_CODE: 0
+$ NO_COLOR=1 pnpm --dir kanban/web exec vitest run --silent=passed-only src/features/drawer/__tests__/permissions.test.ts src/features/drawer/IssueHeader.test.tsx src/features/drawer/IssueSurface.test.tsx src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx src/features/drawer/drawerCoverage.test.tsx --coverage --coverage.include=src/features/drawer/permissions.ts --coverage.include=src/features/drawer/IssueHeader.tsx --coverage.include=src/features/drawer/IssueSurface.tsx
 
- ✓ src/features/drawer/__tests__/permissions.test.ts (5 tests) 30ms
- ✓ src/features/drawer/useIssueSurfaceRoute.test.ts (18 tests) 159ms
- ✓ src/features/drawer/__tests__/useIssueSurfaceRoute.test.ts (18 tests) 124ms
- ✓ src/features/drawer/IssueKeyLink.test.tsx (2 tests) 400ms
-   ✓ IssueKeyLink (2)
-     ✓ records opener element and navigates on click 376ms
- ✓ src/features/drawer/useFocusTrap.test.ts (10 tests) 171ms
- ✓ src/features/drawer/AccessPill.test.tsx (7 tests) 610ms
- ✓ src/features/drawer/SummaryField.test.tsx (11 tests) 918ms
-   ✓ SummaryField (11)
-     ✓ Required Test Case 4: Boundary & keyboard behavior (7)
-       ✓ commits valid 500 code point string including 4-byte emoji 398ms
- ✓ src/features/drawer/IssueHeader.test.tsx (16 tests) 1212ms
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan924-fix-64000e47/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/drawer/__tests__/permissions.test.ts (5 tests) 14ms
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/drawer/IssueHeader.test.tsx (16 tests) 960ms
    ✓ IssueHeader (16)
-     ✓ renders collapse, full-screen toggle, priority, key, access pill and slots 445ms
- ✓ src/features/drawer/__tests__/CommentEditorMobile.test.tsx (4 tests) 974ms
-   ✓ CommentEditorMobile (KAN-345) (4)
-     ✓ Case 1 (Positive): mobile toolbar collapses secondary buttons into overflow menu when width <= 480px 609ms
- ✓ src/app/__tests__/MenuConsolidation_KAN366.test.tsx (9 tests) 945ms
- ✓ src/features/drawer/drawerCoverage.test.tsx (24 tests) 1214ms
- ✓ src/features/activity/drawerActivityCoverage.test.tsx (30 tests) 1849ms
-   ✓ Branch Coverage Booster (30)
-     ✓ ActivityEventRow Branches (3)
-       ✓ covers ActivityEventRow jump button in tooltip when onJumpToComment is called 366ms
- ✓ src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx (14 tests) 2845ms
-   ✓ IssueSurface split mode (KAN-52 Problem 3) (14)
-     ✓ split mode description editor formatting tools and quick-props state select work cleanly 760ms
- ✓ src/features/activity/ActivitySection.test.tsx (20 tests) 2967ms
-   ✓ ActivitySection (20)
-     ✓ Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering (10)
-       ✓ renders 4 tabs: All, Comments (4), History, and 🤖 Gates (2) 506ms
- ✓ src/features/views/wave4BranchBooster.test.tsx (46 tests) 3334ms
-   ✓ Wave 4 Branch Booster (46)
-     ✓ IssueSurface normalization & root edge branches (2)
-       ✓ renders IssueSurfaceRoot in split mode 311ms
-     ✓ AuthCardEditorDrawer branches (3)
-       ✓ submits valid OIDC card creation payload 630ms
- ✓ src/features/drawer/IssueSurface.test.tsx (66 tests) 7815ms
-   ✓ IssueSurface (66)
+     ✓ renders collapse, full-screen toggle, priority, key, access pill and slots 369ms
+ ✓ src/features/drawer/drawerCoverage.test.tsx (24 tests) 841ms
+ ✓ src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx (15 tests) 2006ms
+   ✓ IssueSurface split mode (KAN-52 Problem 3) (15)
+     ✓ split mode description editor formatting tools and quick-props state select work cleanly 515ms
+ ✓ src/features/drawer/IssueSurface.test.tsx (67 tests) 6381ms
+   ✓ IssueSurface (67)
      ✓ Required Test Case 1: Positive / Zero-remount invariant (1)
-       ✓ maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch 454ms
-     ✓ Required Test Case 9: Error handling (403, 404, network error with Retry) (2)
-       ✓ renders "Could not load <KEY>." and Retry button on network error 328ms
+       ✓ maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch 364ms
      ✓ Live Persistence & Backend Normalization (KANBA-165) (20)
-       ✓ edits and saves Markdown + Mermaid description via PATCH /api/v1/issues/{issue_key} 411ms
-       ✓ catches 412/428 precondition conflict, preserves draft text, and renders actionable conflict banner 354ms
-       ✓ handles Reload Latest and Overwrite actions on conflict banner 471ms
-       ✓ connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor 621ms
-       ✓ covers conflict banner actions: reload, overwrite, overwrite failure, and discard 530ms
+       ✓ handles Reload Latest and Overwrite actions on conflict banner 393ms
+       ✓ connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor 489ms
+       ✓ covers conflict banner actions: reload, overwrite, overwrite failure, and discard 404ms
      ✓ getIssueAttachments helper and split-section-attachments (11)
-       ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 649ms
- ✓ src/app/phase5CoverageBooster.test.tsx (27 tests) 14292ms
-   ✓ Phase 5 Branch Coverage Booster (27)
-     ✓ 4. CreateWorkspaceModal (2)
-       ✓ covers modal open/close, validation, error shapes, and successful creation 517ms
-     ✓ 5. routes.tsx views & helpers (2)
-       ✓ renders static route views and DevStoryRoute branches 736ms
-     ✓ 7. AuthStudioPage & 8. AuthCardEditorDrawer (3)
-       ✓ covers AuthStudioPage cards, reorder, handshake, lockout, and Users & Permissions tab 2883ms
-       ✓ covers AuthCardEditorDrawer presets, validation, OIDC/LDAP submission, and LOCAL_ADMIN view 2917ms
-     ✓ 9. IssueSurface (1)
-       ✓ covers normalizeIssueDetail branches and split/full/drawer modes 301ms
-     ✓ 10. Sidebar (1)
-       ✓ covers sanitizeSidebarState, workspace switcher, project creation, and mobile focus trap 317ms
-     ✓ 12. Deep Branch Coverage: QuickCreateIssueModal, AuthCardEditorDrawer, AuthStudioPage, IssueSurface & authApi (9)
-       ✓ covers AuthCardEditorDrawer card prop sync, validation edge cases, and error catches 1453ms
-       ✓ covers StickiesStory update/promote/delete/unarchive and EditorStory paste handlers 777ms
-       ✓ covers AppErrorModal peek URL recovery, GlobalErrorBoundary unhandledrejection, and Sidebar workspace/project creation 517ms
-       ✓ covers AuthStudioPage error branches and empty users list 608ms
-       ✓ covers StatePriorityRows gate pills, CreateProjectModal branches, Topbar logout, and DrawerActionsStory overflow 1833ms
+       ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 606ms
 
- Test Files  17 passed (17)
-      Tests  327 passed (327)
-   Start at  18:56:19
-   Duration  20.09s (tests 43%, environment 31%, import 15%, transform 9%, worker 2%)
+ Test Files  5 passed (5)
+      Tests  127 passed (127)
+   Start at  21:27:29
+   Duration  8.73s (tests 56%, environment 27%, import 12%, transform 4%, worker 2%)
 
  % Coverage report from v8
 ------------------|---------|----------|---------|---------|-------------------
 File              | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 ------------------|---------|----------|---------|---------|-------------------
-All files         |   98.97 |    95.42 |   99.41 |   99.59 |                   
+All files         |   99.35 |    95.77 |   99.41 |   99.86 |                   
  IssueHeader.tsx  |     100 |    99.12 |     100 |     100 | 157               
- IssueSurface.tsx |   98.83 |    94.59 |   99.34 |   99.54 | 437-442,487       
+ IssueSurface.tsx |   99.27 |    95.02 |   99.34 |   99.84 | 487               
  permissions.ts   |     100 |      100 |     100 |     100 |                   
 ------------------|---------|----------|---------|---------|-------------------
+EXIT_CODE: 0
