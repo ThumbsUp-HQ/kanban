@@ -1,0 +1,1655 @@
+diff --git a/kanban/issues/proof.py b/kanban/issues/proof.py
+index 527afd096..83110cdfc 100644
+--- a/kanban/issues/proof.py
++++ b/kanban/issues/proof.py
+@@ -99,18 +99,33 @@ def _check_no_traversal(path: str) -> None:
+ 
+ 
+ MAX_CI_RUN_URL_LEN: Final[int] = 2048
++_MIN_PORT: Final[int] = 1
++_MAX_PORT: Final[int] = 65535
+ _SURROGATE_MIN: Final[int] = 0xD800
+ _SURROGATE_MAX: Final[int] = 0xDFFF
+ 
+ 
++def _validate_ci_url_chars(v: str) -> None:
++    """Reject forbidden delimiters, backslashes, control chars, and UTF-16 surrogates."""
++    if "\\" in v or any(ch in _FORBIDDEN_URL_CHARS for ch in v):
++        msg = f"ci_run_url '{v}' contains forbidden characters or Markdown delimiters"
++        raise ValueError(msg)
++    for idx, ch in enumerate(v):
++        cp = ord(ch)
++        if cp <= _ASCII_CTRL_MAX or cp == _ASCII_DEL:
++            msg = f"ci_run_url contains forbidden characters (control char at offset {idx})"
++            raise ValueError(msg)
++        if _SURROGATE_MIN <= cp <= _SURROGATE_MAX:
++            msg = f"ci_run_url contains invalid UTF-16 lone surrogate at offset {idx}"
++            raise ValueError(msg)
++
++
+ def validate_ci_run_url(v: str) -> str:
+     """Validate ci_run_url via urllib.parse.urlsplit ensuring safe https and no credentials."""
+     if len(v) < 1 or len(v) > MAX_CI_RUN_URL_LEN:
+         msg = f"ci_run_url length ({len(v)}) must be between 1 and {MAX_CI_RUN_URL_LEN} characters"
+         raise ValueError(msg)
+-    if any(ch in _FORBIDDEN_URL_CHARS for ch in v):
+-        msg = f"ci_run_url '{v}' contains forbidden characters or Markdown delimiters"
+-        raise ValueError(msg)
++    _validate_ci_url_chars(v)
+ 
+     parsed = urllib.parse.urlsplit(v)
+     if parsed.scheme != "https":
+@@ -119,9 +134,22 @@ def validate_ci_run_url(v: str) -> str:
+     if not parsed.netloc or not parsed.hostname:
+         msg = "ci_run_url must contain a non-empty host"
+         raise ValueError(msg)
+-    if parsed.username or parsed.password or "@" in parsed.netloc:
++    if (
++        parsed.username is not None
++        or parsed.password is not None
++        or "@" in parsed.netloc
++        or "%40" in parsed.netloc.lower()
++    ):
+         msg = "ci_run_url must not contain user credentials"
+         raise ValueError(msg)
++    try:
++        port = parsed.port
++    except ValueError as exc:
++        msg = f"ci_run_url contains invalid port: {exc}"
++        raise ValueError(msg) from exc
++    if port is not None and not (_MIN_PORT <= port <= _MAX_PORT):
++        msg = f"ci_run_url port {port} must be between {_MIN_PORT} and {_MAX_PORT}"
++        raise ValueError(msg)
+ 
+     return v
+ 
+diff --git a/kanban/tests/issues/test_proof.py b/kanban/tests/issues/test_proof.py
+index c971ffaf1..40e2fb76f 100644
+--- a/kanban/tests/issues/test_proof.py
++++ b/kanban/tests/issues/test_proof.py
+@@ -12,6 +12,7 @@ from pydantic import ValidationError
+ from kanban.issues.proof import (
+     RealityCheckerProof,
+     VerificationProof,
++    validate_ci_run_url,
+     validate_proof_ticket_key,
+ )
+ 
+@@ -43,6 +44,38 @@ def test_proof_positive_validation() -> None:
+     validate_proof_ticket_key(proof, "KAN-142")
+ 
+ 
++def test_validate_ci_run_url_positive_and_hardening() -> None:
++    """KAN-959: validate Forgejo/GitHub/Jenkins URLs and reject userinfo or invalid ports."""
++    for valid_url in (
++        "https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/runs/1424",
++        "https://github.com/ThumbsUp-HQ/kanban/actions/runs/987654",
++        "https://forge.example.com:8443/org/repo/commit/abcdef1",
++        "https://jenkins.example.com/job/kanban/42/",
++    ):
++        assert validate_ci_run_url(valid_url) == valid_url
++
++    userinfo = "usr:tok"
++    cred_url = f"https://{userinfo}@github.com/org/repo/actions/runs/1"
++    for invalid_url in (
++        cred_url,
++        "https://@github.com/org/repo/actions/runs/1",
++        "https://:@github.com/org/repo/actions/runs/1",
++        "https://github.com:notaport/org/repo/actions/runs/1",
++        "https://github.com:99999/org/repo/actions/runs/1",
++        "https://github.com:0/org/repo/actions/runs/1",
++        "https://github.com:65536/org/repo/actions/runs/1",
++        "https://github.com/org/repo\\actions/runs/1",
++        "https://user%40evil@github.com/org/repo/actions/runs/1",
++        "https://github.com%40evil.example/org/repo/actions/runs/1",
++        "https://github.com/org/repo/actions/runs/1\x00",
++        "https://github.com/org/repo/actions/runs/1\ud800",
++        "http://github.com/org/repo/actions/runs/1",
++        "https://",
++    ):
++        with pytest.raises(ValueError, match="ci_run_url"):
++            validate_ci_run_url(invalid_url)
++
++
+ def test_proof_traversal_double_slash_rejected() -> None:
+     """Verify that double slashes are rejected across all paths in verification proof."""
+     # Double slash in artifacts
+diff --git a/kanban/tests/workflows/test_attestation_gate.py b/kanban/tests/workflows/test_attestation_gate.py
+new file mode 100644
+index 000000000..8f0cc64ed
+--- /dev/null
++++ b/kanban/tests/workflows/test_attestation_gate.py
+@@ -0,0 +1,635 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: PLR0913
++r"""Security regression and boundary tests for KAN-959 (SEC-GITSCM-001).
++
++Covers:
++1. GitHub sibling check-run evaluation (rejects first-passing short-circuit, requires
++   status == "completed" and conclusion == "success" for all matching head_sha runs).
++2. Forgejo status grouping/deduplication by context (latest by timestamp/id, rejects empty
++   lists, rejects malformed entries, requires every latest context to equal "success").
++3. Anchored URL regexes with \\Z, userinfo rejection, and invalid/unexpected port handling
++   in both _resolve_ci_target and _extract_repo_identity.
++4. Rejecting unverified Rekor integratedTime, ASCII-only epoch parsing with overflow guards.
++5. Strict DER UTF8String bounds checking in _extract_fulcio_issuer / _decode_der_utf8_payload.
++6. Leaf certificate KeyUsage.digital_signature and EKU CODE_SIGNING validation.
++7. Fail-closed _matches_oidc_identities (empty oidc_rules, blank issuer or subject).
++8. verify_slsa_provenance SHA regex, SHA-256/SHA-512 allowlist (rejects md5/sha1), and
++   non-dict predicate / predicate.builder guards.
++"""
++
++from __future__ import annotations
++
++import base64
++import datetime as dt
++import json
++from typing import Any
++
++from cryptography import x509
++from cryptography.hazmat.primitives import hashes, serialization
++from cryptography.hazmat.primitives.asymmetric import ec, ed25519
++from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
++
++from kanban.workflows.attestation_gate import (
++    _decode_der_utf8_payload,
++    _evaluate_forgejo_response,
++    _evaluate_github_response,
++    _extract_fulcio_issuer,
++    _extract_repo_identity,
++    _leaf_has_code_signing_usage,
++    _matches_oidc_identities,
++    _parse_rekor_integrated_time,
++    _pre_authentication_encoding,
++    _resolve_bundle_check_time,
++    _resolve_ci_target,
++    _validate_target_and_binding,
++    verify_slsa_provenance,
++)
++
++_OID_FULCIO_V1 = x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.1")
++_OID_FULCIO_V2 = x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.8")
++_SHA40 = "a" * 40
++_SHA256 = "b" * 64
++_SHA512 = "c" * 128
++
++
++def _der_utf8(text: str) -> bytes:
++    raw = text.encode("utf-8")
++    if len(raw) < 0x80:
++        return bytes([0x0C, len(raw)]) + raw
++    n_bytes = (len(raw).bit_length() + 7) // 8
++    return bytes([0x0C, 0x80 | n_bytes]) + len(raw).to_bytes(n_bytes, "big") + raw
++
++
++def _build_leaf(
++    *,
++    issuer_url: str = "https://token.actions.githubusercontent.com",
++    subject_uri: str = "https://github.com/org/repo/.github/workflows/ci.yml@refs/heads/main",
++    not_before: dt.datetime | None = None,
++    not_after: dt.datetime | None = None,
++    include_ku: bool = True,
++    digital_signature: bool = True,
++    include_eku: bool = True,
++    eku_oids: list[x509.ObjectIdentifier] | None = None,
++    raw_issuer_ext: tuple[x509.ObjectIdentifier, bytes] | None = None,
++    include_san: bool = True,
++) -> tuple[x509.Certificate, x509.Certificate, ec.EllipticCurvePrivateKey]:
++    now = dt.datetime.now(dt.UTC)
++    root_key = ec.generate_private_key(ec.SECP256R1())
++    root_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "KAN959 Root")])
++    root_cert = (
++        x509.CertificateBuilder()
++        .subject_name(root_name)
++        .issuer_name(root_name)
++        .public_key(root_key.public_key())
++        .serial_number(x509.random_serial_number())
++        .not_valid_before(now - dt.timedelta(days=1))
++        .not_valid_after(now + dt.timedelta(days=30))
++        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
++        .add_extension(
++            x509.KeyUsage(
++                digital_signature=True,
++                content_commitment=False,
++                key_encipherment=False,
++                data_encipherment=False,
++                key_agreement=False,
++                key_cert_sign=True,
++                crl_sign=True,
++                encipher_only=False,
++                decipher_only=False,
++            ),
++            critical=True,
++        )
++        .sign(root_key, hashes.SHA256())
++    )
++
++    leaf_key = ec.generate_private_key(ec.SECP256R1())
++    leaf_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "KAN959 Leaf")])
++    builder = (
++        x509.CertificateBuilder()
++        .subject_name(leaf_name)
++        .issuer_name(root_name)
++        .public_key(leaf_key.public_key())
++        .serial_number(x509.random_serial_number())
++        .not_valid_before(not_before or (now - dt.timedelta(minutes=5)))
++        .not_valid_after(not_after or (now + dt.timedelta(minutes=5)))
++        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
++    )
++    if include_ku:
++        builder = builder.add_extension(
++            x509.KeyUsage(
++                digital_signature=digital_signature,
++                content_commitment=False,
++                key_encipherment=False,
++                data_encipherment=False,
++                key_agreement=False,
++                key_cert_sign=False,
++                crl_sign=False,
++                encipher_only=False,
++                decipher_only=False,
++            ),
++            critical=True,
++        )
++    if include_eku:
++        builder = builder.add_extension(
++            x509.ExtendedKeyUsage(
++                eku_oids if eku_oids is not None else [ExtendedKeyUsageOID.CODE_SIGNING]
++            ),
++            critical=False,
++        )
++    if include_san:
++        builder = builder.add_extension(
++            x509.SubjectAlternativeName([x509.UniformResourceIdentifier(subject_uri)]),
++            critical=False,
++        )
++    if raw_issuer_ext is not None:
++        oid, val = raw_issuer_ext
++        builder = builder.add_extension(x509.UnrecognizedExtension(oid, val), critical=False)
++    else:
++        builder = builder.add_extension(
++            x509.UnrecognizedExtension(_OID_FULCIO_V2, _der_utf8(issuer_url)),
++            critical=False,
++        )
++    return root_cert, builder.sign(root_key, hashes.SHA256()), leaf_key
++
++
++def _sign_dsse(
++    statement: dict[str, Any],
++    signer: ed25519.Ed25519PrivateKey | ec.EllipticCurvePrivateKey,
++) -> dict[str, Any]:
++    payload_type = "application/vnd.in-toto+json"
++    raw = json.dumps(statement).encode("utf-8")
++    pae = _pre_authentication_encoding(payload_type, raw)
++    if isinstance(signer, ed25519.Ed25519PrivateKey):
++        sig = signer.sign(pae)
++    else:
++        sig = signer.sign(pae, ec.ECDSA(hashes.SHA256()))
++    return {
++        "payloadType": payload_type,
++        "payload": base64.b64encode(raw).decode("ascii"),
++        "signatures": [{"keyid": "k1", "sig": base64.b64encode(sig).decode("ascii")}],
++    }
++
++
++def _ed25519_pair() -> tuple[ed25519.Ed25519PrivateKey, str]:
++    priv = ed25519.Ed25519PrivateKey.generate()
++    pub_pem = (
++        priv.public_key()
++        .public_bytes(
++            encoding=serialization.Encoding.PEM,
++            format=serialization.PublicFormat.SubjectPublicKeyInfo,
++        )
++        .decode("ascii")
++    )
++    return priv, pub_pem
++
++
++# ---------------------------------------------------------------------------
++# 1. GitHub sibling check-runs
++# ---------------------------------------------------------------------------
++
++
++def test_github_evaluates_all_matching_siblings() -> None:
++    """First-passing sibling must NOT short-circuit when another sibling fails or is pending."""
++    mixed_fail = {
++        "check_runs": [
++            {"head_sha": _SHA40, "status": "completed", "conclusion": "success"},
++            {"head_sha": _SHA40, "status": "completed", "conclusion": "failure"},
++        ]
++    }
++    res_fail = _evaluate_github_response(mixed_fail, _SHA40, "101")
++    assert res_fail.verified is False
++    assert res_fail.conclusion == "failure"
++    assert res_fail.error_code == "CI_CHECK_RUN_FAILED"
++
++    mixed_in_progress = {
++        "check_runs": [
++            {"head_sha": _SHA40, "status": "completed", "conclusion": "success"},
++            {"head_sha": _SHA40, "status": "in_progress", "conclusion": "success"},
++        ]
++    }
++    res_pending = _evaluate_github_response(mixed_in_progress, _SHA40, "102")
++    assert res_pending.verified is False
++    assert res_pending.status == "in_progress"
++
++    # Single-object run with conclusion == success but status != completed must fail
++    single_incomplete = {"head_sha": _SHA40, "status": "queued", "conclusion": "success"}
++    assert _evaluate_github_response(single_incomplete, _SHA40, "103").verified is False
++
++    # Empty check_runs, non-dict entry, and no matching head_sha must fail
++    assert _evaluate_github_response({"check_runs": []}, _SHA40, "104").verified is False
++    assert _evaluate_github_response({"check_runs": ["bad"]}, _SHA40, "105").verified is False
++    no_match = {
++        "check_runs": [
++            {"head_sha": "f" * 40, "status": "completed", "conclusion": "success"},
++        ]
++    }
++    res_no_match = _evaluate_github_response(no_match, _SHA40, "106")
++    assert res_no_match.verified is False
++    assert res_no_match.status == "sha_mismatch"
++
++    # Truncated pagination (total_count > len(check_runs)) must fail closed
++    truncated = {
++        "total_count": 2,
++        "check_runs": [
++            {"head_sha": _SHA40, "status": "completed", "conclusion": "success"},
++        ],
++    }
++    res_trunc = _evaluate_github_response(truncated, _SHA40, "106b")
++    assert res_trunc.verified is False
++    assert res_trunc.error_code == "CI_CHECK_RUN_FAILED"
++
++    # Mixed SHA sibling fails closed
++    mixed_sha = {
++        "check_runs": [
++            {"head_sha": _SHA40, "status": "completed", "conclusion": "success"},
++            {"head_sha": "f" * 40, "status": "completed", "conclusion": "success"},
++        ]
++    }
++    res_mixed_sha = _evaluate_github_response(mixed_sha, _SHA40, "106c")
++    assert res_mixed_sha.verified is False
++    assert res_mixed_sha.status == "sha_mismatch"
++
++    # All matching siblings completed + success passes
++    all_ok = {
++        "total_count": 2,
++        "check_runs": [
++            {"head_sha": _SHA40, "status": "completed", "conclusion": "success"},
++            {"head_sha": _SHA40, "status": "completed", "conclusion": "success"},
++        ],
++    }
++    assert _evaluate_github_response(all_ok, _SHA40, "107").verified is True
++
++
++# ---------------------------------------------------------------------------
++# 2. Forgejo status grouping by context (latest by timestamp/id)
++# ---------------------------------------------------------------------------
++
++
++def test_forgejo_groups_by_context_and_requires_all_latest_success() -> None:
++    """Forgejo evaluator rejects empty lists, failing sibling contexts, and newer failures."""
++    assert _evaluate_forgejo_response([], _SHA40, _SHA40).verified is False
++    assert _evaluate_forgejo_response(["bad"], _SHA40, _SHA40).verified is False
++
++    # Passing lint + failing test fails closed
++    two_ctx_fail = [
++        {"context": "ci/lint", "state": "success", "sha": _SHA40, "id": 1},
++        {"context": "ci/test", "state": "failure", "sha": _SHA40, "id": 2},
++    ]
++    res_ctx_fail = _evaluate_forgejo_response(two_ctx_fail, _SHA40, _SHA40)
++    assert res_ctx_fail.verified is False
++    assert "ci/test" in str(res_ctx_fail.error_detail)
++
++    # Older failure superseded by newer success passes (both ISO timestamp and numeric id)
++    recovered_ts = [
++        {
++            "context": "ci/test",
++            "state": "failure",
++            "sha": _SHA40,
++            "updated_at": "2026-12-29T10:00:00Z",
++            "id": 1,
++        },
++        {
++            "context": "ci/test",
++            "state": "success",
++            "sha": _SHA40,
++            "updated_at": "2026-12-29T10:05:00Z",
++            "id": 2,
++        },
++        {
++            "context": "ci/lint",
++            "state": "success",
++            "sha": _SHA40,
++            "updated_at": 1_700_000_000,
++            "id": "3",
++        },
++    ]
++    assert _evaluate_forgejo_response(recovered_ts, _SHA40, _SHA40).verified is True
++
++    # Older success superseded by newer failure fails closed
++    regressed_ts = [
++        {
++            "context": "ci/test",
++            "state": "success",
++            "sha": _SHA40,
++            "updated_at": "2026-12-29T10:00:00Z",
++            "id": 1,
++        },
++        {
++            "context": "ci/test",
++            "state": "failure",
++            "sha": _SHA40,
++            "updated_at": "2026-12-29T10:05:00Z",
++            "id": 2,
++        },
++    ]
++    assert _evaluate_forgejo_response(regressed_ts, _SHA40, _SHA40).verified is False
++
++    # Same timestamp/id tie with conflicting states fails closed regardless of order
++    tie_conflict = [
++        {"context": "ci/test", "state": "success", "sha": _SHA40, "updated_at": "not-a-date"},
++        {"context": "ci/test", "state": "pending", "sha": _SHA40, "updated_at": "not-a-date"},
++    ]
++    assert _evaluate_forgejo_response(tie_conflict, _SHA40, _SHA40).verified is False
++
++    # Naive ISO timestamp parsed safely
++    naive_ts = [
++        {
++            "context": "ci/test",
++            "state": "success",
++            "sha": _SHA40,
++            "created_at": "2026-12-29T12:00:00",
++        }
++    ]
++    assert _evaluate_forgejo_response(naive_ts, _SHA40, _SHA40).verified is True
++
++    # Wrong SHA on any status entry fails closed
++    mixed_sha = [
++        {"context": "ci/lint", "state": "success", "sha": _SHA40},
++        {"context": "ci/test", "state": "success", "sha": "e" * 40},
++    ]
++    res_sha = _evaluate_forgejo_response(mixed_sha, _SHA40, _SHA40)
++    assert res_sha.verified is False
++    assert res_sha.status == "sha_mismatch"
++
++
++# ---------------------------------------------------------------------------
++# 3. Anchored URL regexes, userinfo, and port parsing
++# ---------------------------------------------------------------------------
++
++
++def test_url_regex_anchoring_userinfo_and_port_bounds() -> None:
++    """Reject trailing suffixes/newlines, SaaS fallthrough, userinfo, and invalid ports."""
++    # Malformed SaaS GitHub/GitLab URLs must return None (NEVER fall through to Forgejo)
++    for bad_saas_url in (
++        "https://github.com/org/repo/actions/runs/123/evil",
++        "https://github.com/org/repo/actions/runs/123\n",
++        "https://github.com/org/repo/actions/runs/123?foo=bar",
++        "https://github.com/org/repo/actions/runs/123#frag",
++        "https://github.com:8443/org/repo/actions/runs/123",
++        "https://www.github.com/org/repo/actions/runs/123",
++        "https://gitlab.com/org/repo/-/pipelines/123/evil",
++        "https://gitlab.com/org/repo/-/pipelines/123?ref=main",
++        "https://gitlab.com:8443/org/repo/-/pipelines/123",
++    ):
++        assert _resolve_ci_target(bad_saas_url, _SHA40) is None
++
++    # Valid GitHub check run & GitHub actions run
++    gh_ok = _resolve_ci_target("https://github.com/org/repo/runs/456", _SHA40)
++    assert gh_ok is not None
++    assert gh_ok.provider == "github"
++
++    # Malformed URL passed to _validate_target_and_binding returns structured failure (no crash)
++    userinfo = "usr:tok"
++    cred_url = f"https://{userinfo}@github.com/org/repo/actions/runs/1"
++    bad_res = _validate_target_and_binding(
++        cred_url,
++        _SHA40,
++        ["https://github.com/org/repo.git"],
++    )
++    assert not isinstance(bad_res, tuple)
++    assert bad_res.verified is False
++    assert bad_res.error_code == "CI_CHECK_RUN_FAILED"
++
++    # Userinfo and invalid/out-of-range ports return None cleanly without ValueError
++    for bad_url in (
++        cred_url,
++        "https://@forge.example.com/org/repo/commit/" + _SHA40,
++        "https://forge.example.com:badport/org/repo/commit/" + _SHA40,
++        "https://forge.example.com:0/org/repo/commit/" + _SHA40,
++        "https://forge.example.com:99999/org/repo/commit/" + _SHA40,
++    ):
++        assert _resolve_ci_target(bad_url, _SHA40) is None
++        assert _extract_repo_identity(bad_url) is None
++
++    # Repo binding URLs with query or fragment must be rejected
++    assert _extract_repo_identity("https://github.com/org/repo.git?ref=main") is None
++    assert _extract_repo_identity("https://github.com/org/repo.git#frag") is None
++
++
++# ---------------------------------------------------------------------------
++# 4. Unverified Rekor integratedTime & strict epoch parser
++# ---------------------------------------------------------------------------
++
++
++def test_rekor_integrated_time_unverified_ignored_and_strict_parsing() -> None:
++    """Unverified tlogEntries MUST NOT shift validation time backward into expired cert window."""
++    now = dt.datetime.now(dt.UTC)
++    past = now - dt.timedelta(days=30)
++    vm = {"tlogEntries": [{"integratedTime": str(int(past.timestamp()))}]}
++
++    # Unverified Rekor proof must return current UTC time (within seconds of now)
++    resolved = _resolve_bundle_check_time(vm)
++    assert abs((resolved - now).total_seconds()) < 10
++
++    # Even with explicit rekor_proof_verified=True, invalid inputs fail closed to None / now
++    for bad_ts in (True, False, "\u00b2", "\u0661\u0662", "-100", -1, 999_999_999_999_999):
++        assert _parse_rekor_integrated_time(bad_ts) is None
++    assert _parse_rekor_integrated_time("999999999999999999") is None
++    assert _parse_rekor_integrated_time(12.34) is None
++    assert _parse_rekor_integrated_time("") is None
++
++    verified_ts = _resolve_bundle_check_time(vm, rekor_proof_verified=True)
++    assert int(verified_ts.timestamp()) == int(past.timestamp())
++
++    # End-to-end: expired leaf cert with forged unsigned tlogEntries integratedTime MUST FAIL
++    root, exp_leaf, leaf_key = _build_leaf(
++        not_before=now - dt.timedelta(days=40),
++        not_after=now - dt.timedelta(days=20),
++    )
++    stmt = {
++        "_type": "https://in-toto.io/Statement/v1",
++        "predicateType": "https://slsa.dev/provenance/v1",
++        "subject": [{"name": "pkg", "digest": {"sha256": _SHA256}}],
++        "predicate": {"runDetails": {"builder": {"id": "b1"}}},
++    }
++    bundle = {
++        "dsseEnvelope": _sign_dsse(stmt, leaf_key),
++        "verificationMaterial": {
++            "certificate": {
++                "rawBytes": base64.b64encode(
++                    exp_leaf.public_bytes(serialization.Encoding.DER)
++                ).decode("ascii")
++            },
++            "tlogEntries": [{"integratedTime": str(int(past.timestamp()))}],
++        },
++    }
++    res = verify_slsa_provenance(
++        bundle,
++        _SHA256,
++        trusted_keys=[root.public_bytes(serialization.Encoding.PEM).decode("ascii")],
++        trusted_identities=[
++            {
++                "issuer": "https://token.actions.githubusercontent.com",
++                "subject": "https://github.com/org/repo/.github/workflows/ci.yml@refs/heads/main",
++            }
++        ],
++    )
++    assert res.verified is False
++    assert res.error_code == "SLSA_SIGNATURE_INVALID"
++
++
++# ---------------------------------------------------------------------------
++# 5. Strict DER UTF8String bounds checking & leaf KeyUsage / EKU validation
++# ---------------------------------------------------------------------------
++
++
++def test_der_bounds_and_fulcio_issuer_strictness() -> None:
++    """Reject truncated, indefinite, non-minimal, trailing-byte, and bad UTF-8 DER payloads."""
++    assert _decode_der_utf8_payload(b"") is None
++    assert _decode_der_utf8_payload(b"\x0c") is None
++    assert _decode_der_utf8_payload(b"\x04\x02hi") is None  # wrong tag
++    assert _decode_der_utf8_payload(b"\x0c\x05hi") is None  # short-form truncated
++    assert _decode_der_utf8_payload(b"\x0c\x02hiEXTRA") is None  # short-form trailing bytes
++    assert _decode_der_utf8_payload(b"\x0c\x80hi") is None  # indefinite length
++    assert _decode_der_utf8_payload(b"\x0c\x82\x01") is None  # truncated length octets
++    assert _decode_der_utf8_payload(b"\x0c\x82\x00\x80" + b"a" * 128) is None  # leading zero
++    assert _decode_der_utf8_payload(b"\x0c\x81\x10" + b"a" * 16) is None  # non-minimal long form
++    assert _decode_der_utf8_payload(b"\x0c\x81\x80" + b"a" * 5) is None  # long-form truncated
++    assert _decode_der_utf8_payload(b"\x0c\x81\x80" + b"a" * 129) is None  # long-form trailing
++    assert _decode_der_utf8_payload(b"\x0c\x85\x01\x00\x00\x00\x00") is None  # >4 length bytes
++    assert _decode_der_utf8_payload(b"\x0c\x02ok") == b"ok"
++
++    # Malformed V2 issuer extension & invalid UTF-8 V1 issuer extension yield ""
++    _, bad_v2, _ = _build_leaf(raw_issuer_ext=(_OID_FULCIO_V2, b"\x0c\x81\x90short"))
++    assert _extract_fulcio_issuer(bad_v2) == ""
++
++    _, bad_v1_utf8, _ = _build_leaf(raw_issuer_ext=(_OID_FULCIO_V1, b"\xff\xfe"))
++    assert _extract_fulcio_issuer(bad_v1_utf8) == ""
++
++    # ASCII control characters (e.g. ESC, CR, NUL, DEL) inside issuer rejected
++    for ctrl in ("\x00", "\x1b", "\x7f"):
++        _, bad_ctrl, _ = _build_leaf(
++            raw_issuer_ext=(_OID_FULCIO_V2, _der_utf8(f"https://issuer.example/{ctrl}x"))
++        )
++        assert _extract_fulcio_issuer(bad_ctrl) == ""
++
++
++def test_leaf_key_usage_and_eku_required() -> None:
++    """Leaf cert missing KeyUsage, digital_signature, EKU, or CODE_SIGNING is rejected."""
++    _, no_ku, _ = _build_leaf(include_ku=False)
++    assert _leaf_has_code_signing_usage(no_ku) is False
++
++    _, no_ds, _ = _build_leaf(digital_signature=False)
++    assert _leaf_has_code_signing_usage(no_ds) is False
++
++    _, no_eku, _ = _build_leaf(include_eku=False)
++    assert _leaf_has_code_signing_usage(no_eku) is False
++
++    _, wrong_eku, _ = _build_leaf(eku_oids=[ExtendedKeyUsageOID.SERVER_AUTH])
++    assert _leaf_has_code_signing_usage(wrong_eku) is False
++
++    _, valid_leaf, _ = _build_leaf()
++    assert _leaf_has_code_signing_usage(valid_leaf) is True
++
++
++# ---------------------------------------------------------------------------
++# 6. Fail-closed oidc_rules
++# ---------------------------------------------------------------------------
++
++
++def test_matches_oidc_identities_fails_closed() -> None:
++    """Empty oidc_rules, missing issuer/subject, or blank rule fields all return False."""
++    _, leaf, _ = _build_leaf()
++    _, no_san_leaf, _ = _build_leaf(include_san=False)
++    issuer = "https://token.actions.githubusercontent.com"
++    subject = "https://github.com/org/repo/.github/workflows/ci.yml@refs/heads/main"
++
++    assert _matches_oidc_identities(leaf, []) is False
++    assert _matches_oidc_identities(leaf, [{"issuer": issuer, "subject": ""}]) is False
++    assert _matches_oidc_identities(leaf, [{"issuer": "", "subject": subject}]) is False
++    assert _matches_oidc_identities(no_san_leaf, [{"issuer": issuer, "subject": subject}]) is False
++    assert _matches_oidc_identities(leaf, [{"issuer": issuer, "subject": subject}]) is True
++
++
++# ---------------------------------------------------------------------------
++# 7. SLSA SHA regex, digest allowlist, and non-dict predicate/builder guards
++# ---------------------------------------------------------------------------
++
++
++def test_verify_slsa_provenance_sha_digest_and_predicate_guards() -> None:
++    """Enforce commit SHA regex, SHA-256/SHA-512 allowlist, and safe predicate/builder types."""
++    priv, pub_pem = _ed25519_pair()
++
++    # Invalid head_sha formats rejected
++    for bad_sha in ("", "not-hex", "a" * 5, "a" * 65, "../etc"):
++        res = verify_slsa_provenance({}, bad_sha)
++        assert res.verified is False
++        assert res.error_code == "SLSA_STATEMENT_INVALID"
++
++    # md5 and sha1 digests rejected even when value equals head_sha
++    for weak_algo in ("md5", "sha1"):
++        weak_stmt = {
++            "_type": "https://in-toto.io/Statement/v1",
++            "predicateType": "https://slsa.dev/provenance/v1",
++            "subject": [{"name": "pkg", "digest": {weak_algo: _SHA40}}],
++            "predicate": {"runDetails": {"builder": {"id": "b"}}},
++        }
++        res_weak = verify_slsa_provenance(
++            _sign_dsse(weak_stmt, priv), _SHA40, trusted_keys=[pub_pem]
++        )
++        assert res_weak.verified is False
++        assert res_weak.error_code == "SLSA_DIGEST_MISMATCH"
++
++    # Real 128-hex sha512 allowed
++    sha512_stmt = {
++        "_type": "https://in-toto.io/Statement/v1",
++        "predicateType": "https://slsa.dev/provenance/v1",
++        "subject": [{"name": "pkg", "digest": {"SHA512": _SHA512}}],
++        "predicate": {"runDetails": {"builder": {"id": "builder-512"}}},
++    }
++    res_512 = verify_slsa_provenance(_sign_dsse(sha512_stmt, priv), _SHA512, trusted_keys=[pub_pem])
++    assert res_512.verified is True
++    assert res_512.builder_id == "builder-512"
++
++    # 64-hex digest claimed under sha512 rejected (must be exactly 128 hex chars)
++    short_512_stmt = {
++        "_type": "https://in-toto.io/Statement/v1",
++        "predicateType": "https://slsa.dev/provenance/v1",
++        "subject": [{"name": "pkg", "digest": {"sha512": _SHA256}}],
++        "predicate": {"runDetails": {"builder": {"id": "builder-512"}}},
++    }
++    res_short_512 = verify_slsa_provenance(
++        _sign_dsse(short_512_stmt, priv), _SHA256, trusted_keys=[pub_pem]
++    )
++    assert res_short_512.verified is False
++    assert res_short_512.error_code == "SLSA_DIGEST_MISMATCH"
++
++    # Non-string digest value ignored safely without matching
++    nonstr_stmt = {
++        "_type": "https://in-toto.io/Statement/v1",
++        "predicateType": "https://slsa.dev/provenance/v1",
++        "subject": [{"name": "pkg", "digest": {"sha256": 12345}}],
++        "predicate": {"runDetails": {"builder": {"id": "b"}}},
++    }
++    res_nonstr = verify_slsa_provenance(
++        _sign_dsse(nonstr_stmt, priv), _SHA256, trusted_keys=[pub_pem]
++    )
++    assert res_nonstr.verified is False
++    assert res_nonstr.error_code == "SLSA_DIGEST_MISMATCH"
++
++    # Non-dict predicate fails closed cleanly
++    bad_pred_stmt = {
++        "_type": "https://in-toto.io/Statement/v1",
++        "predicateType": "https://slsa.dev/provenance/v1",
++        "subject": [{"name": "pkg", "digest": {"sha256": _SHA256}}],
++        "predicate": "not-a-dict",
++    }
++    res_bad_pred = verify_slsa_provenance(
++        _sign_dsse(bad_pred_stmt, priv), _SHA256, trusted_keys=[pub_pem]
++    )
++    assert res_bad_pred.verified is False
++    assert res_bad_pred.error_code == "SLSA_STATEMENT_INVALID"
++
++    # Non-dict predicate.builder does NOT raise AttributeError
++    bad_builder_stmt = {
++        "_type": "https://in-toto.io/Statement/v1",
++        "predicateType": "https://slsa.dev/provenance/v0.2",
++        "subject": [{"name": "pkg", "digest": {"sha256": _SHA256}}],
++        "predicate": {"builder": "not-a-dict", "buildType": "https://slsa.dev/provenance/v0.2"},
++    }
++    res_bad_builder = verify_slsa_provenance(
++        _sign_dsse(bad_builder_stmt, priv), _SHA256, trusted_keys=[pub_pem]
++    )
++    assert res_bad_builder.verified is True
++    assert res_bad_builder.builder_id == ""
+diff --git a/kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py b/kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py
+index 8a5b75c61..8ac0cbfc1 100644
+--- a/kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py
++++ b/kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py
+@@ -90,8 +90,7 @@ def make_slsa_v1_envelope(
+             {
+                 "name": "git+https://github.com/example/kanban",
+                 "digest": {
+-                    "sha1": clean_sha if len(clean_sha) == 40 else "a" * 40,
+-                    "sha256": clean_sha if len(clean_sha) == 64 else "b" * 64,
++                    "sha256": clean_sha,
+                 },
+             }
+         ],
+diff --git a/kanban/tests/workflows/test_sec_sndbx_002.py b/kanban/tests/workflows/test_sec_sndbx_002.py
+index db3d2307d..bf4c7ffc0 100644
+--- a/kanban/tests/workflows/test_sec_sndbx_002.py
++++ b/kanban/tests/workflows/test_sec_sndbx_002.py
+@@ -114,7 +114,7 @@ def _make_slsa_bundle(head_sha: str) -> dict[str, Any]:
+     stmt = {
+         "_type": "https://in-toto.io/Statement/v1",
+         "predicateType": "https://slsa.dev/provenance/v1",
+-        "subject": [{"name": "repo", "digest": {"sha1": head_sha}}],
++        "subject": [{"name": "repo", "digest": {"sha256": head_sha}}],
+         "predicate": {
+             "buildDefinition": {"buildType": "https://slsa.dev/offline/v1"},
+             "runDetails": {"builder": {"id": "https://kanban.local/offline"}},
+diff --git a/kanban/tests/workflows/test_sec_sndbx_003.py b/kanban/tests/workflows/test_sec_sndbx_003.py
+index bc7aa3640..838613a79 100644
+--- a/kanban/tests/workflows/test_sec_sndbx_003.py
++++ b/kanban/tests/workflows/test_sec_sndbx_003.py
+@@ -25,7 +25,7 @@ import pytest
+ from cryptography import x509
+ from cryptography.hazmat.primitives import hashes, serialization
+ from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed25519, padding, rsa
+-from cryptography.x509.oid import NameOID
++from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+ from sqlalchemy import select
+ 
+ from database.models.issues import Issue
+@@ -107,7 +107,7 @@ def _make_statement(head_sha: str, *, v02: bool = False) -> dict[str, Any]:
+         return {
+             "_type": "https://in-toto.io/Statement/v1",
+             "predicateType": "https://slsa.dev/provenance/v0.2",
+-            "subject": [{"name": "repo", "digest": {"sha1": head_sha}}],
++            "subject": [{"name": "repo", "digest": {"sha256": head_sha}}],
+             "predicate": {
+                 "builder": {"id": "https://github.com/slsa-framework/slsa-github-generator"},
+                 "buildType": "https://slsa.dev/provenance/v0.2",
+@@ -117,7 +117,7 @@ def _make_statement(head_sha: str, *, v02: bool = False) -> dict[str, Any]:
+         "_type": "https://in-toto.io/Statement/v1",
+         "predicateType": "https://slsa.dev/provenance/v1",
+         "subject": [
+-            {"name": "git+https://github.com/example/kanban", "digest": {"sha1": head_sha}}
++            {"name": "git+https://github.com/example/kanban", "digest": {"sha256": head_sha}}
+         ],
+         "predicate": {
+             "buildDefinition": {"buildType": "https://actions.github.com/buildtypes/runner/v1"},
+@@ -206,6 +206,20 @@ def _build_fulcio_pki(
+         .not_valid_before(now - dt.timedelta(days=1))
+         .not_valid_after(now + dt.timedelta(days=30))
+         .add_extension(x509.BasicConstraints(ca=True, path_length=1), critical=True)
++        .add_extension(
++            x509.KeyUsage(
++                digital_signature=True,
++                content_commitment=False,
++                key_encipherment=False,
++                data_encipherment=False,
++                key_agreement=False,
++                key_cert_sign=True,
++                crl_sign=True,
++                encipher_only=False,
++                decipher_only=False,
++            ),
++            critical=True,
++        )
+         .sign(root_key, hashes.SHA256())
+     )
+ 
+@@ -220,6 +234,20 @@ def _build_fulcio_pki(
+         .not_valid_before(now - dt.timedelta(days=1))
+         .not_valid_after(now + dt.timedelta(days=15))
+         .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
++        .add_extension(
++            x509.KeyUsage(
++                digital_signature=True,
++                content_commitment=False,
++                key_encipherment=False,
++                data_encipherment=False,
++                key_agreement=False,
++                key_cert_sign=True,
++                crl_sign=True,
++                encipher_only=False,
++                decipher_only=False,
++            ),
++            critical=True,
++        )
+         .sign(root_key, hashes.SHA256())
+     )
+ 
+@@ -236,6 +264,24 @@ def _build_fulcio_pki(
+         .not_valid_before(nb)
+         .not_valid_after(na)
+         .add_extension(x509.BasicConstraints(ca=leaf_is_ca, path_length=None), critical=True)
++        .add_extension(
++            x509.KeyUsage(
++                digital_signature=True,
++                content_commitment=False,
++                key_encipherment=False,
++                data_encipherment=False,
++                key_agreement=False,
++                key_cert_sign=False,
++                crl_sign=False,
++                encipher_only=False,
++                decipher_only=False,
++            ),
++            critical=True,
++        )
++        .add_extension(
++            x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CODE_SIGNING]),
++            critical=False,
++        )
+         .add_extension(
+             x509.SubjectAlternativeName([x509.UniformResourceIdentifier(subject_uri)]),
+             critical=False,
+@@ -883,7 +929,7 @@ def test_case_4_boundary_malformed_inputs() -> None:
+     )
+     assert res_cert_long.verified is True
+ 
+-    # 4f. sig_entry["cert"] PEM (without verificationMaterial) + root direct leaf + empty oidc_rules
++    # 4f. sig_entry["cert"] PEM without oidc_rules / EKU fails closed (KAN-959)
+     now = dt.datetime.now(dt.UTC)
+     direct_root_key = ec.generate_private_key(ec.SECP256R1())
+     direct_root_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Direct Root")])
+@@ -919,7 +965,8 @@ def test_case_4_boundary_malformed_inputs() -> None:
+         sha,
+         trusted_keys=[direct_root.public_bytes(serialization.Encoding.PEM).decode("ascii")],
+     )
+-    assert res_direct.verified is True
++    assert res_direct.verified is False
++    assert res_direct.error_code == "SLSA_SIGNATURE_INVALID"
+ 
+     # Leaf without Fulcio/SAN extensions fails when trusted_identities requires OIDC match
+     res_missing_ext = verify_slsa_provenance(
+@@ -1017,7 +1064,7 @@ def test_case_4_boundary_malformed_inputs() -> None:
+         "subject": [
+             "not-a-dict",
+             {"name": "bad", "digest": "not-a-dict"},
+-            {"name": "ok", "digest": {"sha1": sha}},
++            {"name": "ok", "digest": {"sha256": sha}},
+         ],
+         "predicate": {"buildDefinition": {"buildType": "https://slsa.dev/offline/v1"}},
+     }
+diff --git a/kanban/workflows/attestation_gate.py b/kanban/workflows/attestation_gate.py
+index 858754491..10c44500a 100644
+--- a/kanban/workflows/attestation_gate.py
++++ b/kanban/workflows/attestation_gate.py
+@@ -30,7 +30,7 @@ from cryptography import x509
+ from cryptography.exceptions import InvalidSignature
+ from cryptography.hazmat.primitives import hashes, serialization
+ from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
+-from cryptography.x509.oid import ExtensionOID
++from cryptography.x509.oid import ExtendedKeyUsageOID, ExtensionOID
+ 
+ from kanban.api.problems import ProblemException
+ from kanban.issues.proof import validate_ci_run_url
+@@ -55,29 +55,42 @@ _HTTP_OK: Final[int] = 200
+ _MIN_URL_PARTS: Final[int] = 2
+ _HTTPS_PORT: Final[int] = 443
+ _SSH_PORT: Final[int] = 22
++_MIN_PORT: Final[int] = 1
++_MAX_PORT: Final[int] = 65535
+ _IPV6_VERSION: Final[int] = 6
++_SAAS_GITHUB_HOSTS: Final[frozenset[str]] = frozenset(
++    {"github.com", "www.github.com", "api.github.com"}
++)
++_SAAS_GITLAB_HOSTS: Final[frozenset[str]] = frozenset({"gitlab.com", "www.gitlab.com"})
++_MAX_EPOCH_SECONDS: Final[int] = 253_402_300_799
++_ALLOWED_SLSA_DIGEST_ALGOS: Final[frozenset[str]] = frozenset({"sha256", "sha512"})
+ 
+ _RE_GITHUB_ACTIONS_RUN: Final[re.Pattern[str]] = re.compile(
+-    r"^https://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)/actions/runs/(?P<run_id>\d+)"
++    r"\Ahttps://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)/actions/runs/(?P<run_id>\d+)\Z"
+ )
+ _RE_GITHUB_CHECK_RUN: Final[re.Pattern[str]] = re.compile(
+-    r"^https://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)/runs/(?P<run_id>\d+)"
++    r"\Ahttps://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)/runs/(?P<run_id>\d+)\Z"
+ )
+ _RE_GITLAB_PIPELINE: Final[re.Pattern[str]] = re.compile(
+-    r"^https://gitlab\.com/(?P<path>.+)/-/pipelines/(?P<pipeline_id>\d+)"
++    r"\Ahttps://gitlab\.com/(?P<path>.+)/-/pipelines/(?P<pipeline_id>\d+)\Z"
+ )
+ _RE_SCP_REMOTE: Final[re.Pattern[str]] = re.compile(
+-    r"^([A-Za-z0-9._-]+)@([A-Za-z0-9.-]+):([A-Za-z0-9._/~-]+)$"
++    r"\A([A-Za-z0-9._-]+)@([A-Za-z0-9.-]+):([A-Za-z0-9._/~-]+)\Z"
+ )
+-_RE_SAFE_SEGMENT: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._-]+$")
+-_RE_COMMIT_SHA: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{7,64}$")
+-_RE_B64_URLSAFE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
++_RE_SAFE_SEGMENT: Final[re.Pattern[str]] = re.compile(r"\A[A-Za-z0-9._-]+\Z")
++_RE_COMMIT_SHA: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{7,64}\Z")
++_RE_SLSA_DIGEST: Final[re.Pattern[str]] = re.compile(r"\A(?:[0-9a-f]{7,64}|[0-9a-f]{128})\Z")
++_RE_B64_URLSAFE: Final[re.Pattern[str]] = re.compile(r"\A[A-Za-z0-9_-]+={0,2}\Z")
++_SHA512_HEX_LEN: Final[int] = 128
++_ASCII_CTRL_MAX: Final[int] = 0x20
++_ASCII_DEL: Final[int] = 0x7F
+ _SSH_KEY_PREFIXES: Final[tuple[str, ...]] = ("ssh-", "ecdsa-sha2-", "sk-")
+ _ECDSA_P384_BITS: Final[int] = 384
+ _ECDSA_P521_BITS: Final[int] = 500
+ _DER_UTF8_TAG: Final[int] = 0x0C
+ _DER_HEADER_MIN_BYTES: Final[int] = 2
+ _DER_LONG_FORM_FLAG: Final[int] = 0x80
++_DER_MAX_LEN_BYTES: Final[int] = 4
+ _FULCIO_ISSUER_OID_V1: Final[x509.ObjectIdentifier] = x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.1")
+ _FULCIO_ISSUER_OID_V2: Final[x509.ObjectIdentifier] = x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.8")
+ type _TrustedPubKey = ed25519.Ed25519PublicKey | ec.EllipticCurvePublicKey | rsa.RSAPublicKey
+@@ -155,6 +168,26 @@ def _is_valid_segment(seg: str) -> bool:
+     return bool(seg) and seg not in (".", "..") and bool(_RE_SAFE_SEGMENT.fullmatch(seg))
+ 
+ 
++def _parse_validated_port(
++    parsed: urllib.parse.SplitResult,
++    default_port: int,
++    *,
++    allow_username: bool = False,
++) -> int | None:
++    """Reject unexpected userinfo and invalid/out-of-range ports, returning port or None."""
++    if parsed.password is not None or "%40" in parsed.netloc.lower():
++        return None
++    if not allow_username and (parsed.username is not None or "@" in parsed.netloc):
++        return None
++    try:
++        raw_port = parsed.port
++    except ValueError:
++        return None
++    if raw_port is not None and not (_MIN_PORT <= raw_port <= _MAX_PORT):
++        return None
++    return raw_port if raw_port is not None else default_port
++
++
+ def _extract_repo_identity(repo_url: str) -> _RepoIdentity | None:
+     """Normalize a ProjectRepoBinding remote_url into (_RepoIdentity) or None if malformed."""
+     raw = repo_url.strip()
+@@ -169,13 +202,16 @@ def _extract_repo_identity(repo_url: str) -> _RepoIdentity | None:
+ 
+     parsed = urllib.parse.urlsplit(normalized)
+     scheme = parsed.scheme.lower()
+-    if scheme not in ("https", "ssh"):
+-        return None
+-
+     host = (parsed.hostname or "").strip("[]").strip().lower()
+-    if not host:
++    if scheme not in ("https", "ssh") or not host or parsed.query or parsed.fragment:
++        return None
++    port = _parse_validated_port(
++        parsed,
++        _HTTPS_PORT if scheme == "https" else _SSH_PORT,
++        allow_username=(scheme == "ssh"),
++    )
++    if port is None:
+         return None
+-    port = parsed.port or (_HTTPS_PORT if scheme == "https" else _SSH_PORT)
+ 
+     raw_path = parsed.path.strip("/")
+     if raw_path.lower().endswith(".git"):
+@@ -196,17 +232,23 @@ def _resolve_ci_target(clean_url: str, clean_sha: str) -> _CiTarget | None:
+     """Parse validated ci_run_url into provider, repo ownership, and canonical API endpoint."""
+     parsed = urllib.parse.urlsplit(clean_url)
+     ci_host = (parsed.hostname or "").strip("[]").strip().lower()
+-    if not ci_host:
++    ci_port = _parse_validated_port(parsed, _HTTPS_PORT) if ci_host else None
++    if ci_port is None:
+         return None
+-    ci_port = parsed.port or _HTTPS_PORT
+ 
+-    gh_match = _RE_GITHUB_ACTIONS_RUN.match(clean_url) or _RE_GITHUB_CHECK_RUN.match(clean_url)
+-    if gh_match:
+-        return _resolve_github_target(gh_match, ci_host, ci_port)
++    if ci_host in _SAAS_GITHUB_HOSTS:
++        if ci_port != _HTTPS_PORT or parsed.query or parsed.fragment:
++            return None
++        gh_match = _RE_GITHUB_ACTIONS_RUN.fullmatch(clean_url) or _RE_GITHUB_CHECK_RUN.fullmatch(
++            clean_url
++        )
++        return _resolve_github_target(gh_match, ci_host, ci_port) if gh_match else None
+ 
+-    gl_match = _RE_GITLAB_PIPELINE.match(clean_url)
+-    if gl_match:
+-        return _resolve_gitlab_target(gl_match, ci_host, ci_port)
++    if ci_host in _SAAS_GITLAB_HOSTS:
++        if ci_port != _HTTPS_PORT or parsed.query or parsed.fragment:
++            return None
++        gl_match = _RE_GITLAB_PIPELINE.fullmatch(clean_url)
++        return _resolve_gitlab_target(gl_match, ci_host, ci_port) if gl_match else None
+ 
+     return _resolve_forgejo_target(parsed.path, clean_sha, ci_host, ci_port)
+ 
+@@ -301,12 +343,98 @@ def _repo_binding_matches(target: _CiTarget, allowed_repo_urls: Sequence[str] |
+     return False
+ 
+ 
++def _evaluate_github_check_runs(
++    raw_runs: object,
++    data: dict[str, Any],
++    clean_sha: str,
++    run_id: str,
++) -> CiCheckRunResult:
++    """Evaluate GitHub check_runs list requiring all matching head_sha siblings to succeed."""
++    if not isinstance(raw_runs, list) or not raw_runs:
++        return CiCheckRunResult(
++            verified=False,
++            provider="github",
++            status="error",
++            head_sha=clean_sha,
++            run_id=run_id,
++            error_code="CI_CHECK_RUN_FAILED",
++            error_detail="GitHub check_runs list is missing or empty",
++            details=data,
++        )
++    if not all(isinstance(r, dict) for r in raw_runs):
++        return CiCheckRunResult(
++            verified=False,
++            provider="github",
++            status="error",
++            head_sha=clean_sha,
++            run_id=run_id,
++            error_code="CI_CHECK_RUN_FAILED",
++            error_detail="Invalid entry in GitHub check_runs list",
++            details=data,
++        )
++    total_count = data.get("total_count")
++    if (
++        isinstance(total_count, int)
++        and not isinstance(total_count, bool)
++        and total_count > len(raw_runs)
++    ):
++        return CiCheckRunResult(
++            verified=False,
++            provider="github",
++            status="error",
++            head_sha=clean_sha,
++            run_id=run_id,
++            error_code="CI_CHECK_RUN_FAILED",
++            error_detail=(
++                f"GitHub check_runs response truncated ({len(raw_runs)} of {total_count})"
++            ),
++            details=data,
++        )
++    if any(str(r.get("head_sha") or "").strip().lower() != clean_sha for r in raw_runs):
++        return CiCheckRunResult(
++            verified=False,
++            provider="github",
++            status="sha_mismatch",
++            head_sha=clean_sha,
++            run_id=run_id,
++            error_code="CI_CHECK_RUN_FAILED",
++            error_detail=f"GitHub check_run head_sha mismatch for expected '{clean_sha}'",
++            details=data,
++        )
++    for run_obj in raw_runs:
++        run_status = str(run_obj.get("status") or "").strip().lower()
++        conclusion = str(run_obj.get("conclusion") or "").strip().lower()
++        if run_status != "completed" or conclusion != "success":
++            return CiCheckRunResult(
++                verified=False,
++                provider="github",
++                status=run_status,
++                head_sha=clean_sha,
++                run_id=run_id,
++                conclusion=conclusion,
++                error_code="CI_CHECK_RUN_FAILED",
++                error_detail=(
++                    f"GitHub check run concluded with '{conclusion}' (status '{run_status}')"
++                ),
++                details=data,
++            )
++    return CiCheckRunResult(
++        verified=True,
++        provider="github",
++        status="completed",
++        head_sha=clean_sha,
++        run_id=run_id,
++        conclusion="success",
++        details=data,
++    )
++
++
+ def _evaluate_github_response(
+     data: object,
+     clean_sha: str,
+     run_id: str,
+ ) -> CiCheckRunResult:
+-    """Evaluate GitHub Actions/Check Runs JSON requiring exact non-empty head_sha equality."""
++    """Evaluate GitHub Actions/Check Runs JSON requiring all matching siblings to succeed."""
+     if not isinstance(data, dict):
+         return CiCheckRunResult(
+             verified=False,
+@@ -318,17 +446,10 @@ def _evaluate_github_response(
+             error_detail="Invalid GitHub CI response payload",
+         )
+ 
+-    target_obj: dict[str, Any] = data
+-    if "check_runs" in data and isinstance(data["check_runs"], list) and data["check_runs"]:
+-        candidates = [r for r in data["check_runs"] if isinstance(r, dict)]
+-        if candidates:
+-            target_obj = candidates[0]
+-            for r in candidates:
+-                if str(r.get("head_sha") or "").strip().lower() == clean_sha:
+-                    target_obj = r
+-                    break
+-
+-    upstream_sha = str(target_obj.get("head_sha") or "").strip().lower()
++    if "check_runs" in data:
++        return _evaluate_github_check_runs(data["check_runs"], data, clean_sha, run_id)
++
++    upstream_sha = str(data.get("head_sha") or "").strip().lower()
+     if not upstream_sha or upstream_sha != clean_sha:
+         return CiCheckRunResult(
+             verified=False,
+@@ -343,10 +464,10 @@ def _evaluate_github_response(
+             details=data,
+         )
+ 
+-    conclusion = str(target_obj.get("conclusion") or "").lower()
+-    run_status = str(target_obj.get("status") or "").lower()
++    conclusion = str(data.get("conclusion") or "").strip().lower()
++    run_status = str(data.get("status") or "").strip().lower()
+ 
+-    if conclusion == "success" or (run_status == "completed" and conclusion == "success"):
++    if run_status == "completed" and conclusion == "success":
+         return CiCheckRunResult(
+             verified=True,
+             provider="github",
+@@ -423,12 +544,43 @@ def _evaluate_gitlab_response(
+     )
+ 
+ 
++def _parse_forgejo_status_sort_key(item: dict[str, Any]) -> tuple[float, int]:
++    """Extract comparable (timestamp, id) ordering key for Forgejo status deduplication."""
++    ts_val = float("-inf")
++    for ts_field in ("updated_at", "created_at"):
++        raw_ts = item.get(ts_field)
++        if isinstance(raw_ts, str) and raw_ts.strip():
++            iso_candidate = raw_ts.strip()
++            if iso_candidate.endswith("Z"):
++                iso_candidate = f"{iso_candidate[:-1]}+00:00"
++            try:
++                parsed_dt = dt.datetime.fromisoformat(iso_candidate)
++                if parsed_dt.tzinfo is None:
++                    parsed_dt = parsed_dt.replace(tzinfo=dt.UTC)
++                ts_val = parsed_dt.timestamp()
++                break
++            except (ValueError, OverflowError, OSError):
++                continue
++        if isinstance(raw_ts, (int, float)) and not isinstance(raw_ts, bool):
++            ts_val = float(raw_ts)
++            break
++
++    id_val = -1
++    raw_id = item.get("id")
++    if isinstance(raw_id, int) and not isinstance(raw_id, bool):
++        id_val = raw_id
++    elif isinstance(raw_id, str) and raw_id.isascii() and raw_id.isdigit():
++        id_val = int(raw_id)
++
++    return (ts_val, id_val)
++
++
+ def _evaluate_forgejo_response(
+     data: object,
+     clean_sha: str,
+     run_id: str,
+ ) -> CiCheckRunResult:
+-    """Evaluate Forgejo/Gitea status JSON requiring non-empty head_sha/sha equality."""
++    """Evaluate Forgejo/Gitea statuses requiring every latest context to succeed for clean_sha."""
+     if isinstance(data, list):
+         statuses = data
+         parent_sha = ""
+@@ -449,10 +601,32 @@ def _evaluate_forgejo_response(
+             error_detail="Invalid Forgejo commit status response payload",
+         )
+ 
+-    saw_sha_mismatch = False
++    if not statuses:
++        return CiCheckRunResult(
++            verified=False,
++            provider="forgejo",
++            status="failure",
++            head_sha=clean_sha,
++            run_id=run_id,
++            conclusion="failure",
++            error_code="CI_CHECK_RUN_FAILED",
++            error_detail="Forgejo commit status list is empty",
++            details=details_dict,
++        )
++
++    latest_by_context: dict[str, tuple[tuple[float, int], str]] = {}
+     for item in statuses:
+-        if not isinstance(item, dict) or item.get("state") != "success":
+-            continue
++        if not isinstance(item, dict):
++            return CiCheckRunResult(
++                verified=False,
++                provider="forgejo",
++                status="error",
++                head_sha=clean_sha,
++                run_id=run_id,
++                error_code="CI_CHECK_RUN_FAILED",
++                error_detail="Invalid entry in Forgejo commit status list",
++                details=details_dict,
++            )
+         item_sha = (
+             str(
+                 item.get("head_sha")
+@@ -465,42 +639,54 @@ def _evaluate_forgejo_response(
+             .lower()
+         )
+         if not item_sha or item_sha != clean_sha:
+-            saw_sha_mismatch = True
+-            continue
+-        return CiCheckRunResult(
+-            verified=True,
+-            provider="forgejo",
+-            status="success",
+-            head_sha=clean_sha,
+-            run_id=run_id,
+-            conclusion="success",
+-            details=details_dict,
+-        )
++            return CiCheckRunResult(
++                verified=False,
++                provider="forgejo",
++                status="sha_mismatch",
++                head_sha=clean_sha,
++                run_id=run_id,
++                conclusion="failure",
++                error_code="CI_CHECK_RUN_FAILED",
++                error_detail=(
++                    f"Forgejo commit status missing or mismatched head_sha for '{clean_sha}'"
++                ),
++                details=details_dict,
++            )
++        ctx = str(item.get("context") or "").strip()
++        state = str(item.get("state") or "").strip().lower()
++        sort_key = _parse_forgejo_status_sort_key(item)
++        existing = latest_by_context.get(ctx)
++        if (
++            existing is None
++            or sort_key > existing[0]
++            or (sort_key == existing[0] and state != "success")
++        ):
++            latest_by_context[ctx] = (sort_key, state)
+ 
+-    if saw_sha_mismatch:
+-        return CiCheckRunResult(
+-            verified=False,
+-            provider="forgejo",
+-            status="sha_mismatch",
+-            head_sha=clean_sha,
+-            run_id=run_id,
+-            conclusion="failure",
+-            error_code="CI_CHECK_RUN_FAILED",
+-            error_detail=(
+-                f"Forgejo commit status missing or mismatched head_sha for '{clean_sha}'"
+-            ),
+-            details=details_dict,
+-        )
++    for ctx, (_, state) in latest_by_context.items():
++        if state != "success":
++            ctx_label = ctx or "<default>"
++            return CiCheckRunResult(
++                verified=False,
++                provider="forgejo",
++                status=state or "failure",
++                head_sha=clean_sha,
++                run_id=run_id,
++                conclusion=state or "failure",
++                error_code="CI_CHECK_RUN_FAILED",
++                error_detail=(
++                    f"Forgejo commit status context '{ctx_label}' is '{state or 'missing'}'"
++                ),
++                details=details_dict,
++            )
+ 
+     return CiCheckRunResult(
+-        verified=False,
++        verified=True,
+         provider="forgejo",
+-        status="failure",
++        status="success",
+         head_sha=clean_sha,
+         run_id=run_id,
+-        conclusion="failure",
+-        error_code="CI_CHECK_RUN_FAILED",
+-        error_detail="Forgejo commit status indicates failure or missing passing checks",
++        conclusion="success",
+         details=details_dict,
+     )
+ 
+@@ -621,8 +807,18 @@ def _validate_target_and_binding(
+     allowed_repo_urls: Sequence[str] | None,
+ ) -> tuple[str, _CiTarget] | CiCheckRunResult:
+     """Validate URL, commit SHA format, and strict ProjectRepoBinding ownership."""
+-    clean_url = validate_ci_run_url(ci_run_url)
+     clean_sha = head_sha.strip().lower()
++    try:
++        clean_url = validate_ci_run_url(ci_run_url)
++    except ValueError as exc:
++        return CiCheckRunResult(
++            verified=False,
++            provider="unknown",
++            status="error",
++            head_sha=clean_sha,
++            error_code="CI_CHECK_RUN_FAILED",
++            error_detail=str(exc),
++        )
+     if not _RE_COMMIT_SHA.fullmatch(clean_sha):
+         return CiCheckRunResult(
+             verified=False,
+@@ -821,7 +1017,7 @@ def _parse_trust_material(
+                 _ingest_pem_or_ssh_spec(val, pubkeys, root_certs)
+         issuer = str(ident.get("issuer") or "").strip()
+         subject = str(ident.get("subject") or "").strip()
+-        if issuer or subject:
++        if issuer and subject:
+             oidc_rules.append({"issuer": issuer, "subject": subject})
+ 
+     return pubkeys, root_certs, oidc_rules
+@@ -930,8 +1126,34 @@ def _extract_bundle_cert_chain(
+     return certs
+ 
+ 
++def _decode_der_utf8_payload(raw: bytes | bytearray) -> bytes | None:
++    """Strictly decode a DER UTF8String TLV with full length-bounds validation."""
++    if len(raw) < _DER_HEADER_MIN_BYTES or raw[0] != _DER_UTF8_TAG:
++        return None
++    length_byte = raw[1]
++    if length_byte < _DER_LONG_FORM_FLAG:
++        start_idx, payload_len = 2, length_byte
++    else:
++        num_len_bytes = length_byte & 0x7F
++        start_idx = 2 + num_len_bytes
++        if (
++            num_len_bytes == 0
++            or num_len_bytes > _DER_MAX_LEN_BYTES
++            or start_idx > len(raw)
++            or raw[2] == 0
++        ):
++            return None
++        payload_len = int.from_bytes(raw[2:start_idx], "big")
++        if payload_len < _DER_LONG_FORM_FLAG:
++            return None
++    end_idx = start_idx + payload_len
++    if end_idx != len(raw):
++        return None
++    return bytes(raw[start_idx:end_idx])
++
++
+ def _extract_fulcio_issuer(cert: x509.Certificate) -> str:
+-    """Extract Fulcio OIDC issuer string (V2 or V1 OID) from X.509 certificate extensions."""
++    """Extract Fulcio OIDC issuer string (V2 or V1 OID) with strict DER and UTF-8 checks."""
+     for oid in (_FULCIO_ISSUER_OID_V2, _FULCIO_ISSUER_OID_V1):
+         try:
+             ext = cert.extensions.get_extension_for_oid(oid)
+@@ -940,23 +1162,47 @@ def _extract_fulcio_issuer(cert: x509.Certificate) -> str:
+         raw = getattr(ext.value, "value", b"")
+         if not isinstance(raw, (bytes, bytearray)) or not raw:
+             continue
+-        if (
+-            oid == _FULCIO_ISSUER_OID_V2
+-            and raw[0] == _DER_UTF8_TAG
+-            and len(raw) >= _DER_HEADER_MIN_BYTES
+-        ):
+-            length_byte = raw[1]
+-            if length_byte < _DER_LONG_FORM_FLAG:
+-                payload = raw[2 : 2 + length_byte]
+-            else:
+-                num_len_bytes = length_byte & 0x7F
+-                payload_len = int.from_bytes(raw[2 : 2 + num_len_bytes], "big")
+-                payload = raw[2 + num_len_bytes : 2 + num_len_bytes + payload_len]
+-            return payload.decode("utf-8", errors="ignore").strip()
+-        return bytes(raw).decode("utf-8", errors="ignore").strip()
++        if oid == _FULCIO_ISSUER_OID_V2:
++            payload = _decode_der_utf8_payload(raw)
++            if payload is None:
++                continue
++        else:
++            payload = bytes(raw)
++        try:
++            issuer = payload.decode("utf-8", errors="strict").strip()
++        except UnicodeDecodeError:
++            continue
++        if issuer and not any(ord(ch) < _ASCII_CTRL_MAX or ord(ch) == _ASCII_DEL for ch in issuer):
++            return issuer
+     return ""
+ 
+ 
++def _ca_has_cert_sign_usage(cert: x509.Certificate) -> bool:
++    """Return True if CA certificate asserts BasicConstraints ca=True and KeyUsage.key_cert_sign."""
++    if not _is_ca_cert(cert):
++        return False
++    try:
++        ku = cert.extensions.get_extension_for_oid(ExtensionOID.KEY_USAGE).value
++    except x509.ExtensionNotFound:
++        return False
++    return isinstance(ku, x509.KeyUsage) and bool(ku.key_cert_sign)
++
++
++def _leaf_has_code_signing_usage(leaf: x509.Certificate) -> bool:
++    """Require leaf KeyUsage.digital_signature (not key_cert_sign) and EKU CODE_SIGNING."""
++    try:
++        ku = leaf.extensions.get_extension_for_oid(ExtensionOID.KEY_USAGE).value
++    except x509.ExtensionNotFound:
++        return False
++    if not isinstance(ku, x509.KeyUsage) or not ku.digital_signature or ku.key_cert_sign:
++        return False
++    try:
++        eku = leaf.extensions.get_extension_for_oid(ExtensionOID.EXTENDED_KEY_USAGE).value
++    except x509.ExtensionNotFound:
++        return False
++    return isinstance(eku, x509.ExtendedKeyUsage) and ExtendedKeyUsageOID.CODE_SIGNING in eku
++
++
+ def _extract_cert_san_subjects(cert: x509.Certificate) -> list[str]:
+     """Extract SAN URIs and RFC822 emails from X.509 certificate."""
+     try:
+@@ -970,14 +1216,38 @@ def _extract_cert_san_subjects(cert: x509.Certificate) -> list[str]:
+     return [*uris, *emails]
+ 
+ 
+-def _resolve_bundle_check_time(verification_material: dict[str, Any] | None) -> dt.datetime:
+-    """Resolve integrated timestamp from Rekor tlogEntries if valid, else current UTC time."""
+-    if verification_material:
++def _parse_rekor_integrated_time(raw_ts: object) -> dt.datetime | None:
++    """Strictly parse a POSIX epoch timestamp using ASCII digits and safe datetime bounds."""
++    if isinstance(raw_ts, bool):
++        return None
++    if isinstance(raw_ts, str):
++        if not raw_ts or not raw_ts.isascii() or not raw_ts.isdigit():
++            return None
++        epoch = int(raw_ts)
++    elif isinstance(raw_ts, int):
++        epoch = raw_ts
++    else:
++        return None
++    if epoch < 0 or epoch > _MAX_EPOCH_SECONDS:
++        return None
++    try:
++        return dt.datetime.fromtimestamp(epoch, tz=dt.UTC)
++    except (ValueError, OverflowError, OSError):
++        return None
++
++
++def _resolve_bundle_check_time(
++    verification_material: dict[str, Any] | None,
++    *,
++    rekor_proof_verified: bool = False,
++) -> dt.datetime:
++    """Return current UTC time unless a cryptographically verified Rekor proof supplies time."""
++    if rekor_proof_verified and verification_material:
+         entries = verification_material.get("tlogEntries")
+         if isinstance(entries, list) and entries and isinstance(entries[0], dict):
+-            raw_ts = entries[0].get("integratedTime")
+-            if isinstance(raw_ts, (int, str)) and str(raw_ts).isdigit():
+-                return dt.datetime.fromtimestamp(int(raw_ts), tz=dt.UTC)
++            parsed_ts = _parse_rekor_integrated_time(entries[0].get("integratedTime"))
++            if parsed_ts is not None:
++                return parsed_ts
+     return dt.datetime.now(dt.UTC)
+ 
+ 
+@@ -985,17 +1255,19 @@ def _matches_oidc_identities(
+     leaf: x509.Certificate,
+     oidc_rules: list[dict[str, str]],
+ ) -> bool:
+-    """Return True if leaf cert matches at least one configured OIDC issuer/subject rule."""
++    """Return True strictly if leaf matches both non-empty issuer and subject of an OIDC rule."""
+     if not oidc_rules:
+-        return True
++        return False
+     cert_issuer = _extract_fulcio_issuer(leaf)
+     cert_subjects = _extract_cert_san_subjects(leaf)
++    if not cert_issuer or not cert_subjects:
++        return False
+     for rule in oidc_rules:
+-        exp_issuer = rule.get("issuer", "")
+-        exp_subject = rule.get("subject", "")
+-        issuer_ok = not exp_issuer or cert_issuer == exp_issuer
+-        subject_ok = not exp_subject or exp_subject in cert_subjects
+-        if issuer_ok and subject_ok:
++        exp_issuer = str(rule.get("issuer") or "").strip()
++        exp_subject = str(rule.get("subject") or "").strip()
++        if not exp_issuer or not exp_subject:
++            continue
++        if cert_issuer == exp_issuer and exp_subject in cert_subjects:
+             return True
+     return False
+ 
+@@ -1025,7 +1297,7 @@ def _verify_cert_chain_to_root(
+                 candidate
+                 for candidate in pool
+                 if candidate.subject == current.issuer
+-                and _is_ca_cert(candidate)
++                and _ca_has_cert_sign_usage(candidate)
+                 and _verify_signature_with_pubkey(
+                     candidate.public_key(),
+                     current.signature,
+@@ -1050,7 +1322,7 @@ def _verify_fulcio_chain_and_identity(
+     if not cert_chain or not root_certs:
+         return False
+     leaf = cert_chain[0]
+-    if _is_ca_cert(leaf):
++    if _is_ca_cert(leaf) or not _leaf_has_code_signing_usage(leaf):
+         return False
+     pool = [*cert_chain[1:], *root_certs]
+     if not _verify_cert_chain_to_root(leaf, pool, root_certs, check_time):
+@@ -1153,7 +1425,7 @@ def _find_matching_subject(
+     subjects: list[Any],
+     clean_sha: str,
+ ) -> tuple[dict[str, Any] | None, list[str]]:
+-    """Return matching in-toto subject dict for clean_sha alongside formatted digest list."""
++    """Return matching in-toto subject dict for clean_sha using SHA-256/SHA-512 digests only."""
+     all_digests: list[str] = []
+     for s in subjects:
+         if not isinstance(s, dict):
+@@ -1162,8 +1434,15 @@ def _find_matching_subject(
+         if not isinstance(digests, dict):
+             continue
+         for algo, val in digests.items():
+-            clean_val = str(val).strip().lower()
+-            all_digests.append(f"{algo}:{clean_val}")
++            if not isinstance(algo, str) or not isinstance(val, str):
++                continue
++            clean_algo = algo.strip().lower()
++            clean_val = val.strip().lower()
++            all_digests.append(f"{clean_algo}:{clean_val}")
++            if clean_algo not in _ALLOWED_SLSA_DIGEST_ALGOS:
++                continue
++            if clean_algo == "sha512" and len(clean_val) != _SHA512_HEX_LEN:
++                continue
+             if clean_val and clean_val == clean_sha:
+                 return s, all_digests
+     return None, all_digests
+@@ -1215,19 +1494,28 @@ def _validate_in_toto_statement(
+             details=statement,
+         )
+ 
+-    pred = statement.get("predicate", {})
+-    run_details = pred.get("runDetails", {}) if isinstance(pred, dict) else {}
+-    builder = (
+-        run_details.get("builder", {}).get("id")
+-        if isinstance(run_details, dict) and isinstance(run_details.get("builder"), dict)
+-        else (pred.get("builder", {}).get("id") if isinstance(pred, dict) else "") or ""
+-    )
+-    build_def = pred.get("buildDefinition", {}) if isinstance(pred, dict) else {}
++    raw_pred = statement.get("predicate", {})
++    if not isinstance(raw_pred, dict):
++        return SlsaProvenanceResult(
++            verified=False,
++            error_code="SLSA_STATEMENT_INVALID",
++            error_detail="Statement predicate must be a JSON object",
++        )
++    pred = raw_pred
++    raw_run_details = pred.get("runDetails")
++    run_details = raw_run_details if isinstance(raw_run_details, dict) else {}
++    raw_rd_builder = run_details.get("builder")
++    raw_pred_builder = pred.get("builder")
++    if isinstance(raw_rd_builder, dict):
++        builder = raw_rd_builder.get("id") or ""
++    elif isinstance(raw_pred_builder, dict):
++        builder = raw_pred_builder.get("id") or ""
++    else:
++        builder = ""
++    raw_build_def = pred.get("buildDefinition")
++    build_def = raw_build_def if isinstance(raw_build_def, dict) else {}
+     build_type = (
+-        build_def.get("buildType")
+-        if isinstance(build_def, dict) and build_def.get("buildType")
+-        else (pred.get("buildType") if isinstance(pred, dict) else None)
+-        or "https://slsa.dev/provenance/v1"
++        build_def.get("buildType") or pred.get("buildType") or "https://slsa.dev/provenance/v1"
+     )
+     subj_name = str(matched_subject.get("name", ""))
+ 
+@@ -1325,11 +1613,11 @@ def verify_slsa_provenance(
+ ) -> SlsaProvenanceResult:
+     """Verify signed DSSE / Sigstore in-toto SLSA v1.0 provenance and digest against head_sha."""
+     clean_sha = head_sha.strip().lower()
+-    if not clean_sha:
++    if not _RE_SLSA_DIGEST.fullmatch(clean_sha):
+         return SlsaProvenanceResult(
+             verified=False,
+             error_code="SLSA_STATEMENT_INVALID",
+-            error_detail="head_sha must be non-empty",
++            error_detail="head_sha must be a 7-to-64 or 128 character hexadecimal digest",
+         )
+ 
+     parsed_or_err = _parse_json_envelope(statement_or_envelope)

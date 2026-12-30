@@ -99,8 +99,25 @@ def _check_no_traversal(path: str) -> None:
 
 
 MAX_CI_RUN_URL_LEN: Final[int] = 2048
+_MIN_PORT: Final[int] = 1
+_MAX_PORT: Final[int] = 65535
 _SURROGATE_MIN: Final[int] = 0xD800
 _SURROGATE_MAX: Final[int] = 0xDFFF
+
+
+def _validate_ci_url_chars(v: str) -> None:
+    """Reject forbidden delimiters, backslashes, control chars, and UTF-16 surrogates."""
+    if "\\" in v or any(ch in _FORBIDDEN_URL_CHARS for ch in v):
+        msg = f"ci_run_url '{v}' contains forbidden characters or Markdown delimiters"
+        raise ValueError(msg)
+    for idx, ch in enumerate(v):
+        cp = ord(ch)
+        if cp <= _ASCII_CTRL_MAX or cp == _ASCII_DEL:
+            msg = f"ci_run_url contains forbidden characters (control char at offset {idx})"
+            raise ValueError(msg)
+        if _SURROGATE_MIN <= cp <= _SURROGATE_MAX:
+            msg = f"ci_run_url contains invalid UTF-16 lone surrogate at offset {idx}"
+            raise ValueError(msg)
 
 
 def validate_ci_run_url(v: str) -> str:
@@ -108,9 +125,7 @@ def validate_ci_run_url(v: str) -> str:
     if len(v) < 1 or len(v) > MAX_CI_RUN_URL_LEN:
         msg = f"ci_run_url length ({len(v)}) must be between 1 and {MAX_CI_RUN_URL_LEN} characters"
         raise ValueError(msg)
-    if any(ch in _FORBIDDEN_URL_CHARS for ch in v):
-        msg = f"ci_run_url '{v}' contains forbidden characters or Markdown delimiters"
-        raise ValueError(msg)
+    _validate_ci_url_chars(v)
 
     parsed = urllib.parse.urlsplit(v)
     if parsed.scheme != "https":
@@ -119,8 +134,21 @@ def validate_ci_run_url(v: str) -> str:
     if not parsed.netloc or not parsed.hostname:
         msg = "ci_run_url must contain a non-empty host"
         raise ValueError(msg)
-    if parsed.username or parsed.password or "@" in parsed.netloc:
+    if (
+        parsed.username is not None
+        or parsed.password is not None
+        or "@" in parsed.netloc
+        or "%40" in parsed.netloc.lower()
+    ):
         msg = "ci_run_url must not contain user credentials"
+        raise ValueError(msg)
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        msg = f"ci_run_url contains invalid port: {exc}"
+        raise ValueError(msg) from exc
+    if port is not None and not (_MIN_PORT <= port <= _MAX_PORT):
+        msg = f"ci_run_url port {port} must be between {_MIN_PORT} and {_MAX_PORT}"
         raise ValueError(msg)
 
     return v

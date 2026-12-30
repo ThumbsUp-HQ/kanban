@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from kanban.issues.proof import (
     RealityCheckerProof,
     VerificationProof,
+    validate_ci_run_url,
     validate_proof_ticket_key,
 )
 
@@ -41,6 +42,38 @@ def test_proof_positive_validation() -> None:
     assert proof.reality_checker.verdict == "READY"
     assert proof.reality_checker.grade == "A"
     validate_proof_ticket_key(proof, "KAN-142")
+
+
+def test_validate_ci_run_url_positive_and_hardening() -> None:
+    """KAN-959: validate Forgejo/GitHub/Jenkins URLs and reject userinfo or invalid ports."""
+    for valid_url in (
+        "https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/runs/1424",
+        "https://github.com/ThumbsUp-HQ/kanban/actions/runs/987654",
+        "https://forge.example.com:8443/org/repo/commit/abcdef1",
+        "https://jenkins.example.com/job/kanban/42/",
+    ):
+        assert validate_ci_run_url(valid_url) == valid_url
+
+    userinfo = "usr:tok"
+    cred_url = f"https://{userinfo}@github.com/org/repo/actions/runs/1"
+    for invalid_url in (
+        cred_url,
+        "https://@github.com/org/repo/actions/runs/1",
+        "https://:@github.com/org/repo/actions/runs/1",
+        "https://github.com:notaport/org/repo/actions/runs/1",
+        "https://github.com:99999/org/repo/actions/runs/1",
+        "https://github.com:0/org/repo/actions/runs/1",
+        "https://github.com:65536/org/repo/actions/runs/1",
+        "https://github.com/org/repo\\actions/runs/1",
+        "https://user%40evil@github.com/org/repo/actions/runs/1",
+        "https://github.com%40evil.example/org/repo/actions/runs/1",
+        "https://github.com/org/repo/actions/runs/1\x00",
+        "https://github.com/org/repo/actions/runs/1\ud800",
+        "http://github.com/org/repo/actions/runs/1",
+        "https://",
+    ):
+        with pytest.raises(ValueError, match="ci_run_url"):
+            validate_ci_run_url(invalid_url)
 
 
 def test_proof_traversal_double_slash_rejected() -> None:

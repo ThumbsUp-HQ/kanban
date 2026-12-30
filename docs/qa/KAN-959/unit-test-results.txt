@@ -1,0 +1,82 @@
+$ KB_TEST_DB_PREFIX=kb_k959 uv run --no-sync coverage run -m pytest -v -W error kanban/tests/workflows/test_attestation_gate.py kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py kanban/tests/workflows/test_sec_sndbx_002.py kanban/tests/workflows/test_sec_sndbx_003.py kanban/tests/issues/test_proof.py kanban/tests/issues/test_proof_hardening.py kanban/tests/issues/test_proof_validation.py kanban/tests/api/test_gate_enforcement_hardening.py && uv run --no-sync coverage report -m kanban/workflows/attestation_gate.py kanban/issues/proof.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan959-25aab841/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan959-25aab841
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 63 items
+
+kanban/tests/workflows/test_attestation_gate.py::test_github_evaluates_all_matching_siblings PASSED [  1%]
+kanban/tests/workflows/test_attestation_gate.py::test_forgejo_groups_by_context_and_requires_all_latest_success PASSED [  3%]
+kanban/tests/workflows/test_attestation_gate.py::test_url_regex_anchoring_userinfo_and_port_bounds PASSED [  4%]
+kanban/tests/workflows/test_attestation_gate.py::test_rekor_integrated_time_unverified_ignored_and_strict_parsing PASSED [  6%]
+kanban/tests/workflows/test_attestation_gate.py::test_der_bounds_and_fulcio_issuer_strictness PASSED [  7%]
+kanban/tests/workflows/test_attestation_gate.py::test_leaf_key_usage_and_eku_required PASSED [  9%]
+kanban/tests/workflows/test_attestation_gate.py::test_matches_oidc_identities_fails_closed PASSED [ 11%]
+kanban/tests/workflows/test_attestation_gate.py::test_verify_slsa_provenance_sha_digest_and_predicate_guards PASSED [ 12%]
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_case_1_positive_signed_commit_passing_ci_valid_slsa PASSED [ 14%]
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_case_2_negative_security_failures PASSED [ 15%]
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_case_3_boundary_air_gap_mode_and_offline_verification PASSED [ 17%]
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_gitlab_pipeline_verification PASSED [ 19%]
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_forgejo_commit_status_verification PASSED [ 20%]
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_ci_check_run_ssrf_and_http_errors PASSED [ 22%]
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_slsa_provenance_schema_boundary_cases PASSED [ 23%]
+kanban/tests/workflows/test_ci_and_slsa_attestation_gates.py::test_ci_check_run_additional_error_paths PASSED [ 25%]
+kanban/tests/workflows/test_sec_sndbx_002.py::test_case_1_positive_pinned_ci_and_repo_binding PASSED [ 26%]
+kanban/tests/workflows/test_sec_sndbx_002.py::test_case_2_negative_sec_sndbx_002_exploit_vectors PASSED [ 28%]
+kanban/tests/workflows/test_sec_sndbx_002.py::test_case_3_mode_compatibility_parity PASSED [ 30%]
+kanban/tests/workflows/test_sec_sndbx_002.py::test_case_4_boundary_malformed_inputs PASSED [ 31%]
+kanban/tests/workflows/test_sec_sndbx_003.py::test_case_1_positive_signed_dsse_and_sigstore_fulcio PASSED [ 33%]
+kanban/tests/workflows/test_sec_sndbx_003.py::test_case_2_negative_sec_sndbx_003_exploit_vectors PASSED [ 34%]
+kanban/tests/workflows/test_sec_sndbx_003.py::test_case_3_mode_compatibility_parity PASSED [ 36%]
+kanban/tests/workflows/test_sec_sndbx_003.py::test_case_4_boundary_malformed_inputs PASSED [ 38%]
+kanban/tests/issues/test_proof.py::test_proof_positive_validation PASSED [ 39%]
+kanban/tests/issues/test_proof.py::test_validate_ci_run_url_positive_and_hardening PASSED [ 41%]
+kanban/tests/issues/test_proof.py::test_proof_traversal_double_slash_rejected PASSED [ 42%]
+kanban/tests/issues/test_proof.py::test_proof_directory_traversal_dot_dot_rejected PASSED [ 44%]
+kanban/tests/issues/test_proof.py::test_proof_ticket_key_mismatch_detection PASSED [ 46%]
+kanban/tests/issues/test_proof.py::test_reality_checker_grade_and_verdict_bounds PASSED [ 47%]
+kanban/tests/issues/test_proof_hardening.py::test_validate_reality_checker_report_rejects_cf_evasion_and_bad_verdicts PASSED [ 49%]
+kanban/tests/issues/test_proof_hardening.py::test_validate_reality_checker_report_fenced_code_before_html_comments PASSED [ 50%]
+kanban/tests/issues/test_proof_hardening.py::test_hydrate_verification_proof_strict_key_percent_qa_dir_and_report_path PASSED [ 52%]
+kanban/tests/issues/test_proof_hardening.py::test_verify_committed_proof_failure_branches PASSED [ 53%]
+kanban/tests/issues/test_proof_hardening.py::test_validate_reality_checker_report_strict_h2_grades_and_markers PASSED [ 55%]
+kanban/tests/issues/test_proof_hardening.py::test_hydrate_verification_proof_edge_type_and_path_errors PASSED [ 57%]
+kanban/tests/issues/test_proof_hardening.py::test_round2_proof_markers_grades_fences_and_mn PASSED [ 58%]
+kanban/tests/issues/test_proof_hardening.py::test_round2_proof_hydration_whitespace_and_nonlist_artifacts PASSED [ 60%]
+kanban/tests/issues/test_proof_hardening.py::test_round2_proof_url_model_and_linear_time_redos_guards PASSED [ 61%]
+kanban/tests/issues/test_proof_hardening.py::test_round4_hydrate_mismatched_keys_and_report_evasions PASSED [ 63%]
+kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_positive PASSED [ 65%]
+kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_rejects_out_of_order_headings PASSED [ 66%]
+kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_rejects_needs_work_when_ready_omitted PASSED [ 68%]
+kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_rejects_failed_marker PASSED [ 69%]
+kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_require_ready_rejects_non_ready PASSED [ 71%]
+kanban/tests/issues/test_proof_validation.py::test_validate_reality_checker_report_require_ready_rejects_grade_a_without_ready PASSED [ 73%]
+kanban/tests/issues/test_proof_validation.py::test_verification_proof_optional_reality_checker_and_anti_smuggling PASSED [ 74%]
+kanban/tests/issues/test_proof_validation.py::test_verify_committed_verification_proof_decoupled_and_strict PASSED [ 76%]
+kanban/tests/api/test_gate_enforcement_hardening.py::test_validate_reality_checker_report_positive PASSED [ 77%]
+kanban/tests/api/test_gate_enforcement_hardening.py::test_validate_reality_checker_report_rejects_surrogates PASSED [ 79%]
+kanban/tests/api/test_gate_enforcement_hardening.py::test_validate_reality_checker_report_rejects_missing_h1 PASSED [ 80%]
+kanban/tests/api/test_gate_enforcement_hardening.py::test_validate_reality_checker_report_rejects_missing_sections PASSED [ 82%]
+kanban/tests/api/test_gate_enforcement_hardening.py::test_validate_reality_checker_report_rejects_empty_section_body PASSED [ 84%]
+kanban/tests/api/test_gate_enforcement_hardening.py::test_validate_reality_checker_report_fenced_blocks_and_comments_ignored PASSED [ 85%]
+kanban/tests/api/test_gate_enforcement_hardening.py::test_validate_reality_checker_report_rejects_contradiction_markers PASSED [ 87%]
+kanban/tests/api/test_gate_enforcement_hardening.py::test_validate_reality_checker_report_contradiction_in_code_block_allowed PASSED [ 88%]
+kanban/tests/api/test_gate_enforcement_hardening.py::test_validate_ci_run_url_edge_cases PASSED [ 90%]
+kanban/tests/api/test_gate_enforcement_hardening.py::test_verification_proof_artifact_traversals_and_invariants PASSED [ 92%]
+kanban/tests/api/test_gate_enforcement_hardening.py::test_validate_proof_ticket_key_mismatches PASSED [ 93%]
+kanban/tests/api/test_gate_enforcement_hardening.py::test_validate_reality_checker_report_html_comments_and_order PASSED [ 95%]
+kanban/tests/api/test_gate_enforcement_hardening.py::test_agent_caller_blocked_from_completed_state_on_patch PASSED [ 96%]
+kanban/tests/api/test_gate_enforcement_hardening.py::test_patch_returns_409_transition_held_during_active_gate PASSED [ 98%]
+kanban/tests/api/test_gate_enforcement_hardening.py::test_agent_bearer_token_bypasses_csrf_and_enforces_gates PASSED [100%]
+
+============================= 63 passed in 14.63s ==============================
+Name                                   Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------------
+kanban/issues/proof.py                   457     13    204      7    97%   174-177, 210-211, 255-256, 311-312, 359, 406-407, 428->433, 737->743
+kanban/workflows/attestation_gate.py     749     23    334     20    96%   266, 288, 315, 471, 659->618, 726-727, 916-917, 948->932, 972->977, 1004->1003, 1053, 1074-1075, 1081, 1091-1092, 1112->1111, 1114->1111, 1124->1126, 1164, 1183, 1186-1187, 1213, 1235-1236, 1247->1251, 1249->1251, 1292, 1323
+----------------------------------------------------------------------------------
+TOTAL                                   1206     36    538     27    96%
+EXIT_CODE=0
