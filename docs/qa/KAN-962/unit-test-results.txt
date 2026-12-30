@@ -1,20 +1,19 @@
-$ KB_TEST_DB_PREFIX=kanban_test_kan962 uv run pytest -W error kanban/tests/auth/test_ldap_ratelimit.py kanban/tests/oauth/test_oauth_ratelimit.py kanban/tests/oauth/test_oauth_unit.py kanban/tests/oauth/test_oauth_coverage.py kanban/tests/security/test_client_ip.py kanban/tests/security/test_headers.py kanban/tests/security/test_sec_perim_002.py kanban/tests/security/test_sec_perim_009.py kanban/tests/security/test_ratelimit_valkey.py kanban/tests/security/test_ratelimit_decorator.py kanban/tests/auth/test_ldap_tls_and_bind.py kanban/tests/test_extra_public_origins.py --cov=kanban.security.client_ip --cov=kanban.security.ratelimit.base --cov=kanban.security.ratelimit.valkey --cov=kanban.auth.ldap.router --cov=kanban.oauth.device --cov=kanban.oauth.server --cov-report= -q && KB_TEST_DB_PREFIX=kanban_test_kan962 uv run pytest -W error kanban/tests/oauth/test_device_flow.py kanban/tests/api/test_sec_auth_015.py kanban/tests/contracts/test_storage_and_url_contracts.py --cov=kanban.security.client_ip --cov=kanban.security.ratelimit.base --cov=kanban.security.ratelimit.valkey --cov=kanban.auth.ldap.router --cov=kanban.oauth.device --cov=kanban.oauth.server --cov-append --cov-report=term-missing -q
+$ KB_TEST_DB_PREFIX=kanban_test_kan962 uv run coverage run --branch -m pytest -W error kanban/tests/auth/test_ldap_ratelimit.py kanban/tests/oauth/test_oauth_ratelimit.py kanban/tests/oauth/test_oauth_unit.py kanban/tests/oauth/test_oauth_coverage.py kanban/tests/security/test_client_ip.py kanban/tests/security/test_headers.py kanban/tests/security/test_sec_perim_002.py kanban/tests/security/test_sec_perim_009.py kanban/tests/security/test_ratelimit_valkey.py kanban/tests/security/test_ratelimit_decorator.py kanban/tests/auth/test_ldap_tls_and_bind.py kanban/tests/test_extra_public_origins.py -q && KB_TEST_DB_PREFIX=kanban_test_kan962 uv run coverage run --branch --append -m pytest -W error kanban/tests/oauth/test_device_flow.py kanban/tests/oauth/test_oauth_flow.py kanban/tests/oauth/test_kan586_mcp_bearer_oauth2_e2e.py kanban/tests/api/test_sec_auth_003.py kanban/tests/api/test_sec_auth_004.py kanban/tests/api/test_sec_auth_010.py kanban/tests/api/test_sec_auth_011.py kanban/tests/api/test_sec_auth_012.py kanban/tests/api/test_sec_auth_015.py kanban/tests/api/test_sec_auth_017.py kanban/tests/api/test_sec_auth_018.py kanban/tests/auth/test_workload_oidc_exchange.py kanban/tests/security/test_sec_perim_008.py kanban/tests/security/test_codeql_remediation_core.py kanban/tests/contracts/test_storage_and_url_contracts.py -q && uv run coverage report --show-missing --include="kanban/security/client_ip.py,kanban/security/ratelimit/base.py,kanban/security/ratelimit/valkey.py,kanban/auth/ldap/router.py,kanban/oauth/device.py,kanban/oauth/server.py,kanban/api/v1/oauth.py"
 ........................................................................ [ 39%]
-........................................................................ [ 79%]
-.....................................                                    [100%]
-181 passed in 14.66s
-............................                                             [100%]
-================================ tests coverage ================================
-_______________ coverage: platform linux, python 3.12.7-final-0 ________________
-
+........................................................................ [ 78%]
+.......................................                                  [100%]
+183 passed in 13.31s
+........................................................................ [ 58%]
+...................................................                      [100%]
+123 passed in 118.80s (0:01:58)
 Name                                  Stmts   Miss Branch BrPart  Cover   Missing
 ---------------------------------------------------------------------------------
-kanban/auth/ldap/router.py              202     13     56      8    91%   95-98, 178, 380-381, 410->431, 412->431, 451-452, 454-455, 460-461
-kanban/oauth/device.py                  357      5    146     10    97%   367->372, 554->561, 570->572, 578->580, 701->706, 703->705, 756, 881, 912-913, 941
+kanban/api/v1/oauth.py                 1201     24    408     30    97%   156, 313->315, 315->321, 575->579, 815, 818, 823, 1210, 1240->1245, 1243-1244, 1246-1247, 1532->1535, 1535->1539, 1539->1542, 1632, 1686->1694, 1715->1718, 1831->1839, 1951->1961, 2086, 2088, 2093->2092, 2107-2109, 2117-2118, 2163, 2263->2270, 2275->2286, 2360-2367, 2635, 2976->2979, 3129, 3151
+kanban/auth/ldap/router.py              199      2     52      4    98%   96->98, 396->417, 398->417, 437-438
+kanban/oauth/device.py                  357      4    146      9    97%   367->372, 554->561, 570->572, 578->580, 701->706, 703->705, 756, 881, 912-913
 kanban/oauth/server.py                  310     13    102      9    95%   261, 351, 354, 435, 441, 454-455, 457, 488, 504-505, 508->515, 511-512, 885->887
-kanban/security/client_ip.py            126      1     60      1    99%   104
+kanban/security/client_ip.py            126      0     60      0   100%
 kanban/security/ratelimit/base.py        77      2     22      2    96%   97, 130
 kanban/security/ratelimit/valkey.py     256      5     76      3    98%   263-264, 303, 330-331
 ---------------------------------------------------------------------------------
-TOTAL                                  1328     39    462     33    96%
-28 passed in 43.42s
+TOTAL                                  2526     50    866     57    97%

@@ -1,5 +1,5 @@
 diff --git a/kanban/api/v1/oauth.py b/kanban/api/v1/oauth.py
-index 1e787c4b5..36593e27b 100644
+index 1e787c4b5..1a20e11fd 100644
 --- a/kanban/api/v1/oauth.py
 +++ b/kanban/api/v1/oauth.py
 @@ -42,6 +42,7 @@ from kanban.logging import sanitize_log_arg
@@ -35,7 +35,7 @@ index 1e787c4b5..36593e27b 100644
  from kanban.services.activity import ActivityEventType, record_activity
  
  
-@@ -551,12 +560,42 @@ async def oauth_jwks(request: Request) -> JSONResponse:
+@@ -551,12 +560,46 @@ async def oauth_jwks(request: Request) -> JSONResponse:
      )
  
  
@@ -46,7 +46,7 @@ index 1e787c4b5..36593e27b 100644
 +    return getattr(app_obj, "state", None) if app_obj is not None else None
 +
 +
-+def _resolve_oauth_client_ip(request: Request) -> str:
++def _resolve_oauth_client_ip(request: Request, *, bucket_ipv6: bool = True) -> str:
 +    """Resolve spoof-resistant client IP for OAuth routes using trusted_proxies policy."""
 +    state = _get_request_app_state(request)
 +    settings = getattr(state, "settings", None) if state is not None else None
@@ -55,7 +55,11 @@ index 1e787c4b5..36593e27b 100644
 +        raw = getattr(settings, "trusted_proxies", None)
 +        if isinstance(raw, str) and raw.strip():
 +            trusted_proxies = raw
-+    return resolve_client_ip(request.scope, trusted_proxies=trusted_proxies)
++    return resolve_client_ip(
++        request.scope,
++        trusted_proxies=trusted_proxies,
++        bucket_ipv6=bucket_ipv6,
++    )
 +
 +
 +def _get_oauth_rate_limit_deps(request: Request) -> tuple[RateLimiter | None, bytes | None]:
@@ -79,7 +83,7 @@ index 1e787c4b5..36593e27b 100644
      request: Request,
      payload: OAuthClientRegisterRequest,
      session: UnauthSession,
-@@ -564,9 +603,14 @@ async def oauth_register_client(
+@@ -564,9 +607,14 @@ async def oauth_register_client(
      """Register public or confidential OAuth 2.1 client with strict validation."""
      _check_no_token_in_query(request)
  
@@ -97,7 +101,7 @@ index 1e787c4b5..36593e27b 100644
  
      # 2. Redirect URI validation with structured rejection logging
      safe_ip = sanitize_log_arg(client_ip)
-@@ -719,6 +763,15 @@ async def oauth_device_authorize(
+@@ -719,6 +767,15 @@ async def oauth_device_authorize(
      session: UnauthSession,
  ) -> JSONResponse:
      """Initiate RFC 8628 Device Authorization Flow for headless clients."""
@@ -113,7 +117,7 @@ index 1e787c4b5..36593e27b 100644
      form = await _parse_request_payload(request)
      client_id = str(form.get("client_id", ""))
      resource = str(form.get("resource", ""))
-@@ -1540,6 +1593,15 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+@@ -1540,6 +1597,15 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
      """Exchange authorization code or refresh token for ES256 JWT access token."""
      _check_no_token_in_query(request)
  
@@ -129,7 +133,7 @@ index 1e787c4b5..36593e27b 100644
      form = await _parse_request_payload(request)
      eff_grant_type = str(form.get("grant_type", ""))
      err_inv_client = "invalid_client"
-@@ -2036,20 +2098,17 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+@@ -2036,22 +2102,14 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
          if matched_policy.allowed_cidrs:
              import ipaddress  # noqa: PLC0415
  
@@ -142,22 +146,20 @@ index 1e787c4b5..36593e27b 100644
 -            )
 -            client_ip = resolve_client_ip(request.scope, trusted_proxies=trusted_proxies)
 -            if not client_ip:
-+            workload_client_ip = _resolve_oauth_client_ip(request)
++            workload_client_ip = _resolve_oauth_client_ip(request, bucket_ipv6=False)
 +            if not workload_client_ip:
                  err = "invalid_grant"
                  desc = "Could not resolve client IP for policy CIDR enforcement"
                  raise OAuth2Error(err, desc, 403)
  
 -            clean_ip = client_ip.split("/")[0] if "/" in client_ip else client_ip
-+            clean_ip = (
-+                workload_client_ip.split("/")[0]
-+                if "/" in workload_client_ip
-+                else workload_client_ip
-+            )
              try:
-                 ip_obj = ipaddress.ip_address(clean_ip)
+-                ip_obj = ipaddress.ip_address(clean_ip)
++                ip_obj = ipaddress.ip_address(workload_client_ip)
                  cidr_allowed = any(
-@@ -2062,7 +2121,8 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+                     ip_obj in ipaddress.ip_network(str(c), strict=False)
+                     for c in matched_policy.allowed_cidrs
+@@ -2062,7 +2120,8 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
              if not cidr_allowed:
                  err = "invalid_grant"
                  desc = (
@@ -167,7 +169,7 @@ index 1e787c4b5..36593e27b 100644
                  )
                  raise OAuth2Error(err, desc, 403)
  
-@@ -2273,6 +2333,15 @@ async def oauth_revoke_endpoint(
+@@ -2273,6 +2332,15 @@ async def oauth_revoke_endpoint(
      """Revoke an access token or refresh token per RFC 7009."""
      _check_no_token_in_query(request)
  
@@ -183,7 +185,7 @@ index 1e787c4b5..36593e27b 100644
      form = await _parse_request_payload(request)
      eff_token = str(form.get("token", ""))
  
-@@ -2971,7 +3040,13 @@ async def get_device_info(
+@@ -2971,7 +3039,13 @@ async def get_device_info(
      user_code: Annotated[str, Query(description="User code in format XXXX-XXXX")],
  ) -> JSONResponse:
      """Retrieve metadata for a pending device authorization request."""
@@ -198,7 +200,7 @@ index 1e787c4b5..36593e27b 100644
      info = await get_device_code_info(session, user_code, rate_limit_key=client_ip)
      return JSONResponse(
          {
-@@ -3007,6 +3082,13 @@ async def activate_device(
+@@ -3007,6 +3081,13 @@ async def activate_device(
      across all surfaces (agent, docs, admin). This prevents headless tokens from
      self-approving persistent refresh grants without changing browser-based interaction.
      """
@@ -212,7 +214,7 @@ index 1e787c4b5..36593e27b 100644
      if (
          caller.is_mcp_credential
          or caller.session_id is None
-@@ -3021,7 +3103,6 @@ async def activate_device(
+@@ -3021,7 +3102,6 @@ async def activate_device(
                  "(RFC 8628 Section 3.3 / 5.4)."
              ),
          )
@@ -221,7 +223,7 @@ index 1e787c4b5..36593e27b 100644
          code_row = await lookup_device_code_for_activation(session, body.user_code)
          if (
 diff --git a/kanban/auth/ldap/router.py b/kanban/auth/ldap/router.py
-index 36c9ee240..c2e6d04cd 100644
+index 36c9ee240..99bdc4ed6 100644
 --- a/kanban/auth/ldap/router.py
 +++ b/kanban/auth/ldap/router.py
 @@ -7,6 +7,7 @@ from __future__ import annotations
@@ -249,7 +251,7 @@ index 36c9ee240..c2e6d04cd 100644
  
  logger = logging.getLogger(__name__)
  
-@@ -121,6 +123,112 @@ def _raise_invalid_credentials() -> NoReturn:
+@@ -121,6 +123,98 @@ def _raise_invalid_credentials() -> NoReturn:
      )
  
  
@@ -271,7 +273,8 @@ index 36c9ee240..c2e6d04cd 100644
 +
 +def _normalize_ldap_username(raw_username: str) -> str:
 +    """Normalize LDAP username via NFKC + strip + casefold, rejecting surrogates and controls."""
-+    for ch in raw_username:
++    normalized = unicodedata.normalize("NFKC", raw_username)
++    for ch in normalized:
 +        code_pt = ord(ch)
 +        if _SURROGATE_MIN <= code_pt <= _SURROGATE_MAX:
 +            raise ProblemException(
@@ -293,25 +296,10 @@ index 36c9ee240..c2e6d04cd 100644
 +                detail="Username contains forbidden control characters.",
 +            )
 +
-+    normalized = unicodedata.normalize("NFKC", raw_username).strip().casefold()
-+    if not normalized:
++    folded = normalized.strip().casefold()
++    if not folded:
 +        _raise_invalid_credentials()
-+
-+    for ch in normalized:
-+        code_pt = ord(ch)
-+        if (
-+            code_pt == 0
-+            or code_pt < _ASCII_CTRL_MAX
-+            or code_pt == _ASCII_DEL_ORD
-+            or unicodedata.category(ch) == "Cc"
-+        ):
-+            raise ProblemException(
-+                code="VALIDATION_ERROR",
-+                status=400,
-+                title="Invalid Username",
-+                detail="Username contains forbidden control characters.",
-+            )
-+    return normalized
++    return folded
 +
 +
 +def _raise_rate_limit_unavailable() -> NoReturn:
@@ -348,7 +336,7 @@ index 36c9ee240..c2e6d04cd 100644
 +        ) from exc
 +
 +    if not decision.allowed:
-+        retry_s = decision.retry_after_seconds
++        retry_s = max(1, decision.retry_after_seconds)
 +        raise ProblemException(
 +            code="RATE_LIMITED",
 +            status=429,
@@ -362,7 +350,7 @@ index 36c9ee240..c2e6d04cd 100644
  async def _handle_ldap_login(
      slug: str,
      payload: LdapLoginRequest,
-@@ -128,43 +236,34 @@ async def _handle_ldap_login(
+@@ -128,43 +222,34 @@ async def _handle_ldap_login(
      session: AsyncSession,
      service: LdapAuthService,
  ) -> Response:
@@ -1087,10 +1075,10 @@ index 7b0aa6ed6..b9f6f4879 100644
      res_grant_hit.scalar_one_or_none.return_value = MagicMock(
 diff --git a/kanban/tests/auth/test_ldap_ratelimit.py b/kanban/tests/auth/test_ldap_ratelimit.py
 new file mode 100644
-index 000000000..be307d0d7
+index 000000000..eac35ebd8
 --- /dev/null
 +++ b/kanban/tests/auth/test_ldap_ratelimit.py
-@@ -0,0 +1,330 @@
+@@ -0,0 +1,444 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Unit and integration tests for LDAP proxy-aware IP and fail-closed rate limits (KAN-962)."""
@@ -1099,6 +1087,7 @@ index 000000000..be307d0d7
 +
 +import asyncio
 +import ipaddress
++import uuid
 +from types import SimpleNamespace
 +from typing import TYPE_CHECKING, Any, cast
 +from unittest.mock import AsyncMock, MagicMock
@@ -1107,7 +1096,10 @@ index 000000000..be307d0d7
 +import pytest
 +from fastapi import FastAPI
 +
++from kanban.api.deps import PrincipalContext
 +from kanban.api.problems import ProblemException, problem_exception_handler
++from kanban.auth.ldap import router as ldap_router
++from kanban.auth.ldap.client import LdapBindError, LdapTlsError
 +from kanban.auth.ldap.router import (
 +    _normalize_ldap_username,
 +    get_auth_session,
@@ -1421,6 +1413,116 @@ index 000000000..be307d0d7
 +    dec = await vk_ok.hit(policy, make_key(policy, "x", session_hmac_key=_HMAC_KEY))
 +    assert isinstance(dec, RateLimitDecision)
 +    assert dec.allowed is True
++
++
++@pytest.mark.asyncio
++async def test_ldap_retry_after_clamped_and_router_edge_branches(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Retry-After clamps to >=1, and router helper/error branches behave cleanly."""
++
++    class _ZeroRetryLimiter:
++        async def hit(self, policy: RateLimitPolicy, key: bytes) -> RateLimitDecision:
++            del policy, key
++            return RateLimitDecision(allowed=False, remaining=0, retry_after_seconds=0)
++
++        async def reset(self, policy: RateLimitPolicy, key: bytes) -> None:
++            del policy, key
++
++    app = _build_ldap_app(rate_limiter=_ZeroRetryLimiter())
++    async with _make_client_app(app, peer_ip="198.51.100.1") as client:
++        resp = await client.post(
++            "/api/v1/auth/ldap/corp/login",
++            json={"username": "alice", "password": "wrong"},
++        )
++        assert resp.status_code == 429
++        assert resp.headers["Retry-After"] == "1"
++
++    # get_ldap_service constructs service from load_key_material when absent
++    km = SimpleNamespace(master_kek_kid="k1", master_kek=b"k" * 32)
++    monkeypatch.setattr(ldap_router, "load_key_material", lambda: km)
++    bare_req = SimpleNamespace(
++        app=SimpleNamespace(
++            state=SimpleNamespace(
++                ldap_auth_service=None,
++                kek_provider=None,
++                key_material=None,
++                identity_resolver=None,
++                ldap_unix_socket_path=None,
++            )
++        )
++    )
++    svc = ldap_router.get_ldap_service(bare_req)  # type: ignore[arg-type]
++    assert bare_req.app.state.ldap_auth_service is svc
++
++    # ldap_test_connection fails loudly without session_factory
++    principal = PrincipalContext(
++        principal_id=uuid.uuid4(),
++        workspace_id=uuid.uuid4(),
++        aal_level=2,
++    )
++    no_sf_req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(session_factory=None)))
++    with pytest.raises(RuntimeError, match="No session_factory"):
++        await ldap_router.ldap_test_connection(
++            uuid.uuid4(),
++            no_sf_req,  # type: ignore[arg-type]
++            principal,
++        )
++
++    # ldap_test_connection maps LdapTlsError, LdapBindError, and TimeoutError cleanly
++    card = SimpleNamespace(
++        id=uuid.uuid4(),
++        provider_kind="LDAP",
++        public_config={"server_uri": "ldaps://ldap.example.com:636", "transport_mode": "ldaps"},
++        encrypted_secret_blob=None,
++        wrapped_dek=None,
++        dek_kid=None,
++    )
++    monkeypatch.setattr(ldap_router, "admin_get", AsyncMock(return_value=card))
++    monkeypatch.setattr(ldap_router, "LdapCardConfig", SimpleNamespace)
++
++    class _MockSf:
++        def session(self, _ctx: object) -> object:
++            class _CM:
++                async def __aenter__(self) -> AsyncMock:
++                    return AsyncMock()
++
++                async def __aexit__(self, *_a: object) -> None:
++                    return None
++
++            return _CM()
++
++    sf_req = SimpleNamespace(
++        app=SimpleNamespace(
++            state=SimpleNamespace(session_factory=_MockSf(), ldap_unix_socket_path=None)
++        )
++    )
++    for err, expected_code in (
++        (LdapTlsError("tls boom"), "TLS_HANDSHAKE_FAILED"),
++        (LdapBindError("bind boom"), "BIND_FAILED"),
++        (TimeoutError("timed out"), "TIMEOUT"),
++    ):
++
++        class _FailClient:
++            verified_spki_sha256 = None
++
++            def __init__(self, _cfg: object, unix_socket_path: object = None) -> None:
++                del unix_socket_path
++
++            async def connect(self, _err: BaseException = err) -> None:
++                raise _err
++
++            async def unbind(self) -> None:
++                return None
++
++        monkeypatch.setattr(ldap_router, "LdapTlsHardClient", _FailClient)
++        out = await ldap_router.ldap_test_connection(
++            card.id,
++            sf_req,  # type: ignore[arg-type]
++            principal,
++        )
++        assert out.status_code == 200
++        assert f'"error_code":"{expected_code}"' in bytes(out.body).decode()
 diff --git a/kanban/tests/auth/test_ldap_tls_and_bind.py b/kanban/tests/auth/test_ldap_tls_and_bind.py
 index dc32ce16f..e0e3b28ac 100644
 --- a/kanban/tests/auth/test_ldap_tls_and_bind.py
@@ -1473,6 +1575,21 @@ index dc32ce16f..e0e3b28ac 100644
          app.state.ldap_unix_socket_path = server.sock_path
  
          async def override_session() -> AsyncIterator[AsyncSession]:
+diff --git a/kanban/tests/auth/test_workload_oidc_exchange.py b/kanban/tests/auth/test_workload_oidc_exchange.py
+index 8b8e1fab6..d5435c0eb 100644
+--- a/kanban/tests/auth/test_workload_oidc_exchange.py
++++ b/kanban/tests/auth/test_workload_oidc_exchange.py
+@@ -389,8 +389,10 @@ async def test_validate_workload_jwt_atomic_jti_replay_defense(
+ async def test_oauth_token_exchange_endpoint(
+     api_env: ApiEnv,
+     fake_idp: FakeIdP,
++    monkeypatch: pytest.MonkeyPatch,
+ ) -> None:
+     """Verify POST /oauth/token token-exchange grant type and discovery metadata."""
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "127.0.0.1/32")
+     ws_id = api_env.workspace_id
+     policy = WorkloadIdentityPolicy(
+         workspace_id=ws_id,
 diff --git a/kanban/tests/oauth/test_device_flow.py b/kanban/tests/oauth/test_device_flow.py
 index c2e1c9fa1..4fdbd54c9 100644
 --- a/kanban/tests/oauth/test_device_flow.py
@@ -1627,10 +1744,10 @@ index 2100e050b..449a351de 100644
  def _b64(b: bytes) -> str:
 diff --git a/kanban/tests/oauth/test_oauth_ratelimit.py b/kanban/tests/oauth/test_oauth_ratelimit.py
 new file mode 100644
-index 000000000..823659731
+index 000000000..6b9665400
 --- /dev/null
 +++ b/kanban/tests/oauth/test_oauth_ratelimit.py
-@@ -0,0 +1,406 @@
+@@ -0,0 +1,508 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Unit and integration tests for OAuth proxy-aware IP and atomic fail-closed limits (KAN-962)."""
@@ -1638,6 +1755,8 @@ index 000000000..823659731
 +from __future__ import annotations
 +
 +import asyncio
++import base64
++import json
 +import uuid
 +from datetime import UTC, datetime, timedelta
 +from types import SimpleNamespace
@@ -1650,13 +1769,16 @@ index 000000000..823659731
 +from fastapi.responses import JSONResponse
 +from starlette.requests import Request
 +
++import kanban.auth.oidc.workload as workload_mod
 +import kanban.oauth.device as device_mod
 +from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 +from kanban.api.problems import ProblemException, problem_exception_handler
 +from kanban.api.v1.oauth import (
 +    OAuth2Error,
++    _resolve_oauth_client_ip,
 +    get_db_session,
 +    oauth_root_router,
++    oauth_token_endpoint,
 +    oauth_v1_router,
 +)
 +from kanban.oauth.device import (
@@ -2037,6 +2159,103 @@ index 000000000..823659731
 +    results = await asyncio.gather(*[_attempt() for _ in range(20)])
 +    assert results.count(200) == 5
 +    assert results.count(429) == 15
++
++
++@pytest.mark.asyncio
++async def test_workload_cidr_uses_exact_ipv6_without_64_bucketing(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Workload CIDR checks use bucket_ipv6=False while rate limits stay /64-bucketed."""
++
++    def _b64_json(obj: dict[str, object]) -> str:
++        return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
++
++    subject_jwt = (
++        f"{_b64_json({'alg': 'RS256'})}."
++        f"{_b64_json({'iss': 'https://issuer.example', 'sub': 'ci'})}.sig"
++    )
++    body_bytes = (
++        "grant_type=urn:ietf:params:oauth:grant-type:token-exchange"
++        f"&subject_token={subject_jwt}"
++        "&subject_token_type=urn:ietf:params:oauth:token-type:jwt"
++    ).encode()
++
++    def _make_workload_req(client_ip: str, limiter: ValkeyRateLimiter) -> Request:
++        req = Request(
++            {
++                "type": "http",
++                "method": "POST",
++                "path": "/oauth/token",
++                "query_string": b"",
++                "client": (client_ip, 50000),
++                "app": SimpleNamespace(
++                    state=SimpleNamespace(
++                        rate_limiter=limiter,
++                        key_material=SimpleNamespace(session_hmac_key=_HMAC_KEY),
++                        settings=SimpleNamespace(trusted_proxies=""),
++                    )
++                ),
++                "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
++            }
++        )
++        req.body = AsyncMock(return_value=body_bytes)  # type: ignore[method-assign]
++        return req
++
++    fake_vk = _RecordingValkey()
++    limiter = ValkeyRateLimiter(fake_vk)
++
++    req_a = _make_workload_req("2001:db8:abcd:12::1", limiter)
++    req_b = _make_workload_req("2001:db8:abcd:12::dead:beef", limiter)
++    assert _resolve_oauth_client_ip(req_a) == "2001:db8:abcd:12::/64"
++    assert _resolve_oauth_client_ip(req_b) == "2001:db8:abcd:12::/64"
++    assert _resolve_oauth_client_ip(req_a, bucket_ipv6=False) == "2001:db8:abcd:12::1"
++    assert _resolve_oauth_client_ip(req_b, bucket_ipv6=False) == "2001:db8:abcd:12::dead:beef"
++
++    mock_policy = SimpleNamespace(
++        id=uuid.uuid4(),
++        name="IPv6 Strict Policy",
++        issuer="https://issuer.example",
++        client_id="wl-v6",
++        is_enabled=True,
++        allowed_cidrs=["2001:db8:abcd:12::/120"],
++        max_ttl_seconds=3600,
++        surface="agent",
++        scopes=["agent:read"],
++        workspace_id=uuid.uuid4(),
++        created_by_id=uuid.uuid4(),
++        allowed_project_ids=None,
++        capability_mask=None,
++    )
++    sess = AsyncMock()
++    res_pol = MagicMock()
++    res_pol.scalars.return_value.all.return_value = [mock_policy]
++    sess.execute.return_value = res_pol
++
++    # Neighbor ::dead:beef in same /64 MUST be rejected by ::/120
++    with pytest.raises(OAuth2Error) as exc_neighbor:
++        await oauth_token_endpoint(req_b, cast("AsyncSession", sess))
++    assert exc_neighbor.value.status_code == 403
++    assert "2001:db8:abcd:12::dead:beef" in exc_neighbor.value.description
++
++    # Exact host ::1 MUST match ::1/128 (proving /64 stripping bug is fixed)
++    mock_policy.allowed_cidrs = ["::1/128"]
++    sentinel = RuntimeError("reached_jwt_validation")
++    monkeypatch.setattr(workload_mod, "validate_workload_jwt", AsyncMock(side_effect=sentinel))
++    req_loop = _make_workload_req("::1", limiter)
++    with pytest.raises(RuntimeError, match="reached_jwt_validation"):
++        await oauth_token_endpoint(req_loop, cast("AsyncSession", sess))
++
++    # Neighbor ::dead:beef MUST also be rejected by ::1/128 and share the /64 RL bucket with ::1
++    expected_v6_bucket = make_key(
++        OAUTH_TOKEN_IP, "2001:db8:abcd:12::/64", session_hmac_key=_HMAC_KEY
++    ).hex()
++    assert any(expected_v6_bucket in k for k in fake_vk.observed_keys)
++    with pytest.raises(OAuth2Error) as exc_v6_deny:
++        await oauth_token_endpoint(
++            _make_workload_req("2001:db8:abcd:12::dead:beef", limiter),
++            cast("AsyncSession", sess),
++        )
++    assert exc_v6_deny.value.status_code == 403
 diff --git a/kanban/tests/oauth/test_oauth_unit.py b/kanban/tests/oauth/test_oauth_unit.py
 index f0ee8d5ce..ed1ab652e 100644
 --- a/kanban/tests/oauth/test_oauth_unit.py

@@ -1,6 +1,6 @@
 $ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run lint-imports && uv run python -m scripts.check_no_dashes --all
 All checks passed!
-4901 files already formatted
+4902 files already formatted
 Success: no issues found in 1931 source files
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
@@ -17,7 +17,7 @@ Success: no issues found in 1931 source files
 Contracts
 ---------
 
-Analyzed 1712 files, 7868 dependencies.
+Analyzed 1712 files, 7871 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
