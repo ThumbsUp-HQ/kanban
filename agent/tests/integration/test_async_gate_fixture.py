@@ -19,6 +19,12 @@ from kanban.workflows.gate_types import GateDecision
 CASSETTES_DIR = Path(__file__).resolve().parent.parent.parent.parent / "tests" / "fixtures" / "ai"
 
 
+@pytest.fixture(autouse=True)
+def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
+    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
+
+
 @pytest.fixture
 def bare_repo(tmp_path: Path) -> tuple[Path, str]:
     """Create a real bare Git repository with database schema for repo tools."""

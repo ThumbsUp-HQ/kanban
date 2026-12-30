@@ -65,9 +65,11 @@ from kanban.agents.reality_checker_persona import (
 )
 from kanban.issues.proof import PASSING_PROOF_GRADES
 from kanban.security.scrubber import scrub_text, scrub_transcript_text
+from kanban.storage_contracts import resolve_git_mirrors_dir
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from pathlib import Path
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -2472,10 +2474,21 @@ class InAppSdkHarness:
         repo_ctx = ctx.repo_context
         if repo_access_mode != "none" and repo_ctx is not None:
             # Fail closed: invalid/missing mirror raises RepoToolPolicyError/ValueError/OSError.
+            # CASCADING CONTRACT [STOR-03]: Never pass allowed_mirror_root=None for ORM objects.
+            raw_allowed_root = (
+                agent_dict.get("allowed_mirror_root")
+                if isinstance(agent_def, dict)
+                else getattr(agent_def, "allowed_mirror_root", None)
+            )
+            allowed_mirror_root: Path | str = (
+                raw_allowed_root
+                if raw_allowed_root is not None and str(raw_allowed_root).strip()
+                else resolve_git_mirrors_dir()
+            )
             repo_toolkit = BareGitRepoToolkit(
                 mirror_path=repo_ctx.mirror_path or "",
                 head_commit=repo_ctx.head_commit,
-                allowed_mirror_root=agent_dict.get("allowed_mirror_root"),
+                allowed_mirror_root=allowed_mirror_root,
             )
 
         mcp_toolkit = EphemeralMcpReadToolkit(

@@ -7,6 +7,8 @@ from __future__ import annotations
 import fnmatch
 from typing import Final
 
+from kanban.ops.qa_packet_verifier import SECRET_PATH_PATTERNS
+
 __all__ = [
     "CODE_REPO_BINARY_FILE",
     "CODE_REPO_BINARY_FILE_UNSUPPORTED",
@@ -42,39 +44,6 @@ _ASCII_DEL: Final[int] = 0x7F
 _SURROGATE_LO: Final[int] = 0xD800
 _SURROGATE_HI: Final[int] = 0xDFFF
 _MOUNT_ROOT: Final[str] = "/workspace/repo"
-
-SECRET_PATH_PATTERNS: Final[tuple[str, ...]] = (
-    ".env",
-    ".env.*",
-    "*.env",
-    "*.pem",
-    "*.key",
-    "*.p12",
-    "*.pfx",
-    "*.jks",
-    "*id_rsa*",
-    "*id_ed25519*",
-    "*id_ecdsa*",
-    ".git",
-    ".git/*",
-    ".netrc",
-    ".npmrc",
-    ".pypirc",
-    ".ssh",
-    ".ssh/*",
-    "*/.ssh/*",
-    ".aws",
-    ".aws/*",
-    "*/.aws/*",
-    ".kube",
-    ".kube/*",
-    "*/.kube/*",
-    "*.tfvars",
-    "*.tfstate*",
-    "*credentials*",
-    "*.keystore",
-    "secrets.*",
-)
 
 
 class RepoToolPolicyError(Exception):
@@ -114,6 +83,9 @@ def _validate_raw_path(raw: str) -> None:
     if raw.startswith("-"):
         msg = "Path begins with '-' which could be interpreted as a command-line option"
         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+    if raw.startswith((":", "^")):
+        msg = "Path begins with ':' or '^' which could be interpreted as Git pathspec magic"
+        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
 
 
 def _strip_benign_prefix(raw: str) -> str:
@@ -148,6 +120,9 @@ def normalize_repo_relpath(raw: str) -> str:
 
     _validate_raw_path(raw)
     stripped = _strip_benign_prefix(raw)
+    if stripped.startswith((":", "^")):
+        msg = "Path begins with ':' or '^' after prefix stripping (Git pathspec magic forbidden)"
+        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
     if not stripped:
         return ""
 
@@ -162,6 +137,9 @@ def normalize_repo_relpath(raw: str) -> str:
     norm = "/".join(kept)
     if norm.startswith("-"):
         msg = "Path begins with '-' after normalization"
+        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+    if norm.startswith((":", "^")):
+        msg = "Path begins with ':' or '^' after normalization (Git pathspec magic forbidden)"
         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
     return norm
 

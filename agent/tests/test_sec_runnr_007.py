@@ -102,6 +102,7 @@ async def test_sec_runnr_007_positive_snapshot_containment_and_executor_propagat
         execution_id=exec_uuid,
         repo_context={"mirror_path": str(bare), "head_commit": sha},
         base_dir=base_dir,
+        allowed_mirror_root=tmp_path,
     )
     async with mgr as active_mgr:
         assert active_mgr.staging_dir is not None
@@ -246,6 +247,7 @@ async def test_sec_runnr_007_symlink_containment_and_executor_dispatch_rejection
         execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(bare), "head_commit": sha},
         base_dir=sym_base,
+        allowed_mirror_root=tmp_path,
     )
     with pytest.raises(RepoSnapshotError, match="INVALID_BASE_DIR"):
         await mgr_sym_base.materialize()
@@ -259,6 +261,7 @@ async def test_sec_runnr_007_symlink_containment_and_executor_dispatch_rejection
         execution_id=exec_id,
         repo_context={"mirror_path": str(bare), "head_commit": sha},
         base_dir=real_base,
+        allowed_mirror_root=tmp_path,
     )
     with pytest.raises(RepoSnapshotError, match="INVALID_EXECUTION_ID"):
         await mgr_sym_stage.materialize()
@@ -348,10 +351,18 @@ async def test_sec_runnr_007_env_modes_and_offline_fixtures(tmp_path: Path) -> N
     seen_ids: list[str] = []
 
     class _TrackingSnapshotMgr(RoRepoSnapshotManager):
-        def __init__(self, execution_id: str, repo_context: Any = None) -> None:  # noqa: ANN401
+        def __init__(
+            self,
+            execution_id: str,
+            repo_context: Any = None,  # noqa: ANN401
+            allowed_mirror_root: Path | str | None = None,
+        ) -> None:
             seen_ids.append(execution_id)
             super().__init__(
-                execution_id=execution_id, repo_context=repo_context, base_dir=base_dir
+                execution_id=execution_id,
+                repo_context=repo_context,
+                base_dir=base_dir,
+                allowed_mirror_root=allowed_mirror_root or tmp_path,
             )
 
     harness = CliPipeHarness(
@@ -374,6 +385,7 @@ async def test_sec_runnr_007_env_modes_and_offline_fixtures(tmp_path: Path) -> N
                 "cli_binary_allowlist_id": "agy",
                 "cli_args_json": ["-p"],
                 "repo_access_mode": "ro_vfs_mount",
+                "allowed_mirror_root": str(tmp_path),
             },
             repo_context={"mirror_path": str(bare), "head_commit": sha},
         )
@@ -422,10 +434,18 @@ async def test_sec_runnr_007_concurrent_ro_vfs_mount_snapshot_isolation(
             return await super().run(req, mount_spec=mount_spec, env=env)
 
     class _TrackedManager(RoRepoSnapshotManager):
-        def __init__(self, execution_id: str, repo_context: Any = None) -> None:  # noqa: ANN401
+        def __init__(
+            self,
+            execution_id: str,
+            repo_context: Any = None,  # noqa: ANN401
+            allowed_mirror_root: Path | str | None = None,
+        ) -> None:
             created_ids.append(execution_id)
             super().__init__(
-                execution_id=execution_id, repo_context=repo_context, base_dir=base_dir
+                execution_id=execution_id,
+                repo_context=repo_context,
+                base_dir=base_dir,
+                allowed_mirror_root=allowed_mirror_root or tmp_path,
             )
 
     harness = CliPipeHarness(
@@ -449,6 +469,7 @@ async def test_sec_runnr_007_concurrent_ro_vfs_mount_snapshot_isolation(
                 "cli_binary_allowlist_id": "agy",
                 "cli_args_json": ["-p"],
                 "repo_access_mode": "ro_vfs_mount",
+                "allowed_mirror_root": str(tmp_path),
             },
             repo_context={"mirror_path": str(bare), "head_commit": sha},
         )

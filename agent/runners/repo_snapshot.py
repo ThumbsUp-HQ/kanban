@@ -16,8 +16,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Self
 
+from agent.tools.repo_path_guard import is_secret_repo_path
 from kanban.security.paths import make_private_runtime_dir
-from kanban.storage_contracts import resolve_run_dir
+from kanban.storage_contracts import resolve_git_mirrors_dir, resolve_run_dir
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -34,6 +35,7 @@ __all__ = [
     "discover_whiteout_targets",
     "validate_execution_id",
     "validate_head_commit",
+    "validate_mirror_containment",
     "validate_pbtxt_path",
 ]
 
@@ -202,6 +204,60 @@ async def _run_git_archive(
             detail=f"git archive failed with exit code {proc.returncode}: {err_msg}",
         )
     return stdout
+
+
+def validate_mirror_containment(
+    mirror_path: object,
+    allowed_mirror_root: Path | str | None = None,
+) -> Path:
+    """Resolve mirror_path and enforce containment within allowed_mirror_root (STOR-03)."""
+    # CASCADING CONTRACT [STOR-03]: Contain bare git mirror reads to resolved git-mirrors root.
+    if not isinstance(mirror_path, (str, Path)) or not str(mirror_path).strip():
+        raise RepoSnapshotError(
+            code="INVALID_MIRROR_PATH",
+            detail="mirror_path must be a non-empty path without null bytes",
+        )
+    mirror_str = str(mirror_path)
+    if "\x00" in mirror_str:
+        raise RepoSnapshotError(
+            code="INVALID_MIRROR_PATH",
+            detail="mirror_path must be a non-empty path without null bytes",
+        )
+    effective_root = (
+        Path(allowed_mirror_root)
+        if allowed_mirror_root is not None and str(allowed_mirror_root).strip()
+        else resolve_git_mirrors_dir()
+    )
+    try:
+        resolved_root = effective_root.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise RepoSnapshotError(
+            code="INVALID_MIRROR_ROOT",
+            detail=f"Allowed mirror root does not exist or cannot be resolved: {effective_root}",
+        ) from exc
+    if not resolved_root.is_dir():
+        raise RepoSnapshotError(
+            code="INVALID_MIRROR_ROOT",
+            detail=f"Allowed mirror root is not a directory: {resolved_root}",
+        )
+    try:
+        resolved_mirror = Path(mirror_str).resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise RepoSnapshotError(
+            code="INVALID_MIRROR_PATH",
+            detail=f"mirror_path does not exist or cannot be resolved: {mirror_str}",
+        ) from exc
+    if not resolved_mirror.is_dir():
+        raise RepoSnapshotError(
+            code="INVALID_MIRROR_PATH",
+            detail=f"mirror_path is not a directory: {resolved_mirror}",
+        )
+    if not resolved_mirror.is_relative_to(resolved_root):
+        raise RepoSnapshotError(
+            code="MIRROR_PATH_OUTSIDE_ROOT",
+            detail=f"mirror_path escapes allowed mirror root: {resolved_mirror}",
+        )
+    return resolved_mirror
 
 
 def validate_pbtxt_path(raw_path: str, *, field_name: str = "path") -> str:
@@ -417,17 +473,6 @@ class RepoWhiteoutLimitExceededError(RepoSnapshotError):
         self.max_limit = max_limit
 
 
-def _is_secret_filename(filename: str) -> bool:
-    """Return True if filename matches case-insensitive .env*, *.pem, or *.key patterns."""
-    lowered = filename.lower()
-    return lowered.startswith(".env") or lowered.endswith((".pem", ".key"))
-
-
-def _is_secret_dirname(dirname: str) -> bool:
-    """Return True if directory name matches case-insensitive .env* patterns."""
-    return dirname.lower().startswith(".env")
-
-
 def _extract_tar_snapshot(tar_bytes: bytes, staging_dir: Path) -> None:
     """Extract tar archive safely, rejecting hardlinks, symlinks, and escaping members."""
     with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r") as tf:
@@ -457,10 +502,8 @@ def discover_whiteout_targets(snapshot_root: Path) -> list[str]:  # noqa: C901
     """Scan repository snapshot and discover all secret files and sensitive Git paths.
 
     Discovers (case-insensitively):
-    - `.git/config` and `.git/hooks`
-    - Any path matching `.env*` anywhere in the tree
-    - Any path matching `*.pem` anywhere in the tree
-    - Any path matching `*.key` anywhere in the tree
+    - `.git/config` and `.git/hooks` (preserving stub `.git/HEAD`)
+    - Any file or directory matching unified `SECRET_PATH_PATTERNS` via `is_secret_repo_path`
 
     Fails closed with RepoWhiteoutLimitExceededError if discovered targets exceed 256.
     """
@@ -481,17 +524,22 @@ def discover_whiteout_targets(snapshot_root: Path) -> list[str]:  # noqa: C901
         rel_root = Path(root).relative_to(snapshot_root).as_posix()
         for filename in files:
             rel_file = filename if rel_root == "." else f"{rel_root}/{filename}"
-            if rel_file.startswith(".git/") and (
-                rel_file == ".git/config" or rel_file.startswith(".git/hooks")
-            ):
+            if rel_file.startswith(".git/"):
                 continue
-            if _is_secret_filename(filename):
+            if is_secret_repo_path(rel_file) or filename.lower().startswith(".env"):
                 discovered.add(rel_file)
 
+        pruned_dirs: list[str] = []
         for dirname in dirs:
             rel_dir = dirname if rel_root == "." else f"{rel_root}/{dirname}"
-            if _is_secret_dirname(dirname) and not rel_dir.startswith(".git/"):
+            if rel_dir == ".git" or rel_dir.startswith(".git/"):
+                pruned_dirs.append(dirname)
+                continue
+            if is_secret_repo_path(rel_dir) or dirname.lower().startswith(".env"):
                 discovered.add(rel_dir)
+                continue
+            pruned_dirs.append(dirname)
+        dirs[:] = pruned_dirs
 
     # Sort deterministically
     sorted_targets = sorted(discovered)
@@ -509,6 +557,7 @@ class RoRepoSnapshotManager:
     execution_id: str
     repo_context: Any = None
     base_dir: Path | None = None
+    allowed_mirror_root: Path | str | None = None
     max_archive_bytes: int = MAX_ARCHIVE_BYTES
     git_timeout_s: float = GIT_ARCHIVE_TIMEOUT_S
     _ephemeral_temp_root: Path | None = field(default=None, init=False, repr=False)
@@ -543,6 +592,7 @@ class RoRepoSnapshotManager:
             return None
 
         safe_head_commit = validate_head_commit(head_commit)
+        safe_mirror_path = validate_mirror_containment(mirror_path, self.allowed_mirror_root)
 
         staging_dir = _prepare_staging_dir(self.base_dir, self.execution_id)
         if staging_dir.exists():
@@ -553,7 +603,7 @@ class RoRepoSnapshotManager:
         self.staging_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
 
         stdout = await _run_git_archive(
-            mirror_path,
+            safe_mirror_path,
             safe_head_commit,
             max_bytes=self.max_archive_bytes,
             timeout_s=self.git_timeout_s,

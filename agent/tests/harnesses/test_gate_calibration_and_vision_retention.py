@@ -52,6 +52,12 @@ _PNG_BYTES = base64.b64decode(
 _PNG_B64 = base64.b64encode(_PNG_BYTES).decode("ascii")
 
 
+@pytest.fixture(autouse=True)
+def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
+    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
+
+
 def _img(name: str = "shot.png") -> ChatImage:
     return ChatImage(
         mime_type="image/png",

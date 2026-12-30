@@ -14,6 +14,7 @@ from agent.runners.repo_snapshot import (
     RepoWhiteoutLimitExceededError,
     RoRepoSnapshotManager,
     discover_whiteout_targets,
+    validate_mirror_containment,
 )
 
 
@@ -37,6 +38,7 @@ async def test_case_4_ro_repo_snapshot_and_whiteouts(
         execution_id=exec_id,
         repo_context=repo_context,
         base_dir=staging_base,
+        allowed_mirror_root=mirror_path.parent,
     )
 
     async with manager:
@@ -148,7 +150,10 @@ async def test_repo_snapshot_manager_git_archive_failure(tmp_path: Path) -> None
     }
 
     mgr = RoRepoSnapshotManager(
-        execution_id=str(uuid.uuid4()), repo_context=repo_context, base_dir=tmp_path
+        execution_id=str(uuid.uuid4()),
+        repo_context=repo_context,
+        base_dir=tmp_path,
+        allowed_mirror_root=tmp_path,
     )
     with pytest.raises(RepoSnapshotError) as exc_info:
         await mgr.materialize()
@@ -225,7 +230,10 @@ async def test_repo_snapshot_manager_existing_staging_and_cleanup_error(
     }
 
     mgr = RoRepoSnapshotManager(
-        execution_id=exec_pre, repo_context=repo_context, base_dir=staging_base
+        execution_id=exec_pre,
+        repo_context=repo_context,
+        base_dir=staging_base,
+        allowed_mirror_root=mirror_path.parent,
     )
     await mgr.materialize()
     assert mgr.staging_dir is not None
@@ -252,3 +260,117 @@ async def test_repo_snapshot_manager_existing_staging_and_cleanup_error(
     monkeypatch.setattr("shutil.rmtree", mock_rmtree)
     # Should not raise
     mgr.cleanup()
+
+
+def test_discover_whiteout_targets_unified_secret_patterns(tmp_path: Path) -> None:
+    """KAN-958: discover_whiteout_targets covers all SECRET_PATH_PATTERNS classes."""
+    repo = tmp_path / "unified_secrets"
+    repo.mkdir()
+    (repo / "src").mkdir()
+    (repo / "src" / "main.py").write_text("ok = True\n", encoding="utf-8")
+    (repo / ".git").mkdir()
+    (repo / ".git" / "HEAD").write_text("deadbeef\n", encoding="utf-8")
+    (repo / ".git" / "config").write_text("", encoding="utf-8")
+    (repo / ".git" / "hooks").mkdir()
+
+    secret_files = (
+        ".envrc",
+        ".env_local",
+        ".env-prod",
+        "config/app.tfvars",
+        "infra/terraform.tfstate",
+        "keys/client.p12",
+        "keys/client.pfx",
+        "keys/store.jks",
+        "keys/app.keystore",
+        ".netrc",
+        ".npmrc",
+        ".pypirc",
+        "secrets.yaml",
+        "sub/credentials.json",
+    )
+    for rel in secret_files:
+        target = repo / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("secret\n", encoding="utf-8")
+
+    # Secret directories pruned cleanly (counted as 1 target each regardless of child count)
+    direnv_dir = repo / ".direnv"
+    direnv_dir.mkdir()
+    for idx in range(5):
+        (direnv_dir / f"cache_{idx}").write_text("x\n", encoding="utf-8")
+    ssh_dir = repo / ".ssh"
+    ssh_dir.mkdir()
+    (ssh_dir / "id_ed25519").write_text("key\n", encoding="utf-8")
+    sub_git = repo / "vendor" / ".git"
+    sub_git.mkdir(parents=True)
+    (sub_git / "config").write_text("sub\n", encoding="utf-8")
+
+    targets = set(discover_whiteout_targets(repo))
+    assert ".git/config" in targets
+    assert ".git/hooks" in targets
+    assert ".git" not in targets
+    assert ".git/HEAD" not in targets
+    assert "src/main.py" not in targets
+    for rel in secret_files:
+        assert rel in targets, f"Missing secret whiteout target: {rel}"
+    assert ".direnv" in targets
+    assert ".direnv/cache_0" not in targets
+    assert ".ssh" in targets
+    assert ".ssh/id_ed25519" not in targets
+    assert "vendor/.git" in targets
+
+
+def test_validate_mirror_containment_fail_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """KAN-958: validate_mirror_containment enforces STOR-03 root without tempdir fallback."""
+    root = tmp_path / "mirrors"
+    root.mkdir()
+    good_mirror = root / "ws" / "repo.git"
+    good_mirror.mkdir(parents=True)
+    assert validate_mirror_containment(good_mirror, root) == good_mirror.resolve()
+
+    # Env var resolution via resolve_git_mirrors_dir()
+    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(root))
+    assert validate_mirror_containment(good_mirror) == good_mirror.resolve()
+
+    # Out-of-root mirror and escaping symlink fail closed
+    outside = tmp_path / "outside.git"
+    outside.mkdir()
+    with pytest.raises(RepoSnapshotError) as exc_out:
+        validate_mirror_containment(outside, root)
+    assert exc_out.value.code == "MIRROR_PATH_OUTSIDE_ROOT"
+
+    escape_link = root / "escape.git"
+    escape_link.symlink_to(outside)
+    with pytest.raises(RepoSnapshotError) as exc_sym:
+        validate_mirror_containment(escape_link, root)
+    assert exc_sym.value.code == "MIRROR_PATH_OUTSIDE_ROOT"
+
+    # Empty, NUL, non-dir root, missing root, missing mirror, file-as-mirror
+    for bad in ("", "   ", "/tmp/evil\x00.git", 123):
+        with pytest.raises(RepoSnapshotError) as exc_bad:
+            validate_mirror_containment(bad, root)
+        assert exc_bad.value.code == "INVALID_MIRROR_PATH"
+
+    with pytest.raises(RepoSnapshotError) as exc_no_root:
+        validate_mirror_containment(good_mirror, tmp_path / "missing-root")
+    assert exc_no_root.value.code == "INVALID_MIRROR_ROOT"
+
+    root_file = tmp_path / "root-file"
+    root_file.write_text("x", encoding="utf-8")
+    with pytest.raises(RepoSnapshotError) as exc_file_root:
+        validate_mirror_containment(good_mirror, root_file)
+    assert exc_file_root.value.code == "INVALID_MIRROR_ROOT"
+
+    with pytest.raises(RepoSnapshotError) as exc_no_mirror:
+        validate_mirror_containment(root / "missing.git", root)
+    assert exc_no_mirror.value.code == "INVALID_MIRROR_PATH"
+
+    mirror_file = root / "not-a-dir.git"
+    mirror_file.write_text("x", encoding="utf-8")
+    with pytest.raises(RepoSnapshotError) as exc_file_mirror:
+        validate_mirror_containment(mirror_file, root)
+    assert exc_file_mirror.value.code == "INVALID_MIRROR_PATH"

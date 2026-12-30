@@ -28,8 +28,9 @@ CASSETTES_DIR = Path(__file__).resolve().parent.parent.parent.parent / "tests" /
 
 
 @pytest.fixture
-def bare_repo(tmp_path: Path) -> tuple[Path, str]:
+def bare_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
     """Create a real bare Git repository with source, database schema, and commits."""
+    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
     work = tmp_path / "work"
     work.mkdir()
 
@@ -1495,3 +1496,36 @@ async def test_kan619_in_app_sdk_resolves_context_profile_budgets_and_lazy_water
     final_msgs = captured_reqs[-1].messages
     assert any(large_payload in m.content for m in final_msgs if m.role == "tool")
     assert not any("[COMPRESSED_PRIOR_TOOL_OUTPUT " in m.content for m in final_msgs)
+
+
+@pytest.mark.asyncio
+async def test_in_app_sdk_orm_agent_def_enforces_mirror_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """KAN-958: Non-dict ORM AgentDefinition never passes allowed_mirror_root=None."""
+    mirrors_root = tmp_path / "mirrors"
+    mirrors_root.mkdir()
+    outside = tmp_path / "outside.git"
+    outside.mkdir()
+    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(mirrors_root))
+
+    class OrmAgentDef:
+        slug = "orm-agent"
+        repo_access_mode = "read-only"
+        model = "gemini-2.5-flash"
+
+    ctx = build_transition_context(
+        {"id": "exec-orm", "project_key": "KAN"},
+        {"key": "KAN-958", "summary": "Mirror containment"},
+        {"slug": "orm-agent", "repo_access_mode": "read-only"},
+        repo_context=RepoContext(
+            mount_path="/workspace/repo",
+            access="read-only",
+            head_commit="a" * 40,
+            mirror_path=outside,
+        ),
+    )
+    harness = InAppSdkHarness(provider=object())  # type: ignore[arg-type]
+    with pytest.raises(RepoToolPolicyError, match="escapes allowed mirror root"):
+        await harness.run(ctx, OrmAgentDef())

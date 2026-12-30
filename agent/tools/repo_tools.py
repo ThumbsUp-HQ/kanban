@@ -98,6 +98,9 @@ _GIT_ESCAPE_BYTES: Final[dict[str, int]] = {
 _SECRET_PATH_EXCLUDES: Final[tuple[str, ...]] = (
     ":(exclude,icase).env*",
     ":(exclude,icase)*.env",
+    ":(exclude,icase).direnv",
+    ":(exclude,icase).direnv/*",
+    ":(exclude,icase)*/.direnv/*",
     ":(exclude,icase)*.pem",
     ":(exclude,icase)*.key",
     ":(exclude,icase)*.p12",
@@ -136,7 +139,11 @@ _SECRET_PATH_EXCLUDES: Final[tuple[str, ...]] = (
 _CLEAN_GIT_ENV: Final[dict[str, str]] = {
     "GIT_CONFIG_NOSYSTEM": "1",
     "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_LITERAL_PATHSPECS": "1",
     "PATH": "/usr/bin:/bin",
+}
+_EXCLUDE_GIT_ENV: Final[dict[str, str]] = {
+    k: v for k, v in _CLEAN_GIT_ENV.items() if k != "GIT_LITERAL_PATHSPECS"
 }
 
 
@@ -632,7 +639,11 @@ class BareGitRepoToolkit:
             allowed_mirror_root=allowed_mirror_root,
         )
 
-    async def _exec_git(self, *args: str) -> tuple[int, bytes, bytes]:
+    async def _exec_git(
+        self,
+        *args: str,
+        literal_pathspecs: bool = True,
+    ) -> tuple[int, bytes, bytes]:
         """Execute a git subcommand inside the bare repository with strict hardening."""
         cmd = [
             "git",
@@ -652,6 +663,7 @@ class BareGitRepoToolkit:
         stdout_cap = (
             MAX_IMAGE_READ_BYTES + 1 if args[:2] == ("cat-file", "-p") else MAX_GIT_STDOUT_BYTES
         )
+        env = _CLEAN_GIT_ENV if literal_pathspecs else _EXCLUDE_GIT_ENV
 
         proc: asyncio.subprocess.Process | None = None
         try:
@@ -660,7 +672,7 @@ class BareGitRepoToolkit:
                     *cmd,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
-                    env=_CLEAN_GIT_ENV,
+                    env=env,
                     start_new_session=True,
                 )
                 return await _collect_capped_streams(proc, stdout_cap)
@@ -885,10 +897,10 @@ class BareGitRepoToolkit:
             self.head_commit,
             "--",
         ]
-        cmd_args.append(norm_path or ".")
+        cmd_args.append(f":(literal){norm_path}" if norm_path else ".")
         cmd_args.extend(_SECRET_PATH_EXCLUDES)
 
-        rc, stdout, stderr = await self._exec_git(*cmd_args)
+        rc, stdout, stderr = await self._exec_git(*cmd_args, literal_pathspecs=False)
         if rc == 1:
             # Exit code 1 means pattern not found (clean)
             return f"[0 matches for pattern {pattern!r} in {norm_path or '.'}]"
@@ -942,10 +954,10 @@ class BareGitRepoToolkit:
             self.head_commit,
         ]
         cmd_args.append("--")
-        cmd_args.append(norm_path or ".")
+        cmd_args.append(f":(literal){norm_path}" if norm_path else ".")
         cmd_args.extend(_SECRET_PATH_EXCLUDES)
 
-        rc, stdout, stderr = await self._exec_git(*cmd_args)
+        rc, stdout, stderr = await self._exec_git(*cmd_args, literal_pathspecs=False)
         if rc != 0:
             err_msg = scrub_text(stderr.decode("utf-8", errors="replace").strip())
             msg = f"repo_git_log failed (exit {rc}): {err_msg}"
@@ -993,13 +1005,13 @@ class BareGitRepoToolkit:
             self.head_commit,
         ]
         if norm_path:
-            cmd_args.extend(["--", norm_path])
+            cmd_args.extend(["--", f":(literal){norm_path}"])
         else:
             cmd_args.append("--")
 
         cmd_args.extend(_SECRET_PATH_EXCLUDES)
 
-        rc, stdout, stderr = await self._exec_git(*cmd_args)
+        rc, stdout, stderr = await self._exec_git(*cmd_args, literal_pathspecs=False)
         if rc != 0:
             err_msg = scrub_text(stderr.decode("utf-8", errors="replace").strip())
             msg = f"repo_git_diff failed (exit {rc}): {err_msg}"
