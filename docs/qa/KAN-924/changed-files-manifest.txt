@@ -11,7 +11,7 @@ c58b501a0d425584db8e107e39674b29f6c8827995ee1e92e6e51b1c5e3d9400  docs/qa/KAN-92
 28ec83c5e8fa7c024cf1699f262836d18ba45851c416907c06a6f49f13d7fe69  docs/qa/KAN-924/screenshots/viewer-readonly-mobile-dark.png
 a8e502e3bacbf9181b5904c37d5d2a6fd2bf38357f10d268a46412066884bbda  docs/qa/KAN-924/screenshots/viewer-readonly-mobile-light.png
 86fa7b0fb1757dd516bd61cd4aa0253fb3ff9541091fe2f55499d1fe7335c0d9  docs/qa/KAN-924/screenshots/viewer-view-only-no-composer-desktop-light.png
-7e199b2a19b5cd6765441ef062f25c4e6120fbd092e6b05568852b0216ca1feb  docs/qa/KAN-924/ui-specialist-review.md
+bc11ae54e73843656231be3efd0a2e3e9501641dd95c642936e026996bb23d25  docs/qa/KAN-924/ui-specialist-review.md
 28a0ab620458a45011179e392bfb8488f96a7a7a9407d551f2ac4907cf6ea653  docs/qa/KAN-924/unit-test-results.txt
 ac92df81b001eed40c9296808f53ead1be63e04db20a4175ca6ba541a45cd7f3  kanban/web/src/features/drawer/IssueHeader.test.tsx
 190bb3424f85a4830cfa595b35ab6dd5c2f3d94eaa68d5afe87ca739c5fa367a  kanban/web/src/features/drawer/IssueHeader.tsx
