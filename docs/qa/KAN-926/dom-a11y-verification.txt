@@ -1,0 +1,25 @@
+KAN-926 Round-2 Playwright DOM & Accessibility Verification
+viewport: 1440x900 | target: local hermetic kanban/web/dist (127.0.0.1)
+double_at_occurrences: 0
+double_at_testid_count: 0
+double_at_aria_count: 0
+reconnecting_toast_count: 0
+rail_horizontal_overflow_px: 0
+assignees_row_overflow_px: 0
+--- Board Card KAN-1 (raw input: @alex_rivera, @@double_at, plain_user, @@qasentinelbot) ---
+  chip text="Urgent" title="Priority: Urgent"
+  chip text="AR@alex_rivera"
+  chip text="DA@double_at"
+  chip text="PU@plain_user"
+  chip text="🤖QA Sentinel Bot" title="QA Sentinel Bot (@qasentinelbot)"
+--- Board Card KAN-2 (raw input: @alex_rivera, @qasentinelbot) ---
+  chip text="High" title="Priority: High"
+  chip text="AR@alex_rivera"
+  chip text="🤖QA Sentinel Bot" title="QA Sentinel Bot (@qasentinelbot)"
+--- Drawer KAN-1 AssigneesRow ---
+  data-testid="assignee-principal-alex_rivera" text="@alex_rivera" aria-label="Remove @alex_rivera" title="@alex_rivera"
+  data-testid="assignee-principal-double_at" text="@double_at" aria-label="Remove @double_at" title="@double_at"
+  data-testid="assignee-principal-plain_user" text="@plain_user" aria-label="Remove @plain_user" title="@plain_user"
+  data-testid="assignee-principal-qasentinelbot" text="QA Sentinel Bot" aria-label="Remove @qasentinelbot" title="QA Sentinel Bot (@qasentinelbot)"
+--- Drawer KAN-1 CreatedByRow ---
+  data-testid="creator-handle" text="@alex_rivera"

@@ -130,8 +130,8 @@ function PriorityIcon({ level, label, testId }: { level: PriorityLevel; label: s
   );
 }
 
-function normalizeHandle(raw: string): string {
-  return raw.trim().replace(/^@+/, '');
+export function normalizeHandle(handle: string): string {
+  return handle.trim().replace(/^@+/, '');
 }
 
 function getAssigneeLabel(a: BoardAssignee): string {
