@@ -35,7 +35,7 @@ index 69d4189b2..cbcb6bc19 100644
 +  });
  });
 diff --git a/kanban/web/src/features/timeline/TimelineView.test.tsx b/kanban/web/src/features/timeline/TimelineView.test.tsx
-index 34b824b54..894a2a683 100644
+index 34b824b54..29b55094a 100644
 --- a/kanban/web/src/features/timeline/TimelineView.test.tsx
 +++ b/kanban/web/src/features/timeline/TimelineView.test.tsx
 @@ -1,3 +1,5 @@
@@ -52,7 +52,7 @@ index 34b824b54..894a2a683 100644
          today="2026-11-12"
          links={[
            {
-@@ -1087,4 +1090,297 @@ describe('TimelineView', () => {
+@@ -1087,4 +1090,511 @@ describe('TimelineView', () => {
        fireEvent.pointerUp(window, { clientX: 100 });
      }
    });
@@ -347,6 +347,220 @@ index 34b824b54..894a2a683 100644
 +
 +      const trackRowBlock = /\.timeline-track-row\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
 +      expect(trackRowBlock).toContain('background: transparent;');
++    });
++
++    it('covers single-day range bar, milestone arrow, resize fallback, scrollLeft fallback, and issue.links BLOCKED_BY target clamping', async () => {
++      const mockFetch = vi.fn().mockResolvedValue({
++        ok: true,
++        status: 200,
++        json: () => Promise.resolve({ id: 'i-unsched', key: 'KAN-UN' }),
++      });
++      globalThis.fetch = mockFetch;
++
++      const branchIssues: TimelineIssueItem[] = [
++        {
++          id: 'i-single',
++          key: 'KAN-SD-BAR',
++          summary: 'Single day range bar',
++          state: { id: 's1', name: 'In Progress', group: 'started' },
++          priority: { slug: 'medium', label: 'Medium' },
++          start_date: '2026-11-05',
++          due_date: '2026-11-05',
++        },
++        {
++          id: 'i-clamped-target',
++          key: 'KAN-CL-TGT',
++          summary: 'Left-clamped blocked target',
++          state: { id: 's1', name: 'Todo', group: 'unstarted' },
++          priority: { slug: 'high', label: 'High' },
++          start_date: '2026-10-29',
++          due_date: '2026-11-06',
++          links: [
++            {
++              target_key: 'KAN-SD-BAR',
++              link_type: 'BLOCKED_BY',
++              link_state: 'ACTIVE',
++            },
++            {
++              target_key: 'KAN-MS-SRC',
++              link_type: 'BLOCKED_BY',
++              link_state: 'ACTIVE',
++            },
++            {
++              link_type: 'BLOCKED_BY',
++              link_state: 'ACTIVE',
++            },
++          ],
++        },
++        {
++          id: 'i-ms-src',
++          key: 'KAN-MS-SRC',
++          summary: 'Milestone source',
++          state: { id: 's1', name: 'Todo', group: 'unstarted' },
++          priority: { slug: 'low', label: 'Low' },
++          start_date: null,
++          due_date: '2026-11-10',
++        },
++        {
++          id: 'i-unsched',
++          key: 'KAN-UN',
++          summary: 'Unscheduled keyboard target',
++          state: { id: 's0', name: 'Backlog', group: 'backlog' },
++          priority: { slug: 'low', label: 'Low' },
++          start_date: null,
++          due_date: null,
++        },
++      ];
++
++      const originalRO = globalThis.ResizeObserver;
++      const originalClientWidth = Object.getOwnPropertyDescriptor(
++        HTMLElement.prototype,
++        'clientWidth'
++      );
++      let mockWrapperWidth = 720;
++      Object.defineProperty(globalThis, 'ResizeObserver', {
++        value: undefined,
++        configurable: true,
++        writable: true,
++      });
++      Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
++        configurable: true,
++        get() {
++          if ((this as HTMLElement).classList.contains('timeline-right-canvas-wrapper')) {
++            return mockWrapperWidth;
++          }
++          return 0;
++        },
++      });
++
++      const onOpenPeek = vi.fn();
++      try {
++        const { container, unmount } = render(
++          <TimelineView
++            issues={branchIssues}
++            projectKey="KAN"
++            initialZoom="week"
++            initialStartDate="2026-11-01"
++            today="2026-11-12"
++            onOpenPeek={onOpenPeek}
++          />
++        );
++
++        // 1. Single-day range bar (!isSingleDate with start === due)
++        const singleBar = screen.getByTestId('timeline-bar-KAN-SD-BAR');
++        expect(singleBar.classList.contains('timeline-bar--single-day')).toBe(true);
++        expect(singleBar.style.width).toBe('120px');
++
++        // 2. Window resize fallback when ResizeObserver is undefined
++        expect(container.querySelectorAll('.timeline-scale-cell').length).toBe(20);
++        mockWrapperWidth = 900;
++        act(() => {
++          window.dispatchEvent(new Event('resize'));
++        });
++        expect(container.querySelectorAll('.timeline-scale-cell').length).toBe(25);
++
++        // 3. issue.links BLOCKED_BY + left-clamped target + milestone source arrows
++        expect(
++          container.querySelector('path[data-source-key="KAN-SD-BAR"][data-target-key="KAN-CL-TGT"]')
++        ).not.toBeNull();
++        expect(
++          container.querySelector('path[data-source-key="KAN-MS-SRC"][data-target-key="KAN-CL-TGT"]')
++        ).not.toBeNull();
++
++        // 4. handleScrollToToday scrollLeft fallback when wrapper.scrollTo is undefined
++        const wrapper = container.querySelector<HTMLElement>('.timeline-right-canvas-wrapper');
++        expect(wrapper).not.toBeNull();
++        if (wrapper) {
++          Object.defineProperty(wrapper, 'scrollTo', {
++            value: undefined,
++            configurable: true,
++          });
++          fireEvent.click(screen.getByRole('button', { name: 'Today' }));
++          expect(wrapper.scrollLeft).toBeGreaterThan(0);
++        }
++
++        // 5. Left-row ArrowDown, ArrowUp, Enter, and edge boundaries
++        const row0 = screen.getByTestId('timeline-left-row-KAN-SD-BAR');
++        const row1 = screen.getByTestId('timeline-left-row-KAN-CL-TGT');
++        const row3 = screen.getByTestId('timeline-left-row-KAN-UN');
++        row0.focus();
++        fireEvent.keyDown(row0, { key: 'ArrowUp' });
++        fireEvent.keyDown(row0, { key: 'ArrowDown' });
++        expect(document.activeElement).toBe(row1);
++        fireEvent.keyDown(row1, { key: 'ArrowUp' });
++        expect(document.activeElement).toBe(row0);
++        fireEvent.keyDown(row0, { key: 'Enter' });
++        expect(onOpenPeek).toHaveBeenCalledWith('KAN-SD-BAR');
++        fireEvent.keyDown(row0, { key: 'Tab' });
++        fireEvent.keyDown(row3, { key: 'ArrowDown' });
++
++        // 6. Track-row keyboard Enter / Space on unscheduled row, ignored key, and scheduled early-return
++        const schedTrack = screen.getByTestId('timeline-track-row-KAN-SD-BAR');
++        fireEvent.keyDown(schedTrack, { key: 'Enter' });
++        expect(mockFetch).not.toHaveBeenCalled();
++
++        const unschedTrack = screen.getByTestId('timeline-track-row-KAN-UN');
++        fireEvent.keyDown(unschedTrack, { key: 'a' });
++        expect(mockFetch).not.toHaveBeenCalled();
++
++        await act(async () => {
++          fireEvent.keyDown(unschedTrack, { key: 'Enter' });
++          await Promise.resolve();
++        });
++        expect(mockFetch).toHaveBeenCalledTimes(1);
++
++        await act(async () => {
++          fireEvent.keyDown(unschedTrack, { key: ' ' });
++          await Promise.resolve();
++        });
++        // Row was optimistically scheduled on Enter, so Space hits early-return when start_date/due_date set
++        unmount();
++
++        // Also test Space directly on a fresh unscheduled row + anchor click without onOpenPeek
++        const { unmount: unmount2 } = render(
++          <TimelineView
++            issues={[
++              {
++                id: 'i-space',
++                key: 'KAN-SP',
++                summary: 'Space schedule item',
++                state: { id: 's0', name: 'Backlog', group: 'backlog' },
++                priority: { slug: 'low', label: 'Low' },
++                start_date: null,
++                due_date: null,
++              },
++            ]}
++            projectKey="KAN"
++            initialZoom="week"
++            initialStartDate="2026-11-01"
++            today="2026-11-12"
++          />
++        );
++        const spaceAnchor = screen.getByText('KAN-SP');
++        const preventNav = (ev: Event): void => { ev.preventDefault(); };
++        window.addEventListener('click', preventNav, { once: true });
++        fireEvent.click(spaceAnchor, { button: 0 });
++        window.removeEventListener('click', preventNav);
++        const spaceRow = screen.getByTestId('timeline-left-row-KAN-SP');
++        fireEvent.click(spaceRow);
++        fireEvent.keyDown(spaceRow, { key: 'Enter' });
++
++        const spaceTrack = screen.getByTestId('timeline-track-row-KAN-SP');
++        await act(async () => {
++          fireEvent.keyDown(spaceTrack, { key: ' ' });
++          await Promise.resolve();
++        });
++        expect(mockFetch).toHaveBeenCalledWith(
++          '/api/v1/issues/KAN-SP',
++          expect.objectContaining({ method: 'PATCH' })
++        );
++        unmount2();
++      } finally {
++        globalThis.ResizeObserver = originalRO;
++        if (originalClientWidth) {
++          Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth);
++        }
++      }
 +    });
 +  });
  });
