@@ -96,6 +96,7 @@ def _normalize_summary(raw: str) -> str:
             detail="Summary must be between 1 and 500 characters",
             field="summary",
         )
+    enforce_secret_push_protection(cleaned, field="summary")
     return cleaned
 
 
@@ -132,6 +133,7 @@ def _normalize_description(raw: str) -> str:
             title="Description Too Large",
             detail="Description exceeds 1,048,576 bytes",
         )
+    enforce_secret_push_protection(normalized, field="description_markdown")
     return normalized
 
 
@@ -396,6 +398,7 @@ def _validate_resolved_node_assignees(
                     title="Invalid Free Text",
                     detail=msg_ft,
                 )
+            enforce_secret_push_protection(ft_clean, field="assignees")
             resolved_free_text.append(ft_clean)
 
     if len(resolved_free_text) > MAX_FREE_TEXT_ASSIGNEES:
@@ -455,9 +458,6 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
         )
 
     all_nodes = _traverse_all_nodes(tree)
-    for node in all_nodes:
-        enforce_secret_push_protection(node.summary, field="summary")
-        enforce_secret_push_protection(node.description_markdown, field="description_markdown")
 
     # 1. Modules validation
     if not project.modules_enabled:

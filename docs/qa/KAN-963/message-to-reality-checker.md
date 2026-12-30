@@ -1,0 +1,35 @@
+# KAN-963 Verification Packet: Enforce Secret Push-Protection on Workpads and Close push_protection/scrubber Evasions
+
+**Ticket:** KAN-963 (`[SEC-PROV-001] Enforce Secret Push-Protection on Workpads and Close push_protection/scrubber Evasions`)
+**Branch:** `feat/KAN-963`
+**Scope:** Non-UI backend security hardening across `kanban/issues/workpad_service.py`, `kanban/issues/tree_service.py`, `kanban/security/push_protection.py`, and `kanban/security/scrubber.py`, plus 3 new test suites (`test_push_protection_hardening.py`, `test_scrubber_hardening.py`, `test_workpad_push_protection.py`) and 1 stale assertion update in `kanban/tests/security/test_codeql_remediation_parsers_and_ops.py`.
+**Protected Instance Note:** Zero destructive probes, configuration changes, or requests were sent to `k.hackedyour.info` or `192.168.1.101`. All tests executed locally against hermetic unit fixtures, mock sessions, and the local tmpfs PostgreSQL test instance (`/tmp/kb-pgsock`) under non-superuser `kanban_app` `FORCE RLS`.
+
+## Turn-1 Primary Source Files
+
+| File | Lines | Purpose |
+| --- | --- | --- |
+| `kanban/issues/workpad_service.py` | `L127-L143` | Maps `CONTENT_TOO_LARGE` to `WORKPAD_PAYLOAD_TOO_LARGE` and invokes `enforce_secret_push_protection(normalized, field="body_markdown")` before DB lock, attachment binding, or persistence |
+| `kanban/issues/tree_service.py` | `L98-L100, L135-L137, L400-L402` | Enforces `enforce_secret_push_protection` after normalization on `summary`, `description_markdown`, and free-text `assignees` (premature raw check removed) |
+| `kanban/security/push_protection.py` | `L259-L269, L300-L350, L361-L426, L470-L481` | Synced `mask_fingerprint` prefixes (`shr_`, `kb_agt_eph_`, `kb_agt_val_`, `kb_adm_`, `kb_doc_`, `kb_setup_`, `kb_rnr_enroll_`), tightened slash/kebab/snake path guards without blanket `.islower()`/`.isupper()`, Rule 13/14 non-slash exemption + prefixed UUID exemption, single-line `kb-allow-secret` restriction |
+| `kanban/security/scrubber.py` | `L93-L169, L574-L598, L1158-L1192` | O(N) `_scan_connection_uris` handling `#`/`/`/unencoded-`@` passwords and query boundaries, linear possessive `_RE_BASIC_AUTH`/`_RE_COOKIE_HEADER`/`_RE_COOKIE_KV`, and `_scrub_recursive` with fail-closed `max_depth` (`[REDACTED:MAX_DEPTH_EXCEEDED]`) and active-ancestor `seen` cycle tracking (`[REDACTED:CYCLE]`) |
+| `docs/qa/KAN-963/unit-test-results.txt` | `L1-L21` | Full raw un-traced `-W error` pytest output (`179 passed in 12.94s`, `PYTEST_UNTRACED_EXIT=0`) and branch coverage table (`workpad_service.py` 100%, `push_protection.py` 98%, `tree_service.py` 97%, `scrubber.py` 97%, TOTAL 97%, `COVERAGE_EXIT=0`) |
+| `docs/qa/KAN-963/build-check.txt` | `L1-L44` | Full raw `ruff check .`, `ruff format --check .`, `mypy` (8 files), `lint-imports`, `scripts.check_no_dashes --all`, and `scripts/ci/secret_scan_gate.py --full-history` (all `EXIT=0`) |
+| `docs/qa/KAN-963/ui-specialist-review.md` | `L1-L1` | `N/A - Non-UI Ticket` |
+
+Total Turn-1 Primary Source Lines: 369 (within 400-line Turn-1 budget).
+
+## Additional Proof Artifacts
+
+- `kanban/tests/security/test_push_protection_hardening.py`: tests all 16 evasion char classes (ZWSP/ZWNJ/ZWJ/WJ/BOM, BiDi, C1, Plane-14 tag, 7-bit/8-bit ANSI CSI/OSC, lone surrogate) with original-text offset mapping, synced rules (`shr_*`, Basic Auth with prose guards, Cookie/Set-Cookie/KV, signed URLs incl. 64-hex AWS SigV4, prefixed env assignments), synced `mask_fingerprint` prefixes, Rule 13/14 slash non-exemption, lower/upper+digit path tokens vs benign repo/QA paths/UUIDs/SHAs/`att_<uuid>`, `[REDACTED:` bypass prevention, single-line `kb-allow-secret` restriction, and 2k (`<=1.0ms` median) / 100 KiB (`<50ms`) ReDoS SLAs.
+- `kanban/tests/security/test_scrubber_hardening.py`: tests evasion stripping in both `outbound_secret_scrubber` and `scrub_transcript_text` (preserving non-secret CRLF byte-for-byte in outbound), synced rules + idempotence, `[REDACTED:` bypass rejection, `max_depth` fail-closed behavior (`max_depth=0`, nested dicts/lists/image dicts), cycle detection (`[REDACTED:CYCLE]`), shared non-cyclic DAG scrubbing, `contains_lone_surrogates` cycle/depth safety, and 2k/100 KiB ReDoS SLAs.
+- `kanban/tests/issues/test_workpad_push_protection.py`: tests post-normalization push protection on `put_issue_workpad` (create, update, fenced code blocks, HTML entities, ZWSP splits, `shr_*`, slash-containing `DB_PASSWORD`, `CONTENT_TOO_LARGE` mapping, `get_issue_workpad` explicit `principal_id`, CAS rev mismatch) and `tree_service.py` normalizers (`_normalize_summary`, `_normalize_description`, `_validate_resolved_node_assignees`).
+- `kanban/tests/security/test_codeql_remediation_parsers_and_ops.py`: updated 1 stale assertion (`L163-L165`) in `test_scrubber_aws_key_and_ansi_linear_time` where pre-KAN-963 `scrub_transcript_text` previously left raw C0 `0x1B` bytes intact on malformed `\x1b[0`; now asserts `"\x1b" not in cleaned_csi` and `cleaned_csi == "[0" * 15_000`.
+- Full commit-scoped diff: `docs/qa/KAN-963/git-diff.patch` (`git diff -U1 $(git merge-base main HEAD)..HEAD -- . ':!docs/qa'`).
+
+## Security Invariants Summary
+
+1. **Post-Normalization Push Protection:** `put_issue_workpad` and `tree_service.py` (`_normalize_summary`, `_normalize_description`, `_validate_resolved_node_assignees`) execute `enforce_secret_push_protection` strictly after normalization so HTML entities, tags, fenced code blocks, and invisible characters cannot conceal credentials. `workpad_service.py` maps `CONTENT_TOO_LARGE` to `WORKPAD_PAYLOAD_TOO_LARGE`.
+2. **Pre-Scan Evasion Stripping & Rule/Prefix Sync:** Both `scrubber.py` and `push_protection.py` reuse `kanban/content/unicode_guard.py` helpers alongside O(N) 7-bit/8-bit C1 ANSI CSI/OSC stripping (`\x1b`, `\u009b`, `\u009d`, `\u009c` ST) and map redacted spans back onto original text indices. Rules (`shr_*`, Basic Auth with English prose guard, Cookie/Set-Cookie headers & KV, signed URL secrets with O(N) trailing delimiter peeling, prefixed env assignments) and `mask_fingerprint` prefixes (`shr_`, `kb_agt_eph_`, `kb_agt_val_`, `kb_adm_`, `kb_doc_`, `kb_setup_`, `kb_rnr_enroll_`) are synchronized across both modules.
+3. **Hardened Exemptions, Linear Regexes & Bounded Recursion:** Rule 13 and Rule 14 never exempt `/` characters. Blanket `.islower()`/`.isupper()` exemptions are removed on long slash-split segments while preserving benign repo paths, viewports, `att_<uuid>`, SHA-256 digests, and UUIDs (2/4,886 tracked paths flagged). `kb-allow-secret` is restricted to single-line findings only (`allow_markers=False` default). `_RE_ENV_SECRET`/`_RE_ENV_LINE`, `_scan_connection_uris`, `_RE_SIGNED_URL_SECRET`, and `_RE_COOKIE_HEADER` run in linear time (`<=1.0ms` median on 2k inputs, `<50ms` on 100 KiB adversarial ReDoS inputs). `_scrub_recursive` and `contains_lone_surrogates` enforce fail-closed `max_depth` and active-ancestor `seen` cycle tracking.
+4. **Zero-Secret Hygiene:** All synthetic credentials in tests are constructed dynamically; `scripts/ci/secret_scan_gate.py --full-history` exits `0` with `0` un-allowlisted secrets detected.

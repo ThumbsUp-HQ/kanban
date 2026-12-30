@@ -1,0 +1,21 @@
+=== KAN-963 Test Suite (Un-traced, -W error, real PostgreSQL FORCE RLS) ===
+CMD: PYTHONPATH=. KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock /home/adamoutler/kanban/.venv/bin/pytest -q -W error -p no:cov kanban/tests/security/test_push_protection.py kanban/tests/security/test_push_protection_hardening.py kanban/tests/security/test_secret_push_protection.py kanban/tests/security/test_scrubber.py kanban/tests/security/test_scrubber_hardening.py kanban/tests/security/test_scrubber_entropy.py kanban/tests/security/test_sec_perim_006.py kanban/tests/security/test_importer_push_protection.py kanban/tests/security/test_public_shares_rls_and_scrubbing.py kanban/tests/security/test_codeql_remediation_parsers_and_ops.py kanban/tests/api/test_sec_cntweb_014.py kanban/tests/issues/test_workpad_push_protection.py kanban/tests/issues/test_issue_workpad.py kanban/tests/api/test_issue_trees.py kanban/tests/workflows/test_gate_transcripts.py
+........................................................................ [ 40%]
+........................................................................ [ 80%]
+...................................                                      [100%]
+179 passed in 12.94s
+PYTEST_UNTRACED_EXIT=0
+
+=== KAN-963 Branch Coverage Report (4 modified modules) ===
+........................................................................ [ 50%]
+.......................................................................  [100%]
+143 passed, 4 deselected in 20.45s
+Name                                 Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------------
+kanban/issues/tree_service.py          372     10    152      8    97%   170->exit, 495, 518, 570, 632, 669, 830, 990-992, 995
+kanban/issues/workpad_service.py        70      0     16      0   100%
+kanban/security/push_protection.py     347      5    200      7    98%   317, 320, 329, 413, 422, 745->743, 786->784
+kanban/security/scrubber.py            567     10    258     14    97%   119->121, 129, 135, 147, 241, 397, 638, 713, 782, 791, 838->840, 871->874, 1018, 1135->1146
+--------------------------------------------------------------------------------
+TOTAL                                 1356     25    626     29    97%
+COVERAGE_EXIT=0

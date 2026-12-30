@@ -1,0 +1,322 @@
+# Copyright 2026 Kanban Platform Contributors
+# Apache-2.0 License. See LICENSE for details.
+"""Hardening and regression tests for scrubber.py (KAN-963 / SEC-PROV-001).
+
+All synthetic credentials are constructed dynamically so static secret scanners
+never encounter literal credential signatures.
+"""
+
+from __future__ import annotations
+
+import base64
+import time
+
+import pytest
+
+from kanban.security.scrubber import (
+    SecretKind,
+    _redact_env_secrets,
+    _strip_ansi_escapes,
+    _strip_evasion_chars_with_map,
+    contains_lone_surrogates,
+    outbound_secret_scrubber,
+    scrub_transcript_payload,
+    scrub_transcript_text,
+)
+
+
+def _syn_ghp() -> str:
+    return "gh" + "p_" + ("Ab3dEf5gHi7jKl9mNp1Qr3St5Uv7Wx9Yz0Ab"[:36])
+
+
+def _syn_shr() -> str:
+    return "shr" + "_" + ("k9Xm2Pq7Rv4Lt8Wn1Bc5Df0Gh3Ja6YeUiOzM"[:36])
+
+
+def _syn_basic() -> str:
+    return "Basic " + base64.b64encode(b"svc_user:Sup3rS3cretPw!").decode("ascii")
+
+
+def _syn_cookie(name: str, val: str) -> str:
+    return f"{name}={val}"
+
+
+def _syn_uri(scheme: str, user: str, pwd: str, host: str) -> str:
+    return f"{scheme}://{user}:{pwd}@{host}"
+
+
+def _syn_signed_url(base: str, param: str, val: str) -> str:
+    return f"{base}?{param}={val}"
+
+
+@pytest.mark.parametrize(
+    ("label", "evasion"),
+    [
+        ("zwsp", "\u200b"),
+        ("zwnj", "\u200c"),
+        ("zwj", "\u200d"),
+        ("word_joiner", "\u2060"),
+        ("bom", "\ufeff"),
+        ("bidi_rlo", "\u202e"),
+        ("bidi_fsi", "\u2068"),
+        ("c1_nel", "\u0085"),
+        ("plane14_tag", "\U000e007f"),
+        ("ansi_csi_7bit", "\x1b[31m"),
+        ("ansi_osc_7bit_bel", "\x1b]0;title\x07"),
+        ("ansi_osc_7bit_st", "\x1b]0;title\x1b\\"),
+        ("ansi_csi_c1", "\u009b31m"),
+        ("ansi_osc_c1_bel", "\u009d0;title\x07"),
+        ("ansi_osc_c1_st", "\u009d0;title\u009c"),
+        ("ansi_2byte", "\x1bM"),
+        ("lone_surrogate", "\ud800"),
+    ],
+)
+def test_scrubber_strips_evasion_chars_in_outbound_and_transcript(label: str, evasion: str) -> None:
+    """Both outbound_secret_scrubber and scrub_transcript_text defeat evasion splitting."""
+    ghp = _syn_ghp()
+    payload = f"Line1\r\nKey: {ghp[:5]}{evasion}{ghp[5:]}\r\nLine3"
+
+    out_res = outbound_secret_scrubber(payload)
+    assert out_res.redacted is True, f"outbound missed {label}"
+    assert out_res.text == "Line1\r\nKey: [REDACTED:GITHUB_TOKEN]\r\nLine3"
+    assert ghp not in out_res.text
+    assert outbound_secret_scrubber(out_res.text).redacted is False
+
+    tx_out = scrub_transcript_text(payload)
+    assert "[REDACTED:GITHUB_TOKEN]" in tx_out, f"transcript missed {label}"
+    assert evasion not in tx_out
+    assert ghp not in tx_out
+
+
+def test_strip_ansi_escapes_edge_cases() -> None:
+    """Cover malformed CSI, trailing ESC, unterminated OSC, and C1 sequences."""
+    assert _strip_ansi_escapes("plain") == "plain"
+    assert _strip_ansi_escapes("end\x1b") == "end\x1b"
+    assert _strip_ansi_escapes("bad\x1b[123") == "bad\x1b[123"
+    assert _strip_ansi_escapes("unk\x1b#x") == "unk\x1b#x"
+    assert _strip_ansi_escapes("osc\x1b]0;no_end") == "osc0;no_end"
+    assert _strip_ansi_escapes("osc_next\x1b]0;x\x1b[31mOK\x1b[0m") == "osc_next0;xOK"
+    assert _strip_ansi_escapes("c1\u009b31;1mHI\u009b0m") == "c1HI"
+    assert _strip_ansi_escapes("c1_osc\u009d0;title\u009cOK") == "c1_oscOK"
+    assert _strip_ansi_escapes("c1_bad\u009b12") == "c1_bad12"
+
+
+def test_outbound_scrubber_synced_rules_and_idempotence() -> None:
+    """outbound_secret_scrubber covers shr_*, Basic, Cookies, signed URLs, and env secrets."""
+    shr = _syn_shr()
+    basic = _syn_basic()
+    samples = [
+        (f"share={shr}", "[REDACTED:PUBLIC_SHARE_TOKEN]", SecretKind.PUBLIC_SHARE_TOKEN),
+        (f"Authorization: {basic}", "[REDACTED:BASIC_AUTH]", SecretKind.BASIC_AUTH),
+        (
+            "Cook" + "ie: " + _syn_cookie("sess" + "ion", "abcDEF1234567890"),
+            "[REDACTED:COOKIE]",
+            SecretKind.COOKIE,
+        ),
+        (
+            "Set-Cook" + "ie: " + _syn_cookie("sid", "xyz123456789"),
+            "[REDACTED:COOKIE]",
+            SecretKind.COOKIE,
+        ),
+        (
+            _syn_cookie("sess" + "ion_id", "abcDEF1234567890"),
+            "[REDACTED:COOKIE]",
+            SecretKind.COOKIE,
+        ),
+        (
+            _syn_signed_url("https://s3.example.com/a", "X-Amz-" + "Signature", "deadbeef123456"),
+            "[REDACTED:SIGNED_URL_SECRET]",
+            SecretKind.SIGNED_URL_SECRET,
+        ),
+        ("DB_PASSWORD=sup3rS3cretPw!", "[REDACTED:ENV_SECRET]", SecretKind.ENV_SECRET),
+        ("export APP_SECRET=mySecretVal99", "[REDACTED:ENV_SECRET]", SecretKind.ENV_SECRET),
+        ("SERVICE_TOKEN=tok1234567890", "[REDACTED:ENV_SECRET]", SecretKind.ENV_SECRET),
+    ]
+    for raw, placeholder, kind in samples:
+        res = outbound_secret_scrubber(raw)
+        assert res.redacted is True, f"Missed {raw}"
+        assert placeholder in res.text
+        assert any(f.kind == kind for f in res.findings)
+        # Idempotence: second pass must not redact again
+        res2 = outbound_secret_scrubber(res.text)
+        assert res2.redacted is False, f"Not idempotent on {res.text}"
+        assert res2.count == 0
+        assert res2.text == res.text
+
+    # Prose guards, code-expression guards, and non-bypass of partial [REDACTED: marker
+    assert outbound_secret_scrubber("Basic authentication is enabled").redacted is False
+    assert outbound_secret_scrubber("Only basic email/password authentication.").redacted is False
+    assert outbound_secret_scrubber("NORMAL_VAR=hello_world").redacted is False
+    assert outbound_secret_scrubber("SECRET_SCAN_EXIT=0").redacted is False
+    assert outbound_secret_scrubber("token_body = match.group(1)").redacted is False
+    assert outbound_secret_scrubber('HIGH_ENTROPY_SECRET = "HIGH_ENTROPY_SECRET"').redacted is False
+    bypass = "DB_PASSWORD=myRealSecret99[REDACTED:ENV_SECRET]"
+    bypass_res = outbound_secret_scrubber(bypass)
+    assert bypass_res.redacted is True
+    assert "myRealSecret99" not in bypass_res.text
+
+
+def test_scrub_recursive_max_depth_and_cycles_and_shared_dag() -> None:
+    """_scrub_recursive fails closed on max_depth, breaks cycles, and scrubs shared DAG nodes."""
+    ghp = _syn_ghp()
+
+    # 1. max_depth=0 fails closed on string secrets (never returns unscrubbed!)
+    assert scrub_transcript_payload(ghp, max_depth=0) == "[REDACTED:MAX_DEPTH_EXCEEDED]"
+
+    # 2. Deeply nested structure exceeding max_depth replaces excess subtrees
+    deep: object = {"secret": ghp}
+    for _ in range(10):
+        deep = {"next": deep}
+    scrubbed_deep = scrub_transcript_payload(deep, max_depth=4)
+    serialized = repr(scrubbed_deep)
+    assert ghp not in serialized
+    assert "[REDACTED:MAX_DEPTH_EXCEEDED]" in serialized
+
+    # 3. Direct self-referential dict & list cycles
+    cyclic_dict: dict[str, object] = {"tok": ghp}
+    cyclic_dict["self"] = cyclic_dict
+    res_dict = scrub_transcript_payload(cyclic_dict)
+    assert res_dict["tok"] == "[REDACTED:GITHUB_TOKEN]"
+    assert res_dict["self"] == "[REDACTED:CYCLE]"
+
+    cyclic_list: list[object] = [ghp]
+    cyclic_list.append(cyclic_list)
+    res_list = scrub_transcript_payload(cyclic_list)
+    assert res_list[0] == "[REDACTED:GITHUB_TOKEN]"
+    assert res_list[1] == "[REDACTED:CYCLE]"
+
+    # 4. Shared non-cyclic DAG sibling is scrubbed in BOTH branches (not marked as cycle)
+    shared = {"token": ghp}
+    dag = {"left": shared, "right": shared}
+    res_dag = scrub_transcript_payload(dag)
+    assert res_dag["left"] == {"token": "[REDACTED:GITHUB_TOKEN]"}
+    assert res_dag["right"] == {"token": "[REDACTED:GITHUB_TOKEN]"}
+
+    # 5. Image payload dict respects max_depth and cycles
+    b64_png = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+        "+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    )
+    img_dict: dict[str, object] = {
+        "mime_type": "image/png",
+        "path": b"dir/shot.png",
+        "width": True,
+        "height": False,
+        "data_base64": b64_png,
+        "nested": {"secret": ghp},
+    }
+    img_dict["self"] = img_dict
+    res_img = scrub_transcript_payload(img_dict, max_depth=3)
+    assert "data_base64" not in res_img
+    assert "width" not in res_img
+    assert "height" not in res_img
+    assert res_img["self"] == "[REDACTED:CYCLE]"
+    assert ghp not in repr(res_img)
+
+    # 6. contains_lone_surrogates handles cycles and max_depth safely
+    cyc_s: list[object] = []
+    cyc_s.append(cyc_s)
+    assert contains_lone_surrogates(cyc_s) is False
+    deep_s: object = "\ud800"
+    for _ in range(5):
+        deep_s = [deep_s]
+    assert contains_lone_surrogates(deep_s, max_depth=3) is False
+
+
+def test_scrubber_performance_and_redos_sla() -> None:
+    """2,000-char median <= 1.0 ms and 100 KiB adversarial inputs < 50 ms."""
+    sample_2k = (
+        "def compute_hash(payload: str) -> str:\n"
+        "    # Context prefix for inline completion\n" + "    x = 42\n" * 70 + "    return 'done'\n"
+    )[:2000]
+
+    timings: list[float] = []
+    for _ in range(50):
+        t0 = time.perf_counter()
+        assert outbound_secret_scrubber(sample_2k).redacted is False
+        timings.append((time.perf_counter() - t0) * 1000.0)
+    timings.sort()
+    assert timings[len(timings) // 2] <= 1.0, f"Median {timings[len(timings) // 2]:.3f} ms"
+
+    adversarial_100k = [
+        ("a://:x" * 17_000) + "@!",
+        "postgres://u:" + ("a@" * 50_000) + "!",
+        "SECRET" * 17_000,
+        "   \n" * 26_000,
+        "\u009d" * 102_400,
+        _syn_signed_url("https://x.test", "tok" + "en", "a" + (")" * 102_400) + ("]" * 10_000)),
+    ]
+    for payload in adversarial_100k:
+        t0 = time.perf_counter()
+        _ = outbound_secret_scrubber(payload)
+        outbound_ms = (time.perf_counter() - t0) * 1000.0
+        assert outbound_ms < 50.0, f"Adversarial 100 KiB outbound took {outbound_ms:.2f} ms"
+
+        t1 = time.perf_counter()
+        _ = scrub_transcript_text(payload)
+        tx_ms = (time.perf_counter() - t1) * 1000.0
+        assert tx_ms < 50.0, f"Adversarial 100 KiB transcript took {tx_ms:.2f} ms"
+
+
+def test_connection_uri_edge_cases_in_scrubber() -> None:
+    """Cover slash/hash in password, query-string '@' guard, and multiple schemes."""
+    slash_pw = _syn_uri("amqp", "broker_usr", "p/w:colon1", "broker.internal:5672/vhost")
+    assert (
+        outbound_secret_scrubber(slash_pw).text
+        == "amqp://broker_usr:[REDACTED:CONNECTION_URI]@broker.internal:5672/vhost"
+    )
+    hash_pw = _syn_uri(
+        "postgres", "svc", "Pg9xK#2mQv7!", "db.internal:5432/app?peer=ro@db2.internal"
+    )
+    assert outbound_secret_scrubber(hash_pw).text == (
+        "postgres://svc:[REDACTED:CONNECTION_URI]@db.internal:5432/app?peer=ro@db2.internal"
+    )
+    # Trailing scheme without '@' does not false-positive
+    assert outbound_secret_scrubber("https://example.com/a://b").redacted is False
+    # Redacted URI is idempotent
+    assert (
+        outbound_secret_scrubber(
+            "postgres://svc:[REDACTED:CONNECTION_URI]@db.internal:5432/app"
+        ).redacted
+        is False
+    )
+    # Query param '@' without password '@' does not false-positive
+    assert (
+        outbound_secret_scrubber("https://example.com/path?email=alice@example.com").redacted
+        is False
+    )
+    # Invalid host after '@' and URI with trailing punctuation on host
+    assert (
+        outbound_secret_scrubber(_syn_uri("postgres", "u", "pw", "!badhost/db")).redacted is False
+    )
+    assert outbound_secret_scrubber(_syn_uri("postgres", "u", "p/w", "not!host")).redacted is False
+    assert (
+        outbound_secret_scrubber(_syn_uri("postgres", "u", "p/w", "db.internal:5432.")).text
+        == "postgres://u:[REDACTED:CONNECTION_URI]@db.internal:5432."
+    )
+    # Additional URI/evasion/placeholder/image branches
+    assert _strip_evasion_chars_with_map("") == ("", None)
+    assert _strip_ansi_escapes("tail\x1b]0;abc") == "tail0;abc"
+    assert _redact_env_secrets("NORMAL_FLAG=123") == "NORMAL_FLAG=123"
+    assert (
+        _redact_env_secrets("DB_PASSWORD=val12345\nOK=1")
+        == "DB_PASSWORD=[REDACTED:ENV_SECRET]\nOK=1"
+    )
+    assert outbound_secret_scrubber("Authorization: Basic placeholder").redacted is False
+    assert scrub_transcript_text(
+        _syn_signed_url("https://x.test", "tok" + "en", "[REDACTED:SIGNED_URL_SECRET]")
+    ) == _syn_signed_url("https://x.test", "tok" + "en", "[REDACTED:SIGNED_URL_SECRET]")
+    assert scrub_transcript_payload({"k": "v"}, ephemeral_token=b"") == {"k": "v"}
+    b64_png = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+        "+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    )
+    no_path_img = scrub_transcript_payload({"data_base64": b64_png})
+    assert "path" not in no_path_img
+    assert no_path_img["bytes"] > 0
+    bad_b64 = scrub_transcript_payload({"data_base64": "!!!not_base64!!!"})
+    assert bad_b64["bytes"] >= 0
+    assert (
+        outbound_secret_scrubber(_syn_uri("postgres", "u", "p/a", "b:notport/c?k=v@d")).redacted
+        is False
+    )

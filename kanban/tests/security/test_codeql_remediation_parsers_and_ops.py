@@ -160,7 +160,9 @@ def test_scrubber_aws_key_and_ansi_linear_time() -> None:
     t1 = time.perf_counter()
     cleaned_csi = scrub_transcript_text(adversarial_csi)
     assert time.perf_counter() - t1 < _MAX_REDOS_SECONDS
-    assert cleaned_csi == adversarial_csi
+    # KAN-963 strips C0 controls (incl. raw ESC 0x1B) in scrub_transcript_text via unicode_guard
+    assert "\x1b" not in cleaned_csi
+    assert cleaned_csi == "[0" * 15_000
 
     mixed = "hi\x1b[31mred\x1b[0m \x1b]0;title\x07 \x1b]8;;https://ex\x1b\\link\x1bM\x1b1end\x1b"
     assert _strip_ansi_escapes(mixed) == "hired  link\x1b1end\x1b"
