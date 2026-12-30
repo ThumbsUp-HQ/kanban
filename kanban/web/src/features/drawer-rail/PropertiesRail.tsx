@@ -33,6 +33,14 @@ import { useProjectRouteContext } from '../../app/ProjectRouteContext';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import './PropertiesRail.css';
 
+export function runIfAllowed<T>(
+  allowed: boolean,
+  fn: () => Promise<T>,
+): Promise<T | undefined> {
+  if (!allowed) return Promise.resolve(undefined);
+  return fn();
+}
+
 export interface PropertiesRailProps {
   issue: IssueDetail;
   projectMetadata?: ProjectMetadata | undefined;
@@ -67,18 +75,26 @@ export function PropertiesRail({
     rawProject && rawProject !== 'undefined'
       ? rawProject
       : (currentIssue.key.includes('-') ? (currentIssue.key.split('-')[0] ?? '') : '');
-  const capabilities = currentIssue.capabilities ?? ['EDIT', 'TRANSITION'];
-  const canEdit = capabilities.includes('EDIT') || capabilities.includes('ADMIN');
-  const canTransition = hasIssuePermission(currentIssue, 'issue:transition') || canModifyIssueField(currentIssue, 'state');
+  const capabilities = Array.isArray(currentIssue.capabilities) ? currentIssue.capabilities : [];
+  const normalizedIssue = { ...currentIssue, capabilities };
+  const canTransition = Array.isArray(normalizedIssue.issue_permissions)
+    ? hasIssuePermission(normalizedIssue, 'issue:transition')
+    : hasIssuePermission(normalizedIssue, 'issue:transition') ||
+      canModifyIssueField(normalizedIssue, 'state');
   const isAdmin = capabilities.includes('ADMIN');
-  const canEditPriority = canModifyIssueField(currentIssue, 'priority');
-  const canEditAssignees = canModifyIssueField(currentIssue, 'assignees');
-  const canEditDatesCycles = canModifyIssueField(currentIssue, 'dates') || canModifyIssueField(currentIssue, 'cycle_id') || canModifyIssueField(currentIssue, 'modules') || canEdit;
-  const canEditParentLabels = canModifyIssueField(currentIssue, 'parent_id') || canModifyIssueField(currentIssue, 'label_ids') || canEdit;
+  const canEditPriority = canModifyIssueField(normalizedIssue, 'priority');
+  const canEditAssignees = canModifyIssueField(normalizedIssue, 'assignees');
+  const canEditDatesCycles =
+    canModifyIssueField(normalizedIssue, 'dates') ||
+    canModifyIssueField(normalizedIssue, 'cycle_id') ||
+    canModifyIssueField(normalizedIssue, 'modules');
+  const canEditParentLabels =
+    canModifyIssueField(normalizedIssue, 'parent_id') ||
+    canModifyIssueField(normalizedIssue, 'label_ids');
   const isIssueEditLocked =
     Boolean(currentIssue.archived_at) || Boolean(currentIssue.pending_gate);
   const canEditCustomFields =
-    canModifyIssueField(currentIssue, 'custom_fields') && canEdit && !isIssueEditLocked;
+    canModifyIssueField(normalizedIssue, 'custom_fields') && !isIssueEditLocked;
 
   const routeCtx = useProjectRouteContext();
   const modulesEnabled =
@@ -197,6 +213,7 @@ export function PropertiesRail({
     workflowStates.length > 0 ? workflowStates : metadata?.states;
 
   const handleStateChange = async (stateId: string): Promise<void> => {
+    if (!canTransition) return;
     const selectedState = effectiveStates?.find((s) => s.id === stateId);
     updateLocalIssue({
       state: selectedState
@@ -217,6 +234,7 @@ export function PropertiesRail({
   };
 
   const handlePriorityChange = async (prioritySlug: string): Promise<void> => {
+    if (!canEditPriority) return;
     const found = priorities.find((p) => p.slug === prioritySlug);
     updateLocalIssue({
       priority: {
@@ -234,25 +252,31 @@ export function PropertiesRail({
   };
 
   const handleAddAssignee = async (payload: { principal?: string; free_text?: string }): Promise<void> => {
-    const res = await addAssignee(currentIssue.key, payload);
-    const existing: AssigneeItem[] = currentIssue.assignees as AssigneeItem[];
-    updateLocalIssue({ assignees: [...existing, res] });
+    await runIfAllowed(canEditAssignees, async () => {
+      const res = await addAssignee(currentIssue.key, payload);
+      const existing: AssigneeItem[] = currentIssue.assignees as AssigneeItem[];
+      updateLocalIssue({ assignees: [...existing, res] });
+    });
   };
 
   const handleRemoveAssignee = async (assigneeId: string): Promise<void> => {
-    await removeAssignee(currentIssue.key, assigneeId);
-    const existing: AssigneeItem[] = currentIssue.assignees as AssigneeItem[];
-    updateLocalIssue({ assignees: existing.filter((a) => a.id !== assigneeId) });
+    await runIfAllowed(canEditAssignees, async () => {
+      await removeAssignee(currentIssue.key, assigneeId);
+      const existing: AssigneeItem[] = currentIssue.assignees as AssigneeItem[];
+      updateLocalIssue({ assignees: existing.filter((a) => a.id !== assigneeId) });
+    });
   };
 
   const handleOverrideCreator = async (payload: { created_by: string; reason: string }): Promise<void> => {
-    const updated = await overrideCreator(currentIssue.key, payload);
-    updateLocalIssue({
-      provenance: updated.provenance ?? {
-        created_by: { handle: payload.created_by },
-        overridden: true,
-        reason: payload.reason,
-      },
+    await runIfAllowed(isAdmin, async () => {
+      const updated = await overrideCreator(currentIssue.key, payload);
+      updateLocalIssue({
+        provenance: updated.provenance ?? {
+          created_by: { handle: payload.created_by },
+          overridden: true,
+          reason: payload.reason,
+        },
+      });
     });
   };
 
@@ -260,6 +284,7 @@ export function PropertiesRail({
     start_date?: string | null | undefined;
     due_date?: string | null | undefined;
   }): Promise<void> => {
+    if (!canEditDatesCycles) return;
     updateLocalIssue({
       start_date: dates.start_date ?? null,
       due_date: dates.due_date ?? null,
@@ -275,6 +300,7 @@ export function PropertiesRail({
   };
 
   const handleUpdateModules = async (moduleIds: string[]): Promise<void> => {
+    if (!canEditDatesCycles) return;
     const selectedMods = modules.filter((m) => moduleIds.includes(m.id));
     updateLocalIssue({
       module_ids: moduleIds,
@@ -288,6 +314,7 @@ export function PropertiesRail({
   };
 
   const handleUpdateCycle = async (cycleId: string | null): Promise<void> => {
+    if (!canEditDatesCycles) return;
     const foundCycle = cycles.find((c) => c.id === cycleId);
     updateLocalIssue({
       cycle_id: cycleId,
@@ -304,19 +331,28 @@ export function PropertiesRail({
   };
 
   const handleUpdateParent = async (parentKey: string | null): Promise<void> => {
-    updateLocalIssue({
-      parent: parentKey ? { key: parentKey, restricted: false } : null,
+    await runIfAllowed(canEditParentLabels, async () => {
+      updateLocalIssue({
+        parent: parentKey ? { key: parentKey, restricted: false } : null,
+      });
+      await patchIssue(currentIssue.key, { parent: parentKey }, currentIssue.etag);
     });
-    await patchIssue(currentIssue.key, { parent: parentKey }, currentIssue.etag);
   };
 
   const handleUpdateLabels = async (labelIds: string[]): Promise<void> => {
-    updateLocalIssue({ label_ids: labelIds });
-    await patchIssue(currentIssue.key, { label_ids: labelIds }, currentIssue.etag);
+    await runIfAllowed(canEditParentLabels, async () => {
+      updateLocalIssue({ label_ids: labelIds });
+      await patchIssue(currentIssue.key, { label_ids: labelIds }, currentIssue.etag);
+    });
   };
 
   const handleCreateLabel = async (name: string, colorHex = '#3b82f6'): Promise<ProjectLabel> => {
-    const created = await createProjectLabel(projectKey, { name, color_hex: colorHex });
+    const created = await runIfAllowed(canEditParentLabels, () =>
+      createProjectLabel(projectKey, { name, color_hex: colorHex }),
+    );
+    if (!created) {
+      throw new Error('Forbidden: label creation requires edit permission.');
+    }
     setLabels((prev) => [...prev, created]);
     return created;
   };

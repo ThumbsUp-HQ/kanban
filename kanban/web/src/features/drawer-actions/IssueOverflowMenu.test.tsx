@@ -237,7 +237,7 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
     expect(screen.queryByTestId('issue-overflow-menu')).toBeNull();
   });
 
-  it('allows archive when state group is cancelled and handles missing state / capabilities', () => {
+  it('allows archive when state group is cancelled and fails closed when capabilities is missing', () => {
     const cancelledIssue: IssueDetail = {
       ...doneIssue,
       state: { name: 'Canceled', group: 'cancelled' },
@@ -249,7 +249,7 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
     expect(archiveBtn.getAttribute('aria-disabled')).toBe('false');
     unmount();
 
-    // Missing state and capabilities
+    // Missing state and capabilities must fail closed (read-only fullscreen action only)
     const bareIssue: IssueDetail = {
       key: 'KAN-999',
       object_id: '018f0000-0000-7000-8000-000000000999',
@@ -259,7 +259,63 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
     };
     const { unmount: unmountBare } = renderComponent({ issue: bareIssue });
     fireEvent.click(screen.getByTestId('issue-overflow-trigger'));
-    expect(screen.getByTestId('overflow-delete-btn')).toBeDefined();
+    expect(screen.queryByTestId('overflow-make-copy-btn')).toBeNull();
+    expect(screen.queryByTestId('overflow-archive-btn')).toBeNull();
+    expect(screen.queryByTestId('overflow-delete-btn')).toBeNull();
+    expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
     unmountBare();
+  });
+
+  describe('Fail-Closed Capabilities (KAN-925)', () => {
+    it.each([
+      ['VIEWER (VIEW + COMMENT)', ['VIEW', 'COMMENT'] as string[]],
+      ['VIEW only', ['VIEW'] as string[]],
+      ['empty array', [] as string[]],
+      ['undefined', undefined],
+      ['malformed non-array', 'EDIT' as unknown as string[]],
+    ])('omits Make a copy, Archive, and Delete when capabilities is %s', (_label, caps) => {
+      const viewerIssue: IssueDetail = {
+        ...doneIssue,
+        capabilities: caps,
+      };
+      renderComponent({ issue: viewerIssue });
+      fireEvent.click(screen.getByTestId('issue-overflow-trigger'));
+
+      expect(screen.queryByTestId('overflow-make-copy-btn')).toBeNull();
+      expect(screen.queryByTestId('overflow-archive-btn')).toBeNull();
+      expect(screen.queryByTestId('overflow-delete-btn')).toBeNull();
+      expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
+    });
+
+    it('shows Make a copy and enabled Archive on completed issue with VIEW + EDIT but omits Delete', () => {
+      const editorIssue: IssueDetail = {
+        ...doneIssue,
+        capabilities: ['VIEW', 'EDIT'],
+      };
+      renderComponent({ issue: editorIssue });
+      fireEvent.click(screen.getByTestId('issue-overflow-trigger'));
+
+      expect(screen.getByTestId('overflow-make-copy-btn')).toBeDefined();
+      const archiveBtn = screen.getByTestId('overflow-archive-btn');
+      expect(archiveBtn).toBeDefined();
+      expect(archiveBtn.getAttribute('aria-disabled')).toBe('false');
+      expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
+      expect(screen.queryByTestId('overflow-delete-btn')).toBeNull();
+    });
+
+    it('honors granular issue_permissions over legacy capabilities', () => {
+      const copyOnlyIssue: IssueDetail = {
+        ...doneIssue,
+        capabilities: ['VIEW', 'EDIT', 'DELETE'],
+        issue_permissions: ['issue:view', 'issue:copy'],
+      };
+      renderComponent({ issue: copyOnlyIssue });
+      fireEvent.click(screen.getByTestId('issue-overflow-trigger'));
+
+      expect(screen.getByTestId('overflow-make-copy-btn')).toBeDefined();
+      expect(screen.queryByTestId('overflow-archive-btn')).toBeNull();
+      expect(screen.queryByTestId('overflow-delete-btn')).toBeNull();
+      expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
+    });
   });
 });

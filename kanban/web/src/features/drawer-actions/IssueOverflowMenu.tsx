@@ -13,6 +13,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { qk } from '../../api/queryKeys';
 import { announce } from '../../api/RealtimeStatus';
 import type { IssueDetail } from '../drawer/slots';
+import { hasIssuePermission } from '../drawer/permissions';
 import { DeleteBlastRadiusModal } from './DeleteBlastRadiusModal';
 import { MakeCopyDialog } from './MakeCopyDialog';
 import { archiveIssue, unarchiveIssue } from './actionsApi';
@@ -38,11 +39,11 @@ export function IssueOverflowMenu({
   const containerRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const capabilities = (issue.capabilities && Array.isArray(issue.capabilities))
-    ? issue.capabilities
-    : ['VIEW', 'EDIT', 'DELETE'];
-  const canEdit = capabilities.includes('EDIT') || capabilities.includes('ADMIN');
-  const canDelete = capabilities.includes('DELETE') || capabilities.includes('ADMIN');
+  const capabilities = Array.isArray(issue.capabilities) ? issue.capabilities : [];
+  const normalizedIssue = { ...issue, capabilities };
+  const canCopy = hasIssuePermission(normalizedIssue, 'issue:copy');
+  const canArchive = hasIssuePermission(normalizedIssue, 'issue:archive');
+  const canDelete = hasIssuePermission(normalizedIssue, 'issue:delete');
 
   const stateGroup = (issue.state && typeof issue.state.group === 'string')
     ? issue.state.group.toLowerCase()
@@ -117,6 +118,9 @@ export function IssueOverflowMenu({
   });
 
   function handleArchiveClick(): void {
+    if (!canArchive) {
+      return;
+    }
     if (!isArchiveEligible && !isArchived) {
       // Disallowed: 0 network calls
       return;
@@ -148,7 +152,7 @@ export function IssueOverflowMenu({
           data-testid="issue-overflow-menu"
         >
           {/* 1. Make a copy */}
-          {canEdit && (
+          {canCopy && (
             <button
               type="button"
               className="overflow-menu__item"
@@ -186,7 +190,7 @@ export function IssueOverflowMenu({
           </button>
 
           {/* 3. Archive / Unarchive */}
-          {canEdit && (
+          {canArchive && (
             <button
               type="button"
               className="overflow-menu__item"
@@ -231,14 +235,14 @@ export function IssueOverflowMenu({
       {/* Make a Copy Dialog */}
       <MakeCopyDialog
         issue={issue}
-        open={copyDialogOpen}
+        open={canCopy && copyDialogOpen}
         onClose={() => { setCopyDialogOpen(false); }}
       />
 
       {/* Delete Blast Radius Modal */}
       <DeleteBlastRadiusModal
         issue={issue}
-        open={deleteModalOpen}
+        open={canDelete && deleteModalOpen}
         onClose={() => { setDeleteModalOpen(false); }}
       />
     </div>

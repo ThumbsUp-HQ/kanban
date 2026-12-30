@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { PropertiesRail } from './PropertiesRail';
+import { PropertiesRail, runIfAllowed } from './PropertiesRail';
 import type { IssueDetail } from '../drawer/slots';
 import type { ProjectMetadata } from './railApi';
 import * as railApi from './railApi';
@@ -360,7 +360,7 @@ describe('PropertiesRail', () => {
 
     const issueNoCaps: IssueDetail = {
       ...mockIssue,
-      capabilities: undefined,
+      capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
       parent: null,
     };
 
@@ -822,6 +822,181 @@ describe('PropertiesRail', () => {
       fireEvent.keyDown(toggle, { key: ' ' });
       expect(details.hasAttribute('open')).toBe(false);
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    });
+  });
+
+  describe('Fail-Closed Capabilities (KAN-925)', () => {
+    it.each([
+      ['VIEWER (VIEW + COMMENT)', ['VIEW', 'COMMENT'] as string[]],
+      ['VIEW only', ['VIEW'] as string[]],
+      ['empty array', [] as string[]],
+      ['undefined', undefined],
+    ])('disables all rail mutation controls when capabilities is %s', (_label, caps) => {
+      const readonlyIssue: IssueDetail = {
+        ...mockIssue,
+        capabilities: caps,
+        parent: null,
+      };
+      const { container } = render(
+        <PropertiesRail
+          issue={readonlyIssue}
+          projectMetadata={mockMetadata}
+          defaultAdvancedOpen={true}
+        />,
+      );
+
+      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(true);
+      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
+      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(true);
+      expect(screen.getByLabelText<HTMLInputElement>('Due date').disabled).toBe(true);
+      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(true);
+      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(true);
+
+      expect(screen.queryByLabelText('Add assignee')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Remove @maya' })).toBeNull();
+      expect(screen.queryByRole('button', { name: '+ Add Parent' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Add label' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Remove label type:feature' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Change...' })).toBeNull();
+
+      // Zero enabled inputs, selects, or mutation buttons inside the rail
+      const enabledInputs = container.querySelectorAll('input:not([disabled]), select:not([disabled])');
+      expect(enabledInputs.length).toBe(0);
+    });
+
+    it('hides Change and Clear parent controls when VIEWER views an issue with a parent', () => {
+      const viewerWithParent: IssueDetail = {
+        ...mockIssue,
+        capabilities: ['VIEW', 'COMMENT'],
+      };
+      render(<PropertiesRail issue={viewerWithParent} projectMetadata={mockMetadata} />);
+
+      expect(screen.getByText('[KAN-100 Parent Epic]')).toBeDefined();
+      expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
+    });
+
+    it('enables only State when caller holds VIEW + TRANSITION without EDIT', () => {
+      const transitionOnlyIssue: IssueDetail = {
+        ...mockIssue,
+        capabilities: ['VIEW', 'TRANSITION'],
+        parent: null,
+      };
+      render(<PropertiesRail issue={transitionOnlyIssue} projectMetadata={mockMetadata} />);
+
+      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(false);
+      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
+      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(true);
+      expect(screen.getByLabelText<HTMLInputElement>('Due date').disabled).toBe(true);
+      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(true);
+      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(true);
+      expect(screen.queryByLabelText('Add assignee')).toBeNull();
+      expect(screen.queryByRole('button', { name: '+ Add Parent' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Add label' })).toBeNull();
+    });
+
+    it('respects explicit empty editable_fields over legacy EDIT capability and fails closed on non-array capabilities', () => {
+      const restrictedFieldsIssue: IssueDetail = {
+        ...mockIssue,
+        capabilities: ['VIEW', 'EDIT'],
+        editable_fields: [],
+        parent: null,
+      };
+      const { unmount } = render(
+        <PropertiesRail issue={restrictedFieldsIssue} projectMetadata={mockMetadata} />,
+      );
+
+      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
+      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(true);
+      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(true);
+      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(true);
+      expect(screen.queryByLabelText('Add assignee')).toBeNull();
+      expect(screen.queryByRole('button', { name: '+ Add Parent' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Add label' })).toBeNull();
+      unmount();
+
+      const malformedCapsIssue: IssueDetail = {
+        ...mockIssue,
+        capabilities: 'EDIT' as unknown as string[],
+        parent: null,
+      };
+      render(
+        <PropertiesRail
+          issue={malformedCapsIssue}
+          projectMetadata={mockMetadata}
+          defaultAdvancedOpen={true}
+        />,
+      );
+      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(true);
+      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
+      expect(screen.queryByRole('button', { name: 'Change...' })).toBeNull();
+    });
+
+    it('does not let editable_fields state bypass explicit issue_permissions denying issue:transition', () => {
+      const deniedTransitionIssue: IssueDetail = {
+        ...mockIssue,
+        capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
+        issue_permissions: ['issue:view', 'issue:comment'],
+        editable_fields: ['state'],
+      };
+      render(<PropertiesRail issue={deniedTransitionIssue} projectMetadata={mockMetadata} />);
+
+      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(true);
+    });
+
+    it('blocks direct mutation events on disabled controls and skips runIfAllowed when denied', async () => {
+      const viewerIssue: IssueDetail = {
+        ...mockIssue,
+        capabilities: ['VIEW', 'COMMENT'],
+      };
+      render(<PropertiesRail issue={viewerIssue} projectMetadata={mockMetadata} />);
+
+      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('State'), {
+        target: { value: 's-done' },
+      });
+      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('Priority'), {
+        target: { value: 'urgent' },
+      });
+      fireEvent.change(screen.getByLabelText<HTMLInputElement>('Start date'), {
+        target: { value: '2026-12-01' },
+      });
+      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('Modules'), {
+        target: { value: 'mod-1' },
+      });
+      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('Cycle'), {
+        target: { value: 'cyc-1' },
+      });
+
+      const deniedAction = vi.fn().mockResolvedValue('nope');
+      expect(await runIfAllowed(false, deniedAction)).toBeUndefined();
+      expect(deniedAction).not.toHaveBeenCalled();
+
+      expect(railApi.patchIssue).not.toHaveBeenCalled();
+      expect(railApi.updateIssueModules).not.toHaveBeenCalled();
+    });
+
+    it('enables all controls for MEMBER/PROJECT_ADMIN with explicit VIEW, EDIT, TRANSITION, DELETE, ADMIN', () => {
+      const adminIssue: IssueDetail = {
+        ...mockIssue,
+        capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'DELETE', 'ADMIN'],
+      };
+      render(
+        <PropertiesRail
+          issue={adminIssue}
+          projectMetadata={mockMetadata}
+          defaultAdvancedOpen={true}
+        />,
+      );
+
+      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(false);
+      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(false);
+      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(false);
+      expect(screen.getByLabelText<HTMLInputElement>('Due date').disabled).toBe(false);
+      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(false);
+      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(false);
+      expect(screen.getByLabelText('Add assignee')).toBeDefined();
+      expect(screen.getByRole('button', { name: 'Add label' })).toBeDefined();
+      expect(screen.getByRole('button', { name: 'Change...' })).toBeDefined();
     });
   });
 });
