@@ -180,10 +180,18 @@ def _build_sanitized_git_env(extra: dict[str, str] | None = None) -> dict[str, s
     return env
 
 
+def _try_resolve_trusted_binary(name: str, fallback_paths: tuple[str, ...]) -> str:
+    """Resolve trusted binary path, falling back to fixed system path for config overrides."""
+    try:
+        return _resolve_trusted_binary(name, fallback_paths)
+    except _VerifierBinaryError:
+        return fallback_paths[0]
+
+
 def _hardened_git_prefix(repo_dir: Path, *extra_configs: str) -> list[str]:
     """Construct hardened git argv prefix neutralizing hooks, replace objects, and local config."""
-    gpg_bin = _resolve_trusted_binary("gpg", _TRUSTED_GPG_PATHS)
-    ssh_keygen_bin = _resolve_trusted_binary("ssh-keygen", _TRUSTED_SSH_KEYGEN_PATHS)
+    gpg_bin = _try_resolve_trusted_binary("gpg", _TRUSTED_GPG_PATHS)
+    ssh_keygen_bin = _try_resolve_trusted_binary("ssh-keygen", _TRUSTED_SSH_KEYGEN_PATHS)
     argv = [
         "git",
         "--no-replace-objects",
@@ -274,22 +282,13 @@ class CommitSignatureVerifier:
             )
 
         # 1. Inspect commit buffer to determine signature scheme
-        try:
-            cat_argv = [
-                *_hardened_git_prefix(repo_dir),
-                "cat-file",
-                "-p",
-                "--end-of-options",
-                clean_sha,
-            ]
-        except _VerifierBinaryError as exc:
-            return SignatureVerificationResult(
-                verified=False,
-                sig_scheme="none",
-                commit_sha=clean_sha,
-                error_code="VERIFIER_BINARY_UNAVAILABLE",
-                error_detail=str(exc),
-            )
+        cat_argv = [
+            *_hardened_git_prefix(repo_dir),
+            "cat-file",
+            "-p",
+            "--end-of-options",
+            clean_sha,
+        ]
         try:
             cat_res = await self._runner.run(
                 cat_argv,
@@ -356,7 +355,7 @@ class CommitSignatureVerifier:
             error_detail="Commit has signature but no matching truststore keys were provided",
         )
 
-    async def verify_tag(  # noqa: PLR0911
+    async def verify_tag(
         self,
         repo_path: Path | str,
         tag_name: str,
@@ -389,17 +388,7 @@ class CommitSignatureVerifier:
 
         tag_ref = f"refs/tags/{clean_tag}"
         sanitized_env = _build_sanitized_git_env()
-
-        try:
-            prefix = _hardened_git_prefix(repo_dir)
-        except _VerifierBinaryError as exc:
-            return SignatureVerificationResult(
-                verified=False,
-                sig_scheme="none",
-                commit_sha="",
-                error_code="VERIFIER_BINARY_UNAVAILABLE",
-                error_detail=str(exc),
-            )
+        prefix = _hardened_git_prefix(repo_dir)
 
         # Resolve tag object
         rev_argv = [
@@ -468,6 +457,17 @@ class CommitSignatureVerifier:
                 commit_sha=commit_sha,
                 error_code="UNTRUSTED_SIGNER",
                 error_detail="No ssh_allowed_signers configured on repository binding",
+            )
+
+        try:
+            _resolve_trusted_binary("ssh-keygen", _TRUSTED_SSH_KEYGEN_PATHS)
+        except _VerifierBinaryError as exc:
+            return SignatureVerificationResult(
+                verified=False,
+                sig_scheme="ssh",
+                commit_sha=commit_sha,
+                error_code="VERIFIER_BINARY_UNAVAILABLE",
+                error_detail=str(exc),
             )
 
         with tempfile.TemporaryDirectory(prefix="kb_ssh_") as tmp_dir:
@@ -662,7 +662,16 @@ class CommitSignatureVerifier:
                 error_detail="No gpg_trusted_armored_keys configured on repository binding",
             )
 
-        gpg_bin = _resolve_trusted_binary("gpg", _TRUSTED_GPG_PATHS)
+        try:
+            gpg_bin = _resolve_trusted_binary("gpg", _TRUSTED_GPG_PATHS)
+        except _VerifierBinaryError as exc:
+            return SignatureVerificationResult(
+                verified=False,
+                sig_scheme="gpg",
+                commit_sha=commit_sha,
+                error_code="VERIFIER_BINARY_UNAVAILABLE",
+                error_detail=str(exc),
+            )
         with tempfile.TemporaryDirectory(prefix="kb_gpg_") as tmp_dir:
             gnupg_home = Path(tmp_dir) / "gnupg"
             gnupg_home.mkdir(mode=0o700)

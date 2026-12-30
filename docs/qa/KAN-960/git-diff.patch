@@ -1,3 +1,19 @@
+diff --git a/Dockerfile b/Dockerfile
+index 80352ff0a..d447cfdbc 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -52,3 +52,5 @@ RUN apt-get update && \
+         ca-certificates \
+-        git && \
++        git \
++        gpg \
++        openssh-client && \
+     rm -rf /var/lib/apt/lists/* && \
+@@ -148,3 +150,3 @@ RUN apt-get update && \
+         util-linux && \
+-    apt-get purge -y --auto-remove curl gnupg && \
++    apt-get purge -y --auto-remove curl && \
+     rm -rf /var/lib/apt/lists/*
 diff --git a/kanban/repos/mirror.py b/kanban/repos/mirror.py
 index 682f2c2b8..c574b2264 100644
 --- a/kanban/repos/mirror.py
@@ -132,7 +148,7 @@ index 682f2c2b8..c574b2264 100644
 +                    f"{clean_default_ref}^{{commit}}",
                  ]
 diff --git a/kanban/repos/signature_verifier.py b/kanban/repos/signature_verifier.py
-index 869a7143b..02b269bc2 100644
+index 869a7143b..d3fbf6ffa 100644
 --- a/kanban/repos/signature_verifier.py
 +++ b/kanban/repos/signature_verifier.py
 @@ -14,3 +14,7 @@ from __future__ import annotations
@@ -290,17 +306,26 @@ index 869a7143b..02b269bc2 100644
          "GIT_CONFIG_GLOBAL": "/dev/null",
 +        "GIT_NO_REPLACE_OBJECTS": "1",
          "GIT_TERMINAL_PROMPT": "0",
-@@ -65,5 +183,8 @@ def _build_sanitized_git_env(extra: dict[str, str] | None = None) -> dict[str, s
+@@ -64,6 +182,17 @@ def _build_sanitized_git_env(extra: dict[str, str] | None = None) -> dict[str, s
+ 
++def _try_resolve_trusted_binary(name: str, fallback_paths: tuple[str, ...]) -> str:
++    """Resolve trusted binary path, falling back to fixed system path for config overrides."""
++    try:
++        return _resolve_trusted_binary(name, fallback_paths)
++    except _VerifierBinaryError:
++        return fallback_paths[0]
++
++
  def _hardened_git_prefix(repo_dir: Path, *extra_configs: str) -> list[str]:
 -    """Construct hardened git argv prefix disabling hooks and fsmonitor."""
 +    """Construct hardened git argv prefix neutralizing hooks, replace objects, and local config."""
-+    gpg_bin = _resolve_trusted_binary("gpg", _TRUSTED_GPG_PATHS)
-+    ssh_keygen_bin = _resolve_trusted_binary("ssh-keygen", _TRUSTED_SSH_KEYGEN_PATHS)
++    gpg_bin = _try_resolve_trusted_binary("gpg", _TRUSTED_GPG_PATHS)
++    ssh_keygen_bin = _try_resolve_trusted_binary("ssh-keygen", _TRUSTED_SSH_KEYGEN_PATHS)
      argv = [
          "git",
 +        "--no-replace-objects",
          "-C",
-@@ -74,2 +195,14 @@ def _hardened_git_prefix(repo_dir: Path, *extra_configs: str) -> list[str]:
+@@ -74,2 +203,14 @@ def _hardened_git_prefix(repo_dir: Path, *extra_configs: str) -> list[str]:
          "core.fsmonitor=false",
 +        "-c",
 +        "credential.helper=",
@@ -315,81 +340,57 @@ index 869a7143b..02b269bc2 100644
 +        "-c",
 +        "gpg.ssh.defaultKeyCommand=",
      ]
-@@ -143,11 +276,24 @@ class CommitSignatureVerifier:
-         # 1. Inspect commit buffer to determine signature scheme
--        cat_argv = [
--            *_hardened_git_prefix(repo_dir),
--            "cat-file",
--            "-p",
--            "--end-of-options",
--            clean_sha,
--        ]
+@@ -151,3 +292,7 @@ class CommitSignatureVerifier:
          try:
 -            cat_res = await self._runner.run(cat_argv, env=_build_sanitized_git_env())
-+            cat_argv = [
-+                *_hardened_git_prefix(repo_dir),
-+                "cat-file",
-+                "-p",
-+                "--end-of-options",
-+                clean_sha,
-+            ]
-+        except _VerifierBinaryError as exc:
-+            return SignatureVerificationResult(
-+                verified=False,
-+                sig_scheme="none",
-+                commit_sha=clean_sha,
-+                error_code="VERIFIER_BINARY_UNAVAILABLE",
-+                error_detail=str(exc),
-+            )
-+        try:
 +            cat_res = await self._runner.run(
 +                cat_argv,
 +                env=_build_sanitized_git_env(),
 +                timeout_seconds=_GIT_VERIFY_TIMEOUT_SECONDS,
 +            )
          except Exception as exc:  # noqa: BLE001
-@@ -212,3 +358,3 @@ class CommitSignatureVerifier:
+@@ -245,2 +390,3 @@ class CommitSignatureVerifier:
+         sanitized_env = _build_sanitized_git_env()
++        prefix = _hardened_git_prefix(repo_dir)
  
--    async def verify_tag(
-+    async def verify_tag(  # noqa: PLR0911
-         self,
-@@ -246,5 +392,16 @@ class CommitSignatureVerifier:
- 
-+        try:
-+            prefix = _hardened_git_prefix(repo_dir)
-+        except _VerifierBinaryError as exc:
-+            return SignatureVerificationResult(
-+                verified=False,
-+                sig_scheme="none",
-+                commit_sha="",
-+                error_code="VERIFIER_BINARY_UNAVAILABLE",
-+                error_detail=str(exc),
-+            )
-+
-         # Resolve tag object
+@@ -248,3 +394,3 @@ class CommitSignatureVerifier:
          rev_argv = [
 -            *_hardened_git_prefix(repo_dir),
 +            *prefix,
              "rev-parse",
-@@ -254,3 +411,5 @@ class CommitSignatureVerifier:
+@@ -254,3 +400,5 @@ class CommitSignatureVerifier:
          ]
 -        rev_res = await self._runner.run(rev_argv, env=sanitized_env)
 +        rev_res = await self._runner.run(
 +            rev_argv, env=sanitized_env, timeout_seconds=_GIT_VERIFY_TIMEOUT_SECONDS
 +        )
          if rev_res.returncode != 0:
-@@ -267,3 +426,3 @@ class CommitSignatureVerifier:
+@@ -267,3 +415,3 @@ class CommitSignatureVerifier:
          cat_argv = [
 -            *_hardened_git_prefix(repo_dir),
 +            *prefix,
              "cat-file",
-@@ -273,3 +432,5 @@ class CommitSignatureVerifier:
+@@ -273,3 +421,5 @@ class CommitSignatureVerifier:
          ]
 -        cat_res = await self._runner.run(cat_argv, env=sanitized_env)
 +        cat_res = await self._runner.run(
 +            cat_argv, env=sanitized_env, timeout_seconds=_GIT_VERIFY_TIMEOUT_SECONDS
 +        )
          tag_text = cat_res.stdout
+@@ -311,2 +461,13 @@ class CommitSignatureVerifier:
+ 
++        try:
++            _resolve_trusted_binary("ssh-keygen", _TRUSTED_SSH_KEYGEN_PATHS)
++        except _VerifierBinaryError as exc:
++            return SignatureVerificationResult(
++                verified=False,
++                sig_scheme="ssh",
++                commit_sha=commit_sha,
++                error_code="VERIFIER_BINARY_UNAVAILABLE",
++                error_detail=str(exc),
++            )
++
+         with tempfile.TemporaryDirectory(prefix="kb_ssh_") as tmp_dir:
 @@ -327,21 +488,46 @@ class CommitSignatureVerifier:
              ]
 -            res = await self._runner.run(argv, env=_build_sanitized_git_env({"HOME": tmp_dir}))
@@ -454,8 +455,8 @@ index 869a7143b..02b269bc2 100644
 -                raw_output=combined_output,
 +                error_detail=scrubbed_output or "SSH signature verification failed",
 +                raw_output=scrubbed_output,
-+            )
-+
+             )
+ 
 +    async def _import_and_list_gpg_keys(  # noqa: PLR0911
 +        self,
 +        gpg_bin: str,
@@ -500,8 +501,8 @@ index 869a7143b..02b269bc2 100644
 +                error_code="GPG_IMPORT_FAILED",
 +                error_detail=detail,
 +                raw_output=scrubbed_import_err,
-             )
- 
++            )
++
 +        if "secret key" in import_res.stderr.lower():
 +            return SignatureVerificationResult(
 +                verified=False,
@@ -558,11 +559,20 @@ index 869a7143b..02b269bc2 100644
 +        return imported_fingerprints
 +
      async def _verify_gpg(
-@@ -377,2 +664,3 @@ class CommitSignatureVerifier:
+@@ -377,2 +664,12 @@ class CommitSignatureVerifier:
  
-+        gpg_bin = _resolve_trusted_binary("gpg", _TRUSTED_GPG_PATHS)
++        try:
++            gpg_bin = _resolve_trusted_binary("gpg", _TRUSTED_GPG_PATHS)
++        except _VerifierBinaryError as exc:
++            return SignatureVerificationResult(
++                verified=False,
++                sig_scheme="gpg",
++                commit_sha=commit_sha,
++                error_code="VERIFIER_BINARY_UNAVAILABLE",
++                error_detail=str(exc),
++            )
          with tempfile.TemporaryDirectory(prefix="kb_gpg_") as tmp_dir:
-@@ -383,16 +671,13 @@ class CommitSignatureVerifier:
+@@ -383,16 +680,13 @@ class CommitSignatureVerifier:
  
 -            # Import keys zero-shell via subprocess stdin pipe (avoid disk writes)
 -            import_proc = await asyncio.create_subprocess_exec(
@@ -589,11 +599,11 @@ index 869a7143b..02b269bc2 100644
 +                return import_result
 +            imported_fingerprints = import_result
  
-@@ -402,3 +687,2 @@ class CommitSignatureVerifier:
+@@ -402,3 +696,2 @@ class CommitSignatureVerifier:
                      repo_dir,
 -                    "gpg.program=gpg",
                      "gpg.format=openpgp",
-@@ -410,15 +694,40 @@ class CommitSignatureVerifier:
+@@ -410,15 +703,40 @@ class CommitSignatureVerifier:
              ]
 -            res = await self._runner.run(argv, env=env)
 -            combined_output = f"{res.stdout}\n{res.stderr}".strip()
@@ -643,7 +653,7 @@ index 869a7143b..02b269bc2 100644
 +                    )
 +                identity = id_match.group("identity").strip()
                  return SignatureVerificationResult(
-@@ -429,6 +738,6 @@ class CommitSignatureVerifier:
+@@ -429,6 +747,6 @@ class CommitSignatureVerifier:
                      commit_sha=commit_sha,
 -                    raw_output=combined_output,
 +                    raw_output=scrubbed_output,
@@ -652,7 +662,7 @@ index 869a7143b..02b269bc2 100644
 -            if "NO_PUBKEY" in combined_output or "public key not found" in combined_output:
 +            if "NO_PUBKEY" in verifier_output or "public key not found" in verifier_output:
                  err_code = "UNTRUSTED_SIGNER"
-@@ -442,4 +751,4 @@ class CommitSignatureVerifier:
+@@ -442,4 +760,4 @@ class CommitSignatureVerifier:
                  error_code=err_code,
 -                error_detail=combined_output or "GPG signature verification failed",
 -                raw_output=combined_output,
@@ -1408,10 +1418,10 @@ index 51e2f2cc1..e751c4b3c 100644
              GitResult(0, "0123456789abcdef0123456789abcdef01234567\n", ""),
 diff --git a/kanban/tests/repos/test_signature_verifier.py b/kanban/tests/repos/test_signature_verifier.py
 new file mode 100644
-index 000000000..14c9f0eed
+index 000000000..6a9cc3a35
 --- /dev/null
 +++ b/kanban/tests/repos/test_signature_verifier.py
-@@ -0,0 +1,704 @@
+@@ -0,0 +1,754 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +# ruff: noqa: E501, ASYNC221
@@ -2079,19 +2089,69 @@ index 000000000..14c9f0eed
 +    ):
 +        _resolve_trusted_binary("gpg", ("/usr/bin/definitely_missing_kanban_bin",))
 +
-+    # verify_commit and verify_tag fail closed when binary unavailable
-+    repo_dir = tmp_path / "no_bin"
-+    repo_dir.mkdir()
++    # _hardened_git_prefix falls back to fixed system paths when binaries are missing
 +    with patch(
 +        "kanban.repos.signature_verifier._resolve_trusted_binary",
 +        side_effect=_VerifierBinaryError("missing"),
 +    ):
-+        res_c = await verify_commit_signature(repo_dir, "a" * 40)
-+        res_t = await verify_tag_signature(repo_dir, "v1.0.0")
-+    assert res_c.verified is False
-+    assert res_c.error_code == "VERIFIER_BINARY_UNAVAILABLE"
-+    assert res_t.verified is False
-+    assert res_t.error_code == "VERIFIER_BINARY_UNAVAILABLE"
++        fallback_prefix = _hardened_git_prefix(tmp_path)
++    assert "gpg.program=/usr/bin/gpg" in fallback_prefix
++    assert "gpg.openpgp.program=/usr/bin/gpg" in fallback_prefix
++    assert "gpg.ssh.program=/usr/bin/ssh-keygen" in fallback_prefix
++
++    # SSH verification succeeds when gpg is unavailable, and fails closed when ssh-keygen is absent
++    repo_dir = tmp_path / "no_bin"
++    repo_dir.mkdir()
++    ssh_cat = "tree 1111\ngpgsig -----BEGIN SSH SIGNATURE-----\n...\n-----END SSH SIGNATURE-----\n"
++    ssh_good = 'Good "git" signature for sec@example.com with ED25519 key SHA256:OK123\n'
++    real_resolve = _resolve_trusted_binary
++
++    def _no_gpg_only(name: str, fallback_paths: tuple[str, ...]) -> str:
++        if name == "gpg":
++            msg = "gpg missing"
++            raise _VerifierBinaryError(msg)
++        return real_resolve(name, fallback_paths)
++
++    runner_ssh_ok = FakeGitCommandRunner(
++        responses=[GitResult(0, ssh_cat, ""), GitResult(0, "", ssh_good)]
++    )
++    with patch(
++        "kanban.repos.signature_verifier._resolve_trusted_binary",
++        side_effect=_no_gpg_only,
++    ):
++        res_ssh_ok = await verify_commit_signature(
++            repo_dir,
++            "a" * 40,
++            ssh_allowed_signers="sec@example.com ssh-ed25519 AAAA",
++            runner=runner_ssh_ok,
++        )
++    assert res_ssh_ok.verified is True
++    assert res_ssh_ok.sig_scheme == "ssh"
++
++    # _verify_ssh and _verify_gpg return VERIFIER_BINARY_UNAVAILABLE when their own binary is absent
++    gpg_cat = "tree 1111\ngpgsig -----BEGIN PGP SIGNATURE-----\n...\n-----END PGP SIGNATURE-----\n"
++    runner_no_ssh = FakeGitCommandRunner(responses=[GitResult(0, ssh_cat, "")])
++    runner_no_gpg = FakeGitCommandRunner(responses=[GitResult(0, gpg_cat, "")])
++    with patch(
++        "kanban.repos.signature_verifier._resolve_trusted_binary",
++        side_effect=_VerifierBinaryError("missing"),
++    ):
++        res_ssh_miss = await verify_commit_signature(
++            repo_dir,
++            "a" * 40,
++            ssh_allowed_signers="sec@example.com ssh-ed25519 AAAA",
++            runner=runner_no_ssh,
++        )
++        res_gpg_miss = await verify_commit_signature(
++            repo_dir,
++            "a" * 40,
++            gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\n",
++            runner=runner_no_gpg,
++        )
++    assert res_ssh_miss.verified is False
++    assert res_ssh_miss.error_code == "VERIFIER_BINARY_UNAVAILABLE"
++    assert res_gpg_miss.verified is False
++    assert res_gpg_miss.error_code == "VERIFIER_BINARY_UNAVAILABLE"
 +
 +    # Bounded subprocess timeout kills child cleanly
 +    with pytest.raises(TimeoutError):

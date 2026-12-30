@@ -50,7 +50,9 @@ RUN apt-get update && \
         tini \
         libpq5 \
         ca-certificates \
-        git && \
+        git \
+        gpg \
+        openssh-client && \
     rm -rf /var/lib/apt/lists/* && \
     rm -f /usr/local/bin/pip*
 RUN groupadd -r -g 65532 kanban && \
@@ -146,7 +148,7 @@ RUN apt-get update && \
         postgresql-16-pgvector \
         procps \
         util-linux && \
-    apt-get purge -y --auto-remove curl gnupg && \
+    apt-get purge -y --auto-remove curl && \
     rm -rf /var/lib/apt/lists/*
 RUN usermod -aG kanban postgres && \
     install -d -o 0 -g 0 -m 0755 /var/lib/kanban/data && \

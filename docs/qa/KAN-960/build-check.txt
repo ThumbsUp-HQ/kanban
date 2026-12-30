@@ -2,7 +2,7 @@ $ uv run ruff check .
 All checks passed!
 EXIT=0
 $ uv run ruff format --check .
-4865 files already formatted
+4866 files already formatted
 EXIT=0
 $ uv run mypy
 Success: no issues found in 1928 source files

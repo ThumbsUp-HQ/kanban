@@ -665,19 +665,69 @@ async def test_resolve_trusted_binary_and_bounded_subprocess_boundaries(tmp_path
     ):
         _resolve_trusted_binary("gpg", ("/usr/bin/definitely_missing_kanban_bin",))
 
-    # verify_commit and verify_tag fail closed when binary unavailable
-    repo_dir = tmp_path / "no_bin"
-    repo_dir.mkdir()
+    # _hardened_git_prefix falls back to fixed system paths when binaries are missing
     with patch(
         "kanban.repos.signature_verifier._resolve_trusted_binary",
         side_effect=_VerifierBinaryError("missing"),
     ):
-        res_c = await verify_commit_signature(repo_dir, "a" * 40)
-        res_t = await verify_tag_signature(repo_dir, "v1.0.0")
-    assert res_c.verified is False
-    assert res_c.error_code == "VERIFIER_BINARY_UNAVAILABLE"
-    assert res_t.verified is False
-    assert res_t.error_code == "VERIFIER_BINARY_UNAVAILABLE"
+        fallback_prefix = _hardened_git_prefix(tmp_path)
+    assert "gpg.program=/usr/bin/gpg" in fallback_prefix
+    assert "gpg.openpgp.program=/usr/bin/gpg" in fallback_prefix
+    assert "gpg.ssh.program=/usr/bin/ssh-keygen" in fallback_prefix
+
+    # SSH verification succeeds when gpg is unavailable, and fails closed when ssh-keygen is absent
+    repo_dir = tmp_path / "no_bin"
+    repo_dir.mkdir()
+    ssh_cat = "tree 1111\ngpgsig -----BEGIN SSH SIGNATURE-----\n...\n-----END SSH SIGNATURE-----\n"
+    ssh_good = 'Good "git" signature for sec@example.com with ED25519 key SHA256:OK123\n'
+    real_resolve = _resolve_trusted_binary
+
+    def _no_gpg_only(name: str, fallback_paths: tuple[str, ...]) -> str:
+        if name == "gpg":
+            msg = "gpg missing"
+            raise _VerifierBinaryError(msg)
+        return real_resolve(name, fallback_paths)
+
+    runner_ssh_ok = FakeGitCommandRunner(
+        responses=[GitResult(0, ssh_cat, ""), GitResult(0, "", ssh_good)]
+    )
+    with patch(
+        "kanban.repos.signature_verifier._resolve_trusted_binary",
+        side_effect=_no_gpg_only,
+    ):
+        res_ssh_ok = await verify_commit_signature(
+            repo_dir,
+            "a" * 40,
+            ssh_allowed_signers="sec@example.com ssh-ed25519 AAAA",
+            runner=runner_ssh_ok,
+        )
+    assert res_ssh_ok.verified is True
+    assert res_ssh_ok.sig_scheme == "ssh"
+
+    # _verify_ssh and _verify_gpg return VERIFIER_BINARY_UNAVAILABLE when their own binary is absent
+    gpg_cat = "tree 1111\ngpgsig -----BEGIN PGP SIGNATURE-----\n...\n-----END PGP SIGNATURE-----\n"
+    runner_no_ssh = FakeGitCommandRunner(responses=[GitResult(0, ssh_cat, "")])
+    runner_no_gpg = FakeGitCommandRunner(responses=[GitResult(0, gpg_cat, "")])
+    with patch(
+        "kanban.repos.signature_verifier._resolve_trusted_binary",
+        side_effect=_VerifierBinaryError("missing"),
+    ):
+        res_ssh_miss = await verify_commit_signature(
+            repo_dir,
+            "a" * 40,
+            ssh_allowed_signers="sec@example.com ssh-ed25519 AAAA",
+            runner=runner_no_ssh,
+        )
+        res_gpg_miss = await verify_commit_signature(
+            repo_dir,
+            "a" * 40,
+            gpg_trusted_armored_keys="-----BEGIN PGP PUBLIC KEY BLOCK-----\n",
+            runner=runner_no_gpg,
+        )
+    assert res_ssh_miss.verified is False
+    assert res_ssh_miss.error_code == "VERIFIER_BINARY_UNAVAILABLE"
+    assert res_gpg_miss.verified is False
+    assert res_gpg_miss.error_code == "VERIFIER_BINARY_UNAVAILABLE"
 
     # Bounded subprocess timeout kills child cleanly
     with pytest.raises(TimeoutError):
