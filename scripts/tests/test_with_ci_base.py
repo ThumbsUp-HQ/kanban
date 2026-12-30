@@ -267,11 +267,13 @@ def test_container_hardening_flags_and_no_ssh_keygen_overwrite(tmp_path: Path) -
     for required in (
         "--read-only",
         "--cap-drop=ALL",
+        "--cap-add=DAC_OVERRIDE",
         "--security-opt=no-new-privileges:true",
         "--pids-limit=2048",
         "--tmpfs /tmp:rw,exec,nosuid,size=1g",
         "--tmpfs /run:rw,nosuid,size=64m",
         "--tmpfs /root:rw,nosuid,size=256m",
+        "--tmpfs /var/tmp:rw,nosuid,size=128m",
         "-v /opt/ci-venv",
         "-v /opt/ci-cache/pnpm-store",
         "-e GITHUB_RUN_ID=42",

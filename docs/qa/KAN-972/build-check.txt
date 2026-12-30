@@ -7,15 +7,15 @@ exit 0
 $ docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 -config-file .github/actionlint.yaml -no-color .forgejo/workflows/ci.yml .forgejo/workflows/release.yml
 exit 0
 
-$ uv run --no-sync ruff check scripts/ci/local_parallel_gate.py scripts/tests/test_ci_workflow.py scripts/tests/test_with_ci_base.py scripts/tests/test_trivy_gate.py tests/deploy/test_sec_infra_007.py kanban/tests/ci/test_github_workflows.py
+$ uv run ruff check .
 All checks passed!
 
-$ uv run --no-sync ruff format --check scripts/ci/local_parallel_gate.py scripts/tests/test_ci_workflow.py scripts/tests/test_with_ci_base.py scripts/tests/test_trivy_gate.py tests/deploy/test_sec_infra_007.py kanban/tests/ci/test_github_workflows.py
-6 files already formatted
+$ uv run ruff format --check .
+4926 files already formatted
 
-$ uv run --no-sync mypy scripts/ci/local_parallel_gate.py scripts/tests/test_ci_workflow.py scripts/tests/test_with_ci_base.py scripts/tests/test_trivy_gate.py tests/deploy/test_sec_infra_007.py kanban/tests/ci/test_github_workflows.py
-Success: no issues found in 6 source files
+$ uv run mypy
+Success: no issues found in 1940 source files
 
-$ uv run --no-sync python -m scripts.check_no_dashes --all
+$ uv run python -m scripts.check_no_dashes --all
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan972-a6f24acb/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 exit 0

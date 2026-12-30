@@ -1104,8 +1104,19 @@ def test_forgejo_kan972_main_only_sandbox_sha_approval_and_trusted_gates(
         job_run_text = _run_text(forgejo_jobs[job_id])
         job_text = yaml.safe_dump(forgejo_jobs[job_id])
         assert "PR_BASE_SHA" in job_text, job_id
+        assert (
+            'git show "${PR_BASE_SHA}:scripts/ci/run_and_log.sh" '
+            '> "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"'
+        ) in job_run_text, job_id
+        assert 'chmod 0755 "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"' in job_run_text, job_id
+        assert '"${TRUSTED_DIR}/scripts/ci/run_and_log.sh"' in job_run_text, job_id
         assert f'git show "${{PR_BASE_SHA}}:scripts/ci/{script_name}"' in job_run_text, job_id
+        assert f'python3 -I -B "${{TRUSTED_DIR}}/scripts/ci/{script_name}"' in job_run_text, job_id
         assert 'if ! [[ "${PR_BASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]]' in job_run_text, job_id
+
+    clear_run = _run_text(forgejo_jobs["clear-stale-ci-approval"])
+    assert 'if [[ "${GH_TOKEN}" =~ [[:cntrl:]] ]]' in clear_run
+    assert 'escaped_token="${escaped_token//\\"/\\\\\\"}"' in clear_run
 
     docker_build_text = _run_text(forgejo_jobs["docker-build"])
     assert (

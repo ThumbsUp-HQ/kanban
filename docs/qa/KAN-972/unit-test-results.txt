@@ -15,4 +15,4 @@ Name                                Stmts   Miss Branch BrPart  Cover   Missing
 scripts/ci/local_parallel_gate.py     204      1     50      3    98%   454->451, 472->479, 596
 -------------------------------------------------------------------------------
 TOTAL                                 204      1     50      3    98%
-553 passed in 56.81s
+553 passed in 52.16s

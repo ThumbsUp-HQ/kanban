@@ -83,14 +83,15 @@ jobs:
             TRUSTED_DIR="$(mktemp -d)"
             trap 'if [[ -n "${TRUSTED_DIR:-}" ]]; then rm -rf -- "${TRUSTED_DIR}"; fi; rm -rf -- .ci-tmp/trusted-gates' EXIT
             mkdir -p -- "${TRUSTED_DIR}/scripts/ci" .ci-tmp/trusted-gates
+            git show "${PR_BASE_SHA}:scripts/ci/run_and_log.sh" > "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"
+            chmod 0755 "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"
             git show "${PR_BASE_SHA}:scripts/__init__.py" > "${TRUSTED_DIR}/scripts/__init__.py"
             git show "${PR_BASE_SHA}:scripts/ci/__init__.py" > "${TRUSTED_DIR}/scripts/ci/__init__.py"
             git show "${PR_BASE_SHA}:scripts/ci/run_trivy_gate.py" > "${TRUSTED_DIR}/scripts/ci/run_trivy_gate.py"
             git show "${PR_BASE_SHA}:scripts/ci/python_dep_audit.py" > "${TRUSTED_DIR}/scripts/ci/python_dep_audit.py"
             git show "${PR_BASE_SHA}:security/openvex.json" > .ci-tmp/trusted-gates/openvex.json
-            scripts/ci/run_and_log.sh py-dep-audit -- \
-              env PYTHONDONTWRITEBYTECODE=1 \
-              python3 "${TRUSTED_DIR}/scripts/ci/python_dep_audit.py" \
+            "${TRUSTED_DIR}/scripts/ci/run_and_log.sh" py-dep-audit -- \
+              python3 -I -B "${TRUSTED_DIR}/scripts/ci/python_dep_audit.py" \
                 --repo-root "${PWD}" \
                 --requirements .ci-tmp/py-dep-audit/requirements.txt \
                 --openvex "${PWD}/.ci-tmp/trusted-gates/openvex.json"
@@ -469,15 +470,16 @@ jobs:
             TRUSTED_DIR="$(mktemp -d)"
             trap 'if [[ -n "${TRUSTED_DIR:-}" ]]; then rm -rf -- "${TRUSTED_DIR}"; fi' EXIT
             mkdir -p -- "${TRUSTED_DIR}/scripts/ci"
+            git show "${PR_BASE_SHA}:scripts/ci/run_and_log.sh" > "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"
+            chmod 0755 "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"
             git show "${PR_BASE_SHA}:scripts/ci/secret_scan_gate.py" > "${TRUSTED_DIR}/scripts/ci/secret_scan_gate.py"
             BASELINE_ARGS=()
             if git cat-file -e "${PR_BASE_SHA}:.secret-scan-baseline.json" 2>/dev/null; then
               git show "${PR_BASE_SHA}:.secret-scan-baseline.json" > "${TRUSTED_DIR}/.secret-scan-baseline.json"
               BASELINE_ARGS=(--baseline "${TRUSTED_DIR}/.secret-scan-baseline.json")
             fi
-            scripts/ci/run_and_log.sh secret-history-gate -- \
-              env PYTHONDONTWRITEBYTECODE=1 \
-              python3 "${TRUSTED_DIR}/scripts/ci/secret_scan_gate.py" \
+            "${TRUSTED_DIR}/scripts/ci/run_and_log.sh" secret-history-gate -- \
+              python3 -I -B "${TRUSTED_DIR}/scripts/ci/secret_scan_gate.py" \
                 --full-history \
                 --repo "${PWD}" \
                 ${BASELINE_ARGS[@]+"${BASELINE_ARGS[@]}"}
@@ -553,13 +555,14 @@ jobs:
             TRUSTED_DIR="$(mktemp -d)"
             trap 'if [[ -n "${TRUSTED_DIR:-}" ]]; then rm -rf -- "${TRUSTED_DIR}"; fi; rm -rf -- .ci-tmp/trusted-gates' EXIT
             mkdir -p -- "${TRUSTED_DIR}/scripts/ci" .ci-tmp/trusted-gates
+            git show "${PR_BASE_SHA}:scripts/ci/run_and_log.sh" > "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"
+            chmod 0755 "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"
             git show "${PR_BASE_SHA}:scripts/__init__.py" > "${TRUSTED_DIR}/scripts/__init__.py"
             git show "${PR_BASE_SHA}:scripts/ci/__init__.py" > "${TRUSTED_DIR}/scripts/ci/__init__.py"
             git show "${PR_BASE_SHA}:scripts/ci/run_trivy_gate.py" > "${TRUSTED_DIR}/scripts/ci/run_trivy_gate.py"
             git show "${PR_BASE_SHA}:security/openvex.json" > .ci-tmp/trusted-gates/openvex.json
-            scripts/ci/run_and_log.sh trivy-vuln-gate -- \
-              env PYTHONDONTWRITEBYTECODE=1 \
-              python3 "${TRUSTED_DIR}/scripts/ci/run_trivy_gate.py" \
+            "${TRUSTED_DIR}/scripts/ci/run_and_log.sh" trivy-vuln-gate -- \
+              python3 -I -B "${TRUSTED_DIR}/scripts/ci/run_trivy_gate.py" \
                 --repo-root "${PWD}" \
                 --openvex "${PWD}/.ci-tmp/trusted-gates/openvex.json" \
                 --runtime-image "kanban:runtime-slim-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
@@ -611,9 +614,14 @@ jobs:
             echo "Notice: API URL or token missing; stale approvals remain rejected by SHA match"
             exit 0
           fi
+          if [[ "${GH_TOKEN}" =~ [[:cntrl:]] ]]; then
+            echo "clear-stale-ci-approval: rejected malformed GH_TOKEN" >&2
+            exit 2
+          fi
           curl_cfg="$(umask 077 && mktemp)"
           trap 'rm -f -- "${curl_cfg}"' EXIT
           escaped_token="${GH_TOKEN//\\/\\\\}"
+          escaped_token="${escaped_token//\"/\\\"}"
           printf 'header = "Authorization: token %s"\n' "${escaped_token}" > "${curl_cfg}"
           api_base="${FORGEJO_API_URL%/}/repos/${FORGEJO_REPO}/issues/${PR_NUMBER}/labels"
           labels_json="$(curl -sf --max-time 20 --max-redirs 0 -K "${curl_cfg}" "${api_base}" 2>/dev/null || true)"
