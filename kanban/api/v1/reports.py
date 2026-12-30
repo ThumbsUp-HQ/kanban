@@ -570,7 +570,12 @@ async def list_report_templates(
                 required_capability=Capability.VIEW,
             )
 
-        stmt = select(ReportTemplate).where(ReportTemplate.workspace_id == ws_id)
+        visible_projects_subq = select(Project.id).where(Project.workspace_id == ws_id)
+        stmt = select(ReportTemplate).where(
+            ReportTemplate.workspace_id == ws_id,
+            (ReportTemplate.project_id.is_(None))
+            | (ReportTemplate.project_id.in_(visible_projects_subq)),
+        )
         if project_id:
             stmt = stmt.where(
                 (ReportTemplate.project_id.is_(None)) | (ReportTemplate.project_id == project_id)
@@ -972,7 +977,6 @@ async def generate_workspace_report(
             require_unscoped_workspace=True,
         )
         _validate_json_or_raise(body.parameters, label="parameters")
-        await _check_report_governance(session, caller, ws_id, None)
         tpl = await _find_template_by_ref(session, ws_id, body.template_ref)
         effective_proj_id: uuid.UUID | None = None
         if tpl.project_id is not None:
@@ -983,6 +987,7 @@ async def generate_workspace_report(
             )
             await _verify_project_ownership(session, ws_id, tpl.project_id)
             effective_proj_id = tpl.project_id
+        await _check_report_governance(session, caller, ws_id, effective_proj_id)
 
         format_norm = body.format.upper()
         if format_norm not in [f.upper() for f in tpl.allowed_formats]:
@@ -1090,13 +1095,15 @@ async def generate_project_report(
         )
         await _check_report_governance(session, caller, caller.workspace_id, proj_id)
         tpl = await _find_template_by_ref(session, caller.workspace_id, body.template_ref)
-        if tpl.project_id is not None and tpl.project_id != proj_id:
-            raise ProblemException(
-                code="KEY_SCOPE_VIOLATION",
-                status=403,
-                title="Template Project Scope Mismatch",
-                detail="Template is scoped to a different project.",
-            )
+        if tpl.project_id is not None:
+            await _verify_project_ownership(session, caller.workspace_id, tpl.project_id)
+            if tpl.project_id != proj_id:
+                raise ProblemException(
+                    code="KEY_SCOPE_VIOLATION",
+                    status=403,
+                    title="Template Project Scope Mismatch",
+                    detail="Template is scoped to a different project.",
+                )
 
         format_norm = body.format.upper()
         if format_norm not in [f.upper() for f in tpl.allowed_formats]:

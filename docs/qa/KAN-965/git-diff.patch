@@ -1,5 +1,5 @@
 diff --git a/kanban/api/v1/reports.py b/kanban/api/v1/reports.py
-index d57c2a8ad..3be54795c 100644
+index d57c2a8ad..bc0bb0efa 100644
 --- a/kanban/api/v1/reports.py
 +++ b/kanban/api/v1/reports.py
 @@ -7,10 +7,10 @@ from __future__ import annotations
@@ -257,7 +257,7 @@ index d57c2a8ad..3be54795c 100644
  async def _fetch_issue_rows(
      session: AsyncSession,
      workspace_id: uuid.UUID,
-@@ -374,9 +556,19 @@ async def list_report_templates(
+@@ -374,11 +556,26 @@ async def list_report_templates(
      """List built-in and workspace custom report templates visible to caller."""
      async with timing_floor(floor_ms=25.0):
          ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
@@ -275,9 +275,17 @@ index d57c2a8ad..3be54795c 100644
 +                required_capability=Capability.VIEW,
 +            )
  
-         stmt = select(ReportTemplate).where(ReportTemplate.workspace_id == ws_id)
+-        stmt = select(ReportTemplate).where(ReportTemplate.workspace_id == ws_id)
++        visible_projects_subq = select(Project.id).where(Project.workspace_id == ws_id)
++        stmt = select(ReportTemplate).where(
++            ReportTemplate.workspace_id == ws_id,
++            (ReportTemplate.project_id.is_(None))
++            | (ReportTemplate.project_id.in_(visible_projects_subq)),
++        )
          if project_id:
-@@ -386,6 +578,11 @@ async def list_report_templates(
+             stmt = stmt.where(
+                 (ReportTemplate.project_id.is_(None)) | (ReportTemplate.project_id == project_id)
+@@ -386,6 +583,11 @@ async def list_report_templates(
          stmt = stmt.order_by(ReportTemplate.is_builtin.desc(), ReportTemplate.name.asc())
  
          items = list((await session.execute(stmt)).scalars().all())
@@ -289,7 +297,7 @@ index d57c2a8ad..3be54795c 100644
          responses = [ReportTemplateResponse.model_validate(t) for t in items]
          return ReportTemplateListResponse(items=responses, total=len(responses))
  
-@@ -405,22 +602,23 @@ async def create_report_template(
+@@ -405,22 +607,23 @@ async def create_report_template(
      """Create a new custom report template under workspace."""
      async with timing_floor(floor_ms=25.0):
          ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
@@ -324,7 +332,7 @@ index d57c2a8ad..3be54795c 100644
  
          # Check slug uniqueness in workspace
          existing = (
-@@ -485,7 +683,19 @@ async def get_report_template(
+@@ -485,7 +688,19 @@ async def get_report_template(
      """Retrieve full descriptor and markdown of a report template."""
      async with timing_floor(floor_ms=25.0):
          ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
@@ -344,7 +352,7 @@ index d57c2a8ad..3be54795c 100644
          return ReportTemplateResponse.model_validate(tpl)
  
  
-@@ -504,8 +714,26 @@ async def update_report_template(
+@@ -504,8 +719,26 @@ async def update_report_template(
      """Update a custom report template (built-in templates are immutable)."""
      async with timing_floor(floor_ms=25.0):
          ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
@@ -371,7 +379,7 @@ index d57c2a8ad..3be54795c 100644
  
          if tpl.is_builtin:
              raise ProblemException(
-@@ -516,16 +744,7 @@ async def update_report_template(
+@@ -516,16 +749,7 @@ async def update_report_template(
              )
  
          if body.template_markdown is not None:
@@ -389,7 +397,7 @@ index d57c2a8ad..3be54795c 100644
              tpl.template_markdown = body.template_markdown
  
          if body.name is not None:
-@@ -533,8 +752,10 @@ async def update_report_template(
+@@ -533,8 +757,10 @@ async def update_report_template(
          if body.description is not None:
              tpl.description = body.description
          if body.parameters_schema_json is not None:
@@ -400,7 +408,7 @@ index d57c2a8ad..3be54795c 100644
              tpl.csv_columns_json = body.csv_columns_json
          if body.allowed_formats is not None:
              tpl.allowed_formats = body.allowed_formats
-@@ -572,8 +793,26 @@ async def delete_report_template(
+@@ -572,8 +798,26 @@ async def delete_report_template(
      """Delete a custom report template (built-in templates cannot be deleted)."""
      async with timing_floor(floor_ms=25.0):
          ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
@@ -427,7 +435,7 @@ index d57c2a8ad..3be54795c 100644
  
          if tpl.is_builtin:
              raise ProblemException(
-@@ -613,19 +852,61 @@ async def preview_report(
+@@ -613,19 +857,61 @@ async def preview_report(
      """Render a live preview of a report against up to 5 matching issues."""
      async with timing_floor(floor_ms=25.0):
          ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
@@ -491,7 +499,7 @@ index d57c2a8ad..3be54795c 100644
              raise ProblemException(
                  code="MISSING_TEMPLATE",
                  status=422,
-@@ -633,10 +914,19 @@ async def preview_report(
+@@ -633,10 +919,19 @@ async def preview_report(
                  detail="Either template_ref or template_markdown must be provided.",
              )
  
@@ -512,7 +520,7 @@ index d57c2a8ad..3be54795c 100644
              issue_ids=body.issue_ids,
              limit=_PREVIEW_ISSUE_LIMIT,
          )
-@@ -644,7 +934,7 @@ async def preview_report(
+@@ -644,7 +939,7 @@ async def preview_report(
          # Render preview bundle
          context = ReportContext(
              workspace_name="Preview Workspace",
@@ -521,10 +529,11 @@ index d57c2a8ad..3be54795c 100644
              issues=issues,
              stats=build_report_stats(issues),
              parameters=body.parameters,
-@@ -675,8 +965,24 @@ async def generate_workspace_report(
+@@ -675,8 +970,24 @@ async def generate_workspace_report(
      """Generate multi-format document report export for workspace issues."""
      async with timing_floor(floor_ms=25.0):
          ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
+-        await _check_report_governance(session, caller, ws_id, None)
 +        _enforce_credential_boundary(
 +            caller,
 +            workspace_id=ws_id,
@@ -532,7 +541,6 @@ index d57c2a8ad..3be54795c 100644
 +            require_unscoped_workspace=True,
 +        )
 +        _validate_json_or_raise(body.parameters, label="parameters")
-         await _check_report_governance(session, caller, ws_id, None)
          tpl = await _find_template_by_ref(session, ws_id, body.template_ref)
 +        effective_proj_id: uuid.UUID | None = None
 +        if tpl.project_id is not None:
@@ -543,10 +551,11 @@ index d57c2a8ad..3be54795c 100644
 +            )
 +            await _verify_project_ownership(session, ws_id, tpl.project_id)
 +            effective_proj_id = tpl.project_id
++        await _check_report_governance(session, caller, ws_id, effective_proj_id)
  
          format_norm = body.format.upper()
          if format_norm not in [f.upper() for f in tpl.allowed_formats]:
-@@ -687,10 +993,19 @@ async def generate_workspace_report(
+@@ -687,10 +998,19 @@ async def generate_workspace_report(
                  detail=f"Format '{body.format}' is not permitted for template '{tpl.name}'.",
              )
  
@@ -567,7 +576,7 @@ index d57c2a8ad..3be54795c 100644
              issue_ids=body.issue_ids,
              limit=_MAX_EXPORT_ISSUES,
          )
-@@ -760,10 +1075,28 @@ async def generate_project_report(
+@@ -760,10 +1080,30 @@ async def generate_project_report(
  ) -> Response:
      """Generate multi-format document report export for project issues."""
      async with timing_floor(floor_ms=25.0):
@@ -586,17 +595,19 @@ index d57c2a8ad..3be54795c 100644
 +        )
          await _check_report_governance(session, caller, caller.workspace_id, proj_id)
          tpl = await _find_template_by_ref(session, caller.workspace_id, body.template_ref)
-+        if tpl.project_id is not None and tpl.project_id != proj_id:
-+            raise ProblemException(
-+                code="KEY_SCOPE_VIOLATION",
-+                status=403,
-+                title="Template Project Scope Mismatch",
-+                detail="Template is scoped to a different project.",
-+            )
++        if tpl.project_id is not None:
++            await _verify_project_ownership(session, caller.workspace_id, tpl.project_id)
++            if tpl.project_id != proj_id:
++                raise ProblemException(
++                    code="KEY_SCOPE_VIOLATION",
++                    status=403,
++                    title="Template Project Scope Mismatch",
++                    detail="Template is scoped to a different project.",
++                )
  
          format_norm = body.format.upper()
          if format_norm not in [f.upper() for f in tpl.allowed_formats]:
-@@ -774,6 +1107,15 @@ async def generate_project_report(
+@@ -774,6 +1114,15 @@ async def generate_project_report(
                  detail=f"Format '{body.format}' is not permitted for template '{tpl.name}'.",
              )
  
@@ -613,7 +624,7 @@ index d57c2a8ad..3be54795c 100644
              session=session,
              workspace_id=caller.workspace_id,
 diff --git a/kanban/reports/sandbox.py b/kanban/reports/sandbox.py
-index 42a6b92e3..0623a55e5 100644
+index 42a6b92e3..09363fca7 100644
 --- a/kanban/reports/sandbox.py
 +++ b/kanban/reports/sandbox.py
 @@ -7,9 +7,12 @@ Guarantees:
@@ -1159,7 +1170,7 @@ index 42a6b92e3..0623a55e5 100644
      except TimeoutError as err:
          _kill_process_group(proc)
          with contextlib.suppress(ProcessLookupError, OSError):
-@@ -607,6 +888,69 @@ async def render_sandboxed_template_async(
+@@ -607,6 +888,73 @@ async def render_sandboxed_template_async(
          timeout_msg = f"Report rendering exceeded timeout ceiling of {timeout_seconds}s."
          raise TimeoutError(timeout_msg) from err
  
@@ -1213,23 +1224,27 @@ index 42a6b92e3..0623a55e5 100644
 +        raise ValueError(msg) from exc
 +
 +    semaphore = _get_render_semaphore()
++    acquired = False
 +    try:
-+        await asyncio.wait_for(semaphore.acquire(), timeout=queue_timeout_seconds)
-+    except TimeoutError as err:
-+        busy_msg = "Report renderer is currently busy. Please retry shortly."
-+        raise ReportRenderBusyError(busy_msg) from err
++        try:
++            async with asyncio.timeout(queue_timeout_seconds):
++                await semaphore.acquire()
++            acquired = True
++        except TimeoutError as err:
++            busy_msg = "Report renderer is currently busy. Please retry shortly."
++            raise ReportRenderBusyError(busy_msg) from err
 +
-+    try:
 +        stdout_data, overflowed, stderr_data, returncode = await _execute_worker_subprocess(
 +            payload_bytes, timeout_seconds, max_output_size
 +        )
 +    finally:
-+        semaphore.release()
++        if acquired:
++            semaphore.release()
 +
      if overflowed or len(stdout_data) > max_output_size:
          out_msg = (
              f"Rendered report output size {len(stdout_data)} bytes exceeds "
-@@ -614,8 +958,8 @@ async def render_sandboxed_template_async(
+@@ -614,8 +962,8 @@ async def render_sandboxed_template_async(
          )
          raise ValueError(out_msg)
  
@@ -1242,10 +1257,10 @@ index 42a6b92e3..0623a55e5 100644
  
 diff --git a/kanban/tests/api/test_reports_security.py b/kanban/tests/api/test_reports_security.py
 new file mode 100644
-index 000000000..9ebf56c9f
+index 000000000..2414757f6
 --- /dev/null
 +++ b/kanban/tests/api/test_reports_security.py
-@@ -0,0 +1,538 @@
+@@ -0,0 +1,611 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +# ruff: noqa: E501, PLR0915
@@ -1784,6 +1799,79 @@ index 000000000..9ebf56c9f
 +    assert r_busy.status_code == 503
 +    assert r_busy.json()["code"] == "REPORT_RENDER_BUSY"
 +    assert r_busy.headers.get("retry-after") == "1"
++
++
++async def test_list_report_templates_hides_inaccessible_project_for_session_user(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Session user (credential_boundary=None) must not see inaccessible Project B templates."""
++    admin = await make_user("rsec_idor_admin", workspace_role="WORKSPACE_ADMIN")
++    member = await make_user("rsec_idor_member")
++    proj_a = await make_project(
++        "IDRA",
++        created_by=admin,
++        roles={admin: "PROJECT_ADMIN", member: "MEMBER"},
++    )
++    proj_b = await make_project(
++        "IDRB",
++        created_by=admin,
++        roles={admin: "PROJECT_ADMIN"},
++    )
++
++    c_admin = as_principal(admin)
++    r_a = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/report-templates",
++        json={
++            "slug": "rsec-idor-tpl-a",
++            "name": "Template A",
++            "project_id": str(proj_a),
++            "template_markdown": "# Allowed A",
++            "allowed_formats": ["MD"],
++        },
++    )
++    assert r_a.status_code == 201, r_a.text
++
++    r_b = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/report-templates",
++        json={
++            "slug": "rsec-idor-tpl-b",
++            "name": "Secret Private Template B",
++            "project_id": str(proj_b),
++            "template_markdown": "# TOP SECRET B",
++            "allowed_formats": ["MD"],
++        },
++    )
++    assert r_b.status_code == 201, r_b.text
++    tpl_b_id = r_b.json()["id"]
++
++    # Normal browser session user has credential_boundary=None and only Project A membership
++    c_member = as_principal(member)
++    assert api_env.resolver.principal is not None
++    assert api_env.resolver.principal.credential_boundary is None
++
++    r_list = await c_member.get(f"/api/v1/workspaces/{api_env.workspace_id}/report-templates")
++    assert r_list.status_code == 200, r_list.text
++    items = r_list.json()["items"]
++    slugs = {t["slug"] for t in items}
++    assert "rsec-idor-tpl-a" in slugs
++    assert "rsec-idor-tpl-b" not in slugs
++    assert all("TOP SECRET B" not in t["template_markdown"] for t in items)
++
++    # Direct fetch of Project B template also remains denied (404 RLS-hidden)
++    r_get_b = await c_member.get(
++        f"/api/v1/workspaces/{api_env.workspace_id}/report-templates/{tpl_b_id}"
++    )
++    assert r_get_b.status_code == 404
++
++    # generate_project_report for A referencing inaccessible Project B template returns 404
++    r_gen_b = await c_member.post(
++        f"/api/v1/projects/{proj_a}/reports/generate",
++        json={"template_ref": tpl_b_id, "format": "MD"},
++    )
++    assert r_gen_b.status_code == 404
 diff --git a/kanban/tests/api/test_sec_domain_003.py b/kanban/tests/api/test_sec_domain_003.py
 index c4a4cb2b9..76fbf80f6 100644
 --- a/kanban/tests/api/test_sec_domain_003.py
@@ -1850,10 +1938,10 @@ index 000000000..c4ab353ba
 +"""Tests for report rendering and Jinja2 sandbox hardening."""
 diff --git a/kanban/tests/reports/test_sandbox_hardening.py b/kanban/tests/reports/test_sandbox_hardening.py
 new file mode 100644
-index 000000000..09f210be7
+index 000000000..6bc10b4a0
 --- /dev/null
 +++ b/kanban/tests/reports/test_sandbox_hardening.py
-@@ -0,0 +1,359 @@
+@@ -0,0 +1,373 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Hardening unit tests for kanban.reports.sandbox (KAN-965, SEC-OPSIO-001)."""
@@ -1929,7 +2017,7 @@ index 000000000..09f210be7
 +
 +
 +async def test_semaphore_saturation_raises_report_render_busy() -> None:
-+    """Verify saturated subprocess pool rejects excess callers with ReportRenderBusyError."""
++    """Verify saturated subprocess pool rejects excess callers without leaking permits."""
 +    sem = _get_render_semaphore()
 +    for _ in range(MAX_CONCURRENT_RENDERS):
 +        await sem.acquire()
@@ -1940,9 +2028,23 @@ index 000000000..09f210be7
 +                _ctx(),
 +                queue_timeout_seconds=0.05,
 +            )
++        # Task cancelled while waiting on semaphore acquire must not leak permits
++        waiting_task = asyncio.create_task(
++            render_sandboxed_template_async(
++                "Hello",
++                _ctx(),
++                queue_timeout_seconds=5.0,
++            )
++        )
++        await asyncio.sleep(0.02)
++        waiting_task.cancel()
++        with pytest.raises(asyncio.CancelledError):
++            await waiting_task
++        assert sem._value == 0  # noqa: SLF001
 +    finally:
 +        for _ in range(MAX_CONCURRENT_RENDERS):
 +            sem.release()
++    assert sem._value == MAX_CONCURRENT_RENDERS  # noqa: SLF001
 +
 +
 +async def test_cancellation_kills_subprocess_process_group() -> None:

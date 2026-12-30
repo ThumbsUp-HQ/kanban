@@ -938,18 +938,22 @@ async def render_sandboxed_template_async(  # noqa: PLR0913
         raise ValueError(msg) from exc
 
     semaphore = _get_render_semaphore()
+    acquired = False
     try:
-        await asyncio.wait_for(semaphore.acquire(), timeout=queue_timeout_seconds)
-    except TimeoutError as err:
-        busy_msg = "Report renderer is currently busy. Please retry shortly."
-        raise ReportRenderBusyError(busy_msg) from err
+        try:
+            async with asyncio.timeout(queue_timeout_seconds):
+                await semaphore.acquire()
+            acquired = True
+        except TimeoutError as err:
+            busy_msg = "Report renderer is currently busy. Please retry shortly."
+            raise ReportRenderBusyError(busy_msg) from err
 
-    try:
         stdout_data, overflowed, stderr_data, returncode = await _execute_worker_subprocess(
             payload_bytes, timeout_seconds, max_output_size
         )
     finally:
-        semaphore.release()
+        if acquired:
+            semaphore.release()
 
     if overflowed or len(stdout_data) > max_output_size:
         out_msg = (

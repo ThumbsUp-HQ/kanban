@@ -536,3 +536,76 @@ async def test_reports_api_busy_oversized_and_deep_ast_rejection(
     assert r_busy.status_code == 503
     assert r_busy.json()["code"] == "REPORT_RENDER_BUSY"
     assert r_busy.headers.get("retry-after") == "1"
+
+
+async def test_list_report_templates_hides_inaccessible_project_for_session_user(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """Session user (credential_boundary=None) must not see inaccessible Project B templates."""
+    admin = await make_user("rsec_idor_admin", workspace_role="WORKSPACE_ADMIN")
+    member = await make_user("rsec_idor_member")
+    proj_a = await make_project(
+        "IDRA",
+        created_by=admin,
+        roles={admin: "PROJECT_ADMIN", member: "MEMBER"},
+    )
+    proj_b = await make_project(
+        "IDRB",
+        created_by=admin,
+        roles={admin: "PROJECT_ADMIN"},
+    )
+
+    c_admin = as_principal(admin)
+    r_a = await c_admin.post(
+        f"/api/v1/workspaces/{api_env.workspace_id}/report-templates",
+        json={
+            "slug": "rsec-idor-tpl-a",
+            "name": "Template A",
+            "project_id": str(proj_a),
+            "template_markdown": "# Allowed A",
+            "allowed_formats": ["MD"],
+        },
+    )
+    assert r_a.status_code == 201, r_a.text
+
+    r_b = await c_admin.post(
+        f"/api/v1/workspaces/{api_env.workspace_id}/report-templates",
+        json={
+            "slug": "rsec-idor-tpl-b",
+            "name": "Secret Private Template B",
+            "project_id": str(proj_b),
+            "template_markdown": "# TOP SECRET B",
+            "allowed_formats": ["MD"],
+        },
+    )
+    assert r_b.status_code == 201, r_b.text
+    tpl_b_id = r_b.json()["id"]
+
+    # Normal browser session user has credential_boundary=None and only Project A membership
+    c_member = as_principal(member)
+    assert api_env.resolver.principal is not None
+    assert api_env.resolver.principal.credential_boundary is None
+
+    r_list = await c_member.get(f"/api/v1/workspaces/{api_env.workspace_id}/report-templates")
+    assert r_list.status_code == 200, r_list.text
+    items = r_list.json()["items"]
+    slugs = {t["slug"] for t in items}
+    assert "rsec-idor-tpl-a" in slugs
+    assert "rsec-idor-tpl-b" not in slugs
+    assert all("TOP SECRET B" not in t["template_markdown"] for t in items)
+
+    # Direct fetch of Project B template also remains denied (404 RLS-hidden)
+    r_get_b = await c_member.get(
+        f"/api/v1/workspaces/{api_env.workspace_id}/report-templates/{tpl_b_id}"
+    )
+    assert r_get_b.status_code == 404
+
+    # generate_project_report for A referencing inaccessible Project B template returns 404
+    r_gen_b = await c_member.post(
+        f"/api/v1/projects/{proj_a}/reports/generate",
+        json={"template_ref": tpl_b_id, "format": "MD"},
+    )
+    assert r_gen_b.status_code == 404

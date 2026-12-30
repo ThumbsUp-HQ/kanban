@@ -73,7 +73,7 @@ async def test_weakkeydictionary_semaphore_per_event_loop() -> None:
 
 
 async def test_semaphore_saturation_raises_report_render_busy() -> None:
-    """Verify saturated subprocess pool rejects excess callers with ReportRenderBusyError."""
+    """Verify saturated subprocess pool rejects excess callers without leaking permits."""
     sem = _get_render_semaphore()
     for _ in range(MAX_CONCURRENT_RENDERS):
         await sem.acquire()
@@ -84,9 +84,23 @@ async def test_semaphore_saturation_raises_report_render_busy() -> None:
                 _ctx(),
                 queue_timeout_seconds=0.05,
             )
+        # Task cancelled while waiting on semaphore acquire must not leak permits
+        waiting_task = asyncio.create_task(
+            render_sandboxed_template_async(
+                "Hello",
+                _ctx(),
+                queue_timeout_seconds=5.0,
+            )
+        )
+        await asyncio.sleep(0.02)
+        waiting_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting_task
+        assert sem._value == 0  # noqa: SLF001
     finally:
         for _ in range(MAX_CONCURRENT_RENDERS):
             sem.release()
+    assert sem._value == MAX_CONCURRENT_RENDERS  # noqa: SLF001
 
 
 async def test_cancellation_kills_subprocess_process_group() -> None:
