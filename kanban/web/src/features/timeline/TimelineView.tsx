@@ -58,45 +58,90 @@ export interface TimelineViewProps extends ViewComponentProps {
     source_key: string;
     target_key: string;
     link_type: string;
-    link_state?: string;
-    restricted?: boolean;
-  }[];
+    link_state?: string | undefined;
+    restricted?: boolean | undefined;
+  }[] | undefined;
 }
 
 interface TimelineBarProps {
   issue: TimelineIssueItem;
   geom: BarGeometry;
   isOverdue: boolean;
+  timelineStartDate: string;
   onPointerDownMove: (e: PointerEvent<HTMLDivElement>, issue: TimelineIssueItem) => void;
   onPointerDownResizeLeft: (e: PointerEvent<HTMLDivElement>, issue: TimelineIssueItem) => void;
   onPointerDownResizeRight: (e: PointerEvent<HTMLDivElement>, issue: TimelineIssueItem) => void;
   onKeyDown: (e: KeyboardEvent<HTMLDivElement>, issue: TimelineIssueItem) => void;
 }
 
+function clampBarForWindow(geom: BarGeometry): {
+  startX: number;
+  width: number;
+  isClampedLeft: boolean;
+  isOffscreenLeft: boolean;
+} {
+  const isSingleDay = geom.startDate === geom.dueDate;
+  const rawWidth = geom.isSingleDate
+    ? geom.width
+    : isSingleDay
+      ? Math.max(geom.width, 120)
+      : geom.width;
+  const rawEndX = geom.startX + rawWidth;
+  if (rawEndX <= 0) {
+    return {
+      startX: geom.startX,
+      width: rawWidth,
+      isClampedLeft: false,
+      isOffscreenLeft: true,
+    };
+  }
+  if (geom.startX < 0) {
+    return {
+      startX: 0,
+      width: Math.max(rawEndX, 44),
+      isClampedLeft: true,
+      isOffscreenLeft: false,
+    };
+  }
+  return {
+    startX: geom.startX,
+    width: rawWidth,
+    isClampedLeft: false,
+    isOffscreenLeft: false,
+  };
+}
+
 function TimelineBar({
   issue,
   geom,
   isOverdue,
+  timelineStartDate,
   onPointerDownMove,
   onPointerDownResizeLeft,
   onPointerDownResizeRight,
   onKeyDown,
-}: TimelineBarProps): JSX.Element {
+}: TimelineBarProps): JSX.Element | null {
   const barRef = useRef<HTMLDivElement>(null);
 
   // Strict CSP (S5.4): CSSOM element ref positioning, zero JSX inline style string
   const isSingleDay = geom.startDate === geom.dueDate;
+  const clamped = clampBarForWindow(geom);
+
   useLayoutEffect(() => {
-    if (barRef.current) {
-      const widthVal = isSingleDay ? Math.max(geom.width, 120) : geom.width;
-      barRef.current.style.transform = `translate3d(${String(geom.startX)}px, 0, 0)`;
-      barRef.current.style.width = `${String(widthVal)}px`;
+    if (barRef.current && !clamped.isOffscreenLeft) {
+      barRef.current.style.transform = `translate3d(${String(clamped.startX)}px, 0, 0)`;
+      barRef.current.style.width = `${String(clamped.width)}px`;
     }
-  }, [geom.startX, geom.width, isSingleDay]);
+  }, [clamped.isOffscreenLeft, clamped.startX, clamped.width]);
+
+  if (clamped.isOffscreenLeft) {
+    return null;
+  }
 
   let barClass = 'timeline-bar';
   if (isOverdue) barClass += ' timeline-bar--overdue';
   if (isSingleDay) barClass += ' timeline-bar--single-day';
+  if (clamped.isClampedLeft) barClass += ' timeline-bar--clamped-left';
 
   // Gate EmojiHint mapping
   let gateKind: 'gatePending' | 'gateVetoed' | 'gateApproved' | null = null;
@@ -104,29 +149,45 @@ function TimelineBar({
   else if (issue.gate_status === 'vetoed') gateKind = 'gateVetoed';
   else if (issue.gate_status === 'approved') gateKind = 'gateApproved';
 
+  const ariaLabel = clamped.isClampedLeft
+    ? `Schedule for ${issue.key}: from ${geom.startDate} to ${geom.dueDate}, continues from before ${timelineStartDate}`
+    : `Schedule for ${issue.key}: from ${geom.startDate} to ${geom.dueDate}`;
+
   return (
     <div
       ref={barRef}
       className={barClass}
       tabIndex={0}
       role="button"
-      aria-label={`Schedule for ${issue.key}: from ${geom.startDate} to ${geom.dueDate}`}
+      aria-label={ariaLabel}
       onPointerDown={(e) => { onPointerDownMove(e, issue); }}
       onKeyDown={(e) => { onKeyDown(e, issue); }}
       data-issue-key={issue.key}
+      data-clamped-left={clamped.isClampedLeft ? 'true' : undefined}
       data-testid={`timeline-bar-${issue.key}`}
     >
-      <div
-        className="timeline-bar-handle-left"
-        role="separator"
-        aria-label="Resize start date"
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          onPointerDownResizeLeft(e, issue);
-        }}
-        data-testid={`handle-left-${issue.key}`}
-      />
+      {!clamped.isClampedLeft && (
+        <div
+          className="timeline-bar-handle-left"
+          role="separator"
+          aria-label="Resize start date"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onPointerDownResizeLeft(e, issue);
+          }}
+          data-testid={`handle-left-${issue.key}`}
+        />
+      )}
       <div className="timeline-bar-label">
+        {clamped.isClampedLeft && (
+          <span
+            className="timeline-bar-clamped-indicator"
+            aria-hidden="true"
+            data-testid={`timeline-bar-clamped-${issue.key}`}
+          >
+            &lt;
+          </span>
+        )}
         <span className="timeline-bar-key">{issue.key}</span>
         {gateKind && <EmojiHint kind={gateKind} />}
         <span className="timeline-bar-summary">{issue.summary}</span>
@@ -262,7 +323,45 @@ export function TimelineView({
 
   const [anchorStart, setAnchorStart] = useState<string>(defaultAnchorStart);
   const timelineStartDate = anchorStart;
-  const daysCount = 14;
+  const baseDaysCount = 14;
+  const maxDaysCap = 365;
+  const [containerWidth, setContainerWidth] = useState<number>(0);
+
+  useLayoutEffect(() => {
+    const el = canvasWrapperRef.current;
+    if (!el) return;
+    const measure = (): void => {
+      const w = el.clientWidth;
+      setContainerWidth((prev) => (prev === w ? prev : w));
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(measure);
+      observer.observe(el);
+      return () => {
+        observer.disconnect();
+      };
+    }
+    window.addEventListener('resize', measure);
+    return () => {
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
+
+  const daysCount = useMemo(() => {
+    let maxIssueDays = 0;
+    for (const issue of effIssues) {
+      for (const candidate of [issue.due_date, issue.start_date]) {
+        if (!candidate) continue;
+        const offset = diffDays(candidate, timelineStartDate);
+        if (Number.isFinite(offset) && offset + 1 > maxIssueDays) {
+          maxIssueDays = offset + 1;
+        }
+      }
+    }
+    const minContainerDays = containerWidth > 0 ? Math.ceil(containerWidth / pxPerDay) : 0;
+    return Math.min(maxDaysCap, Math.max(baseDaysCount, maxIssueDays, minContainerDays));
+  }, [effIssues, timelineStartDate, containerWidth, pxPerDay]);
 
   const canvasWidth = daysCount * pxPerDay;
   const canvasHeight = Math.max(effIssues.length * LIST_ROW_HEIGHT_PX, 400);
@@ -342,6 +441,13 @@ export function TimelineView({
             linkState: l.link_state,
             isRestricted: l.restricted,
           });
+        } else if (l.link_type === 'BLOCKED_BY') {
+          edges.push({
+            sourceKey: l.target_key,
+            targetKey: l.source_key,
+            linkState: l.link_state,
+            isRestricted: l.restricted,
+          });
         }
       }
     }
@@ -367,18 +473,32 @@ export function TimelineView({
               linkState: il.link_state,
               isRestricted: il.restricted,
             });
+          } else if (il.link_type === 'BLOCKED_BY' && il.target_key) {
+            edges.push({
+              sourceKey: il.target_key,
+              targetKey: issue.key,
+              linkState: il.link_state,
+              isRestricted: il.restricted,
+            });
           }
         }
       }
     }
 
+    const seenArrowKeys = new Set<string>();
+
     for (const edge of edges) {
-      if (edge.linkState === 'FLAGGED_INVALID') {
+      if (edge.linkState === 'FLAGGED_INVALID' && edge.sourceKey) {
         brokenMap.set(edge.sourceKey, true);
       }
 
       // Security invariant: restricted targets render zero arrow paths and leak no id/key
-      if (edge.isRestricted || !edge.targetKey) {
+      if (edge.isRestricted || !edge.targetKey || !edge.sourceKey) {
+        continue;
+      }
+
+      const arrowKey = `${edge.sourceKey}->${edge.targetKey}`;
+      if (seenArrowKeys.has(arrowKey)) {
         continue;
       }
 
@@ -394,19 +514,33 @@ export function TimelineView({
         const targetGeom = barGeometries.get(edge.targetKey);
 
         if (sourceGeom && targetGeom) {
+          const sourceClamped = clampBarForWindow(sourceGeom);
+          const targetClamped = clampBarForWindow(targetGeom);
+          if (sourceClamped.isOffscreenLeft || targetClamped.isOffscreenLeft) {
+            continue;
+          }
+
+          const visibleSourceGeom: BarGeometry = sourceClamped.isClampedLeft
+            ? { ...sourceGeom, startX: sourceClamped.startX, width: sourceClamped.width }
+            : sourceGeom;
+          const visibleTargetGeom: BarGeometry = targetClamped.isClampedLeft
+            ? { ...targetGeom, startX: targetClamped.startX, width: targetClamped.width }
+            : targetGeom;
+
           const sourceEndpoint: LinkEndpointInfo = {
             key: edge.sourceKey,
             rowIndex: sourceIdx,
-            barGeometry: sourceGeom,
+            barGeometry: visibleSourceGeom,
           };
           const targetEndpoint: LinkEndpointInfo = {
             key: edge.targetKey,
             rowIndex: targetIdx,
-            barGeometry: targetGeom,
+            barGeometry: visibleTargetGeom,
           };
 
           const arrow = routeBlocksArrow(sourceEndpoint, targetEndpoint, edge.linkState);
           if (arrow) {
+            seenArrowKeys.add(arrowKey);
             arrowList.push(arrow);
           }
         }
@@ -601,7 +735,7 @@ export function TimelineView({
             Next
           </button>
           <span className="timeline-range-heading" aria-live="polite">
-            {`${anchorStart} - ${addDays(anchorStart, 13)}`}
+            {`${anchorStart} - ${addDays(anchorStart, daysCount - 1)}`}
           </span>
 
           <div
@@ -648,6 +782,14 @@ export function TimelineView({
             />
             Show BLOCKS arrows
           </label>
+          {showArrows && arrows.length === 0 && (
+            <span
+              className="timeline-arrows-empty-hint"
+              data-testid="timeline-no-blocks-hint"
+            >
+              No BLOCKS links in range
+            </span>
+          )}
         </div>
       </div>
 
@@ -733,7 +875,7 @@ export function TimelineView({
             <div className="timeline-scale-header" role="row" aria-rowindex={1}>
               {scaleCells.map((c, cIdx) => (
                 <div
-                  key={c.date}
+                  key={`${c.date}-${String(cIdx)}`}
                   className={`timeline-scale-cell timeline-scale-cell--${zoomScale} ${c.isToday ? 'timeline-scale-cell--today' : ''}`}
                   role="columnheader"
                   aria-colindex={cIdx + 1}
@@ -793,6 +935,7 @@ export function TimelineView({
                         issue={issue}
                         geom={geom}
                         isOverdue={isOverdue}
+                        timelineStartDate={timelineStartDate}
                         onPointerDownMove={(e, iss) => { handlePointerDown(e, 'move', iss); }}
                         onPointerDownResizeLeft={(e, iss) => { handlePointerDown(e, 'resize-start', iss); }
                         }

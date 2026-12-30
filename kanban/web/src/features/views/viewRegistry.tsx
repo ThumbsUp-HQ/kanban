@@ -136,6 +136,14 @@ export const viewRegistry: Record<ViewLayout, ViewRegistryEntry> = {
   },
 };
 
+export interface ObjectLinkSummary {
+  source_key: string;
+  target_key: string;
+  link_type: string;
+  link_state?: string | undefined;
+  restricted?: boolean | undefined;
+}
+
 export interface ViewComponentProps {
   issues: IssueItem[];
   projectKey: string;
@@ -155,6 +163,7 @@ export interface ViewComponentProps {
   hiddenByStateCount?: number | undefined;
   onShowAllStates?: (() => void) | undefined;
   onResetFilters?: (() => void) | undefined;
+  links?: ObjectLinkSummary[] | undefined;
 }
 
 export type ViewComponent = ComponentType<ViewComponentProps>;
@@ -1783,6 +1792,134 @@ export function IssuesWorkspaceRoute({
     };
   });
 
+  const scheduledTimelineKeysSig = useMemo(() => {
+    if (layout !== 'timeline') return '';
+    return sortedRailIssues
+      .filter((issue) => Boolean(issue.start_date ?? issue.due_date))
+      .slice(0, 50)
+      .map((issue) => issue.key)
+      .join(',');
+  }, [layout, sortedRailIssues]);
+
+  const [fetchedTimelineLinks, setFetchedTimelineLinks] = useState<ObjectLinkSummary[]>([]);
+
+  useEffect(() => {
+    if (!isLiveMode || layout !== 'timeline' || !scheduledTimelineKeysSig) {
+      return;
+    }
+    const keys = scheduledTimelineKeysSig.split(',').filter(Boolean);
+    let active = true;
+    const controller = new AbortController();
+
+    void Promise.allSettled(
+      keys.map(async (key) => {
+        try {
+          const resp = await fetch(`/api/v1/objects/${encodeURIComponent(key)}/links`, {
+            headers: { Accept: 'application/json' },
+            credentials: 'same-origin',
+            signal: controller.signal,
+          });
+          if (!resp.ok) return null;
+          const data = (await resp.json()) as {
+            outbound?: {
+              link_type?: string;
+              link_state?: string;
+              target?: { key?: string; restricted?: boolean };
+            }[];
+            inbound?: {
+              link_type?: string;
+              link_state?: string;
+              source?: { key?: string; restricted?: boolean };
+            }[];
+          };
+          return { key, data };
+        } catch {
+          return null;
+        }
+      }),
+    ).then((results) => {
+      if (!active || controller.signal.aborted) return;
+      const collected: ObjectLinkSummary[] = [];
+      const seen = new Set<string>();
+      for (const result of results) {
+        if (result.status !== 'fulfilled' || !result.value) continue;
+        const { key, data } = result.value;
+        for (const out of data.outbound ?? []) {
+          if (out.link_type === 'BLOCKS') {
+            const isRestricted = Boolean(out.target?.restricted);
+            const targetKey = isRestricted ? '' : (out.target?.key ?? '');
+            const dedupKey = `${key}->${targetKey}:${String(isRestricted)}:${out.link_state ?? 'ACTIVE'}`;
+            if (seen.has(dedupKey)) continue;
+            seen.add(dedupKey);
+            collected.push({
+              source_key: key,
+              target_key: targetKey,
+              link_type: 'BLOCKS',
+              link_state: out.link_state,
+              restricted: isRestricted,
+            });
+          } else if (out.link_type === 'BLOCKED_BY') {
+            const isRestricted = Boolean(out.target?.restricted);
+            const sourceKey = isRestricted ? '' : (out.target?.key ?? '');
+            if (!sourceKey && !isRestricted) continue;
+            const dedupKey = `${sourceKey}->${key}:${String(isRestricted)}:${out.link_state ?? 'ACTIVE'}`;
+            if (seen.has(dedupKey)) continue;
+            seen.add(dedupKey);
+            collected.push({
+              source_key: sourceKey,
+              target_key: key,
+              link_type: 'BLOCKS',
+              link_state: out.link_state,
+              restricted: isRestricted,
+            });
+          }
+        }
+        for (const inc of data.inbound ?? []) {
+          if (inc.link_type === 'BLOCKS') {
+            const isRestricted = Boolean(inc.source?.restricted);
+            const sourceKey = isRestricted ? '' : (inc.source?.key ?? '');
+            if (!sourceKey && !isRestricted) continue;
+            const dedupKey = `${sourceKey}->${key}:${String(isRestricted)}:${inc.link_state ?? 'ACTIVE'}`;
+            if (seen.has(dedupKey)) continue;
+            seen.add(dedupKey);
+            collected.push({
+              source_key: sourceKey,
+              target_key: key,
+              link_type: 'BLOCKS',
+              link_state: inc.link_state,
+              restricted: isRestricted,
+            });
+          } else if (inc.link_type === 'BLOCKED_BY') {
+            const isRestricted = Boolean(inc.source?.restricted);
+            const targetKey = isRestricted ? '' : (inc.source?.key ?? '');
+            const dedupKey = `${key}->${targetKey}:${String(isRestricted)}:${inc.link_state ?? 'ACTIVE'}`;
+            if (seen.has(dedupKey)) continue;
+            seen.add(dedupKey);
+            collected.push({
+              source_key: key,
+              target_key: targetKey,
+              link_type: 'BLOCKS',
+              link_state: inc.link_state,
+              restricted: isRestricted,
+            });
+          }
+        }
+      }
+      setFetchedTimelineLinks(collected);
+    });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [isLiveMode, layout, scheduledTimelineKeysSig]);
+
+  const effectiveTimelineLinks = useMemo((): ObjectLinkSummary[] | undefined => {
+    if (layout !== 'timeline') return undefined;
+    if (!isLiveMode || !scheduledTimelineKeysSig) return [];
+    return fetchedTimelineLinks;
+  }, [layout, isLiveMode, scheduledTimelineKeysSig, fetchedTimelineLinks]);
+
   const splitBounds = useMemo(
     () =>
       computeSplitWidthBounds(
@@ -2265,6 +2402,7 @@ export function IssuesWorkspaceRoute({
           hiddenByStateCount={hiddenByStateCount}
           onShowAllStates={handleShowAllStates}
           onResetFilters={handleResetFilters}
+          links={effectiveTimelineLinks}
         />
       )}
 

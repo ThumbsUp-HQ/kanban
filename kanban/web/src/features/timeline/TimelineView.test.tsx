@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import React from 'react';
@@ -599,6 +601,7 @@ describe('TimelineView', () => {
         issues={gateIssues}
         projectKey="KAN"
         initialZoom="day"
+        initialStartDate="2026-11-01"
         today="2026-11-12"
         links={[
           {
@@ -1086,5 +1089,298 @@ describe('TimelineView', () => {
       fireEvent.pointerDown(m, { clientX: 100 });
       fireEvent.pointerUp(window, { clientX: 100 });
     }
+  });
+
+  describe('KAN-933: header track extension, clipped bar labels, BLOCKS links, and mobile CSS', () => {
+    it('renders SVG BLOCKS connector path for explicit links prop and deduplicates duplicate edges', () => {
+      const pairIssues: TimelineIssueItem[] = [
+        {
+          id: 'i-2',
+          key: 'KAN-2',
+          summary: 'Upstream blocker',
+          state: { id: 's1', name: 'In Progress', group: 'started' },
+          priority: { slug: 'high', label: 'High' },
+          start_date: '2026-11-02',
+          due_date: '2026-11-05',
+        },
+        {
+          id: 'i-5',
+          key: 'KAN-5',
+          summary: 'Downstream blocked item',
+          state: { id: 's1', name: 'Todo', group: 'unstarted' },
+          priority: { slug: 'medium', label: 'Medium' },
+          start_date: '2026-11-08',
+          due_date: '2026-11-12',
+        },
+      ];
+
+      const { container } = render(
+        <TimelineView
+          issues={pairIssues}
+          projectKey="KAN"
+          initialZoom="week"
+          initialStartDate="2026-11-01"
+          today="2026-11-04"
+          links={[
+            {
+              source_key: 'KAN-2',
+              target_key: 'KAN-5',
+              link_type: 'BLOCKS',
+            },
+            {
+              source_key: 'KAN-2',
+              target_key: 'KAN-5',
+              link_type: 'BLOCKS',
+            },
+          ]}
+        />
+      );
+
+      const path = container.querySelector(
+        '.timeline-svg-overlay path[data-source-key="KAN-2"][data-target-key="KAN-5"]'
+      );
+      expect(path).not.toBeNull();
+      expect(container.querySelectorAll('.timeline-svg-overlay path.gantt-arrow').length).toBe(1);
+      expect(screen.queryByTestId('timeline-no-blocks-hint')).toBeNull();
+
+      // Unchecking hides SVG overlay without showing empty hint
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Show BLOCKS arrows' }));
+      expect(container.querySelector('.timeline-svg-overlay')).toBeNull();
+      expect(screen.queryByTestId('timeline-no-blocks-hint')).toBeNull();
+    });
+
+    it('shows explicit hint when zero BLOCKS links exist in range or only restricted links exist', () => {
+      const noLinkIssues: TimelineIssueItem[] = [
+        {
+          id: 'i-a',
+          key: 'KAN-10',
+          summary: 'Standalone item',
+          state: { id: 's1', name: 'Todo', group: 'unstarted' },
+          priority: { slug: 'low', label: 'Low' },
+          start_date: '2026-11-02',
+          due_date: '2026-11-05',
+        },
+      ];
+
+      const { rerender, container } = render(
+        <TimelineView
+          issues={noLinkIssues}
+          projectKey="KAN"
+          initialZoom="week"
+          initialStartDate="2026-11-01"
+          today="2026-11-04"
+          links={[]}
+        />
+      );
+
+      const hint = screen.getByTestId('timeline-no-blocks-hint');
+      expect(hint.textContent).toBe('No BLOCKS links in range');
+      expect(container.querySelector('.timeline-svg-overlay')).toBeNull();
+
+      // Restricted link with FLAGGED_INVALID and empty source_key leaks zero metadata
+      rerender(
+        <TimelineView
+          issues={noLinkIssues}
+          projectKey="KAN"
+          initialZoom="week"
+          initialStartDate="2026-11-01"
+          today="2026-11-04"
+          links={[
+            {
+              source_key: '',
+              target_key: 'KAN-10',
+              link_type: 'BLOCKS',
+              link_state: 'FLAGGED_INVALID',
+              restricted: true,
+            },
+          ]}
+        />
+      );
+
+      expect(screen.getByTestId('timeline-no-blocks-hint').textContent).toBe('No BLOCKS links in range');
+      expect(container.querySelector('.timeline-svg-overlay')).toBeNull();
+    });
+
+    it('extends day headers and range heading when an issue due_date exceeds default 14-day window', () => {
+      const longIssues: TimelineIssueItem[] = [
+        {
+          id: 'i-long',
+          key: 'KAN-20',
+          summary: 'Extended milestone task',
+          state: { id: 's1', name: 'In Progress', group: 'started' },
+          priority: { slug: 'high', label: 'High' },
+          start_date: '2026-11-02',
+          due_date: '2026-11-28',
+        },
+      ];
+
+      const { container } = render(
+        <TimelineView
+          issues={longIssues}
+          projectKey="KAN"
+          initialZoom="week"
+          initialStartDate="2026-11-01"
+          today="2026-11-04"
+        />
+      );
+
+      // 2026-11-01 through 2026-11-28 = 28 inclusive day cells
+      const headerCells = container.querySelectorAll('.timeline-scale-cell');
+      expect(headerCells.length).toBe(28);
+      expect(headerCells[27]?.getAttribute('data-date')).toBe('2026-11-28');
+      expect(container.querySelector('.timeline-range-heading')?.textContent).toBe(
+        '2026-11-01 - 2026-11-28'
+      );
+
+      const canvas = container.querySelector<HTMLElement>('.timeline-right-canvas');
+      expect(canvas?.style.width).toBe(`${String(28 * 36)}px`);
+    });
+
+    it('extends day headers to fill wide container width via ResizeObserver', () => {
+      const roHolder: { cb: (() => void) | null } = { cb: null };
+      const disconnectSpy = vi.fn();
+      const observeSpy = vi.fn();
+      const originalRO = globalThis.ResizeObserver;
+      const originalClientWidth = Object.getOwnPropertyDescriptor(
+        HTMLElement.prototype,
+        'clientWidth'
+      );
+
+      class MockResizeObserver {
+        constructor(cb: ResizeObserverCallback) {
+          roHolder.cb = () => {
+            cb([], this);
+          };
+        }
+        observe = observeSpy;
+        unobserve = vi.fn();
+        disconnect = disconnectSpy;
+      }
+
+      globalThis.ResizeObserver = MockResizeObserver;
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+        configurable: true,
+        get() {
+          if ((this as HTMLElement).classList.contains('timeline-right-canvas-wrapper')) {
+            return 1080; // 30 days at 36px/day
+          }
+          return 0;
+        },
+      });
+
+      try {
+        const { container, unmount } = render(
+          <TimelineView
+            issues={[]}
+            projectKey="KAN"
+            initialZoom="week"
+            initialStartDate="2026-11-01"
+            today="2026-11-04"
+          />
+        );
+
+        expect(observeSpy).toHaveBeenCalled();
+        expect(container.querySelectorAll('.timeline-scale-cell').length).toBe(30);
+
+        expect(roHolder.cb).not.toBeNull();
+        act(() => {
+          roHolder.cb?.();
+        });
+        unmount();
+        expect(disconnectSpy).toHaveBeenCalled();
+      } finally {
+        globalThis.ResizeObserver = originalRO;
+        if (originalClientWidth) {
+          Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth);
+        }
+      }
+    });
+
+    it('clamps bar geometry to x=0 with visible continuation marker when bar starts before timelineStartDate and skips off-window bars', () => {
+      const clippedIssues: TimelineIssueItem[] = [
+        {
+          id: 'i-clip',
+          key: 'KAN-1',
+          summary: 'Started last week',
+          state: { id: 's1', name: 'In Progress', group: 'started' },
+          priority: { slug: 'high', label: 'High' },
+          start_date: '2026-10-29', // 3 days before 2026-11-01 -> -108px at week zoom
+          due_date: '2026-11-06',   // 9 inclusive days -> 324px wide -> 216px visible
+        },
+        {
+          id: 'i-target',
+          key: 'KAN-3',
+          summary: 'Follow-up after clamped bar',
+          state: { id: 's1', name: 'Todo', group: 'unstarted' },
+          priority: { slug: 'medium', label: 'Medium' },
+          start_date: '2026-11-08',
+          due_date: '2026-11-11',
+        },
+        {
+          id: 'i-past',
+          key: 'KAN-0',
+          summary: 'Entirely before window',
+          state: { id: 's2', name: 'Done', group: 'completed' },
+          priority: { slug: 'low', label: 'Low' },
+          start_date: '2026-10-10',
+          due_date: '2026-10-15',
+        },
+      ];
+
+      const { container } = render(
+        <TimelineView
+          issues={clippedIssues}
+          projectKey="KAN"
+          initialZoom="week"
+          initialStartDate="2026-11-01"
+          today="2026-11-04"
+          links={[
+            { source_key: 'KAN-3', target_key: 'KAN-1', link_type: 'BLOCKED_BY' },
+            { source_key: 'KAN-0', target_key: 'KAN-3', link_type: 'BLOCKS' },
+          ]}
+        />
+      );
+
+      const bar1 = screen.getByTestId('timeline-bar-KAN-1');
+      expect(bar1.getAttribute('data-clamped-left')).toBe('true');
+      expect(bar1.classList.contains('timeline-bar--clamped-left')).toBe(true);
+      expect(bar1.style.transform).toBe('translate3d(0px, 0, 0)');
+      expect(bar1.style.width).toBe('216px');
+      expect(bar1.getAttribute('aria-label')).toContain('continues from before 2026-11-01');
+      expect(screen.getByTestId('timeline-bar-clamped-KAN-1').textContent).toBe('<');
+      expect(screen.queryByTestId('handle-left-KAN-1')).toBeNull();
+      expect(screen.getByTestId('handle-right-KAN-1')).toBeDefined();
+      // Strict CSP: zero JSX inline style attribute on continuation marker
+      expect(screen.getByTestId('timeline-bar-clamped-KAN-1').getAttribute('style')).toBeNull();
+
+      // Bar completely off-screen left is NOT rendered and gets no arrow
+      expect(screen.queryByTestId('timeline-bar-KAN-0')).toBeNull();
+      expect(
+        container.querySelector('path[data-source-key="KAN-0"][data-target-key="KAN-3"]')
+      ).toBeNull();
+      // Inverted BLOCKED_BY (KAN-3 blocked by KAN-1) renders arrow KAN-1 -> KAN-3
+      expect(
+        container.querySelector('path[data-source-key="KAN-1"][data-target-key="KAN-3"]')
+      ).not.toBeNull();
+    });
+
+    it('replaces dead .timeline-right-pane selector with .timeline-right-canvas-wrapper and ensures min-width: 100%', () => {
+      const css = readFileSync(resolve(__dirname, 'calendarTimeline.css'), 'utf-8');
+      expect(css).not.toContain('.timeline-right-pane');
+
+      const mobileBlockMatch = /@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?\n\}/s.exec(css);
+      expect(mobileBlockMatch).not.toBeNull();
+      expect(mobileBlockMatch?.[0]).toContain('.timeline-right-canvas-wrapper');
+      expect(mobileBlockMatch?.[0]).toContain('overflow-x: auto;');
+
+      const canvasBlock = /\.timeline-right-canvas\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(canvasBlock).toContain('min-width: 100%;');
+
+      const headerBlock = /\.timeline-scale-header\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(headerBlock).toContain('min-width: 100%;');
+
+      const trackRowBlock = /\.timeline-track-row\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(trackRowBlock).toContain('background: transparent;');
+    });
   });
 });

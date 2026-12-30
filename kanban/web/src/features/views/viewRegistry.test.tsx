@@ -3540,4 +3540,168 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
       expect(css).toMatch(/\.issue-rail-width-slider::-moz-range-thumb\s*\{[^}]*background:\s*var\(--border-strong\);/s);
     });
   });
+
+  describe('KAN-933: ViewHost and IssuesWorkspaceRoute BLOCKS links wiring', () => {
+    const isoDayOffset = (days: number): string => {
+      const dt = new Date();
+      dt.setUTCHours(0, 0, 0, 0);
+      dt.setUTCDate(dt.getUTCDate() + days);
+      return dt.toISOString().slice(0, 10);
+    };
+
+    it('forwards links prop through ViewHost into TimelineView to render SVG BLOCKS arrow', () => {
+      const timelineIssues: IssueItem[] = [
+        {
+          id: 'i-k2',
+          key: 'KAN-2',
+          summary: 'Blocker item',
+          state: { id: 's1', name: 'In Progress', group: 'started' },
+          priority: { slug: 'high', label: 'High' },
+          start_date: isoDayOffset(0),
+          due_date: isoDayOffset(2),
+        },
+        {
+          id: 'i-k5',
+          key: 'KAN-5',
+          summary: 'Blocked item',
+          state: { id: 's1', name: 'Todo', group: 'unstarted' },
+          priority: { slug: 'medium', label: 'Medium' },
+          start_date: isoDayOffset(4),
+          due_date: isoDayOffset(7),
+        },
+      ];
+
+      const { container } = render(
+        <ViewHost
+          layout="timeline"
+          issues={timelineIssues}
+          projectKey="KAN"
+          modulesEnabled={true}
+          links={[
+            {
+              source_key: 'KAN-2',
+              target_key: 'KAN-5',
+              link_type: 'BLOCKS',
+            },
+          ]}
+        />
+      );
+
+      expect(screen.getByTestId('timeline-view')).toBeDefined();
+      expect(
+        container.querySelector('.timeline-svg-overlay path[data-source-key="KAN-2"][data-target-key="KAN-5"]')
+      ).not.toBeNull();
+    });
+
+    it('fetches /api/v1/objects/:key/links in live timeline mode and renders BLOCKS SVG arrow', async () => {
+      const originalFetch = globalThis.fetch;
+      const mockFetch = vi.fn().mockImplementation((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('/api/v1/projects/KAN/issues')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve({
+                items: [
+                  {
+                    id: 'i-k2',
+                    key: 'KAN-2',
+                    summary: 'Blocker item',
+                    state: { id: 's1', name: 'In Progress', group: 'started' },
+                    priority: { slug: 'high', label: 'High' },
+                    start_date: isoDayOffset(0),
+                    due_date: isoDayOffset(2),
+                  },
+                  {
+                    id: 'i-k5',
+                    key: 'KAN-5',
+                    summary: 'Blocked item',
+                    state: { id: 's1', name: 'Todo', group: 'unstarted' },
+                    priority: { slug: 'medium', label: 'Medium' },
+                    start_date: isoDayOffset(4),
+                    due_date: isoDayOffset(7),
+                  },
+                ],
+                next_cursor: null,
+              }),
+          });
+        }
+        if (url.includes('/api/v1/projects/KAN/states')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ items: [{ id: 's1', name: 'In Progress', group: 'started' }] }),
+          });
+        }
+        if (url.includes('/api/v1/objects/KAN-2/links')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve({
+                outbound: [
+                  {
+                    id: 'l-1',
+                    link_type: 'BLOCKS',
+                    link_state: 'ACTIVE',
+                    target: { key: 'KAN-5', restricted: false },
+                  },
+                  {
+                    id: 'l-2',
+                    link_type: 'RELATES_TO',
+                    link_state: 'ACTIVE',
+                    target: { key: 'KAN-5', restricted: false },
+                  },
+                ],
+                inbound: [],
+              }),
+          });
+        }
+        if (url.includes('/api/v1/objects/KAN-5/links')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve({
+                outbound: [],
+                inbound: [
+                  {
+                    id: 'l-1',
+                    link_type: 'BLOCKS',
+                    link_state: 'ACTIVE',
+                    source: { key: 'KAN-2', restricted: false },
+                  },
+                ],
+              }),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ items: [] }),
+        });
+      });
+      globalThis.fetch = mockFetch as typeof fetch;
+
+      try {
+        const { container } = render(
+          <IssuesWorkspaceRoute
+            projectKey="KAN"
+            initialLayout="timeline"
+            queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+          />
+        );
+
+        await waitFor(() => {
+          expect(
+            container.querySelector('.timeline-svg-overlay path[data-source-key="KAN-2"][data-target-key="KAN-5"]')
+          ).not.toBeNull();
+        });
+        expect(container.querySelectorAll('.timeline-svg-overlay path.gantt-arrow').length).toBe(1);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+  });
 });
