@@ -603,8 +603,9 @@ def test_forgejo_workflow_and_ci_docs_wire_trivy_gate_before_dash_upload() -> No
     trivy_run = str(steps[trivy_idx]["run"])
     assert "scripts/ci/run_and_log.sh trivy-vuln-gate --" in trivy_run
     assert "python3 scripts/ci/run_trivy_gate.py" in trivy_run
-    assert '--runtime-image "kanban:runtime-slim-${GITHUB_SHA}"' in trivy_run
-    assert '--standalone-image "kanban:standalone-${GITHUB_SHA}"' in trivy_run
+    run_tag = "${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+    assert f'--runtime-image "kanban:runtime-slim-{run_tag}"' in trivy_run
+    assert f'--standalone-image "kanban:standalone-{run_tag}"' in trivy_run
 
     doc_text = CI_DOC.read_text(encoding="utf-8")
     for token in (

@@ -5,13 +5,16 @@ on:
     branches:
       - "**"
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
 
 env:
   GITHUB_EVENT_NAME: ${{ github.event_name }}
-  CI_RUNNER_SANDBOX_MODE: ${{ github.event_name == 'pull_request' && 'ephemeral-pr' || 'trusted-push' }}
+  CI_RUNNER_SANDBOX_MODE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'trusted-push' || 'ephemeral-pr' }}
+  GITHUB_RUN_ID: ${{ github.run_id }}
+  GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -19,8 +22,8 @@ concurrency:
 
 jobs:
   lint-type:
-    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
+    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && fromJSON('["inferrence1"]') || fromJSON('["ephemeral-pr-sandbox"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || (github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, format('ci:ok:{0}', github.event.pull_request.head.sha)))))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: lint-type
@@ -36,15 +39,15 @@ jobs:
             scripts/ci/with_ci_base.sh 'uv sync --locked --no-build-isolation && make check'
 
       - name: Upload logs to Dash
-        if: always()
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
         run: scripts/ci/upload_dash_log.sh lint-type
 
   license-gate:
-    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
+    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && fromJSON('["inferrence1"]') || fromJSON('["ephemeral-pr-sandbox"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || (github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, format('ci:ok:{0}', github.event.pull_request.head.sha)))))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: license-gate
@@ -67,10 +70,36 @@ jobs:
 
       - name: Python dependency vulnerability audit (OSV-Scanner)
         shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          scripts/ci/run_and_log.sh py-dep-audit -- \
-            python3 scripts/ci/python_dep_audit.py \
-              --requirements .ci-tmp/py-dep-audit/requirements.txt
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" ]]; then
+            if ! [[ "${PR_BASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Invalid PR_BASE_SHA for trusted gate checkout" >&2
+              exit 2
+            fi
+            git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "${PR_BASE_SHA}"
+            TRUSTED_DIR="$(mktemp -d)"
+            trap 'if [[ -n "${TRUSTED_DIR:-}" ]]; then rm -rf -- "${TRUSTED_DIR}"; fi; rm -rf -- .ci-tmp/trusted-gates' EXIT
+            mkdir -p -- "${TRUSTED_DIR}/scripts/ci" .ci-tmp/trusted-gates
+            git show "${PR_BASE_SHA}:scripts/ci/run_and_log.sh" > "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"
+            chmod 0755 "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"
+            git show "${PR_BASE_SHA}:scripts/__init__.py" > "${TRUSTED_DIR}/scripts/__init__.py"
+            git show "${PR_BASE_SHA}:scripts/ci/__init__.py" > "${TRUSTED_DIR}/scripts/ci/__init__.py"
+            git show "${PR_BASE_SHA}:scripts/ci/run_trivy_gate.py" > "${TRUSTED_DIR}/scripts/ci/run_trivy_gate.py"
+            git show "${PR_BASE_SHA}:scripts/ci/python_dep_audit.py" > "${TRUSTED_DIR}/scripts/ci/python_dep_audit.py"
+            git show "${PR_BASE_SHA}:security/openvex.json" > .ci-tmp/trusted-gates/openvex.json
+            "${TRUSTED_DIR}/scripts/ci/run_and_log.sh" py-dep-audit -- \
+              python3 -I -B "${TRUSTED_DIR}/scripts/ci/python_dep_audit.py" \
+                --repo-root "${PWD}" \
+                --requirements .ci-tmp/py-dep-audit/requirements.txt \
+                --openvex "${PWD}/.ci-tmp/trusted-gates/openvex.json"
+          else
+            scripts/ci/run_and_log.sh py-dep-audit -- \
+              python3 scripts/ci/python_dep_audit.py \
+                --requirements .ci-tmp/py-dep-audit/requirements.txt
+          fi
 
       - name: Cleanup py-dep-audit temporary directory
         if: always()
@@ -78,15 +107,15 @@ jobs:
         run: rm -rf .ci-tmp/py-dep-audit
 
       - name: Upload logs to Dash
-        if: always()
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
         run: scripts/ci/upload_dash_log.sh license-gate
 
   py-unit-fast:
-    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
+    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && fromJSON('["inferrence1"]') || fromJSON('["ephemeral-pr-sandbox"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || (github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, format('ci:ok:{0}', github.event.pull_request.head.sha)))))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: py-unit-fast
@@ -102,8 +131,8 @@ jobs:
           scripts/ci/run_and_log.sh py-unit-fast -- \
             scripts/ci/with_ci_base.sh '
               uv sync --locked --no-build-isolation &&
-              mkdir -p "/ci-cov/${GITHUB_SHA}" &&
-              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/.coverage.${CI_JOB_NAME}" \
+              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
+              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${CI_JOB_NAME}" \
               uv run --no-sync pytest -n 2 --dist=loadscope \
                 scripts/tests \
                 mcp/tests \
@@ -127,15 +156,15 @@ jobs:
             '
 
       - name: Upload logs to Dash
-        if: always()
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
         run: scripts/ci/upload_dash_log.sh py-unit-fast
 
   web-check-build:
-    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
+    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && fromJSON('["inferrence1"]') || fromJSON('["ephemeral-pr-sandbox"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || (github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, format('ci:ok:{0}', github.event.pull_request.head.sha)))))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: web-check-build
@@ -157,15 +186,15 @@ jobs:
             '
 
       - name: Upload logs to Dash
-        if: always()
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
         run: scripts/ci/upload_dash_log.sh web-check-build
 
   web-unit:
-    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
+    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && fromJSON('["inferrence1"]') || fromJSON('["ephemeral-pr-sandbox"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || (github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, format('ci:ok:{0}', github.event.pull_request.head.sha)))))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: web-unit
@@ -181,20 +210,20 @@ jobs:
             scripts/ci/with_ci_base.sh '
               pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
               pnpm --dir kanban/web test:unit --coverage --maxWorkers=4 &&
-              mkdir -p "/ci-cov/${GITHUB_SHA}" &&
-              cp kanban/web/coverage/lcov.info "/ci-cov/${GITHUB_SHA}/lcov.info"
+              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
+              cp kanban/web/coverage/lcov.info "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/lcov.info"
             '
 
       - name: Upload logs to Dash
-        if: always()
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
         run: scripts/ci/upload_dash_log.sh web-unit
 
   py-db-tests:
-    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
+    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && fromJSON('["inferrence1"]') || fromJSON('["ephemeral-pr-sandbox"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || (github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, format('ci:ok:{0}', github.event.pull_request.head.sha)))))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: py-db-tests
@@ -213,8 +242,8 @@ jobs:
           scripts/ci/run_and_log.sh py-db-tests -- \
             scripts/ci/with_ci_base.sh '
               uv sync --locked --no-build-isolation &&
-              mkdir -p "/ci-cov/${GITHUB_SHA}" &&
-              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/.coverage.${CI_JOB_NAME}" \
+              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
+              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${CI_JOB_NAME}" \
               uv run --no-sync pytest -n 2 --dist=loadscope \
                 database/tests \
                 --ignore=database/tests/migrations \
@@ -231,15 +260,15 @@ jobs:
         run: scripts/ci/run_and_log.sh testdb-down -- make testdb-down || true
 
       - name: Upload logs to Dash
-        if: always()
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
         run: scripts/ci/upload_dash_log.sh py-db-tests
 
   py-kanban-api:
-    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
+    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && fromJSON('["inferrence1"]') || fromJSON('["ephemeral-pr-sandbox"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || (github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, format('ci:ok:{0}', github.event.pull_request.head.sha)))))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: py-kanban-api
@@ -258,8 +287,8 @@ jobs:
           scripts/ci/run_and_log.sh py-kanban-api -- \
             scripts/ci/with_ci_base.sh '
               uv sync --locked --no-build-isolation &&
-              mkdir -p "/ci-cov/${GITHUB_SHA}" &&
-              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/.coverage.${CI_JOB_NAME}" \
+              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
+              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${CI_JOB_NAME}" \
               uv run --no-sync pytest -n 2 --dist=loadscope \
                 kanban/tests/api \
                 kanban/tests/mcp \
@@ -278,15 +307,15 @@ jobs:
         run: scripts/ci/run_and_log.sh testdb-down -- make testdb-down || true
 
       - name: Upload logs to Dash
-        if: always()
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
         run: scripts/ci/upload_dash_log.sh py-kanban-api
 
   py-kanban-core:
-    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
+    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && fromJSON('["inferrence1"]') || fromJSON('["ephemeral-pr-sandbox"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || (github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, format('ci:ok:{0}', github.event.pull_request.head.sha)))))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: py-kanban-core
@@ -305,8 +334,8 @@ jobs:
           scripts/ci/run_and_log.sh py-kanban-core -- \
             scripts/ci/with_ci_base.sh '
               uv sync --locked --no-build-isolation &&
-              mkdir -p "/ci-cov/${GITHUB_SHA}" &&
-              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/.coverage.${CI_JOB_NAME}" \
+              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
+              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${CI_JOB_NAME}" \
               uv run --no-sync pytest -n 2 --dist=loadscope \
                 kanban/tests \
                 --ignore=kanban/tests/api \
@@ -330,15 +359,15 @@ jobs:
         run: scripts/ci/run_and_log.sh testdb-down -- make testdb-down || true
 
       - name: Upload logs to Dash
-        if: always()
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
         run: scripts/ci/upload_dash_log.sh py-kanban-core
 
   stride-security-gate:
-    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
+    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && fromJSON('["inferrence1"]') || fromJSON('["ephemeral-pr-sandbox"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || (github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, format('ci:ok:{0}', github.event.pull_request.head.sha)))))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: stride-security-gate
@@ -371,15 +400,15 @@ jobs:
         run: scripts/ci/run_and_log.sh testdb-down -- make testdb-down || true
 
       - name: Upload logs to Dash
-        if: always()
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
         run: scripts/ci/upload_dash_log.sh stride-security-gate
 
   perf-budgets:
-    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
+    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && fromJSON('["inferrence1"]') || fromJSON('["ephemeral-pr-sandbox"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || (github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, format('ci:ok:{0}', github.event.pull_request.head.sha)))))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: perf-budgets
@@ -408,15 +437,15 @@ jobs:
         run: scripts/ci/run_and_log.sh testdb-down -- make testdb-down || true
 
       - name: Upload logs to Dash
-        if: always()
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
         run: scripts/ci/upload_dash_log.sh perf-budgets
 
   secret-history-gate:
-    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
+    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && fromJSON('["inferrence1"]') || fromJSON('["ephemeral-pr-sandbox"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || (github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, format('ci:ok:{0}', github.event.pull_request.head.sha)))))
     timeout-minutes: 10
     env:
       CI_JOB_NAME: secret-history-gate
@@ -428,12 +457,39 @@ jobs:
 
       - name: Scan full git history for un-allowlisted secrets
         shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          scripts/ci/run_and_log.sh secret-history-gate -- \
-            python3 scripts/ci/secret_scan_gate.py --full-history
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" ]]; then
+            if ! [[ "${PR_BASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Invalid PR_BASE_SHA for trusted gate checkout" >&2
+              exit 2
+            fi
+            git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "${PR_BASE_SHA}"
+            TRUSTED_DIR="$(mktemp -d)"
+            trap 'if [[ -n "${TRUSTED_DIR:-}" ]]; then rm -rf -- "${TRUSTED_DIR}"; fi' EXIT
+            mkdir -p -- "${TRUSTED_DIR}/scripts/ci"
+            git show "${PR_BASE_SHA}:scripts/ci/run_and_log.sh" > "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"
+            chmod 0755 "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"
+            git show "${PR_BASE_SHA}:scripts/ci/secret_scan_gate.py" > "${TRUSTED_DIR}/scripts/ci/secret_scan_gate.py"
+            BASELINE_ARGS=()
+            if git cat-file -e "${PR_BASE_SHA}:.secret-scan-baseline.json" 2>/dev/null; then
+              git show "${PR_BASE_SHA}:.secret-scan-baseline.json" > "${TRUSTED_DIR}/.secret-scan-baseline.json"
+              BASELINE_ARGS=(--baseline "${TRUSTED_DIR}/.secret-scan-baseline.json")
+            fi
+            "${TRUSTED_DIR}/scripts/ci/run_and_log.sh" secret-history-gate -- \
+              python3 -I -B "${TRUSTED_DIR}/scripts/ci/secret_scan_gate.py" \
+                --full-history \
+                --repo "${PWD}" \
+                ${BASELINE_ARGS[@]+"${BASELINE_ARGS[@]}"}
+          else
+            scripts/ci/run_and_log.sh secret-history-gate -- \
+              python3 scripts/ci/secret_scan_gate.py --full-history
+          fi
 
       - name: Upload logs to Dash
-        if: always()
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
@@ -441,8 +497,8 @@ jobs:
 
   docker-build:
     needs: [secret-history-gate]
-    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
+    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && fromJSON('["inferrence1"]') || fromJSON('["ephemeral-pr-sandbox"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || (github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, format('ci:ok:{0}', github.event.pull_request.head.sha)))))
     timeout-minutes: 20
     env:
       CI_JOB_NAME: docker-build
@@ -464,48 +520,145 @@ jobs:
         shell: bash
         run: |
           scripts/ci/run_and_log.sh build-runtime-slim -- \
-            docker buildx build --target runtime-slim --build-arg KB_GIT_COMMIT=${{ github.sha }} --build-arg KB_GIT_COMMIT_COUNT="$(git rev-list --count HEAD)" -t kanban:runtime-slim-${{ github.sha }} --load .
+            docker buildx build --target runtime-slim --build-arg KB_GIT_COMMIT=${{ github.sha }} --build-arg KB_GIT_COMMIT_COUNT="$(git rev-list --count HEAD)" -t "kanban:runtime-slim-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" --load .
 
       - name: Verify runtime-slim image contains zero deploy/secrets (SEC-INFRA-006)
         shell: bash
         run: |
           scripts/ci/run_and_log.sh verify-runtime-slim-no-secrets -- \
-            docker run --rm --entrypoint /bin/sh "kanban:runtime-slim-${{ github.sha }}" -c 'test ! -e /opt/kanban/deploy/secrets'
+            docker run --rm --entrypoint /bin/sh "kanban:runtime-slim-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" -c 'test ! -e /opt/kanban/deploy/secrets'
 
       - name: Build standalone image
         shell: bash
         run: |
           scripts/ci/run_and_log.sh build-standalone -- \
-            docker buildx build --target standalone --build-arg KB_GIT_COMMIT=${{ github.sha }} --build-arg KB_GIT_COMMIT_COUNT="$(git rev-list --count HEAD)" -t kanban:standalone-${{ github.sha }} --load .
+            docker buildx build --target standalone --build-arg KB_GIT_COMMIT=${{ github.sha }} --build-arg KB_GIT_COMMIT_COUNT="$(git rev-list --count HEAD)" -t "kanban:standalone-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" --load .
 
       - name: Verify standalone image contains zero deploy/secrets (SEC-INFRA-006)
         shell: bash
         run: |
           scripts/ci/run_and_log.sh verify-standalone-no-secrets -- \
-            docker run --rm --entrypoint /bin/sh "kanban:standalone-${{ github.sha }}" -c 'test ! -e /opt/kanban/deploy/secrets'
+            docker run --rm --entrypoint /bin/sh "kanban:standalone-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" -c 'test ! -e /opt/kanban/deploy/secrets'
 
       - name: Trivy lockfile and container vulnerability gate (OpenVEX)
         shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          scripts/ci/run_and_log.sh trivy-vuln-gate -- \
-            python3 scripts/ci/run_trivy_gate.py \
-            --runtime-image "kanban:runtime-slim-${GITHUB_SHA}" \
-            --standalone-image "kanban:standalone-${GITHUB_SHA}"
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" ]]; then
+            if ! [[ "${PR_BASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Invalid PR_BASE_SHA for trusted gate checkout" >&2
+              exit 2
+            fi
+            git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "${PR_BASE_SHA}"
+            TRUSTED_DIR="$(mktemp -d)"
+            trap 'if [[ -n "${TRUSTED_DIR:-}" ]]; then rm -rf -- "${TRUSTED_DIR}"; fi; rm -rf -- .ci-tmp/trusted-gates' EXIT
+            mkdir -p -- "${TRUSTED_DIR}/scripts/ci" .ci-tmp/trusted-gates
+            git show "${PR_BASE_SHA}:scripts/ci/run_and_log.sh" > "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"
+            chmod 0755 "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"
+            git show "${PR_BASE_SHA}:scripts/__init__.py" > "${TRUSTED_DIR}/scripts/__init__.py"
+            git show "${PR_BASE_SHA}:scripts/ci/__init__.py" > "${TRUSTED_DIR}/scripts/ci/__init__.py"
+            git show "${PR_BASE_SHA}:scripts/ci/run_trivy_gate.py" > "${TRUSTED_DIR}/scripts/ci/run_trivy_gate.py"
+            git show "${PR_BASE_SHA}:security/openvex.json" > .ci-tmp/trusted-gates/openvex.json
+            "${TRUSTED_DIR}/scripts/ci/run_and_log.sh" trivy-vuln-gate -- \
+              python3 -I -B "${TRUSTED_DIR}/scripts/ci/run_trivy_gate.py" \
+                --repo-root "${PWD}" \
+                --openvex "${PWD}/.ci-tmp/trusted-gates/openvex.json" \
+                --runtime-image "kanban:runtime-slim-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+                --standalone-image "kanban:standalone-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          else
+            scripts/ci/run_and_log.sh trivy-vuln-gate -- \
+              python3 scripts/ci/run_trivy_gate.py \
+              --runtime-image "kanban:runtime-slim-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+              --standalone-image "kanban:standalone-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          fi
 
       - name: List built images
         shell: bash
         run: scripts/ci/run_and_log.sh image-list -- docker image ls kanban
 
       - name: Upload logs to Dash
-        if: always()
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
         run: scripts/ci/upload_dash_log.sh docker-build
 
+  clear-stale-ci-approval:
+    runs-on: ["ephemeral-pr-sandbox"]
+    if: github.event_name == 'pull_request' && github.event.action == 'synchronize'
+    timeout-minutes: 5
+    env:
+      CI_JOB_NAME: clear-stale-ci-approval
+    steps:
+      - name: Remove stale SHA-bound CI approval labels on synchronize
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FORGEJO_API_URL: ${{ github.api_url }}
+          FORGEJO_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${PR_NUMBER:-}" =~ ^[0-9]+$ ]] || ! [[ "${HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "clear-stale-ci-approval: invalid PR_NUMBER or HEAD_SHA" >&2
+            exit 2
+          fi
+          if ! [[ "${FORGEJO_REPO:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "clear-stale-ci-approval: invalid FORGEJO_REPO" >&2
+            exit 2
+          fi
+          if [[ -z "${FORGEJO_API_URL:-}" ]] || [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "Notice: API URL or token missing; stale approvals remain rejected by SHA match"
+            exit 0
+          fi
+          if [[ "${GH_TOKEN}" =~ [[:cntrl:]] ]]; then
+            echo "clear-stale-ci-approval: rejected malformed GH_TOKEN" >&2
+            exit 2
+          fi
+          curl_cfg="$(umask 077 && mktemp)"
+          trap 'rm -f -- "${curl_cfg}"' EXIT
+          escaped_token="${GH_TOKEN//\\/\\\\}"
+          escaped_token="${escaped_token//\"/\\\"}"
+          printf 'header = "Authorization: token %s"\n' "${escaped_token}" > "${curl_cfg}"
+          api_base="${FORGEJO_API_URL%/}/repos/${FORGEJO_REPO}/issues/${PR_NUMBER}/labels"
+          labels_json="$(curl -sf --max-time 20 --max-redirs 0 -K "${curl_cfg}" "${api_base}" 2>/dev/null || true)"
+          if [[ -z "${labels_json}" ]]; then
+            echo "Notice: could not list PR labels (token may be read-only); SHA check blocks stale runs"
+            exit 0
+          fi
+          stale_ids="$(printf '%s' "${labels_json}" | python3 -c '
+          import json, sys
+          head_sha = sys.argv[1]
+          current_label = f"ci:ok:{head_sha}"
+          try:
+              items = json.load(sys.stdin)
+          except Exception:
+              sys.exit(0)
+          if not isinstance(items, list):
+              sys.exit(0)
+          for item in items:
+              if not isinstance(item, dict):
+                  continue
+              name = str(item.get("name", ""))
+              label_id = item.get("id")
+              if not isinstance(label_id, int):
+                  continue
+              if name == "ci:approved" or name.startswith("ci:approved:") or (name.startswith("ci:ok:") and name != current_label):
+                  print(label_id)
+          ' "${HEAD_SHA}")"
+          while IFS= read -r lid; do
+            [[ -z "${lid}" ]] && continue
+            [[ "${lid}" =~ ^[0-9]+$ ]] || continue
+            curl -sf --max-time 20 --max-redirs 0 -X DELETE -K "${curl_cfg}" "${api_base}/${lid}" >/dev/null 2>&1 || \
+              echo "Notice: unable to delete stale label id ${lid} (token may be read-only)"
+          done <<< "${stale_ids}"
+
   coverage-gate:
     needs: [py-unit-fast, py-db-tests, py-kanban-api, py-kanban-core, web-unit]
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [inferrence1]
     timeout-minutes: 20
     env:
@@ -522,24 +675,24 @@ jobs:
             scripts/ci/with_ci_base.sh '
               uv sync --locked --no-build-isolation &&
               for shard in py-unit-fast py-db-tests py-kanban-api py-kanban-core; do
-                test -s "/ci-cov/${GITHUB_SHA}/.coverage.${shard}" || { echo "Missing coverage shard: ${shard}" >&2; exit 1; }
+                test -s "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${shard}" || { echo "Missing coverage shard: ${shard}" >&2; exit 1; }
               done &&
-              test -s "/ci-cov/${GITHUB_SHA}/lcov.info" || { echo "Missing web lcov.info" >&2; exit 1; } &&
+              test -s "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/lcov.info" || { echo "Missing web lcov.info" >&2; exit 1; } &&
               rm -f .coverage &&
               uv run --no-sync coverage combine --keep \
-                "/ci-cov/${GITHUB_SHA}/.coverage.py-unit-fast" \
-                "/ci-cov/${GITHUB_SHA}/.coverage.py-db-tests" \
-                "/ci-cov/${GITHUB_SHA}/.coverage.py-kanban-api" \
-                "/ci-cov/${GITHUB_SHA}/.coverage.py-kanban-core" &&
+                "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.py-unit-fast" \
+                "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.py-db-tests" \
+                "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.py-kanban-api" \
+                "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.py-kanban-core" &&
               uv run --no-sync coverage report --fail-under=95 &&
-              uv run --no-sync coverage xml -o "/ci-cov/${GITHUB_SHA}/coverage.xml" &&
-              cp "/ci-cov/${GITHUB_SHA}/coverage.xml" coverage.xml &&
+              uv run --no-sync coverage xml -o "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/coverage.xml" &&
+              cp "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/coverage.xml" coverage.xml &&
               mkdir -p kanban/web/coverage &&
-              cp "/ci-cov/${GITHUB_SHA}/lcov.info" kanban/web/coverage/lcov.info
+              cp "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/lcov.info" kanban/web/coverage/lcov.info
             '
 
       - name: Publish coverage and code certification to SonarQube Cloud
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -555,7 +708,7 @@ jobs:
         run: |
           # shellcheck disable=SC2016
           scripts/ci/run_and_log.sh coverage-cleanup -- \
-            scripts/ci/with_ci_base.sh 'rm -rf "/ci-cov/${GITHUB_SHA}" coverage.xml kanban/web/coverage'
+            scripts/ci/with_ci_base.sh 'rm -rf "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" coverage.xml kanban/web/coverage'
 
       - name: Upload logs to Dash
         if: always()
