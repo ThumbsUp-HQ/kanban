@@ -9,18 +9,21 @@
 
 | File | Total Lines | Verified Range(s) | What Changed / Proves |
 | :--- | :---: | :--- | :--- |
-| `kanban/web/src/features/admin-ai/aiStudio.css` | 1291 | `L231-L296`, `L325-L336`, `L410-L430`, `L567-L577` | `.kb-modal-card` flex-column shell (`max-height: min(90dvh, calc(100dvh - 32px))`, `overflow: hidden`), `.kb-modal-card > form` flex container, `.kb-drawer-body` scroll area, pinned header/footer using `--surface-overlay`, `--border-overlay`, `--shadow-overlay`, dark mode parity blocks, and mobile sticky footer tokens. Zero raw hexes. |
-| `kanban/web/src/features/admin-ai/AiProviderEditorDrawer.tsx` | 1537 | `L685-L691`, `L1449-L1455` | Added `<div className="kb-drawer-body" data-testid="provider-drawer-body">` wrapping form fields inside `<form>` while keeping test status and `.kb-modal-footer.kb-drawer-footer` pinned outside the scroll container. Zero inline `style={{}}`. |
-| `kanban/web/src/features/admin-agents/agentStudio.css` | 801 | `L275-L355`, `L698-L718`, `L748-L758` | Matching `.kb-modal-card`, `.kb-modal-card > form`, `.kb-modal-header`, `.kb-drawer-body`, `.kb-validation-modal-card`, and pinned footer rules using `--surface-overlay`, `--border-overlay`, and `--shadow-overlay`, plus dark mode parity and mobile sticky footer tokens. |
-| `kanban/web/src/features/admin-agents/AgentDefinitionEditorDrawer.tsx` | 792 | `L331-L337`, `L732-L738` | Added `<div className="kb-drawer-body" data-testid="agent-drawer-body">` wrapping form fields inside `<form>` as a sibling to the pinned `.kb-modal-footer.kb-drawer-footer`. Zero inline `style={{}}`. |
-| `kanban/web/src/features/admin-auth/adminAuth.css` | 1368 | `L58-L70`, `L285-L295`, `L575-L606`, `L877-L929`, `L1041-L1064` | Equalized `.auth-studio-add-btn` and `.auth-btn-secondary` (`box-sizing: border-box`, `border: 1px solid transparent` on primary, `height: 38px; min-height: 38px` inside `.auth-editor-actions`, `44px` at `<= 767px`), upgraded `.auth-editor-actions` to `--surface-overlay`/`--border-overlay`, and added `.auth-modal-dialog > form` pinned body/footer flex-column shell. |
-| `kanban/web/src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx` | 2668 | `L2605-L2668` | KAN-935 DOM structure, zero inline style, and `aiStudio.css` flex-column/overlay token contract assertions. |
-| `kanban/web/src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx` | 1108 | `L1046-L1108` | KAN-935 DOM structure, zero inline style, and `agentStudio.css` flex-column/overlay token contract assertions. |
-| `kanban/web/src/features/admin-auth/AuthCardEditorDrawer.test.tsx` | 3123 | `L3099-L3123` | KAN-935 `.auth-editor-actions` button equalization (`38px`, `border-box`, `1px solid transparent`) and `.auth-modal-dialog > form` flex-column assertions. |
+| `kanban/web/src/features/admin-ai/aiStudio.css` | 1291 | `L231-L280` | `.kb-modal-card` flex-column shell (`max-height: min(90dvh, calc(100dvh - 32px))`, `overflow: hidden`), `.kb-modal-card > form`, `.kb-drawer-body` scroll area, pinned header/footer overlay tokens. |
+| `kanban/web/src/features/admin-ai/AiProviderEditorDrawer.tsx` | 1537 | `L685-L691`, `L1449-L1455` | Added `<div className="kb-drawer-body" data-testid="provider-drawer-body">` inside `<form>` keeping footer pinned outside scroll container. Zero inline `style={{}}`. |
+| `kanban/web/src/features/admin-agents/agentStudio.css` | 801 | `L275-L330` | Matching `.kb-modal-card`, `.kb-modal-card > form`, `.kb-modal-header`, `.kb-drawer-body`, and pinned footer rules with overlay tokens. |
+| `kanban/web/src/features/admin-agents/AgentDefinitionEditorDrawer.tsx` | 792 | `L331-L337`, `L732-L738` | Added `<div className="kb-drawer-body" data-testid="agent-drawer-body">` inside `<form>` sibling to pinned footer. Zero inline `style={{}}`. |
+| `kanban/web/src/features/admin-auth/adminAuth.css` | 1368 | `L575-L606`, `L877-L925` | Equalized `.auth-studio-add-btn` and `.auth-btn-secondary` (`box-sizing: border-box`, `height: 38px; min-height: 38px`, `44px` mobile), overlay tokens, and `.auth-modal-dialog > form` shell. |
+| `kanban/web/src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx` | 2668 | `L2620-L2668` | KAN-935 DOM structure, zero inline style, and `aiStudio.css` contract assertions. |
+| `kanban/web/src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx` | 1108 | `L1060-L1108` | KAN-935 DOM structure, zero inline style, and `agentStudio.css` contract assertions. |
+| `kanban/web/src/features/admin-auth/AuthCardEditorDrawer.test.tsx` | 3123 | `L3099-L3123` | KAN-935 `.auth-editor-actions` button equalization (`38px`) and `.auth-modal-dialog > form` assertions. |
 | `docs/qa/KAN-935/unit-test-results.txt` | 23 | `L1-L23` | Verbatim Vitest output: 3 test files passed, 168 passed, 0 failed (`EXIT_CODE=0`). |
-| `docs/qa/KAN-935/build-check.txt` | 36 | `L1-L36` | Raw `typecheck`, scoped `eslint --max-warnings 0`, `vite build`, and `check_no_dashes.py --all` output (`EXIT_CODE=0` on all 4 steps). |
-| `docs/qa/KAN-935/visual-telemetry.json` | 778 | `L1-L778` | Live Chromium DOM rects and computed styles for all 12 captures confirming `footerPinnedInsideViewport: true`, scrollable `.kb-drawer-body`, and `0px` Auth Card footer button deltas. |
-| `docs/qa/KAN-935/git-diff.patch` | 616 | `L1-L616` | Commit-scoped patch covering only the 8 modified files under `kanban/web/src/`. |
+| `docs/qa/KAN-935/build-check.txt` | 36 | `L1-L36` | Raw `typecheck`, scoped `eslint --max-warnings 0`, `vite build`, and `check_no_dashes.py --all` output (`EXIT_CODE=0`). |
+
+## Additional Proof Artifacts
+
+- `docs/qa/KAN-935/visual-telemetry.json` (`L1-L778`): Live Chromium DOM rects and computed styles for all 12 captures confirming `footerPinnedInsideViewport: true`, scrollable `.kb-drawer-body`, and `0px` Auth Card footer button deltas.
+- `docs/qa/KAN-935/git-diff.patch` (`L1-L616`): Commit-scoped patch covering only the 8 modified files under `kanban/web/src/`.
 
 ## Turn-2 Visual Proof Screenshots
 

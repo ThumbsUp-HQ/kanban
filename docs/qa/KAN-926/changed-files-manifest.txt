@@ -1,7 +1,7 @@
 673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-926/api-specialist-review.md
 106b507e4b904ff8773d61dae7fec6e0920cb763118e16db2277e934a61f0a52  docs/qa/KAN-926/build-check.txt
 954968acca77dc146ba6de974d5d49e9183a7e63bb9fff84cde338d3520300f7  docs/qa/KAN-926/git-diff.patch
-2f8a9639171dd86d166901a9912ef31e8abce3f627f4b7a70a9e5aff57b909e5  docs/qa/KAN-926/message-to-reality-checker.md
+c98c153a2cee1805fd25a115a1a6c58142b13412cf2a95b5122f31a4e5da9acb  docs/qa/KAN-926/message-to-reality-checker.md
 53ef5b7956fb4f7b2af85fef7458fc1139f775e7cc73ef506bc3bce80bb24eea  docs/qa/KAN-926/screenshots/01-board-dark.png
 0bda57610425b80604f8e411b7d92bb94a50c1b9ae2289fea11e65d739dcdb40  docs/qa/KAN-926/screenshots/01-board-light.png
 5836ad8559f0f783cb798f7c9927598fb883bd4f2850b878d8e98d0e8b3bfd55  docs/qa/KAN-926/screenshots/02-drawer-kan1-dark.png
@@ -10,7 +10,7 @@ fc3a77ba7c8e772a261d7c8c93ea38357c2cca6094dc3930a3af84985d52469b  docs/qa/KAN-92
 bf9e317dc6a1c170885d76a1c0d20d6d5e68ab4cb922b3e6aff6da21c11172bf  docs/qa/KAN-926/unit-test-results.txt
 121072a26c064b339a8a64b6dd2ef122a9277e3516d4cfe0c286ad465142ae98  kanban/web/src/features/board/BoardCard.test.tsx
 3e6ce29662eeb75ca5086182f58fcf717eade59c8d8a34bcbc8a068524aabd47  kanban/web/src/features/board/BoardCard.tsx
-bc3c8b10a3cb8d65b60e9233df0d11354dd879a2275f2832524f36b9c52e5d14  kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx
-1afdfe6a2568d7b70347e24aa8784397ab8515c63ab2b4e23152fda6cfa223e9  kanban/web/src/features/drawer-rail/AssigneesRow.tsx
+b3b3eb6f6d1b5033c957b7a6c84c30f534d840fa598dc695f2af53a2ece30c89  kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx
+23ec5362d7b920ea8dd79c50697afa88e5613f262fecb772f14e8e6acb4d0bbc  kanban/web/src/features/drawer-rail/AssigneesRow.tsx
 dc23704a9b0395b294845dc4cfa3b2ca29078814455ef25695652449577142fe  kanban/web/src/features/drawer-rail/CreatedByRow.test.tsx
 ca067bb971f6655178185df4fd1ec04c745841450c3853124200a6c8273b83c3  kanban/web/src/features/drawer-rail/CreatedByRow.tsx

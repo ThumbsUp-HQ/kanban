@@ -1,7 +1,7 @@
 673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-931/api-specialist-review.md
 9e9aaf191731b4d92853ea563569fc879d62a1fcbb137f417034eeff6505c633  docs/qa/KAN-931/build-check.txt
 9ea4b74bbc3f3f546b7c76b9effb7729953e0409a5e69272dfa21f354f51d260  docs/qa/KAN-931/git-diff.patch
-0ef3678ca04e8ffc0a1de6aa4c9140117e80ee993af6909125820bbbb269d5ac  docs/qa/KAN-931/message-to-reality-checker.md
+58596edba840b6289e2c952b84294b27777470de79aa6376a65e1facbfdca54c  docs/qa/KAN-931/message-to-reality-checker.md
 0c3e40a2d23928b22ea9aa34897bb638ac5e5cea2244761a094313f8cef0d31a  docs/qa/KAN-931/screenshots/01-states-wip-1440x900-light.png
 3784fefede764460541861c1f1f1e84a5b469d2fdba0ce3faa74e076faac4367  docs/qa/KAN-931/screenshots/02-states-wip-1440x900-dark.png
 ca8ea6b61bddbc1c92dd7bcaa96e4b580f3067721baec104ad6ce80977adbe5e  docs/qa/KAN-931/screenshots/03-custom-fields-preset-gallery-1440x900-light.png

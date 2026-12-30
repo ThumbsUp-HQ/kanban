@@ -1,7 +1,7 @@
 673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-934/api-specialist-review.md
 aa21b61921078a542f2e1ed916047de76a6cfee94c9a732e895dff864f3aa1c5  docs/qa/KAN-934/build-check.txt
 4733597f60601fc803bda03f123daa148021ac98a1c1c3349877944f05fabef4  docs/qa/KAN-934/git-diff.patch
-ffcd323b98447b2d2ac26205022f43240178cd3171527a0d9075676d538074b1  docs/qa/KAN-934/message-to-reality-checker.md
+f94788d557f85ebeee821e9a691897d1dc433c99d7324c76f26f1e6628a02bb8  docs/qa/KAN-934/message-to-reality-checker.md
 8c6ee19d72bd5e2ebb0bacd3af63989c06267b029348215e539f3d1c60615d94  docs/qa/KAN-934/screenshots/01-overview-desktop-light.png
 09165a6b11fe8be370ad034bc21b04c76c5ef45a5516625b42ee7373dd873284  docs/qa/KAN-934/screenshots/02-overview-desktop-dark.png
 5046c52f29a6db12765a41108700ee212d1b5f877217036ec0e73c97817cd399  docs/qa/KAN-934/screenshots/03-overview-tablet-dark.png

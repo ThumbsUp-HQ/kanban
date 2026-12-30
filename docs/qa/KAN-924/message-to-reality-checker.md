@@ -16,16 +16,24 @@ Commit-Scoped Diff: [git-diff.patch](./git-diff.patch)
 | `kanban/web/src/features/drawer/permissions.ts` | `L48-L80` | Fail-closed `hasIssuePermission` + `VIEWER` read alias: includes `'VIEWER'` alongside `'VIEW'` and `'EDIT'` for `issue:view` / `field:view*` (lines 60-66); returns `false` at lines 52 and 79 when neither `issue_permissions` nor `capabilities` permits. |
 | `kanban/web/src/features/drawer/IssueSurface.tsx` | `L210-L249` | `normalizeIssueDetail`: early return requires `Array.isArray(candidate.capabilities)` (line 214); normalized path defaults `capabilities` to `[]` (line 248). |
 | `kanban/web/src/features/drawer/IssueSurface.tsx` | `L1126-L1129` | Derives `canTransition`, `canEdit`, `canComment`, and `canAssign` strictly from `hasIssuePermission` and `canModifyIssueField` (removes fabricated capabilities and bypass). |
-| `kanban/web/src/features/drawer/IssueSurface.tsx` | `L1217-L2391` | Gates `Edit description` (1556, 2130), `split-edit-btn` (1777), `rework-reset-btn` (1217, 1846), `quick-props-state-select` (1310, 1894), `split-state-select` (2252), `split-add-comment-btn` (2211), `split-assign-btn` (2271), and `split-assign-to-me-btn` (2391); static `<StateBadge>` and read-only text rendered when denied. |
+| `kanban/web/src/features/drawer/IssueSurface.tsx` | `L1215-L1225`, `L1305-L1322`, `L1554-L1566`, `L1775-L1785`, `L1844-L1852`, `L1890-L1910`, `L2128-L2140`, `L2210-L2218`, `L2250-L2275`, `L2388-L2398` | Gates `Edit description`, `split-edit-btn`, `rework-reset-btn`, `quick-props-state-select`, `split-state-select`, `split-add-comment-btn`, `split-assign-btn`, and `split-assign-to-me-btn`; static `<StateBadge>` and read-only text rendered when denied. |
 | `kanban/web/src/features/drawer/IssueSurface.tsx` | `L1819-L1826` | Removes `currentUserCapabilities` bypass from `<IssueHeader>` call so it evaluates `issue.issue_permissions` and `issue.capabilities` directly. |
 | `kanban/web/src/features/drawer/IssueHeader.tsx` | `L53-L59`, `L209-L215` | Defaults missing capabilities to `[]`, delegates `canTransition` unconditionally through `hasIssuePermission(..., 'issue:transition')`, and renders static `<StateBadge>` when `!canTransition`. |
 | `kanban/web/src/features/drawer/SummaryField.tsx` | `L205-L215` | Already gated on `canModifyIssueField(issue, 'summary')`; automatically fails closed without modifying `SummaryField.tsx`. |
-| `kanban/web/src/features/drawer/__tests__/permissions.test.ts` | `L21-L90` | Unit tests for positive, negative, security (`undefined`), and edge cases (100% coverage). |
-| `kanban/web/src/features/drawer/IssueHeader.test.tsx` | `L634-L713` | Unit tests for header transition gating and explicit `issue_permissions` precedence (100%/99.12%/100%/100%). |
-| `kanban/web/src/features/drawer/IssueSurface.test.tsx` | `L359-L367`, `L3182-L3390` | Unit tests for `VIEWER`, `['VIEW']`-only, omitted `capabilities: undefined`, and cached `placeholderData` fail-closed paths (98.83%/94.59%/99.34%/99.54%). |
-| `docs/qa/KAN-924/unit-test-results.txt` | `L1-L88` | Raw Vitest output and v8 coverage summary (`EXIT_CODE: 0`, 17/17 files, 327/327 tests passed). |
+| `kanban/web/src/features/drawer/__tests__/permissions.test.ts` | `L21-L55` | Unit tests for positive, negative, security (`undefined`), and edge cases (100% coverage). |
+| `kanban/web/src/features/drawer/IssueHeader.test.tsx` | `L680-L713` | Unit tests for header transition gating and explicit `issue_permissions` precedence (100%/99.12%/100%/100%). |
+| `kanban/web/src/features/drawer/IssueSurface.test.tsx` | `L3182-L3225` | Unit tests for `VIEWER`, `['VIEW']`-only, omitted `capabilities: undefined`, and cached `placeholderData` fail-closed paths (98.83%/94.59%/99.34%/99.54%). |
+| `docs/qa/KAN-924/unit-test-results.txt` | `L1-L4`, `L75-L88` | Raw Vitest command header, passing summary, and v8 coverage table (`EXIT_CODE: 0`, 17/17 files, 327/327 tests passed). |
 | `docs/qa/KAN-924/build-check.txt` | `L1-L32` | Raw `typecheck`, `lint`, `build`, and `check_no_dashes --all` output. |
-| `docs/qa/KAN-924/git-diff.patch` | `L1-L907` | Full commit-scoped diff covering all 14 modified source and test files (`git diff main..feat/KAN-924 -- . ':!docs/qa'`). |
+
+## Additional Proof Artifacts
+
+- `docs/qa/KAN-924/git-diff.patch` (`L1-L907`): Full commit-scoped diff covering all 14 modified source and test files (`git diff main..feat/KAN-924 -- . ':!docs/qa'`).
+- `kanban/web/src/features/drawer/IssueSurface.test.tsx` (`L359-L367`, `L3246-L3390`): Additional split-mode and `placeholderData` fail-closed assertions.
+
+## Turn-2 Visual Proof Screenshots
+
+- `docs/qa/KAN-924/screenshots/`: 8 hermetic local Playwright PNGs comparing `VIEWER` (`['VIEW', 'COMMENT']`) read-only drawer (static `Backlog` badge, zero edit pencil, zero `Edit description`) vs `MEMBER` (`['VIEW', 'COMMENT', 'EDIT', 'TRANSITION']`) editable drawer.
 
 ## Scope Notes
 

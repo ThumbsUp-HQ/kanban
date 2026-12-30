@@ -9,8 +9,8 @@
 
 | File | Lines | Purpose |
 | --- | --- | --- |
-| `kanban/repos/mirror.py` | `L58-L65, L239-L260, L618-L658, L700-L710, L850-L945` | Explicit safe fetch refspecs, `_validate_default_ref`, `--no-replace-objects`, `GIT_NO_REPLACE_OBJECTS=1`, warm-mirror `refs/replace` purge, cold-clone `git init --bare` + safe `fetch` with partial-dir cleanup |
-| `kanban/repos/signature_verifier.py` | `L37-L220, L444-L535, L545-L745` | Strict `\A...\Z` regexes, `_resolve_trusted_binary`, `_try_resolve_trusted_binary`, `_split_strict_lf_lines`, `_parse_gpg_fingerprints`, `_contains_gpg_secret_key`, `_run_bounded_subprocess`, `--no-replace-objects`, explicit absolute-path `gpg`/`ssh-keygen` CLI overrides + `gpg.ssh.defaultKeyCommand=`, decoupled per-scheme binary checks catching `_VerifierBinaryError`, `--no-autostart`, bounded `gpg --import` + `VALIDSIG` fingerprint match, strict LF-split `stderr`-only parsing |
+| `kanban/repos/mirror.py` | `L58-L65, L239-L260, L618-L658, L880-L945` | Explicit safe fetch refspecs, `_validate_default_ref`, `--no-replace-objects`, `GIT_NO_REPLACE_OBJECTS=1`, warm-mirror `refs/replace` purge, cold-clone `git init --bare` + safe `fetch` |
+| `kanban/repos/signature_verifier.py` | `L165-L215, L444-L505, L640-L710` | `_resolve_trusted_binary`, `_try_resolve_trusted_binary`, `_hardened_git_prefix` fixed fallback, decoupled per-scheme binary checks returning `VERIFIER_BINARY_UNAVAILABLE`, `--no-autostart`, bounded `gpg --import` + `VALIDSIG` fingerprint match |
 | `Dockerfile` | `L47-L56, L145-L154` | Installs `gpg` and `openssh-client` in `runtime-slim` Stage 3 and preserves `gpg` in `standalone` Stage 5 (purging `curl` only) |
 | `docs/qa/KAN-960/unit-test-results.txt` | `L1-L2, L428-L438` | Raw pytest command header (`-m "not container"` incl. `tests/deploy/`), branch coverage table (`mirror.py` 96%, `signature_verifier.py` 99%, TOTAL 97%), `416 passed, 1 deselected in 89.59s`, `EXIT=0` |
 | `docs/qa/KAN-960/build-check.txt` | `L1-L36` | Full raw `ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, and `scripts.check_no_dashes --all` (`EXIT=0` on all 5 checks) |

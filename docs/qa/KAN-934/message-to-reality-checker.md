@@ -18,8 +18,11 @@
 | `docs/qa/KAN-934/unit-test-results.txt` | `L1-L2`, `L237-L246` | Raw Vitest output starting with `$ pnpm ...` (`3 passed (3)`, `26 passed (26)`, `EXIT_CODE=0`) |
 | `docs/qa/KAN-934/build-check.txt` | `L1-L36` | Raw exit-0 output for `typecheck`, targeted `eslint --max-warnings 0`, `build`, and `python3 scripts/check_no_dashes.py --all` |
 | `docs/qa/KAN-934/api-specialist-review.md` | `L1-L1` | `N/A - UI-Only Ticket` |
-| `docs/qa/KAN-934/visual-telemetry.json` | `L1-L128` | Live Playwright DOM/computed-style telemetry across all 6 multi-viewport captures |
-| `docs/qa/KAN-934/git-diff.patch` | `L1-L370` | Commit-scoped diff of all 5 modified files under `kanban/` (zero `docs/qa/` hunks) |
+
+## Additional Proof Artifacts
+
+- `docs/qa/KAN-934/visual-telemetry.json` (`L1-L128`): Live Playwright DOM/computed-style telemetry across all 6 multi-viewport captures
+- `docs/qa/KAN-934/git-diff.patch` (`L1-L370`): Commit-scoped diff of all 5 modified files under `kanban/` (zero `docs/qa/` hunks)
 
 ## Turn-2 Visual Proof Screenshots
 

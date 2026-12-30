@@ -1,7 +1,7 @@
 673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-935/api-specialist-review.md
 6210fd0dfd035d4dcde86ac3de6eeb14aa333637391d67d6edd5b160138840d4  docs/qa/KAN-935/build-check.txt
 f4769efcb021b383811c2c7a557d8ca38cbe9b808a0d316184444f0357abcc46  docs/qa/KAN-935/git-diff.patch
-b2c70074867316097d6a5459d5482d39b3abdd771b3a2a0bdaa39db973d5f8b5  docs/qa/KAN-935/message-to-reality-checker.md
+c57262f35cca15c7a3f1606204d7c97265238fef255b7ecc4ffacec8b41644cf  docs/qa/KAN-935/message-to-reality-checker.md
 8c4545148ad949ae9754a2a0e38565083c8d2ab55b993aa246167cc6b4425588  docs/qa/KAN-935/screenshots/agent-definition-drawer-dark-desktop.png
 b0ed8d0a5598f11b2ead6902d1f2976e8ddd07d65e29b4904c1c61ab38ec28dd  docs/qa/KAN-935/screenshots/agent-definition-drawer-dark-tablet.png
 75801b6781704be6cdee3b886302a42fe6fe0731206781f2b1bf6493b8b8a924  docs/qa/KAN-935/screenshots/agent-definition-drawer-light-desktop.png

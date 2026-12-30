@@ -1,7 +1,7 @@
 673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-924/api-specialist-review.md
 b69cd4ff1f585a14e6fe2bf7c97046718b9e623e4fffb15565369e47c1717304  docs/qa/KAN-924/build-check.txt
 12e8188425f06da810e0c69ac66255d32a2ac44c73a82dfc6e0b723c99e75469  docs/qa/KAN-924/git-diff.patch
-c0aa98841f3206c863c79936cc334fcfd8665029b06cd53f6866c18576334324  docs/qa/KAN-924/message-to-reality-checker.md
+7dee50156d2fc7ea7811d0cd7a6ae49aa140c895eea172a3e2f34328ee5687b2  docs/qa/KAN-924/message-to-reality-checker.md
 2adbb1769b2333309a05e45abeb0db48d06f3df9d5f431aff758a0578f737581  docs/qa/KAN-924/screenshots/member-editable-desktop-dark.png
 f88d145f51d75470a268a16c7304b27ccdd536a2916dbb8015a36f5296ef648d  docs/qa/KAN-924/screenshots/member-editable-desktop-light.png
 eb0f91d7d6fbac0985161760c288c88f795e191739788e1efb373d148660d383  docs/qa/KAN-924/screenshots/member-editable-mobile-dark.png
@@ -14,7 +14,7 @@ eedd4241dcceef377217ddef21a0d0583799031744286c02d0fdeec2fef18efa  docs/qa/KAN-92
 3d97baf2a75a589ef3ed0bff39ce6fd27a0c7530a5d954414072feb8547ee28b  docs/qa/KAN-924/unit-test-results.txt
 ac92df81b001eed40c9296808f53ead1be63e04db20a4175ca6ba541a45cd7f3  kanban/web/src/features/drawer/IssueHeader.test.tsx
 190bb3424f85a4830cfa595b35ab6dd5c2f3d94eaa68d5afe87ca739c5fa367a  kanban/web/src/features/drawer/IssueHeader.tsx
-6eb7909b02682a00dfbe66d9a311945c9227a8f6460b1170c98fcc9572f1971f  kanban/web/src/features/drawer/IssueSurface.test.tsx
+466faa25f52603b3131a5f06fe614556afd2820d436fa5070ea4f2d4eb48c6f6  kanban/web/src/features/drawer/IssueSurface.test.tsx
 6aaa72efdfa2f8ac7b85791bf8734622971511d79ac708da151694b3444ceba5  kanban/web/src/features/drawer/IssueSurface.tsx
 8ce29ca58e059248574e009592f94653c0534ec764d130088a0abe34180d2af1  kanban/web/src/features/drawer/SummaryField.tsx
 341a20e9442b04cc98cd529b30941a71b927b46277fb48475ddca2e5cf1a9036  kanban/web/src/features/drawer/__tests__/permissions.test.ts
