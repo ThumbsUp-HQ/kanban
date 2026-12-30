@@ -8,7 +8,7 @@ ca8ea6b61bddbc1c92dd7bcaa96e4b580f3067721baec104ad6ce80977adbe5e  docs/qa/KAN-93
 87923d8eb37732aeea0a873807c3255e610a977482d09fcf5e085b51b9626b8d  docs/qa/KAN-931/screenshots/04-custom-fields-preset-gallery-1440x900-dark.png
 8e3fd76e433053ffd0c5de7f4ad56d3d7ec7fdb7650fbe0f339a6ccf71b4133f  docs/qa/KAN-931/screenshots/05-states-wip-1024x768-tablet.png
 67c11ac52415e8601846c5478aff31cc00c3ea6dde7b4bd7dcd2fbf17720ef8b  docs/qa/KAN-931/screenshots/06-custom-fields-preset-gallery-390x844-mobile.png
-fb7ad0854b3b7a2d2153fccca9bc44528d790118dd9dcc0877d1ef70810200e6  docs/qa/KAN-931/ui-specialist-review.md
+2ccaa1ed9fdbfabb8e73ca6ecee0de1feece8ce368b1606a230562dadf929f55  docs/qa/KAN-931/ui-specialist-review.md
 7558810de0ac5c5a4f3fec54a93e08ab3c8bfc25f5586f79328e474b77c66f89  docs/qa/KAN-931/unit-test-results.txt
 0d50e069cae8d570c2f54ac707ae6cff41ff48acb967cbc205e6f0d2d8f994c8  kanban/web/src/components/state/StateBadge.css
 046f79cc015224c4c486536fc93704df4088663557061c73695c358b7f9471cc  kanban/web/src/features/custom-fields/__tests__/PresetGallery.test.tsx
