@@ -76,7 +76,9 @@ describe('KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Reme
     const logoLink = container.querySelector<HTMLAnchorElement>('a.kb-docs-logo');
     expect(logoLink).not.toBeNull();
     expect(logoLink?.getAttribute('aria-label')).toBeNull();
-    expect(logoLink?.textContent).toContain('Kanban Docs');
+    expect(logoLink?.querySelector('[data-testid="docs-brand-mark"] svg[aria-hidden="true"]')).not.toBeNull();
+    expect(logoLink?.textContent).toContain('kanban');
+    expect(logoLink?.textContent).toContain('Docs');
   });
 
   it('implements WAI-ARIA 1.2 combobox and keyboard navigation on DocsCenterPage search', async () => {

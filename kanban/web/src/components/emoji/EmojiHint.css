@@ -41,6 +41,7 @@
 /* Inner glyph wrapper */
 .emoji-hint-glyph {
   display: inline-block;
+  font-family: var(--font-emoji);
   line-height: 1;
   pointer-events: none;
 }

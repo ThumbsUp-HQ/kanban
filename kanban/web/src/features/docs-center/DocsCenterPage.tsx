@@ -23,6 +23,7 @@ import {
   type WikiChapterCategory,
 } from './docsService';
 import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
+import { BrandMark } from '../../components/ui/BrandMark';
 import { useFocusTrap } from '../drawer/useFocusTrap';
 import { buildAgentOnboardingPrompt } from '../settings/agentOnboardingPrompt';
 import { copyToClipboard } from '../../utils/clipboard';
@@ -392,8 +393,8 @@ export function DocsCenterPage(): JSX.Element {
         <div className="kb-docs-header-row-1">
           <div className="kb-docs-header-left">
             <Link to="/" className="kb-docs-logo">
-              <span aria-hidden="true">&#128077;</span>{' '}
-              Kanban Docs
+              <BrandMark size="md" testId="docs-brand-mark" />
+              <span className="kb-docs-logo-label">Docs</span>
               <span className="sr-only"> (Return to Board)</span>
             </Link>
             <span className="kb-docs-badge">Offline Center</span>

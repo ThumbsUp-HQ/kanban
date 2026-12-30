@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import { LoginPage } from './LoginPage';
+import { BrandMark } from '../../components/ui/BrandMark';
 import * as authApi from './authApi';
 import { resolveSafeNext, parseRetryAfter, formatAuthError, type AuthCard } from './authApi';
 import { emitAuthStateChanged, subscribeAuthStateChanged, AUTH_SYNC_STORAGE_KEY } from './authBroadcast';
@@ -1310,6 +1311,50 @@ describe('LoginPage (KB-P3-35)', () => {
       await waitFor(() => {
         expect(copySpy).toHaveBeenCalledTimes(2);
       });
+    });
+
+    it('renders inline SVG BrandMark and balanced Workspace Sign-in heading (KAN-930)', async () => {
+      const sessionSpy = vi
+        .spyOn(authApi, 'fetchSessionInfo')
+        .mockResolvedValue({ authenticated: false });
+      const { container } = render(<LoginPage initialCards={mock4Cards} />);
+      await waitFor(() => {
+        expect(sessionSpy).toHaveBeenCalledTimes(1);
+      });
+      const heading = screen.getByRole('heading', { level: 1 });
+      expect(heading.textContent.replace(/\s+/g, ' ').trim()).toBe('kanban Workspace Sign-in');
+
+      const loginBrand = screen.getByTestId('login-brand-mark');
+      expect(loginBrand.classList.contains('kb-brand-mark--lg')).toBe(true);
+      const loginSvg = loginBrand.querySelector('svg');
+      expect(loginSvg).not.toBeNull();
+      expect(loginSvg?.getAttribute('aria-hidden')).toBe('true');
+      expect(loginSvg?.getAttribute('focusable')).toBe('false');
+      expect(loginSvg?.getAttribute('width')).toBe('28');
+      expect(loginSvg?.getAttribute('height')).toBe('28');
+      expect(loginBrand.textContent).toBe('kanban');
+
+      const nowrapSpan = heading.querySelector('.auth-title-nowrap');
+      expect(nowrapSpan?.textContent).toBe('Sign-in');
+      expect(container.querySelectorAll('[style]').length).toBe(0);
+
+      // Exercise BrandMark variants directly (default, sm, icon-only, custom className)
+      const { unmount } = render(
+        <>
+          <BrandMark testId="bm-default" />
+          <BrandMark size="sm" showWordmark={false} className="extra-brand" testId="bm-sm-icon" />
+        </>,
+      );
+      const bmDefault = screen.getByTestId('bm-default');
+      expect(bmDefault.classList.contains('kb-brand-mark--md')).toBe(true);
+      expect(bmDefault.textContent).toBe('kanban');
+
+      const bmIcon = screen.getByTestId('bm-sm-icon');
+      expect(bmIcon.classList.contains('kb-brand-mark--sm')).toBe(true);
+      expect(bmIcon.classList.contains('extra-brand')).toBe(true);
+      expect(bmIcon.textContent).toBe('');
+      expect(bmIcon.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+      unmount();
     });
   });
 });

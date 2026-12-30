@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState, useRef, type JSX } from 'react';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
+import { BrandMark } from '../../components/ui/BrandMark';
 import {
   fetchAuthCards,
   fetchSessionInfo,
@@ -416,14 +417,17 @@ export function LoginPage({
         <div className="auth-panel">
         <header className="auth-header">
           <div className="auth-header-title-row">
+            <h1 id="login-title" className="auth-title">
+              <BrandMark size="lg" testId="login-brand-mark" />{' '}
+              <span className="auth-title-text">
+                Workspace <span className="auth-title-nowrap">Sign-in</span>
+              </span>
+            </h1>
             <EmojiHint
               kind="access"
               label="About sign-in security"
               content="Sign-in cards are listed in the order set by your Server Admin. Accounts link by card and subject ID only, never by matching email."
             />
-            <h1 id="login-title" className="auth-title">
-              Kanban Workspace Sign-in
-            </h1>
           </div>
           <p className="auth-subtitle">
             Sign in to access your workspace tickets, docs, and projects.

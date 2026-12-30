@@ -1,7 +1,8 @@
 :root {
   /* Typography: Readable technical prose + aligned tabular issue keys */
-  --font-sans: 'Inter Variable', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: 'Inter Variable', 'Inter Fallback', -apple-system, BlinkMacSystemFont, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
   --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --font-emoji: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
   --text-body: 0.9375rem;         /* 15px comfortable prose base */
   --leading-prose: 1.73;          /* 26px generous breathable line-height */
 
