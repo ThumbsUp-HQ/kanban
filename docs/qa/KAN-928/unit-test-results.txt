@@ -1,0 +1,49 @@
+$ cd kanban/web && COVERAGE_INCLUDE="src/features/board/BoardColumn.tsx,src/features/board/BoardCard.tsx" ./node_modules/.bin/vitest run --coverage src/styles/theme.test.ts src/features/board/BoardColumn.test.tsx src/features/board/BoardCard.test.tsx src/features/board/__tests__/BoardCardColorCodes.test.tsx src/features/board/BoardView.test.tsx
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan928-3b950806/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/styles/theme.test.ts (20 tests) 27ms
+ ✓ src/features/board/BoardColumn.test.tsx (14 tests) 377ms
+ ✓ src/features/board/__tests__/BoardCardColorCodes.test.tsx (10 tests) 431ms
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/board/BoardCard.test.tsx (24 tests) 868ms
+ ✓ src/features/board/BoardView.test.tsx (25 tests) 1926ms
+
+ Test Files  5 passed (5)
+      Tests  93 passed (93)
+   Start at  19:27:37
+   Duration  3.52s (environment 44%, tests 40%, import 11%, worker 3%, transform 3%)
+
+ % Coverage report from v8
+-----------------|---------|----------|---------|---------|---------------------
+File             | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s   
+-----------------|---------|----------|---------|---------|---------------------
+All files        |     100 |    95.71 |     100 |     100 |                     
+ BoardCard.tsx   |     100 |    95.01 |     100 |     100 | ...-508,707,744-746 
+ BoardColumn.tsx |     100 |      100 |     100 |     100 |                     
+-----------------|---------|----------|---------|---------|---------------------
+
+$ node -e "measure theme.css WCAG 2.2 contrast ratios (Light, Dark, System Dark)"
+=== light ===
++Workflow rest (--fg-primary on --surface-card): #111827 on #ffffff = 17.74:1
++Workflow hover (--fg-primary on --bg-hover): #111827 on #f1f3f5 = 15.95:1
+priority-urgent (--priority-urgent-fg on --priority-urgent-bg): #991b1b on #fef2f2 = 7.60:1
+priority-high (--priority-high-fg on --priority-high-bg): #9a3412 on #fff7ed = 6.88:1
+priority-medium (--priority-medium-fg on --priority-medium-bg): #1d4ed8 on #eff6ff = 6.16:1
+priority-low (--priority-low-fg on --priority-low-bg): #334155 on #f1f5f9 = 9.45:1
+=== dark ===
++Workflow rest (--fg-primary on --surface-card): #f9fafb on #151820 = 16.98:1
++Workflow hover (--fg-primary on --bg-hover): #f9fafb on #262b35 = 13.58:1
+priority-urgent (--priority-urgent-fg on --priority-urgent-bg): #fca5a5 on #450a0a = 8.51:1
+priority-high (--priority-high-fg on --priority-high-bg): #fdba74 on #431407 = 9.28:1
+priority-medium (--priority-medium-fg on --priority-medium-bg): #93c5fd on #172554 = 8.15:1
+priority-low (--priority-low-fg on --priority-low-bg): #cbd5e1 on #1e293b = 9.85:1
+=== system-dark ===
++Workflow rest (--fg-primary on --surface-card): #f9fafb on #151820 = 16.98:1
++Workflow hover (--fg-primary on --bg-hover): #f9fafb on #262b35 = 13.58:1
+priority-urgent (--priority-urgent-fg on --priority-urgent-bg): #fca5a5 on #450a0a = 8.51:1
+priority-high (--priority-high-fg on --priority-high-bg): #fdba74 on #431407 = 9.28:1
+priority-medium (--priority-medium-fg on --priority-medium-bg): #93c5fd on #172554 = 8.15:1
+priority-low (--priority-low-fg on --priority-low-bg): #cbd5e1 on #1e293b = 9.85:1

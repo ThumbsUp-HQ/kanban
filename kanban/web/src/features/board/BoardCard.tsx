@@ -5,7 +5,6 @@ import {
 } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 import { EmojiHint } from '../../components/emoji/EmojiHint.tsx';
 import { UserAvatar } from '../../components/user/UserAvatar.tsx';
-import type { EmojiKey } from '../../components/emoji/emojiRegistry.ts';
 import { GateStatusPill } from '../gates/GateStatusPill.tsx';
 import { setOpenerElement } from '../drawer/IssueKeyLink.tsx';
 import { QuickFieldPopover } from '../views/QuickFieldPopover.tsx';
@@ -80,13 +79,55 @@ function checkIsOverdue(rawDate: string): boolean {
   return time < Date.now();
 }
 
-function getPriorityEmojiKind(priority: BoardPriority | null | undefined): EmojiKey | null {
+type PriorityLevel = 'urgent' | 'high' | 'medium' | 'low';
+
+function getPriorityLevel(priority: BoardPriority | null | undefined): PriorityLevel | null {
   if (!priority) return null;
   const slug = (priority.slug || priority.label).toLowerCase();
-  if (slug.includes('urgent')) return 'priorityUrgent';
-  if (slug.includes('high')) return 'priorityHigh';
-  if (slug.includes('low')) return 'priorityLow';
-  return 'priorityMedium';
+  if (slug.includes('urgent')) return 'urgent';
+  if (slug.includes('high')) return 'high';
+  if (slug.includes('low')) return 'low';
+  return 'medium';
+}
+
+function PriorityIcon({ level, label, testId }: { level: PriorityLevel; label: string; testId: string }): JSX.Element {
+  return (
+    <span
+      className="board-card-priority-icon"
+      role="img"
+      aria-label={label}
+      data-testid={testId}
+      data-priority-icon={level}
+    >
+      <svg
+        width="12"
+        height="12"
+        viewBox="0 0 12 12"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        {level === 'urgent' && (
+          <>
+            <path d="M6 1.5L10.5 9.75H1.5L6 1.5Z" />
+            <path d="M6 4.75V7" />
+            <circle cx="6" cy="8.4" r="0.35" fill="currentColor" stroke="none" />
+          </>
+        )}
+        {level === 'high' && (
+          <>
+            <path d="M3 6.25L6 3.25L9 6.25" />
+            <path d="M3 9.5L6 6.5L9 9.5" />
+          </>
+        )}
+        {level === 'medium' && <path d="M2.5 6H9.5" />}
+        {level === 'low' && <path d="M3 4.5L6 7.5L9 4.5" />}
+      </svg>
+    </span>
+  );
 }
 
 function normalizeHandle(raw: string): string {
@@ -380,7 +421,7 @@ export function BoardCard({
     }
   };
 
-  const priorityKind = getPriorityEmojiKind(issue.priority);
+  const priorityLevel = getPriorityLevel(issue.priority);
 
   // Overdue style suppressed when completed or cancelled (S7.2 8e)
   const isOverdue = Boolean(issue.due_date && checkIsOverdue(issue.due_date));
@@ -557,13 +598,14 @@ export function BoardCard({
       </a>
 
       <div className="board-card-meta">
-        {priorityKind && (
+        {priorityLevel && (
           <span
             className={`board-card-chip board-card-priority-pill board-card-priority-pill--${(issue.priority?.slug ?? 'none').toLowerCase()}`}
             data-testid={`priority-pill-${issue.key}`}
+            title={`Priority: ${issue.priority?.label ?? priorityLevel}`}
           >
-            <EmojiHint
-              kind={priorityKind}
+            <PriorityIcon
+              level={priorityLevel}
               label={issue.priority?.label ?? 'Priority'}
               testId={`priority-${issue.key}`}
             />

@@ -963,5 +963,38 @@ describe('BoardCard Component', () => {
       expect(screen.getByTestId('board-card-live-pill-KAN-BARE').textContent).toBe('Updated');
       fireEvent.click(screen.getByTestId('board-card-state-btn-KAN-BARE'));
     });
+
+    it('renders monochrome currentColor SVG priority icons without OS emoji color bleed (KAN-928)', () => {
+      const levels: { slug: string; label: string }[] = [
+        { slug: 'urgent', label: 'Urgent' },
+        { slug: 'high', label: 'High' },
+        { slug: 'medium', label: 'Medium' },
+        { slug: 'low', label: 'Low' },
+      ];
+
+      for (const lvl of levels) {
+        const { unmount } = render(
+          <BoardCard
+            issue={{
+              ...baseIssue,
+              key: `KAN-P-${lvl.slug}`,
+              priority: { id: `p-${lvl.slug}`, label: lvl.label, slug: lvl.slug },
+            }}
+            stateGroup="started"
+          />,
+        );
+
+        const icon = screen.getByTestId(`priority-KAN-P-${lvl.slug}`);
+        expect(icon.getAttribute('data-priority-icon')).toBe(lvl.slug);
+        const svg = icon.querySelector('svg');
+        expect(svg).not.toBeNull();
+        expect(svg?.getAttribute('stroke')).toBe('currentColor');
+        expect(icon.textContent).toBe('');
+        const pill = screen.getByTestId(`priority-pill-KAN-P-${lvl.slug}`);
+        expect(pill.classList.contains(`board-card-priority-pill--${lvl.slug}`)).toBe(true);
+        expect(pill.getAttribute('title')).toBe(`Priority: ${lvl.label}`);
+        unmount();
+      }
+    });
   });
 });

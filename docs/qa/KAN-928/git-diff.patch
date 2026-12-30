@@ -1,0 +1,545 @@
+diff --git a/kanban/web/src/features/board/BoardCard.test.tsx b/kanban/web/src/features/board/BoardCard.test.tsx
+index 7d59fd643..45ad23c06 100644
+--- a/kanban/web/src/features/board/BoardCard.test.tsx
++++ b/kanban/web/src/features/board/BoardCard.test.tsx
+@@ -963,5 +963,38 @@ describe('BoardCard Component', () => {
+       expect(screen.getByTestId('board-card-live-pill-KAN-BARE').textContent).toBe('Updated');
+       fireEvent.click(screen.getByTestId('board-card-state-btn-KAN-BARE'));
+     });
++
++    it('renders monochrome currentColor SVG priority icons without OS emoji color bleed (KAN-928)', () => {
++      const levels: { slug: string; label: string }[] = [
++        { slug: 'urgent', label: 'Urgent' },
++        { slug: 'high', label: 'High' },
++        { slug: 'medium', label: 'Medium' },
++        { slug: 'low', label: 'Low' },
++      ];
++
++      for (const lvl of levels) {
++        const { unmount } = render(
++          <BoardCard
++            issue={{
++              ...baseIssue,
++              key: `KAN-P-${lvl.slug}`,
++              priority: { id: `p-${lvl.slug}`, label: lvl.label, slug: lvl.slug },
++            }}
++            stateGroup="started"
++          />,
++        );
++
++        const icon = screen.getByTestId(`priority-KAN-P-${lvl.slug}`);
++        expect(icon.getAttribute('data-priority-icon')).toBe(lvl.slug);
++        const svg = icon.querySelector('svg');
++        expect(svg).not.toBeNull();
++        expect(svg?.getAttribute('stroke')).toBe('currentColor');
++        expect(icon.textContent).toBe('');
++        const pill = screen.getByTestId(`priority-pill-KAN-P-${lvl.slug}`);
++        expect(pill.classList.contains(`board-card-priority-pill--${lvl.slug}`)).toBe(true);
++        expect(pill.getAttribute('title')).toBe(`Priority: ${lvl.label}`);
++        unmount();
++      }
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/board/BoardCard.tsx b/kanban/web/src/features/board/BoardCard.tsx
+index 8a8502fc7..455658592 100644
+--- a/kanban/web/src/features/board/BoardCard.tsx
++++ b/kanban/web/src/features/board/BoardCard.tsx
+@@ -5,7 +5,6 @@ import {
+ } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
+ import { EmojiHint } from '../../components/emoji/EmojiHint.tsx';
+ import { UserAvatar } from '../../components/user/UserAvatar.tsx';
+-import type { EmojiKey } from '../../components/emoji/emojiRegistry.ts';
+ import { GateStatusPill } from '../gates/GateStatusPill.tsx';
+ import { setOpenerElement } from '../drawer/IssueKeyLink.tsx';
+ import { QuickFieldPopover } from '../views/QuickFieldPopover.tsx';
+@@ -80,13 +79,55 @@ function checkIsOverdue(rawDate: string): boolean {
+   return time < Date.now();
+ }
+ 
+-function getPriorityEmojiKind(priority: BoardPriority | null | undefined): EmojiKey | null {
++type PriorityLevel = 'urgent' | 'high' | 'medium' | 'low';
++
++function getPriorityLevel(priority: BoardPriority | null | undefined): PriorityLevel | null {
+   if (!priority) return null;
+   const slug = (priority.slug || priority.label).toLowerCase();
+-  if (slug.includes('urgent')) return 'priorityUrgent';
+-  if (slug.includes('high')) return 'priorityHigh';
+-  if (slug.includes('low')) return 'priorityLow';
+-  return 'priorityMedium';
++  if (slug.includes('urgent')) return 'urgent';
++  if (slug.includes('high')) return 'high';
++  if (slug.includes('low')) return 'low';
++  return 'medium';
++}
++
++function PriorityIcon({ level, label, testId }: { level: PriorityLevel; label: string; testId: string }): JSX.Element {
++  return (
++    <span
++      className="board-card-priority-icon"
++      role="img"
++      aria-label={label}
++      data-testid={testId}
++      data-priority-icon={level}
++    >
++      <svg
++        width="12"
++        height="12"
++        viewBox="0 0 12 12"
++        fill="none"
++        stroke="currentColor"
++        strokeWidth="1.6"
++        strokeLinecap="round"
++        strokeLinejoin="round"
++        aria-hidden="true"
++      >
++        {level === 'urgent' && (
++          <>
++            <path d="M6 1.5L10.5 9.75H1.5L6 1.5Z" />
++            <path d="M6 4.75V7" />
++            <circle cx="6" cy="8.4" r="0.35" fill="currentColor" stroke="none" />
++          </>
++        )}
++        {level === 'high' && (
++          <>
++            <path d="M3 6.25L6 3.25L9 6.25" />
++            <path d="M3 9.5L6 6.5L9 9.5" />
++          </>
++        )}
++        {level === 'medium' && <path d="M2.5 6H9.5" />}
++        {level === 'low' && <path d="M3 4.5L6 7.5L9 4.5" />}
++      </svg>
++    </span>
++  );
+ }
+ 
+ function normalizeHandle(raw: string): string {
+@@ -380,7 +421,7 @@ export function BoardCard({
+     }
+   };
+ 
+-  const priorityKind = getPriorityEmojiKind(issue.priority);
++  const priorityLevel = getPriorityLevel(issue.priority);
+ 
+   // Overdue style suppressed when completed or cancelled (S7.2 8e)
+   const isOverdue = Boolean(issue.due_date && checkIsOverdue(issue.due_date));
+@@ -557,13 +598,14 @@ export function BoardCard({
+       </a>
+ 
+       <div className="board-card-meta">
+-        {priorityKind && (
++        {priorityLevel && (
+           <span
+             className={`board-card-chip board-card-priority-pill board-card-priority-pill--${(issue.priority?.slug ?? 'none').toLowerCase()}`}
+             data-testid={`priority-pill-${issue.key}`}
++            title={`Priority: ${issue.priority?.label ?? priorityLevel}`}
+           >
+-            <EmojiHint
+-              kind={priorityKind}
++            <PriorityIcon
++              level={priorityLevel}
+               label={issue.priority?.label ?? 'Priority'}
+               testId={`priority-${issue.key}`}
+             />
+diff --git a/kanban/web/src/features/board/BoardColumn.test.tsx b/kanban/web/src/features/board/BoardColumn.test.tsx
+index 22878c65a..5e5c2089e 100644
+--- a/kanban/web/src/features/board/BoardColumn.test.tsx
++++ b/kanban/web/src/features/board/BoardColumn.test.tsx
+@@ -277,12 +277,14 @@ describe('BoardColumn Component', () => {
+ 
+     const colSection = screen.getByTestId(`board-column-${purpleReviewState.id}`);
+     expect(colSection.classList.contains('board-column--warn')).toBe(true);
++    expect(colSection.classList.contains('board-column--wip-soft')).toBe(true);
++    expect(colSection.classList.contains('board-column--wip-hard')).toBe(false);
+     expect(colSection.style.getPropertyValue('--state-custom-fg')).toBe('#7c3aed');
+ 
+     const titleEl = container.querySelector('.board-column-title');
+     expect(titleEl?.textContent).toBe('Purple Review');
+ 
+-    expect(screen.getByText('(WIP 5)')).toBeDefined();
++    expect(screen.getByText('(WIP 2 / max 5)')).toBeDefined();
+     expect(screen.getByTestId('section-add-workflow-btn-Purple Review')).toBeDefined();
+     expect(screen.getByTestId('wip-warning-state-purple-review')).toBeDefined();
+ 
+@@ -339,4 +341,36 @@ describe('BoardColumn Component', () => {
+     const emojiEl = container.querySelector('.board-column-glyph .state-badge__emoji');
+     expect(emojiEl?.textContent).toBe('💡');
+   });
++
++  it('surfaces both Soft and Hard WIP limits and distinguishes soft vs hard lane classes (KAN-928)', () => {
++    const dualLimitState: BoardWorkflowState = {
++      ...baseState,
++      wip_soft_limit: 3,
++      wip_hard_limit: 5,
++    };
++
++    const { rerender } = render(
++      <BoardColumn state={dualLimitState} issues={generateIssues(4)} />,
++    );
++    const col = screen.getByTestId('board-column-state-started');
++    expect(col.classList.contains('board-column--warn')).toBe(true);
++    expect(col.classList.contains('board-column--wip-soft')).toBe(true);
++    expect(col.classList.contains('board-column--wip-hard')).toBe(false);
++    expect(screen.getByText('(WIP 3 / max 5)')).toBeDefined();
++    expect(screen.getByTestId('wip-warning-state-started')).toBeDefined();
++
++    // At hard limit (count === 5), switches from soft tint to hard warning class
++    rerender(<BoardColumn state={dualLimitState} issues={generateIssues(5)} />);
++    expect(col.classList.contains('board-column--warn')).toBe(true);
++    expect(col.classList.contains('board-column--wip-soft')).toBe(false);
++    expect(col.classList.contains('board-column--wip-hard')).toBe(true);
++    expect(screen.getByText('(WIP 3 / max 5)')).toBeDefined();
++
++    // Under soft limit (count === 2), no warning classes
++    rerender(<BoardColumn state={dualLimitState} issues={generateIssues(2)} />);
++    expect(col.classList.contains('board-column--warn')).toBe(false);
++    expect(col.classList.contains('board-column--wip-soft')).toBe(false);
++    expect(col.classList.contains('board-column--wip-hard')).toBe(false);
++    expect(screen.getByText('(WIP 3 / max 5)')).toBeDefined();
++  });
+ });
+diff --git a/kanban/web/src/features/board/BoardColumn.tsx b/kanban/web/src/features/board/BoardColumn.tsx
+index de08733a5..cf3ea9121 100644
+--- a/kanban/web/src/features/board/BoardColumn.tsx
++++ b/kanban/web/src/features/board/BoardColumn.tsx
+@@ -127,19 +127,30 @@ export function BoardColumn({
+   const isHardWipExceeded = Boolean(state.wip_hard_limit && count >= state.wip_hard_limit);
+   const isWipExceeded = isSoftWipExceeded || isHardWipExceeded;
+ 
+-  let wipLimitNum: number | null = null;
+-  if (state.wip_hard_limit != null) {
+-    wipLimitNum = state.wip_hard_limit;
++  let wipLabel: string | null = null;
++  if (state.wip_soft_limit != null && state.wip_hard_limit != null) {
++    wipLabel = `(WIP ${String(state.wip_soft_limit)} / max ${String(state.wip_hard_limit)})`;
++  } else if (state.wip_hard_limit != null) {
++    wipLabel = `(WIP ${String(state.wip_hard_limit)})`;
+   } else if (state.wip_soft_limit != null) {
+-    wipLimitNum = state.wip_soft_limit;
++    wipLabel = `(WIP ${String(state.wip_soft_limit)})`;
+   }
+-  const wipLabel = wipLimitNum != null ? `(WIP ${String(wipLimitNum)})` : null;
+ 
+   let wipTooltipContent = '';
+   if (isHardWipExceeded) {
+     wipTooltipContent = `Hard WIP limit reached (${String(count)}/${String(state.wip_hard_limit)}) on ${state.name}. Ask a Project Admin to raise the limit or override.`;
+   } else if (isSoftWipExceeded) {
+-    wipTooltipContent = `Soft WIP limit exceeded (${String(count)} / ${String(state.wip_soft_limit)}). Transitions remain allowed.`;
++    wipTooltipContent =
++      state.wip_hard_limit != null
++        ? `Soft WIP limit exceeded (${String(count)} / ${String(state.wip_soft_limit)}, hard max ${String(state.wip_hard_limit)}). Transitions remain allowed.`
++        : `Soft WIP limit exceeded (${String(count)} / ${String(state.wip_soft_limit)}). Transitions remain allowed.`;
++  }
++
++  let wipColumnClass = '';
++  if (isHardWipExceeded) {
++    wipColumnClass = 'board-column--warn board-column--wip-hard';
++  } else if (isSoftWipExceeded) {
++    wipColumnClass = 'board-column--warn board-column--wip-soft';
+   }
+ 
+   // Register column as drop target
+@@ -200,7 +211,7 @@ export function BoardColumn({
+   return (
+     <section
+       ref={colRef}
+-      className={`board-column ${isWipExceeded ? 'board-column--warn' : ''}`}
++      className={`board-column ${wipColumnClass}`.trim()}
+       data-testid={`board-column-${state.id}`}
+       data-state-id={state.id}
+       data-state-name={state.name}
+diff --git a/kanban/web/src/features/board/board.css b/kanban/web/src/features/board/board.css
+index 09cbd310b..03697b882 100644
+--- a/kanban/web/src/features/board/board.css
++++ b/kanban/web/src/features/board/board.css
+@@ -198,8 +198,15 @@
+   background: var(--warn-bg, rgba(245, 158, 11, 0.05));
+ }
+ 
++.board-column.board-column--wip-soft {
++  border-color: var(--callout-warning-border);
++  border-top-color: var(--state-custom-fg, var(--callout-warning-accent));
++  background: color-mix(in srgb, var(--callout-warning-accent) 6%, var(--surface-card));
++}
++
+ .board-column[style*="--state-custom-fg"],
+ .board-column.board-column--warn[style*="--state-custom-fg"],
++.board-column.board-column--wip-soft[style*="--state-custom-fg"],
+ .board-column.board-column--over[style*="--state-custom-fg"] {
+   border-top-color: var(--state-custom-fg);
+ }
+@@ -274,19 +281,26 @@
+ .board-column-add-workflow-btn {
+   font-size: 11px;
+   font-weight: 500;
+-  color: var(--fg-muted, #94a3b8);
++  background-color: var(--surface-card);
++  color: var(--fg-primary);
+   text-decoration: none;
+   padding: 2px 6px;
+   border-radius: var(--radius-sm, 4px);
+-  border: 1px dashed var(--border-subtle, #30363d);
++  border: 1px dashed var(--border-strong);
++  cursor: pointer;
+   transition: all 120ms ease;
+   white-space: nowrap;
+ }
+ 
+ .board-column-add-workflow-btn:hover {
+-  color: var(--fg-primary, #ffffff);
++  color: var(--fg-primary);
+   border-color: var(--accent-primary);
+-  background: var(--bg-hover, rgba(255, 255, 255, 0.05));
++  background-color: var(--bg-hover);
++}
++
++.board-column-add-workflow-btn:focus-visible {
++  outline: 2px solid var(--focus-ring);
++  outline-offset: 2px;
+ }
+ 
+ .board-column-scroll-area {
+@@ -448,25 +462,25 @@
+   --card-state-accent: var(--state-cancelled-fg, #ef4444);
+ }
+ 
+-/* Card Priority Accents (KAN-383) */
++/* Card Priority Accents (KAN-383, KAN-928 semantic tokens) */
+ .board-card[data-priority='urgent'],
+ .board-card.board-card--priority-urgent {
+-  --card-priority-accent: #ef4444;
++  --card-priority-accent: var(--priority-urgent-fg);
+ }
+ 
+ .board-card[data-priority='high'],
+ .board-card.board-card--priority-high {
+-  --card-priority-accent: #f97316;
++  --card-priority-accent: var(--priority-high-fg);
+ }
+ 
+ .board-card[data-priority='medium'],
+ .board-card.board-card--priority-medium {
+-  --card-priority-accent: #3b82f6;
++  --card-priority-accent: var(--priority-medium-fg);
+ }
+ 
+ .board-card[data-priority='low'],
+ .board-card.board-card--priority-low {
+-  --card-priority-accent: #64748b;
++  --card-priority-accent: var(--priority-low-fg);
+ }
+ 
+ .board-card[data-dragging='true'] {
+@@ -682,38 +696,48 @@
+   font-weight: 600;
+ }
+ 
+-/* Priority Color Pill Styling (KAN-383) */
++/* Priority Color Pill Styling (KAN-383, KAN-928 WCAG AA tokens) */
+ .board-card-priority-pill {
+   display: inline-flex;
+   align-items: center;
+   gap: 4px;
+-  font-weight: 500;
++  font-weight: 600;
+   border: 1px solid var(--border-subtle);
+   transition: all 120ms ease;
+ }
+ 
+ .board-card-priority-pill--urgent {
+-  color: #ef4444;
+-  background: rgba(239, 68, 68, 0.12);
+-  border-color: rgba(239, 68, 68, 0.28);
++  color: var(--priority-urgent-fg);
++  background: var(--priority-urgent-bg);
++  border-color: var(--priority-urgent-border);
+ }
+ 
+ .board-card-priority-pill--high {
+-  color: #f97316;
+-  background: rgba(249, 115, 22, 0.12);
+-  border-color: rgba(249, 115, 22, 0.28);
++  color: var(--priority-high-fg);
++  background: var(--priority-high-bg);
++  border-color: var(--priority-high-border);
+ }
+ 
+ .board-card-priority-pill--medium {
+-  color: #3b82f6;
+-  background: rgba(59, 130, 246, 0.12);
+-  border-color: rgba(59, 130, 246, 0.28);
++  color: var(--priority-medium-fg);
++  background: var(--priority-medium-bg);
++  border-color: var(--priority-medium-border);
+ }
+ 
+ .board-card-priority-pill--low {
+-  color: #64748b;
+-  background: rgba(100, 116, 139, 0.12);
+-  border-color: rgba(100, 116, 139, 0.28);
++  color: var(--priority-low-fg);
++  background: var(--priority-low-bg);
++  border-color: var(--priority-low-border);
++}
++
++.board-card-priority-icon {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  width: 12px;
++  height: 12px;
++  flex-shrink: 0;
++  color: currentColor;
+ }
+ 
+ .board-card-priority-label {
+diff --git a/kanban/web/src/styles/theme.css b/kanban/web/src/styles/theme.css
+index b7445ea32..2d0024416 100644
+--- a/kanban/web/src/styles/theme.css
++++ b/kanban/web/src/styles/theme.css
+@@ -151,6 +151,20 @@
+   --kb-live-pill-update-bg: rgba(59, 130, 246, 0.08);
+   --kb-live-pill-update-border: #cbd5e1;
+   --kb-live-pill-update-fg: #1e293b;
++
++  /* Semantic Priority Tokens (Light, WCAG AA >= 6.1:1, KAN-928) */
++  --priority-urgent-fg: #991b1b;
++  --priority-urgent-bg: #fef2f2;
++  --priority-urgent-border: #fecaca;
++  --priority-high-fg: #9a3412;
++  --priority-high-bg: #fff7ed;
++  --priority-high-border: #fed7aa;
++  --priority-medium-fg: #1d4ed8;
++  --priority-medium-bg: #eff6ff;
++  --priority-medium-border: #bfdbfe;
++  --priority-low-fg: #334155;
++  --priority-low-bg: #f1f5f9;
++  --priority-low-border: #cbd5e1;
+ }
+ 
+ [data-theme="dark"] {
+@@ -309,6 +323,20 @@
+   --kb-live-pill-update-bg: rgba(148, 163, 184, 0.14);
+   --kb-live-pill-update-border: rgba(148, 163, 184, 0.42);
+   --kb-live-pill-update-fg: #e2e8f0;
++
++  /* Semantic Priority Tokens (Dark, WCAG AA >= 6.1:1, KAN-928) */
++  --priority-urgent-fg: #fca5a5;
++  --priority-urgent-bg: #450a0a;
++  --priority-urgent-border: rgba(248, 113, 113, 0.45);
++  --priority-high-fg: #fdba74;
++  --priority-high-bg: #431407;
++  --priority-high-border: rgba(251, 146, 60, 0.45);
++  --priority-medium-fg: #93c5fd;
++  --priority-medium-bg: #172554;
++  --priority-medium-border: rgba(96, 165, 250, 0.45);
++  --priority-low-fg: #cbd5e1;
++  --priority-low-bg: #1e293b;
++  --priority-low-border: rgba(148, 163, 184, 0.42);
+ }
+ 
+ @media (prefers-color-scheme: dark) {
+@@ -478,6 +506,20 @@
+     --kb-live-pill-update-bg: rgba(148, 163, 184, 0.14);
+     --kb-live-pill-update-border: rgba(148, 163, 184, 0.42);
+     --kb-live-pill-update-fg: #e2e8f0;
++
++    /* Semantic Priority Tokens (System Dark, WCAG AA >= 6.1:1, KAN-928) */
++    --priority-urgent-fg: #fca5a5;
++    --priority-urgent-bg: #450a0a;
++    --priority-urgent-border: rgba(248, 113, 113, 0.45);
++    --priority-high-fg: #fdba74;
++    --priority-high-bg: #431407;
++    --priority-high-border: rgba(251, 146, 60, 0.45);
++    --priority-medium-fg: #93c5fd;
++    --priority-medium-bg: #172554;
++    --priority-medium-border: rgba(96, 165, 250, 0.45);
++    --priority-low-fg: #cbd5e1;
++    --priority-low-bg: #1e293b;
++    --priority-low-border: rgba(148, 163, 184, 0.42);
+   }
+ }
+ 
+diff --git a/kanban/web/src/styles/theme.test.ts b/kanban/web/src/styles/theme.test.ts
+index 834d6cc69..6a18cf645 100644
+--- a/kanban/web/src/styles/theme.test.ts
++++ b/kanban/web/src/styles/theme.test.ts
+@@ -73,6 +73,14 @@ describe('Semantic Theme and Color Contrast (theme.css)', () => {
+   expect(darkMatch).toBeTruthy();
+   const darkProps = parseCssCustomProperties(darkMatch?.[1] ?? '');
+ 
++  // Extract @media (prefers-color-scheme: dark) block
++  const systemDarkMatch =
++    /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme=["']light["']\]\)\s*\{([^}]*)\}/.exec(
++      themeCss,
++    );
++  expect(systemDarkMatch).toBeTruthy();
++  const systemDarkProps = parseCssCustomProperties(systemDarkMatch?.[1] ?? '');
++
+   it('contains hex literals only for color properties in both themes', () => {
+     for (const key of Object.keys(lightProps)) {
+       if (key.startsWith('--shadow-')) continue;
+@@ -177,4 +185,63 @@ describe('Semantic Theme and Color Contrast (theme.css)', () => {
+       expect(ratio).toBeGreaterThanOrEqual(4.5);
+     });
+   });
++
++  describe('Semantic Priority Tokens & + Workflow Contrast (KAN-928)', () => {
++    const levels = ['urgent', 'high', 'medium', 'low'] as const;
++
++    it('declares all --priority-{level}-{fg,bg,border} tokens across :root, [data-theme="dark"], and prefers-color-scheme dark', () => {
++      for (const level of levels) {
++        for (const role of ['fg', 'bg', 'border'] as const) {
++          const token = `--priority-${level}-${role}`;
++          expect(lightProps[token]).toBeDefined();
++          expect(darkProps[token]).toBeDefined();
++          expect(systemDarkProps[token]).toBeDefined();
++        }
++      }
++    });
++
++    it('priority fg/bg tokens meet >= 6.1:1 WCAG AA contrast in Light, Dark, and System Dark', () => {
++      for (const level of levels) {
++        const fg = `--priority-${level}-fg`;
++        const bg = `--priority-${level}-bg`;
++        expect(getPairRatio(lightProps, fg, bg)).toBeGreaterThanOrEqual(6.1);
++        expect(getPairRatio(darkProps, fg, bg)).toBeGreaterThanOrEqual(6.1);
++        expect(getPairRatio(systemDarkProps, fg, bg)).toBeGreaterThanOrEqual(6.1);
++      }
++    });
++
++    it('+ Workflow button (--fg-primary on --surface-card) meets >= 7.0:1 in Light, Dark, and System Dark', () => {
++      expect(getPairRatio(lightProps, '--fg-primary', '--surface-card')).toBeGreaterThanOrEqual(7.0);
++      expect(getPairRatio(darkProps, '--fg-primary', '--surface-card')).toBeGreaterThanOrEqual(7.0);
++      expect(getPairRatio(systemDarkProps, '--fg-primary', '--surface-card')).toBeGreaterThanOrEqual(7.0);
++      expect(getPairRatio(lightProps, '--fg-primary', '--bg-hover')).toBeGreaterThanOrEqual(7.0);
++      expect(getPairRatio(darkProps, '--fg-primary', '--bg-hover')).toBeGreaterThanOrEqual(7.0);
++      expect(getPairRatio(systemDarkProps, '--fg-primary', '--bg-hover')).toBeGreaterThanOrEqual(7.0);
++    });
++
++    it('board.css uses semantic priority tokens and calm soft-WIP surface tint with no hardcoded priority hexes', () => {
++      const boardCssPath = path.resolve(import.meta.dirname, '../features/board/board.css');
++      const boardCss = fs.readFileSync(boardCssPath, 'utf8');
++
++      const workflowBtnBlock = /\.board-column-add-workflow-btn\s*\{([^}]*)\}/.exec(boardCss)?.[1] ?? '';
++      expect(workflowBtnBlock).toContain('background-color: var(--surface-card);');
++      expect(workflowBtnBlock).toContain('color: var(--fg-primary);');
++      expect(workflowBtnBlock).toContain('border: 1px dashed var(--border-strong);');
++
++      for (const level of levels) {
++        const pillBlock =
++          new RegExp(`\\.board-card-priority-pill--${level}\\s*\\{([^}]*)\\}`).exec(boardCss)?.[1] ?? '';
++        expect(pillBlock).toContain(`var(--priority-${level}-fg)`);
++        expect(pillBlock).toContain(`var(--priority-${level}-bg)`);
++        expect(pillBlock).toContain(`var(--priority-${level}-border)`);
++        expect(pillBlock).not.toMatch(/#[0-9a-fA-F]{3,6}/);
++      }
++
++      const softWipBlock = /\.board-column\.board-column--wip-soft\s*\{([^}]*)\}/.exec(boardCss)?.[1] ?? '';
++      expect(softWipBlock).toContain(
++        'color-mix(in srgb, var(--callout-warning-accent) 6%, var(--surface-card))',
++      );
++      expect(softWipBlock).toContain('var(--callout-warning-border)');
++    });
++  });
+ });

@@ -127,19 +127,30 @@ export function BoardColumn({
   const isHardWipExceeded = Boolean(state.wip_hard_limit && count >= state.wip_hard_limit);
   const isWipExceeded = isSoftWipExceeded || isHardWipExceeded;
 
-  let wipLimitNum: number | null = null;
-  if (state.wip_hard_limit != null) {
-    wipLimitNum = state.wip_hard_limit;
+  let wipLabel: string | null = null;
+  if (state.wip_soft_limit != null && state.wip_hard_limit != null) {
+    wipLabel = `(WIP ${String(state.wip_soft_limit)} / max ${String(state.wip_hard_limit)})`;
+  } else if (state.wip_hard_limit != null) {
+    wipLabel = `(WIP ${String(state.wip_hard_limit)})`;
   } else if (state.wip_soft_limit != null) {
-    wipLimitNum = state.wip_soft_limit;
+    wipLabel = `(WIP ${String(state.wip_soft_limit)})`;
   }
-  const wipLabel = wipLimitNum != null ? `(WIP ${String(wipLimitNum)})` : null;
 
   let wipTooltipContent = '';
   if (isHardWipExceeded) {
     wipTooltipContent = `Hard WIP limit reached (${String(count)}/${String(state.wip_hard_limit)}) on ${state.name}. Ask a Project Admin to raise the limit or override.`;
   } else if (isSoftWipExceeded) {
-    wipTooltipContent = `Soft WIP limit exceeded (${String(count)} / ${String(state.wip_soft_limit)}). Transitions remain allowed.`;
+    wipTooltipContent =
+      state.wip_hard_limit != null
+        ? `Soft WIP limit exceeded (${String(count)} / ${String(state.wip_soft_limit)}, hard max ${String(state.wip_hard_limit)}). Transitions remain allowed.`
+        : `Soft WIP limit exceeded (${String(count)} / ${String(state.wip_soft_limit)}). Transitions remain allowed.`;
+  }
+
+  let wipColumnClass = '';
+  if (isHardWipExceeded) {
+    wipColumnClass = 'board-column--warn board-column--wip-hard';
+  } else if (isSoftWipExceeded) {
+    wipColumnClass = 'board-column--warn board-column--wip-soft';
   }
 
   // Register column as drop target
@@ -200,7 +211,7 @@ export function BoardColumn({
   return (
     <section
       ref={colRef}
-      className={`board-column ${isWipExceeded ? 'board-column--warn' : ''}`}
+      className={`board-column ${wipColumnClass}`.trim()}
       data-testid={`board-column-${state.id}`}
       data-state-id={state.id}
       data-state-name={state.name}
