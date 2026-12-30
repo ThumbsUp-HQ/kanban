@@ -8,12 +8,15 @@ Branch: `feat/KAN-974` (forked from `main` `630b52503`, with `KAN-972` already m
 - `.forgejo/workflows/ci.yml` (L455-L498)
 - `scripts/ci/forgejo_pre_receive_secret_gate.sh` (L1-L32)
 - `scripts/ci/secret_scan_gate.py` (L289-L334)
-- `scripts/ci/secret_scan_gate.py` (L465-L538)
+- `scripts/ci/secret_scan_gate.py` (L465-L510)
 - `scripts/ci/secret_scan_gate.py` (L633-L681)
-- `scripts/ci/secret_scan_gate.py` (L718-L802)
-- `scripts/ci/secret_scan_gate.py` (L874-L922)
+- `scripts/ci/secret_scan_gate.py` (L718-L760)
+- `scripts/ci/secret_scan_gate.py` (L874-L915)
+- `.secret-scan-baseline.json` (L1-L25)
+- `kanban/tests/ci/test_secret_scan_gate.py` (L1-L25)
+- `scripts/tests/test_ci_workflow.py` (L1-L25)
 
-Turn-1 line total: `378` lines (`<= 380`).
+Turn-1 line total: `377` lines (`<= 380`).
 
 ## Summary of Changes
 
