@@ -7,10 +7,10 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Response
-from jinja2.exceptions import SecurityError
+from jinja2.exceptions import SecurityError, TemplateError
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,16 +34,22 @@ from kanban.api.v1.schemas.reports import (
 )
 from kanban.reports.renderers import render_html, render_report_bundle
 from kanban.reports.sandbox import (
-    HardenedSandboxedEnvironment,
     ReportContext,
     ReportIssueRow,
+    ReportRenderBusyError,
     build_report_stats,
     render_sandboxed_template_async,
+    validate_json_payload_size,
+    validate_template_syntax_async,
 )
 from kanban.reports.zip_packaging import create_aes256_zip
+from kanban.security.lemmas.primitives import Capability
 from kanban.security.scrubber import scrub_text
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.settings import get_settings
+
+if TYPE_CHECKING:
+    from kanban.security.lemmas.primitives import CredentialBoundary
 
 logger = logging.getLogger(__name__)
 
@@ -58,30 +64,134 @@ _DEFAULT_FORMATS = ["PDF", "XLSX", "CSV", "DOCX", "ODT", "HTML", "MD"]
 _PREVIEW_ISSUE_LIMIT = 5
 
 
-async def _render_report_markdown(template_md: str, context: ReportContext) -> str:
-    """Render report template in killable subprocess and map errors to RFC 7807 ProblemException."""
-    try:
-        return await render_sandboxed_template_async(template_md, context)
-    except TimeoutError as exc:
+def _is_project_restricted(boundary: CredentialBoundary) -> bool:
+    """Return True when a credential boundary is narrowed to specific projects."""
+    return bool(boundary.project_allowlist) or boundary.scope_tier in (
+        "project",
+        "ephemeral",
+        "validation",
+    )
+
+
+def _enforce_credential_boundary(
+    caller: PrincipalContext,
+    *,
+    workspace_id: uuid.UUID | None = None,
+    project_id: uuid.UUID | None = None,
+    required_capability: Capability = Capability.VIEW,
+    require_unscoped_workspace: bool = False,
+) -> None:
+    """Enforce workspace/project allowlists and capability bitmask on caller credentials."""
+    boundary = caller.credential_boundary
+    if boundary is None:
+        return
+    if workspace_id is not None and not boundary.allows_workspace(workspace_id):
         raise ProblemException(
-            code="REPORT_RENDER_TIMEOUT",
-            status=422,
-            title="Report Render Timeout",
-            detail=str(exc),
-        ) from exc
+            code="KEY_SCOPE_VIOLATION",
+            status=403,
+            title="Workspace Out of Scope",
+            detail="Credential is not authorized for this workspace.",
+        )
+    if project_id is not None and not boundary.allows_project(project_id):
+        raise ProblemException(
+            code="KEY_SCOPE_VIOLATION",
+            status=403,
+            title="Project Out of Scope",
+            detail="Credential is not authorized for this project.",
+        )
+    if require_unscoped_workspace and _is_project_restricted(boundary):
+        raise ProblemException(
+            code="KEY_SCOPE_VIOLATION",
+            status=403,
+            title="Credential Scope Violation",
+            detail="Project-scoped credential cannot access workspace-wide report operations.",
+        )
+    req_mask = int(required_capability)
+    if (boundary.capability_mask & req_mask) != req_mask:
+        raise ProblemException(
+            code="INSUFFICIENT_CAPABILITY",
+            status=403,
+            title="Insufficient Capability",
+            detail="Credential lacks the required capability for this report operation.",
+        )
+
+
+async def _validate_template_or_raise(template_md: str) -> None:
+    """Validate report template UTF-8 size, syntax, and AST bounds off the event loop."""
+    try:
+        await validate_template_syntax_async(template_md)
     except SecurityError as exc:
         raise ProblemException(
             code="UNSAFE_REPORT_TEMPLATE",
             status=422,
             title="Unsafe Report Template",
-            detail=f"Template violated security sandbox policy: {exc}",
+            detail=f"Template violated security sandbox policy: {scrub_text(str(exc))}",
+        ) from exc
+    except TemplateError as exc:
+        raise ProblemException(
+            code="INVALID_TEMPLATE_SYNTAX",
+            status=422,
+            title="Invalid Template Syntax",
+            detail=(
+                "Template contains invalid Jinja2 syntax or restricted features: "
+                f"{scrub_text(str(exc))}"
+            ),
         ) from exc
     except ValueError as exc:
         raise ProblemException(
             code="REPORT_LIMIT_EXCEEDED",
             status=422,
             title="Report Limit Exceeded",
+            detail=scrub_text(str(exc)),
+        ) from exc
+
+
+def _validate_json_or_raise(value: Any, *, label: str = "parameters") -> None:  # noqa: ANN401
+    """Validate bounded JSON depth, node count, and UTF-8 serialized byte size."""
+    try:
+        validate_json_payload_size(value, label=label)
+    except ValueError as exc:
+        raise ProblemException(
+            code="REPORT_LIMIT_EXCEEDED",
+            status=422,
+            title="Report Limit Exceeded",
+            detail=scrub_text(str(exc)),
+        ) from exc
+
+
+async def _render_report_markdown(template_md: str, context: ReportContext) -> str:
+    """Render report template in killable subprocess and map errors to RFC 7807 ProblemException."""
+    try:
+        return await render_sandboxed_template_async(template_md, context)
+    except ReportRenderBusyError as exc:
+        raise ProblemException(
+            code="REPORT_RENDER_BUSY",
+            status=503,
+            title="Report Renderer Busy",
             detail=str(exc),
+            headers={"Retry-After": "1"},
+            retry_after_seconds=1,
+        ) from exc
+    except TimeoutError as exc:
+        raise ProblemException(
+            code="REPORT_RENDER_TIMEOUT",
+            status=422,
+            title="Report Render Timeout",
+            detail=scrub_text(str(exc)),
+        ) from exc
+    except SecurityError as exc:
+        raise ProblemException(
+            code="UNSAFE_REPORT_TEMPLATE",
+            status=422,
+            title="Unsafe Report Template",
+            detail=f"Template violated security sandbox policy: {scrub_text(str(exc))}",
+        ) from exc
+    except ValueError as exc:
+        raise ProblemException(
+            code="REPORT_LIMIT_EXCEEDED",
+            status=422,
+            title="Report Limit Exceeded",
+            detail=scrub_text(str(exc)),
         ) from exc
 
 
@@ -286,6 +396,78 @@ async def _find_template_by_ref(
     )
 
 
+async def _verify_project_ownership(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+) -> None:
+    """Verify project exists and belongs to the specified workspace under RLS."""
+    stmt = select(Project.id).where(
+        Project.id == project_id,
+        Project.workspace_id == workspace_id,
+    )
+    if (await session.execute(stmt)).scalar_one_or_none() is None:
+        raise ProblemException(
+            code="NOT_FOUND",
+            status=404,
+            title="Project Not Found",
+            detail="Target project not found in workspace.",
+        )
+
+
+async def _verify_issue_ids_scope(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    workspace_id: uuid.UUID,
+    issue_ids: list[uuid.UUID],
+    *,
+    project_id: uuid.UUID | None = None,
+) -> None:
+    """Verify every requested issue_id belongs to workspace, optional project, and boundary."""
+    if not issue_ids:
+        return
+    unique_ids = list(dict.fromkeys(issue_ids))
+    if len(unique_ids) > _MAX_EXPORT_ISSUES:
+        raise ProblemException(
+            code="REPORT_LIMIT_EXCEEDED",
+            status=422,
+            title="Report Limit Exceeded",
+            detail=f"Requested issue_ids count exceeds maximum limit of {_MAX_EXPORT_ISSUES}.",
+        )
+
+    stmt = select(Issue.id, Issue.project_id).where(
+        Issue.workspace_id == workspace_id,
+        Issue.id.in_(unique_ids),
+    )
+    rows = (await session.execute(stmt)).all()
+    found_map: dict[uuid.UUID, uuid.UUID] = {r.id: r.project_id for r in rows}
+
+    if len(found_map) != len(unique_ids):
+        raise ProblemException(
+            code="FORBIDDEN",
+            status=403,
+            title="Issue Scope Violation",
+            detail="One or more requested issues are outside the authorized scope.",
+        )
+
+    boundary = caller.credential_boundary
+    for iss_proj_id in found_map.values():
+        if project_id is not None and iss_proj_id != project_id:
+            raise ProblemException(
+                code="FORBIDDEN",
+                status=403,
+                title="Issue Project Scope Violation",
+                detail="One or more requested issues do not belong to the target project.",
+            )
+        if boundary is not None and not boundary.allows_project(iss_proj_id):
+            raise ProblemException(
+                code="KEY_SCOPE_VIOLATION",
+                status=403,
+                title="Issue Out of Boundary",
+                detail="One or more requested issues belong to a project outside credential scope.",
+            )
+
+
 async def _fetch_issue_rows(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -374,9 +556,19 @@ async def list_report_templates(
     """List built-in and workspace custom report templates visible to caller."""
     async with timing_floor(floor_ms=25.0):
         ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
+        _enforce_credential_boundary(
+            caller,
+            workspace_id=ws_id,
+            required_capability=Capability.VIEW,
+        )
         project_id: uuid.UUID | None = None
         if project_ref:
             project_id, _ = await _resolve_project_id(session, ws_id, project_ref)
+            _enforce_credential_boundary(
+                caller,
+                project_id=project_id,
+                required_capability=Capability.VIEW,
+            )
 
         stmt = select(ReportTemplate).where(ReportTemplate.workspace_id == ws_id)
         if project_id:
@@ -386,6 +578,11 @@ async def list_report_templates(
         stmt = stmt.order_by(ReportTemplate.is_builtin.desc(), ReportTemplate.name.asc())
 
         items = list((await session.execute(stmt)).scalars().all())
+        boundary = caller.credential_boundary
+        if boundary is not None:
+            items = [
+                t for t in items if t.project_id is None or boundary.allows_project(t.project_id)
+            ]
         responses = [ReportTemplateResponse.model_validate(t) for t in items]
         return ReportTemplateListResponse(items=responses, total=len(responses))
 
@@ -405,22 +602,23 @@ async def create_report_template(
     """Create a new custom report template under workspace."""
     async with timing_floor(floor_ms=25.0):
         ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
+        _enforce_credential_boundary(
+            caller,
+            workspace_id=ws_id,
+            project_id=body.project_id,
+            required_capability=Capability.ADMIN,
+            require_unscoped_workspace=body.project_id is None,
+        )
         await _require_template_admin(session, caller)
 
         if body.project_id is not None:
             await _resolve_project_id(session, ws_id, str(body.project_id))
 
-        # Validate template syntax with AST sandbox
-        env = HardenedSandboxedEnvironment()
-        try:
-            env.parse(body.template_markdown)
-        except Exception as exc:
-            raise ProblemException(
-                code="INVALID_TEMPLATE_SYNTAX",
-                status=422,
-                title="Invalid Template Syntax",
-                detail=f"Template contains invalid Jinja2 syntax or restricted features: {exc}",
-            ) from exc
+        await _validate_template_or_raise(body.template_markdown)
+        if body.parameters_schema_json is not None:
+            _validate_json_or_raise(body.parameters_schema_json, label="parameters_schema_json")
+        if body.csv_columns_json is not None:
+            _validate_json_or_raise(body.csv_columns_json, label="csv_columns_json")
 
         # Check slug uniqueness in workspace
         existing = (
@@ -485,7 +683,19 @@ async def get_report_template(
     """Retrieve full descriptor and markdown of a report template."""
     async with timing_floor(floor_ms=25.0):
         ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
+        _enforce_credential_boundary(
+            caller,
+            workspace_id=ws_id,
+            required_capability=Capability.VIEW,
+        )
         tpl = await _find_template_by_ref(session, ws_id, template_ref)
+        if tpl.project_id is not None:
+            _enforce_credential_boundary(
+                caller,
+                project_id=tpl.project_id,
+                required_capability=Capability.VIEW,
+            )
+            await _verify_project_ownership(session, ws_id, tpl.project_id)
         return ReportTemplateResponse.model_validate(tpl)
 
 
@@ -504,8 +714,26 @@ async def update_report_template(
     """Update a custom report template (built-in templates are immutable)."""
     async with timing_floor(floor_ms=25.0):
         ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
+        _enforce_credential_boundary(
+            caller,
+            workspace_id=ws_id,
+            required_capability=Capability.ADMIN,
+        )
         await _require_template_admin(session, caller)
         tpl = await _find_template_by_ref(session, ws_id, template_ref)
+        if tpl.project_id is not None:
+            _enforce_credential_boundary(
+                caller,
+                project_id=tpl.project_id,
+                required_capability=Capability.ADMIN,
+            )
+            await _verify_project_ownership(session, ws_id, tpl.project_id)
+        else:
+            _enforce_credential_boundary(
+                caller,
+                required_capability=Capability.ADMIN,
+                require_unscoped_workspace=True,
+            )
 
         if tpl.is_builtin:
             raise ProblemException(
@@ -516,16 +744,7 @@ async def update_report_template(
             )
 
         if body.template_markdown is not None:
-            env = HardenedSandboxedEnvironment()
-            try:
-                env.parse(body.template_markdown)
-            except Exception as exc:
-                raise ProblemException(
-                    code="INVALID_TEMPLATE_SYNTAX",
-                    status=422,
-                    title="Invalid Template Syntax",
-                    detail=f"Template contains invalid Jinja2 syntax or restricted features: {exc}",
-                ) from exc
+            await _validate_template_or_raise(body.template_markdown)
             tpl.template_markdown = body.template_markdown
 
         if body.name is not None:
@@ -533,8 +752,10 @@ async def update_report_template(
         if body.description is not None:
             tpl.description = body.description
         if body.parameters_schema_json is not None:
+            _validate_json_or_raise(body.parameters_schema_json, label="parameters_schema_json")
             tpl.parameters_schema_json = body.parameters_schema_json
         if body.csv_columns_json is not None:
+            _validate_json_or_raise(body.csv_columns_json, label="csv_columns_json")
             tpl.csv_columns_json = body.csv_columns_json
         if body.allowed_formats is not None:
             tpl.allowed_formats = body.allowed_formats
@@ -572,8 +793,26 @@ async def delete_report_template(
     """Delete a custom report template (built-in templates cannot be deleted)."""
     async with timing_floor(floor_ms=25.0):
         ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
+        _enforce_credential_boundary(
+            caller,
+            workspace_id=ws_id,
+            required_capability=Capability.ADMIN | Capability.DELETE,
+        )
         await _require_template_admin(session, caller)
         tpl = await _find_template_by_ref(session, ws_id, template_ref)
+        if tpl.project_id is not None:
+            _enforce_credential_boundary(
+                caller,
+                project_id=tpl.project_id,
+                required_capability=Capability.ADMIN | Capability.DELETE,
+            )
+            await _verify_project_ownership(session, ws_id, tpl.project_id)
+        else:
+            _enforce_credential_boundary(
+                caller,
+                required_capability=Capability.ADMIN | Capability.DELETE,
+                require_unscoped_workspace=True,
+            )
 
         if tpl.is_builtin:
             raise ProblemException(
@@ -613,19 +852,61 @@ async def preview_report(
     """Render a live preview of a report against up to 5 matching issues."""
     async with timing_floor(floor_ms=25.0):
         ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
+        _enforce_credential_boundary(
+            caller,
+            workspace_id=ws_id,
+            required_capability=Capability.VIEW,
+        )
+        _validate_json_or_raise(body.parameters, label="parameters")
+
         proj_id: uuid.UUID | None = None
         if body.project_ref:
             proj_id, _ = await _resolve_project_id(session, ws_id, body.project_ref)
-
-        await _check_report_governance(session, caller, ws_id, proj_id)
+            _enforce_credential_boundary(
+                caller,
+                project_id=proj_id,
+                required_capability=Capability.VIEW,
+            )
 
         template_md: str
+        effective_proj_id = proj_id
         if body.template_markdown:
+            if effective_proj_id is None:
+                _enforce_credential_boundary(
+                    caller,
+                    required_capability=Capability.VIEW,
+                    require_unscoped_workspace=True,
+                )
+            await _check_report_governance(session, caller, ws_id, effective_proj_id)
+            await _validate_template_or_raise(body.template_markdown)
             template_md = body.template_markdown
         elif body.template_ref:
             tpl = await _find_template_by_ref(session, ws_id, body.template_ref)
+            if tpl.project_id is not None:
+                _enforce_credential_boundary(
+                    caller,
+                    project_id=tpl.project_id,
+                    required_capability=Capability.VIEW,
+                )
+                await _verify_project_ownership(session, ws_id, tpl.project_id)
+                if proj_id is not None and tpl.project_id != proj_id:
+                    raise ProblemException(
+                        code="KEY_SCOPE_VIOLATION",
+                        status=403,
+                        title="Template Project Scope Mismatch",
+                        detail="Template is scoped to a different project.",
+                    )
+                effective_proj_id = tpl.project_id
+            if effective_proj_id is None:
+                _enforce_credential_boundary(
+                    caller,
+                    required_capability=Capability.VIEW,
+                    require_unscoped_workspace=True,
+                )
+            await _check_report_governance(session, caller, ws_id, effective_proj_id)
             template_md = tpl.template_markdown
         else:
+            await _check_report_governance(session, caller, ws_id, proj_id)
             raise ProblemException(
                 code="MISSING_TEMPLATE",
                 status=422,
@@ -633,10 +914,19 @@ async def preview_report(
                 detail="Either template_ref or template_markdown must be provided.",
             )
 
+        if body.issue_ids:
+            await _verify_issue_ids_scope(
+                session,
+                caller,
+                ws_id,
+                body.issue_ids,
+                project_id=effective_proj_id,
+            )
+
         issues, _project_idents = await _fetch_issue_rows(
             session=session,
             workspace_id=ws_id,
-            project_id=proj_id,
+            project_id=effective_proj_id,
             issue_ids=body.issue_ids,
             limit=_PREVIEW_ISSUE_LIMIT,
         )
@@ -644,7 +934,7 @@ async def preview_report(
         # Render preview bundle
         context = ReportContext(
             workspace_name="Preview Workspace",
-            project_name="Preview Project" if proj_id else None,
+            project_name="Preview Project" if effective_proj_id else None,
             issues=issues,
             stats=build_report_stats(issues),
             parameters=body.parameters,
@@ -675,8 +965,24 @@ async def generate_workspace_report(
     """Generate multi-format document report export for workspace issues."""
     async with timing_floor(floor_ms=25.0):
         ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
+        _enforce_credential_boundary(
+            caller,
+            workspace_id=ws_id,
+            required_capability=Capability.VIEW,
+            require_unscoped_workspace=True,
+        )
+        _validate_json_or_raise(body.parameters, label="parameters")
         await _check_report_governance(session, caller, ws_id, None)
         tpl = await _find_template_by_ref(session, ws_id, body.template_ref)
+        effective_proj_id: uuid.UUID | None = None
+        if tpl.project_id is not None:
+            _enforce_credential_boundary(
+                caller,
+                project_id=tpl.project_id,
+                required_capability=Capability.VIEW,
+            )
+            await _verify_project_ownership(session, ws_id, tpl.project_id)
+            effective_proj_id = tpl.project_id
 
         format_norm = body.format.upper()
         if format_norm not in [f.upper() for f in tpl.allowed_formats]:
@@ -687,10 +993,19 @@ async def generate_workspace_report(
                 detail=f"Format '{body.format}' is not permitted for template '{tpl.name}'.",
             )
 
+        if body.issue_ids:
+            await _verify_issue_ids_scope(
+                session,
+                caller,
+                ws_id,
+                body.issue_ids,
+                project_id=effective_proj_id,
+            )
+
         issues, _project_idents = await _fetch_issue_rows(
             session=session,
             workspace_id=ws_id,
-            project_id=None,
+            project_id=effective_proj_id,
             issue_ids=body.issue_ids,
             limit=_MAX_EXPORT_ISSUES,
         )
@@ -760,10 +1075,28 @@ async def generate_project_report(
 ) -> Response:
     """Generate multi-format document report export for project issues."""
     async with timing_floor(floor_ms=25.0):
+        _enforce_credential_boundary(
+            caller,
+            workspace_id=caller.workspace_id,
+            required_capability=Capability.VIEW,
+        )
+        _validate_json_or_raise(body.parameters, label="parameters")
         # Resolve project under caller's current workspace
         proj_id, proj_ident = await _resolve_project_id(session, caller.workspace_id, project_ref)
+        _enforce_credential_boundary(
+            caller,
+            project_id=proj_id,
+            required_capability=Capability.VIEW,
+        )
         await _check_report_governance(session, caller, caller.workspace_id, proj_id)
         tpl = await _find_template_by_ref(session, caller.workspace_id, body.template_ref)
+        if tpl.project_id is not None and tpl.project_id != proj_id:
+            raise ProblemException(
+                code="KEY_SCOPE_VIOLATION",
+                status=403,
+                title="Template Project Scope Mismatch",
+                detail="Template is scoped to a different project.",
+            )
 
         format_norm = body.format.upper()
         if format_norm not in [f.upper() for f in tpl.allowed_formats]:
@@ -772,6 +1105,15 @@ async def generate_project_report(
                 status=422,
                 title="Format Not Allowed",
                 detail=f"Format '{body.format}' is not permitted for template '{tpl.name}'.",
+            )
+
+        if body.issue_ids:
+            await _verify_issue_ids_scope(
+                session,
+                caller,
+                caller.workspace_id,
+                body.issue_ids,
+                project_id=proj_id,
             )
 
         issues, _project_idents = await _fetch_issue_rows(

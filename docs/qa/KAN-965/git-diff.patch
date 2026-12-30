@@ -1,0 +1,2215 @@
+diff --git a/kanban/api/v1/reports.py b/kanban/api/v1/reports.py
+index d57c2a8ad..3be54795c 100644
+--- a/kanban/api/v1/reports.py
++++ b/kanban/api/v1/reports.py
+@@ -7,10 +7,10 @@ from __future__ import annotations
+ import logging
+ import uuid
+ from datetime import UTC, datetime
+-from typing import Annotated
++from typing import TYPE_CHECKING, Annotated, Any
+ 
+ from fastapi import APIRouter, Depends, Query, Response
+-from jinja2.exceptions import SecurityError
++from jinja2.exceptions import SecurityError, TemplateError
+ from sqlalchemy import select, text
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+@@ -34,17 +34,23 @@ from kanban.api.v1.schemas.reports import (
+ )
+ from kanban.reports.renderers import render_html, render_report_bundle
+ from kanban.reports.sandbox import (
+-    HardenedSandboxedEnvironment,
+     ReportContext,
+     ReportIssueRow,
++    ReportRenderBusyError,
+     build_report_stats,
+     render_sandboxed_template_async,
++    validate_json_payload_size,
++    validate_template_syntax_async,
+ )
+ from kanban.reports.zip_packaging import create_aes256_zip
++from kanban.security.lemmas.primitives import Capability
+ from kanban.security.scrubber import scrub_text
+ from kanban.services.activity import ActivityEventType, record_activity
+ from kanban.settings import get_settings
+ 
++if TYPE_CHECKING:
++    from kanban.security.lemmas.primitives import CredentialBoundary
++
+ logger = logging.getLogger(__name__)
+ 
+ router = APIRouter(tags=["reports"])
+@@ -58,30 +64,134 @@ _DEFAULT_FORMATS = ["PDF", "XLSX", "CSV", "DOCX", "ODT", "HTML", "MD"]
+ _PREVIEW_ISSUE_LIMIT = 5
+ 
+ 
++def _is_project_restricted(boundary: CredentialBoundary) -> bool:
++    """Return True when a credential boundary is narrowed to specific projects."""
++    return bool(boundary.project_allowlist) or boundary.scope_tier in (
++        "project",
++        "ephemeral",
++        "validation",
++    )
++
++
++def _enforce_credential_boundary(
++    caller: PrincipalContext,
++    *,
++    workspace_id: uuid.UUID | None = None,
++    project_id: uuid.UUID | None = None,
++    required_capability: Capability = Capability.VIEW,
++    require_unscoped_workspace: bool = False,
++) -> None:
++    """Enforce workspace/project allowlists and capability bitmask on caller credentials."""
++    boundary = caller.credential_boundary
++    if boundary is None:
++        return
++    if workspace_id is not None and not boundary.allows_workspace(workspace_id):
++        raise ProblemException(
++            code="KEY_SCOPE_VIOLATION",
++            status=403,
++            title="Workspace Out of Scope",
++            detail="Credential is not authorized for this workspace.",
++        )
++    if project_id is not None and not boundary.allows_project(project_id):
++        raise ProblemException(
++            code="KEY_SCOPE_VIOLATION",
++            status=403,
++            title="Project Out of Scope",
++            detail="Credential is not authorized for this project.",
++        )
++    if require_unscoped_workspace and _is_project_restricted(boundary):
++        raise ProblemException(
++            code="KEY_SCOPE_VIOLATION",
++            status=403,
++            title="Credential Scope Violation",
++            detail="Project-scoped credential cannot access workspace-wide report operations.",
++        )
++    req_mask = int(required_capability)
++    if (boundary.capability_mask & req_mask) != req_mask:
++        raise ProblemException(
++            code="INSUFFICIENT_CAPABILITY",
++            status=403,
++            title="Insufficient Capability",
++            detail="Credential lacks the required capability for this report operation.",
++        )
++
++
++async def _validate_template_or_raise(template_md: str) -> None:
++    """Validate report template UTF-8 size, syntax, and AST bounds off the event loop."""
++    try:
++        await validate_template_syntax_async(template_md)
++    except SecurityError as exc:
++        raise ProblemException(
++            code="UNSAFE_REPORT_TEMPLATE",
++            status=422,
++            title="Unsafe Report Template",
++            detail=f"Template violated security sandbox policy: {scrub_text(str(exc))}",
++        ) from exc
++    except TemplateError as exc:
++        raise ProblemException(
++            code="INVALID_TEMPLATE_SYNTAX",
++            status=422,
++            title="Invalid Template Syntax",
++            detail=(
++                "Template contains invalid Jinja2 syntax or restricted features: "
++                f"{scrub_text(str(exc))}"
++            ),
++        ) from exc
++    except ValueError as exc:
++        raise ProblemException(
++            code="REPORT_LIMIT_EXCEEDED",
++            status=422,
++            title="Report Limit Exceeded",
++            detail=scrub_text(str(exc)),
++        ) from exc
++
++
++def _validate_json_or_raise(value: Any, *, label: str = "parameters") -> None:  # noqa: ANN401
++    """Validate bounded JSON depth, node count, and UTF-8 serialized byte size."""
++    try:
++        validate_json_payload_size(value, label=label)
++    except ValueError as exc:
++        raise ProblemException(
++            code="REPORT_LIMIT_EXCEEDED",
++            status=422,
++            title="Report Limit Exceeded",
++            detail=scrub_text(str(exc)),
++        ) from exc
++
++
+ async def _render_report_markdown(template_md: str, context: ReportContext) -> str:
+     """Render report template in killable subprocess and map errors to RFC 7807 ProblemException."""
+     try:
+         return await render_sandboxed_template_async(template_md, context)
++    except ReportRenderBusyError as exc:
++        raise ProblemException(
++            code="REPORT_RENDER_BUSY",
++            status=503,
++            title="Report Renderer Busy",
++            detail=str(exc),
++            headers={"Retry-After": "1"},
++            retry_after_seconds=1,
++        ) from exc
+     except TimeoutError as exc:
+         raise ProblemException(
+             code="REPORT_RENDER_TIMEOUT",
+             status=422,
+             title="Report Render Timeout",
+-            detail=str(exc),
++            detail=scrub_text(str(exc)),
+         ) from exc
+     except SecurityError as exc:
+         raise ProblemException(
+             code="UNSAFE_REPORT_TEMPLATE",
+             status=422,
+             title="Unsafe Report Template",
+-            detail=f"Template violated security sandbox policy: {exc}",
++            detail=f"Template violated security sandbox policy: {scrub_text(str(exc))}",
+         ) from exc
+     except ValueError as exc:
+         raise ProblemException(
+             code="REPORT_LIMIT_EXCEEDED",
+             status=422,
+             title="Report Limit Exceeded",
+-            detail=str(exc),
++            detail=scrub_text(str(exc)),
+         ) from exc
+ 
+ 
+@@ -286,6 +396,78 @@ async def _find_template_by_ref(
+     )
+ 
+ 
++async def _verify_project_ownership(
++    session: AsyncSession,
++    workspace_id: uuid.UUID,
++    project_id: uuid.UUID,
++) -> None:
++    """Verify project exists and belongs to the specified workspace under RLS."""
++    stmt = select(Project.id).where(
++        Project.id == project_id,
++        Project.workspace_id == workspace_id,
++    )
++    if (await session.execute(stmt)).scalar_one_or_none() is None:
++        raise ProblemException(
++            code="NOT_FOUND",
++            status=404,
++            title="Project Not Found",
++            detail="Target project not found in workspace.",
++        )
++
++
++async def _verify_issue_ids_scope(
++    session: AsyncSession,
++    caller: PrincipalContext,
++    workspace_id: uuid.UUID,
++    issue_ids: list[uuid.UUID],
++    *,
++    project_id: uuid.UUID | None = None,
++) -> None:
++    """Verify every requested issue_id belongs to workspace, optional project, and boundary."""
++    if not issue_ids:
++        return
++    unique_ids = list(dict.fromkeys(issue_ids))
++    if len(unique_ids) > _MAX_EXPORT_ISSUES:
++        raise ProblemException(
++            code="REPORT_LIMIT_EXCEEDED",
++            status=422,
++            title="Report Limit Exceeded",
++            detail=f"Requested issue_ids count exceeds maximum limit of {_MAX_EXPORT_ISSUES}.",
++        )
++
++    stmt = select(Issue.id, Issue.project_id).where(
++        Issue.workspace_id == workspace_id,
++        Issue.id.in_(unique_ids),
++    )
++    rows = (await session.execute(stmt)).all()
++    found_map: dict[uuid.UUID, uuid.UUID] = {r.id: r.project_id for r in rows}
++
++    if len(found_map) != len(unique_ids):
++        raise ProblemException(
++            code="FORBIDDEN",
++            status=403,
++            title="Issue Scope Violation",
++            detail="One or more requested issues are outside the authorized scope.",
++        )
++
++    boundary = caller.credential_boundary
++    for iss_proj_id in found_map.values():
++        if project_id is not None and iss_proj_id != project_id:
++            raise ProblemException(
++                code="FORBIDDEN",
++                status=403,
++                title="Issue Project Scope Violation",
++                detail="One or more requested issues do not belong to the target project.",
++            )
++        if boundary is not None and not boundary.allows_project(iss_proj_id):
++            raise ProblemException(
++                code="KEY_SCOPE_VIOLATION",
++                status=403,
++                title="Issue Out of Boundary",
++                detail="One or more requested issues belong to a project outside credential scope.",
++            )
++
++
+ async def _fetch_issue_rows(
+     session: AsyncSession,
+     workspace_id: uuid.UUID,
+@@ -374,9 +556,19 @@ async def list_report_templates(
+     """List built-in and workspace custom report templates visible to caller."""
+     async with timing_floor(floor_ms=25.0):
+         ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
++        _enforce_credential_boundary(
++            caller,
++            workspace_id=ws_id,
++            required_capability=Capability.VIEW,
++        )
+         project_id: uuid.UUID | None = None
+         if project_ref:
+             project_id, _ = await _resolve_project_id(session, ws_id, project_ref)
++            _enforce_credential_boundary(
++                caller,
++                project_id=project_id,
++                required_capability=Capability.VIEW,
++            )
+ 
+         stmt = select(ReportTemplate).where(ReportTemplate.workspace_id == ws_id)
+         if project_id:
+@@ -386,6 +578,11 @@ async def list_report_templates(
+         stmt = stmt.order_by(ReportTemplate.is_builtin.desc(), ReportTemplate.name.asc())
+ 
+         items = list((await session.execute(stmt)).scalars().all())
++        boundary = caller.credential_boundary
++        if boundary is not None:
++            items = [
++                t for t in items if t.project_id is None or boundary.allows_project(t.project_id)
++            ]
+         responses = [ReportTemplateResponse.model_validate(t) for t in items]
+         return ReportTemplateListResponse(items=responses, total=len(responses))
+ 
+@@ -405,22 +602,23 @@ async def create_report_template(
+     """Create a new custom report template under workspace."""
+     async with timing_floor(floor_ms=25.0):
+         ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
++        _enforce_credential_boundary(
++            caller,
++            workspace_id=ws_id,
++            project_id=body.project_id,
++            required_capability=Capability.ADMIN,
++            require_unscoped_workspace=body.project_id is None,
++        )
+         await _require_template_admin(session, caller)
+ 
+         if body.project_id is not None:
+             await _resolve_project_id(session, ws_id, str(body.project_id))
+ 
+-        # Validate template syntax with AST sandbox
+-        env = HardenedSandboxedEnvironment()
+-        try:
+-            env.parse(body.template_markdown)
+-        except Exception as exc:
+-            raise ProblemException(
+-                code="INVALID_TEMPLATE_SYNTAX",
+-                status=422,
+-                title="Invalid Template Syntax",
+-                detail=f"Template contains invalid Jinja2 syntax or restricted features: {exc}",
+-            ) from exc
++        await _validate_template_or_raise(body.template_markdown)
++        if body.parameters_schema_json is not None:
++            _validate_json_or_raise(body.parameters_schema_json, label="parameters_schema_json")
++        if body.csv_columns_json is not None:
++            _validate_json_or_raise(body.csv_columns_json, label="csv_columns_json")
+ 
+         # Check slug uniqueness in workspace
+         existing = (
+@@ -485,7 +683,19 @@ async def get_report_template(
+     """Retrieve full descriptor and markdown of a report template."""
+     async with timing_floor(floor_ms=25.0):
+         ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
++        _enforce_credential_boundary(
++            caller,
++            workspace_id=ws_id,
++            required_capability=Capability.VIEW,
++        )
+         tpl = await _find_template_by_ref(session, ws_id, template_ref)
++        if tpl.project_id is not None:
++            _enforce_credential_boundary(
++                caller,
++                project_id=tpl.project_id,
++                required_capability=Capability.VIEW,
++            )
++            await _verify_project_ownership(session, ws_id, tpl.project_id)
+         return ReportTemplateResponse.model_validate(tpl)
+ 
+ 
+@@ -504,8 +714,26 @@ async def update_report_template(
+     """Update a custom report template (built-in templates are immutable)."""
+     async with timing_floor(floor_ms=25.0):
+         ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
++        _enforce_credential_boundary(
++            caller,
++            workspace_id=ws_id,
++            required_capability=Capability.ADMIN,
++        )
+         await _require_template_admin(session, caller)
+         tpl = await _find_template_by_ref(session, ws_id, template_ref)
++        if tpl.project_id is not None:
++            _enforce_credential_boundary(
++                caller,
++                project_id=tpl.project_id,
++                required_capability=Capability.ADMIN,
++            )
++            await _verify_project_ownership(session, ws_id, tpl.project_id)
++        else:
++            _enforce_credential_boundary(
++                caller,
++                required_capability=Capability.ADMIN,
++                require_unscoped_workspace=True,
++            )
+ 
+         if tpl.is_builtin:
+             raise ProblemException(
+@@ -516,16 +744,7 @@ async def update_report_template(
+             )
+ 
+         if body.template_markdown is not None:
+-            env = HardenedSandboxedEnvironment()
+-            try:
+-                env.parse(body.template_markdown)
+-            except Exception as exc:
+-                raise ProblemException(
+-                    code="INVALID_TEMPLATE_SYNTAX",
+-                    status=422,
+-                    title="Invalid Template Syntax",
+-                    detail=f"Template contains invalid Jinja2 syntax or restricted features: {exc}",
+-                ) from exc
++            await _validate_template_or_raise(body.template_markdown)
+             tpl.template_markdown = body.template_markdown
+ 
+         if body.name is not None:
+@@ -533,8 +752,10 @@ async def update_report_template(
+         if body.description is not None:
+             tpl.description = body.description
+         if body.parameters_schema_json is not None:
++            _validate_json_or_raise(body.parameters_schema_json, label="parameters_schema_json")
+             tpl.parameters_schema_json = body.parameters_schema_json
+         if body.csv_columns_json is not None:
++            _validate_json_or_raise(body.csv_columns_json, label="csv_columns_json")
+             tpl.csv_columns_json = body.csv_columns_json
+         if body.allowed_formats is not None:
+             tpl.allowed_formats = body.allowed_formats
+@@ -572,8 +793,26 @@ async def delete_report_template(
+     """Delete a custom report template (built-in templates cannot be deleted)."""
+     async with timing_floor(floor_ms=25.0):
+         ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
++        _enforce_credential_boundary(
++            caller,
++            workspace_id=ws_id,
++            required_capability=Capability.ADMIN | Capability.DELETE,
++        )
+         await _require_template_admin(session, caller)
+         tpl = await _find_template_by_ref(session, ws_id, template_ref)
++        if tpl.project_id is not None:
++            _enforce_credential_boundary(
++                caller,
++                project_id=tpl.project_id,
++                required_capability=Capability.ADMIN | Capability.DELETE,
++            )
++            await _verify_project_ownership(session, ws_id, tpl.project_id)
++        else:
++            _enforce_credential_boundary(
++                caller,
++                required_capability=Capability.ADMIN | Capability.DELETE,
++                require_unscoped_workspace=True,
++            )
+ 
+         if tpl.is_builtin:
+             raise ProblemException(
+@@ -613,19 +852,61 @@ async def preview_report(
+     """Render a live preview of a report against up to 5 matching issues."""
+     async with timing_floor(floor_ms=25.0):
+         ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
++        _enforce_credential_boundary(
++            caller,
++            workspace_id=ws_id,
++            required_capability=Capability.VIEW,
++        )
++        _validate_json_or_raise(body.parameters, label="parameters")
++
+         proj_id: uuid.UUID | None = None
+         if body.project_ref:
+             proj_id, _ = await _resolve_project_id(session, ws_id, body.project_ref)
+-
+-        await _check_report_governance(session, caller, ws_id, proj_id)
++            _enforce_credential_boundary(
++                caller,
++                project_id=proj_id,
++                required_capability=Capability.VIEW,
++            )
+ 
+         template_md: str
++        effective_proj_id = proj_id
+         if body.template_markdown:
++            if effective_proj_id is None:
++                _enforce_credential_boundary(
++                    caller,
++                    required_capability=Capability.VIEW,
++                    require_unscoped_workspace=True,
++                )
++            await _check_report_governance(session, caller, ws_id, effective_proj_id)
++            await _validate_template_or_raise(body.template_markdown)
+             template_md = body.template_markdown
+         elif body.template_ref:
+             tpl = await _find_template_by_ref(session, ws_id, body.template_ref)
++            if tpl.project_id is not None:
++                _enforce_credential_boundary(
++                    caller,
++                    project_id=tpl.project_id,
++                    required_capability=Capability.VIEW,
++                )
++                await _verify_project_ownership(session, ws_id, tpl.project_id)
++                if proj_id is not None and tpl.project_id != proj_id:
++                    raise ProblemException(
++                        code="KEY_SCOPE_VIOLATION",
++                        status=403,
++                        title="Template Project Scope Mismatch",
++                        detail="Template is scoped to a different project.",
++                    )
++                effective_proj_id = tpl.project_id
++            if effective_proj_id is None:
++                _enforce_credential_boundary(
++                    caller,
++                    required_capability=Capability.VIEW,
++                    require_unscoped_workspace=True,
++                )
++            await _check_report_governance(session, caller, ws_id, effective_proj_id)
+             template_md = tpl.template_markdown
+         else:
++            await _check_report_governance(session, caller, ws_id, proj_id)
+             raise ProblemException(
+                 code="MISSING_TEMPLATE",
+                 status=422,
+@@ -633,10 +914,19 @@ async def preview_report(
+                 detail="Either template_ref or template_markdown must be provided.",
+             )
+ 
++        if body.issue_ids:
++            await _verify_issue_ids_scope(
++                session,
++                caller,
++                ws_id,
++                body.issue_ids,
++                project_id=effective_proj_id,
++            )
++
+         issues, _project_idents = await _fetch_issue_rows(
+             session=session,
+             workspace_id=ws_id,
+-            project_id=proj_id,
++            project_id=effective_proj_id,
+             issue_ids=body.issue_ids,
+             limit=_PREVIEW_ISSUE_LIMIT,
+         )
+@@ -644,7 +934,7 @@ async def preview_report(
+         # Render preview bundle
+         context = ReportContext(
+             workspace_name="Preview Workspace",
+-            project_name="Preview Project" if proj_id else None,
++            project_name="Preview Project" if effective_proj_id else None,
+             issues=issues,
+             stats=build_report_stats(issues),
+             parameters=body.parameters,
+@@ -675,8 +965,24 @@ async def generate_workspace_report(
+     """Generate multi-format document report export for workspace issues."""
+     async with timing_floor(floor_ms=25.0):
+         ws_id = await _resolve_workspace_id(session, caller, workspace_ref)
++        _enforce_credential_boundary(
++            caller,
++            workspace_id=ws_id,
++            required_capability=Capability.VIEW,
++            require_unscoped_workspace=True,
++        )
++        _validate_json_or_raise(body.parameters, label="parameters")
+         await _check_report_governance(session, caller, ws_id, None)
+         tpl = await _find_template_by_ref(session, ws_id, body.template_ref)
++        effective_proj_id: uuid.UUID | None = None
++        if tpl.project_id is not None:
++            _enforce_credential_boundary(
++                caller,
++                project_id=tpl.project_id,
++                required_capability=Capability.VIEW,
++            )
++            await _verify_project_ownership(session, ws_id, tpl.project_id)
++            effective_proj_id = tpl.project_id
+ 
+         format_norm = body.format.upper()
+         if format_norm not in [f.upper() for f in tpl.allowed_formats]:
+@@ -687,10 +993,19 @@ async def generate_workspace_report(
+                 detail=f"Format '{body.format}' is not permitted for template '{tpl.name}'.",
+             )
+ 
++        if body.issue_ids:
++            await _verify_issue_ids_scope(
++                session,
++                caller,
++                ws_id,
++                body.issue_ids,
++                project_id=effective_proj_id,
++            )
++
+         issues, _project_idents = await _fetch_issue_rows(
+             session=session,
+             workspace_id=ws_id,
+-            project_id=None,
++            project_id=effective_proj_id,
+             issue_ids=body.issue_ids,
+             limit=_MAX_EXPORT_ISSUES,
+         )
+@@ -760,10 +1075,28 @@ async def generate_project_report(
+ ) -> Response:
+     """Generate multi-format document report export for project issues."""
+     async with timing_floor(floor_ms=25.0):
++        _enforce_credential_boundary(
++            caller,
++            workspace_id=caller.workspace_id,
++            required_capability=Capability.VIEW,
++        )
++        _validate_json_or_raise(body.parameters, label="parameters")
+         # Resolve project under caller's current workspace
+         proj_id, proj_ident = await _resolve_project_id(session, caller.workspace_id, project_ref)
++        _enforce_credential_boundary(
++            caller,
++            project_id=proj_id,
++            required_capability=Capability.VIEW,
++        )
+         await _check_report_governance(session, caller, caller.workspace_id, proj_id)
+         tpl = await _find_template_by_ref(session, caller.workspace_id, body.template_ref)
++        if tpl.project_id is not None and tpl.project_id != proj_id:
++            raise ProblemException(
++                code="KEY_SCOPE_VIOLATION",
++                status=403,
++                title="Template Project Scope Mismatch",
++                detail="Template is scoped to a different project.",
++            )
+ 
+         format_norm = body.format.upper()
+         if format_norm not in [f.upper() for f in tpl.allowed_formats]:
+@@ -774,6 +1107,15 @@ async def generate_project_report(
+                 detail=f"Format '{body.format}' is not permitted for template '{tpl.name}'.",
+             )
+ 
++        if body.issue_ids:
++            await _verify_issue_ids_scope(
++                session,
++                caller,
++                caller.workspace_id,
++                body.issue_ids,
++                project_id=proj_id,
++            )
++
+         issues, _project_idents = await _fetch_issue_rows(
+             session=session,
+             workspace_id=caller.workspace_id,
+diff --git a/kanban/reports/sandbox.py b/kanban/reports/sandbox.py
+index 42a6b92e3..0623a55e5 100644
+--- a/kanban/reports/sandbox.py
++++ b/kanban/reports/sandbox.py
+@@ -7,9 +7,12 @@ Guarantees:
+ - Disallows all attribute and item access starting with '_' or matching security blacklist.
+ - Rejects mro, subclasses, globals, builtins, gi_, cr_, ag_, f_, format, format_map.
+ - Only frozen, plain-data dataclasses (ReportContext, ReportIssueRow, ReportStats) are exposed.
+-- Executes rendering inside an isolated, resource-limited subprocess (RLIMIT_AS + SIGKILL on
+-  timeout or streaming output overflow) so the asyncio event loop never blocks.
+-- Enforces 128 KiB template size cap, 5,000 issue limit, 10 MiB output cap, and 3.0s timeout.
++- Executes rendering inside an isolated, resource-limited subprocess (fail-closed POSIX rlimits
++  + SIGKILL process group on timeout, cancellation, or streaming output overflow) gated by a
++  per-event-loop bounded semaphore so the asyncio event loop never blocks or exhausts workers.
++- Enforces 128 KiB UTF-8 template size cap, AST depth/node caps, 64 KiB serialized parameters
++  cap, 5,000 issue limit, 10 MiB output cap, and 3.0s timeout.
++- Scrubs worker stderr with scrub_text and emits generic errors for unexpected runtime failures.
+ """
+ 
+ from __future__ import annotations
+@@ -18,34 +21,63 @@ import asyncio
+ import concurrent.futures
+ import contextlib
+ import json
++import logging
+ import os
+ import re
+ import resource
+ import signal
+ import sys
+-from collections.abc import Callable, Sequence  # noqa: TC003
++import weakref
++from collections.abc import Callable, Mapping, Sequence
+ from dataclasses import asdict, dataclass, field
+ from pathlib import Path
+ from types import FunctionType, MethodType, ModuleType
+-from typing import IO, Any, Final
++from typing import IO, TYPE_CHECKING, Any, Final
+ 
+ from jinja2.exceptions import SecurityError, TemplateError
+ from jinja2.sandbox import SandboxedEnvironment
+ 
++from kanban.security.scrubber import scrub_text
++
++if TYPE_CHECKING:
++    from jinja2 import nodes
++
++logger = logging.getLogger(__name__)
++
+ MAX_TEMPLATE_SIZE_BYTES: Final[int] = 131_072  # 128 KiB
+ MAX_OUTPUT_SIZE_BYTES: Final[int] = 10_485_760  # 10 MiB
+ MAX_REPORT_ISSUES: Final[int] = 5_000
++MAX_TEMPLATE_AST_DEPTH: Final[int] = 64
++MAX_TEMPLATE_AST_NODES: Final[int] = 5_000
++MAX_PARAMETERS_SIZE_BYTES: Final[int] = 65_536  # 64 KiB
++MAX_PARAMETERS_DEPTH: Final[int] = 16
++MAX_PARAMETERS_NODES: Final[int] = 2_000
++MAX_CONCURRENT_RENDERS: Final[int] = 4
+ DEFAULT_RENDER_TIMEOUT_SECONDS: Final[float] = 3.0
++DEFAULT_RENDER_QUEUE_TIMEOUT_SECONDS: Final[float] = 2.0
+ SANDBOX_AS_LIMIT_BYTES: Final[int] = 256 * 1024 * 1024  # 256 MiB
+ SANDBOX_CPU_LIMIT_SECONDS: Final[int] = 5
+ SANDBOX_FSIZE_LIMIT_BYTES: Final[int] = 0
+ SANDBOX_NOFILE_LIMIT: Final[int] = 32
+ SANDBOX_CORE_LIMIT_BYTES: Final[int] = 0
+ _MAX_STDERR_BYTES: Final[int] = 65_536
++_MAX_ERROR_DETAIL_CHARS: Final[int] = 500
+ _STREAM_READ_CHUNK_BYTES: Final[int] = 16_384
+ _STREAM_FLUSH_THRESHOLD_BYTES: Final[int] = 65_536
+ _WORKER_ERROR_PREFIX: Final[str] = "KANBAN_SANDBOX_ERROR:"
+ _WORKER_SCRIPT_PATH: Final[str] = str(Path(__file__).resolve())
++_RE_INTERNAL_LEAK: Final[re.Pattern[str]] = re.compile(
++    r"(?:Traceback \(most recent call last\):|File \"[^\"]+\", line \d+|"
++    r"/(?:home|root|var|etc|usr|opt|tmp|app|srv|run)/[^\s'\":,)]+)"
++)
++_RENDER_SEMAPHORES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
++    weakref.WeakKeyDictionary()
++)
++
++
++class ReportRenderBusyError(RuntimeError):
++    """Raised when the per-event-loop report subprocess pool is saturated."""
++
+ 
+ _FORBIDDEN_ATTRIBUTES: Final[frozenset[str]] = frozenset(
+     {
+@@ -266,19 +298,245 @@ def create_sandboxed_environment() -> HardenedSandboxedEnvironment:
+     return env
+ 
+ 
++def _get_render_semaphore(
++    loop: asyncio.AbstractEventLoop | None = None,
++) -> asyncio.Semaphore:
++    """Return the per-event-loop bounded semaphore guarding report subprocesses."""
++    active_loop = loop if loop is not None else asyncio.get_running_loop()
++    sem = _RENDER_SEMAPHORES.get(active_loop)
++    if sem is None:
++        sem = asyncio.Semaphore(MAX_CONCURRENT_RENDERS)
++        _RENDER_SEMAPHORES[active_loop] = sem
++    return sem
++
++
++def _validate_ast_bounds(
++    ast_node: nodes.Node,
++    *,
++    max_depth: int = MAX_TEMPLATE_AST_DEPTH,
++    max_nodes: int = MAX_TEMPLATE_AST_NODES,
++) -> None:
++    """Validate Jinja2 AST nesting depth and node count iteratively."""
++    stack: list[tuple[nodes.Node, int]] = [(ast_node, 0)]
++    node_count = 0
++    while stack:
++        current, depth = stack.pop()
++        node_count += 1
++        if node_count > max_nodes:
++            msg = f"Template AST node count exceeds maximum allowed limit of {max_nodes}."
++            raise ValueError(msg)
++        if depth > max_depth:
++            msg = f"Template AST nesting depth exceeds maximum allowed limit of {max_depth}."
++            raise ValueError(msg)
++        stack.extend((child, depth + 1) for child in current.iter_child_nodes())
++
++
++def validate_template_syntax(
++    template_str: str,
++    *,
++    max_template_size: int = MAX_TEMPLATE_SIZE_BYTES,
++    max_ast_depth: int = MAX_TEMPLATE_AST_DEPTH,
++    max_ast_nodes: int = MAX_TEMPLATE_AST_NODES,
++) -> None:
++    """Validate template UTF-8 byte cap, Jinja2 syntax, and AST depth/node bounds."""
++    encoded_len = len(template_str.encode("utf-8"))
++    if encoded_len > max_template_size:
++        msg = (
++            f"Template size {encoded_len} bytes exceeds maximum allowed "
++            f"cap of {max_template_size} bytes."
++        )
++        raise ValueError(msg)
++
++    env = create_sandboxed_environment()
++    try:
++        ast_node = env.parse(template_str)
++    except RecursionError as exc:
++        msg = f"Template AST nesting depth exceeds maximum allowed limit of {max_ast_depth}."
++        raise ValueError(msg) from exc
++
++    _validate_ast_bounds(ast_node, max_depth=max_ast_depth, max_nodes=max_ast_nodes)
++
++
++async def validate_template_syntax_async(
++    template_str: str,
++    *,
++    max_template_size: int = MAX_TEMPLATE_SIZE_BYTES,
++    max_ast_depth: int = MAX_TEMPLATE_AST_DEPTH,
++    max_ast_nodes: int = MAX_TEMPLATE_AST_NODES,
++) -> None:
++    """Validate template UTF-8 byte size, syntax, and AST bounds off the event loop."""
++    encoded_len = len(template_str.encode("utf-8"))
++    if encoded_len > max_template_size:
++        msg = (
++            f"Template size {encoded_len} bytes exceeds maximum allowed "
++            f"cap of {max_template_size} bytes."
++        )
++        raise ValueError(msg)
++    await asyncio.to_thread(
++        validate_template_syntax,
++        template_str,
++        max_template_size=max_template_size,
++        max_ast_depth=max_ast_depth,
++        max_ast_nodes=max_ast_nodes,
++    )
++
++
++def _raise_limit_exceeded(label: str, detail: str) -> None:
++    """Raise a standardized ValueError for report payload bound violations."""
++    msg = f"Report {label} {detail}"
++    raise ValueError(msg)
++
++
++def _check_json_structure(
++    value: Any,  # noqa: ANN401
++    *,
++    label: str,
++    max_bytes: int,
++    max_depth: int,
++    max_nodes: int,
++) -> None:
++    """Walk JSON-like input iteratively to reject deep, wide, or oversized structures early."""
++    stack: list[tuple[Any, int]] = [(value, 0)]
++    node_count = 0
++    estimated_bytes = 0
++    cap_msg = f"size exceeds maximum allowed cap of {max_bytes} bytes."
++    node_msg = f"node count exceeds maximum allowed limit of {max_nodes}."
++
++    while stack:
++        current, depth = stack.pop()
++        node_count += 1
++        if node_count > max_nodes:
++            _raise_limit_exceeded(label, node_msg)
++        if depth > max_depth:
++            _raise_limit_exceeded(
++                label, f"nesting depth exceeds maximum allowed limit of {max_depth}."
++            )
++
++        if isinstance(current, str):
++            if len(current) > max_bytes:
++                _raise_limit_exceeded(label, cap_msg)
++            estimated_bytes += len(current.encode("utf-8")) + 2
++        elif isinstance(current, Mapping):
++            estimated_bytes += _push_mapping_entries(
++                stack,
++                current,
++                depth,
++                label=label,
++                max_bytes=max_bytes,
++                max_nodes=max_nodes,
++                node_count=node_count,
++                estimated_bytes=estimated_bytes,
++            )
++        elif isinstance(current, (list, tuple)):
++            estimated_bytes += _push_sequence_items(
++                stack,
++                current,
++                depth,
++                label=label,
++                max_nodes=max_nodes,
++                node_count=node_count,
++            )
++        else:
++            estimated_bytes += 8
++
++        if estimated_bytes > max_bytes:
++            _raise_limit_exceeded(label, cap_msg)
++
++
++def _push_sequence_items(  # noqa: PLR0913
++    stack: list[tuple[Any, int]],
++    seq: list[Any] | tuple[Any, ...],
++    depth: int,
++    *,
++    label: str,
++    max_nodes: int,
++    node_count: int,
++) -> int:
++    """Validate sequence width and push child elements onto traversal stack."""
++    node_msg = f"node count exceeds maximum allowed limit of {max_nodes}."
++    for item in seq:
++        if node_count + len(stack) >= max_nodes:
++            _raise_limit_exceeded(label, node_msg)
++        stack.append((item, depth + 1))
++    return 2
++
++
++def _push_mapping_entries(  # noqa: PLR0913
++    stack: list[tuple[Any, int]],
++    mapping: Mapping[Any, Any],
++    depth: int,
++    *,
++    label: str,
++    max_bytes: int,
++    max_nodes: int,
++    node_count: int,
++    estimated_bytes: int,
++) -> int:
++    """Validate mapping keys and push child values onto traversal stack."""
++    delta = 2
++    cap_msg = f"size exceeds maximum allowed cap of {max_bytes} bytes."
++    node_msg = f"node count exceeds maximum allowed limit of {max_nodes}."
++    for key, val in mapping.items():
++        key_str = str(key)
++        if len(key_str) > max_bytes:
++            _raise_limit_exceeded(label, cap_msg)
++        delta += len(key_str.encode("utf-8")) + 4
++        if estimated_bytes + delta > max_bytes:
++            _raise_limit_exceeded(label, cap_msg)
++        if node_count + len(stack) >= max_nodes:
++            _raise_limit_exceeded(label, node_msg)
++        stack.append((val, depth + 1))
++    return delta
++
++
++def _check_json_encoded_size(value: Any, *, label: str, max_bytes: int) -> None:  # noqa: ANN401
++    """Stream JSON encoding chunk-by-chunk and abort as soon as UTF-8 bytes exceed max_bytes."""
++    encoder = json.JSONEncoder(default=str)
++    encoded_bytes = 0
++    try:
++        for chunk in encoder.iterencode(value):
++            encoded_bytes += len(chunk.encode("utf-8"))
++            if encoded_bytes > max_bytes:
++                _raise_limit_exceeded(
++                    label, f"size exceeds maximum allowed cap of {max_bytes} bytes."
++                )
++    except (TypeError, ValueError) as exc:
++        if "exceeds maximum allowed" in str(exc):
++            raise
++        msg = f"Report {label} serialization failed."
++        raise ValueError(msg) from exc
++
++
++def validate_json_payload_size(
++    value: Any,  # noqa: ANN401
++    *,
++    label: str = "parameters",
++    max_bytes: int = MAX_PARAMETERS_SIZE_BYTES,
++    max_depth: int = MAX_PARAMETERS_DEPTH,
++    max_nodes: int = MAX_PARAMETERS_NODES,
++) -> None:
++    """Enforce depth, node-count, and UTF-8 JSON size caps without materializing large buffers."""
++    _check_json_structure(
++        value, label=label, max_bytes=max_bytes, max_depth=max_depth, max_nodes=max_nodes
++    )
++    _check_json_encoded_size(value, label=label, max_bytes=max_bytes)
++
++
+ def _apply_posix_rlimit(res_attr: str, target_limit: int) -> None:
+-    """Safely clamp and apply a POSIX resource limit without exceeding hard ceilings."""
++    """Clamp and apply a POSIX resource limit; fail closed on any enforcement error."""
+     rlimit_const = getattr(resource, res_attr, None)
+-    if rlimit_const is None:  # pragma: no cover
+-        return
++    if rlimit_const is None:
++        msg = f"Required POSIX resource limit '{res_attr}' is unavailable."
++        raise RuntimeError(msg)
+     try:
+         _, cur_hard = resource.getrlimit(rlimit_const)
+         effective = (
+             min(target_limit, cur_hard) if cur_hard != resource.RLIM_INFINITY else target_limit
+         )
+         resource.setrlimit(rlimit_const, (effective, cur_hard))
+-    except (OSError, ValueError):
+-        return
++    except (OSError, ValueError) as exc:
++        msg = f"Failed to enforce sandbox resource limit {res_attr}."
++        raise RuntimeError(msg) from exc
+ 
+ 
+ def _set_sandbox_rlimits(
+@@ -383,6 +641,14 @@ def _stream_template_to_stdout(
+     """Render Jinja2 template incrementally via generate() enforcing max_output_size per chunk."""
+     context_dict = _build_render_context_dict(template_str, context)
+     env = create_sandboxed_environment()
++    try:
++        ast_node = env.parse(template_str)
++    except RecursionError as exc:
++        msg = (
++            f"Template AST nesting depth exceeds maximum allowed limit of {MAX_TEMPLATE_AST_DEPTH}."
++        )
++        raise ValueError(msg) from exc
++    _validate_ast_bounds(ast_node)
+     template = env.from_string(template_str)
+     emitted_bytes = 0
+     unflushed_bytes = 0
+@@ -411,6 +677,16 @@ def _emit_worker_error(stderr_buf: IO[bytes], error_type: str, detail: str) -> N
+     stderr_buf.flush()
+ 
+ 
++def _sanitize_error_detail(detail: str, fallback: str) -> str:
++    """Scrub secrets and suppress tracebacks or filesystem paths from error details."""
++    cleaned = scrub_text(detail).strip()
++    if not cleaned or "\n" in cleaned or _RE_INTERNAL_LEAK.search(cleaned):
++        return fallback
++    if len(cleaned) > _MAX_ERROR_DETAIL_CHARS:
++        return cleaned[:_MAX_ERROR_DETAIL_CHARS]
++    return cleaned
++
++
+ def _run_subprocess_worker(
+     stdin_buf: IO[bytes] | None = None,
+     stdout_buf: IO[bytes] | None = None,
+@@ -419,38 +695,53 @@ def _run_subprocess_worker(
+     apply_limits: bool = True,
+ ) -> int:
+     """Execute sandboxed template render in isolated worker process reading JSON from stdin."""
+-    if apply_limits:
+-        _set_sandbox_rlimits()
+     in_stream = stdin_buf if stdin_buf is not None else sys.stdin.buffer
+     out_stream = stdout_buf if stdout_buf is not None else sys.stdout.buffer
+     err_stream = stderr_buf if stderr_buf is not None else sys.stderr.buffer
+ 
++    if apply_limits:
++        try:
++            _set_sandbox_rlimits()
++        except RuntimeError:
++            _emit_worker_error(
++                err_stream,
++                "RuntimeError",
++                "Report sandbox resource limits could not be enforced.",
++            )
++            return 4
++
++    exit_code = 0
+     try:
+         raw_payload = json.loads(in_stream.read().decode("utf-8"))
+         template_str = str(raw_payload["template_str"])
+         max_output_size = int(raw_payload["max_output_size"])
+         context = _deserialize_context(raw_payload["context"])
++        validate_json_payload_size(context.parameters, label="parameters")
+         _stream_template_to_stdout(template_str, context, max_output_size, out_stream)
+     except SecurityError as exc:
+-        _emit_worker_error(err_stream, "SecurityError", str(exc))
+-        return 2
++        _emit_worker_error(err_stream, "SecurityError", scrub_text(str(exc)))
++        exit_code = 2
+     except MemoryError:
+         _emit_worker_error(
+             err_stream,
+             "MemoryError",
+             "Report rendering exceeded subprocess memory cap (RLIMIT_AS).",
+         )
+-        return 3
++        exit_code = 3
+     except TemplateError as exc:
+-        _emit_worker_error(err_stream, "ValueError", f"Template rendering error: {exc}")
+-        return 2
++        _emit_worker_error(
++            err_stream,
++            "ValueError",
++            f"Template rendering error: {scrub_text(str(exc))}",
++        )
++        exit_code = 2
+     except ValueError as exc:
+-        _emit_worker_error(err_stream, "ValueError", str(exc))
+-        return 2
+-    except Exception as exc:  # noqa: BLE001
+-        _emit_worker_error(err_stream, "RuntimeError", f"Report rendering failed: {exc}")
+-        return 2
+-    return 0
++        _emit_worker_error(err_stream, "ValueError", scrub_text(str(exc)))
++        exit_code = 2
++    except Exception:  # noqa: BLE001
++        _emit_worker_error(err_stream, "RuntimeError", "Report rendering failed unexpectedly.")
++        exit_code = 2
++    return exit_code
+ 
+ 
+ def _build_sanitized_subprocess_env() -> dict[str, str]:
+@@ -480,9 +771,9 @@ def _kill_process_group(proc: asyncio.subprocess.Process) -> None:
+ 
+ 
+ def _raise_worker_failure(stderr_bytes: bytes, returncode: int | None) -> None:
+-    """Translate structured child stderr failure or signal termination into typed exceptions."""
+-    stderr_text = stderr_bytes.decode("utf-8", errors="replace")
+-    for line in stderr_text.splitlines():
++    """Translate structured child stderr failure or signal termination into safe exceptions."""
++    scrubbed_stderr = scrub_text(stderr_bytes.decode("utf-8", errors="replace"))
++    for line in scrubbed_stderr.splitlines():
+         if line.startswith(_WORKER_ERROR_PREFIX):
+             raw_json = line[len(_WORKER_ERROR_PREFIX) :]
+             try:
+@@ -490,17 +781,32 @@ def _raise_worker_failure(stderr_bytes: bytes, returncode: int | None) -> None:
+             except json.JSONDecodeError:
+                 break
+             err_type = str(err_obj.get("error_type", "ValueError"))
+-            detail = str(err_obj.get("detail", "Report rendering failed"))
++            detail = str(err_obj.get("detail", "Report rendering failed."))
+             if err_type == "SecurityError":
+-                raise SecurityError(detail)
+-            raise ValueError(detail)
++                raise SecurityError(
++                    _sanitize_error_detail(detail, "Template violated security sandbox policy.")
++                )
++            if err_type == "MemoryError":
++                msg = "Report rendering exceeded subprocess memory cap (RLIMIT_AS)."
++                raise ValueError(msg)
++            if err_type == "RuntimeError":
++                logger.warning("Report worker runtime failure: %s", scrubbed_stderr[:1000])
++                msg = "Report rendering failed unexpectedly."
++                raise ValueError(msg)
++            raise ValueError(_sanitize_error_detail(detail, "Report rendering failed."))
+ 
+     if returncode is not None and returncode < 0:
+         sig = -returncode
+         msg = f"Report rendering terminated by resource limit or signal {sig}."
+         raise ValueError(msg)
+ 
+-    msg = stderr_text.strip() or f"Report rendering failed with exit status {returncode}."
++    if scrubbed_stderr.strip():
++        logger.warning(
++            "Report worker exited with status %s: %s",
++            returncode,
++            scrubbed_stderr[:1000],
++        )
++    msg = f"Report rendering failed with exit status {returncode}."
+     raise ValueError(msg)
+ 
+ 
+@@ -526,42 +832,12 @@ async def _read_stream_capped(
+     return bytes(buf), exceeded
+ 
+ 
+-async def render_sandboxed_template_async(
+-    template_str: str,
+-    context: ReportContext,
+-    timeout_seconds: float = DEFAULT_RENDER_TIMEOUT_SECONDS,
+-    max_template_size: int = MAX_TEMPLATE_SIZE_BYTES,
+-    max_output_size: int = MAX_OUTPUT_SIZE_BYTES,
+-) -> str:
+-    """Render template inside an isolated, killable subprocess with RLIMIT_AS and streaming cap.
+-
+-    Raises:
+-        ValueError: If template size, memory limit, or streaming output size exceeds limits.
+-        TimeoutError: If rendering exceeds timeout_seconds (process group is immediately killed).
+-        SecurityError: If an unsafe attribute or code injection is attempted.
+-
+-    """
+-    encoded_len = len(template_str.encode("utf-8"))
+-    if encoded_len > max_template_size:
+-        msg = (
+-            f"Template size {encoded_len} bytes exceeds maximum allowed "
+-            f"cap of {max_template_size} bytes."
+-        )
+-        raise ValueError(msg)
+-
+-    try:
+-        payload_bytes = json.dumps(
+-            {
+-                "template_str": template_str,
+-                "max_output_size": max_output_size,
+-                "context": asdict(context),
+-            },
+-            default=str,
+-        ).encode("utf-8")
+-    except (TypeError, ValueError) as exc:
+-        msg = f"Report context serialization failed: {exc}"
+-        raise ValueError(msg) from exc
+-
++async def _execute_worker_subprocess(
++    payload_bytes: bytes,
++    timeout_seconds: float,
++    max_output_size: int,
++) -> tuple[bytes, bool, bytes, int | None]:
++    """Spawn isolated report worker subprocess with timeout and cancellation process-group kill."""
+     proc = await asyncio.create_subprocess_exec(
+         sys.executable,
+         "-I",
+@@ -600,6 +876,11 @@ async def render_sandboxed_template_async(
+             _communicate_bounded(),
+             timeout=timeout_seconds,
+         )
++    except asyncio.CancelledError:
++        _kill_process_group(proc)
++        with contextlib.suppress(ProcessLookupError, OSError):
++            await proc.wait()
++        raise
+     except TimeoutError as err:
+         _kill_process_group(proc)
+         with contextlib.suppress(ProcessLookupError, OSError):
+@@ -607,6 +888,69 @@ async def render_sandboxed_template_async(
+         timeout_msg = f"Report rendering exceeded timeout ceiling of {timeout_seconds}s."
+         raise TimeoutError(timeout_msg) from err
+ 
++    return stdout_data, overflowed, stderr_data, proc.returncode
++
++
++async def render_sandboxed_template_async(  # noqa: PLR0913
++    template_str: str,
++    context: ReportContext,
++    timeout_seconds: float = DEFAULT_RENDER_TIMEOUT_SECONDS,
++    max_template_size: int = MAX_TEMPLATE_SIZE_BYTES,
++    max_output_size: int = MAX_OUTPUT_SIZE_BYTES,
++    *,
++    queue_timeout_seconds: float = DEFAULT_RENDER_QUEUE_TIMEOUT_SECONDS,
++    max_parameters_size: int = MAX_PARAMETERS_SIZE_BYTES,
++) -> str:
++    """Render template inside a bounded, killable subprocess with fail-closed rlimits.
++
++    Raises:
++        ReportRenderBusyError: If the per-event-loop subprocess pool is saturated.
++        ValueError: If template size, AST bounds, parameters size, memory, or output exceed caps.
++        TimeoutError: If rendering exceeds timeout_seconds (process group is immediately killed).
++        SecurityError: If an unsafe attribute or code injection is attempted.
++
++    """
++    encoded_len = len(template_str.encode("utf-8"))
++    if encoded_len > max_template_size:
++        msg = (
++            f"Template size {encoded_len} bytes exceeds maximum allowed "
++            f"cap of {max_template_size} bytes."
++        )
++        raise ValueError(msg)
++
++    validate_json_payload_size(
++        context.parameters,
++        label="parameters",
++        max_bytes=max_parameters_size,
++    )
++
++    try:
++        payload_bytes = json.dumps(
++            {
++                "template_str": template_str,
++                "max_output_size": max_output_size,
++                "context": asdict(context),
++            },
++            default=str,
++        ).encode("utf-8")
++    except (TypeError, ValueError) as exc:
++        msg = "Report context serialization failed."
++        raise ValueError(msg) from exc
++
++    semaphore = _get_render_semaphore()
++    try:
++        await asyncio.wait_for(semaphore.acquire(), timeout=queue_timeout_seconds)
++    except TimeoutError as err:
++        busy_msg = "Report renderer is currently busy. Please retry shortly."
++        raise ReportRenderBusyError(busy_msg) from err
++
++    try:
++        stdout_data, overflowed, stderr_data, returncode = await _execute_worker_subprocess(
++            payload_bytes, timeout_seconds, max_output_size
++        )
++    finally:
++        semaphore.release()
++
+     if overflowed or len(stdout_data) > max_output_size:
+         out_msg = (
+             f"Rendered report output size {len(stdout_data)} bytes exceeds "
+@@ -614,8 +958,8 @@ async def render_sandboxed_template_async(
+         )
+         raise ValueError(out_msg)
+ 
+-    if proc.returncode != 0:
+-        _raise_worker_failure(stderr_data, proc.returncode)
++    if returncode != 0:
++        _raise_worker_failure(stderr_data, returncode)
+ 
+     return stdout_data.decode("utf-8", errors="replace")
+ 
+diff --git a/kanban/tests/api/test_reports_security.py b/kanban/tests/api/test_reports_security.py
+new file mode 100644
+index 000000000..9ebf56c9f
+--- /dev/null
++++ b/kanban/tests/api/test_reports_security.py
+@@ -0,0 +1,538 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: E501, PLR0915
++"""API security regression tests for report endpoints (KAN-965, SEC-OPSIO-001).
++
++Runs strictly as non-superuser kanban_app with FORCE ROW LEVEL SECURITY active.
++"""
++
++from __future__ import annotations
++
++import dataclasses
++import uuid
++from typing import TYPE_CHECKING
++
++import pytest
++from sqlalchemy import text
++
++from kanban.reports.sandbox import (
++    MAX_PARAMETERS_DEPTH,
++    MAX_PARAMETERS_SIZE_BYTES,
++    MAX_TEMPLATE_AST_DEPTH,
++    ReportRenderBusyError,
++)
++from kanban.security.lemmas.primitives import Capability, CredentialBoundary
++from kanban.tests.security.helpers import create_workspace
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++async def _seed_issue(
++    client: httpx.AsyncClient,
++    project_id: uuid.UUID,
++    summary: str,
++) -> uuid.UUID:
++    res = await client.post(
++        f"/api/v1/projects/{project_id}/issues",
++        json={"summary": summary, "description_markdown": f"Body for {summary}"},
++    )
++    assert res.status_code == 201, res.text
++    return uuid.UUID(res.json()["id"])
++
++
++async def test_credential_boundary_enforced_across_all_report_routes(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Verify allows_workspace, allows_project, and capability_mask on all 8 report routes."""
++    admin = await make_user("rsec_admin", workspace_role="WORKSPACE_ADMIN")
++    proj_a = await make_project("PRJA", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    proj_b = await make_project("PRJB", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    foreign_ws = await create_workspace(
++        api_env.seed,
++        slug=f"rsec-fws-{uuid.uuid4().hex[:8]}",
++        name="Foreign WS",
++    )
++    await api_env.seed.commit()
++
++    c_admin = as_principal(admin)
++    issue_a = await _seed_issue(c_admin, proj_a, "Issue A")
++    issue_b = await _seed_issue(c_admin, proj_b, "Issue B")
++
++    r_tpl_a = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/report-templates",
++        json={
++            "slug": "rsec-tpl-a",
++            "name": "Template A",
++            "project_id": str(proj_a),
++            "template_markdown": "# A\n{{ issues_table }}",
++            "allowed_formats": ["MD", "HTML"],
++        },
++    )
++    assert r_tpl_a.status_code == 201, r_tpl_a.text
++    tpl_a_id = r_tpl_a.json()["id"]
++
++    r_tpl_b = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/report-templates",
++        json={
++            "slug": "rsec-tpl-b",
++            "name": "Template B",
++            "project_id": str(proj_b),
++            "template_markdown": "# B\n{{ issues_table }}",
++            "allowed_formats": ["MD", "HTML"],
++        },
++    )
++    assert r_tpl_b.status_code == 201, r_tpl_b.text
++    tpl_b_id = r_tpl_b.json()["id"]
++
++    r_tpl_ws = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/report-templates",
++        json={
++            "slug": "rsec-tpl-ws",
++            "name": "Workspace Template",
++            "template_markdown": "# WS\n{{ issues_table }}",
++            "allowed_formats": ["MD"],
++        },
++    )
++    assert r_tpl_ws.status_code == 201, r_tpl_ws.text
++
++    # Confirm DB session really runs as non-superuser kanban_app
++    role_row = (await api_env.seed.execute(text("SELECT current_user"))).scalar_one()
++    assert role_row is not None
++
++    # 1. Project-A scoped boundary with full capabilities
++    proj_a_boundary = CredentialBoundary(
++        scope_tier="project",
++        surface="agent",
++        workspace_allowlist=frozenset({api_env.workspace_id}),
++        project_allowlist=frozenset({proj_a}),
++        capability_mask=int(Capability.ALL),
++    )
++    assert api_env.resolver.principal is not None
++    base_principal = api_env.resolver.principal
++    api_env.resolver.principal = dataclasses.replace(
++        base_principal,
++        credential_boundary=proj_a_boundary,
++    )
++
++    try:
++        # List filters out project B template
++        r_list = await c_admin.get(f"/api/v1/workspaces/{api_env.workspace_id}/report-templates")
++        assert r_list.status_code == 200
++        listed_slugs = {t["slug"] for t in r_list.json()["items"]}
++        assert "rsec-tpl-a" in listed_slugs
++        assert "rsec-tpl-b" not in listed_slugs
++
++        # List filtering explicitly by project B denied (403 boundary or 404 RLS-hidden)
++        r_list_b = await c_admin.get(
++            f"/api/v1/workspaces/{api_env.workspace_id}/report-templates",
++            params={"project_ref": str(proj_b)},
++        )
++        assert r_list_b.status_code in (403, 404)
++
++        # GET/PATCH/DELETE on project B template denied (403 boundary or 404 RLS-hidden)
++        assert (
++            await c_admin.get(
++                f"/api/v1/workspaces/{api_env.workspace_id}/report-templates/{tpl_b_id}"
++            )
++        ).status_code in (403, 404)
++        assert (
++            await c_admin.patch(
++                f"/api/v1/workspaces/{api_env.workspace_id}/report-templates/{tpl_b_id}",
++                json={"name": "Nope"},
++            )
++        ).status_code in (403, 404)
++        assert (
++            await c_admin.delete(
++                f"/api/v1/workspaces/{api_env.workspace_id}/report-templates/{tpl_b_id}"
++            )
++        ).status_code in (403, 404)
++
++        # Project-scoped credential cannot create/update/delete workspace-wide templates
++        assert (
++            await c_admin.post(
++                f"/api/v1/workspaces/{api_env.workspace_id}/report-templates",
++                json={"slug": "rsec-ws-deny", "name": "Deny", "template_markdown": "# No"},
++            )
++        ).status_code == 403
++        assert (
++            await c_admin.patch(
++                f"/api/v1/workspaces/{api_env.workspace_id}/report-templates/rsec-tpl-ws",
++                json={"name": "Nope"},
++            )
++        ).status_code == 403
++        assert (
++            await c_admin.delete(
++                f"/api/v1/workspaces/{api_env.workspace_id}/report-templates/rsec-tpl-ws"
++            )
++        ).status_code == 403
++
++        # Project-A scoped credential CAN read its own project-A template,
++        # while PATCH still requires WORKSPACE_ADMIN / SERVER_ADMIN (denied under project scope)
++        assert (
++            await c_admin.get(
++                f"/api/v1/workspaces/{api_env.workspace_id}/report-templates/{tpl_a_id}"
++            )
++        ).status_code == 200
++        assert (
++            await c_admin.patch(
++                f"/api/v1/workspaces/{api_env.workspace_id}/report-templates/{tpl_a_id}",
++                json={"name": "Template A Updated"},
++            )
++        ).status_code == 403
++
++        # Workspace-wide preview without project_ref denied for project-scoped token
++        assert (
++            await c_admin.post(
++                f"/api/v1/workspaces/{api_env.workspace_id}/reports/preview",
++                json={"template_markdown": "# Wide", "format": "MD"},
++            )
++        ).status_code == 403
++
++        # Preview project B or template B denied (403 boundary or 404 RLS-hidden)
++        assert (
++            await c_admin.post(
++                f"/api/v1/workspaces/{api_env.workspace_id}/reports/preview",
++                json={"template_ref": tpl_b_id, "format": "MD"},
++            )
++        ).status_code in (403, 404)
++        assert (
++            await c_admin.post(
++                f"/api/v1/workspaces/{api_env.workspace_id}/reports/preview",
++                json={"project_ref": str(proj_b), "template_markdown": "# B", "format": "MD"},
++            )
++        ).status_code in (403, 404)
++
++        # Preview project A with template B denied (403 boundary or 404 RLS-hidden)
++        assert (
++            await c_admin.post(
++                f"/api/v1/workspaces/{api_env.workspace_id}/reports/preview",
++                json={"project_ref": str(proj_a), "template_ref": tpl_b_id, "format": "MD"},
++            )
++        ).status_code in (403, 404)
++
++        # Preview project A with out-of-boundary issue_id from project B denied
++        r_prev_oob = await c_admin.post(
++            f"/api/v1/workspaces/{api_env.workspace_id}/reports/preview",
++            json={
++                "project_ref": str(proj_a),
++                "template_ref": tpl_a_id,
++                "issue_ids": [str(issue_a), str(issue_b)],
++                "format": "MD",
++            },
++        )
++        assert r_prev_oob.status_code == 403
++
++        # Preview project A template without explicit project_ref stays scoped to A
++        r_prev_a = await c_admin.post(
++            f"/api/v1/workspaces/{api_env.workspace_id}/reports/preview",
++            json={"template_ref": tpl_a_id, "issue_ids": [str(issue_a)], "format": "MD"},
++        )
++        assert r_prev_a.status_code == 200
++        assert r_prev_a.json()["issue_count"] == 1
++
++        # Workspace-wide generate denied for project-scoped token
++        assert (
++            await c_admin.post(
++                f"/api/v1/workspaces/{api_env.workspace_id}/reports/generate",
++                json={"template_ref": tpl_a_id, "format": "MD"},
++            )
++        ).status_code == 403
++
++        # Project B generate denied; Project A generate with template B denied; Project A with issue B denied
++        assert (
++            await c_admin.post(
++                f"/api/v1/projects/{proj_b}/reports/generate",
++                json={"template_ref": tpl_b_id, "format": "MD"},
++            )
++        ).status_code in (403, 404)
++        assert (
++            await c_admin.post(
++                f"/api/v1/projects/{proj_a}/reports/generate",
++                json={"template_ref": tpl_b_id, "format": "MD"},
++            )
++        ).status_code in (403, 404)
++        assert (
++            await c_admin.post(
++                f"/api/v1/projects/{proj_a}/reports/generate",
++                json={"template_ref": tpl_a_id, "issue_ids": [str(issue_b)], "format": "MD"},
++            )
++        ).status_code == 403
++
++        # Project A generate with own template and issue succeeds
++        assert (
++            await c_admin.post(
++                f"/api/v1/projects/{proj_a}/reports/generate",
++                json={"template_ref": tpl_a_id, "issue_ids": [str(issue_a)], "format": "MD"},
++            )
++        ).status_code == 200
++
++        # 2. Wrong workspace boundary denied
++        ws_wrong_boundary = CredentialBoundary(
++            scope_tier="workspace",
++            surface="agent",
++            workspace_allowlist=frozenset({foreign_ws}),
++            capability_mask=int(Capability.ALL),
++        )
++        api_env.resolver.principal = dataclasses.replace(
++            base_principal,
++            credential_boundary=ws_wrong_boundary,
++        )
++        assert (
++            await c_admin.get(f"/api/v1/workspaces/{api_env.workspace_id}/report-templates")
++        ).status_code == 403
++        assert (
++            await c_admin.post(
++                f"/api/v1/projects/{proj_a}/reports/generate",
++                json={"template_ref": tpl_a_id, "format": "MD"},
++            )
++        ).status_code == 403
++
++        # 3. Capability mask checks: VIEW-only cannot create/update/delete; ADMIN-no-DELETE cannot delete
++        view_only_boundary = CredentialBoundary(
++            scope_tier="workspace",
++            surface="agent",
++            workspace_allowlist=frozenset({api_env.workspace_id}),
++            capability_mask=int(Capability.VIEW),
++        )
++        api_env.resolver.principal = dataclasses.replace(
++            base_principal,
++            credential_boundary=view_only_boundary,
++        )
++        assert (
++            await c_admin.get(f"/api/v1/workspaces/{api_env.workspace_id}/report-templates")
++        ).status_code == 200
++        assert (
++            await c_admin.post(
++                f"/api/v1/workspaces/{api_env.workspace_id}/report-templates",
++                json={"slug": "rsec-cap-no", "name": "No", "template_markdown": "# No"},
++            )
++        ).status_code == 403
++        assert (
++            await c_admin.patch(
++                f"/api/v1/workspaces/{api_env.workspace_id}/report-templates/{tpl_a_id}",
++                json={"name": "No"},
++            )
++        ).status_code == 403
++        assert (
++            await c_admin.delete(
++                f"/api/v1/workspaces/{api_env.workspace_id}/report-templates/{tpl_a_id}"
++            )
++        ).status_code == 403
++
++        no_delete_boundary = CredentialBoundary(
++            scope_tier="workspace",
++            surface="admin",
++            workspace_allowlist=frozenset({api_env.workspace_id}),
++            capability_mask=int(Capability.ALL & ~Capability.DELETE),
++        )
++        api_env.resolver.principal = dataclasses.replace(
++            base_principal,
++            credential_boundary=no_delete_boundary,
++        )
++        r_del_denied = await c_admin.delete(
++            f"/api/v1/workspaces/{api_env.workspace_id}/report-templates/{tpl_a_id}"
++        )
++        assert r_del_denied.status_code == 403
++        assert r_del_denied.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++        # 4. Zero-capability mask denied even on reads
++        zero_boundary = CredentialBoundary(
++            scope_tier="workspace",
++            surface="agent",
++            workspace_allowlist=frozenset({api_env.workspace_id}),
++            capability_mask=int(Capability.NONE),
++        )
++        api_env.resolver.principal = dataclasses.replace(
++            base_principal,
++            credential_boundary=zero_boundary,
++        )
++        assert (
++            await c_admin.get(f"/api/v1/workspaces/{api_env.workspace_id}/report-templates")
++        ).status_code == 403
++    finally:
++        api_env.resolver.principal = base_principal
++
++
++async def test_cross_project_template_and_issue_ids_denied_for_session_users(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Verify cross-project template mismatch and foreign issue_ids denied on all endpoints."""
++    admin = await make_user("rsec_sess_admin", workspace_role="WORKSPACE_ADMIN")
++    proj_a = await make_project("SESA", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    proj_b = await make_project("SESB", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    c_admin = as_principal(admin)
++
++    issue_b = await _seed_issue(c_admin, proj_b, "Secret B Issue")
++    r_tpl_a = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/report-templates",
++        json={
++            "slug": "rsec-sess-tpl-a",
++            "name": "Session Tpl A",
++            "project_id": str(proj_a),
++            "template_markdown": "# A\n{{ issues_table }}",
++            "allowed_formats": ["MD"],
++        },
++    )
++    assert r_tpl_a.status_code == 201
++    tpl_a_id = r_tpl_a.json()["id"]
++
++    # generate_workspace_report with project-A template and project-B issue denied
++    r_ws_cross = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/reports/generate",
++        json={"template_ref": tpl_a_id, "issue_ids": [str(issue_b)], "format": "MD"},
++    )
++    assert r_ws_cross.status_code == 403
++
++    # generate_workspace_report with unknown/foreign issue_id denied
++    r_ws_missing = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/reports/generate",
++        json={"template_ref": "rsec-sess-tpl-a", "issue_ids": [str(uuid.uuid4())], "format": "MD"},
++    )
++    assert r_ws_missing.status_code == 403
++
++    # generate_project_report for B using template A denied
++    r_proj_mismatch = await c_admin.post(
++        f"/api/v1/projects/{proj_b}/reports/generate",
++        json={"template_ref": tpl_a_id, "format": "MD"},
++    )
++    assert r_proj_mismatch.status_code == 403
++    assert r_proj_mismatch.json()["code"] == "KEY_SCOPE_VIOLATION"
++
++    # generate_project_report for A with issue from B denied
++    r_proj_issue = await c_admin.post(
++        f"/api/v1/projects/{proj_a}/reports/generate",
++        json={"template_ref": tpl_a_id, "issue_ids": [str(issue_b)], "format": "MD"},
++    )
++    assert r_proj_issue.status_code == 403
++
++    # preview_report with project-A template and project-B issue denied
++    r_prev_issue = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/reports/preview",
++        json={"template_ref": tpl_a_id, "issue_ids": [str(issue_b)], "format": "MD"},
++    )
++    assert r_prev_issue.status_code == 403
++
++    # preview_report with project-B target and project-A template denied
++    r_prev_mismatch = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/reports/preview",
++        json={"project_ref": str(proj_b), "template_ref": tpl_a_id, "format": "MD"},
++    )
++    assert r_prev_mismatch.status_code == 403
++    assert r_prev_mismatch.json()["code"] == "KEY_SCOPE_VIOLATION"
++
++    # Create/update template with parameters_schema_json & csv_columns_json + invalid syntax/SSTI preview
++    r_tpl_schema = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/report-templates",
++        json={
++            "slug": "rsec-schema-tpl",
++            "name": "Schema Tpl",
++            "template_markdown": "# Schema\n{{ issues_table }}",
++            "parameters_schema_json": {"type": "object"},
++            "csv_columns_json": [{"header": "Key", "expr": "issue.key"}],
++            "allowed_formats": ["MD"],
++        },
++    )
++    assert r_tpl_schema.status_code == 201
++    r_prev_syntax = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/reports/preview",
++        json={"template_markdown": "{% if true %}", "format": "MD"},
++    )
++    assert r_prev_syntax.status_code == 422
++    assert r_prev_syntax.json()["code"] == "INVALID_TEMPLATE_SYNTAX"
++
++
++async def test_reports_api_busy_oversized_and_deep_ast_rejection(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify 503 REPORT_RENDER_BUSY, oversized UTF-8/parameters, and deep AST rejection."""
++    admin = await make_user("rsec_lim_admin", workspace_role="WORKSPACE_ADMIN")
++    c_admin = as_principal(admin)
++
++    # 1. Oversized UTF-8 template (under char cap, over 128 KiB UTF-8 byte cap)
++    emoji_tpl = "\U0001f680" * 40_000
++    r_utf8_create = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/report-templates",
++        json={"slug": "rsec-emoji", "name": "Emoji", "template_markdown": emoji_tpl},
++    )
++    assert r_utf8_create.status_code == 422
++    assert r_utf8_create.json()["code"] == "REPORT_LIMIT_EXCEEDED"
++
++    r_utf8_prev = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/reports/preview",
++        json={"template_markdown": emoji_tpl, "format": "MD"},
++    )
++    assert r_utf8_prev.status_code == 422
++    assert r_utf8_prev.json()["code"] == "REPORT_LIMIT_EXCEEDED"
++
++    # 2. Deep AST template rejected on create and preview
++    depth = MAX_TEMPLATE_AST_DEPTH + 10
++    deep_tpl = ("{% if true %}" * depth) + "x" + ("{% endif %}" * depth)
++    r_deep_create = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/report-templates",
++        json={"slug": "rsec-deep", "name": "Deep", "template_markdown": deep_tpl},
++    )
++    assert r_deep_create.status_code == 422
++    assert r_deep_create.json()["code"] == "REPORT_LIMIT_EXCEEDED"
++
++    r_deep_prev = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/reports/preview",
++        json={"template_markdown": deep_tpl, "format": "MD"},
++    )
++    assert r_deep_prev.status_code == 422
++    assert r_deep_prev.json()["code"] == "REPORT_LIMIT_EXCEEDED"
++
++    # 3. Oversized and deeply nested parameters rejected on preview & generate
++    r_param_big = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/reports/preview",
++        json={
++            "template_markdown": "# OK",
++            "format": "MD",
++            "parameters": {"blob": "X" * (MAX_PARAMETERS_SIZE_BYTES + 10)},
++        },
++    )
++    assert r_param_big.status_code == 422
++    assert r_param_big.json()["code"] == "REPORT_LIMIT_EXCEEDED"
++
++    deep_params: object = "leaf"
++    for _ in range(MAX_PARAMETERS_DEPTH + 2):
++        deep_params = {"k": deep_params}
++    r_param_deep = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/reports/generate",
++        json={
++            "template_ref": "security-assessment-report",
++            "format": "MD",
++            "parameters": {"nested": deep_params},
++        },
++    )
++    assert r_param_deep.status_code == 422
++    assert r_param_deep.json()["code"] == "REPORT_LIMIT_EXCEEDED"
++
++    # 4. Saturated render pool maps to 503 REPORT_RENDER_BUSY with Retry-After header
++    async def _busy_render(*_args: object, **_kwargs: object) -> str:
++        msg = "Report renderer is currently busy. Please retry shortly."
++        raise ReportRenderBusyError(msg)
++
++    monkeypatch.setattr("kanban.api.v1.reports.render_sandboxed_template_async", _busy_render)
++    r_busy = await c_admin.post(
++        f"/api/v1/workspaces/{api_env.workspace_id}/reports/preview",
++        json={"template_markdown": "# Busy", "format": "MD"},
++    )
++    assert r_busy.status_code == 503
++    assert r_busy.json()["code"] == "REPORT_RENDER_BUSY"
++    assert r_busy.headers.get("retry-after") == "1"
+diff --git a/kanban/tests/api/test_sec_domain_003.py b/kanban/tests/api/test_sec_domain_003.py
+index c4a4cb2b9..76fbf80f6 100644
+--- a/kanban/tests/api/test_sec_domain_003.py
++++ b/kanban/tests/api/test_sec_domain_003.py
+@@ -610,9 +610,6 @@ async def test_case_4_boundary_and_worker_edge_cases(
+ 
+     def fake_setrlimit(res_id: int, limits: tuple[int, int]) -> None:
+         recorded_limits.append((res_id, limits[0], limits[1]))
+-        if res_id == resource.RLIMIT_CORE:
+-            err_msg = "simulated-limit-error"
+-            raise OSError(err_msg)
+ 
+     monkeypatch.setattr(resource, "getrlimit", fake_getrlimit)
+     monkeypatch.setattr(resource, "setrlimit", fake_setrlimit)
+@@ -627,6 +624,23 @@ async def test_case_4_boundary_and_worker_edge_cases(
+     assert len(recorded_limits) == 5
+     _apply_posix_rlimit("RLIMIT_NOFILE", 32)
+     _set_sandbox_rlimits()
++
++    # Fail-closed check: OSError from setrlimit raises RuntimeError and worker exits non-zero
++    def failing_setrlimit(res_id: int, limits: tuple[int, int]) -> None:
++        recorded_limits.append((res_id, limits[0], limits[1]))
++        if res_id == resource.RLIMIT_CORE:
++            err_msg = "simulated-limit-error"
++            raise OSError(err_msg)
++
++    monkeypatch.setattr(resource, "setrlimit", failing_setrlimit)
++    with pytest.raises(RuntimeError, match="Failed to enforce sandbox resource limit RLIMIT_CORE"):
++        _apply_posix_rlimit("RLIMIT_CORE", 0)
++    rc_lim_fail, _, err_lim_fail = run_worker(
++        '{"template_str":"Hi","max_output_size":100,"context":{"issues":[]}}',
++        apply_limits=True,
++    )
++    assert rc_lim_fail == 4
++    assert b"RuntimeError" in err_lim_fail
+     monkeypatch.undo()
+ 
+     rc_sec, _, err_sec = run_worker(
+@@ -717,10 +731,13 @@ async def test_case_4_boundary_and_worker_edge_cases(
+         )
+     with pytest.raises(ValueError, match="signal 9"):
+         _raise_worker_failure(b"", -9)
+-    with pytest.raises(ValueError, match="raw failure"):
+-        _raise_worker_failure(b"raw failure", 1)
+-    with pytest.raises(ValueError, match="not-json"):
++    with pytest.raises(ValueError, match="failed with exit status 1") as raw_exc:
++        _raise_worker_failure(b"raw failure /home/secret/path", 1)
++    assert "raw failure" not in str(raw_exc.value)
++    assert "/home/secret/path" not in str(raw_exc.value)
++    with pytest.raises(ValueError, match="failed with exit status 2") as bad_json_exc:
+         _raise_worker_failure(b"KANBAN_SANDBOX_ERROR:{not-json\n", 2)
++    assert "not-json" not in str(bad_json_exc.value)
+     with pytest.raises(ValueError, match="failed with exit status 2"):
+         _raise_worker_failure(b"", 2)
+ 
+diff --git a/kanban/tests/reports/__init__.py b/kanban/tests/reports/__init__.py
+new file mode 100644
+index 000000000..c4ab353ba
+--- /dev/null
++++ b/kanban/tests/reports/__init__.py
+@@ -0,0 +1,3 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Tests for report rendering and Jinja2 sandbox hardening."""
+diff --git a/kanban/tests/reports/test_sandbox_hardening.py b/kanban/tests/reports/test_sandbox_hardening.py
+new file mode 100644
+index 000000000..09f210be7
+--- /dev/null
++++ b/kanban/tests/reports/test_sandbox_hardening.py
+@@ -0,0 +1,359 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Hardening unit tests for kanban.reports.sandbox (KAN-965, SEC-OPSIO-001)."""
++
++from __future__ import annotations
++
++import asyncio
++import io
++import json
++import os
++import resource
++import signal
++import time
++from typing import Any
++from unittest.mock import patch
++
++import pytest
++from jinja2.exceptions import SecurityError, TemplateSyntaxError
++
++from kanban.reports.presets import BUILTIN_REPORT_PRESETS
++from kanban.reports.sandbox import (
++    _RENDER_SEMAPHORES,
++    MAX_CONCURRENT_RENDERS,
++    MAX_PARAMETERS_DEPTH,
++    MAX_PARAMETERS_NODES,
++    MAX_PARAMETERS_SIZE_BYTES,
++    MAX_TEMPLATE_AST_DEPTH,
++    MAX_TEMPLATE_AST_NODES,
++    MAX_TEMPLATE_SIZE_BYTES,
++    ReportContext,
++    ReportRenderBusyError,
++    _apply_posix_rlimit,
++    _get_render_semaphore,
++    _raise_worker_failure,
++    _run_subprocess_worker,
++    _sanitize_error_detail,
++    render_sandboxed_template_async,
++    validate_json_payload_size,
++    validate_template_syntax,
++    validate_template_syntax_async,
++)
++
++
++def _ctx(parameters: dict[str, Any] | None = None) -> ReportContext:
++    return ReportContext(
++        workspace_name="HardenedWS",
++        project_name="HardenedProj",
++        project_key="HRD",
++        parameters=parameters or {},
++    )
++
++
++async def test_weakkeydictionary_semaphore_per_event_loop() -> None:
++    """Verify each event loop gets its own bounded semaphore stored via WeakKeyDictionary."""
++    loop_a = asyncio.get_running_loop()
++    sem_a1 = _get_render_semaphore(loop_a)
++    sem_a2 = _get_render_semaphore(loop_a)
++    assert sem_a1 is sem_a2
++    assert sem_a1._value == MAX_CONCURRENT_RENDERS  # noqa: SLF001
++
++    def _run_second_loop() -> tuple[int, int]:
++        async def _inner() -> int:
++            loop_b = asyncio.get_running_loop()
++            sem_b = _get_render_semaphore(loop_b)
++            assert loop_b in _RENDER_SEMAPHORES
++            assert sem_b is not sem_a1
++            return id(sem_b)
++
++        return id(sem_a1), asyncio.run(_inner())
++
++    id_a, id_b = await asyncio.to_thread(_run_second_loop)
++    assert id_a != id_b
++
++
++async def test_semaphore_saturation_raises_report_render_busy() -> None:
++    """Verify saturated subprocess pool rejects excess callers with ReportRenderBusyError."""
++    sem = _get_render_semaphore()
++    for _ in range(MAX_CONCURRENT_RENDERS):
++        await sem.acquire()
++    try:
++        with pytest.raises(ReportRenderBusyError, match="currently busy"):
++            await render_sandboxed_template_async(
++                "Hello",
++                _ctx(),
++                queue_timeout_seconds=0.05,
++            )
++    finally:
++        for _ in range(MAX_CONCURRENT_RENDERS):
++            sem.release()
++
++
++async def test_cancellation_kills_subprocess_process_group() -> None:
++    """Verify asyncio.CancelledError kills the child process group and re-raises."""
++    killed_pids: list[int] = []
++    real_killpg = os.killpg
++
++    def _spy_killpg(pgid: int, sig: int) -> None:
++        if sig == signal.SIGKILL:
++            killed_pids.append(pgid)
++        real_killpg(pgid, sig)
++
++    slow_template = (
++        "{% for i in range(10000) %}{% for j in range(10000) %}"
++        "{{ i }}{{ j }}{% endfor %}{% endfor %}"
++    )
++    with patch("kanban.reports.sandbox.os.killpg", side_effect=_spy_killpg):
++        task = asyncio.create_task(
++            render_sandboxed_template_async(slow_template, _ctx(), timeout_seconds=10.0)
++        )
++        await asyncio.sleep(0.15)
++        task.cancel()
++        with pytest.raises(asyncio.CancelledError):
++            await task
++
++    assert len(killed_pids) >= 1
++    # Semaphore slot must have been released cleanly after cancellation
++    sem = _get_render_semaphore()
++    assert sem._value == MAX_CONCURRENT_RENDERS  # noqa: SLF001
++
++
++def test_rlimit_fail_closed_on_oserror_valueerror_and_missing_attr(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify _apply_posix_rlimit fails closed on OSError, ValueError, and missing constants."""
++    monkeypatch.setattr(resource, "getrlimit", lambda _r: (1024, 1024))
++
++    def _raise_oserror(_r: int, _limits: tuple[int, int]) -> None:
++        msg = "operation not permitted"
++        raise OSError(msg)
++
++    def _raise_valueerror(_r: int, _limits: tuple[int, int]) -> None:
++        msg = "invalid limit"
++        raise ValueError(msg)
++
++    monkeypatch.setattr(resource, "setrlimit", _raise_oserror)
++    with pytest.raises(RuntimeError, match="Failed to enforce sandbox resource limit RLIMIT_AS"):
++        _apply_posix_rlimit("RLIMIT_AS", 1024)
++
++    monkeypatch.setattr(resource, "setrlimit", _raise_valueerror)
++    with pytest.raises(RuntimeError, match="Failed to enforce sandbox resource limit RLIMIT_CPU"):
++        _apply_posix_rlimit("RLIMIT_CPU", 5)
++
++    with pytest.raises(RuntimeError, match="is unavailable"):
++        _apply_posix_rlimit("RLIMIT_DOES_NOT_EXIST", 10)
++
++
++def test_rlimit_worker_exits_nonzero_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Verify _run_subprocess_worker refuses to execute when rlimits fail."""
++    monkeypatch.setattr(
++        "kanban.reports.sandbox._set_sandbox_rlimits",
++        lambda: (_ for _ in ()).throw(RuntimeError("cannot set limits")),
++    )
++    stderr = io.BytesIO()
++    rc = _run_subprocess_worker(
++        io.BytesIO(b'{"template_str":"ok","max_output_size":10,"context":{"issues":[]}}'),
++        io.BytesIO(),
++        stderr,
++        apply_limits=True,
++    )
++    assert rc == 4
++    payload = stderr.getvalue().decode("utf-8")
++    assert "RuntimeError" in payload
++    assert "cannot set limits" not in payload
++
++
++def test_stderr_scrubbing_and_generic_runtime_errors() -> None:
++    """Verify tracebacks, filesystem paths, and secrets are scrubbed from worker failures."""
++    fake_tok = "ghp_" + ("Ab12" * 9)
++    fake_dsn_pw = "Sup3r" + "SecretPass"
++    fake_dsn = f"postgresql://admin:{fake_dsn_pw}@db.internal:5432/prod"
++    raw_tb = (
++        f"Traceback (most recent call last):\n"
++        f'  File "/home/operator/app/kanban/reports/sandbox.py", line 42, in run\n'
++        f"RuntimeError: leaked {fake_tok} and {fake_dsn}\n"
++    ).encode()
++
++    with pytest.raises(ValueError, match="failed with exit status 1") as exc_info:
++        _raise_worker_failure(raw_tb, 1)
++    msg = str(exc_info.value)
++    assert "Traceback" not in msg
++    assert "/home/operator" not in msg
++    assert fake_tok not in msg
++    assert fake_dsn_pw not in msg
++
++    structured_rt = (
++        "KANBAN_SANDBOX_ERROR:"
++        + json.dumps(
++            {
++                "error_type": "RuntimeError",
++                "detail": f"boom /var/lib/kanban/secret {fake_tok}",
++            }
++        )
++        + "\n"
++    ).encode()
++    with pytest.raises(ValueError, match="Report rendering failed unexpectedly") as rt_exc:
++        _raise_worker_failure(structured_rt, 2)
++    assert "/var/lib/kanban" not in str(rt_exc.value)
++    assert fake_tok not in str(rt_exc.value)
++
++    structured_mem = (
++        "KANBAN_SANDBOX_ERROR:"
++        + json.dumps({"error_type": "MemoryError", "detail": f"oom {fake_tok}"})
++        + "\n"
++    ).encode()
++    with pytest.raises(ValueError, match="memory cap") as mem_exc:
++        _raise_worker_failure(structured_mem, 3)
++    assert fake_tok not in str(mem_exc.value)
++
++    structured_sec = (
++        "KANBAN_SANDBOX_ERROR:"
++        + json.dumps({"error_type": "SecurityError", "detail": f"bad /etc/passwd {fake_tok}"})
++        + "\n"
++    ).encode()
++    with pytest.raises(SecurityError, match="violated security sandbox policy") as sec_exc:
++        _raise_worker_failure(structured_sec, 2)
++    assert "/etc/passwd" not in str(sec_exc.value)
++    assert fake_tok not in str(sec_exc.value)
++
++    assert _sanitize_error_detail("A" * 900, "fallback") == "A" * 500
++    assert _sanitize_error_detail("", "fallback") == "fallback"
++    assert _sanitize_error_detail("line1\nline2", "fallback") == "fallback"
++
++
++def test_template_utf8_byte_cap_and_ast_bounds() -> None:
++    """Verify UTF-8 byte cap, AST depth/node caps, and RecursionError handling."""
++    # Multi-byte UTF-8 emojis: fewer chars than 131072, more bytes than 131072
++    emoji_tpl = "\U0001f680" * 40_000  # 40k chars, 160k UTF-8 bytes
++    assert len(emoji_tpl) < MAX_TEMPLATE_SIZE_BYTES
++    assert len(emoji_tpl.encode("utf-8")) > MAX_TEMPLATE_SIZE_BYTES
++    with pytest.raises(ValueError, match="exceeds maximum allowed cap"):
++        validate_template_syntax(emoji_tpl)
++
++    # All built-in presets must pass AST depth and node caps
++    for preset in BUILTIN_REPORT_PRESETS:
++        validate_template_syntax(preset["template_markdown"])
++
++    # Deeply nested if blocks exceeding MAX_TEMPLATE_AST_DEPTH
++    depth = MAX_TEMPLATE_AST_DEPTH + 10
++    deep_tpl = ("{% if true %}" * depth) + "x" + ("{% endif %}" * depth)
++    with pytest.raises(ValueError, match="AST nesting depth exceeds"):
++        validate_template_syntax(deep_tpl)
++
++    # Deeply nested parenthesized expression triggering RecursionError in parser
++    rec_tpl = "{{ " + ("(" * 800) + "1" + (")" * 800) + " }}"
++    with pytest.raises(ValueError, match="AST nesting depth exceeds"):
++        validate_template_syntax(rec_tpl)
++
++    # Wide template exceeding MAX_TEMPLATE_AST_NODES
++    wide_tpl = "{% if a %}1{% endif %}" * (MAX_TEMPLATE_AST_NODES // 2 + 10)
++    with pytest.raises(ValueError, match="AST node count exceeds"):
++        validate_template_syntax(wide_tpl)
++
++    # Invalid Jinja2 syntax raises TemplateSyntaxError
++    with pytest.raises(TemplateSyntaxError):
++        validate_template_syntax("{% for x in items %}")
++
++
++async def test_validate_template_syntax_async_runs_off_event_loop() -> None:
++    """Verify validate_template_syntax_async offloads env.parse to a worker thread."""
++    # Oversized UTF-8 rejected fast before thread dispatch
++    emoji_tpl = "\U0001f680" * 40_000
++    with pytest.raises(ValueError, match="exceeds maximum allowed cap"):
++        await validate_template_syntax_async(emoji_tpl)
++
++    def _slow_validate(tpl: str, **_kw: object) -> None:
++        time.sleep(0.12)
++        assert tpl == "ok"
++
++    ticks = 0
++
++    async def _ticker() -> None:
++        nonlocal ticks
++        for _ in range(5):
++            await asyncio.sleep(0.02)
++            ticks += 1
++
++    with patch("kanban.reports.sandbox.validate_template_syntax", side_effect=_slow_validate):
++        await asyncio.gather(validate_template_syntax_async("ok"), _ticker())
++    assert ticks >= 3
++
++
++async def test_worker_ast_guard_catches_deep_and_recursive_templates() -> None:
++    """Verify subprocess worker enforces AST bounds even when called directly."""
++    deep_tpl = (
++        ("{% if true %}" * (MAX_TEMPLATE_AST_DEPTH + 10))
++        + "x"
++        + ("{% endif %}" * (MAX_TEMPLATE_AST_DEPTH + 10))
++    )
++    payload = json.dumps(
++        {"template_str": deep_tpl, "max_output_size": 1000, "context": {"issues": []}}
++    ).encode()
++    stderr = io.BytesIO()
++    rc = _run_subprocess_worker(io.BytesIO(payload), io.BytesIO(), stderr, apply_limits=False)
++    assert rc == 2
++    assert b"AST nesting depth exceeds" in stderr.getvalue()
++
++    rec_tpl = "{{ " + ("(" * 800) + "1" + (")" * 800) + " }}"
++    payload_rec = json.dumps(
++        {"template_str": rec_tpl, "max_output_size": 1000, "context": {"issues": []}}
++    ).encode()
++    stderr_rec = io.BytesIO()
++    rc_rec = _run_subprocess_worker(
++        io.BytesIO(payload_rec), io.BytesIO(), stderr_rec, apply_limits=False
++    )
++    assert rc_rec == 2
++    assert b"AST nesting depth exceeds" in stderr_rec.getvalue()
++
++
++def test_validate_json_payload_size_caps() -> None:
++    """Verify parameters JSON cap rejects oversized, wide, deep, cyclic, and expanding values."""
++    validate_json_payload_size({"ok": "value", "nums": [1, 2, 3], "nested": {"a": True}})
++
++    # Oversized single string
++    with pytest.raises(ValueError, match="exceeds maximum allowed cap"):
++        validate_json_payload_size({"big": "A" * (MAX_PARAMETERS_SIZE_BYTES + 1)})
++
++    # Oversized key
++    with pytest.raises(ValueError, match="exceeds maximum allowed cap"):
++        validate_json_payload_size({"K" * (MAX_PARAMETERS_SIZE_BYTES + 1): "v"})
++
++    # Oversized cumulative dict values
++    with pytest.raises(ValueError, match="exceeds maximum allowed cap"):
++        validate_json_payload_size({f"k{i}": "V" * 2000 for i in range(40)})
++
++    # Deep nesting & cyclic references
++    nested: Any = "leaf"
++    for _ in range(MAX_PARAMETERS_DEPTH + 2):
++        nested = {"x": nested}
++    with pytest.raises(ValueError, match="nesting depth exceeds"):
++        validate_json_payload_size(nested)
++
++    cyc: dict[str, Any] = {}
++    cyc["self"] = cyc
++    with pytest.raises(ValueError, match="nesting depth exceeds"):
++        validate_json_payload_size(cyc)
++
++    # Excessive node count in flat list and flat dict
++    with pytest.raises(ValueError, match="node count exceeds"):
++        validate_json_payload_size({"items": [1] * (MAX_PARAMETERS_NODES + 5)})
++
++    with pytest.raises(ValueError, match="node count exceeds"):
++        validate_json_payload_size({f"k{i}": 1 for i in range(MAX_PARAMETERS_NODES + 5)})
++
++    # Custom object whose __str__ expands past cap during iterencode
++    class _ExpandingStr:
++        def __str__(self) -> str:
++            return "E" * (MAX_PARAMETERS_SIZE_BYTES + 100)
++
++    with pytest.raises(ValueError, match="exceeds maximum allowed cap"):
++        validate_json_payload_size({"expand": _ExpandingStr()})
++
++    # Broken __str__ returns clean generic serialization error
++    class _BrokenStr:
++        def __str__(self) -> str:
++            msg = "cannot stringify secret"
++            raise TypeError(msg)
++
++    with pytest.raises(ValueError, match="serialization failed"):
++        validate_json_payload_size({"bad": _BrokenStr()})

@@ -7,9 +7,12 @@ Guarantees:
 - Disallows all attribute and item access starting with '_' or matching security blacklist.
 - Rejects mro, subclasses, globals, builtins, gi_, cr_, ag_, f_, format, format_map.
 - Only frozen, plain-data dataclasses (ReportContext, ReportIssueRow, ReportStats) are exposed.
-- Executes rendering inside an isolated, resource-limited subprocess (RLIMIT_AS + SIGKILL on
-  timeout or streaming output overflow) so the asyncio event loop never blocks.
-- Enforces 128 KiB template size cap, 5,000 issue limit, 10 MiB output cap, and 3.0s timeout.
+- Executes rendering inside an isolated, resource-limited subprocess (fail-closed POSIX rlimits
+  + SIGKILL process group on timeout, cancellation, or streaming output overflow) gated by a
+  per-event-loop bounded semaphore so the asyncio event loop never blocks or exhausts workers.
+- Enforces 128 KiB UTF-8 template size cap, AST depth/node caps, 64 KiB serialized parameters
+  cap, 5,000 issue limit, 10 MiB output cap, and 3.0s timeout.
+- Scrubs worker stderr with scrub_text and emits generic errors for unexpected runtime failures.
 """
 
 from __future__ import annotations
@@ -18,34 +21,63 @@ import asyncio
 import concurrent.futures
 import contextlib
 import json
+import logging
 import os
 import re
 import resource
 import signal
 import sys
-from collections.abc import Callable, Sequence  # noqa: TC003
+import weakref
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from types import FunctionType, MethodType, ModuleType
-from typing import IO, Any, Final
+from typing import IO, TYPE_CHECKING, Any, Final
 
 from jinja2.exceptions import SecurityError, TemplateError
 from jinja2.sandbox import SandboxedEnvironment
 
+from kanban.security.scrubber import scrub_text
+
+if TYPE_CHECKING:
+    from jinja2 import nodes
+
+logger = logging.getLogger(__name__)
+
 MAX_TEMPLATE_SIZE_BYTES: Final[int] = 131_072  # 128 KiB
 MAX_OUTPUT_SIZE_BYTES: Final[int] = 10_485_760  # 10 MiB
 MAX_REPORT_ISSUES: Final[int] = 5_000
+MAX_TEMPLATE_AST_DEPTH: Final[int] = 64
+MAX_TEMPLATE_AST_NODES: Final[int] = 5_000
+MAX_PARAMETERS_SIZE_BYTES: Final[int] = 65_536  # 64 KiB
+MAX_PARAMETERS_DEPTH: Final[int] = 16
+MAX_PARAMETERS_NODES: Final[int] = 2_000
+MAX_CONCURRENT_RENDERS: Final[int] = 4
 DEFAULT_RENDER_TIMEOUT_SECONDS: Final[float] = 3.0
+DEFAULT_RENDER_QUEUE_TIMEOUT_SECONDS: Final[float] = 2.0
 SANDBOX_AS_LIMIT_BYTES: Final[int] = 256 * 1024 * 1024  # 256 MiB
 SANDBOX_CPU_LIMIT_SECONDS: Final[int] = 5
 SANDBOX_FSIZE_LIMIT_BYTES: Final[int] = 0
 SANDBOX_NOFILE_LIMIT: Final[int] = 32
 SANDBOX_CORE_LIMIT_BYTES: Final[int] = 0
 _MAX_STDERR_BYTES: Final[int] = 65_536
+_MAX_ERROR_DETAIL_CHARS: Final[int] = 500
 _STREAM_READ_CHUNK_BYTES: Final[int] = 16_384
 _STREAM_FLUSH_THRESHOLD_BYTES: Final[int] = 65_536
 _WORKER_ERROR_PREFIX: Final[str] = "KANBAN_SANDBOX_ERROR:"
 _WORKER_SCRIPT_PATH: Final[str] = str(Path(__file__).resolve())
+_RE_INTERNAL_LEAK: Final[re.Pattern[str]] = re.compile(
+    r"(?:Traceback \(most recent call last\):|File \"[^\"]+\", line \d+|"
+    r"/(?:home|root|var|etc|usr|opt|tmp|app|srv|run)/[^\s'\":,)]+)"
+)
+_RENDER_SEMAPHORES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+class ReportRenderBusyError(RuntimeError):
+    """Raised when the per-event-loop report subprocess pool is saturated."""
+
 
 _FORBIDDEN_ATTRIBUTES: Final[frozenset[str]] = frozenset(
     {
@@ -266,19 +298,245 @@ def create_sandboxed_environment() -> HardenedSandboxedEnvironment:
     return env
 
 
+def _get_render_semaphore(
+    loop: asyncio.AbstractEventLoop | None = None,
+) -> asyncio.Semaphore:
+    """Return the per-event-loop bounded semaphore guarding report subprocesses."""
+    active_loop = loop if loop is not None else asyncio.get_running_loop()
+    sem = _RENDER_SEMAPHORES.get(active_loop)
+    if sem is None:
+        sem = asyncio.Semaphore(MAX_CONCURRENT_RENDERS)
+        _RENDER_SEMAPHORES[active_loop] = sem
+    return sem
+
+
+def _validate_ast_bounds(
+    ast_node: nodes.Node,
+    *,
+    max_depth: int = MAX_TEMPLATE_AST_DEPTH,
+    max_nodes: int = MAX_TEMPLATE_AST_NODES,
+) -> None:
+    """Validate Jinja2 AST nesting depth and node count iteratively."""
+    stack: list[tuple[nodes.Node, int]] = [(ast_node, 0)]
+    node_count = 0
+    while stack:
+        current, depth = stack.pop()
+        node_count += 1
+        if node_count > max_nodes:
+            msg = f"Template AST node count exceeds maximum allowed limit of {max_nodes}."
+            raise ValueError(msg)
+        if depth > max_depth:
+            msg = f"Template AST nesting depth exceeds maximum allowed limit of {max_depth}."
+            raise ValueError(msg)
+        stack.extend((child, depth + 1) for child in current.iter_child_nodes())
+
+
+def validate_template_syntax(
+    template_str: str,
+    *,
+    max_template_size: int = MAX_TEMPLATE_SIZE_BYTES,
+    max_ast_depth: int = MAX_TEMPLATE_AST_DEPTH,
+    max_ast_nodes: int = MAX_TEMPLATE_AST_NODES,
+) -> None:
+    """Validate template UTF-8 byte cap, Jinja2 syntax, and AST depth/node bounds."""
+    encoded_len = len(template_str.encode("utf-8"))
+    if encoded_len > max_template_size:
+        msg = (
+            f"Template size {encoded_len} bytes exceeds maximum allowed "
+            f"cap of {max_template_size} bytes."
+        )
+        raise ValueError(msg)
+
+    env = create_sandboxed_environment()
+    try:
+        ast_node = env.parse(template_str)
+    except RecursionError as exc:
+        msg = f"Template AST nesting depth exceeds maximum allowed limit of {max_ast_depth}."
+        raise ValueError(msg) from exc
+
+    _validate_ast_bounds(ast_node, max_depth=max_ast_depth, max_nodes=max_ast_nodes)
+
+
+async def validate_template_syntax_async(
+    template_str: str,
+    *,
+    max_template_size: int = MAX_TEMPLATE_SIZE_BYTES,
+    max_ast_depth: int = MAX_TEMPLATE_AST_DEPTH,
+    max_ast_nodes: int = MAX_TEMPLATE_AST_NODES,
+) -> None:
+    """Validate template UTF-8 byte size, syntax, and AST bounds off the event loop."""
+    encoded_len = len(template_str.encode("utf-8"))
+    if encoded_len > max_template_size:
+        msg = (
+            f"Template size {encoded_len} bytes exceeds maximum allowed "
+            f"cap of {max_template_size} bytes."
+        )
+        raise ValueError(msg)
+    await asyncio.to_thread(
+        validate_template_syntax,
+        template_str,
+        max_template_size=max_template_size,
+        max_ast_depth=max_ast_depth,
+        max_ast_nodes=max_ast_nodes,
+    )
+
+
+def _raise_limit_exceeded(label: str, detail: str) -> None:
+    """Raise a standardized ValueError for report payload bound violations."""
+    msg = f"Report {label} {detail}"
+    raise ValueError(msg)
+
+
+def _check_json_structure(
+    value: Any,  # noqa: ANN401
+    *,
+    label: str,
+    max_bytes: int,
+    max_depth: int,
+    max_nodes: int,
+) -> None:
+    """Walk JSON-like input iteratively to reject deep, wide, or oversized structures early."""
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    node_count = 0
+    estimated_bytes = 0
+    cap_msg = f"size exceeds maximum allowed cap of {max_bytes} bytes."
+    node_msg = f"node count exceeds maximum allowed limit of {max_nodes}."
+
+    while stack:
+        current, depth = stack.pop()
+        node_count += 1
+        if node_count > max_nodes:
+            _raise_limit_exceeded(label, node_msg)
+        if depth > max_depth:
+            _raise_limit_exceeded(
+                label, f"nesting depth exceeds maximum allowed limit of {max_depth}."
+            )
+
+        if isinstance(current, str):
+            if len(current) > max_bytes:
+                _raise_limit_exceeded(label, cap_msg)
+            estimated_bytes += len(current.encode("utf-8")) + 2
+        elif isinstance(current, Mapping):
+            estimated_bytes += _push_mapping_entries(
+                stack,
+                current,
+                depth,
+                label=label,
+                max_bytes=max_bytes,
+                max_nodes=max_nodes,
+                node_count=node_count,
+                estimated_bytes=estimated_bytes,
+            )
+        elif isinstance(current, (list, tuple)):
+            estimated_bytes += _push_sequence_items(
+                stack,
+                current,
+                depth,
+                label=label,
+                max_nodes=max_nodes,
+                node_count=node_count,
+            )
+        else:
+            estimated_bytes += 8
+
+        if estimated_bytes > max_bytes:
+            _raise_limit_exceeded(label, cap_msg)
+
+
+def _push_sequence_items(  # noqa: PLR0913
+    stack: list[tuple[Any, int]],
+    seq: list[Any] | tuple[Any, ...],
+    depth: int,
+    *,
+    label: str,
+    max_nodes: int,
+    node_count: int,
+) -> int:
+    """Validate sequence width and push child elements onto traversal stack."""
+    node_msg = f"node count exceeds maximum allowed limit of {max_nodes}."
+    for item in seq:
+        if node_count + len(stack) >= max_nodes:
+            _raise_limit_exceeded(label, node_msg)
+        stack.append((item, depth + 1))
+    return 2
+
+
+def _push_mapping_entries(  # noqa: PLR0913
+    stack: list[tuple[Any, int]],
+    mapping: Mapping[Any, Any],
+    depth: int,
+    *,
+    label: str,
+    max_bytes: int,
+    max_nodes: int,
+    node_count: int,
+    estimated_bytes: int,
+) -> int:
+    """Validate mapping keys and push child values onto traversal stack."""
+    delta = 2
+    cap_msg = f"size exceeds maximum allowed cap of {max_bytes} bytes."
+    node_msg = f"node count exceeds maximum allowed limit of {max_nodes}."
+    for key, val in mapping.items():
+        key_str = str(key)
+        if len(key_str) > max_bytes:
+            _raise_limit_exceeded(label, cap_msg)
+        delta += len(key_str.encode("utf-8")) + 4
+        if estimated_bytes + delta > max_bytes:
+            _raise_limit_exceeded(label, cap_msg)
+        if node_count + len(stack) >= max_nodes:
+            _raise_limit_exceeded(label, node_msg)
+        stack.append((val, depth + 1))
+    return delta
+
+
+def _check_json_encoded_size(value: Any, *, label: str, max_bytes: int) -> None:  # noqa: ANN401
+    """Stream JSON encoding chunk-by-chunk and abort as soon as UTF-8 bytes exceed max_bytes."""
+    encoder = json.JSONEncoder(default=str)
+    encoded_bytes = 0
+    try:
+        for chunk in encoder.iterencode(value):
+            encoded_bytes += len(chunk.encode("utf-8"))
+            if encoded_bytes > max_bytes:
+                _raise_limit_exceeded(
+                    label, f"size exceeds maximum allowed cap of {max_bytes} bytes."
+                )
+    except (TypeError, ValueError) as exc:
+        if "exceeds maximum allowed" in str(exc):
+            raise
+        msg = f"Report {label} serialization failed."
+        raise ValueError(msg) from exc
+
+
+def validate_json_payload_size(
+    value: Any,  # noqa: ANN401
+    *,
+    label: str = "parameters",
+    max_bytes: int = MAX_PARAMETERS_SIZE_BYTES,
+    max_depth: int = MAX_PARAMETERS_DEPTH,
+    max_nodes: int = MAX_PARAMETERS_NODES,
+) -> None:
+    """Enforce depth, node-count, and UTF-8 JSON size caps without materializing large buffers."""
+    _check_json_structure(
+        value, label=label, max_bytes=max_bytes, max_depth=max_depth, max_nodes=max_nodes
+    )
+    _check_json_encoded_size(value, label=label, max_bytes=max_bytes)
+
+
 def _apply_posix_rlimit(res_attr: str, target_limit: int) -> None:
-    """Safely clamp and apply a POSIX resource limit without exceeding hard ceilings."""
+    """Clamp and apply a POSIX resource limit; fail closed on any enforcement error."""
     rlimit_const = getattr(resource, res_attr, None)
-    if rlimit_const is None:  # pragma: no cover
-        return
+    if rlimit_const is None:
+        msg = f"Required POSIX resource limit '{res_attr}' is unavailable."
+        raise RuntimeError(msg)
     try:
         _, cur_hard = resource.getrlimit(rlimit_const)
         effective = (
             min(target_limit, cur_hard) if cur_hard != resource.RLIM_INFINITY else target_limit
         )
         resource.setrlimit(rlimit_const, (effective, cur_hard))
-    except (OSError, ValueError):
-        return
+    except (OSError, ValueError) as exc:
+        msg = f"Failed to enforce sandbox resource limit {res_attr}."
+        raise RuntimeError(msg) from exc
 
 
 def _set_sandbox_rlimits(
@@ -383,6 +641,14 @@ def _stream_template_to_stdout(
     """Render Jinja2 template incrementally via generate() enforcing max_output_size per chunk."""
     context_dict = _build_render_context_dict(template_str, context)
     env = create_sandboxed_environment()
+    try:
+        ast_node = env.parse(template_str)
+    except RecursionError as exc:
+        msg = (
+            f"Template AST nesting depth exceeds maximum allowed limit of {MAX_TEMPLATE_AST_DEPTH}."
+        )
+        raise ValueError(msg) from exc
+    _validate_ast_bounds(ast_node)
     template = env.from_string(template_str)
     emitted_bytes = 0
     unflushed_bytes = 0
@@ -411,6 +677,16 @@ def _emit_worker_error(stderr_buf: IO[bytes], error_type: str, detail: str) -> N
     stderr_buf.flush()
 
 
+def _sanitize_error_detail(detail: str, fallback: str) -> str:
+    """Scrub secrets and suppress tracebacks or filesystem paths from error details."""
+    cleaned = scrub_text(detail).strip()
+    if not cleaned or "\n" in cleaned or _RE_INTERNAL_LEAK.search(cleaned):
+        return fallback
+    if len(cleaned) > _MAX_ERROR_DETAIL_CHARS:
+        return cleaned[:_MAX_ERROR_DETAIL_CHARS]
+    return cleaned
+
+
 def _run_subprocess_worker(
     stdin_buf: IO[bytes] | None = None,
     stdout_buf: IO[bytes] | None = None,
@@ -419,38 +695,53 @@ def _run_subprocess_worker(
     apply_limits: bool = True,
 ) -> int:
     """Execute sandboxed template render in isolated worker process reading JSON from stdin."""
-    if apply_limits:
-        _set_sandbox_rlimits()
     in_stream = stdin_buf if stdin_buf is not None else sys.stdin.buffer
     out_stream = stdout_buf if stdout_buf is not None else sys.stdout.buffer
     err_stream = stderr_buf if stderr_buf is not None else sys.stderr.buffer
 
+    if apply_limits:
+        try:
+            _set_sandbox_rlimits()
+        except RuntimeError:
+            _emit_worker_error(
+                err_stream,
+                "RuntimeError",
+                "Report sandbox resource limits could not be enforced.",
+            )
+            return 4
+
+    exit_code = 0
     try:
         raw_payload = json.loads(in_stream.read().decode("utf-8"))
         template_str = str(raw_payload["template_str"])
         max_output_size = int(raw_payload["max_output_size"])
         context = _deserialize_context(raw_payload["context"])
+        validate_json_payload_size(context.parameters, label="parameters")
         _stream_template_to_stdout(template_str, context, max_output_size, out_stream)
     except SecurityError as exc:
-        _emit_worker_error(err_stream, "SecurityError", str(exc))
-        return 2
+        _emit_worker_error(err_stream, "SecurityError", scrub_text(str(exc)))
+        exit_code = 2
     except MemoryError:
         _emit_worker_error(
             err_stream,
             "MemoryError",
             "Report rendering exceeded subprocess memory cap (RLIMIT_AS).",
         )
-        return 3
+        exit_code = 3
     except TemplateError as exc:
-        _emit_worker_error(err_stream, "ValueError", f"Template rendering error: {exc}")
-        return 2
+        _emit_worker_error(
+            err_stream,
+            "ValueError",
+            f"Template rendering error: {scrub_text(str(exc))}",
+        )
+        exit_code = 2
     except ValueError as exc:
-        _emit_worker_error(err_stream, "ValueError", str(exc))
-        return 2
-    except Exception as exc:  # noqa: BLE001
-        _emit_worker_error(err_stream, "RuntimeError", f"Report rendering failed: {exc}")
-        return 2
-    return 0
+        _emit_worker_error(err_stream, "ValueError", scrub_text(str(exc)))
+        exit_code = 2
+    except Exception:  # noqa: BLE001
+        _emit_worker_error(err_stream, "RuntimeError", "Report rendering failed unexpectedly.")
+        exit_code = 2
+    return exit_code
 
 
 def _build_sanitized_subprocess_env() -> dict[str, str]:
@@ -480,9 +771,9 @@ def _kill_process_group(proc: asyncio.subprocess.Process) -> None:
 
 
 def _raise_worker_failure(stderr_bytes: bytes, returncode: int | None) -> None:
-    """Translate structured child stderr failure or signal termination into typed exceptions."""
-    stderr_text = stderr_bytes.decode("utf-8", errors="replace")
-    for line in stderr_text.splitlines():
+    """Translate structured child stderr failure or signal termination into safe exceptions."""
+    scrubbed_stderr = scrub_text(stderr_bytes.decode("utf-8", errors="replace"))
+    for line in scrubbed_stderr.splitlines():
         if line.startswith(_WORKER_ERROR_PREFIX):
             raw_json = line[len(_WORKER_ERROR_PREFIX) :]
             try:
@@ -490,17 +781,32 @@ def _raise_worker_failure(stderr_bytes: bytes, returncode: int | None) -> None:
             except json.JSONDecodeError:
                 break
             err_type = str(err_obj.get("error_type", "ValueError"))
-            detail = str(err_obj.get("detail", "Report rendering failed"))
+            detail = str(err_obj.get("detail", "Report rendering failed."))
             if err_type == "SecurityError":
-                raise SecurityError(detail)
-            raise ValueError(detail)
+                raise SecurityError(
+                    _sanitize_error_detail(detail, "Template violated security sandbox policy.")
+                )
+            if err_type == "MemoryError":
+                msg = "Report rendering exceeded subprocess memory cap (RLIMIT_AS)."
+                raise ValueError(msg)
+            if err_type == "RuntimeError":
+                logger.warning("Report worker runtime failure: %s", scrubbed_stderr[:1000])
+                msg = "Report rendering failed unexpectedly."
+                raise ValueError(msg)
+            raise ValueError(_sanitize_error_detail(detail, "Report rendering failed."))
 
     if returncode is not None and returncode < 0:
         sig = -returncode
         msg = f"Report rendering terminated by resource limit or signal {sig}."
         raise ValueError(msg)
 
-    msg = stderr_text.strip() or f"Report rendering failed with exit status {returncode}."
+    if scrubbed_stderr.strip():
+        logger.warning(
+            "Report worker exited with status %s: %s",
+            returncode,
+            scrubbed_stderr[:1000],
+        )
+    msg = f"Report rendering failed with exit status {returncode}."
     raise ValueError(msg)
 
 
@@ -526,42 +832,12 @@ async def _read_stream_capped(
     return bytes(buf), exceeded
 
 
-async def render_sandboxed_template_async(
-    template_str: str,
-    context: ReportContext,
-    timeout_seconds: float = DEFAULT_RENDER_TIMEOUT_SECONDS,
-    max_template_size: int = MAX_TEMPLATE_SIZE_BYTES,
-    max_output_size: int = MAX_OUTPUT_SIZE_BYTES,
-) -> str:
-    """Render template inside an isolated, killable subprocess with RLIMIT_AS and streaming cap.
-
-    Raises:
-        ValueError: If template size, memory limit, or streaming output size exceeds limits.
-        TimeoutError: If rendering exceeds timeout_seconds (process group is immediately killed).
-        SecurityError: If an unsafe attribute or code injection is attempted.
-
-    """
-    encoded_len = len(template_str.encode("utf-8"))
-    if encoded_len > max_template_size:
-        msg = (
-            f"Template size {encoded_len} bytes exceeds maximum allowed "
-            f"cap of {max_template_size} bytes."
-        )
-        raise ValueError(msg)
-
-    try:
-        payload_bytes = json.dumps(
-            {
-                "template_str": template_str,
-                "max_output_size": max_output_size,
-                "context": asdict(context),
-            },
-            default=str,
-        ).encode("utf-8")
-    except (TypeError, ValueError) as exc:
-        msg = f"Report context serialization failed: {exc}"
-        raise ValueError(msg) from exc
-
+async def _execute_worker_subprocess(
+    payload_bytes: bytes,
+    timeout_seconds: float,
+    max_output_size: int,
+) -> tuple[bytes, bool, bytes, int | None]:
+    """Spawn isolated report worker subprocess with timeout and cancellation process-group kill."""
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
         "-I",
@@ -600,12 +876,80 @@ async def render_sandboxed_template_async(
             _communicate_bounded(),
             timeout=timeout_seconds,
         )
+    except asyncio.CancelledError:
+        _kill_process_group(proc)
+        with contextlib.suppress(ProcessLookupError, OSError):
+            await proc.wait()
+        raise
     except TimeoutError as err:
         _kill_process_group(proc)
         with contextlib.suppress(ProcessLookupError, OSError):
             await proc.wait()
         timeout_msg = f"Report rendering exceeded timeout ceiling of {timeout_seconds}s."
         raise TimeoutError(timeout_msg) from err
+
+    return stdout_data, overflowed, stderr_data, proc.returncode
+
+
+async def render_sandboxed_template_async(  # noqa: PLR0913
+    template_str: str,
+    context: ReportContext,
+    timeout_seconds: float = DEFAULT_RENDER_TIMEOUT_SECONDS,
+    max_template_size: int = MAX_TEMPLATE_SIZE_BYTES,
+    max_output_size: int = MAX_OUTPUT_SIZE_BYTES,
+    *,
+    queue_timeout_seconds: float = DEFAULT_RENDER_QUEUE_TIMEOUT_SECONDS,
+    max_parameters_size: int = MAX_PARAMETERS_SIZE_BYTES,
+) -> str:
+    """Render template inside a bounded, killable subprocess with fail-closed rlimits.
+
+    Raises:
+        ReportRenderBusyError: If the per-event-loop subprocess pool is saturated.
+        ValueError: If template size, AST bounds, parameters size, memory, or output exceed caps.
+        TimeoutError: If rendering exceeds timeout_seconds (process group is immediately killed).
+        SecurityError: If an unsafe attribute or code injection is attempted.
+
+    """
+    encoded_len = len(template_str.encode("utf-8"))
+    if encoded_len > max_template_size:
+        msg = (
+            f"Template size {encoded_len} bytes exceeds maximum allowed "
+            f"cap of {max_template_size} bytes."
+        )
+        raise ValueError(msg)
+
+    validate_json_payload_size(
+        context.parameters,
+        label="parameters",
+        max_bytes=max_parameters_size,
+    )
+
+    try:
+        payload_bytes = json.dumps(
+            {
+                "template_str": template_str,
+                "max_output_size": max_output_size,
+                "context": asdict(context),
+            },
+            default=str,
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        msg = "Report context serialization failed."
+        raise ValueError(msg) from exc
+
+    semaphore = _get_render_semaphore()
+    try:
+        await asyncio.wait_for(semaphore.acquire(), timeout=queue_timeout_seconds)
+    except TimeoutError as err:
+        busy_msg = "Report renderer is currently busy. Please retry shortly."
+        raise ReportRenderBusyError(busy_msg) from err
+
+    try:
+        stdout_data, overflowed, stderr_data, returncode = await _execute_worker_subprocess(
+            payload_bytes, timeout_seconds, max_output_size
+        )
+    finally:
+        semaphore.release()
 
     if overflowed or len(stdout_data) > max_output_size:
         out_msg = (
@@ -614,8 +958,8 @@ async def render_sandboxed_template_async(
         )
         raise ValueError(out_msg)
 
-    if proc.returncode != 0:
-        _raise_worker_failure(stderr_data, proc.returncode)
+    if returncode != 0:
+        _raise_worker_failure(stderr_data, returncode)
 
     return stdout_data.decode("utf-8", errors="replace")
 

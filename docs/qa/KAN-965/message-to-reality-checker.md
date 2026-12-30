@@ -1,0 +1,54 @@
+# KAN-965 Verification Proof Packet
+
+**Ticket:** KAN-965 (`[SEC-OPSIO-001] Bound Jinja2 Report Subprocesses, Scrub Stderr, and Enforce Report API Project Scope`)
+**Branch:** `feat/KAN-965`
+**Environment Scope:** Executed exclusively against local isolated PostgreSQL test database (`KB_TEST_DB_PREFIX=kan965_test`, non-superuser `kanban_app` with `FORCE ROW LEVEL SECURITY`). Zero requests or destructive probes were issued against `k.hackedyour.info` or `192.168.1.101`.
+
+## Summary of Changes
+
+1. **Bounded Subprocess Pool, Cancellation Cleanup, and Fail-Closed Rlimits (`kanban/reports/sandbox.py`):**
+   - Added per-event-loop `asyncio.Semaphore(MAX_CONCURRENT_RENDERS)` stored in `weakref.WeakKeyDictionary` (`_get_render_semaphore`), avoiding import-time loop binding and rejecting saturation with `ReportRenderBusyError` mapped to HTTP `503 REPORT_RENDER_BUSY` with `Retry-After: 1`.
+   - Added `asyncio.CancelledError` handler in `_execute_worker_subprocess` that calls `_kill_process_group(proc)` (`os.killpg` + `SIGKILL`), awaits `proc.wait()`, and re-raises `CancelledError`, matching the existing `TimeoutError` cleanup contract.
+   - Changed `_apply_posix_rlimit` to fail closed (`RuntimeError`) when any POSIX limit constant is unavailable or `resource.setrlimit` raises `OSError`/`ValueError`; worker exits with code `4` and a structured error instead of executing unconstrained.
+   - Scrubbed worker `stderr` via `scrub_text` (`kanban.security.scrubber`), suppressed tracebacks/filesystem paths via `_sanitize_error_detail`, and returned generic messages for unexpected `RuntimeError` or unstructured non-zero exits.
+2. **Off-Loop Bounded Template Parsing and JSON Serialization Caps (`kanban/reports/sandbox.py`, `kanban/api/v1/reports.py`):**
+   - Enforced UTF-8 byte length cap (`len(template_str.encode("utf-8")) <= MAX_TEMPLATE_SIZE_BYTES`) in `validate_template_syntax`, `validate_template_syntax_async`, and `render_sandboxed_template_async`.
+   - Added iterative AST depth (`MAX_TEMPLATE_AST_DEPTH = 64`) and node-count (`MAX_TEMPLATE_AST_NODES = 5_000`) validation, catching `RecursionError` cleanly, and offloaded `env.parse` via `asyncio.to_thread` in `validate_template_syntax_async`.
+   - Added `validate_json_payload_size` (iterative depth/node/byte pre-check plus streaming `json.JSONEncoder.iterencode` UTF-8 cap) guarding `parameters`, `parameters_schema_json`, and `csv_columns_json` without materializing unbounded JSON strings.
+3. **Full Credential Boundary and Project Scope Enforcement (`kanban/api/v1/reports.py`):**
+   - Enforced `principal.credential_boundary` (`allows_workspace`, `allows_project`, `capability_mask`, and `require_unscoped_workspace` for workspace-wide operations) across all 8 report routes (`list`, `create`, `get`, `update`, `delete`, `preview`, `generate_workspace_report`, `generate_project_report`).
+   - Verified template `project_id` ownership and mismatch rejection on CRUD, `preview_report`, `generate_workspace_report`, and `generate_project_report`, and passed `effective_proj_id` into `_check_report_governance` when previewing project-scoped templates.
+   - Enforced `issue_ids` workspace, project, and credential-boundary membership via `_verify_issue_ids_scope` on `preview_report`, `generate_workspace_report`, and `generate_project_report`.
+4. **Tests & Stale Assertion Updates:**
+   - Added `kanban/tests/reports/__init__.py` and `kanban/tests/reports/test_sandbox_hardening.py` (10 tests covering multi-loop `WeakKeyDictionary` semaphores, saturation, `CancelledError` process-group kill, fail-closed rlimits, stderr scrubbing, UTF-8 byte cap, AST depth/node/`RecursionError` guards, off-loop parsing, and JSON payload bounds).
+   - Added `kanban/tests/api/test_reports_security.py` (3 integration tests covering all 8 routes under `credential_boundary`, cross-project template/issue denial, `503 REPORT_RENDER_BUSY`, oversized UTF-8/parameters, and deep AST rejection).
+   - Updated stale pre-KAN-965 assertions in `kanban/tests/api/test_sec_domain_003.py` where tests previously expected fail-open `setrlimit` and raw un-scrubbed stderr strings.
+
+## Turn-1 Primary Source Files
+
+- `docs/qa/KAN-965/unit-test-results.txt` (L1-L12)
+- `docs/qa/KAN-965/build-check.txt` (L1-L27)
+- `docs/qa/KAN-965/ui-specialist-review.md` (L1-L1)
+- `kanban/reports/sandbox.py` (L301-L360)
+- `kanban/reports/sandbox.py` (L510-L541)
+- `kanban/reports/sandbox.py` (L680-L710)
+- `kanban/reports/sandbox.py` (L773-L808)
+- `kanban/reports/sandbox.py` (L870-L942)
+- `kanban/api/v1/reports.py` (L67-L116)
+- `kanban/api/v1/reports.py` (L418-L468)
+
+Summed Turn-1 lines: 373 (`<= 400`).
+
+## Additional Proof Artifacts
+
+- `docs/qa/KAN-965/git-diff.patch`: commit-scoped `git diff main..HEAD -- . ':!docs/qa'`
+- `kanban/tests/reports/test_sandbox_hardening.py`: 10 sandbox hardening unit tests
+- `kanban/tests/api/test_reports_security.py`: 3 report API security integration tests
+- `kanban/tests/api/test_sec_domain_003.py`: updated stale fail-open rlimit and raw-stderr assertions
+- `kanban/tests/test_jinja_reports.py`: existing report suite (28 tests passing)
+
+## Verification Results
+
+- Tests: `45 passed in 57.95s` under `-W error` (`0` warnings, `0` failures).
+- Branch coverage: `kanban/reports/sandbox.py` `99%`, `kanban/api/v1/reports.py` `95%`, `TOTAL` `97%`.
+- Static checks: `ruff check .`, `ruff format --check .`, `mypy` (1932 source files), `lint-imports` (2 kept, 0 broken), and `python -m scripts.check_no_dashes --all` all exited `0`.
