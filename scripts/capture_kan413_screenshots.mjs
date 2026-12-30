@@ -10,13 +10,85 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(path.join(process.cwd(), 'kanban/web/node_modules/@playwright/test'));
 
-const [,, serverUrl, adminCookie, adminCsrf, outDir1, outDir2] = process.argv;
+const rawArgs = process.argv.slice(2);
+const FORBIDDEN_ARGV_PATTERN = /(^--?(cookie|csrf)|kb_session=|kb_csrf=)/i;
 
-if (!serverUrl || !adminCookie || !adminCsrf || !outDir1 || !outDir2) {
-  console.error('Usage: node capture_kan413_screenshots.mjs <SERVER_URL> <COOKIE> <CSRF> <OUT_DIR1> <OUT_DIR2>');
-  process.exit(1);
+if (rawArgs.length !== 3 || rawArgs.some((arg) => FORBIDDEN_ARGV_PATTERN.test(arg))) {
+  console.error(
+    'Usage: node capture_kan413_screenshots.mjs <SERVER_URL> <OUT_DIR1> <OUT_DIR2>\n' +
+      'Refusing secrets in argv; pass KB_ADMIN_COOKIE/KB_ADMIN_CSRF env vars or JSON on stdin.'
+  );
+  process.exit(2);
+}
+
+const [serverUrl, outDir1, outDir2] = rawArgs;
+const MAX_STDIN_BYTES = 64 * 1024;
+
+function loadSecretsFromEnvOrStdin() {
+  const envCookie = process.env.KB_ADMIN_COOKIE || '';
+  const envCsrf = process.env.KB_ADMIN_CSRF || '';
+  if (envCookie && envCsrf) {
+    return { adminCookie: envCookie, adminCsrf: envCsrf };
+  }
+  if (process.stdin.isTTY) {
+    return { adminCookie: '', adminCsrf: '' };
+  }
+  const chunks = [];
+  let total = 0;
+  const buf = Buffer.alloc(4096);
+  while (true) {
+    let bytesRead = 0;
+    try {
+      bytesRead = fs.readSync(0, buf, 0, buf.length, null);
+    } catch (err) {
+      if (err && err.code === 'EAGAIN') continue;
+      throw err;
+    }
+    if (bytesRead === 0) break;
+    total += bytesRead;
+    if (total > MAX_STDIN_BYTES) {
+      console.error('stdin payload exceeded maximum allowed size');
+      process.exit(2);
+    }
+    chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+  }
+  if (chunks.length === 0) {
+    return { adminCookie: '', adminCsrf: '' };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    console.error('Failed to parse credentials JSON from stdin');
+    process.exit(2);
+  }
+  return {
+    adminCookie: typeof parsed.admin_cookie === 'string' ? parsed.admin_cookie : '',
+    adminCsrf: typeof parsed.admin_csrf === 'string' ? parsed.admin_csrf : '',
+  };
+}
+
+let parsedServerUrl;
+try {
+  parsedServerUrl = new URL(serverUrl);
+} catch {
+  console.error('Invalid SERVER_URL');
+  process.exit(2);
+}
+if (
+  (parsedServerUrl.protocol !== 'http:' && parsedServerUrl.protocol !== 'https:') ||
+  !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(parsedServerUrl.hostname)
+) {
+  console.error('SERVER_URL must target an http(s) loopback host');
+  process.exit(2);
+}
+
+const { adminCookie, adminCsrf } = loadSecretsFromEnvOrStdin();
+
+if (!adminCookie || !adminCsrf) {
+  console.error('Missing required credentials via KB_ADMIN_COOKIE/KB_ADMIN_CSRF or stdin JSON');
+  process.exit(2);
 }
 
 fs.mkdirSync(outDir1, { recursive: true });
@@ -31,6 +103,7 @@ async function saveScreenshot(page, filename) {
 }
 
 async function run() {
+  const { chromium } = require(path.join(process.cwd(), 'kanban/web/node_modules/@playwright/test'));
   console.log(`Launching Chromium against live server: ${serverUrl}`);
   const browser = await chromium.launch({ headless: true });
 

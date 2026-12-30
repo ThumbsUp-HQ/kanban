@@ -13,11 +13,13 @@ import asyncio
 import base64
 import datetime
 import hashlib
+import hmac
 import ipaddress
 import json
 import logging
 import os
 import secrets
+import shutil
 import ssl
 import sys
 import tempfile
@@ -58,9 +60,87 @@ from kanban.auth.ldap.asn1_ber import (
 PORT_LDAP_TLS = 10636
 PORT_LDAP_PLAIN = 10389
 PORT_OIDC = 18081
+MAX_TOKEN_BODY_BYTES = 16 * 1024
+ALLOWED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 logger = logging.getLogger("slice1_companions")
 logging.basicConfig(level=logging.INFO)
+
+
+def _write_private_text_atomic(path: str, content: str, mode: int = 0o600) -> None:
+    """Atomically write a text file without following symlinks and with strict mode."""
+    if os.path.islink(path):
+        msg = f"refusing to overwrite symlink: {os.path.basename(path)}"
+        raise ValueError(msg)
+    parent = os.path.dirname(path)
+    fd, tmp_path = tempfile.mkstemp(dir=parent, prefix=f".{os.path.basename(path)}.")
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        if os.path.islink(path):
+            msg = f"refusing to replace symlink: {os.path.basename(path)}"
+            raise ValueError(msg)
+        os.replace(tmp_path, path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
+
+
+def _is_valid_loopback_redirect_uri(
+    redirect_uri: str,
+    allowed_redirect_uris: frozenset[str] | None = None,
+) -> bool:
+    """Validate OAuth redirect_uri against loopback allowlist (or exact allowlist)."""
+    if not redirect_uri or any(c in redirect_uri for c in ("\\", "\r", "\n", "\x00")):
+        return False
+    if allowed_redirect_uris is not None:
+        return redirect_uri in allowed_redirect_uris
+    try:
+        parts = urllib.parse.urlsplit(redirect_uri)
+        _ = parts.port
+    except ValueError:
+        return False
+    if parts.scheme not in {"http", "https"}:
+        return False
+    if parts.username is not None or parts.password is not None:
+        return False
+    if parts.fragment:
+        return False
+    return parts.hostname in ALLOWED_LOOPBACK_HOSTS
+
+
+def _append_query_params(uri: str, params: dict[str, str]) -> str:
+    """URL-encode and append query parameters without raw string interpolation."""
+    parts = urllib.parse.urlsplit(uri)
+    existing = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    merged = existing + list(params.items())
+    encoded_query = urllib.parse.urlencode(merged)
+    return urllib.parse.urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, encoded_query, "")
+    )
+
+
+def _extract_client_credentials(
+    headers: Any,
+    form: dict[str, str],
+) -> tuple[str | None, str | None]:
+    """Extract client_id and client_secret from HTTP Basic auth or form body."""
+    auth_header = headers.get("authorization", "")
+    if auth_header.startswith("Basic "):
+        encoded = auth_header[6:].strip()
+        try:
+            decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            return None, None
+        if ":" not in decoded:
+            return None, None
+        cid, csec = decoded.split(":", 1)
+        return urllib.parse.unquote(cid), urllib.parse.unquote(csec)
+    return form.get("client_id"), form.get("client_secret")
 
 
 @dataclass(frozen=True)
@@ -75,6 +155,7 @@ class CompanionCertificates:
     ca_file: str
     server_cert_file: str
     server_key_file: str
+    tmp_dir: str = ""
 
 
 def generate_workout_certificates() -> CompanionCertificates:
@@ -132,18 +213,16 @@ def generate_workout_certificates() -> CompanionCertificates:
     )
     spki_sha256 = hashlib.sha256(spki_der).hexdigest().lower()
 
-    # Write temporary PEM files
+    # Write temporary PEM files atomically in a mode-0700 directory.
     tmp_dir = tempfile.mkdtemp(prefix="kb_workout_certs_")
+    os.chmod(tmp_dir, 0o700)
     ca_path = os.path.join(tmp_dir, "ca.pem")
     cert_path = os.path.join(tmp_dir, "server.crt")
     key_path = os.path.join(tmp_dir, "server.key")
 
-    with open(ca_path, "w", encoding="ascii") as f:
-        f.write(ca_pem)
-    with open(cert_path, "w", encoding="ascii") as f:
-        f.write(srv_pem)
-    with open(key_path, "w", encoding="ascii") as f:
-        f.write(srv_key_pem)
+    _write_private_text_atomic(ca_path, ca_pem, mode=0o644)
+    _write_private_text_atomic(cert_path, srv_pem, mode=0o644)
+    _write_private_text_atomic(key_path, srv_key_pem, mode=0o600)
 
     return CompanionCertificates(
         ca_cert_pem=ca_pem,
@@ -154,6 +233,7 @@ def generate_workout_certificates() -> CompanionCertificates:
         ca_file=ca_path,
         server_cert_file=cert_path,
         server_key_file=key_path,
+        tmp_dir=tmp_dir,
     )
 
 
@@ -469,7 +549,13 @@ class LiveLdapCompanion:
 class LiveOidcCompanion:
     """Mock HTTPS OIDC IdP running on 127.0.0.1:18081."""
 
-    def __init__(self, certs: CompanionCertificates) -> None:
+    def __init__(
+        self,
+        certs: CompanionCertificates,
+        *,
+        allowed_redirect_uris: frozenset[str] | None = None,
+        admin_token: str | None = None,
+    ) -> None:
         self.certs = certs
         self.issuer = "https://127.0.0.1:18081"
         self.client_id = "kanban-test"
@@ -477,6 +563,8 @@ class LiveOidcCompanion:
         self.kid = "workout-oidc-key-1"
         self.email_verified = True
         self.issued_codes: dict[str, dict[str, Any]] = {}
+        self.allowed_redirect_uris = allowed_redirect_uris
+        self.admin_token = admin_token or secrets.token_urlsafe(32)
 
         # Generate RSA signing key for ID tokens
         self._rsa_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -543,34 +631,131 @@ class LiveOidcCompanion:
         @app.get("/oauth/authorize")
         async def authorize(request: Request) -> Response:
             params = dict(request.query_params)
-            code = f"code-{secrets.token_hex(8)}"
+            redirect_uri = params.get("redirect_uri", "")
+            if not _is_valid_loopback_redirect_uri(redirect_uri, self.allowed_redirect_uris):
+                return JSONResponse(
+                    {"error": "invalid_request", "error_description": "invalid redirect_uri"},
+                    status_code=400,
+                )
+            code_challenge = params.get("code_challenge", "")
+            code_challenge_method = params.get("code_challenge_method", "")
+            if not code_challenge or code_challenge_method != "S256":
+                return JSONResponse(
+                    {"error": "invalid_request", "error_description": "PKCE S256 required"},
+                    status_code=400,
+                )
+            state = params.get("state", "")
+            code = f"code-{secrets.token_hex(16)}"
             self.issued_codes[code] = {
                 "client_id": params.get("client_id", ""),
-                "redirect_uri": params.get("redirect_uri", ""),
-                "code_challenge": params.get("code_challenge", ""),
-                "code_challenge_method": params.get("code_challenge_method", ""),
-                "state": params.get("state", ""),
+                "redirect_uri": redirect_uri,
+                "code_challenge": code_challenge,
+                "code_challenge_method": code_challenge_method,
+                "state": state,
                 "nonce": params.get("nonce"),
             }
-            redirect_uri = params.get("redirect_uri", "")
-            state = params.get("state", "")
-            target = f"{redirect_uri}?code={code}&state={state}"
+            target = _append_query_params(redirect_uri, {"code": code, "state": state})
             return RedirectResponse(target, status_code=302)
 
         @app.post("/oauth/token")
         async def token_endpoint(request: Request) -> JSONResponse:
-            raw_body = (await request.body()).decode("utf-8", errors="replace")
-            form = dict(urllib.parse.parse_qsl(raw_body))
-            code = form.get("code")
-            code_verifier = form.get("code_verifier")
-            meta = self.issued_codes.get(str(code), {})
+            content_length_hdr = request.headers.get("content-length")
+            if content_length_hdr is not None:
+                try:
+                    declared_len = int(content_length_hdr)
+                except ValueError:
+                    return JSONResponse(
+                        {"error": "invalid_request", "error_description": "invalid content-length"},
+                        status_code=400,
+                    )
+                if declared_len < 0:
+                    return JSONResponse(
+                        {"error": "invalid_request", "error_description": "invalid content-length"},
+                        status_code=400,
+                    )
+                if declared_len > MAX_TOKEN_BODY_BYTES:
+                    return JSONResponse(
+                        {"error": "invalid_request", "error_description": "request body too large"},
+                        status_code=413,
+                    )
 
-            # Validate PKCE S256 if present
-            if meta.get("code_challenge"):
-                calc_challenge = hashlib.sha256(str(code_verifier).encode("ascii")).digest()
-                calc_b64 = base64.urlsafe_b64encode(calc_challenge).rstrip(b"=").decode("ascii")
-                if calc_b64 != meta.get("code_challenge"):
-                    return JSONResponse({"error": "invalid_grant", "error_description": "PKCE verification failed"}, status_code=400)
+            raw_bytes = await request.body()
+            if len(raw_bytes) > MAX_TOKEN_BODY_BYTES:
+                return JSONResponse(
+                    {"error": "invalid_request", "error_description": "request body too large"},
+                    status_code=413,
+                )
+            raw_body = raw_bytes.decode("utf-8", errors="replace")
+            form = dict(urllib.parse.parse_qsl(raw_body))
+
+            # Authenticate client via HTTP Basic or form body.
+            client_id, client_secret = _extract_client_credentials(request.headers, form)
+            if (
+                not client_id
+                or not client_secret
+                or not hmac.compare_digest(client_id, self.client_id)
+                or not hmac.compare_digest(client_secret, self.client_secret)
+            ):
+                return JSONResponse(
+                    {"error": "invalid_client", "error_description": "invalid client credentials"},
+                    status_code=401,
+                )
+
+            # Enforce single-use existing authorization code.
+            code = form.get("code")
+            if not code:
+                return JSONResponse(
+                    {"error": "invalid_grant", "error_description": "invalid authorization code"},
+                    status_code=400,
+                )
+            meta = self.issued_codes.pop(code, None)
+            if meta is None:
+                return JSONResponse(
+                    {"error": "invalid_grant", "error_description": "invalid authorization code"},
+                    status_code=400,
+                )
+
+            if not hmac.compare_digest(client_id, meta.get("client_id", "")):
+                return JSONResponse(
+                    {"error": "invalid_grant", "error_description": "client_id mismatch"},
+                    status_code=400,
+                )
+
+            redirect_uri = form.get("redirect_uri", "")
+            if not redirect_uri or not hmac.compare_digest(
+                redirect_uri, meta.get("redirect_uri", "")
+            ):
+                return JSONResponse(
+                    {"error": "invalid_grant", "error_description": "redirect_uri mismatch"},
+                    status_code=400,
+                )
+
+            # Mandatory PKCE S256 verification.
+            code_verifier = form.get("code_verifier", "")
+            expected_challenge = meta.get("code_challenge", "")
+            if (
+                meta.get("code_challenge_method") != "S256"
+                or not expected_challenge
+                or not code_verifier
+            ):
+                return JSONResponse(
+                    {"error": "invalid_grant", "error_description": "PKCE verification failed"},
+                    status_code=400,
+                )
+            try:
+                verifier_bytes = code_verifier.encode("ascii")
+            except UnicodeEncodeError:
+                return JSONResponse(
+                    {"error": "invalid_grant", "error_description": "PKCE verification failed"},
+                    status_code=400,
+                )
+            calc_challenge = hashlib.sha256(verifier_bytes).digest()
+            calc_b64 = base64.urlsafe_b64encode(calc_challenge).rstrip(b"=").decode("ascii")
+            if not hmac.compare_digest(calc_b64, expected_challenge):
+                return JSONResponse(
+                    {"error": "invalid_grant", "error_description": "PKCE verification failed"},
+                    status_code=400,
+                )
 
             # Issue ID token
             if self.email_verified:
@@ -602,8 +787,16 @@ class LiveOidcCompanion:
                 "name": "Amy Wong",
             })
 
-        @app.api_route("/set_verified", methods=["GET", "POST"])
-        async def set_verified(val: bool = True) -> JSONResponse:
+        @app.post("/set_verified")
+        async def set_verified(request: Request, val: bool = True) -> JSONResponse:
+            auth_header = request.headers.get("authorization", "")
+            provided = ""
+            if auth_header.startswith("Bearer "):
+                provided = auth_header[7:].strip()
+            elif request.headers.get("x-companion-admin-token"):
+                provided = request.headers["x-companion-admin-token"].strip()
+            if not provided or not hmac.compare_digest(provided, self.admin_token):
+                return JSONResponse({"error": "unauthorized"}, status_code=401)
             self.email_verified = val
             return JSONResponse({"email_verified": self.email_verified})
 
@@ -632,6 +825,9 @@ class LiveOidcCompanion:
             self._server.should_exit = True
             if self._task:
                 await self._task
+        cert_dir = self.certs.tmp_dir
+        if cert_dir and os.path.isdir(cert_dir):
+            shutil.rmtree(cert_dir, ignore_errors=True)
         logger.info("OIDC companion stopped")
 
 

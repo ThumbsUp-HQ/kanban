@@ -1,0 +1,2809 @@
+diff --git a/docker-compose.test.yml b/docker-compose.test.yml
+index a589f3489..eea3cacec 100644
+--- a/docker-compose.test.yml
++++ b/docker-compose.test.yml
+@@ -1,17 +1,48 @@
+-# Host-local Unix socket directory permissions:
+-# The container runs with listen_addresses="" and zero exposed TCP ports.
+-# Host authentication method "trust" is acceptable strictly because the sole
+-# access path is a host-local Unix domain socket directory (/tmp/kb-pgsock)
+-# created with mode 0700 owned by the invoking test user, and the database
+-# contains only disposable, ephemeral test data.
++# Hardened local hermetic test PostgreSQL service (KAN-982).
++# - Zero exposed TCP ports (listen_addresses="")
++# - Unix domain socket mounted at /run/kb-pgsock (avoids entrypoint chmod 03775
++#   on /var/run/postgresql) with unix_socket_permissions=0700
++# - Non-root UID/GID matched to invoking host user, zero Linux capabilities,
++#   no-new-privileges, bounded memory/pids/cpus
++# - Ephemeral CSPRNG password file + scram-sha-256 (host) + kernel-verified
++#   SO_PEERCRED peer usermap (local Unix socket) configured by scripts/testdb_up.sh
+ services:
+   pg-test:
+     image: pgvector/pgvector:pg16@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f
+-    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off",
+-              "-c", "full_page_writes=off", "-c", "max_connections=200",
+-              "-c", "listen_addresses=", "-c", "unix_socket_directories=/var/run/postgresql",
+-              "-c", "unix_socket_permissions=0777"]
+-    environment: { POSTGRES_USER: kanban_test, POSTGRES_DB: postgres, POSTGRES_HOST_AUTH_METHOD: trust }
+-    tmpfs: ["/var/lib/postgresql/data:rw,size=1g"]
+-    volumes: ["${KB_TEST_PGSOCKET_DIR:-/tmp/kb-pgsock}:/var/run/postgresql"]
+-    healthcheck: { test: ["CMD", "pg_isready", "-h", "/var/run/postgresql", "-U", "kanban_test"], interval: 1s, retries: 30 }
++    user: "${KB_TEST_PG_UID:-999}:${KB_TEST_PG_GID:-999}"
++    cap_drop: ["ALL"]
++    security_opt: ["no-new-privileges:true"]
++    mem_limit: "2g"
++    pids_limit: 256
++    cpus: "2.0"
++    command:
++      [
++        "postgres",
++        "-c", "fsync=off",
++        "-c", "synchronous_commit=off",
++        "-c", "full_page_writes=off",
++        "-c", "max_connections=200",
++        "-c", "listen_addresses=",
++        "-c", "unix_socket_directories=/var/run/postgresql,/run/kb-pgsock",
++        "-c", "unix_socket_permissions=0700",
++        "-c", "hba_file=/run/kb-pg-cfg/pg_hba.conf",
++        "-c", "ident_file=/run/kb-pg-cfg/pg_ident.conf",
++      ]
++    environment:
++      PGHOST: /run/kb-pgsock
++      POSTGRES_USER: kanban_test
++      POSTGRES_DB: postgres
++      POSTGRES_PASSWORD_FILE: /run/kb-pg-cfg/pg_pw
++      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
++      POSTGRES_INITDB_ARGS: "--auth-local=peer --auth-host=scram-sha-256"
++    tmpfs:
++      - "/var/lib/postgresql/data:rw,size=1g,uid=${KB_TEST_PG_UID:-999},gid=${KB_TEST_PG_GID:-999},mode=0700"
++    volumes:
++      - "${KB_TEST_PGSOCKET_DIR:-/tmp/kb-pgsock}:/run/kb-pgsock:rw"
++      - "${KB_TEST_PG_CFG_DIR:-/tmp/kb-pgcfg}/passwd:/etc/passwd:ro"
++      - "${KB_TEST_PG_CFG_DIR:-/tmp/kb-pgcfg}/group:/etc/group:ro"
++      - "${KB_TEST_PG_CFG_DIR:-/tmp/kb-pgcfg}:/run/kb-pg-cfg:ro"
++    healthcheck:
++      test: ["CMD", "pg_isready", "-h", "/run/kb-pgsock", "-U", "kanban_test"]
++      interval: 1s
++      retries: 30
+diff --git a/examples/sparkle/seed_rls_demo.sql b/examples/sparkle/seed_rls_demo.sql
+index dc938851e..bc53ac266 100644
+--- a/examples/sparkle/seed_rls_demo.sql
++++ b/examples/sparkle/seed_rls_demo.sql
+@@ -1,6 +1,7 @@
+ -- Copyright 2026 Kanban Platform Contributors
+ -- License: Apache-2.0
+--- Demo RLS Seed for Sparkle FIM manual CLI validation (KB-P5-10)
++-- LOCAL HERMETIC DEMO ONLY - DO NOT APPLY TO PRODUCTION OR STAGING DATABASES.
++-- Demo RLS Seed for Sparkle FIM manual CLI validation (KB-P5-10).
+ 
+ BEGIN;
+ 
+@@ -119,9 +120,30 @@ VALUES (
+ ON CONFLICT (object_id, chunk_index) DO UPDATE SET embedding = CAST('[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]' AS vector);
+ 
+ -- 7. Lookup Helper Functions and Grants for Non-Bypass CLI Resolution
++-- Verify app_rls_reader is strictly non-privileged and NOBYPASSRLS before granting
++-- membership to kanban_app (required for SET LOCAL ROLE app_rls_reader in Sparkle RAG).
++DO $$
++BEGIN
++    IF NOT EXISTS (
++        SELECT 1
++        FROM pg_catalog.pg_roles
++        WHERE rolname = 'app_rls_reader'
++          AND NOT rolsuper
++          AND NOT rolcreatedb
++          AND NOT rolcreaterole
++          AND NOT rolreplication
++          AND NOT rolbypassrls
++    ) THEN
++        RAISE EXCEPTION 'Unsafe app_rls_reader role attributes detected; refusing grant to kanban_app';
++    END IF;
++END
++$$;
+ GRANT app_rls_reader TO kanban_app;
+ 
+-CREATE OR REPLACE FUNCTION lookup_principal_by_handle(p_handle text)
++-- Remove legacy cross-workspace 1-argument signature if present.
++DROP FUNCTION IF EXISTS public.lookup_principal_by_handle(text);
++
++CREATE OR REPLACE FUNCTION public.lookup_principal_by_handle(p_workspace_id uuid, p_handle text)
+ RETURNS TABLE (id uuid, workspace_id uuid, display_name text)
+ LANGUAGE sql
+ STABLE
+@@ -129,16 +151,23 @@ SECURITY DEFINER
+ SET search_path = pg_catalog, public
+ AS $$
+     SELECT u.id, u.workspace_id, p.display_name
+-    FROM users u
+-    JOIN principals p ON u.id = p.id
+-    WHERE lower(replace(p.display_name, ' ', '')) = lower(ltrim(p_handle, '@'))
+-       OR lower(p.display_name) = lower(ltrim(p_handle, '@'))
+-       OR lower(u.email) = lower(ltrim(p_handle, '@'))
++    FROM public.users u
++    JOIN public.principals p ON u.id = p.id
++    WHERE p_workspace_id IS NOT NULL
++      AND u.workspace_id = p_workspace_id
++      AND p.workspace_id = p_workspace_id
++      AND (
++          lower(replace(p.display_name, ' ', '')) = lower(ltrim(p_handle, '@'))
++          OR lower(p.display_name) = lower(ltrim(p_handle, '@'))
++          OR lower(u.email) = lower(ltrim(p_handle, '@'))
++      )
+     LIMIT 1;
+ $$;
+-GRANT EXECUTE ON FUNCTION lookup_principal_by_handle(text) TO kanban_app;
++ALTER FUNCTION public.lookup_principal_by_handle(uuid, text) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.lookup_principal_by_handle(uuid, text) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION public.lookup_principal_by_handle(uuid, text) TO kanban_app;
+ 
+-CREATE OR REPLACE FUNCTION lookup_project_by_identifier(p_workspace_id uuid, p_ident text)
++CREATE OR REPLACE FUNCTION public.lookup_project_by_identifier(p_workspace_id uuid, p_ident text)
+ RETURNS TABLE (id uuid, workspace_id uuid, identifier text, name text)
+ LANGUAGE sql
+ STABLE
+@@ -146,12 +175,15 @@ SECURITY DEFINER
+ SET search_path = pg_catalog, public
+ AS $$
+     SELECT id, workspace_id, identifier, name
+-    FROM projects
+-    WHERE (workspace_id = p_workspace_id OR p_workspace_id IS NULL)
++    FROM public.projects
++    WHERE p_workspace_id IS NOT NULL
++      AND workspace_id = p_workspace_id
+       AND (upper(identifier) = upper(p_ident) OR id::text = p_ident)
+     LIMIT 1;
+ $$;
+-GRANT EXECUTE ON FUNCTION lookup_project_by_identifier(uuid, text) TO kanban_app;
++ALTER FUNCTION public.lookup_project_by_identifier(uuid, text) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.lookup_project_by_identifier(uuid, text) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION public.lookup_project_by_identifier(uuid, text) TO kanban_app;
+ 
+ -- 8. Refresh Materialized Effective Resource Access
+ SELECT rebuild_effective_access_for_workspace('00000000-0000-0000-0000-000000000001');
+diff --git a/scripts/capture_kan413_screenshots.mjs b/scripts/capture_kan413_screenshots.mjs
+index 8a07d6519..bff6799a5 100644
+--- a/scripts/capture_kan413_screenshots.mjs
++++ b/scripts/capture_kan413_screenshots.mjs
+@@ -10,13 +10,85 @@ import path from 'node:path';
+ import { createRequire } from 'node:module';
+ 
+ const require = createRequire(import.meta.url);
+-const { chromium } = require(path.join(process.cwd(), 'kanban/web/node_modules/@playwright/test'));
+ 
+-const [,, serverUrl, adminCookie, adminCsrf, outDir1, outDir2] = process.argv;
++const rawArgs = process.argv.slice(2);
++const FORBIDDEN_ARGV_PATTERN = /(^--?(cookie|csrf)|kb_session=|kb_csrf=)/i;
+ 
+-if (!serverUrl || !adminCookie || !adminCsrf || !outDir1 || !outDir2) {
+-  console.error('Usage: node capture_kan413_screenshots.mjs <SERVER_URL> <COOKIE> <CSRF> <OUT_DIR1> <OUT_DIR2>');
+-  process.exit(1);
++if (rawArgs.length !== 3 || rawArgs.some((arg) => FORBIDDEN_ARGV_PATTERN.test(arg))) {
++  console.error(
++    'Usage: node capture_kan413_screenshots.mjs <SERVER_URL> <OUT_DIR1> <OUT_DIR2>\n' +
++      'Refusing secrets in argv; pass KB_ADMIN_COOKIE/KB_ADMIN_CSRF env vars or JSON on stdin.'
++  );
++  process.exit(2);
++}
++
++const [serverUrl, outDir1, outDir2] = rawArgs;
++const MAX_STDIN_BYTES = 64 * 1024;
++
++function loadSecretsFromEnvOrStdin() {
++  const envCookie = process.env.KB_ADMIN_COOKIE || '';
++  const envCsrf = process.env.KB_ADMIN_CSRF || '';
++  if (envCookie && envCsrf) {
++    return { adminCookie: envCookie, adminCsrf: envCsrf };
++  }
++  if (process.stdin.isTTY) {
++    return { adminCookie: '', adminCsrf: '' };
++  }
++  const chunks = [];
++  let total = 0;
++  const buf = Buffer.alloc(4096);
++  while (true) {
++    let bytesRead = 0;
++    try {
++      bytesRead = fs.readSync(0, buf, 0, buf.length, null);
++    } catch (err) {
++      if (err && err.code === 'EAGAIN') continue;
++      throw err;
++    }
++    if (bytesRead === 0) break;
++    total += bytesRead;
++    if (total > MAX_STDIN_BYTES) {
++      console.error('stdin payload exceeded maximum allowed size');
++      process.exit(2);
++    }
++    chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
++  }
++  if (chunks.length === 0) {
++    return { adminCookie: '', adminCsrf: '' };
++  }
++  let parsed;
++  try {
++    parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
++  } catch {
++    console.error('Failed to parse credentials JSON from stdin');
++    process.exit(2);
++  }
++  return {
++    adminCookie: typeof parsed.admin_cookie === 'string' ? parsed.admin_cookie : '',
++    adminCsrf: typeof parsed.admin_csrf === 'string' ? parsed.admin_csrf : '',
++  };
++}
++
++let parsedServerUrl;
++try {
++  parsedServerUrl = new URL(serverUrl);
++} catch {
++  console.error('Invalid SERVER_URL');
++  process.exit(2);
++}
++if (
++  (parsedServerUrl.protocol !== 'http:' && parsedServerUrl.protocol !== 'https:') ||
++  !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(parsedServerUrl.hostname)
++) {
++  console.error('SERVER_URL must target an http(s) loopback host');
++  process.exit(2);
++}
++
++const { adminCookie, adminCsrf } = loadSecretsFromEnvOrStdin();
++
++if (!adminCookie || !adminCsrf) {
++  console.error('Missing required credentials via KB_ADMIN_COOKIE/KB_ADMIN_CSRF or stdin JSON');
++  process.exit(2);
+ }
+ 
+ fs.mkdirSync(outDir1, { recursive: true });
+@@ -31,6 +103,7 @@ async function saveScreenshot(page, filename) {
+ }
+ 
+ async function run() {
++  const { chromium } = require(path.join(process.cwd(), 'kanban/web/node_modules/@playwright/test'));
+   console.log(`Launching Chromium against live server: ${serverUrl}`);
+   const browser = await chromium.launch({ headless: true });
+ 
+diff --git a/scripts/kan413_workout_runner.py b/scripts/kan413_workout_runner.py
+index ca0fba0f9..edcd9ecd8 100644
+--- a/scripts/kan413_workout_runner.py
++++ b/scripts/kan413_workout_runner.py
+@@ -10,9 +10,11 @@ from __future__ import annotations
+ 
+ import asyncio
+ import base64
++import io
+ import json
+ import os
+ import re
++import secrets
+ import shutil
+ import signal
+ import socket
+@@ -33,11 +35,66 @@ from sqlalchemy import select, text
+ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+ from sqlalchemy.orm import sessionmaker
+ 
+-# Setup test environment variables
+-os.environ["KANBAN_MASTER_KEK"] = base64.urlsafe_b64encode(b"m" * 32).decode()
+-os.environ["KANBAN_AUTH_PEPPER"] = base64.urlsafe_b64encode(b"p" * 32).decode()
+-os.environ["KANBAN_SESSION_HMAC_KEY"] = base64.urlsafe_b64encode(b"s" * 32).decode()
+-os.environ["KB_TEST_PGHOST"] = "/tmp/kb-pgsock-kan413"
++# Setup test environment variables with CSPRNG ephemeral keys (KAN-982).
++os.environ.setdefault("KANBAN_MASTER_KEK", base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii"))
++os.environ.setdefault("KANBAN_AUTH_PEPPER", base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii"))
++os.environ.setdefault("KANBAN_SESSION_HMAC_KEY", base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii"))
++
++
++def create_private_temp_dir(prefix: str) -> Path:
++    """Create a mode-0700 temporary directory and verify ownership."""
++    path = Path(tempfile.mkdtemp(prefix=prefix))
++    os.chmod(path, 0o700)
++    return path
++
++
++def open_private_log_file(log_path: Path) -> io.TextIOWrapper:
++    """Create a mode-0600 log file safely without following symlinks."""
++    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
++    fd = os.open(str(log_path), flags, 0o600)
++    return os.fdopen(fd, "w", encoding="utf-8")
++
++
++def terminate_process(proc: subprocess.Popen[Any] | None, timeout: float = 5.0) -> None:
++    """Terminate a child process cleanly with kill() fallback on TimeoutExpired."""
++    if proc is None:
++        return
++    try:
++        proc.terminate()
++        proc.wait(timeout=timeout)
++    except subprocess.TimeoutExpired:
++        proc.kill()
++        proc.wait(timeout=timeout)
++
++
++def build_screenshot_command(
++    server_url: str,
++    out_dir_1: str,
++    out_dir_2: str,
++) -> list[str]:
++    """Build screenshot capture command without passing secrets in argv."""
++    return [
++        "node",
++        "scripts/capture_kan413_screenshots.mjs",
++        server_url,
++        out_dir_1,
++        out_dir_2,
++    ]
++
++
++def build_screenshot_stdin_payload(admin_cookie: str, admin_csrf: str) -> str:
++    """Serialize screenshot capture credentials for stdin JSON transport."""
++    return json.dumps({"admin_cookie": admin_cookie, "admin_csrf": admin_csrf})
++
++
++def resolve_pg_socket_dir() -> tuple[str, Path | None]:
++    """Return configured KB_TEST_PGHOST or create a fresh 0o700 temp socket dir."""
++    configured = os.environ.get("KB_TEST_PGHOST")
++    if configured:
++        return configured, None
++    created = create_private_temp_dir("kb-pgsock-kan413-")
++    os.environ["KB_TEST_PGHOST"] = str(created)
++    return str(created), created
+ 
+ from database.models.ai import AIProviderConfig, AITokenLedger
+ from database.models.principals import RoleBinding
+@@ -68,7 +125,7 @@ SERVER_PORT = 18413
+ COMPANION_PORT = 11435
+ SERVER_URL = f"http://127.0.0.1:{SERVER_PORT}"
+ COMPANION_URL = f"http://127.0.0.1:{COMPANION_PORT}"
+-PG_SOCKET = "/tmp/kb-pgsock-kan413"
++PG_SOCKET = os.environ.get("KB_TEST_PGHOST", "")
+ DB_NAME = "kanban_test"
+ 
+ workout_evidence: dict[str, Any] = {}
+@@ -166,102 +223,113 @@ async def setup_database() -> dict[str, Any]:
+     }
+ 
+ async def run_workouts() -> None:
+-    db_ctx = await setup_database()
+-    ws_id = str(db_ctx["workspace_id"])
+-    admin_cookie = db_ctx["admin_cookie"]
+-    admin_csrf = db_ctx["admin_csrf"]
+-    proj_cookie = db_ctx["proj_cookie"]
+-    proj_csrf = db_ctx["proj_csrf"]
+-
+-    # Start companion server
+-    log_section("Starting AI Companion on 127.0.0.1:11435")
+-    companion_proc = subprocess.Popen(
+-        [sys.executable, "scripts/kan413_ai_companion.py", str(COMPANION_PORT)],
+-        stdout=subprocess.PIPE,
+-        stderr=subprocess.PIPE,
+-    )
+-    time.sleep(1)
+-
+-    # Start Uvicorn Kanban server
+-    log_section("Starting Local Kanban Server on 127.0.0.1:18413")
+-    server_env = os.environ.copy()
+-    server_env["KB_DEPLOYMENT_MODE"] = "standalone"
+-    server_env["KB_PUBLIC_BASE_URL"] = SERVER_URL
+-    server_env["KB_BLOCK_CLEARTEXT_HTTP"] = "false"
+-    server_env["KB_WEB_DIST"] = "kanban/web/dist"
+-    server_env["KB_DATABASE_URL"] = f"postgresql+asyncpg://kanban_app@/{DB_NAME}?host={PG_SOCKET}"
+-    server_env["PYTHONPATH"] = "."
+-
+-    server_log = open("/tmp/kan413_server.log", "w")
+-    server_proc = subprocess.Popen(
+-        [
+-            sys.executable,
+-            "-m",
+-            "uvicorn",
+-            "scripts.kan413_app:create_app",
+-            "--factory",
+-            "--host",
+-            "127.0.0.1",
+-            "--port",
+-            str(SERVER_PORT),
+-            "--log-level",
+-            "info",
+-        ],
+-        env=server_env,
+-        stdout=server_log,
+-        stderr=subprocess.STDOUT,
+-    )
+-
+-    workout_transcript_lines: list[str] = []
+-
+-    def make_logging_client(
+-        base_url: str, cookies: dict[str, str], headers: dict[str, str], label: str = "Client"
+-    ) -> httpx.Client:
+-        def on_response(response: httpx.Response) -> None:
+-            try:
+-                response.read()
+-                req = response.request
+-                req_body = req.content.decode("utf-8", errors="replace") if req.content else ""
+-                resp_body = response.text
+-                query_str = req.url.query.decode("utf-8") if isinstance(req.url.query, bytes) else (str(req.url.query) if req.url.query else "")
+-                workout_transcript_lines.append(f"[{label}] >>> {req.method} {req.url.path}{('?' + query_str) if query_str else ''}")
+-                if req_body:
+-                    workout_transcript_lines.append(f"Request Body: {req_body}")
+-                workout_transcript_lines.append(f"[{label}] <<< HTTP {response.status_code}")
+-                if resp_body:
+-                    workout_transcript_lines.append(f"Response Body: {resp_body[:1000]}")
+-                workout_transcript_lines.append("-" * 50)
+-            except Exception as e:
+-                workout_transcript_lines.append(f"[{label}] (logging exception: {e})")
+-
+-        return httpx.Client(
+-            base_url=base_url,
+-            cookies=cookies,
+-            headers=headers,
+-            timeout=15.0,
+-            event_hooks={"response": [on_response]},
+-        )
+-
+-    # Wait for server ready
+-    client = make_logging_client(
+-        base_url=SERVER_URL,
+-        cookies={"kb_session": admin_cookie, "kb_csrf": admin_csrf},
+-        headers={"X-CSRF-Token": admin_csrf},
+-        label="ServerAdmin",
+-    )
+-
+-    for _ in range(30):
+-        try:
+-            r = client.get("/api/v1/auth/session")
+-            if r.status_code == 200:
+-                print("Kanban server is UP and responding (200 OK)!")
+-                break
+-        except Exception:
+-            time.sleep(0.5)
+-    else:
+-        raise RuntimeError("Kanban server failed to start within 15 seconds")
++    global PG_SOCKET
++    PG_SOCKET, owned_pg_socket_dir = resolve_pg_socket_dir()
++    db_ctx: dict[str, Any] = {}
++    companion_proc: subprocess.Popen[Any] | None = None
++    server_proc: subprocess.Popen[Any] | None = None
++    server_log: io.TextIOWrapper | None = None
++    log_dir: Path | None = None
++    client: httpx.Client | None = None
++    state_dir: Path | None = None
++    replay_state_dir: Path | None = None
+ 
+     try:
++        db_ctx = await setup_database()
++        ws_id = str(db_ctx["workspace_id"])
++        admin_cookie = db_ctx["admin_cookie"]
++        admin_csrf = db_ctx["admin_csrf"]
++        proj_cookie = db_ctx["proj_cookie"]
++        proj_csrf = db_ctx["proj_csrf"]
++
++        # Start companion server
++        log_section("Starting AI Companion on 127.0.0.1:11435")
++        companion_proc = subprocess.Popen(
++            [sys.executable, "scripts/kan413_ai_companion.py", str(COMPANION_PORT)],
++            stdout=subprocess.PIPE,
++            stderr=subprocess.PIPE,
++        )
++        time.sleep(1)
++
++        # Start Uvicorn Kanban server
++        log_section("Starting Local Kanban Server on 127.0.0.1:18413")
++        server_env = os.environ.copy()
++        server_env["KB_DEPLOYMENT_MODE"] = "standalone"
++        server_env["KB_PUBLIC_BASE_URL"] = SERVER_URL
++        server_env["KB_BLOCK_CLEARTEXT_HTTP"] = "false"
++        server_env["KB_WEB_DIST"] = "kanban/web/dist"
++        server_env["KB_DATABASE_URL"] = f"postgresql+asyncpg://kanban_app@/{DB_NAME}?host={PG_SOCKET}"
++        server_env["PYTHONPATH"] = "."
++
++        log_dir = create_private_temp_dir("kan413-logs-")
++        server_log = open_private_log_file(log_dir / "server.log")
++        server_proc = subprocess.Popen(
++            [
++                sys.executable,
++                "-m",
++                "uvicorn",
++                "scripts.kan413_app:create_app",
++                "--factory",
++                "--host",
++                "127.0.0.1",
++                "--port",
++                str(SERVER_PORT),
++                "--log-level",
++                "info",
++            ],
++            env=server_env,
++            stdout=server_log,
++            stderr=subprocess.STDOUT,
++        )
++
++        workout_transcript_lines: list[str] = []
++
++        def make_logging_client(
++            base_url: str, cookies: dict[str, str], headers: dict[str, str], label: str = "Client"
++        ) -> httpx.Client:
++            def on_response(response: httpx.Response) -> None:
++                try:
++                    response.read()
++                    req = response.request
++                    req_body = req.content.decode("utf-8", errors="replace") if req.content else ""
++                    resp_body = response.text
++                    query_str = req.url.query.decode("utf-8") if isinstance(req.url.query, bytes) else (str(req.url.query) if req.url.query else "")
++                    workout_transcript_lines.append(f"[{label}] >>> {req.method} {req.url.path}{('?' + query_str) if query_str else ''}")
++                    if req_body:
++                        workout_transcript_lines.append(f"Request Body: {req_body}")
++                    workout_transcript_lines.append(f"[{label}] <<< HTTP {response.status_code}")
++                    if resp_body:
++                        workout_transcript_lines.append(f"Response Body: {resp_body[:1000]}")
++                    workout_transcript_lines.append("-" * 50)
++                except Exception as e:
++                    workout_transcript_lines.append(f"[{label}] (logging exception: {e})")
++
++            return httpx.Client(
++                base_url=base_url,
++                cookies=cookies,
++                headers=headers,
++                timeout=15.0,
++                event_hooks={"response": [on_response]},
++            )
++
++        # Wait for server ready
++        client = make_logging_client(
++            base_url=SERVER_URL,
++            cookies={"kb_session": admin_cookie, "kb_csrf": admin_csrf},
++            headers={"X-CSRF-Token": admin_csrf},
++            label="ServerAdmin",
++        )
++
++        for _ in range(30):
++            try:
++                r = client.get("/api/v1/auth/session")
++                if r.status_code == 200:
++                    print("Kanban server is UP and responding (200 OK)!")
++                    break
++            except Exception:
++                time.sleep(0.5)
++        else:
++            raise RuntimeError("Kanban server failed to start within 15 seconds")
+         # =========================================================================
+         # WORKOUT 1: Provider Creation, Probe, Connection Check & Failover Reorder
+         # =========================================================================
+@@ -933,25 +1001,25 @@ async def run_workouts() -> None:
+         out_dir_1 = str(Path("docs/workouts/slice-2-ai-agents-runners/screenshots").resolve())
+         out_dir_2 = str(Path("docs/qa/KAN-413/screenshots").resolve())
+ 
+-        screenshot_cmd = [
+-            "node",
+-            "scripts/capture_kan413_screenshots.mjs",
+-            SERVER_URL,
+-            admin_cookie,
+-            admin_csrf,
+-            out_dir_1,
+-            out_dir_2,
+-        ]
+-        sc_res = subprocess.run(screenshot_cmd, check=False)
++        screenshot_cmd = build_screenshot_command(SERVER_URL, out_dir_1, out_dir_2)
++        sc_res = subprocess.run(
++            screenshot_cmd,
++            input=build_screenshot_stdin_payload(admin_cookie, admin_csrf),
++            text=True,
++            check=False,
++        )
+         assert sc_res.returncode == 0, f"Screenshot capture failed with code {sc_res.returncode}"
+ 
+     finally:
+-        client.close()
+-        # Shutdown server & companion
+-        server_proc.terminate()
+-        companion_proc.terminate()
+-        server_proc.wait(timeout=5)
+-        companion_proc.wait(timeout=5)
++        if client is not None:
++            client.close()
++        terminate_process(server_proc, timeout=5.0)
++        terminate_process(companion_proc, timeout=5.0)
++        if server_log is not None:
++            server_log.close()
++        for d in (state_dir, replay_state_dir, log_dir, owned_pg_socket_dir):
++            if d is not None:
++                shutil.rmtree(d, ignore_errors=True)
+         if "engine" in db_ctx:
+             await db_ctx["engine"].dispose()
+ 
+diff --git a/scripts/oidc_jwks_companion.py b/scripts/oidc_jwks_companion.py
+index fba2aa9d0..a367358b7 100644
+--- a/scripts/oidc_jwks_companion.py
++++ b/scripts/oidc_jwks_companion.py
+@@ -6,9 +6,14 @@ from __future__ import annotations
+ 
+ import base64
+ import datetime
++import hmac
++import ipaddress
+ import json
++import os
++import secrets
++import shutil
+ import ssl
+-import sys
++import tempfile
+ import threading
+ import time
+ from http import HTTPStatus
+@@ -16,24 +21,67 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
+ from pathlib import Path
+ from typing import Any
+ 
++import joserfc.jwk
++import joserfc.jwt
+ from cryptography import x509
+ from cryptography.hazmat.primitives import hashes, serialization
+ from cryptography.hazmat.primitives.asymmetric import rsa
+ from cryptography.x509.oid import NameOID
+-import joserfc.jwk
+-import joserfc.jwt
+ 
+ COMPANION_PORT = 18083
+ COMPANION_HOST = "127.0.0.1"
+ ISSUER_URL = f"https://{COMPANION_HOST}:{COMPANION_PORT}"
+ KEY_ID = "companion-key-1"
+ 
++MAX_MINT_BODY_BYTES = 16 * 1024
++MAX_TTL_SECONDS = 86_400
++MAX_CLAIM_STR_LEN = 512
++
++ALLOWED_MINT_KEYS = frozenset({"sub", "aud", "iss", "ttl_seconds", "exp_in", "extra_claims"})
++RESERVED_JWT_CLAIMS = frozenset({"iss", "sub", "aud", "exp", "nbf", "iat", "jti"})
++
++
++def _ensure_private_dir(path: Path) -> Path:
++    """Create or validate a non-symlink directory with mode 0o700."""
++    if path.is_symlink():
++        msg = "certificate directory must not be a symlink"
++        raise ValueError(msg)
++    if not path.exists():
++        path.mkdir(parents=True, mode=0o700)
++    if not path.is_dir():
++        msg = "certificate path is not a directory"
++        raise ValueError(msg)
++    os.chmod(path, 0o700)
++    return path
++
++
++def _write_file_atomic(path: Path, data: bytes, mode: int) -> None:
++    """Atomically write a file without following symlinks and with strict permissions."""
++    if path.is_symlink():
++        msg = f"refusing to overwrite symlink: {path.name}"
++        raise ValueError(msg)
++    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.")
++    tmp_path = Path(tmp_name)
++    try:
++        os.fchmod(fd, mode)
++        with os.fdopen(fd, "wb") as handle:
++            handle.write(data)
++            handle.flush()
++            os.fsync(handle.fileno())
++        if path.is_symlink():
++            msg = f"refusing to replace symlink: {path.name}"
++            raise ValueError(msg)
++        os.replace(tmp_path, path)
++    except Exception:
++        tmp_path.unlink(missing_ok=True)
++        raise
++
+ 
+ def generate_ca_and_server_certs(
+     out_dir: Path,
+ ) -> tuple[Path, Path, Path]:
+     """Generate self-signed CA and server certificates for 127.0.0.1."""
+-    out_dir.mkdir(parents=True, exist_ok=True)
++    _ensure_private_dir(out_dir)
+     ca_key_path = out_dir / "ca.key"
+     ca_crt_path = out_dir / "ca.crt"
+     server_key_path = out_dir / "server.key"
+@@ -41,11 +89,13 @@ def generate_ca_and_server_certs(
+ 
+     # 1. Generate CA
+     ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+-    ca_name = x509.Name([
+-        x509.NameAttribute(NameOID.COMMON_NAME, "Kanban Workout Test CA"),
+-        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Kanban Platform Test"),
+-    ])
+-    now = datetime.datetime.now(datetime.timezone.utc)
++    ca_name = x509.Name(
++        [
++            x509.NameAttribute(NameOID.COMMON_NAME, "Kanban Workout Test CA"),
++            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Kanban Platform Test"),
++        ]
++    )
++    now = datetime.datetime.now(datetime.UTC)
+     ca_cert = (
+         x509.CertificateBuilder()
+         .subject_name(ca_name)
+@@ -58,20 +108,24 @@ def generate_ca_and_server_certs(
+         .sign(ca_key, hashes.SHA256())
+     )
+ 
+-    ca_key_path.write_bytes(
++    _write_file_atomic(
++        ca_key_path,
+         ca_key.private_bytes(
+             encoding=serialization.Encoding.PEM,
+             format=serialization.PrivateFormat.TraditionalOpenSSL,
+             encryption_algorithm=serialization.NoEncryption(),
+-        )
++        ),
++        mode=0o600,
+     )
+-    ca_crt_path.write_bytes(ca_cert.public_bytes(serialization.Encoding.PEM))
++    _write_file_atomic(ca_crt_path, ca_cert.public_bytes(serialization.Encoding.PEM), mode=0o644)
+ 
+     # 2. Generate Server Certificate
+     server_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+-    server_name = x509.Name([
+-        x509.NameAttribute(NameOID.COMMON_NAME, COMPANION_HOST),
+-    ])
++    server_name = x509.Name(
++        [
++            x509.NameAttribute(NameOID.COMMON_NAME, COMPANION_HOST),
++        ]
++    )
+     server_cert = (
+         x509.CertificateBuilder()
+         .subject_name(server_name)
+@@ -81,31 +135,89 @@ def generate_ca_and_server_certs(
+         .not_valid_before(now - datetime.timedelta(days=1))
+         .not_valid_after(now + datetime.timedelta(days=30))
+         .add_extension(
+-            x509.SubjectAlternativeName([
+-                x509.IPAddress(ipaddress_ip := __import__("ipaddress").ip_address(COMPANION_HOST)),
+-                x509.DNSName("localhost"),
+-            ]),
++            x509.SubjectAlternativeName(
++                [
++                    x509.IPAddress(ipaddress.ip_address(COMPANION_HOST)),
++                    x509.DNSName("localhost"),
++                ]
++            ),
+             critical=False,
+         )
+         .sign(ca_key, hashes.SHA256())
+     )
+ 
+-    server_key_path.write_bytes(
++    _write_file_atomic(
++        server_key_path,
+         server_key.private_bytes(
+             encoding=serialization.Encoding.PEM,
+             format=serialization.PrivateFormat.TraditionalOpenSSL,
+             encryption_algorithm=serialization.NoEncryption(),
+-        )
++        ),
++        mode=0o600,
++    )
++    _write_file_atomic(
++        server_crt_path,
++        server_cert.public_bytes(serialization.Encoding.PEM),
++        mode=0o644,
+     )
+-    server_crt_path.write_bytes(server_cert.public_bytes(serialization.Encoding.PEM))
+ 
+     return ca_crt_path, server_key_path, server_crt_path
+ 
+ 
++def _validate_mint_payload(payload: Any) -> dict[str, Any]:
++    """Validate and allowlist kwargs for POST /mint-token."""
++    if not isinstance(payload, dict):
++        msg = "invalid payload"
++        raise ValueError(msg)
++
++    unknown = set(payload.keys()) - ALLOWED_MINT_KEYS
++    if unknown:
++        msg = "disallowed request fields"
++        raise ValueError(msg)
++
++    kwargs: dict[str, Any] = {}
++    for key in ("sub", "aud", "iss"):
++        if key in payload:
++            val = payload[key]
++            if not isinstance(val, str) or not val or len(val) > MAX_CLAIM_STR_LEN:
++                msg = "invalid claim value"
++                raise ValueError(msg)
++            kwargs[key] = val
++
++    if "ttl_seconds" in payload and "exp_in" in payload:
++        msg = "conflicting ttl fields"
++        raise ValueError(msg)
++    raw_ttl = payload.get("ttl_seconds", payload.get("exp_in"))
++    if raw_ttl is not None:
++        if isinstance(raw_ttl, bool) or not isinstance(raw_ttl, int):
++            msg = "invalid ttl"
++            raise ValueError(msg)
++        if raw_ttl < 1 or raw_ttl > MAX_TTL_SECONDS:
++            msg = "ttl out of bounds"
++            raise ValueError(msg)
++        kwargs["ttl_seconds"] = raw_ttl
++
++    if "extra_claims" in payload:
++        extra = payload["extra_claims"]
++        if extra is not None:
++            if not isinstance(extra, dict):
++                msg = "invalid extra_claims"
++                raise ValueError(msg)
++            if set(extra.keys()) & RESERVED_JWT_CLAIMS:
++                msg = "reserved claim override forbidden"
++                raise ValueError(msg)
++            kwargs["extra_claims"] = extra
++
++    return kwargs
++
++
+ class OidcCompanionState:
+-    def __init__(self, cert_dir: Path) -> None:
++    def __init__(self, cert_dir: Path, *, mint_auth_token: str | None = None) -> None:
+         self.cert_dir = cert_dir
+-        self.ca_crt_path, self.server_key_path, self.server_crt_path = generate_ca_and_server_certs(cert_dir)
++        self.mint_auth_token = mint_auth_token or secrets.token_urlsafe(32)
++        self.ca_crt_path, self.server_key_path, self.server_crt_path = generate_ca_and_server_certs(
++            cert_dir
++        )
+         self.signing_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+         self.jwk_dict = self._build_jwk()
+         self.jwks_dict = {"keys": [self.jwk_dict]}
+@@ -127,6 +239,17 @@ class OidcCompanionState:
+             "e": b64url(e_bytes),
+         }
+ 
++    def verify_mint_auth(self, auth_header: str | None, token_header: str | None) -> bool:
++        """Verify bearer or X-Mint-Token header in constant time."""
++        provided = ""
++        if auth_header and auth_header.startswith("Bearer "):
++            provided = auth_header[7:].strip()
++        elif token_header:
++            provided = token_header.strip()
++        if not provided:
++            return False
++        return hmac.compare_digest(provided, self.mint_auth_token)
++
+     def mint_jwt(
+         self,
+         sub: str = "repo:ThumbsUp-HQ/kanban:ref:refs/heads/main",
+@@ -135,8 +258,11 @@ class OidcCompanionState:
+         ttl_seconds: int = 300,
+         extra_claims: dict[str, Any] | None = None,
+     ) -> str:
++        if isinstance(ttl_seconds, bool) or not (1 <= ttl_seconds <= MAX_TTL_SECONDS):
++            msg = "ttl_seconds out of bounds"
++            raise ValueError(msg)
+         now = int(time.time())
+-        claims = {
++        claims: dict[str, Any] = {
+             "iss": iss,
+             "sub": sub,
+             "aud": aud,
+@@ -146,6 +272,9 @@ class OidcCompanionState:
+             "jti": f"workload-jti-{time.time_ns()}",
+         }
+         if extra_claims:
++            if set(extra_claims.keys()) & RESERVED_JWT_CLAIMS:
++                msg = "reserved claim override forbidden"
++                raise ValueError(msg)
+             claims.update(extra_claims)
+ 
+         priv_pem = self.signing_key.private_bytes(
+@@ -164,11 +293,18 @@ class OidcHandler(BaseHTTPRequestHandler):
+     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+         pass
+ 
++    def _send_json(self, status: HTTPStatus, payload: dict[str, Any]) -> None:
++        body = json.dumps(payload).encode("utf-8")
++        self.send_response(status)
++        self.send_header("Content-Type", "application/json")
++        self.send_header("Content-Length", str(len(body)))
++        self.end_headers()
++        self.wfile.write(body)
++
+     def do_GET(self) -> None:  # noqa: N802
+         state = _GLOBAL_STATE
+         if not state:
+-            self.send_response(HTTPStatus.INTERNAL_SERVER_ERROR)
+-            self.end_headers()
++            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "server_unavailable"})
+             return
+ 
+         path = self.path.split("?")[0]
+@@ -180,70 +316,81 @@ class OidcHandler(BaseHTTPRequestHandler):
+                 "jwks_uri": f"{ISSUER_URL}/.well-known/jwks.json",
+                 "id_token_signing_alg_values_supported": ["RS256"],
+             }
+-            body = json.dumps(doc).encode("utf-8")
+-            self.send_response(HTTPStatus.OK)
+-            self.send_header("Content-Type", "application/json")
+-            self.send_header("Content-Length", str(len(body)))
+-            self.end_headers()
+-            self.wfile.write(body)
++            self._send_json(HTTPStatus.OK, doc)
+             return
+ 
+         if path == "/.well-known/jwks.json":
+-            body = json.dumps(state.jwks_dict).encode("utf-8")
+-            self.send_response(HTTPStatus.OK)
+-            self.send_header("Content-Type", "application/json")
+-            self.send_header("Content-Length", str(len(body)))
+-            self.end_headers()
+-            self.wfile.write(body)
++            self._send_json(HTTPStatus.OK, state.jwks_dict)
+             return
+ 
+-        self.send_response(HTTPStatus.NOT_FOUND)
+-        self.end_headers()
++        self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+ 
+     def do_POST(self) -> None:  # noqa: N802
+         state = _GLOBAL_STATE
+         if not state:
+-            self.send_response(HTTPStatus.INTERNAL_SERVER_ERROR)
+-            self.end_headers()
++            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "server_unavailable"})
+             return
+ 
+         path = self.path.split("?")[0]
+-        if path == "/mint-token":
+-            try:
+-                length = int(self.headers.get("Content-Length", 0))
+-                payload = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+-                if "exp_in" in payload and "ttl_seconds" not in payload:
+-                    payload["ttl_seconds"] = payload.pop("exp_in")
+-                token = state.mint_jwt(**payload)
+-                body = json.dumps({"token": token}).encode("utf-8")
+-                self.send_response(HTTPStatus.OK)
+-                self.send_header("Content-Type", "application/json")
+-                self.send_header("Content-Length", str(len(body)))
+-                self.end_headers()
+-                self.wfile.write(body)
+-                return
+-            except Exception as e:
+-                err_body = json.dumps({"error": str(e)}).encode("utf-8")
+-                self.send_response(HTTPStatus.BAD_REQUEST)
+-                self.send_header("Content-Type", "application/json")
+-                self.send_header("Content-Length", str(len(err_body)))
+-                self.end_headers()
+-                self.wfile.write(err_body)
+-                return
+-
+-        self.send_response(HTTPStatus.NOT_FOUND)
+-        self.end_headers()
++        if path != "/mint-token":
++            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
++            return
++
++        if not state.verify_mint_auth(
++            self.headers.get("Authorization"),
++            self.headers.get("X-Mint-Token"),
++        ):
++            self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
++            return
++
++        raw_length = self.headers.get("Content-Length", "0")
++        try:
++            length = int(raw_length)
++        except ValueError:
++            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_request"})
++            return
++        if length < 0:
++            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_request"})
++            return
++        if length > MAX_MINT_BODY_BYTES:
++            self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "payload_too_large"})
++            return
++
++        try:
++            raw_body = self.rfile.read(length) if length else b""
++            payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
++            kwargs = _validate_mint_payload(payload)
++            token = state.mint_jwt(**kwargs)
++        except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
++            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_request"})
++            return
++        except Exception:
++            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal_error"})
++            return
++
++        self._send_json(HTTPStatus.OK, {"token": token})
+ 
+ 
+ class OidcCompanionServer:
+-    def __init__(self, cert_dir: Path | None = None) -> None:
++    def __init__(
++        self,
++        cert_dir: Path | None = None,
++        *,
++        mint_auth_token: str | None = None,
++        port: int = COMPANION_PORT,
++    ) -> None:
+         global _GLOBAL_STATE
++        self._owns_cert_dir = cert_dir is None
+         if cert_dir is None:
+-            cert_dir = Path("/tmp/kan418-oidc-certs")
+-        self.state = OidcCompanionState(cert_dir)
++            resolved_dir = Path(tempfile.mkdtemp(prefix="kan418-oidc-certs-"))
++            os.chmod(resolved_dir, 0o700)
++        else:
++            resolved_dir = cert_dir
++        self.cert_dir = resolved_dir
++        self.state = OidcCompanionState(resolved_dir, mint_auth_token=mint_auth_token)
+         _GLOBAL_STATE = self.state
+ 
+-        self.httpd = HTTPServer((COMPANION_HOST, COMPANION_PORT), OidcHandler)
++        self.httpd = HTTPServer((COMPANION_HOST, port), OidcHandler)
+         ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+         ssl_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+         ssl_ctx.load_cert_chain(
+@@ -262,13 +409,16 @@ class OidcCompanionServer:
+         self.httpd.server_close()
+         if self.thread and self.thread.is_alive():
+             self.thread.join(timeout=2.0)
++        if self._owns_cert_dir:
++            shutil.rmtree(self.cert_dir, ignore_errors=True)
+ 
+     def mint_token(self, **kwargs: Any) -> str:
+         return self.state.mint_jwt(**kwargs)
+ 
+ 
+ if __name__ == "__main__":
+-    server = OidcCompanionServer()
++    configured_token = os.environ.get("KB_OIDC_MINT_TOKEN") or None
++    server = OidcCompanionServer(mint_auth_token=configured_token)
+     server.start()
+     print(f"OIDC Companion running at {ISSUER_URL}")
+     print(f"CA Cert: {server.state.ca_crt_path}")
+diff --git a/scripts/slice1_live_companions.py b/scripts/slice1_live_companions.py
+index df4bb7bec..c4a38d860 100644
+--- a/scripts/slice1_live_companions.py
++++ b/scripts/slice1_live_companions.py
+@@ -13,11 +13,13 @@ import asyncio
+ import base64
+ import datetime
+ import hashlib
++import hmac
+ import ipaddress
+ import json
+ import logging
+ import os
+ import secrets
++import shutil
+ import ssl
+ import sys
+ import tempfile
+@@ -58,11 +60,89 @@ from kanban.auth.ldap.asn1_ber import (
+ PORT_LDAP_TLS = 10636
+ PORT_LDAP_PLAIN = 10389
+ PORT_OIDC = 18081
++MAX_TOKEN_BODY_BYTES = 16 * 1024
++ALLOWED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+ 
+ logger = logging.getLogger("slice1_companions")
+ logging.basicConfig(level=logging.INFO)
+ 
+ 
++def _write_private_text_atomic(path: str, content: str, mode: int = 0o600) -> None:
++    """Atomically write a text file without following symlinks and with strict mode."""
++    if os.path.islink(path):
++        msg = f"refusing to overwrite symlink: {os.path.basename(path)}"
++        raise ValueError(msg)
++    parent = os.path.dirname(path)
++    fd, tmp_path = tempfile.mkstemp(dir=parent, prefix=f".{os.path.basename(path)}.")
++    try:
++        os.fchmod(fd, mode)
++        with os.fdopen(fd, "w", encoding="ascii") as f:
++            f.write(content)
++            f.flush()
++            os.fsync(f.fileno())
++        if os.path.islink(path):
++            msg = f"refusing to replace symlink: {os.path.basename(path)}"
++            raise ValueError(msg)
++        os.replace(tmp_path, path)
++    except Exception:
++        if os.path.exists(tmp_path):
++            os.unlink(tmp_path)
++        raise
++
++
++def _is_valid_loopback_redirect_uri(
++    redirect_uri: str,
++    allowed_redirect_uris: frozenset[str] | None = None,
++) -> bool:
++    """Validate OAuth redirect_uri against loopback allowlist (or exact allowlist)."""
++    if not redirect_uri or any(c in redirect_uri for c in ("\\", "\r", "\n", "\x00")):
++        return False
++    if allowed_redirect_uris is not None:
++        return redirect_uri in allowed_redirect_uris
++    try:
++        parts = urllib.parse.urlsplit(redirect_uri)
++        _ = parts.port
++    except ValueError:
++        return False
++    if parts.scheme not in {"http", "https"}:
++        return False
++    if parts.username is not None or parts.password is not None:
++        return False
++    if parts.fragment:
++        return False
++    return parts.hostname in ALLOWED_LOOPBACK_HOSTS
++
++
++def _append_query_params(uri: str, params: dict[str, str]) -> str:
++    """URL-encode and append query parameters without raw string interpolation."""
++    parts = urllib.parse.urlsplit(uri)
++    existing = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
++    merged = existing + list(params.items())
++    encoded_query = urllib.parse.urlencode(merged)
++    return urllib.parse.urlunsplit(
++        (parts.scheme, parts.netloc, parts.path, encoded_query, "")
++    )
++
++
++def _extract_client_credentials(
++    headers: Any,
++    form: dict[str, str],
++) -> tuple[str | None, str | None]:
++    """Extract client_id and client_secret from HTTP Basic auth or form body."""
++    auth_header = headers.get("authorization", "")
++    if auth_header.startswith("Basic "):
++        encoded = auth_header[6:].strip()
++        try:
++            decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
++        except (ValueError, UnicodeDecodeError):
++            return None, None
++        if ":" not in decoded:
++            return None, None
++        cid, csec = decoded.split(":", 1)
++        return urllib.parse.unquote(cid), urllib.parse.unquote(csec)
++    return form.get("client_id"), form.get("client_secret")
++
++
+ @dataclass(frozen=True)
+ class CompanionCertificates:
+     """Certificate bundle for local loopback companion servers."""
+@@ -75,6 +155,7 @@ class CompanionCertificates:
+     ca_file: str
+     server_cert_file: str
+     server_key_file: str
++    tmp_dir: str = ""
+ 
+ 
+ def generate_workout_certificates() -> CompanionCertificates:
+@@ -132,18 +213,16 @@ def generate_workout_certificates() -> CompanionCertificates:
+     )
+     spki_sha256 = hashlib.sha256(spki_der).hexdigest().lower()
+ 
+-    # Write temporary PEM files
++    # Write temporary PEM files atomically in a mode-0700 directory.
+     tmp_dir = tempfile.mkdtemp(prefix="kb_workout_certs_")
++    os.chmod(tmp_dir, 0o700)
+     ca_path = os.path.join(tmp_dir, "ca.pem")
+     cert_path = os.path.join(tmp_dir, "server.crt")
+     key_path = os.path.join(tmp_dir, "server.key")
+ 
+-    with open(ca_path, "w", encoding="ascii") as f:
+-        f.write(ca_pem)
+-    with open(cert_path, "w", encoding="ascii") as f:
+-        f.write(srv_pem)
+-    with open(key_path, "w", encoding="ascii") as f:
+-        f.write(srv_key_pem)
++    _write_private_text_atomic(ca_path, ca_pem, mode=0o644)
++    _write_private_text_atomic(cert_path, srv_pem, mode=0o644)
++    _write_private_text_atomic(key_path, srv_key_pem, mode=0o600)
+ 
+     return CompanionCertificates(
+         ca_cert_pem=ca_pem,
+@@ -154,6 +233,7 @@ def generate_workout_certificates() -> CompanionCertificates:
+         ca_file=ca_path,
+         server_cert_file=cert_path,
+         server_key_file=key_path,
++        tmp_dir=tmp_dir,
+     )
+ 
+ 
+@@ -469,7 +549,13 @@ class LiveLdapCompanion:
+ class LiveOidcCompanion:
+     """Mock HTTPS OIDC IdP running on 127.0.0.1:18081."""
+ 
+-    def __init__(self, certs: CompanionCertificates) -> None:
++    def __init__(
++        self,
++        certs: CompanionCertificates,
++        *,
++        allowed_redirect_uris: frozenset[str] | None = None,
++        admin_token: str | None = None,
++    ) -> None:
+         self.certs = certs
+         self.issuer = "https://127.0.0.1:18081"
+         self.client_id = "kanban-test"
+@@ -477,6 +563,8 @@ class LiveOidcCompanion:
+         self.kid = "workout-oidc-key-1"
+         self.email_verified = True
+         self.issued_codes: dict[str, dict[str, Any]] = {}
++        self.allowed_redirect_uris = allowed_redirect_uris
++        self.admin_token = admin_token or secrets.token_urlsafe(32)
+ 
+         # Generate RSA signing key for ID tokens
+         self._rsa_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+@@ -543,34 +631,131 @@ class LiveOidcCompanion:
+         @app.get("/oauth/authorize")
+         async def authorize(request: Request) -> Response:
+             params = dict(request.query_params)
+-            code = f"code-{secrets.token_hex(8)}"
++            redirect_uri = params.get("redirect_uri", "")
++            if not _is_valid_loopback_redirect_uri(redirect_uri, self.allowed_redirect_uris):
++                return JSONResponse(
++                    {"error": "invalid_request", "error_description": "invalid redirect_uri"},
++                    status_code=400,
++                )
++            code_challenge = params.get("code_challenge", "")
++            code_challenge_method = params.get("code_challenge_method", "")
++            if not code_challenge or code_challenge_method != "S256":
++                return JSONResponse(
++                    {"error": "invalid_request", "error_description": "PKCE S256 required"},
++                    status_code=400,
++                )
++            state = params.get("state", "")
++            code = f"code-{secrets.token_hex(16)}"
+             self.issued_codes[code] = {
+                 "client_id": params.get("client_id", ""),
+-                "redirect_uri": params.get("redirect_uri", ""),
+-                "code_challenge": params.get("code_challenge", ""),
+-                "code_challenge_method": params.get("code_challenge_method", ""),
+-                "state": params.get("state", ""),
++                "redirect_uri": redirect_uri,
++                "code_challenge": code_challenge,
++                "code_challenge_method": code_challenge_method,
++                "state": state,
+                 "nonce": params.get("nonce"),
+             }
+-            redirect_uri = params.get("redirect_uri", "")
+-            state = params.get("state", "")
+-            target = f"{redirect_uri}?code={code}&state={state}"
++            target = _append_query_params(redirect_uri, {"code": code, "state": state})
+             return RedirectResponse(target, status_code=302)
+ 
+         @app.post("/oauth/token")
+         async def token_endpoint(request: Request) -> JSONResponse:
+-            raw_body = (await request.body()).decode("utf-8", errors="replace")
++            content_length_hdr = request.headers.get("content-length")
++            if content_length_hdr is not None:
++                try:
++                    declared_len = int(content_length_hdr)
++                except ValueError:
++                    return JSONResponse(
++                        {"error": "invalid_request", "error_description": "invalid content-length"},
++                        status_code=400,
++                    )
++                if declared_len < 0:
++                    return JSONResponse(
++                        {"error": "invalid_request", "error_description": "invalid content-length"},
++                        status_code=400,
++                    )
++                if declared_len > MAX_TOKEN_BODY_BYTES:
++                    return JSONResponse(
++                        {"error": "invalid_request", "error_description": "request body too large"},
++                        status_code=413,
++                    )
++
++            raw_bytes = await request.body()
++            if len(raw_bytes) > MAX_TOKEN_BODY_BYTES:
++                return JSONResponse(
++                    {"error": "invalid_request", "error_description": "request body too large"},
++                    status_code=413,
++                )
++            raw_body = raw_bytes.decode("utf-8", errors="replace")
+             form = dict(urllib.parse.parse_qsl(raw_body))
+-            code = form.get("code")
+-            code_verifier = form.get("code_verifier")
+-            meta = self.issued_codes.get(str(code), {})
+ 
+-            # Validate PKCE S256 if present
+-            if meta.get("code_challenge"):
+-                calc_challenge = hashlib.sha256(str(code_verifier).encode("ascii")).digest()
+-                calc_b64 = base64.urlsafe_b64encode(calc_challenge).rstrip(b"=").decode("ascii")
+-                if calc_b64 != meta.get("code_challenge"):
+-                    return JSONResponse({"error": "invalid_grant", "error_description": "PKCE verification failed"}, status_code=400)
++            # Authenticate client via HTTP Basic or form body.
++            client_id, client_secret = _extract_client_credentials(request.headers, form)
++            if (
++                not client_id
++                or not client_secret
++                or not hmac.compare_digest(client_id, self.client_id)
++                or not hmac.compare_digest(client_secret, self.client_secret)
++            ):
++                return JSONResponse(
++                    {"error": "invalid_client", "error_description": "invalid client credentials"},
++                    status_code=401,
++                )
++
++            # Enforce single-use existing authorization code.
++            code = form.get("code")
++            if not code:
++                return JSONResponse(
++                    {"error": "invalid_grant", "error_description": "invalid authorization code"},
++                    status_code=400,
++                )
++            meta = self.issued_codes.pop(code, None)
++            if meta is None:
++                return JSONResponse(
++                    {"error": "invalid_grant", "error_description": "invalid authorization code"},
++                    status_code=400,
++                )
++
++            if not hmac.compare_digest(client_id, meta.get("client_id", "")):
++                return JSONResponse(
++                    {"error": "invalid_grant", "error_description": "client_id mismatch"},
++                    status_code=400,
++                )
++
++            redirect_uri = form.get("redirect_uri", "")
++            if not redirect_uri or not hmac.compare_digest(
++                redirect_uri, meta.get("redirect_uri", "")
++            ):
++                return JSONResponse(
++                    {"error": "invalid_grant", "error_description": "redirect_uri mismatch"},
++                    status_code=400,
++                )
++
++            # Mandatory PKCE S256 verification.
++            code_verifier = form.get("code_verifier", "")
++            expected_challenge = meta.get("code_challenge", "")
++            if (
++                meta.get("code_challenge_method") != "S256"
++                or not expected_challenge
++                or not code_verifier
++            ):
++                return JSONResponse(
++                    {"error": "invalid_grant", "error_description": "PKCE verification failed"},
++                    status_code=400,
++                )
++            try:
++                verifier_bytes = code_verifier.encode("ascii")
++            except UnicodeEncodeError:
++                return JSONResponse(
++                    {"error": "invalid_grant", "error_description": "PKCE verification failed"},
++                    status_code=400,
++                )
++            calc_challenge = hashlib.sha256(verifier_bytes).digest()
++            calc_b64 = base64.urlsafe_b64encode(calc_challenge).rstrip(b"=").decode("ascii")
++            if not hmac.compare_digest(calc_b64, expected_challenge):
++                return JSONResponse(
++                    {"error": "invalid_grant", "error_description": "PKCE verification failed"},
++                    status_code=400,
++                )
+ 
+             # Issue ID token
+             if self.email_verified:
+@@ -602,8 +787,16 @@ class LiveOidcCompanion:
+                 "name": "Amy Wong",
+             })
+ 
+-        @app.api_route("/set_verified", methods=["GET", "POST"])
+-        async def set_verified(val: bool = True) -> JSONResponse:
++        @app.post("/set_verified")
++        async def set_verified(request: Request, val: bool = True) -> JSONResponse:
++            auth_header = request.headers.get("authorization", "")
++            provided = ""
++            if auth_header.startswith("Bearer "):
++                provided = auth_header[7:].strip()
++            elif request.headers.get("x-companion-admin-token"):
++                provided = request.headers["x-companion-admin-token"].strip()
++            if not provided or not hmac.compare_digest(provided, self.admin_token):
++                return JSONResponse({"error": "unauthorized"}, status_code=401)
+             self.email_verified = val
+             return JSONResponse({"email_verified": self.email_verified})
+ 
+@@ -632,6 +825,9 @@ class LiveOidcCompanion:
+             self._server.should_exit = True
+             if self._task:
+                 await self._task
++        cert_dir = self.certs.tmp_dir
++        if cert_dir and os.path.isdir(cert_dir):
++            shutil.rmtree(cert_dir, ignore_errors=True)
+         logger.info("OIDC companion stopped")
+ 
+ 
+diff --git a/scripts/testdb_down.sh b/scripts/testdb_down.sh
+index 45a925818..73bb4b5df 100755
+--- a/scripts/testdb_down.sh
++++ b/scripts/testdb_down.sh
+@@ -1,7 +1,76 @@
+ #!/usr/bin/env bash
+-PG_NAME="kanban-pg-test-${CI_JOB_NAME:-1}"
++set -euo pipefail
++
++# Hardened hermetic test PostgreSQL teardown (KAN-982).
++# Removes the exact run-specific container/compose stack and private config dir.
++
++JOB_NAME="${CI_JOB_NAME:-1}"
++if [[ ! "${JOB_NAME}" =~ ^[a-z0-9-]+$ ]]; then
++  echo "ERROR: Invalid CI_JOB_NAME '${JOB_NAME}': must match ^[a-z0-9-]+$" >&2
++  exit 1
++fi
++
++RUN_SUFFIX=""
++if [[ -n "${KB_TEST_RUN_ID:-}" ]]; then
++  if [[ ! "${KB_TEST_RUN_ID}" =~ ^[a-z0-9-]+$ ]]; then
++    echo "ERROR: Invalid KB_TEST_RUN_ID '${KB_TEST_RUN_ID}': must match ^[a-z0-9-]+$" >&2
++    exit 1
++  fi
++  RUN_SUFFIX="-${KB_TEST_RUN_ID}"
++elif [[ -n "${GITHUB_RUN_ID:-}" ]]; then
++  RAW_SUFFIX="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
++  if [[ ! "${RAW_SUFFIX}" =~ ^[a-z0-9-]+$ ]]; then
++    echo "ERROR: Invalid GITHUB_RUN_ID-GITHUB_RUN_ATTEMPT '${RAW_SUFFIX}'" >&2
++    exit 1
++  fi
++  RUN_SUFFIX="-${RAW_SUFFIX}"
++fi
++
++SOCKET_DIR="${KB_TEST_PGSOCKET_DIR:-${KB_TEST_PGHOST:-}}"
++if [[ -z "${SOCKET_DIR}" ]]; then
++  if [[ -d "$(pwd)/.kb-pgsock" ]]; then
++    SOCKET_DIR="$(pwd)/.kb-pgsock"
++  else
++    SOCKET_DIR="/tmp/kb-pgsock"
++  fi
++fi
++
++CFG_DIR=""
++PG_NAME="kanban-pg-test-${JOB_NAME}${RUN_SUFFIX}"
++
++PG_MODE=""
++if [[ -d "${SOCKET_DIR}" && ! -L "${SOCKET_DIR}" ]]; then
++  if [[ -f "${SOCKET_DIR}/.pg_mode" && ! -L "${SOCKET_DIR}/.pg_mode" ]]; then
++    PG_MODE="$(cat "${SOCKET_DIR}/.pg_mode" 2>/dev/null || true)"
++  fi
++  if [[ -f "${SOCKET_DIR}/.pg_container_name" && ! -L "${SOCKET_DIR}/.pg_container_name" ]]; then
++    SAVED_NAME="$(cat "${SOCKET_DIR}/.pg_container_name" 2>/dev/null || true)"
++    if [[ "${SAVED_NAME}" =~ ^kanban-pg-test-[a-z0-9-]+$ ]]; then
++      PG_NAME="${SAVED_NAME}"
++    fi
++  fi
++  if [[ -f "${SOCKET_DIR}/.pg_cfg_dir" && ! -L "${SOCKET_DIR}/.pg_cfg_dir" ]]; then
++    SAVED_CFG="$(cat "${SOCKET_DIR}/.pg_cfg_dir" 2>/dev/null || true)"
++    if [[ "${SAVED_CFG}" =~ ^/[a-zA-Z0-9._/-]+$ && "${SAVED_CFG}" != *"/../"* && "${SAVED_CFG}" != */.. && -d "${SAVED_CFG}" && ! -L "${SAVED_CFG}" ]]; then
++      if [[ "$(stat -c '%u' "${SAVED_CFG}" 2>/dev/null || echo -1)" == "$(id -u)" ]]; then
++        CFG_DIR="${SAVED_CFG}"
++      fi
++    fi
++  fi
++fi
++
+ docker rm -f "${PG_NAME}" 2>/dev/null || true
+-if [[ -z "${CI_JOB_NAME:-}" ]]; then
++
++if [[ -z "${CI_JOB_NAME:-}" && -z "${KB_TEST_RUN_ID:-}" ]] || [[ -n "${COMPOSE_PROJECT_NAME:-}" ]] || [[ "${PG_MODE}" == "local" ]]; then
++  if [[ -n "${CFG_DIR}" ]]; then
++    export KB_TEST_PG_CFG_DIR="${CFG_DIR}"
++  fi
++  export KB_TEST_PGSOCKET_DIR="${SOCKET_DIR}"
+   docker compose -f docker-compose.test.yml down 2>/dev/null || true
+ fi
+-rm -rf .kb-pgsock 2>/dev/null || true
++
++if [[ -n "${CFG_DIR}" ]]; then
++  rm -rf "${CFG_DIR}" 2>/dev/null || true
++fi
++rm -f "${SOCKET_DIR}/.pg_cfg_dir" "${SOCKET_DIR}/.pg_container_name" "${SOCKET_DIR}/.pg_mode" 2>/dev/null || true
++rm -rf .kb-pgsock .kb-pgcfg-kanban-pg-test-* 2>/dev/null || true
+diff --git a/scripts/testdb_up.sh b/scripts/testdb_up.sh
+index 04f6aa3f8..54aee317b 100755
+--- a/scripts/testdb_up.sh
++++ b/scripts/testdb_up.sh
+@@ -1,36 +1,241 @@
+ #!/usr/bin/env bash
+ set -euo pipefail
+ 
++# Hardened hermetic test PostgreSQL launcher (KAN-982).
++# - Strictly validates CI_JOB_NAME, run suffix, and socket directory paths.
++# - Uses mode 0700 socket directory owned by invoking UID:GID (never 0777).
++# - Runs PG16 non-root with --cap-drop=ALL, no-new-privileges, resource limits.
++# - Replaces POSTGRES_HOST_AUTH_METHOD=trust with scram-sha-256 + ephemeral
++#   CSPRNG password file (0600) and kernel-verified SO_PEERCRED peer usermap
++#   for Unix-socket test roles.
++# - Mounts only the dedicated socket/config directories (never --volumes-from).
++
++readonly PG_IMAGE="pgvector/pgvector:pg16@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f"
++readonly SOCK_MOUNT_TARGET="/run/kb-pgsock"
++readonly CFG_MOUNT_TARGET="/run/kb-pg-cfg"
++readonly PEER_USER="kanban_peer"
++
++die() {
++  echo "ERROR: $*" >&2
++  exit 1
++}
++
++validate_slug() {
++  local value="$1"
++  local label="$2"
++  if [[ ! "${value}" =~ ^[a-z0-9-]+$ ]]; then
++    die "Invalid ${label} '${value}': must match ^[a-z0-9-]+$"
++  fi
++}
++
++validate_abs_path() {
++  local path="$1"
++  local label="$2"
++  if [[ -z "${path}" ]]; then
++    die "Invalid ${label}: path must not be empty"
++  fi
++  if [[ ! "${path}" =~ ^/[a-zA-Z0-9._/-]+$ ]]; then
++    die "Invalid ${label} '${path}': disallowed characters"
++  fi
++  if [[ "${path}" == *"/../"* ]] || [[ "${path}" == */.. ]] || [[ "${path}" == *"/./"* ]] || [[ "${path}" == *"//"* ]]; then
++    die "Invalid ${label} '${path}': traversal or redundant slash segments forbidden"
++  fi
++  if [[ -L "${path}" ]]; then
++    die "Invalid ${label} '${path}': symlink forbidden"
++  fi
++}
++
++ensure_private_dir() {
++  local dir="$1"
++  local expected_uid="$2"
++  if [[ -L "${dir}" ]]; then
++    die "Directory '${dir}' must not be a symlink"
++  fi
++  if [[ ! -e "${dir}" ]]; then
++    install -d -m 0700 "${dir}" || die "Failed to create directory '${dir}'"
++  fi
++  if [[ ! -d "${dir}" ]]; then
++    die "Path '${dir}' exists and is not a directory"
++  fi
++  local owner_mode
++  owner_mode="$(stat -c '%u:%a' "${dir}")" || die "Failed to stat '${dir}'"
++  local owner="${owner_mode%%:*}"
++  local mode="${owner_mode#*:}"
++  if [[ "${owner}" != "${expected_uid}" ]]; then
++    die "Directory '${dir}' is owned by UID ${owner}, expected ${expected_uid}"
++  fi
++  if [[ "${mode}" != "700" ]]; then
++    die "Directory '${dir}' has mode ${mode}, expected 0700"
++  fi
++}
++
++write_private_config_dir() {
++  local cfg_dir="$1"
++  local uid="$2"
++  local gid="$3"
++
++  chmod 0700 "${cfg_dir}"
++
++  cat > "${cfg_dir}/passwd" <<EOF
++root:x:0:0:root:/root:/bin/bash
++postgres:x:999:999:PostgreSQL administrator,,,:/var/lib/postgresql:/bin/bash
++${PEER_USER}:x:${uid}:${gid}:Kanban Test Peer:/tmp:/bin/sh
++EOF
++
++  cat > "${cfg_dir}/group" <<EOF
++root:x:0:
++postgres:x:999:
++${PEER_USER}:x:${gid}:
++EOF
++
++  cat > "${cfg_dir}/pg_hba.conf" <<EOF
++local   all   all                 peer map=kb_test_map
++host    all   all   127.0.0.1/32  scram-sha-256
++host    all   all   ::1/128       scram-sha-256
++EOF
++
++  cat > "${cfg_dir}/pg_ident.conf" <<EOF
++kb_test_map  ${PEER_USER}  kanban_test
++kb_test_map  ${PEER_USER}  kanban_migrator
++kb_test_map  ${PEER_USER}  kanban_app
++kb_test_map  ${PEER_USER}  app_rls_reader
++kb_test_map  ${PEER_USER}  kanban_relay
++kb_test_map  ${PEER_USER}  kanban_agent_runtime
++EOF
++
++  chmod 0644 "${cfg_dir}/passwd" "${cfg_dir}/group" "${cfg_dir}/pg_hba.conf" "${cfg_dir}/pg_ident.conf"
++
++  (
++    umask 077
++    head -c 32 /dev/urandom | base64 | tr -d '\n' > "${cfg_dir}/pg_pw"
++  )
++  chmod 0600 "${cfg_dir}/pg_pw"
++}
++
++resolve_mount_arg() {
++  local cid="$1"
++  local container_path="$2"
++  local target_path="$3"
++  local mode="$4"
++
++  local mtype mname msrc mdst
++  local best_dst="" best_type="" best_name="" best_src=""
++  while IFS=$'\t' read -r mtype mname msrc mdst; do
++    if [[ "${container_path}" == "${mdst}" || "${container_path}" == "${mdst}/"* ]]; then
++      if [[ "${#mdst}" -gt "${#best_dst}" ]]; then
++        best_dst="${mdst}"
++        best_type="${mtype}"
++        best_name="${mname}"
++        best_src="${msrc}"
++      fi
++    fi
++  done < <(docker inspect "${cid}" --format '{{range .Mounts}}{{printf "%s\t%s\t%s\t%s\n" .Type .Name .Source .Destination}}{{end}}' 2>/dev/null || true)
++
++  if [[ -z "${best_dst}" ]]; then
++    return 1
++  fi
++
++  local rel=""
++  if [[ "${container_path}" != "${best_dst}" ]]; then
++    rel="${container_path#"${best_dst}/"}"
++  fi
++
++  if [[ "${best_type}" == "bind" ]]; then
++    local host_path="${best_src}"
++    if [[ -n "${rel}" ]]; then
++      host_path="${best_src%/}/${rel}"
++    fi
++    printf '%s\n' "--mount" "type=bind,src=${host_path},dst=${target_path}${mode}"
++    return 0
++  elif [[ "${best_type}" == "volume" && -n "${best_name}" ]]; then
++    local subpath_opt=""
++    if [[ -n "${rel}" ]]; then
++      subpath_opt=",volume-subpath=${rel}"
++    fi
++    printf '%s\n' "--mount" "type=volume,src=${best_name},dst=${target_path}${subpath_opt}${mode}"
++    return 0
++  fi
++
++  return 1
++}
++
++UID_NOW="$(id -u)"
++GID_NOW="$(id -g)"
++
++JOB_NAME="${CI_JOB_NAME:-1}"
++validate_slug "${JOB_NAME}" "CI_JOB_NAME"
++
++RUN_SUFFIX=""
++if [[ -n "${KB_TEST_RUN_ID:-}" ]]; then
++  validate_slug "${KB_TEST_RUN_ID}" "KB_TEST_RUN_ID"
++  RUN_SUFFIX="-${KB_TEST_RUN_ID}"
++elif [[ -n "${GITHUB_RUN_ID:-}" ]]; then
++  RAW_SUFFIX="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
++  validate_slug "${RAW_SUFFIX}" "GITHUB_RUN_ID-GITHUB_RUN_ATTEMPT"
++  RUN_SUFFIX="-${RAW_SUFFIX}"
++fi
++
+ SOCKET_DIR="${KB_TEST_PGSOCKET_DIR:-${KB_TEST_PGHOST:-/tmp/kb-pgsock}}"
+ 
+ if [[ -n "${CI:-}" ]] || [[ -f /.dockerenv ]]; then
+-  # Sibling container in CI / act_runner:
+-  # Share workspace volume via --volumes-from to allow socket access
+-  WS_SOCK_DIR="$(pwd)/.kb-pgsock"
+-  mkdir -p "${WS_SOCK_DIR}"
+-  chmod 0777 "${WS_SOCK_DIR}"
++  WS_SOCK_DIR="${KB_TEST_PGSOCKET_DIR:-$(pwd)/.kb-pgsock}"
++  validate_abs_path "${WS_SOCK_DIR}" "WS_SOCK_DIR"
++  ensure_private_dir "${WS_SOCK_DIR}" "${UID_NOW}"
++
++  PG_NAME="kanban-pg-test-${JOB_NAME}${RUN_SUFFIX}"
++  CFG_DIR="$(mktemp -d "$(pwd)/.kb-pgcfg-${PG_NAME}.XXXXXX")"
++  validate_abs_path "${CFG_DIR}" "CFG_DIR"
++  write_private_config_dir "${CFG_DIR}" "${UID_NOW}" "${GID_NOW}"
++
++  (
++    umask 077
++    printf '%s\n' "${PG_NAME}" > "${WS_SOCK_DIR}/.pg_container_name"
++    printf '%s\n' "${CFG_DIR}" > "${WS_SOCK_DIR}/.pg_cfg_dir"
++  )
++
+   if [[ -n "${GITHUB_ENV:-}" ]]; then
+     echo "KB_TEST_PGHOST=${WS_SOCK_DIR}" >> "${GITHUB_ENV}"
+     echo "KB_TEST_PGSOCKET_DIR=${WS_SOCK_DIR}" >> "${GITHUB_ENV}"
+   fi
+-  
+-  CID=$(hostname)
+-  PG_NAME="kanban-pg-test-${CI_JOB_NAME:-1}"
++
++  CID="$(hostname)"
++  mapfile -t SOCK_MOUNT_ARGS < <(resolve_mount_arg "${CID}" "${WS_SOCK_DIR}" "${SOCK_MOUNT_TARGET}" "") || \
++    die "Cannot resolve dedicated Docker mount for socket directory '${WS_SOCK_DIR}'"
++  mapfile -t CFG_MOUNT_ARGS < <(resolve_mount_arg "${CID}" "${CFG_DIR}" "${CFG_MOUNT_TARGET}" ",readonly") || \
++    die "Cannot resolve dedicated Docker mount for config directory '${CFG_DIR}'"
++  mapfile -t PASSWD_MOUNT_ARGS < <(resolve_mount_arg "${CID}" "${CFG_DIR}/passwd" "/etc/passwd" ",readonly") || \
++    die "Cannot resolve dedicated Docker mount for passwd file '${CFG_DIR}/passwd'"
++  mapfile -t GROUP_MOUNT_ARGS < <(resolve_mount_arg "${CID}" "${CFG_DIR}/group" "/etc/group" ",readonly") || \
++    die "Cannot resolve dedicated Docker mount for group file '${CFG_DIR}/group'"
++
+   docker rm -f "${PG_NAME}" 2>/dev/null || true
+-  docker run -d --name "${PG_NAME}" \
+-    --volumes-from "${CID}" \
++  docker run -d --rm --name "${PG_NAME}" \
++    --user "${UID_NOW}:${GID_NOW}" \
++    --cap-drop=ALL \
++    --security-opt=no-new-privileges:true \
++    --memory=2g \
++    --pids-limit=256 \
++    --cpus=2 \
++    "${SOCK_MOUNT_ARGS[@]}" \
++    "${CFG_MOUNT_ARGS[@]}" \
++    "${PASSWD_MOUNT_ARGS[@]}" \
++    "${GROUP_MOUNT_ARGS[@]}" \
+     --label com.docker.compose.service=pg-test \
++    -e "PGHOST=${SOCK_MOUNT_TARGET}" \
+     -e POSTGRES_USER=kanban_test \
+     -e POSTGRES_DB=postgres \
+-    -e POSTGRES_HOST_AUTH_METHOD=trust \
+-    --tmpfs /var/lib/postgresql/data:rw,size=1g \
+-    pgvector/pgvector:pg16@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f \
++    -e "POSTGRES_PASSWORD_FILE=${CFG_MOUNT_TARGET}/pg_pw" \
++    -e POSTGRES_HOST_AUTH_METHOD=scram-sha-256 \
++    -e "POSTGRES_INITDB_ARGS=--auth-local=peer --auth-host=scram-sha-256" \
++    --tmpfs "/var/lib/postgresql/data:rw,size=1g,uid=${UID_NOW},gid=${GID_NOW},mode=0700" \
++    "${PG_IMAGE}" \
+     postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=200 \
+-    -c listen_addresses= -c "unix_socket_directories=/var/run/postgresql,${WS_SOCK_DIR}" -c unix_socket_permissions=0777
++    -c listen_addresses= -c "unix_socket_directories=/var/run/postgresql,${SOCK_MOUNT_TARGET}" -c unix_socket_permissions=0700 \
++    -c "hba_file=${CFG_MOUNT_TARGET}/pg_hba.conf" -c "ident_file=${CFG_MOUNT_TARGET}/pg_ident.conf"
+ 
+   # Wait for readiness
+-  for i in $(seq 1 45); do
+-    if docker exec "${PG_NAME}" pg_isready -h /var/run/postgresql -U kanban_test >/dev/null 2>&1 && [[ -S "${WS_SOCK_DIR}/.s.PGSQL.5432" ]]; then
++  for _ in $(seq 1 45); do
++    if docker exec "${PG_NAME}" pg_isready -h "${SOCK_MOUNT_TARGET}" -U kanban_test >/dev/null 2>&1 && [[ -S "${WS_SOCK_DIR}/.s.PGSQL.5432" ]]; then
+       echo "PostgreSQL test container is healthy at ${WS_SOCK_DIR}"
+       exit 0
+     fi
+@@ -38,9 +243,35 @@ if [[ -n "${CI:-}" ]] || [[ -f /.dockerenv ]]; then
+   done
+   echo "PostgreSQL failed to become ready in time. Container logs:" >&2
+   docker logs "${PG_NAME}" >&2 || true
++  rm -rf "${CFG_DIR}" 2>/dev/null || true
+   exit 1
+ else
+   # Local host environment
+-  install -d -m 0700 "${SOCKET_DIR}" 2>/dev/null || [[ -d "${SOCKET_DIR}" ]]
++  validate_abs_path "${SOCKET_DIR}" "SOCKET_DIR"
++  ensure_private_dir "${SOCKET_DIR}" "${UID_NOW}"
++
++  CFG_DIR=""
++  if [[ -f "${SOCKET_DIR}/.pg_cfg_dir" && ! -L "${SOCKET_DIR}/.pg_cfg_dir" ]]; then
++    EXISTING_CFG="$(cat "${SOCKET_DIR}/.pg_cfg_dir" 2>/dev/null || true)"
++    if [[ -n "${EXISTING_CFG}" && -d "${EXISTING_CFG}" && ! -L "${EXISTING_CFG}" ]]; then
++      CFG_DIR="${EXISTING_CFG}"
++    fi
++  fi
++  if [[ -z "${CFG_DIR}" ]]; then
++    CFG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kb-pgcfg-local-${JOB_NAME}${RUN_SUFFIX}.XXXXXX")"
++  fi
++  validate_abs_path "${CFG_DIR}" "CFG_DIR"
++  ensure_private_dir "${CFG_DIR}" "${UID_NOW}"
++  write_private_config_dir "${CFG_DIR}" "${UID_NOW}" "${GID_NOW}"
++  (
++    umask 077
++    printf '%s\n' "${CFG_DIR}" > "${SOCKET_DIR}/.pg_cfg_dir"
++    printf '%s\n' "local" > "${SOCKET_DIR}/.pg_mode"
++  )
++
++  export KB_TEST_PG_UID="${UID_NOW}"
++  export KB_TEST_PG_GID="${GID_NOW}"
++  export KB_TEST_PGSOCKET_DIR="${SOCKET_DIR}"
++  export KB_TEST_PG_CFG_DIR="${CFG_DIR}"
+   docker compose -f docker-compose.test.yml up -d --wait
+ fi
+diff --git a/scripts/tests/test_workout_companions_security.py b/scripts/tests/test_workout_companions_security.py
+new file mode 100644
+index 000000000..270f99f9d
+--- /dev/null
++++ b/scripts/tests/test_workout_companions_security.py
+@@ -0,0 +1,1010 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security unit tests for KAN-982: testdb scripts, demo SQL, and workout companions."""
++
++from __future__ import annotations
++
++import base64
++import hashlib
++import io
++import json
++import os
++import shutil
++import ssl
++import stat
++import subprocess
++import tempfile
++import urllib.error
++import urllib.parse
++import urllib.request
++from pathlib import Path
++from typing import TYPE_CHECKING, Any
++from unittest.mock import MagicMock
++
++import asyncpg  # type: ignore[import-untyped]
++import httpx
++import joserfc.jwk
++import joserfc.jwt
++import pytest
++from cryptography.hazmat.primitives import serialization
++
++from scripts import oidc_jwks_companion as oidc_comp
++from scripts import slice1_live_companions as s1_comp
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncEngine
++
++REPO_ROOT = Path(__file__).resolve().parents[2]
++SEED_SQL_PATH = REPO_ROOT / "examples" / "sparkle" / "seed_rls_demo.sql"
++TESTDB_UP = REPO_ROOT / "scripts" / "testdb_up.sh"
++TESTDB_DOWN = REPO_ROOT / "scripts" / "testdb_down.sh"
++COMPOSE_TEST = REPO_ROOT / "docker-compose.test.yml"
++CAPTURE_MJS = REPO_ROOT / "scripts" / "capture_kan413_screenshots.mjs"
++
++DEMO_WS_ID = "00000000-0000-0000-0000-000000000001"
++OTHER_WS_ID = "00000000-0000-0000-0000-000000000099"
++
++
++# ---------------------------------------------------------------------------
++# 1. Demo RLS SQL (examples/sparkle/seed_rls_demo.sql)
++# ---------------------------------------------------------------------------
++
++
++def test_seed_rls_demo_sql_static_hardening() -> None:
++    """Verify mandatory demo warnings, workspace isolation, owner, and REVOKE."""
++    sql = SEED_SQL_PATH.read_text(encoding="utf-8")
++    assert "LOCAL HERMETIC DEMO ONLY" in sql
++    assert "OR p_workspace_id IS NULL" not in sql
++    assert "DROP FUNCTION IF EXISTS public.lookup_principal_by_handle(text);" in sql
++    assert "lookup_principal_by_handle(p_workspace_id uuid, p_handle text)" in sql
++    assert "ALTER FUNCTION public.lookup_principal_by_handle(uuid, text) OWNER TO kanban_migrator;" in sql
++    assert "REVOKE ALL ON FUNCTION public.lookup_principal_by_handle(uuid, text) FROM PUBLIC;" in sql
++    assert "ALTER FUNCTION public.lookup_project_by_identifier(uuid, text) OWNER TO kanban_migrator;" in sql
++    assert "REVOKE ALL ON FUNCTION public.lookup_project_by_identifier(uuid, text) FROM PUBLIC;" in sql
++    assert "NOT rolbypassrls" in sql
++
++
++@pytest.mark.asyncio
++async def test_seed_rls_demo_sql_live_isolation_and_grants(pg_worker_db: AsyncEngine) -> None:
++    """Apply seed_rls_demo.sql and verify strict workspace isolation and privileges."""
++    socket_dir = str(pg_worker_db.url.query.get("host", "/tmp/kb-pgsock"))
++    db_name = str(pg_worker_db.url.database)
++    raw_conn = await asyncpg.connect(user="kanban_test", database=db_name, host=socket_dir)
++    try:
++        # Execute seed in a transaction we inspect then leave clean via db rollback?
++        # pg_worker_db is isolated per worker and we drop the demo rows via ROLLBACK below.
++        seed_sql = SEED_SQL_PATH.read_text(encoding="utf-8")
++        # Strip outer BEGIN;/COMMIT; so we can wrap cleanly in a rolled-back transaction.
++        body_sql = "\n".join(
++            line for line in seed_sql.splitlines() if line.strip() not in {"BEGIN;", "COMMIT;"}
++        )
++        tx = raw_conn.transaction()
++        await tx.start()
++        try:
++            await raw_conn.execute(body_sql)
++
++            # 1-arg legacy function must be removed.
++            legacy = await raw_conn.fetchval(
++                "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
++                "WHERE n.nspname = 'public' AND p.proname = 'lookup_principal_by_handle' "
++                "AND p.pronargs = 1"
++            )
++            assert legacy == 0
++
++            # Function owners must be explicit (kanban_migrator) and PUBLIC revoked.
++            for sig in (
++                "public.lookup_principal_by_handle(uuid, text)",
++                "public.lookup_project_by_identifier(uuid, text)",
++            ):
++                owner = await raw_conn.fetchval(
++                    "SELECT pg_catalog.pg_get_userbyid(p.proowner) "
++                    "FROM pg_proc p WHERE p.oid = $1::regprocedure",
++                    sig,
++                )
++                assert owner == "kanban_migrator"
++                pub_exec = await raw_conn.fetchval(
++                    "SELECT has_function_privilege('public', $1::regprocedure, 'EXECUTE')",
++                    sig,
++                )
++                assert pub_exec is False
++                app_exec = await raw_conn.fetchval(
++                    "SELECT has_function_privilege('kanban_app', $1::regprocedure, 'EXECUTE')",
++                    sig,
++                )
++                assert app_exec is True
++
++            # Verify app_rls_reader is non-privileged and NOBYPASSRLS.
++            role_row = await raw_conn.fetchrow(
++                "SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls "
++                "FROM pg_roles WHERE rolname = 'app_rls_reader'"
++            )
++            assert role_row is not None
++            assert not any(role_row.values())
++
++            # Verify strict workspace isolation under kanban_app.
++            await raw_conn.execute("SET LOCAL ROLE kanban_app")
++            ok_user = await raw_conn.fetch(
++                "SELECT id, workspace_id, display_name FROM public.lookup_principal_by_handle($1::uuid, '@adam')",
++                DEMO_WS_ID,
++            )
++            assert len(ok_user) == 1
++            assert ok_user[0]["display_name"] == "adam"
++
++            null_user = await raw_conn.fetch(
++                "SELECT * FROM public.lookup_principal_by_handle(NULL::uuid, '@adam')"
++            )
++            assert null_user == []
++
++            other_user = await raw_conn.fetch(
++                "SELECT * FROM public.lookup_principal_by_handle($1::uuid, '@adam')",
++                OTHER_WS_ID,
++            )
++            assert other_user == []
++
++            ok_proj = await raw_conn.fetch(
++                "SELECT id, workspace_id, identifier FROM public.lookup_project_by_identifier($1::uuid, 'KAN')",
++                DEMO_WS_ID,
++            )
++            assert len(ok_proj) == 1
++            assert ok_proj[0]["identifier"] == "KAN"
++
++            null_proj = await raw_conn.fetch(
++                "SELECT * FROM public.lookup_project_by_identifier(NULL::uuid, 'KAN')"
++            )
++            assert null_proj == []
++
++            other_proj = await raw_conn.fetch(
++                "SELECT * FROM public.lookup_project_by_identifier($1::uuid, 'KAN')",
++                OTHER_WS_ID,
++            )
++            assert other_proj == []
++        finally:
++            await tx.rollback()
++    finally:
++        await raw_conn.close()
++
++
++# ---------------------------------------------------------------------------
++# 2. testdb_up.sh, testdb_down.sh, and docker-compose.test.yml
++# ---------------------------------------------------------------------------
++
++
++def test_testdb_scripts_and_compose_static_hardening() -> None:
++    """Verify insecure chmod/trust/--volumes-from patterns are eliminated."""
++    up_src = TESTDB_UP.read_text(encoding="utf-8")
++    down_src = TESTDB_DOWN.read_text(encoding="utf-8")
++    compose_src = COMPOSE_TEST.read_text(encoding="utf-8")
++
++    for name, src in (("testdb_up.sh", up_src), ("docker-compose.test.yml", compose_src)):
++        code_lines = "\n".join(
++            line for line in src.splitlines() if not line.lstrip().startswith("#")
++        )
++        assert "0777" not in code_lines, f"{name} still contains 0777"
++        assert "POSTGRES_HOST_AUTH_METHOD=trust" not in code_lines, (
++            f"{name} still uses trust auth"
++        )
++        assert "POSTGRES_HOST_AUTH_METHOD: trust" not in code_lines, (
++            f"{name} still uses trust auth"
++        )
++        assert "--volumes-from" not in code_lines, f"{name} still uses --volumes-from"
++
++    assert "--rm" in up_src
++    assert "--cap-drop=ALL" in up_src
++    assert "--security-opt=no-new-privileges:true" in up_src
++    assert "--memory=" in up_src
++    assert "--pids-limit=" in up_src
++    assert "--cpus=" in up_src
++    assert "unix_socket_permissions=0700" in up_src
++    assert "listen_addresses=" in up_src
++    assert "GITHUB_ENV" in up_src
++    assert "KB_TEST_PGHOST" in up_src
++    assert "KB_TEST_PGSOCKET_DIR" in up_src
++    assert "|| [[ -d" not in up_src
++
++    assert 'cap_drop: ["ALL"]' in compose_src
++    assert 'no-new-privileges:true' in compose_src
++    assert "mem_limit:" in compose_src
++    assert "pids_limit:" in compose_src
++    assert "cpus:" in compose_src
++    assert "unix_socket_permissions=0700" in compose_src
++    assert "listen_addresses=" in compose_src
++    assert "scram-sha-256" in compose_src
++
++    assert "^[a-z0-9-]+$" in down_src
++    assert ".pg_container_name" in down_src
++    assert ".pg_cfg_dir" in down_src
++
++
++@pytest.mark.parametrize("bad_job", ["../evil", "UPPER", "job;id", "job_name", "a b"])
++def test_testdb_rejects_invalid_ci_job_name(bad_job: str) -> None:
++    """Both testdb_up.sh and testdb_down.sh reject invalid CI_JOB_NAME values."""
++    env = os.environ.copy()
++    env["CI_JOB_NAME"] = bad_job
++    env.pop("CI", None)
++    for script in (TESTDB_UP, TESTDB_DOWN):
++        res = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
++        assert res.returncode != 0
++        assert "Invalid CI_JOB_NAME" in res.stderr
++
++
++@pytest.mark.parametrize(
++    "bad_dir",
++    [
++        "relative/path",
++        "/tmp/bad/../traversal",
++        "/tmp/bad:colon",
++        "/tmp/bad space",
++        "/tmp/bad;cmd",
++    ],
++)
++def test_testdb_up_rejects_invalid_socket_dir(bad_dir: str) -> None:
++    """testdb_up.sh rejects relative, traversal, and metacharacter socket paths."""
++    env = os.environ.copy()
++    env["CI_JOB_NAME"] = "sec-unit"
++    env["KB_TEST_PGSOCKET_DIR"] = bad_dir
++    env.pop("CI", None)
++    res = subprocess.run(["bash", str(TESTDB_UP)], env=env, capture_output=True, text=True)
++    assert res.returncode != 0
++    assert "Invalid" in res.stderr
++
++
++def test_testdb_up_rejects_symlink_and_loose_mode_socket_dir(tmp_path: Path) -> None:
++    """testdb_up.sh refuses symlink socket dirs and directories looser than 0700."""
++    target = tmp_path / "real"
++    target.mkdir(mode=0o700)
++    link = tmp_path / "sock-link"
++    link.symlink_to(target)
++
++    env = os.environ.copy()
++    env["CI_JOB_NAME"] = "sec-unit"
++    env["KB_TEST_PGSOCKET_DIR"] = str(link)
++    env.pop("CI", None)
++    res_link = subprocess.run(["bash", str(TESTDB_UP)], env=env, capture_output=True, text=True)
++    assert res_link.returncode != 0
++    assert "symlink" in res_link.stderr.lower()
++
++    loose = tmp_path / "loose-sock"
++    loose.mkdir(mode=0o755)
++    os.chmod(loose, 0o755)
++    env["KB_TEST_PGSOCKET_DIR"] = str(loose)
++    res_loose = subprocess.run(["bash", str(TESTDB_UP)], env=env, capture_output=True, text=True)
++    assert res_loose.returncode != 0
++    assert "0700" in res_loose.stderr
++
++
++def test_testdb_up_rejects_invalid_run_id() -> None:
++    """Both testdb scripts reject invalid KB_TEST_RUN_ID values."""
++    env = os.environ.copy()
++    env["CI_JOB_NAME"] = "sec-unit"
++    env["KB_TEST_RUN_ID"] = "bad_run;id"
++    for script in (TESTDB_UP, TESTDB_DOWN):
++        res = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
++        assert res.returncode != 0
++        assert "KB_TEST_RUN_ID" in res.stderr
++
++
++# ---------------------------------------------------------------------------
++# 3. capture_kan413_screenshots.mjs
++# ---------------------------------------------------------------------------
++
++
++def test_capture_screenshots_rejects_argv_secrets_and_bad_inputs(tmp_path: Path) -> None:
++    """Screenshot script rejects cookies in argv, bad URLs, and malformed stdin."""
++    out1 = str(tmp_path / "o1")
++    out2 = str(tmp_path / "o2")
++
++    # Legacy 5-arg invocation with cookie/csrf in argv MUST be rejected.
++    legacy = subprocess.run(
++        ["node", str(CAPTURE_MJS), "http://127.0.0.1:18413", "secret-cookie", "secret-csrf", out1, out2],
++        input="",
++        capture_output=True,
++        text=True,
++    )
++    assert legacy.returncode == 2
++    assert "argv" in legacy.stderr.lower()
++
++    # Flag-style secret in argv rejected.
++    flagged = subprocess.run(
++        ["node", str(CAPTURE_MJS), "http://127.0.0.1:18413", "--cookie=kb_session=abc", out2],
++        input="",
++        capture_output=True,
++        text=True,
++    )
++    assert flagged.returncode == 2
++
++    # Non-loopback host rejected.
++    bad_host = subprocess.run(
++        ["node", str(CAPTURE_MJS), "https://evil.example.com", out1, out2],
++        input=json.dumps({"admin_cookie": "c", "admin_csrf": "t"}),
++        capture_output=True,
++        text=True,
++    )
++    assert bad_host.returncode == 2
++    assert "loopback" in bad_host.stderr.lower()
++
++    # Invalid URL rejected.
++    bad_url = subprocess.run(
++        ["node", str(CAPTURE_MJS), "not-a-url", out1, out2],
++        input=json.dumps({"admin_cookie": "c", "admin_csrf": "t"}),
++        capture_output=True,
++        text=True,
++    )
++    assert bad_url.returncode == 2
++
++    # Empty stdin without env vars rejected.
++    empty_in = subprocess.run(
++        ["node", str(CAPTURE_MJS), "http://127.0.0.1:18413", out1, out2],
++        input="",
++        capture_output=True,
++        text=True,
++    )
++    assert empty_in.returncode == 2
++    assert "missing" in empty_in.stderr.lower()
++
++    # Malformed JSON on stdin rejected without echoing secret.
++    bad_json = subprocess.run(
++        ["node", str(CAPTURE_MJS), "http://127.0.0.1:18413", out1, out2],
++        input="{not-json-secret-value",
++        capture_output=True,
++        text=True,
++    )
++    assert bad_json.returncode == 2
++    assert "not-json-secret-value" not in bad_json.stderr
++
++    # Oversized stdin (> 64 KiB) rejected.
++    huge = subprocess.run(
++        ["node", str(CAPTURE_MJS), "http://127.0.0.1:18413", out1, out2],
++        input="x" * (70 * 1024),
++        capture_output=True,
++        text=True,
++    )
++    assert huge.returncode == 2
++    assert "exceeded" in huge.stderr.lower()
++
++
++# ---------------------------------------------------------------------------
++# 4. kan413_workout_runner.py helpers
++# ---------------------------------------------------------------------------
++
++
++def test_kan413_workout_runner_security_helpers(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """Verify CSPRNG keys, 0o700 dirs, 0o600 O_NOFOLLOW log, argv-free cmd, kill fallback."""
++    monkeypatch.delenv("KANBAN_MASTER_KEK", raising=False)
++    monkeypatch.delenv("KANBAN_AUTH_PEPPER", raising=False)
++    monkeypatch.delenv("KANBAN_SESSION_HMAC_KEY", raising=False)
++    monkeypatch.delenv("KB_TEST_PGHOST", raising=False)
++
++    import importlib
++
++    from scripts import kan413_workout_runner as runner
++
++    importlib.reload(runner)
++
++    for env_name, forbidden_byte in (
++        ("KANBAN_MASTER_KEK", b"m" * 32),
++        ("KANBAN_AUTH_PEPPER", b"p" * 32),
++        ("KANBAN_SESSION_HMAC_KEY", b"s" * 32),
++    ):
++        raw = base64.urlsafe_b64decode(os.environ[env_name])
++        assert len(raw) == 32
++        assert raw != forbidden_byte
++
++    # Private temp dir is 0o700.
++    priv_dir = runner.create_private_temp_dir("kan982-test-")
++    try:
++        assert stat.S_IMODE(priv_dir.stat().st_mode) == 0o700
++    finally:
++        shutil.rmtree(priv_dir, ignore_errors=True)
++
++    # Private log file is 0o600 and refuses overwrite / symlink.
++    log_path = tmp_path / "server.log"
++    handle = runner.open_private_log_file(log_path)
++    try:
++        assert isinstance(handle, io.TextIOWrapper)
++        handle.write("ok\n")
++    finally:
++        handle.close()
++    assert stat.S_IMODE(log_path.stat().st_mode) == 0o600
++    with pytest.raises(FileExistsError):
++        runner.open_private_log_file(log_path)
++
++    sym_log = tmp_path / "sym.log"
++    sym_log.symlink_to(tmp_path / "target.log")
++    with pytest.raises((FileExistsError, OSError)):
++        runner.open_private_log_file(sym_log)
++
++    # Screenshot command omits secrets; stdin payload contains JSON credentials.
++    cmd = runner.build_screenshot_command("http://127.0.0.1:18413", "/o1", "/o2")
++    assert len(cmd) == 5
++    payload = json.loads(runner.build_screenshot_stdin_payload("tok-cookie", "tok-csrf"))
++    assert payload == {"admin_cookie": "tok-cookie", "admin_csrf": "tok-csrf"}
++    assert "tok-cookie" not in " ".join(cmd)
++    assert "tok-csrf" not in " ".join(cmd)
++
++    # resolve_pg_socket_dir creates 0o700 dir when unset, reuses when set.
++    sock_str, owned = runner.resolve_pg_socket_dir()
++    assert owned is not None
++    try:
++        assert stat.S_IMODE(owned.stat().st_mode) == 0o700
++        reused_str, reused_owned = runner.resolve_pg_socket_dir()
++        assert reused_str == sock_str
++        assert reused_owned is None
++    finally:
++        shutil.rmtree(owned, ignore_errors=True)
++
++    # terminate_process handles None, clean exit, and TimeoutExpired kill fallback.
++    runner.terminate_process(None)
++    clean_proc = MagicMock()
++    runner.terminate_process(clean_proc, timeout=1.0)
++    clean_proc.terminate.assert_called_once()
++    clean_proc.wait.assert_called_once_with(timeout=1.0)
++    clean_proc.kill.assert_not_called()
++
++    stuck_proc = MagicMock()
++    stuck_proc.wait.side_effect = [subprocess.TimeoutExpired("srv", 1.0), 0]
++    runner.terminate_process(stuck_proc, timeout=1.0)
++    stuck_proc.terminate.assert_called_once()
++    stuck_proc.kill.assert_called_once()
++    assert stuck_proc.wait.call_count == 2
++
++
++# ---------------------------------------------------------------------------
++# 5. oidc_jwks_companion.py
++# ---------------------------------------------------------------------------
++
++
++def test_oidc_companion_cert_perms_and_symlink_protection(tmp_path: Path) -> None:
++    """Cert generation enforces 0o700 dir, 0o600 keys, and refuses symlinks."""
++    cert_dir = tmp_path / "certs"
++    ca_crt, srv_key, srv_crt = oidc_comp.generate_ca_and_server_certs(cert_dir)
++    assert stat.S_IMODE(cert_dir.stat().st_mode) == 0o700
++    assert stat.S_IMODE((cert_dir / "ca.key").stat().st_mode) == 0o600
++    assert stat.S_IMODE(srv_key.stat().st_mode) == 0o600
++    assert stat.S_IMODE(ca_crt.stat().st_mode) == 0o644
++    assert stat.S_IMODE(srv_crt.stat().st_mode) == 0o644
++
++    # Symlink dir rejected.
++    sym_dir = tmp_path / "sym-certs"
++    sym_dir.symlink_to(cert_dir)
++    with pytest.raises(ValueError, match="symlink"):
++        oidc_comp.generate_ca_and_server_certs(sym_dir)
++
++    # Non-directory path rejected.
++    not_dir = tmp_path / "file"
++    not_dir.write_text("x", encoding="utf-8")
++    with pytest.raises(ValueError, match="not a directory"):
++        oidc_comp._ensure_private_dir(not_dir)
++
++    # Atomic writer cleans up temp file when replace fails or symlink appears mid-write.
++    fail_target = tmp_path / "fail.key"
++    from unittest.mock import patch
++
++    with (
++        patch.object(oidc_comp.os, "replace", side_effect=OSError("disk full")),
++        pytest.raises(OSError, match="disk full"),
++    ):
++        oidc_comp._write_file_atomic(fail_target, b"secret", mode=0o600)
++    assert list(tmp_path.glob(".fail.key.*")) == []
++
++    race_target = tmp_path / "race.key"
++    real_is_symlink = oidc_comp.Path.is_symlink
++    calls = {"n": 0}
++
++    def _race_symlink(self: Path) -> bool:
++        if self == race_target:
++            calls["n"] += 1
++            return calls["n"] >= 2
++        return real_is_symlink(self)
++
++    with (
++        patch.object(oidc_comp.Path, "is_symlink", _race_symlink),
++        pytest.raises(ValueError, match="symlink"),
++    ):
++        oidc_comp._write_file_atomic(race_target, b"secret", mode=0o600)
++    assert list(tmp_path.glob(".race.key.*")) == []
++
++
++def test_oidc_companion_validate_mint_payload_and_reserved_claims(tmp_path: Path) -> None:
++    """Allowlist kwargs strictly and block reserved JWT claim overrides."""
++    assert oidc_comp._validate_mint_payload(
++        {"sub": "s1", "aud": "a1", "iss": "https://127.0.0.1:1", "exp_in": 120, "extra_claims": {"role": "ci"}}
++    ) == {
++        "sub": "s1",
++        "aud": "a1",
++        "iss": "https://127.0.0.1:1",
++        "ttl_seconds": 120,
++        "extra_claims": {"role": "ci"},
++    }
++    assert oidc_comp._validate_mint_payload({"extra_claims": None}) == {}
++
++    for bad in (
++        ["not-a-dict"],
++        {"unknown_kwarg": "x"},
++        {"sub": ""},
++        {"sub": 123},
++        {"sub": "a" * 600},
++        {"ttl_seconds": 60, "exp_in": 60},
++        {"ttl_seconds": True},
++        {"ttl_seconds": "60"},
++        {"ttl_seconds": 0},
++        {"ttl_seconds": 999_999},
++        {"extra_claims": "not-a-dict"},
++        {"extra_claims": {"sub": "override"}},
++        {"extra_claims": {"iss": "evil"}},
++    ):
++        with pytest.raises(ValueError):
++            oidc_comp._validate_mint_payload(bad)
++
++    state = oidc_comp.OidcCompanionState(tmp_path / "state-certs")
++    with pytest.raises(ValueError, match="ttl_seconds"):
++        state.mint_jwt(ttl_seconds=0)
++    with pytest.raises(ValueError, match="ttl_seconds"):
++        state.mint_jwt(ttl_seconds=True)
++    with pytest.raises(ValueError, match="reserved claim"):
++        state.mint_jwt(extra_claims={"aud": "spoofed"})
++
++    tok = state.mint_jwt(extra_claims={"workflow": "ci"})
++    rsa_pub = joserfc.jwk.RSAKey.import_key(
++        state.signing_key.public_key().public_bytes(
++            encoding=serialization.Encoding.PEM,
++            format=serialization.PublicFormat.SubjectPublicKeyInfo,
++        ),
++        {"kid": oidc_comp.KEY_ID},
++    )
++    decoded = joserfc.jwt.decode(tok, rsa_pub)
++    assert decoded.claims["workflow"] == "ci"
++    assert state.verify_mint_auth(f"Bearer {state.mint_auth_token}", None) is True
++    assert state.verify_mint_auth(None, state.mint_auth_token) is True
++    assert state.verify_mint_auth("Bearer wrong", None) is False
++    assert state.verify_mint_auth(None, None) is False
++
++
++@pytest.mark.enable_socket
++@pytest.mark.allow_hosts(["127.0.0.1"])
++def test_oidc_companion_https_server_auth_bounds_and_cleanup(tmp_path: Path) -> None:
++    """Exercise live HTTPS OidcCompanionServer endpoints and temp-dir cleanup."""
++    server = oidc_comp.OidcCompanionServer(port=0)
++    owned_dir = server.cert_dir
++    actual_port = server.httpd.server_address[1]
++    base_url = f"https://127.0.0.1:{actual_port}"
++    ssl_ctx = ssl.create_default_context(cafile=str(server.state.ca_crt_path))
++    server.start()
++    try:
++        def _req(
++            method: str,
++            path: str,
++            *,
++            data: bytes | None = None,
++            headers: dict[str, str] | None = None,
++        ) -> tuple[int, dict[str, Any]]:
++            req = urllib.request.Request(
++                f"{base_url}{path}",
++                data=data,
++                headers=headers or {},
++                method=method,
++            )
++            try:
++                with urllib.request.urlopen(req, context=ssl_ctx, timeout=5) as resp:
++                    return resp.status, json.loads(resp.read().decode("utf-8"))
++            except urllib.error.HTTPError as err:
++                return err.code, json.loads(err.read().decode("utf-8"))
++
++        st, doc = _req("GET", "/.well-known/openid-configuration")
++        assert st == 200
++        assert "jwks_uri" in doc
++
++        st, jwks = _req("GET", "/.well-known/jwks.json")
++        assert st == 200
++        assert len(jwks["keys"]) == 1
++
++        st, _ = _req("GET", "/nope")
++        assert st == 404
++
++        st, _ = _req("POST", "/nope")
++        assert st == 404
++
++        # Unauthenticated /mint-token rejected.
++        st, body = _req("POST", "/mint-token", data=b"{}")
++        assert st == 401
++        assert body == {"error": "unauthorized"}
++
++        auth_hdr = {"Authorization": f"Bearer {server.state.mint_auth_token}"}
++
++        # Unknown kwarg rejected with generic error.
++        st, body = _req(
++            "POST",
++            "/mint-token",
++            data=json.dumps({"bogus": 1}).encode("utf-8"),
++            headers=auth_hdr,
++        )
++        assert st == 400
++        assert body == {"error": "invalid_request"}
++        assert "bogus" not in json.dumps(body)
++
++        # Oversized body rejected with 413.
++        st, body = _req(
++            "POST",
++            "/mint-token",
++            data=b"{" + b"a" * (oidc_comp.MAX_MINT_BODY_BYTES + 10) + b"}",
++            headers=auth_hdr,
++        )
++        assert st == 413
++        assert body == {"error": "payload_too_large"}
++
++        # Negative and non-integer Content-Length rejected with 400.
++        st, body = _req(
++            "POST",
++            "/mint-token",
++            data=b"",
++            headers={**auth_hdr, "Content-Length": "-5"},
++        )
++        assert st == 400
++        assert body == {"error": "invalid_request"}
++
++        st, body = _req(
++            "POST",
++            "/mint-token",
++            data=b"",
++            headers={**auth_hdr, "Content-Length": "abc"},
++        )
++        assert st == 400
++        assert body == {"error": "invalid_request"}
++
++        # Unexpected internal exception returns generic 500 without leaking details.
++        from unittest.mock import patch
++
++        with patch.object(server.state, "mint_jwt", side_effect=RuntimeError("boom-secret")):
++            st, body = _req(
++                "POST",
++                "/mint-token",
++                data=b"{}",
++                headers=auth_hdr,
++            )
++        assert st == 500
++        assert body == {"error": "internal_error"}
++        assert "boom-secret" not in json.dumps(body)
++
++        # Valid mint succeeds via X-Mint-Token as well.
++        st, body = _req(
++            "POST",
++            "/mint-token",
++            data=json.dumps({"sub": "custom-sub", "exp_in": 60}).encode("utf-8"),
++            headers={"X-Mint-Token": server.state.mint_auth_token},
++        )
++        assert st == 200
++        assert body["token"].count(".") == 2
++
++        # Direct helper method works.
++        assert server.mint_token(sub="helper-sub").count(".") == 2
++
++        # Server unavailable when global state is cleared.
++        saved_state = oidc_comp._GLOBAL_STATE
++        try:
++            oidc_comp._GLOBAL_STATE = None
++            st, body = _req("GET", "/.well-known/jwks.json")
++            assert st == 500
++            assert body == {"error": "server_unavailable"}
++            st, body = _req("POST", "/mint-token", data=b"{}")
++            assert st == 500
++            assert body == {"error": "server_unavailable"}
++        finally:
++            oidc_comp._GLOBAL_STATE = saved_state
++    finally:
++        server.stop()
++
++    assert not owned_dir.exists()
++
++    # Caller-provided cert_dir is NOT deleted on stop().
++    caller_dir = tmp_path / "caller-certs"
++    caller_srv = oidc_comp.OidcCompanionServer(cert_dir=caller_dir, port=0)
++    caller_srv.start()
++    caller_srv.stop()
++    assert caller_dir.exists()
++
++
++# ---------------------------------------------------------------------------
++# 6. slice1_live_companions.py
++# ---------------------------------------------------------------------------
++
++
++def test_slice1_helpers_certs_redirect_and_auth(tmp_path: Path) -> None:
++    """Verify atomic 0o600 cert writes, loopback redirect allowlist, and Basic auth parsing."""
++    certs = s1_comp.generate_workout_certificates()
++    try:
++        assert Path(certs.tmp_dir).is_dir()
++        assert stat.S_IMODE(Path(certs.tmp_dir).stat().st_mode) == 0o700
++        assert stat.S_IMODE(Path(certs.server_key_file).stat().st_mode) == 0o600
++        assert stat.S_IMODE(Path(certs.ca_file).stat().st_mode) == 0o644
++        assert stat.S_IMODE(Path(certs.server_cert_file).stat().st_mode) == 0o644
++    finally:
++        shutil.rmtree(certs.tmp_dir, ignore_errors=True)
++
++    target = tmp_path / "real.txt"
++    target.write_text("x", encoding="ascii")
++    sym = tmp_path / "sym.key"
++    sym.symlink_to(target)
++    with pytest.raises(ValueError, match="symlink"):
++        s1_comp._write_private_text_atomic(str(sym), "secret")
++
++    # Loopback redirect URI validation.
++    assert s1_comp._is_valid_loopback_redirect_uri("http://127.0.0.1:8080/cb") is True
++    assert s1_comp._is_valid_loopback_redirect_uri("https://localhost:9000/cb") is True
++    assert s1_comp._is_valid_loopback_redirect_uri("http://[::1]:8080/cb") is True
++    assert s1_comp._is_valid_loopback_redirect_uri("https://evil.example.com/cb") is False
++    userinfo_uri = "http://" + "user" + ":" + "pw" + "@127.0.0.1:8080/cb"
++    assert s1_comp._is_valid_loopback_redirect_uri(userinfo_uri) is False
++    assert s1_comp._is_valid_loopback_redirect_uri("http://127.0.0.1:8080/cb#frag") is False
++    assert s1_comp._is_valid_loopback_redirect_uri("http://127.0.0.1:8080/cb\\x") is False
++    assert s1_comp._is_valid_loopback_redirect_uri("javascript://127.0.0.1/cb") is False
++    assert s1_comp._is_valid_loopback_redirect_uri("", None) is False
++    assert (
++        s1_comp._is_valid_loopback_redirect_uri(
++            "http://127.0.0.1:8080/other",
++            frozenset({"http://127.0.0.1:8080/cb"}),
++        )
++        is False
++    )
++
++    # URL-encoded query appending preserves existing query params.
++    built = s1_comp._append_query_params(
++        "http://127.0.0.1:8080/cb?foo=1",
++        {"code": "c&x=2", "state": "s#1 bar"},
++    )
++    parsed = urllib.parse.urlsplit(built)
++    qs = dict(urllib.parse.parse_qsl(parsed.query))
++    assert qs == {"foo": "1", "code": "c&x=2", "state": "s#1 bar"}
++    assert parsed.fragment == ""
++
++    # Basic auth parsing.
++    good_basic = base64.b64encode(b"cid:csec").decode("ascii")
++    assert s1_comp._extract_client_credentials({"authorization": f"Basic {good_basic}"}, {}) == (
++        "cid",
++        "csec",
++    )
++    assert s1_comp._extract_client_credentials({"authorization": "Basic !!!"}, {}) == (None, None)
++    no_colon = base64.b64encode(b"onlyid").decode("ascii")
++    assert s1_comp._extract_client_credentials({"authorization": f"Basic {no_colon}"}, {}) == (
++        None,
++        None,
++    )
++
++    # Atomic writer handles mid-write symlink race and cleans temp file on failure.
++    from unittest.mock import patch
++
++    fail_p = tmp_path / "fail.key"
++    with (
++        patch.object(s1_comp.os, "replace", side_effect=OSError("io fail")),
++        pytest.raises(OSError, match="io fail"),
++    ):
++        s1_comp._write_private_text_atomic(str(fail_p), "secret")
++    assert list(tmp_path.glob(".fail.key.*")) == []
++
++    # Invalid redirect URI with control/IPv6 bracket error handled cleanly.
++    assert s1_comp._is_valid_loopback_redirect_uri("http://127.0.0.1:notaport/cb") is False
++
++
++@pytest.mark.asyncio
++async def test_slice1_oidc_companion_oauth_and_set_verified_security() -> None:
++    """Verify OIDC authorize/token PKCE, single-use codes, client auth, body cap, and POST-only set_verified."""
++    certs = s1_comp.generate_workout_certificates()
++    companion = s1_comp.LiveOidcCompanion(certs)
++    tmp_dir = Path(certs.tmp_dir)
++    verifier = "v" * 48
++    challenge = (
++        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
++        .rstrip(b"=")
++        .decode("ascii")
++    )
++    redirect_uri = "http://127.0.0.1:18408/api/v1/auth/oidc/callback"
++
++    transport = httpx.ASGITransport(app=companion.app)
++    async with httpx.AsyncClient(transport=transport, base_url="https://127.0.0.1:18081") as client:
++        assert (await client.get("/.well-known/openid-configuration")).status_code == 200
++        assert (await client.get("/.well-known/jwks.json")).status_code == 200
++        assert (await client.get("/oauth/userinfo")).status_code == 200
++
++        # Invalid redirect_uri rejected.
++        bad_redir = await client.get(
++            "/oauth/authorize",
++            params={
++                "client_id": companion.client_id,
++                "redirect_uri": "https://attacker.example/steal",
++                "code_challenge": challenge,
++                "code_challenge_method": "S256",
++                "state": "st",
++            },
++        )
++        assert bad_redir.status_code == 400
++
++        # Missing/plain PKCE rejected.
++        bad_pkce = await client.get(
++            "/oauth/authorize",
++            params={
++                "client_id": companion.client_id,
++                "redirect_uri": redirect_uri,
++                "code_challenge": challenge,
++                "code_challenge_method": "plain",
++                "state": "st",
++            },
++        )
++        assert bad_pkce.status_code == 400
++
++        async def _get_code(state_val: str = "s&injected=1", cid: str | None = None) -> str:
++            res = await client.get(
++                "/oauth/authorize",
++                params={
++                    "client_id": cid or companion.client_id,
++                    "redirect_uri": redirect_uri,
++                    "code_challenge": challenge,
++                    "code_challenge_method": "S256",
++                    "state": state_val,
++                    "nonce": "n-1",
++                },
++                follow_redirects=False,
++            )
++            assert res.status_code == 302
++            loc = urllib.parse.urlsplit(res.headers["location"])
++            qs = dict(urllib.parse.parse_qsl(loc.query))
++            assert qs["state"] == state_val
++            return qs["code"]
++
++        # Valid authorize URL-encodes state properly.
++        code1 = await _get_code("st&evil=1#frag")
++
++        # Oversized body / bad Content-Length rejected.
++        assert (
++            await client.post(
++                "/oauth/token",
++                content=b"a" * (s1_comp.MAX_TOKEN_BODY_BYTES + 1),
++            )
++        ).status_code == 413
++        assert (
++            await client.post(
++                "/oauth/token",
++                content=b"",
++                headers={"Content-Length": "not-an-int"},
++            )
++        ).status_code == 400
++        assert (
++            await client.post(
++                "/oauth/token",
++                content=b"",
++                headers={"Content-Length": "-1"},
++            )
++        ).status_code == 400
++
++        # Invalid client creds rejected (401).
++        assert (
++            await client.post(
++                "/oauth/token",
++                data={
++                    "client_id": companion.client_id,
++                    "client_secret": "wrong",
++                    "code": code1,
++                    "redirect_uri": redirect_uri,
++                    "code_verifier": verifier,
++                },
++            )
++        ).status_code == 401
++
++        # Unknown / missing code rejected (400).
++        basic_hdr = {
++            "Authorization": "Basic "
++            + base64.b64encode(f"{companion.client_id}:{companion.client_secret}".encode()).decode(
++                "ascii"
++            )
++        }
++        assert (
++            await client.post(
++                "/oauth/token",
++                data={"redirect_uri": redirect_uri, "code_verifier": verifier},
++                headers=basic_hdr,
++            )
++        ).status_code == 400
++        assert (
++            await client.post(
++                "/oauth/token",
++                data={"code": "no-such-code", "redirect_uri": redirect_uri, "code_verifier": verifier},
++                headers=basic_hdr,
++            )
++        ).status_code == 400
++
++        # Client ID mismatch rejected (code consumed).
++        code_cid = await _get_code(cid="other-client")
++        assert (
++            await client.post(
++                "/oauth/token",
++                data={"code": code_cid, "redirect_uri": redirect_uri, "code_verifier": verifier},
++                headers=basic_hdr,
++            )
++        ).status_code == 400
++
++        # redirect_uri mismatch rejected.
++        code_redir = await _get_code()
++        assert (
++            await client.post(
++                "/oauth/token",
++                data={
++                    "code": code_redir,
++                    "redirect_uri": "http://127.0.0.1:9999/other",
++                    "code_verifier": verifier,
++                },
++                headers=basic_hdr,
++            )
++        ).status_code == 400
++
++        # Wrong PKCE verifier and non-ASCII verifier rejected.
++        code_pkce = await _get_code()
++        assert (
++            await client.post(
++                "/oauth/token",
++                data={"code": code_pkce, "redirect_uri": redirect_uri, "code_verifier": "wrong"},
++                headers=basic_hdr,
++            )
++        ).status_code == 400
++        code_na = await _get_code()
++        assert (
++            await client.post(
++                "/oauth/token",
++                data={"code": code_na, "redirect_uri": redirect_uri, "code_verifier": "é" * 44},
++                headers=basic_hdr,
++            )
++        ).status_code == 400
++
++        # Happy path succeeds AND code is single-use (replay rejected).
++        ok = await client.post(
++            "/oauth/token",
++            data={"code": code1, "redirect_uri": redirect_uri, "code_verifier": verifier},
++            headers=basic_hdr,
++        )
++        assert ok.status_code == 200
++        id_token = ok.json()["id_token"]
++        claims = joserfc.jwt.decode(id_token, companion._jwk).claims
++        assert claims["email_verified"] is True
++        assert claims["nonce"] == "n-1"
++
++        replay = await client.post(
++            "/oauth/token",
++            data={"code": code1, "redirect_uri": redirect_uri, "code_verifier": verifier},
++            headers=basic_hdr,
++        )
++        assert replay.status_code == 400
++
++        # /set_verified: GET forbidden (405), unauthed POST rejected (401), authed POST succeeds.
++        assert (await client.get("/set_verified?val=false")).status_code == 405
++        assert (await client.post("/set_verified?val=false")).status_code == 401
++        sv = await client.post(
++            "/set_verified?val=false",
++            headers={"Authorization": f"Bearer {companion.admin_token}"},
++        )
++        assert sv.status_code == 200
++        assert sv.json() == {"email_verified": False}
++        assert companion.email_verified is False
++
++        code_unv = await _get_code()
++        unv_tok = await client.post(
++            "/oauth/token",
++            data={
++                "client_id": companion.client_id,
++                "client_secret": companion.client_secret,
++                "code": code_unv,
++                "redirect_uri": redirect_uri,
++                "code_verifier": verifier,
++            },
++        )
++        assert unv_tok.status_code == 200
++        unv_claims = joserfc.jwt.decode(unv_tok.json()["id_token"], companion._jwk).claims
++        assert unv_claims["email_verified"] is False
++        assert unv_claims["sub"] == "usr-bender-bending"
++
++        sv_back = await client.post(
++            "/set_verified?val=true",
++            headers={"X-Companion-Admin-Token": companion.admin_token},
++        )
++        assert sv_back.status_code == 200
++        assert sv_back.json() == {"email_verified": True}
++
++    await companion.stop()
++    assert not tmp_dir.exists()

@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -33,11 +35,66 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
-# Setup test environment variables
-os.environ["KANBAN_MASTER_KEK"] = base64.urlsafe_b64encode(b"m" * 32).decode()
-os.environ["KANBAN_AUTH_PEPPER"] = base64.urlsafe_b64encode(b"p" * 32).decode()
-os.environ["KANBAN_SESSION_HMAC_KEY"] = base64.urlsafe_b64encode(b"s" * 32).decode()
-os.environ["KB_TEST_PGHOST"] = "/tmp/kb-pgsock-kan413"
+# Setup test environment variables with CSPRNG ephemeral keys (KAN-982).
+os.environ.setdefault("KANBAN_MASTER_KEK", base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii"))
+os.environ.setdefault("KANBAN_AUTH_PEPPER", base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii"))
+os.environ.setdefault("KANBAN_SESSION_HMAC_KEY", base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii"))
+
+
+def create_private_temp_dir(prefix: str) -> Path:
+    """Create a mode-0700 temporary directory and verify ownership."""
+    path = Path(tempfile.mkdtemp(prefix=prefix))
+    os.chmod(path, 0o700)
+    return path
+
+
+def open_private_log_file(log_path: Path) -> io.TextIOWrapper:
+    """Create a mode-0600 log file safely without following symlinks."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(log_path), flags, 0o600)
+    return os.fdopen(fd, "w", encoding="utf-8")
+
+
+def terminate_process(proc: subprocess.Popen[Any] | None, timeout: float = 5.0) -> None:
+    """Terminate a child process cleanly with kill() fallback on TimeoutExpired."""
+    if proc is None:
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=timeout)
+
+
+def build_screenshot_command(
+    server_url: str,
+    out_dir_1: str,
+    out_dir_2: str,
+) -> list[str]:
+    """Build screenshot capture command without passing secrets in argv."""
+    return [
+        "node",
+        "scripts/capture_kan413_screenshots.mjs",
+        server_url,
+        out_dir_1,
+        out_dir_2,
+    ]
+
+
+def build_screenshot_stdin_payload(admin_cookie: str, admin_csrf: str) -> str:
+    """Serialize screenshot capture credentials for stdin JSON transport."""
+    return json.dumps({"admin_cookie": admin_cookie, "admin_csrf": admin_csrf})
+
+
+def resolve_pg_socket_dir() -> tuple[str, Path | None]:
+    """Return configured KB_TEST_PGHOST or create a fresh 0o700 temp socket dir."""
+    configured = os.environ.get("KB_TEST_PGHOST")
+    if configured:
+        return configured, None
+    created = create_private_temp_dir("kb-pgsock-kan413-")
+    os.environ["KB_TEST_PGHOST"] = str(created)
+    return str(created), created
 
 from database.models.ai import AIProviderConfig, AITokenLedger
 from database.models.principals import RoleBinding
@@ -68,7 +125,7 @@ SERVER_PORT = 18413
 COMPANION_PORT = 11435
 SERVER_URL = f"http://127.0.0.1:{SERVER_PORT}"
 COMPANION_URL = f"http://127.0.0.1:{COMPANION_PORT}"
-PG_SOCKET = "/tmp/kb-pgsock-kan413"
+PG_SOCKET = os.environ.get("KB_TEST_PGHOST", "")
 DB_NAME = "kanban_test"
 
 workout_evidence: dict[str, Any] = {}
@@ -166,102 +223,113 @@ async def setup_database() -> dict[str, Any]:
     }
 
 async def run_workouts() -> None:
-    db_ctx = await setup_database()
-    ws_id = str(db_ctx["workspace_id"])
-    admin_cookie = db_ctx["admin_cookie"]
-    admin_csrf = db_ctx["admin_csrf"]
-    proj_cookie = db_ctx["proj_cookie"]
-    proj_csrf = db_ctx["proj_csrf"]
-
-    # Start companion server
-    log_section("Starting AI Companion on 127.0.0.1:11435")
-    companion_proc = subprocess.Popen(
-        [sys.executable, "scripts/kan413_ai_companion.py", str(COMPANION_PORT)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    time.sleep(1)
-
-    # Start Uvicorn Kanban server
-    log_section("Starting Local Kanban Server on 127.0.0.1:18413")
-    server_env = os.environ.copy()
-    server_env["KB_DEPLOYMENT_MODE"] = "standalone"
-    server_env["KB_PUBLIC_BASE_URL"] = SERVER_URL
-    server_env["KB_BLOCK_CLEARTEXT_HTTP"] = "false"
-    server_env["KB_WEB_DIST"] = "kanban/web/dist"
-    server_env["KB_DATABASE_URL"] = f"postgresql+asyncpg://kanban_app@/{DB_NAME}?host={PG_SOCKET}"
-    server_env["PYTHONPATH"] = "."
-
-    server_log = open("/tmp/kan413_server.log", "w")
-    server_proc = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "uvicorn",
-            "scripts.kan413_app:create_app",
-            "--factory",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(SERVER_PORT),
-            "--log-level",
-            "info",
-        ],
-        env=server_env,
-        stdout=server_log,
-        stderr=subprocess.STDOUT,
-    )
-
-    workout_transcript_lines: list[str] = []
-
-    def make_logging_client(
-        base_url: str, cookies: dict[str, str], headers: dict[str, str], label: str = "Client"
-    ) -> httpx.Client:
-        def on_response(response: httpx.Response) -> None:
-            try:
-                response.read()
-                req = response.request
-                req_body = req.content.decode("utf-8", errors="replace") if req.content else ""
-                resp_body = response.text
-                query_str = req.url.query.decode("utf-8") if isinstance(req.url.query, bytes) else (str(req.url.query) if req.url.query else "")
-                workout_transcript_lines.append(f"[{label}] >>> {req.method} {req.url.path}{('?' + query_str) if query_str else ''}")
-                if req_body:
-                    workout_transcript_lines.append(f"Request Body: {req_body}")
-                workout_transcript_lines.append(f"[{label}] <<< HTTP {response.status_code}")
-                if resp_body:
-                    workout_transcript_lines.append(f"Response Body: {resp_body[:1000]}")
-                workout_transcript_lines.append("-" * 50)
-            except Exception as e:
-                workout_transcript_lines.append(f"[{label}] (logging exception: {e})")
-
-        return httpx.Client(
-            base_url=base_url,
-            cookies=cookies,
-            headers=headers,
-            timeout=15.0,
-            event_hooks={"response": [on_response]},
-        )
-
-    # Wait for server ready
-    client = make_logging_client(
-        base_url=SERVER_URL,
-        cookies={"kb_session": admin_cookie, "kb_csrf": admin_csrf},
-        headers={"X-CSRF-Token": admin_csrf},
-        label="ServerAdmin",
-    )
-
-    for _ in range(30):
-        try:
-            r = client.get("/api/v1/auth/session")
-            if r.status_code == 200:
-                print("Kanban server is UP and responding (200 OK)!")
-                break
-        except Exception:
-            time.sleep(0.5)
-    else:
-        raise RuntimeError("Kanban server failed to start within 15 seconds")
+    global PG_SOCKET
+    PG_SOCKET, owned_pg_socket_dir = resolve_pg_socket_dir()
+    db_ctx: dict[str, Any] = {}
+    companion_proc: subprocess.Popen[Any] | None = None
+    server_proc: subprocess.Popen[Any] | None = None
+    server_log: io.TextIOWrapper | None = None
+    log_dir: Path | None = None
+    client: httpx.Client | None = None
+    state_dir: Path | None = None
+    replay_state_dir: Path | None = None
 
     try:
+        db_ctx = await setup_database()
+        ws_id = str(db_ctx["workspace_id"])
+        admin_cookie = db_ctx["admin_cookie"]
+        admin_csrf = db_ctx["admin_csrf"]
+        proj_cookie = db_ctx["proj_cookie"]
+        proj_csrf = db_ctx["proj_csrf"]
+
+        # Start companion server
+        log_section("Starting AI Companion on 127.0.0.1:11435")
+        companion_proc = subprocess.Popen(
+            [sys.executable, "scripts/kan413_ai_companion.py", str(COMPANION_PORT)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        time.sleep(1)
+
+        # Start Uvicorn Kanban server
+        log_section("Starting Local Kanban Server on 127.0.0.1:18413")
+        server_env = os.environ.copy()
+        server_env["KB_DEPLOYMENT_MODE"] = "standalone"
+        server_env["KB_PUBLIC_BASE_URL"] = SERVER_URL
+        server_env["KB_BLOCK_CLEARTEXT_HTTP"] = "false"
+        server_env["KB_WEB_DIST"] = "kanban/web/dist"
+        server_env["KB_DATABASE_URL"] = f"postgresql+asyncpg://kanban_app@/{DB_NAME}?host={PG_SOCKET}"
+        server_env["PYTHONPATH"] = "."
+
+        log_dir = create_private_temp_dir("kan413-logs-")
+        server_log = open_private_log_file(log_dir / "server.log")
+        server_proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "scripts.kan413_app:create_app",
+                "--factory",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(SERVER_PORT),
+                "--log-level",
+                "info",
+            ],
+            env=server_env,
+            stdout=server_log,
+            stderr=subprocess.STDOUT,
+        )
+
+        workout_transcript_lines: list[str] = []
+
+        def make_logging_client(
+            base_url: str, cookies: dict[str, str], headers: dict[str, str], label: str = "Client"
+        ) -> httpx.Client:
+            def on_response(response: httpx.Response) -> None:
+                try:
+                    response.read()
+                    req = response.request
+                    req_body = req.content.decode("utf-8", errors="replace") if req.content else ""
+                    resp_body = response.text
+                    query_str = req.url.query.decode("utf-8") if isinstance(req.url.query, bytes) else (str(req.url.query) if req.url.query else "")
+                    workout_transcript_lines.append(f"[{label}] >>> {req.method} {req.url.path}{('?' + query_str) if query_str else ''}")
+                    if req_body:
+                        workout_transcript_lines.append(f"Request Body: {req_body}")
+                    workout_transcript_lines.append(f"[{label}] <<< HTTP {response.status_code}")
+                    if resp_body:
+                        workout_transcript_lines.append(f"Response Body: {resp_body[:1000]}")
+                    workout_transcript_lines.append("-" * 50)
+                except Exception as e:
+                    workout_transcript_lines.append(f"[{label}] (logging exception: {e})")
+
+            return httpx.Client(
+                base_url=base_url,
+                cookies=cookies,
+                headers=headers,
+                timeout=15.0,
+                event_hooks={"response": [on_response]},
+            )
+
+        # Wait for server ready
+        client = make_logging_client(
+            base_url=SERVER_URL,
+            cookies={"kb_session": admin_cookie, "kb_csrf": admin_csrf},
+            headers={"X-CSRF-Token": admin_csrf},
+            label="ServerAdmin",
+        )
+
+        for _ in range(30):
+            try:
+                r = client.get("/api/v1/auth/session")
+                if r.status_code == 200:
+                    print("Kanban server is UP and responding (200 OK)!")
+                    break
+            except Exception:
+                time.sleep(0.5)
+        else:
+            raise RuntimeError("Kanban server failed to start within 15 seconds")
         # =========================================================================
         # WORKOUT 1: Provider Creation, Probe, Connection Check & Failover Reorder
         # =========================================================================
@@ -933,25 +1001,25 @@ async def run_workouts() -> None:
         out_dir_1 = str(Path("docs/workouts/slice-2-ai-agents-runners/screenshots").resolve())
         out_dir_2 = str(Path("docs/qa/KAN-413/screenshots").resolve())
 
-        screenshot_cmd = [
-            "node",
-            "scripts/capture_kan413_screenshots.mjs",
-            SERVER_URL,
-            admin_cookie,
-            admin_csrf,
-            out_dir_1,
-            out_dir_2,
-        ]
-        sc_res = subprocess.run(screenshot_cmd, check=False)
+        screenshot_cmd = build_screenshot_command(SERVER_URL, out_dir_1, out_dir_2)
+        sc_res = subprocess.run(
+            screenshot_cmd,
+            input=build_screenshot_stdin_payload(admin_cookie, admin_csrf),
+            text=True,
+            check=False,
+        )
         assert sc_res.returncode == 0, f"Screenshot capture failed with code {sc_res.returncode}"
 
     finally:
-        client.close()
-        # Shutdown server & companion
-        server_proc.terminate()
-        companion_proc.terminate()
-        server_proc.wait(timeout=5)
-        companion_proc.wait(timeout=5)
+        if client is not None:
+            client.close()
+        terminate_process(server_proc, timeout=5.0)
+        terminate_process(companion_proc, timeout=5.0)
+        if server_log is not None:
+            server_log.close()
+        for d in (state_dir, replay_state_dir, log_dir, owned_pg_socket_dir):
+            if d is not None:
+                shutil.rmtree(d, ignore_errors=True)
         if "engine" in db_ctx:
             await db_ctx["engine"].dispose()
 

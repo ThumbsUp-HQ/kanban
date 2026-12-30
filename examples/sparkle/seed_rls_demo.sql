@@ -1,6 +1,7 @@
 -- Copyright 2026 Kanban Platform Contributors
 -- License: Apache-2.0
--- Demo RLS Seed for Sparkle FIM manual CLI validation (KB-P5-10)
+-- LOCAL HERMETIC DEMO ONLY - DO NOT APPLY TO PRODUCTION OR STAGING DATABASES.
+-- Demo RLS Seed for Sparkle FIM manual CLI validation (KB-P5-10).
 
 BEGIN;
 
@@ -119,9 +120,30 @@ VALUES (
 ON CONFLICT (object_id, chunk_index) DO UPDATE SET embedding = CAST('[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]' AS vector);
 
 -- 7. Lookup Helper Functions and Grants for Non-Bypass CLI Resolution
+-- Verify app_rls_reader is strictly non-privileged and NOBYPASSRLS before granting
+-- membership to kanban_app (required for SET LOCAL ROLE app_rls_reader in Sparkle RAG).
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_roles
+        WHERE rolname = 'app_rls_reader'
+          AND NOT rolsuper
+          AND NOT rolcreatedb
+          AND NOT rolcreaterole
+          AND NOT rolreplication
+          AND NOT rolbypassrls
+    ) THEN
+        RAISE EXCEPTION 'Unsafe app_rls_reader role attributes detected; refusing grant to kanban_app';
+    END IF;
+END
+$$;
 GRANT app_rls_reader TO kanban_app;
 
-CREATE OR REPLACE FUNCTION lookup_principal_by_handle(p_handle text)
+-- Remove legacy cross-workspace 1-argument signature if present.
+DROP FUNCTION IF EXISTS public.lookup_principal_by_handle(text);
+
+CREATE OR REPLACE FUNCTION public.lookup_principal_by_handle(p_workspace_id uuid, p_handle text)
 RETURNS TABLE (id uuid, workspace_id uuid, display_name text)
 LANGUAGE sql
 STABLE
@@ -129,16 +151,23 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $$
     SELECT u.id, u.workspace_id, p.display_name
-    FROM users u
-    JOIN principals p ON u.id = p.id
-    WHERE lower(replace(p.display_name, ' ', '')) = lower(ltrim(p_handle, '@'))
-       OR lower(p.display_name) = lower(ltrim(p_handle, '@'))
-       OR lower(u.email) = lower(ltrim(p_handle, '@'))
+    FROM public.users u
+    JOIN public.principals p ON u.id = p.id
+    WHERE p_workspace_id IS NOT NULL
+      AND u.workspace_id = p_workspace_id
+      AND p.workspace_id = p_workspace_id
+      AND (
+          lower(replace(p.display_name, ' ', '')) = lower(ltrim(p_handle, '@'))
+          OR lower(p.display_name) = lower(ltrim(p_handle, '@'))
+          OR lower(u.email) = lower(ltrim(p_handle, '@'))
+      )
     LIMIT 1;
 $$;
-GRANT EXECUTE ON FUNCTION lookup_principal_by_handle(text) TO kanban_app;
+ALTER FUNCTION public.lookup_principal_by_handle(uuid, text) OWNER TO kanban_migrator;
+REVOKE ALL ON FUNCTION public.lookup_principal_by_handle(uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.lookup_principal_by_handle(uuid, text) TO kanban_app;
 
-CREATE OR REPLACE FUNCTION lookup_project_by_identifier(p_workspace_id uuid, p_ident text)
+CREATE OR REPLACE FUNCTION public.lookup_project_by_identifier(p_workspace_id uuid, p_ident text)
 RETURNS TABLE (id uuid, workspace_id uuid, identifier text, name text)
 LANGUAGE sql
 STABLE
@@ -146,12 +175,15 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $$
     SELECT id, workspace_id, identifier, name
-    FROM projects
-    WHERE (workspace_id = p_workspace_id OR p_workspace_id IS NULL)
+    FROM public.projects
+    WHERE p_workspace_id IS NOT NULL
+      AND workspace_id = p_workspace_id
       AND (upper(identifier) = upper(p_ident) OR id::text = p_ident)
     LIMIT 1;
 $$;
-GRANT EXECUTE ON FUNCTION lookup_project_by_identifier(uuid, text) TO kanban_app;
+ALTER FUNCTION public.lookup_project_by_identifier(uuid, text) OWNER TO kanban_migrator;
+REVOKE ALL ON FUNCTION public.lookup_project_by_identifier(uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.lookup_project_by_identifier(uuid, text) TO kanban_app;
 
 -- 8. Refresh Materialized Effective Resource Access
 SELECT rebuild_effective_access_for_workspace('00000000-0000-0000-0000-000000000001');
