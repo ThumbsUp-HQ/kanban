@@ -2,7 +2,7 @@
  * Unit Tests for Trusted Types Policies (KB-P3-46, SEC-WEBUI-005).
  */
 
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   ensureTrustedTypesPolicies,
   createSanitizedTrustedHtml,
@@ -174,6 +174,72 @@ describe('trustedTypes', () => {
         configurable: true,
         value: origLocation,
       });
+    }
+  });
+
+  it('sanitizes SVG via Trusted Types policy with zero USE_PROFILES warnings and strict allowlist', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const originalTT = (window as unknown as { trustedTypes?: unknown }).trustedTypes;
+    const fakeTrustedTypes = {
+      createPolicy: (
+        name: string,
+        rules: { createHTML?: (s: string) => string; createScriptURL?: (u: string) => string },
+      ) => ({
+        name,
+        ...(rules.createHTML ? { createHTML: rules.createHTML } : {}),
+        ...(rules.createScriptURL ? { createScriptURL: rules.createScriptURL } : {}),
+      }),
+    };
+
+    try {
+      (window as unknown as { trustedTypes: unknown }).trustedTypes = fakeTrustedTypes;
+      const { sanitizerPolicy } = ensureTrustedTypesPolicies();
+      expect(sanitizerPolicy).not.toBeNull();
+      if (!sanitizerPolicy) return;
+
+      const validOut = sanitizerPolicy.createHTML(
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 24 24"><defs><linearGradient id="lg1" gradientUnits="userSpaceOnUse" gradientTransform="rotate(45)"><stop offset="0%" stop-color="#000"/></linearGradient><radialGradient id="rg1"></radialGradient><clipPath id="cp1"><rect width="10" height="10"/></clipPath><path id="p" d="M0 0h24v24H0z"/></defs><use href="#p" xlink:href="#p" data-style="solid"/></svg>',
+      );
+      expect(validOut).toContain('<path');
+      expect(validOut).toContain('viewBox="0 0 24 24"');
+      expect(validOut).toContain('linearGradient');
+      expect(validOut).toContain('radialGradient');
+      expect(validOut).toContain('clipPath');
+      expect(validOut).toContain('gradientUnits="userSpaceOnUse"');
+      expect(validOut).toContain('gradientTransform="rotate(45)"');
+      expect(validOut).toContain('href="#p"');
+      expect(validOut).toContain('xlink:href="#p"');
+      expect(validOut).toContain('data-style="solid"');
+
+      const hostileOut = sanitizerPolicy.createHTML(
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" onload="alert(1)" action="https://evil.test" src="https://evil.test/s" srcdoc="<b>x</b>" begin="0s" dur="1s" repeatCount="indefinite" attributeName="href"><script>alert(1)</script><foreignObject><div>bad</div></foreignObject><filter><feGaussianBlur stdDeviation="4"/><feImage href="https://evil.test/x"/></filter><use href="https://evil.test/ext.svg#x" xlink:href="javascript:alert(2)"/><use href="data:image/svg+xml;base64,PHN2Zz4=" /><circle cx="12" cy="12" r="8"/></svg>',
+      );
+      const lower = hostileOut.toLowerCase();
+      expect(lower).not.toContain('<script');
+      expect(lower).not.toContain('<foreignobject');
+      expect(lower).not.toContain('<filter');
+      expect(lower).not.toContain('<fegaussianblur');
+      expect(lower).not.toContain('<feimage');
+      expect(lower).not.toContain('onload');
+      expect(lower).not.toContain('action=');
+      expect(lower).not.toContain('src=');
+      expect(lower).not.toContain('srcdoc=');
+      expect(lower).not.toContain('begin=');
+      expect(lower).not.toContain('dur=');
+      expect(lower).not.toContain('repeatcount=');
+      expect(lower).not.toContain('attributename=');
+      expect(lower).not.toContain('javascript:');
+      expect(lower).not.toContain('data:image');
+      expect(lower).not.toContain('https://evil.test');
+      expect(lower).toContain('<circle');
+
+      const useProfilesWarnings = warnSpy.mock.calls.filter((args) =>
+        args.some((arg) => String(arg).includes('USE_PROFILES')),
+      );
+      expect(useProfilesWarnings).toHaveLength(0);
+    } finally {
+      (window as unknown as { trustedTypes?: unknown }).trustedTypes = originalTT;
+      warnSpy.mockRestore();
     }
   });
 });

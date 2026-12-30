@@ -1,0 +1,51 @@
+PASSED 4/4 vitest 39/39
+PASSED stmts=99.59% br=96.4% funcs=100% lines=99.59%
+PASSED consumer_vitest 3/3 58/58
+PASSED use_profiles_warnings=0
+# [PASSED] COVERAGE_INCLUDE=src/editor/media/safeSvg.ts,src/editor/clipboard/trustedTypes.ts pnpm --dir kanban/web exec vitest run src/editor/media/safeSvg.test.ts src/editor/clipboard/trustedTypes.test.ts src/editor/media/__tests__/SEC_WEBUI_002.test.tsx src/editor/media/__tests__/SEC_WEBUI_005.test.tsx --coverage (EXIT=0)
+
+RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan923-b92ec145/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/editor/clipboard/trustedTypes.test.ts (6 tests) 87ms
+ ✓ src/editor/media/safeSvg.test.ts (19 tests) 617ms
+stderr | src/editor/media/__tests__/SEC_WEBUI_002.test.tsx > SEC-WEBUI-002 (KAN-694): Safe SVG DAG & Attribute Hardening > 1. Authorized happy-path: permits local gradients, fragment url(#id) paint/marker attrs, and valid acyclic <use>-to-<use> chains up to depth 4
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/editor/media/__tests__/SEC_WEBUI_005.test.tsx > SEC-WEBUI-005 (KAN-768): Consolidated Trusted Types & Worker Isolation > 1. Authorized Happy-Path Non-Regression (Both Initialization Orders) > Order A: SVG + Mermaid render FIRST, then rich HTML paste + 2-step Cmd+Z undo under strict no-duplicates CSP
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/editor/media/__tests__/SEC_WEBUI_005.test.tsx > SEC-WEBUI-005 (KAN-768): Consolidated Trusted Types & Worker Isolation > 1. Authorized Happy-Path Non-Regression (Both Initialization Orders) > Order B: rich HTML paste + 2-step Cmd+Z undo FIRST, then SVG + Mermaid render under strict no-duplicates CSP
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/editor/media/__tests__/SEC_WEBUI_002.test.tsx > SEC-WEBUI-002 (KAN-694): Safe SVG DAG & Attribute Hardening > 2b. Exploit closure: rejects direct <use>-to-<use> self, mutual, multi-hop cycles, and originating-id back-edges
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/editor/media/__tests__/SEC_WEBUI_005.test.tsx (8 tests) 465ms
+   ✓ SEC-WEBUI-005 (KAN-768): Consolidated Trusted Types & Worker Isolation (8)
+     ✓ 1. Authorized Happy-Path Non-Regression (Both Initialization Orders) (2)
+       ✓ Order A: SVG + Mermaid render FIRST, then rich HTML paste + 2-step Cmd+Z undo under strict no-duplicates CSP 303ms
+ ✓ src/editor/media/__tests__/SEC_WEBUI_002.test.tsx (6 tests) 2366ms
+   ✓ SEC-WEBUI-002 (KAN-694): Safe SVG DAG & Attribute Hardening (6)
+     ✓ 4. Resource & boundary limits: enforces direct <use> MAX_SVG_USE_DEPTH=4 vs 5, Billion-Laughs fanout <= 500 vs > 500, and byte cap 1731ms
+
+ Test Files  4 passed (4)
+      Tests  39 passed (39)
+   Start at  19:00:05
+   Duration  6.25s (environment 55%, tests 24%, import 12%, transform 5%, worker 3%)
+
+ % Coverage report from v8
+------------------|---------|----------|---------|---------|-------------------
+File              | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+------------------|---------|----------|---------|---------|-------------------
+All files         |   99.59 |     96.4 |     100 |   99.59 |                   
+ clipboard        |     100 |    98.38 |     100 |     100 |                   
+  trustedTypes.ts |     100 |    98.38 |     100 |     100 | 248               
+ media            |   99.38 |    95.23 |     100 |   99.37 |                   
+  safeSvg.ts      |   99.38 |    95.23 |     100 |   99.37 | 212               
+------------------|---------|----------|---------|---------|-------------------
+
+# [PASSED] pnpm --dir kanban/web exec vitest run src/editor/mermaid/MermaidBlockView.test.tsx src/components/entity/EntityIconPicker.test.tsx src/features/activity/SafeMarkdownPreview.test.tsx (EXIT=0)
+Test Files  3 passed (3)
+     Tests  58 passed (58)
+EXIT=0
