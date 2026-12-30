@@ -31,7 +31,7 @@ $ uv run python -m scripts.check_no_dashes --all
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan968-0a351436/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 $ uv run kanban-ctl db check-migrations --static-only
 OK: All 138 migrations valid. Single head: p6_71_harden_rls_gucs_switch_and_era
-$ uv run kanban-ctl lemmas verify --include-rls --require-equivalence-probes --db-url postgresql+asyncpg://kanban_test@/kb_lemmas_p671_run?host=/tmp/kb-pgsock-kan968-b
+$ uv run kanban-ctl lemmas verify --include-rls --require-equivalence-probes --db-url postgresql+asyncpg://kanban_test@/kb_lemmas_p671_r2?host=/tmp/kb-pgsock-kan968-r2
 Kanban Security Lemma Verification (PASS)
 spec_tree_sha256: d817f5e9f00795079dfc9330e78593f039e096022ab07f79c94efc3d86b1a4fa
 Lemmas: 39/39 PROVEN | Canaries killed: 50/50 | DRT samples: 2048 (mismatches: 0)

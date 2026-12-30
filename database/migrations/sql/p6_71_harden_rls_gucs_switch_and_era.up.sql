@@ -1076,6 +1076,9 @@ DECLARE
     v_target_pid UUID;
     v_is_server_admin BOOLEAN := FALSE;
     v_cred_ws UUID[];
+    v_cred_projs UUID[];
+    v_cred_mask INTEGER;
+    v_scopes_raw TEXT;
     v_display_name TEXT;
     v_ckey TEXT;
     v_synthetic_email TEXT;
@@ -1091,11 +1094,27 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_SWITCH';
     END IF;
 
+    v_cred_projs := public.app_credential_projects();
+    IF v_cred_projs IS NOT NULL THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_SWITCH';
+    END IF;
+
+    v_cred_mask := public.app_credential_capability_mask();
+    IF v_cred_mask IS NOT NULL AND v_cred_mask <= 0 THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_SWITCH';
+    END IF;
+
+    v_scopes_raw := NULLIF(btrim(COALESCE(current_setting('app.token_scopes', true), '')), '');
+    IF v_scopes_raw IS NOT NULL AND public.app_parse_token_scope_mask(v_scopes_raw) <= 0 THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_SWITCH';
+    END IF;
+
     IF NOT EXISTS (
         SELECT 1
         FROM public.principals p
         WHERE p.id = p_caller_principal_id
           AND p.status = 'ACTIVE'
+          AND p.principal_type = 'USER'
     ) THEN
         RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_SWITCH';
     END IF;
@@ -1114,14 +1133,15 @@ BEGIN
 
     SELECT public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) INTO v_is_server_admin;
 
-    -- 1. Explicit direct active principal match in target workspace
+    -- 1. Explicit direct active USER principal match in target workspace
     SELECT p.id INTO v_target_pid
     FROM public.principals p
     WHERE p.id = p_caller_principal_id
       AND p.workspace_id = p_target_workspace_id
-      AND p.status = 'ACTIVE';
+      AND p.status = 'ACTIVE'
+      AND p.principal_type = 'USER';
 
-    -- 1b. Explicit direct active role binding in target workspace
+    -- 1b. Explicit direct active USER role binding in target workspace
     IF v_target_pid IS NULL THEN
         SELECT rb.principal_id INTO v_target_pid
         FROM public.role_bindings rb
@@ -1129,6 +1149,7 @@ BEGIN
         WHERE rb.workspace_id = p_target_workspace_id
           AND rb.principal_id = p_caller_principal_id
           AND p.status = 'ACTIVE'
+          AND p.principal_type = 'USER'
         LIMIT 1;
     END IF;
 
@@ -1143,6 +1164,7 @@ BEGIN
         WHERE ui_caller.principal_id = p_caller_principal_id
           AND p.workspace_id = p_target_workspace_id
           AND p.status = 'ACTIVE'
+          AND p.principal_type = 'USER'
         LIMIT 1;
     END IF;
 
@@ -1563,6 +1585,8 @@ DECLARE
     v_sys_admin_role_id UUID;
     v_icon_type TEXT := COALESCE(p_icon_type, 'letters');
     v_icon_emoji TEXT;
+    v_cred_mask INTEGER;
+    v_scopes_raw TEXT;
 BEGIN
     IF p_creator_principal_id IS NULL
        OR p_creator_principal_id = '00000000-0000-0000-0000-000000000000'::uuid
@@ -1572,6 +1596,31 @@ BEGIN
 
     IF NULLIF(btrim(COALESCE(current_setting('app.ephemeral_project_id', true), '')), '') IS NOT NULL
        OR NULLIF(btrim(COALESCE(current_setting('app.agent_principal_id', true), '')), '') IS NOT NULL THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_CREATE';
+    END IF;
+
+    IF public.app_credential_workspaces() IS NOT NULL
+       OR public.app_credential_projects() IS NOT NULL THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_CREATE';
+    END IF;
+
+    v_cred_mask := public.app_credential_capability_mask();
+    IF v_cred_mask IS NOT NULL AND (v_cred_mask & 64) <> 64 THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_CREATE';
+    END IF;
+
+    v_scopes_raw := NULLIF(btrim(COALESCE(current_setting('app.token_scopes', true), '')), '');
+    IF v_scopes_raw IS NOT NULL AND public.app_parse_token_scope_mask(v_scopes_raw) <= 0 THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_CREATE';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM public.principals p
+        WHERE p.id = p_creator_principal_id
+          AND p.status = 'ACTIVE'
+          AND p.principal_type = 'USER'
+    ) THEN
         RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_CREATE';
     END IF;
 
@@ -1974,6 +2023,35 @@ $$;
 
 ALTER FUNCTION public.principal_role_labels_after_sync_trg() OWNER TO kanban_migrator;
 REVOKE ALL ON FUNCTION public.principal_role_labels_after_sync_trg()
+    FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+
+CREATE OR REPLACE FUNCTION public.rbac_role_permissions_after_sync_trg()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, kb_auth
+AS $$
+DECLARE
+    v_role_id UUID;
+    v_ws UUID;
+    v_new_mask INTEGER;
+BEGIN
+    v_role_id := CASE WHEN TG_OP = 'DELETE' THEN OLD.role_id ELSE NEW.role_id END;
+    v_ws := CASE WHEN TG_OP = 'DELETE' THEN OLD.workspace_id ELSE NEW.workspace_id END;
+
+    v_new_mask := public.derive_role_base_capability_mask(v_role_id);
+    UPDATE public.rbac_roles
+    SET base_capability_mask = v_new_mask,
+        updated_at = clock_timestamp()
+    WHERE id = v_role_id;
+
+    PERFORM public._rebuild_effective_access_for_workspace_internal(v_ws);
+    RETURN NULL;
+END;
+$$;
+
+ALTER FUNCTION public.rbac_role_permissions_after_sync_trg() OWNER TO kanban_migrator;
+REVOKE ALL ON FUNCTION public.rbac_role_permissions_after_sync_trg()
     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
 
 -- Revoke redundant EXECUTE grants on existing SECURITY DEFINER trigger functions

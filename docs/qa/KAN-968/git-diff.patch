@@ -13,10 +13,10 @@ index ade3c91ca..9faf27597 100644
  - database.rls.catalog_inspector: Read-only PostgreSQL RLS governance inspector (`inspect_rls_catalog`, `RlsCatalogSnapshot`, `RlsTableSnapshot`, `RlsPolicyEntry`, `RlsRoleSnapshot`, `SecurityDefinerFuncSnapshot`, `RlsExposedViewSnapshot`, `is_pinned_safe_search_path`, `EXPECTED_RLS_GUCS`, `EXEMPT_RLS_TABLES`) excluding `kb_harness` and maintaining zero `kanban`/`mcp`/`agent` imports, paired with migration `p6_57_restrictive_rls_and_secdef_hardening` enforcing `AS RESTRICTIVE` workspace guards and `SECURITY DEFINER` `PUBLIC` revocation. Consumed by `kanban.security.lemmas.rls_prover` (catalog-only under runtime `kanban_app` in Admin REST `/api/v1/admin/security/lemmas*`, and role-aware with `SAVEPOINT` equivalence probes under `kanban_migrator`/superuser in `kanban-ctl lemmas verify --include-rls`). Unencrypted hash-chained `activity_records` events (`LEMMA_VERIFICATION_EXECUTED`, `LEMMA_POLICY_DENIED`, `LEMMA_WITNESS_VIOLATION`) store scrubbed `kb-lemma-receipt/v1` payloads (`<= 4,096` UTF-8 bytes) with zero schema changes.
 diff --git a/database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.down.sql b/database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.down.sql
 new file mode 100644
-index 000000000..9cb11b74b
+index 000000000..ad0d78ebf
 --- /dev/null
 +++ b/database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.down.sql
-@@ -0,0 +1,1580 @@
+@@ -0,0 +1,1632 @@
 +-- Copyright 2026 Kanban Platform Contributors
 +-- Apache-2.0 License. See LICENSE for details.
 +-- Revert p6_71_harden_rls_gucs_switch_and_era cleanly back to p6_70_wire_agent_runtime_secret_role.
@@ -135,9 +135,26 @@ index 000000000..9cb11b74b
 +$$;
 +
 +ALTER FUNCTION public.app_parse_token_scope_mask(TEXT) OWNER TO kanban_migrator;
-+REVOKE ALL ON FUNCTION public.app_parse_token_scope_mask(TEXT) FROM PUBLIC;
++REVOKE ALL ON FUNCTION public.app_parse_token_scope_mask(TEXT)
++    FROM PUBLIC, kb_auth_owner, kb_infra_owner;
 +GRANT EXECUTE ON FUNCTION public.app_parse_token_scope_mask(TEXT)
 +    TO kanban_app, app_rls_reader, kanban_migrator;
++
++-- Restore pre-p6_71 ACLs on SECURITY INVOKER GUC helpers (CREATE OR REPLACE preserves proacl)
++GRANT EXECUTE ON FUNCTION public.app_current_principal_id() TO PUBLIC;
++REVOKE EXECUTE ON FUNCTION public.app_current_principal_id() FROM kb_auth_owner, kb_infra_owner;
++GRANT EXECUTE ON FUNCTION public.app_credential_workspaces() TO PUBLIC;
++REVOKE EXECUTE ON FUNCTION public.app_credential_workspaces() FROM kb_auth_owner, kb_infra_owner;
++GRANT EXECUTE ON FUNCTION public.app_credential_projects() TO PUBLIC;
++REVOKE EXECUTE ON FUNCTION public.app_credential_projects() FROM kb_auth_owner, kb_infra_owner;
++GRANT EXECUTE ON FUNCTION public.app_current_workspace_id() TO PUBLIC;
++REVOKE EXECUTE ON FUNCTION public.app_current_workspace_id() FROM kb_auth_owner, kb_infra_owner;
++GRANT EXECUTE ON FUNCTION public.app_current_aal_level() TO PUBLIC;
++REVOKE EXECUTE ON FUNCTION public.app_current_aal_level() FROM kb_auth_owner, kb_infra_owner;
++GRANT EXECUTE ON FUNCTION public.app_credential_capability_mask() TO PUBLIC;
++REVOKE EXECUTE ON FUNCTION public.app_credential_capability_mask() FROM kb_auth_owner, kb_infra_owner;
++GRANT EXECUTE ON FUNCTION public.app_current_token_scopes() TO PUBLIC;
++REVOKE EXECUTE ON FUNCTION public.app_current_token_scopes() FROM kb_auth_owner, kb_infra_owner;
 +
 +-- 2. Restore p6_45 app_principal_has_role
 +CREATE OR REPLACE FUNCTION public.app_principal_has_role(p_project_id UUID, p_roles TEXT[])
@@ -291,7 +308,7 @@ index 000000000..9cb11b74b
 +ALTER FUNCTION public.app_principal_has_role(UUID, TEXT[]) OWNER TO kanban_migrator;
 +REVOKE ALL ON FUNCTION public.app_principal_has_role(UUID, TEXT[]) FROM PUBLIC;
 +GRANT EXECUTE ON FUNCTION public.app_principal_has_role(UUID, TEXT[])
-+    TO kanban_app, app_rls_reader, kanban_migrator;
++    TO kanban_app, app_rls_reader, kb_auth_owner, kb_infra_owner, kanban_migrator;
 +
 +-- 3. Restore p6_69 app_has_object_capability
 +CREATE OR REPLACE FUNCTION public.app_has_object_capability(p_object_id UUID, p_mask INTEGER)
@@ -1586,8 +1603,43 @@ index 000000000..9cb11b74b
 +
 +ALTER FUNCTION public.principal_role_labels_after_sync_trg() OWNER TO kanban_migrator;
 +
++CREATE OR REPLACE FUNCTION public.rbac_role_permissions_after_sync_trg()
++RETURNS TRIGGER
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_role_id UUID;
++    v_ws UUID;
++    v_new_mask INTEGER;
++BEGIN
++    v_role_id := CASE WHEN TG_OP = 'DELETE' THEN OLD.role_id ELSE NEW.role_id END;
++    v_ws := CASE WHEN TG_OP = 'DELETE' THEN OLD.workspace_id ELSE NEW.workspace_id END;
++
++    v_new_mask := derive_role_base_capability_mask(v_role_id);
++    UPDATE rbac_roles
++    SET base_capability_mask = v_new_mask,
++        updated_at = clock_timestamp()
++    WHERE id = v_role_id;
++
++    PERFORM rebuild_effective_access_for_workspace(v_ws);
++    RETURN NULL;
++END;
++$$;
++
++ALTER FUNCTION public.rbac_role_permissions_after_sync_trg() OWNER TO kanban_migrator;
++
 +DROP FUNCTION IF EXISTS public._rebuild_effective_access_for_workspace_internal(UUID);
 +DROP FUNCTION IF EXISTS public.app_try_parse_uuid(TEXT);
++
++-- Restore pre-p6_71 EXECUTE grants on reverted SECURITY INVOKER ERA triggers
++GRANT EXECUTE ON FUNCTION public.role_bindings_era_refresh_aiud() TO PUBLIC;
++GRANT EXECUTE ON FUNCTION public.principals_era_refresh_au() TO PUBLIC;
++GRANT EXECUTE ON FUNCTION public.principal_group_edges_era_refresh_aiud() TO PUBLIC;
++GRANT EXECUTE ON FUNCTION public.resource_acl_era_refresh_aiud() TO PUBLIC;
++GRANT EXECUTE ON FUNCTION public.objects_era_refresh_aiud() TO PUBLIC;
++GRANT EXECUTE ON FUNCTION public.views_era_refresh_au() TO PUBLIC;
 +
 +-- Restore pre-p6_71 EXECUTE grants on existing SECURITY DEFINER trigger functions
 +GRANT EXECUTE ON FUNCTION public.attachments_workspace_biu() TO kanban_app;
@@ -1599,10 +1651,10 @@ index 000000000..9cb11b74b
 +GRANT EXECUTE ON FUNCTION public.workspace_settings_sync_modules_au() TO kanban_app;
 diff --git a/database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql b/database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql
 new file mode 100644
-index 000000000..8ce294aae
+index 000000000..0170fe78b
 --- /dev/null
 +++ b/database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql
-@@ -0,0 +1,2006 @@
+@@ -0,0 +1,2084 @@
 +-- Copyright 2026 Kanban Platform Contributors
 +-- Apache-2.0 License. See LICENSE for details.
 +-- KAN-968 (SEC-RBACRLS-001):
@@ -2681,6 +2733,9 @@ index 000000000..8ce294aae
 +    v_target_pid UUID;
 +    v_is_server_admin BOOLEAN := FALSE;
 +    v_cred_ws UUID[];
++    v_cred_projs UUID[];
++    v_cred_mask INTEGER;
++    v_scopes_raw TEXT;
 +    v_display_name TEXT;
 +    v_ckey TEXT;
 +    v_synthetic_email TEXT;
@@ -2696,11 +2751,27 @@ index 000000000..8ce294aae
 +        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_SWITCH';
 +    END IF;
 +
++    v_cred_projs := public.app_credential_projects();
++    IF v_cred_projs IS NOT NULL THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_SWITCH';
++    END IF;
++
++    v_cred_mask := public.app_credential_capability_mask();
++    IF v_cred_mask IS NOT NULL AND v_cred_mask <= 0 THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_SWITCH';
++    END IF;
++
++    v_scopes_raw := NULLIF(btrim(COALESCE(current_setting('app.token_scopes', true), '')), '');
++    IF v_scopes_raw IS NOT NULL AND public.app_parse_token_scope_mask(v_scopes_raw) <= 0 THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_SWITCH';
++    END IF;
++
 +    IF NOT EXISTS (
 +        SELECT 1
 +        FROM public.principals p
 +        WHERE p.id = p_caller_principal_id
 +          AND p.status = 'ACTIVE'
++          AND p.principal_type = 'USER'
 +    ) THEN
 +        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_SWITCH';
 +    END IF;
@@ -2719,14 +2790,15 @@ index 000000000..8ce294aae
 +
 +    SELECT public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) INTO v_is_server_admin;
 +
-+    -- 1. Explicit direct active principal match in target workspace
++    -- 1. Explicit direct active USER principal match in target workspace
 +    SELECT p.id INTO v_target_pid
 +    FROM public.principals p
 +    WHERE p.id = p_caller_principal_id
 +      AND p.workspace_id = p_target_workspace_id
-+      AND p.status = 'ACTIVE';
++      AND p.status = 'ACTIVE'
++      AND p.principal_type = 'USER';
 +
-+    -- 1b. Explicit direct active role binding in target workspace
++    -- 1b. Explicit direct active USER role binding in target workspace
 +    IF v_target_pid IS NULL THEN
 +        SELECT rb.principal_id INTO v_target_pid
 +        FROM public.role_bindings rb
@@ -2734,6 +2806,7 @@ index 000000000..8ce294aae
 +        WHERE rb.workspace_id = p_target_workspace_id
 +          AND rb.principal_id = p_caller_principal_id
 +          AND p.status = 'ACTIVE'
++          AND p.principal_type = 'USER'
 +        LIMIT 1;
 +    END IF;
 +
@@ -2748,6 +2821,7 @@ index 000000000..8ce294aae
 +        WHERE ui_caller.principal_id = p_caller_principal_id
 +          AND p.workspace_id = p_target_workspace_id
 +          AND p.status = 'ACTIVE'
++          AND p.principal_type = 'USER'
 +        LIMIT 1;
 +    END IF;
 +
@@ -3168,6 +3242,8 @@ index 000000000..8ce294aae
 +    v_sys_admin_role_id UUID;
 +    v_icon_type TEXT := COALESCE(p_icon_type, 'letters');
 +    v_icon_emoji TEXT;
++    v_cred_mask INTEGER;
++    v_scopes_raw TEXT;
 +BEGIN
 +    IF p_creator_principal_id IS NULL
 +       OR p_creator_principal_id = '00000000-0000-0000-0000-000000000000'::uuid
@@ -3177,6 +3253,31 @@ index 000000000..8ce294aae
 +
 +    IF NULLIF(btrim(COALESCE(current_setting('app.ephemeral_project_id', true), '')), '') IS NOT NULL
 +       OR NULLIF(btrim(COALESCE(current_setting('app.agent_principal_id', true), '')), '') IS NOT NULL THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_CREATE';
++    END IF;
++
++    IF public.app_credential_workspaces() IS NOT NULL
++       OR public.app_credential_projects() IS NOT NULL THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_CREATE';
++    END IF;
++
++    v_cred_mask := public.app_credential_capability_mask();
++    IF v_cred_mask IS NOT NULL AND (v_cred_mask & 64) <> 64 THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_CREATE';
++    END IF;
++
++    v_scopes_raw := NULLIF(btrim(COALESCE(current_setting('app.token_scopes', true), '')), '');
++    IF v_scopes_raw IS NOT NULL AND public.app_parse_token_scope_mask(v_scopes_raw) <= 0 THEN
++        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_CREATE';
++    END IF;
++
++    IF NOT EXISTS (
++        SELECT 1
++        FROM public.principals p
++        WHERE p.id = p_creator_principal_id
++          AND p.status = 'ACTIVE'
++          AND p.principal_type = 'USER'
++    ) THEN
 +        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'FORBIDDEN_WORKSPACE_CREATE';
 +    END IF;
 +
@@ -3581,6 +3682,35 @@ index 000000000..8ce294aae
 +REVOKE ALL ON FUNCTION public.principal_role_labels_after_sync_trg()
 +    FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
 +
++CREATE OR REPLACE FUNCTION public.rbac_role_permissions_after_sync_trg()
++RETURNS TRIGGER
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public, kb_auth
++AS $$
++DECLARE
++    v_role_id UUID;
++    v_ws UUID;
++    v_new_mask INTEGER;
++BEGIN
++    v_role_id := CASE WHEN TG_OP = 'DELETE' THEN OLD.role_id ELSE NEW.role_id END;
++    v_ws := CASE WHEN TG_OP = 'DELETE' THEN OLD.workspace_id ELSE NEW.workspace_id END;
++
++    v_new_mask := public.derive_role_base_capability_mask(v_role_id);
++    UPDATE public.rbac_roles
++    SET base_capability_mask = v_new_mask,
++        updated_at = clock_timestamp()
++    WHERE id = v_role_id;
++
++    PERFORM public._rebuild_effective_access_for_workspace_internal(v_ws);
++    RETURN NULL;
++END;
++$$;
++
++ALTER FUNCTION public.rbac_role_permissions_after_sync_trg() OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.rbac_role_permissions_after_sync_trg()
++    FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
++
 +-- Revoke redundant EXECUTE grants on existing SECURITY DEFINER trigger functions
 +-- (PostgreSQL does not require caller EXECUTE to fire table triggers).
 +REVOKE ALL ON FUNCTION public.attachments_workspace_biu()
@@ -3665,10 +3795,10 @@ index 3e9a6f853..1b4816957 100644
      async def verify_non_bypass_role(self) -> None:
 diff --git a/database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py b/database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py
 new file mode 100644
-index 000000000..c4e7b6402
+index 000000000..7d4949f17
 --- /dev/null
 +++ b/database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py
-@@ -0,0 +1,772 @@
+@@ -0,0 +1,874 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Migration lifecycle and security verification test for p6_71_harden_rls_gucs_switch_and_era."""
@@ -4165,10 +4295,15 @@ index 000000000..c4e7b6402
 +        assert sw_linked is not None
 +        assert sw_linked["principal_id"] == ids.linked_b_id
 +
-+    # 3. OBO agent, disallowed credential_workspaces, disabled caller, missing WS denied
++    # 3. OBO agent, disallowed credential_workspaces, credential_projects, mask=0,
++    #    token_scopes=NONE, AGENT caller, disabled caller, missing WS denied
 +    for pid, ws, extra_k, extra_v, target_ws in (
 +        (ids.sa_id, ids.ws_a, "app.agent_principal_id", str(ids.agent_id), ids.ws_b),
 +        (ids.sa_id, ids.ws_a, "app.credential_workspaces", str(ids.ws_a), ids.ws_b),
++        (ids.member_a_id, ids.ws_a, "app.credential_projects", str(ids.proj_a1_id), ids.ws_a),
++        (ids.member_a_id, ids.ws_a, "app.credential_capability_mask", "0", ids.ws_a),
++        (ids.member_a_id, ids.ws_a, "app.token_scopes", "NONE", ids.ws_a),
++        (ids.agent_id, ids.ws_a, "app.token_scopes", "session", ids.ws_a),
 +        (ids.disabled_id, ids.ws_a, "app.token_scopes", "session", ids.ws_a),
 +    ):
 +        async with conn.transaction():
@@ -4190,6 +4325,53 @@ index 000000000..c4e7b6402
 +                        target_ws,
 +                        pid,
 +                    )
++
++    # 4. kb_auth_create_workspace enforces USER, credential boundaries, mask>=64, and scopes
++    for pid, extra_k, extra_v in (
++        (ids.agent_id, "app.token_scopes", "session"),
++        (ids.member_a_id, "app.credential_workspaces", str(ids.ws_a)),
++        (ids.member_a_id, "app.credential_projects", str(ids.proj_a1_id)),
++        (ids.member_a_id, "app.credential_capability_mask", "63"),
++        (ids.member_a_id, "app.token_scopes", "NONE"),
++    ):
++        async with conn.transaction():
++            await conn.execute("SET LOCAL ROLE kanban_app")
++            await conn.execute(
++                "SELECT set_config('app.principal_id', $1, true), "
++                "set_config('app.workspace_id', $2, true), "
++                "set_config('app.token_scopes', 'session', true), "
++                "set_config($3, $4, true)",
++                str(pid),
++                str(ids.ws_a),
++                extra_k,
++                extra_v,
++            )
++            with pytest.raises(asyncpg.InsufficientPrivilegeError):
++                async with conn.transaction():
++                    await conn.fetch(
++                        "SELECT * FROM public.kb_auth_create_workspace("
++                        "'Blocked WS', $1, $2, 'letters', NULL)",
++                        f"blk-{uuid.uuid4().hex[:8]}",
++                        pid,
++                    )
++
++    async with conn.transaction():
++        await conn.execute("SET LOCAL ROLE kanban_app")
++        await conn.execute(
++            "SELECT set_config('app.principal_id', $1, true), "
++            "set_config('app.workspace_id', $2, true), "
++            "set_config('app.token_scopes', 'session', true)",
++            str(ids.member_a_id),
++            str(ids.ws_a),
++        )
++        created = await conn.fetchrow(
++            "SELECT workspace_id, principal_id FROM public.kb_auth_create_workspace("
++            "'Allowed WS', $1, $2, 'letters', NULL)",
++            f"ok-{uuid.uuid4().hex[:8]}",
++            ids.member_a_id,
++        )
++        assert created is not None
++        assert created["workspace_id"] is not None
 +
 +    async with conn.transaction():
 +        await conn.execute("SET LOCAL ROLE kanban_app")
@@ -4346,11 +4528,59 @@ index 000000000..c4e7b6402
 +    assert (after_mask or 0) == 0
 +
 +
++_ACL_PARITY_FUNCS = (
++    "app_current_principal_id",
++    "app_credential_workspaces",
++    "app_credential_projects",
++    "app_current_workspace_id",
++    "app_current_aal_level",
++    "app_credential_capability_mask",
++    "app_current_token_scopes",
++    "app_parse_token_scope_mask",
++    "app_principal_has_role",
++    "role_bindings_era_refresh_aiud",
++    "principals_era_refresh_au",
++    "principal_group_edges_era_refresh_aiud",
++    "resource_acl_era_refresh_aiud",
++    "objects_era_refresh_aiud",
++    "views_era_refresh_au",
++)
++
++
++async def _fetch_func_acls(harness: MigrationHarness) -> dict[str, dict[str, bool]]:
++    rows = await harness.fetch(
++        """
++        SELECT p.proname,
++               has_function_privilege('public', p.oid, 'EXECUTE') AS pub,
++               has_function_privilege('kanban_app', p.oid, 'EXECUTE') AS app,
++               has_function_privilege('app_rls_reader', p.oid, 'EXECUTE') AS rdr,
++               has_function_privilege('kanban_relay', p.oid, 'EXECUTE') AS rel,
++               has_function_privilege('kanban_agent_runtime', p.oid, 'EXECUTE') AS ag_rt,
++               has_function_privilege('kb_auth_owner', p.oid, 'EXECUTE') AS auth_own,
++               has_function_privilege('kb_infra_owner', p.oid, 'EXECUTE') AS infra_own,
++               has_function_privilege('kanban_migrator', p.oid, 'EXECUTE') AS mig
++        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
++        WHERE n.nspname = 'public' AND p.proname = ANY($1::text[])
++        """,
++        list(_ACL_PARITY_FUNCS),
++    )
++    return {
++        str(r["proname"]): {
++            role: bool(r[role])
++            for role in ("pub", "app", "rdr", "rel", "ag_rt", "auth_own", "infra_own", "mig")
++        }
++        for r in rows
++    }
++
++
 +@pytest.mark.migration
 +async def test_p6_71_harden_rls_gucs_switch_and_era_migration_lifecycle() -> None:
-+    """Verify p6_71 upgrade from p6_70, security invariants, downgrade, and re-upgrade."""
++    """Verify p6_71 upgrade from p6_70, security invariants, downgrade ACL parity, re-upgrade."""
 +    async with MigrationHarness() as harness:
 +        assert harness.previous_of(_REV) == _PREV_REV
++
++        await harness.upgrade(_PREV_REV)
++        pre_p671_acls = await _fetch_func_acls(harness)
 +
 +        await harness.upgrade(_REV)
 +        ids = await _seed_fixtures(harness)
@@ -4366,13 +4596,15 @@ index 000000000..c4e7b6402
 +        finally:
 +            await conn.close()
 +
-+        # Downgrade cleanly back to p6_70
++        # Downgrade cleanly back to p6_70 and verify exact pg_proc.proacl parity
 +        await harness.downgrade(_PREV_REV)
 +        gone_fn = await harness.fetchval(
 +            "SELECT proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
 +            "WHERE n.nspname = 'public' AND p.proname = 'app_try_parse_uuid'"
 +        )
 +        assert gone_fn is None
++        post_down_acls = await _fetch_func_acls(harness)
++        assert post_down_acls == pre_p671_acls
 +
 +        # Re-upgrade cleanly back to p6_71
 +        await harness.upgrade(_REV)
@@ -4548,3 +4780,48 @@ index 2e06ad388..4d55725b4 100644
      return extra
  
  
+diff --git a/kanban/tests/security/lemmas/test_rls_equivalence_prover.py b/kanban/tests/security/lemmas/test_rls_equivalence_prover.py
+index 6d6e5b64b..64d909612 100644
+--- a/kanban/tests/security/lemmas/test_rls_equivalence_prover.py
++++ b/kanban/tests/security/lemmas/test_rls_equivalence_prover.py
+@@ -23,6 +23,7 @@ from database.rls.catalog_inspector import (
+     RlsPolicyEntry,
+     RlsRoleSnapshot,
+     RlsTableSnapshot,
++    SecurityDefinerFuncSnapshot,
+     inspect_rls_catalog,
+     is_pinned_safe_search_path,
+ )
+@@ -328,6 +329,32 @@ def test_evaluate_catalog_snapshot_edge_branches() -> None:
+     assert "❌ role_violation:" in fmt
+     assert "❌ view_violation:" in fmt
+ 
++    # 1b. SECURITY DEFINER trigger granting EXECUTE to runtime role -> LEAK (lines 1826-1830)
++    trg_exec_snap = replace(
++        bad_role_snap,
++        roles=good_roles,
++        views=(),
++        security_definer_functions=(
++            SecurityDefinerFuncSnapshot(
++                schema_name="public",
++                func_name="rogue_era_trg",
++                identity_args="",
++                owner_role="kanban_migrator",
++                is_trigger=True,
++                proconfig=("search_path=pg_catalog, public, kb_auth",),
++                pinned_search_path=True,
++                public_can_execute=False,
++                execute_roles=("kanban_app",),
++            ),
++        ),
++    )
++    rep_trg = evaluate_catalog_snapshot(trg_exec_snap)
++    assert rep_trg.overall_verdict == RlsVerdict.LEAK
++    assert any(
++        "SECURITY DEFINER trigger grants EXECUTE to runtime roles ['kanban_app']" in v
++        for v in rep_trg.secdef_violations
++    )
++
+     # 2. Isolated owner table with unexpected app-targeted PERMISSIVE policy -> POSSIBLE
+     iso_bad = RlsTableSnapshot(
+         schema_name="public",

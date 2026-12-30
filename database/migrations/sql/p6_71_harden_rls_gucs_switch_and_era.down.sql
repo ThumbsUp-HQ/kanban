@@ -116,9 +116,26 @@ END;
 $$;
 
 ALTER FUNCTION public.app_parse_token_scope_mask(TEXT) OWNER TO kanban_migrator;
-REVOKE ALL ON FUNCTION public.app_parse_token_scope_mask(TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.app_parse_token_scope_mask(TEXT)
+    FROM PUBLIC, kb_auth_owner, kb_infra_owner;
 GRANT EXECUTE ON FUNCTION public.app_parse_token_scope_mask(TEXT)
     TO kanban_app, app_rls_reader, kanban_migrator;
+
+-- Restore pre-p6_71 ACLs on SECURITY INVOKER GUC helpers (CREATE OR REPLACE preserves proacl)
+GRANT EXECUTE ON FUNCTION public.app_current_principal_id() TO PUBLIC;
+REVOKE EXECUTE ON FUNCTION public.app_current_principal_id() FROM kb_auth_owner, kb_infra_owner;
+GRANT EXECUTE ON FUNCTION public.app_credential_workspaces() TO PUBLIC;
+REVOKE EXECUTE ON FUNCTION public.app_credential_workspaces() FROM kb_auth_owner, kb_infra_owner;
+GRANT EXECUTE ON FUNCTION public.app_credential_projects() TO PUBLIC;
+REVOKE EXECUTE ON FUNCTION public.app_credential_projects() FROM kb_auth_owner, kb_infra_owner;
+GRANT EXECUTE ON FUNCTION public.app_current_workspace_id() TO PUBLIC;
+REVOKE EXECUTE ON FUNCTION public.app_current_workspace_id() FROM kb_auth_owner, kb_infra_owner;
+GRANT EXECUTE ON FUNCTION public.app_current_aal_level() TO PUBLIC;
+REVOKE EXECUTE ON FUNCTION public.app_current_aal_level() FROM kb_auth_owner, kb_infra_owner;
+GRANT EXECUTE ON FUNCTION public.app_credential_capability_mask() TO PUBLIC;
+REVOKE EXECUTE ON FUNCTION public.app_credential_capability_mask() FROM kb_auth_owner, kb_infra_owner;
+GRANT EXECUTE ON FUNCTION public.app_current_token_scopes() TO PUBLIC;
+REVOKE EXECUTE ON FUNCTION public.app_current_token_scopes() FROM kb_auth_owner, kb_infra_owner;
 
 -- 2. Restore p6_45 app_principal_has_role
 CREATE OR REPLACE FUNCTION public.app_principal_has_role(p_project_id UUID, p_roles TEXT[])
@@ -272,7 +289,7 @@ $$;
 ALTER FUNCTION public.app_principal_has_role(UUID, TEXT[]) OWNER TO kanban_migrator;
 REVOKE ALL ON FUNCTION public.app_principal_has_role(UUID, TEXT[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.app_principal_has_role(UUID, TEXT[])
-    TO kanban_app, app_rls_reader, kanban_migrator;
+    TO kanban_app, app_rls_reader, kb_auth_owner, kb_infra_owner, kanban_migrator;
 
 -- 3. Restore p6_69 app_has_object_capability
 CREATE OR REPLACE FUNCTION public.app_has_object_capability(p_object_id UUID, p_mask INTEGER)
@@ -1567,8 +1584,43 @@ $$;
 
 ALTER FUNCTION public.principal_role_labels_after_sync_trg() OWNER TO kanban_migrator;
 
+CREATE OR REPLACE FUNCTION public.rbac_role_permissions_after_sync_trg()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+    v_role_id UUID;
+    v_ws UUID;
+    v_new_mask INTEGER;
+BEGIN
+    v_role_id := CASE WHEN TG_OP = 'DELETE' THEN OLD.role_id ELSE NEW.role_id END;
+    v_ws := CASE WHEN TG_OP = 'DELETE' THEN OLD.workspace_id ELSE NEW.workspace_id END;
+
+    v_new_mask := derive_role_base_capability_mask(v_role_id);
+    UPDATE rbac_roles
+    SET base_capability_mask = v_new_mask,
+        updated_at = clock_timestamp()
+    WHERE id = v_role_id;
+
+    PERFORM rebuild_effective_access_for_workspace(v_ws);
+    RETURN NULL;
+END;
+$$;
+
+ALTER FUNCTION public.rbac_role_permissions_after_sync_trg() OWNER TO kanban_migrator;
+
 DROP FUNCTION IF EXISTS public._rebuild_effective_access_for_workspace_internal(UUID);
 DROP FUNCTION IF EXISTS public.app_try_parse_uuid(TEXT);
+
+-- Restore pre-p6_71 EXECUTE grants on reverted SECURITY INVOKER ERA triggers
+GRANT EXECUTE ON FUNCTION public.role_bindings_era_refresh_aiud() TO PUBLIC;
+GRANT EXECUTE ON FUNCTION public.principals_era_refresh_au() TO PUBLIC;
+GRANT EXECUTE ON FUNCTION public.principal_group_edges_era_refresh_aiud() TO PUBLIC;
+GRANT EXECUTE ON FUNCTION public.resource_acl_era_refresh_aiud() TO PUBLIC;
+GRANT EXECUTE ON FUNCTION public.objects_era_refresh_aiud() TO PUBLIC;
+GRANT EXECUTE ON FUNCTION public.views_era_refresh_au() TO PUBLIC;
 
 -- Restore pre-p6_71 EXECUTE grants on existing SECURITY DEFINER trigger functions
 GRANT EXECUTE ON FUNCTION public.attachments_workspace_biu() TO kanban_app;

@@ -23,6 +23,7 @@ from database.rls.catalog_inspector import (
     RlsPolicyEntry,
     RlsRoleSnapshot,
     RlsTableSnapshot,
+    SecurityDefinerFuncSnapshot,
     inspect_rls_catalog,
     is_pinned_safe_search_path,
 )
@@ -327,6 +328,32 @@ def test_evaluate_catalog_snapshot_edge_branches() -> None:
     fmt = rep_roles.format_lines()
     assert "❌ role_violation:" in fmt
     assert "❌ view_violation:" in fmt
+
+    # 1b. SECURITY DEFINER trigger granting EXECUTE to runtime role -> LEAK (lines 1826-1830)
+    trg_exec_snap = replace(
+        bad_role_snap,
+        roles=good_roles,
+        views=(),
+        security_definer_functions=(
+            SecurityDefinerFuncSnapshot(
+                schema_name="public",
+                func_name="rogue_era_trg",
+                identity_args="",
+                owner_role="kanban_migrator",
+                is_trigger=True,
+                proconfig=("search_path=pg_catalog, public, kb_auth",),
+                pinned_search_path=True,
+                public_can_execute=False,
+                execute_roles=("kanban_app",),
+            ),
+        ),
+    )
+    rep_trg = evaluate_catalog_snapshot(trg_exec_snap)
+    assert rep_trg.overall_verdict == RlsVerdict.LEAK
+    assert any(
+        "SECURITY DEFINER trigger grants EXECUTE to runtime roles ['kanban_app']" in v
+        for v in rep_trg.secdef_violations
+    )
 
     # 2. Isolated owner table with unexpected app-targeted PERMISSIVE policy -> POSSIBLE
     iso_bad = RlsTableSnapshot(

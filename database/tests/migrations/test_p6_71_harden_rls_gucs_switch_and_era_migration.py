@@ -494,10 +494,15 @@ async def _verify_workspace_switch(conn: asyncpg.Connection, ids: _Ids) -> None:
         assert sw_linked is not None
         assert sw_linked["principal_id"] == ids.linked_b_id
 
-    # 3. OBO agent, disallowed credential_workspaces, disabled caller, missing WS denied
+    # 3. OBO agent, disallowed credential_workspaces, credential_projects, mask=0,
+    #    token_scopes=NONE, AGENT caller, disabled caller, missing WS denied
     for pid, ws, extra_k, extra_v, target_ws in (
         (ids.sa_id, ids.ws_a, "app.agent_principal_id", str(ids.agent_id), ids.ws_b),
         (ids.sa_id, ids.ws_a, "app.credential_workspaces", str(ids.ws_a), ids.ws_b),
+        (ids.member_a_id, ids.ws_a, "app.credential_projects", str(ids.proj_a1_id), ids.ws_a),
+        (ids.member_a_id, ids.ws_a, "app.credential_capability_mask", "0", ids.ws_a),
+        (ids.member_a_id, ids.ws_a, "app.token_scopes", "NONE", ids.ws_a),
+        (ids.agent_id, ids.ws_a, "app.token_scopes", "session", ids.ws_a),
         (ids.disabled_id, ids.ws_a, "app.token_scopes", "session", ids.ws_a),
     ):
         async with conn.transaction():
@@ -519,6 +524,53 @@ async def _verify_workspace_switch(conn: asyncpg.Connection, ids: _Ids) -> None:
                         target_ws,
                         pid,
                     )
+
+    # 4. kb_auth_create_workspace enforces USER, credential boundaries, mask>=64, and scopes
+    for pid, extra_k, extra_v in (
+        (ids.agent_id, "app.token_scopes", "session"),
+        (ids.member_a_id, "app.credential_workspaces", str(ids.ws_a)),
+        (ids.member_a_id, "app.credential_projects", str(ids.proj_a1_id)),
+        (ids.member_a_id, "app.credential_capability_mask", "63"),
+        (ids.member_a_id, "app.token_scopes", "NONE"),
+    ):
+        async with conn.transaction():
+            await conn.execute("SET LOCAL ROLE kanban_app")
+            await conn.execute(
+                "SELECT set_config('app.principal_id', $1, true), "
+                "set_config('app.workspace_id', $2, true), "
+                "set_config('app.token_scopes', 'session', true), "
+                "set_config($3, $4, true)",
+                str(pid),
+                str(ids.ws_a),
+                extra_k,
+                extra_v,
+            )
+            with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                async with conn.transaction():
+                    await conn.fetch(
+                        "SELECT * FROM public.kb_auth_create_workspace("
+                        "'Blocked WS', $1, $2, 'letters', NULL)",
+                        f"blk-{uuid.uuid4().hex[:8]}",
+                        pid,
+                    )
+
+    async with conn.transaction():
+        await conn.execute("SET LOCAL ROLE kanban_app")
+        await conn.execute(
+            "SELECT set_config('app.principal_id', $1, true), "
+            "set_config('app.workspace_id', $2, true), "
+            "set_config('app.token_scopes', 'session', true)",
+            str(ids.member_a_id),
+            str(ids.ws_a),
+        )
+        created = await conn.fetchrow(
+            "SELECT workspace_id, principal_id FROM public.kb_auth_create_workspace("
+            "'Allowed WS', $1, $2, 'letters', NULL)",
+            f"ok-{uuid.uuid4().hex[:8]}",
+            ids.member_a_id,
+        )
+        assert created is not None
+        assert created["workspace_id"] is not None
 
     async with conn.transaction():
         await conn.execute("SET LOCAL ROLE kanban_app")
@@ -675,11 +727,59 @@ async def _verify_scope_dominance_and_era_triggers(conn: asyncpg.Connection, ids
     assert (after_mask or 0) == 0
 
 
+_ACL_PARITY_FUNCS = (
+    "app_current_principal_id",
+    "app_credential_workspaces",
+    "app_credential_projects",
+    "app_current_workspace_id",
+    "app_current_aal_level",
+    "app_credential_capability_mask",
+    "app_current_token_scopes",
+    "app_parse_token_scope_mask",
+    "app_principal_has_role",
+    "role_bindings_era_refresh_aiud",
+    "principals_era_refresh_au",
+    "principal_group_edges_era_refresh_aiud",
+    "resource_acl_era_refresh_aiud",
+    "objects_era_refresh_aiud",
+    "views_era_refresh_au",
+)
+
+
+async def _fetch_func_acls(harness: MigrationHarness) -> dict[str, dict[str, bool]]:
+    rows = await harness.fetch(
+        """
+        SELECT p.proname,
+               has_function_privilege('public', p.oid, 'EXECUTE') AS pub,
+               has_function_privilege('kanban_app', p.oid, 'EXECUTE') AS app,
+               has_function_privilege('app_rls_reader', p.oid, 'EXECUTE') AS rdr,
+               has_function_privilege('kanban_relay', p.oid, 'EXECUTE') AS rel,
+               has_function_privilege('kanban_agent_runtime', p.oid, 'EXECUTE') AS ag_rt,
+               has_function_privilege('kb_auth_owner', p.oid, 'EXECUTE') AS auth_own,
+               has_function_privilege('kb_infra_owner', p.oid, 'EXECUTE') AS infra_own,
+               has_function_privilege('kanban_migrator', p.oid, 'EXECUTE') AS mig
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public' AND p.proname = ANY($1::text[])
+        """,
+        list(_ACL_PARITY_FUNCS),
+    )
+    return {
+        str(r["proname"]): {
+            role: bool(r[role])
+            for role in ("pub", "app", "rdr", "rel", "ag_rt", "auth_own", "infra_own", "mig")
+        }
+        for r in rows
+    }
+
+
 @pytest.mark.migration
 async def test_p6_71_harden_rls_gucs_switch_and_era_migration_lifecycle() -> None:
-    """Verify p6_71 upgrade from p6_70, security invariants, downgrade, and re-upgrade."""
+    """Verify p6_71 upgrade from p6_70, security invariants, downgrade ACL parity, re-upgrade."""
     async with MigrationHarness() as harness:
         assert harness.previous_of(_REV) == _PREV_REV
+
+        await harness.upgrade(_PREV_REV)
+        pre_p671_acls = await _fetch_func_acls(harness)
 
         await harness.upgrade(_REV)
         ids = await _seed_fixtures(harness)
@@ -695,13 +795,15 @@ async def test_p6_71_harden_rls_gucs_switch_and_era_migration_lifecycle() -> Non
         finally:
             await conn.close()
 
-        # Downgrade cleanly back to p6_70
+        # Downgrade cleanly back to p6_70 and verify exact pg_proc.proacl parity
         await harness.downgrade(_PREV_REV)
         gone_fn = await harness.fetchval(
             "SELECT proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
             "WHERE n.nspname = 'public' AND p.proname = 'app_try_parse_uuid'"
         )
         assert gone_fn is None
+        post_down_acls = await _fetch_func_acls(harness)
+        assert post_down_acls == pre_p671_acls
 
         # Re-upgrade cleanly back to p6_71
         await harness.upgrade(_REV)
