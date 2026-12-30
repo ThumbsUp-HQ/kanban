@@ -176,9 +176,9 @@ describe('Wave 4 Branch Booster', () => {
       } as never, 'KAN');
       expect(norm2.label_ids).toEqual(['lbl-1', 'lbl-2']);
 
-      // Object without capabilities defaults to full capabilities
+      // Object without capabilities fails closed to empty array
       const norm3 = normalizeIssueDetail({ key: 'KAN-51' } as never, 'KAN');
-      expect(norm3.capabilities).toEqual(['EDIT', 'TRANSITION', 'COMMENT']);
+      expect(norm3.capabilities).toEqual([]);
     });
 
     it('renders IssueSurfaceRoot in split mode', async () => {
@@ -742,6 +742,7 @@ describe('Wave 4 Branch Booster', () => {
         project_key: 'KAN',
         etag: '"etag-remote"',
         description_markdown: 'Initial desc',
+        capabilities: ['VIEW', 'EDIT'],
         priority: { slug: 'high', label: 'High', emoji: '⚡', sort_order: 1, sla_target: null },
       });
       vi.spyOn(clientModule.apiClient, 'patch').mockRejectedValue(
@@ -1388,18 +1389,19 @@ describe('Wave 4 Branch Booster', () => {
       expect(normalizeIssueDetail('invalid' as never, null)).toBe('invalid');
       expect(normalizeIssueDetail(12345 as never, null)).toBe(12345);
 
-      // Early return when candidate already has project_key, object_id, etag
+      // Early return when candidate already has project_key, object_id, etag, and capabilities
       const complete = {
         project_key: 'KAN',
         object_id: 'obj-1',
         etag: '"etag-1"',
         key: 'KAN-1',
+        capabilities: ['VIEW'],
       } as never;
       expect(normalizeIssueDetail(complete, null)).toBe(complete);
 
       // candidate from items[0]
       const withItems = {
-        items: [{ key: 'KAN-10', project_key: 'KAN', object_id: 'obj-10', etag: '"etag-10"' }],
+        items: [{ key: 'KAN-10', project_key: 'KAN', object_id: 'obj-10', etag: '"etag-10"', capabilities: ['VIEW'] }],
       };
       expect(normalizeIssueDetail(withItems as never, null)).toEqual(withItems.items[0]);
 

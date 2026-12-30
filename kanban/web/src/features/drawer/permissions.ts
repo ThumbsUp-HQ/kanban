@@ -18,7 +18,7 @@ export interface PermissionBearerIssue {
  * Precedence:
  * 1. If issue.editable_fields is provided, check if fieldName is included.
  * 2. Fall back to issue.capabilities check (EDIT or ADMIN).
- * 3. Default to true if neither is present.
+ * 3. Fail closed (default to false) if neither is present.
  */
 export function canModifyIssueField(
   issue: PermissionBearerIssue | null | undefined,
@@ -34,7 +34,7 @@ export function canModifyIssueField(
     return issue.capabilities.includes('EDIT') || issue.capabilities.includes('ADMIN');
   }
 
-  return true;
+  return false;
 }
 
 /**
@@ -43,7 +43,7 @@ export function canModifyIssueField(
  * Precedence:
  * 1. If issue.issue_permissions is provided, check if permissionKey is included.
  * 2. Fall back to issue.capabilities mappings.
- * 3. Default to true if neither is present.
+ * 3. Fail closed (default to false) if neither is present.
  */
 export function hasIssuePermission(
   issue: PermissionBearerIssue | null | undefined,
@@ -58,7 +58,11 @@ export function hasIssuePermission(
   if (Array.isArray(issue.capabilities)) {
     if (issue.capabilities.includes('ADMIN')) return true;
     if (permissionKey === 'issue:view' || permissionKey.startsWith('field:view')) {
-      return issue.capabilities.includes('VIEW') || issue.capabilities.includes('EDIT');
+      return (
+        issue.capabilities.includes('VIEW') ||
+        issue.capabilities.includes('VIEWER') ||
+        issue.capabilities.includes('EDIT')
+      );
     }
     if (permissionKey === 'issue:comment') {
       return issue.capabilities.includes('COMMENT') || issue.capabilities.includes('EDIT');
@@ -72,5 +76,5 @@ export function hasIssuePermission(
     return issue.capabilities.includes('EDIT');
   }
 
-  return true;
+  return false;
 }

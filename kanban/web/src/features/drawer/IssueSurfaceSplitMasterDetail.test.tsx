@@ -236,6 +236,7 @@ describe('IssueSurface split mode (KAN-52 Problem 3)', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('split-action-toolbar')).toBeDefined();
+      expect(screen.getByTestId('split-edit-btn')).toBeDefined();
     });
 
     // 1. Edit button
@@ -694,6 +695,7 @@ describe('IssueSurface split mode (KAN-52 Problem 3)', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('split-action-toolbar')).toBeDefined();
+      expect(screen.getByTestId('split-edit-btn')).toBeDefined();
     });
 
     // 1. Verify .surface__header--split contains split-edit-btn and does NOT contain duplicate #KAN-52 text

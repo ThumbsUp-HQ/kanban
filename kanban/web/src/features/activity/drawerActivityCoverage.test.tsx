@@ -464,6 +464,7 @@ describe('Branch Coverage Booster', () => {
                 project_key: 'KAN',
                 project_name: 'P',
                 summary: 'S',
+                capabilities: ['VIEW', 'COMMENT'],
               }}
             />
           </MemoryRouter>
@@ -516,6 +517,7 @@ describe('Branch Coverage Booster', () => {
                 project_key: 'KAN',
                 project_name: 'P',
                 summary: 'S',
+                capabilities: ['VIEW', 'COMMENT'],
               }}
             />
           </MemoryRouter>
@@ -585,6 +587,7 @@ describe('Branch Coverage Booster', () => {
                 project_key: 'KAN',
                 project_name: 'P',
                 summary: 'S',
+                capabilities: ['VIEW', 'COMMENT'],
               }}
             />
           </MemoryRouter>

@@ -26,6 +26,7 @@ const mockIssue: IssueDetail = {
   project_key: 'KAN',
   project_name: 'Platform Core',
   summary: 'Auth Studio Migration',
+  capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
 };
 
 const sampleActivity: ActivityResponse = {

@@ -207,7 +207,12 @@ export function normalizeIssueDetail(
       ? rawWithItems.items[0]
       : raw;
 
-  if (candidate.project_key && candidate.object_id && candidate.etag) {
+  if (
+    candidate.project_key &&
+    candidate.object_id &&
+    candidate.etag &&
+    Array.isArray(candidate.capabilities)
+  ) {
     return candidate;
   }
   const keyStr = typeof candidate.key === 'string' ? candidate.key : '';
@@ -240,7 +245,7 @@ export function normalizeIssueDetail(
     object_id: candidate.object_id ?? rawId,
     etag: candidate.etag ?? rawSha,
     label_ids: derivedLabelIds,
-    capabilities: candidate.capabilities ?? ['EDIT', 'TRANSITION', 'COMMENT'],
+    capabilities: candidate.capabilities ?? [],
   };
 }
 
@@ -1118,15 +1123,10 @@ function IssueSurfaceContent({
         }>
       | undefined;
 
-    const capabilities = currentIssue.capabilities ?? ['EDIT', 'TRANSITION'];
-    const canTransition =
-      hasIssuePermission(currentIssue, 'issue:transition') ||
-      capabilities.includes('TRANSITION') ||
-      capabilities.includes('EDIT') ||
-      capabilities.includes('ADMIN');
-    const canEdit =
-      canModifyIssueField(currentIssue, 'description') &&
-      (capabilities.includes('EDIT') || capabilities.includes('ADMIN'));
+    const canTransition = hasIssuePermission(currentIssue, 'issue:transition');
+    const canEdit = canModifyIssueField(currentIssue, 'description');
+    const canComment = hasIssuePermission(currentIssue, 'issue:comment');
+    const canAssign = canModifyIssueField(currentIssue, 'assignees');
 
     const headerStates = (() => {
       if (projectStates.length > 0) {
@@ -1214,26 +1214,28 @@ function IssueSurfaceContent({
                 Rework loop limit exceeded. Agent-initiated transitions are paused until human intervention or reset.
               </span>
             </div>
-            <button
-              type="button"
-              className="rework-tripped-banner__reset-btn"
-              data-testid="rework-reset-btn"
-              onClick={() => {
-                void (async () => {
-                  try {
-                    await apiClient.post('/api/v1/issues/{issue_key}/reset-rework-breaker', {
-                      params: { issue_key: currentIssue.key },
-                    });
-                    void refetch();
-                    window.dispatchEvent(new CustomEvent('kb:issue-updated'));
-                  } catch {
-                    // ignore
-                  }
-                })();
-              }}
-            >
-              Reset Circuit Breaker
-            </button>
+            {canTransition && (
+              <button
+                type="button"
+                className="rework-tripped-banner__reset-btn"
+                data-testid="rework-reset-btn"
+                onClick={() => {
+                  void (async () => {
+                    try {
+                      await apiClient.post('/api/v1/issues/{issue_key}/reset-rework-breaker', {
+                        params: { issue_key: currentIssue.key },
+                      });
+                      void refetch();
+                      window.dispatchEvent(new CustomEvent('kb:issue-updated'));
+                    } catch {
+                      // ignore
+                    }
+                  })();
+                }}
+              >
+                Reset Circuit Breaker
+              </button>
+            )}
           </div>
         )}
         {conflictError && (
@@ -1551,7 +1553,7 @@ function IssueSurfaceContent({
             >
               <SafeMarkdownPreview markdown={currentIssue.description_markdown ?? ''} />
             </div>
-            {(currentIssue.capabilities === undefined || currentIssue.capabilities.includes('EDIT') || currentIssue.capabilities.includes('ADMIN')) && (
+            {canEdit && (
               <button
                 type="button"
                 className="surface__description-edit-btn"
@@ -1821,7 +1823,6 @@ function IssueSurfaceContent({
             toggleFullScreen={handleToggleFullScreen}
             projectStates={projectStates}
             onStateChange={handleHeaderStateChange}
-            currentUserCapabilities={capabilities}
           />
         )}
         {mode === 'split' ? (
@@ -1842,26 +1843,28 @@ function IssueSurfaceContent({
                           Rework loop limit exceeded. Agent-initiated transitions are paused until human intervention or reset.
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        className="rework-tripped-banner__reset-btn"
-                        data-testid="rework-reset-btn"
-                        onClick={() => {
-                          void (async () => {
-                            try {
-                              await apiClient.post('/api/v1/issues/{issue_key}/reset-rework-breaker', {
-                                params: { issue_key: currentIssue.key },
-                              });
-                              void refetch();
-                              window.dispatchEvent(new CustomEvent('kb:issue-updated'));
-                            } catch {
-                              // ignore
-                            }
-                          })();
-                        }}
-                      >
-                        Reset Circuit Breaker
-                      </button>
+                      {canTransition && (
+                        <button
+                          type="button"
+                          className="rework-tripped-banner__reset-btn"
+                          data-testid="rework-reset-btn"
+                          onClick={() => {
+                            void (async () => {
+                              try {
+                                await apiClient.post('/api/v1/issues/{issue_key}/reset-rework-breaker', {
+                                  params: { issue_key: currentIssue.key },
+                                });
+                                void refetch();
+                                window.dispatchEvent(new CustomEvent('kb:issue-updated'));
+                              } catch {
+                                // ignore
+                              }
+                            })();
+                          }}
+                        >
+                          Reset Circuit Breaker
+                        </button>
+                      )}
                     </div>
                   )}
                   {conflictError && (
@@ -2124,7 +2127,7 @@ function IssueSurfaceContent({
                           >
                             <SafeMarkdownPreview markdown={currentIssue.description_markdown ?? ''} />
                           </div>
-                          {(currentIssue.capabilities === undefined || currentIssue.capabilities.includes('EDIT') || currentIssue.capabilities.includes('ADMIN')) && (
+                          {canEdit && (
                             <button
                               type="button"
                               className="surface__description-edit-btn"
@@ -2205,17 +2208,19 @@ function IssueSurfaceContent({
                   <details open className="split-section" data-testid="split-section-activity">
                     <summary className="split-section-summary">Activity / Comments</summary>
                     <div className="split-section-body">
-                      <div className="split-activity-actions">
-                        <button
-                          type="button"
-                          className="split-toolbar-btn split-add-comment-btn"
-                          data-testid="split-add-comment-btn"
-                          aria-label="Add comment"
-                          onClick={handleAddCommentClick}
-                        >
-                          💬 Add comment
-                        </button>
-                      </div>
+                      {canComment && (
+                        <div className="split-activity-actions">
+                          <button
+                            type="button"
+                            className="split-toolbar-btn split-add-comment-btn"
+                            data-testid="split-add-comment-btn"
+                            aria-label="Add comment"
+                            onClick={handleAddCommentClick}
+                          >
+                            💬 Add comment
+                          </button>
+                        </div>
+                      )}
                       {ActivitySlot ? (
                         <ActivitySlot issue={currentIssue} currentUserId={currentUserId} />
                       ) : (
@@ -2263,15 +2268,17 @@ function IssueSurfaceContent({
                     ) : (
                       <StateBadge state={currentIssue.state ?? undefined} testId="split-state-badge" />
                     )}
-                    <button
-                      type="button"
-                      className="split-toolbar-btn"
-                      data-testid="split-assign-btn"
-                      aria-label="Assign issue"
-                      onClick={handleAssignClick}
-                    >
-                      👤 Assign
-                    </button>
+                    {canAssign && (
+                      <button
+                        type="button"
+                        className="split-toolbar-btn"
+                        data-testid="split-assign-btn"
+                        aria-label="Assign issue"
+                        onClick={handleAssignClick}
+                      >
+                        👤 Assign
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={`split-toolbar-btn split-favorite-btn${isFavorite ? ' split-toolbar-btn--fav-active' : ''}`}
@@ -2381,14 +2388,16 @@ function IssueSurfaceContent({
                         <span className="split-sidebar-card-title">Assignee</span>
                         <div className="split-assignee-row">
                           <span>{assigneeDisplayName}</span>
-                          <button
-                            type="button"
-                            className="split-assign-to-me-btn"
-                            data-testid="split-assign-to-me-btn"
-                            onClick={() => void handleAssignToMe()}
-                          >
-                            Assign to me
-                          </button>
+                          {canAssign && (
+                            <button
+                              type="button"
+                              className="split-assign-to-me-btn"
+                              data-testid="split-assign-to-me-btn"
+                              onClick={() => void handleAssignToMe()}
+                            >
+                              Assign to me
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>

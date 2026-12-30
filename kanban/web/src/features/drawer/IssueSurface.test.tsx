@@ -25,6 +25,7 @@ const validIssue: IssueDetail = {
   project_name: 'Platform Core',
   summary: 'Harden Multi-Card OIDC & LDAPS Auth Studio',
   description_markdown: 'Detailed description of the auth hardening task.',
+  capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
   priority: {
     slug: 'high',
     label: 'High',
@@ -356,7 +357,14 @@ describe('IssueSurface', () => {
       expect(normalized.object_id).toBe('01931234-5678-7000-8000-000000000555');
       expect(normalized.etag).toBe('"deadbeef12345678"');
       expect(normalized.label_ids).toEqual(['lbl-1', 'lbl-2']);
-      expect(normalized.capabilities).toEqual(['EDIT', 'TRANSITION', 'COMMENT']);
+      expect(normalized.capabilities).toEqual([]);
+
+      const completeNoCaps = {
+        ...validIssue,
+        capabilities: undefined,
+      } as IssueDetail;
+      const normalizedCompleteNoCaps = normalizeIssueDetail(completeNoCaps, 'KAN');
+      expect(normalizedCompleteNoCaps.capabilities).toEqual([]);
     });
 
     it('edits and saves Markdown + Mermaid description via PATCH /api/v1/issues/{issue_key}', async () => {
@@ -768,13 +776,14 @@ describe('IssueSurface', () => {
       expect(normalized3.project_key).toBe('KAN');
       expect(normalized3.label_ids).toEqual(['lbl-1']);
 
-      // Candidate already fully shaped with project_key, object_id, and etag
+      // Candidate already fully shaped with project_key, object_id, etag, and capabilities
       const completeCandidate = {
         key: 'KAN-99',
         project_key: 'KAN',
         object_id: 'obj-99',
         etag: '"etag-99"',
         summary: 'Full candidate',
+        capabilities: ['VIEW'],
       };
       expect(normalizeIssueDetail(completeCandidate as never, null)).toBe(completeCandidate);
 
@@ -2583,6 +2592,7 @@ describe('IssueSurface', () => {
         project_key: 'KAN',
         summary: 'Breaker Test Issue',
         description_markdown: 'Breaker test description',
+        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
         rework_tripped_at: '2026-11-22T20:00:00Z',
         rework_rejection_streak: 3,
       };
@@ -3166,6 +3176,215 @@ describe('IssueSurface', () => {
       addAssigneeSpy.mockRestore();
       uploadSpy.mockRestore();
       getSpy.mockRestore();
+    });
+  });
+
+  describe('Fail-closed RBAC capabilities (KAN-924)', () => {
+    it('positive: user with [VIEW, COMMENT, EDIT, TRANSITION] retains editable title, description, and state controls', async () => {
+      const fullAccessIssue: IssueDetail = {
+        ...validIssue,
+        key: 'KAN-924',
+        summary: 'Fail-closed capability enforcement',
+        description_markdown: 'Authoritative read/write description.',
+        state: { id: 'state-in-progress', name: 'In Progress', group: 'started' },
+        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
+      };
+      vi.spyOn(apiClient, 'get').mockResolvedValue(fullAccessIssue);
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-924']}>
+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-924" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Edit summary' })).toBeDefined();
+      });
+      expect(screen.getByRole('button', { name: 'Edit description' })).toBeDefined();
+      expect(screen.getByTestId('header-state-select')).toBeDefined();
+      expect(screen.getByTestId('quick-props-state-select')).toBeDefined();
+    });
+
+    it('negative: VIEWER ([VIEW, COMMENT]) renders zero edit summary, edit description, or state transition controls', async () => {
+      const viewerIssue: IssueDetail = {
+        ...validIssue,
+        key: 'KAN-924',
+        summary: 'Viewer read-only summary',
+        description_markdown: 'Read-only description content.',
+        state: { id: 'state-in-progress', name: 'In Progress', group: 'started' },
+        capabilities: ['VIEW', 'COMMENT'],
+      };
+      vi.spyOn(apiClient, 'get').mockResolvedValue(viewerIssue);
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-924']}>
+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-924" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('Viewer read-only summary')).toBeDefined();
+        expect(screen.getByText('Read-only description content.')).toBeDefined();
+      });
+      expect(screen.queryByRole('button', { name: 'Edit summary' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Edit description' })).toBeNull();
+      expect(screen.queryByTestId('header-state-select')).toBeNull();
+      expect(screen.queryByTestId('quick-props-state-select')).toBeNull();
+      expect(screen.getByTestId('header-state-badge')).toBeDefined();
+    });
+
+    it('security: omitted capabilities (undefined) fails closed with zero edit or transition controls', async () => {
+      const missingCapsIssue: IssueDetail = {
+        key: 'KAN-924',
+        object_id: '92400000-0000-0000-0000-000000000924',
+        project_key: 'KAN',
+        summary: 'Missing caps fail-closed',
+        description_markdown: 'Should render strictly read-only.',
+        state: { id: 'state-todo', name: 'Todo', group: 'unstarted' },
+        capabilities: undefined,
+      };
+      vi.spyOn(apiClient, 'get').mockResolvedValue(missingCapsIssue);
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-924']}>
+            <IssueSurfaceRoot mode="split" issueKey="KAN-924" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('Missing caps fail-closed')).toBeDefined();
+        expect(screen.getByText('Should render strictly read-only.')).toBeDefined();
+      });
+      expect(screen.queryByRole('button', { name: 'Edit summary' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Edit description' })).toBeNull();
+      expect(screen.queryByTestId('split-edit-btn')).toBeNull();
+      expect(screen.queryByTestId('split-state-select')).toBeNull();
+      expect(screen.queryByTestId('quick-props-state-select')).toBeNull();
+      expect(screen.queryByTestId('split-add-comment-btn')).toBeNull();
+      expect(screen.queryByTestId('split-assign-btn')).toBeNull();
+      expect(screen.queryByTestId('split-assign-to-me-btn')).toBeNull();
+      expect(screen.getByTestId('split-state-badge')).toBeDefined();
+    });
+
+    it('edge: [VIEW]-only user sees read-only drawer without comment composer or mutation affordances', async () => {
+      const viewOnlyIssue: IssueDetail = {
+        ...validIssue,
+        key: 'KAN-924',
+        summary: 'View only issue',
+        description_markdown: 'Strict read-only body.',
+        state: { id: 'state-done', name: 'Done', group: 'completed' },
+        capabilities: ['VIEW'],
+        rework_tripped_at: '2026-11-22T20:00:00Z',
+      };
+      vi.spyOn(apiClient, 'get').mockResolvedValue(viewOnlyIssue);
+
+      const ActivityMock = ({ issue }: { issue: IssueDetail }) => (
+        <div data-testid="activity-mock">
+          {issue.capabilities?.includes('COMMENT') && (
+            <textarea data-testid="comment-composer" aria-label="Add a comment" />
+          )}
+        </div>
+      );
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-924']}>
+            <IssueSurfaceSlotsContext.Provider value={{ activity: ActivityMock }}>
+              <IssueSurfaceRoot mode="split" issueKey="KAN-924" projectKey="KAN" />
+            </IssueSurfaceSlotsContext.Provider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('View only issue')).toBeDefined();
+        expect(screen.getByText('Strict read-only body.')).toBeDefined();
+      });
+      expect(screen.getByTestId('rework-tripped-banner')).toBeDefined();
+      expect(screen.queryByTestId('rework-reset-btn')).toBeNull();
+      expect(screen.queryByTestId('comment-composer')).toBeNull();
+      expect(screen.queryByTestId('split-add-comment-btn')).toBeNull();
+      expect(screen.queryByTestId('split-edit-btn')).toBeNull();
+      expect(screen.queryByTestId('split-state-select')).toBeNull();
+      expect(screen.queryByTestId('split-assign-btn')).toBeNull();
+      expect(screen.queryByTestId('split-assign-to-me-btn')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Edit summary' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Edit description' })).toBeNull();
+    });
+
+    it('security: cached issues list placeholderData without capabilities fails closed until full payload loads', async () => {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      queryClient.setQueryData(['me'], { id: 'u-viewer' });
+      queryClient.setQueryData(['issues', 'KAN', 'list'], [
+        {
+          id: '92400000-0000-0000-0000-000000000925',
+          key: 'KAN-925',
+          summary: 'Cached list placeholder',
+          state: { id: 'state-todo', name: 'Todo', group: 'unstarted' },
+        },
+      ]);
+      queryClient.setQueryData(['issues', 'KAN', 'paged'], {
+        items: [
+          {
+            id: '92400000-0000-0000-0000-000000000926',
+            key: 'KAN-926',
+            summary: 'Paged placeholder',
+            state: { id: 'state-todo', name: 'Todo', group: 'unstarted' },
+          },
+        ],
+      });
+      queryClient.setQueryData(['issues', 'KAN', 'empty'], null);
+
+      let resolveFull!: (val: IssueDetail) => void;
+      vi.spyOn(apiClient, 'get').mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveFull = resolve;
+          }),
+      );
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-925']}>
+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-925" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('Cached list placeholder')).toBeDefined();
+      });
+      expect(screen.queryByRole('button', { name: 'Edit summary' })).toBeNull();
+      expect(screen.queryByTestId('header-state-select')).toBeNull();
+      expect(screen.getByTestId('header-state-badge')).toBeDefined();
+
+      await act(async () => {
+        resolveFull({
+          ...validIssue,
+          key: 'KAN-925',
+          summary: 'Cached list placeholder',
+          description_markdown: 'Loaded full detail.',
+          capabilities: ['VIEW', 'COMMENT'],
+        });
+        await Promise.resolve();
+      });
+
+      await waitFor(() => {
+        expect(screen.getByText('Loaded full detail.')).toBeDefined();
+      });
+      expect(screen.queryByRole('button', { name: 'Edit summary' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Edit description' })).toBeNull();
+      expect(screen.queryByTestId('header-state-select')).toBeNull();
     });
   });
 });

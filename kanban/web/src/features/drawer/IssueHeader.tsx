@@ -3,6 +3,7 @@ import { EmojiHint } from '../../components/emoji/EmojiHint';
 import type { EmojiKey } from '../../components/emoji/emojiRegistry';
 import { StateBadge } from '../../components/state/StateBadge';
 import { AccessPill } from './AccessPill';
+import { hasIssuePermission } from './permissions';
 import { useIssueSurfaceSlots, type IssueDetail } from './slots';
 import { copyToClipboard } from '../../utils/clipboard';
 import { patchIssue } from '../drawer-rail/railApi';
@@ -49,11 +50,13 @@ export function IssueHeader({
   const slots = useIssueSurfaceSlots();
   const priorityKey = getPriorityEmojiKey(issue.priority?.slug);
 
-  const capabilities = currentUserCapabilities ?? issue.capabilities ?? ['EDIT', 'TRANSITION'];
-  const canTransition =
-    capabilities.includes('TRANSITION') ||
-    capabilities.includes('EDIT') ||
-    capabilities.includes('ADMIN');
+  const capabilities = currentUserCapabilities ?? issue.capabilities ?? [];
+  const canTransition = hasIssuePermission(
+    Array.isArray(currentUserCapabilities)
+      ? { ...issue, issue_permissions: undefined, capabilities }
+      : { ...issue, capabilities },
+    'issue:transition',
+  );
 
   const availableStates = useMemo(() => {
     if (projectStates && projectStates.length > 0) {
