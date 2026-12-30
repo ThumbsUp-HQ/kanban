@@ -1,680 +1,1221 @@
-diff --git a/kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx b/kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx
-index c560f23c3..734baaaf4 100644
---- a/kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx
-+++ b/kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx
-@@ -237,7 +237,7 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
-     expect(screen.queryByTestId('issue-overflow-menu')).toBeNull();
-   });
+diff --git a/kanban/web/src/features/drawer-actions/drawerActions.css b/kanban/web/src/features/drawer-actions/drawerActions.css
+index cc1bf420b..4d38ac1d6 100644
+--- a/kanban/web/src/features/drawer-actions/drawerActions.css
++++ b/kanban/web/src/features/drawer-actions/drawerActions.css
+@@ -72,7 +72,7 @@
  
--  it('allows archive when state group is cancelled and handles missing state / capabilities', () => {
-+  it('allows archive when state group is cancelled and fails closed when capabilities is missing', () => {
-     const cancelledIssue: IssueDetail = {
-       ...doneIssue,
-       state: { name: 'Canceled', group: 'cancelled' },
-@@ -249,7 +249,7 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
-     expect(archiveBtn.getAttribute('aria-disabled')).toBe('false');
-     unmount();
+ .mute-popover {
+   position: absolute;
+-  top: calc(100% + 4px);
++  top: calc(100% + 6px);
+   right: 0;
+   width: 260px;
+   background: var(--bg-surface-raised, #1e293b);
+@@ -80,7 +80,7 @@
+   border-radius: var(--radius-md, 8px);
+   box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+   padding: var(--space-3, 12px);
+-  z-index: 50;
++  z-index: 300;
+ }
  
--    // Missing state and capabilities
-+    // Missing state and capabilities must fail closed (read-only fullscreen action only)
-     const bareIssue: IssueDetail = {
-       key: 'KAN-999',
-       object_id: '018f0000-0000-7000-8000-000000000999',
-@@ -259,7 +259,63 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
-     };
-     const { unmount: unmountBare } = renderComponent({ issue: bareIssue });
-     fireEvent.click(screen.getByTestId('issue-overflow-trigger'));
--    expect(screen.getByTestId('overflow-delete-btn')).toBeDefined();
-+    expect(screen.queryByTestId('overflow-make-copy-btn')).toBeNull();
-+    expect(screen.queryByTestId('overflow-archive-btn')).toBeNull();
-+    expect(screen.queryByTestId('overflow-delete-btn')).toBeNull();
-+    expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
-     unmountBare();
-   });
+ .mute-popover__title {
+@@ -127,7 +127,7 @@
+ 
+ .link-graph-popover {
+   position: absolute;
+-  top: calc(100% + 4px);
++  top: calc(100% + 6px);
+   right: 0;
+   width: 360px;
+   max-width: calc(100vw - 32px);
+@@ -136,7 +136,7 @@
+   border-radius: var(--radius-md, 8px);
+   box-shadow: 0 12px 28px -4px rgba(0, 0, 0, 0.6);
+   padding: var(--space-4, 16px);
+-  z-index: 50;
++  z-index: 300;
+   display: flex;
+   flex-direction: column;
+   gap: var(--space-3, 12px);
+@@ -294,15 +294,16 @@
+ 
+ .overflow-menu {
+   position: absolute;
+-  top: calc(100% + 4px);
++  top: calc(100% + 8px);
+   right: 0;
+   width: 240px;
++  max-width: calc(100vw - 24px);
+   background: var(--bg-surface-raised, #1e293b);
+   border: 1px solid var(--border-strong);
+   border-radius: var(--radius-md, 8px);
+-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+-  padding: var(--space-1, 4px) 0;
+-  z-index: 50;
++  box-shadow: 0 14px 32px -6px rgba(0, 0, 0, 0.45);
++  padding: var(--space-2, 8px) 0;
++  z-index: 300;
+   display: flex;
+   flex-direction: column;
+ }
+diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.css b/kanban/web/src/features/drawer-rail/PropertiesRail.css
+index e2c14559e..d855c8f4a 100644
+--- a/kanban/web/src/features/drawer-rail/PropertiesRail.css
++++ b/kanban/web/src/features/drawer-rail/PropertiesRail.css
+@@ -155,6 +155,35 @@
+   cursor: not-allowed;
+ }
+ 
++.properties-rail__readonly-value {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  font-size: var(--text-sm, 13px);
++  color: var(--fg-primary);
++  background: transparent;
++  border: none;
++  padding: 2px 0;
++  line-height: 1.4;
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: break-word;
++  cursor: default;
++}
 +
-+  describe('Fail-Closed Capabilities (KAN-925)', () => {
-+    it.each([
-+      ['VIEWER (VIEW + COMMENT)', ['VIEW', 'COMMENT'] as string[]],
-+      ['VIEW only', ['VIEW'] as string[]],
-+      ['empty array', [] as string[]],
-+      ['undefined', undefined],
-+      ['malformed non-array', 'EDIT' as unknown as string[]],
-+    ])('omits Make a copy, Archive, and Delete when capabilities is %s', (_label, caps) => {
-+      const viewerIssue: IssueDetail = {
-+        ...doneIssue,
-+        capabilities: caps,
-+      };
-+      renderComponent({ issue: viewerIssue });
-+      fireEvent.click(screen.getByTestId('issue-overflow-trigger'));
++.properties-rail__readonly-value--chip {
++  padding: 2px 8px;
++  border-radius: var(--radius-sm, 4px);
++  background-color: var(--bg-surface-raised, #1e293b);
++  border: 1px solid var(--border-subtle, #334155);
++  font-size: var(--text-xs, 12px);
++  font-weight: var(--font-medium, 500);
++}
 +
-+      expect(screen.queryByTestId('overflow-make-copy-btn')).toBeNull();
-+      expect(screen.queryByTestId('overflow-archive-btn')).toBeNull();
-+      expect(screen.queryByTestId('overflow-delete-btn')).toBeNull();
-+      expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
-+    });
++.properties-rail__readonly-value--muted {
++  color: var(--fg-muted);
++}
 +
-+    it('shows Make a copy and enabled Archive on completed issue with VIEW + EDIT but omits Delete', () => {
-+      const editorIssue: IssueDetail = {
-+        ...doneIssue,
-+        capabilities: ['VIEW', 'EDIT'],
-+      };
-+      renderComponent({ issue: editorIssue });
-+      fireEvent.click(screen.getByTestId('issue-overflow-trigger'));
-+
-+      expect(screen.getByTestId('overflow-make-copy-btn')).toBeDefined();
-+      const archiveBtn = screen.getByTestId('overflow-archive-btn');
-+      expect(archiveBtn).toBeDefined();
-+      expect(archiveBtn.getAttribute('aria-disabled')).toBe('false');
-+      expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
-+      expect(screen.queryByTestId('overflow-delete-btn')).toBeNull();
-+    });
-+
-+    it('honors granular issue_permissions over legacy capabilities', () => {
-+      const copyOnlyIssue: IssueDetail = {
-+        ...doneIssue,
-+        capabilities: ['VIEW', 'EDIT', 'DELETE'],
-+        issue_permissions: ['issue:view', 'issue:copy'],
-+      };
-+      renderComponent({ issue: copyOnlyIssue });
-+      fireEvent.click(screen.getByTestId('issue-overflow-trigger'));
-+
-+      expect(screen.getByTestId('overflow-make-copy-btn')).toBeDefined();
-+      expect(screen.queryByTestId('overflow-archive-btn')).toBeNull();
-+      expect(screen.queryByTestId('overflow-delete-btn')).toBeNull();
-+      expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
-+    });
-+  });
- });
-diff --git a/kanban/web/src/features/drawer-actions/IssueOverflowMenu.tsx b/kanban/web/src/features/drawer-actions/IssueOverflowMenu.tsx
-index 2ce7784f9..efc69d24f 100644
---- a/kanban/web/src/features/drawer-actions/IssueOverflowMenu.tsx
-+++ b/kanban/web/src/features/drawer-actions/IssueOverflowMenu.tsx
-@@ -13,6 +13,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
- import { qk } from '../../api/queryKeys';
- import { announce } from '../../api/RealtimeStatus';
- import type { IssueDetail } from '../drawer/slots';
-+import { hasIssuePermission } from '../drawer/permissions';
- import { DeleteBlastRadiusModal } from './DeleteBlastRadiusModal';
- import { MakeCopyDialog } from './MakeCopyDialog';
- import { archiveIssue, unarchiveIssue } from './actionsApi';
-@@ -38,11 +39,11 @@ export function IssueOverflowMenu({
-   const containerRef = useRef<HTMLDivElement>(null);
-   const menuRef = useRef<HTMLDivElement>(null);
- 
--  const capabilities = (issue.capabilities && Array.isArray(issue.capabilities))
--    ? issue.capabilities
--    : ['VIEW', 'EDIT', 'DELETE'];
--  const canEdit = capabilities.includes('EDIT') || capabilities.includes('ADMIN');
--  const canDelete = capabilities.includes('DELETE') || capabilities.includes('ADMIN');
-+  const capabilities = Array.isArray(issue.capabilities) ? issue.capabilities : [];
-+  const normalizedIssue = { ...issue, capabilities };
-+  const canCopy = hasIssuePermission(normalizedIssue, 'issue:copy');
-+  const canArchive = hasIssuePermission(normalizedIssue, 'issue:archive');
-+  const canDelete = hasIssuePermission(normalizedIssue, 'issue:delete');
- 
-   const stateGroup = (issue.state && typeof issue.state.group === 'string')
-     ? issue.state.group.toLowerCase()
-@@ -117,6 +118,9 @@ export function IssueOverflowMenu({
-   });
- 
-   function handleArchiveClick(): void {
-+    if (!canArchive) {
-+      return;
-+    }
-     if (!isArchiveEligible && !isArchived) {
-       // Disallowed: 0 network calls
-       return;
-@@ -148,7 +152,7 @@ export function IssueOverflowMenu({
-           data-testid="issue-overflow-menu"
-         >
-           {/* 1. Make a copy */}
--          {canEdit && (
-+          {canCopy && (
-             <button
-               type="button"
-               className="overflow-menu__item"
-@@ -186,7 +190,7 @@ export function IssueOverflowMenu({
-           </button>
- 
-           {/* 3. Archive / Unarchive */}
--          {canEdit && (
-+          {canArchive && (
-             <button
-               type="button"
-               className="overflow-menu__item"
-@@ -231,14 +235,14 @@ export function IssueOverflowMenu({
-       {/* Make a Copy Dialog */}
-       <MakeCopyDialog
-         issue={issue}
--        open={copyDialogOpen}
-+        open={canCopy && copyDialogOpen}
-         onClose={() => { setCopyDialogOpen(false); }}
-       />
- 
-       {/* Delete Blast Radius Modal */}
-       <DeleteBlastRadiusModal
-         issue={issue}
--        open={deleteModalOpen}
-+        open={canDelete && deleteModalOpen}
-         onClose={() => { setDeleteModalOpen(false); }}
-       />
-     </div>
-diff --git a/kanban/web/src/features/drawer-actions/LinkGraphAction.test.tsx b/kanban/web/src/features/drawer-actions/LinkGraphAction.test.tsx
-index 47ceb947e..e7aa9249d 100644
---- a/kanban/web/src/features/drawer-actions/LinkGraphAction.test.tsx
-+++ b/kanban/web/src/features/drawer-actions/LinkGraphAction.test.tsx
-@@ -14,6 +14,7 @@ const mockIssue: IssueDetail = {
-   project_key: 'KAN',
-   project_name: 'Kanban Platform',
-   summary: 'Harden OAuth and MCP token security',
-+  capabilities: ['VIEW', 'EDIT', 'ADMIN'],
- };
- 
- function renderComponent(issue = mockIssue) {
-@@ -775,4 +776,79 @@ describe('LinkGraphAction (KB-P3-43, S7.2 8m)', () => {
-       expect(pendingResolve).toBeTypeOf('function');
-     });
-   });
-+
-+  describe('Fail-Closed Capabilities (KAN-925)', () => {
-+    it.each([
-+      ['VIEWER (VIEW + COMMENT)', ['VIEW', 'COMMENT'] as string[]],
-+      ['VIEW only', ['VIEW'] as string[]],
-+      ['empty array', [] as string[]],
-+      ['undefined', undefined],
-+      ['malformed non-array', 'ADMIN' as unknown as string[]],
-+    ])('omits add-link form and delete buttons when capabilities is %s', async (_label, caps) => {
-+      vi.spyOn(actionsApi, 'fetchCanonicalUrl').mockResolvedValue({
-+        url: 'https://kanban.example/KAN-142',
-+        markdown: '[KAN-142](https://kanban.example/KAN-142)',
-+      });
-+      vi.spyOn(actionsApi, 'fetchObjectLinks').mockResolvedValue({
-+        outbound: [
-+          {
-+            id: 'link-ro-1',
-+            link_type: 'BLOCKS',
-+            link_state: 'ACTIVE',
-+            target: { id: 'obj-ro', type: 'issue', key: 'KAN-555', title: 'Read Only Target' },
-+          },
-+        ],
-+        inbound: [],
-+      });
-+
-+      renderComponent({ ...mockIssue, capabilities: caps });
-+      fireEvent.click(screen.getByTestId('link-graph-trigger'));
-+
-+      await screen.findByText('KAN-555');
-+      expect(screen.getByTestId('copy-canonical-url-btn')).toBeDefined();
-+      expect(screen.getByTestId('copy-markdown-btn')).toBeDefined();
-+      expect(screen.queryByTestId('link-type-select')).toBeNull();
-+      expect(screen.queryByTestId('link-target-input')).toBeNull();
-+      expect(screen.queryByTestId('add-link-submit-btn')).toBeNull();
-+      expect(screen.queryByTestId('delete-link-link-ro-1')).toBeNull();
-+    });
-+
-+    it('honors granular issue_permissions for issue:link', async () => {
-+      vi.spyOn(actionsApi, 'fetchCanonicalUrl').mockResolvedValue({
-+        url: 'https://kanban.example/KAN-142',
-+        markdown: '[KAN-142](https://kanban.example/KAN-142)',
-+      });
-+      vi.spyOn(actionsApi, 'fetchObjectLinks').mockResolvedValue({
-+        outbound: [
-+          {
-+            id: 'link-perm-1',
-+            link_type: 'RELATES_TO',
-+            link_state: 'ACTIVE',
-+            target: { id: 'obj-perm', type: 'issue', key: 'KAN-777', title: 'Linked Target' },
-+          },
-+        ],
-+        inbound: [],
-+      });
-+
-+      const { unmount } = renderComponent({
-+        ...mockIssue,
-+        capabilities: ['VIEW', 'EDIT'],
-+        issue_permissions: ['issue:view', 'issue:comment'],
-+      });
-+      fireEvent.click(screen.getByTestId('link-graph-trigger'));
-+      await screen.findByText('KAN-777');
-+      expect(screen.queryByTestId('add-link-submit-btn')).toBeNull();
-+      expect(screen.queryByTestId('delete-link-link-perm-1')).toBeNull();
-+      unmount();
-+
-+      renderComponent({
-+        ...mockIssue,
-+        capabilities: ['VIEW'],
-+        issue_permissions: ['issue:view', 'issue:link'],
-+      });
-+      fireEvent.click(screen.getByTestId('link-graph-trigger'));
-+      await screen.findByTestId('add-link-submit-btn');
-+      expect(screen.getByTestId('delete-link-link-perm-1')).toBeDefined();
-+    });
-+  });
- });
-diff --git a/kanban/web/src/features/drawer-actions/LinkGraphAction.tsx b/kanban/web/src/features/drawer-actions/LinkGraphAction.tsx
-index 13357043a..cab8db206 100644
---- a/kanban/web/src/features/drawer-actions/LinkGraphAction.tsx
-+++ b/kanban/web/src/features/drawer-actions/LinkGraphAction.tsx
-@@ -13,6 +13,7 @@ import { announce } from '../../api/RealtimeStatus';
- import { EmojiHint } from '../../components/emoji/EmojiHint';
- import { StudioDocLink } from '../../components/help/StudioDocLink';
- import type { IssueDetail } from '../drawer/slots';
-+import { hasIssuePermission } from '../drawer/permissions';
- import {
-   USER_CREATABLE_LINK_TYPES,
-   createObjectLink,
-@@ -57,10 +58,8 @@ export function LinkGraphAction({ issue }: LinkGraphActionProps): JSX.Element {
-   const [linkError, setLinkError] = useState<string | null>(null);
-   const containerRef = useRef<HTMLDivElement>(null);
- 
--  const capabilities = (issue.capabilities && Array.isArray(issue.capabilities))
--    ? issue.capabilities
--    : ['EDIT', 'ADMIN'];
--  const canEdit = capabilities.includes('EDIT') || capabilities.includes('ADMIN');
-+  const capabilities = Array.isArray(issue.capabilities) ? issue.capabilities : [];
-+  const canEdit = hasIssuePermission({ ...issue, capabilities }, 'issue:link');
- 
-   const { data: canonical } = useQuery<CanonicalUrlResponse>({
-     queryKey: qk.canonicalUrl(issue.key),
-@@ -130,6 +129,9 @@ export function LinkGraphAction({ issue }: LinkGraphActionProps): JSX.Element {
- 
-   const addLinkMutation = useMutation({
-     mutationFn: async () => {
-+      if (!canEdit) {
-+        throw new Error('Forbidden: link creation requires edit permission.');
-+      }
-       setLinkError(null);
-       return await createObjectLink(issue.key, targetRef.trim(), linkType);
-     },
-@@ -150,6 +152,7 @@ export function LinkGraphAction({ issue }: LinkGraphActionProps): JSX.Element {
- 
-   const deleteLinkMutation = useMutation({
-     mutationFn: async (linkId: string) => {
-+      if (!canEdit) return;
-       await deleteObjectLink(linkId);
-     },
-     onSuccess: () => {
-@@ -177,7 +180,7 @@ export function LinkGraphAction({ issue }: LinkGraphActionProps): JSX.Element {
- 
-   function handleAddLinkSubmit(e: React.SyntheticEvent): void {
-     e.preventDefault();
--    if (!targetRef.trim()) return;
-+    if (!canEdit || !targetRef.trim()) return;
-     addLinkMutation.mutate();
-   }
- 
+ .prop-row__alert {
+   font-size: var(--text-xs, 11px);
+   color: var(--danger-fg);
 diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx b/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
-index 9c6d60806..a8b48574d 100644
+index 4ee31e059..1204bf29a 100644
 --- a/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
 +++ b/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
-@@ -1,6 +1,6 @@
- import { describe, expect, it, vi, beforeEach } from 'vitest';
- import { render, screen, fireEvent, waitFor } from '@testing-library/react';
--import { PropertiesRail } from './PropertiesRail';
-+import { PropertiesRail, runIfAllowed } from './PropertiesRail';
+@@ -1,7 +1,7 @@
+-import { describe, expect, it, vi, beforeEach } from 'vitest';
++import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
+ import { readFileSync } from 'node:fs';
+ import { resolve } from 'node:path';
+-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
++import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+ import { PropertiesRail, runIfAllowed } from './PropertiesRail';
  import type { IssueDetail } from '../drawer/slots';
  import type { ProjectMetadata } from './railApi';
- import * as railApi from './railApi';
-@@ -360,7 +360,7 @@ describe('PropertiesRail', () => {
+@@ -89,6 +89,13 @@ const mockMetadata: ProjectMetadata = {
+ };
  
-     const issueNoCaps: IssueDetail = {
-       ...mockIssue,
--      capabilities: undefined,
-+      capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
-       parent: null,
-     };
- 
-@@ -824,4 +824,179 @@ describe('PropertiesRail', () => {
-       expect(toggle.getAttribute('aria-expanded')).toBe('false');
-     });
-   });
-+
-+  describe('Fail-Closed Capabilities (KAN-925)', () => {
-+    it.each([
-+      ['VIEWER (VIEW + COMMENT)', ['VIEW', 'COMMENT'] as string[]],
-+      ['VIEW only', ['VIEW'] as string[]],
-+      ['empty array', [] as string[]],
-+      ['undefined', undefined],
-+    ])('disables all rail mutation controls when capabilities is %s', (_label, caps) => {
-+      const readonlyIssue: IssueDetail = {
-+        ...mockIssue,
-+        capabilities: caps,
-+        parent: null,
-+      };
-+      const { container } = render(
-+        <PropertiesRail
-+          issue={readonlyIssue}
-+          projectMetadata={mockMetadata}
-+          defaultAdvancedOpen={true}
-+        />,
-+      );
-+
-+      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(true);
-+      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
-+      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(true);
-+      expect(screen.getByLabelText<HTMLInputElement>('Due date').disabled).toBe(true);
-+      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(true);
-+      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(true);
-+
-+      expect(screen.queryByLabelText('Add assignee')).toBeNull();
-+      expect(screen.queryByRole('button', { name: 'Remove @maya' })).toBeNull();
-+      expect(screen.queryByRole('button', { name: '+ Add Parent' })).toBeNull();
-+      expect(screen.queryByRole('button', { name: 'Add label' })).toBeNull();
-+      expect(screen.queryByRole('button', { name: 'Remove label type:feature' })).toBeNull();
-+      expect(screen.queryByRole('button', { name: 'Change...' })).toBeNull();
-+
-+      // Zero enabled inputs, selects, or mutation buttons inside the rail
-+      const enabledInputs = container.querySelectorAll('input:not([disabled]), select:not([disabled])');
-+      expect(enabledInputs.length).toBe(0);
-+    });
-+
-+    it('hides Change and Clear parent controls when VIEWER views an issue with a parent', () => {
-+      const viewerWithParent: IssueDetail = {
-+        ...mockIssue,
-+        capabilities: ['VIEW', 'COMMENT'],
-+      };
-+      render(<PropertiesRail issue={viewerWithParent} projectMetadata={mockMetadata} />);
-+
-+      expect(screen.getByText('[KAN-100 Parent Epic]')).toBeDefined();
-+      expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
-+      expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
-+    });
-+
-+    it('enables only State when caller holds VIEW + TRANSITION without EDIT', () => {
-+      const transitionOnlyIssue: IssueDetail = {
-+        ...mockIssue,
-+        capabilities: ['VIEW', 'TRANSITION'],
-+        parent: null,
-+      };
-+      render(<PropertiesRail issue={transitionOnlyIssue} projectMetadata={mockMetadata} />);
-+
-+      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(false);
-+      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
-+      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(true);
-+      expect(screen.getByLabelText<HTMLInputElement>('Due date').disabled).toBe(true);
-+      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(true);
-+      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(true);
-+      expect(screen.queryByLabelText('Add assignee')).toBeNull();
-+      expect(screen.queryByRole('button', { name: '+ Add Parent' })).toBeNull();
-+      expect(screen.queryByRole('button', { name: 'Add label' })).toBeNull();
-+    });
-+
-+    it('respects explicit empty editable_fields over legacy EDIT capability and fails closed on non-array capabilities', () => {
-+      const restrictedFieldsIssue: IssueDetail = {
-+        ...mockIssue,
-+        capabilities: ['VIEW', 'EDIT'],
-+        editable_fields: [],
-+        parent: null,
-+      };
-+      const { unmount } = render(
-+        <PropertiesRail issue={restrictedFieldsIssue} projectMetadata={mockMetadata} />,
-+      );
-+
-+      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
-+      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(true);
-+      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(true);
-+      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(true);
-+      expect(screen.queryByLabelText('Add assignee')).toBeNull();
-+      expect(screen.queryByRole('button', { name: '+ Add Parent' })).toBeNull();
-+      expect(screen.queryByRole('button', { name: 'Add label' })).toBeNull();
-+      unmount();
-+
-+      const malformedCapsIssue: IssueDetail = {
-+        ...mockIssue,
-+        capabilities: 'EDIT' as unknown as string[],
-+        parent: null,
-+      };
-+      render(
-+        <PropertiesRail
-+          issue={malformedCapsIssue}
-+          projectMetadata={mockMetadata}
-+          defaultAdvancedOpen={true}
-+        />,
-+      );
-+      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(true);
-+      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
-+      expect(screen.queryByRole('button', { name: 'Change...' })).toBeNull();
-+    });
-+
-+    it('does not let editable_fields state bypass explicit issue_permissions denying issue:transition', () => {
-+      const deniedTransitionIssue: IssueDetail = {
-+        ...mockIssue,
-+        capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
-+        issue_permissions: ['issue:view', 'issue:comment'],
-+        editable_fields: ['state'],
-+      };
-+      render(<PropertiesRail issue={deniedTransitionIssue} projectMetadata={mockMetadata} />);
-+
-+      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(true);
-+    });
-+
-+    it('blocks direct mutation events on disabled controls and skips runIfAllowed when denied', async () => {
-+      const viewerIssue: IssueDetail = {
-+        ...mockIssue,
-+        capabilities: ['VIEW', 'COMMENT'],
-+      };
-+      render(<PropertiesRail issue={viewerIssue} projectMetadata={mockMetadata} />);
-+
-+      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('State'), {
-+        target: { value: 's-done' },
-+      });
-+      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('Priority'), {
-+        target: { value: 'urgent' },
-+      });
-+      fireEvent.change(screen.getByLabelText<HTMLInputElement>('Start date'), {
-+        target: { value: '2026-12-01' },
-+      });
-+      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('Modules'), {
-+        target: { value: 'mod-1' },
-+      });
-+      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('Cycle'), {
-+        target: { value: 'cyc-1' },
-+      });
-+
-+      const deniedAction = vi.fn().mockResolvedValue('nope');
-+      expect(await runIfAllowed(false, deniedAction)).toBeUndefined();
-+      expect(deniedAction).not.toHaveBeenCalled();
-+
-+      expect(railApi.patchIssue).not.toHaveBeenCalled();
-+      expect(railApi.updateIssueModules).not.toHaveBeenCalled();
-+    });
-+
-+    it('enables all controls for MEMBER/PROJECT_ADMIN with explicit VIEW, EDIT, TRANSITION, DELETE, ADMIN', () => {
-+      const adminIssue: IssueDetail = {
-+        ...mockIssue,
-+        capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'DELETE', 'ADMIN'],
-+      };
-+      render(
-+        <PropertiesRail
-+          issue={adminIssue}
-+          projectMetadata={mockMetadata}
-+          defaultAdvancedOpen={true}
-+        />,
-+      );
-+
-+      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(false);
-+      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(false);
-+      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(false);
-+      expect(screen.getByLabelText<HTMLInputElement>('Due date').disabled).toBe(false);
-+      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(false);
-+      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(false);
-+      expect(screen.getByLabelText('Add assignee')).toBeDefined();
-+      expect(screen.getByRole('button', { name: 'Add label' })).toBeDefined();
-+      expect(screen.getByRole('button', { name: 'Change...' })).toBeDefined();
+ describe('PropertiesRail', () => {
++  afterEach(async () => {
++    await act(async () => {
++      await Promise.resolve();
++      await Promise.resolve();
 +    });
 +  });
- });
++
+   beforeEach(() => {
+     vi.clearAllMocks();
+     vi.mocked(railApi.fetchProjectMetadata).mockResolvedValue(mockMetadata);
+@@ -118,11 +125,15 @@ describe('PropertiesRail', () => {
+     vi.mocked(railApi.createProjectLabel).mockResolvedValue({ id: 'lbl-new', name: 'security' });
+   });
+ 
+-  it('renders all 8 rows in proper order and trailing custom-fields slot', () => {
++  it('renders all 8 rows in proper order and trailing custom-fields slot', async () => {
+     const { container, rerender } = render(
+       <PropertiesRail issue={mockIssue} projectMetadata={mockMetadata} />,
+     );
+ 
++    await waitFor(() => {
++      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').options.length).toBeGreaterThan(1);
++    });
++
+     const rail = container.querySelector('.surface__rail');
+     expect(rail).toBeDefined();
+     expect(rail?.getAttribute('aria-label')).toBe('Properties');
+@@ -313,7 +324,7 @@ describe('PropertiesRail', () => {
+     });
+   });
+ 
+-  it('unmounts modules row when initialMetadata.modules_enabled is false', () => {
++  it('unmounts modules row when initialMetadata.modules_enabled is false', async () => {
+     const noModulesMeta: ProjectMetadata = {
+       ...mockMetadata,
+       modules_enabled: false,
+@@ -323,6 +334,10 @@ describe('PropertiesRail', () => {
+       <PropertiesRail issue={mockIssue} projectMetadata={noModulesMeta} />,
+     );
+ 
++    await waitFor(() => {
++      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').options.length).toBeGreaterThan(1);
++    });
++
+     expect(container.querySelector('[data-prop="modules"]')).toBeNull();
+   });
+ 
+@@ -537,6 +552,9 @@ describe('PropertiesRail', () => {
+ 
+     // Priority change to custom_tier (tests found?.name fallback and found?.icon fallback)
+     const prioSelect = screen.getByLabelText<HTMLSelectElement>('Priority');
++    await waitFor(() => {
++      expect(Array.from(prioSelect.options).some((o) => o.value === 'custom_tier')).toBe(true);
++    });
+     fireEvent.change(prioSelect, { target: { value: 'custom_tier' } });
+ 
+     await waitFor(() => {
+@@ -628,7 +646,7 @@ describe('PropertiesRail', () => {
+     });
+   });
+ 
+-  it('handles initialIssue prop change and projectKey resolution edge cases', () => {
++  it('handles initialIssue prop change and projectKey resolution edge cases', async () => {
+     const handleUpdate = vi.fn();
+     const { rerender } = render(
+       <PropertiesRail issue={mockIssue} onIssueUpdate={handleUpdate} />
+@@ -640,6 +658,10 @@ describe('PropertiesRail', () => {
+       <PropertiesRail issue={updatedIssue} onIssueUpdate={handleUpdate} />
+     );
+ 
++    await waitFor(() => {
++      expect(railApi.fetchProjectMetadata).toHaveBeenCalledWith('KAN');
++    });
++
+     // Test projectKey resolution fallbacks
+     // 1. project_key is undefined, key has hyphen -> resolves to 'FALLBACK'
+     const noProjectKeyIssue = {
+@@ -648,6 +670,9 @@ describe('PropertiesRail', () => {
+       project_key: undefined,
+     } as unknown as IssueDetail;
+     const { unmount: unmount1 } = render(<PropertiesRail issue={noProjectKeyIssue} />);
++    await waitFor(() => {
++      expect(railApi.fetchProjectMetadata).toHaveBeenCalledWith('FALLBACK');
++    });
+     unmount1();
+ 
+     // 2. project_key is 'undefined', key has no hyphen -> resolves to '' and triggers loadAux early return
+@@ -664,6 +689,11 @@ describe('PropertiesRail', () => {
+     vi.mocked(railApi.fetchProjectLabels).mockResolvedValueOnce([]);
+     vi.mocked(railApi.fetchProjectCycles).mockResolvedValueOnce([]);
+     const { unmount: unmount3 } = render(<PropertiesRail issue={mockIssue} />);
++    await act(async () => {
++      await Promise.resolve();
++      await Promise.resolve();
++      await Promise.resolve();
++    });
+     unmount3();
+   });
+ 
+@@ -742,11 +772,15 @@ describe('PropertiesRail', () => {
+   });
+ 
+   describe('Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368)', () => {
+-    it('Required Test Case 1 (Positive / Properties Progressive Disclosure): renders AdvancedSection collapsed by default and reveals CreatedByRow and custom-fields when expanded', () => {
++    it('Required Test Case 1 (Positive / Properties Progressive Disclosure): renders AdvancedSection collapsed by default and reveals CreatedByRow and custom-fields when expanded', async () => {
+       render(
+         <PropertiesRail issue={mockIssue} projectMetadata={mockMetadata} />
+       );
+ 
++      await waitFor(() => {
++        expect(screen.getByLabelText<HTMLSelectElement>('Cycle').options.length).toBeGreaterThan(1);
++      });
++
+       const toggle = screen.getByTestId('properties-rail-advanced-toggle');
+       expect(toggle.getAttribute('aria-expanded')).toBe('false');
+ 
+@@ -768,7 +802,7 @@ describe('PropertiesRail', () => {
+       expect(screen.getByRole('button', { name: 'Change...' })).toBeDefined();
+     });
+ 
+-    it('Required Test Case 2 (Active Overrides Badge & defaultAdvancedOpen): displays badge when provenance is overridden and custom fields exist, supports defaultAdvancedOpen', () => {
++    it('Required Test Case 2 (Active Overrides Badge & defaultAdvancedOpen): displays badge when provenance is overridden and custom fields exist, supports defaultAdvancedOpen', async () => {
+       const issueWithOverrides: IssueDetail = {
+         ...mockIssue,
+         provenance: {
+@@ -798,6 +832,10 @@ describe('PropertiesRail', () => {
+         />
+       );
+ 
++      await waitFor(() => {
++        expect(screen.getByLabelText<HTMLSelectElement>('Cycle').options.length).toBeGreaterThan(1);
++      });
++
+       const details = screen.getByTestId('properties-rail-advanced');
+       expect(details.hasAttribute('open')).toBe(true);
+ 
+@@ -806,11 +844,15 @@ describe('PropertiesRail', () => {
+       expect(badge.textContent).toBe('4 custom settings active');
+     });
+ 
+-    it('Required Test Case 3 (Keyboard Navigation & Toggling): toggles collapsed and expanded state with Enter and Space keys', () => {
++    it('Required Test Case 3 (Keyboard Navigation & Toggling): toggles collapsed and expanded state with Enter and Space keys', async () => {
+       render(
+         <PropertiesRail issue={mockIssue} projectMetadata={mockMetadata} />
+       );
+ 
++      await waitFor(() => {
++        expect(screen.getByLabelText<HTMLSelectElement>('Cycle').options.length).toBeGreaterThan(1);
++      });
++
+       const toggle = screen.getByTestId('properties-rail-advanced-toggle');
+       const details = screen.getByTestId('properties-rail-advanced');
+       expect(details.hasAttribute('open')).toBe(false);
+@@ -833,11 +875,12 @@ describe('PropertiesRail', () => {
+       ['VIEW only', ['VIEW'] as string[]],
+       ['empty array', [] as string[]],
+       ['undefined', undefined],
+-    ])('disables all rail mutation controls when capabilities is %s', (_label, caps) => {
++    ])('renders static read-only text/chips with zero selects or inputs when capabilities is %s', async (_label, caps) => {
+       const readonlyIssue: IssueDetail = {
+         ...mockIssue,
+         capabilities: caps,
+         parent: null,
++        assignees: [],
+       };
+       const { container } = render(
+         <PropertiesRail
+@@ -847,12 +890,16 @@ describe('PropertiesRail', () => {
+         />,
+       );
+ 
+-      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(true);
+-      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
+-      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(true);
+-      expect(screen.getByLabelText<HTMLInputElement>('Due date').disabled).toBe(true);
+-      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(true);
+-      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(true);
++      await waitFor(() => {
++        expect(screen.getByTestId('prop-modules-readonly').textContent).toContain('Auth Module');
++        expect(screen.getByTestId('prop-cycle-readonly').textContent).toContain('Sprint 1');
++      });
++
++      expect(screen.getByTestId('prop-state-readonly').textContent).toContain('To Do');
++      expect(screen.getByTestId('prop-priority-readonly').textContent).toContain('High');
++      expect(screen.getByTestId('prop-assignees-readonly').textContent).toBe('Unassigned');
++      expect(screen.getByTestId('prop-start-date-readonly').textContent).toBe('2026-11-01');
++      expect(screen.getByTestId('prop-due-date-readonly').textContent).toBe('2026-11-20');
+ 
+       expect(screen.queryByLabelText('Add assignee')).toBeNull();
+       expect(screen.queryByRole('button', { name: 'Remove @maya' })).toBeNull();
+@@ -861,60 +908,86 @@ describe('PropertiesRail', () => {
+       expect(screen.queryByRole('button', { name: 'Remove label type:feature' })).toBeNull();
+       expect(screen.queryByRole('button', { name: 'Change...' })).toBeNull();
+ 
+-      // Zero enabled inputs, selects, or mutation buttons inside the rail
+-      const enabledInputs = container.querySelectorAll('input:not([disabled]), select:not([disabled])');
+-      expect(enabledInputs.length).toBe(0);
++      // Zero inputs or selects anywhere inside the read-only rail
++      const controls = container.querySelectorAll('input, select');
++      expect(controls.length).toBe(0);
+     });
+ 
+-    it('hides Change and Clear parent controls when VIEWER views an issue with a parent', () => {
++    it('hides Change and Clear parent controls when VIEWER views an issue with a parent', async () => {
+       const viewerWithParent: IssueDetail = {
+         ...mockIssue,
+         capabilities: ['VIEW', 'COMMENT'],
+       };
+       render(<PropertiesRail issue={viewerWithParent} projectMetadata={mockMetadata} />);
+ 
++      await waitFor(() => {
++        expect(screen.getByTestId('prop-cycle-readonly').textContent).toContain('Sprint 1');
++      });
++
+       expect(screen.getByText('[KAN-100 Parent Epic]')).toBeDefined();
+       expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
+       expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
+     });
+ 
+-    it('enables only State when caller holds VIEW + TRANSITION without EDIT', () => {
++    it('enables only State select when caller holds VIEW + TRANSITION without EDIT', async () => {
+       const transitionOnlyIssue: IssueDetail = {
+         ...mockIssue,
+         capabilities: ['VIEW', 'TRANSITION'],
+         parent: null,
+       };
+-      render(<PropertiesRail issue={transitionOnlyIssue} projectMetadata={mockMetadata} />);
++      const { container } = render(
++        <PropertiesRail issue={transitionOnlyIssue} projectMetadata={mockMetadata} />,
++      );
+ 
+-      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(false);
+-      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
+-      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(true);
+-      expect(screen.getByLabelText<HTMLInputElement>('Due date').disabled).toBe(true);
+-      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(true);
+-      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(true);
++      await waitFor(() => {
++        expect(screen.getByTestId('prop-cycle-readonly').textContent).toContain('Sprint 1');
++      });
++
++      const stateSelect = screen.getByLabelText<HTMLSelectElement>('State');
++      expect(stateSelect.disabled).toBe(false);
++      fireEvent.change(stateSelect, { target: { value: 's-done' } });
++      await waitFor(() => {
++        expect(railApi.patchIssue).toHaveBeenCalledWith(
++          'KAN-142',
++          { state_id: 's-done' },
++          '"etag-142"',
++        );
++      });
++
++      expect(screen.getByTestId('prop-priority-readonly').textContent).toContain('High');
++      expect(screen.getByTestId('prop-start-date-readonly').textContent).toBe('2026-11-01');
++      expect(screen.getByTestId('prop-due-date-readonly').textContent).toBe('2026-11-20');
++      expect(screen.getByTestId('prop-modules-readonly').textContent).toContain('Auth Module');
+       expect(screen.queryByLabelText('Add assignee')).toBeNull();
+       expect(screen.queryByRole('button', { name: '+ Add Parent' })).toBeNull();
+       expect(screen.queryByRole('button', { name: 'Add label' })).toBeNull();
++      expect(container.querySelectorAll('input, select').length).toBe(1);
+     });
+ 
+-    it('respects explicit empty editable_fields over legacy EDIT capability and fails closed on non-array capabilities', () => {
++    it('respects explicit empty editable_fields over legacy EDIT capability and fails closed on non-array capabilities', async () => {
+       const restrictedFieldsIssue: IssueDetail = {
+         ...mockIssue,
+         capabilities: ['VIEW', 'EDIT'],
+         editable_fields: [],
+         parent: null,
+       };
+-      const { unmount } = render(
++      const { container: restrictedContainer, unmount } = render(
+         <PropertiesRail issue={restrictedFieldsIssue} projectMetadata={mockMetadata} />,
+       );
+ 
+-      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
+-      expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(true);
+-      expect(screen.getByLabelText<HTMLSelectElement>('Modules').disabled).toBe(true);
+-      expect(screen.getByLabelText<HTMLSelectElement>('Cycle').disabled).toBe(true);
++      await waitFor(() => {
++        expect(screen.getByTestId('prop-cycle-readonly').textContent).toContain('Sprint 1');
++      });
++
++      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(false);
++      expect(screen.getByTestId('prop-priority-readonly')).toBeDefined();
++      expect(screen.getByTestId('prop-start-date-readonly')).toBeDefined();
++      expect(screen.getByTestId('prop-modules-readonly')).toBeDefined();
+       expect(screen.queryByLabelText('Add assignee')).toBeNull();
+       expect(screen.queryByRole('button', { name: '+ Add Parent' })).toBeNull();
+       expect(screen.queryByRole('button', { name: 'Add label' })).toBeNull();
++      // Only State select remains (EDIT without explicit issue_permissions still allows transition)
++      expect(restrictedContainer.querySelectorAll('input, select').length).toBe(1);
+       unmount();
+ 
+       const malformedCapsIssue: IssueDetail = {
+@@ -922,51 +995,125 @@ describe('PropertiesRail', () => {
+         capabilities: 'EDIT' as unknown as string[],
+         parent: null,
+       };
+-      render(
++      const { container: malformedContainer } = render(
+         <PropertiesRail
+           issue={malformedCapsIssue}
+           projectMetadata={mockMetadata}
+           defaultAdvancedOpen={true}
+         />,
+       );
+-      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(true);
+-      expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
++
++      await waitFor(() => {
++        expect(screen.getByTestId('prop-cycle-readonly').textContent).toContain('Sprint 1');
++      });
++
++      expect(screen.getByTestId('prop-state-readonly')).toBeDefined();
++      expect(screen.getByTestId('prop-priority-readonly')).toBeDefined();
+       expect(screen.queryByRole('button', { name: 'Change...' })).toBeNull();
++      expect(malformedContainer.querySelectorAll('input, select').length).toBe(0);
+     });
+ 
+-    it('does not let editable_fields state bypass explicit issue_permissions denying issue:transition', () => {
++    it('renders read-only Priority select when priority editable but transition denied, and honors issue_permissions', async () => {
+       const deniedTransitionIssue: IssueDetail = {
+         ...mockIssue,
+         capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
+         issue_permissions: ['issue:view', 'issue:comment'],
+         editable_fields: ['state'],
+       };
+-      render(<PropertiesRail issue={deniedTransitionIssue} projectMetadata={mockMetadata} />);
++      const { unmount } = render(
++        <PropertiesRail issue={deniedTransitionIssue} projectMetadata={mockMetadata} />,
++      );
+ 
+-      expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(true);
+-    });
++      await waitFor(() => {
++        expect(screen.getByTestId('prop-cycle-readonly').textContent).toContain('Sprint 1');
++      });
++      expect(screen.getByTestId('prop-state-readonly').textContent).toContain('To Do');
++      unmount();
+ 
+-    it('blocks direct mutation events on disabled controls and skips runIfAllowed when denied', async () => {
+-      const viewerIssue: IssueDetail = {
++      const priorityOnlyIssue: IssueDetail = {
+         ...mockIssue,
+-        capabilities: ['VIEW', 'COMMENT'],
++        capabilities: ['VIEW', 'EDIT'],
++        issue_permissions: ['issue:view'],
++        editable_fields: ['priority'],
++        state: { id: 's-review', name: 'In Review', group: 'started', emoji: '👀' },
++        pending_gate: {
++          execution_id: 'exec-1',
++          hook_name: 'QA Gate',
++          agent_slug: 'reality-checker',
++          harness_label: 'CLI Pipe',
++          started_at: '2026-11-01T00:00:00Z',
++        },
++        start_date: null,
++        due_date: '2020-01-01',
++        module_id: undefined,
++        module_ids: [],
++        cycle_id: null,
+       };
+-      render(<PropertiesRail issue={viewerIssue} projectMetadata={mockMetadata} />);
++      const { rerender: rerenderPrio } = render(
++        <PropertiesRail issue={priorityOnlyIssue} projectMetadata={mockMetadata} />,
++      );
+ 
+-      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('State'), {
+-        target: { value: 's-done' },
++      await waitFor(() => {
++        expect(screen.getByTestId('prop-modules-readonly').textContent).toBe('None');
+       });
+-      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('Priority'), {
+-        target: { value: 'urgent' },
++      expect(screen.getByTestId('prop-state-readonly').textContent).toContain('In Review');
++      expect(screen.getByTestId('drawer-gate-pending')).toBeDefined();
++      expect(screen.getByTestId('prop-start-date-readonly').textContent).toBe('None');
++      expect(screen.getByTestId('prop-due-date-readonly').textContent).toBe('2020-01-01');
++      expect(screen.getByTestId('overdue-badge')).toBeDefined();
++      expect(screen.getByTestId('prop-cycle-readonly').textContent).toBe('None');
++
++      const prioSelect = screen.getByLabelText<HTMLSelectElement>('Priority');
++      expect(prioSelect.disabled).toBe(false);
++      fireEvent.change(prioSelect, { target: { value: 'urgent' } });
++      await waitFor(() => {
++        expect(railApi.patchIssue).toHaveBeenCalledWith(
++          'KAN-142',
++          { priority: 'urgent' },
++          '"etag-142"',
++        );
+       });
+-      fireEvent.change(screen.getByLabelText<HTMLInputElement>('Start date'), {
+-        target: { value: '2026-12-01' },
+-      });
+-      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('Modules'), {
+-        target: { value: 'mod-1' },
++      rerenderPrio(
++        <PropertiesRail
++          issue={{ ...priorityOnlyIssue, priority: null }}
++          projectMetadata={mockMetadata}
++        />,
++      );
++      expect(screen.getByLabelText<HTMLSelectElement>('Priority')).toBeDefined();
++    });
++
++    it('renders gate verdict badges and skips runIfAllowed when denied', async () => {
++      const rejectedIssue: IssueDetail = {
++        ...mockIssue,
++        capabilities: ['VIEW', 'COMMENT'],
++        latest_gate_verdict: {
++          decision: 'reject',
++          hook_name: 'QA Gate',
++          reason_preview: 'Needs work',
++          completed_at: '2026-11-02T00:00:00Z',
++        },
++      };
++      const { unmount } = render(
++        <PropertiesRail issue={rejectedIssue} projectMetadata={mockMetadata} />,
++      );
++      await waitFor(() => {
++        expect(screen.getByTestId('drawer-gate-vetoed')).toBeDefined();
+       });
+-      fireEvent.change(screen.getByLabelText<HTMLSelectElement>('Cycle'), {
+-        target: { value: 'cyc-1' },
++      unmount();
++
++      const approvedIssue: IssueDetail = {
++        ...mockIssue,
++        capabilities: ['VIEW', 'COMMENT'],
++        latest_gate_verdict: {
++          decision: 'approve',
++          hook_name: 'QA Gate',
++          reason_preview: 'Looks good',
++          completed_at: '2026-11-02T00:00:00Z',
++        },
++      };
++      render(<PropertiesRail issue={approvedIssue} projectMetadata={mockMetadata} />);
++      await waitFor(() => {
++        expect(screen.getByTestId('drawer-gate-approved')).toBeDefined();
+       });
+ 
+       const deniedAction = vi.fn().mockResolvedValue('nope');
+@@ -977,7 +1124,61 @@ describe('PropertiesRail', () => {
+       expect(railApi.updateIssueModules).not.toHaveBeenCalled();
+     });
+ 
+-    it('enables all controls for MEMBER/PROJECT_ADMIN with explicit VIEW, EDIT, TRANSITION, DELETE, ADMIN', () => {
++    it('covers read-only unset state/priority/module/cycle formatting and disabled feature flags', async () => {
++      vi.spyOn(railApi, 'fetchProjectWorkflowStates').mockResolvedValueOnce([
++        { id: 's-wf', name: 'Workflow', group: 'started' },
++      ]);
++      const bareReadonly: IssueDetail = {
++        ...mockIssue,
++        capabilities: ['VIEW'],
++        state: null,
++        priority: null,
++        module_id: undefined,
++        module_ids: undefined,
++        modules: [{ id: 'm-ui', name: 'UI Kit' }],
++        cycle_id: undefined,
++        cycle: { id: 'c-plain', name: 'Sprint Plain' },
++        start_date: null,
++        due_date: null,
++      };
++      const { unmount } = render(
++        <PropertiesRail
++          issue={bareReadonly}
++          projectMetadata={{ ...mockMetadata, states: [] }}
++        />,
++      );
++      await waitFor(() => {
++        expect(screen.getByTestId('prop-modules-readonly').textContent).toBe('🧩 UI Kit');
++        expect(railApi.fetchProjectWorkflowStates).toHaveBeenCalledWith('KAN');
++      });
++      expect(screen.getByTestId('prop-state-readonly').textContent).toBe('Unset');
++      expect(screen.getByTestId('prop-priority-readonly').textContent).toBe('None');
++      expect(screen.getByTestId('prop-cycle-readonly').textContent).toBe('Sprint Plain');
++      unmount();
++
++      const disabledFeaturesMeta: ProjectMetadata = {
++        ...mockMetadata,
++        modules_enabled: false,
++        effective_features: { modules: false, cycles: false },
++      };
++      render(
++        <PropertiesRail
++          issue={{ ...mockIssue, capabilities: ['VIEW', 'TRANSITION'], state: { id: 's-em', name: 'Review', group: 'started', emoji: '🔍' } }}
++          projectMetadata={{
++            ...disabledFeaturesMeta,
++            states: [{ id: 's-em', name: 'Review', group: 'started', emoji: '🔍' }],
++          }}
++        />,
++      );
++      await waitFor(() => {
++        expect(railApi.fetchProjectLabels).toHaveBeenCalled();
++      });
++      expect(screen.queryByTestId('prop-modules-readonly')).toBeNull();
++      expect(screen.queryByTestId('prop-cycle-readonly')).toBeNull();
++      expect(screen.getByLabelText<HTMLSelectElement>('State').textContent).toContain('🔍 Review');
++    });
++
++    it('enables all controls for MEMBER/PROJECT_ADMIN with explicit VIEW, EDIT, TRANSITION, DELETE, ADMIN', async () => {
+       const adminIssue: IssueDetail = {
+         ...mockIssue,
+         capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'DELETE', 'ADMIN'],
+@@ -990,6 +1191,10 @@ describe('PropertiesRail', () => {
+         />,
+       );
+ 
++      await waitFor(() => {
++        expect(screen.getByLabelText<HTMLSelectElement>('Cycle').options.length).toBeGreaterThan(1);
++      });
++
+       expect(screen.getByLabelText<HTMLSelectElement>('State').disabled).toBe(false);
+       expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(false);
+       expect(screen.getByLabelText<HTMLInputElement>('Start date').disabled).toBe(false);
+@@ -1060,7 +1265,7 @@ describe('PropertiesRail', () => {
+       expect(pillIconBlock).toContain('flex-shrink: 0;');
+     });
+ 
+-    it('renders long email-as-handle assignee and State cell without duplicate badge inside PropertiesRail', () => {
++    it('renders long email-as-handle assignee and State cell without duplicate badge inside PropertiesRail', async () => {
+       const emailIssue: IssueDetail = {
+         ...mockIssue,
+         assignees: [
+@@ -1079,6 +1284,10 @@ describe('PropertiesRail', () => {
+ 
+       render(<PropertiesRail issue={emailIssue} projectMetadata={mockMetadata} />);
+ 
++      await waitFor(() => {
++        expect(screen.getByLabelText<HTMLSelectElement>('Cycle').options.length).toBeGreaterThan(1);
++      });
++
+       const pill = screen.getByTestId('assignee-principal-adamoutler@gmail.com');
+       expect(pill.querySelector('.assignee-pill__text')?.textContent).toBe('Adam Outler');
+       expect(pill.getAttribute('title')).toBe('Adam Outler (adamoutler@gmail.com)');
 diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.tsx b/kanban/web/src/features/drawer-rail/PropertiesRail.tsx
-index 7203041f2..32c957c6c 100644
+index 32c957c6c..6786dc308 100644
 --- a/kanban/web/src/features/drawer-rail/PropertiesRail.tsx
 +++ b/kanban/web/src/features/drawer-rail/PropertiesRail.tsx
-@@ -33,6 +33,14 @@ import { useProjectRouteContext } from '../../app/ProjectRouteContext';
+@@ -28,11 +28,70 @@ import { CreatedByRow } from './CreatedByRow';
+ import { DatesCycleModulesRows } from './DatesCycleModulesRows';
+ import { ParentLabelsRows } from './ParentLabelsRows';
+ import { CustomFieldsRailSection } from '../custom-fields/CustomFieldsRailSection';
++import { EmojiHint } from '../../components/emoji/EmojiHint';
++import type { EmojiKey } from '../../components/emoji/emojiRegistry';
++import { GateStatusPill } from '../gates/GateStatusPill';
+ import { canModifyIssueField, hasIssuePermission } from '../drawer/permissions';
+ import { useProjectRouteContext } from '../../app/ProjectRouteContext';
  import { AdvancedSection } from '../../ui/AdvancedSection';
  import './PropertiesRail.css';
  
-+export function runIfAllowed<T>(
-+  allowed: boolean,
-+  fn: () => Promise<T>,
-+): Promise<T | undefined> {
-+  if (!allowed) return Promise.resolve(undefined);
-+  return fn();
++const READONLY_DEFAULT_STATES: ProjectWorkflowState[] = [
++  { id: 'state-backlog', name: 'Backlog', group: 'backlog' },
++  { id: 'state-todo', name: 'Todo', group: 'unstarted' },
++  { id: 'state-in-progress', name: 'In Progress', group: 'started' },
++  { id: 'state-in-review', name: 'In Review', group: 'started' },
++  { id: 'state-done', name: 'Done', group: 'completed' },
++  { id: 'state-canceled', name: 'Canceled', group: 'cancelled' },
++];
++
++const READONLY_STATE_GROUPS: { key: ProjectWorkflowState['group']; label: string }[] = [
++  { key: 'backlog', label: 'Backlog' },
++  { key: 'unstarted', label: 'Unstarted' },
++  { key: 'started', label: 'Started' },
++  { key: 'completed', label: 'Completed' },
++  { key: 'cancelled', label: 'Cancelled' },
++];
++
++const PRIORITY_EMOJI_KIND: Record<string, EmojiKey> = {
++  urgent: 'priorityUrgent',
++  high: 'priorityHigh',
++  medium: 'priorityMedium',
++  low: 'priorityLow',
++};
++
++function formatStateLabel(
++  state?: { id?: string | undefined; name: string; emoji?: string | null | undefined } | null,
++): string {
++  if (!state?.name) return 'Unset';
++  const emoji = state.emoji?.trim();
++  return emoji ? `${emoji} ${state.name}` : state.name;
 +}
 +
- export interface PropertiesRailProps {
-   issue: IssueDetail;
-   projectMetadata?: ProjectMetadata | undefined;
-@@ -67,18 +75,26 @@ export function PropertiesRail({
-     rawProject && rawProject !== 'undefined'
-       ? rawProject
-       : (currentIssue.key.includes('-') ? (currentIssue.key.split('-')[0] ?? '') : '');
--  const capabilities = currentIssue.capabilities ?? ['EDIT', 'TRANSITION'];
--  const canEdit = capabilities.includes('EDIT') || capabilities.includes('ADMIN');
--  const canTransition = hasIssuePermission(currentIssue, 'issue:transition') || canModifyIssueField(currentIssue, 'state');
-+  const capabilities = Array.isArray(currentIssue.capabilities) ? currentIssue.capabilities : [];
-+  const normalizedIssue = { ...currentIssue, capabilities };
-+  const canTransition = Array.isArray(normalizedIssue.issue_permissions)
-+    ? hasIssuePermission(normalizedIssue, 'issue:transition')
-+    : hasIssuePermission(normalizedIssue, 'issue:transition') ||
-+      canModifyIssueField(normalizedIssue, 'state');
-   const isAdmin = capabilities.includes('ADMIN');
--  const canEditPriority = canModifyIssueField(currentIssue, 'priority');
--  const canEditAssignees = canModifyIssueField(currentIssue, 'assignees');
--  const canEditDatesCycles = canModifyIssueField(currentIssue, 'dates') || canModifyIssueField(currentIssue, 'cycle_id') || canModifyIssueField(currentIssue, 'modules') || canEdit;
--  const canEditParentLabels = canModifyIssueField(currentIssue, 'parent_id') || canModifyIssueField(currentIssue, 'label_ids') || canEdit;
-+  const canEditPriority = canModifyIssueField(normalizedIssue, 'priority');
-+  const canEditAssignees = canModifyIssueField(normalizedIssue, 'assignees');
-+  const canEditDatesCycles =
-+    canModifyIssueField(normalizedIssue, 'dates') ||
-+    canModifyIssueField(normalizedIssue, 'cycle_id') ||
-+    canModifyIssueField(normalizedIssue, 'modules');
-+  const canEditParentLabels =
-+    canModifyIssueField(normalizedIssue, 'parent_id') ||
-+    canModifyIssueField(normalizedIssue, 'label_ids');
-   const isIssueEditLocked =
-     Boolean(currentIssue.archived_at) || Boolean(currentIssue.pending_gate);
-   const canEditCustomFields =
--    canModifyIssueField(currentIssue, 'custom_fields') && canEdit && !isIssueEditLocked;
-+    canModifyIssueField(normalizedIssue, 'custom_fields') && !isIssueEditLocked;
++function formatPriorityLabel(
++  slug: string,
++  priority?: { emoji?: string; icon?: string; label?: string; name?: string } | null,
++): string {
++  if (!priority) return 'None';
++  const icon = priority.emoji ?? priority.icon ?? '';
++  const name = priority.label ?? priority.name ?? slug;
++  return `${icon} ${name}`.trim();
++}
++
++function formatModuleLabel(mod?: { name: string; emoji?: string | null }): string {
++  return mod ? `${mod.emoji ?? '🧩'} ${mod.name}` : '';
++}
++
++function formatCycleLabel(cycle?: ProjectCycle | null): string {
++  if (!cycle) return '';
++  const status = cycle.status ? ` [${cycle.status}]` : '';
++  const count =
++    cycle.issue_count !== undefined
++      ? ` (${String(cycle.completed_count ?? 0)}/${String(cycle.issue_count)})`
++      : '';
++  return `${cycle.name}${status}${count}`;
++}
++
+ export function runIfAllowed<T>(
+   allowed: boolean,
+   fn: () => Promise<T>,
+@@ -211,44 +270,90 @@ export function PropertiesRail({
  
-   const routeCtx = useProjectRouteContext();
-   const modulesEnabled =
-@@ -197,6 +213,7 @@ export function PropertiesRail({
+   const effectiveStates =
      workflowStates.length > 0 ? workflowStates : metadata?.states;
++  const selectableStates =
++    effectiveStates && effectiveStates.length > 0 ? effectiveStates : READONLY_DEFAULT_STATES;
++  const currentStateObj =
++    selectableStates.find((s) => s.id === currentIssue.state?.id) ??
++    selectableStates.find((s) => s.name === currentIssue.state?.name);
++  const stateDisplayText = formatStateLabel(currentStateObj ?? currentIssue.state);
++  const currentPrioritySlug = currentIssue.priority?.slug ?? 'none';
++  const currentPriorityObj = priorities.find((p) => p.slug === currentPrioritySlug);
++  const priorityDisplayText = formatPriorityLabel(
++    currentPrioritySlug,
++    currentPriorityObj ?? currentIssue.priority,
++  );
++  const activePriorityEmojiKind = PRIORITY_EMOJI_KIND[currentPrioritySlug.toLowerCase()];
++  const gateStatusField = (currentIssue as { gate_status?: string | null }).gate_status;
++  const showPendingGate = Boolean(currentIssue.pending_gate) || gateStatusField === 'pending';
++  const showRejectedGate =
++    !showPendingGate &&
++    (currentIssue.latest_gate_verdict?.decision === 'reject' ||
++      gateStatusField === 'rejected' ||
++      gateStatusField === 'vetoed');
++  const showApprovedGate =
++    !showPendingGate &&
++    (currentIssue.latest_gate_verdict?.decision === 'approve' ||
++      gateStatusField === 'approved');
++  const startDateValue = currentIssue.start_date ?? '';
++  const dueDateValue = currentIssue.due_date ?? '';
++  const stateGroup = currentIssue.state?.group ?? '';
++  const isStateResolved = stateGroup === 'completed' || stateGroup === 'cancelled';
++  const nowDate = new Date();
++  const todayStr = `${String(nowDate.getFullYear())}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`;
++  const isOverdueReadonly = Boolean(dueDateValue && dueDateValue < todayStr && !isStateResolved);
++  const rawModuleIds =
++    currentIssue.module_ids ??
++    currentIssue.modules?.map((m) => m.id) ??
++    (typeof currentIssue.module_id === 'string' && currentIssue.module_id
++      ? [currentIssue.module_id]
++      : []);
++  const matchedModule = modules.find((m) => rawModuleIds.includes(m.id)) ?? currentIssue.modules?.[0];
++  const moduleDisplayText = formatModuleLabel(matchedModule);
++  const rawCycleId = currentIssue.cycle_id ?? currentIssue.cycle?.id ?? '';
++  const matchedCycle =
++    cycles.find((c) => c.id === rawCycleId || c.name === rawCycleId) ?? currentIssue.cycle;
++  const cycleDisplayText = formatCycleLabel(matchedCycle);
++  const hasAssignees = Array.isArray(currentIssue.assignees) && currentIssue.assignees.length > 0;
  
    const handleStateChange = async (stateId: string): Promise<void> => {
-+    if (!canTransition) return;
-     const selectedState = effectiveStates?.find((s) => s.id === stateId);
-     updateLocalIssue({
-       state: selectedState
-@@ -217,6 +234,7 @@ export function PropertiesRail({
+-    if (!canTransition) return;
+-    const selectedState = effectiveStates?.find((s) => s.id === stateId);
+-    updateLocalIssue({
+-      state: selectedState
+-        ? {
+-            id: selectedState.id,
+-            name: selectedState.name,
+-            group: selectedState.group,
+-            emoji: selectedState.emoji ?? null,
+-            color_hex: selectedState.color_hex ?? null,
+-          }
+-        : { id: stateId, name: stateId, group: 'started' },
++    await runIfAllowed(canTransition, async () => {
++      const selectedState = effectiveStates?.find((s) => s.id === stateId);
++      updateLocalIssue({
++        state: selectedState
++          ? {
++              id: selectedState.id,
++              name: selectedState.name,
++              group: selectedState.group,
++              emoji: selectedState.emoji ?? null,
++              color_hex: selectedState.color_hex ?? null,
++            }
++          : { id: stateId, name: stateId, group: 'started' },
++      });
++      try {
++        await patchIssue(currentIssue.key, { state_id: stateId }, currentIssue.etag);
++      } catch {
++        // Keep optimistic
++      }
+     });
+-    try {
+-      await patchIssue(currentIssue.key, { state_id: stateId }, currentIssue.etag);
+-    } catch {
+-      // Keep optimistic
+-    }
    };
  
    const handlePriorityChange = async (prioritySlug: string): Promise<void> => {
-+    if (!canEditPriority) return;
-     const found = priorities.find((p) => p.slug === prioritySlug);
-     updateLocalIssue({
-       priority: {
-@@ -234,25 +252,31 @@ export function PropertiesRail({
+-    if (!canEditPriority) return;
+-    const found = priorities.find((p) => p.slug === prioritySlug);
+-    updateLocalIssue({
+-      priority: {
+-        slug: prioritySlug,
+-        label: found?.label ?? found?.name ?? prioritySlug,
+-        emoji: found?.emoji ?? found?.icon ?? '',
+-        sort_order: found?.sort_order ?? 1,
+-      },
++    await runIfAllowed(canEditPriority, async () => {
++      const found = priorities.find((p) => p.slug === prioritySlug);
++      updateLocalIssue({
++        priority: {
++          slug: prioritySlug,
++          label: found?.label ?? found?.name ?? prioritySlug,
++          emoji: found?.emoji ?? found?.icon ?? '',
++          sort_order: found?.sort_order ?? 1,
++        },
++      });
++      try {
++        await patchIssue(currentIssue.key, { priority: prioritySlug }, currentIssue.etag);
++      } catch {
++        // Keep optimistic
++      }
+     });
+-    try {
+-      await patchIssue(currentIssue.key, { priority: prioritySlug }, currentIssue.etag);
+-    } catch {
+-      // Keep optimistic
+-    }
    };
  
    const handleAddAssignee = async (payload: { principal?: string; free_text?: string }): Promise<void> => {
--    const res = await addAssignee(currentIssue.key, payload);
--    const existing: AssigneeItem[] = currentIssue.assignees as AssigneeItem[];
--    updateLocalIssue({ assignees: [...existing, res] });
-+    await runIfAllowed(canEditAssignees, async () => {
-+      const res = await addAssignee(currentIssue.key, payload);
-+      const existing: AssigneeItem[] = currentIssue.assignees as AssigneeItem[];
-+      updateLocalIssue({ assignees: [...existing, res] });
-+    });
-   };
- 
-   const handleRemoveAssignee = async (assigneeId: string): Promise<void> => {
--    await removeAssignee(currentIssue.key, assigneeId);
--    const existing: AssigneeItem[] = currentIssue.assignees as AssigneeItem[];
--    updateLocalIssue({ assignees: existing.filter((a) => a.id !== assigneeId) });
-+    await runIfAllowed(canEditAssignees, async () => {
-+      await removeAssignee(currentIssue.key, assigneeId);
-+      const existing: AssigneeItem[] = currentIssue.assignees as AssigneeItem[];
-+      updateLocalIssue({ assignees: existing.filter((a) => a.id !== assigneeId) });
-+    });
-   };
- 
-   const handleOverrideCreator = async (payload: { created_by: string; reason: string }): Promise<void> => {
--    const updated = await overrideCreator(currentIssue.key, payload);
--    updateLocalIssue({
--      provenance: updated.provenance ?? {
--        created_by: { handle: payload.created_by },
--        overridden: true,
--        reason: payload.reason,
--      },
-+    await runIfAllowed(isAdmin, async () => {
-+      const updated = await overrideCreator(currentIssue.key, payload);
-+      updateLocalIssue({
-+        provenance: updated.provenance ?? {
-+          created_by: { handle: payload.created_by },
-+          overridden: true,
-+          reason: payload.reason,
-+        },
-+      });
-     });
-   };
- 
-@@ -260,6 +284,7 @@ export function PropertiesRail({
+@@ -284,50 +389,53 @@ export function PropertiesRail({
      start_date?: string | null | undefined;
      due_date?: string | null | undefined;
    }): Promise<void> => {
-+    if (!canEditDatesCycles) return;
-     updateLocalIssue({
-       start_date: dates.start_date ?? null,
-       due_date: dates.due_date ?? null,
-@@ -275,6 +300,7 @@ export function PropertiesRail({
-   };
- 
-   const handleUpdateModules = async (moduleIds: string[]): Promise<void> => {
-+    if (!canEditDatesCycles) return;
-     const selectedMods = modules.filter((m) => moduleIds.includes(m.id));
-     updateLocalIssue({
-       module_ids: moduleIds,
-@@ -288,6 +314,7 @@ export function PropertiesRail({
-   };
- 
-   const handleUpdateCycle = async (cycleId: string | null): Promise<void> => {
-+    if (!canEditDatesCycles) return;
-     const foundCycle = cycles.find((c) => c.id === cycleId);
-     updateLocalIssue({
-       cycle_id: cycleId,
-@@ -304,19 +331,28 @@ export function PropertiesRail({
-   };
- 
-   const handleUpdateParent = async (parentKey: string | null): Promise<void> => {
+-    if (!canEditDatesCycles) return;
 -    updateLocalIssue({
--      parent: parentKey ? { key: parentKey, restricted: false } : null,
-+    await runIfAllowed(canEditParentLabels, async () => {
+-      start_date: dates.start_date ?? null,
+-      due_date: dates.due_date ?? null,
+-    });
+-    try {
+-      const updated = await patchIssue(currentIssue.key, dates, currentIssue.etag);
+-      if (updated.etag) {
+-        updateLocalIssue({ etag: updated.etag });
++    await runIfAllowed(canEditDatesCycles, async () => {
 +      updateLocalIssue({
-+        parent: parentKey ? { key: parentKey, restricted: false } : null,
++        start_date: dates.start_date ?? null,
++        due_date: dates.due_date ?? null,
 +      });
-+      await patchIssue(currentIssue.key, { parent: parentKey }, currentIssue.etag);
-     });
--    await patchIssue(currentIssue.key, { parent: parentKey }, currentIssue.etag);
-   };
- 
-   const handleUpdateLabels = async (labelIds: string[]): Promise<void> => {
--    updateLocalIssue({ label_ids: labelIds });
--    await patchIssue(currentIssue.key, { label_ids: labelIds }, currentIssue.etag);
-+    await runIfAllowed(canEditParentLabels, async () => {
-+      updateLocalIssue({ label_ids: labelIds });
-+      await patchIssue(currentIssue.key, { label_ids: labelIds }, currentIssue.etag);
++      try {
++        const updated = await patchIssue(currentIssue.key, dates, currentIssue.etag);
++        if (updated.etag) {
++          updateLocalIssue({ etag: updated.etag });
++        }
++      } catch {
++        // Keep optimistic
+       }
+-    } catch {
+-      // Keep optimistic
+-    }
 +    });
    };
  
-   const handleCreateLabel = async (name: string, colorHex = '#3b82f6'): Promise<ProjectLabel> => {
--    const created = await createProjectLabel(projectKey, { name, color_hex: colorHex });
-+    const created = await runIfAllowed(canEditParentLabels, () =>
-+      createProjectLabel(projectKey, { name, color_hex: colorHex }),
-+    );
-+    if (!created) {
-+      throw new Error('Forbidden: label creation requires edit permission.');
-+    }
-     setLabels((prev) => [...prev, created]);
-     return created;
+   const handleUpdateModules = async (moduleIds: string[]): Promise<void> => {
+-    if (!canEditDatesCycles) return;
+-    const selectedMods = modules.filter((m) => moduleIds.includes(m.id));
+-    updateLocalIssue({
+-      module_ids: moduleIds,
+-      modules: selectedMods.map((m) => ({ id: m.id, name: m.name })),
++    await runIfAllowed(canEditDatesCycles, async () => {
++      const selectedMods = modules.filter((m) => moduleIds.includes(m.id));
++      updateLocalIssue({
++        module_ids: moduleIds,
++        modules: selectedMods.map((m) => ({ id: m.id, name: m.name })),
++      });
++      try {
++        await updateIssueModules(currentIssue.key, moduleIds);
++      } catch {
++        // Keep optimistic
++      }
+     });
+-    try {
+-      await updateIssueModules(currentIssue.key, moduleIds);
+-    } catch {
+-      // Keep optimistic
+-    }
    };
+ 
+   const handleUpdateCycle = async (cycleId: string | null): Promise<void> => {
+-    if (!canEditDatesCycles) return;
+-    const foundCycle = cycles.find((c) => c.id === cycleId);
+-    updateLocalIssue({
+-      cycle_id: cycleId,
+-      cycle: foundCycle ? { id: foundCycle.id, name: foundCycle.name } : null,
+-    });
+-    try {
+-      const updated = await patchIssue(currentIssue.key, { cycle_id: cycleId }, currentIssue.etag);
+-      if (updated.etag) {
+-        updateLocalIssue({ etag: updated.etag });
++    await runIfAllowed(canEditDatesCycles, async () => {
++      const foundCycle = cycles.find((c) => c.id === cycleId);
++      updateLocalIssue({
++        cycle_id: cycleId,
++        cycle: foundCycle ? { id: foundCycle.id, name: foundCycle.name } : null,
++      });
++      try {
++        const updated = await patchIssue(currentIssue.key, { cycle_id: cycleId }, currentIssue.etag);
++        if (updated.etag) {
++          updateLocalIssue({ etag: updated.etag });
++        }
++      } catch {
++        // Keep optimistic
+       }
+-    } catch {
+-      // Keep optimistic
+-    }
++    });
+   };
+ 
+   const handleUpdateParent = async (parentKey: string | null): Promise<void> => {
+@@ -359,36 +467,249 @@ export function PropertiesRail({
+ 
+   return (
+     <aside className="surface__rail" aria-label="Properties">
+-      <StatePriorityRows
+-        issue={currentIssue}
+-        projectStates={effectiveStates}
+-        projectPriorities={priorities}
+-        canEdit={canEditPriority}
+-        canTransition={canTransition}
+-        onStateChange={handleStateChange}
+-        onPriorityChange={handlePriorityChange}
+-      />
+-
+-      <AssigneesRow
+-        issue={currentIssue}
+-        projectKey={projectKey}
+-        canEdit={canEditAssignees}
+-        onAddAssignee={handleAddAssignee}
+-        onRemoveAssignee={handleRemoveAssignee}
+-        fetchSuggestions={fetchAssigneeSuggestions}
+-      />
++      {canTransition && canEditPriority ? (
++        <StatePriorityRows
++          issue={currentIssue}
++          projectStates={effectiveStates}
++          projectPriorities={priorities}
++          canEdit={canEditPriority}
++          canTransition={canTransition}
++          onStateChange={handleStateChange}
++          onPriorityChange={handlePriorityChange}
++        />
++      ) : (
++        <>
++          <div className="prop-row" data-prop="state">
++            {canTransition ? (
++              <label htmlFor="prop-state-select" className="prop-row__label">
++                State
++              </label>
++            ) : (
++              <span id="prop-state-label" className="prop-row__label">
++                State
++              </span>
++            )}
++            <div className="prop-row__value">
++              {showPendingGate && (
++                <GateStatusPill
++                  status="pending"
++                  pendingGate={currentIssue.pending_gate}
++                  issueKey={currentIssue.key}
++                  canCancel={canTransition}
++                  testId="drawer-gate-pending"
++                />
++              )}
++              {showRejectedGate && (
++                <GateStatusPill
++                  status="rejected"
++                  latestVerdict={currentIssue.latest_gate_verdict}
++                  issueKey={currentIssue.key}
++                  testId="drawer-gate-vetoed"
++                />
++              )}
++              {showApprovedGate && (
++                <GateStatusPill
++                  status="approved"
++                  latestVerdict={currentIssue.latest_gate_verdict}
++                  issueKey={currentIssue.key}
++                  testId="drawer-gate-approved"
++                />
++              )}
++              {canTransition ? (
++                <select
++                  id="prop-state-select"
++                  aria-label="State"
++                  className="prop-row__select"
++                  value={currentIssue.state?.id ?? ''}
++                  onChange={(e) => {
++                    void handleStateChange(e.target.value);
++                  }}
++                >
++                  {READONLY_STATE_GROUPS.map((group) => {
++                    const groupStates = selectableStates.filter((s) => s.group === group.key);
++                    if (groupStates.length === 0) return null;
++                    return (
++                      <optgroup key={group.key} label={group.label}>
++                        {groupStates.map((s) => (
++                          <option key={s.id} value={s.id}>
++                            {formatStateLabel(s)}
++                          </option>
++                        ))}
++                      </optgroup>
++                    );
++                  })}
++                </select>
++              ) : (
++                <span
++                  className="properties-rail__readonly-value properties-rail__readonly-value--chip"
++                  aria-labelledby="prop-state-label"
++                  data-testid="prop-state-readonly"
++                >
++                  {stateDisplayText}
++                </span>
++              )}
++            </div>
++          </div>
++
++          <div className="prop-row" data-prop="priority">
++            {canEditPriority ? (
++              <label htmlFor="prop-priority-select" className="prop-row__label">
++                Priority
++              </label>
++            ) : (
++              <span id="prop-priority-label" className="prop-row__label">
++                Priority
++              </span>
++            )}
++            <div className="prop-row__value">
++              {canEditPriority ? (
++                <>
++                  {activePriorityEmojiKind ? (
++                    <EmojiHint
++                      kind={activePriorityEmojiKind}
++                      label={`Priority: ${currentPrioritySlug}`}
++                    />
++                  ) : null}
++                  <select
++                    id="prop-priority-select"
++                    aria-label="Priority"
++                    className="prop-row__select"
++                    value={currentPrioritySlug}
++                    onChange={(e) => {
++                      void handlePriorityChange(e.target.value);
++                    }}
++                  >
++                    {priorities.map((p) => (
++                      <option key={p.slug} value={p.slug}>
++                        {formatPriorityLabel(p.slug, p)}
++                      </option>
++                    ))}
++                  </select>
++                </>
++              ) : (
++                <span
++                  className="properties-rail__readonly-value properties-rail__readonly-value--chip"
++                  aria-labelledby="prop-priority-label"
++                  data-testid="prop-priority-readonly"
++                >
++                  {priorityDisplayText}
++                </span>
++              )}
++            </div>
++          </div>
++        </>
++      )}
++
++      {!canEditAssignees && !hasAssignees ? (
++        <div className="prop-row" data-prop="assignees">
++          <span id="prop-assignees-label" className="prop-row__label">
++            Assignees
++          </span>
++          <div className="prop-row__value">
++            <span
++              className="properties-rail__readonly-value properties-rail__readonly-value--muted"
++              aria-labelledby="prop-assignees-label"
++              data-testid="prop-assignees-readonly"
++            >
++              Unassigned
++            </span>
++          </div>
++        </div>
++      ) : (
++        <AssigneesRow
++          issue={currentIssue}
++          projectKey={projectKey}
++          canEdit={canEditAssignees}
++          onAddAssignee={handleAddAssignee}
++          onRemoveAssignee={handleRemoveAssignee}
++          fetchSuggestions={fetchAssigneeSuggestions}
++        />
++      )}
+ 
+-      <DatesCycleModulesRows
+-        issue={currentIssue}
+-        modulesEnabled={modulesEnabled}
+-        cyclesEnabled={cyclesEnabled}
+-        projectModules={modules}
+-        projectCycles={cycles}
+-        canEdit={canEditDatesCycles}
+-        onUpdateDates={handleUpdateDates}
+-        onUpdateModules={handleUpdateModules}
+-        onUpdateCycle={handleUpdateCycle}
+-      />
++      {canEditDatesCycles ? (
++        <DatesCycleModulesRows
++          issue={currentIssue}
++          modulesEnabled={modulesEnabled}
++          cyclesEnabled={cyclesEnabled}
++          projectModules={modules}
++          projectCycles={cycles}
++          canEdit={canEditDatesCycles}
++          onUpdateDates={handleUpdateDates}
++          onUpdateModules={handleUpdateModules}
++          onUpdateCycle={handleUpdateCycle}
++        />
++      ) : (
++        <>
++          <div className="prop-row" data-prop="start-date">
++            <span id="prop-start-date-label" className="prop-row__label">
++              Start date
++            </span>
++            <div className="prop-row__value">
++              <span
++                className={`properties-rail__readonly-value${startDateValue ? '' : ' properties-rail__readonly-value--muted'}`}
++                aria-labelledby="prop-start-date-label"
++                data-testid="prop-start-date-readonly"
++              >
++                {startDateValue || 'None'}
++              </span>
++            </div>
++          </div>
++
++          <div className="prop-row" data-prop="due-date">
++            <span id="prop-due-date-label" className="prop-row__label">
++              Due date
++            </span>
++            <div className="prop-row__value">
++              <span
++                className={`properties-rail__readonly-value${dueDateValue ? '' : ' properties-rail__readonly-value--muted'}`}
++                aria-labelledby="prop-due-date-label"
++                data-testid="prop-due-date-readonly"
++              >
++                {dueDateValue || 'None'}
++              </span>
++              {isOverdueReadonly ? (
++                <span className="overdue-badge" data-testid="overdue-badge">
++                  Overdue
++                </span>
++              ) : null}
++            </div>
++          </div>
++
++          {modulesEnabled ? (
++            <div className="prop-row" data-prop="modules">
++              <span id="prop-modules-label" className="prop-row__label">
++                Modules
++              </span>
++              <div className="prop-row__value">
++                <span
++                  className={`properties-rail__readonly-value${moduleDisplayText ? '' : ' properties-rail__readonly-value--muted'}`}
++                  aria-labelledby="prop-modules-label"
++                  data-testid="prop-modules-readonly"
++                >
++                  {moduleDisplayText || 'None'}
++                </span>
++              </div>
++            </div>
++          ) : null}
++
++          {cyclesEnabled ? (
++            <div className="prop-row" data-prop="cycle">
++              <span id="prop-cycle-label" className="prop-row__label">
++                Cycle
++              </span>
++              <div className="prop-row__value">
++                <span
++                  className={`properties-rail__readonly-value${cycleDisplayText ? '' : ' properties-rail__readonly-value--muted'}`}
++                  aria-labelledby="prop-cycle-label"
++                  data-testid="prop-cycle-readonly"
++                >
++                  {cycleDisplayText || 'None'}
++                </span>
++              </div>
++            </div>
++          ) : null}
++        </>
++      )}
+ 
+       <ParentLabelsRows
+         issue={currentIssue}

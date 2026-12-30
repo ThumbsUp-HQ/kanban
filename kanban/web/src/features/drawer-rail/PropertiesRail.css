@@ -155,6 +155,35 @@
   cursor: not-allowed;
 }
 
+.properties-rail__readonly-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm, 13px);
+  color: var(--fg-primary);
+  background: transparent;
+  border: none;
+  padding: 2px 0;
+  line-height: 1.4;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+  cursor: default;
+}
+
+.properties-rail__readonly-value--chip {
+  padding: 2px 8px;
+  border-radius: var(--radius-sm, 4px);
+  background-color: var(--bg-surface-raised, #1e293b);
+  border: 1px solid var(--border-subtle, #334155);
+  font-size: var(--text-xs, 12px);
+  font-weight: var(--font-medium, 500);
+}
+
+.properties-rail__readonly-value--muted {
+  color: var(--fg-muted);
+}
+
 .prop-row__alert {
   font-size: var(--text-xs, 11px);
   color: var(--danger-fg);

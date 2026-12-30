@@ -28,10 +28,69 @@ import { CreatedByRow } from './CreatedByRow';
 import { DatesCycleModulesRows } from './DatesCycleModulesRows';
 import { ParentLabelsRows } from './ParentLabelsRows';
 import { CustomFieldsRailSection } from '../custom-fields/CustomFieldsRailSection';
+import { EmojiHint } from '../../components/emoji/EmojiHint';
+import type { EmojiKey } from '../../components/emoji/emojiRegistry';
+import { GateStatusPill } from '../gates/GateStatusPill';
 import { canModifyIssueField, hasIssuePermission } from '../drawer/permissions';
 import { useProjectRouteContext } from '../../app/ProjectRouteContext';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import './PropertiesRail.css';
+
+const READONLY_DEFAULT_STATES: ProjectWorkflowState[] = [
+  { id: 'state-backlog', name: 'Backlog', group: 'backlog' },
+  { id: 'state-todo', name: 'Todo', group: 'unstarted' },
+  { id: 'state-in-progress', name: 'In Progress', group: 'started' },
+  { id: 'state-in-review', name: 'In Review', group: 'started' },
+  { id: 'state-done', name: 'Done', group: 'completed' },
+  { id: 'state-canceled', name: 'Canceled', group: 'cancelled' },
+];
+
+const READONLY_STATE_GROUPS: { key: ProjectWorkflowState['group']; label: string }[] = [
+  { key: 'backlog', label: 'Backlog' },
+  { key: 'unstarted', label: 'Unstarted' },
+  { key: 'started', label: 'Started' },
+  { key: 'completed', label: 'Completed' },
+  { key: 'cancelled', label: 'Cancelled' },
+];
+
+const PRIORITY_EMOJI_KIND: Record<string, EmojiKey> = {
+  urgent: 'priorityUrgent',
+  high: 'priorityHigh',
+  medium: 'priorityMedium',
+  low: 'priorityLow',
+};
+
+function formatStateLabel(
+  state?: { id?: string | undefined; name: string; emoji?: string | null | undefined } | null,
+): string {
+  if (!state?.name) return 'Unset';
+  const emoji = state.emoji?.trim();
+  return emoji ? `${emoji} ${state.name}` : state.name;
+}
+
+function formatPriorityLabel(
+  slug: string,
+  priority?: { emoji?: string; icon?: string; label?: string; name?: string } | null,
+): string {
+  if (!priority) return 'None';
+  const icon = priority.emoji ?? priority.icon ?? '';
+  const name = priority.label ?? priority.name ?? slug;
+  return `${icon} ${name}`.trim();
+}
+
+function formatModuleLabel(mod?: { name: string; emoji?: string | null }): string {
+  return mod ? `${mod.emoji ?? '🧩'} ${mod.name}` : '';
+}
+
+function formatCycleLabel(cycle?: ProjectCycle | null): string {
+  if (!cycle) return '';
+  const status = cycle.status ? ` [${cycle.status}]` : '';
+  const count =
+    cycle.issue_count !== undefined
+      ? ` (${String(cycle.completed_count ?? 0)}/${String(cycle.issue_count)})`
+      : '';
+  return `${cycle.name}${status}${count}`;
+}
 
 export function runIfAllowed<T>(
   allowed: boolean,
@@ -211,44 +270,90 @@ export function PropertiesRail({
 
   const effectiveStates =
     workflowStates.length > 0 ? workflowStates : metadata?.states;
+  const selectableStates =
+    effectiveStates && effectiveStates.length > 0 ? effectiveStates : READONLY_DEFAULT_STATES;
+  const currentStateObj =
+    selectableStates.find((s) => s.id === currentIssue.state?.id) ??
+    selectableStates.find((s) => s.name === currentIssue.state?.name);
+  const stateDisplayText = formatStateLabel(currentStateObj ?? currentIssue.state);
+  const currentPrioritySlug = currentIssue.priority?.slug ?? 'none';
+  const currentPriorityObj = priorities.find((p) => p.slug === currentPrioritySlug);
+  const priorityDisplayText = formatPriorityLabel(
+    currentPrioritySlug,
+    currentPriorityObj ?? currentIssue.priority,
+  );
+  const activePriorityEmojiKind = PRIORITY_EMOJI_KIND[currentPrioritySlug.toLowerCase()];
+  const gateStatusField = (currentIssue as { gate_status?: string | null }).gate_status;
+  const showPendingGate = Boolean(currentIssue.pending_gate) || gateStatusField === 'pending';
+  const showRejectedGate =
+    !showPendingGate &&
+    (currentIssue.latest_gate_verdict?.decision === 'reject' ||
+      gateStatusField === 'rejected' ||
+      gateStatusField === 'vetoed');
+  const showApprovedGate =
+    !showPendingGate &&
+    (currentIssue.latest_gate_verdict?.decision === 'approve' ||
+      gateStatusField === 'approved');
+  const startDateValue = currentIssue.start_date ?? '';
+  const dueDateValue = currentIssue.due_date ?? '';
+  const stateGroup = currentIssue.state?.group ?? '';
+  const isStateResolved = stateGroup === 'completed' || stateGroup === 'cancelled';
+  const nowDate = new Date();
+  const todayStr = `${String(nowDate.getFullYear())}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`;
+  const isOverdueReadonly = Boolean(dueDateValue && dueDateValue < todayStr && !isStateResolved);
+  const rawModuleIds =
+    currentIssue.module_ids ??
+    currentIssue.modules?.map((m) => m.id) ??
+    (typeof currentIssue.module_id === 'string' && currentIssue.module_id
+      ? [currentIssue.module_id]
+      : []);
+  const matchedModule = modules.find((m) => rawModuleIds.includes(m.id)) ?? currentIssue.modules?.[0];
+  const moduleDisplayText = formatModuleLabel(matchedModule);
+  const rawCycleId = currentIssue.cycle_id ?? currentIssue.cycle?.id ?? '';
+  const matchedCycle =
+    cycles.find((c) => c.id === rawCycleId || c.name === rawCycleId) ?? currentIssue.cycle;
+  const cycleDisplayText = formatCycleLabel(matchedCycle);
+  const hasAssignees = Array.isArray(currentIssue.assignees) && currentIssue.assignees.length > 0;
 
   const handleStateChange = async (stateId: string): Promise<void> => {
-    if (!canTransition) return;
-    const selectedState = effectiveStates?.find((s) => s.id === stateId);
-    updateLocalIssue({
-      state: selectedState
-        ? {
-            id: selectedState.id,
-            name: selectedState.name,
-            group: selectedState.group,
-            emoji: selectedState.emoji ?? null,
-            color_hex: selectedState.color_hex ?? null,
-          }
-        : { id: stateId, name: stateId, group: 'started' },
+    await runIfAllowed(canTransition, async () => {
+      const selectedState = effectiveStates?.find((s) => s.id === stateId);
+      updateLocalIssue({
+        state: selectedState
+          ? {
+              id: selectedState.id,
+              name: selectedState.name,
+              group: selectedState.group,
+              emoji: selectedState.emoji ?? null,
+              color_hex: selectedState.color_hex ?? null,
+            }
+          : { id: stateId, name: stateId, group: 'started' },
+      });
+      try {
+        await patchIssue(currentIssue.key, { state_id: stateId }, currentIssue.etag);
+      } catch {
+        // Keep optimistic
+      }
     });
-    try {
-      await patchIssue(currentIssue.key, { state_id: stateId }, currentIssue.etag);
-    } catch {
-      // Keep optimistic
-    }
   };
 
   const handlePriorityChange = async (prioritySlug: string): Promise<void> => {
-    if (!canEditPriority) return;
-    const found = priorities.find((p) => p.slug === prioritySlug);
-    updateLocalIssue({
-      priority: {
-        slug: prioritySlug,
-        label: found?.label ?? found?.name ?? prioritySlug,
-        emoji: found?.emoji ?? found?.icon ?? '',
-        sort_order: found?.sort_order ?? 1,
-      },
+    await runIfAllowed(canEditPriority, async () => {
+      const found = priorities.find((p) => p.slug === prioritySlug);
+      updateLocalIssue({
+        priority: {
+          slug: prioritySlug,
+          label: found?.label ?? found?.name ?? prioritySlug,
+          emoji: found?.emoji ?? found?.icon ?? '',
+          sort_order: found?.sort_order ?? 1,
+        },
+      });
+      try {
+        await patchIssue(currentIssue.key, { priority: prioritySlug }, currentIssue.etag);
+      } catch {
+        // Keep optimistic
+      }
     });
-    try {
-      await patchIssue(currentIssue.key, { priority: prioritySlug }, currentIssue.etag);
-    } catch {
-      // Keep optimistic
-    }
   };
 
   const handleAddAssignee = async (payload: { principal?: string; free_text?: string }): Promise<void> => {
@@ -284,50 +389,53 @@ export function PropertiesRail({
     start_date?: string | null | undefined;
     due_date?: string | null | undefined;
   }): Promise<void> => {
-    if (!canEditDatesCycles) return;
-    updateLocalIssue({
-      start_date: dates.start_date ?? null,
-      due_date: dates.due_date ?? null,
-    });
-    try {
-      const updated = await patchIssue(currentIssue.key, dates, currentIssue.etag);
-      if (updated.etag) {
-        updateLocalIssue({ etag: updated.etag });
+    await runIfAllowed(canEditDatesCycles, async () => {
+      updateLocalIssue({
+        start_date: dates.start_date ?? null,
+        due_date: dates.due_date ?? null,
+      });
+      try {
+        const updated = await patchIssue(currentIssue.key, dates, currentIssue.etag);
+        if (updated.etag) {
+          updateLocalIssue({ etag: updated.etag });
+        }
+      } catch {
+        // Keep optimistic
       }
-    } catch {
-      // Keep optimistic
-    }
+    });
   };
 
   const handleUpdateModules = async (moduleIds: string[]): Promise<void> => {
-    if (!canEditDatesCycles) return;
-    const selectedMods = modules.filter((m) => moduleIds.includes(m.id));
-    updateLocalIssue({
-      module_ids: moduleIds,
-      modules: selectedMods.map((m) => ({ id: m.id, name: m.name })),
+    await runIfAllowed(canEditDatesCycles, async () => {
+      const selectedMods = modules.filter((m) => moduleIds.includes(m.id));
+      updateLocalIssue({
+        module_ids: moduleIds,
+        modules: selectedMods.map((m) => ({ id: m.id, name: m.name })),
+      });
+      try {
+        await updateIssueModules(currentIssue.key, moduleIds);
+      } catch {
+        // Keep optimistic
+      }
     });
-    try {
-      await updateIssueModules(currentIssue.key, moduleIds);
-    } catch {
-      // Keep optimistic
-    }
   };
 
   const handleUpdateCycle = async (cycleId: string | null): Promise<void> => {
-    if (!canEditDatesCycles) return;
-    const foundCycle = cycles.find((c) => c.id === cycleId);
-    updateLocalIssue({
-      cycle_id: cycleId,
-      cycle: foundCycle ? { id: foundCycle.id, name: foundCycle.name } : null,
-    });
-    try {
-      const updated = await patchIssue(currentIssue.key, { cycle_id: cycleId }, currentIssue.etag);
-      if (updated.etag) {
-        updateLocalIssue({ etag: updated.etag });
+    await runIfAllowed(canEditDatesCycles, async () => {
+      const foundCycle = cycles.find((c) => c.id === cycleId);
+      updateLocalIssue({
+        cycle_id: cycleId,
+        cycle: foundCycle ? { id: foundCycle.id, name: foundCycle.name } : null,
+      });
+      try {
+        const updated = await patchIssue(currentIssue.key, { cycle_id: cycleId }, currentIssue.etag);
+        if (updated.etag) {
+          updateLocalIssue({ etag: updated.etag });
+        }
+      } catch {
+        // Keep optimistic
       }
-    } catch {
-      // Keep optimistic
-    }
+    });
   };
 
   const handleUpdateParent = async (parentKey: string | null): Promise<void> => {
@@ -359,36 +467,249 @@ export function PropertiesRail({
 
   return (
     <aside className="surface__rail" aria-label="Properties">
-      <StatePriorityRows
-        issue={currentIssue}
-        projectStates={effectiveStates}
-        projectPriorities={priorities}
-        canEdit={canEditPriority}
-        canTransition={canTransition}
-        onStateChange={handleStateChange}
-        onPriorityChange={handlePriorityChange}
-      />
+      {canTransition && canEditPriority ? (
+        <StatePriorityRows
+          issue={currentIssue}
+          projectStates={effectiveStates}
+          projectPriorities={priorities}
+          canEdit={canEditPriority}
+          canTransition={canTransition}
+          onStateChange={handleStateChange}
+          onPriorityChange={handlePriorityChange}
+        />
+      ) : (
+        <>
+          <div className="prop-row" data-prop="state">
+            {canTransition ? (
+              <label htmlFor="prop-state-select" className="prop-row__label">
+                State
+              </label>
+            ) : (
+              <span id="prop-state-label" className="prop-row__label">
+                State
+              </span>
+            )}
+            <div className="prop-row__value">
+              {showPendingGate && (
+                <GateStatusPill
+                  status="pending"
+                  pendingGate={currentIssue.pending_gate}
+                  issueKey={currentIssue.key}
+                  canCancel={canTransition}
+                  testId="drawer-gate-pending"
+                />
+              )}
+              {showRejectedGate && (
+                <GateStatusPill
+                  status="rejected"
+                  latestVerdict={currentIssue.latest_gate_verdict}
+                  issueKey={currentIssue.key}
+                  testId="drawer-gate-vetoed"
+                />
+              )}
+              {showApprovedGate && (
+                <GateStatusPill
+                  status="approved"
+                  latestVerdict={currentIssue.latest_gate_verdict}
+                  issueKey={currentIssue.key}
+                  testId="drawer-gate-approved"
+                />
+              )}
+              {canTransition ? (
+                <select
+                  id="prop-state-select"
+                  aria-label="State"
+                  className="prop-row__select"
+                  value={currentIssue.state?.id ?? ''}
+                  onChange={(e) => {
+                    void handleStateChange(e.target.value);
+                  }}
+                >
+                  {READONLY_STATE_GROUPS.map((group) => {
+                    const groupStates = selectableStates.filter((s) => s.group === group.key);
+                    if (groupStates.length === 0) return null;
+                    return (
+                      <optgroup key={group.key} label={group.label}>
+                        {groupStates.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {formatStateLabel(s)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    );
+                  })}
+                </select>
+              ) : (
+                <span
+                  className="properties-rail__readonly-value properties-rail__readonly-value--chip"
+                  aria-labelledby="prop-state-label"
+                  data-testid="prop-state-readonly"
+                >
+                  {stateDisplayText}
+                </span>
+              )}
+            </div>
+          </div>
 
-      <AssigneesRow
-        issue={currentIssue}
-        projectKey={projectKey}
-        canEdit={canEditAssignees}
-        onAddAssignee={handleAddAssignee}
-        onRemoveAssignee={handleRemoveAssignee}
-        fetchSuggestions={fetchAssigneeSuggestions}
-      />
+          <div className="prop-row" data-prop="priority">
+            {canEditPriority ? (
+              <label htmlFor="prop-priority-select" className="prop-row__label">
+                Priority
+              </label>
+            ) : (
+              <span id="prop-priority-label" className="prop-row__label">
+                Priority
+              </span>
+            )}
+            <div className="prop-row__value">
+              {canEditPriority ? (
+                <>
+                  {activePriorityEmojiKind ? (
+                    <EmojiHint
+                      kind={activePriorityEmojiKind}
+                      label={`Priority: ${currentPrioritySlug}`}
+                    />
+                  ) : null}
+                  <select
+                    id="prop-priority-select"
+                    aria-label="Priority"
+                    className="prop-row__select"
+                    value={currentPrioritySlug}
+                    onChange={(e) => {
+                      void handlePriorityChange(e.target.value);
+                    }}
+                  >
+                    {priorities.map((p) => (
+                      <option key={p.slug} value={p.slug}>
+                        {formatPriorityLabel(p.slug, p)}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : (
+                <span
+                  className="properties-rail__readonly-value properties-rail__readonly-value--chip"
+                  aria-labelledby="prop-priority-label"
+                  data-testid="prop-priority-readonly"
+                >
+                  {priorityDisplayText}
+                </span>
+              )}
+            </div>
+          </div>
+        </>
+      )}
 
-      <DatesCycleModulesRows
-        issue={currentIssue}
-        modulesEnabled={modulesEnabled}
-        cyclesEnabled={cyclesEnabled}
-        projectModules={modules}
-        projectCycles={cycles}
-        canEdit={canEditDatesCycles}
-        onUpdateDates={handleUpdateDates}
-        onUpdateModules={handleUpdateModules}
-        onUpdateCycle={handleUpdateCycle}
-      />
+      {!canEditAssignees && !hasAssignees ? (
+        <div className="prop-row" data-prop="assignees">
+          <span id="prop-assignees-label" className="prop-row__label">
+            Assignees
+          </span>
+          <div className="prop-row__value">
+            <span
+              className="properties-rail__readonly-value properties-rail__readonly-value--muted"
+              aria-labelledby="prop-assignees-label"
+              data-testid="prop-assignees-readonly"
+            >
+              Unassigned
+            </span>
+          </div>
+        </div>
+      ) : (
+        <AssigneesRow
+          issue={currentIssue}
+          projectKey={projectKey}
+          canEdit={canEditAssignees}
+          onAddAssignee={handleAddAssignee}
+          onRemoveAssignee={handleRemoveAssignee}
+          fetchSuggestions={fetchAssigneeSuggestions}
+        />
+      )}
+
+      {canEditDatesCycles ? (
+        <DatesCycleModulesRows
+          issue={currentIssue}
+          modulesEnabled={modulesEnabled}
+          cyclesEnabled={cyclesEnabled}
+          projectModules={modules}
+          projectCycles={cycles}
+          canEdit={canEditDatesCycles}
+          onUpdateDates={handleUpdateDates}
+          onUpdateModules={handleUpdateModules}
+          onUpdateCycle={handleUpdateCycle}
+        />
+      ) : (
+        <>
+          <div className="prop-row" data-prop="start-date">
+            <span id="prop-start-date-label" className="prop-row__label">
+              Start date
+            </span>
+            <div className="prop-row__value">
+              <span
+                className={`properties-rail__readonly-value${startDateValue ? '' : ' properties-rail__readonly-value--muted'}`}
+                aria-labelledby="prop-start-date-label"
+                data-testid="prop-start-date-readonly"
+              >
+                {startDateValue || 'None'}
+              </span>
+            </div>
+          </div>
+
+          <div className="prop-row" data-prop="due-date">
+            <span id="prop-due-date-label" className="prop-row__label">
+              Due date
+            </span>
+            <div className="prop-row__value">
+              <span
+                className={`properties-rail__readonly-value${dueDateValue ? '' : ' properties-rail__readonly-value--muted'}`}
+                aria-labelledby="prop-due-date-label"
+                data-testid="prop-due-date-readonly"
+              >
+                {dueDateValue || 'None'}
+              </span>
+              {isOverdueReadonly ? (
+                <span className="overdue-badge" data-testid="overdue-badge">
+                  Overdue
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          {modulesEnabled ? (
+            <div className="prop-row" data-prop="modules">
+              <span id="prop-modules-label" className="prop-row__label">
+                Modules
+              </span>
+              <div className="prop-row__value">
+                <span
+                  className={`properties-rail__readonly-value${moduleDisplayText ? '' : ' properties-rail__readonly-value--muted'}`}
+                  aria-labelledby="prop-modules-label"
+                  data-testid="prop-modules-readonly"
+                >
+                  {moduleDisplayText || 'None'}
+                </span>
+              </div>
+            </div>
+          ) : null}
+
+          {cyclesEnabled ? (
+            <div className="prop-row" data-prop="cycle">
+              <span id="prop-cycle-label" className="prop-row__label">
+                Cycle
+              </span>
+              <div className="prop-row__value">
+                <span
+                  className={`properties-rail__readonly-value${cycleDisplayText ? '' : ' properties-rail__readonly-value--muted'}`}
+                  aria-labelledby="prop-cycle-label"
+                  data-testid="prop-cycle-readonly"
+                >
+                  {cycleDisplayText || 'None'}
+                </span>
+              </div>
+            </div>
+          ) : null}
+        </>
+      )}
 
       <ParentLabelsRows
         issue={currentIssue}
