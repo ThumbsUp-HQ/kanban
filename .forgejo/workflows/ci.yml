@@ -473,19 +473,17 @@ jobs:
             git show "${PR_BASE_SHA}:scripts/ci/run_and_log.sh" > "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"
             chmod 0755 "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"
             git show "${PR_BASE_SHA}:scripts/ci/secret_scan_gate.py" > "${TRUSTED_DIR}/scripts/ci/secret_scan_gate.py"
-            BASELINE_ARGS=()
-            if git cat-file -e "${PR_BASE_SHA}:.secret-scan-baseline.json" 2>/dev/null; then
-              git show "${PR_BASE_SHA}:.secret-scan-baseline.json" > "${TRUSTED_DIR}/.secret-scan-baseline.json"
-              BASELINE_ARGS=(--baseline "${TRUSTED_DIR}/.secret-scan-baseline.json")
-            fi
+            git show "${PR_BASE_SHA}:.secret-scan-baseline.json" > "${TRUSTED_DIR}/.secret-scan-baseline.json"
             "${TRUSTED_DIR}/scripts/ci/run_and_log.sh" secret-history-gate -- \
               python3 -I -B "${TRUSTED_DIR}/scripts/ci/secret_scan_gate.py" \
                 --full-history \
                 --repo "${PWD}" \
-                ${BASELINE_ARGS[@]+"${BASELINE_ARGS[@]}"}
+                --baseline "${TRUSTED_DIR}/.secret-scan-baseline.json"
           else
             scripts/ci/run_and_log.sh secret-history-gate -- \
-              python3 scripts/ci/secret_scan_gate.py --full-history
+              python3 -I -B scripts/ci/secret_scan_gate.py \
+                --full-history \
+                --baseline "${PWD}/.secret-scan-baseline.json"
           fi
 
       - name: Upload logs to Dash
