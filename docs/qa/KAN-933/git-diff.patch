@@ -1,0 +1,1385 @@
+diff --git a/kanban/web/src/features/timeline/TimelineSvgOverlay.test.tsx b/kanban/web/src/features/timeline/TimelineSvgOverlay.test.tsx
+index 69d4189b2..cbcb6bc19 100644
+--- a/kanban/web/src/features/timeline/TimelineSvgOverlay.test.tsx
++++ b/kanban/web/src/features/timeline/TimelineSvgOverlay.test.tsx
+@@ -67,4 +67,31 @@ describe('TimelineSvgOverlay', () => {
+     );
+     expect(c2.querySelector('svg')).toBeNull();
+   });
++
++  it('sets source/target data attributes, marker-end, and zero inline style attributes (KAN-933)', () => {
++    const { container } = render(
++      <TimelineSvgOverlay
++        arrows={[
++          {
++            sourceKey: 'KAN-2',
++            targetKey: 'KAN-5',
++            d: 'M 144 23 C 198 23, 198 69, 252 69',
++            isConflict: false,
++            isBrokenLink: false,
++            isRestricted: false,
++          },
++        ]}
++        totalWidth={1008}
++        totalHeight={400}
++        visible={true}
++      />
++    );
++
++    const svg = container.querySelector('svg');
++    expect(svg?.getAttribute('style')).toBeNull();
++    const path = container.querySelector('path[data-source-key="KAN-2"][data-target-key="KAN-5"]');
++    expect(path).not.toBeNull();
++    expect(path?.getAttribute('marker-end')).toBe('url(#timeline-arrowhead)');
++    expect(path?.getAttribute('style')).toBeNull();
++  });
+ });
+diff --git a/kanban/web/src/features/timeline/TimelineView.test.tsx b/kanban/web/src/features/timeline/TimelineView.test.tsx
+index 34b824b54..29b55094a 100644
+--- a/kanban/web/src/features/timeline/TimelineView.test.tsx
++++ b/kanban/web/src/features/timeline/TimelineView.test.tsx
+@@ -1,3 +1,5 @@
++import { readFileSync } from 'node:fs';
++import { resolve } from 'node:path';
+ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+ import { render, screen, fireEvent, act } from '@testing-library/react';
+ import React from 'react';
+@@ -599,6 +601,7 @@ describe('TimelineView', () => {
+         issues={gateIssues}
+         projectKey="KAN"
+         initialZoom="day"
++        initialStartDate="2026-11-01"
+         today="2026-11-12"
+         links={[
+           {
+@@ -1087,4 +1090,511 @@ describe('TimelineView', () => {
+       fireEvent.pointerUp(window, { clientX: 100 });
+     }
+   });
++
++  describe('KAN-933: header track extension, clipped bar labels, BLOCKS links, and mobile CSS', () => {
++    it('renders SVG BLOCKS connector path for explicit links prop and deduplicates duplicate edges', () => {
++      const pairIssues: TimelineIssueItem[] = [
++        {
++          id: 'i-2',
++          key: 'KAN-2',
++          summary: 'Upstream blocker',
++          state: { id: 's1', name: 'In Progress', group: 'started' },
++          priority: { slug: 'high', label: 'High' },
++          start_date: '2026-11-02',
++          due_date: '2026-11-05',
++        },
++        {
++          id: 'i-5',
++          key: 'KAN-5',
++          summary: 'Downstream blocked item',
++          state: { id: 's1', name: 'Todo', group: 'unstarted' },
++          priority: { slug: 'medium', label: 'Medium' },
++          start_date: '2026-11-08',
++          due_date: '2026-11-12',
++        },
++      ];
++
++      const { container } = render(
++        <TimelineView
++          issues={pairIssues}
++          projectKey="KAN"
++          initialZoom="week"
++          initialStartDate="2026-11-01"
++          today="2026-11-04"
++          links={[
++            {
++              source_key: 'KAN-2',
++              target_key: 'KAN-5',
++              link_type: 'BLOCKS',
++            },
++            {
++              source_key: 'KAN-2',
++              target_key: 'KAN-5',
++              link_type: 'BLOCKS',
++            },
++          ]}
++        />
++      );
++
++      const path = container.querySelector(
++        '.timeline-svg-overlay path[data-source-key="KAN-2"][data-target-key="KAN-5"]'
++      );
++      expect(path).not.toBeNull();
++      expect(container.querySelectorAll('.timeline-svg-overlay path.gantt-arrow').length).toBe(1);
++      expect(screen.queryByTestId('timeline-no-blocks-hint')).toBeNull();
++
++      // Unchecking hides SVG overlay without showing empty hint
++      fireEvent.click(screen.getByRole('checkbox', { name: 'Show BLOCKS arrows' }));
++      expect(container.querySelector('.timeline-svg-overlay')).toBeNull();
++      expect(screen.queryByTestId('timeline-no-blocks-hint')).toBeNull();
++    });
++
++    it('shows explicit hint when zero BLOCKS links exist in range or only restricted links exist', () => {
++      const noLinkIssues: TimelineIssueItem[] = [
++        {
++          id: 'i-a',
++          key: 'KAN-10',
++          summary: 'Standalone item',
++          state: { id: 's1', name: 'Todo', group: 'unstarted' },
++          priority: { slug: 'low', label: 'Low' },
++          start_date: '2026-11-02',
++          due_date: '2026-11-05',
++        },
++      ];
++
++      const { rerender, container } = render(
++        <TimelineView
++          issues={noLinkIssues}
++          projectKey="KAN"
++          initialZoom="week"
++          initialStartDate="2026-11-01"
++          today="2026-11-04"
++          links={[]}
++        />
++      );
++
++      const hint = screen.getByTestId('timeline-no-blocks-hint');
++      expect(hint.textContent).toBe('No BLOCKS links in range');
++      expect(container.querySelector('.timeline-svg-overlay')).toBeNull();
++
++      // Restricted link with FLAGGED_INVALID and empty source_key leaks zero metadata
++      rerender(
++        <TimelineView
++          issues={noLinkIssues}
++          projectKey="KAN"
++          initialZoom="week"
++          initialStartDate="2026-11-01"
++          today="2026-11-04"
++          links={[
++            {
++              source_key: '',
++              target_key: 'KAN-10',
++              link_type: 'BLOCKS',
++              link_state: 'FLAGGED_INVALID',
++              restricted: true,
++            },
++          ]}
++        />
++      );
++
++      expect(screen.getByTestId('timeline-no-blocks-hint').textContent).toBe('No BLOCKS links in range');
++      expect(container.querySelector('.timeline-svg-overlay')).toBeNull();
++    });
++
++    it('extends day headers and range heading when an issue due_date exceeds default 14-day window', () => {
++      const longIssues: TimelineIssueItem[] = [
++        {
++          id: 'i-long',
++          key: 'KAN-20',
++          summary: 'Extended milestone task',
++          state: { id: 's1', name: 'In Progress', group: 'started' },
++          priority: { slug: 'high', label: 'High' },
++          start_date: '2026-11-02',
++          due_date: '2026-11-28',
++        },
++      ];
++
++      const { container } = render(
++        <TimelineView
++          issues={longIssues}
++          projectKey="KAN"
++          initialZoom="week"
++          initialStartDate="2026-11-01"
++          today="2026-11-04"
++        />
++      );
++
++      // 2026-11-01 through 2026-11-28 = 28 inclusive day cells
++      const headerCells = container.querySelectorAll('.timeline-scale-cell');
++      expect(headerCells.length).toBe(28);
++      expect(headerCells[27]?.getAttribute('data-date')).toBe('2026-11-28');
++      expect(container.querySelector('.timeline-range-heading')?.textContent).toBe(
++        '2026-11-01 - 2026-11-28'
++      );
++
++      const canvas = container.querySelector<HTMLElement>('.timeline-right-canvas');
++      expect(canvas?.style.width).toBe(`${String(28 * 36)}px`);
++    });
++
++    it('extends day headers to fill wide container width via ResizeObserver', () => {
++      const roHolder: { cb: (() => void) | null } = { cb: null };
++      const disconnectSpy = vi.fn();
++      const observeSpy = vi.fn();
++      const originalRO = globalThis.ResizeObserver;
++      const originalClientWidth = Object.getOwnPropertyDescriptor(
++        HTMLElement.prototype,
++        'clientWidth'
++      );
++
++      class MockResizeObserver {
++        constructor(cb: ResizeObserverCallback) {
++          roHolder.cb = () => {
++            cb([], this);
++          };
++        }
++        observe = observeSpy;
++        unobserve = vi.fn();
++        disconnect = disconnectSpy;
++      }
++
++      globalThis.ResizeObserver = MockResizeObserver;
++      Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
++        configurable: true,
++        get() {
++          if ((this as HTMLElement).classList.contains('timeline-right-canvas-wrapper')) {
++            return 1080; // 30 days at 36px/day
++          }
++          return 0;
++        },
++      });
++
++      try {
++        const { container, unmount } = render(
++          <TimelineView
++            issues={[]}
++            projectKey="KAN"
++            initialZoom="week"
++            initialStartDate="2026-11-01"
++            today="2026-11-04"
++          />
++        );
++
++        expect(observeSpy).toHaveBeenCalled();
++        expect(container.querySelectorAll('.timeline-scale-cell').length).toBe(30);
++
++        expect(roHolder.cb).not.toBeNull();
++        act(() => {
++          roHolder.cb?.();
++        });
++        unmount();
++        expect(disconnectSpy).toHaveBeenCalled();
++      } finally {
++        globalThis.ResizeObserver = originalRO;
++        if (originalClientWidth) {
++          Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth);
++        }
++      }
++    });
++
++    it('clamps bar geometry to x=0 with visible continuation marker when bar starts before timelineStartDate and skips off-window bars', () => {
++      const clippedIssues: TimelineIssueItem[] = [
++        {
++          id: 'i-clip',
++          key: 'KAN-1',
++          summary: 'Started last week',
++          state: { id: 's1', name: 'In Progress', group: 'started' },
++          priority: { slug: 'high', label: 'High' },
++          start_date: '2026-10-29', // 3 days before 2026-11-01 -> -108px at week zoom
++          due_date: '2026-11-06',   // 9 inclusive days -> 324px wide -> 216px visible
++        },
++        {
++          id: 'i-target',
++          key: 'KAN-3',
++          summary: 'Follow-up after clamped bar',
++          state: { id: 's1', name: 'Todo', group: 'unstarted' },
++          priority: { slug: 'medium', label: 'Medium' },
++          start_date: '2026-11-08',
++          due_date: '2026-11-11',
++        },
++        {
++          id: 'i-past',
++          key: 'KAN-0',
++          summary: 'Entirely before window',
++          state: { id: 's2', name: 'Done', group: 'completed' },
++          priority: { slug: 'low', label: 'Low' },
++          start_date: '2026-10-10',
++          due_date: '2026-10-15',
++        },
++      ];
++
++      const { container } = render(
++        <TimelineView
++          issues={clippedIssues}
++          projectKey="KAN"
++          initialZoom="week"
++          initialStartDate="2026-11-01"
++          today="2026-11-04"
++          links={[
++            { source_key: 'KAN-3', target_key: 'KAN-1', link_type: 'BLOCKED_BY' },
++            { source_key: 'KAN-0', target_key: 'KAN-3', link_type: 'BLOCKS' },
++          ]}
++        />
++      );
++
++      const bar1 = screen.getByTestId('timeline-bar-KAN-1');
++      expect(bar1.getAttribute('data-clamped-left')).toBe('true');
++      expect(bar1.classList.contains('timeline-bar--clamped-left')).toBe(true);
++      expect(bar1.style.transform).toBe('translate3d(0px, 0, 0)');
++      expect(bar1.style.width).toBe('216px');
++      expect(bar1.getAttribute('aria-label')).toContain('continues from before 2026-11-01');
++      expect(screen.getByTestId('timeline-bar-clamped-KAN-1').textContent).toBe('<');
++      expect(screen.queryByTestId('handle-left-KAN-1')).toBeNull();
++      expect(screen.getByTestId('handle-right-KAN-1')).toBeDefined();
++      // Strict CSP: zero JSX inline style attribute on continuation marker
++      expect(screen.getByTestId('timeline-bar-clamped-KAN-1').getAttribute('style')).toBeNull();
++
++      // Bar completely off-screen left is NOT rendered and gets no arrow
++      expect(screen.queryByTestId('timeline-bar-KAN-0')).toBeNull();
++      expect(
++        container.querySelector('path[data-source-key="KAN-0"][data-target-key="KAN-3"]')
++      ).toBeNull();
++      // Inverted BLOCKED_BY (KAN-3 blocked by KAN-1) renders arrow KAN-1 -> KAN-3
++      expect(
++        container.querySelector('path[data-source-key="KAN-1"][data-target-key="KAN-3"]')
++      ).not.toBeNull();
++    });
++
++    it('replaces dead .timeline-right-pane selector with .timeline-right-canvas-wrapper and ensures min-width: 100%', () => {
++      const css = readFileSync(resolve(__dirname, 'calendarTimeline.css'), 'utf-8');
++      expect(css).not.toContain('.timeline-right-pane');
++
++      const mobileBlockMatch = /@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?\n\}/s.exec(css);
++      expect(mobileBlockMatch).not.toBeNull();
++      expect(mobileBlockMatch?.[0]).toContain('.timeline-right-canvas-wrapper');
++      expect(mobileBlockMatch?.[0]).toContain('overflow-x: auto;');
++
++      const canvasBlock = /\.timeline-right-canvas\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(canvasBlock).toContain('min-width: 100%;');
++
++      const headerBlock = /\.timeline-scale-header\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(headerBlock).toContain('min-width: 100%;');
++
++      const trackRowBlock = /\.timeline-track-row\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(trackRowBlock).toContain('background: transparent;');
++    });
++
++    it('covers single-day range bar, milestone arrow, resize fallback, scrollLeft fallback, and issue.links BLOCKED_BY target clamping', async () => {
++      const mockFetch = vi.fn().mockResolvedValue({
++        ok: true,
++        status: 200,
++        json: () => Promise.resolve({ id: 'i-unsched', key: 'KAN-UN' }),
++      });
++      globalThis.fetch = mockFetch;
++
++      const branchIssues: TimelineIssueItem[] = [
++        {
++          id: 'i-single',
++          key: 'KAN-SD-BAR',
++          summary: 'Single day range bar',
++          state: { id: 's1', name: 'In Progress', group: 'started' },
++          priority: { slug: 'medium', label: 'Medium' },
++          start_date: '2026-11-05',
++          due_date: '2026-11-05',
++        },
++        {
++          id: 'i-clamped-target',
++          key: 'KAN-CL-TGT',
++          summary: 'Left-clamped blocked target',
++          state: { id: 's1', name: 'Todo', group: 'unstarted' },
++          priority: { slug: 'high', label: 'High' },
++          start_date: '2026-10-29',
++          due_date: '2026-11-06',
++          links: [
++            {
++              target_key: 'KAN-SD-BAR',
++              link_type: 'BLOCKED_BY',
++              link_state: 'ACTIVE',
++            },
++            {
++              target_key: 'KAN-MS-SRC',
++              link_type: 'BLOCKED_BY',
++              link_state: 'ACTIVE',
++            },
++            {
++              link_type: 'BLOCKED_BY',
++              link_state: 'ACTIVE',
++            },
++          ],
++        },
++        {
++          id: 'i-ms-src',
++          key: 'KAN-MS-SRC',
++          summary: 'Milestone source',
++          state: { id: 's1', name: 'Todo', group: 'unstarted' },
++          priority: { slug: 'low', label: 'Low' },
++          start_date: null,
++          due_date: '2026-11-10',
++        },
++        {
++          id: 'i-unsched',
++          key: 'KAN-UN',
++          summary: 'Unscheduled keyboard target',
++          state: { id: 's0', name: 'Backlog', group: 'backlog' },
++          priority: { slug: 'low', label: 'Low' },
++          start_date: null,
++          due_date: null,
++        },
++      ];
++
++      const originalRO = globalThis.ResizeObserver;
++      const originalClientWidth = Object.getOwnPropertyDescriptor(
++        HTMLElement.prototype,
++        'clientWidth'
++      );
++      let mockWrapperWidth = 720;
++      Object.defineProperty(globalThis, 'ResizeObserver', {
++        value: undefined,
++        configurable: true,
++        writable: true,
++      });
++      Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
++        configurable: true,
++        get() {
++          if ((this as HTMLElement).classList.contains('timeline-right-canvas-wrapper')) {
++            return mockWrapperWidth;
++          }
++          return 0;
++        },
++      });
++
++      const onOpenPeek = vi.fn();
++      try {
++        const { container, unmount } = render(
++          <TimelineView
++            issues={branchIssues}
++            projectKey="KAN"
++            initialZoom="week"
++            initialStartDate="2026-11-01"
++            today="2026-11-12"
++            onOpenPeek={onOpenPeek}
++          />
++        );
++
++        // 1. Single-day range bar (!isSingleDate with start === due)
++        const singleBar = screen.getByTestId('timeline-bar-KAN-SD-BAR');
++        expect(singleBar.classList.contains('timeline-bar--single-day')).toBe(true);
++        expect(singleBar.style.width).toBe('120px');
++
++        // 2. Window resize fallback when ResizeObserver is undefined
++        expect(container.querySelectorAll('.timeline-scale-cell').length).toBe(20);
++        mockWrapperWidth = 900;
++        act(() => {
++          window.dispatchEvent(new Event('resize'));
++        });
++        expect(container.querySelectorAll('.timeline-scale-cell').length).toBe(25);
++
++        // 3. issue.links BLOCKED_BY + left-clamped target + milestone source arrows
++        expect(
++          container.querySelector('path[data-source-key="KAN-SD-BAR"][data-target-key="KAN-CL-TGT"]')
++        ).not.toBeNull();
++        expect(
++          container.querySelector('path[data-source-key="KAN-MS-SRC"][data-target-key="KAN-CL-TGT"]')
++        ).not.toBeNull();
++
++        // 4. handleScrollToToday scrollLeft fallback when wrapper.scrollTo is undefined
++        const wrapper = container.querySelector<HTMLElement>('.timeline-right-canvas-wrapper');
++        expect(wrapper).not.toBeNull();
++        if (wrapper) {
++          Object.defineProperty(wrapper, 'scrollTo', {
++            value: undefined,
++            configurable: true,
++          });
++          fireEvent.click(screen.getByRole('button', { name: 'Today' }));
++          expect(wrapper.scrollLeft).toBeGreaterThan(0);
++        }
++
++        // 5. Left-row ArrowDown, ArrowUp, Enter, and edge boundaries
++        const row0 = screen.getByTestId('timeline-left-row-KAN-SD-BAR');
++        const row1 = screen.getByTestId('timeline-left-row-KAN-CL-TGT');
++        const row3 = screen.getByTestId('timeline-left-row-KAN-UN');
++        row0.focus();
++        fireEvent.keyDown(row0, { key: 'ArrowUp' });
++        fireEvent.keyDown(row0, { key: 'ArrowDown' });
++        expect(document.activeElement).toBe(row1);
++        fireEvent.keyDown(row1, { key: 'ArrowUp' });
++        expect(document.activeElement).toBe(row0);
++        fireEvent.keyDown(row0, { key: 'Enter' });
++        expect(onOpenPeek).toHaveBeenCalledWith('KAN-SD-BAR');
++        fireEvent.keyDown(row0, { key: 'Tab' });
++        fireEvent.keyDown(row3, { key: 'ArrowDown' });
++
++        // 6. Track-row keyboard Enter / Space on unscheduled row, ignored key, and scheduled early-return
++        const schedTrack = screen.getByTestId('timeline-track-row-KAN-SD-BAR');
++        fireEvent.keyDown(schedTrack, { key: 'Enter' });
++        expect(mockFetch).not.toHaveBeenCalled();
++
++        const unschedTrack = screen.getByTestId('timeline-track-row-KAN-UN');
++        fireEvent.keyDown(unschedTrack, { key: 'a' });
++        expect(mockFetch).not.toHaveBeenCalled();
++
++        await act(async () => {
++          fireEvent.keyDown(unschedTrack, { key: 'Enter' });
++          await Promise.resolve();
++        });
++        expect(mockFetch).toHaveBeenCalledTimes(1);
++
++        await act(async () => {
++          fireEvent.keyDown(unschedTrack, { key: ' ' });
++          await Promise.resolve();
++        });
++        // Row was optimistically scheduled on Enter, so Space hits early-return when start_date/due_date set
++        unmount();
++
++        // Also test Space directly on a fresh unscheduled row + anchor click without onOpenPeek
++        const { unmount: unmount2 } = render(
++          <TimelineView
++            issues={[
++              {
++                id: 'i-space',
++                key: 'KAN-SP',
++                summary: 'Space schedule item',
++                state: { id: 's0', name: 'Backlog', group: 'backlog' },
++                priority: { slug: 'low', label: 'Low' },
++                start_date: null,
++                due_date: null,
++              },
++            ]}
++            projectKey="KAN"
++            initialZoom="week"
++            initialStartDate="2026-11-01"
++            today="2026-11-12"
++          />
++        );
++        const spaceAnchor = screen.getByText('KAN-SP');
++        const preventNav = (ev: Event): void => { ev.preventDefault(); };
++        window.addEventListener('click', preventNav, { once: true });
++        fireEvent.click(spaceAnchor, { button: 0 });
++        window.removeEventListener('click', preventNav);
++        const spaceRow = screen.getByTestId('timeline-left-row-KAN-SP');
++        fireEvent.click(spaceRow);
++        fireEvent.keyDown(spaceRow, { key: 'Enter' });
++
++        const spaceTrack = screen.getByTestId('timeline-track-row-KAN-SP');
++        await act(async () => {
++          fireEvent.keyDown(spaceTrack, { key: ' ' });
++          await Promise.resolve();
++        });
++        expect(mockFetch).toHaveBeenCalledWith(
++          '/api/v1/issues/KAN-SP',
++          expect.objectContaining({ method: 'PATCH' })
++        );
++        unmount2();
++      } finally {
++        globalThis.ResizeObserver = originalRO;
++        if (originalClientWidth) {
++          Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth);
++        }
++      }
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/timeline/TimelineView.tsx b/kanban/web/src/features/timeline/TimelineView.tsx
+index 9e894b5e9..462088d87 100644
+--- a/kanban/web/src/features/timeline/TimelineView.tsx
++++ b/kanban/web/src/features/timeline/TimelineView.tsx
+@@ -58,45 +58,90 @@ export interface TimelineViewProps extends ViewComponentProps {
+     source_key: string;
+     target_key: string;
+     link_type: string;
+-    link_state?: string;
+-    restricted?: boolean;
+-  }[];
++    link_state?: string | undefined;
++    restricted?: boolean | undefined;
++  }[] | undefined;
+ }
+ 
+ interface TimelineBarProps {
+   issue: TimelineIssueItem;
+   geom: BarGeometry;
+   isOverdue: boolean;
++  timelineStartDate: string;
+   onPointerDownMove: (e: PointerEvent<HTMLDivElement>, issue: TimelineIssueItem) => void;
+   onPointerDownResizeLeft: (e: PointerEvent<HTMLDivElement>, issue: TimelineIssueItem) => void;
+   onPointerDownResizeRight: (e: PointerEvent<HTMLDivElement>, issue: TimelineIssueItem) => void;
+   onKeyDown: (e: KeyboardEvent<HTMLDivElement>, issue: TimelineIssueItem) => void;
+ }
+ 
++function clampBarForWindow(geom: BarGeometry): {
++  startX: number;
++  width: number;
++  isClampedLeft: boolean;
++  isOffscreenLeft: boolean;
++} {
++  const isSingleDay = geom.startDate === geom.dueDate;
++  const rawWidth = geom.isSingleDate
++    ? geom.width
++    : isSingleDay
++      ? Math.max(geom.width, 120)
++      : geom.width;
++  const rawEndX = geom.startX + rawWidth;
++  if (rawEndX <= 0) {
++    return {
++      startX: geom.startX,
++      width: rawWidth,
++      isClampedLeft: false,
++      isOffscreenLeft: true,
++    };
++  }
++  if (geom.startX < 0) {
++    return {
++      startX: 0,
++      width: Math.max(rawEndX, 44),
++      isClampedLeft: true,
++      isOffscreenLeft: false,
++    };
++  }
++  return {
++    startX: geom.startX,
++    width: rawWidth,
++    isClampedLeft: false,
++    isOffscreenLeft: false,
++  };
++}
++
+ function TimelineBar({
+   issue,
+   geom,
+   isOverdue,
++  timelineStartDate,
+   onPointerDownMove,
+   onPointerDownResizeLeft,
+   onPointerDownResizeRight,
+   onKeyDown,
+-}: TimelineBarProps): JSX.Element {
++}: TimelineBarProps): JSX.Element | null {
+   const barRef = useRef<HTMLDivElement>(null);
+ 
+   // Strict CSP (S5.4): CSSOM element ref positioning, zero JSX inline style string
+   const isSingleDay = geom.startDate === geom.dueDate;
++  const clamped = clampBarForWindow(geom);
++
+   useLayoutEffect(() => {
+-    if (barRef.current) {
+-      const widthVal = isSingleDay ? Math.max(geom.width, 120) : geom.width;
+-      barRef.current.style.transform = `translate3d(${String(geom.startX)}px, 0, 0)`;
+-      barRef.current.style.width = `${String(widthVal)}px`;
++    if (barRef.current && !clamped.isOffscreenLeft) {
++      barRef.current.style.transform = `translate3d(${String(clamped.startX)}px, 0, 0)`;
++      barRef.current.style.width = `${String(clamped.width)}px`;
+     }
+-  }, [geom.startX, geom.width, isSingleDay]);
++  }, [clamped.isOffscreenLeft, clamped.startX, clamped.width]);
++
++  if (clamped.isOffscreenLeft) {
++    return null;
++  }
+ 
+   let barClass = 'timeline-bar';
+   if (isOverdue) barClass += ' timeline-bar--overdue';
+   if (isSingleDay) barClass += ' timeline-bar--single-day';
++  if (clamped.isClampedLeft) barClass += ' timeline-bar--clamped-left';
+ 
+   // Gate EmojiHint mapping
+   let gateKind: 'gatePending' | 'gateVetoed' | 'gateApproved' | null = null;
+@@ -104,29 +149,45 @@ function TimelineBar({
+   else if (issue.gate_status === 'vetoed') gateKind = 'gateVetoed';
+   else if (issue.gate_status === 'approved') gateKind = 'gateApproved';
+ 
++  const ariaLabel = clamped.isClampedLeft
++    ? `Schedule for ${issue.key}: from ${geom.startDate} to ${geom.dueDate}, continues from before ${timelineStartDate}`
++    : `Schedule for ${issue.key}: from ${geom.startDate} to ${geom.dueDate}`;
++
+   return (
+     <div
+       ref={barRef}
+       className={barClass}
+       tabIndex={0}
+       role="button"
+-      aria-label={`Schedule for ${issue.key}: from ${geom.startDate} to ${geom.dueDate}`}
++      aria-label={ariaLabel}
+       onPointerDown={(e) => { onPointerDownMove(e, issue); }}
+       onKeyDown={(e) => { onKeyDown(e, issue); }}
+       data-issue-key={issue.key}
++      data-clamped-left={clamped.isClampedLeft ? 'true' : undefined}
+       data-testid={`timeline-bar-${issue.key}`}
+     >
+-      <div
+-        className="timeline-bar-handle-left"
+-        role="separator"
+-        aria-label="Resize start date"
+-        onPointerDown={(e) => {
+-          e.stopPropagation();
+-          onPointerDownResizeLeft(e, issue);
+-        }}
+-        data-testid={`handle-left-${issue.key}`}
+-      />
++      {!clamped.isClampedLeft && (
++        <div
++          className="timeline-bar-handle-left"
++          role="separator"
++          aria-label="Resize start date"
++          onPointerDown={(e) => {
++            e.stopPropagation();
++            onPointerDownResizeLeft(e, issue);
++          }}
++          data-testid={`handle-left-${issue.key}`}
++        />
++      )}
+       <div className="timeline-bar-label">
++        {clamped.isClampedLeft && (
++          <span
++            className="timeline-bar-clamped-indicator"
++            aria-hidden="true"
++            data-testid={`timeline-bar-clamped-${issue.key}`}
++          >
++            &lt;
++          </span>
++        )}
+         <span className="timeline-bar-key">{issue.key}</span>
+         {gateKind && <EmojiHint kind={gateKind} />}
+         <span className="timeline-bar-summary">{issue.summary}</span>
+@@ -262,7 +323,45 @@ export function TimelineView({
+ 
+   const [anchorStart, setAnchorStart] = useState<string>(defaultAnchorStart);
+   const timelineStartDate = anchorStart;
+-  const daysCount = 14;
++  const baseDaysCount = 14;
++  const maxDaysCap = 365;
++  const [containerWidth, setContainerWidth] = useState<number>(0);
++
++  useLayoutEffect(() => {
++    const el = canvasWrapperRef.current;
++    if (!el) return;
++    const measure = (): void => {
++      const w = el.clientWidth;
++      setContainerWidth((prev) => (prev === w ? prev : w));
++    };
++    measure();
++    if (typeof ResizeObserver !== 'undefined') {
++      const observer = new ResizeObserver(measure);
++      observer.observe(el);
++      return () => {
++        observer.disconnect();
++      };
++    }
++    window.addEventListener('resize', measure);
++    return () => {
++      window.removeEventListener('resize', measure);
++    };
++  }, []);
++
++  const daysCount = useMemo(() => {
++    let maxIssueDays = 0;
++    for (const issue of effIssues) {
++      for (const candidate of [issue.due_date, issue.start_date]) {
++        if (!candidate) continue;
++        const offset = diffDays(candidate, timelineStartDate);
++        if (Number.isFinite(offset) && offset + 1 > maxIssueDays) {
++          maxIssueDays = offset + 1;
++        }
++      }
++    }
++    const minContainerDays = containerWidth > 0 ? Math.ceil(containerWidth / pxPerDay) : 0;
++    return Math.min(maxDaysCap, Math.max(baseDaysCount, maxIssueDays, minContainerDays));
++  }, [effIssues, timelineStartDate, containerWidth, pxPerDay]);
+ 
+   const canvasWidth = daysCount * pxPerDay;
+   const canvasHeight = Math.max(effIssues.length * LIST_ROW_HEIGHT_PX, 400);
+@@ -342,6 +441,13 @@ export function TimelineView({
+             linkState: l.link_state,
+             isRestricted: l.restricted,
+           });
++        } else if (l.link_type === 'BLOCKED_BY') {
++          edges.push({
++            sourceKey: l.target_key,
++            targetKey: l.source_key,
++            linkState: l.link_state,
++            isRestricted: l.restricted,
++          });
+         }
+       }
+     }
+@@ -367,18 +473,32 @@ export function TimelineView({
+               linkState: il.link_state,
+               isRestricted: il.restricted,
+             });
++          } else if (il.link_type === 'BLOCKED_BY' && il.target_key) {
++            edges.push({
++              sourceKey: il.target_key,
++              targetKey: issue.key,
++              linkState: il.link_state,
++              isRestricted: il.restricted,
++            });
+           }
+         }
+       }
+     }
+ 
++    const seenArrowKeys = new Set<string>();
++
+     for (const edge of edges) {
+-      if (edge.linkState === 'FLAGGED_INVALID') {
++      if (edge.linkState === 'FLAGGED_INVALID' && edge.sourceKey) {
+         brokenMap.set(edge.sourceKey, true);
+       }
+ 
+       // Security invariant: restricted targets render zero arrow paths and leak no id/key
+-      if (edge.isRestricted || !edge.targetKey) {
++      if (edge.isRestricted || !edge.targetKey || !edge.sourceKey) {
++        continue;
++      }
++
++      const arrowKey = `${edge.sourceKey}->${edge.targetKey}`;
++      if (seenArrowKeys.has(arrowKey)) {
+         continue;
+       }
+ 
+@@ -394,19 +514,33 @@ export function TimelineView({
+         const targetGeom = barGeometries.get(edge.targetKey);
+ 
+         if (sourceGeom && targetGeom) {
++          const sourceClamped = clampBarForWindow(sourceGeom);
++          const targetClamped = clampBarForWindow(targetGeom);
++          if (sourceClamped.isOffscreenLeft || targetClamped.isOffscreenLeft) {
++            continue;
++          }
++
++          const visibleSourceGeom: BarGeometry = sourceClamped.isClampedLeft
++            ? { ...sourceGeom, startX: sourceClamped.startX, width: sourceClamped.width }
++            : sourceGeom;
++          const visibleTargetGeom: BarGeometry = targetClamped.isClampedLeft
++            ? { ...targetGeom, startX: targetClamped.startX, width: targetClamped.width }
++            : targetGeom;
++
+           const sourceEndpoint: LinkEndpointInfo = {
+             key: edge.sourceKey,
+             rowIndex: sourceIdx,
+-            barGeometry: sourceGeom,
++            barGeometry: visibleSourceGeom,
+           };
+           const targetEndpoint: LinkEndpointInfo = {
+             key: edge.targetKey,
+             rowIndex: targetIdx,
+-            barGeometry: targetGeom,
++            barGeometry: visibleTargetGeom,
+           };
+ 
+           const arrow = routeBlocksArrow(sourceEndpoint, targetEndpoint, edge.linkState);
+           if (arrow) {
++            seenArrowKeys.add(arrowKey);
+             arrowList.push(arrow);
+           }
+         }
+@@ -601,7 +735,7 @@ export function TimelineView({
+             Next
+           </button>
+           <span className="timeline-range-heading" aria-live="polite">
+-            {`${anchorStart} - ${addDays(anchorStart, 13)}`}
++            {`${anchorStart} - ${addDays(anchorStart, daysCount - 1)}`}
+           </span>
+ 
+           <div
+@@ -648,6 +782,14 @@ export function TimelineView({
+             />
+             Show BLOCKS arrows
+           </label>
++          {showArrows && arrows.length === 0 && (
++            <span
++              className="timeline-arrows-empty-hint"
++              data-testid="timeline-no-blocks-hint"
++            >
++              No BLOCKS links in range
++            </span>
++          )}
+         </div>
+       </div>
+ 
+@@ -733,7 +875,7 @@ export function TimelineView({
+             <div className="timeline-scale-header" role="row" aria-rowindex={1}>
+               {scaleCells.map((c, cIdx) => (
+                 <div
+-                  key={c.date}
++                  key={`${c.date}-${String(cIdx)}`}
+                   className={`timeline-scale-cell timeline-scale-cell--${zoomScale} ${c.isToday ? 'timeline-scale-cell--today' : ''}`}
+                   role="columnheader"
+                   aria-colindex={cIdx + 1}
+@@ -793,6 +935,7 @@ export function TimelineView({
+                         issue={issue}
+                         geom={geom}
+                         isOverdue={isOverdue}
++                        timelineStartDate={timelineStartDate}
+                         onPointerDownMove={(e, iss) => { handlePointerDown(e, 'move', iss); }}
+                         onPointerDownResizeLeft={(e, iss) => { handlePointerDown(e, 'resize-start', iss); }
+                         }
+diff --git a/kanban/web/src/features/timeline/calendarTimeline.css b/kanban/web/src/features/timeline/calendarTimeline.css
+index 8b24aa14c..759699622 100644
+--- a/kanban/web/src/features/timeline/calendarTimeline.css
++++ b/kanban/web/src/features/timeline/calendarTimeline.css
+@@ -548,9 +548,16 @@
+   flex: 1;
+ }
+ 
++.timeline-arrows-empty-hint {
++  font-size: 0.75rem;
++  color: var(--fg-muted);
++  font-style: italic;
++}
++
+ /* Right scrollable canvas */
+ .timeline-right-canvas-wrapper {
+   flex: 1;
++  min-width: 0;
+   overflow-x: auto;
+   overflow-y: hidden;
+   position: relative;
+@@ -561,6 +568,7 @@
+   position: relative;
+   display: flex;
+   flex-direction: column;
++  min-width: 100%;
+ }
+ 
+ .timeline-right-canvas--day {
+@@ -596,6 +604,7 @@
+ .timeline-scale-header {
+   height: 40px;
+   min-height: 40px;
++  min-width: 100%;
+   display: flex;
+   border-bottom: 1px solid var(--border-subtle);
+   background: var(--bg-surface-raised, #ffffff);
+@@ -648,6 +657,7 @@
+   display: flex;
+   flex-direction: column;
+   position: relative;
++  min-width: 100%;
+ }
+ 
+ .timeline-track-row {
+@@ -656,7 +666,7 @@
+   border-bottom: 1px solid var(--border-subtle);
+   position: relative;
+   box-sizing: border-box;
+-  background: var(--bg-surface);
++  background: transparent;
+ }
+ 
+ .timeline-track-row:hover {
+@@ -716,10 +726,25 @@
+   min-width: 120px;
+ }
+ 
++.timeline-bar--clamped-left {
++  border-top-left-radius: 0;
++  border-bottom-left-radius: 0;
++}
++
++.timeline-bar-clamped-indicator {
++  font-family: var(--font-mono, monospace);
++  font-weight: 700;
++  flex-shrink: 0;
++  opacity: 0.92;
++}
++
+ .timeline-bar-label {
+   display: flex;
+   align-items: center;
+   gap: var(--space-1, 4px);
++  min-width: 0;
++  flex: 1;
++  box-sizing: border-box;
+   overflow: hidden;
+   text-overflow: ellipsis;
+   white-space: nowrap;
+@@ -852,16 +877,25 @@
+   }
+ 
+   .timeline-left-pane {
+-    width: 90px;
+-    min-width: 90px;
++    width: 104px;
++    min-width: 104px;
+     flex-shrink: 0;
+   }
+ 
++  .timeline-left-header {
++    padding: 0 8px;
++  }
++
++  .timeline-left-row {
++    padding: 0 8px;
++    gap: 6px;
++  }
++
+   .timeline-left-row .timeline-left-row-summary {
+     display: none;
+   }
+ 
+-  .timeline-right-pane {
++  .timeline-right-canvas-wrapper {
+     min-width: 0;
+     max-width: 100%;
+     overflow-x: auto;
+diff --git a/kanban/web/src/features/timeline/timelineGeometry.test.ts b/kanban/web/src/features/timeline/timelineGeometry.test.ts
+index bbd0ced6c..c710f7c94 100644
+--- a/kanban/web/src/features/timeline/timelineGeometry.test.ts
++++ b/kanban/web/src/features/timeline/timelineGeometry.test.ts
+@@ -195,4 +195,28 @@ describe('timelineGeometry', () => {
+       ),
+     ).toBeNull();
+   });
++
++  it('computes negative startX with positive visible width for bars starting before timelineStartDate (KAN-933)', () => {
++    const geo = computeBarGeometry('2026-10-28', '2026-11-05', '2026-11-01', ZOOM_PX_PER_DAY.week);
++    expect(geo).not.toBeNull();
++    expect(geo?.startX).toBe(-4 * ZOOM_PX_PER_DAY.week);
++    expect(geo?.width).toBe(9 * ZOOM_PX_PER_DAY.week);
++    expect((geo?.startX ?? 0) + (geo?.width ?? 0)).toBe(5 * ZOOM_PX_PER_DAY.week);
++
++    // Arrow from left-clipped blocker into in-window target still routes cleanly
++    const targetGeo = computeBarGeometry('2026-11-07', '2026-11-10', '2026-11-01', ZOOM_PX_PER_DAY.week);
++    const arrow = routeBlocksArrow(
++      { key: 'KAN-1', rowIndex: 0, barGeometry: geo },
++      { key: 'KAN-2', rowIndex: 1, barGeometry: targetGeo },
++    );
++    expect(arrow).not.toBeNull();
++    expect(arrow?.isConflict).toBe(false);
++  });
++
++  it('computes bar extending beyond default 14-day window (KAN-933)', () => {
++    const geo = computeBarGeometry('2026-11-10', '2026-11-28', '2026-11-01', ZOOM_PX_PER_DAY.week);
++    expect(geo).not.toBeNull();
++    expect((geo?.startX ?? 0) + (geo?.width ?? 0)).toBe(28 * ZOOM_PX_PER_DAY.week);
++    expect((geo?.startX ?? 0) + (geo?.width ?? 0)).toBeGreaterThan(14 * ZOOM_PX_PER_DAY.week);
++  });
+ });
+diff --git a/kanban/web/src/features/views/viewRegistry.test.tsx b/kanban/web/src/features/views/viewRegistry.test.tsx
+index 76a30753a..85396e7db 100644
+--- a/kanban/web/src/features/views/viewRegistry.test.tsx
++++ b/kanban/web/src/features/views/viewRegistry.test.tsx
+@@ -3540,4 +3540,168 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+       expect(css).toMatch(/\.issue-rail-width-slider::-moz-range-thumb\s*\{[^}]*background:\s*var\(--border-strong\);/s);
+     });
+   });
++
++  describe('KAN-933: ViewHost and IssuesWorkspaceRoute BLOCKS links wiring', () => {
++    const isoDayOffset = (days: number): string => {
++      const dt = new Date();
++      dt.setUTCHours(0, 0, 0, 0);
++      dt.setUTCDate(dt.getUTCDate() + days);
++      return dt.toISOString().slice(0, 10);
++    };
++
++    it('forwards links prop through ViewHost into TimelineView to render SVG BLOCKS arrow', () => {
++      const timelineIssues: IssueItem[] = [
++        {
++          id: 'i-k2',
++          key: 'KAN-2',
++          summary: 'Blocker item',
++          state: { id: 's1', name: 'In Progress', group: 'started' },
++          priority: { slug: 'high', label: 'High' },
++          start_date: isoDayOffset(0),
++          due_date: isoDayOffset(2),
++        },
++        {
++          id: 'i-k5',
++          key: 'KAN-5',
++          summary: 'Blocked item',
++          state: { id: 's1', name: 'Todo', group: 'unstarted' },
++          priority: { slug: 'medium', label: 'Medium' },
++          start_date: isoDayOffset(4),
++          due_date: isoDayOffset(7),
++        },
++      ];
++
++      const { container } = render(
++        <ViewHost
++          layout="timeline"
++          issues={timelineIssues}
++          projectKey="KAN"
++          modulesEnabled={true}
++          links={[
++            {
++              source_key: 'KAN-2',
++              target_key: 'KAN-5',
++              link_type: 'BLOCKS',
++            },
++          ]}
++        />
++      );
++
++      expect(screen.getByTestId('timeline-view')).toBeDefined();
++      expect(
++        container.querySelector('.timeline-svg-overlay path[data-source-key="KAN-2"][data-target-key="KAN-5"]')
++      ).not.toBeNull();
++    });
++
++    it('fetches /api/v1/objects/:key/links in live timeline mode and renders BLOCKS SVG arrow', async () => {
++      const originalFetch = globalThis.fetch;
++      const mockFetch = vi.fn().mockImplementation((input: string | URL | Request) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
++        if (url.includes('/api/v1/projects/KAN/issues')) {
++          return Promise.resolve({
++            ok: true,
++            status: 200,
++            json: () =>
++              Promise.resolve({
++                items: [
++                  {
++                    id: 'i-k2',
++                    key: 'KAN-2',
++                    summary: 'Blocker item',
++                    state: { id: 's1', name: 'In Progress', group: 'started' },
++                    priority: { slug: 'high', label: 'High' },
++                    start_date: isoDayOffset(0),
++                    due_date: isoDayOffset(2),
++                  },
++                  {
++                    id: 'i-k5',
++                    key: 'KAN-5',
++                    summary: 'Blocked item',
++                    state: { id: 's1', name: 'Todo', group: 'unstarted' },
++                    priority: { slug: 'medium', label: 'Medium' },
++                    start_date: isoDayOffset(4),
++                    due_date: isoDayOffset(7),
++                  },
++                ],
++                next_cursor: null,
++              }),
++          });
++        }
++        if (url.includes('/api/v1/projects/KAN/states')) {
++          return Promise.resolve({
++            ok: true,
++            status: 200,
++            json: () => Promise.resolve({ items: [{ id: 's1', name: 'In Progress', group: 'started' }] }),
++          });
++        }
++        if (url.includes('/api/v1/objects/KAN-2/links')) {
++          return Promise.resolve({
++            ok: true,
++            status: 200,
++            json: () =>
++              Promise.resolve({
++                outbound: [
++                  {
++                    id: 'l-1',
++                    link_type: 'BLOCKS',
++                    link_state: 'ACTIVE',
++                    target: { key: 'KAN-5', restricted: false },
++                  },
++                  {
++                    id: 'l-2',
++                    link_type: 'RELATES_TO',
++                    link_state: 'ACTIVE',
++                    target: { key: 'KAN-5', restricted: false },
++                  },
++                ],
++                inbound: [],
++              }),
++          });
++        }
++        if (url.includes('/api/v1/objects/KAN-5/links')) {
++          return Promise.resolve({
++            ok: true,
++            status: 200,
++            json: () =>
++              Promise.resolve({
++                outbound: [],
++                inbound: [
++                  {
++                    id: 'l-1',
++                    link_type: 'BLOCKS',
++                    link_state: 'ACTIVE',
++                    source: { key: 'KAN-2', restricted: false },
++                  },
++                ],
++              }),
++          });
++        }
++        return Promise.resolve({
++          ok: true,
++          status: 200,
++          json: () => Promise.resolve({ items: [] }),
++        });
++      });
++      globalThis.fetch = mockFetch as typeof fetch;
++
++      try {
++        const { container } = render(
++          <IssuesWorkspaceRoute
++            projectKey="KAN"
++            initialLayout="timeline"
++            queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
++          />
++        );
++
++        await waitFor(() => {
++          expect(
++            container.querySelector('.timeline-svg-overlay path[data-source-key="KAN-2"][data-target-key="KAN-5"]')
++          ).not.toBeNull();
++        });
++        expect(container.querySelectorAll('.timeline-svg-overlay path.gantt-arrow').length).toBe(1);
++      } finally {
++        globalThis.fetch = originalFetch;
++      }
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/views/viewRegistry.tsx b/kanban/web/src/features/views/viewRegistry.tsx
+index 6c069e61c..7d8464c50 100644
+--- a/kanban/web/src/features/views/viewRegistry.tsx
++++ b/kanban/web/src/features/views/viewRegistry.tsx
+@@ -136,6 +136,14 @@ export const viewRegistry: Record<ViewLayout, ViewRegistryEntry> = {
+   },
+ };
+ 
++export interface ObjectLinkSummary {
++  source_key: string;
++  target_key: string;
++  link_type: string;
++  link_state?: string | undefined;
++  restricted?: boolean | undefined;
++}
++
+ export interface ViewComponentProps {
+   issues: IssueItem[];
+   projectKey: string;
+@@ -155,6 +163,7 @@ export interface ViewComponentProps {
+   hiddenByStateCount?: number | undefined;
+   onShowAllStates?: (() => void) | undefined;
+   onResetFilters?: (() => void) | undefined;
++  links?: ObjectLinkSummary[] | undefined;
+ }
+ 
+ export type ViewComponent = ComponentType<ViewComponentProps>;
+@@ -1783,6 +1792,134 @@ export function IssuesWorkspaceRoute({
+     };
+   });
+ 
++  const scheduledTimelineKeysSig = useMemo(() => {
++    if (layout !== 'timeline') return '';
++    return sortedRailIssues
++      .filter((issue) => Boolean(issue.start_date ?? issue.due_date))
++      .slice(0, 50)
++      .map((issue) => issue.key)
++      .join(',');
++  }, [layout, sortedRailIssues]);
++
++  const [fetchedTimelineLinks, setFetchedTimelineLinks] = useState<ObjectLinkSummary[]>([]);
++
++  useEffect(() => {
++    if (!isLiveMode || layout !== 'timeline' || !scheduledTimelineKeysSig) {
++      return;
++    }
++    const keys = scheduledTimelineKeysSig.split(',').filter(Boolean);
++    let active = true;
++    const controller = new AbortController();
++
++    void Promise.allSettled(
++      keys.map(async (key) => {
++        try {
++          const resp = await fetch(`/api/v1/objects/${encodeURIComponent(key)}/links`, {
++            headers: { Accept: 'application/json' },
++            credentials: 'same-origin',
++            signal: controller.signal,
++          });
++          if (!resp.ok) return null;
++          const data = (await resp.json()) as {
++            outbound?: {
++              link_type?: string;
++              link_state?: string;
++              target?: { key?: string; restricted?: boolean };
++            }[];
++            inbound?: {
++              link_type?: string;
++              link_state?: string;
++              source?: { key?: string; restricted?: boolean };
++            }[];
++          };
++          return { key, data };
++        } catch {
++          return null;
++        }
++      }),
++    ).then((results) => {
++      if (!active || controller.signal.aborted) return;
++      const collected: ObjectLinkSummary[] = [];
++      const seen = new Set<string>();
++      for (const result of results) {
++        if (result.status !== 'fulfilled' || !result.value) continue;
++        const { key, data } = result.value;
++        for (const out of data.outbound ?? []) {
++          if (out.link_type === 'BLOCKS') {
++            const isRestricted = Boolean(out.target?.restricted);
++            const targetKey = isRestricted ? '' : (out.target?.key ?? '');
++            const dedupKey = `${key}->${targetKey}:${String(isRestricted)}:${out.link_state ?? 'ACTIVE'}`;
++            if (seen.has(dedupKey)) continue;
++            seen.add(dedupKey);
++            collected.push({
++              source_key: key,
++              target_key: targetKey,
++              link_type: 'BLOCKS',
++              link_state: out.link_state,
++              restricted: isRestricted,
++            });
++          } else if (out.link_type === 'BLOCKED_BY') {
++            const isRestricted = Boolean(out.target?.restricted);
++            const sourceKey = isRestricted ? '' : (out.target?.key ?? '');
++            if (!sourceKey && !isRestricted) continue;
++            const dedupKey = `${sourceKey}->${key}:${String(isRestricted)}:${out.link_state ?? 'ACTIVE'}`;
++            if (seen.has(dedupKey)) continue;
++            seen.add(dedupKey);
++            collected.push({
++              source_key: sourceKey,
++              target_key: key,
++              link_type: 'BLOCKS',
++              link_state: out.link_state,
++              restricted: isRestricted,
++            });
++          }
++        }
++        for (const inc of data.inbound ?? []) {
++          if (inc.link_type === 'BLOCKS') {
++            const isRestricted = Boolean(inc.source?.restricted);
++            const sourceKey = isRestricted ? '' : (inc.source?.key ?? '');
++            if (!sourceKey && !isRestricted) continue;
++            const dedupKey = `${sourceKey}->${key}:${String(isRestricted)}:${inc.link_state ?? 'ACTIVE'}`;
++            if (seen.has(dedupKey)) continue;
++            seen.add(dedupKey);
++            collected.push({
++              source_key: sourceKey,
++              target_key: key,
++              link_type: 'BLOCKS',
++              link_state: inc.link_state,
++              restricted: isRestricted,
++            });
++          } else if (inc.link_type === 'BLOCKED_BY') {
++            const isRestricted = Boolean(inc.source?.restricted);
++            const targetKey = isRestricted ? '' : (inc.source?.key ?? '');
++            const dedupKey = `${key}->${targetKey}:${String(isRestricted)}:${inc.link_state ?? 'ACTIVE'}`;
++            if (seen.has(dedupKey)) continue;
++            seen.add(dedupKey);
++            collected.push({
++              source_key: key,
++              target_key: targetKey,
++              link_type: 'BLOCKS',
++              link_state: inc.link_state,
++              restricted: isRestricted,
++            });
++          }
++        }
++      }
++      setFetchedTimelineLinks(collected);
++    });
++
++    return () => {
++      active = false;
++      controller.abort();
++    };
++  }, [isLiveMode, layout, scheduledTimelineKeysSig]);
++
++  const effectiveTimelineLinks = useMemo((): ObjectLinkSummary[] | undefined => {
++    if (layout !== 'timeline') return undefined;
++    if (!isLiveMode || !scheduledTimelineKeysSig) return [];
++    return fetchedTimelineLinks;
++  }, [layout, isLiveMode, scheduledTimelineKeysSig, fetchedTimelineLinks]);
++
+   const splitBounds = useMemo(
+     () =>
+       computeSplitWidthBounds(
+@@ -2265,6 +2402,7 @@ export function IssuesWorkspaceRoute({
+           hiddenByStateCount={hiddenByStateCount}
+           onShowAllStates={handleShowAllStates}
+           onResetFilters={handleResetFilters}
++          links={effectiveTimelineLinks}
+         />
+       )}
+ 

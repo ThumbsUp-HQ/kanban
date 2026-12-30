@@ -195,4 +195,28 @@ describe('timelineGeometry', () => {
       ),
     ).toBeNull();
   });
+
+  it('computes negative startX with positive visible width for bars starting before timelineStartDate (KAN-933)', () => {
+    const geo = computeBarGeometry('2026-10-28', '2026-11-05', '2026-11-01', ZOOM_PX_PER_DAY.week);
+    expect(geo).not.toBeNull();
+    expect(geo?.startX).toBe(-4 * ZOOM_PX_PER_DAY.week);
+    expect(geo?.width).toBe(9 * ZOOM_PX_PER_DAY.week);
+    expect((geo?.startX ?? 0) + (geo?.width ?? 0)).toBe(5 * ZOOM_PX_PER_DAY.week);
+
+    // Arrow from left-clipped blocker into in-window target still routes cleanly
+    const targetGeo = computeBarGeometry('2026-11-07', '2026-11-10', '2026-11-01', ZOOM_PX_PER_DAY.week);
+    const arrow = routeBlocksArrow(
+      { key: 'KAN-1', rowIndex: 0, barGeometry: geo },
+      { key: 'KAN-2', rowIndex: 1, barGeometry: targetGeo },
+    );
+    expect(arrow).not.toBeNull();
+    expect(arrow?.isConflict).toBe(false);
+  });
+
+  it('computes bar extending beyond default 14-day window (KAN-933)', () => {
+    const geo = computeBarGeometry('2026-11-10', '2026-11-28', '2026-11-01', ZOOM_PX_PER_DAY.week);
+    expect(geo).not.toBeNull();
+    expect((geo?.startX ?? 0) + (geo?.width ?? 0)).toBe(28 * ZOOM_PX_PER_DAY.week);
+    expect((geo?.startX ?? 0) + (geo?.width ?? 0)).toBeGreaterThan(14 * ZOOM_PX_PER_DAY.week);
+  });
 });

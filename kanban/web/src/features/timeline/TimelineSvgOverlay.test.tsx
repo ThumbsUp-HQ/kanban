@@ -67,4 +67,31 @@ describe('TimelineSvgOverlay', () => {
     );
     expect(c2.querySelector('svg')).toBeNull();
   });
+
+  it('sets source/target data attributes, marker-end, and zero inline style attributes (KAN-933)', () => {
+    const { container } = render(
+      <TimelineSvgOverlay
+        arrows={[
+          {
+            sourceKey: 'KAN-2',
+            targetKey: 'KAN-5',
+            d: 'M 144 23 C 198 23, 198 69, 252 69',
+            isConflict: false,
+            isBrokenLink: false,
+            isRestricted: false,
+          },
+        ]}
+        totalWidth={1008}
+        totalHeight={400}
+        visible={true}
+      />
+    );
+
+    const svg = container.querySelector('svg');
+    expect(svg?.getAttribute('style')).toBeNull();
+    const path = container.querySelector('path[data-source-key="KAN-2"][data-target-key="KAN-5"]');
+    expect(path).not.toBeNull();
+    expect(path?.getAttribute('marker-end')).toBe('url(#timeline-arrowhead)');
+    expect(path?.getAttribute('style')).toBeNull();
+  });
 });
