@@ -17,6 +17,7 @@ const mockIssue: IssueDetail = {
   project_key: 'KAN',
   project_name: 'kanban',
   summary: 'Original Summary',
+  capabilities: ['VIEW', 'EDIT'],
   etag: '"etag-123"',
 };
 

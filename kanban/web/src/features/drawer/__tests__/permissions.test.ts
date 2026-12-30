@@ -18,7 +18,7 @@ describe('Granular RBAC Issue Permissions Evaluator (KAN-83)', () => {
     expect(canModifyIssueField(issue, 'state')).toBe(false);
   });
 
-  it('falls back to capabilities when editable_fields is absent and defaults to true when both absent', () => {
+  it('falls back to capabilities when editable_fields is absent and fails closed when both absent', () => {
     const editIssue = {
       capabilities: ['EDIT'],
     };
@@ -36,7 +36,14 @@ describe('Granular RBAC Issue Permissions Evaluator (KAN-83)', () => {
     expect(canModifyIssueField(viewerIssue, 'priority')).toBe(false);
     expect(canModifyIssueField(viewerIssue, 'summary')).toBe(false);
 
-    expect(canModifyIssueField({}, 'summary')).toBe(true);
+    const viewerCommentIssue = {
+      capabilities: ['VIEW', 'COMMENT'],
+    };
+    expect(canModifyIssueField(viewerCommentIssue, 'summary')).toBe(false);
+    expect(canModifyIssueField(viewerCommentIssue, 'description')).toBe(false);
+
+    expect(canModifyIssueField({}, 'summary')).toBe(false);
+    expect(canModifyIssueField({ capabilities: undefined }, 'description')).toBe(false);
   });
 
   it('respects issue_permissions list over legacy capabilities', () => {
@@ -56,6 +63,9 @@ describe('Granular RBAC Issue Permissions Evaluator (KAN-83)', () => {
   it('evaluates legacy capabilities mappings in hasIssuePermission when issue_permissions is absent', () => {
     expect(hasIssuePermission({ capabilities: ['ADMIN'] }, 'issue:delete')).toBe(true);
     expect(hasIssuePermission({ capabilities: ['VIEW'] }, 'issue:view')).toBe(true);
+    expect(hasIssuePermission({ capabilities: ['VIEWER'] }, 'issue:view')).toBe(true);
+    expect(hasIssuePermission({ capabilities: ['VIEWER'] }, 'field:view_summary')).toBe(true);
+    expect(hasIssuePermission({ capabilities: ['VIEWER'] }, 'issue:transition')).toBe(false);
     expect(hasIssuePermission({ capabilities: ['EDIT'] }, 'field:view_summary')).toBe(true);
     expect(hasIssuePermission({ capabilities: [] }, 'issue:view')).toBe(false);
 
@@ -73,7 +83,13 @@ describe('Granular RBAC Issue Permissions Evaluator (KAN-83)', () => {
     expect(hasIssuePermission({ capabilities: ['EDIT'] }, 'issue:move_rank')).toBe(true);
     expect(hasIssuePermission({ capabilities: ['VIEW'] }, 'issue:move_rank')).toBe(false);
 
-    expect(hasIssuePermission({}, 'issue:move_rank')).toBe(true);
+    expect(hasIssuePermission({}, 'issue:move_rank')).toBe(false);
+    expect(hasIssuePermission({}, 'issue:view')).toBe(false);
+    expect(hasIssuePermission({}, 'issue:comment')).toBe(false);
+    expect(hasIssuePermission({}, 'issue:transition')).toBe(false);
+    expect(hasIssuePermission({ capabilities: ['VIEW', 'COMMENT'] }, 'issue:transition')).toBe(false);
+    expect(hasIssuePermission({ capabilities: ['VIEW', 'COMMENT'] }, 'issue:edit')).toBe(false);
+    expect(hasIssuePermission({ capabilities: ['VIEW'] }, 'issue:comment')).toBe(false);
   });
 
   it('returns false for null or undefined issue', () => {

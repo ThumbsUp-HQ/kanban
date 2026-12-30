@@ -21,6 +21,7 @@ const mockIssue: IssueDetail = {
   project_name: 'Platform Core',
   summary: 'Auth Studio',
   description_markdown: 'Markdown description',
+  capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
   priority: null,
 };
 

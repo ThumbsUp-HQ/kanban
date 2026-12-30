@@ -1111,6 +1111,7 @@ describe('Phase 5 Branch Coverage Booster', () => {
         key: 'KAN-10',
         summary: 'Mermaid issue',
         description_markdown: 'Hello\n```mermaid\ngraph TD;\nA-->B;\n```',
+        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
         state: { id: 's1', name: 'Todo', group: 'unstarted' },
         priority: { slug: 'high', label: 'High' },
       });
@@ -1119,6 +1120,7 @@ describe('Phase 5 Branch Coverage Booster', () => {
         key: 'KAN-10',
         summary: 'Mermaid issue',
         description_markdown: 'Updated markdown',
+        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
         state: { id: 's1', name: 'Todo', group: 'unstarted' },
         priority: { slug: 'high', label: 'High' },
       });

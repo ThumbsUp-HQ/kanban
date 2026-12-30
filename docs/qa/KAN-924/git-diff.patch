@@ -1,0 +1,788 @@
+diff --git a/kanban/web/src/features/drawer/IssueHeader.test.tsx b/kanban/web/src/features/drawer/IssueHeader.test.tsx
+index 8950ca5a2..472fdc8e0 100644
+--- a/kanban/web/src/features/drawer/IssueHeader.test.tsx
++++ b/kanban/web/src/features/drawer/IssueHeader.test.tsx
+@@ -631,7 +631,7 @@ describe('IssueHeader', () => {
+       expect(screen.getByTestId('header-state-badge')).toBeDefined();
+       unmount5();
+ 
+-      // Branch 6: currentUserCapabilities omitted, issue.capabilities omitted -> defaults to ['EDIT', 'TRANSITION']
++      // Branch 6: currentUserCapabilities omitted, issue.capabilities omitted -> fails closed to read-only badge
+       const issueNoCaps: IssueDetail = {
+         ...baseIssue,
+         capabilities: undefined,
+@@ -646,9 +646,73 @@ describe('IssueHeader', () => {
+           />
+         </Wrapper>,
+       );
+-      expect(screen.getByTestId('header-state-select')).toBeDefined();
++      expect(screen.queryByTestId('header-state-select')).toBeNull();
++      expect(screen.getByTestId('header-state-badge')).toBeDefined();
+       unmount6();
+ 
++      // Branch 6b: VIEWER with ['VIEW', 'COMMENT'] fails closed to read-only badge
++      const { unmount: unmount6b } = render(
++        <Wrapper>
++          <IssueHeader
++            issue={{ ...baseIssue, capabilities: ['VIEW', 'COMMENT'] }}
++            mode="drawer"
++            onClose={vi.fn()}
++            toggleFullScreen={vi.fn()}
++          />
++        </Wrapper>,
++      );
++      expect(screen.queryByTestId('header-state-select')).toBeNull();
++      expect(screen.getByTestId('header-state-badge')).toBeDefined();
++      unmount6b();
++
++      // Branch 6c: ['VIEW']-only fails closed to read-only badge
++      const { unmount: unmount6c } = render(
++        <Wrapper>
++          <IssueHeader
++            issue={{ ...baseIssue, capabilities: ['VIEW'] }}
++            mode="drawer"
++            onClose={vi.fn()}
++            toggleFullScreen={vi.fn()}
++          />
++        </Wrapper>,
++      );
++      expect(screen.queryByTestId('header-state-select')).toBeNull();
++      expect(screen.getByTestId('header-state-badge')).toBeDefined();
++      unmount6c();
++
++      // Branch 6d: full MEMBER/ADMIN capabilities ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'] enables state select
++      const { unmount: unmount6d } = render(
++        <Wrapper>
++          <IssueHeader
++            issue={{ ...baseIssue, capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'] }}
++            mode="drawer"
++            onClose={vi.fn()}
++            toggleFullScreen={vi.fn()}
++          />
++        </Wrapper>,
++      );
++      expect(screen.getByTestId('header-state-select')).toBeDefined();
++      unmount6d();
++
++      // Branch 6e: explicit issue_permissions overrides capabilities when currentUserCapabilities is omitted
++      const { unmount: unmount6e } = render(
++        <Wrapper>
++          <IssueHeader
++            issue={{
++              ...baseIssue,
++              capabilities: ['EDIT', 'TRANSITION'],
++              issue_permissions: ['issue:view'],
++            }}
++            mode="drawer"
++            onClose={vi.fn()}
++            toggleFullScreen={vi.fn()}
++          />
++        </Wrapper>,
++      );
++      expect(screen.queryByTestId('header-state-select')).toBeNull();
++      expect(screen.getByTestId('header-state-badge')).toBeDefined();
++      unmount6e();
++
+       // Branch 7: canTransition enabled via ADMIN capability
+       const { unmount: unmount7 } = render(
+         <Wrapper>
+diff --git a/kanban/web/src/features/drawer/IssueHeader.tsx b/kanban/web/src/features/drawer/IssueHeader.tsx
+index 8dbe71fc4..f0ec44aec 100644
+--- a/kanban/web/src/features/drawer/IssueHeader.tsx
++++ b/kanban/web/src/features/drawer/IssueHeader.tsx
+@@ -3,6 +3,7 @@ import { EmojiHint } from '../../components/emoji/EmojiHint';
+ import type { EmojiKey } from '../../components/emoji/emojiRegistry';
+ import { StateBadge } from '../../components/state/StateBadge';
+ import { AccessPill } from './AccessPill';
++import { hasIssuePermission } from './permissions';
+ import { useIssueSurfaceSlots, type IssueDetail } from './slots';
+ import { copyToClipboard } from '../../utils/clipboard';
+ import { patchIssue } from '../drawer-rail/railApi';
+@@ -49,11 +50,13 @@ export function IssueHeader({
+   const slots = useIssueSurfaceSlots();
+   const priorityKey = getPriorityEmojiKey(issue.priority?.slug);
+ 
+-  const capabilities = currentUserCapabilities ?? issue.capabilities ?? ['EDIT', 'TRANSITION'];
+-  const canTransition =
+-    capabilities.includes('TRANSITION') ||
+-    capabilities.includes('EDIT') ||
+-    capabilities.includes('ADMIN');
++  const capabilities = currentUserCapabilities ?? issue.capabilities ?? [];
++  const canTransition = hasIssuePermission(
++    Array.isArray(currentUserCapabilities)
++      ? { ...issue, issue_permissions: undefined, capabilities }
++      : { ...issue, capabilities },
++    'issue:transition',
++  );
+ 
+   const availableStates = useMemo(() => {
+     if (projectStates && projectStates.length > 0) {
+diff --git a/kanban/web/src/features/drawer/IssueSurface.test.tsx b/kanban/web/src/features/drawer/IssueSurface.test.tsx
+index 572cc698a..a2041426a 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.test.tsx
++++ b/kanban/web/src/features/drawer/IssueSurface.test.tsx
+@@ -25,6 +25,7 @@ const validIssue: IssueDetail = {
+   project_name: 'Platform Core',
+   summary: 'Harden Multi-Card OIDC & LDAPS Auth Studio',
+   description_markdown: 'Detailed description of the auth hardening task.',
++  capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
+   priority: {
+     slug: 'high',
+     label: 'High',
+@@ -356,7 +357,14 @@ describe('IssueSurface', () => {
+       expect(normalized.object_id).toBe('01931234-5678-7000-8000-000000000555');
+       expect(normalized.etag).toBe('"deadbeef12345678"');
+       expect(normalized.label_ids).toEqual(['lbl-1', 'lbl-2']);
+-      expect(normalized.capabilities).toEqual(['EDIT', 'TRANSITION', 'COMMENT']);
++      expect(normalized.capabilities).toEqual([]);
++
++      const completeNoCaps = {
++        ...validIssue,
++        capabilities: undefined,
++      } as IssueDetail;
++      const normalizedCompleteNoCaps = normalizeIssueDetail(completeNoCaps, 'KAN');
++      expect(normalizedCompleteNoCaps.capabilities).toEqual([]);
+     });
+ 
+     it('edits and saves Markdown + Mermaid description via PATCH /api/v1/issues/{issue_key}', async () => {
+@@ -768,13 +776,14 @@ describe('IssueSurface', () => {
+       expect(normalized3.project_key).toBe('KAN');
+       expect(normalized3.label_ids).toEqual(['lbl-1']);
+ 
+-      // Candidate already fully shaped with project_key, object_id, and etag
++      // Candidate already fully shaped with project_key, object_id, etag, and capabilities
+       const completeCandidate = {
+         key: 'KAN-99',
+         project_key: 'KAN',
+         object_id: 'obj-99',
+         etag: '"etag-99"',
+         summary: 'Full candidate',
++        capabilities: ['VIEW'],
+       };
+       expect(normalizeIssueDetail(completeCandidate as never, null)).toBe(completeCandidate);
+ 
+@@ -2583,6 +2592,7 @@ describe('IssueSurface', () => {
+         project_key: 'KAN',
+         summary: 'Breaker Test Issue',
+         description_markdown: 'Breaker test description',
++        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
+         rework_tripped_at: '2026-11-22T20:00:00Z',
+         rework_rejection_streak: 3,
+       };
+@@ -3168,4 +3178,213 @@ describe('IssueSurface', () => {
+       getSpy.mockRestore();
+     });
+   });
++
++  describe('Fail-closed RBAC capabilities (KAN-924)', () => {
++    it('positive: user with [VIEW, COMMENT, EDIT, TRANSITION] retains editable title, description, and state controls', async () => {
++      const fullAccessIssue: IssueDetail = {
++        ...validIssue,
++        key: 'KAN-924',
++        summary: 'Fail-closed capability enforcement',
++        description_markdown: 'Authoritative read/write description.',
++        state: { id: 'state-in-progress', name: 'In Progress', group: 'started' },
++        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
++      };
++      vi.spyOn(apiClient, 'get').mockResolvedValue(fullAccessIssue);
++
++      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      render(
++        <QueryClientProvider client={queryClient}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-924']}>
++            <IssueSurfaceRoot mode="drawer" issueKey="KAN-924" projectKey="KAN" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByRole('button', { name: 'Edit summary' })).toBeDefined();
++      });
++      expect(screen.getByRole('button', { name: 'Edit description' })).toBeDefined();
++      expect(screen.getByTestId('header-state-select')).toBeDefined();
++      expect(screen.getByTestId('quick-props-state-select')).toBeDefined();
++    });
++
++    it('negative: VIEWER ([VIEW, COMMENT]) renders zero edit summary, edit description, or state transition controls', async () => {
++      const viewerIssue: IssueDetail = {
++        ...validIssue,
++        key: 'KAN-924',
++        summary: 'Viewer read-only summary',
++        description_markdown: 'Read-only description content.',
++        state: { id: 'state-in-progress', name: 'In Progress', group: 'started' },
++        capabilities: ['VIEW', 'COMMENT'],
++      };
++      vi.spyOn(apiClient, 'get').mockResolvedValue(viewerIssue);
++
++      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      render(
++        <QueryClientProvider client={queryClient}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-924']}>
++            <IssueSurfaceRoot mode="drawer" issueKey="KAN-924" projectKey="KAN" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByText('Viewer read-only summary')).toBeDefined();
++        expect(screen.getByText('Read-only description content.')).toBeDefined();
++      });
++      expect(screen.queryByRole('button', { name: 'Edit summary' })).toBeNull();
++      expect(screen.queryByRole('button', { name: 'Edit description' })).toBeNull();
++      expect(screen.queryByTestId('header-state-select')).toBeNull();
++      expect(screen.queryByTestId('quick-props-state-select')).toBeNull();
++      expect(screen.getByTestId('header-state-badge')).toBeDefined();
++    });
++
++    it('security: omitted capabilities (undefined) fails closed with zero edit or transition controls', async () => {
++      const missingCapsIssue: IssueDetail = {
++        key: 'KAN-924',
++        object_id: '92400000-0000-0000-0000-000000000924',
++        project_key: 'KAN',
++        summary: 'Missing caps fail-closed',
++        description_markdown: 'Should render strictly read-only.',
++        state: { id: 'state-todo', name: 'Todo', group: 'unstarted' },
++        capabilities: undefined,
++      };
++      vi.spyOn(apiClient, 'get').mockResolvedValue(missingCapsIssue);
++
++      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      render(
++        <QueryClientProvider client={queryClient}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-924']}>
++            <IssueSurfaceRoot mode="split" issueKey="KAN-924" projectKey="KAN" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByText('Missing caps fail-closed')).toBeDefined();
++        expect(screen.getByText('Should render strictly read-only.')).toBeDefined();
++      });
++      expect(screen.queryByRole('button', { name: 'Edit summary' })).toBeNull();
++      expect(screen.queryByRole('button', { name: 'Edit description' })).toBeNull();
++      expect(screen.queryByTestId('split-edit-btn')).toBeNull();
++      expect(screen.queryByTestId('split-state-select')).toBeNull();
++      expect(screen.queryByTestId('quick-props-state-select')).toBeNull();
++      expect(screen.queryByTestId('split-add-comment-btn')).toBeNull();
++      expect(screen.queryByTestId('split-assign-btn')).toBeNull();
++      expect(screen.queryByTestId('split-assign-to-me-btn')).toBeNull();
++      expect(screen.getByTestId('split-state-badge')).toBeDefined();
++    });
++
++    it('edge: [VIEW]-only user sees read-only drawer without comment composer or mutation affordances', async () => {
++      const viewOnlyIssue: IssueDetail = {
++        ...validIssue,
++        key: 'KAN-924',
++        summary: 'View only issue',
++        description_markdown: 'Strict read-only body.',
++        state: { id: 'state-done', name: 'Done', group: 'completed' },
++        capabilities: ['VIEW'],
++        rework_tripped_at: '2026-11-22T20:00:00Z',
++      };
++      vi.spyOn(apiClient, 'get').mockResolvedValue(viewOnlyIssue);
++
++      const ActivityMock = ({ issue }: { issue: IssueDetail }) => (
++        <div data-testid="activity-mock">
++          {issue.capabilities?.includes('COMMENT') && (
++            <textarea data-testid="comment-composer" aria-label="Add a comment" />
++          )}
++        </div>
++      );
++
++      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      render(
++        <QueryClientProvider client={queryClient}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-924']}>
++            <IssueSurfaceSlotsContext.Provider value={{ activity: ActivityMock }}>
++              <IssueSurfaceRoot mode="split" issueKey="KAN-924" projectKey="KAN" />
++            </IssueSurfaceSlotsContext.Provider>
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByText('View only issue')).toBeDefined();
++        expect(screen.getByText('Strict read-only body.')).toBeDefined();
++      });
++      expect(screen.getByTestId('rework-tripped-banner')).toBeDefined();
++      expect(screen.queryByTestId('rework-reset-btn')).toBeNull();
++      expect(screen.queryByTestId('comment-composer')).toBeNull();
++      expect(screen.queryByTestId('split-add-comment-btn')).toBeNull();
++      expect(screen.queryByTestId('split-edit-btn')).toBeNull();
++      expect(screen.queryByTestId('split-state-select')).toBeNull();
++      expect(screen.queryByTestId('split-assign-btn')).toBeNull();
++      expect(screen.queryByTestId('split-assign-to-me-btn')).toBeNull();
++      expect(screen.queryByRole('button', { name: 'Edit summary' })).toBeNull();
++      expect(screen.queryByRole('button', { name: 'Edit description' })).toBeNull();
++    });
++
++    it('security: cached issues list placeholderData without capabilities fails closed until full payload loads', async () => {
++      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      queryClient.setQueryData(['me'], { id: 'u-viewer' });
++      queryClient.setQueryData(['issues', 'KAN', 'list'], [
++        {
++          id: '92400000-0000-0000-0000-000000000925',
++          key: 'KAN-925',
++          summary: 'Cached list placeholder',
++          state: { id: 'state-todo', name: 'Todo', group: 'unstarted' },
++        },
++      ]);
++      queryClient.setQueryData(['issues', 'KAN', 'paged'], {
++        items: [
++          {
++            id: '92400000-0000-0000-0000-000000000926',
++            key: 'KAN-926',
++            summary: 'Paged placeholder',
++            state: { id: 'state-todo', name: 'Todo', group: 'unstarted' },
++          },
++        ],
++      });
++      queryClient.setQueryData(['issues', 'KAN', 'empty'], null);
++
++      let resolveFull!: (val: IssueDetail) => void;
++      vi.spyOn(apiClient, 'get').mockImplementation(
++        () =>
++          new Promise((resolve) => {
++            resolveFull = resolve;
++          }),
++      );
++
++      render(
++        <QueryClientProvider client={queryClient}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-925']}>
++            <IssueSurfaceRoot mode="drawer" issueKey="KAN-925" projectKey="KAN" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByText('Cached list placeholder')).toBeDefined();
++      });
++      expect(screen.queryByRole('button', { name: 'Edit summary' })).toBeNull();
++      expect(screen.queryByTestId('header-state-select')).toBeNull();
++      expect(screen.getByTestId('header-state-badge')).toBeDefined();
++
++      await act(async () => {
++        resolveFull({
++          ...validIssue,
++          key: 'KAN-925',
++          summary: 'Cached list placeholder',
++          description_markdown: 'Loaded full detail.',
++          capabilities: ['VIEW', 'COMMENT'],
++        });
++        await Promise.resolve();
++      });
++
++      await waitFor(() => {
++        expect(screen.getByText('Loaded full detail.')).toBeDefined();
++      });
++      expect(screen.queryByRole('button', { name: 'Edit summary' })).toBeNull();
++      expect(screen.queryByRole('button', { name: 'Edit description' })).toBeNull();
++      expect(screen.queryByTestId('header-state-select')).toBeNull();
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/drawer/IssueSurface.tsx b/kanban/web/src/features/drawer/IssueSurface.tsx
+index b29a15501..117f0bd4d 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.tsx
++++ b/kanban/web/src/features/drawer/IssueSurface.tsx
+@@ -207,7 +207,12 @@ export function normalizeIssueDetail(
+       ? rawWithItems.items[0]
+       : raw;
+ 
+-  if (candidate.project_key && candidate.object_id && candidate.etag) {
++  if (
++    candidate.project_key &&
++    candidate.object_id &&
++    candidate.etag &&
++    Array.isArray(candidate.capabilities)
++  ) {
+     return candidate;
+   }
+   const keyStr = typeof candidate.key === 'string' ? candidate.key : '';
+@@ -240,7 +245,7 @@ export function normalizeIssueDetail(
+     object_id: candidate.object_id ?? rawId,
+     etag: candidate.etag ?? rawSha,
+     label_ids: derivedLabelIds,
+-    capabilities: candidate.capabilities ?? ['EDIT', 'TRANSITION', 'COMMENT'],
++    capabilities: candidate.capabilities ?? [],
+   };
+ }
+ 
+@@ -1118,15 +1123,10 @@ function IssueSurfaceContent({
+         }>
+       | undefined;
+ 
+-    const capabilities = currentIssue.capabilities ?? ['EDIT', 'TRANSITION'];
+-    const canTransition =
+-      hasIssuePermission(currentIssue, 'issue:transition') ||
+-      capabilities.includes('TRANSITION') ||
+-      capabilities.includes('EDIT') ||
+-      capabilities.includes('ADMIN');
+-    const canEdit =
+-      canModifyIssueField(currentIssue, 'description') &&
+-      (capabilities.includes('EDIT') || capabilities.includes('ADMIN'));
++    const canTransition = hasIssuePermission(currentIssue, 'issue:transition');
++    const canEdit = canModifyIssueField(currentIssue, 'description');
++    const canComment = hasIssuePermission(currentIssue, 'issue:comment');
++    const canAssign = canModifyIssueField(currentIssue, 'assignees');
+ 
+     const headerStates = (() => {
+       if (projectStates.length > 0) {
+@@ -1214,26 +1214,28 @@ function IssueSurfaceContent({
+                 Rework loop limit exceeded. Agent-initiated transitions are paused until human intervention or reset.
+               </span>
+             </div>
+-            <button
+-              type="button"
+-              className="rework-tripped-banner__reset-btn"
+-              data-testid="rework-reset-btn"
+-              onClick={() => {
+-                void (async () => {
+-                  try {
+-                    await apiClient.post('/api/v1/issues/{issue_key}/reset-rework-breaker', {
+-                      params: { issue_key: currentIssue.key },
+-                    });
+-                    void refetch();
+-                    window.dispatchEvent(new CustomEvent('kb:issue-updated'));
+-                  } catch {
+-                    // ignore
+-                  }
+-                })();
+-              }}
+-            >
+-              Reset Circuit Breaker
+-            </button>
++            {canTransition && (
++              <button
++                type="button"
++                className="rework-tripped-banner__reset-btn"
++                data-testid="rework-reset-btn"
++                onClick={() => {
++                  void (async () => {
++                    try {
++                      await apiClient.post('/api/v1/issues/{issue_key}/reset-rework-breaker', {
++                        params: { issue_key: currentIssue.key },
++                      });
++                      void refetch();
++                      window.dispatchEvent(new CustomEvent('kb:issue-updated'));
++                    } catch {
++                      // ignore
++                    }
++                  })();
++                }}
++              >
++                Reset Circuit Breaker
++              </button>
++            )}
+           </div>
+         )}
+         {conflictError && (
+@@ -1551,7 +1553,7 @@ function IssueSurfaceContent({
+             >
+               <SafeMarkdownPreview markdown={currentIssue.description_markdown ?? ''} />
+             </div>
+-            {(currentIssue.capabilities === undefined || currentIssue.capabilities.includes('EDIT') || currentIssue.capabilities.includes('ADMIN')) && (
++            {canEdit && (
+               <button
+                 type="button"
+                 className="surface__description-edit-btn"
+@@ -1821,7 +1823,6 @@ function IssueSurfaceContent({
+             toggleFullScreen={handleToggleFullScreen}
+             projectStates={projectStates}
+             onStateChange={handleHeaderStateChange}
+-            currentUserCapabilities={capabilities}
+           />
+         )}
+         {mode === 'split' ? (
+@@ -1842,26 +1843,28 @@ function IssueSurfaceContent({
+                           Rework loop limit exceeded. Agent-initiated transitions are paused until human intervention or reset.
+                         </span>
+                       </div>
+-                      <button
+-                        type="button"
+-                        className="rework-tripped-banner__reset-btn"
+-                        data-testid="rework-reset-btn"
+-                        onClick={() => {
+-                          void (async () => {
+-                            try {
+-                              await apiClient.post('/api/v1/issues/{issue_key}/reset-rework-breaker', {
+-                                params: { issue_key: currentIssue.key },
+-                              });
+-                              void refetch();
+-                              window.dispatchEvent(new CustomEvent('kb:issue-updated'));
+-                            } catch {
+-                              // ignore
+-                            }
+-                          })();
+-                        }}
+-                      >
+-                        Reset Circuit Breaker
+-                      </button>
++                      {canTransition && (
++                        <button
++                          type="button"
++                          className="rework-tripped-banner__reset-btn"
++                          data-testid="rework-reset-btn"
++                          onClick={() => {
++                            void (async () => {
++                              try {
++                                await apiClient.post('/api/v1/issues/{issue_key}/reset-rework-breaker', {
++                                  params: { issue_key: currentIssue.key },
++                                });
++                                void refetch();
++                                window.dispatchEvent(new CustomEvent('kb:issue-updated'));
++                              } catch {
++                                // ignore
++                              }
++                            })();
++                          }}
++                        >
++                          Reset Circuit Breaker
++                        </button>
++                      )}
+                     </div>
+                   )}
+                   {conflictError && (
+@@ -2124,7 +2127,7 @@ function IssueSurfaceContent({
+                           >
+                             <SafeMarkdownPreview markdown={currentIssue.description_markdown ?? ''} />
+                           </div>
+-                          {(currentIssue.capabilities === undefined || currentIssue.capabilities.includes('EDIT') || currentIssue.capabilities.includes('ADMIN')) && (
++                          {canEdit && (
+                             <button
+                               type="button"
+                               className="surface__description-edit-btn"
+@@ -2205,17 +2208,19 @@ function IssueSurfaceContent({
+                   <details open className="split-section" data-testid="split-section-activity">
+                     <summary className="split-section-summary">Activity / Comments</summary>
+                     <div className="split-section-body">
+-                      <div className="split-activity-actions">
+-                        <button
+-                          type="button"
+-                          className="split-toolbar-btn split-add-comment-btn"
+-                          data-testid="split-add-comment-btn"
+-                          aria-label="Add comment"
+-                          onClick={handleAddCommentClick}
+-                        >
+-                          💬 Add comment
+-                        </button>
+-                      </div>
++                      {canComment && (
++                        <div className="split-activity-actions">
++                          <button
++                            type="button"
++                            className="split-toolbar-btn split-add-comment-btn"
++                            data-testid="split-add-comment-btn"
++                            aria-label="Add comment"
++                            onClick={handleAddCommentClick}
++                          >
++                            💬 Add comment
++                          </button>
++                        </div>
++                      )}
+                       {ActivitySlot ? (
+                         <ActivitySlot issue={currentIssue} currentUserId={currentUserId} />
+                       ) : (
+@@ -2263,15 +2268,17 @@ function IssueSurfaceContent({
+                     ) : (
+                       <StateBadge state={currentIssue.state ?? undefined} testId="split-state-badge" />
+                     )}
+-                    <button
+-                      type="button"
+-                      className="split-toolbar-btn"
+-                      data-testid="split-assign-btn"
+-                      aria-label="Assign issue"
+-                      onClick={handleAssignClick}
+-                    >
+-                      👤 Assign
+-                    </button>
++                    {canAssign && (
++                      <button
++                        type="button"
++                        className="split-toolbar-btn"
++                        data-testid="split-assign-btn"
++                        aria-label="Assign issue"
++                        onClick={handleAssignClick}
++                      >
++                        👤 Assign
++                      </button>
++                    )}
+                     <button
+                       type="button"
+                       className={`split-toolbar-btn split-favorite-btn${isFavorite ? ' split-toolbar-btn--fav-active' : ''}`}
+@@ -2381,14 +2388,16 @@ function IssueSurfaceContent({
+                         <span className="split-sidebar-card-title">Assignee</span>
+                         <div className="split-assignee-row">
+                           <span>{assigneeDisplayName}</span>
+-                          <button
+-                            type="button"
+-                            className="split-assign-to-me-btn"
+-                            data-testid="split-assign-to-me-btn"
+-                            onClick={() => void handleAssignToMe()}
+-                          >
+-                            Assign to me
+-                          </button>
++                          {canAssign && (
++                            <button
++                              type="button"
++                              className="split-assign-to-me-btn"
++                              data-testid="split-assign-to-me-btn"
++                              onClick={() => void handleAssignToMe()}
++                            >
++                              Assign to me
++                            </button>
++                          )}
+                         </div>
+                       </div>
+                     </div>
+diff --git a/kanban/web/src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx b/kanban/web/src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx
+index 98b35202e..4384fbb0c 100644
+--- a/kanban/web/src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx
++++ b/kanban/web/src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx
+@@ -236,6 +236,7 @@ describe('IssueSurface split mode (KAN-52 Problem 3)', () => {
+ 
+     await waitFor(() => {
+       expect(screen.getByTestId('split-action-toolbar')).toBeDefined();
++      expect(screen.getByTestId('split-edit-btn')).toBeDefined();
+     });
+ 
+     // 1. Edit button
+@@ -694,6 +695,7 @@ describe('IssueSurface split mode (KAN-52 Problem 3)', () => {
+ 
+     await waitFor(() => {
+       expect(screen.getByTestId('split-action-toolbar')).toBeDefined();
++      expect(screen.getByTestId('split-edit-btn')).toBeDefined();
+     });
+ 
+     // 1. Verify .surface__header--split contains split-edit-btn and does NOT contain duplicate #KAN-52 text
+diff --git a/kanban/web/src/features/drawer/SummaryField.test.tsx b/kanban/web/src/features/drawer/SummaryField.test.tsx
+index dec17a161..f0d4fa97e 100644
+--- a/kanban/web/src/features/drawer/SummaryField.test.tsx
++++ b/kanban/web/src/features/drawer/SummaryField.test.tsx
+@@ -17,6 +17,7 @@ const mockIssue: IssueDetail = {
+   project_key: 'KAN',
+   project_name: 'kanban',
+   summary: 'Original Summary',
++  capabilities: ['VIEW', 'EDIT'],
+   etag: '"etag-123"',
+ };
+ 
+diff --git a/kanban/web/src/features/drawer/__tests__/permissions.test.ts b/kanban/web/src/features/drawer/__tests__/permissions.test.ts
+index bc4ba201f..0e3323a14 100644
+--- a/kanban/web/src/features/drawer/__tests__/permissions.test.ts
++++ b/kanban/web/src/features/drawer/__tests__/permissions.test.ts
+@@ -18,7 +18,7 @@ describe('Granular RBAC Issue Permissions Evaluator (KAN-83)', () => {
+     expect(canModifyIssueField(issue, 'state')).toBe(false);
+   });
+ 
+-  it('falls back to capabilities when editable_fields is absent and defaults to true when both absent', () => {
++  it('falls back to capabilities when editable_fields is absent and fails closed when both absent', () => {
+     const editIssue = {
+       capabilities: ['EDIT'],
+     };
+@@ -36,7 +36,14 @@ describe('Granular RBAC Issue Permissions Evaluator (KAN-83)', () => {
+     expect(canModifyIssueField(viewerIssue, 'priority')).toBe(false);
+     expect(canModifyIssueField(viewerIssue, 'summary')).toBe(false);
+ 
+-    expect(canModifyIssueField({}, 'summary')).toBe(true);
++    const viewerCommentIssue = {
++      capabilities: ['VIEW', 'COMMENT'],
++    };
++    expect(canModifyIssueField(viewerCommentIssue, 'summary')).toBe(false);
++    expect(canModifyIssueField(viewerCommentIssue, 'description')).toBe(false);
++
++    expect(canModifyIssueField({}, 'summary')).toBe(false);
++    expect(canModifyIssueField({ capabilities: undefined }, 'description')).toBe(false);
+   });
+ 
+   it('respects issue_permissions list over legacy capabilities', () => {
+@@ -56,6 +63,9 @@ describe('Granular RBAC Issue Permissions Evaluator (KAN-83)', () => {
+   it('evaluates legacy capabilities mappings in hasIssuePermission when issue_permissions is absent', () => {
+     expect(hasIssuePermission({ capabilities: ['ADMIN'] }, 'issue:delete')).toBe(true);
+     expect(hasIssuePermission({ capabilities: ['VIEW'] }, 'issue:view')).toBe(true);
++    expect(hasIssuePermission({ capabilities: ['VIEWER'] }, 'issue:view')).toBe(true);
++    expect(hasIssuePermission({ capabilities: ['VIEWER'] }, 'field:view_summary')).toBe(true);
++    expect(hasIssuePermission({ capabilities: ['VIEWER'] }, 'issue:transition')).toBe(false);
+     expect(hasIssuePermission({ capabilities: ['EDIT'] }, 'field:view_summary')).toBe(true);
+     expect(hasIssuePermission({ capabilities: [] }, 'issue:view')).toBe(false);
+ 
+@@ -73,7 +83,13 @@ describe('Granular RBAC Issue Permissions Evaluator (KAN-83)', () => {
+     expect(hasIssuePermission({ capabilities: ['EDIT'] }, 'issue:move_rank')).toBe(true);
+     expect(hasIssuePermission({ capabilities: ['VIEW'] }, 'issue:move_rank')).toBe(false);
+ 
+-    expect(hasIssuePermission({}, 'issue:move_rank')).toBe(true);
++    expect(hasIssuePermission({}, 'issue:move_rank')).toBe(false);
++    expect(hasIssuePermission({}, 'issue:view')).toBe(false);
++    expect(hasIssuePermission({}, 'issue:comment')).toBe(false);
++    expect(hasIssuePermission({}, 'issue:transition')).toBe(false);
++    expect(hasIssuePermission({ capabilities: ['VIEW', 'COMMENT'] }, 'issue:transition')).toBe(false);
++    expect(hasIssuePermission({ capabilities: ['VIEW', 'COMMENT'] }, 'issue:edit')).toBe(false);
++    expect(hasIssuePermission({ capabilities: ['VIEW'] }, 'issue:comment')).toBe(false);
+   });
+ 
+   it('returns false for null or undefined issue', () => {
+diff --git a/kanban/web/src/features/drawer/drawerCoverage.test.tsx b/kanban/web/src/features/drawer/drawerCoverage.test.tsx
+index 54fcfb218..d47727368 100644
+--- a/kanban/web/src/features/drawer/drawerCoverage.test.tsx
++++ b/kanban/web/src/features/drawer/drawerCoverage.test.tsx
+@@ -21,6 +21,7 @@ const mockIssue: IssueDetail = {
+   project_name: 'Platform Core',
+   summary: 'Auth Studio',
+   description_markdown: 'Markdown description',
++  capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
+   priority: null,
+ };
+ 
+diff --git a/kanban/web/src/features/drawer/permissions.ts b/kanban/web/src/features/drawer/permissions.ts
+index bf62c505c..36019b304 100644
+--- a/kanban/web/src/features/drawer/permissions.ts
++++ b/kanban/web/src/features/drawer/permissions.ts
+@@ -18,7 +18,7 @@ export interface PermissionBearerIssue {
+  * Precedence:
+  * 1. If issue.editable_fields is provided, check if fieldName is included.
+  * 2. Fall back to issue.capabilities check (EDIT or ADMIN).
+- * 3. Default to true if neither is present.
++ * 3. Fail closed (default to false) if neither is present.
+  */
+ export function canModifyIssueField(
+   issue: PermissionBearerIssue | null | undefined,
+@@ -34,7 +34,7 @@ export function canModifyIssueField(
+     return issue.capabilities.includes('EDIT') || issue.capabilities.includes('ADMIN');
+   }
+ 
+-  return true;
++  return false;
+ }
+ 
+ /**
+@@ -43,7 +43,7 @@ export function canModifyIssueField(
+  * Precedence:
+  * 1. If issue.issue_permissions is provided, check if permissionKey is included.
+  * 2. Fall back to issue.capabilities mappings.
+- * 3. Default to true if neither is present.
++ * 3. Fail closed (default to false) if neither is present.
+  */
+ export function hasIssuePermission(
+   issue: PermissionBearerIssue | null | undefined,
+@@ -58,7 +58,11 @@ export function hasIssuePermission(
+   if (Array.isArray(issue.capabilities)) {
+     if (issue.capabilities.includes('ADMIN')) return true;
+     if (permissionKey === 'issue:view' || permissionKey.startsWith('field:view')) {
+-      return issue.capabilities.includes('VIEW') || issue.capabilities.includes('EDIT');
++      return (
++        issue.capabilities.includes('VIEW') ||
++        issue.capabilities.includes('VIEWER') ||
++        issue.capabilities.includes('EDIT')
++      );
+     }
+     if (permissionKey === 'issue:comment') {
+       return issue.capabilities.includes('COMMENT') || issue.capabilities.includes('EDIT');
+@@ -72,5 +76,5 @@ export function hasIssuePermission(
+     return issue.capabilities.includes('EDIT');
+   }
+ 
+-  return true;
++  return false;
+ }

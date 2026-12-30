@@ -631,7 +631,7 @@ describe('IssueHeader', () => {
       expect(screen.getByTestId('header-state-badge')).toBeDefined();
       unmount5();
 
-      // Branch 6: currentUserCapabilities omitted, issue.capabilities omitted -> defaults to ['EDIT', 'TRANSITION']
+      // Branch 6: currentUserCapabilities omitted, issue.capabilities omitted -> fails closed to read-only badge
       const issueNoCaps: IssueDetail = {
         ...baseIssue,
         capabilities: undefined,
@@ -646,8 +646,72 @@ describe('IssueHeader', () => {
           />
         </Wrapper>,
       );
-      expect(screen.getByTestId('header-state-select')).toBeDefined();
+      expect(screen.queryByTestId('header-state-select')).toBeNull();
+      expect(screen.getByTestId('header-state-badge')).toBeDefined();
       unmount6();
+
+      // Branch 6b: VIEWER with ['VIEW', 'COMMENT'] fails closed to read-only badge
+      const { unmount: unmount6b } = render(
+        <Wrapper>
+          <IssueHeader
+            issue={{ ...baseIssue, capabilities: ['VIEW', 'COMMENT'] }}
+            mode="drawer"
+            onClose={vi.fn()}
+            toggleFullScreen={vi.fn()}
+          />
+        </Wrapper>,
+      );
+      expect(screen.queryByTestId('header-state-select')).toBeNull();
+      expect(screen.getByTestId('header-state-badge')).toBeDefined();
+      unmount6b();
+
+      // Branch 6c: ['VIEW']-only fails closed to read-only badge
+      const { unmount: unmount6c } = render(
+        <Wrapper>
+          <IssueHeader
+            issue={{ ...baseIssue, capabilities: ['VIEW'] }}
+            mode="drawer"
+            onClose={vi.fn()}
+            toggleFullScreen={vi.fn()}
+          />
+        </Wrapper>,
+      );
+      expect(screen.queryByTestId('header-state-select')).toBeNull();
+      expect(screen.getByTestId('header-state-badge')).toBeDefined();
+      unmount6c();
+
+      // Branch 6d: full MEMBER/ADMIN capabilities ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'] enables state select
+      const { unmount: unmount6d } = render(
+        <Wrapper>
+          <IssueHeader
+            issue={{ ...baseIssue, capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'] }}
+            mode="drawer"
+            onClose={vi.fn()}
+            toggleFullScreen={vi.fn()}
+          />
+        </Wrapper>,
+      );
+      expect(screen.getByTestId('header-state-select')).toBeDefined();
+      unmount6d();
+
+      // Branch 6e: explicit issue_permissions overrides capabilities when currentUserCapabilities is omitted
+      const { unmount: unmount6e } = render(
+        <Wrapper>
+          <IssueHeader
+            issue={{
+              ...baseIssue,
+              capabilities: ['EDIT', 'TRANSITION'],
+              issue_permissions: ['issue:view'],
+            }}
+            mode="drawer"
+            onClose={vi.fn()}
+            toggleFullScreen={vi.fn()}
+          />
+        </Wrapper>,
+      );
+      expect(screen.queryByTestId('header-state-select')).toBeNull();
+      expect(screen.getByTestId('header-state-badge')).toBeDefined();
+      unmount6e();
 
       // Branch 7: canTransition enabled via ADMIN capability
       const { unmount: unmount7 } = render(

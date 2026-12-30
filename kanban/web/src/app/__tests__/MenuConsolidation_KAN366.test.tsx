@@ -357,7 +357,7 @@ describe('MenuConsolidation KAN-366 Feature Unit Tests', () => {
         expect(patchIssueSpy).toHaveBeenCalledWith(
           'KAN-100',
           { state_id: 'state-in-progress' },
-          undefined,
+          '"etag-kan-100"',
         );
       });
     });
