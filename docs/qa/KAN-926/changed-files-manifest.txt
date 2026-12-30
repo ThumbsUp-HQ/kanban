@@ -1,7 +1,7 @@
 673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-926/api-specialist-review.md
 106b507e4b904ff8773d61dae7fec6e0920cb763118e16db2277e934a61f0a52  docs/qa/KAN-926/build-check.txt
 954968acca77dc146ba6de974d5d49e9183a7e63bb9fff84cde338d3520300f7  docs/qa/KAN-926/git-diff.patch
-c98c153a2cee1805fd25a115a1a6c58142b13412cf2a95b5122f31a4e5da9acb  docs/qa/KAN-926/message-to-reality-checker.md
+5f696ad7a17c9ef6079b98bc5b76f26f0f0739cbe53ae33883c25df3652d5b05  docs/qa/KAN-926/message-to-reality-checker.md
 53ef5b7956fb4f7b2af85fef7458fc1139f775e7cc73ef506bc3bce80bb24eea  docs/qa/KAN-926/screenshots/01-board-dark.png
 0bda57610425b80604f8e411b7d92bb94a50c1b9ae2289fea11e65d739dcdb40  docs/qa/KAN-926/screenshots/01-board-light.png
 5836ad8559f0f783cb798f7c9927598fb883bd4f2850b878d8e98d0e8b3bfd55  docs/qa/KAN-926/screenshots/02-drawer-kan1-dark.png
