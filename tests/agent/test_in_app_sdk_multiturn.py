@@ -41,7 +41,8 @@ NONCE = "n0nce" + "f" * 27
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> tuple[Path, str]:
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
+    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
     work = tmp_path / "work"
     work.mkdir()
 

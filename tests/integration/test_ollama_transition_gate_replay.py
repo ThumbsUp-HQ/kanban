@@ -189,6 +189,7 @@ def make_event(bare: tuple[Path, str], scenario: str) -> dict[str, Any]:
             "repo_access_mode": "read-only",
             "reality_checker": True,
             "model": LIVE_MODEL,
+            "allowed_mirror_root": str(bare_path.parent),
         },
         "repo_context": RepoContext(
             mount_path=str(bare_path),

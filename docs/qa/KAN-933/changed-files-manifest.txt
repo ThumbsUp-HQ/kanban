@@ -1,0 +1,15 @@
+673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-933/api-specialist-review.md
+62a28d5a394d10b2f5dc60630ce5d9fb2a61b2d6296ddd2264b33b8b808aa70a  docs/qa/KAN-933/build-check.txt
+66c0c7d7ade916ceead677d74e1a8e1315a48175ea7f00e4c4f17fef11c3a29e  docs/qa/KAN-933/git-diff.patch
+32049786676de793d44dd84a25cf2883a93c96eb16f602eee3da1bd3ac77d347  docs/qa/KAN-933/message-to-reality-checker.md
+3f8d1618886cfeac478901194509c5da70097c492aae928438f9114fad0de547  docs/qa/KAN-933/screenshots/01-timeline-desktop-1440x900-light.png
+64c90ededf81bd5587acae913c66f0bd8fbd5036973db674a62ebe77d644b5df  docs/qa/KAN-933/screenshots/02-timeline-desktop-1440x900-dark.png
+f26805054c92cf5db456f92576f6f6092a2d6a96b97e8b68a2856cccf7d4916e  docs/qa/KAN-933/screenshots/03-timeline-tablet-1024x768-light.png
+4232092c5ac1a2f9d9aa34b0207acbb50405a4d5bcd2d3fb646a031c0ca4b2fb  docs/qa/KAN-933/screenshots/04-timeline-mobile-390x844-light.png
+50c7371f326ef879808b3782f3b8cc0960509b443f378bc6828c25ac3089bb03  docs/qa/KAN-933/screenshots/05-timeline-mobile-390x844-dark.png
+717f096572a96e4620a3f987cee11423654161930248ff047b01868f2a7ed957  docs/qa/KAN-933/screenshots/dom-metrics.json
+e6daf073b5356415d06aeb9939b9d0e84c06e4f4c492404bbce66fecdc4c3984  docs/qa/KAN-933/ui-specialist-review.md
+f907319091ebd16928ee36f335a8a6a4feae73514ec0678050c12779379ffe1d  docs/qa/KAN-933/unit-test-results.txt
+e33649cda2f4771614649c616ad22ce73c1237d60a38a399f7f9e471d1cf01ae  kanban/web/src/features/timeline/TimelineView.tsx
+7520bf259a661ddd2d498c0f223a01011f0bb5414a7b48559da8f7999b059529  kanban/web/src/features/timeline/calendarTimeline.css
+94374389320f5056a1cee2dbd61b6666c7355e2ddf89d9bc15aca0c6230bdf50  kanban/web/src/features/views/viewRegistry.tsx

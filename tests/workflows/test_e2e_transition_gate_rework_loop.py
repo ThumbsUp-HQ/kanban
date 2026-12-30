@@ -71,6 +71,7 @@ class RepoVerifierHarness(Harness):
             execution_id=ctx.execution_id or str(uuid.uuid4()),
             repo_context=repo_ctx,
             base_dir=self.tmp_base_dir,
+            allowed_mirror_root=repo_ctx.mirror_path.parent if repo_ctx.mirror_path else None,
         )
         staging_dir = await mgr.materialize()
         try:

@@ -22,6 +22,7 @@
    - Updated `RunnerJobExecutor.execute_job` (`agent/remote_runner/executor.py:97-99, 194-228`) to strip any untrusted `allowed_mirror_root` arriving over WSS in `dispatch.agent_spec` and pin `sanitized_spec["allowed_mirror_root"] = str(mount_root)` for both `cli_pipe` and `in_app_sdk` execution paths when `resolved_repo_path is not None`.
    - Updated `handle_validate_transition` (`agent/cli_commands/validate_transition.py:1675-1677, 1712-1720, 1834-1838, 1953-1959`) to resolve `resolved_cli_repo = repo_path.resolve(strict=True)` when `--repo-path` is explicitly provided and `setdefault("allowed_mirror_root", str(resolved_cli_repo))` on both `in_app_sdk` and `cli_pipe` configs (preserving explicit mismatches so they still fail closed).
    - Removed masking `_allow_tmp_git_mirrors` fixtures from `test_daemon_e2e.py`, `test_validate_transition.py`, `test_validate_transition_forensics.py`, and `test_benchmark_gatelab.py`, and added `test_executor_strips_hostile_allowed_mirror_root_and_pins_mount_root` (`test_daemon_e2e.py:742-830`).
+   - Updated the 3 top-level CI integration tests (`tests/integration/test_ollama_transition_gate_replay.py`, `tests/agent/test_in_app_sdk_multiturn.py`, `tests/workflows/test_e2e_transition_gate_rework_loop.py`) to pass `allowed_mirror_root` / `KB_GIT_MIRRORS_DIR` pointing to their `tmp_path` bare-repo dir (fixing Forgejo CI Run `1453` failures without relaxing production containment).
    - Added `kanban/tests/runners/test_hub.py` covering strict base64 validation, decode-before-scrubbing, byte caps, invalid UTF-8, non-corruption round-trip, and pending-future fail-closed behavior.
    - Zero destructive probes or modifications performed against `k.hackedyour.info` or `192.168.1.101`.
 
@@ -62,4 +63,4 @@
 - `agent/tools/repo_tools.py` (`L640-L680`, `L895-L1018`): `:(literal){norm_path}` + `literal_pathspecs=False` on `grep`/`log`/`diff`.
 - `agent/tests/remote_runner/test_daemon_e2e.py` (`L742-L830`), `agent/tests/tools/test_repo_path_guard.py` (`L95-L201`), `agent/tests/runners/test_repo_snapshot.py` (`L250-L376`), `kanban/tests/runners/test_hub.py` (`L1-L318`).
 - `docs/qa/KAN-958/unit-test-results.txt` (`L383-L410`): `validate-tool-call` and pathspec magic probes.
-- `docs/qa/KAN-958/git-diff.patch`: Full commit-scoped diff excluding `docs/qa/`.
+- `docs/qa/KAN-958/git-diff.patch`: Full commit-scoped diff excluding `docs/qa/` (includes the 3 top-level CI test fixture updates).

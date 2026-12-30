@@ -1,7 +1,7 @@
 7b7022b6db26362ecd3ddca9748bb5b886982d5eccc17780caa1bea7c76deb58  docs/qa/KAN-919/api-specialist-review.md
 2df8205538d2e973ad47965c805b220383474152fc90de0dc6037426672f9ab3  docs/qa/KAN-919/build-check.txt
 9b1de09ce28245fcd9225db7156dea5e7d8ff2503663291012bbd7b56f49532c  docs/qa/KAN-919/git-diff.patch
-fbd65b212368214ab36d1efe130e786fa19f5af7b20dcbb9d9088a1f48c227fc  docs/qa/KAN-919/message-to-reality-checker.md
+b238225ceb5fe64885e8c2c397afb690e7e4427dfc7dba9b5fa557020c45b20c  docs/qa/KAN-919/message-to-reality-checker.md
 b9bd872f5453a474dc4a30fda0130ccd681920fe4b64bd6ff144ba2f964c62ab  docs/qa/KAN-919/screenshots/01-board-live-sync-light-desktop.png
 628ea854e9b5c4b123763cacd6eb7252665ab87443fa242850a223370f922d78  docs/qa/KAN-919/screenshots/02-board-live-sync-dark-tablet.png
 90a425216e6866b4f6bbced47aae74821a68519c564c363eabcb6362ddecf9c7  docs/qa/KAN-919/screenshots/03-board-live-sync-light-mobile.png
@@ -13,5 +13,5 @@ b1f0d0de02b4a57280137d76327b7fd626b61496aba7caf17b31702d1352e9f8  kanban/tests/r
 091093af2bfb268dc4fcc0b5c3ca8b83bd7da4be4dad4cdf721876126d3b6fcc  kanban/web/src/api/realtime.ts
 a8b264a49c7bf824d42697de1a787603c127a0e257aad5e32998fec3cb2777e6  kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx
 809fc0cf46e84f4e0072a02a412b44825e2946dee851226091115f28754fb214  kanban/web/src/features/gates/useGateRealtimeSync.ts
-d452d25a97e90b3ea0d54a5e9f35a4402a5cc15778ae1946fd45a40674098850  kanban/web/src/features/views/viewRegistry.tsx
+94374389320f5056a1cee2dbd61b6666c7355e2ddf89d9bc15aca0c6230bdf50  kanban/web/src/features/views/viewRegistry.tsx
 a339956629ae6f2252b70baa5254ab2e96e654c5bb9021c0f32a4380b1492d4d  kanban/workflows/async_gate.py

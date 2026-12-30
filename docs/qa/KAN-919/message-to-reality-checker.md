@@ -19,9 +19,9 @@
 | `kanban/web/src/api/realtime.ts` | `L39-L83` | `SSE_EVENT_NAMES` registering `comment.*`, `link.*`, `workflow.gate.*`, `gate.*`, and `issue.transition_rejected` |
 | `kanban/web/src/api/realtime.ts` | `L1115-L1163` | `bindQueryInvalidation` routing for `comment.*` and `link.*` (`qk.objectLinks`) + `kb:issue-updated` |
 | `kanban/web/src/api/realtime.ts` | `L1188-L1206` | `bindQueryInvalidation` routing for `workflow.gate.*` and `gate.*` + `kb:issue-updated` |
-| `kanban/web/src/features/views/viewRegistry.tsx` | `L703-L706` | `isRefreshing` and `pendingRefresh` lock-and-trailing-refresh state flags |
-| `kanban/web/src/features/views/viewRegistry.tsx` | `L740-L750` | `refreshLive` lock guard (`if (isRefreshing) { pendingRefresh = true; return; }`) with zero mid-flight abort |
-| `kanban/web/src/features/views/viewRegistry.tsx` | `L788-L824` | `.finally` trailing refresh execution + `handleIssueUpdated` immediate `pendingStatePatchesRef` card move |
+| `kanban/web/src/features/views/viewRegistry.tsx` | `L713-L716` | `isRefreshing` and `pendingRefresh` lock-and-trailing-refresh state flags |
+| `kanban/web/src/features/views/viewRegistry.tsx` | `L753-L760` | `refreshLive` lock guard (`if (isRefreshing) { pendingRefresh = true; return; }`) with zero mid-flight abort |
+| `kanban/web/src/features/views/viewRegistry.tsx` | `L799-L835` | `.finally` trailing refresh execution + `handleIssueUpdated` immediate `pendingStatePatchesRef` card move |
 | `kanban/web/src/features/gates/useGateRealtimeSync.ts` | `L93-L135` | `resolveSyncedState` preserving real workflow state groups from cached states |
 | `kanban/tests/realtime/test_board_activity_outbox_events.py` | `L527-L539` | Gate outbox parity assertions for `GATE_PENDING`, `GATE_APPROVED`, `GATE_REJECTED`, `GATE_TIMED_OUT`, `GATE_CANCELLED` |
 | `kanban/tests/realtime/test_board_activity_outbox_events.py` | `L720-L740` | `WORK_COMPLETED` `verification_proof` `> 7168B` compaction assertion (`<= MAX_PAYLOAD_BYTES`) |
@@ -40,4 +40,4 @@
 - `docs/qa/KAN-919/screenshots/02-board-live-sync-dark-tablet.png` (supplemental live-Postgres capture, `1024x768` Dark)
 - `docs/qa/KAN-919/screenshots/03-board-live-sync-light-mobile.png` (supplemental live-Postgres capture, `390x844` Light)
 
-Extra context ranges (read on demand): `kanban/web/src/api/realtime.ts` `L1045-L1095` (`invalidateLinkObjectKeys` + `issue.transition_rejected` routing at `L1069`), `kanban/web/src/features/views/viewRegistry.tsx` `L257-L340` (`shouldProcessIssueUpdatedEvent` + `extractImmediateTransitionPatch`) and `L609-L611` (`pendingStatePatchesRef` declaration), and `kanban/web/src/api/__tests__/realtime.test.ts` `L658-L678` (`qk.objectLinks` invalidation assertions).
+Extra context ranges (read on demand): `kanban/web/src/api/realtime.ts` `L1045-L1095` (`invalidateLinkObjectKeys` + `issue.transition_rejected` routing at `L1069`), `kanban/web/src/features/views/viewRegistry.tsx` `L257-L340` (`shouldProcessIssueUpdatedEvent` + `extractImmediateTransitionPatch`) and `L618-L620` (`pendingStatePatchesRef` declaration), and `kanban/web/src/api/__tests__/realtime.test.ts` `L658-L678` (`qk.objectLinks` invalidation assertions).

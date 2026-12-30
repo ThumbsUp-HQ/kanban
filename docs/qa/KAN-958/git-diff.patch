@@ -2131,3 +2131,41 @@ index 000000000..afe6d9528
 +    assert len(out) > MAX_DECODED_STREAM_BYTES
 +    assert b"PASSWORD=abc" not in out
 +    assert b"REDACTED" in out
+diff --git a/tests/agent/test_in_app_sdk_multiturn.py b/tests/agent/test_in_app_sdk_multiturn.py
+index e286d7921..21d71a55f 100644
+--- a/tests/agent/test_in_app_sdk_multiturn.py
++++ b/tests/agent/test_in_app_sdk_multiturn.py
+@@ -41,7 +41,8 @@ NONCE = "n0nce" + "f" * 27
+ 
+ 
+ @pytest.fixture
+-def repo(tmp_path: Path) -> tuple[Path, str]:
++def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
+     work = tmp_path / "work"
+     work.mkdir()
+ 
+diff --git a/tests/integration/test_ollama_transition_gate_replay.py b/tests/integration/test_ollama_transition_gate_replay.py
+index fa9c5dc68..39275b14c 100644
+--- a/tests/integration/test_ollama_transition_gate_replay.py
++++ b/tests/integration/test_ollama_transition_gate_replay.py
+@@ -189,6 +189,7 @@ def make_event(bare: tuple[Path, str], scenario: str) -> dict[str, Any]:
+             "repo_access_mode": "read-only",
+             "reality_checker": True,
+             "model": LIVE_MODEL,
++            "allowed_mirror_root": str(bare_path.parent),
+         },
+         "repo_context": RepoContext(
+             mount_path=str(bare_path),
+diff --git a/tests/workflows/test_e2e_transition_gate_rework_loop.py b/tests/workflows/test_e2e_transition_gate_rework_loop.py
+index 364aa2883..0057dea6b 100644
+--- a/tests/workflows/test_e2e_transition_gate_rework_loop.py
++++ b/tests/workflows/test_e2e_transition_gate_rework_loop.py
+@@ -71,6 +71,7 @@ class RepoVerifierHarness(Harness):
+             execution_id=ctx.execution_id or str(uuid.uuid4()),
+             repo_context=repo_ctx,
+             base_dir=self.tmp_base_dir,
++            allowed_mirror_root=repo_ctx.mirror_path.parent if repo_ctx.mirror_path else None,
+         )
+         staging_dir = await mgr.materialize()
+         try:

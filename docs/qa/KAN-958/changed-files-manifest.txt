@@ -7,8 +7,8 @@ c7cb7d9949ea4567ae5c1ec09f7037516611a23c4ab764995e02f25437ac109d  agent/remote_r
 042f3ba3dce0271789445c8619958fb19cf19303c11fc92c9798713b0f12db9a  agent/tools/repo_tools.py
 69e29f322641afcc28cf5c0b05736e8aa6e691861fee034742731298119824e9  docs/qa/KAN-958/api-specialist-review.md
 3a066f8346f8c59d82ce50ed0fd9600d7dd7ed59377943b3b7c2c78e65db81d1  docs/qa/KAN-958/build-check.txt
-918bcc480d99a92fa0e841397074fd78a91205e200d7302b2237aaacbb08316a  docs/qa/KAN-958/git-diff.patch
-ea66a2e4ff96955f4ace51473a36e57d39bab10df3eca4fdb816e53c1eb6e7e6  docs/qa/KAN-958/message-to-reality-checker.md
+6ddcb5139083b312b2a12a3aaddde401faec08654a8be7b623d16a046e72d463  docs/qa/KAN-958/git-diff.patch
+592403384fde320fe3d55b992b6b19d3691db6bbaaffd3f965e23ef0b5a7edf4  docs/qa/KAN-958/message-to-reality-checker.md
 776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-958/ui-specialist-review.md
 0a9c16a779485463fc816939c2c4701b9f5630a8576a8b1c0273c75ff1c57340  docs/qa/KAN-958/unit-test-results.txt
 e344021b3d9586d05bc6167cd50954981efea1cb7c6bffc49e5218e4e794f869  kanban/api/v1/remote_runners.py
