@@ -128,19 +128,28 @@ def test_sonar_scan_constructs_sha256_pinned_docker_argv_without_leaking_token(
     cmd = recorded["cmd"]
     assert isinstance(cmd, list)
     assert cmd[1:3] == ["run", "--rm"]
+    assert "--cap-drop=ALL" in cmd
+    assert "--security-opt=no-new-privileges:true" in cmd
+    assert "--pids-limit=512" in cmd
+    assert "--read-only" in cmd
+    assert "/tmp:rw,noexec,nosuid,nodev" in cmd
     assert "-e" in cmd
     e_idx = cmd.index("-e")
     assert cmd[e_idx + 1] == "SONAR_TOKEN"
     assert all(DUMMY_TOKEN not in part for part in cmd)
     assert any(part.startswith("sonarsource/sonar-scanner-cli@sha256:") for part in cmd)
+    assert "-Dsonar.working.directory=/tmp/scannerwork" in cmd
+    assert "-Dsonar.userHome=/tmp/.sonar" in cmd
     assert f"-Dsonar.scm.revision={DUMMY_SHA}" in cmd
     assert "-Dsonar.python.coverage.reportPaths=coverage.xml" in cmd
     assert "-Dsonar.javascript.lcov.reportPaths=kanban/web/coverage/lcov.info" in cmd
     if use_volumes_from:
         assert "--volumes-from" in cmd
+        vf_idx = cmd.index("--volumes-from")
+        assert cmd[vf_idx + 1].endswith(":ro")
     else:
         assert "-v" in cmd
-        assert f"{tmp_path.resolve()}:/usr/src" in cmd
+        assert f"{tmp_path.resolve()}:/usr/src:ro" in cmd
     assert recorded["timeout"] == 600
     assert recorded["cwd"] == tmp_path.resolve()
     env_dict = recorded["env"]

@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""OpenSSH PROTOCOL.sshsig-compatible Ed25519 ssh-keygen for hermetic CI containers."""
+"""CI-only OpenSSH PROTOCOL.sshsig-compatible Ed25519 ssh-keygen shim for hermetic containers."""
 
 from __future__ import annotations
 
 import base64
+import binascii
+import contextlib
 import hashlib
+import os
+import re
+import stat
 import struct
 import sys
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
@@ -18,7 +26,27 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 SSH_ED25519_HEADER = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"
+SSH_ED25519_WIRE_LEN = len(SSH_ED25519_HEADER) + 32
+ED25519_RAW_SIG_LEN = 64
 SSHSIG_MAGIC = b"SSHSIG"
+SSHSIG_HEADER = "-----BEGIN SSH SIGNATURE-----"
+SSHSIG_FOOTER = "-----END SSH SIGNATURE-----"
+_MAX_FILE_BYTES = 1 * 1024 * 1024
+_VALUE_FLAGS = frozenset({"-Y", "-f", "-n", "-s", "-I", "-C", "-O", "-N", "-t", "-r"})
+_ATTACHED_FLAGS = ("-Y", "-f", "-n", "-s", "-I", "-C")
+_OPENSSH_TIME_RE = re.compile(r"^(\d{8})(?:(\d{4})(\d{2})?)?Z?$")
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_ALLOWED_Y_VERBS = frozenset({"sign", "find-principals", "check-novalidate", "verify"})
+
+
+@dataclass(frozen=True, slots=True)
+class _AllowedSigner:
+    principal: str
+    b64_pubkey: str
+    namespaces: frozenset[str] | None
+    valid_after: datetime | None
+    valid_before: datetime | None
+    revoked: bool
 
 
 def _ssh_str(data: bytes) -> bytes:
@@ -26,18 +54,79 @@ def _ssh_str(data: bytes) -> bytes:
 
 
 def _read_ssh_str(buf: bytes, offset: int) -> tuple[bytes, int]:
+    if offset < 0 or offset + 4 > len(buf):
+        msg = "Truncated SSH string length"
+        raise ValueError(msg)
     (length,) = struct.unpack(">I", buf[offset : offset + 4])
     start = offset + 4
-    return buf[start : start + length], start + length
+    end = start + length
+    if end > len(buf):
+        msg = "Truncated SSH string payload"
+        raise ValueError(msg)
+    return buf[start:end], end
 
 
 def _wire_pubkey(raw_pub_32: bytes) -> bytes:
+    if len(raw_pub_32) != 32:  # noqa: PLR2004
+        msg = "Invalid Ed25519 public key length"
+        raise ValueError(msg)
     return SSH_ED25519_HEADER + raw_pub_32
+
+
+def _validate_wire_pubkey(wire_pk: bytes) -> bytes:
+    if not wire_pk.startswith(SSH_ED25519_HEADER) or len(wire_pk) != SSH_ED25519_WIRE_LEN:
+        msg = "Invalid ssh-ed25519 wire public key"
+        raise ValueError(msg)
+    return wire_pk[len(SSH_ED25519_HEADER) :]
 
 
 def _fingerprint(wire_pk: bytes) -> str:
     digest = hashlib.sha256(wire_pk).digest()
     return "SHA256:" + base64.b64encode(digest).decode("ascii").rstrip("=")
+
+
+def _read_file_nofollow(path: Path) -> bytes:
+    flags = os.O_RDONLY | _O_NOFOLLOW
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            msg = f"Not a regular file: {path}"
+            raise ValueError(msg)
+        if st.st_size > _MAX_FILE_BYTES:
+            msg = f"File exceeds maximum allowed size: {path}"
+            raise ValueError(msg)
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > _MAX_FILE_BYTES:
+                msg = f"File exceeds maximum allowed size: {path}"
+                raise ValueError(msg)
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def _write_file_exclusive(path: Path, data: bytes, mode: int) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW
+    fd = os.open(path, flags, mode)
+    try:
+        os.fchmod(fd, mode)
+        view = memoryview(data)
+        written = 0
+        while written < len(view):
+            written += os.write(fd, view[written:])
+    except BaseException:
+        os.close(fd)
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
+        raise
+    os.close(fd)
 
 
 def _build_sshsig_signed_data(namespace: str, message: bytes) -> bytes:
@@ -64,14 +153,34 @@ def _encode_sshsig_blob(wire_pk: bytes, namespace: str, raw_sig: bytes) -> bytes
     )
 
 
+def _parse_sig_inner(sig_inner: bytes) -> bytes:
+    sig_type, inner_off = _read_ssh_str(sig_inner, 0)
+    raw_sig, inner_end = _read_ssh_str(sig_inner, inner_off)
+    if inner_end != len(sig_inner):
+        msg = "Unexpected trailing bytes in SSHSIG signature payload"
+        raise ValueError(msg)
+    if sig_type != b"ssh-ed25519":
+        msg = f"Unsupported SSHSIG signature type: {sig_type!r}"
+        raise ValueError(msg)
+    if len(raw_sig) != ED25519_RAW_SIG_LEN:
+        msg = f"Invalid Ed25519 signature length: {len(raw_sig)}"
+        raise ValueError(msg)
+    return raw_sig
+
+
 def _parse_sig_file(sig_path: Path) -> tuple[bytes, str, bytes]:
-    lines = [
-        ln.strip()
-        for ln in sig_path.read_text(encoding="utf-8").splitlines()
-        if ln.strip() and not ln.strip().startswith("-----")
-    ]
-    blob = base64.b64decode("".join(lines))
-    if not blob.startswith(SSHSIG_MAGIC):
+    text = _read_file_nofollow(sig_path).decode("utf-8")
+    raw_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if len(raw_lines) < 3 or raw_lines[0] != SSHSIG_HEADER or raw_lines[-1] != SSHSIG_FOOTER:  # noqa: PLR2004
+        msg = "Invalid SSHSIG armor header or footer"
+        raise ValueError(msg)
+    body = "".join(raw_lines[1:-1])
+    try:
+        blob = base64.b64decode(body, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        msg = "Invalid SSHSIG base64 encoding"
+        raise ValueError(msg) from exc
+    if len(blob) < 10 or not blob.startswith(SSHSIG_MAGIC):  # noqa: PLR2004
         msg = "Invalid SSHSIG magic"
         raise ValueError(msg)
     offset = 6
@@ -83,49 +192,273 @@ def _parse_sig_file(sig_path: Path) -> tuple[bytes, str, bytes]:
     wire_pk, offset = _read_ssh_str(blob, offset)
     ns_bytes, offset = _read_ssh_str(blob, offset)
     _reserved, offset = _read_ssh_str(blob, offset)
-    _hash_alg, offset = _read_ssh_str(blob, offset)
+    hash_alg, offset = _read_ssh_str(blob, offset)
     sig_inner, offset = _read_ssh_str(blob, offset)
-    _sig_type, inner_off = _read_ssh_str(sig_inner, 0)
-    raw_sig, _ = _read_ssh_str(sig_inner, inner_off)
-    return wire_pk, ns_bytes.decode("utf-8"), raw_sig
+    if offset != len(blob):
+        msg = "Unexpected trailing bytes in SSHSIG blob"
+        raise ValueError(msg)
+    if hash_alg != b"sha512":
+        msg = f"Unsupported SSHSIG hash algorithm: {hash_alg!r}"
+        raise ValueError(msg)
+    _validate_wire_pubkey(wire_pk)
+    raw_sig = _parse_sig_inner(sig_inner)
+    namespace = ns_bytes.decode("utf-8")
+    if not namespace:
+        msg = "Empty SSHSIG namespace"
+        raise ValueError(msg)
+    return wire_pk, namespace, raw_sig
 
 
-def _parse_allowed_signers(path: Path) -> list[tuple[str, str]]:
-    entries: list[tuple[str, str]] = []
-    if not path.is_file():
-        return entries
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
+def _parse_openssh_time(raw: str, *, field: str) -> datetime:
+    match = _OPENSSH_TIME_RE.fullmatch(raw.strip())
+    if not match:
+        msg = f"Invalid OpenSSH {field} timestamp: {raw!r}"
+        raise ValueError(msg)
+    date_part, hhmm, sec = match.groups()
+    year = int(date_part[0:4])
+    month = int(date_part[4:6])
+    day = int(date_part[6:8])
+    hour = int(hhmm[0:2]) if hhmm else 0
+    minute = int(hhmm[2:4]) if hhmm else 0
+    second = int(sec) if sec else 0
+    return datetime(year, month, day, hour, minute, second, tzinfo=UTC)
+
+
+def _split_csv_quoted(text: str) -> list[str]:
+    tokens: list[str] = []
+    current: list[str] = []
+    in_quotes = False
+    for ch in text:
+        if ch == '"':
+            in_quotes = not in_quotes
+            continue
+        if ch == "," and not in_quotes:
+            item = "".join(current).strip()
+            if not item:
+                msg = "Empty option entry in allowed_signers"
+                raise ValueError(msg)
+            tokens.append(item)
+            current = []
+            continue
+        current.append(ch)
+    if in_quotes:
+        msg = "Unterminated quote in allowed_signers options"
+        raise ValueError(msg)
+    tail = "".join(current).strip()
+    if not tail:
+        msg = "Trailing empty option in allowed_signers"
+        raise ValueError(msg)
+    tokens.append(tail)
+    return tokens
+
+
+def _parse_signer_options(
+    options_str: str,
+) -> tuple[frozenset[str] | None, datetime | None, datetime | None, bool]:
+    namespaces: frozenset[str] | None = None
+    valid_after: datetime | None = None
+    valid_before: datetime | None = None
+    revoked = False
+
+    for opt in _split_csv_quoted(options_str):
+        if opt == "revoked":
+            revoked = True
+            continue
+        if "=" not in opt:
+            msg = f"Unsupported allowed_signers option: {opt!r}"
+            raise ValueError(msg)
+        key, value = opt.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if key == "namespaces":
+            ns_values = [item.strip() for item in value.split(",") if item.strip()]
+            if not ns_values:
+                msg = "Empty namespaces option in allowed_signers"
+                raise ValueError(msg)
+            namespaces = frozenset(ns_values)
+        elif key == "valid-after":
+            valid_after = _parse_openssh_time(value, field="valid-after")
+        elif key == "valid-before":
+            valid_before = _parse_openssh_time(value, field="valid-before")
+        else:
+            msg = f"Unsupported allowed_signers option: {key!r}"
+            raise ValueError(msg)
+    return namespaces, valid_after, valid_before, revoked
+
+
+def _split_signer_line(line: str) -> list[str]:
+    tokens: list[str] = []
+    current: list[str] = []
+    in_quotes = False
+    for ch in line:
+        if ch == '"':
+            in_quotes = not in_quotes
+            current.append(ch)
+        elif ch.isspace() and not in_quotes:
+            if current:
+                tokens.append("".join(current))
+                current = []
+        else:
+            current.append(ch)
+    if in_quotes:
+        msg = "Unterminated quote in allowed_signers line"
+        raise ValueError(msg)
+    if current:
+        tokens.append("".join(current))
+    return tokens
+
+
+def _parse_allowed_signers(path: Path) -> list[_AllowedSigner]:
+    if not path.exists() and not path.is_symlink():
+        return []
+    entries: list[_AllowedSigner] = []
+    text = _read_file_nofollow(path).decode("utf-8")
+    for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-        parts = line.split()
-        for idx, tok in enumerate(parts):
-            if tok == "ssh-ed25519" and idx >= 1 and idx + 1 < len(parts):
-                principals = parts[0]
-                b64_pk = parts[idx + 1]
-                for p in principals.split(","):
-                    if p.strip():
-                        entries.append((p.strip(), b64_pk.strip()))
-                break
+        parts = _split_signer_line(line)
+        if len(parts) < 3:  # noqa: PLR2004
+            msg = "Malformed allowed_signers line"
+            raise ValueError(msg)
+        principals_raw = parts[0]
+        if parts[1] == "ssh-ed25519":
+            options_str = ""
+            b64_pk = parts[2].strip()
+        elif len(parts) >= 4 and parts[2] == "ssh-ed25519":  # noqa: PLR2004
+            options_str = parts[1]
+            b64_pk = parts[3].strip()
+        else:
+            msg = f"Unsupported allowed_signers entry format: {parts[1]!r}"
+            raise ValueError(msg)
+        try:
+            decoded_pk = base64.b64decode(b64_pk, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            msg = "Invalid base64 public key in allowed_signers"
+            raise ValueError(msg) from exc
+        _validate_wire_pubkey(decoded_pk)
+        namespaces, valid_after, valid_before, revoked = (
+            _parse_signer_options(options_str) if options_str else (None, None, None, False)
+        )
+        principals = [p.strip() for p in principals_raw.split(",") if p.strip()]
+        if not principals:
+            msg = "Empty principal list in allowed_signers"
+            raise ValueError(msg)
+        entries.extend(
+            _AllowedSigner(
+                principal=principal,
+                b64_pubkey=b64_pk,
+                namespaces=namespaces,
+                valid_after=valid_after,
+                valid_before=valid_before,
+                revoked=revoked,
+            )
+            for principal in principals
+        )
     return entries
 
 
+def _signer_allows(
+    entry: _AllowedSigner,
+    *,
+    namespace: str | None,
+    now: datetime,
+) -> bool:
+    if entry.revoked:
+        return False
+    if entry.valid_after is not None and now < entry.valid_after:
+        return False
+    if entry.valid_before is not None and now >= entry.valid_before:
+        return False
+    return not (
+        namespace is not None and entry.namespaces is not None and namespace not in entry.namespaces
+    )
+
+
 def _get_opt(args: list[str], flag: str) -> str | None:
-    for i, a in enumerate(args):
-        if a == flag and i + 1 < len(args):
-            return args[i + 1]
-        if a.startswith(flag) and len(a) > len(flag) and flag in ("-f", "-n", "-s", "-I", "-C"):
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            return None
+        if a == flag:
+            if i + 1 < len(args):
+                return args[i + 1]
+            return None
+        if flag in _ATTACHED_FLAGS and a.startswith(flag) and len(a) > len(flag):
             return a[len(flag) :]
+        if a in _VALUE_FLAGS:
+            i += 2
+            continue
+        i += 1
     return None
 
 
+def _extract_y_op(args: list[str]) -> tuple[bool, str | None]:
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            return False, None
+        if a == "-Y":
+            if i + 1 >= len(args):
+                return True, None
+            return True, args[i + 1]
+        if a.startswith("-Y") and len(a) > 2:  # noqa: PLR2004
+            return True, a[2:]
+        if a in _VALUE_FLAGS:
+            i += 2
+            continue
+        i += 1
+    return False, None
+
+
+def _extract_positionals(args: list[str]) -> list[str]:
+    positionals: list[str] = []
+    i = 0
+    after_double_dash = False
+    while i < len(args):
+        a = args[i]
+        if after_double_dash:
+            positionals.append(a)
+            i += 1
+            continue
+        if a == "--":
+            after_double_dash = True
+            i += 1
+            continue
+        if a in _VALUE_FLAGS:
+            i += 2
+            continue
+        if any(a.startswith(flag) and len(a) > len(flag) for flag in _ATTACHED_FLAGS):
+            i += 1
+            continue
+        if a.startswith("-"):
+            i += 1
+            continue
+        positionals.append(a)
+        i += 1
+    return positionals
+
+
 def _cmd_keygen(args: list[str]) -> int:
+    key_type = _get_opt(args, "-t")
+    if key_type is not None and key_type.lower() != "ed25519":
+        sys.stderr.write(f"ssh-keygen: unsupported key type: {key_type}\n")
+        return 1
     key_file_str = _get_opt(args, "-f")
     if not key_file_str:
         sys.stderr.write("ssh-keygen: missing -f key_path\n")
         return 1
     comment = _get_opt(args, "-C") or ""
     key_path = Path(key_file_str)
+    pub_path = Path(f"{key_path}.pub")
+    if key_path.exists() or key_path.is_symlink():
+        sys.stderr.write(f"ssh-keygen: refusing to overwrite existing key: {key_path}\n")
+        return 1
+    if pub_path.exists() or pub_path.is_symlink():
+        sys.stderr.write(f"ssh-keygen: refusing to overwrite existing public key: {pub_path}\n")
+        return 1
     priv = Ed25519PrivateKey.generate()
     pem_priv = priv.private_bytes(
         encoding=serialization.Encoding.PEM,
@@ -140,18 +473,23 @@ def _cmd_keygen(args: list[str]) -> int:
         )
         .decode("ascii")
     )
-    key_path.write_bytes(pem_priv)
-    key_path.chmod(0o600)
-    pub_line = f"{openssh_pub} {comment}".strip() + "\n"
-    Path(f"{key_path}.pub").write_text(pub_line, encoding="utf-8")
+    pub_line = (f"{openssh_pub} {comment}".strip() + "\n").encode("utf-8")
+    try:
+        _write_file_exclusive(key_path, pem_priv, 0o600)
+        try:
+            _write_file_exclusive(pub_path, pub_line, 0o644)
+        except BaseException:
+            key_path.unlink(missing_ok=True)
+            raise
+    except OSError as exc:
+        sys.stderr.write(f"ssh-keygen: failed to create key files: {exc}\n")
+        return 1
     return 0
 
 
 def _load_privkey(key_path: Path) -> tuple[Ed25519PrivateKey, bytes]:
-    actual = key_path
-    if actual.suffix == ".pub" and actual.with_suffix("").is_file():
-        actual = actual.with_suffix("")
-    loaded = serialization.load_ssh_private_key(actual.read_bytes(), password=None)
+    raw_key = _read_file_nofollow(key_path)
+    loaded = serialization.load_ssh_private_key(raw_key, password=None)
     if not isinstance(loaded, Ed25519PrivateKey):
         msg = "Only Ed25519 keys are supported"
         raise TypeError(msg)
@@ -164,38 +502,63 @@ def _load_privkey(key_path: Path) -> tuple[Ed25519PrivateKey, bytes]:
 
 def _cmd_sign(args: list[str]) -> int:
     key_file_str = _get_opt(args, "-f")
-    namespace = _get_opt(args, "-n") or "git"
+    namespace = _get_opt(args, "-n")
+    if namespace is None:
+        namespace = "git"
     if not key_file_str:
         sys.stderr.write("ssh-keygen -Y sign: missing -f\n")
         return 1
-    priv, wire_pk = _load_privkey(Path(key_file_str))
-    target_file = Path(args[-1])
-    payload = target_file.read_bytes()
-    signed_data = _build_sshsig_signed_data(namespace, payload)
-    raw_sig = priv.sign(signed_data)
-    blob = _encode_sshsig_blob(wire_pk, namespace, raw_sig)
-    b64_blob = base64.b64encode(blob).decode("ascii")
-    sig_text = (
-        "-----BEGIN SSH SIGNATURE-----\n"
-        + "\n".join(b64_blob[i : i + 70] for i in range(0, len(b64_blob), 70))
-        + "\n-----END SSH SIGNATURE-----\n"
-    )
-    Path(f"{target_file}.sig").write_text(sig_text, encoding="utf-8")
+    if not namespace:
+        sys.stderr.write("ssh-keygen -Y sign: empty namespace\n")
+        return 1
+    positionals = _extract_positionals(args)
+    if len(positionals) != 1:
+        sys.stderr.write("ssh-keygen -Y sign: expected exactly one target file argument\n")
+        return 1
+    target_file = Path(positionals[0])
+    sig_path = Path(f"{target_file}.sig")
+    try:
+        priv, wire_pk = _load_privkey(Path(key_file_str))
+        payload = _read_file_nofollow(target_file)
+        signed_data = _build_sshsig_signed_data(namespace, payload)
+        raw_sig = priv.sign(signed_data)
+        blob = _encode_sshsig_blob(wire_pk, namespace, raw_sig)
+        b64_blob = base64.b64encode(blob).decode("ascii")
+        sig_text = (
+            f"{SSHSIG_HEADER}\n"
+            + "\n".join(b64_blob[i : i + 70] for i in range(0, len(b64_blob), 70))
+            + f"\n{SSHSIG_FOOTER}\n"
+        )
+        _write_file_exclusive(sig_path, sig_text.encode("utf-8"), 0o644)
+    except (OSError, TypeError, ValueError) as exc:
+        sys.stderr.write(f"ssh-keygen -Y sign: {exc}\n")
+        return 1
     return 0
 
 
 def _cmd_find_principals(args: list[str]) -> int:
     signers_str = _get_opt(args, "-f")
     sig_str = _get_opt(args, "-s")
+    namespace = _get_opt(args, "-n")
     if not signers_str or not sig_str:
         return 1
+    now = datetime.now(UTC)
     try:
-        wire_pk, _ns, _raw_sig = _parse_sig_file(Path(sig_str))
-    except Exception:  # noqa: BLE001
+        wire_pk, sig_ns, _raw_sig = _parse_sig_file(Path(sig_str))
+        if namespace is not None and sig_ns != namespace:
+            sys.stderr.write("No principal matched.\n")
+            return 1
+        target_b64_pk = base64.b64encode(wire_pk).decode("ascii")
+        allowed = _parse_allowed_signers(Path(signers_str))
+        matched = [
+            entry.principal
+            for entry in allowed
+            if entry.b64_pubkey == target_b64_pk
+            and _signer_allows(entry, namespace=sig_ns, now=now)
+        ]
+    except (OSError, UnicodeDecodeError, ValueError):
         sys.stderr.write("No principal matched.\n")
         return 1
-    target_b64_pk = base64.b64encode(wire_pk).decode("ascii")
-    matched = [p for p, pk in _parse_allowed_signers(Path(signers_str)) if pk == target_b64_pk]
     if not matched:
         sys.stderr.write("No principal matched.\n")
         return 1
@@ -204,10 +567,19 @@ def _cmd_find_principals(args: list[str]) -> int:
     return 0
 
 
-def _verify_raw(wire_pk: bytes, namespace: str, raw_sig: bytes, data: bytes) -> tuple[bool, str]:
-    if len(wire_pk) < 32:
+def _verify_raw(
+    wire_pk: bytes,
+    namespace: str,
+    raw_sig: bytes,
+    data: bytes,
+    *,
+    sig_namespace: str | None = None,
+) -> tuple[bool, str]:
+    raw_pub = _validate_wire_pubkey(wire_pk)
+    if len(raw_sig) != ED25519_RAW_SIG_LEN:
         return False, ""
-    raw_pub = wire_pk[-32:]
+    if sig_namespace is not None and sig_namespace != namespace:
+        return False, ""
     pub = Ed25519PublicKey.from_public_bytes(raw_pub)
     signed_data = _build_sshsig_signed_data(namespace, data)
     pub.verify(raw_sig, signed_data)
@@ -216,17 +588,20 @@ def _verify_raw(wire_pk: bytes, namespace: str, raw_sig: bytes, data: bytes) -> 
 
 def _cmd_check_novalidate(args: list[str]) -> int:
     sig_str = _get_opt(args, "-s")
-    namespace = _get_opt(args, "-n") or "git"
-    if not sig_str:
+    namespace = _get_opt(args, "-n")
+    if namespace is None:
+        namespace = "git"
+    if not sig_str or not namespace:
         return 1
     data = sys.stdin.buffer.read()
     try:
-        wire_pk, _ns, raw_sig = _parse_sig_file(Path(sig_str))
-        ok, fp = _verify_raw(wire_pk, namespace, raw_sig, data)
-    except Exception:  # noqa: BLE001
+        wire_pk, sig_ns, raw_sig = _parse_sig_file(Path(sig_str))
+        ok, fp = _verify_raw(wire_pk, namespace, raw_sig, data, sig_namespace=sig_ns)
+    except (InvalidSignature, OSError, UnicodeDecodeError, ValueError):
         sys.stderr.write("Signature verification failed\n")
         return 1
     if not ok:
+        sys.stderr.write("Signature verification failed\n")
         return 1
     sys.stdout.write(f'Good "{namespace}" signature with ED25519 key {fp}\n')
     return 0
@@ -236,40 +611,56 @@ def _cmd_verify(args: list[str]) -> int:
     signers_str = _get_opt(args, "-f")
     sig_str = _get_opt(args, "-s")
     principal = _get_opt(args, "-I") or ""
-    namespace = _get_opt(args, "-n") or "git"
-    if not signers_str or not sig_str:
+    namespace = _get_opt(args, "-n")
+    if namespace is None:
+        namespace = "git"
+    if not signers_str or not sig_str or not principal or not namespace:
         return 1
+    now = datetime.now(UTC)
     data = sys.stdin.buffer.read()
     try:
-        wire_pk, _ns, raw_sig = _parse_sig_file(Path(sig_str))
+        wire_pk, sig_ns, raw_sig = _parse_sig_file(Path(sig_str))
+        if sig_ns != namespace:
+            sys.stderr.write("Signature verification failed\n")
+            return 1
         target_b64_pk = base64.b64encode(wire_pk).decode("ascii")
         allowed = _parse_allowed_signers(Path(signers_str))
-        if not any(p == principal and pk == target_b64_pk for p, pk in allowed):
+        if not any(
+            entry.principal == principal
+            and entry.b64_pubkey == target_b64_pk
+            and _signer_allows(entry, namespace=namespace, now=now)
+            for entry in allowed
+        ):
             sys.stderr.write("No principal matched.\n")
             return 1
-        ok, fp = _verify_raw(wire_pk, namespace, raw_sig, data)
-    except Exception:  # noqa: BLE001
+        ok, fp = _verify_raw(wire_pk, namespace, raw_sig, data, sig_namespace=sig_ns)
+    except (InvalidSignature, OSError, UnicodeDecodeError, ValueError):
         sys.stderr.write("Signature verification failed\n")
         return 1
     if not ok:
+        sys.stderr.write("Signature verification failed\n")
         return 1
     sys.stdout.write(f'Good "{namespace}" signature for {principal} with ED25519 key {fp}\n')
     return 0
 
 
-def main() -> int:
-    args = sys.argv[1:]
-    y_op = _get_opt(args, "-Y")
-    if y_op == "sign":
-        return _cmd_sign(args)
-    if y_op == "find-principals":
-        return _cmd_find_principals(args)
-    if y_op == "check-novalidate":
-        return _cmd_check_novalidate(args)
-    if y_op == "verify":
+def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for the CI-only Ed25519 ssh-keygen shim."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    has_y_flag, y_op = _extract_y_op(args)
+    if has_y_flag:
+        if y_op not in _ALLOWED_Y_VERBS:
+            sys.stderr.write(f"ssh-keygen: unsupported -Y operation: {y_op!r}\n")
+            return 1
+        if y_op == "sign":
+            return _cmd_sign(args)
+        if y_op == "find-principals":
+            return _cmd_find_principals(args)
+        if y_op == "check-novalidate":
+            return _cmd_check_novalidate(args)
         return _cmd_verify(args)
     return _cmd_keygen(args)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(main())
