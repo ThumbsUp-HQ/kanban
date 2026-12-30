@@ -97,6 +97,16 @@ def test_is_secret_repo_path_detection() -> None:
         ".env",
         ".env.production",
         ".env.local",
+        ".envrc",
+        ".env_local",
+        ".env-prod",
+        "sub/.envrc",
+        "sub/.env_secret",
+        "sub/.env-dev",
+        ".direnv",
+        ".direnv/cache",
+        "sub/.direnv/cache",
+        "SUB/.ENVRC",
         "config/.env",
         "secrets/app.env",
         "certs/server.key",
@@ -128,12 +138,55 @@ def test_is_secret_repo_path_non_secret() -> None:
         "src/main.py",
         "docs/ARCHITECTURE.md",
         "tests/test_auth.py",
+        "docs/env_guide.md",
         "environment/setup.py",
         "keyboard/layout.json",
         "pki/readme.txt",
     ]
     for path in safe_paths:
         assert is_secret_repo_path(path) is False, f"Falsely flagged safe path: {path}"
+
+
+def test_secret_path_patterns_single_source_of_truth() -> None:
+    """agent.tools.repo_path_guard shares SECRET_PATH_PATTERNS with qa_packet_verifier."""
+    from agent.tools.repo_path_guard import (  # noqa: PLC0415
+        SECRET_PATH_PATTERNS as AGENT_PATTERNS,
+    )
+    from kanban.ops.qa_packet_verifier import (  # noqa: PLC0415
+        SECRET_PATH_PATTERNS as KANBAN_PATTERNS,
+    )
+
+    assert AGENT_PATTERNS is KANBAN_PATTERNS
+    for required in (".envrc", ".env_*", ".env-*", ".direnv", ".direnv/*", "*/.direnv/*"):
+        assert required in AGENT_PATTERNS
+
+
+@pytest.mark.parametrize(
+    "pathspec",
+    [
+        ":!secret",
+        ":/secret",
+        ":(glob).env",
+        ":(top).env",
+        ":(icase).envrc",
+        "/:!secret",
+        "///:!secret",
+        "./:!/secret",
+        "./:(glob).env",
+        "/workspace/repo/:(top).env",
+        "/workspace/repo/./:(exclude)secret",
+        "^secret",
+        "^!secret",
+        "/^secret",
+        "./^secret",
+        "/workspace/repo/^secret",
+    ],
+)
+def test_normalize_repo_relpath_rejects_git_pathspec_magic(pathspec: str) -> None:
+    """Leading ':' or '^' Git pathspec magic is rejected before and after prefix stripping."""
+    with pytest.raises(RepoToolPolicyError) as exc_info:
+        normalize_repo_relpath(pathspec)
+    assert exc_info.value.code == "REPO_PATH_INVALID"
 
 
 def test_repo_tool_policy_error_formatting() -> None:

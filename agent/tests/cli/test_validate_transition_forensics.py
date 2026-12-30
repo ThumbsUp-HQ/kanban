@@ -54,6 +54,12 @@ _REPORT_SCHEMA = json.loads(
 )
 
 
+@pytest.fixture(autouse=True)
+def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
+    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
+
+
 def _make_1x1_png() -> bytes:
     """Create a valid 1x1 RGBA PNG byte payload."""
 

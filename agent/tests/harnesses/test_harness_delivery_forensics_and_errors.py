@@ -61,6 +61,12 @@ _PNG_BYTES = base64.b64decode(
 )
 
 
+@pytest.fixture(autouse=True)
+def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
+    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
+
+
 def _create_bare_repo(tmp_path: Path, files: dict[str, bytes | str]) -> tuple[Path, str]:
     work = tmp_path / "work"
     work.mkdir(parents=True, exist_ok=True)
@@ -747,7 +753,7 @@ async def test_eliminate_silent_tool_lies_in_mcp_and_repo_toolkits(
     assert "(use repo_view_image for .png/.jpg/.webp)" in exc_bin.value.message
 
     # Git rc != 0 raises CODE_REPO_EXEC_FAILED on tree, grep (rc >= 2), log, diff
-    async def _bad_git(*args: str) -> tuple[int, bytes, bytes]:
+    async def _bad_git(*args: str, **_kwargs: object) -> tuple[int, bytes, bytes]:
         if "rev-parse" in args:
             return 0, head_sha.encode("utf-8"), b""
         return 2, b"", b"fatal: simulated error"

@@ -133,6 +133,7 @@ async def test_sec_runnr_002_positive_snapshot_purges_secrets_and_runs_harness(
         execution_id=str(uuid.uuid4()),
         repo_context=repo_dict,
         base_dir=tmp_path / "staging",
+        allowed_mirror_root=tmp_path,
     )
     async with mgr:
         assert mgr.staging_dir is not None
@@ -159,6 +160,7 @@ async def test_sec_runnr_002_positive_snapshot_purges_secrets_and_runs_harness(
         "cli_args_json": ["-p"],
         "repo_access_mode": "ro_vfs_mount",
         "repo_context": repo_dict,
+        "allowed_mirror_root": str(tmp_path),
         "timeout_ms": 15_000,
     }
     ctx = build_transition_context(
@@ -218,6 +220,7 @@ async def test_sec_runnr_002_hostile_secret_filenames_in_repo_purged_before_pbtx
         execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
         base_dir=tmp_path / "staging",
+        allowed_mirror_root=tmp_path,
     )
     async with mgr:
         assert mgr.staging_dir is not None
@@ -474,11 +477,13 @@ async def test_sec_runnr_002_concurrent_snapshot_materializations(tmp_path: Path
         execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
         base_dir=tmp_path / "stg",
+        allowed_mirror_root=tmp_path,
     )
     mgr2 = RoRepoSnapshotManager(
         execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
         base_dir=tmp_path / "stg",
+        allowed_mirror_root=tmp_path,
     )
 
     async def _run_one(mgr: RoRepoSnapshotManager) -> str:

@@ -90,6 +90,7 @@ async def test_sec_runnr_008_positive_hardened_git_archive_and_executor(
         execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(bare), "head_commit": head_sha},
         base_dir=base_dir,
+        allowed_mirror_root=tmp_path,
     )
     async with mgr:
         assert mgr.staging_dir is not None
@@ -260,6 +261,7 @@ async def test_sec_runnr_008_env_modes_and_offline_fixtures(tmp_path: Path) -> N
         execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(bare), "head_commit": "HEAD"},
         base_dir=tmp_path / "snaps-head",
+        allowed_mirror_root=tmp_path,
     )
     async with mgr_head:
         assert mgr_head.staging_dir is not None
@@ -319,10 +321,13 @@ async def test_sec_runnr_008_archive_byte_cap_timeout_and_concurrency(
         return oversize_proc
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _spawn_oversize)
+    mock_mirror = tmp_path / "mock.git"
+    mock_mirror.mkdir()
     mgr_big = RoRepoSnapshotManager(
         execution_id=str(uuid.uuid4()),
-        repo_context={"mirror_path": "/tmp/mock.git", "head_commit": "HEAD"},
+        repo_context={"mirror_path": str(mock_mirror), "head_commit": "HEAD"},
         base_dir=tmp_path / "big",
+        allowed_mirror_root=tmp_path,
         max_archive_bytes=1024,
     )
     with pytest.raises(RepoSnapshotError, match="GIT_ARCHIVE_TOO_LARGE"):
@@ -339,8 +344,9 @@ async def test_sec_runnr_008_archive_byte_cap_timeout_and_concurrency(
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _spawn_big_err)
     mgr_err = RoRepoSnapshotManager(
         execution_id=str(uuid.uuid4()),
-        repo_context={"mirror_path": "/tmp/mock.git", "head_commit": "HEAD"},
+        repo_context={"mirror_path": str(mock_mirror), "head_commit": "HEAD"},
         base_dir=tmp_path / "err",
+        allowed_mirror_root=tmp_path,
     )
     with pytest.raises(RepoSnapshotError, match="GIT_ARCHIVE_STDERR_TOO_LARGE"):
         await mgr_err.materialize()
@@ -356,8 +362,9 @@ async def test_sec_runnr_008_archive_byte_cap_timeout_and_concurrency(
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _spawn_slow)
     mgr_slow = RoRepoSnapshotManager(
         execution_id=str(uuid.uuid4()),
-        repo_context={"mirror_path": "/tmp/mock.git", "head_commit": "HEAD"},
+        repo_context={"mirror_path": str(mock_mirror), "head_commit": "HEAD"},
         base_dir=tmp_path / "slow",
+        allowed_mirror_root=tmp_path,
         git_timeout_s=0.05,
     )
     with pytest.raises(RepoSnapshotError, match="GIT_ARCHIVE_TIMEOUT"):
@@ -375,6 +382,7 @@ async def test_sec_runnr_008_archive_byte_cap_timeout_and_concurrency(
             execution_id=str(uuid.uuid4()),
             repo_context={"mirror_path": str(bare), "head_commit": head_sha},
             base_dir=conc_base,
+            allowed_mirror_root=tmp_path,
         )
         async with m:
             return m.staging_dir is not None and (m.staging_dir / "app.py").is_file()

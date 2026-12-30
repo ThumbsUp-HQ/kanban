@@ -40,6 +40,12 @@ from agent.tools.repo_tools import BareGitRepoToolkit
 from agent.tools.schemas import REPO_TOOL_DEFINITIONS
 
 
+@pytest.fixture(autouse=True)
+def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
+    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
+
+
 def _valid_report_markdown() -> str:
     return (
         "# Integration Agent Reality-Based Report\n\n"

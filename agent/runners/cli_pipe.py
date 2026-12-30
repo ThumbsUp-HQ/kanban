@@ -30,6 +30,7 @@ from kanban.sandbox.probe import (
 )
 from kanban.security.scrubber import scrub_text
 from kanban.security.validation_mcp_tokens import zeroize_bytearray
+from kanban.storage_contracts import resolve_git_mirrors_dir
 
 if TYPE_CHECKING:
     from agent.context.transition_context import RenderedContext
@@ -641,12 +642,17 @@ class CliPipeHarness:
             or getattr(agent_def, "repo_context", None)
             or getattr(ctx, "repo_context", None)
         )
-
-        if resolved_repo_ctx is None and b"repo_context:" in ctx.yaml_bytes:
-            with contextlib.suppress(yaml.YAMLError, ValueError, UnicodeDecodeError):
-                parsed_ctx = yaml.safe_load(ctx.yaml_bytes)
-                if isinstance(parsed_ctx, dict):
-                    resolved_repo_ctx = parsed_ctx.get("repo_context")
+        raw_allowed_root = (
+            agent_def.get("allowed_mirror_root")
+            if isinstance(agent_def, dict)
+            else getattr(agent_def, "allowed_mirror_root", None)
+        )
+        # CASCADING CONTRACT [STOR-03]: Fail-closed mirror containment using canonical root.
+        allowed_mirror_root: Path | str = (
+            raw_allowed_root
+            if raw_allowed_root is not None and str(raw_allowed_root).strip()
+            else resolve_git_mirrors_dir()
+        )
 
         execution_id = getattr(ctx, "execution_id", None) or (
             agent_def.get("execution_id")
@@ -701,6 +707,7 @@ class CliPipeHarness:
                     snapshot_mgr = self.snapshot_manager_factory(
                         execution_id=safe_execution_id,
                         repo_context=resolved_repo_ctx,
+                        allowed_mirror_root=allowed_mirror_root,
                     )
                     async with snapshot_mgr:
                         mount_spec = snapshot_mgr.generate_nsjail_config()

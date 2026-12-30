@@ -26,6 +26,7 @@ from agent.runners.cli_pipe import (
     GateTimeoutError,
     NsjailCLISubprocessRunner,
 )
+from agent.runners.repo_snapshot import RepoSnapshotError
 from agent.testing.fixtures import FixtureCLIRunner
 from kanban.agents.cli_policy import CliPolicyError
 from kanban.sandbox.probe import SandboxProbeResult, SandboxUnavailableError
@@ -499,6 +500,7 @@ async def test_cli_pipe_harness_with_ro_vfs_mount(bare_git_fixture: tuple[Path, 
         "cli_args_json": ["-p"],
         "repo_access_mode": "ro_vfs_mount",
         "repo_context": repo_dict,
+        "allowed_mirror_root": str(mirror_path.parent),
         "timeout_ms": 15_000,
     }
 
@@ -719,7 +721,7 @@ async def test_cli_pipe_harness_empty_stderr_nonzero_exit() -> None:
 
 
 async def test_cli_pipe_harness_ctx_yaml_parsing_branches() -> None:
-    """Test parsing execution_id and repo_context from ctx.yaml_bytes with mock manager."""
+    """KAN-958: Untrusted repo_context inside ctx.yaml_bytes is ignored and never mounted."""
     faked_launcher = FakedExecLauncher(
         exit_code=0,
         stdout=(
@@ -759,31 +761,39 @@ async def test_cli_pipe_harness_ctx_yaml_parsing_branches() -> None:
         lambda *_args, **_kwargs: SandboxProbeResult(available=True),
     )
 
-    class DummySnapshotMgr:
-        """Dummy snapshot manager for testing harness integration."""
+    created_mgr = False
 
-        def __init__(self, execution_id: str, repo_context: object) -> None:
-            """Initialize dummy snapshot manager."""
+    class DummySnapshotMgr:
+        """Dummy snapshot manager that must not be instantiated from untrusted YAML."""
+
+        def __init__(
+            self,
+            execution_id: str,
+            repo_context: object,
+            allowed_mirror_root: object = None,
+        ) -> None:
+            nonlocal created_mgr
+            created_mgr = True
             self.execution_id = execution_id
             self.repo_context = repo_context
+            self.allowed_mirror_root = allowed_mirror_root
             self.whiteout_targets = [".env"]
 
         async def __aenter__(self) -> Self:
-            """Enter context."""
             return self
 
         async def __aexit__(self, *_args: object) -> None:
-            """Exit context."""
+            pass
 
         def generate_nsjail_config(self) -> str:
-            """Generate dummy mount spec."""
             return "dummy-mount-spec\n"
 
     harness.snapshot_manager_factory = DummySnapshotMgr  # type: ignore[assignment]
     output = await harness.run(ctx, agent_def)
     assert b"kb-transition-verdict/v1" in output
+    assert created_mgr is False
     assert harness.last_metadata is not None
-    assert harness.last_metadata.whiteout_count == 1
+    assert harness.last_metadata.whiteout_count == 0
     ctx.destroy()
 
 
@@ -866,3 +876,45 @@ async def test_exec_process_sigkills_process_group_on_cancel_and_timeout() -> No
             timeout_s=0.15,
             env={"PATH": "/usr/bin:/bin"},
         )
+
+
+@pytest.mark.asyncio
+async def test_cli_pipe_harness_rejects_out_of_root_mirror(
+    bare_git_fixture: tuple[Path, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """KAN-958: CliPipeHarness defaults allowed_mirror_root to STOR-03 and fails closed."""
+    mirror_path, head_commit = bare_git_fixture
+    other_root = tmp_path / "other-mirrors"
+    other_root.mkdir()
+    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(other_root))
+
+    runner = FixtureCLIRunner(Path("tests/fixtures/ai/cli_agy_approve.yaml"))
+    harness = CliPipeHarness(runner=runner)
+    repo_dict = {"mirror_path": str(mirror_path), "head_commit": head_commit}
+    agent_def = {
+        "slug": "out-of-root-agent",
+        "cli_binary_allowlist_id": "agy",
+        "cli_args_json": ["-p"],
+        "repo_access_mode": "ro_vfs_mount",
+        "repo_context": repo_dict,
+        "timeout_ms": 15_000,
+    }
+    ctx = build_transition_context(
+        execution=_sample_execution(),
+        issue=_sample_issue(),
+        agent_def=agent_def,
+        repo_context=RepoContext(
+            mount_path="/workspace/repo",
+            access="read-only",
+            head_commit=head_commit,
+        ),
+        mcp_urls=_sample_mcp_urls(),
+    )
+    try:
+        with pytest.raises(RepoSnapshotError) as exc_info:
+            await harness.run(ctx, agent_def, repo_context=repo_dict)
+        assert exc_info.value.code == "MIRROR_PATH_OUTSIDE_ROOT"
+    finally:
+        ctx.destroy()

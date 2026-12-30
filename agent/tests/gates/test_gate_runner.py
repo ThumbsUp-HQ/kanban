@@ -32,6 +32,13 @@ from database.models.workflow import WorkflowTransitionExecution, WorkflowTransi
 
 if TYPE_CHECKING:
     import types
+    from pathlib import Path
+
+
+@pytest.fixture(autouse=True)
+def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
+    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
 
 
 class MockSessionFactory:

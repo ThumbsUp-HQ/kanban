@@ -1,0 +1,2013 @@
+diff --git a/agent/harnesses/in_app_sdk.py b/agent/harnesses/in_app_sdk.py
+index 0159fe640..b885309e8 100644
+--- a/agent/harnesses/in_app_sdk.py
++++ b/agent/harnesses/in_app_sdk.py
+@@ -65,9 +65,11 @@ from kanban.agents.reality_checker_persona import (
+ )
+ from kanban.issues.proof import PASSING_PROOF_GRADES
+ from kanban.security.scrubber import scrub_text, scrub_transcript_text
++from kanban.storage_contracts import resolve_git_mirrors_dir
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Sequence
++    from pathlib import Path
+ 
+     from sqlalchemy.ext.asyncio import AsyncSession
+ 
+@@ -2472,10 +2474,21 @@ class InAppSdkHarness:
+         repo_ctx = ctx.repo_context
+         if repo_access_mode != "none" and repo_ctx is not None:
+             # Fail closed: invalid/missing mirror raises RepoToolPolicyError/ValueError/OSError.
++            # CASCADING CONTRACT [STOR-03]: Never pass allowed_mirror_root=None for ORM objects.
++            raw_allowed_root = (
++                agent_dict.get("allowed_mirror_root")
++                if isinstance(agent_def, dict)
++                else getattr(agent_def, "allowed_mirror_root", None)
++            )
++            allowed_mirror_root: Path | str = (
++                raw_allowed_root
++                if raw_allowed_root is not None and str(raw_allowed_root).strip()
++                else resolve_git_mirrors_dir()
++            )
+             repo_toolkit = BareGitRepoToolkit(
+                 mirror_path=repo_ctx.mirror_path or "",
+                 head_commit=repo_ctx.head_commit,
+-                allowed_mirror_root=agent_dict.get("allowed_mirror_root"),
++                allowed_mirror_root=allowed_mirror_root,
+             )
+ 
+         mcp_toolkit = EphemeralMcpReadToolkit(
+diff --git a/agent/runners/cli_pipe.py b/agent/runners/cli_pipe.py
+index 0dede066d..71e175933 100644
+--- a/agent/runners/cli_pipe.py
++++ b/agent/runners/cli_pipe.py
+@@ -30,6 +30,7 @@ from kanban.sandbox.probe import (
+ )
+ from kanban.security.scrubber import scrub_text
+ from kanban.security.validation_mcp_tokens import zeroize_bytearray
++from kanban.storage_contracts import resolve_git_mirrors_dir
+ 
+ if TYPE_CHECKING:
+     from agent.context.transition_context import RenderedContext
+@@ -641,12 +642,17 @@ class CliPipeHarness:
+             or getattr(agent_def, "repo_context", None)
+             or getattr(ctx, "repo_context", None)
+         )
+-
+-        if resolved_repo_ctx is None and b"repo_context:" in ctx.yaml_bytes:
+-            with contextlib.suppress(yaml.YAMLError, ValueError, UnicodeDecodeError):
+-                parsed_ctx = yaml.safe_load(ctx.yaml_bytes)
+-                if isinstance(parsed_ctx, dict):
+-                    resolved_repo_ctx = parsed_ctx.get("repo_context")
++        raw_allowed_root = (
++            agent_def.get("allowed_mirror_root")
++            if isinstance(agent_def, dict)
++            else getattr(agent_def, "allowed_mirror_root", None)
++        )
++        # CASCADING CONTRACT [STOR-03]: Fail-closed mirror containment using canonical root.
++        allowed_mirror_root: Path | str = (
++            raw_allowed_root
++            if raw_allowed_root is not None and str(raw_allowed_root).strip()
++            else resolve_git_mirrors_dir()
++        )
+ 
+         execution_id = getattr(ctx, "execution_id", None) or (
+             agent_def.get("execution_id")
+@@ -701,6 +707,7 @@ class CliPipeHarness:
+                     snapshot_mgr = self.snapshot_manager_factory(
+                         execution_id=safe_execution_id,
+                         repo_context=resolved_repo_ctx,
++                        allowed_mirror_root=allowed_mirror_root,
+                     )
+                     async with snapshot_mgr:
+                         mount_spec = snapshot_mgr.generate_nsjail_config()
+diff --git a/agent/runners/repo_snapshot.py b/agent/runners/repo_snapshot.py
+index 81578019c..41f3d9e36 100644
+--- a/agent/runners/repo_snapshot.py
++++ b/agent/runners/repo_snapshot.py
+@@ -16,8 +16,9 @@ from dataclasses import dataclass, field
+ from pathlib import Path
+ from typing import TYPE_CHECKING, Any, Final, Self
+ 
++from agent.tools.repo_path_guard import is_secret_repo_path
+ from kanban.security.paths import make_private_runtime_dir
+-from kanban.storage_contracts import resolve_run_dir
++from kanban.storage_contracts import resolve_git_mirrors_dir, resolve_run_dir
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Sequence
+@@ -34,6 +35,7 @@ __all__ = [
+     "discover_whiteout_targets",
+     "validate_execution_id",
+     "validate_head_commit",
++    "validate_mirror_containment",
+     "validate_pbtxt_path",
+ ]
+ 
+@@ -204,6 +206,60 @@ async def _run_git_archive(
+     return stdout
+ 
+ 
++def validate_mirror_containment(
++    mirror_path: object,
++    allowed_mirror_root: Path | str | None = None,
++) -> Path:
++    """Resolve mirror_path and enforce containment within allowed_mirror_root (STOR-03)."""
++    # CASCADING CONTRACT [STOR-03]: Contain bare git mirror reads to resolved git-mirrors root.
++    if not isinstance(mirror_path, (str, Path)) or not str(mirror_path).strip():
++        raise RepoSnapshotError(
++            code="INVALID_MIRROR_PATH",
++            detail="mirror_path must be a non-empty path without null bytes",
++        )
++    mirror_str = str(mirror_path)
++    if "\x00" in mirror_str:
++        raise RepoSnapshotError(
++            code="INVALID_MIRROR_PATH",
++            detail="mirror_path must be a non-empty path without null bytes",
++        )
++    effective_root = (
++        Path(allowed_mirror_root)
++        if allowed_mirror_root is not None and str(allowed_mirror_root).strip()
++        else resolve_git_mirrors_dir()
++    )
++    try:
++        resolved_root = effective_root.resolve(strict=True)
++    except (OSError, RuntimeError) as exc:
++        raise RepoSnapshotError(
++            code="INVALID_MIRROR_ROOT",
++            detail=f"Allowed mirror root does not exist or cannot be resolved: {effective_root}",
++        ) from exc
++    if not resolved_root.is_dir():
++        raise RepoSnapshotError(
++            code="INVALID_MIRROR_ROOT",
++            detail=f"Allowed mirror root is not a directory: {resolved_root}",
++        )
++    try:
++        resolved_mirror = Path(mirror_str).resolve(strict=True)
++    except (OSError, RuntimeError) as exc:
++        raise RepoSnapshotError(
++            code="INVALID_MIRROR_PATH",
++            detail=f"mirror_path does not exist or cannot be resolved: {mirror_str}",
++        ) from exc
++    if not resolved_mirror.is_dir():
++        raise RepoSnapshotError(
++            code="INVALID_MIRROR_PATH",
++            detail=f"mirror_path is not a directory: {resolved_mirror}",
++        )
++    if not resolved_mirror.is_relative_to(resolved_root):
++        raise RepoSnapshotError(
++            code="MIRROR_PATH_OUTSIDE_ROOT",
++            detail=f"mirror_path escapes allowed mirror root: {resolved_mirror}",
++        )
++    return resolved_mirror
++
++
+ def validate_pbtxt_path(raw_path: str, *, field_name: str = "path") -> str:
+     """Validate that a filesystem path is safe for unescaped nsjail pbtxt interpolation.
+ 
+@@ -417,17 +473,6 @@ class RepoWhiteoutLimitExceededError(RepoSnapshotError):
+         self.max_limit = max_limit
+ 
+ 
+-def _is_secret_filename(filename: str) -> bool:
+-    """Return True if filename matches case-insensitive .env*, *.pem, or *.key patterns."""
+-    lowered = filename.lower()
+-    return lowered.startswith(".env") or lowered.endswith((".pem", ".key"))
+-
+-
+-def _is_secret_dirname(dirname: str) -> bool:
+-    """Return True if directory name matches case-insensitive .env* patterns."""
+-    return dirname.lower().startswith(".env")
+-
+-
+ def _extract_tar_snapshot(tar_bytes: bytes, staging_dir: Path) -> None:
+     """Extract tar archive safely, rejecting hardlinks, symlinks, and escaping members."""
+     with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r") as tf:
+@@ -457,10 +502,8 @@ def discover_whiteout_targets(snapshot_root: Path) -> list[str]:  # noqa: C901
+     """Scan repository snapshot and discover all secret files and sensitive Git paths.
+ 
+     Discovers (case-insensitively):
+-    - `.git/config` and `.git/hooks`
+-    - Any path matching `.env*` anywhere in the tree
+-    - Any path matching `*.pem` anywhere in the tree
+-    - Any path matching `*.key` anywhere in the tree
++    - `.git/config` and `.git/hooks` (preserving stub `.git/HEAD`)
++    - Any file or directory matching unified `SECRET_PATH_PATTERNS` via `is_secret_repo_path`
+ 
+     Fails closed with RepoWhiteoutLimitExceededError if discovered targets exceed 256.
+     """
+@@ -481,17 +524,22 @@ def discover_whiteout_targets(snapshot_root: Path) -> list[str]:  # noqa: C901
+         rel_root = Path(root).relative_to(snapshot_root).as_posix()
+         for filename in files:
+             rel_file = filename if rel_root == "." else f"{rel_root}/{filename}"
+-            if rel_file.startswith(".git/") and (
+-                rel_file == ".git/config" or rel_file.startswith(".git/hooks")
+-            ):
++            if rel_file.startswith(".git/"):
+                 continue
+-            if _is_secret_filename(filename):
++            if is_secret_repo_path(rel_file) or filename.lower().startswith(".env"):
+                 discovered.add(rel_file)
+ 
++        pruned_dirs: list[str] = []
+         for dirname in dirs:
+             rel_dir = dirname if rel_root == "." else f"{rel_root}/{dirname}"
+-            if _is_secret_dirname(dirname) and not rel_dir.startswith(".git/"):
++            if rel_dir == ".git" or rel_dir.startswith(".git/"):
++                pruned_dirs.append(dirname)
++                continue
++            if is_secret_repo_path(rel_dir) or dirname.lower().startswith(".env"):
+                 discovered.add(rel_dir)
++                continue
++            pruned_dirs.append(dirname)
++        dirs[:] = pruned_dirs
+ 
+     # Sort deterministically
+     sorted_targets = sorted(discovered)
+@@ -509,6 +557,7 @@ class RoRepoSnapshotManager:
+     execution_id: str
+     repo_context: Any = None
+     base_dir: Path | None = None
++    allowed_mirror_root: Path | str | None = None
+     max_archive_bytes: int = MAX_ARCHIVE_BYTES
+     git_timeout_s: float = GIT_ARCHIVE_TIMEOUT_S
+     _ephemeral_temp_root: Path | None = field(default=None, init=False, repr=False)
+@@ -543,6 +592,7 @@ class RoRepoSnapshotManager:
+             return None
+ 
+         safe_head_commit = validate_head_commit(head_commit)
++        safe_mirror_path = validate_mirror_containment(mirror_path, self.allowed_mirror_root)
+ 
+         staging_dir = _prepare_staging_dir(self.base_dir, self.execution_id)
+         if staging_dir.exists():
+@@ -553,7 +603,7 @@ class RoRepoSnapshotManager:
+         self.staging_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+ 
+         stdout = await _run_git_archive(
+-            mirror_path,
++            safe_mirror_path,
+             safe_head_commit,
+             max_bytes=self.max_archive_bytes,
+             timeout_s=self.git_timeout_s,
+diff --git a/agent/tests/cli/test_benchmark_gatelab.py b/agent/tests/cli/test_benchmark_gatelab.py
+index 86832762d..fb5a1f298 100644
+--- a/agent/tests/cli/test_benchmark_gatelab.py
++++ b/agent/tests/cli/test_benchmark_gatelab.py
+@@ -36,6 +36,13 @@ from agent.cli_report import ExitCode, ReportMetrics, SchemaStatus, ValidationRe
+ from agent.testing.fixtures import load_cassette
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
++
++
+ def _init_git_repo(repo_dir: Path, *, message: str = "init") -> str:
+     repo_dir.mkdir(parents=True, exist_ok=True)
+     subprocess.run(["git", "init", "-b", "main", str(repo_dir)], check=True, capture_output=True)
+diff --git a/agent/tests/cli/test_validate_transition.py b/agent/tests/cli/test_validate_transition.py
+index 6bfb46a6a..70016a9fd 100644
+--- a/agent/tests/cli/test_validate_transition.py
++++ b/agent/tests/cli/test_validate_transition.py
+@@ -23,6 +23,12 @@ _EXAMPLES_TICKETS = _REPO_ROOT / "examples" / "tickets"
+ _SCHEMA_PATH = _REPO_ROOT / "agent" / "schemas" / "kb-validate-transition-report-v1.json"
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ @pytest.fixture
+ def tmp_git_repo(tmp_path: Path) -> Path:
+     """Create a temporary initialized Git repository with clean commits."""
+diff --git a/agent/tests/cli/test_validate_transition_forensics.py b/agent/tests/cli/test_validate_transition_forensics.py
+index aa736212c..57df6eab9 100644
+--- a/agent/tests/cli/test_validate_transition_forensics.py
++++ b/agent/tests/cli/test_validate_transition_forensics.py
+@@ -54,6 +54,12 @@ _REPORT_SCHEMA = json.loads(
+ )
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ def _make_1x1_png() -> bytes:
+     """Create a valid 1x1 RGBA PNG byte payload."""
+ 
+diff --git a/agent/tests/gates/test_gate_runner.py b/agent/tests/gates/test_gate_runner.py
+index 49a6fa887..0ad74d046 100644
+--- a/agent/tests/gates/test_gate_runner.py
++++ b/agent/tests/gates/test_gate_runner.py
+@@ -32,6 +32,13 @@ from database.models.workflow import WorkflowTransitionExecution, WorkflowTransi
+ 
+ if TYPE_CHECKING:
+     import types
++    from pathlib import Path
++
++
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
+ 
+ 
+ class MockSessionFactory:
+diff --git a/agent/tests/harnesses/test_gate_calibration_and_vision_retention.py b/agent/tests/harnesses/test_gate_calibration_and_vision_retention.py
+index 9806d63f3..2cf2609e5 100644
+--- a/agent/tests/harnesses/test_gate_calibration_and_vision_retention.py
++++ b/agent/tests/harnesses/test_gate_calibration_and_vision_retention.py
+@@ -52,6 +52,12 @@ _PNG_BYTES = base64.b64decode(
+ _PNG_B64 = base64.b64encode(_PNG_BYTES).decode("ascii")
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ def _img(name: str = "shot.png") -> ChatImage:
+     return ChatImage(
+         mime_type="image/png",
+diff --git a/agent/tests/harnesses/test_harness_delivery_forensics_and_errors.py b/agent/tests/harnesses/test_harness_delivery_forensics_and_errors.py
+index 1d26af8e7..a389ab457 100644
+--- a/agent/tests/harnesses/test_harness_delivery_forensics_and_errors.py
++++ b/agent/tests/harnesses/test_harness_delivery_forensics_and_errors.py
+@@ -61,6 +61,12 @@ _PNG_BYTES = base64.b64decode(
+ )
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ def _create_bare_repo(tmp_path: Path, files: dict[str, bytes | str]) -> tuple[Path, str]:
+     work = tmp_path / "work"
+     work.mkdir(parents=True, exist_ok=True)
+@@ -747,7 +753,7 @@ async def test_eliminate_silent_tool_lies_in_mcp_and_repo_toolkits(
+     assert "(use repo_view_image for .png/.jpg/.webp)" in exc_bin.value.message
+ 
+     # Git rc != 0 raises CODE_REPO_EXEC_FAILED on tree, grep (rc >= 2), log, diff
+-    async def _bad_git(*args: str) -> tuple[int, bytes, bytes]:
++    async def _bad_git(*args: str, **_kwargs: object) -> tuple[int, bytes, bytes]:
+         if "rev-parse" in args:
+             return 0, head_sha.encode("utf-8"), b""
+         return 2, b"", b"fatal: simulated error"
+diff --git a/agent/tests/harnesses/test_hydrogen_parity_harness.py b/agent/tests/harnesses/test_hydrogen_parity_harness.py
+index ca4aa1a3d..d3143f95b 100644
+--- a/agent/tests/harnesses/test_hydrogen_parity_harness.py
++++ b/agent/tests/harnesses/test_hydrogen_parity_harness.py
+@@ -78,6 +78,12 @@ if TYPE_CHECKING:
+     from pathlib import Path
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ def _make_png(width: int = 2, height: int = 2, payload: bytes = b"idat") -> bytes:
+     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+     return (
+diff --git a/agent/tests/harnesses/test_in_app_sdk.py b/agent/tests/harnesses/test_in_app_sdk.py
+index ed916e5c4..a2daaf60e 100644
+--- a/agent/tests/harnesses/test_in_app_sdk.py
++++ b/agent/tests/harnesses/test_in_app_sdk.py
+@@ -28,8 +28,9 @@ CASSETTES_DIR = Path(__file__).resolve().parent.parent.parent.parent / "tests" /
+ 
+ 
+ @pytest.fixture
+-def bare_repo(tmp_path: Path) -> tuple[Path, str]:
++def bare_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
+     """Create a real bare Git repository with source, database schema, and commits."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
+     work = tmp_path / "work"
+     work.mkdir()
+ 
+@@ -1495,3 +1496,36 @@ async def test_kan619_in_app_sdk_resolves_context_profile_budgets_and_lazy_water
+     final_msgs = captured_reqs[-1].messages
+     assert any(large_payload in m.content for m in final_msgs if m.role == "tool")
+     assert not any("[COMPRESSED_PRIOR_TOOL_OUTPUT " in m.content for m in final_msgs)
++
++
++@pytest.mark.asyncio
++async def test_in_app_sdk_orm_agent_def_enforces_mirror_root(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """KAN-958: Non-dict ORM AgentDefinition never passes allowed_mirror_root=None."""
++    mirrors_root = tmp_path / "mirrors"
++    mirrors_root.mkdir()
++    outside = tmp_path / "outside.git"
++    outside.mkdir()
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(mirrors_root))
++
++    class OrmAgentDef:
++        slug = "orm-agent"
++        repo_access_mode = "read-only"
++        model = "gemini-2.5-flash"
++
++    ctx = build_transition_context(
++        {"id": "exec-orm", "project_key": "KAN"},
++        {"key": "KAN-958", "summary": "Mirror containment"},
++        {"slug": "orm-agent", "repo_access_mode": "read-only"},
++        repo_context=RepoContext(
++            mount_path="/workspace/repo",
++            access="read-only",
++            head_commit="a" * 40,
++            mirror_path=outside,
++        ),
++    )
++    harness = InAppSdkHarness(provider=object())  # type: ignore[arg-type]
++    with pytest.raises(RepoToolPolicyError, match="escapes allowed mirror root"):
++        await harness.run(ctx, OrmAgentDef())
+diff --git a/agent/tests/harnesses/test_in_app_sdk_loop.py b/agent/tests/harnesses/test_in_app_sdk_loop.py
+index 11852b8a9..22b87a53f 100644
+--- a/agent/tests/harnesses/test_in_app_sdk_loop.py
++++ b/agent/tests/harnesses/test_in_app_sdk_loop.py
+@@ -40,6 +40,12 @@ from agent.tools.repo_tools import BareGitRepoToolkit
+ from agent.tools.schemas import REPO_TOOL_DEFINITIONS
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ def _valid_report_markdown() -> str:
+     return (
+         "# Integration Agent Reality-Based Report\n\n"
+diff --git a/agent/tests/harnesses/test_in_app_sdk_ollama_retry.py b/agent/tests/harnesses/test_in_app_sdk_ollama_retry.py
+index 4ed581775..896566969 100644
+--- a/agent/tests/harnesses/test_in_app_sdk_ollama_retry.py
++++ b/agent/tests/harnesses/test_in_app_sdk_ollama_retry.py
+@@ -34,6 +34,12 @@ if TYPE_CHECKING:
+     from pathlib import Path
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ def _create_bare_repo(tmp_path: Path) -> tuple[Path, str]:
+     work = tmp_path / "work"
+     work.mkdir(parents=True, exist_ok=True)
+diff --git a/agent/tests/harnesses/test_rc_evidence_gate_dod_and_ctx.py b/agent/tests/harnesses/test_rc_evidence_gate_dod_and_ctx.py
+index b68e33b6e..82c190d9a 100644
+--- a/agent/tests/harnesses/test_rc_evidence_gate_dod_and_ctx.py
++++ b/agent/tests/harnesses/test_rc_evidence_gate_dod_and_ctx.py
+@@ -43,6 +43,12 @@ if TYPE_CHECKING:
+     )
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ def _create_bare_repo(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
+     work = tmp_path / "work"
+     work.mkdir(parents=True, exist_ok=True)
+diff --git a/agent/tests/harnesses/test_reality_checker_anti_rubber_stamp.py b/agent/tests/harnesses/test_reality_checker_anti_rubber_stamp.py
+index 8a7b895bd..f63b0abb5 100644
+--- a/agent/tests/harnesses/test_reality_checker_anti_rubber_stamp.py
++++ b/agent/tests/harnesses/test_reality_checker_anti_rubber_stamp.py
+@@ -36,6 +36,12 @@ from kanban.agents.reality_checker_persona import (
+ from kanban.ops.llms_txt import _SKILL_REALITY_CHECKER_MD
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ def _create_bare_repo(tmp_path: Path, files: dict[str, str | bytes]) -> tuple[Path, str]:
+     work = tmp_path / "work"
+     work.mkdir(parents=True, exist_ok=True)
+diff --git a/agent/tests/harnesses/test_verdict_loop_and_vision_hardening.py b/agent/tests/harnesses/test_verdict_loop_and_vision_hardening.py
+index 42296faf6..eac0b949a 100644
+--- a/agent/tests/harnesses/test_verdict_loop_and_vision_hardening.py
++++ b/agent/tests/harnesses/test_verdict_loop_and_vision_hardening.py
+@@ -51,6 +51,12 @@ _PNG_BYTES = base64.b64decode(
+ _PNG_B64 = base64.b64encode(_PNG_BYTES).decode("ascii")
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ def _img(name: str = "shot.png") -> ChatImage:
+     return ChatImage(
+         mime_type="image/png",
+diff --git a/agent/tests/integration/test_async_gate_fixture.py b/agent/tests/integration/test_async_gate_fixture.py
+index a185d78a0..a04fcef9a 100644
+--- a/agent/tests/integration/test_async_gate_fixture.py
++++ b/agent/tests/integration/test_async_gate_fixture.py
+@@ -19,6 +19,12 @@ from kanban.workflows.gate_types import GateDecision
+ CASSETTES_DIR = Path(__file__).resolve().parent.parent.parent.parent / "tests" / "fixtures" / "ai"
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ @pytest.fixture
+ def bare_repo(tmp_path: Path) -> tuple[Path, str]:
+     """Create a real bare Git repository with database schema for repo tools."""
+diff --git a/agent/tests/providers/test_gemini_chat_turn.py b/agent/tests/providers/test_gemini_chat_turn.py
+index 8a9c31716..89d8252cc 100644
+--- a/agent/tests/providers/test_gemini_chat_turn.py
++++ b/agent/tests/providers/test_gemini_chat_turn.py
+@@ -42,6 +42,12 @@ TOOL = ToolDefinition(
+ )
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ class Verdict(BaseModel):
+     """Structured output model."""
+ 
+diff --git a/agent/tests/providers/test_openai_chat_turn.py b/agent/tests/providers/test_openai_chat_turn.py
+index 164a9dc1a..4baec08c1 100644
+--- a/agent/tests/providers/test_openai_chat_turn.py
++++ b/agent/tests/providers/test_openai_chat_turn.py
+@@ -42,6 +42,12 @@ TOOL = ToolDefinition(
+ )
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ class Verdict(BaseModel):
+     """Structured output model."""
+ 
+diff --git a/agent/tests/remote_runner/test_daemon_e2e.py b/agent/tests/remote_runner/test_daemon_e2e.py
+index d6b7cc420..c6666f9ed 100644
+--- a/agent/tests/remote_runner/test_daemon_e2e.py
++++ b/agent/tests/remote_runner/test_daemon_e2e.py
+@@ -45,6 +45,12 @@ from kanban.runners.hub import (
+ )
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ class WsAdapter:
+     """Adapter wrapping websockets connection for RunnerWssHub."""
+ 
+diff --git a/agent/tests/runners/test_cli_pipe.py b/agent/tests/runners/test_cli_pipe.py
+index 11c3e6ff6..5b91be2da 100644
+--- a/agent/tests/runners/test_cli_pipe.py
++++ b/agent/tests/runners/test_cli_pipe.py
+@@ -26,6 +26,7 @@ from agent.runners.cli_pipe import (
+     GateTimeoutError,
+     NsjailCLISubprocessRunner,
+ )
++from agent.runners.repo_snapshot import RepoSnapshotError
+ from agent.testing.fixtures import FixtureCLIRunner
+ from kanban.agents.cli_policy import CliPolicyError
+ from kanban.sandbox.probe import SandboxProbeResult, SandboxUnavailableError
+@@ -499,6 +500,7 @@ async def test_cli_pipe_harness_with_ro_vfs_mount(bare_git_fixture: tuple[Path,
+         "cli_args_json": ["-p"],
+         "repo_access_mode": "ro_vfs_mount",
+         "repo_context": repo_dict,
++        "allowed_mirror_root": str(mirror_path.parent),
+         "timeout_ms": 15_000,
+     }
+ 
+@@ -719,7 +721,7 @@ async def test_cli_pipe_harness_empty_stderr_nonzero_exit() -> None:
+ 
+ 
+ async def test_cli_pipe_harness_ctx_yaml_parsing_branches() -> None:
+-    """Test parsing execution_id and repo_context from ctx.yaml_bytes with mock manager."""
++    """KAN-958: Untrusted repo_context inside ctx.yaml_bytes is ignored and never mounted."""
+     faked_launcher = FakedExecLauncher(
+         exit_code=0,
+         stdout=(
+@@ -759,31 +761,39 @@ async def test_cli_pipe_harness_ctx_yaml_parsing_branches() -> None:
+         lambda *_args, **_kwargs: SandboxProbeResult(available=True),
+     )
+ 
+-    class DummySnapshotMgr:
+-        """Dummy snapshot manager for testing harness integration."""
++    created_mgr = False
+ 
+-        def __init__(self, execution_id: str, repo_context: object) -> None:
+-            """Initialize dummy snapshot manager."""
++    class DummySnapshotMgr:
++        """Dummy snapshot manager that must not be instantiated from untrusted YAML."""
++
++        def __init__(
++            self,
++            execution_id: str,
++            repo_context: object,
++            allowed_mirror_root: object = None,
++        ) -> None:
++            nonlocal created_mgr
++            created_mgr = True
+             self.execution_id = execution_id
+             self.repo_context = repo_context
++            self.allowed_mirror_root = allowed_mirror_root
+             self.whiteout_targets = [".env"]
+ 
+         async def __aenter__(self) -> Self:
+-            """Enter context."""
+             return self
+ 
+         async def __aexit__(self, *_args: object) -> None:
+-            """Exit context."""
++            pass
+ 
+         def generate_nsjail_config(self) -> str:
+-            """Generate dummy mount spec."""
+             return "dummy-mount-spec\n"
+ 
+     harness.snapshot_manager_factory = DummySnapshotMgr  # type: ignore[assignment]
+     output = await harness.run(ctx, agent_def)
+     assert b"kb-transition-verdict/v1" in output
++    assert created_mgr is False
+     assert harness.last_metadata is not None
+-    assert harness.last_metadata.whiteout_count == 1
++    assert harness.last_metadata.whiteout_count == 0
+     ctx.destroy()
+ 
+ 
+@@ -866,3 +876,45 @@ async def test_exec_process_sigkills_process_group_on_cancel_and_timeout() -> No
+             timeout_s=0.15,
+             env={"PATH": "/usr/bin:/bin"},
+         )
++
++
++@pytest.mark.asyncio
++async def test_cli_pipe_harness_rejects_out_of_root_mirror(
++    bare_git_fixture: tuple[Path, str],
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """KAN-958: CliPipeHarness defaults allowed_mirror_root to STOR-03 and fails closed."""
++    mirror_path, head_commit = bare_git_fixture
++    other_root = tmp_path / "other-mirrors"
++    other_root.mkdir()
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(other_root))
++
++    runner = FixtureCLIRunner(Path("tests/fixtures/ai/cli_agy_approve.yaml"))
++    harness = CliPipeHarness(runner=runner)
++    repo_dict = {"mirror_path": str(mirror_path), "head_commit": head_commit}
++    agent_def = {
++        "slug": "out-of-root-agent",
++        "cli_binary_allowlist_id": "agy",
++        "cli_args_json": ["-p"],
++        "repo_access_mode": "ro_vfs_mount",
++        "repo_context": repo_dict,
++        "timeout_ms": 15_000,
++    }
++    ctx = build_transition_context(
++        execution=_sample_execution(),
++        issue=_sample_issue(),
++        agent_def=agent_def,
++        repo_context=RepoContext(
++            mount_path="/workspace/repo",
++            access="read-only",
++            head_commit=head_commit,
++        ),
++        mcp_urls=_sample_mcp_urls(),
++    )
++    try:
++        with pytest.raises(RepoSnapshotError) as exc_info:
++            await harness.run(ctx, agent_def, repo_context=repo_dict)
++        assert exc_info.value.code == "MIRROR_PATH_OUTSIDE_ROOT"
++    finally:
++        ctx.destroy()
+diff --git a/agent/tests/runners/test_repo_snapshot.py b/agent/tests/runners/test_repo_snapshot.py
+index 6dd3ff496..a05300b83 100644
+--- a/agent/tests/runners/test_repo_snapshot.py
++++ b/agent/tests/runners/test_repo_snapshot.py
+@@ -14,6 +14,7 @@ from agent.runners.repo_snapshot import (
+     RepoWhiteoutLimitExceededError,
+     RoRepoSnapshotManager,
+     discover_whiteout_targets,
++    validate_mirror_containment,
+ )
+ 
+ 
+@@ -37,6 +38,7 @@ async def test_case_4_ro_repo_snapshot_and_whiteouts(
+         execution_id=exec_id,
+         repo_context=repo_context,
+         base_dir=staging_base,
++        allowed_mirror_root=mirror_path.parent,
+     )
+ 
+     async with manager:
+@@ -148,7 +150,10 @@ async def test_repo_snapshot_manager_git_archive_failure(tmp_path: Path) -> None
+     }
+ 
+     mgr = RoRepoSnapshotManager(
+-        execution_id=str(uuid.uuid4()), repo_context=repo_context, base_dir=tmp_path
++        execution_id=str(uuid.uuid4()),
++        repo_context=repo_context,
++        base_dir=tmp_path,
++        allowed_mirror_root=tmp_path,
+     )
+     with pytest.raises(RepoSnapshotError) as exc_info:
+         await mgr.materialize()
+@@ -225,7 +230,10 @@ async def test_repo_snapshot_manager_existing_staging_and_cleanup_error(
+     }
+ 
+     mgr = RoRepoSnapshotManager(
+-        execution_id=exec_pre, repo_context=repo_context, base_dir=staging_base
++        execution_id=exec_pre,
++        repo_context=repo_context,
++        base_dir=staging_base,
++        allowed_mirror_root=mirror_path.parent,
+     )
+     await mgr.materialize()
+     assert mgr.staging_dir is not None
+@@ -252,3 +260,117 @@ async def test_repo_snapshot_manager_existing_staging_and_cleanup_error(
+     monkeypatch.setattr("shutil.rmtree", mock_rmtree)
+     # Should not raise
+     mgr.cleanup()
++
++
++def test_discover_whiteout_targets_unified_secret_patterns(tmp_path: Path) -> None:
++    """KAN-958: discover_whiteout_targets covers all SECRET_PATH_PATTERNS classes."""
++    repo = tmp_path / "unified_secrets"
++    repo.mkdir()
++    (repo / "src").mkdir()
++    (repo / "src" / "main.py").write_text("ok = True\n", encoding="utf-8")
++    (repo / ".git").mkdir()
++    (repo / ".git" / "HEAD").write_text("deadbeef\n", encoding="utf-8")
++    (repo / ".git" / "config").write_text("", encoding="utf-8")
++    (repo / ".git" / "hooks").mkdir()
++
++    secret_files = (
++        ".envrc",
++        ".env_local",
++        ".env-prod",
++        "config/app.tfvars",
++        "infra/terraform.tfstate",
++        "keys/client.p12",
++        "keys/client.pfx",
++        "keys/store.jks",
++        "keys/app.keystore",
++        ".netrc",
++        ".npmrc",
++        ".pypirc",
++        "secrets.yaml",
++        "sub/credentials.json",
++    )
++    for rel in secret_files:
++        target = repo / rel
++        target.parent.mkdir(parents=True, exist_ok=True)
++        target.write_text("secret\n", encoding="utf-8")
++
++    # Secret directories pruned cleanly (counted as 1 target each regardless of child count)
++    direnv_dir = repo / ".direnv"
++    direnv_dir.mkdir()
++    for idx in range(5):
++        (direnv_dir / f"cache_{idx}").write_text("x\n", encoding="utf-8")
++    ssh_dir = repo / ".ssh"
++    ssh_dir.mkdir()
++    (ssh_dir / "id_ed25519").write_text("key\n", encoding="utf-8")
++    sub_git = repo / "vendor" / ".git"
++    sub_git.mkdir(parents=True)
++    (sub_git / "config").write_text("sub\n", encoding="utf-8")
++
++    targets = set(discover_whiteout_targets(repo))
++    assert ".git/config" in targets
++    assert ".git/hooks" in targets
++    assert ".git" not in targets
++    assert ".git/HEAD" not in targets
++    assert "src/main.py" not in targets
++    for rel in secret_files:
++        assert rel in targets, f"Missing secret whiteout target: {rel}"
++    assert ".direnv" in targets
++    assert ".direnv/cache_0" not in targets
++    assert ".ssh" in targets
++    assert ".ssh/id_ed25519" not in targets
++    assert "vendor/.git" in targets
++
++
++def test_validate_mirror_containment_fail_closed(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """KAN-958: validate_mirror_containment enforces STOR-03 root without tempdir fallback."""
++    root = tmp_path / "mirrors"
++    root.mkdir()
++    good_mirror = root / "ws" / "repo.git"
++    good_mirror.mkdir(parents=True)
++    assert validate_mirror_containment(good_mirror, root) == good_mirror.resolve()
++
++    # Env var resolution via resolve_git_mirrors_dir()
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(root))
++    assert validate_mirror_containment(good_mirror) == good_mirror.resolve()
++
++    # Out-of-root mirror and escaping symlink fail closed
++    outside = tmp_path / "outside.git"
++    outside.mkdir()
++    with pytest.raises(RepoSnapshotError) as exc_out:
++        validate_mirror_containment(outside, root)
++    assert exc_out.value.code == "MIRROR_PATH_OUTSIDE_ROOT"
++
++    escape_link = root / "escape.git"
++    escape_link.symlink_to(outside)
++    with pytest.raises(RepoSnapshotError) as exc_sym:
++        validate_mirror_containment(escape_link, root)
++    assert exc_sym.value.code == "MIRROR_PATH_OUTSIDE_ROOT"
++
++    # Empty, NUL, non-dir root, missing root, missing mirror, file-as-mirror
++    for bad in ("", "   ", "/tmp/evil\x00.git", 123):
++        with pytest.raises(RepoSnapshotError) as exc_bad:
++            validate_mirror_containment(bad, root)
++        assert exc_bad.value.code == "INVALID_MIRROR_PATH"
++
++    with pytest.raises(RepoSnapshotError) as exc_no_root:
++        validate_mirror_containment(good_mirror, tmp_path / "missing-root")
++    assert exc_no_root.value.code == "INVALID_MIRROR_ROOT"
++
++    root_file = tmp_path / "root-file"
++    root_file.write_text("x", encoding="utf-8")
++    with pytest.raises(RepoSnapshotError) as exc_file_root:
++        validate_mirror_containment(good_mirror, root_file)
++    assert exc_file_root.value.code == "INVALID_MIRROR_ROOT"
++
++    with pytest.raises(RepoSnapshotError) as exc_no_mirror:
++        validate_mirror_containment(root / "missing.git", root)
++    assert exc_no_mirror.value.code == "INVALID_MIRROR_PATH"
++
++    mirror_file = root / "not-a-dir.git"
++    mirror_file.write_text("x", encoding="utf-8")
++    with pytest.raises(RepoSnapshotError) as exc_file_mirror:
++        validate_mirror_containment(mirror_file, root)
++    assert exc_file_mirror.value.code == "INVALID_MIRROR_PATH"
+diff --git a/agent/tests/test_in_app_sdk_long_timeout.py b/agent/tests/test_in_app_sdk_long_timeout.py
+index 6daa409cf..8fb1bf459 100644
+--- a/agent/tests/test_in_app_sdk_long_timeout.py
++++ b/agent/tests/test_in_app_sdk_long_timeout.py
+@@ -61,6 +61,12 @@ from kanban.agents.reality_checker_persona import (
+ )
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ class _SampleOut(BaseModel):
+     ok: bool
+ 
+diff --git a/agent/tests/test_sec_agent_004.py b/agent/tests/test_sec_agent_004.py
+index 56ea60d7e..96ce6ba1b 100644
+--- a/agent/tests/test_sec_agent_004.py
++++ b/agent/tests/test_sec_agent_004.py
+@@ -34,6 +34,12 @@ if TYPE_CHECKING:
+     from pathlib import Path
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ def _create_bare_repo(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
+     """Create minimal bare git repo for read-only harness verification."""
+     work = tmp_path / "work"
+diff --git a/agent/tests/test_sec_runnr_002.py b/agent/tests/test_sec_runnr_002.py
+index 0db314bfc..7ea327b38 100644
+--- a/agent/tests/test_sec_runnr_002.py
++++ b/agent/tests/test_sec_runnr_002.py
+@@ -133,6 +133,7 @@ async def test_sec_runnr_002_positive_snapshot_purges_secrets_and_runs_harness(
+         execution_id=str(uuid.uuid4()),
+         repo_context=repo_dict,
+         base_dir=tmp_path / "staging",
++        allowed_mirror_root=tmp_path,
+     )
+     async with mgr:
+         assert mgr.staging_dir is not None
+@@ -159,6 +160,7 @@ async def test_sec_runnr_002_positive_snapshot_purges_secrets_and_runs_harness(
+         "cli_args_json": ["-p"],
+         "repo_access_mode": "ro_vfs_mount",
+         "repo_context": repo_dict,
++        "allowed_mirror_root": str(tmp_path),
+         "timeout_ms": 15_000,
+     }
+     ctx = build_transition_context(
+@@ -218,6 +220,7 @@ async def test_sec_runnr_002_hostile_secret_filenames_in_repo_purged_before_pbtx
+         execution_id=str(uuid.uuid4()),
+         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
+         base_dir=tmp_path / "staging",
++        allowed_mirror_root=tmp_path,
+     )
+     async with mgr:
+         assert mgr.staging_dir is not None
+@@ -474,11 +477,13 @@ async def test_sec_runnr_002_concurrent_snapshot_materializations(tmp_path: Path
+         execution_id=str(uuid.uuid4()),
+         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
+         base_dir=tmp_path / "stg",
++        allowed_mirror_root=tmp_path,
+     )
+     mgr2 = RoRepoSnapshotManager(
+         execution_id=str(uuid.uuid4()),
+         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
+         base_dir=tmp_path / "stg",
++        allowed_mirror_root=tmp_path,
+     )
+ 
+     async def _run_one(mgr: RoRepoSnapshotManager) -> str:
+diff --git a/agent/tests/test_sec_runnr_003.py b/agent/tests/test_sec_runnr_003.py
+index 1870a2bb0..066ff8d71 100644
+--- a/agent/tests/test_sec_runnr_003.py
++++ b/agent/tests/test_sec_runnr_003.py
+@@ -90,6 +90,7 @@ async def test_sec_runnr_003_positive_mandatory_devnull_and_tmpfs_mounts(
+         execution_id=str(uuid.uuid4()),
+         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
+         base_dir=tmp_path / "staging",
++        allowed_mirror_root=tmp_path,
+     )
+     async with mgr:
+         cfg = mgr.generate_nsjail_config()
+@@ -141,6 +142,7 @@ async def test_sec_runnr_003_case_insensitive_secret_discovery_and_purge(
+         execution_id=str(uuid.uuid4()),
+         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
+         base_dir=tmp_path / "staging",
++        allowed_mirror_root=tmp_path,
+     )
+     async with mgr:
+         assert mgr.staging_dir is not None
+@@ -211,10 +213,13 @@ async def test_sec_runnr_003_tar_intra_archive_hardlinks_and_symlinks_rejected(
+         return _FakeArchiveProc()
+ 
+     monkeypatch.setattr("asyncio.create_subprocess_exec", _fake_exec)
++    fake_mirror = tmp_path / "fake.git"
++    fake_mirror.mkdir()
+     mgr = RoRepoSnapshotManager(
+         execution_id=str(uuid.uuid4()),
+-        repo_context={"mirror_path": "/tmp/fake.git", "head_commit": "HEAD"},
++        repo_context={"mirror_path": str(fake_mirror), "head_commit": "HEAD"},
+         base_dir=tmp_path / "mgr_staging",
++        allowed_mirror_root=tmp_path,
+     )
+     async with mgr:
+         assert mgr.staging_dir is not None
+@@ -292,6 +297,7 @@ async def test_sec_runnr_003_placeholder_path_and_harness_compatibility(tmp_path
+         "cli_args_json": ["-p"],
+         "repo_access_mode": "ro_vfs_mount",
+         "repo_context": repo_dict,
++        "allowed_mirror_root": str(tmp_path),
+         "timeout_ms": 15_000,
+     }
+     ctx = build_transition_context(
+@@ -345,11 +351,13 @@ async def test_sec_runnr_003_case_insensitive_bounds_and_concurrency(tmp_path: P
+         execution_id=str(uuid.uuid4()),
+         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
+         base_dir=tmp_path / "stg",
++        allowed_mirror_root=tmp_path,
+     )
+     mgr2 = RoRepoSnapshotManager(
+         execution_id=str(uuid.uuid4()),
+         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
+         base_dir=tmp_path / "stg",
++        allowed_mirror_root=tmp_path,
+     )
+ 
+     async def _run(mgr: RoRepoSnapshotManager) -> str:
+diff --git a/agent/tests/test_sec_runnr_007.py b/agent/tests/test_sec_runnr_007.py
+index 9656d9f7c..44dee7720 100644
+--- a/agent/tests/test_sec_runnr_007.py
++++ b/agent/tests/test_sec_runnr_007.py
+@@ -102,6 +102,7 @@ async def test_sec_runnr_007_positive_snapshot_containment_and_executor_propagat
+         execution_id=exec_uuid,
+         repo_context={"mirror_path": str(bare), "head_commit": sha},
+         base_dir=base_dir,
++        allowed_mirror_root=tmp_path,
+     )
+     async with mgr as active_mgr:
+         assert active_mgr.staging_dir is not None
+@@ -246,6 +247,7 @@ async def test_sec_runnr_007_symlink_containment_and_executor_dispatch_rejection
+         execution_id=str(uuid.uuid4()),
+         repo_context={"mirror_path": str(bare), "head_commit": sha},
+         base_dir=sym_base,
++        allowed_mirror_root=tmp_path,
+     )
+     with pytest.raises(RepoSnapshotError, match="INVALID_BASE_DIR"):
+         await mgr_sym_base.materialize()
+@@ -259,6 +261,7 @@ async def test_sec_runnr_007_symlink_containment_and_executor_dispatch_rejection
+         execution_id=exec_id,
+         repo_context={"mirror_path": str(bare), "head_commit": sha},
+         base_dir=real_base,
++        allowed_mirror_root=tmp_path,
+     )
+     with pytest.raises(RepoSnapshotError, match="INVALID_EXECUTION_ID"):
+         await mgr_sym_stage.materialize()
+@@ -348,10 +351,18 @@ async def test_sec_runnr_007_env_modes_and_offline_fixtures(tmp_path: Path) -> N
+     seen_ids: list[str] = []
+ 
+     class _TrackingSnapshotMgr(RoRepoSnapshotManager):
+-        def __init__(self, execution_id: str, repo_context: Any = None) -> None:  # noqa: ANN401
++        def __init__(
++            self,
++            execution_id: str,
++            repo_context: Any = None,  # noqa: ANN401
++            allowed_mirror_root: Path | str | None = None,
++        ) -> None:
+             seen_ids.append(execution_id)
+             super().__init__(
+-                execution_id=execution_id, repo_context=repo_context, base_dir=base_dir
++                execution_id=execution_id,
++                repo_context=repo_context,
++                base_dir=base_dir,
++                allowed_mirror_root=allowed_mirror_root or tmp_path,
+             )
+ 
+     harness = CliPipeHarness(
+@@ -374,6 +385,7 @@ async def test_sec_runnr_007_env_modes_and_offline_fixtures(tmp_path: Path) -> N
+                 "cli_binary_allowlist_id": "agy",
+                 "cli_args_json": ["-p"],
+                 "repo_access_mode": "ro_vfs_mount",
++                "allowed_mirror_root": str(tmp_path),
+             },
+             repo_context={"mirror_path": str(bare), "head_commit": sha},
+         )
+@@ -422,10 +434,18 @@ async def test_sec_runnr_007_concurrent_ro_vfs_mount_snapshot_isolation(
+             return await super().run(req, mount_spec=mount_spec, env=env)
+ 
+     class _TrackedManager(RoRepoSnapshotManager):
+-        def __init__(self, execution_id: str, repo_context: Any = None) -> None:  # noqa: ANN401
++        def __init__(
++            self,
++            execution_id: str,
++            repo_context: Any = None,  # noqa: ANN401
++            allowed_mirror_root: Path | str | None = None,
++        ) -> None:
+             created_ids.append(execution_id)
+             super().__init__(
+-                execution_id=execution_id, repo_context=repo_context, base_dir=base_dir
++                execution_id=execution_id,
++                repo_context=repo_context,
++                base_dir=base_dir,
++                allowed_mirror_root=allowed_mirror_root or tmp_path,
+             )
+ 
+     harness = CliPipeHarness(
+@@ -449,6 +469,7 @@ async def test_sec_runnr_007_concurrent_ro_vfs_mount_snapshot_isolation(
+                 "cli_binary_allowlist_id": "agy",
+                 "cli_args_json": ["-p"],
+                 "repo_access_mode": "ro_vfs_mount",
++                "allowed_mirror_root": str(tmp_path),
+             },
+             repo_context={"mirror_path": str(bare), "head_commit": sha},
+         )
+diff --git a/agent/tests/test_sec_runnr_008.py b/agent/tests/test_sec_runnr_008.py
+index 839190a8f..4b30348cf 100644
+--- a/agent/tests/test_sec_runnr_008.py
++++ b/agent/tests/test_sec_runnr_008.py
+@@ -90,6 +90,7 @@ async def test_sec_runnr_008_positive_hardened_git_archive_and_executor(
+         execution_id=str(uuid.uuid4()),
+         repo_context={"mirror_path": str(bare), "head_commit": head_sha},
+         base_dir=base_dir,
++        allowed_mirror_root=tmp_path,
+     )
+     async with mgr:
+         assert mgr.staging_dir is not None
+@@ -260,6 +261,7 @@ async def test_sec_runnr_008_env_modes_and_offline_fixtures(tmp_path: Path) -> N
+         execution_id=str(uuid.uuid4()),
+         repo_context={"mirror_path": str(bare), "head_commit": "HEAD"},
+         base_dir=tmp_path / "snaps-head",
++        allowed_mirror_root=tmp_path,
+     )
+     async with mgr_head:
+         assert mgr_head.staging_dir is not None
+@@ -319,10 +321,13 @@ async def test_sec_runnr_008_archive_byte_cap_timeout_and_concurrency(
+         return oversize_proc
+ 
+     monkeypatch.setattr(asyncio, "create_subprocess_exec", _spawn_oversize)
++    mock_mirror = tmp_path / "mock.git"
++    mock_mirror.mkdir()
+     mgr_big = RoRepoSnapshotManager(
+         execution_id=str(uuid.uuid4()),
+-        repo_context={"mirror_path": "/tmp/mock.git", "head_commit": "HEAD"},
++        repo_context={"mirror_path": str(mock_mirror), "head_commit": "HEAD"},
+         base_dir=tmp_path / "big",
++        allowed_mirror_root=tmp_path,
+         max_archive_bytes=1024,
+     )
+     with pytest.raises(RepoSnapshotError, match="GIT_ARCHIVE_TOO_LARGE"):
+@@ -339,8 +344,9 @@ async def test_sec_runnr_008_archive_byte_cap_timeout_and_concurrency(
+     monkeypatch.setattr(asyncio, "create_subprocess_exec", _spawn_big_err)
+     mgr_err = RoRepoSnapshotManager(
+         execution_id=str(uuid.uuid4()),
+-        repo_context={"mirror_path": "/tmp/mock.git", "head_commit": "HEAD"},
++        repo_context={"mirror_path": str(mock_mirror), "head_commit": "HEAD"},
+         base_dir=tmp_path / "err",
++        allowed_mirror_root=tmp_path,
+     )
+     with pytest.raises(RepoSnapshotError, match="GIT_ARCHIVE_STDERR_TOO_LARGE"):
+         await mgr_err.materialize()
+@@ -356,8 +362,9 @@ async def test_sec_runnr_008_archive_byte_cap_timeout_and_concurrency(
+     monkeypatch.setattr(asyncio, "create_subprocess_exec", _spawn_slow)
+     mgr_slow = RoRepoSnapshotManager(
+         execution_id=str(uuid.uuid4()),
+-        repo_context={"mirror_path": "/tmp/mock.git", "head_commit": "HEAD"},
++        repo_context={"mirror_path": str(mock_mirror), "head_commit": "HEAD"},
+         base_dir=tmp_path / "slow",
++        allowed_mirror_root=tmp_path,
+         git_timeout_s=0.05,
+     )
+     with pytest.raises(RepoSnapshotError, match="GIT_ARCHIVE_TIMEOUT"):
+@@ -375,6 +382,7 @@ async def test_sec_runnr_008_archive_byte_cap_timeout_and_concurrency(
+             execution_id=str(uuid.uuid4()),
+             repo_context={"mirror_path": str(bare), "head_commit": head_sha},
+             base_dir=conc_base,
++            allowed_mirror_root=tmp_path,
+         )
+         async with m:
+             return m.staging_dir is not None and (m.staging_dir / "app.py").is_file()
+diff --git a/agent/tests/tools/test_repo_path_guard.py b/agent/tests/tools/test_repo_path_guard.py
+index 11d0a02c0..73947be61 100644
+--- a/agent/tests/tools/test_repo_path_guard.py
++++ b/agent/tests/tools/test_repo_path_guard.py
+@@ -97,6 +97,16 @@ def test_is_secret_repo_path_detection() -> None:
+         ".env",
+         ".env.production",
+         ".env.local",
++        ".envrc",
++        ".env_local",
++        ".env-prod",
++        "sub/.envrc",
++        "sub/.env_secret",
++        "sub/.env-dev",
++        ".direnv",
++        ".direnv/cache",
++        "sub/.direnv/cache",
++        "SUB/.ENVRC",
+         "config/.env",
+         "secrets/app.env",
+         "certs/server.key",
+@@ -128,6 +138,7 @@ def test_is_secret_repo_path_non_secret() -> None:
+         "src/main.py",
+         "docs/ARCHITECTURE.md",
+         "tests/test_auth.py",
++        "docs/env_guide.md",
+         "environment/setup.py",
+         "keyboard/layout.json",
+         "pki/readme.txt",
+@@ -136,6 +147,48 @@ def test_is_secret_repo_path_non_secret() -> None:
+         assert is_secret_repo_path(path) is False, f"Falsely flagged safe path: {path}"
+ 
+ 
++def test_secret_path_patterns_single_source_of_truth() -> None:
++    """agent.tools.repo_path_guard shares SECRET_PATH_PATTERNS with qa_packet_verifier."""
++    from agent.tools.repo_path_guard import (  # noqa: PLC0415
++        SECRET_PATH_PATTERNS as AGENT_PATTERNS,
++    )
++    from kanban.ops.qa_packet_verifier import (  # noqa: PLC0415
++        SECRET_PATH_PATTERNS as KANBAN_PATTERNS,
++    )
++
++    assert AGENT_PATTERNS is KANBAN_PATTERNS
++    for required in (".envrc", ".env_*", ".env-*", ".direnv", ".direnv/*", "*/.direnv/*"):
++        assert required in AGENT_PATTERNS
++
++
++@pytest.mark.parametrize(
++    "pathspec",
++    [
++        ":!secret",
++        ":/secret",
++        ":(glob).env",
++        ":(top).env",
++        ":(icase).envrc",
++        "/:!secret",
++        "///:!secret",
++        "./:!/secret",
++        "./:(glob).env",
++        "/workspace/repo/:(top).env",
++        "/workspace/repo/./:(exclude)secret",
++        "^secret",
++        "^!secret",
++        "/^secret",
++        "./^secret",
++        "/workspace/repo/^secret",
++    ],
++)
++def test_normalize_repo_relpath_rejects_git_pathspec_magic(pathspec: str) -> None:
++    """Leading ':' or '^' Git pathspec magic is rejected before and after prefix stripping."""
++    with pytest.raises(RepoToolPolicyError) as exc_info:
++        normalize_repo_relpath(pathspec)
++    assert exc_info.value.code == "REPO_PATH_INVALID"
++
++
+ def test_repo_tool_policy_error_formatting() -> None:
+     """RepoToolPolicyError formats code and message as expected."""
+     err1 = RepoToolPolicyError("CUSTOM_CODE")
+diff --git a/agent/tests/tools/test_repo_tools.py b/agent/tests/tools/test_repo_tools.py
+index ba0235d56..a31613c4b 100644
+--- a/agent/tests/tools/test_repo_tools.py
++++ b/agent/tests/tools/test_repo_tools.py
+@@ -329,7 +329,7 @@ async def test_repo_toolkit_error_branches_and_edge_cases(
+     assert exc_info.value.code == "REPO_SECRET_PATH_DENIED"
+ 
+     # Error exit codes from git raise REPO_EXEC_FAILED
+-    async def mock_exec_error(*args: str) -> tuple[int, bytes, bytes]:
++    async def mock_exec_error(*args: str, **_kwargs: object) -> tuple[int, bytes, bytes]:
+         if "rev-parse" in args:
+             return 0, c1.encode("utf-8"), b""
+         return 128, b"", b"fatal: git error"
+@@ -471,3 +471,48 @@ async def test_repo_read_file_empty_and_out_of_bounds_start_line(tmp_path: Path)
+     eof_lines = eof_out.splitlines()
+     assert eof_lines[0] == "[File: short.txt | Showing lines 1-5 of 5]"
+     assert eof_lines[-1] == "[EOF - line 5 of 5]"
++
++
++async def test_git_literal_pathspecs_and_direnv_env_variants(tmp_path: Path) -> None:
++    """KAN-958: GIT_LITERAL_PATHSPECS=1 is set and .env*/.direnv variants are excluded."""
++    from agent.tools.repo_tools import _CLEAN_GIT_ENV, _SECRET_PATH_EXCLUDES
++
++    assert _CLEAN_GIT_ENV["GIT_LITERAL_PATHSPECS"] == "1"
++    for pat in (
++        ":(exclude,icase).direnv",
++        ":(exclude,icase).direnv/*",
++        ":(exclude,icase)*/.direnv/*",
++    ):
++        assert pat in _SECRET_PATH_EXCLUDES
++
++    bare, head_sha = _init_bare_repo_with_files(
++        tmp_path,
++        {
++            "src/ok.py": "TOKEN_SENTINEL = 'visible'\n",
++            ".envrc": "TOKEN_SENTINEL = 'hidden_envrc'\n",
++            ".env_local": "TOKEN_SENTINEL = 'hidden_env_us'\n",
++            ".env-prod": "TOKEN_SENTINEL = 'hidden_env_dash'\n",
++            ".direnv/cache": "TOKEN_SENTINEL = 'hidden_direnv'\n",
++        },
++    )
++    tk = BareGitRepoToolkit(mirror_path=bare, head_commit=head_sha, allowed_mirror_root=tmp_path)
++    tree_out = await tk.repo_tree()
++    assert "src/ok.py" in tree_out
++    for blocked in (".envrc", ".env_local", ".env-prod", ".direnv"):
++        assert blocked not in tree_out
++        with pytest.raises(RepoToolPolicyError) as exc_s:
++            await tk.repo_read_file(blocked)
++        assert exc_s.value.code == "REPO_SECRET_PATH_DENIED"
++
++    grep_out = await tk.repo_grep("TOKEN_SENTINEL")
++    assert "src/ok.py" in grep_out
++    for blocked in (".envrc", ".env_local", ".env-prod", ".direnv"):
++        assert blocked not in grep_out
++
++    for bad_pathspec in (":!secret", "./:!/secret", "./:(glob).env", "/workspace/repo/:(top).env"):
++        with pytest.raises(RepoToolPolicyError) as exc_p:
++            await tk.repo_read_file(bad_pathspec)
++        assert exc_p.value.code == "REPO_PATH_INVALID"
++        with pytest.raises(RepoToolPolicyError) as exc_g:
++            await tk.repo_grep("TOKEN_SENTINEL", path=bad_pathspec)
++        assert exc_g.value.code == "REPO_PATH_INVALID"
+diff --git a/agent/tests/tools/test_repo_view_image.py b/agent/tests/tools/test_repo_view_image.py
+index e074ec4c2..d4b40e38e 100644
+--- a/agent/tests/tools/test_repo_view_image.py
++++ b/agent/tests/tools/test_repo_view_image.py
+@@ -56,6 +56,12 @@ if TYPE_CHECKING:
+     from pathlib import Path
+ 
+ 
++@pytest.fixture(autouse=True)
++def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
++    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
++
++
+ def _make_png(width: int, height: int, *, payload: bytes = b"idat") -> bytes:
+     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+     return (
+diff --git a/agent/tools/repo_path_guard.py b/agent/tools/repo_path_guard.py
+index 633d47b51..3025bf864 100644
+--- a/agent/tools/repo_path_guard.py
++++ b/agent/tools/repo_path_guard.py
+@@ -7,6 +7,8 @@ from __future__ import annotations
+ import fnmatch
+ from typing import Final
+ 
++from kanban.ops.qa_packet_verifier import SECRET_PATH_PATTERNS
++
+ __all__ = [
+     "CODE_REPO_BINARY_FILE",
+     "CODE_REPO_BINARY_FILE_UNSUPPORTED",
+@@ -43,39 +45,6 @@ _SURROGATE_LO: Final[int] = 0xD800
+ _SURROGATE_HI: Final[int] = 0xDFFF
+ _MOUNT_ROOT: Final[str] = "/workspace/repo"
+ 
+-SECRET_PATH_PATTERNS: Final[tuple[str, ...]] = (
+-    ".env",
+-    ".env.*",
+-    "*.env",
+-    "*.pem",
+-    "*.key",
+-    "*.p12",
+-    "*.pfx",
+-    "*.jks",
+-    "*id_rsa*",
+-    "*id_ed25519*",
+-    "*id_ecdsa*",
+-    ".git",
+-    ".git/*",
+-    ".netrc",
+-    ".npmrc",
+-    ".pypirc",
+-    ".ssh",
+-    ".ssh/*",
+-    "*/.ssh/*",
+-    ".aws",
+-    ".aws/*",
+-    "*/.aws/*",
+-    ".kube",
+-    ".kube/*",
+-    "*/.kube/*",
+-    "*.tfvars",
+-    "*.tfstate*",
+-    "*credentials*",
+-    "*.keystore",
+-    "secrets.*",
+-)
+-
+ 
+ class RepoToolPolicyError(Exception):
+     """Raised when repository tool arguments violate safety boundaries or policy."""
+@@ -114,6 +83,9 @@ def _validate_raw_path(raw: str) -> None:
+     if raw.startswith("-"):
+         msg = "Path begins with '-' which could be interpreted as a command-line option"
+         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
++    if raw.startswith((":", "^")):
++        msg = "Path begins with ':' or '^' which could be interpreted as Git pathspec magic"
++        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+ 
+ 
+ def _strip_benign_prefix(raw: str) -> str:
+@@ -148,6 +120,9 @@ def normalize_repo_relpath(raw: str) -> str:
+ 
+     _validate_raw_path(raw)
+     stripped = _strip_benign_prefix(raw)
++    if stripped.startswith((":", "^")):
++        msg = "Path begins with ':' or '^' after prefix stripping (Git pathspec magic forbidden)"
++        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+     if not stripped:
+         return ""
+ 
+@@ -163,6 +138,9 @@ def normalize_repo_relpath(raw: str) -> str:
+     if norm.startswith("-"):
+         msg = "Path begins with '-' after normalization"
+         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
++    if norm.startswith((":", "^")):
++        msg = "Path begins with ':' or '^' after normalization (Git pathspec magic forbidden)"
++        raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+     return norm
+ 
+ 
+diff --git a/agent/tools/repo_tools.py b/agent/tools/repo_tools.py
+index 15860e233..3396382c2 100644
+--- a/agent/tools/repo_tools.py
++++ b/agent/tools/repo_tools.py
+@@ -98,6 +98,9 @@ _GIT_ESCAPE_BYTES: Final[dict[str, int]] = {
+ _SECRET_PATH_EXCLUDES: Final[tuple[str, ...]] = (
+     ":(exclude,icase).env*",
+     ":(exclude,icase)*.env",
++    ":(exclude,icase).direnv",
++    ":(exclude,icase).direnv/*",
++    ":(exclude,icase)*/.direnv/*",
+     ":(exclude,icase)*.pem",
+     ":(exclude,icase)*.key",
+     ":(exclude,icase)*.p12",
+@@ -136,8 +139,12 @@ _SECRET_PATH_EXCLUDES: Final[tuple[str, ...]] = (
+ _CLEAN_GIT_ENV: Final[dict[str, str]] = {
+     "GIT_CONFIG_NOSYSTEM": "1",
+     "GIT_CONFIG_GLOBAL": "/dev/null",
++    "GIT_LITERAL_PATHSPECS": "1",
+     "PATH": "/usr/bin:/bin",
+ }
++_EXCLUDE_GIT_ENV: Final[dict[str, str]] = {
++    k: v for k, v in _CLEAN_GIT_ENV.items() if k != "GIT_LITERAL_PATHSPECS"
++}
+ 
+ 
+ def _cap_and_scrub(output_bytes: bytes, max_bytes: int = MAX_OUTPUT_BYTES) -> str:
+@@ -632,7 +639,11 @@ class BareGitRepoToolkit:
+             allowed_mirror_root=allowed_mirror_root,
+         )
+ 
+-    async def _exec_git(self, *args: str) -> tuple[int, bytes, bytes]:
++    async def _exec_git(
++        self,
++        *args: str,
++        literal_pathspecs: bool = True,
++    ) -> tuple[int, bytes, bytes]:
+         """Execute a git subcommand inside the bare repository with strict hardening."""
+         cmd = [
+             "git",
+@@ -652,6 +663,7 @@ class BareGitRepoToolkit:
+         stdout_cap = (
+             MAX_IMAGE_READ_BYTES + 1 if args[:2] == ("cat-file", "-p") else MAX_GIT_STDOUT_BYTES
+         )
++        env = _CLEAN_GIT_ENV if literal_pathspecs else _EXCLUDE_GIT_ENV
+ 
+         proc: asyncio.subprocess.Process | None = None
+         try:
+@@ -660,7 +672,7 @@ class BareGitRepoToolkit:
+                     *cmd,
+                     stdout=asyncio.subprocess.PIPE,
+                     stderr=asyncio.subprocess.PIPE,
+-                    env=_CLEAN_GIT_ENV,
++                    env=env,
+                     start_new_session=True,
+                 )
+                 return await _collect_capped_streams(proc, stdout_cap)
+@@ -885,10 +897,10 @@ class BareGitRepoToolkit:
+             self.head_commit,
+             "--",
+         ]
+-        cmd_args.append(norm_path or ".")
++        cmd_args.append(f":(literal){norm_path}" if norm_path else ".")
+         cmd_args.extend(_SECRET_PATH_EXCLUDES)
+ 
+-        rc, stdout, stderr = await self._exec_git(*cmd_args)
++        rc, stdout, stderr = await self._exec_git(*cmd_args, literal_pathspecs=False)
+         if rc == 1:
+             # Exit code 1 means pattern not found (clean)
+             return f"[0 matches for pattern {pattern!r} in {norm_path or '.'}]"
+@@ -942,10 +954,10 @@ class BareGitRepoToolkit:
+             self.head_commit,
+         ]
+         cmd_args.append("--")
+-        cmd_args.append(norm_path or ".")
++        cmd_args.append(f":(literal){norm_path}" if norm_path else ".")
+         cmd_args.extend(_SECRET_PATH_EXCLUDES)
+ 
+-        rc, stdout, stderr = await self._exec_git(*cmd_args)
++        rc, stdout, stderr = await self._exec_git(*cmd_args, literal_pathspecs=False)
+         if rc != 0:
+             err_msg = scrub_text(stderr.decode("utf-8", errors="replace").strip())
+             msg = f"repo_git_log failed (exit {rc}): {err_msg}"
+@@ -993,13 +1005,13 @@ class BareGitRepoToolkit:
+             self.head_commit,
+         ]
+         if norm_path:
+-            cmd_args.extend(["--", norm_path])
++            cmd_args.extend(["--", f":(literal){norm_path}"])
+         else:
+             cmd_args.append("--")
+ 
+         cmd_args.extend(_SECRET_PATH_EXCLUDES)
+ 
+-        rc, stdout, stderr = await self._exec_git(*cmd_args)
++        rc, stdout, stderr = await self._exec_git(*cmd_args, literal_pathspecs=False)
+         if rc != 0:
+             err_msg = scrub_text(stderr.decode("utf-8", errors="replace").strip())
+             msg = f"repo_git_diff failed (exit {rc}): {err_msg}"
+diff --git a/kanban/api/v1/remote_runners.py b/kanban/api/v1/remote_runners.py
+index 8fce65201..862ca9bdf 100644
+--- a/kanban/api/v1/remote_runners.py
++++ b/kanban/api/v1/remote_runners.py
+@@ -45,6 +45,7 @@ from kanban.runners.hub import (
+     CrossRunnerJobForgeryError,
+     HelloAckFrame,
+     HelloFrame,
++    RemoteRunnerExecutionError,
+     RunnerAlreadyConnectedError,
+     RunnerWssHub,
+     extract_pg_dsn_from_session_factory,
+@@ -982,6 +983,14 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
+             except CrossRunnerJobForgeryError:
+                 await websocket.close(code=4401, reason="cross-runner job forgery detected")
+                 break
++            except RemoteRunnerExecutionError as exc:
++                logger.warning(
++                    "Closing runner %s WebSocket after invalid job frame: %s",
++                    sanitize_log_arg(runner_id),
++                    sanitize_log_arg(exc.code),
++                )
++                await websocket.close(code=4401, reason="invalid frame payload")
++                break
+             except (ProblemException, TypeError, ValueError):
+                 await websocket.close(code=4401, reason="invalid frame payload")
+                 break
+diff --git a/kanban/runners/hub.py b/kanban/runners/hub.py
+index c9ead4f1d..e9325612f 100644
+--- a/kanban/runners/hub.py
++++ b/kanban/runners/hub.py
+@@ -6,6 +6,7 @@ from __future__ import annotations
+ 
+ import asyncio
+ import base64
++import binascii
+ import contextlib
+ import inspect
+ import json
+@@ -20,7 +21,11 @@ from pydantic import BaseModel, ConfigDict, Field
+ 
+ from kanban.api.problems import ProblemException
+ from kanban.logging import sanitize_log_arg
+-from kanban.security.scrubber import contains_lone_surrogates, scrub_transcript_payload
++from kanban.security.scrubber import (
++    contains_lone_surrogates,
++    scrub_transcript_payload,
++    scrub_transcript_text,
++)
+ 
+ logger: Final = logging.getLogger(__name__)
+ 
+@@ -31,6 +36,7 @@ if TYPE_CHECKING:
+ 
+ __all__ = [
+     "EVICTION_CLOSE_CODE",
++    "MAX_DECODED_STREAM_BYTES",
+     "MAX_FRAME_BYTES",
+     "MAX_JOB_TOOL_EVENTS",
+     "REVOKED_CLOSE_CODE",
+@@ -59,6 +65,8 @@ __all__ = [
+ ]
+ 
+ MAX_FRAME_BYTES: Final[int] = 1_310_720
++MAX_DECODED_STREAM_BYTES: Final[int] = 1_048_576
++MAX_POST_SCRUB_STREAM_BYTES: Final[int] = MAX_DECODED_STREAM_BYTES * 4
+ MAX_JOB_TOOL_EVENTS: Final[int] = 1_000
+ HEARTBEAT_INTERVAL_S: Final[int] = 15
+ DEAD_EVICTION_S: Final[float] = 45.0
+@@ -259,6 +267,65 @@ class ConnectedRunner:
+     closed_event: asyncio.Event = field(default_factory=asyncio.Event)
+ 
+ 
++def _decode_b64_strict(
++    raw_b64: object,
++    *,
++    field_name: str,
++    max_bytes: int = MAX_DECODED_STREAM_BYTES,
++) -> bytes:
++    """Validate and strictly decode base64 bytes with an explicit decoded byte cap."""
++    if raw_b64 is None or raw_b64 == "":
++        return b""
++    if not isinstance(raw_b64, str):
++        err_code = "INVALID_RUNNER_BASE64"
++        msg = f"Runner {field_name} must be a base64 string"
++        raise RemoteRunnerExecutionError(err_code, msg)
++    try:
++        raw_ascii = raw_b64.encode("ascii")
++    except UnicodeEncodeError as exc:
++        err_code = "INVALID_RUNNER_BASE64"
++        msg = f"Runner {field_name} contains non-ASCII characters"
++        raise RemoteRunnerExecutionError(err_code, msg) from exc
++    max_encoded_len = ((max_bytes + 2) // 3) * 4
++    if len(raw_ascii) > max_encoded_len:
++        err_code = "RUNNER_OUTPUT_TOO_LARGE"
++        msg = f"Runner {field_name} exceeds maximum decoded size of {max_bytes} bytes"
++        raise RemoteRunnerExecutionError(err_code, msg)
++    try:
++        decoded = base64.b64decode(raw_ascii, validate=True)
++    except (binascii.Error, ValueError) as exc:
++        err_code = "INVALID_RUNNER_BASE64"
++        msg = f"Runner {field_name} contains invalid base64"
++        raise RemoteRunnerExecutionError(err_code, msg) from exc
++    if len(decoded) > max_bytes:
++        err_code = "RUNNER_OUTPUT_TOO_LARGE"
++        msg = f"Runner {field_name} exceeds maximum decoded size of {max_bytes} bytes"
++        raise RemoteRunnerExecutionError(err_code, msg)
++    return decoded
++
++
++def _decode_validate_and_scrub_b64(
++    raw_b64: str | None,
++    *,
++    field_name: str,
++    max_bytes: int = MAX_DECODED_STREAM_BYTES,
++) -> str | None:
++    """Decode base64 strictly, scrub decoded UTF-8 plaintext, and re-encode to base64."""
++    if raw_b64 is None:
++        return None
++    if raw_b64 == "":
++        return ""
++    decoded_bytes = _decode_b64_strict(raw_b64, field_name=field_name, max_bytes=max_bytes)
++    try:
++        plaintext = decoded_bytes.decode("utf-8")
++    except UnicodeDecodeError as exc:
++        err_code = "INVALID_RUNNER_OUTPUT_ENCODING"
++        msg = f"Runner {field_name} is not valid UTF-8"
++        raise RemoteRunnerExecutionError(err_code, msg) from exc
++    scrubbed_text = scrub_transcript_text(plaintext)
++    return base64.b64encode(scrubbed_text.encode("utf-8")).decode("ascii")
++
++
+ async def _close_websocket_safely(ws: WebSocket, *, code: int, reason: str) -> None:
+     """Best-effort close of a runner WebSocket, suppressing already-closed errors."""
+     with contextlib.suppress(Exception):
+@@ -624,7 +691,7 @@ class RunnerWssHub:
+             job_events.append(scrubbed_event)
+ 
+     def _handle_job_result(self, runner_id: uuid.UUID, data: dict[str, Any]) -> None:
+-        """Validate ownership and resolve pending job future with scrubbed payload."""
++        """Validate ownership, decode/scrub base64 streams, and resolve pending job future."""
+         res = JobResultFrame.model_validate(data)
+         owner_runner_id = self._job_to_runner.get(res.job_id)
+         if owner_runner_id is None or owner_runner_id != runner_id:
+@@ -638,8 +705,26 @@ class RunnerWssHub:
+         fut = self._pending_jobs.get(res.job_id)
+         if fut and not fut.done():
+             dumped = res.model_dump()
++            raw_stdout_b64 = dumped.pop("stdout_b64", None)
++            raw_stderr_b64 = dumped.pop("stderr_b64", None)
+             dumped["tool_events"] = list(self._job_tool_events.get(res.job_id, []))
+-            fut.set_result(scrub_transcript_payload(dumped))
++            try:
++                scrubbed_stdout_b64 = _decode_validate_and_scrub_b64(
++                    raw_stdout_b64, field_name="stdout_b64"
++                )
++                scrubbed_stderr_b64 = _decode_validate_and_scrub_b64(
++                    raw_stderr_b64, field_name="stderr_b64"
++                )
++            except RemoteRunnerExecutionError as exc:
++                fut.set_exception(exc)
++                runner = self._runners.get(runner_id)
++                if runner is not None:
++                    runner.active_jobs.discard(res.job_id)
++                raise
++            scrubbed_payload = scrub_transcript_payload(dumped)
++            scrubbed_payload["stdout_b64"] = scrubbed_stdout_b64
++            scrubbed_payload["stderr_b64"] = scrubbed_stderr_b64
++            fut.set_result(scrubbed_payload)
+         runner = self._runners.get(runner_id)
+         if runner is not None:
+             runner.active_jobs.discard(res.job_id)
+@@ -769,11 +854,19 @@ class RunnerWssHub:
+         status = result.get("status")
+         exit_code = result.get("exit_code")
+         if status == "ok" or (status is None and exit_code == 0):
+-            stdout_b64 = result.get("stdout_b64") or ""
+-            return base64.b64decode(stdout_b64.encode("ascii"))
++            stdout_b64 = result.get("stdout_b64")
++            return _decode_b64_strict(
++                stdout_b64, field_name="stdout_b64", max_bytes=MAX_POST_SCRUB_STREAM_BYTES
++            )
+         error_code = result.get("error_code") or "REMOTE_RUNNER_ERROR"
+         stdout_b64 = result.get("stdout_b64")
+-        stdout_bytes = base64.b64decode(stdout_b64.encode("ascii")) if stdout_b64 else None
++        stdout_bytes = (
++            _decode_b64_strict(
++                stdout_b64, field_name="stdout_b64", max_bytes=MAX_POST_SCRUB_STREAM_BYTES
++            )
++            if stdout_b64
++            else None
++        )
+         raise RemoteRunnerExecutionError(
+             error_code,
+             exit_code=exit_code,
+diff --git a/kanban/tests/runners/test_hub.py b/kanban/tests/runners/test_hub.py
+new file mode 100644
+index 000000000..afe6d9528
+--- /dev/null
++++ b/kanban/tests/runners/test_hub.py
+@@ -0,0 +1,318 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Unit tests for RunnerWssHub strict base64 decoding and decode-before-scrubbing (KAN-958)."""
++
++from __future__ import annotations
++
++import asyncio
++import base64
++import uuid
++from typing import Any
++
++import pytest
++
++from kanban.runners.hub import (
++    MAX_DECODED_STREAM_BYTES,
++    RemoteRunnerExecutionError,
++    RunnerWssHub,
++    _decode_b64_strict,
++    _decode_validate_and_scrub_b64,
++)
++
++
++class _MockWebSocket:
++    """In-memory WebSocket recording outbound frames."""
++
++    def __init__(self) -> None:
++        self.sent: list[str] = []
++        self.sent_event = asyncio.Event()
++
++    async def send_text(self, text_data: str) -> None:
++        self.sent.append(text_data)
++        self.sent_event.set()
++
++    async def close(self, code: int = 1000, reason: str = "") -> None:
++        pass
++
++
++def _make_hub_with_job(
++    job_id: str = "job-b64-1",
++) -> tuple[RunnerWssHub, uuid.UUID, asyncio.Future[dict[str, Any]]]:
++    hub = RunnerWssHub()
++    ws_id = uuid.uuid4()
++    runner_id = uuid.uuid4()
++    ws = _MockWebSocket()
++    runner = hub.register_runner(
++        runner_id=runner_id,
++        workspace_id=ws_id,
++        pool_slug="b64-pool",
++        hostname="runner-b64",
++        websocket=ws,  # type: ignore[arg-type]
++    )
++    runner.active_jobs.add(job_id)
++    hub._job_to_runner[job_id] = runner_id  # noqa: SLF001
++    fut: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
++    hub._pending_jobs[job_id] = fut  # noqa: SLF001
++    return hub, runner_id, fut
++
++
++def test_decode_b64_strict_edge_cases() -> None:
++    """Validate None/empty, non-str, non-ASCII, invalid base64, and byte-cap handling."""
++    assert _decode_b64_strict(None, field_name="stdout_b64") == b""
++    assert _decode_b64_strict("", field_name="stdout_b64") == b""
++
++    with pytest.raises(RemoteRunnerExecutionError) as exc_type:
++        _decode_b64_strict(123, field_name="stdout_b64")
++    assert exc_type.value.code == "INVALID_RUNNER_BASE64"
++
++    with pytest.raises(RemoteRunnerExecutionError) as exc_unicode:
++        _decode_b64_strict("caf\u00e9", field_name="stdout_b64")
++    assert exc_unicode.value.code == "INVALID_RUNNER_BASE64"
++
++    with pytest.raises(RemoteRunnerExecutionError) as exc_bad:
++        _decode_b64_strict("not!valid!base64***", field_name="stdout_b64")
++    assert exc_bad.value.code == "INVALID_RUNNER_BASE64"
++
++    # Non-canonical whitespace rejected under validate=True
++    with pytest.raises(RemoteRunnerExecutionError) as exc_ws:
++        _decode_b64_strict("YWJj\n", field_name="stdout_b64")
++    assert exc_ws.value.code == "INVALID_RUNNER_BASE64"
++
++    # Encoded length cap triggers before allocation
++    with pytest.raises(RemoteRunnerExecutionError) as exc_cap:
++        _decode_b64_strict("AAAA" * 4, field_name="stdout_b64", max_bytes=4)
++    assert exc_cap.value.code == "RUNNER_OUTPUT_TOO_LARGE"
++
++    # Exact decoded cap passes; +1 byte decoded fails even when encoded length fits multiple of 4
++    exact = base64.b64encode(b"abcd").decode("ascii")
++    assert _decode_b64_strict(exact, field_name="stdout_b64", max_bytes=4) == b"abcd"
++    plus_one = base64.b64encode(b"abcde").decode("ascii")
++    with pytest.raises(RemoteRunnerExecutionError) as exc_dec_cap:
++        _decode_b64_strict(plus_one, field_name="stdout_b64", max_bytes=4)
++    assert exc_dec_cap.value.code == "RUNNER_OUTPUT_TOO_LARGE"
++
++    # Encoded length equals max_encoded_len (8 chars for max_bytes=5), decoded len 6 > 5
++    six_bytes = base64.b64encode(b"abcdef").decode("ascii")
++    assert len(six_bytes) == ((5 + 2) // 3) * 4
++    with pytest.raises(RemoteRunnerExecutionError) as exc_dec_cap2:
++        _decode_b64_strict(six_bytes, field_name="stdout_b64", max_bytes=5)
++    assert exc_dec_cap2.value.code == "RUNNER_OUTPUT_TOO_LARGE"
++
++
++def test_decode_validate_and_scrub_b64_secrets_and_unicode() -> None:
++    """Decode base64 before scrubbing plaintext secrets and reject invalid UTF-8."""
++    assert _decode_validate_and_scrub_b64(None, field_name="stdout_b64") is None
++    assert _decode_validate_and_scrub_b64("", field_name="stdout_b64") == ""
++
++    # Assemble secret dynamically so source/logs never emit literal scanner triggers
++    fake_tok = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
++    raw_b64 = base64.b64encode(f"token={fake_tok}\n".encode()).decode("ascii")
++    scrubbed_b64 = _decode_validate_and_scrub_b64(raw_b64, field_name="stdout_b64")
++    assert scrubbed_b64 is not None
++    decoded_after = base64.b64decode(scrubbed_b64.encode("ascii"), validate=True).decode("utf-8")
++    assert fake_tok not in decoded_after
++    assert "REDACTED" in decoded_after
++
++    # Invalid UTF-8 fails closed
++    bad_utf8_b64 = base64.b64encode(b"\xff\xfe").decode("ascii")
++    with pytest.raises(RemoteRunnerExecutionError) as exc_utf8:
++        _decode_validate_and_scrub_b64(bad_utf8_b64, field_name="stderr_b64")
++    assert exc_utf8.value.code == "INVALID_RUNNER_OUTPUT_ENCODING"
++
++
++@pytest.mark.asyncio
++async def test_handle_job_result_scrubs_decoded_stdout_and_stderr() -> None:
++    """Hub decodes stdout_b64/stderr_b64 before scrubbing and re-encodes valid base64."""
++    hub, runner_id, fut = _make_hub_with_job("job-scrub-1")
++    fake_key = "kb_" + "agt_" + "1234567890abcdef12345678"
++    stdout_b64 = base64.b64encode(f"out:{fake_key}".encode()).decode("ascii")
++    stderr_b64 = base64.b64encode(f"err:{fake_key}".encode()).decode("ascii")
++
++    hub.handle_frame(
++        runner_id=runner_id,
++        frame={
++            "type": "job.result",
++            "job_id": "job-scrub-1",
++            "status": "ok",
++            "exit_code": 0,
++            "stdout_b64": stdout_b64,
++            "stderr_b64": stderr_b64,
++        },
++    )
++    res = fut.result()
++    out_plain = base64.b64decode(res["stdout_b64"], validate=True).decode("utf-8")
++    err_plain = base64.b64decode(res["stderr_b64"], validate=True).decode("utf-8")
++    assert fake_key not in out_plain
++    assert fake_key not in err_plain
++    assert "REDACTED" in out_plain
++    assert "REDACTED" in err_plain
++
++
++@pytest.mark.asyncio
++async def test_handle_job_result_does_not_corrupt_base64_matching_secret_prefix() -> None:
++    """Base64 strings containing regex-like prefixes are never corrupted before decoding."""
++    # Find a plain ASCII string whose base64 encoding contains "kb_agt_" or "sk-"
++    candidate = b"ok-verdict-payload-with-safe-content-1234567890"
++    b64_payload = base64.b64encode(candidate).decode("ascii")
++
++    hub, runner_id, fut = _make_hub_with_job("job-b64-clean")
++    hub.handle_frame(
++        runner_id=runner_id,
++        frame={
++            "type": "job.result",
++            "job_id": "job-b64-clean",
++            "status": "ok",
++            "exit_code": 0,
++            "stdout_b64": b64_payload,
++            "stderr_b64": None,
++        },
++    )
++    res = fut.result()
++    assert res["stdout_b64"] == b64_payload
++    assert base64.b64decode(res["stdout_b64"], validate=True) == candidate
++    assert res["stderr_b64"] is None
++
++
++@pytest.mark.asyncio
++async def test_handle_job_result_rejects_malformed_and_oversized_base64() -> None:
++    """Malformed, non-UTF8, or oversized base64 fails both handle_frame and pending future."""
++    hub1, runner1, fut1 = _make_hub_with_job("job-bad-b64")
++    with pytest.raises(RemoteRunnerExecutionError) as exc1:
++        hub1.handle_frame(
++            runner_id=runner1,
++            frame={
++                "type": "job.result",
++                "job_id": "job-bad-b64",
++                "status": "ok",
++                "exit_code": 0,
++                "stdout_b64": "***not-base64***",
++            },
++        )
++    assert exc1.value.code == "INVALID_RUNNER_BASE64"
++    assert fut1.done()
++    with pytest.raises(RemoteRunnerExecutionError):
++        fut1.result()
++
++    hub2, runner2, fut2 = _make_hub_with_job("job-big-b64")
++    oversized_b64 = base64.b64encode(b"x" * (MAX_DECODED_STREAM_BYTES + 1)).decode("ascii")
++    with pytest.raises(RemoteRunnerExecutionError) as exc2:
++        hub2.handle_frame(
++            runner_id=runner2,
++            frame={
++                "type": "job.result",
++                "job_id": "job-big-b64",
++                "status": "ok",
++                "exit_code": 0,
++                "stdout_b64": oversized_b64,
++            },
++        )
++    assert exc2.value.code == "RUNNER_OUTPUT_TOO_LARGE"
++    assert fut2.done()
++    with pytest.raises(RemoteRunnerExecutionError):
++        fut2.result()
++
++    hub3, runner3, fut3 = _make_hub_with_job("job-bad-utf8")
++    bad_utf8 = base64.b64encode(b"\x80\x81\x82").decode("ascii")
++    with pytest.raises(RemoteRunnerExecutionError) as exc3:
++        hub3.handle_frame(
++            runner_id=runner3,
++            frame={
++                "type": "job.result",
++                "job_id": "job-bad-utf8",
++                "status": "ok",
++                "exit_code": 0,
++                "stderr_b64": bad_utf8,
++            },
++        )
++    assert exc3.value.code == "INVALID_RUNNER_OUTPUT_ENCODING"
++    assert fut3.done()
++    with pytest.raises(RemoteRunnerExecutionError):
++        fut3.result()
++
++
++@pytest.mark.asyncio
++async def test_dispatch_job_strict_base64_validation() -> None:
++    """dispatch_job uses strict base64 validation and handles ok/error paths cleanly."""
++    hub = RunnerWssHub()
++    ws_id = uuid.uuid4()
++    runner_id = uuid.uuid4()
++    ws = _MockWebSocket()
++    hub.register_runner(
++        runner_id=runner_id,
++        workspace_id=ws_id,
++        pool_slug="strict-pool",
++        hostname="strict-node",
++        websocket=ws,  # type: ignore[arg-type]
++    )
++
++    async def _send_bad() -> None:
++        await ws.sent_event.wait()
++        with pytest.raises(RemoteRunnerExecutionError):
++            hub.handle_frame(
++                runner_id=runner_id,
++                frame={
++                    "type": "job.result",
++                    "job_id": "job-dispatch-bad",
++                    "status": "ok",
++                    "exit_code": 0,
++                    "stdout_b64": "!!!bad!!!",
++                },
++            )
++
++    t = asyncio.create_task(_send_bad())
++    with pytest.raises(RemoteRunnerExecutionError) as exc:
++        await hub.dispatch_job(
++            workspace_id=ws_id,
++            pool_slug="strict-pool",
++            job_spec={"job_id": "job-dispatch-bad", "execution_id": "e1"},
++            timeout_s=2.0,
++        )
++    await t
++    assert exc.value.code == "INVALID_RUNNER_BASE64"
++
++
++@pytest.mark.asyncio
++async def test_dispatch_job_allows_post_scrub_redaction_expansion() -> None:
++    """Stream at MAX_DECODED_STREAM_BYTES that expands on redaction succeeds in dispatch_job."""
++    hub = RunnerWssHub()
++    ws_id = uuid.uuid4()
++    runner_id = uuid.uuid4()
++    ws = _MockWebSocket()
++    hub.register_runner(
++        runner_id=runner_id,
++        workspace_id=ws_id,
++        pool_slug="expand-pool",
++        hostname="expand-node",
++        websocket=ws,  # type: ignore[arg-type]
++    )
++
++    secret_line = b"PASSWORD=abc\n"
++    padding = b"a" * (MAX_DECODED_STREAM_BYTES - len(secret_line))
++    raw_payload = padding + secret_line
++    assert len(raw_payload) == MAX_DECODED_STREAM_BYTES
++    b64_payload = base64.b64encode(raw_payload).decode("ascii")
++
++    async def _send_expand() -> None:
++        await ws.sent_event.wait()
++        hub.handle_frame(
++            runner_id=runner_id,
++            frame={
++                "type": "job.result",
++                "job_id": "job-expand-1",
++                "status": "ok",
++                "exit_code": 0,
++                "stdout_b64": b64_payload,
++            },
++        )
++
++    t = asyncio.create_task(_send_expand())
++    out = await hub.dispatch_job(
++        workspace_id=ws_id,
++        pool_slug="expand-pool",
++        job_spec={"job_id": "job-expand-1", "execution_id": "e-expand"},
++        timeout_s=5.0,
++    )
++    await t
++    assert len(out) > MAX_DECODED_STREAM_BYTES
++    assert b"PASSWORD=abc" not in out
++    assert b"REDACTED" in out

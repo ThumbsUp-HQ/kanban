@@ -90,6 +90,7 @@ async def test_sec_runnr_003_positive_mandatory_devnull_and_tmpfs_mounts(
         execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
         base_dir=tmp_path / "staging",
+        allowed_mirror_root=tmp_path,
     )
     async with mgr:
         cfg = mgr.generate_nsjail_config()
@@ -141,6 +142,7 @@ async def test_sec_runnr_003_case_insensitive_secret_discovery_and_purge(
         execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
         base_dir=tmp_path / "staging",
+        allowed_mirror_root=tmp_path,
     )
     async with mgr:
         assert mgr.staging_dir is not None
@@ -211,10 +213,13 @@ async def test_sec_runnr_003_tar_intra_archive_hardlinks_and_symlinks_rejected(
         return _FakeArchiveProc()
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", _fake_exec)
+    fake_mirror = tmp_path / "fake.git"
+    fake_mirror.mkdir()
     mgr = RoRepoSnapshotManager(
         execution_id=str(uuid.uuid4()),
-        repo_context={"mirror_path": "/tmp/fake.git", "head_commit": "HEAD"},
+        repo_context={"mirror_path": str(fake_mirror), "head_commit": "HEAD"},
         base_dir=tmp_path / "mgr_staging",
+        allowed_mirror_root=tmp_path,
     )
     async with mgr:
         assert mgr.staging_dir is not None
@@ -292,6 +297,7 @@ async def test_sec_runnr_003_placeholder_path_and_harness_compatibility(tmp_path
         "cli_args_json": ["-p"],
         "repo_access_mode": "ro_vfs_mount",
         "repo_context": repo_dict,
+        "allowed_mirror_root": str(tmp_path),
         "timeout_ms": 15_000,
     }
     ctx = build_transition_context(
@@ -345,11 +351,13 @@ async def test_sec_runnr_003_case_insensitive_bounds_and_concurrency(tmp_path: P
         execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
         base_dir=tmp_path / "stg",
+        allowed_mirror_root=tmp_path,
     )
     mgr2 = RoRepoSnapshotManager(
         execution_id=str(uuid.uuid4()),
         repo_context={"mirror_path": str(mirror_path), "head_commit": head_sha},
         base_dir=tmp_path / "stg",
+        allowed_mirror_root=tmp_path,
     )
 
     async def _run(mgr: RoRepoSnapshotManager) -> str:

@@ -36,6 +36,12 @@ from kanban.agents.reality_checker_persona import (
 from kanban.ops.llms_txt import _SKILL_REALITY_CHECKER_MD
 
 
+@pytest.fixture(autouse=True)
+def _allow_tmp_git_mirrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Permit tmp_path bare git mirrors under STOR-03 containment in tests (KAN-958)."""
+    monkeypatch.setenv("KB_GIT_MIRRORS_DIR", str(tmp_path))
+
+
 def _create_bare_repo(tmp_path: Path, files: dict[str, str | bytes]) -> tuple[Path, str]:
     work = tmp_path / "work"
     work.mkdir(parents=True, exist_ok=True)

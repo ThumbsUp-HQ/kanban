@@ -45,6 +45,7 @@ from kanban.runners.hub import (
     CrossRunnerJobForgeryError,
     HelloAckFrame,
     HelloFrame,
+    RemoteRunnerExecutionError,
     RunnerAlreadyConnectedError,
     RunnerWssHub,
     extract_pg_dsn_from_session_factory,
@@ -981,6 +982,14 @@ async def remote_runner_websocket_endpoint(  # noqa: C901, PLR0911, PLR0912, PLR
                 hub.handle_frame(runner_id, frame_data)
             except CrossRunnerJobForgeryError:
                 await websocket.close(code=4401, reason="cross-runner job forgery detected")
+                break
+            except RemoteRunnerExecutionError as exc:
+                logger.warning(
+                    "Closing runner %s WebSocket after invalid job frame: %s",
+                    sanitize_log_arg(runner_id),
+                    sanitize_log_arg(exc.code),
+                )
+                await websocket.close(code=4401, reason="invalid frame payload")
                 break
             except (ProblemException, TypeError, ValueError):
                 await websocket.close(code=4401, reason="invalid frame payload")

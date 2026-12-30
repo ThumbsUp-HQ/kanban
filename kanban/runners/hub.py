@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import contextlib
 import inspect
 import json
@@ -20,7 +21,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from kanban.api.problems import ProblemException
 from kanban.logging import sanitize_log_arg
-from kanban.security.scrubber import contains_lone_surrogates, scrub_transcript_payload
+from kanban.security.scrubber import (
+    contains_lone_surrogates,
+    scrub_transcript_payload,
+    scrub_transcript_text,
+)
 
 logger: Final = logging.getLogger(__name__)
 
@@ -31,6 +36,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "EVICTION_CLOSE_CODE",
+    "MAX_DECODED_STREAM_BYTES",
     "MAX_FRAME_BYTES",
     "MAX_JOB_TOOL_EVENTS",
     "REVOKED_CLOSE_CODE",
@@ -59,6 +65,8 @@ __all__ = [
 ]
 
 MAX_FRAME_BYTES: Final[int] = 1_310_720
+MAX_DECODED_STREAM_BYTES: Final[int] = 1_048_576
+MAX_POST_SCRUB_STREAM_BYTES: Final[int] = MAX_DECODED_STREAM_BYTES * 4
 MAX_JOB_TOOL_EVENTS: Final[int] = 1_000
 HEARTBEAT_INTERVAL_S: Final[int] = 15
 DEAD_EVICTION_S: Final[float] = 45.0
@@ -257,6 +265,65 @@ class ConnectedRunner:
     last_heartbeat_at: float = field(default_factory=time.monotonic)
     status: str = "online"
     closed_event: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+def _decode_b64_strict(
+    raw_b64: object,
+    *,
+    field_name: str,
+    max_bytes: int = MAX_DECODED_STREAM_BYTES,
+) -> bytes:
+    """Validate and strictly decode base64 bytes with an explicit decoded byte cap."""
+    if raw_b64 is None or raw_b64 == "":
+        return b""
+    if not isinstance(raw_b64, str):
+        err_code = "INVALID_RUNNER_BASE64"
+        msg = f"Runner {field_name} must be a base64 string"
+        raise RemoteRunnerExecutionError(err_code, msg)
+    try:
+        raw_ascii = raw_b64.encode("ascii")
+    except UnicodeEncodeError as exc:
+        err_code = "INVALID_RUNNER_BASE64"
+        msg = f"Runner {field_name} contains non-ASCII characters"
+        raise RemoteRunnerExecutionError(err_code, msg) from exc
+    max_encoded_len = ((max_bytes + 2) // 3) * 4
+    if len(raw_ascii) > max_encoded_len:
+        err_code = "RUNNER_OUTPUT_TOO_LARGE"
+        msg = f"Runner {field_name} exceeds maximum decoded size of {max_bytes} bytes"
+        raise RemoteRunnerExecutionError(err_code, msg)
+    try:
+        decoded = base64.b64decode(raw_ascii, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        err_code = "INVALID_RUNNER_BASE64"
+        msg = f"Runner {field_name} contains invalid base64"
+        raise RemoteRunnerExecutionError(err_code, msg) from exc
+    if len(decoded) > max_bytes:
+        err_code = "RUNNER_OUTPUT_TOO_LARGE"
+        msg = f"Runner {field_name} exceeds maximum decoded size of {max_bytes} bytes"
+        raise RemoteRunnerExecutionError(err_code, msg)
+    return decoded
+
+
+def _decode_validate_and_scrub_b64(
+    raw_b64: str | None,
+    *,
+    field_name: str,
+    max_bytes: int = MAX_DECODED_STREAM_BYTES,
+) -> str | None:
+    """Decode base64 strictly, scrub decoded UTF-8 plaintext, and re-encode to base64."""
+    if raw_b64 is None:
+        return None
+    if raw_b64 == "":
+        return ""
+    decoded_bytes = _decode_b64_strict(raw_b64, field_name=field_name, max_bytes=max_bytes)
+    try:
+        plaintext = decoded_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        err_code = "INVALID_RUNNER_OUTPUT_ENCODING"
+        msg = f"Runner {field_name} is not valid UTF-8"
+        raise RemoteRunnerExecutionError(err_code, msg) from exc
+    scrubbed_text = scrub_transcript_text(plaintext)
+    return base64.b64encode(scrubbed_text.encode("utf-8")).decode("ascii")
 
 
 async def _close_websocket_safely(ws: WebSocket, *, code: int, reason: str) -> None:
@@ -624,7 +691,7 @@ class RunnerWssHub:
             job_events.append(scrubbed_event)
 
     def _handle_job_result(self, runner_id: uuid.UUID, data: dict[str, Any]) -> None:
-        """Validate ownership and resolve pending job future with scrubbed payload."""
+        """Validate ownership, decode/scrub base64 streams, and resolve pending job future."""
         res = JobResultFrame.model_validate(data)
         owner_runner_id = self._job_to_runner.get(res.job_id)
         if owner_runner_id is None or owner_runner_id != runner_id:
@@ -638,8 +705,26 @@ class RunnerWssHub:
         fut = self._pending_jobs.get(res.job_id)
         if fut and not fut.done():
             dumped = res.model_dump()
+            raw_stdout_b64 = dumped.pop("stdout_b64", None)
+            raw_stderr_b64 = dumped.pop("stderr_b64", None)
             dumped["tool_events"] = list(self._job_tool_events.get(res.job_id, []))
-            fut.set_result(scrub_transcript_payload(dumped))
+            try:
+                scrubbed_stdout_b64 = _decode_validate_and_scrub_b64(
+                    raw_stdout_b64, field_name="stdout_b64"
+                )
+                scrubbed_stderr_b64 = _decode_validate_and_scrub_b64(
+                    raw_stderr_b64, field_name="stderr_b64"
+                )
+            except RemoteRunnerExecutionError as exc:
+                fut.set_exception(exc)
+                runner = self._runners.get(runner_id)
+                if runner is not None:
+                    runner.active_jobs.discard(res.job_id)
+                raise
+            scrubbed_payload = scrub_transcript_payload(dumped)
+            scrubbed_payload["stdout_b64"] = scrubbed_stdout_b64
+            scrubbed_payload["stderr_b64"] = scrubbed_stderr_b64
+            fut.set_result(scrubbed_payload)
         runner = self._runners.get(runner_id)
         if runner is not None:
             runner.active_jobs.discard(res.job_id)
@@ -769,11 +854,19 @@ class RunnerWssHub:
         status = result.get("status")
         exit_code = result.get("exit_code")
         if status == "ok" or (status is None and exit_code == 0):
-            stdout_b64 = result.get("stdout_b64") or ""
-            return base64.b64decode(stdout_b64.encode("ascii"))
+            stdout_b64 = result.get("stdout_b64")
+            return _decode_b64_strict(
+                stdout_b64, field_name="stdout_b64", max_bytes=MAX_POST_SCRUB_STREAM_BYTES
+            )
         error_code = result.get("error_code") or "REMOTE_RUNNER_ERROR"
         stdout_b64 = result.get("stdout_b64")
-        stdout_bytes = base64.b64decode(stdout_b64.encode("ascii")) if stdout_b64 else None
+        stdout_bytes = (
+            _decode_b64_strict(
+                stdout_b64, field_name="stdout_b64", max_bytes=MAX_POST_SCRUB_STREAM_BYTES
+            )
+            if stdout_b64
+            else None
+        )
         raise RemoteRunnerExecutionError(
             error_code,
             exit_code=exit_code,

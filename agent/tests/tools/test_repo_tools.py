@@ -329,7 +329,7 @@ async def test_repo_toolkit_error_branches_and_edge_cases(
     assert exc_info.value.code == "REPO_SECRET_PATH_DENIED"
 
     # Error exit codes from git raise REPO_EXEC_FAILED
-    async def mock_exec_error(*args: str) -> tuple[int, bytes, bytes]:
+    async def mock_exec_error(*args: str, **_kwargs: object) -> tuple[int, bytes, bytes]:
         if "rev-parse" in args:
             return 0, c1.encode("utf-8"), b""
         return 128, b"", b"fatal: git error"
@@ -471,3 +471,48 @@ async def test_repo_read_file_empty_and_out_of_bounds_start_line(tmp_path: Path)
     eof_lines = eof_out.splitlines()
     assert eof_lines[0] == "[File: short.txt | Showing lines 1-5 of 5]"
     assert eof_lines[-1] == "[EOF - line 5 of 5]"
+
+
+async def test_git_literal_pathspecs_and_direnv_env_variants(tmp_path: Path) -> None:
+    """KAN-958: GIT_LITERAL_PATHSPECS=1 is set and .env*/.direnv variants are excluded."""
+    from agent.tools.repo_tools import _CLEAN_GIT_ENV, _SECRET_PATH_EXCLUDES
+
+    assert _CLEAN_GIT_ENV["GIT_LITERAL_PATHSPECS"] == "1"
+    for pat in (
+        ":(exclude,icase).direnv",
+        ":(exclude,icase).direnv/*",
+        ":(exclude,icase)*/.direnv/*",
+    ):
+        assert pat in _SECRET_PATH_EXCLUDES
+
+    bare, head_sha = _init_bare_repo_with_files(
+        tmp_path,
+        {
+            "src/ok.py": "TOKEN_SENTINEL = 'visible'\n",
+            ".envrc": "TOKEN_SENTINEL = 'hidden_envrc'\n",
+            ".env_local": "TOKEN_SENTINEL = 'hidden_env_us'\n",
+            ".env-prod": "TOKEN_SENTINEL = 'hidden_env_dash'\n",
+            ".direnv/cache": "TOKEN_SENTINEL = 'hidden_direnv'\n",
+        },
+    )
+    tk = BareGitRepoToolkit(mirror_path=bare, head_commit=head_sha, allowed_mirror_root=tmp_path)
+    tree_out = await tk.repo_tree()
+    assert "src/ok.py" in tree_out
+    for blocked in (".envrc", ".env_local", ".env-prod", ".direnv"):
+        assert blocked not in tree_out
+        with pytest.raises(RepoToolPolicyError) as exc_s:
+            await tk.repo_read_file(blocked)
+        assert exc_s.value.code == "REPO_SECRET_PATH_DENIED"
+
+    grep_out = await tk.repo_grep("TOKEN_SENTINEL")
+    assert "src/ok.py" in grep_out
+    for blocked in (".envrc", ".env_local", ".env-prod", ".direnv"):
+        assert blocked not in grep_out
+
+    for bad_pathspec in (":!secret", "./:!/secret", "./:(glob).env", "/workspace/repo/:(top).env"):
+        with pytest.raises(RepoToolPolicyError) as exc_p:
+            await tk.repo_read_file(bad_pathspec)
+        assert exc_p.value.code == "REPO_PATH_INVALID"
+        with pytest.raises(RepoToolPolicyError) as exc_g:
+            await tk.repo_grep("TOKEN_SENTINEL", path=bad_pathspec)
+        assert exc_g.value.code == "REPO_PATH_INVALID"
