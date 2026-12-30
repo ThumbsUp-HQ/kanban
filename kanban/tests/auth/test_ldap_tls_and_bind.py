@@ -1024,6 +1024,7 @@ async def test_ldap_alias_endpoint(
         app.include_router(auth_ldap_router, prefix="/api/v1")
         app.state.key_material = key_material
         app.state.kek_provider = kek_provider
+        app.state.rate_limiter = InMemoryRateLimiter()
         app.state.ldap_unix_socket_path = server.sock_path
 
         async def override_session() -> AsyncIterator[AsyncSession]:
@@ -1682,8 +1683,13 @@ async def test_extra_coverage_for_client_router_ber(
         )
         assert r_ip.status_code == 429
 
-        # Whitespace password rejected with 401
-        app.state.rate_limiter = None
+        # Whitespace password rejected with 401 (with an allow-all rate limiter)
+        class AllowAllRateLimiter:
+            async def hit(self, policy: RateLimitPolicy, key: bytes) -> RateLimitDecision:
+                del policy, key
+                return RateLimitDecision(allowed=True, remaining=10, retry_after_seconds=0)
+
+        app.state.rate_limiter = AllowAllRateLimiter()
         r_empty_pwd = await client_http.post(
             "/api/v1/auth/ldap/ldap-router-cov/login",
             json={"username": "alice", "password": "   "},
@@ -2035,6 +2041,7 @@ async def test_b5_session_issuance_and_csrf_cookie(
         app.include_router(auth_ldap_router, prefix="/api/v1")
         app.state.key_material = key_material
         app.state.kek_provider = kek_provider
+        app.state.rate_limiter = InMemoryRateLimiter()
         app.state.ldap_unix_socket_path = server.sock_path
         app.state.session_service = SessionService(key_material.session_hmac_key)
 
@@ -2109,6 +2116,7 @@ async def test_ui_b3_csrf_protection_with_csrf_middleware(
         app.add_middleware(CsrfMiddleware, session_hmac_key=key_material.session_hmac_key)
         app.state.key_material = key_material
         app.state.kek_provider = kek_provider
+        app.state.rate_limiter = InMemoryRateLimiter()
         app.state.ldap_unix_socket_path = server.sock_path
 
         async def override_session() -> AsyncIterator[AsyncSession]:
@@ -2189,6 +2197,7 @@ async def test_ui_b2_byte_identical_401_responses(
         app.include_router(auth_ldap_router, prefix="/api/v1")
         app.state.key_material = key_material
         app.state.kek_provider = kek_provider
+        app.state.rate_limiter = InMemoryRateLimiter()
         app.state.ldap_unix_socket_path = server.sock_path
 
         async def override_session() -> AsyncIterator[AsyncSession]:

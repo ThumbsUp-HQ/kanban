@@ -27,19 +27,20 @@ from kanban.oauth.device import (
     BASE20_ALPHABET,
     USER_CODE_PATTERN,
     activate_device_code,
-    clear_failed_attempts,
     create_device_authorization,
+    enforce_device_rate_limit,
     generate_user_code,
     get_device_code_info,
-    is_rate_limited,
     normalize_user_code,
     poll_device_code,
-    record_failed_attempt,
     reset_rate_limits,
 )
 from kanban.oauth.jwt import verify_access_token
 from kanban.oauth.server import OAuth2Error
 from kanban.security.boundary import CredentialBoundary
+from kanban.security.ratelimit.base import OAUTH_DEVICE_VERIFY_IP, make_key
+from kanban.security.ratelimit.valkey import ValkeyRateLimiter
+from kanban.tests.security.fakes import FakeValkey
 
 
 def _bind_interactive_session(api_env: ApiEnv) -> uuid.UUID:
@@ -51,6 +52,16 @@ def _bind_interactive_session(api_env: ApiEnv) -> uuid.UUID:
     api_env.client.headers[CSRF_HEADER_NAME] = csrf_token
     api_env.client.cookies.set(CSRF_COOKIE_NAME, csrf_token)
     return sid
+
+
+async def _reset_device_ip_bucket(api_env: ApiEnv, ip: str = "127.0.0.1") -> None:
+    """Reset the DB-backed OAUTH_DEVICE_VERIFY_IP bucket for deterministic test isolation."""
+    transport = getattr(api_env.client, "_transport")  # noqa: B009
+    app_state = transport.app.state
+    key_mat = getattr(app_state, "key_material", None)
+    hmac_key = getattr(key_mat, "session_hmac_key", None) if key_mat is not None else None
+    rl_key = make_key(OAUTH_DEVICE_VERIFY_IP, ip, session_hmac_key=hmac_key)
+    await app_state.rate_limiter.reset(OAUTH_DEVICE_VERIFY_IP, rl_key)
 
 
 if TYPE_CHECKING:
@@ -98,21 +109,26 @@ async def test_user_code_generator_and_normalizer() -> None:
 
 
 async def test_rate_limiting_helpers() -> None:
-    """Verify in-memory sliding window rate limiter tracks and clears failed attempts."""
+    """Verify atomic RateLimiter-backed device rate limiting fails closed after 5 hits."""
+    hmac_key = b"d" * 32
+    limiter = ValkeyRateLimiter(FakeValkey())
     test_key = f"ip-{uuid.uuid4()}"
-    assert not is_rate_limited(test_key)
 
-    for _ in range(4):
-        record_failed_attempt(test_key)
-        assert not is_rate_limited(test_key)
+    for _ in range(5):
+        decision = await enforce_device_rate_limit(limiter, test_key, session_hmac_key=hmac_key)
+        assert decision.allowed is True
 
-    # 5th attempt triggers rate limit
-    record_failed_attempt(test_key)
-    assert is_rate_limited(test_key)
+    # 6th attempt triggers 429 RATE_LIMIT_EXCEEDED
+    with pytest.raises(ProblemException) as exc:
+        await enforce_device_rate_limit(limiter, test_key, session_hmac_key=hmac_key)
+    assert exc.value.status == 429
+    assert exc.value.code == "RATE_LIMIT_EXCEEDED"
 
-    # Clear resets
-    clear_failed_attempts(test_key)
-    assert not is_rate_limited(test_key)
+    # Missing limiter fails closed with 503
+    with pytest.raises(ProblemException) as exc_unavail:
+        await enforce_device_rate_limit(None, test_key, session_hmac_key=hmac_key)
+    assert exc_unavail.value.status == 503
+    assert exc_unavail.value.code == "RATE_LIMIT_UNAVAILABLE"
 
 
 # =========================================================================
@@ -308,6 +324,7 @@ async def test_case_2_device_flow_abuse_and_security(  # noqa: PLR0915
     # 3. Brute-force invalid user_code triggers 429
     user = await make_user("charlie", workspace_role="WORKSPACE_MEMBER")
     as_principal(user)
+    await _reset_device_ip_bucket(api_env)
 
     for _ in range(5):
         resp_bad = await client.get(
@@ -324,8 +341,8 @@ async def test_case_2_device_flow_abuse_and_security(  # noqa: PLR0915
     assert resp_limited.status_code == 429
     assert resp_limited.json()["code"] == "RATE_LIMIT_EXCEEDED"
 
-    # Reset rate limit for user
-    reset_rate_limits()
+    # Reset rate limit bucket for user (DB-backed atomic limiter)
+    await _reset_device_ip_bucket(api_env)
     _bind_interactive_session(api_env)
 
     # 4. User Denies authorization
@@ -933,6 +950,7 @@ async def test_rfc8628_device_activate_rejects_non_interactive_credentials(  # n
             ),
         ]
 
+        await _reset_device_ip_bucket(api_env)
         for bad_principal, auth_header in bad_cases:
             api_env.resolver.principal = bad_principal
             client.headers.pop("Authorization", None)
@@ -972,6 +990,7 @@ async def test_rfc8628_device_activate_rejects_non_interactive_credentials(  # n
 
         # Positive interactive browser activation + token exchange for docs surface
         if surface == "docs":
+            await _reset_device_ip_bucket(api_env)
             interactive_sid = uuid.uuid4()
             api_env.resolver.principal = PrincipalContext(
                 principal_id=user.id,

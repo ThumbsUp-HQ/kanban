@@ -42,6 +42,7 @@ from kanban.logging import sanitize_log_arg
 from kanban.oauth.device import (
     activate_device_code,
     create_device_authorization,
+    enforce_device_rate_limit,
     get_device_code_info,
     lookup_device_code_for_activation,
     poll_device_code,
@@ -57,7 +58,8 @@ from kanban.oauth.server import (
     REFRESH_TOKEN_TTL_DAYS,
     SURFACE_SCOPES,
     OAuth2Error,
-    check_registration_rate_limit,
+    enforce_oauth_rate_limit,
+    enforce_registration_rate_limit,
     generate_client_secret,
     generate_consent_csrf_token,
     hash_client_secret,
@@ -74,7 +76,14 @@ from kanban.oauth.server import (
     verify_consent_csrf_token,
     verify_pkce_s256,
 )
+from kanban.security.client_ip import resolve_client_ip
 from kanban.security.keys import KeyMaterialError, load_key_material
+from kanban.security.ratelimit.base import (
+    OAUTH_DEVICE_AUTHORIZE_IP,
+    OAUTH_REVOKE_IP,
+    OAUTH_TOKEN_IP,
+    RateLimiter,
+)
 from kanban.services.activity import ActivityEventType, record_activity
 
 
@@ -551,12 +560,42 @@ async def oauth_jwks(request: Request) -> JSONResponse:
     )
 
 
+def _get_request_app_state(request: Request) -> object:
+    """Safely retrieve app.state from a Request without failing on bare ASGI scopes."""
+    scope = getattr(request, "scope", None)
+    app_obj = scope.get("app") if isinstance(scope, dict) else getattr(request, "app", None)
+    return getattr(app_obj, "state", None) if app_obj is not None else None
+
+
+def _resolve_oauth_client_ip(request: Request) -> str:
+    """Resolve spoof-resistant client IP for OAuth routes using trusted_proxies policy."""
+    state = _get_request_app_state(request)
+    settings = getattr(state, "settings", None) if state is not None else None
+    trusted_proxies: str | None = None
+    if settings is not None:
+        raw = getattr(settings, "trusted_proxies", None)
+        if isinstance(raw, str) and raw.strip():
+            trusted_proxies = raw
+    return resolve_client_ip(request.scope, trusted_proxies=trusted_proxies)
+
+
+def _get_oauth_rate_limit_deps(request: Request) -> tuple[RateLimiter | None, bytes | None]:
+    """Return (rate_limiter, session_hmac_key) from request.app.state."""
+    state = _get_request_app_state(request)
+    rate_limiter: RateLimiter | None = getattr(state, "rate_limiter", None) if state else None
+    key_mat = getattr(state, "key_material", None) if state else None
+    session_hmac_key: bytes | None = (
+        getattr(key_mat, "session_hmac_key", None) if key_mat is not None else None
+    )
+    return rate_limiter, session_hmac_key
+
+
 @oauth_root_router.post(
     "/oauth/register",
     status_code=status.HTTP_201_CREATED,
     summary="Dynamic Client Registration (RFC 7591)",
 )
-async def oauth_register_client(
+async def oauth_register_client(  # noqa: PLR0915
     request: Request,
     payload: OAuthClientRegisterRequest,
     session: UnauthSession,
@@ -564,9 +603,14 @@ async def oauth_register_client(
     """Register public or confidential OAuth 2.1 client with strict validation."""
     _check_no_token_in_query(request)
 
-    # 1. IP rate limiting (100/hr)
-    client_ip = request.client.host if request.client else "127.0.0.1"
-    check_registration_rate_limit(client_ip)
+    # 1. Atomic fail-closed IP rate limiting (100/hr)
+    client_ip = _resolve_oauth_client_ip(request)
+    rate_limiter, session_hmac_key = _get_oauth_rate_limit_deps(request)
+    await enforce_registration_rate_limit(
+        rate_limiter,
+        client_ip,
+        session_hmac_key=session_hmac_key,
+    )
 
     # 2. Redirect URI validation with structured rejection logging
     safe_ip = sanitize_log_arg(client_ip)
@@ -719,6 +763,15 @@ async def oauth_device_authorize(
     session: UnauthSession,
 ) -> JSONResponse:
     """Initiate RFC 8628 Device Authorization Flow for headless clients."""
+    client_ip = _resolve_oauth_client_ip(request)
+    rate_limiter, session_hmac_key = _get_oauth_rate_limit_deps(request)
+    await enforce_oauth_rate_limit(
+        rate_limiter,
+        OAUTH_DEVICE_AUTHORIZE_IP,
+        client_ip,
+        session_hmac_key=session_hmac_key,
+    )
+
     form = await _parse_request_payload(request)
     client_id = str(form.get("client_id", ""))
     resource = str(form.get("resource", ""))
@@ -1540,6 +1593,15 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
     """Exchange authorization code or refresh token for ES256 JWT access token."""
     _check_no_token_in_query(request)
 
+    client_ip = _resolve_oauth_client_ip(request)
+    rate_limiter, session_hmac_key = _get_oauth_rate_limit_deps(request)
+    await enforce_oauth_rate_limit(
+        rate_limiter,
+        OAUTH_TOKEN_IP,
+        client_ip,
+        session_hmac_key=session_hmac_key,
+    )
+
     form = await _parse_request_payload(request)
     eff_grant_type = str(form.get("grant_type", ""))
     err_inv_client = "invalid_client"
@@ -2036,20 +2098,17 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
         if matched_policy.allowed_cidrs:
             import ipaddress  # noqa: PLC0415
 
-            from kanban.security.client_ip import resolve_client_ip  # noqa: PLC0415
-
-            trusted_proxies = (
-                os.environ.get("KANBAN_TRUSTED_PROXIES")
-                or os.environ.get("KB_TRUSTED_PROXIES")
-                or "127.0.0.1/32,::1/128"
-            )
-            client_ip = resolve_client_ip(request.scope, trusted_proxies=trusted_proxies)
-            if not client_ip:
+            workload_client_ip = _resolve_oauth_client_ip(request)
+            if not workload_client_ip:
                 err = "invalid_grant"
                 desc = "Could not resolve client IP for policy CIDR enforcement"
                 raise OAuth2Error(err, desc, 403)
 
-            clean_ip = client_ip.split("/")[0] if "/" in client_ip else client_ip
+            clean_ip = (
+                workload_client_ip.split("/")[0]
+                if "/" in workload_client_ip
+                else workload_client_ip
+            )
             try:
                 ip_obj = ipaddress.ip_address(clean_ip)
                 cidr_allowed = any(
@@ -2062,7 +2121,8 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
             if not cidr_allowed:
                 err = "invalid_grant"
                 desc = (
-                    f"Client IP {client_ip!r} is not permitted by workload policy CIDR restrictions"
+                    f"Client IP {workload_client_ip!r} is not permitted by workload policy "
+                    "CIDR restrictions"
                 )
                 raise OAuth2Error(err, desc, 403)
 
@@ -2272,6 +2332,15 @@ async def oauth_revoke_endpoint(
 ) -> JSONResponse:
     """Revoke an access token or refresh token per RFC 7009."""
     _check_no_token_in_query(request)
+
+    client_ip = _resolve_oauth_client_ip(request)
+    rate_limiter, session_hmac_key = _get_oauth_rate_limit_deps(request)
+    await enforce_oauth_rate_limit(
+        rate_limiter,
+        OAUTH_REVOKE_IP,
+        client_ip,
+        session_hmac_key=session_hmac_key,
+    )
 
     form = await _parse_request_payload(request)
     eff_token = str(form.get("token", ""))
@@ -2971,7 +3040,13 @@ async def get_device_info(
     user_code: Annotated[str, Query(description="User code in format XXXX-XXXX")],
 ) -> JSONResponse:
     """Retrieve metadata for a pending device authorization request."""
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _resolve_oauth_client_ip(request)
+    rate_limiter, session_hmac_key = _get_oauth_rate_limit_deps(request)
+    await enforce_device_rate_limit(
+        rate_limiter,
+        client_ip,
+        session_hmac_key=session_hmac_key,
+    )
     info = await get_device_code_info(session, user_code, rate_limit_key=client_ip)
     return JSONResponse(
         {
@@ -3007,6 +3082,13 @@ async def activate_device(
     across all surfaces (agent, docs, admin). This prevents headless tokens from
     self-approving persistent refresh grants without changing browser-based interaction.
     """
+    client_ip = _resolve_oauth_client_ip(request)
+    rate_limiter, session_hmac_key = _get_oauth_rate_limit_deps(request)
+    await enforce_device_rate_limit(
+        rate_limiter,
+        client_ip,
+        session_hmac_key=session_hmac_key,
+    )
     if (
         caller.is_mcp_credential
         or caller.session_id is None
@@ -3021,7 +3103,6 @@ async def activate_device(
                 "(RFC 8628 Section 3.3 / 5.4)."
             ),
         )
-    client_ip = request.client.host if request.client else "unknown"
     if body.approved:
         code_row = await lookup_device_code_for_activation(session, body.user_code)
         if (

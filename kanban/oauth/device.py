@@ -7,7 +7,6 @@ from __future__ import annotations
 import logging
 import re
 import secrets
-import time
 import uuid  # noqa: TC003  # Runtime import required for Pydantic / dataclass type annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -30,9 +29,12 @@ from kanban.oauth.server import (
     parse_surface_from_resource,
     verify_client_secret,
 )
+from kanban.security.ratelimit.base import OAUTH_DEVICE_VERIFY_IP, make_key
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+
+    from kanban.security.ratelimit.base import RateLimitDecision, RateLimiter, RateLimitPolicy
 
 _logger: Final[logging.Logger] = logging.getLogger(__name__)
 
@@ -48,9 +50,6 @@ DEVICE_CODE_TTL_SECONDS: Final[int] = 600
 DEFAULT_POLL_INTERVAL_SECONDS: Final[int] = 5
 MAX_INVALID_ATTEMPTS: Final[int] = 5
 RATE_LIMIT_WINDOW_SECONDS: Final[int] = 300
-
-# In-memory rate limiting tracking for invalid user code submissions: key -> timestamps
-_failed_attempts: Final[dict[str, list[float]]] = {}
 
 
 def generate_device_code() -> str:
@@ -73,30 +72,58 @@ def normalize_user_code(raw_code: str) -> str:
     return raw_code.strip().upper()
 
 
-def is_rate_limited(key: str) -> bool:
-    """Check if the given IP/session key has exceeded 5 failed attempts in the last 300s."""
-    now = time.time()
-    attempts = _failed_attempts.setdefault(key, [])
-    attempts[:] = [t for t in attempts if now - t < RATE_LIMIT_WINDOW_SECONDS]
-    return len(attempts) >= MAX_INVALID_ATTEMPTS
-
-
-def record_failed_attempt(key: str) -> None:
-    """Record a failed user code attempt for brute-force defense."""
-    now = time.time()
-    attempts = _failed_attempts.setdefault(key, [])
-    attempts[:] = [t for t in attempts if now - t < RATE_LIMIT_WINDOW_SECONDS]
-    attempts.append(now)
-
-
-def clear_failed_attempts(key: str) -> None:
-    """Reset failed attempts upon successful code verification."""
-    _failed_attempts.pop(key, None)
-
-
 def reset_rate_limits() -> None:
-    """Reset all rate limiting state (used for testing)."""
-    _failed_attempts.clear()
+    """Backward-compatibility no-op; device rate limits use atomic RateLimiter backends."""
+
+
+async def enforce_device_rate_limit(
+    rate_limiter: RateLimiter | None,
+    rate_limit_key: str,
+    *,
+    policy: RateLimitPolicy = OAUTH_DEVICE_VERIFY_IP,
+    session_hmac_key: bytes | None = None,
+) -> RateLimitDecision:
+    """Atomically enforce device verification rate limit, failing closed on errors."""
+    if rate_limiter is None:
+        _logger.warning(
+            "Rate limiter is not configured; failing closed for policy %s",
+            policy.name,
+        )
+        raise ProblemException(
+            code="RATE_LIMIT_UNAVAILABLE",
+            status=503,
+            title="Rate Limiter Unavailable",
+            detail="Rate limiting backend is temporarily unavailable",
+        )
+
+    try:
+        # CASCADING CONTRACT [CRYP-03]: Rate-limit keys derive via ratelimit/key HMAC subkey.
+        bucket_key = make_key(policy, rate_limit_key, session_hmac_key=session_hmac_key)
+        decision = await rate_limiter.hit(policy, bucket_key)
+    except Exception as exc:
+        _logger.warning(
+            "Device rate limit backend failure for policy %s; failing closed: %s",
+            policy.name,
+            type(exc).__name__,
+        )
+        raise ProblemException(
+            code="RATE_LIMIT_UNAVAILABLE",
+            status=503,
+            title="Rate Limiter Unavailable",
+            detail="Rate limiting backend is temporarily unavailable",
+        ) from exc
+
+    if not decision.allowed:
+        retry_s = max(1, decision.retry_after_seconds)
+        raise ProblemException(
+            code="RATE_LIMIT_EXCEEDED",
+            status=429,
+            title="Too Many Attempts",
+            detail=(f"Too many device code verification attempts. Retry after {retry_s} seconds."),
+            headers={"Retry-After": str(retry_s)},
+            retry_after_seconds=retry_s,
+        )
+    return decision
 
 
 @dataclass(frozen=True, slots=True)
@@ -594,20 +621,19 @@ async def get_device_code_info(
     raw_user_code: str,
     *,
     rate_limit_key: str,
+    rate_limiter: RateLimiter | None = None,
+    session_hmac_key: bytes | None = None,
 ) -> DeviceCodeInfo:
     """Validate user code and retrieve metadata for the consent screen."""
-    if is_rate_limited(rate_limit_key):
-        msg = "Too many invalid code verification attempts. Please wait 5 minutes."
-        raise ProblemException(
-            code="RATE_LIMIT_EXCEEDED",
-            status=429,
-            title="Too Many Attempts",
-            detail=msg,
+    if rate_limiter is not None:
+        await enforce_device_rate_limit(
+            rate_limiter,
+            rate_limit_key,
+            session_hmac_key=session_hmac_key,
         )
 
     norm_code = normalize_user_code(raw_user_code)
     if not USER_CODE_PATTERN.match(norm_code):
-        record_failed_attempt(rate_limit_key)
         msg = "User code must match format XXXX-XXXX using consonant alphabet."
         raise ProblemException(
             code="INVALID_USER_CODE",
@@ -632,7 +658,6 @@ async def get_device_code_info(
             )
         ).first()
         if u_row is None:
-            record_failed_attempt(rate_limit_key)
             msg = "No device authorization request found for this code."
             raise ProblemException(
                 code="NOT_FOUND",
@@ -662,7 +687,6 @@ async def get_device_code_info(
         )
         res_info = (await session.execute(stmt_info)).first()
         if res_info is None:
-            record_failed_attempt(rate_limit_key)
             msg = "No device authorization request found for this code."
             raise ProblemException(
                 code="NOT_FOUND",
@@ -763,20 +787,19 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
     allowed_projects: list[uuid.UUID] | None,
     rate_limit_key: str,
     is_aal2: bool = False,
+    rate_limiter: RateLimiter | None = None,
+    session_hmac_key: bytes | None = None,
 ) -> OAuthGrant | None:
     """Process user consent decision on the /activate screen."""
-    if is_rate_limited(rate_limit_key):
-        msg = "Too many invalid code verification attempts. Please wait 5 minutes."
-        raise ProblemException(
-            code="RATE_LIMIT_EXCEEDED",
-            status=429,
-            title="Too Many Attempts",
-            detail=msg,
+    if rate_limiter is not None:
+        await enforce_device_rate_limit(
+            rate_limiter,
+            rate_limit_key,
+            session_hmac_key=session_hmac_key,
         )
 
     norm_code = normalize_user_code(raw_user_code)
     if not USER_CODE_PATTERN.match(norm_code):
-        record_failed_attempt(rate_limit_key)
         msg = "User code must match format XXXX-XXXX using consonant alphabet."
         raise ProblemException(
             code="INVALID_USER_CODE",
@@ -803,7 +826,6 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
             )
         ).first()
         if u_row is None:
-            record_failed_attempt(rate_limit_key)
             msg = "No device authorization request found for this code."
             raise ProblemException(
                 code="NOT_FOUND",
@@ -842,7 +864,6 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
         )
         res = (await session.execute(stmt)).first()
         if res is None:
-            record_failed_attempt(rate_limit_key)
             msg = "No device authorization request found for this code."
             raise ProblemException(
                 code="NOT_FOUND",
@@ -876,8 +897,7 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
             detail=msg,
         )
 
-    # Success: clear failed attempts
-    clear_failed_attempts(rate_limit_key)
+    # Do NOT reset the IP rate-limit bucket on valid code lookup/submission.
 
     if not approved:
         code_record.status = "denied"

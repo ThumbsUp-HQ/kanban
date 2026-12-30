@@ -140,3 +140,39 @@ def make_key(
     subkey = derive_subkey(root_key, "ratelimit/key")
     payload = b"".join(_frame_part(item) for item in (policy.name, *parts))
     return hmac.new(subkey, payload, hashlib.sha256).digest()
+
+
+OAUTH_REGISTER_IP = RateLimitPolicy(
+    name="oauth_register_ip",
+    limit=100,
+    window_seconds=3600,
+    fail_mode="closed",
+)
+
+OAUTH_DEVICE_AUTHORIZE_IP = RateLimitPolicy(
+    name="oauth_device_authorize_ip",
+    limit=30,
+    window_seconds=300,
+    fail_mode="closed",
+)
+
+OAUTH_DEVICE_VERIFY_IP = RateLimitPolicy(
+    name="oauth_device_verify_ip",
+    limit=5,
+    window_seconds=300,
+    fail_mode="closed",
+)
+
+OAUTH_TOKEN_IP = RateLimitPolicy(
+    name="oauth_token_ip",
+    limit=120,
+    window_seconds=60,
+    fail_mode="closed",
+)
+
+OAUTH_REVOKE_IP = RateLimitPolicy(
+    name="oauth_revoke_ip",
+    limit=60,
+    window_seconds=60,
+    fail_mode="closed",
+)

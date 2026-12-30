@@ -424,13 +424,41 @@ class ValkeyRateLimiter:
         curr_key, prev_key, _next_key = self.build_window_keys(policy, key, window_idx)
 
         args: list[Any] = [str(policy.limit), str(policy.window_seconds), f"{now_sec:.6f}"]
-        res: Sequence[int] = await self._client.eval(
-            SLIDING_WINDOW_LUA, 2, curr_key, prev_key, *args
-        )
+        try:
+            res: Sequence[int] = await self._client.eval(
+                SLIDING_WINDOW_LUA, 2, curr_key, prev_key, *args
+            )
+        except ValkeyClientError:
+            raise
+        except Exception as exc:
+            if policy.fail_mode == "closed":
+                msg = (
+                    f"Valkey rate limit backend failure for policy {policy.name!r}: "
+                    f"{type(exc).__name__}"
+                )
+                raise ValkeyClientError(msg) from exc
+            raise
+
+        if not isinstance(res, (list, tuple)) or len(res) < _EVAL_RESULT_MIN_LEN:
+            actual = len(res) if isinstance(res, (list, tuple)) else type(res).__name__
+            msg = (
+                f"Unexpected EVAL response from Valkey for policy {policy.name!r}: "
+                f"expected at least {_EVAL_RESULT_MIN_LEN} items, got {actual}"
+            )
+            raise ValkeyClientError(msg)
+
+        try:
+            allowed = bool(int(res[0]))
+            remaining = max(0, int(res[1]))
+            retry_after = max(0, int(res[2]))
+        except (TypeError, ValueError) as exc:
+            msg = f"Malformed integer values in Valkey EVAL response for policy {policy.name!r}"
+            raise ValkeyClientError(msg) from exc
+
         return RateLimitDecision(
-            allowed=bool(res[0]),
-            remaining=int(res[1]),
-            retry_after_seconds=int(res[2]),
+            allowed=allowed,
+            remaining=remaining,
+            retry_after_seconds=retry_after,
         )
 
     async def reset(

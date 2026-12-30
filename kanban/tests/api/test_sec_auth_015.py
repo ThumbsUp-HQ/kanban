@@ -104,7 +104,20 @@ from kanban.oauth.server import (
     hash_client_secret,
     hash_token,
 )
+from kanban.security.ratelimit.valkey import ValkeyRateLimiter
+from kanban.tests.security.fakes import FakeValkey
 from kanban.tests.security.helpers import create_workspace
+
+
+def _rl_app() -> MagicMock:
+    """Return a mock FastAPI app carrying an isolated FakeValkey rate limiter."""
+    return MagicMock(
+        state=MagicMock(
+            rate_limiter=ValkeyRateLimiter(FakeValkey()),
+            key_material=MagicMock(session_hmac_key=b"s" * 32),
+            settings=MagicMock(trusted_proxies=""),
+        )
+    )
 
 
 def _bind_dev_csrf(api_env: ApiEnv, sid: uuid.UUID) -> None:
@@ -1618,6 +1631,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
             "type": "http",
             "method": "POST",
             "path": "/oauth/authorize",
+            "app": _rl_app(),
             "client": ("10.1.2.3", 1234),
             "query_string": b"",
             "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
@@ -1759,6 +1773,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
                 "type": "http",
                 "method": "POST",
                 "path": "/oauth/token",
+                "app": _rl_app(),
                 "query_string": b"",
                 "headers": [
                     (b"content-type", b"application/x-www-form-urlencoded"),
@@ -1776,6 +1791,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
             "type": "http",
             "method": "POST",
             "path": "/oauth/token",
+            "app": _rl_app(),
             "query_string": b"",
             "headers": [
                 (b"content-type", b"application/x-www-form-urlencoded"),
@@ -1793,6 +1809,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
             "type": "http",
             "method": "POST",
             "path": "/oauth/token",
+            "app": _rl_app(),
             "query_string": b"",
             "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
         }
@@ -1849,6 +1866,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
             "type": "http",
             "method": "POST",
             "path": "/oauth/revoke",
+            "app": _rl_app(),
             "query_string": b"",
             "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
         }
@@ -1860,6 +1878,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
     ):
         req_rev.body = AsyncMock(return_value=rev_body)  # type: ignore[method-assign]
         sess_rev = AsyncMock()
+        sess_rev.add = MagicMock()
         res_rev_none = MagicMock()
         res_rev_none.scalar_one_or_none.return_value = None
         sess_rev.execute.return_value = res_rev_none
@@ -1876,6 +1895,7 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
             "type": "http",
             "method": "POST",
             "path": "/oauth/token",
+            "app": _rl_app(),
             "client": ("127.0.0.1", 8080),
             "query_string": b"",
             "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
@@ -2041,6 +2061,7 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
             "type": "http",
             "method": "POST",
             "path": "/oauth/revoke",
+            "app": _rl_app(),
             "query_string": b"",
             "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
         }
@@ -2053,6 +2074,7 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
     mock_nested.__aenter__ = AsyncMock(return_value=None)
     mock_nested.__aexit__ = AsyncMock(return_value=None)
     sess_adm = AsyncMock()
+    sess_adm.info = {}
     sess_adm.begin_nested = MagicMock(return_value=mock_nested)
     res_grant_hit = MagicMock()
     res_grant_hit.scalar_one_or_none.return_value = MagicMock(
