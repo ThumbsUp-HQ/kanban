@@ -29,7 +29,7 @@
 - `docs/qa/KAN-919/build-check.txt` (verbatim stdout for `make check`, `pnpm --dir kanban/web typecheck`, and `uv run python -m scripts.check_no_dashes --all`, ending `EXIT_CODE=0`)
 - `docs/qa/KAN-919/git-diff.patch` (cumulative KAN-919 diff across all 8 files, including `DEGEN` test, excluding `docs/qa/` and unrelated sibling hunks)
 - `docs/qa/KAN-919/api-specialist-review.md` (native `backend-architect` `APPROVED`)
-- `docs/qa/KAN-919/ui-specialist-review.md` (native `ux-architect` `APPROVED`, `N/A - Non-UI Event Sync Ticket`)
+- `docs/qa/KAN-919/ui-specialist-review.md` (native `ux-architect` `Verdict: APPROVED`, burst-sequence visual proof verified)
 - `docs/qa/KAN-919/changed-files-manifest.txt` (SHA-256 manifest covering all 8 target/test files and QA packet artifacts)
 - **Burst-Sequence Screenshots (`1440x900` Light, local `kanban/web/dist`, WS/SSE mocked `OPEN`, zero `Reconnecting...` toast; unlisted from Turn 1):**
   - `docs/qa/KAN-919/screenshots/01-pre-burst-backlog.png` (`fetchCount=1`, `aborted=0`: `DEGEN-1` in `Backlog 1`, `Done 0`)

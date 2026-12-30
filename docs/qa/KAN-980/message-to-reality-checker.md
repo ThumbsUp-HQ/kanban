@@ -40,5 +40,6 @@ Total Turn-1 cited lines: `357` (`<= 360`).
 - `docs/qa/KAN-980/unit-test-results.txt`: Literal unfiltered `-q -W error --cov=kanban.ops.llms_txt --cov-branch --cov-report=term-missing` (`14 passed`, `0` warnings, `99%` branch coverage on `kanban/ops/llms_txt.py`, `EXIT_CODE=0`). Adjacent `kanban/tests/api/test_llms_txt.py` updated at line 858 for pinned image/hardening flags (`15 passed in 9.27s`, `-W error`).
 - `docs/qa/KAN-980/build-check.txt`: Full-repo `ruff check .`, `ruff format --check .` (`4952 files`), `mypy` (`1949 source files`), `lint-imports` (`2 kept, 0 broken`), and `scripts.check_no_dashes --all` (`EXIT_CODE=0`).
 - `docs/qa/KAN-980/git-diff.patch`: Commit-scoped diff excluding `docs/qa/` (`1379` lines).
-- `docs/qa/KAN-980/ui-specialist-review.md`: Literal `N/A - Non-UI Ticket`.
+- `docs/qa/KAN-980/api-specialist-review.md`: `Verdict: APPROVED` (`security-engineer` / `backend-architect`).
+- `docs/qa/KAN-980/ui-specialist-review.md`: `Verdict: APPROVED` (`ux-architect` Frontend/UX & Agent Onboarding Consumption Audit).
 - `docs/qa/KAN-980/changed-files-manifest.txt`: Verified via `kanban-ctl verify-qa-packets --ticket KAN-980 --refresh-manifests`.
