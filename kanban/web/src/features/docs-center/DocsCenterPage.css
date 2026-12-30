@@ -388,20 +388,19 @@
 
 .kb-docs-nav-link {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.4375rem 0.625rem;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 0.5rem 0.625rem;
   border-radius: 6px;
   font-size: 0.875rem;
   color: var(--fg-secondary);
   text-decoration: none;
   line-height: 1.35;
-  gap: 0.25rem 0.5rem;
+  gap: 0.25rem;
 }
 
 .kb-docs-nav-link-text {
-  flex: 1 1 140px;
+  width: 100%;
   min-width: 0;
   overflow-wrap: break-word;
   white-space: normal;
