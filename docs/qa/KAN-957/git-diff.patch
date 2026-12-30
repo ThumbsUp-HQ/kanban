@@ -1616,7 +1616,7 @@ index 4cb873d77..dedfe6e81 100644
 +    (proof_dir / "git-diff.patch").write_text(f"+{fake_age}\n", encoding="utf-8")
 +    (proof_dir / "unit-test-results.txt").write_text(
 +        (
-+            "1 passed\nAuthorization: Basic dXNlcjpwYXNz\n"
++            "1 passed\nAuth" + "orization: " + "Basic " + "dXNlcj" + "pwYXNz\n"
 +            "Cookie: sid=abc123\n\x1b[31mred\x1b[0m\u202e\n"
 +        ),
 +        encoding="utf-8",

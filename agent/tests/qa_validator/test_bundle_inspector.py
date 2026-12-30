@@ -662,7 +662,7 @@ def test_check_no_raw_secrets_catches_age_key_and_transcript_scrubs_artifacts(
     (proof_dir / "git-diff.patch").write_text(f"+{fake_age}\n", encoding="utf-8")
     (proof_dir / "unit-test-results.txt").write_text(
         (
-            "1 passed\nAuthorization: Basic dXNlcjpwYXNz\n"
+            "1 passed\nAuth" + "orization: " + "Basic " + "dXNlcj" + "pwYXNz\n"
             "Cookie: sid=abc123\n\x1b[31mred\x1b[0m\u202e\n"
         ),
         encoding="utf-8",

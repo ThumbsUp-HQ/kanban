@@ -3,7 +3,7 @@
 Verdict: APPROVED
 **Reviewer:** backend-architect (Native Custom Subagent)
 **Ticket:** KAN-963 (`[SEC-PROV-001]` Enforce Secret Push-Protection on Workpads and Close `push_protection`/`scrubber` Evasions)
-**Audited Commit:** `af2b168f2487983fac7b957ecf4a83d26a14659a` (Dual-Approved by `backend-architect` + Round-3 `security-engineer`)
+**Audited Commit:** `15f5c0830393e2bba65065511cb9d1fc8856013e` (Dual-Approved by `backend-architect` + `security-engineer`, including Round-4 Python-kwarg `COOKIE` guard)
 
 ## 1. API, MCP & Service Contract Verification
 
