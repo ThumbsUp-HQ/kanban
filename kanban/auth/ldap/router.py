@@ -141,7 +141,8 @@ def _resolve_trusted_proxies_setting(request: Request) -> str | None:
 
 def _normalize_ldap_username(raw_username: str) -> str:
     """Normalize LDAP username via NFKC + strip + casefold, rejecting surrogates and controls."""
-    for ch in raw_username:
+    normalized = unicodedata.normalize("NFKC", raw_username)
+    for ch in normalized:
         code_pt = ord(ch)
         if _SURROGATE_MIN <= code_pt <= _SURROGATE_MAX:
             raise ProblemException(
@@ -163,25 +164,10 @@ def _normalize_ldap_username(raw_username: str) -> str:
                 detail="Username contains forbidden control characters.",
             )
 
-    normalized = unicodedata.normalize("NFKC", raw_username).strip().casefold()
-    if not normalized:
+    folded = normalized.strip().casefold()
+    if not folded:
         _raise_invalid_credentials()
-
-    for ch in normalized:
-        code_pt = ord(ch)
-        if (
-            code_pt == 0
-            or code_pt < _ASCII_CTRL_MAX
-            or code_pt == _ASCII_DEL_ORD
-            or unicodedata.category(ch) == "Cc"
-        ):
-            raise ProblemException(
-                code="VALIDATION_ERROR",
-                status=400,
-                title="Invalid Username",
-                detail="Username contains forbidden control characters.",
-            )
-    return normalized
+    return folded
 
 
 def _raise_rate_limit_unavailable() -> NoReturn:
@@ -218,7 +204,7 @@ async def _enforce_ldap_rate_limit(
         ) from exc
 
     if not decision.allowed:
-        retry_s = decision.retry_after_seconds
+        retry_s = max(1, decision.retry_after_seconds)
         raise ProblemException(
             code="RATE_LIMITED",
             status=429,

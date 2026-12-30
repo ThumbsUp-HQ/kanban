@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -17,13 +19,16 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from starlette.requests import Request
 
+import kanban.auth.oidc.workload as workload_mod
 import kanban.oauth.device as device_mod
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.problems import ProblemException, problem_exception_handler
 from kanban.api.v1.oauth import (
     OAuth2Error,
+    _resolve_oauth_client_ip,
     get_db_session,
     oauth_root_router,
+    oauth_token_endpoint,
     oauth_v1_router,
 )
 from kanban.oauth.device import (
@@ -404,3 +409,100 @@ async def test_registration_rate_limiter_atomic_burst_and_fail_closed() -> None:
     results = await asyncio.gather(*[_attempt() for _ in range(20)])
     assert results.count(200) == 5
     assert results.count(429) == 15
+
+
+@pytest.mark.asyncio
+async def test_workload_cidr_uses_exact_ipv6_without_64_bucketing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Workload CIDR checks use bucket_ipv6=False while rate limits stay /64-bucketed."""
+
+    def _b64_json(obj: dict[str, object]) -> str:
+        return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
+
+    subject_jwt = (
+        f"{_b64_json({'alg': 'RS256'})}."
+        f"{_b64_json({'iss': 'https://issuer.example', 'sub': 'ci'})}.sig"
+    )
+    body_bytes = (
+        "grant_type=urn:ietf:params:oauth:grant-type:token-exchange"
+        f"&subject_token={subject_jwt}"
+        "&subject_token_type=urn:ietf:params:oauth:token-type:jwt"
+    ).encode()
+
+    def _make_workload_req(client_ip: str, limiter: ValkeyRateLimiter) -> Request:
+        req = Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/oauth/token",
+                "query_string": b"",
+                "client": (client_ip, 50000),
+                "app": SimpleNamespace(
+                    state=SimpleNamespace(
+                        rate_limiter=limiter,
+                        key_material=SimpleNamespace(session_hmac_key=_HMAC_KEY),
+                        settings=SimpleNamespace(trusted_proxies=""),
+                    )
+                ),
+                "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
+            }
+        )
+        req.body = AsyncMock(return_value=body_bytes)  # type: ignore[method-assign]
+        return req
+
+    fake_vk = _RecordingValkey()
+    limiter = ValkeyRateLimiter(fake_vk)
+
+    req_a = _make_workload_req("2001:db8:abcd:12::1", limiter)
+    req_b = _make_workload_req("2001:db8:abcd:12::dead:beef", limiter)
+    assert _resolve_oauth_client_ip(req_a) == "2001:db8:abcd:12::/64"
+    assert _resolve_oauth_client_ip(req_b) == "2001:db8:abcd:12::/64"
+    assert _resolve_oauth_client_ip(req_a, bucket_ipv6=False) == "2001:db8:abcd:12::1"
+    assert _resolve_oauth_client_ip(req_b, bucket_ipv6=False) == "2001:db8:abcd:12::dead:beef"
+
+    mock_policy = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="IPv6 Strict Policy",
+        issuer="https://issuer.example",
+        client_id="wl-v6",
+        is_enabled=True,
+        allowed_cidrs=["2001:db8:abcd:12::/120"],
+        max_ttl_seconds=3600,
+        surface="agent",
+        scopes=["agent:read"],
+        workspace_id=uuid.uuid4(),
+        created_by_id=uuid.uuid4(),
+        allowed_project_ids=None,
+        capability_mask=None,
+    )
+    sess = AsyncMock()
+    res_pol = MagicMock()
+    res_pol.scalars.return_value.all.return_value = [mock_policy]
+    sess.execute.return_value = res_pol
+
+    # Neighbor ::dead:beef in same /64 MUST be rejected by ::/120
+    with pytest.raises(OAuth2Error) as exc_neighbor:
+        await oauth_token_endpoint(req_b, cast("AsyncSession", sess))
+    assert exc_neighbor.value.status_code == 403
+    assert "2001:db8:abcd:12::dead:beef" in exc_neighbor.value.description
+
+    # Exact host ::1 MUST match ::1/128 (proving /64 stripping bug is fixed)
+    mock_policy.allowed_cidrs = ["::1/128"]
+    sentinel = RuntimeError("reached_jwt_validation")
+    monkeypatch.setattr(workload_mod, "validate_workload_jwt", AsyncMock(side_effect=sentinel))
+    req_loop = _make_workload_req("::1", limiter)
+    with pytest.raises(RuntimeError, match="reached_jwt_validation"):
+        await oauth_token_endpoint(req_loop, cast("AsyncSession", sess))
+
+    # Neighbor ::dead:beef MUST also be rejected by ::1/128 and share the /64 RL bucket with ::1
+    expected_v6_bucket = make_key(
+        OAUTH_TOKEN_IP, "2001:db8:abcd:12::/64", session_hmac_key=_HMAC_KEY
+    ).hex()
+    assert any(expected_v6_bucket in k for k in fake_vk.observed_keys)
+    with pytest.raises(OAuth2Error) as exc_v6_deny:
+        await oauth_token_endpoint(
+            _make_workload_req("2001:db8:abcd:12::dead:beef", limiter),
+            cast("AsyncSession", sess),
+        )
+    assert exc_v6_deny.value.status_code == 403

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import uuid
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import AsyncMock, MagicMock
@@ -14,7 +15,10 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from kanban.api.deps import PrincipalContext
 from kanban.api.problems import ProblemException, problem_exception_handler
+from kanban.auth.ldap import router as ldap_router
+from kanban.auth.ldap.client import LdapBindError, LdapTlsError
 from kanban.auth.ldap.router import (
     _normalize_ldap_username,
     get_auth_session,
@@ -328,3 +332,113 @@ async def test_valkey_fail_open_preserves_backend_exception() -> None:
     dec = await vk_ok.hit(policy, make_key(policy, "x", session_hmac_key=_HMAC_KEY))
     assert isinstance(dec, RateLimitDecision)
     assert dec.allowed is True
+
+
+@pytest.mark.asyncio
+async def test_ldap_retry_after_clamped_and_router_edge_branches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Retry-After clamps to >=1, and router helper/error branches behave cleanly."""
+
+    class _ZeroRetryLimiter:
+        async def hit(self, policy: RateLimitPolicy, key: bytes) -> RateLimitDecision:
+            del policy, key
+            return RateLimitDecision(allowed=False, remaining=0, retry_after_seconds=0)
+
+        async def reset(self, policy: RateLimitPolicy, key: bytes) -> None:
+            del policy, key
+
+    app = _build_ldap_app(rate_limiter=_ZeroRetryLimiter())
+    async with _make_client_app(app, peer_ip="198.51.100.1") as client:
+        resp = await client.post(
+            "/api/v1/auth/ldap/corp/login",
+            json={"username": "alice", "password": "wrong"},
+        )
+        assert resp.status_code == 429
+        assert resp.headers["Retry-After"] == "1"
+
+    # get_ldap_service constructs service from load_key_material when absent
+    km = SimpleNamespace(master_kek_kid="k1", master_kek=b"k" * 32)
+    monkeypatch.setattr(ldap_router, "load_key_material", lambda: km)
+    bare_req = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                ldap_auth_service=None,
+                kek_provider=None,
+                key_material=None,
+                identity_resolver=None,
+                ldap_unix_socket_path=None,
+            )
+        )
+    )
+    svc = ldap_router.get_ldap_service(bare_req)  # type: ignore[arg-type]
+    assert bare_req.app.state.ldap_auth_service is svc
+
+    # ldap_test_connection fails loudly without session_factory
+    principal = PrincipalContext(
+        principal_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        aal_level=2,
+    )
+    no_sf_req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(session_factory=None)))
+    with pytest.raises(RuntimeError, match="No session_factory"):
+        await ldap_router.ldap_test_connection(
+            uuid.uuid4(),
+            no_sf_req,  # type: ignore[arg-type]
+            principal,
+        )
+
+    # ldap_test_connection maps LdapTlsError, LdapBindError, and TimeoutError cleanly
+    card = SimpleNamespace(
+        id=uuid.uuid4(),
+        provider_kind="LDAP",
+        public_config={"server_uri": "ldaps://ldap.example.com:636", "transport_mode": "ldaps"},
+        encrypted_secret_blob=None,
+        wrapped_dek=None,
+        dek_kid=None,
+    )
+    monkeypatch.setattr(ldap_router, "admin_get", AsyncMock(return_value=card))
+    monkeypatch.setattr(ldap_router, "LdapCardConfig", SimpleNamespace)
+
+    class _MockSf:
+        def session(self, _ctx: object) -> object:
+            class _CM:
+                async def __aenter__(self) -> AsyncMock:
+                    return AsyncMock()
+
+                async def __aexit__(self, *_a: object) -> None:
+                    return None
+
+            return _CM()
+
+    sf_req = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(session_factory=_MockSf(), ldap_unix_socket_path=None)
+        )
+    )
+    for err, expected_code in (
+        (LdapTlsError("tls boom"), "TLS_HANDSHAKE_FAILED"),
+        (LdapBindError("bind boom"), "BIND_FAILED"),
+        (TimeoutError("timed out"), "TIMEOUT"),
+    ):
+
+        class _FailClient:
+            verified_spki_sha256 = None
+
+            def __init__(self, _cfg: object, unix_socket_path: object = None) -> None:
+                del unix_socket_path
+
+            async def connect(self, _err: BaseException = err) -> None:
+                raise _err
+
+            async def unbind(self) -> None:
+                return None
+
+        monkeypatch.setattr(ldap_router, "LdapTlsHardClient", _FailClient)
+        out = await ldap_router.ldap_test_connection(
+            card.id,
+            sf_req,  # type: ignore[arg-type]
+            principal,
+        )
+        assert out.status_code == 200
+        assert f'"error_code":"{expected_code}"' in bytes(out.body).decode()

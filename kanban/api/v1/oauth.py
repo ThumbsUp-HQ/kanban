@@ -567,7 +567,7 @@ def _get_request_app_state(request: Request) -> object:
     return getattr(app_obj, "state", None) if app_obj is not None else None
 
 
-def _resolve_oauth_client_ip(request: Request) -> str:
+def _resolve_oauth_client_ip(request: Request, *, bucket_ipv6: bool = True) -> str:
     """Resolve spoof-resistant client IP for OAuth routes using trusted_proxies policy."""
     state = _get_request_app_state(request)
     settings = getattr(state, "settings", None) if state is not None else None
@@ -576,7 +576,11 @@ def _resolve_oauth_client_ip(request: Request) -> str:
         raw = getattr(settings, "trusted_proxies", None)
         if isinstance(raw, str) and raw.strip():
             trusted_proxies = raw
-    return resolve_client_ip(request.scope, trusted_proxies=trusted_proxies)
+    return resolve_client_ip(
+        request.scope,
+        trusted_proxies=trusted_proxies,
+        bucket_ipv6=bucket_ipv6,
+    )
 
 
 def _get_oauth_rate_limit_deps(request: Request) -> tuple[RateLimiter | None, bytes | None]:
@@ -2098,19 +2102,14 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
         if matched_policy.allowed_cidrs:
             import ipaddress  # noqa: PLC0415
 
-            workload_client_ip = _resolve_oauth_client_ip(request)
+            workload_client_ip = _resolve_oauth_client_ip(request, bucket_ipv6=False)
             if not workload_client_ip:
                 err = "invalid_grant"
                 desc = "Could not resolve client IP for policy CIDR enforcement"
                 raise OAuth2Error(err, desc, 403)
 
-            clean_ip = (
-                workload_client_ip.split("/")[0]
-                if "/" in workload_client_ip
-                else workload_client_ip
-            )
             try:
-                ip_obj = ipaddress.ip_address(clean_ip)
+                ip_obj = ipaddress.ip_address(workload_client_ip)
                 cidr_allowed = any(
                     ip_obj in ipaddress.ip_network(str(c), strict=False)
                     for c in matched_policy.allowed_cidrs
