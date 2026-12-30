@@ -63,7 +63,7 @@ ALLOWED_EPHEMERAL_TOOLS: Final[frozenset[str]] = frozenset(
 
 SURFACE_ALLOWED_EPHEMERAL_TOOLS: Final[dict[str, frozenset[str]]] = {
     "agent": frozenset({"search_tickets", "read_ticket"}),
-    "docs": frozenset({"search_knowledge", "search"}),
+    "docs": frozenset({"search_knowledge", "read_doc", "search"}),
 }
 
 SURFACE_EPHEMERAL_SCOPES: Final[dict[str, tuple[str, ...]]] = {

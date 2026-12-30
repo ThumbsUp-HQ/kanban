@@ -13,6 +13,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from kanban.security.client_ip import resolve_client_ip
 from mcp.auth import McpAuthMiddleware
 from mcp.metadata import UntrustedHostError, is_trusted_proxy_scope, resolve_public_base_url
 from mcp.protocol import InMemorySessionStore, McpProtocolHandler
@@ -186,3 +187,67 @@ def test_public_origin_preferred_and_conflicting_forwarded_headers_rejected(
     with pytest.raises(UntrustedHostError) as exc_xfp:
         resolve_public_base_url(req_xfp_conflict)
     assert exc_xfp.value.status_code == 400
+
+
+def test_right_to_left_xff_client_ip_behind_trusted_proxies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Protocol client IP resolution walks XFF right-to-left only from trusted proxies."""
+    monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
+    monkeypatch.delenv("KANBAN_TRUSTED_PROXIES", raising=False)
+
+    # Positive: trusted proxy chain (10.0.0.2 -> 10.0.0.3), spoofed leftmost ignored
+    trusted_req = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "scheme": "https",
+            "client": ("10.0.0.2", 51000),
+            "path": "/mcp/agent",
+            "headers": [
+                (b"x-forwarded-for", b"198.51.100.99, 203.0.113.42, 10.0.0.3"),
+            ],
+        }
+    )
+    assert (
+        resolve_client_ip(trusted_req.scope, trusted_proxies="10.0.0.0/8", bucket_ipv6=False)
+        == "203.0.113.42"
+    )
+    assert (
+        McpProtocolHandler._resolve_initialize_principal_key(  # noqa: SLF001
+            trusted_req, None, trusted_proxies="10.0.0.0/8"
+        )
+        == "ip:203.0.113.42"
+    )
+
+    # Negative: untrusted direct peer cannot spoof X-Forwarded-For
+    untrusted_req = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "scheme": "https",
+            "client": ("198.51.100.7", 51000),
+            "path": "/mcp/agent",
+            "headers": [
+                (b"x-forwarded-for", b"203.0.113.42"),
+            ],
+        }
+    )
+    assert (
+        McpProtocolHandler._resolve_initialize_principal_key(  # noqa: SLF001
+            untrusted_req, None, trusted_proxies="10.0.0.0/8"
+        )
+        == "ip:198.51.100.7"
+    )
+
+    # Negative: wildcard or /0 trusted_proxies ignored, returns direct peer IP
+    assert (
+        McpProtocolHandler._resolve_client_ip_for_request(  # noqa: SLF001
+            untrusted_req, trusted_proxies="*, 0.0.0.0/0"
+        )
+        == "198.51.100.7"
+    )
+
+    # Fallback: missing client scope returns unknown (and None principal key)
+    no_client_req = Request({"type": "http", "method": "POST", "path": "/mcp/agent", "headers": []})
+    assert McpProtocolHandler._resolve_initialize_principal_key(no_client_req, None) is None  # noqa: SLF001

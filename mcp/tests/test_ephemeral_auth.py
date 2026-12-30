@@ -1102,7 +1102,7 @@ async def test_case_6_kan18_ephemeral_docs_tools_and_security(
     )
     assert res_rd_list.active is True
     assert res_rd_list.scopes == ["docs:read"]
-    assert res_rd_list.allowed_tools == []
+    assert res_rd_list.allowed_tools == ["read_doc"]
     res_rd_search = await introspect_and_consume_ephemeral_token(
         committed_db_session,
         token=tok_rd,
@@ -1112,6 +1112,16 @@ async def test_case_6_kan18_ephemeral_docs_tools_and_security(
     )
     assert res_rd_search.active is False
     assert res_rd_search.reason == "EPHEMERAL_TOOL_FORBIDDEN"
+    res_rd_direct = await introspect_and_consume_ephemeral_token(
+        committed_db_session,
+        token=tok_rd,
+        surface="docs",
+        consume_call=True,
+        tool_name="read_doc",
+    )
+    assert res_rd_direct.active is True
+    assert res_rd_direct.scopes == ["docs:read"]
+    assert res_rd_direct.calls_used == 1
 
     # Test over HTTP via create_mcp_app with real introspect router
     agent_reg, docs_reg, admin_reg = _build_test_registries()

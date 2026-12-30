@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock
@@ -40,11 +41,12 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
-def test_surface_allowed_tools_and_compute_exclude_read_doc_expansion() -> None:
-    """SURFACE_ALLOWED_EPHEMERAL_TOOLS['docs'] and _compute_surface_tools exclude read_doc."""
-    assert "read_doc" not in SURFACE_ALLOWED_EPHEMERAL_TOOLS["docs"]
-    assert SURFACE_ALLOWED_EPHEMERAL_TOOLS["docs"] == frozenset({"search_knowledge", "search"})
-    assert _compute_surface_tools("docs", ["read_doc"]) == []
+def test_surface_allowed_tools_keep_read_doc_without_expanding_to_search() -> None:
+    """_compute_surface_tools keeps read_doc scoped and never expands it into search."""
+    assert SURFACE_ALLOWED_EPHEMERAL_TOOLS["docs"] == frozenset(
+        {"search_knowledge", "read_doc", "search"}
+    )
+    assert _compute_surface_tools("docs", ["read_doc"]) == ["read_doc"]
     assert _compute_surface_tools("docs", ["search_knowledge"]) == ["search", "search_knowledge"]
     assert _compute_surface_tools("docs", ["search"]) == ["search"]
     assert _compute_surface_tools("agent", ["search_tickets", "read_ticket"]) == [
@@ -58,7 +60,7 @@ def test_surface_allowed_tools_and_compute_exclude_read_doc_expansion() -> None:
 async def test_ephemeral_read_doc_token_cannot_consume_search_or_leak_cross_surface_scopes(
     committed_db_session: AsyncSession,
 ) -> None:
-    """Verify DB parity: read_doc-only token fails closed with 0 budget burn and scoped scopes."""
+    """Verify DB parity: read_doc-only token fails search (0 burn), allows read_doc."""
     ws_id = await create_workspace(committed_db_session, name="WS-KAN969-Eph")
     user_id = await create_user(
         committed_db_session, ws_id, handle="@kan969-user", display_name="KAN969 User"
@@ -115,33 +117,45 @@ async def test_ephemeral_read_doc_token_cannot_consume_search_or_leak_cross_surf
     )
     await committed_db_session.commit()
 
-    # Non-consuming check on read_doc-only token: docs:read only, no 'search' tool
+    # Non-consuming check on read_doc-only token: docs:read only, no 'search' expansion
     rd_list = await introspect_and_consume_ephemeral_token(
         committed_db_session, token=tok_rd, surface="docs", consume_call=False
     )
     assert rd_list.active is True
     assert rd_list.scopes == ["docs:read"]
-    assert rd_list.allowed_tools == []
+    assert rd_list.allowed_tools == ["read_doc"]
 
-    # Consuming 'search' or 'read_doc' MUST fail closed WITHOUT burning call budget in PG
-    for tool in ("search", "read_doc"):
-        rd_res = await introspect_and_consume_ephemeral_token(
-            committed_db_session,
-            token=tok_rd,
-            surface="docs",
-            consume_call=True,
-            tool_name=tool,
-        )
-        assert rd_res.active is False
-        assert rd_res.reason == "EPHEMERAL_TOOL_FORBIDDEN"
+    # Consuming 'search' MUST fail closed WITHOUT burning call budget in PG
+    rd_search = await introspect_and_consume_ephemeral_token(
+        committed_db_session,
+        token=tok_rd,
+        surface="docs",
+        consume_call=True,
+        tool_name="search",
+    )
+    assert rd_search.active is False
+    assert rd_search.reason == "EPHEMERAL_TOOL_FORBIDDEN"
 
-    calls_used_after = (
+    calls_used_after_denied = (
         await committed_db_session.execute(
             text("SELECT calls_used FROM mcp_ephemeral_tokens WHERE id = :id"),
             {"id": rec_rd.id},
         )
     ).scalar_one()
-    assert calls_used_after == 0
+    assert calls_used_after_denied == 0
+
+    # Consuming 'read_doc' succeeds with docs:read scope and consumes exactly 1 call
+    rd_ok = await introspect_and_consume_ephemeral_token(
+        committed_db_session,
+        token=tok_rd,
+        surface="docs",
+        consume_call=True,
+        tool_name="read_doc",
+    )
+    assert rd_ok.active is True
+    assert rd_ok.scopes == ["docs:read"]
+    assert rd_ok.allowed_tools == ["read_doc"]
+    assert rd_ok.calls_used == 1
 
     # search_knowledge token on docs returns ONLY ["docs:read"]
     sk_list = await introspect_and_consume_ephemeral_token(
@@ -176,8 +190,15 @@ async def test_ephemeral_read_doc_token_cannot_consume_search_or_leak_cross_surf
 
 
 @pytest.mark.asyncio
-async def test_protocol_and_search_handler_block_read_doc_only_query_and_list() -> None:
-    """Protocol tools/list, tools/call, and search_handler reject read_doc-only query/list."""
+async def test_protocol_and_search_handler_allow_id_read_and_block_query_and_list() -> None:
+    """read_doc-only token reads by id via search(id=...) and blocks query/list with 0 burn."""
+    introspect_calls: list[dict[str, object]] = []
+
+    def _mock_introspect(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        introspect_calls.append(body)
+        return httpx.Response(200, json={"active": True})
+
     reg = ToolRegistry(Surface.DOCS)
     reg.register(
         ToolSpec(
@@ -185,14 +206,14 @@ async def test_protocol_and_search_handler_block_read_doc_only_query_and_list() 
             description="Unified docs search",
             input_schema={"type": "object"},
             surface=Surface.DOCS,
-            handler=AsyncMock(return_value={"ok": True}),
+            handler=AsyncMock(return_value={"title": "Architecture"}),
         )
     )
     reg.freeze()
 
     client = KanbanApiClient(
         McpSettings(mode="standalone_inprocess", auth_enabled=True),
-        transport=httpx.MockTransport(lambda _req: httpx.Response(200, json={"active": True})),
+        transport=httpx.MockTransport(_mock_introspect),
     )
     handler = McpProtocolHandler(
         Surface.DOCS,
@@ -211,18 +232,50 @@ async def test_protocol_and_search_handler_block_read_doc_only_query_and_list() 
         allowed_tools=frozenset({"read_doc"}),
     )
 
-    # tools/list does not expose search to read_doc-only token
+    # tools/list exposes search so read_doc-only clients can invoke search(id=...)
     list_resp = await handler._dispatch_method("tools/list", 1, {}, auth_context=read_doc_auth)  # noqa: SLF001
-    assert b'"search"' not in bytes(list_resp.body)
+    assert b'"search"' in bytes(list_resp.body)
 
-    # tools/call blocks search(query=...), list mode, and project list
-    for args in ({"query": "secret"}, {}, {"project": "KAN"}):
+    # Blocked modes return EPHEMERAL_TOOL_FORBIDDEN with ZERO introspect calls (0 burn)
+    for args in (
+        {"query": "secret"},
+        {},
+        {"project": "KAN"},
+        {"id": "   "},
+        {"id": "docs/arch", "query": "secret"},
+    ):
         call_resp = await handler._dispatch_method(  # noqa: SLF001
             "tools/call", 2, {"name": "search", "arguments": args}, auth_context=read_doc_auth
         )
         assert b"EPHEMERAL_TOOL_FORBIDDEN" in bytes(call_resp.body)
+    assert introspect_calls == []
 
-    # Direct search_handler defense-in-depth guard
+    # Positive single-doc read routes end-to-end with introspect_tool='read_doc'
+    ok_resp = await handler._dispatch_method(  # noqa: SLF001
+        "tools/call",
+        3,
+        {"name": "search", "arguments": {"id": "docs/arch"}},
+        auth_context=read_doc_auth,
+    )
+    assert b"Architecture" in bytes(ok_resp.body)
+    assert len(introspect_calls) == 1
+    assert introspect_calls[0]["tool_name"] == "read_doc"
+    assert introspect_calls[0]["consume_call"] is True
+
+    # Direct search_handler defense-in-depth guard lives in the next test
+
+
+@pytest.mark.asyncio
+async def test_search_handler_read_doc_defense_in_depth() -> None:
+    """Direct search_handler allows help/id-read and blocks query/list for read_doc-only ctx."""
+    read_doc_auth = McpAuthContext(
+        token="kb_agt_eph_readdoc",  # noqa: S106
+        token_sha256=b"1" * 32,
+        surface=Surface.DOCS,
+        scopes=frozenset({"docs:read"}),
+        token_kind="ephemeral",  # noqa: S106
+        allowed_tools=frozenset({"read_doc"}),
+    )
     mock_client = KanbanApiClient(
         McpSettings(mode="standalone_inprocess", auth_enabled=False),
         transport=httpx.MockTransport(
@@ -239,14 +292,12 @@ async def test_protocol_and_search_handler_block_read_doc_only_query_and_list() 
     )
     tok = set_current_mcp_context(ctx_read_doc)  # type: ignore[arg-type]
     try:
-        # Help and read-by-id remain allowed
         help_res = await search_handler({"id": "help"}, client=mock_client)
         assert help_res["tool"] == "search"
 
         read_res = await search_handler({"id": "docs/arch"}, client=mock_client)
         assert read_res["title"] == "Doc 1"
 
-        # Query and list modes are strictly blocked
         for blocked_args in (
             {"query": "secret"},
             {},
