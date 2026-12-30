@@ -53,6 +53,42 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth/mfa", tags=["auth", "mfa"])
 
 AAL2_ELEVATED_LEVEL: Final[int] = 2
+_NON_HUMAN_PRINCIPAL_TYPES: Final[frozenset[str]] = frozenset(
+    {"AGENT", "SERVICE_PRINCIPAL", "SCRIPT_EPHEMERAL"}
+)
+
+
+def _reject_mfa_pending(principal: PrincipalContext) -> None:
+    """Reject mfa_pending sessions from credential management and status endpoints."""
+    if getattr(principal, "mfa_pending", False):
+        raise ProblemException(
+            code="MFA_REQUIRED",
+            status=401,
+            title="Multi-Factor Authentication Required",
+            detail="Session requires second-factor verification before accessing this resource.",
+        )
+
+
+def _require_human_session(principal: PrincipalContext) -> None:
+    """Reject agent, token-auth, MCP, ephemeral, OBO, and read-only callers on MFA enrollment."""
+    principal_type = (getattr(principal, "principal_type", None) or "").upper()
+    if (
+        getattr(principal, "is_agent", False)
+        or getattr(principal, "is_token_auth", False)
+        or getattr(principal, "is_agent_or_mcp_caller", False)
+        or getattr(principal, "agent_principal_id", None) is not None
+        or getattr(principal, "ephemeral_project_id", None) is not None
+        or getattr(principal, "is_mcp_credential", False)
+        or getattr(principal, "credential_boundary", None) is not None
+        or getattr(principal, "read_only", False)
+        or principal_type in _NON_HUMAN_PRINCIPAL_TYPES
+    ):
+        raise ProblemException(
+            code="HUMAN_SESSION_REQUIRED",
+            status=403,
+            title="Human Session Required",
+            detail="MFA factor enrollment requires an interactive human browser session.",
+        )
 
 
 class TotpConfirmRequest(BaseModel):
@@ -312,15 +348,29 @@ async def _enrolled_methods_from_session(
             "primary_rp_id": primary_rp_id,
         },
     )
-    status_row = status_res.mappings().first()
-    if not status_row:
-        return [], "totp"
+    _, _, methods, preferred = _methods_from_status_row(status_res.mappings().first())
+    return methods, preferred
+
+
+def _methods_from_status_row(
+    status_row: object,
+) -> tuple[bool, int, list[str], str]:
+    """Compute global MFA presence and per-domain step-up options from an mfa_status row."""
+    from collections.abc import Mapping  # noqa: PLC0415
+
+    if not isinstance(status_row, Mapping):
+        return False, 0, [], "totp"
+    has_totp = bool(status_row.get("has_active_totp", False))
+    global_webauthn = int(status_row.get("webauthn_credential_count", 0))
+    domain_webauthn = int(status_row.get("domain_webauthn_credential_count", 0))
+    unused_recovery = int(status_row.get("unused_recovery_codes", 0))
+
     methods: list[str] = []
-    if int(status_row.get("domain_webauthn_credential_count", 0)) > 0:
+    if domain_webauthn > 0:
         methods.append("webauthn")
-    if bool(status_row.get("has_active_totp", False)):
+    if has_totp:
         methods.append("totp")
-    if int(status_row.get("unused_recovery_codes", 0)) > 0:
+    if unused_recovery > 0:
         methods.append("recovery")
     if "webauthn" in methods:
         preferred = "webauthn"
@@ -330,7 +380,7 @@ async def _enrolled_methods_from_session(
         preferred = "recovery"
     else:
         preferred = "totp"
-    return methods, preferred
+    return has_totp, global_webauthn, methods, preferred
 
 
 async def _assert_fresh_aal2_for_totp_overwrite(
@@ -341,9 +391,28 @@ async def _assert_fresh_aal2_for_totp_overwrite(
     rp_id: str | None = None,
     primary_rp_id: str | None = None,
 ) -> None:
-    """Deny active TOTP overwrite unless caller holds a fresh, non-pending AAL2 session."""
-    has_active = await service.has_active_factor(session, principal.principal_id)
-    if not has_active:
+    """Deny MFA factor enrollment/overwrite unless zero global factors exist or AAL2 is fresh.
+
+    Parity with WebAuthn ``_assert_can_register``: checks global TOTP AND global WebAuthn
+    credentials across all relying-party domains so an AAL1 or mfa_pending session cannot
+    enroll a rogue TOTP factor onto a passkey-protected account.
+    """
+    status_res = await session.execute(
+        text("SELECT * FROM kb_auth.mfa_status(:p_id, :rp_id, :primary_rp_id)"),
+        {
+            "p_id": principal.principal_id,
+            "rp_id": rp_id,
+            "primary_rp_id": primary_rp_id,
+        },
+    )
+    status_row = status_res.mappings().first()
+    has_totp_global, global_webauthn_count, methods, preferred = _methods_from_status_row(
+        status_row
+    )
+    has_active_totp = has_totp_global or await service.has_active_factor(
+        session, principal.principal_id
+    )
+    if not has_active_totp and global_webauthn_count == 0:
         return
 
     if getattr(principal, "mfa_pending", False) or principal.aal_level < AAL2_ELEVATED_LEVEL:
@@ -355,16 +424,12 @@ async def _assert_fresh_aal2_for_totp_overwrite(
                 "Cannot overwrite or re-enroll MFA factor from an MFA-pending "
                 "or un-elevated session when MFA is already active."
             ),
+            methods=methods,
+            preferred_method=preferred,
         )
 
     verified_at = getattr(principal, "aal2_verified_at", None)
     if verified_at is None:
-        methods, preferred = await _enrolled_methods_from_session(
-            session,
-            principal.principal_id,
-            rp_id=rp_id,
-            primary_rp_id=primary_rp_id,
-        )
         raise ProblemException(
             code="AAL2_STALE",
             status=status.HTTP_403_FORBIDDEN,
@@ -383,12 +448,6 @@ async def _assert_fresh_aal2_for_totp_overwrite(
         verified_at = verified_at.replace(tzinfo=UTC)
     age = (datetime.now(UTC) - verified_at).total_seconds()
     if age > ADMIN_AAL2_MAX_AGE_SECONDS:
-        methods, preferred = await _enrolled_methods_from_session(
-            session,
-            principal.principal_id,
-            rp_id=rp_id,
-            primary_rp_id=primary_rp_id,
-        )
         raise ProblemException(
             code="AAL2_STALE",
             status=status.HTTP_403_FORBIDDEN,
@@ -410,6 +469,7 @@ async def enroll_totp(
     principal: Annotated[PrincipalContext, Depends(get_principal)],
 ) -> JSONResponse:
     """Enroll a new pending TOTP factor for the authenticated principal."""
+    _require_human_session(principal)
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
     if session_factory is None:
         msg = "Session factory is not configured on app.state.session_factory"
@@ -527,6 +587,7 @@ async def confirm_totp(
     principal: Annotated[PrincipalContext, Depends(get_principal)],
 ) -> JSONResponse:
     """Confirm a pending TOTP factor using a valid 6-digit code."""
+    _require_human_session(principal)
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
     if session_factory is None:
         msg = "Session factory is not configured on app.state.session_factory"
@@ -612,7 +673,7 @@ async def get_mfa_status(
     request: Request,
     principal: Annotated[PrincipalContext, Depends(get_principal)],
 ) -> JSONResponse:
-    """Return active MFA status for authenticated principal."""
+    """Return active aggregate MFA status counts for authenticated or mfa_pending principal."""
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
     if session_factory is None:
         msg = "Session factory is not configured on app.state.session_factory"
@@ -675,6 +736,7 @@ async def delete_totp(
     ],
 ) -> JSONResponse:
     """Revoke active TOTP factor for authenticated principal (requires AAL2)."""
+    _reject_mfa_pending(principal)
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
     if session_factory is None:
         msg = "Session factory is not configured on app.state.session_factory"
@@ -882,6 +944,7 @@ async def regenerate_recovery_codes(
     ],
 ) -> JSONResponse:
     """Regenerate 10 one-time recovery codes (requires active AAL2 session)."""
+    _reject_mfa_pending(principal)
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
     if session_factory is None:
         msg = "Session factory is not configured on app.state.session_factory"

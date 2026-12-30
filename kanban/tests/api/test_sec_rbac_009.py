@@ -597,7 +597,9 @@ async def test_cat5_deps_optional_principal_and_bound_workspace_fallback() -> No
         req.state = MagicMock()
         req.state.optional_principal_resolved = False
         req.state.allow_mfa_pending = False
-        req.scope = {"endpoint": endpoint} if endpoint is not None else {}
+        req.scope = (
+            {"method": "GET", "endpoint": endpoint} if endpoint is not None else {"method": "GET"}
+        )
         req.url.path = path
         req.app.state.principal_resolver = resolver
         return req

@@ -182,11 +182,12 @@ async def test_password_change_policy_and_session_revocation(
     await api_env.seed.execute(
         text(
             "INSERT INTO sessions (id, token_sha256, principal_id, workspace_id, aal_level, "
-            "idle_expires_at, absolute_expires_at, is_persistent) "
-            "VALUES (:s1, :t1, :p_id, :w_id, 2, clock_timestamp() + interval '1 hour', "
-            "clock_timestamp() + interval '1 day', true), "
-            "(:s2, :t2, :p_id, :w_id, 2, clock_timestamp() + interval '1 hour', "
-            "clock_timestamp() + interval '1 day', true)"
+            "aal2_verified_at, aal2_last_active_at, idle_expires_at, absolute_expires_at, "
+            "is_persistent) "
+            "VALUES (:s1, :t1, :p_id, :w_id, 2, clock_timestamp(), clock_timestamp(), "
+            "clock_timestamp() + interval '1 hour', clock_timestamp() + interval '1 day', true), "
+            "(:s2, :t2, :p_id, :w_id, 2, clock_timestamp(), clock_timestamp(), "
+            "clock_timestamp() + interval '1 hour', clock_timestamp() + interval '1 day', true)"
         ),
         {
             "s1": current_session_id,

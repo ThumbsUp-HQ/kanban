@@ -193,12 +193,14 @@ def _build_test_app(
     ) -> JSONResponse:
         return JSONResponse({"status": "ok", "principal_id": str(principal.principal_id)})
 
-    # Sample route permitting mfa_pending
+    # Sample route permitting mfa_pending (explicitly flagged post-KAN-961)
     @app.get("/api/v1/mfa/status")
     async def mfa_status_view(
         principal: Annotated[PrincipalContext, Depends(get_principal)],
     ) -> JSONResponse:
         return JSONResponse({"status": "mfa_pending", "mfa_pending": principal.mfa_pending})
+
+    mfa_status_view.allow_mfa_pending = True  # type: ignore[attr-defined]
 
     app.add_middleware(CsrfMiddleware, session_hmac_key=key_material.session_hmac_key)
     app.add_middleware(RequestIdMiddleware)

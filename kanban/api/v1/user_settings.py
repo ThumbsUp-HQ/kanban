@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002  # Required at runtime by FastAPI
 from starlette.requests import Request  # noqa: TC002  # Required at runtime by FastAPI
 from starlette.responses import JSONResponse
@@ -39,6 +39,7 @@ from kanban.attachments.storage import (
     compute_storage_key,
 )
 from kanban.auth.local.hashing import get_auth_pepper, hash_password, verify_password
+from kanban.auth.mfa.policy import ADMIN_AAL2_MAX_AGE_SECONDS, require_aal2_freshness
 from kanban.content.unicode_guard import strip_invisible_and_control_chars
 from kanban.ops.llms_txt import (
     ExecutionTopology,
@@ -54,6 +55,8 @@ from kanban.security.granular_permissions import (
     evaluate_granular_permissions,
 )
 from kanban.security.mcp_keys import revoke_mcp_api_key
+from kanban.security.ratelimit.base import RateLimitPolicy, make_key
+from kanban.security.ratelimit.decorator import build_rate_limiter
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.storage_contracts import resolve_attachments_dir
 
@@ -63,6 +66,7 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import RowMapping
 
     from database.session import RLSSessionFactory
+    from kanban.security.ratelimit.base import RateLimiter
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +81,12 @@ AAL2_REQUIRED_LEVEL: Final[int] = 2
 ADMIN_MIN_PASSWORD_LENGTH: Final[int] = 14
 USER_MIN_PASSWORD_LENGTH: Final[int] = 12
 _MIN_AUTO_USERNAME_LENGTH: Final[int] = 3
+PASSWORD_CHANGE_VERIFY: Final[RateLimitPolicy] = RateLimitPolicy(
+    name="auth_password_change_verify",
+    limit=5,
+    window_seconds=900,
+    fail_mode="closed",
+)
 ALLOWED_AVATAR_TYPES: Final[frozenset[str]] = frozenset({"image/png", "image/jpeg", "image/webp"})
 _NON_HUMAN_PRINCIPAL_TYPES: Final[frozenset[str]] = frozenset(
     {"AGENT", "SERVICE_PRINCIPAL", "SCRIPT_EPHEMERAL"}
@@ -876,6 +886,171 @@ async def _revoke_bootstrap_keys_for_principal(
         )
 
 
+def _get_password_change_rate_limiter(request: Request) -> RateLimiter:
+    """Resolve or build the rate limiter instance used for password verification throttling."""
+    limiter: RateLimiter | None = getattr(request.app.state, "rate_limiter", None)
+    if limiter is not None:
+        return limiter
+    engine = getattr(request.app.state, "engine", None)
+    if engine is None and hasattr(request.app.state, "session_factory"):
+        engine = request.app.state.session_factory.engine
+    built = build_rate_limiter(engine=engine)
+    request.app.state.rate_limiter = built
+    return built
+
+
+def _get_password_change_hmac_key(request: Request, pepper: bytes) -> bytes:
+    """Resolve HMAC key for password-change rate limiting using session key or CRYP-02 pepper."""
+    session_service = getattr(request.app.state, "session_service", None)
+    svc_key = getattr(session_service, "session_hmac_key", None)
+    if isinstance(svc_key, bytes) and len(svc_key) >= 16:  # noqa: PLR2004
+        return svc_key
+    km = getattr(request.app.state, "key_material", None)
+    km_key = getattr(km, "session_hmac_key", None)
+    if isinstance(km_key, bytes) and len(km_key) >= 16:  # noqa: PLR2004
+        return km_key
+    # Domain-separated derivation from configured CRYP-02 auth pepper (zero hardcoded secret).
+    return hashlib.sha256(b"kb:pw_change_ratelimit:" + pepper).digest()
+
+
+async def _enforce_password_change_rate_limit(
+    request: Request,
+    principal: PrincipalContext,
+    pepper: bytes,
+) -> tuple[RateLimiter, bytes]:
+    """Throttle current_password verification attempts to prevent brute-force guessing."""
+    limiter = _get_password_change_rate_limiter(request)
+    limit_key = make_key(
+        PASSWORD_CHANGE_VERIFY,
+        str(principal.principal_id),
+        session_hmac_key=_get_password_change_hmac_key(request, pepper),
+    )
+    decision = await limiter.hit(PASSWORD_CHANGE_VERIFY, limit_key)
+    if not decision.allowed:
+        raise ProblemException(
+            code="RATE_LIMITED",
+            status=429,
+            title="Rate Limit Exceeded",
+            detail="Rate limit exceeded for password verification attempts.",
+            headers={"Retry-After": str(decision.retry_after_seconds)},
+        )
+    return limiter, limit_key
+
+
+async def _create_local_credential_no_overwrite(
+    db_session: AsyncSession,
+    principal: PrincipalContext,
+    new_hash: str,
+) -> None:
+    """Create initial local credential safely under advisory locks, returning 409 on conflict."""
+    p_res = await db_session.execute(
+        text("SELECT display_name FROM principals WHERE id = :p_id"),
+        {"p_id": principal.principal_id},
+    )
+    dname = p_res.scalar_one_or_none() or f"user-{principal.principal_id.hex[:8]}"
+    clean_username = re.sub(r"[^a-z0-9._-]", "_", dname.lower())[:32]
+    if len(clean_username) < _MIN_AUTO_USERNAME_LENGTH:
+        clean_username = f"user-{principal.principal_id.hex[:8]}"
+
+    await db_session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+        {"lock_key": f"local_cred_create:{principal.principal_id}"},
+    )
+    await db_session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+        {"lock_key": f"local_cred_username:{clean_username}"},
+    )
+
+    existing_principal_cred = await db_session.execute(
+        text("SELECT 1 FROM kb_auth.local_get_credential_by_principal(:p_id)"),
+        {"p_id": principal.principal_id},
+    )
+    if existing_principal_cred.scalar_one_or_none() is not None:
+        raise ProblemException(
+            code="CREDENTIAL_ALREADY_EXISTS",
+            status=409,
+            title="Credential Already Exists",
+            detail="A local password credential already exists for this account.",
+        )
+
+    existing_username_cred = await db_session.execute(
+        text("SELECT principal_id FROM kb_auth.local_get_credential(:username)"),
+        {"username": clean_username},
+    )
+    if existing_username_cred.scalar_one_or_none() is not None:
+        raise ProblemException(
+            code="USERNAME_CONFLICT",
+            status=409,
+            title="Username Conflict",
+            detail="A local credential with this username already exists.",
+        )
+
+    try:
+        async with db_session.begin_nested():
+            await db_session.execute(
+                text("SELECT kb_auth.local_admin_create(:p_id, :username, :hash)"),
+                {
+                    "p_id": principal.principal_id,
+                    "username": clean_username,
+                    "hash": new_hash,
+                },
+            )
+    except IntegrityError as exc:
+        raise ProblemException(
+            code="CREDENTIAL_ALREADY_EXISTS",
+            status=409,
+            title="Credential Already Exists",
+            detail="A concurrent request already created a local credential for this account.",
+        ) from exc
+
+
+async def _enforce_password_change_aal2_policy(
+    db_session: AsyncSession,
+    principal: PrincipalContext,
+    *,
+    is_admin: bool,
+    has_mfa: bool,
+    has_existing_cred: bool,
+) -> None:
+    """Enforce fresh AAL2 for admin/MFA accounts and re-auth for passwordless SSO accounts."""
+    if is_admin or has_mfa:
+        if principal.aal_level < AAL2_REQUIRED_LEVEL:
+            raise ProblemException(
+                code="AAL2_REQUIRED",
+                status=403,
+                title="AAL2 Authentication Required",
+                detail="Second-factor authentication is required to change password.",
+            )
+        await require_aal2_freshness(
+            db_session,
+            principal,
+            max_age_seconds=ADMIN_AAL2_MAX_AGE_SECONDS,
+            aal2_required_detail="Second-factor authentication is required to change password.",
+        )
+        return
+
+    if not has_existing_cred:
+        # Prevent stale AAL1 SSO sessions from planting a persistent local password
+        if principal.aal_level < AAL2_REQUIRED_LEVEL:
+            raise ProblemException(
+                code="REAUTH_REQUIRED",
+                status=403,
+                title="Recent Re-Authentication Required",
+                detail=(
+                    "Setting a local password on an account without an existing password "
+                    "requires recent re-authentication or an active WebSudo (AAL2) session."
+                ),
+            )
+        await require_aal2_freshness(
+            db_session,
+            principal,
+            max_age_seconds=ADMIN_AAL2_MAX_AGE_SECONDS,
+            aal2_required_detail=(
+                "Setting a local password requires an active WebSudo (AAL2) session."
+            ),
+        )
+
+
 @router.post("/auth/me/password")
 async def change_password(
     body: ChangePasswordRequest,
@@ -883,7 +1058,15 @@ async def change_password(
     principal: Annotated[PrincipalContext, Depends(get_principal)],
     session: Annotated[AsyncSession | None, Depends(get_rls_session)] = None,
 ) -> JSONResponse:
-    """Change own local password with length validation, AAL2 check, and session revocation."""
+    """Change own local password with fresh AAL2, re-auth, rate limits, and session revocation."""
+    if getattr(principal, "mfa_pending", False):
+        raise ProblemException(
+            code="MFA_REQUIRED",
+            status=401,
+            title="Multi-Factor Authentication Required",
+            detail="Session requires second-factor verification before changing password.",
+        )
+
     async with _resolve_account_rls_session(request, principal, session) as db_session:
         admin_res = await db_session.execute(
             text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
@@ -924,6 +1107,25 @@ async def change_password(
         )
         cred = cred_res.mappings().first()
 
+        status_res = await db_session.execute(
+            text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
+            {"p_id": principal.principal_id},
+        )
+        mfa_row = status_res.mappings().first()
+        has_active_totp = bool(mfa_row and mfa_row["has_active_totp"])
+        webauthn_count = int(mfa_row["webauthn_credential_count"]) if mfa_row else 0
+        has_mfa = has_active_totp or (webauthn_count > 0)
+
+        # Enforce fresh AAL2 (session_touch_aal2(..., FALSE), <= 900s) before password oracle checks
+        await _enforce_password_change_aal2_policy(
+            db_session,
+            principal,
+            is_admin=is_admin,
+            has_mfa=has_mfa,
+            has_existing_cred=cred is not None,
+        )
+
+        # CASCADING CONTRACT [CRYP-02]: KB_AUTH_PEPPER backs Argon2id password verification/hashing.
         pepper = _resolve_auth_pepper(request)
 
         if cred is not None and cred["password_hash"]:
@@ -934,6 +1136,9 @@ async def change_password(
                     title="Current Password Required",
                     detail="Current password is required to change password.",
                 )
+            limiter, limit_key = await _enforce_password_change_rate_limit(
+                request, principal, pepper
+            )
             is_valid = await verify_password(
                 cred["password_hash"], body.current_password, pepper=pepper
             )
@@ -944,23 +1149,7 @@ async def change_password(
                     title="Invalid Current Password",
                     detail="Current password is incorrect.",
                 )
-
-        status_res = await db_session.execute(
-            text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
-            {"p_id": principal.principal_id},
-        )
-        mfa_row = status_res.mappings().first()
-        has_active_totp = bool(mfa_row and mfa_row["has_active_totp"])
-        webauthn_count = int(mfa_row["webauthn_credential_count"]) if mfa_row else 0
-        has_mfa = has_active_totp or (webauthn_count > 0)
-
-        if (is_admin or has_mfa) and principal.aal_level < AAL2_REQUIRED_LEVEL:
-            raise ProblemException(
-                code="AAL2_REQUIRED",
-                status=403,
-                title="AAL2 Authentication Required",
-                detail="Second-factor authentication is required to change password.",
-            )
+            await limiter.reset(PASSWORD_CHANGE_VERIFY, limit_key)
 
         new_hash = await hash_password(body.new_password, pepper=pepper)
 
@@ -974,22 +1163,7 @@ async def change_password(
                 },
             )
         else:
-            p_res = await db_session.execute(
-                text("SELECT display_name FROM principals WHERE id = :p_id"),
-                {"p_id": principal.principal_id},
-            )
-            dname = p_res.scalar_one_or_none() or f"user-{principal.principal_id.hex[:8]}"
-            clean_username = re.sub(r"[^a-z0-9._-]", "_", dname.lower())[:32]
-            if len(clean_username) < _MIN_AUTO_USERNAME_LENGTH:
-                clean_username = f"user-{principal.principal_id.hex[:8]}"
-            await db_session.execute(
-                text("SELECT kb_auth.local_admin_create(:p_id, :username, :hash)"),
-                {
-                    "p_id": principal.principal_id,
-                    "username": clean_username,
-                    "hash": new_hash,
-                },
-            )
+            await _create_local_credential_no_overwrite(db_session, principal, new_hash)
 
         await db_session.execute(
             text("SELECT kb_auth.session_revoke_all_except(:p_id, :s_id)"),
