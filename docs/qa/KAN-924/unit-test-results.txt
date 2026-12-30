@@ -1,4 +1,3 @@
-PASSED: Vitest Drawer + Affected Regression Suites (KAN-924)
 COMMAND: pnpm --dir kanban/web exec vitest run src/features/drawer/ src/features/activity/ActivitySection.test.tsx src/features/activity/drawerActivityCoverage.test.tsx src/app/phase5CoverageBooster.test.tsx src/app/__tests__/MenuConsolidation_KAN366.test.tsx src/features/views/wave4BranchBooster.test.tsx --coverage --coverage.include=src/features/drawer/permissions.ts --coverage.include=src/features/drawer/IssueHeader.tsx --coverage.include=src/features/drawer/IssueSurface.tsx
 EXIT_CODE: 0
 

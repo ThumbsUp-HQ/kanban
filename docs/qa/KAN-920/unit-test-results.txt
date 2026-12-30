@@ -1,6 +1,3 @@
-PASSED 7/7 vitest 103/103
-PASSED stmts=99.63% br=95.11%
-PASSED 6 PNGs CLS=0
 # [PASSED] pnpm --dir kanban/web test:coverage useBoardRealtimeActivity BoardView BoardCard BoardColumn BoardGateLifecycle (EXIT=0)
 
 > @kanban/web@0.1.0 test:coverage /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/kanban/web

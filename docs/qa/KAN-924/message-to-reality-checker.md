@@ -23,7 +23,7 @@ Commit-Scoped Diff: [git-diff.patch](./git-diff.patch)
 | `kanban/web/src/features/drawer/__tests__/permissions.test.ts` | `L21-L90` | Unit tests for positive, negative, security (`undefined`), and edge cases (100% coverage). |
 | `kanban/web/src/features/drawer/IssueHeader.test.tsx` | `L634-L713` | Unit tests for header transition gating and explicit `issue_permissions` precedence (100%/99.12%/100%/100%). |
 | `kanban/web/src/features/drawer/IssueSurface.test.tsx` | `L359-L367`, `L3182-L3390` | Unit tests for `VIEWER`, `['VIEW']`-only, omitted `capabilities: undefined`, and cached `placeholderData` fail-closed paths (98.83%/94.59%/99.34%/99.54%). |
-| `docs/qa/KAN-924/unit-test-results.txt` | `L1-L89` | Raw Vitest output and v8 coverage summary (`EXIT_CODE: 0`, 17/17 files, 327/327 tests passed). |
+| `docs/qa/KAN-924/unit-test-results.txt` | `L1-L88` | Raw Vitest output and v8 coverage summary (`EXIT_CODE: 0`, 17/17 files, 327/327 tests passed). |
 | `docs/qa/KAN-924/build-check.txt` | `L1-L32` | Raw `typecheck`, `lint`, `build`, and `check_no_dashes --all` output. |
 | `docs/qa/KAN-924/git-diff.patch` | `L1-L907` | Full commit-scoped diff covering all 14 modified source and test files (`git diff main..feat/KAN-924 -- . ':!docs/qa'`). |
 

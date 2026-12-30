@@ -1,13 +1,13 @@
 673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-926/api-specialist-review.md
-b7d94331d79a5217a3ef8416d2985e4af96c1d890b40317c9ebb7d9b475b2577  docs/qa/KAN-926/build-check.txt
+106b507e4b904ff8773d61dae7fec6e0920cb763118e16db2277e934a61f0a52  docs/qa/KAN-926/build-check.txt
 954968acca77dc146ba6de974d5d49e9183a7e63bb9fff84cde338d3520300f7  docs/qa/KAN-926/git-diff.patch
-361ecd8995621ae119a26717b4346f48da390d47178f6446eb6c1c744c92fefb  docs/qa/KAN-926/message-to-reality-checker.md
+fe8c733f7169cefe550c40bfaeb3ab3e31934cc878eaf7099a6484a5030db667  docs/qa/KAN-926/message-to-reality-checker.md
 53ef5b7956fb4f7b2af85fef7458fc1139f775e7cc73ef506bc3bce80bb24eea  docs/qa/KAN-926/screenshots/01-board-dark.png
 0bda57610425b80604f8e411b7d92bb94a50c1b9ae2289fea11e65d739dcdb40  docs/qa/KAN-926/screenshots/01-board-light.png
 5836ad8559f0f783cb798f7c9927598fb883bd4f2850b878d8e98d0e8b3bfd55  docs/qa/KAN-926/screenshots/02-drawer-kan1-dark.png
 7fc7db62552b1319d42351521d00f95c936963d1a3a62274cb69eb7e8bbee5b1  docs/qa/KAN-926/screenshots/02-drawer-kan1-light.png
 fc3a77ba7c8e772a261d7c8c93ea38357c2cca6094dc3930a3af84985d52469b  docs/qa/KAN-926/ui-specialist-review.md
-4427068480c2c83e3ebb8ed5647b2d2dee331a772785c5bc71e61eb4b11ec752  docs/qa/KAN-926/unit-test-results.txt
+bf9e317dc6a1c170885d76a1c0d20d6d5e68ab4cb922b3e6aff6da21c11172bf  docs/qa/KAN-926/unit-test-results.txt
 2a1ab75d46142c01545d6d76cc8ba7c8978bf3aa9083edaa9776356f222d186d  kanban/web/src/features/board/BoardCard.test.tsx
 879fd7a8a83c2821b932b66dd6ceebc6898ffee5e281c890fa1ccc2f6420a805  kanban/web/src/features/board/BoardCard.tsx
 bc3c8b10a3cb8d65b60e9233df0d11354dd879a2275f2832524f36b9c52e5d14  kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx

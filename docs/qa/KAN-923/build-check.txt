@@ -1,6 +1,3 @@
-PASSED 5/5 gates=0
-PASSED ts=0 lint=0 build=0
-PASSED dashes=0 secret=0
 # [PASSED] pnpm --dir kanban/web run typecheck
 
 > @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan923-b92ec145/kanban/web

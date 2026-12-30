@@ -17,8 +17,8 @@ Specialist Reviews:
 | `kanban/web/src/features/board/BoardCard.test.tsx` | `L802-L966` | Unit tests covering `'@alex_rivera'`, `'@@double_at'`, `'plain_user'`, `'   @@   '`, and `AGENT` `display_name` + `handle`. |
 | `kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx` | `L452-L638` | Unit tests covering `data-testid` without `@@`, `is_agent: true` without `type`, combobox exact-match dedup, and suggestion fallback. |
 | `kanban/web/src/features/drawer-rail/CreatedByRow.test.tsx` | `L238-L346` | Unit tests covering leading `@+` normalization, `'   @@   '` fallback, and override modal stripping `'@@sarah'`. |
-| `docs/qa/KAN-926/unit-test-results.txt` | `L1-L125` | Raw Vitest output (49/49 passed; All files 100% Stmts / 95.33% Branch / 100% Funcs / 100% Lines). |
-| `docs/qa/KAN-926/build-check.txt` | `L1-L37` | Full exit-0 output for `typecheck`, `lint`, `build`, and `scripts.check_no_dashes --all`. |
+| `docs/qa/KAN-926/unit-test-results.txt` | `L1-L123` | Raw Vitest output (49/49 passed; All files 100% Stmts / 95.33% Branch / 100% Funcs / 100% Lines). |
+| `docs/qa/KAN-926/build-check.txt` | `L1-L36` | Full exit-0 output for `typecheck`, `lint`, `build`, and `scripts.check_no_dashes --all`. |
 | `docs/qa/KAN-926/git-diff.patch` | `L1-L911` | Commit-scoped diff strictly against the 6 target files (`kanban/web/src/features/board/` and `kanban/web/src/features/drawer-rail/`). |
 
 ## Out-of-Scope Pre-Existing Observations

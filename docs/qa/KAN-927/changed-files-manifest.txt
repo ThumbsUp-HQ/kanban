@@ -7,7 +7,7 @@ bd98656d128631a8ada15cf3a390385675dd0e6f07b227a4e07a88c944be274c  docs/qa/KAN-92
 7e9b8a485b82dab3406aa1fca3b0be7346d55605f08b84b82eba997713df36a2  docs/qa/KAN-927/screenshots/delete-modal-mobile-light-390x844.png
 29a90d1eda165b03e69a69ec2da4021e933f36c610bf774e9c21c2be2090b394  docs/qa/KAN-927/screenshots/delete-modal-tablet-light-1024x768.png
 57bee9539994b943f7327d1fc539fa1fa58873fade1600c26f7f212f3a44a351  docs/qa/KAN-927/ui-specialist-review.md
-d1e03928ac7b466de811902dfd5275f81fea04d638e95d09877c2a70e6bfeb88  docs/qa/KAN-927/unit-test-results.txt
+19de684e6a90375f92e716559f8e135db2fda20ac3dfc9efe42549f7b4f07b56  docs/qa/KAN-927/unit-test-results.txt
 71a64c3324c86972377eb729736598b3cdcf2b0a17e8d147fdaf4ae7aff84e0d  kanban/services/issue_delete.py
 a0a8b28eeea87acb79cf5a30c7c3dc34a18ff9f0aade79af809c2b0b66b5e967  kanban/tests/api/test_issue_delete.py
 c28a2844a8c1ec91051a86d207efdfdbf0823e9991ea75178979eb34a1f13434  kanban/tests/issues/test_issue_delete_blast_radius.py

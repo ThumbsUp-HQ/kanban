@@ -1,7 +1,7 @@
 673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-924/api-specialist-review.md
 b69cd4ff1f585a14e6fe2bf7c97046718b9e623e4fffb15565369e47c1717304  docs/qa/KAN-924/build-check.txt
 12e8188425f06da810e0c69ac66255d32a2ac44c73a82dfc6e0b723c99e75469  docs/qa/KAN-924/git-diff.patch
-e6981da17d8a96bf84c7bf943c971ba27de7792512dedc24f2a5bb75b505f641  docs/qa/KAN-924/message-to-reality-checker.md
+c0aa98841f3206c863c79936cc334fcfd8665029b06cd53f6866c18576334324  docs/qa/KAN-924/message-to-reality-checker.md
 2adbb1769b2333309a05e45abeb0db48d06f3df9d5f431aff758a0578f737581  docs/qa/KAN-924/screenshots/member-editable-desktop-dark.png
 f88d145f51d75470a268a16c7304b27ccdd536a2916dbb8015a36f5296ef648d  docs/qa/KAN-924/screenshots/member-editable-desktop-light.png
 eb0f91d7d6fbac0985161760c288c88f795e191739788e1efb373d148660d383  docs/qa/KAN-924/screenshots/member-editable-mobile-dark.png
@@ -11,7 +11,7 @@ eedd4241dcceef377217ddef21a0d0583799031744286c02d0fdeec2fef18efa  docs/qa/KAN-92
 7992cd767a6698e855dd108f080da3760947e316a0af808f8857dc40628ce14e  docs/qa/KAN-924/screenshots/viewer-readonly-mobile-dark.png
 620e1ffc118c77f05657ab4a464701ee4a759fe9107736e9519cf3ea4f45430c  docs/qa/KAN-924/screenshots/viewer-readonly-mobile-light.png
 7e199b2a19b5cd6765441ef062f25c4e6120fbd092e6b05568852b0216ca1feb  docs/qa/KAN-924/ui-specialist-review.md
-afd4452580c7d05af8d1240cc557e05dfe91e0581c45012bd0c0bdad80e69b84  docs/qa/KAN-924/unit-test-results.txt
+3d97baf2a75a589ef3ed0bff39ce6fd27a0c7530a5d954414072feb8547ee28b  docs/qa/KAN-924/unit-test-results.txt
 ac92df81b001eed40c9296808f53ead1be63e04db20a4175ca6ba541a45cd7f3  kanban/web/src/features/drawer/IssueHeader.test.tsx
 190bb3424f85a4830cfa595b35ab6dd5c2f3d94eaa68d5afe87ca739c5fa367a  kanban/web/src/features/drawer/IssueHeader.tsx
 6eb7909b02682a00dfbe66d9a311945c9227a8f6460b1170c98fcc9572f1971f  kanban/web/src/features/drawer/IssueSurface.test.tsx

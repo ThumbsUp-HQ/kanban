@@ -8,14 +8,14 @@
 | :--- | :--- | :--- |
 | `kanban/web/src/features/board/useBoardRealtimeActivity.ts` | `L500-L618` | Hoisted `entriesRef`, `consumedSweepSeqRef`, idempotent `completeSweepEntry`, and single shared `setTimeout` reaper with unconditional unmount `clearTimeout` |
 | `kanban/web/src/features/board/useBoardRealtimeActivity.ts` | `L655-L760` | Bulk storm guard (`>8` cards / `250ms` + `resync_required`), self-echo suppression (`1500ms`), and lock-and-trailing-replay coalescing (`pendingNote`) |
-| `kanban/web/src/features/board/BoardCard.tsx` | `L370-L472` | Dual `animationend` flip guard (`kb-board-card-flip*` / `kb-card-arrive` / `kb-card-sweep*`), `.board-card-sweep-layer` (`z-index: 0`), zero `[style]` attrs |
+| `kanban/web/src/features/board/BoardCard.tsx` | `L275-L295`, `L390-L475` | Dual `animationend` flip guard (`kb-board-card-flip*` / `kb-card-arrive` / `kb-card-sweep*`), `.board-card-sweep-layer` (`z-index: 0`), zero `[style]` attrs |
 | `kanban/web/src/features/board/board.css` | `L920-L1079` | Option A 900ms GPU sweep (`kb-card-sweep-a`/`-b`), 260ms arrival settle (`kb-card-arrive`), solid `--surface-card` pill backing, `prefers-reduced-motion` static fallback |
 | `kanban/web/src/features/board/__tests__/useBoardRealtimeActivity.test.tsx` | `L53-L130` | Lock-and-trailing-replay exact sequence (`t=0/100/200/300/900ms`), highest-severity tint coalescing, idempotent unlock, and unmount cleanup |
 | `kanban/web/src/features/board/BoardView.test.tsx` | `L1193-L1265` | Live color wash sweep, micro-pill, and cross-column arrival without replaying after virtualized scroll |
 | `kanban/web/src/features/board/BoardCard.test.tsx` | `L679-L755` | Zero inline `[style]` attributes and dual `animationend` `animationName` routing (`kb-board-card-flip*`, `kb-card-arrive`, `kb-card-sweep*`) |
 | `kanban/web/src/styles/tokens.css` | `L78-L95` | Non-color `--kb-sweep-tint`, `--kb-sweep-max-opacity` (`0.15` light / `0.21` dark), and `--kb-live-pill-shadow` tokens (`:root:not([hidden])` + `[data-theme="dark"]:not([hidden])`) |
-| `docs/qa/KAN-920/unit-test-results.txt` | `L1-L42` | `PASSED 7/7 vitest 103/103` (`100%` passing, cov `99.63%` stmts, `95.11%` branch, `EXIT=0`) |
-| `docs/qa/KAN-920/build-check.txt` | `L1-L57` | `PASSED 5/5 gates=0` (`typecheck`, `lint`, `build`, `no_dashes`, `secret_scan`) + `ls -1` file list |
+| `docs/qa/KAN-920/unit-test-results.txt` | `L1-L39` | Full raw Vitest + coverage output (`7/7` suites, `103/103` passing, cov `99.63%` stmts, `95.11%` branch, `EXIT=0`) |
+| `docs/qa/KAN-920/build-check.txt` | `L1-L53` | Full raw `typecheck`, `lint`, `build`, `no_dashes`, `secret_scan` (`EXIT=0`) + `ls -1` file list |
 
 ### Additional Modified and Test Files
 

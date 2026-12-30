@@ -1,7 +1,3 @@
-PASSED 4/4 vitest 39/39
-PASSED stmts=99.59% br=96.4% funcs=100% lines=99.59%
-PASSED consumer_vitest 3/3 58/58
-PASSED use_profiles_warnings=0
 # [PASSED] COVERAGE_INCLUDE=src/editor/media/safeSvg.ts,src/editor/clipboard/trustedTypes.ts pnpm --dir kanban/web exec vitest run src/editor/media/safeSvg.test.ts src/editor/clipboard/trustedTypes.test.ts src/editor/media/__tests__/SEC_WEBUI_002.test.tsx src/editor/media/__tests__/SEC_WEBUI_005.test.tsx --coverage (EXIT=0)
 
 RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan923-b92ec145/kanban/web
