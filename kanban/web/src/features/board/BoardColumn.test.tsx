@@ -277,12 +277,14 @@ describe('BoardColumn Component', () => {
 
     const colSection = screen.getByTestId(`board-column-${purpleReviewState.id}`);
     expect(colSection.classList.contains('board-column--warn')).toBe(true);
+    expect(colSection.classList.contains('board-column--wip-soft')).toBe(true);
+    expect(colSection.classList.contains('board-column--wip-hard')).toBe(false);
     expect(colSection.style.getPropertyValue('--state-custom-fg')).toBe('#7c3aed');
 
     const titleEl = container.querySelector('.board-column-title');
     expect(titleEl?.textContent).toBe('Purple Review');
 
-    expect(screen.getByText('(WIP 5)')).toBeDefined();
+    expect(screen.getByText('(WIP 2 / max 5)')).toBeDefined();
     expect(screen.getByTestId('section-add-workflow-btn-Purple Review')).toBeDefined();
     expect(screen.getByTestId('wip-warning-state-purple-review')).toBeDefined();
 
@@ -338,5 +340,37 @@ describe('BoardColumn Component', () => {
     const { container } = render(<BoardColumn state={crazyState} issues={[]} />);
     const emojiEl = container.querySelector('.board-column-glyph .state-badge__emoji');
     expect(emojiEl?.textContent).toBe('💡');
+  });
+
+  it('surfaces both Soft and Hard WIP limits and distinguishes soft vs hard lane classes (KAN-928)', () => {
+    const dualLimitState: BoardWorkflowState = {
+      ...baseState,
+      wip_soft_limit: 3,
+      wip_hard_limit: 5,
+    };
+
+    const { rerender } = render(
+      <BoardColumn state={dualLimitState} issues={generateIssues(4)} />,
+    );
+    const col = screen.getByTestId('board-column-state-started');
+    expect(col.classList.contains('board-column--warn')).toBe(true);
+    expect(col.classList.contains('board-column--wip-soft')).toBe(true);
+    expect(col.classList.contains('board-column--wip-hard')).toBe(false);
+    expect(screen.getByText('(WIP 3 / max 5)')).toBeDefined();
+    expect(screen.getByTestId('wip-warning-state-started')).toBeDefined();
+
+    // At hard limit (count === 5), switches from soft tint to hard warning class
+    rerender(<BoardColumn state={dualLimitState} issues={generateIssues(5)} />);
+    expect(col.classList.contains('board-column--warn')).toBe(true);
+    expect(col.classList.contains('board-column--wip-soft')).toBe(false);
+    expect(col.classList.contains('board-column--wip-hard')).toBe(true);
+    expect(screen.getByText('(WIP 3 / max 5)')).toBeDefined();
+
+    // Under soft limit (count === 2), no warning classes
+    rerender(<BoardColumn state={dualLimitState} issues={generateIssues(2)} />);
+    expect(col.classList.contains('board-column--warn')).toBe(false);
+    expect(col.classList.contains('board-column--wip-soft')).toBe(false);
+    expect(col.classList.contains('board-column--wip-hard')).toBe(false);
+    expect(screen.getByText('(WIP 3 / max 5)')).toBeDefined();
   });
 });

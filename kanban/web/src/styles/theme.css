@@ -151,6 +151,20 @@
   --kb-live-pill-update-bg: rgba(59, 130, 246, 0.08);
   --kb-live-pill-update-border: #cbd5e1;
   --kb-live-pill-update-fg: #1e293b;
+
+  /* Semantic Priority Tokens (Light, WCAG AA >= 6.1:1, KAN-928) */
+  --priority-urgent-fg: #991b1b;
+  --priority-urgent-bg: #fef2f2;
+  --priority-urgent-border: #fecaca;
+  --priority-high-fg: #9a3412;
+  --priority-high-bg: #fff7ed;
+  --priority-high-border: #fed7aa;
+  --priority-medium-fg: #1d4ed8;
+  --priority-medium-bg: #eff6ff;
+  --priority-medium-border: #bfdbfe;
+  --priority-low-fg: #334155;
+  --priority-low-bg: #f1f5f9;
+  --priority-low-border: #cbd5e1;
 }
 
 [data-theme="dark"] {
@@ -309,6 +323,20 @@
   --kb-live-pill-update-bg: rgba(148, 163, 184, 0.14);
   --kb-live-pill-update-border: rgba(148, 163, 184, 0.42);
   --kb-live-pill-update-fg: #e2e8f0;
+
+  /* Semantic Priority Tokens (Dark, WCAG AA >= 6.1:1, KAN-928) */
+  --priority-urgent-fg: #fca5a5;
+  --priority-urgent-bg: #450a0a;
+  --priority-urgent-border: rgba(248, 113, 113, 0.45);
+  --priority-high-fg: #fdba74;
+  --priority-high-bg: #431407;
+  --priority-high-border: rgba(251, 146, 60, 0.45);
+  --priority-medium-fg: #93c5fd;
+  --priority-medium-bg: #172554;
+  --priority-medium-border: rgba(96, 165, 250, 0.45);
+  --priority-low-fg: #cbd5e1;
+  --priority-low-bg: #1e293b;
+  --priority-low-border: rgba(148, 163, 184, 0.42);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -478,6 +506,20 @@
     --kb-live-pill-update-bg: rgba(148, 163, 184, 0.14);
     --kb-live-pill-update-border: rgba(148, 163, 184, 0.42);
     --kb-live-pill-update-fg: #e2e8f0;
+
+    /* Semantic Priority Tokens (System Dark, WCAG AA >= 6.1:1, KAN-928) */
+    --priority-urgent-fg: #fca5a5;
+    --priority-urgent-bg: #450a0a;
+    --priority-urgent-border: rgba(248, 113, 113, 0.45);
+    --priority-high-fg: #fdba74;
+    --priority-high-bg: #431407;
+    --priority-high-border: rgba(251, 146, 60, 0.45);
+    --priority-medium-fg: #93c5fd;
+    --priority-medium-bg: #172554;
+    --priority-medium-border: rgba(96, 165, 250, 0.45);
+    --priority-low-fg: #cbd5e1;
+    --priority-low-bg: #1e293b;
+    --priority-low-border: rgba(148, 163, 184, 0.42);
   }
 }
 
