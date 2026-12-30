@@ -15,4 +15,4 @@ cde5d1011bf0fdcac1777ae83c5983e0c16ef7d6aaf5a5b880ef403391993175  docs/qa/KAN-94
 56d005f35e3f42b09ea4245c0cc51e5e28d70fa8ab22c024875ceb202abffa26  kanban/web/src/features/drawer/IssueSurface.css
 8bd6652272dcee03dd0e560193bc57fb7dd7a273630bdac367f486da2c44d8a5  kanban/web/src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx
 727e9e6043ad4ba6056ca11d575d5768fb425ae376a59cd298010334ea51c797  kanban/web/src/features/views/listTable.css
-aeee0107a3e303ce5f811014893695963311c6175d0d5226b663ea7a3a6a05bc  kanban/web/src/features/views/viewRegistry.test.tsx
+136ade1f169f54b89ad1bda2595d8788bb9fd02150ff80808a3bfb3280198e2f  kanban/web/src/features/views/viewRegistry.test.tsx
