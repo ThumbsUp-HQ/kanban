@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router';
@@ -855,5 +857,35 @@ describe('IssueSurface split mode (KAN-52 Problem 3)', () => {
 
     fireEvent.mouseDown(document.body);
     expect(screen.queryByTestId('share-export-menu')).toBeNull();
+  });
+
+  it('KAN-946: collapses split-pane Metadata Rail below body across 768px-1279px and enforces 360px floor while preserving KAN-932 mobile rules', () => {
+    const css = readFileSync(resolve(__dirname, 'IssueSurface.css'), 'utf-8');
+
+    expect(css).toContain('@container issue-surface (max-width: 679px)');
+    expect(css).toContain('@media (max-width: 1279px), (max-height: 540px)');
+    expect(css).toContain('@media (min-width: 768px) and (max-width: 1279px)');
+
+    const overlayBlock =
+      /@media\s*\(max-width:\s*1279px\),\s*\(max-height:\s*540px\)\s*\{[\s\S]*?\n\}/s.exec(css)?.[0] ?? '';
+    expect(overlayBlock).toContain('position: fixed;');
+    expect(overlayBlock).toContain('width: 100vw;');
+
+    const tabletSplitBlock =
+      /@media\s*\(min-width:\s*768px\)\s*and\s*\(max-width:\s*1279px\)\s*\{[\s\S]*?\n\}/s.exec(css)?.[0] ?? '';
+    expect(tabletSplitBlock).toContain('min-width: 360px;');
+
+    const collapseBlocks = css.match(/@media\s*\(max-width:\s*1279px\)\s*\{[\s\S]*?\n\}/g) ?? [];
+    const combinedCollapse = collapseBlocks.join('\n');
+    expect(combinedCollapse).toMatch(/\.surface--split\s+\.surface__body\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
+    expect(combinedCollapse).toMatch(/\.split-body-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
+    expect(combinedCollapse).toMatch(/\.split-right-column\s*\{[^}]*border-left:\s*none;[^}]*border-top:\s*1px solid/s);
+    expect(css).not.toContain('@media (max-width: 900px)');
+    expect(css).toMatch(/\.surface__body--split\s*\{[^}]*scrollbar-color:\s*var\(--border-strong\)\s+var\(--surface-well\);/s);
+    expect(css).toMatch(/\.surface__body,\s*\.surface__main,\s*\.surface__rail\s*\{[^}]*scrollbar-width:\s*thin;/s);
+    expect(css).toMatch(/\.split-main-col\s*\{[^}]*min-width:\s*0;/s);
+
+    // KAN-932 mobile rules preserved
+    expect(css).toMatch(/@media\s*\(max-width:\s*767px\),\s*\(max-height:\s*540px\)/);
   });
 });

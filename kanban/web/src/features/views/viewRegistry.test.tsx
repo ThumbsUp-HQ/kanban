@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { render, screen, fireEvent, within, waitFor, act } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import React from 'react';
@@ -3508,6 +3510,34 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
       });
 
       unmount();
+    });
+  });
+
+  describe('KAN-946: Tablet 1024x768 Split-Pane Breakpoint & Neutral Scrollbar Styling', () => {
+    it('enforces 1279px/1280px lockstep split breakpoints, neutral scrollbar tokens, and neutral width slider styling in listTable.css', () => {
+      const css = readFileSync(resolve(__dirname, 'listTable.css'), 'utf-8');
+
+      expect(css).toMatch(/@media\s*\(min-width:\s*1280px\)\s*\{[\s\S]*?\.kb-main-canvas:has\(\.kb-split-layout\[data-split-open="true"\]\)/s);
+      expect(css).toMatch(/@media\s*\(max-width:\s*1279px\),\s*\(max-height:\s*540px\)\s*\{[^}]*\.kb-split-resizer,\s*\.issue-rail-width-control\s*\{\s*display:\s*none;/s);
+
+      const splitListPaneBlock = /\.kb-split-list-pane\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(splitListPaneBlock).toContain('scrollbar-width: thin;');
+      expect(splitListPaneBlock).toContain('scrollbar-color: var(--border-strong) var(--surface-well);');
+      expect(css).toContain('.list-rail__scroll');
+      expect(css).toMatch(/\.kb-split-list-pane::-webkit-scrollbar-track,\s*\.list-rail__scroll::-webkit-scrollbar-track\s*\{[^}]*background:\s*var\(--surface-well\);/s);
+      expect(css).toMatch(/\.kb-split-list-pane::-webkit-scrollbar-thumb,\s*\.list-rail__scroll::-webkit-scrollbar-thumb\s*\{[^}]*background:\s*var\(--border-strong\);/s);
+
+      const tabletSplitBlocks = css.match(/@media\s*\(max-width:\s*1279px\)\s*\{[\s\S]*?\n\}/g) ?? [];
+      expect(tabletSplitBlocks.join('\n')).toMatch(/\.kb-split-layout\s*\{[^}]*display:\s*block;/s);
+      expect(tabletSplitBlocks.join('\n')).toMatch(/\.kb-split-list-pane\s*\{[^}]*width:\s*100%;/s);
+
+      const sliderBlock = /\.issue-rail-width-slider\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(sliderBlock).toContain('accent-color: var(--border-strong);');
+      expect(sliderBlock).not.toContain('var(--accent-primary)');
+      expect(css).toMatch(/\.issue-rail-width-slider::-webkit-slider-runnable-track\s*\{[^}]*background:\s*var\(--surface-well\);/s);
+      expect(css).toMatch(/\.issue-rail-width-slider::-webkit-slider-thumb\s*\{[^}]*background:\s*var\(--border-strong\);/s);
+      expect(css).toMatch(/\.issue-rail-width-slider::-moz-range-track\s*\{[^}]*background:\s*var\(--surface-well\);/s);
+      expect(css).toMatch(/\.issue-rail-width-slider::-moz-range-thumb\s*\{[^}]*background:\s*var\(--border-strong\);/s);
     });
   });
 });

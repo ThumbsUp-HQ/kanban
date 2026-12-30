@@ -1,0 +1,401 @@
+diff --git a/kanban/web/src/features/drawer/IssueSurface.css b/kanban/web/src/features/drawer/IssueSurface.css
+index 0b7430e2f..9a9a5bed9 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.css
++++ b/kanban/web/src/features/drawer/IssueSurface.css
+@@ -340,6 +340,52 @@
+   }
+ }
+ 
++.surface__body,
++.surface__main,
++.surface__rail {
++  scrollbar-width: thin;
++  scrollbar-color: var(--border-strong) transparent;
++}
++
++.surface__body::-webkit-scrollbar,
++.surface__main::-webkit-scrollbar,
++.surface__rail::-webkit-scrollbar {
++  width: 8px;
++  height: 8px;
++}
++
++.surface__body::-webkit-scrollbar-track,
++.surface__main::-webkit-scrollbar-track,
++.surface__rail::-webkit-scrollbar-track {
++  background: var(--surface-well);
++}
++
++.surface__body::-webkit-scrollbar-thumb,
++.surface__main::-webkit-scrollbar-thumb,
++.surface__rail::-webkit-scrollbar-thumb {
++  background: var(--border-strong);
++  border-radius: var(--radius-full, 9999px);
++}
++
++@media (max-width: 1279px), (max-height: 540px) {
++  .surface--split {
++    position: fixed;
++    top: var(--topbar-h, 52px);
++    left: 0;
++    right: 0;
++    bottom: 0;
++    width: 100vw;
++    max-width: 100%;
++    height: calc(100dvh - var(--topbar-h, 52px));
++    min-height: calc(100dvh - var(--topbar-h, 52px));
++    z-index: 100;
++    border-left: none;
++    border-top: none;
++    box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.2);
++    padding-bottom: max(env(safe-area-inset-bottom, 0px), env(keyboard-inset-height, 0px), var(--keyboard-inset-height, 0px));
++  }
++}
++
+ /* ==========================================================================
+    3-Pane Split View Docked Surface (KANBA-174)
+    ========================================================================== */
+@@ -372,7 +418,7 @@
+   word-break: normal;
+ }
+ 
+-@container issue-surface (max-width: 600px) {
++@container issue-surface (max-width: 679px) {
+   .surface--split .surface__body {
+     grid-template-columns: minmax(0, 1fr);
+   }
+@@ -385,9 +431,33 @@
+     border-top: 1px solid var(--border-subtle, #333842);
+     padding: var(--space-4, 16px);
+   }
++  .split-body-grid {
++    grid-template-columns: minmax(0, 1fr);
++    height: auto;
++    min-height: 100%;
++  }
++  .split-main-col {
++    min-width: 0;
++    overflow-y: visible;
++  }
++  .split-right-column {
++    width: 100%;
++    min-width: 0;
++    max-width: 100%;
++    box-sizing: border-box;
++    border-left: none;
++    border-top: 1px solid var(--border-subtle, #333842);
++    overflow-y: visible;
++  }
++}
++
++@media (min-width: 768px) and (max-width: 1279px) {
++  .surface--split .split-main-col {
++    min-width: 360px;
++  }
+ }
+ 
+-@media (max-width: 1024px) {
++@media (max-width: 1279px) {
+   .surface--split .surface__body {
+     grid-template-columns: minmax(0, 1fr);
+   }
+@@ -1043,23 +1113,50 @@
+ .surface__body--split {
+   display: block;
+   overflow-y: auto;
++  scrollbar-width: thin;
++  scrollbar-color: var(--border-strong) var(--surface-well);
+   flex: 1 1 auto;
+ }
+ 
++.surface__body--split::-webkit-scrollbar {
++  width: 8px;
++  height: 8px;
++}
++
++.surface__body--split::-webkit-scrollbar-track {
++  background: var(--surface-well);
++}
++
++.surface__body--split::-webkit-scrollbar-thumb {
++  background: var(--border-strong);
++  border-radius: var(--radius-full, 9999px);
++}
++
+ .split-body-grid {
+   display: grid;
+   grid-template-columns: minmax(0, 1fr) 280px;
+   height: 100%;
+ }
+ 
+-@media (max-width: 900px) {
++@media (max-width: 1279px) {
+   .split-body-grid {
+-    grid-template-columns: 1fr;
++    grid-template-columns: minmax(0, 1fr);
+     height: auto;
+     min-height: 100%;
+   }
+ 
+   .split-main-col {
++    min-width: 0;
++    overflow-y: visible;
++  }
++
++  .split-right-column {
++    width: 100%;
++    min-width: 0;
++    max-width: 100%;
++    box-sizing: border-box;
++    border-left: none;
++    border-top: 1px solid var(--border-subtle, #333842);
+     overflow-y: visible;
+   }
+ }
+@@ -1106,6 +1203,7 @@
+ 
+ .split-main-col {
+   padding: var(--space-4, 16px);
++  min-width: 0;
+   overflow-y: auto;
+ }
+ 
+diff --git a/kanban/web/src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx b/kanban/web/src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx
+index 4384fbb0c..813f60589 100644
+--- a/kanban/web/src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx
++++ b/kanban/web/src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx
+@@ -1,4 +1,6 @@
+ import { describe, it, expect, vi, beforeEach } from 'vitest';
++import { readFileSync } from 'node:fs';
++import { resolve } from 'node:path';
+ import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+ import React from 'react';
+ import { MemoryRouter } from 'react-router';
+@@ -856,4 +858,34 @@ describe('IssueSurface split mode (KAN-52 Problem 3)', () => {
+     fireEvent.mouseDown(document.body);
+     expect(screen.queryByTestId('share-export-menu')).toBeNull();
+   });
++
++  it('KAN-946: collapses split-pane Metadata Rail below body across 768px-1279px and enforces 360px floor while preserving KAN-932 mobile rules', () => {
++    const css = readFileSync(resolve(__dirname, 'IssueSurface.css'), 'utf-8');
++
++    expect(css).toContain('@container issue-surface (max-width: 679px)');
++    expect(css).toContain('@media (max-width: 1279px), (max-height: 540px)');
++    expect(css).toContain('@media (min-width: 768px) and (max-width: 1279px)');
++
++    const overlayBlock =
++      /@media\s*\(max-width:\s*1279px\),\s*\(max-height:\s*540px\)\s*\{[\s\S]*?\n\}/s.exec(css)?.[0] ?? '';
++    expect(overlayBlock).toContain('position: fixed;');
++    expect(overlayBlock).toContain('width: 100vw;');
++
++    const tabletSplitBlock =
++      /@media\s*\(min-width:\s*768px\)\s*and\s*\(max-width:\s*1279px\)\s*\{[\s\S]*?\n\}/s.exec(css)?.[0] ?? '';
++    expect(tabletSplitBlock).toContain('min-width: 360px;');
++
++    const collapseBlocks = css.match(/@media\s*\(max-width:\s*1279px\)\s*\{[\s\S]*?\n\}/g) ?? [];
++    const combinedCollapse = collapseBlocks.join('\n');
++    expect(combinedCollapse).toMatch(/\.surface--split\s+\.surface__body\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
++    expect(combinedCollapse).toMatch(/\.split-body-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
++    expect(combinedCollapse).toMatch(/\.split-right-column\s*\{[^}]*border-left:\s*none;[^}]*border-top:\s*1px solid/s);
++    expect(css).not.toContain('@media (max-width: 900px)');
++    expect(css).toMatch(/\.surface__body--split\s*\{[^}]*scrollbar-color:\s*var\(--border-strong\)\s+var\(--surface-well\);/s);
++    expect(css).toMatch(/\.surface__body,\s*\.surface__main,\s*\.surface__rail\s*\{[^}]*scrollbar-width:\s*thin;/s);
++    expect(css).toMatch(/\.split-main-col\s*\{[^}]*min-width:\s*0;/s);
++
++    // KAN-932 mobile rules preserved
++    expect(css).toMatch(/@media\s*\(max-width:\s*767px\),\s*\(max-height:\s*540px\)/);
++  });
+ });
+diff --git a/kanban/web/src/features/views/listTable.css b/kanban/web/src/features/views/listTable.css
+index f7836f1ee..bb2c914ea 100644
+--- a/kanban/web/src/features/views/listTable.css
++++ b/kanban/web/src/features/views/listTable.css
+@@ -861,7 +861,7 @@
+    3-Pane Split View & Compact List Topbar (KANBA-174)
+    ========================================================================== */
+ 
+-@media (min-width: 768px) {
++@media (min-width: 1280px) {
+   .kb-main-canvas:has(.kb-split-layout[data-split-open="true"]) {
+     height: 100%;
+     max-height: 100%;
+@@ -912,12 +912,37 @@
+   max-width: min(65vw, calc(100% - 428px));
+   overflow-y: auto;
+   overflow-x: hidden;
++  scrollbar-width: thin;
++  scrollbar-color: var(--border-strong) var(--surface-well);
+   box-sizing: border-box;
+   padding: 0 var(--space-3, 12px) var(--space-4, 16px) 0;
+   container-type: inline-size;
+   container-name: split-list;
+ }
+ 
++.kb-split-list-pane,
++.list-rail__scroll {
++  scrollbar-width: thin;
++  scrollbar-color: var(--border-strong) var(--surface-well);
++}
++
++.kb-split-list-pane::-webkit-scrollbar,
++.list-rail__scroll::-webkit-scrollbar {
++  width: 8px;
++  height: 8px;
++}
++
++.kb-split-list-pane::-webkit-scrollbar-track,
++.list-rail__scroll::-webkit-scrollbar-track {
++  background: var(--surface-well);
++}
++
++.kb-split-list-pane::-webkit-scrollbar-thumb,
++.list-rail__scroll::-webkit-scrollbar-thumb {
++  background: var(--border-strong);
++  border-radius: var(--radius-full, 9999px);
++}
++
+ .kb-split-layout[data-split-open="false"] .kb-split-list-pane {
+   flex: 1 1 auto;
+   width: 100%;
+@@ -983,11 +1008,12 @@
+   border-radius: var(--radius-xs);
+ }
+ 
+-@media (max-width: 767px) {
++@media (max-width: 1279px) {
+   .kb-split-layout {
+     display: block;
+     width: 100%;
+     height: 100%;
++    min-width: 0;
+     overflow: hidden;
+   }
+ 
+@@ -1195,7 +1221,7 @@
+   }
+ }
+ 
+-@media (max-width: 1024px) {
++@media (max-width: 1279px) {
+   .kb-split-list-pane .list-row-right .label-pill,
+   .kb-split-list-pane .list-row-right .cycle-pill,
+   .kb-split-list-pane .list-row-right .module-pill {
+@@ -1237,21 +1263,71 @@
+ }
+ 
+ .issue-rail-width-slider {
++  -webkit-appearance: none;
++  appearance: none;
+   width: 100%;
+   min-width: 0;
+-  height: 20px;
++  height: 16px;
+   margin: 0;
+-  accent-color: var(--accent-primary);
++  background: transparent;
++  accent-color: var(--border-strong);
+   cursor: ew-resize;
+ }
+ 
++.issue-rail-width-slider::-webkit-slider-runnable-track {
++  width: 100%;
++  height: 4px;
++  background: var(--surface-well);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-full, 9999px);
++}
++
++.issue-rail-width-slider::-webkit-slider-thumb {
++  -webkit-appearance: none;
++  appearance: none;
++  width: 12px;
++  height: 12px;
++  margin-top: -5px;
++  border-radius: var(--radius-full, 9999px);
++  background: var(--border-strong);
++  border: 1px solid var(--bg-surface);
++  transition: background-color 120ms ease;
++}
++
++.issue-rail-width-slider:hover::-webkit-slider-thumb,
++.issue-rail-width-slider:focus-visible::-webkit-slider-thumb {
++  background: var(--fg-muted);
++}
++
++.issue-rail-width-slider::-moz-range-track {
++  width: 100%;
++  height: 4px;
++  background: var(--surface-well);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-full, 9999px);
++}
++
++.issue-rail-width-slider::-moz-range-thumb {
++  width: 12px;
++  height: 12px;
++  border-radius: var(--radius-full, 9999px);
++  background: var(--border-strong);
++  border: 1px solid var(--bg-surface);
++  transition: background-color 120ms ease;
++}
++
++.issue-rail-width-slider:hover::-moz-range-thumb,
++.issue-rail-width-slider:focus-visible::-moz-range-thumb {
++  background: var(--fg-muted);
++}
++
+ .issue-rail-width-slider:focus-visible {
+   outline: var(--focus-ring-w) solid var(--focus-ring);
+   outline-offset: 2px;
+   border-radius: var(--radius-xs);
+ }
+ 
+-@media (max-width: 1023px), (max-height: 540px) {
++@media (max-width: 1279px), (max-height: 540px) {
+   .kb-split-resizer,
+   .issue-rail-width-control {
+     display: none;
+diff --git a/kanban/web/src/features/views/viewRegistry.test.tsx b/kanban/web/src/features/views/viewRegistry.test.tsx
+index 0807706dc..76a30753a 100644
+--- a/kanban/web/src/features/views/viewRegistry.test.tsx
++++ b/kanban/web/src/features/views/viewRegistry.test.tsx
+@@ -1,4 +1,6 @@
+ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
++import { readFileSync } from 'node:fs';
++import { resolve } from 'node:path';
+ import { render, screen, fireEvent, within, waitFor, act } from '@testing-library/react';
+ import { QueryClient } from '@tanstack/react-query';
+ import React from 'react';
+@@ -3510,4 +3512,32 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+       unmount();
+     });
+   });
++
++  describe('KAN-946: Tablet 1024x768 Split-Pane Breakpoint & Neutral Scrollbar Styling', () => {
++    it('enforces 1279px/1280px lockstep split breakpoints, neutral scrollbar tokens, and neutral width slider styling in listTable.css', () => {
++      const css = readFileSync(resolve(__dirname, 'listTable.css'), 'utf-8');
++
++      expect(css).toMatch(/@media\s*\(min-width:\s*1280px\)\s*\{[\s\S]*?\.kb-main-canvas:has\(\.kb-split-layout\[data-split-open="true"\]\)/s);
++      expect(css).toMatch(/@media\s*\(max-width:\s*1279px\),\s*\(max-height:\s*540px\)\s*\{[^}]*\.kb-split-resizer,\s*\.issue-rail-width-control\s*\{\s*display:\s*none;/s);
++
++      const splitListPaneBlock = /\.kb-split-list-pane\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(splitListPaneBlock).toContain('scrollbar-width: thin;');
++      expect(splitListPaneBlock).toContain('scrollbar-color: var(--border-strong) var(--surface-well);');
++      expect(css).toContain('.list-rail__scroll');
++      expect(css).toMatch(/\.kb-split-list-pane::-webkit-scrollbar-track,\s*\.list-rail__scroll::-webkit-scrollbar-track\s*\{[^}]*background:\s*var\(--surface-well\);/s);
++      expect(css).toMatch(/\.kb-split-list-pane::-webkit-scrollbar-thumb,\s*\.list-rail__scroll::-webkit-scrollbar-thumb\s*\{[^}]*background:\s*var\(--border-strong\);/s);
++
++      const tabletSplitBlocks = css.match(/@media\s*\(max-width:\s*1279px\)\s*\{[\s\S]*?\n\}/g) ?? [];
++      expect(tabletSplitBlocks.join('\n')).toMatch(/\.kb-split-layout\s*\{[^}]*display:\s*block;/s);
++      expect(tabletSplitBlocks.join('\n')).toMatch(/\.kb-split-list-pane\s*\{[^}]*width:\s*100%;/s);
++
++      const sliderBlock = /\.issue-rail-width-slider\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(sliderBlock).toContain('accent-color: var(--border-strong);');
++      expect(sliderBlock).not.toContain('var(--accent-primary)');
++      expect(css).toMatch(/\.issue-rail-width-slider::-webkit-slider-runnable-track\s*\{[^}]*background:\s*var\(--surface-well\);/s);
++      expect(css).toMatch(/\.issue-rail-width-slider::-webkit-slider-thumb\s*\{[^}]*background:\s*var\(--border-strong\);/s);
++      expect(css).toMatch(/\.issue-rail-width-slider::-moz-range-track\s*\{[^}]*background:\s*var\(--surface-well\);/s);
++      expect(css).toMatch(/\.issue-rail-width-slider::-moz-range-thumb\s*\{[^}]*background:\s*var\(--border-strong\);/s);
++    });
++  });
+ });
