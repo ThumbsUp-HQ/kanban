@@ -10,11 +10,11 @@ export interface CreatedByRowProps {
   onOverrideCreator: (payload: { created_by: string; reason: string }) => Promise<void>;
 }
 
-function normalizeHandle(raw: string): string {
-  return raw.trim().replace(/^@+/, '');
+export function normalizeHandle(handle: string): string {
+  return handle.trim().replace(/^@+/, '');
 }
 
-function isAgentPrincipal(p?: CreatorSummary | string | null): boolean {
+export function isAgentPrincipal(p?: CreatorSummary | string | null): boolean {
   if (!p || typeof p === 'string') return false;
   const candidate = p as CreatorSummary & { type?: string; is_agent?: boolean };
   return candidate.type === 'AGENT' || candidate.is_agent === true;

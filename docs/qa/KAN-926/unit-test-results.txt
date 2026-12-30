@@ -1,123 +1,29 @@
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan926-d1080f08/kanban/web
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan926-fix-20f1f511/kanban/web
       Coverage enabled with v8
 
-stderr | src/features/drawer-rail/AssigneesRow.test.tsx > AssigneesRow > fetches suggestions with debounce, adds assignee via click and keyboard Enter
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/AssigneesRow.test.tsx > AssigneesRow > allows adding free-text external assignee
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
- ✓ src/features/drawer-rail/CreatedByRow.test.tsx (9 tests) 622ms
+ ✓ src/features/drawer-rail/CreatedByRow.test.tsx (9 tests) 594ms
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
- ✓ src/features/board/BoardCard.test.tsx (23 tests) 853ms
- ✓ src/features/drawer-rail/AssigneesRow.test.tsx (17 tests) 2551ms
-   ✓ AssigneesRow (17)
-     ✓ fetches suggestions with debounce, adds assignee via click and keyboard Enter 356ms
-     ✓ handles fetchSuggestions network rejection and hides free-text when exact match exists 322ms
-     ✓ KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting 444ms
+ ✓ src/features/board/BoardCard.test.tsx (24 tests) 879ms
+ ✓ src/features/drawer-rail/AssigneesRow.test.tsx (18 tests) 2514ms
+   ✓ AssigneesRow (18)
+     ✓ fetches suggestions with debounce, adds assignee via click and keyboard Enter 505ms
+     ✓ KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting 372ms
 
  Test Files  3 passed (3)
-      Tests  49 passed (49)
-   Start at  18:57:43
-   Duration  4.10s (tests 53%, environment 31%, import 9%, transform 4%, worker 2%)
+      Tests  51 passed (51)
+   Start at  21:40:35
+   Duration  4.03s (tests 53%, environment 35%, import 9%, worker 2%, transform 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|---------------------------------------------------------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s                                                   
 -------------------|---------|----------|---------|---------|---------------------------------------------------------------------
-All files          |     100 |    95.33 |     100 |     100 |                                                                     
- board             |     100 |    93.56 |     100 |     100 |                                                                     
-  BoardCard.tsx    |     100 |    93.56 |     100 |     100 | 191,194,270-280,305,393-395,398,430,445,459-467,658,665,693,702-704 
- drawer-rail       |     100 |    98.03 |     100 |     100 |                                                                     
-  AssigneesRow.tsx |     100 |    98.16 |     100 |     100 | 104,205                                                             
+All files          |     100 |    95.48 |     100 |     100 |                                                                     
+ board             |     100 |    93.76 |     100 |     100 |                                                                     
+  BoardCard.tsx    |     100 |    93.76 |     100 |     100 | 232,235,311-321,346,434-436,439,471,486,500-508,700,707,735,744-746 
+ drawer-rail       |     100 |    98.09 |     100 |     100 |                                                                     
+  AssigneesRow.tsx |     100 |    98.26 |     100 |     100 | 109,215                                                             
   CreatedByRow.tsx |     100 |    97.89 |     100 |     100 | 108,137                                                             
 -------------------|---------|----------|---------|---------|---------------------------------------------------------------------

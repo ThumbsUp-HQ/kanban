@@ -1,5 +1,5 @@
 diff --git a/kanban/web/src/features/board/BoardCard.test.tsx b/kanban/web/src/features/board/BoardCard.test.tsx
-index 0d72ecad8..7d59fd643 100644
+index 0d72ecad8..45ad23c06 100644
 --- a/kanban/web/src/features/board/BoardCard.test.tsx
 +++ b/kanban/web/src/features/board/BoardCard.test.tsx
 @@ -5,7 +5,7 @@ import {
@@ -11,7 +11,7 @@ index 0d72ecad8..7d59fd643 100644
  
  function fireAnimationEnd(el: Element, animationName: string, eventType: 'animationend' | 'webkitAnimationEnd' = 'animationend'): void {
    const ev = Object.assign(new Event(eventType, { bubbles: true }), {
-@@ -798,4 +798,170 @@ describe('BoardCard Component', () => {
+@@ -798,4 +798,203 @@ describe('BoardCard Component', () => {
        expect(card.className).not.toContain('board-card--flipping-forward');
      });
    });
@@ -180,20 +180,117 @@ index 0d72ecad8..7d59fd643 100644
 +      expect(screen.getByTestId('board-card-live-pill-KAN-BARE').textContent).toBe('Updated');
 +      fireEvent.click(screen.getByTestId('board-card-state-btn-KAN-BARE'));
 +    });
++
++    it('renders monochrome currentColor SVG priority icons without OS emoji color bleed (KAN-928)', () => {
++      const levels: { slug: string; label: string }[] = [
++        { slug: 'urgent', label: 'Urgent' },
++        { slug: 'high', label: 'High' },
++        { slug: 'medium', label: 'Medium' },
++        { slug: 'low', label: 'Low' },
++      ];
++
++      for (const lvl of levels) {
++        const { unmount } = render(
++          <BoardCard
++            issue={{
++              ...baseIssue,
++              key: `KAN-P-${lvl.slug}`,
++              priority: { id: `p-${lvl.slug}`, label: lvl.label, slug: lvl.slug },
++            }}
++            stateGroup="started"
++          />,
++        );
++
++        const icon = screen.getByTestId(`priority-KAN-P-${lvl.slug}`);
++        expect(icon.getAttribute('data-priority-icon')).toBe(lvl.slug);
++        const svg = icon.querySelector('svg');
++        expect(svg).not.toBeNull();
++        expect(svg?.getAttribute('stroke')).toBe('currentColor');
++        expect(icon.textContent).toBe('');
++        const pill = screen.getByTestId(`priority-pill-KAN-P-${lvl.slug}`);
++        expect(pill.classList.contains(`board-card-priority-pill--${lvl.slug}`)).toBe(true);
++        expect(pill.getAttribute('title')).toBe(`Priority: ${lvl.label}`);
++        unmount();
++      }
++    });
 +  });
  });
 diff --git a/kanban/web/src/features/board/BoardCard.tsx b/kanban/web/src/features/board/BoardCard.tsx
-index 82de0c3ea..8a8502fc7 100644
+index 82de0c3ea..fa1f54c62 100644
 --- a/kanban/web/src/features/board/BoardCard.tsx
 +++ b/kanban/web/src/features/board/BoardCard.tsx
-@@ -89,12 +89,27 @@ function getPriorityEmojiKind(priority: BoardPriority | null | undefined): Emoji
-   return 'priorityMedium';
+@@ -5,7 +5,6 @@ import {
+ } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
+ import { EmojiHint } from '../../components/emoji/EmojiHint.tsx';
+ import { UserAvatar } from '../../components/user/UserAvatar.tsx';
+-import type { EmojiKey } from '../../components/emoji/emojiRegistry.ts';
+ import { GateStatusPill } from '../gates/GateStatusPill.tsx';
+ import { setOpenerElement } from '../drawer/IssueKeyLink.tsx';
+ import { QuickFieldPopover } from '../views/QuickFieldPopover.tsx';
+@@ -80,21 +79,78 @@ function checkIsOverdue(rawDate: string): boolean {
+   return time < Date.now();
  }
  
-+function normalizeHandle(raw: string): string {
-+  return raw.trim().replace(/^@+/, '');
+-function getPriorityEmojiKind(priority: BoardPriority | null | undefined): EmojiKey | null {
++type PriorityLevel = 'urgent' | 'high' | 'medium' | 'low';
++
++function getPriorityLevel(priority: BoardPriority | null | undefined): PriorityLevel | null {
+   if (!priority) return null;
+   const slug = (priority.slug || priority.label).toLowerCase();
+-  if (slug.includes('urgent')) return 'priorityUrgent';
+-  if (slug.includes('high')) return 'priorityHigh';
+-  if (slug.includes('low')) return 'priorityLow';
+-  return 'priorityMedium';
++  if (slug.includes('urgent')) return 'urgent';
++  if (slug.includes('high')) return 'high';
++  if (slug.includes('low')) return 'low';
++  return 'medium';
 +}
 +
++function PriorityIcon({ level, label, testId }: { level: PriorityLevel; label: string; testId: string }): JSX.Element {
++  return (
++    <span
++      className="board-card-priority-icon"
++      role="img"
++      aria-label={label}
++      data-testid={testId}
++      data-priority-icon={level}
++    >
++      <svg
++        width="12"
++        height="12"
++        viewBox="0 0 12 12"
++        fill="none"
++        stroke="currentColor"
++        strokeWidth="1.6"
++        strokeLinecap="round"
++        strokeLinejoin="round"
++        aria-hidden="true"
++      >
++        {level === 'urgent' && (
++          <>
++            <path d="M6 1.5L10.5 9.75H1.5L6 1.5Z" />
++            <path d="M6 4.75V7" />
++            <circle cx="6" cy="8.4" r="0.35" fill="currentColor" stroke="none" />
++          </>
++        )}
++        {level === 'high' && (
++          <>
++            <path d="M3 6.25L6 3.25L9 6.25" />
++            <path d="M3 9.5L6 6.5L9 9.5" />
++          </>
++        )}
++        {level === 'medium' && <path d="M2.5 6H9.5" />}
++        {level === 'low' && <path d="M3 4.5L6 7.5L9 4.5" />}
++      </svg>
++    </span>
++  );
++}
++
++export function normalizeHandle(handle: string): string {
++  return handle.trim().replace(/^@+/, '');
+ }
+ 
  function getAssigneeLabel(a: BoardAssignee): string {
 -  return a.name ?? a.handle ?? 'Agent';
 +  const display = a.display_name?.trim();
@@ -216,7 +313,34 @@ index 82de0c3ea..8a8502fc7 100644
  }
  
  /**
-@@ -560,11 +575,19 @@ export function BoardCard({
+@@ -365,7 +421,7 @@ export function BoardCard({
+     }
+   };
+ 
+-  const priorityKind = getPriorityEmojiKind(issue.priority);
++  const priorityLevel = getPriorityLevel(issue.priority);
+ 
+   // Overdue style suppressed when completed or cancelled (S7.2 8e)
+   const isOverdue = Boolean(issue.due_date && checkIsOverdue(issue.due_date));
+@@ -542,13 +598,14 @@ export function BoardCard({
+       </a>
+ 
+       <div className="board-card-meta">
+-        {priorityKind && (
++        {priorityLevel && (
+           <span
+             className={`board-card-chip board-card-priority-pill board-card-priority-pill--${(issue.priority?.slug ?? 'none').toLowerCase()}`}
+             data-testid={`priority-pill-${issue.key}`}
++            title={`Priority: ${issue.priority?.label ?? priorityLevel}`}
+           >
+-            <EmojiHint
+-              kind={priorityKind}
++            <PriorityIcon
++              level={priorityLevel}
+               label={issue.priority?.label ?? 'Priority'}
+               testId={`priority-${issue.key}`}
+             />
+@@ -560,11 +617,19 @@ export function BoardCard({
  
          {issue.assignees?.map((a, idx) => {
            const chipKey = a.id || String(idx);
@@ -239,7 +363,7 @@ index 82de0c3ea..8a8502fc7 100644
                  <span>{agentName}</span>
                </span>
              );
-@@ -581,16 +604,17 @@ export function BoardCard({
+@@ -581,16 +646,17 @@ export function BoardCard({
                </span>
              );
            }
@@ -260,9 +384,16 @@ index 82de0c3ea..8a8502fc7 100644
            );
          })}
 diff --git a/kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx b/kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx
-index 1ec868edd..f513c2b6d 100644
+index 1ec868edd..bcd40cf79 100644
 --- a/kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx
 +++ b/kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx
+@@ -1,5 +1,5 @@
+ import { describe, expect, it, vi } from 'vitest';
+-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
++import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+ import { AssigneesRow } from './AssigneesRow';
+ import type { AssigneeItem, AssigneeSuggestionItem } from './railApi';
+ import type { IssueDetail } from '../drawer/slots';
 @@ -45,7 +45,9 @@ describe('AssigneesRow', () => {
      expect(mayaPill.textContent).toContain('@maya');
  
@@ -274,7 +405,47 @@ index 1ec868edd..f513c2b6d 100644
  
      const externalPill = screen.getByTestId('assignee-freetext-vendor-contact@example.com');
      expect(externalPill.className).toContain('assignee-pill--external');
-@@ -243,6 +245,7 @@ describe('AssigneesRow', () => {
+@@ -106,14 +108,22 @@ describe('AssigneesRow', () => {
+ 
+     // Keyboard trigger with Enter
+     fireEvent.keyDown(suggestionBtn, { key: 'Enter' });
+-    expect(onAddAssignee).toHaveBeenCalledWith({ principal: 'alex' });
++    await waitFor(() => {
++      expect(onAddAssignee).toHaveBeenCalledWith({ principal: 'alex' });
++      expect(input.getAttribute('aria-expanded')).toBe('false');
++    });
+ 
+-    // Keyboard trigger with Space
+-    fireEvent.keyDown(suggestionBtn, { key: ' ' });
+-    expect(onAddAssignee).toHaveBeenCalledWith({ principal: 'alex' });
++    // Reopen and verify non-activating key and Space key
++    fireEvent.focus(input);
++    fireEvent.change(input, { target: { value: 'ale' } });
++    const reopenedBtn = await screen.findByRole('button', { name: /@alex/i }, { timeout: 3000 });
++    fireEvent.keyDown(reopenedBtn, { key: 'ArrowDown' });
++    expect(onAddAssignee).toHaveBeenCalledTimes(1);
+ 
+-    // Keyboard trigger with other key (does nothing)
+-    fireEvent.keyDown(suggestionBtn, { key: 'ArrowDown' });
++    fireEvent.keyDown(reopenedBtn, { key: ' ' });
++    await waitFor(() => {
++      expect(onAddAssignee).toHaveBeenCalledTimes(2);
++    });
+   });
+ 
+   it('allows adding free-text external assignee', async () => {
+@@ -141,7 +151,9 @@ describe('AssigneesRow', () => {
+     );
+     fireEvent.click(addFreeTextBtn);
+ 
+-    expect(onAddAssignee).toHaveBeenCalledWith({ free_text: 'contractor@corp.com' });
++    await waitFor(() => {
++      expect(onAddAssignee).toHaveBeenCalledWith({ free_text: 'contractor@corp.com' });
++    });
+   });
+ 
+   it('triggers onRemoveAssignee for principal and free-text', () => {
+@@ -243,6 +255,7 @@ describe('AssigneesRow', () => {
      fireEvent.change(input, { target: { value: '' } });
  
      fireEvent.mouseDown(document.body);
@@ -282,7 +453,7 @@ index 1ec868edd..f513c2b6d 100644
      expect(screen.queryByRole('list')).toBeNull();
    });
  
-@@ -445,4 +448,192 @@ describe('AssigneesRow', () => {
+@@ -445,4 +458,284 @@ describe('AssigneesRow', () => {
      fireEvent.change(input, { target: { value: 'second' } });
      unmount();
    });
@@ -474,27 +645,124 @@ index 1ec868edd..f513c2b6d 100644
 +      expect(onAddAssignee).toHaveBeenCalledWith({ principal: 'u-nohandle' });
 +    });
 +  });
++
++  it('KAN-932 renders email-as-handle principals compactly without leading @ and preserves full email tooltip', async () => {
++    const emailIssue: IssueDetail = {
++      ...baseIssue,
++      assignees: [
++        {
++          id: 'asg-email-named',
++          kind: 'principal',
++          principal: {
++            id: 'u-adam',
++            handle: 'adamoutler@gmail.com',
++            display_name: 'Adam Outler',
++            type: 'USER',
++          },
++        },
++        {
++          id: 'asg-email-bare',
++          kind: 'principal',
++          principal: {
++            id: 'u-bare',
++            handle: '@ops.engineer@example.org',
++            display_name: 'ops.engineer@example.org',
++            type: 'USER',
++          },
++        },
++        {
++          id: 'asg-email-empty-name',
++          kind: 'principal',
++          principal: {
++            id: 'u-noname',
++            handle: 'noname@example.org',
++            display_name: '   ',
++            type: 'USER',
++          },
++        },
++        {
++          id: 'asg-ext-long',
++          kind: 'free_text',
++          free_text: 'external-contractor-long-address@example.com',
++        },
++      ],
++    };
++
++    const { container } = render(
++      <AssigneesRow
++        issue={emailIssue}
++        projectKey="KAN"
++        canEdit={true}
++        onAddAssignee={vi.fn()}
++        onRemoveAssignee={vi.fn()}
++        fetchSuggestions={vi.fn().mockResolvedValue([
++          {
++            id: 'u-adam-sugg',
++            handle: 'adamoutler@gmail.com',
++            display_name: 'Adam Outler',
++            type: 'USER',
++          },
++        ])}
++      />,
++    );
++
++    const adamPill = screen.getByTestId('assignee-principal-adamoutler@gmail.com');
++    expect(adamPill.querySelector('.assignee-pill__text')?.textContent).toBe('Adam Outler');
++    expect(adamPill.getAttribute('title')).toBe('Adam Outler (adamoutler@gmail.com)');
++    expect(screen.getByRole('button', { name: 'Remove adamoutler@gmail.com' })).toBeDefined();
++
++    const barePill = screen.getByTestId('assignee-principal-ops.engineer@example.org');
++    expect(barePill.querySelector('.assignee-pill__text')?.textContent).toBe('ops.engineer@example.org');
++    expect(barePill.getAttribute('title')).toBe('ops.engineer@example.org');
++    expect(screen.getByRole('button', { name: 'Remove ops.engineer@example.org' })).toBeDefined();
++
++    const noNamePill = screen.getByTestId('assignee-principal-noname@example.org');
++    expect(noNamePill.querySelector('.assignee-pill__text')?.textContent).toBe('noname@example.org');
++    expect(noNamePill.getAttribute('title')).toBe('noname@example.org');
++
++    const extText = screen
++      .getByTestId('assignee-freetext-external-contractor-long-address@example.com')
++      .querySelector('.assignee-pill__text');
++    expect(extText?.getAttribute('title')).toBe('external-contractor-long-address@example.com');
++
++    expect(container.textContent).not.toContain('@adamoutler@gmail.com');
++    expect(container.textContent).not.toContain('@ops.engineer@example.org');
++
++    const input = screen.getByRole('combobox');
++    fireEvent.focus(input);
++    fireEvent.change(input, { target: { value: 'adam' } });
++
++    const menu = await screen.findByRole('list');
++    const suggestion = await within(menu).findByRole('button', { name: /adamoutler@gmail\.com/i });
++    expect(suggestion.textContent).not.toContain('@adamoutler@gmail.com');
++    expect(suggestion.getAttribute('title')).toBe('Adam Outler (adamoutler@gmail.com)');
++  });
  });
 diff --git a/kanban/web/src/features/drawer-rail/AssigneesRow.tsx b/kanban/web/src/features/drawer-rail/AssigneesRow.tsx
-index a6467cc77..845acaf39 100644
+index a6467cc77..9306ab81a 100644
 --- a/kanban/web/src/features/drawer-rail/AssigneesRow.tsx
 +++ b/kanban/web/src/features/drawer-rail/AssigneesRow.tsx
-@@ -24,6 +24,14 @@ const MAX_FREE_TEXT_ASSIGNEES = 10;
+@@ -24,6 +24,19 @@ const MAX_FREE_TEXT_ASSIGNEES = 10;
  const FREE_TEXT_TOOLTIP =
    'External free-text label - grants zero access and sends zero notifications';
  
-+function normalizeHandle(raw: string): string {
-+  return raw.trim().replace(/^@+/, '');
++export function normalizeHandle(handle: string): string {
++  return handle.trim().replace(/^@+/, '');
 +}
 +
-+function isAgentPrincipal(p: { type?: string; is_agent?: boolean }): boolean {
++function formatHandleLabel(cleanHandle: string): string {
++  if (!cleanHandle) return '';
++  return cleanHandle.includes('@') ? cleanHandle : `@${cleanHandle}`;
++}
++
++export function isAgentPrincipal(p: { type?: string; is_agent?: boolean }): boolean {
 +  return p.type === 'AGENT' || p.is_agent === true;
 +}
 +
  export function AssigneesRow({
    issue,
    projectKey,
-@@ -45,14 +53,16 @@ export function AssigneesRow({
+@@ -45,14 +58,16 @@ export function AssigneesRow({
    const rawAssignees = issue.assignees ?? [];
    const assignees: AssigneeItem[] = rawAssignees.map((a, idx) => {
      if (typeof a === 'string') {
@@ -514,7 +782,7 @@ index a6467cc77..845acaf39 100644
              type: 'USER',
            },
          };
-@@ -118,7 +128,8 @@ export function AssigneesRow({
+@@ -118,7 +133,8 @@ export function AssigneesRow({
      }
      setErrorMessage(null);
      try {
@@ -524,7 +792,7 @@ index a6467cc77..845acaf39 100644
        setQuery('');
        setSuggestions([]);
        setIsOpen(false);
-@@ -148,9 +159,10 @@ export function AssigneesRow({
+@@ -148,9 +164,10 @@ export function AssigneesRow({
    };
  
    const trimmedQuery = query.trim();
@@ -538,20 +806,34 @@ index a6467cc77..845acaf39 100644
  
    return (
      <div className="prop-row" data-prop="assignees">
-@@ -184,30 +196,42 @@ export function AssigneesRow({
+@@ -169,7 +186,9 @@ export function AssigneesRow({
+                   content={FREE_TEXT_TOOLTIP}
+                   label="External assignee"
+                 />
+-                <span className="assignee-pill__text">{asg.free_text}</span>
++                <span className="assignee-pill__text" title={asg.free_text}>
++                  {asg.free_text}
++                </span>
+                 {canEdit ? (
+                   <button
+                     type="button"
+@@ -184,30 +203,45 @@ export function AssigneesRow({
              );
            }
  
 -          const isAgent = asg.principal.type === 'AGENT';
 +          const isAgent = isAgentPrincipal(asg.principal);
 +          const cleanHandle = normalizeHandle(asg.principal.handle);
-+          const formattedHandle = cleanHandle ? `@${cleanHandle}` : '';
++          const isEmailHandle = cleanHandle.includes('@');
++          const formattedHandle = formatHandleLabel(cleanHandle);
 +          const displayName = asg.principal.display_name.trim();
 +          const pillLabel = isAgent
 +            ? displayName || formattedHandle || 'Agent'
-+            : formattedHandle || displayName || 'user';
++            : isEmailHandle
++              ? displayName || formattedHandle
++              : formattedHandle || displayName || 'user';
 +          const pillTooltip =
-+            isAgent && displayName && formattedHandle && displayName !== formattedHandle
++            (isAgent || isEmailHandle) && displayName && formattedHandle && displayName !== formattedHandle
 +              ? `${displayName} (${formattedHandle})`
 +              : formattedHandle || displayName || undefined;
 +          const removeTarget = formattedHandle || pillLabel;
@@ -587,7 +869,7 @@ index a6467cc77..845acaf39 100644
                    onClick={() => void onRemoveAssignee(asg.id)}
                  >
                    ×
-@@ -246,37 +270,63 @@ export function AssigneesRow({
+@@ -246,37 +280,66 @@ export function AssigneesRow({
                    </li>
                  ) : null}
  
@@ -625,10 +907,13 @@ index a6467cc77..845acaf39 100644
 +                {suggestions.map((item) => {
 +                  const isItemAgent = isAgentPrincipal(item);
 +                  const cleanItemHandle = normalizeHandle(item.handle);
-+                  const formattedItemHandle = cleanItemHandle ? `@${cleanItemHandle}` : '';
++                  const formattedItemHandle = formatHandleLabel(cleanItemHandle);
 +                  const itemDisplayName = item.display_name.trim();
 +                  const itemTooltip =
-+                    isItemAgent && itemDisplayName && formattedItemHandle && itemDisplayName !== formattedItemHandle
++                    (isItemAgent || cleanItemHandle.includes('@')) &&
++                    itemDisplayName &&
++                    formattedItemHandle &&
++                    itemDisplayName !== formattedItemHandle
 +                      ? `${itemDisplayName} (${formattedItemHandle})`
 +                      : undefined;
 +                  return (
@@ -802,18 +1087,18 @@ index ab0485499..e87a65395 100644
 +  });
  });
 diff --git a/kanban/web/src/features/drawer-rail/CreatedByRow.tsx b/kanban/web/src/features/drawer-rail/CreatedByRow.tsx
-index 271506ff1..262608ad5 100644
+index 271506ff1..a8f4d6a2f 100644
 --- a/kanban/web/src/features/drawer-rail/CreatedByRow.tsx
 +++ b/kanban/web/src/features/drawer-rail/CreatedByRow.tsx
 @@ -10,15 +10,43 @@ export interface CreatedByRowProps {
    onOverrideCreator: (payload: { created_by: string; reason: string }) => Promise<void>;
  }
  
-+function normalizeHandle(raw: string): string {
-+  return raw.trim().replace(/^@+/, '');
++export function normalizeHandle(handle: string): string {
++  return handle.trim().replace(/^@+/, '');
 +}
 +
-+function isAgentPrincipal(p?: CreatorSummary | string | null): boolean {
++export function isAgentPrincipal(p?: CreatorSummary | string | null): boolean {
 +  if (!p || typeof p === 'string') return false;
 +  const candidate = p as CreatorSummary & { type?: string; is_agent?: boolean };
 +  return candidate.type === 'AGENT' || candidate.is_agent === true;

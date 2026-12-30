@@ -108,14 +108,22 @@ describe('AssigneesRow', () => {
 
     // Keyboard trigger with Enter
     fireEvent.keyDown(suggestionBtn, { key: 'Enter' });
-    expect(onAddAssignee).toHaveBeenCalledWith({ principal: 'alex' });
+    await waitFor(() => {
+      expect(onAddAssignee).toHaveBeenCalledWith({ principal: 'alex' });
+      expect(input.getAttribute('aria-expanded')).toBe('false');
+    });
 
-    // Keyboard trigger with Space
-    fireEvent.keyDown(suggestionBtn, { key: ' ' });
-    expect(onAddAssignee).toHaveBeenCalledWith({ principal: 'alex' });
+    // Reopen and verify non-activating key and Space key
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'ale' } });
+    const reopenedBtn = await screen.findByRole('button', { name: /@alex/i }, { timeout: 3000 });
+    fireEvent.keyDown(reopenedBtn, { key: 'ArrowDown' });
+    expect(onAddAssignee).toHaveBeenCalledTimes(1);
 
-    // Keyboard trigger with other key (does nothing)
-    fireEvent.keyDown(suggestionBtn, { key: 'ArrowDown' });
+    fireEvent.keyDown(reopenedBtn, { key: ' ' });
+    await waitFor(() => {
+      expect(onAddAssignee).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('allows adding free-text external assignee', async () => {
@@ -143,7 +151,9 @@ describe('AssigneesRow', () => {
     );
     fireEvent.click(addFreeTextBtn);
 
-    expect(onAddAssignee).toHaveBeenCalledWith({ free_text: 'contractor@corp.com' });
+    await waitFor(() => {
+      expect(onAddAssignee).toHaveBeenCalledWith({ free_text: 'contractor@corp.com' });
+    });
   });
 
   it('triggers onRemoveAssignee for principal and free-text', () => {

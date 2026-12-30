@@ -24,8 +24,8 @@ const MAX_FREE_TEXT_ASSIGNEES = 10;
 const FREE_TEXT_TOOLTIP =
   'External free-text label - grants zero access and sends zero notifications';
 
-function normalizeHandle(raw: string): string {
-  return raw.trim().replace(/^@+/, '');
+export function normalizeHandle(handle: string): string {
+  return handle.trim().replace(/^@+/, '');
 }
 
 function formatHandleLabel(cleanHandle: string): string {
@@ -33,7 +33,7 @@ function formatHandleLabel(cleanHandle: string): string {
   return cleanHandle.includes('@') ? cleanHandle : `@${cleanHandle}`;
 }
 
-function isAgentPrincipal(p: { type?: string; is_agent?: boolean }): boolean {
+export function isAgentPrincipal(p: { type?: string; is_agent?: boolean }): boolean {
   return p.type === 'AGENT' || p.is_agent === true;
 }
 
