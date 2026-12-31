@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback, useMemo, type JSX } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo, useId, type JSX } from 'react';
 import type { GroupAxis, IssueItem, SavedView, StateSummary } from './viewsApi';
 import { createAllStatesFilterPreference, type ProjectStateFilterPreference } from './issueFilterCookie';
 import { StateFilterPopover } from './StateFilterPopover';
@@ -102,6 +102,8 @@ export function FilterDisplayBar({
 }: FilterDisplayBarProps): JSX.Element {
   const [internalFilterOpen, setInternalFilterOpen] = useState(false);
   const [isDisplayTuneOpen, setIsDisplayTuneOpen] = useState(false);
+  const [mobileFiltersExpanded, setMobileFiltersExpanded] = useState(false);
+  const filterBarId = useId();
   const [facetSearchQuery, setFacetSearchQuery] = useState('');
   const [liveAssignees, setLiveAssignees] = useState<FacetOption[]>([]);
   const [liveLabels, setLiveLabels] = useState<FacetOption[]>([]);
@@ -435,10 +437,12 @@ export function FilterDisplayBar({
         >
           {queryMode === 'basic' ? (
             <input
+              id={`${filterBarId}-search`}
+              name="issue_search"
               type="search"
               className="navigator-search-input filter-search-dsl-input"
               data-testid="filter-display-search-input"
-              placeholder="Search issues by summary, key, or details..."
+              placeholder="Search key or summary..."
               aria-label="Search issues"
               value={effectiveSearchQuery}
               onChange={(e) => {
@@ -447,6 +451,8 @@ export function FilterDisplayBar({
             />
           ) : (
             <input
+              id={`${filterBarId}-query`}
+              name="issue_query"
               type="text"
               className="navigator-query-input filter-query-dsl-input"
               data-testid="filter-display-query-input"
@@ -502,7 +508,10 @@ export function FilterDisplayBar({
         </form>
       )}
 
-      <div className="filter-controls-group">
+      <div
+        id={`${filterBarId}-controls`}
+        className={`filter-controls-group ${mobileFiltersExpanded ? 'filter-controls-group--mobile-expanded' : ''}`}
+      >
         {/* Multi-Select StateFilterPopover parity when provided */}
         {(onStateFilterChange ?? stateFilter) != null && (
           <StateFilterPopover
@@ -533,6 +542,8 @@ export function FilterDisplayBar({
           >
             <input
               ref={searchRef}
+              id={`${filterBarId}-facet-search`}
+              name="facet_search"
               type="text"
               className="filter-search-input"
               placeholder="Search filters..."
@@ -599,6 +610,7 @@ export function FilterDisplayBar({
           </div>
           <select
             id="group-by-select"
+            name="group_by"
             className="filter-axis-select"
             value={groupBy}
             onChange={(e) => { handleGroupChange(e.target.value as GroupAxis); }}
@@ -636,6 +648,7 @@ export function FilterDisplayBar({
           </div>
           <select
             id="subgroup-by-select"
+            name="subgroup_by"
             className="filter-axis-select"
             value={subGroupBy}
             onChange={(e) => onSubGroupByChange?.(e.target.value as GroupAxis)}
@@ -649,6 +662,18 @@ export function FilterDisplayBar({
           </select>
         </div>
       </div>
+
+      <button
+        type="button"
+        className={`filter-mobile-toggle ${mobileFiltersExpanded ? 'filter-mobile-toggle--active' : ''}`}
+        data-testid="filter-mobile-toggle"
+        aria-expanded={mobileFiltersExpanded}
+        aria-controls={`${filterBarId}-controls`}
+        onClick={() => { setMobileFiltersExpanded((prev) => !prev); }}
+      >
+        <span>Filters ({String(activeChips.length)})</span>
+        <span aria-hidden="true">{mobileFiltersExpanded ? '▲' : '▼'}</span>
+      </button>
 
       {activeChips.length > 0 && (
         <div className="filter-chips-row">
@@ -848,6 +873,8 @@ export function FilterDisplayBar({
           })}
           {onSelectSavedView && (
             <select
+              id={`${filterBarId}-saved-view`}
+              name="saved_view"
               className="navigator-saved-views-select filter-saved-views-select"
               data-testid="filter-display-saved-views-select"
               aria-label="Select saved view"

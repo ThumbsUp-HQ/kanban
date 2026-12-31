@@ -48,6 +48,30 @@ button, input, select, textarea {
   }
 }
 
+/* KAN-941: Enforce 44x44px coarse-pointer touch targets across shared controls */
+@media (pointer: coarse) {
+  .emoji-hint,
+  .kb-notif-bell-btn,
+  .kb-home-primary-btn,
+  .kb-home-secondary-btn,
+  .auth-checkbox-label,
+  .auth-agent-footer-copy-btn {
+    min-width: var(--tap-min, 44px);
+    min-height: var(--tap-min, 44px);
+  }
+
+  .auth-checkbox-label {
+    display: inline-flex;
+    align-items: center;
+    padding-block: 4px;
+  }
+
+  .auth-checkbox-input {
+    min-width: 20px;
+    min-height: 20px;
+  }
+}
+
 .mono, kbd, code, pre {
   font-family: 'JetBrains Mono Variable', 'JetBrains Mono Fallback', ui-monospace, monospace;
   font-variant-numeric: tabular-nums;

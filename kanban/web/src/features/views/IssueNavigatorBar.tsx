@@ -4,7 +4,7 @@
  * and renders non-intrusive hidden-completed-banner during search.
  */
 
-import React, { useMemo, useCallback, useState, useRef, useEffect, type JSX } from 'react';
+import React, { useMemo, useCallback, useState, useRef, useEffect, useId, type JSX } from 'react';
 import {
   buildPreferenceFromExplicitStateTokens,
   classifyStateFilterPreset,
@@ -336,6 +336,14 @@ export function IssueNavigatorBar({
   const currentCycle = activeFilters.cycle?.[0] ?? 'all';
   const currentModule = activeFilters.module?.[0] ?? 'all';
   const [filtersExpanded, setFiltersExpanded] = React.useState<boolean>(false);
+  const navBarId = useId();
+  const activeFilterCount =
+    (currentPriority !== 'all' ? 1 : 0) +
+    (currentAssignee !== 'all' ? 1 : 0) +
+    (currentLabel !== 'all' ? 1 : 0) +
+    (cyclesEnabled && currentCycle !== 'all' ? 1 : 0) +
+    (modulesEnabled && currentModule !== 'all' ? 1 : 0) +
+    (favoritesOnly ? 1 : 0);
   const [csvModalTab, setCsvModalTab] = useState<'export' | 'import' | null>(null);
   const [csvExportFormat, setCsvExportFormat] = useState<'csv' | 'zip_csv'>('csv');
   const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
@@ -458,10 +466,12 @@ export function IssueNavigatorBar({
         >
           {queryMode === 'basic' ? (
             <input
+              id={`${navBarId}-search`}
+              name="issue_search"
               type="search"
               className="navigator-search-input"
               data-testid="navigator-search-input"
-              placeholder="Search issues by summary, key, or details..."
+              placeholder="Search key or summary..."
               aria-label="Search issues"
               value={searchQuery}
               onChange={(e) => {
@@ -470,6 +480,8 @@ export function IssueNavigatorBar({
             />
           ) : (
             <input
+              id={`${navBarId}-query`}
+              name="issue_query"
               type="text"
               className="navigator-query-input"
               data-testid="navigator-query-input"
@@ -712,7 +724,7 @@ export function IssueNavigatorBar({
               setFiltersExpanded((prev) => !prev);
             }}
           >
-            <span>Filters</span>
+            <span>Filters ({String(activeFilterCount)})</span>
             <span aria-hidden="true">{filtersExpanded ? '▲' : '▼'}</span>
           </button>
         )}
@@ -735,6 +747,8 @@ export function IssueNavigatorBar({
 
           {/* Priority */}
           <select
+            id={`${navBarId}-priority`}
+            name="priority"
             className="navigator-filter-select"
             data-testid="navigator-filter-priority"
             aria-label="Filter by priority"
@@ -753,6 +767,8 @@ export function IssueNavigatorBar({
 
           {/* Assignee */}
           <select
+            id={`${navBarId}-assignee`}
+            name="assignee"
             className="navigator-filter-select"
             data-testid="navigator-filter-assignee"
             aria-label="Filter by assignee"
@@ -772,6 +788,8 @@ export function IssueNavigatorBar({
 
           {/* Label */}
           <select
+            id={`${navBarId}-label`}
+            name="label"
             className="navigator-filter-select"
             data-testid="navigator-filter-label"
             aria-label="Filter by label"
@@ -791,6 +809,8 @@ export function IssueNavigatorBar({
           {/* Cycle */}
           {cyclesEnabled && (
             <select
+              id={`${navBarId}-cycle`}
+              name="cycle"
               className="navigator-filter-select"
               data-testid="navigator-filter-cycle"
               aria-label="Filter by cycle"
@@ -811,6 +831,8 @@ export function IssueNavigatorBar({
           {/* Module */}
           {modulesEnabled && (
             <select
+              id={`${navBarId}-module`}
+              name="module"
               className="navigator-filter-select"
               data-testid="navigator-filter-module"
               aria-label="Filter by module"
@@ -893,6 +915,8 @@ export function IssueNavigatorBar({
           })}
           {onSelectSavedView && (
             <select
+              id={`${navBarId}-saved-view`}
+              name="saved_view"
               className="navigator-saved-views-select"
               data-testid="navigator-saved-views-select"
               aria-label="Select saved view"
