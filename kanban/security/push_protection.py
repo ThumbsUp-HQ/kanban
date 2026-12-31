@@ -15,6 +15,7 @@ import math
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import lru_cache
 from typing import TYPE_CHECKING, Final
 
 from kanban.api.problems import ProblemException
@@ -300,6 +301,10 @@ _SLASH_SEGMENT_ENTROPY: Final[float] = 3.5
 
 
 _MIN_SINGLE_CLASS_SEGMENT_ENTROPY: Final[float] = 3.8
+# Path segments and slash tokens recur heavily across writes (repo paths, URLs, file names).
+# Both classifiers are pure functions of a <=256-char string, so a bounded LRU keeps repeat
+# scans of the same technical vocabulary off the hot path (cache misses only recompute).
+_SEGMENT_CACHE_SIZE: Final[int] = 4096
 _RE_TRAILING_VIEWPORT: Final[re.Pattern[str]] = re.compile(r"-\d{2,5}x\d{2,5}$")
 _RE_SHORT_HEX_SUFFIX: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{6,12}$")
 
@@ -333,6 +338,7 @@ def _is_benign_kebab_segment(seg: str) -> bool:
     return True
 
 
+@lru_cache(maxsize=_SEGMENT_CACHE_SIZE)
 def _is_benign_segment(seg: str) -> bool:
     """Return True when a path segment is individually exempt or looks like a normal name."""
     if (
@@ -396,6 +402,7 @@ def _is_chunked_slash_secret(parts: list[str], full_token: str) -> bool:
     )
 
 
+@lru_cache(maxsize=_SEGMENT_CACHE_SIZE)
 def _slash_token_has_secret(token: str) -> bool:
     """Return True when any slash segment is secret-like or segments form a chunked secret."""
     parts = [p for p in token.split("/") if p]
@@ -446,12 +453,22 @@ def is_exempt_token(token: str) -> bool:
 _RE_PATH_SEGMENT: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9._-]+")
 
 
+_RE_RELATIVE_PATH_TOKEN: Final[re.Pattern[str]] = re.compile(
+    r"[A-Za-z0-9._-]++(?:/[A-Za-z0-9._-]++)++"
+)
+
+
 def _is_relative_path_token(token: str) -> bool:
     """Return True for normalized relative path tokens (no traversal or secret punctuation)."""
-    if "/" not in token or any(c in token for c in "@=+") or ".." in token:
-        return False
-    parts = token.split("/")
-    return len(parts) >= 2 and all(_RE_PATH_SEGMENT.fullmatch(p) for p in parts)  # noqa: PLR2004
+    return ".." not in token and _RE_RELATIVE_PATH_TOKEN.fullmatch(token) is not None
+
+
+@lru_cache(maxsize=_SEGMENT_CACHE_SIZE)
+def _is_secret_candidate_token(token: str) -> bool:
+    """Classify a standalone candidate token (relative path -> slash rule, else entropy rule)."""
+    if _is_relative_path_token(token):
+        return _slash_token_has_secret(token)
+    return _is_high_entropy_secret(token)
 
 
 def _is_high_entropy_secret(token: str) -> bool:
@@ -824,7 +841,7 @@ def _collect_push_protection_candidates(  # noqa: C901, PLR0912, PLR0915
     # 14. Key-Value Secret Assignments (prefixed keys allowed, never '/' exempt)
     upper_text = scan_text.upper()
     if (":" in scan_text or "=" in scan_text) and any(
-        k in upper_text for k in _RULE14_PREFILTER_KEYWORDS
+        map(upper_text.__contains__, _RULE14_PREFILTER_KEYWORDS)
     ):
         for match in _RE_KEY_VALUE_ASSIGNMENT.finditer(scan_text):
             key = match.group("key")
@@ -863,13 +880,16 @@ def _collect_push_protection_candidates(  # noqa: C901, PLR0912, PLR0915
                     )
 
     # 15. Standalone High Shannon Entropy Tokens (H >= 4.5 bits/char)
-    for match in _RE_CANDIDATE_TOKEN.finditer(scan_text):
+    # C-level pre-pass: classify every candidate token (cached) with zero per-token Python
+    # bytecode, and only walk match positions when at least one token is actually a secret.
+    candidate_tokens = _RE_CANDIDATE_TOKEN.findall(scan_text)
+    for match in (
+        _RE_CANDIDATE_TOKEN.finditer(scan_text)
+        if any(map(_is_secret_candidate_token, candidate_tokens))
+        else ()
+    ):
         token = match.group(0)
-        if _is_relative_path_token(token):
-            hit = _slash_token_has_secret(token)
-        else:
-            hit = _is_high_entropy_secret(token)
-        if hit:
+        if _is_secret_candidate_token(token):
             candidates.append(
                 SecretFinding(
                     rule_id="SHANNON_ENTROPY_SECRET",

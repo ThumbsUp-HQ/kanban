@@ -16,6 +16,8 @@ import pytest
 from kanban.api.problems import ProblemException
 from kanban.security.push_protection import (
     DEFAULT_PUSH_PROTECTION_CODE,
+    _is_relative_path_token,
+    _is_secret_candidate_token,
     enforce_secret_push_protection,
     is_exempt_token,
     mask_fingerprint,
@@ -359,3 +361,39 @@ def test_connection_uri_edge_cases_and_pem_evasion() -> None:
     # (2c) Web URL with port and '@' in path is NOT flagged as a DSN password
     assert scan_text_for_secrets("http://localhost:3000/packages/@kanban/web") == []
     assert scan_text_for_secrets("https://app.example.com:8443/docs/@team/page") == []
+
+
+@pytest.mark.parametrize(
+    ("token", "expected"),
+    [
+        ("kanban/web/src/features/drawer/Issue.test.tsx", True),
+        ("a/b", True),
+        ("kanban/../etc/passwd", False),
+        ("a//b", False),
+        ("/a/b", False),
+        ("a/b/", False),
+        ("a/b+c", False),
+        ("a/b=c", False),
+        ("a/b@c", False),
+        ("nofslash", False),
+    ],
+)
+def test_relative_path_token_single_regex_matches_segment_rules(
+    token: str,
+    expected: bool,  # noqa: FBT001
+) -> None:
+    """The single fullmatch regex keeps the exact segment/traversal/punctuation rules."""
+    assert _is_relative_path_token(token) is expected
+
+
+def test_cached_candidate_token_classifier_is_stable_across_repeated_scans() -> None:
+    """Cached token verdicts never change findings between repeated identical scans."""
+    benign = "See kanban/web/src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx here."
+    secret = "Key: " + _syn_ghp() + " and shr token " + _syn_shr()
+    for _ in range(3):
+        assert scan_text_for_secrets(benign) == []
+        kinds = {f.kind for f in scan_text_for_secrets(secret)}
+        assert {SecretKind.GITHUB_TOKEN, SecretKind.PUBLIC_SHARE_TOKEN} <= kinds
+    assert _is_secret_candidate_token("kanban/web/src/features/drawer/Issue.test.tsx") is False
+    high_entropy = "Xk9" + "Qm2Zp7Rv4Lt8Wn1Bc5Df0Gh3Ja6YeUiOzM"
+    assert _is_secret_candidate_token(high_entropy) is True

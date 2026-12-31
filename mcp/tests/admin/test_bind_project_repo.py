@@ -119,6 +119,7 @@ async def test_mcp_bind_project_repo_lifecycle(admin_env: AdminTestEnv, tmp_path
     # Configure mirror manager on FastAPI app
     fake_runner = FakeGitCommandRunner(
         responses=[
+            GitResult(0, "initialized", ""),
             GitResult(0, "cloned", ""),
             GitResult(0, "0123456789abcdef0123456789abcdef01234567\n", ""),
             GitResult(0, "fetched", ""),
@@ -275,6 +276,7 @@ async def test_mcp_bind_project_repo_dns_rebinding_pinned(
 
     fake_runner = FakeGitCommandRunner(
         responses=[
+            GitResult(0, "initialized", ""),
             GitResult(0, "cloned", ""),
             GitResult(0, "0123456789abcdef0123456789abcdef01234567\n", ""),
         ]
@@ -314,9 +316,11 @@ async def test_mcp_bind_project_repo_dns_rebinding_pinned(
     assert not res.get("isError")
 
     # Assert that fake_runner pinned egress via local HTTP CONNECT proxy (never http.curloptResolve)
-    assert len(fake_runner.calls) == 2
+    # KAN-960: git init --bare, hardened fetch (pinned CONNECT proxy), rev-parse head commit
+    assert len(fake_runner.calls) == 3
     assert call_count == 1
-    clone_argv, _ = fake_runner.calls[0]
+    assert "init" in fake_runner.calls[0][0]
+    clone_argv, _ = fake_runner.calls[1]
     assert not any("http.curloptResolve=" in a for a in clone_argv)
     proxy_flag = next((a for a in clone_argv if a.startswith("http.proxy=")), None)
     assert proxy_flag is not None
