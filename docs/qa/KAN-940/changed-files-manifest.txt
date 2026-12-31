@@ -11,6 +11,7 @@ b3167cec0cd1387fe0acf52e911eb446e166a7db3469edeb24ba4bde18ff0d0f  docs/qa/KAN-94
 f564ac33cc7b0f21ede983046b8d09b41ed10883504c9d05280ad37452e5dce0  docs/qa/KAN-940/screenshots/docs-center-desktop-light.png
 1edab5945bf4102818df850f4a30ed319c688dd759a099682f274fe0598f30a1  docs/qa/KAN-940/screenshots/docs-center-mobile-dark.png
 efb8dd077a62a78026203486e70f98d6bf1191883109967a822b288d3ae5df73  docs/qa/KAN-940/screenshots/docs-center-mobile-light.png
+44432e93dabf2d9ac8fa2fa89f72522f7a54e93862e909f1dab74b6c07104165  docs/qa/KAN-940/ui-specialist-review.md
 3f966a5915ea3607d00dc83266ed70395bfa31dbbd69f696d6d8e2cdf1b59fd7  docs/qa/KAN-940/unit-test-results.txt
 4c0ad30bab4fab0c4ca63d1cb973613dc080909bc26eb8cbcf1bab9b149552fe  kanban/web/src/components/ui/gfmAlerts.ts
 8b60c27a875b8b489555722ebb46ed58cd6f3a70eec40e391288b79d9ad74423  kanban/web/src/features/docs-center/DocsCenterPage.css
