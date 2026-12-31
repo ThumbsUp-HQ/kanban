@@ -1,12 +1,59 @@
-$ KB_TEST_DB_PREFIX=kan965_test uv run python -c "import numpy, pytest; raise SystemExit(pytest.main(['-W', 'error', '-q', '--cov=kanban.reports.sandbox', '--cov=kanban.api.v1.reports', '--cov-report=term-missing', 'kanban/tests/reports/test_sandbox_hardening.py', 'kanban/tests/api/test_reports_security.py', 'kanban/tests/api/test_sec_domain_003.py', 'kanban/tests/test_jinja_reports.py']))"
-..............................................                           [100%]
+$ KB_TEST_DB_PREFIX=kan965_test uv run python -c "import numpy, pytest; raise SystemExit(pytest.main(['-W', 'error', '-v', '--no-header', '--tb=short', '--cov=kanban.reports.sandbox', '--cov=kanban.api.v1.reports', '--cov-branch', '--cov-report=term-missing', 'kanban/tests/reports/test_sandbox_hardening.py', 'kanban/tests/api/test_reports_security.py', 'kanban/tests/api/test_sec_domain_003.py', 'kanban/tests/test_jinja_reports.py']))"
+============================= test session starts ==============================
+collecting ... collected 46 items
+kanban/tests/reports/test_sandbox_hardening.py::test_weakkeydictionary_semaphore_per_event_loop PASSED [  2%]
+kanban/tests/reports/test_sandbox_hardening.py::test_semaphore_saturation_raises_report_render_busy PASSED [  4%]
+kanban/tests/reports/test_sandbox_hardening.py::test_cancellation_kills_subprocess_process_group PASSED [  6%]
+kanban/tests/reports/test_sandbox_hardening.py::test_rlimit_fail_closed_on_oserror_valueerror_and_missing_attr PASSED [  8%]
+kanban/tests/reports/test_sandbox_hardening.py::test_rlimit_worker_exits_nonzero_on_failure PASSED [ 10%]
+kanban/tests/reports/test_sandbox_hardening.py::test_stderr_scrubbing_and_generic_runtime_errors PASSED [ 13%]
+kanban/tests/reports/test_sandbox_hardening.py::test_template_utf8_byte_cap_and_ast_bounds PASSED [ 15%]
+kanban/tests/reports/test_sandbox_hardening.py::test_validate_template_syntax_async_runs_off_event_loop PASSED [ 17%]
+kanban/tests/reports/test_sandbox_hardening.py::test_worker_ast_guard_catches_deep_and_recursive_templates PASSED [ 19%]
+kanban/tests/reports/test_sandbox_hardening.py::test_validate_json_payload_size_caps PASSED [ 21%]
+kanban/tests/api/test_reports_security.py::test_credential_boundary_enforced_across_all_report_routes PASSED [ 23%]
+kanban/tests/api/test_reports_security.py::test_cross_project_template_and_issue_ids_denied_for_session_users PASSED [ 26%]
+kanban/tests/api/test_reports_security.py::test_reports_api_busy_oversized_and_deep_ast_rejection PASSED [ 28%]
+kanban/tests/api/test_reports_security.py::test_list_report_templates_hides_inaccessible_project_for_session_user PASSED [ 30%]
+kanban/tests/api/test_sec_domain_003.py::test_case_1_positive_authorized_reports_and_owned_project_template PASSED [ 32%]
+kanban/tests/api/test_sec_domain_003.py::test_case_2_negative_sec_domain_003_exploit_vectors PASSED [ 34%]
+kanban/tests/api/test_sec_domain_003.py::test_case_3_mode_compatibility_parity PASSED [ 36%]
+kanban/tests/api/test_sec_domain_003.py::test_case_4_boundary_and_worker_edge_cases PASSED [ 39%]
+kanban/tests/test_jinja_reports.py::test_ssti_sandbox_blocks_forbidden_attributes PASSED [ 41%]
+kanban/tests/test_jinja_reports.py::test_ssti_sandbox_template_size_limit PASSED [ 43%]
+kanban/tests/test_jinja_reports.py::test_ssti_sandbox_output_size_limit PASSED [ 45%]
+kanban/tests/test_jinja_reports.py::test_ssti_sandbox_timeout_limit PASSED [ 47%]
+kanban/tests/test_jinja_reports.py::test_toc_and_issues_table_generation PASSED [ 50%]
+kanban/tests/test_jinja_reports.py::test_build_report_stats PASSED       [ 52%]
+kanban/tests/test_jinja_reports.py::test_winzip_ae2_aes256_roundtrip PASSED [ 54%]
+kanban/tests/test_jinja_reports.py::test_winzip_ae2_aes256_wrong_password PASSED [ 56%]
+kanban/tests/test_jinja_reports.py::test_formula_injection_neutralization PASSED [ 58%]
+kanban/tests/test_jinja_reports.py::test_render_markdown_and_html_sanitization PASSED [ 60%]
+kanban/tests/test_jinja_reports.py::test_render_csv_and_xlsx PASSED      [ 63%]
+kanban/tests/test_jinja_reports.py::test_render_docx_and_odt PASSED      [ 65%]
+kanban/tests/test_jinja_reports.py::test_render_pdf_passes_sanitizer PASSED [ 67%]
+kanban/tests/test_jinja_reports.py::test_render_report_bundle_all_formats PASSED [ 69%]
+kanban/tests/test_jinja_reports.py::test_builtin_presets_syntax_and_rendering PASSED [ 71%]
+kanban/tests/test_jinja_reports.py::test_report_templates_crud_api PASSED [ 73%]
+kanban/tests/test_jinja_reports.py::test_report_templates_workspace_alias_resolution PASSED [ 76%]
+kanban/tests/test_jinja_reports.py::test_preview_report_api PASSED       [ 78%]
+kanban/tests/test_jinja_reports.py::test_generate_report_workspace_and_project_api PASSED [ 80%]
+kanban/tests/test_jinja_reports.py::test_3_tier_governance_enforcement PASSED [ 82%]
+kanban/tests/test_jinja_reports.py::test_docx_and_odt_comprehensive_formatting PASSED [ 84%]
+kanban/tests/test_jinja_reports.py::test_render_csv_custom_columns PASSED [ 86%]
+kanban/tests/test_jinja_reports.py::test_winzip_ae2_single_file_and_error_branches PASSED [ 89%]
+kanban/tests/test_jinja_reports.py::test_sandbox_and_stats_edge_cases PASSED [ 91%]
+kanban/tests/test_jinja_reports.py::test_reports_api_syntax_and_not_found_branches PASSED [ 93%]
+kanban/tests/test_jinja_reports.py::test_renderers_deep_coverage PASSED  [ 95%]
+kanban/tests/test_jinja_reports.py::test_zip_packaging_tampering_and_corrupt_headers PASSED [ 97%]
+kanban/tests/test_jinja_reports.py::test_sandbox_custom_parameters_and_toc_skip PASSED [100%]
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
-
 Name                        Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------
 kanban/api/v1/reports.py      413     10    146     15    96%   89, 96, 124, 208->216, 212, 220->223, 410, 428, 431, 463, 697->704, 755->757, 809-814, 879->885, 1022->1025, 1138->1141
 kanban/reports/sandbox.py     498      2    144      6    99%   409, 485, 757->755, 766->769, 830->832, 955->958
 -----------------------------------------------------------------------
 TOTAL                         911     12    290     21    97%
-46 passed in 58.40s
+======================== 46 passed in 61.69s (0:01:01) =========================
+exit 0

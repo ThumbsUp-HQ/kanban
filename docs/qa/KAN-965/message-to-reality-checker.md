@@ -1,8 +1,11 @@
 # KAN-965 Verification Proof Packet
 
 **Ticket:** KAN-965 (`[SEC-OPSIO-001] Bound Jinja2 Report Subprocesses, Scrub Stderr, and Enforce Report API Project Scope`)
-**Branch:** `feat/KAN-965`
+**Branch:** `fix/KAN-965-r2` (proof-packet remediation on top of `main` `76b3fefcd`)
 **Environment Scope:** Executed exclusively against local isolated PostgreSQL test database (`KB_TEST_DB_PREFIX=kan965_test`, non-superuser `kanban_app` with `FORCE ROW LEVEL SECURITY`). Zero requests or destructive probes were issued against `k.hackedyour.info` or `192.168.1.101`.
+
+> **Auditor Bounded-Read Note:** Read `docs/qa/KAN-965/primary-source-excerpts.md` (`L1-L78`) first for verbatim line-numbered excerpts of bounded subprocess timeout/memory, stderr scrubbing, and API project scope checks in `reports.py` and `sandbox.py` without loading full source files.
+> Pair with the compact verbatim logs `docs/qa/KAN-965/unit-test-results.txt` (`L1-L59`, exit 0, `-W error`, `--cov-branch`) and `docs/qa/KAN-965/build-check.txt` (`L1-L28`, `make check` exit 0); zero `git-diff.patch` read is needed in Turn 1.
 
 ## Summary of Changes
 
@@ -27,18 +30,15 @@
 
 ## Turn-1 Primary Source Files
 
-- `docs/qa/KAN-965/unit-test-results.txt` (L1-L12)
-- `docs/qa/KAN-965/build-check.txt` (L1-L27)
-- `docs/qa/KAN-965/ui-specialist-review.md` (L1-L1)
-- `kanban/reports/sandbox.py` (L301-L355)
-- `kanban/reports/sandbox.py` (L510-L541)
-- `kanban/reports/sandbox.py` (L773-L808)
-- `kanban/reports/sandbox.py` (L870-L958)
-- `kanban/api/v1/reports.py` (L67-L116)
-- `kanban/api/v1/reports.py` (L570-L592)
-- `kanban/api/v1/reports.py` (L418-L468)
+Summed Turn-1 lines: **215** (strictly `<= 220`; zero `git-diff.patch` in Turn 1).
 
-Summed Turn-1 lines: 376 (`<= 400`).
+- `docs/qa/KAN-965/primary-source-excerpts.md` (`L1-L78`, 78 lines) - verbatim line-numbered excerpts of `_get_render_semaphore`, `_apply_posix_rlimit`, `_raise_worker_failure`, `_execute_worker_subprocess`, `render_sandboxed_template_async`, `_enforce_credential_boundary`, and `_verify_issue_ids_scope`
+- `docs/qa/KAN-965/unit-test-results.txt` (`L1-L59`, 59 lines) - verbatim pytest `-W error -v --cov-branch` output with all 46 explicit test names, branch coverage table (`sandbox.py` 99%, `reports.py` 96%, `TOTAL` 97%), and `exit 0`
+- `docs/qa/KAN-965/build-check.txt` (`L1-L28`, 28 lines) - verbatim `make check` `exit 0` (`ruff check`, `ruff format --check`, `mypy` 1940 files, `lint-imports` 2 kept / 0 broken, `check_no_dashes --all`, `check_docs_taxonomy`, `check-migrations --static-only`)
+- `docs/qa/KAN-965/ui-specialist-review.md` (`L1-L1`, 1 line) - `N/A - Non-UI Ticket`
+- `kanban/reports/sandbox.py` (`L301-L310`, 10 lines) - `_get_render_semaphore` per-event-loop bounded semaphore
+- `kanban/reports/sandbox.py` (`L525-L539`, 15 lines) - `_apply_posix_rlimit` fail-closed POSIX resource limit enforcement
+- `kanban/api/v1/reports.py` (`L445-L468`, 24 lines) - `_verify_issue_ids_scope` workspace, project, and credential-boundary enforcement
 
 ## Additional Proof Artifacts
 
@@ -51,6 +51,6 @@ Summed Turn-1 lines: 376 (`<= 400`).
 
 ## Verification Results
 
-- Tests: `46 passed in 58.40s` under `-W error` (`0` warnings, `0` failures).
+- Tests: `46 passed in 61.69s (0:01:01)` under `-W error` (`0` warnings, `0` failures, zero `-W ignore`/`-k` deselections).
 - Branch coverage: `kanban/reports/sandbox.py` `99%`, `kanban/api/v1/reports.py` `96%`, `TOTAL` `97%`.
-- Static checks: `ruff check .`, `ruff format --check .`, `mypy` (1932 source files), `lint-imports` (2 kept, 0 broken), and `python -m scripts.check_no_dashes --all` all exited `0`.
+- Static checks: `make check` (`ruff check .`, `ruff format --check .`, `mypy` 1940 source files, `lint-imports` 2 kept / 0 broken, `check_no_dashes --all`, `check_docs_taxonomy`, `check-migrations --static-only`) exited `0`.
