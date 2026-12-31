@@ -118,6 +118,20 @@ export const REASON_DESCRIPTIONS: Record<
   },
 };
 
+export function resolveReasonInfo(reason: string): {
+  label: string;
+  description?: string;
+  badgeClass: string;
+} {
+  if (reason in REASON_DESCRIPTIONS) {
+    return REASON_DESCRIPTIONS[reason as InvalidLinkReason];
+  }
+  return {
+    label: reason,
+    badgeClass: 'badge-warning',
+  };
+}
+
 export function formatEntitySummary(
   snapshot: ObjectSnapshot | null | undefined,
   fallbackId: string | undefined,
@@ -578,13 +592,7 @@ export function LinkAuditorStudio(): JSX.Element {
               ) : (
                 items.map((rec) => {
                   const isSelected = selectedAuditIds.has(rec.id);
-                  const reasonInfo =
-                    rec.reason in REASON_DESCRIPTIONS
-                      ? REASON_DESCRIPTIONS[rec.reason as InvalidLinkReason]
-                      : {
-                          label: rec.reason,
-                          badgeClass: 'badge-warning',
-                        };
+                  const reasonInfo = resolveReasonInfo(rec.reason);
                   const sourceStr = formatEntitySummary(
                     rec.source_snapshot,
                     rec.link_snapshot.source_id,
@@ -732,9 +740,25 @@ export function LinkAuditorStudio(): JSX.Element {
 
               <div className="inspect-field">
                 <span className="inspect-field__label">Invalidity Reason:</span>
-                <span className="reason-badge badge-danger">
-                  {inspectingRecord.reason}
-                </span>
+                {(() => {
+                  const inspectReasonInfo = resolveReasonInfo(inspectingRecord.reason);
+                  return (
+                    <div className="inspect-reason-stack">
+                      <span
+                        className={`reason-badge ${inspectReasonInfo.badgeClass}`}
+                        data-testid="inspect-reason-label"
+                      >
+                        {inspectReasonInfo.label}
+                      </span>
+                      <code
+                        className="reason-code-chip"
+                        data-testid="inspect-reason-code"
+                      >
+                        {inspectingRecord.reason}
+                      </code>
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="inspect-field">

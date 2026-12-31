@@ -16,8 +16,22 @@ vi.mock('./HookPipelineRow', () => ({
     total: number;
     onMove?: (id: string, dir: 'up' | 'down') => void;
     onDropReorder?: (src: string, tgt: string) => void;
+    onToggle?: (id: string, isEnabled: boolean) => void;
+    onDetach?: (id: string) => void;
   }) => (
     <div data-testid={`hook-row-${props.hook.id}`}>
+      <button
+        data-testid={`toggle-${props.hook.id}`}
+        onClick={() => props.onToggle?.(props.hook.id, !props.hook.is_enabled)}
+      >
+        Toggle
+      </button>
+      <button
+        data-testid={`detach-${props.hook.id}`}
+        onClick={() => props.onDetach?.(props.hook.id)}
+      >
+        Detach
+      </button>
       <button
         data-testid={`move-up-${props.hook.id}`}
         onClick={() => props.onMove?.(props.hook.id, 'up')}
@@ -212,5 +226,91 @@ describe('TransitionRuleCard Edge Reordering Branches', () => {
 
     fireEvent.click(screen.getByTestId('drop-valid-hk-1'));
     expect(await screen.findByText('Reorder failed: 422 REORDER_SET_MISMATCH')).toBeDefined();
+  });
+
+  it('renders semantic flex connector line, SVG chevron, and accessible pill badge instead of ASCII art (KAN-944)', () => {
+    const { container } = render(
+      <TransitionRuleCard
+        rule={{ ...mockRule, hooks: mockHooks.slice(0, 1) }}
+        projectKey="KAN"
+        onReorder={vi.fn()}
+        onToggle={vi.fn()}
+        onEdit={vi.fn()}
+        onDetach={vi.fn()}
+        onAddHook={vi.fn()}
+        onDryRun={vi.fn()}
+      />,
+    );
+
+    const connector = container.querySelector('.transition-arrow-connector');
+    expect(connector).not.toBeNull();
+    expect(connector?.getAttribute('role')).toBe('group');
+    expect(connector?.getAttribute('aria-label')).toBe(
+      'Transition from todo to in_progress with 1 active hook',
+    );
+    expect(container.textContent).not.toContain('========(');
+    expect(container.textContent).not.toContain(')========>');
+    expect(container.querySelectorAll('.transition-arrow-line')).toHaveLength(2);
+    expect(container.querySelector('svg.transition-arrow-chevron')).not.toBeNull();
+    const badge = screen.getByTestId('active-hooks-count');
+    expect(badge.textContent).toBe('1 Active Hook');
+    expect(badge.getAttribute('aria-label')).toBe('1 active hook');
+  });
+
+  it('covers add hook, dry-run, toggle, detach, empty hooks, and Review/Done/any-state labels (KAN-944)', () => {
+    const onAddHook = vi.fn();
+    const onDryRun = vi.fn();
+    const onToggle = vi.fn().mockResolvedValue(undefined);
+    const onDetach = vi.fn().mockResolvedValue(undefined);
+
+    const { rerender } = render(
+      <TransitionRuleCard
+        rule={{
+          from_state: 'Review',
+          to_state: 'Done',
+          active_hook_count: 1,
+          hooks: mockHooks.map((h, i) => (i === 1 ? { ...h, is_enabled: false } : h)),
+        }}
+        projectKey="KAN"
+        onReorder={vi.fn()}
+        onToggle={onToggle}
+        onEdit={vi.fn()}
+        onDetach={onDetach}
+        onAddHook={onAddHook}
+        onDryRun={onDryRun}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Add hook to/i }));
+    expect(onAddHook).toHaveBeenCalledWith({ from_state: 'Review', to_state: 'Done' });
+
+    fireEvent.click(screen.getByRole('button', { name: /Dry-run against sample ticket/i }));
+    expect(onDryRun).toHaveBeenCalledWith({ from_state: 'Review', to_state: 'Done' });
+
+    fireEvent.click(screen.getByTestId('toggle-hk-1'));
+    expect(onToggle).toHaveBeenCalledWith('hk-1', false);
+
+    fireEvent.click(screen.getByTestId('detach-hk-1'));
+    expect(onDetach).toHaveBeenCalledWith('hk-1');
+
+    rerender(
+      <TransitionRuleCard
+        rule={{
+          from_state: null,
+          to_state: 'Done',
+          active_hook_count: 0,
+          hooks: [],
+        }}
+        projectKey="KAN"
+        onReorder={vi.fn()}
+        onToggle={onToggle}
+        onEdit={vi.fn()}
+        onDetach={onDetach}
+        onAddHook={onAddHook}
+        onDryRun={onDryRun}
+      />,
+    );
+    expect(screen.getByTestId('empty-hooks-cta')).toBeDefined();
+    expect(screen.getByTestId('active-hooks-count').textContent).toBe('0 Active Hooks');
   });
 });

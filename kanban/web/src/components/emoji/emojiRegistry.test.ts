@@ -14,7 +14,7 @@ describe('emojiRegistry', () => {
     priorityUrgent: '🔥',
     priorityHigh: '⚡',
     priorityMedium: '🔹',
-    priorityLow: '🔽',
+    priorityLow: '💤',
     agent: '🤖',
     gatePending: '⏳🤖',
     gateVetoed: '🛑🤖',
@@ -104,7 +104,20 @@ describe('emojiRegistry', () => {
     expect(entry.domain).toBe('Compositional Security Lemma');
     expect(entry.ariaLabel).toBe('Security lemma proof receipt');
     expect(entry.defaultHint).toContain('QF_BV security lemmas');
+    expect(entry.defaultHint).toContain('formal bit-vector proofs');
     expect(Object.isFrozen(entry)).toBe(true);
     expect(Object.keys(EMOJI_REGISTRY)).toHaveLength(21);
+  });
+
+  it('uses generic hints, canonical codex CLI command, and 👍kanban Media Shield branding (KAN-944)', () => {
+    expect(EMOJI_REGISTRY.priorityLow.glyph).toBe('💤');
+    expect(EMOJI_REGISTRY.gatePending.defaultHint).toContain('codex exec -s read-only -');
+    expect(EMOJI_REGISTRY.gatePending.defaultHint).not.toContain('codex -p');
+    expect(EMOJI_REGISTRY.access.defaultHint).not.toContain('Project: Platform Core');
+    expect(EMOJI_REGISTRY.sparkle.defaultHint).not.toContain('Project KAN');
+    expect(EMOJI_REGISTRY.stickyPromotion.defaultHint).not.toContain('740 chars, 2 headings');
+    expect(EXTENDED_EMOJI_REGISTRY.externalMedia?.defaultHint).toBe(
+      'Proxied anonymously via 👍kanban Media Shield',
+    );
   });
 });
