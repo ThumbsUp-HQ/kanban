@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import React from 'react';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   SafeMarkdownPreview,
   registerCommentBodyRenderer,
@@ -645,6 +647,18 @@ describe('SafeMarkdownPreview', () => {
         stripTagsToText('<scr<script>ipt>Hello &amp; &lt;b&gt; &quot;ok&quot; &#39;x&#39;'),
       ).toBe('Hello & <b> "ok" \'x\'');
       expect(stripTagsToText('Empty <> angles')).toBe('Empty  angles');
+    });
+
+    it('KAN-955: inline code wraps on word boundaries with compact horizontal padding', () => {
+      const cssPath = path.resolve(__dirname, './SafeMarkdownPreview.css');
+      const css = fs.readFileSync(cssPath, 'utf-8');
+      const ruleMatch = /\.safe-md__inline-code\s*\{([^}]*)\}/.exec(css);
+      expect(ruleMatch).not.toBeNull();
+      const rule = ruleMatch?.[1] ?? '';
+      expect(rule).toContain('overflow-wrap: break-word;');
+      expect(rule).toContain('word-break: normal;');
+      expect(rule).not.toContain('overflow-wrap: anywhere;');
+      expect(rule).toContain('padding: 0.08em 0.28em;');
     });
   });
 });

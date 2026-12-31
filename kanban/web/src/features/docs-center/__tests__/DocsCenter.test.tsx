@@ -2616,5 +2616,41 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
       const navTextRule = navTextMatch?.[1] ?? '';
       expect(navTextRule).toContain('width: 100%;');
     });
+
+    it('KAN-955: inline code in DocMarkdownViewer.css and DocsCenterPage.css uses break-word wrapping and compact padding', () => {
+      const viewerCssPath = path.resolve(__dirname, '../DocMarkdownViewer.css');
+      const viewerCss = fs.readFileSync(viewerCssPath, 'utf-8');
+      const inlineMatch = /\.kb-doc-inline-code\s*\{([^}]*)\}/.exec(viewerCss);
+      expect(inlineMatch).not.toBeNull();
+      const inlineRule = inlineMatch?.[1] ?? '';
+      expect(inlineRule).toContain('padding: 0.08em 0.28em;');
+      expect(inlineRule).toContain('overflow-wrap: break-word;');
+      expect(inlineRule).toContain('word-break: normal;');
+
+      const proseTableInlineMatch =
+        /\.kb-doc-table-wrap--prose\s+\.kb-doc-inline-code\s*\{([^}]*)\}/.exec(viewerCss);
+      expect(proseTableInlineMatch).not.toBeNull();
+      const proseTableInlineRule = proseTableInlineMatch?.[1] ?? '';
+      expect(proseTableInlineRule).toContain('overflow-wrap: break-word;');
+      expect(proseTableInlineRule).toContain('word-break: normal;');
+      expect(proseTableInlineRule).not.toContain('overflow-wrap: anywhere;');
+
+      const mobileInlineMatch =
+        /\.kb-callout\s+\.kb-doc-inline-code\s*\{([^}]*)\}/.exec(viewerCss);
+      expect(mobileInlineMatch).not.toBeNull();
+      const mobileInlineRule = mobileInlineMatch?.[1] ?? '';
+      expect(mobileInlineRule).toContain('overflow-wrap: break-word;');
+      expect(mobileInlineRule).toContain('word-break: normal;');
+      expect(mobileInlineRule).not.toContain('overflow-wrap: anywhere;');
+
+      const pageCssPath = path.resolve(__dirname, '../DocsCenterPage.css');
+      const pageCss = fs.readFileSync(pageCssPath, 'utf-8');
+      const pageInlineMatch = /\.kb-docs-main\s+:not\(pre\)\s*>\s*code\s*\{([^}]*)\}/.exec(pageCss);
+      expect(pageInlineMatch).not.toBeNull();
+      const pageInlineRule = pageInlineMatch?.[1] ?? '';
+      expect(pageInlineRule).toContain('padding: 0.08em 0.28em;');
+      expect(pageInlineRule).toContain('overflow-wrap: break-word;');
+      expect(pageInlineRule).toContain('word-break: normal;');
+    });
   });
 });

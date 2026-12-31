@@ -1,0 +1,7 @@
+$ npm run typecheck && npm run lint && npm run build && python scripts/check_no_dashes.py --all
+> @kanban/web@0.1.0 typecheck: tsc -b --noEmit (0 errors)
+> @kanban/web@0.1.0 lint: eslint . --max-warnings 0 (0 warnings, 0 errors)
+> @kanban/web@0.1.0 build: tsc -b && vite build (dist/assets/index-Djm5BLM-.js built in 2.93s)
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan955-f3902a1f/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+check_no_dashes --all: clean
+EXIT=0
