@@ -380,4 +380,96 @@ describe('GateStatusPill & useElapsedGateTimer (KB-P5-25)', () => {
       expect(screen.getByText('Gate: Workflow Gate')).not.toBeNull();
     });
   });
+
+  describe('GateStatusPill: Tripped / Veto Lock & Countdown Warning (KAN-984)', () => {
+    it('shows singular amber countdown warning when reworkRemainingAttempts === 1', () => {
+      render(
+        <GateStatusPill
+          status="rejected"
+          latestVerdict={{
+            decision: 'reject',
+            hook_name: 'qa-gate',
+            reason_preview: 'Missing proof',
+          }}
+          issueKey="KAN-984"
+          reworkRemainingAttempts={1}
+        />,
+      );
+
+      act(() => {
+        screen.getByTestId('gate-vetoed-KAN-984').focus();
+      });
+
+      expect(screen.getByTestId('gate-rework-countdown-warning').textContent).toBe(
+        'This ticket will become locked, requiring human intervention, in 1 more failed attempt',
+      );
+    });
+
+    it('shows plural amber countdown warning when reworkRemainingAttempts > 1', () => {
+      render(
+        <GateStatusPill
+          status="rejected"
+          latestVerdict={{
+            decision: 'reject',
+            hook_name: 'qa-gate',
+            reason_preview: 'Missing proof',
+          }}
+          issueKey="KAN-984"
+          reworkRemainingAttempts={2}
+        />,
+      );
+
+      act(() => {
+        screen.getByTestId('gate-vetoed-KAN-984').focus();
+      });
+
+      expect(screen.getByTestId('gate-rework-countdown-warning').textContent).toBe(
+        'This ticket will become locked, requiring human intervention, in 2 more failed attempts',
+      );
+    });
+
+    it('renders tripped pill with locked message and gates Clear Veto Lock button', () => {
+      const onClear = vi.fn();
+      const { rerender } = render(
+        <GateStatusPill
+          status="tripped"
+          issueKey="KAN-984"
+          reworkRejectionStreak={3}
+          reworkMaxAttempts={3}
+          canClearVetoLock={false}
+          onClearVetoLock={onClear}
+        />,
+      );
+
+      const trigger = screen.getByTestId('gate-tripped-KAN-984');
+      act(() => {
+        trigger.focus();
+      });
+
+      expect(screen.getByTestId('gate-tripped-popover').textContent).toContain('Veto Lock Active');
+      expect(screen.getByTestId('gate-tripped-popover').textContent).toContain('3/3 failed attempts');
+      expect(screen.getByTestId('gate-rework-locked-message').textContent).toBe(
+        'This ticket is now locked and requires human intervention to clear',
+      );
+      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
+
+      rerender(
+        <GateStatusPill
+          status="tripped"
+          issueKey="KAN-984"
+          reworkRejectionStreak={3}
+          reworkMaxAttempts={3}
+          canClearVetoLock={true}
+          onClearVetoLock={onClear}
+        />,
+      );
+
+      act(() => {
+        screen.getByTestId('gate-tripped-KAN-984').focus();
+      });
+
+      fireEvent.click(screen.getByTestId('clear-veto-lock-btn-KAN-984'));
+      expect(onClear).toHaveBeenCalledTimes(1);
+    });
+  });
 });

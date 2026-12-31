@@ -91,6 +91,7 @@ export interface ProjectDetail {
   default_module_ids?: string[];
   auto_archive_days?: number | null;
   default_gate_timeout_ms?: number | null;
+  default_max_rework_attempts?: number | null;
   capabilities?: string[];
   is_project_admin?: boolean;
   project_role?: string | null;
@@ -469,6 +470,7 @@ export function ProjectSettingsPage(): JSX.Element {
   const [defaultModuleIds, setDefaultModuleIds] = useState<string[]>([]);
   const [autoArchiveDays, setAutoArchiveDays] = useState<string>('');
   const [defaultGateTimeoutMs, setDefaultGateTimeoutMs] = useState<string>('');
+  const [defaultMaxReworkAttempts, setDefaultMaxReworkAttempts] = useState<string>('3');
   const [iconValue, setIconValue] = useState<EntityIconPickerValue>({
     iconType: 'letters',
     iconEmoji: null,
@@ -604,6 +606,11 @@ export function ProjectSettingsPage(): JSX.Element {
             projRes.default_gate_timeout_ms !== null && projRes.default_gate_timeout_ms !== undefined
               ? String(projRes.default_gate_timeout_ms)
               : '',
+          );
+          setDefaultMaxReworkAttempts(
+            projRes.default_max_rework_attempts !== null && projRes.default_max_rework_attempts !== undefined
+              ? String(projRes.default_max_rework_attempts)
+              : '3',
           );
           updateIconValue({
             iconType: projRes.icon_type ?? 'letters',
@@ -864,6 +871,17 @@ export function ProjectSettingsPage(): JSX.Element {
           parsedTimeout = parsed;
         }
 
+        let parsedMaxRework = 3;
+        if (defaultMaxReworkAttempts.trim()) {
+          const parsed = parseInt(defaultMaxReworkAttempts.trim(), 10);
+          if (Number.isNaN(parsed) || parsed < 0 || parsed > 20) {
+            setErrorMessage('Max consecutive gate rejections must be between 0 (Disabled) and 20.');
+            setIsSaving(false);
+            return;
+          }
+          parsedMaxRework = parsed;
+        }
+
         const payload = {
           name: name.trim(),
           description_markdown: description,
@@ -872,6 +890,7 @@ export function ProjectSettingsPage(): JSX.Element {
           is_benchmark_fixture: isBenchmarkFixture,
           auto_archive_days: autoArchiveDays ? parseInt(autoArchiveDays, 10) : null,
           default_gate_timeout_ms: parsedTimeout,
+          default_max_rework_attempts: parsedMaxRework,
         };
 
         const updated = (await apiFetch(
@@ -2353,7 +2372,12 @@ export function ProjectSettingsPage(): JSX.Element {
               title="Advanced Project Options"
               summary="Agent-Safe sequence numbering and work item auto-archival policies"
               testId="project-general-advanced-section"
-              activeOverridesCount={(skipLoadedSeq ? 1 : 0) + (autoArchiveDays ? 1 : 0) + (defaultGateTimeoutMs ? 1 : 0)}
+              activeOverridesCount={
+                (skipLoadedSeq ? 1 : 0) +
+                (autoArchiveDays ? 1 : 0) +
+                (defaultGateTimeoutMs ? 1 : 0) +
+                (defaultMaxReworkAttempts !== '' && defaultMaxReworkAttempts !== '3' ? 1 : 0)
+              }
               defaultOpen={false}
             >
               <div className="kb-form-group kb-form-group-checkbox">
@@ -2507,6 +2531,85 @@ export function ProjectSettingsPage(): JSX.Element {
                     data-testid="project-gate-timeout-preset-60m"
                   >
                     60m
+                  </button>
+                </div>
+              </div>
+
+              <div className="kb-form-group kb-form-group-spaced">
+                <div className="kb-settings-label-row">
+                  <label className="kb-form-label" htmlFor="project-max-rework-input">
+                    Max Consecutive Gate Rejections (Veto Breaker Limit)
+                  </label>
+                  <FieldHelpHint
+                    title="Max Consecutive Gate Rejections (Veto Breaker Limit)"
+                    summary="Number of consecutive workflow gate rejections before locking a ticket for human intervention (0..20). Set to 0 to disable."
+                    defaultValue="3"
+                    validValues={['0 (Disabled) to 20 consecutive rejections']}
+                    example="3"
+                    docHref="/docs/how-agent-leases-and-secret-scanning-work#per-issue-rework-loop-circuit-breaker"
+                    forControlId="project-max-rework-input"
+                    testId="proj-max-rework-help"
+                  />
+                </div>
+                <div className="kb-gate-timeout-input-row">
+                  <input
+                    id="project-max-rework-input"
+                    data-testid="project-max-rework-input"
+                    className="kb-input kb-gate-timeout-input"
+                    type="number"
+                    min="0"
+                    max="20"
+                    step="1"
+                    value={defaultMaxReworkAttempts}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setDefaultMaxReworkAttempts(v);
+                      if (v.trim()) {
+                        const parsed = parseInt(v.trim(), 10);
+                        if (!Number.isNaN(parsed) && (parsed < 0 || parsed > 20)) {
+                          setErrorMessage('Max consecutive gate rejections must be between 0 (Disabled) and 20.');
+                        } else {
+                          setErrorMessage(null);
+                        }
+                      } else {
+                        setErrorMessage(null);
+                      }
+                    }}
+                    placeholder="3 (Default)"
+                  />
+                </div>
+                <div className="kb-gate-timeout-presets-row">
+                  <button
+                    type="button"
+                    className="kb-btn kb-btn-secondary kb-btn-xs"
+                    onClick={() => { setDefaultMaxReworkAttempts('0'); }}
+                    data-testid="project-max-rework-preset-0"
+                  >
+                    Disabled (0)
+                  </button>
+                  <button
+                    type="button"
+                    className="kb-btn kb-btn-secondary kb-btn-xs"
+                    onClick={() => { setDefaultMaxReworkAttempts('3'); }}
+                    data-testid="project-max-rework-preset-3"
+                  >
+                    3 (Default)
+                  </button>
+                  <button
+                    type="button"
+                    className="kb-btn kb-btn-secondary kb-btn-xs"
+                    onClick={() => { setDefaultMaxReworkAttempts('5'); }}
+                    data-testid="project-max-rework-preset-5"
+                  >
+                    5
+                  </button>
+                  <button
+                    type="button"
+                    className="kb-btn kb-btn-secondary kb-btn-xs"
+                    onClick={() => { setDefaultMaxReworkAttempts('10'); }}
+                    data-testid="project-max-rework-preset-10"
+                  >
+                    10
                   </button>
                 </div>
               </div>

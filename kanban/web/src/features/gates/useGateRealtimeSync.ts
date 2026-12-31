@@ -134,6 +134,30 @@ function resolveSyncedState(
   return undefined;
 }
 
+function extractReworkPatch(
+  p: WorkflowGateEventPayload,
+): Partial<Pick<BoardIssue, 'rework_rejection_streak' | 'rework_tripped_at' | 'rework_max_attempts' | 'rework_remaining_attempts'>> {
+  const patch: Partial<
+    Pick<
+      BoardIssue,
+      'rework_rejection_streak' | 'rework_tripped_at' | 'rework_max_attempts' | 'rework_remaining_attempts'
+    >
+  > = {};
+  if ('rework_rejection_streak' in p) {
+    patch.rework_rejection_streak = p.rework_rejection_streak;
+  }
+  if ('rework_tripped_at' in p) {
+    patch.rework_tripped_at = p.rework_tripped_at;
+  }
+  if ('rework_max_attempts' in p) {
+    patch.rework_max_attempts = p.rework_max_attempts;
+  }
+  if ('rework_remaining_attempts' in p) {
+    patch.rework_remaining_attempts = p.rework_remaining_attempts;
+  }
+  return patch;
+}
+
 export function updateBoardIssueWithGate(
   issue: BoardIssue,
   eventType: string,
@@ -213,7 +237,19 @@ export function updateBoardIssueWithGate(
       pending_gate: null,
       state_id: fromStateId,
       latest_gate_verdict: verdict,
+      ...extractReworkPatch(p),
       ...(nextState ? { state: nextState } : {}),
+    };
+  }
+
+  if (eventType === 'issue.updated') {
+    const reworkPatch = extractReworkPatch(p);
+    if (Object.keys(reworkPatch).length === 0) {
+      return issue;
+    }
+    return {
+      ...issue,
+      ...reworkPatch,
     };
   }
 
@@ -376,7 +412,18 @@ export function handleGateEvent(
           audit_comment_id: payload.audit_comment_id,
           completed_at: payload.completed_at ?? new Date().toISOString(),
         },
+        ...extractReworkPatch(payload),
         state: nextState ?? oldIssue.state,
+      };
+    }
+    if (eventType === 'issue.updated') {
+      const reworkPatch = extractReworkPatch(payload);
+      if (Object.keys(reworkPatch).length === 0) {
+        return oldIssue;
+      }
+      return {
+        ...oldIssue,
+        ...reworkPatch,
       };
     }
     if (eventType === 'workflow.gate.cancelled' || eventType === 'gate.cancelled') {
@@ -563,6 +610,7 @@ export function useGateRealtimeSync({
       const isGateEvent =
         normalizedType.startsWith('workflow.gate.') ||
         normalizedType.startsWith('gate.') ||
+        normalizedType === 'issue.updated' ||
         [
           'issue.transition_rejected',
           'workflow.gate.pending',

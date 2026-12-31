@@ -86,8 +86,18 @@ export function useElapsedGateTimer(startedAt: string | undefined): UseElapsedGa
   };
 }
 
+export const REWORK_LOCKED_MESSAGE =
+  'This ticket is now locked and requires human intervention to clear';
+
+export function formatReworkWarningMessage(remaining: number): string {
+  if (remaining === 1) {
+    return 'This ticket will become locked, requiring human intervention, in 1 more failed attempt';
+  }
+  return `This ticket will become locked, requiring human intervention, in ${String(remaining)} more failed attempts`;
+}
+
 export interface GateStatusPillProps {
-  status: 'pending' | 'rejected' | 'approved';
+  status: 'pending' | 'rejected' | 'approved' | 'tripped';
   pendingGate?: PendingGateInfo | null | undefined;
   latestVerdict?: LatestGateVerdict | null | undefined;
   issueKey?: string | undefined;
@@ -95,6 +105,11 @@ export interface GateStatusPillProps {
   onCancelGate?: ((executionId: string) => void | Promise<void>) | undefined;
   onJumpToComment?: ((commentId: string) => void) | undefined;
   onOpenTranscript?: ((executionId: string) => void) | undefined;
+  reworkRemainingAttempts?: number | null | undefined;
+  reworkRejectionStreak?: number | null | undefined;
+  reworkMaxAttempts?: number | null | undefined;
+  canClearVetoLock?: boolean | undefined;
+  onClearVetoLock?: (() => void) | undefined;
   testId?: string | undefined;
 }
 
@@ -107,10 +122,75 @@ export function GateStatusPill({
   onCancelGate,
   onJumpToComment,
   onOpenTranscript,
+  reworkRemainingAttempts,
+  reworkRejectionStreak,
+  reworkMaxAttempts,
+  canClearVetoLock = false,
+  onClearVetoLock,
   testId,
 }: GateStatusPillProps): JSX.Element {
   const [copiedHash, setCopiedHash] = useState(false);
   const timer = useElapsedGateTimer(status === 'pending' ? pendingGate?.started_at : undefined);
+
+  if (status === 'tripped') {
+    const streakText =
+      typeof reworkRejectionStreak === 'number' && typeof reworkMaxAttempts === 'number' && reworkMaxAttempts > 0
+        ? ` (${String(reworkRejectionStreak)}/${String(reworkMaxAttempts)} failed attempts)`
+        : typeof reworkRejectionStreak === 'number' && reworkRejectionStreak > 0
+          ? ` (${String(reworkRejectionStreak)} failed attempts)`
+          : '';
+
+    const stopBubble = (e: React.SyntheticEvent): void => {
+      e.stopPropagation();
+    };
+
+    const popoverContent = (): ReactNode => (
+      <div
+        className="gate-popover gate-popover--tripped"
+        data-testid="gate-tripped-popover"
+        onClick={stopBubble}
+        onPointerDown={stopBubble}
+        onKeyDown={stopBubble}
+      >
+        <div className="gate-popover__line1 gate-popover__line1--danger">
+          🛑🤖 Veto Lock Active{streakText}
+        </div>
+        <div className="gate-popover__locked-msg" data-testid="gate-rework-locked-message">
+          {REWORK_LOCKED_MESSAGE}
+        </div>
+        {canClearVetoLock && onClearVetoLock && (
+          <button
+            type="button"
+            className="gate-popover__clear-lock-btn"
+            data-testid={issueKey ? `clear-veto-lock-btn-${issueKey}` : 'clear-veto-lock-button'}
+            onClick={(e) => {
+              e.stopPropagation();
+              onClearVetoLock();
+            }}
+          >
+            Clear Veto Lock
+          </button>
+        )}
+      </div>
+    );
+
+    return (
+      <span
+        className="gate-tripped-pill-wrap"
+        onClick={stopBubble}
+        onPointerDown={stopBubble}
+        onKeyDown={stopBubble}
+      >
+        <EmojiHint
+          kind="gateVetoed"
+          variant="interactive"
+          label="Veto Lock Active"
+          content={popoverContent}
+          testId={testId ?? (issueKey ? `gate-tripped-${issueKey}` : 'gate-tripped-pill')}
+        />
+      </span>
+    );
+  }
 
   if (status === 'pending') {
     const hookName = pendingGate?.hook_name ?? 'Workflow Gate';
@@ -183,6 +263,15 @@ export function GateStatusPill({
         <div className="gate-popover__reason" data-testid="gate-veto-reason">
           {reasonPreview}
         </div>
+        {typeof reworkRemainingAttempts === 'number' && reworkRemainingAttempts >= 1 && (
+          <div
+            className="gate-popover__rework-warning"
+            role="status"
+            data-testid="gate-rework-countdown-warning"
+          >
+            {formatReworkWarningMessage(reworkRemainingAttempts)}
+          </div>
+        )}
         {auditCommentId && (
           <button
             type="button"

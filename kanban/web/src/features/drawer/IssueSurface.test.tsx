@@ -2623,12 +2623,16 @@ describe('IssueSurface', () => {
 
       const resetBtn = screen.getByTestId('rework-reset-btn');
       fireEvent.click(resetBtn);
+      const modal = await screen.findByTestId('clear-veto-lock-modal');
+      expect(modal).toBeDefined();
+      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
 
       await waitFor(() => {
         expect(postSpy).toHaveBeenCalledWith(
           '/api/v1/issues/{issue_key}/reset-rework-breaker',
           expect.objectContaining({
             params: { issue_key: 'KAN-71' },
+            body: { note: null },
           }),
         );
       });
@@ -2642,7 +2646,7 @@ describe('IssueSurface', () => {
       const postDrawerSpy = vi
         .spyOn(apiClient, 'post')
         .mockResolvedValueOnce({ status: 'ok' })
-        .mockRejectedValueOnce(new Error('fail'));
+        .mockRejectedValueOnce(new Error('Reset rejected by server'));
       const drawerRender = render(
         <QueryClientProvider client={queryClient}>
           <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71']}>
@@ -2657,16 +2661,60 @@ describe('IssueSurface', () => {
       const drawerBanner = await screen.findByTestId('rework-tripped-banner');
       expect(drawerBanner).toBeDefined();
       fireEvent.click(screen.getByTestId('rework-reset-btn'));
+      fireEvent.change(await screen.findByTestId('clear-veto-lock-note-input'), {
+        target: { value: 'Verified fix manually' },
+      });
+      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
       await waitFor(() => {
         expect(postDrawerSpy).toHaveBeenCalledTimes(1);
+        expect(postDrawerSpy).toHaveBeenCalledWith(
+          '/api/v1/issues/{issue_key}/reset-rework-breaker',
+          expect.objectContaining({
+            params: { issue_key: 'KAN-71' },
+            body: { note: 'Verified fix manually' },
+          }),
+        );
       });
       fireEvent.click(screen.getByTestId('rework-reset-btn'));
+      fireEvent.click(await screen.findByTestId('clear-veto-lock-confirm-btn'));
       await waitFor(() => {
         expect(postDrawerSpy).toHaveBeenCalledTimes(2);
+        expect(screen.getByTestId('clear-veto-lock-error').textContent).toContain('Reset rejected by server');
       });
       getDrawerSpy.mockRestore();
       postDrawerSpy.mockRestore();
       drawerRender.unmount();
+    });
+
+    it('renders amber rework warning banner when rework_remaining_attempts >= 1', async () => {
+      const warningIssue = {
+        id: '01932e6b-0000-7000-8000-000000000073',
+        key: 'KAN-73',
+        project_key: 'KAN',
+        summary: 'Warning Test Issue',
+        description_markdown: 'Approaching lock',
+        capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
+        rework_tripped_at: null,
+        rework_rejection_streak: 2,
+        rework_max_attempts: 3,
+        rework_remaining_attempts: 1,
+      };
+      const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValue(warningIssue);
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { unmount } = render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-73']}>
+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-73" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      const banner = await screen.findByTestId('rework-warning-banner');
+      expect(banner.textContent).toContain(
+        'This ticket will become locked, requiring human intervention, in 1 more failed attempt',
+      );
+      getSpy.mockRestore();
+      unmount();
     });
 
     it('renders collapsible workpad section with workpad notes and revision', async () => {

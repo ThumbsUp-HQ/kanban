@@ -69,6 +69,10 @@ export interface WorkflowGateEventPayload {
   audit_comment_id?: string | undefined;
   reason?: string | undefined;
   invoking_user_id?: string | undefined;
+  rework_rejection_streak?: number | null | undefined;
+  rework_tripped_at?: string | null | undefined;
+  rework_max_attempts?: number | null | undefined;
+  rework_remaining_attempts?: number | null | undefined;
 }
 
 export interface GateActivityItem {

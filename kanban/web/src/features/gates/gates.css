@@ -675,3 +675,260 @@
     min-height: var(--tap-min, 44px);
   }
 }
+
+/* KAN-984: Veto Lock Active pill, countdown warning, and ClearVetoLockModal */
+.gate-tripped-pill-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.gate-tripped-pill-wrap .emoji-hint,
+.gate-tripped-pill-wrap .emoji-hint[data-testid^='gate-'],
+.gate-tripped-pill-wrap .emoji-hint[data-testid^='drawer-gate-'] {
+  background: var(--danger-bg, #ffe4e6);
+  border: 1px solid var(--callout-danger-border, #fecdd3);
+  color: var(--danger-fg, #881337);
+  border-radius: var(--radius-full, 9999px);
+  font-weight: 700;
+  padding: 0 var(--space-2, 8px);
+}
+
+[data-theme='dark'] .gate-tripped-pill-wrap .emoji-hint,
+[data-theme='dark'] .gate-tripped-pill-wrap .emoji-hint[data-testid^='gate-'],
+[data-theme='dark'] .gate-tripped-pill-wrap .emoji-hint[data-testid^='drawer-gate-'] {
+  background: rgba(190, 18, 60, 0.25);
+  border-color: rgba(251, 113, 133, 0.55);
+  color: #fecdd3;
+}
+
+.gate-popover__line1--danger {
+  color: var(--danger-fg, #9f1239);
+}
+
+[data-theme='dark'] .gate-popover__line1--danger {
+  color: #fecdd3;
+}
+
+.gate-popover__locked-msg {
+  font-size: 0.75rem;
+  color: var(--fg-primary, #0f172a);
+  background: var(--danger-bg, #fff1f2);
+  border: 1px solid var(--callout-danger-border, #fecdd3);
+  border-radius: var(--radius-sm, 4px);
+  padding: var(--space-2, 8px);
+}
+
+[data-theme='dark'] .gate-popover__locked-msg {
+  background: rgba(190, 18, 60, 0.18);
+  border-color: rgba(251, 113, 133, 0.45);
+  color: #ffe4e6;
+}
+
+.gate-popover__rework-warning {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--warn-fg, #78350f);
+  background: var(--warn-bg, #fef3c7);
+  border: 1px solid var(--callout-warning-border, #fde68a);
+  border-radius: var(--radius-sm, 4px);
+  padding: var(--space-1, 4px) var(--space-2, 8px);
+}
+
+[data-theme='dark'] .gate-popover__rework-warning {
+  background: rgba(217, 119, 6, 0.22);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fef3c7;
+}
+
+.gate-popover__clear-lock-btn {
+  margin-top: var(--space-1, 4px);
+  align-self: flex-start;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: var(--space-1, 4px) var(--space-3, 12px);
+  border-radius: var(--radius-sm, 4px);
+  border: 1px solid #9f1239;
+  background: #be123c;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.gate-popover__clear-lock-btn:hover {
+  filter: brightness(0.92);
+}
+
+[data-theme='dark'] .gate-popover__clear-lock-btn {
+  border-color: #fb7185;
+  background: #be123c;
+  color: #ffffff;
+}
+
+.clear-veto-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4, 16px);
+  background: rgba(15, 23, 42, 0.65);
+  backdrop-filter: blur(2px);
+}
+
+.clear-veto-modal {
+  width: min(460px, 100%);
+  border-radius: var(--radius-lg, 12px);
+  border: 1px solid var(--border-subtle, #cbd5e1);
+  background: var(--bg-surface, #ffffff);
+  color: var(--fg-primary, #0f172a);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+
+.clear-veto-modal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  padding: var(--space-4, 16px);
+  border-bottom: 1px solid var(--border-subtle, #cbd5e1);
+}
+
+.clear-veto-modal__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--danger-fg, #9f1239);
+}
+
+.clear-veto-modal__issue-key {
+  white-space: nowrap;
+}
+
+[data-theme='dark'] .clear-veto-modal__title {
+  color: #fecdd3;
+}
+
+.clear-veto-modal__close {
+  border: 1px solid var(--border-subtle, #cbd5e1);
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--fg-primary, #0f172a);
+  padding: var(--space-1, 4px) var(--space-2, 8px);
+  cursor: pointer;
+}
+
+.clear-veto-modal__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+  padding: var(--space-4, 16px);
+}
+
+.clear-veto-modal__description {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--fg-secondary, #475569);
+}
+
+.clear-veto-modal__error {
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--callout-danger-border, #fecdd3);
+  background: var(--danger-bg, #fff1f2);
+  color: var(--danger-fg, #881337);
+  font-size: 0.8125rem;
+}
+
+[data-theme='dark'] .clear-veto-modal__error {
+  background: rgba(190, 18, 60, 0.22);
+  border-color: rgba(251, 113, 133, 0.45);
+  color: #ffe4e6;
+}
+
+.clear-veto-modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1, 4px);
+}
+
+.clear-veto-modal__label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+}
+
+.clear-veto-modal__label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--fg-primary, #0f172a);
+}
+
+.clear-veto-modal__counter {
+  font-size: 0.75rem;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: var(--fg-muted, #64748b);
+}
+
+.clear-veto-modal__textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border-subtle, #cbd5e1);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-surface-raised, #f8fafc);
+  color: var(--fg-primary, #0f172a);
+  padding: var(--space-2, 8px);
+  font-size: 0.875rem;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.clear-veto-modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2, 8px);
+  margin-top: var(--space-1, 4px);
+}
+
+.clear-veto-modal__btn {
+  padding: var(--space-2, 8px) var(--space-4, 16px);
+  border-radius: var(--radius-sm, 6px);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.clear-veto-modal__btn--cancel {
+  border: 1px solid var(--border-subtle, #cbd5e1);
+  background: var(--bg-surface, #ffffff);
+  color: var(--fg-primary, #0f172a);
+}
+
+.clear-veto-modal__btn--confirm {
+  border: 1px solid #9f1239;
+  background: #be123c;
+  color: #ffffff;
+}
+
+[data-theme='dark'] .clear-veto-modal__btn--confirm {
+  border-color: #fb7185;
+  background: #be123c;
+  color: #ffffff;
+}
+
+.clear-veto-modal__btn--confirm:disabled,
+.clear-veto-modal__btn--cancel:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .gate-popover__clear-lock-btn,
+  .clear-veto-modal__close,
+  .clear-veto-modal__btn {
+    min-height: var(--tap-min, 44px);
+    min-width: var(--tap-min, 44px);
+  }
+}

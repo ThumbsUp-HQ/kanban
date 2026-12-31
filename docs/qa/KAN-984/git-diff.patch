@@ -1,0 +1,2080 @@
+diff --git a/kanban/web/src/features/board/BoardCard.test.tsx b/kanban/web/src/features/board/BoardCard.test.tsx
+index 45ad23c06..7043c6d0e 100644
+--- a/kanban/web/src/features/board/BoardCard.test.tsx
++++ b/kanban/web/src/features/board/BoardCard.test.tsx
+@@ -996,5 +996,65 @@ describe('BoardCard Component', () => {
+         unmount();
+       }
+     });
++
++    it('renders tripped veto lock pill, stops card click bubbling, and gates Clear Veto Lock on human admins (KAN-984)', () => {
++      const onOpenPeek = vi.fn();
++      const trippedIssue: BoardIssue = {
++        ...baseIssue,
++        key: 'KAN-984',
++        rework_tripped_at: '2026-12-31T00:00:00Z',
++        rework_rejection_streak: 3,
++        rework_max_attempts: 3,
++        rework_remaining_attempts: 0,
++        capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
++      };
++
++      const { rerender } = render(
++        <BoardCard
++          issue={trippedIssue}
++          stateGroup="started"
++          isHumanUser={false}
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++
++      const pill = screen.getByTestId('gate-tripped-KAN-984');
++      fireEvent.click(pill);
++      expect(onOpenPeek).not.toHaveBeenCalled();
++
++      // Agent user must NOT see Clear Veto Lock button
++      fireEvent.focus(pill);
++      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
++
++      // Read-only viewer must NOT see Clear Veto Lock button
++      rerender(
++        <BoardCard
++          issue={{ ...trippedIssue, capabilities: ['VIEW'] }}
++          stateGroup="started"
++          isHumanUser={true}
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
++      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
++
++      // Human admin sees Clear Veto Lock button and opens ClearVetoLockModal without opening peek
++      rerender(
++        <BoardCard
++          issue={trippedIssue}
++          stateGroup="started"
++          isHumanUser={true}
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
++      fireEvent.click(screen.getByTestId('clear-veto-lock-btn-KAN-984'));
++      expect(screen.getByTestId('clear-veto-lock-modal')).toBeDefined();
++      expect(onOpenPeek).not.toHaveBeenCalled();
++
++      // Escape closes modal
++      fireEvent.keyDown(screen.getByTestId('clear-veto-lock-modal'), { key: 'Escape' });
++      expect(screen.queryByTestId('clear-veto-lock-modal')).toBeNull();
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/board/BoardCard.tsx b/kanban/web/src/features/board/BoardCard.tsx
+index fa1f54c62..8be4f7b6e 100644
+--- a/kanban/web/src/features/board/BoardCard.tsx
++++ b/kanban/web/src/features/board/BoardCard.tsx
+@@ -1,4 +1,5 @@
+-import React, { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react';
++import React, { useContext, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react';
++import { QueryClientContext } from '@tanstack/react-query';
+ import {
+   draggable,
+   dropTargetForElements,
+@@ -6,6 +7,8 @@ import {
+ import { EmojiHint } from '../../components/emoji/EmojiHint.tsx';
+ import { UserAvatar } from '../../components/user/UserAvatar.tsx';
+ import { GateStatusPill } from '../gates/GateStatusPill.tsx';
++import { ClearVetoLockModal } from '../gates/ClearVetoLockModal.tsx';
++import { qk } from '../../api/queryKeys.ts';
+ import { setOpenerElement } from '../drawer/IssueKeyLink.tsx';
+ import { QuickFieldPopover } from '../views/QuickFieldPopover.tsx';
+ import { useTouchDragSensor } from '../views/useTouchDragSensor.ts';
+@@ -38,6 +41,8 @@ export interface BoardCardProps {
+   liveActivity?: CardLiveVisualState | undefined;
+   onSweepComplete?: ((issueKey: string, seq: number) => void) | undefined;
+   onArrivalComplete?: ((issueKey: string) => void) | undefined;
++  isHumanUser?: boolean | undefined;
++  onVetoLockCleared?: ((issueKey: string) => void) | undefined;
+ }
+ 
+ export function getCardDragData(issue: BoardIssue) {
+@@ -180,9 +185,14 @@ export function BoardCard({
+   liveActivity,
+   onSweepComplete,
+   onArrivalComplete,
++  isHumanUser,
++  onVetoLockCleared,
+ }: BoardCardProps): JSX.Element {
+   const cardRef = useRef<HTMLDivElement | null>(null);
++  const queryClient = useContext(QueryClientContext);
+   const isGatePending = issue.gate_status === 'pending' || Boolean(issue.pending_gate);
++  const isReworkTripped = Boolean(issue.rework_tripped_at);
++  const [isClearVetoModalOpen, setIsClearVetoModalOpen] = useState(false);
+   const [isStatePopoverOpen, setIsStatePopoverOpen] = useState(false);
+   const [popoverAnchor, setPopoverAnchor] = useState<DOMRect | null>(null);
+   const [isTouchPopoverOpen, setIsTouchPopoverOpen] = useState(false);
+@@ -216,6 +226,18 @@ export function BoardCard({
+     capabilities.includes('EDIT') ||
+     capabilities.includes('ADMIN');
+ 
++  const cachedMe = queryClient?.getQueryData<{
++    principal_type?: string | null;
++    type?: string | null;
++    is_agent?: boolean | null;
++  }>(qk.me());
++  const isCachedAgent =
++    cachedMe?.principal_type?.toUpperCase() === 'AGENT' ||
++    cachedMe?.type?.toUpperCase() === 'AGENT' ||
++    cachedMe?.is_agent === true;
++  const effectiveIsHumanUser = isHumanUser ?? !isCachedAgent;
++  const canClearVetoLock = effectiveIsHumanUser && canTransition;
++
+   const resolvedStateName =
+     issue.state?.name ??
+     projectStates?.find((s) => s.id === issue.state_id)?.name ??
+@@ -554,7 +576,24 @@ export function BoardCard({
+               </button>
+             </>
+           )}
+-          {isGatePending && (
++          {isReworkTripped && (
++            <span
++              className="board-card-tripped-pill-guard"
++              onClick={(e) => { e.stopPropagation(); }}
++              onPointerDown={(e) => { e.stopPropagation(); }}
++              onKeyDown={(e) => { e.stopPropagation(); }}
++            >
++              <GateStatusPill
++                status="tripped"
++                issueKey={issue.key}
++                reworkRejectionStreak={issue.rework_rejection_streak}
++                reworkMaxAttempts={issue.rework_max_attempts}
++                canClearVetoLock={canClearVetoLock}
++                onClearVetoLock={() => { setIsClearVetoModalOpen(true); }}
++              />
++            </span>
++          )}
++          {!isReworkTripped && isGatePending && (
+             <GateStatusPill
+               status="pending"
+               pendingGate={issue.pending_gate}
+@@ -563,17 +602,20 @@ export function BoardCard({
+               onCancelGate={onCancelGate}
+             />
+           )}
+-          {!isGatePending &&
++          {!isReworkTripped &&
++            !isGatePending &&
+             (issue.gate_status === 'rejected' ||
+               issue.latest_gate_verdict?.decision === 'reject') && (
+               <GateStatusPill
+                 status="rejected"
+                 latestVerdict={issue.latest_gate_verdict}
+                 issueKey={issue.key}
++                reworkRemainingAttempts={issue.rework_remaining_attempts}
+                 onJumpToComment={onJumpToComment}
+               />
+             )}
+-          {!isGatePending &&
++          {!isReworkTripped &&
++            !isGatePending &&
+             (issue.gate_status === 'approved' ||
+               issue.latest_gate_verdict?.decision === 'approve') && (
+               <GateStatusPill
+@@ -739,6 +781,21 @@ export function BoardCard({
+           }}
+         />
+       )}
++      {isClearVetoModalOpen && (
++        <ClearVetoLockModal
++          isOpen={isClearVetoModalOpen}
++          issueKey={issue.key}
++          onClose={() => { setIsClearVetoModalOpen(false); }}
++          onCleared={() => {
++            onVetoLockCleared?.(issue.key);
++            if (queryClient) {
++              void queryClient.invalidateQueries({ queryKey: ['issues'] });
++              void queryClient.invalidateQueries({ queryKey: qk.issue(issue.key) });
++            }
++            window.dispatchEvent(new CustomEvent('kb:issue-updated'));
++          }}
++        />
++      )}
+       {livePillLabel && (
+         <span
+           className={`board-card-live-pill ${tintSlug ? `board-card-live-pill--${tintSlug}` : ''}`}
+diff --git a/kanban/web/src/features/board/boardApi.ts b/kanban/web/src/features/board/boardApi.ts
+index 684a24cdc..18d5c947d 100644
+--- a/kanban/web/src/features/board/boardApi.ts
++++ b/kanban/web/src/features/board/boardApi.ts
+@@ -51,6 +51,10 @@ export interface BoardIssue {
+   gate_status?: 'pending' | 'rejected' | 'approved' | null | undefined;
+   pending_gate?: PendingGateInfo | null | undefined;
+   latest_gate_verdict?: LatestGateVerdict | null | undefined;
++  rework_rejection_streak?: number | null | undefined;
++  rework_tripped_at?: string | null | undefined;
++  rework_max_attempts?: number | null | undefined;
++  rework_remaining_attempts?: number | null | undefined;
+   has_explicit_acl?: boolean | undefined;
+   [key: string]: unknown;
+ }
+diff --git a/kanban/web/src/features/drawer/IssueHeader.tsx b/kanban/web/src/features/drawer/IssueHeader.tsx
+index f0ec44aec..17cbbe225 100644
+--- a/kanban/web/src/features/drawer/IssueHeader.tsx
++++ b/kanban/web/src/features/drawer/IssueHeader.tsx
+@@ -3,6 +3,7 @@ import { EmojiHint } from '../../components/emoji/EmojiHint';
+ import type { EmojiKey } from '../../components/emoji/emojiRegistry';
+ import { StateBadge } from '../../components/state/StateBadge';
+ import { AccessPill } from './AccessPill';
++import { GateStatusPill } from '../gates/GateStatusPill';
+ import { hasIssuePermission } from './permissions';
+ import { useIssueSurfaceSlots, type IssueDetail } from './slots';
+ import { copyToClipboard } from '../../utils/clipboard';
+@@ -278,6 +279,28 @@ export function IssueHeader({
+         }}
+       />
+ 
++      {issue.rework_tripped_at && (
++        <GateStatusPill
++          status="tripped"
++          issueKey={issue.key}
++          reworkRejectionStreak={issue.rework_rejection_streak}
++          reworkMaxAttempts={issue.rework_max_attempts}
++          testId={`drawer-gate-tripped-${issue.key}`}
++        />
++      )}
++      {!issue.rework_tripped_at &&
++        issue.latest_gate_verdict?.decision === 'reject' &&
++        typeof issue.rework_remaining_attempts === 'number' &&
++        issue.rework_remaining_attempts >= 1 && (
++          <GateStatusPill
++            status="rejected"
++            latestVerdict={issue.latest_gate_verdict}
++            issueKey={issue.key}
++            reworkRemainingAttempts={issue.rework_remaining_attempts}
++            testId={`drawer-gate-vetoed-${issue.key}`}
++          />
++        )}
++
+       <div className="issue-header__slots">
+         <StudioDocLink
+           href="/docs/ticket-screen-and-work-item-features#the-960px-ticket-peek-drawer-peek"
+diff --git a/kanban/web/src/features/drawer/IssueSurface.css b/kanban/web/src/features/drawer/IssueSurface.css
+index eb78e2094..9e953dbf4 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.css
++++ b/kanban/web/src/features/drawer/IssueSurface.css
+@@ -1292,6 +1292,103 @@
+   }
+ }
+ 
++/* KAN-984: Rework circuit breaker tripped & warning banners */
++.surface__rework-tripped-banner {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--space-3, 12px);
++  margin: var(--space-3, 12px) 0;
++  padding: var(--space-3, 12px) var(--space-4, 16px);
++  border-radius: var(--radius-md, 8px);
++  border: 1px solid var(--callout-danger-border, #fecdd3);
++  background: var(--danger-bg, #fff1f2);
++  color: var(--danger-fg, #881337);
++  font-size: 0.875rem;
++  line-height: 1.45;
++}
++
++[data-theme='dark'] .surface__rework-tripped-banner {
++  background: rgba(190, 18, 60, 0.2);
++  border-color: rgba(251, 113, 133, 0.5);
++  color: #ffe4e6;
++}
++
++.rework-tripped-banner__message {
++  display: flex;
++  align-items: center;
++  gap: var(--space-2, 8px);
++  flex: 1;
++  min-width: 220px;
++}
++
++.rework-tripped-banner__icon {
++  font-size: 1rem;
++  flex-shrink: 0;
++}
++
++.rework-tripped-banner__error {
++  width: 100%;
++  font-size: 0.8125rem;
++  font-weight: 600;
++  color: var(--danger-fg, #9f1239);
++}
++
++.rework-tripped-banner__reset-btn {
++  padding: var(--space-2, 8px) var(--space-3, 12px);
++  border-radius: var(--radius-sm, 6px);
++  border: 1px solid #9f1239;
++  background: #be123c;
++  color: #ffffff;
++  font-size: 0.8125rem;
++  font-weight: 600;
++  cursor: pointer;
++  white-space: nowrap;
++}
++
++.rework-tripped-banner__reset-btn:hover {
++  filter: brightness(0.92);
++}
++
++[data-theme='dark'] .rework-tripped-banner__reset-btn {
++  border-color: #fb7185;
++  background: #be123c;
++  color: #ffffff;
++}
++
++.surface__rework-warning-banner {
++  display: flex;
++  align-items: center;
++  gap: var(--space-2, 8px);
++  margin: var(--space-3, 12px) 0;
++  padding: var(--space-2, 8px) var(--space-4, 16px);
++  border-radius: var(--radius-md, 8px);
++  border: 1px solid var(--callout-warning-border, #fde68a);
++  background: var(--warn-bg, #fef3c7);
++  color: var(--warn-fg, #78350f);
++  font-size: 0.875rem;
++  line-height: 1.45;
++}
++
++[data-theme='dark'] .surface__rework-warning-banner {
++  background: rgba(217, 119, 6, 0.22);
++  border-color: rgba(251, 191, 36, 0.45);
++  color: #fef3c7;
++}
++
++.rework-warning-banner__icon {
++  font-size: 1rem;
++  flex-shrink: 0;
++}
++
++@media (max-width: 767px), (pointer: coarse) {
++  .rework-tripped-banner__reset-btn {
++    min-height: var(--tap-min, 44px);
++    min-width: var(--tap-min, 44px);
++  }
++}
++
+ 
+ 
+ 
+diff --git a/kanban/web/src/features/drawer/IssueSurface.test.tsx b/kanban/web/src/features/drawer/IssueSurface.test.tsx
+index 4b394a8d3..267319b27 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.test.tsx
++++ b/kanban/web/src/features/drawer/IssueSurface.test.tsx
+@@ -2623,12 +2623,16 @@ describe('IssueSurface', () => {
+ 
+       const resetBtn = screen.getByTestId('rework-reset-btn');
+       fireEvent.click(resetBtn);
++      const modal = await screen.findByTestId('clear-veto-lock-modal');
++      expect(modal).toBeDefined();
++      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
+ 
+       await waitFor(() => {
+         expect(postSpy).toHaveBeenCalledWith(
+           '/api/v1/issues/{issue_key}/reset-rework-breaker',
+           expect.objectContaining({
+             params: { issue_key: 'KAN-71' },
++            body: { note: null },
+           }),
+         );
+       });
+@@ -2642,7 +2646,7 @@ describe('IssueSurface', () => {
+       const postDrawerSpy = vi
+         .spyOn(apiClient, 'post')
+         .mockResolvedValueOnce({ status: 'ok' })
+-        .mockRejectedValueOnce(new Error('fail'));
++        .mockRejectedValueOnce(new Error('Reset rejected by server'));
+       const drawerRender = render(
+         <QueryClientProvider client={queryClient}>
+           <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71']}>
+@@ -2657,18 +2661,62 @@ describe('IssueSurface', () => {
+       const drawerBanner = await screen.findByTestId('rework-tripped-banner');
+       expect(drawerBanner).toBeDefined();
+       fireEvent.click(screen.getByTestId('rework-reset-btn'));
++      fireEvent.change(await screen.findByTestId('clear-veto-lock-note-input'), {
++        target: { value: 'Verified fix manually' },
++      });
++      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
+       await waitFor(() => {
+         expect(postDrawerSpy).toHaveBeenCalledTimes(1);
++        expect(postDrawerSpy).toHaveBeenCalledWith(
++          '/api/v1/issues/{issue_key}/reset-rework-breaker',
++          expect.objectContaining({
++            params: { issue_key: 'KAN-71' },
++            body: { note: 'Verified fix manually' },
++          }),
++        );
+       });
+       fireEvent.click(screen.getByTestId('rework-reset-btn'));
++      fireEvent.click(await screen.findByTestId('clear-veto-lock-confirm-btn'));
+       await waitFor(() => {
+         expect(postDrawerSpy).toHaveBeenCalledTimes(2);
++        expect(screen.getByTestId('clear-veto-lock-error').textContent).toContain('Reset rejected by server');
+       });
+       getDrawerSpy.mockRestore();
+       postDrawerSpy.mockRestore();
+       drawerRender.unmount();
+     });
+ 
++    it('renders amber rework warning banner when rework_remaining_attempts >= 1', async () => {
++      const warningIssue = {
++        id: '01932e6b-0000-7000-8000-000000000073',
++        key: 'KAN-73',
++        project_key: 'KAN',
++        summary: 'Warning Test Issue',
++        description_markdown: 'Approaching lock',
++        capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
++        rework_tripped_at: null,
++        rework_rejection_streak: 2,
++        rework_max_attempts: 3,
++        rework_remaining_attempts: 1,
++      };
++      const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValue(warningIssue);
++      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      const { unmount } = render(
++        <QueryClientProvider client={queryClient}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-73']}>
++            <IssueSurfaceRoot mode="drawer" issueKey="KAN-73" projectKey="KAN" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      const banner = await screen.findByTestId('rework-warning-banner');
++      expect(banner.textContent).toContain(
++        'This ticket will become locked, requiring human intervention, in 1 more failed attempt',
++      );
++      getSpy.mockRestore();
++      unmount();
++    });
++
+     it('renders collapsible workpad section with workpad notes and revision', async () => {
+       const issueWithWorkpad = {
+         id: '01932e6b-0000-7000-8000-000000000072',
+diff --git a/kanban/web/src/features/drawer/IssueSurface.tsx b/kanban/web/src/features/drawer/IssueSurface.tsx
+index 117f0bd4d..de52253f0 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.tsx
++++ b/kanban/web/src/features/drawer/IssueSurface.tsx
+@@ -314,6 +314,8 @@ function IssueSurfaceContent({
+   const [isCsvExportOpen, setIsCsvExportOpen] = useState(false);
+   const [csvExportFormat, setCsvExportFormat] = useState<'csv' | 'zip_csv'>('csv');
+   const [isReportExportOpen, setIsReportExportOpen] = useState(false);
++  const [isClearVetoModalOpen, setIsClearVetoModalOpen] = useState(false);
++  const [reworkResetError, setReworkResetError] = useState<string | null>(null);
+   const shareMenuRef = useRef<HTMLDivElement | null>(null);
+   const shareButtonRef = useRef<HTMLButtonElement | null>(null);
+ 
+@@ -482,12 +484,21 @@ function IssueSurfaceContent({
+     staleTime: 30_000,
+   });
+ 
+-  const { data: cachedMe } = useQuery<{ id?: string } | null>({
++  const { data: cachedMe } = useQuery<{
++    id?: string;
++    principal_type?: string | null;
++    type?: string | null;
++    is_agent?: boolean | null;
++  } | null>({
+     queryKey: qk.me(),
+     queryFn: () => Promise.resolve(null),
+     enabled: false,
+   });
+   const currentUserId = typeof cachedMe?.id === 'string' ? cachedMe.id : undefined;
++  const isHumanUser =
++    cachedMe?.principal_type?.toUpperCase() !== 'AGENT' &&
++    cachedMe?.type?.toUpperCase() !== 'AGENT' &&
++    cachedMe?.is_agent !== true;
+ 
+   const issueObjectId = typeof issue?.object_id === 'string' ? issue.object_id : undefined;
+   const readObjectId = issueObjectId ?? (typeof issue?.id === 'string' ? issue.id : undefined);
+@@ -1200,44 +1211,60 @@ function IssueSurfaceContent({
+       }
+     };
+ 
+-    const proseBody = (
+-      <>
+-        {currentIssue.rework_tripped_at && (
++    const reworkRemaining =
++      typeof currentIssue.rework_remaining_attempts === 'number'
++        ? currentIssue.rework_remaining_attempts
++        : null;
++
++    const reworkBanner = currentIssue.rework_tripped_at ? (
++      <div
++        className="surface__rework-tripped-banner"
++        role="alert"
++        data-testid="rework-tripped-banner"
++      >
++        <div className="rework-tripped-banner__message">
++          <span className="rework-tripped-banner__icon">🛑🤖</span>
++          <span>
++            Rework loop limit exceeded. {gates.REWORK_LOCKED_MESSAGE}.
++          </span>
++        </div>
++        {reworkResetError && (
+           <div
+-            className="surface__rework-tripped-banner"
++            className="rework-tripped-banner__error"
+             role="alert"
+-            data-testid="rework-tripped-banner"
++            data-testid="rework-reset-error"
+           >
+-            <div className="rework-tripped-banner__message">
+-              <span className="rework-tripped-banner__icon">🛑🤖</span>
+-              <span>
+-                Rework loop limit exceeded. Agent-initiated transitions are paused until human intervention or reset.
+-              </span>
+-            </div>
+-            {canTransition && (
+-              <button
+-                type="button"
+-                className="rework-tripped-banner__reset-btn"
+-                data-testid="rework-reset-btn"
+-                onClick={() => {
+-                  void (async () => {
+-                    try {
+-                      await apiClient.post('/api/v1/issues/{issue_key}/reset-rework-breaker', {
+-                        params: { issue_key: currentIssue.key },
+-                      });
+-                      void refetch();
+-                      window.dispatchEvent(new CustomEvent('kb:issue-updated'));
+-                    } catch {
+-                      // ignore
+-                    }
+-                  })();
+-                }}
+-              >
+-                Reset Circuit Breaker
+-              </button>
+-            )}
++            {reworkResetError}
+           </div>
+         )}
++        {isHumanUser && canTransition && (
++          <button
++            type="button"
++            className="rework-tripped-banner__reset-btn"
++            data-testid="rework-reset-btn"
++            onClick={() => {
++              setReworkResetError(null);
++              setIsClearVetoModalOpen(true);
++            }}
++          >
++            Clear Veto Lock
++          </button>
++        )}
++      </div>
++    ) : reworkRemaining !== null && reworkRemaining >= 1 ? (
++      <div
++        className="surface__rework-warning-banner"
++        role="status"
++        data-testid="rework-warning-banner"
++      >
++        <span className="rework-warning-banner__icon">⚠️</span>
++        <span>{gates.formatReworkWarningMessage(reworkRemaining)}</span>
++      </div>
++    ) : null;
++
++    const proseBody = (
++      <>
++        {reworkBanner}
+         {conflictError && (
+           <div
+             className="surface__conflict-banner"
+@@ -1831,42 +1858,7 @@ function IssueSurfaceContent({
+             <div className="split-body-grid" data-testid="split-body-grid">
+               {/* Left / Main Column */}
+                 <div className="split-main-col">
+-                  {currentIssue.rework_tripped_at && (
+-                    <div
+-                      className="surface__rework-tripped-banner"
+-                      role="alert"
+-                      data-testid="rework-tripped-banner"
+-                    >
+-                      <div className="rework-tripped-banner__message">
+-                        <span className="rework-tripped-banner__icon">🛑🤖</span>
+-                        <span>
+-                          Rework loop limit exceeded. Agent-initiated transitions are paused until human intervention or reset.
+-                        </span>
+-                      </div>
+-                      {canTransition && (
+-                        <button
+-                          type="button"
+-                          className="rework-tripped-banner__reset-btn"
+-                          data-testid="rework-reset-btn"
+-                          onClick={() => {
+-                            void (async () => {
+-                              try {
+-                                await apiClient.post('/api/v1/issues/{issue_key}/reset-rework-breaker', {
+-                                  params: { issue_key: currentIssue.key },
+-                                });
+-                                void refetch();
+-                                window.dispatchEvent(new CustomEvent('kb:issue-updated'));
+-                              } catch {
+-                                // ignore
+-                              }
+-                            })();
+-                          }}
+-                        >
+-                          Reset Circuit Breaker
+-                        </button>
+-                      )}
+-                    </div>
+-                  )}
++                  {reworkBanner}
+                   {conflictError && (
+                     <div
+                       className="surface__conflict-banner"
+@@ -2496,6 +2488,16 @@ function IssueSurfaceContent({
+             selectedIssueIds={[currentIssue.id ?? currentIssue.key]}
+           />
+         )}
++        <gates.ClearVetoLockModal
++          isOpen={isClearVetoModalOpen}
++          issueKey={currentIssue.key}
++          onClose={() => { setIsClearVetoModalOpen(false); }}
++          onCleared={() => {
++            setReworkResetError(null);
++            void refetch();
++            window.dispatchEvent(new CustomEvent('kb:issue-updated'));
++          }}
++        />
+       </>
+     );
+   };
+diff --git a/kanban/web/src/features/drawer/slots.tsx b/kanban/web/src/features/drawer/slots.tsx
+index af5324113..abd650a7f 100644
+--- a/kanban/web/src/features/drawer/slots.tsx
++++ b/kanban/web/src/features/drawer/slots.tsx
+@@ -82,6 +82,8 @@ export interface IssueDetail {
+   custom_fields?: Record<string, unknown> | null | undefined;
+   rework_rejection_streak?: number | null | undefined;
+   rework_tripped_at?: string | null | undefined;
++  rework_max_attempts?: number | null | undefined;
++  rework_remaining_attempts?: number | null | undefined;
+   workpad?: {
+     id?: string;
+     principal_id?: string;
+diff --git a/kanban/web/src/features/gates/ClearVetoLockModal.tsx b/kanban/web/src/features/gates/ClearVetoLockModal.tsx
+new file mode 100644
+index 000000000..15f4d2a9d
+--- /dev/null
++++ b/kanban/web/src/features/gates/ClearVetoLockModal.tsx
+@@ -0,0 +1,282 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import React, { useEffect, useRef, useState, type JSX } from 'react';
++import { createPortal } from 'react-dom';
++import { apiClient } from '../../api/client';
++import { useFocusTrap } from '../drawer/useFocusTrap';
++import './gates.css';
++
++export const MAX_VETO_RESET_NOTE_LENGTH = 500;
++
++export interface ClearVetoLockModalProps {
++  isOpen: boolean;
++  /** Single issue key to clear (used when mode === 'single'). */
++  issueKey?: string | undefined;
++  /** Optional bulk mode support for KAN-986 follow-up. */
++  mode?: 'single' | 'bulk' | undefined;
++  /** Issue keys for bulk mode (used when mode === 'bulk'). */
++  issueKeys?: string[] | undefined;
++  /** Optional custom submit handler (defaults to POST /api/v1/issues/{issue_key}/reset-rework-breaker). */
++  onConfirm?: ((note: string | null, keys: string[]) => Promise<void>) | undefined;
++  onCleared?: ((issueKeys: string[]) => void) | undefined;
++  onClose: () => void;
++}
++
++function extractApiErrorMessage(err: unknown): string {
++  if (err && typeof err === 'object') {
++    const obj = err as Record<string, unknown>;
++    if (typeof obj.detail === 'string' && obj.detail.trim()) {
++      return obj.detail;
++    }
++    if (typeof obj.message === 'string' && obj.message.trim()) {
++      return obj.message;
++    }
++    if (typeof obj.title === 'string' && obj.title.trim()) {
++      return obj.title;
++    }
++  }
++  if (err instanceof Error && err.message.trim()) {
++    return err.message;
++  }
++  return 'Failed to clear veto lock. Please try again.';
++}
++
++/**
++ * Confirmation modal for clearing a tripped rework loop veto lock.
++ * Initial focus lands on Confirm Clear Veto Lock for fast Enter -> Enter confirmation
++ * while preventing accidental single-tap mobile unlocks.
++ */
++function ClearVetoLockModalInner({
++  issueKey,
++  mode = 'single',
++  issueKeys,
++  onConfirm,
++  onCleared,
++  onClose,
++}: Omit<ClearVetoLockModalProps, 'isOpen'>): JSX.Element {
++  const [note, setNote] = useState('');
++  const [isSubmitting, setIsSubmitting] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++  const dialogRef = useRef<HTMLDivElement | null>(null);
++  const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
++
++  useFocusTrap(true, dialogRef, {
++    autoFocus: false,
++    onEscape: () => {
++      if (!isSubmitting) {
++        onClose();
++      }
++    },
++  });
++
++  useEffect(() => {
++    const timer = window.setTimeout(() => {
++      confirmBtnRef.current?.focus();
++    }, 0);
++    return () => {
++      window.clearTimeout(timer);
++    };
++  }, []);
++
++  const targetKeys =
++    mode === 'bulk'
++      ? (issueKeys ?? []).filter((k) => k.trim().length > 0)
++      : issueKey
++        ? [issueKey]
++        : [];
++
++  const titleNode =
++    mode === 'bulk' && targetKeys.length > 1 ? (
++      <>
++        Clear Veto Lock ({String(targetKeys.length)} tickets)
++      </>
++    ) : targetKeys[0] ? (
++      <>
++        Clear Veto Lock on{' '}
++        <span className="clear-veto-modal__issue-key">{targetKeys[0]}</span>
++      </>
++    ) : (
++      'Clear Veto Lock'
++    );
++
++  const handleStopBubble = (e: React.SyntheticEvent): void => {
++    e.stopPropagation();
++  };
++
++  const handleKeyDownStopBubble = (e: React.KeyboardEvent): void => {
++    e.stopPropagation();
++    if (e.key === 'Escape' && !isSubmitting) {
++      e.preventDefault();
++      onClose();
++    }
++  };
++
++  const handleSubmit = async (): Promise<void> => {
++    if (isSubmitting || targetKeys.length === 0) {
++      return;
++    }
++    setIsSubmitting(true);
++    setError(null);
++    const trimmed = note.trim();
++    const noteValue = trimmed.length > 0 ? trimmed.slice(0, MAX_VETO_RESET_NOTE_LENGTH) : null;
++
++    try {
++      if (onConfirm) {
++        await onConfirm(noteValue, targetKeys);
++      } else {
++        for (const key of targetKeys) {
++          await apiClient.post('/api/v1/issues/{issue_key}/reset-rework-breaker', {
++            params: { issue_key: key },
++            body: { note: noteValue },
++          });
++        }
++      }
++      onCleared?.(targetKeys);
++      onClose();
++    } catch (err: unknown) {
++      setError(extractApiErrorMessage(err));
++    } finally {
++      setIsSubmitting(false);
++    }
++  };
++
++  const modalContent = (
++    <div
++      className="clear-veto-modal-backdrop"
++      role="presentation"
++      data-testid="clear-veto-lock-backdrop"
++      onClick={(e) => {
++        e.stopPropagation();
++        if (!isSubmitting && e.target === e.currentTarget) {
++          onClose();
++        }
++      }}
++      onPointerDown={handleStopBubble}
++      onKeyDown={handleKeyDownStopBubble}
++    >
++      <div
++        ref={dialogRef}
++        className="clear-veto-modal"
++        role="dialog"
++        aria-modal="true"
++        aria-labelledby="clear-veto-lock-title"
++        aria-describedby="clear-veto-lock-desc"
++        data-testid="clear-veto-lock-modal"
++        onClick={handleStopBubble}
++        onPointerDown={handleStopBubble}
++      >
++        <div className="clear-veto-modal__header">
++          <h2 id="clear-veto-lock-title" className="clear-veto-modal__title">
++            <span aria-hidden="true">🛑🤖</span> {titleNode}
++          </h2>
++          <button
++            type="button"
++            className="clear-veto-modal__close"
++            data-testid="clear-veto-lock-close-btn"
++            aria-label="Cancel clear veto lock"
++            disabled={isSubmitting}
++            onClick={(e) => {
++              e.stopPropagation();
++              onClose();
++            }}
++          >
++            ✕
++          </button>
++        </div>
++
++        <form
++          className="clear-veto-modal__form"
++          onSubmit={(e) => {
++            e.preventDefault();
++            e.stopPropagation();
++            void handleSubmit();
++          }}
++        >
++          <p id="clear-veto-lock-desc" className="clear-veto-modal__description">
++            This will reset the consecutive gate rejection streak to 0 and allow workflow transitions to resume. Only authorized human users can clear a veto lock.
++          </p>
++
++          {error && (
++            <div
++              className="clear-veto-modal__error"
++              role="alert"
++              data-testid="clear-veto-lock-error"
++            >
++              {error}
++            </div>
++          )}
++
++          <div className="clear-veto-modal__field">
++            <div className="clear-veto-modal__label-row">
++              <label htmlFor="clear-veto-lock-note" className="clear-veto-modal__label">
++                Audit Note (optional)
++              </label>
++              <span className="clear-veto-modal__counter" data-testid="clear-veto-lock-char-count">
++                {String(note.length)}/{String(MAX_VETO_RESET_NOTE_LENGTH)}
++              </span>
++            </div>
++            <textarea
++              id="clear-veto-lock-note"
++              data-testid="clear-veto-lock-note-input"
++              className="clear-veto-modal__textarea"
++              maxLength={MAX_VETO_RESET_NOTE_LENGTH}
++              rows={3}
++              placeholder="Explain why this veto lock is being cleared (recorded in audit log)..."
++              value={note}
++              disabled={isSubmitting}
++              onChange={(e) => {
++                setNote(e.target.value.slice(0, MAX_VETO_RESET_NOTE_LENGTH));
++              }}
++              onKeyDown={(e) => {
++                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
++                  e.preventDefault();
++                  e.stopPropagation();
++                  void handleSubmit();
++                }
++              }}
++            />
++          </div>
++
++          <div className="clear-veto-modal__actions">
++            <button
++              type="button"
++              className="clear-veto-modal__btn clear-veto-modal__btn--cancel"
++              data-testid="clear-veto-lock-cancel-btn"
++              disabled={isSubmitting}
++              onClick={(e) => {
++                e.stopPropagation();
++                onClose();
++              }}
++            >
++              Cancel
++            </button>
++            <button
++              ref={confirmBtnRef}
++              type="submit"
++              className="clear-veto-modal__btn clear-veto-modal__btn--confirm"
++              data-testid="clear-veto-lock-confirm-btn"
++              disabled={isSubmitting || targetKeys.length === 0}
++            >
++              {isSubmitting ? 'Clearing...' : 'Confirm Clear Veto Lock'}
++            </button>
++          </div>
++        </form>
++      </div>
++    </div>
++  );
++
++  return typeof document !== 'undefined'
++    ? createPortal(modalContent, document.body)
++    : modalContent;
++}
++
++export function ClearVetoLockModal({
++  isOpen,
++  ...props
++}: ClearVetoLockModalProps): JSX.Element | null {
++  if (!isOpen) {
++    return null;
++  }
++  return <ClearVetoLockModalInner {...props} />;
++}
+diff --git a/kanban/web/src/features/gates/GateStatusPill.tsx b/kanban/web/src/features/gates/GateStatusPill.tsx
+index 108933886..1fa5c6b10 100644
+--- a/kanban/web/src/features/gates/GateStatusPill.tsx
++++ b/kanban/web/src/features/gates/GateStatusPill.tsx
+@@ -86,8 +86,18 @@ export function useElapsedGateTimer(startedAt: string | undefined): UseElapsedGa
+   };
+ }
+ 
++export const REWORK_LOCKED_MESSAGE =
++  'This ticket is now locked and requires human intervention to clear';
++
++export function formatReworkWarningMessage(remaining: number): string {
++  if (remaining === 1) {
++    return 'This ticket will become locked, requiring human intervention, in 1 more failed attempt';
++  }
++  return `This ticket will become locked, requiring human intervention, in ${String(remaining)} more failed attempts`;
++}
++
+ export interface GateStatusPillProps {
+-  status: 'pending' | 'rejected' | 'approved';
++  status: 'pending' | 'rejected' | 'approved' | 'tripped';
+   pendingGate?: PendingGateInfo | null | undefined;
+   latestVerdict?: LatestGateVerdict | null | undefined;
+   issueKey?: string | undefined;
+@@ -95,6 +105,11 @@ export interface GateStatusPillProps {
+   onCancelGate?: ((executionId: string) => void | Promise<void>) | undefined;
+   onJumpToComment?: ((commentId: string) => void) | undefined;
+   onOpenTranscript?: ((executionId: string) => void) | undefined;
++  reworkRemainingAttempts?: number | null | undefined;
++  reworkRejectionStreak?: number | null | undefined;
++  reworkMaxAttempts?: number | null | undefined;
++  canClearVetoLock?: boolean | undefined;
++  onClearVetoLock?: (() => void) | undefined;
+   testId?: string | undefined;
+ }
+ 
+@@ -107,11 +122,76 @@ export function GateStatusPill({
+   onCancelGate,
+   onJumpToComment,
+   onOpenTranscript,
++  reworkRemainingAttempts,
++  reworkRejectionStreak,
++  reworkMaxAttempts,
++  canClearVetoLock = false,
++  onClearVetoLock,
+   testId,
+ }: GateStatusPillProps): JSX.Element {
+   const [copiedHash, setCopiedHash] = useState(false);
+   const timer = useElapsedGateTimer(status === 'pending' ? pendingGate?.started_at : undefined);
+ 
++  if (status === 'tripped') {
++    const streakText =
++      typeof reworkRejectionStreak === 'number' && typeof reworkMaxAttempts === 'number' && reworkMaxAttempts > 0
++        ? ` (${String(reworkRejectionStreak)}/${String(reworkMaxAttempts)} failed attempts)`
++        : typeof reworkRejectionStreak === 'number' && reworkRejectionStreak > 0
++          ? ` (${String(reworkRejectionStreak)} failed attempts)`
++          : '';
++
++    const stopBubble = (e: React.SyntheticEvent): void => {
++      e.stopPropagation();
++    };
++
++    const popoverContent = (): ReactNode => (
++      <div
++        className="gate-popover gate-popover--tripped"
++        data-testid="gate-tripped-popover"
++        onClick={stopBubble}
++        onPointerDown={stopBubble}
++        onKeyDown={stopBubble}
++      >
++        <div className="gate-popover__line1 gate-popover__line1--danger">
++          🛑🤖 Veto Lock Active{streakText}
++        </div>
++        <div className="gate-popover__locked-msg" data-testid="gate-rework-locked-message">
++          {REWORK_LOCKED_MESSAGE}
++        </div>
++        {canClearVetoLock && onClearVetoLock && (
++          <button
++            type="button"
++            className="gate-popover__clear-lock-btn"
++            data-testid={issueKey ? `clear-veto-lock-btn-${issueKey}` : 'clear-veto-lock-button'}
++            onClick={(e) => {
++              e.stopPropagation();
++              onClearVetoLock();
++            }}
++          >
++            Clear Veto Lock
++          </button>
++        )}
++      </div>
++    );
++
++    return (
++      <span
++        className="gate-tripped-pill-wrap"
++        onClick={stopBubble}
++        onPointerDown={stopBubble}
++        onKeyDown={stopBubble}
++      >
++        <EmojiHint
++          kind="gateVetoed"
++          variant="interactive"
++          label="Veto Lock Active"
++          content={popoverContent}
++          testId={testId ?? (issueKey ? `gate-tripped-${issueKey}` : 'gate-tripped-pill')}
++        />
++      </span>
++    );
++  }
++
+   if (status === 'pending') {
+     const hookName = pendingGate?.hook_name ?? 'Workflow Gate';
+     const harness = pendingGate?.harness_label ?? pendingGate?.harness_kind ?? 'cli: agy -p';
+@@ -183,6 +263,15 @@ export function GateStatusPill({
+         <div className="gate-popover__reason" data-testid="gate-veto-reason">
+           {reasonPreview}
+         </div>
++        {typeof reworkRemainingAttempts === 'number' && reworkRemainingAttempts >= 1 && (
++          <div
++            className="gate-popover__rework-warning"
++            role="status"
++            data-testid="gate-rework-countdown-warning"
++          >
++            {formatReworkWarningMessage(reworkRemainingAttempts)}
++          </div>
++        )}
+         {auditCommentId && (
+           <button
+             type="button"
+diff --git a/kanban/web/src/features/gates/__tests__/GateStatusPill.test.tsx b/kanban/web/src/features/gates/__tests__/GateStatusPill.test.tsx
+index 989305080..13b1ccd94 100644
+--- a/kanban/web/src/features/gates/__tests__/GateStatusPill.test.tsx
++++ b/kanban/web/src/features/gates/__tests__/GateStatusPill.test.tsx
+@@ -380,4 +380,96 @@ describe('GateStatusPill & useElapsedGateTimer (KB-P5-25)', () => {
+       expect(screen.getByText('Gate: Workflow Gate')).not.toBeNull();
+     });
+   });
++
++  describe('GateStatusPill: Tripped / Veto Lock & Countdown Warning (KAN-984)', () => {
++    it('shows singular amber countdown warning when reworkRemainingAttempts === 1', () => {
++      render(
++        <GateStatusPill
++          status="rejected"
++          latestVerdict={{
++            decision: 'reject',
++            hook_name: 'qa-gate',
++            reason_preview: 'Missing proof',
++          }}
++          issueKey="KAN-984"
++          reworkRemainingAttempts={1}
++        />,
++      );
++
++      act(() => {
++        screen.getByTestId('gate-vetoed-KAN-984').focus();
++      });
++
++      expect(screen.getByTestId('gate-rework-countdown-warning').textContent).toBe(
++        'This ticket will become locked, requiring human intervention, in 1 more failed attempt',
++      );
++    });
++
++    it('shows plural amber countdown warning when reworkRemainingAttempts > 1', () => {
++      render(
++        <GateStatusPill
++          status="rejected"
++          latestVerdict={{
++            decision: 'reject',
++            hook_name: 'qa-gate',
++            reason_preview: 'Missing proof',
++          }}
++          issueKey="KAN-984"
++          reworkRemainingAttempts={2}
++        />,
++      );
++
++      act(() => {
++        screen.getByTestId('gate-vetoed-KAN-984').focus();
++      });
++
++      expect(screen.getByTestId('gate-rework-countdown-warning').textContent).toBe(
++        'This ticket will become locked, requiring human intervention, in 2 more failed attempts',
++      );
++    });
++
++    it('renders tripped pill with locked message and gates Clear Veto Lock button', () => {
++      const onClear = vi.fn();
++      const { rerender } = render(
++        <GateStatusPill
++          status="tripped"
++          issueKey="KAN-984"
++          reworkRejectionStreak={3}
++          reworkMaxAttempts={3}
++          canClearVetoLock={false}
++          onClearVetoLock={onClear}
++        />,
++      );
++
++      const trigger = screen.getByTestId('gate-tripped-KAN-984');
++      act(() => {
++        trigger.focus();
++      });
++
++      expect(screen.getByTestId('gate-tripped-popover').textContent).toContain('Veto Lock Active');
++      expect(screen.getByTestId('gate-tripped-popover').textContent).toContain('3/3 failed attempts');
++      expect(screen.getByTestId('gate-rework-locked-message').textContent).toBe(
++        'This ticket is now locked and requires human intervention to clear',
++      );
++      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
++
++      rerender(
++        <GateStatusPill
++          status="tripped"
++          issueKey="KAN-984"
++          reworkRejectionStreak={3}
++          reworkMaxAttempts={3}
++          canClearVetoLock={true}
++          onClearVetoLock={onClear}
++        />,
++      );
++
++      act(() => {
++        screen.getByTestId('gate-tripped-KAN-984').focus();
++      });
++
++      fireEvent.click(screen.getByTestId('clear-veto-lock-btn-KAN-984'));
++      expect(onClear).toHaveBeenCalledTimes(1);
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/gates/gates.css b/kanban/web/src/features/gates/gates.css
+index 95a9c2dd1..2a7e1cd7f 100644
+--- a/kanban/web/src/features/gates/gates.css
++++ b/kanban/web/src/features/gates/gates.css
+@@ -675,3 +675,260 @@
+     min-height: var(--tap-min, 44px);
+   }
+ }
++
++/* KAN-984: Veto Lock Active pill, countdown warning, and ClearVetoLockModal */
++.gate-tripped-pill-wrap {
++  display: inline-flex;
++  align-items: center;
++}
++
++.gate-tripped-pill-wrap .emoji-hint,
++.gate-tripped-pill-wrap .emoji-hint[data-testid^='gate-'],
++.gate-tripped-pill-wrap .emoji-hint[data-testid^='drawer-gate-'] {
++  background: var(--danger-bg, #ffe4e6);
++  border: 1px solid var(--callout-danger-border, #fecdd3);
++  color: var(--danger-fg, #881337);
++  border-radius: var(--radius-full, 9999px);
++  font-weight: 700;
++  padding: 0 var(--space-2, 8px);
++}
++
++[data-theme='dark'] .gate-tripped-pill-wrap .emoji-hint,
++[data-theme='dark'] .gate-tripped-pill-wrap .emoji-hint[data-testid^='gate-'],
++[data-theme='dark'] .gate-tripped-pill-wrap .emoji-hint[data-testid^='drawer-gate-'] {
++  background: rgba(190, 18, 60, 0.25);
++  border-color: rgba(251, 113, 133, 0.55);
++  color: #fecdd3;
++}
++
++.gate-popover__line1--danger {
++  color: var(--danger-fg, #9f1239);
++}
++
++[data-theme='dark'] .gate-popover__line1--danger {
++  color: #fecdd3;
++}
++
++.gate-popover__locked-msg {
++  font-size: 0.75rem;
++  color: var(--fg-primary, #0f172a);
++  background: var(--danger-bg, #fff1f2);
++  border: 1px solid var(--callout-danger-border, #fecdd3);
++  border-radius: var(--radius-sm, 4px);
++  padding: var(--space-2, 8px);
++}
++
++[data-theme='dark'] .gate-popover__locked-msg {
++  background: rgba(190, 18, 60, 0.18);
++  border-color: rgba(251, 113, 133, 0.45);
++  color: #ffe4e6;
++}
++
++.gate-popover__rework-warning {
++  font-size: 0.75rem;
++  font-weight: 500;
++  color: var(--warn-fg, #78350f);
++  background: var(--warn-bg, #fef3c7);
++  border: 1px solid var(--callout-warning-border, #fde68a);
++  border-radius: var(--radius-sm, 4px);
++  padding: var(--space-1, 4px) var(--space-2, 8px);
++}
++
++[data-theme='dark'] .gate-popover__rework-warning {
++  background: rgba(217, 119, 6, 0.22);
++  border-color: rgba(251, 191, 36, 0.45);
++  color: #fef3c7;
++}
++
++.gate-popover__clear-lock-btn {
++  margin-top: var(--space-1, 4px);
++  align-self: flex-start;
++  font-size: 0.75rem;
++  font-weight: 600;
++  padding: var(--space-1, 4px) var(--space-3, 12px);
++  border-radius: var(--radius-sm, 4px);
++  border: 1px solid #9f1239;
++  background: #be123c;
++  color: #ffffff;
++  cursor: pointer;
++}
++
++.gate-popover__clear-lock-btn:hover {
++  filter: brightness(0.92);
++}
++
++[data-theme='dark'] .gate-popover__clear-lock-btn {
++  border-color: #fb7185;
++  background: #be123c;
++  color: #ffffff;
++}
++
++.clear-veto-modal-backdrop {
++  position: fixed;
++  inset: 0;
++  z-index: 10100;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  padding: var(--space-4, 16px);
++  background: rgba(15, 23, 42, 0.65);
++  backdrop-filter: blur(2px);
++}
++
++.clear-veto-modal {
++  width: min(460px, 100%);
++  border-radius: var(--radius-lg, 12px);
++  border: 1px solid var(--border-subtle, #cbd5e1);
++  background: var(--bg-surface, #ffffff);
++  color: var(--fg-primary, #0f172a);
++  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35);
++  overflow: hidden;
++}
++
++.clear-veto-modal__header {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--space-3, 12px);
++  padding: var(--space-4, 16px);
++  border-bottom: 1px solid var(--border-subtle, #cbd5e1);
++}
++
++.clear-veto-modal__title {
++  margin: 0;
++  font-size: 1rem;
++  font-weight: 700;
++  color: var(--danger-fg, #9f1239);
++}
++
++.clear-veto-modal__issue-key {
++  white-space: nowrap;
++}
++
++[data-theme='dark'] .clear-veto-modal__title {
++  color: #fecdd3;
++}
++
++.clear-veto-modal__close {
++  border: 1px solid var(--border-subtle, #cbd5e1);
++  border-radius: var(--radius-sm, 6px);
++  background: transparent;
++  color: var(--fg-primary, #0f172a);
++  padding: var(--space-1, 4px) var(--space-2, 8px);
++  cursor: pointer;
++}
++
++.clear-veto-modal__form {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-3, 12px);
++  padding: var(--space-4, 16px);
++}
++
++.clear-veto-modal__description {
++  margin: 0;
++  font-size: 0.875rem;
++  line-height: 1.45;
++  color: var(--fg-secondary, #475569);
++}
++
++.clear-veto-modal__error {
++  padding: var(--space-2, 8px) var(--space-3, 12px);
++  border-radius: var(--radius-sm, 6px);
++  border: 1px solid var(--callout-danger-border, #fecdd3);
++  background: var(--danger-bg, #fff1f2);
++  color: var(--danger-fg, #881337);
++  font-size: 0.8125rem;
++}
++
++[data-theme='dark'] .clear-veto-modal__error {
++  background: rgba(190, 18, 60, 0.22);
++  border-color: rgba(251, 113, 133, 0.45);
++  color: #ffe4e6;
++}
++
++.clear-veto-modal__field {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-1, 4px);
++}
++
++.clear-veto-modal__label-row {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--space-2, 8px);
++}
++
++.clear-veto-modal__label {
++  font-size: 0.8125rem;
++  font-weight: 600;
++  color: var(--fg-primary, #0f172a);
++}
++
++.clear-veto-modal__counter {
++  font-size: 0.75rem;
++  font-family: var(--font-mono, ui-monospace, monospace);
++  color: var(--fg-muted, #64748b);
++}
++
++.clear-veto-modal__textarea {
++  width: 100%;
++  box-sizing: border-box;
++  border: 1px solid var(--border-subtle, #cbd5e1);
++  border-radius: var(--radius-sm, 6px);
++  background: var(--bg-surface-raised, #f8fafc);
++  color: var(--fg-primary, #0f172a);
++  padding: var(--space-2, 8px);
++  font-size: 0.875rem;
++  font-family: inherit;
++  resize: vertical;
++}
++
++.clear-veto-modal__actions {
++  display: flex;
++  justify-content: flex-end;
++  gap: var(--space-2, 8px);
++  margin-top: var(--space-1, 4px);
++}
++
++.clear-veto-modal__btn {
++  padding: var(--space-2, 8px) var(--space-4, 16px);
++  border-radius: var(--radius-sm, 6px);
++  font-size: 0.875rem;
++  font-weight: 600;
++  cursor: pointer;
++}
++
++.clear-veto-modal__btn--cancel {
++  border: 1px solid var(--border-subtle, #cbd5e1);
++  background: var(--bg-surface, #ffffff);
++  color: var(--fg-primary, #0f172a);
++}
++
++.clear-veto-modal__btn--confirm {
++  border: 1px solid #9f1239;
++  background: #be123c;
++  color: #ffffff;
++}
++
++[data-theme='dark'] .clear-veto-modal__btn--confirm {
++  border-color: #fb7185;
++  background: #be123c;
++  color: #ffffff;
++}
++
++.clear-veto-modal__btn--confirm:disabled,
++.clear-veto-modal__btn--cancel:disabled {
++  opacity: 0.6;
++  cursor: not-allowed;
++}
++
++@media (max-width: 767px), (pointer: coarse) {
++  .gate-popover__clear-lock-btn,
++  .clear-veto-modal__close,
++  .clear-veto-modal__btn {
++    min-height: var(--tap-min, 44px);
++    min-width: var(--tap-min, 44px);
++  }
++}
+diff --git a/kanban/web/src/features/gates/index.ts b/kanban/web/src/features/gates/index.ts
+index 0301724fe..ea85ad0a1 100644
+--- a/kanban/web/src/features/gates/index.ts
++++ b/kanban/web/src/features/gates/index.ts
+@@ -8,3 +8,4 @@ export * from './useGateRealtimeSync';
+ export * from './GateActivityRow';
+ 
+ export { GateTranscriptModal } from './GateTranscriptModal';
++export { ClearVetoLockModal } from './ClearVetoLockModal';
+diff --git a/kanban/web/src/features/gates/types.ts b/kanban/web/src/features/gates/types.ts
+index d3bc1c13e..67b2897d1 100644
+--- a/kanban/web/src/features/gates/types.ts
++++ b/kanban/web/src/features/gates/types.ts
+@@ -69,6 +69,10 @@ export interface WorkflowGateEventPayload {
+   audit_comment_id?: string | undefined;
+   reason?: string | undefined;
+   invoking_user_id?: string | undefined;
++  rework_rejection_streak?: number | null | undefined;
++  rework_tripped_at?: string | null | undefined;
++  rework_max_attempts?: number | null | undefined;
++  rework_remaining_attempts?: number | null | undefined;
+ }
+ 
+ export interface GateActivityItem {
+diff --git a/kanban/web/src/features/gates/useGateRealtimeSync.ts b/kanban/web/src/features/gates/useGateRealtimeSync.ts
+index 0ebaec52b..2baa8b71a 100644
+--- a/kanban/web/src/features/gates/useGateRealtimeSync.ts
++++ b/kanban/web/src/features/gates/useGateRealtimeSync.ts
+@@ -134,6 +134,30 @@ function resolveSyncedState(
+   return undefined;
+ }
+ 
++function extractReworkPatch(
++  p: WorkflowGateEventPayload,
++): Partial<Pick<BoardIssue, 'rework_rejection_streak' | 'rework_tripped_at' | 'rework_max_attempts' | 'rework_remaining_attempts'>> {
++  const patch: Partial<
++    Pick<
++      BoardIssue,
++      'rework_rejection_streak' | 'rework_tripped_at' | 'rework_max_attempts' | 'rework_remaining_attempts'
++    >
++  > = {};
++  if ('rework_rejection_streak' in p) {
++    patch.rework_rejection_streak = p.rework_rejection_streak;
++  }
++  if ('rework_tripped_at' in p) {
++    patch.rework_tripped_at = p.rework_tripped_at;
++  }
++  if ('rework_max_attempts' in p) {
++    patch.rework_max_attempts = p.rework_max_attempts;
++  }
++  if ('rework_remaining_attempts' in p) {
++    patch.rework_remaining_attempts = p.rework_remaining_attempts;
++  }
++  return patch;
++}
++
+ export function updateBoardIssueWithGate(
+   issue: BoardIssue,
+   eventType: string,
+@@ -213,10 +237,22 @@ export function updateBoardIssueWithGate(
+       pending_gate: null,
+       state_id: fromStateId,
+       latest_gate_verdict: verdict,
++      ...extractReworkPatch(p),
+       ...(nextState ? { state: nextState } : {}),
+     };
+   }
+ 
++  if (eventType === 'issue.updated') {
++    const reworkPatch = extractReworkPatch(p);
++    if (Object.keys(reworkPatch).length === 0) {
++      return issue;
++    }
++    return {
++      ...issue,
++      ...reworkPatch,
++    };
++  }
++
+   if (eventType === 'workflow.gate.cancelled' || eventType === 'gate.cancelled') {
+     const fromStateId = p.from_state_id ?? issue.pending_gate?.from_state_id ?? issue.state_id;
+     const nextState = resolveSyncedState(issue, fromStateId, p.from_state, cachedStates);
+@@ -376,9 +412,20 @@ export function handleGateEvent(
+           audit_comment_id: payload.audit_comment_id,
+           completed_at: payload.completed_at ?? new Date().toISOString(),
+         },
++        ...extractReworkPatch(payload),
+         state: nextState ?? oldIssue.state,
+       };
+     }
++    if (eventType === 'issue.updated') {
++      const reworkPatch = extractReworkPatch(payload);
++      if (Object.keys(reworkPatch).length === 0) {
++        return oldIssue;
++      }
++      return {
++        ...oldIssue,
++        ...reworkPatch,
++      };
++    }
+     if (eventType === 'workflow.gate.cancelled' || eventType === 'gate.cancelled') {
+       const fromStateId =
+         payload.from_state_id ?? oldIssue.pending_gate?.from_state_id ?? oldIssue.state?.id;
+@@ -563,6 +610,7 @@ export function useGateRealtimeSync({
+       const isGateEvent =
+         normalizedType.startsWith('workflow.gate.') ||
+         normalizedType.startsWith('gate.') ||
++        normalizedType === 'issue.updated' ||
+         [
+           'issue.transition_rejected',
+           'workflow.gate.pending',
+diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.tsx b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+index 193983d79..e215f826d 100644
+--- a/kanban/web/src/features/settings/ProjectSettingsPage.tsx
++++ b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+@@ -91,6 +91,7 @@ export interface ProjectDetail {
+   default_module_ids?: string[];
+   auto_archive_days?: number | null;
+   default_gate_timeout_ms?: number | null;
++  default_max_rework_attempts?: number | null;
+   capabilities?: string[];
+   is_project_admin?: boolean;
+   project_role?: string | null;
+@@ -469,6 +470,7 @@ export function ProjectSettingsPage(): JSX.Element {
+   const [defaultModuleIds, setDefaultModuleIds] = useState<string[]>([]);
+   const [autoArchiveDays, setAutoArchiveDays] = useState<string>('');
+   const [defaultGateTimeoutMs, setDefaultGateTimeoutMs] = useState<string>('');
++  const [defaultMaxReworkAttempts, setDefaultMaxReworkAttempts] = useState<string>('3');
+   const [iconValue, setIconValue] = useState<EntityIconPickerValue>({
+     iconType: 'letters',
+     iconEmoji: null,
+@@ -605,6 +607,11 @@ export function ProjectSettingsPage(): JSX.Element {
+               ? String(projRes.default_gate_timeout_ms)
+               : '',
+           );
++          setDefaultMaxReworkAttempts(
++            projRes.default_max_rework_attempts !== null && projRes.default_max_rework_attempts !== undefined
++              ? String(projRes.default_max_rework_attempts)
++              : '3',
++          );
+           updateIconValue({
+             iconType: projRes.icon_type ?? 'letters',
+             iconEmoji: projRes.icon_emoji ?? null,
+@@ -864,6 +871,17 @@ export function ProjectSettingsPage(): JSX.Element {
+           parsedTimeout = parsed;
+         }
+ 
++        let parsedMaxRework = 3;
++        if (defaultMaxReworkAttempts.trim()) {
++          const parsed = parseInt(defaultMaxReworkAttempts.trim(), 10);
++          if (Number.isNaN(parsed) || parsed < 0 || parsed > 20) {
++            setErrorMessage('Max consecutive gate rejections must be between 0 (Disabled) and 20.');
++            setIsSaving(false);
++            return;
++          }
++          parsedMaxRework = parsed;
++        }
++
+         const payload = {
+           name: name.trim(),
+           description_markdown: description,
+@@ -872,6 +890,7 @@ export function ProjectSettingsPage(): JSX.Element {
+           is_benchmark_fixture: isBenchmarkFixture,
+           auto_archive_days: autoArchiveDays ? parseInt(autoArchiveDays, 10) : null,
+           default_gate_timeout_ms: parsedTimeout,
++          default_max_rework_attempts: parsedMaxRework,
+         };
+ 
+         const updated = (await apiFetch(
+@@ -2353,7 +2372,12 @@ export function ProjectSettingsPage(): JSX.Element {
+               title="Advanced Project Options"
+               summary="Agent-Safe sequence numbering and work item auto-archival policies"
+               testId="project-general-advanced-section"
+-              activeOverridesCount={(skipLoadedSeq ? 1 : 0) + (autoArchiveDays ? 1 : 0) + (defaultGateTimeoutMs ? 1 : 0)}
++              activeOverridesCount={
++                (skipLoadedSeq ? 1 : 0) +
++                (autoArchiveDays ? 1 : 0) +
++                (defaultGateTimeoutMs ? 1 : 0) +
++                (defaultMaxReworkAttempts !== '' && defaultMaxReworkAttempts !== '3' ? 1 : 0)
++              }
+               defaultOpen={false}
+             >
+               <div className="kb-form-group kb-form-group-checkbox">
+@@ -2510,6 +2534,85 @@ export function ProjectSettingsPage(): JSX.Element {
+                   </button>
+                 </div>
+               </div>
++
++              <div className="kb-form-group kb-form-group-spaced">
++                <div className="kb-settings-label-row">
++                  <label className="kb-form-label" htmlFor="project-max-rework-input">
++                    Max Consecutive Gate Rejections (Veto Breaker Limit)
++                  </label>
++                  <FieldHelpHint
++                    title="Max Consecutive Gate Rejections (Veto Breaker Limit)"
++                    summary="Number of consecutive workflow gate rejections before locking a ticket for human intervention (0..20). Set to 0 to disable."
++                    defaultValue="3"
++                    validValues={['0 (Disabled) to 20 consecutive rejections']}
++                    example="3"
++                    docHref="/docs/how-agent-leases-and-secret-scanning-work#per-issue-rework-loop-circuit-breaker"
++                    forControlId="project-max-rework-input"
++                    testId="proj-max-rework-help"
++                  />
++                </div>
++                <div className="kb-gate-timeout-input-row">
++                  <input
++                    id="project-max-rework-input"
++                    data-testid="project-max-rework-input"
++                    className="kb-input kb-gate-timeout-input"
++                    type="number"
++                    min="0"
++                    max="20"
++                    step="1"
++                    value={defaultMaxReworkAttempts}
++                    onChange={(e) => {
++                      const v = e.target.value;
++                      setDefaultMaxReworkAttempts(v);
++                      if (v.trim()) {
++                        const parsed = parseInt(v.trim(), 10);
++                        if (!Number.isNaN(parsed) && (parsed < 0 || parsed > 20)) {
++                          setErrorMessage('Max consecutive gate rejections must be between 0 (Disabled) and 20.');
++                        } else {
++                          setErrorMessage(null);
++                        }
++                      } else {
++                        setErrorMessage(null);
++                      }
++                    }}
++                    placeholder="3 (Default)"
++                  />
++                </div>
++                <div className="kb-gate-timeout-presets-row">
++                  <button
++                    type="button"
++                    className="kb-btn kb-btn-secondary kb-btn-xs"
++                    onClick={() => { setDefaultMaxReworkAttempts('0'); }}
++                    data-testid="project-max-rework-preset-0"
++                  >
++                    Disabled (0)
++                  </button>
++                  <button
++                    type="button"
++                    className="kb-btn kb-btn-secondary kb-btn-xs"
++                    onClick={() => { setDefaultMaxReworkAttempts('3'); }}
++                    data-testid="project-max-rework-preset-3"
++                  >
++                    3 (Default)
++                  </button>
++                  <button
++                    type="button"
++                    className="kb-btn kb-btn-secondary kb-btn-xs"
++                    onClick={() => { setDefaultMaxReworkAttempts('5'); }}
++                    data-testid="project-max-rework-preset-5"
++                  >
++                    5
++                  </button>
++                  <button
++                    type="button"
++                    className="kb-btn kb-btn-secondary kb-btn-xs"
++                    onClick={() => { setDefaultMaxReworkAttempts('10'); }}
++                    data-testid="project-max-rework-preset-10"
++                  >
++                    10
++                  </button>
++                </div>
++              </div>
+             </AdvancedSection>
+ 
+             <div className="kb-settings-form-actions">
+diff --git a/kanban/web/src/features/workflows/AttachHookDialog.tsx b/kanban/web/src/features/workflows/AttachHookDialog.tsx
+index 7dbdeba73..8a6c23d8a 100644
+--- a/kanban/web/src/features/workflows/AttachHookDialog.tsx
++++ b/kanban/web/src/features/workflows/AttachHookDialog.tsx
+@@ -70,6 +70,9 @@ function AttachHookDialogInner({
+     editingHook?.allowed_mutable_fields ?? [],
+   );
+   const [timeoutMs, setTimeoutMs] = useState<number | null>(editingHook?.timeout_ms ?? null);
++  const [maxReworkAttempts, setMaxReworkAttempts] = useState<number | null>(
++    editingHook?.max_rework_attempts ?? null,
++  );
+ 
+   const validSelectedSlug = agentDefinitions.some((a) => a.slug === selectedAgentSlug)
+     ? selectedAgentSlug
+@@ -143,8 +146,16 @@ function AttachHookDialogInner({
+         setError('Hook timeout override must be between 1,000 and 3,600,000 ms (up to 60 minutes).');
+         return;
+       }
++      if (
++        maxReworkAttempts !== null &&
++        (Number.isNaN(maxReworkAttempts) || maxReworkAttempts < 0 || maxReworkAttempts > 20)
++      ) {
++        setError('Max rework attempts override must be between 0 (Disabled) and 20.');
++        return;
++      }
+       payload.agent = effectiveAgentSlug;
+       payload.timeout_ms = timeoutMs;
++      payload.max_rework_attempts = maxReworkAttempts;
+     }
+ 
+     try {
+@@ -471,7 +482,8 @@ function AttachHookDialogInner({
+                 (failurePolicy === 'fail_closed' ? 1 : 0) +
+                 ((hookKind === 'sync_validator' || hookKind === 'sync_mutator') && selectedWasmSha ? 1 : 0) +
+                 (allowedMutableFields.length > 0 ? 1 : 0) +
+-                (hookKind === 'agent_interceptor' && timeoutMs !== null ? 1 : 0)
++                (hookKind === 'agent_interceptor' && timeoutMs !== null ? 1 : 0) +
++                (hookKind === 'agent_interceptor' && maxReworkAttempts !== null ? 1 : 0)
+               }
+               defaultOpen={false}
+             >
+@@ -654,6 +666,99 @@ function AttachHookDialogInner({
+                 </div>
+               )}
+ 
++              {/* Per-Hook Max Consecutive Gate Rejections Override (0..20) for agent_interceptor */}
++              {hookKind === 'agent_interceptor' && (
++                <div className="workflow-form-group" data-testid="hook-max-rework-override-group">
++                  <div className="workflow-form-label-row">
++                    <label htmlFor="hook-max-rework-override-input" className="workflow-form-label">
++                      Max Consecutive Gate Rejections (Veto Breaker Limit)
++                    </label>
++                    <FieldHelpHint
++                      title="Max Consecutive Gate Rejections"
++                      summary="Optional per-hook override for consecutive veto rejections before locking the ticket (0..20). Set to 0 to disable or leave blank to inherit project default."
++                      defaultValue="Inherit (Project Default)"
++                      validValues={['0 (Disabled) to 20 consecutive rejections']}
++                      example="3"
++                      docHref="/docs/how-agent-leases-and-secret-scanning-work#per-issue-rework-loop-circuit-breaker"
++                      testId="hook-max-rework-help"
++                    />
++                  </div>
++                  <div className="workflow-timeout-input-row">
++                    <input
++                      id="hook-max-rework-override-input"
++                      type="number"
++                      min="0"
++                      max="20"
++                      step="1"
++                      className="workflow-form-control workflow-timeout-input-control"
++                      placeholder="Inherit project default"
++                      value={maxReworkAttempts ?? ''}
++                      onChange={(e) => {
++                        const val = e.target.value.trim();
++                        if (val === '') {
++                          setMaxReworkAttempts(null);
++                          setError(null);
++                        } else {
++                          const parsed = parseInt(val, 10);
++                          setMaxReworkAttempts(Number.isNaN(parsed) ? null : parsed);
++                          if (!Number.isNaN(parsed) && (parsed < 0 || parsed > 20)) {
++                            setError('Max rework attempts override must be between 0 (Disabled) and 20.');
++                          } else {
++                            setError(null);
++                          }
++                        }
++                      }}
++                      data-testid="hook-max-rework-input"
++                    />
++                    <button
++                      type="button"
++                      className="workflow-btn workflow-btn-secondary workflow-btn-xs"
++                      onClick={() => {
++                        setMaxReworkAttempts(null);
++                        setError(null);
++                      }}
++                      data-testid="hook-max-rework-preset-inherit"
++                    >
++                      Inherit
++                    </button>
++                  </div>
++                  <div className="workflow-timeout-presets-row">
++                    <button
++                      type="button"
++                      className="workflow-btn workflow-btn-secondary workflow-btn-xs"
++                      onClick={() => { setMaxReworkAttempts(0); setError(null); }}
++                      data-testid="hook-max-rework-preset-0"
++                    >
++                      Disabled (0)
++                    </button>
++                    <button
++                      type="button"
++                      className="workflow-btn workflow-btn-secondary workflow-btn-xs"
++                      onClick={() => { setMaxReworkAttempts(3); setError(null); }}
++                      data-testid="hook-max-rework-preset-3"
++                    >
++                      3
++                    </button>
++                    <button
++                      type="button"
++                      className="workflow-btn workflow-btn-secondary workflow-btn-xs"
++                      onClick={() => { setMaxReworkAttempts(5); setError(null); }}
++                      data-testid="hook-max-rework-preset-5"
++                    >
++                      5
++                    </button>
++                    <button
++                      type="button"
++                      className="workflow-btn workflow-btn-secondary workflow-btn-xs"
++                      onClick={() => { setMaxReworkAttempts(10); setError(null); }}
++                      data-testid="hook-max-rework-preset-10"
++                    >
++                      10
++                    </button>
++                  </div>
++                </div>
++              )}
++
+               {/* Allowed Mutable Fields */}
+               <div className="workflow-form-group">
+                 <div className="workflow-mutable-fields-header">
+diff --git a/kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx b/kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
+index 6c22d7f53..af529963f 100644
+--- a/kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
++++ b/kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
+@@ -131,7 +131,7 @@ export function DefaultWorkflowHooksStudio({
+     setFormSortRank(template.sort_rank);
+     setFormTimeoutMs(template.timeout_ms ?? '');
+     setFormFailurePolicy(template.failure_policy === 'fail_open_warn' ? 'fail_open_warn' : 'fail_closed');
+-    setFormMaxRework(Math.max(1, Math.min(20, template.max_rework_attempts || 1)));
++    setFormMaxRework(Math.max(0, Math.min(20, template.max_rework_attempts)));
+     setErrorMessage(null);
+     setDialogOpen(true);
+   };
+@@ -876,7 +876,7 @@ export function DefaultWorkflowHooksStudio({
+                       id="template-rework-input"
+                       data-testid="template-rework-input"
+                       type="number"
+-                      min={1}
++                      min={0}
+                       max={20}
+                       className="workflow-form-control default-hook-form-control"
+                       value={formMaxRework}
+diff --git a/kanban/web/src/features/workflows/WorkflowStudioPage.tsx b/kanban/web/src/features/workflows/WorkflowStudioPage.tsx
+index db98f25c1..e15ce67ca 100644
+--- a/kanban/web/src/features/workflows/WorkflowStudioPage.tsx
++++ b/kanban/web/src/features/workflows/WorkflowStudioPage.tsx
+@@ -75,6 +75,7 @@ export function WorkflowStudioPage({
+           capabilities?: string[];
+           is_project_admin?: boolean;
+           default_gate_timeout_ms?: number | null;
++          default_max_rework_attempts?: number | null;
+         };
+       } catch {
+         return null;
+@@ -136,6 +137,46 @@ export function WorkflowStudioPage({
+   const [timeoutSuccess, setTimeoutSuccess] = useState<string | null>(null);
+   const [timeoutError, setTimeoutError] = useState<string | null>(null);
+ 
++  // Project default max rework attempts (veto breaker limit) state
++  const [overrideMaxRework, setOverrideMaxRework] = useState<number | undefined>(undefined);
++  const projectMaxRework =
++    overrideMaxRework ?? projectQuery.data?.default_max_rework_attempts ?? 3;
++  const [isSavingRework, setIsSavingRework] = useState(false);
++  const [reworkSuccess, setReworkSuccess] = useState<string | null>(null);
++  const [reworkError, setReworkError] = useState<string | null>(null);
++
++  const handleSaveProjectMaxRework = async (val: number) => {
++    if (Number.isNaN(val) || val < 0 || val > 20) {
++      setReworkError('Veto breaker limit must be between 0 (Disabled) and 20.');
++      return;
++    }
++    try {
++      setIsSavingRework(true);
++      setReworkError(null);
++      setReworkSuccess(null);
++      await apiFetch('PATCH', `/api/v1/projects/${encodeURIComponent(projectKey)}` as never, {
++        headers: { 'Content-Type': 'application/json' },
++        body: JSON.stringify({ default_max_rework_attempts: val }),
++      });
++      setOverrideMaxRework(val);
++      setReworkSuccess(
++        val === 0
++          ? 'Veto breaker disabled for this project (0).'
++          : `Veto breaker limit set to ${String(val)} consecutive rejections.`,
++      );
++      await queryClient.invalidateQueries({ queryKey: qk.project(projectKey) });
++      await queryClient.invalidateQueries({ queryKey: ['workflow-hooks', projectKey] });
++    } catch (err: unknown) {
++      if (err instanceof Error) {
++        setReworkError(err.message);
++      } else {
++        setReworkError('Failed to update veto breaker limit.');
++      }
++    } finally {
++      setIsSavingRework(false);
++    }
++  };
++
+   // Sync default workflow hooks state
+   const [isSyncingDefaults, setIsSyncingDefaults] = useState(false);
+   const [syncAlert, setSyncAlert] = useState<{ kind: 'info' | 'danger'; text: string } | null>(null);
+@@ -573,6 +614,111 @@ export function WorkflowStudioPage({
+         )}
+       </section>
+ 
++      {/* Project Max Consecutive Gate Rejections (Veto Breaker Limit) Control */}
++      <section
++        className="workflow-project-timeout-panel"
++        data-testid="project-rework-breaker-panel"
++      >
++        <div className="workflow-project-timeout-row">
++          <div className="workflow-project-timeout-title-group">
++            <div className="kb-settings-title-row">
++              <h2 className="workflow-project-timeout-heading">
++                <span>🛑🤖 Max Consecutive Gate Rejections (Veto Breaker Limit)</span>
++                <span className="workflow-studio-title-badge" data-testid="project-rework-current-badge">
++                  {projectMaxRework === 0 ? 'Disabled (0)' : `${String(projectMaxRework)} attempts`}
++                </span>
++              </h2>
++              <FieldHelpHint
++                title="Max Consecutive Gate Rejections (Veto Breaker Limit)"
++                summary="Number of consecutive workflow gate rejections before locking a ticket for human intervention (0..20). Set to 0 to disable."
++                defaultValue="3"
++                validValues={['0 (Disabled) to 20 consecutive rejections']}
++                docHref="/docs/how-agent-leases-and-secret-scanning-work#per-issue-rework-loop-circuit-breaker"
++                tabbable={true}
++                testId="workflow-rework-limit-help"
++              />
++            </div>
++            <p className="workflow-project-timeout-description">
++              Locks a ticket after consecutive failed gate attempts until a human clears it. Set to 0 to disable.
++            </p>
++          </div>
++          <div className="workflow-project-timeout-controls">
++            <input
++              type="number"
++              min="0"
++              max="20"
++              step="1"
++              className="workflow-form-control workflow-timeout-input"
++              value={String(projectMaxRework)}
++              onChange={(e) => {
++                const v = e.target.value.trim();
++                const parsed = v === '' ? 0 : parseInt(v, 10);
++                if (!Number.isNaN(parsed)) {
++                  setOverrideMaxRework(parsed);
++                  if (parsed < 0 || parsed > 20) {
++                    setReworkError('Veto breaker limit must be between 0 (Disabled) and 20.');
++                  } else {
++                    setReworkError(null);
++                  }
++                }
++              }}
++              data-testid="project-max-rework-input"
++            />
++            <button
++              type="button"
++              className="workflow-btn workflow-btn-secondary workflow-btn-xs"
++              onClick={() => { setOverrideMaxRework(0); setReworkError(null); }}
++              data-testid="project-rework-preset-0"
++            >
++              Disabled (0)
++            </button>
++            <button
++              type="button"
++              className="workflow-btn workflow-btn-secondary workflow-btn-xs"
++              onClick={() => { setOverrideMaxRework(3); setReworkError(null); }}
++              data-testid="project-rework-preset-3"
++            >
++              3 (Default)
++            </button>
++            <button
++              type="button"
++              className="workflow-btn workflow-btn-secondary workflow-btn-xs"
++              onClick={() => { setOverrideMaxRework(5); setReworkError(null); }}
++              data-testid="project-rework-preset-5"
++            >
++              5
++            </button>
++            <button
++              type="button"
++              className="workflow-btn workflow-btn-secondary workflow-btn-xs"
++              onClick={() => { setOverrideMaxRework(10); setReworkError(null); }}
++              data-testid="project-rework-preset-10"
++            >
++              10
++            </button>
++            <button
++              type="button"
++              className="workflow-btn workflow-btn-primary workflow-btn-sm"
++              onClick={() => void handleSaveProjectMaxRework(projectMaxRework)}
++              disabled={isSavingRework}
++              data-testid="save-project-max-rework-btn"
++            >
++              {isSavingRework ? 'Saving...' : 'Save'}
++            </button>
++          </div>
++        </div>
++        {reworkSuccess && (
++          <div className="workflow-project-timeout-success" role="status" data-testid="project-rework-success">
++            {reworkSuccess}
++          </div>
++        )}
++        {reworkError && (
++          <div className="workflow-project-timeout-error" role="alert" data-testid="project-rework-error">
++            {reworkError}
++          </div>
++        )}
++      </section>
++
+       <div className="kb-settings-title-row">
+         <h3 className="workflow-section-heading">Transition Rules</h3>
+         <FieldHelpHint
+diff --git a/kanban/web/src/features/workflows/api.ts b/kanban/web/src/features/workflows/api.ts
+index cb54bb188..49cab51ba 100644
+--- a/kanban/web/src/features/workflows/api.ts
++++ b/kanban/web/src/features/workflows/api.ts
+@@ -47,6 +47,8 @@ export interface WorkflowHook {
+   cli_args?: string[] | undefined;
+   timeout_ms?: number | null | undefined;
+   effective_timeout_ms?: number | undefined;
++  max_rework_attempts?: number | null | undefined;
++  effective_max_rework_attempts?: number | undefined;
+   repo_binding_slug?: string | null | undefined;
+   repo_access_mode?: string | null | undefined;
+   mcp_access_summary?: string | undefined;
+@@ -74,6 +76,7 @@ export interface CreateWorkflowHookPayload {
+   agent?: string | undefined;
+   allowed_mutable_fields?: string[] | undefined;
+   timeout_ms?: number | null | undefined;
++  max_rework_attempts?: number | null | undefined;
+   description?: string | undefined;
+ }
+ 
+@@ -84,6 +87,7 @@ export interface UpdateWorkflowHookPayload {
+   wasm_module_sha256?: string | undefined;
+   agent?: string | undefined;
+   timeout_ms?: number | null | undefined;
++  max_rework_attempts?: number | null | undefined;
+ }
+ 
+ export interface ReorderHooksPayload {

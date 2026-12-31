@@ -51,6 +51,10 @@ export interface BoardIssue {
   gate_status?: 'pending' | 'rejected' | 'approved' | null | undefined;
   pending_gate?: PendingGateInfo | null | undefined;
   latest_gate_verdict?: LatestGateVerdict | null | undefined;
+  rework_rejection_streak?: number | null | undefined;
+  rework_tripped_at?: string | null | undefined;
+  rework_max_attempts?: number | null | undefined;
+  rework_remaining_attempts?: number | null | undefined;
   has_explicit_acl?: boolean | undefined;
   [key: string]: unknown;
 }

@@ -314,6 +314,8 @@ function IssueSurfaceContent({
   const [isCsvExportOpen, setIsCsvExportOpen] = useState(false);
   const [csvExportFormat, setCsvExportFormat] = useState<'csv' | 'zip_csv'>('csv');
   const [isReportExportOpen, setIsReportExportOpen] = useState(false);
+  const [isClearVetoModalOpen, setIsClearVetoModalOpen] = useState(false);
+  const [reworkResetError, setReworkResetError] = useState<string | null>(null);
   const shareMenuRef = useRef<HTMLDivElement | null>(null);
   const shareButtonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -482,12 +484,21 @@ function IssueSurfaceContent({
     staleTime: 30_000,
   });
 
-  const { data: cachedMe } = useQuery<{ id?: string } | null>({
+  const { data: cachedMe } = useQuery<{
+    id?: string;
+    principal_type?: string | null;
+    type?: string | null;
+    is_agent?: boolean | null;
+  } | null>({
     queryKey: qk.me(),
     queryFn: () => Promise.resolve(null),
     enabled: false,
   });
   const currentUserId = typeof cachedMe?.id === 'string' ? cachedMe.id : undefined;
+  const isHumanUser =
+    cachedMe?.principal_type?.toUpperCase() !== 'AGENT' &&
+    cachedMe?.type?.toUpperCase() !== 'AGENT' &&
+    cachedMe?.is_agent !== true;
 
   const issueObjectId = typeof issue?.object_id === 'string' ? issue.object_id : undefined;
   const readObjectId = issueObjectId ?? (typeof issue?.id === 'string' ? issue.id : undefined);
@@ -1200,44 +1211,60 @@ function IssueSurfaceContent({
       }
     };
 
-    const proseBody = (
-      <>
-        {currentIssue.rework_tripped_at && (
+    const reworkRemaining =
+      typeof currentIssue.rework_remaining_attempts === 'number'
+        ? currentIssue.rework_remaining_attempts
+        : null;
+
+    const reworkBanner = currentIssue.rework_tripped_at ? (
+      <div
+        className="surface__rework-tripped-banner"
+        role="alert"
+        data-testid="rework-tripped-banner"
+      >
+        <div className="rework-tripped-banner__message">
+          <span className="rework-tripped-banner__icon">🛑🤖</span>
+          <span>
+            Rework loop limit exceeded. {gates.REWORK_LOCKED_MESSAGE}.
+          </span>
+        </div>
+        {reworkResetError && (
           <div
-            className="surface__rework-tripped-banner"
+            className="rework-tripped-banner__error"
             role="alert"
-            data-testid="rework-tripped-banner"
+            data-testid="rework-reset-error"
           >
-            <div className="rework-tripped-banner__message">
-              <span className="rework-tripped-banner__icon">🛑🤖</span>
-              <span>
-                Rework loop limit exceeded. Agent-initiated transitions are paused until human intervention or reset.
-              </span>
-            </div>
-            {canTransition && (
-              <button
-                type="button"
-                className="rework-tripped-banner__reset-btn"
-                data-testid="rework-reset-btn"
-                onClick={() => {
-                  void (async () => {
-                    try {
-                      await apiClient.post('/api/v1/issues/{issue_key}/reset-rework-breaker', {
-                        params: { issue_key: currentIssue.key },
-                      });
-                      void refetch();
-                      window.dispatchEvent(new CustomEvent('kb:issue-updated'));
-                    } catch {
-                      // ignore
-                    }
-                  })();
-                }}
-              >
-                Reset Circuit Breaker
-              </button>
-            )}
+            {reworkResetError}
           </div>
         )}
+        {isHumanUser && canTransition && (
+          <button
+            type="button"
+            className="rework-tripped-banner__reset-btn"
+            data-testid="rework-reset-btn"
+            onClick={() => {
+              setReworkResetError(null);
+              setIsClearVetoModalOpen(true);
+            }}
+          >
+            Clear Veto Lock
+          </button>
+        )}
+      </div>
+    ) : reworkRemaining !== null && reworkRemaining >= 1 ? (
+      <div
+        className="surface__rework-warning-banner"
+        role="status"
+        data-testid="rework-warning-banner"
+      >
+        <span className="rework-warning-banner__icon">⚠️</span>
+        <span>{gates.formatReworkWarningMessage(reworkRemaining)}</span>
+      </div>
+    ) : null;
+
+    const proseBody = (
+      <>
+        {reworkBanner}
         {conflictError && (
           <div
             className="surface__conflict-banner"
@@ -1831,42 +1858,7 @@ function IssueSurfaceContent({
             <div className="split-body-grid" data-testid="split-body-grid">
               {/* Left / Main Column */}
                 <div className="split-main-col">
-                  {currentIssue.rework_tripped_at && (
-                    <div
-                      className="surface__rework-tripped-banner"
-                      role="alert"
-                      data-testid="rework-tripped-banner"
-                    >
-                      <div className="rework-tripped-banner__message">
-                        <span className="rework-tripped-banner__icon">🛑🤖</span>
-                        <span>
-                          Rework loop limit exceeded. Agent-initiated transitions are paused until human intervention or reset.
-                        </span>
-                      </div>
-                      {canTransition && (
-                        <button
-                          type="button"
-                          className="rework-tripped-banner__reset-btn"
-                          data-testid="rework-reset-btn"
-                          onClick={() => {
-                            void (async () => {
-                              try {
-                                await apiClient.post('/api/v1/issues/{issue_key}/reset-rework-breaker', {
-                                  params: { issue_key: currentIssue.key },
-                                });
-                                void refetch();
-                                window.dispatchEvent(new CustomEvent('kb:issue-updated'));
-                              } catch {
-                                // ignore
-                              }
-                            })();
-                          }}
-                        >
-                          Reset Circuit Breaker
-                        </button>
-                      )}
-                    </div>
-                  )}
+                  {reworkBanner}
                   {conflictError && (
                     <div
                       className="surface__conflict-banner"
@@ -2496,6 +2488,16 @@ function IssueSurfaceContent({
             selectedIssueIds={[currentIssue.id ?? currentIssue.key]}
           />
         )}
+        <gates.ClearVetoLockModal
+          isOpen={isClearVetoModalOpen}
+          issueKey={currentIssue.key}
+          onClose={() => { setIsClearVetoModalOpen(false); }}
+          onCleared={() => {
+            setReworkResetError(null);
+            void refetch();
+            window.dispatchEvent(new CustomEvent('kb:issue-updated'));
+          }}
+        />
       </>
     );
   };

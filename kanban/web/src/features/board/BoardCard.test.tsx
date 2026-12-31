@@ -996,5 +996,65 @@ describe('BoardCard Component', () => {
         unmount();
       }
     });
+
+    it('renders tripped veto lock pill, stops card click bubbling, and gates Clear Veto Lock on human admins (KAN-984)', () => {
+      const onOpenPeek = vi.fn();
+      const trippedIssue: BoardIssue = {
+        ...baseIssue,
+        key: 'KAN-984',
+        rework_tripped_at: '2026-12-31T00:00:00Z',
+        rework_rejection_streak: 3,
+        rework_max_attempts: 3,
+        rework_remaining_attempts: 0,
+        capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
+      };
+
+      const { rerender } = render(
+        <BoardCard
+          issue={trippedIssue}
+          stateGroup="started"
+          isHumanUser={false}
+          onOpenPeek={onOpenPeek}
+        />,
+      );
+
+      const pill = screen.getByTestId('gate-tripped-KAN-984');
+      fireEvent.click(pill);
+      expect(onOpenPeek).not.toHaveBeenCalled();
+
+      // Agent user must NOT see Clear Veto Lock button
+      fireEvent.focus(pill);
+      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
+
+      // Read-only viewer must NOT see Clear Veto Lock button
+      rerender(
+        <BoardCard
+          issue={{ ...trippedIssue, capabilities: ['VIEW'] }}
+          stateGroup="started"
+          isHumanUser={true}
+          onOpenPeek={onOpenPeek}
+        />,
+      );
+      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
+      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
+
+      // Human admin sees Clear Veto Lock button and opens ClearVetoLockModal without opening peek
+      rerender(
+        <BoardCard
+          issue={trippedIssue}
+          stateGroup="started"
+          isHumanUser={true}
+          onOpenPeek={onOpenPeek}
+        />,
+      );
+      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
+      fireEvent.click(screen.getByTestId('clear-veto-lock-btn-KAN-984'));
+      expect(screen.getByTestId('clear-veto-lock-modal')).toBeDefined();
+      expect(onOpenPeek).not.toHaveBeenCalled();
+
+      // Escape closes modal
+      fireEvent.keyDown(screen.getByTestId('clear-veto-lock-modal'), { key: 'Escape' });
+      expect(screen.queryByTestId('clear-veto-lock-modal')).toBeNull();
+    });
   });
 });

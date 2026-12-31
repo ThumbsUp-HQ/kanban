@@ -1,4 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react';
+import React, { useContext, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import {
   draggable,
   dropTargetForElements,
@@ -6,6 +7,8 @@ import {
 import { EmojiHint } from '../../components/emoji/EmojiHint.tsx';
 import { UserAvatar } from '../../components/user/UserAvatar.tsx';
 import { GateStatusPill } from '../gates/GateStatusPill.tsx';
+import { ClearVetoLockModal } from '../gates/ClearVetoLockModal.tsx';
+import { qk } from '../../api/queryKeys.ts';
 import { setOpenerElement } from '../drawer/IssueKeyLink.tsx';
 import { QuickFieldPopover } from '../views/QuickFieldPopover.tsx';
 import { useTouchDragSensor } from '../views/useTouchDragSensor.ts';
@@ -38,6 +41,8 @@ export interface BoardCardProps {
   liveActivity?: CardLiveVisualState | undefined;
   onSweepComplete?: ((issueKey: string, seq: number) => void) | undefined;
   onArrivalComplete?: ((issueKey: string) => void) | undefined;
+  isHumanUser?: boolean | undefined;
+  onVetoLockCleared?: ((issueKey: string) => void) | undefined;
 }
 
 export function getCardDragData(issue: BoardIssue) {
@@ -180,9 +185,14 @@ export function BoardCard({
   liveActivity,
   onSweepComplete,
   onArrivalComplete,
+  isHumanUser,
+  onVetoLockCleared,
 }: BoardCardProps): JSX.Element {
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const queryClient = useContext(QueryClientContext);
   const isGatePending = issue.gate_status === 'pending' || Boolean(issue.pending_gate);
+  const isReworkTripped = Boolean(issue.rework_tripped_at);
+  const [isClearVetoModalOpen, setIsClearVetoModalOpen] = useState(false);
   const [isStatePopoverOpen, setIsStatePopoverOpen] = useState(false);
   const [popoverAnchor, setPopoverAnchor] = useState<DOMRect | null>(null);
   const [isTouchPopoverOpen, setIsTouchPopoverOpen] = useState(false);
@@ -215,6 +225,18 @@ export function BoardCard({
     capabilities.includes('TRANSITION') ||
     capabilities.includes('EDIT') ||
     capabilities.includes('ADMIN');
+
+  const cachedMe = queryClient?.getQueryData<{
+    principal_type?: string | null;
+    type?: string | null;
+    is_agent?: boolean | null;
+  }>(qk.me());
+  const isCachedAgent =
+    cachedMe?.principal_type?.toUpperCase() === 'AGENT' ||
+    cachedMe?.type?.toUpperCase() === 'AGENT' ||
+    cachedMe?.is_agent === true;
+  const effectiveIsHumanUser = isHumanUser ?? !isCachedAgent;
+  const canClearVetoLock = effectiveIsHumanUser && canTransition;
 
   const resolvedStateName =
     issue.state?.name ??
@@ -554,7 +576,24 @@ export function BoardCard({
               </button>
             </>
           )}
-          {isGatePending && (
+          {isReworkTripped && (
+            <span
+              className="board-card-tripped-pill-guard"
+              onClick={(e) => { e.stopPropagation(); }}
+              onPointerDown={(e) => { e.stopPropagation(); }}
+              onKeyDown={(e) => { e.stopPropagation(); }}
+            >
+              <GateStatusPill
+                status="tripped"
+                issueKey={issue.key}
+                reworkRejectionStreak={issue.rework_rejection_streak}
+                reworkMaxAttempts={issue.rework_max_attempts}
+                canClearVetoLock={canClearVetoLock}
+                onClearVetoLock={() => { setIsClearVetoModalOpen(true); }}
+              />
+            </span>
+          )}
+          {!isReworkTripped && isGatePending && (
             <GateStatusPill
               status="pending"
               pendingGate={issue.pending_gate}
@@ -563,17 +602,20 @@ export function BoardCard({
               onCancelGate={onCancelGate}
             />
           )}
-          {!isGatePending &&
+          {!isReworkTripped &&
+            !isGatePending &&
             (issue.gate_status === 'rejected' ||
               issue.latest_gate_verdict?.decision === 'reject') && (
               <GateStatusPill
                 status="rejected"
                 latestVerdict={issue.latest_gate_verdict}
                 issueKey={issue.key}
+                reworkRemainingAttempts={issue.rework_remaining_attempts}
                 onJumpToComment={onJumpToComment}
               />
             )}
-          {!isGatePending &&
+          {!isReworkTripped &&
+            !isGatePending &&
             (issue.gate_status === 'approved' ||
               issue.latest_gate_verdict?.decision === 'approve') && (
               <GateStatusPill
@@ -736,6 +778,21 @@ export function BoardCard({
               onKeyboardMove(issue, rank === 'top' ? 'up' : 'down');
             }
             setIsTouchPopoverOpen(false);
+          }}
+        />
+      )}
+      {isClearVetoModalOpen && (
+        <ClearVetoLockModal
+          isOpen={isClearVetoModalOpen}
+          issueKey={issue.key}
+          onClose={() => { setIsClearVetoModalOpen(false); }}
+          onCleared={() => {
+            onVetoLockCleared?.(issue.key);
+            if (queryClient) {
+              void queryClient.invalidateQueries({ queryKey: ['issues'] });
+              void queryClient.invalidateQueries({ queryKey: qk.issue(issue.key) });
+            }
+            window.dispatchEvent(new CustomEvent('kb:issue-updated'));
           }}
         />
       )}
