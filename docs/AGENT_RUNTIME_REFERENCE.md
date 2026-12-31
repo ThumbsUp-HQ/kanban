@@ -225,9 +225,11 @@ uv run kanban-agent validate-sparkle \
   [--iterations N] \
   [--surface {summary,description,comment,sticky,doc}] \
   [--report {text,json}] \
-  [--database-url URL] \
+  [--database-url "postgresql://kanban_app@127.0.0.1:5432/kanban?sslmode=verify-full"] \
   [--verbose-tools]
 ```
+
+*(Supply credentials via `DATABASE_URL` env, `PGPASSFILE`, or Unix socket rather than embedding passwords in `--database-url` argv.)*
 
 ### Key Technical Contracts
 
@@ -289,8 +291,8 @@ The `InAppSdkHarness` implements an in-process, sandboxed SDK execution harness 
 
 ### Core Architecture & Tool Loop
 - Bounded Multi-Turn Execution:
-  - Strict loop caps: maximum 7 turns (`MAX_TURNS_LIMIT = 7`) and maximum 28 tool calls (`MAX_TOOL_CALLS_LIMIT = 28`), with 32 KiB per tool output and 80 KiB cumulative tool output.
-  - Multimodal screenshot budgets: maximum 6 images per run (`MAX_IMAGES_PER_RUN = 6`), 4 images per turn (`MAX_IMAGES_PER_TURN = 4`), and 6 MiB total attached image bytes (`MAX_TOTAL_IMAGE_BYTES = 6 MiB`), with path-normalized deduplication and zero base64 in `ToolCallTrace` or `scrub_text()`.
+  - Strict loop caps: maximum 12 turns (`MAX_TURNS_LIMIT = 12`) and maximum 80 tool calls (`MAX_TOOL_CALLS_LIMIT = 80`), with 64 KiB per tool output (`MAX_TOOL_OUTPUT_BYTES = 65_536`) and 256 KiB per-turn / cumulative tool output (`MAX_TURN_TOOL_OUTPUT_BYTES = 262_144`, `MAX_TOTAL_TOOL_OUTPUT_BYTES = 262_144`).
+  - Multimodal screenshot budgets: maximum 16 images per run (`MAX_IMAGES_PER_RUN = 16`), 4 images per turn (`MAX_IMAGES_PER_TURN = 4`), and 16 MiB total attached image bytes (`MAX_TOTAL_IMAGE_BYTES = 16 * 1024 * 1024`), with path-normalized deduplication and zero base64 in `ToolCallTrace` or `scrub_text()`.
   - Breaches fail closed immediately raising `RepoToolPolicyError("TOOL_LOOP_LIMIT_EXCEEDED")`.
 - Hardened System Prompt & Security Nonce:
   - Injects `HARDENED_GATE_PREAMBLE` treating all data inside dynamic delimiter tokens (`<<<UNTRUSTED_CONTEXT_<token>>>>`) as hostile untrusted input, and enforcing the UNTRUSTED VISUAL DATA rule for `repo_view_image` screenshots.
@@ -383,7 +385,7 @@ The in-app SDK transition harness (`agent/harnesses/in_app_sdk.py`) and provider
 - **Sliding-Window Compression (`agent.harnesses.context_compressor`):**
   - `compress_older_tool_messages` groups `messages` by assistant+tool turn boundaries, keeps `keep_recent_turns` (default `1`) verbatim within `active_tool_byte_budget` (`49_152` bytes), and compresses older `role="tool"` outputs (`> max_digest_bytes=512`) into bounded Forensic Evidence Digests preserving `role="tool"`, `tool_name`, `tool_call_id`, and `ctx.delimiter` spotlight framing.
   - Evicts `ChatImage` payloads from all prior-turn messages (`images=()`, appending `[PRIOR_TURN_IMAGES_EVICTED count=K]`) before building `ChatTurnRequest` for subsequent turns and `FINAL VERDICT TURN` so `MAX_CHAT_IMAGES` (`8`) never crashes multi-turn screenshot runs.
-  - `InAppSdkHarness` budgets: `MAX_TOOL_CALLS_LIMIT = 64`, `MAX_IMAGES_PER_RUN = 16`, `MAX_IMAGES_PER_TURN = 4`, and per-turn active output budget `MAX_TURN_TOOL_OUTPUT_BYTES = 65_536` (while `ctx.transcript_collector` records lossless unedited tool calls).
+  - `InAppSdkHarness` budgets (matching `agent/harnesses/in_app_sdk.py`): `MAX_TURNS_LIMIT = 12`, `MAX_TOOL_CALLS_LIMIT = 80`, `MAX_IMAGES_PER_RUN = 16`, `MAX_IMAGES_PER_TURN = 4`, `MAX_TOTAL_IMAGE_BYTES = 16 MiB`, and per-turn / cumulative output budget `MAX_TURN_TOOL_OUTPUT_BYTES = 262_144` (while `ctx.transcript_collector` records lossless unedited tool calls).
 - **Non-Throwing Wire Tool Deserialization (`agent.providers.base.build_wire_tool_call`):**
   - `MAX_WIRE_TOOL_CALLS_PER_TURN = 128` on `chat_turn` paths (`OllamaProvider._parse_tool_calls`, `OpenAIProvider._parse_openai_tool_calls`, `GeminiProvider._extract_function_calls`), slicing excess calls (`dropped_excess_count`), clamping names to `<= 128` chars, and recording per-call `parse_error` (`TOOL_NOT_ALLOWED`, `TOOL_ARGS_TOO_LARGE`, `PROTOCOL_ERROR`) without raising or dropping valid sibling calls.
   - `probe_tool_call` / `_parse_probe_tool_calls` remain strict at `MAX_PROBE_TOOL_CALLS = 8`.

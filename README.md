@@ -28,10 +28,11 @@ Run an Apache-2.0 engineering workspace with Google/OIDC SSO, Passkeys, database
 
 ```text
 Goal: set up 👍kanban locally and hand control back to me. Read
-https://raw.githubusercontent.com/ThumbsUp-HQ/kanban/main/llms-setup.txt
+https://raw.githubusercontent.com/ThumbsUp-HQ/kanban/v0.1.0/llms-setup.txt
 and execute one step at a time: start Docker, read
 http://localhost:8080/llms.txt, tailor my project and repo skills, then open
-the password and MCP token tabs.
+the password and MCP token tabs. Never read /run/kanban/setup_token; ask me
+to retrieve it in my own terminal.
 ```
 
 - **What your agent automates:** Starts the local container, discovers your repository context (automatically naming your starter project from the repo or defaulting to `General`), tailors columns and fields by role (such as `CVE / Advisory ID`, `Impact`, and `Likelihood` fields for security engineers vs lean boards for standard developers), and writes `.agents/skills/` and `AGENTS.md` strictly inside your repo folder.
@@ -49,14 +50,20 @@ Save this `compose.yaml` into an **empty directory** and run `docker compose up 
 ```yaml
 services:
   kanban:
-    image: "${KB_IMAGE:-adamoutler/thumbs-up-kanban:latest}"
+    image: "${KB_IMAGE:-ghcr.io/thumbsup-hq/thumbs-up-kanban:v0.1.0@sha256:<RELEASE_DIGEST>}"
     container_name: thumbs-up-kanban
     restart: unless-stopped
     stop_grace_period: 15s
+    security_opt:
+      - "no-new-privileges:true"
+    pids_limit: 256
+    mem_limit: 1g
     ports:
       - "127.0.0.1:8080:8080"
     environment:
       KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-http://localhost:8080}"
+      # Set true when exposed behind an HTTPS reverse proxy or non-loopback origin.
+      KB_BLOCK_CLEARTEXT_HTTP: "${KB_BLOCK_CLEARTEXT_HTTP:-false}"
     volumes:
       - kanban_data:/var/lib/kanban/data
     tmpfs:
@@ -86,17 +93,22 @@ docker compose up -d --wait
 docker compose -f deploy/standalone/compose.yaml up -d --wait
 ```
 
-> **Cloned Repo Warning:** Never run bare `docker compose up -d` in the cloned repository root. The root `docker-compose.yml` defines the 9-service multi-container stack. Pin an immutable tag like `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `KB_IMAGE=adamoutler/thumbs-up-kanban:0.1.0`) for deterministic production upgrades, and leave `KB_WEBAUTHN_RP_ID` unset so WebAuthn auto-derives cleanly from `KB_PUBLIC_ORIGIN`.
+> **Cloned Repo Warning:** Never run bare `docker compose up -d` in the cloned repository root. The root `docker-compose.yml` defines the 9-service multi-container stack. Always replace `<RELEASE_DIGEST>` with the verified `@sha256:...` digest from the release manifest (avoid mutable tags like `adamoutler/thumbs-up-kanban:latest` in production), set `KB_BLOCK_CLEARTEXT_HTTP=true` when serving behind an HTTPS reverse proxy, and leave `KB_WEBAUTHN_RP_ID` unset so WebAuthn auto-derives cleanly from `KB_PUBLIC_ORIGIN`.
 
-Prefer plain `docker run` from Docker Hub?
+Prefer plain `docker run` with a digest-pinned image?
 
 ```bash
+export KB_IMAGE="ghcr.io/thumbsup-hq/thumbs-up-kanban:v0.1.0@sha256:<RELEASE_DIGEST>"
 docker run -d \
   --name thumbs-up-kanban \
   --restart unless-stopped \
   --stop-timeout 15 \
+  --security-opt no-new-privileges:true \
+  --pids-limit 256 \
+  --memory 1g \
   -p 127.0.0.1:8080:8080 \
   -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
+  -e KB_BLOCK_CLEARTEXT_HTTP=false \
   -v kanban_data:/var/lib/kanban/data \
   --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
   --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
@@ -104,18 +116,20 @@ docker run -d \
   --health-timeout=5s \
   --health-retries=3 \
   --health-start-period=45s \
-  adamoutler/thumbs-up-kanban:latest
+  "${KB_IMAGE}"
 ```
 
-#### Option 2: Build and Run Directly from GitHub (Zero Clone Required)
+#### Option 2: Build and Run Directly from GitHub (Pinned Tag Ref, Zero Clone Required)
 
 ```bash
-docker build --target standalone -t thumbs-up-kanban:github https://github.com/ThumbsUp-HQ/kanban.git#main
+docker build --target standalone -t thumbs-up-kanban:v0.1.0 https://github.com/ThumbsUp-HQ/kanban.git#v0.1.0
 docker run -d \
   --name thumbs-up-kanban --restart unless-stopped --stop-timeout 15 \
+  --security-opt no-new-privileges:true --pids-limit 256 --memory 1g \
   -p 127.0.0.1:8080:8080 -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
+  -e KB_BLOCK_CLEARTEXT_HTTP=false \
   -v kanban_data:/var/lib/kanban/data --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
-  thumbs-up-kanban:github
+  thumbs-up-kanban:v0.1.0
 ```
 
 #### Option 3: Build and Run from Local Source (with Git Provenance)
@@ -159,7 +173,7 @@ Read http://localhost:8080/llms.txt, learn 👍kanban's ticket workflow and MCP 
 Prefer to have your coding agent deploy Docker for you directly from this README?
 
 ```text
-Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose from Docker Hub, Option 2 direct GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token to build the /setup?token=... claim URL, and walk me through completing the setup wizard and connecting my coding agent via /llms.txt.
+Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose with a digest-pinned release image, Option 2 pinned-tag GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data and wait for healthy startup. Do NOT read /run/kanban/setup_token or handle the first-boot setup URL; prompt me to retrieve the setup link in my own terminal, then walk me through connecting my coding agent via /llms.txt.
 ```
 
 ---
@@ -306,20 +320,26 @@ flowchart LR
 Verify downloaded release bundles against `SHA256SUMS.txt` (and optionally `SHA256SUMS.txt.sigstore.json` via [`cosign.pub`](./cosign.pub)), then cross-check a running container's live build hashes and CycloneDX 1.5 SBOM:
 
 ```bash
-# 1. Download a SemVer release checksum manifest and CycloneDX 1.5 SBOM from GitHub Releases
+# 1. Download a SemVer release checksum manifest, Cosign signature bundle, and CycloneDX 1.5 SBOM
 export VERSION="v0.1.0"
 curl -fsSLO "https://github.com/ThumbsUp-HQ/kanban/releases/download/${VERSION}/SHA256SUMS.txt"
+curl -fsSLO "https://github.com/ThumbsUp-HQ/kanban/releases/download/${VERSION}/SHA256SUMS.txt.sigstore.json"
 curl -fsSLO "https://github.com/ThumbsUp-HQ/kanban/releases/download/${VERSION}/thumbs-up-kanban-${VERSION}-sbom.cdx.json"
 curl -fsSLO "https://github.com/ThumbsUp-HQ/kanban/releases/download/${VERSION}/thumbs-up-kanban-${VERSION}-openapi.json"
 curl -fsSLO "https://github.com/ThumbsUp-HQ/kanban/releases/download/${VERSION}/thumbs-up-kanban-${VERSION}-compose-bundle.tar.gz"
 
-# 2. Verify cryptographic SHA-256 integrity of all downloaded release artifacts
+# 2. Verify Cosign signature against the pinned repository public key and SHA-256 manifest
+cosign verify-blob --key cosign.pub \
+  --bundle SHA256SUMS.txt.sigstore.json \
+  SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt
 
-# 3. Query a running container (authenticated) to verify live build provenance and CycloneDX 1.5 SBOM
-curl -fsS -H "Authorization: Bearer ${KANBAN_TOKEN}" http://localhost:8080/api/v1/system/about \
+# 3. Query a running HTTPS deployment without placing Bearer tokens in process argv (set KB_BLOCK_CLEARTEXT_HTTP=true behind TLS)
+printf 'header = "Authorization: Bearer %s"\n' "${KANBAN_TOKEN}" \
+  | curl -fsS -K - https://kanban.example.com/api/v1/system/about \
   | jq '{version, git_commit, openapi_bundle_hash, frontend_bundle_hash}'
-curl -fsS -H "Authorization: Bearer ${KANBAN_TOKEN}" http://localhost:8080/api/v1/system/sbom \
+printf 'header = "Authorization: Bearer %s"\n' "${KANBAN_TOKEN}" \
+  | curl -fsS -K - https://kanban.example.com/api/v1/system/sbom \
   | jq '{bomFormat, specVersion, components_count: (.components | length)}'
 ```
 

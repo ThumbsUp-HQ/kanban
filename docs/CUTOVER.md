@@ -21,12 +21,18 @@ All steps in this runbook enforce strict continuity for issue keys (`KANBA-*`), 
 Notify all team members and agents of the migration maintenance window. Put the source tracker into maintenance mode to prevent concurrent edits.
 
 ```bash
-# Set source tracker API credentials and base environment (using legacy snapshot importer `import plane`)
+# Restrict file creation permissions before writing snapshots, keys, or reports
+umask 077
+
+# Set source tracker API credentials without committing secrets to shell scripts/history
 export SOURCE_BASE_URL="https://legacy-tracker.example.com/kanban/"
 export SOURCE_WORKSPACE_SLUG="kanban"
 export SOURCE_PROJECT_IDENTIFIER="KANBA"
-export SOURCE_API_KEY="<OPERATOR_SOURCE_API_KEY>"
-export SNAPSHOT_DIR="/var/lib/kanban/imports/cutover-$(date +%Y%m%d%H%M%S)"
+read -rsp "Source tracker API key: " SOURCE_API_KEY
+echo
+export SOURCE_API_KEY
+export SNAPSHOT_DIR="/var/lib/kanban/data/imports/cutover-$(date +%Y%m%d%H%M%S)"
+install -d -m 0700 "${SNAPSHOT_DIR}"
 
 # 1. Fetch complete snapshot bundle from source tracker
 uv run kanban-ctl import plane fetch-snapshot \
@@ -34,6 +40,7 @@ uv run kanban-ctl import plane fetch-snapshot \
   --workspace-slug "${SOURCE_WORKSPACE_SLUG}" \
   --project-identifier "${SOURCE_PROJECT_IDENTIFIER}" \
   --out-dir "${SNAPSHOT_DIR}"
+unset SOURCE_API_KEY
 
 # 2. Compute cryptographic manifest checksums
 cd "${SNAPSHOT_DIR}"
@@ -52,15 +59,29 @@ Create an encrypted point-in-time backup of the target PostgreSQL database befor
 # 1. Run database connectivity and health probe
 uv run kanban-ctl ops healthcheck
 
-# 2. Create pre-cutover backup
-export BACKUP_OUT="/var/backups/kanban/pre-cutover-$(date +%Y%m%d%H%M%S).dump"
-pg_dump -Fc -h /tmp/kb-pgsock -U kanban_migrator kanban_app > "${BACKUP_OUT}"
-chmod 0600 "${BACKUP_OUT}"
+# 2. Create AES-256-GCM encrypted pre-cutover backup (KBBAK1) with safe umask
+umask 077
+read -rsp "KB_BACKUP_KEY (base64url 32-byte key): " KB_BACKUP_KEY
+echo
+export KB_BACKUP_KEY
+export BACKUP_OUT="/var/lib/kanban/data/backups/pre-cutover-$(date +%Y%m%d%H%M%S).kbbak"
 
-# 3. Verify backup file integrity
-pg_restore -l "${BACKUP_OUT}" > /dev/null
-echo "Pre-flight backup verified at ${BACKUP_OUT}"
+uv run kanban-ctl backup create \
+  --out "${BACKUP_OUT}" \
+  --key-env KB_BACKUP_KEY \
+  --db-url "postgresql://kanban_migrator@postgres:5432/kanban?sslmode=verify-full" \
+  --include-secrets \
+  --keyring /var/lib/kanban/data/secrets/keyring.json \
+  --attachments-dir /var/lib/kanban/data/attachments
+
+# 3. Verify encrypted backup integrity, framing, and checksums
+uv run kanban-ctl backup verify \
+  --in "${BACKUP_OUT}" \
+  --key-env KB_BACKUP_KEY
+echo "Pre-flight encrypted backup verified at ${BACKUP_OUT}"
 ```
+
+*(For standalone local Unix-socket PostgreSQL instead of TCP `postgres:5432`, use `--db-url "postgresql://kanban_migrator@/kanban?host=/var/run/postgresql"`.)*
 
 ---
 
@@ -69,8 +90,12 @@ echo "Pre-flight backup verified at ${BACKUP_OUT}"
 Audit the snapshot against target workspace users to ensure every key stakeholder is accounted for.
 
 ```bash
-# 1. Create or inspect the explicit user mapping file
-cat <<'EOF' > /tmp/user-map.yaml
+# 1. Create or inspect the explicit user mapping file inside SNAPSHOT_DIR (STOR-05)
+umask 077
+export USER_MAP="${SNAPSHOT_DIR}/user-map.yaml"
+export DRY_RUN_REPORT="${SNAPSHOT_DIR}/dry-run-report.json"
+
+cat <<'EOF' > "${USER_MAP}"
 # Source Member UUID -> Kanban Principal Handle
 "3fa85f64-5717-4562-b3fc-2c963f66afa6": "adamoutler"
 "018e3271-8bc2-7b19-9402-985faefcb501": "alex"
@@ -80,19 +105,19 @@ EOF
 uv run kanban-ctl import plane \
   --bundle-dir "${SNAPSHOT_DIR}" \
   --workspace "${SOURCE_WORKSPACE_SLUG}" \
-  --user-map /tmp/user-map.yaml \
+  --user-map "${USER_MAP}" \
   --dry-run \
-  --report-out /tmp/dry-run-report.json
+  --report-out "${DRY_RUN_REPORT}"
 
 # 3. Inspect dry-run summary
-cat /tmp/dry-run-report.json | jq '{
+jq '{
   to_create: .to_create,
   to_update: .to_update,
   unchanged: .unchanged,
   sequence_high_water_mark: .sequence_high_water_mark,
   unmapped_members: .unmapped_members,
   invalid_link_count: .invalid_link_count
-}'
+}' "${DRY_RUN_REPORT}"
 ```
 
 Verify that `invalid_link_count` is 0 and `unmapped_members` contains only expected historical or deactivated accounts.
@@ -108,7 +133,7 @@ Execute the authoritative transactional import into the target workspace.
 uv run kanban-ctl import plane \
   --bundle-dir "${SNAPSHOT_DIR}" \
   --workspace "${SOURCE_WORKSPACE_SLUG}" \
-  --user-map /tmp/user-map.yaml \
+  --user-map "${USER_MAP}" \
   --report-out /var/log/kanban/cutover-import-report.json
 
 # Confirm exit code 0
@@ -185,10 +210,13 @@ If any critical failure, data discrepancy, or unexpected regression occurs post-
 sed -i 's|127.0.0.1:8000|127.0.0.1:8080|g' /etc/caddy/Caddyfile
 caddy reload --config /etc/caddy/Caddyfile
 
-# [STEP 2 - 2 minutes] Restore PostgreSQL database from pre-cutover backup
-dropdb -h /tmp/kb-pgsock -U kanban_migrator kanban_app
-createdb -h /tmp/kb-pgsock -U kanban_migrator kanban_app
-pg_restore -h /tmp/kb-pgsock -U kanban_migrator -d kanban_app "${BACKUP_OUT}"
+# [STEP 2 - 2 minutes] Restore PostgreSQL database `kanban` from encrypted pre-cutover backup
+uv run kanban-ctl restore \
+  --in "${BACKUP_OUT}" \
+  --key-env KB_BACKUP_KEY \
+  --target-db-url "postgresql://kanban_migrator@/kanban?host=/var/run/postgresql" \
+  --restore-attachments-dir /var/lib/kanban/data/attachments \
+  --confirm-overwrite
 
 # [STEP 3 - 1 minute] Verify restored database health
 uv run kanban-ctl ops healthcheck

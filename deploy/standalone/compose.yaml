@@ -1,13 +1,19 @@
 services:
   kanban:
-    image: "${KB_IMAGE:-adamoutler/thumbs-up-kanban:latest}"
+    image: "${KB_IMAGE:-ghcr.io/thumbsup-hq/thumbs-up-kanban:v0.1.0@sha256:<RELEASE_DIGEST>}"
     container_name: thumbs-up-kanban
     restart: unless-stopped
     stop_grace_period: 15s
+    security_opt:
+      - "no-new-privileges:true"
+    pids_limit: 256
+    mem_limit: 1g
     ports:
       - "127.0.0.1:8080:8080"
     environment:
       KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-http://localhost:8080}"
+      # Set true behind an HTTPS reverse proxy or non-loopback origin.
+      KB_BLOCK_CLEARTEXT_HTTP: "${KB_BLOCK_CLEARTEXT_HTTP:-false}"
     volumes:
       - kanban_data:/var/lib/kanban/data
     tmpfs:

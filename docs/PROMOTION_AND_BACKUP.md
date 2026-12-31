@@ -35,12 +35,16 @@ Simultaneously, promotion hardens transport security:
 Inside the standalone container or host environment, export an encrypted backup archive.
 
 ```bash
-# Set secure 256-bit backup key or passphrase file
-export KB_BACKUP_KEY="base64url-encoded-32-byte-key"
+# Load 256-bit backup key without embedding secrets in command lines or scripts
+umask 077
+read -rsp "KB_BACKUP_KEY (base64url 32-byte key): " KB_BACKUP_KEY
+echo
+export KB_BACKUP_KEY
 
 # Create atomic encrypted backup bundle with secrets carryover and attachment/icon blobs
 kanban-ctl backup create \
   --out /var/lib/kanban/data/backups/promotion-cutover.kbbak \
+  --key-env KB_BACKUP_KEY \
   --db-url "postgresql://postgres@/kanban?host=/var/run/postgresql" \
   --include-secrets \
   --keyring /var/lib/kanban/data/secrets/keyring.json \
@@ -51,7 +55,8 @@ Verify archive cryptographic integrity, framing, pgdump checksum, and attachment
 
 ```bash
 kanban-ctl backup verify \
-  --in /var/lib/kanban/data/backups/promotion-cutover.kbbak
+  --in /var/lib/kanban/data/backups/promotion-cutover.kbbak \
+  --key-env KB_BACKUP_KEY
 ```
 
 ### Step 2: Export Multi-Container Production Bundle
@@ -77,21 +82,30 @@ cd /opt/kanban-prod
 docker compose up -d postgres valkey
 ```
 
-Execute lossless restore from the encrypted backup archive into external PostgreSQL 16 and the persistent `attachments_data` volume:
+Execute lossless restore from the encrypted backup archive into external PostgreSQL 16 and the persistent `attachments_data` named volume. Because `postgres` is NOT published on the host and resides on `internal: true` `data_net`, run `kanban-ctl restore` inside a transient Compose container attached to `data_net` with a passwordless URL file (`--target-db-url-file`, avoiding credentials in argv) and `sslmode=verify-full` for TCP TLS connections:
 
 ```bash
-kanban-ctl restore \
-  --in /var/lib/kanban/data/backups/promotion-cutover.kbbak \
-  --target-db-url "postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/kanban" \
-  --restore-attachments-dir /var/lib/kanban/data/attachments \
-  --confirm-overwrite
+docker compose run --rm --no-deps \
+  -e KB_BACKUP_KEY \
+  -v /var/lib/kanban/data/backups:/var/lib/kanban/data/backups:ro \
+  -v attachments_data:/var/lib/kanban/data/attachments \
+  -v /opt/kanban-prod/secrets/target_db_url:/run/secrets/target_db_url:ro \
+  kanban-migrate \
+  kanban-ctl restore \
+    --in /var/lib/kanban/data/backups/promotion-cutover.kbbak \
+    --key-env KB_BACKUP_KEY \
+    --target-db-url-file /run/secrets/target_db_url \
+    --restore-attachments-dir /var/lib/kanban/data/attachments \
+    --confirm-overwrite
 ```
 
+*(Store `postgresql://postgres@postgres:5432/kanban?sslmode=verify-full` with credentials supplied via `PGPASSFILE` or a mode `0600` secret file referenced by `--target-db-url-file`; never embed `${POSTGRES_PASSWORD}` in CLI argv.)*
+
 ### Step 4: Launch Complete Production Stack
-Launch all remaining application and agent tiers:
+Launch all remaining application and agent tiers (include `--profile sandbox` to enable the isolated `script-sandbox` worker on `sandbox_net`):
 
 ```bash
-docker compose up -d
+docker compose --profile sandbox up -d
 ```
 
 Verify service status and health checks:

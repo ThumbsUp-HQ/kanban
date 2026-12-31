@@ -45,7 +45,7 @@ The platform architecture partitions operations across five distinct network tru
 ### 1.1 Network Boundary Definitions
 - **`edge_net` (Edge & Ingestion Boundary):** Hostile wire: TLS 1.3 termination, strict Content-Security-Policy (CSP), HSTS, and secure cookies. Request ID stamping (`X-Request-ID`) on every inbound request. Rate limiting per client IP and authenticated principal. Multi-Card authentication: WebAuthn/Passkeys (`rp.name = "👍kanban"`), LDAP over TLS, TOTP, and verified OIDC claims (zero implicit account auto-merging). Caddy SPA fallback (`try_files {path} /index.html` in `deploy/caddy/Caddyfile`) serves compiled static assets while strict dot-segment filtering (`kanban/web_static.py`) rejects hidden paths (`/.git`, `/.DS_Store`) with HTTP `404` (and optional opt-in `/.env` honeypot decoy `kanban/ops/fake_env_decoy.py` remains disabled by default).
 - **`app_net` (Application Boundary):** Least-privilege non-root execution: dropped privileges via `setpriv --reuid=65532 --inh-caps=-all --no-new-privs`. Safe typing, zero compiler/linter warnings, and strict RFC 7807 problem documents. Explicit session binding: Every request entering FastAPI resolves `PrincipalContext` and binds session parameters to PostgreSQL before execution. In the 5-network Compose stack, `mcp-server` runs out-of-process on `app_net` only (`KB_MCP_MODE=internal_hmac`), authenticating to `kanban-api` with a role-bound internal HMAC subkey and verifying OAuth 2.1 access tokens against the public JWKS without holding `MASTER_KEK` or connecting to `data_net`.
-- **`data_net` (Database Boundary):** Dedicated PostgreSQL connection via local Unix domain socket in standalone mode (`listen_addresses = ''`, zero `host` entries in `pg_hba.conf`) or isolated `data_net` TCP in multi-container Compose, loading database, keyring, and Valkey credentials via `*_FILE` Docker secret pointers (`KANBAN_DB_PASSWORD_FILE`, `KANBAN_MIGRATOR_PASSWORD_FILE`, `KANBAN_MASTER_KEK_FILE`, `KANBAN_VALKEY_PASSWORD_FILE` in `database/dsn.py`). Two-tier database roles: `kanban_migrator` (schema DDL only) and `kanban_app` (application queries, stripped of `SUPERUSER`, `CREATEDB`, `CREATEROLE`, and `BYPASSRLS`). 100% of public tenant tables enforce `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`.
+- **`data_net` (Database Boundary):** Dedicated PostgreSQL connection via local Unix domain socket in standalone mode (`listen_addresses = ''`, zero `host` entries in `pg_hba.conf`) or isolated `data_net` TCP in multi-container Compose, loading all 16 Docker Compose secret mounts via `*_FILE` pointers across the 3-way UID split (`999:999` for `postgres`/`valkey`, `65532:65532` for `reverse-proxy`/`kanban-api`/`kanban-migrate`/`mcp-server`/`agent-runtime`/`outbox-relay`, and `10001:10001` for zero-secret `script-sandbox` under `--profile sandbox`; see `deploy/README.md`). Two-tier database roles: `kanban_migrator` (schema DDL only) and `kanban_app` (application queries, stripped of `SUPERUSER`, `CREATEDB`, `CREATEROLE`, and `BYPASSRLS`). 100% of public tenant tables enforce `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`.
 - **`sandbox_net` (Execution Sandbox Boundary):** Isolated sandbox runners (`TierBNsjailRunner` in `kanban/sandbox/nsjail_runner.py` and remote out-of-process `RemoteSandboxTierBRunner` in `kanban/sandbox/remote_client.py` talking to `kanban.sandbox.worker` over `internal: true` `sandbox_net` length-prefixed JSON frame IPC with a `65,536`-byte stdout cap and fail-closed `503 SANDBOX_UNAVAILABLE`). Executes in Linux user namespaces with `CLONE_NEWUSER`, `CLONE_NEWPID`, `CLONE_NEWNS`, and `CLONE_NEWNET`, zero network egress inside sandboxes, `MS_RDONLY | MS_NOEXEC | MS_NOSUID | MS_NODEV` workspace mounts, and secret whiteout masks (`.env`, `.git/config`, `id_rsa.pem`, `tls.key`).
 - **`egress_llm_net` (AI Provider Egress Boundary):** Strictly gated outbound calls to external LLM providers. Scanned by `OutboundSecretScrubber` before dispatch, stripping API keys (`sk-...`, `ghp_...`, `AKIA...`), session HMACs, and private PEM keys. Deterministic response fixtures supported for fully offline verification.
 
@@ -143,7 +143,7 @@ Every cryptographic secret, authentication credential, tenant data structure, an
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **A1** | **Root Cryptographic Keyring**<br/>`kanban/security/envelope.py`<br/>`kanban/security/service_auth.py`<br/>`kanban/settings.py` | Critical System Secret | `MASTER_KEK` / `KB_MASTER_KEK_B64` loaded from env or `0600` keyring file. HKDF-SHA256 derivation for subkeys (`kanban/internal-service-auth/v1`, `media-proxy/url`). `KB_AUTH_PEPPER` for Argon2id. | Ephemeral in-process memory. Key rotation supported via key versioning (`kid`). Backup encryption keys (`KBBAK1`) separate. | Compromise of KEK allows offline decryption of wrapped DEKs; mitigated by HSM/KMS envelope wrapping, zero disk persistence of plaintext DEKs, and separate HMAC peppers. |
 | **A2** | **Envelope-Encrypted Tenant Secrets**<br/>`kanban/security/envelope.py`<br/>`database/models/auth.py` | High Tenant Secret | AES-256-GCM authenticated encryption per record using unique Data Encryption Keys (DEKs) wrapped by `MASTER_KEK`. Protects OAuth client secrets, LDAP bind passwords, AI provider keys, mTLS enrollment tokens, and webhook secrets. | Re-encrypted on key rotation. Instant crypto-shredding upon tenant workspace deletion by destroying record DEKs. | Compromise of a single DEK exposes only that specific secret record; adjacent tenant records remain encrypted under independent DEKs. |
-| **A3** | **User Authentication & AAL2 Credentials**<br/>`database/models/auth.py`<br/>`kanban/auth/guards.py`<br/>`kanban/auth/mfa/` | High Identity Asset | Passwords hashed with Argon2id (`m=64MiB`, `t=3`, `p=4`) plus server pepper. WebAuthn Passkeys with hardware COSE public keys and monotonic signature counters (`rp.name = "👍kanban"`, strict ASCII FQDN `rp.id`). TOTP seeds encrypted under AES-256-GCM. OAuth 2.1 authorization codes (S256 PKCE). | Sessions expire on idle timeout or explicit logout. AAL2 elevation valid for max 900 seconds (`ADMIN_AAL2_MAX_AGE_SECONDS`). Recovery codes single-use hashed. | Account takeover bounded by mandatory AAL2 for all `/api/v1/admin/*` routes; stolen password cannot execute administrative actions without second factor. |
+| **A3** | **User Authentication & AAL2 Credentials**<br/>`database/models/auth.py`<br/>`kanban/auth/guards.py`<br/>`kanban/auth/mfa/` | High Identity Asset | Passwords hashed with Argon2id (`m=64MiB`, `t=3`, `p=4`) plus server pepper. WebAuthn Passkeys with hardware COSE public keys and monotonic signature counters (`rp.name = "👍kanban"`, strict ASCII FQDN `rp.id`). TOTP seeds encrypted under AES-256-GCM. OAuth 2.1 authorization codes (with OAuth 2.0 + S256 PKCE compatibility). | Sessions expire on idle timeout or explicit logout. AAL2 elevation valid for max 900 seconds (`ADMIN_AAL2_MAX_AGE_SECONDS`). Recovery codes single-use hashed. | Account takeover bounded by mandatory AAL2 for all `/api/v1/admin/*` routes; stolen password cannot execute administrative actions without second factor. |
 | **A4** | **Scoped MCP API Keys & Ephemeral Tokens**<br/>`database/models/mcp_api_key.py`<br/>`kanban/security/boundary.py` | High Delegated Credential | Tokens hashed with SHA-256 (`token_hash`). Monotonic `Capability(IntFlag)` bitmask ceiling (0x01..0xFF), `SCOPE_CAPABILITY_MAP`, allowed project scope, tool allowlists, and optional `allowed_cidrs`. Explicit `CredentialBoundary` key scoping. | Short-lived ephemeral tokens (TTL <= 15m) tied to specific execution ID; instant revocation via `revoke_ephemeral_tokens_by_execution`. | Monotonic clamp ensures leaked token cannot exceed caller authority or configured CIDR/tool boundaries; PostgreSQL FORCE RLS blocks cross-project access at the row level. |
 | **A5** | **Universal Object Graph & Tenant Content**<br/>`database/models/` (101 ORM models)<br/>`kanban/attachments/pdf.py`<br/>`kanban/security/push_protection.py` | Confidential Tenant Asset | Canonical UTF-8 Markdown only. Strict lone-surrogate rejection (`INVALID_UTF8_SURROGATE`). Pre-persistence Shannon-entropy secret push protection (`KAN-72`). Quarantined CAS attachment storage. Subprocess active-content PDF sanitizer (`KAN-81`). Lease concurrency fencing (`KAN-69`). | Soft-delete with tombstoning followed by cryptographic purge via Invalid Object Link Auditor. Workload OIDC federation (`KAN-74`). DNS-pinned SSRF transport (`KAN-75`). | Cross-tenant bleed prevented by 100% PostgreSQL `FORCE ROW LEVEL SECURITY`. Anti-enumeration timing floors (25ms) normalize unreadable vs non-existent objects. |
 | **A6** | **Authorization Graph & Forensic Audit Ledger**<br/>`database/models/audit_ledger.py`<br/>`database/session.py`<br/>`kanban/security/audit_crypto_shred.py` | Integrity & Compliance Asset | PostgreSQL Row-Level Security policies (`FORCE RLS`, `NOBYPASSRLS`). Effective Resource Access (`ERA`) cache. Append-only `audit_ledger` and `activity` streams with cryptographic event hashing and tenant-scoped crypto-shredding keys (`KAN-73`). | Immutable append-only ledger. Right-to-be-forgotten / GDPR compliance implemented via targeted DEK shredding without breaking blockchain-like hash continuity. | Unauthorized log modification prevented by immutable database triggers and append-only constraints; attribution guaranteed by cryptographic principal binding. |
@@ -171,14 +171,38 @@ Every network port, IPC socket, CLI entry point, and execution harness is catego
 When placing an external TLS-terminating reverse proxy (such as Nginx, OpenResty, or Nginx Proxy Manager) in front of standalone (`127.0.0.1:8080`) or multi-container `👍kanban`:
 1. **HSTS at Edge & Standalone Proxy:** Configure `Strict-Transport-Security: max-age=63072000; includeSubDomains` at the TLS edge, and set `KB_PUBLIC_ORIGIN=https://<your-domain>` plus `KB_TRUSTED_PROXIES=<proxy_ip>/32` on `👍kanban` so `SecurityHeadersMiddleware` validates `X-Forwarded-Proto: https` strictly from trusted proxy CIDRs.
 2. **Suppress Proxy Version Banners (`server_tokens off`):** Disable version disclosure in Nginx / OpenResty / NPM (`server_tokens off;` and `more_clear_headers Server;` when `headers-more-nginx-module` is loaded).
-3. **Block Internal Routes at the Edge (`404`):** Explicitly deny external ingress to `/api/v1/internal/` and `/internal/` before `proxy_pass` (built into `deploy/caddy/Caddyfile`):
+3. **Block Internal Routes, Strip Spoofable Headers, and Set Forwarding Headers at the Edge:** Explicitly deny external ingress to `/api/v1/internal/` and `/internal/` before `proxy_pass`, strip client-supplied `X-Client-Cert-*`, `X-KB-Service-Principal`, and `X-KB-Internal-*` headers, overwrite `Host`, `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Host`, and configure `proxy_http_version 1.1` and `client_max_body_size` (built into `deploy/caddy/Caddyfile`):
    ```nginx
    server_tokens off;
+   client_max_body_size 32m;
    add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
 
    location ^~ /api/v1/internal/ { return 404; }
    location ^~ /internal/        { return 404; }
+
+   location / {
+       proxy_http_version 1.1;
+       proxy_set_header Host $host;
+       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+       proxy_set_header X-Forwarded-Proto $scheme;
+       proxy_set_header X-Forwarded-Host $host;
+       proxy_set_header Upgrade $http_upgrade;
+       proxy_set_header Connection $connection_upgrade;
+
+       # Strip spoofable internal identity and mTLS client-certificate headers
+       proxy_set_header X-Client-Cert-Pem "";
+       proxy_set_header X-Client-Cert-Der-B64 "";
+       proxy_set_header X-Client-Cert-CN "";
+       proxy_set_header X-SSL-Client-Cert "";
+       proxy_set_header X-KB-Service-Principal "";
+       proxy_set_header X-KB-Internal-Auth "";
+       proxy_set_header X-KB-Internal-Timestamp "";
+       proxy_set_header X-KB-Internal-Signature "";
+
+       proxy_pass http://127.0.0.1:8080;
+   }
    ```
+   *(If this proxy is the outermost edge receiving direct client traffic, overwrite `X-Forwarded-For` with `$remote_addr` instead of `$proxy_add_x_forwarded_for`, and define `map $http_upgrade $connection_upgrade { default upgrade; '' close; }` in the `http {}` block.)*
 
 ### E2 - Primary Public Web & REST ASGI Application
 - **Code & Config:** `kanban/app.py:create_app`, `kanban/api/v1/`, `kanban/auth/`
@@ -373,7 +397,8 @@ uv run python -m scripts.check_no_dashes --all
 
 ## 10. Vulnerability Disclosure Policy
 
-Security vulnerabilities should be reported directly to the security team:
+Security vulnerabilities should be reported privately to the security team:
+- GitHub Private Advisory: <https://github.com/ThumbsUp-HQ/kanban/security/advisories/new>
 - Email: `security@hackedyour.info`
 - PGP Fingerprint: Available upon request
 - Response SLA: Initial triage within 24 hours
