@@ -26,6 +26,7 @@ from kanban.api.deps import PrincipalContext, ensure_verified_workspace_id, get_
 from kanban.api.problems import ProblemException
 from kanban.api.timing import timing_floor
 from kanban.auth.mfa.policy import (
+    has_read_only_admin_role,
     require_admin_aal2,
     require_server_admin_aal2,
     require_workspace_or_server_admin_aal2,
@@ -480,9 +481,22 @@ def _serialize_report(  # noqa: PLR0913
     )
 
 
-async def _is_server_admin(session: AsyncSession) -> bool:
+async def _is_server_admin(
+    session: AsyncSession,
+    *,
+    request: Request | None = None,
+    caller: PrincipalContext | None = None,
+) -> bool:
     stmt = text("SELECT app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
-    return bool((await session.execute(stmt)).scalar_one())
+    if bool((await session.execute(stmt)).scalar_one()):
+        return True
+    if (
+        request is not None
+        and caller is not None
+        and getattr(request.app.state, "session_factory", None) is not None
+    ):
+        return await has_read_only_admin_role(request, caller, allowed_roles=("SERVER_ADMIN",))
+    return False
 
 
 def _extract_app_key_material(request: Request) -> tuple[bytes | None, str | None]:
@@ -504,13 +518,13 @@ def _extract_app_key_material(request: Request) -> tuple[bytes | None, str | Non
 async def get_admin_security_lemmas(
     caller: WsOrServerAdmin,
     session: Session,
+    request: Request,
     response: Response,
 ) -> LemmaReportOut:
     """Return cached kb-lemma-report/v1 proof status with role-scoped RLS redaction."""
-    del caller
     response.headers["Cache-Control"] = "no-store"
     async with timing_floor(floor_ms=25.0):
-        is_sa = await _is_server_admin(session)
+        is_sa = await _is_server_admin(session, request=request, caller=caller)
         dag = build_canonical_lemma_dag()
         proof_report, drt_report, verified_at = await asyncio.to_thread(
             get_cached_lemma_proof_snapshot
@@ -746,7 +760,7 @@ async def get_admin_security_lemma_receipts(  # noqa: PLR0913, PLR0917
                 detail="Requested verdict filter is not a valid kb-lemma-receipt/v1 verdict.",
             )
         ws_id = ensure_verified_workspace_id(caller, session)
-        is_sa = await _is_server_admin(session)
+        is_sa = await _is_server_admin(session, request=request, caller=caller)
         master_kek, _ = _extract_app_key_material(request)
         rows = await list_workspace_lemma_receipts(
             session,

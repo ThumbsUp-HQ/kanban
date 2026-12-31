@@ -35,6 +35,7 @@ import hashlib
 import re
 import secrets
 import urllib.parse
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -702,6 +703,15 @@ async def test_sec_auth_003_exploit_and_bypass_closure(  # noqa: PLR0915
     assert (
         await client.get("/api/v1/mcp-keys?view=governance", headers=bearer_hdr)
     ).status_code == 403
+    # p6_71 RLS hides non-owned keys from admin:read before the governance check (404 anti-enum).
+    assert (
+        await client.delete(f"/api/v1/mcp-keys/{target_key_id}", headers=bearer_hdr)
+    ).status_code in (403, 404)
+
+    # With admin:write + is_mcp_credential=True, governance revocation MUST still return 403.
+    api_env.resolver.principal = replace(
+        api_env.resolver.principal, token_scopes=("admin:read", "admin:write")
+    )
     assert (
         await client.delete(f"/api/v1/mcp-keys/{target_key_id}", headers=bearer_hdr)
     ).status_code == 403
@@ -713,6 +723,13 @@ async def test_sec_auth_003_exploit_and_bypass_closure(  # noqa: PLR0915
         )
     ).scalar_one()
     assert dev_row.status == "pending"
+    target_revoked = (
+        await api_env.seed.execute(
+            text("SELECT revoked_at FROM mcp_api_keys WHERE id = :id"),
+            {"id": target_key_id},
+        )
+    ).scalar_one()
+    assert target_revoked is None
 
 
 @pytest.mark.asyncio
