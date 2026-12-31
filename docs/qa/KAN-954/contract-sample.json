@@ -1,0 +1,57 @@
+{
+  "ticket": "KAN-954",
+  "title": "[DESIGN-AUDIT-30] Deduplicate startup switcher API requests and replace missing /favicon.ico in manifests",
+  "verification_type": "vitest_network_spy_and_playwright_live_capture",
+  "note": "Verified in both Vitest and headless Chromium Playwright against built dist/.",
+  "playwright_capture_results": [
+    {
+      "screenshot": "screenshots/switcher-desktop-1440x900-light.png",
+      "viewport": "1440x900",
+      "theme": "light",
+      "autocomplete_calls": 1,
+      "favicon_ico_calls": 0,
+      "has_offline_banner": false
+    },
+    {
+      "screenshot": "screenshots/switcher-desktop-1440x900-dark.png",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "autocomplete_calls": 1,
+      "favicon_ico_calls": 0,
+      "has_offline_banner": false
+    },
+    {
+      "screenshot": "screenshots/switcher-tablet-1024x768-light.png",
+      "viewport": "1024x768",
+      "theme": "light",
+      "autocomplete_calls": 1,
+      "favicon_ico_calls": 0,
+      "has_offline_banner": false
+    }
+  ],
+  "startup_network_summary": {
+    "projects_autocomplete_endpoint": "/api/v1/projects/autocomplete?limit=500",
+    "mount_request_count_before": 2,
+    "mount_request_count_after": 1,
+    "invalidation_refetch_count": 1,
+    "shared_query_key": ["projects"],
+    "stale_time_ms": 60000
+  },
+  "manifest_icon_audit": {
+    "manifest.json": {
+      "icon_src": "/favicon.svg",
+      "icon_type": "image/svg+xml",
+      "missing_favicon_ico_refs": 0
+    },
+    "manifest.webmanifest": {
+      "icon_src": "/favicon.svg",
+      "icon_type": "image/svg+xml",
+      "missing_favicon_ico_refs": 0
+    },
+    "index.html": {
+      "icon_href": "/favicon.svg",
+      "icon_type": "image/svg+xml",
+      "line": 19
+    }
+  }
+}

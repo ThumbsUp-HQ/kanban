@@ -1,0 +1,444 @@
+diff --git a/kanban/web/public/manifest.json b/kanban/web/public/manifest.json
+index f73980c04..d5654bda9 100644
+--- a/kanban/web/public/manifest.json
++++ b/kanban/web/public/manifest.json
+@@ -9,7 +9,7 @@
+   "background_color": "#f7f8fa",
+   "icons": [
+     {
+-      "src": "/favicon.ico",
++      "src": "/favicon.svg",
+       "sizes": "any",
+       "type": "image/svg+xml",
+       "purpose": "any"
+diff --git a/kanban/web/public/manifest.webmanifest b/kanban/web/public/manifest.webmanifest
+index f73980c04..d5654bda9 100644
+--- a/kanban/web/public/manifest.webmanifest
++++ b/kanban/web/public/manifest.webmanifest
+@@ -9,7 +9,7 @@
+   "background_color": "#f7f8fa",
+   "icons": [
+     {
+-      "src": "/favicon.ico",
++      "src": "/favicon.svg",
+       "sizes": "any",
+       "type": "image/svg+xml",
+       "purpose": "any"
+diff --git a/kanban/web/src/app/AppShell.test.tsx b/kanban/web/src/app/AppShell.test.tsx
+index 9b45542f1..88c5e6e35 100644
+--- a/kanban/web/src/app/AppShell.test.tsx
++++ b/kanban/web/src/app/AppShell.test.tsx
+@@ -1,13 +1,15 @@
+ import { describe, it, expect, vi, beforeEach } from 'vitest';
+ import { readFileSync } from 'node:fs';
+ import { resolve } from 'node:path';
+-import { render, screen, act, fireEvent } from '@testing-library/react';
++import { render, screen, act, fireEvent, waitFor } from '@testing-library/react';
+ import React from 'react';
+ import { MemoryRouter } from 'react-router';
+ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+ import { AppShell, computeCurrentSection } from './AppShell';
+ import { ThemeProvider } from '../theme/ThemeProvider';
+ import * as sessionGuardModule from '../features/auth/useSessionGuard';
++import { qk } from '../api/queryKeys';
++import * as switcherApi from '../components/entity/switcherApi';
+ 
+ describe('AppShell', () => {
+   let queryClient: QueryClient;
+@@ -748,4 +750,90 @@ describe('AppShell', () => {
+     // KAN-929 status pill additions remain intact
+     expect(css).toContain('.kb-status-pill--active');
+   });
++
++  it('KAN-954: deduplicates startup projects autocomplete request across AppShell and Sidebar and refreshes both on invalidation', async () => {
++    vi.spyOn(sessionGuardModule, 'useSessionGuard').mockReturnValue({
++      status: 'authenticated',
++      initialized: true,
++      authenticated: true,
++      csrfToken: 'test-csrf',
++      principalId: 'u-1',
++      workspaceId: 'ws-1',
++      aalLevel: 1,
++      mfaPending: false,
++    });
++
++    let callCount = 0;
++    const switcherSpy = vi.spyOn(switcherApi, 'fetchProjectsForSwitcher').mockImplementation(() => {
++      callCount += 1;
++      const name = callCount === 1 ? 'Alpha Initial' : 'Alpha Refreshed';
++      return Promise.resolve({
++        items: [{ id: 'p-1', identifier: 'ALP', key: 'ALP', name, modules_enabled: true }],
++        hasMore: false,
++        totalCount: 1,
++      });
++    });
++
++    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/workspaces')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify([{ id: 'ws-1', name: 'Main Workspace', slug: 'main', is_current: true }]),
++            { status: 200 },
++          ),
++        );
++      }
++      if (url.includes('/api/v1/auth/me')) {
++        return Promise.resolve(new Response(JSON.stringify({ id: 'u-1', display_name: 'Admin' }), { status: 200 }));
++      }
++      return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
++    });
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <MemoryRouter initialEntries={['/projects/ALP/issues']}>
++            <AppShell projectKey="ALP" modulesEnabled={true}>
++              <div data-testid="kan954-child">Child</div>
++            </AppShell>
++          </MemoryRouter>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('sidebar-project-link').textContent).toContain('Alpha Initial');
++    });
++
++    // Exactly one deduplicated request on mount (not 2x from AppShell + Sidebar)
++    expect(switcherSpy).toHaveBeenCalledTimes(1);
++    expect(queryClient.getQueryData<switcherApi.SwitcherProjectRecord[]>(qk.projects())?.[0]?.name).toBe(
++      'Alpha Initial',
++    );
++
++    // Invalidating the shared project switcher query refreshes both AppShell cache and Sidebar UI simultaneously
++    await act(async () => {
++      await queryClient.invalidateQueries({ queryKey: qk.projects() });
++    });
++
++    await waitFor(() => {
++      expect(screen.getByTestId('sidebar-project-link').textContent).toContain('Alpha Refreshed');
++    });
++    expect(switcherSpy).toHaveBeenCalledTimes(2);
++    expect(queryClient.getQueryData<switcherApi.SwitcherProjectRecord[]>(qk.projects())?.[0]?.name).toBe(
++      'Alpha Refreshed',
++    );
++  });
++
++  it('KAN-954: manifest.json and manifest.webmanifest reference /favicon.svg and zero /favicon.ico', () => {
++    for (const filename of ['manifest.json', 'manifest.webmanifest']) {
++      const manifestPath = resolve(import.meta.dirname, '../../public', filename);
++      const raw = readFileSync(manifestPath, 'utf8');
++      expect(raw).not.toContain('/favicon.ico');
++      const parsed = JSON.parse(raw) as { icons?: { src?: string; type?: string }[] };
++      expect(parsed.icons).toBeDefined();
++      expect(parsed.icons?.some((icon) => icon.src === '/favicon.svg' && icon.type === 'image/svg+xml')).toBe(true);
++    }
++  });
+ });
+diff --git a/kanban/web/src/app/AppShell.tsx b/kanban/web/src/app/AppShell.tsx
+index a1c376dee..c493c8051 100644
+--- a/kanban/web/src/app/AppShell.tsx
++++ b/kanban/web/src/app/AppShell.tsx
+@@ -584,6 +584,7 @@ export function AppShell({
+               : undefined
+           }
+           projectCapabilities={effectiveProjectCaps}
++          projectsHasMore={projectsHasMore}
+           triggerButtonRef={hamburgerButtonRef}
+           user={currentUser}
+         />
+diff --git a/kanban/web/src/app/Sidebar.test.tsx b/kanban/web/src/app/Sidebar.test.tsx
+index 9b651fcf0..77e87055e 100644
+--- a/kanban/web/src/app/Sidebar.test.tsx
++++ b/kanban/web/src/app/Sidebar.test.tsx
+@@ -2773,4 +2773,70 @@ describe('KAN-861 switcher avatar parity and icon metadata preservation', () =>
+       screen.getByTestId('sidebar-project-tree-avatar-IMG').querySelector('img')?.getAttribute('src'),
+     ).toBe('/api/v1/projects/IMG/icon');
+   });
++
++  it('KAN-954: shares qk.projects() cache with QueryClient, reacts to invalidation, creation, and reorder events without duplicate fetches', async () => {
++    const qc = new QueryClient({
++      defaultOptions: { queries: { retry: false } },
++    });
++    let autocompleteCalls = 0;
++    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/projects/autocomplete?limit=500')) {
++        autocompleteCalls += 1;
++        const name = autocompleteCalls === 1 ? 'First Name' : 'Updated Name';
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({
++              items: [
++                { id: 'p-1', identifier: 'ONE', key: 'ONE', name, modules_enabled: true },
++                { id: 'p-2', identifier: 'TWO', key: 'TWO', name: 'Second Project', modules_enabled: true },
++              ],
++              has_more: false,
++              total_count: 2,
++            }),
++            { status: 200 },
++          ),
++        );
++      }
++      if (url.includes('/api/v1/workspaces')) {
++        return Promise.resolve(
++          new Response(JSON.stringify([{ id: 'ws-1', name: 'Main', slug: 'main', is_current: true }]), { status: 200 }),
++        );
++      }
++      return Promise.resolve(new Response('{}', { status: 200 }));
++    });
++
++    render(
++      <QueryClientProvider client={qc}>
++        <MemoryRouter initialEntries={['/projects/ONE/issues']}>
++          <Sidebar projectKey="ONE" modulesEnabled={true} />
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('sidebar-project-link').textContent).toContain('First Name');
++    });
++    expect(autocompleteCalls).toBe(1);
++
++    // Invalidating shared ['projects'] query refreshes Sidebar
++    await act(async () => {
++      await qc.invalidateQueries({ queryKey: ['projects'] });
++    });
++    await waitFor(() => {
++      expect(screen.getByTestId('sidebar-project-link').textContent).toContain('Updated Name');
++    });
++    expect(autocompleteCalls).toBe(2);
++
++    // Reorder updates shared QueryClient cache directly
++    act(() => {
++      window.dispatchEvent(
++        new CustomEvent('kb:projects-reordered', { detail: { project_keys: ['TWO', 'ONE'] } }),
++      );
++    });
++    const reordered = qc.getQueryData<{ identifier: string }[]>(['projects']);
++    expect(reordered?.[0]?.identifier).toBe('TWO');
++
++    fetchSpy.mockRestore();
++  });
+ });
+diff --git a/kanban/web/src/app/Sidebar.tsx b/kanban/web/src/app/Sidebar.tsx
+index 64cc1e687..d20eeeb96 100644
+--- a/kanban/web/src/app/Sidebar.tsx
++++ b/kanban/web/src/app/Sidebar.tsx
+@@ -19,7 +19,8 @@ import { CreateProjectModal } from '../features/projects/CreateProjectModal';
+ import { CreateWorkspaceModal, type CreatedWorkspace } from '../features/workspaces/CreateWorkspaceModal';
+ import { ensureSessionCsrfToken } from '../features/auth/useSessionGuard';
+ import { setCsrfToken } from '../api/client';
+-import { QueryClientContext } from '@tanstack/react-query';
++import { QueryClient, QueryClientContext, useQuery } from '@tanstack/react-query';
++import { qk } from '../api/queryKeys';
+ import { EntityAvatar, type EntityIconType } from '../components/entity/EntityAvatar';
+ import { InPlaceSwitcherDropdown } from '../components/entity/InPlaceSwitcherDropdown';
+ import {
+@@ -30,6 +31,7 @@ import {
+ import {
+   fetchProjectsForSwitcher,
+   fetchWorkspacesForSwitcher,
++  type SwitcherProjectRecord,
+ } from '../components/entity/switcherApi';
+ import {
+   useActiveWorkspace,
+@@ -103,6 +105,7 @@ export interface SidebarProps {
+   effectiveFeatures?: Partial<ProjectEffectiveFeatures> | null | undefined;
+   projectIsAdmin?: boolean | undefined;
+   projectCapabilities?: readonly string[] | undefined;
++  projectsHasMore?: boolean | undefined;
+   activePath?: string | undefined;
+   triggerButtonRef?: React.RefObject<HTMLButtonElement | null> | undefined;
+   canManageWorkspaceSettings?: boolean | undefined;
+@@ -264,6 +267,14 @@ interface RawProjectItem {
+   capabilities?: string[];
+ }
+ 
++let fallbackQueryClient: QueryClient | null = null;
++function getFallbackQueryClient(): QueryClient {
++  fallbackQueryClient ??= new QueryClient({
++    defaultOptions: { queries: { retry: false } },
++  });
++  return fallbackQueryClient;
++}
++
+ export function Sidebar({
+   isOpen = true,
+   onClose,
+@@ -283,6 +294,7 @@ export function Sidebar({
+   effectiveFeatures: effectiveFeaturesProp,
+   projectIsAdmin,
+   projectCapabilities,
++  projectsHasMore: projectsHasMoreProp,
+   activePath: activePathProp,
+   triggerButtonRef,
+   canManageWorkspaceSettings: canManageWorkspaceSettingsProp,
+@@ -342,7 +354,8 @@ export function Sidebar({
+ 
+   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
+   const [fetchedProjects, setFetchedProjects] = useState<ProjectNavData[]>([]);
+-  const [projectsHasMore, setProjectsHasMore] = useState(false);
++  const [localProjectsHasMore, setLocalProjectsHasMore] = useState(false);
++  const projectsHasMore = projectsHasMoreProp ?? localProjectsHasMore;
+   const [remoteProjects, setRemoteProjects] = useState<ProjectNavData[] | null>(null);
+   const [projectLiveQuery, setProjectLiveQuery] = useState<{ q: string; dirty: boolean }>({
+     q: '',
+@@ -363,6 +376,39 @@ export function Sidebar({
+   }, [workspaces]);
+ 
+   const queryClient = useContext(QueryClientContext);
++  const activeQueryClient = queryClient ?? getFallbackQueryClient();
++  const projectsQuery = useQuery<SwitcherProjectRecord[]>(
++    {
++      queryKey: qk.projects(),
++      queryFn: async ({ signal }) => {
++        const result = await fetchProjectsForSwitcher({ limit: 500, signal });
++        setLocalProjectsHasMore(result.hasMore);
++        return result.items;
++      },
++      enabled: Boolean(queryClient),
++      staleTime: 60000,
++    },
++    activeQueryClient,
++  );
++  const effectiveFetchedProjects = useMemo<ProjectNavData[]>(
++    () => (queryClient ? (projectsQuery.data ?? []) : fetchedProjects),
++    [queryClient, projectsQuery.data, fetchedProjects],
++  );
++  const updateFetchedProjects = useCallback(
++    (updater: (prev: ProjectNavData[]) => ProjectNavData[]): void => {
++      if (queryClient) {
++        queryClient.setQueryData<SwitcherProjectRecord[]>(qk.projects(), (prev) =>
++          updater(Array.isArray(prev) ? prev : []).map((p) => ({
++            ...p,
++            identifier: p.key,
++          })),
++        );
++        return;
++      }
++      setFetchedProjects(updater);
++    },
++    [queryClient],
++  );
+   const sidebarRef = useRef<HTMLElement>(null);
+   const firstItemRef = useRef<HTMLButtonElement>(null);
+   const workspaceSwitcherRef = useRef<HTMLDivElement>(null);
+@@ -455,8 +501,8 @@ export function Sidebar({
+           setWorkspaces(updatedWorkspaces);
+         }
+         const updatedProjectsResult = await fetchProjectsForSwitcher({ limit: 500 });
+-        setFetchedProjects(updatedProjectsResult.items);
+-        setProjectsHasMore(updatedProjectsResult.hasMore);
++        updateFetchedProjects(() => updatedProjectsResult.items);
++        setLocalProjectsHasMore(updatedProjectsResult.hasMore);
+ 
+         const switchedWs =
+           updatedWorkspaces.find(
+@@ -496,7 +542,7 @@ export function Sidebar({
+     } catch {
+       // Ignore
+     }
+-  }, [queryClient, navigateFn]);
++  }, [queryClient, navigateFn, updateFetchedProjects]);
+ 
+   const handleWorkspaceCreated = (created: CreatedWorkspace): void => {
+     setWorkspaces((prev) =>
+@@ -547,16 +593,22 @@ export function Sidebar({
+   useEffect(() => {
+     let active = true;
+     const refresh = (): void => {
++      if (queryClient) {
++        void queryClient.invalidateQueries({ queryKey: qk.projects() });
++        return;
++      }
+       void fetchProjectsForSwitcher({ limit: 500 }).then((result) => {
+         if (active) {
+-          setProjectsHasMore(result.hasMore);
++          setLocalProjectsHasMore(result.hasMore);
+           if (result.items.length > 0) {
+             setFetchedProjects(result.items);
+           }
+         }
+       });
+     };
+-    refresh();
++    if (!queryClient) {
++      refresh();
++    }
+ 
+     const handleProjectCreated = (e: Event): void => {
+       const customEvent = e as CustomEvent<RawProjectItem | null | undefined>;
+@@ -565,7 +617,7 @@ export function Sidebar({
+         const key = detail.identifier ?? detail.key;
+         const projName = detail.name;
+         if (typeof key === 'string' && key.length > 0) {
+-          setFetchedProjects((prev) =>
++          updateFetchedProjects((prev) =>
+             mergeProjectNavData(prev, {
+               key,
+               name: projName,
+@@ -601,7 +653,7 @@ export function Sidebar({
+       if (keys.length === 0) {
+         return;
+       }
+-      setFetchedProjects((prev) => applyProjectOrder(prev, keys));
++      updateFetchedProjects((prev) => applyProjectOrder(prev, keys));
+       const topKey = keys[0];
+       if (topKey && !focusedProjectKeyRef.current) {
+         setExpandedProjects((prev) => ({
+@@ -625,7 +677,7 @@ export function Sidebar({
+       window.removeEventListener(PROJECTS_REORDERED_EVENT, handleProjectsReordered);
+       window.removeEventListener('kb:open-create-project', handleOpenCreateProject);
+     };
+-  }, []);
++  }, [queryClient, updateFetchedProjects]);
+ 
+   const projectList = useMemo<ProjectNavData[]>(() => {
+     const primary: ProjectNavData | null =
+@@ -642,15 +694,15 @@ export function Sidebar({
+           }
+         : null;
+ 
+-    if (fetchedProjects.length === 0) {
++    if (effectiveFetchedProjects.length === 0) {
+       return primary ? [primary] : [];
+     }
+     if (primary) {
+-      const idx = fetchedProjects.findIndex((p) => p.key === primary.key);
++      const idx = effectiveFetchedProjects.findIndex((p) => p.key === primary.key);
+       if (idx >= 0) {
+-        const existing = fetchedProjects[idx];
++        const existing = effectiveFetchedProjects[idx];
+         if (existing) {
+-          const copy = [...fetchedProjects];
++          const copy = [...effectiveFetchedProjects];
+           copy[idx] = {
+             ...existing,
+             key: existing.key,
+@@ -666,11 +718,11 @@ export function Sidebar({
+           return copy;
+         }
+       }
+-      return [primary, ...fetchedProjects];
++      return [primary, ...effectiveFetchedProjects];
+     }
+-    return fetchedProjects;
++    return effectiveFetchedProjects;
+   }, [
+-    fetchedProjects,
++    effectiveFetchedProjects,
+     projectKey,
+     projectName,
+     projectIconType,
+@@ -2033,7 +2085,7 @@ export function Sidebar({
+           setCreateProjectOpen(false);
+         }}
+         onCreated={(created) => {
+-          setFetchedProjects((prev) =>
++          updateFetchedProjects((prev) =>
+             mergeProjectNavData(prev, {
+               key: created.identifier,
+               name: created.name,

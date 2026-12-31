@@ -2773,4 +2773,70 @@ describe('KAN-861 switcher avatar parity and icon metadata preservation', () => 
       screen.getByTestId('sidebar-project-tree-avatar-IMG').querySelector('img')?.getAttribute('src'),
     ).toBe('/api/v1/projects/IMG/icon');
   });
+
+  it('KAN-954: shares qk.projects() cache with QueryClient, reacts to invalidation, creation, and reorder events without duplicate fetches', async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    let autocompleteCalls = 0;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/projects/autocomplete?limit=500')) {
+        autocompleteCalls += 1;
+        const name = autocompleteCalls === 1 ? 'First Name' : 'Updated Name';
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                { id: 'p-1', identifier: 'ONE', key: 'ONE', name, modules_enabled: true },
+                { id: 'p-2', identifier: 'TWO', key: 'TWO', name: 'Second Project', modules_enabled: true },
+              ],
+              has_more: false,
+              total_count: 2,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/v1/workspaces')) {
+        return Promise.resolve(
+          new Response(JSON.stringify([{ id: 'ws-1', name: 'Main', slug: 'main', is_current: true }]), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/projects/ONE/issues']}>
+          <Sidebar projectKey="ONE" modulesEnabled={true} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-project-link').textContent).toContain('First Name');
+    });
+    expect(autocompleteCalls).toBe(1);
+
+    // Invalidating shared ['projects'] query refreshes Sidebar
+    await act(async () => {
+      await qc.invalidateQueries({ queryKey: ['projects'] });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-project-link').textContent).toContain('Updated Name');
+    });
+    expect(autocompleteCalls).toBe(2);
+
+    // Reorder updates shared QueryClient cache directly
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('kb:projects-reordered', { detail: { project_keys: ['TWO', 'ONE'] } }),
+      );
+    });
+    const reordered = qc.getQueryData<{ identifier: string }[]>(['projects']);
+    expect(reordered?.[0]?.identifier).toBe('TWO');
+
+    fetchSpy.mockRestore();
+  });
 });

@@ -1,0 +1,37 @@
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan954-106120e6/kanban/web
+ ✓ src/api/queryKeys.test.ts (2 tests) 12ms
+ ✓ src/app/useActiveWorkspace.test.tsx (8 tests) 117ms
+stderr | src/app/Sidebar.test.tsx > Sidebar > renders sidebar navigation items with WorkspaceBadge and workspace brand
+stderr | src/app/Sidebar.test.tsx > Sidebar > collapses and expands project subitems section
+stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-601: omits workspace gear & mid-tree links, and renders <Workspace Name> Settings in footer & dropdown for admins only
+stderr | src/app/AppShell.test.tsx > AppShell > renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors
+stderr | src/app/AppShell.test.tsx > AppShell > renders with all optional props passed explicitly
+stderr | src/app/AppShell.test.tsx > AppShell > does not mount duplicate global IssueSurface drawer when layout is list on project issues route
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-58: does not mount duplicate global drawer when layout is omitted on /issues route
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-58: Topbar & Hamburger Always Accessible Above Ticket Views and auto-closes mobile sidebar on resize
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-568: supports /w/:workspaceSlug/p/:projectKey and resolves active workspace identity without hardcoded kanban
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW
+An update to AppShell inside a test was not wrapped in act(...).
+stderr | src/app/AppShell.test.tsx > AppShell > KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW
+An update to NotificationsBell inside a test was not wrapped in act(...).
+stderr | src/app/Sidebar.test.tsx > Sidebar > renders project layout view links (List, Board, Table, Calendar, Timeline) with SVG icons (KANBA-174)
+ ✓ src/app/AppShell.test.tsx (17 tests) 1369ms
+   ✓ AppShell (17)
+     ✓ renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors 301ms
+stderr | src/app/Sidebar.test.tsx > Sidebar > covers kb:project-created edge cases: key fallback, duplicate prevention, and null detail
+stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-569: renders pinned 52px workspace & project bars, action bar after project bar, scroll region, and pinned footer with zero nested interactives or lightning emoji
+stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-573: omits sidebar-project-bar completely when no active project is selected on Workspace Home
+stderr | src/app/Sidebar.test.tsx > Sidebar > KAN-575: uncontrolled collapsed sidebar auto-expands on Shift+W and re-collapses on Escape; mobile open Sidebar closes on Workspace Settings option
+stderr | src/app/Sidebar.test.tsx > Sidebar workspace wiki link (KAN-578) > renders the Wiki link directly after Stickies pointing to /wiki
+stderr | src/app/Sidebar.test.tsx > KAN-576 workspace creation gating and dedupe > hides Create New Workspace for workspace admin but keeps Workspace Settings; shows for server admin
+stderr | src/app/Sidebar.test.tsx > KAN-576 workspace creation gating and dedupe > covers mobile project/workspace selection auto-close, access inspector lookup, and hotkey focus fallbacks
+ ✓ src/app/Sidebar.test.tsx (48 tests) 3815ms
+   ✓ Sidebar (40)
+     ✓ renders sidebar navigation items with WorkspaceBadge and workspace brand 316ms
+     ✓ sets aria-current on active workspace and project subitem links 512ms
+ Test Files  4 passed (4)
+      Tests  75 passed (75)
+   Start at  12:50:21
+   Duration  5.01s (tests 57%, environment 29%, import 10%, transform 3%)
+EXIT=0

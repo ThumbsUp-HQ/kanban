@@ -1,13 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { render, screen, act, fireEvent } from '@testing-library/react';
+import { render, screen, act, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppShell, computeCurrentSection } from './AppShell';
 import { ThemeProvider } from '../theme/ThemeProvider';
 import * as sessionGuardModule from '../features/auth/useSessionGuard';
+import { qk } from '../api/queryKeys';
+import * as switcherApi from '../components/entity/switcherApi';
 
 describe('AppShell', () => {
   let queryClient: QueryClient;
@@ -747,5 +749,91 @@ describe('AppShell', () => {
 
     // KAN-929 status pill additions remain intact
     expect(css).toContain('.kb-status-pill--active');
+  });
+
+  it('KAN-954: deduplicates startup projects autocomplete request across AppShell and Sidebar and refreshes both on invalidation', async () => {
+    vi.spyOn(sessionGuardModule, 'useSessionGuard').mockReturnValue({
+      status: 'authenticated',
+      initialized: true,
+      authenticated: true,
+      csrfToken: 'test-csrf',
+      principalId: 'u-1',
+      workspaceId: 'ws-1',
+      aalLevel: 1,
+      mfaPending: false,
+    });
+
+    let callCount = 0;
+    const switcherSpy = vi.spyOn(switcherApi, 'fetchProjectsForSwitcher').mockImplementation(() => {
+      callCount += 1;
+      const name = callCount === 1 ? 'Alpha Initial' : 'Alpha Refreshed';
+      return Promise.resolve({
+        items: [{ id: 'p-1', identifier: 'ALP', key: 'ALP', name, modules_enabled: true }],
+        hasMore: false,
+        totalCount: 1,
+      });
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/workspaces')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([{ id: 'ws-1', name: 'Main Workspace', slug: 'main', is_current: true }]),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/v1/auth/me')) {
+        return Promise.resolve(new Response(JSON.stringify({ id: 'u-1', display_name: 'Admin' }), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={['/projects/ALP/issues']}>
+            <AppShell projectKey="ALP" modulesEnabled={true}>
+              <div data-testid="kan954-child">Child</div>
+            </AppShell>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-project-link').textContent).toContain('Alpha Initial');
+    });
+
+    // Exactly one deduplicated request on mount (not 2x from AppShell + Sidebar)
+    expect(switcherSpy).toHaveBeenCalledTimes(1);
+    expect(queryClient.getQueryData<switcherApi.SwitcherProjectRecord[]>(qk.projects())?.[0]?.name).toBe(
+      'Alpha Initial',
+    );
+
+    // Invalidating the shared project switcher query refreshes both AppShell cache and Sidebar UI simultaneously
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: qk.projects() });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-project-link').textContent).toContain('Alpha Refreshed');
+    });
+    expect(switcherSpy).toHaveBeenCalledTimes(2);
+    expect(queryClient.getQueryData<switcherApi.SwitcherProjectRecord[]>(qk.projects())?.[0]?.name).toBe(
+      'Alpha Refreshed',
+    );
+  });
+
+  it('KAN-954: manifest.json and manifest.webmanifest reference /favicon.svg and zero /favicon.ico', () => {
+    for (const filename of ['manifest.json', 'manifest.webmanifest']) {
+      const manifestPath = resolve(import.meta.dirname, '../../public', filename);
+      const raw = readFileSync(manifestPath, 'utf8');
+      expect(raw).not.toContain('/favicon.ico');
+      const parsed = JSON.parse(raw) as { icons?: { src?: string; type?: string }[] };
+      expect(parsed.icons).toBeDefined();
+      expect(parsed.icons?.some((icon) => icon.src === '/favicon.svg' && icon.type === 'image/svg+xml')).toBe(true);
+    }
   });
 });

@@ -19,7 +19,8 @@ import { CreateProjectModal } from '../features/projects/CreateProjectModal';
 import { CreateWorkspaceModal, type CreatedWorkspace } from '../features/workspaces/CreateWorkspaceModal';
 import { ensureSessionCsrfToken } from '../features/auth/useSessionGuard';
 import { setCsrfToken } from '../api/client';
-import { QueryClientContext } from '@tanstack/react-query';
+import { QueryClient, QueryClientContext, useQuery } from '@tanstack/react-query';
+import { qk } from '../api/queryKeys';
 import { EntityAvatar, type EntityIconType } from '../components/entity/EntityAvatar';
 import { InPlaceSwitcherDropdown } from '../components/entity/InPlaceSwitcherDropdown';
 import {
@@ -30,6 +31,7 @@ import {
 import {
   fetchProjectsForSwitcher,
   fetchWorkspacesForSwitcher,
+  type SwitcherProjectRecord,
 } from '../components/entity/switcherApi';
 import {
   useActiveWorkspace,
@@ -103,6 +105,7 @@ export interface SidebarProps {
   effectiveFeatures?: Partial<ProjectEffectiveFeatures> | null | undefined;
   projectIsAdmin?: boolean | undefined;
   projectCapabilities?: readonly string[] | undefined;
+  projectsHasMore?: boolean | undefined;
   activePath?: string | undefined;
   triggerButtonRef?: React.RefObject<HTMLButtonElement | null> | undefined;
   canManageWorkspaceSettings?: boolean | undefined;
@@ -264,6 +267,14 @@ interface RawProjectItem {
   capabilities?: string[];
 }
 
+let fallbackQueryClient: QueryClient | null = null;
+function getFallbackQueryClient(): QueryClient {
+  fallbackQueryClient ??= new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return fallbackQueryClient;
+}
+
 export function Sidebar({
   isOpen = true,
   onClose,
@@ -283,6 +294,7 @@ export function Sidebar({
   effectiveFeatures: effectiveFeaturesProp,
   projectIsAdmin,
   projectCapabilities,
+  projectsHasMore: projectsHasMoreProp,
   activePath: activePathProp,
   triggerButtonRef,
   canManageWorkspaceSettings: canManageWorkspaceSettingsProp,
@@ -342,7 +354,8 @@ export function Sidebar({
 
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
   const [fetchedProjects, setFetchedProjects] = useState<ProjectNavData[]>([]);
-  const [projectsHasMore, setProjectsHasMore] = useState(false);
+  const [localProjectsHasMore, setLocalProjectsHasMore] = useState(false);
+  const projectsHasMore = projectsHasMoreProp ?? localProjectsHasMore;
   const [remoteProjects, setRemoteProjects] = useState<ProjectNavData[] | null>(null);
   const [projectLiveQuery, setProjectLiveQuery] = useState<{ q: string; dirty: boolean }>({
     q: '',
@@ -363,6 +376,39 @@ export function Sidebar({
   }, [workspaces]);
 
   const queryClient = useContext(QueryClientContext);
+  const activeQueryClient = queryClient ?? getFallbackQueryClient();
+  const projectsQuery = useQuery<SwitcherProjectRecord[]>(
+    {
+      queryKey: qk.projects(),
+      queryFn: async ({ signal }) => {
+        const result = await fetchProjectsForSwitcher({ limit: 500, signal });
+        setLocalProjectsHasMore(result.hasMore);
+        return result.items;
+      },
+      enabled: Boolean(queryClient),
+      staleTime: 60000,
+    },
+    activeQueryClient,
+  );
+  const effectiveFetchedProjects = useMemo<ProjectNavData[]>(
+    () => (queryClient ? (projectsQuery.data ?? []) : fetchedProjects),
+    [queryClient, projectsQuery.data, fetchedProjects],
+  );
+  const updateFetchedProjects = useCallback(
+    (updater: (prev: ProjectNavData[]) => ProjectNavData[]): void => {
+      if (queryClient) {
+        queryClient.setQueryData<SwitcherProjectRecord[]>(qk.projects(), (prev) =>
+          updater(Array.isArray(prev) ? prev : []).map((p) => ({
+            ...p,
+            identifier: p.key,
+          })),
+        );
+        return;
+      }
+      setFetchedProjects(updater);
+    },
+    [queryClient],
+  );
   const sidebarRef = useRef<HTMLElement>(null);
   const firstItemRef = useRef<HTMLButtonElement>(null);
   const workspaceSwitcherRef = useRef<HTMLDivElement>(null);
@@ -455,8 +501,8 @@ export function Sidebar({
           setWorkspaces(updatedWorkspaces);
         }
         const updatedProjectsResult = await fetchProjectsForSwitcher({ limit: 500 });
-        setFetchedProjects(updatedProjectsResult.items);
-        setProjectsHasMore(updatedProjectsResult.hasMore);
+        updateFetchedProjects(() => updatedProjectsResult.items);
+        setLocalProjectsHasMore(updatedProjectsResult.hasMore);
 
         const switchedWs =
           updatedWorkspaces.find(
@@ -496,7 +542,7 @@ export function Sidebar({
     } catch {
       // Ignore
     }
-  }, [queryClient, navigateFn]);
+  }, [queryClient, navigateFn, updateFetchedProjects]);
 
   const handleWorkspaceCreated = (created: CreatedWorkspace): void => {
     setWorkspaces((prev) =>
@@ -547,16 +593,22 @@ export function Sidebar({
   useEffect(() => {
     let active = true;
     const refresh = (): void => {
+      if (queryClient) {
+        void queryClient.invalidateQueries({ queryKey: qk.projects() });
+        return;
+      }
       void fetchProjectsForSwitcher({ limit: 500 }).then((result) => {
         if (active) {
-          setProjectsHasMore(result.hasMore);
+          setLocalProjectsHasMore(result.hasMore);
           if (result.items.length > 0) {
             setFetchedProjects(result.items);
           }
         }
       });
     };
-    refresh();
+    if (!queryClient) {
+      refresh();
+    }
 
     const handleProjectCreated = (e: Event): void => {
       const customEvent = e as CustomEvent<RawProjectItem | null | undefined>;
@@ -565,7 +617,7 @@ export function Sidebar({
         const key = detail.identifier ?? detail.key;
         const projName = detail.name;
         if (typeof key === 'string' && key.length > 0) {
-          setFetchedProjects((prev) =>
+          updateFetchedProjects((prev) =>
             mergeProjectNavData(prev, {
               key,
               name: projName,
@@ -601,7 +653,7 @@ export function Sidebar({
       if (keys.length === 0) {
         return;
       }
-      setFetchedProjects((prev) => applyProjectOrder(prev, keys));
+      updateFetchedProjects((prev) => applyProjectOrder(prev, keys));
       const topKey = keys[0];
       if (topKey && !focusedProjectKeyRef.current) {
         setExpandedProjects((prev) => ({
@@ -625,7 +677,7 @@ export function Sidebar({
       window.removeEventListener(PROJECTS_REORDERED_EVENT, handleProjectsReordered);
       window.removeEventListener('kb:open-create-project', handleOpenCreateProject);
     };
-  }, []);
+  }, [queryClient, updateFetchedProjects]);
 
   const projectList = useMemo<ProjectNavData[]>(() => {
     const primary: ProjectNavData | null =
@@ -642,15 +694,15 @@ export function Sidebar({
           }
         : null;
 
-    if (fetchedProjects.length === 0) {
+    if (effectiveFetchedProjects.length === 0) {
       return primary ? [primary] : [];
     }
     if (primary) {
-      const idx = fetchedProjects.findIndex((p) => p.key === primary.key);
+      const idx = effectiveFetchedProjects.findIndex((p) => p.key === primary.key);
       if (idx >= 0) {
-        const existing = fetchedProjects[idx];
+        const existing = effectiveFetchedProjects[idx];
         if (existing) {
-          const copy = [...fetchedProjects];
+          const copy = [...effectiveFetchedProjects];
           copy[idx] = {
             ...existing,
             key: existing.key,
@@ -666,11 +718,11 @@ export function Sidebar({
           return copy;
         }
       }
-      return [primary, ...fetchedProjects];
+      return [primary, ...effectiveFetchedProjects];
     }
-    return fetchedProjects;
+    return effectiveFetchedProjects;
   }, [
-    fetchedProjects,
+    effectiveFetchedProjects,
     projectKey,
     projectName,
     projectIconType,
@@ -2033,7 +2085,7 @@ export function Sidebar({
           setCreateProjectOpen(false);
         }}
         onCreated={(created) => {
-          setFetchedProjects((prev) =>
+          updateFetchedProjects((prev) =>
             mergeProjectNavData(prev, {
               key: created.identifier,
               name: created.name,
