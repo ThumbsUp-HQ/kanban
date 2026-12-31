@@ -1,31 +1,29 @@
-$ pnpm --dir kanban/web exec vitest run --coverage --coverage.include=src/features/drawer-rail/PropertiesRail.tsx --coverage.include=src/features/drawer-actions/IssueOverflowMenu.tsx --coverage.include=src/features/drawer-actions/LinkGraphAction.tsx src/features/drawer-rail/PropertiesRail.test.tsx src/features/drawer-actions/IssueOverflowMenu.test.tsx src/features/drawer-actions/LinkGraphAction.test.tsx
+$ pnpm --dir kanban/web exec vitest run --coverage --coverage.include=src/features/drawer/permissions.ts --coverage.include=src/features/drawer-rail/PropertiesRail.tsx --coverage.include=src/features/drawer-actions/IssueOverflowMenu.tsx --coverage.include=src/features/drawer-actions/LinkGraphAction.tsx src/features/drawer/__tests__/permissions.test.ts src/features/drawer-rail/PropertiesRail.test.tsx src/features/drawer-actions/IssueOverflowMenu.test.tsx src/features/drawer-actions/LinkGraphAction.test.tsx
 
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan925-fix-e42570a7/kanban/web
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan925-r2-993daf0a/kanban/web
       Coverage enabled with v8
 
- ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx (18 tests) 720ms
- ✓ src/features/drawer-actions/LinkGraphAction.test.tsx (26 tests) 1157ms
-   ✓ LinkGraphAction (KB-P3-43, S7.2 8m) (26)
-     ✓ renders masked restricted target (🔒) with zero links or keys 313ms
- ✓ src/features/drawer-rail/PropertiesRail.test.tsx (33 tests) 2898ms
-   ✓ PropertiesRail (33)
-     ✓ handles adding and removing assignees 344ms
-     ✓ handles fallbacks for unknown state, unknown priority, default capabilities, and error handling 311ms
+ ✓ src/features/drawer/__tests__/permissions.test.ts (6 tests) 14ms
+ ✓ src/features/drawer-actions/IssueOverflowMenu.test.tsx (18 tests) 419ms
+ ✓ src/features/drawer-actions/LinkGraphAction.test.tsx (26 tests) 733ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx (33 tests) 1864ms
 
- Test Files  3 passed (3)
-      Tests  77 passed (77)
-   Start at  20:46:02
-   Duration  5.16s (tests 51%, environment 31%, import 13%, transform 3%, worker 2%)
+ Test Files  4 passed (4)
+      Tests  83 passed (83)
+   Start at  12:03:39
+   Duration  4.02s (tests 37%, environment 34%, transform 17%, import 10%, worker 2%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |   98.12 |    95.19 |   99.06 |   98.82 |                   
+All files          |   98.24 |    95.57 |   99.08 |   98.89 |                   
+ drawer            |     100 |      100 |     100 |     100 |                   
+  permissions.ts   |     100 |      100 |     100 |     100 |                   
  drawer-actions    |   97.46 |    97.27 |     100 |   98.63 |                   
   ...rflowMenu.tsx |   97.01 |    96.77 |     100 |   98.43 | 122               
   ...aphAction.tsx |    97.8 |    97.64 |     100 |   98.78 | 133               
  drawer-rail       |   98.61 |    94.05 |   98.27 |   98.97 |                   
   ...rtiesRail.tsx |   98.61 |    94.05 |   98.27 |   98.97 | 462,731           
 -------------------|---------|----------|---------|---------|-------------------
-EXIT_CODE: 0
+EXIT=0

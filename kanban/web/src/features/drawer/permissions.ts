@@ -15,10 +15,11 @@ export interface PermissionBearerIssue {
 /**
  * Check if the current user has permission to modify a specific field on an issue.
  *
- * Precedence:
- * 1. If issue.editable_fields is provided, check if fieldName is included.
- * 2. Fall back to issue.capabilities check (EDIT or ADMIN).
- * 3. Fail closed (default to false) if neither is present.
+ * Precedence (fail-closed):
+ * 1. Caller must hold EDIT or ADMIN in issue.capabilities (prevents permissive
+ *    editable_fields on a VIEWER or missing-capability payload from failing open).
+ * 2. If issue.editable_fields is provided, check if fieldName is included.
+ * 3. Otherwise allow based on the verified EDIT/ADMIN capability.
  */
 export function canModifyIssueField(
   issue: PermissionBearerIssue | null | undefined,
@@ -26,15 +27,19 @@ export function canModifyIssueField(
 ): boolean {
   if (!issue) return false;
 
+  const canEditByCapability =
+    Array.isArray(issue.capabilities) &&
+    (issue.capabilities.includes('EDIT') || issue.capabilities.includes('ADMIN'));
+
+  if (!canEditByCapability) {
+    return false;
+  }
+
   if (Array.isArray(issue.editable_fields)) {
     return issue.editable_fields.includes(fieldName);
   }
 
-  if (Array.isArray(issue.capabilities)) {
-    return issue.capabilities.includes('EDIT') || issue.capabilities.includes('ADMIN');
-  }
-
-  return false;
+  return true;
 }
 
 /**
