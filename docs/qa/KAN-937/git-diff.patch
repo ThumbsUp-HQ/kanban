@@ -1,0 +1,549 @@
+diff --git a/kanban/web/src/features/admin-agents/AgentDefinitionEditorDrawer.tsx b/kanban/web/src/features/admin-agents/AgentDefinitionEditorDrawer.tsx
+index 1e1b61ff0..bf282f915 100644
+--- a/kanban/web/src/features/admin-agents/AgentDefinitionEditorDrawer.tsx
++++ b/kanban/web/src/features/admin-agents/AgentDefinitionEditorDrawer.tsx
+@@ -320,7 +320,21 @@ function AgentDefinitionEditorContent({
+           aria-label="Close dialog"
+           data-testid="close-agent-drawer-btn"
+         >
+-          ✕
++          <svg
++            viewBox="0 0 16 16"
++            width="16"
++            height="16"
++            fill="none"
++            stroke="currentColor"
++            strokeWidth="2"
++            strokeLinecap="round"
++            strokeLinejoin="round"
++            aria-hidden="true"
++            focusable="false"
++          >
++            <line x1="3" y1="3" x2="13" y2="13" />
++            <line x1="13" y1="3" x2="3" y2="13" />
++          </svg>
+         </button>
+       </div>
+ 
+@@ -736,14 +750,6 @@ function AgentDefinitionEditorContent({
+ 
+         <div className="kb-modal-footer kb-drawer-footer">
+           <div className="kb-drawer-footer-actions-right">
+-            <button
+-              type="submit"
+-              className="kb-btn kb-btn-primary"
+-              disabled={isSaving || (harnessKind === 'cli_pipe' && !cliValidation.valid)}
+-              data-testid="save-agent-btn"
+-            >
+-              {isSaving ? 'Saving...' : isEditing ? 'Save Agent' : 'Register Agent'}
+-            </button>
+             <button
+               type="button"
+               className="kb-btn kb-btn-secondary"
+@@ -752,6 +758,14 @@ function AgentDefinitionEditorContent({
+             >
+               Cancel
+             </button>
++            <button
++              type="submit"
++              className="kb-btn kb-btn-primary"
++              disabled={isSaving || (harnessKind === 'cli_pipe' && !cliValidation.valid)}
++              data-testid="save-agent-btn"
++            >
++              {isSaving ? 'Saving...' : isEditing ? 'Save Agent' : 'Register Agent'}
++            </button>
+           </div>
+         </div>
+       </form>
+diff --git a/kanban/web/src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx b/kanban/web/src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx
+index 1d131bcd7..26fad8ce7 100644
+--- a/kanban/web/src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx
++++ b/kanban/web/src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx
+@@ -704,13 +704,27 @@ describe('AgentDefinitionEditorDrawer Model Quick-Picker (KAN-60 / KB-AI-STUDIO-
+       expect(rightActions?.contains(cancelBtn)).toBe(true);
+       expect(rightActions?.contains(saveBtn)).toBe(true);
+ 
+-      // Verify DOM order: Primary Save Agent is before Cancel (KAN-560)
++      // Verify DOM order: Cancel before Primary Register Agent (KAN-937)
+       const buttons: HTMLElement[] = Array.from(footer.querySelectorAll('button'));
+       const cancelIdx = buttons.indexOf(cancelBtn);
+       const saveIdx = buttons.indexOf(saveBtn);
+-      expect(saveIdx).toBeLessThan(cancelIdx);
++      expect(cancelIdx).toBeLessThan(saveIdx);
+       expect(cancelBtn.textContent.trim()).toBe('Cancel');
+       expect(saveBtn.textContent.trim()).toBe('Register Agent');
++
++      // Verify unified 16x16 inline SVG X close button (KAN-937)
++      const closeBtn = screen.getByTestId('close-agent-drawer-btn');
++      expect(closeBtn.getAttribute('aria-label')).toBe('Close dialog');
++      const closeSvg = closeBtn.querySelector('svg');
++      expect(closeSvg).not.toBeNull();
++      expect(closeSvg?.getAttribute('width')).toBe('16');
++      expect(closeSvg?.getAttribute('height')).toBe('16');
++      expect(closeBtn.textContent.trim()).toBe('');
++
++      // Exercise timeout preset buttons for coverage
++      for (const preset of ['1m', '5m', '10m', '20m', '30m', '60m']) {
++        fireEvent.click(screen.getByTestId(`agent-timeout-preset-${preset}`));
++      }
+     });
+ 
+     it('returns null when isOpen is false', () => {
+diff --git a/kanban/web/src/features/admin-ai/AiProviderEditorDrawer.tsx b/kanban/web/src/features/admin-ai/AiProviderEditorDrawer.tsx
+index 08f174f2d..b5bb4656f 100644
+--- a/kanban/web/src/features/admin-ai/AiProviderEditorDrawer.tsx
++++ b/kanban/web/src/features/admin-ai/AiProviderEditorDrawer.tsx
+@@ -657,7 +657,21 @@ function AiProviderEditorContent({
+           aria-label="Close dialog"
+           data-testid="close-provider-drawer-btn"
+         >
+-          ✕
++          <svg
++            viewBox="0 0 16 16"
++            width="16"
++            height="16"
++            fill="none"
++            stroke="currentColor"
++            strokeWidth="2"
++            strokeLinecap="round"
++            strokeLinejoin="round"
++            aria-hidden="true"
++            focusable="false"
++          >
++            <line x1="3" y1="3" x2="13" y2="13" />
++            <line x1="13" y1="3" x2="3" y2="13" />
++          </svg>
+         </button>
+       </div>
+ 
+@@ -1473,14 +1487,6 @@ function AiProviderEditorContent({
+             </button>
+           </div>
+           <div className="kb-drawer-footer-actions-right">
+-            <button
+-              type="submit"
+-              className="kb-btn kb-btn-primary"
+-              disabled={isSaving}
+-              data-testid="save-provider-btn"
+-            >
+-              {isSaving ? 'Saving...' : isEditing ? 'Save Provider' : 'Register Provider'}
+-            </button>
+             <button
+               type="button"
+               className="kb-btn kb-btn-secondary"
+@@ -1489,6 +1495,14 @@ function AiProviderEditorContent({
+             >
+               Cancel
+             </button>
++            <button
++              type="submit"
++              className="kb-btn kb-btn-primary"
++              disabled={isSaving}
++              data-testid="save-provider-btn"
++            >
++              {isSaving ? 'Saving...' : isEditing ? 'Save Provider' : 'Register Provider'}
++            </button>
+           </div>
+         </div>
+       </form>
+diff --git a/kanban/web/src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx b/kanban/web/src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx
+index 69c466765..a27be601a 100644
+--- a/kanban/web/src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx
++++ b/kanban/web/src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx
+@@ -2241,20 +2241,34 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
+         expect(rightGroup?.contains(cancelBtn)).toBe(true);
+         expect(rightGroup?.contains(saveBtn)).toBe(true);
+ 
+-        // Verify order in right group: Save Provider before Cancel (KAN-560)
++        // Verify order in right group: Cancel before Register Provider (KAN-937)
+         if (!rightGroup) throw new Error('rightGroup not found');
+         const rightButtons = Array.from(rightGroup.querySelectorAll('button'));
+-        expect(rightButtons[0]).toBe(saveBtn);
+-        expect(rightButtons[1]).toBe(cancelBtn);
++        expect(rightButtons[0]).toBe(cancelBtn);
++        expect(rightButtons[1]).toBe(saveBtn);
+ 
+-        // Overall DOM order
++        // Overall DOM order: utility left, then Cancel, then Primary
+         if (!footer) throw new Error('footer not found');
+         const allButtons: HTMLElement[] = Array.from(footer.querySelectorAll('button'));
+         const testIdx = allButtons.indexOf(testBtn);
+         const cancelIdx = allButtons.indexOf(cancelBtn);
+         const saveIdx = allButtons.indexOf(saveBtn);
+-        expect(testIdx).toBeLessThan(saveIdx);
+-        expect(saveIdx).toBeLessThan(cancelIdx);
++        expect(testIdx).toBeLessThan(cancelIdx);
++        expect(cancelIdx).toBeLessThan(saveIdx);
++
++        // Verify unified 16x16 inline SVG X close button (KAN-937)
++        const closeBtn = screen.getByTestId('close-provider-drawer-btn');
++        expect(closeBtn.getAttribute('aria-label')).toBe('Close dialog');
++        const closeSvg = closeBtn.querySelector('svg');
++        expect(closeSvg).not.toBeNull();
++        expect(closeSvg?.getAttribute('width')).toBe('16');
++        expect(closeSvg?.getAttribute('height')).toBe('16');
++        expect(closeBtn.textContent.trim()).toBe('');
++
++        // Exercise timeout preset buttons for coverage
++        for (const preset of ['1m', '5m', '10m', '20m', '30m', '60m']) {
++          fireEvent.click(screen.getByTestId(`provider-timeout-preset-${preset}`));
++        }
+       });
+ 
+       it('verifies action button clicks and onClose callbacks', () => {
+@@ -2291,11 +2305,11 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
+         if (!drawer) throw new Error('drawer not found');
+         expect(document.activeElement?.getAttribute('data-testid')).toBe('provider-kind-select');
+ 
+-        const saveBtn = screen.getByTestId('save-provider-btn');
+-        saveBtn.focus();
+-        expect(pressTab(drawer)).toBe(screen.getByTestId('cancel-provider-drawer-btn'));
++        const cancelBtn = screen.getByTestId('cancel-provider-drawer-btn');
++        cancelBtn.focus();
++        expect(pressTab(drawer)).toBe(screen.getByTestId('save-provider-btn'));
+ 
+-        // Tabbing past Cancel moves to header controls and wraps back to provider-kind-select
++        // Tabbing past Register Provider moves to header controls and wraps back to provider-kind-select
+         let current = pressTab(drawer);
+         for (let i = 0; i < 4 && current?.getAttribute('data-testid') !== 'provider-kind-select'; i += 1) {
+           expect(current?.classList.contains('field-help-hint')).toBe(false);
+@@ -2663,6 +2677,49 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
+         expect(css).toMatch(/\.kb-drawer-footer,\s*\.kb-modal-footer\s*\{[^}]*border-top:\s*1px solid var\(--border-overlay\);/);
+         expect(css).toMatch(/\.kb-budget-modal-card\s*\{[^}]*max-height:\s*min\(90dvh,\s*calc\(100dvh - 32px\)\);/);
+       });
++
++      it('rejects Auto mode submit when probed server_max_ctx_tokens <= maxTokens and omits num_ctx for capped non-ollama', async () => {
++        const probeSpy = vi.spyOn(aiApi, 'probeAiModels').mockResolvedValue({
++          ok: true,
++          models: ['gpt-4o'],
++          model_count: 1,
++          latency_ms: 12,
++          server_max_ctx_tokens: 2048,
++        });
++        const createSpy = vi.spyOn(aiApi, 'createAiProvider').mockResolvedValue(mockExistingProvider);
++
++        render(
++          <AiProviderEditorDrawer
++            isOpen={true}
++            onClose={vi.fn()}
++            provider={null}
++            airGapMode={false}
++            onSaved={vi.fn()}
++          />,
++        );
++
++        fireEvent.click(screen.getByTestId('probe-models-btn'));
++        await waitFor(() => {
++          expect(probeSpy).toHaveBeenCalledTimes(1);
++        });
++
++        fireEvent.click(screen.getByTestId('save-provider-btn'));
++        await waitFor(() => {
++          expect(screen.getByTestId('provider-editor-error').textContent).toContain(
++            'Probed server context window must be greater than Max Tokens.',
++          );
++        });
++
++        fireEvent.click(screen.getByTestId('ctx-mode-cap-btn'));
++        fireEvent.change(screen.getByTestId('provider-num-ctx-input'), {
++          target: { value: '16384' },
++        });
++        fireEvent.click(screen.getByTestId('save-provider-btn'));
++        await waitFor(() => {
++          expect(createSpy).toHaveBeenCalledTimes(1);
++        });
++        expect(createSpy.mock.calls[0]?.[0]?.settings?.num_ctx).toBeUndefined();
++      });
+     });
+   });
+ });
+diff --git a/kanban/web/src/features/admin-auth/AuthCardEditorDrawer.test.tsx b/kanban/web/src/features/admin-auth/AuthCardEditorDrawer.test.tsx
+index 63f134644..2d40c4b0e 100644
+--- a/kanban/web/src/features/admin-auth/AuthCardEditorDrawer.test.tsx
++++ b/kanban/web/src/features/admin-auth/AuthCardEditorDrawer.test.tsx
+@@ -263,7 +263,7 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
+         onSave={vi.fn()}
+       />,
+     );
+-    const closeBtn = screen.getByRole('button', { name: /Close drawer/i });
++    const closeBtn = screen.getByRole('button', { name: /Close dialog/i });
+     fireEvent.click(closeBtn);
+     expect(onClose).toHaveBeenCalledTimes(1);
+ 
+@@ -2693,8 +2693,13 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
+         if (!headerActions) {
+           throw new Error('headerActions is null');
+         }
+-        const closeBtn = headerActions.querySelector('button[aria-label="Close drawer"]');
++        const closeBtn = headerActions.querySelector('button[aria-label="Close dialog"]');
+         expect(closeBtn).not.toBeNull();
++        const closeSvg = closeBtn?.querySelector('svg');
++        expect(closeSvg).not.toBeNull();
++        expect(closeSvg?.getAttribute('width')).toBe('16');
++        expect(closeSvg?.getAttribute('height')).toBe('16');
++        expect(closeBtn?.textContent.trim()).toBe('');
+ 
+         unmount();
+       }
+@@ -2747,7 +2752,7 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
+       );
+ 
+       // Verify close button in header
+-      const closeBtn = screen.getByLabelText('Close drawer');
++      const closeBtn = screen.getByLabelText('Close dialog');
+       fireEvent.click(closeBtn);
+       expect(onClose).toHaveBeenCalledTimes(1);
+ 
+@@ -2998,8 +3003,8 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
+ 
+       const rightButtons = rightActions?.querySelectorAll('button') ?? [];
+       expect(rightButtons.length).toBe(2);
+-      expect(rightButtons[0]?.textContent).toContain('Save Changes');
+-      expect(rightButtons[1]?.textContent).toContain('Cancel');
++      expect(rightButtons[0]?.textContent).toContain('Cancel');
++      expect(rightButtons[1]?.textContent).toContain('Save Changes');
+ 
+       expect(document.querySelectorAll('label button.field-help-hint').length).toBe(0);
+     });
+@@ -3028,8 +3033,8 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
+ 
+       const rightButtons = rightActions?.querySelectorAll('button') ?? [];
+       expect(rightButtons.length).toBe(2);
+-      expect(rightButtons[0]?.textContent).toContain('Create Card');
+-      expect(rightButtons[1]?.textContent).toContain('Cancel');
++      expect(rightButtons[0]?.textContent).toContain('Cancel');
++      expect(rightButtons[1]?.textContent).toContain('Create Card');
+ 
+       expect(document.querySelectorAll('label button.field-help-hint').length).toBe(0);
+     });
+@@ -3086,10 +3091,10 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
+       if (!drawer) throw new Error('drawer not found');
+       expect(document.activeElement?.id).toBe('card-provider-kind');
+ 
+-      const cancelBtn = screen.getByRole('button', { name: /^Cancel$/i });
+-      cancelBtn.focus();
++      const saveBtn = screen.getByRole('button', { name: /^Create Card$/i });
++      saveBtn.focus();
+       const firstHeader = pressTab(drawer);
+-      expect(Boolean(firstHeader?.classList.contains('kb-studio-doc-link')) || firstHeader?.textContent === '✕').toBe(true);
++      expect(Boolean(firstHeader?.classList.contains('kb-studio-doc-link')) || firstHeader?.getAttribute('aria-label') === 'Close dialog').toBe(true);
+ 
+       // Keep tabbing through header controls and preset pills until back to #card-provider-kind (skipping FieldHelpHint buttons)
+       let current: HTMLElement | null = firstHeader;
+diff --git a/kanban/web/src/features/admin-auth/AuthCardEditorDrawer.tsx b/kanban/web/src/features/admin-auth/AuthCardEditorDrawer.tsx
+index 81037cd53..c5f454e9a 100644
+--- a/kanban/web/src/features/admin-auth/AuthCardEditorDrawer.tsx
++++ b/kanban/web/src/features/admin-auth/AuthCardEditorDrawer.tsx
+@@ -797,9 +797,23 @@ export function AuthCardEditorDrawer({
+               type="button"
+               className="auth-btn-secondary"
+               onClick={handleClose}
+-              aria-label="Close drawer"
++              aria-label="Close dialog"
+             >
+-              ×
++              <svg
++                viewBox="0 0 16 16"
++                width="16"
++                height="16"
++                fill="none"
++                stroke="currentColor"
++                strokeWidth="2"
++                strokeLinecap="round"
++                strokeLinejoin="round"
++                aria-hidden="true"
++                focusable="false"
++              >
++                <line x1="3" y1="3" x2="13" y2="13" />
++                <line x1="13" y1="3" x2="3" y2="13" />
++              </svg>
+             </button>
+           </div>
+         </div>
+@@ -2076,14 +2090,6 @@ export function AuthCardEditorDrawer({
+               </button>
+             </div>
+             <div className="auth-editor-actions-right">
+-              <button
+-                type="submit"
+-                className="auth-studio-add-btn"
+-                disabled={isSubmitting}
+-                data-testid="drawer-save-btn"
+-              >
+-                {isSubmitting ? 'Saving...' : isEdit ? 'Save Changes' : 'Create Card'}
+-              </button>
+               <button
+                 type="button"
+                 className="auth-btn-secondary"
+@@ -2092,6 +2098,14 @@ export function AuthCardEditorDrawer({
+               >
+                 Cancel
+               </button>
++              <button
++                type="submit"
++                className="auth-studio-add-btn"
++                disabled={isSubmitting}
++                data-testid="drawer-save-btn"
++              >
++                {isSubmitting ? 'Saving...' : isEdit ? 'Save Changes' : 'Create Card'}
++              </button>
+             </div>
+           </div>
+         </form>
+diff --git a/kanban/web/src/features/admin-auth/__tests__/SEC_WEBUI_003.test.tsx b/kanban/web/src/features/admin-auth/__tests__/SEC_WEBUI_003.test.tsx
+index 027a2acd6..f7c505117 100644
+--- a/kanban/web/src/features/admin-auth/__tests__/SEC_WEBUI_003.test.tsx
++++ b/kanban/web/src/features/admin-auth/__tests__/SEC_WEBUI_003.test.tsx
+@@ -592,7 +592,7 @@ describe('SEC-WEBUI-003: Cross-Browser Secret Masking, Suppression, Length & Vol
+ 
+         // 2. Close button wipes secret
+         fireEvent.change(getSecretEl(), { target: { value: 'retained-2' } });
+-        fireEvent.click(screen.getByRole('button', { name: /Close drawer/i }));
++        fireEvent.click(screen.getByRole('button', { name: /Close dialog/i }));
+         expect(onClose).toHaveBeenCalledTimes(2);
+         expect(getSecretEl().value).toBe('');
+ 
+diff --git a/kanban/web/src/features/admin-runners/MintEnrollmentTokenModal.tsx b/kanban/web/src/features/admin-runners/MintEnrollmentTokenModal.tsx
+index 3057e2fb8..5d62913af 100644
+--- a/kanban/web/src/features/admin-runners/MintEnrollmentTokenModal.tsx
++++ b/kanban/web/src/features/admin-runners/MintEnrollmentTokenModal.tsx
+@@ -106,7 +106,21 @@ function MintEnrollmentTokenContent({
+           aria-label="Close dialog"
+           data-testid="close-mint-modal-btn"
+         >
+-          ✕
++          <svg
++            viewBox="0 0 16 16"
++            width="16"
++            height="16"
++            fill="none"
++            stroke="currentColor"
++            strokeWidth="2"
++            strokeLinecap="round"
++            strokeLinejoin="round"
++            aria-hidden="true"
++            focusable="false"
++          >
++            <line x1="3" y1="3" x2="13" y2="13" />
++            <line x1="13" y1="3" x2="3" y2="13" />
++          </svg>
+         </button>
+       </div>
+ 
+@@ -180,14 +194,6 @@ function MintEnrollmentTokenContent({
+           </div>
+ 
+           <div className="kb-modal-footer">
+-            <button
+-              type="submit"
+-              className="kb-btn kb-btn-primary"
+-              disabled={isMinting}
+-              data-testid="submit-mint-token-btn"
+-            >
+-              {isMinting ? 'Minting...' : 'Generate Single-Use Token'}
+-            </button>
+             <button
+               type="button"
+               className="kb-btn kb-btn-secondary"
+@@ -196,6 +202,14 @@ function MintEnrollmentTokenContent({
+             >
+               Cancel
+             </button>
++            <button
++              type="submit"
++              className="kb-btn kb-btn-primary"
++              disabled={isMinting}
++              data-testid="submit-mint-token-btn"
++            >
++              {isMinting ? 'Minting...' : 'Generate Single-Use Token'}
++            </button>
+           </div>
+         </form>
+       ) : (
+diff --git a/kanban/web/src/features/admin-runners/__tests__/MintEnrollmentTokenModal.test.tsx b/kanban/web/src/features/admin-runners/__tests__/MintEnrollmentTokenModal.test.tsx
+index 6c69230e2..d4f430e38 100644
+--- a/kanban/web/src/features/admin-runners/__tests__/MintEnrollmentTokenModal.test.tsx
++++ b/kanban/web/src/features/admin-runners/__tests__/MintEnrollmentTokenModal.test.tsx
+@@ -159,4 +159,82 @@ describe('MintEnrollmentTokenModal (KAN-458)', () => {
+     fireEvent.click(screen.getByTestId('cancel-mint-token-btn'));
+     expect(onClose).toHaveBeenCalled();
+   });
++
++  it('places Cancel before Generate Single-Use Token and renders unified 16x16 SVG close button (KAN-937)', () => {
++    const onClose = vi.fn();
++    const { container } = render(<MintEnrollmentTokenModal isOpen={true} onClose={onClose} />);
++
++    const footer = container.querySelector('.kb-modal-footer');
++    expect(footer).not.toBeNull();
++    const cancelBtn = screen.getByTestId('cancel-mint-token-btn');
++    const submitBtn = screen.getByTestId('submit-mint-token-btn');
++    const footerButtons = Array.from(footer?.querySelectorAll('button') ?? []);
++    expect(footerButtons[0]).toBe(cancelBtn);
++    expect(footerButtons[1]).toBe(submitBtn);
++    expect(cancelBtn.textContent.trim()).toBe('Cancel');
++    expect(submitBtn.textContent.trim()).toBe('Generate Single-Use Token');
++
++    const closeBtn = screen.getByTestId('close-mint-modal-btn');
++    expect(closeBtn.getAttribute('aria-label')).toBe('Close dialog');
++    const closeSvg = closeBtn.querySelector('svg');
++    expect(closeSvg).not.toBeNull();
++    expect(closeSvg?.getAttribute('width')).toBe('16');
++    expect(closeSvg?.getAttribute('height')).toBe('16');
++    expect(closeBtn.textContent.trim()).toBe('');
++
++    fireEvent.click(closeBtn);
++    expect(onClose).toHaveBeenCalledTimes(1);
++  });
++
++  it('validates pool slug, surfaces mint errors, and supports copy token and CLI buttons', async () => {
++    const writeText = vi.fn().mockResolvedValue(undefined);
++    Object.defineProperty(navigator, 'clipboard', {
++      value: { writeText },
++      configurable: true,
++    });
++
++    const mintSpy = vi
++      .spyOn(runnersApi, 'mintEnrollmentToken')
++      .mockRejectedValueOnce(new Error('Pool forbidden'))
++      .mockRejectedValueOnce('raw failure')
++      .mockResolvedValueOnce(mockTokenResponse);
++
++    render(<MintEnrollmentTokenModal isOpen={true} onClose={vi.fn()} />);
++
++    fireEvent.change(screen.getByTestId('token-pool-slug-input'), {
++      target: { value: 'X' },
++    });
++    fireEvent.click(screen.getByTestId('submit-mint-token-btn'));
++    expect(screen.getByTestId('mint-token-error').textContent).toContain('Pool slug must match');
++
++    fireEvent.change(screen.getByTestId('token-pool-slug-input'), {
++      target: { value: 'default' },
++    });
++    fireEvent.click(screen.getByTestId('submit-mint-token-btn'));
++    await waitFor(() => {
++      expect(screen.getByTestId('mint-token-error').textContent).toBe('Pool forbidden');
++    });
++
++    fireEvent.click(screen.getByTestId('submit-mint-token-btn'));
++    await waitFor(() => {
++      expect(screen.getByTestId('mint-token-error').textContent).toBe('Failed to mint enrollment token');
++    });
++
++    fireEvent.click(screen.getByTestId('submit-mint-token-btn'));
++    await waitFor(() => {
++      expect(screen.getByTestId('single-reveal-token-view')).toBeDefined();
++    });
++    expect(mintSpy).toHaveBeenCalledTimes(3);
++
++    fireEvent.click(screen.getByTestId('copy-token-btn'));
++    await waitFor(() => {
++      expect(screen.getByTestId('copy-token-btn').textContent).toContain('Copied');
++    });
++
++    writeText.mockRejectedValueOnce(new Error('clipboard denied'));
++    fireEvent.click(screen.getByTestId('copy-runner-cli-btn'));
++    await waitFor(() => {
++      expect(screen.getByTestId('copy-runner-cli-btn').textContent).toContain('Copied!');
++    });
++  });
+ });

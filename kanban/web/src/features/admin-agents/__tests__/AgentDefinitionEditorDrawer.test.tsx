@@ -704,13 +704,27 @@ describe('AgentDefinitionEditorDrawer Model Quick-Picker (KAN-60 / KB-AI-STUDIO-
       expect(rightActions?.contains(cancelBtn)).toBe(true);
       expect(rightActions?.contains(saveBtn)).toBe(true);
 
-      // Verify DOM order: Primary Save Agent is before Cancel (KAN-560)
+      // Verify DOM order: Cancel before Primary Register Agent (KAN-937)
       const buttons: HTMLElement[] = Array.from(footer.querySelectorAll('button'));
       const cancelIdx = buttons.indexOf(cancelBtn);
       const saveIdx = buttons.indexOf(saveBtn);
-      expect(saveIdx).toBeLessThan(cancelIdx);
+      expect(cancelIdx).toBeLessThan(saveIdx);
       expect(cancelBtn.textContent.trim()).toBe('Cancel');
       expect(saveBtn.textContent.trim()).toBe('Register Agent');
+
+      // Verify unified 16x16 inline SVG X close button (KAN-937)
+      const closeBtn = screen.getByTestId('close-agent-drawer-btn');
+      expect(closeBtn.getAttribute('aria-label')).toBe('Close dialog');
+      const closeSvg = closeBtn.querySelector('svg');
+      expect(closeSvg).not.toBeNull();
+      expect(closeSvg?.getAttribute('width')).toBe('16');
+      expect(closeSvg?.getAttribute('height')).toBe('16');
+      expect(closeBtn.textContent.trim()).toBe('');
+
+      // Exercise timeout preset buttons for coverage
+      for (const preset of ['1m', '5m', '10m', '20m', '30m', '60m']) {
+        fireEvent.click(screen.getByTestId(`agent-timeout-preset-${preset}`));
+      }
     });
 
     it('returns null when isOpen is false', () => {

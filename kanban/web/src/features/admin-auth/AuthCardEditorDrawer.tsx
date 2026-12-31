@@ -797,9 +797,23 @@ export function AuthCardEditorDrawer({
               type="button"
               className="auth-btn-secondary"
               onClick={handleClose}
-              aria-label="Close drawer"
+              aria-label="Close dialog"
             >
-              ×
+              <svg
+                viewBox="0 0 16 16"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <line x1="3" y1="3" x2="13" y2="13" />
+                <line x1="13" y1="3" x2="3" y2="13" />
+              </svg>
             </button>
           </div>
         </div>
@@ -2077,20 +2091,20 @@ export function AuthCardEditorDrawer({
             </div>
             <div className="auth-editor-actions-right">
               <button
-                type="submit"
-                className="auth-studio-add-btn"
-                disabled={isSubmitting}
-                data-testid="drawer-save-btn"
-              >
-                {isSubmitting ? 'Saving...' : isEdit ? 'Save Changes' : 'Create Card'}
-              </button>
-              <button
                 type="button"
                 className="auth-btn-secondary"
                 onClick={handleClose}
                 disabled={isSubmitting}
               >
                 Cancel
+              </button>
+              <button
+                type="submit"
+                className="auth-studio-add-btn"
+                disabled={isSubmitting}
+                data-testid="drawer-save-btn"
+              >
+                {isSubmitting ? 'Saving...' : isEdit ? 'Save Changes' : 'Create Card'}
               </button>
             </div>
           </div>

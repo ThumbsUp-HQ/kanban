@@ -1,0 +1,74 @@
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan937-3b611f61/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/admin-runners/__tests__/MintEnrollmentTokenModal.test.tsx (8 tests) 540ms
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx (27 tests) 2743ms
+   ✓ AgentDefinitionEditorDrawer Model Quick-Picker (KAN-60 / KB-AI-STUDIO-01) (27)
+     ✓ KAN-451: Standardized Drawer Footer Action Button Order and Cadence (7)
+       ✓ submits successfully with cli_pipe and remote_runner harness kinds in create and edit modes 509ms
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/admin-auth/__tests__/SEC_WEBUI_003.test.tsx (12 tests) 5937ms
+   ✓ SEC-WEBUI-003: Cross-Browser Secret Masking, Suppression, Length & Volatile Wiping (CWE-549) (12)
+     ✓ Category 1: Authorized Happy-Path Non-Regression (2)
+       ✓ submits OIDC client secret and LDAP bind password cleanly in AuthCardEditorDrawer 1004ms
+       ✓ submits Git PAT, 12+ char encrypted CSV export/import, and 12+ char Report export 338ms
+     ✓ Category 2: Exploit / Bypass Closure (Firefox Masking, Suppression, Wiping, 12-Char Min) (7)
+       ✓ masks OIDC client secret & LDAP bind password with bullets on Firefox and never exposes cleartext in DOM 1519ms
+       ✓ unconditionally wipes AuthCardEditorDrawer secret across Cancel, Close, Escape, Backdrop, isOpen=false, and Unmount 2013ms
+ ✓ src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx (69 tests) 8162ms
+   ✓ AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400) (69)
+     ✓ initializes new provider with empty modelAllowlist and prominent API Secret Key label 342ms
+ ✓ src/features/admin-auth/AuthCardEditorDrawer.test.tsx (73 tests) 21551ms
+   ✓ AuthCardEditorDrawer (KB-P3-36) (73)
+     ✓ renders write-only secret field empty on edit, omits secret_input unless replace checked (Mandatory Test Case 2) 771ms
+     ✓ rejects OIDC with http:// URL and invalid slug before network call (Mandatory Test Case 3) 474ms
+     ✓ forces StartTLS = true when LDAP server_url starts with ldap:// and rejects 63-hex SPKI pin 1437ms
+     ✓ renders null when isOpen is false and handles close button click 382ms
+     ✓ supports OAuth2 provider configuration with issuer_url 977ms
+     ✓ validates required LDAP fields: empty serverUrl, wrong protocol, missing DNs 897ms
+     ✓ displays form error when onSave throws an error 828ms
+     ✓ edits an LDAP card with CA PEM, user filter, and replaces bind DN password 630ms
+     ✓ updates metadata fields: icon preset, button subtext, auto-provision, domains, and scopes 1130ms
+     ✓ validates maximum lengths for display name and button subtext 568ms
+     ✓ validates empty slug on create and allows typing secret on create 678ms
+     ✓ handles non-Error rejection and toggles StartTLS on ldaps:// 977ms
+     ✓ creates an LDAP card with ldap:// scheme forcing start_tls true 816ms
+     ✓ handles empty public_config gracefully when loading OIDC and LDAP cards 430ms
+     ✓ Google OAuth JSON Importer (KB-AUTH-JSON / KANBA-185) (22)
+       ✓ creates LDAP card with ldap:// scheme, startTls, and restricted groups 1111ms
+       ✓ covers access policy defaults from allowlists and default handshake functions 314ms
+     ✓ Progressive Disclosure & AdvancedSection (KAN-319) (17)
+       ✓ applies 1-click provider presets correctly (Google, GitHub, Active Directory, OpenLDAP, Custom OAuth) 839ms
+       ✓ allows editing AdvancedSection allowlists, attributes, and file upload trigger 433ms
+       ✓ surfaces validation errors on AdvancedSection hasErrors prop when slug or subtext or SPKI is invalid 424ms
+       ✓ covers payload construction and error handling branches 437ms
+       ✓ validates CA PEM header requires -----BEGIN CERTIFICATE----- (KAN-407) 331ms
+     ✓ StudioDocLink Header Integration (KAN-450) (3)
+       ✓ preserves drawer close, cancel, and submit behavior alongside documentation link 336ms
+
+ Test Files  5 passed (5)
+      Tests  189 passed (189)
+   Start at  12:14:05
+   Duration  23.58s (tests 83%, environment 10%, import 4%, transform 2%, worker 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   98.59 |    95.08 |   97.78 |   98.61 |                   
+ admin-agents      |   99.32 |    96.13 |     100 |   99.31 |                   
+  ...torDrawer.tsx |   99.32 |    96.13 |     100 |   99.31 | 116               
+ admin-ai          |   97.73 |    93.68 |   98.24 |   97.97 |                   
+  ...torDrawer.tsx |   97.73 |    93.68 |   98.24 |   97.97 | 396-400,430,1525  
+ admin-auth        |   99.22 |    95.65 |   98.13 |   99.14 |                   
+  ...torDrawer.tsx |   99.22 |    95.65 |   98.13 |   99.14 | 658,722,1315-1316 
+ admin-runners     |   96.15 |      100 |   85.71 |   96.07 |                   
+  ...okenModal.tsx |   96.15 |      100 |   85.71 |   96.07 | 66,93             
+-------------------|---------|----------|---------|---------|-------------------
+EXIT=0

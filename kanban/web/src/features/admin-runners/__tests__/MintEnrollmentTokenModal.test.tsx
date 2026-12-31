@@ -159,4 +159,82 @@ describe('MintEnrollmentTokenModal (KAN-458)', () => {
     fireEvent.click(screen.getByTestId('cancel-mint-token-btn'));
     expect(onClose).toHaveBeenCalled();
   });
+
+  it('places Cancel before Generate Single-Use Token and renders unified 16x16 SVG close button (KAN-937)', () => {
+    const onClose = vi.fn();
+    const { container } = render(<MintEnrollmentTokenModal isOpen={true} onClose={onClose} />);
+
+    const footer = container.querySelector('.kb-modal-footer');
+    expect(footer).not.toBeNull();
+    const cancelBtn = screen.getByTestId('cancel-mint-token-btn');
+    const submitBtn = screen.getByTestId('submit-mint-token-btn');
+    const footerButtons = Array.from(footer?.querySelectorAll('button') ?? []);
+    expect(footerButtons[0]).toBe(cancelBtn);
+    expect(footerButtons[1]).toBe(submitBtn);
+    expect(cancelBtn.textContent.trim()).toBe('Cancel');
+    expect(submitBtn.textContent.trim()).toBe('Generate Single-Use Token');
+
+    const closeBtn = screen.getByTestId('close-mint-modal-btn');
+    expect(closeBtn.getAttribute('aria-label')).toBe('Close dialog');
+    const closeSvg = closeBtn.querySelector('svg');
+    expect(closeSvg).not.toBeNull();
+    expect(closeSvg?.getAttribute('width')).toBe('16');
+    expect(closeSvg?.getAttribute('height')).toBe('16');
+    expect(closeBtn.textContent.trim()).toBe('');
+
+    fireEvent.click(closeBtn);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('validates pool slug, surfaces mint errors, and supports copy token and CLI buttons', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const mintSpy = vi
+      .spyOn(runnersApi, 'mintEnrollmentToken')
+      .mockRejectedValueOnce(new Error('Pool forbidden'))
+      .mockRejectedValueOnce('raw failure')
+      .mockResolvedValueOnce(mockTokenResponse);
+
+    render(<MintEnrollmentTokenModal isOpen={true} onClose={vi.fn()} />);
+
+    fireEvent.change(screen.getByTestId('token-pool-slug-input'), {
+      target: { value: 'X' },
+    });
+    fireEvent.click(screen.getByTestId('submit-mint-token-btn'));
+    expect(screen.getByTestId('mint-token-error').textContent).toContain('Pool slug must match');
+
+    fireEvent.change(screen.getByTestId('token-pool-slug-input'), {
+      target: { value: 'default' },
+    });
+    fireEvent.click(screen.getByTestId('submit-mint-token-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('mint-token-error').textContent).toBe('Pool forbidden');
+    });
+
+    fireEvent.click(screen.getByTestId('submit-mint-token-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('mint-token-error').textContent).toBe('Failed to mint enrollment token');
+    });
+
+    fireEvent.click(screen.getByTestId('submit-mint-token-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('single-reveal-token-view')).toBeDefined();
+    });
+    expect(mintSpy).toHaveBeenCalledTimes(3);
+
+    fireEvent.click(screen.getByTestId('copy-token-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('copy-token-btn').textContent).toContain('Copied');
+    });
+
+    writeText.mockRejectedValueOnce(new Error('clipboard denied'));
+    fireEvent.click(screen.getByTestId('copy-runner-cli-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('copy-runner-cli-btn').textContent).toContain('Copied!');
+    });
+  });
 });
