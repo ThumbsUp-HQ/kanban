@@ -41,6 +41,3 @@ Scope: UI-only polish across emoji registry hints, workflow transition connector
   - `workflows-transition-dark.png`
   - `link-auditor-drawer-light.png`
   - `link-auditor-drawer-dark.png`
-
-## Pending Gate
-- `UI_SPECIALIST_GATE`: pending independent `ui-designer` / `ux-architect` review (`ui-specialist-review.md`) prior to final closure.

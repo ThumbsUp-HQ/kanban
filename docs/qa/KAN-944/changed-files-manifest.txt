@@ -1,12 +1,13 @@
 2ed7b49d36f6c6e126df64cd4997275e1a0a9a321ea34eed4aafdfd3be42a838  docs/qa/KAN-944/api-specialist-review.md
 ca4edb6b0c27bd00b9b9d408c7d0d5d84a375ed76ff8a625bab63320e46a46fa  docs/qa/KAN-944/build-check.txt
-15005cc5e0d5521e5b7fa291d7ffb59547be5e71addfea2cf9f33e802f18b5c9  docs/qa/KAN-944/git-diff.patch
-02bba618e95a59ba5a8eb7873ceb8c7a1c3b9aa97608df16e8c77fa510ba4000  docs/qa/KAN-944/message-to-reality-checker.md
+d1303a61d6427f1bdee23a93617a8a87ac27131b72d2703eaaa91f2edd5880e8  docs/qa/KAN-944/git-diff.patch
+4b16475ff2e681206af55f3a0530fa748280b64436ef402c2e2bc658151753ce  docs/qa/KAN-944/message-to-reality-checker.md
 948087fd6a31b86397992cea7a3dd746c07b200375242678be03722caf080207  docs/qa/KAN-944/primary-source-excerpts.md
 66e98f90718f082789b1eee8f85492acd747a07ce49f00192c2b44c1e7c18c5e  docs/qa/KAN-944/screenshots/link-auditor-drawer-dark.png
 f9df510d0b49337afcda1d4149db26c8f0534992d6bcd80ec2993c0f453110c4  docs/qa/KAN-944/screenshots/link-auditor-drawer-light.png
 c5f3bf6c326a472274520ed618f16d8f32a39398a5549e2b9f3374dbc4d6c90c  docs/qa/KAN-944/screenshots/workflows-transition-dark.png
 d901d0db794d075405e7947026bcda2f824cc968f3ecabdf5951193880a16de4  docs/qa/KAN-944/screenshots/workflows-transition-light.png
+ceb784b2e2ef3dbc3f47d1e5bf34056156a36ca3b56843e606ece3d9c20b7627  docs/qa/KAN-944/ui-specialist-review.md
 8bb3084e39666783a2c8d175bf5d00659c60a845474e0a36b6a9b5951733cdb9  docs/qa/KAN-944/unit-test-results.txt
 0dadb5d7ab842ad57e5b5cd20fb8e2a82bbafd2f69d99d959f2f4ba14c2b4ce5  kanban/web/src/components/emoji/emojiRegistry.test.ts
 cb4f03a6d1a28d1c76dda04be25f91edc9dad67a95f33d4aa4b3b0acb113f478  kanban/web/src/components/emoji/emojiRegistry.ts
