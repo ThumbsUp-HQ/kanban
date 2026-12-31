@@ -1,0 +1,465 @@
+diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.css b/kanban/web/src/features/settings/ProjectSettingsPage.css
+index 17ec11cbe..eb4593cac 100644
+--- a/kanban/web/src/features/settings/ProjectSettingsPage.css
++++ b/kanban/web/src/features/settings/ProjectSettingsPage.css
+@@ -308,6 +308,7 @@
+ @media (max-width: 767px) {
+   .kb-settings-container {
+     padding: var(--space-3, 12px) var(--space-1, 4px);
++    padding-bottom: calc(var(--save-bar-h, 72px) + var(--space-4) + env(safe-area-inset-bottom, 0px));
+     box-sizing: border-box;
+     width: 100%;
+     max-width: 100%;
+@@ -985,7 +986,6 @@
+ 
+ @media (max-width: 640px) {
+   .kb-settings-container {
+-    padding: var(--space-3, 12px) var(--space-1, 4px);
+     box-sizing: border-box;
+     width: 100%;
+     max-width: 100%;
+@@ -1577,18 +1577,6 @@
+   background: var(--bg-surface-raised, var(--kb-color-bg-surface, #ffffff));
+ }
+ 
+-.kb-visually-hidden {
+-  position: absolute;
+-  width: 1px;
+-  height: 1px;
+-  padding: 0;
+-  margin: -1px;
+-  overflow: hidden;
+-  clip: rect(0, 0, 0, 0);
+-  white-space: nowrap;
+-  border-width: 0;
+-}
+-
+ @media (max-width: 768px), (pointer: coarse) {
+   .kb-input, .kb-textarea, .kb-select {
+     font-size: 16px;
+@@ -1628,15 +1616,17 @@
+ 
+ /* Danger Zone Cards and Blast Radius Styling */
+ .kb-danger-card-trash {
+-  border: 1px solid var(--border-warning, #f59e0b) !important;
+-  background: var(--bg-warning-subtle, #fffbeb) !important;
++  border: 1px solid var(--callout-warning-border);
++  background: var(--callout-warning-bg);
++  color: var(--callout-warning-fg);
+   border-radius: 6px;
+   padding: 0.5rem;
+ }
+ 
+ .kb-danger-card-purge {
+-  border: 2px solid var(--border-danger, #dc2626) !important;
+-  background: var(--bg-danger-subtle, #fef2f2) !important;
++  border: 2px solid var(--callout-danger-border);
++  background: var(--callout-danger-bg);
++  color: var(--callout-danger-fg);
+   border-radius: 6px;
+   padding: 0.5rem;
+ }
+@@ -1654,174 +1644,182 @@
+   font-size: 0.78rem;
+   font-weight: 600;
+   border-radius: 9999px;
+-  background: var(--kb-color-bg-surface, #ffffff);
+-  border: 1px solid var(--kb-color-border-subtle, #cbd5e1);
+-  color: var(--kb-color-text-primary, #0f172a);
++  background: var(--surface-card);
++  border: 1px solid var(--border-subtle);
++  color: var(--fg-primary);
+ }
+ 
+ /* Explicit Dark Theme Support (WCAG 2.2 AA Contrast) */
+-[data-theme="dark"] .kb-input,
+-[data-theme="dark"] .kb-textarea,
+-[data-theme="dark"] .kb-select,
+-[data-theme="dark"] .kb-color-hex-input,
+-[data-theme="dark"] .kb-color-preset-select,
+-[data-theme="dark"] input[type="text"],
+-[data-theme="dark"] input[type="number"],
+-[data-theme="dark"] select {
+-  background-color: var(--bg-input, #1f232b) !important;
+-  color: var(--text-primary, #f9fafb) !important;
+-  border-color: var(--border-color, #2d333f) !important;
++[data-theme="dark"] .kb-settings-container .kb-input,
++[data-theme="dark"] .kb-settings-container .kb-textarea,
++[data-theme="dark"] .kb-settings-container .kb-select,
++[data-theme="dark"] .kb-settings-container .kb-color-hex-input,
++[data-theme="dark"] .kb-settings-container .kb-color-preset-select,
++[data-theme="dark"] .kb-settings-container input[type="text"],
++[data-theme="dark"] .kb-settings-container input[type="number"],
++[data-theme="dark"] .kb-settings-container select {
++  background-color: var(--bg-input);
++  color: var(--text-primary);
++  border-color: var(--border-color);
+ }
+ 
+ [data-theme="dark"] .kb-priority-emoji-btn {
+-  background-color: var(--bg-surface-raised, #1f232b) !important;
+-  border-color: var(--border-color, #2d333f) !important;
+-  color: #f9fafb !important;
++  background-color: var(--surface-well);
++  border-color: var(--border-subtle);
++  color: var(--fg-primary);
+ }
+ 
+ [data-theme="dark"] .kb-danger-zone {
+-  background-color: #2a0b12 !important;
+-  border-color: #881337 !important;
++  background-color: var(--callout-danger-bg);
++  border-color: var(--callout-danger-border);
+ }
+ 
+ [data-theme="dark"] .kb-danger-header h3 {
+-  color: #fda4af !important;
++  color: var(--callout-danger-fg);
+ }
+ 
+ [data-theme="dark"] .kb-danger-confirm-card {
+-  background-color: #16181d !important;
+-  border-color: #3f4756 !important;
+-  color: #f9fafb !important;
++  background-color: var(--surface-card);
++  border-color: var(--border-strong);
++  color: var(--fg-primary);
+ }
+ 
+ [data-theme="dark"] .kb-blast-radius-box {
+-  background-color: #1f232b !important;
+-  border: 1px solid #3f4756 !important;
+-  color: #f9fafb !important;
++  background-color: var(--surface-well);
++  border: 1px solid var(--border-subtle);
++  color: var(--fg-primary);
+ }
+ 
+ [data-theme="dark"] .kb-danger-card-trash {
+-  background-color: #261604 !important;
+-  border-color: #b45309 !important;
+-  color: #fef08a !important;
++  background-color: var(--callout-warning-bg);
++  border-color: var(--callout-warning-border);
++  color: var(--callout-warning-fg);
+ }
+ 
+ [data-theme="dark"] .kb-danger-card-purge {
+-  background-color: #2a0b12 !important;
+-  border-color: #dc2626 !important;
+-  color: #fecdd3 !important;
++  background-color: var(--callout-danger-bg);
++  border-color: var(--callout-danger-border);
++  color: var(--callout-danger-fg);
+ }
+ 
+ [data-theme="dark"] .kb-blast-pill {
+-  background-color: #16181d !important;
+-  border-color: #3f4756 !important;
+-  color: #f9fafb !important;
++  background-color: var(--surface-card);
++  border-color: var(--border-subtle);
++  color: var(--fg-primary);
+ }
+ 
+ [data-theme="dark"] .kb-btn-secondary {
+-  background-color: #1f232b;
+-  color: #f8fafc;
+-  border-color: #3f4756;
++  background-color: var(--surface-well);
++  color: var(--fg-primary);
++  border-color: var(--border-subtle);
+ }
+ 
+ [data-theme="dark"] .kb-btn-secondary:hover:not(:disabled) {
+-  background-color: #262b35;
+-  border-color: #4b5563;
++  background-color: var(--bg-hover);
++  border-color: var(--border-strong);
+ }
+ 
+ [data-theme="dark"] .kb-wip-pill {
+-  background-color: #1f232b;
+-  color: #e2e8f0;
++  background-color: var(--surface-well);
++  color: var(--fg-primary);
+ }
+ 
+ [data-theme="dark"] .kb-group-item-active {
+-  border-color: #60a5fa;
++  border-color: var(--accent-text);
+ }
+ 
+ @media (prefers-color-scheme: dark) {
+-  :root:not([data-theme="light"]) .kb-input,
+-  :root:not([data-theme="light"]) .kb-textarea,
+-  :root:not([data-theme="light"]) .kb-select,
+-  :root:not([data-theme="light"]) .kb-color-hex-input,
+-  :root:not([data-theme="light"]) .kb-color-preset-select,
+-  :root:not([data-theme="light"]) input[type="text"],
+-  :root:not([data-theme="light"]) input[type="number"],
+-  :root:not([data-theme="light"]) select {
+-    background-color: var(--bg-input, #1f232b) !important;
+-    color: var(--text-primary, #f9fafb) !important;
+-    border-color: var(--border-color, #2d333f) !important;
++  :root:not([data-theme="light"]) .kb-settings-container .kb-input,
++  :root:not([data-theme="light"]) .kb-settings-container .kb-textarea,
++  :root:not([data-theme="light"]) .kb-settings-container .kb-select,
++  :root:not([data-theme="light"]) .kb-settings-container .kb-color-hex-input,
++  :root:not([data-theme="light"]) .kb-settings-container .kb-color-preset-select,
++  :root:not([data-theme="light"]) .kb-settings-container input[type="text"],
++  :root:not([data-theme="light"]) .kb-settings-container input[type="number"],
++  :root:not([data-theme="light"]) .kb-settings-container select {
++    background-color: var(--bg-input);
++    color: var(--text-primary);
++    border-color: var(--border-color);
+   }
+ 
+   :root:not([data-theme="light"]) .kb-priority-emoji-btn {
+-    background-color: var(--bg-surface-raised, #1f232b) !important;
+-    border-color: var(--border-color, #2d333f) !important;
+-    color: #f9fafb !important;
++    background-color: var(--surface-well);
++    border-color: var(--border-subtle);
++    color: var(--fg-primary);
+   }
+ 
+   :root:not([data-theme="light"]) .kb-danger-zone {
+-    background-color: #2a0b12 !important;
+-    border-color: #881337 !important;
++    background-color: var(--callout-danger-bg);
++    border-color: var(--callout-danger-border);
+   }
+ 
+   :root:not([data-theme="light"]) .kb-danger-header h3 {
+-    color: #fda4af !important;
++    color: var(--callout-danger-fg);
+   }
+ 
+   :root:not([data-theme="light"]) .kb-danger-confirm-card {
+-    background-color: #16181d !important;
+-    border-color: #3f4756 !important;
+-    color: #f9fafb !important;
++    background-color: var(--surface-card);
++    border-color: var(--border-strong);
++    color: var(--fg-primary);
+   }
+ 
+   :root:not([data-theme="light"]) .kb-blast-radius-box {
+-    background-color: #1f232b !important;
+-    border: 1px solid #3f4756 !important;
+-    color: #f9fafb !important;
++    background-color: var(--surface-well);
++    border: 1px solid var(--border-subtle);
++    color: var(--fg-primary);
+   }
+ 
+   :root:not([data-theme="light"]) .kb-danger-card-trash {
+-    background-color: #261604 !important;
+-    border-color: #b45309 !important;
+-    color: #fef08a !important;
++    background-color: var(--callout-warning-bg);
++    border-color: var(--callout-warning-border);
++    color: var(--callout-warning-fg);
+   }
+ 
+   :root:not([data-theme="light"]) .kb-danger-card-purge {
+-    background-color: #2a0b12 !important;
+-    border-color: #dc2626 !important;
+-    color: #fecdd3 !important;
++    background-color: var(--callout-danger-bg);
++    border-color: var(--callout-danger-border);
++    color: var(--callout-danger-fg);
+   }
+ 
+   :root:not([data-theme="light"]) .kb-blast-pill {
+-    background-color: #16181d !important;
+-    border-color: #3f4756 !important;
+-    color: #f9fafb !important;
++    background-color: var(--surface-card);
++    border-color: var(--border-subtle);
++    color: var(--fg-primary);
+   }
+ 
+   :root:not([data-theme="light"]) .kb-btn-secondary {
+-    background-color: #1f232b;
+-    color: #f8fafc;
+-    border-color: #3f4756;
++    background-color: var(--surface-well);
++    color: var(--fg-primary);
++    border-color: var(--border-subtle);
+   }
+ 
+   :root:not([data-theme="light"]) .kb-btn-secondary:hover:not(:disabled) {
+-    background-color: #262b35;
+-    border-color: #4b5563;
++    background-color: var(--bg-hover);
++    border-color: var(--border-strong);
+   }
+ 
+   :root:not([data-theme="light"]) .kb-wip-pill {
+-    background-color: #1f232b;
+-    color: #e2e8f0;
++    background-color: var(--surface-well);
++    color: var(--fg-primary);
+   }
+ 
+   :root:not([data-theme="light"]) .kb-group-item-active {
+-    border-color: #60a5fa;
++    border-color: var(--accent-text);
+   }
+ }
+ 
+ .kb-settings-icon-section {
++  position: relative;
+   width: 100%;
+ }
+ 
++.kb-settings-icon-help-anchor {
++  position: absolute;
++  top: var(--space-3, 12px);
++  right: var(--space-3, 12px);
++  z-index: 2;
++}
++
+ .kb-settings-readonly-card {
+   display: flex;
+   align-items: center;
+diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.tsx b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+index 2cb2c3d5d..193983d79 100644
+--- a/kanban/web/src/features/settings/ProjectSettingsPage.tsx
++++ b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+@@ -2172,8 +2172,7 @@ export function ProjectSettingsPage(): JSX.Element {
+             <div className="kb-settings-card kb-general-identity-card">
+               <div className="kb-general-identity-grid">
+                 <div className="kb-settings-icon-section" data-testid="project-icon-section">
+-                  <div className="kb-settings-label-row">
+-                    <span className="kb-label">Project Icon</span>
++                  <div className="kb-settings-icon-help-anchor">
+                     <FieldHelpHint
+                       title="Project Icon"
+                       summary="Choose a generated letter monogram, semantic emoji, or custom raster image displayed across project navigation and boards."
+diff --git a/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx b/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
+index a146735f1..358550065 100644
+--- a/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
+@@ -5318,5 +5318,38 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
+         default_gate_timeout_ms: null,
+       });
+     });
++
++    it('renders only a single Project Icon heading (no duplicate nested label above EntityIconPicker) (KAN-939)', async () => {
++      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (_method, path) => {
++        await Promise.resolve();
++        const url: string = path;
++        if (url === '/api/v1/projects/KAN') {
++          return {
++            id: 'proj-kan',
++            identifier: 'KAN',
++            name: 'Kanban Platform',
++            description_markdown: 'Primary project',
++            modules_enabled: true,
++            is_project_admin: true,
++            project_role: 'PROJECT_ADMIN',
++          };
++        }
++        return [];
++      });
++
++      render(
++        <QueryClientProvider client={queryClient}>
++          <MemoryRouter initialEntries={['/projects/KAN/settings']}>
++            <ProjectSettingsPage />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      const iconSection = await screen.findByTestId('project-icon-section');
++      const labels = Array.from(iconSection.querySelectorAll('.kb-label, .entity-icon-picker__title'))
++        .map((el) => el.textContent.trim())
++        .filter((text) => text === 'Project Icon');
++      expect(labels).toEqual(['Project Icon']);
++    });
+   });
+ });
+diff --git a/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts b/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+index 72c5f036b..7869675cb 100644
+--- a/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
++++ b/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+@@ -546,4 +546,50 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
+     }
+     expect(duplicates).toEqual([]);
+   });
++
++  it('verifies KAN-939 ProjectSettingsPage.css scoped dark inputs, zero !important, semantic danger/warning tokens, mobile save-bar padding, and no duplicate .kb-visually-hidden', () => {
++    const projCss = fs.readFileSync(
++      path.join(SRC_DIR, 'features/settings/ProjectSettingsPage.css'),
++      'utf8',
++    );
++    const baseCss = fs.readFileSync(path.join(STYLES_DIR, 'base.css'), 'utf8');
++
++    // No !important declarations anywhere in ProjectSettingsPage.css
++    expect(projCss).not.toMatch(/!important/i);
++
++    // Unscoped dark element selectors are forbidden; must be prefixed with .kb-settings-container
++    expect(projCss).not.toMatch(/\[data-theme=["']dark["']\]\s+(?:input\[type=["'](?:text|number)["']\]|select)\b/);
++    expect(projCss).not.toMatch(/:root:not\(\[data-theme=["']light["']\]\)\s+(?:input\[type=["'](?:text|number)["']\]|select)\b/);
++    expect(projCss).toContain('[data-theme="dark"] .kb-settings-container input[type="text"]');
++    expect(projCss).toContain('[data-theme="dark"] .kb-settings-container input[type="number"]');
++    expect(projCss).toContain('[data-theme="dark"] .kb-settings-container select');
++    expect(projCss).toContain(':root:not([data-theme="light"]) .kb-settings-container input[type="text"]');
++    expect(projCss).toContain(':root:not([data-theme="light"]) .kb-settings-container input[type="number"]');
++    expect(projCss).toContain(':root:not([data-theme="light"]) .kb-settings-container select');
++
++    // Raw Danger/Trash dark hexes replaced with canonical semantic tokens
++    for (const bannedHex of ['#2a0b12', '#16181d', '#1f232b', '#261604', '#fda4af', '#fef08a', '#fecdd3']) {
++      expect(projCss.toLowerCase(), `ProjectSettingsPage.css must not hardcode ${bannedHex}`).not.toContain(bannedHex);
++    }
++    expect(projCss).toContain('var(--callout-danger-bg)');
++    expect(projCss).toContain('var(--callout-danger-border)');
++    expect(projCss).toContain('var(--callout-danger-fg)');
++    expect(projCss).toContain('var(--callout-warning-bg)');
++    expect(projCss).toContain('var(--callout-warning-border)');
++    expect(projCss).toContain('var(--callout-warning-fg)');
++    expect(projCss).toContain('var(--surface-card)');
++    expect(projCss).toContain('var(--surface-well)');
++
++    // Duplicate .kb-visually-hidden removed from ProjectSettingsPage.css and aliased in base.css
++    expect(projCss).not.toMatch(/^\.kb-visually-hidden\s*\{/m);
++    expect(baseCss).toContain('.kb-visually-hidden');
++
++    // Mobile <=767px bottom clearance for sticky Save bar
++    expect(projCss).toContain(
++      'padding-bottom: calc(var(--save-bar-h, 72px) + var(--space-4) + env(safe-area-inset-bottom, 0px));',
++    );
++    const mobile640Match = /@media\s*\(max-width:\s*640px\)\s*\{\s*\.kb-settings-container\s*\{([^}]*)\}/.exec(projCss);
++    expect(mobile640Match).toBeTruthy();
++    expect(mobile640Match?.[1] ?? '').not.toMatch(/(^|\s)padding\s*:/);
++  });
+ });
+diff --git a/kanban/web/src/styles/base.css b/kanban/web/src/styles/base.css
+index 4e1f97bdc..b503b9bb2 100644
+--- a/kanban/web/src/styles/base.css
++++ b/kanban/web/src/styles/base.css
+@@ -91,7 +91,8 @@ h3 {
+ }
+ 
+ .visually-hidden,
+-.sr-only {
++.sr-only,
++.kb-visually-hidden {
+   position: absolute;
+   width: 1px;
+   height: 1px;
+diff --git a/kanban/web/src/styles/tokens.css b/kanban/web/src/styles/tokens.css
+index e09c168e9..8d68d1e5a 100644
+--- a/kanban/web/src/styles/tokens.css
++++ b/kanban/web/src/styles/tokens.css
+@@ -60,6 +60,7 @@
+   --board-mobile-col-w: min(88%, 360px);
+   --board-mobile-card-pad: 14px;
+   --docs-header-h: 5rem;
++  --save-bar-h: 72px;
+ 
+   /* Canonical Typography Hierarchy (KAN-596) */
+   --type-page-title: 1.5rem;

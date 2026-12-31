@@ -1,0 +1,15 @@
+673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-939/api-specialist-review.md
+4e8d711d7ee5676d1c98fdda1f7a6496f5f5114228dcf48519c5652cebced164  docs/qa/KAN-939/build-check.txt
+d19656fcd312afc09e7c27c94e502e170c4e9f8d2c16ee4b56d1025ea4980845  docs/qa/KAN-939/git-diff.patch
+e92b498cec3bcbeb84efbf9d32b0f8f1484531811d3c36acf00bd424f348ad30  docs/qa/KAN-939/message-to-reality-checker.md
+ea3a06097bc5e6f384b8926fd023f813c9948ab3e545d56e80d13f6a17915cb4  docs/qa/KAN-939/primary-source-excerpts.md
+955eb1dfab8f8cc628408351d7095e89d10b0965904118bd1dc910e922f61844  docs/qa/KAN-939/screenshots/01-project-settings-general-1440x900-dark.png
+12e06dd1dc3592789c9bae4d4bd44841f8cd47547d5957c4fdf6ccb2eedf6b34  docs/qa/KAN-939/screenshots/02-project-settings-danger-1440x900-dark.png
+b4e415339b14ce6fe27f31da98ec4c397804e0302c668cd75243b65ff18c7a7b  docs/qa/KAN-939/screenshots/03-project-settings-general-390x844-light.png
+f00e497ce2ec51ea616ed3e5c5db6502b46120eff89da1f02400afab24a5794a  docs/qa/KAN-939/unit-test-results.txt
+5f233100dbf5632fa7bb532d8ad317ece93dc2798bf9234ec1c21843640df57b  kanban/web/src/features/settings/ProjectSettingsPage.css
+6d9761c8a0464343f49cab4f6efa4ec1bca21d53a0841bcde14f4d07180e68c5  kanban/web/src/features/settings/ProjectSettingsPage.tsx
+c4f8c67a854e1ed508626772648570837d04f5218aadd1c8813b29df5b671532  kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx
+d19d11254ea77e2c817415d7c4cd86c965b98475ee1f828a55699ddb4426aff0  kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+fc5d05cf6593fade5785d9cd59801c761fd095c9ef1e49868770ed346cd51973  kanban/web/src/styles/base.css
+fe49962adcb1928bdaee598b9e410ba9f875461c640fbca002eec3c319d0d822  kanban/web/src/styles/tokens.css

@@ -546,4 +546,50 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
     }
     expect(duplicates).toEqual([]);
   });
+
+  it('verifies KAN-939 ProjectSettingsPage.css scoped dark inputs, zero !important, semantic danger/warning tokens, mobile save-bar padding, and no duplicate .kb-visually-hidden', () => {
+    const projCss = fs.readFileSync(
+      path.join(SRC_DIR, 'features/settings/ProjectSettingsPage.css'),
+      'utf8',
+    );
+    const baseCss = fs.readFileSync(path.join(STYLES_DIR, 'base.css'), 'utf8');
+
+    // No !important declarations anywhere in ProjectSettingsPage.css
+    expect(projCss).not.toMatch(/!important/i);
+
+    // Unscoped dark element selectors are forbidden; must be prefixed with .kb-settings-container
+    expect(projCss).not.toMatch(/\[data-theme=["']dark["']\]\s+(?:input\[type=["'](?:text|number)["']\]|select)\b/);
+    expect(projCss).not.toMatch(/:root:not\(\[data-theme=["']light["']\]\)\s+(?:input\[type=["'](?:text|number)["']\]|select)\b/);
+    expect(projCss).toContain('[data-theme="dark"] .kb-settings-container input[type="text"]');
+    expect(projCss).toContain('[data-theme="dark"] .kb-settings-container input[type="number"]');
+    expect(projCss).toContain('[data-theme="dark"] .kb-settings-container select');
+    expect(projCss).toContain(':root:not([data-theme="light"]) .kb-settings-container input[type="text"]');
+    expect(projCss).toContain(':root:not([data-theme="light"]) .kb-settings-container input[type="number"]');
+    expect(projCss).toContain(':root:not([data-theme="light"]) .kb-settings-container select');
+
+    // Raw Danger/Trash dark hexes replaced with canonical semantic tokens
+    for (const bannedHex of ['#2a0b12', '#16181d', '#1f232b', '#261604', '#fda4af', '#fef08a', '#fecdd3']) {
+      expect(projCss.toLowerCase(), `ProjectSettingsPage.css must not hardcode ${bannedHex}`).not.toContain(bannedHex);
+    }
+    expect(projCss).toContain('var(--callout-danger-bg)');
+    expect(projCss).toContain('var(--callout-danger-border)');
+    expect(projCss).toContain('var(--callout-danger-fg)');
+    expect(projCss).toContain('var(--callout-warning-bg)');
+    expect(projCss).toContain('var(--callout-warning-border)');
+    expect(projCss).toContain('var(--callout-warning-fg)');
+    expect(projCss).toContain('var(--surface-card)');
+    expect(projCss).toContain('var(--surface-well)');
+
+    // Duplicate .kb-visually-hidden removed from ProjectSettingsPage.css and aliased in base.css
+    expect(projCss).not.toMatch(/^\.kb-visually-hidden\s*\{/m);
+    expect(baseCss).toContain('.kb-visually-hidden');
+
+    // Mobile <=767px bottom clearance for sticky Save bar
+    expect(projCss).toContain(
+      'padding-bottom: calc(var(--save-bar-h, 72px) + var(--space-4) + env(safe-area-inset-bottom, 0px));',
+    );
+    const mobile640Match = /@media\s*\(max-width:\s*640px\)\s*\{\s*\.kb-settings-container\s*\{([^}]*)\}/.exec(projCss);
+    expect(mobile640Match).toBeTruthy();
+    expect(mobile640Match?.[1] ?? '').not.toMatch(/(^|\s)padding\s*:/);
+  });
 });

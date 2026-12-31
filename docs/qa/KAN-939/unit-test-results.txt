@@ -1,0 +1,16 @@
+       ✓ 14-Tab ? Coverage Matrix: renders non-nested FieldHelpHints across all 14 tabs + Public Share modal and enforces mobile CSS label wrapping 794ms
+       ✓ In-App HelpDrawer Deep-Link Integration: clicking StudioDocLink and More info -> opens real HelpDrawer to exact #header anchors 906ms
+
+ Test Files  7 passed (7)
+      Tests  128 passed (128)
+   Start at  12:17:43
+   Duration  14.63s (tests 54%, environment 18%, import 17%, transform 10%, worker 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |    98.5 |    95.09 |   98.97 |   98.92 |                   
+ ...ttingsPage.tsx |    98.5 |    95.09 |   98.97 |   98.92 | ...2054,3857-3864 
+-------------------|---------|----------|---------|---------|-------------------
+EXIT=0

@@ -2172,8 +2172,7 @@ export function ProjectSettingsPage(): JSX.Element {
             <div className="kb-settings-card kb-general-identity-card">
               <div className="kb-general-identity-grid">
                 <div className="kb-settings-icon-section" data-testid="project-icon-section">
-                  <div className="kb-settings-label-row">
-                    <span className="kb-label">Project Icon</span>
+                  <div className="kb-settings-icon-help-anchor">
                     <FieldHelpHint
                       title="Project Icon"
                       summary="Choose a generated letter monogram, semantic emoji, or custom raster image displayed across project navigation and boards."

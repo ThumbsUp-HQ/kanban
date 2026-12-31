@@ -5318,5 +5318,38 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
         default_gate_timeout_ms: null,
       });
     });
+
+    it('renders only a single Project Icon heading (no duplicate nested label above EntityIconPicker) (KAN-939)', async () => {
+      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (_method, path) => {
+        await Promise.resolve();
+        const url: string = path;
+        if (url === '/api/v1/projects/KAN') {
+          return {
+            id: 'proj-kan',
+            identifier: 'KAN',
+            name: 'Kanban Platform',
+            description_markdown: 'Primary project',
+            modules_enabled: true,
+            is_project_admin: true,
+            project_role: 'PROJECT_ADMIN',
+          };
+        }
+        return [];
+      });
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/settings']}>
+            <ProjectSettingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      const iconSection = await screen.findByTestId('project-icon-section');
+      const labels = Array.from(iconSection.querySelectorAll('.kb-label, .entity-icon-picker__title'))
+        .map((el) => el.textContent.trim())
+        .filter((text) => text === 'Project Icon');
+      expect(labels).toEqual(['Project Icon']);
+    });
   });
 });
