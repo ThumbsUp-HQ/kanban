@@ -92,6 +92,30 @@ describe('Granular RBAC Issue Permissions Evaluator (KAN-83)', () => {
     expect(hasIssuePermission({ capabilities: ['VIEW'] }, 'issue:comment')).toBe(false);
   });
 
+  it('fails closed when VIEWER or missing capabilities carry permissive editable_fields', () => {
+    const permissiveFields = ['summary', 'description', 'priority', 'state', 'assignees'];
+
+    expect(
+      canModifyIssueField({ capabilities: ['VIEW'], editable_fields: permissiveFields }, 'summary'),
+    ).toBe(false);
+    expect(
+      canModifyIssueField(
+        { capabilities: ['VIEWER'], editable_fields: permissiveFields },
+        'priority',
+      ),
+    ).toBe(false);
+    expect(
+      canModifyIssueField(
+        { capabilities: ['VIEW', 'COMMENT'], editable_fields: permissiveFields },
+        'description',
+      ),
+    ).toBe(false);
+    expect(
+      canModifyIssueField({ capabilities: [], editable_fields: permissiveFields }, 'state'),
+    ).toBe(false);
+    expect(canModifyIssueField({ editable_fields: permissiveFields }, 'summary')).toBe(false);
+  });
+
   it('returns false for null or undefined issue', () => {
     expect(canModifyIssueField(null, 'summary')).toBe(false);
     expect(canModifyIssueField(undefined, 'summary')).toBe(false);
