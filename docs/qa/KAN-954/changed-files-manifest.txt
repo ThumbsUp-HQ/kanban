@@ -7,7 +7,7 @@ a2dfe6a853ee7784b3b953dc220f8c1a6b70618e8d04c23653db7c654d9b4386  docs/qa/KAN-95
 337c73f8b16a25beae9d4010fb113cd25475789ee640f1bbede0badf19485709  docs/qa/KAN-954/screenshots/switcher-desktop-1440x900-dark.png
 1986027e88000ffd92160d4125aecca8a3e5446dca558bf0727130edd3ed56d2  docs/qa/KAN-954/screenshots/switcher-desktop-1440x900-light.png
 3240158b4f5aa40d0a82f75bd0d0c8ba25e944fda763f1117d24bc5e6e3b8490  docs/qa/KAN-954/screenshots/switcher-tablet-1024x768-light.png
-547caac79e54bfe6065690c38acd225b0f859b6f93226e8973199ea83f1a5f67  docs/qa/KAN-954/ui-specialist-review.md
+2b68547343812ac492fc45da7a60e7b1f0ffe57011fab423ff0e7d7b145a7f27  docs/qa/KAN-954/ui-specialist-review.md
 1d92a4b767a4c3bdb5ac16b36b6d060881f377ea38306bc9e237fc39da272f30  docs/qa/KAN-954/unit-test-results.txt
 fce8ba32d1ce5cb7ca2728769caaf09a1854e2abf1bd2e243b96d8612fa746fa  kanban/web/public/manifest.json
 fce8ba32d1ce5cb7ca2728769caaf09a1854e2abf1bd2e243b96d8612fa746fa  kanban/web/public/manifest.webmanifest

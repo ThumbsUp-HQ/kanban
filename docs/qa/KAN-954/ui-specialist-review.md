@@ -22,3 +22,19 @@
 - `setLocalProjectsHasMore(result.hasMore)` inside `queryFn` is a minor side effect when `AppShell` already passes `projectsHasMoreProp`, though safe and useful for standalone provider-wrapped `Sidebar` renders.
 
 **Verdict:** **`APPROVED`**
+
+
+### UI/UX Specialist Delta Check - KAN-954 (`731ab59e0`)
+
+**Screenshots Inspected:**
+- `docs/qa/KAN-954/screenshots/switcher-desktop-1440x900-light.png`
+- `docs/qa/KAN-954/screenshots/switcher-desktop-1440x900-dark.png`
+- `docs/qa/KAN-954/screenshots/switcher-tablet-1024x768-light.png`
+
+**Findings:**
+- AppShell, Topbar, and Sidebar switcher render cleanly across all 3 viewports (`1440x900` light, `1440x900` dark, `1024x768` light with collapsed sidebar hamburger).
+- Crisp WCAG AA contrast in both light and dark modes; no layout regressions.
+- Zero offline or "Reconnecting..." banners.
+- Non-blocking note: screenshots show the pre-KAN-943 onboarding strip copy (`"the llms.txt at anytime"`, expected before KAN-943 merges) and `"No accessible projects"` in the Home body while the Sidebar displays `Kanban Platform` from the mocked autocomplete endpoint.
+
+**Verdict:** **`APPROVED`**

@@ -7,6 +7,7 @@ e956e26fedf127b111a95b7a45af081b7e0c69bffb79c08e05eeb0a82cf954fd  docs/qa/KAN-95
 94ff3981115b87ec21866b5632bb814b7c8318977c453cc6b64f387c91f43f56  docs/qa/KAN-952/screenshots/cycles-desktop-light-1440x900.png
 4ecc096cafcff58756b2e1e32ed02619be3c8b77edbf11c2c24fb62cc5af11c0  docs/qa/KAN-952/screenshots/modules-desktop-dark-1440x900.png
 b497869d8107cec56a7eea8e7eea35d09cea9ca50ba614f11bfe31c3af4702de  docs/qa/KAN-952/screenshots/modules-desktop-light-1440x900.png
+bac3c2bb0246993325849edbfdaf54840f865a7d3db6b093077435cbe657112f  docs/qa/KAN-952/ui-specialist-review.md
 e8d5dd0082e1f77b917d51253b600e28d54ea351c6d0bcd7b8dad2a4882b11d6  docs/qa/KAN-952/unit-test-results.txt
 67a8d1a3ed36d347d7214140dee57c396ad52abf9c5e6037b549e54cae284804  kanban/web/src/app/AppShell.css
 fae06fa3b4b0a1e610df91fcf2ca789521dc534ef521d1502dd86fbe22afe210  kanban/web/src/app/routes.test.tsx
