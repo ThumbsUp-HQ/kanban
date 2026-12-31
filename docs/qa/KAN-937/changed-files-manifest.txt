@@ -11,6 +11,7 @@ fd05b838cc3988e16fa05c88372adb9d5bfacc03cb66f5e0b5ae8c8c2e6eae5f  docs/qa/KAN-93
 749fc679a9926f34489b73da589e571f839853d1b8a860d4fc747b048dbe7cd8  docs/qa/KAN-937/screenshots/auth-card-drawer-light-desktop.png
 276422fe06f075d36bdc328aefa9de07bd21a2e22d2538c35920cffb79c3a8bf  docs/qa/KAN-937/screenshots/mint-enrollment-token-modal-dark-desktop.png
 c559471059ed0fcc70318b935ccb721d563b87f73b8fa584ec508ea7947d133b  docs/qa/KAN-937/screenshots/mint-enrollment-token-modal-light-desktop.png
+d290ac5c26655e95e272efc68e998b12cb4cbc18510af7737b6d751132e2184c  docs/qa/KAN-937/ui-specialist-review.md
 2d396c185be9f861b9c2fda7021761ccc8d035c4539a1808dd9b00922883ac8c  docs/qa/KAN-937/unit-test-results.txt
 5fbcbefab8929031ec80096aece9d162e1b31e6ef494506252885839363ec110  kanban/web/src/features/admin-agents/AgentDefinitionEditorDrawer.tsx
 d429a51b1a9e1f6755e46a5bd94d4ae525d8206387aacab7b8cab7009889569c  kanban/web/src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx
