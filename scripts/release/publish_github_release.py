@@ -872,7 +872,7 @@ def _request_bytes(opts: _HttpRequestOptions) -> tuple[int, bytes]:
     except urllib.error.HTTPError as exc:
         err_body = ""
         try:
-            err_body = exc.read().decode("utf-8", errors="replace")
+            err_body = exc.read(MAX_RESPONSE_BYTES).decode("utf-8", errors="replace")
         except OSError:
             err_body = ""
         scrubbed_body = scrub_secrets(err_body, secrets)[:500]

@@ -390,7 +390,7 @@ def test_forgejo_coverage_gate_and_docker_push_fanin(
     assert "--allow-insufficient-scope" not in sync_step["run"]
 
 
-def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
+def test_forgejo_release_workflow_cosign_and_security_contract() -> None:  # noqa: PLR0915
     """Positive & Security: release.yml signs digests and SHA256SUMS.txt with strict scoping."""
     raw = cast("dict[Any, Any]", _load(FORGEJO_RELEASE_WORKFLOW))
     triggers = cast("dict[Any, Any]", raw.get("on", raw.get(True)))
@@ -452,7 +452,10 @@ def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
     assert "secret_scan_gate.py" in combined_run
     assert "python_dep_audit.py" in combined_run
     assert "run_trivy_gate.py" in combined_run
+    assert "coverage combine --keep" in combined_run
     assert "coverage report --fail-under=95" in combined_run
+    assert ".coverage.py-unit-fast" in combined_run
+    assert ".coverage.release-db-gate" in combined_run
 
 
 def test_forgejo_omits_unsupported_upload_artifact(

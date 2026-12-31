@@ -11,7 +11,7 @@
 - Every job (11 total) validates `workflow_dispatch` `inputs.tag` via `env.RELEASE_TAG_REF` regex before `actions/checkout`.
 - `lint-type` verifies annotated tag (`git cat-file -t == tag`), reachability from `refs/heads/main` (`git merge-base --is-ancestor`), and cryptographic signature (`git tag -v`).
 - Drops `:-adamoutler` fallback; fails closed if `DOCKERHUB_USERNAME` is unset.
-- Gates before promotion/signing: `secret-history-gate`, `python_dep_audit.py` in `license-gate`, `trivy-security-gate` (all 4 targets: `standalone`, `runtime-slim`, `agent-runner`, `sandbox` + `SEC-INFRA-006`), `coverage-gate` (`--fail-under=95`), and core test suites in `release-db-gate`.
+- Gates before promotion/signing: `secret-history-gate`, `python_dep_audit.py` in `license-gate`, `trivy-security-gate` (all 4 targets: `standalone`, `runtime-slim`, `agent-runner`, `sandbox` + `SEC-INFRA-006`), `coverage-gate` (`coverage combine --keep` on `/ci-cov/.../.coverage.{py-unit-fast,release-db-gate}` + `lcov.info` check + `--fail-under=95` + `if: always()` cleanup), and core test suites in `release-db-gate`.
 
 ## 3. `scripts/ci/sign_with_cosign.py`
 - `_resolve_allowed_path` enforced on `--blob` and `--bundle-out`.

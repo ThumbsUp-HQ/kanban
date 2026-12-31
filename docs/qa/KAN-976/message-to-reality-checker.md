@@ -16,9 +16,9 @@
 - `scripts/tests/test_release_pipeline.py`
 - `scripts/tests/test_ci_workflow.py`
 
-## Turn-1 Evidence Citations (88 lines total, <= 220 limit)
+## Turn-1 Evidence Citations (89 lines total, <= 220 limit)
 - `docs/qa/KAN-976/primary-source-excerpts.md` (35 lines): Exact summary of all 6 target files.
-- `docs/qa/KAN-976/unit-test-results.txt` (29 lines): 91 passed, 0 warnings (`-W error`), `sign_with_cosign.py` 98%, `sync_dockerhub_readme.py` 99%, `publish_github_release.py` 96%, total 97%, plus `sign_with_cosign --verify-pub-only` `EXIT=0`.
+- `docs/qa/KAN-976/unit-test-results.txt` (30 lines): Explicit `-W error` header, 91 passed, 0 warnings, `sign_with_cosign.py` 98%, `sync_dockerhub_readme.py` 99%, `publish_github_release.py` 96%, total 97%, plus `sign_with_cosign --verify-pub-only` `EXIT=0`.
 - `docs/qa/KAN-976/build-check.txt` (19 lines): `ruff`, `mypy`, `bash -n`, `check_no_dashes --all`, `sign_with_cosign --verify-pub-only`, literal `EXIT=0`.
 - `docs/qa/KAN-976/ui-specialist-review.md` (5 lines): `N/A - Non-UI Ticket`.
 - `docs/qa/KAN-976/git-diff.patch`: Full scoped diff against `main`.

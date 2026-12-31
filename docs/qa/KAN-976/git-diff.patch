@@ -71,10 +71,19 @@ index fa6feb1e3..91c094497 100644
        - name: Upload logs to Dash
          if: always()
 diff --git a/.forgejo/workflows/release.yml b/.forgejo/workflows/release.yml
-index 4b0b3e078..7a9551272 100644
+index 4b0b3e078..e4b8b5a3b 100644
 --- a/.forgejo/workflows/release.yml
 +++ b/.forgejo/workflows/release.yml
-@@ -30,19 +30,43 @@ jobs:
+@@ -18,6 +18,8 @@ env:
+   GITHUB_EVENT_NAME: ${{ github.event_name }}
+   CI_RUNNER_SANDBOX_MODE: trusted-push
+   CI_WORKFLOW_ID: release.yml
++  GITHUB_RUN_ID: ${{ github.run_id }}
++  GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+ 
+ concurrency:
+   group: release-${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+@@ -30,19 +32,43 @@ jobs:
      env:
        CI_JOB_NAME: lint-type
      steps:
@@ -119,7 +128,7 @@ index 4b0b3e078..7a9551272 100644
  
        - name: Lint, docs taxonomy anchor gate, Cosign key verification, and type checks (cached ci-base)
          shell: bash
-@@ -68,6 +92,18 @@ jobs:
+@@ -68,6 +94,18 @@ jobs:
      env:
        CI_JOB_NAME: license-gate
      steps:
@@ -138,7 +147,7 @@ index 4b0b3e078..7a9551272 100644
        - name: Checkout repository
          uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
          with:
-@@ -82,9 +118,23 @@ jobs:
+@@ -82,9 +120,23 @@ jobs:
              scripts/ci/with_ci_base.sh '
                uv sync --locked --no-build-isolation &&
                pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
@@ -163,7 +172,7 @@ index 4b0b3e078..7a9551272 100644
        - name: Upload logs to Dash
          if: always()
          shell: bash
-@@ -99,6 +149,18 @@ jobs:
+@@ -99,6 +151,18 @@ jobs:
        CI_JOB_NAME: py-unit-fast
        KB_TEST_SKIP_PG_CHECK: "1"
      steps:
@@ -182,7 +191,27 @@ index 4b0b3e078..7a9551272 100644
        - name: Checkout repository
          uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
          with:
-@@ -144,6 +206,18 @@ jobs:
+@@ -112,6 +176,8 @@ jobs:
+           scripts/ci/run_and_log.sh py-unit-fast -- \
+             scripts/ci/with_ci_base.sh '
+               uv sync --locked --no-build-isolation &&
++              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
++              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${CI_JOB_NAME}" \
+               uv run --no-sync pytest -n 2 --dist=loadscope \
+                 scripts/tests \
+                 mcp/tests \
+@@ -128,7 +194,9 @@ jobs:
+                 kanban/tests/content \
+                 kanban/tests/docs \
+                 kanban/tests/sandbox \
+-                kanban/tests/util -q
++                kanban/tests/util \
++                --cov=database --cov=kanban --cov=mcp --cov=agent --cov=scripts \
++                --cov-branch --cov-report= -q
+             '
+ 
+       - name: Upload logs to Dash
+@@ -144,6 +212,18 @@ jobs:
      env:
        CI_JOB_NAME: web-check-build
      steps:
@@ -201,7 +230,7 @@ index 4b0b3e078..7a9551272 100644
        - name: Checkout repository
          uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
          with:
-@@ -176,6 +250,18 @@ jobs:
+@@ -176,6 +256,18 @@ jobs:
      env:
        CI_JOB_NAME: web-unit
      steps:
@@ -220,7 +249,18 @@ index 4b0b3e078..7a9551272 100644
        - name: Checkout repository
          uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
          with:
-@@ -205,6 +291,18 @@ jobs:
+@@ -189,7 +281,9 @@ jobs:
+           scripts/ci/run_and_log.sh web-unit -- \
+             scripts/ci/with_ci_base.sh '
+               pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
+-              pnpm --dir kanban/web test:unit --coverage --maxWorkers=4
++              pnpm --dir kanban/web test:unit --coverage --maxWorkers=4 &&
++              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
++              cp kanban/web/coverage/lcov.info "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/lcov.info"
+             '
+ 
+       - name: Upload logs to Dash
+@@ -205,6 +299,18 @@ jobs:
      env:
        CI_JOB_NAME: release-db-gate
      steps:
@@ -239,12 +279,17 @@ index 4b0b3e078..7a9551272 100644
        - name: Checkout repository
          uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
          with:
-@@ -224,8 +322,16 @@ jobs:
+@@ -222,11 +328,23 @@ jobs:
+           scripts/ci/run_and_log.sh release-db-gate -- \
+             scripts/ci/with_ci_base.sh '
                uv sync --locked --no-build-isolation &&
++              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
++              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${CI_JOB_NAME}" \
                uv run --no-sync pytest -n 2 --dist=loadscope \
                  database/tests \
 -                kanban/tests/api \
 -                kanban/tests/mcp \
+-                tests/security -q
 +                kanban/tests \
 +                --ignore=kanban/tests/ci \
 +                --ignore=kanban/tests/content \
@@ -255,10 +300,13 @@ index 4b0b3e078..7a9551272 100644
 +                tests/agent \
 +                tests/mcp \
 +                tests/workflows \
-                 tests/security -q
++                tests/security \
++                --cov=database --cov=kanban --cov=mcp --cov=agent --cov=scripts \
++                --cov-branch --cov-report= -q
              '
  
-@@ -241,13 +347,161 @@ jobs:
+       - name: Stop test database
+@@ -241,13 +359,177 @@ jobs:
            DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
          run: scripts/ci/upload_dash_log.sh release-db-gate
  
@@ -381,15 +429,31 @@ index 4b0b3e078..7a9551272 100644
 +          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
 +          fetch-depth: 0
 +
-+      - name: Enforce >=95% release coverage gate (cached ci-base)
++      - name: Combine shard coverage and enforce >=95% release gate (cached ci-base)
 +        shell: bash
 +        run: |
 +          # shellcheck disable=SC2016
 +          scripts/ci/run_and_log.sh coverage-gate -- \
 +            scripts/ci/with_ci_base.sh '
 +              uv sync --locked --no-build-isolation &&
++              for shard in py-unit-fast release-db-gate; do
++                test -s "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${shard}" || { echo "Missing coverage shard: ${shard}" >&2; exit 1; }
++              done &&
++              test -s "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/lcov.info" || { echo "Missing web lcov.info" >&2; exit 1; } &&
++              rm -f .coverage &&
++              uv run --no-sync coverage combine --keep \
++                "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.py-unit-fast" \
++                "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.release-db-gate" &&
 +              uv run --no-sync coverage report --fail-under=95
 +            '
++
++      - name: Cleanup shared coverage directory
++        if: always()
++        shell: bash
++        run: |
++          # shellcheck disable=SC2016
++          scripts/ci/run_and_log.sh coverage-cleanup -- \
++            scripts/ci/with_ci_base.sh 'rm -rf "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"'
 +
 +      - name: Upload logs to Dash
 +        if: always()
@@ -421,7 +485,7 @@ index 4b0b3e078..7a9551272 100644
        - name: Checkout repository
          uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
          with:
-@@ -261,10 +515,15 @@ jobs:
+@@ -261,10 +543,15 @@ jobs:
            DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
            RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
          run: |
@@ -438,7 +502,7 @@ index 4b0b3e078..7a9551272 100644
                --github-output "${GITHUB_OUTPUT}"
  
        - name: Compute immutable build provenance metadata
-@@ -355,9 +614,9 @@ jobs:
+@@ -355,9 +642,9 @@ jobs:
          run: |
            # shellcheck disable=SC2016
            scripts/ci/run_and_log.sh cosign-sign-images -- bash -euo pipefail -c '
@@ -450,7 +514,7 @@ index 4b0b3e078..7a9551272 100644
              done
            '
  
-@@ -384,6 +643,18 @@ jobs:
+@@ -384,6 +671,18 @@ jobs:
      env:
        CI_JOB_NAME: publish-github-release
      steps:
@@ -469,7 +533,7 @@ index 4b0b3e078..7a9551272 100644
        - name: Checkout repository
          uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
          with:
-@@ -396,10 +667,15 @@ jobs:
+@@ -396,10 +695,15 @@ jobs:
            DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
            RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
          run: |
@@ -697,7 +761,7 @@ index 2cf89d86e..69f016bb6 100755
    echo "Applying GitHub security & CI-isolation policy to ${REPO}..."
    gh api --method PUT "repos/${REPO}/actions/permissions" \
 diff --git a/scripts/release/publish_github_release.py b/scripts/release/publish_github_release.py
-index 3b7affa58..2a20169a9 100644
+index 3b7affa58..e74ab095e 100644
 --- a/scripts/release/publish_github_release.py
 +++ b/scripts/release/publish_github_release.py
 @@ -37,7 +37,7 @@ from scripts.release.compute_release_tags import (
@@ -899,7 +963,7 @@ index 3b7affa58..2a20169a9 100644
  def _request_bytes(opts: _HttpRequestOptions) -> tuple[int, bytes]:
      validated_url = validate_github_api_url(opts.url)
      req_headers: dict[str, str] = {
-@@ -765,9 +861,14 @@ def _request_bytes(opts: _HttpRequestOptions) -> tuple[int, bytes]:
+@@ -765,13 +861,18 @@ def _request_bytes(opts: _HttpRequestOptions) -> tuple[int, bytes]:
          headers=req_headers,
      )
      secrets = (opts.token,)
@@ -916,6 +980,11 @@ index 3b7affa58..2a20169a9 100644
      except urllib.error.HTTPError as exc:
          err_body = ""
          try:
+-            err_body = exc.read().decode("utf-8", errors="replace")
++            err_body = exc.read(MAX_RESPONSE_BYTES).decode("utf-8", errors="replace")
+         except OSError:
+             err_body = ""
+         scrubbed_body = scrub_secrets(err_body, secrets)[:500]
 @@ -849,6 +950,82 @@ def _upload_asset(
      return parsed if isinstance(parsed, dict) else {}
  
@@ -1163,7 +1232,7 @@ index 3b7affa58..2a20169a9 100644
  
  def main(argv: Sequence[str] | None = None) -> int:
 diff --git a/scripts/tests/test_ci_workflow.py b/scripts/tests/test_ci_workflow.py
-index 4d47c069d..771517a2d 100644
+index 4d47c069d..74b29f272 100644
 --- a/scripts/tests/test_ci_workflow.py
 +++ b/scripts/tests/test_ci_workflow.py
 @@ -358,10 +358,21 @@ def test_forgejo_coverage_gate_and_docker_push_fanin(
@@ -1190,7 +1259,7 @@ index 4d47c069d..771517a2d 100644
  
      cosign_step = next(
          s for s in push_job["steps"] if s.get("name") == "Sign pushed container digest with Cosign"
-@@ -371,9 +382,13 @@ def test_forgejo_coverage_gate_and_docker_push_fanin(
+@@ -371,11 +382,15 @@ def test_forgejo_coverage_gate_and_docker_push_fanin(
      assert cosign_step["env"]["IMAGE_DIGEST"] == "${{ steps.build_push.outputs.digest }}"
      assert "scripts/ci/run_and_log.sh cosign-sign --" in cosign_step["run"]
      assert "scripts/ci/sign_with_cosign.py" in cosign_step["run"]
@@ -1202,8 +1271,11 @@ index 4d47c069d..771517a2d 100644
 +    assert "--allow-insufficient-scope" not in sync_step["run"]
 +
  
- def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
+-def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
++def test_forgejo_release_workflow_cosign_and_security_contract() -> None:  # noqa: PLR0915
      """Positive & Security: release.yml signs digests and SHA256SUMS.txt with strict scoping."""
+     raw = cast("dict[Any, Any]", _load(FORGEJO_RELEASE_WORKFLOW))
+     triggers = cast("dict[Any, Any]", raw.get("on", raw.get(True)))
 @@ -402,7 +417,7 @@ def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
              assert re.search(r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$", line.strip()), line
  
@@ -1213,7 +1285,7 @@ index 4d47c069d..771517a2d 100644
      all_runs: list[str] = []
      for name, job in jobs.items():
          assert job["runs-on"] == ["inferrence1"], name
-@@ -432,6 +447,12 @@ def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
+@@ -432,6 +447,15 @@ def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
      assert "SHA256SUMS.txt.sigstore.json" in combined_run
      assert "--require-key" in combined_run
      assert "--allow-insufficient-scope" not in combined_run
@@ -1222,7 +1294,10 @@ index 4d47c069d..771517a2d 100644
 +    assert "secret_scan_gate.py" in combined_run
 +    assert "python_dep_audit.py" in combined_run
 +    assert "run_trivy_gate.py" in combined_run
++    assert "coverage combine --keep" in combined_run
 +    assert "coverage report --fail-under=95" in combined_run
++    assert ".coverage.py-unit-fast" in combined_run
++    assert ".coverage.release-db-gate" in combined_run
  
  
  def test_forgejo_omits_unsupported_upload_artifact(

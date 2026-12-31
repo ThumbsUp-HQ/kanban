@@ -18,6 +18,8 @@ env:
   GITHUB_EVENT_NAME: ${{ github.event_name }}
   CI_RUNNER_SANDBOX_MODE: trusted-push
   CI_WORKFLOW_ID: release.yml
+  GITHUB_RUN_ID: ${{ github.run_id }}
+  GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
 
 concurrency:
   group: release-${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
@@ -174,6 +176,8 @@ jobs:
           scripts/ci/run_and_log.sh py-unit-fast -- \
             scripts/ci/with_ci_base.sh '
               uv sync --locked --no-build-isolation &&
+              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
+              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${CI_JOB_NAME}" \
               uv run --no-sync pytest -n 2 --dist=loadscope \
                 scripts/tests \
                 mcp/tests \
@@ -190,7 +194,9 @@ jobs:
                 kanban/tests/content \
                 kanban/tests/docs \
                 kanban/tests/sandbox \
-                kanban/tests/util -q
+                kanban/tests/util \
+                --cov=database --cov=kanban --cov=mcp --cov=agent --cov=scripts \
+                --cov-branch --cov-report= -q
             '
 
       - name: Upload logs to Dash
@@ -275,7 +281,9 @@ jobs:
           scripts/ci/run_and_log.sh web-unit -- \
             scripts/ci/with_ci_base.sh '
               pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
-              pnpm --dir kanban/web test:unit --coverage --maxWorkers=4
+              pnpm --dir kanban/web test:unit --coverage --maxWorkers=4 &&
+              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
+              cp kanban/web/coverage/lcov.info "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/lcov.info"
             '
 
       - name: Upload logs to Dash
@@ -320,6 +328,8 @@ jobs:
           scripts/ci/run_and_log.sh release-db-gate -- \
             scripts/ci/with_ci_base.sh '
               uv sync --locked --no-build-isolation &&
+              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
+              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${CI_JOB_NAME}" \
               uv run --no-sync pytest -n 2 --dist=loadscope \
                 database/tests \
                 kanban/tests \
@@ -332,7 +342,9 @@ jobs:
                 tests/agent \
                 tests/mcp \
                 tests/workflows \
-                tests/security -q
+                tests/security \
+                --cov=database --cov=kanban --cov=mcp --cov=agent --cov=scripts \
+                --cov-branch --cov-report= -q
             '
 
       - name: Stop test database
@@ -466,15 +478,31 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
 
-      - name: Enforce >=95% release coverage gate (cached ci-base)
+      - name: Combine shard coverage and enforce >=95% release gate (cached ci-base)
         shell: bash
         run: |
           # shellcheck disable=SC2016
           scripts/ci/run_and_log.sh coverage-gate -- \
             scripts/ci/with_ci_base.sh '
               uv sync --locked --no-build-isolation &&
+              for shard in py-unit-fast release-db-gate; do
+                test -s "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${shard}" || { echo "Missing coverage shard: ${shard}" >&2; exit 1; }
+              done &&
+              test -s "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/lcov.info" || { echo "Missing web lcov.info" >&2; exit 1; } &&
+              rm -f .coverage &&
+              uv run --no-sync coverage combine --keep \
+                "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.py-unit-fast" \
+                "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.release-db-gate" &&
               uv run --no-sync coverage report --fail-under=95
             '
+
+      - name: Cleanup shared coverage directory
+        if: always()
+        shell: bash
+        run: |
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh coverage-cleanup -- \
+            scripts/ci/with_ci_base.sh 'rm -rf "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"'
 
       - name: Upload logs to Dash
         if: always()
