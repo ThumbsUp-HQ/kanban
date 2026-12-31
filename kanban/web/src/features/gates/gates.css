@@ -801,6 +801,10 @@
   color: var(--danger-fg, #9f1239);
 }
 
+.clear-veto-modal__issue-key {
+  white-space: nowrap;
+}
+
 [data-theme='dark'] .clear-veto-modal__title {
   color: #fecdd3;
 }

@@ -14,8 +14,8 @@ rendering chunks...
 computing gzip size...
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
-dist/assets/index-C5lWwgli.css            988.54 kB │ gzip:   138.01 kB
-dist/assets/index-tr1ny6SI.js           3,766.57 kB │ gzip: 1,033.19 kB
+dist/assets/index-BKZo32mg.css            988.49 kB │ gzip:   138.03 kB
+dist/assets/index-w0Y5UmQ_.js           3,766.72 kB │ gzip: 1,033.20 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:

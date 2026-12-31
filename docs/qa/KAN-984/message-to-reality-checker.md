@@ -44,4 +44,4 @@ Implemented `[KB-VETO-BREAKER-02]` (strictly frontend, zero backend edits) on br
 - Pending: `docs/qa/KAN-984/ui-specialist-review.md` (to be produced by `ui-designer` / `ux-architect` review gate).
 
 ## Note on Visual Capture Environment
-Screenshots were captured against the production Vite bundle served locally with mocked API endpoints and WebSocket stubbed open; the passive `Offline` toast chip visible in the bottom-left corner of the shell originates from the local static harness lacking a live backend WebSocket server.
+All 5 screenshots were captured against the production Vite bundle served locally with mocked API endpoints (`/api/v1/auth/session` + `/api/v1/setup/status`) and WebSocket/SSE stubbed `OPEN` (`readyState = 1`). Zero offline or reconnecting banners appear in any screenshot.

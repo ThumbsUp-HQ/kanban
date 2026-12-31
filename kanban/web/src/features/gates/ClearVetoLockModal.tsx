@@ -86,12 +86,19 @@ function ClearVetoLockModalInner({
         ? [issueKey]
         : [];
 
-  const titleText =
-    mode === 'bulk' && targetKeys.length > 1
-      ? `Clear Veto Lock (${String(targetKeys.length)} tickets)`
-      : targetKeys[0]
-        ? `Clear Veto Lock on ${targetKeys[0]}`
-        : 'Clear Veto Lock';
+  const titleNode =
+    mode === 'bulk' && targetKeys.length > 1 ? (
+      <>
+        Clear Veto Lock ({String(targetKeys.length)} tickets)
+      </>
+    ) : targetKeys[0] ? (
+      <>
+        Clear Veto Lock on{' '}
+        <span className="clear-veto-modal__issue-key">{targetKeys[0]}</span>
+      </>
+    ) : (
+      'Clear Veto Lock'
+    );
 
   const handleStopBubble = (e: React.SyntheticEvent): void => {
     e.stopPropagation();
@@ -161,7 +168,7 @@ function ClearVetoLockModalInner({
       >
         <div className="clear-veto-modal__header">
           <h2 id="clear-veto-lock-title" className="clear-veto-modal__title">
-            <span aria-hidden="true">🛑🤖</span> {titleText}
+            <span aria-hidden="true">🛑🤖</span> {titleNode}
           </h2>
           <button
             type="button"
