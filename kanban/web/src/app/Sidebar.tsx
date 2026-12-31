@@ -395,14 +395,25 @@ export function Sidebar({
     [queryClient, projectsQuery.data, fetchedProjects],
   );
   const updateFetchedProjects = useCallback(
-    (updater: (prev: ProjectNavData[]) => ProjectNavData[]): void => {
+    (updater: (prev: ProjectNavData[]) => ProjectNavData[], skipIfMissing = false): void => {
       if (queryClient) {
-        queryClient.setQueryData<SwitcherProjectRecord[]>(qk.projects(), (prev) =>
-          updater(Array.isArray(prev) ? prev : []).map((p) => ({
-            ...p,
-            identifier: p.key,
-          })),
-        );
+        queryClient.setQueryData<SwitcherProjectRecord[]>(qk.projects(), (prev) => {
+          if (skipIfMissing && !Array.isArray(prev)) {
+            return prev;
+          }
+          return updater(Array.isArray(prev) ? prev : []).map((p) => {
+            const existingIdentifier = (p as { identifier?: string | undefined }).identifier;
+            const resolvedKey =
+              typeof p.key === 'string' && p.key.length > 0
+                ? p.key
+                : (existingIdentifier ?? '');
+            return {
+              ...p,
+              key: resolvedKey,
+              identifier: existingIdentifier ?? resolvedKey,
+            };
+          });
+        });
         return;
       }
       setFetchedProjects(updater);
@@ -653,7 +664,7 @@ export function Sidebar({
       if (keys.length === 0) {
         return;
       }
-      updateFetchedProjects((prev) => applyProjectOrder(prev, keys));
+      updateFetchedProjects((prev) => applyProjectOrder(prev, keys), true);
       const topKey = keys[0];
       if (topKey && !focusedProjectKeyRef.current) {
         setExpandedProjects((prev) => ({

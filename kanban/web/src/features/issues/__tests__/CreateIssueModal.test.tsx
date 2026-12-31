@@ -33,7 +33,7 @@ describe('CreateIssueModal (+ New work item) Description & Input Sync (KAN-434)'
     fireEvent.change(summaryInput, { target: { value: 'Standard Event Task' } });
     fireEvent.input(descInput, { target: { value: '## Acceptance Criteria\n- Step 1\n- Step 2' } });
 
-    const createBtn = screen.getByRole('button', { name: /^create$/i });
+    const createBtn = screen.getByRole('button', { name: /^create work item$/i });
     fireEvent.click(createBtn);
 
     expect(handleCreate).toHaveBeenCalledWith(
@@ -72,7 +72,7 @@ describe('CreateIssueModal (+ New work item) Description & Input Sync (KAN-434)'
       descInput.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
-    const createBtn = screen.getByRole('button', { name: /^create$/i });
+    const createBtn = screen.getByRole('button', { name: /^create work item$/i });
     fireEvent.click(createBtn);
 
     expect(handleCreate).toHaveBeenCalledWith(
@@ -107,7 +107,7 @@ describe('CreateIssueModal (+ New work item) Description & Input Sync (KAN-434)'
       descInput.dispatchEvent(new Event('change', { bubbles: true }));
     });
 
-    const createBtn = screen.getByRole('button', { name: /^create$/i });
+    const createBtn = screen.getByRole('button', { name: /^create work item$/i });
     fireEvent.click(createBtn);
 
     expect(handleCreate).toHaveBeenCalledWith(
@@ -136,7 +136,7 @@ describe('CreateIssueModal (+ New work item) Description & Input Sync (KAN-434)'
       summaryInput.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
-    const createBtn = screen.getByRole('button', { name: /^create$/i });
+    const createBtn = screen.getByRole('button', { name: /^create work item$/i });
     fireEvent.click(createBtn);
 
     expect(handleCreate).toHaveBeenCalledWith(
@@ -207,7 +207,7 @@ describe('CreateIssueModal (+ New work item) Description & Input Sync (KAN-434)'
       descInput.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
-    const createBtn = screen.getByRole('button', { name: /^create$/i });
+    const createBtn = screen.getByRole('button', { name: /^create work item$/i });
     fireEvent.click(createBtn);
 
     expect(screen.getByTestId('quick-create-post-dialog')).toBeTruthy();
@@ -242,7 +242,7 @@ describe('CreateIssueModal (+ New work item) Description & Input Sync (KAN-434)'
       summaryInput.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
-    const createBtn = screen.getByRole('button', { name: /^create$/i });
+    const createBtn = screen.getByRole('button', { name: /^create work item$/i });
     fireEvent.click(createBtn);
 
     const viewBtn = screen.getByTestId('post-create-view-btn');
@@ -269,7 +269,7 @@ describe('CreateIssueModal (+ New work item) Description & Input Sync (KAN-434)'
       summaryInput.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
-    const createBtn = screen.getByRole('button', { name: /^create$/i });
+    const createBtn = screen.getByRole('button', { name: /^create work item$/i });
     fireEvent.click(createBtn);
 
     const viewBtn = screen.getByTestId('post-create-view-btn');
@@ -294,7 +294,7 @@ describe('CreateIssueModal (+ New work item) Description & Input Sync (KAN-434)'
       summaryInput.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
-    const createBtn = screen.getByRole('button', { name: /^create$/i });
+    const createBtn = screen.getByRole('button', { name: /^create work item$/i });
     fireEvent.click(createBtn);
 
     await waitFor(() => {
@@ -379,7 +379,7 @@ describe('CreateIssueModal (+ New work item) Description & Input Sync (KAN-434)'
         summaryEl.value = `Task for ${testState}`;
         summaryEl.dispatchEvent(new Event('input', { bubbles: true }));
       });
-      const btn = screen.getByRole('button', { name: /^create$/i });
+      const btn = screen.getByRole('button', { name: /^create work item$/i });
       fireEvent.click(btn);
       expect(createMock).toHaveBeenCalled();
     }

@@ -328,7 +328,8 @@ describe('Stickies Views', () => {
         </QueryClientProvider>,
       );
       expect(await screen.findByTestId('project-overview-page')).toBeDefined();
-      expect(screen.getByTestId('new-sticky-btn')).toBeDefined();
+      expect(screen.queryByTestId('new-sticky-btn')).toBeNull();
+      expect(screen.getByRole('button', { name: '+ Create your first sticky' })).toBeDefined();
       u2();
 
       // 3. Empty projectKey with isProjectAdmin true
@@ -352,7 +353,8 @@ describe('Stickies Views', () => {
         </QueryClientProvider>,
       );
       expect(await screen.findByTestId('project-overview-page')).toBeDefined();
-      expect(screen.getByTestId('new-sticky-btn')).toBeDefined();
+      expect(screen.queryByTestId('new-sticky-btn')).toBeNull();
+      expect(screen.getByRole('button', { name: '+ Create your first sticky' })).toBeDefined();
       u3();
     });
   });
@@ -532,8 +534,7 @@ describe('Stickies Views', () => {
       );
 
       expect(await screen.findByText('No stickies yet')).toBeDefined();
-      const headerNewBtn = screen.getByTestId('new-sticky-btn');
-      expect(headerNewBtn).toBeDefined();
+      expect(screen.queryByTestId('new-sticky-btn')).toBeNull();
 
       const emptyCreateBtn = screen.getByRole('button', { name: '+ Create your first sticky' });
       fireEvent.click(emptyCreateBtn);
@@ -556,7 +557,8 @@ describe('Stickies Views', () => {
 
       expect(await screen.findByTestId('sticky-card-s-ws-created')).toBeDefined();
 
-      // Click header + New Sticky button
+      // Once at least one sticky exists, header + New Sticky button is shown (KAN-956)
+      const headerNewBtn = screen.getByTestId('new-sticky-btn');
       fireEvent.click(headerNewBtn);
       await waitFor(() => {
         expect( screen.getByTestId('sticky-card-s-ws-created-2')).toBeDefined();
@@ -614,7 +616,7 @@ describe('Stickies Views', () => {
       );
 
       expect(await screen.findByText('No stickies yet')).toBeDefined();
-      fireEvent.click(screen.getByTestId('new-sticky-btn'));
+      fireEvent.click(screen.getByRole('button', { name: '+ Create your first sticky' }));
 
       await waitFor(() => {
         expect(globalThis.fetch).toHaveBeenCalledWith(
