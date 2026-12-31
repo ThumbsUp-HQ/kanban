@@ -1412,4 +1412,130 @@ describe('BoardView Component', () => {
     });
     expect(screen.queryByTestId('board-card-sweep-KAN-6')).toBeNull();
   });
+
+  describe('KAN-986: Project-wide bulk unlock veto breakers', () => {
+    const lockedIssues: BoardIssue[] = [
+      {
+        id: 'iss-lock-1',
+        key: 'KAN-10',
+        summary: 'Locked issue one',
+        state_id: 'st-todo',
+        board_rank: '0001',
+        rework_rejection_streak: 3,
+        rework_tripped_at: '2026-12-31T18:00:00Z',
+      },
+      {
+        id: 'iss-lock-2',
+        key: 'KAN-11',
+        summary: 'Locked issue two',
+        state_id: 'st-todo',
+        board_rank: '0002',
+        rework_rejection_streak: 4,
+        rework_tripped_at: '2026-12-31T18:05:00Z',
+      },
+      {
+        id: 'iss-open-3',
+        key: 'KAN-12',
+        summary: 'Normal open issue',
+        state_id: 'st-todo',
+        board_rank: '0003',
+        rework_rejection_streak: 0,
+        rework_tripped_at: null,
+      },
+    ];
+
+    it('hides Unlock All button for non-admins, agents, and when lockedCount is 0', () => {
+      // Non-admin MEMBER
+      const { unmount: unmountMember } = renderWithClient(
+        <BoardView
+          projectKey="KAN"
+          states={mockStates}
+          issues={lockedIssues}
+          currentUserCapabilities={['READ', 'EDIT']}
+        />,
+      );
+      expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
+      unmountMember();
+
+      // Admin with zero locked issues
+      const openIssue = lockedIssues[2];
+      if (!openIssue) {
+        throw new Error('Expected open issue fixture');
+      }
+      const { unmount: unmountZero } = renderWithClient(
+        <BoardView
+          projectKey="KAN"
+          states={mockStates}
+          issues={[openIssue]}
+          currentUserCapabilities={['PROJECT_ADMIN']}
+        />,
+      );
+      expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
+      unmountZero();
+
+      // Agent caller with admin capability
+      const agentClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      agentClient.setQueryData(['me'], { principal_type: 'agent', is_agent: true });
+      render(
+        <QueryClientProvider client={agentClient}>
+          <BoardView
+            projectKey="KAN"
+            states={mockStates}
+            issues={lockedIssues}
+            currentUserCapabilities={['PROJECT_ADMIN']}
+          />
+        </QueryClientProvider>,
+      );
+      expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
+    });
+
+    it('opens bulk modal, calls bulk reset endpoint with audit note, and clears locked pills', async () => {
+      const apiFetchSpy = vi.spyOn(clientModule, 'apiFetch').mockResolvedValue({
+        status: 'reset',
+        project_key: 'KAN',
+        unlocked_count: 2,
+        unlocked_keys: ['KAN-10', 'KAN-11'],
+        skipped_pending_keys: [],
+      });
+
+      renderWithClient(
+        <BoardView
+          projectKey="KAN"
+          states={mockStates}
+          issues={lockedIssues}
+          currentUserCapabilities={['PROJECT_ADMIN']}
+        />,
+      );
+
+      const unlockBtn = screen.getByTestId('board-unlock-all-vetos-btn');
+      expect(unlockBtn.textContent).toContain('Unlock All (2)');
+      fireEvent.click(unlockBtn);
+
+      const modal = screen.getByTestId('clear-veto-lock-modal');
+      expect(modal.textContent).toContain('Unlock 2 locked tickets in KAN?');
+
+      const noteInput = screen.getByTestId('clear-veto-lock-note-input');
+      fireEvent.change(noteInput, { target: { value: 'CI fixed upstream' } });
+
+      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
+
+      await waitFor(() => {
+        expect(apiFetchSpy).toHaveBeenCalledWith(
+          'POST',
+          '/api/v1/projects/{project_ref}/reset-rework-breakers',
+          {
+            params: { project_ref: 'KAN' },
+            body: { note: 'CI fixed upstream' },
+          },
+        );
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByTestId('clear-veto-lock-modal')).toBeNull();
+        expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
+      });
+    });
+  });
 });

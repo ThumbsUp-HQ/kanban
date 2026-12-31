@@ -32,6 +32,7 @@ from kanban.security.ratelimit import ISSUE_WORKFLOW_RATE_LIMIT, rate_limited
 from kanban.security.scrubber import scrub_text
 from kanban.services import issues as svc
 from kanban.services.activity import ActivityEventType, record_activity
+from kanban.services.projects import get_project_or_404
 from kanban.workflows.async_gate import wait_for_gate_execution
 from kanban.workflows.engine import COMMITTABLE_GATE_REJECTION_CODES
 
@@ -556,5 +557,99 @@ async def api_reset_rework_breaker(
                 "issue_key": issue_key,
                 "rework_rejection_streak": 0,
                 "rework_tripped_at": None,
+            },
+        )
+
+
+@router.post(
+    "/projects/{project_ref}/reset-rework-breakers",
+    summary="Bulk-reset tripped rework loop circuit breakers for a project",
+    dependencies=[Depends(rate_limited(ISSUE_WORKFLOW_RATE_LIMIT, key_func=_principal_rate_key))],
+)
+async def api_bulk_reset_rework_breakers(
+    project_ref: str,
+    caller: Caller,
+    session: Session,
+    body: Annotated[ResetReworkBreakerRequest | None, Body()] = None,
+) -> JSONResponse:
+    """Bulk-reset all tripped rework breakers in a project for human admins."""
+    async with timing_floor(floor_ms=25.0):
+        if caller.is_agent_or_mcp_caller:
+            raise ProblemException(
+                code="FORBIDDEN_AGENT",
+                status=403,
+                title="Forbidden Agent Action",
+                detail="Only human users can reset the rework loop circuit breaker",
+            )
+        project = await get_project_or_404(session, caller, project_ref)
+        await require_capability(
+            session, caller, project.id, Capability.ADMIN | Capability.EDIT | Capability.TRANSITION
+        )
+
+        clean_note: str | None = None
+        if body is not None and body.note is not None:
+            stripped = body.note.strip()
+            if stripped:
+                clean_note = scrub_text(stripped)[:500]
+
+        stmt = (
+            select(Issue)
+            .join(ObjectRecord, ObjectRecord.id == Issue.id)
+            .where(
+                Issue.project_id == project.id,
+                ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
+                Issue.rework_tripped_at.is_not(None),
+            )
+            .order_by(Issue.sequence_id.asc())
+            .with_for_update()
+        )
+        rows = (await session.execute(stmt)).scalars().all()
+
+        unlocked_keys: list[str] = []
+        skipped_pending_keys: list[str] = []
+
+        for row in rows:
+            issue_key = f"{project.identifier}-{row.sequence_id}"
+            if row.pending_transition_exec_id is not None:
+                skipped_pending_keys.append(issue_key)
+                continue
+
+            previous_streak = row.rework_rejection_streak
+            previous_tripped_at = (
+                row.rework_tripped_at.isoformat() if row.rework_tripped_at is not None else None
+            )
+            row.rework_rejection_streak = 0
+            row.rework_tripped_at = None
+            await session.flush()
+
+            payload: dict[str, Any] = {
+                "action": "rework_breaker_bulk_reset",
+                "issue_key": issue_key,
+                "previous_rework_rejection_streak": previous_streak,
+                "previous_rework_tripped_at": previous_tripped_at,
+            }
+            if clean_note is not None:
+                payload["note"] = clean_note
+
+            await record_activity(
+                session=session,
+                workspace_id=caller.workspace_id,
+                object_id=row.id,
+                actor_principal_id=caller.principal_id,
+                event_type=ActivityEventType.ISSUE_FIELD_CHANGED,
+                payload=payload,
+            )
+            unlocked_keys.append(issue_key)
+
+        await session.commit()
+        return JSONResponse(
+            status_code=status.HTTP_200_OK,
+            content={
+                "status": "reset",
+                "project_key": project.identifier,
+                "unlocked_count": len(unlocked_keys),
+                "unlocked_keys": unlocked_keys,
+                "skipped_pending_keys": skipped_pending_keys,
             },
         )

@@ -801,7 +801,8 @@
   color: var(--danger-fg, #9f1239);
 }
 
-.clear-veto-modal__issue-key {
+.clear-veto-modal__issue-key,
+.clear-veto-modal__count {
   white-space: nowrap;
 }
 
@@ -924,10 +925,46 @@
   cursor: not-allowed;
 }
 
+.veto-bulk-unlock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1, 4px);
+  padding: var(--space-1, 4px) var(--space-3, 12px);
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid #9f1239;
+  background: #be123c;
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.veto-bulk-unlock-btn:hover {
+  filter: brightness(0.92);
+}
+
+.veto-bulk-unlock-btn:focus-visible {
+  outline: 2px solid #9f1239;
+  outline-offset: 2px;
+}
+
+[data-theme='dark'] .veto-bulk-unlock-btn {
+  border-color: #fb7185;
+  background: #be123c;
+  color: #ffffff;
+}
+
+[data-theme='dark'] .veto-bulk-unlock-btn:focus-visible {
+  outline-color: #fb7185;
+}
+
 @media (max-width: 767px), (pointer: coarse) {
   .gate-popover__clear-lock-btn,
   .clear-veto-modal__close,
-  .clear-veto-modal__btn {
+  .clear-veto-modal__btn,
+  .veto-bulk-unlock-btn {
     min-height: var(--tap-min, 44px);
     min-width: var(--tap-min, 44px);
   }

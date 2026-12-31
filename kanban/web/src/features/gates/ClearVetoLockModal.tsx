@@ -3,23 +3,38 @@
 
 import React, { useEffect, useRef, useState, type JSX } from 'react';
 import { createPortal } from 'react-dom';
-import { apiClient } from '../../api/client';
+import { apiClient, apiFetch } from '../../api/client';
 import { useFocusTrap } from '../drawer/useFocusTrap';
 import './gates.css';
 
 export const MAX_VETO_RESET_NOTE_LENGTH = 500;
 
+export interface BulkResetReworkBreakersResponse {
+  status: string;
+  project_key: string;
+  unlocked_count: number;
+  unlocked_keys: string[];
+  skipped_pending_keys: string[];
+}
+
 export interface ClearVetoLockModalProps {
   isOpen: boolean;
   /** Single issue key to clear (used when mode === 'single'). */
   issueKey?: string | undefined;
-  /** Optional bulk mode support for KAN-986 follow-up. */
+  /** Single or project-wide bulk mode (KAN-986). */
   mode?: 'single' | 'bulk' | undefined;
-  /** Issue keys for bulk mode (used when mode === 'bulk'). */
+  /** Project key for project-wide bulk reset (used when mode === 'bulk'). */
+  projectKey?: string | undefined;
+  /** Locked ticket count shown in bulk confirmation copy. */
+  lockedCount?: number | undefined;
+  /** Issue keys for bulk mode fallback when projectKey is omitted. */
   issueKeys?: string[] | undefined;
-  /** Optional custom submit handler (defaults to POST /api/v1/issues/{issue_key}/reset-rework-breaker). */
+  /** Optional custom submit handler. */
   onConfirm?: ((note: string | null, keys: string[]) => Promise<void>) | undefined;
+  /** Callback fired after single or bulk reset completes with unlocked keys. */
   onCleared?: ((issueKeys: string[]) => void) | undefined;
+  /** Optional callback fired with full response payload on project-wide bulk reset. */
+  onBulkCleared?: ((result: BulkResetReworkBreakersResponse) => void) | undefined;
   onClose: () => void;
 }
 
@@ -50,9 +65,12 @@ function extractApiErrorMessage(err: unknown): string {
 function ClearVetoLockModalInner({
   issueKey,
   mode = 'single',
+  projectKey,
+  lockedCount,
   issueKeys,
   onConfirm,
   onCleared,
+  onBulkCleared,
   onClose,
 }: Omit<ClearVetoLockModalProps, 'isOpen'>): JSX.Element {
   const [note, setNote] = useState('');
@@ -85,20 +103,29 @@ function ClearVetoLockModalInner({
       : issueKey
         ? [issueKey]
         : [];
+  const isProjectBulk = mode === 'bulk' && Boolean(projectKey && projectKey.trim().length > 0);
+  const effectiveBulkCount = lockedCount ?? targetKeys.length;
+  const canSubmit = isProjectBulk ? effectiveBulkCount > 0 : targetKeys.length > 0;
 
-  const titleNode =
-    mode === 'bulk' && targetKeys.length > 1 ? (
-      <>
-        Clear Veto Lock ({String(targetKeys.length)} tickets)
-      </>
-    ) : targetKeys[0] ? (
-      <>
-        Clear Veto Lock on{' '}
-        <span className="clear-veto-modal__issue-key">{targetKeys[0]}</span>
-      </>
-    ) : (
-      'Clear Veto Lock'
-    );
+  const titleNode = isProjectBulk ? (
+    <>
+      Unlock{' '}
+      <span className="clear-veto-modal__count">{String(effectiveBulkCount)}</span>{' '}
+      locked {effectiveBulkCount === 1 ? 'ticket' : 'tickets'} in{' '}
+      <span className="clear-veto-modal__issue-key">{projectKey}</span>?
+    </>
+  ) : mode === 'bulk' && targetKeys.length > 1 ? (
+    <>
+      Clear Veto Lock ({String(targetKeys.length)} tickets)
+    </>
+  ) : targetKeys[0] ? (
+    <>
+      Clear Veto Lock on{' '}
+      <span className="clear-veto-modal__issue-key">{targetKeys[0]}</span>
+    </>
+  ) : (
+    'Clear Veto Lock'
+  );
 
   const handleStopBubble = (e: React.SyntheticEvent): void => {
     e.stopPropagation();
@@ -113,7 +140,7 @@ function ClearVetoLockModalInner({
   };
 
   const handleSubmit = async (): Promise<void> => {
-    if (isSubmitting || targetKeys.length === 0) {
+    if (isSubmitting || !canSubmit) {
       return;
     }
     setIsSubmitting(true);
@@ -124,6 +151,19 @@ function ClearVetoLockModalInner({
     try {
       if (onConfirm) {
         await onConfirm(noteValue, targetKeys);
+        onCleared?.(targetKeys);
+      } else if (isProjectBulk && projectKey) {
+        const rawFetch = apiFetch as unknown as (
+          method: string,
+          path: string,
+          options: unknown,
+        ) => Promise<BulkResetReworkBreakersResponse>;
+        const res = await rawFetch('POST', '/api/v1/projects/{project_ref}/reset-rework-breakers', {
+          params: { project_ref: projectKey },
+          body: { note: noteValue },
+        });
+        onBulkCleared?.(res);
+        onCleared?.(res.unlocked_keys);
       } else {
         for (const key of targetKeys) {
           await apiClient.post('/api/v1/issues/{issue_key}/reset-rework-breaker', {
@@ -131,8 +171,8 @@ function ClearVetoLockModalInner({
             body: { note: noteValue },
           });
         }
+        onCleared?.(targetKeys);
       }
-      onCleared?.(targetKeys);
       onClose();
     } catch (err: unknown) {
       setError(extractApiErrorMessage(err));
@@ -194,7 +234,9 @@ function ClearVetoLockModalInner({
           }}
         >
           <p id="clear-veto-lock-desc" className="clear-veto-modal__description">
-            This will reset the consecutive gate rejection streak to 0 and allow workflow transitions to resume. Only authorized human users can clear a veto lock.
+            {isProjectBulk
+              ? 'This will reset consecutive gate rejection streaks to 0 on all unlocked tickets in this project and skip any tickets with a pending transition gate. Only authorized human admins can perform a bulk unlock.'
+              : 'This will reset the consecutive gate rejection streak to 0 and allow workflow transitions to resume. Only authorized human users can clear a veto lock.'}
           </p>
 
           {error && (
@@ -256,9 +298,15 @@ function ClearVetoLockModalInner({
               type="submit"
               className="clear-veto-modal__btn clear-veto-modal__btn--confirm"
               data-testid="clear-veto-lock-confirm-btn"
-              disabled={isSubmitting || targetKeys.length === 0}
+              disabled={isSubmitting || !canSubmit}
             >
-              {isSubmitting ? 'Clearing...' : 'Confirm Clear Veto Lock'}
+              {isProjectBulk
+                ? isSubmitting
+                  ? 'Unlocking...'
+                  : 'Confirm Unlock All'
+                : isSubmitting
+                  ? 'Clearing...'
+                  : 'Confirm Clear Veto Lock'}
             </button>
           </div>
         </form>
