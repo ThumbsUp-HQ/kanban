@@ -1,0 +1,32 @@
+Command: cd kanban/web && ./node_modules/.bin/vitest run --coverage --coverage.include=src/features/views/QuickCreateIssueModal.tsx --coverage.include=src/features/workflows/AttachHookDialog.tsx --coverage.include=src/features/settings/McpAccessStudio.tsx <12 test files>
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan936-95cfe727/kanban/web
+ ✓ src/features/workflows/__tests__/CleanRoomGateCopy.test.tsx (1 test) 243ms
+ ✓ src/features/views/__tests__/QuickCreateIssueModal.Editable.test.tsx (2 tests) 586ms
+ ✓ src/features/a11y/kanba226A11y.test.tsx (19 tests) 1154ms
+ ✓ src/features/settings/__tests__/McpAccessStudio.onboarding.test.tsx (3 tests) 909ms
+ ✓ src/features/views/QuickCreateIssueModal.test.tsx (37 tests) 3132ms
+ ✓ src/features/workflows/__tests__/AttachHookDialog.test.tsx (20 tests) 3999ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx (46 tests) 3540ms
+ ✓ src/features/settings/__tests__/McpUnifiedStudio.test.tsx (30 tests) 4431ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx (69 tests) 5598ms
+ ✓ src/features/settings/__tests__/McpAccessStudio.test.tsx (61 tests) 6143ms
+ ✓ src/features/workflows/__tests__/workflowCoverageBooster.test.tsx (30 tests) 6416ms
+ ✓ src/features/views/viewRegistry.test.tsx (78 tests) 19872ms
+     ✓ KAN-44 Mobile & Touch View Routing Tests (18)
+ Test Files  12 passed (12)
+      Tests  396 passed (396)
+   Start at  12:15:56
+   Duration  23.26s (tests 62%, environment 16%, import 13%, transform 7%, worker 1%)
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   98.41 |    95.11 |   99.07 |   98.75 |                   
+ settings          |   98.86 |       95 |   99.05 |   99.58 |                   
+  ...essStudio.tsx |   98.86 |       95 |   99.05 |   99.58 | 457-458           
+ views             |   98.04 |    94.64 |     100 |   97.95 |                   
+  ...ssueModal.tsx |   98.04 |    94.64 |     100 |   97.95 | ...10,313,550-551 
+ workflows         |   97.32 |    96.64 |    97.5 |   97.14 |                   
+  ...ookDialog.tsx |   97.32 |    96.64 |    97.5 |   97.14 | 139-140,176       
+-------------------|---------|----------|---------|---------|-------------------
+EXIT=0

@@ -730,11 +730,29 @@
   gap: var(--space-2, 8px);
 }
 
-.quick-create-modal .filter-chip-remove {
+.quick-create-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 28px;
   height: 28px;
-  font-size: 1.25rem;
-  line-height: 1;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm, 6px);
+  color: var(--fg-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.quick-create-close-btn:hover {
+  background: var(--bg-canvas);
+  color: var(--fg-primary);
+}
+
+.quick-create-close-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .quick-create-title {

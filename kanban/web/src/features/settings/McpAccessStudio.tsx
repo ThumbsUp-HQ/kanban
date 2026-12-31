@@ -855,7 +855,7 @@ export function McpAccessStudio({
     personal: 'Personal MCP Keys & Connected Apps',
     project: `Project (${effectiveProjectKey}) MCP Bot Keys`,
     workspace: 'Workspace MCP Bot Keys & Client Approvals',
-    global: 'Global Cross-Workspace Bot Keys (meatloaf-bot)',
+    global: 'Global Cross-Workspace Bot Keys',
   };
 
   const displayedTitle =
@@ -1417,13 +1417,29 @@ export function McpAccessStudio({
               <h2 id="mint-modal-title" className="kb-snippet-modal-title">Mint New MCP Access Key</h2>
               <button
                 type="button"
-                className="kb-snippet-modal-close-btn"
+                className="kb-snippet-modal-close-btn kb-mcp-modal-close-btn"
+                aria-label="Close dialog"
+                data-testid="mint-modal-close-btn"
                 onClick={() => {
                   setShowMintModal(false);
                   setMintError(null);
                 }}
               >
-                x
+                <svg
+                  viewBox="0 0 16 16"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <line x1="3" y1="3" x2="13" y2="13" />
+                  <line x1="13" y1="3" x2="3" y2="13" />
+                </svg>
               </button>
             </div>
             <form
@@ -1982,10 +1998,20 @@ export function McpAccessStudio({
                   testId="mint-overprivileged-agent-warning"
                 >
                   <p>
-                    This key includes Admin/Delete capabilities (bits 64/128), /mcp/admin access, or
-                    Server-Global scope. Standard coding agents should use /mcp/agent scoped to a
-                    project or workspace with capability mask 31.
+                    This key grants elevated admin, delete, or server-wide access. Standard coding
+                    agents only need project or workspace access with everyday editing permissions.
                   </p>
+                  <AdvancedSection
+                    title="Technical details"
+                    testId="mint-overprivileged-tech-details"
+                    defaultOpen={false}
+                  >
+                    <p>
+                      Triggered by Admin/Delete capabilities (bits 64/128), /mcp/admin access, or
+                      Server-Global scope. Standard coding agents should use /mcp/agent scoped to a
+                      project or workspace with capability mask 31.
+                    </p>
+                  </AdvancedSection>
                 </Callout>
               )}
 
@@ -2008,20 +2034,6 @@ export function McpAccessStudio({
 
               <div className="kb-mcp-form-actions">
                 <button
-                  type="submit"
-                  className="kb-snippet-done-btn"
-                  data-testid="mint-submit-btn"
-                  disabled={
-                    minting ||
-                    !newKeyLabel.trim() ||
-                    (isUnlimited && !confirmUnlimited) ||
-                    Boolean(cidrError) ||
-                    capabilityMask < 0
-                  }
-                >
-                  {minting ? 'Minting...' : 'Mint Key'}
-                </button>
-                <button
                   type="button"
                   className="kb-snippet-copy-btn"
                   onClick={() => {
@@ -2038,6 +2050,20 @@ export function McpAccessStudio({
                   }}
                 >
                   Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="kb-snippet-done-btn"
+                  data-testid="mint-submit-btn"
+                  disabled={
+                    minting ||
+                    !newKeyLabel.trim() ||
+                    (isUnlimited && !confirmUnlimited) ||
+                    Boolean(cidrError) ||
+                    capabilityMask < 0
+                  }
+                >
+                  {minting ? 'Minting...' : 'Mint Key'}
                 </button>
               </div>
             </form>

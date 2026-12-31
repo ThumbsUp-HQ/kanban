@@ -15,6 +15,38 @@
   }
 }
 
+.workflow-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+}
+
+.workflow-dialog-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm, 6px);
+  color: var(--fg-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.workflow-dialog-close-btn:hover:not(:disabled) {
+  background-color: var(--bg-canvas);
+  color: var(--fg-primary);
+}
+
+.workflow-dialog-close-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .workflow-dialog-body {
   padding-bottom: var(--space-4, 16px);
 }

@@ -2305,7 +2305,7 @@ describe('Hubs Coverage Booster (KANBA-221)', () => {
       expect(createModal).toBeDefined();
 
       // Close modal
-      const closeBtn = within(createModal).getByRole('button', { name: /close modal/i });
+      const closeBtn = within(createModal).getByRole('button', { name: /close dialog/i });
       fireEvent.click(closeBtn);
       expect(screen.queryByTestId('quick-create-modal')).toBeNull();
     });

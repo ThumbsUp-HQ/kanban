@@ -1,0 +1,942 @@
+diff --git a/kanban/web/src/features/a11y/kanba226A11y.test.tsx b/kanban/web/src/features/a11y/kanba226A11y.test.tsx
+index 497184032..6380f52c9 100644
+--- a/kanban/web/src/features/a11y/kanba226A11y.test.tsx
++++ b/kanban/web/src/features/a11y/kanba226A11y.test.tsx
+@@ -211,7 +211,7 @@ describe('KANBA-226 Accessibility & WCAG 2.2 AA Conformance Suite', () => {
+         />
+       );
+ 
+-      const closeBtn = screen.getByRole('button', { name: 'Close modal' });
++      const closeBtn = screen.getByRole('button', { name: 'Close dialog' });
+       fireEvent.click(closeBtn);
+ 
+       rerender(
+diff --git a/kanban/web/src/features/settings/McpAccessStudio.css b/kanban/web/src/features/settings/McpAccessStudio.css
+index 1fcc983ed..f0e5c8db5 100644
+--- a/kanban/web/src/features/settings/McpAccessStudio.css
++++ b/kanban/web/src/features/settings/McpAccessStudio.css
+@@ -1030,5 +1030,25 @@
+   border: 1px solid var(--callout-warning-border);
+ }
+ 
++.kb-mcp-modal-close-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  width: 28px;
++  height: 28px;
++  padding: 0;
++  border-radius: var(--radius-sm, 6px);
++  flex-shrink: 0;
++}
++
++.kb-mcp-modal-close-btn:hover {
++  background-color: var(--bg-canvas);
++}
++
++.kb-mcp-modal-close-btn:focus-visible {
++  outline: 2px solid var(--focus-ring);
++  outline-offset: 2px;
++}
++
+ 
+ 
+diff --git a/kanban/web/src/features/settings/McpAccessStudio.tsx b/kanban/web/src/features/settings/McpAccessStudio.tsx
+index 1e97226cf..ae7e3a71d 100644
+--- a/kanban/web/src/features/settings/McpAccessStudio.tsx
++++ b/kanban/web/src/features/settings/McpAccessStudio.tsx
+@@ -855,7 +855,7 @@ export function McpAccessStudio({
+     personal: 'Personal MCP Keys & Connected Apps',
+     project: `Project (${effectiveProjectKey}) MCP Bot Keys`,
+     workspace: 'Workspace MCP Bot Keys & Client Approvals',
+-    global: 'Global Cross-Workspace Bot Keys (meatloaf-bot)',
++    global: 'Global Cross-Workspace Bot Keys',
+   };
+ 
+   const displayedTitle =
+@@ -1417,13 +1417,29 @@ export function McpAccessStudio({
+               <h2 id="mint-modal-title" className="kb-snippet-modal-title">Mint New MCP Access Key</h2>
+               <button
+                 type="button"
+-                className="kb-snippet-modal-close-btn"
++                className="kb-snippet-modal-close-btn kb-mcp-modal-close-btn"
++                aria-label="Close dialog"
++                data-testid="mint-modal-close-btn"
+                 onClick={() => {
+                   setShowMintModal(false);
+                   setMintError(null);
+                 }}
+               >
+-                x
++                <svg
++                  viewBox="0 0 16 16"
++                  width="16"
++                  height="16"
++                  fill="none"
++                  stroke="currentColor"
++                  strokeWidth="2"
++                  strokeLinecap="round"
++                  strokeLinejoin="round"
++                  aria-hidden="true"
++                  focusable="false"
++                >
++                  <line x1="3" y1="3" x2="13" y2="13" />
++                  <line x1="13" y1="3" x2="3" y2="13" />
++                </svg>
+               </button>
+             </div>
+             <form
+@@ -1982,10 +1998,20 @@ export function McpAccessStudio({
+                   testId="mint-overprivileged-agent-warning"
+                 >
+                   <p>
+-                    This key includes Admin/Delete capabilities (bits 64/128), /mcp/admin access, or
+-                    Server-Global scope. Standard coding agents should use /mcp/agent scoped to a
+-                    project or workspace with capability mask 31.
++                    This key grants elevated admin, delete, or server-wide access. Standard coding
++                    agents only need project or workspace access with everyday editing permissions.
+                   </p>
++                  <AdvancedSection
++                    title="Technical details"
++                    testId="mint-overprivileged-tech-details"
++                    defaultOpen={false}
++                  >
++                    <p>
++                      Triggered by Admin/Delete capabilities (bits 64/128), /mcp/admin access, or
++                      Server-Global scope. Standard coding agents should use /mcp/agent scoped to a
++                      project or workspace with capability mask 31.
++                    </p>
++                  </AdvancedSection>
+                 </Callout>
+               )}
+ 
+@@ -2007,20 +2033,6 @@ export function McpAccessStudio({
+               </div>
+ 
+               <div className="kb-mcp-form-actions">
+-                <button
+-                  type="submit"
+-                  className="kb-snippet-done-btn"
+-                  data-testid="mint-submit-btn"
+-                  disabled={
+-                    minting ||
+-                    !newKeyLabel.trim() ||
+-                    (isUnlimited && !confirmUnlimited) ||
+-                    Boolean(cidrError) ||
+-                    capabilityMask < 0
+-                  }
+-                >
+-                  {minting ? 'Minting...' : 'Mint Key'}
+-                </button>
+                 <button
+                   type="button"
+                   className="kb-snippet-copy-btn"
+@@ -2039,6 +2051,20 @@ export function McpAccessStudio({
+                 >
+                   Cancel
+                 </button>
++                <button
++                  type="submit"
++                  className="kb-snippet-done-btn"
++                  data-testid="mint-submit-btn"
++                  disabled={
++                    minting ||
++                    !newKeyLabel.trim() ||
++                    (isUnlimited && !confirmUnlimited) ||
++                    Boolean(cidrError) ||
++                    capabilityMask < 0
++                  }
++                >
++                  {minting ? 'Minting...' : 'Mint Key'}
++                </button>
+               </div>
+             </form>
+           </div>
+diff --git a/kanban/web/src/features/settings/__tests__/McpAccessStudio.test.tsx b/kanban/web/src/features/settings/__tests__/McpAccessStudio.test.tsx
+index b23f5203d..36535ce55 100644
+--- a/kanban/web/src/features/settings/__tests__/McpAccessStudio.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/McpAccessStudio.test.tsx
+@@ -581,7 +581,7 @@ describe('McpAccessStudio & McpConfigSnippetModal (KB-P4-16)', () => {
+     // Open mint modal and close via close 'x' button
+     fireEvent.click(screen.getByTestId('mint-key-button'));
+     expect(screen.getByTestId('mint-label-input')).not.toBeNull();
+-    const closeBtn = screen.getByText('x');
++    const closeBtn = screen.getByRole('button', { name: 'Close dialog' });
+     fireEvent.click(closeBtn);
+     expect(screen.queryByTestId('mint-label-input')).toBeNull();
+ 
+diff --git a/kanban/web/src/features/settings/__tests__/McpUnifiedStudio.test.tsx b/kanban/web/src/features/settings/__tests__/McpUnifiedStudio.test.tsx
+index 42d099851..f635d21bf 100644
+--- a/kanban/web/src/features/settings/__tests__/McpUnifiedStudio.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/McpUnifiedStudio.test.tsx
+@@ -1391,4 +1391,42 @@ describe('WorkloadFederationSection (KAN-74)', () => {
+     expect(cssContent).toContain('@media (max-width: 480px)');
+     expect(cssContent).toContain('.kb-snippet-modal-card');
+   });
++
++  it('enforces KAN-936 title cleanup, [Cancel][Mint Key] footer order, 16x16 SVG close button, and plain warning copy', async () => {
++    render(
++      <MemoryRouter initialEntries={['/admin/mcp']}>
++        <McpAccessStudio tier="global" user={{ is_server_admin: true }} />
++      </MemoryRouter>,
++    );
++
++    const title = await screen.findByTestId('studio-title');
++    expect(title.textContent).toBe('Global Cross-Workspace Bot Keys');
++    expect(title.textContent).not.toContain('meatloaf-bot');
++
++    fireEvent.click(screen.getByTestId('mint-key-button'));
++    const modal = await screen.findByTestId('mint-modal-card');
++
++    const closeBtn = within(modal).getByRole('button', { name: 'Close dialog' });
++    const svg = closeBtn.querySelector('svg');
++    expect(svg).not.toBeNull();
++    expect(svg?.getAttribute('width')).toBe('16');
++    expect(svg?.getAttribute('height')).toBe('16');
++
++    const footerButtons = Array.from(modal.querySelectorAll('.kb-mcp-form-actions button')).map(
++      (btn) => btn.textContent.trim(),
++    );
++    expect(footerButtons).toEqual(['Cancel', 'Mint Key']);
++
++    fireEvent.change(screen.getByTestId('mint-surface-select'), { target: { value: 'admin' } });
++    const warning = screen.getByTestId('mint-overprivileged-agent-warning');
++    expect(warning.textContent).toContain('This key grants elevated admin, delete, or server-wide access.');
++    expect(within(warning).getByTestId('mint-overprivileged-tech-details')).toBeDefined();
++
++    fireEvent.click(within(warning).getByRole('button', { name: /Technical details/i }));
++    expect(warning.textContent).toContain('bits 64/128');
++    expect(warning.textContent).toContain('mask 31');
++
++    fireEvent.click(closeBtn);
++    expect(screen.queryByTestId('mint-modal-card')).toBeNull();
++  });
+ });
+diff --git a/kanban/web/src/features/views/QuickCreateIssueModal.test.tsx b/kanban/web/src/features/views/QuickCreateIssueModal.test.tsx
+index 25fc22fe6..140c9c52b 100644
+--- a/kanban/web/src/features/views/QuickCreateIssueModal.test.tsx
++++ b/kanban/web/src/features/views/QuickCreateIssueModal.test.tsx
+@@ -52,7 +52,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+     const summaryInput = screen.getByLabelText(/summary/i);
+     fireEvent.change(summaryInput, { target: { value: 'New Test Task' } });
+ 
+-    const createBtn = screen.getByRole('button', { name: /^create$/i });
++    const createBtn = screen.getByRole('button', { name: /^create work item$/i });
+     fireEvent.click(createBtn);
+ 
+     expect(handleCreate).toHaveBeenCalledWith(
+@@ -103,7 +103,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+       target: { value: 'mod-2' },
+     });
+ 
+-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+     expect(handleCreate).toHaveBeenCalledTimes(1);
+     const created = handleCreate.mock.calls[0]?.[0] as Partial<IssueItem> | undefined;
+@@ -133,7 +133,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+     fireEvent.change(screen.getByLabelText(/summary/i), {
+       target: { value: '   ' },
+     });
+-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+     expect(handleCreate).not.toHaveBeenCalled();
+   });
+ 
+@@ -157,7 +157,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+     fireEvent.change(screen.getByLabelText(/^state$/i), { target: { value: 'state-backlog' } });
+     fireEvent.change(screen.getByLabelText(/^priority$/i), { target: { value: 'medium' } });
+ 
+-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+     expect(handleCreate).toHaveBeenCalledTimes(1);
+     const created = handleCreate.mock.calls[0]?.[0] as Partial<IssueItem> | undefined;
+@@ -221,7 +221,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+     fireEvent.change(modSelect, { target: { value: 'mod-1' } });
+     fireEvent.change(modSelect, { target: { value: '' } });
+ 
+-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+     expect(handleCreate).toHaveBeenCalledTimes(1);
+     const created = handleCreate.mock.calls[0]?.[0] as Partial<IssueItem> | undefined;
+@@ -304,7 +304,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+     fireEvent.change(screen.getByLabelText(/summary/i), {
+       target: { value: 'Peek Target Issue' },
+     });
+-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+     expect(screen.getByTestId('quick-create-post-dialog')).toBeDefined();
+ 
+@@ -329,7 +329,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+     fireEvent.change(screen.getByLabelText(/summary/i), {
+       target: { value: 'First Task' },
+     });
+-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+     expect(screen.getByTestId('quick-create-post-dialog')).toBeDefined();
+ 
+@@ -361,7 +361,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+ 
+     fireEvent.change(screen.getByLabelText(/summary/i), { target: { value: 'Low priority task' } });
+     fireEvent.change(screen.getByLabelText(/^priority$/i), { target: { value: 'low' } });
+-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+     const createdLow = handleCreate.mock.calls[0]?.[0] as Partial<IssueItem> | undefined;
+     expect(createdLow?.priority?.emoji).toBe('🔽');
+@@ -384,7 +384,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+     );
+     fireEvent.change(screen.getByLabelText(/summary/i), { target: { value: 'None priority task' } });
+     fireEvent.change(screen.getByLabelText(/^priority$/i), { target: { value: 'none' } });
+-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+     const createdNone = handleCreate.mock.calls[0]?.[0] as Partial<IssueItem> | undefined;
+     expect(createdNone?.priority?.emoji).toBe('➖');
+@@ -433,7 +433,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+     fireEvent.change(screen.getByLabelText(/summary/i), {
+       target: { value: 'In-flight locking test' },
+     });
+-    const createBtn = screen.getByRole<HTMLButtonElement>('button', { name: /^create$/i });
++    const createBtn = screen.getByRole<HTMLButtonElement>('button', { name: /^create work item$/i });
+     expect(createBtn.disabled).toBe(false);
+ 
+     fireEvent.click(createBtn);
+@@ -469,7 +469,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+     fireEvent.change(summaryInput, { target: { value: 'Offline task draft' } });
+     fireEvent.change(descInput, { target: { value: 'Important draft details to preserve' } });
+ 
+-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+     const errorAlert = await screen.findByTestId('quick-create-error');
+     expect(errorAlert.textContent).toContain('Slow 4G network timeout');
+@@ -498,7 +498,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+     const stateSelect = screen.getByLabelText(/^state$/i);
+     fireEvent.change(stateSelect, { target: { value: 'state-canceled' } });
+ 
+-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+     const errorAlert = await screen.findByTestId('quick-create-error');
+     expect(errorAlert.textContent).toContain('Network error: Failed to create issue. Your draft has been preserved.');
+@@ -549,7 +549,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+       fireEvent.change(screen.getByLabelText(/^parent issue$/i), { target: { value: 'KAN-50' } });
+       fireEvent.change(screen.getByLabelText(/^module$/i), { target: { value: 'mod-1' } });
+ 
+-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+       expect(handleCreate).toHaveBeenCalledWith(
+         expect.objectContaining({
+@@ -612,7 +612,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+       const dueDateInput = screen.getByLabelText<HTMLInputElement>(/^due date$/i);
+       expect(dueDateInput.value).toBe('2026-11-30');
+ 
+-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+       // Error appears and details remains open
+       const err = await screen.findByTestId('quick-create-error');
+@@ -837,7 +837,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+       );
+ 
+       fireEvent.change(screen.getByLabelText(/summary/i), { target: { value: 'Done task' } });
+-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+       const postOverlay = screen.getByTestId('quick-create-post-dialog');
+ 
+@@ -920,7 +920,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+       fireEvent.change(summaryInput, { target: { value: 'Task with desc' } });
+       fireEvent.change(descInput, { target: { value: 'Detailed description' } });
+ 
+-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+       expect(handleCreate).toHaveBeenCalledWith(
+         expect.objectContaining({
+@@ -944,7 +944,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+       // Test fallback state mapping for in-review without states prop
+       fireEvent.change(newSummaryInput, { target: { value: 'Review Task' } });
+       fireEvent.change(screen.getByLabelText(/^state$/i), { target: { value: 'state-in-review' } });
+-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+       expect(handleCreate).toHaveBeenCalledWith(
+         expect.objectContaining({
+@@ -971,7 +971,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+       );
+ 
+       fireEvent.change(screen.getByLabelText(/summary/i), { target: { value: 'No group item' } });
+-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+       expect(handleCreate).toHaveBeenCalledWith(
+         expect.objectContaining({
+@@ -1082,7 +1082,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+       );
+ 
+       fireEvent.change(screen.getByLabelText(/summary/i), { target: { value: 'Default values submit task' } });
+-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+       expect(handleCreate).toHaveBeenCalledWith(
+         expect.objectContaining({
+@@ -1223,10 +1223,139 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
+       const submitIdx = visited.indexOf('quick-create-submit-btn');
+       const cancelIdx = visited.indexOf('Cancel');
+       const closeIdx = visited.indexOf('quick-create-close-btn');
+-      expect(submitIdx).toBeGreaterThan(-1);
+-      expect(cancelIdx).toBe(submitIdx + 1);
+-      expect(closeIdx).toBeGreaterThan(cancelIdx);
++      expect(cancelIdx).toBeGreaterThan(-1);
++      expect(submitIdx).toBe(cancelIdx + 1);
++      expect(closeIdx).toBeGreaterThan(submitIdx);
+       expect(visited[visited.length - 1]).toBe('quick-create-summary');
+     });
++
++    it('renders KAN-936 unified heading, CTA, footer order [Cancel][Create Work Item], and 16x16 SVG close button', () => {
++      const onClose = vi.fn();
++      render(
++        <QuickCreateIssueModal
++          isOpen={true}
++          onClose={onClose}
++          onCreate={vi.fn()}
++          projectKey="KAN"
++        />,
++      );
++
++      expect(screen.getByRole('heading', { name: 'New Work Item in KAN' })).toBeDefined();
++      const closeBtn = screen.getByRole('button', { name: 'Close dialog' });
++      const svg = closeBtn.querySelector('svg');
++      expect(svg).not.toBeNull();
++      expect(svg?.getAttribute('width')).toBe('16');
++      expect(svg?.getAttribute('height')).toBe('16');
++      expect(closeBtn.className).not.toContain('filter-chip-remove');
++
++      const footerButtons = Array.from(
++        document.querySelectorAll('.quick-create-footer button'),
++      ).map((btn) => btn.textContent.trim());
++      expect(footerButtons).toEqual(['Cancel', 'Create Work Item']);
++
++      fireEvent.click(closeBtn);
++      expect(onClose).toHaveBeenCalledTimes(1);
++    });
++
++    it('falls back through unstarted/first state and handles custom field select edge cases', () => {
++      const { rerender } = render(
++        <QuickCreateIssueModal
++          isOpen={true}
++          onClose={vi.fn()}
++          onCreate={vi.fn()}
++          projectKey="KAN"
++          states={[
++            { id: 's-backlog', name: 'Backlog', group: 'backlog' },
++            { id: 's-todo', name: 'Todo', group: 'unstarted' },
++          ]}
++          customFieldDefinitions={[
++            {
++              id: 'cf-1',
++              project_id: 'p-1',
++              slug: 'env',
++              name: 'Env',
++              field_kind: 'editable',
++              output_format: 'select',
++              output_format_metadata: { options: [{ value: 'prod', label: '' }] },
++              is_enabled: true,
++              is_required: false,
++              show_in_create_modal: true,
++              sort_order: 1,
++            } as unknown as import('../custom-fields/api').CustomFieldDefinition,
++            {
++              id: 'cf-2',
++              project_id: 'p-1',
++              slug: 'empty_sel',
++              name: 'Empty',
++              field_kind: 'editable',
++              output_format: 'select',
++              output_format_metadata: {},
++              is_enabled: true,
++              is_required: true,
++              show_in_create_modal: true,
++              sort_order: 2,
++            } as unknown as import('../custom-fields/api').CustomFieldDefinition,
++          ]}
++        />,
++      );
++      expect((document.getElementById('quick-create-state') as HTMLSelectElement).value).toBe('s-todo');
++      const envSelect = screen.getByTestId('quick-create-cf-env');
++      fireEvent.change(envSelect, { target: { value: 'prod' } });
++      fireEvent.change(envSelect, { target: { value: '' } });
++
++      rerender(
++        <QuickCreateIssueModal
++          isOpen={true}
++          onClose={vi.fn()}
++          onCreate={vi.fn()}
++          projectKey="KAN"
++          states={[{ id: 's-only', name: 'Only', group: 'started' }]}
++        />,
++      );
++      expect(screen.getByRole('heading', { name: 'New Work Item in KAN' })).toBeDefined();
++
++      // Fresh mount with single non-unstarted state and multi_select custom field without options
++      render(
++        <QuickCreateIssueModal
++          isOpen={true}
++          onClose={vi.fn()}
++          onCreate={vi.fn()}
++          projectKey="KAN2"
++          states={[{ id: 's-only', name: 'Only', group: 'started' }]}
++          defaultAdvancedOpen={true}
++          customFieldDefinitions={[
++            {
++              id: 'cf-3',
++              project_id: 'p-1',
++              slug: 'tags_empty',
++              name: 'Tags Empty',
++              field_kind: 'editable',
++              output_format: 'multi_select',
++              output_format_metadata: {},
++              is_enabled: true,
++              is_required: false,
++              show_in_create_modal: true,
++            } as unknown as import('../custom-fields/api').CustomFieldDefinition,
++            {
++              id: 'cf-4',
++              project_id: 'p-1',
++              slug: 'tags_filled',
++              name: 'Tags Filled',
++              field_kind: 'editable',
++              output_format: 'multi_select',
++              output_format_metadata: { options: [{ value: 'a', label: '' }, { value: 'b', label: 'B' }] },
++              default_value: ['a', 123],
++              is_enabled: true,
++              is_required: true,
++              show_in_create_modal: true,
++            } as unknown as import('../custom-fields/api').CustomFieldDefinition,
++          ]}
++        />,
++      );
++      expect(screen.getByRole('heading', { name: 'New Work Item in KAN2' })).toBeDefined();
++      const bCheckbox = screen.getByLabelText('B');
++      fireEvent.click(bCheckbox);
++      fireEvent.click(bCheckbox);
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/views/QuickCreateIssueModal.tsx b/kanban/web/src/features/views/QuickCreateIssueModal.tsx
+index bf6676eea..942d4349e 100644
+--- a/kanban/web/src/features/views/QuickCreateIssueModal.tsx
++++ b/kanban/web/src/features/views/QuickCreateIssueModal.tsx
+@@ -749,11 +749,26 @@ export function QuickCreateIssueModal({
+             </h2>
+             <button
+               type="button"
+-              className="filter-chip-remove"
++              className="quick-create-close-btn"
+               onClick={handleDone}
+-              aria-label="Close modal"
++              aria-label="Close dialog"
++              data-testid="quick-create-post-close-btn"
+             >
+-              ×
++              <svg
++                viewBox="0 0 16 16"
++                width="16"
++                height="16"
++                fill="none"
++                stroke="currentColor"
++                strokeWidth="2"
++                strokeLinecap="round"
++                strokeLinejoin="round"
++                aria-hidden="true"
++                focusable="false"
++              >
++                <line x1="3" y1="3" x2="13" y2="13" />
++                <line x1="13" y1="3" x2="3" y2="13" />
++              </svg>
+             </button>
+           </div>
+ 
+@@ -819,7 +834,7 @@ export function QuickCreateIssueModal({
+       <div className="quick-create-modal">
+         <div className="quick-create-header">
+           <h2 id="quick-create-title" className="quick-create-title">
+-            Create work item in {projectKey}
++            New Work Item in {projectKey}
+           </h2>
+           <div className="quick-create-header-actions">
+             <StudioDocLink
+@@ -830,12 +845,26 @@ export function QuickCreateIssueModal({
+             />
+             <button
+               type="button"
+-              className="filter-chip-remove"
++              className="quick-create-close-btn"
+               onClick={handleClose}
+-              aria-label="Close modal"
++              aria-label="Close dialog"
+               data-testid="quick-create-close-btn"
+             >
+-              ×
++              <svg
++                viewBox="0 0 16 16"
++                width="16"
++                height="16"
++                fill="none"
++                stroke="currentColor"
++                strokeWidth="2"
++                strokeLinecap="round"
++                strokeLinejoin="round"
++                aria-hidden="true"
++                focusable="false"
++              >
++                <line x1="3" y1="3" x2="13" y2="13" />
++                <line x1="13" y1="3" x2="3" y2="13" />
++              </svg>
+             </button>
+           </div>
+         </div>
+@@ -1076,15 +1105,6 @@ export function QuickCreateIssueModal({
+           </div>
+ 
+           <div className="quick-create-footer">
+-            <button
+-              type="submit"
+-              className="quick-create-btn-submit"
+-              data-testid="quick-create-submit-btn"
+-              disabled={!summary.trim() || isSubmitting}
+-              aria-busy={isSubmitting}
+-            >
+-              {isSubmitting ? 'Creating...' : isDraft ? 'Save Draft' : 'Create'}
+-            </button>
+             <button
+               type="button"
+               className="quick-create-btn-cancel"
+@@ -1093,6 +1113,15 @@ export function QuickCreateIssueModal({
+             >
+               Cancel
+             </button>
++            <button
++              type="submit"
++              className="quick-create-btn-submit"
++              data-testid="quick-create-submit-btn"
++              disabled={!summary.trim() || isSubmitting}
++              aria-busy={isSubmitting}
++            >
++              {isSubmitting ? 'Creating...' : isDraft ? 'Save Draft' : 'Create Work Item'}
++            </button>
+           </div>
+         </form>
+       </div>
+diff --git a/kanban/web/src/features/views/filterBulk.css b/kanban/web/src/features/views/filterBulk.css
+index 71b7d6476..5c410211d 100644
+--- a/kanban/web/src/features/views/filterBulk.css
++++ b/kanban/web/src/features/views/filterBulk.css
+@@ -730,11 +730,29 @@
+   gap: var(--space-2, 8px);
+ }
+ 
+-.quick-create-modal .filter-chip-remove {
++.quick-create-close-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
+   width: 28px;
+   height: 28px;
+-  font-size: 1.25rem;
+-  line-height: 1;
++  padding: 0;
++  background: transparent;
++  border: none;
++  border-radius: var(--radius-sm, 6px);
++  color: var(--fg-secondary);
++  cursor: pointer;
++  flex-shrink: 0;
++}
++
++.quick-create-close-btn:hover {
++  background: var(--bg-canvas);
++  color: var(--fg-primary);
++}
++
++.quick-create-close-btn:focus-visible {
++  outline: 2px solid var(--focus-ring);
++  outline-offset: 2px;
+ }
+ 
+ .quick-create-title {
+diff --git a/kanban/web/src/features/views/hubsCoverageBooster.test.tsx b/kanban/web/src/features/views/hubsCoverageBooster.test.tsx
+index bfb1637ec..f2ccfb9d6 100644
+--- a/kanban/web/src/features/views/hubsCoverageBooster.test.tsx
++++ b/kanban/web/src/features/views/hubsCoverageBooster.test.tsx
+@@ -2305,7 +2305,7 @@ describe('Hubs Coverage Booster (KANBA-221)', () => {
+       expect(createModal).toBeDefined();
+ 
+       // Close modal
+-      const closeBtn = within(createModal).getByRole('button', { name: /close modal/i });
++      const closeBtn = within(createModal).getByRole('button', { name: /close dialog/i });
+       fireEvent.click(closeBtn);
+       expect(screen.queryByTestId('quick-create-modal')).toBeNull();
+     });
+diff --git a/kanban/web/src/features/views/viewRegistry.test.tsx b/kanban/web/src/features/views/viewRegistry.test.tsx
+index 19f6108f7..70d4e77bc 100644
+--- a/kanban/web/src/features/views/viewRegistry.test.tsx
++++ b/kanban/web/src/features/views/viewRegistry.test.tsx
+@@ -238,10 +238,10 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+       fireEvent.keyDown(window, { key: 'c' });
+       await new Promise((r) => setTimeout(r, 60));
+     });
+-    expect(screen.getByRole('dialog', { name: /create work item in KAN/i })).toBeDefined();
++    expect(screen.getByRole('dialog', { name: /new work item in KAN/i })).toBeDefined();
+ 
+     // Fill in summary, description, and module
+-    const createDialog = screen.getByRole('dialog', { name: /create work item in KAN/i });
++    const createDialog = screen.getByRole('dialog', { name: /new work item in KAN/i });
+     const summaryInput = within(createDialog).getByLabelText(/summary/i);
+     fireEvent.change(summaryInput, { target: { value: 'Newly Created Task' } });
+     const descInput = within(createDialog).getByLabelText(/description/i);
+@@ -249,7 +249,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+     const modSelect = within(createDialog).getByLabelText(/module/i);
+     fireEvent.change(modSelect, { target: { value: 'mod-1' } });
+     await act(async () => {
+-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+       await Promise.resolve();
+     });
+ 
+@@ -786,14 +786,14 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+       // Click '+ New work item' button inside the board column footer
+       const newColBtn = screen.getByTestId('new-item-01931234-5678-7000-8000-000000000001');
+       fireEvent.click(newColBtn);
+-      expect(screen.getByRole('dialog', { name: /create work item in KAN/i })).toBeDefined();
++      expect(screen.getByRole('dialog', { name: /new work item in KAN/i })).toBeDefined();
+       fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
+ 
+       // Dispatch kb:create-issue to open QuickCreateIssueModal
+       act(() => {
+         fireEvent(window, new CustomEvent('kb:create-issue'));
+       });
+-      expect(screen.getByRole('dialog', { name: /create work item in KAN/i })).toBeDefined();
++      expect(screen.getByRole('dialog', { name: /new work item in KAN/i })).toBeDefined();
+       act(() => {
+         fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
+       });
+@@ -886,7 +886,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+ 
+       const summaryInput = screen.getByLabelText(/summary/i);
+       fireEvent.change(summaryInput, { target: { value: 'Persisted Live Issue' } });
+-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+       await waitFor(() => {
+         expect(screen.getAllByText('KAN-202').length).toBeGreaterThan(0);
+@@ -1155,7 +1155,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+       const summaryInput = screen.getByLabelText(/summary/i);
+       act(() => {
+         fireEvent.change(summaryInput, { target: { value: 'New Persisted Key Issue' } });
+-        fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++        fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+       });
+ 
+       await waitFor(() => {
+@@ -1513,7 +1513,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+         <IssuesWorkspaceRoute projectKey="KAN" initialLayout="list" initialIssues={FIXTURE_12_ISSUES} />
+       );
+       fireEvent.keyDown(window, { key: 'c' });
+-      const createModal = await screen.findByRole('dialog', { name: /create work item/i }, { timeout: 5000 });
++      const createModal = await screen.findByRole('dialog', { name: /new work item/i }, { timeout: 5000 });
+       expect(createModal).toBeDefined();
+ 
+       unmount();
+@@ -2807,7 +2807,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+       act(() => {
+         fireEvent(window, new CustomEvent('kb:create-issue'));
+       });
+-      const createBtn = screen.getByRole('button', { name: /^create$/i });
++      const createBtn = screen.getByRole('button', { name: /^create work item$/i });
+       act(() => {
+         fireEvent.click(createBtn);
+       });
+diff --git a/kanban/web/src/features/views/wave4BranchBooster.test.tsx b/kanban/web/src/features/views/wave4BranchBooster.test.tsx
+index 2a70b414d..e2d12e575 100644
+--- a/kanban/web/src/features/views/wave4BranchBooster.test.tsx
++++ b/kanban/web/src/features/views/wave4BranchBooster.test.tsx
+@@ -308,7 +308,7 @@ describe('Wave 4 Branch Booster', () => {
+         target: { value: 'Synchronous creation task' },
+       });
+ 
+-      fireEvent.click(screen.getByRole('button', { name: 'Create' }));
++      fireEvent.click(screen.getByRole('button', { name: 'Create Work Item' }));
+ 
+       await waitFor(() => {
+         expect(screen.getByText('KAN-SYNC-CREATED')).toBeDefined();
+@@ -332,7 +332,7 @@ describe('Wave 4 Branch Booster', () => {
+         target: { value: 'Failing async task' },
+       });
+ 
+-      fireEvent.click(screen.getByRole('button', { name: 'Create' }));
++      fireEvent.click(screen.getByRole('button', { name: 'Create Work Item' }));
+ 
+       await waitFor(() => {
+         expect(screen.getByText(/Network disconnected/i)).toBeDefined();
+diff --git a/kanban/web/src/features/workflows/AttachHookDialog.css b/kanban/web/src/features/workflows/AttachHookDialog.css
+index 3eb204376..0aeb932c8 100644
+--- a/kanban/web/src/features/workflows/AttachHookDialog.css
++++ b/kanban/web/src/features/workflows/AttachHookDialog.css
+@@ -15,6 +15,38 @@
+   }
+ }
+ 
++.workflow-dialog-header {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--space-3, 12px);
++}
++
++.workflow-dialog-close-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  width: 28px;
++  height: 28px;
++  padding: 0;
++  background: transparent;
++  border: none;
++  border-radius: var(--radius-sm, 6px);
++  color: var(--fg-secondary);
++  cursor: pointer;
++  flex-shrink: 0;
++}
++
++.workflow-dialog-close-btn:hover:not(:disabled) {
++  background-color: var(--bg-canvas);
++  color: var(--fg-primary);
++}
++
++.workflow-dialog-close-btn:focus-visible {
++  outline: 2px solid var(--focus-ring);
++  outline-offset: 2px;
++}
++
+ .workflow-dialog-body {
+   padding-bottom: var(--space-4, 16px);
+ }
+diff --git a/kanban/web/src/features/workflows/AttachHookDialog.tsx b/kanban/web/src/features/workflows/AttachHookDialog.tsx
+index db5669a75..7dbdeba73 100644
+--- a/kanban/web/src/features/workflows/AttachHookDialog.tsx
++++ b/kanban/web/src/features/workflows/AttachHookDialog.tsx
+@@ -189,6 +189,30 @@ function AttachHookDialogInner({
+           <h2 id="attach-hook-title" className="workflow-dialog-title">
+             {editingHook ? `Edit Hook: ${editingHook.name}` : 'Attach Workflow Helper Hook'}
+           </h2>
++          <button
++            type="button"
++            className="workflow-dialog-close-btn"
++            onClick={onClose}
++            disabled={isSubmitting}
++            aria-label="Close dialog"
++            data-testid="attach-hook-close-btn"
++          >
++            <svg
++              viewBox="0 0 16 16"
++              width="16"
++              height="16"
++              fill="none"
++              stroke="currentColor"
++              strokeWidth="2"
++              strokeLinecap="round"
++              strokeLinejoin="round"
++              aria-hidden="true"
++              focusable="false"
++            >
++              <line x1="3" y1="3" x2="13" y2="13" />
++              <line x1="13" y1="3" x2="3" y2="13" />
++            </svg>
++          </button>
+         </div>
+ 
+         <form onSubmit={(e) => { void handleSubmit(e); }} className="workflow-dialog-form">
+@@ -706,13 +730,6 @@ function AttachHookDialogInner({
+ 
+           {/* Actions - Sticky Footer */}
+           <div className="workflow-dialog-actions">
+-            <button
+-              type="submit"
+-              className="workflow-btn workflow-btn-primary"
+-              disabled={isSubmitDisabled}
+-            >
+-              {isSubmitting ? 'Saving...' : editingHook ? 'Update Hook' : 'Attach Hook'}
+-            </button>
+             <button
+               type="button"
+               className="workflow-btn workflow-btn-secondary"
+@@ -721,6 +738,13 @@ function AttachHookDialogInner({
+             >
+               Cancel
+             </button>
++            <button
++              type="submit"
++              className="workflow-btn workflow-btn-primary"
++              disabled={isSubmitDisabled}
++            >
++              {isSubmitting ? 'Saving...' : editingHook ? 'Update Hook' : 'Attach Hook'}
++            </button>
+           </div>
+         </form>
+       </div>
+diff --git a/kanban/web/src/features/workflows/__tests__/AttachHookDialog.test.tsx b/kanban/web/src/features/workflows/__tests__/AttachHookDialog.test.tsx
+index 49187b733..d10320847 100644
+--- a/kanban/web/src/features/workflows/__tests__/AttachHookDialog.test.tsx
++++ b/kanban/web/src/features/workflows/__tests__/AttachHookDialog.test.tsx
+@@ -3,7 +3,7 @@
+ 
+ import React from 'react';
+ import { describe, expect, it, vi } from 'vitest';
+-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
++import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+ import { MemoryRouter } from 'react-router';
+ import { AttachHookDialog } from '../AttachHookDialog';
+ import {
+@@ -799,4 +799,34 @@ describe('AttachHookDialog (KB-P5-24)', () => {
+     expect(dialog).toBeDefined();
+     expect(container.querySelector('[data-theme="dark"]')).toBeDefined();
+   });
++
++  it('renders KAN-936 [Cancel][Attach Hook] footer order and 16x16 SVG close button in header', () => {
++    const onClose = vi.fn();
++    render(
++      <AttachHookDialog
++        isOpen={true}
++        projectKey="KAN"
++        states={DEFAULT_PROJECT_STATES}
++        agentDefinitions={mockAgents}
++        onSave={vi.fn()}
++        onClose={onClose}
++      />,
++    );
++
++    const header = document.querySelector<HTMLElement>('.workflow-dialog-header');
++    if (!header) throw new Error('Missing .workflow-dialog-header');
++    const closeBtn = within(header).getByRole('button', { name: 'Close dialog' });
++    const svg = closeBtn.querySelector('svg');
++    expect(svg).not.toBeNull();
++    expect(svg?.getAttribute('width')).toBe('16');
++    expect(svg?.getAttribute('height')).toBe('16');
++
++    const footerButtons = Array.from(
++      document.querySelectorAll('.workflow-dialog-actions button'),
++    ).map((btn) => btn.textContent.trim());
++    expect(footerButtons).toEqual(['Cancel', 'Attach Hook']);
++
++    fireEvent.click(closeBtn);
++    expect(onClose).toHaveBeenCalledTimes(1);
++  });
+ });

@@ -52,7 +52,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
     const summaryInput = screen.getByLabelText(/summary/i);
     fireEvent.change(summaryInput, { target: { value: 'New Test Task' } });
 
-    const createBtn = screen.getByRole('button', { name: /^create$/i });
+    const createBtn = screen.getByRole('button', { name: /^create work item$/i });
     fireEvent.click(createBtn);
 
     expect(handleCreate).toHaveBeenCalledWith(
@@ -103,7 +103,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
       target: { value: 'mod-2' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
     expect(handleCreate).toHaveBeenCalledTimes(1);
     const created = handleCreate.mock.calls[0]?.[0] as Partial<IssueItem> | undefined;
@@ -133,7 +133,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
     fireEvent.change(screen.getByLabelText(/summary/i), {
       target: { value: '   ' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
     expect(handleCreate).not.toHaveBeenCalled();
   });
 
@@ -157,7 +157,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
     fireEvent.change(screen.getByLabelText(/^state$/i), { target: { value: 'state-backlog' } });
     fireEvent.change(screen.getByLabelText(/^priority$/i), { target: { value: 'medium' } });
 
-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
     expect(handleCreate).toHaveBeenCalledTimes(1);
     const created = handleCreate.mock.calls[0]?.[0] as Partial<IssueItem> | undefined;
@@ -221,7 +221,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
     fireEvent.change(modSelect, { target: { value: 'mod-1' } });
     fireEvent.change(modSelect, { target: { value: '' } });
 
-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
     expect(handleCreate).toHaveBeenCalledTimes(1);
     const created = handleCreate.mock.calls[0]?.[0] as Partial<IssueItem> | undefined;
@@ -304,7 +304,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
     fireEvent.change(screen.getByLabelText(/summary/i), {
       target: { value: 'Peek Target Issue' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
     expect(screen.getByTestId('quick-create-post-dialog')).toBeDefined();
 
@@ -329,7 +329,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
     fireEvent.change(screen.getByLabelText(/summary/i), {
       target: { value: 'First Task' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
     expect(screen.getByTestId('quick-create-post-dialog')).toBeDefined();
 
@@ -361,7 +361,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
 
     fireEvent.change(screen.getByLabelText(/summary/i), { target: { value: 'Low priority task' } });
     fireEvent.change(screen.getByLabelText(/^priority$/i), { target: { value: 'low' } });
-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
     const createdLow = handleCreate.mock.calls[0]?.[0] as Partial<IssueItem> | undefined;
     expect(createdLow?.priority?.emoji).toBe('🔽');
@@ -384,7 +384,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
     );
     fireEvent.change(screen.getByLabelText(/summary/i), { target: { value: 'None priority task' } });
     fireEvent.change(screen.getByLabelText(/^priority$/i), { target: { value: 'none' } });
-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
     const createdNone = handleCreate.mock.calls[0]?.[0] as Partial<IssueItem> | undefined;
     expect(createdNone?.priority?.emoji).toBe('➖');
@@ -433,7 +433,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
     fireEvent.change(screen.getByLabelText(/summary/i), {
       target: { value: 'In-flight locking test' },
     });
-    const createBtn = screen.getByRole<HTMLButtonElement>('button', { name: /^create$/i });
+    const createBtn = screen.getByRole<HTMLButtonElement>('button', { name: /^create work item$/i });
     expect(createBtn.disabled).toBe(false);
 
     fireEvent.click(createBtn);
@@ -469,7 +469,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
     fireEvent.change(summaryInput, { target: { value: 'Offline task draft' } });
     fireEvent.change(descInput, { target: { value: 'Important draft details to preserve' } });
 
-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
     const errorAlert = await screen.findByTestId('quick-create-error');
     expect(errorAlert.textContent).toContain('Slow 4G network timeout');
@@ -498,7 +498,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
     const stateSelect = screen.getByLabelText(/^state$/i);
     fireEvent.change(stateSelect, { target: { value: 'state-canceled' } });
 
-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
     const errorAlert = await screen.findByTestId('quick-create-error');
     expect(errorAlert.textContent).toContain('Network error: Failed to create issue. Your draft has been preserved.');
@@ -549,7 +549,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
       fireEvent.change(screen.getByLabelText(/^parent issue$/i), { target: { value: 'KAN-50' } });
       fireEvent.change(screen.getByLabelText(/^module$/i), { target: { value: 'mod-1' } });
 
-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
       expect(handleCreate).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -612,7 +612,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
       const dueDateInput = screen.getByLabelText<HTMLInputElement>(/^due date$/i);
       expect(dueDateInput.value).toBe('2026-11-30');
 
-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
       // Error appears and details remains open
       const err = await screen.findByTestId('quick-create-error');
@@ -837,7 +837,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
       );
 
       fireEvent.change(screen.getByLabelText(/summary/i), { target: { value: 'Done task' } });
-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
       const postOverlay = screen.getByTestId('quick-create-post-dialog');
 
@@ -920,7 +920,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
       fireEvent.change(summaryInput, { target: { value: 'Task with desc' } });
       fireEvent.change(descInput, { target: { value: 'Detailed description' } });
 
-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
       expect(handleCreate).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -944,7 +944,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
       // Test fallback state mapping for in-review without states prop
       fireEvent.change(newSummaryInput, { target: { value: 'Review Task' } });
       fireEvent.change(screen.getByLabelText(/^state$/i), { target: { value: 'state-in-review' } });
-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
       expect(handleCreate).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -971,7 +971,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
       );
 
       fireEvent.change(screen.getByLabelText(/summary/i), { target: { value: 'No group item' } });
-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
       expect(handleCreate).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1082,7 +1082,7 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
       );
 
       fireEvent.change(screen.getByLabelText(/summary/i), { target: { value: 'Default values submit task' } });
-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
       expect(handleCreate).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1223,10 +1223,139 @@ describe('QuickCreateIssueModal (KB-P3-40, KANBA-173)', () => {
       const submitIdx = visited.indexOf('quick-create-submit-btn');
       const cancelIdx = visited.indexOf('Cancel');
       const closeIdx = visited.indexOf('quick-create-close-btn');
-      expect(submitIdx).toBeGreaterThan(-1);
-      expect(cancelIdx).toBe(submitIdx + 1);
-      expect(closeIdx).toBeGreaterThan(cancelIdx);
+      expect(cancelIdx).toBeGreaterThan(-1);
+      expect(submitIdx).toBe(cancelIdx + 1);
+      expect(closeIdx).toBeGreaterThan(submitIdx);
       expect(visited[visited.length - 1]).toBe('quick-create-summary');
+    });
+
+    it('renders KAN-936 unified heading, CTA, footer order [Cancel][Create Work Item], and 16x16 SVG close button', () => {
+      const onClose = vi.fn();
+      render(
+        <QuickCreateIssueModal
+          isOpen={true}
+          onClose={onClose}
+          onCreate={vi.fn()}
+          projectKey="KAN"
+        />,
+      );
+
+      expect(screen.getByRole('heading', { name: 'New Work Item in KAN' })).toBeDefined();
+      const closeBtn = screen.getByRole('button', { name: 'Close dialog' });
+      const svg = closeBtn.querySelector('svg');
+      expect(svg).not.toBeNull();
+      expect(svg?.getAttribute('width')).toBe('16');
+      expect(svg?.getAttribute('height')).toBe('16');
+      expect(closeBtn.className).not.toContain('filter-chip-remove');
+
+      const footerButtons = Array.from(
+        document.querySelectorAll('.quick-create-footer button'),
+      ).map((btn) => btn.textContent.trim());
+      expect(footerButtons).toEqual(['Cancel', 'Create Work Item']);
+
+      fireEvent.click(closeBtn);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('falls back through unstarted/first state and handles custom field select edge cases', () => {
+      const { rerender } = render(
+        <QuickCreateIssueModal
+          isOpen={true}
+          onClose={vi.fn()}
+          onCreate={vi.fn()}
+          projectKey="KAN"
+          states={[
+            { id: 's-backlog', name: 'Backlog', group: 'backlog' },
+            { id: 's-todo', name: 'Todo', group: 'unstarted' },
+          ]}
+          customFieldDefinitions={[
+            {
+              id: 'cf-1',
+              project_id: 'p-1',
+              slug: 'env',
+              name: 'Env',
+              field_kind: 'editable',
+              output_format: 'select',
+              output_format_metadata: { options: [{ value: 'prod', label: '' }] },
+              is_enabled: true,
+              is_required: false,
+              show_in_create_modal: true,
+              sort_order: 1,
+            } as unknown as import('../custom-fields/api').CustomFieldDefinition,
+            {
+              id: 'cf-2',
+              project_id: 'p-1',
+              slug: 'empty_sel',
+              name: 'Empty',
+              field_kind: 'editable',
+              output_format: 'select',
+              output_format_metadata: {},
+              is_enabled: true,
+              is_required: true,
+              show_in_create_modal: true,
+              sort_order: 2,
+            } as unknown as import('../custom-fields/api').CustomFieldDefinition,
+          ]}
+        />,
+      );
+      expect((document.getElementById('quick-create-state') as HTMLSelectElement).value).toBe('s-todo');
+      const envSelect = screen.getByTestId('quick-create-cf-env');
+      fireEvent.change(envSelect, { target: { value: 'prod' } });
+      fireEvent.change(envSelect, { target: { value: '' } });
+
+      rerender(
+        <QuickCreateIssueModal
+          isOpen={true}
+          onClose={vi.fn()}
+          onCreate={vi.fn()}
+          projectKey="KAN"
+          states={[{ id: 's-only', name: 'Only', group: 'started' }]}
+        />,
+      );
+      expect(screen.getByRole('heading', { name: 'New Work Item in KAN' })).toBeDefined();
+
+      // Fresh mount with single non-unstarted state and multi_select custom field without options
+      render(
+        <QuickCreateIssueModal
+          isOpen={true}
+          onClose={vi.fn()}
+          onCreate={vi.fn()}
+          projectKey="KAN2"
+          states={[{ id: 's-only', name: 'Only', group: 'started' }]}
+          defaultAdvancedOpen={true}
+          customFieldDefinitions={[
+            {
+              id: 'cf-3',
+              project_id: 'p-1',
+              slug: 'tags_empty',
+              name: 'Tags Empty',
+              field_kind: 'editable',
+              output_format: 'multi_select',
+              output_format_metadata: {},
+              is_enabled: true,
+              is_required: false,
+              show_in_create_modal: true,
+            } as unknown as import('../custom-fields/api').CustomFieldDefinition,
+            {
+              id: 'cf-4',
+              project_id: 'p-1',
+              slug: 'tags_filled',
+              name: 'Tags Filled',
+              field_kind: 'editable',
+              output_format: 'multi_select',
+              output_format_metadata: { options: [{ value: 'a', label: '' }, { value: 'b', label: 'B' }] },
+              default_value: ['a', 123],
+              is_enabled: true,
+              is_required: true,
+              show_in_create_modal: true,
+            } as unknown as import('../custom-fields/api').CustomFieldDefinition,
+          ]}
+        />,
+      );
+      expect(screen.getByRole('heading', { name: 'New Work Item in KAN2' })).toBeDefined();
+      const bCheckbox = screen.getByLabelText('B');
+      fireEvent.click(bCheckbox);
+      fireEvent.click(bCheckbox);
     });
   });
 });

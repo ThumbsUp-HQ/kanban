@@ -1030,5 +1030,25 @@
   border: 1px solid var(--callout-warning-border);
 }
 
+.kb-mcp-modal-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-sm, 6px);
+  flex-shrink: 0;
+}
+
+.kb-mcp-modal-close-btn:hover {
+  background-color: var(--bg-canvas);
+}
+
+.kb-mcp-modal-close-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 
 

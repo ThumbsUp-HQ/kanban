@@ -238,10 +238,10 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
       fireEvent.keyDown(window, { key: 'c' });
       await new Promise((r) => setTimeout(r, 60));
     });
-    expect(screen.getByRole('dialog', { name: /create work item in KAN/i })).toBeDefined();
+    expect(screen.getByRole('dialog', { name: /new work item in KAN/i })).toBeDefined();
 
     // Fill in summary, description, and module
-    const createDialog = screen.getByRole('dialog', { name: /create work item in KAN/i });
+    const createDialog = screen.getByRole('dialog', { name: /new work item in KAN/i });
     const summaryInput = within(createDialog).getByLabelText(/summary/i);
     fireEvent.change(summaryInput, { target: { value: 'Newly Created Task' } });
     const descInput = within(createDialog).getByLabelText(/description/i);
@@ -249,7 +249,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
     const modSelect = within(createDialog).getByLabelText(/module/i);
     fireEvent.change(modSelect, { target: { value: 'mod-1' } });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
       await Promise.resolve();
     });
 
@@ -786,14 +786,14 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
       // Click '+ New work item' button inside the board column footer
       const newColBtn = screen.getByTestId('new-item-01931234-5678-7000-8000-000000000001');
       fireEvent.click(newColBtn);
-      expect(screen.getByRole('dialog', { name: /create work item in KAN/i })).toBeDefined();
+      expect(screen.getByRole('dialog', { name: /new work item in KAN/i })).toBeDefined();
       fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
 
       // Dispatch kb:create-issue to open QuickCreateIssueModal
       act(() => {
         fireEvent(window, new CustomEvent('kb:create-issue'));
       });
-      expect(screen.getByRole('dialog', { name: /create work item in KAN/i })).toBeDefined();
+      expect(screen.getByRole('dialog', { name: /new work item in KAN/i })).toBeDefined();
       act(() => {
         fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
       });
@@ -886,7 +886,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
 
       const summaryInput = screen.getByLabelText(/summary/i);
       fireEvent.change(summaryInput, { target: { value: 'Persisted Live Issue' } });
-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
 
       await waitFor(() => {
         expect(screen.getAllByText('KAN-202').length).toBeGreaterThan(0);
@@ -1155,7 +1155,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
       const summaryInput = screen.getByLabelText(/summary/i);
       act(() => {
         fireEvent.change(summaryInput, { target: { value: 'New Persisted Key Issue' } });
-        fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+        fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
       });
 
       await waitFor(() => {
@@ -1513,7 +1513,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
         <IssuesWorkspaceRoute projectKey="KAN" initialLayout="list" initialIssues={FIXTURE_12_ISSUES} />
       );
       fireEvent.keyDown(window, { key: 'c' });
-      const createModal = await screen.findByRole('dialog', { name: /create work item/i }, { timeout: 5000 });
+      const createModal = await screen.findByRole('dialog', { name: /new work item/i }, { timeout: 5000 });
       expect(createModal).toBeDefined();
 
       unmount();
@@ -2807,7 +2807,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
       act(() => {
         fireEvent(window, new CustomEvent('kb:create-issue'));
       });
-      const createBtn = screen.getByRole('button', { name: /^create$/i });
+      const createBtn = screen.getByRole('button', { name: /^create work item$/i });
       act(() => {
         fireEvent.click(createBtn);
       });

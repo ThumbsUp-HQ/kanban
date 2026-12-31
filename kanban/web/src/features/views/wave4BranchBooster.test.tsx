@@ -308,7 +308,7 @@ describe('Wave 4 Branch Booster', () => {
         target: { value: 'Synchronous creation task' },
       });
 
-      fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Create Work Item' }));
 
       await waitFor(() => {
         expect(screen.getByText('KAN-SYNC-CREATED')).toBeDefined();
@@ -332,7 +332,7 @@ describe('Wave 4 Branch Booster', () => {
         target: { value: 'Failing async task' },
       });
 
-      fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Create Work Item' }));
 
       await waitFor(() => {
         expect(screen.getByText(/Network disconnected/i)).toBeDefined();

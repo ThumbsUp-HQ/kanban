@@ -581,7 +581,7 @@ describe('McpAccessStudio & McpConfigSnippetModal (KB-P4-16)', () => {
     // Open mint modal and close via close 'x' button
     fireEvent.click(screen.getByTestId('mint-key-button'));
     expect(screen.getByTestId('mint-label-input')).not.toBeNull();
-    const closeBtn = screen.getByText('x');
+    const closeBtn = screen.getByRole('button', { name: 'Close dialog' });
     fireEvent.click(closeBtn);
     expect(screen.queryByTestId('mint-label-input')).toBeNull();
 
