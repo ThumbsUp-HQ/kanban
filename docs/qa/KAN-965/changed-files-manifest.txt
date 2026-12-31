@@ -1,8 +1,9 @@
 f2c190c1e83c8a01f622484755c2840032023b933ac4bbbb040811bba1f8c572  docs/qa/KAN-965/api-specialist-review.md
-8684dcc4060c68bc18773c946fcdb17e1c7783eaec04dc70e7bced85a0f537e7  docs/qa/KAN-965/build-check.txt
+7755bd4e05ccce99dbaa18fc8e305987e640700ecdfcd27d5b48113f68687e96  docs/qa/KAN-965/build-check.txt
 aeaed3bd3fc370d4194c153de1b3c137f25981dc2281e748f764d5fccf65c1bc  docs/qa/KAN-965/git-diff.patch
-23b7c603531480bcbe42fba66b630459efc77bcc8b9ba92225dd3e259734c0fd  docs/qa/KAN-965/message-to-reality-checker.md
+810daf44d464f1e7b0f420f19fbddcdd089d473137a8683211b68249f57e1365  docs/qa/KAN-965/message-to-reality-checker.md
+5a9e364750e7ef6df1d4387f2ef1598370d4945b534631c976c5616303339269  docs/qa/KAN-965/primary-source-excerpts.md
 776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-965/ui-specialist-review.md
-f3ea5da57ec267e21ad5ac463ba536ab7de60dcbe602bf1e250b42f0eddda5ec  docs/qa/KAN-965/unit-test-results.txt
+43fc66bd0708ea0d531b9d6df9be6c449e63eb610ad6ccf7d9861de2c16720f1  docs/qa/KAN-965/unit-test-results.txt
 431d4b55e772075e510eadc4b5f09e7d95764759cc22fed4e888ea779d65b2b1  kanban/api/v1/reports.py
 6ff691a709f9d4a8261ecd72b7e8f80ea65c3414b900c105468b79ebf2ceffad  kanban/reports/sandbox.py
