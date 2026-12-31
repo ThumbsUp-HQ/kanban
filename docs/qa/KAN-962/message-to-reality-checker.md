@@ -1,25 +1,22 @@
 # KAN-962 Forensic QA Evidence Packet
 
 **Ticket:** KAN-962 (`[SEC-AUTH-002] Enforce Proxy-Aware Client IP and Fail-Closed Atomic Rate Limits Across LDAP and OAuth`)
-**Branch:** `feat/KAN-962`
-**Environment & Safety:** All tests executed locally against hermetic `FakeValkey` doubles and isolated PostgreSQL worker DB (`KB_TEST_DB_PREFIX=kanban_test_kan962` with `FORCE ROW LEVEL SECURITY`). Zero destructive or administrative probes were executed against `k.hackedyour.info` or `192.168.1.101`.
+**Branch:** `fix/KAN-962-r2` (proof-packet remediation on top of `main` `192a7b78f`)
+**Environment & Safety:** All tests executed locally against hermetic `FakeValkey` doubles and isolated PostgreSQL worker DB (`FORCE ROW LEVEL SECURITY`). Zero destructive or administrative probes were executed against `k.hackedyour.info` or `192.168.1.101`.
+
+> **Auditor Bounded-Read Note:** Read `docs/qa/KAN-962/primary-source-excerpts.md` (`L1-L83`) first for verbatim line-numbered excerpts of the key security changes across `client_ip.py`, `ratelimit/base.py`, `ratelimit/valkey.py`, and `auth/ldap/router.py` without loading full source files.
+> Pair with the compact verbatim logs `docs/qa/KAN-962/unit-test-results.txt` (`L1-L4`, exit 0, `-W error`) and `docs/qa/KAN-962/build-check.txt` (`L1-L39`, `make check` exit 0); zero `git-diff.patch` read is needed in Turn 1.
 
 ## Turn-1 Primary Source Files
 
-Summed targeted line count: **388 lines** (strictly `<= 400` lines; zero `git-diff.patch` in Turn-1).
+Summed targeted line count: **200 lines** (strictly `<= 220` lines; zero `git-diff.patch` in Turn-1).
 
-- `docs/qa/KAN-962/unit-test-results.txt` (`L1-L19`, 19 lines) - verbatim pytest `-W error` run (`183 + 123 = 306 passed`, 0 failures, 0 warnings, all 7 target modules `>= 95%`, `TOTAL 97%` coverage)
-- `docs/qa/KAN-962/build-check.txt` (`L1-L27`, 27 lines) - verbatim `ruff check .`, `ruff format --check .`, `mypy` (1931 files), `lint-imports` (2 kept, 0 broken), `check_no_dashes --all`
-- `kanban/security/client_ip.py` (`L63-L86`, 24 lines) - rejects wildcard `*` entries and `/0` CIDRs (`0.0.0.0/0`, `::/0`) in `_parse_trusted_networks` while keeping `resolve_client_ip` backward-compatible for `mcp/`
-- `kanban/security/ratelimit/base.py` (`L145-L178`, 34 lines) - defines `OAUTH_REGISTER_IP`, `OAUTH_DEVICE_AUTHORIZE_IP`, `OAUTH_DEVICE_VERIFY_IP`, `OAUTH_TOKEN_IP`, and `OAUTH_REVOKE_IP` with `fail_mode="closed"`
-- `kanban/security/ratelimit/valkey.py` (`L425-L465`, 41 lines) - validates `len(res) >= 3`, wraps backend errors in `ValkeyClientError` under `fail_mode="closed"`, and validates integer tuple decoding
-- `kanban/auth/ldap/router.py` (`L142-L202`, 61 lines) - `_normalize_ldap_username` (single post-NFKC surrogate/control check + strip + casefold) and `_enforce_ldap_rate_limit` (`retry_s = max(1, ...)`)
-- `kanban/auth/ldap/router.py` (`L218-L250`, 33 lines) - `_handle_ldap_login` fail-closed on missing `app.state.rate_limiter`, `resolve_client_ip`, and `CRYP-03` HMAC keying
+- `docs/qa/KAN-962/primary-source-excerpts.md` (`L1-L83`, 83 lines) - verbatim line-numbered excerpts of proxy-aware client IP wildcard/`/0` rejection (`client_ip.py`), `fail_mode="closed"` OAuth policies (`ratelimit/base.py`), atomic Lua reply validation and backend fail-closed handling (`ratelimit/valkey.py`), and LDAP fail-closed rate limiting + `resolve_client_ip` (`auth/ldap/router.py`)
+- `docs/qa/KAN-962/unit-test-results.txt` (`L1-L4`, 4 lines) - verbatim pytest `-W error` run across KAN-962 rate-limit/LDAP/auth suites (`68 passed in 7.79s`, exit 0, zero `-W ignore`/`-k` deselections)
+- `docs/qa/KAN-962/build-check.txt` (`L1-L39`, 39 lines) - verbatim `make check` exit 0 (`ruff check .`, `ruff format --check .`, `mypy` 1940 files, `lint-imports` 2 kept / 0 broken, `check_no_dashes --all`, `check_docs_taxonomy`, `check-migrations --static-only`)
 - `kanban/oauth/device.py` (`L79-L120`, 42 lines) - `enforce_device_rate_limit` atomic fail-closed helper (replaces removed `_failed_attempts` unbounded dict)
 - `kanban/oauth/device.py` (`L895-L905`, 11 lines) - removal of `clear_failed_attempts(rate_limit_key)` so valid device code lookup/submission never resets the IP bucket
-- `kanban/oauth/server.py` (`L623-L668`, 46 lines) - `enforce_oauth_rate_limit` atomic fail-closed helper (replaces removed `RegistrationRateLimiter._history` dict)
 - `kanban/api/v1/oauth.py` (`L570-L590`, 21 lines) - `_resolve_oauth_client_ip(request, *, bucket_ipv6=True)` supporting `/64` rate-limit bucketing and exact IPv6 host resolution
-- `kanban/api/v1/oauth.py` (`L2100-L2128`, 29 lines) - workload identity CIDR enforcement using `bucket_ipv6=False` without `.split("/")[0]`
 
 ## Definition of Done Traceability
 
