@@ -725,7 +725,13 @@
 }
 
 .timeline-bar--overdue {
-  background: var(--warn-fg, #dc2626);
+  background: #b91c1c;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .timeline-bar--overdue {
+  background: #991b1b;
+  color: #ffffff;
 }
 
 .timeline-bar--single-day {
@@ -740,9 +746,9 @@
 .timeline-bar--offscreen-left {
   width: auto;
   max-width: 132px;
-  opacity: 0.92;
+  opacity: 1;
   cursor: pointer;
-  border: 1px dashed rgba(255, 255, 255, 0.72);
+  border: 1px dashed rgba(255, 255, 255, 0.85);
   border-left-style: solid;
 }
 
@@ -818,7 +824,11 @@
 }
 
 .timeline-milestone--overdue {
-  background: var(--warn-fg, #dc2626);
+  background: #b91c1c;
+}
+
+[data-theme="dark"] .timeline-milestone--overdue {
+  background: #991b1b;
 }
 
 /* SVG Overlay for BLOCKS dependency arrows */

@@ -18,10 +18,10 @@ Specialist Reviews:
 | :--- | :--- | :--- |
 | `docs/qa/KAN-933/primary-source-excerpts.md` | `L1-L83` | Verbatim excerpts for offscreen-left marker, unified `daysCount` + CSSOM width sync, and CSS track parity/offscreen-left styles. |
 | `docs/qa/KAN-933/unit-test-results.txt` | `L1-L25` | Raw Vitest coverage output: `3 passed (3)`, `55 passed (55)`, `All files: 99.5% Stmts / 96.95% Branch / 98.64% Funcs / 100% Lines`; `TimelineView.tsx` `99.41% / 96.38% / 98.46% / 100%`; `timelineGeometry.ts` & `TimelineSvgOverlay.tsx` `100%`. |
-| `docs/qa/KAN-933/build-check.txt` | `L1-L33` | Exit-0 raw output: `typecheck` (0 errors), `lint` (`--max-warnings 0`), `build` (Vite `1.84s`), `check_no_dashes --all` (exit 0). |
+| `docs/qa/KAN-933/build-check.txt` | `L1-L37` | Exit-0 raw output: `typecheck`, `lint`, `build`, `check_no_dashes --all` each with literal `EXIT=0`. |
 | `kanban/web/src/features/timeline/TimelineView.test.tsx` | `L1390-L1450` | Round-2 unit tests for offscreen-left marker click/keyboard jump, overdue styling, and trailing single-day bar `daysCount` + width parity. |
 
-*(Turn-1 Primary Source Line Sum: `83 + 25 + 33 + 61 = 202` lines, strictly `<= 220` lines.)*
+*(Turn-1 Primary Source Line Sum: `83 + 25 + 37 + 61 = 206` lines, strictly `<= 220` lines.)*
 
 ## Additional Proof Artifacts
 

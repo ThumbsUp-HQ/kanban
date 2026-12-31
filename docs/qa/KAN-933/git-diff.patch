@@ -389,7 +389,7 @@ index 462088d87..183170f65 100644
                          onPointerDownResizeLeft={(e, iss) => { handlePointerDown(e, 'resize-start', iss); }
                          }
 diff --git a/kanban/web/src/features/timeline/calendarTimeline.css b/kanban/web/src/features/timeline/calendarTimeline.css
-index 759699622..8f8a9b40d 100644
+index 759699622..29edc4125 100644
 --- a/kanban/web/src/features/timeline/calendarTimeline.css
 +++ b/kanban/web/src/features/timeline/calendarTimeline.css
 @@ -569,6 +569,7 @@
@@ -434,7 +434,18 @@ index 759699622..8f8a9b40d 100644
  }
  
  .timeline-track-row:hover {
-@@ -723,7 +729,7 @@
+@@ -719,11 +725,17 @@
+ }
+ 
+ .timeline-bar--overdue {
+-  background: var(--warn-fg, #dc2626);
++  background: #b91c1c;
++  color: #ffffff;
++}
++
++[data-theme="dark"] .timeline-bar--overdue {
++  background: #991b1b;
++  color: #ffffff;
  }
  
  .timeline-bar--single-day {
@@ -443,19 +454,32 @@ index 759699622..8f8a9b40d 100644
  }
  
  .timeline-bar--clamped-left {
-@@ -731,6 +737,15 @@
+@@ -731,6 +743,15 @@
    border-bottom-left-radius: 0;
  }
  
 +.timeline-bar--offscreen-left {
 +  width: auto;
 +  max-width: 132px;
-+  opacity: 0.92;
++  opacity: 1;
 +  cursor: pointer;
-+  border: 1px dashed rgba(255, 255, 255, 0.72);
++  border: 1px dashed rgba(255, 255, 255, 0.85);
 +  border-left-style: solid;
 +}
 +
  .timeline-bar-clamped-indicator {
    font-family: var(--font-mono, monospace);
    font-weight: 700;
+@@ -803,7 +824,11 @@
+ }
+ 
+ .timeline-milestone--overdue {
+-  background: var(--warn-fg, #dc2626);
++  background: #b91c1c;
++}
++
++[data-theme="dark"] .timeline-milestone--overdue {
++  background: #991b1b;
+ }
+ 
+ /* SVG Overlay for BLOCKS dependency arrows */
