@@ -1891,7 +1891,7 @@ function ProjectModulesViewInner({
               </select>
             </div>
             <details className="kb-modules-advanced-fields">
-              <summary>Optional Dates & Description</summary>
+              <summary>+ Add dates &amp; description (optional)</summary>
               <div className="kb-form-row kb-modules-advanced-row">
                 <div className="kb-form-field">
                   <label htmlFor="new-module-start-input" className="kb-form-label">Start Date</label>

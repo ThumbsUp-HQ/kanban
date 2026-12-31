@@ -418,12 +418,12 @@
   background: var(--bg-secondary-hover, #e2e8f0);
 }
 
-.kb-btn-danger {
+.kb-settings-container .kb-btn-danger {
   background: var(--bg-danger, #dc2626);
   color: #ffffff;
 }
 
-.kb-btn-danger:hover:not(:disabled) {
+.kb-settings-container .kb-btn-danger:hover:not(:disabled) {
   background: var(--bg-danger-hover, #b91c1c);
 }
 
