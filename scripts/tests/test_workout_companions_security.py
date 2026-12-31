@@ -194,7 +194,8 @@ def test_testdb_scripts_and_compose_static_hardening() -> None:
     assert "--memory=" in up_src
     assert "--pids-limit=" in up_src
     assert "--cpus=" in up_src
-    assert "unix_socket_permissions=0700" in up_src
+    assert 'unix_socket_permissions=0${SOCK_MODE}' in up_src
+    assert "KB_TEST_PG_SOCK_MODE" in up_src
     assert "listen_addresses=" in up_src
     assert "GITHUB_ENV" in up_src
     assert "KB_TEST_PGHOST" in up_src
@@ -206,7 +207,7 @@ def test_testdb_scripts_and_compose_static_hardening() -> None:
     assert "mem_limit:" in compose_src
     assert "pids_limit:" in compose_src
     assert "cpus:" in compose_src
-    assert "unix_socket_permissions=0700" in compose_src
+    assert "unix_socket_permissions=${KB_TEST_PG_SOCK_MODE:-0700}" in compose_src
     assert "listen_addresses=" in compose_src
     assert "scram-sha-256" in compose_src
 
@@ -270,6 +271,30 @@ def test_testdb_up_rejects_symlink_and_loose_mode_socket_dir(tmp_path: Path) -> 
     res_loose = subprocess.run(["bash", str(TESTDB_UP)], env=env, capture_output=True, text=True)
     assert res_loose.returncode != 0
     assert "0700" in res_loose.stderr
+
+    # Ancestor/parent symlink escape must also be rejected before any mkdir/chmod.
+    parent_link = tmp_path / "parent-link"
+    parent_link.symlink_to(target)
+    nested_under_link = parent_link / "child-sock"
+    env["KB_TEST_PGSOCKET_DIR"] = str(nested_under_link)
+    res_parent = subprocess.run(["bash", str(TESTDB_UP)], env=env, capture_output=True, text=True)
+    assert res_parent.returncode != 0
+    assert "symlink" in res_parent.stderr.lower()
+    assert not (target / "child-sock").exists()
+
+    # testdb_down.sh must refuse to rm -rf a CFG_DIR behind an ancestor symlink.
+    sock_dir = tmp_path / "clean-sock"
+    sock_dir.mkdir(mode=0o700)
+    victim_dir = target / "victim-cfg"
+    victim_dir.mkdir(mode=0o700)
+    (victim_dir / "keep.txt").write_text("do-not-delete", encoding="utf-8")
+    (sock_dir / ".pg_cfg_dir").write_text(str(parent_link / "victim-cfg"), encoding="utf-8")
+    down_env = os.environ.copy()
+    down_env["CI_JOB_NAME"] = "sec-unit"
+    down_env["KB_TEST_PGSOCKET_DIR"] = str(sock_dir)
+    res_down = subprocess.run(["bash", str(TESTDB_DOWN)], env=down_env, capture_output=True, text=True)
+    assert res_down.returncode == 0
+    assert (victim_dir / "keep.txt").exists()
 
 
 def test_testdb_up_rejects_invalid_run_id() -> None:
@@ -737,6 +762,14 @@ def test_slice1_helpers_certs_redirect_and_auth(tmp_path: Path) -> None:
     assert s1_comp._is_valid_loopback_redirect_uri(userinfo_uri) is False
     assert s1_comp._is_valid_loopback_redirect_uri("http://127.0.0.1:8080/cb#frag") is False
     assert s1_comp._is_valid_loopback_redirect_uri("http://127.0.0.1:8080/cb\\x") is False
+    assert s1_comp._is_valid_loopback_redirect_uri("http://127.0.0.1:8080/cb\x00") is False
+    assert s1_comp._is_valid_loopback_redirect_uri("http://127.0.0.1:8080/cb\x1f") is False
+    assert s1_comp._is_valid_loopback_redirect_uri("http://127.0.0.1:8080/cb space") is False
+    assert s1_comp._is_valid_loopback_redirect_uri("http://127.0.0.1:8080/cb\x7f") is False
+    assert s1_comp._is_valid_loopback_redirect_uri("http://127.0.0.1@evil.com/cb") is False
+    assert s1_comp._is_valid_loopback_redirect_uri("http://127.0.0.1:/cb") is False
+    assert s1_comp._is_valid_loopback_redirect_uri("http://127.0.0.1:0/cb") is False
+    assert s1_comp._is_valid_loopback_redirect_uri("http://127.0.0.1:65536/cb") is False
     assert s1_comp._is_valid_loopback_redirect_uri("javascript://127.0.0.1/cb") is False
     assert s1_comp._is_valid_loopback_redirect_uri("", None) is False
     assert (

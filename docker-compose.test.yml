@@ -24,7 +24,7 @@ services:
         "-c", "max_connections=200",
         "-c", "listen_addresses=",
         "-c", "unix_socket_directories=/var/run/postgresql,/run/kb-pgsock",
-        "-c", "unix_socket_permissions=0700",
+        "-c", "unix_socket_permissions=${KB_TEST_PG_SOCK_MODE:-0700}",
         "-c", "hba_file=/run/kb-pg-cfg/pg_hba.conf",
         "-c", "ident_file=/run/kb-pg-cfg/pg_ident.conf",
       ]

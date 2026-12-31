@@ -95,18 +95,24 @@ def _is_valid_loopback_redirect_uri(
     allowed_redirect_uris: frozenset[str] | None = None,
 ) -> bool:
     """Validate OAuth redirect_uri against loopback allowlist (or exact allowlist)."""
-    if not redirect_uri or any(c in redirect_uri for c in ("\\", "\r", "\n", "\x00")):
+    if not redirect_uri or any(
+        c == "\\" or ord(c) <= 0x20 or ord(c) == 0x7F for c in redirect_uri
+    ):
         return False
     if allowed_redirect_uris is not None:
         return redirect_uri in allowed_redirect_uris
     try:
         parts = urllib.parse.urlsplit(redirect_uri)
-        _ = parts.port
+        port = parts.port
     except ValueError:
         return False
     if parts.scheme not in {"http", "https"}:
         return False
+    if "@" in parts.netloc or parts.netloc.endswith(":"):
+        return False
     if parts.username is not None or parts.password is not None:
+        return False
+    if port is not None and not (1 <= port <= 65535):
         return False
     if parts.fragment:
         return False

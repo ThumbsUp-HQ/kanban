@@ -2,7 +2,24 @@
 set -euo pipefail
 
 # Hardened hermetic test PostgreSQL teardown (KAN-982).
-# Removes the exact run-specific container/compose stack and private config dir.
+# Removes the exact run-specific container/compose stack and private config dir
+# after validating paths and walking all ancestor components for symlinks.
+
+validate_abs_no_symlinks() {
+  local path="$1"
+  [[ -n "${path}" ]] || return 1
+  [[ "${path}" =~ ^/[a-zA-Z0-9._/-]+$ ]] || return 1
+  [[ "${path}" != *"/../"* && "${path}" != */.. && "${path}" != *"/./"* && "${path}" != *"//"* ]] || return 1
+  local trimmed="${path#/}"
+  local prefix=""
+  local seg
+  local IFS='/'
+  for seg in ${trimmed}; do
+    prefix="${prefix}/${seg}"
+    [[ ! -L "${prefix}" ]] || return 1
+  done
+  return 0
+}
 
 JOB_NAME="${CI_JOB_NAME:-1}"
 if [[ ! "${JOB_NAME}" =~ ^[a-z0-9-]+$ ]]; then
@@ -35,11 +52,12 @@ if [[ -z "${SOCKET_DIR}" ]]; then
   fi
 fi
 
+UID_NOW="$(id -u)"
 CFG_DIR=""
 PG_NAME="kanban-pg-test-${JOB_NAME}${RUN_SUFFIX}"
-
 PG_MODE=""
-if [[ -d "${SOCKET_DIR}" && ! -L "${SOCKET_DIR}" ]]; then
+
+if validate_abs_no_symlinks "${SOCKET_DIR}" && [[ -d "${SOCKET_DIR}" ]]; then
   if [[ -f "${SOCKET_DIR}/.pg_mode" && ! -L "${SOCKET_DIR}/.pg_mode" ]]; then
     PG_MODE="$(cat "${SOCKET_DIR}/.pg_mode" 2>/dev/null || true)"
   fi
@@ -51,8 +69,9 @@ if [[ -d "${SOCKET_DIR}" && ! -L "${SOCKET_DIR}" ]]; then
   fi
   if [[ -f "${SOCKET_DIR}/.pg_cfg_dir" && ! -L "${SOCKET_DIR}/.pg_cfg_dir" ]]; then
     SAVED_CFG="$(cat "${SOCKET_DIR}/.pg_cfg_dir" 2>/dev/null || true)"
-    if [[ "${SAVED_CFG}" =~ ^/[a-zA-Z0-9._/-]+$ && "${SAVED_CFG}" != *"/../"* && "${SAVED_CFG}" != */.. && -d "${SAVED_CFG}" && ! -L "${SAVED_CFG}" ]]; then
-      if [[ "$(stat -c '%u' "${SAVED_CFG}" 2>/dev/null || echo -1)" == "$(id -u)" ]]; then
+    if validate_abs_no_symlinks "${SAVED_CFG}" && [[ -d "${SAVED_CFG}" ]]; then
+      CFG_OWNER="$(stat -c '%u' "${SAVED_CFG}" 2>/dev/null || echo -1)"
+      if [[ "${CFG_OWNER}" == "${UID_NOW}" ]] || [[ "${UID_NOW}" == "0" && "${CFG_OWNER}" == "999" ]]; then
         CFG_DIR="${SAVED_CFG}"
       fi
     fi
@@ -69,8 +88,10 @@ if [[ -z "${CI_JOB_NAME:-}" && -z "${KB_TEST_RUN_ID:-}" ]] || [[ -n "${COMPOSE_P
   docker compose -f docker-compose.test.yml down 2>/dev/null || true
 fi
 
-if [[ -n "${CFG_DIR}" ]]; then
+if [[ -n "${CFG_DIR}" ]] && validate_abs_no_symlinks "${CFG_DIR}"; then
   rm -rf "${CFG_DIR}" 2>/dev/null || true
 fi
-rm -f "${SOCKET_DIR}/.pg_cfg_dir" "${SOCKET_DIR}/.pg_container_name" "${SOCKET_DIR}/.pg_mode" 2>/dev/null || true
+if validate_abs_no_symlinks "${SOCKET_DIR}"; then
+  rm -f "${SOCKET_DIR}/.pg_cfg_dir" "${SOCKET_DIR}/.pg_container_name" "${SOCKET_DIR}/.pg_mode" 2>/dev/null || true
+fi
 rm -rf .kb-pgsock .kb-pgcfg-kanban-pg-test-* 2>/dev/null || true
