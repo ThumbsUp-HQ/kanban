@@ -131,12 +131,37 @@ export function TransitionRuleCard({
             {fromLabel.includes('Review') ? '🟣 ' : '⚪ '}
             {fromLabel}
           </span>
-          <div className="transition-arrow-connector">
-            <span>========(</span>
-            <span className="active-hooks-badge" data-testid="active-hooks-count">
+          <div
+            className="transition-arrow-connector"
+            role="group"
+            aria-label={`Transition from ${fromLabel} to ${toLabel} with ${String(activeCount)} active hook${activeCount === 1 ? '' : 's'}`}
+          >
+            <span className="transition-arrow-line" aria-hidden="true" />
+            <span
+              className="active-hooks-badge"
+              data-testid="active-hooks-count"
+              aria-label={`${String(activeCount)} active hook${activeCount === 1 ? '' : 's'}`}
+            >
               {activeCount} Active Hook{activeCount === 1 ? '' : 's'}
             </span>
-            <span>)========&gt;</span>
+            <span className="transition-arrow-line" aria-hidden="true" />
+            <svg
+              className="transition-arrow-chevron"
+              width="12"
+              height="12"
+              viewBox="0 0 12 12"
+              fill="none"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path
+                d="M4 2L8 6L4 10"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
           </div>
           <span className="workflow-state-badge workflow-state-badge-to">
             {toLabel.includes('Done') ? '🟢 ' : '⚪ '}

@@ -307,6 +307,15 @@ describe('LinkAuditorStudio', () => {
       expect(screen.getByTestId('inspect-drawer')).toBeDefined();
       expect(screen.getByText('Audit ID:')).toBeDefined();
       expect(screen.getByText('aud-1')).toBeDefined();
+      expect(screen.getByTestId('inspect-reason-label').textContent).toBe(
+        'Dangling Target',
+      );
+      expect(screen.getByTestId('inspect-reason-code').textContent).toBe(
+        'DANGLING_TARGET',
+      );
+      expect(
+        screen.getByTestId('inspect-reason-code').classList.contains('reason-code-chip'),
+      ).toBe(true);
       expect(screen.getByText('Source Object Snapshot')).toBeDefined();
       expect(screen.getByText('Target Object Snapshot')).toBeDefined();
     });

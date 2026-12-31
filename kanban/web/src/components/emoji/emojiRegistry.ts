@@ -39,7 +39,7 @@ export const EMOJI_REGISTRY: Readonly<Record<EmojiKey, EmojiEntry>> = Object.fre
     domain: 'Access Transparency (#1)',
     ariaLabel: 'Access and sharing',
     defaultHint:
-      'Scope summary (Project: Platform Core) + counts of Users, Groups, 🤖 Agents, and 🔒 Deny rules; click opens full Access Inspector.',
+      'Scope summary for the current project + counts of Users, Groups, 🤖 Agents, and 🔒 Deny rules; click opens full Access Inspector.',
   }),
   restricted: Object.freeze({
     glyph: '🔒',
@@ -84,7 +84,7 @@ export const EMOJI_REGISTRY: Readonly<Record<EmojiKey, EmojiEntry>> = Object.fre
       'Displays project-customizable priority name, SLA target window, and sort weight (P to change).',
   }),
   priorityLow: Object.freeze({
-    glyph: '🔽',
+    glyph: '💤',
     domain: 'Priority (Low)',
     ariaLabel: 'Priority: Low',
     defaultHint:
@@ -102,7 +102,7 @@ export const EMOJI_REGISTRY: Readonly<Record<EmojiKey, EmojiEntry>> = Object.fre
     domain: 'Transition Gate Pending',
     ariaLabel: 'Agent gate pending',
     defaultHint:
-      'Live elapsed timer, active workflow hook name, harness (codex -p / gemini), and read-only repo mount status.',
+      'Live elapsed timer, active workflow hook name, harness (codex exec -s read-only - / gemini), and read-only repo mount status.',
   }),
   gateVetoed: Object.freeze({
     glyph: '🛑🤖',
@@ -136,7 +136,7 @@ export const EMOJI_REGISTRY: Readonly<Record<EmojiKey, EmojiEntry>> = Object.fre
     domain: 'Sparkle Cursor Completion',
     ariaLabel: 'Sparkle cursor completion',
     defaultHint:
-      'Active FIM provider/model, RLS context scope (Project KAN), and shortcut hint (Right-Click or Tab to accept).',
+      'Active FIM provider/model, active project RLS context scope, and shortcut hint (Right-Click or Tab to accept).',
   }),
   sanitized: Object.freeze({
     glyph: '🧼',
@@ -156,7 +156,7 @@ export const EMOJI_REGISTRY: Readonly<Record<EmojiKey, EmojiEntry>> = Object.fre
     domain: 'Sticky -> Doc Promotion',
     ariaLabel: 'Sticky to doc promotion',
     defaultHint:
-      'Explains why the Sticky exceeded complexity heuristics (740 chars, 2 headings) + 1-click Promote to Doc action.',
+      'Explains why the Sticky exceeded complexity heuristics (length and heading thresholds) + 1-click Promote to Doc action.',
   }),
   brokenLink: Object.freeze({
     glyph: '🕸️⚠️',
@@ -186,7 +186,7 @@ export const EXTENDED_EMOJI_REGISTRY: Readonly<Record<string, EmojiEntry>> = Obj
     glyph: '🌐',
     domain: 'External Media Shield',
     ariaLabel: 'Proxied external image',
-    defaultHint: 'Proxied anonymously via Kanban Media Shield',
+    defaultHint: 'Proxied anonymously via 👍kanban Media Shield',
   }),
   agentSafeNumbering: Object.freeze({
     glyph: '🔢',
@@ -200,7 +200,7 @@ export const EXTENDED_EMOJI_REGISTRY: Readonly<Record<string, EmojiEntry>> = Obj
     domain: 'Compositional Security Lemma',
     ariaLabel: 'Security lemma proof receipt',
     defaultHint:
-      'Displays discharged QF_BV security lemmas, theorem verdict, delegation depth, and cryptographic spec-tree SHA-256 digest.',
+      'Displays discharged formal bit-vector proofs (QF_BV security lemmas), theorem verdict, delegation depth, and cryptographic spec-tree SHA-256 digest.',
   }),
 });
 

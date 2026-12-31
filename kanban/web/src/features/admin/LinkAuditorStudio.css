@@ -595,6 +595,22 @@
   border-radius: 4px;
 }
 
+.inspect-reason-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.reason-code-chip {
+  font-family: var(--font-mono, monospace);
+  font-size: var(--type-code-chip, 0.75rem);
+  color: var(--fg-muted, #8b949e);
+  background-color: transparent;
+  padding: 0;
+  line-height: 1.2;
+}
+
 .inspect-box {
   background-color: var(--bg-surface-raised, #0d1117);
   border: 1px solid var(--border-subtle, #30363d);

@@ -1,0 +1,38 @@
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan944-4096cb8e/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/components/emoji/emojiRegistry.test.ts (9 tests) 54ms
+ ✓ src/features/workflows/TransitionRuleCardEdge.test.tsx (4 tests) 1725ms
+   ✓ TransitionRuleCard Edge Reordering Branches (4)
+     ✓ covers add hook, dry-run, toggle, detach, empty hooks, and Review/Done/any-state labels (KAN-944) 1092ms
+ ✓ src/features/admin/LinkAuditorStudio.test.tsx (25 tests) 7790ms
+   ✓ LinkAuditorStudio (25)
+     ✓ renders studio and loads flagged link audits for authorized admin 440ms
+     ✓ handles inspect drawer view with JSON snapshots 1095ms
+     ✓ executes audited purge with validation and reason enforcement 322ms
+     ✓ handles bulk selection and purge 771ms
+     ✓ covers interactive drawer and modal backdrops, drawer purge, and alert dismissals 1782ms
+     ✓ covers purge mutation error handling and csrf bootstrap branches 331ms
+     ✓ silently ignores Aal2StepUpCancelledError during purge with zero role="alert" banners (KAN-404) 311ms
+     ✓ KAN-526: Link Auditor Integrity Metrics FieldHelpHint and Popover Guidance (6)
+       ✓ preserves metric card filtering and purge workflow non-regressions with FieldHelpHint active 318ms
+
+ Test Files  3 passed (3)
+      Tests  38 passed (38)
+   Start at  12:30:16
+   Duration  16.64s (tests 42%, environment 31%, import 16%, transform 8%, worker 2%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   99.41 |    97.05 |     100 |   99.38 |                   
+ components/emoji  |     100 |      100 |     100 |     100 |                   
+  emojiRegistry.ts |     100 |      100 |     100 |     100 |                   
+ features/admin    |   99.12 |    96.11 |     100 |   99.11 |                   
+  ...torStudio.tsx |   99.12 |    96.11 |     100 |   99.11 | 239               
+ ...ures/workflows |     100 |      100 |     100 |     100 |                   
+  ...nRuleCard.tsx |     100 |      100 |     100 |     100 |                   
+-------------------|---------|----------|---------|---------|-------------------
+EXIT=0
