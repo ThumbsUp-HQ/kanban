@@ -473,9 +473,14 @@ describe('StandaloneStatusPanel', () => {
       fireEvent.click(warnPill);
     });
 
-    // Panel dialog must now be visible in DOM
+    // Panel dialog must now be visible in DOM with initial focus on the title, not external doc link (KAN-945)
     const dialog = screen.getByRole('dialog', { name: 'Standalone deployment status' });
     expect(dialog).toBeDefined();
+    expect(dialog.getAttribute('tabindex')).toBe('-1');
+    const titleEl = screen.getByRole('heading', { name: 'System Storage, Backups & Deployment' });
+    expect(titleEl.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(titleEl);
+    expect(document.activeElement).not.toBe(screen.getByTestId('standalone-doc-link'));
 
     // Close button should be present
     const closeBtn = screen.getByRole('button', { name: 'Close' });

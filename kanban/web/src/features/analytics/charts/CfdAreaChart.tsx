@@ -216,16 +216,16 @@ export function CfdAreaChart({
       </div>
 
       <div className="kb-percentile-badges" data-testid="cfd-legend">
-        <span className="kb-badge kb-cfd-badge-completed" data-testid="cfd-legend-completed">
+        <span className="kb-state-legend-pill kb-state-legend-pill--completed" data-testid="cfd-legend-completed">
           <span className="kb-cfd-legend-dot kb-cfd-dot-completed" aria-hidden="true" /> Completed: {latest.completed}
         </span>
-        <span className="kb-badge kb-cfd-badge-started" data-testid="cfd-legend-started">
+        <span className="kb-state-legend-pill kb-state-legend-pill--started" data-testid="cfd-legend-started">
           <span className="kb-cfd-legend-dot kb-cfd-dot-started" aria-hidden="true" /> In Progress (Started): {latest.started}
         </span>
-        <span className="kb-badge kb-cfd-badge-unstarted" data-testid="cfd-legend-unstarted">
+        <span className="kb-state-legend-pill kb-state-legend-pill--unstarted" data-testid="cfd-legend-unstarted">
           <span className="kb-cfd-legend-dot kb-cfd-dot-unstarted" aria-hidden="true" /> Unstarted: {latest.unstarted}
         </span>
-        <span className="kb-badge kb-cfd-badge-backlog" data-testid="cfd-legend-backlog">
+        <span className="kb-state-legend-pill kb-state-legend-pill--backlog" data-testid="cfd-legend-backlog">
           <span className="kb-cfd-legend-dot kb-cfd-dot-backlog" aria-hidden="true" /> Backlog: {latest.backlog}
         </span>
       </div>

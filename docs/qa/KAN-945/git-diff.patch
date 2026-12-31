@@ -1,0 +1,222 @@
+diff --git a/kanban/web/src/api/realtime.test.ts b/kanban/web/src/api/realtime.test.ts
+index 04d5d92b8..670e65cda 100644
+--- a/kanban/web/src/api/realtime.test.ts
++++ b/kanban/web/src/api/realtime.test.ts
+@@ -325,10 +325,20 @@ describe('RealtimeClient', () => {
+     client.onEvent((ev) => received.push(ev));
+     client.subscribe('x', (ev) => subEvents.push(ev));
+ 
+-    ws().push({ type: 'ping' });
+-    ws().push({ type: 'subscribe_ack', req_id: 'c1', channels: [] });
+-    ws().push({ type: 'subscribe_error', req_id: 'c1', channel: 'x', code: 'NOT_FOUND' });
+-    ws().push({ type: 'server.draining', retry_ms: 1000 });
++    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
++    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
++    try {
++      ws().push({ type: 'ping' });
++      ws().push({ type: 'subscribe_ack', req_id: 'c1', channels: [] });
++      ws().push({ type: 'subscribe_error', req_id: 'c1', channel: 'x', code: 'NOT_FOUND' });
++      ws().push({ type: 'server.draining', retry_ms: 1000 });
++
++      expect(warnSpy).not.toHaveBeenCalled();
++      expect(errorSpy).not.toHaveBeenCalled();
++    } finally {
++      warnSpy.mockRestore();
++      errorSpy.mockRestore();
++    }
+ 
+     expect(ws().frames()).toEqual([
+       { op: 'subscribe', req_id: 'c1', channels: ['x'] },
+diff --git a/kanban/web/src/api/realtime.ts b/kanban/web/src/api/realtime.ts
+index af8d87a2a..31d0be174 100644
+--- a/kanban/web/src/api/realtime.ts
++++ b/kanban/web/src/api/realtime.ts
+@@ -814,11 +814,13 @@ export class RealtimeClient {
+         const reqId = typeof obj.req_id === 'string' ? obj.req_id : '';
+         const safeCode = sanitizeLogField(code);
+         const safeChannel = sanitizeLogField(channel);
+-        console.warn(
+-          '[RealtimeClient] Subscription error (%s) for channel %s',
+-          safeCode,
+-          safeChannel || '(unknown)',
+-        );
++        if (code !== 'NOT_FOUND') {
++          console.warn(
++            '[RealtimeClient] Subscription error (%s) for channel %s',
++            safeCode,
++            safeChannel || '(unknown)',
++          );
++        }
+         this.setDiagnostic(
+           `Realtime subscription failed (${safeCode}): ${safeChannel || 'unknown channel'}`,
+         );
+diff --git a/kanban/web/src/features/analytics/FlowAnalyticsPage.css b/kanban/web/src/features/analytics/FlowAnalyticsPage.css
+index be4294279..32723eb2c 100644
+--- a/kanban/web/src/features/analytics/FlowAnalyticsPage.css
++++ b/kanban/web/src/features/analytics/FlowAnalyticsPage.css
+@@ -249,7 +249,17 @@
+   border: 1px solid var(--border-success, rgba(16, 185, 129, 0.3));
+ }
+ 
+-/* CFD Legend Swatches (KAN-953: match opaque SVG path fills identically) */
++/* Semantic CFD State Legend Pills (KAN-945: backed by --state-*-{fg,bg,border} tokens) */
++.kb-state-legend-pill {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  padding: 6px 12px;
++  border-radius: 6px;
++  font-size: 0.8125rem;
++  font-weight: 600;
++}
++
+ .kb-cfd-legend-dot {
+   display: inline-block;
+   width: 10px;
+@@ -258,40 +268,40 @@
+   flex-shrink: 0;
+ }
+ 
+-.kb-cfd-badge-completed {
+-  background: var(--bg-surface, #ffffff);
+-  color: var(--fg-primary, #111827);
+-  border: 1px solid var(--border-subtle, #e5e7eb);
++.kb-state-legend-pill--completed {
++  background: var(--state-completed-bg);
++  color: var(--state-completed-fg);
++  border: 1px solid var(--state-completed-border);
+ }
+ 
+ .kb-cfd-dot-completed {
+   background: var(--state-completed-fg, #10b981);
+ }
+ 
+-.kb-cfd-badge-started {
+-  background: var(--bg-surface, #ffffff);
+-  color: var(--fg-primary, #111827);
+-  border: 1px solid var(--border-subtle, #e5e7eb);
++.kb-state-legend-pill--started {
++  background: var(--state-started-bg);
++  color: var(--state-started-fg);
++  border: 1px solid var(--state-started-border);
+ }
+ 
+ .kb-cfd-dot-started {
+   background: var(--state-started-fg, #f59e0b);
+ }
+ 
+-.kb-cfd-badge-unstarted {
+-  background: var(--bg-surface, #ffffff);
+-  color: var(--fg-primary, #111827);
+-  border: 1px solid var(--border-subtle, #e5e7eb);
++.kb-state-legend-pill--unstarted {
++  background: var(--state-unstarted-bg);
++  color: var(--state-unstarted-fg);
++  border: 1px solid var(--state-unstarted-border);
+ }
+ 
+ .kb-cfd-dot-unstarted {
+   background: var(--state-unstarted-fg, #60a5fa);
+ }
+ 
+-.kb-cfd-badge-backlog {
+-  background: var(--bg-surface, #ffffff);
+-  color: var(--fg-primary, #111827);
+-  border: 1px solid var(--border-subtle, #e5e7eb);
++.kb-state-legend-pill--backlog {
++  background: var(--state-backlog-bg);
++  color: var(--state-backlog-fg);
++  border: 1px solid var(--state-backlog-border);
+ }
+ 
+ .kb-cfd-dot-backlog {
+diff --git a/kanban/web/src/features/analytics/charts/CfdAreaChart.tsx b/kanban/web/src/features/analytics/charts/CfdAreaChart.tsx
+index b98cb6d56..51f021580 100644
+--- a/kanban/web/src/features/analytics/charts/CfdAreaChart.tsx
++++ b/kanban/web/src/features/analytics/charts/CfdAreaChart.tsx
+@@ -216,16 +216,16 @@ export function CfdAreaChart({
+       </div>
+ 
+       <div className="kb-percentile-badges" data-testid="cfd-legend">
+-        <span className="kb-badge kb-cfd-badge-completed" data-testid="cfd-legend-completed">
++        <span className="kb-state-legend-pill kb-state-legend-pill--completed" data-testid="cfd-legend-completed">
+           <span className="kb-cfd-legend-dot kb-cfd-dot-completed" aria-hidden="true" /> Completed: {latest.completed}
+         </span>
+-        <span className="kb-badge kb-cfd-badge-started" data-testid="cfd-legend-started">
++        <span className="kb-state-legend-pill kb-state-legend-pill--started" data-testid="cfd-legend-started">
+           <span className="kb-cfd-legend-dot kb-cfd-dot-started" aria-hidden="true" /> In Progress (Started): {latest.started}
+         </span>
+-        <span className="kb-badge kb-cfd-badge-unstarted" data-testid="cfd-legend-unstarted">
++        <span className="kb-state-legend-pill kb-state-legend-pill--unstarted" data-testid="cfd-legend-unstarted">
+           <span className="kb-cfd-legend-dot kb-cfd-dot-unstarted" aria-hidden="true" /> Unstarted: {latest.unstarted}
+         </span>
+-        <span className="kb-badge kb-cfd-badge-backlog" data-testid="cfd-legend-backlog">
++        <span className="kb-state-legend-pill kb-state-legend-pill--backlog" data-testid="cfd-legend-backlog">
+           <span className="kb-cfd-legend-dot kb-cfd-dot-backlog" aria-hidden="true" /> Backlog: {latest.backlog}
+         </span>
+       </div>
+diff --git a/kanban/web/src/features/standalone/StandaloneStatusPanel.tsx b/kanban/web/src/features/standalone/StandaloneStatusPanel.tsx
+index 3f284c678..228365ace 100644
+--- a/kanban/web/src/features/standalone/StandaloneStatusPanel.tsx
++++ b/kanban/web/src/features/standalone/StandaloneStatusPanel.tsx
+@@ -155,6 +155,7 @@ export function StandaloneStatusPanel({
+   const [restoreSuccess, setRestoreSuccess] = useState<string | null>(null);
+ 
+   const dialogRef = useRef<HTMLDivElement | null>(null);
++  const titleRef = useRef<HTMLHeadingElement | null>(null);
+   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+   const scheduleSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+   const triggerRef = useRef<HTMLElement | null>(
+@@ -200,10 +201,8 @@ export function StandaloneStatusPanel({
+     /* v8 ignore next */
+     if (!dialogEl) return;
+ 
+-    const firstFocusable = dialogEl.querySelector<HTMLElement>(
+-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+-    );
+-    firstFocusable?.focus();
++    const initialFocusTarget = titleRef.current ?? dialogEl;
++    initialFocusTarget.focus();
+ 
+     const handleKeyDown = (e: KeyboardEvent): void => {
+       if (e.key === 'Escape') {
+@@ -544,11 +543,18 @@ export function StandaloneStatusPanel({
+         role="dialog"
+         aria-modal="true"
+         aria-label="Standalone deployment status"
++        tabIndex={-1}
+         className="standalone-panel"
+       >
+         {/* Header */}
+         <div className="standalone-panel__header">
+-          <h2 className="standalone-panel__title">System Storage, Backups & Deployment</h2>
++          <h2
++            ref={titleRef}
++            tabIndex={-1}
++            className="standalone-panel__title"
++          >
++            System Storage, Backups & Deployment
++          </h2>
+           <div className="standalone-panel__header-actions">
+             <StudioDocLink
+               href="/docs/production-promotion-and-backup-runbook#visual-backup-promotion-studio-adminstandalone"
+diff --git a/kanban/web/src/features/standalone/__tests__/StandaloneStatusPanel.test.tsx b/kanban/web/src/features/standalone/__tests__/StandaloneStatusPanel.test.tsx
+index 2eaac3c1d..6cad4b703 100644
+--- a/kanban/web/src/features/standalone/__tests__/StandaloneStatusPanel.test.tsx
++++ b/kanban/web/src/features/standalone/__tests__/StandaloneStatusPanel.test.tsx
+@@ -473,9 +473,14 @@ describe('StandaloneStatusPanel', () => {
+       fireEvent.click(warnPill);
+     });
+ 
+-    // Panel dialog must now be visible in DOM
++    // Panel dialog must now be visible in DOM with initial focus on the title, not external doc link (KAN-945)
+     const dialog = screen.getByRole('dialog', { name: 'Standalone deployment status' });
+     expect(dialog).toBeDefined();
++    expect(dialog.getAttribute('tabindex')).toBe('-1');
++    const titleEl = screen.getByRole('heading', { name: 'System Storage, Backups & Deployment' });
++    expect(titleEl.getAttribute('tabindex')).toBe('-1');
++    expect(document.activeElement).toBe(titleEl);
++    expect(document.activeElement).not.toBe(screen.getByTestId('standalone-doc-link'));
+ 
+     // Close button should be present
+     const closeBtn = screen.getByRole('button', { name: 'Close' });

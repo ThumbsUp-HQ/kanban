@@ -814,11 +814,13 @@ export class RealtimeClient {
         const reqId = typeof obj.req_id === 'string' ? obj.req_id : '';
         const safeCode = sanitizeLogField(code);
         const safeChannel = sanitizeLogField(channel);
-        console.warn(
-          '[RealtimeClient] Subscription error (%s) for channel %s',
-          safeCode,
-          safeChannel || '(unknown)',
-        );
+        if (code !== 'NOT_FOUND') {
+          console.warn(
+            '[RealtimeClient] Subscription error (%s) for channel %s',
+            safeCode,
+            safeChannel || '(unknown)',
+          );
+        }
         this.setDiagnostic(
           `Realtime subscription failed (${safeCode}): ${safeChannel || 'unknown channel'}`,
         );

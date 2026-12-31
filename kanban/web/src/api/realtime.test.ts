@@ -325,10 +325,20 @@ describe('RealtimeClient', () => {
     client.onEvent((ev) => received.push(ev));
     client.subscribe('x', (ev) => subEvents.push(ev));
 
-    ws().push({ type: 'ping' });
-    ws().push({ type: 'subscribe_ack', req_id: 'c1', channels: [] });
-    ws().push({ type: 'subscribe_error', req_id: 'c1', channel: 'x', code: 'NOT_FOUND' });
-    ws().push({ type: 'server.draining', retry_ms: 1000 });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      ws().push({ type: 'ping' });
+      ws().push({ type: 'subscribe_ack', req_id: 'c1', channels: [] });
+      ws().push({ type: 'subscribe_error', req_id: 'c1', channel: 'x', code: 'NOT_FOUND' });
+      ws().push({ type: 'server.draining', retry_ms: 1000 });
+
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
 
     expect(ws().frames()).toEqual([
       { op: 'subscribe', req_id: 'c1', channels: ['x'] },
