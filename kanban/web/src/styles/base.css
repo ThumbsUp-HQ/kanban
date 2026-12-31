@@ -91,7 +91,8 @@ h3 {
 }
 
 .visually-hidden,
-.sr-only {
+.sr-only,
+.kb-visually-hidden {
   position: absolute;
   width: 1px;
   height: 1px;

@@ -60,6 +60,7 @@
   --board-mobile-col-w: min(88%, 360px);
   --board-mobile-card-pad: 14px;
   --docs-header-h: 5rem;
+  --save-bar-h: 72px;
 
   /* Canonical Typography Hierarchy (KAN-596) */
   --type-page-title: 1.5rem;
