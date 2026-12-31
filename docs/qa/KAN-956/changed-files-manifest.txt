@@ -9,6 +9,7 @@ bdacb38e8657f1c6269d5e7251e72bb563e60f5b5102932cf0cd4ad65fea82ff  docs/qa/KAN-95
 018531400e5447f17ce48f2b21d8ff0f30ff374460426f90c8fb3bb1440dac95  docs/qa/KAN-956/screenshots/stickies-empty-1440x900-light.png
 f5d18e5f60b909859c24852a212ecc3e38e1c8b3b1820c617dccec848fbcdc8a  docs/qa/KAN-956/screenshots/your-work-1440x900-dark.png
 8ce9f10af51b74f5d5c0777535e05b6e74941d79886430c54a25cca419290e84  docs/qa/KAN-956/screenshots/your-work-1440x900-light.png
+ceb23568aee5392842efa2ddc54d11ac406dd8eff2f6c77f7b9b7accb6684e87  docs/qa/KAN-956/ui-specialist-review.md
 88d09e96c1a65b6dd3a919eb9c8f151b62f66c67da12c95aab38756d466baee6  docs/qa/KAN-956/unit-test-results.txt
 1d8574057addbaf54c54f1bfdb267a38d667f013e027e4eb9a7e9fd789b74e5b  kanban/web/src/features/about/AboutPage.css
 88e667adef487420d73545eee8ce56b623e2cf782c0c9fbfbd03872b5540eb37  kanban/web/src/features/about/__tests__/AboutPage.test.tsx
