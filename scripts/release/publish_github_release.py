@@ -827,9 +827,7 @@ class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
             or parsed.port is not None
             or new_host not in ALLOWED_REDIRECT_HOSTS
         ):
-            err_msg = (
-                f"Refusing HTTP redirect to untrusted target {parsed.scheme}://{new_host!r}."
-            )
+            err_msg = f"Refusing HTTP redirect to untrusted target {parsed.scheme}://{new_host!r}."
             raise ReleasePublishError(err_msg)
         orig_host = (urllib.parse.urlsplit(req.full_url).hostname or "").lower()
         new_headers = dict(req.header_items())
