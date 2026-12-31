@@ -6,6 +6,7 @@ bc1ccdcc9f6f437ec68554cf223c2723f36fffda4893997c6a7d404125f254be  docs/qa/KAN-95
 300b42711a104b90f740209c65ebe3960772f2fda3b0094aed78af87dd3ce82f  docs/qa/KAN-953/screenshots/cfd-desktop-dark.png
 3b66f0ea610a51409e53ec05ee222cedf43ac73944a213ec4393fe2a2c2a72cf  docs/qa/KAN-953/screenshots/cfd-desktop-light.png
 bce907bf95320c6ae9511fb5f8587060cf47996c015e614e24468c21c73c5692  docs/qa/KAN-953/screenshots/cfd-tablet-light.png
+47f76b606f4b4379cc71506bfc283c6a8fa469becfbce619a635b4119d266104  docs/qa/KAN-953/ui-specialist-review.md
 da6524ceee7c139e86bc9ca6e4b3d9979859167f9169307c24013927a0484bc8  docs/qa/KAN-953/unit-test-results.txt
 f1f52bf5ad3baef8573d4037b7bec7e502f8b2f37b53abe590f05e7c12d52a99  kanban/web/src/features/analytics/FlowAnalyticsPage.css
 07baff9131e476d06db1021af2ae3481b76862a27da2ea0a2ce0f416155ad7c8  kanban/web/src/features/analytics/__tests__/FlowAnalyticsPage.test.tsx
