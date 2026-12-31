@@ -1,0 +1,12 @@
+71a4be4630477b32d6d9750df4a0f87eb41a5a7a9a75b432cb0d8ae8c4b32ce9  docs/qa/KAN-953/api-specialist-review.md
+0d6b2c61480e3ca9973fcc5020895b8269a7aa3a0444983c9d0888eda3b05ffb  docs/qa/KAN-953/build-check.txt
+95692f27c1677bada1cb68f2126dfdab7c123903ae2740e73f68114c0e42f98d  docs/qa/KAN-953/git-diff.patch
+7b2d396e66c523d35a7514a1d4e09652c3267fec5bc4850664306ca7ea582c90  docs/qa/KAN-953/message-to-reality-checker.md
+bc1ccdcc9f6f437ec68554cf223c2723f36fffda4893997c6a7d404125f254be  docs/qa/KAN-953/primary-source-excerpts.md
+300b42711a104b90f740209c65ebe3960772f2fda3b0094aed78af87dd3ce82f  docs/qa/KAN-953/screenshots/cfd-desktop-dark.png
+3b66f0ea610a51409e53ec05ee222cedf43ac73944a213ec4393fe2a2c2a72cf  docs/qa/KAN-953/screenshots/cfd-desktop-light.png
+bce907bf95320c6ae9511fb5f8587060cf47996c015e614e24468c21c73c5692  docs/qa/KAN-953/screenshots/cfd-tablet-light.png
+da6524ceee7c139e86bc9ca6e4b3d9979859167f9169307c24013927a0484bc8  docs/qa/KAN-953/unit-test-results.txt
+f1f52bf5ad3baef8573d4037b7bec7e502f8b2f37b53abe590f05e7c12d52a99  kanban/web/src/features/analytics/FlowAnalyticsPage.css
+07baff9131e476d06db1021af2ae3481b76862a27da2ea0a2ce0f416155ad7c8  kanban/web/src/features/analytics/__tests__/FlowAnalyticsPage.test.tsx
+814101633011c2f50c19b6423a269f8c25fe22d00cce7a51536519a777162a1a  kanban/web/src/features/analytics/charts/CfdAreaChart.tsx

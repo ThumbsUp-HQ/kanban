@@ -10,8 +10,106 @@ export interface CfdAreaChartProps {
   isLoading?: boolean;
 }
 
+function computeYTicks(rawMax: number): { ticks: number[]; scaleMax: number } {
+  const safeMax = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : 0;
+  if (safeMax === 0) {
+    return { ticks: [0], scaleMax: 1 };
+  }
+  if (safeMax === 1) {
+    return { ticks: [0, 1], scaleMax: 1 };
+  }
+  if (safeMax === 2) {
+    return { ticks: [0, 1, 2], scaleMax: 2 };
+  }
+
+  const targetIntervals = 4;
+  const roughStep = safeMax / targetIntervals;
+  const mag = Math.pow(10, Math.floor(Math.log10(roughStep)));
+  const norm = roughStep / mag;
+  let niceNorm = 10;
+  if (norm <= 1) niceNorm = 1;
+  else if (norm <= 2) niceNorm = 2;
+  else if (norm <= 2.5) niceNorm = 2.5;
+  else if (norm <= 5) niceNorm = 5;
+
+  const step = Math.max(1, Math.round(niceNorm * mag));
+  const scaleMax = Math.ceil(safeMax / step) * step;
+  const ticks: number[] = [];
+  for (let v = 0; v <= scaleMax; v += step) {
+    ticks.push(v);
+  }
+  return { ticks, scaleMax };
+}
+
+interface XTick {
+  idx: number;
+  label: string;
+  anchor: 'start' | 'middle' | 'end';
+}
+
+function computeXTicks(points: CfdPoint[], first: CfdPoint, last: CfdPoint): XTick[] {
+  const n = points.length;
+  if (n === 1) {
+    return [{ idx: 0, label: first.date, anchor: 'middle' }];
+  }
+  if (n === 2) {
+    return [
+      { idx: 0, label: first.date, anchor: 'start' },
+      { idx: 1, label: last.date, anchor: 'end' },
+    ];
+  }
+
+  const ticks: XTick[] = [{ idx: 0, label: first.date, anchor: 'start' }];
+  const minGap = Math.max(1, Math.ceil((n - 1) * 0.12));
+
+  // Detect monthly boundaries across multi-month windows
+  const monthStarts: { idx: number; date: string }[] = [];
+  let prevMonth = first.date.slice(0, 7);
+  for (const [i, cur] of points.entries()) {
+    if (i === 0 || i >= n - 1) continue;
+    const month = cur.date.slice(0, 7);
+    if (month !== prevMonth) {
+      monthStarts.push({ idx: i, date: cur.date });
+      prevMonth = month;
+    }
+  }
+
+  const maxIntermediate = 5;
+  let candidates: { idx: number; date: string }[] = [];
+  if (monthStarts.length > 0) {
+    const filtered = monthStarts.filter((entry) => entry.idx >= minGap && n - 1 - entry.idx >= minGap);
+    if (filtered.length <= maxIntermediate) {
+      candidates = filtered;
+    } else {
+      const stride = Math.ceil(filtered.length / maxIntermediate);
+      candidates = filtered.filter((_, pos) => pos % stride === 0).slice(0, maxIntermediate);
+    }
+  } else if (n >= 10) {
+    const intervals = Math.min(4, Math.floor((n - 1) / minGap));
+    for (let k = 1; k < intervals; k += 1) {
+      const idx = Math.round((k / intervals) * (n - 1));
+      const pt = points[idx];
+      if (pt) {
+        candidates.push({ idx, date: pt.date });
+      }
+    }
+  }
+
+  let lastKept = 0;
+  for (const entry of candidates) {
+    if (entry.idx - lastKept >= minGap) {
+      ticks.push({ idx: entry.idx, label: entry.date, anchor: 'middle' });
+      lastKept = entry.idx;
+    }
+  }
+
+  ticks.push({ idx: n - 1, label: last.date, anchor: 'end' });
+  return ticks;
+}
+
 export function CfdAreaChart({
   points,
+  states = [],
   isLoading = false,
 }: CfdAreaChartProps): JSX.Element {
   const [showTable, setShowTable] = useState(false);
@@ -24,7 +122,9 @@ export function CfdAreaChart({
     );
   }
 
-  if (points.length === 0) {
+  const first = points[0];
+  const latest = points[points.length - 1];
+  if (!first || !latest) {
     return (
       <div className="kb-chart-card" data-testid="cfd-empty">
         <p className="kb-flow-empty">No flow telemetry data in this time window.</p>
@@ -34,20 +134,26 @@ export function CfdAreaChart({
 
   const width = 800;
   const height = 300;
-  const padLeft = 45;
-  const padRight = 20;
+  const padLeft = 50;
+  const padRight = 24;
   const padTop = 20;
   const padBottom = 40;
   const chartW = width - padLeft - padRight;
   const chartH = height - padTop - padBottom;
 
-  const maxTotal = Math.max(1, ...points.map((p) => p.total));
+  const rawMax = Math.max(0, ...points.map((p) => p.total));
+  const { ticks: yTicks, scaleMax } = computeYTicks(rawMax);
+  const xTicks = computeXTicks(points, first, latest);
   const n = points.length;
+
+  const startedStates = states
+    .filter((s) => s.state_group === 'started')
+    .sort((a, b) => a.sort_order - b.sort_order);
 
   // Build coordinate stacks for each point
   // Layers from bottom to top: completed, started, unstarted, backlog, cancelled
   const xCoord = (idx: number): number => padLeft + (n > 1 ? (idx / (n - 1)) * chartW : chartW / 2);
-  const yCoord = (val: number): number => padTop + chartH - (val / maxTotal) * chartH;
+  const yCoord = (val: number): number => padTop + chartH - (val / scaleMax) * chartH;
 
   const stackCompleted: { x: number; y0: number; y1: number }[] = [];
   const stackStarted: { x: number; y0: number; y1: number }[] = [];
@@ -74,7 +180,6 @@ export function CfdAreaChart({
   });
 
   const makeAreaPath = (stack: { x: number; y0: number; y1: number }[]): string => {
-    if (stack.length === 0) return '';
     const topPoints = stack.map((s) => `${String(s.x)},${String(s.y1)}`).join(' L ');
     const bottomPoints = [...stack].reverse().map((s) => `${String(s.x)},${String(s.y0)}`).join(' L ');
     return `M ${topPoints} L ${bottomPoints} Z`;
@@ -110,20 +215,26 @@ export function CfdAreaChart({
         </div>
       </div>
 
-      <div className="kb-percentile-badges">
-        <span className="kb-badge kb-badge-p95">
-          <span>●</span> Completed: {points[points.length - 1]?.completed ?? 0}
+      <div className="kb-percentile-badges" data-testid="cfd-legend">
+        <span className="kb-badge kb-cfd-badge-completed" data-testid="cfd-legend-completed">
+          <span className="kb-cfd-legend-dot kb-cfd-dot-completed" aria-hidden="true" /> Completed: {latest.completed}
         </span>
-        <span className="kb-badge kb-badge-p85">
-          <span>●</span> In Progress (Started): {points[points.length - 1]?.started ?? 0}
+        <span className="kb-badge kb-cfd-badge-started" data-testid="cfd-legend-started">
+          <span className="kb-cfd-legend-dot kb-cfd-dot-started" aria-hidden="true" /> In Progress (Started): {latest.started}
         </span>
-        <span className="kb-badge kb-badge-p50">
-          <span>●</span> Unstarted: {points[points.length - 1]?.unstarted ?? 0}
+        <span className="kb-badge kb-cfd-badge-unstarted" data-testid="cfd-legend-unstarted">
+          <span className="kb-cfd-legend-dot kb-cfd-dot-unstarted" aria-hidden="true" /> Unstarted: {latest.unstarted}
         </span>
-        <span className="kb-badge">
-          <span>●</span> Backlog: {points[points.length - 1]?.backlog ?? 0}
+        <span className="kb-badge kb-cfd-badge-backlog" data-testid="cfd-legend-backlog">
+          <span className="kb-cfd-legend-dot kb-cfd-dot-backlog" aria-hidden="true" /> Backlog: {latest.backlog}
         </span>
       </div>
+
+      {startedStates.length > 1 && (
+        <p className="kb-cfd-wip-note" data-testid="cfd-started-breakdown-note">
+          Active WIP Count aggregates {startedStates.length} started states ({startedStates.map((s) => s.name).join(', ')}), so it may exceed a single Board lane.
+        </p>
+      )}
 
       <div className="kb-chart-svg-container">
         <svg
@@ -136,79 +247,53 @@ export function CfdAreaChart({
           <desc>Stacked area chart showing completed, started, unstarted, and backlog counts over time.</desc>
 
           {/* Grid lines */}
-          <line
-            x1={padLeft}
-            y1={yCoord(maxTotal)}
-            x2={width - padRight}
-            y2={yCoord(maxTotal)}
-            stroke="var(--border-subtle, #e5e7eb)"
-            strokeDasharray="4 4"
-          />
-          <line
-            x1={padLeft}
-            y1={yCoord(maxTotal / 2)}
-            x2={width - padRight}
-            y2={yCoord(maxTotal / 2)}
-            stroke="var(--border-subtle, #e5e7eb)"
-            strokeDasharray="4 4"
-          />
-          <line
-            x1={padLeft}
-            y1={padTop + chartH}
-            x2={width - padRight}
-            y2={padTop + chartH}
-            stroke="var(--border-strong, #d1d5db)"
-          />
+          {yTicks.map((tick) => (
+            <line
+              key={`grid-${String(tick)}`}
+              x1={padLeft}
+              y1={yCoord(tick)}
+              x2={width - padRight}
+              y2={yCoord(tick)}
+              stroke={tick === 0 ? 'var(--border-strong, #d1d5db)' : 'var(--border-subtle, #e5e7eb)'}
+              strokeDasharray={tick === 0 ? undefined : '4 4'}
+            />
+          ))}
 
-          {/* Stacked Areas */}
-          <path d={pathBacklog} fill="var(--state-backlog-fg, #94a3b8)" fillOpacity="0.5" data-testid="cfd-area-backlog" />
-          <path d={pathUnstarted} fill="var(--state-unstarted-fg, #60a5fa)" fillOpacity="0.6" data-testid="cfd-area-unstarted" />
-          <path d={pathStarted} fill="var(--state-started-fg, #f59e0b)" fillOpacity="0.7" data-testid="cfd-area-started" />
-          <path d={pathCompleted} fill="var(--state-completed-fg, #10b981)" fillOpacity="0.8" data-testid="cfd-area-completed" />
+          {/* Stacked Areas (opaque fills matching legend swatches identically) */}
+          <path d={pathBacklog} fill="var(--state-backlog-fg, #94a3b8)" fillOpacity="1" data-testid="cfd-area-backlog" />
+          <path d={pathUnstarted} fill="var(--state-unstarted-fg, #60a5fa)" fillOpacity="1" data-testid="cfd-area-unstarted" />
+          <path d={pathStarted} fill="var(--state-started-fg, #f59e0b)" fillOpacity="1" data-testid="cfd-area-started" />
+          <path d={pathCompleted} fill="var(--state-completed-fg, #10b981)" fillOpacity="1" data-testid="cfd-area-completed" />
 
-          {/* Axis labels */}
-          <text
-            x={padLeft - 8}
-            y={yCoord(maxTotal) + 4}
-            textAnchor="end"
-            fontSize="10"
-            fill="var(--fg-secondary, #4b5563)"
-          >
-            {maxTotal}
-          </text>
-          <text
-            x={padLeft - 8}
-            y={padTop + chartH + 4}
-            textAnchor="end"
-            fontSize="10"
-            fill="var(--fg-secondary, #4b5563)"
-          >
-            0
-          </text>
-
-          {/* Date labels */}
-          {points.length > 0 && points[0] && (
+          {/* Y-axis tick labels */}
+          {yTicks.map((tick) => (
             <text
-              x={padLeft}
-              y={height - 10}
-              textAnchor="start"
-              fontSize="10"
-              fill="var(--fg-secondary, #4b5563)"
-            >
-              {points[0].date}
-            </text>
-          )}
-          {points.length > 1 && points[points.length - 1] && (
-            <text
-              x={width - padRight}
-              y={height - 10}
+              key={`y-tick-${String(tick)}`}
+              x={padLeft - 8}
+              y={yCoord(tick) + 4}
               textAnchor="end"
               fontSize="10"
               fill="var(--fg-secondary, #4b5563)"
+              data-testid={`cfd-y-tick-${String(tick)}`}
             >
-              {points[points.length - 1]?.date ?? ''}
+              {tick}
             </text>
-          )}
+          ))}
+
+          {/* X-axis date ticks */}
+          {xTicks.map((tick) => (
+            <text
+              key={`x-tick-${String(tick.idx)}-${tick.label}`}
+              x={xCoord(tick.idx)}
+              y={height - 10}
+              textAnchor={tick.anchor}
+              fontSize="10"
+              fill="var(--fg-secondary, #4b5563)"
+              data-testid={`cfd-x-tick-${tick.label}`}
+            >
+              {tick.label}
+            </text>
+          ))}
         </svg>
       </div>
 

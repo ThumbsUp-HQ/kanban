@@ -736,4 +736,188 @@ describe('FlowAnalyticsPage & Flow Telemetry Studio (KAN-79)', () => {
     expect(headerActions).not.toBeNull();
     expect(headerLeft?.querySelector('.kb-flow-title-group')).not.toBeNull();
   });
+
+  it('uses opaque CFD fills and matching legend swatches (KAN-953)', () => {
+    const { container } = render(
+      <CfdAreaChart
+        points={[
+          { date: '2026-10-01', backlog: 10, unstarted: 5, started: 4, completed: 2, cancelled: 0, total: 21 },
+          { date: '2026-10-15', backlog: 8, unstarted: 6, started: 5, completed: 6, cancelled: 0, total: 25 },
+        ]}
+        states={[
+          { id: 's1', name: 'In Progress', state_group: 'started', color_hex: '#f59e0b', sort_order: 2 },
+        ]}
+      />
+    );
+
+    expect(container.querySelector('[data-testid="cfd-area-backlog"]')?.getAttribute('fillOpacity') ?? container.querySelector('[data-testid="cfd-area-backlog"]')?.getAttribute('fill-opacity')).toBe('1');
+    expect(container.querySelector('[data-testid="cfd-area-unstarted"]')?.getAttribute('fill-opacity')).toBe('1');
+    expect(container.querySelector('[data-testid="cfd-area-started"]')?.getAttribute('fill-opacity')).toBe('1');
+    expect(container.querySelector('[data-testid="cfd-area-completed"]')?.getAttribute('fill-opacity')).toBe('1');
+
+    expect(container.querySelector('[data-testid="cfd-legend-completed"] .kb-cfd-dot-completed')).not.toBeNull();
+    expect(container.querySelector('[data-testid="cfd-legend-started"] .kb-cfd-dot-started')).not.toBeNull();
+    expect(container.querySelector('[data-testid="cfd-legend-unstarted"] .kb-cfd-dot-unstarted')).not.toBeNull();
+    expect(container.querySelector('[data-testid="cfd-legend-backlog"] .kb-cfd-dot-backlog')).not.toBeNull();
+
+    // Only one started state: breakdown note hidden
+    expect(screen.queryByTestId('cfd-started-breakdown-note')).toBeNull();
+  });
+
+  it('renders 3-5 evenly spaced Y ticks and monthly X ticks for multi-month ranges with maxTotal > 100 (KAN-953)', () => {
+    const start = new Date('2026-09-15T00:00:00Z');
+    const multiMonthPoints = Array.from({ length: 108 }, (_, idx) => {
+      const d = new Date(start.getTime() + idx * 86400000);
+      const iso = d.toISOString().slice(0, 10);
+      const completed = Math.min(120, Math.floor(idx * 1.1));
+      const started = 15 + (idx % 7);
+      const unstarted = 20;
+      const backlog = Math.max(5, 65 - Math.floor(idx * 0.4));
+      return {
+        date: iso,
+        backlog,
+        unstarted,
+        started,
+        completed,
+        cancelled: 0,
+        total: backlog + unstarted + started + completed,
+      };
+    });
+
+    const { container } = render(
+      <CfdAreaChart
+        points={multiMonthPoints}
+        states={[
+          { id: 's1', name: 'Backlog', state_group: 'backlog', color_hex: '#94a3b8', sort_order: 1 },
+          { id: 's2', name: 'In Progress', state_group: 'started', color_hex: '#f59e0b', sort_order: 2 },
+          { id: 's3', name: 'In Review', state_group: 'started', color_hex: '#d97706', sort_order: 3 },
+          { id: 's4', name: 'Done', state_group: 'completed', color_hex: '#10b981', sort_order: 4 },
+        ]}
+      />
+    );
+
+    const yTickEls = Array.from(container.querySelectorAll('[data-testid^="cfd-y-tick-"]'));
+    const yVals = yTickEls.map((el) => Number(el.textContent));
+    expect(yVals.length).toBeGreaterThanOrEqual(3);
+    expect(yVals.length).toBeLessThanOrEqual(5);
+    expect(yVals[0]).toBe(0);
+    expect(new Set(yVals).size).toBe(yVals.length);
+    for (let i = 1; i < yVals.length; i += 1) {
+      expect(Number.isFinite(yVals[i])).toBe(true);
+      expect((yVals[i] ?? 0) - (yVals[i - 1] ?? 0)).toBe((yVals[1] ?? 0) - (yVals[0] ?? 0));
+    }
+
+    const xTickEls = Array.from(container.querySelectorAll('[data-testid^="cfd-x-tick-"]'));
+    const xLabels = xTickEls.map((el) => el.textContent);
+    expect(xLabels[0]).toBe('2026-09-15');
+    expect(xLabels[xLabels.length - 1]).toBe(multiMonthPoints[multiMonthPoints.length - 1]?.date);
+    expect(xLabels.length).toBeGreaterThanOrEqual(4);
+    expect(xLabels).toContain('2026-10-01');
+    expect(xLabels).toContain('2026-11-01');
+    expect(xLabels).toContain('2026-12-01');
+
+    // Multiple started states show concise breakdown note
+    const note = screen.getByTestId('cfd-started-breakdown-note');
+    expect(note.textContent).toContain('2 started states');
+    expect(note.textContent).toContain('In Progress, In Review');
+    expect(note.textContent).toContain('Active WIP Count');
+  });
+
+  it('handles maxTotal === 0 and small/large tick edge cases without duplicate 0 or NaN (KAN-953)', () => {
+    const { container, rerender } = render(
+      <CfdAreaChart
+        points={[
+          { date: '2026-11-01', backlog: 0, unstarted: 0, started: 0, completed: 0, cancelled: 0, total: 0 },
+          { date: '2026-11-02', backlog: 0, unstarted: 0, started: 0, completed: 0, cancelled: 0, total: 0 },
+        ]}
+      />
+    );
+
+    const zeroTicks = Array.from(container.querySelectorAll('[data-testid^="cfd-y-tick-"]'));
+    expect(zeroTicks.length).toBe(1);
+    expect(zeroTicks[0]?.textContent).toBe('0');
+    expect(container.innerHTML).not.toContain('NaN');
+
+    // rawMax === 1
+    rerender(
+      <CfdAreaChart
+        points={[
+          { date: '2026-11-01', backlog: 1, unstarted: 0, started: 0, completed: 0, cancelled: 0, total: 1 },
+        ]}
+      />
+    );
+    expect(Array.from(container.querySelectorAll('[data-testid^="cfd-y-tick-"]')).map((e) => e.textContent)).toEqual(['0', '1']);
+
+    // rawMax === 2
+    rerender(
+      <CfdAreaChart
+        points={[
+          { date: '2026-11-01', backlog: 2, unstarted: 0, started: 0, completed: 0, cancelled: 0, total: 2 },
+        ]}
+      />
+    );
+    expect(Array.from(container.querySelectorAll('[data-testid^="cfd-y-tick-"]')).map((e) => e.textContent)).toEqual(['0', '1', '2']);
+
+    // Short same-month window (n < 10) renders only start and end X ticks
+    const shortMonthPoints = Array.from({ length: 5 }, (_, idx) => ({
+      date: `2026-11-${String(idx + 1).padStart(2, '0')}`,
+      backlog: 3,
+      unstarted: 2,
+      started: 1,
+      completed: idx,
+      cancelled: 0,
+      total: 6 + idx,
+    }));
+    rerender(<CfdAreaChart points={shortMonthPoints} />);
+    expect(Array.from(container.querySelectorAll('[data-testid^="cfd-x-tick-"]')).map((e) => e.textContent)).toEqual([
+      '2026-11-01',
+      '2026-11-05',
+    ]);
+
+    // Single-month window with >= 10 points produces intermediate X ticks
+    const sameMonthPoints = Array.from({ length: 16 }, (_, idx) => ({
+      date: `2026-11-${String(idx + 1).padStart(2, '0')}`,
+      backlog: 3,
+      unstarted: 2,
+      started: 1,
+      completed: idx,
+      cancelled: 0,
+      total: 6 + idx,
+    }));
+    rerender(<CfdAreaChart points={sameMonthPoints} />);
+    const singleMonthXTicks = Array.from(container.querySelectorAll('[data-testid^="cfd-x-tick-"]'));
+    expect(singleMonthXTicks.length).toBeGreaterThanOrEqual(3);
+
+    // rawMax values hitting niceNorm = 1, 2, 2.5, 5, 10 branches
+    for (const total of [4, 7, 10, 18, 25]) {
+      rerender(
+        <CfdAreaChart
+          points={[
+            { date: '2026-11-01', backlog: total, unstarted: 0, started: 0, completed: 0, cancelled: 0, total },
+          ]}
+        />
+      );
+      const tVals = Array.from(container.querySelectorAll('[data-testid^="cfd-y-tick-"]')).map((e) => Number(e.textContent));
+      expect(tVals.length).toBeGreaterThanOrEqual(3);
+      expect(tVals.length).toBeLessThanOrEqual(5);
+    }
+
+    // 10-month window hits stride cap on intermediate X ticks
+    const longWindowPoints = Array.from({ length: 300 }, (_, idx) => {
+      const d = new Date(new Date('2026-01-01T00:00:00Z').getTime() + idx * 86400000);
+      return {
+        date: d.toISOString().slice(0, 10),
+        backlog: 10,
+        unstarted: 10,
+        started: 5,
+        completed: idx,
+        cancelled: 0,
+        total: 25 + idx,
+      };
+    });
+    rerender(<CfdAreaChart points={longWindowPoints} />);
+    const longXTicks = Array.from(container.querySelectorAll('[data-testid^="cfd-x-tick-"]'));
+    expect(longXTicks.length).toBeLessThanOrEqual(7);
+    expect(longXTicks.length).toBeGreaterThanOrEqual(4);
+  });
 });
