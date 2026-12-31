@@ -500,6 +500,13 @@
             "$ref": "#/components/schemas/ActivityCategory",
             "description": "Display category tab grouping"
           },
+          "chain_seq": {
+            "default": 0,
+            "description": "Monotonic workspace-scoped ledger sequence number",
+            "minimum": 0.0,
+            "title": "Chain Seq",
+            "type": "integer"
+          },
           "comment": {
             "anyOf": [
               {
@@ -6378,9 +6385,9 @@
           },
           "max_rework_attempts": {
             "default": 3,
-            "description": "Maximum rework attempts (1..20)",
+            "description": "Maximum rework attempts (0 = disabled, 1..20)",
             "maximum": 20.0,
-            "minimum": 1.0,
+            "minimum": 0.0,
             "title": "Max Rework Attempts",
             "type": "integer"
           },
@@ -6727,7 +6734,7 @@
             "anyOf": [
               {
                 "maximum": 20.0,
-                "minimum": 1.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -7137,6 +7144,22 @@
             "description": "Whether the authenticating user approves or denies authorization",
             "title": "Approved",
             "type": "boolean"
+          },
+          "scope_tier_opt_in": {
+            "anyOf": [
+              {
+                "enum": [
+                  "workspace",
+                  "server"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Explicit opt-in required for all-project workspace or server tier grants",
+            "title": "Scope Tier Opt In"
           },
           "scopes": {
             "anyOf": [
@@ -10438,6 +10461,47 @@
             "$ref": "#/components/schemas/IssueProvenance",
             "description": "Creator provenance and administrative override tracking"
           },
+          "rework_max_attempts": {
+            "default": 3,
+            "description": "Effective rework circuit breaker threshold (0 = disabled, 1..20 = limit)",
+            "maximum": 20.0,
+            "minimum": 0.0,
+            "title": "Rework Max Attempts",
+            "type": "integer"
+          },
+          "rework_rejection_streak": {
+            "default": 0,
+            "description": "Consecutive gate/hook rejections accumulated since last reset",
+            "minimum": 0.0,
+            "title": "Rework Rejection Streak",
+            "type": "integer"
+          },
+          "rework_remaining_attempts": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Remaining failed attempts before lockout (null when disabled, 0 when locked)",
+            "title": "Rework Remaining Attempts"
+          },
+          "rework_tripped_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Timestamp when rework circuit breaker locked agent transitions, if tripped",
+            "title": "Rework Tripped At"
+          },
           "start_date": {
             "anyOf": [
               {
@@ -11904,6 +11968,17 @@
             ],
             "title": "Fencing Token"
           },
+          "issued_at_unix_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issued At Unix S"
+          },
           "object_id": {
             "anyOf": [
               {
@@ -11966,6 +12041,17 @@
           "receipt_sha256": {
             "title": "Receipt Sha256",
             "type": "string"
+          },
+          "reflected_constants_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reflected Constants Sha256"
           },
           "request_id": {
             "anyOf": [
@@ -16341,7 +16427,7 @@
             "description": "Pillar 4: Enterprise Whitespace & High-Ergonomics UI"
           },
           "platform": {
-            "default": "👍kanban",
+            "default": "\ud83d\udc4dkanban",
             "description": "Official platform brand name",
             "title": "Platform",
             "type": "string"
@@ -17248,6 +17334,14 @@
             "description": "Default workflow transition gate timeout in milliseconds (1000..3600000)",
             "title": "Default Gate Timeout Ms"
           },
+          "default_max_rework_attempts": {
+            "default": 3,
+            "description": "Default maximum rework attempts before locking agent transitions (0 = disabled, 1..20 = limit)",
+            "maximum": 20.0,
+            "minimum": 0.0,
+            "title": "Default Max Rework Attempts",
+            "type": "integer"
+          },
           "description_markdown": {
             "default": "",
             "description": "Detailed project description in canonical Markdown",
@@ -17789,6 +17883,20 @@
             "description": "Updated default workflow gate timeout in milliseconds (1000..3600000, or null)",
             "title": "Default Gate Timeout Ms"
           },
+          "default_max_rework_attempts": {
+            "anyOf": [
+              {
+                "maximum": 20.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Updated default maximum rework attempts before locking agent transitions (0 = disabled, 1..20 = limit)",
+            "title": "Default Max Rework Attempts"
+          },
           "description_markdown": {
             "anyOf": [
               {
@@ -17945,6 +18053,14 @@
             ],
             "description": "Configured default workflow gate timeout in milliseconds",
             "title": "Default Gate Timeout Ms"
+          },
+          "default_max_rework_attempts": {
+            "default": 3,
+            "description": "Configured default rework circuit breaker threshold (0 = disabled)",
+            "maximum": 20.0,
+            "minimum": 0.0,
+            "title": "Default Max Rework Attempts",
+            "type": "integer"
           },
           "default_module_ids": {
             "description": "Module UUIDs assigned by default to newly created issues",
@@ -19624,7 +19740,22 @@
             "type": "string"
           },
           "summary_fields": {
-            "additionalProperties": true,
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "title": "Summary Fields",
             "type": "object"
           }
@@ -22310,6 +22441,26 @@
         "title": "ResetPasswordRequest",
         "type": "object"
       },
+      "ResetReworkBreakerRequest": {
+        "additionalProperties": false,
+        "description": "Optional payload for resetting a tripped rework loop circuit breaker.",
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "ResetReworkBreakerRequest",
+        "type": "object"
+      },
       "ResolvedRefResponse": {
         "description": "Canonical JSON response representing a resolved entity reference.",
         "properties": {
@@ -22373,8 +22524,8 @@
         "description": "Masked far endpoint details when unreadable under the caller's RLS session.",
         "properties": {
           "label": {
-            "const": "🔒 Restricted Object",
-            "default": "🔒 Restricted Object",
+            "const": "\ud83d\udd12 Restricted Object",
+            "default": "\ud83d\udd12 Restricted Object",
             "description": "Static non-leaking label",
             "title": "Label",
             "type": "string"
@@ -22395,7 +22546,7 @@
         "description": "Masked representation of an unreadable parent issue (S7.2 8h).",
         "properties": {
           "label": {
-            "default": "🔒 Restricted Parent Issue",
+            "default": "\ud83d\udd12 Restricted Parent Issue",
             "description": "Masked placeholder label for parent issue outside caller visibility",
             "title": "Label",
             "type": "string"
@@ -24031,7 +24182,7 @@
                 "type": "null"
               }
             ],
-            "description": "Optional custom workflow state emoji override (e.g. 💡)",
+            "description": "Optional custom workflow state emoji override (e.g. \ud83d\udca1)",
             "title": "Emoji"
           },
           "group": {
@@ -24816,7 +24967,7 @@
             "type": "string"
           },
           "platform": {
-            "default": "👍kanban",
+            "default": "\ud83d\udc4dkanban",
             "description": "Official brand name",
             "title": "Platform",
             "type": "string"
@@ -28315,6 +28466,20 @@
             "title": "Hook Kind",
             "type": "string"
           },
+          "max_rework_attempts": {
+            "anyOf": [
+              {
+                "maximum": 20.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional rework breaker threshold (null = inherit project default, 0 = disabled, 1..20 = limit)",
+            "title": "Max Rework Attempts"
+          },
           "name": {
             "description": "Unique hook name",
             "maxLength": 120,
@@ -28468,6 +28633,11 @@
             ],
             "title": "Description"
           },
+          "effective_max_rework_attempts": {
+            "default": 3,
+            "title": "Effective Max Rework Attempts",
+            "type": "integer"
+          },
           "effective_timeout_ms": {
             "default": 60000,
             "title": "Effective Timeout Ms",
@@ -28541,6 +28711,17 @@
           "manifest_sha256": {
             "title": "Manifest Sha256",
             "type": "string"
+          },
+          "max_rework_attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Rework Attempts"
           },
           "mcp_access_summary": {
             "anyOf": [
@@ -28773,6 +28954,19 @@
               }
             ],
             "title": "Failure Policy"
+          },
+          "max_rework_attempts": {
+            "anyOf": [
+              {
+                "maximum": 20.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Rework Attempts"
           },
           "name": {
             "anyOf": [
@@ -30044,10 +30238,10 @@
     }
   },
   "info": {
-    "title": "👍kanban API",
-    "version": "0.2.3472",
-    "x-build-commit": "ebfe05cbff16",
-    "x-openapi-bundle-hash": "1128638c240f5a80d12fe5943d1d78f15de5c52afd8adeddfee5925ef0a07592"
+    "title": "\ud83d\udc4dkanban API",
+    "version": "0.2.3924",
+    "x-build-commit": "3df864ab70d7",
+    "x-openapi-bundle-hash": "ac3362437a3082fbffdb5fe3224459b4095b44f25dc28040da75c1109814ad8d"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -39605,7 +39799,7 @@
     },
     "/api/v1/auth/me/password": {
       "post": {
-        "description": "Change own local password with length validation, AAL2 check, and session revocation.",
+        "description": "Change own local password with fresh AAL2, re-auth, rate limits, and session revocation.",
         "operationId": "change_password_api_v1_auth_me_password_post",
         "requestBody": {
           "content": {
@@ -39714,7 +39908,7 @@
     },
     "/api/v1/auth/mfa/status": {
       "get": {
-        "description": "Return active MFA status for authenticated principal.",
+        "description": "Return active aggregate MFA status counts for authenticated or mfa_pending principal.",
         "operationId": "get_mfa_status_api_v1_auth_mfa_status_get",
         "responses": {
           "200": {
@@ -43358,6 +43552,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ResetReworkBreakerRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -43980,14 +44191,14 @@
             }
           },
           {
-            "description": "Order by timestamp: desc or asc",
+            "description": "Order by timestamp: asc or desc",
             "in": "query",
             "name": "order",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/ActivityOrder",
-              "default": "desc",
-              "description": "Order by timestamp: desc or asc"
+              "default": "asc",
+              "description": "Order by timestamp: asc or desc"
             }
           },
           {
@@ -48032,14 +48243,14 @@
             }
           },
           {
-            "description": "Order by timestamp: desc or asc",
+            "description": "Order by timestamp: asc or desc",
             "in": "query",
             "name": "order",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/ActivityOrder",
-              "default": "desc",
-              "description": "Order by timestamp: desc or asc"
+              "default": "asc",
+              "description": "Order by timestamp: asc or desc"
             }
           },
           {
@@ -51119,6 +51330,83 @@
         "summary": "Generate full report export for project",
         "tags": [
           "reports"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_ref}/reset-rework-breakers": {
+      "post": {
+        "description": "Bulk-reset all tripped rework breakers in a project for human admins.",
+        "operationId": "api_bulk_reset_rework_breakers_api_v1_projects__project_ref__reset_rework_breakers_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_ref",
+            "required": true,
+            "schema": {
+              "title": "Project Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ResetReworkBreakerRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfHeaderAuth": [],
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Bulk-reset tripped rework loop circuit breakers for a project",
+        "tags": [
+          "issue-workflow"
         ]
       }
     },

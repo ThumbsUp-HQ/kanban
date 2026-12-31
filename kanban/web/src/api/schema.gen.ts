@@ -2455,7 +2455,7 @@ export interface paths {
         put?: never;
         /**
          * Change Password
-         * @description Change own local password with length validation, AAL2 check, and session revocation.
+         * @description Change own local password with fresh AAL2, re-auth, rate limits, and session revocation.
          */
         post: operations["change_password_api_v1_auth_me_password_post"];
         delete?: never;
@@ -2493,7 +2493,7 @@ export interface paths {
         };
         /**
          * Get Mfa Status
-         * @description Return active MFA status for authenticated principal.
+         * @description Return active aggregate MFA status counts for authenticated or mfa_pending principal.
          */
         get: operations["get_mfa_status_api_v1_auth_mfa_status_get"];
         put?: never;
@@ -5024,6 +5024,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_ref}/reset-rework-breakers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk-reset tripped rework loop circuit breakers for a project
+         * @description Bulk-reset all tripped rework breakers in a project for human admins.
+         */
+        post: operations["api_bulk_reset_rework_breakers_api_v1_projects__project_ref__reset_rework_breakers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_ref}/states": {
         parameters: {
             query?: never;
@@ -7436,6 +7456,12 @@ export interface components {
             actor?: components["schemas"]["NormalActorSummary"] | components["schemas"]["RedactedActorSummary"] | null;
             /** @description Display category tab grouping */
             category: components["schemas"]["ActivityCategory"];
+            /**
+             * Chain Seq
+             * @description Monotonic workspace-scoped ledger sequence number
+             * @default 0
+             */
+            chain_seq: number;
             /**
              * Comment
              * @description Hydrated comment object for comment events
@@ -10147,7 +10173,7 @@ export interface components {
             is_enabled: boolean;
             /**
              * Max Rework Attempts
-             * @description Maximum rework attempts (1..20)
+             * @description Maximum rework attempts (0 = disabled, 1..20)
              * @default 3
              */
             max_rework_attempts: number;
@@ -10431,6 +10457,11 @@ export interface components {
              * @description Whether the authenticating user approves or denies authorization
              */
             approved: boolean;
+            /**
+             * Scope Tier Opt In
+             * @description Explicit opt-in required for all-project workspace or server tier grants
+             */
+            scope_tier_opt_in?: ("workspace" | "server") | null;
             /**
              * Scopes
              * @description Optional narrowed scopes granted to the device session
@@ -12009,6 +12040,28 @@ export interface components {
             /** @description Creator provenance and administrative override tracking */
             provenance: components["schemas"]["IssueProvenance"];
             /**
+             * Rework Max Attempts
+             * @description Effective rework circuit breaker threshold (0 = disabled, 1..20 = limit)
+             * @default 3
+             */
+            rework_max_attempts: number;
+            /**
+             * Rework Rejection Streak
+             * @description Consecutive gate/hook rejections accumulated since last reset
+             * @default 0
+             */
+            rework_rejection_streak: number;
+            /**
+             * Rework Remaining Attempts
+             * @description Remaining failed attempts before lockout (null when disabled, 0 when locked)
+             */
+            rework_remaining_attempts?: number | null;
+            /**
+             * Rework Tripped At
+             * @description Timestamp when rework circuit breaker locked agent transitions, if tripped
+             */
+            rework_tripped_at?: string | null;
+            /**
              * Start Date
              * @description Scheduled start date (YYYY-MM-DD)
              */
@@ -12578,6 +12631,8 @@ export interface components {
             failed_lemma?: string | null;
             /** Fencing Token */
             fencing_token?: number | null;
+            /** Issued At Unix S */
+            issued_at_unix_s?: number | null;
             /** Object Id */
             object_id?: string | null;
             /** Principal Id */
@@ -12592,6 +12647,8 @@ export interface components {
             receipt_key_id?: string | null;
             /** Receipt Sha256 */
             receipt_sha256: string;
+            /** Reflected Constants Sha256 */
+            reflected_constants_sha256?: string | null;
             /** Request Id */
             request_id?: string | null;
             /**
@@ -15018,6 +15075,12 @@ export interface components {
              */
             default_gate_timeout_ms?: number | null;
             /**
+             * Default Max Rework Attempts
+             * @description Default maximum rework attempts before locking agent transitions (0 = disabled, 1..20 = limit)
+             * @default 3
+             */
+            default_max_rework_attempts: number;
+            /**
              * Description Markdown
              * @description Detailed project description in canonical Markdown
              * @default
@@ -15309,6 +15372,11 @@ export interface components {
              */
             default_gate_timeout_ms?: number | null;
             /**
+             * Default Max Rework Attempts
+             * @description Updated default maximum rework attempts before locking agent transitions (0 = disabled, 1..20 = limit)
+             */
+            default_max_rework_attempts?: number | null;
+            /**
              * Description Markdown
              * @description Updated project description in canonical Markdown
              */
@@ -15373,6 +15441,12 @@ export interface components {
              * @description Configured default workflow gate timeout in milliseconds
              */
             default_gate_timeout_ms?: number | null;
+            /**
+             * Default Max Rework Attempts
+             * @description Configured default rework circuit breaker threshold (0 = disabled)
+             * @default 3
+             */
+            default_max_rework_attempts: number;
             /**
              * Default Module Ids
              * @description Module UUIDs assigned by default to newly created issues
@@ -16190,7 +16264,7 @@ export interface components {
             recorded_at: string;
             /** Summary Fields */
             summary_fields?: {
-                [key: string]: unknown;
+                [key: string]: string | string[] | null;
             };
         };
         /**
@@ -17218,6 +17292,14 @@ export interface components {
              * @description New user password
              */
             password: string;
+        };
+        /**
+         * ResetReworkBreakerRequest
+         * @description Optional payload for resetting a tripped rework loop circuit breaker.
+         */
+        ResetReworkBreakerRequest: {
+            /** Note */
+            note?: string | null;
         };
         /**
          * ResolvedRefResponse
@@ -19853,6 +19935,11 @@ export interface components {
              */
             hook_kind: "sync_validator" | "sync_mutator" | "agent_interceptor";
             /**
+             * Max Rework Attempts
+             * @description Optional rework breaker threshold (null = inherit project default, 0 = disabled, 1..20 = limit)
+             */
+            max_rework_attempts?: number | null;
+            /**
              * Name
              * @description Unique hook name
              */
@@ -19909,6 +19996,11 @@ export interface components {
             /** Description */
             description?: string | null;
             /**
+             * Effective Max Rework Attempts
+             * @default 3
+             */
+            effective_max_rework_attempts: number;
+            /**
              * Effective Timeout Ms
              * @default 60000
              */
@@ -19931,6 +20023,8 @@ export interface components {
             is_enabled: boolean;
             /** Manifest Sha256 */
             manifest_sha256: string;
+            /** Max Rework Attempts */
+            max_rework_attempts?: number | null;
             /** Mcp Access Summary */
             mcp_access_summary?: string | null;
             /** Model Id */
@@ -19995,6 +20089,8 @@ export interface components {
             description?: string | null;
             /** Failure Policy */
             failure_policy?: ("fail_closed" | "fail_open_warn") | null;
+            /** Max Rework Attempts */
+            max_rework_attempts?: number | null;
             /** Name */
             name?: string | null;
             /** Timeout Ms */
@@ -28901,7 +28997,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResetReworkBreakerRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -29220,7 +29320,7 @@ export interface operations {
             query?: {
                 /** @description Tab filter: all, comments, history, gates */
                 tab?: components["schemas"]["ActivityTab"];
-                /** @description Order by timestamp: desc or asc */
+                /** @description Order by timestamp: asc or desc */
                 order?: components["schemas"]["ActivityOrder"];
                 /** @description Items per page (1..100) */
                 limit?: number;
@@ -31546,7 +31646,7 @@ export interface operations {
             query?: {
                 /** @description Tab filter: all, comments, history, gates */
                 tab?: components["schemas"]["ActivityTab"];
-                /** @description Order by timestamp: desc or asc */
+                /** @description Order by timestamp: asc or desc */
                 order?: components["schemas"]["ActivityOrder"];
                 /** @description Items per page (1..100) */
                 limit?: number;
@@ -33275,6 +33375,50 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ReportGenerateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_bulk_reset_rework_breakers_api_v1_projects__project_ref__reset_rework_breakers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResetReworkBreakerRequest"] | null;
             };
         };
         responses: {

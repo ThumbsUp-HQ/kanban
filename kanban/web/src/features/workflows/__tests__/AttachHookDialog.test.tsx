@@ -184,6 +184,7 @@ describe('AttachHookDialog (KB-P5-24)', () => {
         agent: 'forensic-code-check',
         allowed_mutable_fields: ['labels'],
         timeout_ms: null,
+        max_rework_attempts: null,
       });
       expect(handleClose).toHaveBeenCalled();
     });
