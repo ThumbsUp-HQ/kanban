@@ -883,7 +883,7 @@ function AgentOnboardingPromptCardInner({
       <div className="kb-agent-onboarding-reconfigure-wrap">
         <Callout variant="tip" compact testId="onboarding-reconfigure-notice">
           Need to adjust later? Tell your agent{' '}
-          <code>&quot;point me at the llms.txt at anytime to reconfigure&quot;</code> to switch
+          <code>&quot;point me at /llms.txt at any time to reconfigure&quot;</code> to switch
           levels, skills, planning sub-agents, or closing gates.
         </Callout>
       </div>

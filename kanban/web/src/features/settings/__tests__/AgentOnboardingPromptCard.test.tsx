@@ -824,7 +824,8 @@ describe('AgentOnboardingPromptCard component', () => {
       renderCard();
 
       const notice = screen.getByTestId('onboarding-reconfigure-notice');
-      expect(notice.textContent).toContain('point me at the llms.txt at anytime to reconfigure');
+      expect(notice.textContent).toContain('point me at /llms.txt at any time to reconfigure');
+      expect(notice.textContent).not.toContain('at anytime');
 
       const preview = screen.getByTestId('agent-onboarding-prompt-preview');
       expect(preview.textContent).toContain('Point me at /llms.txt at any time to reconfigure');

@@ -633,6 +633,13 @@ function WorkspaceHomeInner({
         p.capabilities.includes('ADMIN') ||
         p.is_project_admin,
     );
+  const hasProjectAdmin = displayProjects.some(
+    (p) =>
+      p.is_project_admin === true ||
+      p.capabilities?.includes('ADMIN') === true ||
+      p.capabilities?.includes('PROJECT_ADMIN') === true,
+  );
+  const canConfigureAutomation = !isViewer && (canCreateProject || hasProjectAdmin);
   const primaryKey = displayProjects[0]?.identifier ?? '';
   const effectiveCast = resolveEffectiveCastConfig(onboardingPrefs);
   const activeLevelMeta =
@@ -716,17 +723,19 @@ function WorkspaceHomeInner({
               {overrideCount > 0 ? ` (${String(overrideCount)} custom)` : ''}
             </span>
             <span className="kb-workspace-onboarding-strip__hint">
-              Tell your agent &quot;point me at the llms.txt at anytime to reconfigure&quot;.
+              Tell your agent &quot;point me at /llms.txt at any time to reconfigure&quot;.
             </span>
           </div>
           <div className="kb-workspace-onboarding-strip__actions">
-            <Link
-              to={configureOnboardingTo}
-              className="kb-workspace-onboarding-strip__link"
-              data-testid="workspace-home-configure-onboarding-link"
-            >
-              Configure Automation Level -&gt;
-            </Link>
+            {canConfigureAutomation && (
+              <Link
+                to={configureOnboardingTo}
+                className="kb-workspace-onboarding-strip__link"
+                data-testid="workspace-home-configure-onboarding-link"
+              >
+                Configure Automation Level -&gt;
+              </Link>
+            )}
             <button
               type="button"
               className="kb-workspace-onboarding-strip__dismiss"
