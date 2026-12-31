@@ -233,7 +233,7 @@ export function AgentQuickSetupCard({
         className="kb-agent-quick-setup-reconfigure-hint"
         data-testid="agent-quick-setup-reconfigure-hint"
       >
-        Automation Levels 1-4: tell your agent &quot;point me at the llms.txt at anytime to
+        Automation Levels 1-4: tell your agent &quot;point me at /llms.txt at any time to
         reconfigure&quot; whenever you want to adjust skills, planning fan-out, or closing gates.
       </p>
 

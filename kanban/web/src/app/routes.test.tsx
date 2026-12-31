@@ -2656,7 +2656,8 @@ describe('IssuesWorkspaceRoute', () => {
           'Level 3: Planned Multi-Agent Waves',
         );
       });
-      expect(strip.textContent).toContain('point me at the llms.txt at anytime to reconfigure');
+      expect(strip.textContent).toContain('point me at /llms.txt at any time to reconfigure');
+      expect(strip.textContent).not.toContain('at anytime');
       const cfgLink = screen.getByTestId('workspace-home-configure-onboarding-link');
       expect(cfgLink.getAttribute('href')).toBe('/projects/OPS/settings?tab=ai-agents');
 
@@ -2679,6 +2680,97 @@ describe('IssuesWorkspaceRoute', () => {
       expect(
         screen.getByTestId('workspace-home-configure-onboarding-link').getAttribute('href'),
       ).toBe('/settings/profile');
+    });
+
+    it('hides Configure Automation Level link for VIEWER and WORKSPACE_GUEST and shows it for PROJECT_ADMIN and WORKSPACE_ADMIN (KAN-943)', async () => {
+      const renderWithRole = async (
+        user: {
+          workspace_role: string;
+          is_workspace_admin?: boolean;
+          is_server_admin?: boolean;
+        },
+        projects: {
+          id: string;
+          identifier: string;
+          name: string;
+          is_project_admin?: boolean;
+          capabilities?: string[];
+        }[],
+      ) => {
+        window.localStorage.removeItem('kb_workspace_onboarding_strip_dismissed');
+        vi.spyOn(window, 'fetch').mockImplementation((input) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          if (url.includes('/api/v1/projects')) {
+            return Promise.resolve(
+              new Response(JSON.stringify({ items: projects }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            );
+          }
+          return Promise.resolve(new Response(null, { status: 404 }));
+        });
+        vi.spyOn(client, 'apiFetch').mockImplementation((_method, path) => {
+          if (path.includes('/api/v1/auth/me')) {
+            return Promise.resolve(user);
+          }
+          if (path.includes('/api/v1/users/me/preferences')) {
+            return Promise.resolve({ principal_id: 'u-1', workspace_id: 'w-1' });
+          }
+          return Promise.resolve(null);
+        });
+        const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const router = createAppRouter(['/']);
+        const rendered = render(
+          <QueryClientProvider client={qc}>
+            <ThemeProvider>
+              <RouterProvider router={router} />
+            </ThemeProvider>
+          </QueryClientProvider>,
+        );
+        await screen.findByTestId('workspace-home-onboarding-strip');
+        await waitFor(() => {
+          expect(screen.getByTestId('workspace-home-onboarding-strip').textContent).toContain(
+            'point me at /llms.txt at any time to reconfigure',
+          );
+        });
+        return rendered;
+      };
+
+      const baseProject = [{ id: 'p-1', identifier: 'OPS', name: 'Operations', capabilities: ['VIEW'] }];
+
+      // 1. VIEWER cannot see Configure Automation Level link
+      const viewerRender = await renderWithRole({ workspace_role: 'VIEWER' }, baseProject);
+      await waitFor(() => {
+        expect(screen.queryByTestId('workspace-home-configure-onboarding-link')).toBeNull();
+      });
+      expect(screen.getByTestId('workspace-home-onboarding-strip').textContent).not.toContain('at anytime');
+      viewerRender.unmount();
+
+      // 2. WORKSPACE_GUEST cannot see Configure Automation Level link
+      const guestRender = await renderWithRole({ workspace_role: 'WORKSPACE_GUEST' }, baseProject);
+      await waitFor(() => {
+        expect(screen.queryByTestId('workspace-home-configure-onboarding-link')).toBeNull();
+      });
+      guestRender.unmount();
+
+      // 3. PROJECT_ADMIN (member with project admin capability) sees the link
+      const projAdminRender = await renderWithRole(
+        { workspace_role: 'WORKSPACE_MEMBER', is_workspace_admin: false },
+        [{ id: 'p-1', identifier: 'OPS', name: 'Operations', is_project_admin: true, capabilities: ['PROJECT_ADMIN'] }],
+      );
+      const projAdminLink = await screen.findByTestId('workspace-home-configure-onboarding-link');
+      expect(projAdminLink.getAttribute('href')).toBe('/projects/OPS/settings?tab=ai-agents');
+      projAdminRender.unmount();
+
+      // 4. WORKSPACE_ADMIN sees the link
+      const wsAdminRender = await renderWithRole(
+        { workspace_role: 'WORKSPACE_ADMIN', is_workspace_admin: true },
+        baseProject,
+      );
+      const wsAdminLink = await screen.findByTestId('workspace-home-configure-onboarding-link');
+      expect(wsAdminLink.getAttribute('href')).toBe('/projects/OPS/settings?tab=ai-agents');
+      wsAdminRender.unmount();
     });
   });
 });

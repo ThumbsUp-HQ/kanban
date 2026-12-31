@@ -38,7 +38,8 @@ describe('AgentQuickSetupCard (KAN-853)', () => {
     expect(pre.textContent).toBe(CANONICAL_AGENT_SETUP_PROMPT);
     const reconfigureHint = screen.getByTestId('agent-quick-setup-reconfigure-hint');
     expect(reconfigureHint.textContent).toContain('Levels 1-4');
-    expect(reconfigureHint.textContent).toContain('point me at the llms.txt at anytime to reconfigure');
+    expect(reconfigureHint.textContent).toContain('point me at /llms.txt at any time to reconfigure');
+    expect(reconfigureHint.textContent).not.toContain('at anytime');
     expect(container.querySelector('[style]')).toBeNull();
   });
 
