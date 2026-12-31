@@ -1,13 +1,24 @@
-$ KB_TEST_DB_PREFIX=kanban_test_kan961 uv run python -c "...pytest -q -W error + coverage (branch=True)..."
-........................................................................ [ 33%]
-........................................................................ [ 66%]
-........................................................................ [100%]
-216 passed in 202.88s (0:03:22)
+$ KB_TEST_DB_PREFIX=kanban_test_kan961r2 uv run python -m coverage run --branch --source=kanban/api -m pytest -q -W error <15 auth/mfa/webauthn/settings files>
+........................................................................ [ 59%]
+.................................................                        [100%]
+121 passed in 99.27s (0:01:39)
+$ KB_TEST_DB_PREFIX=kanban_test_kan961r2 uv run python -m coverage run --append --branch --source=kanban/api -m pytest -q -W error <10 fido2/groups/avatar/domain/rbac/ws files>
+........................................................................ [ 96%]
+...                                                                      [100%]
+75 passed in 78.48s (0:01:18)
+$ KB_TEST_DB_PREFIX=kanban_test_kan961r2 uv run python -m coverage run --append --branch --source=kanban/api -m pytest -q -W error kanban/tests/achievements/test_achievements_api.py kanban/tests/api/test_user_project_order.py
+.........                                                                [100%]
+9 passed in 12.31s
+$ KB_TEST_DB_PREFIX=kanban_test_kan961r2 uv run python -m coverage run --append --branch --source=kanban/api -m pytest -q -W error kanban/tests/test_llms_txt_casting.py
+................                                                         [100%]
+16 passed in 22.28s
+Total: 221 passed, 0 failed, 0 warnings (-W error; zero -W ignore / -k deselections)
+$ uv run python -m coverage report -m kanban/api/deps.py kanban/api/v1/auth_mfa.py kanban/api/v1/auth_webauthn.py kanban/api/v1/user_settings.py
 Name                             Stmts   Miss Branch BrPart  Cover   Missing
 ----------------------------------------------------------------------------
-kanban/api/deps.py                 252      2     98      4    98%   172, 186, 456->481, 517->522
-kanban/api/v1/auth_mfa.py          397      9    126      7    97%   328->330, 510-511, 571->573, 627->644, 645, 665, 679-680, 713-716, 861->863
+kanban/api/deps.py                 252      2     98      7    97%   172, 186, 348->351, 351->354, 374->391, 456->481, 517->522
+kanban/api/v1/auth_mfa.py          397      7    126      5    97%   328->330, 510-511, 571->573, 679-680, 713-716, 861->863
 kanban/api/v1/auth_webauthn.py     400     12    112      6    96%   162-169, 247->249, 274, 368, 535-536, 657->664, 673->675, 937->939
-kanban/api/v1/user_settings.py     750     25    224     15    96%   301-302, 355-356, 400-401, 414->416, 439-440, 483->507, 503->507, 579-580, 595->605, 596->605, 598, 600->596, 740-741, 882, 894-899, 907, 911, 1457, 1657->exit, 1898-1899, 1900->1896
+kanban/api/v1/user_settings.py     750     23    224     13    96%   301-302, 355-356, 400-401, 414->416, 439-440, 483->507, 503->507, 579-580, 595->605, 596->605, 598, 600->596, 740-741, 882, 894-899, 907, 911, 1457, 1657->exit
 ----------------------------------------------------------------------------
-TOTAL                             1799     48    560     32    96%
+TOTAL                             1799     44    560     31    97%

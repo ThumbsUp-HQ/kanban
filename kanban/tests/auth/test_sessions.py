@@ -185,10 +185,8 @@ async def test_case_1_positive_login_and_cookie_attributes(
     app = _build_test_app(service, factory, key_material)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        res = await client.get(
-            "/api/v1/auth/session",
-            cookies={SESSION_COOKIE_NAME: issued.cookie_val},
-        )
+        client.cookies.set(SESSION_COOKIE_NAME, issued.cookie_val)
+        res = await client.get("/api/v1/auth/session")
         assert res.status_code == 200
         data = res.json()
         assert data["authenticated"] is True
@@ -349,16 +347,14 @@ async def test_case_9_security_logout(
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         # Perform logout POST with valid CSRF
+        client.cookies.set(SESSION_COOKIE_NAME, s.cookie_val)
+        client.cookies.set(CSRF_COOKIE_NAME, s.csrf_token)
         res = await client.post(
             "/api/v1/auth/logout",
             headers={
                 "host": "testserver",
                 "origin": "http://testserver",
                 CSRF_HEADER_NAME: s.csrf_token,
-            },
-            cookies={
-                SESSION_COOKIE_NAME: s.cookie_val,
-                CSRF_COOKIE_NAME: s.csrf_token,
             },
         )
         assert res.status_code == 200
@@ -372,10 +368,8 @@ async def test_case_9_security_logout(
         assert csrf_clear is True
 
         # Subsequent request with old cookie yields unauthenticated
-        res2 = await client.get(
-            "/api/v1/auth/session",
-            cookies={SESSION_COOKIE_NAME: s.cookie_val},
-        )
+        client.cookies.set(SESSION_COOKIE_NAME, s.cookie_val)
+        res2 = await client.get("/api/v1/auth/session")
         assert res2.json()["authenticated"] is False
 
 
@@ -402,19 +396,14 @@ async def test_case_10_mfa_pending_enforcement(
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         # Normal protected route rejects with 401/403 MFA_REQUIRED
-        res1 = await client.get(
-            "/api/v1/protected/resource",
-            cookies={SESSION_COOKIE_NAME: s_mfa.cookie_val},
-        )
+        client.cookies.set(SESSION_COOKIE_NAME, s_mfa.cookie_val)
+        res1 = await client.get("/api/v1/protected/resource")
         assert res1.status_code in (401, 403)
         data1 = res1.json()
         assert data1["code"] == "MFA_REQUIRED"
 
         # MFA portal route permits mfa_pending
-        res2 = await client.get(
-            "/api/v1/mfa/verify-view",
-            cookies={SESSION_COOKIE_NAME: s_mfa.cookie_val},
-        )
+        res2 = await client.get("/api/v1/mfa/verify-view")
         assert res2.status_code == 200
         assert res2.json()["mfa_pending"] is True
 
