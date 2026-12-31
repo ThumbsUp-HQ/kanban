@@ -6,6 +6,7 @@ c126f638210ff749bcf590c9577eccfdc90659cea99e04901f324327d6a2d180  docs/qa/KAN-95
 71898561fe5fd02908b39bf6264a6ae5ae35b8a7539f633399adc2bb723f6784  docs/qa/KAN-955/screenshots/docs-inline-code-1024x768.png
 59c89d5f67eae76c85e05ca0b677f27f5ac114e6696c62f00c3f7f6bf6cfea3b  docs/qa/KAN-955/screenshots/docs-inline-code-1440x900.png
 782d8ab21330cc2ee3f2b703a920640362e2a14b9f41fcfa32401773a087896d  docs/qa/KAN-955/screenshots/docs-inline-code-390x844.png
+6961bfbb996857c3f726ea7020124d06da689163520af290c5d67cfd5d75588e  docs/qa/KAN-955/ui-specialist-review.md
 8368dbb0a05c86e6db6787b7a380f598aff04ebe5ced33e0c2b4c6137774b416  docs/qa/KAN-955/unit-test-results.txt
 af6378dd25a9e25f02fc6b81fd5b9db649ee968d84533b4f81509eee2a8d423d  kanban/web/src/features/activity/SafeMarkdownPreview.css
 663ae876c2cb2492e2ceca3ab3db69401fc03de7c00792c1e6cce4d9637c6955  kanban/web/src/features/docs-center/DocMarkdownViewer.css
