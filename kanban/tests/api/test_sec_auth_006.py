@@ -46,6 +46,7 @@ from kanban.auth.sessions.cookies import hash_session_token, parse_session_cooki
 from kanban.auth.sessions.service import SessionService
 from kanban.security.envelope import StaticKekProvider, seal_card_secret
 from kanban.security.keys import KeyMaterial
+from kanban.security.ratelimit.base import RateLimitDecision, RateLimitPolicy
 from kanban.tests.fixtures.fake_idp import FakeIdP
 
 if TYPE_CHECKING:
@@ -72,6 +73,22 @@ def kek_provider(key_material: KeyMaterial) -> StaticKekProvider:
         {key_material.master_kek_kid: key_material.master_kek},
         current=key_material.master_kek_kid,
     )
+
+
+class _AllowAllRateLimiter:
+    """Always-allow RateLimiter so LDAP logins pass the KAN-962 fail-closed rate-limit gate.
+
+    The production handler returns 503 RATE_LIMIT_UNAVAILABLE when app.state.rate_limiter is
+    missing; these SEC-AUTH-006 tests target session fixation, not throttling, so they provide
+    an explicit permissive backend instead of weakening the fail-closed behavior.
+    """
+
+    async def hit(self, policy: RateLimitPolicy, key: bytes) -> RateLimitDecision:
+        del policy, key
+        return RateLimitDecision(allowed=True, remaining=1_000, retry_after_seconds=0)
+
+    async def reset(self, policy: RateLimitPolicy, key: bytes) -> None:
+        del policy, key
 
 
 class _StaticResolver(IdentityResolver):
@@ -157,8 +174,8 @@ def _make_request(
     app = SimpleNamespace(
         state=SimpleNamespace(
             session_service=session_service,
-            rate_limiter=None,
-            key_material=None,
+            rate_limiter=_AllowAllRateLimiter(),
+            key_material=SimpleNamespace(session_hmac_key=b"S" * 32),
         )
     )
     return StarletteRequest(

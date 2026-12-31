@@ -16,7 +16,10 @@ import pytest
 from kanban.security.scrubber import (
     SecretKind,
     _redact_env_secrets,
+    _scan_connection_uris,
+    _split_signed_url_trailing,
     _strip_ansi_escapes,
+    _strip_evasion_chars_and_osc_bodies,
     _strip_evasion_chars_with_map,
     contains_lone_surrogates,
     outbound_secret_scrubber,
@@ -430,3 +433,89 @@ def test_scrubber_osc_and_embedded_dsn_regressions() -> None:
     assert (
         outbound_secret_scrubber("https://app.example.com:8443/docs/@team/page").redacted is False
     )
+
+
+# ---------------------------------------------------------------------------
+# CI run 1458 perf remediation: C-level strip/scan paths must stay semantically identical.
+# ---------------------------------------------------------------------------
+
+_SEP = ":" + "/" + "/"
+
+
+@pytest.mark.parametrize(
+    ("raw", "cleaned", "osc_bodies"),
+    [
+        ("a\x1b[31mb\x1b[0mc", "abc", []),
+        ("x\x9d\x9d\x9dy", "xy", []),
+        ("x\x1b\x1b\x9bz", "x", []),
+        ("x\x1b\x1b\x9b9y", "x", []),
+        ("t\x1b]0;title\x07u", "tu", [(3, 10)]),
+        ("t\x9d0;link\x9cu", "tu", [(2, 8)]),
+        ("t\x1b]0;a\x1b\\u", "tu", [(3, 6)]),
+        ("a\x1b]0;x", "a0;x", []),
+        ("\x1b[0\x1b[0", "[0[0", []),
+        ("a\x1b]\x07b", "ab", []),
+        ("a\u200bb\ud800c\x00d\ufeffe", "abcde", []),
+        ("no\u200bpe\x1bMk", "nopek", []),
+    ],
+)
+def test_strip_evasion_c_level_tokenizer_semantics(
+    raw: str, cleaned: str, osc_bodies: list[tuple[int, int]]
+) -> None:
+    """Tokenizer output, OSC interior spans, and index maps match the per-char reference."""
+    scan_text, orig_indices, bodies = _strip_evasion_chars_and_osc_bodies(raw)
+    assert scan_text == cleaned
+    assert bodies == osc_bodies
+    assert orig_indices is not None
+    assert len(orig_indices) == len(cleaned)
+    assert all(raw[i] == ch for i, ch in zip(orig_indices, cleaned, strict=True))
+    assert _strip_evasion_chars_and_osc_bodies("plain ascii") == ("plain ascii", None, [])
+    assert _strip_evasion_chars_and_osc_bodies("") == ("", None, [])
+
+
+def test_scan_connection_uris_skips_noop_starts_without_changing_spans() -> None:
+    """Skipping URI starts that precede the first '@' keeps the exact reference spans."""
+    filler = ("a" + _SEP + ":x") * 3_000
+    text = filler + "b" + _SEP + "user:pw@host"
+    spans = _scan_connection_uris(text)
+    assert [text[s:e] for s, e in spans] == ["pw"]
+    assert outbound_secret_scrubber(text).text.endswith(
+        "b" + _SEP + "user:[REDACTED:CONNECTION_URI]@host"
+    )
+    # No '@' at all after the first URI start: nothing to find, nothing skipped incorrectly.
+    assert _scan_connection_uris(filler) == []
+    # Token delimiters between a URI start and the first '@' keep the sequential semantics.
+    assert _scan_connection_uris("http" + _SEP + "u:http" + _SEP + "<:5432&@h+@h)") == []
+    # A userinfo colon may double as the first character of the next '://'.
+    overlap = (
+        "pw@+a" + _SEP + "pwa" + _SEP + "a" + _SEP + "ws" + _SEP + "ws" + _SEP + "&+@localhost"
+    )
+    assert [overlap[s:e] for s, e in _scan_connection_uris(overlap)] == ["/" + "/&+"]
+    chained = (
+        "&)&b-ca.b" + _SEP + ":a" + _SEP + "postgres" + _SEP + "postgres" + _SEP + ":5432@localhost"
+    )
+    assert [chained[s:e] for s, e in _scan_connection_uris(chained)] == ["//:5432"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "kept", "trailing"),
+    [
+        ("secret", "secret", ""),
+        ("secret.,;:", "secret", ".,;:"),
+        ("sec(ret)", "sec(ret)", ""),
+        ("secret))", "secret", "))"),
+        ("a(b))", "a(b)", ")"),
+        ("secret]]", "secret", "]]"),
+        ("a[b]]", "a[b]", "]"),
+        ("tok.)).;", "tok", ".)).;"),
+        (")))", ")", "))"),
+        ("a", "a", ""),
+    ],
+)
+def test_split_signed_url_trailing_peels_runs_linearly(raw: str, kept: str, trailing: str) -> None:
+    """Trailing punctuation and unmatched closers are peeled while keeping >= 1 character."""
+    assert _split_signed_url_trailing(raw) == (kept, trailing)
+    huge = "a" + (")" * 200_000) + ("]" * 20_000)
+    start = time.perf_counter()
+    assert _split_signed_url_trailing(huge) == ("a", huge[1:])
+    assert time.perf_counter() - start < 1.0

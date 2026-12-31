@@ -10,9 +10,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import re
+from collections import deque
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Final
+from itertools import chain
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from kanban.content.unicode_guard import (
     BIDI_ISOLATE_MAX,
@@ -35,8 +37,6 @@ from kanban.content.unicode_guard import (
     SURROGATE_MIN,
     ZW_MAX,
     ZW_MIN,
-    is_c0_c1_control,
-    is_zero_width_or_invisible,
 )
 
 if TYPE_CHECKING:
@@ -164,6 +164,26 @@ def _rewind_embedded_scheme_start(text: str, pwd_start: int, next_scheme: int) -
     return scheme_start
 
 
+def _skip_noop_uri_starts(text: str, match: re.Match[str], pwd_start: int) -> int | None:
+    """Return the scan position that skips URI starts which cannot yield a password span.
+
+    A span needs an '@' inside the segment before the next '://'. When no token delimiter
+    separates this URI start from the first '@' ahead, every URI start before the last one
+    preceding that '@' only advances the scan to the following URI start, so jump straight to
+    that last start (identical spans; one C-speed regex pass instead of a Python loop per URI).
+    Returns ``len(text)`` when no '@' remains and ``None`` when no skip applies.
+    """
+    first_at = text.find("@", pwd_start)
+    if first_at == -1:
+        return len(text)
+    if _RE_URI_TOKEN_STOP.search(text, pwd_start, first_at) is not None:
+        return None
+    # finditer always yields `match` itself (it ends at pwd_start <= first_at)
+    uri_starts = _RE_URI_USER_PASS_START.finditer(text, match.start(), first_at)
+    last_start = deque(uri_starts, 1)[0].start()
+    return last_start if last_start > match.start() else None
+
+
 def _scan_connection_uris(text: str) -> list[tuple[int, int]]:
     """Locate (password_start, password_end) spans in connection URIs in strict O(N) time."""
     if "://" not in text or "@" not in text:
@@ -178,8 +198,10 @@ def _scan_connection_uris(text: str) -> list[tuple[int, int]]:
         if not match:
             break
         pwd_start = match.end()
-        if pwd_start >= n:
-            break
+        skip_to = _skip_noop_uri_starts(text, match, pwd_start)
+        if skip_to is not None:
+            pos = skip_to
+            continue
         if pwd_start >= cached_tok_end:
             stop_m = _RE_URI_TOKEN_STOP.search(text, pwd_start)
             cached_tok_end = stop_m.start() if stop_m else n
@@ -735,23 +757,45 @@ def _is_redacted_placeholder(val: str) -> bool:
     return bool(_RE_REDACTED_PLACEHOLDER.fullmatch(val.strip()))
 
 
+_RE_TRAILING_PUNCT_RUN: Final[re.Pattern[str]] = re.compile(r"[.,;:]++")
+_RE_CLOSE_PAREN_RUN: Final[re.Pattern[str]] = re.compile(r"\)++")
+_RE_CLOSE_BRACKET_RUN: Final[re.Pattern[str]] = re.compile(r"\]++")
+
+
+def _match_run_length(pattern: re.Pattern[str], text: str, start: int) -> int:
+    """Return the length of the run matched by pattern at start (caller guarantees a match)."""
+    return cast("re.Match[str]", pattern.match(text, start)).end() - start
+
+
 def _split_signed_url_trailing(raw_val: str) -> tuple[str, str]:
-    """Split a signed URL secret value from trailing punctuation/unmatched delimiters in O(N)."""
-    end = len(raw_val)
+    """Split a signed URL secret value from trailing punctuation/unmatched delimiters in O(N).
+
+    Peels trailing runs in C-level regex steps (never fewer than one character is kept):
+    sentence punctuation always, and closing ')' / ']' only while they outnumber openers.
+    """
+    total = len(raw_val)
     paren_excess = raw_val.count(")") - raw_val.count("(")
     bracket_excess = raw_val.count("]") - raw_val.count("[")
-    while end > 1:
-        last = raw_val[end - 1]
+    reversed_val = raw_val[::-1]
+    limit = total - 1
+    peeled = 0
+    while peeled < limit:
+        last = reversed_val[peeled]
         if last in ".,;:":
-            end -= 1
+            run_len = _match_run_length(_RE_TRAILING_PUNCT_RUN, reversed_val, peeled)
+            take = min(run_len, limit - peeled)
         elif last == ")" and paren_excess > 0:
-            paren_excess -= 1
-            end -= 1
+            run_len = _match_run_length(_RE_CLOSE_PAREN_RUN, reversed_val, peeled)
+            take = min(run_len, limit - peeled, paren_excess)
+            paren_excess -= take
         elif last == "]" and bracket_excess > 0:
-            bracket_excess -= 1
-            end -= 1
+            run_len = _match_run_length(_RE_CLOSE_BRACKET_RUN, reversed_val, peeled)
+            take = min(run_len, limit - peeled, bracket_excess)
+            bracket_excess -= take
         else:
             break
+        peeled += take
+    end = total - peeled
     return raw_val[:end], raw_val[end:]
 
 
@@ -951,9 +995,7 @@ _RE_DATA_IMAGE_BASE64: Final[re.Pattern[str]] = re.compile(
 _RE_LONE_SURROGATE: Final[re.Pattern[str]] = re.compile(
     f"[{chr(SURROGATE_MIN)}-{chr(SURROGATE_MAX)}]"
 )
-_RE_OSC_STOP: Final[re.Pattern[str]] = re.compile(r"[\x07\x1b\x9b\x9c\x9d]")
-_RE_EVASION_CHAR: Final[re.Pattern[str]] = re.compile(
-    "["
+_EVASION_CLASS: Final[str] = (
     f"{chr(C0_CTRL_MIN)}-{chr(C0_PRE_TAB)}"
     f"{chr(C0_POST_LF)}-{chr(C0_CTRL_MAX)}"
     f"{chr(C1_CTRL_MIN)}-{chr(C1_CTRL_MAX)}"
@@ -965,104 +1007,46 @@ _RE_EVASION_CHAR: Final[re.Pattern[str]] = re.compile(
     f"{chr(SURROGATE_MIN)}-{chr(SURROGATE_MAX)}"
     f"{chr(BOM_CHAR)}"
     f"{chr(PLANE_14_TAG_MIN)}-{chr(PLANE_14_TAG_MAX)}"
-    "]"
+)
+_RE_EVASION_CHAR: Final[re.Pattern[str]] = re.compile(f"[{_EVASION_CLASS}]")
+
+# ANSI building blocks. Every quantifier is possessive and every body class excludes the
+# sequence openers/terminators, so each opener is scanned at most up to the next opener
+# (linear total work) and the C regex engine replaces per-character Python loops.
+# - 7-bit CSI (ESC [) and 8-bit CSI (0x9B): params, intermediates, final byte.
+# - OSC (ESC ] or 0x9D): body terminated by BEL, ST (0x9C) or ESC \.
+# - Two-byte ESC sequences: ESC followed by '@'-'Z' or '\\'-'_'.
+_ANSI_CSI: Final[str] = r"(?:\x1b\[|\x9b)[0-9;?]*+[ -/]*+[@-~]"
+_ANSI_OSC_STOPS: Final[str] = r"\x07\x1b\x9b\x9c\x9d"
+_ANSI_OSC_OPEN: Final[str] = r"(?:\x1b\]|\x9d)"
+_ANSI_OSC_TERM: Final[str] = r"(?:[\x07\x9c]|\x1b\\)"
+_ANSI_ESC2: Final[str] = r"\x1b[@-Z\\-_]"
+
+_RE_ANSI_SEQUENCE: Final[re.Pattern[str]] = re.compile(
+    rf"\x1b\[[0-9;?]*+[ -/]*+[@-~]"
+    rf"|\x9b(?:[0-9;?]*+[ -/]*+[@-~])?"
+    rf"|{_ANSI_OSC_OPEN}(?:[^{_ANSI_OSC_STOPS}]*+{_ANSI_OSC_TERM})?"
+    rf"|{_ANSI_ESC2}"
 )
 
-
-def _consume_ansi_csi(text: str, body_start: int, n: int) -> int | None:
-    """Return end index after a CSI sequence body starting at body_start, or None if malformed."""
-    j = body_start
-    while j < n and text[j] in "0123456789;?":
-        j += 1
-    while j < n and " " <= text[j] <= "/":
-        j += 1
-    if j < n and "@" <= text[j] <= "~":
-        return j + 1
-    return None
-
-
-def _consume_ansi_osc(text: str, body_start: int, n: int) -> int:
-    """Return end index after an OSC sequence body starting at body_start (O(N) bounded)."""
-    if body_start < n and text[body_start] in ("\x1b", "\x9b", "\x9d"):
-        return body_start
-    stop = _RE_OSC_STOP.search(text, body_start)
-    if stop is None:
-        return body_start
-    idx = stop.start()
-    ch = text[idx]
-    if ch in ("\x07", "\x9c"):
-        return idx + 1
-    if ch == "\x1b" and idx + 1 < n and text[idx + 1] == "\\":
-        return idx + 2
-    # Unterminated OSC before another escape opener: drop only the opener
-    return body_start
-
-
-def _consume_ansi_at(text: str, pos: int, n: int) -> int | None:
-    """If an ANSI (7-bit ESC or 8-bit C1) sequence begins at pos, return end index."""
-    ch = text[pos]
-    end: int | None = None
-    if ch == "\x1b" and pos + 1 < n:
-        nxt = text[pos + 1]
-        if nxt == "[":
-            end = _consume_ansi_csi(text, pos + 2, n)
-        elif nxt == "]":
-            end = _consume_ansi_osc(text, pos + 2, n)
-        elif ("@" <= nxt <= "Z") or ("\\" <= nxt <= "_"):
-            end = pos + 2
-    elif ch == "\x9b":
-        csi_end = _consume_ansi_csi(text, pos + 1, n)
-        end = csi_end if csi_end is not None else pos + 1
-    elif ch == "\x9d":
-        end = _consume_ansi_osc(text, pos + 1, n)
-    return end
+# Evasion tokenizer: a maximal run of strippable units. A strippable unit is a terminated OSC
+# sequence, a complete CSI/two-byte ESC sequence, or a single evasion character (which also
+# covers a lone/malformed ANSI opener). OSC is tried first so ``ESC ]`` never degrades to a
+# two-byte sequence when a terminator exists. Terminated OSC interiors are located separately.
+_RE_OSC_TERMINATED: Final[re.Pattern[str]] = re.compile(
+    rf"{_ANSI_OSC_OPEN}(?P<body>[^{_ANSI_OSC_STOPS}]*+){_ANSI_OSC_TERM}"
+)
+_RE_EVASION_RUN: Final[re.Pattern[str]] = re.compile(
+    rf"(?:{_ANSI_OSC_OPEN}[^{_ANSI_OSC_STOPS}]*+{_ANSI_OSC_TERM}"
+    rf"|{_ANSI_CSI}|{_ANSI_ESC2}|[{_EVASION_CLASS}])+"
+)
 
 
 def _strip_ansi_escapes(text: str) -> str:
     """Strip 7-bit ESC and 8-bit C1 ANSI CSI/OSC sequences in O(N) time."""
     if "\x1b" not in text and "\x9b" not in text and "\x9d" not in text:
         return text
-    out: list[str] = []
-    pos = 0
-    n = len(text)
-    while pos < n:
-        stop = _RE_ANSI_OPEN.search(text, pos)
-        if stop is None:
-            out.append(text[pos:])
-            break
-        esc_pos = stop.start()
-        if esc_pos > pos:
-            out.append(text[pos:esc_pos])
-        end_pos = _consume_ansi_at(text, esc_pos, n)
-        if end_pos is not None:
-            pos = end_pos
-            continue
-        out.append(text[esc_pos])
-        pos = esc_pos + 1
-    return "".join(out)
-
-
-_RE_ANSI_OPEN: Final[re.Pattern[str]] = re.compile(r"[\x1b\x9b\x9d]")
-
-
-def _extract_osc_body_span(text: str, pos: int, end_pos: int) -> tuple[int, int] | None:
-    """Return interior (body_start, body_end) for a terminated OSC sequence at pos."""
-    ch = text[pos]
-    if ch == "\x1b" and pos + 1 < len(text) and text[pos + 1] == "]":
-        body_start = pos + 2
-    elif ch == "\x9d":
-        body_start = pos + 1
-    else:
-        return None
-    if end_pos <= body_start:
-        return None
-    if text[end_pos - 1] in ("\x07", "\x9c"):
-        body_end = end_pos - 1
-    elif end_pos - 2 >= body_start and text[end_pos - 2 : end_pos] == "\x1b\\":
-        body_end = end_pos - 2
-    else:
-        return None
-    return (body_start, body_end) if body_end > body_start else None
+    return _RE_ANSI_SEQUENCE.sub("", text)
 
 
 def _strip_evasion_chars_and_osc_bodies(
@@ -1072,41 +1056,33 @@ def _strip_evasion_chars_and_osc_bodies(
 
     Also records interior ``(start, end)`` spans of terminated OSC payloads so
     scanners inspect embedded OSC titles/links without losing OSC-split reassembly.
+
+    Runs entirely in C-level regex/itertools primitives (no per-character or per-sequence
+    Python bytecode), so adversarial 100 KiB inputs stay linear and cheap even when line
+    tracing (coverage) is active.
     """
-    if not text:
-        return text, None, []
-    has_ansi = "\x1b" in text or "\x9b" in text or "\x9d" in text
-    if not has_ansi and not _RE_EVASION_CHAR.search(text):
+    if not text or _RE_EVASION_CHAR.search(text) is None:
         return text, None, []
 
-    out_chars: list[str] = []
-    orig_indices: list[int] = []
+    # Dropped spans (s0, e0), (s1, e1), ... => kept runs (0, s0), (e0, s1), ..., (eN, len).
+    bounds = [
+        0,
+        *chain.from_iterable(map(re.Match.span, _RE_EVASION_RUN.finditer(text))),
+        len(text),
+    ]
+    kept_starts = bounds[0::2]
+    kept_ends = bounds[1::2]
+    cleaned = "".join(map(text.__getitem__, map(slice, kept_starts, kept_ends)))
+    orig_indices = list(chain.from_iterable(map(range, kept_starts, kept_ends)))
+
     osc_bodies: list[tuple[int, int]] = []
-    pos = 0
-    n = len(text)
-    while pos < n:
-        ch = text[pos]
-        if ch in ("\x1b", "\x9b", "\x9d"):
-            end_pos = _consume_ansi_at(text, pos, n)
-            if end_pos is not None:
-                osc_span = _extract_osc_body_span(text, pos, end_pos)
-                if osc_span is not None:
-                    osc_bodies.append(osc_span)
-                pos = end_pos
-                continue
-        cp = ord(ch)
-        if (
-            SURROGATE_MIN <= cp <= SURROGATE_MAX
-            or is_zero_width_or_invisible(cp)
-            or is_c0_c1_control(cp)
-        ):
-            pos += 1
-            continue
-        out_chars.append(ch)
-        orig_indices.append(pos)
-        pos += 1
-
-    return "".join(out_chars), orig_indices, osc_bodies
+    if "\x9d" in text or "\x1b]" in text:
+        osc_bodies = [
+            match.span("body")
+            for match in _RE_OSC_TERMINATED.finditer(text)
+            if match.end("body") > match.start("body")
+        ]
+    return cleaned, orig_indices, osc_bodies
 
 
 def _strip_evasion_chars_with_map(text: str) -> tuple[str, list[int] | None]:
