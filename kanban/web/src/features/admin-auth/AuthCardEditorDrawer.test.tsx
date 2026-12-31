@@ -263,7 +263,7 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
         onSave={vi.fn()}
       />,
     );
-    const closeBtn = screen.getByRole('button', { name: /Close drawer/i });
+    const closeBtn = screen.getByRole('button', { name: /Close dialog/i });
     fireEvent.click(closeBtn);
     expect(onClose).toHaveBeenCalledTimes(1);
 
@@ -2693,8 +2693,13 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
         if (!headerActions) {
           throw new Error('headerActions is null');
         }
-        const closeBtn = headerActions.querySelector('button[aria-label="Close drawer"]');
+        const closeBtn = headerActions.querySelector('button[aria-label="Close dialog"]');
         expect(closeBtn).not.toBeNull();
+        const closeSvg = closeBtn?.querySelector('svg');
+        expect(closeSvg).not.toBeNull();
+        expect(closeSvg?.getAttribute('width')).toBe('16');
+        expect(closeSvg?.getAttribute('height')).toBe('16');
+        expect(closeBtn?.textContent.trim()).toBe('');
 
         unmount();
       }
@@ -2747,7 +2752,7 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
       );
 
       // Verify close button in header
-      const closeBtn = screen.getByLabelText('Close drawer');
+      const closeBtn = screen.getByLabelText('Close dialog');
       fireEvent.click(closeBtn);
       expect(onClose).toHaveBeenCalledTimes(1);
 
@@ -2998,8 +3003,8 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
 
       const rightButtons = rightActions?.querySelectorAll('button') ?? [];
       expect(rightButtons.length).toBe(2);
-      expect(rightButtons[0]?.textContent).toContain('Save Changes');
-      expect(rightButtons[1]?.textContent).toContain('Cancel');
+      expect(rightButtons[0]?.textContent).toContain('Cancel');
+      expect(rightButtons[1]?.textContent).toContain('Save Changes');
 
       expect(document.querySelectorAll('label button.field-help-hint').length).toBe(0);
     });
@@ -3028,8 +3033,8 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
 
       const rightButtons = rightActions?.querySelectorAll('button') ?? [];
       expect(rightButtons.length).toBe(2);
-      expect(rightButtons[0]?.textContent).toContain('Create Card');
-      expect(rightButtons[1]?.textContent).toContain('Cancel');
+      expect(rightButtons[0]?.textContent).toContain('Cancel');
+      expect(rightButtons[1]?.textContent).toContain('Create Card');
 
       expect(document.querySelectorAll('label button.field-help-hint').length).toBe(0);
     });
@@ -3086,10 +3091,10 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
       if (!drawer) throw new Error('drawer not found');
       expect(document.activeElement?.id).toBe('card-provider-kind');
 
-      const cancelBtn = screen.getByRole('button', { name: /^Cancel$/i });
-      cancelBtn.focus();
+      const saveBtn = screen.getByRole('button', { name: /^Create Card$/i });
+      saveBtn.focus();
       const firstHeader = pressTab(drawer);
-      expect(Boolean(firstHeader?.classList.contains('kb-studio-doc-link')) || firstHeader?.textContent === '✕').toBe(true);
+      expect(Boolean(firstHeader?.classList.contains('kb-studio-doc-link')) || firstHeader?.getAttribute('aria-label') === 'Close dialog').toBe(true);
 
       // Keep tabbing through header controls and preset pills until back to #card-provider-kind (skipping FieldHelpHint buttons)
       let current: HTMLElement | null = firstHeader;

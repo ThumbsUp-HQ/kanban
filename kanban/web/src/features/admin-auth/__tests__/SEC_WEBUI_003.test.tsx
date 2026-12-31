@@ -592,7 +592,7 @@ describe('SEC-WEBUI-003: Cross-Browser Secret Masking, Suppression, Length & Vol
 
         // 2. Close button wipes secret
         fireEvent.change(getSecretEl(), { target: { value: 'retained-2' } });
-        fireEvent.click(screen.getByRole('button', { name: /Close drawer/i }));
+        fireEvent.click(screen.getByRole('button', { name: /Close dialog/i }));
         expect(onClose).toHaveBeenCalledTimes(2);
         expect(getSecretEl().value).toBe('');
 

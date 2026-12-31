@@ -1,0 +1,38 @@
+$ cd kanban/web && npm run typecheck
+
+> @kanban/web@0.1.0 typecheck
+> tsc -b --noEmit
+
+EXIT=0
+
+$ cd kanban/web && npx eslint --max-warnings 0 src/features/admin-ai/AiProviderEditorDrawer.tsx src/features/admin-agents/AgentDefinitionEditorDrawer.tsx src/features/admin-auth/AuthCardEditorDrawer.tsx src/features/admin-runners/MintEnrollmentTokenModal.tsx src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx src/features/admin-auth/AuthCardEditorDrawer.test.tsx src/features/admin-auth/__tests__/SEC_WEBUI_003.test.tsx src/features/admin-runners/__tests__/MintEnrollmentTokenModal.test.tsx
+EXIT=0
+
+$ cd kanban/web && npm run build
+
+> @kanban/web@0.1.0 build
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 837 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             1.10 kB │ gzip:     0.57 kB
+dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
+dist/assets/index-NfHLDYIH.css            971.95 kB │ gzip:   135.87 kB
+dist/assets/index-42J7bWRN.js           3,743.17 kB │ gzip: 1,027.27 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1.51s
+EXIT=0
+
+$ python3 scripts/check_no_dashes.py --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan937-3b611f61/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0
+
+EXIT=0

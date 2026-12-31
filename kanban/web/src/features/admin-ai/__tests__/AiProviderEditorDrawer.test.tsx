@@ -2241,20 +2241,34 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         expect(rightGroup?.contains(cancelBtn)).toBe(true);
         expect(rightGroup?.contains(saveBtn)).toBe(true);
 
-        // Verify order in right group: Save Provider before Cancel (KAN-560)
+        // Verify order in right group: Cancel before Register Provider (KAN-937)
         if (!rightGroup) throw new Error('rightGroup not found');
         const rightButtons = Array.from(rightGroup.querySelectorAll('button'));
-        expect(rightButtons[0]).toBe(saveBtn);
-        expect(rightButtons[1]).toBe(cancelBtn);
+        expect(rightButtons[0]).toBe(cancelBtn);
+        expect(rightButtons[1]).toBe(saveBtn);
 
-        // Overall DOM order
+        // Overall DOM order: utility left, then Cancel, then Primary
         if (!footer) throw new Error('footer not found');
         const allButtons: HTMLElement[] = Array.from(footer.querySelectorAll('button'));
         const testIdx = allButtons.indexOf(testBtn);
         const cancelIdx = allButtons.indexOf(cancelBtn);
         const saveIdx = allButtons.indexOf(saveBtn);
-        expect(testIdx).toBeLessThan(saveIdx);
-        expect(saveIdx).toBeLessThan(cancelIdx);
+        expect(testIdx).toBeLessThan(cancelIdx);
+        expect(cancelIdx).toBeLessThan(saveIdx);
+
+        // Verify unified 16x16 inline SVG X close button (KAN-937)
+        const closeBtn = screen.getByTestId('close-provider-drawer-btn');
+        expect(closeBtn.getAttribute('aria-label')).toBe('Close dialog');
+        const closeSvg = closeBtn.querySelector('svg');
+        expect(closeSvg).not.toBeNull();
+        expect(closeSvg?.getAttribute('width')).toBe('16');
+        expect(closeSvg?.getAttribute('height')).toBe('16');
+        expect(closeBtn.textContent.trim()).toBe('');
+
+        // Exercise timeout preset buttons for coverage
+        for (const preset of ['1m', '5m', '10m', '20m', '30m', '60m']) {
+          fireEvent.click(screen.getByTestId(`provider-timeout-preset-${preset}`));
+        }
       });
 
       it('verifies action button clicks and onClose callbacks', () => {
@@ -2291,11 +2305,11 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         if (!drawer) throw new Error('drawer not found');
         expect(document.activeElement?.getAttribute('data-testid')).toBe('provider-kind-select');
 
-        const saveBtn = screen.getByTestId('save-provider-btn');
-        saveBtn.focus();
-        expect(pressTab(drawer)).toBe(screen.getByTestId('cancel-provider-drawer-btn'));
+        const cancelBtn = screen.getByTestId('cancel-provider-drawer-btn');
+        cancelBtn.focus();
+        expect(pressTab(drawer)).toBe(screen.getByTestId('save-provider-btn'));
 
-        // Tabbing past Cancel moves to header controls and wraps back to provider-kind-select
+        // Tabbing past Register Provider moves to header controls and wraps back to provider-kind-select
         let current = pressTab(drawer);
         for (let i = 0; i < 4 && current?.getAttribute('data-testid') !== 'provider-kind-select'; i += 1) {
           expect(current?.classList.contains('field-help-hint')).toBe(false);
@@ -2662,6 +2676,49 @@ describe('AiProviderEditorDrawer (KAN-60 / KB-AI-STUDIO-01 & KAN-400)', () => {
         expect(css).toMatch(/\.kb-drawer-footer,\s*\.kb-modal-footer\s*\{[^}]*background-color:\s*var\(--surface-overlay\);/);
         expect(css).toMatch(/\.kb-drawer-footer,\s*\.kb-modal-footer\s*\{[^}]*border-top:\s*1px solid var\(--border-overlay\);/);
         expect(css).toMatch(/\.kb-budget-modal-card\s*\{[^}]*max-height:\s*min\(90dvh,\s*calc\(100dvh - 32px\)\);/);
+      });
+
+      it('rejects Auto mode submit when probed server_max_ctx_tokens <= maxTokens and omits num_ctx for capped non-ollama', async () => {
+        const probeSpy = vi.spyOn(aiApi, 'probeAiModels').mockResolvedValue({
+          ok: true,
+          models: ['gpt-4o'],
+          model_count: 1,
+          latency_ms: 12,
+          server_max_ctx_tokens: 2048,
+        });
+        const createSpy = vi.spyOn(aiApi, 'createAiProvider').mockResolvedValue(mockExistingProvider);
+
+        render(
+          <AiProviderEditorDrawer
+            isOpen={true}
+            onClose={vi.fn()}
+            provider={null}
+            airGapMode={false}
+            onSaved={vi.fn()}
+          />,
+        );
+
+        fireEvent.click(screen.getByTestId('probe-models-btn'));
+        await waitFor(() => {
+          expect(probeSpy).toHaveBeenCalledTimes(1);
+        });
+
+        fireEvent.click(screen.getByTestId('save-provider-btn'));
+        await waitFor(() => {
+          expect(screen.getByTestId('provider-editor-error').textContent).toContain(
+            'Probed server context window must be greater than Max Tokens.',
+          );
+        });
+
+        fireEvent.click(screen.getByTestId('ctx-mode-cap-btn'));
+        fireEvent.change(screen.getByTestId('provider-num-ctx-input'), {
+          target: { value: '16384' },
+        });
+        fireEvent.click(screen.getByTestId('save-provider-btn'));
+        await waitFor(() => {
+          expect(createSpy).toHaveBeenCalledTimes(1);
+        });
+        expect(createSpy.mock.calls[0]?.[0]?.settings?.num_ctx).toBeUndefined();
       });
     });
   });

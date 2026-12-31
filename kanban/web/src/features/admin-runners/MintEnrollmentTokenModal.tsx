@@ -106,7 +106,21 @@ function MintEnrollmentTokenContent({
           aria-label="Close dialog"
           data-testid="close-mint-modal-btn"
         >
-          ✕
+          <svg
+            viewBox="0 0 16 16"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <line x1="3" y1="3" x2="13" y2="13" />
+            <line x1="13" y1="3" x2="3" y2="13" />
+          </svg>
         </button>
       </div>
 
@@ -181,20 +195,20 @@ function MintEnrollmentTokenContent({
 
           <div className="kb-modal-footer">
             <button
-              type="submit"
-              className="kb-btn kb-btn-primary"
-              disabled={isMinting}
-              data-testid="submit-mint-token-btn"
-            >
-              {isMinting ? 'Minting...' : 'Generate Single-Use Token'}
-            </button>
-            <button
               type="button"
               className="kb-btn kb-btn-secondary"
               onClick={handleClose}
               data-testid="cancel-mint-token-btn"
             >
               Cancel
+            </button>
+            <button
+              type="submit"
+              className="kb-btn kb-btn-primary"
+              disabled={isMinting}
+              data-testid="submit-mint-token-btn"
+            >
+              {isMinting ? 'Minting...' : 'Generate Single-Use Token'}
             </button>
           </div>
         </form>
