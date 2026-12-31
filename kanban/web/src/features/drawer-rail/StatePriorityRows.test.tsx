@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { StatePriorityRows } from './StatePriorityRows';
 import type { ProjectWorkflowState, ProjectPriority } from './railApi';
 import type { IssueDetail } from '../drawer/slots';
@@ -129,7 +129,7 @@ describe('StatePriorityRows', () => {
     expect(screen.getByText('bare-prio')).toBeDefined();
   });
 
-  it('displays custom workflow state emoji in StatePriorityRows badge and select options (KAN-582)', () => {
+  it('omits duplicate state emoji prefix icons in StatePriorityRows select options and badge (KAN-932)', () => {
     render(
       <StatePriorityRows
         issue={{
@@ -146,12 +146,16 @@ describe('StatePriorityRows', () => {
         onPriorityChange={vi.fn()}
       />,
     );
-    expect(screen.getByRole('option', { name: /💡 Crazy_Ideas/ })).toBeDefined();
+    const stateSelect = screen.getByLabelText<HTMLSelectElement>('State');
+    const option = within(stateSelect).getByRole('option', { name: 'Crazy_Ideas' });
+    expect(option).toBeDefined();
+    expect(option.textContent).toBe('Crazy_Ideas');
+    expect(within(stateSelect).queryByRole('option', { name: /💡/ })).toBeNull();
     // KAN-932 Pass 3: no duplicate StateBadge prefix inside the rail State cell
     expect(screen.queryByTestId('prop-state-badge')).toBeNull();
   });
 
-  it('omits duplicate prop-state-badge prefix icon so State select retains full width (KAN-932)', () => {
+  it('omits duplicate prop-state-badge and emoji prefix icon so State select retains full width (KAN-932)', () => {
     const { container } = render(
       <StatePriorityRows
         issue={{
@@ -174,7 +178,10 @@ describe('StatePriorityRows', () => {
     expect(screen.queryByTestId('prop-state-badge')).toBeNull();
     const stateSelect = screen.getByLabelText<HTMLSelectElement>('State');
     expect(stateSelect.value).toBe('s-inprogress');
-    expect(screen.getByRole('option', { name: '⚡ In Progress' })).toBeDefined();
+    const option = within(stateSelect).getByRole('option', { name: 'In Progress' });
+    expect(option).toBeDefined();
+    expect(option.textContent).toBe('In Progress');
+    expect(within(stateSelect).queryByRole('option', { name: /⚡/ })).toBeNull();
   });
 
   it('renders pending, rejected, and approved gate status pills inside the State rail row', () => {
