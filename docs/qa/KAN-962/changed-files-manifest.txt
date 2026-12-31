@@ -1,13 +1,9 @@
 cd88e35046ae3ed630b83905fe5dba9c03803cc52a774d30bec22e13f51fe539  docs/qa/KAN-962/api-specialist-review.md
-ea891206b22a5bebdf8341c2fa8b448209f6023463a84c61e3f168e0de06d90d  docs/qa/KAN-962/build-check.txt
+ce06a436b44794df398a14476d98546e30ec6483ed8e7c3fccb5ec12e174b5c1  docs/qa/KAN-962/build-check.txt
 434f0313dfebea4efa48d2bbb1161824d2e45c9eb810d12996a8791a29230df1  docs/qa/KAN-962/git-diff.patch
-0c80b9292472c3ab832f55c0330a53dd8bb0b8da59acfba7fce8c884f091d94a  docs/qa/KAN-962/message-to-reality-checker.md
+8867c975287b9924dd5d2158f4e4924870c496f49b5e5b98e6b80ddc1ec1fc1e  docs/qa/KAN-962/message-to-reality-checker.md
+0b45576becaa8d30758be71239d09978683362cdf600e4e561db64673f374656  docs/qa/KAN-962/primary-source-excerpts.md
 776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-962/ui-specialist-review.md
-24ceb52a4e9f0098838ceb8beac647645cc8d92ac4d1b7bb460b9f2b6e45477f  docs/qa/KAN-962/unit-test-results.txt
+d2fbb2d84ec16d894487fe93588ee9d1446ac1a141a75d544e160009567d9df8  docs/qa/KAN-962/unit-test-results.txt
 ae7527ce22fd4d38e5191d72184b7cff60ae45db903d0197c48db5ea952f723b  kanban/api/v1/oauth.py
-c901fa8ad6596e98f54dcb576d6805a4d9d01ed3bca4324ad2c8883e8f1db544  kanban/auth/ldap/router.py
 095b2c11c159d08b961d9298382750276ef1465bc563842299a6043460bb74a2  kanban/oauth/device.py
-77916be2d3431a98dacb7d5d066e974bd9dbbff1697f6f3580e891822f1804e0  kanban/oauth/server.py
-6e96659804ecfcbb2630c1d6ba1da7a79df3aff354ee476d6df63bbcb64e8dd0  kanban/security/client_ip.py
-9a61d54419a33806bbcb22f0cf19c5cae9d3e7abcdd34784f542db9db7d4874b  kanban/security/ratelimit/base.py
-245941781c4ebc3fca57807f451a68ad8c8e7256defc27662855436855b57273  kanban/security/ratelimit/valkey.py
