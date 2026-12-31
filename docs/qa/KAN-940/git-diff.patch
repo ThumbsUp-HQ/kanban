@@ -1,0 +1,265 @@
+diff --git a/kanban/web/src/components/ui/gfmAlerts.test.tsx b/kanban/web/src/components/ui/gfmAlerts.test.tsx
+index ff4768948..cc22de393 100644
+--- a/kanban/web/src/components/ui/gfmAlerts.test.tsx
++++ b/kanban/web/src/components/ui/gfmAlerts.test.tsx
+@@ -137,6 +137,7 @@ describe('GFM Alerts in SafeMarkdownPreview & DocMarkdownViewer', () => {
+       spec: { variant: 'danger', title: 'Caution' },
+       rest: '',
+     });
++    expect(parseGfmAlertMarker('[!NOTE](javascript:alert(1))')).toBeNull();
+     expect(parseGfmAlertMarker('Plain blockquote')).toBeNull();
+   });
+ });
+diff --git a/kanban/web/src/features/docs-center/DocsCenterPage.css b/kanban/web/src/features/docs-center/DocsCenterPage.css
+index aa40c5d03..23bbbe260 100644
+--- a/kanban/web/src/features/docs-center/DocsCenterPage.css
++++ b/kanban/web/src/features/docs-center/DocsCenterPage.css
+@@ -802,8 +802,8 @@
+   touch-action: pan-x pan-y;
+   position: relative;
+   background-image:
+-    linear-gradient(to right, var(--bg-surface), rgba(255, 255, 255, 0)),
+-    linear-gradient(to left, var(--bg-surface), rgba(255, 255, 255, 0)),
++    linear-gradient(to right, var(--bg-surface), transparent),
++    linear-gradient(to left, var(--bg-surface), transparent),
+     radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0)),
+     radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0));
+   background-position: left center, right center, left center, right center;
+@@ -841,3 +841,79 @@
+   background: linear-gradient(to left, var(--bg-canvas), transparent);
+ }
+ 
++/* KAN-940: Stack "Choose Your Starting Path" table into full-width >=44px cards below 640px */
++@media (max-width: 639px) {
++  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table-scroll-cue {
++    display: none;
++  }
++
++  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table-container {
++    overflow-x: visible;
++    border: none;
++    background: transparent;
++    background-image: none;
++  }
++
++  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table,
++  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table tbody,
++  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table tr,
++  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table td {
++    display: block;
++    width: 100%;
++    min-width: 0;
++    max-width: 100%;
++    box-sizing: border-box;
++    white-space: normal;
++  }
++
++  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table thead {
++    position: absolute;
++    width: 1px;
++    height: 1px;
++    overflow: hidden;
++    clip-path: inset(50%);
++    white-space: nowrap;
++  }
++
++  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table tbody {
++    display: flex;
++    flex-direction: column;
++    gap: 0.75rem;
++  }
++
++  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-tr {
++    display: flex;
++    flex-direction: column;
++    gap: 0.25rem;
++    padding: 0.75rem 1rem;
++    min-height: 44px;
++    background: var(--bg-canvas);
++    border: 1px solid var(--border-subtle);
++    border-radius: var(--radius-md, 6px);
++  }
++
++  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table .kb-doc-td {
++    border: none;
++    padding: 0.125rem 0;
++    text-align: left;
++    overflow-wrap: break-word;
++    word-break: break-word;
++    box-shadow: none;
++    background: transparent;
++    position: static;
++    min-width: 0;
++    max-width: 100%;
++  }
++
++  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table .kb-doc-td:first-child {
++    color: var(--fg-primary);
++    font-weight: 600;
++  }
++
++  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table .kb-doc-td a {
++    display: inline-flex;
++    align-items: center;
++    min-height: 44px;
++  }
++}
++
+diff --git a/kanban/web/src/features/docs/DocsWorkspaceView.css b/kanban/web/src/features/docs/DocsWorkspaceView.css
+index a7dca00c6..f08a2a675 100644
+--- a/kanban/web/src/features/docs/DocsWorkspaceView.css
++++ b/kanban/web/src/features/docs/DocsWorkspaceView.css
+@@ -529,8 +529,8 @@
+   touch-action: pan-x pan-y;
+   position: relative;
+   background-image:
+-    linear-gradient(to right, var(--bg-surface), rgba(255, 255, 255, 0)),
+-    linear-gradient(to left, var(--bg-surface), rgba(255, 255, 255, 0)),
++    linear-gradient(to right, var(--bg-surface), transparent),
++    linear-gradient(to left, var(--bg-surface), transparent),
+     radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0)),
+     radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0));
+   background-position: left center, right center, left center, right center;
+@@ -1276,6 +1276,25 @@
+   }
+ }
+ 
++@media (max-width: 767px) {
++  .docs-breadcrumbs__label {
++    white-space: normal;
++    overflow: visible;
++    text-overflow: clip;
++    max-width: 100%;
++    overflow-wrap: anywhere;
++    word-break: break-word;
++  }
++
++  .docs-title-input {
++    white-space: pre-wrap;
++    overflow-wrap: anywhere;
++    word-break: break-word;
++    field-sizing: content;
++    min-height: 1.25em;
++  }
++}
++
+ @media (pointer: coarse) {
+   .docs-tree-item__actions {
+     display: inline-flex;
+diff --git a/kanban/web/src/features/docs/PageEditorPane.test.tsx b/kanban/web/src/features/docs/PageEditorPane.test.tsx
+index 96d38726a..aceddedc6 100644
+--- a/kanban/web/src/features/docs/PageEditorPane.test.tsx
++++ b/kanban/web/src/features/docs/PageEditorPane.test.tsx
+@@ -364,4 +364,56 @@ describe('PageEditorPane', () => {
+       expect(screen.getByTestId('page-validation-alert').textContent).toContain('Network error on save');
+     });
+   });
++
++  it('renders read-only GFM alert blockquotes via Callout role="note" and rejects javascript: link spoofing (KAN-940)', async () => {
++    const alertMarkdown = [
++      '> [!IMPORTANT]',
++      '> Security gate requires verified proof.',
++      '',
++      '> [!NOTE]',
++      '> Keep hyphens ASCII only.',
++      '',
++      '> [!NOTE](javascript:alert(1))',
++      '> Spoofed alert link must not become a callout.',
++    ].join('\n');
++
++    vi.spyOn(docsApi, 'fetchPage').mockResolvedValue({
++      ...mockPageData,
++      body_markdown: alertMarkdown,
++    });
++
++    const { container } = render(
++      <QueryClientProvider client={queryClient}>
++        <PageEditorPane pageId="page-auth-studio" projectKey="KAN" readOnly />
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('page-markdown-preview')).toBeDefined();
++    });
++
++    const preview = screen.getByTestId('page-markdown-preview');
++    const importantCallout = preview.querySelector('[data-callout-variant="important"]');
++    const noteCallout = preview.querySelector('[data-callout-variant="info"]');
++
++    expect(importantCallout).not.toBeNull();
++    expect(importantCallout?.getAttribute('role')).toBe('note');
++    expect(importantCallout?.textContent).toContain('Important');
++    expect(importantCallout?.textContent).toContain('Security gate requires verified proof.');
++
++    expect(noteCallout).not.toBeNull();
++    expect(noteCallout?.getAttribute('role')).toBe('note');
++    expect(noteCallout?.textContent).toContain('Note');
++    expect(noteCallout?.textContent).toContain('Keep hyphens ASCII only.');
++
++    expect(preview.querySelectorAll('[data-callout-variant]')).toHaveLength(2);
++    expect(preview.textContent).not.toContain('[!IMPORTANT]');
++    expect(preview.textContent).not.toContain('[!NOTE]');
++    expect(container.querySelectorAll('[role="alert"]')).toHaveLength(0);
++
++    const links = Array.from(preview.querySelectorAll('a'));
++    for (const a of links) {
++      expect(a.getAttribute('href') ?? '').not.toMatch(/^javascript:/i);
++    }
++  });
+ });
+diff --git a/kanban/web/src/features/docs/PageEditorPane.tsx b/kanban/web/src/features/docs/PageEditorPane.tsx
+index 973f53ece..e7227d451 100644
+--- a/kanban/web/src/features/docs/PageEditorPane.tsx
++++ b/kanban/web/src/features/docs/PageEditorPane.tsx
+@@ -16,6 +16,7 @@ import { qk } from '../../api/queryKeys';
+ import { fetchPage, updatePage, type PageResponse } from './docsApi';
+ import { ApiProblem } from '../../api/problem';
+ import { MarkdownEditor } from '../../editor/MarkdownEditor';
++import { SafeMarkdownPreview } from '../activity/SafeMarkdownPreview';
+ import { EmojiHint } from '../../components/emoji/EmojiHint';
+ import { countWords, useReadCompletionObserver } from '../achievements/useReadCompletionObserver';
+ import './DocsWorkspaceView.css';
+@@ -403,20 +404,30 @@ function InnerEditorForm({
+           />
+         )}
+ 
+-        {/* ProseMirror Markdown Editor */}
++        {/* ProseMirror Markdown Editor (editable) or SafeMarkdownPreview (read-only GFM alerts) */}
+         <div ref={editorContainerRef} className="docs-editor-container">
+-          <MarkdownEditor
+-            surface="doc"
+-            value={markdown}
+-            onChange={handleMarkdownChange}
+-            onBlur={handleBlur}
+-            readOnly={readOnly}
+-            maxBytes={1048576}
+-            ariaLabel={`Content for ${title}`}
+-            testId="page-markdown-editor"
+-            projectId={projectKey}
+-            objectId={page.id}
+-          />
++          {readOnly ? (
++            <div data-testid="page-markdown-preview" aria-label={`Content for ${title}`}>
++              <SafeMarkdownPreview
++                markdown={markdown}
++                className="docs-readonly-preview"
++                suppressRawHtml
++              />
++            </div>
++          ) : (
++            <MarkdownEditor
++              surface="doc"
++              value={markdown}
++              onChange={handleMarkdownChange}
++              onBlur={handleBlur}
++              readOnly={false}
++              maxBytes={1048576}
++              ariaLabel={`Content for ${title}`}
++              testId="page-markdown-editor"
++              projectId={projectKey}
++              objectId={page.id}
++            />
++          )}
+         </div>
+ 
+         {saveStatus === 'saving' && (

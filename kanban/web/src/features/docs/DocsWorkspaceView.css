@@ -529,8 +529,8 @@
   touch-action: pan-x pan-y;
   position: relative;
   background-image:
-    linear-gradient(to right, var(--bg-surface), rgba(255, 255, 255, 0)),
-    linear-gradient(to left, var(--bg-surface), rgba(255, 255, 255, 0)),
+    linear-gradient(to right, var(--bg-surface), transparent),
+    linear-gradient(to left, var(--bg-surface), transparent),
     radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0)),
     radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0));
   background-position: left center, right center, left center, right center;
@@ -1273,6 +1273,25 @@
   .docs-modal__select {
     font-size: 16px;
     min-height: 44px;
+  }
+}
+
+@media (max-width: 767px) {
+  .docs-breadcrumbs__label {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .docs-title-input {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    field-sizing: content;
+    min-height: 1.25em;
   }
 }
 

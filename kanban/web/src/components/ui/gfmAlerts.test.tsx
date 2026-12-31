@@ -137,6 +137,7 @@ describe('GFM Alerts in SafeMarkdownPreview & DocMarkdownViewer', () => {
       spec: { variant: 'danger', title: 'Caution' },
       rest: '',
     });
+    expect(parseGfmAlertMarker('[!NOTE](javascript:alert(1))')).toBeNull();
     expect(parseGfmAlertMarker('Plain blockquote')).toBeNull();
   });
 });

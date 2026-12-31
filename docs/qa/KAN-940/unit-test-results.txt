@@ -1,0 +1,16 @@
+$ npx vitest run --coverage (PageEditorPane.tsx, gfmAlerts.ts)
+ Test Files  5 passed (5)
+      Tests  46 passed (46)
+   Duration  4.15s (tests 45%, environment 34%, import 14%, transform 5%, worker 2%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   99.23 |    95.09 |   96.42 |   99.23 |                   
+ components/ui     |     100 |      100 |     100 |     100 |                   
+  gfmAlerts.ts     |     100 |      100 |     100 |     100 |                   
+ features/docs     |   99.17 |    94.84 |   96.29 |   99.17 |                   
+  ...ditorPane.tsx |   99.17 |    94.84 |   96.29 |   99.17 | 259               
+-------------------|---------|----------|---------|---------|-------------------
+EXIT=0
