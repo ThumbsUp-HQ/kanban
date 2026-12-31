@@ -29,6 +29,7 @@ from kanban.api.deps import (
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.timing import timing_floor
 from kanban.api.v1.kek_deps import get_kek_provider
+from kanban.auth.mfa.policy import has_read_only_admin_role
 from kanban.repos.mirror import (
     MirrorManager,
     MirrorPolicy,
@@ -185,6 +186,7 @@ async def list_repo_bindings(
     project: str,
     caller: Caller,
     session: Session,
+    request: Request,
 ) -> list[RepoBindingResponse]:
     """List repository bindings for project. S3.4: returns 404 for non-admins."""
     async with timing_floor(floor_ms=25.0):
@@ -195,7 +197,16 @@ async def list_repo_bindings(
             else caller
         )
         proj = await get_project_or_404(session, scoped_caller, project)
-        if not await _is_project_admin(session, proj.id):
+        is_admin = await _is_project_admin(session, proj.id)
+        if not is_admin and getattr(request.app.state, "session_factory", None) is not None:
+            is_admin = await has_read_only_admin_role(
+                request,
+                scoped_caller,
+                allowed_roles=("PROJECT_ADMIN", "WORKSPACE_ADMIN", "SERVER_ADMIN"),
+                project_id=proj.id,
+                target_workspace_id=active_ws_id,
+            )
+        if not is_admin:
             not_found()
 
         stmt = (
