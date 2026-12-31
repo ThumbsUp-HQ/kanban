@@ -584,6 +584,7 @@ export function AppShell({
               : undefined
           }
           projectCapabilities={effectiveProjectCaps}
+          projectsHasMore={projectsHasMore}
           triggerButtonRef={hamburgerButtonRef}
           user={currentUser}
         />

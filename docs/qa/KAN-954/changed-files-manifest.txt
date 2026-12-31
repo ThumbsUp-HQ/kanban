@@ -1,0 +1,13 @@
+7b98046f20c393ce00d8e47ebf05f1ea97d433469639386f1acc1923c2897626  docs/qa/KAN-954/api-specialist-review.md
+870a133ca0401cf2aa4d92200f6e8a1005cffb22f6f9d1817f72d32488317430  docs/qa/KAN-954/build-check.txt
+01bf2d14ffeaea1d9f94b1403618362fe683653e478033f7b6f5e857204e03ce  docs/qa/KAN-954/contract-sample.json
+a2dfe6a853ee7784b3b953dc220f8c1a6b70618e8d04c23653db7c654d9b4386  docs/qa/KAN-954/git-diff.patch
+250cb094b5f2d32a34455dc32bf1e4bae95effba9a198c58e7cce03c9116cf64  docs/qa/KAN-954/message-to-reality-checker.md
+41af2a9746155099b3c788afe1013df43ad6cbdef4c5813437fcd21a9e1de00e  docs/qa/KAN-954/primary-source-excerpts.md
+1d92a4b767a4c3bdb5ac16b36b6d060881f377ea38306bc9e237fc39da272f30  docs/qa/KAN-954/unit-test-results.txt
+fce8ba32d1ce5cb7ca2728769caaf09a1854e2abf1bd2e243b96d8612fa746fa  kanban/web/public/manifest.json
+fce8ba32d1ce5cb7ca2728769caaf09a1854e2abf1bd2e243b96d8612fa746fa  kanban/web/public/manifest.webmanifest
+6eefde75dc209a4ff0a636bfc27bdbc4063e32eb54ad807606a03294bac55c98  kanban/web/src/app/AppShell.test.tsx
+5633041914cf496b1dd582f135436ad7a7793d0b7376da6ee1bd982de34c94a4  kanban/web/src/app/AppShell.tsx
+3c7262d9ee05add6a96a1bb0f74c7c465441db1f5604113941680202af3f565d  kanban/web/src/app/Sidebar.test.tsx
+fd9d71df5ddd739729faf3c0a8c876b2e7d94878048be6da17f942396a511e81  kanban/web/src/app/Sidebar.tsx
