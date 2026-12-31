@@ -94,4 +94,11 @@ fi
 if validate_abs_no_symlinks "${SOCKET_DIR}"; then
   rm -f "${SOCKET_DIR}/.pg_cfg_dir" "${SOCKET_DIR}/.pg_container_name" "${SOCKET_DIR}/.pg_mode" 2>/dev/null || true
 fi
-rm -rf .kb-pgsock .kb-pgcfg-kanban-pg-test-* 2>/dev/null || true
+LOCAL_SOCK_DIR="$(pwd)/.kb-pgsock"
+if [[ "${SOCKET_DIR}" == "${LOCAL_SOCK_DIR}" ]] && validate_abs_no_symlinks "${LOCAL_SOCK_DIR}"; then
+  rm -rf "${LOCAL_SOCK_DIR}" 2>/dev/null || true
+fi
+LOCAL_CFG_DIR="$(pwd)/.kb-pgcfg-${PG_NAME}"
+if [[ "${PG_NAME}" =~ ^kanban-pg-test-[a-z0-9-]+$ ]] && validate_abs_no_symlinks "${LOCAL_CFG_DIR}"; then
+  rm -rf "${LOCAL_CFG_DIR}" 2>/dev/null || true
+fi
