@@ -1,0 +1,211 @@
+diff --git a/kanban/web/src/app/routes.test.tsx b/kanban/web/src/app/routes.test.tsx
+index 8230cd4be..3546be86b 100644
+--- a/kanban/web/src/app/routes.test.tsx
++++ b/kanban/web/src/app/routes.test.tsx
+@@ -2656,7 +2656,8 @@ describe('IssuesWorkspaceRoute', () => {
+           'Level 3: Planned Multi-Agent Waves',
+         );
+       });
+-      expect(strip.textContent).toContain('point me at the llms.txt at anytime to reconfigure');
++      expect(strip.textContent).toContain('point me at /llms.txt at any time to reconfigure');
++      expect(strip.textContent).not.toContain('at anytime');
+       const cfgLink = screen.getByTestId('workspace-home-configure-onboarding-link');
+       expect(cfgLink.getAttribute('href')).toBe('/projects/OPS/settings?tab=ai-agents');
+ 
+@@ -2680,5 +2681,96 @@ describe('IssuesWorkspaceRoute', () => {
+         screen.getByTestId('workspace-home-configure-onboarding-link').getAttribute('href'),
+       ).toBe('/settings/profile');
+     });
++
++    it('hides Configure Automation Level link for VIEWER and WORKSPACE_GUEST and shows it for PROJECT_ADMIN and WORKSPACE_ADMIN (KAN-943)', async () => {
++      const renderWithRole = async (
++        user: {
++          workspace_role: string;
++          is_workspace_admin?: boolean;
++          is_server_admin?: boolean;
++        },
++        projects: {
++          id: string;
++          identifier: string;
++          name: string;
++          is_project_admin?: boolean;
++          capabilities?: string[];
++        }[],
++      ) => {
++        window.localStorage.removeItem('kb_workspace_onboarding_strip_dismissed');
++        vi.spyOn(window, 'fetch').mockImplementation((input) => {
++          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++          if (url.includes('/api/v1/projects')) {
++            return Promise.resolve(
++              new Response(JSON.stringify({ items: projects }), {
++                status: 200,
++                headers: { 'Content-Type': 'application/json' },
++              }),
++            );
++          }
++          return Promise.resolve(new Response(null, { status: 404 }));
++        });
++        vi.spyOn(client, 'apiFetch').mockImplementation((_method, path) => {
++          if (path.includes('/api/v1/auth/me')) {
++            return Promise.resolve(user);
++          }
++          if (path.includes('/api/v1/users/me/preferences')) {
++            return Promise.resolve({ principal_id: 'u-1', workspace_id: 'w-1' });
++          }
++          return Promise.resolve(null);
++        });
++        const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++        const router = createAppRouter(['/']);
++        const rendered = render(
++          <QueryClientProvider client={qc}>
++            <ThemeProvider>
++              <RouterProvider router={router} />
++            </ThemeProvider>
++          </QueryClientProvider>,
++        );
++        await screen.findByTestId('workspace-home-onboarding-strip');
++        await waitFor(() => {
++          expect(screen.getByTestId('workspace-home-onboarding-strip').textContent).toContain(
++            'point me at /llms.txt at any time to reconfigure',
++          );
++        });
++        return rendered;
++      };
++
++      const baseProject = [{ id: 'p-1', identifier: 'OPS', name: 'Operations', capabilities: ['VIEW'] }];
++
++      // 1. VIEWER cannot see Configure Automation Level link
++      const viewerRender = await renderWithRole({ workspace_role: 'VIEWER' }, baseProject);
++      await waitFor(() => {
++        expect(screen.queryByTestId('workspace-home-configure-onboarding-link')).toBeNull();
++      });
++      expect(screen.getByTestId('workspace-home-onboarding-strip').textContent).not.toContain('at anytime');
++      viewerRender.unmount();
++
++      // 2. WORKSPACE_GUEST cannot see Configure Automation Level link
++      const guestRender = await renderWithRole({ workspace_role: 'WORKSPACE_GUEST' }, baseProject);
++      await waitFor(() => {
++        expect(screen.queryByTestId('workspace-home-configure-onboarding-link')).toBeNull();
++      });
++      guestRender.unmount();
++
++      // 3. PROJECT_ADMIN (member with project admin capability) sees the link
++      const projAdminRender = await renderWithRole(
++        { workspace_role: 'WORKSPACE_MEMBER', is_workspace_admin: false },
++        [{ id: 'p-1', identifier: 'OPS', name: 'Operations', is_project_admin: true, capabilities: ['PROJECT_ADMIN'] }],
++      );
++      const projAdminLink = await screen.findByTestId('workspace-home-configure-onboarding-link');
++      expect(projAdminLink.getAttribute('href')).toBe('/projects/OPS/settings?tab=ai-agents');
++      projAdminRender.unmount();
++
++      // 4. WORKSPACE_ADMIN sees the link
++      const wsAdminRender = await renderWithRole(
++        { workspace_role: 'WORKSPACE_ADMIN', is_workspace_admin: true },
++        baseProject,
++      );
++      const wsAdminLink = await screen.findByTestId('workspace-home-configure-onboarding-link');
++      expect(wsAdminLink.getAttribute('href')).toBe('/projects/OPS/settings?tab=ai-agents');
++      wsAdminRender.unmount();
++    });
+   });
+ });
+diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
+index 63b726f4c..f6032fc5f 100644
+--- a/kanban/web/src/app/routes.tsx
++++ b/kanban/web/src/app/routes.tsx
+@@ -633,6 +633,13 @@ function WorkspaceHomeInner({
+         p.capabilities.includes('ADMIN') ||
+         p.is_project_admin,
+     );
++  const hasProjectAdmin = displayProjects.some(
++    (p) =>
++      p.is_project_admin === true ||
++      p.capabilities?.includes('ADMIN') === true ||
++      p.capabilities?.includes('PROJECT_ADMIN') === true,
++  );
++  const canConfigureAutomation = !isViewer && (canCreateProject || hasProjectAdmin);
+   const primaryKey = displayProjects[0]?.identifier ?? '';
+   const effectiveCast = resolveEffectiveCastConfig(onboardingPrefs);
+   const activeLevelMeta =
+@@ -716,17 +723,19 @@ function WorkspaceHomeInner({
+               {overrideCount > 0 ? ` (${String(overrideCount)} custom)` : ''}
+             </span>
+             <span className="kb-workspace-onboarding-strip__hint">
+-              Tell your agent &quot;point me at the llms.txt at anytime to reconfigure&quot;.
++              Tell your agent &quot;point me at /llms.txt at any time to reconfigure&quot;.
+             </span>
+           </div>
+           <div className="kb-workspace-onboarding-strip__actions">
+-            <Link
+-              to={configureOnboardingTo}
+-              className="kb-workspace-onboarding-strip__link"
+-              data-testid="workspace-home-configure-onboarding-link"
+-            >
+-              Configure Automation Level -&gt;
+-            </Link>
++            {canConfigureAutomation && (
++              <Link
++                to={configureOnboardingTo}
++                className="kb-workspace-onboarding-strip__link"
++                data-testid="workspace-home-configure-onboarding-link"
++              >
++                Configure Automation Level -&gt;
++              </Link>
++            )}
+             <button
+               type="button"
+               className="kb-workspace-onboarding-strip__dismiss"
+diff --git a/kanban/web/src/components/onboarding/AgentQuickSetupCard.test.tsx b/kanban/web/src/components/onboarding/AgentQuickSetupCard.test.tsx
+index 4d4f47d98..8ccb8d847 100644
+--- a/kanban/web/src/components/onboarding/AgentQuickSetupCard.test.tsx
++++ b/kanban/web/src/components/onboarding/AgentQuickSetupCard.test.tsx
+@@ -38,7 +38,8 @@ describe('AgentQuickSetupCard (KAN-853)', () => {
+     expect(pre.textContent).toBe(CANONICAL_AGENT_SETUP_PROMPT);
+     const reconfigureHint = screen.getByTestId('agent-quick-setup-reconfigure-hint');
+     expect(reconfigureHint.textContent).toContain('Levels 1-4');
+-    expect(reconfigureHint.textContent).toContain('point me at the llms.txt at anytime to reconfigure');
++    expect(reconfigureHint.textContent).toContain('point me at /llms.txt at any time to reconfigure');
++    expect(reconfigureHint.textContent).not.toContain('at anytime');
+     expect(container.querySelector('[style]')).toBeNull();
+   });
+ 
+diff --git a/kanban/web/src/components/onboarding/AgentQuickSetupCard.tsx b/kanban/web/src/components/onboarding/AgentQuickSetupCard.tsx
+index a505341f4..953ba7c90 100644
+--- a/kanban/web/src/components/onboarding/AgentQuickSetupCard.tsx
++++ b/kanban/web/src/components/onboarding/AgentQuickSetupCard.tsx
+@@ -233,7 +233,7 @@ export function AgentQuickSetupCard({
+         className="kb-agent-quick-setup-reconfigure-hint"
+         data-testid="agent-quick-setup-reconfigure-hint"
+       >
+-        Automation Levels 1-4: tell your agent &quot;point me at the llms.txt at anytime to
++        Automation Levels 1-4: tell your agent &quot;point me at /llms.txt at any time to
+         reconfigure&quot; whenever you want to adjust skills, planning fan-out, or closing gates.
+       </p>
+ 
+diff --git a/kanban/web/src/features/settings/AgentOnboardingPromptCard.tsx b/kanban/web/src/features/settings/AgentOnboardingPromptCard.tsx
+index e5892366b..a6b3282ae 100644
+--- a/kanban/web/src/features/settings/AgentOnboardingPromptCard.tsx
++++ b/kanban/web/src/features/settings/AgentOnboardingPromptCard.tsx
+@@ -883,7 +883,7 @@ function AgentOnboardingPromptCardInner({
+       <div className="kb-agent-onboarding-reconfigure-wrap">
+         <Callout variant="tip" compact testId="onboarding-reconfigure-notice">
+           Need to adjust later? Tell your agent{' '}
+-          <code>&quot;point me at the llms.txt at anytime to reconfigure&quot;</code> to switch
++          <code>&quot;point me at /llms.txt at any time to reconfigure&quot;</code> to switch
+           levels, skills, planning sub-agents, or closing gates.
+         </Callout>
+       </div>
+diff --git a/kanban/web/src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx b/kanban/web/src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx
+index b988088c1..df2e3320d 100644
+--- a/kanban/web/src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx
+@@ -824,7 +824,8 @@ describe('AgentOnboardingPromptCard component', () => {
+       renderCard();
+ 
+       const notice = screen.getByTestId('onboarding-reconfigure-notice');
+-      expect(notice.textContent).toContain('point me at the llms.txt at anytime to reconfigure');
++      expect(notice.textContent).toContain('point me at /llms.txt at any time to reconfigure');
++      expect(notice.textContent).not.toContain('at anytime');
+ 
+       const preview = screen.getByTestId('agent-onboarding-prompt-preview');
+       expect(preview.textContent).toContain('Point me at /llms.txt at any time to reconfigure');
