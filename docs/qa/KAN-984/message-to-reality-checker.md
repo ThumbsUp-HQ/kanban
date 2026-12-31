@@ -41,7 +41,7 @@ Implemented `[KB-VETO-BREAKER-02]` (strictly frontend, zero backend edits) on br
   - `03-issue-surface-warning-desktop-light.png`
   - `04-workflow-studio-bounds-desktop-light.png`
   - `05-clear-veto-modal-mobile-light.png`
-- Pending: `docs/qa/KAN-984/ui-specialist-review.md` (to be produced by `ui-designer` / `ux-architect` review gate).
+- `docs/qa/KAN-984/ui-specialist-review.md` (`APPROVED` by `Wave UI Designer`).
 
 ## Note on Visual Capture Environment
 All 5 screenshots were captured against the production Vite bundle served locally with mocked API endpoints (`/api/v1/auth/session` + `/api/v1/setup/status`) and WebSocket/SSE stubbed `OPEN` (`readyState = 1`). Zero offline or reconnecting banners appear in any screenshot.

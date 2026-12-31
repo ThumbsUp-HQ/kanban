@@ -1,13 +1,14 @@
 69dfdb7ca6d110bfb95c828ce5abdc3138e4c91c6dcebbd0a4d65d25f9f5dead  docs/qa/KAN-984/api-specialist-review.md
 f574859730048848a091f17993050bd55581c0d4b1533fdca46498849e24039b  docs/qa/KAN-984/build-check.txt
 461384fa170c61b497d49530bd797dcf61d3e32e0df2cdc2adf7342f1e8f514d  docs/qa/KAN-984/git-diff.patch
-e6c93862fc221bc9207f95083564774116916da6e3f43bd00fb766e3868880da  docs/qa/KAN-984/message-to-reality-checker.md
+c48ddbf50564543dfd9bd355e84851e27d08d456c6bc84373a00650f5ae9e819  docs/qa/KAN-984/message-to-reality-checker.md
 587fde7098ebb8eebdb751bab4a1355f4b65470754bd9b9141090683b6f21789  docs/qa/KAN-984/primary-source-excerpts.md
 1084ca989bb6e4c44866557445b0cb1ad4eed49fce7cad46f413e59b91428575  docs/qa/KAN-984/screenshots/01-board-tripped-pill-desktop-light.png
 f391b9a856ecd355461a68ddc074916e92e7af57e7ae03984387a7016f198c00  docs/qa/KAN-984/screenshots/02-clear-veto-modal-desktop-dark.png
 8782160cf34f6c3d4c91123ce5f4cfea7d728dd7055e120173aa97fa6c20efca  docs/qa/KAN-984/screenshots/03-issue-surface-warning-desktop-light.png
 111a39c5308fd49aebb49778ba603714353431199d7a0e2b22c9af461bcb3f10  docs/qa/KAN-984/screenshots/04-workflow-studio-bounds-desktop-light.png
 64aab20dcde915b3bb3ba821d96e92564a28e4bbdd7b14459e6fe1edb4364b3f  docs/qa/KAN-984/screenshots/05-clear-veto-modal-mobile-light.png
+0c6341087aedd02e216982eb3e424286c6798eb442cd211049602ecd462fd497  docs/qa/KAN-984/ui-specialist-review.md
 8e3f236a6ea0f18846a27a14b079a2e05bf41abd9484bda01a05491c161460f4  docs/qa/KAN-984/unit-test-results.txt
 061ee8e5515a62f1f0e2ddaf871840042747af17850c7e74efcdb01600fb94aa  kanban/web/src/features/board/BoardCard.tsx
 2e8dc07c665d84c29bc7425206443c033332e96cafc926d5e9d5b4958f049d09  kanban/web/src/features/board/boardApi.ts
