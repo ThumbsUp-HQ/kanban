@@ -6,6 +6,7 @@ ea3a06097bc5e6f384b8926fd023f813c9948ab3e545d56e80d13f6a17915cb4  docs/qa/KAN-93
 03cb0b1233190b6f2a4b2323efe04b82bf18bd12125eaf5aba41fb877aaad645  docs/qa/KAN-939/screenshots/01-project-settings-general-1440x900-dark.png
 5ecc3dee656f43f4f47c9ac585915efc0f5c7b9f64200ee2d20f061898f8ae9b  docs/qa/KAN-939/screenshots/02-project-settings-danger-1440x900-dark.png
 9bf1c814983ed866ba38ce1f120b59535084f9e0dce6783ce71017d984794f38  docs/qa/KAN-939/screenshots/03-project-settings-general-390x844-light.png
+a20d8fad5d21f2f2de4e08a3649e15012950842258b5fde61f25bcead30cd1cb  docs/qa/KAN-939/ui-specialist-review.md
 f00e497ce2ec51ea616ed3e5c5db6502b46120eff89da1f02400afab24a5794a  docs/qa/KAN-939/unit-test-results.txt
 5f233100dbf5632fa7bb532d8ad317ece93dc2798bf9234ec1c21843640df57b  kanban/web/src/features/settings/ProjectSettingsPage.css
 6d9761c8a0464343f49cab4f6efa4ec1bca21d53a0841bcde14f4d07180e68c5  kanban/web/src/features/settings/ProjectSettingsPage.tsx
