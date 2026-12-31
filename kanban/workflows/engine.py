@@ -36,6 +36,11 @@ from kanban.security.permissions import Capability, evaluate_capabilities
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.issue_keys import resolve_issue_ref
 from kanban.settings import get_settings, resolve_air_gap_mode
+from kanban.workflows.gate_types import (
+    compute_rework_remaining_attempts,
+    format_rework_countdown_warning,
+    resolve_effective_max_rework_attempts,
+)
 from kanban.workflows.manifest import compute_hook_manifest_sha256
 from kanban.workflows.mutations import apply_field_updates, validate_field_updates
 
@@ -716,10 +721,43 @@ class TransitionEngine:
                 continue
 
             if is_reject:
-                max_rework = getattr(hook, "max_rework_attempts", 3) or 3
-                issue.rework_rejection_streak = (issue.rework_rejection_streak or 0) + 1
-                if issue.rework_rejection_streak >= max_rework:
-                    issue.rework_tripped_at = dt.datetime.now(dt.UTC)
+                project = await session.get(Project, issue.project_id)
+                project_default_rework = (
+                    getattr(project, "default_max_rework_attempts", None)
+                    if project is not None
+                    else None
+                )
+                max_rework = resolve_effective_max_rework_attempts(
+                    hook_max=getattr(hook, "max_rework_attempts", None),
+                    project_default=project_default_rework,
+                )
+                now = dt.datetime.now(dt.UTC)
+                if max_rework > 0:
+                    issue.rework_rejection_streak = (issue.rework_rejection_streak or 0) + 1
+                    if issue.rework_rejection_streak >= max_rework:
+                        issue.rework_tripped_at = now
+                    is_tripped = issue.rework_tripped_at is not None
+                    rework_warning = format_rework_countdown_warning(
+                        issue.rework_rejection_streak,
+                        max_rework,
+                        is_tripped=is_tripped,
+                    )
+                else:
+                    is_tripped = False
+                    rework_warning = None
+
+                rework_streak = int(issue.rework_rejection_streak or 0)
+                rework_remaining = compute_rework_remaining_attempts(
+                    rework_streak,
+                    max_rework,
+                    is_tripped=is_tripped,
+                )
+                rework_tripped_iso = (
+                    issue.rework_tripped_at.isoformat()
+                    if issue.rework_tripped_at is not None
+                    else None
+                )
+
                 raw_reason = str(output_json.get("reason") or "Transition rejected by hook")
                 clean_reason = raw_reason.strip()[:2000]
                 await self._record_invocation(
@@ -729,22 +767,45 @@ class TransitionEngine:
                     hook=hook,
                     status="rejected",
                     error_code=None,
-                    output_json={"decision": "reject", "reason": clean_reason},
+                    output_json={
+                        "decision": "reject",
+                        "reason": clean_reason,
+                        "rework_rejection_streak": rework_streak,
+                        "rework_max_attempts": max_rework,
+                        "rework_remaining_attempts": rework_remaining,
+                        "rework_tripped_at": rework_tripped_iso,
+                        "rework_warning": rework_warning,
+                    },
                     duration_us=duration_us,
                 )
                 execution.status = "rejected"
                 execution.verdict_json = {
                     "decision": "reject",
                     "reason": clean_reason,
+                    "rework_rejection_streak": rework_streak,
+                    "rework_max_attempts": max_rework,
+                    "rework_remaining_attempts": rework_remaining,
+                    "rework_tripped_at": rework_tripped_iso,
+                    "rework_warning": rework_warning,
                 }
-                execution.completed_at = dt.datetime.now(dt.UTC)
+                execution.completed_at = now
                 await session.flush()
+                extra_payload: dict[str, Any] = {
+                    "hook_name": hook.name,
+                    "reason": clean_reason,
+                    "rework_rejection_streak": rework_streak,
+                    "rework_max_attempts": max_rework,
+                    "rework_remaining_attempts": rework_remaining,
+                    "rework_tripped_at": rework_tripped_iso,
+                }
+                if rework_warning is not None:
+                    extra_payload["rework_warning"] = rework_warning
                 raise ProblemException(
                     code="TRANSITION_REJECTED_BY_HOOK",
                     status=422,
                     title="Transition Rejected by Hook",
                     detail=clean_reason,
-                    extra={"hook_name": hook.name, "reason": clean_reason},
+                    extra=extra_payload,
                 )
 
             # Mutator field_updates validation and application

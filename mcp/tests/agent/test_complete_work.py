@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import jsonschema
 import pytest
@@ -202,3 +202,35 @@ async def test_mcp_complete_work_allows_failed_and_needs_work_substrings_and_nul
     )
     assert res["status"] == "pending_gate"
     assert res["key"] == "KAN-616"
+
+
+@pytest.mark.asyncio
+async def test_complete_work_rejected_includes_rework_warning() -> None:
+    """Ensure rejected complete_work receipts preserve rework breaker warning metadata."""
+    client = MagicMock()
+    client.request = AsyncMock(
+        return_value={
+            "key": "KAN-983",
+            "state": {"name": "In Progress"},
+            "gate": {
+                "passed": False,
+                "verdict": "reject",
+                "grade": "F",
+                "comment": "Needs more proof",
+                "findings": [],
+                "rework_warning": (
+                    "This ticket will become locked, requiring human intervention, "
+                    "in 1 more failed attempt"
+                ),
+                "rework_rejection_streak": 2,
+                "rework_max_attempts": 3,
+                "rework_remaining_attempts": 1,
+            },
+        }
+    )
+    res = await complete_work({"identifier": "KAN-983", "summary": "Done"}, client=client)
+    assert res["key"] == "KAN-983"
+    assert res["rework_remaining_attempts"] == 1
+    assert res["rework_rejection_streak"] == 2
+    assert res["rework_max_attempts"] == 3
+    assert "1 more failed attempt" in res["rework_warning"]

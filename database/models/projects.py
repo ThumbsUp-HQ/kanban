@@ -14,6 +14,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Integer,
     LargeBinary,
+    SmallInteger,
     String,
     UniqueConstraint,
     text,
@@ -44,6 +45,10 @@ class Project(Base):
         CheckConstraint(
             "default_gate_timeout_ms IS NULL OR default_gate_timeout_ms BETWEEN 1000 AND 3600000",
             name="chk_projects_default_gate_timeout_ms",
+        ),
+        CheckConstraint(
+            "default_max_rework_attempts BETWEEN 0 AND 20",
+            name="chk_projects_default_max_rework_attempts",
         ),
         CheckConstraint(
             "icon_type IN ('letters', 'emoji', 'image')",
@@ -113,6 +118,9 @@ class Project(Base):
     )
     auto_archive_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     default_gate_timeout_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    default_max_rework_attempts: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, default=3, server_default=text("3")
+    )
     icon_type: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'letters'"))
     icon_emoji: Mapped[str | None] = mapped_column(String, nullable=True)
     icon_storage_key: Mapped[str | None] = mapped_column(String, nullable=True)

@@ -205,7 +205,7 @@ def _format_transition_response(
     if isinstance(gate_result, dict) and gate_result.get("error_code") != "GATE_TIMEOUT":
         if bool(gate_result.get("passed")):
             return {"key": key, "state": resolved_state}
-        return {
+        rejected_out: dict[str, Any] = {
             "key": key,
             "state": resolved_state,
             "verdict": gate_result.get("verdict"),
@@ -213,6 +213,16 @@ def _format_transition_response(
             "comment": str(gate_result.get("comment", "")),
             "findings": list(gate_result.get("findings") or []),
         }
+        for rw_key in (
+            "rework_warning",
+            "rework_rejection_streak",
+            "rework_max_attempts",
+            "rework_remaining_attempts",
+            "rework_tripped_at",
+        ):
+            if gate_result.get(rw_key) is not None:
+                rejected_out[rw_key] = gate_result[rw_key]
+        return rejected_out
 
     if "execution_id" in resp_data and "active_agent" in resp_data:
         return {

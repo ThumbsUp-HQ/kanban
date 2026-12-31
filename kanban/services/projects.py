@@ -261,6 +261,7 @@ async def serialize_project(
         default_module_ids=await _default_module_ids(session, project.id),
         auto_archive_days=project.auto_archive_days,
         default_gate_timeout_ms=project.default_gate_timeout_ms,
+        default_max_rework_attempts=int(getattr(project, "default_max_rework_attempts", 3)),
         access_manifest=manifest,
         capabilities=cap_names,
         is_project_admin=is_project_admin,
@@ -361,6 +362,7 @@ async def create_project(
                     is_benchmark_fixture=body.is_benchmark_fixture,
                     auto_archive_days=body.auto_archive_days,
                     default_gate_timeout_ms=body.default_gate_timeout_ms,
+                    default_max_rework_attempts=body.default_max_rework_attempts,
                     icon_type=icon_type,
                     icon_emoji=icon_emoji,
                 )
@@ -680,6 +682,17 @@ async def update_project(  # noqa: C901, PLR0912, PLR0915
             "new": body.default_gate_timeout_ms,
         }
         project.default_gate_timeout_ms = body.default_gate_timeout_ms
+
+    if (
+        "default_max_rework_attempts" in fields
+        and body.default_max_rework_attempts is not None
+        and body.default_max_rework_attempts != project.default_max_rework_attempts
+    ):
+        changes["default_max_rework_attempts"] = {
+            "old": project.default_max_rework_attempts,
+            "new": body.default_max_rework_attempts,
+        }
+        project.default_max_rework_attempts = body.default_max_rework_attempts
 
     new_icon_type, new_icon_emoji, icon_changed = resolve_icon_fields(
         body.icon_type,

@@ -22,7 +22,11 @@ from kanban.api.problems import ProblemException, not_found
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.projects import get_project_or_404
 from kanban.workflows.builtins import seed_builtin_wasm
-from kanban.workflows.gate_types import resolve_effective_gate_timeout_ms
+from kanban.workflows.gate_types import (
+    DEFAULT_MAX_REWORK_ATTEMPTS,
+    resolve_effective_gate_timeout_ms,
+    resolve_effective_max_rework_attempts,
+)
 from kanban.workflows.manifest import compute_hook_manifest_sha256
 from kanban.workflows.mutations import IMMUTABLE_FIELDS, is_in_mutable_universe
 
@@ -77,6 +81,15 @@ class WorkflowHookCreateRequest(BaseModel):
         le=3_600_000,
         description="Optional timeout in milliseconds (1000..3600000)",
     )
+    max_rework_attempts: int | None = Field(
+        default=None,
+        ge=0,
+        le=20,
+        description=(
+            "Optional rework breaker threshold (null = inherit project default, "
+            "0 = disabled, 1..20 = limit)"
+        ),
+    )
     description: str | None = Field(
         default=None,
         max_length=1000,
@@ -95,6 +108,7 @@ class WorkflowHookUpdateRequest(BaseModel):
     wasm_module_sha256: str | None = Field(default=None)
     agent: str | None = Field(default=None)
     timeout_ms: int | None = Field(default=None, ge=1000, le=3_600_000)
+    max_rework_attempts: int | None = Field(default=None, ge=0, le=20)
     description: str | None = Field(default=None, max_length=1000)
 
 
@@ -140,6 +154,8 @@ class WorkflowHookResponse(BaseModel):
     cli_args: list[str] | None = None
     timeout_ms: int | None = None
     effective_timeout_ms: int = 60000
+    max_rework_attempts: int | None = None
+    effective_max_rework_attempts: int = DEFAULT_MAX_REWORK_ATTEMPTS
     repo_binding_slug: str | None = None
     repo_access_mode: str | None = None
     mcp_access_summary: str | None = None
@@ -435,16 +451,25 @@ class WorkflowHookService:
                     )
                     repo_binding_slug = (await session.execute(repo_stmt)).scalar_one_or_none()
 
-        proj_stmt = select(Project.default_gate_timeout_ms).where(
+        proj_stmt = select(
+            Project.default_gate_timeout_ms,
+            Project.default_max_rework_attempts,
+        ).where(
             Project.id == hook.project_id,
             Project.workspace_id == hook.workspace_id,
         )
-        proj_timeout = (await session.execute(proj_stmt)).scalar_one_or_none()
+        proj_row = (await session.execute(proj_stmt)).first()
+        proj_timeout = proj_row[0] if proj_row is not None else None
+        proj_max_rework = proj_row[1] if proj_row is not None else None
 
         effective_timeout_ms = resolve_effective_gate_timeout_ms(
             hook_timeout_ms=hook.timeout_ms,
             project_default_timeout_ms=proj_timeout,
             agent_timeout_ms=agent_timeout,
+        )
+        effective_max_rework_attempts = resolve_effective_max_rework_attempts(
+            hook_max=hook.max_rework_attempts,
+            project_default=proj_max_rework,
         )
 
         wasm_hex = hook.wasm_module_sha256.hex() if hook.wasm_module_sha256 else None
@@ -483,6 +508,8 @@ class WorkflowHookService:
             mcp_access_summary=mcp_summary,
             timeout_ms=hook.timeout_ms,
             effective_timeout_ms=effective_timeout_ms,
+            max_rework_attempts=hook.max_rework_attempts,
+            effective_max_rework_attempts=effective_max_rework_attempts,
             repo_binding_slug=repo_binding_slug,
             repo_access_mode=repo_access_mode,
             inherited_from_template_id=hook.inherited_from_template_id,
@@ -721,6 +748,7 @@ class WorkflowHookService:
             failure_policy=payload.failure_policy,
             manifest_sha256=manifest_sha,
             timeout_ms=payload.timeout_ms,
+            max_rework_attempts=payload.max_rework_attempts,
         )
         session.add(hook)
         await session.flush()
@@ -881,6 +909,9 @@ class WorkflowHookService:
 
         if "timeout_ms" in payload.model_fields_set:
             hook.timeout_ms = payload.timeout_ms
+
+        if "max_rework_attempts" in payload.model_fields_set:
+            hook.max_rework_attempts = payload.max_rework_attempts
 
         if needs_manifest_recompute:
             new_manifest_sha = compute_hook_manifest_sha256(
