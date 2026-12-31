@@ -327,6 +327,15 @@ async def test_verify_non_bypass_role(
     finally:
         await reader_engine.dispose()
 
+    # Dedicated read-only secret-unwrap role (kanban_agent_runtime) must pass
+    agent_rt_dsn = build_dsn(database=db_name, host=socket_dir, user="kanban_agent_runtime")
+    agent_rt_engine = create_rls_engine(agent_rt_dsn, pool_size=1, max_overflow=0)
+    agent_rt_factory = RLSSessionFactory(agent_rt_engine)
+    try:
+        await agent_rt_factory.verify_non_bypass_role()
+    finally:
+        await agent_rt_engine.dispose()
+
 
 @pytest.mark.asyncio
 async def test_rls_context_validation() -> None:

@@ -2082,3 +2082,152 @@ async def test_kan557_service_helpers_and_kek_branches(
             ag_gem_row, session_opener=_seed_opener, app_state=asgi_app.state
         )
     ).error_code == "PROVIDER_CONFIG_INVALID"
+
+
+@pytest.mark.asyncio
+async def test_kan922_saved_provider_probe_test_connection_and_gate_worker_unwrap(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    monkeypatch: pytest.MonkeyPatch,
+    validation_kek_env: None,
+) -> None:
+    """E2E: saved probe-models, test-connection, and GateWorkerRunner unwrap via real role."""
+    del validation_kek_env
+    ws_admin = await make_user("kan922_e2e_admin", workspace_role="WORKSPACE_ADMIN")
+    await _as_aal2(api_env, ws_admin)
+
+    wid = api_env.workspace_id
+    asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
+    secret_sf = asgi_app.state.agent_runtime_session_factory
+    assert secret_sf is not None
+
+    # Confirm the isolated runtime pool genuinely connects as kanban_agent_runtime
+    async with secret_sf.engine.connect() as rt_conn:
+        rt_user = (await rt_conn.execute(text("SELECT current_user"))).scalar_one()
+    assert rt_user == "kanban_agent_runtime"
+
+    raw_secret = "sk-kan922-live-unwrap-test-token-987654"
+    prov_resp = await api_env.client.post(
+        f"/api/v1/workspaces/{wid}/ai-providers",
+        json={
+            "provider_kind": "openai",
+            "display_name": "KAN-922 Live Unwrap OpenAI",
+            "base_url": "http://10.0.0.9:8000/v1",
+            "model_allowlist": ["kan922-test-model"],
+            "api_key": raw_secret,
+            "is_enabled": True,
+        },
+    )
+    assert prov_resp.status_code == 201, prov_resp.text
+    provider_id = uuid.UUID(prov_resp.json()["id"])
+
+    ai_cfg_mod = importlib.import_module("kanban.ai_config.service")
+    import httpx as real_httpx  # noqa: PLC0415
+
+    real_async_client = real_httpx.AsyncClient
+    captured_auth_headers: list[str] = []
+
+    def _mock_handler(request: real_httpx.Request) -> real_httpx.Response:
+        captured_auth_headers.append(request.headers.get("authorization", ""))
+        return real_httpx.Response(
+            200,
+            json={"data": [{"id": "kan922-test-model"}]},
+        )
+
+    def _transport_client(**kwargs: Any) -> real_httpx.AsyncClient:  # noqa: ANN401
+        return real_async_client(transport=real_httpx.MockTransport(_mock_handler), **kwargs)
+
+    async def _pin_lan(_host: str, _port: int, **_kwargs: object) -> str:
+        return "10.0.0.9"
+
+    monkeypatch.setattr(ai_cfg_mod, "resolve_and_pin", _pin_lan)
+    monkeypatch.setattr(
+        ai_cfg_mod,
+        "httpx",
+        SimpleNamespace(
+            AsyncClient=_transport_client,
+            Timeout=real_httpx.Timeout,
+            ConnectError=real_httpx.ConnectError,
+            TimeoutException=real_httpx.TimeoutException,
+        ),
+    )
+
+    # 1. Saved provider probe-models unwraps via real public.ai_provider_secret(UUID)
+    probe_resp = await api_env.client.post(
+        f"/api/v1/workspaces/{wid}/ai-providers/{provider_id}/probe-models"
+    )
+    assert probe_resp.status_code == 200, probe_resp.text
+    probe_body = probe_resp.json()
+    assert probe_body["ok"] is True, probe_body
+    assert "kan922-test-model" in probe_body["models"]
+    assert raw_secret not in probe_resp.text
+
+    # 2. Saved provider test-connection unwraps via real public.ai_provider_secret(UUID)
+    conn_resp = await api_env.client.post(
+        f"/api/v1/workspaces/{wid}/ai-providers/{provider_id}/test-connection"
+    )
+    assert conn_resp.status_code == 200, conn_resp.text
+    conn_body = conn_resp.json()
+    assert conn_body["ok"] is True, conn_body
+    assert raw_secret not in conn_resp.text
+
+    assert captured_auth_headers == [f"Bearer {raw_secret}", f"Bearer {raw_secret}"]
+
+    # 3. GateWorkerRunner secret_session_factory unwraps real secret on kanban_agent_runtime
+    await _assert_gate_worker_unwrap_and_app_rejection(
+        asgi_app=asgi_app,
+        ws_admin_id=ws_admin.id,
+        wid=wid,
+        provider_id=provider_id,
+        raw_secret=raw_secret,
+    )
+
+
+async def _assert_gate_worker_unwrap_and_app_rejection(
+    *,
+    asgi_app: Any,  # noqa: ANN401
+    ws_admin_id: uuid.UUID,
+    wid: uuid.UUID,
+    provider_id: uuid.UUID,
+    raw_secret: str,
+) -> None:
+    """Assert GateWorkerRunner unwraps via kanban_agent_runtime and kanban_app is denied."""
+    from sqlalchemy.exc import ProgrammingError  # noqa: PLC0415
+
+    secret_sf = asgi_app.state.agent_runtime_session_factory
+
+    ai_cfg_mod = importlib.import_module("kanban.ai_config.service")
+    rls_ctx_mod = importlib.import_module("database.session")
+    gate_runner_mod = importlib.import_module("agent.gates.runner")
+
+    runner = gate_runner_mod.GateWorkerRunner(
+        session_factory=asgi_app.state.session_factory,
+        workspace_id=wid,
+        admin_principal_id=ws_admin_id,
+        secret_session_factory=secret_sf,
+    )
+    assert runner.secret_session_factory is secret_sf
+
+    admin_rls_ctx = rls_ctx_mod.RLSContext(
+        principal_id=ws_admin_id,
+        workspace_id=wid,
+        token_scopes=("session",),
+        aal_level=2,
+        read_only=True,
+    )
+    async with asgi_app.state.session_factory.session(admin_rls_ctx) as app_sess:
+        cfg_svc = ai_cfg_mod.AIProviderConfigService(
+            app_sess,
+            secret_session_factory=runner.secret_session_factory,
+        )
+        unwrapped = await cfg_svc.unwrap_api_key(provider_id, rls_context=admin_rls_ctx)
+        try:
+            assert bytes(unwrapped) == raw_secret.encode("utf-8")
+        finally:
+            for idx in range(len(unwrapped)):
+                unwrapped[idx] = 0
+
+        # Negative check: kanban_app alone must be denied EXECUTE on ai_provider_secret
+        app_only_svc = ai_cfg_mod.AIProviderConfigService(app_sess, secret_session_factory=None)
+        with pytest.raises(ProgrammingError, match="permission denied for function"):
+            await app_only_svc.unwrap_api_key(provider_id, rls_context=admin_rls_ctx)
