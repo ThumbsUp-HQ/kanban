@@ -1116,9 +1116,7 @@ class GateCoordinator:
                 is_tripped=is_tripped,
             )
             rework_tripped_iso = (
-                issue.rework_tripped_at.isoformat()
-                if issue.rework_tripped_at is not None
-                else None
+                issue.rework_tripped_at.isoformat() if issue.rework_tripped_at is not None else None
             )
 
             duration_us = int(decision.latency_ms * 1000)

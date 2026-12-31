@@ -285,6 +285,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       is_benchmark_fixture: false,
       auto_archive_days: 30,
       default_gate_timeout_ms: null,
+      default_max_rework_attempts: 3,
     });
   });
 
@@ -3562,6 +3563,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       is_benchmark_fixture: false,
       auto_archive_days: null,
       default_gate_timeout_ms: null,
+      default_max_rework_attempts: 3,
     });
   });
 
@@ -5316,6 +5318,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
         is_benchmark_fixture: true,
         auto_archive_days: null,
         default_gate_timeout_ms: null,
+        default_max_rework_attempts: 3,
       });
     });
 

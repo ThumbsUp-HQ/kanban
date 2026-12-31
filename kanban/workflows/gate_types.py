@@ -133,8 +133,7 @@ def format_rework_countdown_warning(
         return "This ticket is now locked and requires human intervention to clear"
     if remaining == 1:
         return (
-            "This ticket will become locked, requiring human intervention, "
-            "in 1 more failed attempt"
+            "This ticket will become locked, requiring human intervention, in 1 more failed attempt"
         )
     return (
         f"This ticket will become locked, requiring human intervention, "

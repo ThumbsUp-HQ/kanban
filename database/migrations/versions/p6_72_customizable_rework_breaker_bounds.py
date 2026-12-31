@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""customizable rework breaker bounds
+"""customizable rework breaker bounds.
 
 Revision ID: p6_72_customizable_rework_breaker_bounds
 Revises: p6_71_harden_rls_gucs_switch_and_era

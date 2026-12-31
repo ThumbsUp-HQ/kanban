@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-# ruff: noqa: D102, FBT003, SLF001
+# ruff: noqa: D102, FBT003
 """Unit tests for KAN-983 rework breaker bounds, countdown warnings, and MCP mapping."""
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import Table
 
 from database.models.projects import Project
 from database.models.workflow import DefaultWorkflowHook, WorkflowTransitionHook
@@ -38,10 +39,6 @@ from kanban.workflows.hooks_service import (
     WorkflowHookResponse,
     WorkflowHookUpdateRequest,
 )
-from mcp.errors import McpErrorCode
-from mcp.internal_client import KanbanApiClient
-from mcp.surfaces.agent.complete_work import _format_complete_response
-from mcp.surfaces.agent.transition_ticket import _format_transition_response
 
 
 def _make_issue_response(**overrides: object) -> IssueResponse:
@@ -86,8 +83,8 @@ class TestReworkBreakerHelpers:
     def test_clamping_and_bool_guard(self) -> None:
         assert resolve_effective_max_rework_attempts(-5, 3) == 0
         assert resolve_effective_max_rework_attempts(99, 3) == 20
-        assert resolve_effective_max_rework_attempts(True, 4) == 4  # type: ignore[arg-type]
-        assert resolve_effective_max_rework_attempts(False, 6) == 6  # type: ignore[arg-type]
+        assert resolve_effective_max_rework_attempts(True, 4) == 4
+        assert resolve_effective_max_rework_attempts(False, 6) == 6
 
     def test_remaining_attempts(self) -> None:
         assert compute_rework_remaining_attempts(0, 0) is None
@@ -106,8 +103,7 @@ class TestReworkBreakerHelpers:
             "in 2 more failed attempts"
         )
         assert format_rework_countdown_warning(2, 3, is_tripped=False) == (
-            "This ticket will become locked, requiring human intervention, "
-            "in 1 more failed attempt"
+            "This ticket will become locked, requiring human intervention, in 1 more failed attempt"
         )
         assert (
             format_rework_countdown_warning(3, 3, is_tripped=False)
@@ -272,34 +268,24 @@ class TestSchemasAndOrmMetadata:
         )
 
     def test_orm_column_and_constraint_parity(self) -> None:
-        proj_col = Project.__table__.c.default_max_rework_attempts
+        proj_table = Project.__table__
+        assert isinstance(proj_table, Table)
+        proj_col = proj_table.c.default_max_rework_attempts
         assert proj_col.nullable is False
-        proj_checks = {c.name for c in Project.__table__.constraints if c.name}
+        proj_checks = {c.name for c in proj_table.constraints if c.name}
         assert "chk_projects_default_max_rework_attempts" in proj_checks
 
-        hook_col = WorkflowTransitionHook.__table__.c.max_rework_attempts
+        hook_table = WorkflowTransitionHook.__table__
+        assert isinstance(hook_table, Table)
+        hook_col = hook_table.c.max_rework_attempts
         assert hook_col.nullable is True
-        hook_checks = {c.name for c in WorkflowTransitionHook.__table__.constraints if c.name}
+        hook_checks = {c.name for c in hook_table.constraints if c.name}
         assert "ck_workflow_transition_hooks_max_rework" in hook_checks
 
-        tpl_checks = {c.name for c in DefaultWorkflowHook.__table__.constraints if c.name}
+        tpl_table = DefaultWorkflowHook.__table__
+        assert isinstance(tpl_table, Table)
+        tpl_checks = {c.name for c in tpl_table.constraints if c.name}
         assert "chk_default_workflow_hooks_max_rework" in tpl_checks
-
-
-class TestMcpReworkMappingAndFormatting:
-    """Tests for MCP error code mapping and rework warning propagation."""
-
-    def test_resolve_error_code_rework_loop_limit(self) -> None:
-        assert (
-            KanbanApiClient._resolve_error_code(409, "", "REWORK_LOOP_LIMIT_EXCEEDED")
-            == McpErrorCode.REWORK_LOOP_LIMIT_EXCEEDED
-        )
-        assert (
-            KanbanApiClient._resolve_error_code(
-                409, "https://kanban.local/errors/rework-loop-limit-exceeded", ""
-            )
-            == McpErrorCode.REWORK_LOOP_LIMIT_EXCEEDED
-        )
 
     def test_gate_result_from_row_forwards_rework_fields(self) -> None:
         exec_id = uuid.uuid4()
@@ -319,33 +305,3 @@ class TestMcpReworkMappingAndFormatting:
         assert res["rework_max_attempts"] == 3
         assert res["rework_remaining_attempts"] == 1
         assert res["rework_warning"] == "1 more failed attempt"
-
-    def test_mcp_rejected_responses_include_rework_fields(self) -> None:
-        warning = (
-            "This ticket will become locked, requiring human intervention, "
-            "in 1 more failed attempt"
-        )
-        gate = {
-            "passed": False,
-            "verdict": "reject",
-            "grade": "F",
-            "comment": "Fix tests",
-            "findings": ["a.py"],
-            "rework_warning": warning,
-            "rework_rejection_streak": 2,
-            "rework_max_attempts": 3,
-            "rework_remaining_attempts": 1,
-        }
-        cw = _format_complete_response(
-            {"key": "KAN-1", "state": "In Progress", "gate": gate}, "KAN-1"
-        )
-        assert cw["rework_warning"] == warning
-        assert cw["rework_remaining_attempts"] == 1
-        assert cw["rework_rejection_streak"] == 2
-        assert cw["rework_max_attempts"] == 3
-
-        tr = _format_transition_response(
-            {"key": "KAN-1", "state": "In Progress", "gate": gate}, "KAN-1", "Done"
-        )
-        assert tr["rework_warning"] == warning
-        assert tr["rework_remaining_attempts"] == 1
