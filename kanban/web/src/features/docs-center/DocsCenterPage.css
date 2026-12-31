@@ -802,8 +802,8 @@
   touch-action: pan-x pan-y;
   position: relative;
   background-image:
-    linear-gradient(to right, var(--bg-surface), rgba(255, 255, 255, 0)),
-    linear-gradient(to left, var(--bg-surface), rgba(255, 255, 255, 0)),
+    linear-gradient(to right, var(--bg-surface), transparent),
+    linear-gradient(to left, var(--bg-surface), transparent),
     radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0)),
     radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0));
   background-position: left center, right center, left center, right center;
@@ -839,5 +839,81 @@
 .kb-docs-code-scroll-container::after {
   right: 0;
   background: linear-gradient(to left, var(--bg-canvas), transparent);
+}
+
+/* KAN-940: Stack "Choose Your Starting Path" table into full-width >=44px cards below 640px */
+@media (max-width: 639px) {
+  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table-scroll-cue {
+    display: none;
+  }
+
+  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table-container {
+    overflow-x: visible;
+    border: none;
+    background: transparent;
+    background-image: none;
+  }
+
+  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table,
+  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table tbody,
+  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table tr,
+  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table td {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    white-space: normal;
+  }
+
+  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table tbody {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-tr {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.75rem 1rem;
+    min-height: 44px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md, 6px);
+  }
+
+  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table .kb-doc-td {
+    border: none;
+    padding: 0.125rem 0;
+    text-align: left;
+    overflow-wrap: break-word;
+    word-break: break-word;
+    box-shadow: none;
+    background: transparent;
+    position: static;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table .kb-doc-td:first-child {
+    color: var(--fg-primary);
+    font-weight: 600;
+  }
+
+  .kb-doc-h2#choose-your-starting-path + .kb-doc-table-wrap .kb-doc-table .kb-doc-td a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
 }
 

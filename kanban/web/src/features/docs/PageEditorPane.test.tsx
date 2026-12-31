@@ -364,4 +364,56 @@ describe('PageEditorPane', () => {
       expect(screen.getByTestId('page-validation-alert').textContent).toContain('Network error on save');
     });
   });
+
+  it('renders read-only GFM alert blockquotes via Callout role="note" and rejects javascript: link spoofing (KAN-940)', async () => {
+    const alertMarkdown = [
+      '> [!IMPORTANT]',
+      '> Security gate requires verified proof.',
+      '',
+      '> [!NOTE]',
+      '> Keep hyphens ASCII only.',
+      '',
+      '> [!NOTE](javascript:alert(1))',
+      '> Spoofed alert link must not become a callout.',
+    ].join('\n');
+
+    vi.spyOn(docsApi, 'fetchPage').mockResolvedValue({
+      ...mockPageData,
+      body_markdown: alertMarkdown,
+    });
+
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <PageEditorPane pageId="page-auth-studio" projectKey="KAN" readOnly />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('page-markdown-preview')).toBeDefined();
+    });
+
+    const preview = screen.getByTestId('page-markdown-preview');
+    const importantCallout = preview.querySelector('[data-callout-variant="important"]');
+    const noteCallout = preview.querySelector('[data-callout-variant="info"]');
+
+    expect(importantCallout).not.toBeNull();
+    expect(importantCallout?.getAttribute('role')).toBe('note');
+    expect(importantCallout?.textContent).toContain('Important');
+    expect(importantCallout?.textContent).toContain('Security gate requires verified proof.');
+
+    expect(noteCallout).not.toBeNull();
+    expect(noteCallout?.getAttribute('role')).toBe('note');
+    expect(noteCallout?.textContent).toContain('Note');
+    expect(noteCallout?.textContent).toContain('Keep hyphens ASCII only.');
+
+    expect(preview.querySelectorAll('[data-callout-variant]')).toHaveLength(2);
+    expect(preview.textContent).not.toContain('[!IMPORTANT]');
+    expect(preview.textContent).not.toContain('[!NOTE]');
+    expect(container.querySelectorAll('[role="alert"]')).toHaveLength(0);
+
+    const links = Array.from(preview.querySelectorAll('a'));
+    for (const a of links) {
+      expect(a.getAttribute('href') ?? '').not.toMatch(/^javascript:/i);
+    }
+  });
 });

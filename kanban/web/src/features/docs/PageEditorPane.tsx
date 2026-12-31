@@ -16,6 +16,7 @@ import { qk } from '../../api/queryKeys';
 import { fetchPage, updatePage, type PageResponse } from './docsApi';
 import { ApiProblem } from '../../api/problem';
 import { MarkdownEditor } from '../../editor/MarkdownEditor';
+import { SafeMarkdownPreview } from '../activity/SafeMarkdownPreview';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
 import { countWords, useReadCompletionObserver } from '../achievements/useReadCompletionObserver';
 import './DocsWorkspaceView.css';
@@ -403,20 +404,30 @@ function InnerEditorForm({
           />
         )}
 
-        {/* ProseMirror Markdown Editor */}
+        {/* ProseMirror Markdown Editor (editable) or SafeMarkdownPreview (read-only GFM alerts) */}
         <div ref={editorContainerRef} className="docs-editor-container">
-          <MarkdownEditor
-            surface="doc"
-            value={markdown}
-            onChange={handleMarkdownChange}
-            onBlur={handleBlur}
-            readOnly={readOnly}
-            maxBytes={1048576}
-            ariaLabel={`Content for ${title}`}
-            testId="page-markdown-editor"
-            projectId={projectKey}
-            objectId={page.id}
-          />
+          {readOnly ? (
+            <div data-testid="page-markdown-preview" aria-label={`Content for ${title}`}>
+              <SafeMarkdownPreview
+                markdown={markdown}
+                className="docs-readonly-preview"
+                suppressRawHtml
+              />
+            </div>
+          ) : (
+            <MarkdownEditor
+              surface="doc"
+              value={markdown}
+              onChange={handleMarkdownChange}
+              onBlur={handleBlur}
+              readOnly={false}
+              maxBytes={1048576}
+              ariaLabel={`Content for ${title}`}
+              testId="page-markdown-editor"
+              projectId={projectKey}
+              objectId={page.id}
+            />
+          )}
         </div>
 
         {saveStatus === 'saving' && (
