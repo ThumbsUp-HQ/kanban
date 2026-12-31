@@ -686,5 +686,60 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
         );
       });
     });
+
+    it('KAN-986: displays Unlock All Locked Tickets (N) when locked issues exist and confirms bulk reset', async () => {
+      vi.spyOn(api, 'fetchWorkflowHooks').mockResolvedValue([]);
+      const apiFetchSpy = vi.spyOn(client, 'apiFetch').mockImplementation(
+        (method: string, path: string) => {
+          if (method === 'GET' && path === '/api/v1/projects/{project_ref}/issues') {
+            return Promise.resolve({
+              items: [
+                {
+                  id: 'iss-1',
+                  key: 'KAN-1',
+                  summary: 'Locked ticket',
+                  state_id: 'st-1',
+                  board_rank: '0001',
+                  rework_tripped_at: '2026-12-31T18:00:00Z',
+                },
+              ],
+              next_cursor: null,
+            });
+          }
+          if (method === 'POST' && path === '/api/v1/projects/{project_ref}/reset-rework-breakers') {
+            return Promise.resolve({
+              status: 'reset',
+              project_key: 'KAN',
+              unlocked_count: 1,
+              unlocked_keys: ['KAN-1'],
+              skipped_pending_keys: [],
+            });
+          }
+          return Promise.resolve({ is_project_admin: true });
+        },
+      );
+
+      renderPage({ isAdmin: true });
+
+      const unlockBtn = await screen.findByTestId('workflow-unlock-all-vetos-btn');
+      expect(unlockBtn.textContent).toContain('Unlock All Locked Tickets (1)');
+      fireEvent.click(unlockBtn);
+
+      const modal = screen.getByTestId('clear-veto-lock-modal');
+      expect(modal.textContent).toContain('Unlock 1 locked ticket in KAN?');
+      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
+
+      await waitFor(() => {
+        expect(apiFetchSpy).toHaveBeenCalledWith(
+          'POST',
+          '/api/v1/projects/{project_ref}/reset-rework-breakers',
+          {
+            params: { project_ref: 'KAN' },
+            body: { note: null },
+          },
+        );
+      });
+      expect(await screen.findByTestId('project-rework-success')).toBeDefined();
+    });
   });
 });

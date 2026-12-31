@@ -78,6 +78,21 @@ export function BoardView({
   const [dropEdge, setDropEdge] = useState<'top' | 'bottom' | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [pendingHardWipMove, setPendingHardWipMove] = useState<PendingHardWipMove | null>(null);
+  const [isBulkUnlockOpen, setIsBulkUnlockOpen] = useState(false);
+
+  const { data: cachedMe } = useQuery<{
+    principal_type?: string | null;
+    type?: string | null;
+    is_agent?: boolean | null;
+  } | null>({
+    queryKey: qk.me(),
+    queryFn: () => Promise.resolve(null),
+    enabled: false,
+  });
+  const isHumanUser =
+    cachedMe?.principal_type?.toUpperCase() !== 'AGENT' &&
+    cachedMe?.type?.toUpperCase() !== 'AGENT' &&
+    cachedMe?.is_agent !== true;
 
   const snapBack = gates.useCardSnapBackAnimation();
 
@@ -173,9 +188,15 @@ export function BoardView({
 
   const isAdmin = useMemo(() => {
     return currentUserCapabilities.some((cap) =>
-      ['ADMIN', 'PROJECT_ADMIN', 'SERVER_ADMIN'].includes(cap.toUpperCase()),
+      ['ADMIN', 'PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'].includes(cap.toUpperCase()),
     );
   }, [currentUserCapabilities]);
+
+  const lockedCount = useMemo(() => {
+    return issues.filter(
+      (iss) => typeof iss.rework_tripped_at === 'string' && iss.rework_tripped_at.length > 0,
+    ).length;
+  }, [issues]);
 
   const {
     activityByKey,
@@ -612,6 +633,19 @@ export function BoardView({
         </div>
       )}
 
+      {isHumanUser && isAdmin && lockedCount >= 1 && (
+        <div className="board-veto-toolbar" data-testid="board-veto-toolbar">
+          <button
+            type="button"
+            className="veto-bulk-unlock-btn"
+            data-testid="board-unlock-all-vetos-btn"
+            onClick={() => { setIsBulkUnlockOpen(true); }}
+          >
+            <span aria-hidden="true">🛑🤖</span> Unlock All ({String(lockedCount)})
+          </button>
+        </div>
+      )}
+
       <div className="board-lanes" data-testid="board-lanes">
         {sortedStates.map((st) => {
           /* v8 ignore next */
@@ -655,6 +689,36 @@ export function BoardView({
           onSubmit={handleHardWipModalSubmit}
         />
       )}
+
+      <gates.ClearVetoLockModal
+        isOpen={isBulkUnlockOpen}
+        mode="bulk"
+        projectKey={projectKey}
+        lockedCount={lockedCount}
+        onBulkCleared={(res) => {
+          const unlockedSet = new Set(res.unlocked_keys);
+          setLocalIssues((prev) => {
+            const base = prev ?? issues;
+            return base.map((item) =>
+              unlockedSet.has(item.key)
+                ? {
+                    ...item,
+                    rework_rejection_streak: 0,
+                    rework_tripped_at: null,
+                  }
+                : item,
+            );
+          });
+          void queryClient.invalidateQueries({ queryKey: ['issues', projectKey] });
+          void queryClient.invalidateQueries({ queryKey: ['project-locked-count', projectKey] });
+          announce(`Unlocked ${String(res.unlocked_count)} tickets`);
+          if (res.skipped_pending_keys.length > 0) {
+            const msg = `Unlocked ${String(res.unlocked_count)} tickets (${String(res.skipped_pending_keys.length)} skipped with pending gates)`;
+            setToastMessage(msg);
+          }
+        }}
+        onClose={() => { setIsBulkUnlockOpen(false); }}
+      />
     </div>
   );
 }

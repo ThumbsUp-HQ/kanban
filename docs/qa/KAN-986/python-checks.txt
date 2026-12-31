@@ -1,0 +1,23 @@
+=== uv run ruff check kanban/api/v1/issue_workflow.py kanban/tests/workflows/test_bulk_reset_rework_breakers.py ===
+All checks passed!
+EXIT=0
+=== uv run mypy kanban/api/v1/issue_workflow.py kanban/tests/workflows/test_bulk_reset_rework_breakers.py ===
+Success: no issues found in 2 source files
+EXIT=0
+=== uv run pytest --noconftest kanban/tests/workflows/test_bulk_reset_rework_breakers.py ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan986-64886cb3/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan986-64886cb3
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 4 items
+
+kanban/tests/workflows/test_bulk_reset_rework_breakers.py::test_bulk_reset_rework_breakers_unlocks_and_skips_pending PASSED [ 25%]
+kanban/tests/workflows/test_bulk_reset_rework_breakers.py::test_bulk_reset_rework_breakers_empty_body_succeeds PASSED [ 50%]
+kanban/tests/workflows/test_bulk_reset_rework_breakers.py::test_bulk_reset_rework_breakers_rejects_agent_caller PASSED [ 75%]
+kanban/tests/workflows/test_bulk_reset_rework_breakers.py::test_bulk_reset_rework_breakers_rejects_member_caller PASSED [100%]
+
+============================== 4 passed in 2.64s ===============================
+EXIT=0

@@ -1615,6 +1615,14 @@ export function IssuesWorkspaceRoute({
         gate_status: gateStatus,
         pending_gate: (issue as { pending_gate?: PendingGateInfo | null }).pending_gate ?? null,
         latest_gate_verdict: (issue as { latest_gate_verdict?: LatestGateVerdict | null }).latest_gate_verdict ?? null,
+        rework_rejection_streak:
+          (issue as { rework_rejection_streak?: number | null | undefined }).rework_rejection_streak ?? null,
+        rework_tripped_at:
+          (issue as { rework_tripped_at?: string | null | undefined }).rework_tripped_at ?? null,
+        rework_max_attempts:
+          (issue as { rework_max_attempts?: number | null | undefined }).rework_max_attempts ?? null,
+        rework_remaining_attempts:
+          (issue as { rework_remaining_attempts?: number | null | undefined }).rework_remaining_attempts ?? null,
         has_explicit_acl: Boolean(issue.has_explicit_acl),
       };
     });

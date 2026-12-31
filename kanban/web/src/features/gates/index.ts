@@ -8,4 +8,7 @@ export * from './useGateRealtimeSync';
 export * from './GateActivityRow';
 
 export { GateTranscriptModal } from './GateTranscriptModal';
-export { ClearVetoLockModal } from './ClearVetoLockModal';
+export {
+  ClearVetoLockModal,
+  type BulkResetReworkBreakersResponse,
+} from './ClearVetoLockModal';

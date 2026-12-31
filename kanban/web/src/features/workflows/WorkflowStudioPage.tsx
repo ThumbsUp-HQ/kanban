@@ -7,8 +7,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { qk } from '../../api/queryKeys';
 import { Callout } from '../../components/ui/Callout';
 import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
+import { announce } from '../../api/RealtimeStatus';
 import { NotFoundView } from '../../app/routes';
 import { useAuth } from '../auth/AuthContext';
+import { fetchAllBoardIssues } from '../board/boardApi';
+import { ClearVetoLockModal } from '../gates/ClearVetoLockModal';
 import { TransitionRuleCard } from './TransitionRuleCard';
 import { AttachHookDialog } from './AttachHookDialog';
 import { DryRunDrawer } from './DryRunDrawer';
@@ -91,10 +94,48 @@ export function WorkflowStudioPage({
     if (projectQuery.data?.is_project_admin === true) return true;
     const caps = projectQuery.data?.capabilities;
     if (caps && Array.isArray(caps)) {
-      return caps.includes('ADMIN') || caps.includes('PROJECT_ADMIN');
+      return (
+        caps.includes('ADMIN') ||
+        caps.includes('PROJECT_ADMIN') ||
+        caps.includes('WORKSPACE_ADMIN') ||
+        caps.includes('SERVER_ADMIN')
+      );
     }
     return false;
   }, [queryNonAdmin, propIsAdmin, projectQuery.data]);
+
+  const { data: cachedMe } = useQuery<{
+    principal_type?: string | null;
+    type?: string | null;
+    is_agent?: boolean | null;
+  } | null>({
+    queryKey: qk.me(),
+    queryFn: () => Promise.resolve(null),
+    enabled: false,
+  });
+  const isHumanUser =
+    cachedMe?.principal_type?.toUpperCase() !== 'AGENT' &&
+    cachedMe?.type?.toUpperCase() !== 'AGENT' &&
+    cachedMe?.is_agent !== true;
+
+  const [isBulkUnlockOpen, setIsBulkUnlockOpen] = useState(false);
+
+  const lockedIssuesQuery = useQuery({
+    queryKey: ['project-locked-count', projectKey],
+    queryFn: async (): Promise<number> => {
+      try {
+        const all = await fetchAllBoardIssues(projectKey, { lod: 'summary', maxPages: 10 });
+        return all.filter(
+          (i) => typeof i.rework_tripped_at === 'string' && i.rework_tripped_at.length > 0,
+        ).length;
+      } catch {
+        return 0;
+      }
+    },
+    enabled: isUserAdmin && isHumanUser && projectKey.length > 0,
+    staleTime: 15_000,
+  });
+  const lockedCount = lockedIssuesQuery.data ?? 0;
 
   // Main rules query
   const rulesQuery = useQuery({
@@ -705,6 +746,16 @@ export function WorkflowStudioPage({
             >
               {isSavingRework ? 'Saving...' : 'Save'}
             </button>
+            {isHumanUser && lockedCount >= 1 && (
+              <button
+                type="button"
+                className="veto-bulk-unlock-btn"
+                data-testid="workflow-unlock-all-vetos-btn"
+                onClick={() => { setIsBulkUnlockOpen(true); }}
+              >
+                <span aria-hidden="true">🛑🤖</span> Unlock All Locked Tickets ({String(lockedCount)})
+              </button>
+            )}
           </div>
         </div>
         {reworkSuccess && (
@@ -810,6 +861,24 @@ export function WorkflowStudioPage({
         />
       )}
 
+      <ClearVetoLockModal
+        isOpen={isBulkUnlockOpen}
+        mode="bulk"
+        projectKey={projectKey}
+        lockedCount={lockedCount}
+        onBulkCleared={(res) => {
+          setReworkSuccess(
+            res.skipped_pending_keys.length > 0
+              ? `Unlocked ${String(res.unlocked_count)} tickets (${String(res.skipped_pending_keys.length)} skipped with pending gates).`
+              : `Unlocked ${String(res.unlocked_count)} tickets.`,
+          );
+          setReworkError(null);
+          void queryClient.invalidateQueries({ queryKey: ['issues', projectKey] });
+          void queryClient.invalidateQueries({ queryKey: ['project-locked-count', projectKey] });
+          announce(`Unlocked ${String(res.unlocked_count)} tickets`);
+        }}
+        onClose={() => { setIsBulkUnlockOpen(false); }}
+      />
 
     </div>
   );
