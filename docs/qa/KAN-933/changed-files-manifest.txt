@@ -9,6 +9,6 @@
 9332a6a7d706b0c1d728f6d4aecf05595f692c90e45c90215057ac9e91f22f9a  docs/qa/KAN-933/screenshots/04-timeline-mobile-390x844-light.png
 d8188f8bdcc72676eaeccf702d5f29889d1ee19c8f50dd288d28065f240005c5  docs/qa/KAN-933/screenshots/05-timeline-mobile-390x844-dark.png
 076f4af52ca3e319a9c6e0887953d3a4c94a589201610f250860ac50bfe2487a  docs/qa/KAN-933/screenshots/dom-metrics.json
-e6daf073b5356415d06aeb9939b9d0e84c06e4f4c492404bbce66fecdc4c3984  docs/qa/KAN-933/ui-specialist-review.md
+62b2a1cfa7ffd7443715ba19117eda2847bf2a9aecc169b5617c4ca5796913a4  docs/qa/KAN-933/ui-specialist-review.md
 cb5138f88503e6150f9304f3e2fc7cc7f10b50ade1866db2e414aef537ca9f96  docs/qa/KAN-933/unit-test-results.txt
 086ded17a3cf98cc3c6fecc9422712a9ff39e2c94a7cda707ee667f9944e8917  kanban/web/src/features/timeline/TimelineView.test.tsx
