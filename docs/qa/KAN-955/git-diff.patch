@@ -1,0 +1,153 @@
+diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.css b/kanban/web/src/features/activity/SafeMarkdownPreview.css
+index 47e70509f..0049069ed 100644
+--- a/kanban/web/src/features/activity/SafeMarkdownPreview.css
++++ b/kanban/web/src/features/activity/SafeMarkdownPreview.css
+@@ -51,13 +51,14 @@
+   background: var(--bg-hover);
+   color: var(--fg-primary);
+   border: 1px solid var(--border-subtle);
+-  padding: 1px 5px;
++  padding: 0.08em 0.28em;
+   border-radius: var(--radius-sm, 4px);
+   font-family: var(--font-mono, monospace);
+   font-variant-ligatures: none;
+   font-feature-settings: "liga" 0, "calt" 0;
+   font-size: 13px;
+-  overflow-wrap: anywhere;
++  overflow-wrap: break-word;
++  word-break: normal;
+ }
+ 
+ .safe-md__link {
+diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx b/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
+index 59c042e75..ebff04e13 100644
+--- a/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
++++ b/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
+@@ -1,6 +1,8 @@
+ import { describe, it, expect, beforeEach, vi } from 'vitest';
+ import { render, screen } from '@testing-library/react';
+ import React from 'react';
++import fs from 'node:fs';
++import path from 'node:path';
+ import {
+   SafeMarkdownPreview,
+   registerCommentBodyRenderer,
+@@ -646,5 +648,17 @@ describe('SafeMarkdownPreview', () => {
+       ).toBe('Hello & <b> "ok" \'x\'');
+       expect(stripTagsToText('Empty <> angles')).toBe('Empty  angles');
+     });
++
++    it('KAN-955: inline code wraps on word boundaries with compact horizontal padding', () => {
++      const cssPath = path.resolve(__dirname, './SafeMarkdownPreview.css');
++      const css = fs.readFileSync(cssPath, 'utf-8');
++      const ruleMatch = /\.safe-md__inline-code\s*\{([^}]*)\}/.exec(css);
++      expect(ruleMatch).not.toBeNull();
++      const rule = ruleMatch?.[1] ?? '';
++      expect(rule).toContain('overflow-wrap: break-word;');
++      expect(rule).toContain('word-break: normal;');
++      expect(rule).not.toContain('overflow-wrap: anywhere;');
++      expect(rule).toContain('padding: 0.08em 0.28em;');
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/docs-center/DocMarkdownViewer.css b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
+index 42c931762..0bff8a572 100644
+--- a/kanban/web/src/features/docs-center/DocMarkdownViewer.css
++++ b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
+@@ -169,10 +169,12 @@
+   font-size: 0.875em;
+   background: var(--bg-hover);
+   color: var(--fg-primary);
+-  padding: 0.125rem 0.375rem;
++  padding: 0.08em 0.28em;
+   border-radius: 4px;
+   border: 1px solid var(--border-subtle);
+   white-space: nowrap;
++  overflow-wrap: break-word;
++  word-break: normal;
+   box-decoration-break: clone;
+   -webkit-box-decoration-break: clone;
+ }
+@@ -443,7 +445,7 @@
+ 
+   .kb-doc-table-wrap--prose .kb-doc-table td code,
+   .kb-doc-table-wrap--prose .kb-doc-inline-code {
+-    overflow-wrap: anywhere;
++    overflow-wrap: break-word;
+     word-break: normal;
+   }
+ 
+@@ -588,7 +590,8 @@
+   .kb-doc-blockquote .kb-doc-inline-code,
+   .kb-callout .kb-doc-inline-code {
+     white-space: normal;
+-    overflow-wrap: anywhere;
++    overflow-wrap: break-word;
++    word-break: normal;
+     box-decoration-break: clone;
+     -webkit-box-decoration-break: clone;
+   }
+diff --git a/kanban/web/src/features/docs-center/DocsCenterPage.css b/kanban/web/src/features/docs-center/DocsCenterPage.css
+index 23bbbe260..f9b81c7bb 100644
+--- a/kanban/web/src/features/docs-center/DocsCenterPage.css
++++ b/kanban/web/src/features/docs-center/DocsCenterPage.css
+@@ -429,6 +429,13 @@
+   margin: 0 auto;
+ }
+ 
++.kb-docs-content-wrapper :not(pre) > code,
++.kb-docs-main :not(pre) > code {
++  padding: 0.08em 0.28em;
++  overflow-wrap: break-word;
++  word-break: normal;
++}
++
+ .kb-docs-meta-bar {
+   display: flex;
+   flex-wrap: wrap;
+diff --git a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+index f86b2bed7..7247fd1d4 100644
+--- a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
++++ b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+@@ -2616,5 +2616,41 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
+       const navTextRule = navTextMatch?.[1] ?? '';
+       expect(navTextRule).toContain('width: 100%;');
+     });
++
++    it('KAN-955: inline code in DocMarkdownViewer.css and DocsCenterPage.css uses break-word wrapping and compact padding', () => {
++      const viewerCssPath = path.resolve(__dirname, '../DocMarkdownViewer.css');
++      const viewerCss = fs.readFileSync(viewerCssPath, 'utf-8');
++      const inlineMatch = /\.kb-doc-inline-code\s*\{([^}]*)\}/.exec(viewerCss);
++      expect(inlineMatch).not.toBeNull();
++      const inlineRule = inlineMatch?.[1] ?? '';
++      expect(inlineRule).toContain('padding: 0.08em 0.28em;');
++      expect(inlineRule).toContain('overflow-wrap: break-word;');
++      expect(inlineRule).toContain('word-break: normal;');
++
++      const proseTableInlineMatch =
++        /\.kb-doc-table-wrap--prose\s+\.kb-doc-inline-code\s*\{([^}]*)\}/.exec(viewerCss);
++      expect(proseTableInlineMatch).not.toBeNull();
++      const proseTableInlineRule = proseTableInlineMatch?.[1] ?? '';
++      expect(proseTableInlineRule).toContain('overflow-wrap: break-word;');
++      expect(proseTableInlineRule).toContain('word-break: normal;');
++      expect(proseTableInlineRule).not.toContain('overflow-wrap: anywhere;');
++
++      const mobileInlineMatch =
++        /\.kb-callout\s+\.kb-doc-inline-code\s*\{([^}]*)\}/.exec(viewerCss);
++      expect(mobileInlineMatch).not.toBeNull();
++      const mobileInlineRule = mobileInlineMatch?.[1] ?? '';
++      expect(mobileInlineRule).toContain('overflow-wrap: break-word;');
++      expect(mobileInlineRule).toContain('word-break: normal;');
++      expect(mobileInlineRule).not.toContain('overflow-wrap: anywhere;');
++
++      const pageCssPath = path.resolve(__dirname, '../DocsCenterPage.css');
++      const pageCss = fs.readFileSync(pageCssPath, 'utf-8');
++      const pageInlineMatch = /\.kb-docs-main\s+:not\(pre\)\s*>\s*code\s*\{([^}]*)\}/.exec(pageCss);
++      expect(pageInlineMatch).not.toBeNull();
++      const pageInlineRule = pageInlineMatch?.[1] ?? '';
++      expect(pageInlineRule).toContain('padding: 0.08em 0.28em;');
++      expect(pageInlineRule).toContain('overflow-wrap: break-word;');
++      expect(pageInlineRule).toContain('word-break: normal;');
++    });
+   });
+ });

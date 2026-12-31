@@ -1,0 +1,12 @@
+673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-955/api-specialist-review.md
+3399cfcf2df0bb5a86e9e7fa3a2741b7e0ea9f184020a3f7a9f3f43a6073a73c  docs/qa/KAN-955/build-check.txt
+41b42fdce4729445968c822573fe47da7344a64b759f5f3834f4914113abfd41  docs/qa/KAN-955/git-diff.patch
+0769e2c4124967bf9ee825a1d0d4c77ca8aa374340f98ca8fb0199e1366b157b  docs/qa/KAN-955/message-to-reality-checker.md
+c126f638210ff749bcf590c9577eccfdc90659cea99e04901f324327d6a2d180  docs/qa/KAN-955/primary-source-excerpts.md
+71898561fe5fd02908b39bf6264a6ae5ae35b8a7539f633399adc2bb723f6784  docs/qa/KAN-955/screenshots/docs-inline-code-1024x768.png
+59c89d5f67eae76c85e05ca0b677f27f5ac114e6696c62f00c3f7f6bf6cfea3b  docs/qa/KAN-955/screenshots/docs-inline-code-1440x900.png
+782d8ab21330cc2ee3f2b703a920640362e2a14b9f41fcfa32401773a087896d  docs/qa/KAN-955/screenshots/docs-inline-code-390x844.png
+8368dbb0a05c86e6db6787b7a380f598aff04ebe5ced33e0c2b4c6137774b416  docs/qa/KAN-955/unit-test-results.txt
+af6378dd25a9e25f02fc6b81fd5b9db649ee968d84533b4f81509eee2a8d423d  kanban/web/src/features/activity/SafeMarkdownPreview.css
+663ae876c2cb2492e2ceca3ab3db69401fc03de7c00792c1e6cce4d9637c6955  kanban/web/src/features/docs-center/DocMarkdownViewer.css
+d713291b2ee21483f674445cfa5ed6cac489274ddff5c67d49e5cdb09a4b4817  kanban/web/src/features/docs-center/DocsCenterPage.css

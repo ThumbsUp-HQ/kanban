@@ -1,0 +1,19 @@
+$ npx vitest run --coverage --coverage.include='src/features/docs-center/DocMarkdownViewer.tsx' --coverage.include='src/features/docs-center/DocsCenterPage.tsx' src/features/activity/SafeMarkdownPreview.test.tsx src/features/docs-center/__tests__/DocsCenter.test.tsx src/features/docs-center/DocsCenterPage.test.tsx src/features/docs-center/__tests__/DocsA11yAudit.test.tsx
+       ✓ asserts resolveSectionElement resolves Studio-Configuration-Reference Slice-2 section anchors 437ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 5133ms
+       ✓ asserts resolveSectionElement and parseDocHref resolve all Wave B4b docHref targets to real rendered heading IDs (KAN-494) 515ms
+
+ Test Files  4 passed (4)
+      Tests  113 passed (113)
+   Start at  12:27:30
+   Duration  31.16s (tests 85%, environment 10%, import 3%, transform 1%, worker 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   98.97 |    95.02 |     100 |   99.82 |                   
+ ...downViewer.tsx |    98.8 |    95.03 |     100 |   99.75 | 92                
+ ...CenterPage.tsx |    99.4 |       95 |     100 |     100 | 60-63,96,222-225  
+-------------------|---------|----------|---------|---------|-------------------
+EXIT=0

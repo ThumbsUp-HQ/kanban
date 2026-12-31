@@ -429,6 +429,13 @@
   margin: 0 auto;
 }
 
+.kb-docs-content-wrapper :not(pre) > code,
+.kb-docs-main :not(pre) > code {
+  padding: 0.08em 0.28em;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
 .kb-docs-meta-bar {
   display: flex;
   flex-wrap: wrap;
