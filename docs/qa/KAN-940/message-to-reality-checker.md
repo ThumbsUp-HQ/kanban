@@ -31,14 +31,12 @@ Summed Turn-1 line count: `172` lines (`<= 220` cap).
 
 ## Screenshots (`docs/qa/KAN-940/screenshots/`)
 
-Captured against hermetic local Vite `dist` build with mocked API routes (`VIEWER` role):
+Captured against hermetic local Vite `dist` build with mocked `/api/v1/auth/session`, API routes (`VIEWER` role), and `WebSocket`/`EventSource` stubbed to `OPEN` (`hasOfflineBanner=false` on all captures):
 - `docs-center-desktop-light.png` (`1440x900` Light: `scrollWidth=1440`, 4 rows `886x65`)
 - `docs-center-desktop-dark.png` (`1440x900` Dark: `scrollWidth=1440`, 4 rows `886x65`)
 - `docs-center-mobile-light.png` (`390x844` Light: `scrollWidth=390`, 4 cards `358x142..164`)
 - `docs-center-mobile-dark.png` (`390x844` Dark: `scrollWidth=390`, 4 cards `358x142..164`)
-- `docs-alerts-desktop-light.png` (`1440x900` Light: 3 callouts, `roleAlerts=0`, `scrollWidth=1440`)
-- `docs-alerts-desktop-dark.png` (`1440x900` Dark: 3 callouts, `roleAlerts=0`, `scrollWidth=1440`)
-- `docs-alerts-mobile-light.png` (`390x844` Light: 3 callouts, `roleAlerts=0`, `scrollWidth=390`, wrapped title/breadcrumbs)
-- `docs-alerts-mobile-dark.png` (`390x844` Dark: 3 callouts, `roleAlerts=0`, `scrollWidth=390`, wrapped title/breadcrumbs)
-
-Note: In the mocked `docs-alerts-*` captures, the bottom-left `"Offline - changes will sync when reconnected"` banner appears because the static preview has no backend WebSocket handshake.
+- `docs-alerts-desktop-light.png` (`1440x900` Light: 3 callouts, `roleAlerts=0`, `hasOfflineBanner=false`, `scrollWidth=1440`)
+- `docs-alerts-desktop-dark.png` (`1440x900` Dark: 3 callouts, `roleAlerts=0`, `hasOfflineBanner=false`, `scrollWidth=1440`)
+- `docs-alerts-mobile-light.png` (`390x844` Light: 3 callouts, `roleAlerts=0`, `hasOfflineBanner=false`, `scrollWidth=390`, wrapped title/breadcrumbs)
+- `docs-alerts-mobile-dark.png` (`390x844` Dark: 3 callouts, `roleAlerts=0`, `hasOfflineBanner=false`, `scrollWidth=390`, wrapped title/breadcrumbs)

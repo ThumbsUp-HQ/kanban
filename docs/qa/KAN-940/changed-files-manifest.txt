@@ -1,12 +1,12 @@
 673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-940/api-specialist-review.md
 1d400bcb1fc9fa81a7f3069b51455195d8d739b1c29f75f143b20eb09dd8cf6c  docs/qa/KAN-940/build-check.txt
 78e192bbf5cc3f48d261b46accd0f5353a80202197adb9cca91c0c5922e84b4d  docs/qa/KAN-940/git-diff.patch
-20191cb83030351386d52281c3809017b640a9b44bfbee639383207376b95aaf  docs/qa/KAN-940/message-to-reality-checker.md
+66466a4462055380e93d06dda0b61de580b7c6fbe3112ee977698eb81e086db6  docs/qa/KAN-940/message-to-reality-checker.md
 85c992854b8d63a7be9d011da0e271813ff6f866d3f991ac863396022eb42768  docs/qa/KAN-940/primary-source-excerpts.md
-eba96b060efa751ee2dfbcb35f52daf60861f6f39736a0d093807c25eb2bf7f4  docs/qa/KAN-940/screenshots/docs-alerts-desktop-dark.png
-221d126d312f9dec7b5ed4ea4a3322ea862c767217fc0e88e00d95b607e999a7  docs/qa/KAN-940/screenshots/docs-alerts-desktop-light.png
-0f1e1289342c3be88d170e37a59678d4f4dfaf67bda2d4d9eeb4c2efe56b5c9d  docs/qa/KAN-940/screenshots/docs-alerts-mobile-dark.png
-020327d4ff7814148954dc159f0cdf909c41327ffd06ea8accdee8c214fa66a3  docs/qa/KAN-940/screenshots/docs-alerts-mobile-light.png
+1a85f5354ccc9e806e014e7465d3e277d45c41a142c6075f0a97240550dd19fc  docs/qa/KAN-940/screenshots/docs-alerts-desktop-dark.png
+1e6c31dc07190a253ea3d289c05786e1ba54b3575d12ac12e140475e0c2c712f  docs/qa/KAN-940/screenshots/docs-alerts-desktop-light.png
+b3167cec0cd1387fe0acf52e911eb446e166a7db3469edeb24ba4bde18ff0d0f  docs/qa/KAN-940/screenshots/docs-alerts-mobile-dark.png
+9c3e43305ce6ee83e54585f1953ec720712acb86f8dfd58e0ab2395ee68f0ccd  docs/qa/KAN-940/screenshots/docs-alerts-mobile-light.png
 04ef75639403df9bc10d218e695a8489ec8851cf70c91b56b78014836016f351  docs/qa/KAN-940/screenshots/docs-center-desktop-dark.png
 f564ac33cc7b0f21ede983046b8d09b41ed10883504c9d05280ad37452e5dce0  docs/qa/KAN-940/screenshots/docs-center-desktop-light.png
 1edab5945bf4102818df850f4a30ed319c688dd759a099682f274fe0598f30a1  docs/qa/KAN-940/screenshots/docs-center-mobile-dark.png
