@@ -20,3 +20,17 @@
    - Zero offline or "Reconnecting..." banners.
 
 **Verdict:** **`APPROVED`**
+
+
+### UI/UX Specialist Delta Check - KAN-943 (`b2b9f0323`)
+
+**Screenshot Inspected:**
+- `docs/qa/KAN-943/screenshots/workspace-home-admin-desktop-dark-1440x900.png`
+
+**Findings:**
+- Dark mode contrast is crisp and WCAG AA compliant across the badge, copy, link, and `Dismiss` button.
+- Corrected copy reads exactly: `Tell your agent "point me at /llms.txt at any time to reconfigure".`
+- `Configure Automation Level ->` link is clearly visible next to `Dismiss` for `ADMIN`.
+- Zero offline or "Reconnecting..." banners; balanced spacing and clean alignment.
+
+**Verdict:** **`APPROVED`**
