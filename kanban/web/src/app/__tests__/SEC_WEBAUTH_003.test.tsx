@@ -517,7 +517,7 @@ describe('SEC-WEBAUTH-003 Production /__dev/* & AppShell Session Hardening (KAN-
     expect(computeCurrentSection('/admin/ai')).toBe('AI Providers');
     expect(computeCurrentSection('/admin/agents')).toBe('Autonomous Agents');
     expect(computeCurrentSection('/admin/diagnostics')).toBe('Diagnostics');
-    expect(computeCurrentSection('/admin/link-auditor')).toBe('Diagnostics');
+    expect(computeCurrentSection('/admin/link-auditor')).toBe('Link Auditor');
     expect(computeCurrentSection('/projects/KAN/analytics')).toBe('Analytics');
 
     vi.stubGlobal(

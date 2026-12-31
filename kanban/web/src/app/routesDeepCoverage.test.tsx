@@ -1062,7 +1062,7 @@ describe('routesDeepCoverage', () => {
         </QueryClientProvider>,
       );
       await waitFor(() => {
-        expect(document.title).toBe('KAN-999 - Deep Issue Detail');
+        expect(document.title).toBe('KAN-999 - Deep Issue Detail - 👍kanban');
       });
     });
 

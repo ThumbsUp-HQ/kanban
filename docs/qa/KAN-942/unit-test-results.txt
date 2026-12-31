@@ -1,0 +1,61 @@
+=== UNIT TESTS + COVERAGE: AppShell.tsx & DocsCenterPage.tsx (default 95% global threshold) ===
+ ✓ src/app/__tests__/MenuConsolidation_KAN362.test.tsx (42 tests) 2404ms
+   ✓ Topbar Avatar Menu Consolidation & Unified Admin Studio Hub Subnav (KAN-362) (42)
+     ✓ 1. AdminStudioSubnav Component Coverage & WCAG Attributes (15)
+       ✓ renders all 9 tabs with navigation aria-label and accessible markup in router 313ms
+ ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (68 tests) 16490ms
+   ✓ DocsCenter & Help System (KAN-16) (68)
+     ✓ DocsCenterPage Component (13)
+       ✓ performs instant search, handles onFocus, empty queries, and navigates on result click 444ms
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 1046ms
+     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (31)
+       ✓ opens mobile chapters drawer, selects a chapter to auto-close, and dismisses on Escape or backdrop click 460ms
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 2519ms
+       ✓ renders <details> blocks, nested-bracket bare wiki links, and Home cross-chapter navigation in DocsCenterPage 440ms
+       ✓ covers DocsCenterPage skip to main link, category filter tabs, and copy agent prompt 512ms
+       ✓ covers DocsCenterPage mobile chapters drawer, last chapter, search click outside and selection 329ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1880ms
+       ✓ asserts resolveSectionElement resolves Studio-Configuration-Reference Slice-2 section anchors 321ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 3598ms
+       ✓ asserts resolveSectionElement and parseDocHref resolve all Wave B4b docHref targets to real rendered heading IDs (KAN-494) 389ms
+
+ Test Files  8 passed (8)
+      Tests  167 passed (167)
+   Start at  12:32:41
+   Duration  18.87s (tests 60%, environment 17%, import 16%, transform 6%, worker 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   99.75 |    97.79 |     100 |     100 |                   
+ app               |     100 |    98.87 |     100 |     100 |                   
+  AppShell.tsx     |     100 |    98.87 |     100 |     100 | 236,415           
+ ...es/docs-center |   99.41 |    95.77 |     100 |     100 |                   
+  ...enterPage.tsx |   99.41 |    95.77 |     100 |     100 | 73,107,233-236    
+-------------------|---------|----------|---------|---------|-------------------
+SHELL_DOCS_COV EXIT=0
+
+=== UNIT TESTS: routes.test.tsx & routesDeepCoverage.test.tsx (FullScreenIssueRoute L2205) ===
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+
+ ✓ src/app/routes.test.tsx (44 tests) 5791ms
+   ✓ routes and AppShell integration (15)
+     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 577ms
+     ✓ renders various project routes, auth routes, and dev story routes 1029ms
+   ✓ IssuesWorkspaceRoute (29)
+     ✓ KAN-11: Drafts empty-state CTA link and Mcp redirects (5)
+       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 899ms
+
+ Test Files  3 passed (3)
+      Tests  113 passed (113)
+   Start at  12:33:01
+   Duration  8.05s (tests 60%, import 16%, environment 14%, transform 9%)
+
+ROUTES_TESTS EXIT=0
+EXIT=0

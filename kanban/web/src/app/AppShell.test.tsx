@@ -201,6 +201,11 @@ describe('AppShell', () => {
     expect(computeCurrentSection('/projects/KAN/activity')).toBe('Activity');
     expect(computeCurrentSection('/projects/KAN/overview')).toBe('Overview');
     expect(computeCurrentSection('/projects/KAN/issues')).toBe('Work Items');
+    expect(computeCurrentSection('/projects/KAN/issues/KAN-1')).toBe('KAN-1');
+    expect(computeCurrentSection('/w/acme/p/KAN/issues/KAN-42/')).toBe('KAN-42');
+    expect(computeCurrentSection('/admin/diagnostics')).toBe('Diagnostics');
+    expect(computeCurrentSection('/admin/link-auditor')).toBe('Link Auditor');
+    expect(computeCurrentSection('/admin/lemmas')).toBe('Security Lemmas');
     expect(computeCurrentSection('/other/path', 'Fallback')).toBe('Fallback');
 
     // Test initial collapsed sidebar state from localStorage

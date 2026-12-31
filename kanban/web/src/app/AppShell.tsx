@@ -102,11 +102,13 @@ export function computeCurrentSection(pathname: string, fallback = 'Work Items')
   if (pathname.includes('/admin/agents')) {
     return 'Autonomous Agents';
   }
-  if (
-    pathname.includes('/admin/diagnostics') ||
-    pathname.includes('/admin/link-auditor') ||
-    pathname.includes('/admin/lemmas')
-  ) {
+  if (pathname.includes('/admin/link-auditor')) {
+    return 'Link Auditor';
+  }
+  if (pathname.includes('/admin/lemmas')) {
+    return 'Security Lemmas';
+  }
+  if (pathname.includes('/admin/diagnostics')) {
     return 'Diagnostics';
   }
   if (pathname.includes('/workspaces/settings/ai') || pathname.includes('/settings/workspace/ai')) {
@@ -168,6 +170,10 @@ export function computeCurrentSection(pathname: string, fallback = 'Work Items')
   }
   if (pathname.includes('/overview')) {
     return 'Overview';
+  }
+  const issueDetailMatch = /\/issues\/([A-Z][A-Z0-9]*-\d+)\/?$/.exec(pathname);
+  if (issueDetailMatch?.[1]) {
+    return issueDetailMatch[1];
   }
   if (
     pathname.includes('/issues') ||
