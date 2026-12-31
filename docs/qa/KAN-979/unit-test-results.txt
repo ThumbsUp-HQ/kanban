@@ -1,0 +1,15 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan979-ed551e54
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 58 items
+
+kanban/tests/security/test_security_model_contract.py ..........         [ 17%]
+scripts/tests/test_sync_dockerhub_readme.py ...............              [ 43%]
+kanban/tests/ci/test_github_workflows.py ..........                      [ 60%]
+scripts/tests/test_check_compose_networks.py .......................     [100%]
+
+============================== 58 passed in 3.22s ==============================
+EXIT=0

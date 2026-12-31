@@ -47,10 +47,11 @@ Self-hosted Kanban boards, nested project docs, sticky notes, and AI agent workf
 
 ```text
 Goal: set up 👍kanban locally and hand control back to me. Read
-https://raw.githubusercontent.com/ThumbsUp-HQ/kanban/main/llms-setup.txt
+https://raw.githubusercontent.com/ThumbsUp-HQ/kanban/v0.1.0/llms-setup.txt
 and execute one step at a time: start Docker, read
 http://localhost:8080/llms.txt, tailor my project and repo skills, then open
-the password and MCP token tabs.
+the password and MCP token tabs. Never read /run/kanban/setup_token; ask me
+to retrieve it in my own terminal.
 ```
 
 - **What your agent automates:** Starts the local container, discovers your repository context (automatically naming your starter project from the repo or defaulting to `General`), tailors columns and fields by role (such as `CVE / Advisory ID`, `Impact`, and `Likelihood` fields for security engineers vs lean boards for standard developers), and writes `.agents/skills/` and `AGENTS.md` strictly inside your repo folder.
@@ -62,7 +63,7 @@ the password and MCP token tabs.
 Using **Claude Code**, **OpenAI Codex**, **Gemini CLI / Antigravity**, or **Cursor**? Copy this prompt to have your coding agent read the [👍kanban repository README](https://github.com/ThumbsUp-HQ/kanban), deploy 👍kanban, and walk you through setup:
 
 ```text
-Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose from Docker Hub, Option 2 direct GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token to build the /setup?token=... claim URL, and walk me through completing the setup wizard and connecting my coding agent via /llms.txt.
+Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose with a digest-pinned release image, Option 2 pinned-tag GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data and wait for healthy startup. Do NOT read /run/kanban/setup_token or handle the setup URL; prompt me to retrieve it in my own terminal, then walk me through connecting my coding agent via /llms.txt.
 ```
 
 ### Connect Your Agent via /llms.txt on Your Deployment
@@ -84,14 +85,20 @@ Save this `compose.yaml` into an **empty directory** (or use [`deploy/standalone
 ```yaml
 services:
   kanban:
-    image: "${KB_IMAGE:-adamoutler/thumbs-up-kanban:latest}"
+    image: "${KB_IMAGE:-ghcr.io/thumbsup-hq/thumbs-up-kanban:v0.1.0@sha256:<RELEASE_DIGEST>}"
     container_name: thumbs-up-kanban
     restart: unless-stopped
     stop_grace_period: 15s
+    security_opt:
+      - "no-new-privileges:true"
+    pids_limit: 256
+    mem_limit: 1g
     ports:
       - "127.0.0.1:8080:8080"
     environment:
       KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-http://localhost:8080}"
+      # Set true behind an HTTPS reverse proxy or non-loopback origin.
+      KB_BLOCK_CLEARTEXT_HTTP: "${KB_BLOCK_CLEARTEXT_HTTP:-false}"
     volumes:
       - kanban_data:/var/lib/kanban/data
     tmpfs:
@@ -121,23 +128,28 @@ docker compose up -d --wait
 docker compose -f deploy/standalone/compose.yaml up -d --wait
 ```
 
-> Pin an immutable SemVer release tag such as `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `KB_IMAGE=adamoutler/thumbs-up-kanban:0.1.0`) from [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) or [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags) for deterministic production upgrades. Leave `KB_WEBAUTHN_RP_ID` unset unless pinning a parent domain so WebAuthn auto-derives cleanly from `KB_PUBLIC_ORIGIN`.
+> Pin an immutable `@sha256:<RELEASE_DIGEST>` digest from [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) (or the [Docker Hub mirror](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags)) and verify `SHA256SUMS.txt` with `cosign verify-blob --key cosign.pub --bundle SHA256SUMS.txt.sigstore.json SHA256SUMS.txt` before starting. Set `KB_BLOCK_CLEARTEXT_HTTP=true` behind HTTPS proxies, and leave `KB_WEBAUTHN_RP_ID` unset unless pinning a parent domain so WebAuthn auto-derives cleanly from `KB_PUBLIC_ORIGIN`.
 
 ---
 
-## `docker run` from Docker Hub & Build from Source
+## `docker run` with Digest Pinning & Build from Source
 
-### Option 1B: `docker run` from Docker Hub
+### Option 1B: `docker run` (Digest-Pinned Release Image)
 
-Run the standalone all-in-one image (embedded PostgreSQL 16 + `pgvector`, FastAPI backend, and React 19 SPA on loopback `127.0.0.1:8080`) with persistent storage and a built-in Python `urllib.request` healthcheck:
+Run the standalone all-in-one image (embedded PostgreSQL 16 + `pgvector`, FastAPI backend, and React 19 SPA on loopback `127.0.0.1:8080`) with persistent storage, hardening flags, and a built-in Python `urllib.request` healthcheck:
 
 ```bash
+export KB_IMAGE="ghcr.io/thumbsup-hq/thumbs-up-kanban:v0.1.0@sha256:<RELEASE_DIGEST>"
 docker run -d \
   --name thumbs-up-kanban \
   --restart unless-stopped \
   --stop-timeout 15 \
+  --security-opt no-new-privileges:true \
+  --pids-limit 256 \
+  --memory 1g \
   -p 127.0.0.1:8080:8080 \
   -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
+  -e KB_BLOCK_CLEARTEXT_HTTP=false \
   -v kanban_data:/var/lib/kanban/data \
   --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
   --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
@@ -145,19 +157,23 @@ docker run -d \
   --health-timeout=5s \
   --health-retries=3 \
   --health-start-period=45s \
-  adamoutler/thumbs-up-kanban:latest
+  "${KB_IMAGE}"
 ```
 
-### Option 2: Build and Run Directly from GitHub (Zero Clone Required)
+### Option 2: Build and Run Directly from GitHub (Pinned Tag Ref)
 
 ```bash
-docker build --target standalone -t thumbs-up-kanban:github https://github.com/ThumbsUp-HQ/kanban.git#main
+docker build --target standalone -t thumbs-up-kanban:v0.1.0 https://github.com/ThumbsUp-HQ/kanban.git#v0.1.0
 docker run -d \
   --name thumbs-up-kanban \
   --restart unless-stopped \
   --stop-timeout 15 \
+  --security-opt no-new-privileges:true \
+  --pids-limit 256 \
+  --memory 1g \
   -p 127.0.0.1:8080:8080 \
   -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
+  -e KB_BLOCK_CLEARTEXT_HTTP=false \
   -v kanban_data:/var/lib/kanban/data \
   --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
   --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
@@ -165,7 +181,7 @@ docker run -d \
   --health-timeout=5s \
   --health-retries=3 \
   --health-start-period=45s \
-  thumbs-up-kanban:github
+  thumbs-up-kanban:v0.1.0
 ```
 
 ### Option 3: Build and Run from Local Source (with Git Provenance)
@@ -215,7 +231,7 @@ Named persistent volumes in the multi-container stack:
    ```bash
    docker logs -f thumbs-up-kanban
    ```
-2. **Print the single-use setup URL** (`kb_setup_*`, 60-minute TTL, mode `0600`):
+2. **Human operator only - print the single-use setup URL** (`kb_setup_*`, 60-minute TTL, mode `0600`; never delegate this command to coding agents):
    ```bash
    printf 'http://localhost:8080/setup?token=%s\n' "$(docker exec thumbs-up-kanban cat /run/kanban/setup_token)"
    ```
