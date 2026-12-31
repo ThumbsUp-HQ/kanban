@@ -6,6 +6,7 @@ cd4187fb4639e134f731a09d3e130a2442aa2ed1d1c96f59cfcd06967542656b  docs/qa/KAN-94
 41f43df9cac4c0751bb108e537e4d2fcbc7053ca7eefeaba2607f6244e7a0d7c  docs/qa/KAN-941/screenshots/desktop-1440x900-filter-board.png
 10b0587c8cf2e13d4228977d54d43f3d3a00365d3a16589e0ddf72a5ca30ba4f  docs/qa/KAN-941/screenshots/mobile-390x844-filter-board-collapsed.png
 6a067260bd268273673b4bf12d6404cba61228a58b4b151b534eb3c2e738c3ee  docs/qa/KAN-941/screenshots/mobile-390x844-filter-board-expanded.png
+97e3d340ff051df5d66f4c666a74c805e86c47b2cb31981f2d18a197a1ae983e  docs/qa/KAN-941/ui-specialist-review.md
 c88f9e2a61606208aaa647e2c0da392a3f5f9dbe55d3a506aa241fff1c50807e  docs/qa/KAN-941/unit-test-results.txt
 4a67899e987940cb48bc27d224b721c81eb483440f05e75d18816ac829e751b1  kanban/web/src/features/docs-center/DocsCenterPage.tsx
 a85ff9f0d9c23d0457cfac0f917f6d45f457df6f64964d51aeb2f17b9666a07a  kanban/web/src/features/views/FilterDisplayBar.test.tsx
