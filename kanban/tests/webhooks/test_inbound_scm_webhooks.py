@@ -709,7 +709,7 @@ async def test_inbound_scm_webhooks_coverage_edge_cases(
     )
     assert resp_413_cl.status_code == 413
 
-    # 4. Content-Length invalid integer ignored
+    # 4. Content-Length invalid integer rejected by JsonLimitsMiddleware (400 Bad Request)
     resp_bad_cl = await anon_client.post(
         f"/api/v1/webhooks/git/github?binding_id={binding_id}",
         content=edge_payload,
@@ -720,7 +720,7 @@ async def test_inbound_scm_webhooks_coverage_edge_cases(
             "X-GitHub-Delivery": "edge-del-3",
         },
     )
-    assert resp_bad_cl.status_code == 200
+    assert resp_bad_cl.status_code == 400
 
     # 5. Delivery ID from X-Delivery-Id header fallback
     resp_deliv_fallback = await anon_client.post(

@@ -753,6 +753,14 @@ async def _exercise_ws_budgets_and_lifecycle(  # noqa: PLR0913, PLR0917
             json={"display_name": "Airgap Blocked"},
         )
     ).status_code == 409
+    # Under KANBAN_AIR_GAP_MODE=true, metadata IP is rejected with 409 AIR_GAP_EGRESS_DENIED.
+    assert (
+        await client.patch(
+            f"/api/v1/workspaces/{ws}/ai-providers/{id1}",
+            json={"base_url": "http://169.254.169.254"},
+        )
+    ).status_code == 409
+    monkeypatch.setenv("KANBAN_AIR_GAP_MODE", "false")
     assert (
         await client.patch(
             f"/api/v1/workspaces/{ws}/ai-providers/{id1}",

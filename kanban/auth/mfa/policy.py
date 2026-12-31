@@ -589,6 +589,49 @@ async def _resolve_admin_target_workspace(
 _ADMIN_CAPABILITY_BIT: Final[int] = 64
 
 
+def build_read_only_admin_rls_context(
+    request: Request,
+    principal: PrincipalContext,
+    *,
+    target_workspace_id: uuid.UUID,
+) -> RLSContext | None:
+    """Build an isolated read-only RLSContext for GET/HEAD ``admin:read`` queries.
+
+    Returns ``None`` unless the request is ``GET``/``HEAD``, ``admin:read`` is in
+    ``token_scopes``, the principal is neither an agent nor ephemeral, and any
+    ``credential_boundary`` is bound to ``surface == 'admin'``.
+    """
+    if request.method not in ("GET", "HEAD"):
+        return None
+    if "admin:read" not in principal.token_scopes:
+        return None
+    if principal.agent_principal_id is not None or principal.ephemeral_project_id is not None:
+        return None
+    boundary = getattr(principal, "credential_boundary", None)
+    if boundary is not None and boundary.surface != "admin":
+        return None
+
+    elevated_scopes = (
+        principal.token_scopes
+        if "admin:write" in principal.token_scopes
+        else (*principal.token_scopes, "admin:write")
+    )
+    elevated_boundary = (
+        replace(boundary, capability_mask=boundary.capability_mask | _ADMIN_CAPABILITY_BIT)
+        if boundary is not None
+        else None
+    )
+    return RLSContext(
+        principal_id=principal.principal_id,
+        workspace_id=target_workspace_id,
+        token_scopes=elevated_scopes,
+        aal_level=cast("Literal[1, 2]", principal.aal_level),
+        agent_principal_id=None,
+        ephemeral_project_id=None,
+        credential_boundary=elevated_boundary,
+    )
+
+
 async def has_read_only_admin_role(
     request: Request,
     principal: PrincipalContext,
@@ -606,16 +649,6 @@ async def has_read_only_admin_role(
     bit 64 added strictly to that isolated context. The caller's request ``AsyncSession`` keeps
     ``app.token_scopes = 'admin:read'`` untouched.
     """
-    if request.method not in ("GET", "HEAD"):
-        return False
-    if "admin:read" not in principal.token_scopes:
-        return False
-    if principal.agent_principal_id is not None or principal.ephemeral_project_id is not None:
-        return False
-    boundary = getattr(principal, "credential_boundary", None)
-    if boundary is not None and boundary.surface != "admin":
-        return False
-
     session_factory: RLSSessionFactory | None = getattr(request.app.state, "session_factory", None)
     if session_factory is None:
         return False
@@ -625,25 +658,13 @@ async def has_read_only_admin_role(
         if target_workspace_id is not None
         else await _resolve_admin_target_workspace(request, principal, session_factory)
     )
-    elevated_scopes = (
-        principal.token_scopes
-        if "admin:write" in principal.token_scopes
-        else (*principal.token_scopes, "admin:write")
+    role_ctx = build_read_only_admin_rls_context(
+        request,
+        principal,
+        target_workspace_id=ws_id,
     )
-    elevated_boundary = (
-        replace(boundary, capability_mask=boundary.capability_mask | _ADMIN_CAPABILITY_BIT)
-        if boundary is not None
-        else None
-    )
-    role_ctx = RLSContext(
-        principal_id=principal.principal_id,
-        workspace_id=ws_id,
-        token_scopes=elevated_scopes,
-        aal_level=cast("Literal[1, 2]", principal.aal_level),
-        agent_principal_id=None,
-        ephemeral_project_id=None,
-        credential_boundary=elevated_boundary,
-    )
+    if role_ctx is None:
+        return False
     async with session_factory.session(role_ctx) as role_session:
         stmt = text("SELECT app_principal_has_role(:project_id, CAST(:roles AS text[]))")
         return bool(

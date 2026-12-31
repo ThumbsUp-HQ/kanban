@@ -7,7 +7,7 @@ import uuid
 import asyncpg  # type: ignore[import-untyped]  # asyncpg does not distribute PEP 561 py.typed marker
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import DataError, DBAPIError, ProgrammingError
+from sqlalchemy.exc import DBAPIError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.bootstrap import BOOTSTRAP_DIR, _to_asyncpg_kwargs, bootstrap_cluster
@@ -179,13 +179,10 @@ async def test_06_boundary_app_current_principal_and_workspace(
     w_val = await db_session.scalar(text("SELECT app_current_workspace_id()"))
     assert w_val == test_workspace
 
-    # 4. Malformed uuid raises 22P02
+    # 4. Malformed uuid fails closed to NULL via p6_71 app_try_parse_uuid
     await db_session.execute(text("SELECT set_config('app.principal_id', 'not-a-uuid', true)"))
-    with pytest.raises((DataError, DBAPIError)) as exc_info:
-        await db_session.execute(text("SELECT app_current_principal_id()"))
-    orig = getattr(exc_info.value, "orig", None)
-    pgcode = getattr(orig, "sqlstate", None) or getattr(exc_info.value, "code", None)
-    assert pgcode == "22P02" or "invalid input syntax for type uuid" in str(exc_info.value).lower()
+    p_bad = await db_session.scalar(text("SELECT app_current_principal_id()"))
+    assert p_bad is None
 
 
 def test_to_asyncpg_kwargs_parsing() -> None:

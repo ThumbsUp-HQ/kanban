@@ -109,7 +109,7 @@ class _MockSession:
             return mock_res
 
         if "FROM effective_resource_access era" in sql:
-            obj_id = params.get("obj_id") or params.get("proj_id")
+            obj_id = params.get("obj_id") or params.get("proj_id") or params.get("target_id")
             if obj_id in self.era_allowed:
                 mock_res.scalar_one_or_none.return_value = 1
             else:
@@ -137,6 +137,18 @@ class _MockSessionFactory:
         return self.session
 
 
+class _AllowAllRateLimiter:
+    """In-memory allow-all rate limiter for isolated Sparkle API tests (KAN-970)."""
+
+    async def hit(self, _policy: object, _key: bytes) -> object:
+        from kanban.security.ratelimit.base import RateLimitDecision  # noqa: PLC0415
+
+        return RateLimitDecision(allowed=True, remaining=99, retry_after_seconds=0)
+
+    async def reset(self, _policy: object, _key: bytes) -> None:
+        return None
+
+
 @pytest.fixture
 def mock_app_and_context() -> MockAppContext:
     """Fixture provisioning agent app, mock DB session, and auth context."""
@@ -145,6 +157,7 @@ def mock_app_and_context() -> MockAppContext:
     principal_id = uuid.uuid4()
     principal = PrincipalContext(principal_id=principal_id, workspace_id=ws_id)
     app.state.principal_resolver = _StaticPrincipalResolver(principal)
+    app.state.rate_limiter = _AllowAllRateLimiter()
 
     proj_uuid = uuid.uuid4()
     projects = {"KAN": proj_uuid, "CORE": proj_uuid}

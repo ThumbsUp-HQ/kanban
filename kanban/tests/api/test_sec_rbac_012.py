@@ -450,7 +450,12 @@ async def test_case_2b_permanent_purge_scope_boundary_and_acl_deny(
     ).status_code == 200
 
     # Stage 1 permanent_purge blocked for read / admin:write / boundary-limited SERVER_ADMIN
-    for bad_scopes in (("read",), ("admin:write",)):
+    # p6_71 rejects ("read",) at _is_server_admin (SERVER_ADMIN_REQUIRED); ("admin:write",)
+    # passes role check and fails at require_capability(DELETE) (INSUFFICIENT_CAPABILITY).
+    for bad_scopes, expected_code in (
+        (("read",), "SERVER_ADMIN_REQUIRED"),
+        (("admin:write",), "INSUFFICIENT_CAPABILITY"),
+    ):
         api_env.resolver.principal = PrincipalContext(
             principal_id=s_admin.id,
             workspace_id=api_env.workspace_id,
@@ -463,7 +468,7 @@ async def test_case_2b_permanent_purge_scope_boundary_and_acl_deny(
             json={"target_kind": "issue", "target": issue_key, "mode": "permanent_purge"},
         )
         assert bad_req.status_code == 403
-        assert bad_req.json()["code"] == "INSUFFICIENT_CAPABILITY"
+        assert bad_req.json()["code"] == expected_code
 
     no_proj_boundary = CredentialBoundary(
         scope_tier="project",
@@ -538,7 +543,8 @@ async def test_case_2b_permanent_purge_scope_boundary_and_acl_deny(
         },
     )
     assert exec_read_purge.status_code == 403
-    assert exec_read_purge.json()["code"] == "INSUFFICIENT_CAPABILITY"
+    # p6_71 suppresses SERVER_ADMIN role in app_principal_has_role for ("read",) scope.
+    assert exec_read_purge.json()["code"] == "SERVER_ADMIN_REQUIRED"
 
     # Explicit ACL DENY DELETE blocks SERVER_ADMIN from Stage-2 permanent_purge too
     req_p3 = await as_principal(s_admin, scopes=("session",), aal_level=2).post(
