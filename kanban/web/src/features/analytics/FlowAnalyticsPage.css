@@ -249,6 +249,61 @@
   border: 1px solid var(--border-success, rgba(16, 185, 129, 0.3));
 }
 
+/* CFD Legend Swatches (KAN-953: match opaque SVG path fills identically) */
+.kb-cfd-legend-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.kb-cfd-badge-completed {
+  background: var(--bg-surface, #ffffff);
+  color: var(--fg-primary, #111827);
+  border: 1px solid var(--border-subtle, #e5e7eb);
+}
+
+.kb-cfd-dot-completed {
+  background: var(--state-completed-fg, #10b981);
+}
+
+.kb-cfd-badge-started {
+  background: var(--bg-surface, #ffffff);
+  color: var(--fg-primary, #111827);
+  border: 1px solid var(--border-subtle, #e5e7eb);
+}
+
+.kb-cfd-dot-started {
+  background: var(--state-started-fg, #f59e0b);
+}
+
+.kb-cfd-badge-unstarted {
+  background: var(--bg-surface, #ffffff);
+  color: var(--fg-primary, #111827);
+  border: 1px solid var(--border-subtle, #e5e7eb);
+}
+
+.kb-cfd-dot-unstarted {
+  background: var(--state-unstarted-fg, #60a5fa);
+}
+
+.kb-cfd-badge-backlog {
+  background: var(--bg-surface, #ffffff);
+  color: var(--fg-primary, #111827);
+  border: 1px solid var(--border-subtle, #e5e7eb);
+}
+
+.kb-cfd-dot-backlog {
+  background: var(--state-backlog-fg, #94a3b8);
+}
+
+.kb-cfd-wip-note {
+  margin: -6px 0 14px 0;
+  font-size: 0.8125rem;
+  color: var(--fg-secondary, #4b5563);
+}
+
 /* Monte Carlo Sections */
 .kb-monte-carlo-cards {
   display: grid;
