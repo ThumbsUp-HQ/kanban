@@ -6,6 +6,7 @@ db0c170b88ed90b49357d4b4c5e3838ecf2b2f64797edd7eea858540700b7355  docs/qa/KAN-94
 ad708dc8cf2ab578707f12015ce57d37553b2ac8d46aee4ac0058b14a563144b  docs/qa/KAN-942/screenshots/admin-lemmas-desktop-1440x900-light.png
 f564ac33cc7b0f21ede983046b8d09b41ed10883504c9d05280ad37452e5dce0  docs/qa/KAN-942/screenshots/docs-desktop-1440x900-light.png
 9a75a8b74e56666bd322660433039da5e2a07c7129e3b43b75f97158c454b94b  docs/qa/KAN-942/screenshots/issue-fullscreen-desktop-1440x900-light.png
+4f831b7446bfb6799ce1f7b273d6f0f724be3d79fe91b83e0a5689913ea6a263  docs/qa/KAN-942/ui-specialist-review.md
 0d198d30fc806c77dcd63d70a7c014c1ff188a26041a30fbb4b1bf58c8487582  docs/qa/KAN-942/unit-test-results.txt
 b4287275ddfcc42153befe954975c93502faff1414fb667ab129fe577de2c27c  kanban/web/src/app/AppShell.test.tsx
 33dab19f43f4253b849f082fe78a9484fdc3369d0d74243f5521ad04d4c30c1a  kanban/web/src/app/AppShell.tsx
@@ -13,4 +14,4 @@ b4287275ddfcc42153befe954975c93502faff1414fb667ab129fe577de2c27c  kanban/web/src
 809fbacf0e00e8926776418e883282158472cd69f9a67738ac46365e223064cd  kanban/web/src/app/routes.tsx
 78c30e39cb8d069d201b45afc31e6c53318bb2a72dd34222b2b4ab816894e163  kanban/web/src/app/routesDeepCoverage.test.tsx
 3de18ea30f74c1e4cbfa874ed0a614fc7bd862976795998fa33961005a123d2f  kanban/web/src/features/docs-center/DocsCenterPage.test.tsx
-881c5d7587656ffacdb7910a8bac7726d1557ead61dc1a07c14a78a70f5a2471  kanban/web/src/features/docs-center/DocsCenterPage.tsx
+fd9a2ca3eaa1ab3a165342220ef02fa2e691c4df8ff9b3e999238ca03728e938  kanban/web/src/features/docs-center/DocsCenterPage.tsx
