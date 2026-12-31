@@ -1,10 +1,11 @@
 e33a27a2e7669d5fd9d13cbd19e4adc24b9ff7d6f7fc1e7d85cc81d1b1e20b50  docs/qa/KAN-943/api-specialist-review.md
 e747676284da7c660a0fecebecc02a50023c619f67b8e6ece5cba98564f1fe38  docs/qa/KAN-943/build-check.txt
 0bd3db635216a1475e3c34708fe395f5f73b8e2270fb2486fda4249b6816f91d  docs/qa/KAN-943/git-diff.patch
-f23782b238ec6bdd3ea75dd141cb20a4b8ba23487fc2a078f0e1cdcd580598b9  docs/qa/KAN-943/message-to-reality-checker.md
+8cb83f067393d0cf0bb94a5ba08d8036c3a0ad1df91c9b1a628ade962bd7c130  docs/qa/KAN-943/message-to-reality-checker.md
 17d41d5257437dd2fe202986a8546a6c92d0f74905399e9996ff00cabd332b55  docs/qa/KAN-943/primary-source-excerpts.md
+2037179651b5113492251d3e3cfd982bb4b3cb0db2b27009e8bd9445a1905171  docs/qa/KAN-943/screenshots/workspace-home-admin-desktop-dark-1440x900.png
 624bd4e49b2a5b3b03f5588d69a2fa07702da2ea04fa455662d59421a98b6371  docs/qa/KAN-943/screenshots/workspace-home-admin-desktop-light-1440x900.png
-a0d6aea3cb1b341f3a860444d057db958e276ef1b805ac406c5789ed63742fad  docs/qa/KAN-943/screenshots/workspace-home-viewer-desktop-light-1440x900.png
+303ad7cb95992909479cb6e442649a24922cafe98638435351961043be77ff82  docs/qa/KAN-943/screenshots/workspace-home-viewer-desktop-light-1440x900.png
 86bc0a4be8d31be05593c9f566233c7c63433a913e617a389aa21d473b1ce264  docs/qa/KAN-943/unit-test-results.txt
 4671154ca90704c406f062379bf3ed744799e80b41feca1c1cdbf1c449458af2  kanban/web/src/app/routes.test.tsx
 7e1c148fde1b00e46c1426e523b01a42be84c16f5353eb34e1169f6c0bbbfdec  kanban/web/src/app/routes.tsx

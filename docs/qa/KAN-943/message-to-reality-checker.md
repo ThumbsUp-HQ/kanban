@@ -23,4 +23,7 @@
    - `AgentOnboardingPromptCard.test.tsx`: updated copy assertion + negative `"at anytime"` check (`99.27%` lines coverage).
    - Combined run: `3 passed (3)`, `78 passed (78)`, `EXIT=0`.
 4. **Build and lint:** `tsc --noEmit` (`EXIT=0`), `eslint --max-warnings 0` (`EXIT=0`), `vite build` (`EXIT=0`), `check_no_dashes.py --all` (`EXIT=0`).
-5. **Visual proof:** Both 1440x900 Light screenshots captured via Vite preview with mocked `/api/v1/auth/session` and `/api/v1/auth/me` and stubbed `WebSocket`/`EventSource` (`OPEN` state), verified free of offline/reconnecting banners.
+5. **Visual proof:** All 3 1440x900 screenshots captured via Vite preview with mocked `/api/v1/auth/session` and `/api/v1/auth/me` and stubbed `WebSocket`/`EventSource` (`OPEN` state), verified free of offline/reconnecting banners:
+   - `docs/qa/KAN-943/screenshots/workspace-home-admin-desktop-light-1440x900.png` (Light, WORKSPACE_ADMIN, corrected copy + link)
+   - `docs/qa/KAN-943/screenshots/workspace-home-viewer-desktop-light-1440x900.png` (Light, VIEWER, corrected copy, link omitted)
+   - `docs/qa/KAN-943/screenshots/workspace-home-admin-desktop-dark-1440x900.png` (Dark, WORKSPACE_ADMIN, corrected copy + link)
