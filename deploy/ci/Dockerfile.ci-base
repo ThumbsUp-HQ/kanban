@@ -22,6 +22,7 @@ RUN ln -sf /usr/local/lib/node_modules/corepack/dist/corepack.js /usr/local/bin/
         git \
         gnupg \
         make \
+        openssh-client \
         procps && \
     curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /etc/apt/trusted.gpg.d/apt.postgresql.org.gpg && \
     echo "deb [signed-by=/etc/apt/trusted.gpg.d/apt.postgresql.org.gpg] http://apt.postgresql.org/pub/repos/apt/ bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list && \

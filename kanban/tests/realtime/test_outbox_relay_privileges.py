@@ -77,11 +77,6 @@ async def test_case_1_outbox_relay_privileges_kanban_app_denied_kanban_relay_suc
     ws_id = uuid.uuid4()
     ev_id = uuid.uuid4()
     suffix = uuid.uuid4().hex[:8]
-    app_probe_role = f"kb_app_probe_{suffix}"
-    relay_probe_role = f"kb_relay_probe_{suffix}"
-    probe_pw = f"pw_{uuid.uuid4().hex}"
-    db_name = str(pg_worker_db.url.database or "kanban")
-
     priv_sql = (
         "SELECT "
         "  has_function_privilege("
@@ -119,23 +114,6 @@ async def test_case_1_outbox_relay_privileges_kanban_app_denied_kanban_relay_suc
 
     async with pg_worker_db.begin() as conn:
         await conn.execute(
-            text(
-                f"CREATE ROLE {app_probe_role} LOGIN INHERIT IN ROLE kanban_app "
-                f"NOSUPERUSER NOBYPASSRLS PASSWORD '{probe_pw}'"
-            ),
-        )
-        await conn.execute(
-            text(
-                f"CREATE ROLE {relay_probe_role} LOGIN INHERIT IN ROLE kanban_relay "
-                f"NOSUPERUSER NOBYPASSRLS PASSWORD '{probe_pw}'"
-            ),
-        )
-        await conn.execute(text(f"GRANT CONNECT ON DATABASE {db_name} TO {app_probe_role}"))
-        await conn.execute(text(f"GRANT CONNECT ON DATABASE {db_name} TO {relay_probe_role}"))
-        await conn.execute(
-            text(f"GRANT USAGE ON SCHEMA public TO {app_probe_role}, {relay_probe_role}")
-        )
-        await conn.execute(
             text("INSERT INTO workspaces (id, slug, name) VALUES (:id, :slug, 'Relay Priv WS')"),
             {"id": ws_id, "slug": f"relay-priv-{suffix}"},
         )
@@ -147,10 +125,10 @@ async def test_case_1_outbox_relay_privileges_kanban_app_denied_kanban_relay_suc
             {"id": ev_id, "ws": ws_id},
         )
 
-    app_dsn = pg_worker_db.url.set(username=app_probe_role, password=probe_pw).render_as_string(
+    app_dsn = pg_worker_db.url.set(username="kanban_app", password=None).render_as_string(
         hide_password=False
     )
-    relay_dsn = pg_worker_db.url.set(username=relay_probe_role, password=probe_pw).render_as_string(
+    relay_dsn = pg_worker_db.url.set(username="kanban_relay", password=None).render_as_string(
         hide_password=False
     )
 
@@ -188,14 +166,6 @@ async def test_case_1_outbox_relay_privileges_kanban_app_denied_kanban_relay_suc
                 text("DELETE FROM outbox_events WHERE workspace_id = :ws"), {"ws": ws_id}
             )
             await conn.execute(text("DELETE FROM workspaces WHERE id = :ws"), {"ws": ws_id})
-            await conn.execute(
-                text(f"REVOKE ALL ON SCHEMA public FROM {app_probe_role}, {relay_probe_role}")
-            )
-            await conn.execute(
-                text(f"REVOKE ALL ON DATABASE {db_name} FROM {app_probe_role}, {relay_probe_role}")
-            )
-            await conn.execute(text(f"DROP ROLE IF EXISTS {app_probe_role}"))
-            await conn.execute(text(f"DROP ROLE IF EXISTS {relay_probe_role}"))
 
 
 @pytest.mark.asyncio
@@ -204,22 +174,7 @@ async def test_case_2_outbox_relay_loop_failure_logs_error_and_records_last_erro
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Case 2: Relay loop/app failure logs at ERROR (never DEBUG) and tracks last_error."""
-    suffix = uuid.uuid4().hex[:8]
-    app_probe_role = f"kb_app_fail_{suffix}"
-    probe_pw = f"pw_{uuid.uuid4().hex}"
-    db_name = str(pg_worker_db.url.database or "kanban")
-
-    async with pg_worker_db.begin() as conn:
-        await conn.execute(
-            text(
-                f"CREATE ROLE {app_probe_role} LOGIN INHERIT IN ROLE kanban_app "
-                f"NOSUPERUSER NOBYPASSRLS PASSWORD '{probe_pw}'"
-            ),
-        )
-        await conn.execute(text(f"GRANT CONNECT ON DATABASE {db_name} TO {app_probe_role}"))
-        await conn.execute(text(f"GRANT USAGE ON SCHEMA public TO {app_probe_role}"))
-
-    app_dsn = pg_worker_db.url.set(username=app_probe_role, password=probe_pw).render_as_string(
+    app_dsn = pg_worker_db.url.set(username="kanban_app", password=None).render_as_string(
         hide_password=False
     )
     app_engine = create_async_engine(app_dsn)
@@ -264,10 +219,6 @@ async def test_case_2_outbox_relay_loop_failure_logs_error_and_records_last_erro
     finally:
         await broker.close()
         await app_engine.dispose()
-        async with pg_worker_db.begin() as conn:
-            await conn.execute(text(f"REVOKE ALL ON SCHEMA public FROM {app_probe_role}"))
-            await conn.execute(text(f"REVOKE ALL ON DATABASE {db_name} FROM {app_probe_role}"))
-            await conn.execute(text(f"DROP ROLE IF EXISTS {app_probe_role}"))
 
 
 @pytest.mark.asyncio

@@ -12,6 +12,9 @@
 #   CI_LOG_DIR      Log dir to read (default ci-logs/<job-name>).
 #   CI_LOCK_DIR     Optional lock directory override (defaults to /locks if present,
 #                   else docker volume `-v kanban-ci-locks:/locks` in CI, else TMPDIR).
+#   CI_IGNORE_DEFAULT_LOCKS
+#                   When set to 1, skip the default /locks check and fall back to TMPDIR
+#                   (used by tests inside CI containers where /locks exists).
 #   CI_LOCK_TIMEOUT Lock wait timeout in seconds (default: 120).
 #
 # Contract:
@@ -542,7 +545,7 @@ if [[ -n "${CI_LOCK_DIR:-}" ]]; then
   _run_with_local_flock "${CI_LOCK_DIR}" "0"
 elif [[ "${CI_USE_DOCKER_LOCK:-}" == "1" ]] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   _run_with_docker_flock
-elif [[ -d /locks ]]; then
+elif [[ "${CI_IGNORE_DEFAULT_LOCKS:-}" != "1" ]] && [[ -d /locks ]]; then
   _run_with_local_flock "/locks" "0"
 elif [[ "${CI:-}" == "true" ]] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   _run_with_docker_flock

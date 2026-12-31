@@ -375,20 +375,7 @@ async def test_diagnostics_least_privilege_kanban_app_role_cross_workspace(
     ids = await _seed_workspaces_and_outbox(pg_worker_db, super_factory)
     ws_a, ws_b = ids["ws_a"], ids["ws_b"]
 
-    app_role = f"diag_app_{uuid.uuid4().hex[:8]}"
-    app_pw = f"pw_{uuid.uuid4().hex}"
-    db_name = str(pg_worker_db.url.database)
-    async with pg_worker_db.begin() as conn:
-        await conn.execute(
-            text(
-                f"CREATE ROLE {app_role} LOGIN INHERIT IN ROLE kanban_app "
-                f"NOSUPERUSER NOBYPASSRLS PASSWORD '{app_pw}'"
-            )
-        )
-        await conn.execute(text(f"GRANT CONNECT ON DATABASE {db_name} TO {app_role}"))
-        await conn.execute(text(f"GRANT USAGE ON SCHEMA public TO {app_role}"))
-
-    app_url = pg_worker_db.url.set(username=app_role, password=app_pw)
+    app_url = pg_worker_db.url.set(username="kanban_app", password=None)
     app_engine = create_async_engine(app_url)
     app_factory = RLSSessionFactory(app_engine)
     app, hub, _relay = _build_diag_test_app(app_engine, app_factory, session_service, km)
@@ -415,8 +402,4 @@ async def test_diagnostics_least_privilege_kanban_app_role_cross_workspace(
     finally:
         await hub.drain(timeout_seconds=1.0)
         await app_engine.dispose()
-        async with pg_worker_db.begin() as conn:
-            await conn.execute(text(f"REVOKE ALL ON SCHEMA public FROM {app_role}"))
-            await conn.execute(text(f"REVOKE ALL ON DATABASE {db_name} FROM {app_role}"))
-            await conn.execute(text(f"DROP ROLE IF EXISTS {app_role}"))
         await _cleanup_diagnostics_data(pg_worker_db, ws_a, ws_b)
