@@ -592,4 +592,34 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
     expect(mobile640Match).toBeTruthy();
     expect(mobile640Match?.[1] ?? '').not.toMatch(/(^|\s)padding\s*:/);
   });
+
+  it('verifies KAN-941 coarse-pointer 44x44px hit rules, desktop search min-width: 240px, and mobile filter collapse', () => {
+    const baseCss = fs.readFileSync(path.join(STYLES_DIR, 'base.css'), 'utf8');
+    expect(baseCss).toContain('@media (pointer: coarse)');
+    for (const selector of [
+      '.emoji-hint',
+      '.kb-notif-bell-btn',
+      '.kb-home-primary-btn',
+      '.kb-home-secondary-btn',
+      '.auth-checkbox-label',
+      '.auth-agent-footer-copy-btn',
+    ]) {
+      expect(baseCss, `base.css must include ${selector} in coarse-pointer rules`).toContain(selector);
+    }
+    expect(baseCss).toContain('min-width: var(--tap-min, 44px)');
+    expect(baseCss).toContain('min-height: var(--tap-min, 44px)');
+
+    const filterBulkCss = fs.readFileSync(path.join(SRC_DIR, 'features/views/filterBulk.css'), 'utf8');
+    expect(filterBulkCss).toMatch(/@media\s*\(min-width:\s*768px\)\s*\{[\s\S]*?min-width:\s*240px;/);
+    expect(filterBulkCss).toContain('.filter-mobile-toggle');
+    expect(filterBulkCss).toContain('.filter-controls-group:not(.filter-controls-group--mobile-expanded)');
+
+    const navCss = fs.readFileSync(path.join(SRC_DIR, 'features/views/IssueNavigatorBar.css'), 'utf8');
+    expect(navCss).toMatch(/@media\s*\(min-width:\s*768px\)\s*\{[\s\S]*?min-width:\s*240px;/);
+
+    const docsCenterTsx = fs.readFileSync(path.join(SRC_DIR, 'features/docs-center/DocsCenterPage.tsx'), 'utf8');
+    expect(docsCenterTsx).toContain('const docsSearchId = useId();');
+    expect(docsCenterTsx).toContain('id={docsSearchId}');
+    expect(docsCenterTsx).toContain('name="docs_search"');
+  });
 });

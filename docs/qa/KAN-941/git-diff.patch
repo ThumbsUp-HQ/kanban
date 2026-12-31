@@ -1,0 +1,517 @@
+diff --git a/kanban/web/src/features/docs-center/DocsCenterPage.tsx b/kanban/web/src/features/docs-center/DocsCenterPage.tsx
+index 3ca7a7b8e..edec5014a 100644
+--- a/kanban/web/src/features/docs-center/DocsCenterPage.tsx
++++ b/kanban/web/src/features/docs-center/DocsCenterPage.tsx
+@@ -3,6 +3,7 @@
+ 
+ import React, {
+   useEffect,
++  useId,
+   useRef,
+   useState,
+   type JSX,
+@@ -114,6 +115,7 @@ export function DocsCenterPage(): JSX.Element {
+     };
+   }, []);
+ 
++  const docsSearchId = useId();
+   useFocusTrap(isMobileChaptersOpen, mobileChaptersDrawerRef, {
+     autoFocus: true,
+     restoreFocus: true,
+@@ -420,6 +422,8 @@ export function DocsCenterPage(): JSX.Element {
+             &#128269;
+           </span>
+           <input
++            id={docsSearchId}
++            name="docs_search"
+             type="search"
+             role="combobox"
+             aria-autocomplete="list"
+diff --git a/kanban/web/src/features/views/FilterDisplayBar.test.tsx b/kanban/web/src/features/views/FilterDisplayBar.test.tsx
+index bd1808cc5..1ad9ceecd 100644
+--- a/kanban/web/src/features/views/FilterDisplayBar.test.tsx
++++ b/kanban/web/src/features/views/FilterDisplayBar.test.tsx
+@@ -885,5 +885,49 @@ describe('FilterDisplayBar (KB-P3-40, S6.3, S6.4, S7.2 8f)', () => {
+       fireEvent.click(stateTrigger);
+       fireEvent.click(screen.getByTestId('state-preset-all'));
+     });
++
++    it('uses concise search placeholder, useId-backed ids/names, and mobile Filters (N) toggle (KAN-941)', () => {
++      render(
++        <FilterDisplayBar
++          searchQuery=""
++          onSearchQueryChange={vi.fn()}
++          queryMode="basic"
++          activeFilters={{ priority: ['high'], label: ['bug'] }}
++          savedViews={[{ id: 'v1', name: 'Open', layout: 'board', group_by: 'state', sub_group_by: 'none' }]}
++          onSelectSavedView={vi.fn()}
++          modulesEnabled={true}
++        />
++      );
++
++      const searchInput = screen.getByTestId<HTMLInputElement>('filter-display-search-input');
++      expect(searchInput.placeholder).toBe('Search key or summary...');
++      expect(searchInput.id).toBeTruthy();
++      expect(searchInput.name).toBe('issue_search');
++
++      const groupSelect = screen.getByLabelText<HTMLSelectElement>(/^Group by axis$/i);
++      expect(groupSelect.id).toBe('group-by-select');
++      expect(groupSelect.name).toBe('group_by');
++
++      const subGroupSelect = screen.getByLabelText<HTMLSelectElement>(/^Sub-group by axis$/i);
++      expect(subGroupSelect.id).toBe('subgroup-by-select');
++      expect(subGroupSelect.name).toBe('subgroup_by');
++
++      const savedViewSelect = screen.getByTestId<HTMLSelectElement>('filter-display-saved-views-select');
++      expect(savedViewSelect.id).toBeTruthy();
++      expect(savedViewSelect.name).toBe('saved_view');
++
++      const mobileToggle = screen.getByTestId('filter-mobile-toggle');
++      expect(mobileToggle.textContent).toContain('Filters (2)');
++      expect(mobileToggle.getAttribute('aria-expanded')).toBe('false');
++      fireEvent.click(mobileToggle);
++      expect(mobileToggle.getAttribute('aria-expanded')).toBe('true');
++      fireEvent.click(mobileToggle);
++      expect(mobileToggle.getAttribute('aria-expanded')).toBe('false');
++
++      fireEvent.click(screen.getByRole('button', { name: /open filter facets popover/i }));
++      const facetSearch = screen.getByPlaceholderText<HTMLInputElement>(/search filters\.\.\./i);
++      expect(facetSearch.id).toBeTruthy();
++      expect(facetSearch.name).toBe('facet_search');
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/views/FilterDisplayBar.tsx b/kanban/web/src/features/views/FilterDisplayBar.tsx
+index ceff2c70a..0744d826e 100644
+--- a/kanban/web/src/features/views/FilterDisplayBar.tsx
++++ b/kanban/web/src/features/views/FilterDisplayBar.tsx
+@@ -1,4 +1,4 @@
+-import React, { useState, useRef, useEffect, useCallback, useMemo, type JSX } from 'react';
++import React, { useState, useRef, useEffect, useCallback, useMemo, useId, type JSX } from 'react';
+ import type { GroupAxis, IssueItem, SavedView, StateSummary } from './viewsApi';
+ import { createAllStatesFilterPreference, type ProjectStateFilterPreference } from './issueFilterCookie';
+ import { StateFilterPopover } from './StateFilterPopover';
+@@ -102,6 +102,8 @@ export function FilterDisplayBar({
+ }: FilterDisplayBarProps): JSX.Element {
+   const [internalFilterOpen, setInternalFilterOpen] = useState(false);
+   const [isDisplayTuneOpen, setIsDisplayTuneOpen] = useState(false);
++  const [mobileFiltersExpanded, setMobileFiltersExpanded] = useState(false);
++  const filterBarId = useId();
+   const [facetSearchQuery, setFacetSearchQuery] = useState('');
+   const [liveAssignees, setLiveAssignees] = useState<FacetOption[]>([]);
+   const [liveLabels, setLiveLabels] = useState<FacetOption[]>([]);
+@@ -435,10 +437,12 @@ export function FilterDisplayBar({
+         >
+           {queryMode === 'basic' ? (
+             <input
++              id={`${filterBarId}-search`}
++              name="issue_search"
+               type="search"
+               className="navigator-search-input filter-search-dsl-input"
+               data-testid="filter-display-search-input"
+-              placeholder="Search issues by summary, key, or details..."
++              placeholder="Search key or summary..."
+               aria-label="Search issues"
+               value={effectiveSearchQuery}
+               onChange={(e) => {
+@@ -447,6 +451,8 @@ export function FilterDisplayBar({
+             />
+           ) : (
+             <input
++              id={`${filterBarId}-query`}
++              name="issue_query"
+               type="text"
+               className="navigator-query-input filter-query-dsl-input"
+               data-testid="filter-display-query-input"
+@@ -502,7 +508,10 @@ export function FilterDisplayBar({
+         </form>
+       )}
+ 
+-      <div className="filter-controls-group">
++      <div
++        id={`${filterBarId}-controls`}
++        className={`filter-controls-group ${mobileFiltersExpanded ? 'filter-controls-group--mobile-expanded' : ''}`}
++      >
+         {/* Multi-Select StateFilterPopover parity when provided */}
+         {(onStateFilterChange ?? stateFilter) != null && (
+           <StateFilterPopover
+@@ -533,6 +542,8 @@ export function FilterDisplayBar({
+           >
+             <input
+               ref={searchRef}
++              id={`${filterBarId}-facet-search`}
++              name="facet_search"
+               type="text"
+               className="filter-search-input"
+               placeholder="Search filters..."
+@@ -599,6 +610,7 @@ export function FilterDisplayBar({
+           </div>
+           <select
+             id="group-by-select"
++            name="group_by"
+             className="filter-axis-select"
+             value={groupBy}
+             onChange={(e) => { handleGroupChange(e.target.value as GroupAxis); }}
+@@ -636,6 +648,7 @@ export function FilterDisplayBar({
+           </div>
+           <select
+             id="subgroup-by-select"
++            name="subgroup_by"
+             className="filter-axis-select"
+             value={subGroupBy}
+             onChange={(e) => onSubGroupByChange?.(e.target.value as GroupAxis)}
+@@ -650,6 +663,18 @@ export function FilterDisplayBar({
+         </div>
+       </div>
+ 
++      <button
++        type="button"
++        className={`filter-mobile-toggle ${mobileFiltersExpanded ? 'filter-mobile-toggle--active' : ''}`}
++        data-testid="filter-mobile-toggle"
++        aria-expanded={mobileFiltersExpanded}
++        aria-controls={`${filterBarId}-controls`}
++        onClick={() => { setMobileFiltersExpanded((prev) => !prev); }}
++      >
++        <span>Filters ({String(activeChips.length)})</span>
++        <span aria-hidden="true">{mobileFiltersExpanded ? '▲' : '▼'}</span>
++      </button>
++
+       {activeChips.length > 0 && (
+         <div className="filter-chips-row">
+           {activeChips.map((chip) => (
+@@ -848,6 +873,8 @@ export function FilterDisplayBar({
+           })}
+           {onSelectSavedView && (
+             <select
++              id={`${filterBarId}-saved-view`}
++              name="saved_view"
+               className="navigator-saved-views-select filter-saved-views-select"
+               data-testid="filter-display-saved-views-select"
+               aria-label="Select saved view"
+diff --git a/kanban/web/src/features/views/IssueNavigatorBar.css b/kanban/web/src/features/views/IssueNavigatorBar.css
+index eabb1119f..eafad9e8e 100644
+--- a/kanban/web/src/features/views/IssueNavigatorBar.css
++++ b/kanban/web/src/features/views/IssueNavigatorBar.css
+@@ -223,6 +223,13 @@
+   border-color: var(--border-subtle, #4b5263);
+ }
+ 
++@media (min-width: 768px) {
++  .issue-navigator-bar:not([data-header-mode="1col"]):not([data-header-mode="advanced-1line"]) .navigator-search-input,
++  .issue-navigator-bar:not([data-header-mode="1col"]):not([data-header-mode="advanced-1line"]) .navigator-query-input {
++    min-width: 240px;
++  }
++}
++
+ @media (max-width: 767px), (max-height: 540px) {
+   .navigator-filters-toggle {
+     display: inline-flex;
+diff --git a/kanban/web/src/features/views/IssueNavigatorBar.test.tsx b/kanban/web/src/features/views/IssueNavigatorBar.test.tsx
+index 613881c86..8f9165b10 100644
+--- a/kanban/web/src/features/views/IssueNavigatorBar.test.tsx
++++ b/kanban/web/src/features/views/IssueNavigatorBar.test.tsx
+@@ -878,4 +878,44 @@ describe('IssueNavigatorBar (KAN-52 & KAN-308 Problems 2 & 3)', () => {
+       );
+     });
+   });
++
++  describe('KAN-941 Search placeholder, useId/name attributes, and Filters (N) count', () => {
++    it('renders concise search placeholder, semantic ids/names, and active filter count', () => {
++      const { rerender } = render(
++        <IssueNavigatorBar
++          projectKey="KAN"
++          issues={mockIssues}
++          queryMode="basic"
++          activeFilters={{ priority: ['high'], label: ['auth'] }}
++          favoritesOnly={true}
++          savedViews={mockSavedViews}
++          onSelectSavedView={vi.fn()}
++        />,
++      );
++
++      const searchInput = screen.getByTestId<HTMLInputElement>('navigator-search-input');
++      expect(searchInput.placeholder).toBe('Search key or summary...');
++      expect(searchInput.id).toBeTruthy();
++      expect(searchInput.name).toBe('issue_search');
++
++      expect(screen.getByTestId('navigator-filters-toggle').textContent).toContain('Filters (3)');
++      expect(screen.getByTestId<HTMLSelectElement>('navigator-filter-priority').name).toBe('priority');
++      expect(screen.getByTestId<HTMLSelectElement>('navigator-filter-assignee').name).toBe('assignee');
++      expect(screen.getByTestId<HTMLSelectElement>('navigator-filter-label').name).toBe('label');
++      expect(screen.getByTestId<HTMLSelectElement>('navigator-filter-cycle').name).toBe('cycle');
++      expect(screen.getByTestId<HTMLSelectElement>('navigator-filter-module').name).toBe('module');
++      expect(screen.getByTestId<HTMLSelectElement>('navigator-saved-views-select').name).toBe('saved_view');
++
++      rerender(
++        <IssueNavigatorBar
++          projectKey="KAN"
++          issues={mockIssues}
++          queryMode="query"
++        />,
++      );
++      const queryInput = screen.getByTestId<HTMLInputElement>('navigator-query-input');
++      expect(queryInput.id).toBeTruthy();
++      expect(queryInput.name).toBe('issue_query');
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/views/IssueNavigatorBar.tsx b/kanban/web/src/features/views/IssueNavigatorBar.tsx
+index 042141f2f..64ab047d5 100644
+--- a/kanban/web/src/features/views/IssueNavigatorBar.tsx
++++ b/kanban/web/src/features/views/IssueNavigatorBar.tsx
+@@ -4,7 +4,7 @@
+  * and renders non-intrusive hidden-completed-banner during search.
+  */
+ 
+-import React, { useMemo, useCallback, useState, useRef, useEffect, type JSX } from 'react';
++import React, { useMemo, useCallback, useState, useRef, useEffect, useId, type JSX } from 'react';
+ import {
+   buildPreferenceFromExplicitStateTokens,
+   classifyStateFilterPreset,
+@@ -336,6 +336,14 @@ export function IssueNavigatorBar({
+   const currentCycle = activeFilters.cycle?.[0] ?? 'all';
+   const currentModule = activeFilters.module?.[0] ?? 'all';
+   const [filtersExpanded, setFiltersExpanded] = React.useState<boolean>(false);
++  const navBarId = useId();
++  const activeFilterCount =
++    (currentPriority !== 'all' ? 1 : 0) +
++    (currentAssignee !== 'all' ? 1 : 0) +
++    (currentLabel !== 'all' ? 1 : 0) +
++    (cyclesEnabled && currentCycle !== 'all' ? 1 : 0) +
++    (modulesEnabled && currentModule !== 'all' ? 1 : 0) +
++    (favoritesOnly ? 1 : 0);
+   const [csvModalTab, setCsvModalTab] = useState<'export' | 'import' | null>(null);
+   const [csvExportFormat, setCsvExportFormat] = useState<'csv' | 'zip_csv'>('csv');
+   const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
+@@ -458,10 +466,12 @@ export function IssueNavigatorBar({
+         >
+           {queryMode === 'basic' ? (
+             <input
++              id={`${navBarId}-search`}
++              name="issue_search"
+               type="search"
+               className="navigator-search-input"
+               data-testid="navigator-search-input"
+-              placeholder="Search issues by summary, key, or details..."
++              placeholder="Search key or summary..."
+               aria-label="Search issues"
+               value={searchQuery}
+               onChange={(e) => {
+@@ -470,6 +480,8 @@ export function IssueNavigatorBar({
+             />
+           ) : (
+             <input
++              id={`${navBarId}-query`}
++              name="issue_query"
+               type="text"
+               className="navigator-query-input"
+               data-testid="navigator-query-input"
+@@ -712,7 +724,7 @@ export function IssueNavigatorBar({
+               setFiltersExpanded((prev) => !prev);
+             }}
+           >
+-            <span>Filters</span>
++            <span>Filters ({String(activeFilterCount)})</span>
+             <span aria-hidden="true">{filtersExpanded ? '▲' : '▼'}</span>
+           </button>
+         )}
+@@ -735,6 +747,8 @@ export function IssueNavigatorBar({
+ 
+           {/* Priority */}
+           <select
++            id={`${navBarId}-priority`}
++            name="priority"
+             className="navigator-filter-select"
+             data-testid="navigator-filter-priority"
+             aria-label="Filter by priority"
+@@ -753,6 +767,8 @@ export function IssueNavigatorBar({
+ 
+           {/* Assignee */}
+           <select
++            id={`${navBarId}-assignee`}
++            name="assignee"
+             className="navigator-filter-select"
+             data-testid="navigator-filter-assignee"
+             aria-label="Filter by assignee"
+@@ -772,6 +788,8 @@ export function IssueNavigatorBar({
+ 
+           {/* Label */}
+           <select
++            id={`${navBarId}-label`}
++            name="label"
+             className="navigator-filter-select"
+             data-testid="navigator-filter-label"
+             aria-label="Filter by label"
+@@ -791,6 +809,8 @@ export function IssueNavigatorBar({
+           {/* Cycle */}
+           {cyclesEnabled && (
+             <select
++              id={`${navBarId}-cycle`}
++              name="cycle"
+               className="navigator-filter-select"
+               data-testid="navigator-filter-cycle"
+               aria-label="Filter by cycle"
+@@ -811,6 +831,8 @@ export function IssueNavigatorBar({
+           {/* Module */}
+           {modulesEnabled && (
+             <select
++              id={`${navBarId}-module`}
++              name="module"
+               className="navigator-filter-select"
+               data-testid="navigator-filter-module"
+               aria-label="Filter by module"
+@@ -893,6 +915,8 @@ export function IssueNavigatorBar({
+           })}
+           {onSelectSavedView && (
+             <select
++              id={`${navBarId}-saved-view`}
++              name="saved_view"
+               className="navigator-saved-views-select"
+               data-testid="navigator-saved-views-select"
+               aria-label="Select saved view"
+diff --git a/kanban/web/src/features/views/filterBulk.css b/kanban/web/src/features/views/filterBulk.css
+index 5c410211d..9c740e9ec 100644
+--- a/kanban/web/src/features/views/filterBulk.css
++++ b/kanban/web/src/features/views/filterBulk.css
+@@ -1071,7 +1071,67 @@
+   flex-shrink: 0;
+ }
+ 
++.filter-mobile-toggle {
++  display: none;
++  align-items: center;
++  gap: 6px;
++  min-height: 36px;
++  padding: 0 var(--space-3, 12px);
++  background: var(--bg-surface);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md, 6px);
++  font-family: var(--font-sans);
++  font-size: 0.8125rem;
++  font-weight: 500;
++  color: var(--fg-primary);
++  cursor: pointer;
++}
++
++.filter-mobile-toggle:hover,
++.filter-mobile-toggle--active {
++  background: var(--bg-hover);
++  border-color: var(--border-strong);
++}
++
++@media (min-width: 768px) {
++  .filter-search-form.navigator-search-form {
++    flex: 1 1 460px;
++    min-width: max-content;
++  }
++
++  .filter-search-form .navigator-search-input,
++  .filter-search-form .navigator-query-input {
++    min-width: 240px;
++  }
++}
++
+ @media (max-width: 767px) {
++  .filter-mobile-toggle {
++    display: inline-flex;
++    min-height: var(--tap-min, 44px);
++    order: 1;
++  }
++
++  .filter-search-form {
++    order: 0;
++  }
++
++  .filter-actions-right {
++    order: 2;
++  }
++
++  .filter-controls-group {
++    order: 3;
++  }
++
++  .filter-chips-row {
++    order: 4;
++  }
++
++  .filter-controls-group:not(.filter-controls-group--mobile-expanded) {
++    display: none;
++  }
++
+   .filter-display-bar {
+     min-width: 0;
+     max-width: 100%;
+diff --git a/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts b/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+index 7869675cb..9d3a3ebc2 100644
+--- a/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
++++ b/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
+@@ -592,4 +592,34 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
+     expect(mobile640Match).toBeTruthy();
+     expect(mobile640Match?.[1] ?? '').not.toMatch(/(^|\s)padding\s*:/);
+   });
++
++  it('verifies KAN-941 coarse-pointer 44x44px hit rules, desktop search min-width: 240px, and mobile filter collapse', () => {
++    const baseCss = fs.readFileSync(path.join(STYLES_DIR, 'base.css'), 'utf8');
++    expect(baseCss).toContain('@media (pointer: coarse)');
++    for (const selector of [
++      '.emoji-hint',
++      '.kb-notif-bell-btn',
++      '.kb-home-primary-btn',
++      '.kb-home-secondary-btn',
++      '.auth-checkbox-label',
++      '.auth-agent-footer-copy-btn',
++    ]) {
++      expect(baseCss, `base.css must include ${selector} in coarse-pointer rules`).toContain(selector);
++    }
++    expect(baseCss).toContain('min-width: var(--tap-min, 44px)');
++    expect(baseCss).toContain('min-height: var(--tap-min, 44px)');
++
++    const filterBulkCss = fs.readFileSync(path.join(SRC_DIR, 'features/views/filterBulk.css'), 'utf8');
++    expect(filterBulkCss).toMatch(/@media\s*\(min-width:\s*768px\)\s*\{[\s\S]*?min-width:\s*240px;/);
++    expect(filterBulkCss).toContain('.filter-mobile-toggle');
++    expect(filterBulkCss).toContain('.filter-controls-group:not(.filter-controls-group--mobile-expanded)');
++
++    const navCss = fs.readFileSync(path.join(SRC_DIR, 'features/views/IssueNavigatorBar.css'), 'utf8');
++    expect(navCss).toMatch(/@media\s*\(min-width:\s*768px\)\s*\{[\s\S]*?min-width:\s*240px;/);
++
++    const docsCenterTsx = fs.readFileSync(path.join(SRC_DIR, 'features/docs-center/DocsCenterPage.tsx'), 'utf8');
++    expect(docsCenterTsx).toContain('const docsSearchId = useId();');
++    expect(docsCenterTsx).toContain('id={docsSearchId}');
++    expect(docsCenterTsx).toContain('name="docs_search"');
++  });
+ });
+diff --git a/kanban/web/src/styles/base.css b/kanban/web/src/styles/base.css
+index b503b9bb2..c00ef3056 100644
+--- a/kanban/web/src/styles/base.css
++++ b/kanban/web/src/styles/base.css
+@@ -48,6 +48,30 @@ button, input, select, textarea {
+   }
+ }
+ 
++/* KAN-941: Enforce 44x44px coarse-pointer touch targets across shared controls */
++@media (pointer: coarse) {
++  .emoji-hint,
++  .kb-notif-bell-btn,
++  .kb-home-primary-btn,
++  .kb-home-secondary-btn,
++  .auth-checkbox-label,
++  .auth-agent-footer-copy-btn {
++    min-width: var(--tap-min, 44px);
++    min-height: var(--tap-min, 44px);
++  }
++
++  .auth-checkbox-label {
++    display: inline-flex;
++    align-items: center;
++    padding-block: 4px;
++  }
++
++  .auth-checkbox-input {
++    min-width: 20px;
++    min-height: 20px;
++  }
++}
++
+ .mono, kbd, code, pre {
+   font-family: 'JetBrains Mono Variable', 'JetBrains Mono Fallback', ui-monospace, monospace;
+   font-variant-numeric: tabular-nums;

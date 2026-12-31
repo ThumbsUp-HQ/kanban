@@ -885,5 +885,49 @@ describe('FilterDisplayBar (KB-P3-40, S6.3, S6.4, S7.2 8f)', () => {
       fireEvent.click(stateTrigger);
       fireEvent.click(screen.getByTestId('state-preset-all'));
     });
+
+    it('uses concise search placeholder, useId-backed ids/names, and mobile Filters (N) toggle (KAN-941)', () => {
+      render(
+        <FilterDisplayBar
+          searchQuery=""
+          onSearchQueryChange={vi.fn()}
+          queryMode="basic"
+          activeFilters={{ priority: ['high'], label: ['bug'] }}
+          savedViews={[{ id: 'v1', name: 'Open', layout: 'board', group_by: 'state', sub_group_by: 'none' }]}
+          onSelectSavedView={vi.fn()}
+          modulesEnabled={true}
+        />
+      );
+
+      const searchInput = screen.getByTestId<HTMLInputElement>('filter-display-search-input');
+      expect(searchInput.placeholder).toBe('Search key or summary...');
+      expect(searchInput.id).toBeTruthy();
+      expect(searchInput.name).toBe('issue_search');
+
+      const groupSelect = screen.getByLabelText<HTMLSelectElement>(/^Group by axis$/i);
+      expect(groupSelect.id).toBe('group-by-select');
+      expect(groupSelect.name).toBe('group_by');
+
+      const subGroupSelect = screen.getByLabelText<HTMLSelectElement>(/^Sub-group by axis$/i);
+      expect(subGroupSelect.id).toBe('subgroup-by-select');
+      expect(subGroupSelect.name).toBe('subgroup_by');
+
+      const savedViewSelect = screen.getByTestId<HTMLSelectElement>('filter-display-saved-views-select');
+      expect(savedViewSelect.id).toBeTruthy();
+      expect(savedViewSelect.name).toBe('saved_view');
+
+      const mobileToggle = screen.getByTestId('filter-mobile-toggle');
+      expect(mobileToggle.textContent).toContain('Filters (2)');
+      expect(mobileToggle.getAttribute('aria-expanded')).toBe('false');
+      fireEvent.click(mobileToggle);
+      expect(mobileToggle.getAttribute('aria-expanded')).toBe('true');
+      fireEvent.click(mobileToggle);
+      expect(mobileToggle.getAttribute('aria-expanded')).toBe('false');
+
+      fireEvent.click(screen.getByRole('button', { name: /open filter facets popover/i }));
+      const facetSearch = screen.getByPlaceholderText<HTMLInputElement>(/search filters\.\.\./i);
+      expect(facetSearch.id).toBeTruthy();
+      expect(facetSearch.name).toBe('facet_search');
+    });
   });
 });

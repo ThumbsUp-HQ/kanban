@@ -1071,7 +1071,67 @@
   flex-shrink: 0;
 }
 
+.filter-mobile-toggle {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 var(--space-3, 12px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 6px);
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--fg-primary);
+  cursor: pointer;
+}
+
+.filter-mobile-toggle:hover,
+.filter-mobile-toggle--active {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+@media (min-width: 768px) {
+  .filter-search-form.navigator-search-form {
+    flex: 1 1 460px;
+    min-width: max-content;
+  }
+
+  .filter-search-form .navigator-search-input,
+  .filter-search-form .navigator-query-input {
+    min-width: 240px;
+  }
+}
+
 @media (max-width: 767px) {
+  .filter-mobile-toggle {
+    display: inline-flex;
+    min-height: var(--tap-min, 44px);
+    order: 1;
+  }
+
+  .filter-search-form {
+    order: 0;
+  }
+
+  .filter-actions-right {
+    order: 2;
+  }
+
+  .filter-controls-group {
+    order: 3;
+  }
+
+  .filter-chips-row {
+    order: 4;
+  }
+
+  .filter-controls-group:not(.filter-controls-group--mobile-expanded) {
+    display: none;
+  }
+
   .filter-display-bar {
     min-width: 0;
     max-width: 100%;

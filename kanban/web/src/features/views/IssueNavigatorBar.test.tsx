@@ -878,4 +878,44 @@ describe('IssueNavigatorBar (KAN-52 & KAN-308 Problems 2 & 3)', () => {
       );
     });
   });
+
+  describe('KAN-941 Search placeholder, useId/name attributes, and Filters (N) count', () => {
+    it('renders concise search placeholder, semantic ids/names, and active filter count', () => {
+      const { rerender } = render(
+        <IssueNavigatorBar
+          projectKey="KAN"
+          issues={mockIssues}
+          queryMode="basic"
+          activeFilters={{ priority: ['high'], label: ['auth'] }}
+          favoritesOnly={true}
+          savedViews={mockSavedViews}
+          onSelectSavedView={vi.fn()}
+        />,
+      );
+
+      const searchInput = screen.getByTestId<HTMLInputElement>('navigator-search-input');
+      expect(searchInput.placeholder).toBe('Search key or summary...');
+      expect(searchInput.id).toBeTruthy();
+      expect(searchInput.name).toBe('issue_search');
+
+      expect(screen.getByTestId('navigator-filters-toggle').textContent).toContain('Filters (3)');
+      expect(screen.getByTestId<HTMLSelectElement>('navigator-filter-priority').name).toBe('priority');
+      expect(screen.getByTestId<HTMLSelectElement>('navigator-filter-assignee').name).toBe('assignee');
+      expect(screen.getByTestId<HTMLSelectElement>('navigator-filter-label').name).toBe('label');
+      expect(screen.getByTestId<HTMLSelectElement>('navigator-filter-cycle').name).toBe('cycle');
+      expect(screen.getByTestId<HTMLSelectElement>('navigator-filter-module').name).toBe('module');
+      expect(screen.getByTestId<HTMLSelectElement>('navigator-saved-views-select').name).toBe('saved_view');
+
+      rerender(
+        <IssueNavigatorBar
+          projectKey="KAN"
+          issues={mockIssues}
+          queryMode="query"
+        />,
+      );
+      const queryInput = screen.getByTestId<HTMLInputElement>('navigator-query-input');
+      expect(queryInput.id).toBeTruthy();
+      expect(queryInput.name).toBe('issue_query');
+    });
+  });
 });

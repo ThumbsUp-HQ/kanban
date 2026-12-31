@@ -3,6 +3,7 @@
 
 import React, {
   useEffect,
+  useId,
   useRef,
   useState,
   type JSX,
@@ -114,6 +115,7 @@ export function DocsCenterPage(): JSX.Element {
     };
   }, []);
 
+  const docsSearchId = useId();
   useFocusTrap(isMobileChaptersOpen, mobileChaptersDrawerRef, {
     autoFocus: true,
     restoreFocus: true,
@@ -420,6 +422,8 @@ export function DocsCenterPage(): JSX.Element {
             &#128269;
           </span>
           <input
+            id={docsSearchId}
+            name="docs_search"
             type="search"
             role="combobox"
             aria-autocomplete="list"

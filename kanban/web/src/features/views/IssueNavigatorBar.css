@@ -223,6 +223,13 @@
   border-color: var(--border-subtle, #4b5263);
 }
 
+@media (min-width: 768px) {
+  .issue-navigator-bar:not([data-header-mode="1col"]):not([data-header-mode="advanced-1line"]) .navigator-search-input,
+  .issue-navigator-bar:not([data-header-mode="1col"]):not([data-header-mode="advanced-1line"]) .navigator-query-input {
+    min-width: 240px;
+  }
+}
+
 @media (max-width: 767px), (max-height: 540px) {
   .navigator-filters-toggle {
     display: inline-flex;
