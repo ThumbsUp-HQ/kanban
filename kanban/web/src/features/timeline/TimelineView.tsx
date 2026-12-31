@@ -68,44 +68,62 @@ interface TimelineBarProps {
   geom: BarGeometry;
   isOverdue: boolean;
   timelineStartDate: string;
+  canvasWidth: number;
+  onJumpToDate?: (date: string) => void;
   onPointerDownMove: (e: PointerEvent<HTMLDivElement>, issue: TimelineIssueItem) => void;
   onPointerDownResizeLeft: (e: PointerEvent<HTMLDivElement>, issue: TimelineIssueItem) => void;
   onPointerDownResizeRight: (e: PointerEvent<HTMLDivElement>, issue: TimelineIssueItem) => void;
   onKeyDown: (e: KeyboardEvent<HTMLDivElement>, issue: TimelineIssueItem) => void;
 }
 
-function clampBarForWindow(geom: BarGeometry): {
+function getRenderedBarRawWidth(geom: BarGeometry): number {
+  const isSingleDay = geom.startDate === geom.dueDate;
+  return geom.isSingleDate
+    ? geom.width
+    : isSingleDay
+      ? Math.max(geom.width, 120)
+      : geom.width;
+}
+
+function clampBarForWindow(
+  geom: BarGeometry,
+  canvasWidth?: number
+): {
   startX: number;
   width: number;
   isClampedLeft: boolean;
   isOffscreenLeft: boolean;
 } {
-  const isSingleDay = geom.startDate === geom.dueDate;
-  const rawWidth = geom.isSingleDate
-    ? geom.width
-    : isSingleDay
-      ? Math.max(geom.width, 120)
-      : geom.width;
+  const rawWidth = getRenderedBarRawWidth(geom);
   const rawEndX = geom.startX + rawWidth;
   if (rawEndX <= 0) {
     return {
-      startX: geom.startX,
+      startX: 0,
       width: rawWidth,
       isClampedLeft: false,
       isOffscreenLeft: true,
     };
   }
+  const hasMaxWidth = typeof canvasWidth === 'number' && canvasWidth > 0;
   if (geom.startX < 0) {
+    const unclampedVisibleWidth = Math.max(rawEndX, 44);
+    const boundedWidth = hasMaxWidth
+      ? Math.min(unclampedVisibleWidth, canvasWidth)
+      : unclampedVisibleWidth;
     return {
       startX: 0,
-      width: Math.max(rawEndX, 44),
+      width: boundedWidth,
       isClampedLeft: true,
       isOffscreenLeft: false,
     };
   }
+  const boundedStartX = hasMaxWidth ? Math.min(geom.startX, canvasWidth) : geom.startX;
+  const boundedWidth = hasMaxWidth
+    ? Math.max(0, Math.min(rawWidth, canvasWidth - boundedStartX))
+    : rawWidth;
   return {
-    startX: geom.startX,
-    width: rawWidth,
+    startX: boundedStartX,
+    width: boundedWidth,
     isClampedLeft: false,
     isOffscreenLeft: false,
   };
@@ -116,26 +134,70 @@ function TimelineBar({
   geom,
   isOverdue,
   timelineStartDate,
+  canvasWidth,
+  onJumpToDate,
   onPointerDownMove,
   onPointerDownResizeLeft,
   onPointerDownResizeRight,
   onKeyDown,
-}: TimelineBarProps): JSX.Element | null {
+}: TimelineBarProps): JSX.Element {
   const barRef = useRef<HTMLDivElement>(null);
 
   // Strict CSP (S5.4): CSSOM element ref positioning, zero JSX inline style string
   const isSingleDay = geom.startDate === geom.dueDate;
-  const clamped = clampBarForWindow(geom);
+  const clamped = clampBarForWindow(geom, canvasWidth);
 
   useLayoutEffect(() => {
-    if (barRef.current && !clamped.isOffscreenLeft) {
+    if (!barRef.current) return;
+    if (clamped.isOffscreenLeft) {
+      barRef.current.style.transform = 'translate3d(0px, 0, 0)';
+      barRef.current.style.width = '';
+    } else {
       barRef.current.style.transform = `translate3d(${String(clamped.startX)}px, 0, 0)`;
       barRef.current.style.width = `${String(clamped.width)}px`;
     }
   }, [clamped.isOffscreenLeft, clamped.startX, clamped.width]);
 
   if (clamped.isOffscreenLeft) {
-    return null;
+    let offscreenClass = 'timeline-bar timeline-bar--clamped-left timeline-bar--offscreen-left';
+    if (isOverdue) offscreenClass += ' timeline-bar--overdue';
+    const offscreenAriaLabel = `Schedule for ${issue.key}: from ${geom.startDate} to ${geom.dueDate}, ended before ${timelineStartDate}. Activate to jump to schedule.`;
+    return (
+      <div
+        ref={barRef}
+        className={offscreenClass}
+        tabIndex={0}
+        role="button"
+        aria-label={offscreenAriaLabel}
+        title={offscreenAriaLabel}
+        onClick={(e) => {
+          e.stopPropagation();
+          onJumpToDate?.(geom.startDate);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            onJumpToDate?.(geom.startDate);
+          }
+        }}
+        data-issue-key={issue.key}
+        data-clamped-left="true"
+        data-offscreen-left="true"
+        data-testid={`timeline-bar-offscreen-left-${issue.key}`}
+      >
+        <div className="timeline-bar-label">
+          <span
+            className="timeline-bar-clamped-indicator"
+            aria-hidden="true"
+            data-testid={`timeline-bar-clamped-${issue.key}`}
+          >
+            &lt;
+          </span>
+          <span className="timeline-bar-key">{issue.key}</span>
+        </div>
+      </div>
+    );
   }
 
   let barClass = 'timeline-bar';
@@ -265,6 +327,8 @@ export function TimelineView({
   const [showArrows, setShowArrows] = useState<boolean>(true);
   const canvasWrapperRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+  const scaleHeaderRef = useRef<HTMLDivElement>(null);
+  const trackRowsRef = useRef<HTMLDivElement>(null);
 
   const [scheduleOverrides, setScheduleOverrides] = useState<
     Record<string, { start_date: string | null; due_date: string | null }>
@@ -351,11 +415,20 @@ export function TimelineView({
   const daysCount = useMemo(() => {
     let maxIssueDays = 0;
     for (const issue of effIssues) {
-      for (const candidate of [issue.due_date, issue.start_date]) {
-        if (!candidate) continue;
-        const offset = diffDays(candidate, timelineStartDate);
-        if (Number.isFinite(offset) && offset + 1 > maxIssueDays) {
-          maxIssueDays = offset + 1;
+      const geom = computeBarGeometry(
+        issue.start_date,
+        issue.due_date,
+        timelineStartDate,
+        pxPerDay
+      );
+      if (geom) {
+        const rawWidth = getRenderedBarRawWidth(geom);
+        const rawEndX = geom.startX + rawWidth;
+        if (rawEndX > 0) {
+          const requiredDays = Math.ceil(rawEndX / pxPerDay);
+          if (Number.isFinite(requiredDays) && requiredDays > maxIssueDays) {
+            maxIssueDays = requiredDays;
+          }
         }
       }
     }
@@ -366,10 +439,19 @@ export function TimelineView({
   const canvasWidth = daysCount * pxPerDay;
   const canvasHeight = Math.max(effIssues.length * LIST_ROW_HEIGHT_PX, 400);
 
-  // Set CSS custom property on canvas container for pure CSSOM styling
+  // Unify header, track rows, and canvas width strictly via CSSOM
   useLayoutEffect(() => {
-    canvasRef.current?.style.setProperty('width', `${String(canvasWidth)}px`);
+    const widthValue = `${String(canvasWidth)}px`;
+    canvasRef.current?.style.setProperty('width', widthValue);
+    scaleHeaderRef.current?.style.setProperty('width', widthValue);
+    trackRowsRef.current?.style.setProperty('width', widthValue);
   }, [canvasWidth]);
+
+  const handleJumpToDate = (date: string) => {
+    const dt = new Date(date + 'T00:00:00Z');
+    const dayOfWeek = isNaN(dt.getTime()) ? 0 : dt.getUTCDay();
+    setAnchorStart(addDays(date, -dayOfWeek));
+  };
 
   // Compute geometries for each issue
   const barGeometries = useMemo(() => {
@@ -870,9 +952,14 @@ export function TimelineView({
 
         {/* Right Scrollable Timeline Canvas */}
         <div ref={canvasWrapperRef} className="timeline-right-canvas-wrapper">
-          <div ref={canvasRef} className={`timeline-right-canvas timeline-right-canvas--${zoomScale}`}>
+          <div
+            ref={canvasRef}
+            className={`timeline-right-canvas timeline-right-canvas--${zoomScale}`}
+            data-days-count={String(daysCount)}
+            data-canvas-width={String(canvasWidth)}
+          >
             {/* Scale Header Row */}
-            <div className="timeline-scale-header" role="row" aria-rowindex={1}>
+            <div ref={scaleHeaderRef} className="timeline-scale-header" role="row" aria-rowindex={1}>
               {scaleCells.map((c, cIdx) => (
                 <div
                   key={`${c.date}-${String(cIdx)}`}
@@ -888,7 +975,7 @@ export function TimelineView({
             </div>
 
             {/* Track Rows */}
-            <div className="timeline-track-rows" role="rowgroup">
+            <div ref={trackRowsRef} className="timeline-track-rows" role="rowgroup">
               {effIssues.map((issue, idx) => {
                 const geom = barGeometries.get(issue.key);
                 const isTerminal =
@@ -936,6 +1023,8 @@ export function TimelineView({
                         geom={geom}
                         isOverdue={isOverdue}
                         timelineStartDate={timelineStartDate}
+                        canvasWidth={canvasWidth}
+                        onJumpToDate={handleJumpToDate}
                         onPointerDownMove={(e, iss) => { handlePointerDown(e, 'move', iss); }}
                         onPointerDownResizeLeft={(e, iss) => { handlePointerDown(e, 'resize-start', iss); }
                         }
