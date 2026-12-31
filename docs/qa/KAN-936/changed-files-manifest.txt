@@ -9,6 +9,7 @@ e47fa9e1d76388e76031e1077addcc42bbdaa4e125ab6a35c04e8aa27ce3b271  docs/qa/KAN-93
 dafd9684697dcae2883a25bff7ff492dc5146e827a2ee570f344ad8757e344ec  docs/qa/KAN-936/screenshots/mcp-mint-light.png
 1b099230d2996b4c416815964573cf27928406f2fe7e078f5de4ba67efcd77ad  docs/qa/KAN-936/screenshots/quick-create-dark.png
 83984200406149c6ef6ca4292df4e294e4263833c308e8e6defc40eaa15c6ea6  docs/qa/KAN-936/screenshots/quick-create-light.png
+89b483b8bef0496610464b546c92729237679e550134876baabfeebe12a2eee3  docs/qa/KAN-936/ui-specialist-review.md
 2fc9ee68ff74ef4c73015b6945d0bc3343c8196896cc31ea32cabfe56c9af9ed  docs/qa/KAN-936/unit-test-results.txt
 02dffb861e09dd8e0fc38645b1947625a69bc438a2f4e62b195a65833abe19de  kanban/web/src/features/a11y/kanba226A11y.test.tsx
 b0bde16e5634db0a75d156ab17f641b975c6b1ae331ac3bd9b334d6b1fc4a59a  kanban/web/src/features/settings/McpAccessStudio.css
