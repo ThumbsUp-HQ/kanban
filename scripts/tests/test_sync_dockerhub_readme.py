@@ -10,7 +10,10 @@ import re
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 import pytest
 import yaml
@@ -32,14 +35,27 @@ class _FakeResponse:
     def __init__(self, payload: dict[str, Any] | str) -> None:
         self._raw = payload if isinstance(payload, str) else json.dumps(payload)
 
-    def read(self) -> bytes:
-        return self._raw.encode("utf-8")
+    def read(self, amt: int = -1) -> bytes:
+        raw = self._raw.encode("utf-8")
+        return raw if amt < 0 else raw[:amt]
 
     def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_args: object) -> None:
         return None
+
+
+class _FakeOpener:
+    def __init__(self, handler: Callable[..., _FakeResponse]) -> None:
+        self._handler = handler
+
+    def open(self, req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
+        return self._handler(req, timeout=timeout)
+
+
+def _patch_opener(monkeypatch: pytest.MonkeyPatch, handler: Callable[..., _FakeResponse]) -> None:
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *_a, **_kw: _FakeOpener(handler))
 
 
 # --- Docker Hub & Root README Contract Tests ---
@@ -118,6 +134,7 @@ def test_ci_workflows_wire_sync_dockerhub_readme_safely() -> None:
         "DOCKERHUB_README_TOKEN": "${{ secrets.DOCKERHUB_README_TOKEN }}",
     }
     assert "sync_dockerhub_readme.py" in fg_sync["run"]
+    assert "--allow-insufficient-scope" not in fg_sync["run"]
     assert "secrets." not in fg_sync["run"]
     assert fg_steps[-1]["name"] == "Upload logs to Dash"
 
@@ -172,11 +189,15 @@ def test_dry_run_mode_skips_network(
     readme = tmp_path / "README.md"
     readme.write_text("# Test README\n", encoding="utf-8")
 
-    def _boom(*_args: object, **_kwargs: object) -> None:
+    def _boom(*_args: object, **_kwargs: object) -> _FakeResponse:
         msg = "urlopen must not be called during --dry-run"
         raise AssertionError(msg)
 
-    monkeypatch.setattr(urllib.request, "urlopen", _boom)
+    monkeypatch.setattr(
+        urllib.request,
+        "build_opener",
+        lambda *_a, **_kw: _FakeOpener(_boom),
+    )
     rc = sync_dockerhub_readme.main(["--readme", str(readme), "--dry-run"])
     assert rc == 0
     out = capsys.readouterr().out
@@ -214,7 +235,7 @@ def test_main_live_sync_success(
             return _FakeResponse({"token": "jwt-secret-value"})
         return _FakeResponse("")
 
-    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+    _patch_opener(monkeypatch, _fake_urlopen)
     monkeypatch.setenv("DOCKERHUB_USERNAME", "thumbsupuser")
     monkeypatch.setenv("DOCKERHUB_TOKEN", "dckr_pat_supersecret")
     monkeypatch.delenv("DOCKERHUB_README_TOKEN", raising=False)
@@ -274,7 +295,7 @@ def test_http_error_and_url_error_scrub_secrets(
             fp=io.BytesIO(b"Denied for Bearer jwt-leak-candidate and dckr_pat_secret999"),
         )
 
-    monkeypatch.setattr(urllib.request, "urlopen", _http_err)
+    _patch_opener(monkeypatch, _http_err)
     monkeypatch.setenv("DOCKERHUB_USERNAME", "thumbsupuser")
     monkeypatch.setenv("DOCKERHUB_TOKEN", "dckr_pat_secret999")
 
@@ -291,7 +312,7 @@ def test_http_error_and_url_error_scrub_secrets(
         reason = "timed out with dckr_pat_secret999"
         raise urllib.error.URLError(reason)
 
-    monkeypatch.setattr(urllib.request, "urlopen", _url_err)
+    _patch_opener(monkeypatch, _url_err)
     rc2 = sync_dockerhub_readme.main(["--readme", str(readme)])
     assert rc2 == 1
     err2 = capsys.readouterr().err
@@ -331,29 +352,21 @@ def test_cli_validation_and_edge_errors(
     assert "Invalid Docker Hub namespace" in capsys.readouterr().err
 
     monkeypatch.setenv("DOCKERHUB_USERNAME", "validuser")
-    monkeypatch.setattr(
-        urllib.request,
-        "urlopen",
-        lambda *_args, **_kwargs: _FakeResponse({"token": ""}),
-    )
+    _patch_opener(monkeypatch, lambda *_args, **_kwargs: _FakeResponse({"token": ""}))
     assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
     assert "did not contain a valid JWT" in capsys.readouterr().err
 
-    monkeypatch.setattr(
-        urllib.request,
-        "urlopen",
-        lambda *_args, **_kwargs: _FakeResponse("[]"),
-    )
+    _patch_opener(monkeypatch, lambda *_args, **_kwargs: _FakeResponse("[]"))
     assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
     assert "Unexpected JSON response type" in capsys.readouterr().err
 
 
-def test_allow_insufficient_scope_warns_only_on_403_scope_error(
+def test_allow_insufficient_scope_removed_and_403_fails_closed(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    """Verify --allow-insufficient-scope exits 0 on 403 insufficient scope, 1 on 401/500."""
+    """Verify --allow-insufficient-scope is removed and HTTP 403 always fails closed."""
     readme = tmp_path / "README.md"
     readme.write_text("# Scope README\n", encoding="utf-8")
     monkeypatch.setenv("DOCKERHUB_USERNAME", "thumbsupuser")
@@ -371,27 +384,36 @@ def test_allow_insufficient_scope_warns_only_on_403_scope_error(
             fp=io.BytesIO(b'{"message":"access denied: insufficient scope","errinfo":{}}'),
         )
 
-    monkeypatch.setattr(urllib.request, "urlopen", _scope_403)
+    _patch_opener(monkeypatch, _scope_403)
     assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
-    capsys.readouterr()
+    assert "HTTP 403" in capsys.readouterr().err
 
-    assert sync_dockerhub_readme.main(["--readme", str(readme), "--allow-insufficient-scope"]) == 0
-    err = capsys.readouterr().err
-    assert "Warning:" in err
-    assert "dckr_pat_rw_only" not in err
+    with pytest.raises(SystemExit) as exc_info:
+        sync_dockerhub_readme.main(["--readme", str(readme), "--allow-insufficient-scope"])
+    assert exc_info.value.code == 2
 
-    def _auth_401(req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
-        assert timeout > 0
-        raise urllib.error.HTTPError(
-            url=req.full_url,
-            code=401,
-            msg="Unauthorized",
-            hdrs=None,  # type: ignore[arg-type]
-            fp=io.BytesIO(b'{"message":"incorrect username or password"}'),
+    # NoRedirectHandler refuses HTTP redirects
+    handler = sync_dockerhub_readme.NoRedirectHandler()
+    req = urllib.request.Request("https://hub.docker.com/v2/users/login/", method="POST")
+    with pytest.raises(sync_dockerhub_readme.DockerHubSyncError, match="Refusing HTTP 302"):
+        handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/steal")
+
+    # Oversized responses fail closed
+    _patch_opener(
+        monkeypatch,
+        lambda *_a, **_kw: _FakeResponse("A" * (sync_dockerhub_readme.MAX_RESPONSE_BYTES + 10)),
+    )
+    with pytest.raises(sync_dockerhub_readme.DockerHubSyncError, match="exceeded"):
+        sync_dockerhub_readme._http_json(  # noqa: SLF001
+            sync_dockerhub_readme._HttpRequestSpec(  # noqa: SLF001
+                url="https://hub.docker.com/v2/repositories/a/b/",
+                method="GET",
+                payload=None,
+                headers={},
+                timeout=5.0,
+                secrets=(),
+            )
         )
-
-    monkeypatch.setattr(urllib.request, "urlopen", _auth_401)
-    assert sync_dockerhub_readme.main(["--readme", str(readme), "--allow-insufficient-scope"]) == 1
 
 
 def test_both_readmes_getting_started_and_llms_txt_onboarding() -> None:
@@ -452,7 +474,7 @@ def test_dockerhub_readme_token_precedence_and_scrubbing_before_truncation(
             return _FakeResponse({"full_description": "# Token Precedence\n"})
         return _FakeResponse("")
 
-    monkeypatch.setattr(urllib.request, "urlopen", _mock_ok)
+    _patch_opener(monkeypatch, _mock_ok)
     monkeypatch.setenv("DOCKERHUB_USERNAME", "thumbsupuser")
     monkeypatch.setenv("DOCKERHUB_TOKEN", "dckr_pat_push_token")
     monkeypatch.setenv("DOCKERHUB_README_TOKEN", "dckr_pat_readme_token")
@@ -487,7 +509,7 @@ def test_dockerhub_readme_token_precedence_and_scrubbing_before_truncation(
             fp=io.BytesIO(long_payload),
         )
 
-    monkeypatch.setattr(urllib.request, "urlopen", _mock_long_err)
+    _patch_opener(monkeypatch, _mock_long_err)
     assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
     err = capsys.readouterr().err
     assert "dckr_pat_readme_secret_xyz" not in err
@@ -515,7 +537,7 @@ def test_post_patch_readback_fails_closed_on_empty_or_mismatch(
             return _FakeResponse({"full_description": "   "})
         return _FakeResponse("")
 
-    monkeypatch.setattr(urllib.request, "urlopen", _empty_readback)
+    _patch_opener(monkeypatch, _empty_readback)
     assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
     assert "empty full_description" in capsys.readouterr().err
 
@@ -527,7 +549,7 @@ def test_post_patch_readback_fails_closed_on_empty_or_mismatch(
             return _FakeResponse({"full_description": "# Stale Content\n"})
         return _FakeResponse("")
 
-    monkeypatch.setattr(urllib.request, "urlopen", _mismatch_readback)
+    _patch_opener(monkeypatch, _mismatch_readback)
     assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
     assert "did not match" in capsys.readouterr().err
 
@@ -576,7 +598,7 @@ def test_verify_remote_and_require_tags(
             return _FakeResponse({"full_description": "# Remote Overview\n"})
         return _FakeResponse({"name": "tag-ok"})
 
-    monkeypatch.setattr(urllib.request, "urlopen", _remote_ok)
+    _patch_opener(monkeypatch, _remote_ok)
     rc_ok = sync_dockerhub_readme.main(
         ["--verify-remote", "--namespace", "adamoutler", "--require-tags", "0.1.0,latest"]
     )
@@ -603,7 +625,7 @@ def test_verify_remote_and_require_tags(
             )
         return _FakeResponse({"name": "0.1.0"})
 
-    monkeypatch.setattr(urllib.request, "urlopen", _missing_tag)
+    _patch_opener(monkeypatch, _missing_tag)
     rc_miss = sync_dockerhub_readme.main(
         [
             "--verify-remote",
@@ -634,7 +656,7 @@ def test_verify_remote_and_require_tags(
             fp=io.BytesIO(b"upstream error dckr_pat_verify_secret jwt-verify"),
         )
 
-    monkeypatch.setattr(urllib.request, "urlopen", _tag_500)
+    _patch_opener(monkeypatch, _tag_500)
     rc_500 = sync_dockerhub_readme.main(["--verify-remote", "--require-tags", "0.1.0"])
     assert rc_500 == 1
     err_500 = capsys.readouterr().err

@@ -358,10 +358,21 @@ def test_forgejo_coverage_gate_and_docker_push_fanin(
         "docker/login-action",
         "docker/build-push-action",
     ]
-    push = next(s for s in push_job["steps"] if s.get("name") == "Build and push Docker image")
+    push = next(
+        s for s in push_job["steps"] if s.get("name") == "Build and push candidate Docker image"
+    )
     assert push["id"] == "build_push"
     assert push["with"]["push"] is True
-    assert push["with"]["tags"] == "${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:latest"
+    assert (
+        push["with"]["tags"]
+        == "${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:sha-${{ github.sha }}"
+    )
+    push_run_text = _run_text(push_job)
+    assert "docker run --rm --entrypoint /bin/sh" in push_run_text
+    assert "test ! -e /opt/kanban/deploy/secrets" in push_run_text
+    assert "run_trivy_gate.py" in push_run_text
+    assert "docker buildx imagetools create" in push_run_text
+    assert "thumbs-up-kanban:latest" in push_run_text
 
     cosign_step = next(
         s for s in push_job["steps"] if s.get("name") == "Sign pushed container digest with Cosign"
@@ -371,11 +382,15 @@ def test_forgejo_coverage_gate_and_docker_push_fanin(
     assert cosign_step["env"]["IMAGE_DIGEST"] == "${{ steps.build_push.outputs.digest }}"
     assert "scripts/ci/run_and_log.sh cosign-sign --" in cosign_step["run"]
     assert "scripts/ci/sign_with_cosign.py" in cosign_step["run"]
+    assert "--require-key" in cosign_step["run"]
     assert "--image-digest" in cosign_step["run"]
     assert "secrets." not in cosign_step["run"]
 
+    sync_step = next(s for s in push_job["steps"] if s.get("name") == "Sync Docker Hub README")
+    assert "--allow-insufficient-scope" not in sync_step["run"]
 
-def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
+
+def test_forgejo_release_workflow_cosign_and_security_contract() -> None:  # noqa: PLR0915
     """Positive & Security: release.yml signs digests and SHA256SUMS.txt with strict scoping."""
     raw = cast("dict[Any, Any]", _load(FORGEJO_RELEASE_WORKFLOW))
     triggers = cast("dict[Any, Any]", raw.get("on", raw.get(True)))
@@ -402,7 +417,7 @@ def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
             assert re.search(r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$", line.strip()), line
 
     jobs = cast("dict[str, dict[str, Any]]", raw["jobs"])
-    assert len(jobs) == 8
+    assert len(jobs) == 11
     all_runs: list[str] = []
     for name, job in jobs.items():
         assert job["runs-on"] == ["inferrence1"], name
@@ -432,6 +447,15 @@ def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
     assert "SHA256SUMS.txt.sigstore.json" in combined_run
     assert "--require-key" in combined_run
     assert "--allow-insufficient-scope" not in combined_run
+    assert ":-adamoutler" not in combined_run
+    assert "git tag -v" in combined_run
+    assert "secret_scan_gate.py" in combined_run
+    assert "python_dep_audit.py" in combined_run
+    assert "run_trivy_gate.py" in combined_run
+    assert "coverage combine --keep" in combined_run
+    assert "coverage report --fail-under=95" in combined_run
+    assert ".coverage.py-unit-fast" in combined_run
+    assert ".coverage.release-db-gate" in combined_run
 
 
 def test_forgejo_omits_unsupported_upload_artifact(

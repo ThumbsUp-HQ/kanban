@@ -1,0 +1,2336 @@
+diff --git a/.forgejo/workflows/ci.yml b/.forgejo/workflows/ci.yml
+index fa6feb1e3..91c094497 100644
+--- a/.forgejo/workflows/ci.yml
++++ b/.forgejo/workflows/ci.yml
+@@ -752,18 +752,48 @@ jobs:
+           username: ${{ secrets.DOCKERHUB_USERNAME }}
+           password: ${{ secrets.DOCKERHUB_TOKEN }}
+ 
+-      - name: Build and push Docker image
++      - name: Build and push candidate Docker image
+         id: build_push
+         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
+         with:
+           context: .
+           push: true
+-          tags: ${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:latest
++          tags: ${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:sha-${{ github.sha }}
+           build-args: |
+             KB_GIT_COMMIT=${{ github.sha }}
+             KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
+             KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
+ 
++      - name: Verify pushed candidate digest contains zero deploy/secrets (SEC-INFRA-006)
++        shell: bash
++        env:
++          DOCKERHUB_NAMESPACE: ${{ secrets.DOCKERHUB_USERNAME }}
++          IMAGE_DIGEST: ${{ steps.build_push.outputs.digest }}
++        run: |
++          scripts/ci/run_and_log.sh verify-pushed-no-secrets -- \
++            docker run --rm --entrypoint /bin/sh "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${IMAGE_DIGEST}" -c 'test ! -e /opt/kanban/deploy/secrets'
++
++      - name: Trivy vulnerability gate on pushed candidate digest
++        shell: bash
++        env:
++          DOCKERHUB_NAMESPACE: ${{ secrets.DOCKERHUB_USERNAME }}
++          IMAGE_DIGEST: ${{ steps.build_push.outputs.digest }}
++        run: |
++          scripts/ci/run_and_log.sh trivy-pushed-digest -- \
++            python3 scripts/ci/run_trivy_gate.py \
++              --standalone-image "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${IMAGE_DIGEST}"
++
++      - name: Promote verified digest to latest tag
++        shell: bash
++        env:
++          DOCKERHUB_NAMESPACE: ${{ secrets.DOCKERHUB_USERNAME }}
++          IMAGE_DIGEST: ${{ steps.build_push.outputs.digest }}
++        run: |
++          scripts/ci/run_and_log.sh promote-latest -- \
++            docker buildx imagetools create \
++              -t "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban:latest" \
++              "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${IMAGE_DIGEST}"
++
+       - name: Sign pushed container digest with Cosign
+         shell: bash
+         env:
+@@ -774,6 +804,7 @@ jobs:
+         run: |
+           scripts/ci/run_and_log.sh cosign-sign -- \
+             python3 scripts/ci/sign_with_cosign.py \
++            --require-key \
+             --image-digest "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${IMAGE_DIGEST}"
+ 
+       - name: Sync Docker Hub README
+@@ -782,7 +813,7 @@ jobs:
+           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+           DOCKERHUB_README_TOKEN: ${{ secrets.DOCKERHUB_README_TOKEN }}
+-        run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py --allow-insufficient-scope
++        run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py
+ 
+       - name: Upload logs to Dash
+         if: always()
+diff --git a/.forgejo/workflows/release.yml b/.forgejo/workflows/release.yml
+index 4b0b3e078..e4b8b5a3b 100644
+--- a/.forgejo/workflows/release.yml
++++ b/.forgejo/workflows/release.yml
+@@ -18,6 +18,8 @@ env:
+   GITHUB_EVENT_NAME: ${{ github.event_name }}
+   CI_RUNNER_SANDBOX_MODE: trusted-push
+   CI_WORKFLOW_ID: release.yml
++  GITHUB_RUN_ID: ${{ github.run_id }}
++  GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+ 
+ concurrency:
+   group: release-${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+@@ -30,19 +32,43 @@ jobs:
+     env:
+       CI_JOB_NAME: lint-type
+     steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
+           ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+           fetch-depth: 0
+ 
+-      - name: Validate SemVer release tag
++      - name: Validate SemVer release tag and annotated cryptographic signature on main
+         shell: bash
+         env:
+           RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+         run: |
++          set -euo pipefail
+           scripts/ci/run_and_log.sh validate-tag -- \
+             python3 -m scripts.release.compute_release_tags --ref "${RELEASE_TAG_REF}" --json
++          TAG_NAME="${RELEASE_TAG_REF#refs/tags/}"
++          if [[ "$(git cat-file -t "refs/tags/${TAG_NAME}")" != "tag" ]]; then
++            echo "ERROR: release tag ${TAG_NAME} must be an annotated signed tag." >&2
++            exit 2
++          fi
++          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
++          if ! git merge-base --is-ancestor "refs/tags/${TAG_NAME}^{commit}" refs/remotes/origin/main; then
++            echo "ERROR: release tag ${TAG_NAME} is not reachable from refs/heads/main." >&2
++            exit 2
++          fi
++          scripts/ci/run_and_log.sh verify-tag-signature -- git tag -v "refs/tags/${TAG_NAME}"
+ 
+       - name: Lint, docs taxonomy anchor gate, Cosign key verification, and type checks (cached ci-base)
+         shell: bash
+@@ -68,6 +94,18 @@ jobs:
+     env:
+       CI_JOB_NAME: license-gate
+     steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
+@@ -82,9 +120,23 @@ jobs:
+             scripts/ci/with_ci_base.sh '
+               uv sync --locked --no-build-isolation &&
+               pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
+-              make license
++              make license &&
++              mkdir -p .ci-tmp/py-dep-audit &&
++              uv export --frozen --no-dev --no-emit-workspace --format=requirements-txt --no-header --no-annotate -o .ci-tmp/py-dep-audit/requirements.txt
+             '
+ 
++      - name: Python dependency vulnerability audit (OSV-Scanner)
++        shell: bash
++        run: |
++          scripts/ci/run_and_log.sh py-dep-audit -- \
++            python3 scripts/ci/python_dep_audit.py \
++              --requirements .ci-tmp/py-dep-audit/requirements.txt
++
++      - name: Cleanup py-dep-audit temporary directory
++        if: always()
++        shell: bash
++        run: rm -rf .ci-tmp/py-dep-audit
++
+       - name: Upload logs to Dash
+         if: always()
+         shell: bash
+@@ -99,6 +151,18 @@ jobs:
+       CI_JOB_NAME: py-unit-fast
+       KB_TEST_SKIP_PG_CHECK: "1"
+     steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
+@@ -112,6 +176,8 @@ jobs:
+           scripts/ci/run_and_log.sh py-unit-fast -- \
+             scripts/ci/with_ci_base.sh '
+               uv sync --locked --no-build-isolation &&
++              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
++              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${CI_JOB_NAME}" \
+               uv run --no-sync pytest -n 2 --dist=loadscope \
+                 scripts/tests \
+                 mcp/tests \
+@@ -128,7 +194,9 @@ jobs:
+                 kanban/tests/content \
+                 kanban/tests/docs \
+                 kanban/tests/sandbox \
+-                kanban/tests/util -q
++                kanban/tests/util \
++                --cov=database --cov=kanban --cov=mcp --cov=agent --cov=scripts \
++                --cov-branch --cov-report= -q
+             '
+ 
+       - name: Upload logs to Dash
+@@ -144,6 +212,18 @@ jobs:
+     env:
+       CI_JOB_NAME: web-check-build
+     steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
+@@ -176,6 +256,18 @@ jobs:
+     env:
+       CI_JOB_NAME: web-unit
+     steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
+@@ -189,7 +281,9 @@ jobs:
+           scripts/ci/run_and_log.sh web-unit -- \
+             scripts/ci/with_ci_base.sh '
+               pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
+-              pnpm --dir kanban/web test:unit --coverage --maxWorkers=4
++              pnpm --dir kanban/web test:unit --coverage --maxWorkers=4 &&
++              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
++              cp kanban/web/coverage/lcov.info "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/lcov.info"
+             '
+ 
+       - name: Upload logs to Dash
+@@ -205,6 +299,18 @@ jobs:
+     env:
+       CI_JOB_NAME: release-db-gate
+     steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
+@@ -222,11 +328,23 @@ jobs:
+           scripts/ci/run_and_log.sh release-db-gate -- \
+             scripts/ci/with_ci_base.sh '
+               uv sync --locked --no-build-isolation &&
++              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
++              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${CI_JOB_NAME}" \
+               uv run --no-sync pytest -n 2 --dist=loadscope \
+                 database/tests \
+-                kanban/tests/api \
+-                kanban/tests/mcp \
+-                tests/security -q
++                kanban/tests \
++                --ignore=kanban/tests/ci \
++                --ignore=kanban/tests/content \
++                --ignore=kanban/tests/docs \
++                --ignore=kanban/tests/sandbox \
++                --ignore=kanban/tests/util \
++                agent/tests \
++                tests/agent \
++                tests/mcp \
++                tests/workflows \
++                tests/security \
++                --cov=database --cov=kanban --cov=mcp --cov=agent --cov=scripts \
++                --cov-branch --cov-report= -q
+             '
+ 
+       - name: Stop test database
+@@ -241,13 +359,177 @@ jobs:
+           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+         run: scripts/ci/upload_dash_log.sh release-db-gate
+ 
++  secret-history-gate:
++    runs-on: [inferrence1]
++    timeout-minutes: 10
++    env:
++      CI_JOB_NAME: secret-history-gate
++    steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
++      - name: Checkout repository
++        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++        with:
++          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
++          fetch-depth: 0
++
++      - name: Scan full git history for un-allowlisted secrets
++        shell: bash
++        run: |
++          scripts/ci/run_and_log.sh secret-history-gate -- \
++            python3 -I -B scripts/ci/secret_scan_gate.py \
++              --full-history \
++              --baseline "${PWD}/.secret-scan-baseline.json"
++
++      - name: Upload logs to Dash
++        if: always()
++        shell: bash
++        env:
++          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
++        run: scripts/ci/upload_dash_log.sh secret-history-gate
++
++  trivy-security-gate:
++    needs: [secret-history-gate]
++    runs-on: [inferrence1]
++    timeout-minutes: 20
++    env:
++      CI_JOB_NAME: trivy-security-gate
++    steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
++      - name: Checkout repository
++        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++        with:
++          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
++          fetch-depth: 0
++
++      - name: Set up Docker Buildx
++        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
++
++      - name: Build and verify all 4 release targets (SEC-INFRA-006 + Trivy)
++        shell: bash
++        run: |
++          set -euo pipefail
++          COMMIT_SHA="$(git rev-parse HEAD)"
++          COMMIT_COUNT="$(git rev-list --count HEAD)"
++          for target in standalone runtime-slim agent-runner sandbox; do
++            TAG="kanban:rel-${target}-${COMMIT_SHA}"
++            scripts/ci/run_and_log.sh "build-${target}" -- \
++              docker buildx build --target "${target}" --build-arg "KB_GIT_COMMIT=${COMMIT_SHA}" --build-arg "KB_GIT_COMMIT_COUNT=${COMMIT_COUNT}" -t "${TAG}" --load .
++            scripts/ci/run_and_log.sh "verify-${target}-no-secrets" -- \
++              docker run --rm --entrypoint /bin/sh "${TAG}" -c 'test ! -e /opt/kanban/deploy/secrets'
++          done
++          scripts/ci/run_and_log.sh trivy-release-gate -- \
++            python3 scripts/ci/run_trivy_gate.py \
++              --standalone-image "kanban:rel-standalone-${COMMIT_SHA}" \
++              --runtime-image "kanban:rel-runtime-slim-${COMMIT_SHA}" \
++              --image "kanban:rel-agent-runner-${COMMIT_SHA}" \
++              --image "kanban:rel-sandbox-${COMMIT_SHA}"
++
++      - name: Upload logs to Dash
++        if: always()
++        shell: bash
++        env:
++          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
++        run: scripts/ci/upload_dash_log.sh trivy-security-gate
++
++  coverage-gate:
++    needs: [py-unit-fast, release-db-gate, web-unit]
++    runs-on: [inferrence1]
++    timeout-minutes: 20
++    env:
++      CI_JOB_NAME: coverage-gate
++    steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
++      - name: Checkout repository
++        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++        with:
++          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
++          fetch-depth: 0
++
++      - name: Combine shard coverage and enforce >=95% release gate (cached ci-base)
++        shell: bash
++        run: |
++          # shellcheck disable=SC2016
++          scripts/ci/run_and_log.sh coverage-gate -- \
++            scripts/ci/with_ci_base.sh '
++              uv sync --locked --no-build-isolation &&
++              for shard in py-unit-fast release-db-gate; do
++                test -s "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${shard}" || { echo "Missing coverage shard: ${shard}" >&2; exit 1; }
++              done &&
++              test -s "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/lcov.info" || { echo "Missing web lcov.info" >&2; exit 1; } &&
++              rm -f .coverage &&
++              uv run --no-sync coverage combine --keep \
++                "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.py-unit-fast" \
++                "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.release-db-gate" &&
++              uv run --no-sync coverage report --fail-under=95
++            '
++
++      - name: Cleanup shared coverage directory
++        if: always()
++        shell: bash
++        run: |
++          # shellcheck disable=SC2016
++          scripts/ci/run_and_log.sh coverage-cleanup -- \
++            scripts/ci/with_ci_base.sh 'rm -rf "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"'
++
++      - name: Upload logs to Dash
++        if: always()
++        shell: bash
++        env:
++          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
++        run: scripts/ci/upload_dash_log.sh coverage-gate
++
+   docker-release-push:
+-    needs: [lint-type, license-gate, py-unit-fast, web-check-build, web-unit, release-db-gate]
++    needs: [lint-type, license-gate, py-unit-fast, web-check-build, web-unit, release-db-gate, secret-history-gate, trivy-security-gate, coverage-gate]
+     runs-on: [inferrence1]
+     timeout-minutes: 20
+     env:
+       CI_JOB_NAME: docker-release-push
+     steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
+@@ -261,10 +543,15 @@ jobs:
+           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+           RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+         run: |
++          set -euo pipefail
++          if [[ -z "${DOCKERHUB_USERNAME:-}" ]]; then
++            echo "ERROR: DOCKERHUB_USERNAME secret must be set." >&2
++            exit 2
++          fi
+           scripts/ci/run_and_log.sh compute-tags -- \
+             python3 -m scripts.release.compute_release_tags \
+               --ref "${RELEASE_TAG_REF}" \
+-              --namespace "${DOCKERHUB_USERNAME:-adamoutler}" \
++              --namespace "${DOCKERHUB_USERNAME}" \
+               --github-output "${GITHUB_OUTPUT}"
+ 
+       - name: Compute immutable build provenance metadata
+@@ -355,9 +642,9 @@ jobs:
+         run: |
+           # shellcheck disable=SC2016
+           scripts/ci/run_and_log.sh cosign-sign-images -- bash -euo pipefail -c '
+-            NS="${DOCKERHUB_NAMESPACE:-adamoutler}"
++            test -n "${DOCKERHUB_NAMESPACE:-}" || { echo "ERROR: DOCKERHUB_USERNAME secret must be set." >&2; exit 2; }
+             for digest in "${DIGEST_STANDALONE}" "${DIGEST_RUNTIME_SLIM}" "${DIGEST_AGENT_RUNNER}" "${DIGEST_SANDBOX}"; do
+-              python3 scripts/ci/sign_with_cosign.py --require-key --image-digest "${NS}/thumbs-up-kanban@${digest}"
++              python3 scripts/ci/sign_with_cosign.py --require-key --image-digest "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${digest}"
+             done
+           '
+ 
+@@ -384,6 +671,18 @@ jobs:
+     env:
+       CI_JOB_NAME: publish-github-release
+     steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
+@@ -396,10 +695,15 @@ jobs:
+           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+           RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+         run: |
++          set -euo pipefail
++          if [[ -z "${DOCKERHUB_USERNAME:-}" ]]; then
++            echo "ERROR: DOCKERHUB_USERNAME secret must be set." >&2
++            exit 2
++          fi
+           scripts/ci/run_and_log.sh stage-tag-plan -- \
+             python3 -m scripts.release.compute_release_tags \
+               --ref "${RELEASE_TAG_REF}" \
+-              --namespace "${DOCKERHUB_USERNAME:-adamoutler}" \
++              --namespace "${DOCKERHUB_USERNAME}" \
+               --json-out .release-plan.json
+ 
+       - name: Build deterministic SBOM, OpenAPI, Compose bundle, and SHA256SUMS.txt
+diff --git a/scripts/ci/sign_with_cosign.py b/scripts/ci/sign_with_cosign.py
+index d0f4e5c5c..96de49aae 100644
+--- a/scripts/ci/sign_with_cosign.py
++++ b/scripts/ci/sign_with_cosign.py
+@@ -267,10 +267,24 @@ def scrub_secrets(text: str, secrets: Iterable[str]) -> str:
+ 
+ def _resolve_docker_config_dir(explicit: Path | None) -> Path | None:
+     if explicit is not None:
+-        return explicit if (explicit / "config.json").is_file() else None
++        if explicit.is_symlink():
++            msg = f"Symlink refused for docker config directory: {explicit}"
++            raise ValueError(msg)
++        cfg_file = explicit / "config.json"
++        if cfg_file.is_symlink():
++            msg = f"Symlink refused for docker config file: {cfg_file}"
++            raise ValueError(msg)
++        return explicit if cfg_file.is_file() else None
+     env_cfg = os.environ.get("DOCKER_CONFIG", "").strip()
+     candidate = Path(env_cfg) if env_cfg else (Path.home() / ".docker")
+-    if (candidate / "config.json").is_file():
++    if candidate.is_symlink():
++        msg = f"Symlink refused for docker config directory: {candidate}"
++        raise ValueError(msg)
++    cfg_file = candidate / "config.json"
++    if cfg_file.is_symlink():
++        msg = f"Symlink refused for docker config file: {cfg_file}"
++        raise ValueError(msg)
++    if cfg_file.is_file():
+         return candidate
+     return None
+ 
+@@ -280,6 +294,12 @@ def _base_docker_args(docker_config_dir: Path | None) -> list[str]:
+         "docker",
+         "run",
+         "--rm",
++        "--security-opt=no-new-privileges:true",
++        "--cap-drop=ALL",
++        "--pids-limit=128",
++        "--read-only",
++        "--tmpfs",
++        "/tmp:rw,noexec,nosuid,nodev,size=64m",  # noqa: S108  # Isolated container tmpfs
+         "-e",
+         "COSIGN_PRIVATE_KEY",
+         "-e",
+@@ -462,13 +482,15 @@ def _validate_args(args: argparse.Namespace) -> tuple[str | None, Path | None, P
+     if args.image_digest:
+         validated_digest = validate_image_digest(args.image_digest)
+ 
+-    blob_path: Path | None = args.blob
++    blob_path: Path | None = None
+     bundle_out: Path | None = None
+-    if blob_path is not None:
++    if args.blob is not None:
++        blob_path = _resolve_allowed_path(args.blob, label="--blob")
+         if not blob_path.is_file():
+-            msg = f"Blob file not found: {blob_path}"
++            msg = f"Blob file not found: {args.blob}"
+             raise ValueError(msg)
+-        bundle_out = args.bundle_out or Path(f"{blob_path}.sigstore.json")
++        raw_bundle = args.bundle_out or Path(f"{blob_path}.sigstore.json")
++        bundle_out = _resolve_allowed_path(raw_bundle, label="--bundle-out")
+     elif args.bundle_out is not None:
+         msg = "--bundle-out requires --blob."
+         raise ValueError(msg)
+diff --git a/scripts/ci/sync_dockerhub_readme.py b/scripts/ci/sync_dockerhub_readme.py
+index 743634277..dbe68a138 100644
+--- a/scripts/ci/sync_dockerhub_readme.py
++++ b/scripts/ci/sync_dockerhub_readme.py
+@@ -27,8 +27,8 @@ DEFAULT_REPOSITORY_NAME: Final[str] = "thumbs-up-kanban"
+ MAX_README_BYTES: Final[int] = 24_000
+ MAX_SHORT_DESCRIPTION_CHARS: Final[int] = 100
+ DEFAULT_TIMEOUT_SECONDS: Final[float] = 30.0
+-_HTTP_FORBIDDEN: Final[int] = 403
+ _HTTP_NOT_FOUND: Final[int] = 404
++MAX_RESPONSE_BYTES: Final[int] = 2 * 1024 * 1024
+ DOCKERHUB_LOGIN_URL: Final[str] = "https://hub.docker.com/v2/users/login/"
+ DOCKERHUB_REPO_URL_TEMPLATE: Final[str] = (
+     "https://hub.docker.com/v2/repositories/{namespace}/{repository}/"
+@@ -142,6 +142,28 @@ def _parse_required_tags(raw_tags: str | None) -> tuple[str, ...]:
+     return tuple(parsed)
+ 
+ 
++class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
++    """Fail closed on HTTP redirects to prevent credential leakage or SSRF."""
++
++    def redirect_request(  # noqa: PLR0913, PLR0917
++        self,
++        req: urllib.request.Request,
++        fp: object,
++        code: int,
++        msg: str,
++        headers: object,
++        newurl: str,
++    ) -> urllib.request.Request | None:
++        """Refuse redirects for Docker Hub API v2 calls."""
++        _ = (req, fp, msg, headers)
++        parsed = urllib.parse.urlsplit(newurl)
++        target_host = (parsed.hostname or "").lower()
++        err_msg = (
++            f"Refusing HTTP {code} redirect to {parsed.scheme}://{target_host or '<invalid>'}."
++        )
++        raise DockerHubSyncError(err_msg, status_code=code)
++
++
+ def _http_json(spec: _HttpRequestSpec) -> dict[str, object]:
+     """Execute a JSON HTTP request via urllib.request with strict timeout and scrubbing."""
+     parsed_url = urllib.parse.urlsplit(spec.url)
+@@ -161,9 +183,14 @@ def _http_json(spec: _HttpRequestSpec) -> dict[str, object]:
+         method=spec.method,
+         headers=headers,
+     )
++    opener = urllib.request.build_opener(NoRedirectHandler())
+     try:
+-        with urllib.request.urlopen(req, timeout=spec.timeout) as resp:  # noqa: S310
+-            raw = resp.read().decode("utf-8", errors="replace")
++        with opener.open(req, timeout=spec.timeout) as resp:
++            raw_bytes = resp.read(MAX_RESPONSE_BYTES + 1)
++            if len(raw_bytes) > MAX_RESPONSE_BYTES:
++                msg = f"Docker Hub API response exceeded {MAX_RESPONSE_BYTES} bytes."
++                raise DockerHubSyncError(msg)
++            raw = raw_bytes.decode("utf-8", errors="replace")
+             if not raw.strip():
+                 return {}
+             parsed = json.loads(raw)
+@@ -356,14 +383,6 @@ def _build_parser() -> argparse.ArgumentParser:
+         default=None,
+         help="Comma-separated list of Docker Hub tags required to exist on the remote repo.",
+     )
+-    parser.add_argument(
+-        "--allow-insufficient-scope",
+-        action="store_true",
+-        help=(
+-            "Warn and exit 0 if login succeeds with a least-privilege Read/Write image-push PAT "
+-            "that lacks Hub API v2 repository metadata edit scope (HTTP 403 insufficient scope)."
+-        ),
+-    )
+     return parser
+ 
+ 
+@@ -390,24 +409,8 @@ def _validate_cli_inputs(
+ def _handle_sync_exception(
+     exc: DockerHubValidationError | DockerHubSyncError,
+     *,
+-    args: argparse.Namespace,
+-    readme_bytes: int,
+-    username: str,
+     secrets: tuple[str, ...],
+ ) -> int:
+-    if (
+-        isinstance(exc, DockerHubSyncError)
+-        and args.allow_insufficient_scope
+-        and exc.status_code == _HTTP_FORBIDDEN
+-        and "insufficient scope" in exc.body.lower()
+-    ):
+-        sys.stderr.write(
+-            f"Warning: Validated {args.readme} ({readme_bytes}/{MAX_README_BYTES} UTF-8 bytes) "
+-            f"and authenticated to Docker Hub as '{username}', but token lacks repository "
+-            "metadata edit scope (HTTP 403 insufficient scope). Grant Read+Write+Delete on "
+-            "DOCKERHUB_README_TOKEN (or DOCKERHUB_TOKEN) to enable automatic overview sync.\n"
+-        )
+-        return 0
+     sys.stderr.write(f"Error: {scrub_secrets(str(exc), secrets)}\n")
+     return 1
+ 
+@@ -441,13 +444,7 @@ def _run_verify_remote(ctx: _SyncRunContext) -> int:
+             options=opts,
+         )
+     except (DockerHubValidationError, DockerHubSyncError) as exc:
+-        return _handle_sync_exception(
+-            exc,
+-            args=ctx.args,
+-            readme_bytes=0,
+-            username=ctx.username,
+-            secrets=(*ctx.all_tokens, jwt),
+-        )
++        return _handle_sync_exception(exc, secrets=(*ctx.all_tokens, jwt))
+     tags_note = f", verified tags: {', '.join(ctx.required_tags)}" if ctx.required_tags else ""
+     sys.stdout.write(
+         f"Verified Docker Hub overview for {clean_ns}/{ctx.repository} "
+@@ -484,13 +481,7 @@ def _run_patch_and_verify(ctx: _SyncRunContext) -> int:
+             options=opts,
+         )
+     except (DockerHubValidationError, DockerHubSyncError) as exc:
+-        return _handle_sync_exception(
+-            exc,
+-            args=ctx.args,
+-            readme_bytes=ctx.readme_bytes,
+-            username=ctx.username,
+-            secrets=(*ctx.all_tokens, jwt),
+-        )
++        return _handle_sync_exception(exc, secrets=(*ctx.all_tokens, jwt))
+ 
+     short_len = len(ctx.args.short_description)
+     sys.stdout.write(
+diff --git a/scripts/ci/verify_github_security_policy.sh b/scripts/ci/verify_github_security_policy.sh
+index 2cf89d86e..69f016bb6 100755
+--- a/scripts/ci/verify_github_security_policy.sh
++++ b/scripts/ci/verify_github_security_policy.sh
+@@ -53,6 +53,11 @@ if ! command -v gh >/dev/null 2>&1; then
+   exit 1
+ fi
+ 
++if ! command -v jq >/dev/null 2>&1; then
++  echo "ERROR: jq is required." >&2
++  exit 1
++fi
++
+ if [[ "$APPLY" == "true" ]]; then
+   echo "Applying GitHub security & CI-isolation policy to ${REPO}..."
+   gh api --method PUT "repos/${REPO}/actions/permissions" \
+diff --git a/scripts/release/publish_github_release.py b/scripts/release/publish_github_release.py
+index 3b7affa58..e74ab095e 100644
+--- a/scripts/release/publish_github_release.py
++++ b/scripts/release/publish_github_release.py
+@@ -37,7 +37,7 @@ from scripts.release.compute_release_tags import (
+ )
+ 
+ if TYPE_CHECKING:
+-    from collections.abc import Iterable, Sequence
++    from collections.abc import Callable, Iterable, Sequence
+ 
+ DEFAULT_GITHUB_OWNER: Final[str] = "ThumbsUp-HQ"
+ DEFAULT_GITHUB_REPO: Final[str] = "kanban"
+@@ -47,7 +47,18 @@ DEFAULT_RELEASES_API_URL: Final[str] = (
+ ALLOWED_GITHUB_API_HOSTS: Final[frozenset[str]] = frozenset(
+     {"api.github.com", "uploads.github.com"}
+ )
++ALLOWED_REDIRECT_HOSTS: Final[frozenset[str]] = ALLOWED_GITHUB_API_HOSTS | frozenset(
++    {"objects.githubusercontent.com", "release-assets.githubusercontent.com"}
++)
+ DEFAULT_TIMEOUT_SECONDS: Final[float] = 30.0
++MAX_RESPONSE_BYTES: Final[int] = 16 * 1024 * 1024
++COSIGN_IMAGE: Final[str] = (
++    "ghcr.io/sigstore/cosign/cosign:v2.4.1"
++    "@sha256:b03690aa52bfe94054187142fba24dc54137650682810633901767d8a3e15b31"
++)
++DEFAULT_PUB_KEY_PATH: Final[Path] = Path("cosign.pub")
++_FORBIDDEN_SECRET_SUFFIXES: Final[tuple[str, ...]] = (".pem", ".key", ".p12", ".pfx")
++_FORBIDDEN_SECRET_NAMES: Final[frozenset[str]] = frozenset({"keyring.json"})
+ _ASCII_SPACE_ORD: Final[int] = 0x20
+ _ASCII_DEL_ORD: Final[int] = 0x7F
+ _SHA256SUMS_PARTS: Final[int] = 2
+@@ -156,6 +167,24 @@ def _sanitize_ascii_dashes(text: str) -> str:
+     return text.replace("\u2014", "-").replace("\u2013", "-")
+ 
+ 
++def _sanitize_commit_subject(subject: str) -> str:
++    """Sanitize commit subject lines for safe Markdown release notes rendering."""
++    cleaned = _sanitize_ascii_dashes(subject)
++    cleaned = "".join(
++        " " if ord(ch) < _ASCII_SPACE_ORD or ord(ch) == _ASCII_DEL_ORD else ch for ch in cleaned
++    )
++    cleaned = " ".join(cleaned.split())
++    return cleaned.replace("<", "&lt;").replace(">", "&gt;").replace("`", "'")
++
++
++def _is_forbidden_secret_filename(filename: str) -> bool:
++    """Return True if a filename matches sensitive credential or key patterns."""
++    lower = filename.lower()
++    if lower.startswith(".env") or lower in _FORBIDDEN_SECRET_NAMES:
++        return True
++    return lower.endswith(_FORBIDDEN_SECRET_SUFFIXES)
++
++
+ def validate_github_api_url(url: str) -> str:
+     """Validate that a GitHub API/upload URL uses HTTPS on an allowlisted GitHub host."""
+     if not url.strip():
+@@ -377,6 +406,10 @@ def _collect_seccomp_files(repo_root: Path, resolved_root: Path) -> list[Path]:
+         for fname in filenames:
+             fpath = root_path / fname
+             _assert_safe_repo_path(fpath, resolved_root)
++            if _is_forbidden_secret_filename(fname):
++                rel_posix = fpath.relative_to(repo_root).as_posix()
++                msg = f"Refusing secret material in compose bundle: {rel_posix}"
++                raise ReleaseBundleError(msg)
+             if fpath.is_file():
+                 seccomp_files.append(fpath)
+     if not seccomp_files:
+@@ -413,7 +446,11 @@ def collect_compose_bundle_files(repo_root: Path) -> list[tuple[Path, str]]:
+     for src in candidates:
+         rel = src.relative_to(repo_root)
+         arcname = rel.as_posix()
+-        if "secrets" in rel.parts or arcname.startswith("deploy/secrets"):
++        if (
++            "secrets" in rel.parts
++            or arcname.startswith("deploy/secrets")
++            or _is_forbidden_secret_filename(src.name)
++        ):
+             msg = f"Refusing secret material in compose bundle: {arcname}"
+             raise ReleaseBundleError(msg)
+         if arcname not in seen_arcnames:
+@@ -491,7 +528,7 @@ def _collect_commits_since_tag(
+         if "\x00" not in line:
+             continue
+         short_sha, subject = line.split("\x00", 1)
+-        clean_subject = _sanitize_ascii_dashes(subject.strip())
++        clean_subject = _sanitize_commit_subject(subject)
+         if short_sha.strip() and clean_subject:
+             commits.append((short_sha.strip(), clean_subject))
+     return commits
+@@ -501,7 +538,10 @@ def _categorize_commits(commits: Sequence[tuple[str, str]]) -> dict[str, list[st
+     buckets: dict[str, list[str]] = {label: [] for label, _ in _COMMIT_TYPE_BUCKETS}
+     buckets["Other Changes"] = []
+ 
+-    for short_sha, subject in commits:
++    for short_sha, raw_subject in commits:
++        subject = _sanitize_commit_subject(raw_subject)
++        if not subject:
++            continue
+         match = _CONVENTIONAL_PREFIX_RE.fullmatch(subject)
+         assigned = "Other Changes"
+         if match is not None:
+@@ -672,14 +712,15 @@ def build_release_artifacts(  # noqa: PLR0913
+     )
+ 
+ 
+-def _load_optional_sigstore_bundle(staging_dir: Path) -> Path | None:
+-    """Validate and return optional SHA256SUMS.txt.sigstore.json from staging_dir."""
++def _load_required_sigstore_bundle(staging_dir: Path) -> Path:
++    """Validate and return required SHA256SUMS.txt.sigstore.json from staging_dir."""
+     sigstore_bundle_path = staging_dir / "SHA256SUMS.txt.sigstore.json"
+     if sigstore_bundle_path.is_symlink():
+         msg = f"Refusing symlink Sigstore bundle: {sigstore_bundle_path}"
+         raise ReleaseBundleError(msg)
+     if not sigstore_bundle_path.is_file():
+-        return None
++        msg = f"Missing required staged Sigstore bundle: {sigstore_bundle_path}"
++        raise ReleaseBundleError(msg)
+     try:
+         parsed_bundle = json.loads(sigstore_bundle_path.read_text(encoding="utf-8"))
+     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+@@ -699,8 +740,19 @@ def load_staged_artifacts(raw_tag: str, *, staging_dir: Path) -> ReleaseArtifact
+     compose_bundle_path = staging_dir / f"thumbs-up-kanban-{parsed_tag.raw}-compose-bundle.tar.gz"
+     checksums_path = staging_dir / "SHA256SUMS.txt"
+     notes_path = staging_dir / "release-notes.md"
+-
+-    for required in (sbom_path, openapi_path, compose_bundle_path, checksums_path, notes_path):
++    sigstore_path = staging_dir / "SHA256SUMS.txt.sigstore.json"
++
++    for required in (
++        sbom_path,
++        openapi_path,
++        compose_bundle_path,
++        checksums_path,
++        notes_path,
++        sigstore_path,
++    ):
++        if required.is_symlink():
++            msg = f"Refusing symlink staged release artifact: {required}"
++            raise ReleaseBundleError(msg)
+         if not required.is_file():
+             msg = f"Missing staged release artifact: {required}"
+             raise ReleaseBundleError(msg)
+@@ -728,7 +780,7 @@ def load_staged_artifacts(raw_tag: str, *, staging_dir: Path) -> ReleaseArtifact
+     openapi_bundle_hash = str(info.get("x-openapi-bundle-hash", ""))
+     notes_text = _sanitize_ascii_dashes(notes_path.read_text(encoding="utf-8"))
+ 
+-    resolved_sigstore = _load_optional_sigstore_bundle(staging_dir)
++    resolved_sigstore = _load_required_sigstore_bundle(staging_dir)
+ 
+     return ReleaseArtifacts(
+         tag=parsed_tag.raw,
+@@ -747,6 +799,50 @@ def load_staged_artifacts(raw_tag: str, *, staging_dir: Path) -> ReleaseArtifact
+     )
+ 
+ 
++class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
++    """Validate redirects strictly and strip Authorization cross-origin."""
++
++    def redirect_request(  # noqa: PLR0913, PLR0917
++        self,
++        req: urllib.request.Request,
++        fp: object,
++        code: int,
++        msg: str,
++        headers: object,
++        newurl: str,
++    ) -> urllib.request.Request | None:
++        """Allow only HTTPS redirects to GitHub hosts and strip Authorization cross-origin."""
++        _ = (fp, code, msg, headers)
++        if not newurl.strip() or any(
++            ord(ch) <= _ASCII_SPACE_ORD or ord(ch) == _ASCII_DEL_ORD for ch in newurl
++        ):
++            err_msg = "Refusing malformed HTTP redirect URL."
++            raise ReleasePublishError(err_msg)
++        parsed = urllib.parse.urlsplit(newurl)
++        new_host = (parsed.hostname or "").lower()
++        if (
++            parsed.scheme != "https"
++            or parsed.username is not None
++            or parsed.password is not None
++            or parsed.port is not None
++            or new_host not in ALLOWED_REDIRECT_HOSTS
++        ):
++            err_msg = (
++                f"Refusing HTTP redirect to untrusted target {parsed.scheme}://{new_host!r}."
++            )
++            raise ReleasePublishError(err_msg)
++        orig_host = (urllib.parse.urlsplit(req.full_url).hostname or "").lower()
++        new_headers = dict(req.header_items())
++        if new_host != orig_host:
++            new_headers = {k: v for k, v in new_headers.items() if k.lower() != "authorization"}
++        return urllib.request.Request(  # noqa: S310
++            newurl,
++            data=req.data,
++            method=req.get_method(),
++            headers=new_headers,
++        )
++
++
+ def _request_bytes(opts: _HttpRequestOptions) -> tuple[int, bytes]:
+     validated_url = validate_github_api_url(opts.url)
+     req_headers: dict[str, str] = {
+@@ -765,13 +861,18 @@ def _request_bytes(opts: _HttpRequestOptions) -> tuple[int, bytes]:
+         headers=req_headers,
+     )
+     secrets = (opts.token,)
++    opener = urllib.request.build_opener(NoRedirectHandler())
+     try:
+-        with urllib.request.urlopen(req, timeout=opts.timeout) as resp:  # noqa: S310
+-            return int(resp.status), bytes(resp.read())
++        with opener.open(req, timeout=opts.timeout) as resp:
++            data = bytes(resp.read(MAX_RESPONSE_BYTES + 1))
++            if len(data) > MAX_RESPONSE_BYTES:
++                msg = f"GitHub API response exceeded {MAX_RESPONSE_BYTES} bytes."
++                raise ReleasePublishError(msg)
++            return int(resp.status), data
+     except urllib.error.HTTPError as exc:
+         err_body = ""
+         try:
+-            err_body = exc.read().decode("utf-8", errors="replace")
++            err_body = exc.read(MAX_RESPONSE_BYTES).decode("utf-8", errors="replace")
+         except OSError:
+             err_body = ""
+         scrubbed_body = scrub_secrets(err_body, secrets)[:500]
+@@ -849,6 +950,82 @@ def _upload_asset(
+     return parsed if isinstance(parsed, dict) else {}
+ 
+ 
++def verify_sigstore_bundle(
++    checksums_path: Path,
++    sigstore_bundle_path: Path,
++    *,
++    pub_key_path: Path | None = None,
++    timeout: float = 60.0,
++    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
++) -> None:
++    """Verify SHA256SUMS.txt.sigstore.json offline/online via SHA256-pinned Cosign container."""
++    resolved_key = pub_key_path or (Path(__file__).resolve().parents[2] / DEFAULT_PUB_KEY_PATH)
++    if (
++        checksums_path.is_symlink()
++        or sigstore_bundle_path.is_symlink()
++        or resolved_key.is_symlink()
++    ):
++        msg = "Refusing symlink input to cosign verify-blob."
++        raise ReleasePublishError(msg)
++    if not resolved_key.is_file():
++        msg = f"Cosign public key not found: {resolved_key}"
++        raise ReleasePublishError(msg)
++    work_dir = checksums_path.resolve().parent
++    bundle_dir = sigstore_bundle_path.resolve().parent
++    key_abs = resolved_key.resolve()
++    cmd = [
++        "docker",
++        "run",
++        "--rm",
++        "--security-opt=no-new-privileges:true",
++        "--cap-drop=ALL",
++        "--pids-limit=128",
++        "--read-only",
++        "--tmpfs",
++        "/tmp:rw,noexec,nosuid,nodev,size=64m",  # noqa: S108  # Isolated container tmpfs
++        "-v",
++        f"{work_dir}:/work:ro",
++        "-v",
++        f"{bundle_dir}:/bundle:ro",
++        "-v",
++        f"{key_abs.parent}:/key:ro",
++        COSIGN_IMAGE,
++        "verify-blob",
++        "--key",
++        f"/key/{key_abs.name}",
++        "--bundle",
++        f"/bundle/{sigstore_bundle_path.name}",
++        f"/work/{checksums_path.name}",
++    ]
++    exec_fn = runner or subprocess.run
++    try:
++        proc = exec_fn(
++            cmd,
++            capture_output=True,
++            text=True,
++            timeout=timeout,
++            check=False,
++        )
++    except (subprocess.SubprocessError, OSError) as exc:
++        msg = f"Failed to execute cosign verify-blob: {exc}"
++        raise ReleasePublishError(msg) from exc
++    if proc.returncode != 0:
++        detail = (proc.stderr or proc.stdout or "").strip()[:300]
++        msg = f"cosign verify-blob failed (exit {proc.returncode}): {detail}"
++        raise ReleasePublishError(msg)
++
++
++def _asset_download_url(asset: dict[str, Any], ctx: _ReleasePublishContext, name: str) -> str:
++    asset_url = str(asset.get("url") or "")
++    if asset_url:
++        return asset_url
++    asset_id = asset.get("id")
++    if asset_id is None:
++        msg = f"Existing {name} asset is missing both url and id."
++        raise ReleasePublishError(msg)
++    return f"https://api.github.com/repos/{ctx.owner}/{ctx.repo}/releases/assets/{int(asset_id)}"
++
++
+ def _verify_existing_release_checksums(
+     existing_release: dict[str, Any],
+     ctx: _ReleasePublishContext,
+@@ -866,19 +1043,9 @@ def _verify_existing_release_checksums(
+         )
+         raise ReleasePublishError(msg)
+ 
+-    asset_url = str(sums_asset.get("url") or "")
+-    if not asset_url:
+-        asset_id = sums_asset.get("id")
+-        if asset_id is None:
+-            msg = "Existing SHA256SUMS.txt asset is missing both url and id."
+-            raise ReleasePublishError(msg)
+-        asset_url = (
+-            f"https://api.github.com/repos/{ctx.owner}/{ctx.repo}/releases/assets/{int(asset_id)}"
+-        )
+-
+     _status, remote_sums_bytes = _request_bytes(
+         _HttpRequestOptions(
+-            url=asset_url,
++            url=_asset_download_url(sums_asset, ctx, "SHA256SUMS.txt"),
+             method="GET",
+             token=ctx.token,
+             headers={"Accept": "application/octet-stream"},
+@@ -892,6 +1059,32 @@ def _verify_existing_release_checksums(
+             "SHA256SUMS.txt checksums."
+         )
+         raise ReleasePublishError(msg)
++
++    # Verify SHA-256 digests of every other local asset that already exists remotely.
++    for local_path in ctx.artifacts.upload_paths:
++        if local_path.name == "SHA256SUMS.txt":
++            continue
++        remote_asset = by_name.get(local_path.name)
++        if remote_asset is None:
++            continue
++        _status, remote_bytes = _request_bytes(
++            _HttpRequestOptions(
++                url=_asset_download_url(remote_asset, ctx, local_path.name),
++                method="GET",
++                token=ctx.token,
++                headers={"Accept": "application/octet-stream"},
++                timeout=ctx.timeout,
++            )
++        )
++        remote_digest = hashlib.sha256(remote_bytes).hexdigest()
++        local_digest = _sha256_file(local_path)
++        if not hmac.compare_digest(remote_digest, local_digest):
++            msg = (
++                f"Fail-closed: existing non-draft release {ctx.artifacts.tag} has divergent "
++                f"digest for {local_path.name}."
++            )
++            raise ReleasePublishError(msg)
++
+     return set(by_name)
+ 
+ 
+@@ -912,7 +1105,7 @@ def _reconcile_draft_release(
+             "tag_name": ctx.artifacts.tag,
+             "name": ctx.artifacts.tag,
+             "body": ctx.artifacts.release_notes,
+-            "draft": False,
++            "draft": True,
+             "prerelease": ctx.prerelease,
+         },
+     )
+@@ -942,7 +1135,7 @@ def _create_new_release(ctx: _ReleasePublishContext) -> dict[str, Any]:
+         "tag_name": ctx.artifacts.tag,
+         "name": ctx.artifacts.tag,
+         "body": ctx.artifacts.release_notes,
+-        "draft": False,
++        "draft": True,
+         "prerelease": ctx.prerelease,
+     }
+     if ctx.target_commitish:
+@@ -958,6 +1151,26 @@ def _create_new_release(ctx: _ReleasePublishContext) -> dict[str, Any]:
+     )
+ 
+ 
++def _finalize_draft_publication(
++    release_obj: dict[str, Any],
++    ctx: _ReleasePublishContext,
++) -> dict[str, Any]:
++    release_id = release_obj.get("id")
++    if release_id is None:
++        msg = "GitHub Release draft response did not include an id."
++        raise ReleasePublishError(msg)
++    patch_url = f"{ctx.base_releases_url.rstrip('/')}/{int(release_id)}"
++    return _request_json(
++        _HttpRequestOptions(
++            url=patch_url,
++            method="PATCH",
++            token=ctx.token,
++            timeout=ctx.timeout,
++        ),
++        payload={"draft": False},
++    )
++
++
+ def _resolve_or_create_release(ctx: _ReleasePublishContext) -> tuple[dict[str, Any], set[str]]:
+     encoded_tag = urllib.parse.quote(ctx.artifacts.tag, safe="")
+     tag_lookup_url = f"{ctx.base_releases_url.rstrip('/')}/tags/{encoded_tag}"
+@@ -1005,8 +1218,10 @@ def publish_release(  # noqa: PLR0913
+     target_commitish: str | None = None,
+     allow_idempotent_retry: bool = False,
+     timeout: float = DEFAULT_TIMEOUT_SECONDS,
++    verify_sigstore: bool = True,
++    cosign_runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+ ) -> dict[str, Any]:
+-    """Create or safely reconcile a GitHub Release and upload all deterministic assets."""
++    """Create draft-first or safely reconcile a GitHub Release and upload all 5 assets."""
+     if not token or not token.strip():
+         msg = "GITHUB_RELEASE_TOKEN environment variable is required for release publishing."
+         raise ReleasePublishError(msg)
+@@ -1014,6 +1229,17 @@ def publish_release(  # noqa: PLR0913
+         msg = "GITHUB_RELEASE_TOKEN contains invalid control characters."
+         raise ReleasePublishError(msg)
+ 
++    if artifacts.sigstore_bundle_path is None:
++        msg = "SHA256SUMS.txt.sigstore.json is required for release publication."
++        raise ReleasePublishError(msg)
++    if verify_sigstore:
++        verify_sigstore_bundle(
++            artifacts.checksums_path,
++            artifacts.sigstore_bundle_path,
++            timeout=timeout,
++            runner=cosign_runner,
++        )
++
+     clean_owner = _validate_repo_slug(owner, "owner")
+     clean_repo = _validate_repo_slug(repo, "repo")
+     base_releases_url = releases_api_url or (
+@@ -1046,6 +1272,9 @@ def publish_release(  # noqa: PLR0913
+         _upload_asset(upload_url, asset_path, token=token, timeout=timeout)
+         uploaded_assets.append(asset_path.name)
+ 
++    if bool(release_obj.get("draft", False)):
++        release_obj = _finalize_draft_publication(release_obj, ctx)
++
+     return {
+         "tag": artifacts.tag,
+         "release_id": release_obj.get("id"),
+@@ -1170,6 +1399,9 @@ def _check_raw_dir_text(raw_path: str, *, label: str) -> None:
+ 
+ def _resolve_allowed_dir(raw_path: str, *, repo_root: Path, label: str) -> Path:
+     _check_raw_dir_text(raw_path, label=label)
++    if Path(raw_path).is_symlink():
++        msg = f"Refusing symlink {label} directory: {raw_path}"
++        raise ReleaseBundleError(msg)
+     real_target = os.path.realpath(raw_path)
+     repo_dir = os.path.realpath(repo_root)
+     if real_target == repo_dir or real_target.startswith(repo_dir + os.sep):
+@@ -1177,11 +1409,8 @@ def _resolve_allowed_dir(raw_path: str, *, repo_root: Path, label: str) -> Path:
+     cwd_dir = os.path.realpath(Path.cwd())
+     if real_target == cwd_dir or real_target.startswith(cwd_dir + os.sep):
+         return Path(real_target)
+-    tmp_dir = os.path.realpath(tempfile.gettempdir())
+-    if real_target != tmp_dir and not real_target.startswith(tmp_dir + os.sep):
+-        msg = f"{label} escapes allowed roots: {raw_path}"
+-        raise ReleaseBundleError(msg)
+-    return Path(real_target)
++    msg = f"{label} escapes allowed roots: {raw_path}"
++    raise ReleaseBundleError(msg)
+ 
+ 
+ def main(argv: Sequence[str] | None = None) -> int:
+diff --git a/scripts/tests/test_ci_workflow.py b/scripts/tests/test_ci_workflow.py
+index 4d47c069d..74b29f272 100644
+--- a/scripts/tests/test_ci_workflow.py
++++ b/scripts/tests/test_ci_workflow.py
+@@ -358,10 +358,21 @@ def test_forgejo_coverage_gate_and_docker_push_fanin(
+         "docker/login-action",
+         "docker/build-push-action",
+     ]
+-    push = next(s for s in push_job["steps"] if s.get("name") == "Build and push Docker image")
++    push = next(
++        s for s in push_job["steps"] if s.get("name") == "Build and push candidate Docker image"
++    )
+     assert push["id"] == "build_push"
+     assert push["with"]["push"] is True
+-    assert push["with"]["tags"] == "${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:latest"
++    assert (
++        push["with"]["tags"]
++        == "${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:sha-${{ github.sha }}"
++    )
++    push_run_text = _run_text(push_job)
++    assert "docker run --rm --entrypoint /bin/sh" in push_run_text
++    assert "test ! -e /opt/kanban/deploy/secrets" in push_run_text
++    assert "run_trivy_gate.py" in push_run_text
++    assert "docker buildx imagetools create" in push_run_text
++    assert "thumbs-up-kanban:latest" in push_run_text
+ 
+     cosign_step = next(
+         s for s in push_job["steps"] if s.get("name") == "Sign pushed container digest with Cosign"
+@@ -371,11 +382,15 @@ def test_forgejo_coverage_gate_and_docker_push_fanin(
+     assert cosign_step["env"]["IMAGE_DIGEST"] == "${{ steps.build_push.outputs.digest }}"
+     assert "scripts/ci/run_and_log.sh cosign-sign --" in cosign_step["run"]
+     assert "scripts/ci/sign_with_cosign.py" in cosign_step["run"]
++    assert "--require-key" in cosign_step["run"]
+     assert "--image-digest" in cosign_step["run"]
+     assert "secrets." not in cosign_step["run"]
+ 
++    sync_step = next(s for s in push_job["steps"] if s.get("name") == "Sync Docker Hub README")
++    assert "--allow-insufficient-scope" not in sync_step["run"]
++
+ 
+-def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
++def test_forgejo_release_workflow_cosign_and_security_contract() -> None:  # noqa: PLR0915
+     """Positive & Security: release.yml signs digests and SHA256SUMS.txt with strict scoping."""
+     raw = cast("dict[Any, Any]", _load(FORGEJO_RELEASE_WORKFLOW))
+     triggers = cast("dict[Any, Any]", raw.get("on", raw.get(True)))
+@@ -402,7 +417,7 @@ def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
+             assert re.search(r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$", line.strip()), line
+ 
+     jobs = cast("dict[str, dict[str, Any]]", raw["jobs"])
+-    assert len(jobs) == 8
++    assert len(jobs) == 11
+     all_runs: list[str] = []
+     for name, job in jobs.items():
+         assert job["runs-on"] == ["inferrence1"], name
+@@ -432,6 +447,15 @@ def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
+     assert "SHA256SUMS.txt.sigstore.json" in combined_run
+     assert "--require-key" in combined_run
+     assert "--allow-insufficient-scope" not in combined_run
++    assert ":-adamoutler" not in combined_run
++    assert "git tag -v" in combined_run
++    assert "secret_scan_gate.py" in combined_run
++    assert "python_dep_audit.py" in combined_run
++    assert "run_trivy_gate.py" in combined_run
++    assert "coverage combine --keep" in combined_run
++    assert "coverage report --fail-under=95" in combined_run
++    assert ".coverage.py-unit-fast" in combined_run
++    assert ".coverage.release-db-gate" in combined_run
+ 
+ 
+ def test_forgejo_omits_unsupported_upload_artifact(
+diff --git a/scripts/tests/test_cosign_signing.py b/scripts/tests/test_cosign_signing.py
+index a74c572bf..f05f7d5e9 100644
+--- a/scripts/tests/test_cosign_signing.py
++++ b/scripts/tests/test_cosign_signing.py
+@@ -149,15 +149,20 @@ def test_build_image_sign_command_pins_digest_and_hides_secrets_from_argv(
+     monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
+ 
+     cmd = build_image_sign_command(SAMPLE_IMAGE)
+-    assert cmd[:7] == [
++    assert cmd[:8] == [
+         "docker",
+         "run",
+         "--rm",
+-        "-e",
+-        "COSIGN_PRIVATE_KEY",
+-        "-e",
+-        "COSIGN_PASSWORD",
++        "--security-opt=no-new-privileges:true",
++        "--cap-drop=ALL",
++        "--pids-limit=128",
++        "--read-only",
++        "--tmpfs",
+     ]
++    assert "/tmp:rw,noexec,nosuid,nodev,size=64m" in cmd
++    assert "-e" in cmd
++    assert "COSIGN_PRIVATE_KEY" in cmd
++    assert "COSIGN_PASSWORD" in cmd
+     assert "-e" in cmd
+     assert "DOCKER_CONFIG=/docker-config" in cmd
+     assert f"{docker_dir}:/docker-config:ro" in cmd
+@@ -179,6 +184,26 @@ def test_build_image_sign_command_pins_digest_and_hides_secrets_from_argv(
+     )
+     assert "DOCKER_CONFIG=/docker-config" not in cmd_no_cfg
+ 
++    # Symlink docker config dir or config.json is refused
++    sym_dir = tmp_path / "sym-docker"
++    sym_dir.symlink_to(docker_dir)
++    with pytest.raises(ValueError, match="Symlink refused for docker config directory"):
++        build_image_sign_command(SAMPLE_IMAGE, config=SigningConfig(docker_config_dir=sym_dir))
++
++    sym_cfg_dir = tmp_path / "sym-cfg-file-dir"
++    sym_cfg_dir.mkdir()
++    (sym_cfg_dir / "config.json").symlink_to(docker_dir / "config.json")
++    with pytest.raises(ValueError, match="Symlink refused for docker config file"):
++        build_image_sign_command(SAMPLE_IMAGE, config=SigningConfig(docker_config_dir=sym_cfg_dir))
++
++    monkeypatch.setenv("DOCKER_CONFIG", str(sym_dir))
++    with pytest.raises(ValueError, match="Symlink refused for docker config directory"):
++        build_image_sign_command(SAMPLE_IMAGE)
++
++    monkeypatch.setenv("DOCKER_CONFIG", str(sym_cfg_dir))
++    with pytest.raises(ValueError, match="Symlink refused for docker config file"):
++        build_image_sign_command(SAMPLE_IMAGE)
++
+ 
+ def test_build_blob_sign_command_handles_same_and_different_directories(tmp_path: Path) -> None:
+     """Positive: blob signing mounts same-dir /work or split /in and /out cleanly."""
+@@ -413,6 +438,13 @@ def test_cli_signs_image_and_blob_and_handles_invalid_flags(
+     assert main(["--image-digest", SAMPLE_IMAGE, "--rekor-url", "http://insecure.local"]) == 2
+     assert main(["--blob", str(tmp_path / "missing.txt")]) == 2
+     assert main(["--bundle-out", str(bundle)]) == 2
++    sym_blob = tmp_path / "sym-blob.txt"
++    sym_blob.symlink_to(blob)
++    assert main(["--blob", str(sym_blob)]) == 2
++    sym_bundle = tmp_path / "sym-bundle.json"
++    sym_bundle.symlink_to(blob)
++    assert main(["--blob", str(blob), "--bundle-out", str(sym_bundle)]) == 2
++    assert main(["--blob", str(blob), "--bundle-out", "/etc/evil.sigstore.json"]) == 2
+     _ = capsys.readouterr()
+ 
+ 
+diff --git a/scripts/tests/test_release_pipeline.py b/scripts/tests/test_release_pipeline.py
+index 7f050910b..2620ca3f0 100644
+--- a/scripts/tests/test_release_pipeline.py
++++ b/scripts/tests/test_release_pipeline.py
+@@ -17,7 +17,10 @@ import urllib.parse
+ import urllib.request
+ from email.message import Message
+ from pathlib import Path
+-from typing import Any, Self, cast
++from typing import TYPE_CHECKING, Any, Self, cast
++
++if TYPE_CHECKING:
++    from collections.abc import Callable
+ 
+ import pytest
+ import yaml
+@@ -39,8 +42,8 @@ class _FakeResponse:
+         self.status = status
+         self._body = body
+ 
+-    def read(self) -> bytes:
+-        return self._body
++    def read(self, amt: int = -1) -> bytes:
++        return self._body if amt < 0 else self._body[:amt]
+ 
+     def __enter__(self) -> Self:
+         return self
+@@ -49,6 +52,22 @@ class _FakeResponse:
+         return None
+ 
+ 
++class _FakeOpener:
++    def __init__(self, handler: Callable[..., _FakeResponse]) -> None:
++        self._handler = handler
++
++    def open(self, req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
++        return self._handler(req, timeout=timeout)
++
++
++def _patch_opener(monkeypatch: pytest.MonkeyPatch, handler: Callable[..., _FakeResponse]) -> None:
++    monkeypatch.setattr(urllib.request, "build_opener", lambda *_a, **_kw: _FakeOpener(handler))
++
++
++def _ok_cosign_runner(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
++    return subprocess.CompletedProcess(["docker"], returncode=0, stdout="Verified OK\n", stderr="")
++
++
+ def _http_error(url: str, code: int, body: bytes) -> urllib.error.HTTPError:
+     return urllib.error.HTTPError(
+         url=url,
+@@ -109,6 +128,11 @@ def _create_staged_fixture(base_dir: Path, tag: str = "v1.0.0") -> tuple[Path, P
+     ]
+     sums_p.write_text("\n" + "\n".join(lines) + "\n\n", encoding="utf-8")
+     notes_p.write_text(f"# Release {tag}\n", encoding="utf-8")
++    sig_p = staging / "SHA256SUMS.txt.sigstore.json"
++    sig_p.write_text(
++        json.dumps({"mediaType": "application/vnd.dev.sigstore.bundle+json;version=0.3"}),
++        encoding="utf-8",
++    )
+     return staging, sums_p
+ 
+ 
+@@ -226,9 +250,11 @@ def test_semver_ordering_and_cli_outputs(
+ 
+ def test_publish_github_release_dry_run_sbom_and_openapi(
+     tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
+     capsys: pytest.CaptureFixture[str],
+ ) -> None:
+     """Positive: dry-run generates valid CycloneDX 1.5 SBOM, OpenAPI 3.1, and release notes."""
++    monkeypatch.chdir(tmp_path)
+     out_dir = tmp_path / "run1"
+     rc1 = pub_mod.main(
+         [
+@@ -275,6 +301,10 @@ def test_publish_github_release_dry_run_sbom_and_openapi(
+     assert "sha256sum -c SHA256SUMS.txt" in notes_text
+     assert summary["alembic_head"] in notes_text
+ 
++    (out_dir / "SHA256SUMS.txt.sigstore.json").write_text(
++        json.dumps({"mediaType": "application/vnd.dev.sigstore.bundle+json;version=0.3"}),
++        encoding="utf-8",
++    )
+     assert pub_mod.main(["--tag", "v0.3.0-rc.1", "--from-dir", str(out_dir), "--dry-run"]) == 0
+     staged_summary = json.loads(capsys.readouterr().out)
+     assert staged_summary["mode"] == "dry-run-staged"
+@@ -371,6 +401,20 @@ def test_compose_bundle_rejects_symlinks_and_secrets(tmp_path: Path) -> None:
+     with pytest.raises(pub_mod.ReleaseBundleError, match="secret"):
+         pub_mod.collect_compose_bundle_files(fixture2)
+ 
++    for bad_name in (
++        ".env",
++        ".env.production",
++        "server.pem",
++        "priv.key",
++        "keyring.json",
++        "a.p12",
++        "b.pfx",
++    ):
++        fx = _copy_compose_fixture_tree(tmp_path / f"bad-{bad_name.strip('.')}")
++        (fx / "deploy" / "seccomp" / bad_name).write_text("secret", encoding="utf-8")
++        with pytest.raises(pub_mod.ReleaseBundleError, match="secret material"):
++            pub_mod.collect_compose_bundle_files(fx)
++
+ 
+ def test_publish_release_scrubs_tokens_on_http_and_url_errors(
+     tmp_path: Path,
+@@ -390,9 +434,11 @@ def test_publish_release_scrubs_tokens_on_http_and_url_errors(
+             f"Authorization: Bearer {secret_val} rejected ({secret_val})".encode(),
+         )
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _raise_http_err)
++    _patch_opener(monkeypatch, _raise_http_err)
+     with pytest.raises(pub_mod.ReleasePublishError) as exc_http:
+-        pub_mod.publish_release(artifacts, prerelease=False, token=secret_val)
++        pub_mod.publish_release(
++            artifacts, prerelease=False, token=secret_val, verify_sigstore=False
++        )
+     assert secret_val not in str(exc_http.value)
+     assert "[REDACTED]" in str(exc_http.value)
+ 
+@@ -401,9 +447,11 @@ def test_publish_release_scrubs_tokens_on_http_and_url_errors(
+         err_msg = f"proxy failed with Bearer {secret_val}"
+         raise urllib.error.URLError(err_msg)
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _raise_url_err)
++    _patch_opener(monkeypatch, _raise_url_err)
+     with pytest.raises(pub_mod.ReleasePublishError) as exc_url:
+-        pub_mod.publish_release(artifacts, prerelease=False, token=secret_val)
++        pub_mod.publish_release(
++            artifacts, prerelease=False, token=secret_val, verify_sigstore=False
++        )
+     assert secret_val not in str(exc_url.value)
+     assert "[REDACTED]" in str(exc_url.value)
+ 
+@@ -412,20 +460,35 @@ def test_publish_release_creates_new_release(
+     tmp_path: Path,
+     monkeypatch: pytest.MonkeyPatch,
+ ) -> None:
+-    """Positive: creates release on 404 lookup and uploads all 4 deterministic assets."""
++    """Positive: draft-first create -> upload 5 assets -> atomic PATCH draft=False."""
+     staging, _ = _create_staged_fixture(tmp_path)
+     artifacts = pub_mod.load_staged_artifacts("v1.0.0", staging_dir=staging)
+     auth_val = "test-release-credential-value-1122"
++    events: list[tuple[str, str, dict[str, Any] | None]] = []
+ 
+     def _mock_create(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
+         _ = timeout
+         method = req.get_method()
+         url = req.full_url
++        is_api_json = (
++            isinstance(req.data, bytes)
++            and method in {"POST", "PATCH"}
++            and url.startswith("https://api.github.com/")
++        )
++        body = (
++            json.loads(req.data.decode("utf-8"))
++            if (is_api_json and isinstance(req.data, bytes))
++            else None
++        )
++        events.append((method, url, body))
+         if method == "GET" and url.endswith("/tags/v1.0.0"):
+             raise _http_error(url, 404, b'{"message":"Not Found"}')
+         if method == "POST" and url.endswith("/releases"):
++            assert body is not None
++            assert body["draft"] is True
+             payload = {
+                 "id": 42,
++                "draft": True,
+                 "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v1.0.0",
+                 "upload_url": (
+                     "https://uploads.github.com/repos/ThumbsUp-HQ/kanban/releases/42/assets{?name}"
+@@ -434,28 +497,44 @@ def test_publish_release_creates_new_release(
+             return _FakeResponse(201, json.dumps(payload).encode("utf-8"))
+         if method == "POST" and urllib.parse.urlsplit(url).hostname == "uploads.github.com":
+             return _FakeResponse(201, b'{"id":1}')
++        if method == "PATCH" and url.endswith("/releases/42"):
++            assert body == {"draft": False}
++            return _FakeResponse(
++                200,
++                json.dumps(
++                    {
++                        "id": 42,
++                        "draft": False,
++                        "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v1.0.0",
++                    }
++                ).encode("utf-8"),
++            )
+         unexpected = f"Unexpected call {method} {url}"
+         raise AssertionError(unexpected)
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _mock_create)
++    _patch_opener(monkeypatch, _mock_create)
+     res_new = pub_mod.publish_release(
+         artifacts,
+         prerelease=False,
+         token=auth_val,
+         target_commitish="deadbeef",
++        cosign_runner=_ok_cosign_runner,
+     )
+     assert res_new["release_id"] == 42
+-    assert len(res_new["uploaded_assets"]) == 4
++    assert len(res_new["uploaded_assets"]) == 5
++    assert events[-1][0] == "PATCH"
++    assert events[-1][2] == {"draft": False}
+ 
+ 
+-def test_publish_release_idempotency_guards(
++def test_publish_release_idempotency_guards(  # noqa: C901
+     tmp_path: Path,
+     monkeypatch: pytest.MonkeyPatch,
+ ) -> None:
+-    """Negative & Positive: fails closed on mismatch; succeeds on matching retry."""
++    """Negative & Positive: fails closed on asset digest mismatch; succeeds on matching retry."""
+     staging, sums_p = _create_staged_fixture(tmp_path)
+     artifacts = pub_mod.load_staged_artifacts("v1.0.0", staging_dir=staging)
+     auth_val = "test-release-credential-value-1122"
++    sbom_p = staging / "thumbs-up-kanban-v1.0.0-sbom.cdx.json"
+ 
+     existing_release = {
+         "id": 42,
+@@ -479,13 +558,14 @@ def test_publish_release_idempotency_guards(
+         unexpected = f"Unexpected call {req.get_method()} {req.full_url}"
+         raise AssertionError(unexpected)
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _mock_divergent)
++    _patch_opener(monkeypatch, _mock_divergent)
+     with pytest.raises(pub_mod.ReleasePublishError, match="already exists"):
+         pub_mod.publish_release(
+             artifacts,
+             prerelease=False,
+             token=auth_val,
+             allow_idempotent_retry=False,
++            verify_sigstore=False,
+         )
+     with pytest.raises(pub_mod.ReleasePublishError, match="divergent"):
+         pub_mod.publish_release(
+@@ -493,6 +573,29 @@ def test_publish_release_idempotency_guards(
+             prerelease=False,
+             token=auth_val,
+             allow_idempotent_retry=True,
++            verify_sigstore=False,
++        )
++
++    # Divergent SBOM digest (even when SHA256SUMS.txt matches) must fail closed
++    def _mock_divergent_sbom(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
++        _ = timeout
++        if req.get_method() == "GET" and req.full_url.endswith("/tags/v1.0.0"):
++            return _FakeResponse(200, json.dumps(existing_release).encode("utf-8"))
++        if req.get_method() == "GET" and req.full_url.endswith("/releases/assets/99"):
++            return _FakeResponse(200, sums_p.read_bytes())
++        if req.get_method() == "GET" and req.full_url.endswith("/releases/assets/100"):
++            return _FakeResponse(200, b'{"tampered": true}\n')
++        unexpected = f"Unexpected call {req.get_method()} {req.full_url}"
++        raise AssertionError(unexpected)
++
++    _patch_opener(monkeypatch, _mock_divergent_sbom)
++    with pytest.raises(pub_mod.ReleasePublishError, match="divergent digest"):
++        pub_mod.publish_release(
++            artifacts,
++            prerelease=False,
++            token=auth_val,
++            allow_idempotent_retry=True,
++            verify_sigstore=False,
+         )
+ 
+     def _mock_matching(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
+@@ -501,6 +604,8 @@ def test_publish_release_idempotency_guards(
+             return _FakeResponse(200, json.dumps(existing_release).encode("utf-8"))
+         if req.get_method() == "GET" and req.full_url.endswith("/releases/assets/99"):
+             return _FakeResponse(200, sums_p.read_bytes())
++        if req.get_method() == "GET" and req.full_url.endswith("/releases/assets/100"):
++            return _FakeResponse(200, sbom_p.read_bytes())
+         if (
+             req.get_method() == "POST"
+             and urllib.parse.urlsplit(req.full_url).hostname == "uploads.github.com"
+@@ -509,12 +614,13 @@ def test_publish_release_idempotency_guards(
+         unexpected = f"Unexpected call {req.get_method()} {req.full_url}"
+         raise AssertionError(unexpected)
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _mock_matching)
++    _patch_opener(monkeypatch, _mock_matching)
+     res_retry = pub_mod.publish_release(
+         artifacts,
+         prerelease=False,
+         token=auth_val,
+         allow_idempotent_retry=True,
++        verify_sigstore=False,
+     )
+     assert res_retry["skipped_existing_assets"] == [
+         "SHA256SUMS.txt",
+@@ -523,6 +629,7 @@ def test_publish_release_idempotency_guards(
+     assert set(res_retry["uploaded_assets"]) == {
+         "thumbs-up-kanban-v1.0.0-openapi.json",
+         "thumbs-up-kanban-v1.0.0-compose-bundle.tar.gz",
++        "SHA256SUMS.txt.sigstore.json",
+     }
+ 
+     (staging / "thumbs-up-kanban-v1.0.0-openapi.json").write_text(
+@@ -642,9 +749,12 @@ def test_forgejo_release_workflow_security_and_structure() -> None:
+     assert parsed.get("permissions") == {"contents": "read"}
+ 
+     jobs = cast("dict[str, dict[str, Any]]", parsed["jobs"])
+-    assert len(jobs) == 8
++    assert len(jobs) == 11
+     assert "docker-release-push" in jobs
+     assert "publish-github-release" in jobs
++    assert "secret-history-gate" in jobs
++    assert "trivy-security-gate" in jobs
++    assert "coverage-gate" in jobs
+ 
+     for job_name, job in jobs.items():
+         _assert_release_job_security(job_name, job, expected_ref_expr)
+@@ -686,6 +796,7 @@ def test_release_notes_categorize_commits_and_sanitize_dashes(
+     commits = pub_mod._collect_commits_since_tag(  # noqa: SLF001
+         tmp_path, tag_mod.parse_semver_tag("v1.1.0")
+     )
++    commits.append(("deadbee", "feat: raw <script>alert(1)</script> `code`\n# injected"))
+     notes = pub_mod.render_release_notes(
+         pub_mod.ReleaseNotesContext(
+             plan=plan,
+@@ -698,6 +809,9 @@ def test_release_notes_categorize_commits_and_sanitize_dashes(
+     )
+     assert "\u2014" not in notes
+     assert "\u2013" not in notes
++    assert "<script>" not in notes
++    assert "&lt;script&gt;" in notes
++    assert "\n# injected" not in notes
+     assert "### Features" in notes
+     assert "### Bug Fixes" in notes
+     assert "### Security" in notes
+@@ -814,6 +928,7 @@ def test_staged_artifacts_and_token_validation(tmp_path: Path) -> None:
+     (bad_stage / "thumbs-up-kanban-v1.0.0-compose-bundle.tar.gz").write_bytes(b"gz")
+     (bad_stage / "SHA256SUMS.txt").write_text("malformed-line\n", encoding="utf-8")
+     (bad_stage / "release-notes.md").write_text("# notes\n", encoding="utf-8")
++    (bad_stage / "SHA256SUMS.txt.sigstore.json").write_text('{"bundle":true}', encoding="utf-8")
+     with pytest.raises(pub_mod.ReleaseBundleError, match=r"Malformed SHA256SUMS\.txt"):
+         pub_mod.load_staged_artifacts("v1.0.0", staging_dir=bad_stage)
+ 
+@@ -827,10 +942,16 @@ def test_staged_artifacts_and_token_validation(tmp_path: Path) -> None:
+     with pytest.raises(pub_mod.ReleasePublishError, match="control"):
+         pub_mod.publish_release(artifacts, prerelease=False, token=bad_ctrl)
+     with pytest.raises(pub_mod.ReleasePublishError, match="Invalid GitHub owner"):
+-        pub_mod.publish_release(artifacts, prerelease=False, token=sample_cred, owner="../bad")
++        pub_mod.publish_release(
++            artifacts,
++            prerelease=False,
++            token=sample_cred,
++            owner="../bad",
++            verify_sigstore=False,
++        )
+ 
+ 
+-def test_draft_release_reconciliation_and_missing_upload_url(
++def test_draft_release_reconciliation_and_missing_upload_url(  # noqa: C901
+     tmp_path: Path,
+     monkeypatch: pytest.MonkeyPatch,
+     capsys: pytest.CaptureFixture[str],
+@@ -849,8 +970,22 @@ def test_draft_release_reconciliation_and_missing_upload_url(
+         if method == "GET" and url.endswith("/tags/v1.0.0"):
+             return _FakeResponse(200, json.dumps({"id": 77, "draft": True}).encode("utf-8"))
+         if method == "PATCH" and url.endswith("/releases/77"):
++            body = json.loads(req.data.decode("utf-8")) if isinstance(req.data, bytes) else {}
++            if body == {"draft": False}:
++                return _FakeResponse(
++                    200,
++                    json.dumps(
++                        {
++                            "id": 77,
++                            "draft": False,
++                            "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v1.0.0",
++                        }
++                    ).encode("utf-8"),
++                )
++            assert body.get("draft") is True
+             payload = {
+                 "id": 77,
++                "draft": True,
+                 "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v1.0.0",
+                 "upload_url": (
+                     "https://uploads.github.com/repos/ThumbsUp-HQ/kanban/releases/77/assets{?name}"
+@@ -866,13 +1001,15 @@ def test_draft_release_reconciliation_and_missing_upload_url(
+         unexpected = f"Unexpected call {method} {url}"
+         raise AssertionError(unexpected)
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _mock_draft_flow)
++    monkeypatch.chdir(tmp_path)
++    _patch_opener(monkeypatch, _mock_draft_flow)
++    monkeypatch.setattr(subprocess, "run", _ok_cosign_runner)
+     monkeypatch.setenv("GITHUB_RELEASE_TOKEN", sample_cred)
+     assert pub_mod.main(["--tag", "v1.0.0", "--from-dir", str(staging)]) == 0
+     assert deleted_ids == ["501"]
+     live_out = json.loads(capsys.readouterr().out)
+     assert live_out["release_id"] == 77
+-    assert len(live_out["uploaded_assets"]) == 4
++    assert len(live_out["uploaded_assets"]) == 5
+ 
+     def _mock_no_sums(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
+         _ = timeout
+@@ -884,13 +1021,14 @@ def test_draft_release_reconciliation_and_missing_upload_url(
+         unexpected = "Should fail before upload"
+         raise AssertionError(unexpected)
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _mock_no_sums)
++    _patch_opener(monkeypatch, _mock_no_sums)
+     with pytest.raises(pub_mod.ReleasePublishError, match=r"without SHA256SUMS\.txt"):
+         pub_mod.publish_release(
+             artifacts,
+             prerelease=False,
+             token=sample_cred,
+             allow_idempotent_retry=True,
++            verify_sigstore=False,
+         )
+ 
+     # Missing upload_url on existing matching release
+@@ -905,13 +1043,14 @@ def test_draft_release_reconciliation_and_missing_upload_url(
+             return _FakeResponse(200, body)
+         return _FakeResponse(200, sums_p.read_bytes())
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _mock_missing_upload_url)
++    _patch_opener(monkeypatch, _mock_missing_upload_url)
+     with pytest.raises(pub_mod.ReleasePublishError, match="upload_url"):
+         pub_mod.publish_release(
+             artifacts,
+             prerelease=False,
+             token=sample_cred,
+             allow_idempotent_retry=True,
++            verify_sigstore=False,
+         )
+ 
+ 
+@@ -969,11 +1108,7 @@ def test_git_error_fallbacks_and_temp_dry_run_cli(
+         token="local-test-val",  # noqa: S106
+     )
+ 
+-    monkeypatch.setattr(
+-        urllib.request,
+-        "urlopen",
+-        lambda *_a, **_kw: _FakeResponse(200, b""),
+-    )
++    _patch_opener(monkeypatch, lambda *_a, **_kw: _FakeResponse(200, b""))
+     assert pub_mod._request_json(req_opts) == {}  # noqa: SLF001
+     assert (
+         pub_mod._upload_asset(  # noqa: SLF001
+@@ -985,11 +1120,7 @@ def test_git_error_fallbacks_and_temp_dry_run_cli(
+         == {}
+     )
+ 
+-    monkeypatch.setattr(
+-        urllib.request,
+-        "urlopen",
+-        lambda *_a, **_kw: _FakeResponse(200, b"[]"),
+-    )
++    _patch_opener(monkeypatch, lambda *_a, **_kw: _FakeResponse(200, b"[]"))
+     with pytest.raises(pub_mod.ReleasePublishError, match="Unexpected non-object JSON"):
+         pub_mod._request_json(req_opts)  # noqa: SLF001
+ 
+@@ -1008,7 +1139,7 @@ def test_git_error_fallbacks_and_temp_dry_run_cli(
+             None,
+         )
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _raise_unreadable)
++    _patch_opener(monkeypatch, _raise_unreadable)
+     with pytest.raises(pub_mod.ReleasePublishError, match="HTTP 502"):
+         pub_mod._request_json(req_opts)  # noqa: SLF001
+ 
+@@ -1030,7 +1161,7 @@ def test_release_package_lazy_exports_and_runpy_clean() -> None:
+         _ = release_pkg.__getattr__("DOES_NOT_EXIST")
+ 
+ 
+-def test_sigstore_bundle_upload_and_idempotent_backfill(
++def test_sigstore_bundle_upload_and_idempotent_backfill(  # noqa: C901, PLR0915
+     tmp_path: Path,
+     monkeypatch: pytest.MonkeyPatch,
+ ) -> None:
+@@ -1064,6 +1195,7 @@ def test_sigstore_bundle_upload_and_idempotent_backfill(
+                 json.dumps(
+                     {
+                         "id": 101,
++                        "draft": True,
+                         "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v0.1.0",
+                         "upload_url": (
+                             "https://uploads.github.com/repos/ThumbsUp-HQ/kanban/releases/101/assets{?name}"
+@@ -1071,6 +1203,17 @@ def test_sigstore_bundle_upload_and_idempotent_backfill(
+                     }
+                 ).encode("utf-8"),
+             )
++        if method == "PATCH" and url.endswith("/releases/101"):
++            return _FakeResponse(
++                200,
++                json.dumps(
++                    {
++                        "id": 101,
++                        "draft": False,
++                        "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v0.1.0",
++                    }
++                ).encode("utf-8"),
++            )
+         if method == "POST" and urllib.parse.urlsplit(url).hostname == "uploads.github.com":
+             uploaded_names.append(
+                 urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["name"][0]
+@@ -1079,12 +1222,14 @@ def test_sigstore_bundle_upload_and_idempotent_backfill(
+         unexpected = f"Unexpected call {method} {url}"
+         raise AssertionError(unexpected)
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _mock_fresh)
+-    res_fresh = pub_mod.publish_release(artifacts, prerelease=False, token=auth_val)
++    _patch_opener(monkeypatch, _mock_fresh)
++    res_fresh = pub_mod.publish_release(
++        artifacts, prerelease=False, token=auth_val, verify_sigstore=False
++    )
+     assert "SHA256SUMS.txt.sigstore.json" in res_fresh["uploaded_assets"]
+     assert len(uploaded_names) == 5
+ 
+-    # 2. Idempotent backfill when 4 core assets exist & SHA256SUMS.txt matches byte-for-byte
++    # 2. Idempotent backfill when 4 core assets exist & all match byte-for-byte
+     existing_4 = {
+         "id": 101,
+         "draft": False,
+@@ -1100,12 +1245,20 @@ def test_sigstore_bundle_upload_and_idempotent_backfill(
+         ],
+     }
+ 
++    asset_map = {
++        "11": sums_p,
++        "12": staging / "thumbs-up-kanban-v0.1.0-sbom.cdx.json",
++        "13": staging / "thumbs-up-kanban-v0.1.0-openapi.json",
++        "14": staging / "thumbs-up-kanban-v0.1.0-compose-bundle.tar.gz",
++    }
++
+     def _mock_backfill(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
+         _ = timeout
+         if req.get_method() == "GET" and req.full_url.endswith("/tags/v0.1.0"):
+             return _FakeResponse(200, json.dumps(existing_4).encode("utf-8"))
+-        if req.get_method() == "GET" and req.full_url.endswith("/releases/assets/11"):
+-            return _FakeResponse(200, sums_p.read_bytes())
++        for aid, path in asset_map.items():
++            if req.get_method() == "GET" and req.full_url.endswith(f"/releases/assets/{aid}"):
++                return _FakeResponse(200, path.read_bytes())
+         if (
+             req.get_method() == "POST"
+             and urllib.parse.urlsplit(req.full_url).hostname == "uploads.github.com"
+@@ -1114,17 +1267,18 @@ def test_sigstore_bundle_upload_and_idempotent_backfill(
+         unexpected = f"Unexpected call {req.get_method()} {req.full_url}"
+         raise AssertionError(unexpected)
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _mock_backfill)
++    _patch_opener(monkeypatch, _mock_backfill)
+     res_backfill = pub_mod.publish_release(
+         artifacts,
+         prerelease=False,
+         token=auth_val,
+         allow_idempotent_retry=True,
++        verify_sigstore=False,
+     )
+     assert res_backfill["uploaded_assets"] == ["SHA256SUMS.txt.sigstore.json"]
+     assert len(res_backfill["skipped_existing_assets"]) == 4
+ 
+-    # 3. Malformed / empty / symlinked Sigstore bundle fails closed
++    # 3. Malformed / empty / missing / symlinked Sigstore bundle fails closed
+     bundle_p.write_text("{bad json", encoding="utf-8")
+     with pytest.raises(pub_mod.ReleaseBundleError, match="Invalid Sigstore bundle JSON"):
+         pub_mod.load_staged_artifacts("v0.1.0", staging_dir=staging)
+@@ -1134,6 +1288,145 @@ def test_sigstore_bundle_upload_and_idempotent_backfill(
+         pub_mod.load_staged_artifacts("v0.1.0", staging_dir=staging)
+ 
+     bundle_p.unlink()
++    with pytest.raises(pub_mod.ReleaseBundleError, match="Missing staged release artifact"):
++        pub_mod.load_staged_artifacts("v0.1.0", staging_dir=staging)
++
+     bundle_p.symlink_to(sums_p)
+     with pytest.raises(pub_mod.ReleaseBundleError, match="symlink"):
+         pub_mod.load_staged_artifacts("v0.1.0", staging_dir=staging)
++
++
++def test_redirect_handler_dir_guard_and_sigstore_verify(  # noqa: PLR0915
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Security (KAN-976): redirect Auth stripping, bounded read, symlink dir, cosign verify."""
++    handler = pub_mod.NoRedirectHandler()
++    req = urllib.request.Request(
++        "https://api.github.com/repos/ThumbsUp-HQ/kanban/releases/assets/1",
++        headers={"Authorization": "Bearer secret-tok", "Accept": "application/octet-stream"},
++        method="GET",
++    )
++    # Cross-origin redirect to objects.githubusercontent.com strips Authorization
++    redir = handler.redirect_request(
++        req,
++        None,
++        302,
++        "Found",
++        {},
++        "https://objects.githubusercontent.com/github-production-release-asset/123",
++    )
++    assert redir is not None
++    hdrs = {k.lower(): v for k, v in redir.header_items()}
++    assert "authorization" not in hdrs
++
++    # Untrusted redirect host is refused
++    with pytest.raises(pub_mod.ReleasePublishError, match="untrusted target"):
++        handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/payload")
++
++    # Bounded read rejects oversized response
++    _patch_opener(
++        monkeypatch,
++        lambda *_a, **_kw: _FakeResponse(200, b"X" * (pub_mod.MAX_RESPONSE_BYTES + 4)),
++    )
++    with pytest.raises(pub_mod.ReleasePublishError, match="exceeded"):
++        pub_mod._request_bytes(  # noqa: SLF001
++            pub_mod._HttpRequestOptions(  # noqa: SLF001
++                url="https://api.github.com/repos/ThumbsUp-HQ/kanban/releases",
++                method="GET",
++                token="tok",  # noqa: S106
++            )
++        )
++
++    # _resolve_allowed_dir drops tempfile.gettempdir() and rejects symlinks
++    with pytest.raises(pub_mod.ReleaseBundleError, match="escapes allowed roots"):
++        pub_mod._resolve_allowed_dir(  # noqa: SLF001
++            str(tmp_path), repo_root=REPO_ROOT, label="--from-dir"
++        )
++    sym_dir = tmp_path / "sym-stage"
++    sym_dir.symlink_to(tmp_path)
++    with pytest.raises(pub_mod.ReleaseBundleError, match="symlink"):
++        pub_mod._resolve_allowed_dir(  # noqa: SLF001
++            str(sym_dir), repo_root=REPO_ROOT, label="--from-dir"
++        )
++
++    # verify_sigstore_bundle invokes hardened docker run and fails closed on non-zero exit
++    staging, sums_p = _create_staged_fixture(tmp_path, tag="v0.2.0")
++    bundle_p = staging / "SHA256SUMS.txt.sigstore.json"
++    pub_key = REPO_ROOT / "cosign.pub"
++    captured_cmd: list[str] = []
++
++    def _capture_ok(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
++        captured_cmd.extend(cmd)
++        return subprocess.CompletedProcess(cmd, returncode=0, stdout="Verified OK\n", stderr="")
++
++    pub_mod.verify_sigstore_bundle(sums_p, bundle_p, pub_key_path=pub_key, runner=_capture_ok)
++    assert "--security-opt=no-new-privileges:true" in captured_cmd
++    assert "--cap-drop=ALL" in captured_cmd
++    assert "--read-only" in captured_cmd
++    assert "verify-blob" in captured_cmd
++
++    def _capture_fail(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
++        return subprocess.CompletedProcess(cmd, returncode=1, stdout="", stderr="bad signature")
++
++    with pytest.raises(pub_mod.ReleasePublishError, match="cosign verify-blob failed"):
++        pub_mod.verify_sigstore_bundle(sums_p, bundle_p, pub_key_path=pub_key, runner=_capture_fail)
++
++    # Symlink / missing key / OSError / missing sigstore bundle / malformed redirect URL paths
++    sym_sums = tmp_path / "sym-sums.txt"
++    sym_sums.symlink_to(sums_p)
++    with pytest.raises(pub_mod.ReleasePublishError, match="Refusing symlink"):
++        pub_mod.verify_sigstore_bundle(sym_sums, bundle_p, pub_key_path=pub_key)
++
++    with pytest.raises(pub_mod.ReleasePublishError, match="public key not found"):
++        pub_mod.verify_sigstore_bundle(sums_p, bundle_p, pub_key_path=tmp_path / "no.pub")
++
++    def _capture_oserror(_cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
++        err_msg = "docker unavailable"
++        raise OSError(err_msg)
++
++    with pytest.raises(pub_mod.ReleasePublishError, match="Failed to execute cosign"):
++        pub_mod.verify_sigstore_bundle(
++            sums_p, bundle_p, pub_key_path=pub_key, runner=_capture_oserror
++        )
++
++    with pytest.raises(pub_mod.ReleasePublishError, match="malformed HTTP redirect"):
++        handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/\nnewline")
++
++    no_sig_artifacts = pub_mod.ReleaseArtifacts(
++        tag="v0.2.0",
++        version="0.2.0",
++        output_dir=staging,
++        sbom_path=staging / "thumbs-up-kanban-v0.2.0-sbom.cdx.json",
++        openapi_path=staging / "thumbs-up-kanban-v0.2.0-openapi.json",
++        compose_bundle_path=staging / "thumbs-up-kanban-v0.2.0-compose-bundle.tar.gz",
++        checksums_path=sums_p,
++        notes_path=staging / "release-notes.md",
++        openapi_bundle_hash="abc",
++        alembic_head="head",
++        checksums={},
++        release_notes="notes",
++        sigstore_bundle_path=None,
++    )
++    with pytest.raises(pub_mod.ReleasePublishError, match=r"sigstore\.json is required"):
++        pub_mod.publish_release(no_sig_artifacts, prerelease=False, token="tok")  # noqa: S106
++
++    # Draft finalization requires an id field
++    with pytest.raises(pub_mod.ReleasePublishError, match="did not include an id"):
++        pub_mod._finalize_draft_publication(  # noqa: SLF001
++            {"draft": True},
++            pub_mod._ReleasePublishContext(  # noqa: SLF001
++                artifacts=no_sig_artifacts,
++                prerelease=False,
++                token="tok",  # noqa: S106
++                owner="ThumbsUp-HQ",
++                repo="kanban",
++                base_releases_url=pub_mod.DEFAULT_RELEASES_API_URL,
++                target_commitish=None,
++                allow_idempotent_retry=False,
++                timeout=5.0,
++            ),
++        )
++
++    # Non-existent dir with empty _categorize_commits subject
++    assert pub_mod._categorize_commits([("abc1234", "   \n\t  ")]) == {}  # noqa: SLF001
+diff --git a/scripts/tests/test_sync_dockerhub_readme.py b/scripts/tests/test_sync_dockerhub_readme.py
+index 829a4b063..d91ef225a 100644
+--- a/scripts/tests/test_sync_dockerhub_readme.py
++++ b/scripts/tests/test_sync_dockerhub_readme.py
+@@ -10,7 +10,10 @@ import re
+ import urllib.error
+ import urllib.request
+ from pathlib import Path
+-from typing import Any, Self
++from typing import TYPE_CHECKING, Any, Self
++
++if TYPE_CHECKING:
++    from collections.abc import Callable
+ 
+ import pytest
+ import yaml
+@@ -32,8 +35,9 @@ class _FakeResponse:
+     def __init__(self, payload: dict[str, Any] | str) -> None:
+         self._raw = payload if isinstance(payload, str) else json.dumps(payload)
+ 
+-    def read(self) -> bytes:
+-        return self._raw.encode("utf-8")
++    def read(self, amt: int = -1) -> bytes:
++        raw = self._raw.encode("utf-8")
++        return raw if amt < 0 else raw[:amt]
+ 
+     def __enter__(self) -> Self:
+         return self
+@@ -42,6 +46,18 @@ class _FakeResponse:
+         return None
+ 
+ 
++class _FakeOpener:
++    def __init__(self, handler: Callable[..., _FakeResponse]) -> None:
++        self._handler = handler
++
++    def open(self, req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
++        return self._handler(req, timeout=timeout)
++
++
++def _patch_opener(monkeypatch: pytest.MonkeyPatch, handler: Callable[..., _FakeResponse]) -> None:
++    monkeypatch.setattr(urllib.request, "build_opener", lambda *_a, **_kw: _FakeOpener(handler))
++
++
+ # --- Docker Hub & Root README Contract Tests ---
+ 
+ 
+@@ -118,6 +134,7 @@ def test_ci_workflows_wire_sync_dockerhub_readme_safely() -> None:
+         "DOCKERHUB_README_TOKEN": "${{ secrets.DOCKERHUB_README_TOKEN }}",
+     }
+     assert "sync_dockerhub_readme.py" in fg_sync["run"]
++    assert "--allow-insufficient-scope" not in fg_sync["run"]
+     assert "secrets." not in fg_sync["run"]
+     assert fg_steps[-1]["name"] == "Upload logs to Dash"
+ 
+@@ -172,11 +189,15 @@ def test_dry_run_mode_skips_network(
+     readme = tmp_path / "README.md"
+     readme.write_text("# Test README\n", encoding="utf-8")
+ 
+-    def _boom(*_args: object, **_kwargs: object) -> None:
++    def _boom(*_args: object, **_kwargs: object) -> _FakeResponse:
+         msg = "urlopen must not be called during --dry-run"
+         raise AssertionError(msg)
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _boom)
++    monkeypatch.setattr(
++        urllib.request,
++        "build_opener",
++        lambda *_a, **_kw: _FakeOpener(_boom),
++    )
+     rc = sync_dockerhub_readme.main(["--readme", str(readme), "--dry-run"])
+     assert rc == 0
+     out = capsys.readouterr().out
+@@ -214,7 +235,7 @@ def test_main_live_sync_success(
+             return _FakeResponse({"token": "jwt-secret-value"})
+         return _FakeResponse("")
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
++    _patch_opener(monkeypatch, _fake_urlopen)
+     monkeypatch.setenv("DOCKERHUB_USERNAME", "thumbsupuser")
+     monkeypatch.setenv("DOCKERHUB_TOKEN", "dckr_pat_supersecret")
+     monkeypatch.delenv("DOCKERHUB_README_TOKEN", raising=False)
+@@ -274,7 +295,7 @@ def test_http_error_and_url_error_scrub_secrets(
+             fp=io.BytesIO(b"Denied for Bearer jwt-leak-candidate and dckr_pat_secret999"),
+         )
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _http_err)
++    _patch_opener(monkeypatch, _http_err)
+     monkeypatch.setenv("DOCKERHUB_USERNAME", "thumbsupuser")
+     monkeypatch.setenv("DOCKERHUB_TOKEN", "dckr_pat_secret999")
+ 
+@@ -291,7 +312,7 @@ def test_http_error_and_url_error_scrub_secrets(
+         reason = "timed out with dckr_pat_secret999"
+         raise urllib.error.URLError(reason)
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _url_err)
++    _patch_opener(monkeypatch, _url_err)
+     rc2 = sync_dockerhub_readme.main(["--readme", str(readme)])
+     assert rc2 == 1
+     err2 = capsys.readouterr().err
+@@ -331,29 +352,21 @@ def test_cli_validation_and_edge_errors(
+     assert "Invalid Docker Hub namespace" in capsys.readouterr().err
+ 
+     monkeypatch.setenv("DOCKERHUB_USERNAME", "validuser")
+-    monkeypatch.setattr(
+-        urllib.request,
+-        "urlopen",
+-        lambda *_args, **_kwargs: _FakeResponse({"token": ""}),
+-    )
++    _patch_opener(monkeypatch, lambda *_args, **_kwargs: _FakeResponse({"token": ""}))
+     assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
+     assert "did not contain a valid JWT" in capsys.readouterr().err
+ 
+-    monkeypatch.setattr(
+-        urllib.request,
+-        "urlopen",
+-        lambda *_args, **_kwargs: _FakeResponse("[]"),
+-    )
++    _patch_opener(monkeypatch, lambda *_args, **_kwargs: _FakeResponse("[]"))
+     assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
+     assert "Unexpected JSON response type" in capsys.readouterr().err
+ 
+ 
+-def test_allow_insufficient_scope_warns_only_on_403_scope_error(
++def test_allow_insufficient_scope_removed_and_403_fails_closed(
+     monkeypatch: pytest.MonkeyPatch,
+     capsys: pytest.CaptureFixture[str],
+     tmp_path: Path,
+ ) -> None:
+-    """Verify --allow-insufficient-scope exits 0 on 403 insufficient scope, 1 on 401/500."""
++    """Verify --allow-insufficient-scope is removed and HTTP 403 always fails closed."""
+     readme = tmp_path / "README.md"
+     readme.write_text("# Scope README\n", encoding="utf-8")
+     monkeypatch.setenv("DOCKERHUB_USERNAME", "thumbsupuser")
+@@ -371,28 +384,37 @@ def test_allow_insufficient_scope_warns_only_on_403_scope_error(
+             fp=io.BytesIO(b'{"message":"access denied: insufficient scope","errinfo":{}}'),
+         )
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _scope_403)
++    _patch_opener(monkeypatch, _scope_403)
+     assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
+-    capsys.readouterr()
+-
+-    assert sync_dockerhub_readme.main(["--readme", str(readme), "--allow-insufficient-scope"]) == 0
+-    err = capsys.readouterr().err
+-    assert "Warning:" in err
+-    assert "dckr_pat_rw_only" not in err
+-
+-    def _auth_401(req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
+-        assert timeout > 0
+-        raise urllib.error.HTTPError(
+-            url=req.full_url,
+-            code=401,
+-            msg="Unauthorized",
+-            hdrs=None,  # type: ignore[arg-type]
+-            fp=io.BytesIO(b'{"message":"incorrect username or password"}'),
++    assert "HTTP 403" in capsys.readouterr().err
++
++    with pytest.raises(SystemExit) as exc_info:
++        sync_dockerhub_readme.main(["--readme", str(readme), "--allow-insufficient-scope"])
++    assert exc_info.value.code == 2
++
++    # NoRedirectHandler refuses HTTP redirects
++    handler = sync_dockerhub_readme.NoRedirectHandler()
++    req = urllib.request.Request("https://hub.docker.com/v2/users/login/", method="POST")
++    with pytest.raises(sync_dockerhub_readme.DockerHubSyncError, match="Refusing HTTP 302"):
++        handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/steal")
++
++    # Oversized responses fail closed
++    _patch_opener(
++        monkeypatch,
++        lambda *_a, **_kw: _FakeResponse("A" * (sync_dockerhub_readme.MAX_RESPONSE_BYTES + 10)),
++    )
++    with pytest.raises(sync_dockerhub_readme.DockerHubSyncError, match="exceeded"):
++        sync_dockerhub_readme._http_json(  # noqa: SLF001
++            sync_dockerhub_readme._HttpRequestSpec(  # noqa: SLF001
++                url="https://hub.docker.com/v2/repositories/a/b/",
++                method="GET",
++                payload=None,
++                headers={},
++                timeout=5.0,
++                secrets=(),
++            )
+         )
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _auth_401)
+-    assert sync_dockerhub_readme.main(["--readme", str(readme), "--allow-insufficient-scope"]) == 1
+-
+ 
+ def test_both_readmes_getting_started_and_llms_txt_onboarding() -> None:
+     """Verify README.md and deploy/dockerhub/README.md document Getting Started and /llms.txt."""
+@@ -452,7 +474,7 @@ def test_dockerhub_readme_token_precedence_and_scrubbing_before_truncation(
+             return _FakeResponse({"full_description": "# Token Precedence\n"})
+         return _FakeResponse("")
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _mock_ok)
++    _patch_opener(monkeypatch, _mock_ok)
+     monkeypatch.setenv("DOCKERHUB_USERNAME", "thumbsupuser")
+     monkeypatch.setenv("DOCKERHUB_TOKEN", "dckr_pat_push_token")
+     monkeypatch.setenv("DOCKERHUB_README_TOKEN", "dckr_pat_readme_token")
+@@ -487,7 +509,7 @@ def test_dockerhub_readme_token_precedence_and_scrubbing_before_truncation(
+             fp=io.BytesIO(long_payload),
+         )
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _mock_long_err)
++    _patch_opener(monkeypatch, _mock_long_err)
+     assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
+     err = capsys.readouterr().err
+     assert "dckr_pat_readme_secret_xyz" not in err
+@@ -515,7 +537,7 @@ def test_post_patch_readback_fails_closed_on_empty_or_mismatch(
+             return _FakeResponse({"full_description": "   "})
+         return _FakeResponse("")
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _empty_readback)
++    _patch_opener(monkeypatch, _empty_readback)
+     assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
+     assert "empty full_description" in capsys.readouterr().err
+ 
+@@ -527,7 +549,7 @@ def test_post_patch_readback_fails_closed_on_empty_or_mismatch(
+             return _FakeResponse({"full_description": "# Stale Content\n"})
+         return _FakeResponse("")
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _mismatch_readback)
++    _patch_opener(monkeypatch, _mismatch_readback)
+     assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
+     assert "did not match" in capsys.readouterr().err
+ 
+@@ -576,7 +598,7 @@ def test_verify_remote_and_require_tags(
+             return _FakeResponse({"full_description": "# Remote Overview\n"})
+         return _FakeResponse({"name": "tag-ok"})
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _remote_ok)
++    _patch_opener(monkeypatch, _remote_ok)
+     rc_ok = sync_dockerhub_readme.main(
+         ["--verify-remote", "--namespace", "adamoutler", "--require-tags", "0.1.0,latest"]
+     )
+@@ -603,7 +625,7 @@ def test_verify_remote_and_require_tags(
+             )
+         return _FakeResponse({"name": "0.1.0"})
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _missing_tag)
++    _patch_opener(monkeypatch, _missing_tag)
+     rc_miss = sync_dockerhub_readme.main(
+         [
+             "--verify-remote",
+@@ -634,7 +656,7 @@ def test_verify_remote_and_require_tags(
+             fp=io.BytesIO(b"upstream error dckr_pat_verify_secret jwt-verify"),
+         )
+ 
+-    monkeypatch.setattr(urllib.request, "urlopen", _tag_500)
++    _patch_opener(monkeypatch, _tag_500)
+     rc_500 = sync_dockerhub_readme.main(["--verify-remote", "--require-tags", "0.1.0"])
+     assert rc_500 == 1
+     err_500 = capsys.readouterr().err

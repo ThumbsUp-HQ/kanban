@@ -1,0 +1,30 @@
+$ PATH="$PWD/.venv/bin:$PATH" KB_TEST_SKIP_PG_CHECK=1 .venv/bin/pytest -W error --cov=scripts.ci.sign_with_cosign --cov=scripts.ci.sync_dockerhub_readme --cov=scripts.release.publish_github_release --cov-report=term-missing scripts/tests/test_cosign_signing.py scripts/tests/test_sync_dockerhub_readme.py scripts/tests/test_release_pipeline.py scripts/tests/test_ci_workflow.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan976-e2b0ab28
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 91 items
+
+scripts/tests/test_cosign_signing.py ..........                          [ 10%]
+scripts/tests/test_sync_dockerhub_readme.py ...............              [ 27%]
+scripts/tests/test_release_pipeline.py ................................. [ 63%]
+.......                                                                  [ 71%]
+scripts/tests/test_ci_workflow.py ..........................             [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                        Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------------
+scripts/ci/sign_with_cosign.py                332      5    110      3    98%   196-197, 203-204, 218
+scripts/ci/sync_dockerhub_readme.py           271      2     62      1    99%   137->130, 201-202
+scripts/release/publish_github_release.py     731     15    238     21    96%   314->316, 317->321, 319->318, 322->326, 352-353, 360, 413->406, 438->441, 456->446, 501, 532->527, 719-720, 722-723, 836->838, 1021, 1024-1025, 1113->1130, 1116->1115, 1396-1397, 1408, 1483
+---------------------------------------------------------------------------------------
+TOTAL                                        1334     22    410     25    97%
+============================= 91 passed in 58.04s ==============================
+
+$ .venv/bin/python -m scripts.ci.sign_with_cosign --verify-pub-only
+Verified public key cosign.pub (ECDSA-P256).
+EXIT=0

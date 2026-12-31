@@ -267,10 +267,24 @@ def scrub_secrets(text: str, secrets: Iterable[str]) -> str:
 
 def _resolve_docker_config_dir(explicit: Path | None) -> Path | None:
     if explicit is not None:
-        return explicit if (explicit / "config.json").is_file() else None
+        if explicit.is_symlink():
+            msg = f"Symlink refused for docker config directory: {explicit}"
+            raise ValueError(msg)
+        cfg_file = explicit / "config.json"
+        if cfg_file.is_symlink():
+            msg = f"Symlink refused for docker config file: {cfg_file}"
+            raise ValueError(msg)
+        return explicit if cfg_file.is_file() else None
     env_cfg = os.environ.get("DOCKER_CONFIG", "").strip()
     candidate = Path(env_cfg) if env_cfg else (Path.home() / ".docker")
-    if (candidate / "config.json").is_file():
+    if candidate.is_symlink():
+        msg = f"Symlink refused for docker config directory: {candidate}"
+        raise ValueError(msg)
+    cfg_file = candidate / "config.json"
+    if cfg_file.is_symlink():
+        msg = f"Symlink refused for docker config file: {cfg_file}"
+        raise ValueError(msg)
+    if cfg_file.is_file():
         return candidate
     return None
 
@@ -280,6 +294,12 @@ def _base_docker_args(docker_config_dir: Path | None) -> list[str]:
         "docker",
         "run",
         "--rm",
+        "--security-opt=no-new-privileges:true",
+        "--cap-drop=ALL",
+        "--pids-limit=128",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,nodev,size=64m",  # noqa: S108  # Isolated container tmpfs
         "-e",
         "COSIGN_PRIVATE_KEY",
         "-e",
@@ -462,13 +482,15 @@ def _validate_args(args: argparse.Namespace) -> tuple[str | None, Path | None, P
     if args.image_digest:
         validated_digest = validate_image_digest(args.image_digest)
 
-    blob_path: Path | None = args.blob
+    blob_path: Path | None = None
     bundle_out: Path | None = None
-    if blob_path is not None:
+    if args.blob is not None:
+        blob_path = _resolve_allowed_path(args.blob, label="--blob")
         if not blob_path.is_file():
-            msg = f"Blob file not found: {blob_path}"
+            msg = f"Blob file not found: {args.blob}"
             raise ValueError(msg)
-        bundle_out = args.bundle_out or Path(f"{blob_path}.sigstore.json")
+        raw_bundle = args.bundle_out or Path(f"{blob_path}.sigstore.json")
+        bundle_out = _resolve_allowed_path(raw_bundle, label="--bundle-out")
     elif args.bundle_out is not None:
         msg = "--bundle-out requires --blob."
         raise ValueError(msg)

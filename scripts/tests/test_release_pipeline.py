@@ -17,7 +17,10 @@ import urllib.parse
 import urllib.request
 from email.message import Message
 from pathlib import Path
-from typing import Any, Self, cast
+from typing import TYPE_CHECKING, Any, Self, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 import pytest
 import yaml
@@ -39,14 +42,30 @@ class _FakeResponse:
         self.status = status
         self._body = body
 
-    def read(self) -> bytes:
-        return self._body
+    def read(self, amt: int = -1) -> bytes:
+        return self._body if amt < 0 else self._body[:amt]
 
     def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_args: object) -> None:
         return None
+
+
+class _FakeOpener:
+    def __init__(self, handler: Callable[..., _FakeResponse]) -> None:
+        self._handler = handler
+
+    def open(self, req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
+        return self._handler(req, timeout=timeout)
+
+
+def _patch_opener(monkeypatch: pytest.MonkeyPatch, handler: Callable[..., _FakeResponse]) -> None:
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *_a, **_kw: _FakeOpener(handler))
+
+
+def _ok_cosign_runner(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(["docker"], returncode=0, stdout="Verified OK\n", stderr="")
 
 
 def _http_error(url: str, code: int, body: bytes) -> urllib.error.HTTPError:
@@ -109,6 +128,11 @@ def _create_staged_fixture(base_dir: Path, tag: str = "v1.0.0") -> tuple[Path, P
     ]
     sums_p.write_text("\n" + "\n".join(lines) + "\n\n", encoding="utf-8")
     notes_p.write_text(f"# Release {tag}\n", encoding="utf-8")
+    sig_p = staging / "SHA256SUMS.txt.sigstore.json"
+    sig_p.write_text(
+        json.dumps({"mediaType": "application/vnd.dev.sigstore.bundle+json;version=0.3"}),
+        encoding="utf-8",
+    )
     return staging, sums_p
 
 
@@ -226,9 +250,11 @@ def test_semver_ordering_and_cli_outputs(
 
 def test_publish_github_release_dry_run_sbom_and_openapi(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Positive: dry-run generates valid CycloneDX 1.5 SBOM, OpenAPI 3.1, and release notes."""
+    monkeypatch.chdir(tmp_path)
     out_dir = tmp_path / "run1"
     rc1 = pub_mod.main(
         [
@@ -275,6 +301,10 @@ def test_publish_github_release_dry_run_sbom_and_openapi(
     assert "sha256sum -c SHA256SUMS.txt" in notes_text
     assert summary["alembic_head"] in notes_text
 
+    (out_dir / "SHA256SUMS.txt.sigstore.json").write_text(
+        json.dumps({"mediaType": "application/vnd.dev.sigstore.bundle+json;version=0.3"}),
+        encoding="utf-8",
+    )
     assert pub_mod.main(["--tag", "v0.3.0-rc.1", "--from-dir", str(out_dir), "--dry-run"]) == 0
     staged_summary = json.loads(capsys.readouterr().out)
     assert staged_summary["mode"] == "dry-run-staged"
@@ -371,6 +401,20 @@ def test_compose_bundle_rejects_symlinks_and_secrets(tmp_path: Path) -> None:
     with pytest.raises(pub_mod.ReleaseBundleError, match="secret"):
         pub_mod.collect_compose_bundle_files(fixture2)
 
+    for bad_name in (
+        ".env",
+        ".env.production",
+        "server.pem",
+        "priv.key",
+        "keyring.json",
+        "a.p12",
+        "b.pfx",
+    ):
+        fx = _copy_compose_fixture_tree(tmp_path / f"bad-{bad_name.strip('.')}")
+        (fx / "deploy" / "seccomp" / bad_name).write_text("secret", encoding="utf-8")
+        with pytest.raises(pub_mod.ReleaseBundleError, match="secret material"):
+            pub_mod.collect_compose_bundle_files(fx)
+
 
 def test_publish_release_scrubs_tokens_on_http_and_url_errors(
     tmp_path: Path,
@@ -390,9 +434,11 @@ def test_publish_release_scrubs_tokens_on_http_and_url_errors(
             f"Authorization: Bearer {secret_val} rejected ({secret_val})".encode(),
         )
 
-    monkeypatch.setattr(urllib.request, "urlopen", _raise_http_err)
+    _patch_opener(monkeypatch, _raise_http_err)
     with pytest.raises(pub_mod.ReleasePublishError) as exc_http:
-        pub_mod.publish_release(artifacts, prerelease=False, token=secret_val)
+        pub_mod.publish_release(
+            artifacts, prerelease=False, token=secret_val, verify_sigstore=False
+        )
     assert secret_val not in str(exc_http.value)
     assert "[REDACTED]" in str(exc_http.value)
 
@@ -401,9 +447,11 @@ def test_publish_release_scrubs_tokens_on_http_and_url_errors(
         err_msg = f"proxy failed with Bearer {secret_val}"
         raise urllib.error.URLError(err_msg)
 
-    monkeypatch.setattr(urllib.request, "urlopen", _raise_url_err)
+    _patch_opener(monkeypatch, _raise_url_err)
     with pytest.raises(pub_mod.ReleasePublishError) as exc_url:
-        pub_mod.publish_release(artifacts, prerelease=False, token=secret_val)
+        pub_mod.publish_release(
+            artifacts, prerelease=False, token=secret_val, verify_sigstore=False
+        )
     assert secret_val not in str(exc_url.value)
     assert "[REDACTED]" in str(exc_url.value)
 
@@ -412,20 +460,35 @@ def test_publish_release_creates_new_release(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Positive: creates release on 404 lookup and uploads all 4 deterministic assets."""
+    """Positive: draft-first create -> upload 5 assets -> atomic PATCH draft=False."""
     staging, _ = _create_staged_fixture(tmp_path)
     artifacts = pub_mod.load_staged_artifacts("v1.0.0", staging_dir=staging)
     auth_val = "test-release-credential-value-1122"
+    events: list[tuple[str, str, dict[str, Any] | None]] = []
 
     def _mock_create(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
         _ = timeout
         method = req.get_method()
         url = req.full_url
+        is_api_json = (
+            isinstance(req.data, bytes)
+            and method in {"POST", "PATCH"}
+            and url.startswith("https://api.github.com/")
+        )
+        body = (
+            json.loads(req.data.decode("utf-8"))
+            if (is_api_json and isinstance(req.data, bytes))
+            else None
+        )
+        events.append((method, url, body))
         if method == "GET" and url.endswith("/tags/v1.0.0"):
             raise _http_error(url, 404, b'{"message":"Not Found"}')
         if method == "POST" and url.endswith("/releases"):
+            assert body is not None
+            assert body["draft"] is True
             payload = {
                 "id": 42,
+                "draft": True,
                 "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v1.0.0",
                 "upload_url": (
                     "https://uploads.github.com/repos/ThumbsUp-HQ/kanban/releases/42/assets{?name}"
@@ -434,28 +497,44 @@ def test_publish_release_creates_new_release(
             return _FakeResponse(201, json.dumps(payload).encode("utf-8"))
         if method == "POST" and urllib.parse.urlsplit(url).hostname == "uploads.github.com":
             return _FakeResponse(201, b'{"id":1}')
+        if method == "PATCH" and url.endswith("/releases/42"):
+            assert body == {"draft": False}
+            return _FakeResponse(
+                200,
+                json.dumps(
+                    {
+                        "id": 42,
+                        "draft": False,
+                        "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v1.0.0",
+                    }
+                ).encode("utf-8"),
+            )
         unexpected = f"Unexpected call {method} {url}"
         raise AssertionError(unexpected)
 
-    monkeypatch.setattr(urllib.request, "urlopen", _mock_create)
+    _patch_opener(monkeypatch, _mock_create)
     res_new = pub_mod.publish_release(
         artifacts,
         prerelease=False,
         token=auth_val,
         target_commitish="deadbeef",
+        cosign_runner=_ok_cosign_runner,
     )
     assert res_new["release_id"] == 42
-    assert len(res_new["uploaded_assets"]) == 4
+    assert len(res_new["uploaded_assets"]) == 5
+    assert events[-1][0] == "PATCH"
+    assert events[-1][2] == {"draft": False}
 
 
-def test_publish_release_idempotency_guards(
+def test_publish_release_idempotency_guards(  # noqa: C901
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Negative & Positive: fails closed on mismatch; succeeds on matching retry."""
+    """Negative & Positive: fails closed on asset digest mismatch; succeeds on matching retry."""
     staging, sums_p = _create_staged_fixture(tmp_path)
     artifacts = pub_mod.load_staged_artifacts("v1.0.0", staging_dir=staging)
     auth_val = "test-release-credential-value-1122"
+    sbom_p = staging / "thumbs-up-kanban-v1.0.0-sbom.cdx.json"
 
     existing_release = {
         "id": 42,
@@ -479,13 +558,14 @@ def test_publish_release_idempotency_guards(
         unexpected = f"Unexpected call {req.get_method()} {req.full_url}"
         raise AssertionError(unexpected)
 
-    monkeypatch.setattr(urllib.request, "urlopen", _mock_divergent)
+    _patch_opener(monkeypatch, _mock_divergent)
     with pytest.raises(pub_mod.ReleasePublishError, match="already exists"):
         pub_mod.publish_release(
             artifacts,
             prerelease=False,
             token=auth_val,
             allow_idempotent_retry=False,
+            verify_sigstore=False,
         )
     with pytest.raises(pub_mod.ReleasePublishError, match="divergent"):
         pub_mod.publish_release(
@@ -493,6 +573,29 @@ def test_publish_release_idempotency_guards(
             prerelease=False,
             token=auth_val,
             allow_idempotent_retry=True,
+            verify_sigstore=False,
+        )
+
+    # Divergent SBOM digest (even when SHA256SUMS.txt matches) must fail closed
+    def _mock_divergent_sbom(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
+        _ = timeout
+        if req.get_method() == "GET" and req.full_url.endswith("/tags/v1.0.0"):
+            return _FakeResponse(200, json.dumps(existing_release).encode("utf-8"))
+        if req.get_method() == "GET" and req.full_url.endswith("/releases/assets/99"):
+            return _FakeResponse(200, sums_p.read_bytes())
+        if req.get_method() == "GET" and req.full_url.endswith("/releases/assets/100"):
+            return _FakeResponse(200, b'{"tampered": true}\n')
+        unexpected = f"Unexpected call {req.get_method()} {req.full_url}"
+        raise AssertionError(unexpected)
+
+    _patch_opener(monkeypatch, _mock_divergent_sbom)
+    with pytest.raises(pub_mod.ReleasePublishError, match="divergent digest"):
+        pub_mod.publish_release(
+            artifacts,
+            prerelease=False,
+            token=auth_val,
+            allow_idempotent_retry=True,
+            verify_sigstore=False,
         )
 
     def _mock_matching(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
@@ -501,6 +604,8 @@ def test_publish_release_idempotency_guards(
             return _FakeResponse(200, json.dumps(existing_release).encode("utf-8"))
         if req.get_method() == "GET" and req.full_url.endswith("/releases/assets/99"):
             return _FakeResponse(200, sums_p.read_bytes())
+        if req.get_method() == "GET" and req.full_url.endswith("/releases/assets/100"):
+            return _FakeResponse(200, sbom_p.read_bytes())
         if (
             req.get_method() == "POST"
             and urllib.parse.urlsplit(req.full_url).hostname == "uploads.github.com"
@@ -509,12 +614,13 @@ def test_publish_release_idempotency_guards(
         unexpected = f"Unexpected call {req.get_method()} {req.full_url}"
         raise AssertionError(unexpected)
 
-    monkeypatch.setattr(urllib.request, "urlopen", _mock_matching)
+    _patch_opener(monkeypatch, _mock_matching)
     res_retry = pub_mod.publish_release(
         artifacts,
         prerelease=False,
         token=auth_val,
         allow_idempotent_retry=True,
+        verify_sigstore=False,
     )
     assert res_retry["skipped_existing_assets"] == [
         "SHA256SUMS.txt",
@@ -523,6 +629,7 @@ def test_publish_release_idempotency_guards(
     assert set(res_retry["uploaded_assets"]) == {
         "thumbs-up-kanban-v1.0.0-openapi.json",
         "thumbs-up-kanban-v1.0.0-compose-bundle.tar.gz",
+        "SHA256SUMS.txt.sigstore.json",
     }
 
     (staging / "thumbs-up-kanban-v1.0.0-openapi.json").write_text(
@@ -642,9 +749,12 @@ def test_forgejo_release_workflow_security_and_structure() -> None:
     assert parsed.get("permissions") == {"contents": "read"}
 
     jobs = cast("dict[str, dict[str, Any]]", parsed["jobs"])
-    assert len(jobs) == 8
+    assert len(jobs) == 11
     assert "docker-release-push" in jobs
     assert "publish-github-release" in jobs
+    assert "secret-history-gate" in jobs
+    assert "trivy-security-gate" in jobs
+    assert "coverage-gate" in jobs
 
     for job_name, job in jobs.items():
         _assert_release_job_security(job_name, job, expected_ref_expr)
@@ -686,6 +796,7 @@ def test_release_notes_categorize_commits_and_sanitize_dashes(
     commits = pub_mod._collect_commits_since_tag(  # noqa: SLF001
         tmp_path, tag_mod.parse_semver_tag("v1.1.0")
     )
+    commits.append(("deadbee", "feat: raw <script>alert(1)</script> `code`\n# injected"))
     notes = pub_mod.render_release_notes(
         pub_mod.ReleaseNotesContext(
             plan=plan,
@@ -698,6 +809,9 @@ def test_release_notes_categorize_commits_and_sanitize_dashes(
     )
     assert "\u2014" not in notes
     assert "\u2013" not in notes
+    assert "<script>" not in notes
+    assert "&lt;script&gt;" in notes
+    assert "\n# injected" not in notes
     assert "### Features" in notes
     assert "### Bug Fixes" in notes
     assert "### Security" in notes
@@ -814,6 +928,7 @@ def test_staged_artifacts_and_token_validation(tmp_path: Path) -> None:
     (bad_stage / "thumbs-up-kanban-v1.0.0-compose-bundle.tar.gz").write_bytes(b"gz")
     (bad_stage / "SHA256SUMS.txt").write_text("malformed-line\n", encoding="utf-8")
     (bad_stage / "release-notes.md").write_text("# notes\n", encoding="utf-8")
+    (bad_stage / "SHA256SUMS.txt.sigstore.json").write_text('{"bundle":true}', encoding="utf-8")
     with pytest.raises(pub_mod.ReleaseBundleError, match=r"Malformed SHA256SUMS\.txt"):
         pub_mod.load_staged_artifacts("v1.0.0", staging_dir=bad_stage)
 
@@ -827,10 +942,16 @@ def test_staged_artifacts_and_token_validation(tmp_path: Path) -> None:
     with pytest.raises(pub_mod.ReleasePublishError, match="control"):
         pub_mod.publish_release(artifacts, prerelease=False, token=bad_ctrl)
     with pytest.raises(pub_mod.ReleasePublishError, match="Invalid GitHub owner"):
-        pub_mod.publish_release(artifacts, prerelease=False, token=sample_cred, owner="../bad")
+        pub_mod.publish_release(
+            artifacts,
+            prerelease=False,
+            token=sample_cred,
+            owner="../bad",
+            verify_sigstore=False,
+        )
 
 
-def test_draft_release_reconciliation_and_missing_upload_url(
+def test_draft_release_reconciliation_and_missing_upload_url(  # noqa: C901
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -849,8 +970,22 @@ def test_draft_release_reconciliation_and_missing_upload_url(
         if method == "GET" and url.endswith("/tags/v1.0.0"):
             return _FakeResponse(200, json.dumps({"id": 77, "draft": True}).encode("utf-8"))
         if method == "PATCH" and url.endswith("/releases/77"):
+            body = json.loads(req.data.decode("utf-8")) if isinstance(req.data, bytes) else {}
+            if body == {"draft": False}:
+                return _FakeResponse(
+                    200,
+                    json.dumps(
+                        {
+                            "id": 77,
+                            "draft": False,
+                            "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v1.0.0",
+                        }
+                    ).encode("utf-8"),
+                )
+            assert body.get("draft") is True
             payload = {
                 "id": 77,
+                "draft": True,
                 "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v1.0.0",
                 "upload_url": (
                     "https://uploads.github.com/repos/ThumbsUp-HQ/kanban/releases/77/assets{?name}"
@@ -866,13 +1001,15 @@ def test_draft_release_reconciliation_and_missing_upload_url(
         unexpected = f"Unexpected call {method} {url}"
         raise AssertionError(unexpected)
 
-    monkeypatch.setattr(urllib.request, "urlopen", _mock_draft_flow)
+    monkeypatch.chdir(tmp_path)
+    _patch_opener(monkeypatch, _mock_draft_flow)
+    monkeypatch.setattr(subprocess, "run", _ok_cosign_runner)
     monkeypatch.setenv("GITHUB_RELEASE_TOKEN", sample_cred)
     assert pub_mod.main(["--tag", "v1.0.0", "--from-dir", str(staging)]) == 0
     assert deleted_ids == ["501"]
     live_out = json.loads(capsys.readouterr().out)
     assert live_out["release_id"] == 77
-    assert len(live_out["uploaded_assets"]) == 4
+    assert len(live_out["uploaded_assets"]) == 5
 
     def _mock_no_sums(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
         _ = timeout
@@ -884,13 +1021,14 @@ def test_draft_release_reconciliation_and_missing_upload_url(
         unexpected = "Should fail before upload"
         raise AssertionError(unexpected)
 
-    monkeypatch.setattr(urllib.request, "urlopen", _mock_no_sums)
+    _patch_opener(monkeypatch, _mock_no_sums)
     with pytest.raises(pub_mod.ReleasePublishError, match=r"without SHA256SUMS\.txt"):
         pub_mod.publish_release(
             artifacts,
             prerelease=False,
             token=sample_cred,
             allow_idempotent_retry=True,
+            verify_sigstore=False,
         )
 
     # Missing upload_url on existing matching release
@@ -905,13 +1043,14 @@ def test_draft_release_reconciliation_and_missing_upload_url(
             return _FakeResponse(200, body)
         return _FakeResponse(200, sums_p.read_bytes())
 
-    monkeypatch.setattr(urllib.request, "urlopen", _mock_missing_upload_url)
+    _patch_opener(monkeypatch, _mock_missing_upload_url)
     with pytest.raises(pub_mod.ReleasePublishError, match="upload_url"):
         pub_mod.publish_release(
             artifacts,
             prerelease=False,
             token=sample_cred,
             allow_idempotent_retry=True,
+            verify_sigstore=False,
         )
 
 
@@ -969,11 +1108,7 @@ def test_git_error_fallbacks_and_temp_dry_run_cli(
         token="local-test-val",  # noqa: S106
     )
 
-    monkeypatch.setattr(
-        urllib.request,
-        "urlopen",
-        lambda *_a, **_kw: _FakeResponse(200, b""),
-    )
+    _patch_opener(monkeypatch, lambda *_a, **_kw: _FakeResponse(200, b""))
     assert pub_mod._request_json(req_opts) == {}  # noqa: SLF001
     assert (
         pub_mod._upload_asset(  # noqa: SLF001
@@ -985,11 +1120,7 @@ def test_git_error_fallbacks_and_temp_dry_run_cli(
         == {}
     )
 
-    monkeypatch.setattr(
-        urllib.request,
-        "urlopen",
-        lambda *_a, **_kw: _FakeResponse(200, b"[]"),
-    )
+    _patch_opener(monkeypatch, lambda *_a, **_kw: _FakeResponse(200, b"[]"))
     with pytest.raises(pub_mod.ReleasePublishError, match="Unexpected non-object JSON"):
         pub_mod._request_json(req_opts)  # noqa: SLF001
 
@@ -1008,7 +1139,7 @@ def test_git_error_fallbacks_and_temp_dry_run_cli(
             None,
         )
 
-    monkeypatch.setattr(urllib.request, "urlopen", _raise_unreadable)
+    _patch_opener(monkeypatch, _raise_unreadable)
     with pytest.raises(pub_mod.ReleasePublishError, match="HTTP 502"):
         pub_mod._request_json(req_opts)  # noqa: SLF001
 
@@ -1030,7 +1161,7 @@ def test_release_package_lazy_exports_and_runpy_clean() -> None:
         _ = release_pkg.__getattr__("DOES_NOT_EXIST")
 
 
-def test_sigstore_bundle_upload_and_idempotent_backfill(
+def test_sigstore_bundle_upload_and_idempotent_backfill(  # noqa: C901, PLR0915
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1064,10 +1195,22 @@ def test_sigstore_bundle_upload_and_idempotent_backfill(
                 json.dumps(
                     {
                         "id": 101,
+                        "draft": True,
                         "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v0.1.0",
                         "upload_url": (
                             "https://uploads.github.com/repos/ThumbsUp-HQ/kanban/releases/101/assets{?name}"
                         ),
+                    }
+                ).encode("utf-8"),
+            )
+        if method == "PATCH" and url.endswith("/releases/101"):
+            return _FakeResponse(
+                200,
+                json.dumps(
+                    {
+                        "id": 101,
+                        "draft": False,
+                        "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v0.1.0",
                     }
                 ).encode("utf-8"),
             )
@@ -1079,12 +1222,14 @@ def test_sigstore_bundle_upload_and_idempotent_backfill(
         unexpected = f"Unexpected call {method} {url}"
         raise AssertionError(unexpected)
 
-    monkeypatch.setattr(urllib.request, "urlopen", _mock_fresh)
-    res_fresh = pub_mod.publish_release(artifacts, prerelease=False, token=auth_val)
+    _patch_opener(monkeypatch, _mock_fresh)
+    res_fresh = pub_mod.publish_release(
+        artifacts, prerelease=False, token=auth_val, verify_sigstore=False
+    )
     assert "SHA256SUMS.txt.sigstore.json" in res_fresh["uploaded_assets"]
     assert len(uploaded_names) == 5
 
-    # 2. Idempotent backfill when 4 core assets exist & SHA256SUMS.txt matches byte-for-byte
+    # 2. Idempotent backfill when 4 core assets exist & all match byte-for-byte
     existing_4 = {
         "id": 101,
         "draft": False,
@@ -1100,12 +1245,20 @@ def test_sigstore_bundle_upload_and_idempotent_backfill(
         ],
     }
 
+    asset_map = {
+        "11": sums_p,
+        "12": staging / "thumbs-up-kanban-v0.1.0-sbom.cdx.json",
+        "13": staging / "thumbs-up-kanban-v0.1.0-openapi.json",
+        "14": staging / "thumbs-up-kanban-v0.1.0-compose-bundle.tar.gz",
+    }
+
     def _mock_backfill(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
         _ = timeout
         if req.get_method() == "GET" and req.full_url.endswith("/tags/v0.1.0"):
             return _FakeResponse(200, json.dumps(existing_4).encode("utf-8"))
-        if req.get_method() == "GET" and req.full_url.endswith("/releases/assets/11"):
-            return _FakeResponse(200, sums_p.read_bytes())
+        for aid, path in asset_map.items():
+            if req.get_method() == "GET" and req.full_url.endswith(f"/releases/assets/{aid}"):
+                return _FakeResponse(200, path.read_bytes())
         if (
             req.get_method() == "POST"
             and urllib.parse.urlsplit(req.full_url).hostname == "uploads.github.com"
@@ -1114,17 +1267,18 @@ def test_sigstore_bundle_upload_and_idempotent_backfill(
         unexpected = f"Unexpected call {req.get_method()} {req.full_url}"
         raise AssertionError(unexpected)
 
-    monkeypatch.setattr(urllib.request, "urlopen", _mock_backfill)
+    _patch_opener(monkeypatch, _mock_backfill)
     res_backfill = pub_mod.publish_release(
         artifacts,
         prerelease=False,
         token=auth_val,
         allow_idempotent_retry=True,
+        verify_sigstore=False,
     )
     assert res_backfill["uploaded_assets"] == ["SHA256SUMS.txt.sigstore.json"]
     assert len(res_backfill["skipped_existing_assets"]) == 4
 
-    # 3. Malformed / empty / symlinked Sigstore bundle fails closed
+    # 3. Malformed / empty / missing / symlinked Sigstore bundle fails closed
     bundle_p.write_text("{bad json", encoding="utf-8")
     with pytest.raises(pub_mod.ReleaseBundleError, match="Invalid Sigstore bundle JSON"):
         pub_mod.load_staged_artifacts("v0.1.0", staging_dir=staging)
@@ -1134,6 +1288,145 @@ def test_sigstore_bundle_upload_and_idempotent_backfill(
         pub_mod.load_staged_artifacts("v0.1.0", staging_dir=staging)
 
     bundle_p.unlink()
+    with pytest.raises(pub_mod.ReleaseBundleError, match="Missing staged release artifact"):
+        pub_mod.load_staged_artifacts("v0.1.0", staging_dir=staging)
+
     bundle_p.symlink_to(sums_p)
     with pytest.raises(pub_mod.ReleaseBundleError, match="symlink"):
         pub_mod.load_staged_artifacts("v0.1.0", staging_dir=staging)
+
+
+def test_redirect_handler_dir_guard_and_sigstore_verify(  # noqa: PLR0915
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Security (KAN-976): redirect Auth stripping, bounded read, symlink dir, cosign verify."""
+    handler = pub_mod.NoRedirectHandler()
+    req = urllib.request.Request(
+        "https://api.github.com/repos/ThumbsUp-HQ/kanban/releases/assets/1",
+        headers={"Authorization": "Bearer secret-tok", "Accept": "application/octet-stream"},
+        method="GET",
+    )
+    # Cross-origin redirect to objects.githubusercontent.com strips Authorization
+    redir = handler.redirect_request(
+        req,
+        None,
+        302,
+        "Found",
+        {},
+        "https://objects.githubusercontent.com/github-production-release-asset/123",
+    )
+    assert redir is not None
+    hdrs = {k.lower(): v for k, v in redir.header_items()}
+    assert "authorization" not in hdrs
+
+    # Untrusted redirect host is refused
+    with pytest.raises(pub_mod.ReleasePublishError, match="untrusted target"):
+        handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/payload")
+
+    # Bounded read rejects oversized response
+    _patch_opener(
+        monkeypatch,
+        lambda *_a, **_kw: _FakeResponse(200, b"X" * (pub_mod.MAX_RESPONSE_BYTES + 4)),
+    )
+    with pytest.raises(pub_mod.ReleasePublishError, match="exceeded"):
+        pub_mod._request_bytes(  # noqa: SLF001
+            pub_mod._HttpRequestOptions(  # noqa: SLF001
+                url="https://api.github.com/repos/ThumbsUp-HQ/kanban/releases",
+                method="GET",
+                token="tok",  # noqa: S106
+            )
+        )
+
+    # _resolve_allowed_dir drops tempfile.gettempdir() and rejects symlinks
+    with pytest.raises(pub_mod.ReleaseBundleError, match="escapes allowed roots"):
+        pub_mod._resolve_allowed_dir(  # noqa: SLF001
+            str(tmp_path), repo_root=REPO_ROOT, label="--from-dir"
+        )
+    sym_dir = tmp_path / "sym-stage"
+    sym_dir.symlink_to(tmp_path)
+    with pytest.raises(pub_mod.ReleaseBundleError, match="symlink"):
+        pub_mod._resolve_allowed_dir(  # noqa: SLF001
+            str(sym_dir), repo_root=REPO_ROOT, label="--from-dir"
+        )
+
+    # verify_sigstore_bundle invokes hardened docker run and fails closed on non-zero exit
+    staging, sums_p = _create_staged_fixture(tmp_path, tag="v0.2.0")
+    bundle_p = staging / "SHA256SUMS.txt.sigstore.json"
+    pub_key = REPO_ROOT / "cosign.pub"
+    captured_cmd: list[str] = []
+
+    def _capture_ok(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        captured_cmd.extend(cmd)
+        return subprocess.CompletedProcess(cmd, returncode=0, stdout="Verified OK\n", stderr="")
+
+    pub_mod.verify_sigstore_bundle(sums_p, bundle_p, pub_key_path=pub_key, runner=_capture_ok)
+    assert "--security-opt=no-new-privileges:true" in captured_cmd
+    assert "--cap-drop=ALL" in captured_cmd
+    assert "--read-only" in captured_cmd
+    assert "verify-blob" in captured_cmd
+
+    def _capture_fail(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, returncode=1, stdout="", stderr="bad signature")
+
+    with pytest.raises(pub_mod.ReleasePublishError, match="cosign verify-blob failed"):
+        pub_mod.verify_sigstore_bundle(sums_p, bundle_p, pub_key_path=pub_key, runner=_capture_fail)
+
+    # Symlink / missing key / OSError / missing sigstore bundle / malformed redirect URL paths
+    sym_sums = tmp_path / "sym-sums.txt"
+    sym_sums.symlink_to(sums_p)
+    with pytest.raises(pub_mod.ReleasePublishError, match="Refusing symlink"):
+        pub_mod.verify_sigstore_bundle(sym_sums, bundle_p, pub_key_path=pub_key)
+
+    with pytest.raises(pub_mod.ReleasePublishError, match="public key not found"):
+        pub_mod.verify_sigstore_bundle(sums_p, bundle_p, pub_key_path=tmp_path / "no.pub")
+
+    def _capture_oserror(_cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        err_msg = "docker unavailable"
+        raise OSError(err_msg)
+
+    with pytest.raises(pub_mod.ReleasePublishError, match="Failed to execute cosign"):
+        pub_mod.verify_sigstore_bundle(
+            sums_p, bundle_p, pub_key_path=pub_key, runner=_capture_oserror
+        )
+
+    with pytest.raises(pub_mod.ReleasePublishError, match="malformed HTTP redirect"):
+        handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/\nnewline")
+
+    no_sig_artifacts = pub_mod.ReleaseArtifacts(
+        tag="v0.2.0",
+        version="0.2.0",
+        output_dir=staging,
+        sbom_path=staging / "thumbs-up-kanban-v0.2.0-sbom.cdx.json",
+        openapi_path=staging / "thumbs-up-kanban-v0.2.0-openapi.json",
+        compose_bundle_path=staging / "thumbs-up-kanban-v0.2.0-compose-bundle.tar.gz",
+        checksums_path=sums_p,
+        notes_path=staging / "release-notes.md",
+        openapi_bundle_hash="abc",
+        alembic_head="head",
+        checksums={},
+        release_notes="notes",
+        sigstore_bundle_path=None,
+    )
+    with pytest.raises(pub_mod.ReleasePublishError, match=r"sigstore\.json is required"):
+        pub_mod.publish_release(no_sig_artifacts, prerelease=False, token="tok")  # noqa: S106
+
+    # Draft finalization requires an id field
+    with pytest.raises(pub_mod.ReleasePublishError, match="did not include an id"):
+        pub_mod._finalize_draft_publication(  # noqa: SLF001
+            {"draft": True},
+            pub_mod._ReleasePublishContext(  # noqa: SLF001
+                artifacts=no_sig_artifacts,
+                prerelease=False,
+                token="tok",  # noqa: S106
+                owner="ThumbsUp-HQ",
+                repo="kanban",
+                base_releases_url=pub_mod.DEFAULT_RELEASES_API_URL,
+                target_commitish=None,
+                allow_idempotent_retry=False,
+                timeout=5.0,
+            ),
+        )
+
+    # Non-existent dir with empty _categorize_commits subject
+    assert pub_mod._categorize_commits([("abc1234", "   \n\t  ")]) == {}  # noqa: SLF001

@@ -752,17 +752,47 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push Docker image
+      - name: Build and push candidate Docker image
         id: build_push
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           push: true
-          tags: ${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:latest
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:sha-${{ github.sha }}
           build-args: |
             KB_GIT_COMMIT=${{ github.sha }}
             KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
             KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
+
+      - name: Verify pushed candidate digest contains zero deploy/secrets (SEC-INFRA-006)
+        shell: bash
+        env:
+          DOCKERHUB_NAMESPACE: ${{ secrets.DOCKERHUB_USERNAME }}
+          IMAGE_DIGEST: ${{ steps.build_push.outputs.digest }}
+        run: |
+          scripts/ci/run_and_log.sh verify-pushed-no-secrets -- \
+            docker run --rm --entrypoint /bin/sh "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${IMAGE_DIGEST}" -c 'test ! -e /opt/kanban/deploy/secrets'
+
+      - name: Trivy vulnerability gate on pushed candidate digest
+        shell: bash
+        env:
+          DOCKERHUB_NAMESPACE: ${{ secrets.DOCKERHUB_USERNAME }}
+          IMAGE_DIGEST: ${{ steps.build_push.outputs.digest }}
+        run: |
+          scripts/ci/run_and_log.sh trivy-pushed-digest -- \
+            python3 scripts/ci/run_trivy_gate.py \
+              --standalone-image "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${IMAGE_DIGEST}"
+
+      - name: Promote verified digest to latest tag
+        shell: bash
+        env:
+          DOCKERHUB_NAMESPACE: ${{ secrets.DOCKERHUB_USERNAME }}
+          IMAGE_DIGEST: ${{ steps.build_push.outputs.digest }}
+        run: |
+          scripts/ci/run_and_log.sh promote-latest -- \
+            docker buildx imagetools create \
+              -t "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban:latest" \
+              "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${IMAGE_DIGEST}"
 
       - name: Sign pushed container digest with Cosign
         shell: bash
@@ -774,6 +804,7 @@ jobs:
         run: |
           scripts/ci/run_and_log.sh cosign-sign -- \
             python3 scripts/ci/sign_with_cosign.py \
+            --require-key \
             --image-digest "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${IMAGE_DIGEST}"
 
       - name: Sync Docker Hub README
@@ -782,7 +813,7 @@ jobs:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           DOCKERHUB_README_TOKEN: ${{ secrets.DOCKERHUB_README_TOKEN }}
-        run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py --allow-insufficient-scope
+        run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py
 
       - name: Upload logs to Dash
         if: always()
