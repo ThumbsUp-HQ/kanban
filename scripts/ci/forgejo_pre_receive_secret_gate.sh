@@ -19,9 +19,14 @@ GATE_DIR="${FORGEJO_SECRET_GATE_DIR:-/var/lib/forgejo/hooks/secret-gate}"
 SCANNER="${GATE_DIR}/secret_scan_gate.py"
 BASELINE="${GATE_DIR}/.secret-scan-baseline.json"
 
-if [[ ! -f "$SCANNER" ]]; then
-  echo "ERROR: Forgejo secret gate scanner missing at ${SCANNER}; failing closed." >&2
+if [[ ! -f "$SCANNER" || -L "$SCANNER" ]]; then
+  echo "ERROR: Forgejo secret gate scanner missing or symlink at ${SCANNER}; failing closed." >&2
   exit 1
 fi
 
-exec python3 "$SCANNER" --pre-receive --repo "${GIT_DIR:-.}" --baseline "$BASELINE"
+if [[ ! -f "$BASELINE" || -L "$BASELINE" ]]; then
+  echo "ERROR: Forgejo secret gate baseline missing or symlink at ${BASELINE}; failing closed." >&2
+  exit 1
+fi
+
+exec python3 -I -B "$SCANNER" --pre-receive --repo "${GIT_DIR:-.}" --baseline "$BASELINE"

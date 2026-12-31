@@ -53,15 +53,34 @@ class _OnboardingExecutionPlan(BaseModel):
     prune_workflow_block: bool
 
 
+def _assert_contained_non_symlink(path: Path, root_resolved: Path, label: str) -> Path:
+    """Assert path is not a symlink and resolves strictly inside root_resolved."""
+    if path.is_symlink():
+        msg = f"Refusing dial-down operation through symlinked {label}"
+        raise RuntimeError(msg)
+    resolved = path.resolve()
+    if not resolved.is_relative_to(root_resolved):
+        msg = f"Refusing dial-down operation outside repository root: {label}"
+        raise RuntimeError(msg)
+    return resolved
+
+
 def _apply_idempotent_dial_down_to_level_1(repo_root: Path) -> None:
-    """Apply the Level 1 Section 0. dial-down rule idempotently on a local repo directory."""
-    skills_dir = repo_root / ".agents" / "skills"
+    """Apply Level 1 dial-down safely, refusing symlinks and paths outside repo_root."""
+    root_resolved = repo_root.resolve()
+    agents_dir = repo_root / ".agents"
+    skills_dir = agents_dir / "skills"
+    _assert_contained_non_symlink(agents_dir, root_resolved, ".agents")
+    _assert_contained_non_symlink(skills_dir, root_resolved, ".agents/skills")
     if skills_dir.is_dir():
         for child in sorted(skills_dir.iterdir()):
-            if child.is_dir() and child.name.startswith("kanban-"):
-                shutil.rmtree(child)
+            if child.name.startswith("kanban-"):
+                _assert_contained_non_symlink(child, root_resolved, child.name)
+                if child.is_dir():
+                    shutil.rmtree(child)
 
     agents_md = repo_root / "AGENTS.md"
+    _assert_contained_non_symlink(agents_md, root_resolved, "AGENTS.md")
     if agents_md.is_file():
         original = agents_md.read_text(encoding="utf-8")
         cleaned = _WORKFLOW_BLOCK_RE.sub("\n", original).strip()
@@ -280,3 +299,40 @@ def test_fixture_llm_level_2_and_level_3_no_planning_subagents_behavior() -> Non
         assert resp.parsed.closing_gates_enabled is False
 
     asyncio.run(_run())
+
+
+def test_dial_down_refuses_symlinks_and_outside_targets(tmp_path: Path) -> None:
+    """Negative/Security: dial-down refuses symlinked skill dirs, .agents/skills, and AGENTS.md."""
+    import pytest  # noqa: PLC0415
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sentinel = outside / "do-not-delete.txt"
+    sentinel.write_text("KEEP", encoding="utf-8")
+
+    repo_a = tmp_path / "repo_a"
+    skills_a = repo_a / ".agents" / "skills"
+    skills_a.mkdir(parents=True)
+    (skills_a / "kanban-ticket").symlink_to(outside)
+    with pytest.raises(RuntimeError, match=r"symlinked kanban-ticket"):
+        _apply_idempotent_dial_down_to_level_1(repo_a)
+    assert sentinel.read_text(encoding="utf-8") == "KEEP"
+
+    repo_b = tmp_path / "repo_b"
+    (repo_b / ".agents").mkdir(parents=True)
+    (repo_b / ".agents" / "skills").symlink_to(outside)
+    with pytest.raises(RuntimeError, match=r"symlinked \.agents/skills"):
+        _apply_idempotent_dial_down_to_level_1(repo_b)
+    assert sentinel.read_text(encoding="utf-8") == "KEEP"
+
+    repo_c = tmp_path / "repo_c"
+    repo_c.mkdir()
+    outside_agents = outside / "AGENTS.md"
+    outside_agents.write_text(
+        "<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->\nX\n<!-- END THUMBS-UP-KANBAN WORKFLOW -->\n",
+        encoding="utf-8",
+    )
+    (repo_c / "AGENTS.md").symlink_to(outside_agents)
+    with pytest.raises(RuntimeError, match=r"symlinked AGENTS\.md"):
+        _apply_idempotent_dial_down_to_level_1(repo_c)
+    assert "BEGIN THUMBS-UP-KANBAN WORKFLOW" in outside_agents.read_text(encoding="utf-8")

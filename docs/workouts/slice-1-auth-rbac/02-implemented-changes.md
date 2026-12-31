@@ -141,27 +141,27 @@ docker run -d --name kanban-test-ldap \
   -p 10389:389 -p 10636:636 \
   -e LDAP_ORGANISATION="Planet Express" \
   -e LDAP_DOMAIN="planetexpress.com" \
-  -e LDAP_ADMIN_PASSWORD="GoodNewsEveryone" \
+  -e LDAP_ADMIN_PASSWORD="<REDACTED>" \
   -e LDAP_TLS_VERIFY_CLIENT="never" \
   osixia/openldap:latest
 ```
 Pre-seed users:
-- `hermes` (DN: `cn=hermes,ou=users,dc=planetexpress,dc=com`, Password: `hermespassword`, Group: `bureaucrats`)
-- `fry` (DN: `cn=fry,ou=users,dc=planetexpress,dc=com`, Password: `frypassword`, Group: `delivery`)
+- `hermes` (DN: `cn=hermes,ou=users,dc=planetexpress,dc=com`, Password: `<REDACTED>`, Group: `bureaucrats`)
+- `fry` (DN: `cn=fry,ou=users,dc=planetexpress,dc=com`, Password: `<REDACTED>`, Group: `delivery`)
 
 #### 4.1.2 Mock OIDC Companion Container (Keycloak / Mock-OIDC)
 ```bash
 docker run -d --name kanban-test-oidc \
   -p 18080:8080 \
   -e KEYCLOAK_ADMIN=admin \
-  -e KEYCLOAK_ADMIN_PASSWORD=admin \
+  -e KEYCLOAK_ADMIN_PASSWORD=<REDACTED> \
   quay.io/keycloak/keycloak:latest \
   start-dev
 ```
 OIDC Configuration:
 - Realm: `kanban-test`
 - Client ID: `kanban-app`
-- Client Secret: `kanban-test-secret-12345`
+- Client Secret: `<REDACTED>`
 - Issuer URL: `http://localhost:18080/realms/kanban-test`
 - Redirect URI: `http://localhost:3000/api/v1/auth/oidc/test-oidc/callback`
 
@@ -223,7 +223,7 @@ OIDC Configuration:
 
 ## 5. Non-Destructive Protection and Cleanup Invariant
 
-All workouts in Phase 3 MUST run strictly against local hermetic test fixtures or isolated companion containers. Do NOT execute destructive mutations against `https://k.hackedyour.info` / `192.168.1.101`. After workout completion, stop and prune companion containers:
+All workouts in Phase 3 MUST run strictly against local hermetic test fixtures or isolated companion containers. Do NOT execute destructive mutations against `https://<PREPROD_FQDN>` / `<LAN_IP>`. After workout completion, stop and prune companion containers:
 ```bash
 docker stop kanban-test-ldap kanban-test-oidc && docker rm kanban-test-ldap kanban-test-oidc
 ```

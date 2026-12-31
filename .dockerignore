@@ -2,6 +2,7 @@
 .git
 .venv
 node_modules
+**/node_modules
 **/__pycache__
 *.pyc
 *.pyo
@@ -13,20 +14,46 @@ reports
 .pytest_cache
 .mypy_cache
 .ruff_cache
+**/.ci-tmp
+.kb-pgsock
+coverage.xml
+.coverage*
+**/coverage
+
+# CI, repo scripts, and security scan metadata
+# Preserve .npmrc, license-allowlist.toml, deploy/seccomp/, and deploy/standalone/
+security/
+scripts/
+.forgejo/
+.github/
+.secret-scan-baseline.json
 
 # Secrets, credentials, and local-only tooling
 .env*
+**/.env*
 *.pem
+**/*.pem
 *.key
-keyring.json
+**/*.key
+cosign.key
+**/*.p12
+**/*.pfx
+**/*.jks
+**/id_rsa*
+**/id_ed25519*
+**/keyring.json
+**/*.kbbak
+**/*.dump
+**/*.sqlite*
 deploy/secrets
 deploy/secrets/**
 **/deploy/secrets
 **/deploy/secrets/**
-TOOLS.md
-.local
+**/TOOLS.md
+**/.local
 
-# Local artifacts
-dist
-build
-**/node_modules
+# Local artifacts (preserve kanban/web/build Vite plugins)
+**/dist
+**/build
+!kanban/web/build
+!kanban/web/build/**

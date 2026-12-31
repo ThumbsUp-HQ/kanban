@@ -294,7 +294,7 @@ The Phase 3 live workout (`KAN-418`) must execute end-to-end integration tests a
 - **Third-Party CI Workloads:** GitHub Actions / GitLab CI workload federation tests can execute against mock OIDC issuers locally unless external user-supplied repository federations are explicitly requested.
 
 ### 5.3 Non-Destructive Live Protection Invariant
-Under zero circumstances may any workout, script, or automated test perform mutating or destructive operations against the pre-production `👍kanban` instance at `192.168.1.101` (`k.hackedyour.info`). All live validation is confined strictly to local hermetic test containers.
+Under zero circumstances may any workout, script, or automated test perform mutating or destructive operations against the pre-production `👍kanban` instance at `<LAN_IP>` (`<PREPROD_FQDN>`). All live validation is confined strictly to local hermetic test containers.
 
 ---
 

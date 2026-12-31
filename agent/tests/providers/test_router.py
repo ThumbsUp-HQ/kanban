@@ -265,7 +265,7 @@ async def test_case_12_max_8_attempts_with_10_eligible_failing_candidates() -> N
 
 @pytest.mark.asyncio
 async def test_cross_tier_failover_5_providers() -> None:
-    """Verify 5+ cross-tier failover evaluates providers across residency tiers."""
+    """Verify strict residency lock prevents cross-tier failover even when air_gap_mode=False."""
     err_503 = ProviderHTTPError("503", status=503)
     p1 = MockStreamProvider(residency_tier="tier-1", kind="ollama", fail_with=err_503)
     p2 = MockStreamProvider(residency_tier="tier-2", kind="openai", fail_with=err_503)
@@ -284,14 +284,16 @@ async def test_cross_tier_failover_5_providers() -> None:
     router = ProviderRouter(uuid4(), candidates, air_gap_mode=False)
     req = CompletionRequest(model="test-model", prompt="hello")
 
-    chunks = [c.delta async for c in router.stream_complete(req)]
-    assert "".join(chunks) == "Hello World"
+    with pytest.raises(AllProvidersUnavailable) as exc_info:
+        async for _ in router.stream_complete(req):
+            pass
+    assert exc_info.value.code == "NO_PROVIDER_IN_RESIDENCY_TIER"
     assert p1.call_count == 1
-    assert p2.call_count == 1
-    assert p3.call_count == 1
-    assert p4.call_count == 1
-    assert p5.call_count == 1
-    assert len(router.last_route_trace) == 5
+    assert p2.call_count == 0
+    assert p3.call_count == 0
+    assert p4.call_count == 0
+    assert p5.call_count == 0
+    assert len(router.last_route_trace) == 1
 
 
 @pytest.mark.asyncio

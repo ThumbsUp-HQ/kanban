@@ -1,0 +1,21 @@
+$ bash -n scripts/ci/forgejo_pre_receive_secret_gate.sh
+exit 0
+
+$ docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck:v0.9.0 /mnt/scripts/ci/forgejo_pre_receive_secret_gate.sh
+exit 0
+
+$ docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 -config-file .github/actionlint.yaml -no-color .forgejo/workflows/ci.yml .forgejo/workflows/release.yml
+exit 0
+
+$ uv run ruff check .
+All checks passed!
+
+$ uv run ruff format --check .
+4941 files already formatted
+
+$ uv run mypy
+Success: no issues found in 1943 source files
+
+$ uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan974-f295114c/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+exit 0

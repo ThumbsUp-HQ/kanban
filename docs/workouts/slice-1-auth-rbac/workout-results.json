@@ -23,7 +23,7 @@
     },
     "recovery_codes": {
       "count": 10,
-      "code_sample_format": "P89GW-*****",
+      "code_sample_format": "<REDACTED>",
       "stepup_status": 200,
       "stepup_aal": 2,
       "regenerated_count": 10

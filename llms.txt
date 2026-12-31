@@ -5,7 +5,7 @@
 ## Key Links
 
 - [First-Boot Setup Guide](/llms-setup.txt): Progressive local container bootstrap instructions.
-- [Official Agent Skills Index](/llms-skills): Ed25519-signed skill catalog and verification metadata.
+- [Official Agent Skills Index](/llms-skills): Signed skill catalog (verify against pinned upstream key or Cosign-verified manifest; never trust same-response key / TOFU).
 - [Getting Started Documentation](/docs/getting-started): Operator and developer quickstart guide.
 - [Feature Comparison Matrix](/docs/feature-comparison): Technical architecture and zero-telemetry comparison.
 - [Source Repository](https://github.com/ThumbsUp-HQ/kanban): Apache-2.0 open-source repository.
@@ -22,11 +22,11 @@ If you are a human developer configuring your workspace, either:
 
 Check instance initialization immediately via `GET /api/v1/setup/status`:
 - If `{"initialized": false}` (fresh first boot): execute these 3 stages strictly in order without pausing for questionnaires:
-  1. `GET /llms-setup/stage-2-admin.txt` - Autonomous persona detection (`developer` vs `security`), project naming, `kanban-ctl auth bootstrap --json-out -`, optional local Ollama wiring, and `kanban-ctl auth revoke-bootstrap`.
-  2. `GET /llms-setup/stage-3-skills.txt` - Repo-local `.agents/skills/` and `AGENTS.md` auto-trigger installation before opening browser tabs.
-  3. `GET /llms-setup/stage-4-handoff.txt` - Cross-platform 2-tab browser handoff (secret-free URLs) + single `temp_password` report for human takeover.
+  1. `GET /llms-setup/stage-2-admin.txt` - Autonomous persona detection (`developer` vs `security`), validated project naming, `kanban-ctl auth bootstrap` writing credentials to an operator-only `0600` file or human TTY (never stdout/chat), user-confirmed Ollama wiring, and `kanban-ctl auth revoke-bootstrap`.
+  2. `GET /llms-setup/stage-3-skills.txt` - Verify skill signatures against pinned upstream key or Cosign-verified manifest (never same-response TOFU), then install repo-local `.agents/skills/` and safe `AGENTS.md` triggers.
+  3. `GET /llms-setup/stage-4-handoff.txt` - Cross-platform 2-tab browser handoff (env-passed key, secret-free URLs); human reads `temp_password` from the `0600` file or TTY (never agent chat).
 - If `{"initialized": true}`: skip Stage 2 bootstrap; run `GET /llms-setup/stage-3-skills.txt` if local `.agents/skills/` are not yet installed, then use Section `1.`..`4.` below.
-- Reconfiguration & Idempotent Dial-Down: If switching down levels or disabling skills, delete unselected `.agents/skills/kanban-*` folders and prune the `<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->` block in `AGENTS.md`.
+- Reconfiguration & Idempotent Dial-Down: If switching down levels or disabling skills, refuse symlinks and verify repo-root containment before deleting unselected `.agents/skills/kanban-*` folders or pruning the `<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->` block in `AGENTS.md`.
 - Point me at `/llms.txt` at any time to reconfigure your automation level (Levels 1-4), skills, planning specialists, or closing gates.
 
 ### 1. Platform & 3-Surface MCP Quick-Map

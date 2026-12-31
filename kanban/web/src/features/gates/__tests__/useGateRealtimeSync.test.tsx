@@ -1108,5 +1108,94 @@ describe('useGateRealtimeSync & handleGateEvent (KB-P5-25)', () => {
       expect(cachedAfter?.[0]?.state.group).toBe('completed');
       expect(screen.getByLabelText('Done lane, 1 issues')).toBeDefined();
     });
+
+    it('ignores foreign project_key events and triggers zero refetches of the DEGEN board', async () => {
+      window.history.pushState({}, '', '/projects/DEGEN/issues?layout=board');
+      const statesPayload = [
+        { id: 's-backlog', name: 'Backlog', group: 'backlog', sort_order: 10 },
+        { id: 's-done', name: 'Done', group: 'completed', sort_order: 20 },
+      ];
+      let issuesFetchCount = 0;
+      const degenItems = [
+        {
+          id: 'iss-degen-1',
+          key: 'DEGEN-1',
+          summary: 'DEGEN isolation guard card',
+          state: { id: 's-backlog', name: 'Backlog', group: 'backlog' },
+          priority: { slug: 'medium', label: 'Medium' },
+        },
+      ];
+
+      globalThis.fetch = vi.fn().mockImplementation((input: string | URL | Request) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        if (url.endsWith('/states')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ items: statesPayload }),
+          });
+        }
+        if (!url.includes('/issues')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ items: [], states: statesPayload }),
+          });
+        }
+        issuesFetchCount += 1;
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ items: degenItems, next_cursor: null, total: 1 }),
+        });
+      });
+
+      render(
+        <IssuesWorkspaceRoute
+          projectKey="DEGEN"
+          initialLayout="board"
+          queryClient={queryClient}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(issuesFetchCount).toBe(1);
+        expect(screen.getByLabelText('Backlog lane, 1 issues')).toBeDefined();
+      });
+
+      const foreignEvents = [
+        { issue_key: 'OTHER-1', project_key: 'OTHER', topic: 'issue.updated' },
+        { issue_key: 'OTHER-2', project_key: 'OTHER', topic: 'comment.created' },
+        { issue_key: 'OTHER-3', project_key: 'OTHER', topic: 'link.created' },
+        {
+          issue_key: 'OTHER-4',
+          project_key: 'OTHER',
+          topic: 'issue.transitioned',
+          to_state_id: 's-done',
+          to_state_name: 'Done',
+        },
+      ];
+
+      act(() => {
+        for (const detail of foreignEvents) {
+          const ev = new CustomEvent('kb:issue-updated', { detail });
+          expect(shouldProcessIssueUpdatedEvent(ev, 'DEGEN')).toBe(false);
+          window.dispatchEvent(ev);
+        }
+      });
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      // Strictly 0 refetches triggered beyond initial mount load, and DEGEN-1 remains in Backlog
+      expect(issuesFetchCount).toBe(1);
+      const degenCached = queryClient.getQueryData<IssueItem[]>(qk.issues('DEGEN', {}));
+      expect(degenCached?.[0]?.state.id).toBe('s-backlog');
+      expect(screen.getByLabelText('Backlog lane, 1 issues')).toBeDefined();
+      expect(screen.getByLabelText('Done lane, 0 issues')).toBeDefined();
+    });
   });
 });

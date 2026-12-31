@@ -395,7 +395,10 @@ describe('SEC-WEBAUTH-002 RFC 8628 Device Activation Hardening (KAN-661)', () =>
     let rejectSubmit!: (err: unknown) => void;
 
     vi.spyOn(oauthApi, 'fetchDeviceCodeInfo').mockResolvedValue(
-      makeDeviceInfo({ requested_scopes: ['agent:read'] }),
+      makeDeviceInfo({
+        requested_scopes: ['agent:read'],
+        allowed_projects: ['01a1f738-f55e-77f8-94bd-4a5c7960f807'],
+      }),
     );
     vi.spyOn(oauthApi, 'submitDeviceActivation')
       .mockImplementationOnce(
@@ -425,6 +428,7 @@ describe('SEC-WEBAUTH-002 RFC 8628 Device Activation Hardening (KAN-661)', () =>
       expect(screen.getByTestId('consent-section')).not.toBeNull();
     });
     fireEvent.click(screen.getByTestId('scope-checkbox-agent:read'));
+    fireEvent.click(screen.getByTestId('project-checkbox-01a1f738-f55e-77f8-94bd-4a5c7960f807'));
     fireEvent.click(screen.getByTestId('approve-button'));
 
     u1();
@@ -447,6 +451,7 @@ describe('SEC-WEBAUTH-002 RFC 8628 Device Activation Hardening (KAN-661)', () =>
       expect(screen.getByTestId('consent-section')).not.toBeNull();
     });
     fireEvent.click(screen.getByTestId('scope-checkbox-agent:read'));
+    fireEvent.click(screen.getByTestId('project-checkbox-01a1f738-f55e-77f8-94bd-4a5c7960f807'));
     fireEvent.click(screen.getByTestId('approve-button'));
 
     u2();

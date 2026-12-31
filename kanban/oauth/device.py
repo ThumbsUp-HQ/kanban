@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 import re
 import secrets
-import uuid  # noqa: TC003  # Runtime import required for Pydantic / dataclass type annotations
+import uuid  # Runtime import required for Pydantic / dataclass type annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -22,10 +22,12 @@ from database.models.oauth import (
     OAuthGrant,
 )
 from kanban.api.problems import ProblemException
+from kanban.auth.mfa.policy import ADMIN_AAL2_MAX_AGE_SECONDS
 from kanban.oauth.server import (
     SURFACE_SCOPES,
     OAuth2Error,
     hash_token,
+    parse_resource_target,
     parse_surface_from_resource,
     verify_client_secret,
 )
@@ -150,6 +152,10 @@ class DeviceCodeInfo:
     requested_scopes: list[str]
     allowed_projects: list[uuid.UUID] | None
     expires_at: datetime
+    scope_tier: str = "workspace"
+    can_opt_in_workspace_tier: bool = False
+    can_opt_in_server_tier: bool = False
+    requires_aal2: bool = False
 
 
 def _is_real_pg_session(session: AsyncSession) -> bool:
@@ -172,9 +178,9 @@ async def _update_device_state_rpc(  # noqa: PLR0913
     approved_scopes: list[str] | None = None,
     allowed_projects: list[uuid.UUID] | None = None,
     workspace_id: uuid.UUID | None = None,
-) -> None:
+) -> bool:
     """Persist device code state mutation via narrowly keyed SECURITY DEFINER RPC."""
-    await session.execute(
+    res = await session.execute(
         text(
             "SELECT update_oauth_device_code_state("
             "  :id, :status, :last_polled_at, :interval_sec, :approved_grant_id,"
@@ -193,6 +199,8 @@ async def _update_device_state_rpc(  # noqa: PLR0913
             "workspace_id": workspace_id,
         },
     )
+    val = res.scalar_one_or_none()
+    return True if val is None else bool(val)
 
 
 async def _lookup_device_client(session: AsyncSession, client_id_str: str) -> OAuthClient | None:
@@ -616,6 +624,34 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
     raise OAuth2Error(err, desc, 400)
 
 
+def _build_device_code_info(info_code: Any, info_client: Any) -> DeviceCodeInfo:  # noqa: ANN401
+    """Build DeviceCodeInfo with derived scope tier and AAL2 requirement."""
+    _t_surface, t_ws_slug, t_proj_key = parse_resource_target(info_code.resource or "")
+    if info_code.allowed_projects or t_proj_key is not None:
+        info_scope_tier = "project"
+    elif t_ws_slug is not None:
+        info_scope_tier = "workspace"
+    else:
+        info_scope_tier = "server"
+    requires_aal2 = (
+        info_code.surface == "admin"
+        or "/mcp/admin" in (info_code.resource or "")
+        or "admin:destructive" in info_code.requested_scopes
+    )
+    return DeviceCodeInfo(
+        user_code=info_code.user_code,
+        client_name=info_client.client_name,
+        client_id=info_client.client_id,
+        resource=info_code.resource,
+        surface=info_code.surface,
+        requested_scopes=info_code.requested_scopes,
+        allowed_projects=info_code.allowed_projects,
+        expires_at=info_code.expires_at,
+        scope_tier=info_scope_tier,
+        requires_aal2=requires_aal2,
+    )
+
+
 async def get_device_code_info(
     session: AsyncSession,
     raw_user_code: str,
@@ -721,16 +757,7 @@ async def get_device_code_info(
         )
 
     # Valid lookup; do not clear failed attempts yet until submission or pass
-    return DeviceCodeInfo(
-        user_code=info_code.user_code,
-        client_name=info_client.client_name,
-        client_id=info_client.client_id,
-        resource=info_code.resource,
-        surface=info_code.surface,
-        requested_scopes=info_code.requested_scopes,
-        allowed_projects=info_code.allowed_projects,
-        expires_at=info_code.expires_at,
-    )
+    return _build_device_code_info(info_code, info_client)
 
 
 async def lookup_device_code_for_activation(
@@ -776,42 +803,16 @@ async def lookup_device_code_for_activation(
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
-async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
+_VALID_SCOPE_TIER_OPT_INS: Final[frozenset[str]] = frozenset({"workspace", "server"})
+
+
+async def _fetch_device_code_for_activation(
     session: AsyncSession,
     *,
-    raw_user_code: str,
-    principal_id: uuid.UUID,
-    workspace_id: uuid.UUID,
-    approved: bool,
-    allowed_scopes: list[str] | None,
-    allowed_projects: list[uuid.UUID] | None,
-    rate_limit_key: str,
-    is_aal2: bool = False,
-    rate_limiter: RateLimiter | None = None,
-    session_hmac_key: bytes | None = None,
-) -> OAuthGrant | None:
-    """Process user consent decision on the /activate screen."""
-    if rate_limiter is not None:
-        await enforce_device_rate_limit(
-            rate_limiter,
-            rate_limit_key,
-            session_hmac_key=session_hmac_key,
-        )
-
-    norm_code = normalize_user_code(raw_user_code)
-    if not USER_CODE_PATTERN.match(norm_code):
-        msg = "User code must match format XXXX-XXXX using consonant alphabet."
-        raise ProblemException(
-            code="INVALID_USER_CODE",
-            status=400,
-            title="Invalid User Code",
-            detail=msg,
-        )
-
-    is_pg = _is_real_pg_session(session)
-    now = datetime.now(UTC)
-    code_record: Any
-    client_record: Any
+    is_pg: bool,
+    norm_code: str,
+) -> tuple[Any, Any] | None:
+    """Fetch (code_record, client_record) for activation lookup."""
     if is_pg:
         u_row = (
             await session.execute(
@@ -826,13 +827,7 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
             )
         ).first()
         if u_row is None:
-            msg = "No device authorization request found for this code."
-            raise ProblemException(
-                code="NOT_FOUND",
-                status=404,
-                title="Device Code Not Found",
-                detail=msg,
-            )
+            return None
         code_record = SimpleNamespace(
             id=u_row[0],
             user_code=u_row[1],
@@ -856,23 +851,496 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
             client_id=u_row[3],
             client_name=u_row[4],
         )
-    else:
-        stmt = (
-            select(OAuthDeviceCode, OAuthClient)
-            .join(OAuthClient, OAuthClient.id == OAuthDeviceCode.client_id)
-            .where(OAuthDeviceCode.user_code == norm_code)
+        return code_record, client_record
+
+    stmt = (
+        select(OAuthDeviceCode, OAuthClient)
+        .join(OAuthClient, OAuthClient.id == OAuthDeviceCode.client_id)
+        .where(OAuthDeviceCode.user_code == norm_code)
+        .with_for_update()
+    )
+    res = (await session.execute(stmt)).first()
+    if res is None:
+        return None
+    return res[0], res[1]
+
+
+async def _enforce_fresh_aal2(
+    session: AsyncSession,
+    *,
+    is_pg: bool,
+    is_aal2: bool,
+    session_id: uuid.UUID | None,
+    aal2_verified_at: datetime | None,
+) -> None:
+    """Verify AAL2 level and freshness via kb_auth.session_touch_aal2."""
+    if not is_aal2:
+        raise ProblemException(
+            code="AAL2_REQUIRED",
+            status=403,
+            title="AAL2 Step-Up Required",
+            detail="Device approval for privileged access requires AAL2 Passkey or TOTP.",
         )
-        res = (await session.execute(stmt)).first()
-        if res is None:
-            msg = "No device authorization request found for this code."
+
+    if is_pg and session_id is not None:
+        touch_res = await session.execute(
+            text("SELECT aal2_active FROM kb_auth.session_touch_aal2(:sid, :idle, 14400, FALSE)"),
+            {"sid": session_id, "idle": ADMIN_AAL2_MAX_AGE_SECONDS},
+        )
+        row = touch_res.mappings().first()
+        if not (bool(row["aal2_active"]) if row else False):
+            raise ProblemException(
+                code="AAL2_STALE",
+                status=403,
+                title="AAL2 Session Expired",
+                detail="Your AAL2 session has expired; please re-verify MFA to continue.",
+            )
+    elif aal2_verified_at is not None:
+        verified_at = aal2_verified_at
+        if verified_at.tzinfo is None:
+            verified_at = verified_at.replace(tzinfo=UTC)
+        if (datetime.now(UTC) - verified_at).total_seconds() > ADMIN_AAL2_MAX_AGE_SECONDS:
+            raise ProblemException(
+                code="AAL2_STALE",
+                status=403,
+                title="AAL2 Session Expired",
+                detail="Your AAL2 session has expired; please re-verify MFA to continue.",
+            )
+
+
+async def _caller_has_any_role(
+    session: AsyncSession,
+    *,
+    is_pg: bool,
+    roles: list[str],
+    project_id: uuid.UUID | None = None,
+) -> bool:
+    """Check whether caller holds any of the specified roles in the current RLS context."""
+    if not is_pg:
+        return False
+    stmt_role = text("SELECT app_principal_has_role(:p_id, CAST(:roles AS text[]))")
+    return bool(
+        (await session.execute(stmt_role, {"p_id": project_id, "roles": roles})).scalar_one()
+    )
+
+
+def _validate_and_narrow_device_scopes(
+    *,
+    surface: str,
+    requested_scopes: list[str],
+    allowed_scopes: list[str] | None,
+) -> list[str]:
+    """Validate and strictly intersect approved scopes with surface and requested bounds."""
+    valid_surface_scopes = set(SURFACE_SCOPES[surface])
+    requested_set = set(requested_scopes)
+
+    if allowed_scopes is None:
+        final_scopes = list(dict.fromkeys(s for s in requested_scopes if s in valid_surface_scopes))
+        if not final_scopes:
+            raise ProblemException(
+                code="INVALID_SCOPE",
+                status=422,
+                title="Invalid Scope",
+                detail="Device authorization request contains no valid scopes.",
+            )
+        return final_scopes
+
+    if len(allowed_scopes) == 0:
+        raise ProblemException(
+            code="INVALID_SCOPE",
+            status=422,
+            title="Invalid Scope",
+            detail="At least one valid scope must be selected when approving a device code.",
+        )
+
+    deduped = list(dict.fromkeys(allowed_scopes))
+    out_of_bounds = [s for s in deduped if s not in valid_surface_scopes or s not in requested_set]
+    if out_of_bounds:
+        raise ProblemException(
+            code="INVALID_SCOPE",
+            status=422,
+            title="Invalid Scope",
+            detail="Approved scopes must be a non-empty subset of requested surface scopes.",
+        )
+    return deduped
+
+
+async def _validate_projects_belong_to_workspace(
+    session: AsyncSession,
+    *,
+    is_pg: bool,
+    workspace_id: uuid.UUID,
+    project_ids: list[uuid.UUID],
+) -> None:
+    """Verify every approved project UUID belongs to the caller workspace."""
+    if not is_pg:
+        return
+    rows = (
+        await session.execute(
+            text(
+                "SELECT id FROM projects "
+                "WHERE workspace_id = :ws_id AND id = ANY(CAST(:pids AS uuid[]))"
+            ),
+            {"ws_id": workspace_id, "pids": project_ids},
+        )
+    ).all()
+    found_ids = {r[0] if isinstance(r[0], uuid.UUID) else uuid.UUID(str(r[0])) for r in rows}
+    if any(pid not in found_ids for pid in project_ids):
+        raise ProblemException(
+            code="FORBIDDEN",
+            status=403,
+            title="Invalid Project Scope",
+            detail="One or more requested projects do not belong to the active workspace.",
+        )
+
+
+async def _enforce_admin_project_roles(  # noqa: PLR0913
+    session: AsyncSession,
+    *,
+    is_pg: bool,
+    project_ids: list[uuid.UUID],
+    is_admin_target: bool,
+    final_scopes: list[str],
+    is_workspace_admin: bool | None = None,
+) -> None:
+    """Enforce admin role dominance for project-tier admin or destructive device approvals."""
+    has_destructive = "admin:destructive" in final_scopes
+    if has_destructive:
+        has_ws_admin = (
+            is_workspace_admin
+            if is_workspace_admin is not None
+            else await _caller_has_any_role(
+                session,
+                is_pg=is_pg,
+                roles=["SERVER_ADMIN", "WORKSPACE_ADMIN"],
+            )
+        )
+        if not has_ws_admin:
+            raise ProblemException(
+                code="FORBIDDEN",
+                status=403,
+                title="Workspace Admin Required",
+                detail=(
+                    "Approving admin:destructive requires WORKSPACE_ADMIN or SERVER_ADMIN "
+                    "(never PROJECT_ADMIN)."
+                ),
+            )
+        return
+
+    if is_admin_target and is_pg:
+        for pid in project_ids:
+            has_proj_admin = await _caller_has_any_role(
+                session,
+                is_pg=True,
+                roles=["SERVER_ADMIN", "WORKSPACE_ADMIN", "PROJECT_ADMIN"],
+                project_id=pid,
+            )
+            if not has_proj_admin:
+                raise ProblemException(
+                    code="FORBIDDEN",
+                    status=403,
+                    title="Project Admin Required",
+                    detail=(
+                        "Approving /mcp/admin for a project requires ADMIN dominance on every "
+                        "requested project."
+                    ),
+                )
+
+
+async def _validate_device_projects_and_tier(  # noqa: C901, PLR0912, PLR0913
+    session: AsyncSession,
+    *,
+    is_pg: bool,
+    workspace_id: uuid.UUID,
+    code_record: Any,  # noqa: ANN401
+    final_scopes: list[str],
+    allowed_projects: list[uuid.UUID] | None,
+    scope_tier_opt_in: str | None,
+    is_admin_target: bool,
+    is_workspace_admin: bool | None = None,
+    is_server_admin: bool | None = None,
+) -> tuple[list[uuid.UUID] | None, str]:
+    """Enforce non-empty project narrowing or authorized explicit workspace/server tier opt-in."""
+    if scope_tier_opt_in is not None and scope_tier_opt_in not in _VALID_SCOPE_TIER_OPT_INS:
+        raise ProblemException(
+            code="INVALID_SCOPE_TIER",
+            status=422,
+            title="Invalid Scope Tier",
+            detail="scope_tier_opt_in must be either 'workspace' or 'server'.",
+        )
+
+    if allowed_projects is not None and len(allowed_projects) == 0:
+        raise ProblemException(
+            code="INVALID_PROJECT_SCOPE",
+            status=422,
+            title="Project Selection Required",
+            detail=(
+                "allowed_projects cannot be empty; select at least one project or explicitly "
+                "provide scope_tier_opt_in."
+            ),
+        )
+
+    if allowed_projects is not None and scope_tier_opt_in is not None:
+        raise ProblemException(
+            code="INVALID_SCOPE_TIER",
+            status=422,
+            title="Conflicting Scope Selection",
+            detail="Cannot combine allowed_projects with workspace or server scope_tier_opt_in.",
+        )
+
+    _t_surface, _t_ws_slug, t_proj_key = parse_resource_target(code_record.resource or "")
+    target_proj_id: uuid.UUID | None = None
+    if t_proj_key is not None and is_pg:
+        raw_proj_id = (
+            await session.execute(
+                text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
+                {"ws_id": workspace_id, "ident": t_proj_key},
+            )
+        ).scalar_one_or_none()
+        if raw_proj_id is None:
+            raise ProblemException(
+                code="FORBIDDEN",
+                status=403,
+                title="Invalid Project Scope",
+                detail="Target project in device authorization resource was not found.",
+            )
+        target_proj_id = (
+            raw_proj_id if isinstance(raw_proj_id, uuid.UUID) else uuid.UUID(str(raw_proj_id))
+        )
+
+    code_projects: list[uuid.UUID] | None = (
+        list(dict.fromkeys(code_record.allowed_projects)) if code_record.allowed_projects else None
+    )
+
+    if allowed_projects is not None:
+        deduped_projects = list(dict.fromkeys(allowed_projects))
+        if code_projects is not None and any(p not in code_projects for p in deduped_projects):
+            raise ProblemException(
+                code="FORBIDDEN",
+                status=403,
+                title="Project Out of Bounds",
+                detail="Approved projects must be a subset of the device request project bounds.",
+            )
+        if target_proj_id is not None and deduped_projects != [target_proj_id]:
+            raise ProblemException(
+                code="FORBIDDEN",
+                status=403,
+                title="Project Out of Bounds",
+                detail=(
+                    "Allowed projects must match the project targeted by the device authorization "
+                    "resource."
+                ),
+            )
+        await _validate_projects_belong_to_workspace(
+            session,
+            is_pg=is_pg,
+            workspace_id=workspace_id,
+            project_ids=deduped_projects,
+        )
+        await _enforce_admin_project_roles(
+            session,
+            is_pg=is_pg,
+            project_ids=deduped_projects,
+            is_admin_target=is_admin_target,
+            final_scopes=final_scopes,
+            is_workspace_admin=is_workspace_admin,
+        )
+        return deduped_projects, "project"
+
+    if code_projects is not None:
+        if scope_tier_opt_in is not None:
+            raise ProblemException(
+                code="INVALID_SCOPE_TIER",
+                status=422,
+                title="Conflicting Scope Selection",
+                detail="Project-bound device codes cannot be widened via scope_tier_opt_in.",
+            )
+        if target_proj_id is not None and code_projects != [target_proj_id]:
+            raise ProblemException(
+                code="FORBIDDEN",
+                status=403,
+                title="Project Out of Bounds",
+                detail="Device code project bounds do not match the requested resource project.",
+            )
+        await _validate_projects_belong_to_workspace(
+            session,
+            is_pg=is_pg,
+            workspace_id=workspace_id,
+            project_ids=code_projects,
+        )
+        await _enforce_admin_project_roles(
+            session,
+            is_pg=is_pg,
+            project_ids=code_projects,
+            is_admin_target=is_admin_target,
+            final_scopes=final_scopes,
+            is_workspace_admin=is_workspace_admin,
+        )
+        return code_projects, "project"
+
+    if target_proj_id is not None:
+        if scope_tier_opt_in is not None:
+            raise ProblemException(
+                code="INVALID_SCOPE_TIER",
+                status=422,
+                title="Conflicting Scope Selection",
+                detail="Project-targeted device codes cannot be widened via scope_tier_opt_in.",
+            )
+        await _enforce_admin_project_roles(
+            session,
+            is_pg=is_pg,
+            project_ids=[target_proj_id],
+            is_admin_target=is_admin_target,
+            final_scopes=final_scopes,
+            is_workspace_admin=is_workspace_admin,
+        )
+        return [target_proj_id], "project"
+
+    if scope_tier_opt_in is None:
+        raise ProblemException(
+            code="SCOPE_TIER_OPT_IN_REQUIRED",
+            status=422,
+            title="Scope Tier Opt-In Required",
+            detail=(
+                "Select at least one project or explicitly opt into workspace or server tier "
+                "via scope_tier_opt_in."
+            ),
+        )
+
+    if scope_tier_opt_in == "server":
+        has_server_admin = (
+            is_server_admin
+            if is_server_admin is not None
+            else await _caller_has_any_role(session, is_pg=is_pg, roles=["SERVER_ADMIN"])
+        )
+        if not has_server_admin:
+            raise ProblemException(
+                code="FORBIDDEN",
+                status=403,
+                title="Server Admin Required",
+                detail="Approving server-tier all-project device grants requires SERVER_ADMIN.",
+            )
+        return None, "server"
+
+    has_destructive = "admin:destructive" in final_scopes
+    if is_admin_target or has_destructive:
+        has_ws_admin = (
+            is_workspace_admin
+            if is_workspace_admin is not None
+            else await _caller_has_any_role(
+                session,
+                is_pg=is_pg,
+                roles=["SERVER_ADMIN", "WORKSPACE_ADMIN"],
+            )
+        )
+        if not has_ws_admin:
+            raise ProblemException(
+                code="FORBIDDEN",
+                status=403,
+                title="Workspace Admin Required",
+                detail=(
+                    "Workspace-tier /mcp/admin and admin:destructive grants require "
+                    "WORKSPACE_ADMIN or SERVER_ADMIN."
+                ),
+            )
+    elif is_pg:
+        has_ws_member = await _caller_has_any_role(
+            session,
+            is_pg=True,
+            roles=["SERVER_ADMIN", "WORKSPACE_ADMIN", "WORKSPACE_MEMBER"],
+        )
+        if not has_ws_member:
+            raise ProblemException(
+                code="FORBIDDEN",
+                status=403,
+                title="Workspace Member Required",
+                detail=(
+                    "Workspace-tier all-project device grants require WORKSPACE_MEMBER, "
+                    "WORKSPACE_ADMIN, or SERVER_ADMIN."
+                ),
+            )
+    return None, "workspace"
+
+
+async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
+    session: AsyncSession,
+    *,
+    raw_user_code: str,
+    principal_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    approved: bool,
+    allowed_scopes: list[str] | None,
+    allowed_projects: list[uuid.UUID] | None,
+    rate_limit_key: str,
+    is_aal2: bool = False,
+    scope_tier_opt_in: str | None = None,
+    session_id: uuid.UUID | None = None,
+    aal2_verified_at: datetime | None = None,
+    is_workspace_admin: bool | None = None,
+    is_server_admin: bool | None = None,
+    rate_limiter: RateLimiter | None = None,
+    session_hmac_key: bytes | None = None,
+) -> OAuthGrant | None:
+    """Process user consent decision on the /activate screen."""
+    if rate_limiter is not None:
+        await enforce_device_rate_limit(
+            rate_limiter,
+            rate_limit_key,
+            session_hmac_key=session_hmac_key,
+        )
+
+    norm_code = normalize_user_code(raw_user_code)
+    if not USER_CODE_PATTERN.match(norm_code):
+        msg = "User code must match format XXXX-XXXX using consonant alphabet."
+        raise ProblemException(
+            code="INVALID_USER_CODE",
+            status=400,
+            title="Invalid User Code",
+            detail=msg,
+        )
+
+    is_pg = _is_real_pg_session(session)
+    now = datetime.now(UTC)
+    fetched = await _fetch_device_code_for_activation(session, is_pg=is_pg, norm_code=norm_code)
+    if fetched is None:
+        msg = "No device authorization request found for this code."
+        raise ProblemException(
+            code="NOT_FOUND",
+            status=404,
+            title="Device Code Not Found",
+            detail=msg,
+        )
+    code_record, client_record = fetched
+
+    if is_pg:
+        # Serialize concurrent activation attempts across pending codes (including NULL workspace).
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+            {"lock_key": f"oauth_device_code:{code_record.id}"},
+        )
+        refetched = await _fetch_device_code_for_activation(
+            session, is_pg=True, norm_code=norm_code
+        )
+        if refetched is None:
             raise ProblemException(
                 code="NOT_FOUND",
                 status=404,
                 title="Device Code Not Found",
-                detail=msg,
+                detail="No device authorization request found for this code.",
             )
+        code_record, client_record = refetched
 
-        code_record, client_record = res
+    if (
+        code_record.workspace_id is not None
+        and not _is_mock_attr(code_record.workspace_id)
+        and code_record.workspace_id != workspace_id
+    ):
+        raise ProblemException(
+            code="FORBIDDEN",
+            status=403,
+            title="Workspace Mismatch",
+            detail="Device code does not belong to the active workspace.",
+        )
 
     if code_record.expires_at <= now or code_record.status == "expired":
         if code_record.status != "expired":
@@ -897,51 +1365,6 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
             detail=msg,
         )
 
-    # Do NOT reset the IP rate-limit bucket on valid code lookup/submission.
-
-    if not approved:
-        code_record.status = "denied"
-        if is_pg:
-            await _update_device_state_rpc(session, device_id=code_record.id, status="denied")
-        await session.commit()
-        return None
-
-    # Enforce AAL2 Gate if resource targets /mcp/admin
-    is_admin_target = code_record.surface == "admin" or "/mcp/admin" in code_record.resource
-    if is_admin_target and not is_aal2:
-        msg = "Device approval for /mcp/admin requires AAL2 Passkey or TOTP verification."
-        raise ProblemException(
-            code="AAL2_REQUIRED",
-            status=403,
-            title="AAL2 Step-Up Required",
-            detail=msg,
-        )
-
-    # Filter and narrow scopes
-    valid_surface_scopes = SURFACE_SCOPES[code_record.surface]
-    if allowed_scopes:
-        final_scopes = [s for s in allowed_scopes if s in valid_surface_scopes]
-    else:
-        final_scopes = list(code_record.requested_scopes)
-
-    if not final_scopes:
-        final_scopes = [valid_surface_scopes[0]]
-
-    # Narrow projects
-    final_projects = (
-        allowed_projects if allowed_projects is not None else code_record.allowed_projects
-    )
-
-    from kanban.oauth.server import parse_resource_target  # noqa: PLC0415
-
-    _t_surface, t_ws_slug, t_proj_key = parse_resource_target(code_record.resource or "")
-    if t_ws_slug is None:
-        grant_scope_tier = "server"
-    elif final_projects or t_proj_key:
-        grant_scope_tier = "project"
-    else:
-        grant_scope_tier = "workspace"
-
     if is_pg:
         await session.execute(
             text(
@@ -950,6 +1373,77 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
             ),
             {"ws": str(workspace_id), "pid": str(principal_id)},
         )
+        if code_record.workspace_id == workspace_id:
+            locked_status = (
+                await session.execute(
+                    text(
+                        "SELECT status FROM oauth_device_codes "
+                        "WHERE id = :id AND status = 'pending' FOR UPDATE"
+                    ),
+                    {"id": code_record.id},
+                )
+            ).scalar_one_or_none()
+            if locked_status != "pending":
+                raise ProblemException(
+                    code="ALREADY_PROCESSED",
+                    status=409,
+                    title="Device Code Already Processed",
+                    detail="This device code has already been processed.",
+                )
+
+    # Do NOT reset the IP rate-limit bucket on valid code lookup/submission.
+
+    if not approved:
+        code_record.status = "denied"
+        if is_pg:
+            updated = await _update_device_state_rpc(
+                session, device_id=code_record.id, status="denied"
+            )
+            if not updated:
+                await session.rollback()
+                raise ProblemException(
+                    code="ALREADY_PROCESSED",
+                    status=409,
+                    title="Device Code Already Processed",
+                    detail="This device code has already been processed.",
+                )
+        await session.commit()
+        return None
+
+    # Validate and strictly intersect approved scopes with requested surface bounds.
+    final_scopes = _validate_and_narrow_device_scopes(
+        surface=code_record.surface,
+        requested_scopes=list(code_record.requested_scopes),
+        allowed_scopes=allowed_scopes,
+    )
+
+    # Enforce fresh AAL2 Gate if resource targets /mcp/admin or admin:destructive scope.
+    is_admin_target = (
+        code_record.surface == "admin"
+        or "/mcp/admin" in (code_record.resource or "")
+        or "admin:destructive" in final_scopes
+    )
+    if is_admin_target:
+        await _enforce_fresh_aal2(
+            session,
+            is_pg=is_pg,
+            is_aal2=is_aal2,
+            session_id=session_id,
+            aal2_verified_at=aal2_verified_at,
+        )
+
+    final_projects, grant_scope_tier = await _validate_device_projects_and_tier(
+        session,
+        is_pg=is_pg,
+        workspace_id=workspace_id,
+        code_record=code_record,
+        final_scopes=final_scopes,
+        allowed_projects=allowed_projects,
+        scope_tier_opt_in=scope_tier_opt_in,
+        is_admin_target=is_admin_target,
+        is_workspace_admin=is_workspace_admin,
+        is_server_admin=is_server_admin,
+    )
 
     grant = OAuthGrant(
         workspace_id=workspace_id,
@@ -972,16 +1466,50 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
         code_record.allowed_projects = final_projects
 
     if is_pg:
-        await _update_device_state_rpc(
-            session,
-            device_id=code_record.id,
-            status="approved",
-            approved_grant_id=grant.id,
-            approved_by_user_id=principal_id,
-            approved_scopes=final_scopes,
-            allowed_projects=final_projects,
-            workspace_id=workspace_id,
-        )
+        if code_record.workspace_id == workspace_id:
+            upd_res = await session.execute(
+                text(
+                    "UPDATE oauth_device_codes "
+                    "SET status = 'approved', approved_grant_id = :gid, "
+                    "approved_by_user_id = :pid, approved_scopes = :scopes, "
+                    "allowed_projects = :projects "
+                    "WHERE id = :id AND status = 'pending'"
+                ),
+                {
+                    "id": code_record.id,
+                    "gid": grant.id,
+                    "pid": principal_id,
+                    "scopes": final_scopes,
+                    "projects": final_projects,
+                },
+            )
+            if not getattr(upd_res, "rowcount", 0):
+                await session.rollback()
+                raise ProblemException(
+                    code="ALREADY_PROCESSED",
+                    status=409,
+                    title="Device Code Already Processed",
+                    detail="This device code has already been processed.",
+                )
+        else:
+            updated = await _update_device_state_rpc(
+                session,
+                device_id=code_record.id,
+                status="approved",
+                approved_grant_id=grant.id,
+                approved_by_user_id=principal_id,
+                approved_scopes=final_scopes,
+                allowed_projects=final_projects,
+                workspace_id=workspace_id,
+            )
+            if not updated:
+                await session.rollback()
+                raise ProblemException(
+                    code="ALREADY_PROCESSED",
+                    status=409,
+                    title="Device Code Already Processed",
+                    detail="This device code has already been processed.",
+                )
 
     await session.commit()
     return grant

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -35,7 +36,6 @@ from scripts.ci.python_dep_audit import (
 from scripts.ci.run_trivy_gate import OPENVEX_CONTEXT, TrivyGateError
 
 if TYPE_CHECKING:
-    import os
     from collections.abc import Mapping, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -107,6 +107,7 @@ def _make_workspace(
                         "aliases": ["GHSA-rr9w-vmjp-9cg9"],
                     },
                     "timestamp": "2026-12-26T02:00:00Z",
+                    "expiration": "2099-01-01T00:00:00Z",
                     "products": [
                         {
                             "@id": "pkg:pypi/pillow@13.0.0",
@@ -201,18 +202,17 @@ def test_parse_and_validate_uv_lock_rejects_malformed_and_untrusted_entries(
 
     stat_err_file = tmp_path / "stat_err.lock"
     stat_err_file.write_text("version = 1\n", encoding="utf-8")
-    real_stat = Path.stat
+    real_fstat = os.fstat
 
-    def _fail_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
-        if self == stat_err_file:
+    def _fail_fstat(fd: int) -> os.stat_result:
+        if fd >= 0:
             msg = "stat denied"
             raise OSError(msg)
-        return real_stat(self, follow_symlinks=follow_symlinks)
+        return real_fstat(fd)
 
     with monkeypatch.context() as mp:
-        mp.setattr(Path, "is_file", lambda self: self == stat_err_file)
-        mp.setattr(Path, "stat", _fail_stat)
-        with pytest.raises(PythonDepAuditError, match="Failed to stat"):
+        mp.setattr("scripts.ci.run_trivy_gate.os.fstat", _fail_fstat)
+        with pytest.raises(PythonDepAuditError, match="Failed to read UTF-8"):
             parse_and_validate_uv_lock(stat_err_file)
 
     bad_cases: list[tuple[str, str]] = [
@@ -614,9 +614,9 @@ def test_build_osv_scan_cmd_hardening_and_dind_volumes_from(
     )
     assert host_cmd[:4] == ["docker", "run", "--rm", "--security-opt=no-new-privileges:true"]
     assert "--cap-drop=ALL" in host_cmd
-    assert "--pids-limit=256" in host_cmd
+    assert "--pids-limit=512" in host_cmd
     assert "--read-only" in host_cmd
-    assert "/tmp:rw,noexec,nosuid,size=64m" in host_cmd
+    assert "/tmp:rw,noexec,nosuid,nodev,size=64m" in host_cmd
     assert f"{ws.resolve()}:/workspace:ro" in host_cmd
     assert "requirements.txt:/workspace/.ci-tmp/py-dep-audit/requirements.txt" in host_cmd
     assert OSV_SCANNER_IMAGE in host_cmd
@@ -648,7 +648,13 @@ def test_openvex_exact_filtering_and_offline_json_modes(
                     "aliases": ["GHSA-rr9w-vmjp-9cg9"],
                 },
                 "timestamp": "2026-12-26T02:00:00Z",
-                "products": [{"@id": "pkg:pypi/Pillow@13.0.0"}],
+                "expiration": "2099-01-01T00:00:00Z",
+                "products": [
+                    {
+                        "@id": "pkg:pypi/Pillow@13.0.0",
+                        "identifiers": {"purl": "pkg:pypi/Pillow@13.0.0"},
+                    }
+                ],
                 "status": "not_affected",
                 "justification": "vulnerable_code_not_in_execute_path",
                 "impact_statement": "ImageMath unused.",
@@ -656,7 +662,12 @@ def test_openvex_exact_filtering_and_offline_json_modes(
             {
                 "vulnerability": {"name": "CVE-2026-8888"},
                 "timestamp": "2026-12-26T02:00:00Z",
-                "products": [{"@id": "pkg:pypi/urllib3@2.5.0"}],
+                "products": [
+                    {
+                        "@id": "pkg:pypi/urllib3@2.5.0",
+                        "identifiers": {"purl": "pkg:pypi/urllib3@2.5.0"},
+                    }
+                ],
                 "status": "under_investigation",
             },
         ],
@@ -668,23 +679,67 @@ def test_openvex_exact_filtering_and_offline_json_modes(
     assert ("GHSA-rr9w-vmjp-9cg9", "pillow", "13.0.0") in waivers
     assert ("CVE-2026-8888", "urllib3", "2.5.0") not in waivers
 
-    # Defensive PURL and malformed waiver extraction edge cases
+    # Defensive PURL, expiration, wildcard, and alias-mismatch edge cases
     assert extract_not_affected_waivers({"statements": "not-list"}) == set()
     edge_waivers = extract_not_affected_waivers(
         {
             "statements": [
                 {
                     "status": "not_affected",
-                    "vulnerability": {"name": "CVE-1", "aliases": [123, ""]},
+                    "expiration": "2099-01-01T00:00:00Z",
+                    "vulnerability": {"name": "CVE-1", "aliases": [123, "", "CVE-*"]},
                     "products": [
                         "not-a-dict",
-                        {"@id": "pkg:npm/lodash@4.17.21"},
-                        {"@id": "pkg:pypi/no-version"},
-                        {"@id": "pkg:pypi/empty@"},
-                        {"identifiers": {"purl": "pkg:pypi/good@1.2.3?arch=x86"}},
+                        {
+                            "@id": "pkg:npm/lodash@4.17.21",
+                            "identifiers": {"purl": "pkg:npm/lodash@4.17.21"},
+                        },
+                        {
+                            "@id": "pkg:pypi/no-version",
+                            "identifiers": {"purl": "pkg:pypi/no-version"},
+                        },
+                        {
+                            "@id": "pkg:pypi/empty@",
+                            "identifiers": {"purl": "pkg:pypi/empty@"},
+                        },
+                        {
+                            "@id": "pkg:pypi/mismatch@1.0.0",
+                            "identifiers": {"purl": "pkg:pypi/other@1.0.0"},
+                        },
+                        {
+                            "@id": "pkg:pypi/good@1.2.3?arch=x86",
+                            "identifiers": {"purl": "pkg:pypi/good@1.2.3?arch=x86"},
+                        },
                     ],
                 },
-                {"status": "not_affected", "vulnerability": "bad", "products": []},
+                {
+                    "status": "not_affected",
+                    "expiration": "2020-01-01T00:00:00Z",
+                    "vulnerability": {"name": "CVE-EXPIRED"},
+                    "products": [
+                        {
+                            "@id": "pkg:pypi/expired@1.0.0",
+                            "identifiers": {"purl": "pkg:pypi/expired@1.0.0"},
+                        }
+                    ],
+                },
+                {
+                    "status": "not_affected",
+                    "expiration": "2099-01-01T00:00:00",
+                    "vulnerability": {"name": "CVE-NAIVE"},
+                    "products": [
+                        {
+                            "@id": "pkg:pypi/naive@1.0.0",
+                            "identifiers": {"purl": "pkg:pypi/naive@1.0.0"},
+                        }
+                    ],
+                },
+                {
+                    "status": "not_affected",
+                    "expiration": "2099-01-01T00:00:00Z",
+                    "vulnerability": "bad",
+                    "products": [],
+                },
             ]
         }
     )
@@ -743,10 +798,19 @@ def test_openvex_exact_filtering_and_offline_json_modes(
                 "13.0.0",
                 "npm",
             ),
+            # Exact vuln_id match required; alias expansion must NOT waive an unwaived vuln_id.
+            OsvFinding(
+                "CVE-2026-UNWAIVED",
+                ("CVE-2026-137940",),
+                "pillow",
+                "pillow",
+                "13.0.0",
+                "PyPI",
+            ),
         ],
         waivers,
     )
-    assert len(unwaived) == 3
+    assert len(unwaived) == 4
 
     unwaived_json = tmp_path / "unwaived.json"
     unwaived_json.write_text(
@@ -1506,3 +1570,121 @@ def test_run_python_dep_audit_subprocess_errors_and_unwaived_exit1(
     )
     assert rc_missing == 1
     assert "Failed to execute OSV-Scanner subprocess: docker not found" in capsys.readouterr().err
+
+
+def test_osv_image_pin_ci_override_symlinks_and_pr_base_ref(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Security: enforce OSV registry pin, CI override block, symlink checks, and PR_BASE_SHA."""
+    ws = _make_workspace(tmp_path)
+    req_path = ws / ".ci-tmp" / "py-dep-audit" / "requirements.txt"
+
+    # Wrong registry/repo prefix rejected even with valid sha256 digest.
+    other_digest = "f" * 64
+    with pytest.raises(PythonDepAuditError, match=r"ghcr\.io/google/osv-scanner"):
+        validate_pinned_osv_image(f"evil.example/osv-scanner@sha256:{other_digest}")
+
+    # Valid prefix with different digest rejected in CI.
+    other_osv = f"ghcr.io/google/osv-scanner@sha256:{other_digest}"
+    assert validate_pinned_osv_image(other_osv, env={}) == other_osv
+    with pytest.raises(PythonDepAuditError, match="forbidden in CI"):
+        validate_pinned_osv_image(other_osv, env={"CI": "true"})
+    with pytest.raises(PythonDepAuditError, match="forbidden in CI"):
+        validate_pinned_osv_image(other_osv, env={"GITHUB_ACTIONS": "true"})
+
+    # Symlink on offline_json rejected.
+    real_json = tmp_path / "real.json"
+    real_json.write_text('{"results": []}', encoding="utf-8")
+    sym_json = tmp_path / "sym.json"
+    sym_json.symlink_to(real_json)
+    assert (
+        main(
+            ["--repo-root", str(ws), "--offline-json", str(sym_json)],
+            env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr"},
+        )
+        == 1
+    )
+
+    # PR mode in CI without --openvex or PR_BASE_SHA fails closed.
+    assert (
+        main(
+            ["--repo-root", str(ws), "--requirements", str(req_path)],
+            env={"CI": "true", "GITHUB_EVENT_NAME": "pull_request"},
+        )
+        == 1
+    )
+
+    # PR_BASE_SHA loads trusted OpenVEX bytes in memory.
+    vex_bytes = (ws / "security" / "openvex.json").read_bytes()
+    monkeypatch.setattr(
+        "scripts.ci.run_trivy_gate.subprocess.run",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, stdout=vex_bytes, stderr=b""),
+    )
+    assert (
+        main(
+            [
+                "--repo-root",
+                str(ws),
+                "--requirements",
+                str(req_path),
+                "--offline-json",
+                str(real_json),
+            ],
+            env={"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": "b" * 40},
+        )
+        == 0
+    )
+
+    # Invalid JSON from PR_BASE_SHA fails closed.
+    monkeypatch.setattr(
+        "scripts.ci.run_trivy_gate.subprocess.run",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, stdout=b"{bad", stderr=b""),
+    )
+    assert (
+        main(
+            [
+                "--repo-root",
+                str(ws),
+                "--requirements",
+                str(req_path),
+                "--offline-json",
+                str(real_json),
+            ],
+            env={"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": "b" * 40},
+        )
+        == 1
+    )
+
+    # PR / ephemeral-pr mode never uses --volumes-from even if override=True and .dockerenv exists.
+    fake_dockerenv = tmp_path / ".dockerenv"
+    fake_dockerenv.write_text("", encoding="utf-8")
+    monkeypatch.setattr("scripts.ci.python_dep_audit.DOCKERENV_PATH", fake_dockerenv)
+    seen_pr_cmds: list[list[str]] = []
+
+    def _record_pr_runner(
+        cmd: Sequence[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str],
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (cwd, env, check)
+        seen_pr_cmds.append(list(cmd))
+        return subprocess.CompletedProcess(list(cmd), 0, '{"results": []}', "")
+
+    rc_pr = run_python_dep_audit(
+        PythonDepAuditConfig(
+            repo_root=ws,
+            lock_path=ws / "uv.lock",
+            requirements_path=req_path,
+            openvex_path=ws / "security" / "openvex.json",
+            osv_image=OSV_SCANNER_IMAGE,
+            sandbox_mode="ephemeral-pr",
+            use_volumes_from=True,
+        ),
+        env={"CI": "true", "GITHUB_EVENT_NAME": "pull_request"},
+        runner=_record_pr_runner,
+    )
+    assert rc_pr == 0
+    assert "--volumes-from" not in seen_pr_cmds[0]

@@ -1130,6 +1130,17 @@ def test_forgejo_kan972_main_only_sandbox_sha_approval_and_trusted_gates(
     assert "--runtime-image" in docker_build_text
     assert "${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" in docker_build_text
 
+    # KAN-974: secret-history-gate unconditionally extracts and passes trusted baseline.
+    secret_job_run = _run_text(forgejo_jobs["secret-history-gate"])
+    assert (
+        'git show "${PR_BASE_SHA}:.secret-scan-baseline.json" '
+        '> "${TRUSTED_DIR}/.secret-scan-baseline.json"'
+    ) in secret_job_run
+    assert '--baseline "${TRUSTED_DIR}/.secret-scan-baseline.json"' in secret_job_run
+    assert "BASELINE_ARGS" not in secret_job_run
+    assert '--baseline "${PWD}/.secret-scan-baseline.json"' in secret_job_run
+    assert forgejo_jobs["docker-build"]["needs"] == ["secret-history-gate"]
+
     actionlint = _load(REPO_ROOT / ".github" / "actionlint.yaml")
     labels = actionlint["self-hosted-runner"]["labels"]
     assert "inferrence1" in labels
