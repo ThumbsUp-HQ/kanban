@@ -1391,4 +1391,42 @@ describe('WorkloadFederationSection (KAN-74)', () => {
     expect(cssContent).toContain('@media (max-width: 480px)');
     expect(cssContent).toContain('.kb-snippet-modal-card');
   });
+
+  it('enforces KAN-936 title cleanup, [Cancel][Mint Key] footer order, 16x16 SVG close button, and plain warning copy', async () => {
+    render(
+      <MemoryRouter initialEntries={['/admin/mcp']}>
+        <McpAccessStudio tier="global" user={{ is_server_admin: true }} />
+      </MemoryRouter>,
+    );
+
+    const title = await screen.findByTestId('studio-title');
+    expect(title.textContent).toBe('Global Cross-Workspace Bot Keys');
+    expect(title.textContent).not.toContain('meatloaf-bot');
+
+    fireEvent.click(screen.getByTestId('mint-key-button'));
+    const modal = await screen.findByTestId('mint-modal-card');
+
+    const closeBtn = within(modal).getByRole('button', { name: 'Close dialog' });
+    const svg = closeBtn.querySelector('svg');
+    expect(svg).not.toBeNull();
+    expect(svg?.getAttribute('width')).toBe('16');
+    expect(svg?.getAttribute('height')).toBe('16');
+
+    const footerButtons = Array.from(modal.querySelectorAll('.kb-mcp-form-actions button')).map(
+      (btn) => btn.textContent.trim(),
+    );
+    expect(footerButtons).toEqual(['Cancel', 'Mint Key']);
+
+    fireEvent.change(screen.getByTestId('mint-surface-select'), { target: { value: 'admin' } });
+    const warning = screen.getByTestId('mint-overprivileged-agent-warning');
+    expect(warning.textContent).toContain('This key grants elevated admin, delete, or server-wide access.');
+    expect(within(warning).getByTestId('mint-overprivileged-tech-details')).toBeDefined();
+
+    fireEvent.click(within(warning).getByRole('button', { name: /Technical details/i }));
+    expect(warning.textContent).toContain('bits 64/128');
+    expect(warning.textContent).toContain('mask 31');
+
+    fireEvent.click(closeBtn);
+    expect(screen.queryByTestId('mint-modal-card')).toBeNull();
+  });
 });

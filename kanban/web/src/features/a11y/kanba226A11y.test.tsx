@@ -211,7 +211,7 @@ describe('KANBA-226 Accessibility & WCAG 2.2 AA Conformance Suite', () => {
         />
       );
 
-      const closeBtn = screen.getByRole('button', { name: 'Close modal' });
+      const closeBtn = screen.getByRole('button', { name: 'Close dialog' });
       fireEvent.click(closeBtn);
 
       rerender(

@@ -749,11 +749,26 @@ export function QuickCreateIssueModal({
             </h2>
             <button
               type="button"
-              className="filter-chip-remove"
+              className="quick-create-close-btn"
               onClick={handleDone}
-              aria-label="Close modal"
+              aria-label="Close dialog"
+              data-testid="quick-create-post-close-btn"
             >
-              ×
+              <svg
+                viewBox="0 0 16 16"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <line x1="3" y1="3" x2="13" y2="13" />
+                <line x1="13" y1="3" x2="3" y2="13" />
+              </svg>
             </button>
           </div>
 
@@ -819,7 +834,7 @@ export function QuickCreateIssueModal({
       <div className="quick-create-modal">
         <div className="quick-create-header">
           <h2 id="quick-create-title" className="quick-create-title">
-            Create work item in {projectKey}
+            New Work Item in {projectKey}
           </h2>
           <div className="quick-create-header-actions">
             <StudioDocLink
@@ -830,12 +845,26 @@ export function QuickCreateIssueModal({
             />
             <button
               type="button"
-              className="filter-chip-remove"
+              className="quick-create-close-btn"
               onClick={handleClose}
-              aria-label="Close modal"
+              aria-label="Close dialog"
               data-testid="quick-create-close-btn"
             >
-              ×
+              <svg
+                viewBox="0 0 16 16"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <line x1="3" y1="3" x2="13" y2="13" />
+                <line x1="13" y1="3" x2="3" y2="13" />
+              </svg>
             </button>
           </div>
         </div>
@@ -1077,21 +1106,21 @@ export function QuickCreateIssueModal({
 
           <div className="quick-create-footer">
             <button
-              type="submit"
-              className="quick-create-btn-submit"
-              data-testid="quick-create-submit-btn"
-              disabled={!summary.trim() || isSubmitting}
-              aria-busy={isSubmitting}
-            >
-              {isSubmitting ? 'Creating...' : isDraft ? 'Save Draft' : 'Create'}
-            </button>
-            <button
               type="button"
               className="quick-create-btn-cancel"
               onClick={handleClose}
               disabled={isSubmitting}
             >
               Cancel
+            </button>
+            <button
+              type="submit"
+              className="quick-create-btn-submit"
+              data-testid="quick-create-submit-btn"
+              disabled={!summary.trim() || isSubmitting}
+              aria-busy={isSubmitting}
+            >
+              {isSubmitting ? 'Creating...' : isDraft ? 'Save Draft' : 'Create Work Item'}
             </button>
           </div>
         </form>

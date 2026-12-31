@@ -3,7 +3,7 @@
 
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { AttachHookDialog } from '../AttachHookDialog';
 import {
@@ -798,5 +798,35 @@ describe('AttachHookDialog (KB-P5-24)', () => {
     const dialog = screen.getByRole('dialog', { name: /Attach Workflow Helper Hook/i });
     expect(dialog).toBeDefined();
     expect(container.querySelector('[data-theme="dark"]')).toBeDefined();
+  });
+
+  it('renders KAN-936 [Cancel][Attach Hook] footer order and 16x16 SVG close button in header', () => {
+    const onClose = vi.fn();
+    render(
+      <AttachHookDialog
+        isOpen={true}
+        projectKey="KAN"
+        states={DEFAULT_PROJECT_STATES}
+        agentDefinitions={mockAgents}
+        onSave={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+
+    const header = document.querySelector<HTMLElement>('.workflow-dialog-header');
+    if (!header) throw new Error('Missing .workflow-dialog-header');
+    const closeBtn = within(header).getByRole('button', { name: 'Close dialog' });
+    const svg = closeBtn.querySelector('svg');
+    expect(svg).not.toBeNull();
+    expect(svg?.getAttribute('width')).toBe('16');
+    expect(svg?.getAttribute('height')).toBe('16');
+
+    const footerButtons = Array.from(
+      document.querySelectorAll('.workflow-dialog-actions button'),
+    ).map((btn) => btn.textContent.trim());
+    expect(footerButtons).toEqual(['Cancel', 'Attach Hook']);
+
+    fireEvent.click(closeBtn);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

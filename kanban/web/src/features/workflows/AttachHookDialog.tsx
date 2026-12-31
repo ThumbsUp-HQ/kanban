@@ -189,6 +189,30 @@ function AttachHookDialogInner({
           <h2 id="attach-hook-title" className="workflow-dialog-title">
             {editingHook ? `Edit Hook: ${editingHook.name}` : 'Attach Workflow Helper Hook'}
           </h2>
+          <button
+            type="button"
+            className="workflow-dialog-close-btn"
+            onClick={onClose}
+            disabled={isSubmitting}
+            aria-label="Close dialog"
+            data-testid="attach-hook-close-btn"
+          >
+            <svg
+              viewBox="0 0 16 16"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <line x1="3" y1="3" x2="13" y2="13" />
+              <line x1="13" y1="3" x2="3" y2="13" />
+            </svg>
+          </button>
         </div>
 
         <form onSubmit={(e) => { void handleSubmit(e); }} className="workflow-dialog-form">
@@ -707,19 +731,19 @@ function AttachHookDialogInner({
           {/* Actions - Sticky Footer */}
           <div className="workflow-dialog-actions">
             <button
-              type="submit"
-              className="workflow-btn workflow-btn-primary"
-              disabled={isSubmitDisabled}
-            >
-              {isSubmitting ? 'Saving...' : editingHook ? 'Update Hook' : 'Attach Hook'}
-            </button>
-            <button
               type="button"
               className="workflow-btn workflow-btn-secondary"
               onClick={onClose}
               disabled={isSubmitting}
             >
               Cancel
+            </button>
+            <button
+              type="submit"
+              className="workflow-btn workflow-btn-primary"
+              disabled={isSubmitDisabled}
+            >
+              {isSubmitting ? 'Saving...' : editingHook ? 'Update Hook' : 'Attach Hook'}
             </button>
           </div>
         </form>
