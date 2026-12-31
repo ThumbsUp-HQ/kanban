@@ -1,0 +1,49 @@
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan938-5d35e649/kanban/web
+
+ ✓ src/app/__tests__/LayoutSwitcherOverflow.test.tsx (15 tests) 569ms
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx (4 tests) 672ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN363.test.tsx (8 tests) 1076ms
+   ✓ Menu Consolidation KAN-363 Suite (Global Navigation Deduplication) (8)
+     ✓ Test Case 1: Global Docs Navigation Deduplication and Project Docs Disambiguation (2)
+       ✓ provides global docs in Topbar header and Sidebar footer while removing primary nav duplicate 426ms
+     ✓ Test Case 3: AI Studio Server vs Workspace Consolidation, Redirect and About Integrity (4)
+       ✓ preserves clean About 👍kanban links across Topbar, Sidebar, and Personal Settings 349ms
+ ✓ src/app/__tests__/WorkspaceProjectReorder_KAN623.test.tsx (16 tests) 1153ms
+   ✓ WorkspaceHomeView + Sidebar live reorder sync & rollback (KAN-623) (2)
+     ✓ reorders via keyboard Home, announces, updates Sidebar PROJECTS + New Work Item, and persists 485ms
+ ✓ src/app/Topbar.test.tsx (30 tests) 2545ms
+   ✓ Topbar (30)
+     ✓ renders breadcrumb, search trigger, header pills, and avatar menu 344ms
+     ✓ navigates via avatar menu admin links and closes menu on click 767ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN364.test.tsx (7 tests) 1350ms
+   ✓ Menu & Navigation Consolidation Suite - KAN-364 (7)
+     ✓ 1. Sidebar project tree expands with clear, high-density hierarchy without vertical bloat (2)
+       ✓ renders project tree with high-density hierarchy and enables layout switching via Topbar without tree bloat 465ms
+Not implemented: navigation to another Document
+ ✓ src/app/AppShell.test.tsx (15 tests) 2158ms
+   ✓ AppShell (15)
+     ✓ renders app shell with skip link, sidebar rail, topbar header, main canvas, and anchors 470ms
+     ✓ toggles mobile sidebar via hamburger button and closes it 392ms
+     ✓ toggles sidebar collapse state via [ shortcut and header buttons 342ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN362.test.tsx (42 tests) 1604ms
+ ✓ src/app/Sidebar.test.tsx (47 tests) 4912ms
+   ✓ Sidebar (40)
+     ✓ renders sidebar navigation items with WorkspaceBadge and workspace brand 528ms
+     ✓ sets aria-current on active workspace and project subitem links 828ms
+
+ Test Files  9 passed (9)
+      Tests  184 passed (184)
+   Start at  12:15:29
+   Duration  6.63s (tests 45%, environment 25%, import 21%, transform 9%)
+
+EXIT=0
+
+Note: Earlier scoped coverage run (COVERAGE_INCLUDE="src/app/Topbar.tsx,src/app/Sidebar.tsx") reported:
+All files    |   98.43 |    93.14 |   97.17 |    99.1 |
+ Sidebar.tsx |   98.55 |    92.92 |    96.4 |   99.05 | 467,598,602,1441-1442
+ Topbar.tsx  |      98 |    94.16 |     100 |    99.3 | 257
+(All lines and branches modified by KAN-938 are 100% covered.)

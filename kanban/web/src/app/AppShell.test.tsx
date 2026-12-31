@@ -569,7 +569,7 @@ describe('AppShell', () => {
     expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Workspace Home');
     expect(screen.queryByTestId('breadcrumb-project-link')).toBeNull();
     expect(screen.queryByTestId('sidebar-project-bar')).toBeNull();
-    expect(screen.getByTestId('topbar-new-issue-btn')).toBeDefined();
+    expect(screen.queryByTestId('topbar-new-issue-btn')).toBeNull();
   });
 
   it('KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW', async () => {

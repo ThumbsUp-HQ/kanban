@@ -55,8 +55,11 @@ describe('Topbar', () => {
     expect(screen.queryByText('Work Items')).toBeNull();
     expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
 
-    // Topbar + New Issue button
-    expect(screen.getByTestId('topbar-new-issue-btn')).toBeDefined();
+    // Topbar + New Work Item button
+    const newItemBtn = screen.getByTestId('topbar-new-issue-btn');
+    expect(newItemBtn).toBeDefined();
+    expect(newItemBtn.textContent).toContain('New Work Item');
+    expect(newItemBtn.getAttribute('aria-label')).toBe('New Work Item');
 
     // Search trigger
     const modLabel = getModKeyLabel();
@@ -1079,7 +1082,7 @@ describe('Topbar', () => {
       expect(screen.getByTestId('location-echo').textContent).toBe('/projects/KAN/issues?layout=board');
       uIssues();
 
-      // 2. On Workspace Home / -> clicking + New Issue navigates to first valid project /projects/KAN/issues?create=1
+      // 2. On Workspace Home / -> duplicate + New Work Item is hidden because Home already renders it
       const { unmount: uHome } = render(
         <QueryClientProvider client={queryClient}>
           <ThemeProvider>
@@ -1103,12 +1106,39 @@ describe('Topbar', () => {
       );
 
       expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Workspace Home');
+      expect(screen.queryByTestId('topbar-new-issue-btn')).toBeNull();
+      uHome();
+
+      // 2b. On non-home route (/your-work) -> clicking + New Work Item navigates to first valid project /projects/KAN/issues?create=1
+      const { unmount: uYourWork } = render(
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <ShellPanelsProvider>
+              <MemoryRouter initialEntries={['/your-work']}>
+                <Topbar
+                  currentSection="Your work"
+                  projects={[
+                    { identifier: 'invalid-key', name: 'Bad' },
+                    { identifier: 'KAN', name: 'Kanban Platform' },
+                  ]}
+                />
+                <RouterRoutes>
+                  <RouterRoute path="/your-work" element={<LocationEcho />} />
+                  <RouterRoute path="/projects/:key/issues" element={<LocationEcho />} />
+                </RouterRoutes>
+              </MemoryRouter>
+            </ShellPanelsProvider>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Your work');
       fireEvent.click(screen.getByTestId('topbar-new-issue-btn'));
       expect(createSpy).toHaveBeenCalledTimes(2);
       expect(screen.getByTestId('location-echo').textContent).toBe('/projects/KAN/issues?create=1');
-      uHome();
+      uYourWork();
 
-      // 3. On project docs route -> clicking + New Issue navigates to /projects/SEC/issues?create=1
+      // 3. On project docs route -> clicking + New Work Item navigates to /projects/SEC/issues?create=1
       const { unmount: uDocs } = render(
         <QueryClientProvider client={queryClient}>
           <ThemeProvider>
@@ -1130,13 +1160,13 @@ describe('Topbar', () => {
       expect(screen.getByTestId('location-echo').textContent).toBe('/projects/SEC/issues?create=1');
       uDocs();
 
-      // 4. Without any valid target project on / -> dispatches event safely without navigating
+      // 4. Without any valid target project on /your-work -> dispatches event safely without navigating
       const { unmount: uNoProj } = render(
         <QueryClientProvider client={queryClient}>
           <ThemeProvider>
             <ShellPanelsProvider>
-              <MemoryRouter initialEntries={['/']}>
-                <Topbar currentSection="Workspace Home" />
+              <MemoryRouter initialEntries={['/your-work']}>
+                <Topbar currentSection="Your work" />
                 <LocationEcho />
               </MemoryRouter>
             </ShellPanelsProvider>
@@ -1145,7 +1175,7 @@ describe('Topbar', () => {
       );
       fireEvent.click(screen.getByTestId('topbar-new-issue-btn'));
       expect(createSpy).toHaveBeenCalledTimes(4);
-      expect(screen.getByTestId('location-echo').textContent).toBe('/');
+      expect(screen.getByTestId('location-echo').textContent).toBe('/your-work');
       uNoProj();
       window.removeEventListener('kb:create-issue', createSpy);
 
@@ -1269,6 +1299,41 @@ describe('Topbar', () => {
 
       fireEvent.click(screen.getByTestId('topbar-avatar-button'));
       expect(screen.getByRole('menu', { name: 'User settings' })).toBeDefined();
+    });
+
+    it('KAN-938: compacts avatar menu with 3-col segmented theme, 2-col server studios, and pinned footer outside scroll body', () => {
+      const topbarCss = fs.readFileSync(path.resolve(import.meta.dirname, 'Topbar.css'), 'utf8');
+      expect(topbarCss).toMatch(/\.kb-avatar-menu\s*\{[^}]*display:\s*flex;/);
+      expect(topbarCss).toMatch(/\.kb-avatar-menu\s*\{[^}]*flex-direction:\s*column;/);
+      expect(topbarCss).toMatch(/\.kb-avatar-menu-body\s*\{[^}]*overflow-y:\s*auto;/);
+      expect(topbarCss).toMatch(/\.kb-avatar-menu-footer\s*\{[^}]*flex-shrink:\s*0;/);
+      expect(topbarCss).toMatch(/\.kb-theme-radiogroup\s*\{[^}]*grid-template-columns:\s*repeat\(3,/);
+      expect(topbarCss).toMatch(/\.kb-avatar-menu-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,/);
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <ShellPanelsProvider>
+              <MemoryRouter initialEntries={['/projects/KAN/board']}>
+                <Topbar
+                  projectKey="KAN"
+                  projectName="kanban"
+                  user={{ display_name: 'Admin User', is_server_admin: true, is_workspace_admin: true }}
+                />
+              </MemoryRouter>
+            </ShellPanelsProvider>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      fireEvent.click(screen.getByTestId('topbar-avatar-button'));
+      const body = screen.getByTestId('topbar-avatar-menu-body');
+      const footer = screen.getByTestId('topbar-avatar-menu-footer');
+      const logoutBtn = screen.getByTestId('logout-button');
+
+      expect(body.contains(logoutBtn)).toBe(false);
+      expect(footer.contains(logoutBtn)).toBe(true);
+      expect(screen.getAllByRole('menuitemradio').length).toBe(3);
     });
   });
 });

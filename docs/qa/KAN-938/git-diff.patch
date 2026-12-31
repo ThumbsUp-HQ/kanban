@@ -1,0 +1,457 @@
+diff --git a/kanban/web/src/app/AppShell.test.tsx b/kanban/web/src/app/AppShell.test.tsx
+index 8b23a1df9..d505ae099 100644
+--- a/kanban/web/src/app/AppShell.test.tsx
++++ b/kanban/web/src/app/AppShell.test.tsx
+@@ -569,7 +569,7 @@ describe('AppShell', () => {
+     expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Workspace Home');
+     expect(screen.queryByTestId('breadcrumb-project-link')).toBeNull();
+     expect(screen.queryByTestId('sidebar-project-bar')).toBeNull();
+-    expect(screen.getByTestId('topbar-new-issue-btn')).toBeDefined();
++    expect(screen.queryByTestId('topbar-new-issue-btn')).toBeNull();
+   });
+ 
+   it('KAN-573: hides topbar-new-issue-btn when ProjectRouteContext or listed project restricts capabilities to VIEW', async () => {
+diff --git a/kanban/web/src/app/Sidebar.test.tsx b/kanban/web/src/app/Sidebar.test.tsx
+index 3b1cfa14a..9b651fcf0 100644
+--- a/kanban/web/src/app/Sidebar.test.tsx
++++ b/kanban/web/src/app/Sidebar.test.tsx
+@@ -45,9 +45,15 @@ describe('Sidebar', () => {
+     expect(screen.queryByTestId('sidebar-action-bar')).toBeNull();
+     expect(screen.queryByTestId('sidebar-workspace-settings-gear')).toBeNull();
+ 
+-    // Section headings
+-    expect(screen.getByText('Workspace')).toBeDefined();
+-    expect(screen.getByText('Projects')).toBeDefined();
++    // Section headings (KAN-938: WORKSPACE always above PROJECTS even with activeProject)
++    const workspaceHeading = screen.getByText('Workspace');
++    const projectsHeading = screen.getByText('Projects');
++    expect(workspaceHeading).toBeDefined();
++    expect(projectsHeading).toBeDefined();
++    expect(
++      workspaceHeading.compareDocumentPosition(projectsHeading) &
++        Node.DOCUMENT_POSITION_FOLLOWING,
++    ).toBeTruthy();
+ 
+     // Workspace items
+     expect(screen.getByRole('link', { name: /Home/ })).toBeDefined();
+diff --git a/kanban/web/src/app/Sidebar.tsx b/kanban/web/src/app/Sidebar.tsx
+index 93b0e28e7..64cc1e687 100644
+--- a/kanban/web/src/app/Sidebar.tsx
++++ b/kanban/web/src/app/Sidebar.tsx
+@@ -1990,19 +1990,10 @@ export function Sidebar({
+           </div>
+         )}
+ 
+-        {/* Row 3: Isolated Scrollable Navigation Region */}
++        {/* Row 3: Isolated Scrollable Navigation Region (WORKSPACE always above PROJECTS) */}
+         <div className="kb-sidebar-scroll-region" data-testid="sidebar-scroll-region">
+-          {activeProject ? (
+-            <>
+-              {projectsSection}
+-              {workspaceSection}
+-            </>
+-          ) : (
+-            <>
+-              {workspaceSection}
+-              {projectsSection}
+-            </>
+-          )}
++          {workspaceSection}
++          {projectsSection}
+         </div>
+ 
+         {/* Pinned Bottom Footer (admin-only workspace settings shortcut) */}
+diff --git a/kanban/web/src/app/Topbar.css b/kanban/web/src/app/Topbar.css
+index 175b5f18e..165a462fc 100644
+--- a/kanban/web/src/app/Topbar.css
++++ b/kanban/web/src/app/Topbar.css
+@@ -318,18 +318,36 @@
+   position: absolute;
+   top: calc(100% + 8px);
+   right: 0;
++  display: flex;
++  flex-direction: column;
+   background: var(--surface-overlay);
+   border: 1px solid var(--border-overlay);
+   border-radius: var(--radius-md, 6px);
+   box-shadow: var(--shadow-overlay);
+-  min-width: 220px;
++  width: min(352px, calc(100vw - 16px));
++  min-width: 280px;
+   max-height: calc(100dvh - var(--topbar-h, 52px) - 16px);
+-  overflow-y: auto;
+-  -webkit-overflow-scrolling: touch;
++  overflow: hidden;
+   padding: var(--space-2, 8px);
++  box-sizing: border-box;
+   z-index: 150;
+ }
+ 
++.kb-avatar-menu-body {
++  flex: 1 1 auto;
++  min-height: 0;
++  overflow-y: auto;
++  -webkit-overflow-scrolling: touch;
++}
++
++.kb-avatar-menu-footer {
++  flex-shrink: 0;
++  border-top: 1px solid var(--border-subtle, #333842);
++  margin-top: 6px;
++  padding-top: 6px;
++  background: var(--surface-overlay);
++}
++
+ .kb-avatar-user-card {
+   display: flex;
+   align-items: center;
+@@ -407,6 +425,33 @@
+   gap: 2px;
+ }
+ 
++.kb-avatar-menu-grid {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 4px;
++}
++
++.kb-avatar-menu-grid .kb-avatar-menu-link {
++  min-height: 32px;
++  padding: 5px 7px;
++  font-size: 12px;
++  line-height: 1.25;
++  border: 1px solid var(--border-subtle, #333842);
++  border-radius: var(--radius-sm, 4px);
++}
++
++.kb-avatar-menu-grid .kb-avatar-menu-link > span {
++  display: flex;
++  align-items: center;
++  min-width: 0;
++  overflow: hidden;
++}
++
++.kb-avatar-menu-grid .kb-avatar-menu-icon {
++  margin-right: 5px;
++  flex-shrink: 0;
++}
++
+ .kb-avatar-menu-link {
+   text-decoration: none;
+ }
+@@ -433,9 +478,13 @@
+ }
+ 
+ .kb-theme-radiogroup {
+-  display: flex;
+-  flex-direction: column;
+-  gap: 2px;
++  display: grid;
++  grid-template-columns: repeat(3, minmax(0, 1fr));
++  gap: 4px;
++  padding: 3px;
++  border-radius: var(--radius-sm, 6px);
++  background: var(--bg-secondary, #23272f);
++  border: 1px solid var(--border-subtle, #333842);
+ }
+ 
+ .kb-theme-radio {
+@@ -453,6 +502,32 @@
+   text-align: left;
+ }
+ 
++.kb-theme-segment {
++  justify-content: center;
++  gap: 4px;
++  padding: 5px 6px;
++  font-size: 12px;
++  font-weight: 500;
++  text-align: center;
++  white-space: nowrap;
++}
++
++.kb-theme-segment[aria-checked="true"] {
++  background: var(--surface-overlay, #1e2025);
++  color: var(--fg-primary, #f8fafc);
++  font-weight: 600;
++  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
++}
++
++.kb-theme-segment-icon {
++  font-size: 12px;
++  line-height: 1;
++}
++
++.kb-theme-segment-label {
++  line-height: 1;
++}
++
+ .kb-theme-radio[aria-checked="true"],
+ .kb-theme-radio:hover {
+   background: var(--bg-hover, #2c313a);
+diff --git a/kanban/web/src/app/Topbar.test.tsx b/kanban/web/src/app/Topbar.test.tsx
+index 8fc2e6bc2..ee7772e90 100644
+--- a/kanban/web/src/app/Topbar.test.tsx
++++ b/kanban/web/src/app/Topbar.test.tsx
+@@ -55,8 +55,11 @@ describe('Topbar', () => {
+     expect(screen.queryByText('Work Items')).toBeNull();
+     expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
+ 
+-    // Topbar + New Issue button
+-    expect(screen.getByTestId('topbar-new-issue-btn')).toBeDefined();
++    // Topbar + New Work Item button
++    const newItemBtn = screen.getByTestId('topbar-new-issue-btn');
++    expect(newItemBtn).toBeDefined();
++    expect(newItemBtn.textContent).toContain('New Work Item');
++    expect(newItemBtn.getAttribute('aria-label')).toBe('New Work Item');
+ 
+     // Search trigger
+     const modLabel = getModKeyLabel();
+@@ -1079,7 +1082,7 @@ describe('Topbar', () => {
+       expect(screen.getByTestId('location-echo').textContent).toBe('/projects/KAN/issues?layout=board');
+       uIssues();
+ 
+-      // 2. On Workspace Home / -> clicking + New Issue navigates to first valid project /projects/KAN/issues?create=1
++      // 2. On Workspace Home / -> duplicate + New Work Item is hidden because Home already renders it
+       const { unmount: uHome } = render(
+         <QueryClientProvider client={queryClient}>
+           <ThemeProvider>
+@@ -1103,12 +1106,39 @@ describe('Topbar', () => {
+       );
+ 
+       expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Workspace Home');
++      expect(screen.queryByTestId('topbar-new-issue-btn')).toBeNull();
++      uHome();
++
++      // 2b. On non-home route (/your-work) -> clicking + New Work Item navigates to first valid project /projects/KAN/issues?create=1
++      const { unmount: uYourWork } = render(
++        <QueryClientProvider client={queryClient}>
++          <ThemeProvider>
++            <ShellPanelsProvider>
++              <MemoryRouter initialEntries={['/your-work']}>
++                <Topbar
++                  currentSection="Your work"
++                  projects={[
++                    { identifier: 'invalid-key', name: 'Bad' },
++                    { identifier: 'KAN', name: 'Kanban Platform' },
++                  ]}
++                />
++                <RouterRoutes>
++                  <RouterRoute path="/your-work" element={<LocationEcho />} />
++                  <RouterRoute path="/projects/:key/issues" element={<LocationEcho />} />
++                </RouterRoutes>
++              </MemoryRouter>
++            </ShellPanelsProvider>
++          </ThemeProvider>
++        </QueryClientProvider>,
++      );
++
++      expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('Your work');
+       fireEvent.click(screen.getByTestId('topbar-new-issue-btn'));
+       expect(createSpy).toHaveBeenCalledTimes(2);
+       expect(screen.getByTestId('location-echo').textContent).toBe('/projects/KAN/issues?create=1');
+-      uHome();
++      uYourWork();
+ 
+-      // 3. On project docs route -> clicking + New Issue navigates to /projects/SEC/issues?create=1
++      // 3. On project docs route -> clicking + New Work Item navigates to /projects/SEC/issues?create=1
+       const { unmount: uDocs } = render(
+         <QueryClientProvider client={queryClient}>
+           <ThemeProvider>
+@@ -1130,13 +1160,13 @@ describe('Topbar', () => {
+       expect(screen.getByTestId('location-echo').textContent).toBe('/projects/SEC/issues?create=1');
+       uDocs();
+ 
+-      // 4. Without any valid target project on / -> dispatches event safely without navigating
++      // 4. Without any valid target project on /your-work -> dispatches event safely without navigating
+       const { unmount: uNoProj } = render(
+         <QueryClientProvider client={queryClient}>
+           <ThemeProvider>
+             <ShellPanelsProvider>
+-              <MemoryRouter initialEntries={['/']}>
+-                <Topbar currentSection="Workspace Home" />
++              <MemoryRouter initialEntries={['/your-work']}>
++                <Topbar currentSection="Your work" />
+                 <LocationEcho />
+               </MemoryRouter>
+             </ShellPanelsProvider>
+@@ -1145,7 +1175,7 @@ describe('Topbar', () => {
+       );
+       fireEvent.click(screen.getByTestId('topbar-new-issue-btn'));
+       expect(createSpy).toHaveBeenCalledTimes(4);
+-      expect(screen.getByTestId('location-echo').textContent).toBe('/');
++      expect(screen.getByTestId('location-echo').textContent).toBe('/your-work');
+       uNoProj();
+       window.removeEventListener('kb:create-issue', createSpy);
+ 
+@@ -1270,5 +1300,40 @@ describe('Topbar', () => {
+       fireEvent.click(screen.getByTestId('topbar-avatar-button'));
+       expect(screen.getByRole('menu', { name: 'User settings' })).toBeDefined();
+     });
++
++    it('KAN-938: compacts avatar menu with 3-col segmented theme, 2-col server studios, and pinned footer outside scroll body', () => {
++      const topbarCss = fs.readFileSync(path.resolve(import.meta.dirname, 'Topbar.css'), 'utf8');
++      expect(topbarCss).toMatch(/\.kb-avatar-menu\s*\{[^}]*display:\s*flex;/);
++      expect(topbarCss).toMatch(/\.kb-avatar-menu\s*\{[^}]*flex-direction:\s*column;/);
++      expect(topbarCss).toMatch(/\.kb-avatar-menu-body\s*\{[^}]*overflow-y:\s*auto;/);
++      expect(topbarCss).toMatch(/\.kb-avatar-menu-footer\s*\{[^}]*flex-shrink:\s*0;/);
++      expect(topbarCss).toMatch(/\.kb-theme-radiogroup\s*\{[^}]*grid-template-columns:\s*repeat\(3,/);
++      expect(topbarCss).toMatch(/\.kb-avatar-menu-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,/);
++
++      render(
++        <QueryClientProvider client={queryClient}>
++          <ThemeProvider>
++            <ShellPanelsProvider>
++              <MemoryRouter initialEntries={['/projects/KAN/board']}>
++                <Topbar
++                  projectKey="KAN"
++                  projectName="kanban"
++                  user={{ display_name: 'Admin User', is_server_admin: true, is_workspace_admin: true }}
++                />
++              </MemoryRouter>
++            </ShellPanelsProvider>
++          </ThemeProvider>
++        </QueryClientProvider>,
++      );
++
++      fireEvent.click(screen.getByTestId('topbar-avatar-button'));
++      const body = screen.getByTestId('topbar-avatar-menu-body');
++      const footer = screen.getByTestId('topbar-avatar-menu-footer');
++      const logoutBtn = screen.getByTestId('logout-button');
++
++      expect(body.contains(logoutBtn)).toBe(false);
++      expect(footer.contains(logoutBtn)).toBe(true);
++      expect(screen.getAllByRole('menuitemradio').length).toBe(3);
++    });
+   });
+ });
+diff --git a/kanban/web/src/app/Topbar.tsx b/kanban/web/src/app/Topbar.tsx
+index cc172c1dc..e1a5a61f4 100644
+--- a/kanban/web/src/app/Topbar.tsx
++++ b/kanban/web/src/app/Topbar.tsx
+@@ -150,6 +150,7 @@ export function Topbar({
+   const queryClient = useQueryClient();
+   const projectCtx = useProjectRouteContext();
+   const locationPathname = loc.pathname;
++  const isHomeRoute = locationPathname === '/' || locationPathname === '';
+ 
+   const isLayoutAliasRoute =
+     /^(?:\/projects|\/w\/[^/]+\/p)\/[^/]+\/(?:board|table|calendar|timeline)\/?$/.test(
+@@ -374,19 +375,19 @@ export function Topbar({
+         </div>
+       )}
+ 
+-      {/* Primary Action: + New Issue */}
+-      {canCreateIssue && (
++      {/* Primary Action: + New Work Item (hidden on / where Home already renders it) */}
++      {canCreateIssue && !isHomeRoute && (
+         <button
+           type="button"
+           className="kb-topbar-new-issue-btn"
+           data-testid="topbar-new-issue-btn"
+-          aria-label="New Issue"
++          aria-label="New Work Item"
+           onClick={handleTopbarCreateIssue}
+         >
+           <span className="kb-topbar-new-issue-plus" aria-hidden="true">
+             +
+           </span>
+-          <span className="kb-topbar-new-issue-label">New Issue</span>
++          <span className="kb-topbar-new-issue-label">New Work Item</span>
+         </button>
+       )}
+ 
+@@ -467,6 +468,7 @@ export function Topbar({
+               aria-label="User settings"
+               onKeyDown={handleMenuKeyDown}
+             >
++              <div className="kb-avatar-menu-body" data-testid="topbar-avatar-menu-body">
+               {user && (
+                 <>
+                   <div className="kb-avatar-user-card" data-testid="topbar-user-profile">
+@@ -498,7 +500,7 @@ export function Topbar({
+               )}
+               <div className="kb-theme-menu-title">Theme</div>
+               <div
+-                className="kb-theme-radiogroup"
++                className="kb-theme-radiogroup kb-theme-segmented"
+                 role="group"
+                 aria-label="Theme preference"
+               >
+@@ -510,20 +512,17 @@ export function Topbar({
+                       type="button"
+                       role="menuitemradio"
+                       aria-checked={isChecked}
+-                      className="kb-theme-radio"
++                      className="kb-theme-radio kb-theme-segment"
+                       onClick={() => {
+                         themeContext.setTheme(opt.id);
+                         setAvatarMenuOpen(false);
+                         avatarButtonRef.current?.focus();
+                       }}
+                     >
+-                      <span>
+-                        <span aria-hidden="true" className="kb-avatar-menu-icon">
+-                          {opt.icon}
+-                        </span>
+-                        {opt.label}
++                      <span aria-hidden="true" className="kb-theme-segment-icon">
++                        {opt.icon}
+                       </span>
+-                      {isChecked && <span aria-hidden="true">✓</span>}
++                      <span className="kb-theme-segment-label">{opt.label}</span>
+                     </button>
+                   );
+                 })}
+@@ -658,7 +657,7 @@ export function Topbar({
+                 <>
+                   <div className="kb-menu-divider" />
+                   <div className="kb-theme-menu-title">Server Studios</div>
+-                  <div className="kb-avatar-menu-list">
++                  <div className="kb-avatar-menu-list kb-avatar-menu-grid">
+                     <Link
+                       to="/admin/auth"
+                       role="menuitem"
+@@ -803,24 +802,26 @@ export function Topbar({
+                 </Link>
+               </div>
+ 
+-              <div className="kb-menu-divider" />
++              </div>
+ 
+-              <button
+-                type="button"
+-                role="menuitem"
+-                data-testid="logout-button"
+-                className="kb-theme-radio kb-avatar-logout kb-menu-item"
+-                onClick={() => {
+-                  void handleLogout();
+-                }}
+-              >
+-                <span>
+-                  <span aria-hidden="true" className="kb-avatar-menu-icon">
+-                    🚪
++              <div className="kb-avatar-menu-footer" data-testid="topbar-avatar-menu-footer">
++                <button
++                  type="button"
++                  role="menuitem"
++                  data-testid="logout-button"
++                  className="kb-theme-radio kb-avatar-logout kb-menu-item"
++                  onClick={() => {
++                    void handleLogout();
++                  }}
++                >
++                  <span>
++                    <span aria-hidden="true" className="kb-avatar-menu-icon">
++                      🚪
++                    </span>
++                    Log out
+                   </span>
+-                  Log out
+-                </span>
+-              </button>
++                </button>
++              </div>
+             </div>
+           )}
+         </div>
