@@ -22,6 +22,7 @@ import hmac
 import ipaddress
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Self
 
 import httpx
@@ -32,7 +33,8 @@ from database.models.webhooks import WebhookDelivery, WebhookSubscription
 from database.models.workspace_settings import WorkspaceSettings
 from database.outbox.broker import OutboxEnvelope
 from database.session import RLSContext
-from kanban.security.envelope import StaticKekProvider, seal_bound
+from kanban.api.v1.kek_deps import get_kek_provider
+from kanban.security.envelope import KekProvider, seal_bound
 from kanban.security.ssrf import SSRFBlockedError
 from kanban.webhooks.outbound_dispatcher import (
     MAX_RESPONSE_BYTES,
@@ -49,10 +51,6 @@ if TYPE_CHECKING:
     from kanban.tests.api.conftest import ApiEnv, SeededUser
 
 pytestmark = pytest.mark.committed_db
-
-
-def _make_kek() -> StaticKekProvider:
-    return StaticKekProvider({"kek-v1": b"k" * 32}, current="kek-v1")
 
 
 async def _enroll_totp(session: AsyncSession, p_id: uuid.UUID) -> None:
@@ -73,7 +71,7 @@ def _seal_sub_secret(
     sub_id: uuid.UUID,
     workspace_id: uuid.UUID,
     plaintext: bytes,
-    kek: StaticKekProvider,
+    kek: KekProvider,
 ) -> tuple[bytes, str]:
     aad = f"kanban/webhook-sub/v1|{sub_id}|{workspace_id}".encode()
     sealed = seal_bound(plaintext, aad, kek)
@@ -112,7 +110,7 @@ async def test_pinned_ip_delivery_preserves_host_sni_and_timestamp_hmac(
     project_id = await make_project("W8", created_by=admin)
     app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
     engine = app.state.session_factory.engine
-    kek = _make_kek()
+    kek = get_kek_provider(SimpleNamespace(app=app))  # type: ignore[arg-type]
 
     sub_id = uuid.uuid4()
     secret_bytes = b"sec008-signing-secret"
@@ -254,7 +252,7 @@ async def test_corrupted_or_missing_secret_fails_closed_without_sending_http(
     admin = await make_user("wh008_unseal", workspace_role="WORKSPACE_ADMIN")
     app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
     engine = app.state.session_factory.engine
-    kek = _make_kek()
+    kek = get_kek_provider(SimpleNamespace(app=app))  # type: ignore[arg-type]
 
     sub = WebhookSubscription(
         id=uuid.uuid4(),
@@ -336,7 +334,7 @@ async def test_db_transaction_closed_before_http_io_and_live_air_gap_drift_block
     admin = await make_user("wh008_tx", workspace_role="WORKSPACE_ADMIN")
     app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
     engine = app.state.session_factory.engine
-    kek = _make_kek()
+    kek = get_kek_provider(SimpleNamespace(app=app))  # type: ignore[arg-type]
 
     sub = WebhookSubscription(
         id=uuid.uuid4(),
