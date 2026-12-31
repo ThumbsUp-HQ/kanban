@@ -66,6 +66,15 @@ class ProjectCreate(BaseModel):
         le=3_600_000,
         description="Default workflow transition gate timeout in milliseconds (1000..3600000)",
     )
+    default_max_rework_attempts: int = Field(
+        default=3,
+        ge=0,
+        le=20,
+        description=(
+            "Default maximum rework attempts before locking agent transitions "
+            "(0 = disabled, 1..20 = limit)"
+        ),
+    )
     icon_type: Literal["letters", "emoji"] | None = Field(
         default=None,
         description="Optional icon mode ('letters' or 'emoji')",
@@ -113,6 +122,15 @@ class ProjectPatch(BaseModel):
         le=3_600_000,
         description=(
             "Updated default workflow gate timeout in milliseconds (1000..3600000, or null)"
+        ),
+    )
+    default_max_rework_attempts: int | None = Field(
+        default=None,
+        ge=0,
+        le=20,
+        description=(
+            "Updated default maximum rework attempts before locking agent transitions "
+            "(0 = disabled, 1..20 = limit)"
         ),
     )
     icon_type: Literal["letters", "emoji"] | None = Field(
@@ -179,6 +197,12 @@ class ProjectResponse(BaseModel):
     default_gate_timeout_ms: int | None = Field(
         default=None,
         description="Configured default workflow gate timeout in milliseconds",
+    )
+    default_max_rework_attempts: int = Field(
+        default=3,
+        ge=0,
+        le=20,
+        description="Configured default rework circuit breaker threshold (0 = disabled)",
     )
     access_manifest: AccessManifest = Field(
         description="Anti-enumeration access manifest metadata (S3.4)"

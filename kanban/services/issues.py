@@ -137,6 +137,10 @@ from kanban.services.issue_provenance import build_issue_provenance
 from kanban.services.principals import format_principal_handle
 from kanban.services.projects import get_project_or_404
 from kanban.workflows.engine import TransitionEngine
+from kanban.workflows.gate_types import (
+    compute_rework_remaining_attempts,
+    resolve_effective_max_rework_attempts,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -657,6 +661,18 @@ def compute_issue_etag(
         if issue_resp.latest_gate_verdict
         else ""
     )
+    rework_tripped_repr = (
+        issue_resp.rework_tripped_at.isoformat() if issue_resp.rework_tripped_at else ""
+    )
+    rework_rem_repr = (
+        ""
+        if issue_resp.rework_remaining_attempts is None
+        else str(issue_resp.rework_remaining_attempts)
+    )
+    rework_repr = (
+        f"{issue_resp.rework_rejection_streak}:{rework_tripped_repr}:"
+        f"{issue_resp.rework_max_attempts}:{rework_rem_repr}"
+    )
     custom_fields_repr = (
         json.dumps(issue_resp.custom_fields, sort_keys=True, separators=(",", ":"))
         if issue_resp.custom_fields
@@ -680,6 +696,7 @@ def compute_issue_etag(
         updated_at_str,
         pending_gate_repr,
         latest_verdict_repr,
+        rework_repr,
         custom_fields_repr,
     ]
     raw = "|".join(parts)
@@ -791,6 +808,18 @@ async def serialize_issue(
         ]
     )
 
+    rework_streak = int(issue.rework_rejection_streak or 0)
+    rework_tripped_at = issue.rework_tripped_at
+    rework_max_attempts = resolve_effective_max_rework_attempts(
+        hook_max=None,
+        project_default=getattr(project, "default_max_rework_attempts", None),
+    )
+    rework_remaining_attempts = compute_rework_remaining_attempts(
+        rework_streak,
+        rework_max_attempts,
+        is_tripped=rework_tripped_at is not None,
+    )
+
     res = IssueResponse(
         id=issue.id,
         object_id=issue.id,
@@ -830,6 +859,10 @@ async def serialize_issue(
         archive_eligibility=archive_eligibility,
         pending_gate=pending_gate,
         latest_gate_verdict=latest_gate_verdict,
+        rework_rejection_streak=rework_streak,
+        rework_tripped_at=rework_tripped_at,
+        rework_max_attempts=rework_max_attempts,
+        rework_remaining_attempts=rework_remaining_attempts,
         custom_fields=custom_fields_map,
     )
     res.etag = compute_issue_etag(res, obj.updated_at if obj is not None else None)
@@ -1514,6 +1547,18 @@ async def serialize_issues_batch(
             manifest = await _batch_build_access_manifest(session, caller, issue.id, caps, ctx)
             caps_list = capabilities_to_names(caps)
 
+        rework_streak = int(issue.rework_rejection_streak or 0)
+        rework_tripped_at = issue.rework_tripped_at
+        rework_max_attempts = resolve_effective_max_rework_attempts(
+            hook_max=None,
+            project_default=getattr(project, "default_max_rework_attempts", None),
+        )
+        rework_remaining_attempts = compute_rework_remaining_attempts(
+            rework_streak,
+            rework_max_attempts,
+            is_tripped=rework_tripped_at is not None,
+        )
+
         res = IssueResponse(
             id=issue.id,
             object_id=issue.id,
@@ -1555,6 +1600,10 @@ async def serialize_issues_batch(
             archive_eligibility=archive_eligibility,
             pending_gate=pending_gate,
             latest_gate_verdict=latest_gate_verdict,
+            rework_rejection_streak=rework_streak,
+            rework_tripped_at=rework_tripped_at,
+            rework_max_attempts=rework_max_attempts,
+            rework_remaining_attempts=rework_remaining_attempts,
             custom_fields=(
                 None if lod == "summary" else ctx.custom_fields_by_issue.get(issue.id, {})
             ),

@@ -48,7 +48,10 @@ from kanban.workflows.gate_types import (
     GateDecision,
     GateEventType,
     LinkSpec,
+    compute_rework_remaining_attempts,
+    format_rework_countdown_warning,
     resolve_effective_gate_timeout_ms,
+    resolve_effective_max_rework_attempts,
 )
 from kanban.workflows.manifest import compute_hook_manifest_sha256
 from kanban.workflows.mutations import apply_field_updates, validate_field_updates
@@ -195,6 +198,7 @@ def format_veto_comment(  # noqa: PLR0913
     reason_markdown: str,
     *,
     grade: str | None = None,
+    rework_warning: str | None = None,
 ) -> str:
     """Format normalized, scrubbed veto comment capped at 16,384 bytes."""
     header = (
@@ -206,6 +210,8 @@ def format_veto_comment(  # noqa: PLR0913
     capped = scrubbed[:MAX_VETO_COMMENT_BYTES]
     if grade:
         capped = f"Grade: {grade}\n\n{capped}"
+    if rework_warning:
+        capped = f"{capped}\n\n> Warning: {rework_warning}"
     return f"{header}\n\n{capped}"
 
 
@@ -1080,10 +1086,40 @@ class GateCoordinator:
 
         # 4. Handle REJECT verdict
         if decision.decision == "reject":
-            max_rework = getattr(hook, "max_rework_attempts", 3) or 3
-            issue.rework_rejection_streak = (issue.rework_rejection_streak or 0) + 1
-            if issue.rework_rejection_streak >= max_rework:
-                issue.rework_tripped_at = now
+            project_default_rework = (
+                getattr(project, "default_max_rework_attempts", None)
+                if project is not None
+                else None
+            )
+            max_rework = resolve_effective_max_rework_attempts(
+                hook_max=getattr(hook, "max_rework_attempts", None),
+                project_default=project_default_rework,
+            )
+            if max_rework > 0:
+                issue.rework_rejection_streak = (issue.rework_rejection_streak or 0) + 1
+                if issue.rework_rejection_streak >= max_rework:
+                    issue.rework_tripped_at = now
+                is_tripped = issue.rework_tripped_at is not None
+                rework_warning = format_rework_countdown_warning(
+                    issue.rework_rejection_streak,
+                    max_rework,
+                    is_tripped=is_tripped,
+                )
+            else:
+                is_tripped = False
+                rework_warning = None
+
+            rework_streak = int(issue.rework_rejection_streak or 0)
+            rework_remaining = compute_rework_remaining_attempts(
+                rework_streak,
+                max_rework,
+                is_tripped=is_tripped,
+            )
+            rework_tripped_iso = (
+                issue.rework_tripped_at.isoformat()
+                if issue.rework_tripped_at is not None
+                else None
+            )
 
             duration_us = int(decision.latency_ms * 1000)
             reason_preview = format_reason_preview(decision.reason_markdown)
@@ -1097,6 +1133,11 @@ class GateCoordinator:
                 "verdict_sha256": verdict_hex,
                 "cited_files": list(decision.cited_files),
                 "grade": decision.grade,
+                "rework_rejection_streak": rework_streak,
+                "rework_max_attempts": max_rework,
+                "rework_remaining_attempts": rework_remaining,
+                "rework_tripped_at": rework_tripped_iso,
+                "rework_warning": rework_warning,
             }
 
             execution.status = "rejected"
@@ -1108,6 +1149,11 @@ class GateCoordinator:
                 "latency_ms": decision.latency_ms,
                 "cited_files": list(decision.cited_files),
                 "grade": decision.grade,
+                "rework_rejection_streak": rework_streak,
+                "rework_max_attempts": max_rework,
+                "rework_remaining_attempts": rework_remaining,
+                "rework_tripped_at": rework_tripped_iso,
+                "rework_warning": rework_warning,
             }
             execution.completed_at = now
 
@@ -1126,6 +1172,7 @@ class GateCoordinator:
                     to_name,
                     decision.reason_markdown,
                     grade=decision.grade,
+                    rework_warning=rework_warning,
                 )
                 veto_body = (
                     f"{veto_body}\n\n"
@@ -1171,6 +1218,11 @@ class GateCoordinator:
                         "tool_call_count": tool_call_count,
                         "has_transcript": has_transcript,
                         "transcript_url": build_transcript_api_url(issue.id, execution.id),
+                        "rework_rejection_streak": rework_streak,
+                        "rework_max_attempts": max_rework,
+                        "rework_remaining_attempts": rework_remaining,
+                        "rework_tripped_at": rework_tripped_iso,
+                        "rework_warning": rework_warning,
                     },
                 )
 
@@ -1206,6 +1258,11 @@ class GateCoordinator:
                     "latency_ms": decision.latency_ms,
                     "verdict_sha256": verdict_hex,
                     "reason_preview": reason_preview,
+                    "rework_rejection_streak": rework_streak,
+                    "rework_max_attempts": max_rework,
+                    "rework_remaining_attempts": rework_remaining,
+                    "rework_tripped_at": rework_tripped_iso,
+                    "rework_warning": rework_warning,
                 },
             )
 
@@ -2249,7 +2306,7 @@ def _gate_result_from_row(
             "execution_id": str(execution_id),
         }
     if status in ("approved", "rejected"):
-        return {
+        out: dict[str, Any] = {
             "grade": grade,
             "passed": status == "approved",
             "status": status,
@@ -2258,6 +2315,16 @@ def _gate_result_from_row(
             "findings": list(findings),
             "execution_id": str(execution_id),
         }
+        for rw_key in (
+            "rework_rejection_streak",
+            "rework_max_attempts",
+            "rework_remaining_attempts",
+            "rework_tripped_at",
+            "rework_warning",
+        ):
+            if rw_key in verdict and verdict[rw_key] is not None:
+                out[rw_key] = verdict[rw_key]
+        return out
     return {
         "grade": grade,
         "passed": False,

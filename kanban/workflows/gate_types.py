@@ -13,6 +13,8 @@ if TYPE_CHECKING:
 
 MAX_GATE_TIMEOUT_MS: Final[int] = 3_600_000
 DEFAULT_RC_DONE_GATE_TIMEOUT_MS: Final[int] = 1_800_000
+MAX_REWORK_ATTEMPTS: Final[int] = 20
+DEFAULT_MAX_REWORK_ATTEMPTS: Final[int] = 3
 
 
 class GateEventType(StrEnum):
@@ -78,6 +80,66 @@ def resolve_effective_gate_timeout_ms(
     else:
         selected = 60000
     return max(1000, min(MAX_GATE_TIMEOUT_MS, int(selected)))
+
+
+def resolve_effective_max_rework_attempts(
+    hook_max: int | None = None,
+    project_default: int | None = None,
+    fallback: int = DEFAULT_MAX_REWORK_ATTEMPTS,
+) -> int:
+    """Resolve effective rework breaker limit with explicit None checks (0 means disabled).
+
+    Precedence: hook_max -> project_default -> fallback (3), clamped to [0, 20].
+    """
+    selected: int
+    if isinstance(hook_max, int) and not isinstance(hook_max, bool):
+        selected = hook_max
+    elif isinstance(project_default, int) and not isinstance(project_default, bool):
+        selected = project_default
+    elif not isinstance(fallback, bool):
+        selected = fallback
+    else:
+        selected = DEFAULT_MAX_REWORK_ATTEMPTS
+    return max(0, min(MAX_REWORK_ATTEMPTS, int(selected)))
+
+
+def compute_rework_remaining_attempts(
+    streak: int,
+    max_attempts: int,
+    *,
+    is_tripped: bool = False,
+) -> int | None:
+    """Return remaining failed attempts before lockout, or None when breaker is disabled."""
+    if max_attempts <= 0:
+        return None
+    if is_tripped:
+        return 0
+    return max(0, max_attempts - max(0, streak))
+
+
+def format_rework_countdown_warning(
+    streak: int,
+    max_attempts: int,
+    *,
+    is_tripped: bool,
+) -> str | None:
+    """Format human-facing countdown warning when rework breaker is enabled."""
+    if max_attempts <= 0:
+        return None
+    if is_tripped:
+        return "This ticket is now locked and requires human intervention to clear"
+    remaining = max(0, max_attempts - streak)
+    if remaining == 0:
+        return "This ticket is now locked and requires human intervention to clear"
+    if remaining == 1:
+        return (
+            "This ticket will become locked, requiring human intervention, "
+            "in 1 more failed attempt"
+        )
+    return (
+        f"This ticket will become locked, requiring human intervention, "
+        f"in {remaining} more failed attempts"
+    )
 
 
 @dataclass(frozen=True)

@@ -338,6 +338,28 @@ class IssueResponse(BaseModel):
     latest_gate_verdict: LatestGateVerdictSummary | None = Field(
         default=None, description="Latest completed agent transition gate verdict, if any"
     )
+    rework_rejection_streak: int = Field(
+        default=0,
+        ge=0,
+        description="Consecutive gate/hook rejections accumulated since last reset",
+    )
+    rework_tripped_at: datetime | None = Field(
+        default=None,
+        description="Timestamp when rework circuit breaker locked agent transitions, if tripped",
+    )
+    rework_max_attempts: int = Field(
+        default=3,
+        ge=0,
+        le=20,
+        description="Effective rework circuit breaker threshold (0 = disabled, 1..20 = limit)",
+    )
+    rework_remaining_attempts: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Remaining failed attempts before lockout (null when disabled, 0 when locked)"
+        ),
+    )
     custom_fields: dict[str, Any] | None = Field(
         default=None,
         description=(

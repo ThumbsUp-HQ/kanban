@@ -75,7 +75,7 @@ class DefaultWorkflowHookCreateRequest(BaseModel):
         default=None, ge=1000, le=3_600_000, description="Optional timeout in ms (1000..3600000)"
     )
     max_rework_attempts: int = Field(
-        default=3, ge=1, le=20, description="Maximum rework attempts (1..20)"
+        default=3, ge=0, le=20, description="Maximum rework attempts (0 = disabled, 1..20)"
     )
 
     @field_validator("name")
@@ -128,7 +128,7 @@ class DefaultWorkflowHookUpdateRequest(BaseModel):
     allowed_mutable_fields: list[str] | None = Field(default=None)
     failure_policy: FailurePolicy | None = Field(default=None)
     timeout_ms: int | None = Field(default=None, ge=1000, le=3_600_000)
-    max_rework_attempts: int | None = Field(default=None, ge=1, le=20)
+    max_rework_attempts: int | None = Field(default=None, ge=0, le=20)
 
     @field_validator("name")
     @classmethod

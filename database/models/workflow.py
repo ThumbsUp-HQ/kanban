@@ -54,7 +54,7 @@ class WorkflowTransitionHook(Base):
             name="ck_workflow_transition_hooks_wasm_sha256",
         ),
         CheckConstraint(
-            "max_rework_attempts BETWEEN 1 AND 20",
+            "max_rework_attempts IS NULL OR max_rework_attempts BETWEEN 0 AND 20",
             name="ck_workflow_transition_hooks_max_rework",
         ),
         CheckConstraint(
@@ -104,9 +104,7 @@ class WorkflowTransitionHook(Base):
         Text, nullable=False, default="fail_closed", server_default=text("'fail_closed'")
     )
     manifest_sha256: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
-    max_rework_attempts: Mapped[int] = mapped_column(
-        SmallInteger, nullable=False, default=3, server_default=text("3")
-    )
+    max_rework_attempts: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     timeout_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     inherited_from_template_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("default_workflow_hooks.id", ondelete="SET NULL"), nullable=True
@@ -275,7 +273,7 @@ class DefaultWorkflowHook(Base):
             name="chk_default_workflow_hooks_wasm_len",
         ),
         CheckConstraint(
-            "max_rework_attempts BETWEEN 1 AND 20",
+            "max_rework_attempts BETWEEN 0 AND 20",
             name="chk_default_workflow_hooks_max_rework",
         ),
         Index(

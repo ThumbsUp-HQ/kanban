@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, Query, Request, status
+from fastapi import APIRouter, Body, Depends, Header, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -29,6 +29,7 @@ from kanban.issues.lease_service import (
 from kanban.issues.workflow_service import begin_work, complete_work, transition_ticket
 from kanban.security.permissions import Capability, require_capability
 from kanban.security.ratelimit import ISSUE_WORKFLOW_RATE_LIMIT, rate_limited
+from kanban.security.scrubber import scrub_text
 from kanban.services import issues as svc
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.workflows.async_gate import wait_for_gate_execution
@@ -161,6 +162,14 @@ class LeaseHeartbeatRequest(BaseModel):
 
     ttl_seconds: Annotated[int, Field(ge=60, le=7200)] = DEFAULT_LEASE_TTL_SECONDS
     fencing_token: int | None = None
+
+
+class ResetReworkBreakerRequest(BaseModel):
+    """Optional payload for resetting a tripped rework loop circuit breaker."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    note: Annotated[str | None, Field(default=None, max_length=500)] = None
 
 
 @router.post(
@@ -464,6 +473,7 @@ async def api_reset_rework_breaker(
     issue_key: str,
     caller: Caller,
     session: Session,
+    body: Annotated[ResetReworkBreakerRequest | None, Body()] = None,
 ) -> JSONResponse:
     """Reset tripped rework breaker for an issue. Requires human PROJECT_ADMIN authority."""
     async with timing_floor(floor_ms=25.0):
@@ -515,18 +525,28 @@ async def api_reset_rework_breaker(
         locked_issue.rework_tripped_at = None
         await session.flush()
 
+        clean_note: str | None = None
+        if body is not None and body.note is not None:
+            stripped = body.note.strip()
+            if stripped:
+                clean_note = scrub_text(stripped)[:500]
+
+        payload: dict[str, Any] = {
+            "action": "rework_breaker_reset",
+            "issue_key": issue_key,
+            "previous_rework_rejection_streak": previous_streak,
+            "previous_rework_tripped_at": previous_tripped_at,
+        }
+        if clean_note is not None:
+            payload["note"] = clean_note
+
         await record_activity(
             session=session,
             workspace_id=caller.workspace_id,
             object_id=locked_issue.id,
             actor_principal_id=caller.principal_id,
             event_type=ActivityEventType.ISSUE_FIELD_CHANGED,
-            payload={
-                "action": "rework_breaker_reset",
-                "issue_key": issue_key,
-                "previous_rework_rejection_streak": previous_streak,
-                "previous_rework_tripped_at": previous_tripped_at,
-            },
+            payload=payload,
         )
         await session.commit()
         return JSONResponse(
