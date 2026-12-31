@@ -345,6 +345,61 @@ describe('ProjectCyclesView and ProjectModulesView status and date error branche
     fireEvent.click(screen.getByTestId('delete-module-btn-m-1'));
   });
 
+  it('covers ProjectModulesView null status fallback, non-Error mutation rejections, and edit guards', async () => {
+    vi.spyOn(clientModule, 'apiFetch').mockImplementation((method: string, url: string) => {
+      if (method === 'GET' && url.includes('/modules')) {
+        return Promise.resolve({
+          items: [{ id: 'm-nostatus', name: 'Module Without Status' }],
+        } as never);
+      }
+      if (method === 'POST' && url.includes('/modules')) {
+        // Intentional non-Error rejection to cover fallback error message branch
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+        return Promise.reject('raw string create failure');
+      }
+      if (method === 'PATCH' && url.includes('/modules/')) {
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+        return Promise.reject('raw string update failure');
+      }
+      if (method === 'DELETE' && url.includes('/modules/')) {
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+        return Promise.reject('raw string delete failure');
+      }
+      return Promise.resolve({} as never);
+    });
+
+    wrapWithClient(
+      <ProjectModulesView capabilities={['ADMIN', 'EDIT', 'PROJECT_ADMIN']} />,
+      ['/projects/KAN/modules'],
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Module Without Status')).toBeDefined();
+    });
+    expect(screen.getByTestId('module-status-m-nostatus').className).toContain('kb-status-pill--planned');
+
+    // Non-Error create rejection fallback message
+    fireEvent.change(screen.getByTestId('new-module-name-input'), { target: { value: 'New Mod' } });
+    fireEvent.click(screen.getByTestId('create-module-btn'));
+    await waitFor(() => {
+      expect(screen.getByText('Failed to create module')).toBeDefined();
+    });
+
+    // Open edit modal on module with undefined status, verify non-Error update rejection
+    fireEvent.click(screen.getByTestId('edit-module-btn-m-nostatus'));
+    fireEvent.click(screen.getByTestId('save-edit-module-btn'));
+    await waitFor(() => {
+      expect(screen.getByText('Failed to update module')).toBeDefined();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    // Non-Error delete rejection fallback message
+    fireEvent.click(screen.getByTestId('delete-module-btn-m-nostatus'));
+    await waitFor(() => {
+      expect(screen.getByText('Failed to delete module')).toBeDefined();
+    });
+  });
+
   it('publishes draft with live matching state_id and module_ids and handles fallbacks', async () => {
     saveDraft({
       id: 'draft-match-test',

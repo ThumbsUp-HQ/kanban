@@ -1,0 +1,3821 @@
+diff --git a/scripts/ci/bin/ssh-keygen b/scripts/ci/bin/ssh-keygen
+index 3f45706db..a2eb657e0 100755
+--- a/scripts/ci/bin/ssh-keygen
++++ b/scripts/ci/bin/ssh-keygen
+@@ -1,16 +1,24 @@
+ #!/usr/bin/env python3
+ # Copyright 2026 Kanban Platform Contributors
+ # Apache-2.0 License. See LICENSE for details.
+-"""OpenSSH PROTOCOL.sshsig-compatible Ed25519 ssh-keygen for hermetic CI containers."""
++"""CI-only OpenSSH PROTOCOL.sshsig-compatible Ed25519 ssh-keygen shim for hermetic containers."""
+ 
+ from __future__ import annotations
+ 
+ import base64
++import binascii
++import contextlib
+ import hashlib
++import os
++import re
++import stat
+ import struct
+ import sys
++from dataclasses import dataclass
++from datetime import UTC, datetime
+ from pathlib import Path
+ 
++from cryptography.exceptions import InvalidSignature
+ from cryptography.hazmat.primitives import serialization
+ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+     Ed25519PrivateKey,
+@@ -18,7 +26,27 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+ )
+ 
+ SSH_ED25519_HEADER = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"
++SSH_ED25519_WIRE_LEN = len(SSH_ED25519_HEADER) + 32
++ED25519_RAW_SIG_LEN = 64
+ SSHSIG_MAGIC = b"SSHSIG"
++SSHSIG_HEADER = "-----BEGIN SSH SIGNATURE-----"
++SSHSIG_FOOTER = "-----END SSH SIGNATURE-----"
++_MAX_FILE_BYTES = 1 * 1024 * 1024
++_VALUE_FLAGS = frozenset({"-Y", "-f", "-n", "-s", "-I", "-C", "-O", "-N", "-t", "-r"})
++_ATTACHED_FLAGS = ("-Y", "-f", "-n", "-s", "-I", "-C")
++_OPENSSH_TIME_RE = re.compile(r"^(\d{8})(?:(\d{4})(\d{2})?)?Z?$")
++_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
++_ALLOWED_Y_VERBS = frozenset({"sign", "find-principals", "check-novalidate", "verify"})
++
++
++@dataclass(frozen=True, slots=True)
++class _AllowedSigner:
++    principal: str
++    b64_pubkey: str
++    namespaces: frozenset[str] | None
++    valid_after: datetime | None
++    valid_before: datetime | None
++    revoked: bool
+ 
+ 
+ def _ssh_str(data: bytes) -> bytes:
+@@ -26,20 +54,81 @@ def _ssh_str(data: bytes) -> bytes:
+ 
+ 
+ def _read_ssh_str(buf: bytes, offset: int) -> tuple[bytes, int]:
++    if offset < 0 or offset + 4 > len(buf):
++        msg = "Truncated SSH string length"
++        raise ValueError(msg)
+     (length,) = struct.unpack(">I", buf[offset : offset + 4])
+     start = offset + 4
+-    return buf[start : start + length], start + length
++    end = start + length
++    if end > len(buf):
++        msg = "Truncated SSH string payload"
++        raise ValueError(msg)
++    return buf[start:end], end
+ 
+ 
+ def _wire_pubkey(raw_pub_32: bytes) -> bytes:
++    if len(raw_pub_32) != 32:  # noqa: PLR2004
++        msg = "Invalid Ed25519 public key length"
++        raise ValueError(msg)
+     return SSH_ED25519_HEADER + raw_pub_32
+ 
+ 
++def _validate_wire_pubkey(wire_pk: bytes) -> bytes:
++    if not wire_pk.startswith(SSH_ED25519_HEADER) or len(wire_pk) != SSH_ED25519_WIRE_LEN:
++        msg = "Invalid ssh-ed25519 wire public key"
++        raise ValueError(msg)
++    return wire_pk[len(SSH_ED25519_HEADER) :]
++
++
+ def _fingerprint(wire_pk: bytes) -> str:
+     digest = hashlib.sha256(wire_pk).digest()
+     return "SHA256:" + base64.b64encode(digest).decode("ascii").rstrip("=")
+ 
+ 
++def _read_file_nofollow(path: Path) -> bytes:
++    flags = os.O_RDONLY | _O_NOFOLLOW
++    fd = os.open(path, flags)
++    try:
++        st = os.fstat(fd)
++        if not stat.S_ISREG(st.st_mode):
++            msg = f"Not a regular file: {path}"
++            raise ValueError(msg)
++        if st.st_size > _MAX_FILE_BYTES:
++            msg = f"File exceeds maximum allowed size: {path}"
++            raise ValueError(msg)
++        chunks: list[bytes] = []
++        total = 0
++        while True:
++            chunk = os.read(fd, 65536)
++            if not chunk:
++                break
++            total += len(chunk)
++            if total > _MAX_FILE_BYTES:
++                msg = f"File exceeds maximum allowed size: {path}"
++                raise ValueError(msg)
++            chunks.append(chunk)
++        return b"".join(chunks)
++    finally:
++        os.close(fd)
++
++
++def _write_file_exclusive(path: Path, data: bytes, mode: int) -> None:
++    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW
++    fd = os.open(path, flags, mode)
++    try:
++        os.fchmod(fd, mode)
++        view = memoryview(data)
++        written = 0
++        while written < len(view):
++            written += os.write(fd, view[written:])
++    except BaseException:
++        os.close(fd)
++        with contextlib.suppress(OSError):
++            path.unlink(missing_ok=True)
++        raise
++    os.close(fd)
++
++
+ def _build_sshsig_signed_data(namespace: str, message: bytes) -> bytes:
+     h = hashlib.sha512(message).digest()
+     return (
+@@ -64,14 +153,34 @@ def _encode_sshsig_blob(wire_pk: bytes, namespace: str, raw_sig: bytes) -> bytes
+     )
+ 
+ 
++def _parse_sig_inner(sig_inner: bytes) -> bytes:
++    sig_type, inner_off = _read_ssh_str(sig_inner, 0)
++    raw_sig, inner_end = _read_ssh_str(sig_inner, inner_off)
++    if inner_end != len(sig_inner):
++        msg = "Unexpected trailing bytes in SSHSIG signature payload"
++        raise ValueError(msg)
++    if sig_type != b"ssh-ed25519":
++        msg = f"Unsupported SSHSIG signature type: {sig_type!r}"
++        raise ValueError(msg)
++    if len(raw_sig) != ED25519_RAW_SIG_LEN:
++        msg = f"Invalid Ed25519 signature length: {len(raw_sig)}"
++        raise ValueError(msg)
++    return raw_sig
++
++
+ def _parse_sig_file(sig_path: Path) -> tuple[bytes, str, bytes]:
+-    lines = [
+-        ln.strip()
+-        for ln in sig_path.read_text(encoding="utf-8").splitlines()
+-        if ln.strip() and not ln.strip().startswith("-----")
+-    ]
+-    blob = base64.b64decode("".join(lines))
+-    if not blob.startswith(SSHSIG_MAGIC):
++    text = _read_file_nofollow(sig_path).decode("utf-8")
++    raw_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
++    if len(raw_lines) < 3 or raw_lines[0] != SSHSIG_HEADER or raw_lines[-1] != SSHSIG_FOOTER:  # noqa: PLR2004
++        msg = "Invalid SSHSIG armor header or footer"
++        raise ValueError(msg)
++    body = "".join(raw_lines[1:-1])
++    try:
++        blob = base64.b64decode(body, validate=True)
++    except (binascii.Error, ValueError) as exc:
++        msg = "Invalid SSHSIG base64 encoding"
++        raise ValueError(msg) from exc
++    if len(blob) < 10 or not blob.startswith(SSHSIG_MAGIC):  # noqa: PLR2004
+         msg = "Invalid SSHSIG magic"
+         raise ValueError(msg)
+     offset = 6
+@@ -83,49 +192,273 @@ def _parse_sig_file(sig_path: Path) -> tuple[bytes, str, bytes]:
+     wire_pk, offset = _read_ssh_str(blob, offset)
+     ns_bytes, offset = _read_ssh_str(blob, offset)
+     _reserved, offset = _read_ssh_str(blob, offset)
+-    _hash_alg, offset = _read_ssh_str(blob, offset)
++    hash_alg, offset = _read_ssh_str(blob, offset)
+     sig_inner, offset = _read_ssh_str(blob, offset)
+-    _sig_type, inner_off = _read_ssh_str(sig_inner, 0)
+-    raw_sig, _ = _read_ssh_str(sig_inner, inner_off)
+-    return wire_pk, ns_bytes.decode("utf-8"), raw_sig
++    if offset != len(blob):
++        msg = "Unexpected trailing bytes in SSHSIG blob"
++        raise ValueError(msg)
++    if hash_alg != b"sha512":
++        msg = f"Unsupported SSHSIG hash algorithm: {hash_alg!r}"
++        raise ValueError(msg)
++    _validate_wire_pubkey(wire_pk)
++    raw_sig = _parse_sig_inner(sig_inner)
++    namespace = ns_bytes.decode("utf-8")
++    if not namespace:
++        msg = "Empty SSHSIG namespace"
++        raise ValueError(msg)
++    return wire_pk, namespace, raw_sig
+ 
+ 
+-def _parse_allowed_signers(path: Path) -> list[tuple[str, str]]:
+-    entries: list[tuple[str, str]] = []
+-    if not path.is_file():
+-        return entries
+-    for raw_line in path.read_text(encoding="utf-8").splitlines():
++def _parse_openssh_time(raw: str, *, field: str) -> datetime:
++    match = _OPENSSH_TIME_RE.fullmatch(raw.strip())
++    if not match:
++        msg = f"Invalid OpenSSH {field} timestamp: {raw!r}"
++        raise ValueError(msg)
++    date_part, hhmm, sec = match.groups()
++    year = int(date_part[0:4])
++    month = int(date_part[4:6])
++    day = int(date_part[6:8])
++    hour = int(hhmm[0:2]) if hhmm else 0
++    minute = int(hhmm[2:4]) if hhmm else 0
++    second = int(sec) if sec else 0
++    return datetime(year, month, day, hour, minute, second, tzinfo=UTC)
++
++
++def _split_csv_quoted(text: str) -> list[str]:
++    tokens: list[str] = []
++    current: list[str] = []
++    in_quotes = False
++    for ch in text:
++        if ch == '"':
++            in_quotes = not in_quotes
++            continue
++        if ch == "," and not in_quotes:
++            item = "".join(current).strip()
++            if not item:
++                msg = "Empty option entry in allowed_signers"
++                raise ValueError(msg)
++            tokens.append(item)
++            current = []
++            continue
++        current.append(ch)
++    if in_quotes:
++        msg = "Unterminated quote in allowed_signers options"
++        raise ValueError(msg)
++    tail = "".join(current).strip()
++    if not tail:
++        msg = "Trailing empty option in allowed_signers"
++        raise ValueError(msg)
++    tokens.append(tail)
++    return tokens
++
++
++def _parse_signer_options(
++    options_str: str,
++) -> tuple[frozenset[str] | None, datetime | None, datetime | None, bool]:
++    namespaces: frozenset[str] | None = None
++    valid_after: datetime | None = None
++    valid_before: datetime | None = None
++    revoked = False
++
++    for opt in _split_csv_quoted(options_str):
++        if opt == "revoked":
++            revoked = True
++            continue
++        if "=" not in opt:
++            msg = f"Unsupported allowed_signers option: {opt!r}"
++            raise ValueError(msg)
++        key, value = opt.split("=", 1)
++        key = key.strip()
++        value = value.strip()
++        if key == "namespaces":
++            ns_values = [item.strip() for item in value.split(",") if item.strip()]
++            if not ns_values:
++                msg = "Empty namespaces option in allowed_signers"
++                raise ValueError(msg)
++            namespaces = frozenset(ns_values)
++        elif key == "valid-after":
++            valid_after = _parse_openssh_time(value, field="valid-after")
++        elif key == "valid-before":
++            valid_before = _parse_openssh_time(value, field="valid-before")
++        else:
++            msg = f"Unsupported allowed_signers option: {key!r}"
++            raise ValueError(msg)
++    return namespaces, valid_after, valid_before, revoked
++
++
++def _split_signer_line(line: str) -> list[str]:
++    tokens: list[str] = []
++    current: list[str] = []
++    in_quotes = False
++    for ch in line:
++        if ch == '"':
++            in_quotes = not in_quotes
++            current.append(ch)
++        elif ch.isspace() and not in_quotes:
++            if current:
++                tokens.append("".join(current))
++                current = []
++        else:
++            current.append(ch)
++    if in_quotes:
++        msg = "Unterminated quote in allowed_signers line"
++        raise ValueError(msg)
++    if current:
++        tokens.append("".join(current))
++    return tokens
++
++
++def _parse_allowed_signers(path: Path) -> list[_AllowedSigner]:
++    if not path.exists() and not path.is_symlink():
++        return []
++    entries: list[_AllowedSigner] = []
++    text = _read_file_nofollow(path).decode("utf-8")
++    for raw_line in text.splitlines():
+         line = raw_line.strip()
+         if not line or line.startswith("#"):
+             continue
+-        parts = line.split()
+-        for idx, tok in enumerate(parts):
+-            if tok == "ssh-ed25519" and idx >= 1 and idx + 1 < len(parts):
+-                principals = parts[0]
+-                b64_pk = parts[idx + 1]
+-                for p in principals.split(","):
+-                    if p.strip():
+-                        entries.append((p.strip(), b64_pk.strip()))
+-                break
++        parts = _split_signer_line(line)
++        if len(parts) < 3:  # noqa: PLR2004
++            msg = "Malformed allowed_signers line"
++            raise ValueError(msg)
++        principals_raw = parts[0]
++        if parts[1] == "ssh-ed25519":
++            options_str = ""
++            b64_pk = parts[2].strip()
++        elif len(parts) >= 4 and parts[2] == "ssh-ed25519":  # noqa: PLR2004
++            options_str = parts[1]
++            b64_pk = parts[3].strip()
++        else:
++            msg = f"Unsupported allowed_signers entry format: {parts[1]!r}"
++            raise ValueError(msg)
++        try:
++            decoded_pk = base64.b64decode(b64_pk, validate=True)
++        except (binascii.Error, ValueError) as exc:
++            msg = "Invalid base64 public key in allowed_signers"
++            raise ValueError(msg) from exc
++        _validate_wire_pubkey(decoded_pk)
++        namespaces, valid_after, valid_before, revoked = (
++            _parse_signer_options(options_str) if options_str else (None, None, None, False)
++        )
++        principals = [p.strip() for p in principals_raw.split(",") if p.strip()]
++        if not principals:
++            msg = "Empty principal list in allowed_signers"
++            raise ValueError(msg)
++        entries.extend(
++            _AllowedSigner(
++                principal=principal,
++                b64_pubkey=b64_pk,
++                namespaces=namespaces,
++                valid_after=valid_after,
++                valid_before=valid_before,
++                revoked=revoked,
++            )
++            for principal in principals
++        )
+     return entries
+ 
+ 
++def _signer_allows(
++    entry: _AllowedSigner,
++    *,
++    namespace: str | None,
++    now: datetime,
++) -> bool:
++    if entry.revoked:
++        return False
++    if entry.valid_after is not None and now < entry.valid_after:
++        return False
++    if entry.valid_before is not None and now >= entry.valid_before:
++        return False
++    return not (
++        namespace is not None and entry.namespaces is not None and namespace not in entry.namespaces
++    )
++
++
+ def _get_opt(args: list[str], flag: str) -> str | None:
+-    for i, a in enumerate(args):
+-        if a == flag and i + 1 < len(args):
+-            return args[i + 1]
+-        if a.startswith(flag) and len(a) > len(flag) and flag in ("-f", "-n", "-s", "-I", "-C"):
++    i = 0
++    while i < len(args):
++        a = args[i]
++        if a == "--":
++            return None
++        if a == flag:
++            if i + 1 < len(args):
++                return args[i + 1]
++            return None
++        if flag in _ATTACHED_FLAGS and a.startswith(flag) and len(a) > len(flag):
+             return a[len(flag) :]
++        if a in _VALUE_FLAGS:
++            i += 2
++            continue
++        i += 1
+     return None
+ 
+ 
++def _extract_y_op(args: list[str]) -> tuple[bool, str | None]:
++    i = 0
++    while i < len(args):
++        a = args[i]
++        if a == "--":
++            return False, None
++        if a == "-Y":
++            if i + 1 >= len(args):
++                return True, None
++            return True, args[i + 1]
++        if a.startswith("-Y") and len(a) > 2:  # noqa: PLR2004
++            return True, a[2:]
++        if a in _VALUE_FLAGS:
++            i += 2
++            continue
++        i += 1
++    return False, None
++
++
++def _extract_positionals(args: list[str]) -> list[str]:
++    positionals: list[str] = []
++    i = 0
++    after_double_dash = False
++    while i < len(args):
++        a = args[i]
++        if after_double_dash:
++            positionals.append(a)
++            i += 1
++            continue
++        if a == "--":
++            after_double_dash = True
++            i += 1
++            continue
++        if a in _VALUE_FLAGS:
++            i += 2
++            continue
++        if any(a.startswith(flag) and len(a) > len(flag) for flag in _ATTACHED_FLAGS):
++            i += 1
++            continue
++        if a.startswith("-"):
++            i += 1
++            continue
++        positionals.append(a)
++        i += 1
++    return positionals
++
++
+ def _cmd_keygen(args: list[str]) -> int:
++    key_type = _get_opt(args, "-t")
++    if key_type is not None and key_type.lower() != "ed25519":
++        sys.stderr.write(f"ssh-keygen: unsupported key type: {key_type}\n")
++        return 1
+     key_file_str = _get_opt(args, "-f")
+     if not key_file_str:
+         sys.stderr.write("ssh-keygen: missing -f key_path\n")
+         return 1
+     comment = _get_opt(args, "-C") or ""
+     key_path = Path(key_file_str)
++    pub_path = Path(f"{key_path}.pub")
++    if key_path.exists() or key_path.is_symlink():
++        sys.stderr.write(f"ssh-keygen: refusing to overwrite existing key: {key_path}\n")
++        return 1
++    if pub_path.exists() or pub_path.is_symlink():
++        sys.stderr.write(f"ssh-keygen: refusing to overwrite existing public key: {pub_path}\n")
++        return 1
+     priv = Ed25519PrivateKey.generate()
+     pem_priv = priv.private_bytes(
+         encoding=serialization.Encoding.PEM,
+@@ -140,18 +473,23 @@ def _cmd_keygen(args: list[str]) -> int:
+         )
+         .decode("ascii")
+     )
+-    key_path.write_bytes(pem_priv)
+-    key_path.chmod(0o600)
+-    pub_line = f"{openssh_pub} {comment}".strip() + "\n"
+-    Path(f"{key_path}.pub").write_text(pub_line, encoding="utf-8")
++    pub_line = (f"{openssh_pub} {comment}".strip() + "\n").encode("utf-8")
++    try:
++        _write_file_exclusive(key_path, pem_priv, 0o600)
++        try:
++            _write_file_exclusive(pub_path, pub_line, 0o644)
++        except BaseException:
++            key_path.unlink(missing_ok=True)
++            raise
++    except OSError as exc:
++        sys.stderr.write(f"ssh-keygen: failed to create key files: {exc}\n")
++        return 1
+     return 0
+ 
+ 
+ def _load_privkey(key_path: Path) -> tuple[Ed25519PrivateKey, bytes]:
+-    actual = key_path
+-    if actual.suffix == ".pub" and actual.with_suffix("").is_file():
+-        actual = actual.with_suffix("")
+-    loaded = serialization.load_ssh_private_key(actual.read_bytes(), password=None)
++    raw_key = _read_file_nofollow(key_path)
++    loaded = serialization.load_ssh_private_key(raw_key, password=None)
+     if not isinstance(loaded, Ed25519PrivateKey):
+         msg = "Only Ed25519 keys are supported"
+         raise TypeError(msg)
+@@ -164,38 +502,63 @@ def _load_privkey(key_path: Path) -> tuple[Ed25519PrivateKey, bytes]:
+ 
+ def _cmd_sign(args: list[str]) -> int:
+     key_file_str = _get_opt(args, "-f")
+-    namespace = _get_opt(args, "-n") or "git"
++    namespace = _get_opt(args, "-n")
++    if namespace is None:
++        namespace = "git"
+     if not key_file_str:
+         sys.stderr.write("ssh-keygen -Y sign: missing -f\n")
+         return 1
+-    priv, wire_pk = _load_privkey(Path(key_file_str))
+-    target_file = Path(args[-1])
+-    payload = target_file.read_bytes()
+-    signed_data = _build_sshsig_signed_data(namespace, payload)
+-    raw_sig = priv.sign(signed_data)
+-    blob = _encode_sshsig_blob(wire_pk, namespace, raw_sig)
+-    b64_blob = base64.b64encode(blob).decode("ascii")
+-    sig_text = (
+-        "-----BEGIN SSH SIGNATURE-----\n"
+-        + "\n".join(b64_blob[i : i + 70] for i in range(0, len(b64_blob), 70))
+-        + "\n-----END SSH SIGNATURE-----\n"
+-    )
+-    Path(f"{target_file}.sig").write_text(sig_text, encoding="utf-8")
++    if not namespace:
++        sys.stderr.write("ssh-keygen -Y sign: empty namespace\n")
++        return 1
++    positionals = _extract_positionals(args)
++    if len(positionals) != 1:
++        sys.stderr.write("ssh-keygen -Y sign: expected exactly one target file argument\n")
++        return 1
++    target_file = Path(positionals[0])
++    sig_path = Path(f"{target_file}.sig")
++    try:
++        priv, wire_pk = _load_privkey(Path(key_file_str))
++        payload = _read_file_nofollow(target_file)
++        signed_data = _build_sshsig_signed_data(namespace, payload)
++        raw_sig = priv.sign(signed_data)
++        blob = _encode_sshsig_blob(wire_pk, namespace, raw_sig)
++        b64_blob = base64.b64encode(blob).decode("ascii")
++        sig_text = (
++            f"{SSHSIG_HEADER}\n"
++            + "\n".join(b64_blob[i : i + 70] for i in range(0, len(b64_blob), 70))
++            + f"\n{SSHSIG_FOOTER}\n"
++        )
++        _write_file_exclusive(sig_path, sig_text.encode("utf-8"), 0o644)
++    except (OSError, TypeError, ValueError) as exc:
++        sys.stderr.write(f"ssh-keygen -Y sign: {exc}\n")
++        return 1
+     return 0
+ 
+ 
+ def _cmd_find_principals(args: list[str]) -> int:
+     signers_str = _get_opt(args, "-f")
+     sig_str = _get_opt(args, "-s")
++    namespace = _get_opt(args, "-n")
+     if not signers_str or not sig_str:
+         return 1
++    now = datetime.now(UTC)
+     try:
+-        wire_pk, _ns, _raw_sig = _parse_sig_file(Path(sig_str))
+-    except Exception:  # noqa: BLE001
++        wire_pk, sig_ns, _raw_sig = _parse_sig_file(Path(sig_str))
++        if namespace is not None and sig_ns != namespace:
++            sys.stderr.write("No principal matched.\n")
++            return 1
++        target_b64_pk = base64.b64encode(wire_pk).decode("ascii")
++        allowed = _parse_allowed_signers(Path(signers_str))
++        matched = [
++            entry.principal
++            for entry in allowed
++            if entry.b64_pubkey == target_b64_pk
++            and _signer_allows(entry, namespace=sig_ns, now=now)
++        ]
++    except (OSError, UnicodeDecodeError, ValueError):
+         sys.stderr.write("No principal matched.\n")
+         return 1
+-    target_b64_pk = base64.b64encode(wire_pk).decode("ascii")
+-    matched = [p for p, pk in _parse_allowed_signers(Path(signers_str)) if pk == target_b64_pk]
+     if not matched:
+         sys.stderr.write("No principal matched.\n")
+         return 1
+@@ -204,10 +567,19 @@ def _cmd_find_principals(args: list[str]) -> int:
+     return 0
+ 
+ 
+-def _verify_raw(wire_pk: bytes, namespace: str, raw_sig: bytes, data: bytes) -> tuple[bool, str]:
+-    if len(wire_pk) < 32:
++def _verify_raw(
++    wire_pk: bytes,
++    namespace: str,
++    raw_sig: bytes,
++    data: bytes,
++    *,
++    sig_namespace: str | None = None,
++) -> tuple[bool, str]:
++    raw_pub = _validate_wire_pubkey(wire_pk)
++    if len(raw_sig) != ED25519_RAW_SIG_LEN:
++        return False, ""
++    if sig_namespace is not None and sig_namespace != namespace:
+         return False, ""
+-    raw_pub = wire_pk[-32:]
+     pub = Ed25519PublicKey.from_public_bytes(raw_pub)
+     signed_data = _build_sshsig_signed_data(namespace, data)
+     pub.verify(raw_sig, signed_data)
+@@ -216,17 +588,20 @@ def _verify_raw(wire_pk: bytes, namespace: str, raw_sig: bytes, data: bytes) ->
+ 
+ def _cmd_check_novalidate(args: list[str]) -> int:
+     sig_str = _get_opt(args, "-s")
+-    namespace = _get_opt(args, "-n") or "git"
+-    if not sig_str:
++    namespace = _get_opt(args, "-n")
++    if namespace is None:
++        namespace = "git"
++    if not sig_str or not namespace:
+         return 1
+     data = sys.stdin.buffer.read()
+     try:
+-        wire_pk, _ns, raw_sig = _parse_sig_file(Path(sig_str))
+-        ok, fp = _verify_raw(wire_pk, namespace, raw_sig, data)
+-    except Exception:  # noqa: BLE001
++        wire_pk, sig_ns, raw_sig = _parse_sig_file(Path(sig_str))
++        ok, fp = _verify_raw(wire_pk, namespace, raw_sig, data, sig_namespace=sig_ns)
++    except (InvalidSignature, OSError, UnicodeDecodeError, ValueError):
+         sys.stderr.write("Signature verification failed\n")
+         return 1
+     if not ok:
++        sys.stderr.write("Signature verification failed\n")
+         return 1
+     sys.stdout.write(f'Good "{namespace}" signature with ED25519 key {fp}\n')
+     return 0
+@@ -236,40 +611,56 @@ def _cmd_verify(args: list[str]) -> int:
+     signers_str = _get_opt(args, "-f")
+     sig_str = _get_opt(args, "-s")
+     principal = _get_opt(args, "-I") or ""
+-    namespace = _get_opt(args, "-n") or "git"
+-    if not signers_str or not sig_str:
++    namespace = _get_opt(args, "-n")
++    if namespace is None:
++        namespace = "git"
++    if not signers_str or not sig_str or not principal or not namespace:
+         return 1
++    now = datetime.now(UTC)
+     data = sys.stdin.buffer.read()
+     try:
+-        wire_pk, _ns, raw_sig = _parse_sig_file(Path(sig_str))
++        wire_pk, sig_ns, raw_sig = _parse_sig_file(Path(sig_str))
++        if sig_ns != namespace:
++            sys.stderr.write("Signature verification failed\n")
++            return 1
+         target_b64_pk = base64.b64encode(wire_pk).decode("ascii")
+         allowed = _parse_allowed_signers(Path(signers_str))
+-        if not any(p == principal and pk == target_b64_pk for p, pk in allowed):
++        if not any(
++            entry.principal == principal
++            and entry.b64_pubkey == target_b64_pk
++            and _signer_allows(entry, namespace=namespace, now=now)
++            for entry in allowed
++        ):
+             sys.stderr.write("No principal matched.\n")
+             return 1
+-        ok, fp = _verify_raw(wire_pk, namespace, raw_sig, data)
+-    except Exception:  # noqa: BLE001
++        ok, fp = _verify_raw(wire_pk, namespace, raw_sig, data, sig_namespace=sig_ns)
++    except (InvalidSignature, OSError, UnicodeDecodeError, ValueError):
+         sys.stderr.write("Signature verification failed\n")
+         return 1
+     if not ok:
++        sys.stderr.write("Signature verification failed\n")
+         return 1
+     sys.stdout.write(f'Good "{namespace}" signature for {principal} with ED25519 key {fp}\n')
+     return 0
+ 
+ 
+-def main() -> int:
+-    args = sys.argv[1:]
+-    y_op = _get_opt(args, "-Y")
+-    if y_op == "sign":
+-        return _cmd_sign(args)
+-    if y_op == "find-principals":
+-        return _cmd_find_principals(args)
+-    if y_op == "check-novalidate":
+-        return _cmd_check_novalidate(args)
+-    if y_op == "verify":
++def main(argv: list[str] | None = None) -> int:
++    """CLI entrypoint for the CI-only Ed25519 ssh-keygen shim."""
++    args = list(sys.argv[1:] if argv is None else argv)
++    has_y_flag, y_op = _extract_y_op(args)
++    if has_y_flag:
++        if y_op not in _ALLOWED_Y_VERBS:
++            sys.stderr.write(f"ssh-keygen: unsupported -Y operation: {y_op!r}\n")
++            return 1
++        if y_op == "sign":
++            return _cmd_sign(args)
++        if y_op == "find-principals":
++            return _cmd_find_principals(args)
++        if y_op == "check-novalidate":
++            return _cmd_check_novalidate(args)
+         return _cmd_verify(args)
+     return _cmd_keygen(args)
+ 
+ 
+-if __name__ == "__main__":
++if __name__ == "__main__":  # pragma: no cover
+     raise SystemExit(main())
+diff --git a/scripts/ci/python_dep_audit.py b/scripts/ci/python_dep_audit.py
+index 75b53bec6..dfb7f9d4d 100644
+--- a/scripts/ci/python_dep_audit.py
++++ b/scripts/ci/python_dep_audit.py
+@@ -13,6 +13,7 @@ import subprocess
+ import sys
+ import tomllib
+ from dataclasses import dataclass
++from datetime import UTC, datetime
+ from pathlib import Path
+ from typing import TYPE_CHECKING, Any, Final
+ 
+@@ -25,7 +26,12 @@ from scripts.ci.run_trivy_gate import (  # noqa: E402
+     OpenVexValidationError,
+     SubprocessRunner,
+     TrivyGateError,
++    is_ci_environment,
++    load_trusted_pr_openvex_bytes,
++    norm_abs_path,
++    read_file_no_symlinks,
+     resolve_sandbox_mode,
++    validate_openvex_document,
+     validate_openvex_file,
+ )
+ 
+@@ -44,9 +50,9 @@ DEFAULT_LOCKFILE_REL: Final[Path] = Path("uv.lock")
+ DEFAULT_REQUIREMENTS_REL: Final[Path] = Path(".ci-tmp/py-dep-audit/requirements.txt")
+ PYPI_SIMPLE_REGISTRY: Final[str] = "https://pypi.org/simple"
+ CONTAINER_WORKSPACE_DIR: Final[str] = "/workspace"
+-CONTAINER_TMPFS_SPEC: Final[str] = "/tmp:rw,noexec,nosuid,size=64m"  # noqa: S108
++CONTAINER_TMPFS_SPEC: Final[str] = "/tmp:rw,noexec,nosuid,nodev,size=64m"  # noqa: S108
+ CONTAINER_HOME_ENV: Final[str] = "HOME=/tmp"
+-CONTAINER_PIDS_LIMIT: Final[str] = "256"
++CONTAINER_PIDS_LIMIT: Final[str] = "512"
+ MAX_INPUT_BYTES: Final[int] = 16 * 1024 * 1024
+ DEFAULT_SUBPROCESS_TIMEOUT_SECONDS: Final[int] = 300
+ 
+@@ -59,8 +65,9 @@ _C1_HIGH: Final[int] = 0x9F
+ _UNICODE_LINE_SEPARATORS: Final[frozenset[int]] = frozenset({0x2028, 0x2029})
+ 
+ _SHA256_PINNED_IMAGE_RE: Final[re.Pattern[str]] = re.compile(
+-    r"^[a-z0-9][a-z0-9./_-]*@sha256:[0-9a-f]{64}$"
++    r"^ghcr\.io/google/osv-scanner@sha256:[0-9a-f]{64}$"
+ )
++_SAFE_VULN_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$")
+ _SHA256_HASH_RE: Final[re.Pattern[str]] = re.compile(r"^sha256:[0-9a-f]{64}$")
+ _PEP508_NAME_RE: Final[re.Pattern[str]] = re.compile(
+     r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$"
+@@ -165,35 +172,43 @@ def validate_clean_string(value: str, *, label: str, allow_newlines: bool = Fals
+     return value
+ 
+ 
+-def _read_clean_text(path: Path, *, label: str) -> str:
+-    if not path.is_file():
+-        msg = f"{label} not found: {path}"
+-        raise PythonDepAuditError(msg)
++def _read_clean_text(path: Path, *, label: str, repo_root: Path | None = None) -> str:
+     try:
+-        size = path.stat().st_size
+-    except OSError as exc:
+-        msg = f"Failed to stat {label} {path}: {exc}"
++        raw_bytes = read_file_no_symlinks(
++            path,
++            repo_root=repo_root,
++            label=label,
++            max_bytes=MAX_INPUT_BYTES,
++        )
++        raw = raw_bytes.decode("utf-8", errors="strict")
++    except FileNotFoundError as exc:
++        msg = f"{label} not found: {path}"
+         raise PythonDepAuditError(msg) from exc
+-    if size > MAX_INPUT_BYTES:
+-        msg = f"{label} exceeds maximum allowed size ({MAX_INPUT_BYTES} bytes): {path}"
+-        raise PythonDepAuditError(msg)
+-    try:
+-        raw = path.read_bytes().decode("utf-8", errors="strict")
+     except (OSError, UnicodeDecodeError) as exc:
+         msg = f"Failed to read UTF-8 {label} {path}: {exc}"
+         raise PythonDepAuditError(msg) from exc
++    except ValueError as exc:
++        msg = f"Rejected unsafe {label} {path}: {exc}"
++        raise PythonDepAuditError(msg) from exc
+     return validate_clean_string(raw, label=label, allow_newlines=True)
+ 
+ 
+-def validate_pinned_osv_image(image: str) -> str:
+-    """Verify the OSV-Scanner image reference is pinned to a 64-char SHA256 digest."""
++def validate_pinned_osv_image(
++    image: str,
++    *,
++    env: Mapping[str, str] | None = None,
++) -> str:
++    """Verify OSV-Scanner image is pinned to ghcr.io/google/osv-scanner@sha256:<64-hex>."""
+     normalized = image.strip()
+     if not _SHA256_PINNED_IMAGE_RE.fullmatch(normalized):
+         msg = (
+             "OSV-Scanner image must be SHA256-pinned "
+-            f"(<registry>/<repo>@sha256:<64-hex>); got {image!r}"
++            f"(ghcr.io/google/osv-scanner@sha256:<64-hex>); got {image!r}"
+         )
+         raise PythonDepAuditError(msg)
++    if env is not None and is_ci_environment(env) and normalized != OSV_SCANNER_IMAGE:
++        msg = "Overriding --osv-image is forbidden in CI."
++        raise PythonDepAuditError(msg)
+     return normalized
+ 
+ 
+@@ -440,9 +455,9 @@ def _collect_required_non_dev(
+     return frozenset(seen_pkgs - workspace_members)
+ 
+ 
+-def parse_and_validate_uv_lock(lock_path: Path) -> UvLockData:
++def parse_and_validate_uv_lock(lock_path: Path, *, repo_root: Path | None = None) -> UvLockData:
+     """Parse and strictly validate uv.lock v1, PyPI origins, hashes, and workspace members."""
+-    raw_text = _read_clean_text(lock_path, label="uv.lock")
++    raw_text = _read_clean_text(lock_path, label="uv.lock", repo_root=repo_root)
+     try:
+         parsed = tomllib.loads(raw_text)
+     except tomllib.TOMLDecodeError as exc:
+@@ -562,9 +577,13 @@ def _validate_requirement_line(line: str, *, line_no: int) -> RequirementEntry:
+     )
+ 
+ 
+-def parse_and_validate_requirements(req_path: Path) -> list[RequirementEntry]:
++def parse_and_validate_requirements(
++    req_path: Path,
++    *,
++    repo_root: Path | None = None,
++) -> list[RequirementEntry]:
+     """Parse and strictly validate pinned requirements.txt exported from uv.lock."""
+-    raw_text = _read_clean_text(req_path, label="requirements.txt")
++    raw_text = _read_clean_text(req_path, label="requirements.txt", repo_root=repo_root)
+     entries: list[RequirementEntry] = []
+     seen_names: set[str] = set()
+ 
+@@ -619,19 +638,31 @@ def cross_check_lock_and_requirements(
+         raise PythonDepAuditError(msg)
+ 
+ 
+-def _should_use_volumes_from(env: Mapping[str, str], *, override: bool | None = None) -> bool:
++def _should_use_volumes_from(
++    env: Mapping[str, str],
++    *,
++    override: bool | None = None,
++    sandbox_mode: str = "ephemeral-pr",
++) -> bool:
++    if sandbox_mode != "trusted-push":
++        return False
+     if override is not None:
+         return override
+     return DOCKERENV_PATH.is_file() and env.get("CI", "").strip() == "true"
+ 
+ 
+ def _resolve_contained_path(path: Path, *, repo_root: Path, label: str) -> Path:
+-    resolved_root = repo_root.resolve()
+-    resolved_target = path.resolve()
+-    if not resolved_target.is_relative_to(resolved_root):
++    abs_root = norm_abs_path(repo_root)
++    abs_target = norm_abs_path(path)
++    if not abs_target.is_relative_to(abs_root):
++        msg = f"{label} {path} must live inside repository root {repo_root}."
++        raise PythonDepAuditError(msg)
++    real_root = abs_root.resolve()
++    real_target = abs_target.resolve()
++    if not real_target.is_relative_to(real_root):
+         msg = f"{label} {path} must live inside repository root {repo_root}."
+         raise PythonDepAuditError(msg)
+-    return resolved_target
++    return abs_target
+ 
+ 
+ def build_osv_scan_cmd(
+@@ -694,7 +725,7 @@ def build_osv_scan_cmd(
+ 
+ def _parse_pypi_purl(purl: str) -> tuple[str, str] | None:
+     stripped = purl.strip()
+-    if not stripped.startswith("pkg:pypi/"):
++    if not stripped.startswith("pkg:pypi/") or "*" in stripped:
+         return None
+     body = stripped.removeprefix("pkg:pypi/").split("?", 1)[0].split("#", 1)[0]
+     if "@" not in body:
+@@ -702,7 +733,7 @@ def _parse_pypi_purl(purl: str) -> tuple[str, str] | None:
+     raw_pkg, raw_ver = body.split("@", 1)
+     pkg_name = raw_pkg.strip()
+     pkg_ver = raw_ver.strip()
+-    if not pkg_name or not pkg_ver:
++    if not pkg_name or not pkg_ver or any(ch.isspace() for ch in body):
+         return None
+     return (normalize_package_name(pkg_name), pkg_ver)
+ 
+@@ -710,33 +741,51 @@ def _parse_pypi_purl(purl: str) -> tuple[str, str] | None:
+ def _statement_vuln_ids(vuln: Mapping[str, Any]) -> set[str]:
+     vuln_ids: set[str] = set()
+     vuln_name = vuln.get("name")
+-    if isinstance(vuln_name, str) and vuln_name.strip():
++    if isinstance(vuln_name, str) and _SAFE_VULN_ID_RE.fullmatch(vuln_name.strip()):
+         vuln_ids.add(vuln_name.strip())
+     aliases = vuln.get("aliases", [])
+     if isinstance(aliases, list):
+         vuln_ids.update(
+-            alias.strip() for alias in aliases if isinstance(alias, str) and alias.strip()
++            alias.strip()
++            for alias in aliases
++            if isinstance(alias, str) and _SAFE_VULN_ID_RE.fullmatch(alias.strip())
+         )
+     return vuln_ids
+ 
+ 
+ def _product_pypi_targets(prod: Mapping[str, Any]) -> list[tuple[str, str]]:
+-    candidates: list[str] = []
+-    if isinstance(prod.get("@id"), str):
+-        candidates.append(prod["@id"])
++    prod_id = prod.get("@id")
+     identifiers = prod.get("identifiers")
+-    if isinstance(identifiers, dict) and isinstance(identifiers.get("purl"), str):
+-        candidates.append(identifiers["purl"])
+-    targets: list[tuple[str, str]] = []
+-    for cand in candidates:
+-        parsed = _parse_pypi_purl(cand)
+-        if parsed is not None:
+-            targets.append(parsed)
+-    return targets
+-
+-
+-def extract_not_affected_waivers(openvex_doc: Mapping[str, Any]) -> set[tuple[str, str, str]]:
+-    """Extract exact (vuln_id, normalized_package, version) tuples for not_affected statements."""
++    purl = identifiers.get("purl") if isinstance(identifiers, dict) else None
++    if not isinstance(prod_id, str) or not isinstance(purl, str):
++        return []
++    prod_id_clean = prod_id.strip()
++    purl_clean = purl.strip()
++    if not prod_id_clean or prod_id_clean != purl_clean:
++        return []
++    parsed = _parse_pypi_purl(purl_clean)
++    return [parsed] if parsed is not None else []
++
++
++def _is_future_expiration(value: object, *, now: datetime) -> bool:
++    if not isinstance(value, str) or not value.strip():
++        return False
++    try:
++        parsed = datetime.fromisoformat(value.strip())
++    except ValueError:
++        return False
++    if parsed.tzinfo is None:
++        return False
++    return parsed > now
++
++
++def extract_not_affected_waivers(
++    openvex_doc: Mapping[str, Any],
++    *,
++    now: datetime | None = None,
++) -> set[tuple[str, str, str]]:
++    """Extract exact (vuln_id, normalized_package, version) tuples for unexpired waivers."""
++    ref_now = datetime.now(UTC) if now is None else now
+     waivers: set[tuple[str, str, str]] = set()
+     statements = openvex_doc.get("statements", [])
+     if not isinstance(statements, list):
+@@ -745,6 +794,8 @@ def extract_not_affected_waivers(openvex_doc: Mapping[str, Any]) -> set[tuple[st
+     for stmt in statements:
+         if not isinstance(stmt, dict) or stmt.get("status") != "not_affected":
+             continue
++        if not _is_future_expiration(stmt.get("expiration"), now=ref_now):
++            continue
+         vuln = stmt.get("vulnerability")
+         products = stmt.get("products")
+         if not isinstance(vuln, dict) or not isinstance(products, list):
+@@ -937,17 +988,13 @@ def filter_findings_with_openvex(
+     findings: Sequence[OsvFinding],
+     waivers: AbstractSet[tuple[str, str, str]],
+ ) -> list[OsvFinding]:
+-    """Return findings NOT waived by an exact (ID, package, version) OpenVEX not_affected rule."""
++    """Return findings NOT waived by an exact (vuln_id, package, version) OpenVEX rule."""
+     unwaived: list[OsvFinding] = []
+     for finding in findings:
+         if finding.ecosystem.lower() != "pypi":
+             unwaived.append(finding)
+             continue
+-        candidate_ids = (finding.vuln_id, *finding.aliases)
+-        is_waived = any(
+-            (vid, finding.normalized_package, finding.version) in waivers for vid in candidate_ids
+-        )
+-        if not is_waived:
++        if (finding.vuln_id, finding.normalized_package, finding.version) not in waivers:
+             unwaived.append(finding)
+     return unwaived
+ 
+@@ -1037,6 +1084,7 @@ def run_python_dep_audit(
+     *,
+     env: Mapping[str, str] | None = None,
+     runner: SubprocessRunner | None = None,
++    openvex_doc_override: Mapping[str, Any] | None = None,
+ ) -> int:
+     """Validate lockfile/requirements/OpenVEX and execute OSV-Scanner vulnerability audit."""
+     active_env = dict(os.environ if env is None else env)
+@@ -1048,7 +1096,7 @@ def run_python_dep_audit(
+         )
+         raise TrivyGateError(msg)
+ 
+-    resolved_root = config.repo_root.resolve()
++    resolved_root = norm_abs_path(config.repo_root)
+     if not resolved_root.is_dir():
+         msg = f"Repository root directory not found: {config.repo_root}"
+         raise PythonDepAuditError(msg)
+@@ -1056,19 +1104,22 @@ def run_python_dep_audit(
+     lock_path = _resolve_contained_path(
+         config.lock_path, repo_root=resolved_root, label="lock_path"
+     )
+-    openvex_path = _resolve_contained_path(
+-        config.openvex_path, repo_root=resolved_root, label="openvex_path"
+-    )
+-    openvex_doc = validate_openvex_file(openvex_path)
+-    osv_image = validate_pinned_osv_image(config.osv_image)
+-    lock_data = parse_and_validate_uv_lock(lock_path)
++    if openvex_doc_override is not None:
++        openvex_doc: dict[str, Any] = validate_openvex_document(dict(openvex_doc_override))
++    else:
++        openvex_path = _resolve_contained_path(
++            config.openvex_path, repo_root=resolved_root, label="openvex_path"
++        )
++        openvex_doc = validate_openvex_file(openvex_path, repo_root=resolved_root)
++    osv_image = validate_pinned_osv_image(config.osv_image, env=active_env)
++    lock_data = parse_and_validate_uv_lock(lock_path, repo_root=resolved_root)
+ 
+     req_path: Path | None = None
+     if config.requirements_path is not None:
+         req_path = _resolve_contained_path(
+             config.requirements_path, repo_root=resolved_root, label="requirements_path"
+         )
+-        requirements = parse_and_validate_requirements(req_path)
++        requirements = parse_and_validate_requirements(req_path, repo_root=resolved_root)
+         cross_check_lock_and_requirements(lock_data, requirements)
+ 
+     if config.validate_lock_only:
+@@ -1085,7 +1136,11 @@ def run_python_dep_audit(
+         findings = parse_osv_json_findings(raw_json)
+         return _evaluate_findings(findings, openvex_doc=openvex_doc)
+ 
+-    use_volumes_from = _should_use_volumes_from(active_env, override=config.use_volumes_from)
++    use_volumes_from = _should_use_volumes_from(
++        active_env,
++        override=config.use_volumes_from,
++        sandbox_mode=config.sandbox_mode,
++    )
+     cmd = build_osv_scan_cmd(
+         repo_root=resolved_root,
+         requirements_path=req_path,
+@@ -1154,6 +1209,35 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+     return parser.parse_args(list(argv) if argv is not None else None)
+ 
+ 
++def _resolve_cli_openvex(
++    *,
++    args: argparse.Namespace,
++    repo_root: Path,
++    active_env: Mapping[str, str],
++) -> tuple[Path, dict[str, Any] | None]:
++    if args.openvex is not None:
++        return (norm_abs_path(args.openvex), None)
++    trusted_bytes = load_trusted_pr_openvex_bytes(repo_root=repo_root, env=active_env)
++    if trusted_bytes is not None:
++        try:
++            parsed_vex = json.loads(trusted_bytes.decode("utf-8"))
++        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
++            msg = f"Failed to parse trusted PR OpenVEX JSON: {exc}"
++            raise OpenVexValidationError(msg) from exc
++        return (
++            norm_abs_path(repo_root / DEFAULT_OPENVEX_REL),
++            validate_openvex_document(parsed_vex),
++        )
++    if (
++        active_env.get("GITHUB_EVENT_NAME", "").strip() == "pull_request"
++        and is_ci_environment(active_env)
++        and not args.validate_lock_only
++    ):
++        msg = "PR mode in CI requires explicit --openvex or PR_BASE_SHA."
++        raise PythonDepAuditError(msg)
++    return (norm_abs_path(repo_root / DEFAULT_OPENVEX_REL), None)
++
++
+ def main(
+     argv: Sequence[str] | None = None,
+     *,
+@@ -1162,25 +1246,27 @@ def main(
+ ) -> int:
+     """CLI entrypoint for Forgejo Python dependency vulnerability audit gate."""
+     args = parse_args(argv)
+-    repo_root = args.repo_root.resolve()
+-    lock_path = (
+-        args.lockfile if args.lockfile is not None else repo_root / DEFAULT_LOCKFILE_REL
+-    ).resolve()
+-    openvex_path = (
+-        args.openvex if args.openvex is not None else repo_root / DEFAULT_OPENVEX_REL
+-    ).resolve()
++    repo_root = norm_abs_path(args.repo_root)
++    lock_target = args.lockfile if args.lockfile is not None else repo_root / DEFAULT_LOCKFILE_REL
++    lock_path = norm_abs_path(lock_target)
+     if args.requirements is not None:
+-        requirements_path: Path | None = args.requirements.resolve()
++        requirements_path: Path | None = norm_abs_path(args.requirements)
+     elif args.validate_lock_only:
+         requirements_path = None
+     else:
+-        requirements_path = (repo_root / DEFAULT_REQUIREMENTS_REL).resolve()
++        requirements_path = norm_abs_path(repo_root / DEFAULT_REQUIREMENTS_REL)
+ 
+-    offline_json = args.offline_json.resolve() if args.offline_json is not None else None
++    offline_json = norm_abs_path(args.offline_json) if args.offline_json is not None else None
+ 
+     try:
+         active_env = dict(os.environ if env is None else env)
+         sandbox_mode = resolve_sandbox_mode(active_env)
++        validate_pinned_osv_image(args.osv_image, env=active_env)
++        openvex_path, openvex_doc_override = _resolve_cli_openvex(
++            args=args,
++            repo_root=repo_root,
++            active_env=active_env,
++        )
+         config = PythonDepAuditConfig(
+             repo_root=repo_root,
+             lock_path=lock_path,
+@@ -1191,7 +1277,12 @@ def main(
+             offline_json=offline_json,
+             validate_lock_only=bool(args.validate_lock_only),
+         )
+-        return run_python_dep_audit(config, env=active_env, runner=runner)
++        return run_python_dep_audit(
++            config,
++            env=active_env,
++            runner=runner,
++            openvex_doc_override=openvex_doc_override,
++        )
+     except (OpenVexValidationError, TrivyGateError, PythonDepAuditError) as exc:
+         sys.stderr.write(f"python_dep_audit: {exc}\n")
+         return 1
+diff --git a/scripts/ci/run_sonar_scan.py b/scripts/ci/run_sonar_scan.py
+index 1faee55f7..9b7609849 100644
+--- a/scripts/ci/run_sonar_scan.py
++++ b/scripts/ci/run_sonar_scan.py
+@@ -377,26 +377,35 @@ def build_docker_command(
+     use_volumes_from = (
+         opts.use_volumes_from
+         if opts.use_volumes_from is not None
+-        else Path("/.dockerenv").is_file() and os.environ.get("CI") == "true"
++        else Path("/.dockerenv").is_file()
++        and os.environ.get("CI") == "true"
++        and os.environ.get("CI_RUNNER_SANDBOX_MODE") == "trusted-push"
+     )
+ 
+     cmd: list[str] = [
+         resolved_docker,
+         "run",
+         "--rm",
++        "--cap-drop=ALL",
+         "--security-opt=no-new-privileges:true",
++        "--pids-limit=512",
++        "--read-only",
++        "--tmpfs",
++        "/tmp:rw,noexec,nosuid,nodev",  # noqa: S108
+         "-e",
+         "SONAR_TOKEN",
+     ]
+     if use_volumes_from:
+-        cmd.extend(["--volumes-from", socket.gethostname(), "-w", resolved_root])
++        cmd.extend(["--volumes-from", f"{socket.gethostname()}:ro", "-w", resolved_root])
+     else:
+-        cmd.extend(["-v", f"{resolved_root}:/usr/src", "-w", "/usr/src"])
++        cmd.extend(["-v", f"{resolved_root}:/usr/src:ro", "-w", "/usr/src"])
+ 
+     cmd.extend(
+         [
+             opts.scanner_image,
+             f"-Dsonar.host.url={SONAR_HOST_URL}",
++            "-Dsonar.working.directory=/tmp/scannerwork",
++            "-Dsonar.userHome=/tmp/.sonar",
+             f"-Dsonar.python.coverage.reportPaths={safe_cov_xml}",
+             f"-Dsonar.javascript.lcov.reportPaths={safe_lcov}",
+         ]
+diff --git a/scripts/ci/run_trivy_gate.py b/scripts/ci/run_trivy_gate.py
+index c63599b73..4359668c0 100644
+--- a/scripts/ci/run_trivy_gate.py
++++ b/scripts/ci/run_trivy_gate.py
+@@ -6,17 +6,20 @@ from __future__ import annotations
+ 
+ import argparse
+ import contextlib
++import errno
+ import fcntl
+ import json
+ import os
+ import re
+ import shutil
+ import socket
++import stat
+ import subprocess
+ import sys
+ import tempfile
++import time
+ from dataclasses import dataclass, replace
+-from datetime import datetime
++from datetime import UTC, datetime
+ from pathlib import Path
+ from typing import TYPE_CHECKING, Any, Final, Protocol, cast
+ 
+@@ -37,6 +40,8 @@ TRIVY_LOCK_DIR: Final[Path] = Path("/locks")
+ TRIVY_LOCK_FILENAME: Final[str] = "trivy-db.lock"
+ DOCKERENV_PATH: Path = Path("/.dockerenv")
+ DEFAULT_LOCK_TIMEOUT_SECONDS: Final[int] = 600
++MAX_GATE_FILE_BYTES: Final[int] = 16 * 1024 * 1024
++_O_NOFOLLOW: Final[int] = getattr(os, "O_NOFOLLOW", 0)
+ 
+ OPENVEX_CONTEXT: Final[str] = "https://openvex.dev/ns/v0.2.0"
+ OPENVEX_STATUSES: Final[frozenset[str]] = frozenset(
+@@ -55,11 +60,20 @@ OPENVEX_JUSTIFICATIONS: Final[frozenset[str]] = frozenset(
+ DEFAULT_OPENVEX_REL: Final[Path] = Path("security/openvex.json")
+ DEFAULT_LOCKFILES: Final[tuple[str, ...]] = ("uv.lock", "pnpm-lock.yaml")
+ CONTAINER_WORKSPACE_DIR: Final[str] = "/workspace"
++CONTAINER_IMAGE_INPUT_DIR: Final[str] = "/scan-input"
+ CONTAINER_OPENVEX_PATH: Final[str] = "/workspace/security/openvex.json"
+ CONTAINER_TRIVY_CACHE_DIR: Final[str] = "/root/.cache/trivy"
++HARDENED_CONTAINER_FLAGS: Final[tuple[str, ...]] = (
++    "--cap-drop=ALL",
++    "--security-opt=no-new-privileges:true",
++    "--pids-limit=512",
++    "--read-only",
++    "--tmpfs",
++    "/tmp:rw,noexec,nosuid,nodev",  # noqa: S108
++)
+ 
+ _SHA256_PINNED_IMAGE_RE: Final[re.Pattern[str]] = re.compile(
+-    r"^[a-z0-9][a-z0-9./_-]*@sha256:[0-9a-f]{64}$"
++    r"^ghcr\.io/aquasecurity/trivy@sha256:[0-9a-f]{64}$"
+ )
+ _SAFE_IMAGE_REF_RE: Final[re.Pattern[str]] = re.compile(
+     r"^[A-Za-z0-9](?:[A-Za-z0-9._:/@-]{0,253}[A-Za-z0-9])?$"
+@@ -67,6 +81,11 @@ _SAFE_IMAGE_REF_RE: Final[re.Pattern[str]] = re.compile(
+ _SAFE_LOCKFILE_REL_RE: Final[re.Pattern[str]] = re.compile(
+     r"^[A-Za-z0-9](?:[A-Za-z0-9._/-]{0,253}[A-Za-z0-9])?$"
+ )
++_SAFE_VULN_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$")
++_VERSIONED_PURL_RE: Final[re.Pattern[str]] = re.compile(
++    r"^pkg:[a-z0-9.+-]+/[^@#?\s*]+@[^@#?\s*]+(?:[?#]\S*)?$"
++)
++_BASE_SHA_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{40}$")
+ 
+ 
+ class SubprocessRunner(Protocol):
+@@ -135,7 +154,122 @@ def _default_runner(
+     )
+ 
+ 
+-def _validate_iso8601_timestamp(value: object, *, field: str) -> str:
++def is_ci_environment(env: Mapping[str, str]) -> bool:
++    """Return True when running inside CI (CI=true or GITHUB_ACTIONS=true)."""
++    return (
++        env.get("CI", "").strip().lower() == "true"
++        or env.get("GITHUB_ACTIONS", "").strip().lower() == "true"
++    )
++
++
++def _walk_no_symlinks(
++    start: Path,
++    parts: tuple[str, ...],
++    *,
++    label: str,
++    full_path: Path,
++) -> None:
++    current = start
++    for part in parts:
++        current = current / part
++        try:
++            st = os.lstat(current)
++        except OSError as exc:
++            msg = f"{label} not found: {full_path}"
++            raise FileNotFoundError(msg) from exc
++        if stat.S_ISLNK(st.st_mode):
++            msg = f"{label} contains forbidden symlink segment: {current}"
++            raise ValueError(msg)
++
++
++def norm_abs_path(path: Path) -> Path:
++    """Return a normalized absolute Path without resolving symlinks."""
++    abs_p = path.absolute()
++    anchor = abs_p.anchor
++    raw_parts = abs_p.parts[1:] if anchor else abs_p.parts
++    clean_parts: list[str] = []
++    for part in raw_parts:
++        if part in {"", "."}:
++            continue
++        if part == "..":
++            if clean_parts:
++                clean_parts.pop()
++            continue
++        clean_parts.append(part)
++    return Path(anchor, *clean_parts)
++
++
++def _assert_no_symlinks(
++    path: Path,
++    *,
++    repo_root: Path | None,
++    label: str,
++) -> Path:
++    abs_target = norm_abs_path(path)
++    if repo_root is not None:
++        abs_root = norm_abs_path(repo_root)
++        if not abs_target.is_relative_to(abs_root):
++            msg = f"{label} {path} must live inside repository root {repo_root}."
++            raise ValueError(msg)
++        rel_parts = abs_target.relative_to(abs_root).parts
++        _walk_no_symlinks(abs_root, rel_parts, label=label, full_path=path)
++        real_root = abs_root.resolve()
++        real_target = abs_target.resolve()
++        if not real_target.is_relative_to(real_root):
++            msg = f"{label} {path} must live inside repository root {repo_root}."
++            raise ValueError(msg)
++    else:
++        anchor = Path(abs_target.anchor)
++        rel_parts = abs_target.relative_to(anchor).parts
++        _walk_no_symlinks(anchor, rel_parts, label=label, full_path=path)
++    return abs_target
++
++
++def read_file_no_symlinks(
++    path: Path,
++    *,
++    repo_root: Path | None = None,
++    label: str = "file",
++    max_bytes: int = MAX_GATE_FILE_BYTES,
++) -> bytes:
++    """Read a regular file without traversing symlinks, using O_NOFOLLOW and bounded size."""
++    abs_target = _assert_no_symlinks(path, repo_root=repo_root, label=label)
++    flags = os.O_RDONLY | _O_NOFOLLOW
++    try:
++        fd = os.open(abs_target, flags)
++    except OSError as exc:
++        if exc.errno == errno.ELOOP:
++            msg = f"{label} contains forbidden symlink: {path}"
++            raise ValueError(msg) from exc
++        if exc.errno == errno.ENOENT:
++            msg = f"{label} not found: {path}"
++            raise FileNotFoundError(msg) from exc
++        raise
++    try:
++        st = os.fstat(fd)
++        if not stat.S_ISREG(st.st_mode):
++            msg = f"{label} is not a regular file: {path}"
++            raise ValueError(msg)
++        if st.st_size > max_bytes:
++            msg = f"{label} exceeds maximum allowed size ({max_bytes} bytes): {path}"
++            raise ValueError(msg)
++        chunks: list[bytes] = []
++        total = 0
++        while True:
++            chunk = os.read(fd, 65536)
++            if not chunk:
++                break
++            total += len(chunk)
++            if total > max_bytes:
++                msg = f"{label} exceeds maximum allowed size ({max_bytes} bytes): {path}"
++                raise ValueError(msg)
++            chunks.append(chunk)
++        return b"".join(chunks)
++    finally:
++        os.close(fd)
++
++
++def _parse_iso8601_timestamp(value: object, *, field: str) -> datetime:
+     if not isinstance(value, str) or not value.strip():
+         msg = f"OpenVEX {field} must be a non-empty RFC 3339 / ISO-8601 timestamp string."
+         raise OpenVexValidationError(msg)
+@@ -148,40 +282,118 @@ def _validate_iso8601_timestamp(value: object, *, field: str) -> str:
+     if parsed.tzinfo is None:
+         msg = f"OpenVEX {field} must include an explicit UTC or timezone offset: {normalized!r}"
+         raise OpenVexValidationError(msg)
+-    return normalized
++    return parsed
++
++
++def _validate_future_expiration(value: object, *, field: str, now: datetime) -> None:
++    parsed = _parse_iso8601_timestamp(value, field=field)
++    if parsed <= now:
++        msg = f"OpenVEX {field} has expired: {parsed.isoformat()} (now={now.isoformat()})."
++        raise OpenVexValidationError(msg)
++
++
++def _validate_vuln_identifier(value: object, *, field: str) -> None:
++    if not isinstance(value, str) or not value.strip():
++        msg = f"OpenVEX {field} must be a non-empty string."
++        raise OpenVexValidationError(msg)
++    cleaned = value.strip()
++    if not _SAFE_VULN_ID_RE.fullmatch(cleaned):
++        msg = f"OpenVEX {field} must be an exact non-wildcard identifier; got {value!r}."
++        raise OpenVexValidationError(msg)
+ 
+ 
+ def _validate_openvex_product(product: object, *, stmt_idx: int, prod_idx: int) -> None:
+-    if isinstance(product, dict):
+-        prod_id = product.get("@id")
+-        identifiers = product.get("identifiers")
+-        has_id = isinstance(prod_id, str) and bool(prod_id.strip())
+-        has_identifiers = isinstance(identifiers, dict) and any(
+-            isinstance(k, str) and bool(k.strip()) and isinstance(v, str) and bool(v.strip())
+-            for k, v in identifiers.items()
++    if not isinstance(product, dict):
++        msg = f"OpenVEX statement[{stmt_idx}].products[{prod_idx}] must be a JSON object."
++        raise OpenVexValidationError(msg)
++    prod_id = product.get("@id")
++    identifiers = product.get("identifiers")
++    purl = identifiers.get("purl") if isinstance(identifiers, dict) else None
++    if not isinstance(prod_id, str) or not prod_id.strip():
++        msg = f"OpenVEX statement[{stmt_idx}].products[{prod_idx}] must declare non-empty '@id'."
++        raise OpenVexValidationError(msg)
++    if not isinstance(purl, str) or not purl.strip():
++        msg = (
++            f"OpenVEX statement[{stmt_idx}].products[{prod_idx}] must declare "
++            "non-empty 'identifiers.purl'."
+         )
+-        if has_id or has_identifiers:
+-            return
+-    msg = (
+-        f"OpenVEX statement[{stmt_idx}].products[{prod_idx}] must be an object with "
+-        "non-empty '@id' or 'identifiers'."
++        raise OpenVexValidationError(msg)
++    prod_id_clean = prod_id.strip()
++    purl_clean = purl.strip()
++    if prod_id_clean != purl_clean:
++        msg = (
++            f"OpenVEX statement[{stmt_idx}].products[{prod_idx}] '@id' ({prod_id_clean!r}) "
++            f"must equal 'identifiers.purl' ({purl_clean!r})."
++        )
++        raise OpenVexValidationError(msg)
++    if not _VERSIONED_PURL_RE.fullmatch(purl_clean):
++        msg = (
++            f"OpenVEX statement[{stmt_idx}].products[{prod_idx}] must use a version-pinned "
++            f"non-wildcard purl (pkg:<type>/<name>@<version>); got {purl_clean!r}."
++        )
++        raise OpenVexValidationError(msg)
++
++
++def _validate_openvex_vulnerability(vuln: object, *, index: int) -> None:
++    if not isinstance(vuln, dict):
++        msg = f"OpenVEX statement[{index}].vulnerability.name must be a non-empty string."
++        raise OpenVexValidationError(msg)
++    _validate_vuln_identifier(
++        vuln.get("name"),
++        field=f"statement[{index}].vulnerability.name",
++    )
++    if "aliases" not in vuln:
++        return
++    aliases = vuln["aliases"]
++    if not isinstance(aliases, list):
++        msg = f"OpenVEX statement[{index}].vulnerability.aliases must be a JSON array."
++        raise OpenVexValidationError(msg)
++    for alias_idx, alias in enumerate(aliases):
++        _validate_vuln_identifier(
++            alias,
++            field=f"statement[{index}].vulnerability.aliases[{alias_idx}]",
++        )
++
++
++def _validate_not_affected_fields(
++    statement: Mapping[str, Any],
++    *,
++    index: int,
++    now: datetime,
++) -> None:
++    _parse_iso8601_timestamp(
++        statement.get("timestamp"),
++        field=f"statement[{index}].timestamp",
+     )
+-    raise OpenVexValidationError(msg)
++    _validate_future_expiration(
++        statement.get("expiration"),
++        field=f"statement[{index}].expiration",
++        now=now,
++    )
++    justification = statement.get("justification")
++    if not isinstance(justification, str) or justification not in OPENVEX_JUSTIFICATIONS:
++        allowed_j = ", ".join(sorted(OPENVEX_JUSTIFICATIONS))
++        msg = (
++            f"OpenVEX statement[{index}] with status 'not_affected' must declare a valid "
++            f"justification ({allowed_j}); got {justification!r}."
++        )
++        raise OpenVexValidationError(msg)
++
++    impact_statement = statement.get("impact_statement")
++    if not isinstance(impact_statement, str) or not impact_statement.strip():
++        msg = (
++            f"OpenVEX statement[{index}] with status 'not_affected' must include a "
++            "non-empty 'impact_statement'."
++        )
++        raise OpenVexValidationError(msg)
+ 
+ 
+-def _validate_openvex_statement(statement: object, *, index: int) -> None:
++def _validate_openvex_statement(statement: object, *, index: int, now: datetime) -> None:
+     if not isinstance(statement, dict):
+         msg = f"OpenVEX statement[{index}] must be a JSON object."
+         raise OpenVexValidationError(msg)
+ 
+-    vuln = statement.get("vulnerability")
+-    if (
+-        not isinstance(vuln, dict)
+-        or not isinstance(vuln.get("name"), str)
+-        or not vuln["name"].strip()
+-    ):
+-        msg = f"OpenVEX statement[{index}].vulnerability.name must be a non-empty string."
+-        raise OpenVexValidationError(msg)
++    _validate_openvex_vulnerability(statement.get("vulnerability"), index=index)
+ 
+     products = statement.get("products")
+     if not isinstance(products, list) or not products:
+@@ -197,35 +409,40 @@ def _validate_openvex_statement(statement: object, *, index: int) -> None:
+         raise OpenVexValidationError(msg)
+ 
+     if status == "not_affected":
+-        _validate_iso8601_timestamp(
++        _validate_not_affected_fields(statement, index=index, now=now)
++        return
++    if "timestamp" in statement:
++        _parse_iso8601_timestamp(
+             statement.get("timestamp"),
+             field=f"statement[{index}].timestamp",
+         )
+-        justification = statement.get("justification")
+-        if not isinstance(justification, str) or justification not in OPENVEX_JUSTIFICATIONS:
+-            allowed_j = ", ".join(sorted(OPENVEX_JUSTIFICATIONS))
+-            msg = (
+-                f"OpenVEX statement[{index}] with status 'not_affected' must declare a valid "
+-                f"justification ({allowed_j}); got {justification!r}."
+-            )
+-            raise OpenVexValidationError(msg)
++    if "expiration" in statement:
++        _validate_future_expiration(
++            statement.get("expiration"),
++            field=f"statement[{index}].expiration",
++            now=now,
++        )
+ 
+-        impact_statement = statement.get("impact_statement")
+-        if not isinstance(impact_statement, str) or not impact_statement.strip():
+-            msg = (
+-                f"OpenVEX statement[{index}] with status 'not_affected' must include a "
+-                "non-empty 'impact_statement'."
+-            )
++
++def _validate_openvex_optional_header(data: Mapping[str, Any], *, now: datetime) -> None:
++    if "@id" in data:
++        doc_id = data["@id"]
++        if not isinstance(doc_id, str) or not doc_id.strip():
++            msg = "OpenVEX '@id' must be a non-empty string when present."
+             raise OpenVexValidationError(msg)
+-    elif "timestamp" in statement:
+-        _validate_iso8601_timestamp(
+-            statement.get("timestamp"),
+-            field=f"statement[{index}].timestamp",
+-        )
++    if "timestamp" in data:
++        _parse_iso8601_timestamp(data["timestamp"], field="timestamp")
++    if "expiration" in data:
++        _validate_future_expiration(data["expiration"], field="expiration", now=now)
+ 
+ 
+-def validate_openvex_document(data: object) -> dict[str, Any]:
++def validate_openvex_document(
++    data: object,
++    *,
++    now: datetime | None = None,
++) -> dict[str, Any]:
+     """Validate an in-memory OpenVEX v0.2.0 JSON-LD document fail-closed."""
++    ref_now = datetime.now(UTC) if now is None else now
+     if not isinstance(data, dict):
+         msg = "OpenVEX document root must be a JSON object."
+         raise OpenVexValidationError(msg)
+@@ -245,14 +462,7 @@ def validate_openvex_document(data: object) -> dict[str, Any]:
+         msg = f"OpenVEX 'version' must be a positive integer >= 1; got {version!r}."
+         raise OpenVexValidationError(msg)
+ 
+-    if "@id" in data:
+-        doc_id = data["@id"]
+-        if not isinstance(doc_id, str) or not doc_id.strip():
+-            msg = "OpenVEX '@id' must be a non-empty string when present."
+-            raise OpenVexValidationError(msg)
+-
+-    if "timestamp" in data:
+-        _validate_iso8601_timestamp(data["timestamp"], field="timestamp")
++    _validate_openvex_optional_header(data, now=ref_now)
+ 
+     statements = data.get("statements")
+     if not isinstance(statements, list):
+@@ -260,33 +470,101 @@ def validate_openvex_document(data: object) -> dict[str, Any]:
+         raise OpenVexValidationError(msg)
+ 
+     for idx, statement in enumerate(statements):
+-        _validate_openvex_statement(statement, index=idx)
++        _validate_openvex_statement(statement, index=idx, now=ref_now)
+ 
+     return cast("dict[str, Any]", data)
+ 
+ 
+-def validate_openvex_file(path: Path) -> dict[str, Any]:
+-    """Read and strictly validate an OpenVEX v0.2.0 JSON-LD file from disk."""
+-    if not path.is_file():
+-        msg = f"OpenVEX document not found: {path}"
+-        raise OpenVexValidationError(msg)
++def validate_openvex_file(
++    path: Path,
++    *,
++    repo_root: Path | None = None,
++    now: datetime | None = None,
++) -> dict[str, Any]:
++    """Read (rejecting symlinks) and strictly validate an OpenVEX v0.2.0 JSON-LD file."""
+     try:
+-        raw = path.read_text(encoding="utf-8")
+-        parsed = json.loads(raw)
+-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
++        raw_bytes = read_file_no_symlinks(path, repo_root=repo_root, label="OpenVEX document")
++        parsed = json.loads(raw_bytes.decode("utf-8"))
++    except FileNotFoundError as exc:
++        msg = f"OpenVEX document not found: {path}"
++        raise OpenVexValidationError(msg) from exc
++    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+         msg = f"Failed to parse OpenVEX JSON document {path}: {exc}"
+         raise OpenVexValidationError(msg) from exc
+-    return validate_openvex_document(parsed)
++    return validate_openvex_document(parsed, now=now)
++
++
++def load_trusted_pr_openvex_bytes(
++    *,
++    repo_root: Path,
++    env: Mapping[str, str],
++) -> bytes | None:
++    """Load security/openvex.json from PR_BASE_SHA via git show when running a PR event."""
++    if env.get("GITHUB_EVENT_NAME", "").strip() != "pull_request":
++        return None
++    base_sha = env.get("PR_BASE_SHA", "").strip()
++    if not base_sha:
++        return None
++    if not _BASE_SHA_RE.fullmatch(base_sha):
++        msg = f"Invalid PR_BASE_SHA for trusted OpenVEX load: {base_sha!r}"
++        raise TrivyGateError(msg)
++    git_bin = shutil.which("git")
++    if git_bin is None:
++        msg = "git executable is required to load OpenVEX from PR_BASE_SHA."
++        raise TrivyGateError(msg)
++    proc = subprocess.run(  # noqa: S603
++        [git_bin, "show", f"{base_sha}:security/openvex.json"],
++        cwd=repo_root,
++        capture_output=True,
++        timeout=30,
++        check=False,
++    )
++    if proc.returncode != 0:
++        msg = f"Failed to load security/openvex.json from PR_BASE_SHA {base_sha}."
++        raise TrivyGateError(msg)
++    return proc.stdout
+ 
+ 
+-def validate_pinned_trivy_image(image: str) -> str:
+-    """Verify the Trivy image reference is pinned to a 64-char SHA256 digest."""
++@contextlib.contextmanager
++def _materialize_trusted_openvex(repo_root: Path, raw_bytes: bytes) -> Iterator[Path]:
++    ephemeral_parent = norm_abs_path(repo_root) / ".ci-tmp"
++    ephemeral_parent.mkdir(parents=True, exist_ok=True)
++    tmp_dir = Path(tempfile.mkdtemp(prefix="trusted-vex-", dir=ephemeral_parent))
++    tmp_dir.chmod(0o700)
++    vex_path = tmp_dir / "openvex.json"
++    fd = os.open(vex_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW, 0o600)
++    try:
++        os.fchmod(fd, 0o600)
++        view = memoryview(raw_bytes)
++        written = 0
++        while written < len(view):
++            written += os.write(fd, view[written:])
++    finally:
++        os.close(fd)
++    try:
++        yield vex_path
++    finally:
++        shutil.rmtree(tmp_dir, ignore_errors=True)
++        with contextlib.suppress(OSError):
++            ephemeral_parent.rmdir()
++
++
++def validate_pinned_trivy_image(
++    image: str,
++    *,
++    env: Mapping[str, str] | None = None,
++) -> str:
++    """Verify Trivy image is pinned to ghcr.io/aquasecurity/trivy@sha256:<64-hex>."""
+     normalized = image.strip()
+     if not _SHA256_PINNED_IMAGE_RE.fullmatch(normalized):
+         msg = (
+-            f"Trivy image must be SHA256-pinned (<registry>/<repo>@sha256:<64-hex>); got {image!r}"
++            "Trivy image must be SHA256-pinned "
++            f"(ghcr.io/aquasecurity/trivy@sha256:<64-hex>); got {image!r}"
+         )
+         raise TrivyGateError(msg)
++    if env is not None and is_ci_environment(env) and normalized != TRIVY_IMAGE:
++        msg = "Overriding --trivy-image is forbidden in CI."
++        raise TrivyGateError(msg)
+     return normalized
+ 
+ 
+@@ -300,7 +578,7 @@ def validate_target_image_ref(image: str) -> str:
+ 
+ 
+ def validate_lockfile_rel(rel_path: str, *, repo_root: Path) -> str:
+-    """Validate a relative lockfile path stays inside repo_root and exists."""
++    """Validate a relative lockfile path stays inside repo_root without symlinks."""
+     normalized = rel_path.strip()
+     if (
+         not _SAFE_LOCKFILE_REL_RE.fullmatch(normalized)
+@@ -309,11 +587,20 @@ def validate_lockfile_rel(rel_path: str, *, repo_root: Path) -> str:
+     ):
+         msg = f"Unsafe lockfile relative path: {rel_path!r}"
+         raise TrivyGateError(msg)
+-    resolved_root = repo_root.resolve()
+-    candidate = (resolved_root / normalized).resolve()
+-    if not candidate.is_relative_to(resolved_root) or not candidate.is_file():
++    abs_root = norm_abs_path(repo_root)
++    candidate = abs_root / normalized
++    try:
++        abs_target = _assert_no_symlinks(candidate, repo_root=abs_root, label="Lockfile")
++        fd = os.open(abs_target, os.O_RDONLY | _O_NOFOLLOW)
++        try:
++            if not stat.S_ISREG(os.fstat(fd).st_mode):
++                msg = f"Lockfile is not a regular file: {normalized}"
++                raise TrivyGateError(msg)
++        finally:
++            os.close(fd)
++    except (FileNotFoundError, OSError, ValueError) as exc:
+         msg = f"Lockfile not found inside repository root: {normalized}"
+-        raise TrivyGateError(msg)
++        raise TrivyGateError(msg) from exc
+     return normalized
+ 
+ 
+@@ -332,7 +619,14 @@ def resolve_sandbox_mode(env: Mapping[str, str]) -> str:
+     raise TrivyGateError(msg)
+ 
+ 
+-def _should_use_volumes_from(env: Mapping[str, str], *, override: bool | None = None) -> bool:
++def _should_use_volumes_from(
++    env: Mapping[str, str],
++    *,
++    override: bool | None = None,
++    sandbox_mode: str = "ephemeral-pr",
++) -> bool:
++    if sandbox_mode != "trusted-push":
++        return False
+     if override is not None:
+         return override
+     return DOCKERENV_PATH.is_file() and env.get("CI", "").strip() == "true"
+@@ -344,12 +638,13 @@ def _container_openvex_flag(
+     *,
+     workspace_dir: str = CONTAINER_WORKSPACE_DIR,
+ ) -> str:
+-    resolved_root = repo_root.resolve()
+-    resolved_vex = openvex_path.resolve()
+-    if not resolved_vex.is_relative_to(resolved_root):
++    try:
++        abs_target = _assert_no_symlinks(openvex_path, repo_root=repo_root, label="OpenVEX path")
++    except (FileNotFoundError, ValueError) as exc:
+         msg = f"OpenVEX path {openvex_path} must live inside repo_root {repo_root}."
+-        raise TrivyGateError(msg)
+-    rel_vex = resolved_vex.relative_to(resolved_root).as_posix()
++        raise TrivyGateError(msg) from exc
++    abs_root = norm_abs_path(repo_root)
++    rel_vex = abs_target.relative_to(abs_root).as_posix()
+     return f"{workspace_dir}/{rel_vex}"
+ 
+ 
+@@ -358,12 +653,12 @@ def build_trivy_db_refresh_cmd(
+     trivy_image: str,
+     cache_source: str,
+ ) -> list[str]:
+-    """Build the Docker command to refresh Trivy's vulnerability DB."""
++    """Build the hardened Docker command to refresh Trivy's vulnerability DB."""
+     return [
+         "docker",
+         "run",
+         "--rm",
+-        "--security-opt=no-new-privileges:true",
++        *HARDENED_CONTAINER_FLAGS,
+         "-v",
+         f"{cache_source}:{CONTAINER_TRIVY_CACHE_DIR}",
+         trivy_image,
+@@ -378,21 +673,23 @@ def _build_trivy_scan_cmd(
+     *,
+     ctx: TrivyScanContext,
+     extra_volumes: Sequence[str] = (),
++    extra_args: Sequence[str] = (),
+ ) -> list[str]:
+     cmd = [
+         "docker",
+         "run",
+         "--rm",
+-        "--security-opt=no-new-privileges:true",
++        *HARDENED_CONTAINER_FLAGS,
+     ]
+     for volume in extra_volumes:
+         cmd.extend(["-v", volume])
+     if ctx.use_volumes_from:
+-        cmd.extend(["--volumes-from", socket.gethostname(), "-w", ctx.container_workspace_dir])
++        cmd.extend(
++            ["--volumes-from", f"{socket.gethostname()}:ro", "-w", ctx.container_workspace_dir]
++        )
+     else:
+-        cmd.extend(["-v", f"{ctx.repo_root.resolve()}:{CONTAINER_WORKSPACE_DIR}:ro"])
+-    if not (ctx.use_volumes_from and ctx.ephemeral_cache):
+-        cmd.extend(["-v", f"{ctx.cache_source}:{CONTAINER_TRIVY_CACHE_DIR}"])
++        cmd.extend(["-v", f"{norm_abs_path(ctx.repo_root)}:{CONTAINER_WORKSPACE_DIR}:ro"])
++    cmd.extend(["-v", f"{ctx.cache_source}:{CONTAINER_TRIVY_CACHE_DIR}"])
+     cmd.extend(
+         [
+             ctx.trivy_image,
+@@ -408,11 +705,11 @@ def _build_trivy_scan_cmd(
+             ctx.openvex_container_path,
+         ]
+     )
+-    if ctx.use_volumes_from and ctx.ephemeral_cache:
+-        cmd.extend(["--cache-dir", ctx.cache_source])
+     if ctx.skip_db_update:
+         cmd.append("--skip-db-update")
+-    cmd.append(target)
++    cmd.extend(extra_args)
++    if target:
++        cmd.append(target)
+     return cmd
+ 
+ 
+@@ -425,16 +722,59 @@ def build_trivy_fs_cmd(*, lockfile_rel: str, ctx: TrivyScanContext) -> list[str]
+     )
+ 
+ 
+-def build_trivy_image_cmd(*, target_image: str, ctx: TrivyScanContext) -> list[str]:
+-    """Build the Docker command to scan a built container image with Trivy image mode."""
++def build_trivy_image_cmd(
++    *,
++    target_image: str,
++    ctx: TrivyScanContext,
++    input_tar_path: Path | None = None,
++) -> list[str]:
++    """Build the Docker command to scan a container image or saved tarball with Trivy."""
++    if input_tar_path is not None:
++        if ctx.use_volumes_from:
++            return _build_trivy_scan_cmd(
++                "image",
++                "",
++                ctx=ctx,
++                extra_args=("--input", str(input_tar_path)),
++            )
++        return _build_trivy_scan_cmd(
++            "image",
++            "",
++            ctx=ctx,
++            extra_volumes=(f"{input_tar_path.parent}:{CONTAINER_IMAGE_INPUT_DIR}:ro",),
++            extra_args=("--input", f"{CONTAINER_IMAGE_INPUT_DIR}/{input_tar_path.name}"),
++        )
+     return _build_trivy_scan_cmd(
+         "image",
+         target_image,
+         ctx=ctx,
+-        extra_volumes=("/var/run/docker.sock:/var/run/docker.sock",),
++        extra_volumes=("/var/run/docker.sock:/var/run/docker.sock:ro",),
+     )
+ 
+ 
++def _acquire_local_flock_with_timeout(
++    handle_fd: int,
++    *,
++    lock_file: Path,
++    timeout_seconds: int,
++) -> None:
++    if timeout_seconds < 1:
++        msg = f"lock_timeout_seconds must be >= 1; got {timeout_seconds}"
++        raise TrivyGateError(msg)
++    deadline = time.monotonic() + timeout_seconds
++    while True:
++        try:
++            fcntl.flock(handle_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
++        except BlockingIOError:
++            remaining = deadline - time.monotonic()
++            if remaining <= 0:
++                msg = f"Timed out acquiring {lock_file} after {timeout_seconds}s"
++                raise TrivyGateError(msg) from None
++            time.sleep(min(0.1, remaining))
++        else:
++            return
++
++
+ @contextlib.contextmanager
+ def _trusted_db_lock(
+     *,
+@@ -443,7 +783,7 @@ def _trusted_db_lock(
+     cwd: Path,
+     env: Mapping[str, str],
+ ) -> Iterator[None]:
+-    """Serialize shared Trivy DB refresh via flock on /locks/trivy-db.lock."""
++    """Serialize shared Trivy DB refresh and scans via flock on /locks/trivy-db.lock."""
+     resolved_lock_dir: Path | None = None
+     env_lock_dir = env.get("CI_LOCK_DIR", "").strip()
+     if lock_dir is not None:
+@@ -456,12 +796,18 @@ def _trusted_db_lock(
+     if resolved_lock_dir is not None:
+         resolved_lock_dir.mkdir(parents=True, exist_ok=True)
+         lock_file = resolved_lock_dir / TRIVY_LOCK_FILENAME
+-        with lock_file.open("a+", encoding="utf-8") as handle:
+-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
++        fd = os.open(lock_file, os.O_CREAT | os.O_RDWR | _O_NOFOLLOW, 0o600)
++        try:
++            os.fchmod(fd, 0o600)
++            _acquire_local_flock_with_timeout(
++                fd, lock_file=lock_file, timeout_seconds=lock_timeout_seconds
++            )
+             try:
+                 yield
+             finally:
+-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
++                fcntl.flock(fd, fcntl.LOCK_UN)
++        finally:
++            os.close(fd)
+         return
+ 
+     lock_cmd = [
+@@ -469,6 +815,12 @@ def _trusted_db_lock(
+         "run",
+         "--rm",
+         "-i",
++        "--cap-drop=ALL",
++        "--security-opt=no-new-privileges:true",
++        "--pids-limit=64",
++        "--read-only",
++        "--tmpfs",
++        "/tmp:rw,noexec,nosuid,nodev",  # noqa: S108
+         "-v",
+         f"{TRIVY_LOCK_VOLUME}:{TRIVY_LOCK_DIR}",
+         LOCK_IMAGE,
+@@ -507,7 +859,7 @@ def _trusted_db_lock(
+ @contextlib.contextmanager
+ def _ephemeral_workspace_cache(repo_root: Path) -> Iterator[str]:
+     """Create and clean up an isolated PR Trivy cache directory inside the workspace."""
+-    ephemeral_parent = repo_root.resolve() / ".ci-tmp"
++    ephemeral_parent = norm_abs_path(repo_root) / ".ci-tmp"
+     ephemeral_parent.mkdir(parents=True, exist_ok=True)
+     tmp_cache = tempfile.mkdtemp(prefix="trivy-cache-", dir=ephemeral_parent)
+     try:
+@@ -518,6 +870,34 @@ def _ephemeral_workspace_cache(repo_root: Path) -> Iterator[str]:
+             ephemeral_parent.rmdir()
+ 
+ 
++@contextlib.contextmanager
++def _exported_image_tar(
++    *,
++    repo_root: Path,
++    image_ref: str,
++    index: int,
++    env: Mapping[str, str],
++    runner: SubprocessRunner,
++) -> Iterator[tuple[int, Path | None]]:
++    """Export a container image via docker save into a private temp tarball."""
++    ephemeral_parent = norm_abs_path(repo_root) / ".ci-tmp"
++    ephemeral_parent.mkdir(parents=True, exist_ok=True)
++    tmp_dir = Path(tempfile.mkdtemp(prefix="trivy-image-", dir=ephemeral_parent))
++    tmp_dir.chmod(0o700)
++    tar_path = tmp_dir / f"image-{index}.tar"
++    try:
++        save_cmd = ["docker", "save", "-o", str(tar_path), image_ref]
++        proc = runner(save_cmd, cwd=repo_root, env=env)
++        if proc.returncode != 0:
++            yield int(proc.returncode), None
++            return
++        yield 0, tar_path
++    finally:
++        shutil.rmtree(tmp_dir, ignore_errors=True)
++        with contextlib.suppress(OSError):
++            ephemeral_parent.rmdir()
++
++
+ def run_trivy_gate(
+     config: TrivyGateConfig,
+     *,
+@@ -525,11 +905,15 @@ def run_trivy_gate(
+     runner: SubprocessRunner | None = None,
+ ) -> int:
+     """Validate OpenVEX and execute lockfile + container Trivy vulnerability scans."""
+-    validate_openvex_file(config.openvex_path)
+-    trivy_image = validate_pinned_trivy_image(config.trivy_image)
+     active_env = dict(os.environ if env is None else env)
+-    use_volumes_from = _should_use_volumes_from(active_env, override=config.use_volumes_from)
+-    ws_dir = str(config.repo_root.resolve()) if use_volumes_from else CONTAINER_WORKSPACE_DIR
++    trivy_image = validate_pinned_trivy_image(config.trivy_image, env=active_env)
++    validate_openvex_file(config.openvex_path, repo_root=config.repo_root)
++    use_volumes_from = _should_use_volumes_from(
++        active_env,
++        override=config.use_volumes_from,
++        sandbox_mode=config.sandbox_mode,
++    )
++    ws_dir = str(norm_abs_path(config.repo_root)) if use_volumes_from else CONTAINER_WORKSPACE_DIR
+     openvex_flag = _container_openvex_flag(
+         config.repo_root,
+         config.openvex_path,
+@@ -557,21 +941,21 @@ def run_trivy_gate(
+             if refresh_proc.returncode != 0:
+                 return int(refresh_proc.returncode)
+ 
+-        return _execute_scans(
+-            config=config,
+-            scan_ctx=TrivyScanContext(
+-                repo_root=config.repo_root,
+-                trivy_image=trivy_image,
+-                cache_source=TRIVY_CACHE_VOLUME,
+-                openvex_container_path=openvex_flag,
+-                skip_db_update=True,
+-                use_volumes_from=use_volumes_from,
+-                container_workspace_dir=ws_dir,
+-                ephemeral_cache=False,
+-            ),
+-            env=active_env,
+-            runner=active_runner,
+-        )
++            return _execute_scans(
++                config=config,
++                scan_ctx=TrivyScanContext(
++                    repo_root=config.repo_root,
++                    trivy_image=trivy_image,
++                    cache_source=TRIVY_CACHE_VOLUME,
++                    openvex_container_path=openvex_flag,
++                    skip_db_update=True,
++                    use_volumes_from=use_volumes_from,
++                    container_workspace_dir=ws_dir,
++                    ephemeral_cache=False,
++                ),
++                env=active_env,
++                runner=active_runner,
++            )
+ 
+     with _ephemeral_workspace_cache(config.repo_root) as ephemeral_cache:
+         return _execute_scans(
+@@ -610,10 +994,23 @@ def _execute_scans(
+             scan_ctx,
+             skip_db_update=scan_ctx.skip_db_update or bool(config.lockfiles) or idx > 0,
+         )
+-        cmd = build_trivy_image_cmd(target_image=target_image, ctx=step_ctx)
+-        proc = runner(cmd, cwd=config.repo_root, env=env)
+-        if proc.returncode != 0:
+-            return int(proc.returncode)
++        with _exported_image_tar(
++            repo_root=config.repo_root,
++            image_ref=target_image,
++            index=idx,
++            env=env,
++            runner=runner,
++        ) as (save_rc, tar_path):
++            if save_rc != 0 or tar_path is None:
++                return save_rc
++            cmd = build_trivy_image_cmd(
++                target_image=target_image,
++                ctx=step_ctx,
++                input_tar_path=tar_path,
++            )
++            proc = runner(cmd, cwd=config.repo_root, env=env)
++            if proc.returncode != 0:
++                return int(proc.returncode)
+ 
+     return 0
+ 
+@@ -670,6 +1067,79 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+     return parser.parse_args(list(argv) if argv is not None else None)
+ 
+ 
++def _run_with_openvex(
++    args: argparse.Namespace,
++    *,
++    repo_root: Path,
++    openvex_path: Path,
++    active_env: Mapping[str, str],
++    runner: SubprocessRunner | None,
++) -> int:
++    doc = validate_openvex_file(openvex_path, repo_root=repo_root)
++    if args.validate_openvex:
++        stmt_count = len(doc["statements"])
++        sys.stdout.write(
++            f"OpenVEX v0.2.0 validation passed: {openvex_path} ({stmt_count} statements)\n"
++        )
++        return 0
++
++    sandbox_mode = resolve_sandbox_mode(active_env)
++    validate_pinned_trivy_image(args.trivy_image, env=active_env)
++    images: list[str] = []
++    if args.runtime_image:
++        images.append(args.runtime_image)
++    if args.standalone_image:
++        images.append(args.standalone_image)
++    images.extend(args.image)
++    lockfiles = tuple(args.lockfile) if args.lockfile else DEFAULT_LOCKFILES
++
++    config = TrivyGateConfig(
++        repo_root=repo_root,
++        openvex_path=openvex_path,
++        trivy_image=args.trivy_image,
++        sandbox_mode=sandbox_mode,
++        lockfiles=lockfiles,
++        images=tuple(images),
++    )
++    return run_trivy_gate(config, env=active_env, runner=runner)
++
++
++def _resolve_default_openvex_and_run(
++    args: argparse.Namespace,
++    *,
++    repo_root: Path,
++    active_env: Mapping[str, str],
++    runner: SubprocessRunner | None,
++) -> int:
++    trusted_bytes = load_trusted_pr_openvex_bytes(repo_root=repo_root, env=active_env)
++    if trusted_bytes is not None:
++        with _materialize_trusted_openvex(repo_root, trusted_bytes) as trusted_vex:
++            return _run_with_openvex(
++                args,
++                repo_root=repo_root,
++                openvex_path=trusted_vex,
++                active_env=active_env,
++                runner=runner,
++            )
++
++    if (
++        active_env.get("GITHUB_EVENT_NAME", "").strip() == "pull_request"
++        and is_ci_environment(active_env)
++        and not args.validate_openvex
++    ):
++        msg = "PR mode in CI requires explicit --openvex or PR_BASE_SHA."
++        raise TrivyGateError(msg)
++
++    openvex_path = norm_abs_path(repo_root / DEFAULT_OPENVEX_REL)
++    return _run_with_openvex(
++        args,
++        repo_root=repo_root,
++        openvex_path=openvex_path,
++        active_env=active_env,
++        runner=runner,
++    )
++
++
+ def main(
+     argv: Sequence[str] | None = None,
+     *,
+@@ -678,43 +1148,28 @@ def main(
+ ) -> int:
+     """CLI entrypoint for Forgejo Trivy lockfile and container vulnerability gate."""
+     args = parse_args(argv)
+-    repo_root = args.repo_root.resolve()
+-    openvex_path = (
+-        args.openvex if args.openvex is not None else repo_root / DEFAULT_OPENVEX_REL
+-    ).resolve()
++    repo_root = norm_abs_path(args.repo_root)
++    active_env = dict(os.environ if env is None else env)
+ 
+     try:
+-        doc = validate_openvex_file(openvex_path)
+-        if args.validate_openvex:
+-            stmt_count = len(doc["statements"])
+-            sys.stdout.write(
+-                f"OpenVEX v0.2.0 validation passed: {openvex_path} ({stmt_count} statements)\n"
++        if args.openvex is not None:
++            return _run_with_openvex(
++                args,
++                repo_root=repo_root,
++                openvex_path=norm_abs_path(args.openvex),
++                active_env=active_env,
++                runner=runner,
+             )
+-            return 0
+-
+-        active_env = dict(os.environ if env is None else env)
+-        sandbox_mode = resolve_sandbox_mode(active_env)
+-        images: list[str] = []
+-        if args.runtime_image:
+-            images.append(args.runtime_image)
+-        if args.standalone_image:
+-            images.append(args.standalone_image)
+-        images.extend(args.image)
+-        lockfiles = tuple(args.lockfile) if args.lockfile else DEFAULT_LOCKFILES
+-
+-        config = TrivyGateConfig(
++        return _resolve_default_openvex_and_run(
++            args,
+             repo_root=repo_root,
+-            openvex_path=openvex_path,
+-            trivy_image=args.trivy_image,
+-            sandbox_mode=sandbox_mode,
+-            lockfiles=lockfiles,
+-            images=tuple(images),
++            active_env=active_env,
++            runner=runner,
+         )
+-        return run_trivy_gate(config, env=active_env, runner=runner)
+     except (OpenVexValidationError, TrivyGateError) as exc:
+         sys.stderr.write(f"run_trivy_gate: {exc}\n")
+         return 1
+ 
+ 
+-if __name__ == "__main__":
++if __name__ == "__main__":  # pragma: no cover
+     raise SystemExit(main())
+diff --git a/scripts/tests/test_python_dep_audit.py b/scripts/tests/test_python_dep_audit.py
+index 9730a9b36..bb28d56ae 100644
+--- a/scripts/tests/test_python_dep_audit.py
++++ b/scripts/tests/test_python_dep_audit.py
+@@ -5,6 +5,7 @@
+ from __future__ import annotations
+ 
+ import json
++import os
+ import re
+ import shutil
+ import subprocess
+@@ -35,7 +36,6 @@ from scripts.ci.python_dep_audit import (
+ from scripts.ci.run_trivy_gate import OPENVEX_CONTEXT, TrivyGateError
+ 
+ if TYPE_CHECKING:
+-    import os
+     from collections.abc import Mapping, Sequence
+ 
+ REPO_ROOT = Path(__file__).resolve().parents[2]
+@@ -107,6 +107,7 @@ def _make_workspace(
+                         "aliases": ["GHSA-rr9w-vmjp-9cg9"],
+                     },
+                     "timestamp": "2026-12-26T02:00:00Z",
++                    "expiration": "2099-01-01T00:00:00Z",
+                     "products": [
+                         {
+                             "@id": "pkg:pypi/pillow@13.0.0",
+@@ -201,18 +202,17 @@ def test_parse_and_validate_uv_lock_rejects_malformed_and_untrusted_entries(
+ 
+     stat_err_file = tmp_path / "stat_err.lock"
+     stat_err_file.write_text("version = 1\n", encoding="utf-8")
+-    real_stat = Path.stat
++    real_fstat = os.fstat
+ 
+-    def _fail_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+-        if self == stat_err_file:
++    def _fail_fstat(fd: int) -> os.stat_result:
++        if fd >= 0:
+             msg = "stat denied"
+             raise OSError(msg)
+-        return real_stat(self, follow_symlinks=follow_symlinks)
++        return real_fstat(fd)
+ 
+     with monkeypatch.context() as mp:
+-        mp.setattr(Path, "is_file", lambda self: self == stat_err_file)
+-        mp.setattr(Path, "stat", _fail_stat)
+-        with pytest.raises(PythonDepAuditError, match="Failed to stat"):
++        mp.setattr("scripts.ci.run_trivy_gate.os.fstat", _fail_fstat)
++        with pytest.raises(PythonDepAuditError, match="Failed to read UTF-8"):
+             parse_and_validate_uv_lock(stat_err_file)
+ 
+     bad_cases: list[tuple[str, str]] = [
+@@ -614,9 +614,9 @@ def test_build_osv_scan_cmd_hardening_and_dind_volumes_from(
+     )
+     assert host_cmd[:4] == ["docker", "run", "--rm", "--security-opt=no-new-privileges:true"]
+     assert "--cap-drop=ALL" in host_cmd
+-    assert "--pids-limit=256" in host_cmd
++    assert "--pids-limit=512" in host_cmd
+     assert "--read-only" in host_cmd
+-    assert "/tmp:rw,noexec,nosuid,size=64m" in host_cmd
++    assert "/tmp:rw,noexec,nosuid,nodev,size=64m" in host_cmd
+     assert f"{ws.resolve()}:/workspace:ro" in host_cmd
+     assert "requirements.txt:/workspace/.ci-tmp/py-dep-audit/requirements.txt" in host_cmd
+     assert OSV_SCANNER_IMAGE in host_cmd
+@@ -648,7 +648,13 @@ def test_openvex_exact_filtering_and_offline_json_modes(
+                     "aliases": ["GHSA-rr9w-vmjp-9cg9"],
+                 },
+                 "timestamp": "2026-12-26T02:00:00Z",
+-                "products": [{"@id": "pkg:pypi/Pillow@13.0.0"}],
++                "expiration": "2099-01-01T00:00:00Z",
++                "products": [
++                    {
++                        "@id": "pkg:pypi/Pillow@13.0.0",
++                        "identifiers": {"purl": "pkg:pypi/Pillow@13.0.0"},
++                    }
++                ],
+                 "status": "not_affected",
+                 "justification": "vulnerable_code_not_in_execute_path",
+                 "impact_statement": "ImageMath unused.",
+@@ -656,7 +662,12 @@ def test_openvex_exact_filtering_and_offline_json_modes(
+             {
+                 "vulnerability": {"name": "CVE-2026-8888"},
+                 "timestamp": "2026-12-26T02:00:00Z",
+-                "products": [{"@id": "pkg:pypi/urllib3@2.5.0"}],
++                "products": [
++                    {
++                        "@id": "pkg:pypi/urllib3@2.5.0",
++                        "identifiers": {"purl": "pkg:pypi/urllib3@2.5.0"},
++                    }
++                ],
+                 "status": "under_investigation",
+             },
+         ],
+@@ -668,23 +679,67 @@ def test_openvex_exact_filtering_and_offline_json_modes(
+     assert ("GHSA-rr9w-vmjp-9cg9", "pillow", "13.0.0") in waivers
+     assert ("CVE-2026-8888", "urllib3", "2.5.0") not in waivers
+ 
+-    # Defensive PURL and malformed waiver extraction edge cases
++    # Defensive PURL, expiration, wildcard, and alias-mismatch edge cases
+     assert extract_not_affected_waivers({"statements": "not-list"}) == set()
+     edge_waivers = extract_not_affected_waivers(
+         {
+             "statements": [
+                 {
+                     "status": "not_affected",
+-                    "vulnerability": {"name": "CVE-1", "aliases": [123, ""]},
++                    "expiration": "2099-01-01T00:00:00Z",
++                    "vulnerability": {"name": "CVE-1", "aliases": [123, "", "CVE-*"]},
+                     "products": [
+                         "not-a-dict",
+-                        {"@id": "pkg:npm/lodash@4.17.21"},
+-                        {"@id": "pkg:pypi/no-version"},
+-                        {"@id": "pkg:pypi/empty@"},
+-                        {"identifiers": {"purl": "pkg:pypi/good@1.2.3?arch=x86"}},
++                        {
++                            "@id": "pkg:npm/lodash@4.17.21",
++                            "identifiers": {"purl": "pkg:npm/lodash@4.17.21"},
++                        },
++                        {
++                            "@id": "pkg:pypi/no-version",
++                            "identifiers": {"purl": "pkg:pypi/no-version"},
++                        },
++                        {
++                            "@id": "pkg:pypi/empty@",
++                            "identifiers": {"purl": "pkg:pypi/empty@"},
++                        },
++                        {
++                            "@id": "pkg:pypi/mismatch@1.0.0",
++                            "identifiers": {"purl": "pkg:pypi/other@1.0.0"},
++                        },
++                        {
++                            "@id": "pkg:pypi/good@1.2.3?arch=x86",
++                            "identifiers": {"purl": "pkg:pypi/good@1.2.3?arch=x86"},
++                        },
++                    ],
++                },
++                {
++                    "status": "not_affected",
++                    "expiration": "2020-01-01T00:00:00Z",
++                    "vulnerability": {"name": "CVE-EXPIRED"},
++                    "products": [
++                        {
++                            "@id": "pkg:pypi/expired@1.0.0",
++                            "identifiers": {"purl": "pkg:pypi/expired@1.0.0"},
++                        }
++                    ],
++                },
++                {
++                    "status": "not_affected",
++                    "expiration": "2099-01-01T00:00:00",
++                    "vulnerability": {"name": "CVE-NAIVE"},
++                    "products": [
++                        {
++                            "@id": "pkg:pypi/naive@1.0.0",
++                            "identifiers": {"purl": "pkg:pypi/naive@1.0.0"},
++                        }
+                     ],
+                 },
+-                {"status": "not_affected", "vulnerability": "bad", "products": []},
++                {
++                    "status": "not_affected",
++                    "expiration": "2099-01-01T00:00:00Z",
++                    "vulnerability": "bad",
++                    "products": [],
++                },
+             ]
+         }
+     )
+@@ -743,10 +798,19 @@ def test_openvex_exact_filtering_and_offline_json_modes(
+                 "13.0.0",
+                 "npm",
+             ),
++            # Exact vuln_id match required; alias expansion must NOT waive an unwaived vuln_id.
++            OsvFinding(
++                "CVE-2026-UNWAIVED",
++                ("CVE-2026-137940",),
++                "pillow",
++                "pillow",
++                "13.0.0",
++                "PyPI",
++            ),
+         ],
+         waivers,
+     )
+-    assert len(unwaived) == 3
++    assert len(unwaived) == 4
+ 
+     unwaived_json = tmp_path / "unwaived.json"
+     unwaived_json.write_text(
+@@ -1506,3 +1570,121 @@ def test_run_python_dep_audit_subprocess_errors_and_unwaived_exit1(
+     )
+     assert rc_missing == 1
+     assert "Failed to execute OSV-Scanner subprocess: docker not found" in capsys.readouterr().err
++
++
++def test_osv_image_pin_ci_override_symlinks_and_pr_base_ref(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Security: enforce OSV registry pin, CI override block, symlink checks, and PR_BASE_SHA."""
++    ws = _make_workspace(tmp_path)
++    req_path = ws / ".ci-tmp" / "py-dep-audit" / "requirements.txt"
++
++    # Wrong registry/repo prefix rejected even with valid sha256 digest.
++    other_digest = "f" * 64
++    with pytest.raises(PythonDepAuditError, match=r"ghcr\.io/google/osv-scanner"):
++        validate_pinned_osv_image(f"evil.example/osv-scanner@sha256:{other_digest}")
++
++    # Valid prefix with different digest rejected in CI.
++    other_osv = f"ghcr.io/google/osv-scanner@sha256:{other_digest}"
++    assert validate_pinned_osv_image(other_osv, env={}) == other_osv
++    with pytest.raises(PythonDepAuditError, match="forbidden in CI"):
++        validate_pinned_osv_image(other_osv, env={"CI": "true"})
++    with pytest.raises(PythonDepAuditError, match="forbidden in CI"):
++        validate_pinned_osv_image(other_osv, env={"GITHUB_ACTIONS": "true"})
++
++    # Symlink on offline_json rejected.
++    real_json = tmp_path / "real.json"
++    real_json.write_text('{"results": []}', encoding="utf-8")
++    sym_json = tmp_path / "sym.json"
++    sym_json.symlink_to(real_json)
++    assert (
++        main(
++            ["--repo-root", str(ws), "--offline-json", str(sym_json)],
++            env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr"},
++        )
++        == 1
++    )
++
++    # PR mode in CI without --openvex or PR_BASE_SHA fails closed.
++    assert (
++        main(
++            ["--repo-root", str(ws), "--requirements", str(req_path)],
++            env={"CI": "true", "GITHUB_EVENT_NAME": "pull_request"},
++        )
++        == 1
++    )
++
++    # PR_BASE_SHA loads trusted OpenVEX bytes in memory.
++    vex_bytes = (ws / "security" / "openvex.json").read_bytes()
++    monkeypatch.setattr(
++        "scripts.ci.run_trivy_gate.subprocess.run",
++        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, stdout=vex_bytes, stderr=b""),
++    )
++    assert (
++        main(
++            [
++                "--repo-root",
++                str(ws),
++                "--requirements",
++                str(req_path),
++                "--offline-json",
++                str(real_json),
++            ],
++            env={"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": "b" * 40},
++        )
++        == 0
++    )
++
++    # Invalid JSON from PR_BASE_SHA fails closed.
++    monkeypatch.setattr(
++        "scripts.ci.run_trivy_gate.subprocess.run",
++        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, stdout=b"{bad", stderr=b""),
++    )
++    assert (
++        main(
++            [
++                "--repo-root",
++                str(ws),
++                "--requirements",
++                str(req_path),
++                "--offline-json",
++                str(real_json),
++            ],
++            env={"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": "b" * 40},
++        )
++        == 1
++    )
++
++    # PR / ephemeral-pr mode never uses --volumes-from even if override=True and .dockerenv exists.
++    fake_dockerenv = tmp_path / ".dockerenv"
++    fake_dockerenv.write_text("", encoding="utf-8")
++    monkeypatch.setattr("scripts.ci.python_dep_audit.DOCKERENV_PATH", fake_dockerenv)
++    seen_pr_cmds: list[list[str]] = []
++
++    def _record_pr_runner(
++        cmd: Sequence[str],
++        *,
++        cwd: Path,
++        env: Mapping[str, str],
++        check: bool = False,
++    ) -> subprocess.CompletedProcess[str]:
++        _ = (cwd, env, check)
++        seen_pr_cmds.append(list(cmd))
++        return subprocess.CompletedProcess(list(cmd), 0, '{"results": []}', "")
++
++    rc_pr = run_python_dep_audit(
++        PythonDepAuditConfig(
++            repo_root=ws,
++            lock_path=ws / "uv.lock",
++            requirements_path=req_path,
++            openvex_path=ws / "security" / "openvex.json",
++            osv_image=OSV_SCANNER_IMAGE,
++            sandbox_mode="ephemeral-pr",
++            use_volumes_from=True,
++        ),
++        env={"CI": "true", "GITHUB_EVENT_NAME": "pull_request"},
++        runner=_record_pr_runner,
++    )
++    assert rc_pr == 0
++    assert "--volumes-from" not in seen_pr_cmds[0]
+diff --git a/scripts/tests/test_sonar_scan.py b/scripts/tests/test_sonar_scan.py
+index c5447314a..f14913c31 100644
+--- a/scripts/tests/test_sonar_scan.py
++++ b/scripts/tests/test_sonar_scan.py
+@@ -128,19 +128,28 @@ def test_sonar_scan_constructs_sha256_pinned_docker_argv_without_leaking_token(
+     cmd = recorded["cmd"]
+     assert isinstance(cmd, list)
+     assert cmd[1:3] == ["run", "--rm"]
++    assert "--cap-drop=ALL" in cmd
++    assert "--security-opt=no-new-privileges:true" in cmd
++    assert "--pids-limit=512" in cmd
++    assert "--read-only" in cmd
++    assert "/tmp:rw,noexec,nosuid,nodev" in cmd
+     assert "-e" in cmd
+     e_idx = cmd.index("-e")
+     assert cmd[e_idx + 1] == "SONAR_TOKEN"
+     assert all(DUMMY_TOKEN not in part for part in cmd)
+     assert any(part.startswith("sonarsource/sonar-scanner-cli@sha256:") for part in cmd)
++    assert "-Dsonar.working.directory=/tmp/scannerwork" in cmd
++    assert "-Dsonar.userHome=/tmp/.sonar" in cmd
+     assert f"-Dsonar.scm.revision={DUMMY_SHA}" in cmd
+     assert "-Dsonar.python.coverage.reportPaths=coverage.xml" in cmd
+     assert "-Dsonar.javascript.lcov.reportPaths=kanban/web/coverage/lcov.info" in cmd
+     if use_volumes_from:
+         assert "--volumes-from" in cmd
++        vf_idx = cmd.index("--volumes-from")
++        assert cmd[vf_idx + 1].endswith(":ro")
+     else:
+         assert "-v" in cmd
+-        assert f"{tmp_path.resolve()}:/usr/src" in cmd
++        assert f"{tmp_path.resolve()}:/usr/src:ro" in cmd
+     assert recorded["timeout"] == 600
+     assert recorded["cwd"] == tmp_path.resolve()
+     env_dict = recorded["env"]
+diff --git a/scripts/tests/test_trivy_gate.py b/scripts/tests/test_trivy_gate.py
+index 012268311..0455bd489 100644
+--- a/scripts/tests/test_trivy_gate.py
++++ b/scripts/tests/test_trivy_gate.py
+@@ -4,6 +4,8 @@
+ 
+ from __future__ import annotations
+ 
++import errno
++import fcntl
+ import json
+ import subprocess
+ from pathlib import Path
+@@ -14,6 +16,7 @@ import yaml
+ 
+ from scripts.ci.run_trivy_gate import (
+     CONTAINER_OPENVEX_PATH,
++    HARDENED_CONTAINER_FLAGS,
+     OPENVEX_CONTEXT,
+     OPENVEX_JUSTIFICATIONS,
+     TRIVY_CACHE_VOLUME,
+@@ -23,11 +26,15 @@ from scripts.ci.run_trivy_gate import (
+     SubprocessRunner,
+     TrivyGateConfig,
+     TrivyGateError,
++    TrivyScanContext,
++    build_trivy_image_cmd,
+     main,
++    read_file_no_symlinks,
+     resolve_sandbox_mode,
+     run_trivy_gate,
+     validate_openvex_document,
+     validate_openvex_file,
++    validate_pinned_trivy_image,
+ )
+ 
+ if TYPE_CHECKING:
+@@ -61,11 +68,17 @@ def _valid_not_affected_statement(
+ ) -> dict[str, Any]:
+     return {
+         "vulnerability": {"name": "CVE-2026-0001"},
+-        "products": [{"@id": "pkg:pypi/example@1.0.0"}],
++        "products": [
++            {
++                "@id": "pkg:pypi/example@1.0.0",
++                "identifiers": {"purl": "pkg:pypi/example@1.0.0"},
++            }
++        ],
+         "status": "not_affected",
+         "justification": justification,
+         "impact_statement": "Function is gated behind disabled compile-time flag.",
+         "timestamp": "2026-12-15T01:00:00Z",
++        "expiration": "2099-01-01T00:00:00Z",
+     }
+ 
+ 
+@@ -98,9 +111,15 @@ def test_validate_openvex_accepts_all_not_affected_justifications_and_statuses()
+     statements.append(
+         {
+             "vulnerability": {"name": "CVE-2026-9999"},
+-            "products": [{"identifiers": {"purl": "pkg:npm/example@2.0.0"}}],
++            "products": [
++                {
++                    "@id": "pkg:npm/example@2.0.0",
++                    "identifiers": {"purl": "pkg:npm/example@2.0.0"},
++                }
++            ],
+             "status": "fixed",
+             "timestamp": "2026-12-15T02:00:00+00:00",
++            "expiration": "2099-01-01T00:00:00Z",
+         }
+     )
+     doc = {
+@@ -146,15 +165,24 @@ def test_run_trivy_gate_ephemeral_pr_scans_lockfiles_and_images_with_pinned_triv
+         env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr", "GITHUB_EVENT_NAME": "pull_request"},
+     )
+     assert rc == 0
+-    assert len(recorded_cmds) == 4
++    assert len(recorded_cmds) == 6
+ 
+-    # Must never mount shared Trivy BoltDB cache or /locks in ephemeral-pr mode.
+-    for cmd in recorded_cmds:
++    # Must never mount shared Trivy BoltDB cache, /locks, docker.sock, or --volumes-from in PR mode.
++    scan_cmds = [cmd for cmd in recorded_cmds if cmd[:2] == ["docker", "run"]]
++    assert len(scan_cmds) == 4
++    save_cmds = [cmd for cmd in recorded_cmds if cmd[:2] == ["docker", "save"]]
++    assert len(save_cmds) == 2
++
++    for cmd in scan_cmds:
+         joined = " ".join(cmd)
+         assert TRIVY_CACHE_VOLUME not in joined
+         assert TRIVY_LOCK_VOLUME not in joined
+         assert "/locks" not in joined
++        assert "/var/run/docker.sock" not in joined
++        assert "--volumes-from" not in cmd
+         assert "--scanners secret" not in joined
++        for hardened_flag in HARDENED_CONTAINER_FLAGS:
++            assert hardened_flag in cmd
+         assert TRIVY_IMAGE in cmd
+         assert "@sha256:" in TRIVY_IMAGE
+         for flag in (
+@@ -173,24 +201,26 @@ def test_run_trivy_gate_ephemeral_pr_scans_lockfiles_and_images_with_pinned_triv
+         host_cache_dir = Path(cache_mount.split(":", 1)[0])
+         assert host_cache_dir.is_relative_to(ws / ".ci-tmp")
+ 
+-    # Ephemeral cache directory is cleaned up after run completes.
++    # Ephemeral cache and saved tarballs are cleaned up after run completes.
+     assert not (ws / ".ci-tmp").exists()
+ 
+-    assert recorded_cmds[0][-1] == "/workspace/uv.lock"
+-    assert "fs" in recorded_cmds[0]
+-    assert recorded_cmds[1][-1] == "/workspace/pnpm-lock.yaml"
+-    assert "fs" in recorded_cmds[1]
+-    assert recorded_cmds[2][-1] == "kanban:runtime-slim-deadbeef"
+-    assert "image" in recorded_cmds[2]
+-    assert "/var/run/docker.sock:/var/run/docker.sock" in recorded_cmds[2]
+-    assert recorded_cmds[3][-1] == "kanban:standalone-deadbeef"
+-    assert "image" in recorded_cmds[3]
++    assert scan_cmds[0][-1] == "/workspace/uv.lock"
++    assert "fs" in scan_cmds[0]
++    assert scan_cmds[1][-1] == "/workspace/pnpm-lock.yaml"
++    assert "fs" in scan_cmds[1]
++    assert save_cmds[0][-1] == "kanban:runtime-slim-deadbeef"
++    assert "image" in scan_cmds[2]
++    assert "--input" in scan_cmds[2]
++    assert scan_cmds[2][-1].startswith("/scan-input/image-")
++    assert save_cmds[1][-1] == "kanban:standalone-deadbeef"
++    assert "image" in scan_cmds[3]
++    assert "--input" in scan_cmds[3]
+ 
+ 
+ def test_run_trivy_gate_trusted_push_mounts_shared_cache_and_uses_flock(
+     tmp_path: Path,
+ ) -> None:
+-    """Positive: trusted-push mounts kanban-ci-trivy-cache and refreshes DB under flock."""
++    """Positive: trusted-push mounts kanban-ci-trivy-cache and holds flock across scans."""
+     ws = _make_workspace(tmp_path)
+     lock_dir = tmp_path / "locks"
+     recorded_cmds: list[list[str]] = []
+@@ -204,9 +234,14 @@ def test_run_trivy_gate_trusted_push_mounts_shared_cache_and_uses_flock(
+     ) -> subprocess.CompletedProcess[str]:
+         _ = (cwd, env, check)
+         recorded_cmds.append(list(cmd))
+-        # Verify the lock file exists during DB refresh step.
+-        if "--download-db-only" in cmd:
+-            assert (lock_dir / "trivy-db.lock").is_file()
++        # Verify the flock is actively held during BOTH DB refresh AND every scan command.
++        lock_file = lock_dir / "trivy-db.lock"
++        assert lock_file.is_file()
++        with (
++            lock_file.open("r+", encoding="utf-8") as probe,
++            pytest.raises(BlockingIOError),
++        ):
++            fcntl.flock(probe.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+         return subprocess.CompletedProcess(list(cmd), 0, "", "")
+ 
+     cfg = TrivyGateConfig(
+@@ -224,12 +259,19 @@ def test_run_trivy_gate_trusted_push_mounts_shared_cache_and_uses_flock(
+         runner=_runner,
+     )
+     assert rc == 0
+-    assert len(recorded_cmds) == 5
++    assert len(recorded_cmds) == 7
+     assert "--download-db-only" in recorded_cmds[0]
+     assert f"{TRIVY_CACHE_VOLUME}:/root/.cache/trivy" in recorded_cmds[0]
+-    for scan_cmd in recorded_cmds[1:]:
++    for hardened_flag in HARDENED_CONTAINER_FLAGS:
++        assert hardened_flag in recorded_cmds[0]
++    scan_cmds = [cmd for cmd in recorded_cmds[1:] if cmd[:2] == ["docker", "run"]]
++    assert len(scan_cmds) == 4
++    for scan_cmd in scan_cmds:
+         assert f"{TRIVY_CACHE_VOLUME}:/root/.cache/trivy" in scan_cmd
+         assert "--skip-db-update" in scan_cmd
++        assert "/var/run/docker.sock" not in " ".join(scan_cmd)
++        for hardened_flag in HARDENED_CONTAINER_FLAGS:
++            assert hardened_flag in scan_cmd
+ 
+ 
+ class _FakeStdin:
+@@ -434,6 +476,141 @@ def test_openvex_negative_validation_cases(
+             },
+             "timestamp",
+         ),
++        (
++            {
++                **base,
++                "statements": [
++                    {k: v for k, v in _valid_not_affected_statement().items() if k != "expiration"}
++                ],
++            },
++            "expiration",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {**_valid_not_affected_statement(), "expiration": "2020-01-01T00:00:00Z"}
++                ],
++            },
++            "has expired",
++        ),
++        (
++            {**base, "expiration": "2020-01-01T00:00:00Z"},
++            "has expired",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {
++                        **_valid_not_affected_statement(),
++                        "vulnerability": {"name": "CVE-2026-*"},
++                    }
++                ],
++            },
++            "non-wildcard",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {
++                        **_valid_not_affected_statement(),
++                        "vulnerability": {"name": "CVE-2026-0001", "aliases": "bad"},
++                    }
++                ],
++            },
++            "aliases must be a JSON array",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {
++                        **_valid_not_affected_statement(),
++                        "vulnerability": {"name": "CVE-2026-0001", "aliases": ["GHSA-*"]},
++                    }
++                ],
++            },
++            "non-wildcard",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {
++                        **_valid_not_affected_statement(),
++                        "products": [
++                            {
++                                "@id": "pkg:pypi/example@1.0.0",
++                                "identifiers": {"purl": "pkg:pypi/other@1.0.0"},
++                            }
++                        ],
++                    }
++                ],
++            },
++            "must equal",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {
++                        **_valid_not_affected_statement(),
++                        "products": [
++                            {
++                                "@id": "pkg:pypi/example",
++                                "identifiers": {"purl": "pkg:pypi/example"},
++                            }
++                        ],
++                    }
++                ],
++            },
++            "version-pinned",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {
++                        **_valid_not_affected_statement(),
++                        "products": ["not-a-dict"],
++                    }
++                ],
++            },
++            "must be a JSON object",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {
++                        **_valid_not_affected_statement(),
++                        "products": [{"@id": "pkg:pypi/example@1.0.0"}],
++                    }
++                ],
++            },
++            "identifiers.purl",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {
++                        "vulnerability": {"name": "CVE-2026-0001"},
++                        "products": [
++                            {
++                                "@id": "pkg:pypi/example@1.0.0",
++                                "identifiers": {"purl": "pkg:pypi/example@1.0.0"},
++                            }
++                        ],
++                        "status": "fixed",
++                        "expiration": "2020-01-01T00:00:00Z",
++                    }
++                ],
++            },
++            "has expired",
++        ),
+     ]
+     for doc, pattern in bad_docs:
+         with pytest.raises(OpenVexValidationError, match=pattern):
+@@ -538,7 +715,7 @@ def test_trivy_nonzero_exit_propagates_immediately(tmp_path: Path) -> None:
+     ) -> subprocess.CompletedProcess[str]:
+         _ = (cwd, env, check)
+         seen_img_fail.append(list(cmd))
+-        rc = 1 if "kanban:runtime-slim-deadbeef" in cmd else 0
++        rc = 1 if cmd[:2] == ["docker", "run"] and "image" in cmd else 0
+         return subprocess.CompletedProcess(list(cmd), rc, "", "")
+ 
+     rc_img = run_trivy_gate(
+@@ -554,7 +731,37 @@ def test_trivy_nonzero_exit_propagates_immediately(tmp_path: Path) -> None:
+         runner=_fail_image,
+     )
+     assert rc_img == 1
+-    assert len(seen_img_fail) == 3
++    assert len(seen_img_fail) == 4  # 2 fs + 1 docker save + 1 trivy image
++
++    # 2b. Failure during docker save propagates immediately without running trivy image.
++    seen_save_fail: list[list[str]] = []
++
++    def _fail_save(
++        cmd: Sequence[str],
++        *,
++        cwd: Path,
++        env: Mapping[str, str],
++        check: bool = False,
++    ) -> subprocess.CompletedProcess[str]:
++        _ = (cwd, env, check)
++        seen_save_fail.append(list(cmd))
++        rc = 3 if cmd[:2] == ["docker", "save"] else 0
++        return subprocess.CompletedProcess(list(cmd), rc, "", "save failed")
++
++    rc_save = run_trivy_gate(
++        TrivyGateConfig(
++            repo_root=ws,
++            openvex_path=ws / "security" / "openvex.json",
++            trivy_image=TRIVY_IMAGE,
++            sandbox_mode="ephemeral-pr",
++            lockfiles=(),
++            images=("kanban:runtime-slim-deadbeef",),
++        ),
++        env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr"},
++        runner=_fail_save,
++    )
++    assert rc_save == 3
++    assert len(seen_save_fail) == 1
+ 
+     # 3. Failure during trusted-push DB refresh propagates immediately without running scans.
+     seen_db_fail: list[list[str]] = []
+@@ -663,15 +870,16 @@ def test_run_trivy_gate_volumes_from_in_dind_ci(
+         runner=_record_into(trusted_cmds),
+     )
+     assert rc_trusted == 0
+-    assert len(trusted_cmds) == 3
++    assert len(trusted_cmds) == 4  # db refresh + fs + docker save + image
+     fs_cmd = trusted_cmds[1]
+     assert "--volumes-from" in fs_cmd
+-    assert "runner-ctr-1" in fs_cmd
++    assert "runner-ctr-1:ro" in fs_cmd
+     assert str(ws.resolve()) in fs_cmd
+     assert f"{ws.resolve()}/security/openvex.json" in fs_cmd
+     assert fs_cmd[-1] == f"{ws.resolve()}/uv.lock"
+     assert f"{TRIVY_CACHE_VOLUME}:/root/.cache/trivy" in fs_cmd
+ 
++    # PR / ephemeral-pr mode MUST drop --volumes-from even if CI=true and override=True.
+     ephemeral_cmds: list[list[str]] = []
+     rc_ephemeral = run_trivy_gate(
+         TrivyGateConfig(
+@@ -689,6 +897,254 @@ def test_run_trivy_gate_volumes_from_in_dind_ci(
+     assert rc_ephemeral == 0
+     assert len(ephemeral_cmds) == 1
+     eph_cmd = ephemeral_cmds[0]
+-    assert "--volumes-from" in eph_cmd
+-    assert "--cache-dir" in eph_cmd
+-    assert not any(arg.endswith(":/root/.cache/trivy") for arg in eph_cmd)
++    assert "--volumes-from" not in eph_cmd
++    assert any(arg.endswith(":/root/.cache/trivy") for arg in eph_cmd)
++
++    # Direct build_trivy_image_cmd without tarball mounts docker.sock read-only.
++    sock_cmd = build_trivy_image_cmd(
++        target_image="kanban:runtime-slim-abc",
++        ctx=TrivyScanContext(
++            repo_root=ws, trivy_image=TRIVY_IMAGE, cache_source=TRIVY_CACHE_VOLUME
++        ),
++    )
++    assert "/var/run/docker.sock:/var/run/docker.sock:ro" in sock_cmd
++
++
++def test_trivy_image_pin_ci_override_symlinks_pr_base_ref_and_lock_timeout(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Security: enforce registry pin, CI override block, symlinks, PR_BASE_SHA, and timeout."""
++    ws = _make_workspace(tmp_path)
++
++    # Wrong registry/repo prefix rejected even with valid 64-hex sha256 digest.
++    fake_digest = "a" * 64
++    with pytest.raises(TrivyGateError, match=r"ghcr\.io/aquasecurity/trivy"):
++        validate_pinned_trivy_image(f"evil.example/trivy@sha256:{fake_digest}")
++
++    # Valid registry prefix with different digest rejected in CI.
++    other_trivy = f"ghcr.io/aquasecurity/trivy@sha256:{fake_digest}"
++    assert validate_pinned_trivy_image(other_trivy, env={}) == other_trivy
++    with pytest.raises(TrivyGateError, match="forbidden in CI"):
++        validate_pinned_trivy_image(other_trivy, env={"CI": "true"})
++    with pytest.raises(TrivyGateError, match="forbidden in CI"):
++        validate_pinned_trivy_image(other_trivy, env={"GITHUB_ACTIONS": "true"})
++
++    # Symlink on uv.lock and parent dir of openvex.json rejected.
++    real_lock = tmp_path / "real.lock"
++    real_lock.write_text("version = 1\n", encoding="utf-8")
++    (ws / "uv.lock").unlink()
++    (ws / "uv.lock").symlink_to(real_lock)
++    assert (
++        main(
++            ["--repo-root", str(ws)],
++            env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr"},
++        )
++        == 1
++    )
++    (ws / "uv.lock").unlink()
++    (ws / "uv.lock").write_text("version = 1\n", encoding="utf-8")
++
++    sym_vex = ws / "security" / "sym.json"
++    sym_vex.symlink_to(ws / "security" / "openvex.json")
++    with pytest.raises(OpenVexValidationError, match="symlink"):
++        validate_openvex_file(sym_vex, repo_root=ws)
++
++    # Non-contained path rejected in read_file_no_symlinks (repo_root=None works on real file).
++    assert read_file_no_symlinks(real_lock, label="lock") == b"version = 1\n"
++    sym_outside = tmp_path / "sym_outside.lock"
++    sym_outside.symlink_to(real_lock)
++    with pytest.raises(ValueError, match="symlink"):
++        read_file_no_symlinks(sym_outside, label="lock")
++
++    # CI=true pull_request without --openvex or PR_BASE_SHA fails closed.
++    assert (
++        main(
++            ["--repo-root", str(ws)],
++            env={"CI": "true", "GITHUB_EVENT_NAME": "pull_request"},
++        )
++        == 1
++    )
++
++    # Invalid PR_BASE_SHA fails closed.
++    assert (
++        main(
++            ["--repo-root", str(ws)],
++            env={"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": "not-a-sha"},
++        )
++        == 1
++    )
++
++    # Valid PR_BASE_SHA loads security/openvex.json from git show.
++    vex_bytes = (ws / "security" / "openvex.json").read_bytes()
++    monkeypatch.setattr(
++        "scripts.ci.run_trivy_gate.subprocess.run",
++        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, stdout=vex_bytes, stderr=b""),
++    )
++    assert (
++        main(
++            ["--repo-root", str(ws), "--validate-openvex"],
++            env={"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": "a" * 40},
++        )
++        == 0
++    )
++
++    # Local fcntl.flock timeout raises TrivyGateError.
++    lock_dir = tmp_path / "busy_locks"
++    lock_dir.mkdir()
++    lock_file = lock_dir / "trivy-db.lock"
++    lock_file.write_text("", encoding="utf-8")
++    with lock_file.open("r+", encoding="utf-8") as holder:
++        fcntl.flock(holder.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
++        cfg = TrivyGateConfig(
++            repo_root=ws,
++            openvex_path=ws / "security" / "openvex.json",
++            trivy_image=TRIVY_IMAGE,
++            sandbox_mode="trusted-push",
++            lockfiles=("uv.lock",),
++            images=(),
++            lock_dir=lock_dir,
++            lock_timeout_seconds=1,
++        )
++        with pytest.raises(TrivyGateError, match="Timed out acquiring"):
++            run_trivy_gate(
++                cfg,
++                env={"CI_RUNNER_SANDBOX_MODE": "trusted-push"},
++                runner=lambda cmd, **_kw: subprocess.CompletedProcess(list(cmd), 0, "", ""),
++            )
++        fcntl.flock(holder.fileno(), fcntl.LOCK_UN)
++
++    # lock_timeout_seconds < 1 fails closed.
++    with pytest.raises(TrivyGateError, match="lock_timeout_seconds"):
++        run_trivy_gate(
++            TrivyGateConfig(
++                repo_root=ws,
++                openvex_path=ws / "security" / "openvex.json",
++                trivy_image=TRIVY_IMAGE,
++                sandbox_mode="trusted-push",
++                lockfiles=("uv.lock",),
++                images=(),
++                lock_dir=lock_dir,
++                lock_timeout_seconds=0,
++            ),
++            env={"CI_RUNNER_SANDBOX_MODE": "trusted-push"},
++            runner=lambda cmd, **_kw: subprocess.CompletedProcess(list(cmd), 0, "", ""),
++        )
++
++
++def test_trivy_edge_error_branches(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Boundary: cover remaining fail-closed branches in run_trivy_gate."""
++    ws = _make_workspace(tmp_path)
++
++    # Non-regular file (directory) rejected by read_file_no_symlinks and validate_lockfile_rel.
++    with pytest.raises(ValueError, match="regular file"):
++        read_file_no_symlinks(ws / "security", repo_root=ws, label="dir")
++    (ws / "dir.lock").mkdir()
++    assert main(["--repo-root", str(ws), "--lockfile", "dir.lock"], env={}) == 1
++
++    # Non-dict vulnerability fails OpenVEX validation.
++    with pytest.raises(OpenVexValidationError, match=r"vulnerability\.name"):
++        validate_openvex_document(
++            {
++                "@context": OPENVEX_CONTEXT,
++                "author": "Security",
++                "version": 1,
++                "statements": [{**_valid_not_affected_statement(), "vulnerability": "bad"}],
++            }
++        )
++
++    # os.open ELOOP / ENOENT handling in read_file_no_symlinks.
++    real_file = ws / "security" / "openvex.json"
++    with monkeypatch.context() as mp:
++        mp.setattr(
++            "scripts.ci.run_trivy_gate.os.open",
++            lambda *_a, **_kw: (_ for _ in ()).throw(OSError(errno.ELOOP, "symlink loop")),
++        )
++        with pytest.raises(ValueError, match="symlink"):
++            read_file_no_symlinks(real_file, repo_root=ws, label="vex")
++    with monkeypatch.context() as mp:
++        mp.setattr(
++            "scripts.ci.run_trivy_gate.os.open",
++            lambda *_a, **_kw: (_ for _ in ()).throw(OSError(errno.ENOENT, "gone")),
++        )
++        with pytest.raises(FileNotFoundError, match="not found"):
++            read_file_no_symlinks(real_file, repo_root=ws, label="vex")
++
++    # git missing and git show failure on PR_BASE_SHA.
++    with monkeypatch.context() as mp:
++        mp.setattr("scripts.ci.run_trivy_gate.shutil.which", lambda _name: None)
++        assert (
++            main(
++                ["--repo-root", str(ws)],
++                env={"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": "a" * 40},
++            )
++            == 1
++        )
++    with monkeypatch.context() as mp:
++        mp.setattr(
++            "scripts.ci.run_trivy_gate.subprocess.run",
++            lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 128, stdout=b"", stderr=b"missing"),
++        )
++        assert (
++            main(
++                ["--repo-root", str(ws)],
++                env={"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": "a" * 40},
++            )
++            == 1
++        )
++
++    # CI_LOCK_DIR env var and volumes_from override in trusted-push.
++    env_lock_dir = tmp_path / "env_locks"
++    assert (
++        run_trivy_gate(
++            TrivyGateConfig(
++                repo_root=ws,
++                openvex_path=ws / "security" / "openvex.json",
++                trivy_image=TRIVY_IMAGE,
++                sandbox_mode="trusted-push",
++                lockfiles=("uv.lock",),
++                images=(),
++                use_volumes_from=False,
++            ),
++            env={"CI_RUNNER_SANDBOX_MODE": "trusted-push", "CI_LOCK_DIR": str(env_lock_dir)},
++            runner=lambda cmd, **_kw: subprocess.CompletedProcess(list(cmd), 0, "", ""),
++        )
++        == 0
++    )
++    assert (env_lock_dir / "trivy-db.lock").is_file()
++
++    # build_trivy_image_cmd with tarball and volumes_from=True passes direct path.
++    tar_path = ws / ".ci-tmp" / "image-0.tar"
++    vf_img_cmd = build_trivy_image_cmd(
++        target_image="kanban:runtime-slim-abc",
++        ctx=TrivyScanContext(
++            repo_root=ws,
++            trivy_image=TRIVY_IMAGE,
++            cache_source=TRIVY_CACHE_VOLUME,
++            use_volumes_from=True,
++        ),
++        input_tar_path=tar_path,
++    )
++    assert "--input" in vf_img_cmd
++    assert str(tar_path) in vf_img_cmd
++    assert "/var/run/docker.sock" not in " ".join(vf_img_cmd)
++
++    # _container_openvex_flag rejects escaped openvex_path inside run_trivy_gate.
++    outside_vex = tmp_path / "escaped.json"
++    outside_vex.write_text((ws / "security" / "openvex.json").read_text(), encoding="utf-8")
++    with pytest.raises((OpenVexValidationError, TrivyGateError), match="inside repo"):
++        run_trivy_gate(
++            TrivyGateConfig(
++                repo_root=ws,
++                openvex_path=outside_vex,
++                trivy_image=TRIVY_IMAGE,
++                sandbox_mode="ephemeral-pr",
++                lockfiles=(),
++                images=(),
++            ),
++            env={},
++            runner=lambda cmd, **_kw: subprocess.CompletedProcess(list(cmd), 0, "", ""),
++        )
+diff --git a/security/openvex.json b/security/openvex.json
+index d25a4e24a..529972e1f 100644
+--- a/security/openvex.json
++++ b/security/openvex.json
+@@ -14,6 +14,7 @@
+         ]
+       },
+       "timestamp": "2026-12-26T02:00:00Z",
++      "expiration": "2027-06-30T00:00:00Z",
+       "products": [
+         {
+           "@id": "pkg:pypi/pillow@13.0.0",
+diff --git a/scripts/tests/test_ci_ssh_keygen.py b/scripts/tests/test_ci_ssh_keygen.py
+new file mode 100644
+index 000000000..08d237d87
+--- /dev/null
++++ b/scripts/tests/test_ci_ssh_keygen.py
+@@ -0,0 +1,586 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Unit and security tests for CI-only scripts/ci/bin/ssh-keygen shim (KAN-975)."""
++
++from __future__ import annotations
++
++import base64
++import importlib.machinery
++import importlib.util
++import io
++import os
++import stat
++import struct
++import subprocess
++import sys
++from datetime import UTC, datetime, timedelta
++from pathlib import Path
++from typing import TYPE_CHECKING
++
++import pytest
++from cryptography.hazmat.primitives import serialization
++from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
++from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key
++
++if TYPE_CHECKING:
++    from types import ModuleType
++
++REPO_ROOT = Path(__file__).resolve().parents[2]
++SHIM_PATH = REPO_ROOT / "scripts" / "ci" / "bin" / "ssh-keygen"
++
++
++def _load_shim() -> ModuleType:
++    loader = importlib.machinery.SourceFileLoader("ci_ssh_keygen_shim", str(SHIM_PATH))
++    spec = importlib.util.spec_from_loader("ci_ssh_keygen_shim", loader)
++    assert spec is not None
++    module = importlib.util.module_from_spec(spec)
++    sys.modules[spec.name] = module
++    loader.exec_module(module)
++    return module
++
++
++def _run_shim(
++    args: list[str],
++    *,
++    input_bytes: bytes | None = None,
++) -> subprocess.CompletedProcess[bytes]:
++    return subprocess.run(
++        [sys.executable, str(SHIM_PATH), *args],
++        input=input_bytes,
++        capture_output=True,
++        check=False,
++    )
++
++
++def _write_sig_armor(path: Path, blob: bytes) -> None:
++    b64_blob = base64.b64encode(blob).decode("ascii")
++    text = (
++        "-----BEGIN SSH SIGNATURE-----\n"
++        + "\n".join(b64_blob[i : i + 70] for i in range(0, len(b64_blob), 70))
++        + "\n-----END SSH SIGNATURE-----\n"
++    )
++    path.write_text(text, encoding="utf-8")
++
++
++def test_keygen_atomic_permissions_and_refuses_overwrite_and_symlinks(tmp_path: Path) -> None:
++    """Positive & Security: private keys are created atomically 0o600; overwrites fail."""
++    key_path = tmp_path / "id_ed25519"
++    proc = _run_shim(["-t", "ed25519", "-N", "", "-f", str(key_path), "-C", "ci@example.com"])
++    assert proc.returncode == 0, proc.stderr
++    assert key_path.is_file()
++    assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
++    pub_path = Path(f"{key_path}.pub")
++    assert pub_path.is_file()
++    assert "ci@example.com" in pub_path.read_text(encoding="utf-8")
++
++    # Refuse overwriting existing private key.
++    proc_overwrite = _run_shim(["-t", "ed25519", "-f", str(key_path)])
++    assert proc_overwrite.returncode == 1
++    assert b"refusing to overwrite existing key" in proc_overwrite.stderr
++
++    # Refuse overwriting existing public key.
++    only_pub = tmp_path / "only_pub"
++    Path(f"{only_pub}.pub").write_text("existing\n", encoding="utf-8")
++    proc_pub = _run_shim(["-f", str(only_pub)])
++    assert proc_pub.returncode == 1
++    assert b"refusing to overwrite existing public key" in proc_pub.stderr
++
++    # Refuse symlink destination.
++    target = tmp_path / "real_target"
++    target.write_text("do-not-touch\n", encoding="utf-8")
++    sym_key = tmp_path / "sym_key"
++    sym_key.symlink_to(target)
++    proc_sym = _run_shim(["-f", str(sym_key)])
++    assert proc_sym.returncode == 1
++    assert target.read_text(encoding="utf-8") == "do-not-touch\n"
++
++    # Reject non-ed25519 key type and missing -f.
++    proc_rsa = _run_shim(["-t", "rsa", "-f", str(tmp_path / "rsa_key")])
++    assert proc_rsa.returncode == 1
++    assert b"unsupported key type" in proc_rsa.stderr
++
++    proc_missing_f = _run_shim(["-t", "ed25519"])
++    assert proc_missing_f.returncode == 1
++    assert b"missing -f" in proc_missing_f.stderr
++
++
++def test_unknown_y_verbs_fail_immediately_without_touching_f(tmp_path: Path) -> None:
++    """Security: unknown or missing -Y verb never falls through to keygen."""
++    victim = tmp_path / "do_not_create"
++    for bad_args in (
++        ["-Y", "bogus", "-f", str(victim)],
++        ["-Ybogus", "-f", str(victim)],
++        ["-Y"],
++        ["-f", str(victim), "-Y"],
++    ):
++        proc = _run_shim(bad_args)
++        assert proc.returncode == 1, bad_args
++        assert b"unsupported -Y operation" in proc.stderr
++        assert not victim.exists()
++
++
++def test_sign_verify_find_principals_and_check_novalidate_roundtrip(tmp_path: Path) -> None:
++    """Positive & Security: full sign/verify lifecycle, no .pub fallback, no blind args[-1]."""
++    key_path = tmp_path / "signer"
++    assert _run_shim(["-f", str(key_path), "-C", "signer@example.com"]).returncode == 0
++    pub_b64 = Path(f"{key_path}.pub").read_text(encoding="utf-8").split()[1]
++
++    payload = tmp_path / "commit.txt"
++    payload.write_bytes(b"tree abc123\n\nSigned commit\n")
++
++    # Reject blind args[-1] / wrong positional count.
++    assert _run_shim(["-Y", "sign", "-f", str(key_path), "-n", "git"]).returncode == 1
++    assert (
++        _run_shim(
++            ["-Y", "sign", "-f", str(key_path), "-n", "git", str(payload), "extra"]
++        ).returncode
++        == 1
++    )
++    assert _run_shim(["-Y", "sign", "-n", "git", str(payload)]).returncode == 1
++    assert _run_shim(["-Y", "sign", "-f", str(key_path), "-n", "", str(payload)]).returncode == 1
++
++    # Refuse silently stripping .pub suffix on _load_privkey.
++    pub_proc = _run_shim(["-Y", "sign", "-f", f"{key_path}.pub", "-n", "git", str(payload)])
++    assert pub_proc.returncode == 1
++    assert not Path(f"{payload}.sig").exists()
++
++    # Valid sign with attached -f / -n and '--' terminator.
++    sign_proc = _run_shim(["-Ysign", f"-f{key_path}", "-ngit", "--", str(payload)])
++    assert sign_proc.returncode == 0, sign_proc.stderr
++    sig_path = Path(f"{payload}.sig")
++    assert sig_path.is_file()
++
++    # check-novalidate verifies valid signature and rejects wrong namespace or tampered payload.
++    ok_check = _run_shim(
++        ["-Y", "check-novalidate", "-n", "git", "-s", str(sig_path)],
++        input_bytes=payload.read_bytes(),
++    )
++    assert ok_check.returncode == 0
++    assert b'Good "git" signature with ED25519 key SHA256:' in ok_check.stdout
++
++    assert (
++        _run_shim(
++            ["-Y", "check-novalidate", "-n", "file", "-s", str(sig_path)],
++            input_bytes=payload.read_bytes(),
++        ).returncode
++        == 1
++    )
++    assert (
++        _run_shim(
++            ["-Y", "check-novalidate", "-n", "git", "-s", str(sig_path)],
++            input_bytes=b"tampered",
++        ).returncode
++        == 1
++    )
++    assert _run_shim(["-Y", "check-novalidate"]).returncode == 1
++
++    # Verify allowed_signers with namespaces, valid-after, and valid-before.
++    now = datetime.now(UTC)
++    past = (now - timedelta(days=2)).strftime("%Y%m%d%H%M%S")
++    future = (now + timedelta(days=2)).strftime("%Y%m%d%H%M%S")
++    signers = tmp_path / "allowed_signers"
++    signers.write_text(
++        "# comment line\n"
++        f'alice@example.com,ops@example.com namespaces="git,file",'
++        f'valid-after="{past}",valid-before="{future}" ssh-ed25519 {pub_b64}\n',
++        encoding="utf-8",
++    )
++
++    find_ok = _run_shim(["-Y", "find-principals", "-f", str(signers), "-s", str(sig_path)])
++    assert find_ok.returncode == 0
++    assert find_ok.stdout.decode("utf-8").splitlines() == ["alice@example.com", "ops@example.com"]
++
++    assert (
++        _run_shim(
++            ["-Y", "find-principals", "-f", str(signers), "-s", str(sig_path), "-n", "wrong"]
++        ).returncode
++        == 1
++    )
++    assert _run_shim(["-Y", "find-principals", "-f", str(signers)]).returncode == 1
++
++    verify_ok = _run_shim(
++        [
++            "-Y",
++            "verify",
++            "-f",
++            str(signers),
++            "-I",
++            "alice@example.com",
++            "-n",
++            "git",
++            "-s",
++            str(sig_path),
++        ],
++        input_bytes=payload.read_bytes(),
++    )
++    assert verify_ok.returncode == 0
++    assert b'Good "git" signature for alice@example.com' in verify_ok.stdout
++
++    # Wrong principal, wrong namespace, tampered payload, missing args all fail.
++    assert (
++        _run_shim(
++            ["-Y", "verify", "-f", str(signers), "-I", "mallory", "-n", "git", "-s", str(sig_path)],
++            input_bytes=payload.read_bytes(),
++        ).returncode
++        == 1
++    )
++    assert (
++        _run_shim(
++            [
++                "-Y",
++                "verify",
++                "-f",
++                str(signers),
++                "-I",
++                "alice@example.com",
++                "-n",
++                "file",
++                "-s",
++                str(sig_path),
++            ],
++            input_bytes=payload.read_bytes(),
++        ).returncode
++        == 1
++    )
++    assert (
++        _run_shim(
++            [
++                "-Y",
++                "verify",
++                "-f",
++                str(signers),
++                "-I",
++                "alice@example.com",
++                "-n",
++                "git",
++                "-s",
++                str(sig_path),
++            ],
++            input_bytes=b"tampered",
++        ).returncode
++        == 1
++    )
++    assert _run_shim(["-Y", "verify", "-f", str(signers), "-s", str(sig_path)]).returncode == 1
++
++
++def test_allowed_signers_options_and_fail_closed_parsing(tmp_path: Path) -> None:
++    """Security: enforce revoked, valid-before/after, namespaces, and reject unknown options."""
++    shim = _load_shim()
++    key_path = tmp_path / "k"
++    assert shim.main(["-f", str(key_path)]) == 0
++    pub_b64 = Path(f"{key_path}.pub").read_text(encoding="utf-8").split()[1]
++    payload = tmp_path / "msg.txt"
++    payload.write_bytes(b"hello")
++    assert shim.main(["-Y", "sign", "-f", str(key_path), "-n", "git", str(payload)]) == 0
++    sig_path = Path(f"{payload}.sig")
++
++    now = datetime.now(UTC)
++    past = (now - timedelta(days=5)).strftime("%Y%m%d")
++    future = (now + timedelta(days=5)).strftime("%Y%m%d")
++
++    cases = [
++        f"a@x revoked ssh-ed25519 {pub_b64}\n",
++        f'a@x valid-after="{future}" ssh-ed25519 {pub_b64}\n',
++        f'a@x valid-before="{past}" ssh-ed25519 {pub_b64}\n',
++        f'a@x namespaces="file" ssh-ed25519 {pub_b64}\n',
++        f"a@x cert-authority ssh-ed25519 {pub_b64}\n",
++        f'a@x unknown-opt="1" ssh-ed25519 {pub_b64}\n',
++        f'a@x namespaces="" ssh-ed25519 {pub_b64}\n',
++        f'a@x valid-after="bad" ssh-ed25519 {pub_b64}\n',
++        f'a@x valid-before="202612" ssh-ed25519 {pub_b64}\n',
++        f'a@x namespaces="git ssh-ed25519 {pub_b64}\n',
++        f"a@x ssh-rsa {pub_b64}\n",
++        "onlytwo tokens\n",
++        "a@x ssh-ed25519 !!!invalid-b64!!!\n",
++        f",,, ssh-ed25519 {pub_b64}\n",
++        f'a@x namespaces="git", ssh-ed25519 {pub_b64}\n',
++        f'a@x namespaces="git ssh-ed25519 {pub_b64}\n',
++    ]
++    for idx, content in enumerate(cases):
++        sfile = tmp_path / f"signers_{idx}"
++        sfile.write_text(content, encoding="utf-8")
++        assert shim.main(["-Y", "find-principals", "-f", str(sfile), "-s", str(sig_path)]) == 1
++
++    # Missing allowed_signers returns no matches cleanly.
++    assert (
++        shim.main(
++            ["-Y", "find-principals", "-f", str(tmp_path / "missing_signers"), "-s", str(sig_path)]
++        )
++        == 1
++    )
++
++    # Symlink allowed_signers fails closed.
++    real_signers = tmp_path / "real_signers"
++    real_signers.write_text(f"a@x ssh-ed25519 {pub_b64}\n", encoding="utf-8")
++    sym_signers = tmp_path / "sym_signers"
++    sym_signers.symlink_to(real_signers)
++    assert shim.main(["-Y", "find-principals", "-f", str(sym_signers), "-s", str(sig_path)]) == 1
++
++
++def _build_sshsig_test_blob(
++    shim: ModuleType,
++    pk: bytes,
++    raw_sig: bytes,
++    *,
++    overrides: dict[str, object] | None = None,
++) -> bytes:
++    opts = overrides or {}
++    magic = opts.get("magic", b"SSHSIG")
++    version = opts.get("version", 1)
++    ns = opts.get("ns", b"git")
++    hash_alg = opts.get("hash_alg", b"sha512")
++    sig_type = opts.get("sig_type", b"ssh-ed25519")
++    sig = opts.get("sig", raw_sig)
++    inner_tail = opts.get("inner_tail", b"")
++    outer_tail = opts.get("outer_tail", b"")
++    assert isinstance(magic, bytes)
++    assert isinstance(version, int)
++    assert isinstance(ns, bytes)
++    assert isinstance(hash_alg, bytes)
++    assert isinstance(sig_type, bytes)
++    assert isinstance(sig, bytes)
++    assert isinstance(inner_tail, bytes)
++    assert isinstance(outer_tail, bytes)
++    inner = shim._ssh_str(sig_type) + shim._ssh_str(sig) + inner_tail  # noqa: SLF001
++    blob: bytes = (
++        magic
++        + struct.pack(">I", version)
++        + shim._ssh_str(pk)  # noqa: SLF001
++        + shim._ssh_str(ns)  # noqa: SLF001
++        + shim._ssh_str(b"")  # noqa: SLF001
++        + shim._ssh_str(hash_alg)  # noqa: SLF001
++        + shim._ssh_str(inner)  # noqa: SLF001
++        + outer_tail
++    )
++    return blob
++
++
++def test_sshsig_binary_bounds_and_format_rejections(tmp_path: Path) -> None:
++    """Security: _read_ssh_str bounds, hash/sig_type/key/trailing-byte checks all fail closed."""
++    shim = _load_shim()
++
++    with pytest.raises(ValueError, match="length"):
++        shim._read_ssh_str(b"\x00\x00", 0)  # noqa: SLF001
++    with pytest.raises(ValueError, match="length"):
++        shim._read_ssh_str(b"\x00\x00\x00\x00", -1)  # noqa: SLF001
++    with pytest.raises(ValueError, match="payload"):
++        shim._read_ssh_str(struct.pack(">I", 10) + b"abc", 0)  # noqa: SLF001
++    with pytest.raises(ValueError, match="public key length"):
++        shim._wire_pubkey(b"short")  # noqa: SLF001
++
++    priv = Ed25519PrivateKey.generate()
++    raw_pub = priv.public_key().public_bytes(
++        encoding=serialization.Encoding.Raw,
++        format=serialization.PublicFormat.Raw,
++    )
++    wire_pk = shim._wire_pubkey(raw_pub)  # noqa: SLF001
++    raw_sig = b"\x01" * 64
++
++    bad_blobs: list[tuple[bytes, str]] = [
++        (b"BADMAG\x00\x00\x00\x01", "magic"),
++        (_build_sshsig_test_blob(shim, wire_pk, raw_sig, overrides={"version": 2}), "version"),
++        (
++            _build_sshsig_test_blob(shim, wire_pk, raw_sig, overrides={"outer_tail": b"\x00"}),
++            "trailing bytes",
++        ),
++        (
++            _build_sshsig_test_blob(shim, wire_pk, raw_sig, overrides={"hash_alg": b"sha256"}),
++            "hash algorithm",
++        ),
++        (
++            _build_sshsig_test_blob(shim, b"bad" + raw_pub, raw_sig),
++            "wire public key",
++        ),
++        (
++            _build_sshsig_test_blob(shim, wire_pk, raw_sig, overrides={"inner_tail": b"\x00"}),
++            "trailing bytes",
++        ),
++        (
++            _build_sshsig_test_blob(shim, wire_pk, raw_sig, overrides={"sig_type": b"ssh-rsa"}),
++            "signature type",
++        ),
++        (
++            _build_sshsig_test_blob(shim, wire_pk, raw_sig, overrides={"sig": b"\x01" * 32}),
++            "signature length",
++        ),
++        (
++            _build_sshsig_test_blob(shim, wire_pk, raw_sig, overrides={"ns": b""}),
++            "Empty SSHSIG namespace",
++        ),
++    ]
++    for idx, (blob, pattern) in enumerate(bad_blobs):
++        sig_file = tmp_path / f"bad_{idx}.sig"
++        _write_sig_armor(sig_file, blob)
++        with pytest.raises(ValueError, match=pattern):
++            shim._parse_sig_file(sig_file)  # noqa: SLF001
++
++    bad_armor = tmp_path / "bad_armor.sig"
++    bad_armor.write_text("not armored\n", encoding="utf-8")
++    with pytest.raises(ValueError, match="armor header"):
++        shim._parse_sig_file(bad_armor)  # noqa: SLF001
++
++    bad_b64 = tmp_path / "bad_b64.sig"
++    bad_b64.write_text(
++        "-----BEGIN SSH SIGNATURE-----\n***bad***\n-----END SSH SIGNATURE-----\n",
++        encoding="utf-8",
++    )
++    with pytest.raises(ValueError, match="base64"):
++        shim._parse_sig_file(bad_b64)  # noqa: SLF001
++
++    assert shim._verify_raw(wire_pk, "git", b"short", b"data") == (False, "")  # noqa: SLF001
++    assert (
++        shim._verify_raw(wire_pk, "git", raw_sig, b"data", sig_namespace="file")  # noqa: SLF001
++        == (False, "")
++    )
++
++
++def test_in_process_cli_keygen_and_sign(tmp_path: Path) -> None:
++    """Positive & Security: exercise keygen, -Y dispatch, and sign branches in-process."""
++    shim = _load_shim()
++
++    assert shim.main(["-t", "rsa", "-f", str(tmp_path / "r")]) == 1
++    assert shim.main(["-t", "ed25519"]) == 1
++    key_path = tmp_path / "inproc_key"
++    assert shim.main(["-t", "ed25519", "-N", "", "-f", str(key_path), "-C", "ci@test"]) == 0
++    assert shim.main(["-t", "ed25519", "-f", str(key_path)]) == 1
++    only_pub = tmp_path / "only_pub_inproc"
++    Path(f"{only_pub}.pub").write_text("exists\n", encoding="utf-8")
++    assert shim.main(["-f", str(only_pub)]) == 1
++
++    victim = tmp_path / "never_created_inproc"
++    for bad in (
++        ["-Y", "bogus", "-f", str(victim)],
++        ["-Ybogus", "-f", str(victim)],
++        ["-Y"],
++        ["-f", str(victim), "-Y"],
++    ):
++        assert shim.main(bad) == 1
++    assert not victim.exists()
++
++    payload = tmp_path / "data.bin"
++    payload.write_bytes(b"payload-data")
++    assert shim.main(["-Y", "sign", "-f", str(key_path), "-n", "git"]) == 1
++    assert shim.main(["-Y", "sign", "-f", str(key_path), "-n", "git", str(payload), "extra"]) == 1
++    assert shim.main(["-Y", "sign", "-n", "git", str(payload)]) == 1
++    assert shim.main(["-Y", "sign", "-f", str(key_path), "-n", "", str(payload)]) == 1
++    assert shim.main(["-Y", "sign", "-f", f"{key_path}.pub", "-n", "git", str(payload)]) == 1
++    assert shim.main(["-Ysign", f"-f{key_path}", "-ngit", "--", str(payload)]) == 0
++    assert Path(f"{payload}.sig").is_file()
++
++
++def test_in_process_cli_verify_and_find(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Positive & Security: exercise check-novalidate, verify, and find-principals in-process."""
++    shim = _load_shim()
++
++    class _FakeStdin:
++        def __init__(self, data: bytes) -> None:
++            self.buffer = io.BytesIO(data)
++
++    key_path = tmp_path / "inproc_vkey"
++    assert shim.main(["-t", "ed25519", "-f", str(key_path)]) == 0
++    payload = tmp_path / "vdata.bin"
++    payload.write_bytes(b"payload-data")
++    assert shim.main(["-Y", "sign", "-f", str(key_path), "-n", "git", str(payload)]) == 0
++    sig_path = Path(f"{payload}.sig")
++
++    assert shim.main(["-Y", "check-novalidate"]) == 1
++    monkeypatch.setattr(sys, "stdin", _FakeStdin(b"payload-data"))
++    assert shim.main(["-Y", "check-novalidate", "-n", "git", "-s", str(sig_path)]) == 0
++    assert 'Good "git" signature' in capsys.readouterr().out
++    monkeypatch.setattr(sys, "stdin", _FakeStdin(b"payload-data"))
++    assert shim.main(["-Y", "check-novalidate", "-n", "file", "-s", str(sig_path)]) == 1
++    monkeypatch.setattr(sys, "stdin", _FakeStdin(b"tampered"))
++    assert shim.main(["-Y", "check-novalidate", "-n", "git", "-s", str(sig_path)]) == 1
++
++    pub_b64 = Path(f"{key_path}.pub").read_text(encoding="utf-8").split()[1]
++    now = datetime.now(UTC)
++    past = (now - timedelta(days=1)).strftime("%Y%m%d%H%M%S")
++    future = (now + timedelta(days=1)).strftime("%Y%m%d%H%M%S")
++    signers = tmp_path / "signers_inproc"
++    signers.write_text(
++        f'bob@test namespaces="git,file",valid-after="{past}",'
++        f'valid-before="{future}" ssh-ed25519 {pub_b64}\n',
++        encoding="utf-8",
++    )
++    assert shim.main(["-Y", "verify", "-f", str(signers), "-s", str(sig_path)]) == 1
++    for principal, ns, data, expected in (
++        ("bob@test", "git", b"payload-data", 0),
++        ("other", "git", b"payload-data", 1),
++        ("bob@test", "file", b"payload-data", 1),
++        ("bob@test", "git", b"bad", 1),
++    ):
++        monkeypatch.setattr(sys, "stdin", _FakeStdin(data))
++        rc = shim.main(
++            ["-Y", "verify", "-f", str(signers), "-I", principal, "-n", ns, "-s", str(sig_path)]
++        )
++        assert rc == expected
++        if expected == 0:
++            assert 'Good "git" signature for bob@test' in capsys.readouterr().out
++    assert shim.main(["-Y", "find-principals", "-f", str(signers), "-s", str(sig_path)]) == 0
++    assert (
++        shim.main(["-Y", "find-principals", "-f", str(signers), "-s", str(sig_path), "-n", "bad"])
++        == 1
++    )
++    assert shim.main(["-Y", "find-principals", "-f", str(signers)]) == 1
++
++
++def test_io_and_keytype_fail_closed_cleanup(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Security: reject non-Ed25519/non-regular/oversized inputs and clean up partial keys."""
++    shim = _load_shim()
++
++    rsa_priv = generate_private_key(public_exponent=65537, key_size=2048)
++    rsa_path = tmp_path / "rsa_priv"
++    rsa_path.write_bytes(
++        rsa_priv.private_bytes(
++            encoding=serialization.Encoding.PEM,
++            format=serialization.PrivateFormat.OpenSSH,
++            encryption_algorithm=serialization.NoEncryption(),
++        )
++    )
++    with pytest.raises(TypeError, match="Only Ed25519"):
++        shim._load_privkey(rsa_path)  # noqa: SLF001
++
++    with pytest.raises(ValueError, match="Not a regular file"):
++        shim._read_file_nofollow(tmp_path)  # noqa: SLF001
++
++    huge_file = tmp_path / "huge.bin"
++    huge_file.write_bytes(b"a" * (shim._MAX_FILE_BYTES + 1))  # noqa: SLF001
++    with pytest.raises(ValueError, match="maximum allowed size"):
++        shim._read_file_nofollow(huge_file)  # noqa: SLF001
++
++    fail_out = tmp_path / "fail_out"
++    real_write = os.write
++
++    def _boom_write(fd: int, data: bytes | bytearray | memoryview) -> int:
++        _ = (fd, data)
++        msg = "disk full"
++        raise OSError(msg)
++
++    monkeypatch.setattr(os, "write", _boom_write)
++    with pytest.raises(OSError, match="disk full"):
++        shim._write_file_exclusive(fail_out, b"data", 0o600)  # noqa: SLF001
++    monkeypatch.setattr(os, "write", real_write)
++    assert not fail_out.exists()
++
++    k_clean = tmp_path / "cleanup_key"
++    calls = 0
++    real_excl = shim._write_file_exclusive  # noqa: SLF001
++
++    def _fail_second(path: Path, data: bytes, mode: int) -> None:
++        nonlocal calls
++        calls += 1
++        if calls == 2:
++            msg = "pub write failed"
++            raise OSError(msg)
++        real_excl(path, data, mode)
++
++    monkeypatch.setattr(shim, "_write_file_exclusive", _fail_second)
++    assert shim.main(["-f", str(k_clean)]) == 1
++    assert not k_clean.exists()

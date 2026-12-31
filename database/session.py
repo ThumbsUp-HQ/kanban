@@ -185,7 +185,14 @@ class RLSSessionFactory:
         return create_rls_engine(dsn, pool_size=pool_size, max_overflow=max_overflow, **kwargs)
 
     _FORBIDDEN_INHERITED_ROLES: frozenset[str] = frozenset(
-        {"agent-runtime", "kb_auth_owner", "kb_infra_owner", "kanban_migrator", "kanban_relay"}
+        {
+            "agent-runtime",
+            "kanban_agent_runtime",
+            "kb_auth_owner",
+            "kb_infra_owner",
+            "kanban_migrator",
+            "kanban_relay",
+        }
     )
 
     async def verify_non_bypass_role(self) -> None:

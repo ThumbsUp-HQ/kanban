@@ -12,16 +12,16 @@
   Created test issues: KAN-5 and KAN-6
 
 --- Running Workout 1: Scoped kb_* MCP Keys, CIDR & 2-Stage Confirm ---
-  [1.1] Minted project key: kb_agt_zh5... (mask=7)
-  [1.2] Minted workspace docs key: kb_doc_d_q... (mask=15)
-  [1.3] Minted server admin key: kb_adm__Fw... (mask=255)
-  [1.4] Minted deny-all key (mask=0): kb_agt_A9r...
+  [1.1] Minted project key: kb_agt_<REDACTED> (mask=7)
+  [1.2] Minted workspace docs key: kb_doc_<REDACTED> (mask=15)
+  [1.3] Minted server admin key: kb_adm_<REDACTED> (mask=255)
+  [1.4] Minted deny-all key (mask=0): kb_agt_<REDACTED>
   [1.5] Minted CIDR-restricted keys (10.0.0.1/32 and 127.0.0.1/32)
   [1.6] /mcp/agent tools/list returned 10 tools
   [1.6] /mcp/agent search_tickets executed successfully (HTTP 200)
   [1.7] /mcp/docs tools/list returned 3 tools
   [1.8] /mcp/admin tools/list verified: 12 tools including destructive_lifecycle
-  [1.8] destructive_lifecycle Stage 1 (request_delete) verified: token=kb_del_XPGMn..., phrase='TRASH ISSUE KAN-5'
+  [1.8] destructive_lifecycle Stage 1 (request_delete) verified: token=kb_del_<REDACTED>, phrase='TRASH ISSUE KAN-5'
   [1.8] destructive_lifecycle Stage 2 (execute_delete) verified: status=executed
   [1.9] capability_mask 0 tool execution rejected immediately as expected
   [1.10] Out-of-CIDR 10.0.0.1/32 rejected with HTTP 403
@@ -45,7 +45,7 @@
   [2.6] Active client with active grant confirmed preserved intact!
 
 --- Running Workout 3: RFC 8628 Device Authorization Flow ---
-  [3.1] Device code issued: user_code=GNRW-BCCN, verification_uri=http://127.0.0.1:18418/activate
+  [3.1] Device code issued: user_code=<REDACTED>, verification_uri=http://127.0.0.1:18418/activate
   [3.1] Verified user_code Base20 format (XXXX-XXXX)
   [3.2] Device activation approved by authenticated user
   [3.3] Device code exchanged for MCP access token: eyJ0eXAiOi... (HTTP 200)

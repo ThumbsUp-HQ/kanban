@@ -22,8 +22,9 @@ import hmac
 import json
 import logging
 from collections.abc import (
-    AsyncIterator,  # noqa: TC003  # Runtime annotation for SSE stream generator
-    Sequence,  # noqa: TC003  # Runtime annotation for route candidates
+    AsyncIterator,
+    Mapping,
+    Sequence,
 )
 from typing import Annotated, Any, Final, Literal
 from uuid import UUID, uuid4
@@ -41,8 +42,17 @@ from kanban.achievements.evaluator import mint_sparkle_nonce
 from kanban.api.deps import PrincipalContext, get_principal
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.timing import timing_floor
+from kanban.security.client_ip import resolve_client_ip
+from kanban.security.lemmas.primitives import Capability
+from kanban.security.ratelimit.base import RateLimitPolicy
+from kanban.security.ratelimit.decorator import _derive_rate_limit_key, _resolve_request_limiter
 
-__all__ = ["router", "verify_csrf"]
+__all__ = [
+    "SPARKLE_COMPLETE_IP_POLICY",
+    "SPARKLE_COMPLETE_PRINCIPAL_POLICY",
+    "router",
+    "verify_csrf",
+]
 
 _logger = logging.getLogger(__name__)
 
@@ -50,6 +60,91 @@ router = APIRouter(prefix="/api/v1/sparkle", tags=["sparkle"])
 
 _MAX_BODY_BYTES: Final[int] = 16384  # 16 KiB
 _AAL_LEVEL_MFA: Final[int] = 2
+
+SPARKLE_COMPLETE_PRINCIPAL_POLICY: Final[RateLimitPolicy] = RateLimitPolicy(
+    name="sparkle_complete_principal",
+    limit=30,
+    window_seconds=60,
+    fail_mode="closed",
+)
+SPARKLE_COMPLETE_IP_POLICY: Final[RateLimitPolicy] = RateLimitPolicy(
+    name="sparkle_complete_ip",
+    limit=60,
+    window_seconds=60,
+    fail_mode="closed",
+)
+
+
+def _required_surface_capability(surface: str) -> tuple[int, str]:
+    """Return required write capability bit and name strictly matched to req.surface."""
+    if surface == "comment":
+        return int(Capability.COMMENT), "COMMENT"
+    return int(Capability.EDIT), "EDIT"
+
+
+def _resolve_sparkle_client_ip(request: Request) -> str:
+    """Resolve spoof-resistant client IP from ASGI scope for Sparkle rate limiting."""
+    scope = getattr(request, "scope", None)
+    if not isinstance(scope, Mapping):
+        return "unknown"
+    settings = getattr(getattr(request, "app", None), "state", None)
+    app_settings = getattr(settings, "settings", None)
+    trusted_proxies = getattr(app_settings, "trusted_proxies", None)
+    return resolve_client_ip(scope, trusted_proxies=trusted_proxies)
+
+
+async def _hit_rate_limit_fail_closed(
+    request: Request,
+    limiter: Any,  # noqa: ANN401
+    policy: RateLimitPolicy,
+    parts: list[str],
+) -> None:
+    """Execute one fail-closed rate-limit hit, raising 429 or 503 on denial or error."""
+    key = _derive_rate_limit_key(request, policy, parts, None)
+    try:
+        decision = await limiter.hit(policy, key)
+    except Exception as exc:
+        _logger.warning(
+            "Rate limit backend failure for policy %s; failing closed: %s",
+            policy.name,
+            exc,
+        )
+        raise ProblemException(
+            code="RATE_LIMIT_UNAVAILABLE",
+            status=503,
+            title="Rate Limiter Unavailable",
+            detail="Rate limiting backend is temporarily unavailable",
+        ) from exc
+
+    if not decision.allowed:
+        raise ProblemException(
+            code="RATE_LIMITED",
+            status=429,
+            title="Rate Limit Exceeded",
+            detail=f"Rate limit exceeded for policy '{policy.name}'",
+            headers={"Retry-After": str(decision.retry_after_seconds)},
+        )
+
+
+async def _enforce_sparkle_rate_limits(
+    request: Request,
+    principal: PrincipalContext,
+) -> None:
+    """Enforce fail-closed per-principal and per-IP rate limits on Sparkle completions."""
+    limiter = _resolve_request_limiter(request, None)
+    await _hit_rate_limit_fail_closed(
+        request,
+        limiter,
+        SPARKLE_COMPLETE_PRINCIPAL_POLICY,
+        [str(principal.workspace_id), str(principal.principal_id)],
+    )
+    client_ip = _resolve_sparkle_client_ip(request)
+    await _hit_rate_limit_fail_closed(
+        request,
+        limiter,
+        SPARKLE_COMPLETE_IP_POLICY,
+        [client_ip],
+    )
 
 
 def _to_rls_context(principal: PrincipalContext) -> RLSContext:
@@ -159,10 +254,14 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
     principal: PrincipalContext,
     session_factory: Any,  # noqa: ANN401
 ) -> UUID | None:
-    """Enforce EDIT capability on object_id AND VIEW capability on project_id.
+    """Enforce VIEW capability and surface-matched write capability (COMMENT or EDIT).
 
-    Rejections use timing-equalized 404 Not Found to prevent resource enumeration.
-    Fails closed with 503 Service Unavailable if session_factory is None.
+    - Unreadable or nonexistent resources return timing-equalized 404 Not Found
+      to prevent resource enumeration.
+    - Callers with VIEW access who lack the surface-matched write capability
+      (COMMENT for surface='comment', EDIT for summary/description/sticky/doc)
+      receive 403 Forbidden and never consume AI budgets.
+    - Fails closed with 503 Service Unavailable if session_factory is None.
     Returns the resolved canonical project UUID if identified.
     """
     if session_factory is None:
@@ -174,6 +273,8 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
         )
 
     rls_ctx = _to_rls_context(principal)
+    required_cap, required_cap_name = _required_surface_capability(req.surface)
+    view_bit = int(Capability.VIEW)
 
     async with timing_floor():
         if (
@@ -181,9 +282,9 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
             and rls_ctx.workspace_id not in rls_ctx.credential_workspaces
         ):
             not_found()
-        if (
-            rls_ctx.credential_capability_mask is not None
-            and rls_ctx.credential_capability_mask <= 0
+        if rls_ctx.credential_capability_mask is not None and (
+            rls_ctx.credential_capability_mask <= 0
+            or (rls_ctx.credential_capability_mask & view_bit) != view_bit
         ):
             not_found()
 
@@ -276,23 +377,9 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
                 ):
                     not_found()
 
-                if req.object_id is not None:
-                    # Must have EDIT capability (bit 4) on target object
-                    stmt_edit = text(
-                        "SELECT 1 FROM effective_resource_access era "
-                        "WHERE era.object_id = :obj_id "
-                        "  AND era.principal_id = ANY (app_effective_principal_set()) "
-                        "  AND (era.allow_mask & 4) = 4 "
-                        "  AND (era.deny_mask & 4) = 0 "
-                        "  AND app_has_object_capability(:obj_id, 4)"
-                    )
-                    res_edit = await session.execute(stmt_edit, {"obj_id": req.object_id})
-                    if res_edit.scalar_one_or_none() is None:
-                        not_found()
-
                 if target_proj_id is not None:
                     # Must have VIEW capability (bit 1) on target project
-                    stmt_view = text(
+                    stmt_view_proj = text(
                         "SELECT 1 FROM effective_resource_access era "
                         "WHERE era.object_id = :proj_id "
                         "  AND era.principal_id = ANY (app_effective_principal_set()) "
@@ -300,24 +387,180 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
                         "  AND (era.deny_mask & 1) = 0 "
                         "  AND app_has_object_capability(:proj_id, 1)"
                     )
-                    res_view = await session.execute(stmt_view, {"proj_id": target_proj_id})
-                    if res_view.scalar_one_or_none() is None:
+                    res_view_proj = await session.execute(
+                        stmt_view_proj, {"proj_id": target_proj_id}
+                    )
+                    if res_view_proj.scalar_one_or_none() is None:
                         not_found()
+
+                if req.object_id is not None:
+                    # Must have VIEW capability (bit 1) on target object (404 if unreadable)
+                    stmt_view_obj = text(
+                        "SELECT 1 FROM effective_resource_access era "
+                        "WHERE era.object_id = :obj_id "
+                        "  AND era.principal_id = ANY (app_effective_principal_set()) "
+                        "  AND (era.allow_mask & 1) = 1 "
+                        "  AND (era.deny_mask & 1) = 0 "
+                        "  AND app_has_object_capability(:obj_id, 1)"
+                    )
+                    res_view_obj = await session.execute(stmt_view_obj, {"obj_id": req.object_id})
+                    if res_view_obj.scalar_one_or_none() is None:
+                        not_found()
+
+                # Surface-matched write capability check (COMMENT=2 for comment, EDIT=4 otherwise)
+                if (
+                    rls_ctx.credential_capability_mask is not None
+                    and (rls_ctx.credential_capability_mask & required_cap) != required_cap
+                ):
+                    raise ProblemException(
+                        code="FORBIDDEN",
+                        status=403,
+                        title="Forbidden",
+                        detail=(
+                            f"Missing required {required_cap_name} capability "
+                            f"for Sparkle surface '{req.surface}'"
+                        ),
+                    )
+
+                write_target_id = req.object_id if req.object_id is not None else target_proj_id
+                stmt_write = text(
+                    "SELECT 1 FROM effective_resource_access era "
+                    "WHERE era.object_id = :target_id "
+                    "  AND era.principal_id = ANY (app_effective_principal_set()) "
+                    "  AND (era.allow_mask & :cap_bit) = :cap_bit "
+                    "  AND (era.deny_mask & :cap_bit) = 0 "
+                    "  AND app_has_object_capability(:target_id, :cap_bit)"
+                )
+                res_write = await session.execute(
+                    stmt_write,
+                    {"target_id": write_target_id, "cap_bit": required_cap},
+                )
+                if res_write.scalar_one_or_none() is None:
+                    raise ProblemException(
+                        code="FORBIDDEN",
+                        status=403,
+                        title="Forbidden",
+                        detail=(
+                            f"Missing required {required_cap_name} capability "
+                            f"for Sparkle surface '{req.surface}'"
+                        ),
+                    )
 
                 return target_proj_id
 
 
-def _resolve_provider_router(request: Request, workspace_id: UUID) -> ProviderRouter:
-    """Resolve or construct workspace ProviderRouter from application state."""
+async def _resolve_workspace_air_gap_mode(
+    request: Request,
+    principal: PrincipalContext,
+    session_factory: Any,  # noqa: ANN401
+) -> bool | None:
+    """Resolve effective air-gap mode combining global state and WorkspaceSettings."""
+    global_air_gap = getattr(request.app.state, "air_gap_mode", None)
+    if global_air_gap is True:
+        return True
+    if session_factory is None:
+        return True
+
+    rls_ctx = _to_rls_context(principal)
+    read_ctx = (
+        rls_ctx
+        if rls_ctx.read_only
+        else RLSContext(
+            principal_id=rls_ctx.principal_id,
+            workspace_id=rls_ctx.workspace_id,
+            token_scopes=rls_ctx.token_scopes,
+            aal_level=rls_ctx.aal_level,
+            user_access_hash=rls_ctx.user_access_hash,
+            agent_principal_id=rls_ctx.agent_principal_id,
+            ephemeral_project_id=rls_ctx.ephemeral_project_id,
+            read_only=True,
+            credential_workspaces=rls_ctx.credential_workspaces,
+            credential_projects=rls_ctx.credential_projects,
+            credential_capability_mask=rls_ctx.credential_capability_mask,
+            credential_boundary=rls_ctx.credential_boundary,
+        )
+    )
+
+    try:
+        sessionmaker_method = getattr(session_factory, "sessionmaker", None)
+        session_method = getattr(session_factory, "session", None)
+        if callable(sessionmaker_method):
+            session_cm = sessionmaker_method()
+        elif callable(session_method):
+            session_cm = session_method(read_ctx)
+        elif callable(session_factory):
+            session_cm = session_factory()
+        else:
+            session_cm = session_factory
+
+        async with session_cm as session:
+            in_tx = hasattr(session, "in_transaction") and session.in_transaction()
+            trans_cm = (
+                contextlib.nullcontext()
+                if in_tx or not hasattr(session, "begin")
+                else session.begin()
+            )
+            async with trans_cm:
+                await _bind_sparkle_rls_context(session, read_ctx)
+                stmt = text(
+                    "SELECT air_gap_mode FROM workspace_settings WHERE workspace_id = :ws_id"
+                )
+                res = await session.execute(stmt, {"ws_id": principal.workspace_id})
+                ws_air_gap = res.scalar_one_or_none()
+    except Exception as exc:  # noqa: BLE001
+        _logger.warning(
+            "Unable to read WorkspaceSettings.air_gap_mode for workspace %s; failing closed: %s",
+            principal.workspace_id,
+            exc,
+        )
+        return True
+
+    if ws_air_gap is True:
+        return True
+    if ws_air_gap is False:
+        return False
+    return global_air_gap if isinstance(global_air_gap, bool) else None
+
+
+def _resolve_provider_router(
+    request: Request,
+    workspace_id: UUID,
+    *,
+    air_gap_mode: bool | None = None,
+) -> ProviderRouter:
+    """Resolve or construct workspace ProviderRouter with effective air-gap mode."""
     app_router = getattr(request.app.state, "provider_router", None)
     if isinstance(app_router, ProviderRouter):
-        return app_router
+        effective_air_gap = (
+            True
+            if app_router.air_gap_mode is True or air_gap_mode is True
+            else (air_gap_mode if air_gap_mode is not None else app_router.air_gap_mode)
+        )
+        if effective_air_gap == app_router.air_gap_mode and app_router.workspace_id == workspace_id:
+            return app_router
+        return ProviderRouter(
+            workspace_id=workspace_id,
+            candidates=list(app_router._candidates),  # noqa: SLF001
+            air_gap_mode=effective_air_gap,
+            required_residency_tier=app_router.required_residency_tier,
+            breakers=app_router._breakers,  # noqa: SLF001
+            clock=app_router._clock,  # noqa: SLF001
+        )
 
     candidates: Sequence[RouteCandidate] = getattr(
         request.app.state, "sparkle_route_candidates", ()
     )
-    air_gap = getattr(request.app.state, "air_gap_mode", None)
-    return ProviderRouter(workspace_id=workspace_id, candidates=candidates, air_gap_mode=air_gap)
+    global_air_gap = getattr(request.app.state, "air_gap_mode", None)
+    effective_air_gap = (
+        True
+        if global_air_gap is True or air_gap_mode is True
+        else (air_gap_mode if air_gap_mode is not None else global_air_gap)
+    )
+    return ProviderRouter(
+        workspace_id=workspace_id,
+        candidates=candidates,
+        air_gap_mode=effective_air_gap,
+    )
 
 
 async def _mint_completion_nonce(
@@ -343,6 +586,9 @@ async def complete_sparkle(
     _: Annotated[None, Depends(verify_csrf)],
 ) -> StreamingResponse:
     """Stream Sparkle FIM suggestion via Server-Sent Events."""
+    # Enforce fail-closed per-principal and per-IP rate limits before body/DB/LLM work
+    await _enforce_sparkle_rate_limits(request, principal)
+
     # Enforce streaming request payload size budget (16 KiB)
     raw_body = await _read_bounded_body(request, _MAX_BODY_BYTES)
 
@@ -361,7 +607,12 @@ async def complete_sparkle(
     if resolved_proj_id is not None and req.project_id != resolved_proj_id:
         req = req.model_copy(update={"project_id": resolved_proj_id})
 
-    router_inst = _resolve_provider_router(request, principal.workspace_id)
+    effective_air_gap = await _resolve_workspace_air_gap_mode(request, principal, session_factory)
+    router_inst = _resolve_provider_router(
+        request,
+        principal.workspace_id,
+        air_gap_mode=effective_air_gap,
+    )
     embedder_inst = getattr(request.app.state, "embedder", None)
 
     # Launch pipeline task to support disconnect cancellation

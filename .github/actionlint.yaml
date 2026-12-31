@@ -1,4 +1,5 @@
-# actionlint config: declare the project Forgejo self-hosted runner label (KB-P0-06).
+# actionlint config: declare the project Forgejo self-hosted runner labels (KB-P0-06 / KAN-972).
 self-hosted-runner:
   labels:
     - inferrence1
+    - ephemeral-pr-sandbox

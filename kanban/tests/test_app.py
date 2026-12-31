@@ -622,3 +622,221 @@ async def test_bootstrap_agent_runtime_state_and_startup_role_check(
         async with lifespan(app_life):
             pass
     fake_rt_engine.dispose.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_verify_schema_head_and_bootstrap_fallback_branches(tmp_path: Path) -> None:
+    """Cover verify_schema_head early returns/errors and bootstrap fallback guards."""
+    from fastapi import FastAPI  # noqa: PLC0415
+
+    from kanban.api.deps import DenyAllResolver  # noqa: PLC0415
+    from kanban.app import (  # noqa: PLC0415
+        _bootstrap_realtime_state,
+        _dispose_lifespan_resources,
+        verify_schema_head,
+    )
+
+    # Missing alembic.ini returns early (L267)
+    with patch("kanban.app.Path") as mock_path:
+        mock_path.return_value.is_file.return_value = False
+        await verify_schema_head(MagicMock(_engine=MagicMock()))
+
+    # Empty code heads returns early (L274) and generic exception is logged (L295-296)
+    dummy_ini = tmp_path / "alembic.ini"
+    dummy_ini.write_text("[alembic]\n", encoding="utf-8")
+    with (
+        patch("kanban.app.Path", return_value=dummy_ini),
+        patch("kanban.app.Config"),
+        patch("kanban.app.ScriptDirectory.from_config") as mock_sd,
+    ):
+        mock_sd.return_value.get_heads.return_value = []
+        await verify_schema_head(MagicMock(_engine=MagicMock()))
+        mock_sd.side_effect = RuntimeError("broken script dir")
+        await verify_schema_head(MagicMock(_engine=MagicMock()))
+
+    # _bootstrap_runtime_state wires kek/session/resolver and skips cleanly on generic error
+    app_ok = FastAPI()
+    app_ok.state.settings = Settings(database_url="postgresql+asyncpg://u@localhost/db")
+    app_ok.state.session_factory = None
+    app_ok.state.key_material = MagicMock(
+        master_kek_kid="kid-1",
+        master_kek=b"\x01" * 32,
+        session_hmac_key=b"\x02" * 32,
+    )
+    app_ok.state.kek_provider = None
+    app_ok.state.session_service = None
+    app_ok.state.principal_resolver = DenyAllResolver()
+    app_ok.state.enable_background_jobs = None
+    with (
+        patch("kanban.app.create_async_engine", return_value=MagicMock()),
+        patch("kanban.app._bootstrap_realtime_state"),
+        patch("kanban.app._bootstrap_agent_runtime_state"),
+    ):
+        assert _bootstrap_runtime_state(app_ok) is not None
+        assert app_ok.state.enable_background_jobs is True
+
+    app_err = FastAPI()
+    app_err.state.settings = Settings(database_url="postgresql+asyncpg://u@localhost/db")
+    app_err.state.session_factory = None
+    app_err.state.key_material = app_ok.state.key_material
+    with patch("kanban.app.create_async_engine", side_effect=RuntimeError("boom")):
+        assert _bootstrap_runtime_state(app_err) is None
+
+    # _bootstrap_realtime_state Valkey, PgNotify, and RealtimeHub exception fallbacks
+    rt_app = FastAPI()
+    rt_app.state.broker = None
+    rt_app.state.realtime_hub = None
+    rt_app.state.session_service = None
+    valkey_settings = Settings(
+        database_url="postgresql+asyncpg://u@localhost/db",
+        valkey_url="redis://localhost:6379/0",
+    )
+    with (
+        patch("kanban.app.RespValkeyStreamClient", side_effect=RuntimeError("vk down")),
+        patch("kanban.app.RealtimeHub", side_effect=RuntimeError("hub down")),
+    ):
+        _bootstrap_realtime_state(rt_app, valkey_settings, MagicMock())
+    pg_settings = Settings(database_url="postgresql+asyncpg://u@localhost/db")
+    with patch("kanban.app.build_realtime_broker", side_effect=RuntimeError("pg down")):
+        _bootstrap_realtime_state(rt_app, pg_settings, None)
+    assert rt_app.state.broker is None
+    assert rt_app.state.realtime_hub is None
+    rt_app.state.valkey_stream_client = MagicMock(close=AsyncMock())
+    await _dispose_lifespan_resources(rt_app, owned_engine=None, owned_rate_limiter=None)
+
+
+@pytest.mark.asyncio
+async def test_startup_relay_and_gate_error_paths() -> None:
+    """Cover _start_outbox_relay, _run_startup_checks, and _start_gate_worker_if_enabled."""
+    import asyncio  # noqa: PLC0415
+
+    from fastapi import FastAPI  # noqa: PLC0415
+
+    from kanban.app import _start_gate_worker_if_enabled, _start_outbox_relay  # noqa: PLC0415
+
+    app_r = FastAPI()
+    app_r.state.settings = Settings(database_url="postgresql+asyncpg://u@localhost/db")
+    app_r.state.broker = MagicMock()
+    with patch("kanban.app._resolve_relay_engine", return_value=None):
+        t_none, _ = _start_outbox_relay(app_r, MagicMock())
+        assert t_none is None
+
+    fake_relay_cancel = MagicMock()
+    fake_relay_cancel.run_until_stopped = AsyncMock(side_effect=asyncio.CancelledError())
+    with (
+        patch("kanban.app._resolve_relay_engine", return_value=MagicMock()),
+        patch("kanban.app.OutboxRelay", return_value=fake_relay_cancel),
+    ):
+        task_c, _ = _start_outbox_relay(app_r, MagicMock())
+        assert task_c is not None
+        with pytest.raises(asyncio.CancelledError):
+            await task_c
+
+    fake_relay_err = MagicMock()
+    fake_relay_err.run_until_stopped = AsyncMock(side_effect=RuntimeError("relay crashed"))
+    with (
+        patch("kanban.app._resolve_relay_engine", return_value=MagicMock()),
+        patch("kanban.app.OutboxRelay", return_value=fake_relay_err),
+    ):
+        task_e, _ = _start_outbox_relay(app_r, MagicMock())
+        assert task_e is not None
+        await task_e
+        assert "relay crashed" in str(app_r.state.outbox_relay_error)
+
+    with (
+        patch("kanban.app.verify_schema_head", new=AsyncMock()),
+        patch(
+            "kanban.app._seed_achievement_catalog_on_startup",
+            new=AsyncMock(side_effect=RuntimeError("seed err")),
+        ),
+        patch(
+            "kanban.app.mint_setup_token_if_uninitialized",
+            new=AsyncMock(side_effect=RuntimeError("setup err")),
+        ),
+    ):
+        await _run_startup_checks(app_r, MagicMock())
+
+    with patch("kanban.app.importlib.import_module", side_effect=RuntimeError("no gate")):
+        gate_res = await _start_gate_worker_if_enabled(
+            app_r, should_run=True, session_target=object()
+        )
+        assert gate_res == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_warmup_fake_env_dispatcher_and_mcp_proxy_edges() -> None:
+    """Cover warmup fallback, fake_env thread, internal dispatcher, sparkle, and mcp proxy."""
+    from fastapi import FastAPI  # noqa: PLC0415
+
+    from kanban.app import (  # noqa: PLC0415
+        _build_internal_and_api_dispatcher,
+        _dispose_lifespan_resources,
+        _mount_sparkle_router,
+        _start_fake_env_generator_thread,
+        _warmup_origin_policy_cache,
+    )
+
+    app_w = FastAPI()
+    app_w.state.settings = Settings()
+    app_w.state.session_factory = MagicMock()
+    app_w.state.session_factory.session.side_effect = RuntimeError("warmup db fail")
+    with (
+        patch.dict("os.environ", {"KANBAN_MIGRATOR_DATABASE_URL": "postgresql://u@h/db"}),
+        patch("kanban.app.create_async_engine", side_effect=RuntimeError("boot fail")),
+    ):
+        await _warmup_origin_policy_cache(app_w)
+
+    fake_snap = MagicMock(
+        persisted=True,
+        fake_env_decoy_salt="aa" * 32,
+        fake_env_decoy_enabled=True,
+    )
+    app_f = FastAPI()
+    app_f.state.settings = Settings()
+    app_f.state.fake_env_payload = None
+    with (
+        patch("kanban.app.get_origin_policy_snapshot", return_value=fake_snap),
+        patch("kanban.app.generate_fake_env_payload", side_effect=RuntimeError("gen fail")),
+        patch("kanban.app.threading.Thread") as mock_thread,
+    ):
+        _start_fake_env_generator_thread(app_f)
+        mock_thread.call_args.kwargs["target"]()
+    assert app_f.state.fake_env_decoy_enabled is True
+
+    pub_calls: list[str] = []
+    int_calls: list[str] = []
+
+    async def _pub(scope: object, _r: object, _s: object) -> None:
+        pub_calls.append(str(scope["path"]))  # type: ignore[index]
+
+    async def _int(scope: object, _r: object, _s: object) -> None:
+        int_calls.append(str(scope["path"]))  # type: ignore[index]
+
+    dispatcher = _build_internal_and_api_dispatcher(_pub, _int)  # type: ignore[arg-type]
+    await dispatcher({"type": "http", "path": "/internal/mcp/introspect"}, None, None)  # type: ignore[arg-type]
+    await dispatcher({"type": "http", "path": "/api/v1/issues"}, None, None)  # type: ignore[arg-type]
+    assert int_calls == ["/internal/mcp/introspect"]
+    assert pub_calls == ["/api/v1/issues"]
+
+    with patch("kanban.app.importlib.import_module", side_effect=RuntimeError("no sparkle")):
+        _mount_sparkle_router(FastAPI())
+
+    app = FastAPI()
+    mcp_calls: list[str] = []
+
+    async def _fake_mcp(scope: object, _r: object, _s: object) -> None:
+        mcp_calls.append(str(scope["type"]))  # type: ignore[index]
+
+    app.state.mcp_app = _fake_mcp
+    _mount_mcp_surfaces(app)
+    mcp_route = next(r for r in app.router.routes if getattr(r, "path", None) == "/mcp")
+    await mcp_route.app({"type": "websocket", "path": "/mcp"}, None, None)  # type: ignore[attr-defined]
+    assert mcp_calls == ["websocket"]
+
+    fake_rl = MagicMock(close=AsyncMock())
+    app.state.valkey_stream_client = MagicMock(close=AsyncMock())
+    app.state.relay_engine = MagicMock(dispose=AsyncMock())
+    owned_engine = MagicMock(dispose=AsyncMock())
+    await _dispose_lifespan_resources(app, owned_engine=owned_engine, owned_rate_limiter=fake_rl)
+    fake_rl.close.assert_awaited_once()
+    owned_engine.dispose.assert_awaited_once()

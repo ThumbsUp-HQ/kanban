@@ -7,7 +7,7 @@ host Docker daemon root access on [inferrence1], poisoning shared volumes
 (kanban-ci-cov, kanban-ci-locks), or overwriting mutable kanban-ci-base:latest:
 1. Top-level permissions: {contents: read} on .forgejo/workflows/ci.yml.
 2. pull_request workflows isolated onto ephemeral-pr-sandbox runner with fork
-   or ci:approved maintainer approval gate (never [inferrence1]).
+   or SHA-bound ci:ok:<head-sha> maintainer approval gate (never [inferrence1]).
 3. with_ci_base.sh removes mutable kanban-ci-base:latest tag and isolates PR
    runs from kanban-ci-cov, kanban-ci-locks, and --volumes-from.
 4. Rejects unsafe GITHUB_SHA/CI_JOB_NAME metadata injection fail-closed.
@@ -67,7 +67,10 @@ def test_sec_infra_007_trusted_push_flow_and_permissions(tmp_path: Path) -> None
         == "github.ref == 'refs/heads/main' && github.event_name == 'push'"
     )
     assert jobs["docker-push"]["runs-on"] == ["inferrence1"]
-    assert jobs["coverage-gate"]["if"] == "github.event_name == 'push'"
+    assert (
+        jobs["coverage-gate"]["if"]
+        == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+    )
 
     fake_bin, log_file = _install_fake_docker(tmp_path)
     env = dict(os.environ)
@@ -98,19 +101,28 @@ def test_sec_infra_007_trusted_push_flow_and_permissions(tmp_path: Path) -> None
 # Case 2: Exploit / Bypass Closure (SEC-INFRA-007 Negative Security Invariant)
 # -----------------------------------------------------------------------------
 def test_sec_infra_007_isolates_untrusted_pr_and_blocks_shared_volumes(tmp_path: Path) -> None:
-    """PR workflows never run on inferrence1, require same-repo/ci:approved, isolate volumes."""
+    """PR workflows never run on inferrence1, require same-repo/SHA approval, isolate volumes."""
     wf = _load_workflow()
     jobs = wf["jobs"]
     for job_name, job in jobs.items():
         if job_name in {"coverage-gate", "docker-push"}:
-            assert "github.event_name == 'push'" in str(job.get("if", "")), job_name
+            job_if = str(job.get("if", ""))
+            assert "github.event_name == 'push'" in job_if, job_name
+            assert "github.ref == 'refs/heads/main'" in job_if, job_name
+            continue
+        if job_name == "clear-stale-ci-approval":
+            assert job["runs-on"] == ["ephemeral-pr-sandbox"], job_name
+            job_if = str(job.get("if", ""))
+            assert "github.event_name == 'pull_request'" in job_if, job_name
+            assert "github.event.action == 'synchronize'" in job_if, job_name
             continue
         runs_on = str(job["runs-on"])
         assert "ephemeral-pr-sandbox" in runs_on, job_name
-        assert "github.event_name == 'pull_request'" in runs_on, job_name
+        assert "github.ref == 'refs/heads/main'" in runs_on, job_name
         job_if = str(job.get("if", ""))
         assert "github.event.pull_request.head.repo.full_name == github.repository" in job_if
-        assert "ci:approved" in job_if
+        assert "format('ci:ok:{0}', github.event.pull_request.head.sha)" in job_if
+        assert "github.event.action != 'synchronize'" in job_if
 
     base_text = WITH_CI_BASE_PATH.read_text(encoding="utf-8")
     assert "kanban-ci-base:latest" not in base_text

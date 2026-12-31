@@ -1,0 +1,1759 @@
+diff --git a/.dockerignore b/.dockerignore
+index 72216c276..cc494247f 100644
+--- a/.dockerignore
++++ b/.dockerignore
+@@ -2,6 +2,7 @@
+ .git
+ .venv
+ node_modules
++**/node_modules
+ **/__pycache__
+ *.pyc
+ *.pyo
+@@ -13,20 +14,46 @@ reports
+ .pytest_cache
+ .mypy_cache
+ .ruff_cache
++**/.ci-tmp
++.kb-pgsock
++coverage.xml
++.coverage*
++**/coverage
++
++# CI, repo scripts, and security scan metadata
++# Preserve .npmrc, license-allowlist.toml, deploy/seccomp/, and deploy/standalone/
++security/
++scripts/
++.forgejo/
++.github/
++.secret-scan-baseline.json
+ 
+ # Secrets, credentials, and local-only tooling
+ .env*
++**/.env*
+ *.pem
++**/*.pem
+ *.key
+-keyring.json
++**/*.key
++cosign.key
++**/*.p12
++**/*.pfx
++**/*.jks
++**/id_rsa*
++**/id_ed25519*
++**/keyring.json
++**/*.kbbak
++**/*.dump
++**/*.sqlite*
+ deploy/secrets
+ deploy/secrets/**
+ **/deploy/secrets
+ **/deploy/secrets/**
+-TOOLS.md
+-.local
++**/TOOLS.md
++**/.local
+ 
+-# Local artifacts
+-dist
+-build
+-**/node_modules
++# Local artifacts (preserve kanban/web/build Vite plugins)
++**/dist
++**/build
++!kanban/web/build
++!kanban/web/build/**
+diff --git a/Dockerfile b/Dockerfile
+index d447cfdbc..336d0d8cc 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -98,7 +98,7 @@ CMD ["uvicorn", "kanban.app:create_app", "--factory", "--host", "0.0.0.0", "--po
+ 
+ # Stage 4: agent-runner (extends runtime-slim, USER 65532:65532, zero EXPOSE directives)
+ FROM runtime-slim AS agent-runner
+-USER root
++USER 0:0
+ # CASCADING CONTRACT [STOR-08]: Persistent mTLS enrollment state root for HOME=/nonexistent runner.
+ RUN install -d -o 65532 -g 65532 -m 0700 /var/lib/kanban-runner && \
+     printf '#!/bin/sh\nexec /opt/kanban/.venv/bin/python -m agent.remote_runner.cli "$@"\n' > /usr/local/bin/kanban-agent-runner && \
+@@ -111,7 +111,7 @@ CMD ["run"]
+ 
+ # Stage 4b: sandbox (extends runtime-slim, runs isolated script runner/worker, non-root UID 10001:10001)
+ FROM runtime-slim AS sandbox
+-USER root
++USER 0:0
+ RUN groupadd -r -g 10001 sandbox && \
+     useradd -r -u 10001 -g 10001 -s /usr/sbin/nologin -M -d /nonexistent sandbox && \
+     install -d -o sandbox -g sandbox -m 0700 /run/kanban/sandbox && \
+diff --git a/Makefile b/Makefile
+index dc053d969..ede7f4c4f 100644
+--- a/Makefile
++++ b/Makefile
+@@ -22,8 +22,12 @@ fmt:
+ license:
+ 	uv run python -m scripts.license_gate
+ 
++db-new-migration: export REV := $(value REV)
++db-new-migration: export MSG := $(value MSG)
+ db-new-migration:
+-	uv run kanban-ctl db new-migration $(REV) -m "$(MSG)"
++	@test -n "$$REV" || { echo "REV is required"; exit 2; }
++	@test -n "$$MSG" || { echo "MSG is required"; exit 2; }
++	uv run kanban-ctl db new-migration "--message=$$MSG" -- "$$REV"
+ 
+ db-check-migrations:
+ 	uv run kanban-ctl db check-migrations --static-only
+@@ -42,51 +46,39 @@ image-standalone:
+ 	docker build -t kanban:latest .
+ 	$(MAKE) image-check-no-secrets IMAGE=kanban:latest
+ 
++image-check-no-secrets: export IMAGE := $(value IMAGE)
+ image-check-no-secrets:
+-	@test -n "$(IMAGE)" || { echo "IMAGE is required"; exit 2; }
+-	docker run --rm --entrypoint /bin/sh "$(IMAGE)" -c 'test ! -e /opt/kanban/deploy/secrets && ! find /opt/kanban/deploy -name "*.txt" -print -quit | grep -q .'
++	@test -n "$$IMAGE" || { echo "IMAGE is required"; exit 2; }
++	docker run --rm --entrypoint /bin/sh -- "$$IMAGE" -c 'test ! -e /opt/kanban/deploy/secrets && ! find /opt/kanban/deploy -name "*.txt" -print -quit | grep -q .'
+ 
+ hadolint:
+ 	docker run --rm -i hadolint/hadolint@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d < Dockerfile
++	docker run --rm -i hadolint/hadolint@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d < deploy/ci/Dockerfile.ci-base
+ 
+ compose-check:
+-	@created_dir=0; created_pg=0; created_pg_app=0; created_pg_mig=0; created_pg_relay=0; created_pg_agrt=0; created_vk_srv=0; created_app=0; created_mig=0; created_relay=0; created_agrt=0; created_agent=0; created_valkey=0; created_kek=0; created_pepper=0; created_hmac=0; created_gw=0; \
+-	if [ ! -d deploy/secrets ]; then install -d -m 0700 deploy/secrets; created_dir=1; fi; \
+-	if [ ! -f deploy/secrets/postgres_password.txt ]; then echo "placeholder_postgres_password" > deploy/secrets/postgres_password.txt; chmod 0600 deploy/secrets/postgres_password.txt; created_pg=1; fi; \
+-	if [ ! -f deploy/secrets/postgres_kanban_app_password.txt ]; then echo "placeholder_kanban_app_password" > deploy/secrets/postgres_kanban_app_password.txt; chmod 0600 deploy/secrets/postgres_kanban_app_password.txt; created_pg_app=1; fi; \
+-	if [ ! -f deploy/secrets/postgres_kanban_migrator_password.txt ]; then echo "placeholder_kanban_migrator_password" > deploy/secrets/postgres_kanban_migrator_password.txt; chmod 0600 deploy/secrets/postgres_kanban_migrator_password.txt; created_pg_mig=1; fi; \
+-	if [ ! -f deploy/secrets/postgres_kanban_relay_password.txt ]; then echo "placeholder_kanban_relay_password" > deploy/secrets/postgres_kanban_relay_password.txt; chmod 0600 deploy/secrets/postgres_kanban_relay_password.txt; created_pg_relay=1; fi; \
+-	if [ ! -f deploy/secrets/postgres_kanban_agent_runtime_password.txt ]; then echo "placeholder_kanban_agent_runtime_password" > deploy/secrets/postgres_kanban_agent_runtime_password.txt; chmod 0600 deploy/secrets/postgres_kanban_agent_runtime_password.txt; created_pg_agrt=1; fi; \
+-	if [ ! -f deploy/secrets/valkey_server_acl.txt ]; then echo "user default on >placeholder_valkey_acl_password ~* &* +@all" > deploy/secrets/valkey_server_acl.txt; chmod 0600 deploy/secrets/valkey_server_acl.txt; created_vk_srv=1; fi; \
+-	if [ ! -f deploy/secrets/kanban_app_password.txt ]; then echo "placeholder_kanban_app_password" > deploy/secrets/kanban_app_password.txt; chmod 0600 deploy/secrets/kanban_app_password.txt; created_app=1; fi; \
+-	if [ ! -f deploy/secrets/kanban_migrator_password.txt ]; then echo "placeholder_kanban_migrator_password" > deploy/secrets/kanban_migrator_password.txt; chmod 0600 deploy/secrets/kanban_migrator_password.txt; created_mig=1; fi; \
+-	if [ ! -f deploy/secrets/kanban_relay_password.txt ]; then echo "placeholder_kanban_relay_password" > deploy/secrets/kanban_relay_password.txt; chmod 0600 deploy/secrets/kanban_relay_password.txt; created_relay=1; fi; \
+-	if [ ! -f deploy/secrets/kanban_agent_runtime_password.txt ]; then echo "placeholder_kanban_agent_runtime_password" > deploy/secrets/kanban_agent_runtime_password.txt; chmod 0600 deploy/secrets/kanban_agent_runtime_password.txt; created_agrt=1; fi; \
+-	if [ ! -f deploy/secrets/agent_runtime_key.txt ]; then echo "placeholder_agent_runtime_key_32b" > deploy/secrets/agent_runtime_key.txt; chmod 0600 deploy/secrets/agent_runtime_key.txt; created_agent=1; fi; \
+-	if [ ! -f deploy/secrets/valkey_acl.txt ]; then echo "user default on >placeholder_valkey_acl_password ~* &* +@all" > deploy/secrets/valkey_acl.txt; chmod 0600 deploy/secrets/valkey_acl.txt; created_valkey=1; fi; \
+-	if [ ! -f deploy/secrets/master_kek.txt ]; then echo "placeholder_master_kek_32_bytes_long" > deploy/secrets/master_kek.txt; chmod 0600 deploy/secrets/master_kek.txt; created_kek=1; fi; \
+-	if [ ! -f deploy/secrets/auth_pepper.txt ]; then echo "placeholder_auth_pepper_32_bytes_long" > deploy/secrets/auth_pepper.txt; chmod 0600 deploy/secrets/auth_pepper.txt; created_pepper=1; fi; \
+-	if [ ! -f deploy/secrets/session_hmac_key.txt ]; then echo "placeholder_session_hmac_key_32_bytes" > deploy/secrets/session_hmac_key.txt; chmod 0600 deploy/secrets/session_hmac_key.txt; created_hmac=1; fi; \
+-	if [ ! -f deploy/secrets/mcp_gateway_key.txt ]; then echo "placeholder_mcp_gateway_key_32_bytes" > deploy/secrets/mcp_gateway_key.txt; chmod 0600 deploy/secrets/mcp_gateway_key.txt; created_gw=1; fi; \
+-	cleanup() { \
+-		[ "$$created_pg" -eq 1 ] && rm -f deploy/secrets/postgres_password.txt || true; \
+-		[ "$$created_pg_app" -eq 1 ] && rm -f deploy/secrets/postgres_kanban_app_password.txt || true; \
+-		[ "$$created_pg_mig" -eq 1 ] && rm -f deploy/secrets/postgres_kanban_migrator_password.txt || true; \
+-		[ "$$created_pg_relay" -eq 1 ] && rm -f deploy/secrets/postgres_kanban_relay_password.txt || true; \
+-		[ "$$created_pg_agrt" -eq 1 ] && rm -f deploy/secrets/postgres_kanban_agent_runtime_password.txt || true; \
+-		[ "$$created_vk_srv" -eq 1 ] && rm -f deploy/secrets/valkey_server_acl.txt || true; \
+-		[ "$$created_app" -eq 1 ] && rm -f deploy/secrets/kanban_app_password.txt || true; \
+-		[ "$$created_mig" -eq 1 ] && rm -f deploy/secrets/kanban_migrator_password.txt || true; \
+-		[ "$$created_relay" -eq 1 ] && rm -f deploy/secrets/kanban_relay_password.txt || true; \
+-		[ "$$created_agrt" -eq 1 ] && rm -f deploy/secrets/kanban_agent_runtime_password.txt || true; \
+-		[ "$$created_agent" -eq 1 ] && rm -f deploy/secrets/agent_runtime_key.txt || true; \
+-		[ "$$created_valkey" -eq 1 ] && rm -f deploy/secrets/valkey_acl.txt || true; \
+-		[ "$$created_kek" -eq 1 ] && rm -f deploy/secrets/master_kek.txt || true; \
+-		[ "$$created_pepper" -eq 1 ] && rm -f deploy/secrets/auth_pepper.txt || true; \
+-		[ "$$created_hmac" -eq 1 ] && rm -f deploy/secrets/session_hmac_key.txt || true; \
+-		[ "$$created_gw" -eq 1 ] && rm -f deploy/secrets/mcp_gateway_key.txt || true; \
+-		[ "$$created_dir" -eq 1 ] && rmdir deploy/secrets 2>/dev/null || true; \
+-	}; \
+-	trap cleanup EXIT; \
+-	docker compose -f docker-compose.yml --profile sandbox config --quiet; \
++	@set -eu; \
++	umask 077; \
++	staging="$$(mktemp -d)"; \
++	trap 'rm -rf "$$staging"' EXIT; \
++	mkdir -p "$$staging/deploy/compose" "$$staging/deploy/secrets"; \
++	cp docker-compose.yml "$$staging/docker-compose.yml"; \
++	cp deploy/compose/docker-compose.yml "$$staging/deploy/compose/docker-compose.yml"; \
++	printf '%s\n' "placeholder_postgres_password" > "$$staging/deploy/secrets/postgres_password.txt"; \
++	printf '%s\n' "placeholder_kanban_app_password" > "$$staging/deploy/secrets/postgres_kanban_app_password.txt"; \
++	printf '%s\n' "placeholder_kanban_migrator_password" > "$$staging/deploy/secrets/postgres_kanban_migrator_password.txt"; \
++	printf '%s\n' "placeholder_kanban_relay_password" > "$$staging/deploy/secrets/postgres_kanban_relay_password.txt"; \
++	printf '%s\n' "placeholder_kanban_agent_runtime_password" > "$$staging/deploy/secrets/postgres_kanban_agent_runtime_password.txt"; \
++	printf '%s\n' "user default on >placeholder_valkey_acl_password ~* &* +@all" > "$$staging/deploy/secrets/valkey_server_acl.txt"; \
++	printf '%s\n' "placeholder_kanban_app_password" > "$$staging/deploy/secrets/kanban_app_password.txt"; \
++	printf '%s\n' "placeholder_kanban_migrator_password" > "$$staging/deploy/secrets/kanban_migrator_password.txt"; \
++	printf '%s\n' "placeholder_kanban_relay_password" > "$$staging/deploy/secrets/kanban_relay_password.txt"; \
++	printf '%s\n' "placeholder_kanban_agent_runtime_password" > "$$staging/deploy/secrets/kanban_agent_runtime_password.txt"; \
++	printf '%s\n' "placeholder_agent_runtime_key_32b" > "$$staging/deploy/secrets/agent_runtime_key.txt"; \
++	printf '%s\n' "user default on >placeholder_valkey_acl_password ~* &* +@all" > "$$staging/deploy/secrets/valkey_acl.txt"; \
++	printf '%s\n' "placeholder_master_kek_32_bytes_long" > "$$staging/deploy/secrets/master_kek.txt"; \
++	printf '%s\n' "placeholder_auth_pepper_32_bytes_long" > "$$staging/deploy/secrets/auth_pepper.txt"; \
++	printf '%s\n' "placeholder_session_hmac_key_32_bytes" > "$$staging/deploy/secrets/session_hmac_key.txt"; \
++	printf '%s\n' "placeholder_mcp_gateway_key_32_bytes" > "$$staging/deploy/secrets/mcp_gateway_key.txt"; \
++	docker compose -f "$$staging/docker-compose.yml" --profile sandbox config --quiet; \
++	docker compose -f "$$staging/deploy/compose/docker-compose.yml" --profile sandbox config --quiet; \
+ 	uv run python -m scripts.check_compose_networks --check-exporters
+diff --git a/database/AGENTS.md b/database/AGENTS.md
+index 9faf27597..365e3e4c5 100644
+--- a/database/AGENTS.md
++++ b/database/AGENTS.md
+@@ -75,25 +75,46 @@ ALTER TABLE {table} FORCE ROW LEVEL SECURITY;
+ CREATE POLICY {table}_select_rls ON {table}
+     FOR SELECT USING (
+         workspace_id = app_current_workspace_id()
++        AND (
++            cardinality(app_effective_principal_set()) > 0
++            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        )
+     );
+ 
+ CREATE POLICY {table}_insert_rls ON {table}
+     FOR INSERT WITH CHECK (
+         workspace_id = app_current_workspace_id()
++        AND (
++            cardinality(app_effective_principal_set()) > 0
++            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        )
+     );
+ 
+ CREATE POLICY {table}_update_rls ON {table}
+     FOR UPDATE USING (
+         workspace_id = app_current_workspace_id()
++        AND (
++            cardinality(app_effective_principal_set()) > 0
++            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        )
+     ) WITH CHECK (
+         workspace_id = app_current_workspace_id()
++        AND (
++            cardinality(app_effective_principal_set()) > 0
++            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        )
+     );
+ 
+ CREATE POLICY {table}_delete_rls ON {table}
+     FOR DELETE USING (
+         workspace_id = app_current_workspace_id()
++        AND (
++            cardinality(app_effective_principal_set()) > 0
++            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        )
+     );
+ 
++REVOKE ALL ON TABLE {table} FROM PUBLIC;
+ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE {table} TO kanban_app;
+ GRANT SELECT ON TABLE {table} TO app_rls_reader;
+ ```
+diff --git a/database/migrations/cli.py b/database/migrations/cli.py
+index c52e704bc..81d0e4721 100644
+--- a/database/migrations/cli.py
++++ b/database/migrations/cli.py
+@@ -12,6 +12,7 @@ from __future__ import annotations
+ import argparse
+ import asyncio
+ import json
++import os
+ import sys
+ from typing import TYPE_CHECKING
+ 
+@@ -68,9 +69,9 @@ def _cmd_new_migration(args: argparse.Namespace) -> int:
+     return 0
+ 
+ 
+-async def _run_full_validation(args: argparse.Namespace) -> ValidationReport:
++async def _run_full_validation(args: argparse.Namespace, db_url: str) -> ValidationReport:
+     """Run full validation connecting to PostgreSQL."""
+-    engine = create_rls_engine(args.db_url)
++    engine = create_rls_engine(db_url)
+     try:
+         async with AsyncSession(engine) as session:
+             return await validate_migrations_full(
+@@ -83,14 +84,43 @@ async def _run_full_validation(args: argparse.Namespace) -> ValidationReport:
+ 
+ 
+ def _cmd_check_migrations(args: argparse.Namespace) -> int:
+-    """Handle check-migrations command."""
+-    if args.static_only or not getattr(args, "db_url", None):
++    """Handle check-migrations command.
++
++    When neither ``--db-url`` nor ``--static-only`` is passed, falls back to static-only
++    validation with an explicit stderr warning unless ``--full`` / ``--require-db`` is set,
++    in which case missing database credentials fail closed with exit code 2.
++    """
++    require_db = bool(getattr(args, "full", False))
++    raw_db_url = getattr(args, "db_url", None)
++    if require_db and args.static_only:
++        sys.stderr.write("Error: --full/--require-db cannot be combined with --static-only.\n")
++        return 2
++
++    if args.static_only:
+         report = validate_migrations_static(
+             alembic_ini_path=args.alembic_ini,
+             base_dir=args.base_dir,
+         )
++    elif raw_db_url:
++        report = asyncio.run(_run_full_validation(args, str(raw_db_url)))
++    elif require_db:
++        env_db_url = os.environ.get("DATABASE_URL")
++        if not env_db_url or not env_db_url.strip():
++            sys.stderr.write(
++                "Error: --full/--require-db requires --db-url or DATABASE_URL for live DB "
++                "catalog validation.\n"
++            )
++            return 2
++        report = asyncio.run(_run_full_validation(args, env_db_url.strip()))
+     else:
+-        report = asyncio.run(_run_full_validation(args))
++        sys.stderr.write(
++            "Static-only check: --db-url not provided; live DB roundtrip not executed "
++            "(pass --db-url or --full to enforce live DB check).\n"
++        )
++        report = validate_migrations_static(
++            alembic_ini_path=args.alembic_ini,
++            base_dir=args.base_dir,
++        )
+ 
+     if args.json_out:
+         sys.stdout.write(report.to_json(indent=2) + "\n")
+@@ -170,10 +200,21 @@ def build_parser() -> argparse.ArgumentParser:
+         default=False,
+         help="Run fast offline static checks without connecting to PostgreSQL",
+     )
++    check_p.add_argument(
++        "--full",
++        "--require-db",
++        dest="full",
++        action="store_true",
++        default=False,
++        help="Fail closed (exit 2) unless --db-url or DATABASE_URL is provided for live checks",
++    )
+     check_p.add_argument(
+         "--db-url",
+         default=None,
+-        help="PostgreSQL connection URL for full catalog validation",
++        help=(
++            "PostgreSQL connection URL for full catalog validation "
++            "(when omitted without --full, falls back to static-only with a stderr notice)"
++        ),
+     )
+     check_p.add_argument(
+         "--alembic-ini",
+diff --git a/database/migrations/scaffold.py b/database/migrations/scaffold.py
+index a12994e2e..e4ed0cdfb 100644
+--- a/database/migrations/scaffold.py
++++ b/database/migrations/scaffold.py
+@@ -20,6 +20,7 @@ from alembic.config import Config
+ from alembic.script import ScriptDirectory
+ 
+ MIGRATION_REVISION_PATTERN = re.compile(r"^p[0-9]_[0-9]{2}[a-z]?_[a-z0-9_]+$")
++IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,45}$")
+ TemplateKind = Literal["tenant", "isolated", "func"]
+ 
+ # Template 1: Tenant-Scoped Table
+@@ -81,6 +82,7 @@ CREATE POLICY {table}_delete_rls ON {table}
+         )
+     );
+ 
++REVOKE ALL ON TABLE {table} FROM PUBLIC;
+ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE {table} TO kanban_app;
+ GRANT SELECT ON TABLE {table} TO app_rls_reader;
+ """
+@@ -152,7 +154,7 @@ DROP FUNCTION IF EXISTS kb_auth.{func_name}(UUID);
+ 
+ VERSION_PY_TEMPLATE = '''# Copyright {year} Kanban Platform Contributors
+ # Apache-2.0 License. See LICENSE for details.
+-"""{message}
++"""{escaped_message}
+ 
+ Revision ID: {rev_id}
+ Revises: {down_revision}
+@@ -164,20 +166,20 @@ from collections.abc import Sequence
+ from database.migrations.sqlfile import execute_sql_file
+ 
+ # revision identifiers, used by Alembic.
+-revision: str = "{rev_id}"
+-down_revision: str | None = "{down_revision}"
++revision: str = {rev_id_lit}
++down_revision: str | None = {down_revision_lit}
+ branch_labels: str | Sequence[str] | None = None
+ depends_on: str | Sequence[str] | None = None
+ 
+ 
+ def upgrade() -> None:
+     """Apply {rev_id} migration."""
+-    execute_sql_file("{rev_id}.up.sql")
++    execute_sql_file({up_sql_lit})
+ 
+ 
+ def downgrade() -> None:
+     """Revert {rev_id} migration."""
+-    execute_sql_file("{rev_id}.down.sql")
++    execute_sql_file({down_sql_lit})
+ '''
+ 
+ TEST_MIGRATION_TEMPLATE = '''# Copyright {year} Kanban Platform Contributors
+@@ -193,20 +195,72 @@ from database.tests.migration_harness import MigrationHarness
+ async def test_{rev_id}_migration_lifecycle() -> None:
+     """Verify {rev_id} upgrade and downgrade revert cleanly."""
+     async with MigrationHarness() as harness:
+-        prev_rev = harness.previous_of("{rev_id}")
+-        assert prev_rev == "{down_revision}"
++        prev_rev = harness.previous_of({rev_id_lit})
++        assert prev_rev == {down_revision_lit}
+ 
+         # 1. Upgrade to {rev_id}
+-        await harness.upgrade("{rev_id}")
++        await harness.upgrade({rev_id_lit})
+ 
+         # 2. Downgrade to previous revision
+         await harness.downgrade(prev_rev)
+ 
+         # 3. Upgrade back to head
+-        await harness.upgrade("{rev_id}")
++        await harness.upgrade({rev_id_lit})
+ '''
+ 
+ 
++def _escape_docstring_text(value: str) -> str:
++    """Escape arbitrary text via repr() so it cannot break out of a Python triple-quoted string."""
++    return repr(value)[1:-1].replace('"', '\\"')
++
++
++def _double_quoted_repr(value: str) -> str:
++    """Render a Python double-quoted string literal escaped safely via repr()."""
++    return f'"{_escape_docstring_text(value)}"'
++
++
++def _validate_identifier(name: str, *, kind: str) -> str:
++    """Validate SQL identifier (<= 46 chars so idx_<table>_workspace_id <= 63)."""
++    cleaned = name.strip()
++    if not IDENTIFIER_PATTERN.match(cleaned):
++        msg = (
++            f"Invalid {kind} name '{cleaned}'. Must match pattern "
++            f"'{IDENTIFIER_PATTERN.pattern}' (keeps idx_<table>_workspace_id <= 63 chars)."
++        )
++        raise ValueError(msg)
++    return cleaned
++
++
++def _render_sql_templates(
++    *,
++    template: TemplateKind,
++    year: int,
++    identifier: str,
++) -> tuple[str, str]:
++    """Render paired (up_sql, down_sql) templates for the selected migration kind."""
++    if template == "isolated":
++        return (
++            ISOLATED_UP_TEMPLATE.format(year=year, table=identifier),
++            ISOLATED_DOWN_TEMPLATE.format(year=year, table=identifier),
++        )
++    if template == "func":
++        return (
++            FUNC_UP_TEMPLATE.format(year=year, func_name=identifier),
++            FUNC_DOWN_TEMPLATE.format(year=year, func_name=identifier),
++        )
++    return (
++        TENANT_UP_TEMPLATE.format(year=year, table=identifier),
++        TENANT_DOWN_TEMPLATE.format(year=year, table=identifier),
++    )
++
++
++def _reject_symlink(path: Path, *, label: str) -> None:
++    """Reject symlink paths to prevent arbitrary file overwrite outside the migration tree."""
++    if path.is_symlink():
++        msg = f"Refusing to write through symlink {label}: {path}"
++        raise ValueError(msg)
++
++
+ @dataclass(frozen=True)
+ class ScaffoldResult:
+     """Result of scaffolding a migration."""
+@@ -248,18 +302,35 @@ def scaffold_migration(  # noqa: PLR0913
+         )
+         raise RuntimeError(msg)
+ 
+-    down_revision = heads[0]
++    down_revision = heads[0].strip()
++    if not MIGRATION_REVISION_PATTERN.match(down_revision):
++        msg = (
++            f"Current Alembic head '{down_revision}' does not match pattern "
++            f"'{MIGRATION_REVISION_PATTERN.pattern}'. Refusing to scaffold."
++        )
++        raise RuntimeError(msg)
++
+     base_path = Path(base_dir).resolve()
+     versions_dir = base_path / "migrations" / "versions"
+     sql_dir = base_path / "migrations" / "sql"
+     tests_dir = base_path / "tests" / "migrations"
+ 
++    for dir_path in (
++        base_path / "migrations",
++        versions_dir,
++        sql_dir,
++        base_path / "tests",
++        tests_dir,
++    ):
++        _reject_symlink(dir_path, label="directory")
++
+     version_file = versions_dir / f"{rev_id}.py"
+     up_sql_file = sql_dir / f"{rev_id}.up.sql"
+     down_sql_file = sql_dir / f"{rev_id}.down.sql"
+     test_file = tests_dir / f"test_{rev_id}_migration.py"
+ 
+     for target in (version_file, up_sql_file, down_sql_file, test_file):
++        _reject_symlink(target, label="output path")
+         if target.exists():
+             msg = f"Target file already exists: {target}"
+             raise FileExistsError(msg)
+@@ -267,31 +338,35 @@ def scaffold_migration(  # noqa: PLR0913
+     # Prepare SQL contents
+     current_year = datetime.now(UTC).year
+     create_date = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S.000000")
+-    target_table = table or rev_id.split("_", 2)[-1]
+-    func_name = table or rev_id.split("_", 2)[-1]
++    raw_identifier = table if table is not None else rev_id.split("_", 2)[-1]
++    identifier_kind = "function" if template == "func" else "table"
++    validated_identifier = _validate_identifier(raw_identifier, kind=identifier_kind)
+ 
+-    if template == "isolated":
+-        up_sql = ISOLATED_UP_TEMPLATE.format(year=current_year, table=target_table)
+-        down_sql = ISOLATED_DOWN_TEMPLATE.format(year=current_year, table=target_table)
+-    elif template == "func":
+-        up_sql = FUNC_UP_TEMPLATE.format(year=current_year, func_name=func_name)
+-        down_sql = FUNC_DOWN_TEMPLATE.format(year=current_year, func_name=func_name)
+-    else:  # tenant
+-        up_sql = TENANT_UP_TEMPLATE.format(year=current_year, table=target_table)
+-        down_sql = TENANT_DOWN_TEMPLATE.format(year=current_year, table=target_table)
++    up_sql, down_sql = _render_sql_templates(
++        template=template,
++        year=current_year,
++        identifier=validated_identifier,
++    )
+ 
++    rev_id_lit = _double_quoted_repr(rev_id)
++    down_revision_lit = _double_quoted_repr(down_revision)
+     version_py = VERSION_PY_TEMPLATE.format(
+         year=current_year,
+-        message=message.strip(),
++        escaped_message=_escape_docstring_text(message.strip()),
+         rev_id=rev_id,
+         down_revision=down_revision,
++        rev_id_lit=rev_id_lit,
++        down_revision_lit=down_revision_lit,
++        up_sql_lit=_double_quoted_repr(f"{rev_id}.up.sql"),
++        down_sql_lit=_double_quoted_repr(f"{rev_id}.down.sql"),
+         create_date=create_date,
+     )
+ 
+     test_py = TEST_MIGRATION_TEMPLATE.format(
+         year=current_year,
+         rev_id=rev_id,
+-        down_revision=down_revision,
++        rev_id_lit=rev_id_lit,
++        down_revision_lit=down_revision_lit,
+     )
+ 
+     # Ensure directories exist
+diff --git a/database/migrations/validator.py b/database/migrations/validator.py
+index 4a16658ba..c33559476 100644
+--- a/database/migrations/validator.py
++++ b/database/migrations/validator.py
+@@ -4,10 +4,13 @@
+ 
+ Validates:
+ 1. Linear single-head Alembic chain (no branching)
+-2. Strict revision ID naming (^p[0-9]_[0-9]{{2}}[a-z]?_[a-z0-9_]+$)
+-3. Paired SQL files (.up.sql and .down.sql) matching sqlfile.py
++2. Strict revision ID naming (^p[0-9]_[0-9]{2}[a-z]?_[a-z0-9_]+$)
++3. Paired SQL files (.up.sql and .down.sql) matching sqlfile.py with safe AST imports/calls
+ 4. No orphaned SQL files
+-5. No historical migration tampering (asserting historical migrations remain linear)
++5. SQL static safety (no transaction control, silent EXCEPTION WHEN OTHERS, literal NULL
++   comparisons, SECURITY DEFINER without SET search_path, or .up.sql GRANT ... TO PUBLIC).
++   Note: verifying historical applied migrations were not edited requires git diff or hash
++   comparison outside this offline validator.
+ 6. Optional live database validation:
+    - FORCE ROW LEVEL SECURITY catalog gate
+    - ORM vs DB column parity and nullability parity
+@@ -50,8 +53,20 @@ LEGACY_SILENT_EXCEPTION_EXEMPTIONS: Final[frozenset[str]] = frozenset(
+     }
+ )
+ 
++_ImportAllowKey = tuple[str | None, tuple[tuple[str, str | None], ...]]
++_ALLOWED_MIGRATION_IMPORTS: Final[frozenset[_ImportAllowKey]] = frozenset(
++    {
++        ("__future__", (("annotations", None),)),
++        ("collections.abc", (("Sequence", None),)),
++        ("database.migrations.sqlfile", (("execute_sql_file", None),)),
++    }
++)
++_CODE_PREFIX_TAIL_CHARS: Final[int] = 128
++_DO_LANGUAGE_KEYWORD_COUNT: Final[int] = 3
++_FORBIDDEN_CALL_NAMES: Final[frozenset[str]] = frozenset(
++    {"eval", "exec", "__import__", "compile", "open"}
++)
+ _DOLLAR_TAG_RE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)?\$")
+-_CODE_DOLLAR_PREFIX_RE = re.compile(r"\b(?:DO|AS)\s*$", re.IGNORECASE)
+ _TRANSACTION_CONTROL_RE = re.compile(
+     r"\b(?:COMMIT(?:\s+(?:WORK|TRANSACTION))?|BEGIN(?:\s+(?:WORK|TRANSACTION))?|"
+     r"ROLLBACK(?:\s+(?:WORK|TRANSACTION))?|END\s+(?:WORK|TRANSACTION))\s*;|"
+@@ -64,9 +79,19 @@ _EXCEPTION_WHEN_OTHERS_RE = re.compile(
+     re.IGNORECASE,
+ )
+ _PLPGSQL_TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|;")
+-_HANDLER_RAISE_OR_RETURN_RE = re.compile(r"\b(?:RAISE|RETURN)\b")
++_HANDLER_RAISE_OR_RETURN_RE = re.compile(
++    r"\bRETURN\b|\bRAISE\b(?!\s+(?:NOTICE|INFO|WARNING|LOG|DEBUG)\b)",
++    re.IGNORECASE,
++)
+ _NULL_COMPARISON_RE = re.compile(r"(?:!=|<>|(?<![:!<>])=)\s*NULL\b", re.IGNORECASE)
+ _SQL_KEYWORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
++_FUNC_STMT_RE = re.compile(
++    r"\b(?:CREATE(?:\s+OR\s+REPLACE)?|ALTER)\s+FUNCTION\b",
++    re.IGNORECASE,
++)
++_SECURITY_DEFINER_RE = re.compile(r"\bSECURITY\s+DEFINER\b", re.IGNORECASE)
++_SET_SEARCH_PATH_RE = re.compile(r"\bSET\s+search_path\b", re.IGNORECASE)
++_GRANT_TO_PUBLIC_RE = re.compile(r"\bGRANT\b[^;]*\bTO\b[^;]*\bPUBLIC\b", re.IGNORECASE)
+ _PREDICATE_CONTEXT_KEYWORDS: Final[frozenset[str]] = frozenset(
+     {
+         "WHERE",
+@@ -126,12 +151,70 @@ class ValidationReport:
+         return json.dumps(self.to_dict(), indent=indent)
+ 
+ 
++def _validate_ast_call(
++    node: ast.Call,
++    py_file: Path,
++    all_sql_files: set[str],
++    issues: list[ValidationIssue],
++) -> str | None:
++    """Validate a single AST Call node; return referenced SQL filename if valid."""
++    if isinstance(node.func, ast.Name) and node.func.id == "execute_sql_file":
++        if (
++            len(node.args) != 1
++            or node.keywords
++            or not isinstance(node.args[0], ast.Constant)
++            or not isinstance(node.args[0].value, str)
++        ):
++            issues.append(
++                ValidationIssue(
++                    check="unsafe_migration_call",
++                    severity="error",
++                    message=(
++                        f"Version file '{py_file.name}' calls execute_sql_file() "
++                        "without a single literal filename string."
++                    ),
++                    target=py_file.name,
++                )
++            )
++            return None
++        sql_name = node.args[0].value
++        if sql_name not in all_sql_files:
++            issues.append(
++                ValidationIssue(
++                    check="missing_sql_file",
++                    severity="error",
++                    message=(
++                        f"Version file '{py_file.name}' references SQL file "
++                        f"'{sql_name}' which does not exist in sql directory."
++                    ),
++                    target=sql_name,
++                )
++            )
++        return sql_name
++
++    if (
++        isinstance(node.func, ast.Attribute) and node.func.attr in {"execute", "execute_sql_file"}
++    ) or (isinstance(node.func, ast.Name) and node.func.id in _FORBIDDEN_CALL_NAMES):
++        issues.append(
++            ValidationIssue(
++                check="unsafe_migration_call",
++                severity="error",
++                message=(
++                    f"Version file '{py_file.name}' contains forbidden call "
++                    f"'{ast.unparse(node.func)}()'."
++                ),
++                target=py_file.name,
++            )
++        )
++    return None
++
++
+ def _check_ast_sql_calls(
+     py_file: Path,
+     all_sql_files: set[str],
+     issues: list[ValidationIssue],
+ ) -> set[str]:
+-    """Parse a python version file and return all referenced SQL files."""
++    """Parse a python version file, enforce safe imports/calls, and return referenced SQL files."""
+     referenced: set[str] = set()
+     try:
+         tree = ast.parse(py_file.read_text(encoding="utf-8"))
+@@ -147,27 +230,34 @@ def _check_ast_sql_calls(
+         return referenced
+ 
+     for node in ast.walk(tree):
+-        if (
+-            isinstance(node, ast.Call)
+-            and isinstance(node.func, ast.Name)
+-            and node.func.id == "execute_sql_file"
+-            and node.args
+-            and isinstance(node.args[0], ast.Constant)
+-        ):
+-            sql_name = str(node.args[0].value)
+-            referenced.add(sql_name)
+-            if sql_name not in all_sql_files:
++        if isinstance(node, ast.Import):
++            imported = ", ".join(alias.name for alias in node.names)
++            issues.append(
++                ValidationIssue(
++                    check="unsafe_migration_import",
++                    severity="error",
++                    message=f"Version file '{py_file.name}' uses forbidden import: {imported}",
++                    target=py_file.name,
++                )
++            )
++        elif isinstance(node, ast.ImportFrom):
++            key = (node.module, tuple((alias.name, alias.asname) for alias in node.names))
++            if node.level != 0 or key not in _ALLOWED_MIGRATION_IMPORTS:
+                 issues.append(
+                     ValidationIssue(
+-                        check="missing_sql_file",
++                        check="unsafe_migration_import",
+                         severity="error",
+                         message=(
+-                            f"Version file '{py_file.name}' references SQL file "
+-                            f"'{sql_name}' which does not exist in sql directory."
++                            f"Version file '{py_file.name}' uses forbidden import from "
++                            f"'{node.module}'."
+                         ),
+-                        target=sql_name,
++                        target=py_file.name,
+                     )
+                 )
++        elif isinstance(node, ast.Call):
++            sql_name = _validate_ast_call(node, py_file, all_sql_files, issues)
++            if sql_name is not None:
++                referenced.add(sql_name)
+     return referenced
+ 
+ 
+@@ -191,13 +281,20 @@ def _consume_block_comment(sql: str, start: int) -> tuple[int, int]:
+     return idx, newlines
+ 
+ 
+-def _consume_single_quoted(sql: str, start: int) -> tuple[int, int]:
+-    """Advance past a single-quoted SQL string literal, returning (next_idx, newlines)."""
++def _consume_single_quoted(sql: str, start: int, *, allow_backslash: bool) -> tuple[int, int]:
++    """Advance past a single-quoted or E'...' SQL string literal, returning (next_idx, newlines)."""
+     idx = start + 1
+     newlines = 0
+     length = len(sql)
+     while idx < length:
+-        if sql[idx] == "'":
++        if allow_backslash and sql[idx] == "\\":
++            if idx + 1 < length:
++                if sql[idx + 1] == "\n":
++                    newlines += 1
++                idx += 2
++            else:
++                return idx + 1, newlines
++        elif sql[idx] == "'":
+             if idx + 1 < length and sql[idx + 1] == "'":
+                 idx += 2
+             else:
+@@ -209,8 +306,88 @@ def _consume_single_quoted(sql: str, start: int) -> tuple[int, int]:
+     return idx, newlines
+ 
+ 
+-def _strip_sql_comments_and_literals(sql: str) -> str:
+-    """Strip SQL comments and string literals while keeping DO/AS PL/pgSQL code blocks."""
++def _consume_double_quoted(sql: str, start: int) -> tuple[int, int]:
++    """Advance past a double-quoted SQL identifier, returning (next_idx, newlines)."""
++    idx = start + 1
++    newlines = 0
++    length = len(sql)
++    while idx < length:
++        if sql[idx] == '"':
++            if idx + 1 < length and sql[idx + 1] == '"':
++                idx += 2
++            else:
++                return idx + 1, newlines
++        else:
++            if sql[idx] == "\n":
++                newlines += 1
++            idx += 1
++    return idx, newlines
++
++
++def _is_code_dollar_prefix(out: list[str]) -> bool:
++    """Return True if the trailing tokens before a dollar-quoted literal expect executable SQL."""
++    chunks: list[str] = []
++    collected = 0
++    for piece in reversed(out):
++        chunks.append(piece)
++        collected += len(piece)
++        if collected >= _CODE_PREFIX_TAIL_CHARS:
++            break
++    tail = "".join(reversed(chunks)).rstrip()
++    keywords = [kw.upper() for kw in _SQL_KEYWORD_RE.findall(tail)]
++    if not keywords:
++        return False
++    # Check that no punctuation separates the keyword from the dollar tag (e.g. 'AS $$', 'DO $$',
++    # 'EXECUTE $q$', or 'DO LANGUAGE plpgsql $$').
++    if not tail.upper().endswith(keywords[-1]):
++        return False
++    last_kw = keywords[-1]
++    if last_kw in {"DO", "AS", "EXECUTE"}:
++        return True
++    return (
++        len(keywords) >= _DO_LANGUAGE_KEYWORD_COUNT
++        and keywords[-3] == "DO"
++        and keywords[-2] == "LANGUAGE"
++    )
++
++
++def _consume_dollar_quoted(
++    sql: str,
++    idx: int,
++    out: list[str],
++    *,
++    recurse_code_blocks: bool,
++) -> tuple[str, int]:
++    """Consume a dollar-quoted literal or recurse into DO/AS/EXECUTE PL/pgSQL code blocks."""
++    tag_match = _DOLLAR_TAG_RE.match(sql, idx)
++    if tag_match is None:
++        return sql[idx], idx + 1
++    tag = tag_match.group(0)
++    close_idx = sql.find(tag, idx + len(tag))
++    if close_idx == -1:
++        return sql[idx], idx + 1
++    if recurse_code_blocks and _is_code_dollar_prefix(out):
++        inner = sql[idx + len(tag) : close_idx]
++        rendered = _strip_sql_comments_and_literals(inner, recurse_code_blocks=True)
++        return f" {rendered} ", close_idx + len(tag)
++    return " $$ ", close_idx + len(tag)
++
++
++def _is_escape_string_start(sql: str, idx: int) -> bool:
++    """Return True when sql[idx:] begins an E'...' escape string literal."""
++    if sql[idx] not in {"e", "E"} or idx + 1 >= len(sql) or sql[idx + 1] != "'":
++        return False
++    prev = sql[idx - 1] if idx > 0 else " "
++    return not (prev.isalnum() or prev in {"_", "$"})
++
++
++def _strip_sql_comments_and_literals(sql: str, *, recurse_code_blocks: bool = True) -> str:
++    """Strip SQL comments, string literals, and quoted identifiers.
++
++    When recurse_code_blocks is True, DO/AS/EXECUTE dollar-quoted PL/pgSQL bodies are parsed
++    recursively; when False, every dollar-quoted literal is collapsed to ``$$`` for flat
++    statement-level scanning.
++    """
+     out: list[str] = []
+     idx = 0
+     length = len(sql)
+@@ -225,28 +402,20 @@ def _strip_sql_comments_and_literals(sql: str) -> str:
+         elif ch == "/" and idx + 1 < length and sql[idx + 1] == "*":
+             idx, newlines = _consume_block_comment(sql, idx)
+             out.append("\n" * newlines + " ")
++        elif _is_escape_string_start(sql, idx):
++            idx, newlines = _consume_single_quoted(sql, idx + 1, allow_backslash=True)
++            out.append(" ''" + ("\n" * newlines) + " ")
+         elif ch == "'":
+-            idx, newlines = _consume_single_quoted(sql, idx)
++            idx, newlines = _consume_single_quoted(sql, idx, allow_backslash=False)
+             out.append(" ''" + ("\n" * newlines) + " ")
++        elif ch == '"':
++            idx, newlines = _consume_double_quoted(sql, idx)
++            out.append(" _ident_" + ("\n" * newlines) + " ")
+         elif ch == "$":
+-            tag_match = _DOLLAR_TAG_RE.match(sql, idx)
+-            if tag_match is None:
+-                out.append(ch)
+-                idx += 1
+-                continue
+-            tag = tag_match.group(0)
+-            close_idx = sql.find(tag, idx + len(tag))
+-            if close_idx == -1:
+-                out.append(ch)
+-                idx += 1
+-                continue
+-            prefix = "".join(out[-20:])
+-            if _CODE_DOLLAR_PREFIX_RE.search(prefix) is not None:
+-                inner = sql[idx + len(tag) : close_idx]
+-                out.append(" " + _strip_sql_comments_and_literals(inner) + " ")
+-            else:
+-                out.append(" $$ ")
+-            idx = close_idx + len(tag)
++            token, idx = _consume_dollar_quoted(
++                sql, idx, out, recurse_code_blocks=recurse_code_blocks
++            )
++            out.append(token)
+         else:
+             out.append(ch)
+             idx += 1
+@@ -255,29 +424,84 @@ def _strip_sql_comments_and_literals(sql: str) -> str:
+ 
+ def _extract_exception_handler_tokens(rest: str) -> str:
+     """Collect uppercase tokens inside an EXCEPTION WHEN OTHERS handler up to END/WHEN."""
++    raw_tokens = [m.group(0).upper() for m in _PLPGSQL_TOKEN_RE.finditer(rest)]
+     depth = 0
+     tokens: list[str] = []
+-    for tok_match in _PLPGSQL_TOKEN_RE.finditer(rest):
+-        tok = tok_match.group(0).upper()
++    prev_tok = ""
++    total = len(raw_tokens)
++    for idx, tok in enumerate(raw_tokens):
+         tokens.append(tok)
+-        if tok in {"BEGIN", "IF", "LOOP", "CASE"}:
++        if tok == "BEGIN":
+             depth += 1
++        elif tok in {"LOOP", "CASE"}:
++            if prev_tok != "END":
++                depth += 1
++        elif tok == "IF":
++            next1 = raw_tokens[idx + 1] if idx + 1 < total else ""
++            next2 = raw_tokens[idx + 2] if idx + 2 < total else ""
++            is_exists = next1 == "EXISTS" or (next1 == "NOT" and next2 == "EXISTS")
++            if prev_tok != "END" and not is_exists:
++                depth += 1
+         elif tok == "END":
+             if depth == 0:
+                 break
+             depth -= 1
+         elif tok == "WHEN" and depth == 0:
+             break
++        prev_tok = tok
+     return " ".join(tokens)
+ 
+ 
++def _check_secdef_and_public_grants(
++    sql_name: str,
++    flat: str,
++    issues: list[ValidationIssue],
++) -> None:
++    """Flag SECURITY DEFINER missing SET search_path and .up.sql GRANT ... TO PUBLIC."""
++    for stmt in flat.split(";"):
++        if (
++            _FUNC_STMT_RE.search(stmt) is not None
++            and _SECURITY_DEFINER_RE.search(stmt) is not None
++            and _SET_SEARCH_PATH_RE.search(stmt) is None
++        ):
++            issues.append(
++                ValidationIssue(
++                    check="security_definer_missing_search_path",
++                    severity="error",
++                    message=(
++                        f"SQL file '{sql_name}' defines or alters a SECURITY DEFINER function "
++                        "without pinning SET search_path."
++                    ),
++                    target=sql_name,
++                )
++            )
++            break
++
++    if sql_name.endswith(".up.sql"):
++        grant_pub = _GRANT_TO_PUBLIC_RE.search(flat)
++        if grant_pub is not None:
++            issues.append(
++                ValidationIssue(
++                    check="grant_to_public_in_migration",
++                    severity="error",
++                    message=(
++                        f"SQL file '{sql_name}' grants privileges TO PUBLIC: "
++                        f"'{grant_pub.group(0).strip()}'."
++                    ),
++                    target=sql_name,
++                )
++            )
++
++
+ def _check_migration_sql_safety(
+     sql_name: str,
+     sql_path: Path,
+     issues: list[ValidationIssue],
+ ) -> None:
+-    """Reject transaction-breaking statements and silent EXCEPTION WHEN OTHERS blocks."""
+-    cleaned = _strip_sql_comments_and_literals(sql_path.read_text(encoding="utf-8"))
++    """Reject unsafe SQL patterns across migration files."""
++    raw_sql = sql_path.read_text(encoding="utf-8")
++    cleaned = _strip_sql_comments_and_literals(raw_sql, recurse_code_blocks=True)
++    flat = _strip_sql_comments_and_literals(raw_sql, recurse_code_blocks=False)
+ 
+     if sql_name not in LEGACY_TRANSACTION_CONTROL_EXEMPTIONS:
+         tx_match = _TRANSACTION_CONTROL_RE.search(cleaned)
+@@ -304,7 +528,7 @@ def _check_migration_sql_safety(
+                         severity="error",
+                         message=(
+                             f"SQL file '{sql_name}' contains silent EXCEPTION WHEN OTHERS "
+-                            "block without RAISE or RETURN."
++                            "block without RAISE (non-NOTICE/INFO/WARNING/LOG/DEBUG) or RETURN."
+                         ),
+                         target=sql_name,
+                     )
+@@ -315,9 +539,8 @@ def _check_migration_sql_safety(
+         op_token = null_match.group(0).lstrip()
+         is_explicit_neq = op_token.startswith(("!=", "<>"))
+         if not is_explicit_neq:
+-            # Allow column = NULL inside UPDATE ... SET; reject = NULL in SQL/PLpgSQL predicates.
++            # Allow column = NULL inside UPDATE ... SET; reject = NULL elsewhere in the statement.
+             lookback = cleaned[max(0, null_match.start() - 300) : null_match.start()]
+-            # Split at statement / clause boundaries so SET inside an earlier UPDATE doesn't bleed
+             clause_tail = lookback.rsplit(";", 1)[-1]
+             keywords = [kw.upper() for kw in _SQL_KEYWORD_RE.findall(clause_tail)]
+             last_set_idx = max((i for i, k in enumerate(keywords) if k == "SET"), default=-1)
+@@ -325,7 +548,7 @@ def _check_migration_sql_safety(
+                 (i for i, k in enumerate(keywords) if k in _PREDICATE_CONTEXT_KEYWORDS),
+                 default=-1,
+             )
+-            if last_set_idx > last_pred_idx or last_pred_idx == -1:
++            if last_set_idx > last_pred_idx:
+                 continue
+         issues.append(
+             ValidationIssue(
+@@ -340,6 +563,8 @@ def _check_migration_sql_safety(
+         )
+         break
+ 
++    _check_secdef_and_public_grants(sql_name, flat, issues)
++
+ 
+ def validate_migrations_static(
+     *,
+diff --git a/database/tests/test_migration_scaffold_and_validator.py b/database/tests/test_migration_scaffold_and_validator.py
+new file mode 100644
+index 000000000..d246c8e27
+--- /dev/null
++++ b/database/tests/test_migration_scaffold_and_validator.py
+@@ -0,0 +1,722 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Unit tests for migration scaffolding, static/full validator, CLI, and build hygiene."""
++
++from __future__ import annotations
++
++import ast
++import json
++from pathlib import Path
++from unittest.mock import AsyncMock, MagicMock, patch
++
++import pytest
++
++from database.migrations.cli import main as cli_main
++from database.migrations.scaffold import (
++    IDENTIFIER_PATTERN,
++    MIGRATION_REVISION_PATTERN,
++    scaffold_migration,
++)
++from database.migrations.validator import (
++    LEGACY_SILENT_EXCEPTION_EXEMPTIONS,
++    LEGACY_TRANSACTION_CONTROL_EXEMPTIONS,
++    ValidationIssue,
++    _check_ast_sql_calls,
++    _check_migration_sql_safety,
++    _consume_block_comment,
++    _consume_double_quoted,
++    _consume_single_quoted,
++    _extract_exception_handler_tokens,
++    _is_code_dollar_prefix,
++    _strip_sql_comments_and_literals,
++    validate_migrations_full,
++    validate_migrations_static,
++)
++from database.models import Base
++
++REPO_ROOT = Path(__file__).resolve().parents[2]
++
++
++def _make_repo(
++    tmp_path: Path,
++    *,
++    up_sql: str = "SELECT 1;\n",
++    down_sql: str = "SELECT 1;\n",
++    rev_id: str = "p1_01_baseline",
++    version_py: str | None = None,
++) -> tuple[Path, Path]:
++    """Create a minimal hermetic Alembic migration repository under tmp_path."""
++    db_dir = tmp_path / "database"
++    versions_dir = db_dir / "migrations" / "versions"
++    sql_dir = db_dir / "migrations" / "sql"
++    versions_dir.mkdir(parents=True, exist_ok=True)
++    sql_dir.mkdir(parents=True, exist_ok=True)
++
++    if version_py is None:
++        version_py = (
++            "from collections.abc import Sequence\n"
++            "from database.migrations.sqlfile import execute_sql_file\n"
++            f'revision: str = "{rev_id}"\n'
++            "down_revision: str | None = None\n"
++            "branch_labels: str | Sequence[str] | None = None\n"
++            "depends_on: str | Sequence[str] | None = None\n"
++            "def upgrade() -> None:\n"
++            f'    execute_sql_file("{rev_id}.up.sql")\n'
++            "def downgrade() -> None:\n"
++            f'    execute_sql_file("{rev_id}.down.sql")\n'
++        )
++    (versions_dir / f"{rev_id}.py").write_text(version_py, encoding="utf-8")
++    (sql_dir / f"{rev_id}.up.sql").write_text(up_sql, encoding="utf-8")
++    (sql_dir / f"{rev_id}.down.sql").write_text(down_sql, encoding="utf-8")
++
++    alembic_ini = tmp_path / "alembic.ini"
++    alembic_ini.write_text(
++        f"[alembic]\nscript_location = {db_dir / 'migrations'}\nfile_template = %%(rev)s\n",
++        encoding="utf-8",
++    )
++    return alembic_ini, db_dir
++
++
++# ---------------------------------------------------------------------------
++# Scaffold hardening tests
++# ---------------------------------------------------------------------------
++
++
++def test_scaffold_rejects_bad_identifiers_and_enforces_length(tmp_path: Path) -> None:
++    """Validate table/func names against ^[a-z][a-z0-9_]{0,45}$ (idx <= 63 chars)."""
++    alembic_ini, db_dir = _make_repo(tmp_path)
++
++    for bad in ("1table", "Upper", "a;DROP TABLE x", "a" * 47, "", "bad-name"):
++        with pytest.raises(ValueError, match="Invalid table name"):
++            scaffold_migration(
++                "p1_02_ok_slug",
++                "bad table",
++                table=bad,
++                alembic_ini_path=alembic_ini,
++                base_dir=db_dir,
++            )
++
++    with pytest.raises(ValueError, match="Invalid function name"):
++        scaffold_migration(
++            "p1_02_ok_slug",
++            "bad func",
++            table="1bad_func",
++            template="func",
++            alembic_ini_path=alembic_ini,
++            base_dir=db_dir,
++        )
++
++    # Derived slug from rev_id is also validated
++    with pytest.raises(ValueError, match="Invalid table name"):
++        scaffold_migration(
++            "p1_02_9starts_digit",
++            "derived bad",
++            alembic_ini_path=alembic_ini,
++            base_dir=db_dir,
++        )
++
++    # Exact max length (46 chars -> idx_<46>_workspace_id = 63 chars) succeeds
++    max_name = "a" * 46
++    assert IDENTIFIER_PATTERN.match(max_name) is not None
++    assert len(f"idx_{max_name}_workspace_id") == 63
++    result = scaffold_migration(
++        "p1_02_max_len",
++        "max len table",
++        table=max_name,
++        alembic_ini_path=alembic_ini,
++        base_dir=db_dir,
++    )
++    up_sql = result.up_sql_file.read_text(encoding="utf-8")
++    assert f"idx_{max_name}_workspace_id" in up_sql
++    assert f"REVOKE ALL ON TABLE {max_name} FROM PUBLIC;" in up_sql
++    assert f"ALTER TABLE {max_name} FORCE ROW LEVEL SECURITY;" in up_sql
++
++
++def test_scaffold_escapes_docstring_breakout_and_quotes(tmp_path: Path) -> None:
++    """Message containing triple quotes, backslashes, and newlines cannot inject Python."""
++    alembic_ini, db_dir = _make_repo(tmp_path)
++    evil_msg = 'desc"""\nimport os\nos.system("id")\n"""\\\'tail"'
++    result = scaffold_migration(
++        "p1_02_safe_msg",
++        evil_msg,
++        alembic_ini_path=alembic_ini,
++        base_dir=db_dir,
++    )
++    code = result.version_file.read_text(encoding="utf-8")
++    tree = ast.parse(code)
++    imports = [n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))]
++    assert len(imports) == 2
++    assert isinstance(tree.body[0], ast.Expr)
++    assert isinstance(tree.body[0].value, ast.Constant)
++    # Static validator must approve the generated version + SQL files
++    report = validate_migrations_static(alembic_ini_path=alembic_ini, base_dir=db_dir)
++    assert report.valid is True, f"Unexpected issues: {report.issues}"
++
++
++def test_scaffold_rejects_bad_head_multiple_heads_existing_and_symlinks(tmp_path: Path) -> None:
++    """Fail closed on invalid heads, branching heads, existing targets, and symlinks."""
++    # Multiple heads
++    ini_multi, db_multi = _make_repo(tmp_path / "multi")
++    (db_multi / "migrations" / "versions" / "p1_02_branch.py").write_text(
++        'revision = "p1_02_branch"\ndown_revision = None\n',
++        encoding="utf-8",
++    )
++    with pytest.raises(RuntimeError, match="2 heads"):
++        scaffold_migration("p1_03_next", "x", alembic_ini_path=ini_multi, base_dir=db_multi)
++
++    # Invalid existing head pattern
++    ini_badhead, db_badhead = _make_repo(tmp_path / "badhead", rev_id="bad_head_id")
++    assert MIGRATION_REVISION_PATTERN.match("bad_head_id") is None
++    with pytest.raises(RuntimeError, match="does not match pattern"):
++        scaffold_migration("p1_02_next", "x", alembic_ini_path=ini_badhead, base_dir=db_badhead)
++
++    # Existing output file
++    ini_exist, db_exist = _make_repo(tmp_path / "exist")
++    scaffold_migration("p1_02_dup", "first", alembic_ini_path=ini_exist, base_dir=db_exist)
++    with pytest.raises(FileExistsError, match="Target file already exists"):
++        scaffold_migration("p1_02_dup", "second", alembic_ini_path=ini_exist, base_dir=db_exist)
++
++    # Dangling symlink on output path
++    ini_sym, db_sym = _make_repo(tmp_path / "sym")
++    sym_target = db_sym / "migrations" / "sql" / "p1_02_sym.up.sql"
++    sym_target.symlink_to(tmp_path / "nonexistent_outside.sql")
++    with pytest.raises(ValueError, match="symlink output path"):
++        scaffold_migration("p1_02_sym", "sym", alembic_ini_path=ini_sym, base_dir=db_sym)
++
++    # Symlink on directory
++    ini_dsym, db_dsym = _make_repo(tmp_path / "dsym")
++    tests_parent = db_dsym / "tests"
++    outside = tmp_path / "outside_tests"
++    outside.mkdir()
++    tests_parent.symlink_to(outside)
++    with pytest.raises(ValueError, match="symlink directory"):
++        scaffold_migration("p1_02_dsym", "dsym", alembic_ini_path=ini_dsym, base_dir=db_dsym)
++
++
++def test_scaffold_templates_isolated_and_func_default_names(tmp_path: Path) -> None:
++    """Verify isolated and func templates work cleanly when table is omitted."""
++    ini_iso, db_iso = _make_repo(tmp_path / "iso")
++    res_iso = scaffold_migration(
++        "p1_02_iso_tbl",
++        "iso",
++        template="isolated",
++        alembic_ini_path=ini_iso,
++        base_dir=db_iso,
++    )
++    assert "REVOKE ALL ON iso_tbl FROM PUBLIC, kanban_app, app_rls_reader;" in (
++        res_iso.up_sql_file.read_text(encoding="utf-8")
++    )
++    assert validate_migrations_static(alembic_ini_path=ini_iso, base_dir=db_iso).valid is True
++
++    ini_fn, db_fn = _make_repo(tmp_path / "fn")
++    res_fn = scaffold_migration(
++        "p1_02_fn_check",
++        "fn",
++        template="func",
++        alembic_ini_path=ini_fn,
++        base_dir=db_fn,
++    )
++    fn_sql = res_fn.up_sql_file.read_text(encoding="utf-8")
++    assert "CREATE OR REPLACE FUNCTION kb_auth.fn_check(" in fn_sql
++    assert "SET search_path = pg_catalog, public" in fn_sql
++    assert "REVOKE ALL ON FUNCTION kb_auth.fn_check(UUID) FROM PUBLIC;" in fn_sql
++    assert validate_migrations_static(alembic_ini_path=ini_fn, base_dir=db_fn).valid is True
++
++
++# ---------------------------------------------------------------------------
++# Validator hardening tests
++# ---------------------------------------------------------------------------
++
++
++def test_validator_report_serialization_and_static_errors(tmp_path: Path) -> None:
++    """Cover ValidationReport serialization and single_head/naming/orphan/syntax checks."""
++    ini_ok, db_ok = _make_repo(tmp_path / "ok")
++    ok_report = validate_migrations_static(alembic_ini_path=ini_ok, base_dir=db_ok)
++    assert ok_report.valid is True
++    data = ok_report.to_dict()
++    assert data["valid"] is True
++    assert json.loads(ok_report.to_json())["heads"] == ["p1_01_baseline"]
++
++    # Bad revision name, bad SQL name, orphan SQL, missing SQL
++    bad_ver = (
++        "from database.migrations.sqlfile import execute_sql_file\n"
++        'revision = "bad_rev"\n'
++        "down_revision = None\n"
++        "def upgrade() -> None:\n"
++        '    execute_sql_file("p1_01_missing.up.sql")\n'
++    )
++    ini_bad, db_bad = _make_repo(tmp_path / "bad", rev_id="bad_rev", version_py=bad_ver)
++    (db_bad / "migrations" / "sql" / "weird.sql").write_text("SELECT 1;\n", encoding="utf-8")
++    bad_report = validate_migrations_static(alembic_ini_path=ini_bad, base_dir=db_bad)
++    checks = {issue.check for issue in bad_report.issues}
++    assert bad_report.valid is False
++    assert "revision_id_naming" in checks
++    assert "sql_file_naming" in checks
++    assert "missing_sql_file" in checks
++    assert "orphaned_sql_file" in checks
++
++    # Branching heads
++    (db_bad / "migrations" / "versions" / "p1_02_other.py").write_text(
++        'revision = "p1_02_other"\ndown_revision = None\n',
++        encoding="utf-8",
++    )
++    branch_report = validate_migrations_static(alembic_ini_path=ini_bad, base_dir=db_bad)
++    assert "single_head" in {i.check for i in branch_report.issues}
++
++    # Python syntax error via AST helper directly (Alembic exec_module rejects SyntaxError)
++    syn_file = tmp_path / "p1_01_broken.py"
++    syn_file.write_text("def broken(:\n", encoding="utf-8")
++    syn_issues: list[ValidationIssue] = []
++    assert _check_ast_sql_calls(syn_file, set(), syn_issues) == set()
++    assert [i.check for i in syn_issues] == ["python_syntax"]
++
++
++def test_validator_ast_rejects_unsafe_imports_aliases_and_calls(tmp_path: Path) -> None:
++    """AST checker rejects non-allowlisted imports, aliases, op.execute, and dynamic calls."""
++    cases = [
++        ("import os\n", "unsafe_migration_import"),
++        ("from os import system as execute_sql_file\n", "unsafe_migration_import"),
++        (
++            "from database.migrations.sqlfile import execute_sql_file as run_sql\n",
++            "unsafe_migration_import",
++        ),
++        ("from .sqlfile import execute_sql_file\n", "unsafe_migration_import"),
++        (
++            (
++                "from database.migrations.sqlfile import execute_sql_file\n"
++                "def upgrade() -> None:\n"
++                "    f = 'p1_01_baseline.up.sql'\n"
++                "    execute_sql_file(f)\n"
++            ),
++            "unsafe_migration_call",
++        ),
++        (
++            (
++                "from database.migrations.sqlfile import execute_sql_file\n"
++                "def upgrade() -> None:\n"
++                "    execute_sql_file(name='p1_01_baseline.up.sql')\n"
++            ),
++            "unsafe_migration_call",
++        ),
++        ("def upgrade() -> None:\n    op.execute('SELECT 1')\n", "unsafe_migration_call"),
++        ("def upgrade() -> None:\n    eval('1+1')\n", "unsafe_migration_call"),
++    ]
++    for idx, (ver_code, expected_check) in enumerate(cases):
++        py_file = tmp_path / f"p1_01_ast_{idx}.py"
++        py_file.write_text(ver_code, encoding="utf-8")
++        issues: list[ValidationIssue] = []
++        _check_ast_sql_calls(py_file, {"p1_01_baseline.up.sql"}, issues)
++        checks = {i.check for i in issues}
++        assert expected_check in checks, f"case {idx}: expected {expected_check}, got {checks}"
++
++
++def test_validator_lexer_handles_escapes_identifiers_and_dollar_blocks() -> None:
++    """Cover comments, E'...' escapes, double-quoted identifiers, and dollar-quote edge cases."""
++    assert _consume_block_comment("/* a /* b */ c */x", 0) == (17, 0)
++    assert _consume_block_comment("/* a\nb */x", 0) == (9, 1)
++    assert _consume_single_quoted("'a''b\nc'x", 0, allow_backslash=False) == (8, 1)
++    assert _consume_single_quoted("'unterminated\n", 0, allow_backslash=False) == (14, 1)
++    assert _consume_single_quoted("'a\\'b\n\\n'x", 0, allow_backslash=True) == (9, 1)
++    assert _consume_single_quoted("'trailing\\", 0, allow_backslash=True) == (10, 0)
++    assert _consume_double_quoted('"col""name\n"x', 0) == (12, 1)
++    assert _consume_double_quoted('"unterminated', 0) == (13, 0)
++
++    assert _is_code_dollar_prefix([]) is False
++    assert _is_code_dollar_prefix(["SELECT 1;"]) is False
++    assert _is_code_dollar_prefix(["DO "]) is True
++    assert _is_code_dollar_prefix(["DO LANGUAGE plpgsql "]) is True
++    assert _is_code_dollar_prefix(["EXECUTE "]) is True
++    assert _is_code_dollar_prefix(["AS "]) is True
++    assert _is_code_dollar_prefix(["SET x = "]) is False
++    assert _is_code_dollar_prefix(["x" * 140 + " DO "]) is True
++
++    # E'...' escape cannot hide trailing COMMIT; and identifier ending in e is preserved
++    stripped = _strip_sql_comments_and_literals(
++        "SELECT E'foo\\' ; -- not comment\nbar', foo_e'x', \"co--m'm$\", $1, $open_tag\n-- eof"
++    )
++    assert "COMMIT" not in stripped
++    assert "_ident_" in stripped
++    assert "$1" in stripped
++    assert "$open_tag" in stripped
++
++    # Dollar blocks with DO LANGUAGE plpgsql and EXECUTE $q$ are parsed recursively
++    sql_exec = "DO LANGUAGE plpgsql $$ BEGIN EXECUTE $q$ SELECT 'COMMIT;' ; $q$; END $$;"
++    assert "COMMIT" not in _strip_sql_comments_and_literals(sql_exec)
++
++    sql_bad_exec = "DO LANGUAGE plpgsql $$ BEGIN EXECUTE $q$ COMMIT; $q$; END $$;"
++    assert "COMMIT;" in _strip_sql_comments_and_literals(sql_bad_exec)
++
++
++def test_validator_sql_safety_tx_exception_and_null_rules(tmp_path: Path) -> None:
++    """Verify tx control, silent/info-only EXCEPTION, IF EXISTS depth, and bare NULL checks."""
++    # 1. DO LANGUAGE plpgsql and EXECUTE $q$ containing COMMIT;
++    f_tx = tmp_path / "p9_01_tx.up.sql"
++    f_tx.write_text(
++        "DO LANGUAGE plpgsql $$ BEGIN EXECUTE $q$ COMMIT; $q$; END $$;\n",
++        encoding="utf-8",
++    )
++    tx_issues: list[ValidationIssue] = []
++    _check_migration_sql_safety(f_tx.name, f_tx, tx_issues)
++    assert [i.check for i in tx_issues] == ["transaction_control_in_migration"]
++
++    # 2. RAISE NOTICE/INFO/WARNING/LOG/DEBUG do NOT satisfy EXCEPTION WHEN OTHERS
++    for level in ("NOTICE", "INFO", "WARNING", "LOG", "DEBUG"):
++        f_exc = tmp_path / f"p9_02_{level.lower()}.up.sql"
++        f_exc.write_text(
++            f"DO $$ BEGIN PERFORM 1; EXCEPTION WHEN OTHERS THEN RAISE {level} 'x'; END $$;\n",
++            encoding="utf-8",
++        )
++        issues: list[ValidationIssue] = []
++        _check_migration_sql_safety(f_exc.name, f_exc, issues)
++        assert [i.check for i in issues] == ["silent_exception_when_others"], level
++
++    # 3. Bare RAISE; and RETURN satisfy EXCEPTION WHEN OTHERS
++    for stmt in ("RAISE;", "RAISE EXCEPTION 'boom';", "RETURN FALSE;"):
++        f_ok = tmp_path / "p9_03_ok.up.sql"
++        f_ok.write_text(
++            f"DO $$ BEGIN PERFORM 1; EXCEPTION WHEN OTHERS THEN {stmt} END $$;\n",
++            encoding="utf-8",
++        )
++        issues_ok: list[ValidationIssue] = []
++        _check_migration_sql_safety(f_ok.name, f_ok, issues_ok)
++        assert issues_ok == [], stmt
++
++    # 4. IF [NOT] EXISTS and END IF/LOOP/CASE inside handler do not bleed past END;
++    handler_tokens = _extract_exception_handler_tokens(
++        " DROP TABLE IF EXISTS foo; CREATE TABLE IF NOT EXISTS bar (id int); "
++        "IF true THEN LOOP EXIT; END LOOP; END IF; "
++        "CASE 1 WHEN 1 THEN PERFORM 1; END CASE; END; RAISE EXCEPTION 'outside';"
++    )
++    assert "OUTSIDE" not in handler_tokens
++    assert "RAISE" not in handler_tokens
++
++    # Multiple WHEN clauses terminate handler cleanly
++    when_tokens = _extract_exception_handler_tokens(" PERFORM 1; WHEN unique_violation THEN RAISE;")
++    assert "RAISE" not in when_tokens
++
++    # 5. Bare = NULL without SET or predicate keyword is rejected (last_pred_idx == -1 fix)
++    f_null = tmp_path / "p9_04_bare_null.up.sql"
++    f_null.write_text("v_ok := (a = NULL);\n", encoding="utf-8")
++    null_issues: list[ValidationIssue] = []
++    _check_migration_sql_safety(f_null.name, f_null, null_issues)
++    assert [i.check for i in null_issues] == ["null_comparison_in_migration"]
++
++
++def test_validator_sql_safety_secdef_grants_and_exemptions(tmp_path: Path) -> None:
++    """Verify SECURITY DEFINER search_path, .up.sql GRANT TO PUBLIC, and legacy exemptions."""
++    f_sd1 = tmp_path / "p9_05_sd_create.up.sql"
++    f_sd1.write_text(
++        "CREATE OR REPLACE FUNCTION kb_auth.bad() RETURNS void LANGUAGE plpgsql "
++        "SECURITY DEFINER AS $$ BEGIN RETURN; END $$;\n",
++        encoding="utf-8",
++    )
++    sd1_issues: list[ValidationIssue] = []
++    _check_migration_sql_safety(f_sd1.name, f_sd1, sd1_issues)
++    assert [i.check for i in sd1_issues] == ["security_definer_missing_search_path"]
++
++    f_sd2 = tmp_path / "p9_06_sd_alter.up.sql"
++    f_sd2.write_text("ALTER FUNCTION kb_auth.bad() SECURITY DEFINER;\n", encoding="utf-8")
++    sd2_issues: list[ValidationIssue] = []
++    _check_migration_sql_safety(f_sd2.name, f_sd2, sd2_issues)
++    assert [i.check for i in sd2_issues] == ["security_definer_missing_search_path"]
++
++    f_grant_up = tmp_path / "p9_07_grant.up.sql"
++    f_grant_up.write_text(
++        "GRANT EXECUTE ON FUNCTION public.f() TO kanban_app, PUBLIC;\n",
++        encoding="utf-8",
++    )
++    grant_up_issues: list[ValidationIssue] = []
++    _check_migration_sql_safety(f_grant_up.name, f_grant_up, grant_up_issues)
++    assert [i.check for i in grant_up_issues] == ["grant_to_public_in_migration"]
++
++    f_grant_down = tmp_path / "p9_07_grant.down.sql"
++    f_grant_down.write_text(
++        "GRANT EXECUTE ON FUNCTION public.f() TO PUBLIC;\n",
++        encoding="utf-8",
++    )
++    grant_down_issues: list[ValidationIssue] = []
++    _check_migration_sql_safety(f_grant_down.name, f_grant_down, grant_down_issues)
++    assert grant_down_issues == []
++
++    for name in LEGACY_TRANSACTION_CONTROL_EXEMPTIONS:
++        f_leg = tmp_path / name
++        f_leg.write_text("COMMIT; BEGIN;\n", encoding="utf-8")
++        leg_issues: list[ValidationIssue] = []
++        _check_migration_sql_safety(f_leg.name, f_leg, leg_issues)
++        assert leg_issues == []
++    for name in LEGACY_SILENT_EXCEPTION_EXEMPTIONS:
++        f_leg = tmp_path / name
++        f_leg.write_text(
++            "DO $$ BEGIN EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'old'; END $$;\n",
++            encoding="utf-8",
++        )
++        leg_issues = []
++        _check_migration_sql_safety(f_leg.name, f_leg, leg_issues)
++        assert leg_issues == []
++
++
++async def test_validate_migrations_full_detects_rls_and_orm_drift(tmp_path: Path) -> None:
++    """Mocked live catalog check catches missing FORCE RLS, missing table, column & null drift."""
++    ini, db_dir = _make_repo(tmp_path)
++
++    sample_table = next(iter(Base.metadata.tables.keys()))
++    sample_cols = Base.metadata.tables[sample_table].columns
++    col_rows = [
++        {
++            "table_name": sample_table,
++            "column_name": col.name,
++            "is_nullable": "NO" if col.nullable else "YES",
++        }
++        for col in sample_cols
++    ]
++    col_rows.append(
++        {"table_name": sample_table, "column_name": "extra_db_col", "is_nullable": "YES"}
++    )
++
++    rls_result = MagicMock()
++    rls_result.mappings.return_value.all.return_value = [
++        {"relname": sample_table, "relrowsecurity": True, "relforcerowsecurity": False}
++    ]
++    cols_result = MagicMock()
++    cols_result.mappings.return_value.all.return_value = col_rows
++
++    session = AsyncMock()
++    session.execute.side_effect = [rls_result, cols_result]
++
++    report = await validate_migrations_full(session, alembic_ini_path=ini, base_dir=db_dir)
++    assert report.static_only is False
++    assert report.valid is False
++    checks = {i.check for i in report.issues}
++    assert "force_rls_catalog" in checks
++    assert "orm_table_existence" in checks
++    assert "orm_column_drift" in checks
++    assert "orm_nullability_drift" in checks
++
++
++# ---------------------------------------------------------------------------
++# CLI hardening tests
++# ---------------------------------------------------------------------------
++
++
++def test_cli_new_migration_and_check_migrations_flags(
++    tmp_path: Path,
++    capsys: pytest.CaptureFixture[str],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Cover new-migration, static-only fallback warning, --full fail-closed, and full mock."""
++    ini, db_dir = _make_repo(tmp_path)
++
++    # new-migration text output
++    rc = cli_main(
++        [
++            "new-migration",
++            "p1_02_cli_a",
++            "-m",
++            "cli test",
++            "--alembic-ini",
++            str(ini),
++            "--base-dir",
++            str(db_dir),
++        ]
++    )
++    assert rc == 0
++    assert "Successfully generated migration 'p1_02_cli_a'" in capsys.readouterr().out
++
++    # new-migration --json-out
++    rc = cli_main(
++        [
++            "new-migration",
++            "p1_03_cli_b",
++            "-m",
++            "cli json",
++            "--alembic-ini",
++            str(ini),
++            "--base-dir",
++            str(db_dir),
++            "--json-out",
++        ]
++    )
++    assert rc == 0
++    assert json.loads(capsys.readouterr().out)["status"] == "created"
++
++    # new-migration invalid rev_id -> exit 2
++    rc = cli_main(
++        [
++            "new-migration",
++            "bad_id",
++            "-m",
++            "bad",
++            "--alembic-ini",
++            str(ini),
++            "--base-dir",
++            str(db_dir),
++        ]
++    )
++    assert rc == 2
++    assert "Error creating migration:" in capsys.readouterr().err
++
++    # check-migrations without --db-url or --static-only emits stderr notice
++    rc = cli_main(["check-migrations", "--alembic-ini", str(ini), "--base-dir", str(db_dir)])
++    captured = capsys.readouterr()
++    assert rc == 0
++    assert "OK:" in captured.out
++    assert "Static-only check: --db-url not provided" in captured.err
++
++    # check-migrations --json-out
++    rc = cli_main(
++        [
++            "check-migrations",
++            "--static-only",
++            "--json-out",
++            "--alembic-ini",
++            str(ini),
++            "--base-dir",
++            str(db_dir),
++        ]
++    )
++    assert rc == 0
++    assert json.loads(capsys.readouterr().out)["valid"] is True
++
++    # --full + --static-only fails closed (exit 2)
++    rc = cli_main(["check-migrations", "--full", "--static-only"])
++    assert rc == 2
++    assert "cannot be combined" in capsys.readouterr().err
++
++    # --full / --require-db without --db-url or DATABASE_URL fails closed (exit 2)
++    monkeypatch.delenv("DATABASE_URL", raising=False)
++    rc = cli_main(["check-migrations", "--require-db"])
++    assert rc == 2
++    assert "requires --db-url or DATABASE_URL" in capsys.readouterr().err
++
++    # --full with DATABASE_URL runs full validation
++    mock_engine = MagicMock()
++    mock_engine.dispose = AsyncMock()
++    mock_session_cm = MagicMock()
++    mock_session_cm.__aenter__ = AsyncMock(return_value=AsyncMock())
++    mock_session_cm.__aexit__ = AsyncMock(return_value=False)
++
++    fake_report = validate_migrations_static(alembic_ini_path=ini, base_dir=db_dir)
++    fake_report.static_only = False
++
++    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u@localhost/db")
++    with (
++        patch("database.migrations.cli.create_rls_engine", return_value=mock_engine),
++        patch("database.migrations.cli.AsyncSession", return_value=mock_session_cm),
++        patch(
++            "database.migrations.cli.validate_migrations_full",
++            new=AsyncMock(return_value=fake_report),
++        ),
++    ):
++        rc = cli_main(
++            [
++                "check-migrations",
++                "--full",
++                "--alembic-ini",
++                str(ini),
++                "--base-dir",
++                str(db_dir),
++            ]
++        )
++    assert rc == 0
++    assert "OK:" in capsys.readouterr().out
++
++    # --db-url explicit failing report prints FAILED to stderr
++    fake_fail = validate_migrations_static(alembic_ini_path=ini, base_dir=db_dir)
++    fake_fail.valid = False
++    fake_fail.issues = [
++        ValidationIssue(check="force_rls_catalog", severity="error", message="missing FORCE RLS")
++    ]
++    with (
++        patch("database.migrations.cli.create_rls_engine", return_value=mock_engine),
++        patch("database.migrations.cli.AsyncSession", return_value=mock_session_cm),
++        patch(
++            "database.migrations.cli.validate_migrations_full",
++            new=AsyncMock(return_value=fake_fail),
++        ),
++    ):
++        rc = cli_main(
++            [
++                "check-migrations",
++                "--db-url",
++                "postgresql+asyncpg://u@localhost/db",
++                "--alembic-ini",
++                str(ini),
++                "--base-dir",
++                str(db_dir),
++            ]
++        )
++    assert rc == 1
++    assert "FAILED: Found 1" in capsys.readouterr().err
++
++
++# ---------------------------------------------------------------------------
++# .dockerignore & Makefile supply-chain invariants
++# ---------------------------------------------------------------------------
++
++
++def test_dockerignore_hardening_and_required_build_files() -> None:
++    """Verify nested secret/artifact exclusions while preserving Docker build inputs."""
++    lines = {
++        line.strip()
++        for line in (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
++        if line.strip() and not line.strip().startswith("#")
++    }
++    required_entries = {
++        "**/.env*",
++        "**/*.pem",
++        "**/*.key",
++        "**/keyring.json",
++        "**/TOOLS.md",
++        "**/.local",
++        "**/dist",
++        "**/build",
++        "!kanban/web/build",
++        "!kanban/web/build/**",
++        "cosign.key",
++        ".secret-scan-baseline.json",
++        "security/",
++        "scripts/",
++        ".forgejo/",
++        ".github/",
++        "**/*.p12",
++        "**/*.pfx",
++        "**/*.jks",
++        "**/id_rsa*",
++        "**/id_ed25519*",
++        "**/*.kbbak",
++        "**/*.dump",
++        "**/*.sqlite*",
++        "**/.ci-tmp",
++        ".kb-pgsock",
++        "coverage.xml",
++        ".coverage*",
++        "**/coverage",
++    }
++    missing = required_entries - lines
++    assert not missing, f"Missing .dockerignore rules: {sorted(missing)}"
++
++    # Ensure build-critical paths are never ignored
++    for forbidden in (".npmrc", "license-allowlist.toml", "deploy/seccomp", "deploy/standalone"):
++        assert not any(forbidden in entry for entry in lines), f"Must not ignore {forbidden}"
++
++
++def test_makefile_uses_env_export_and_temp_compose_staging() -> None:
++    """Verify Makefile avoids shell interpolation of REV/MSG/IMAGE and repo secret writes."""
++    text = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
++    assert "db-new-migration: export REV := $(value REV)" in text
++    assert "db-new-migration: export MSG := $(value MSG)" in text
++    assert '"--message=$$MSG" -- "$$REV"' in text
++    assert "image-check-no-secrets: export IMAGE := $(value IMAGE)" in text
++    assert '-- "$$IMAGE"' in text
++    assert "$(REV)" not in text.replace("export REV := $(value REV)", "")
++    assert '"$(MSG)"' not in text
++    assert '"$(IMAGE)"' not in text
++    assert "deploy/ci/Dockerfile.ci-base" in text
++    assert "umask 077" in text
++    assert "mktemp -d" in text
++    assert "trap 'rm -rf \"$$staging\"' EXIT" in text
++    assert '"$$staging/docker-compose.yml"' in text
++    assert '"$$staging/deploy/compose/docker-compose.yml"' in text
++    # Must never write placeholder secrets directly into repo deploy/secrets/
++    assert "> deploy/secrets/" not in text
++    assert "mkdir -p deploy/secrets" not in text
+diff --git a/deploy/ci/Dockerfile.ci-base b/deploy/ci/Dockerfile.ci-base
+index a24dc0dc5..954dae392 100644
+--- a/deploy/ci/Dockerfile.ci-base
++++ b/deploy/ci/Dockerfile.ci-base
+@@ -10,6 +10,9 @@ FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf22
+ COPY --from=ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 /uv /uvx /bin/
+ COPY --from=node-dist /usr/local/bin/node /usr/local/bin/node
+ COPY --from=node-dist /usr/local/lib/node_modules /usr/local/lib/node_modules
++SHELL ["/bin/bash", "-o", "pipefail", "-c"]
++# Base image digest is cryptographically pinned; allowing Debian security updates to flow
++# hadolint ignore=DL3008
+ RUN ln -sf /usr/local/lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack && \
+     corepack enable && \
+     apt-get update -qq && \

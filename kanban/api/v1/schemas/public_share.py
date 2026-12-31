@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 import uuid  # noqa: TC003  # Runtime Pydantic field resolution
 from datetime import date, datetime  # noqa: TC003  # Runtime Pydantic field resolution
-from typing import Annotated, Any, Final, Literal, Self
+from typing import Annotated, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -386,7 +386,26 @@ class PublicShareAssignee(BaseModel):
 MAX_PUBLIC_CUSTOM_FIELD_LIST_ITEMS: Final[int] = 64
 MAX_PUBLIC_CUSTOM_FIELD_DICT_KEYS: Final[int] = 32
 MAX_PUBLIC_CUSTOM_FIELD_STRING_LEN: Final[int] = 16384
+MAX_PUBLIC_CUSTOM_FIELD_STRING_BYTES: Final[int] = 16384
+MAX_PUBLIC_CUSTOM_FIELD_VALUE_BYTES: Final[int] = 32768
+MAX_PUBLIC_ISSUE_CUSTOM_FIELDS_BYTES: Final[int] = 65536
 MAX_PUBLIC_CUSTOM_FIELD_DICT_KEY_LEN: Final[int] = 128
+
+_FORBIDDEN_PUBLIC_CF_DICT_KEYS: Final[frozenset[str]] = frozenset({"avatar_url"})
+_ALLOWED_PUBLIC_HISTORY_SUMMARY_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "key",
+        "from_state",
+        "to_state",
+        "from_priority",
+        "to_priority",
+        "added",
+        "removed",
+        "from_cycle",
+        "to_cycle",
+        "assignee_display_name",
+    }
+)
 
 PublicCustomFieldPrimitive = str | int | float | bool | None
 PublicCustomFieldSafeDict = Annotated[
@@ -401,6 +420,35 @@ PublicCustomFieldValueType = (
         Field(max_length=MAX_PUBLIC_CUSTOM_FIELD_LIST_ITEMS),
     ]
 )
+
+
+def estimate_public_cf_utf8_bytes(val: object) -> int:
+    """Estimate compact JSON-serialized UTF-8 byte length of a custom field value."""
+    result: int
+    if val is None or isinstance(val, bool):
+        result = 5 if val is False else 4
+    elif isinstance(val, (int, float)):
+        result = len(str(val))
+    elif isinstance(val, str):
+        result = len(val.encode("utf-8", errors="replace")) + 2
+    elif isinstance(val, list):
+        result = (
+            2 if not val else 2 + sum(estimate_public_cf_utf8_bytes(item) + 1 for item in val) - 1
+        )
+    elif isinstance(val, dict):
+        result = (
+            2
+            if not val
+            else 2
+            + sum(
+                len(str(k).encode("utf-8", errors="replace")) + 4 + estimate_public_cf_utf8_bytes(v)
+                for k, v in val.items()
+            )
+            + max(0, len(val) - 1)
+        )
+    else:
+        result = len(str(val).encode("utf-8", errors="replace"))
+    return result
 
 
 def _validate_public_cf_primitive(val: object) -> PublicCustomFieldPrimitive:
@@ -418,6 +466,12 @@ def _validate_public_cf_primitive(val: object) -> PublicCustomFieldPrimitive:
         if len(val) > MAX_PUBLIC_CUSTOM_FIELD_STRING_LEN:
             msg = (
                 f"Custom field string exceeds maximum length ({MAX_PUBLIC_CUSTOM_FIELD_STRING_LEN})"
+            )
+            raise ValueError(msg)
+        if len(val.encode("utf-8", errors="replace")) > MAX_PUBLIC_CUSTOM_FIELD_STRING_BYTES:
+            msg = (
+                "Custom field string exceeds maximum UTF-8 byte length "
+                f"({MAX_PUBLIC_CUSTOM_FIELD_STRING_BYTES})"
             )
             raise ValueError(msg)
         return val
@@ -440,6 +494,9 @@ def _validate_public_cf_dict(
                 f"{MAX_PUBLIC_CUSTOM_FIELD_DICT_KEY_LEN} characters"
             )
             raise ValueError(msg)
+        if k.strip().lower() in _FORBIDDEN_PUBLIC_CF_DICT_KEYS:
+            msg = f"Custom field dict key '{k}' is forbidden on public shares"
+            raise ValueError(msg)
         out[k] = _validate_public_cf_primitive(v)
     return out
 
@@ -457,7 +514,8 @@ class PublicShareCustomFieldValue(BaseModel):
     @field_validator("value", mode="before")
     @classmethod
     def _validate_allowlisted_value(cls, val: object) -> PublicCustomFieldValueType:
-        """Enforce strict allowlisted display primitives/containers and bounded sizes."""
+        """Enforce strict allowlisted display primitives/containers and bounded UTF-8 bytes."""
+        result: PublicCustomFieldValueType
         if isinstance(val, list):
             if len(val) > MAX_PUBLIC_CUSTOM_FIELD_LIST_ITEMS:
                 msg = (
@@ -471,10 +529,18 @@ class PublicShareCustomFieldValue(BaseModel):
                     items.append(_validate_public_cf_dict(item))
                 else:
                     items.append(_validate_public_cf_primitive(item))
-            return items
-        if isinstance(val, dict):
-            return _validate_public_cf_dict(val)
-        return _validate_public_cf_primitive(val)
+            result = items
+        elif isinstance(val, dict):
+            result = _validate_public_cf_dict(val)
+        else:
+            result = _validate_public_cf_primitive(val)
+        if estimate_public_cf_utf8_bytes(result) > MAX_PUBLIC_CUSTOM_FIELD_VALUE_BYTES:
+            msg = (
+                "Custom field value exceeds maximum UTF-8 byte length "
+                f"({MAX_PUBLIC_CUSTOM_FIELD_VALUE_BYTES})"
+            )
+            raise ValueError(msg)
+        return result
 
 
 class PublicShareIssueSummary(BaseModel):
@@ -501,6 +567,24 @@ class PublicShareIssueSummary(BaseModel):
     custom_fields: list[PublicShareCustomFieldValue] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="after")
+    def _validate_aggregate_custom_field_bytes(self) -> Self:
+        total_bytes = 0
+        for cf in self.custom_fields:
+            total_bytes += (
+                len(cf.slug.encode("utf-8", errors="replace"))
+                + len(cf.name.encode("utf-8", errors="replace"))
+                + len(cf.output_format.encode("utf-8", errors="replace"))
+                + estimate_public_cf_utf8_bytes(cf.value)
+            )
+            if total_bytes > MAX_PUBLIC_ISSUE_CUSTOM_FIELDS_BYTES:
+                msg = (
+                    "Aggregate custom fields exceed maximum UTF-8 byte budget "
+                    f"({MAX_PUBLIC_ISSUE_CUSTOM_FIELDS_BYTES})"
+                )
+                raise ValueError(msg)
+        return self
 
 
 PublicShareSortKey = Literal["board_rank", "updated_desc", "sequence_desc", "priority"]
@@ -559,8 +643,19 @@ class PublicShareHistoryItem(BaseModel):
     id: uuid.UUID
     event_type: str
     actor_display_name: str
-    summary_fields: dict[str, Any] = Field(default_factory=dict)
+    summary_fields: dict[str, str | list[str] | None] = Field(default_factory=dict)
     recorded_at: datetime
+
+    @field_validator("summary_fields")
+    @classmethod
+    def _validate_summary_fields(
+        cls, val: dict[str, str | list[str] | None]
+    ) -> dict[str, str | list[str] | None]:
+        for key in val:
+            if key not in _ALLOWED_PUBLIC_HISTORY_SUMMARY_KEYS:
+                msg = f"History summary field '{key}' is not allowlisted on public shares"
+                raise ValueError(msg)
+        return val
 
 
 class PublicShareHistoryListResponse(BaseModel):

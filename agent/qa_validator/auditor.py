@@ -69,7 +69,7 @@ You are operating strictly in PASSIVE FORENSIC AUDIT MODE.
 def load_reality_checker_system_prompt(repo_root: Path | None = None) -> str:
     """Return the pinned canonical reality-checker prompt with passive forensic override."""
     _ = repo_root
-    return f"{CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD.strip()}{PASSIVE_FORENSIC_OVERRIDE}"
+    return f"{CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD}{PASSIVE_FORENSIC_OVERRIDE}"
 
 
 def _format_deterministic_checks(checks: list[DeterministicCheckResult]) -> list[str]:

@@ -760,7 +760,7 @@ async def test_sec_agent_002_factory_flavors_and_duck_typed_router_parity() -> N
     assert _adapt_budget_session_factory(sentinel_cm) is sentinel_cm
     assert _open_pipeline_session(sentinel_cm, MagicMock()) is sentinel_cm
 
-    # 5. Settle failure triggers safe fallback release without crashing ok response
+    # 5. Settle failure holds reservation without refunding consumed tokens as free (KAN-970)
     class _SettleFailingFactory(_StrictPerCallSessionFactory):
         def __init__(self, c_id: uuid.UUID, *, fail_release: bool = False) -> None:
             super().__init__(c_id)
@@ -785,9 +785,10 @@ async def test_sec_agent_002_factory_flavors_and_duck_typed_router_parity() -> N
         session_factory=fail_settle_factory,
     )
     assert res_sf.status == "ok"
-    assert fail_settle_factory.state["reserved"] == 0
+    assert fail_settle_factory.state["reserved"] > 0
+    assert fail_settle_factory.state["release_sessions"] == []
 
-    # 6. Both settle and release failing logs cleanly and still returns ok result
+    # 6. Repeated settle failure logs cleanly, returns ok result, and never calls release
     fail_both_factory = _SettleFailingFactory(cfg_id, fail_release=True)
     router_sb, _ = _make_fixture_router("sparkle_fim_ok.yaml", ws_id, cfg_id)
     res_sb = await run_sparkle_pipeline(
@@ -797,6 +798,7 @@ async def test_sec_agent_002_factory_flavors_and_duck_typed_router_parity() -> N
         session_factory=fail_both_factory,
     )
     assert res_sb.status == "ok"
+    assert fail_both_factory.state["release_sessions"] == []
 
 
 @pytest.mark.asyncio

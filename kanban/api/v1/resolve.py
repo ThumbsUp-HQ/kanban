@@ -3,14 +3,22 @@
 
 from __future__ import annotations
 
-import uuid  # noqa: TC003
-from typing import Annotated, Final
+import uuid
+from dataclasses import replace
+from types import SimpleNamespace
+from typing import Annotated, Final, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002
 
-from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+from kanban.api.deps import (
+    PrincipalContext,
+    get_principal,
+    get_rls_session,
+    resolve_scoped_workspace_id,
+)
+from kanban.api.problems import ProblemException
 from kanban.api.timing import timing_floor
 from kanban.resolve.service import ResolutionService, ResolvedRef
 
@@ -40,6 +48,57 @@ class ResolvedRefResponse(BaseModel):
     )
 
 
+async def _resolve_effective_workspace(
+    request: Request,
+    session: AsyncSession,
+    principal: PrincipalContext,
+    workspace: str | None,
+) -> tuple[uuid.UUID | None, str | None]:
+    """Validate ?workspace= / X-KB-Scope-Workspace without clearing caller_workspace_id."""
+    session_factory = getattr(request.app.state, "session_factory", None)
+    header_ws = request.headers.get("x-kb-scope-workspace")
+    session_info = getattr(session, "info", None)
+    header_scoped_id = (
+        session_info.get("scoped_workspace_id") if isinstance(session_info, dict) else None
+    )
+
+    if workspace is not None and workspace != "":
+        ws_req = cast(
+            "Request",
+            SimpleNamespace(scope={"headers": []}, headers={"x-kb-scope-workspace": workspace}),
+        )
+        if session_factory is not None:
+            query_ws_id = await resolve_scoped_workspace_id(ws_req, principal, session_factory)
+        else:
+            query_ws_id = principal.workspace_id
+        ws_clean = workspace.strip()
+        if ws_clean:
+            if (
+                header_ws
+                and isinstance(header_scoped_id, uuid.UUID)
+                and query_ws_id != header_scoped_id
+            ):
+                raise ProblemException(
+                    code="WORKSPACE_SCOPE_MISMATCH",
+                    status=403,
+                    title="Workspace Scope Mismatch",
+                    detail="Query workspace parameter does not match X-KB-Scope-Workspace header.",
+                )
+            return query_ws_id, ws_clean
+
+    if header_ws and header_ws.strip():
+        if isinstance(header_scoped_id, uuid.UUID):
+            caller_ws_id = header_scoped_id
+        elif session_factory is not None:
+            caller_ws_id = await resolve_scoped_workspace_id(request, principal, session_factory)
+        else:
+            caller_ws_id = principal.workspace_id
+        return caller_ws_id, header_ws.strip()
+
+    caller_ws_id_opt = None if principal.scope_tier == "global" else principal.workspace_id
+    return caller_ws_id_opt, None
+
+
 @router.get(
     "/resolve",
     response_model=ResolvedRefResponse,
@@ -67,20 +126,48 @@ async def resolve_entity(  # noqa: PLR0913, PLR0917
 ) -> ResolvedRefResponse:
     """Resolve an entity key to UUID and metadata with timing equalization anti-enumeration."""
     service: ResolutionService = getattr(request.app.state, "resolution_service", _SERVICE)
-    ws_ref = workspace or request.headers.get("x-kb-scope-workspace")
-    caller_ws_id = (
-        principal.workspace_id if principal.scope_tier != "global" and not ws_ref else None
+    session_factory = getattr(request.app.state, "session_factory", None)
+    session_info = getattr(session, "info", None)
+    active_ws_id = (
+        session_info.get("scoped_workspace_id") if isinstance(session_info, dict) else None
     )
+    rls_ctx = session_info.get("rls_context") if isinstance(session_info, dict) else None
+
     async with timing_floor(floor_ms=25.0):
-        resolved: ResolvedRef = await service.resolve(
-            session=session,
-            kind=kind,
-            ref=ref,
-            project_ref=project,
-            caller_principal_id=principal.principal_id,
-            caller_workspace_id=caller_ws_id,
-            workspace_ref=ws_ref,
+        caller_ws_id, ws_ref = await _resolve_effective_workspace(
+            request, session, principal, workspace
         )
+        if (
+            session_factory is not None
+            and rls_ctx is not None
+            and caller_ws_id is not None
+            and isinstance(active_ws_id, uuid.UUID)
+            and caller_ws_id != active_ws_id
+        ):
+            async with session_factory.session(
+                replace(rls_ctx, workspace_id=caller_ws_id)
+            ) as scoped_session:
+                resolved: ResolvedRef = await service.resolve(
+                    session=scoped_session,
+                    kind=kind,
+                    ref=ref,
+                    project_ref=project,
+                    caller_principal_id=principal.principal_id,
+                    caller_workspace_id=caller_ws_id,
+                    workspace_ref=ws_ref,
+                    credential_boundary=principal.credential_boundary,
+                )
+        else:
+            resolved = await service.resolve(
+                session=session,
+                kind=kind,
+                ref=ref,
+                project_ref=project,
+                caller_principal_id=principal.principal_id,
+                caller_workspace_id=caller_ws_id,
+                workspace_ref=ws_ref,
+                credential_boundary=principal.credential_boundary,
+            )
         if resolved.is_alias or resolved.canonical_key:
             canonical = resolved.canonical_key or resolved.key
             response.headers["X-Kanban-Canonical-Key"] = canonical

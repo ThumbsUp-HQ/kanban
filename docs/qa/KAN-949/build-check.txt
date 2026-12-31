@@ -1,0 +1,28 @@
+$ cd kanban/web && ./node_modules/.bin/tsc -b --noEmit
+exit=0
+
+$ cd kanban/web && ./node_modules/.bin/eslint src/features/board/BoardColumn.tsx src/features/views/viewRegistry.tsx src/features/board/BoardColumn.test.tsx src/features/views/viewRegistry.test.tsx --max-warnings 0
+exit=0
+
+$ cd kanban/web && ./node_modules/.bin/vite build
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 837 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             1.10 kB │ gzip:     0.57 kB
+dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
+dist/assets/index-ISemH9ZN.css            966.81 kB │ gzip:   135.41 kB
+dist/assets/index-68w4kyX-.js           3,734.13 kB │ gzip: 1,024.96 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1.49s
+exit=0
+
+$ python3 -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan949-2647b0f2/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+exit=0

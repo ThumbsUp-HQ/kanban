@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from typing import TYPE_CHECKING
 
@@ -68,9 +69,9 @@ def _cmd_new_migration(args: argparse.Namespace) -> int:
     return 0
 
 
-async def _run_full_validation(args: argparse.Namespace) -> ValidationReport:
+async def _run_full_validation(args: argparse.Namespace, db_url: str) -> ValidationReport:
     """Run full validation connecting to PostgreSQL."""
-    engine = create_rls_engine(args.db_url)
+    engine = create_rls_engine(db_url)
     try:
         async with AsyncSession(engine) as session:
             return await validate_migrations_full(
@@ -83,14 +84,43 @@ async def _run_full_validation(args: argparse.Namespace) -> ValidationReport:
 
 
 def _cmd_check_migrations(args: argparse.Namespace) -> int:
-    """Handle check-migrations command."""
-    if args.static_only or not getattr(args, "db_url", None):
+    """Handle check-migrations command.
+
+    When neither ``--db-url`` nor ``--static-only`` is passed, falls back to static-only
+    validation with an explicit stderr warning unless ``--full`` / ``--require-db`` is set,
+    in which case missing database credentials fail closed with exit code 2.
+    """
+    require_db = bool(getattr(args, "full", False))
+    raw_db_url = getattr(args, "db_url", None)
+    if require_db and args.static_only:
+        sys.stderr.write("Error: --full/--require-db cannot be combined with --static-only.\n")
+        return 2
+
+    if args.static_only:
         report = validate_migrations_static(
             alembic_ini_path=args.alembic_ini,
             base_dir=args.base_dir,
         )
+    elif raw_db_url:
+        report = asyncio.run(_run_full_validation(args, str(raw_db_url)))
+    elif require_db:
+        env_db_url = os.environ.get("DATABASE_URL")
+        if not env_db_url or not env_db_url.strip():
+            sys.stderr.write(
+                "Error: --full/--require-db requires --db-url or DATABASE_URL for live DB "
+                "catalog validation.\n"
+            )
+            return 2
+        report = asyncio.run(_run_full_validation(args, env_db_url.strip()))
     else:
-        report = asyncio.run(_run_full_validation(args))
+        sys.stderr.write(
+            "Static-only check: --db-url not provided; live DB roundtrip not executed "
+            "(pass --db-url or --full to enforce live DB check).\n"
+        )
+        report = validate_migrations_static(
+            alembic_ini_path=args.alembic_ini,
+            base_dir=args.base_dir,
+        )
 
     if args.json_out:
         sys.stdout.write(report.to_json(indent=2) + "\n")
@@ -171,9 +201,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run fast offline static checks without connecting to PostgreSQL",
     )
     check_p.add_argument(
+        "--full",
+        "--require-db",
+        dest="full",
+        action="store_true",
+        default=False,
+        help="Fail closed (exit 2) unless --db-url or DATABASE_URL is provided for live checks",
+    )
+    check_p.add_argument(
         "--db-url",
         default=None,
-        help="PostgreSQL connection URL for full catalog validation",
+        help=(
+            "PostgreSQL connection URL for full catalog validation "
+            "(when omitted without --full, falls back to static-only with a stderr notice)"
+        ),
     )
     check_p.add_argument(
         "--alembic-ini",

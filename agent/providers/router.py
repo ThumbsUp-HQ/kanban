@@ -213,11 +213,11 @@ class ProviderRouter:
         target_tier = required_residency_tier or self.required_residency_tier
         if target_tier is not None:
             eligible = [c for c in sorted_candidates if c.residency_tier == target_tier]
-        elif self.air_gap_mode is True:
+        else:
+            # Always lock failover strictly to primary candidate residency tier regardless
+            # of air_gap_mode so cross-residency cloud failover can never occur.
             target_residency = first_candidate.residency_tier
             eligible = [c for c in sorted_candidates if c.residency_tier == target_residency]
-        else:
-            eligible = sorted_candidates
 
         if not eligible:
             msg = "No provider available in residency tier"

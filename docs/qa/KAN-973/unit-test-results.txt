@@ -1,0 +1,3 @@
+$ uv run pytest scripts/tests/test_upload_dash_log.py scripts/tests/test_run_and_log.py kanban/tests/ci/test_github_workflows.py -q -W error
+.....................................                                    [100%]
+37 passed in 10.19s

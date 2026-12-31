@@ -97,12 +97,25 @@ class _AuthorizedMockSessionFactory:
         return self._Sess()
 
 
+class _AllowAllRateLimiter:
+    """In-memory allow-all limiter for isolated mock router endpoint tests."""
+
+    async def hit(self, _policy: object, _key: bytes) -> object:
+        from kanban.security.ratelimit.base import RateLimitDecision  # noqa: PLC0415
+
+        return RateLimitDecision(allowed=True, remaining=99, retry_after_seconds=0)
+
+    async def reset(self, _policy: object, _key: bytes) -> None:
+        return None
+
+
 def _setup_app_with_cassette(cassette_name: str, workspace_id: uuid.UUID) -> FastAPI:
     app = create_agent_app()
     principal_id = uuid.uuid4()
     principal = PrincipalContext(principal_id=principal_id, workspace_id=workspace_id)
     app.state.principal_resolver = _StaticPrincipalResolver(principal)
     app.state.session_factory = _AuthorizedMockSessionFactory()
+    app.state.rate_limiter = _AllowAllRateLimiter()
 
     cas = load_cassette(_CASSETTES_DIR / cassette_name)
     provider = FixtureLLMProvider([cas])
@@ -151,20 +164,17 @@ async def test_csrf_validation_missing_and_mismatch() -> None:
         assert res_no_cookie.json()["code"] in ("CSRF_TOKEN_MISSING", "CSRF_REJECTED")
 
         # 3. Missing header token
-        res_no_header = await client.post(
-            "/api/v1/sparkle/complete",
-            json=payload,
-            cookies={"__Host-kb_csrf": "test-token"},
-        )
+        client.cookies.set("__Host-kb_csrf", "test-token")
+        res_no_header = await client.post("/api/v1/sparkle/complete", json=payload)
         assert res_no_header.status_code == 403
         assert res_no_header.json()["code"] in ("CSRF_TOKEN_MISSING", "CSRF_REJECTED")
 
         # 4. Token mismatch (constant-time check fails)
+        client.cookies.set("__Host-kb_csrf", "token-b")
         res_mismatch = await client.post(
             "/api/v1/sparkle/complete",
             json=payload,
             headers={"X-CSRF-Token": "token-a"},
-            cookies={"__Host-kb_csrf": "token-b"},
         )
         assert res_mismatch.status_code == 403
         assert res_mismatch.json()["code"] in ("CSRF_TOKEN_INVALID", "CSRF_REJECTED")
@@ -617,6 +627,9 @@ async def test_complete_sparkle_disconnect_and_cancellation() -> None:
     # 1. Disconnect before completion event
     mock_req_disc = MagicMock(spec=Request)
     mock_req_disc.headers = {}
+    mock_req_disc.scope = None
+    mock_req_disc.app.state.key_material = None
+    mock_req_disc.app.state.rate_limiter = _AllowAllRateLimiter()
     mock_req_disc.app.state.session_factory = _AuthorizedMockSessionFactory()
     mock_req_disc.app.state.provider_router = None
     mock_req_disc.app.state.sparkle_route_candidates = []
@@ -637,6 +650,9 @@ async def test_complete_sparkle_disconnect_and_cancellation() -> None:
     # 2. Disconnect before done event
     mock_req_disc2 = MagicMock(spec=Request)
     mock_req_disc2.headers = {}
+    mock_req_disc2.scope = None
+    mock_req_disc2.app.state.key_material = None
+    mock_req_disc2.app.state.rate_limiter = _AllowAllRateLimiter()
     mock_req_disc2.app.state.session_factory = _AuthorizedMockSessionFactory()
     mock_req_disc2.app.state.provider_router = None
     mock_req_disc2.app.state.sparkle_route_candidates = []
@@ -651,6 +667,9 @@ async def test_complete_sparkle_disconnect_and_cancellation() -> None:
     # 3. Pipeline task cancelled
     mock_req_canc = MagicMock(spec=Request)
     mock_req_canc.headers = {}
+    mock_req_canc.scope = None
+    mock_req_canc.app.state.key_material = None
+    mock_req_canc.app.state.rate_limiter = _AllowAllRateLimiter()
     mock_req_canc.app.state.session_factory = _AuthorizedMockSessionFactory()
     mock_req_canc.app.state.provider_router = None
     mock_req_canc.app.state.sparkle_route_candidates = []

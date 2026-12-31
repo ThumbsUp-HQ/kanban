@@ -1,0 +1,9 @@
+efc7fbe5a64f1cd83a59d1e3278cc12ea1c10f61b179a5944478e9daa972db47  .forgejo/workflows/ci.yml
+81762a55c852bd8f21a75e71d594717cc97fdde9e19bce8e9969bca8b89e8dcd  .github/actionlint.yaml
+949b213a3a018a569a28b841b06a79fcc0aff3590e4e0c5f6f84d380a1367911  docs/qa/KAN-972/api-specialist-review.md
+a008099ba624be8c032381082479b5cf732b46ec75be4964bd929b4bb12f3115  docs/qa/KAN-972/build-check.txt
+8d77ff86ba0f44992efab2a497d1f80da37adab0bc8add039b6a18cb87adf9a6  docs/qa/KAN-972/git-diff.patch
+c38899fb23b6f5848d39f980cd426816715a7ec3bbdcba6c3e1ffdd8958f4015  docs/qa/KAN-972/message-to-reality-checker.md
+31772c4b72aea889811c027069e758af64367513a977590bfcd846996220eb3e  docs/qa/KAN-972/ui-specialist-review.md
+a954e9194de39fc79c4630ffe11aae2fe3aed45356519d258cdc6168859c8e4f  docs/qa/KAN-972/unit-test-results.txt
+c464c1afa38c3f28ca099fc73e01c9f2b7167dd3f2c364c3b128d16dab800c79  scripts/ci/with_ci_base.sh

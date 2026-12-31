@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import logging
 import socket
 import ssl
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
@@ -25,7 +26,25 @@ from kanban.api.problems import ProblemException
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
 
+logger = logging.getLogger(__name__)
+
 _NAT64_PREFIX: IPv6Network = ipaddress.IPv6Network("64:ff9b::/96")
+
+# Shared unconditional cloud metadata and local-NAT64 deny list.
+# Exported for kanban.media_proxy.ssrf, kanban.ai_config.net_guard, and kanban.repos.url_policy.
+# Evaluated AFTER IPv4-mapped/NAT64 unwrapping and BEFORE public/split-horizon allow checks.
+HARD_DENIED_METADATA_NETWORKS: Final[tuple[IPv4Network | IPv6Network, ...]] = (
+    # Link-local / AWS, GCP, Azure IMDS (169.254.169.254) and ECS metadata (169.254.170.2)
+    ipaddress.ip_network("169.254.0.0/16"),
+    # Alibaba Cloud metadata service
+    ipaddress.ip_network("100.100.100.200/32"),
+    # AWS IPv6 IMDS
+    ipaddress.ip_network("fd00:ec2::254/128"),
+    # RFC 8215 local-use NAT64 prefix
+    ipaddress.ip_network("64:ff9b:1::/48"),
+    # Azure WireServer / platform metadata
+    ipaddress.ip_network("168.63.129.16/32"),
+)
 
 _BLOCKED_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
     # IPv4 loopback & unspecified
@@ -63,6 +82,17 @@ _BLOCKED_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
 
 _HTTP_REDIRECT_MIN: Final[int] = 300
 _HTTP_REDIRECT_MAX: Final[int] = 399
+_PRINTABLE_LOG_MIN: Final[int] = 32
+_PRINTABLE_LOG_MAX: Final[int] = 126
+
+
+def _sanitize_log_value(value: object, max_len: int = 128) -> str:
+    """Strip CR/LF and non-printable control chars before logging untrusted values."""
+    raw = str(value)
+    cleaned = "".join(
+        ch if _PRINTABLE_LOG_MIN <= ord(ch) <= _PRINTABLE_LOG_MAX else "?" for ch in raw
+    )
+    return cleaned[:max_len]
 
 
 def _unwrap_ip(ip: IPv4Address | IPv6Address) -> IPv4Address | IPv6Address:
@@ -75,11 +105,54 @@ def _unwrap_ip(ip: IPv4Address | IPv6Address) -> IPv4Address | IPv6Address:
     return ip
 
 
+def _iter_ip_candidates(ip: IPv4Address | IPv6Address) -> tuple[IPv4Address | IPv6Address, ...]:
+    """Return raw IP plus any IPv4-mapped, NAT64, 6to4, or Teredo embedded IPv4 addresses."""
+    candidates: list[IPv4Address | IPv6Address] = [ip]
+    if isinstance(ip, IPv6Address):
+        if ip.ipv4_mapped is not None:
+            candidates.append(ip.ipv4_mapped)
+        if ip in _NAT64_PREFIX:
+            candidates.append(ipaddress.IPv4Address(ip.packed[-4:]))
+        if ip.sixtofour is not None:
+            candidates.append(ip.sixtofour)
+        if ip.teredo is not None:
+            teredo_server, teredo_client = ip.teredo
+            candidates.append(teredo_server)
+            candidates.append(teredo_client)
+    return tuple(candidates)
+
+
+def is_hard_denied_metadata_ip(ip: IPv4Address | IPv6Address) -> bool:
+    """Return True if IP or any mapped/NAT64/6to4/Teredo endpoint hits metadata deny ranges."""
+    return any(
+        candidate in net
+        for candidate in _iter_ip_candidates(ip)
+        for net in HARD_DENIED_METADATA_NETWORKS
+    )
+
+
+def _is_single_ip_public_global(ip: IPv4Address | IPv6Address) -> bool:
+    """Return True if a single unwrapped IPv4/IPv6 address is publicly routable global."""
+    if not ip.is_global:
+        return False
+    if (
+        ip.is_loopback
+        or ip.is_private
+        or ip.is_link_local
+        or ip.is_unspecified
+        or ip.is_multicast
+        or ip.is_reserved
+    ):
+        return False
+    return not any(ip in net for net in _BLOCKED_NETWORKS)
+
+
 def is_public_global_ip(addr: str | IPv4Address | IPv6Address) -> bool:
     """Return True if IP address is a publicly routable global unicast address.
 
-    Rejects loopback, RFC 1918 private, link-local/metadata, CGNAT, IPv6 ULA,
-    multicast, broadcast, documentation, and unwrapped IPv4-mapped or NAT64 addresses.
+    Rejects cloud metadata / local NAT64 ranges, loopback, RFC 1918 private,
+    link-local/metadata, CGNAT, IPv6 ULA, multicast, broadcast, documentation,
+    and unwrapped IPv4-mapped, NAT64, 6to4, or Teredo embedded IPv4 addresses.
     """
     if isinstance(addr, str):
         cleaned = addr.strip().strip("[]")
@@ -90,22 +163,14 @@ def is_public_global_ip(addr: str | IPv4Address | IPv6Address) -> bool:
     else:
         raw_ip = addr
 
-    ip = _unwrap_ip(raw_ip)
-
-    if not ip.is_global:
+    if is_hard_denied_metadata_ip(raw_ip):
         return False
 
-    if (
-        ip.is_loopback
-        or ip.is_private
-        or ip.is_link_local
-        or ip.is_unspecified
-        or ip.is_multicast
-        or ip.is_reserved
-    ):
-        return False
-
-    return not any(ip in net for net in _BLOCKED_NETWORKS)
+    candidates = _iter_ip_candidates(raw_ip)
+    if len(candidates) > 1:
+        # Check every embedded IPv4 candidate (mapped, NAT64, 6to4, Teredo server+client).
+        return all(_is_single_ip_public_global(candidate) for candidate in candidates[1:])
+    return _is_single_ip_public_global(raw_ip)
 
 
 class AsyncHostResolver(Protocol):
@@ -140,7 +205,12 @@ class DefaultAsyncHostResolver:
                 type=socket.SOCK_STREAM,
             )
         except socket.gaierror as err:
-            msg = f"DNS resolution failed for host '{host}': {err}"
+            logger.warning(
+                "SSRF DNS resolution failed: host=%s err=%s",
+                _sanitize_log_value(host),
+                _sanitize_log_value(err),
+            )
+            msg = "DNS resolution failed for target host"
             raise ProblemException(
                 code=self._error_code,
                 status=403,
@@ -213,7 +283,12 @@ async def resolve_and_select_pinned_ip(
     try:
         records = await _execute_resolution(active_resolver, host, timeout)
     except TimeoutError as err:
-        msg = f"DNS resolution timed out for host '{host}'"
+        logger.warning(
+            "SSRF DNS resolution timed out: host=%s timeout=%s",
+            _sanitize_log_value(host),
+            timeout,
+        )
+        msg = "DNS resolution timed out"
         raise SSRFBlockedError(
             code=error_code,
             status=403,
@@ -223,7 +298,13 @@ async def resolve_and_select_pinned_ip(
     except ProblemException:
         raise
     except Exception as err:
-        msg = f"DNS resolution failed for host '{host}': {err}"
+        logger.warning(
+            "SSRF DNS resolution error: host=%s err_type=%s err=%s",
+            _sanitize_log_value(host),
+            type(err).__name__,
+            _sanitize_log_value(err),
+        )
+        msg = "DNS resolution failed for target host"
         raise SSRFBlockedError(
             code=error_code,
             status=403,
@@ -232,7 +313,8 @@ async def resolve_and_select_pinned_ip(
         ) from err
 
     if not records:
-        msg = f"DNS resolution returned zero records for host '{host}'"
+        logger.warning("SSRF DNS returned zero records: host=%s", _sanitize_log_value(host))
+        msg = "DNS resolution returned zero records"
         raise SSRFBlockedError(
             code=error_code,
             status=403,
@@ -242,10 +324,12 @@ async def resolve_and_select_pinned_ip(
 
     for rec in records:
         if not is_public_global_ip(rec):
-            msg = (
-                f"External host '{host}' resolved to blocked non-public "
-                f"IP address '{rec}' (SSRF guard)"
+            logger.warning(
+                "SSRF blocked non-public IP: host=%s ip=%s",
+                _sanitize_log_value(host),
+                _sanitize_log_value(rec),
             )
+            msg = "Target host resolved to a blocked non-public IP address"
             raise SSRFBlockedError(
                 code=error_code,
                 status=403,
@@ -317,11 +401,23 @@ def validate_not_redirect(
     *,
     error_code: str = "REDIRECT_BLOCKED",
     error_title: str = "Redirect Blocked",
+    detail: str | None = None,
 ) -> None:
     """Raise ProblemException if status code indicates an HTTP redirect (300..399)."""
     if _HTTP_REDIRECT_MIN <= status_code <= _HTTP_REDIRECT_MAX:
-        host_msg = f"Upstream host '{original_host}'" if original_host else "Upstream host"
-        msg = f"{host_msg} attempted redirect with status {status_code}"
+        logger.warning(
+            "SSRF redirect blocked: host=%s status=%d code=%s",
+            _sanitize_log_value(original_host),
+            status_code,
+            _sanitize_log_value(error_code),
+        )
+        if detail is not None:
+            msg = detail
+        elif error_code == "MEDIA_REDIRECT_BLOCKED":
+            msg = "Upstream media host attempted a disallowed redirect"
+        else:
+            host_msg = f"Upstream host '{original_host}'" if original_host else "Upstream host"
+            msg = f"{host_msg} attempted redirect with status {status_code}"
         raise SSRFBlockedError(
             code=error_code,
             status=502,

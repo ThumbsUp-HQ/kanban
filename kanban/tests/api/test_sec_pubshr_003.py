@@ -23,9 +23,17 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import text
+from sqlalchemy import select, text
 
-from database.models import View, ViewLayout
+from database.models import (
+    Cycle,
+    Module,
+    ProjectLabel,
+    ProjectPriority,
+    View,
+    ViewLayout,
+    WorkflowState,
+)
 from kanban.api.v1.schemas.public_share import (
     PublicShareSavedView,
     PublicShareSavedViewDisplayProps,
@@ -103,7 +111,7 @@ async def _create_share(
 
 
 @pytest.mark.asyncio
-async def test_case_1_and_2_allowlisted_saved_views_zero_principal_uuid_and_visibility(
+async def test_case_1_and_2_allowlisted_saved_views_zero_principal_uuid_and_visibility(  # noqa: PLR0915
     api_env: ApiEnv,
     make_user: Callable[..., Awaitable[SeededUser]],
     make_project: Callable[..., Awaitable[uuid.UUID]],
@@ -117,7 +125,69 @@ async def test_case_1_and_2_allowlisted_saved_views_zero_principal_uuid_and_visi
         "VW01", created_by=admin, roles={dev_user: "MEMBER"}, modules_enabled=True
     )
 
-    state_id, priority_id, label_id, cycle_id, module_id = (uuid.uuid4() for _ in range(5))
+    state_id = (
+        await api_env.seed.execute(
+            select(WorkflowState.id).where(
+                WorkflowState.project_id == proj_id,
+                WorkflowState.is_default.is_(True),
+            )
+        )
+    ).scalar_one()
+    priority_id = (
+        await api_env.seed.execute(
+            select(ProjectPriority.id).where(
+                ProjectPriority.project_id == proj_id,
+                ProjectPriority.is_default.is_(True),
+            )
+        )
+    ).scalar_one()
+    label_id = uuid.uuid4()
+    api_env.seed.add(
+        ProjectLabel(
+            id=label_id,
+            workspace_id=api_env.workspace_id,
+            project_id=proj_id,
+            name="release-blocker",
+            color_hex="#ef4444",
+        )
+    )
+    cycle_id = await create_registered_object(
+        api_env.seed,
+        api_env.workspace_id,
+        kind="cycle",
+        key="VW01/cycles/s1",
+        title="Sprint 1",
+        project_id=proj_id,
+        created_by_id=admin.id,
+    )
+    api_env.seed.add(
+        Cycle(
+            id=cycle_id,
+            workspace_id=api_env.workspace_id,
+            project_id=proj_id,
+            name="Sprint 1",
+            status="active",
+        )
+    )
+    module_id = await create_registered_object(
+        api_env.seed,
+        api_env.workspace_id,
+        kind="module",
+        key="VW01/modules/m1",
+        title="Core",
+        project_id=proj_id,
+        created_by_id=admin.id,
+    )
+    api_env.seed.add(
+        Module(
+            id=module_id,
+            workspace_id=api_env.workspace_id,
+            project_id=proj_id,
+            name="Core",
+            status="in_progress",
+        )
+    )
+    await api_env.seed.flush()
 
     # 1. Legitimate project-scoped view containing mixed safe + sensitive/internal fields
     v_proj_id = await create_registered_object(
@@ -311,6 +381,15 @@ async def test_case_3_and_4_rest_view_creation_malformed_json_bounds_and_extra_f
         project_id=proj_id,
         created_by_id=admin.id,
     )
+    real_state_id = (
+        await api_env.seed.execute(
+            select(WorkflowState.id).where(
+                WorkflowState.project_id == proj_id,
+                WorkflowState.is_default.is_(True),
+            )
+        )
+    ).scalar_one()
+    foreign_state_id = uuid.uuid4()
     api_env.seed.add(
         View(
             id=bad_vid,
@@ -322,7 +401,9 @@ async def test_case_3_and_4_rest_view_creation_malformed_json_bounds_and_extra_f
             layout=ViewLayout.LIST,
             filters_json={"state_groups": ["started", "invalid_group"], "search_query": "x" * 500},
             display_props_json={
-                "full_filters": {"state_ids": ["not-a-uuid", str(uuid.uuid4())]},
+                "full_filters": {
+                    "state_ids": ["not-a-uuid", str(real_state_id), str(foreign_state_id)]
+                },
                 "compact_mode": "not-a-bool",
                 "visible_columns": ["key", "evil_col"],
             },
@@ -354,7 +435,8 @@ async def test_case_3_and_4_rest_view_creation_malformed_json_bounds_and_extra_f
 
     mal = items_by_name["Malformed JSON View"]
     assert mal["filters"]["state_groups"] == ["started"]
-    assert len(mal["filters"]["state_ids"]) == 1
+    assert mal["filters"]["state_ids"] == [str(real_state_id)]
+    assert str(foreign_state_id) not in r_views.text
     assert len(mal["filters"]["search_query"]) == 200
     assert mal["display_props"]["compact_mode"] is None
     assert mal["display_props"]["visible_columns"] == ["key"]

@@ -22,6 +22,8 @@ from kanban.services.principals import resolve_workspace_principal
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from kanban.security.boundary import CredentialBoundary
+
 __all__ = [
     "KindProvider",
     "ResolutionService",
@@ -104,16 +106,18 @@ class ResolutionService:
         """Register an external kind resolution provider."""
         self._providers[kind] = provider
 
-    def _validate_ref(self, ref: str) -> None:
+    def _validate_ref(self, ref: str, *, field_name: str = "ref") -> None:
         """Validate input length constraints and reject control characters."""
         if len(ref) > _MAX_REF_LENGTH:
-            msg = f"Ref exceeds maximum length of {_MAX_REF_LENGTH} characters"
+            msg = (
+                f"{field_name.capitalize()} exceeds maximum length of {_MAX_REF_LENGTH} characters"
+            )
             raise ProblemException(
                 code="VALIDATION_FAILED",
                 status=422,
                 title="Validation Failed",
                 detail=msg,
-                errors=[FieldError(path="ref", message=msg)],
+                errors=[FieldError(path=field_name, message=msg)],
             )
 
         if any(ord(c) < _ASCII_SPACE or ord(c) == _ASCII_DEL for c in ref):
@@ -123,8 +127,57 @@ class ResolutionService:
                 status=422,
                 title="Validation Failed",
                 detail=msg,
-                errors=[FieldError(path="ref", message=msg)],
+                errors=[FieldError(path=field_name, message=msg)],
             )
+
+    async def _resolve_effective_workspace_id(
+        self,
+        session: AsyncSession,
+        *,
+        caller_workspace_id: uuid.UUID | None,
+        workspace_ref: str | None,
+        credential_boundary: CredentialBoundary | None,
+    ) -> uuid.UUID | None:
+        """Validate workspace_ref and enforce caller scope and credential boundary."""
+        effective_ws_id = caller_workspace_id
+        if workspace_ref:
+            self._validate_ref(workspace_ref, field_name="workspace")
+            try:
+                resolved_ws_id: uuid.UUID | None = uuid.UUID(workspace_ref)
+            except ValueError:
+                ws_stmt = select(Workspace.id).where(Workspace.slug == workspace_ref)
+                resolved_ws_id = (await session.execute(ws_stmt)).scalar_one_or_none()
+                if resolved_ws_id is None:
+                    not_found()
+            if credential_boundary is not None and not credential_boundary.allows_workspace(
+                resolved_ws_id
+            ):
+                raise ProblemException(
+                    code="CREDENTIAL_SCOPE_VIOLATION",
+                    status=403,
+                    title="Credential Scope Violation",
+                    detail=f"Workspace '{resolved_ws_id}' is outside allowed workspaces.",
+                )
+            if caller_workspace_id is not None and resolved_ws_id != caller_workspace_id:
+                raise ProblemException(
+                    code="WORKSPACE_SCOPE_MISMATCH",
+                    status=403,
+                    title="Workspace Scope Mismatch",
+                    detail="Requested workspace does not match authorized caller workspace scope.",
+                )
+            effective_ws_id = resolved_ws_id
+        elif (
+            credential_boundary is not None
+            and effective_ws_id is not None
+            and not credential_boundary.allows_workspace(effective_ws_id)
+        ):
+            raise ProblemException(
+                code="CREDENTIAL_SCOPE_VIOLATION",
+                status=403,
+                title="Credential Scope Violation",
+                detail=f"Workspace '{effective_ws_id}' is outside allowed workspaces.",
+            )
+        return effective_ws_id
 
     async def resolve(  # noqa: PLR0913
         self,
@@ -136,19 +189,16 @@ class ResolutionService:
         caller_principal_id: uuid.UUID | None = None,
         caller_workspace_id: uuid.UUID | None = None,
         workspace_ref: str | None = None,
+        credential_boundary: CredentialBoundary | None = None,
     ) -> ResolvedRef:
         """Resolve entity reference within scope or raise appropriate ProblemException."""
         self._validate_ref(ref)
-
-        effective_ws_id = caller_workspace_id
-        if workspace_ref:
-            try:
-                effective_ws_id = uuid.UUID(workspace_ref)
-            except ValueError:
-                ws_stmt = select(Workspace.id).where(Workspace.slug == workspace_ref)
-                effective_ws_id = (await session.execute(ws_stmt)).scalar_one_or_none()
-                if effective_ws_id is None:
-                    not_found()
+        effective_ws_id = await self._resolve_effective_workspace_id(
+            session,
+            caller_workspace_id=caller_workspace_id,
+            workspace_ref=workspace_ref,
+            credential_boundary=credential_boundary,
+        )
 
         project_context: ResolvedRef | None = None
         if kind in ("state", "cycle", "module", "label", "repo_binding"):
@@ -310,6 +360,8 @@ class ResolutionService:
     ) -> list[ResolvedRef]:
         if is_uuid and uuid_val is not None:
             stmt = select(Project).where(Project.id == uuid_val)
+            if workspace_id is not None:
+                stmt = stmt.where(Project.workspace_id == workspace_id)
             proj = (await session.execute(stmt)).scalar_one_or_none()
             if proj is not None:
                 return [

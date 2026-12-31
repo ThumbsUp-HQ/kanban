@@ -149,7 +149,8 @@ async def retrieve_context(  # noqa: C901, PLR0912, PLR0915  # Database transact
     6. Resolves text content through RLS-protected base tables (issues, docs, stickies, pages).
     7. Catches query timeouts (statement_timeout / 57014), continuing gracefully
        with zero snippets and status 'timeout'.
-    8. Caps snippets at 400 characters, re-scrubs with outbound_secret_scrubber,
+    8. Scrubs full raw chunk with outbound_secret_scrubber BEFORE capping at
+       400 characters so secrets straddling slice boundaries are redacted,
        and wraps in per-request random delimiters <<<UNTRUSTED_CONTEXT_<16 hex>>>>.
 
     Returns:
@@ -247,9 +248,8 @@ async def retrieve_context(  # noqa: C901, PLR0912, PLR0915  # Database transact
                 chunks = chunk_markdown(raw_markdown)
                 if 0 <= chunk_idx < len(chunks):
                     raw_chunk = chunks[chunk_idx]
-                    capped_chunk = raw_chunk[:_MAX_SNIPPET_CHARS]
-                    scrub_result = outbound_secret_scrubber(capped_chunk)
-                    snippet_text = scrub_result.text
+                    scrub_result = outbound_secret_scrubber(raw_chunk)
+                    snippet_text = scrub_result.text[:_MAX_SNIPPET_CHARS]
                     snippets.append(f"{delimiter}\n{snippet_text}\n{delimiter}")
 
     except (DBAPIError, Exception) as exc:  # noqa: BLE001  # Catching statement timeouts and driver cancellations

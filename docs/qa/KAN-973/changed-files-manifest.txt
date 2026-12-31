@@ -1,0 +1,9 @@
+91ffd45244cc1c56a1a55213b4d3f17f574995abe1fc0ce5311a71ed8a9a4455  .forgejo/workflows/release.yml
+34d7e876c87d074d96a07a78681a021aea28d0257d1c613d041cc9719bec5bc2  docs/qa/KAN-973/api-specialist-review.md
+dd441ce07cd01ec71ef08df41b214f278c9b4a41a44a2d99d605ee78bdf8eab0  docs/qa/KAN-973/build-check.txt
+ce3fe4861b78aa5aa443175c4568fbd14895fb2dcaaae4aa5d6ae0a410cd86cd  docs/qa/KAN-973/git-diff.patch
+097138203ee4c136569d2c9cf4112cdf466177c9e16647bda67f170112e3aa20  docs/qa/KAN-973/message-to-reality-checker.md
+776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-973/ui-specialist-review.md
+fb8c7a19721950de134583ea82f31a8daa2c31c49029b77296c695bd6dcbdda1  docs/qa/KAN-973/unit-test-results.txt
+1ca1f4ee0aaf14d9c18d1ea8f6397355bdc00561ff90ceff38c5a2949f8117bd  scripts/ci/run_and_log.sh
+afcad2e23c4bd7c932631459cb8dab8145a20296ff42ae30823da6b3883329c4  scripts/ci/upload_dash_log.sh

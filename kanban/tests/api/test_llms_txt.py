@@ -855,7 +855,12 @@ async def _assert_llms_setup_stage1_and_index(client: httpx.AsyncClient) -> None
     assert "-e KB_PUBLIC_ORIGIN=http://localhost:8080" in setup_body
     assert "-v kanban_data:/var/lib/kanban/data" in setup_body
     assert "--tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m" in setup_body
-    assert "adamoutler/thumbs-up-kanban:latest" in setup_body
+    assert "ghcr.io/thumbsup-hq/thumbs-up-kanban@sha256:" in setup_body
+    assert "adamoutler/thumbs-up-kanban:latest" not in setup_body
+    assert "--security-opt no-new-privileges:true" in setup_body
+    assert "--cap-drop=ALL" in setup_body
+    assert "--pids-limit 512" in setup_body
+    assert "--memory 2g" in setup_body
     assert "/api/v1/healthz" in setup_body
     assert "kanban-ctl verify-install --strict-storage" in setup_body
     assert "http://localhost:8080/llms.txt" in setup_body

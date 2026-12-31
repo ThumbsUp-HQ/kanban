@@ -80,11 +80,15 @@ def test_sec_perim_005_happy_path_json_and_anchored_large_routes() -> None:
         "/api/v1/admin/import/plane/preview",
     ):
         assert is_large_upload_path(upload_path) is True
-        assert max_body_bytes_for_path(upload_path) == LARGE_UPLOAD_MAX_BODY_BYTES
+        assert (
+            max_body_bytes_for_path(upload_path, media_type="multipart/form-data")
+            == LARGE_UPLOAD_MAX_BODY_BYTES
+        )
+        assert max_body_bytes_for_path(upload_path) == DEFAULT_MAX_BODY_BYTES
         resp_up = client.post(
             upload_path,
             content=b"Z" * mid_bytes,
-            headers={"Content-Type": "application/octet-stream"},
+            headers={"Content-Type": "multipart/form-data; boundary=testboundary"},
         )
         assert resp_up.status_code == 200
         assert resp_up.json()["bytes_len"] == mid_bytes

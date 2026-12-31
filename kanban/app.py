@@ -864,8 +864,10 @@ def create_internal_app(owner_app: FastAPI | None = None) -> FastAPI:
     internal_app.include_router(mcp_introspect_router)
     internal_app.include_router(mcp_ephemeral_router)
 
-    internal_app.add_middleware(RequestIdMiddleware)
+    # Starlette add_middleware is LIFO: add RequestIdMiddleware after JsonLimitsMiddleware
+    # so RequestIdMiddleware wraps outside and stamps X-Request-ID on early 400/413/422 responses.
     internal_app.add_middleware(JsonLimitsMiddleware)
+    internal_app.add_middleware(RequestIdMiddleware)
 
     return internal_app
 
@@ -1252,14 +1254,15 @@ def create_app(  # noqa: PLR0915
     # Add CSRF protection middleware for unsafe API methods
     app.add_middleware(CsrfMiddleware)
 
-    # Add RequestIdMiddleware so request-id is available inside all routes and middleware
-    app.add_middleware(RequestIdMiddleware)
-
     # Add script recursion depth guard middleware
     app.add_middleware(ScriptDepthGuardMiddleware)
 
     # Add global JSON size, depth, and surrogate guard middleware
     app.add_middleware(JsonLimitsMiddleware)
+
+    # Starlette add_middleware is LIFO: add RequestIdMiddleware after JsonLimitsMiddleware
+    # so it wraps outside and stamps X-Request-ID on early 400/413/422 responses and all routes.
+    app.add_middleware(RequestIdMiddleware)
 
     # Stamp X-Robots-Tag: noindex, nofollow on /api/* and /oauth/* endpoints
     app.add_middleware(_ApiOauthRobotsTagMiddleware)

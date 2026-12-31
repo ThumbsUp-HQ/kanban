@@ -85,7 +85,7 @@ def _build_auth_app(
     mock_transport = httpx.MockTransport(lambda _: httpx.Response(200, json={"active": False}))
     internal_client = KanbanApiClient(eff_settings, transport=mock_transport)
     inner_app = create_mcp_app(
-        McpSettings(mode=eff_settings.mode, auth_enabled=False),
+        eff_settings,
         internal_client=internal_client,
     )
     return McpAuthMiddleware(
@@ -312,17 +312,42 @@ async def test_case_2_host_and_xfh_reflection_blocked_across_untrusted_peers(
     with pytest.raises(UntrustedHostError):
         resolve_public_base_url(req_rightmost_evil)
 
-    # Rightmost allowlisted proxy-appended value wins over attacker-prepended leftmost entry
-    req_rightmost_ok = _make_request(
+    # Conflicting multi-value XFH / XFP headers are rejected fail-closed (KAN-969)
+    req_conflict_xfh = _make_request(
         client=("127.0.0.1", 50000),
         headers=[
             (b"host", b"localhost:8000"),
             (b"x-forwarded-host", b"evil.attacker.com"),
             (b"x-forwarded-host", b"api.example.com"),
+            (b"x-forwarded-proto", b"https"),
+        ],
+    )
+    with pytest.raises(UntrustedHostError) as exc_conflict_xfh:
+        resolve_public_base_url(req_conflict_xfh)
+    assert exc_conflict_xfh.value.status_code == 400
+
+    req_conflict_xfp = _make_request(
+        client=("127.0.0.1", 50000),
+        headers=[
+            (b"host", b"localhost:8000"),
+            (b"x-forwarded-host", b"api.example.com"),
             (b"x-forwarded-proto", b"http, https"),
         ],
     )
-    assert resolve_public_base_url(req_rightmost_ok) == "https://api.example.com"
+    with pytest.raises(UntrustedHostError) as exc_conflict_xfp:
+        resolve_public_base_url(req_conflict_xfp)
+    assert exc_conflict_xfp.value.status_code == 400
+
+    # Consistent repeated forwarded header values remain accepted
+    req_consistent_xfh = _make_request(
+        client=("127.0.0.1", 50000),
+        headers=[
+            (b"host", b"localhost:8000"),
+            (b"x-forwarded-host", b"api.example.com, API.EXAMPLE.COM"),
+            (b"x-forwarded-proto", b"https, https"),
+        ],
+    )
+    assert resolve_public_base_url(req_consistent_xfh) == "https://api.example.com"
 
     # _resolve_jwt_expected_origin never accepts evil.attacker.com (trusted or untrusted peer)
     assert (
@@ -576,7 +601,11 @@ async def test_case_4_boundary_limits_and_header_smuggling(
     assert is_trusted_proxy_scope({"client": ()}) is False
     assert is_trusted_proxy_scope({"client": ("", 1)}) is False
     assert is_trusted_proxy_scope({"client": ("::ffff:127.0.0.1", 1)}) is True
-    assert is_trusted_proxy_scope({"client": ("127.0.0.1", 1)}, trusted_proxies="*") is True
+    assert is_trusted_proxy_scope({"client": ("127.0.0.1", 1)}, trusted_proxies="*") is False
+    assert (
+        is_trusted_proxy_scope({"client": ("127.0.0.1", 1)}, trusted_proxies="0.0.0.0/0") is False
+    )
+    assert is_trusted_proxy_scope({"client": ("::1", 1)}, trusted_proxies="::/0") is False
     assert is_trusted_proxy_scope({"client": ("127.0.0.1", 1)}, trusted_proxies="") is False
     assert is_trusted_proxy_scope({"client": ("127.0.0.1", 1)}, trusted_proxies="bad") is False
     assert _parse_metadata_path("/.well-known/oauth-protected-resource/mcp") == (

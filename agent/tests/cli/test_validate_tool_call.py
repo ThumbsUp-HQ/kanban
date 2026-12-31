@@ -204,7 +204,8 @@ def test_validate_tool_call_router_and_air_gap(
                 "json",
             ]
         )
-        == ExitCode.OK.value
+        # Strict residency lock (KAN-970): ollama 503 never fails over across tiers
+        == ExitCode.RUNTIME_ERROR.value
     )
     capsys.readouterr()
 

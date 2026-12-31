@@ -399,6 +399,32 @@ async def _read_doc_or_page(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     return full_doc
 
 
+def _enforce_ephemeral_read_doc_restriction(
+    *,
+    identifier: object,
+    query: object,
+) -> None:
+    """Block search(query=...) and list modes for read_doc-only ephemeral callers."""
+    ctx = get_current_mcp_context()
+    if ctx is None:
+        return
+    auth_ctx = getattr(ctx, "auth_context", None)
+    token_kind = getattr(ctx, "token_kind", None) or getattr(auth_ctx, "token_kind", None)
+    if token_kind != "ephemeral":  # noqa: S105
+        return
+    allowed_tools = getattr(ctx, "allowed_tools", None)
+    if allowed_tools is None and auth_ctx is not None:
+        allowed_tools = getattr(auth_ctx, "allowed_tools", None)
+    if allowed_tools is None:
+        return
+    if "search" in allowed_tools or "search_knowledge" in allowed_tools:
+        return
+    if query is None and isinstance(identifier, str) and identifier.strip():
+        return
+    msg = "read_doc-only ephemeral tokens cannot invoke search query or list modes"
+    raise KbMcpError(McpErrorCode.EPHEMERAL_TOOL_FORBIDDEN, msg)
+
+
 async def search_handler(  # noqa: C901, PLR0911, PLR0912, PLR0915
     arguments: dict[str, Any],
     *,
@@ -408,6 +434,7 @@ async def search_handler(  # noqa: C901, PLR0911, PLR0912, PLR0915
     """Execute unified search tool invocation."""
     identifier = arguments.get("id")
     query = arguments.get("query")
+    _enforce_ephemeral_read_doc_restriction(identifier=identifier, query=query)
     raw_type = arguments.get("type", "ALL")
     target_type = str(raw_type).strip().upper() if raw_type else "ALL"
     if target_type not in ("ALL", "DOC", "STICKY"):
