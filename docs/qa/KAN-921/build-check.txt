@@ -1,78 +1,26 @@
-$ uv run ruff check .
+$ make check && pnpm --dir kanban/web typecheck
+uv run ruff check .
 All checks passed!
-EXIT=0
-$ uv run ruff format --check .
-4830 files already formatted
-EXIT=0
-$ uv run mypy
-Success: no issues found in 1943 source files
-EXIT=0
-$ uv run lint-imports --no-logo
+uv run ruff format --check .
+4923 files already formatted
+uv run mypy
+Success: no issues found in 1939 source files
+uv run lint-imports
 ---------
 Contracts
 ---------
-
-Analyzed 1705 files, 7819 dependencies.
----------------------------------------
-
+Analyzed 1720 files, 7916 dependencies.
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
 mcp forbidden from importing database KEPT (106 ignored imports)
-
 Contracts: 2 kept, 0 broken.
-EXIT=0
-$ uv run python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-EXIT=0
-$ uv run python -m scripts.check_docs_taxonomy
-Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/kanban/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan921-fix-3c6f685a/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+uv run python -m scripts.check_docs_taxonomy
 OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
-EXIT=0
-$ uv run python -m database.migrations.cli check-migrations --static-only
+uv run python -m database.migrations.cli check-migrations --static-only
 OK: All 137 migrations valid. Single head: p6_70_wire_agent_runtime_secret_role
-EXIT=0
-$ python3 scripts/ci/secret_scan_gate.py --full-history
-SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
-EXIT=0
-$ pnpm --dir kanban/web typecheck
-> @kanban/web@0.1.0 typecheck /home/adamoutler/kanban/kanban/web
+
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan921-fix-3c6f685a/kanban/web
 > tsc -b --noEmit
-EXIT=0
-$ pnpm --dir kanban/web lint
-> @kanban/web@0.1.0 lint /home/adamoutler/kanban/kanban/web
-> eslint . --max-warnings 0
-EXIT=0
-$ pnpm --dir kanban/web build
-> @kanban/web@0.1.0 build /home/adamoutler/kanban/kanban/web
-> tsc -b && vite build
 
-vite v8.3.8 building client environment for production...
-transforming...
-✓ 835 modules transformed.
-rendering chunks...
-computing gzip size...
-dist/index.html                             1.10 kB │ gzip:     0.57 kB
-dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
-dist/assets/index-DtVP8N2M.css            948.01 kB │ gzip:   132.99 kB
-dist/assets/index-BY86SZ1H.js           3,715.78 kB │ gzip: 1,019.97 kB
-
-[plugin builtin:vite-reporter] 
-(!) Some chunks are larger than 500 kB after minification. Consider:
-- Using dynamic import() to code-split the application
-- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
-- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.38s
 EXIT=0
-docs/qa/KAN-921/api-specialist-review.md
-docs/qa/KAN-921/build-check.txt
-docs/qa/KAN-921/changed-files-manifest.txt
-docs/qa/KAN-921/git-diff.patch
-docs/qa/KAN-921/message-to-reality-checker.md
-docs/qa/KAN-921/screenshots/01-all-light-desktop.png
-docs/qa/KAN-921/screenshots/01-all-light-mobile.png
-docs/qa/KAN-921/screenshots/01-all-light-tablet.png
-docs/qa/KAN-921/screenshots/02-history-dark-desktop.png
-docs/qa/KAN-921/screenshots/02-history-dark-mobile.png
-docs/qa/KAN-921/screenshots/02-history-dark-tablet.png
-docs/qa/KAN-921/ui-specialist-review.md
-docs/qa/KAN-921/unit-test-results.txt
-PASSED: 13/13 docs/qa/KAN-921 proof files present
