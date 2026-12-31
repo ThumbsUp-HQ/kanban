@@ -1,0 +1,17 @@
+a64f16abe171d277483da39823a103b2b40820780934278ed4711a9c6ac37d8d  docs/qa/KAN-945/api-specialist-review.md
+d3c4311fc3a963dfb026785e4844a7edcd25aa5cfedd334afe7540059693d8dc  docs/qa/KAN-945/build-check.txt
+73dd2eb35c5ebf2659a1fab75ff93c3af3febac7514f1ee35fc25a174378e757  docs/qa/KAN-945/git-diff.patch
+557512bfd2ed4301510bd5dc0908ac41d8d3b749d543fce521585dd1e8ac4c4b  docs/qa/KAN-945/message-to-reality-checker.md
+df7d629a8a0dd6829c9745e07e24e35d86fa2fd43d67b49d32623c1d72619fb7  docs/qa/KAN-945/primary-source-excerpts.md
+d1e2b28d340ca69403779937ccf8dc040e9069e3a5687bab09cf5cb9f9062b0e  docs/qa/KAN-945/screenshots/cfd-legend-desktop-dark.png
+fbf612027942d4a487dbaf56edc90c49872948b6b38375d5d52823ccc4ab4032  docs/qa/KAN-945/screenshots/cfd-legend-desktop-light.png
+2ecbff96bfc66b37291bb7978bc7e1d407100a5e406f31dbc7e8e1cec4c15f40  docs/qa/KAN-945/screenshots/standalone-initial-focus-dark.png
+4aed2d005828a4734f025178a275f01eb71d13f0b116cc0cf6c286c34c72a7f1  docs/qa/KAN-945/screenshots/standalone-initial-focus-light.png
+d7d20a1796fbd2dee1c1854168f9db7b39fa0eb3c57d4453d776fe54f5c6001e  docs/qa/KAN-945/unit-test-results.txt
+7b50d5a0c64d4583861f1579217451c63aae63e8b3036c752799348af3182035  kanban/web/src/api/realtime.test.ts
+e8cbb4fad397372561e203a1bf414ae626679a461abc266870835c120d66ca28  kanban/web/src/api/realtime.ts
+1f841ba26d37a7e4940874e1fe75ae869d512f322c6638b359f5fb14c23a3bb1  kanban/web/src/features/analytics/FlowAnalyticsPage.css
+e577b5bcee6a109f37a781838b492fb5af77f3991698de3bb38a9c5dad03667c  kanban/web/src/features/analytics/charts/CfdAreaChart.test.tsx
+550d358585fde9fc68190a0119588d17788908a3eb9117b49c59c90af9ad4a73  kanban/web/src/features/analytics/charts/CfdAreaChart.tsx
+b020cf868102c3769aa71eced30cfcc296baa90fe3a20d18ef152d1d2cc25677  kanban/web/src/features/standalone/StandaloneStatusPanel.tsx
+a786373e8438b6da0b0ed5b44afa01fe0d0f8f725b045909c27d4319c0a111a6  kanban/web/src/features/standalone/__tests__/StandaloneStatusPanel.test.tsx

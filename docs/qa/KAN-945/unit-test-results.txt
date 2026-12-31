@@ -1,0 +1,59 @@
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan945-9d333b01/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/analytics/charts/CfdAreaChart.test.tsx (3 tests) 99ms
+ ✓ src/features/a11y/analyticsContrastAudit.test.tsx (9 tests) 174ms
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/analytics/__tests__/FlowAnalyticsPage.test.tsx (18 tests) 956ms
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/standalone/__tests__/StandaloneStatusPanel.test.tsx (54 tests) 4906ms
+   ✓ StandaloneStatusPanel (24)
+     ✓ Case 4: renders exact ephemeral warning and copies docker run command when persistent_volume is false 352ms
+     ✓ KANBA-208: covers edge branches including non-admin backup tab, verify/restore errors, run-now success, and malformed json error 658ms
+
+ Test Files  4 passed (4)
+      Tests  84 passed (84)
+   Start at  12:35:47
+   Duration  6.30s (tests 61%, environment 28%, import 8%, worker 2%, transform 1%)
+
+ % Coverage report from v8
+
+=============================== Coverage summary ===============================
+Statements   : 98.22% ( 387/394 )
+Branches     : 95.03% ( 268/282 )
+Functions    : 98.52% ( 67/68 )
+Lines        : 98.39% ( 367/373 )
+================================================================================
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   98.22 |    95.03 |   98.52 |   98.39 |                   
+ analytics/charts  |     100 |    96.66 |     100 |     100 |                   
+  CfdAreaChart.tsx |     100 |    96.66 |     100 |     100 | 92-100            
+ standalone        |   97.33 |    94.59 |   97.91 |   97.65 |                   
+  ...atusPanel.tsx |   97.33 |    94.59 |   97.91 |   97.65 | ...84,380,383-384 
+-------------------|---------|----------|---------|---------|-------------------
+EXIT=0
+
+=== realtime.test.ts ===
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan945-9d333b01/kanban/web
+
+ ✓ src/api/__tests__/realtime.test.ts (10 tests) 41ms
+ ✓ src/api/realtime.test.ts (50 tests) 108ms
+
+ Test Files  2 passed (2)
+      Tests  60 passed (60)
+   Start at  12:35:56
+   Duration  1.06s (environment 78%, import 10%, tests 9%, transform 2%, worker 1%)
+
+EXIT=0

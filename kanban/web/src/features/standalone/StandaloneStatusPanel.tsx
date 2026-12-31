@@ -155,6 +155,7 @@ export function StandaloneStatusPanel({
   const [restoreSuccess, setRestoreSuccess] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scheduleSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const triggerRef = useRef<HTMLElement | null>(
@@ -200,10 +201,8 @@ export function StandaloneStatusPanel({
     /* v8 ignore next */
     if (!dialogEl) return;
 
-    const firstFocusable = dialogEl.querySelector<HTMLElement>(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-    );
-    firstFocusable?.focus();
+    const initialFocusTarget = titleRef.current ?? dialogEl;
+    initialFocusTarget.focus();
 
     const handleKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
@@ -544,11 +543,18 @@ export function StandaloneStatusPanel({
         role="dialog"
         aria-modal="true"
         aria-label="Standalone deployment status"
+        tabIndex={-1}
         className="standalone-panel"
       >
         {/* Header */}
         <div className="standalone-panel__header">
-          <h2 className="standalone-panel__title">System Storage, Backups & Deployment</h2>
+          <h2
+            ref={titleRef}
+            tabIndex={-1}
+            className="standalone-panel__title"
+          >
+            System Storage, Backups & Deployment
+          </h2>
           <div className="standalone-panel__header-actions">
             <StudioDocLink
               href="/docs/production-promotion-and-backup-runbook#visual-backup-promotion-studio-adminstandalone"

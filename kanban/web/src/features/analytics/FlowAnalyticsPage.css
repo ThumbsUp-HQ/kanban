@@ -249,7 +249,17 @@
   border: 1px solid var(--border-success, rgba(16, 185, 129, 0.3));
 }
 
-/* CFD Legend Swatches (KAN-953: match opaque SVG path fills identically) */
+/* Semantic CFD State Legend Pills (KAN-945: backed by --state-*-{fg,bg,border} tokens) */
+.kb-state-legend-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
 .kb-cfd-legend-dot {
   display: inline-block;
   width: 10px;
@@ -258,40 +268,40 @@
   flex-shrink: 0;
 }
 
-.kb-cfd-badge-completed {
-  background: var(--bg-surface, #ffffff);
-  color: var(--fg-primary, #111827);
-  border: 1px solid var(--border-subtle, #e5e7eb);
+.kb-state-legend-pill--completed {
+  background: var(--state-completed-bg);
+  color: var(--state-completed-fg);
+  border: 1px solid var(--state-completed-border);
 }
 
 .kb-cfd-dot-completed {
   background: var(--state-completed-fg, #10b981);
 }
 
-.kb-cfd-badge-started {
-  background: var(--bg-surface, #ffffff);
-  color: var(--fg-primary, #111827);
-  border: 1px solid var(--border-subtle, #e5e7eb);
+.kb-state-legend-pill--started {
+  background: var(--state-started-bg);
+  color: var(--state-started-fg);
+  border: 1px solid var(--state-started-border);
 }
 
 .kb-cfd-dot-started {
   background: var(--state-started-fg, #f59e0b);
 }
 
-.kb-cfd-badge-unstarted {
-  background: var(--bg-surface, #ffffff);
-  color: var(--fg-primary, #111827);
-  border: 1px solid var(--border-subtle, #e5e7eb);
+.kb-state-legend-pill--unstarted {
+  background: var(--state-unstarted-bg);
+  color: var(--state-unstarted-fg);
+  border: 1px solid var(--state-unstarted-border);
 }
 
 .kb-cfd-dot-unstarted {
   background: var(--state-unstarted-fg, #60a5fa);
 }
 
-.kb-cfd-badge-backlog {
-  background: var(--bg-surface, #ffffff);
-  color: var(--fg-primary, #111827);
-  border: 1px solid var(--border-subtle, #e5e7eb);
+.kb-state-legend-pill--backlog {
+  background: var(--state-backlog-bg);
+  color: var(--state-backlog-fg);
+  border: 1px solid var(--state-backlog-border);
 }
 
 .kb-cfd-dot-backlog {
