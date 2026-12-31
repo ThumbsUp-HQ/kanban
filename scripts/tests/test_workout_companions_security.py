@@ -289,12 +289,66 @@ def test_testdb_up_rejects_symlink_and_loose_mode_socket_dir(tmp_path: Path) -> 
     victim_dir.mkdir(mode=0o700)
     (victim_dir / "keep.txt").write_text("do-not-delete", encoding="utf-8")
     (sock_dir / ".pg_cfg_dir").write_text(str(parent_link / "victim-cfg"), encoding="utf-8")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir(mode=0o700)
+    fake_docker = fake_bin / "docker"
+    fake_docker.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    fake_docker.chmod(0o755)
     down_env = os.environ.copy()
+    for key in ("COMPOSE_PROJECT_NAME", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "KB_TEST_RUN_ID"):
+        down_env.pop(key, None)
     down_env["CI_JOB_NAME"] = "sec-unit"
     down_env["KB_TEST_PGSOCKET_DIR"] = str(sock_dir)
-    res_down = subprocess.run(["bash", str(TESTDB_DOWN)], env=down_env, capture_output=True, text=True)
+    down_env["PATH"] = f"{fake_bin}:{down_env.get('PATH', '')}"
+    res_down = subprocess.run(
+        ["bash", str(TESTDB_DOWN)],
+        cwd=tmp_path,
+        env=down_env,
+        capture_output=True,
+        text=True,
+    )
     assert res_down.returncode == 0
     assert (victim_dir / "keep.txt").exists()
+
+
+def test_testdb_down_preserves_unrelated_local_sock_and_cfg_dirs(tmp_path: Path) -> None:
+    """testdb_down.sh must not wipe cwd .kb-pgsock or other jobs' .kb-pgcfg-* dirs."""
+    sock_dir = tmp_path / "isolated-sock"
+    sock_dir.mkdir(mode=0o700)
+
+    local_sock = tmp_path / ".kb-pgsock"
+    local_sock.mkdir(mode=0o700)
+    local_sock_sentinel = local_sock / "sentinel"
+    local_sock_sentinel.write_text("keep-sock", encoding="utf-8")
+
+    other_cfg = tmp_path / ".kb-pgcfg-kanban-pg-test-other"
+    other_cfg.mkdir(mode=0o700)
+    other_cfg_sentinel = other_cfg / "sentinel"
+    other_cfg_sentinel.write_text("keep-cfg", encoding="utf-8")
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir(mode=0o700)
+    fake_docker = fake_bin / "docker"
+    fake_docker.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    fake_docker.chmod(0o755)
+
+    env = os.environ.copy()
+    for key in ("COMPOSE_PROJECT_NAME", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "KB_TEST_RUN_ID"):
+        env.pop(key, None)
+    env["CI_JOB_NAME"] = "sec-unit"
+    env["KB_TEST_PGSOCKET_DIR"] = str(sock_dir)
+    env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+
+    res = subprocess.run(
+        ["bash", str(TESTDB_DOWN)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0
+    assert local_sock_sentinel.exists()
+    assert other_cfg_sentinel.exists()
 
 
 def test_testdb_up_rejects_invalid_run_id() -> None:
