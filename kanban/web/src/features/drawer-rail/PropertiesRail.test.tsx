@@ -279,14 +279,20 @@ describe('PropertiesRail', () => {
       );
     });
 
-    const moduleSelect = screen.getByLabelText('Modules');
+    const moduleSelect = screen.getByLabelText<HTMLSelectElement>('Modules');
+    await waitFor(() => {
+      expect(Array.from(moduleSelect.options).some((opt) => opt.value === 'mod-1')).toBe(true);
+    });
     fireEvent.change(moduleSelect, { target: { value: 'mod-1' } });
 
     await waitFor(() => {
       expect(railApi.updateIssueModules).toHaveBeenCalledWith('KAN-142', ['mod-1']);
     });
 
-    const cycleSelect = screen.getByLabelText('Cycle');
+    const cycleSelect = screen.getByLabelText<HTMLSelectElement>('Cycle');
+    await waitFor(() => {
+      expect(Array.from(cycleSelect.options).some((opt) => opt.value === 'cyc-1')).toBe(true);
+    });
     fireEvent.change(cycleSelect, { target: { value: 'cyc-1' } });
 
     await waitFor(() => {
