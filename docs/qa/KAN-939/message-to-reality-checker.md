@@ -28,4 +28,4 @@ Specialist Reviews:
 
 - `docs/qa/KAN-939/screenshots/01-project-settings-general-1440x900-dark.png` (Desktop `1440x900` Dark: single `Project Icon` heading `count=1`, `proj-icon-help` anchored top-right inside icon card)
 - `docs/qa/KAN-939/screenshots/02-project-settings-danger-1440x900-dark.png` (Desktop `1440x900` Dark: Stage 1 Trash `rgba(245, 158, 11, 0.14)` / `rgb(254, 243, 199)` and Stage 2 Purge `rgba(244, 63, 94, 0.14)` / `rgb(255, 228, 230)`)
-- `docs/qa/KAN-939/screenshots/03-project-settings-general-390x844-light.png` (Mobile `390x844` Light: `.kb-settings-container` `paddingBottom: 88px` sticky Save bar clearance; note: in the static mock server harness without a live backend WS auth session, the RealtimeProvider displays its offline status chip)
+- `docs/qa/KAN-939/screenshots/03-project-settings-general-390x844-light.png` (Mobile `390x844` Light: `.kb-settings-container` `paddingBottom: 88px` sticky Save bar clearance, unclipped `Save Settings` button, single `Project Icon` heading, zero offline/reconnecting banners)
