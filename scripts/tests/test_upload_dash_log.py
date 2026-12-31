@@ -420,9 +420,10 @@ def test_lock_dir_safety_timeout_and_temp_cleanup(tmp_path: Path, dash: _State) 
     _write_log(tmp_path, "step", "ok\n", "0\n")
     iso_tmp = tmp_path / "tmp"
     iso_tmp.mkdir()
+    base_env = {"TMPDIR": str(iso_tmp), "CI_IGNORE_DEFAULT_LOCKS": "1"}
 
     # Fresh fallback lock dir is created 0700 and cleaned of temp files after upload.
-    res_ok = _run(tmp_path, "lint-type", url=dash.url, extra_env={"TMPDIR": str(iso_tmp)})
+    res_ok = _run(tmp_path, "lint-type", url=dash.url, extra_env=base_env)
     assert res_ok.returncode == 0
     assert len(dash.posts) == 1
     fallback = iso_tmp / "kanban-ci-locks"
@@ -435,7 +436,7 @@ def test_lock_dir_safety_timeout_and_temp_cleanup(tmp_path: Path, dash: _State) 
     dash.posts.clear()
     for bad_mode in (0o775, 0o777):
         fallback.chmod(bad_mode)
-        res_mode = _run(tmp_path, "lint-type", url=dash.url, extra_env={"TMPDIR": str(iso_tmp)})
+        res_mode = _run(tmp_path, "lint-type", url=dash.url, extra_env=base_env)
         assert res_mode.returncode == 0
     assert dash.posts == []
 
@@ -444,7 +445,7 @@ def test_lock_dir_safety_timeout_and_temp_cleanup(tmp_path: Path, dash: _State) 
     real_lock = tmp_path / "real-lock"
     real_lock.mkdir(mode=0o700)
     fallback.symlink_to(real_lock)
-    res_sym_dir = _run(tmp_path, "lint-type", url=dash.url, extra_env={"TMPDIR": str(iso_tmp)})
+    res_sym_dir = _run(tmp_path, "lint-type", url=dash.url, extra_env=base_env)
     assert res_sym_dir.returncode == 0
     assert dash.posts == []
 
@@ -455,7 +456,7 @@ def test_lock_dir_safety_timeout_and_temp_cleanup(tmp_path: Path, dash: _State) 
     victim = tmp_path / "victim.lock"
     victim.write_text("v", encoding="utf-8")
     lock_file.symlink_to(victim)
-    res_sym_file = _run(tmp_path, "lint-type", url=dash.url, extra_env={"TMPDIR": str(iso_tmp)})
+    res_sym_file = _run(tmp_path, "lint-type", url=dash.url, extra_env=base_env)
     assert res_sym_file.returncode == 0
     assert dash.posts == []
 
@@ -468,7 +469,7 @@ def test_lock_dir_safety_timeout_and_temp_cleanup(tmp_path: Path, dash: _State) 
             tmp_path,
             "lint-type",
             url=dash.url,
-            extra_env={"TMPDIR": str(iso_tmp), "CI_LOCK_TIMEOUT": "1"},
+            extra_env={**base_env, "CI_LOCK_TIMEOUT": "1"},
         )
     assert res_timeout.returncode == 0
     assert dash.posts == []

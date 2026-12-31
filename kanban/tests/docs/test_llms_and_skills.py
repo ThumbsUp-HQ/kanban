@@ -455,10 +455,10 @@ def test_signing_base64_keyring_secret_files_and_cache(  # noqa: PLR0915
     # _is_valid_stat_uid branches
     st_self = SimpleNamespace(st_uid=os.geteuid())
     assert _is_valid_stat_uid(st_self) is True  # type: ignore[arg-type]
-    monkeypatch.setattr(os, "geteuid", lambda: 0)
-    assert _is_valid_stat_uid(SimpleNamespace(st_uid=0)) is True  # type: ignore[arg-type]
-    assert _is_valid_stat_uid(SimpleNamespace(st_uid=999)) is False  # type: ignore[arg-type]
-    monkeypatch.undo()
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "geteuid", lambda: 0)
+        assert _is_valid_stat_uid(SimpleNamespace(st_uid=0)) is True  # type: ignore[arg-type]
+        assert _is_valid_stat_uid(SimpleNamespace(st_uid=999)) is False  # type: ignore[arg-type]
 
     # Keyring and secret-file descriptor guards
     assert _stat_keyring_descriptor(tmp_path / "missing") is None
