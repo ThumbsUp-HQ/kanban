@@ -1,127 +1,9 @@
-$ pnpm exec vitest run --coverage --coverage.include='src/features/drawer-rail/AssigneesRow.tsx' --coverage.include='src/features/drawer-rail/StatePriorityRows.tsx' src/features/drawer-rail/AssigneesRow.test.tsx src/features/drawer-rail/StatePriorityRows.test.tsx src/features/drawer-rail/PropertiesRail.test.tsx src/features/drawer/IssueSurface.test.tsx
+=== pnpm exec vitest run (KAN-932 focused + coverage) ===
 
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan932-71f5ed57/kanban/web
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan932-fix-1a3c461d/kanban/web
       Coverage enabled with v8
 
- ✓ src/features/drawer-rail/StatePriorityRows.test.tsx (7 tests) 330ms
-stderr | src/features/drawer-rail/AssigneesRow.test.tsx > AssigneesRow > fetches suggestions with debounce, adds assignee via click and keyboard Enter
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/AssigneesRow.test.tsx > AssigneesRow > allows adding free-text external assignee
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to AssigneesRow inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > renders all 8 rows in proper order and trailing custom-fields slot
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > renders all 8 rows in proper order and trailing custom-fields slot
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
+ ✓ src/features/drawer-rail/StatePriorityRows.test.tsx (7 tests) 311ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -179,18 +61,6 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persist
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > unmounts modules row when initialMetadata.modules_enabled is false
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > edits and saves Markdown + Mermaid description via PATCH /api/v1/issues/{issue_key}
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -212,117 +82,11 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persist
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > handles initialIssue prop change and projectKey resolution edge cases
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > handles initialIssue prop change and projectKey resolution edge cases
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > handles Reload Latest and Overwrite actions on conflict banner
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > handles Reload Latest and Overwrite actions on conflict banner
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 1 (Positive / Properties Progressive Disclosure): renders AdvancedSection collapsed by default and reveals CreatedByRow and custom-fields when expanded
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 1 (Positive / Properties Progressive Disclosure): renders AdvancedSection collapsed by default and reveals CreatedByRow and custom-fields when expanded
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 2 (Active Overrides Badge & defaultAdvancedOpen): displays badge when provenance is overridden and custom fields exist, supports defaultAdvancedOpen
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 2 (Active Overrides Badge & defaultAdvancedOpen): displays badge when provenance is overridden and custom fields exist, supports defaultAdvancedOpen
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 3 (Keyboard Navigation & Toggling): toggles collapsed and expanded state with Enter and Space keys
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Progressive Disclosure with AdvancedSection (KB-ADVANCED-DISCLOSURE-02, KAN-368) > Required Test Case 3 (Keyboard Navigation & Toggling): toggles collapsed and expanded state with Enter and Space keys
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > handles Reload Latest and Overwrite actions on conflict banner
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -333,284 +97,18 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persist
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > loads project workflow states and forwards onIssueUpdate when RailSlot is mounted
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is VIEWER (VIEW + COMMENT)
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is VIEWER (VIEW + COMMENT)
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > renders IssueSurfaceRoot in split mode with new tab link and key
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is VIEW only
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is VIEW only
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is empty array
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is empty array
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is undefined
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > disables all rail mutation controls when capabilities is undefined
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > hides Change and Clear parent controls when VIEWER views an issue with a parent
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > hides Change and Clear parent controls when VIEWER views an issue with a parent
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > enables only State when caller holds VIEW + TRANSITION without EDIT
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > enables only State when caller holds VIEW + TRANSITION without EDIT
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > respects explicit empty editable_fields over legacy EDIT capability and fails closed on non-array capabilities
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > respects explicit empty editable_fields over legacy EDIT capability and fails closed on non-array capabilities
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > does not let editable_fields state bypass explicit issue_permissions denying issue:transition
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > does not let editable_fields state bypass explicit issue_permissions denying issue:transition
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > blocks direct mutation events on disabled controls and skips runIfAllowed when denied
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > blocks direct mutation events on disabled controls and skips runIfAllowed when denied
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > enables all controls for MEMBER/PROJECT_ADMIN with explicit VIEW, EDIT, TRANSITION, DELETE, ADMIN
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Fail-Closed Capabilities (KAN-925) > enables all controls for MEMBER/PROJECT_ADMIN with explicit VIEW, EDIT, TRANSITION, DELETE, ADMIN
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Responsive Rail Wrapping & Truncation (KAN-932) > renders long email-as-handle assignee and State cell without duplicate badge inside PropertiesRail
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/features/drawer-rail/PropertiesRail.test.tsx > PropertiesRail > Responsive Rail Wrapping & Truncation (KAN-932) > renders long email-as-handle assignee and State cell without duplicate badge inside PropertiesRail
-An update to PropertiesRail inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
- ✓ src/features/drawer-rail/AssigneesRow.test.tsx (18 tests) 2212ms
-   ✓ AssigneesRow (18)
-     ✓ fetches suggestions with debounce, adds assignee via click and keyboard Enter 319ms
-     ✓ KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting 371ms
- ✓ src/features/drawer-rail/PropertiesRail.test.tsx (32 tests) 1862ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx (33 tests) 1893ms
+   ✓ PropertiesRail (33)
+     ✓ handles adding and removing assignees 307ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
@@ -621,6 +119,10 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persist
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
+ ✓ src/features/drawer-rail/AssigneesRow.test.tsx (18 tests) 2372ms
+   ✓ AssigneesRow (18)
+     ✓ fetches suggestions with debounce, adds assignee via click and keyboard Enter 464ms
+     ✓ KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting 364ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
@@ -946,43 +448,44 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAtta
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed RBAC capabilities (KAN-924) > positive: user with [VIEW, COMMENT, EDIT, TRANSITION] retains editable title, description, and state controls
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed RBAC capabilities (KAN-924) > Case 1 (positive): [VIEW, COMMENT, EDIT, TRANSITION] retains editable title, description, and state controls
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed RBAC capabilities (KAN-924) > negative: VIEWER ([VIEW, COMMENT]) renders zero edit summary, edit description, or state transition controls
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed RBAC capabilities (KAN-924) > Case 2 (negative): VIEWER ([VIEW, COMMENT]) renders zero edit summary, edit description, or state transition controls
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed RBAC capabilities (KAN-924) > security: omitted capabilities (undefined) fails closed with zero edit or transition controls
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed RBAC capabilities (KAN-924) > Case 2 (security): omitted capabilities (undefined) fails closed with zero edit or transition controls
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed RBAC capabilities (KAN-924) > edge: [VIEW]-only user sees read-only drawer without comment composer or mutation affordances
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed RBAC capabilities (KAN-924) > Case 3 (edge): [VIEW]-only user sees read-only drawer without comment composer or mutation affordances
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed RBAC capabilities (KAN-924) > security: cached issues list placeholderData without capabilities fails closed until full payload loads
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/drawer/IssueSurface.test.tsx (67 tests) 5212ms
+ ✓ src/features/drawer/IssueSurface.test.tsx (67 tests) 5215ms
    ✓ IssueSurface (67)
      ✓ Live Persistence & Backend Normalization (KANBA-165) (20)
-       ✓ connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor 405ms
-       ✓ covers conflict banner actions: reload, overwrite, overwrite failure, and discard 344ms
+       ✓ connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor 404ms
+       ✓ covers conflict banner actions: reload, overwrite, overwrite failure, and discard 363ms
      ✓ getIssueAttachments helper and split-section-attachments (11)
        ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 566ms
 
  Test Files  4 passed (4)
-      Tests  124 passed (124)
-   Start at  19:59:05
-   Duration  6.95s (tests 67%, environment 19%, import 10%, transform 3%, worker 1%)
+      Tests  125 passed (125)
+   Start at  12:37:13
+   Duration  6.85s (tests 70%, environment 19%, import 8%, transform 2%, worker 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |     100 |    98.69 |     100 |     100 |                   
+All files          |     100 |    98.67 |     100 |     100 |                   
  AssigneesRow.tsx  |     100 |    98.26 |     100 |     100 | 109,215           
  ...iorityRows.tsx |     100 |      100 |     100 |     100 |                   
 -------------------|---------|----------|---------|---------|-------------------
+EXIT=0

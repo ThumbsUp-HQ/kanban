@@ -127,7 +127,7 @@ export function StatePriorityRows({
                 <optgroup key={group.key} label={group.label}>
                   {groupStates.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.emoji?.trim() ? `${s.emoji.trim()} ${s.name}` : s.name}
+                      {s.name}
                     </option>
                   ))}
                 </optgroup>
