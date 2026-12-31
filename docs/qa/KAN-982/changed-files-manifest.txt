@@ -1,8 +1,8 @@
 3e560a8a07786856d69140ff65b5772cc75932f010f70d14eeedf116420272d3  agent/cli_commands/validate_sparkle.py
 2d479db4aa843981b91adedcfbc6da76e183d5941f54a039008ebbeb96774349  docker-compose.test.yml
 56f5e805b65e0c9f8281cd1f766d54104ac24fc1561dab88b34584b8d9eb1fae  docs/qa/KAN-982/build-check.txt
-dec0fdd8c765cebfb848f3ef9f683455e76a5535606eaee812f603b1c045ce70  docs/qa/KAN-982/git-diff.patch
-cb0dfd014b2578ba46ad901301c789a7c2ac73ff24fc5b372a0bf668532ecb62  docs/qa/KAN-982/message-to-reality-checker.md
+36bb4519d84888acc579c5048e406474f31b4924174cfbe436ab0c1bcb2d4209  docs/qa/KAN-982/git-diff.patch
+43701c6be79f70fd6174c31662944360376b0d8cd822dae2ef6ce6373e065697  docs/qa/KAN-982/message-to-reality-checker.md
 776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-982/ui-specialist-review.md
 b28bcdfa9e168d89d4cebe0468133f98bbfa12886695e32fe89ffc4887138c30  docs/qa/KAN-982/unit-test-results.txt
 d687a5977e512333cf5c8167e89218e9563e096bc84afc8938385e449809cd55  examples/sparkle/seed_rls_demo.sql
