@@ -1007,16 +1007,18 @@ describe('KAN-602 Configurable Workspace & Project Feature Toggles', () => {
 
     // 2. Sidebar inside QueryClientProvider with fetch /api/v1/workspaces features
     const emptyWsClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    vi.spyOn(window, 'fetch').mockResolvedValue(
-      jsonRes([
-        {
-          id: 'local-ws',
-          name: 'Local WS',
-          slug: 'local-ws',
-          is_current: true,
-          features: { drafts: false, workspace_wiki: false },
-        },
-      ]),
+    vi.spyOn(window, 'fetch').mockImplementation(() =>
+      Promise.resolve(
+        jsonRes([
+          {
+            id: 'local-ws',
+            name: 'Local WS',
+            slug: 'local-ws',
+            is_current: true,
+            features: { drafts: false, workspace_wiki: false },
+          },
+        ]),
+      ),
     );
     const { unmount: unmountSb } = render(
       <QueryClientProvider client={emptyWsClient}>

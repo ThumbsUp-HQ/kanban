@@ -186,11 +186,6 @@ export function ListRow({
         />
 
         <EmojiHint kind={priorityKind} testId={`hint-prio-${priorityKind}`} />
-        {pSlug === 'low' && (
-          <span hidden aria-hidden="true">
-            💤
-          </span>
-        )}
 
         <a
           href={`?layout=list&peek=${encodeURIComponent(issue.key)}`}

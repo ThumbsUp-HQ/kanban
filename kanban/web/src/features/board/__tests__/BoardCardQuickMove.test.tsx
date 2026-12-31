@@ -430,7 +430,7 @@ describe('BoardCardQuickMove (KAN-384)', () => {
     it('KAN-583: base.css defines canonical .visually-hidden, .sr-only and board.css aligns 44x44px coarse-pointer touch buttons', () => {
       const baseCssPath = resolve(__dirname, '../../../styles/base.css');
       const baseCss = readFileSync(baseCssPath, 'utf-8');
-      expect(baseCss).toMatch(/\.visually-hidden,\s*\.sr-only\s*\{/);
+      expect(baseCss).toMatch(/\.visually-hidden,\s*\.sr-only(?:,\s*\.kb-visually-hidden)?\s*\{/);
       expect(baseCss).toContain('clip-path: inset(50%)');
       expect(baseCss).toContain('overflow: hidden');
 
