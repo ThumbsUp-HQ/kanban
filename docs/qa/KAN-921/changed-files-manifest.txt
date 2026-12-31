@@ -1,7 +1,8 @@
 f7d5253244c905243ad373bb421258cf1feb59a2dac740779166cd8a588324f4  docs/qa/KAN-921/api-specialist-review.md
-42835a5db2a11b1faf37009c2f223982854f3cccdc119ce3d02c562eaf4b76d4  docs/qa/KAN-921/build-check.txt
+8a78361d78abf6838ae70c93b2a32d1964dd3a1d52dbee99ea02323c192bfe6b  docs/qa/KAN-921/build-check.txt
 838d3f7c808cc48ad91cc4f5413fb338a4e3a3af100b3beecad189d255c98f84  docs/qa/KAN-921/git-diff.patch
-b010d20a2e794ab7486513427d40b89af43d4b3b8c5747dccae29c5a6ba88674  docs/qa/KAN-921/message-to-reality-checker.md
+b8553156ce96655c837b448dc6ce82a260f652d65cb0e1ff062fe09dfb7cbf39  docs/qa/KAN-921/message-to-reality-checker.md
+64971830fbccef6ed0ea8e5d49c670ab48f1f159ebf92c482373f0f34f764007  docs/qa/KAN-921/primary-source-excerpts.md
 457c56ff0a01009b96f137a20db958767b357aaf9499113ff0857ee5d4cbcc8e  docs/qa/KAN-921/screenshots/01-all-light-desktop.png
 449616705932ff0fe79edaed172c14350d65bea1af28462e170aafbfd897c310  docs/qa/KAN-921/screenshots/01-all-light-mobile.png
 1940748639d5fc5ece076510075ec88131944117a4598e277ca655447d4c946b  docs/qa/KAN-921/screenshots/01-all-light-tablet.png
@@ -9,11 +10,5 @@ f613f97eb31a0d5534b820261ce8b2be7c1a70057b3208b361999f5314429930  docs/qa/KAN-92
 aefe4d940ac04fafa54ff91a75af77f0011983717c4eb24282539a30e23690dc  docs/qa/KAN-921/screenshots/02-history-dark-mobile.png
 9113d733481e330a3bb98ff20ce9dd5da4528e4071a93064d7c9a35fd8bde6ac  docs/qa/KAN-921/screenshots/02-history-dark-tablet.png
 cc7cc56735438333ef680263b8d52ef075564da603267f05c80e9702b0680e3c  docs/qa/KAN-921/ui-specialist-review.md
-6e7a3fe8a35d15cedd1699cae45681452a3a7c98603b3fbb78776cc0237e3eee  docs/qa/KAN-921/unit-test-results.txt
+2d858686985ec02bb62965236c416124864eb253f3a481953b660722502d2018  docs/qa/KAN-921/unit-test-results.txt
 bc7725410d341c99818fbc6f284870c6429f005900fbffa017fd707efaaad78a  kanban/api/v1/activity.py
-033fcd82cc267f83ef93b651e41c1420d8752273d888012741c423f5cef42c63  kanban/issues/workflow_service.py
-4290e04c69546510a7ae16988c549273102bf137528b393576a1ae9801f867c5  kanban/services/activity_feed.py
-c948382202f708d893da84a9c44d0a799753e6936b99d72db4cb9f4248aa2f5a  kanban/tests/api/test_activity_causal_order.py
-e12a22380d3201d7463c4f41d0531782fcbae7613f4c9be8527ea8467333eb93  kanban/web/src/features/activity/ActivitySection.test.tsx
-c03b367fedae463523fecd102bf9186dd1c81c18880903c1b2917185a0c16594  kanban/web/src/features/activity/ActivitySection.tsx
-a339956629ae6f2252b70baa5254ab2e96e654c5bb9021c0f32a4380b1492d4d  kanban/workflows/async_gate.py
