@@ -33,6 +33,7 @@ from database.models.spine import ObjectLink
 from database.models.webhooks import ScmArtifact
 from database.session import RLSContext
 from kanban.api.problems import ProblemException
+from kanban.api.v1.kek_deps import get_kek_provider
 from kanban.api.v1.webhooks_scm import (
     MAX_COMMITS_PER_DELIVERY,
     MAX_KEYS_PER_ARTIFACT,
@@ -68,10 +69,6 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.committed_db
 
 
-def _make_kek() -> StaticKekProvider:
-    return StaticKekProvider({"kek-v1": b"k" * 32}, current="kek-v1")
-
-
 async def _create_issue(client: httpx.AsyncClient, project_key: str, summary: str) -> str:
     """Create an issue via API and return its canonical key."""
     resp = await client.post(
@@ -95,7 +92,7 @@ async def _create_binding(  # noqa: PLR0913
 ) -> uuid.UUID:
     """Create a project repo binding with an envelope-encrypted webhook secret."""
     app = api_env.client._transport.app  # type: ignore[attr-defined] # noqa: SLF001
-    kek = _make_kek()
+    kek = get_kek_provider(SimpleNamespace(app=app))  # type: ignore[arg-type]
     binding_id = uuid.uuid4()
     aad = f"kanban/repo-binding/v1|{binding_id}|{project_id}".encode()
     sealed = seal_bound(secret_str.encode("utf-8"), aad, kek)

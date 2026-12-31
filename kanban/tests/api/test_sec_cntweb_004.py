@@ -21,6 +21,7 @@ import hashlib
 import hmac
 import json
 import uuid
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -30,13 +31,14 @@ from database.models.repo_binding import ProjectRepoBinding
 from database.models.webhooks import ScmWebhookDelivery
 from database.session import RLSContext
 from kanban.api.problems import ProblemException
+from kanban.api.v1.kek_deps import get_kek_provider
 from kanban.api.v1.webhooks_scm import (
     _extract_remote_host,
     _resolve_binding_provider,
     _unseal_webhook_secret,
     _verify_signature,
 )
-from kanban.security.envelope import StaticKekProvider, seal_bound
+from kanban.security.envelope import seal_bound
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -50,10 +52,6 @@ pytestmark = pytest.mark.committed_db
 UNIFORM_ERROR_STATUS = 401
 UNSEAL_ERROR_STATUS = 500
 CONCURRENT_REPLAY_COUNT = 5
-
-
-def _make_kek() -> StaticKekProvider:
-    return StaticKekProvider({"kek-v1": b"k" * 32}, current="kek-v1")
 
 
 async def _create_issue(client: httpx.AsyncClient, project_key: str, summary: str) -> str:
@@ -81,7 +79,7 @@ async def _create_binding(  # noqa: PLR0913
     wrapped_secret: bytes | None = None
     dek_kid: str | None = None
     if secret_str is not None:
-        kek = _make_kek()
+        kek = get_kek_provider(SimpleNamespace(app=app))  # type: ignore[arg-type]
         aad = f"kanban/repo-binding/v1|{binding_id}|{project_id}".encode()
         sealed = seal_bound(secret_str.encode("utf-8"), aad, kek)
         wrapped_len = len(sealed.wrapped_dek).to_bytes(2, "big")
