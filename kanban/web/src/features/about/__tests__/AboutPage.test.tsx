@@ -569,6 +569,14 @@ describe('AboutPage', () => {
       // Badge commit WCAG AA contrast token and badge wrapping
       expect(cssContent).toMatch(/\.kb-about-badge-commit\s*\{[^}]*color:\s*var\(--badge-fg\)/);
       expect(cssContent).toMatch(/\.kb-about-badges\s*\{[^}]*flex-wrap:\s*wrap/);
+
+      // API docs grid symmetric 2x2 on desktop and single column below 640px (KAN-956)
+      expect(cssContent).toMatch(
+        /\.kb-about-api-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/,
+      );
+      expect(cssContent).toMatch(
+        /@media\s*\(max-width:\s*639px\)\s*\{\s*\.kb-about-api-grid\s*\{\s*grid-template-columns:\s*1fr;/,
+      );
     });
   });
 

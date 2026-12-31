@@ -80,9 +80,27 @@ describe('StickiesGrid', () => {
     );
 
     expect(screen.getByText('No stickies yet')).toBeDefined();
+    expect(screen.queryByTestId('new-sticky-btn')).toBeNull();
     const createBtn = screen.getByRole('button', { name: '+ Create your first sticky' });
     fireEvent.click(createBtn);
     expect(onCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides header + New Sticky button while loading an empty list', () => {
+    render(
+      <StickiesGrid
+        stickies={[]}
+        isLoading={true}
+        onCreateSticky={vi.fn()}
+        onUpdateSticky={vi.fn()}
+        onDeleteSticky={vi.fn()}
+        onPromoteSticky={vi.fn()}
+        onUnarchiveCopy={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Loading stickies...')).toBeDefined();
+    expect(screen.queryByTestId('new-sticky-btn')).toBeNull();
   });
 
   it('renders loading state when isLoading is true and stickies are empty', () => {
@@ -222,5 +240,57 @@ describe('StickiesGrid', () => {
       'sticky-card-s-tall',
       'promoted-sticky-stub-s-2',
     ]);
+  });
+
+  it('supports keyboard reorder, spatial navigation, and color update announcements', async () => {
+    const onMove = vi.fn().mockResolvedValue(undefined);
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    render(
+      <StickiesGrid
+        stickies={mockStickies}
+        projectKey="KAN"
+        onMoveSticky={onMove}
+        onUpdateSticky={onUpdate}
+        onDeleteSticky={vi.fn()}
+        onPromoteSticky={vi.fn()}
+        onUnarchiveCopy={vi.fn()}
+      />,
+    );
+
+    const card = screen.getByTestId('sticky-card-s-1');
+    const stub = screen.getByTestId('promoted-sticky-stub-s-2');
+
+    // Spatial navigate right moves focus to promoted stub
+    fireEvent.keyDown(card, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(stub);
+
+    // Alt+ArrowRight reorders s-1 forward and invokes onMoveSticky
+    fireEvent.keyDown(card, { key: 'ArrowRight', altKey: true });
+    expect(onMove).toHaveBeenCalledWith('s-1', 'right');
+    expect((await screen.findByTestId('stickies-announcement')).textContent).toContain(
+      'Moved sticky note right',
+    );
+
+    // Alt+ArrowLeft reorders s-1 back
+    fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true });
+    expect(onMove).toHaveBeenCalledWith('s-1', 'left');
+
+    // Boundary move left at index 0 does not invoke onMoveSticky again
+    fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true });
+    expect(onMove).toHaveBeenCalledTimes(2);
+
+    // Spatial navigate left from stub (now index 1) focuses card
+    fireEvent.keyDown(card, { key: 'ArrowUp' });
+    fireEvent.keyDown(card, { key: 'ArrowDown' });
+
+    // Changing color announces the new color and delegates to onUpdateSticky
+    const mintBtn = screen.getByRole('radio', { name: /mint/i });
+    act(() => {
+      fireEvent.click(mintBtn);
+    });
+    expect(onUpdate).toHaveBeenCalledWith('s-1', { color_token: 'mint' }, undefined);
+    expect((await screen.findByTestId('stickies-announcement')).textContent).toContain(
+      'Sticky note color changed to mint.',
+    );
   });
 });

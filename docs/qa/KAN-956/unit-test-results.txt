@@ -1,0 +1,69 @@
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan956-a509b047/kanban/web
+      Coverage enabled with v8
+
+stderr | src/features/stickies/StickiesGrid.test.tsx > StickiesGrid > renders stickies grid with cards and promoted stubs
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/your-work/YourWorkView.test.tsx (20 tests) 1018ms
+stderr | src/features/stickies/StickiesGrid.test.tsx > StickiesGrid > + New Sticky header button triggers onCreateSticky
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/stickies/StickiesGrid.test.tsx > StickiesGrid > announces promotion and unarchive copy events in accessible live region
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/stickies/StickiesGrid.test.tsx > StickiesGrid > announces promotion and unarchive copy events in accessible live region
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/stickies/StickiesGrid.test.tsx > StickiesGrid > announces promotion and unarchive copy events in accessible live region
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/stickies/StickiesGrid.test.tsx > StickiesGrid > announces promotion and unarchive copy events in accessible live region
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/stickies/StickiesGrid.test.tsx > StickiesGrid > announces promotion and unarchive copy events in accessible live region
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/stickies/StickiesGrid.test.tsx > StickiesGrid > prevents vertical card stretching via align-items: start while preserving DOM tab order
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/stickies/StickiesGrid.test.tsx > StickiesGrid > supports keyboard reorder, spatial navigation, and color update announcements
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/stickies/StickiesGrid.test.tsx > StickiesGrid > supports keyboard reorder, spatial navigation, and color update announcements
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/stickies/StickiesGrid.test.tsx (9 tests) 970ms
+ ✓ src/features/about/__tests__/AboutPage.test.tsx (20 tests) 5240ms
+   ✓ AboutPage (20)
+     ✓ switches between Apache-2.0 License and Third-Party NOTICE and copies to clipboard 2142ms
+     ✓ renders Agent Instructions (/llms.txt) card and copies onboarding prompt 2062ms
+
+ Test Files  3 passed (3)
+      Tests  49 passed (49)
+   Start at  12:26:01
+   Duration  7.20s (tests 57%, environment 26%, import 12%, transform 4%, worker 2%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   99.57 |       95 |     100 |     100 |                   
+ about             |     100 |    95.65 |     100 |     100 |                   
+  AboutPage.tsx    |     100 |    95.65 |     100 |     100 | 85-98,438         
+ stickies          |     100 |       92 |     100 |     100 |                   
+  StickiesGrid.tsx |     100 |       92 |     100 |     100 | 78-85,107-125     
+ your-work         |    99.2 |    95.76 |     100 |     100 |                   
+  YourWorkView.tsx |    99.2 |    95.76 |     100 |     100 | 63-67,115,157,340 
+-------------------|---------|----------|---------|---------|-------------------
+EXIT=0

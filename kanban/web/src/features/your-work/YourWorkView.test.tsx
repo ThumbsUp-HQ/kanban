@@ -137,6 +137,12 @@ describe('YourWorkView', () => {
 
     expect(screen.getByTestId('your-work-view')).toBeDefined();
     expect(screen.getByText('Your work')).toBeDefined();
+    expect(
+      screen.getByText(
+        'Real-time work items assigned to you, created by you, or followed across your workspace.',
+      ),
+    ).toBeDefined();
+    expect(screen.queryByText(/RLS-filtered/i)).toBeNull();
 
     // Verify tabs
     expect(await screen.findByTestId('tab-assigned-to-me')).toBeDefined();
@@ -225,6 +231,18 @@ describe('YourWorkView', () => {
     // Also clicking card directly
     fireEvent.click(screen.getByTestId('your-work-item-KAN-101'));
     expect(peekListener).toHaveBeenCalledTimes(2);
+
+    // Keyboard activation on the card itself
+    fireEvent.keyDown(screen.getByTestId('your-work-item-KAN-101'), { key: 'Enter' });
+    expect(peekListener).toHaveBeenCalledTimes(3);
+
+    fireEvent.keyDown(screen.getByTestId('your-work-item-KAN-101'), { key: ' ' });
+    expect(peekListener).toHaveBeenCalledTimes(4);
+
+    // Ignored keys and bubbled events from child elements do not trigger peek
+    fireEvent.keyDown(screen.getByTestId('your-work-item-KAN-101'), { key: 'Escape' });
+    fireEvent.keyDown(screen.getByTestId('peek-link-KAN-101'), { key: 'Enter' });
+    expect(peekListener).toHaveBeenCalledTimes(4);
 
     window.removeEventListener('kb:open-issue-peek', peekListener);
   });

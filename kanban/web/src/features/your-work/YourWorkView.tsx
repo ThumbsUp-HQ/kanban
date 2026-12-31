@@ -231,7 +231,7 @@ export function YourWorkViewInner(): JSX.Element {
             />
           </div>
           <p className="your-work-subtitle">
-            Live RLS-filtered work items assigned to you, created by you, and subscribed across your workspace.
+            Real-time work items assigned to you, created by you, or followed across your workspace.
           </p>
         </div>
 
