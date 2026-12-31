@@ -75,6 +75,7 @@ export function WorkflowStudioPage({
           capabilities?: string[];
           is_project_admin?: boolean;
           default_gate_timeout_ms?: number | null;
+          default_max_rework_attempts?: number | null;
         };
       } catch {
         return null;
@@ -135,6 +136,46 @@ export function WorkflowStudioPage({
   const [isSavingTimeout, setIsSavingTimeout] = useState(false);
   const [timeoutSuccess, setTimeoutSuccess] = useState<string | null>(null);
   const [timeoutError, setTimeoutError] = useState<string | null>(null);
+
+  // Project default max rework attempts (veto breaker limit) state
+  const [overrideMaxRework, setOverrideMaxRework] = useState<number | undefined>(undefined);
+  const projectMaxRework =
+    overrideMaxRework ?? projectQuery.data?.default_max_rework_attempts ?? 3;
+  const [isSavingRework, setIsSavingRework] = useState(false);
+  const [reworkSuccess, setReworkSuccess] = useState<string | null>(null);
+  const [reworkError, setReworkError] = useState<string | null>(null);
+
+  const handleSaveProjectMaxRework = async (val: number) => {
+    if (Number.isNaN(val) || val < 0 || val > 20) {
+      setReworkError('Veto breaker limit must be between 0 (Disabled) and 20.');
+      return;
+    }
+    try {
+      setIsSavingRework(true);
+      setReworkError(null);
+      setReworkSuccess(null);
+      await apiFetch('PATCH', `/api/v1/projects/${encodeURIComponent(projectKey)}` as never, {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ default_max_rework_attempts: val }),
+      });
+      setOverrideMaxRework(val);
+      setReworkSuccess(
+        val === 0
+          ? 'Veto breaker disabled for this project (0).'
+          : `Veto breaker limit set to ${String(val)} consecutive rejections.`,
+      );
+      await queryClient.invalidateQueries({ queryKey: qk.project(projectKey) });
+      await queryClient.invalidateQueries({ queryKey: ['workflow-hooks', projectKey] });
+    } catch (err: unknown) {
+      if (err instanceof Error) {
+        setReworkError(err.message);
+      } else {
+        setReworkError('Failed to update veto breaker limit.');
+      }
+    } finally {
+      setIsSavingRework(false);
+    }
+  };
 
   // Sync default workflow hooks state
   const [isSyncingDefaults, setIsSyncingDefaults] = useState(false);
@@ -569,6 +610,111 @@ export function WorkflowStudioPage({
         {timeoutError && (
           <div className="workflow-project-timeout-error" role="alert" data-testid="project-timeout-error">
             {timeoutError}
+          </div>
+        )}
+      </section>
+
+      {/* Project Max Consecutive Gate Rejections (Veto Breaker Limit) Control */}
+      <section
+        className="workflow-project-timeout-panel"
+        data-testid="project-rework-breaker-panel"
+      >
+        <div className="workflow-project-timeout-row">
+          <div className="workflow-project-timeout-title-group">
+            <div className="kb-settings-title-row">
+              <h2 className="workflow-project-timeout-heading">
+                <span>🛑🤖 Max Consecutive Gate Rejections (Veto Breaker Limit)</span>
+                <span className="workflow-studio-title-badge" data-testid="project-rework-current-badge">
+                  {projectMaxRework === 0 ? 'Disabled (0)' : `${String(projectMaxRework)} attempts`}
+                </span>
+              </h2>
+              <FieldHelpHint
+                title="Max Consecutive Gate Rejections (Veto Breaker Limit)"
+                summary="Number of consecutive workflow gate rejections before locking a ticket for human intervention (0..20). Set to 0 to disable."
+                defaultValue="3"
+                validValues={['0 (Disabled) to 20 consecutive rejections']}
+                docHref="/docs/how-agent-leases-and-secret-scanning-work#per-issue-rework-loop-circuit-breaker"
+                tabbable={true}
+                testId="workflow-rework-limit-help"
+              />
+            </div>
+            <p className="workflow-project-timeout-description">
+              Locks a ticket after consecutive failed gate attempts until a human clears it. Set to 0 to disable.
+            </p>
+          </div>
+          <div className="workflow-project-timeout-controls">
+            <input
+              type="number"
+              min="0"
+              max="20"
+              step="1"
+              className="workflow-form-control workflow-timeout-input"
+              value={String(projectMaxRework)}
+              onChange={(e) => {
+                const v = e.target.value.trim();
+                const parsed = v === '' ? 0 : parseInt(v, 10);
+                if (!Number.isNaN(parsed)) {
+                  setOverrideMaxRework(parsed);
+                  if (parsed < 0 || parsed > 20) {
+                    setReworkError('Veto breaker limit must be between 0 (Disabled) and 20.');
+                  } else {
+                    setReworkError(null);
+                  }
+                }
+              }}
+              data-testid="project-max-rework-input"
+            />
+            <button
+              type="button"
+              className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+              onClick={() => { setOverrideMaxRework(0); setReworkError(null); }}
+              data-testid="project-rework-preset-0"
+            >
+              Disabled (0)
+            </button>
+            <button
+              type="button"
+              className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+              onClick={() => { setOverrideMaxRework(3); setReworkError(null); }}
+              data-testid="project-rework-preset-3"
+            >
+              3 (Default)
+            </button>
+            <button
+              type="button"
+              className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+              onClick={() => { setOverrideMaxRework(5); setReworkError(null); }}
+              data-testid="project-rework-preset-5"
+            >
+              5
+            </button>
+            <button
+              type="button"
+              className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+              onClick={() => { setOverrideMaxRework(10); setReworkError(null); }}
+              data-testid="project-rework-preset-10"
+            >
+              10
+            </button>
+            <button
+              type="button"
+              className="workflow-btn workflow-btn-primary workflow-btn-sm"
+              onClick={() => void handleSaveProjectMaxRework(projectMaxRework)}
+              disabled={isSavingRework}
+              data-testid="save-project-max-rework-btn"
+            >
+              {isSavingRework ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+        </div>
+        {reworkSuccess && (
+          <div className="workflow-project-timeout-success" role="status" data-testid="project-rework-success">
+            {reworkSuccess}
+          </div>
+        )}
+        {reworkError && (
+          <div className="workflow-project-timeout-error" role="alert" data-testid="project-rework-error">
+            {reworkError}
           </div>
         )}
       </section>

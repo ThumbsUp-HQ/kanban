@@ -8,3 +8,4 @@ export * from './useGateRealtimeSync';
 export * from './GateActivityRow';
 
 export { GateTranscriptModal } from './GateTranscriptModal';
+export { ClearVetoLockModal } from './ClearVetoLockModal';

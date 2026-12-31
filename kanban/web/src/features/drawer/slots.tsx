@@ -82,6 +82,8 @@ export interface IssueDetail {
   custom_fields?: Record<string, unknown> | null | undefined;
   rework_rejection_streak?: number | null | undefined;
   rework_tripped_at?: string | null | undefined;
+  rework_max_attempts?: number | null | undefined;
+  rework_remaining_attempts?: number | null | undefined;
   workpad?: {
     id?: string;
     principal_id?: string;

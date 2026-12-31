@@ -47,6 +47,8 @@ export interface WorkflowHook {
   cli_args?: string[] | undefined;
   timeout_ms?: number | null | undefined;
   effective_timeout_ms?: number | undefined;
+  max_rework_attempts?: number | null | undefined;
+  effective_max_rework_attempts?: number | undefined;
   repo_binding_slug?: string | null | undefined;
   repo_access_mode?: string | null | undefined;
   mcp_access_summary?: string | undefined;
@@ -74,6 +76,7 @@ export interface CreateWorkflowHookPayload {
   agent?: string | undefined;
   allowed_mutable_fields?: string[] | undefined;
   timeout_ms?: number | null | undefined;
+  max_rework_attempts?: number | null | undefined;
   description?: string | undefined;
 }
 
@@ -84,6 +87,7 @@ export interface UpdateWorkflowHookPayload {
   wasm_module_sha256?: string | undefined;
   agent?: string | undefined;
   timeout_ms?: number | null | undefined;
+  max_rework_attempts?: number | null | undefined;
 }
 
 export interface ReorderHooksPayload {

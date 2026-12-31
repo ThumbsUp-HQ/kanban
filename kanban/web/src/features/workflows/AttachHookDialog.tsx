@@ -70,6 +70,9 @@ function AttachHookDialogInner({
     editingHook?.allowed_mutable_fields ?? [],
   );
   const [timeoutMs, setTimeoutMs] = useState<number | null>(editingHook?.timeout_ms ?? null);
+  const [maxReworkAttempts, setMaxReworkAttempts] = useState<number | null>(
+    editingHook?.max_rework_attempts ?? null,
+  );
 
   const validSelectedSlug = agentDefinitions.some((a) => a.slug === selectedAgentSlug)
     ? selectedAgentSlug
@@ -143,8 +146,16 @@ function AttachHookDialogInner({
         setError('Hook timeout override must be between 1,000 and 3,600,000 ms (up to 60 minutes).');
         return;
       }
+      if (
+        maxReworkAttempts !== null &&
+        (Number.isNaN(maxReworkAttempts) || maxReworkAttempts < 0 || maxReworkAttempts > 20)
+      ) {
+        setError('Max rework attempts override must be between 0 (Disabled) and 20.');
+        return;
+      }
       payload.agent = effectiveAgentSlug;
       payload.timeout_ms = timeoutMs;
+      payload.max_rework_attempts = maxReworkAttempts;
     }
 
     try {
@@ -471,7 +482,8 @@ function AttachHookDialogInner({
                 (failurePolicy === 'fail_closed' ? 1 : 0) +
                 ((hookKind === 'sync_validator' || hookKind === 'sync_mutator') && selectedWasmSha ? 1 : 0) +
                 (allowedMutableFields.length > 0 ? 1 : 0) +
-                (hookKind === 'agent_interceptor' && timeoutMs !== null ? 1 : 0)
+                (hookKind === 'agent_interceptor' && timeoutMs !== null ? 1 : 0) +
+                (hookKind === 'agent_interceptor' && maxReworkAttempts !== null ? 1 : 0)
               }
               defaultOpen={false}
             >
@@ -651,6 +663,99 @@ function AttachHookDialogInner({
                   <span className="workflow-form-hint">
                     Override transition gate execution deadline up to 60 minutes (3,600,000 ms).
                   </span>
+                </div>
+              )}
+
+              {/* Per-Hook Max Consecutive Gate Rejections Override (0..20) for agent_interceptor */}
+              {hookKind === 'agent_interceptor' && (
+                <div className="workflow-form-group" data-testid="hook-max-rework-override-group">
+                  <div className="workflow-form-label-row">
+                    <label htmlFor="hook-max-rework-override-input" className="workflow-form-label">
+                      Max Consecutive Gate Rejections (Veto Breaker Limit)
+                    </label>
+                    <FieldHelpHint
+                      title="Max Consecutive Gate Rejections"
+                      summary="Optional per-hook override for consecutive veto rejections before locking the ticket (0..20). Set to 0 to disable or leave blank to inherit project default."
+                      defaultValue="Inherit (Project Default)"
+                      validValues={['0 (Disabled) to 20 consecutive rejections']}
+                      example="3"
+                      docHref="/docs/how-agent-leases-and-secret-scanning-work#per-issue-rework-loop-circuit-breaker"
+                      testId="hook-max-rework-help"
+                    />
+                  </div>
+                  <div className="workflow-timeout-input-row">
+                    <input
+                      id="hook-max-rework-override-input"
+                      type="number"
+                      min="0"
+                      max="20"
+                      step="1"
+                      className="workflow-form-control workflow-timeout-input-control"
+                      placeholder="Inherit project default"
+                      value={maxReworkAttempts ?? ''}
+                      onChange={(e) => {
+                        const val = e.target.value.trim();
+                        if (val === '') {
+                          setMaxReworkAttempts(null);
+                          setError(null);
+                        } else {
+                          const parsed = parseInt(val, 10);
+                          setMaxReworkAttempts(Number.isNaN(parsed) ? null : parsed);
+                          if (!Number.isNaN(parsed) && (parsed < 0 || parsed > 20)) {
+                            setError('Max rework attempts override must be between 0 (Disabled) and 20.');
+                          } else {
+                            setError(null);
+                          }
+                        }
+                      }}
+                      data-testid="hook-max-rework-input"
+                    />
+                    <button
+                      type="button"
+                      className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+                      onClick={() => {
+                        setMaxReworkAttempts(null);
+                        setError(null);
+                      }}
+                      data-testid="hook-max-rework-preset-inherit"
+                    >
+                      Inherit
+                    </button>
+                  </div>
+                  <div className="workflow-timeout-presets-row">
+                    <button
+                      type="button"
+                      className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+                      onClick={() => { setMaxReworkAttempts(0); setError(null); }}
+                      data-testid="hook-max-rework-preset-0"
+                    >
+                      Disabled (0)
+                    </button>
+                    <button
+                      type="button"
+                      className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+                      onClick={() => { setMaxReworkAttempts(3); setError(null); }}
+                      data-testid="hook-max-rework-preset-3"
+                    >
+                      3
+                    </button>
+                    <button
+                      type="button"
+                      className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+                      onClick={() => { setMaxReworkAttempts(5); setError(null); }}
+                      data-testid="hook-max-rework-preset-5"
+                    >
+                      5
+                    </button>
+                    <button
+                      type="button"
+                      className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+                      onClick={() => { setMaxReworkAttempts(10); setError(null); }}
+                      data-testid="hook-max-rework-preset-10"
+                    >
+                      10
+                    </button>
+                  </div>
                 </div>
               )}
 

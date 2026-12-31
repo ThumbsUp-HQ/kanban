@@ -3,6 +3,7 @@ import { EmojiHint } from '../../components/emoji/EmojiHint';
 import type { EmojiKey } from '../../components/emoji/emojiRegistry';
 import { StateBadge } from '../../components/state/StateBadge';
 import { AccessPill } from './AccessPill';
+import { GateStatusPill } from '../gates/GateStatusPill';
 import { hasIssuePermission } from './permissions';
 import { useIssueSurfaceSlots, type IssueDetail } from './slots';
 import { copyToClipboard } from '../../utils/clipboard';
@@ -277,6 +278,28 @@ export function IssueHeader({
           object_id: issue.object_id ?? issue.id,
         }}
       />
+
+      {issue.rework_tripped_at && (
+        <GateStatusPill
+          status="tripped"
+          issueKey={issue.key}
+          reworkRejectionStreak={issue.rework_rejection_streak}
+          reworkMaxAttempts={issue.rework_max_attempts}
+          testId={`drawer-gate-tripped-${issue.key}`}
+        />
+      )}
+      {!issue.rework_tripped_at &&
+        issue.latest_gate_verdict?.decision === 'reject' &&
+        typeof issue.rework_remaining_attempts === 'number' &&
+        issue.rework_remaining_attempts >= 1 && (
+          <GateStatusPill
+            status="rejected"
+            latestVerdict={issue.latest_gate_verdict}
+            issueKey={issue.key}
+            reworkRemainingAttempts={issue.rework_remaining_attempts}
+            testId={`drawer-gate-vetoed-${issue.key}`}
+          />
+        )}
 
       <div className="issue-header__slots">
         <StudioDocLink

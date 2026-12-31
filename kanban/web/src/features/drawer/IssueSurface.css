@@ -1292,6 +1292,103 @@
   }
 }
 
+/* KAN-984: Rework circuit breaker tripped & warning banners */
+.surface__rework-tripped-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  margin: var(--space-3, 12px) 0;
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--callout-danger-border, #fecdd3);
+  background: var(--danger-bg, #fff1f2);
+  color: var(--danger-fg, #881337);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+[data-theme='dark'] .surface__rework-tripped-banner {
+  background: rgba(190, 18, 60, 0.2);
+  border-color: rgba(251, 113, 133, 0.5);
+  color: #ffe4e6;
+}
+
+.rework-tripped-banner__message {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  flex: 1;
+  min-width: 220px;
+}
+
+.rework-tripped-banner__icon {
+  font-size: 1rem;
+  flex-shrink: 0;
+}
+
+.rework-tripped-banner__error {
+  width: 100%;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--danger-fg, #9f1239);
+}
+
+.rework-tripped-banner__reset-btn {
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid #9f1239;
+  background: #be123c;
+  color: #ffffff;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rework-tripped-banner__reset-btn:hover {
+  filter: brightness(0.92);
+}
+
+[data-theme='dark'] .rework-tripped-banner__reset-btn {
+  border-color: #fb7185;
+  background: #be123c;
+  color: #ffffff;
+}
+
+.surface__rework-warning-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  margin: var(--space-3, 12px) 0;
+  padding: var(--space-2, 8px) var(--space-4, 16px);
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--callout-warning-border, #fde68a);
+  background: var(--warn-bg, #fef3c7);
+  color: var(--warn-fg, #78350f);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+[data-theme='dark'] .surface__rework-warning-banner {
+  background: rgba(217, 119, 6, 0.22);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fef3c7;
+}
+
+.rework-warning-banner__icon {
+  font-size: 1rem;
+  flex-shrink: 0;
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .rework-tripped-banner__reset-btn {
+    min-height: var(--tap-min, 44px);
+    min-width: var(--tap-min, 44px);
+  }
+}
+
 
 
 

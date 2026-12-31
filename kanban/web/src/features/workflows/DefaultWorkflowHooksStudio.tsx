@@ -131,7 +131,7 @@ export function DefaultWorkflowHooksStudio({
     setFormSortRank(template.sort_rank);
     setFormTimeoutMs(template.timeout_ms ?? '');
     setFormFailurePolicy(template.failure_policy === 'fail_open_warn' ? 'fail_open_warn' : 'fail_closed');
-    setFormMaxRework(Math.max(1, Math.min(20, template.max_rework_attempts || 1)));
+    setFormMaxRework(Math.max(0, Math.min(20, template.max_rework_attempts)));
     setErrorMessage(null);
     setDialogOpen(true);
   };
@@ -876,7 +876,7 @@ export function DefaultWorkflowHooksStudio({
                       id="template-rework-input"
                       data-testid="template-rework-input"
                       type="number"
-                      min={1}
+                      min={0}
                       max={20}
                       className="workflow-form-control default-hook-form-control"
                       value={formMaxRework}
