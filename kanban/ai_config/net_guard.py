@@ -10,11 +10,17 @@ import re
 import urllib.parse
 from typing import TYPE_CHECKING, Any
 
+from kanban.security.ssrf import (
+    HARD_DENIED_METADATA_NETWORKS,
+    is_hard_denied_metadata_ip,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
     from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
 
 __all__ = [
+    "HARD_DENIED_METADATA_NETWORKS",
     "HARD_DENIED_NETWORKS",
     "IPV6_ULA_NETWORKS",
     "LOCAL_AND_PRIVATE_CIDRS",
@@ -27,6 +33,7 @@ __all__ = [
     "SSRFBlockedError",
     "enforce_local_private_egress",
     "is_hard_denied",
+    "is_hard_denied_metadata_ip",
     "is_local_base_url",
     "is_local_or_private_ip",
     "is_private_lan_hostname",
@@ -40,10 +47,9 @@ _NAT64_LOCAL_PREFIX: IPv6Network = ipaddress.IPv6Network("64:ff9b:1::/48")
 
 # Hard-denied network ranges protecting cloud metadata, link-local, reserved, and multicast
 HARD_DENIED_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
-    ipaddress.ip_network("169.254.0.0/16"),
+    *HARD_DENIED_METADATA_NETWORKS,
     ipaddress.ip_network("fe80::/10"),
     ipaddress.ip_network("100.64.0.0/10"),
-    ipaddress.ip_network("fd00:ec2::254/128"),
     ipaddress.ip_network("0.0.0.0/8"),
     ipaddress.ip_network("::/128"),
     ipaddress.ip_network("198.18.0.0/15"),
@@ -124,12 +130,22 @@ def _unwrap_nat64_ip(ip: IPv4Address | IPv6Address) -> IPv4Address | None:
 
 def is_hard_denied(ip: IPv4Address | IPv6Address) -> bool:
     """Check if an IP address belongs to any unconditionally denied metadata/link-local network."""
-    if any(ip in network for network in HARD_DENIED_NETWORKS):
+    if is_hard_denied_metadata_ip(ip) or any(ip in network for network in HARD_DENIED_NETWORKS):
         return True
 
     if isinstance(ip, ipaddress.IPv6Address):
         if ip.ipv4_mapped is not None and any(
             ip.ipv4_mapped in network for network in HARD_DENIED_NETWORKS
+        ):
+            return True
+        if ip.sixtofour is not None and any(
+            ip.sixtofour in network for network in (*HARD_DENIED_NETWORKS, *PRIVATE_LAN_NETWORKS)
+        ):
+            return True
+        if ip.teredo is not None and any(
+            addr in network
+            for addr in ip.teredo
+            for network in (*HARD_DENIED_NETWORKS, *PRIVATE_LAN_NETWORKS)
         ):
             return True
         nat64_v4 = _unwrap_nat64_ip(ip)
@@ -227,7 +243,7 @@ def is_local_base_url(url: str | None) -> bool:
         parsed = urllib.parse.urlsplit(trimmed)
     except ValueError:
         return False
-    host = (parsed.hostname or "").strip("[]").lower()
+    host = (parsed.hostname or "").strip("[]").lower().rstrip(".")
     if (
         parsed.scheme.lower() not in ("http", "https")
         or parsed.username is not None
@@ -278,8 +294,9 @@ def _check_literal_ip(
     host: str,
     allowed_cidrs: Sequence[IPv4Network | IPv6Network] | None,
 ) -> IPv4Address | IPv6Address | None:
+    cleaned = host.strip("[]").rstrip(".")
     try:
-        literal_ip = ipaddress.ip_address(host)
+        literal_ip = ipaddress.ip_address(cleaned)
     except ValueError:
         return None
 
@@ -385,7 +402,7 @@ async def enforce_local_private_egress(
         msg = "Air-gap egress denied: base_url must not contain userinfo"
         raise EgressDeniedError(msg, code="AIR_GAP_EGRESS_DENIED")
 
-    host = (parsed.hostname or "").strip("[]").lower()
+    host = (parsed.hostname or "").strip("[]").lower().rstrip(".")
     if not host:
         msg = "Air-gap egress denied: provider base_url lacks hostname"
         raise EgressDeniedError(msg, code="AIR_GAP_EGRESS_DENIED")

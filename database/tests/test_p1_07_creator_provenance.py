@@ -552,7 +552,11 @@ async def test_05_negative_context_and_workspace_mismatch(db_session: AsyncSessi
                 text("UPDATE issues SET created_by_id = :u2 WHERE id = :i"),
                 {"u2": admin, "i": i_id},
             )
-    assert "CREATOR_OVERRIDE_ACTOR_NOT_USER" in str(exc_not_user.value)
+    # p6_71 suppresses app_principal_has_role for AGENT principals (CREATOR_OVERRIDE_FORBIDDEN)
+    # prior to CREATOR_OVERRIDE_ACTOR_NOT_USER.
+    assert "CREATOR_OVERRIDE_FORBIDDEN" in str(
+        exc_not_user.value
+    ) or "CREATOR_OVERRIDE_ACTOR_NOT_USER" in str(exc_not_user.value)
 
     # 5c: Target user from another workspace
     await bind_ctx(db_session, admin, ws1)

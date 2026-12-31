@@ -121,8 +121,15 @@ def test_json_limits_icon_upload_paths_and_anchored_regex() -> None:
     assert is_icon_upload_path("/api/v1/workspaces/a/b/icon") is False
     assert is_icon_upload_path("/api/v1/issues") is False
 
-    assert max_body_bytes_for_path("/api/v1/workspaces/default/icon") == ICON_MAX_BODY_BYTES
-    assert max_body_bytes_for_path("/api/v1/projects/KAN/icon") == ICON_MAX_BODY_BYTES
+    assert (
+        max_body_bytes_for_path("/api/v1/workspaces/default/icon", media_type="multipart/form-data")
+        == ICON_MAX_BODY_BYTES
+    )
+    assert (
+        max_body_bytes_for_path("/api/v1/projects/KAN/icon", media_type="multipart/form-data")
+        == ICON_MAX_BODY_BYTES
+    )
+    assert max_body_bytes_for_path("/api/v1/workspaces/default/icon") == DEFAULT_MAX_BODY_BYTES
     assert max_body_bytes_for_path("/api/v1/issues") == DEFAULT_MAX_BODY_BYTES
 
     async def echo_raw(request: Request) -> JSONResponse:
@@ -142,7 +149,7 @@ def test_json_limits_icon_upload_paths_and_anchored_regex() -> None:
     res_ok = client.put(
         "/api/v1/workspaces/general/icon",
         content=allowed_payload,
-        headers={"Content-Type": "application/octet-stream"},
+        headers={"Content-Type": "multipart/form-data; boundary=testboundary"},
     )
     assert res_ok.status_code == 200
     assert res_ok.json()["bytes"] == len(allowed_payload)
@@ -150,7 +157,7 @@ def test_json_limits_icon_upload_paths_and_anchored_regex() -> None:
     res_413 = client.put(
         "/api/v1/projects/KAN/icon",
         content=b"X" * (ICON_MAX_BODY_BYTES + 1),
-        headers={"Content-Type": "application/octet-stream"},
+        headers={"Content-Type": "multipart/form-data; boundary=testboundary"},
     )
     assert res_413.status_code == 413
     assert res_413.json()["code"] == "PAYLOAD_TOO_LARGE"

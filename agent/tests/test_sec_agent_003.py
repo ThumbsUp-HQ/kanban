@@ -522,7 +522,7 @@ async def test_sec_agent_003_scoped_credentials_ephemeral_and_obo_enforced(
             p_view_only,
             sf,
         )
-    assert exc_edit.value.status == 404
+    assert exc_edit.value.status == 403
 
     # 3. capability_mask=0 and workspace_allowlist mismatch reject both access and retrieval
     p_zero_mask = PrincipalContext(
@@ -664,8 +664,18 @@ async def test_sec_agent_003_fail_closed_when_session_factory_none() -> None:
     assert exc_info.value.status == 503
     assert exc_info.value.code == "SERVICE_UNAVAILABLE"
 
+    class _AllowAllRateLimiter:
+        async def hit(self, _policy: object, _key: bytes) -> object:
+            from kanban.security.ratelimit.base import RateLimitDecision  # noqa: PLC0415
+
+            return RateLimitDecision(allowed=True, remaining=99, retry_after_seconds=0)
+
+        async def reset(self, _policy: object, _key: bytes) -> None:
+            return None
+
     app = create_agent_app()
     app.state.session_factory = None
+    app.state.rate_limiter = _AllowAllRateLimiter()
     app.state.principal_resolver = _StaticPrincipalResolver(principal)
     csrf = _make_csrf_token()
 

@@ -117,7 +117,7 @@ async def test_case_1_positive_mint_and_token_format(db_session: AsyncSession) -
     assert intro.active is True
     assert intro.token_kind == "ephemeral"
     assert intro.surface == "agent"
-    assert intro.scopes == ["agent:read", "docs:read"]
+    assert intro.scopes == ["agent:read"]
     assert intro.principal_id == adam_id
     assert intro.agent_principal_id == agent_id
     assert intro.workspace_id == ws_id

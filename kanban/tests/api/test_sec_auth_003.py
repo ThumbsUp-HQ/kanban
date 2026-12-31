@@ -35,6 +35,7 @@ import hashlib
 import re
 import secrets
 import urllib.parse
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -267,7 +268,12 @@ async def test_sec_auth_003_authorized_happy_path_non_regression(  # noqa: PLR09
     assert r_dev.status_code == 200
     r_act = await client.post(
         "/api/v1/oauth/device/activate",
-        json={"user_code": r_dev.json()["user_code"], "approved": True, "scopes": ["admin:read"]},
+        json={
+            "user_code": r_dev.json()["user_code"],
+            "approved": True,
+            "scopes": ["admin:read"],
+            "scope_tier_opt_in": "workspace",
+        },
     )
     assert r_act.status_code == 200
     assert r_act.json()["status"] == "approved"
@@ -509,6 +515,9 @@ async def test_sec_auth_003_exploit_and_bypass_closure(  # noqa: PLR0915
             code_challenge=challenge,
             state="na-dec",
             surface="admin",
+            resource="http://test/mcp/admin",
+            code_challenge_method="S256",
+            requested_scopes=["admin:read"],
         )
         r_na_dec = await client.post(
             "/oauth/authorize/decision",
@@ -578,6 +587,9 @@ async def test_sec_auth_003_exploit_and_bypass_closure(  # noqa: PLR0915
         code_challenge=challenge,
         state="stale-dec",
         surface="admin",
+        resource="http://test/mcp/admin",
+        code_challenge_method="S256",
+        requested_scopes=["admin:read"],
     )
     r_st_dec = await client.post(
         "/oauth/authorize/decision",
@@ -691,6 +703,15 @@ async def test_sec_auth_003_exploit_and_bypass_closure(  # noqa: PLR0915
     assert (
         await client.get("/api/v1/mcp-keys?view=governance", headers=bearer_hdr)
     ).status_code == 403
+    # p6_71 RLS hides non-owned keys from admin:read before the governance check (404 anti-enum).
+    assert (
+        await client.delete(f"/api/v1/mcp-keys/{target_key_id}", headers=bearer_hdr)
+    ).status_code in (403, 404)
+
+    # With admin:write + is_mcp_credential=True, governance revocation MUST still return 403.
+    api_env.resolver.principal = replace(
+        api_env.resolver.principal, token_scopes=("admin:read", "admin:write")
+    )
     assert (
         await client.delete(f"/api/v1/mcp-keys/{target_key_id}", headers=bearer_hdr)
     ).status_code == 403
@@ -702,6 +723,13 @@ async def test_sec_auth_003_exploit_and_bypass_closure(  # noqa: PLR0915
         )
     ).scalar_one()
     assert dev_row.status == "pending"
+    target_revoked = (
+        await api_env.seed.execute(
+            text("SELECT revoked_at FROM mcp_api_keys WHERE id = :id"),
+            {"id": target_key_id},
+        )
+    ).scalar_one()
+    assert target_revoked is None
 
 
 @pytest.mark.asyncio

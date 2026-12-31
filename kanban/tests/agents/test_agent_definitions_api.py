@@ -1504,7 +1504,7 @@ async def test_kan557_dependency_override_modes_and_error_paths(
     override_rls_ctx = rls_ctx_mod.RLSContext(
         principal_id=ws_admin.id,
         workspace_id=api_env.workspace_id,
-        token_scopes=("admin",),
+        token_scopes=("admin:write",),
         aal_level=2,
     )
     await _verify_agen_and_acm_overrides(api_env, asgi_app, original_sf, override_rls_ctx, agent_id)
@@ -1851,7 +1851,7 @@ async def test_kan557_harness_and_sandbox_guards(
             raise SandboxUnavailableError
 
     admin_rls_ctx = rls_ctx_mod.RLSContext(
-        principal_id=ws_admin.id, workspace_id=wid, token_scopes=("admin",), aal_level=2
+        principal_id=ws_admin.id, workspace_id=wid, token_scopes=("admin:write",), aal_level=2
     )
 
     @contextlib.asynccontextmanager
@@ -1979,7 +1979,7 @@ async def test_kan557_service_helpers_and_kek_branches(
         return ["10.0.0.5"]
 
     admin_rls_ctx = rls_ctx_mod.RLSContext(
-        principal_id=ws_admin.id, workspace_id=wid, token_scopes=("admin",), aal_level=2
+        principal_id=ws_admin.id, workspace_id=wid, token_scopes=("admin:write",), aal_level=2
     )
 
     @contextlib.asynccontextmanager

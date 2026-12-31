@@ -258,12 +258,13 @@ async def test_case_1_positive_active_gate_consumes_and_hookless_untouched(
         token=token,
         surface="docs",
         consume_call=True,
-        tool_name="search",
+        tool_name="read_doc",
     )
     assert call2.active is True
     assert call2.calls_used == 2
     assert call2.allowed_tools is not None
-    assert "search" in call2.allowed_tools
+    assert "read_doc" in call2.allowed_tools
+    assert "search" not in call2.allowed_tools
 
 
 # ---------------------------------------------------------------------------
@@ -728,7 +729,7 @@ async def test_case_3_multi_hook_sequential_parity_and_surface_isolation(
         invoking_principal_id=admin.id,
         agent_principal_id=agent1_p.id,
         project_id=proj_id,
-        allowed_tools=["read_ticket", "search_knowledge"],
+        allowed_tools=["read_ticket", "read_doc"],
         max_calls=4,
     )
     await api_env.seed.commit()
@@ -743,13 +744,14 @@ async def test_case_3_multi_hook_sequential_parity_and_surface_isolation(
     assert s1_call.active is True
     assert s1_call.calls_used == 1
 
-    # Docs surface exposes 'search' alias while active, admin surface is always rejected
+    # Docs surface preserves 'read_doc' without expanding to 'search'; admin is always rejected
     s1_docs = await introspect_and_consume_ephemeral_token(
         api_env.seed, token=token_1, surface="docs", consume_call=False
     )
     assert s1_docs.active is True
     assert s1_docs.allowed_tools is not None
-    assert "search" in s1_docs.allowed_tools
+    assert "read_doc" in s1_docs.allowed_tools
+    assert "search" not in s1_docs.allowed_tools
 
     s1_admin = await introspect_and_consume_ephemeral_token(
         api_env.seed, token=token_1, surface="admin", consume_call=False

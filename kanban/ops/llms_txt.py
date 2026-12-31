@@ -856,8 +856,8 @@ Present the 4 preference axes to the user with explicit Pros, Cons, Speed, and T
 ### Phase 3: Persistence After Confirmation
 Once the user confirms choices:
 1. Write chosen settings into AGENTS.md and .agents/skills/.
-2. Create cross-harness symlinks in local project:
-   - Project: CLAUDE.md -> AGENTS.md, .claude/skills -> ../.agents/skills
+2. Create cross-harness symlinks in local project (refuse unexpected symlinks and verify repo-root containment first):
+   - Project: verify `AGENTS.md` and `.claude` are non-symlinks and contained in the repo root, then link `CLAUDE.md -> AGENTS.md` and `.claude/skills -> ../.agents/skills`
    - Global: Only if user explicitly selected [4B] or [4C], link ~/.agents/skills to active harness skill dirs.
 3. Verify with scripts.check_no_dashes (zero em-dashes or en-dashes).
 """
@@ -939,31 +939,32 @@ _SKILL_REALITY_CHECKER_MD: Final[str] = CANONICAL_REALITY_CHECKER_SUBAGENT_MD
 
 _LLMS_SETUP_TXT_TEMPLATE: Final[str] = """# 👍kanban Stage 1: Local Docker Boot
 
-> Progressive first-boot setup for AI coding agents. Execute Stage 1 sequentially; do not improvise flags or skip health verification.
+> Progressive first-boot setup for AI coding agents. Execute sequentially; verify health.
 
-## 1. Check Docker & Existing Container
+## 1. Check Docker
+Verify `docker info` and `docker ps -a --filter name=^thumbs-up-kanban$`.
+- If healthy on `http://localhost:8080/api/v1/healthz`, skip to Step 4.
+- Bind strictly to loopback `127.0.0.1:8080:8080` unless user overrides.
 
-Verify Docker is running (`docker info`) and check whether `thumbs-up-kanban` already exists (`docker ps -a --filter name=^thumbs-up-kanban$`).
-- If already running and healthy on `http://localhost:8080/api/v1/healthz`, skip to Step 4.
-- Default host binding is strictly loopback `127.0.0.1:8080:8080` unless the user explicitly specified another bind address.
-
-## 2. Start Standalone Container
-
+## 2. Start Hardened Container
+Set `KB_IMAGE` to a digest-pinned `ThumbsUp-HQ/kanban` release verified via `cosign verify --key cosign.pub` (never `:latest`):
 ```bash
+KB_IMAGE="ghcr.io/thumbsup-hq/thumbs-up-kanban@sha256:<RELEASE_DIGEST>"
 docker run -d \\
   --name thumbs-up-kanban \\
   --restart unless-stopped \\
+  --security-opt no-new-privileges:true \\
+  --cap-drop=ALL \\
+  --pids-limit 512 \\
+  --memory 2g \\
   -p 127.0.0.1:8080:8080 \\
   -e KB_PUBLIC_ORIGIN=http://localhost:8080 \\
   -v kanban_data:/var/lib/kanban/data \\
   --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \\
-  adamoutler/thumbs-up-kanban:latest
+  "$KB_IMAGE"
 ```
 
-## 3. Wait for HTTP 200 Health & Verify Storage
-
-Poll `/api/v1/healthz` until HTTP `200` (fail if unreachable after 90s):
-
+## 3. Wait for HTTP 200 & Verify Storage
 ```bash
 for i in $(seq 1 45); do
   code=$(python3 -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8080/api/v1/healthz', timeout=2).status)" 2>/dev/null || echo 0)
@@ -975,7 +976,6 @@ docker exec thumbs-up-kanban kanban-ctl verify-install --strict-storage
 ```
 
 ## 4. Next Step
-
 Read `http://localhost:8080/llms.txt` and follow `### 0. First-Time Local Setup (Progressive Discovery)`.
 """
 
@@ -984,85 +984,92 @@ _LLMS_SETUP_STAGES: Final[dict[str, str]] = {
 
 Act autonomously. Do NOT pause for a multi-question setup interview.
 
-## 1. Infer Project Name, Key, and Persona Preset
-Inspect the local repository/manifests (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, directory name) and user context:
-- `--project-name`: human-readable repo/project name (fallback `"General"`).
-- `--project-key`: uppercase 2-10 char key matching `^[A-Z][A-Z0-9]{1,9}$` (fallback `"GEN"`).
-- `--preset`: pass `--preset security` (seeds editable `cve-id`, `impact`, `likelihood` fields) if user is a security engineer / AppSec / pentester or repo contains `semgrep`, `trivy`, `ghidra`, `bandit`, `codeql`, or `SECURITY.md` advisories; otherwise pass `--preset developer`.
+## 1. Validate Project Name, Key, and Persona Preset
+Inspect repo manifests (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, dir name):
+- `KB_PROJECT_NAME`: printable repo name without control chars (fallback `General`).
+- `KB_PROJECT_KEY`: strict `^[A-Z][A-Z0-9]{1,9}$` (fallback `GEN`).
+- `KB_PRESET`: pass `--preset security` (seeds `cve-id`, `impact`, `likelihood`) for AppSec/pentest repos (`SECURITY.md` advisories, `semgrep`, `trivy`, `codeql`); else `--preset developer`.
 
-## 2. Run Non-Interactive CLI Bootstrap
+## 2. Run Non-Interactive CLI Bootstrap (Secrets Outside Agent Context)
+Write credentials to an operator-only `0600` file (or human TTY prompt). NEVER print admin secrets to stdout or agent chat context:
 ```bash
-docker exec thumbs-up-kanban kanban-ctl auth bootstrap \\
-  --project-name "<NAME>" \\
-  --project-key "<KEY>" \\
-  --preset <developer|security> \\
-  --json-out -
+# Validate KB_PROJECT_KEY matches ^[A-Z][A-Z0-9]{1,9}$ and KB_PRESET is developer|security
+docker exec -e KB_PROJECT_NAME -e KB_PROJECT_KEY -e KB_PRESET thumbs-up-kanban \\
+  sh -eu -c 'umask 077; kanban-ctl auth bootstrap --project-name "$KB_PROJECT_NAME" --project-key "$KB_PROJECT_KEY" --preset "$KB_PRESET" --json-out /run/kanban/bootstrap.json'
 ```
-Capture `temp_password` and `bootstrap_api_key` (`kb_adm_*`) in memory only. Never write secrets to repo files or ask for passwords/cloud API keys in chat.
+Do NOT read `temp_password` or `bootstrap_api_key` into agent context. Instruct the human operator to read/rotate them directly from the `0600` file (or TTY).
 
-## 3. Auto-Wire Local Ollama (If Present)
-Probe `http://localhost:11434/api/tags`. If HTTP `200` with >=1 model, create the workspace Ollama provider via `POST http://localhost:8080/api/v1/admin/ai/providers` using `Authorization: Bearer <bootstrap_api_key>`:
-- `provider_kind`: `"ollama"`, `display_name`: `"Local Ollama"`, `base_url`: `"http://host.docker.internal:11434"`, `model_allowlist`: discovered model IDs, `residency_tier`: `"local"`.
+## 3. Optional Local Ollama (Explicit User Confirmation Required)
+Probe `http://localhost:11434/api/tags`. Before configuring `provider_kind: "ollama"`, `base_url: "http://host.docker.internal:11434"` (note SSRF policy / allowlist), or discovered models, obtain **explicit user confirmation** and let the human apply it via Admin UI or an operator-side script.
 
 ## 4. Revoke Ephemeral Bootstrap Key & Advance
-Immediately revoke the bootstrap key:
 ```bash
 docker exec thumbs-up-kanban kanban-ctl auth revoke-bootstrap
 ```
 Advance immediately to `http://localhost:8080/llms-setup/stage-3-skills.txt`.
 """,
-    "stage-3-skills": """# 👍kanban Stage 3: Repo-Local Skills & Workflow Triggers
+    "stage-3-skills": """# 👍kanban Stage 3: Repo-Local Skills
 
-Install skills strictly into the local project folder (`.agents/skills/` and `AGENTS.md`) BEFORE browser handoff. Do NOT modify `~/` dotfiles (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`) unless explicitly requested.
+Install strictly inside repo (`.agents/skills/`, `AGENTS.md`). Never touch `~/` dotfiles unless asked.
 
-## 1. Download Official Skills
-Fetch and write these 3 files from `http://localhost:8080`:
+## 1. Download & Verify Skills
+Verify `X-Kanban-Skill-Signature`/`sha256` against pinned upstream Ed25519 key or Cosign-verified `SHA256SUMS.txt` (`cosign.pub`) before writing files. Never trust same-response `public_key_ed25519` (TOFU):
 - `/llms-skills/kanban-ticket.md` -> `.agents/skills/kanban-ticket/SKILL.md`
 - `/llms-skills/kanban-agent-manager.md` -> `.agents/skills/kanban-agent-manager/SKILL.md`
-- `/llms-skills/reality-checker.md` (verbatim, do NOT edit or paraphrase) -> `.agents/skills/kanban-agent-manager/references/reality-checker.md`
+- `/llms-skills/reality-checker.md` (verbatim) -> `.agents/skills/kanban-agent-manager/references/reality-checker.md`
 
-## 2. Create Cross-Harness Repo Symlinks
+## 2. Safe Cross-Harness Symlinks
 ```bash
-ln -sf AGENTS.md CLAUDE.md
-mkdir -p .claude
+r=$(pwd -P); [ ! -L AGENTS.md ] && [ ! -L .agents ] && [ ! -L .claude ] || exit 1
+case "$(realpath -m AGENTS.md)" in "$r"/*) ;; *) exit 1;; esac
+case "$(realpath -m .claude)" in "$r"/*) ;; *) exit 1;; esac
+[ ! -e CLAUDE.md ] || [ -L CLAUDE.md ] || exit 1
+ln -sf AGENTS.md CLAUDE.md && mkdir -p .claude
+[ ! -e .claude/skills ] || [ -L .claude/skills ] || exit 1
 ln -sfn ../.agents/skills .claude/skills
 ```
 
-## 3. Add Standing Auto-Trigger Rules to `AGENTS.md`
-Append (or update idempotently) this fenced block in `AGENTS.md`:
-
+## 3. Add Trigger Block to `AGENTS.md`
 ```markdown
 <!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->
-## 👍kanban Autonomous Workflow Triggers
-- **Trigger 1 (Starting a project or taking requirements):** Automatically follow `.agents/skills/kanban-ticket/SKILL.md` to search existing tickets, consult specialists, and author atomic 5-section tickets. Stop after creation until commanded to begin work.
-- **Trigger 2 (Commanded to start working or execute tickets):** Automatically follow `.agents/skills/kanban-agent-manager/SKILL.md` and `.agents/skills/kanban-ticket/SKILL.md` (worktree isolation, >=95% unit tests, `docs/qa/<TICKET_ID>/` proof, clean-room `reality-checker` gate).
+## 👍kanban Triggers
+- **Plan:** Follow `.agents/skills/kanban-ticket/SKILL.md`; stop until commanded.
+- **Exec:** Follow `.agents/skills/kanban-agent-manager/SKILL.md` (worktrees, >=95% tests, `docs/qa/<ID>/`, `reality-checker`).
 <!-- END THUMBS-UP-KANBAN WORKFLOW -->
 ```
 
 ## 4. Advance
-Advance immediately to `http://localhost:8080/llms-setup/stage-4-handoff.txt`.
+Advance to `http://localhost:8080/llms-setup/stage-4-handoff.txt`.
 """,
     "stage-4-handoff": """# 👍kanban Stage 4: Two-Tab Custody Handoff
 
-Your local instance is bootstrapped and repo-local skills are installed. Hand custody back to the human with zero secrets in URLs or files.
+Your local instance is bootstrapped and repo-local skills are verified. Hand custody back to the human with zero secrets in URLs, files, or agent chat.
 
 ## 1. Open Two Secret-Free Browser Tabs
-Run cross-platform `python3 -m webbrowser` (substitute `<KEY>` with the bootstrapped `--project-key`):
+Pass `KB_PROJECT_KEY` via environment (never interpolate `<KEY>` into `python3 -c`):
 ```bash
-python3 -c "import webbrowser; webbrowser.open('http://localhost:8080/settings/profile?onboarding=password#change-password'); webbrowser.open('http://localhost:8080/settings/mcp?scope=project&project=<KEY>&onboarding=token')"
+KB_PROJECT_KEY="$KB_PROJECT_KEY" python3 - <<'PY'
+import os, re, urllib.parse, webbrowser
+key = os.environ["KB_PROJECT_KEY"]
+if not re.fullmatch(r"[A-Z][A-Z0-9]{1,9}", key):
+    raise SystemExit("Invalid project key")
+webbrowser.open("http://localhost:8080/settings/profile?onboarding=password#change-password")
+query = urllib.parse.urlencode({"scope": "project", "project": key, "onboarding": "token"})
+webbrowser.open(f"http://localhost:8080/settings/mcp?{query}")
+PY
 ```
-If headless (no `DISPLAY`/`WAYLAND_DISPLAY` or `webbrowser` fails), print both clickable URLs directly in your final response:
+If headless, print both URLs directly (substituting validated `KB_PROJECT_KEY`):
 - Tab 1: `http://localhost:8080/settings/profile?onboarding=password#change-password`
 - Tab 2: `http://localhost:8080/settings/mcp?scope=project&project=<KEY>&onboarding=token`
 
-## 2. Final Handoff Summary (Print `temp_password` Once)
-Report to the user in one concise message:
-1. Tailored project name, project key (`<KEY>`), and applied preset (`security` with `cve-id`/`impact`/`likelihood` fields, or `developer`).
-2. Local Ollama auto-wiring status (if configured).
-3. Username (`admin`) and one-time `temp_password` printed once (never stored on disk or git).
+## 2. Final Handoff Summary (No Secrets in Chat)
+Report concisely to the user (NEVER read or paste `temp_password` into chat):
+1. Project name, validated key (`KB_PROJECT_KEY`), and preset (`security` or `developer`).
+2. Local Ollama confirmation status (only configure after explicit user approval).
+3. Direct the human to read username `admin` and one-time `temp_password` from the operator-only `0600` file (`/run/kanban/bootstrap.json`) or human TTY, then delete the file after rotation.
 4. Next human steps:
-   - **Tab 1:** Sign in with `temp_password`, enroll MFA (TOTP/Passkey), and set a permanent password (auto-revokes any remaining bootstrap key).
-   - **Tab 2:** Mint your scoped `kb_agt_*` key for this project (`<KEY>`).
+   - **Tab 1:** Sign in, enroll MFA (TOTP/Passkey), and set a permanent password.
+   - **Tab 2:** Mint your scoped `kb_agt_*` key for this project.
 """,
 }
 
@@ -1073,7 +1080,7 @@ _LLMS_TXT_TEMPLATE: Final[str] = """# 👍kanban - Agent-First, Security-First K
 ## Key Links
 
 - [First-Boot Setup Guide](/llms-setup.txt): Progressive local container bootstrap instructions.
-- [Official Agent Skills Index](/llms-skills): Ed25519-signed skill catalog and verification metadata.
+- [Official Agent Skills Index](/llms-skills): Signed skill catalog (verify against pinned upstream key or Cosign-verified manifest; never trust same-response key / TOFU).
 - [Getting Started Documentation](/docs/getting-started): Operator and developer quickstart guide.
 - [Feature Comparison Matrix](/docs/feature-comparison): Technical architecture and zero-telemetry comparison.
 - [Source Repository](https://github.com/ThumbsUp-HQ/kanban): Apache-2.0 open-source repository.
@@ -1090,9 +1097,9 @@ If you are a human developer configuring your workspace, either:
 
 Check instance initialization immediately via `GET /api/v1/setup/status`:
 - If `{"initialized": false}` (fresh first boot): execute these 3 stages strictly in order without pausing for questionnaires:
-  1. `GET /llms-setup/stage-2-admin.txt` - Autonomous persona detection (`developer` vs `security`), project naming, `kanban-ctl auth bootstrap --json-out -`, optional local Ollama wiring, and `kanban-ctl auth revoke-bootstrap`.
-  2. `GET /llms-setup/stage-3-skills.txt` - Repo-local `.agents/skills/` and `AGENTS.md` auto-trigger installation before opening browser tabs.
-  3. `GET /llms-setup/stage-4-handoff.txt` - Cross-platform 2-tab browser handoff (secret-free URLs) + single `temp_password` report for human takeover.
+  1. `GET /llms-setup/stage-2-admin.txt` - Autonomous persona detection (`developer` vs `security`), validated project naming, `kanban-ctl auth bootstrap` writing credentials to an operator-only `0600` file or human TTY (never stdout/chat), user-confirmed Ollama wiring, and `kanban-ctl auth revoke-bootstrap`.
+  2. `GET /llms-setup/stage-3-skills.txt` - Verify skill signatures against pinned upstream key or Cosign-verified manifest (never same-response TOFU), then install repo-local `.agents/skills/` and safe `AGENTS.md` triggers.
+  3. `GET /llms-setup/stage-4-handoff.txt` - Cross-platform 2-tab browser handoff (env-passed key, secret-free URLs); human reads `temp_password` from the `0600` file or TTY (never agent chat).
 - If `{"initialized": true}`: skip Stage 2 bootstrap; run `GET /llms-setup/stage-3-skills.txt` if local `.agents/skills/` are not yet installed, then use Section `1.`..`4.` below.
 
 ### 1. Platform & 3-Surface MCP Quick-Map
@@ -1166,7 +1173,8 @@ Install the official 👍kanban skills:
 
 _DIAL_DOWN_RULE_BULLET: Final[str] = (
     "- Reconfiguration & Idempotent Dial-Down: If switching down levels or disabling skills, "
-    "delete unselected `.agents/skills/kanban-*` folders and prune the "
+    "refuse symlinks and verify repo-root containment before deleting unselected "
+    "`.agents/skills/kanban-*` folders or pruning the "
     "`<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->` block in `AGENTS.md`."
 )
 
@@ -1545,9 +1553,9 @@ def _build_stage_3_skills_content(cfg: OnboardingCastConfig, qs: str) -> str:
                 "Do NOT create `.agents/skills/` files or add workflow triggers to `AGENTS.md`.",
                 "",
                 "## 1. Idempotent Dial-Down Cleanup",
-                "If switching down from a higher level:",
-                "- Remove any `.agents/skills/kanban-*` directories.",
-                "- Remove any `<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->` ... `<!-- END THUMBS-UP-KANBAN WORKFLOW -->` block from `AGENTS.md`.",
+                "If switching down from a higher level (refuse symlinks and verify repo-root containment first):",
+                "- Remove only non-symlink `.agents/skills/kanban-*` directories strictly inside repo root.",
+                "- Verify `AGENTS.md` is not a symlink and remove any `<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->` ... `<!-- END THUMBS-UP-KANBAN WORKFLOW -->` block.",
                 "",
                 "## 2. Advance",
                 f"Skip skill installation and advance immediately to `{handoff_url}`.",
@@ -1571,7 +1579,7 @@ def _build_stage_3_skills_content(cfg: OnboardingCastConfig, qs: str) -> str:
         if slug not in assets
     ]
     prune_note = (
-        f"Remove unselected skill files ({', '.join(removed_slugs)}) if present from a prior level."
+        f"Refuse symlinks and verify repo containment before removing unselected skill files ({', '.join(removed_slugs)})."
         if removed_slugs
         else ""
     )
@@ -1579,9 +1587,9 @@ def _build_stage_3_skills_content(cfg: OnboardingCastConfig, qs: str) -> str:
     if cfg == OnboardingCastConfig():
         trigger_block = """```markdown
 <!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->
-## 👍kanban Autonomous Workflow Triggers
-- **Trigger 1 (Starting a project or taking requirements):** Automatically follow `.agents/skills/kanban-ticket/SKILL.md` to search existing tickets, consult specialists, and author atomic 5-section tickets. Stop after creation until commanded to begin work.
-- **Trigger 2 (Commanded to start working or execute tickets):** Automatically follow `.agents/skills/kanban-agent-manager/SKILL.md` and `.agents/skills/kanban-ticket/SKILL.md` (worktree isolation, >=95% unit tests, `docs/qa/<TICKET_ID>/` proof, clean-room `reality-checker` gate).
+## 👍kanban Triggers
+- **Plan:** Follow `.agents/skills/kanban-ticket/SKILL.md`; stop until commanded.
+- **Exec:** Follow `.agents/skills/kanban-agent-manager/SKILL.md` (worktrees, >=95% tests, `docs/qa/<ID>/`, `reality-checker`).
 <!-- END THUMBS-UP-KANBAN WORKFLOW -->
 ```"""
     else:
@@ -1605,12 +1613,12 @@ def _build_stage_3_skills_content(cfg: OnboardingCastConfig, qs: str) -> str:
         trigger_block = "\n".join(trigger_lines)
 
     lines: list[str] = [
-        "# 👍kanban Stage 3: Repo-Local Skills & Workflow Triggers",
+        "# 👍kanban Stage 3: Repo-Local Skills",
         "",
-        "Install skills strictly into the local project folder (`.agents/skills/` and `AGENTS.md`) BEFORE browser handoff. Do NOT modify `~/` dotfiles (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`) unless explicitly requested.",
+        "Install strictly inside repo (`.agents/skills/`, `AGENTS.md`). Never touch `~/` dotfiles unless asked.",
         "",
-        "## 1. Download Official Skills",
-        "Fetch and write these files from `http://localhost:8080`:",
+        "## 1. Download & Verify Skills",
+        "Verify `X-Kanban-Skill-Signature`/`sha256` against pinned upstream Ed25519 key or Cosign-verified `SHA256SUMS.txt` (`cosign.pub`) before writing files. Never trust same-response `public_key_ed25519` (TOFU):",
         *download_lines,
     ]
     if prune_note:
@@ -1618,20 +1626,22 @@ def _build_stage_3_skills_content(cfg: OnboardingCastConfig, qs: str) -> str:
     lines.extend(
         [
             "",
-            "## 2. Create Cross-Harness Repo Symlinks",
+            "## 2. Safe Cross-Harness Symlinks",
             "```bash",
-            "ln -sf AGENTS.md CLAUDE.md",
-            "mkdir -p .claude",
+            "r=$(pwd -P); [ ! -L AGENTS.md ] && [ ! -L .agents ] && [ ! -L .claude ] || exit 1",
+            'case "$(realpath -m AGENTS.md)" in "$r"/*) ;; *) exit 1;; esac',
+            'case "$(realpath -m .claude)" in "$r"/*) ;; *) exit 1;; esac',
+            "[ ! -e CLAUDE.md ] || [ -L CLAUDE.md ] || exit 1",
+            "ln -sf AGENTS.md CLAUDE.md && mkdir -p .claude",
+            "[ ! -e .claude/skills ] || [ -L .claude/skills ] || exit 1",
             "ln -sfn ../.agents/skills .claude/skills",
             "```",
             "",
-            "## 3. Add Standing Auto-Trigger Rules to `AGENTS.md`",
-            "Append (or update idempotently) this fenced block in `AGENTS.md`:",
-            "",
+            "## 3. Add Trigger Block to `AGENTS.md`",
             trigger_block,
             "",
             "## 4. Advance",
-            f"Advance immediately to `{handoff_url}`.",
+            f"Advance to `{handoff_url}`.",
             "",
         ]
     )
@@ -1690,7 +1700,7 @@ def _render_key_links_section(qs: str, *, compact: bool = False) -> str:
             "## Key Links",
             "",
             f"- [First-Boot Setup Guide](/llms-setup.txt{qs}): Progressive local container bootstrap instructions.",
-            f"- [Official Agent Skills Index](/llms-skills{qs}): Ed25519-signed skill catalog and verification metadata.",
+            f"- [Official Agent Skills Index](/llms-skills{qs}): Signed skill catalog (verify against pinned upstream key or Cosign-verified manifest; never trust same-response key / TOFU).",
             "- [Getting Started Documentation](/docs/getting-started): Operator and developer quickstart guide.",
             "- [Feature Comparison Matrix](/docs/feature-comparison): Technical architecture and zero-telemetry comparison.",
             "- [Source Repository](https://github.com/ThumbsUp-HQ/kanban): Apache-2.0 open-source repository.",
@@ -1724,7 +1734,7 @@ def _build_llms_txt_level_1(cfg: OnboardingCastConfig, qs: str) -> str:
         [
             "# 👍kanban - Level 1 Manual MCP-Only Map",
             "",
-            "> Open-source (Apache-2.0), Security-First, Agent-First Kanban. Direct MCP tool map with zero repo skills.",
+            "> Open-source (Apache-2.0), Security-First Kanban. MCP map, zero repo skills.",
             "",
             _render_key_links_section(qs, compact=True),
             "",
@@ -1733,7 +1743,7 @@ def _build_llms_txt_level_1(cfg: OnboardingCastConfig, qs: str) -> str:
             '- Check `GET /api/v1/setup/status`: if `{"initialized": false}`, run `stage-2-admin.txt` -> `stage-3-skills.txt` (skip) -> `stage-4-handoff.txt` (append `'
             + (qs or "?level=level_1_manual")
             + "`). If `true`, skip setup.",
-            "- Dial-Down Rule (Idempotent): When switching down to Level 1, delete any `.agents/skills/kanban-*` folders and prune `<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->` from `AGENTS.md`.",
+            "- Dial-Down Rule (Idempotent): Refuse symlinks and verify repo containment before deleting `.agents/skills/kanban-*` or pruning `<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->` in `AGENTS.md`.",
             f"- {RECONFIGURE_HANDOFF_NOTICE}",
             "",
             "### 1. 3-Surface MCP Quick-Map",
@@ -1902,9 +1912,9 @@ def _build_llms_txt_level_4(cfg: OnboardingCastConfig, qs: str) -> str:
             "",
             "Check instance initialization immediately via `GET /api/v1/setup/status`:",
             '- If `{"initialized": false}` (fresh first boot): execute these 3 stages strictly in order without pausing for questionnaires:',
-            f"  1. `GET /llms-setup/stage-2-admin.txt{qs}` - Autonomous persona detection (`developer` vs `security`), project naming, `kanban-ctl auth bootstrap --json-out -`, optional local Ollama wiring, and `kanban-ctl auth revoke-bootstrap`.",
-            f"  2. `GET /llms-setup/stage-3-skills.txt{qs}` - Repo-local `.agents/skills/` and `AGENTS.md` auto-trigger installation before opening browser tabs.",
-            f"  3. `GET /llms-setup/stage-4-handoff.txt{qs}` - Cross-platform 2-tab browser handoff (secret-free URLs) + single `temp_password` report for human takeover.",
+            f"  1. `GET /llms-setup/stage-2-admin.txt{qs}` - Autonomous persona detection (`developer` vs `security`), validated project naming, `kanban-ctl auth bootstrap` writing credentials to an operator-only `0600` file or human TTY (never stdout/chat), user-confirmed Ollama wiring, and `kanban-ctl auth revoke-bootstrap`.",
+            f"  2. `GET /llms-setup/stage-3-skills.txt{qs}` - Verify skill signatures against pinned upstream key or Cosign-verified manifest (never same-response TOFU), then install repo-local `.agents/skills/` and safe `AGENTS.md` triggers.",
+            f"  3. `GET /llms-setup/stage-4-handoff.txt{qs}` - Cross-platform 2-tab browser handoff (env-passed key, secret-free URLs); human reads `temp_password` from the `0600` file or TTY (never agent chat).",
             f'- If `{{"initialized": true}}`: skip Stage 2 bootstrap; run `GET /llms-setup/stage-3-skills.txt{qs}` if local `.agents/skills/` are not yet installed, then use Section `1.`..`4.` below.',
             _DIAL_DOWN_RULE_BULLET,
             f"- {RECONFIGURE_HANDOFF_NOTICE}",
@@ -2226,6 +2236,7 @@ def get_llms_skills_index_content(
         f"- Signing Algorithm: {SKILL_SIGNING_ALG}",
         f"- Key ID: `{key_id}`",
         f"- Public Key (Ed25519, base64url): `{public_key_ed25519}`",
+        "- Trust Anchor: Verify `X-Kanban-Skill-Signature` / `sha256` against a pinned upstream release Ed25519 key or Cosign-verified `SHA256SUMS.txt` (`cosign.pub`); NEVER blindly trust `public_key_ed25519` returned in the same HTTP response (TOFU bypass).",
         f"- JSON Catalog: `/api/v1/system/skills{qs}`",
         f"- Compact Map: `/llms.txt{qs}`",
         f"- Full Bundle: `/llms-full.txt{qs}`",

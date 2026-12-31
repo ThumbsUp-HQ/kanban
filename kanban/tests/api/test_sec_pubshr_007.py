@@ -343,8 +343,8 @@ async def test_case_1_authorized_issue_and_page_attachments_succeed(
             field_id=cf_def.id,
             value_json={
                 "items": "ignored",
-                "primary": f"attachment://att_{a_cf}",
-                "secondary": f"/api/v1/attachments/{a_cf_unatt}",
+                "url": f"attachment://att_{a_cf}",
+                "href": f"/api/v1/attachments/{a_cf_unatt}",
             },
             updated_by_id=admin.id,
         )

@@ -10,6 +10,7 @@ import type { CardLiveVisualState } from './useBoardRealtimeActivity.ts';
 export interface BoardColumnProps {
   state: BoardWorkflowState;
   issues: BoardIssue[];
+  totalCount?: number | undefined;
   workspaceSlug?: string | undefined;
   projectKey?: string | undefined;
   draggingKey?: string | null | undefined;
@@ -90,6 +91,7 @@ function VirtualCardWrapper({
 export function BoardColumn({
   state,
   issues,
+  totalCount,
   workspaceSlug,
   projectKey: propProjectKey,
   draggingKey,
@@ -118,7 +120,14 @@ export function BoardColumn({
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const glyph = STATE_GLYPHS[state.group];
-  const count = issues.length;
+  const rawStateIssueCount = (state as { issue_count?: number | null }).issue_count;
+  const hasStateIssueCount =
+    typeof rawStateIssueCount === 'number' &&
+    Number.isFinite(rawStateIssueCount) &&
+    rawStateIssueCount >= 0;
+  const count =
+    totalCount ??
+    (hasStateIssueCount ? Math.max(rawStateIssueCount, issues.length) : issues.length);
   const pendingGateCount = issues.filter(
     (i) => i.gate_status === 'pending' || Boolean(i.pending_gate),
   ).length;

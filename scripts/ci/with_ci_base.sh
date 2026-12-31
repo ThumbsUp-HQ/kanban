@@ -2,31 +2,81 @@
 set -euo pipefail
 
 # Build or reuse the content-addressed kanban-ci-base image on the runner's Docker daemon
-# and execute the given command inside a container sharing the runner's workspace volume.
+# and execute the given command inside a hardened container sharing the runner's workspace volume.
 # Cold image builds are serialized across concurrent CI jobs via flock using -v kanban-ci-locks:/locks
-# on trusted push runs; untrusted pull_request runs are isolated to ephemeral volumes and PR image tags.
+# on trusted push runs; untrusted pull_request and non-main runs fail closed to isolated ephemeral
+# volumes and run-scoped PR image tags.
 
 _SAFE_TOKEN_RE='^[A-Za-z0-9_.-]*$'
-for _check_var in "${GITHUB_SHA:-}" "${CI_JOB_NAME:-}" "${GITHUB_EVENT_NAME:-}"; do
+_SAFE_MODE_RE='^[A-Za-z0-9_-]*$'
+_SAFE_PATH_RE='^[A-Za-z0-9_./@:+-]+$'
+_SAFE_DB_PREFIX_RE='^[A-Za-z_][A-Za-z0-9_]*$'
+
+for _check_var in "${GITHUB_SHA:-}" "${CI_JOB_NAME:-}" "${GITHUB_EVENT_NAME:-}" "${GITHUB_RUN_ID:-}" "${GITHUB_RUN_ATTEMPT:-}"; do
   if ! [[ "${_check_var}" =~ ${_SAFE_TOKEN_RE} ]]; then
     echo "with_ci_base.sh: rejected unsafe CI metadata value" >&2
     exit 2
   fi
 done
 
+_validate_safe_path() {
+  local name="$1"
+  local val="$2"
+  [[ -z "${val}" ]] && return 0
+  if [[ "${val}" == -* ]] || [[ "${val}" =~ (^|/)\.\.(/|$) ]] || ! [[ "${val}" =~ ${_SAFE_PATH_RE} ]]; then
+    echo "with_ci_base.sh: rejected unsafe ${name}" >&2
+    exit 2
+  fi
+}
+
+_SANDBOX_MODE="${CI_RUNNER_SANDBOX_MODE:-}"
+if ! [[ "${_SANDBOX_MODE}" =~ ${_SAFE_MODE_RE} ]]; then
+  echo "with_ci_base.sh: rejected unsafe CI_RUNNER_SANDBOX_MODE" >&2
+  exit 2
+fi
+
+_GH_ACTIONS="${GITHUB_ACTIONS:-}"
+if [[ -n "${_GH_ACTIONS}" ]] && [[ "${_GH_ACTIONS}" != "true" ]] && [[ "${_GH_ACTIONS}" != "false" ]]; then
+  echo "with_ci_base.sh: rejected unsafe GITHUB_ACTIONS" >&2
+  exit 2
+fi
+
+if [[ -n "${KB_TEST_DB_PREFIX:-}" ]] && ! [[ "${KB_TEST_DB_PREFIX}" =~ ${_SAFE_DB_PREFIX_RE} ]]; then
+  echo "with_ci_base.sh: rejected unsafe KB_TEST_DB_PREFIX" >&2
+  exit 2
+fi
+
+_validate_safe_path "KB_TEST_PGHOST" "${KB_TEST_PGHOST:-}"
+_validate_safe_path "KB_TEST_PGSOCKET_DIR" "${KB_TEST_PGSOCKET_DIR:-}"
+_validate_safe_path "COVERAGE_FILE" "${COVERAGE_FILE:-}"
+_validate_safe_path "CI_LOCK_DIR" "${CI_LOCK_DIR:-}"
+
 if [[ "$#" -lt 1 ]]; then
   echo "usage: with_ci_base.sh <command>" >&2
   exit 64
 fi
 
-_IS_UNTRUSTED_PR=0
-if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" ]] || [[ "${CI_RUNNER_SANDBOX_MODE:-}" == "ephemeral-pr" ]]; then
+WORKDIR_PATH="$(pwd)"
+if [[ "${WORKDIR_PATH}" == -* ]] || [[ "${WORKDIR_PATH}" =~ (^|/)\.\.(/|$) ]] || ! [[ "${WORKDIR_PATH}" =~ ${_SAFE_PATH_RE} ]]; then
+  echo "with_ci_base.sh: rejected unsafe workspace path" >&2
+  exit 2
+fi
+
+# Fail closed: default to untrusted ephemeral PR mode unless explicitly trusted-push
+# (or a pure local developer invocation with no CI/sandbox markers set).
+_IS_UNTRUSTED_PR=1
+if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" ]]; then
   _IS_UNTRUSTED_PR=1
+elif [[ "${_SANDBOX_MODE}" == "trusted-push" ]]; then
+  _IS_UNTRUSTED_PR=0
+elif [[ -z "${_SANDBOX_MODE}" ]] && [[ "${CI:-}" != "true" ]] && [[ "${_GH_ACTIONS}" != "true" ]] && [[ -z "${GITHUB_EVENT_NAME:-}" ]]; then
+  _IS_UNTRUSTED_PR=0
 fi
 
 LOCK_HASH="$(sha256sum deploy/ci/Dockerfile.ci-base pyproject.toml uv.lock pnpm-lock.yaml | sha256sum | cut -c1-16)"
 if [[ "${_IS_UNTRUSTED_PR}" -eq 1 ]]; then
-  IMAGE_TAG="kanban-ci-base-pr:${LOCK_HASH}"
+  PR_SCOPE="$(printf '%s|%s|%s|%s' "${GITHUB_RUN_ID:-}" "${GITHUB_RUN_ATTEMPT:-}" "${GITHUB_SHA:-}" "${WORKDIR_PATH}" | sha256sum | cut -c1-16)"
+  IMAGE_TAG="kanban-ci-base-pr:${LOCK_HASH}-${PR_SCOPE}"
 else
   IMAGE_TAG="kanban-ci-base:${LOCK_HASH}"
 fi
@@ -44,13 +94,13 @@ _do_build() {
       --quiet \
       -t "${IMAGE_TAG}" \
       -f deploy/ci/Dockerfile.ci-base \
-      . >/dev/null || docker image inspect "${IMAGE_TAG}" >/dev/null 2>&1
+      . >/dev/null
   fi
 }
 
 _build_ci_base_locked() {
   if [[ "${_IS_UNTRUSTED_PR}" -eq 1 ]]; then
-    local pr_lock_dir="${CI_LOCK_DIR:-$(pwd)/.ci-tmp/locks}"
+    local pr_lock_dir="${CI_LOCK_DIR:-${WORKDIR_PATH}/.ci-tmp/locks}"
     mkdir -p -- "${pr_lock_dir}"
     (
       exec 9>"${pr_lock_dir}/${LOCK_NAME}"
@@ -76,7 +126,12 @@ _build_ci_base_locked() {
   local tmp_fifo
   tmp_fifo="$(mktemp -d)"
   mkfifo "${tmp_fifo}/in" "${tmp_fifo}/out"
-  docker run --rm -i -v kanban-ci-locks:/locks "${lock_img}" \
+  docker run --rm -i \
+    --read-only \
+    --cap-drop=ALL \
+    --security-opt=no-new-privileges:true \
+    --pids-limit=64 \
+    -v kanban-ci-locks:/locks "${lock_img}" \
     bash -c 'exec 9>"/locks/$1" && flock -w "$2" 9 && printf "READY\n" && read -r _' \
     _ "${LOCK_NAME}" "${LOCK_TIMEOUT}" \
     < "${tmp_fifo}/in" > "${tmp_fifo}/out" &
@@ -106,24 +161,30 @@ if ! docker image inspect "${IMAGE_TAG}" >/dev/null 2>&1; then
   _build_ci_base_locked
 fi
 
-WORKDIR_PATH="$(pwd)"
-if ! [[ "${WORKDIR_PATH}" =~ ^[A-Za-z0-9_./@:+-]+$ ]]; then
-  echo "with_ci_base.sh: rejected unsafe workspace path" >&2
-  exit 2
-fi
 CID="$(hostname)"
 
 DOCKER_ARGS=(
   --rm
+  --read-only
+  --cap-drop=ALL
+  --cap-add=DAC_OVERRIDE
   --security-opt=no-new-privileges:true
+  --pids-limit=2048
+  --tmpfs "/tmp:rw,exec,nosuid,size=1g"
+  --tmpfs "/run:rw,nosuid,size=64m"
+  --tmpfs "/root:rw,nosuid,size=256m"
+  --tmpfs "/var/tmp:rw,nosuid,size=128m"
+  -v /opt/ci-venv
+  -v /opt/ci-cache/pnpm-store
   -w "${WORKDIR_PATH}"
+  -e HOME=/root
   -e CI=true
-  -e GITHUB_ACTIONS="${GITHUB_ACTIONS:-true}"
+  -e GITHUB_ACTIONS="${_GH_ACTIONS:-true}"
   -e GITHUB_SHA="${GITHUB_SHA:-}"
   -e CI_JOB_NAME="${CI_JOB_NAME:-}"
   -e KB_TEST_PGHOST="${KB_TEST_PGHOST:-${WORKDIR_PATH}/.kb-pgsock}"
   -e KB_TEST_PGSOCKET_DIR="${KB_TEST_PGSOCKET_DIR:-${WORKDIR_PATH}/.kb-pgsock}"
-  -e UV_CACHE_DIR=/opt/ci-cache/uv
+  -e UV_CACHE_DIR=/tmp/uv-cache
   -e UV_PROJECT_ENVIRONMENT=/opt/ci-venv
   -e UV_LINK_MODE=copy
 )
@@ -141,7 +202,7 @@ else
   )
 fi
 
-for _env_var in KB_TEST_SKIP_PG_CHECK KB_TEST_DB_PREFIX COVERAGE_FILE; do
+for _env_var in GITHUB_RUN_ID GITHUB_RUN_ATTEMPT KB_TEST_SKIP_PG_CHECK KB_TEST_DB_PREFIX COVERAGE_FILE; do
   if [[ -n "${!_env_var:-}" ]]; then
     DOCKER_ARGS+=(-e "${_env_var}=${!_env_var}")
   fi
@@ -157,11 +218,6 @@ CMD_ARG="$*"
 exec docker run "${DOCKER_ARGS[@]}" "${IMAGE_TAG}" bash -c '
   workdir="$1"
   cmd_str="$2"
-  if ! command -v ssh-keygen >/dev/null 2>&1; then
-    printf "#!/bin/sh\nexec /opt/ci-venv/bin/python3 \"%s/scripts/ci/bin/ssh-keygen\" \"\$@\"\n" "$workdir" > /usr/bin/ssh-keygen
-    chmod +x /usr/bin/ssh-keygen
-    ln -sf /usr/bin/ssh-keygen /usr/local/bin/ssh-keygen
-  fi
   export PATH="${PATH}:${workdir}/scripts/ci/bin"
   git config --global --add safe.directory "$workdir"
   exec bash -c "$cmd_str"

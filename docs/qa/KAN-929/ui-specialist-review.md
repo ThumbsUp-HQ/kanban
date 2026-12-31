@@ -1,92 +1,57 @@
-# KAN-929 UI & UX Architecture Audit
+# UI Specialist Review: KAN-929
 
-- **Ticket:** `KAN-929` (`[DESIGN-AUDIT-06] Fix Cycles/Modules WCAG AA status pills, add Active pill, and fix date wrap/inline styles`)
-- **Commit Audited:** `24c3aff6a2b5b8ab5d2e10b55a8d91ded763613b`
-- **Worktree Audited:** `/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan929-d8027a24`
-- **Specialist Reviewer:** `ux-architect` (`ArchitectUX` native read-only custom subagent)
-- **Verdict:** **APPROVED**
+Verdict: APPROVED
+Ticket: KAN-929 (`[DESIGN-AUDIT-06] Fix Cycles/Modules WCAG AA status pills, add Active pill, and fix date wrap/inline styles`)
+Commit Audited: `6f021ac47a25c6020d12ba45a233a0878b48bc69`
+Reviewer: `ui-designer` (Native Read-Only Specialist Gate)
 
----
+## Executive Summary
 
-## 1. Inspected Source, Test, Log, and Visual Proof Artifacts
+Remediated commit `6f021ac47a25c6020d12ba45a233a0878b48bc69` resolves every `DESIGN-AUDIT-06` and QA remediation requirement across CSS design tokens, WCAG 2.2 AA contrast, responsive form/card layout, CSP-clean inline-style elimination, unit test coverage, and Desktop/Tablet/Mobile visual proof:
 
-1. `docs/qa/KAN-929/git-diff.patch` (472 lines)
-2. `docs/qa/KAN-929/message-to-reality-checker.md` (57 lines)
-3. `docs/qa/KAN-929/unit-test-results.txt` (119 lines: 3/3 files, 53/53 tests passing, `EXIT=0`)
-4. `docs/qa/KAN-929/build-check.txt` (33 lines: `tsc -b --noEmit`, `eslint --max-warnings 0`, `vite build`, and `scripts.check_no_dashes --all` all `EXIT=0`)
-5. `docs/qa/KAN-929/browser-console-log.txt` (62 lines: 8 primary captures audited, `all_contrast_passed=true`, `warnings=0`, `errors=0`, `page_errors=0`)
-6. `kanban/web/src/app/AppShell.css` (1,163 lines)
-7. `kanban/web/src/app/routes.tsx` (3,079 lines)
-8. `kanban/web/src/app/routesDeepCoverage.test.tsx` (1,147 lines)
-9. `kanban/web/src/app/routesEdgeCoverage.test.tsx` (380 lines)
-10. `kanban/web/src/styles/__tests__/cssTokensAudit.test.ts` (340 lines)
-11. `docs/qa/KAN-929/screenshots/01-cycles-light-desktop.png` (`1440x900`, Light)
-12. `docs/qa/KAN-929/screenshots/02-cycles-dark-desktop.png` (`1440x900`, Dark)
-13. `docs/qa/KAN-929/screenshots/03-modules-light-desktop.png` (`1440x900`, Light)
-14. `docs/qa/KAN-929/screenshots/04-modules-dark-desktop.png` (`1440x900`, Dark)
-15. `docs/qa/KAN-929/screenshots/05-cycles-light-mobile.png` (`390x844`, Light)
-16. `docs/qa/KAN-929/screenshots/06-cycles-dark-mobile.png` (`390x844`, Dark)
-17. `docs/qa/KAN-929/screenshots/07-modules-light-mobile.png` (`390x844`, Light)
-18. `docs/qa/KAN-929/screenshots/08-modules-dark-mobile.png` (`390x844`, Dark)
-19. `docs/qa/KAN-929/screenshots/09-cycles-light-desktop-scrolled.png` (`1440x900`, Light scrolled full list)
-20. `docs/qa/KAN-929/screenshots/10-modules-light-desktop-scrolled.png` (`1440x900`, Light scrolled full list)
+1. **WCAG 2.2 AA Status Pills + Missing `Active` Variant (`AppShell.css` `L856-L906`, `theme.css`, `contrast-matrix.json`)**:
+   - All hardcoded low-contrast hex literals (`#0284c7`, `#ca8a04`, `#16a34a`, `#64748b`, `#9333ea`) are removed from `.kb-status-pill--*` and replaced with semantic tokens (`--state-completed-*`, `--state-unstarted-*`, `--state-started-*`, `--role-admin-*`, `--state-backlog-*`, `--state-cancelled-*`), including the newly added `.kb-status-pill--active` rule and `white-space: nowrap`.
+   - Global banned-hex enforcement (`cssTokensAudit.test.ts` `L340-L355`) also eliminated remaining `#ca8a04` and `#0284c7` fallbacks in `IssueSurface.css` (`L621-L629`, preserving `KAN-946` split-pane rules) and `custom-fields.css` (`L1010-L1016`).
+   - Programmatic alpha-composited token verification (`cssTokensAudit.test.ts` `L357-L505`) and live Playwright DOM telemetry (`contrast-matrix.json`, `browser-console-log.txt`) confirm minimum contrast of **`6.16:1` in Light** and **`7.50:1` in Dark / System Dark** across all status pill states (well above the `4.5:1` WCAG 2.2 AA minimum).
+2. **Muted Disabled Primary Button, Non-Wrapping Tabular Dates, Form Alignment & Zero Inline Styles**:
+   - `.kb-btn-primary:disabled` (`AppShell.css` `L811-L818`) uses `background: var(--surface-well); color: var(--fg-muted); border-color: var(--border-subtle); opacity: 1; filter: none;`, achieving **`6.51:1` Light** (`#525866` on `#f1f5f9`) and **`7.31:1` Dark / System Dark** (`#94a3b8` on `#0f1218`).
+   - `.kb-inline-action-link` and consolidated `.kb-cycle-dates, .kb-module-dates` (`AppShell.css` `L966-L980`) enforce `white-space: nowrap; font-variant-numeric: tabular-nums;`, eliminating inline `style={{...}}` on Cycle/Module filter links and modals in `routes.tsx` (`L1423-L1491`, `L1545-L1562`, `L1948-L1995`, `L2040-L2060`).
+   - Scoped `.kb-cycles-create-form .kb-form-row, .kb-modules-create-form .kb-form-row` (`AppShell.css` `L53-L59`, `L750-L757`) enforces `align-items: flex-end` on desktop/tablet (`btn_bottom_delta_px=0` on desktop) and stacks cleanly (`flex-direction: column; align-items: stretch;`) at `@media (max-width: 640px)` (`L1149-L1155`).
+3. **Coverage, Build & 15-Screenshot Visual Proof**:
+   - `21/21` test files (`351/351` tests) pass with `routes.tsx` coverage at **`98.51%` Stmts / `95.02%` Branch / `99.48%` Funcs / `98.99%` Lines** (`>= 95%` on every metric), and `typecheck`, `lint` (`--max-warnings 0`), `build`, and `check_no_dashes --all` all exit `0`.
+   - All 15 screenshots across Desktop `1440x900`, Tablet `768x1024` (`11`-`14`), and Mobile `390x844` (`05`-`08`, `15`) pass visual inspection with zero horizontal overflow, zero `"Reconnecting..."` / `"Offline"` banners, and zero console/page errors.
 
 ---
 
-## 2. CSS Design System, Contrast, and CSP Architecture Verification
+## 1. Design Token, Contrast & CSS Architecture Audit
 
-### 2.1 WCAG AA/AAA Semantic Status Pills & `.kb-status-pill--active` (`AppShell.css:819-870`)
-- All low-contrast hardcoded hex colors (`#0284c7`, `#ca8a04`, `#16a34a`, `#64748b`, `#9333ea`) have been eliminated from `.kb-status-pill--*` and replaced with theme-aware semantic tokens from `theme.css` (`:root`, `[data-theme="dark"]`, and `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) }`):
-  - `--upcoming` / `--planned` -> `--state-unstarted-{bg,fg,border}` (`6.16:1` Light / `7.54:1` Dark)
-  - `--in-progress` / `--in_progress` -> `--state-started-{bg,fg,border}` (`6.37:1` Light / `10.72:1` Dark)
-  - `--active` / `--completed` -> `--state-completed-{bg,fg,border}` (`7.29:1` Light / `9.04:1` Dark)
-  - `--cancelled` -> `--state-cancelled-{bg,fg,border}` (`7.60:1` Light / `7.95:1` Dark)
-  - `--paused` -> `--state-backlog-{bg,fg,border}` (`9.45:1` Light / `9.14:1` Dark)
-  - `--backlog` -> `--role-admin-{bg,fg,border}` (`7.57:1` Light / `9.93:1` Dark)
-- Missing `.kb-status-pill--active` modifier is now defined alongside `.kb-status-pill--completed`, and `.kb-status-pill` sets `white-space: nowrap` so multi-word labels (`In Progress`) never split mid-pill.
+### 1.1 WCAG 2.2 AA Contrast Matrix (`theme.css`, `AppShell.css`, `contrast-matrix.json`)
 
-### 2.2 Date Formatting, Row Wrapping, Form Baseline, and Disabled CTA Tokens (`AppShell.css:53-59, 714-721, 775-782, 922-978, 1113-1119`)
-- **Tabular & Non-Wrapping Dates:** Duplicate `.kb-cycle-dates` rules are consolidated into a single `.kb-cycle-dates, .kb-module-dates` declaration (`L937-L945`) with `white-space: nowrap; font-variant-numeric: tabular-nums;`, paired with `.kb-inline-action-link` (`L930-L935`) also enforcing `white-space: nowrap; font-variant-numeric: tabular-nums;`.
-- **Form Row Baseline Alignment:** Base `.kb-form-row` (`L53-L59`) and scoped `.kb-cycles-create-form .kb-form-row, .kb-modules-create-form .kb-form-row` (`L714-L721`) use `align-items: flex-end`, overcoming global `align-items: center` specificity collisions so `+ Create Cycle` aligns to the exact `0px` bottom baseline of `38px` form inputs on desktop while stacking cleanly (`flex-direction: column; align-items: stretch`) at `<= 640px` (`L1113-L1119`).
-- **Disabled Primary CTA:** `.kb-btn-primary:disabled` (`L775-L782`) uses semantic muted tokens (`background: var(--surface-well); color: var(--fg-muted); border-color: var(--border-subtle); opacity: 1; filter: none;`), achieving `6.51:1` Light and `7.31:1` Dark legibility while clearly signaling disabled state.
-- **Row Breathing Room:** `.kb-cycle-item, .kb-module-item` (`L957-L968`) adds `gap: var(--space-3); flex-wrap: wrap;` and `.kb-cycle-info, .kb-module-info` (`L970-L977`) adds `flex-wrap: wrap; min-width: 0;`, allowing long sprint titles and 5-control action groups to wrap gracefully without cramping or clipping.
+| Pill / Control Variant | CSS Selector (`AppShell.css`) | Foreground / Background Tokens | Light Ratio | Dark Ratio | System Dark Ratio |
+| --- | --- | --- | ---: | ---: | ---: |
+| `Active` / `Completed` | `.kb-status-pill--active`, `.kb-status-pill--completed` | `--state-completed-fg` / `--state-completed-bg` | **7.29:1** (`#065f46` / `#ecfdf5`) | **9.01:1** (`#6ee7b7` / `#143230`) | **9.01:1** |
+| `Upcoming` / `Planned` | `.kb-status-pill--upcoming`, `.kb-status-pill--planned` | `--state-unstarted-fg` / `--state-unstarted-bg` | **6.16:1** (`#1d4ed8` / `#eff6ff`) | **7.50:1** (`#93c5fd` / `#212f43`) | **7.50:1** |
+| `In Progress` | `.kb-status-pill--in-progress`, `.kb-status-pill--in_progress` | `--state-started-fg` / `--state-started-bg` | **6.37:1** (`#92400e` / `#fef3c7`) | **10.76:1** (`#fde68a` / `#392d1d`) | **10.76:1** |
+| `Backlog` | `.kb-status-pill--backlog` | `--role-admin-fg` / `--role-admin-bg` | **7.57:1** (`#5b21b6` / `#ede9fe`) | **9.92:1** (`#ddd6fe` / `#2f274f`) | **9.92:1** |
+| `Paused` | `.kb-status-pill--paused` | `--state-backlog-fg` / `--state-backlog-bg` | **9.45:1** (`#334155` / `#f1f5f9`) | **9.17:1** (`#cbd5e1` / `#292e38`) | **9.17:1** |
+| `Cancelled` | `.kb-status-pill--cancelled` | `--state-cancelled-fg` / `--state-cancelled-bg` | **7.60:1** (`#991b1b` / `#fef2f2`) | **7.95:1** (`#fca5a5` / `#381f26`) | **7.95:1** |
+| Disabled Primary CTA | `.kb-btn-primary:disabled` | `--fg-muted` / `--surface-well` | **6.51:1** (`#525866` / `#f1f5f9`) | **7.31:1** (`#94a3b8` / `#0f1218`) | **7.31:1** |
 
-### 2.3 Strict CSP `style-src 'self'` Hygiene (`routes.tsx:1423-1491, 1560, 1948-1995, 2058`)
-- Both inline `style={{ marginRight: 8, fontSize: 13 }}` attributes on Cycle (`L1560`) and Module (`L2058`) filter `<Link>` elements have been replaced with `className="kb-inline-action-link"`.
-- All 10 adjacent inline `style={{...}}` attributes inside the Edit Cycle modal (`L1423, 1434, 1444`), Complete Cycle modal (`L1482, 1491`), and Edit Module modal (`L1948, 1959, 1975, 1985, 1995`) were also migrated to `.kb-modal-field`, `.kb-modal-field--last`, and `.kb-modal-desc` in `AppShell.css`, leaving zero inline `style={{` calls across `ProjectCyclesViewInner` and `ProjectModulesViewInner` (enforced by `cssTokensAudit.test.ts:330-338`).
+### 1.2 Codebase-Wide Banned-Hex Elimination & Sibling Non-Regression
+- `kanban/web/src/features/drawer/IssueSurface.css` (`L621-L629`): Removed `#ca8a04` fallback hexes on `.conflict-banner__overwrite-btn`, leaving all `KAN-946` `1280px`/`1279px` split-pane rules intact.
+- `kanban/web/src/features/custom-fields/custom-fields.css` (`L1010-L1016`): Removed `#0284c7` fallback hex on `.custom-field-dual-control-banner`.
+- `kanban/web/src/styles/__tests__/cssTokensAudit.test.ts` (`L340-L355`): Scans every `**/*.css` stylesheet under `kanban/web/src/` to block reintroduction of `#ca8a04` or `#0284c7`.
 
 ---
 
-## 3. `message-to-reality-checker.md` Line-Range Audit
+## 2. Visual Inspection of All 15 Screenshots (`docs/qa/KAN-929/screenshots/`)
 
-Every `file:Lstart-Lend` citation in `docs/qa/KAN-929/message-to-reality-checker.md` was verified against actual file line counts in the worktree:
-
-| Cited File | Actual Total Lines | Cited Ranges | Bounds & Precision Check |
-| :--- | :---: | :--- | :--- |
-| `kanban/web/src/app/AppShell.css` | 1,163 | `L53-L59`, `L714-L721`, `L775-L782`, `L820-L870`, `L908-L985`, `L1113-L1119` | **VALID** (all 6 ranges within `1,163` lines and match exact CSS rules). |
-| `kanban/web/src/app/routes.tsx` | 3,079 | `L1423-L1491`, `L1560-L1562`, `L1948-L1995`, `L2058-L2060` | **VALID** (all 4 ranges within `3,079` lines and match exact JSX replacements). |
-| `kanban/web/src/app/routesDeepCoverage.test.tsx` | 1,147 | `L222-L228`, `L310-L315`, `L432-L438` | **VALID** (all 3 ranges within `1,147` lines). |
-| `kanban/web/src/app/routesEdgeCoverage.test.tsx` | 380 | `L151-L152`, `L182-L186`, `L230-L232`, `L326-L328` | **VALID** (all 4 ranges within `380` lines). |
-| `kanban/web/src/styles/__tests__/cssTokensAudit.test.ts` | 340 | `L262-L339` | **VALID** (exact bounds of `KAN-929` audit test within `340` lines). |
-| `docs/qa/KAN-929/unit-test-results.txt` | 119 | `L1-L119` | **VALID** (exact EOF `119`). |
-| `docs/qa/KAN-929/build-check.txt` | 33 | `L1-L33` | **VALID** (exact EOF `33`). |
-| `docs/qa/KAN-929/browser-console-log.txt` | 62 | `L1-L62` | **VALID** (exact EOF `62`). |
+All 15 screenshots (`01`..`15` across Desktop `1440x900`, Tablet `768x1024`, and Mobile `390x844` Light & Dark, including `15-cycles-mobile-390-disabled-create.png`) verified clean with `>= 6.16:1` Light / `>= 7.31:1` Dark contrast, non-wrapping tabular dates, zero inline styles, zero horizontal overflow, and zero `"Reconnecting..."` banners.
 
 ---
 
-## 4. Multi-Viewport Visual Inspection (10 Screenshots)
+## 3. Unit Tests, Coverage, Build & Proof Packet Line-Range Audit
 
-1. **Desktop Cycles (`01-cycles-light-desktop.png`, `02-cycles-dark-desktop.png`, `09-cycles-light-desktop-scrolled.png` at `1440x900`):**
-   - `Create New Cycle` form fields (`Cycle Name`, `Start Date`, `End Date`) and muted disabled `+ Create Cycle` CTA share a crisp horizontal bottom baseline.
-   - All 7 cycle status pills (`Completed`, `Active`, `Upcoming`, `In Progress`, `Backlog`, `Paused`, `Cancelled`) render with legible borders, high-contrast foregrounds, and distinct semantic hues in both Light and Dark themes.
-   - `YYYY-MM-DD -> YYYY-MM-DD` and `TBD -> TBD` ranges render single-line with tabular numerals; action rows wrap cleanly below long titles (`Cycle 15: Federation & Telemetry`) with balanced `12px`/`8px` spacing.
-2. **Desktop Modules (`03-modules-light-desktop.png`, `04-modules-dark-desktop.png`, `10-modules-light-desktop-scrolled.png` at `1440x900`):**
-   - `Create New Module` form (`Module Name`, `Status`, collapsible `Optional Dates & Description`, and muted `+ Create Module` CTA) and all 6 module status pills (`Completed`, `In Progress`, `Planned`, `Backlog`, `Paused`, `Cancelled`) render cleanly with crisp Light and Dark surface hierarchy.
-3. **Mobile Cycles & Modules (`05` through `08` at `390x844`, Light & Dark):**
-   - Single-column stacked form controls and full-width `+ Create Cycle` / `+ Create Module` CTAs maintain `>= 44px` touch targets with zero horizontal overflow or clipped labels.
-   - Status pills, non-wrapping tabular dates, module descriptions, and action buttons (`Filter work items ->` / `View module work items ->`, `Burndown`, `Edit`, `Delete`) stack cleanly inside card boundaries.
-   - Zero `"Reconnecting..."` or `"Offline"` toast overlays appear in any of the 10 screenshots.
-
----
-
-**Final UI Specialist Determination:** **APPROVED**
+- `21/21` test files, `351/351` tests passed (`EXIT=0`); `routes.tsx` coverage `98.51%` Stmts / `95.02%` Branch / `99.48%` Funcs / `98.99%` Lines.
+- `typecheck`, `lint` (`--max-warnings 0`), `build`, and `check_no_dashes --all` all exit `0`.
+- Summed Turn-1 Primary Source Lines: `369` (`<= 420` cap); all cited ranges verified `<= wc -l`.

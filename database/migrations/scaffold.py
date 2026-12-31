@@ -20,6 +20,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 
 MIGRATION_REVISION_PATTERN = re.compile(r"^p[0-9]_[0-9]{2}[a-z]?_[a-z0-9_]+$")
+IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,45}$")
 TemplateKind = Literal["tenant", "isolated", "func"]
 
 # Template 1: Tenant-Scoped Table
@@ -81,6 +82,7 @@ CREATE POLICY {table}_delete_rls ON {table}
         )
     );
 
+REVOKE ALL ON TABLE {table} FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE {table} TO kanban_app;
 GRANT SELECT ON TABLE {table} TO app_rls_reader;
 """
@@ -152,7 +154,7 @@ DROP FUNCTION IF EXISTS kb_auth.{func_name}(UUID);
 
 VERSION_PY_TEMPLATE = '''# Copyright {year} Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""{message}
+"""{escaped_message}
 
 Revision ID: {rev_id}
 Revises: {down_revision}
@@ -164,20 +166,20 @@ from collections.abc import Sequence
 from database.migrations.sqlfile import execute_sql_file
 
 # revision identifiers, used by Alembic.
-revision: str = "{rev_id}"
-down_revision: str | None = "{down_revision}"
+revision: str = {rev_id_lit}
+down_revision: str | None = {down_revision_lit}
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
     """Apply {rev_id} migration."""
-    execute_sql_file("{rev_id}.up.sql")
+    execute_sql_file({up_sql_lit})
 
 
 def downgrade() -> None:
     """Revert {rev_id} migration."""
-    execute_sql_file("{rev_id}.down.sql")
+    execute_sql_file({down_sql_lit})
 '''
 
 TEST_MIGRATION_TEMPLATE = '''# Copyright {year} Kanban Platform Contributors
@@ -193,18 +195,70 @@ from database.tests.migration_harness import MigrationHarness
 async def test_{rev_id}_migration_lifecycle() -> None:
     """Verify {rev_id} upgrade and downgrade revert cleanly."""
     async with MigrationHarness() as harness:
-        prev_rev = harness.previous_of("{rev_id}")
-        assert prev_rev == "{down_revision}"
+        prev_rev = harness.previous_of({rev_id_lit})
+        assert prev_rev == {down_revision_lit}
 
         # 1. Upgrade to {rev_id}
-        await harness.upgrade("{rev_id}")
+        await harness.upgrade({rev_id_lit})
 
         # 2. Downgrade to previous revision
         await harness.downgrade(prev_rev)
 
         # 3. Upgrade back to head
-        await harness.upgrade("{rev_id}")
+        await harness.upgrade({rev_id_lit})
 '''
+
+
+def _escape_docstring_text(value: str) -> str:
+    """Escape arbitrary text via repr() so it cannot break out of a Python triple-quoted string."""
+    return repr(value)[1:-1].replace('"', '\\"')
+
+
+def _double_quoted_repr(value: str) -> str:
+    """Render a Python double-quoted string literal escaped safely via repr()."""
+    return f'"{_escape_docstring_text(value)}"'
+
+
+def _validate_identifier(name: str, *, kind: str) -> str:
+    """Validate SQL identifier (<= 46 chars so idx_<table>_workspace_id <= 63)."""
+    cleaned = name.strip()
+    if not IDENTIFIER_PATTERN.match(cleaned):
+        msg = (
+            f"Invalid {kind} name '{cleaned}'. Must match pattern "
+            f"'{IDENTIFIER_PATTERN.pattern}' (keeps idx_<table>_workspace_id <= 63 chars)."
+        )
+        raise ValueError(msg)
+    return cleaned
+
+
+def _render_sql_templates(
+    *,
+    template: TemplateKind,
+    year: int,
+    identifier: str,
+) -> tuple[str, str]:
+    """Render paired (up_sql, down_sql) templates for the selected migration kind."""
+    if template == "isolated":
+        return (
+            ISOLATED_UP_TEMPLATE.format(year=year, table=identifier),
+            ISOLATED_DOWN_TEMPLATE.format(year=year, table=identifier),
+        )
+    if template == "func":
+        return (
+            FUNC_UP_TEMPLATE.format(year=year, func_name=identifier),
+            FUNC_DOWN_TEMPLATE.format(year=year, func_name=identifier),
+        )
+    return (
+        TENANT_UP_TEMPLATE.format(year=year, table=identifier),
+        TENANT_DOWN_TEMPLATE.format(year=year, table=identifier),
+    )
+
+
+def _reject_symlink(path: Path, *, label: str) -> None:
+    """Reject symlink paths to prevent arbitrary file overwrite outside the migration tree."""
+    if path.is_symlink():
+        msg = f"Refusing to write through symlink {label}: {path}"
+        raise ValueError(msg)
 
 
 @dataclass(frozen=True)
@@ -248,11 +302,27 @@ def scaffold_migration(  # noqa: PLR0913
         )
         raise RuntimeError(msg)
 
-    down_revision = heads[0]
+    down_revision = heads[0].strip()
+    if not MIGRATION_REVISION_PATTERN.match(down_revision):
+        msg = (
+            f"Current Alembic head '{down_revision}' does not match pattern "
+            f"'{MIGRATION_REVISION_PATTERN.pattern}'. Refusing to scaffold."
+        )
+        raise RuntimeError(msg)
+
     base_path = Path(base_dir).resolve()
     versions_dir = base_path / "migrations" / "versions"
     sql_dir = base_path / "migrations" / "sql"
     tests_dir = base_path / "tests" / "migrations"
+
+    for dir_path in (
+        base_path / "migrations",
+        versions_dir,
+        sql_dir,
+        base_path / "tests",
+        tests_dir,
+    ):
+        _reject_symlink(dir_path, label="directory")
 
     version_file = versions_dir / f"{rev_id}.py"
     up_sql_file = sql_dir / f"{rev_id}.up.sql"
@@ -260,6 +330,7 @@ def scaffold_migration(  # noqa: PLR0913
     test_file = tests_dir / f"test_{rev_id}_migration.py"
 
     for target in (version_file, up_sql_file, down_sql_file, test_file):
+        _reject_symlink(target, label="output path")
         if target.exists():
             msg = f"Target file already exists: {target}"
             raise FileExistsError(msg)
@@ -267,31 +338,35 @@ def scaffold_migration(  # noqa: PLR0913
     # Prepare SQL contents
     current_year = datetime.now(UTC).year
     create_date = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S.000000")
-    target_table = table or rev_id.split("_", 2)[-1]
-    func_name = table or rev_id.split("_", 2)[-1]
+    raw_identifier = table if table is not None else rev_id.split("_", 2)[-1]
+    identifier_kind = "function" if template == "func" else "table"
+    validated_identifier = _validate_identifier(raw_identifier, kind=identifier_kind)
 
-    if template == "isolated":
-        up_sql = ISOLATED_UP_TEMPLATE.format(year=current_year, table=target_table)
-        down_sql = ISOLATED_DOWN_TEMPLATE.format(year=current_year, table=target_table)
-    elif template == "func":
-        up_sql = FUNC_UP_TEMPLATE.format(year=current_year, func_name=func_name)
-        down_sql = FUNC_DOWN_TEMPLATE.format(year=current_year, func_name=func_name)
-    else:  # tenant
-        up_sql = TENANT_UP_TEMPLATE.format(year=current_year, table=target_table)
-        down_sql = TENANT_DOWN_TEMPLATE.format(year=current_year, table=target_table)
+    up_sql, down_sql = _render_sql_templates(
+        template=template,
+        year=current_year,
+        identifier=validated_identifier,
+    )
 
+    rev_id_lit = _double_quoted_repr(rev_id)
+    down_revision_lit = _double_quoted_repr(down_revision)
     version_py = VERSION_PY_TEMPLATE.format(
         year=current_year,
-        message=message.strip(),
+        escaped_message=_escape_docstring_text(message.strip()),
         rev_id=rev_id,
         down_revision=down_revision,
+        rev_id_lit=rev_id_lit,
+        down_revision_lit=down_revision_lit,
+        up_sql_lit=_double_quoted_repr(f"{rev_id}.up.sql"),
+        down_sql_lit=_double_quoted_repr(f"{rev_id}.down.sql"),
         create_date=create_date,
     )
 
     test_py = TEST_MIGRATION_TEMPLATE.format(
         year=current_year,
         rev_id=rev_id,
-        down_revision=down_revision,
+        rev_id_lit=rev_id_lit,
+        down_revision_lit=down_revision_lit,
     )
 
     # Ensure directories exist

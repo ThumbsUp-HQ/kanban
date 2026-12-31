@@ -98,7 +98,7 @@ CMD ["uvicorn", "kanban.app:create_app", "--factory", "--host", "0.0.0.0", "--po
 
 # Stage 4: agent-runner (extends runtime-slim, USER 65532:65532, zero EXPOSE directives)
 FROM runtime-slim AS agent-runner
-USER root
+USER 0:0
 # CASCADING CONTRACT [STOR-08]: Persistent mTLS enrollment state root for HOME=/nonexistent runner.
 RUN install -d -o 65532 -g 65532 -m 0700 /var/lib/kanban-runner && \
     printf '#!/bin/sh\nexec /opt/kanban/.venv/bin/python -m agent.remote_runner.cli "$@"\n' > /usr/local/bin/kanban-agent-runner && \
@@ -111,7 +111,7 @@ CMD ["run"]
 
 # Stage 4b: sandbox (extends runtime-slim, runs isolated script runner/worker, non-root UID 10001:10001)
 FROM runtime-slim AS sandbox
-USER root
+USER 0:0
 RUN groupadd -r -g 10001 sandbox && \
     useradd -r -u 10001 -g 10001 -s /usr/sbin/nologin -M -d /nonexistent sandbox && \
     install -d -o sandbox -g sandbox -m 0700 /run/kanban/sandbox && \

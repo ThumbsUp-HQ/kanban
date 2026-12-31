@@ -1,0 +1,15 @@
+$ COVERAGE_CORE=ctrace KB_TEST_DB_PREFIX=kanban_test_kan964 uv run pytest -q -W error --cov=kanban.api.middleware.json_limits --cov=kanban.app --cov-report=term-missing kanban/tests/api/middleware/test_json_limits_hardening.py kanban/tests/api/test_json_limits_middleware.py kanban/tests/security/test_sec_perim_005.py kanban/tests/api/test_entity_icons.py::test_json_limits_icon_upload_paths_and_anchored_regex kanban/tests/api/test_request_id.py kanban/tests/test_app.py kanban/tests/api/test_fake_env_decoy.py kanban/tests/test_api_docs.py kanban/tests/test_startup_schema_check.py kanban/tests/security/test_internal_route_isolation.py kanban/tests/test_web_static.py kanban/tests/test_llms_txt_casting.py kanban/tests/test_security_headers.py kanban/tests/api/test_system_about.py kanban/tests/api/test_system_status.py kanban/tests/mcp/test_live_mcp_mount.py kanban/tests/test_export_openapi.py kanban/tests/util/test_security_txt.py kanban/tests/security/test_admin_routes_protected.py kanban/tests/sandbox/test_sandbox_worker_tcp.py kanban/tests/achievements/test_achievement_catalog_assets.py kanban/tests/security/test_audit_sec_api_hardening.py kanban/tests/realtime/test_outbox_relay_privileges.py
+........................................................................ [ 26%]
+........................................................................ [ 52%]
+........................................................................ [ 78%]
+............................................................             [100%]
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                   Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------------
+kanban/api/middleware/json_limits.py     297      8    130      5    97%   224-225, 228->235, 231-234, 257->215, 494-497
+kanban/app.py                            731     15    176     17    96%   326->366, 351->366, 387->406, 400->406, 421, 426, 503-507, 537->546, 552-553, 581->585, 593->595, 624->632, 662, 688->exit, 707-708, 886->891, 957, 961, 974->exit, 1126
+----------------------------------------------------------------------------------
+TOTAL                                   1028     23    306     22    97%
+276 passed in 366.64s (0:06:06)

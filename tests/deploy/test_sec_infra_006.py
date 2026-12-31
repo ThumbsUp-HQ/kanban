@@ -140,7 +140,9 @@ def test_sec_infra_006_blocks_deploy_secrets_in_dockerignore_and_all_stages() ->
     """Block deploy/secrets/*.txt from Docker build context and all COPY/ADD layers."""
     patterns = _load_dockerignore_patterns()
     for rule in REQUIRED_DOCKERIGNORE_SECRET_RULES:
-        assert rule in patterns, f"Missing required .dockerignore rule: {rule}"
+        assert rule in patterns or f"**/{rule}" in patterns, (
+            f"Missing required .dockerignore rule: {rule}"
+        )
 
     for secret_rel in (
         "deploy/secrets",
@@ -188,8 +190,12 @@ def test_sec_infra_006_downstream_stage_isolation_and_compose_check_parity() -> 
         )
 
     mk_text = MAKEFILE_PATH.read_text(encoding="utf-8")
-    assert "trap cleanup EXIT" in mk_text
-    assert "docker compose -f docker-compose.yml --profile sandbox config --quiet" in mk_text
+    assert "trap 'rm -rf \"$$staging\"' EXIT" in mk_text or "trap cleanup EXIT" in mk_text
+    assert (
+        'docker compose -f "$$staging/docker-compose.yml" --profile sandbox config --quiet'
+        in mk_text
+        or "docker compose -f docker-compose.yml --profile sandbox config --quiet" in mk_text
+    )
     assert "uv run python -m scripts.check_compose_networks" in mk_text
 
 

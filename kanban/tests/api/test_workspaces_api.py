@@ -708,7 +708,9 @@ async def test_case_7_unit_coverage_direct_invocations(
     # Restore session factory
     app.state.session_factory = factory
 
-    # 3. Create workspace with principal not in users table (e.g. AGENT principal)
+    # 3. p6_71 forbids AGENT principals from creating workspaces (FORBIDDEN_WORKSPACE_CREATE).
+    from sqlalchemy.exc import ProgrammingError  # noqa: PLC0415
+
     agent_id = uuid.uuid4()
     await db_session.execute(
         text(
@@ -736,13 +738,13 @@ async def test_case_7_unit_coverage_direct_invocations(
         {"p_id": str(agent_id)},
     )
     req_valid = Request(scope={"type": "http", "app": app, "headers": []})
-    created = await create_workspace_endpoint(
-        body=CreateWorkspaceRequest(name="Agent WS", slug=f"agent-{uuid.uuid4().hex[:8]}"),
-        caller=agent_caller,
-        session=db_session,
-        request=req_valid,
-    )
-    assert created.name == "Agent WS"
+    with pytest.raises(ProgrammingError, match="FORBIDDEN_WORKSPACE_CREATE"):
+        await create_workspace_endpoint(
+            body=CreateWorkspaceRequest(name="Agent WS", slug=f"agent-{uuid.uuid4().hex[:8]}"),
+            caller=agent_caller,
+            session=db_session,
+            request=req_valid,
+        )
 
 
 @pytest.mark.asyncio

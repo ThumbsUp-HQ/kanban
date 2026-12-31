@@ -39,6 +39,7 @@ from mcp.context import (
 )
 from mcp.errors import KbMcpError, McpErrorCode, build_cross_scope_taint_error
 from mcp.help import build_help
+from mcp.metadata import is_production_mode
 from mcp.registry import Surface, ToolSpec
 from mcp.yaml_out import dump_yaml
 
@@ -962,6 +963,9 @@ class McpProtocolHandler:
         self.registry: Final[ToolRegistry] = registry
         self.session_store: Final[SessionStore] = session_store
         self.settings: Final[McpSettings] = settings
+        if not self.settings.auth_enabled and is_production_mode(self.settings):
+            msg = "auth_enabled=False is forbidden in production deployment modes"
+            raise ValueError(msg)
         self.internal_client: Final[KanbanApiClient | None] = internal_client
         self._fallback_rate_limit_hmac_key: bytes | None = None
 
@@ -1291,7 +1295,11 @@ class McpProtocolHandler:
             )
 
         if mutate_store and isinstance(self.session_store, InMemorySessionStore):
-            principal_key = self._resolve_initialize_principal_key(request, current_token_sha256)
+            principal_key = self._resolve_initialize_principal_key(
+                request,
+                current_token_sha256,
+                trusted_proxies=self.settings.trusted_proxies,
+            )
             activated = self.session_store.get_session(session_id, principal_key=principal_key)
             if activated is None:
                 return (
@@ -1374,7 +1382,7 @@ class McpProtocolHandler:
                     and 1 <= raw_ctx_aal <= 3  # noqa: PLR2004
                 ):
                     aal_level = raw_ctx_aal
-            elif not self.settings.auth_enabled:
+            elif not self.settings.auth_enabled and not is_production_mode(self.settings):
                 if caller_scopes is None and "x-kb-scopes" in request.headers:
                     caller_scopes = frozenset(
                         s.strip() for s in request.headers["x-kb-scopes"].split(",") if s.strip()
@@ -1401,7 +1409,9 @@ class McpProtocolHandler:
             key_id = (
                 (current_token_sha256.hex() if current_token_sha256 else None)
                 or session_id
-                or (request.client.host if request.client else "unknown")
+                or self._resolve_client_ip_for_request(
+                    request, trusted_proxies=self.settings.trusted_proxies
+                )
             )
             rl_err = await self._enforce_rate_limit(request, MCP_TOOLS_CALL_RATE_LIMIT, key_id)
             if rl_err is not None:
@@ -1501,8 +1511,32 @@ class McpProtocolHandler:
         return Response(status_code=204)
 
     @staticmethod
+    def _resolve_client_ip_for_request(
+        request: Request, *, trusted_proxies: str | None = None
+    ) -> str:
+        """Resolve spoof-resistant client IP via shared trusted-proxy XFF right-to-left walk."""
+        from kanban.security.client_ip import resolve_client_ip  # noqa: PLC0415
+
+        raw_proxies = trusted_proxies
+        if raw_proxies is None:
+            raw_proxies = (
+                os.environ.get("KB_TRUSTED_PROXIES")
+                or os.environ.get("KANBAN_TRUSTED_PROXIES")
+                or ""
+            )
+        scope = getattr(request, "scope", None)
+        if isinstance(scope, dict):
+            return resolve_client_ip(scope, trusted_proxies=raw_proxies, bucket_ipv6=False)
+        if request.client and request.client.host:
+            return request.client.host
+        return "unknown"
+
+    @staticmethod
     def _resolve_initialize_principal_key(
-        request: Request, token_sha256: bytes | None
+        request: Request,
+        token_sha256: bytes | None,
+        *,
+        trusted_proxies: str | None = None,
     ) -> str | None:
         """Compute stable caller principal/token/IP identifier for init throttling and quotas."""
         mcp_auth = getattr(request.state, "mcp_auth", None)
@@ -1511,8 +1545,11 @@ class McpProtocolHandler:
             return f"principal:{auth_pid}"
         if token_sha256 is not None:
             return f"token:{token_sha256.hex()}"
-        if request.client and request.client.host:
-            return f"ip:{request.client.host}"
+        client_ip = McpProtocolHandler._resolve_client_ip_for_request(
+            request, trusted_proxies=trusted_proxies
+        )
+        if client_ip and client_ip != "unknown":
+            return f"ip:{client_ip}"
         return None
 
     @staticmethod
@@ -1652,7 +1689,11 @@ class McpProtocolHandler:
 
         principal_key: str | None = None
         if request is not None:
-            principal_key = self._resolve_initialize_principal_key(request, token_sha256)
+            principal_key = self._resolve_initialize_principal_key(
+                request,
+                token_sha256,
+                trusted_proxies=self.settings.trusted_proxies,
+            )
             rl_init_err = await self._enforce_rate_limit(
                 request,
                 MCP_INITIALIZE_RATE_LIMIT,
@@ -2225,16 +2266,43 @@ class McpProtocolHandler:
                     }
                 )
 
+            is_read_doc_only = bool(
+                self.surface == Surface.DOCS
+                and tool_name == "search"
+                and auth_context.allowed_tools is not None
+                and "read_doc" in auth_context.allowed_tools
+                and "search" not in auth_context.allowed_tools
+                and "search_knowledge" not in auth_context.allowed_tools
+            )
+            if is_read_doc_only:
+                arg_id = arguments.get("id")
+                arg_query = arguments.get("query")
+                if arg_query is not None or not isinstance(arg_id, str) or not arg_id.strip():
+                    err = KbMcpError(
+                        code=McpErrorCode.EPHEMERAL_TOOL_FORBIDDEN,
+                        message=(
+                            "read_doc-only ephemeral tokens cannot invoke search query "
+                            "or list modes"
+                        ),
+                        allowed_tools=allowed_tools,
+                    )
+                    return JSONResponse(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "content": [{"type": "text", "text": err.to_yaml()}],
+                                "isError": True,
+                            },
+                        }
+                    )
+
             if self.internal_client is not None:
                 introspect_tool = tool_name
                 if self.surface == Surface.DOCS and tool_name == "search":
                     if auth_context.allowed_tools and "search" in auth_context.allowed_tools:
                         introspect_tool = "search"
-                    elif (
-                        auth_context.allowed_tools
-                        and "read_doc" in auth_context.allowed_tools
-                        and "search_knowledge" not in auth_context.allowed_tools
-                    ):
+                    elif is_read_doc_only:
                         introspect_tool = "read_doc"
                     else:
                         introspect_tool = "search_knowledge"

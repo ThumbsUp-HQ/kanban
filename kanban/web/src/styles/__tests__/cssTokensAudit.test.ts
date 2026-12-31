@@ -336,6 +336,156 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
     expect(cyclesStart).toBeGreaterThan(-1);
     expect(modulesEnd).toBeGreaterThan(cyclesStart);
     expect(routesTsx.slice(cyclesStart, modulesEnd)).not.toContain('style={{');
+
+    // Widen banned-hex guard across ALL app stylesheets under kanban/web/src/
+    const bannedGlobalHits: string[] = [];
+    for (const cssFile of allCssFiles) {
+      const relPath = path.relative(SRC_DIR, cssFile);
+      const cssContent = fs.readFileSync(cssFile, 'utf8').toLowerCase();
+      for (const badHex of ['#ca8a04', '#0284c7']) {
+        if (cssContent.includes(badHex)) {
+          bannedGlobalHits.push(`${relPath}: ${badHex}`);
+        }
+      }
+    }
+    expect(
+      bannedGlobalHits,
+      `Found banned low-contrast hexes in app stylesheets:\n${bannedGlobalHits.join('\n')}`,
+    ).toEqual([]);
+  });
+
+  it('programmatically verifies WCAG 2.2 AA (>= 4.5:1) contrast for all 6 KAN-929 status pills and disabled primary button across Light, Dark, and System Dark', () => {
+    const themeCss = fs
+      .readFileSync(path.join(STYLES_DIR, 'theme.css'), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+
+    function extractBlockVars(css: string, headerPattern: RegExp): Record<string, string> {
+      const vars: Record<string, string> = {};
+      const globalPattern = new RegExp(headerPattern.source, headerPattern.flags.includes('g') ? headerPattern.flags : `${headerPattern.flags}g`);
+      for (const match of css.matchAll(globalPattern)) {
+        const body = match[1] ?? '';
+        for (const decl of body.matchAll(/(--[a-zA-Z0-9_-]+)\s*:\s*([^;]+);/g)) {
+          const key = decl[1]?.trim();
+          const val = decl[2]?.trim();
+          if (key && val) vars[key] = val;
+        }
+      }
+      return vars;
+    }
+
+    const lightVars = {
+      ...extractBlockVars(themeCss, /(?:^|\n):root\s*\{([^}]*)\}/),
+      ...extractBlockVars(themeCss, /(?:^|\n):root:not\(\[hidden\]\)\s*\{([^}]*)\}/),
+    };
+    const darkVars = {
+      ...extractBlockVars(themeCss, /(?:^|\n)\[data-theme=["']dark["']\]\s*\{([^}]*)\}/),
+      ...extractBlockVars(themeCss, /(?:^|\n)\[data-theme=["']dark["']\]:not\(\[hidden\]\)\s*\{([^}]*)\}/),
+    };
+    const systemDarkVars = {
+      ...extractBlockVars(
+        themeCss,
+        /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme=["']light["']\]\)\s*\{([^}]*)\}/,
+      ),
+      ...extractBlockVars(
+        themeCss,
+        /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme=["']light["']\]\):not\(\[hidden\]\)\s*\{([^}]*)\}/,
+      ),
+    };
+
+    interface Rgba {
+      r: number;
+      g: number;
+      b: number;
+      a: number;
+    }
+
+    function resolveToken(vars: Record<string, string>, token: string, depth = 0): string {
+      expect(depth, `Circular CSS variable reference for ${token}`).toBeLessThan(10);
+      const raw = vars[token];
+      expect(raw, `Missing token ${token} in theme block`).toBeTruthy();
+      const varMatch = /^var\(\s*(--[a-zA-Z0-9_-]+)\s*\)$/.exec(raw ?? '');
+      if (varMatch?.[1]) return resolveToken(vars, varMatch[1], depth + 1);
+      return raw ?? '';
+    }
+
+    function parseColor(input: string): Rgba {
+      const hex = /^#([0-9a-f]{6})$/i.exec(input.trim());
+      if (hex?.[1]) {
+        return {
+          r: Number.parseInt(hex[1].slice(0, 2), 16),
+          g: Number.parseInt(hex[1].slice(2, 4), 16),
+          b: Number.parseInt(hex[1].slice(4, 6), 16),
+          a: 1,
+        };
+      }
+      const rgba = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/i.exec(
+        input.trim(),
+      );
+      if (rgba) {
+        return {
+          r: Number(rgba[1]),
+          g: Number(rgba[2]),
+          b: Number(rgba[3]),
+          a: rgba[4] !== undefined ? Number(rgba[4]) : 1,
+        };
+      }
+      throw new Error(`Unsupported color format in theme.css: ${input}`);
+    }
+
+    function composite(fg: Rgba, bg: Rgba): Rgba {
+      const a = fg.a + bg.a * (1 - fg.a);
+      if (a === 0) return { r: 0, g: 0, b: 0, a: 0 };
+      return {
+        r: Math.round((fg.r * fg.a + bg.r * bg.a * (1 - fg.a)) / a),
+        g: Math.round((fg.g * fg.a + bg.g * bg.a * (1 - fg.a)) / a),
+        b: Math.round((fg.b * fg.a + bg.b * bg.a * (1 - fg.a)) / a),
+        a,
+      };
+    }
+
+    function relativeLuminance(c: Rgba): number {
+      const lin = (channel: number): number => {
+        const s = channel / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+    }
+
+    function contrastRatio(fg: Rgba, bg: Rgba): number {
+      const l1 = relativeLuminance(fg);
+      const l2 = relativeLuminance(bg);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    }
+
+    const pairs: { name: string; fgToken: string; bgToken: string; backdropToken: string }[] = [
+      { name: 'active', fgToken: '--state-completed-fg', bgToken: '--state-completed-bg', backdropToken: '--surface-card' },
+      { name: 'upcoming', fgToken: '--state-unstarted-fg', bgToken: '--state-unstarted-bg', backdropToken: '--surface-card' },
+      { name: 'in-progress', fgToken: '--state-started-fg', bgToken: '--state-started-bg', backdropToken: '--surface-card' },
+      { name: 'backlog', fgToken: '--role-admin-fg', bgToken: '--role-admin-bg', backdropToken: '--surface-card' },
+      { name: 'paused', fgToken: '--state-backlog-fg', bgToken: '--state-backlog-bg', backdropToken: '--surface-card' },
+      { name: 'cancelled', fgToken: '--state-cancelled-fg', bgToken: '--state-cancelled-bg', backdropToken: '--surface-card' },
+      { name: 'disabled-btn-primary', fgToken: '--fg-muted', bgToken: '--surface-well', backdropToken: '--surface-card' },
+    ];
+
+    const themes: { label: string; vars: Record<string, string> }[] = [
+      { label: 'light', vars: lightVars },
+      { label: 'dark', vars: darkVars },
+      { label: 'system-dark', vars: systemDarkVars },
+    ];
+
+    for (const theme of themes) {
+      for (const pair of pairs) {
+        const backdrop = parseColor(resolveToken(theme.vars, pair.backdropToken));
+        const bgRaw = parseColor(resolveToken(theme.vars, pair.bgToken));
+        const bg = composite(bgRaw, backdrop);
+        const fg = composite(parseColor(resolveToken(theme.vars, pair.fgToken)), bg);
+        const ratio = contrastRatio(fg, bg);
+        expect(
+          ratio,
+          `${theme.label} ${pair.name} (${pair.fgToken} on ${pair.bgToken}) contrast ${ratio.toFixed(2)}:1 < 4.5:1`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 
   it('verifies KAN-931 StateBadge color-mix contrast, Custom Fields semantic active pills, and theme.css dark parity', () => {

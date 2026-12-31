@@ -8,6 +8,7 @@ import base64
 import hashlib
 import hmac
 import html
+import json
 import logging
 import os
 import secrets
@@ -216,6 +217,59 @@ CONSENT_STYLE_SHA256: Final[str] = base64.b64encode(
 ).decode("ascii")
 
 
+def _build_consent_csrf_message(  # noqa: PLR0913, PLR0917
+    session_id: uuid.UUID | str | None,
+    client_id: str,
+    redirect_uri: str,
+    code_challenge: str,
+    state: str,
+    surface: str,
+    exp: int,
+    *,
+    resource: str = "",
+    code_challenge_method: str = "",
+    requested_scopes: Sequence[str] = (),
+) -> bytes:
+    """Build delimiter-unambiguous v2 canonical JSON payload for consent CSRF HMAC."""
+    canonical_scopes = sorted(set(requested_scopes))
+    payload = {
+        "v": 2,
+        "sid": str(session_id or ""),
+        "cid": client_id,
+        "ruri": redirect_uri,
+        "cc": code_challenge,
+        "ccm": code_challenge_method,
+        "st": state,
+        "surf": surface,
+        "res": resource,
+        "scopes": canonical_scopes,
+        "exp": exp,
+    }
+    encoded = json.dumps(payload, separators=(",", ":"), sort_keys=True, ensure_ascii=True)
+    return f"v2|{encoded}".encode()
+
+
+def parse_consent_csrf_scopes(token: str) -> list[str] | None:
+    """Extract canonical requested_scopes embedded inside a v2 consent CSRF token."""
+    if not token:
+        return None
+    parts = token.split(".")
+    if len(parts) != 3:  # noqa: PLR2004
+        return None
+    b64_scopes = parts[1].strip()
+    if not b64_scopes:
+        return None
+    try:
+        padded = b64_scopes + ("=" * (-len(b64_scopes) % 4))
+        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
+        parsed = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(parsed, list) or not all(isinstance(s, str) for s in parsed):
+        return None
+    return sorted(set(parsed))
+
+
 def generate_consent_csrf_token(  # noqa: PLR0913, PLR0917
     session_hmac_key: bytes,
     session_id: uuid.UUID | str | None,
@@ -226,20 +280,37 @@ def generate_consent_csrf_token(  # noqa: PLR0913, PLR0917
     surface: str,
     ttl_seconds: int = OAUTH_CONSENT_CSRF_MAX_TTL,
     now: float | None = None,
+    *,
+    resource: str = "",
+    code_challenge_method: str = "",
+    requested_scopes: Sequence[str] = (),
 ) -> str:
-    """Generate short-TTL HMAC-SHA256 token binding caller session and authorization parameters."""
+    """Generate short-TTL v2 HMAC-SHA256 token binding caller session and OAuth parameters."""
     current_time = int(time.time() if now is None else now)
     effective_ttl = min(max(ttl_seconds, 1), OAUTH_CONSENT_CSRF_MAX_TTL)
     exp = current_time + effective_ttl
-    sess_str = str(session_id or "")
+    canonical_scopes = sorted(set(requested_scopes))
+    scopes_json = json.dumps(canonical_scopes, separators=(",", ":"), ensure_ascii=True).encode(
+        "utf-8"
+    )
+    b64_scopes = base64.urlsafe_b64encode(scopes_json).decode("ascii").rstrip("=")
 
     subkey = derive_subkey(session_hmac_key, OAUTH_CONSENT_CSRF_PURPOSE)
-    msg = (
-        f"v1|{sess_str}|{client_id}|{redirect_uri}|{code_challenge}|{state}|{surface}|{exp}"
-    ).encode()
+    msg = _build_consent_csrf_message(
+        session_id=session_id,
+        client_id=client_id,
+        redirect_uri=redirect_uri,
+        code_challenge=code_challenge,
+        state=state,
+        surface=surface,
+        exp=exp,
+        resource=resource,
+        code_challenge_method=code_challenge_method,
+        requested_scopes=canonical_scopes,
+    )
     raw_sig = hmac.new(subkey, msg, "sha256").digest()
     sig = base64.urlsafe_b64encode(raw_sig).decode("ascii").rstrip("=")
-    return f"{exp}.{sig}"
+    return f"{exp}.{b64_scopes}.{sig}"
 
 
 def verify_consent_csrf_token(  # noqa: PLR0913, PLR0917
@@ -252,12 +323,14 @@ def verify_consent_csrf_token(  # noqa: PLR0913, PLR0917
     state: str,
     surface: str,
     now: float | None = None,
+    *,
+    resource: str = "",
+    code_challenge_method: str = "",
+    requested_scopes: Sequence[str] | None = None,
 ) -> bool:
-    """Cryptographically verify authenticity and expiration of OAuth consent CSRF token."""
-    if not token or "." not in token:
-        return False
-    parts = token.split(".", 1)
-    if len(parts) != 2:  # noqa: PLR2004
+    """Cryptographically verify authenticity and expiration of v2 OAuth consent CSRF token."""
+    parts = token.split(".") if token else []
+    if len(parts) != 3:  # noqa: PLR2004
         return False
     try:
         exp = int(parts[0])
@@ -265,17 +338,33 @@ def verify_consent_csrf_token(  # noqa: PLR0913, PLR0917
         return False
 
     current_time = int(time.time() if now is None else now)
-    if current_time > exp:
+    token_scopes = parse_consent_csrf_scopes(token)
+    if current_time > exp or token_scopes is None:
         return False
 
-    sess_str = str(session_id or "")
+    if requested_scopes is not None:
+        effective_scopes = sorted(set(requested_scopes))
+        if effective_scopes != token_scopes:
+            return False
+    else:
+        effective_scopes = token_scopes
+
     subkey = derive_subkey(session_hmac_key, OAUTH_CONSENT_CSRF_PURPOSE)
-    msg = (
-        f"v1|{sess_str}|{client_id}|{redirect_uri}|{code_challenge}|{state}|{surface}|{exp}"
-    ).encode()
+    msg = _build_consent_csrf_message(
+        session_id=session_id,
+        client_id=client_id,
+        redirect_uri=redirect_uri,
+        code_challenge=code_challenge,
+        state=state,
+        surface=surface,
+        exp=exp,
+        resource=resource,
+        code_challenge_method=code_challenge_method,
+        requested_scopes=effective_scopes,
+    )
     raw_sig = hmac.new(subkey, msg, "sha256").digest()
     expected_sig = base64.urlsafe_b64encode(raw_sig).decode("ascii").rstrip("=")
-    return hmac.compare_digest(expected_sig, parts[1].strip().rstrip("="))
+    return hmac.compare_digest(expected_sig, parts[2].strip().rstrip("="))
 
 
 class OAuth2Error(Exception):
@@ -855,6 +944,8 @@ def render_consent_screen(  # noqa: PLR0913
       <input type="hidden" name="code_challenge" value="{html.escape(code_challenge)}" />
       <input type="hidden" name="code_challenge_method"
              value="{html.escape(code_challenge_method)}" />
+      <input type="hidden" name="requested_scopes"
+             value="{html.escape(" ".join(sorted(set(requested_scopes))))}" />
       <input type="hidden" name="state" value="{html.escape(state)}" />
       <input type="hidden" name="csrf_token" value="{html.escape(csrf_token)}" />
 

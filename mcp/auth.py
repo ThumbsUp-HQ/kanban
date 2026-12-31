@@ -303,6 +303,9 @@ class McpAuthMiddleware:
         self.surface: Final[Surface | None] = surface
         self.internal_client: Final[KanbanApiClient | None] = internal_client
         self.settings: Final[McpSettings] = settings or McpSettings()
+        if not self.settings.auth_enabled and is_production_mode(self.settings):
+            msg = "auth_enabled=False is forbidden in production deployment modes"
+            raise ValueError(msg)
         self.cache: Final[IntrospectionCache] = cache if cache is not None else get_default_cache()
         self._jwks_cache: JwksKeyCache | None = None
 
@@ -584,6 +587,15 @@ class McpAuthMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+
+        # Unconditionally strip spoofable internal auth headers before any bypass or exit path.
+        initial_headers = scope.get("headers")
+        if initial_headers:
+            scope["headers"] = [
+                (k, v)
+                for k, v in initial_headers
+                if k.lower() not in _UNTRUSTED_CLIENT_AUTH_HEADERS
+            ]
 
         if not self.settings.auth_enabled:
             await self.app(scope, receive, send)

@@ -456,7 +456,7 @@ index 9d2b524c2..3eb851c49 100644
 -    return await _handle_llm_audit(args, bundle, context, t0)
 +    return await _handle_llm_audit(args, bundle, context, t0, scrubber=scrubber)
 diff --git a/agent/qa_validator/auditor.py b/agent/qa_validator/auditor.py
-index 90678021e..784a3bf2b 100644
+index 90678021e..12a0d19c1 100644
 --- a/agent/qa_validator/auditor.py
 +++ b/agent/qa_validator/auditor.py
 @@ -4,7 +4,6 @@
@@ -520,7 +520,7 @@ index 90678021e..784a3bf2b 100644
 -    )
 +    """Return the pinned canonical reality-checker prompt with passive forensic override."""
 +    _ = repo_root
-+    return f"{CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD.strip()}{PASSIVE_FORENSIC_OVERRIDE}"
++    return f"{CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD}{PASSIVE_FORENSIC_OVERRIDE}"
  
 -    base_prompt = ""
 -    for cand in candidates:
@@ -1382,7 +1382,7 @@ index 5585117ae..279493138 100644
      res_failed = enforce_anti_fantasy(v_failed, clean_checks)
      assert res_failed.readiness == "FAILED"
 diff --git a/agent/tests/qa_validator/test_bundle_inspector.py b/agent/tests/qa_validator/test_bundle_inspector.py
-index 4cb873d77..dedfe6e81 100644
+index 4cb873d77..62655228a 100644
 --- a/agent/tests/qa_validator/test_bundle_inspector.py
 +++ b/agent/tests/qa_validator/test_bundle_inspector.py
 @@ -4,24 +4,25 @@

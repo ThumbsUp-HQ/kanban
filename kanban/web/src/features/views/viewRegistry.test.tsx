@@ -37,6 +37,7 @@ import {
   useIssueKeyboardMap,
   defaultQueryClient,
   computeStateSummary,
+  shouldProcessIssueUpdatedEvent,
 } from './viewRegistry';
 import { FIXTURE_12_ISSUES } from './fixtures';
 import * as viewsApi from './viewsApi';
@@ -2209,6 +2210,11 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
       ];
 
       const promptSpy = vi.spyOn(window, 'prompt');
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qc.setQueryData(['states', 'KAN'], [
+        { id: 'state-todo', name: 'Todo', group: 'unstarted', sort_order: 1 },
+        { id: 'state-in-review', name: 'In Review', group: 'started', sort_order: 2, wip_hard_limit: 3 },
+      ]);
 
       render(
         <IssuesWorkspaceRoute
@@ -2216,6 +2222,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
           initialLayout="list"
           initialIssues={testIssues}
           isProjectAdmin={true}
+          queryClient={qc}
         />
       );
 
@@ -3702,6 +3709,519 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
       } finally {
         globalThis.fetch = originalFetch;
       }
+    });
+  });
+
+  describe('KAN-949 Authoritative Board WIP Limits & Pagination Hydration', () => {
+    const originalFetch = globalThis.fetch;
+
+    afterEach(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    it('renders neutral columns without fake WIP 3 badges when projectStates have not loaded yet', () => {
+      const preLoadIssues: IssueItem[] = Array.from({ length: 4 }, (_, i) => ({
+        id: `pre-${String(i)}`,
+        key: `KAN-PRE-${String(i + 1)}`,
+        summary: `Preload item ${String(i + 1)}`,
+        state: {
+          id: i < 2 ? 'state-in-progress' : 'state-in-review',
+          name: i < 2 ? 'In Progress' : 'In Review',
+          group: 'started',
+        },
+        priority: { slug: 'medium', label: 'Medium' },
+      }));
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { container } = render(
+        <IssuesWorkspaceRoute
+          projectKey="KAN"
+          initialLayout="board"
+          initialIssues={preLoadIssues}
+          queryClient={qc}
+        />,
+      );
+
+      expect(container.querySelectorAll('.board-column-wip').length).toBe(0);
+      expect(container.querySelectorAll('.board-column--warn').length).toBe(0);
+      expect(screen.queryByTestId('wip-warning-state-in-progress')).toBeNull();
+      expect(screen.queryByTestId('wip-warning-state-in-review')).toBeNull();
+    });
+
+    it('displays no WIP badge or warning border when server returns null limits for state-in-progress and state-in-review', async () => {
+      const nullLimitStates = [
+        { id: 'state-in-progress', name: 'In Progress', group: 'started', sort_order: 1, wip_soft_limit: null, wip_hard_limit: null, issue_count: 5 },
+        { id: 'state-in-review', name: 'In Review', group: 'started', sort_order: 2, wip_soft_limit: null, wip_hard_limit: null, issue_count: 4 },
+      ];
+      const serverIssues = Array.from({ length: 5 }, (_, i) => ({
+        id: `null-${String(i)}`,
+        key: `KAN-NULL-${String(i + 1)}`,
+        summary: `Null WIP issue ${String(i + 1)}`,
+        state: { id: 'state-in-progress', name: 'In Progress', group: 'started' },
+        priority: { slug: 'low', label: 'Low' },
+      }));
+
+      globalThis.fetch = vi.fn().mockImplementation((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith('/states')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ items: nullLimitStates }),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ items: serverIssues, next_cursor: null, total: 5 }),
+        });
+      });
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { container } = render(
+        <IssuesWorkspaceRoute projectKey="KAN" initialLayout="board" queryClient={qc} />,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('board-column-state-in-progress')).toBeDefined();
+      });
+      await waitFor(() => {
+        expect(screen.getByText('5')).toBeDefined();
+      });
+
+      expect(container.querySelectorAll('.board-column-wip').length).toBe(0);
+      expect(container.querySelectorAll('.board-column--warn').length).toBe(0);
+      expect(screen.queryByTestId('wip-warning-state-in-progress')).toBeNull();
+      expect(screen.queryByTestId('wip-warning-state-in-review')).toBeNull();
+    });
+
+    it('preserves authoritative WIP warning badge and count across staged pagination pages', async () => {
+      let resolvePage2: ((value: unknown) => void) | undefined;
+      const page2Promise = new Promise((resolve) => {
+        resolvePage2 = resolve;
+      });
+
+      const authStates = [
+        {
+          id: 'st-auth-progress',
+          name: 'In Progress',
+          group: 'started',
+          sort_order: 1,
+          wip_soft_limit: 3,
+          wip_hard_limit: null,
+          issue_count: 5,
+        },
+        {
+          id: 'st-auth-done',
+          name: 'Done',
+          group: 'completed',
+          sort_order: 2,
+          wip_soft_limit: null,
+          wip_hard_limit: null,
+          issue_count: 0,
+        },
+      ];
+      const page1Issues = [
+        {
+          id: 'pg-1',
+          key: 'KAN-PG-1',
+          summary: 'Page 1 Issue A',
+          state: { id: 'st-auth-progress', name: 'In Progress', group: 'started' },
+          priority: { slug: 'high', label: 'High' },
+        },
+        {
+          id: 'pg-2',
+          key: 'KAN-PG-2',
+          summary: 'Page 1 Issue B',
+          state: { id: 'st-auth-progress', name: 'In Progress', group: 'started' },
+          priority: { slug: 'medium', label: 'Medium' },
+        },
+      ];
+      const page2Issues = [
+        {
+          id: 'pg-3',
+          key: 'KAN-PG-3',
+          summary: 'Page 2 Issue C',
+          state: { id: 'st-auth-progress', name: 'In Progress', group: 'started' },
+          priority: { slug: 'medium', label: 'Medium' },
+        },
+        {
+          id: 'pg-4',
+          key: 'KAN-PG-4',
+          summary: 'Page 2 Issue D',
+          state: { id: 'st-auth-progress', name: 'In Progress', group: 'started' },
+          priority: { slug: 'low', label: 'Low' },
+        },
+        {
+          id: 'pg-5',
+          key: 'KAN-PG-5',
+          summary: 'Page 2 Issue E',
+          state: { id: 'st-auth-progress', name: 'In Progress', group: 'started' },
+          priority: { slug: 'low', label: 'Low' },
+        },
+      ];
+
+      globalThis.fetch = vi.fn().mockImplementation((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith('/states')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ items: authStates }),
+          });
+        }
+        if (url.includes('cursor=page-2')) {
+          return page2Promise;
+        }
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ items: page1Issues, next_cursor: 'page-2', total: 5 }),
+        });
+      });
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <IssuesWorkspaceRoute projectKey="KAN" initialLayout="board" queryClient={qc} />,
+      );
+
+      // During page 1 (only 2 issues loaded), authoritative states immediately show WIP 3 warning with count 5
+      await waitFor(() => {
+        expect(screen.getByTestId('wip-warning-st-auth-progress')).toBeDefined();
+      });
+      const col = screen.getByTestId('board-column-st-auth-progress');
+      expect(col.classList.contains('board-column--wip-soft')).toBe(true);
+      expect(within(col).getByText('(WIP 3)')).toBeDefined();
+      expect(within(col).getByText('5')).toBeDefined();
+
+      // Finish pagination page 2 (all 5 issues loaded) - WIP warning badge MUST remain visible
+      await act(async () => {
+        resolvePage2?.({
+          ok: true,
+          json: () => Promise.resolve({ items: page2Issues, next_cursor: null, total: 5 }),
+        });
+        await Promise.resolve();
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByTestId('issues-staged-loading-indicator')).toBeNull();
+      });
+      expect(screen.getByTestId('wip-warning-st-auth-progress')).toBeDefined();
+      expect(col.classList.contains('board-column--wip-soft')).toBe(true);
+      expect(within(col).getByText('(WIP 3)')).toBeDefined();
+      expect(within(col).getByText('5')).toBeDefined();
+    });
+
+    it('handles shouldProcessIssueUpdatedEvent and immediate transition patch variants (revert, payload, fallback, non-object)', async () => {
+      expect(shouldProcessIssueUpdatedEvent(new Event('kb:issue-updated'), 'KAN')).toBe(true);
+      expect(shouldProcessIssueUpdatedEvent(new CustomEvent('kb:issue-updated', { detail: 'bad' }), 'KAN')).toBe(false);
+      expect(
+        shouldProcessIssueUpdatedEvent(new CustomEvent('kb:issue-updated', { detail: { resync_required: true } }), 'KAN'),
+      ).toBe(true);
+      expect(
+        shouldProcessIssueUpdatedEvent(new CustomEvent('kb:issue-updated', { detail: { topic: 'resync_required' } }), 'KAN'),
+      ).toBe(true);
+      expect(
+        shouldProcessIssueUpdatedEvent(
+          new CustomEvent('kb:issue-updated', { detail: { payload: { project_key: 'KAN' } } }),
+          'KAN',
+        ),
+      ).toBe(true);
+      expect(
+        shouldProcessIssueUpdatedEvent(
+          new CustomEvent('kb:issue-updated', { detail: { payload: { project_key: 'OTHER' } } }),
+          'KAN',
+        ),
+      ).toBe(false);
+
+      const liveStates = [
+        { id: 'st-todo', name: 'Todo', group: 'unstarted', sort_order: 1, emoji: '📋', color_hex: '#3b82f6' },
+        { id: 'st-prog', name: 'In Progress', group: 'started', sort_order: 2, color_hex: '#f59e0b' },
+      ];
+      const liveIssues = [
+        {
+          id: 'evt-1',
+          key: 'KAN-EVT-1',
+          summary: 'Event Issue',
+          state: { id: 'st-prog', name: 'In Progress', group: 'started' },
+          priority: { slug: 'medium', label: 'Medium' },
+        },
+      ];
+      globalThis.fetch = vi.fn().mockImplementation((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith('/states')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ items: liveStates }) });
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ items: liveIssues, next_cursor: null, total: 1 }) });
+      });
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(<IssuesWorkspaceRoute projectKey="KAN" initialLayout="board" queryClient={qc} />);
+      await waitFor(() => {
+        expect(screen.getByTestId('board-column-st-prog')).toBeDefined();
+      });
+
+      // Dispatch non-object / missing-key / missing-state / revert / payload / unmatched events
+      act(() => {
+        window.dispatchEvent(new Event('kb:issue-updated'));
+        window.dispatchEvent(new CustomEvent('kb:issue-updated', { detail: { project_key: 'KAN' } }));
+        window.dispatchEvent(new CustomEvent('kb:issue-updated', { detail: { project_key: 'KAN', issue_key: 'KAN-EVT-1' } }));
+        window.dispatchEvent(
+          new CustomEvent('kb:issue-updated', {
+            detail: {
+              topic: 'workflow.gate.rejected',
+              payload: { project_key: 'KAN', issue_key: 'KAN-EVT-1', from_state_id: 'st-todo' },
+            },
+          }),
+        );
+        window.dispatchEvent(
+          new CustomEvent('kb:issue-updated', {
+            detail: {
+              topic: 'workflow.gate.approved',
+              payload: { project_key: 'KAN', issue_key: 'KAN-EVT-1', to_state_name: 'Unknown Lane' },
+            },
+          }),
+        );
+        window.dispatchEvent(
+          new CustomEvent('kb:issue-updated', {
+            detail: {
+              topic: 'workflow.gate.approved',
+              payload: { project_key: 'KAN', issue_key: 'KAN-EVT-1', to_state_id: 'st-custom-id' },
+            },
+          }),
+        );
+        window.dispatchEvent(
+          new CustomEvent('kb:issue-updated', {
+            detail: {
+              topic: 'workflow.gate.rejected',
+              project_key: 'KAN',
+              issue_key: 'KAN-EVT-1',
+              from_state_name: 'Todo',
+            },
+          }),
+        );
+        window.dispatchEvent(
+          new CustomEvent('kb:issue-updated', {
+            detail: {
+              topic: 'workflow.gate.approved',
+              project_key: 'KAN',
+              issue_key: 'KAN-EVT-1',
+              to_state_name: 'In Progress',
+            },
+          }),
+        );
+        window.dispatchEvent(
+          new CustomEvent('kb:issue-updated', {
+            detail: {
+              topic: 'workflow.gate.approved',
+              project_key: 'KAN',
+              issue_key: 'KAN-EVT-1',
+              to_state_id: 'st-no-name-match',
+            },
+          }),
+        );
+        window.dispatchEvent(
+          new CustomEvent('kb:issue-updated', {
+            detail: {
+              topic: 'workflow.gate.approved',
+              project_key: 'KAN',
+              issue_key: 'KAN-EVT-1',
+              to_state_name: 'Only Custom Name',
+            },
+          }),
+        );
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('board-column-st-todo')).toBeDefined();
+      });
+    });
+
+    it('handles remote peek response without key and with resolved key gracefully', async () => {
+      window.history.pushState({}, '', '/projects/KAN/issues?layout=list&peek=KAN-MISSING-KEY');
+      const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValueOnce({});
+      globalThis.fetch = vi.fn().mockImplementation((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith('/states')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ items: [] }) });
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ items: [], next_cursor: null, total: 0 }) });
+      });
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { unmount } = render(<IssuesWorkspaceRoute projectKey="KAN" initialLayout="list" queryClient={qc} />);
+      await waitFor(() => {
+        expect(getSpy).toHaveBeenCalled();
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      unmount();
+
+      getSpy.mockClear();
+      window.history.pushState({}, '', '/projects/KAN/issues?layout=list&peek=KAN-ERROR-KEY');
+      getSpy.mockRejectedValue(new Error('Remote peek 404'));
+      const qcErr = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { unmount: unmountErr } = render(<IssuesWorkspaceRoute projectKey="KAN" initialLayout="list" queryClient={qcErr} />);
+      await waitFor(() => {
+        expect(getSpy).toHaveBeenCalled();
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      unmountErr();
+
+      getSpy.mockClear();
+      window.history.pushState({}, '', '/projects/KAN/issues?layout=list&peek=KAN-RESOLVED-KEY');
+      getSpy.mockResolvedValue({
+        id: 'rem-1',
+        key: 'KAN-RESOLVED-KEY',
+        summary: 'Resolved Remote Issue',
+        state: { id: 'st-1', name: 'Todo', group: 'unstarted' },
+        priority: { slug: 'low', label: 'Low' },
+      });
+      const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(<IssuesWorkspaceRoute projectKey="KAN" initialLayout="list" queryClient={qc2} />);
+      await waitFor(() => {
+        expect(getSpy).toHaveBeenCalled();
+      });
+      await waitFor(() => {
+        expect(qc2.getQueryData(['issue', 'KAN-RESOLVED-KEY'])).toBeDefined();
+      });
+
+      // Unmount while remote peek request is still in-flight to cover !active guards
+      let resolveLate: ((v: unknown) => void) | undefined;
+      let rejectLate: ((e: Error) => void) | undefined;
+      getSpy.mockImplementationOnce(
+        () => new Promise((res) => { resolveLate = res; }),
+      );
+      window.history.pushState({}, '', '/projects/KAN/issues?layout=list&peek=KAN-LATE-OK');
+      const { unmount: unmountLateOk } = render(
+        <IssuesWorkspaceRoute
+          projectKey="KAN"
+          initialLayout="list"
+          queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        />,
+      );
+      unmountLateOk();
+      await act(async () => {
+        resolveLate?.({ key: 'KAN-LATE-OK' });
+        await Promise.resolve();
+      });
+
+      getSpy.mockImplementationOnce(
+        () => new Promise((_, rej) => { rejectLate = rej; }),
+      );
+      window.history.pushState({}, '', '/projects/KAN/issues?layout=list&peek=KAN-LATE-ERR');
+      const { unmount: unmountLateErr } = render(
+        <IssuesWorkspaceRoute
+          projectKey="KAN"
+          initialLayout="list"
+          queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        />,
+      );
+      unmountLateErr();
+      await act(async () => {
+        rejectLate?.(new Error('late err'));
+        await Promise.resolve();
+      });
+      getSpy.mockRestore();
+    });
+
+    it('covers live timeline BLOCKS/BLOCKED_BY inbound/outbound restricted, dedup, missing-key, and error branches', async () => {
+      window.history.pushState({}, '', '/projects/KAN/issues?layout=timeline');
+      const dayOffset = (offsetDays: number): string => {
+        const d = new Date();
+        d.setDate(d.getDate() + offsetDays);
+        return d.toISOString().slice(0, 10);
+      };
+      const tlIssues = [
+        {
+          id: 'tl-1',
+          key: 'KAN-TL-1',
+          summary: 'Timeline Issue 1',
+          state: { id: 'st-1', name: 'In Progress', group: 'started' },
+          priority: { slug: 'high', label: 'High' },
+          start_date: dayOffset(0),
+          due_date: dayOffset(2),
+        },
+        {
+          id: 'tl-2',
+          key: 'KAN-TL-2',
+          summary: 'Timeline Issue 2',
+          state: { id: 'st-1', name: 'In Progress', group: 'started' },
+          priority: { slug: 'medium', label: 'Medium' },
+          start_date: dayOffset(4),
+          due_date: dayOffset(6),
+        },
+        {
+          id: 'tl-3',
+          key: 'KAN-TL-3',
+          summary: 'Timeline Issue 3',
+          state: { id: 'st-1', name: 'In Progress', group: 'started' },
+          priority: { slug: 'low', label: 'Low' },
+          start_date: dayOffset(7),
+          due_date: dayOffset(9),
+        },
+      ];
+      globalThis.fetch = vi.fn().mockImplementation((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith('/states')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ items: [{ id: 'st-1', name: 'In Progress', group: 'started', sort_order: 1 }] }),
+          });
+        }
+        if (url.includes('/projects/KAN/issues')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ items: tlIssues, next_cursor: null, total: 3 }),
+          });
+        }
+        if (url.includes('/objects/KAN-TL-1/links')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve({
+                outbound: [
+                  { link_type: 'BLOCKS', target: { key: 'KAN-TL-2', restricted: false } },
+                  { link_type: 'BLOCKS', target: { key: 'KAN-TL-2', restricted: false } },
+                  { link_type: 'BLOCKS', target: { restricted: false } },
+                  { link_type: 'BLOCKS', target: { restricted: true }, link_state: 'RESOLVED' },
+                  { link_type: 'BLOCKED_BY', target: { restricted: false } },
+                  { link_type: 'BLOCKED_BY', target: { key: 'KAN-TL-3', restricted: false } },
+                  { link_type: 'BLOCKED_BY', target: { key: 'KAN-TL-3', restricted: false } },
+                  { link_type: 'BLOCKED_BY', target: { restricted: true }, link_state: 'RESOLVED' },
+                  { link_type: 'RELATES_TO', target: { key: 'KAN-TL-9', restricted: false } },
+                ],
+                inbound: [
+                  { link_type: 'BLOCKS', source: { restricted: false } },
+                  { link_type: 'BLOCKS', source: { key: 'KAN-TL-4', restricted: false }, link_state: 'RESOLVED' },
+                  { link_type: 'BLOCKS', source: { key: 'KAN-TL-4', restricted: false }, link_state: 'RESOLVED' },
+                  { link_type: 'BLOCKS', source: { key: 'KAN-TL-6', restricted: false } },
+                  { link_type: 'BLOCKS', source: { restricted: true } },
+                  { link_type: 'BLOCKED_BY', source: { key: 'KAN-TL-5', restricted: false }, link_state: 'ACTIVE' },
+                  { link_type: 'BLOCKED_BY', source: { key: 'KAN-TL-5', restricted: false }, link_state: 'ACTIVE' },
+                  { link_type: 'BLOCKED_BY', source: { key: 'KAN-TL-7', restricted: false } },
+                  { link_type: 'BLOCKED_BY', source: { restricted: false } },
+                  { link_type: 'BLOCKED_BY', source: { restricted: true } },
+                  { link_type: 'RELATES_TO', source: { key: 'KAN-TL-9', restricted: false } },
+                ],
+              }),
+          });
+        }
+        if (url.includes('/objects/KAN-TL-2/links')) {
+          return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) });
+        }
+        if (url.includes('/objects/KAN-TL-3/links')) {
+          return Promise.reject(new Error('Links network error'));
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ items: [] }) });
+      });
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { container } = render(
+        <IssuesWorkspaceRoute projectKey="KAN" initialLayout="timeline" queryClient={qc} />,
+      );
+      await waitFor(() => {
+        expect(container.querySelector('.timeline-svg-overlay path.gantt-arrow')).not.toBeNull();
+      });
     });
   });
 });

@@ -67,6 +67,7 @@ FORGEJO_T0_JOB_IDS = [
 FORGEJO_JOB_IDS = [
     *FORGEJO_T0_JOB_IDS,
     "docker-build",
+    "clear-stale-ci-approval",
     "coverage-gate",
     "docker-push",
 ]
@@ -226,10 +227,20 @@ def test_forgejo_jobs_t0_fanout_and_unique_job_names(
     for name, job in forgejo_jobs.items():
         if name in {"coverage-gate", "docker-push"}:
             assert job["runs-on"] == ["inferrence1"], name
+        elif name == "clear-stale-ci-approval":
+            assert job["runs-on"] == ["ephemeral-pr-sandbox"], name
+            assert (
+                job["if"] == "github.event_name == 'pull_request' && "
+                "github.event.action == 'synchronize'"
+            )
+            assert all(
+                not str(s.get("uses", "")).startswith("actions/checkout@") for s in job["steps"]
+            )
         else:
             runs_on = str(job["runs-on"])
             assert "ephemeral-pr-sandbox" in runs_on, name
             assert "inferrence1" in runs_on, name
+            assert "github.ref == 'refs/heads/main'" in runs_on, name
         ci_job_name = job.get("env", {}).get("CI_JOB_NAME")
         assert ci_job_name == name, name
         assert JOB_NAME_PATTERN.fullmatch(ci_job_name), ci_job_name
@@ -313,18 +324,21 @@ def test_forgejo_coverage_gate_and_docker_push_fanin(
 ) -> None:
     """Positive: coverage-gate and docker-push fan in properly and enforce >=95% coverage."""
     cov_job = forgejo_jobs["coverage-gate"]
+    assert cov_job["if"] == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
     assert cov_job["needs"] == [*FORGEJO_COV_SHARDS, "web-unit"]
     cov_run = _run_text(cov_job)
+    run_cov_dir = "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
     assert "coverage combine" in cov_run
     assert "coverage report --fail-under=95" in cov_run
-    assert 'coverage xml -o "/ci-cov/${GITHUB_SHA}/coverage.xml"' in cov_run
+    assert f'coverage xml -o "{run_cov_dir}/coverage.xml"' in cov_run
     assert "scripts/ci/run_sonar_scan.py" in cov_run
-    assert 'rm -rf "/ci-cov/${GITHUB_SHA}"' in cov_run
+    assert f'rm -rf "{run_cov_dir}"' in cov_run
     sonar_step = next(
         s
         for s in cov_job["steps"]
         if s.get("name") == "Publish coverage and code certification to SonarQube Cloud"
     )
+    assert sonar_step["if"] == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
     assert sonar_step["env"] == {"SONAR_TOKEN": "${{ secrets.SONAR_TOKEN }}"}
     cleanup_step = next(
         s for s in cov_job["steps"] if s.get("name") == "Cleanup shared coverage directory"
@@ -432,11 +446,22 @@ def test_forgejo_omits_unsupported_upload_artifact(
 def test_forgejo_dash_upload_runs_always_as_last_step(
     forgejo_jobs: dict[str, dict[str, Any]],
 ) -> None:
-    """Positive: each Forgejo job ends with an always() upload to Dash."""
+    """Positive & Security: Dash upload runs only on main pushes (never PR/non-main)."""
     for name, job in forgejo_jobs.items():
+        if name == "clear-stale-ci-approval":
+            job_text = yaml.safe_dump(job)
+            assert "DASH_TOKEN" not in job_text
+            assert "upload_dash_log.sh" not in job_text
+            continue
         dash = job["steps"][-1]
         assert dash["name"] == "Upload logs to Dash", name
-        assert dash["if"] == "always()", name
+        if name in {"coverage-gate", "docker-push"}:
+            assert dash["if"] == "always()", name
+        else:
+            assert (
+                dash["if"] == "always() && github.event_name == 'push' && "
+                "github.ref == 'refs/heads/main'"
+            ), name
         assert dash["env"] == {"DASH_TOKEN": "${{ secrets.DASH_TOKEN }}"}, name
         assert dash["run"] == f"scripts/ci/upload_dash_log.sh {name}", name
 
@@ -451,14 +476,15 @@ def test_forgejo_shard_worker_bounds_and_db_isolation(
     assert "make testdb-up" not in fast_run
     assert "-n 2 --dist=loadscope" in fast_run
 
+    run_cov_dir = "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
     web_unit_run = _run_text(forgejo_jobs["web-unit"])
     assert "--maxWorkers=4" in web_unit_run
     assert "--coverage" in web_unit_run
-    assert 'cp kanban/web/coverage/lcov.info "/ci-cov/${GITHUB_SHA}/lcov.info"' in web_unit_run
+    assert f'cp kanban/web/coverage/lcov.info "{run_cov_dir}/lcov.info"' in web_unit_run
 
     for cov_shard in FORGEJO_COV_SHARDS:
         run = _run_text(forgejo_jobs[cov_shard])
-        assert "/ci-cov/${GITHUB_SHA}/.coverage.${CI_JOB_NAME}" in run
+        assert f"{run_cov_dir}/.coverage.${{CI_JOB_NAME}}" in run
         assert "--cov-branch" in run
         assert "--cov-fail-under" not in run
 
@@ -1048,3 +1074,87 @@ def test_forgejo_license_gate_wires_python_dep_audit_and_cleanup(
     cleanup_step = steps[cleanup_idx]
     assert cleanup_step["if"] == "always()"
     assert "rm -rf .ci-tmp/py-dep-audit" in str(cleanup_step["run"])
+
+
+def test_forgejo_kan972_main_only_sandbox_sha_approval_and_trusted_gates(
+    forgejo_workflow: dict[str, Any],
+    forgejo_jobs: dict[str, dict[str, Any]],
+) -> None:
+    """Security (KAN-972): main-only trusted-push, SHA-bound approval, trusted base gates."""
+    env = forgejo_workflow["env"]
+    assert (
+        env["CI_RUNNER_SANDBOX_MODE"]
+        == "${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') "
+        "&& 'trusted-push' || 'ephemeral-pr' }}"
+    )
+    assert env["GITHUB_RUN_ID"] == "${{ github.run_id }}"
+    assert env["GITHUB_RUN_ATTEMPT"] == "${{ github.run_attempt }}"
+
+    for name in [*FORGEJO_T0_JOB_IDS, "docker-build"]:
+        job_if = str(forgejo_jobs[name]["if"])
+        assert "format('ci:ok:{0}', github.event.pull_request.head.sha)" in job_if, name
+        assert "github.event.action != 'synchronize'" in job_if, name
+        assert "'ci:approved'" not in job_if, name
+
+    for job_id, script_name in (
+        ("license-gate", "python_dep_audit.py"),
+        ("secret-history-gate", "secret_scan_gate.py"),
+        ("docker-build", "run_trivy_gate.py"),
+    ):
+        job_run_text = _run_text(forgejo_jobs[job_id])
+        job_text = yaml.safe_dump(forgejo_jobs[job_id])
+        assert "PR_BASE_SHA" in job_text, job_id
+        assert (
+            'git show "${PR_BASE_SHA}:scripts/ci/run_and_log.sh" '
+            '> "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"'
+        ) in job_run_text, job_id
+        assert 'chmod 0755 "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"' in job_run_text, job_id
+        assert '"${TRUSTED_DIR}/scripts/ci/run_and_log.sh"' in job_run_text, job_id
+        assert f'git show "${{PR_BASE_SHA}}:scripts/ci/{script_name}"' in job_run_text, job_id
+        assert f'python3 -I -B "${{TRUSTED_DIR}}/scripts/ci/{script_name}"' in job_run_text, job_id
+        assert 'if ! [[ "${PR_BASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]]' in job_run_text, job_id
+
+    clear_run = _run_text(forgejo_jobs["clear-stale-ci-approval"])
+    assert 'if [[ "${GH_TOKEN}" =~ [[:cntrl:]] ]]' in clear_run
+    assert 'escaped_token="${escaped_token//\\"/\\\\\\"}"' in clear_run
+
+    docker_build_text = _run_text(forgejo_jobs["docker-build"])
+    assert (
+        "kanban:runtime-slim-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
+        in docker_build_text
+    )
+    assert (
+        "kanban:standalone-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
+        in docker_build_text
+    )
+    assert "--runtime-image" in docker_build_text
+    assert "${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" in docker_build_text
+
+    # KAN-974: secret-history-gate unconditionally extracts and passes trusted baseline.
+    secret_job_run = _run_text(forgejo_jobs["secret-history-gate"])
+    assert (
+        'git show "${PR_BASE_SHA}:.secret-scan-baseline.json" '
+        '> "${TRUSTED_DIR}/.secret-scan-baseline.json"'
+    ) in secret_job_run
+    assert '--baseline "${TRUSTED_DIR}/.secret-scan-baseline.json"' in secret_job_run
+    assert "BASELINE_ARGS" not in secret_job_run
+    assert '--baseline "${PWD}/.secret-scan-baseline.json"' in secret_job_run
+    assert forgejo_jobs["docker-build"]["needs"] == ["secret-history-gate"]
+
+    actionlint = _load(REPO_ROOT / ".github" / "actionlint.yaml")
+    labels = actionlint["self-hosted-runner"]["labels"]
+    assert "inferrence1" in labels
+    assert "ephemeral-pr-sandbox" in labels
+
+
+def test_local_parallel_gate_syncs_py_unit_fast_ignores_with_ci(
+    forgejo_jobs: dict[str, dict[str, Any]],
+) -> None:
+    """Parity (KAN-972): local_parallel_gate py-unit-fast ignores match Forgejo ci.yml."""
+    _, ci_ignores = _split_pytest_targets_and_ignores(
+        _extract_pytest_tokens(_run_text(forgejo_jobs["py-unit-fast"]))
+    )
+    local_fast = next(s for s in build_local_shards() if s.name == "py-unit-fast")
+    idx = local_fast.cmd.index("pytest")
+    _, local_ignores = _split_pytest_targets_and_ignores(local_fast.cmd[idx + 1 :])
+    assert sorted(local_ignores) == sorted(ci_ignores)

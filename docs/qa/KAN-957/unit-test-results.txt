@@ -1,23 +1,7 @@
-=== Pytest + Coverage (KAN-957) ===
-Note: third-party google/genai/types.py:18270 emits SyntaxWarning invalid escape sequence under raw -W error; filtered strictly to SyntaxWarning with message 'invalid escape sequence' while keeping all project warnings fatal.
-============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan957-a3f4ada4
-configfile: pyproject.toml
-plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
-asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collected 135 items
-
-agent/tests/qa_validator/test_auditor.py ........                        [  5%]
-agent/tests/qa_validator/test_bundle_inspector.py ...................... [ 22%]
-...................                                                      [ 36%]
-agent/tests/cli/test_validate_qa_packet.py ...............               [ 47%]
-agent/tests/harnesses/test_reality_checker_anti_rubber_stamp.py ....     [ 50%]
-agent/tests/test_sec_agent_013.py ...................                    [ 64%]
-kanban/tests/ops/test_qa_packet_verifier.py ............................ [ 85%]
-.....                                                                    [ 88%]
-kanban/tests/cli/test_verify_qa_packets.py ...............               [100%]
-
+Command: uv run pytest -W error agent/tests/qa_validator/test_auditor.py agent/tests/qa_validator/test_bundle_inspector.py agent/tests/cli/test_validate_qa_packet.py agent/tests/harnesses/test_reality_checker_anti_rubber_stamp.py agent/tests/test_sec_agent_013.py kanban/tests/ops/test_qa_packet_verifier.py kanban/tests/cli/test_verify_qa_packets.py --cov=agent.cli_commands.validate_qa_packet --cov=agent.qa_validator.auditor --cov=agent.qa_validator.bundle_inspector --cov=kanban.ops.qa_packet_verifier --cov-report=term-missing -q
+Note: zero warning-ignore flags passed; unfiltered -W error run.
+........................................................................ [ 53%]
+...............................................................          [100%]
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
@@ -29,12 +13,13 @@ agent/qa_validator/bundle_inspector.py       326     11    114     12    95%   1
 kanban/ops/qa_packet_verifier.py             890     26    354     18    96%   524, 565-567, 570-571, 573-574, 711-712, 715-716, 788, 909, 921, 925->927, 1041->1035, 1061-1067, 1098->1093, 1112->1110, 1181, 1255-1256, 1360, 1446->1448, 1953->1945, 1972->1970
 --------------------------------------------------------------------------------------
 TOTAL                                       1494     37    530     31    97%
-============================= 135 passed in 8.29s ==============================
+135 passed in 8.45s
+EXIT_CODE=0
 
-=== Manual CLI Check (--deterministic-only, text) ===
+$ uv run kanban-agent validate-qa-packet --ticket-file examples/tickets/kan-142.yaml --proof-dir examples/qa_packets/kan-142-ready --deterministic-only
 👍 === 1. RENDERED CONTEXT ===
 👍 Ticket: KAN-142 ([UI] Harden Multi-Card OIDC & LDAPS Auth Studio)
-Proof Directory: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan957-a3f4ada4/examples/qa_packets/kan-142-ready
+Proof Directory: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan957-fix-3cd80da2/examples/qa_packets/kan-142-ready
 Files Inspected: 8
 Deterministic Checks: 7/7 passed
   - [PASS] CORE_ARTIFACTS_PRESENT: Core artifacts git-diff.patch, unit-test-results.txt, and build-check.txt present.
@@ -49,196 +34,9 @@ Deterministic Checks: 7/7 passed
 👍 Calls: 15; Tools: deterministic_check, deterministic_check, deterministic_check, deterministic_check, deterministic_check, deterministic_check, deterministic_check, inspect_file, inspect_file, inspect_file, inspect_file, inspect_file, inspect_file, inspect_file, inspect_file
 👍
 👍 === 3. LATENCY & TOKENS ===
-👍 TTFT: N/A | Total: 7.6ms | Tokens: 0 in, 0 out
+👍 TTFT: N/A | Total: 7.9ms | Tokens: 0 in, 0 out
 👍
 👍 === 4. SCHEMA & POLICY STATUS ===
 👍 Valid: true (valid: true) | Status: DETERMINISTIC_CHECKS_PASSED
 👍 Detail: Deterministic pre-checks passed (7/7). Non-certifying: LLM forensic audit was not executed.
-
-=== Manual CLI Check (--deterministic-only, json) ===
-{
-  "schema_version": "kb-cli-validation-report/v1",
-  "command": "validate-qa-packet",
-  "rendered_context": "Ticket: KAN-142 ([UI] Harden Multi-Card OIDC & LDAPS Auth Studio)\nProof Directory: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan957-a3f4ada4/examples/qa_packets/kan-142-ready\nFiles Inspected: 8\nDeterministic Checks: 7/7 passed\n  - [PASS] CORE_ARTIFACTS_PRESENT: Core artifacts git-diff.patch, unit-test-results.txt, and build-check.txt present.\n  - [PASS] UNIT_TESTS_EXIT_ZERO: Unit tests executed cleanly with zero failures and verified passing summary.\n  - [PASS] BUILD_CHECK_CLEAN: Build, typecheck, and linter checks executed cleanly with zero error exit markers.\n  - [PASS] UI_SPECIALIST_GATE: UI specialist review approved with 3 responsive screenshots (desktop, tablet, mobile).\n  - [PASS] API_SPECIALIST_GATE: N/A - Ticket does not require API specialist gate.\n  - [PASS] DEPENDENCY_EVALUATION_GATE: N/A - No new dependencies declared on ticket.\n  - [PASS] NO_RAW_SECRETS_IN_PROOF: Zero raw secrets detected in proof bundle text artifacts.",
-  "tool_trace": [
-    {
-      "tool": "deterministic_check",
-      "args": {
-        "check_id": "CORE_ARTIFACTS_PRESENT"
-      },
-      "result": {
-        "passed": true,
-        "detail": "Core artifacts git-diff.patch, unit-test-results.txt, and build-check.txt present."
-      }
-    },
-    {
-      "tool": "deterministic_check",
-      "args": {
-        "check_id": "UNIT_TESTS_EXIT_ZERO"
-      },
-      "result": {
-        "passed": true,
-        "detail": "Unit tests executed cleanly with zero failures and verified passing summary."
-      }
-    },
-    {
-      "tool": "deterministic_check",
-      "args": {
-        "check_id": "BUILD_CHECK_CLEAN"
-      },
-      "result": {
-        "passed": true,
-        "detail": "Build, typecheck, and linter checks executed cleanly with zero error exit markers."
-      }
-    },
-    {
-      "tool": "deterministic_check",
-      "args": {
-        "check_id": "UI_SPECIALIST_GATE"
-      },
-      "result": {
-        "passed": true,
-        "detail": "UI specialist review approved with 3 responsive screenshots (desktop, tablet, mobile)."
-      }
-    },
-    {
-      "tool": "deterministic_check",
-      "args": {
-        "check_id": "API_SPECIALIST_GATE"
-      },
-      "result": {
-        "passed": true,
-        "detail": "N/A - Ticket does not require API specialist gate."
-      }
-    },
-    {
-      "tool": "deterministic_check",
-      "args": {
-        "check_id": "DEPENDENCY_EVALUATION_GATE"
-      },
-      "result": {
-        "passed": true,
-        "detail": "N/A - No new dependencies declared on ticket."
-      }
-    },
-    {
-      "tool": "deterministic_check",
-      "args": {
-        "check_id": "NO_RAW_SECRETS_IN_PROOF"
-      },
-      "result": {
-        "passed": true,
-        "detail": "Zero raw secrets detected in proof bundle text artifacts."
-      }
-    },
-    {
-      "tool": "inspect_file",
-      "args": {
-        "path": "build-check.txt"
-      },
-      "result": {
-        "bytes": 215,
-        "is_png": false,
-        "png_dimensions": null
-      }
-    },
-    {
-      "tool": "inspect_file",
-      "args": {
-        "path": "git-diff.patch"
-      },
-      "result": {
-        "bytes": 324,
-        "is_png": false,
-        "png_dimensions": null
-      }
-    },
-    {
-      "tool": "inspect_file",
-      "args": {
-        "path": "message-to-reality-checker.md"
-      },
-      "result": {
-        "bytes": 396,
-        "is_png": false,
-        "png_dimensions": null
-      }
-    },
-    {
-      "tool": "inspect_file",
-      "args": {
-        "path": "screenshots/01-auth-studio-desktop.png"
-      },
-      "result": {
-        "bytes": 8566,
-        "is_png": true,
-        "png_dimensions": "1920x1080"
-      }
-    },
-    {
-      "tool": "inspect_file",
-      "args": {
-        "path": "screenshots/02-auth-studio-tablet.png"
-      },
-      "result": {
-        "bytes": 4026,
-        "is_png": true,
-        "png_dimensions": "1024x768"
-      }
-    },
-    {
-      "tool": "inspect_file",
-      "args": {
-        "path": "screenshots/03-auth-studio-mobile.png"
-      },
-      "result": {
-        "bytes": 2833,
-        "is_png": true,
-        "png_dimensions": "390x844"
-      }
-    },
-    {
-      "tool": "inspect_file",
-      "args": {
-        "path": "ui-specialist-review.md"
-      },
-      "result": {
-        "bytes": 502,
-        "is_png": false,
-        "png_dimensions": null
-      }
-    },
-    {
-      "tool": "inspect_file",
-      "args": {
-        "path": "unit-test-results.txt"
-      },
-      "result": {
-        "bytes": 1014,
-        "is_png": false,
-        "png_dimensions": null
-      }
-    }
-  ],
-  "metrics": {
-    "ttft_ms": null,
-    "total_latency_ms": 7.660566014237702,
-    "prompt_tokens": 0,
-    "completion_tokens": 0,
-    "route_trace": [],
-    "iterations": null,
-    "p50_latency_ms": null,
-    "p90_latency_ms": null,
-    "p95_latency_ms": null,
-    "p99_latency_ms": null
-  },
-  "schema_status": {
-    "valid": true,
-    "status": "DETERMINISTIC_CHECKS_PASSED",
-    "error_code": null,
-    "detail": "Deterministic pre-checks passed (7/7). Non-certifying: LLM forensic audit was not executed."
-  },
-  "qa_verdict": null,
-  "sparkle_details": null,
-  "transition_details": null
-}
+EXIT_CODE=0

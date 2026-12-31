@@ -426,6 +426,7 @@ async def test_case_2_device_flow_abuse_and_security(  # noqa: PLR0915
             "user_code": admin_user_code,
             "approved": True,
             "scopes": ["admin:read"],
+            "scope_tier_opt_in": "workspace",
         },
     )
     assert resp_act_aal2.status_code == 200
@@ -532,6 +533,7 @@ async def test_case_3_personal_mcp_keys_lifecycle(
         approved=True,
         allowed_scopes=["agent:read"],
         allowed_projects=None,
+        scope_tier_opt_in="workspace",
         rate_limit_key="app_test_key",
     )
     assert grant is not None
@@ -739,16 +741,33 @@ async def test_device_flow_edge_cases(  # noqa: PLR0915
         scope_str="agent:read",
         base_url="http://test",
     )
-    # Activate with invalid scope list that gets stripped to empty -> falls back to surface default
+    # Activate with invalid scope list -> strictly rejected (KAN-967: never falls back)
+    with pytest.raises(ProblemException) as prob_scope:
+        await activate_device_code(
+            api_env.seed,
+            raw_user_code=fresh_dev.user_code,
+            principal_id=user.id,
+            workspace_id=user.workspace_id,
+            approved=True,
+            allowed_scopes=["unknown:scope"],
+            allowed_projects=None,
+            scope_tier_opt_in="workspace",
+            rate_limit_key="edge_key_7",
+        )
+    assert prob_scope.value.code == "INVALID_SCOPE"
+    assert prob_scope.value.status == 422
+
+    # Valid approval with explicit workspace tier opt-in succeeds
     grant = await activate_device_code(
         api_env.seed,
         raw_user_code=fresh_dev.user_code,
         principal_id=user.id,
         workspace_id=user.workspace_id,
         approved=True,
-        allowed_scopes=["unknown:scope"],
+        allowed_scopes=["agent:read"],
         allowed_projects=None,
-        rate_limit_key="edge_key_7",
+        scope_tier_opt_in="workspace",
+        rate_limit_key="edge_key_7_ok",
     )
     assert grant is not None
     assert "agent:read" in grant.scopes
@@ -843,6 +862,7 @@ async def test_device_flow_edge_cases(  # noqa: PLR0915
         approved=True,
         allowed_scopes=None,
         allowed_projects=None,
+        scope_tier_opt_in="workspace",
         rate_limit_key="edge_key_10",
     )
     assert grant_default is not None
@@ -1004,7 +1024,12 @@ async def test_rfc8628_device_activate_rejects_non_interactive_credentials(  # n
             client.cookies.set(CSRF_COOKIE_NAME, csrf_token)
             resp_ok = await client.post(
                 "/api/v1/oauth/device/activate",
-                json={"user_code": user_code, "approved": True, "scopes": ["docs:read"]},
+                json={
+                    "user_code": user_code,
+                    "approved": True,
+                    "scopes": ["docs:read"],
+                    "scope_tier_opt_in": "workspace",
+                },
             )
             assert resp_ok.status_code == 200, resp_ok.text
             assert resp_ok.json()["status"] == "approved"

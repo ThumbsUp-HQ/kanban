@@ -568,7 +568,7 @@ def test_llms_byte_limit_and_invalid_cast_config_guards(monkeypatch: pytest.Monk
     )
     s3 = get_llms_setup_stage_content("stage-3-skills", cfg)
     assert "kanban-agent-manager.md" in s3
-    assert "Remove unselected skill files" in s3
+    assert "Download & Verify Skills" in s3
     assert "kanban-ticket" in s3
     assert "reality-checker" in s3
 

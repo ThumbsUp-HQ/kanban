@@ -474,10 +474,18 @@ async def test_sec_domain_006_mode_parity_standalone_production_and_corrupt_stre
                 )
                 assert r_bad.status_code == 422
 
-                r_good = await client.post(
+                # JsonLimitsMiddleware rejects non-integer Content-Length with 400 Bad Request.
+                r_bad_cl = await client.post(
                     "/api/v1/projects/D6M/issues/import?dry_run=true",
                     content=b"key,summary\n,Mode Parity CSV\n",
                     headers={"Content-Type": "text/csv", "Content-Length": "not-an-int"},
+                )
+                assert r_bad_cl.status_code == 400
+
+                r_good = await client.post(
+                    "/api/v1/projects/D6M/issues/import?dry_run=true",
+                    content=b"key,summary\n,Mode Parity CSV\n",
+                    headers={"Content-Type": "text/csv"},
                 )
                 assert r_good.status_code == 200
                 assert r_good.json()["creates_count"] == 1

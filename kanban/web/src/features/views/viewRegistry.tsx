@@ -776,18 +776,23 @@ export function IssuesWorkspaceRoute({
             }
           },
         }),
-        fetchProjectStates(projectKey).catch((): StateSummary[] => []),
+        fetchProjectStates(projectKey)
+          .then((statesRes) => {
+            if (!active || unmountController.signal.aborted) return statesRes;
+            if (statesRes.length > 0) {
+              queryClient.setQueryData<StateSummary[]>(['states', projectKey], statesRes);
+              projectStatesRef.current = statesRes;
+              setProjectStates(statesRes);
+            }
+            return statesRes;
+          })
+          .catch((): StateSummary[] => []),
       ])
-        .then(([issuesRes, statesRes]) => {
+        .then(([issuesRes]) => {
           if (!active || unmountController.signal.aborted) return;
           setIssues(applyPendingPatches(issuesRes.items, refreshStartSeq, true));
           setIsStagedLoading(false);
           setIsInitialLoading(false);
-          if (statesRes.length > 0) {
-            queryClient.setQueryData<StateSummary[]>(['states', projectKey], statesRes);
-            projectStatesRef.current = statesRes;
-            setProjectStates(statesRes);
-          }
         })
         .catch(() => {
           if (active && !unmountController.signal.aborted) {
@@ -1251,9 +1256,16 @@ export function IssuesWorkspaceRoute({
           wip_hard?: number | null;
           wip_soft_limit?: number | null;
           wip_soft?: number | null;
+          issue_count?: number | null;
         };
-        const wipHard = sAny.wip_hard_limit ?? sAny.wip_hard ?? (s.id === 'state-in-review' ? 3 : undefined);
-        const wipSoft = sAny.wip_soft_limit ?? sAny.wip_soft ?? (s.id === 'state-in-progress' ? 3 : undefined);
+        const wipHard = sAny.wip_hard_limit !== undefined ? sAny.wip_hard_limit : sAny.wip_hard;
+        const wipSoft = sAny.wip_soft_limit !== undefined ? sAny.wip_soft_limit : sAny.wip_soft;
+        const issueCount =
+          typeof sAny.issue_count === 'number' &&
+          Number.isFinite(sAny.issue_count) &&
+          sAny.issue_count >= 0
+            ? sAny.issue_count
+            : undefined;
         const isDefault =
           s.is_default === true ||
           (!hasExplicitDefault && (idx === defaultCandidateIndex || (defaultCandidateIndex === -1 && idx === 0)));
@@ -1269,14 +1281,15 @@ export function IssuesWorkspaceRoute({
           ...(isDefault ? { is_default: true } : (s.is_default === false ? { is_default: false } : {})),
           ...(wipHard != null ? { wip_hard_limit: wipHard } : {}),
           ...(wipSoft != null ? { wip_soft_limit: wipSoft } : {}),
+          ...(issueCount !== undefined ? { issue_count: issueCount } : {}),
         };
       }) as unknown as [BoardWorkflowState, ...BoardWorkflowState[]];
     }
     return [
       { id: 'state-backlog', name: 'Backlog', group: 'backlog', sort_order: 1 },
       { id: 'state-todo', name: 'Todo', group: 'unstarted', sort_order: 2, is_default: true },
-      { id: 'state-in-progress', name: 'In Progress', group: 'started', sort_order: 3, wip_soft_limit: 3 },
-      { id: 'state-in-review', name: 'In Review', group: 'started', sort_order: 4, wip_hard_limit: 3 },
+      { id: 'state-in-progress', name: 'In Progress', group: 'started', sort_order: 3 },
+      { id: 'state-in-review', name: 'In Review', group: 'started', sort_order: 4 },
       { id: 'state-done', name: 'Done', group: 'completed', sort_order: 5 },
       { id: 'state-cancelled', name: 'Cancelled', group: 'cancelled', sort_order: 6 },
     ];

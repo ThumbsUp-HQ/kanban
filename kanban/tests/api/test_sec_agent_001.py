@@ -423,7 +423,9 @@ async def test_sec_agent_001_negative_router_tier_spoofing_blocked() -> None:
         [c_gem, c_oll_name, c_fix_name],
         air_gap_mode=False,
     )
-    assert len(sync_open_router._get_eligible_candidates()) == 3  # noqa: SLF001
+    # Failover is strictly locked to the primary candidate's residency tier ("local")
+    # regardless of air_gap_mode, preventing cross-residency failover to "custom" candidates.
+    assert len(sync_open_router._get_eligible_candidates()) == 1  # noqa: SLF001
     sync_airgap_router = router_mod.ProviderRouter(
         uuid.uuid4(),
         [c_gem, c_oll_name, c_fix_name],

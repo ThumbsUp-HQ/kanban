@@ -923,7 +923,7 @@ async def test_admin_ldap_test_connection_endpoint(
                 principal_id=member_id,
                 workspace_id=ws_id,
                 aal_level=2,
-                token_scopes=("workspace",),
+                token_scopes=("session",),
             )
             resp_member = await client.post(f"/api/v1/admin/auth-cards/{card_id}/ldap-test")
             assert resp_member.status_code == 403
@@ -934,7 +934,7 @@ async def test_admin_ldap_test_connection_endpoint(
                 principal_id=admin_id,
                 workspace_id=ws_id,
                 aal_level=1,
-                token_scopes=("server",),
+                token_scopes=("session",),
             )
             resp_aal1 = await client.post(f"/api/v1/admin/auth-cards/{card_id}/ldap-test")
             assert resp_aal1.status_code == 403
@@ -945,7 +945,7 @@ async def test_admin_ldap_test_connection_endpoint(
                 principal_id=admin_id,
                 workspace_id=ws_id,
                 aal_level=2,
-                token_scopes=("server",),
+                token_scopes=("session",),
             )
             resp_ok = await client.post(f"/api/v1/admin/auth-cards/{card_id}/ldap-test")
             assert resp_ok.status_code == 200

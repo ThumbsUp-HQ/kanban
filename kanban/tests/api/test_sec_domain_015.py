@@ -583,8 +583,10 @@ async def test_sec_domain_015_case2_exploit_audit_spoof_and_aal2_expiry_closure(
             "wip_override_reason": "Agent credential WIP bypass attempt",
         },
     )
-    assert r_agent_wip.status_code == 403
-    assert r_agent_wip.json()["code"] == "AAL2_REQUIRED"
+    # p6_71 suppresses admin role in app_principal_has_role for agent-surface credentials,
+    # so WIP override fails closed at the role check (409 WIP_HARD_LIMIT_EXCEEDED).
+    assert r_agent_wip.status_code == 409
+    assert r_agent_wip.json()["code"] == "WIP_HARD_LIMIT_EXCEEDED"
 
     r_agent_prov = await agent_cred_client.patch(
         f"/api/v1/issues/{iss_wip2['key']}/created-by",
@@ -593,8 +595,10 @@ async def test_sec_domain_015_case2_exploit_audit_spoof_and_aal2_expiry_closure(
             "reason": "Agent credential provenance bypass attempt",
         },
     )
+    # p6_71 suppresses admin role in app_principal_has_role for agent-surface credentials,
+    # so provenance override fails closed at the role check (403 INSUFFICIENT_CAPABILITY).
     assert r_agent_prov.status_code == 403
-    assert r_agent_prov.json()["code"] == "AAL2_REQUIRED"
+    assert r_agent_prov.json()["code"] == "INSUFFICIENT_CAPABILITY"
 
     # 2g. Non-viewer outsider gets 404; VIEWER gets 403 on provenance & unarchive
     outsider_client = as_principal(outsider, aal_level=2)

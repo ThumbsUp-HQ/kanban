@@ -1,0 +1,2220 @@
+diff --git a/kanban/content/hidden_dom.py b/kanban/content/hidden_dom.py
+index 188e999c3..2aed9df16 100644
+--- a/kanban/content/hidden_dom.py
++++ b/kanban/content/hidden_dom.py
+@@ -14,7 +14,10 @@ import re
+ from html.parser import HTMLParser
+ from typing import Any
+ 
+-from kanban.content.unicode_guard import ContentNormalizeError
++from kanban.content.unicode_guard import (
++    ContentNormalizeError,
++    strip_invisible_and_control_chars,
++)
+ 
+ VOID_TAGS: frozenset[str] = frozenset(
+     {
+@@ -135,10 +138,63 @@ def _decode_css_hex_match(match: re.Match[str]) -> str:
+     return "\ufffd"
+ 
+ 
++def _copy_css_quoted_token(css: str, start: int, out: list[str]) -> int:
++    """Copy a single- or double-quoted CSS string starting at start, honoring escapes."""
++    quote = css[start]
++    n = len(css)
++    out.append(quote)
++    i = start + 1
++    while i < n:
++        ch = css[i]
++        out.append(ch)
++        if ch == "\\" and i + 1 < n:
++            out.append(css[i + 1])
++            i += 2
++            continue
++        i += 1
++        if ch == quote:
++            break
++    return i
++
++
++def _strip_css_comments(css: str) -> str:
++    """Strip CSS comments via single-pass lexical scan tracking quotes and escapes.
++
++    ``/*`` only opens a comment outside single- or double-quoted CSS strings,
++    preventing ``font-family: '/*'; display: none`` from swallowing declarations.
++    Unclosed comments outside quotes are stripped fail-closed to EOF.
++    """
++    if "/*" not in css:
++        return css
++    out: list[str] = []
++    n = len(css)
++    i = 0
++    while i < n:
++        ch = css[i]
++        if ch in ("'", '"'):
++            i = _copy_css_quoted_token(css, i, out)
++            continue
++        if ch == "\\" and i + 1 < n:
++            out.append(ch)
++            out.append(css[i + 1])
++            i += 2
++            continue
++        if ch == "/" and i + 1 < n and css[i + 1] == "*":
++            out.append(" ")
++            end = css.find("*/", i + 2)
++            if end == -1:
++                break
++            i = end + 2
++            continue
++        out.append(ch)
++        i += 1
++    return "".join(out)
++
++
+ def decode_css_escapes(css: str) -> str:
+     """Strip CSS comments and decode CSS hex escapes and punctuation escapes."""
+-    # 1. Strip CSS comments /* ... */
+-    css = re.sub(r"/\*.*?\*/", " ", css, flags=re.DOTALL)
++    # 1. Strip CSS comments /* ... */ (unclosed /* stripped fail-closed to EOF)
++    css = _strip_css_comments(css)
+     # 2. Decode hex escapes: \h{1,6}\s? safely bounded to valid Unicode scalar values
+     css = re.sub(r"\\([0-9a-fA-F]{1,6})\s?", _decode_css_hex_match, css)
+     # 3. Decode escaped punctuation and characters
+@@ -264,7 +320,9 @@ class HiddenDomTreeBuilder(HTMLParser):
+         for k, v in attrs:
+             lk = k.lower()
+             if lk not in attr_dict:
+-                attr_dict[lk] = html.unescape(v or "")
++                unescaped_attr = html.unescape(v or "")
++                cleaned_attr, _, _ = strip_invisible_and_control_chars(unescaped_attr)
++                attr_dict[lk] = cleaned_attr
+         is_void = t in VOID_TAGS
+         self.check_limits(additional_depth=0 if is_void else 1)
+ 
+diff --git a/kanban/content/normalize.py b/kanban/content/normalize.py
+index 96df8c050..ddd9ff1b2 100644
+--- a/kanban/content/normalize.py
++++ b/kanban/content/normalize.py
+@@ -31,6 +31,7 @@ from kanban.content.unicode_guard import (
+     SURROGATE_MIN,
+     ContentNormalizeError,
+     strip_invisible_and_control_chars,
++    strip_invisible_html_entities,
+ )
+ 
+ __all__ = [
+@@ -302,6 +303,7 @@ def _normalize_plain(text: str, max_input_bytes: int) -> tuple[str, int, int, in
+     clean_str, zw_count, ctrl_count = strip_invisible_and_control_chars(
+         text, max_input_bytes=max_input_bytes
+     )
++    clean_str, zw_ent, ctrl_ent = strip_invisible_html_entities(clean_str)
+     pruned_str, pruned_records = prune_hidden_dom(clean_str)
+     hidden_count = len(pruned_records)
+     reasons = [r["reason"] for r in pruned_records]
+@@ -311,32 +313,63 @@ def _normalize_plain(text: str, max_input_bytes: int) -> tuple[str, int, int, in
+         unescaped, max_input_bytes=max_input_bytes
+     )
+     single_line = re.sub(r"\s+", " ", clean_again).strip()
+-    return single_line, zw_count + zw2, ctrl_count + ctrl2, hidden_count, reasons, 0
++    return (
++        single_line,
++        zw_count + zw_ent + zw2,
++        ctrl_count + ctrl_ent + ctrl2,
++        hidden_count,
++        reasons,
++        0,
++    )
+ 
+ 
+ def _normalize_html_content(
+     clean_text: str,
+-) -> tuple[str, int, list[str], int]:
++    *,
++    max_input_bytes: int = DEFAULT_MAX_INPUT_BYTES,
++) -> tuple[str, int, list[str], int, int, int]:
+     """Process HTML content through Step A pruner, IDE check, nh3, and GFM serialization."""
++    clean_text, zw_ent, ctrl_ent = strip_invisible_html_entities(clean_text)
+     pruned_html, pruned_records = prune_hidden_dom(clean_text)
+     hidden_count = len(pruned_records)
+     reasons = [r["reason"] for r in pruned_records]
+ 
+     is_ide, fenced_code = _detect_and_bypass_ide_wrapper(pruned_html)
+     if is_ide:
+-        disarmed_ide, ide_disarmed = disarm_dangerous_markdown_links(fenced_code)
+-        return disarmed_ide, hidden_count, reasons, ide_disarmed
++        clean_ide, zw_post, ctrl_post = strip_invisible_and_control_chars(
++            fenced_code, max_input_bytes=max_input_bytes
++        )
++        disarmed_ide, ide_disarmed = disarm_dangerous_markdown_links(clean_ide)
++        return (
++            disarmed_ide,
++            hidden_count,
++            reasons,
++            ide_disarmed,
++            zw_ent + zw_post,
++            ctrl_ent + ctrl_post,
++        )
+ 
+     gfm = nh3_sanitize_and_serialize_gfm(pruned_html)
+-    disarmed_gfm, disarmed_count = disarm_dangerous_markdown_links(gfm)
+-    return disarmed_gfm, hidden_count, reasons, disarmed_count
++    clean_gfm, zw_post, ctrl_post = strip_invisible_and_control_chars(
++        gfm, max_input_bytes=max_input_bytes
++    )
++    disarmed_gfm, disarmed_count = disarm_dangerous_markdown_links(clean_gfm)
++    return (
++        disarmed_gfm,
++        hidden_count,
++        reasons,
++        disarmed_count,
++        zw_ent + zw_post,
++        ctrl_ent + ctrl_post,
++    )
+ 
+ 
+ def _make_unique_sentinel(text: str, prefix: str) -> str:
+-    """Return a deterministic alphanumeric token guaranteed not to appear in text."""
++    """Return a deterministic token absent from both raw text and entity-decoded text."""
++    decoded = html.unescape(text)
+     candidate = f"__{prefix}__"
+     idx = 0
+-    while candidate in text:
++    while candidate in text or candidate in decoded:
+         idx += 1
+         candidate = f"__{prefix}_{idx}__"
+     return candidate
+@@ -462,13 +495,38 @@ def _mask_bare_angles(text: str, lt_token: str, gt_token: str) -> str:
+     return "".join(out)
+ 
+ 
++def _restore_sentinels(text: str, prefix: str, values: list[str]) -> str:
++    """Restore indexed sentinel tokens in a single linear O(N) regex pass."""
++    if not values:
++        return text
++    pattern = re.compile(rf"{re.escape(prefix)}(\d+)X")
++
++    def _replace(match: re.Match[str]) -> str:
++        idx = int(match.group(1))
++        return values[idx] if idx < len(values) else match.group(0)
++
++    return pattern.sub(_replace, text)
++
++
+ def _process_markdown_segment(
+     segment: str,
+-) -> tuple[str, int, list[str], int]:
++    *,
++    max_input_bytes: int = DEFAULT_MAX_INPUT_BYTES,
++) -> tuple[str, int, list[str], int, int, int]:
+     """Sanitize embedded HTML tags and disarm dangerous links within a markdown segment."""
+     hidden_count = 0
+     reasons: list[str] = []
++    zw_extra = 0
++    ctrl_extra = 0
+     text = segment
++    # Strip entity-encoded invisibles/surrogates BEFORE tag detection so payloads like
++    # <&#8203;script> cannot bypass HTML_TAG_START_RE and synthesize raw <script> tags.
++    text, zw_ent0, ctrl_ent0 = strip_invisible_html_entities(text)
++    text, zw_pre0, ctrl_pre0 = strip_invisible_and_control_chars(
++        text, max_input_bytes=max_input_bytes
++    )
++    zw_extra += zw_ent0 + zw_pre0
++    ctrl_extra += ctrl_ent0 + ctrl_pre0
+ 
+     if "<" in text:
+         autolinks: list[str] = []
+@@ -491,19 +549,34 @@ def _process_markdown_segment(
+                 hidden_count += len(records)
+                 reasons.extend(r["reason"] for r in records)
+                 cleaned = nh3_clean_html(pruned)
++                cleaned, zw_loop_ent, ctrl_loop_ent = strip_invisible_html_entities(cleaned)
++                cleaned, zw_loop, ctrl_loop = strip_invisible_and_control_chars(
++                    cleaned, max_input_bytes=max_input_bytes
++                )
++                zw_extra += zw_loop_ent + zw_loop
++                ctrl_extra += ctrl_loop_ent + ctrl_loop
+                 has_reformed = bool(reformed_tag_re.search(cleaned))
+                 current = cleaned.replace(lt_token, "<").replace(gt_token, ">")
+                 if not has_reformed:
+                     break
+             else:
+-                current = nh3_clean_html(current)
+-
+-            for idx, link in enumerate(autolinks):
+-                current = current.replace(f"{autolink_prefix}{idx}X", link)
++                # Pass-5 fallback must NEVER skip prune_hidden_dom before nh3_clean_html.
++                pruned_fallback, fallback_records = prune_hidden_dom(current)
++                hidden_count += len(fallback_records)
++                reasons.extend(r["reason"] for r in fallback_records)
++                current = nh3_clean_html(pruned_fallback)
++                current, zw_fb_ent, ctrl_fb_ent = strip_invisible_html_entities(current)
++                current, zw_fb, ctrl_fb = strip_invisible_and_control_chars(
++                    current, max_input_bytes=max_input_bytes
++                )
++                zw_extra += zw_fb_ent + zw_fb
++                ctrl_extra += ctrl_fb_ent + ctrl_fb
++
++            current = _restore_sentinels(current, autolink_prefix, autolinks)
+             text = current
+ 
+     disarmed_text, disarmed_count = disarm_dangerous_markdown_links(text)
+-    return disarmed_text, hidden_count, reasons, disarmed_count
++    return disarmed_text, hidden_count, reasons, disarmed_count, zw_extra, ctrl_extra
+ 
+ 
+ def _mask_inline_code_line(line: str, code_prefix: str, spans: list[str]) -> str:
+@@ -544,10 +617,14 @@ def _mask_inline_code_line(line: str, code_prefix: str, spans: list[str]) -> str
+     return "".join(out)
+ 
+ 
+-def _process_markdown_block(block_lines: list[str]) -> tuple[list[str], int, list[str], int]:
++def _process_markdown_block(
++    block_lines: list[str],
++    *,
++    max_input_bytes: int = DEFAULT_MAX_INPUT_BYTES,
++) -> tuple[list[str], int, list[str], int, int, int]:
+     """Sanitize a multi-line non-code Markdown block preserving per-line inline code spans."""
+     if not block_lines:
+-        return [], 0, [], 0
++        return [], 0, [], 0, 0, 0
+ 
+     block_text = "\n".join(block_lines)
+     code_prefix = _make_unique_sentinel(block_text, "KBCODESPAN")
+@@ -555,11 +632,12 @@ def _process_markdown_block(block_lines: list[str]) -> tuple[list[str], int, lis
+     masked_lines = [_mask_inline_code_line(line, code_prefix, spans) for line in block_lines]
+     masked_block = "\n".join(masked_lines)
+ 
+-    seg_out, h_cnt, seg_reasons, d_cnt = _process_markdown_segment(masked_block)
+-    for idx, raw_span in enumerate(spans):
+-        seg_out = seg_out.replace(f"{code_prefix}{idx}X", raw_span)
++    seg_out, h_cnt, seg_reasons, d_cnt, zw_extra, ctrl_extra = _process_markdown_segment(
++        masked_block, max_input_bytes=max_input_bytes
++    )
++    seg_out = _restore_sentinels(seg_out, code_prefix, spans)
+ 
+-    return seg_out.split("\n"), h_cnt, seg_reasons, d_cnt
++    return seg_out.split("\n"), h_cnt, seg_reasons, d_cnt, zw_extra, ctrl_extra
+ 
+ 
+ def _sanitize_details_open_tag(raw_tag: str) -> str:
+@@ -607,6 +685,8 @@ class _MdNormState:
+     pruned_details_depth: int = 0
+     total_hidden: int = 0
+     total_disarmed: int = 0
++    total_zw_extra: int = 0
++    total_ctrl_extra: int = 0
+ 
+ 
+ def _open_details_line(
+@@ -633,7 +713,11 @@ def _open_details_line(
+         pruned_sum, sum_records = prune_hidden_dom(raw_summary)
+         state.total_hidden += len(sum_records)
+         total_reasons.extend(r["reason"] for r in sum_records)
++        pruned_sum, zw_ent, ctrl_ent = strip_invisible_html_entities(pruned_sum)
+         cleaned_sum = nh3_clean_html(pruned_sum)
++        cleaned_sum, zw_post, ctrl_post = strip_invisible_and_control_chars(cleaned_sum)
++        state.total_zw_extra += zw_ent + zw_post
++        state.total_ctrl_extra += ctrl_ent + ctrl_post
+     out_lines.append(f"{sanitized_open}{cleaned_sum}" if cleaned_sum else sanitized_open)
+ 
+ 
+@@ -668,7 +752,11 @@ def _try_handle_details_line(
+         pruned_summary, sum_records = prune_hidden_dom(stripped)
+         state.total_hidden += len(sum_records)
+         total_reasons.extend(r["reason"] for r in sum_records)
++        pruned_summary, zw_ent, ctrl_ent = strip_invisible_html_entities(pruned_summary)
+         cleaned_summary = nh3_clean_html(pruned_summary)
++        cleaned_summary, zw_post, ctrl_post = strip_invisible_and_control_chars(cleaned_summary)
++        state.total_zw_extra += zw_ent + zw_post
++        state.total_ctrl_extra += ctrl_ent + ctrl_post
+         if cleaned_summary:
+             out_lines.append(cleaned_summary)
+         return True
+@@ -681,21 +769,29 @@ def _flush_markdown_block(
+     state: _MdNormState,
+     out_lines: list[str],
+     total_reasons: list[str],
++    *,
++    max_input_bytes: int = DEFAULT_MAX_INPUT_BYTES,
+ ) -> None:
+     """Process and flush buffered non-code multi-line markdown lines."""
+     if not block_lines:
+         return
+-    processed_lines, h_cnt, reasons, d_cnt = _process_markdown_block(block_lines)
++    processed_lines, h_cnt, reasons, d_cnt, zw_extra, ctrl_extra = _process_markdown_block(
++        block_lines, max_input_bytes=max_input_bytes
++    )
+     state.total_hidden += h_cnt
+     total_reasons.extend(reasons)
+     state.total_disarmed += d_cnt
++    state.total_zw_extra += zw_extra
++    state.total_ctrl_extra += ctrl_extra
+     out_lines.extend(processed_lines)
+     block_lines.clear()
+ 
+ 
+ def _normalize_markdown_content(
+     clean_text: str,
+-) -> tuple[str, int, list[str], int]:
++    *,
++    max_input_bytes: int = DEFAULT_MAX_INPUT_BYTES,
++) -> tuple[str, int, list[str], int, int, int]:
+     """Process markdown input preserving code fences/spans across multi-line HTML blocks."""
+     out_lines: list[str] = []
+     block_lines: list[str] = []
+@@ -711,7 +807,9 @@ def _normalize_markdown_content(
+             fence_len=state.fence_len,
+         )
+         if is_fence or state.in_code_block:
+-            _flush_markdown_block(block_lines, state, out_lines, total_reasons)
++            _flush_markdown_block(
++                block_lines, state, out_lines, total_reasons, max_input_bytes=max_input_bytes
++            )
+             if state.pruned_details_depth == 0:
+                 out_lines.append(line)
+             continue
+@@ -722,16 +820,30 @@ def _normalize_markdown_content(
+             or (state.details_depth > 0 and DETAILS_CLOSE_LINE_RE.match(stripped))
+             or (state.details_depth > 0 and SUMMARY_LINE_RE.match(stripped))
+         ):
+-            _flush_markdown_block(block_lines, state, out_lines, total_reasons)
++            _flush_markdown_block(
++                block_lines, state, out_lines, total_reasons, max_input_bytes=max_input_bytes
++            )
+             _try_handle_details_line(stripped, state, out_lines, total_reasons)
+             continue
+ 
+         block_lines.append(line)
+ 
+-    _flush_markdown_block(block_lines, state, out_lines, total_reasons)
++    _flush_markdown_block(
++        block_lines, state, out_lines, total_reasons, max_input_bytes=max_input_bytes
++    )
+     assembled = "\n".join(out_lines)
+-    normalized = re.sub(r"\n{3,}", "\n\n", assembled).strip()
+-    return normalized, state.total_hidden, total_reasons, state.total_disarmed
++    clean_assembled, zw_post, ctrl_post = strip_invisible_and_control_chars(
++        assembled, max_input_bytes=max_input_bytes
++    )
++    normalized = re.sub(r"\n{3,}", "\n\n", clean_assembled).strip()
++    return (
++        normalized,
++        state.total_hidden,
++        total_reasons,
++        state.total_disarmed,
++        state.total_zw_extra + zw_post,
++        state.total_ctrl_extra + ctrl_post,
++    )
+ 
+ 
+ def normalize_inspect(
+@@ -788,16 +900,20 @@ def normalize_inspect(
+         effective_kind = "markdown"
+ 
+     if effective_kind == "html":
+-        out_md, hid, reasons, disarmed = _normalize_html_content(clean_text)
++        out_md, hid, reasons, disarmed, zw2, ctrl2 = _normalize_html_content(
++            clean_text, max_input_bytes=max_input_bytes
++        )
+     else:
+-        out_md, hid, reasons, disarmed = _normalize_markdown_content(clean_text)
++        out_md, hid, reasons, disarmed, zw2, ctrl2 = _normalize_markdown_content(
++            clean_text, max_input_bytes=max_input_bytes
++        )
+ 
+     return NormalizationReport(
+         input_kind=effective_kind,
+         input_bytes=input_bytes,
+         output_bytes=len(out_md.encode("utf-8")),
+-        zero_width_stripped=zw,
+-        control_chars_stripped=ctrl,
++        zero_width_stripped=zw + zw2,
++        control_chars_stripped=ctrl + ctrl2,
+         hidden_nodes_pruned=hid,
+         pruned_reasons=reasons,
+         links_disarmed=disarmed,
+diff --git a/kanban/content/unicode_guard.py b/kanban/content/unicode_guard.py
+index b993493b9..2c1985ed2 100644
+--- a/kanban/content/unicode_guard.py
++++ b/kanban/content/unicode_guard.py
+@@ -6,6 +6,9 @@ and strips zero-width, BiDi override, Plane-14 tag, and C0/C1 control characters
+ 
+ from __future__ import annotations
+ 
++import html
++import re
++
+ # Code point constants for invisible / zero-width characters
+ SOFT_HYPHEN = 0x00AD
+ ZW_MIN = 0x200B
+@@ -109,3 +112,97 @@ def strip_invisible_and_control_chars(
+         out_chars.append(char)
+ 
+     return "".join(out_chars), zero_width_count, control_count
++
++
++_HTML_ENTITY_RE = re.compile(
++    r"&(?:#[xX](0*[0-9a-fA-F]+)|#(0*[0-9]+)|([a-zA-Z][a-zA-Z0-9]{1,31}))(;?)"
++)
++_HEX_MAX_SIGNIFICANT_DIGITS = 8
++_DEC_MAX_SIGNIFICANT_DIGITS = 10
++_OUT_OF_RANGE_CP = 0x110000
++
++
++def _classify_decoded_entity(decoded: str) -> tuple[bool, int, int]:
++    """Return (all_invisible_or_control, zw_count, ctrl_count) for a decoded named entity."""
++    if not decoded:
++        return False, 0, 0
++    local_zw = 0
++    local_ctrl = 0
++    for ch in decoded:
++        cp = ord(ch)
++        if is_zero_width_or_invisible(cp):
++            local_zw += 1
++        elif is_c0_c1_control(cp):
++            local_ctrl += 1
++        else:
++            return False, 0, 0
++    return True, local_zw, local_ctrl
++
++
++def _parse_bounded_codepoint(raw_digits: str, *, base: int, max_sig_digits: int) -> int:
++    """Parse numeric entity digits without unbounded integer conversion."""
++    sig = raw_digits.lstrip("0")
++    if not sig:
++        return 0
++    if len(sig) > max_sig_digits:
++        return _OUT_OF_RANGE_CP
++    return int(sig, base)
++
++
++def _replace_numeric_entity(
++    hex_digits: str | None, dec_digits: str | None
++) -> tuple[bool, int, int]:
++    """Evaluate a numeric charref; raise on lone surrogate, return (strip, zw, ctrl)."""
++    if hex_digits is not None:
++        cp = _parse_bounded_codepoint(
++            hex_digits, base=16, max_sig_digits=_HEX_MAX_SIGNIFICANT_DIGITS
++        )
++    else:
++        cp = _parse_bounded_codepoint(
++            dec_digits or "0", base=10, max_sig_digits=_DEC_MAX_SIGNIFICANT_DIGITS
++        )
++    if SURROGATE_MIN <= cp <= SURROGATE_MAX:
++        surr_code = "INVALID_UTF8_SURROGATE"
++        raise ContentNormalizeError(surr_code)
++    if is_zero_width_or_invisible(cp):
++        return True, 1, 0
++    if is_c0_c1_control(cp):
++        return True, 0, 1
++    return False, 0, 0
++
++
++def strip_invisible_html_entities(text: str) -> tuple[str, int, int]:
++    """Strip HTML entities that decode to invisible, BiDi, or control characters.
++
++    Raises ContentNormalizeError('INVALID_UTF8_SURROGATE') when numeric character
++    references encode UTF-16 lone surrogates (U+D800..U+DFFF). Preserves U+FE0F
++    (variation selector-16 required by emoji sequences such as heart reactions)
++    and leaves structural or printable entities untouched.
++    """
++    if "&" not in text:
++        return text, 0, 0
++
++    zw_count = 0
++    ctrl_count = 0
++
++    def _replace_entity(match: re.Match[str]) -> str:
++        nonlocal zw_count, ctrl_count
++        hex_digits = match.group(1)
++        dec_digits = match.group(2)
++        if hex_digits is not None or dec_digits is not None:
++            should_strip, zw_hit, ctrl_hit = _replace_numeric_entity(hex_digits, dec_digits)
++        else:
++            raw = match.group(0)
++            decoded = html.unescape(raw)
++            if decoded == raw:
++                return raw
++            should_strip, zw_hit, ctrl_hit = _classify_decoded_entity(decoded)
++
++        if should_strip:
++            zw_count += zw_hit
++            ctrl_count += ctrl_hit
++            return ""
++        return match.group(0)
++
++    cleaned = _HTML_ENTITY_RE.sub(_replace_entity, text)
++    return cleaned, zw_count, ctrl_count
+diff --git a/kanban/media_proxy/client.py b/kanban/media_proxy/client.py
+index 6b0c096a1..3fec57b56 100644
+--- a/kanban/media_proxy/client.py
++++ b/kanban/media_proxy/client.py
+@@ -5,6 +5,7 @@ from __future__ import annotations
+ import asyncio
+ import contextlib
+ import ipaddress
++import logging
+ from dataclasses import dataclass
+ from typing import TYPE_CHECKING, Final, NoReturn
+ from urllib.parse import SplitResult, urljoin, urlsplit
+@@ -12,6 +13,7 @@ from urllib.parse import SplitResult, urljoin, urlsplit
+ from kanban.api.problems import ProblemException
+ from kanban.media_proxy.ssrf import (
+     AsyncHostResolver,
++    is_allowed_split_horizon_ip,
+     is_allowlisted_target_allowed,
+     is_media_host_allowlisted,
+     is_public_global_ip,
+@@ -20,12 +22,15 @@ from kanban.media_proxy.ssrf import (
+ from kanban.security.ssrf import (
+     DefaultPinnedConnectionTransport,
+     PinnedConnectionTransport,
++    _sanitize_log_value,
+     validate_not_redirect,
+ )
+ 
+ if TYPE_CHECKING:
+     from ipaddress import IPv4Address, IPv6Address
+ 
++logger = logging.getLogger(__name__)
++
+ MAX_PROXY_BYTES: Final[int] = 10_485_760  # 10 MiB
+ MAX_REDIRECT_HOPS: Final[int] = 3
+ _CONNECT_TIMEOUT: Final[float] = 3.0
+@@ -125,7 +130,8 @@ def _parse_status_code(
+ ) -> int:
+     """Parse HTTP status line and validate 200 or followable redirect status."""
+     if not status_line_bytes:
+-        msg = f"Empty response received from media host '{original_host}'"
++        logger.warning("Media proxy empty response: host=%s", _sanitize_log_value(original_host))
++        msg = "Upstream media host returned an invalid response"
+         raise ProblemException(
+             code="MEDIA_UPSTREAM_ERROR",
+             status=502,
+@@ -136,7 +142,12 @@ def _parse_status_code(
+     status_line = status_line_bytes.decode("latin1", errors="replace").strip()
+     parts = status_line.split(" ", 2)
+     if len(parts) < _STATUS_LINE_MIN_PARTS:
+-        msg = f"Malformed status line from media host '{original_host}': {status_line!r}"
++        logger.warning(
++            "Media proxy malformed status line: host=%s banner=%s",
++            _sanitize_log_value(original_host),
++            _sanitize_log_value(status_line),
++        )
++        msg = "Upstream media host returned an invalid response"
+         raise ProblemException(
+             code="MEDIA_UPSTREAM_ERROR",
+             status=502,
+@@ -147,7 +158,12 @@ def _parse_status_code(
+     try:
+         status_code = int(parts[1])
+     except ValueError:
+-        msg = f"Invalid status code from media host '{original_host}': {parts[1]!r}"
++        logger.warning(
++            "Media proxy invalid status code: host=%s token=%s",
++            _sanitize_log_value(original_host),
++            _sanitize_log_value(parts[1]),
++        )
++        msg = "Upstream media host returned an invalid response"
+         raise ProblemException(
+             code="MEDIA_UPSTREAM_ERROR",
+             status=502,
+@@ -163,10 +179,16 @@ def _parse_status_code(
+         original_host,
+         error_code="MEDIA_REDIRECT_BLOCKED",
+         error_title="Media Redirect Blocked",
++        detail="Upstream media host attempted a disallowed redirect",
+     )
+ 
+     if status_code != _HTTP_OK:
+-        msg = f"Upstream media host '{original_host}' returned HTTP {status_code}"
++        logger.warning(
++            "Media proxy upstream non-200 status: host=%s status=%d",
++            _sanitize_log_value(original_host),
++            status_code,
++        )
++        msg = "Upstream media host returned an error response"
+         raise ProblemException(
+             code="MEDIA_UPSTREAM_ERROR",
+             status=502,
+@@ -198,24 +220,29 @@ def _parse_redirect_url(current: _HopTarget, location: str) -> tuple[SplitResult
+     """Validate raw Location header, resolve against current URL, and parse components."""
+     cleaned_loc = location.strip()
+     if not cleaned_loc or any(ch in cleaned_loc for ch in ("\r", "\n", "\x00")):
+-        _fail_redirect_blocked(
+-            f"Upstream host '{current.host}' returned empty or invalid redirect Location header"
++        logger.warning(
++            "Media proxy redirect blocked: invalid Location header host=%s",
++            _sanitize_log_value(current.host),
+         )
++        _fail_redirect_blocked("Redirect target URL is invalid")
+ 
+     next_url = urljoin(current.canonical_url, cleaned_loc)
+     if len(next_url) > _MAX_URL_LENGTH:
+         _fail_redirect_blocked("Redirect target URL exceeds maximum allowed length")
+ 
+     if not _is_safe_ascii_request_token(next_url):
+-        _fail_redirect_blocked(
+-            "Redirect target URL contains disallowed whitespace, control, or non-ASCII characters"
+-        )
++        _fail_redirect_blocked("Redirect target URL contains disallowed characters")
+ 
+     try:
+         parsed = urlsplit(next_url)
+         raw_port = parsed.port
+     except ValueError as err:
+-        _fail_redirect_blocked(f"Malformed redirect target URL: {err}", cause=err)
++        logger.warning(
++            "Media proxy redirect blocked: malformed URL host=%s err=%s",
++            _sanitize_log_value(current.host),
++            _sanitize_log_value(err),
++        )
++        _fail_redirect_blocked("Redirect target URL is malformed", cause=err)
+ 
+     if parsed.username is not None or parsed.password is not None or parsed.fragment:
+         _fail_redirect_blocked("Redirect target URL must not include credentials or fragments")
+@@ -234,9 +261,19 @@ def _resolve_and_validate_redirect_target(
+ 
+     next_scheme = parsed.scheme.lower()
+     if next_scheme not in ("https", "http"):
+-        _fail_redirect_blocked(
+-            f"Disallowed redirect scheme '{parsed.scheme}'; only http/https are supported"
++        logger.warning(
++            "Media proxy redirect blocked: disallowed scheme=%s",
++            _sanitize_log_value(parsed.scheme),
+         )
++        _fail_redirect_blocked("Redirect target scheme is not allowed")
++
++    if current.scheme == "https" and next_scheme == "http":
++        logger.warning(
++            "Media proxy redirect downgrade blocked: host=%s target=%s",
++            _sanitize_log_value(current.host),
++            _sanitize_log_value(parsed.hostname or ""),
++        )
++        _fail_redirect_blocked("HTTPS to HTTP redirect downgrade is not allowed")
+ 
+     next_host = parsed.hostname or ""
+     if not next_host or len(next_host) > _MAX_HOST_LENGTH:
+@@ -244,33 +281,44 @@ def _resolve_and_validate_redirect_target(
+ 
+     host_allowlisted = is_media_host_allowlisted(next_host, allowed_hosts=allowed_hosts)
+     if next_scheme != "https" and not host_allowlisted:
+-        msg = (
+-            f"Blocked non-HTTPS redirect from '{current.host}' "
+-            f"to non-allowlisted host '{next_host}'"
++        logger.warning(
++            "Media proxy redirect blocked: non-HTTPS target host=%s target=%s",
++            _sanitize_log_value(current.host),
++            _sanitize_log_value(next_host),
+         )
+-        _fail_redirect_blocked(msg)
++        _fail_redirect_blocked("Redirect target requires HTTPS")
+ 
+     default_port = _HTTPS_PORT if next_scheme == "https" else _HTTP_PORT
+     next_port = raw_port if raw_port is not None else default_port
+     if not host_allowlisted and next_port != default_port:
+-        _fail_redirect_blocked(
+-            f"Disallowed redirect port '{next_port}' for non-allowlisted host '{next_host}'"
++        logger.warning(
++            "Media proxy redirect blocked: disallowed port=%d target=%s",
++            next_port,
++            _sanitize_log_value(next_host),
+         )
++        _fail_redirect_blocked("Redirect target port is not allowed")
+     if host_allowlisted and not is_allowlisted_target_allowed(
+         next_host,
+         next_port,
+         scheme=next_scheme,
+         allowed_hosts=allowed_hosts,
+     ):
+-        _fail_redirect_blocked(
+-            f"Disallowed redirect port '{next_port}' for allowlisted host '{next_host}'"
++        logger.warning(
++            "Media proxy redirect blocked: disallowed allowlisted port=%d target=%s",
++            next_port,
++            _sanitize_log_value(next_host),
+         )
++        _fail_redirect_blocked("Redirect target port is not allowed")
+ 
+     stripped_ip_candidate = next_host.strip("[]")
+     with contextlib.suppress(ValueError):
+         ip_literal = ipaddress.ip_address(stripped_ip_candidate)
+         if not is_public_global_ip(ip_literal):
+-            msg = f"Redirect target literal IP '{next_host}' is in a blocked range"
++            logger.warning(
++                "Media proxy redirect blocked: literal IP=%s",
++                _sanitize_log_value(next_host),
++            )
++            msg = "Media host is blocked by egress policy"
+             raise ProblemException(
+                 code="MEDIA_HOST_BLOCKED",
+                 status=403,
+@@ -300,7 +348,12 @@ async def _readline_bounded(
+     try:
+         line = await asyncio.wait_for(reader.readline(), timeout=_READ_TIMEOUT)
+     except (asyncio.LimitOverrunError, ValueError) as err:
+-        msg = f"Upstream media host '{original_host}' sent oversized HTTP line"
++        logger.warning(
++            "Media proxy oversized HTTP line: host=%s err=%s",
++            _sanitize_log_value(original_host),
++            _sanitize_log_value(err),
++        )
++        msg = "Upstream media host returned an invalid response"
+         raise ProblemException(
+             code="MEDIA_UPSTREAM_ERROR",
+             status=502,
+@@ -309,7 +362,13 @@ async def _readline_bounded(
+         ) from err
+ 
+     if len(line) > max_bytes:
+-        msg = f"Upstream media host '{original_host}' exceeded {max_bytes}-byte HTTP line limit"
++        logger.warning(
++            "Media proxy line exceeded cap: host=%s len=%d max=%d",
++            _sanitize_log_value(original_host),
++            len(line),
++            max_bytes,
++        )
++        msg = "Upstream media host returned an invalid response"
+         raise ProblemException(
+             code="MEDIA_UPSTREAM_ERROR",
+             status=502,
+@@ -334,7 +393,13 @@ async def _read_http_headers(
+         header_count += 1
+         total_header_bytes += len(header_line_bytes)
+         if header_count > _MAX_HEADER_COUNT or total_header_bytes > _MAX_HEADER_BYTES:
+-            msg = f"Upstream media host '{original_host}' exceeded HTTP response header limits"
++            logger.warning(
++                "Media proxy header limit exceeded: host=%s count=%d bytes=%d",
++                _sanitize_log_value(original_host),
++                header_count,
++                total_header_bytes,
++            )
++            msg = "Upstream media host returned an invalid response"
+             raise ProblemException(
+                 code="MEDIA_UPSTREAM_ERROR",
+                 status=502,
+@@ -354,8 +419,12 @@ def _validate_content_type_and_length(raw_headers: dict[str, str]) -> str:
+     content_type = content_type_raw.split(";", 1)[0].strip().lower()
+ 
+     if content_type not in _ALLOWED_CONTENT_TYPES:
++        logger.warning(
++            "Media proxy disallowed content-type: content_type=%s",
++            _sanitize_log_value(content_type_raw),
++        )
+         msg = (
+-            f"Disallowed media content type '{content_type_raw}'; "
++            "Disallowed media content type; "
+             "only raster images (PNG, JPEG, WebP, AVIF, GIF) are allowed"
+         )
+         raise ProblemException(
+@@ -440,6 +509,26 @@ class PinnedTlsMediaClient:
+             port=effective_port,
+             allowed_hosts=active_allowed,
+         )
++        host_allowlisted = is_media_host_allowlisted(original_host, allowed_hosts=active_allowed)
++        ip_allowed = (
++            is_allowed_split_horizon_ip(pinned_ip)
++            if host_allowlisted
++            else is_public_global_ip(pinned_ip)
++        )
++        if not ip_allowed:
++            logger.warning(
++                "Media proxy blocked initial_ip: host=%s ip=%s allowlisted=%s",
++                _sanitize_log_value(original_host),
++                _sanitize_log_value(pinned_ip),
++                host_allowlisted,
++            )
++            msg = "Media host is blocked by egress policy"
++            raise ProblemException(
++                code="MEDIA_HOST_BLOCKED",
++                status=403,
++                title="Media Host Blocked",
++                detail=msg,
++            )
+         initial_target = _HopTarget(
+             scheme=norm_scheme,
+             host=original_host,
+@@ -517,7 +606,14 @@ class PinnedTlsMediaClient:
+                 connect_timeout=_CONNECT_TIMEOUT,
+             )
+         except Exception as err:
+-            msg = f"Failed to connect to media host '{target.host}': {err}"
++            logger.warning(
++                "Media proxy connect failed: host=%s port=%d err_type=%s err=%s",
++                _sanitize_log_value(target.host),
++                target.port,
++                type(err).__name__,
++                _sanitize_log_value(err),
++            )
++            msg = "Failed to connect to upstream media host"
+             raise ProblemException(
+                 code="MEDIA_UPSTREAM_ERROR",
+                 status=502,
+@@ -545,10 +641,12 @@ class PinnedTlsMediaClient:
+                 return body_result
+ 
+             if hop_idx >= max_redirects:
+-                _fail_redirect_blocked(
+-                    f"Upstream host '{current_target.host}' exceeded maximum of "
+-                    f"{max_redirects} media redirects"
++                logger.warning(
++                    "Media proxy redirect limit exceeded: host=%s max=%d",
++                    _sanitize_log_value(current_target.host),
++                    max_redirects,
+                 )
++                _fail_redirect_blocked("Exceeded maximum media redirects")
+ 
+             next_target = _resolve_and_validate_redirect_target(
+                 current_target,
+@@ -669,7 +767,11 @@ class PinnedTlsMediaClient:
+         """Parse hex chunk length and enforce non-negative and remaining byte budget bounds."""
+         chunk_size_str = size_line.decode("ascii", errors="replace").split(";")[0].strip()
+         if not chunk_size_str or chunk_size_str.startswith(("+", "-")):
+-            msg = f"Invalid chunk size hex: {chunk_size_str!r}"
++            logger.warning(
++                "Media proxy invalid chunk size: token=%s",
++                _sanitize_log_value(chunk_size_str),
++            )
++            msg = "Upstream media host returned an invalid response"
+             raise ProblemException(
+                 code="MEDIA_UPSTREAM_ERROR",
+                 status=502,
+@@ -679,7 +781,11 @@ class PinnedTlsMediaClient:
+         try:
+             chunk_len = int(chunk_size_str, 16)
+         except ValueError as err:
+-            msg = f"Invalid chunk size hex: {chunk_size_str!r}"
++            logger.warning(
++                "Media proxy invalid chunk size hex: token=%s",
++                _sanitize_log_value(chunk_size_str),
++            )
++            msg = "Upstream media host returned an invalid response"
+             raise ProblemException(
+                 code="MEDIA_UPSTREAM_ERROR",
+                 status=502,
+@@ -704,7 +810,8 @@ class PinnedTlsMediaClient:
+             trailer = await _readline_bounded(reader, "chunk-trailer")
+             if not trailer or trailer in (b"\r\n", b"\n"):
+                 return
+-        msg = "Chunked response exceeded maximum trailer header lines"
++        logger.warning("Media proxy exceeded maximum chunk trailer lines")
++        msg = "Upstream media host returned an invalid response"
+         raise ProblemException(
+             code="MEDIA_UPSTREAM_ERROR",
+             status=502,
+@@ -728,7 +835,8 @@ class PinnedTlsMediaClient:
+ 
+             chunk_count += 1
+             if chunk_count > _MAX_CHUNKS:
+-                msg = f"Chunked response exceeded maximum of {_MAX_CHUNKS} chunks"
++                logger.warning("Media proxy exceeded maximum chunk count: max=%d", _MAX_CHUNKS)
++                msg = "Upstream media host returned an invalid response"
+                 raise ProblemException(
+                     code="MEDIA_UPSTREAM_ERROR",
+                     status=502,
+@@ -741,7 +849,7 @@ class PinnedTlsMediaClient:
+                     reader.readexactly(chunk_len), timeout=_READ_TIMEOUT
+                 )
+             except asyncio.IncompleteReadError as err:
+-                msg = "Upstream closed connection prematurely mid-chunk"
++                msg = "Upstream media host closed connection prematurely"
+                 raise ProblemException(
+                     code="MEDIA_UPSTREAM_ERROR",
+                     status=502,
+diff --git a/kanban/media_proxy/ssrf.py b/kanban/media_proxy/ssrf.py
+index 6dfdd4ac0..c3166f0ac 100644
+--- a/kanban/media_proxy/ssrf.py
++++ b/kanban/media_proxy/ssrf.py
+@@ -9,7 +9,9 @@ from __future__ import annotations
+ 
+ import ipaddress
+ import json
++import logging
+ import os
++import re
+ from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
+ from typing import TYPE_CHECKING
+ 
+@@ -17,11 +19,14 @@ from kanban.api.problems import ProblemException
+ from kanban.security.ssrf import (
+     _BLOCKED_NETWORKS,
+     _NAT64_PREFIX,
++    HARD_DENIED_METADATA_NETWORKS,
+     AsyncHostResolver,
+     DefaultAsyncHostResolver,
+     SSRFBlockedError,
+     _execute_resolution,
++    _sanitize_log_value,
+     _unwrap_ip,
++    is_hard_denied_metadata_ip,
+     is_public_global_ip,
+ )
+ from kanban.security.ssrf import (
+@@ -32,6 +37,8 @@ from kanban.settings import Settings, get_settings
+ if TYPE_CHECKING:
+     from collections.abc import Iterable
+ 
++logger = logging.getLogger(__name__)
++
+ _SPLIT_HORIZON_INTERNAL_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
+     ipaddress.ip_network("10.0.0.0/8"),
+     ipaddress.ip_network("172.16.0.0/12"),
+@@ -42,11 +49,15 @@ _SPLIT_HORIZON_INTERNAL_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
+ 
+ _MIN_TCP_PORT = 1
+ _MAX_TCP_PORT = 65535
++_MAX_HOSTNAME_LENGTH = 253
++_ASCII_LDH_LABEL_RE = re.compile(r"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
++_HEX_SINGLE_LABEL_RE = re.compile(r"^0x[0-9a-f]+$", re.IGNORECASE)
+ _STANDARD_WEB_PORTS = frozenset({80, 443})
+ _HTTP_DEFAULT_PORT = 80
+ _HTTPS_DEFAULT_PORT = 443
+ 
+ __all__ = [
++    "HARD_DENIED_METADATA_NETWORKS",
+     "_BLOCKED_NETWORKS",
+     "_NAT64_PREFIX",
+     "AsyncHostResolver",
+@@ -75,10 +86,17 @@ def _is_ip_literal(value: str) -> bool:
+ 
+ 
+ def _is_valid_allowlist_hostname(host: str) -> bool:
+-    """Return True if normalized hostname contains only hostname chars and is not an IP literal."""
+-    return (
+-        bool(host) and all(ch.isalnum() or ch in ".-" for ch in host) and not _is_ip_literal(host)
+-    )
++    """Return True iff host is a strict ASCII LDH DNS hostname and not an IP literal."""
++    if not host or len(host) > _MAX_HOSTNAME_LENGTH or not host.isascii():
++        return False
++    if _is_ip_literal(host):
++        return False
++    labels = host.split(".")
++    if labels[-1].isdigit():
++        return False
++    if len(labels) == 1 and _HEX_SINGLE_LABEL_RE.fullmatch(labels[0]):
++        return False
++    return all(_ASCII_LDH_LABEL_RE.fullmatch(label) for label in labels)
+ 
+ 
+ def _normalize_single_allowlist_entry(raw_item: str) -> str | None:
+@@ -88,11 +106,11 @@ def _normalize_single_allowlist_entry(raw_item: str) -> str | None:
+         return None
+ 
+     if ":" not in token:
+-        host = token.rstrip(".")
++        host = token.removesuffix(".")
+         return host if _is_valid_allowlist_hostname(host) else None
+ 
+     host_part, port_part = token.rsplit(":", 1)
+-    host_part = host_part.rstrip(".")
++    host_part = host_part.removesuffix(".")
+     if not _is_valid_allowlist_hostname(host_part) or not port_part.isdigit():
+         return None
+     port_num = int(port_part)
+@@ -152,8 +170,8 @@ def is_media_host_allowlisted(
+     """Return True iff host matches an allowlisted host or host:port entry."""
+     if not host:
+         return False
+-    candidate = host.strip().lower().rstrip(".")
+-    if not candidate or "*" in candidate or _is_ip_literal(candidate):
++    candidate = host.strip().lower().removesuffix(".")
++    if not _is_valid_allowlist_hostname(candidate):
+         return False
+     active = allowed_hosts if allowed_hosts is not None else get_media_proxy_allowed_hosts()
+     if candidate in active:
+@@ -172,8 +190,8 @@ def is_allowlisted_target_allowed(
+     """Return True iff allowlisted host+port is permitted (80/443 or explicit host:port)."""
+     if not host:
+         return False
+-    candidate = host.strip().lower().rstrip(".")
+-    if not candidate or "*" in candidate or _is_ip_literal(candidate):
++    candidate = host.strip().lower().removesuffix(".")
++    if not _is_valid_allowlist_hostname(candidate):
+         return False
+     active = allowed_hosts if allowed_hosts is not None else get_media_proxy_allowed_hosts()
+     default_port = _HTTPS_DEFAULT_PORT if scheme.lower() == "https" else _HTTP_DEFAULT_PORT
+@@ -199,13 +217,22 @@ def is_allowed_split_horizon_ip(addr: str | IPv4Address | IPv6Address) -> bool:
+     else:
+         raw_ip = addr
+ 
+-    ip = _unwrap_ip(raw_ip)
+-    if is_public_global_ip(ip):
++    # Cloud metadata and RFC 8215 local-NAT64 ranges (incl. 6to4/Teredo) are never allowlisted.
++    if is_hard_denied_metadata_ip(raw_ip):
++        return False
++
++    if is_public_global_ip(raw_ip):
+         return True
+ 
++    ip = _unwrap_ip(raw_ip)
+     if ip.is_loopback or ip.is_unspecified or ip.is_link_local or ip.is_multicast:
+         return False
+ 
++    if isinstance(raw_ip, IPv6Address) and (
++        raw_ip.sixtofour is not None or raw_ip.teredo is not None
++    ):
++        return False
++
+     return any(ip in net for net in _SPLIT_HORIZON_INTERNAL_NETWORKS)
+ 
+ 
+@@ -235,7 +262,12 @@ async def resolve_and_select_pinned_ip(
+     try:
+         records = await _execute_resolution(active_resolver, host, timeout)
+     except TimeoutError as err:
+-        msg = f"DNS resolution timed out for host '{host}'"
++        logger.warning(
++            "Media proxy DNS resolution timed out: host=%s timeout=%s",
++            _sanitize_log_value(host),
++            timeout,
++        )
++        msg = "Media host DNS resolution timed out"
+         raise SSRFBlockedError(
+             code="MEDIA_HOST_BLOCKED",
+             status=403,
+@@ -245,7 +277,13 @@ async def resolve_and_select_pinned_ip(
+     except ProblemException:
+         raise
+     except Exception as err:
+-        msg = f"DNS resolution failed for host '{host}': {err}"
++        logger.warning(
++            "Media proxy DNS resolution failed: host=%s err_type=%s err=%s",
++            _sanitize_log_value(host),
++            type(err).__name__,
++            _sanitize_log_value(err),
++        )
++        msg = "Media host DNS resolution failed"
+         raise SSRFBlockedError(
+             code="MEDIA_HOST_BLOCKED",
+             status=403,
+@@ -254,7 +292,11 @@ async def resolve_and_select_pinned_ip(
+         ) from err
+ 
+     if not records:
+-        msg = f"DNS resolution returned zero records for host '{host}'"
++        logger.warning(
++            "Media proxy DNS returned zero records: host=%s",
++            _sanitize_log_value(host),
++        )
++        msg = "Media host DNS resolution returned zero records"
+         raise SSRFBlockedError(
+             code="MEDIA_HOST_BLOCKED",
+             status=403,
+@@ -264,10 +306,12 @@ async def resolve_and_select_pinned_ip(
+ 
+     for rec in records:
+         if not is_allowed_split_horizon_ip(rec):
+-            msg = (
+-                f"Allowlisted host '{host}' resolved to forbidden loopback, unspecified, "
+-                f"or link-local/metadata IP address '{rec}' (SSRF guard)"
++            logger.warning(
++                "Media proxy allowlisted host resolved to forbidden IP: host=%s ip=%s",
++                _sanitize_log_value(host),
++                _sanitize_log_value(rec),
+             )
++            msg = "Media host is blocked by egress policy"
+             raise SSRFBlockedError(
+                 code="MEDIA_HOST_BLOCKED",
+                 status=403,
+diff --git a/kanban/security/ssrf.py b/kanban/security/ssrf.py
+index ddcf631bd..5b4694f8c 100644
+--- a/kanban/security/ssrf.py
++++ b/kanban/security/ssrf.py
+@@ -15,6 +15,7 @@ from __future__ import annotations
+ 
+ import asyncio
+ import ipaddress
++import logging
+ import socket
+ import ssl
+ from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
+@@ -25,8 +26,26 @@ from kanban.api.problems import ProblemException
+ if TYPE_CHECKING:
+     from collections.abc import Awaitable, Callable, Sequence
+ 
++logger = logging.getLogger(__name__)
++
+ _NAT64_PREFIX: IPv6Network = ipaddress.IPv6Network("64:ff9b::/96")
+ 
++# Shared unconditional cloud metadata and local-NAT64 deny list.
++# Exported for kanban.media_proxy.ssrf, kanban.ai_config.net_guard, and kanban.repos.url_policy.
++# Evaluated AFTER IPv4-mapped/NAT64 unwrapping and BEFORE public/split-horizon allow checks.
++HARD_DENIED_METADATA_NETWORKS: Final[tuple[IPv4Network | IPv6Network, ...]] = (
++    # Link-local / AWS, GCP, Azure IMDS (169.254.169.254) and ECS metadata (169.254.170.2)
++    ipaddress.ip_network("169.254.0.0/16"),
++    # Alibaba Cloud metadata service
++    ipaddress.ip_network("100.100.100.200/32"),
++    # AWS IPv6 IMDS
++    ipaddress.ip_network("fd00:ec2::254/128"),
++    # RFC 8215 local-use NAT64 prefix
++    ipaddress.ip_network("64:ff9b:1::/48"),
++    # Azure WireServer / platform metadata
++    ipaddress.ip_network("168.63.129.16/32"),
++)
++
+ _BLOCKED_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
+     # IPv4 loopback & unspecified
+     ipaddress.ip_network("127.0.0.0/8"),
+@@ -63,6 +82,17 @@ _BLOCKED_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
+ 
+ _HTTP_REDIRECT_MIN: Final[int] = 300
+ _HTTP_REDIRECT_MAX: Final[int] = 399
++_PRINTABLE_LOG_MIN: Final[int] = 32
++_PRINTABLE_LOG_MAX: Final[int] = 126
++
++
++def _sanitize_log_value(value: object, max_len: int = 128) -> str:
++    """Strip CR/LF and non-printable control chars before logging untrusted values."""
++    raw = str(value)
++    cleaned = "".join(
++        ch if _PRINTABLE_LOG_MIN <= ord(ch) <= _PRINTABLE_LOG_MAX else "?" for ch in raw
++    )
++    return cleaned[:max_len]
+ 
+ 
+ def _unwrap_ip(ip: IPv4Address | IPv6Address) -> IPv4Address | IPv6Address:
+@@ -75,11 +105,54 @@ def _unwrap_ip(ip: IPv4Address | IPv6Address) -> IPv4Address | IPv6Address:
+     return ip
+ 
+ 
++def _iter_ip_candidates(ip: IPv4Address | IPv6Address) -> tuple[IPv4Address | IPv6Address, ...]:
++    """Return raw IP plus any IPv4-mapped, NAT64, 6to4, or Teredo embedded IPv4 addresses."""
++    candidates: list[IPv4Address | IPv6Address] = [ip]
++    if isinstance(ip, IPv6Address):
++        if ip.ipv4_mapped is not None:
++            candidates.append(ip.ipv4_mapped)
++        if ip in _NAT64_PREFIX:
++            candidates.append(ipaddress.IPv4Address(ip.packed[-4:]))
++        if ip.sixtofour is not None:
++            candidates.append(ip.sixtofour)
++        if ip.teredo is not None:
++            teredo_server, teredo_client = ip.teredo
++            candidates.append(teredo_server)
++            candidates.append(teredo_client)
++    return tuple(candidates)
++
++
++def is_hard_denied_metadata_ip(ip: IPv4Address | IPv6Address) -> bool:
++    """Return True if IP or any mapped/NAT64/6to4/Teredo endpoint hits metadata deny ranges."""
++    return any(
++        candidate in net
++        for candidate in _iter_ip_candidates(ip)
++        for net in HARD_DENIED_METADATA_NETWORKS
++    )
++
++
++def _is_single_ip_public_global(ip: IPv4Address | IPv6Address) -> bool:
++    """Return True if a single unwrapped IPv4/IPv6 address is publicly routable global."""
++    if not ip.is_global:
++        return False
++    if (
++        ip.is_loopback
++        or ip.is_private
++        or ip.is_link_local
++        or ip.is_unspecified
++        or ip.is_multicast
++        or ip.is_reserved
++    ):
++        return False
++    return not any(ip in net for net in _BLOCKED_NETWORKS)
++
++
+ def is_public_global_ip(addr: str | IPv4Address | IPv6Address) -> bool:
+     """Return True if IP address is a publicly routable global unicast address.
+ 
+-    Rejects loopback, RFC 1918 private, link-local/metadata, CGNAT, IPv6 ULA,
+-    multicast, broadcast, documentation, and unwrapped IPv4-mapped or NAT64 addresses.
++    Rejects cloud metadata / local NAT64 ranges, loopback, RFC 1918 private,
++    link-local/metadata, CGNAT, IPv6 ULA, multicast, broadcast, documentation,
++    and unwrapped IPv4-mapped, NAT64, 6to4, or Teredo embedded IPv4 addresses.
+     """
+     if isinstance(addr, str):
+         cleaned = addr.strip().strip("[]")
+@@ -90,22 +163,14 @@ def is_public_global_ip(addr: str | IPv4Address | IPv6Address) -> bool:
+     else:
+         raw_ip = addr
+ 
+-    ip = _unwrap_ip(raw_ip)
+-
+-    if not ip.is_global:
+-        return False
+-
+-    if (
+-        ip.is_loopback
+-        or ip.is_private
+-        or ip.is_link_local
+-        or ip.is_unspecified
+-        or ip.is_multicast
+-        or ip.is_reserved
+-    ):
++    if is_hard_denied_metadata_ip(raw_ip):
+         return False
+ 
+-    return not any(ip in net for net in _BLOCKED_NETWORKS)
++    candidates = _iter_ip_candidates(raw_ip)
++    if len(candidates) > 1:
++        # Check every embedded IPv4 candidate (mapped, NAT64, 6to4, Teredo server+client).
++        return all(_is_single_ip_public_global(candidate) for candidate in candidates[1:])
++    return _is_single_ip_public_global(raw_ip)
+ 
+ 
+ class AsyncHostResolver(Protocol):
+@@ -140,7 +205,12 @@ class DefaultAsyncHostResolver:
+                 type=socket.SOCK_STREAM,
+             )
+         except socket.gaierror as err:
+-            msg = f"DNS resolution failed for host '{host}': {err}"
++            logger.warning(
++                "SSRF DNS resolution failed: host=%s err=%s",
++                _sanitize_log_value(host),
++                _sanitize_log_value(err),
++            )
++            msg = "DNS resolution failed for target host"
+             raise ProblemException(
+                 code=self._error_code,
+                 status=403,
+@@ -213,7 +283,12 @@ async def resolve_and_select_pinned_ip(
+     try:
+         records = await _execute_resolution(active_resolver, host, timeout)
+     except TimeoutError as err:
+-        msg = f"DNS resolution timed out for host '{host}'"
++        logger.warning(
++            "SSRF DNS resolution timed out: host=%s timeout=%s",
++            _sanitize_log_value(host),
++            timeout,
++        )
++        msg = "DNS resolution timed out"
+         raise SSRFBlockedError(
+             code=error_code,
+             status=403,
+@@ -223,7 +298,13 @@ async def resolve_and_select_pinned_ip(
+     except ProblemException:
+         raise
+     except Exception as err:
+-        msg = f"DNS resolution failed for host '{host}': {err}"
++        logger.warning(
++            "SSRF DNS resolution error: host=%s err_type=%s err=%s",
++            _sanitize_log_value(host),
++            type(err).__name__,
++            _sanitize_log_value(err),
++        )
++        msg = "DNS resolution failed for target host"
+         raise SSRFBlockedError(
+             code=error_code,
+             status=403,
+@@ -232,7 +313,8 @@ async def resolve_and_select_pinned_ip(
+         ) from err
+ 
+     if not records:
+-        msg = f"DNS resolution returned zero records for host '{host}'"
++        logger.warning("SSRF DNS returned zero records: host=%s", _sanitize_log_value(host))
++        msg = "DNS resolution returned zero records"
+         raise SSRFBlockedError(
+             code=error_code,
+             status=403,
+@@ -242,10 +324,12 @@ async def resolve_and_select_pinned_ip(
+ 
+     for rec in records:
+         if not is_public_global_ip(rec):
+-            msg = (
+-                f"External host '{host}' resolved to blocked non-public "
+-                f"IP address '{rec}' (SSRF guard)"
++            logger.warning(
++                "SSRF blocked non-public IP: host=%s ip=%s",
++                _sanitize_log_value(host),
++                _sanitize_log_value(rec),
+             )
++            msg = "Target host resolved to a blocked non-public IP address"
+             raise SSRFBlockedError(
+                 code=error_code,
+                 status=403,
+@@ -317,11 +401,23 @@ def validate_not_redirect(
+     *,
+     error_code: str = "REDIRECT_BLOCKED",
+     error_title: str = "Redirect Blocked",
++    detail: str | None = None,
+ ) -> None:
+     """Raise ProblemException if status code indicates an HTTP redirect (300..399)."""
+     if _HTTP_REDIRECT_MIN <= status_code <= _HTTP_REDIRECT_MAX:
+-        host_msg = f"Upstream host '{original_host}'" if original_host else "Upstream host"
+-        msg = f"{host_msg} attempted redirect with status {status_code}"
++        logger.warning(
++            "SSRF redirect blocked: host=%s status=%d code=%s",
++            _sanitize_log_value(original_host),
++            status_code,
++            _sanitize_log_value(error_code),
++        )
++        if detail is not None:
++            msg = detail
++        elif error_code == "MEDIA_REDIRECT_BLOCKED":
++            msg = "Upstream media host attempted a disallowed redirect"
++        else:
++            host_msg = f"Upstream host '{original_host}'" if original_host else "Upstream host"
++            msg = f"{host_msg} attempted redirect with status {status_code}"
+         raise SSRFBlockedError(
+             code=error_code,
+             status=502,
+diff --git a/kanban/tests/content/test_normalize_security.py b/kanban/tests/content/test_normalize_security.py
+new file mode 100644
+index 000000000..2d487beb2
+--- /dev/null
++++ b/kanban/tests/content/test_normalize_security.py
+@@ -0,0 +1,327 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security tests for hidden-DOM, post-entity Unicode guard, and sentinel perf (KAN-971)."""
++
++from __future__ import annotations
++
++import time
++from typing import Literal
++from unittest.mock import patch
++
++import pytest
++
++from kanban.content.hidden_dom import (
++    _strip_css_comments,
++    decode_css_escapes,
++    prune_hidden_dom,
++)
++from kanban.content.normalize import (
++    _make_unique_sentinel,
++    _process_markdown_segment,
++    _restore_sentinels,
++    normalize_inspect,
++    normalize_to_markdown,
++)
++from kanban.content.unicode_guard import (
++    ContentNormalizeError,
++    strip_invisible_and_control_chars,
++    strip_invisible_html_entities,
++)
++
++CANARY = "KAN971_SECRET_CANARY_PAYLOAD"
++
++
++def test_strip_css_comments_unclosed_fail_closed() -> None:
++    """Unclosed /* CSS comments are stripped fail-closed to EOF."""
++    assert _strip_css_comments("color:red") == "color:red"
++    assert _strip_css_comments("color:red /* unclosed trailing") == "color:red  "
++    assert _strip_css_comments("/*unclosed") == " "
++    assert _strip_css_comments("/*/**/display:none") == " display:none"
++    assert _strip_css_comments("/*/*/display:none") == " display:none"
++    assert _strip_css_comments("a/*/*inner*/b") == "a b"
++
++
++def test_decode_css_escapes_comment_opener_reconstruction_blocked() -> None:
++    """Comment-opener tricks and unclosed comments cannot hide display:none or leak text."""
++    assert "/*" not in decode_css_escapes("display: /* unclosed */ none; /* tail")
++    assert "none" not in decode_css_escapes("color: red /* unclosed none")
++    # Real style with unclosed trailing comment still prunes hidden node.
++    pruned, records = prune_hidden_dom(
++        f'<span style="display:none; /* unclosed">{CANARY}</span>Visible'
++    )
++    assert CANARY not in pruned
++    assert "Visible" in pruned
++    assert len(records) >= 1
++
++    # Adversarial long comment input completes quickly in linear time with zero comment tokens.
++    adversarial = "/*" * 5_000 + "tail"
++    t0 = time.perf_counter()
++    res = _strip_css_comments(adversarial)
++    elapsed_ms = (time.perf_counter() - t0) * 1000
++    assert "/*" not in res
++    assert "*/" not in res
++    assert elapsed_ms < 50.0
++
++    # Strictly unclosed comment strips everything to EOF.
++    unclosed = "color:red" + "/* " * 5_000 + "secret"
++    assert _strip_css_comments(unclosed) == "color:red "
++
++
++def test_pass5_fallback_never_skips_prune_hidden_dom() -> None:
++    """When the 5-pass loop exhausts without stabilizing, prune_hidden_dom MUST still run."""
++    prune_calls = 0
++    real_prune = prune_hidden_dom
++
++    def _counting_prune(html_content: str) -> tuple[str, list[dict[str, object]]]:
++        nonlocal prune_calls
++        prune_calls += 1
++        # Simulate a reformed hidden div appearing on the Pass-5 fallback call.
++        if prune_calls == 6:
++            return real_prune(f'<div style="display:none">{CANARY}</div>Safe')
++        return real_prune(html_content)
++
++    # Always return a reformed tag sentinel (__KBLT__span) during passes 1..5 to force `else:`.
++    with (
++        patch("kanban.content.normalize.prune_hidden_dom", side_effect=_counting_prune),
++        patch(
++            "kanban.content.normalize.nh3_clean_html",
++            side_effect=lambda s: "__KBLT__span" if prune_calls < 6 else s,
++        ),
++    ):
++        md_input = "<<span style='color:red'>hi</span>>"
++        out, hid, reasons, _d, _zw, _ctrl = _process_markdown_segment(md_input)
++
++    assert prune_calls == 6
++    assert CANARY not in out
++    assert hid >= 1
++    assert "display:none" in reasons
++
++
++def test_strip_invisible_html_entities_behaviors() -> None:
++    """Entity guard strips invisible/BiDi/control entities, rejects surrogates, preserves FE0F."""
++    # Fast path without '&'
++    assert strip_invisible_html_entities("plain text") == ("plain text", 0, 0)
++
++    # Numeric + named invisible and control entities stripped
++    raw = "A&#x200b;B&#8238;C&zwj;D&rlm;E&shy;F&#xE0041;G&#xFEFF;H&#7;I&#x08;J"
++    cleaned, zw, ctrl = strip_invisible_html_entities(raw)
++    assert cleaned == "ABCDEFGHIJ"
++    assert zw == 7
++    assert ctrl == 2
++
++    # Preserves U+FE0F (required by comments.py heart reaction), &lt;, &copy;, tab &#x09;, unknown
++    preserved = "heart &#xFE0F; &#65039; &lt;tag&gt; &copy; &#x09; &notarealentity; &amp;"
++    out, zw_p, ctrl_p = strip_invisible_html_entities(preserved)
++    assert out == preserved
++    assert zw_p == 0
++    assert ctrl_p == 0
++
++    # Rejects numeric lone surrogates (hex, decimal, leading-zero padded, semicolonless)
++    for bad in ("&#xD800;", "&#xdfff;", "&#55296;", "&#57343;", "&#x00000d800;", "&#xD800"):
++        with pytest.raises(ContentNormalizeError) as exc:
++            strip_invisible_html_entities(f"prefix {bad} suffix")
++        assert exc.value.code == "INVALID_UTF8_SURROGATE"
++
++    # Leading-zero padded (>8 hex / >10 dec), zero NUL, and semicolon-less named/numeric refs
++    padded = "A&#x00000202e;B&#00000008238;C&#00000000000;D&#x0000;E&#x202e G&shy H"
++    padded_out, padded_zw, padded_ctrl = strip_invisible_html_entities(padded)
++    assert padded_out == "ABCDE G H"
++    assert padded_zw == 4
++    assert padded_ctrl == 2
++    # Huge significant digit counts clamp safely without crashing or huge int conversion
++    huge = "&#x" + ("1" * 30) + ";&#" + ("9" * 30) + ";"
++    huge_out, huge_zw, huge_ctrl = strip_invisible_html_entities(huge)
++    assert huge_out == huge
++    assert huge_zw == 0
++    assert huge_ctrl == 0
++
++
++def test_script_synthesis_sentinel_forgery_and_quoted_css_comment_blocked() -> None:
++    """Prevent entity-decoded <script> synthesis, sentinel forgery, and quoted /* CSS bypass."""
++    for payload in (
++        "<&#8203;script>alert(1)<&#8203;/script>",
++        "<span>x</span> <&#8203;script>alert(1)<&#8203;/script>",
++        "<\u200bscript>alert(1)</script>",
++    ):
++        for mode in ("markdown", "html"):
++            out = normalize_to_markdown(payload, mode=mode)
++            assert "<script" not in out.lower()
++            assert "alert(1)" not in out
++
++    # Entity-encoded sentinel collision forces a distinct sentinel token
++    assert _make_unique_sentinel("&#95;&#95;KBCODESPAN__0X", "KBCODESPAN") != "__KBCODESPAN__"
++
++    # Attribute entity-decoded invisible chars cannot evade hidden-DOM display:none pruning
++    for html_case in (
++        f'<span style="display&#x200b;:none">{CANARY}</span>Visible',
++        f"<span style=\"font-family: '/*'; display: none\">{CANARY}</span>Visible",
++        f"<span style='font-family: \"/*\"; display: none'>{CANARY}</span>Visible",
++        f"<span style=\"font-family: '\\'/*'; display: none\">{CANARY}</span>Visible",
++    ):
++        pruned, records = prune_hidden_dom(html_case)
++        assert CANARY not in pruned, f"Canary leaked for {html_case}"
++        assert "Visible" in pruned
++        assert len(records) >= 1
++
++    # Outside-quote backslash escape and normal CSS comment remain handled
++    assert _strip_css_comments(r"a\/\*b") == r"a\/\*b"
++    assert _strip_css_comments("a/*c*/b") == "a b"
++
++
++def test_markdown_code_spans_and_fences_preserve_literal_entities_while_summary_strips() -> None:
++    """Code spans/fences keep literal entity docs while <summary> HTML strips them."""
++    md_doc = (
++        "Documenting `&#x200b;` and `&#xD800;` inline.\n\n"
++        "```html\n"
++        "<p>&#x202e;&#xD800;&#00000000000;</p>\n"
++        "```\n\n"
++        "<details><summary>Open&#x00000202e;Here</summary>\n"
++        "<summary>Sub&#x200b;Title</summary>\n"
++        "</details>\n"
++    )
++    report = normalize_inspect(md_doc, mode="markdown")
++    assert "`&#x200b;`" in report.output_markdown
++    assert "`&#xD800;`" in report.output_markdown
++    assert "<p>&#x202e;&#xD800;&#00000000000;</p>" in report.output_markdown
++    assert "OpenHere" in report.output_markdown
++    assert "SubTitle" in report.output_markdown
++    assert report.zero_width_stripped >= 2
++
++    # Semicolonless lone surrogate inside HTML tag and <summary> MUST raise
++    surrogate_cases: tuple[tuple[str, Literal["html", "markdown"]], ...] = (
++        ("<p>&#xD800</p>", "html"),
++        ("<details><summary>&#xD800</summary></details>", "markdown"),
++    )
++    for payload, mode in surrogate_cases:
++        with pytest.raises(ContentNormalizeError) as exc:
++            normalize_inspect(payload, mode=mode)
++        assert exc.value.code == "INVALID_UTF8_SURROGATE"
++
++
++def test_post_entity_unicode_guard_html_and_markdown_branches() -> None:
++    """Both HTML (incl. IDE wrapper) and Markdown branches strip entity-encoded invisibles."""
++    # HTML branch: entity-encoded ZWSP, RLO, Plane-14 tag, soft hyphen, BOM, control
++    html_payload = "<p>Safe&#x200b;Text&#x202e;RLO&zwj;ZWJ&shy;SHY&#xE0041;TAG&#x07;CTRL</p>"
++    report_html = normalize_inspect(html_payload, mode="html")
++    for ch in ("\u200b", "\u202e", "\u200d", "\u00ad", "\U000e0041", "\x07"):
++        assert ch not in report_html.output_markdown
++    assert report_html.zero_width_stripped >= 5
++    assert "SafeTextRLOZWJSHYTAGCTRL" in report_html.output_markdown
++
++    # HTML IDE-wrapper branch: HTMLParser decodes entities; guard strips them post-decode
++    ide_payload = '<div><span style="color:#d4d4d4">x = 1&#x200b;&#x202e;</span></div>'
++    report_ide = normalize_inspect(ide_payload, mode="html")
++    assert "\u200b" not in report_ide.output_markdown
++    assert "\u202e" not in report_ide.output_markdown
++    assert "x = 1" in report_ide.output_markdown
++
++    # HTML branch: numeric entity without semicolon decoded by nh3 is still stripped post-decode
++    no_semi_html = "<p>Foo&#x200b Bar&#x202e Baz</p>"
++    md_no_semi = normalize_to_markdown(no_semi_html, mode="html")
++    assert "\u200b" not in md_no_semi
++    assert "\u202e" not in md_no_semi
++
++    # Markdown branch with embedded HTML triggering nh3
++    md_payload = "Hello <span>world</span>&#x200b;&#x202e;&rlm;&#xE0042;!"
++    report_md = normalize_inspect(md_payload, mode="markdown")
++    for ch in ("\u200b", "\u202e", "\u200f", "\U000e0042"):
++        assert ch not in report_md.output_markdown
++    assert report_md.zero_width_stripped >= 4
++
++    # Markdown branch WITHOUT '<' still strips entity-encoded invisibles
++    md_plain_ent = "Check [link](java&#x200b;script:alert(1)) and a&#x202e;b"
++    report_md_plain = normalize_inspect(md_plain_ent, mode="markdown")
++    assert "javascript:" not in report_md_plain.output_markdown.lower()
++    assert "&#x202e;" not in report_md_plain.output_markdown
++    assert report_md_plain.links_disarmed == 1
++
++    # Lone-surrogate HTML entities rejected on both HTML and Markdown branches
++    for mode in ("html", "markdown"):
++        with pytest.raises(ContentNormalizeError) as exc:
++            normalize_inspect("<p>&#xD800;</p>" if mode == "html" else "hi &#55296;", mode=mode)
++        assert exc.value.code == "INVALID_UTF8_SURROGATE"
++
++
++def test_variation_selector_fe0f_preserved_for_comments_heart() -> None:
++    """U+FE0F MUST NOT be stripped in unicode_guard or normalize (comments.py requires ❤️)."""
++    heart = "\u2764\ufe0f"  # ❤️
++    cleaned, zw, ctrl = strip_invisible_and_control_chars(f"Love {heart}!")
++    assert cleaned == f"Love {heart}!"
++    assert zw == 0
++    assert ctrl == 0
++
++    for mode in ("html", "markdown", "plain"):
++        raw = f"<p>Love {heart}!</p>" if mode == "html" else f"Love {heart}!"
++        out = normalize_to_markdown(raw, mode=mode)
++        assert heart in out
++        assert "\ufe0f" in out
++
++    # Entity-encoded U+FE0F is also preserved on HTML and Markdown branches
++    assert "\ufe0f" in normalize_to_markdown("<p>\u2764&#xFE0F;</p>", mode="html")
++    assert "&#xFE0F;" in normalize_to_markdown("heart \u2764&#xFE0F;", mode="markdown")
++
++
++def test_restore_sentinels_linear_single_pass_under_50ms() -> None:
++    """100 KiB adversarial multi-sentinel Markdown normalizes without O(N*K) slowdown."""
++    assert _restore_sentinels("unchanged", "__P__", []) == "unchanged"
++    assert _restore_sentinels("__P__0X __P__99X", "__P__", ["val0"]) == "val0 __P__99X"
++
++    # Build ~100 KiB of Markdown packed with thousands of inline code spans and autolinks.
++    chunk = "`c{i}` <https://e.example/{i}> "
++    parts: list[str] = []
++    total = 0
++    idx = 0
++    while total < 100_000:
++        piece = chunk.format(i=idx)
++        parts.append(piece)
++        total += len(piece)
++        idx += 1
++    adversarial_md = "".join(parts)
++    assert len(adversarial_md) >= 100_000
++
++    # Benchmark single-pass sentinel restoration directly (< 50ms budget).
++    spans = [f"`c{i}`" for i in range(idx)]
++    masked = " ".join(f"__KBCODESPAN__{i}X" for i in range(idx))
++    t0 = time.perf_counter()
++    restored = _restore_sentinels(masked, "__KBCODESPAN__", spans)
++    elapsed_ms = (time.perf_counter() - t0) * 1000
++    assert restored == " ".join(spans)
++    assert elapsed_ms < 50.0, f"Sentinel restoration took {elapsed_ms:.2f}ms (budget: 50ms)"
++
++    # Also verify full normalize_to_markdown round-trips sentinels cleanly and quickly.
++    t1 = time.perf_counter()
++    out = normalize_to_markdown(adversarial_md, mode="markdown")
++    full_ms = (time.perf_counter() - t1) * 1000
++    assert "`c0`" in out
++    assert f"`c{idx - 1}`" in out
++    assert "<https://e.example/0>" in out
++    assert f"<https://e.example/{idx - 1}>" in out
++    assert "__KBCODESPAN__" not in out
++    assert "__KBAUTOLINK__" not in out
++    assert full_ms < 15_000.0
++
++
++def test_html_scanner_and_comment_edge_cases() -> None:
++    """Exercise unclosed quotes, dead-table pruning, and HTML comment terminators in O(N)."""
++    # Unclosed double and single quotes trigger dead-state pruning without quadratic blowup.
++    payload = "<a title=\"unclosed <b data='single <c <d> text"
++    out = normalize_to_markdown(payload, mode="markdown")
++    assert isinstance(out, str)
++
++    # Standard, --!> bang-close, unclosed HTML comments, and trailing bare '<'.
++    for comment_md in (
++        "before <!-- hidden --> after",
++        "before <!-- bang --!> after",
++        "before <!-- unclosed comment",
++        "value <",
++        "a < b and c > d",
++        "text <a x='y'>ok</a> end",
++        "text <a x='unclosed",
++        'text <a x="unclosed',
++    ):
++        res = normalize_to_markdown(comment_md, mode="markdown")
++        assert isinstance(res, str)
++
++    # Empty markdown block helper branch
++    out_empty = normalize_to_markdown("   \n\n  ", mode="markdown")
++    assert out_empty == ""
+diff --git a/kanban/tests/media_proxy/test_kan583_media_proxy.py b/kanban/tests/media_proxy/test_kan583_media_proxy.py
+index 43ed7888f..8bc933de9 100644
+--- a/kanban/tests/media_proxy/test_kan583_media_proxy.py
++++ b/kanban/tests/media_proxy/test_kan583_media_proxy.py
+@@ -440,8 +440,21 @@ def test_kan583_redirect_target_validation_edge_cases() -> None:
+         _resolve_and_validate_redirect_target(origin, "http://internal.lan/a.jpg")
+     assert exc_downgrade.value.code == "MEDIA_REDIRECT_BLOCKED"
+ 
++    # HTTPS -> HTTP downgrade MUST be blocked even when target is allowlisted.
++    with pytest.raises(ProblemException) as exc_downgrade_allowed:
++        _resolve_and_validate_redirect_target(
++            origin,
++            "http://git.adamoutler.com:3000/img.jpg?raw=1",
++            allowed_hosts=frozenset({"git.adamoutler.com:3000"}),
++        )
++    assert exc_downgrade_allowed.value.code == "MEDIA_REDIRECT_BLOCKED"
++
++    # HTTP -> HTTP to an explicitly allowlisted host:port remains permitted.
++    http_origin = _HopTarget(
++        scheme="http", host="git.adamoutler.com", port=3000, path_and_query="/a.jpg"
++    )
+     allowed_hop = _resolve_and_validate_redirect_target(
+-        origin,
++        http_origin,
+         "http://git.adamoutler.com:3000/img.jpg?raw=1",
+         allowed_hosts=frozenset({"git.adamoutler.com:3000"}),
+     )
+@@ -774,6 +787,7 @@ async def test_kan583_settings_and_deps_branch_parity() -> None:
+     # get_rls_session slug lookup branch
+     resolved_ws = uuid.uuid4()
+     mock_db_session = AsyncMock()
++    mock_db_session.info = {}
+     mock_result = MagicMock()
+     mock_result.scalar_one_or_none.return_value = resolved_ws
+     mock_db_session.execute = AsyncMock(return_value=mock_result)
+diff --git a/kanban/tests/media_proxy/test_ssrf_split_horizon.py b/kanban/tests/media_proxy/test_ssrf_split_horizon.py
+new file mode 100644
+index 000000000..d1243f1ba
+--- /dev/null
++++ b/kanban/tests/media_proxy/test_ssrf_split_horizon.py
+@@ -0,0 +1,490 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Tests for metadata IP denies, allowlist LDH, downgrades, and generic errors (KAN-971)."""
++
++from __future__ import annotations
++
++import asyncio
++import ipaddress
++import logging
++import socket
++from typing import TYPE_CHECKING
++from unittest.mock import AsyncMock, MagicMock, patch
++
++import pytest
++
++from kanban.api.problems import ProblemException
++from kanban.media_proxy.client import (
++    MAX_PROXY_BYTES,
++    MediaFetchOptions,
++    PinnedTlsMediaClient,
++    _HopTarget,
++    _parse_status_code,
++    _read_http_headers,
++    _readline_bounded,
++    _resolve_and_validate_redirect_target,
++)
++from kanban.media_proxy.ssrf import (
++    HARD_DENIED_METADATA_NETWORKS as MEDIA_METADATA_NETS,
++)
++from kanban.media_proxy.ssrf import (
++    _is_valid_allowlist_hostname,
++    is_allowed_split_horizon_ip,
++    is_allowlisted_target_allowed,
++    is_media_host_allowlisted,
++    normalize_allowed_hosts,
++    resolve_and_select_pinned_ip,
++)
++from kanban.security.ssrf import (
++    HARD_DENIED_METADATA_NETWORKS,
++    DefaultAsyncHostResolver,
++    is_hard_denied_metadata_ip,
++    is_public_global_ip,
++    validate_not_redirect,
++)
++from kanban.security.ssrf import (
++    resolve_and_select_pinned_ip as shared_resolve_and_select_pinned_ip,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Sequence
++    from ipaddress import IPv4Address, IPv6Address
++
++
++class _StubResolver:
++    def __init__(self, records: Sequence[IPv4Address | IPv6Address]) -> None:
++        self._records = list(records)
++
++    async def resolve(self, _host: str) -> Sequence[IPv4Address | IPv6Address]:
++        return self._records
++
++
++class _RawResponseTransport:
++    def __init__(self, raw_response: bytes) -> None:
++        self._raw = raw_response
++        self.connect_calls = 0
++
++    async def open_connection(
++        self,
++        ip: str,  # noqa: ARG002
++        port: int,  # noqa: ARG002
++        server_hostname: str,  # noqa: ARG002
++        connect_timeout: float,  # noqa: ARG002
++    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
++        self.connect_calls += 1
++        reader = asyncio.StreamReader()
++        reader.feed_data(self._raw)
++        reader.feed_eof()
++        writer = MagicMock()
++        writer.write = MagicMock()
++        writer.close = MagicMock()
++        writer.drain = AsyncMock()
++        writer.wait_closed = AsyncMock()
++        return reader, writer
++
++
++_METADATA_AND_LOCAL_NAT64_IPS: tuple[str, ...] = (
++    "169.254.169.254",
++    "169.254.170.2",
++    "169.254.0.1",
++    "100.100.100.200",
++    "fd00:ec2::254",
++    "64:ff9b:1::1",
++    "64:ff9b:1::a9fe:a9fe",
++    "168.63.129.16",
++    # IPv4-mapped IPv6 variants
++    "::ffff:169.254.169.254",
++    "::ffff:169.254.170.2",
++    "::ffff:100.100.100.200",
++    "::ffff:168.63.129.16",
++    # Well-known NAT64 (64:ff9b::/96) variants
++    "64:ff9b::a9fe:a9fe",
++    "64:ff9b::a9fe:aa02",
++    "64:ff9b::6464:64c8",
++    "64:ff9b::a83f:8110",
++    # 6to4 (2002::/16) metadata variants
++    "2002:a9fe:a9fe::1",
++    "2002:a83f:8110::1",
++    # Teredo (2001:0000::/32) server and client=169.254.169.254 (~0xa9fea9fe=0x56015601)
++    "2001:0000:a9fe:a9fe:0000:0000:a2b3:c4d5",
++    "2001:0000:4136:e378:8000:63bf:5601:5601",
++)
++
++
++def test_shared_hard_denied_metadata_networks_constant() -> None:
++    """HARD_DENIED_METADATA_NETWORKS is shared across security and media_proxy modules."""
++    assert MEDIA_METADATA_NETS is HARD_DENIED_METADATA_NETWORKS
++    expected = {
++        ipaddress.ip_network("169.254.0.0/16"),
++        ipaddress.ip_network("100.100.100.200/32"),
++        ipaddress.ip_network("fd00:ec2::254/128"),
++        ipaddress.ip_network("64:ff9b:1::/48"),
++        ipaddress.ip_network("168.63.129.16/32"),
++    }
++    assert set(HARD_DENIED_METADATA_NETWORKS) == expected
++    assert is_hard_denied_metadata_ip(ipaddress.ip_address("100.100.100.200")) is True
++    assert is_hard_denied_metadata_ip(ipaddress.ip_address("100.90.1.2")) is False
++
++
++@pytest.mark.parametrize("ip_str", _METADATA_AND_LOCAL_NAT64_IPS)
++@pytest.mark.asyncio
++async def test_metadata_ips_never_bypassed_even_when_allowlisted(
++    ip_str: str,
++    caplog: pytest.LogCaptureFixture,
++) -> None:
++    """Cloud metadata and RFC 8215 local NAT64 IPs fail closed even for allowlisted hosts."""
++    assert is_public_global_ip(ip_str) is False
++    assert is_allowed_split_horizon_ip(ip_str) is False
++
++    allowed = frozenset({"git.internal.local"})
++    resolver = _StubResolver([ipaddress.ip_address(ip_str)])
++    with (
++        caplog.at_level(logging.WARNING),
++        pytest.raises(ProblemException) as exc_info,
++    ):
++        await resolve_and_select_pinned_ip(
++            "git.internal.local",
++            resolver=resolver,
++            allowed_hosts=allowed,
++        )
++
++    assert exc_info.value.status == 403
++    assert exc_info.value.code == "MEDIA_HOST_BLOCKED"
++    detail = str(exc_info.value.detail)
++    assert ip_str not in detail
++    assert "git.internal.local" not in detail
++    assert "blocked by egress policy" in detail.lower()
++    assert any("forbidden IP" in rec.message for rec in caplog.records)
++
++
++def test_split_horizon_still_allows_rfc1918_and_cgnat_non_metadata() -> None:
++    """Non-metadata RFC1918, CGNAT, and ULA remain allowed for split-horizon allowlists."""
++    for ip_str in ("10.0.0.5", "172.16.0.10", "192.168.1.50", "100.90.1.2", "fd00::1234"):
++        assert is_public_global_ip(ip_str) is False
++        assert is_allowed_split_horizon_ip(ip_str) is True
++
++
++def test_strict_allowlist_hostname_validation() -> None:
++    """Allowlist hostname validator enforces ASCII, <=253 chars, and strict LDH labels."""
++    valid_hosts = (
++        "git.internal.local",
++        "localhost",
++        "a.b-c.example",
++        f"{'a' * 63}.example.com",
++    )
++    for host in valid_hosts:
++        assert _is_valid_allowlist_hostname(host) is True
++
++    invalid_hosts = (
++        "",
++        "ex\u00e4mple.com",  # non-ASCII
++        "a" * 254,  # oversized
++        f"{'a' * 64}.example.com",  # label > 63
++        "git..example.com",  # empty label
++        ".example.com",  # leading dot / empty label
++        "git.example.com.",  # trailing dot (caller strips single trailing dot)
++        "-bad.example.com",  # leading hyphen
++        "bad-.example.com",  # trailing hyphen
++        "bad_label.example.com",  # underscore
++        "*.example.com",  # wildcard
++        "192.168.1.10",  # IPv4 literal
++        "::1",  # IPv6 literal
++        "0177.0.0.1",  # octal/numeric-TLD IPv4 trick
++        "127.1",  # short numeric IPv4 trick
++        "0x7f000001",  # single-label hex IPv4 trick
++    )
++    for host in invalid_hosts:
++        assert _is_valid_allowlist_hostname(host) is False, f"Should reject {host!r}"
++
++    # Multi-dot and numeric-TLD rejected directly by is_media_host_allowlisted / target check
++    allowed_set = frozenset({"git.internal.local"})
++    for bad in ("git.internal.local..", "0177.0.0.1", "0x7f000001", "git..internal.local"):
++        assert is_media_host_allowlisted(bad, allowed_hosts=allowed_set) is False
++        assert is_allowlisted_target_allowed(bad, 443, allowed_hosts=allowed_set) is False
++
++    normalized = normalize_allowed_hosts(
++        "git.internal.local., git..bad, -lead.local, tail-.local, ex\u00e4mple.com, "
++        "double.dot.., forgejo.lan:3000"
++    )
++    assert normalized == frozenset({"git.internal.local", "forgejo.lan:3000"})
++
++
++@pytest.mark.parametrize("status_code", [301, 302, 303, 307, 308])
++@pytest.mark.asyncio
++async def test_https_to_http_redirect_downgrade_blocked_even_allowlisted(
++    status_code: int,
++) -> None:
++    """Unconditionally block HTTPS->HTTP redirects across 301/302/303/307/308 even allowlisted."""
++    allowed = frozenset({"git.internal.local", "git.internal.local:3000"})
++    raw_resp = (
++        f"HTTP/1.1 {status_code} Redirect\r\n"
++        "Location: http://git.internal.local:3000/img.png\r\n\r\n"
++    ).encode("ascii")
++    transport = _RawResponseTransport(raw_resp)
++    client = PinnedTlsMediaClient(
++        transport=transport,
++        resolver=_StubResolver([ipaddress.ip_address("192.168.1.10")]),
++        allowed_hosts=allowed,
++    )
++
++    with pytest.raises(ProblemException) as exc_info:
++        await client.fetch_media(
++            ipaddress.ip_address("93.184.216.34"),
++            "origin.example.com",
++            "/pic.png",
++            options=MediaFetchOptions(scheme="https", port=443, allowed_hosts=allowed),
++        )
++
++    assert exc_info.value.status == 502
++    assert exc_info.value.code == "MEDIA_REDIRECT_BLOCKED"
++    detail = str(exc_info.value.detail)
++    assert "downgrade" in detail.lower()
++    assert "origin.example.com" not in detail
++    assert "git.internal.local" not in detail
++
++    # Also verify HTTP -> HTTPS upgrade remains allowed.
++    http_origin = _HopTarget(
++        scheme="http", host="git.internal.local", port=3000, path_and_query="/a.png"
++    )
++    upgraded = _resolve_and_validate_redirect_target(
++        http_origin,
++        "https://cdn.example.com/a.png",
++        allowed_hosts=allowed,
++    )
++    assert upgraded.scheme == "https"
++    assert upgraded.host == "cdn.example.com"
++
++
++@pytest.mark.parametrize(
++    ("host", "ip_str", "allowed"),
++    [
++        ("public.example.com", "10.0.0.5", frozenset()),
++        ("public.example.com", "168.63.129.16", frozenset()),
++        ("public.example.com", "169.254.169.254", frozenset()),
++        ("git.internal.local", "169.254.169.254", frozenset({"git.internal.local"})),
++        ("git.internal.local", "100.100.100.200", frozenset({"git.internal.local"})),
++        ("git.internal.local", "fd00:ec2::254", frozenset({"git.internal.local"})),
++        ("git.internal.local", "64:ff9b:1::1", frozenset({"git.internal.local"})),
++        ("git.internal.local", "127.0.0.1", frozenset({"git.internal.local"})),
++    ],
++)
++@pytest.mark.asyncio
++async def test_fetch_media_revalidates_initial_ip(
++    host: str,
++    ip_str: str,
++    allowed: frozenset[str],
++) -> None:
++    """Direct fetch_media calls reject disallowed initial_ip with zero socket connections."""
++    transport = _RawResponseTransport(b"")
++    client = PinnedTlsMediaClient(transport=transport, allowed_hosts=allowed)
++
++    with pytest.raises(ProblemException) as exc_info:
++        await client.fetch_media(
++            ipaddress.ip_address(ip_str),
++            host,
++            "/asset.png",
++            options=MediaFetchOptions(scheme="https", port=443, allowed_hosts=allowed),
++        )
++
++    assert exc_info.value.status == 403
++    assert exc_info.value.code == "MEDIA_HOST_BLOCKED"
++    assert ip_str not in str(exc_info.value.detail)
++    assert host not in str(exc_info.value.detail)
++    assert transport.connect_calls == 0
++
++
++@pytest.mark.asyncio
++async def test_generic_client_safe_errors_and_sanitized_logs(
++    caplog: pytest.LogCaptureFixture,
++) -> None:
++    """Client RFC 9457 errors omit raw IP, host, DNS error, HTTP status, and non-HTTP banners."""
++    banner = b"SSH-2.0-OpenSSH_9.6p1 secret-host\r\n"
++    with caplog.at_level(logging.WARNING):
++        with pytest.raises(ProblemException) as exc_banner:
++            _parse_status_code(banner, "internal.example.com")
++        assert exc_banner.value.code == "MEDIA_UPSTREAM_ERROR"
++        assert "OpenSSH" not in str(exc_banner.value.detail)
++        assert "internal.example.com" not in str(exc_banner.value.detail)
++
++        with pytest.raises(ProblemException) as exc_status:
++            _parse_status_code(b"HTTP/1.1 403 Forbidden\r\n", "internal.example.com")
++        assert exc_status.value.code == "MEDIA_UPSTREAM_ERROR"
++        assert "403" not in str(exc_status.value.detail)
++        assert "internal.example.com" not in str(exc_status.value.detail)
++
++        with pytest.raises(ProblemException) as exc_redir:
++            validate_not_redirect(
++                302,
++                "internal.example.com",
++                error_code="MEDIA_REDIRECT_BLOCKED",
++                error_title="Media Redirect Blocked",
++            )
++        assert exc_redir.value.code == "MEDIA_REDIRECT_BLOCKED"
++        assert "302" not in str(exc_redir.value.detail)
++        assert "internal.example.com" not in str(exc_redir.value.detail)
++
++        # Shared SSRF_HOST_BLOCKED omits raw resolved IP, host, and DNS exception details.
++        with pytest.raises(ProblemException) as exc_ip:
++            await shared_resolve_and_select_pinned_ip(
++                "secret.example.com",
++                resolver=_StubResolver([ipaddress.ip_address("169.254.169.254")]),
++            )
++        assert exc_ip.value.code == "SSRF_HOST_BLOCKED"
++        assert "169.254.169.254" not in str(exc_ip.value.detail)
++        assert "secret.example.com" not in str(exc_ip.value.detail)
++
++        class _BoomResolver:
++            async def resolve(self, _host: str) -> Sequence[IPv4Address]:
++                msg = "SERVFAIL internal-dns.corp:53"
++                raise RuntimeError(msg)
++
++        with pytest.raises(ProblemException) as exc_dns:
++            await shared_resolve_and_select_pinned_ip(
++                "secret.example.com",
++                resolver=_BoomResolver(),
++            )
++        assert exc_dns.value.code == "SSRF_HOST_BLOCKED"
++        assert "SERVFAIL" not in str(exc_dns.value.detail)
++        assert "internal-dns.corp" not in str(exc_dns.value.detail)
++
++        resolver = DefaultAsyncHostResolver(
++            port=443, error_code="SSRF_HOST_BLOCKED", error_title="SSRF Blocked"
++        )
++        with patch("asyncio.get_running_loop") as mock_loop_fn:
++            mock_loop = AsyncMock()
++            mock_loop.getaddrinfo = AsyncMock(
++                side_effect=socket.gaierror("secret-gaierror\r\nforged")
++            )
++            mock_loop_fn.return_value = mock_loop
++            with pytest.raises(ProblemException) as exc_gai:
++                await resolver.resolve("evil\r\nhost.example.com")
++        assert exc_gai.value.code == "SSRF_HOST_BLOCKED"
++        assert "secret-gaierror" not in str(exc_gai.value.detail)
++        assert "host.example.com" not in str(exc_gai.value.detail)
++
++    # Verify CRLF injection characters were sanitized out of server logs.
++    for rec in caplog.records:
++        assert "\r" not in rec.message
++        assert "\n" not in rec.message
++
++
++@pytest.mark.asyncio
++async def test_tunnel_ip_blocks_and_415_content_type_not_reflected(
++    caplog: pytest.LogCaptureFixture,
++) -> None:
++    """Block 6to4/Teredo private endpoints and avoid reflecting raw 415 Content-Type."""
++    for tunnel_ip in ("2002:0a00:0001::1", "2002:7f00:0001::1"):
++        assert is_public_global_ip(tunnel_ip) is False
++        assert is_allowed_split_horizon_ip(tunnel_ip) is False
++
++    xss_ct_resp = (
++        b"HTTP/1.1 200 OK\r\n"
++        b"Content-Type: text/html; x=<script>alert(1)</script>\r\n"
++        b"Content-Length: 4\r\n\r\ntest"
++    )
++    client_415 = PinnedTlsMediaClient(transport=_RawResponseTransport(xss_ct_resp))
++    with (
++        caplog.at_level(logging.WARNING),
++        pytest.raises(ProblemException) as exc_415,
++    ):
++        await client_415.fetch_media(
++            ipaddress.ip_address("93.184.216.34"),
++            "cdn.example.com",
++            "/evil.png",
++        )
++    assert exc_415.value.status == 415
++    assert exc_415.value.code == "MEDIA_TYPE_DISALLOWED"
++    assert "<script>" not in str(exc_415.value.detail)
++    assert "text/html" not in str(exc_415.value.detail)
++    for rec in caplog.records:
++        assert "\r" not in rec.message
++        assert "\n" not in rec.message
++
++
++@pytest.mark.asyncio
++async def test_client_bounded_read_header_and_redirect_errors() -> None:
++    """Verify generic client-safe errors across redirect, line, and header guards."""
++    http_origin = _HopTarget(
++        scheme="http", host="git.internal.local", port=3000, path_and_query="/a.png"
++    )
++    allowed = frozenset({"git.internal.local:3000"})
++
++    # Disallowed non-ASCII / control character in redirect URL
++    with pytest.raises(ProblemException) as exc_ascii:
++        _resolve_and_validate_redirect_target(
++            http_origin, "https://example.com/\x7fbad.png", allowed_hosts=allowed
++        )
++    assert exc_ascii.value.code == "MEDIA_REDIRECT_BLOCKED"
++
++    # Non-allowlisted HTTP redirect (same scheme http -> http)
++    with pytest.raises(ProblemException) as exc_http:
++        _resolve_and_validate_redirect_target(
++            http_origin, "http://other.example.com/a.png", allowed_hosts=allowed
++        )
++    assert exc_http.value.code == "MEDIA_REDIRECT_BLOCKED"
++
++    # Allowlisted host on disallowed port
++    with pytest.raises(ProblemException) as exc_port:
++        _resolve_and_validate_redirect_target(
++            http_origin, "http://git.internal.local:9999/a.png", allowed_hosts=allowed
++        )
++    assert exc_port.value.code == "MEDIA_REDIRECT_BLOCKED"
++
++    # _readline_bounded: LimitOverrunError and oversized line
++    class _OverrunReader:
++        async def readline(self) -> bytes:
++            msg = "too long"
++            raise asyncio.LimitOverrunError(msg, 10)
++
++    with pytest.raises(ProblemException) as exc_overrun:
++        await _readline_bounded(_OverrunReader(), "secret.host")  # type: ignore[arg-type]
++    assert exc_overrun.value.code == "MEDIA_UPSTREAM_ERROR"
++    assert "secret.host" not in str(exc_overrun.value.detail)
++
++    big_line_reader = asyncio.StreamReader()
++    big_line_reader.feed_data(b"X" * 32 + b"\r\n")
++    big_line_reader.feed_eof()
++    with pytest.raises(ProblemException) as exc_bigline:
++        await _readline_bounded(big_line_reader, "secret.host", max_bytes=16)
++    assert exc_bigline.value.code == "MEDIA_UPSTREAM_ERROR"
++    assert "secret.host" not in str(exc_bigline.value.detail)
++
++    # _read_http_headers: header count limit exceeded
++    many_headers = asyncio.StreamReader()
++    for i in range(130):
++        many_headers.feed_data(f"X-H-{i}: val\r\n".encode("ascii"))
++    many_headers.feed_data(b"\r\n")
++    many_headers.feed_eof()
++    with pytest.raises(ProblemException) as exc_hdrs:
++        await _read_http_headers(many_headers, original_host="secret.host")
++    assert exc_hdrs.value.code == "MEDIA_UPSTREAM_ERROR"
++    assert "secret.host" not in str(exc_hdrs.value.detail)
++
++
++@pytest.mark.asyncio
++async def test_client_chunked_body_error_responses() -> None:
++    """Verify generic client-safe errors across malformed/oversized chunked responses."""
++    hdr = b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nTransfer-Encoding: chunked\r\n\r\n"
++    pub_ip = ipaddress.ip_address("93.184.216.34")
++
++    for bad_body in (
++        b"\r\n",
++        b"+4\r\n",
++        b"-4\r\n",
++        b"NOTHEX\r\n",
++        b"0\r\n" + (b"X-T: v\r\n" * 70),
++        b"10\r\nonly4",
++        (b"1\r\na\r\n" * 10_002) + b"0\r\n\r\n",
++    ):
++        client = PinnedTlsMediaClient(transport=_RawResponseTransport(hdr + bad_body))
++        with pytest.raises(ProblemException) as exc_cs:
++            await client.fetch_media(pub_ip, "cdn.example.com", "/img.png")
++        assert exc_cs.value.code == "MEDIA_UPSTREAM_ERROR"
++        assert "NOTHEX" not in str(exc_cs.value.detail)
++        assert "cdn.example.com" not in str(exc_cs.value.detail)
++
++    oversized_body = f"{MAX_PROXY_BYTES + 1:x}\r\n".encode("ascii")
++    client_big = PinnedTlsMediaClient(transport=_RawResponseTransport(hdr + oversized_body))
++    with pytest.raises(ProblemException) as exc_big:
++        await client_big.fetch_media(pub_ip, "cdn.example.com", "/img.png")
++    assert exc_big.value.code == "MEDIA_TOO_LARGE"
