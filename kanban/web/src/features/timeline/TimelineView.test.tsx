@@ -1233,7 +1233,14 @@ describe('TimelineView', () => {
       );
 
       const canvas = container.querySelector<HTMLElement>('.timeline-right-canvas');
-      expect(canvas?.style.width).toBe(`${String(28 * 36)}px`);
+      const header = container.querySelector<HTMLElement>('.timeline-scale-header');
+      const trackRows = container.querySelector<HTMLElement>('.timeline-track-rows');
+      const expectedWidth = `${String(28 * 36)}px`;
+      expect(canvas?.getAttribute('data-days-count')).toBe('28');
+      expect(canvas?.getAttribute('data-canvas-width')).toBe(String(28 * 36));
+      expect(canvas?.style.width).toBe(expectedWidth);
+      expect(header?.style.width).toBe(expectedWidth);
+      expect(trackRows?.style.width).toBe(expectedWidth);
     });
 
     it('extends day headers to fill wide container width via ResizeObserver', () => {
@@ -1281,6 +1288,13 @@ describe('TimelineView', () => {
 
         expect(observeSpy).toHaveBeenCalled();
         expect(container.querySelectorAll('.timeline-scale-cell').length).toBe(30);
+        expect(container.querySelector('.timeline-right-canvas')?.getAttribute('data-days-count')).toBe('30');
+        expect(container.querySelector<HTMLElement>('.timeline-scale-header')?.style.width).toBe(
+          `${String(30 * 36)}px`
+        );
+        expect(container.querySelector<HTMLElement>('.timeline-track-rows')?.style.width).toBe(
+          `${String(30 * 36)}px`
+        );
 
         expect(roHolder.cb).not.toBeNull();
         act(() => {
@@ -1292,6 +1306,11 @@ describe('TimelineView', () => {
         globalThis.ResizeObserver = originalRO;
         if (originalClientWidth) {
           Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth);
+        } else {
+          Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+            configurable: true,
+            get: () => 0,
+          });
         }
       }
     });
@@ -1353,8 +1372,18 @@ describe('TimelineView', () => {
       // Strict CSP: zero JSX inline style attribute on continuation marker
       expect(screen.getByTestId('timeline-bar-clamped-KAN-1').getAttribute('style')).toBeNull();
 
-      // Bar completely off-screen left is NOT rendered and gets no arrow
+      // Bar completely off-screen left renders a left-edge continuation marker (no handles, no arrow)
       expect(screen.queryByTestId('timeline-bar-KAN-0')).toBeNull();
+      const offscreenMarker = screen.getByTestId('timeline-bar-offscreen-left-KAN-0');
+      expect(offscreenMarker.getAttribute('data-offscreen-left')).toBe('true');
+      expect(offscreenMarker.getAttribute('data-clamped-left')).toBe('true');
+      expect(offscreenMarker.classList.contains('timeline-bar--offscreen-left')).toBe(true);
+      expect(offscreenMarker.classList.contains('timeline-bar--clamped-left')).toBe(true);
+      expect(offscreenMarker.getAttribute('aria-label')).toContain('ended before 2026-11-01');
+      expect(screen.getByTestId('timeline-bar-clamped-KAN-0').textContent).toBe('<');
+      expect(offscreenMarker.textContent).toContain('KAN-0');
+      expect(screen.queryByTestId('handle-left-KAN-0')).toBeNull();
+      expect(screen.queryByTestId('handle-right-KAN-0')).toBeNull();
       expect(
         container.querySelector('path[data-source-key="KAN-0"][data-target-key="KAN-3"]')
       ).toBeNull();
@@ -1362,6 +1391,65 @@ describe('TimelineView', () => {
       expect(
         container.querySelector('path[data-source-key="KAN-1"][data-target-key="KAN-3"]')
       ).not.toBeNull();
+
+      // Clicking/activating offscreen-left marker jumps timeline window back to reveal KAN-0
+      fireEvent.click(offscreenMarker);
+      expect(screen.getByTestId('timeline-bar-KAN-0')).toBeDefined();
+      expect(screen.queryByTestId('timeline-bar-offscreen-left-KAN-0')).toBeNull();
+    });
+
+    it('supports keyboard jump and overdue styling on offscreen-left marker and extends daysCount for trailing single-day bar', () => {
+      const edgeIssues: TimelineIssueItem[] = [
+        {
+          id: 'i-past-overdue',
+          key: 'KAN-PAST',
+          summary: 'Overdue bar before window',
+          state: { id: 's1', name: 'In Progress', group: 'started' },
+          priority: { slug: 'urgent', label: 'Urgent' },
+          start_date: '2026-10-10',
+          due_date: '2026-10-14',
+        },
+        {
+          id: 'i-trailing-single',
+          key: 'KAN-END',
+          summary: 'Single day bar at day 14',
+          state: { id: 's1', name: 'Todo', group: 'unstarted' },
+          priority: { slug: 'medium', label: 'Medium' },
+          start_date: '2026-11-14',
+          due_date: '2026-11-14',
+        },
+      ];
+
+      const { container } = render(
+        <TimelineView
+          issues={edgeIssues}
+          projectKey="KAN"
+          initialZoom="week"
+          initialStartDate="2026-11-01"
+          today="2026-11-12"
+        />
+      );
+
+      // Single-day bar at day 13 (0-indexed) has min-width 120px (starts at 13*36=468px, ends at 588px -> ceil(588/36)=17 days)
+      const canvas = container.querySelector<HTMLElement>('.timeline-right-canvas');
+      expect(canvas?.getAttribute('data-days-count')).toBe('17');
+      expect(canvas?.style.width).toBe(`${String(17 * 36)}px`);
+      expect(container.querySelector<HTMLElement>('.timeline-scale-header')?.style.width).toBe(
+        `${String(17 * 36)}px`
+      );
+      expect(container.querySelector<HTMLElement>('.timeline-track-rows')?.style.width).toBe(
+        `${String(17 * 36)}px`
+      );
+
+      const pastMarker = screen.getByTestId('timeline-bar-offscreen-left-KAN-PAST');
+      expect(pastMarker.classList.contains('timeline-bar--overdue')).toBe(true);
+      expect(pastMarker.getAttribute('aria-label')).toContain('Activate to jump to schedule');
+      // Ignored key does not jump
+      fireEvent.keyDown(pastMarker, { key: 'Tab' });
+      expect(screen.getByTestId('timeline-bar-offscreen-left-KAN-PAST')).toBeDefined();
+      // Enter jumps back to reveal bar
+      fireEvent.keyDown(pastMarker, { key: 'Enter' });
+      expect(screen.getByTestId('timeline-bar-KAN-PAST')).toBeDefined();
     });
 
     it('replaces dead .timeline-right-pane selector with .timeline-right-canvas-wrapper and ensures min-width: 100%', () => {
@@ -1593,6 +1681,11 @@ describe('TimelineView', () => {
         globalThis.ResizeObserver = originalRO;
         if (originalClientWidth) {
           Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth);
+        } else {
+          Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+            configurable: true,
+            get: () => 0,
+          });
         }
       }
     });

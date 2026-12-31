@@ -1,14 +1,14 @@
 $ pnpm --dir kanban/web run typecheck && pnpm --dir kanban/web run lint && pnpm --dir kanban/web run build && uv run python -m scripts.check_no_dashes --all
 
-> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan933-80ae113b/kanban/web
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan933-fix-bca642f1/kanban/web
 > tsc -b --noEmit
 
 
-> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan933-80ae113b/kanban/web
+> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan933-fix-bca642f1/kanban/web
 > eslint . --max-warnings 0
 
 
-> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan933-80ae113b/kanban/web
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan933-fix-bca642f1/kanban/web
 > tsc -b && vite build
 
 vite v8.3.8 building client environment for production...
@@ -18,13 +18,16 @@ rendering chunks...
 computing gzip size...
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
-dist/assets/index-H1QpThjC.css            966.18 kB │ gzip:   135.32 kB
-dist/assets/index-oy7mJufG.js           3,727.47 kB │ gzip: 1,023.49 kB
+dist/assets/index-D2XwCQR3.css            967.05 kB │ gzip:   135.47 kB
+dist/assets/index-BvJnu9_2.js           3,735.40 kB │ gzip: 1,025.22 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.49s
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan933-80ae113b/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+✓ built in 1.84s
+Using CPython 3.12.7
+Creating virtual environment at: .venv
+Installed 124 packages in 27ms
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan933-fix-bca642f1/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
