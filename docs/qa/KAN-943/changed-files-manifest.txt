@@ -6,6 +6,7 @@ e747676284da7c660a0fecebecc02a50023c619f67b8e6ece5cba98564f1fe38  docs/qa/KAN-94
 2037179651b5113492251d3e3cfd982bb4b3cb0db2b27009e8bd9445a1905171  docs/qa/KAN-943/screenshots/workspace-home-admin-desktop-dark-1440x900.png
 624bd4e49b2a5b3b03f5588d69a2fa07702da2ea04fa455662d59421a98b6371  docs/qa/KAN-943/screenshots/workspace-home-admin-desktop-light-1440x900.png
 303ad7cb95992909479cb6e442649a24922cafe98638435351961043be77ff82  docs/qa/KAN-943/screenshots/workspace-home-viewer-desktop-light-1440x900.png
+b1c97df533127840efa10fc7c644fe096bd4b124ce009e2550cf9ebc92358167  docs/qa/KAN-943/ui-specialist-review.md
 86bc0a4be8d31be05593c9f566233c7c63433a913e617a389aa21d473b1ce264  docs/qa/KAN-943/unit-test-results.txt
 4671154ca90704c406f062379bf3ed744799e80b41feca1c1cdbf1c449458af2  kanban/web/src/app/routes.test.tsx
 7e1c148fde1b00e46c1426e523b01a42be84c16f5353eb34e1169f6c0bbbfdec  kanban/web/src/app/routes.tsx
