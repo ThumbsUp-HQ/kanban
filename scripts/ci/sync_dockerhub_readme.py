@@ -27,8 +27,8 @@ DEFAULT_REPOSITORY_NAME: Final[str] = "thumbs-up-kanban"
 MAX_README_BYTES: Final[int] = 24_000
 MAX_SHORT_DESCRIPTION_CHARS: Final[int] = 100
 DEFAULT_TIMEOUT_SECONDS: Final[float] = 30.0
-_HTTP_FORBIDDEN: Final[int] = 403
 _HTTP_NOT_FOUND: Final[int] = 404
+MAX_RESPONSE_BYTES: Final[int] = 2 * 1024 * 1024
 DOCKERHUB_LOGIN_URL: Final[str] = "https://hub.docker.com/v2/users/login/"
 DOCKERHUB_REPO_URL_TEMPLATE: Final[str] = (
     "https://hub.docker.com/v2/repositories/{namespace}/{repository}/"
@@ -142,6 +142,28 @@ def _parse_required_tags(raw_tags: str | None) -> tuple[str, ...]:
     return tuple(parsed)
 
 
+class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Fail closed on HTTP redirects to prevent credential leakage or SSRF."""
+
+    def redirect_request(  # noqa: PLR0913, PLR0917
+        self,
+        req: urllib.request.Request,
+        fp: object,
+        code: int,
+        msg: str,
+        headers: object,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        """Refuse redirects for Docker Hub API v2 calls."""
+        _ = (req, fp, msg, headers)
+        parsed = urllib.parse.urlsplit(newurl)
+        target_host = (parsed.hostname or "").lower()
+        err_msg = (
+            f"Refusing HTTP {code} redirect to {parsed.scheme}://{target_host or '<invalid>'}."
+        )
+        raise DockerHubSyncError(err_msg, status_code=code)
+
+
 def _http_json(spec: _HttpRequestSpec) -> dict[str, object]:
     """Execute a JSON HTTP request via urllib.request with strict timeout and scrubbing."""
     parsed_url = urllib.parse.urlsplit(spec.url)
@@ -161,9 +183,14 @@ def _http_json(spec: _HttpRequestSpec) -> dict[str, object]:
         method=spec.method,
         headers=headers,
     )
+    opener = urllib.request.build_opener(NoRedirectHandler())
     try:
-        with urllib.request.urlopen(req, timeout=spec.timeout) as resp:  # noqa: S310
-            raw = resp.read().decode("utf-8", errors="replace")
+        with opener.open(req, timeout=spec.timeout) as resp:
+            raw_bytes = resp.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw_bytes) > MAX_RESPONSE_BYTES:
+                msg = f"Docker Hub API response exceeded {MAX_RESPONSE_BYTES} bytes."
+                raise DockerHubSyncError(msg)
+            raw = raw_bytes.decode("utf-8", errors="replace")
             if not raw.strip():
                 return {}
             parsed = json.loads(raw)
@@ -356,14 +383,6 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Comma-separated list of Docker Hub tags required to exist on the remote repo.",
     )
-    parser.add_argument(
-        "--allow-insufficient-scope",
-        action="store_true",
-        help=(
-            "Warn and exit 0 if login succeeds with a least-privilege Read/Write image-push PAT "
-            "that lacks Hub API v2 repository metadata edit scope (HTTP 403 insufficient scope)."
-        ),
-    )
     return parser
 
 
@@ -390,24 +409,8 @@ def _validate_cli_inputs(
 def _handle_sync_exception(
     exc: DockerHubValidationError | DockerHubSyncError,
     *,
-    args: argparse.Namespace,
-    readme_bytes: int,
-    username: str,
     secrets: tuple[str, ...],
 ) -> int:
-    if (
-        isinstance(exc, DockerHubSyncError)
-        and args.allow_insufficient_scope
-        and exc.status_code == _HTTP_FORBIDDEN
-        and "insufficient scope" in exc.body.lower()
-    ):
-        sys.stderr.write(
-            f"Warning: Validated {args.readme} ({readme_bytes}/{MAX_README_BYTES} UTF-8 bytes) "
-            f"and authenticated to Docker Hub as '{username}', but token lacks repository "
-            "metadata edit scope (HTTP 403 insufficient scope). Grant Read+Write+Delete on "
-            "DOCKERHUB_README_TOKEN (or DOCKERHUB_TOKEN) to enable automatic overview sync.\n"
-        )
-        return 0
     sys.stderr.write(f"Error: {scrub_secrets(str(exc), secrets)}\n")
     return 1
 
@@ -441,13 +444,7 @@ def _run_verify_remote(ctx: _SyncRunContext) -> int:
             options=opts,
         )
     except (DockerHubValidationError, DockerHubSyncError) as exc:
-        return _handle_sync_exception(
-            exc,
-            args=ctx.args,
-            readme_bytes=0,
-            username=ctx.username,
-            secrets=(*ctx.all_tokens, jwt),
-        )
+        return _handle_sync_exception(exc, secrets=(*ctx.all_tokens, jwt))
     tags_note = f", verified tags: {', '.join(ctx.required_tags)}" if ctx.required_tags else ""
     sys.stdout.write(
         f"Verified Docker Hub overview for {clean_ns}/{ctx.repository} "
@@ -484,13 +481,7 @@ def _run_patch_and_verify(ctx: _SyncRunContext) -> int:
             options=opts,
         )
     except (DockerHubValidationError, DockerHubSyncError) as exc:
-        return _handle_sync_exception(
-            exc,
-            args=ctx.args,
-            readme_bytes=ctx.readme_bytes,
-            username=ctx.username,
-            secrets=(*ctx.all_tokens, jwt),
-        )
+        return _handle_sync_exception(exc, secrets=(*ctx.all_tokens, jwt))
 
     short_len = len(ctx.args.short_description)
     sys.stdout.write(

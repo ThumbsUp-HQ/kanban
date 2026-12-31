@@ -149,15 +149,20 @@ def test_build_image_sign_command_pins_digest_and_hides_secrets_from_argv(
     monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
 
     cmd = build_image_sign_command(SAMPLE_IMAGE)
-    assert cmd[:7] == [
+    assert cmd[:8] == [
         "docker",
         "run",
         "--rm",
-        "-e",
-        "COSIGN_PRIVATE_KEY",
-        "-e",
-        "COSIGN_PASSWORD",
+        "--security-opt=no-new-privileges:true",
+        "--cap-drop=ALL",
+        "--pids-limit=128",
+        "--read-only",
+        "--tmpfs",
     ]
+    assert "/tmp:rw,noexec,nosuid,nodev,size=64m" in cmd
+    assert "-e" in cmd
+    assert "COSIGN_PRIVATE_KEY" in cmd
+    assert "COSIGN_PASSWORD" in cmd
     assert "-e" in cmd
     assert "DOCKER_CONFIG=/docker-config" in cmd
     assert f"{docker_dir}:/docker-config:ro" in cmd
@@ -178,6 +183,26 @@ def test_build_image_sign_command_pins_digest_and_hides_secrets_from_argv(
         SAMPLE_IMAGE, config=SigningConfig(docker_config_dir=empty_cfg)
     )
     assert "DOCKER_CONFIG=/docker-config" not in cmd_no_cfg
+
+    # Symlink docker config dir or config.json is refused
+    sym_dir = tmp_path / "sym-docker"
+    sym_dir.symlink_to(docker_dir)
+    with pytest.raises(ValueError, match="Symlink refused for docker config directory"):
+        build_image_sign_command(SAMPLE_IMAGE, config=SigningConfig(docker_config_dir=sym_dir))
+
+    sym_cfg_dir = tmp_path / "sym-cfg-file-dir"
+    sym_cfg_dir.mkdir()
+    (sym_cfg_dir / "config.json").symlink_to(docker_dir / "config.json")
+    with pytest.raises(ValueError, match="Symlink refused for docker config file"):
+        build_image_sign_command(SAMPLE_IMAGE, config=SigningConfig(docker_config_dir=sym_cfg_dir))
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(sym_dir))
+    with pytest.raises(ValueError, match="Symlink refused for docker config directory"):
+        build_image_sign_command(SAMPLE_IMAGE)
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(sym_cfg_dir))
+    with pytest.raises(ValueError, match="Symlink refused for docker config file"):
+        build_image_sign_command(SAMPLE_IMAGE)
 
 
 def test_build_blob_sign_command_handles_same_and_different_directories(tmp_path: Path) -> None:
@@ -413,6 +438,13 @@ def test_cli_signs_image_and_blob_and_handles_invalid_flags(
     assert main(["--image-digest", SAMPLE_IMAGE, "--rekor-url", "http://insecure.local"]) == 2
     assert main(["--blob", str(tmp_path / "missing.txt")]) == 2
     assert main(["--bundle-out", str(bundle)]) == 2
+    sym_blob = tmp_path / "sym-blob.txt"
+    sym_blob.symlink_to(blob)
+    assert main(["--blob", str(sym_blob)]) == 2
+    sym_bundle = tmp_path / "sym-bundle.json"
+    sym_bundle.symlink_to(blob)
+    assert main(["--blob", str(blob), "--bundle-out", str(sym_bundle)]) == 2
+    assert main(["--blob", str(blob), "--bundle-out", "/etc/evil.sigstore.json"]) == 2
     _ = capsys.readouterr()
 
 

@@ -1,0 +1,19 @@
+$ .venv/bin/ruff check scripts/ci/sign_with_cosign.py scripts/ci/sync_dockerhub_readme.py scripts/release/publish_github_release.py scripts/tests/test_cosign_signing.py scripts/tests/test_sync_dockerhub_readme.py scripts/tests/test_release_pipeline.py scripts/tests/test_ci_workflow.py
+All checks passed!
+
+$ .venv/bin/mypy scripts/ci/sign_with_cosign.py scripts/ci/sync_dockerhub_readme.py scripts/release/publish_github_release.py scripts/tests/test_cosign_signing.py scripts/tests/test_sync_dockerhub_readme.py scripts/tests/test_release_pipeline.py scripts/tests/test_ci_workflow.py
+Success: no issues found in 7 source files
+
+$ bash -n scripts/ci/verify_github_security_policy.sh
+(no output, exit 0)
+
+$ shellcheck / actionlint
+Not installed on this host (verified via bash -n and YAML/contract tests in test_ci_workflow.py + test_release_pipeline.py).
+
+$ .venv/bin/python scripts/check_no_dashes.py --all
+Notice: skipping .../docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+
+$ .venv/bin/python -m scripts.ci.sign_with_cosign --verify-pub-only
+Verified public key cosign.pub (ECDSA-P256).
+
+EXIT=0

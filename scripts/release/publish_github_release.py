@@ -37,7 +37,7 @@ from scripts.release.compute_release_tags import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
 DEFAULT_GITHUB_OWNER: Final[str] = "ThumbsUp-HQ"
 DEFAULT_GITHUB_REPO: Final[str] = "kanban"
@@ -47,7 +47,18 @@ DEFAULT_RELEASES_API_URL: Final[str] = (
 ALLOWED_GITHUB_API_HOSTS: Final[frozenset[str]] = frozenset(
     {"api.github.com", "uploads.github.com"}
 )
+ALLOWED_REDIRECT_HOSTS: Final[frozenset[str]] = ALLOWED_GITHUB_API_HOSTS | frozenset(
+    {"objects.githubusercontent.com", "release-assets.githubusercontent.com"}
+)
 DEFAULT_TIMEOUT_SECONDS: Final[float] = 30.0
+MAX_RESPONSE_BYTES: Final[int] = 16 * 1024 * 1024
+COSIGN_IMAGE: Final[str] = (
+    "ghcr.io/sigstore/cosign/cosign:v2.4.1"
+    "@sha256:b03690aa52bfe94054187142fba24dc54137650682810633901767d8a3e15b31"
+)
+DEFAULT_PUB_KEY_PATH: Final[Path] = Path("cosign.pub")
+_FORBIDDEN_SECRET_SUFFIXES: Final[tuple[str, ...]] = (".pem", ".key", ".p12", ".pfx")
+_FORBIDDEN_SECRET_NAMES: Final[frozenset[str]] = frozenset({"keyring.json"})
 _ASCII_SPACE_ORD: Final[int] = 0x20
 _ASCII_DEL_ORD: Final[int] = 0x7F
 _SHA256SUMS_PARTS: Final[int] = 2
@@ -154,6 +165,24 @@ def scrub_secrets(text: str, secrets: Iterable[str] = ()) -> str:
 def _sanitize_ascii_dashes(text: str) -> str:
     """Replace Unicode em-dashes and en-dashes with plain ASCII hyphens."""
     return text.replace("\u2014", "-").replace("\u2013", "-")
+
+
+def _sanitize_commit_subject(subject: str) -> str:
+    """Sanitize commit subject lines for safe Markdown release notes rendering."""
+    cleaned = _sanitize_ascii_dashes(subject)
+    cleaned = "".join(
+        " " if ord(ch) < _ASCII_SPACE_ORD or ord(ch) == _ASCII_DEL_ORD else ch for ch in cleaned
+    )
+    cleaned = " ".join(cleaned.split())
+    return cleaned.replace("<", "&lt;").replace(">", "&gt;").replace("`", "'")
+
+
+def _is_forbidden_secret_filename(filename: str) -> bool:
+    """Return True if a filename matches sensitive credential or key patterns."""
+    lower = filename.lower()
+    if lower.startswith(".env") or lower in _FORBIDDEN_SECRET_NAMES:
+        return True
+    return lower.endswith(_FORBIDDEN_SECRET_SUFFIXES)
 
 
 def validate_github_api_url(url: str) -> str:
@@ -377,6 +406,10 @@ def _collect_seccomp_files(repo_root: Path, resolved_root: Path) -> list[Path]:
         for fname in filenames:
             fpath = root_path / fname
             _assert_safe_repo_path(fpath, resolved_root)
+            if _is_forbidden_secret_filename(fname):
+                rel_posix = fpath.relative_to(repo_root).as_posix()
+                msg = f"Refusing secret material in compose bundle: {rel_posix}"
+                raise ReleaseBundleError(msg)
             if fpath.is_file():
                 seccomp_files.append(fpath)
     if not seccomp_files:
@@ -413,7 +446,11 @@ def collect_compose_bundle_files(repo_root: Path) -> list[tuple[Path, str]]:
     for src in candidates:
         rel = src.relative_to(repo_root)
         arcname = rel.as_posix()
-        if "secrets" in rel.parts or arcname.startswith("deploy/secrets"):
+        if (
+            "secrets" in rel.parts
+            or arcname.startswith("deploy/secrets")
+            or _is_forbidden_secret_filename(src.name)
+        ):
             msg = f"Refusing secret material in compose bundle: {arcname}"
             raise ReleaseBundleError(msg)
         if arcname not in seen_arcnames:
@@ -491,7 +528,7 @@ def _collect_commits_since_tag(
         if "\x00" not in line:
             continue
         short_sha, subject = line.split("\x00", 1)
-        clean_subject = _sanitize_ascii_dashes(subject.strip())
+        clean_subject = _sanitize_commit_subject(subject)
         if short_sha.strip() and clean_subject:
             commits.append((short_sha.strip(), clean_subject))
     return commits
@@ -501,7 +538,10 @@ def _categorize_commits(commits: Sequence[tuple[str, str]]) -> dict[str, list[st
     buckets: dict[str, list[str]] = {label: [] for label, _ in _COMMIT_TYPE_BUCKETS}
     buckets["Other Changes"] = []
 
-    for short_sha, subject in commits:
+    for short_sha, raw_subject in commits:
+        subject = _sanitize_commit_subject(raw_subject)
+        if not subject:
+            continue
         match = _CONVENTIONAL_PREFIX_RE.fullmatch(subject)
         assigned = "Other Changes"
         if match is not None:
@@ -672,14 +712,15 @@ def build_release_artifacts(  # noqa: PLR0913
     )
 
 
-def _load_optional_sigstore_bundle(staging_dir: Path) -> Path | None:
-    """Validate and return optional SHA256SUMS.txt.sigstore.json from staging_dir."""
+def _load_required_sigstore_bundle(staging_dir: Path) -> Path:
+    """Validate and return required SHA256SUMS.txt.sigstore.json from staging_dir."""
     sigstore_bundle_path = staging_dir / "SHA256SUMS.txt.sigstore.json"
     if sigstore_bundle_path.is_symlink():
         msg = f"Refusing symlink Sigstore bundle: {sigstore_bundle_path}"
         raise ReleaseBundleError(msg)
     if not sigstore_bundle_path.is_file():
-        return None
+        msg = f"Missing required staged Sigstore bundle: {sigstore_bundle_path}"
+        raise ReleaseBundleError(msg)
     try:
         parsed_bundle = json.loads(sigstore_bundle_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -699,8 +740,19 @@ def load_staged_artifacts(raw_tag: str, *, staging_dir: Path) -> ReleaseArtifact
     compose_bundle_path = staging_dir / f"thumbs-up-kanban-{parsed_tag.raw}-compose-bundle.tar.gz"
     checksums_path = staging_dir / "SHA256SUMS.txt"
     notes_path = staging_dir / "release-notes.md"
+    sigstore_path = staging_dir / "SHA256SUMS.txt.sigstore.json"
 
-    for required in (sbom_path, openapi_path, compose_bundle_path, checksums_path, notes_path):
+    for required in (
+        sbom_path,
+        openapi_path,
+        compose_bundle_path,
+        checksums_path,
+        notes_path,
+        sigstore_path,
+    ):
+        if required.is_symlink():
+            msg = f"Refusing symlink staged release artifact: {required}"
+            raise ReleaseBundleError(msg)
         if not required.is_file():
             msg = f"Missing staged release artifact: {required}"
             raise ReleaseBundleError(msg)
@@ -728,7 +780,7 @@ def load_staged_artifacts(raw_tag: str, *, staging_dir: Path) -> ReleaseArtifact
     openapi_bundle_hash = str(info.get("x-openapi-bundle-hash", ""))
     notes_text = _sanitize_ascii_dashes(notes_path.read_text(encoding="utf-8"))
 
-    resolved_sigstore = _load_optional_sigstore_bundle(staging_dir)
+    resolved_sigstore = _load_required_sigstore_bundle(staging_dir)
 
     return ReleaseArtifacts(
         tag=parsed_tag.raw,
@@ -745,6 +797,50 @@ def load_staged_artifacts(raw_tag: str, *, staging_dir: Path) -> ReleaseArtifact
         release_notes=notes_text,
         sigstore_bundle_path=resolved_sigstore,
     )
+
+
+class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate redirects strictly and strip Authorization cross-origin."""
+
+    def redirect_request(  # noqa: PLR0913, PLR0917
+        self,
+        req: urllib.request.Request,
+        fp: object,
+        code: int,
+        msg: str,
+        headers: object,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        """Allow only HTTPS redirects to GitHub hosts and strip Authorization cross-origin."""
+        _ = (fp, code, msg, headers)
+        if not newurl.strip() or any(
+            ord(ch) <= _ASCII_SPACE_ORD or ord(ch) == _ASCII_DEL_ORD for ch in newurl
+        ):
+            err_msg = "Refusing malformed HTTP redirect URL."
+            raise ReleasePublishError(err_msg)
+        parsed = urllib.parse.urlsplit(newurl)
+        new_host = (parsed.hostname or "").lower()
+        if (
+            parsed.scheme != "https"
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.port is not None
+            or new_host not in ALLOWED_REDIRECT_HOSTS
+        ):
+            err_msg = (
+                f"Refusing HTTP redirect to untrusted target {parsed.scheme}://{new_host!r}."
+            )
+            raise ReleasePublishError(err_msg)
+        orig_host = (urllib.parse.urlsplit(req.full_url).hostname or "").lower()
+        new_headers = dict(req.header_items())
+        if new_host != orig_host:
+            new_headers = {k: v for k, v in new_headers.items() if k.lower() != "authorization"}
+        return urllib.request.Request(  # noqa: S310
+            newurl,
+            data=req.data,
+            method=req.get_method(),
+            headers=new_headers,
+        )
 
 
 def _request_bytes(opts: _HttpRequestOptions) -> tuple[int, bytes]:
@@ -765,9 +861,14 @@ def _request_bytes(opts: _HttpRequestOptions) -> tuple[int, bytes]:
         headers=req_headers,
     )
     secrets = (opts.token,)
+    opener = urllib.request.build_opener(NoRedirectHandler())
     try:
-        with urllib.request.urlopen(req, timeout=opts.timeout) as resp:  # noqa: S310
-            return int(resp.status), bytes(resp.read())
+        with opener.open(req, timeout=opts.timeout) as resp:
+            data = bytes(resp.read(MAX_RESPONSE_BYTES + 1))
+            if len(data) > MAX_RESPONSE_BYTES:
+                msg = f"GitHub API response exceeded {MAX_RESPONSE_BYTES} bytes."
+                raise ReleasePublishError(msg)
+            return int(resp.status), data
     except urllib.error.HTTPError as exc:
         err_body = ""
         try:
@@ -849,6 +950,82 @@ def _upload_asset(
     return parsed if isinstance(parsed, dict) else {}
 
 
+def verify_sigstore_bundle(
+    checksums_path: Path,
+    sigstore_bundle_path: Path,
+    *,
+    pub_key_path: Path | None = None,
+    timeout: float = 60.0,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> None:
+    """Verify SHA256SUMS.txt.sigstore.json offline/online via SHA256-pinned Cosign container."""
+    resolved_key = pub_key_path or (Path(__file__).resolve().parents[2] / DEFAULT_PUB_KEY_PATH)
+    if (
+        checksums_path.is_symlink()
+        or sigstore_bundle_path.is_symlink()
+        or resolved_key.is_symlink()
+    ):
+        msg = "Refusing symlink input to cosign verify-blob."
+        raise ReleasePublishError(msg)
+    if not resolved_key.is_file():
+        msg = f"Cosign public key not found: {resolved_key}"
+        raise ReleasePublishError(msg)
+    work_dir = checksums_path.resolve().parent
+    bundle_dir = sigstore_bundle_path.resolve().parent
+    key_abs = resolved_key.resolve()
+    cmd = [
+        "docker",
+        "run",
+        "--rm",
+        "--security-opt=no-new-privileges:true",
+        "--cap-drop=ALL",
+        "--pids-limit=128",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,nodev,size=64m",  # noqa: S108  # Isolated container tmpfs
+        "-v",
+        f"{work_dir}:/work:ro",
+        "-v",
+        f"{bundle_dir}:/bundle:ro",
+        "-v",
+        f"{key_abs.parent}:/key:ro",
+        COSIGN_IMAGE,
+        "verify-blob",
+        "--key",
+        f"/key/{key_abs.name}",
+        "--bundle",
+        f"/bundle/{sigstore_bundle_path.name}",
+        f"/work/{checksums_path.name}",
+    ]
+    exec_fn = runner or subprocess.run
+    try:
+        proc = exec_fn(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (subprocess.SubprocessError, OSError) as exc:
+        msg = f"Failed to execute cosign verify-blob: {exc}"
+        raise ReleasePublishError(msg) from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()[:300]
+        msg = f"cosign verify-blob failed (exit {proc.returncode}): {detail}"
+        raise ReleasePublishError(msg)
+
+
+def _asset_download_url(asset: dict[str, Any], ctx: _ReleasePublishContext, name: str) -> str:
+    asset_url = str(asset.get("url") or "")
+    if asset_url:
+        return asset_url
+    asset_id = asset.get("id")
+    if asset_id is None:
+        msg = f"Existing {name} asset is missing both url and id."
+        raise ReleasePublishError(msg)
+    return f"https://api.github.com/repos/{ctx.owner}/{ctx.repo}/releases/assets/{int(asset_id)}"
+
+
 def _verify_existing_release_checksums(
     existing_release: dict[str, Any],
     ctx: _ReleasePublishContext,
@@ -866,19 +1043,9 @@ def _verify_existing_release_checksums(
         )
         raise ReleasePublishError(msg)
 
-    asset_url = str(sums_asset.get("url") or "")
-    if not asset_url:
-        asset_id = sums_asset.get("id")
-        if asset_id is None:
-            msg = "Existing SHA256SUMS.txt asset is missing both url and id."
-            raise ReleasePublishError(msg)
-        asset_url = (
-            f"https://api.github.com/repos/{ctx.owner}/{ctx.repo}/releases/assets/{int(asset_id)}"
-        )
-
     _status, remote_sums_bytes = _request_bytes(
         _HttpRequestOptions(
-            url=asset_url,
+            url=_asset_download_url(sums_asset, ctx, "SHA256SUMS.txt"),
             method="GET",
             token=ctx.token,
             headers={"Accept": "application/octet-stream"},
@@ -892,6 +1059,32 @@ def _verify_existing_release_checksums(
             "SHA256SUMS.txt checksums."
         )
         raise ReleasePublishError(msg)
+
+    # Verify SHA-256 digests of every other local asset that already exists remotely.
+    for local_path in ctx.artifacts.upload_paths:
+        if local_path.name == "SHA256SUMS.txt":
+            continue
+        remote_asset = by_name.get(local_path.name)
+        if remote_asset is None:
+            continue
+        _status, remote_bytes = _request_bytes(
+            _HttpRequestOptions(
+                url=_asset_download_url(remote_asset, ctx, local_path.name),
+                method="GET",
+                token=ctx.token,
+                headers={"Accept": "application/octet-stream"},
+                timeout=ctx.timeout,
+            )
+        )
+        remote_digest = hashlib.sha256(remote_bytes).hexdigest()
+        local_digest = _sha256_file(local_path)
+        if not hmac.compare_digest(remote_digest, local_digest):
+            msg = (
+                f"Fail-closed: existing non-draft release {ctx.artifacts.tag} has divergent "
+                f"digest for {local_path.name}."
+            )
+            raise ReleasePublishError(msg)
+
     return set(by_name)
 
 
@@ -912,7 +1105,7 @@ def _reconcile_draft_release(
             "tag_name": ctx.artifacts.tag,
             "name": ctx.artifacts.tag,
             "body": ctx.artifacts.release_notes,
-            "draft": False,
+            "draft": True,
             "prerelease": ctx.prerelease,
         },
     )
@@ -942,7 +1135,7 @@ def _create_new_release(ctx: _ReleasePublishContext) -> dict[str, Any]:
         "tag_name": ctx.artifacts.tag,
         "name": ctx.artifacts.tag,
         "body": ctx.artifacts.release_notes,
-        "draft": False,
+        "draft": True,
         "prerelease": ctx.prerelease,
     }
     if ctx.target_commitish:
@@ -955,6 +1148,26 @@ def _create_new_release(ctx: _ReleasePublishContext) -> dict[str, Any]:
             timeout=ctx.timeout,
         ),
         payload=create_payload,
+    )
+
+
+def _finalize_draft_publication(
+    release_obj: dict[str, Any],
+    ctx: _ReleasePublishContext,
+) -> dict[str, Any]:
+    release_id = release_obj.get("id")
+    if release_id is None:
+        msg = "GitHub Release draft response did not include an id."
+        raise ReleasePublishError(msg)
+    patch_url = f"{ctx.base_releases_url.rstrip('/')}/{int(release_id)}"
+    return _request_json(
+        _HttpRequestOptions(
+            url=patch_url,
+            method="PATCH",
+            token=ctx.token,
+            timeout=ctx.timeout,
+        ),
+        payload={"draft": False},
     )
 
 
@@ -1005,14 +1218,27 @@ def publish_release(  # noqa: PLR0913
     target_commitish: str | None = None,
     allow_idempotent_retry: bool = False,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    verify_sigstore: bool = True,
+    cosign_runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
 ) -> dict[str, Any]:
-    """Create or safely reconcile a GitHub Release and upload all deterministic assets."""
+    """Create draft-first or safely reconcile a GitHub Release and upload all 5 assets."""
     if not token or not token.strip():
         msg = "GITHUB_RELEASE_TOKEN environment variable is required for release publishing."
         raise ReleasePublishError(msg)
     if any(ord(ch) < _ASCII_SPACE_ORD or ord(ch) == _ASCII_DEL_ORD for ch in token):
         msg = "GITHUB_RELEASE_TOKEN contains invalid control characters."
         raise ReleasePublishError(msg)
+
+    if artifacts.sigstore_bundle_path is None:
+        msg = "SHA256SUMS.txt.sigstore.json is required for release publication."
+        raise ReleasePublishError(msg)
+    if verify_sigstore:
+        verify_sigstore_bundle(
+            artifacts.checksums_path,
+            artifacts.sigstore_bundle_path,
+            timeout=timeout,
+            runner=cosign_runner,
+        )
 
     clean_owner = _validate_repo_slug(owner, "owner")
     clean_repo = _validate_repo_slug(repo, "repo")
@@ -1045,6 +1271,9 @@ def publish_release(  # noqa: PLR0913
             continue
         _upload_asset(upload_url, asset_path, token=token, timeout=timeout)
         uploaded_assets.append(asset_path.name)
+
+    if bool(release_obj.get("draft", False)):
+        release_obj = _finalize_draft_publication(release_obj, ctx)
 
     return {
         "tag": artifacts.tag,
@@ -1170,6 +1399,9 @@ def _check_raw_dir_text(raw_path: str, *, label: str) -> None:
 
 def _resolve_allowed_dir(raw_path: str, *, repo_root: Path, label: str) -> Path:
     _check_raw_dir_text(raw_path, label=label)
+    if Path(raw_path).is_symlink():
+        msg = f"Refusing symlink {label} directory: {raw_path}"
+        raise ReleaseBundleError(msg)
     real_target = os.path.realpath(raw_path)
     repo_dir = os.path.realpath(repo_root)
     if real_target == repo_dir or real_target.startswith(repo_dir + os.sep):
@@ -1177,11 +1409,8 @@ def _resolve_allowed_dir(raw_path: str, *, repo_root: Path, label: str) -> Path:
     cwd_dir = os.path.realpath(Path.cwd())
     if real_target == cwd_dir or real_target.startswith(cwd_dir + os.sep):
         return Path(real_target)
-    tmp_dir = os.path.realpath(tempfile.gettempdir())
-    if real_target != tmp_dir and not real_target.startswith(tmp_dir + os.sep):
-        msg = f"{label} escapes allowed roots: {raw_path}"
-        raise ReleaseBundleError(msg)
-    return Path(real_target)
+    msg = f"{label} escapes allowed roots: {raw_path}"
+    raise ReleaseBundleError(msg)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
