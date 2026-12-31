@@ -1,9 +1,12 @@
 7b98046f20c393ce00d8e47ebf05f1ea97d433469639386f1acc1923c2897626  docs/qa/KAN-954/api-specialist-review.md
 870a133ca0401cf2aa4d92200f6e8a1005cffb22f6f9d1817f72d32488317430  docs/qa/KAN-954/build-check.txt
-01bf2d14ffeaea1d9f94b1403618362fe683653e478033f7b6f5e857204e03ce  docs/qa/KAN-954/contract-sample.json
+26cf66749adebce7a95c9efa1ec9ff8a9c06aaa036fe3691f32597a8f69a20d5  docs/qa/KAN-954/contract-sample.json
 a2dfe6a853ee7784b3b953dc220f8c1a6b70618e8d04c23653db7c654d9b4386  docs/qa/KAN-954/git-diff.patch
-250cb094b5f2d32a34455dc32bf1e4bae95effba9a198c58e7cce03c9116cf64  docs/qa/KAN-954/message-to-reality-checker.md
+2f9e35d3d96d778979aa976182cbba6d4cc2b3a3ea1e0d559a3654b25e936c4a  docs/qa/KAN-954/message-to-reality-checker.md
 41af2a9746155099b3c788afe1013df43ad6cbdef4c5813437fcd21a9e1de00e  docs/qa/KAN-954/primary-source-excerpts.md
+337c73f8b16a25beae9d4010fb113cd25475789ee640f1bbede0badf19485709  docs/qa/KAN-954/screenshots/switcher-desktop-1440x900-dark.png
+1986027e88000ffd92160d4125aecca8a3e5446dca558bf0727130edd3ed56d2  docs/qa/KAN-954/screenshots/switcher-desktop-1440x900-light.png
+3240158b4f5aa40d0a82f75bd0d0c8ba25e944fda763f1117d24bc5e6e3b8490  docs/qa/KAN-954/screenshots/switcher-tablet-1024x768-light.png
 1d92a4b767a4c3bdb5ac16b36b6d060881f377ea38306bc9e237fc39da272f30  docs/qa/KAN-954/unit-test-results.txt
 fce8ba32d1ce5cb7ca2728769caaf09a1854e2abf1bd2e243b96d8612fa746fa  kanban/web/public/manifest.json
 fce8ba32d1ce5cb7ca2728769caaf09a1854e2abf1bd2e243b96d8612fa746fa  kanban/web/public/manifest.webmanifest

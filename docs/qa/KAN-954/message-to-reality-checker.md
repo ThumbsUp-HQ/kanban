@@ -13,7 +13,10 @@
 - `docs/qa/KAN-954/build-check.txt`: `tsc -b --noEmit` `EXIT=0`, `eslint . --max-warnings 0` `EXIT=0`, `vite build` `EXIT=0`, `check_no_dashes.py --all` `EXIT=0`.
 - `docs/qa/KAN-954/contract-sample.json`: confirms 1x `/api/v1/projects/autocomplete?limit=500` on mount, 1x refetch on `qk.projects()` invalidation, 0x `/favicon.ico` references across both manifests.
 - `docs/qa/KAN-954/api-specialist-review.md`: `N/A - UI-Only Ticket`.
-- Screenshots: N/A (non-visual performance deduplication and web manifest icon fix).
+- Screenshots (Playwright, `vite preview`, mocked auth + WS/SSE stubbed OPEN, zero offline banners):
+  - `docs/qa/KAN-954/screenshots/switcher-desktop-1440x900-light.png` (`autocompleteCalls=1`, `faviconIcoCalls=0`, `hasOffline=false`)
+  - `docs/qa/KAN-954/screenshots/switcher-desktop-1440x900-dark.png` (`autocompleteCalls=1`, `faviconIcoCalls=0`, `hasOffline=false`)
+  - `docs/qa/KAN-954/screenshots/switcher-tablet-1024x768-light.png` (`autocompleteCalls=1`, `faviconIcoCalls=0`, `hasOffline=false`)
 
 ## Turn-1 Primary Source Files
 - `kanban/web/public/manifest.json` (line 12: `/favicon.svg`)

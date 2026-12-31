@@ -1,8 +1,34 @@
 {
   "ticket": "KAN-954",
   "title": "[DESIGN-AUDIT-30] Deduplicate startup switcher API requests and replace missing /favicon.ico in manifests",
-  "verification_type": "vitest_network_spy_and_manifest_static_check",
-  "note": "Non-visual performance and manifest fix; screenshots N/A.",
+  "verification_type": "vitest_network_spy_and_playwright_live_capture",
+  "note": "Verified in both Vitest and headless Chromium Playwright against built dist/.",
+  "playwright_capture_results": [
+    {
+      "screenshot": "screenshots/switcher-desktop-1440x900-light.png",
+      "viewport": "1440x900",
+      "theme": "light",
+      "autocomplete_calls": 1,
+      "favicon_ico_calls": 0,
+      "has_offline_banner": false
+    },
+    {
+      "screenshot": "screenshots/switcher-desktop-1440x900-dark.png",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "autocomplete_calls": 1,
+      "favicon_ico_calls": 0,
+      "has_offline_banner": false
+    },
+    {
+      "screenshot": "screenshots/switcher-tablet-1024x768-light.png",
+      "viewport": "1024x768",
+      "theme": "light",
+      "autocomplete_calls": 1,
+      "favicon_ico_calls": 0,
+      "has_offline_banner": false
+    }
+  ],
   "startup_network_summary": {
     "projects_autocomplete_endpoint": "/api/v1/projects/autocomplete?limit=500",
     "mount_request_count_before": 2,
