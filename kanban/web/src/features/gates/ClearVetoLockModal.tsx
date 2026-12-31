@@ -235,7 +235,7 @@ function ClearVetoLockModalInner({
         >
           <p id="clear-veto-lock-desc" className="clear-veto-modal__description">
             {isProjectBulk
-              ? 'This will reset consecutive gate rejection streaks to 0 on all unlocked tickets in this project and skip any tickets with a pending transition gate. Only authorized human admins can perform a bulk unlock.'
+              ? 'This will reset consecutive gate rejection streaks to 0 on all eligible locked tickets in this project and skip any tickets with a pending transition gate. Only authorized human admins can perform a bulk unlock.'
               : 'This will reset the consecutive gate rejection streak to 0 and allow workflow transitions to resume. Only authorized human users can clear a veto lock.'}
           </p>
 

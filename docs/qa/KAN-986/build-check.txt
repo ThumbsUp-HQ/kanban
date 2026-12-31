@@ -6,6 +6,24 @@
 EXIT=0
 === eslint modified files ===
 EXIT=0
+=== pnpm test:unit BoardView ClearVetoLockModal WorkflowStudioPage GateStatusPill ===
+
+> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan986-64886cb3/kanban/web
+> vitest run BoardView ClearVetoLockModal WorkflowStudioPage GateStatusPill
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan986-64886cb3/kanban/web
+
+ ✓ src/features/gates/__tests__/GateStatusPill.test.tsx (18 tests) 172ms
+ ✓ src/features/board/BoardView.test.tsx (27 tests) 1164ms
+ ✓ src/features/workflows/__tests__/WorkflowStudioPage.test.tsx (20 tests) 1365ms
+
+ Test Files  3 passed (3)
+      Tests  65 passed (65)
+   Start at  14:44:00
+   Duration  3.44s (tests 42%, environment 31%, import 17%, transform 10%)
+
+EXIT=0
 === pnpm build ===
 
 > @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan986-64886cb3/kanban/web
@@ -19,14 +37,14 @@ computing gzip size...
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
 dist/assets/index-BpHj8Vn6.css            989.28 kB │ gzip:   138.17 kB
-dist/assets/index-DbNGF9Aq.js           3,770.16 kB │ gzip: 1,034.27 kB
+dist/assets/index-Df7Ip2-f.js           3,770.17 kB │ gzip: 1,034.28 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.36s
+✓ built in 1.40s
 EXIT=0
 === check_no_dashes ===
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan986-64886cb3/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)

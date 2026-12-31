@@ -1515,6 +1515,7 @@ describe('BoardView Component', () => {
 
       const modal = screen.getByTestId('clear-veto-lock-modal');
       expect(modal.textContent).toContain('Unlock 2 locked tickets in KAN?');
+      expect(modal.textContent).toContain('all eligible locked tickets in this project');
 
       const noteInput = screen.getByTestId('clear-veto-lock-note-input');
       fireEvent.change(noteInput, { target: { value: 'CI fixed upstream' } });

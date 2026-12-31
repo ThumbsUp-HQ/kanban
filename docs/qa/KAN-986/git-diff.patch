@@ -400,10 +400,10 @@ index 000000000..968b584cd
 +    assert exc_info.value.code == "INSUFFICIENT_CAPABILITY"
 +    session.commit.assert_not_awaited()
 diff --git a/kanban/web/src/features/board/BoardView.test.tsx b/kanban/web/src/features/board/BoardView.test.tsx
-index f1b98606b..d542dab73 100644
+index f1b98606b..41ee8ea8d 100644
 --- a/kanban/web/src/features/board/BoardView.test.tsx
 +++ b/kanban/web/src/features/board/BoardView.test.tsx
-@@ -1412,4 +1412,130 @@ describe('BoardView Component', () => {
+@@ -1412,4 +1412,131 @@ describe('BoardView Component', () => {
      });
      expect(screen.queryByTestId('board-card-sweep-KAN-6')).toBeNull();
    });
@@ -510,6 +510,7 @@ index f1b98606b..d542dab73 100644
 +
 +      const modal = screen.getByTestId('clear-veto-lock-modal');
 +      expect(modal.textContent).toContain('Unlock 2 locked tickets in KAN?');
++      expect(modal.textContent).toContain('all eligible locked tickets in this project');
 +
 +      const noteInput = screen.getByTestId('clear-veto-lock-note-input');
 +      fireEvent.change(noteInput, { target: { value: 'CI fixed upstream' } });
@@ -654,7 +655,7 @@ index 03697b882..e31928918 100644
 +  flex: 0 0 auto;
 +}
 diff --git a/kanban/web/src/features/gates/ClearVetoLockModal.tsx b/kanban/web/src/features/gates/ClearVetoLockModal.tsx
-index 15f4d2a9d..1dcf4ee72 100644
+index 15f4d2a9d..e94f7424e 100644
 --- a/kanban/web/src/features/gates/ClearVetoLockModal.tsx
 +++ b/kanban/web/src/features/gates/ClearVetoLockModal.tsx
 @@ -3,23 +3,38 @@
@@ -801,7 +802,7 @@ index 15f4d2a9d..1dcf4ee72 100644
            <p id="clear-veto-lock-desc" className="clear-veto-modal__description">
 -            This will reset the consecutive gate rejection streak to 0 and allow workflow transitions to resume. Only authorized human users can clear a veto lock.
 +            {isProjectBulk
-+              ? 'This will reset consecutive gate rejection streaks to 0 on all unlocked tickets in this project and skip any tickets with a pending transition gate. Only authorized human admins can perform a bulk unlock.'
++              ? 'This will reset consecutive gate rejection streaks to 0 on all eligible locked tickets in this project and skip any tickets with a pending transition gate. Only authorized human admins can perform a bulk unlock.'
 +              : 'This will reset the consecutive gate rejection streak to 0 and allow workflow transitions to resume. Only authorized human users can clear a veto lock.'}
            </p>
  
